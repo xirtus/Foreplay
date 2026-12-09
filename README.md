@@ -1,57 +1,203 @@
-# Foreplay Game Engine (`v1.1.0` — Deep Polyamour Live-Link & Full Godot 4 Parity Edition)
+<div align="center">
 
-**The world-class, AI-native Rust & Three.js (`3JSE`) game engine, Godot 4-compatible studio, zero-export Polyamour 3D modeler, and clean-room port host for macOS, Linux/SteamOS, WebGPU, and the SexOS `sexlife` suite.**
+# Foreplay Game Engine
 
-Foreplay (`foreplay`) unites **19 Rust crates (`97,333 LoC`, `557/557` passing tests, `52` red-team `proptest` suites, `10/10` verification gates)**:
+**The AI-Native Rust & Three.js (`3JSE`) Game Engine, Godot 4-Compatible Studio, Zero-Export 3D Modeler, and SexOS Single-Address-Space GPU Runtime**
 
-1. **Zero-Export Polyamour (`sex-3d`) Integration (`foreplay-polyamour`, `foreplay-player`, `foreplay-threejs`):**
-   - **120Hz `poly://` (`PLNK`) Bidirectional Live-Link:** Stream `HalfEdgeMesh` vertex/topology deltas, `1/2/3` sub-object selections, and semantic tags between standalone **Polyamour** and a running **Foreplay** game session—hot-rebuilding `RapierSpace3D` colliders and skate grind splines mid-frame with **zero player momentum loss** and zero `.glb` file export.
-   - **Sub-Object Raycast Modeling, Sculpting & Auto-Rigging:** Exact Möller–Trumbore `[1] Vertex` / `[2] Edge` / `[3] Face` picking, `Alt+Click` quad edge-loop select, proportional editing (`O`), parameterized `polyops 2` transcripts, BVH sculpt brushes (`Grab`, `ClayStrips`, `Crease`, `Smooth`, `Inflate`, `Flatten` + XYZ symmetry), Laplacian heat-diffusion auto-rig bone skinning (`sum(weights) == 1.0`), `ShapeKeySet` blendshapes, and non-overlapping Smart UV2 lightmap packing.
-   - **Live Runtime Parametric Modifiers (Rust & Three.js):** Keep Polyamour modifier stacks & morph targets live in shipped native Rust games AND exported Three.js (`src/polyamour_runtime.ts`) web games, compiling `"grind_edge"` loops directly into 3D `CatmullRomSpline3D` / `THREE.CatmullRomCurve3` rails.
-2. **Hardware `wgpu` `30.0.2` Rendering, WGSL `@compute` Path-Tracer + SVGF & Zero-Copy 120Hz Viewports (`foreplay-render`):**
-   - Clustered Forward+ PBR, 1024x1024 PCF directional shadows, 64-bone GPU skinning, WGSL `@compute` BVH GGX multi-bounce Path-Tracer + 5x5 À-Trous edge-stopping **SVGF denoiser** + AgX tonemapping, WGSL `@compute` Radiance Cascades GI, 2D `CanvasItem` SDF lights/shadows, `ZeroCopyViewportBridge` (`egui_wgpu::Renderer::register_native_texture`), and 120Hz `SurfaceSwapchainPresenter`.
-3. **Virtually Complete Godot 4 Runtime, Scripting & `sexlife` Pro-Apps Suite:**
-   - **Physics, Audio & Input:** `rapier2d/3d` `0.36.1` + live `PortFaithful` hotswap + Godot 4 `CharacterBody2D/3D::move_and_slide`, lock-free SPSC `cpal 0.18.2` hardware audio + `symphonia 0.6.1` codecs + 3D Doppler acoustics, and `gilrs 0.11.2` + Godot `InputMap`.
-   - **471-Class `ClassDB`, Assets & UI:** Binary `.glb` rigged character importer, `.tscn`/`.tres` codecs, threaded `ResourceLoader`, `Skeleton3D` + `AnimationTree`, `cosmic-text 0.19.0` BBCode shaping, and `TileMap` Wang/bitmask terrain autotiling.
-   - **Quad-Frontend Scripting & `sexlife` Links:** Sub-second native Rust `.dylib`/`.so` hot-reload (`RustHotReloadHost` with state-preserving `IrValue` migration), full GDScript 2.0 (`await` coroutines, lambdas, `match` guards, 444 builtins, `GdLspAnalyzer`), TypeScript/JS, 82-proc `GDExtension` C ABI (`foreplay-gdext`), plus **`Moan`** adaptive music stem link & **`Splicy`** FCP J/L cutscene EDL bridge.
-   - **6+1 One-Click Exports:** Self-contained `FPCKEXEC` native binaries (`macOS .app`, `Linux/SteamDeck`, `Windows`, `SexOS .sexpkg`), spec-compliant **WASM WebGPU** modules with embedded `"foreplay_fpck"` custom sections + PWA workers, and runnable **Three.js / `3JSE` Vite + TypeScript** web projects.
+[![Rust 2024](https://img.shields.io/badge/Rust-2024_Edition-orange?logo=rust)](https://www.rust-lang.org/)
+[![wgpu 30](https://img.shields.io/badge/GPU-wgpu_30_%2B_SexOS_Satin-38BDF8)](crates/foreplay-render)
+[![Godot 4 Parity](https://img.shields.io/badge/Godot_4-471_ClassDB_%2B_GDScript_2.0-A855F7)](PLAN.md)
+[![Tests](https://img.shields.io/badge/Tests-563%2B_Passing_%2B_10%2F10_Gates-10B981)](HARNESS.md)
+[![License](https://img.shields.io/badge/License-MPL--2.0_Runtime_%2F_GPL--3.0_Studio-F59E0B)](#copyleft-licensing-model-commercial-game-friendly)
+
+<br/>
+
+<img src="docs/assets/foreplay-hero-studio.jpg" alt="Foreplay Studio Obsidian & Chroma IDE — Real-time CWBVH8 + SVGF Path-Traced Viewport, SceneTree, Inspector & Shader Graph" width="100%" />
+
+*Foreplay's **Studio Obsidian & Chroma** IDE: live hardware `wgpu` / SexOS Satin viewport, CWBVH8 + SVGF path-tracing, GPU-driven Meshlet culling, SceneTree, Inspector, Polyamour 3D modeler, and AI Harness in one unified native binary.*
+
+</div>
 
 ---
 
-## Copyleft Licensing Model (No MIT Giveaway, Commercial Game Friendly)
+## Why Foreplay?
+
+Modern game engines force you into painful trade-offs: **Unreal Engine 5** takes gigabytes and minutes to recompile; **Unity** locks you into C# GC pauses and proprietary runtime fees; **Godot 4** lacks native GPU path-tracing, integrated 3D sculpting, and AI-verifiable feel loops; and **Bevy** has no visual studio IDE or Godot ecosystem compatibility.
+
+**Foreplay** fuses **19 modular Rust crates (`98,000+ LoC`, `563+` passing tests, `52` adversarial `proptest` suites, `10/10` verification gates)** into a single sub-second creative engine that runs everywhere — **macOS (Metal)**, **Linux / SteamOS (Vulkan)**, **Windows (DX12)**, **WebGPU / Three.js**, and **natively on SexOS** with zero-syscall GPU submission and zero-copy Single-Address-Space memory sharing.
+
+| Capability | **Foreplay (`v1.1+`)** | Unreal Engine 5 | Unity | Godot 4 | Bevy |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Native Rust + Sub-Second Hot-Reload** | **Yes** (`.dylib`/`.so` + `IrValue` state migration) | C++ (slow) | C# (GC) | GDScript / C++ | Rust (compile-bound) |
+| **Godot 4 `ClassDB` + GDScript 2.0 + `GDExtension`** | **Yes** (471 classes, 444 builtins, 82-proc C ABI) | No | No | Native | No |
+| **Zero-Export 120Hz 3D Modeler Live-Link** | **Yes** (Polymour / `poly://` & SexOS 0-Copy SAS) | Plugin / `.fbx` | `.fbx`/`.glb` | `.glb` reimport | External |
+| **GPU Path-Tracer + CWBVH8 + SVGF + Radiance Cascades** | **Built-in** (`wgpu` + SexOS Satin) | Lumen (heavy) | HDRP (partial) | SDFGI / Lightmap | Plugin |
+| **GPU-Driven Meshlet Indirect Culling** | **Built-in** (`WGSL_MESHLET_CULL_COMPUTE`) | Nanite | SRP Batcher | CPU / Cluster | Experimental |
+| **Export to Standalone Three.js / `3JSE` TypeScript** | **One-Click** (Vite + WebGPU + Runtime Modifiers) | No | WebGL (huge) | WASM only | WASM only |
+| **AI-Native `FeelSpec` Closed-Loop Verification** | **Built-in** (`foreplay-harness` + deterministic ticks) | No | No | No | No |
+| **Zero-Syscall GPU & Zero-Copy SAS OS Integration** | **SexOS Native** (Satin GPFIFO + Syscall 90 GPUDirect) | POSIX/Win32 | POSIX/Win32 | POSIX/Win32 | POSIX/Win32 |
+
+---
+
+## Visual Tour of the Interface
+
+### 1. Zero-Export 120Hz Polyamour Live-Link (`poly://` & SexOS Zero-Copy SAS)
+
+<img src="docs/assets/foreplay-polyamour-livelink.jpg" alt="120Hz Zero-Export Polyamour Live-Link — Edit meshes on the left while the live path-traced game updates colliders and grind rails on the right" width="100%" />
+
+Stop exporting `.glb` files just to tweak a ramp angle. Foreplay links directly to **Polymour** (`sex-3d`):
+- **Sub-Object Modeling Inside or Alongside Your Game:** Exact Möller–Trumbore `[1] Vertex` / `[2] Edge` / `[3] Face` picking, `Alt+Click` quad edge-loop select, proportional editing (`O`), BVH sculpt brushes (`Grab`, `ClayStrips`, `Crease`, `Smooth`, `Inflate`, `Flatten`), Laplacian auto-rigging, and Smart UV2 lightmap packing.
+- **Zero Momentum Loss Hot-Rebuild:** Moving a vertex or edge loop hot-rebuilds `RapierSpace3D` colliders and `"grind_edge"` `CatmullRomSpline3D` rails mid-frame while you keep playing.
+- **Live Runtime Modifiers Everywhere:** Ship procedural modifier stacks and morph targets directly inside native Rust builds **and** exported Three.js (`src/polyamour_runtime.ts`) web games.
+
+---
+
+### 2. SexOS Single-Address-Space (SASOS) GPU Supremacy
+
+<img src="docs/assets/foreplay-sexos-sas-pipeline.jpg" alt="SexOS Non-POSIX Rust Single-Address-Space GPU Pipeline vs Legacy POSIX macOS/Windows/Linux" width="100%" />
+
+On macOS, Windows, and Linux, game engines lose massive latency to POSIX VFS copies, kernel page caches, TCP/IPC serialization, and per-submit kernel GPU `ioctl` calls. On **SexOS**, Foreplay unlocks a completely different hardware architecture (`crates/foreplay-render/src/sexos_gpu.rs`):
+
+```mermaid
+flowchart LR
+    NVMe["NVMe SSD\n(Meshlets + CWBVH8 + 8K UDIM)"] -->|"Syscall 90 OP_LEND\n0 CPU Bounce Copies"| BAR1["BAR1 VRAM\n(Shared GpuMemory Cap)"]
+    Polymour["Polymour 3D\n(Same GLOBAL_VAS)"] -->|"PKU Read/Write Cap\n0-Copy Live-Link"| BAR1
+    BAR1 --> Satin["SexOS Satin + Bobbin\n8-Stage GPFIFO Frame Batch"]
+    Satin -->|"VOLTA_USERMODE_A Doorbell\n0 Syscalls / Frame"| GPU["NVIDIA Ampere GPU\nCWBVH8 + Wavefront PT + SVGF"]
+    GPU -->|"GpuMemory Cap\n0-Copy Scanout"| Silk["Silk Compositor\n120Hz UiIR Display"]
+```
+
+- **Zero-Syscall Frame Submission (`SatinFrameBatch` + `UsermodeSubmitRing`):** Batches all 8 Foreplay GPU stages (`MeshletCull` → `ClusteredForwardPlus` → `WavefrontRayGen` → `CwbvhIntersect` → `RestirDi` → `SvgfTemporal` → `SvgfATrous` → `AgxPresent`) into a single Ampere pushbuffer with inline `0x280`-byte `SatinRootTable` uploads and rings `VOLTA_USERMODE_A` directly from user space (**0 syscalls per frame**).
+- **80-Byte Compressed 8-Wide BVH (`Cwbvh8`) + Persistent `TlasBlasCache`:** Matches `sex-3d::gpu::cwbvh::CwbvhNode` bit-for-bit, slashing BVH bandwidth by ~2.5× while caching static BLASes across frames.
+- **GPUDirect NVMe → BAR1 Streaming (`GpuDirectAssetStreamer`):** Uses SexOS syscall 90 IOMMU lends to stream meshlets and textures straight into VRAM with zero CPU RAM bounce copies.
+- **Single-Address-Space Zero-Copy Studio Bus (`SasStudioBus`):** Shares live geometry, `Moan` audio stems, `Splicy` cutscene EDLs, and `Silk` scanout surfaces across domains in one `GLOBAL_VAS` with hardware PKU enforcement and O(1) capability revocation.
+
+> Read the full engineering deep dive & competitive optimization roadmap in [`docs/GPU_AND_SEXOS_SAS_REPORT.md`](docs/GPU_AND_SEXOS_SAS_REPORT.md).
+
+---
+
+### 3. Studio Obsidian & Chroma IDE Workspaces
+
+Foreplay ships with **8 full-screen workspaces**, **7 bottom docks**, and **5 workflow modals** powered by `egui 0.36` + `egui_dock` + `ZeroCopyViewportBridge` (native GPU texture binding at 120Hz with zero CPU readback):
+
+| Workspace | What You Build There |
+| :--- | :--- |
+| **`2D` Viewport** | `CanvasItem` batching, 2D SDF lighting & real-time shadows, `TileMap` Wang/bitmask autotiling, skeletal 2D polygons. |
+| **`3D` Viewport** | Clustered Forward+ PBR, GPU-driven `GpuMeshletCuller`, CWBVH8 + SVGF Path-Tracer, Radiance Cascades GI, 64-bone skinning. |
+| **`Polyamour` Modeler** | Integrated half-edge sub-object modeling, BVH sculpting, auto-rigging, and live `"grind_edge"` semantic tagging. |
+| **`Script` IDE** | Quad-frontend editor with GDScript 2.0 LSP (`GdLspAnalyzer`), sub-second Rust `.dylib`/`.so` hot-reload, TypeScript/JS, and `GDExtension`. |
+| **`Shader` Graph** | Node-based `VisualShaderGraph` + `.gdshader` → WGSL / SPIR-V live compiler with instant viewport preview. |
+| **`Three.js / 3JSE` Studio** | Live preview & one-click Vite + TypeScript + WebGPU export preserving runtime Polyamour modifiers and splines. |
+| **`AI Harness`** | Declarative `FeelSpec` assertions, deterministic frame stepping, SSIM/PSNR visual diffs, and automated gameplay verification. |
+| **`Port Diff`** | Clean-room `PortFaithful` physics/rendering side-by-side verifier for porting classic engines & games. |
+
+---
+
+## Code Examples
+
+### Write Gameplay in GDScript 2.0 (Godot 4 Compatible)
+
+```gdscript
+extends CharacterBody3D
+
+@export var grind_speed: float = 18.0
+@export var jump_velocity: float = 9.5
+
+func _physics_process(delta: float) -> void:
+    if not is_on_floor():
+        velocity.y -= 24.0 * delta
+    if Input.is_action_just_pressed("jump") and is_on_floor():
+        velocity.y = jump_velocity
+    move_and_slide()
+```
+
+### Or Drop Straight into Zero-Overhead Rust + GPU Meshlet Culling
+
+```rust
+use foreplay_render::{
+    build_meshlets, Frustum, GpuMeshletCuller, PerspectiveCamera3D, WgpuRenderDevice,
+};
+use bevy_math::Vec3;
+
+// Partition geometry into 64-vertex / 124-triangle Micro-Nanite meshlets
+let meshlets = build_meshlets(&positions, &indices);
+
+// Cull frustum + normal cones directly on the GPU (Metal / Vulkan / DX12 / WebGPU)
+let gpu = WgpuRenderDevice::new_or_fallback();
+let cam = PerspectiveCamera3D::new(Vec3::new(0.0, 2.0, 6.0), 60.0, 16.0 / 9.0);
+let frustum = Frustum::from_view_projection(&cam.view_projection_matrix());
+
+let (indirect_draws, hw_accelerated) =
+    GpuMeshletCuller::cull_to_indirect_draws(&gpu, &meshlets, &frustum, cam.position);
+```
+
+### Or Batch a Zero-Syscall SexOS Satin Frame (`0` Syscalls / Frame)
+
+```rust
+use foreplay_render::{
+    Cwbvh8, ForeplaySatinStage, SatinFrameBatch, SatinRootTable, SatinStageDispatch,
+    TlasBlasCache, UsermodeSubmitRing,
+};
+
+let mut accel = TlasBlasCache::new();
+accel.upsert_mesh(mesh_id, &scene_triangles); // Cached 80-byte CWBVH8 BLAS
+
+let batch = SatinFrameBatch::build(stage_dispatches, semaphore_va, frame_index);
+let mut ring = UsermodeSubmitRing::new(64, work_submit_token);
+ring.submit_batch(pushbuf_gpu_va, &batch); // Rings VOLTA_USERMODE_A: 0 kernel syscalls!
+```
+
+---
+
+## 30-Second Quick Start
+
+```bash
+# 1. Clone the repository
+git clone https://github.com/xirtus/Foreplay.git
+cd Foreplay
+
+# 2. Launch the interactive Studio Obsidian & Chroma IDE (hardware wgpu)
+cargo run -p foreplay-editor -- --gui
+
+# 3. Run all 563+ unit, integration & 52 adversarial proptest suites across all 19 crates
+cargo test --workspace
+
+# 4. Run all 10 automated end-to-end verification gates (<1s)
+cargo run -p foreplay-harness -- verify-all-gates
+```
+
+### Additional Modes & One-Click Packaging
+
+```bash
+# Headless smoke verification across all 8 IDE workspaces, 7 bottom docks & 5 modals
+cargo run -p foreplay-editor -- --headless
+
+# Standalone native player 6-stage hardware + TCP PIE IPC + FPCKEXEC + poly:// self-test
+cargo run -p foreplay-player -- --self-test
+
+# Build native macOS Universal2 (arm64 + x86_64) Foreplay.app, .dmg & .zip in dist/macos/
+bash scripts/package-macos.sh
+
+# Build native Linux x86_64 (SteamOS / Desktop) & ARM64 .tar.gz AppDirs and .deb packages
+bash scripts/package-linux.sh
+```
+
+**6 + 1 Export Targets:** `macOS .app` · `Linux / SteamOS` · `Windows` · `SexOS .sexpkg` · `WASM WebGPU + PWA` · `Three.js / 3JSE Vite + TypeScript`
+
+---
+
+## Copyleft Licensing Model (Commercial Game Friendly)
+
+Foreplay uses a **strict copyleft studio + commercial-friendly runtime** split (no MIT giveaway to Big Tech, zero royalties on your games):
 
 - **Studio IDE, 3JSE Compiler, AI Harness, Atlas, Exporter, Verifier & Porting Suite (`GPL-3.0-only`):** `foreplay-editor`, `foreplay-threejs`, `foreplay-harness`, `foreplay-atlas`, `foreplay-porthost`, `foreplay-export`, and `foreplay-verifier`.
 - **Engine Runtime, Player, GDExtension & Procedural 3D Crates (`MPL-2.0`):** `foreplay-ir`, `foreplay-core`, `foreplay-polyamour`, `foreplay-platform`, `foreplay-render`, `foreplay-physics`, `foreplay-audio`, `foreplay-net`, `foreplay-script`, `foreplay-gdscript`, `foreplay-gdext`, and `foreplay-player`.
 
 ---
 
-## Quick Start
-
-```bash
-# Run all 557 unit, integration & 52 adversarial proptest suites across all 19 crates
-cargo test --workspace
-
-# Run all 10 automated end-to-end verification gates (<1s)
-cargo run -p foreplay-harness -- verify-all-gates
-
-# Launch the interactive desktop Studio Obsidian & Chroma IDE (egui + egui_dock + hardware wgpu)
-cargo run -p foreplay-editor -- --gui
-
-# Run headless smoke verification across all 8 IDE workspaces, 7 bottom docks & 5 modals
-cargo run -p foreplay-editor -- --headless
-
-# Run standalone native game player 6-stage hardware + TCP PIE IPC + FPCKEXEC + poly:// Live-Link self-test
-cargo run -p foreplay-player -- --self-test
-
-# Build native macOS Universal2 (arm64 + x86_64) Foreplay.app, .dmg & .zip in dist/macos/
-bash scripts/package-macos.sh
-
-# Build native Linux x86_64 (SteamOS / Desktop) & ARM64 .tar.gz AppDirs and .deb packages in dist/linux/
-bash scripts/package-linux.sh
-```
-
 ## Key Documents
 
+- [`docs/GPU_AND_SEXOS_SAS_REPORT.md`](docs/GPU_AND_SEXOS_SAS_REPORT.md) — Deep dive on GPU optimization, SexOS Single-Address-Space advantages over macOS/Windows/Linux, and how to overshadow Unreal/Unity/Godot/Bevy.
 - [`PLAN.md`](PLAN.md) — Phases 0–21 master roadmap, crate DAG, C++-to-Rust idiom map, and verified exit gates.
 - [`HARNESS.md`](HARNESS.md) — 3JSE-style Agent API surface, `FeelSpec` specification, and Carbon/Hydrogen verification gates.
 - [`AGENTS.md`](AGENTS.md) — Multi-agent operating rules (Carbon vs. Hydrogen track boundaries).

@@ -219,6 +219,323 @@ pub fn cull_meshlets(meshlets: &[Meshlet], frustum: &Frustum, camera_pos: Vec3) 
     visible
 }
 
+// ============================================================================
+// GPU-Driven Indirect Meshlet Culling (`wgpu` Compute + CPU Parity)
+// ============================================================================
+
+/// GPU-packed meshlet culling descriptor (48 bytes, 16-byte aligned for WGSL).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct GpuMeshletBounds {
+    /// xyz = bounding sphere center, w = radius
+    pub sphere: [f32; 4],
+    /// xyz = normal cone axis, w = normal cone cutoff
+    pub cone: [f32; 4],
+    /// x = index_count, y = first_index, z = vertex_offset, w = meshlet_id
+    pub draw_info: [u32; 4],
+}
+
+/// Hardware `DrawIndexedIndirectArgs` layout (20 bytes, matches Vulkan/Metal/DX12/WebGPU).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct GpuDrawIndexedIndirect {
+    pub index_count: u32,
+    pub instance_count: u32,
+    pub first_index: u32,
+    pub base_vertex: i32,
+    pub first_instance: u32,
+}
+
+/// Uniform parameters for GPU meshlet frustum + normal-cone culling (128 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct GpuMeshletCullUniforms {
+    /// 6 frustum planes `[nx, ny, nz, d]`
+    pub planes: [[f32; 4]; 6],
+    /// xyz = camera_pos, w = meshlet_count as f32
+    pub camera_and_count: [f32; 4],
+    /// x = meshlet_count, y..w = padding
+    pub counts: [u32; 4],
+}
+
+/// WGSL `@compute @workgroup_size(64, 1, 1)` GPU-driven frustum + normal-cone meshlet culler.
+///
+/// Compacts visible meshlets into an indirect draw buffer (`GpuDrawIndexedIndirect`)
+/// using an atomic draw counter so the CPU issues a single `multi_draw_indexed_indirect_count`
+/// (or Satin GPFIFO indirect dispatch) regardless of scene triangle count.
+pub const WGSL_MESHLET_CULL_COMPUTE: &str = r#"
+struct GpuMeshletBounds {
+    sphere: vec4<f32>,
+    cone: vec4<f32>,
+    draw_info: vec4<u32>,
+};
+
+struct GpuDrawIndexedIndirect {
+    index_count: u32,
+    instance_count: u32,
+    first_index: u32,
+    base_vertex: i32,
+    first_instance: u32,
+};
+
+struct CullUniforms {
+    planes: array<vec4<f32>, 6>,
+    camera_and_count: vec4<f32>,
+    counts: vec4<u32>,
+};
+
+@group(0) @binding(0) var<uniform> u_cull: CullUniforms;
+@group(0) @binding(1) var<storage, read> meshlets: array<GpuMeshletBounds>;
+@group(0) @binding(2) var<storage, read_write> out_draws: array<GpuDrawIndexedIndirect>;
+@group(0) @binding(3) var<storage, read_write> visible_count: atomic<u32>;
+
+@compute @workgroup_size(64, 1, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let idx = gid.x;
+    if (idx >= u_cull.counts.x) {
+        return;
+    }
+
+    let m = meshlets[idx];
+    let center = m.sphere.xyz;
+    let radius = m.sphere.w;
+
+    // 1. Frustum sphere rejection against 6 clip planes
+    for (var p: u32 = 0u; p < 6u; p = p + 1u) {
+        let plane = u_cull.planes[p];
+        let dist = dot(plane.xyz, center) + plane.w;
+        if (dist < -radius) {
+            return;
+        }
+    }
+
+    // 2. Normal-cone backface cluster culling
+    let cutoff = m.cone.w;
+    if (cutoff > 0.0) {
+        let to_cam = u_cull.camera_and_count.xyz - center;
+        let dist = length(to_cam);
+        if (dist > radius) {
+            let to_cam_dir = to_cam / dist;
+            let sin_cutoff = sqrt(max(1.0 - cutoff * cutoff, 0.0));
+            let threshold = -sin_cutoff * (radius / dist) - 0.01;
+            let ndot = dot(to_cam_dir, m.cone.xyz);
+            if (ndot < threshold && ndot < 0.0) {
+                return;
+            }
+        }
+    }
+
+    // 3. Compact visible meshlet into indirect draw argument buffer
+    let slot = atomicAdd(&visible_count, 1u);
+    out_draws[slot] = GpuDrawIndexedIndirect(
+        m.draw_info.x,
+        1u,
+        m.draw_info.y,
+        i32(m.draw_info.z),
+        m.draw_info.w,
+    );
+}
+"#;
+
+/// Convert CPU `Meshlet` clusters into GPU-aligned `GpuMeshletBounds`.
+#[must_use]
+pub fn pack_gpu_meshlets(meshlets: &[Meshlet]) -> Vec<GpuMeshletBounds> {
+    let mut packed = Vec::with_capacity(meshlets.len());
+    let mut running_index = 0u32;
+    for (i, m) in meshlets.iter().enumerate() {
+        let index_count = (m.triangles.len() * 3) as u32;
+        packed.push(GpuMeshletBounds {
+            sphere: [m.center.x, m.center.y, m.center.z, m.radius],
+            cone: [m.axis.x, m.axis.y, m.axis.z, m.cutoff],
+            draw_info: [index_count, running_index, 0, i as u32],
+        });
+        running_index = running_index.saturating_add(index_count);
+    }
+    packed
+}
+
+/// Hardware GPU-driven meshlet culler with transparent CPU fallback parity.
+#[derive(Debug, Default)]
+pub struct GpuMeshletCuller;
+
+impl GpuMeshletCuller {
+    /// Cull packed meshlets on the GPU using `WGSL_MESHLET_CULL_COMPUTE` (Metal/Vulkan/DX12),
+    /// or fall back deterministically to CPU if `device` has no hardware adapter.
+    #[must_use]
+    pub fn cull_to_indirect_draws(
+        device_wrap: &crate::WgpuRenderDevice,
+        meshlets: &[Meshlet],
+        frustum: &Frustum,
+        camera_pos: Vec3,
+    ) -> (Vec<GpuDrawIndexedIndirect>, bool) {
+        if meshlets.is_empty() {
+            return (Vec::new(), device_wrap.is_hardware_accelerated());
+        }
+
+        let packed = pack_gpu_meshlets(meshlets);
+        if let (Some(device), Some(queue)) = (device_wrap.device(), device_wrap.queue()) {
+            if let Some(draws) =
+                Self::dispatch_wgpu_cull(device, queue, &packed, frustum, camera_pos)
+            {
+                return (draws, true);
+            }
+        }
+
+        // Deterministic CPU fallback matching GPU shader math
+        let visible_ids = cull_meshlets(meshlets, frustum, camera_pos);
+        let draws = visible_ids
+            .into_iter()
+            .map(|id| {
+                let b = packed[id];
+                GpuDrawIndexedIndirect {
+                    index_count: b.draw_info[0],
+                    instance_count: 1,
+                    first_index: b.draw_info[1],
+                    base_vertex: b.draw_info[2] as i32,
+                    first_instance: b.draw_info[3],
+                }
+            })
+            .collect();
+        (draws, false)
+    }
+
+    fn dispatch_wgpu_cull(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        packed: &[GpuMeshletBounds],
+        frustum: &Frustum,
+        camera_pos: Vec3,
+    ) -> Option<Vec<GpuDrawIndexedIndirect>> {
+        use wgpu::util::DeviceExt;
+
+        let mut planes = [[0.0f32; 4]; 6];
+        for (i, p) in frustum.planes.iter().enumerate() {
+            planes[i] = [p.normal.x, p.normal.y, p.normal.z, p.distance];
+        }
+        let uniforms = GpuMeshletCullUniforms {
+            planes,
+            camera_and_count: [camera_pos.x, camera_pos.y, camera_pos.z, packed.len() as f32],
+            counts: [packed.len() as u32, 0, 0, 0],
+        };
+
+        let uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("meshlet_cull_uniforms"),
+            contents: bytemuck::bytes_of(&uniforms),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let meshlet_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("meshlet_bounds_in"),
+            contents: bytemuck::cast_slice(packed),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+
+        let draw_bytes = (packed.len() * std::mem::size_of::<GpuDrawIndexedIndirect>()) as u64;
+        let out_draws_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("meshlet_draws_out"),
+            size: draw_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let count_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("meshlet_visible_count"),
+            contents: bytemuck::bytes_of(&0u32),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        });
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("wgsl_meshlet_cull"),
+            source: wgpu::ShaderSource::Wgsl(WGSL_MESHLET_CULL_COMPUTE.into()),
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("meshlet_cull_pipeline"),
+            layout: None,
+            module: &shader,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("meshlet_cull_bg"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: meshlet_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: out_draws_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: count_buf.as_entire_binding(),
+                },
+            ],
+        });
+
+        let staging_count = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("meshlet_count_readback"),
+            size: 4,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let staging_draws = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("meshlet_draws_readback"),
+            size: draw_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("meshlet_cull_encoder"),
+        });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("meshlet_cull_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &bind_group, &[]);
+            let groups = (packed.len() as u32).div_ceil(64);
+            pass.dispatch_workgroups(groups, 1, 1);
+        }
+        encoder.copy_buffer_to_buffer(&count_buf, 0, &staging_count, 0, 4);
+        encoder.copy_buffer_to_buffer(&out_draws_buf, 0, &staging_draws, 0, draw_bytes);
+        queue.submit(Some(encoder.finish()));
+
+        let count_slice = staging_count.slice(..);
+        let draws_slice = staging_draws.slice(..);
+        let (tx1, rx1) = std::sync::mpsc::channel();
+        let (tx2, rx2) = std::sync::mpsc::channel();
+        count_slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx1.send(r);
+        });
+        draws_slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx2.send(r);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        rx1.recv().ok()?.ok()?;
+        rx2.recv().ok()?.ok()?;
+
+        let visible_len = {
+            let view = count_slice.get_mapped_range().ok()?;
+            u32::from_ne_bytes([view[0], view[1], view[2], view[3]]) as usize
+        };
+        let draws = {
+            let view = draws_slice.get_mapped_range().ok()?;
+            let all: &[GpuDrawIndexedIndirect] = bytemuck::cast_slice(&view);
+            all[..visible_len.min(all.len())].to_vec()
+        };
+        staging_count.unmap();
+        staging_draws.unmap();
+        Some(draws)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,5 +608,34 @@ mod tests {
         let behind_cam_pos = Vec3::new(0.0, 0.0, -5.0);
         let behind_visible = cull_meshlets(&meshlets, &frustum, behind_cam_pos);
         assert_eq!(behind_visible.len(), 0, "Backfacing meshlet should be culled by normal cone");
+    }
+
+    #[test]
+    fn gpu_meshlet_culler_matches_cpu_parity() {
+        let positions = vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ];
+        let indices = vec![0, 1, 2];
+        let meshlets = build_meshlets(&positions, &indices);
+
+        let mut cam = crate::PerspectiveCamera3D::new(Vec3::new(0.0, 0.0, 5.0), 60.0, 1.0);
+        cam.look_at(Vec3::ZERO, Vec3::Y);
+        let frustum = Frustum::from_view_projection(&cam.view_projection_matrix());
+
+        let device = crate::WgpuRenderDevice::new_or_fallback();
+        let (front_draws, _hw) =
+            GpuMeshletCuller::cull_to_indirect_draws(&device, &meshlets, &frustum, cam.position);
+        assert_eq!(front_draws.len(), 1);
+        assert_eq!(front_draws[0].index_count, 3);
+
+        let (back_draws, _) = GpuMeshletCuller::cull_to_indirect_draws(
+            &device,
+            &meshlets,
+            &frustum,
+            Vec3::new(0.0, 0.0, -5.0),
+        );
+        assert_eq!(back_draws.len(), 0);
     }
 }

@@ -6,6 +6,7 @@ pub mod meshlet;
 pub mod pbr_gi;
 pub mod perceptual;
 pub mod pipeline;
+pub mod sexos_gpu;
 pub mod shader;
 pub mod textures;
 pub mod wgpu_backend;
@@ -24,7 +25,17 @@ pub use gpu_pathtracer::{
     GpuBvhNode, GpuComputePathTracer, GpuPathCamera, GpuPathScene, GpuPathTraceOutput,
     GpuPathTriangle,
 };
-pub use meshlet::{build_meshlets, cull_meshlets, Meshlet, MAX_MESHLET_TRIANGLES, MAX_MESHLET_VERTICES};
+pub use meshlet::{
+    build_meshlets, cull_meshlets, pack_gpu_meshlets, GpuDrawIndexedIndirect, GpuMeshletBounds,
+    GpuMeshletCullUniforms, GpuMeshletCuller, Meshlet, MAX_MESHLET_TRIANGLES,
+    MAX_MESHLET_VERTICES, WGSL_MESHLET_CULL_COMPUTE,
+};
+pub use sexos_gpu::{
+    Aabb3, CachedBlas, Cwbvh8, Cwbvh8Node, Cwbvh8Stats, DirectAssetKind, DirectTransferRecord,
+    ForeplaySatinStage, GpuDirectAssetStreamer, IommuLendState, SasSharedCapability, SasStudioBus,
+    SatinFrameBatch, SatinRootTable, SatinStageDispatch, StudioPeer, TlasBlasCache,
+    TlasInstanceDesc, TlasSyncStats, UsermodeSubmitRing,
+};
 pub use pbr_gi::{
     agx_tonemap_srgb, render_shaded_pbr_viewport_rgba8, PbrMaterialDesc, PbrViewportParams,
     RadianceCascade2D, RenderTriangleMesh, VoxelGiGrid,
