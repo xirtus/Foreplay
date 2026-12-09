@@ -9,6 +9,7 @@ pub mod pipeline;
 pub mod sexos_gpu;
 pub mod shader;
 pub mod textures;
+pub mod wavefront_restir;
 pub mod wgpu_backend;
 pub mod zero_copy_viewport;
 
@@ -44,6 +45,11 @@ pub use perceptual::{compute_psnr_rgba8, compute_ssim_rgba8};
 pub use pipeline::{cull_aabbs_frustum, EmissionShape, Frustum, GpuParticles3DSim, Particle3D, Plane, ViewportDebugDraw};
 pub use shader::{compile_gdshader_to_wgsl, ShaderCompileError, ShaderType, ShaderUniform, UniformHint, UniformType, VisualShaderGraph, VisualShaderNode};
 pub use textures::{DecodedTexture, GpuTexture, MipFilter, TextureAssetLoader, TextureError};
+pub use wavefront_restir::{
+    RestirConfig, RestirLight, RestirReservoir, WavefrontFrameResult, WavefrontHit, WavefrontRay,
+    WavefrontRestirEngine, WavefrontUniforms, WGSL_RESTIR_DI_INITIAL_TEMPORAL_COMPUTE,
+    WGSL_RESTIR_DI_SPATIAL_RESOLVE_COMPUTE, WGSL_WF_INTERSECT_COMPUTE, WGSL_WF_RAYGEN_COMPUTE,
+};
 pub use wgpu_backend::{
     ComputeParticle3D, HardwareBonePalette, HardwareDrawItem3D, HardwareFrameOutput,
     HardwareLight3D, HardwareLightType, HardwareVertex3D, RenderHardwareError, WgpuFrameTelemetry,
