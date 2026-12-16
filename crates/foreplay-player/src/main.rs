@@ -18,6 +18,7 @@
 
 mod fernbank_enemies;
 mod fernbank_grade;
+#[allow(dead_code)]
 mod fernbank_hud;
 #[allow(dead_code)]
 mod fernbank_micro_realism;
@@ -28,6 +29,8 @@ mod fernbank_vehicles;
 mod fernbank_vfx_pass;
 #[allow(dead_code)]
 mod fernbank_waterfall;
+#[allow(dead_code)]
+mod fernbank_world_population;
 #[allow(dead_code)]
 mod fernbank_world_props;
 #[allow(dead_code)]

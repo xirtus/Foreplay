@@ -5,7 +5,8 @@
 //! so typography and the 1P tactical crosshair remain razor-sharp after the
 //! Fernbank lens/grade shader. Track H (`--hyper`) never invokes this module.
 
-use egui::{Align2, Color32, FontId, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
+use crate::fernbank_zones::FernbankZone;
+use egui::{Align2, Color32, FontId, Id, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use foreplay_player::fernbank_brand::FernbankBrandTokens;
 
 /// Brand chip label shown in the top-right Fernbank HUD pill.
@@ -155,6 +156,30 @@ fn with_alpha(color: Color32, alpha: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
 }
 
+/// Live player spatial context passed to [`paint_fernbank_hud_with_actions`]
+/// for the GTA/RAGE-style directional compass bar and 2D mini-island radar.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FernbankHudNavContext {
+    pub player_pos: [f32; 3],
+    pub player_yaw_rad: f32,
+}
+
+impl Default for FernbankHudNavContext {
+    fn default() -> Self {
+        Self {
+            player_pos: [0.0, 2.0, 0.0],
+            player_yaw_rad: 0.0,
+        }
+    }
+}
+
+/// Interactive output returned by [`paint_fernbank_hud_with_actions`] when the
+/// player clicks a zone card or radar pin in the 6-zone fast-travel map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FernbankHudOutput {
+    pub clicked_zone: Option<usize>,
+}
+
 /// Paints the Obsidian/Emerald glass Fernbank Live Gameplay HUD directly on the
 /// root `egui::Painter` so no widgets intercept mouse/keyboard gameplay input.
 pub fn paint_fernbank_hud(ui: &egui::Ui, state: &FernbankHudState) {
@@ -168,16 +193,29 @@ pub fn paint_fernbank_hud_with_extras(
     state: &FernbankHudState,
     extras: &FernbankHudExtras,
 ) {
+    let _ = paint_fernbank_hud_with_actions(ui, state, extras, None);
+}
+
+/// Paints the Fernbank Live Gameplay HUD, directional compass bar, and optional
+/// clickable 6-zone showcase map + mini-island radar, returning any clicked zone
+/// index (`0..6`) for instant fast-travel.
+pub fn paint_fernbank_hud_with_actions(
+    ui: &egui::Ui,
+    state: &FernbankHudState,
+    extras: &FernbankHudExtras,
+    nav: Option<&FernbankHudNavContext>,
+) -> FernbankHudOutput {
+    let mut output = FernbankHudOutput::default();
     if !state.show_hud {
-        return;
+        return output;
     }
     let rect = ui.max_rect();
     if !rect.is_finite() || rect.width() <= 1.0 || rect.height() <= 1.0 {
-        return;
+        return output;
     }
 
     let tokens = FernbankBrandTokens::default();
-    let painter = ui.painter();
+    let nav_ctx = nav.copied().unwrap_or_default();
 
     let active_ads = extras
         .voyager_optic
@@ -185,24 +223,27 @@ pub fn paint_fernbank_hud_with_extras(
         .unwrap_or(0.0);
     if let Some((optic_kind, ads_blend)) = extras.voyager_optic {
         if ads_blend > 0.02 {
-            paint_voyager_optic_reticle(painter, rect, optic_kind, ads_blend, &tokens);
+            paint_voyager_optic_reticle(ui.painter(), rect, optic_kind, ads_blend, &tokens);
         }
     }
 
-    paint_top_right_badge(painter, rect, state, &tokens);
+    paint_top_right_badge(ui.painter(), rect, state, &tokens);
     if rect.width() >= 1120.0 {
-        paint_top_center_zone_strip(painter, rect, state.zone_name, &tokens);
+        paint_top_center_zone_strip(ui.painter(), rect, state.zone_name, &tokens);
+        paint_top_compass_bar(ui.painter(), rect, state.zone_name, &nav_ctx, &tokens);
     }
     if state.first_person && active_ads <= 0.35 {
-        paint_first_person_crosshair(painter, rect.center(), &tokens);
+        paint_first_person_crosshair(ui.painter(), rect.center(), &tokens);
     }
     if let Some(mode_text) = state.mode_pill.as_deref().filter(|s| !s.is_empty()) {
-        paint_mode_pill(painter, rect, mode_text, &tokens);
+        paint_mode_pill(ui.painter(), rect, mode_text, &tokens);
     }
     if extras.show_zone_map {
-        paint_zone_map_overlay(painter, rect, state.zone_name, &tokens);
+        output.clicked_zone =
+            paint_zone_map_overlay(ui, rect, state.zone_name, &nav_ctx, &tokens);
     }
-    paint_bottom_key_hints(painter, rect, &tokens);
+    paint_bottom_key_hints(ui.painter(), rect, &tokens);
+    output
 }
 
 const TOP_RIGHT_BADGE_MARGIN_X: f32 = 16.0;
@@ -554,81 +595,401 @@ fn paint_top_center_zone_strip(
     }
 }
 
-fn paint_zone_map_overlay(
+fn wrap_angle_pi(angle: f32) -> f32 {
+    let mut a = (angle + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+        - std::f32::consts::PI;
+    if !a.is_finite() {
+        a = 0.0;
+    }
+    a
+}
+
+fn zone_compass_name(zone: FernbankZone) -> &'static str {
+    match zone {
+        FernbankZone::CoastalBay => "Bay",
+        FernbankZone::WaterfallCliff => "Waterfall",
+        FernbankZone::VoyagerArena => "Voyager",
+        FernbankZone::CitySampleHighway => "Highway",
+        FernbankZone::XTrickyPeak => "X-Tricky",
+        FernbankZone::SkatePlaza => "Skate",
+    }
+}
+
+fn zone_accent_color32(zone: FernbankZone) -> Color32 {
+    let [r, g, b, _] = zone.waypoint().accent_rgba;
+    Color32::from_rgb(
+        (r.clamp(0.0, 1.0) * 255.0) as u8,
+        (g.clamp(0.0, 1.0) * 255.0) as u8,
+        (b.clamp(0.0, 1.0) * 255.0) as u8,
+    )
+}
+
+fn zone_horizontal_distance_m(player_pos: [f32; 3], target_pos: [f32; 3]) -> i32 {
+    let dx = target_pos[0] - player_pos[0];
+    let dz = target_pos[2] - player_pos[2];
+    let dist = dx.hypot(dz);
+    if dist.is_finite() {
+        dist.round() as i32
+    } else {
+        0
+    }
+}
+
+fn top_compass_bar_rect(rect: Rect) -> Rect {
+    let bar_w = 340.0_f32.min((rect.width() - 920.0).max(276.0));
+    let bar_h = 28.0;
+    let min_x = (rect.center().x - bar_w * 0.5).max(rect.left() + 502.0);
+    let min_y = rect.top() + TOP_RIGHT_BADGE_TOP_Y + 30.0;
+    Rect::from_min_size(pos2(min_x, min_y), vec2(bar_w, bar_h))
+}
+
+/// Paints a sleek GTA/RAGE-style directional compass strip at top-center showing
+/// cardinal directions (`N / E / S / W`) and live bearing markers to all 6 zones
+/// with distance in meters.
+pub fn paint_top_compass_bar(
     painter: &egui::Painter,
     rect: Rect,
     active_zone_name: &str,
+    nav: &FernbankHudNavContext,
     tokens: &FernbankBrandTokens,
 ) {
-    let panel_w = (rect.width() - 64.0).clamp(320.0, 760.0);
-    let panel_h = (rect.height() - 140.0).clamp(240.0, 390.0);
-    let panel_rect = Rect::from_center_size(rect.center(), vec2(panel_w, panel_h));
+    let bar_rect = top_compass_bar_rect(rect);
+    let radius = 12.0;
 
     painter.rect_filled(
-        rect,
-        0.0,
-        Color32::from_rgba_unmultiplied(8, 12, 14, 138),
+        bar_rect.translate(vec2(0.0, 2.0)),
+        radius,
+        Color32::from_black_alpha(64),
     );
-    painter.rect_filled(
-        panel_rect.translate(vec2(0.0, 6.0)),
-        14.0,
-        Color32::from_black_alpha(120),
-    );
-    painter.rect_filled(panel_rect, 14.0, with_alpha(tokens.bg_obsidian, 242));
+    painter.rect_filled(bar_rect, radius, with_alpha(tokens.surface_glass, 218));
     painter.rect_stroke(
-        panel_rect,
-        14.0,
-        Stroke::new(1.2, with_alpha(tokens.accent_fern, 165)),
+        bar_rect,
+        radius,
+        Stroke::new(1.0, with_alpha(tokens.gallery.frame_border_idle, 180)),
         StrokeKind::Inside,
     );
 
-    painter.text(
-        pos2(panel_rect.left() + 20.0, panel_rect.top() + 22.0),
-        Align2::LEFT_CENTER,
-        "FERNBANK 6-ZONE SHOWCASE NAVIGATOR",
-        FontId::proportional(14.5),
-        tokens.accent_fern,
-    );
-    painter.text(
-        pos2(panel_rect.right() - 20.0, panel_rect.top() + 22.0),
-        Align2::RIGHT_CENTER,
-        "F5 - F10 FAST TRAVEL",
-        FontId::monospace(11.0),
-        tokens.text_muted,
+    let cx = bar_rect.center().x;
+    let cy = bar_rect.center().y;
+    let half_w = (bar_rect.width() * 0.5 - 14.0).max(40.0);
+    let half_fov = 75.0_f32.to_radians();
+
+    // Center lubber caret.
+    painter.line_segment(
+        [pos2(cx, bar_rect.top() + 2.0), pos2(cx, bar_rect.top() + 6.0)],
+        Stroke::new(1.5, tokens.accent_fern),
     );
 
-    let cols = 3usize;
-    let rows = 2usize;
+    let cardinals: [(&str, f32); 8] = [
+        ("N", 0.0),
+        ("NE", std::f32::consts::FRAC_PI_4),
+        ("E", std::f32::consts::FRAC_PI_2),
+        ("SE", 3.0 * std::f32::consts::FRAC_PI_4),
+        ("S", std::f32::consts::PI),
+        ("SW", -3.0 * std::f32::consts::FRAC_PI_4),
+        ("W", -std::f32::consts::FRAC_PI_2),
+        ("NW", -std::f32::consts::FRAC_PI_4),
+    ];
+    for (label, angle) in cardinals {
+        let rel = wrap_angle_pi(angle - nav.player_yaw_rad);
+        if rel.abs() <= half_fov {
+            let x = cx + (rel / half_fov) * half_w;
+            let is_primary = label.len() == 1;
+            painter.text(
+                pos2(x, bar_rect.top() + 9.0),
+                Align2::CENTER_CENTER,
+                label,
+                FontId::monospace(if is_primary { 10.0 } else { 8.5 }),
+                if is_primary {
+                    tokens.text_primary
+                } else {
+                    tokens.text_muted
+                },
+            );
+        }
+    }
+
+    // Plot live bearing markers for all 6 zones.
+    for (idx, zone) in FernbankZone::ALL.iter().enumerate() {
+        let wp = zone.waypoint();
+        let dx = wp.spawn_pos[0] - nav.player_pos[0];
+        let dz = wp.spawn_pos[2] - nav.player_pos[2];
+        let dist_m = zone_horizontal_distance_m(nav.player_pos, wp.spawn_pos);
+        let bearing = dx.atan2(-dz);
+        let rel = wrap_angle_pi(bearing - nav.player_yaw_rad);
+        let accent = zone_accent_color32(*zone);
+        let active = is_active_zone(&FERNBANK_SHOWCASE_ZONES[idx], active_zone_name);
+
+        if rel.abs() <= half_fov {
+            let x = cx + (rel / half_fov) * half_w;
+            let marker_y = cy + 5.5;
+            painter.circle_filled(pos2(x, marker_y - 5.5), 2.3, accent);
+            let tag = format!("{} {}m", zone_compass_name(*zone), dist_m);
+            painter.text(
+                pos2(x, marker_y + 2.5),
+                Align2::CENTER_CENTER,
+                tag,
+                FontId::monospace(8.5),
+                if active { tokens.accent_amber } else { accent },
+            );
+        } else {
+            // Edge pip so off-axis zones remain easy to locate by turning left/right.
+            let edge_x = if rel < 0.0 {
+                bar_rect.left() + 8.0
+            } else {
+                bar_rect.right() - 8.0
+            };
+            painter.circle_filled(pos2(edge_x, cy + 4.0), 2.0, with_alpha(accent, 190));
+        }
+    }
+}
+
+fn project_world_to_radar(world_x: f32, world_z: f32, radar_rect: Rect) -> Pos2 {
+    // Covers all 6 zones: Highway (-160, 110), Skate (-95, -130), Bay (0, 0),
+    // Waterfall/Voyager (140, -90), X-Tricky (220, 180).
+    let min_x = -210.0_f32;
+    let max_x = 270.0_f32;
+    let min_z = -180.0_f32;
+    let max_z = 230.0_f32;
+    let u = ((world_x - min_x) / (max_x - min_x)).clamp(0.05, 0.95);
+    let v = ((world_z - min_z) / (max_z - min_z)).clamp(0.05, 0.95);
+    pos2(
+        radar_rect.left() + u * radar_rect.width(),
+        radar_rect.top() + v * radar_rect.height(),
+    )
+}
+
+fn paint_zone_map_overlay(
+    ui: &egui::Ui,
+    rect: Rect,
+    active_zone_name: &str,
+    nav: &FernbankHudNavContext,
+    tokens: &FernbankBrandTokens,
+) -> Option<usize> {
+    let mut clicked_zone: Option<usize> = None;
+    let panel_w = (rect.width() - 48.0).clamp(520.0, 920.0);
+    let panel_h = (rect.height() - 120.0).clamp(320.0, 440.0);
+    let panel_rect = Rect::from_center_size(rect.center(), vec2(panel_w, panel_h));
+
+    {
+        let painter = ui.painter();
+        painter.rect_filled(
+            rect,
+            0.0,
+            Color32::from_rgba_unmultiplied(8, 12, 14, 138),
+        );
+        painter.rect_filled(
+            panel_rect.translate(vec2(0.0, 6.0)),
+            14.0,
+            Color32::from_black_alpha(120),
+        );
+        painter.rect_filled(panel_rect, 14.0, with_alpha(tokens.bg_obsidian, 242));
+        painter.rect_stroke(
+            panel_rect,
+            14.0,
+            Stroke::new(1.2, with_alpha(tokens.accent_fern, 165)),
+            StrokeKind::Inside,
+        );
+
+        painter.text(
+            pos2(panel_rect.left() + 20.0, panel_rect.top() + 22.0),
+            Align2::LEFT_CENTER,
+            "FERNBANK 6-ZONE SHOWCASE NAVIGATOR",
+            FontId::proportional(14.5),
+            tokens.accent_fern,
+        );
+        painter.text(
+            pos2(panel_rect.right() - 20.0, panel_rect.top() + 22.0),
+            Align2::RIGHT_CENTER,
+            "CLICK ZONE OR F5-F10 TO FAST TRAVEL",
+            FontId::monospace(11.0),
+            tokens.text_muted,
+        );
+    }
+
     let pad_x = 18.0;
     let top_y = panel_rect.top() + 46.0;
-    let gap = 12.0;
-    let card_w = (panel_rect.width() - pad_x * 2.0 - gap * (cols as f32 - 1.0)) / cols as f32;
-    let card_h = (panel_rect.height() - 66.0 - gap * (rows as f32 - 1.0)) / rows as f32;
+    let body_h = (panel_rect.height() - 64.0).max(200.0);
+    let radar_w = (panel_w * 0.34).clamp(170.0, 265.0);
+    let radar_rect = Rect::from_min_size(pos2(panel_rect.left() + pad_x, top_y), vec2(radar_w, body_h));
+
+    // Left panel: 2D mini-island radar diagram with clickable [1]..[6] pins & player arrow.
+    {
+        let painter = ui.painter();
+        painter.rect_filled(radar_rect, 10.0, with_alpha(tokens.surface_glass, 210));
+        painter.rect_stroke(
+            radar_rect,
+            10.0,
+            Stroke::new(1.0, with_alpha(tokens.gallery.frame_border_idle, 190)),
+            StrokeKind::Inside,
+        );
+
+        // Subtle radar grid & island ring.
+        for frac in [0.25_f32, 0.5, 0.75] {
+            let gx = radar_rect.left() + radar_rect.width() * frac;
+            let gy = radar_rect.top() + radar_rect.height() * frac;
+            painter.line_segment(
+                [pos2(gx, radar_rect.top() + 8.0), pos2(gx, radar_rect.bottom() - 8.0)],
+                Stroke::new(0.6, with_alpha(tokens.text_muted, 42)),
+            );
+            painter.line_segment(
+                [pos2(radar_rect.left() + 8.0, gy), pos2(radar_rect.right() - 8.0, gy)],
+                Stroke::new(0.6, with_alpha(tokens.text_muted, 42)),
+            );
+        }
+        painter.text(
+            pos2(radar_rect.center().x, radar_rect.top() + 10.0),
+            Align2::CENTER_CENTER,
+            "N",
+            FontId::monospace(9.5),
+            tokens.accent_fern,
+        );
+        painter.text(
+            pos2(radar_rect.center().x, radar_rect.bottom() - 10.0),
+            Align2::CENTER_CENTER,
+            "S",
+            FontId::monospace(9.5),
+            tokens.text_muted,
+        );
+        painter.text(
+            pos2(radar_rect.left() + 10.0, radar_rect.center().y),
+            Align2::CENTER_CENTER,
+            "W",
+            FontId::monospace(9.5),
+            tokens.text_muted,
+        );
+        painter.text(
+            pos2(radar_rect.right() - 10.0, radar_rect.center().y),
+            Align2::CENTER_CENTER,
+            "E",
+            FontId::monospace(9.5),
+            tokens.text_muted,
+        );
+
+        let bay_pt = project_world_to_radar(0.0, 0.0, radar_rect);
+        for zone in FernbankZone::ALL.iter().skip(1) {
+            let wp = zone.waypoint();
+            let pt = project_world_to_radar(wp.spawn_pos[0], wp.spawn_pos[2], radar_rect);
+            painter.line_segment(
+                [bay_pt, pt],
+                Stroke::new(0.8, with_alpha(tokens.text_muted, 60)),
+            );
+        }
+    }
+
+    // Clickable radar pins [1]..[6].
+    for (idx, zone) in FernbankZone::ALL.iter().enumerate() {
+        let wp = zone.waypoint();
+        let pin_pos = project_world_to_radar(wp.spawn_pos[0], wp.spawn_pos[2], radar_rect);
+        let pin_rect = Rect::from_center_size(pin_pos, vec2(22.0, 22.0));
+        let resp = ui.interact(
+            pin_rect,
+            Id::new(("fernbank_radar_pin", idx)),
+            Sense::click(),
+        );
+        if resp.clicked() {
+            clicked_zone = Some(idx);
+        }
+
+        let active = is_active_zone(&FERNBANK_SHOWCASE_ZONES[idx], active_zone_name);
+        let hovered = resp.hovered();
+        let accent = zone_accent_color32(*zone);
+        let painter = ui.painter();
+
+        if active || hovered {
+            painter.circle_stroke(
+                pin_pos,
+                11.0,
+                Stroke::new(1.5, if hovered { tokens.accent_amber } else { tokens.accent_fern }),
+            );
+        }
+        painter.circle_filled(pin_pos, 7.5, accent);
+        painter.text(
+            pin_pos,
+            Align2::CENTER_CENTER,
+            format!("{}", idx + 1),
+            FontId::monospace(9.5),
+            tokens.bg_obsidian,
+        );
+        painter.text(
+            pos2(pin_pos.x, pin_pos.y + 13.5),
+            Align2::CENTER_CENTER,
+            zone_compass_name(*zone),
+            FontId::monospace(8.5),
+            if active || hovered {
+                tokens.text_primary
+            } else {
+                tokens.text_muted
+            },
+        );
+    }
+
+    // Player heading arrow on radar.
+    {
+        let painter = ui.painter();
+        let p_pos = project_world_to_radar(nav.player_pos[0], nav.player_pos[2], radar_rect);
+        let (sy, cy) = nav.player_yaw_rad.sin_cos();
+        let fwd = vec2(sy, -cy);
+        let right = vec2(cy, sy);
+        let tip = p_pos + fwd * 8.0;
+        let left = p_pos - fwd * 5.0 - right * 4.5;
+        let right_pt = p_pos - fwd * 5.0 + right * 4.5;
+        painter.line_segment([left, tip], Stroke::new(2.0, tokens.text_primary));
+        painter.line_segment([right_pt, tip], Stroke::new(2.0, tokens.text_primary));
+        painter.circle_filled(p_pos, 2.5, tokens.accent_amber);
+    }
+
+    // Right panel: 2x3 clickable zone cards.
+    let cards_left = radar_rect.right() + 14.0;
+    let cards_w = (panel_rect.right() - pad_x - cards_left).max(260.0);
+    let cols = 2usize;
+    let rows = 3usize;
+    let gap = 10.0;
+    let card_w = (cards_w - gap * (cols as f32 - 1.0)) / cols as f32;
+    let card_h = (body_h - gap * (rows as f32 - 1.0)) / rows as f32;
 
     for (idx, zone) in FERNBANK_SHOWCASE_ZONES.iter().enumerate() {
         let col = idx % cols;
         let row = idx / cols;
-        let min_x = panel_rect.left() + pad_x + col as f32 * (card_w + gap);
+        let min_x = cards_left + col as f32 * (card_w + gap);
         let min_y = top_y + row as f32 * (card_h + gap);
         let card = Rect::from_min_size(pos2(min_x, min_y), vec2(card_w, card_h));
-        let active = is_active_zone(zone, active_zone_name);
 
-        let border_color = if active {
+        let resp = ui.interact(
+            card,
+            Id::new(("fernbank_zone_card", idx)),
+            Sense::click(),
+        );
+        if resp.clicked() {
+            clicked_zone = Some(idx);
+        }
+
+        let active = is_active_zone(zone, active_zone_name);
+        let hovered = resp.hovered();
+        let dist_m = zone_horizontal_distance_m(
+            nav.player_pos,
+            FernbankZone::ALL[idx].waypoint().spawn_pos,
+        );
+
+        let border_color = if hovered {
+            tokens.accent_amber
+        } else if active {
             tokens.accent_fern
         } else {
             with_alpha(tokens.gallery.frame_border_idle, 190)
         };
-        let fill_color = if active {
+        let fill_color = if hovered || active {
             with_alpha(tokens.surface_glass, 245)
         } else {
             with_alpha(tokens.surface_glass, 196)
         };
 
+        let painter = ui.painter();
         painter.rect_filled(card, 10.0, fill_color);
         painter.rect_stroke(
             card,
             10.0,
-            Stroke::new(if active { 1.6 } else { 1.0 }, border_color),
+            Stroke::new(if active || hovered { 1.6 } else { 1.0 }, border_color),
             StrokeKind::Inside,
         );
 
@@ -638,22 +999,24 @@ fn paint_zone_map_overlay(
         }
 
         painter.text(
-            pos2(card.left() + 12.0, card.top() + 20.0),
+            pos2(card.left() + 12.0, card.top() + 18.0),
             Align2::LEFT_CENTER,
             zone.short_label,
-            FontId::proportional(13.0),
-            if active {
+            FontId::proportional(12.5),
+            if hovered || active {
                 tokens.accent_amber
             } else {
                 tokens.text_primary
             },
         );
         painter.text(
-            pos2(card.right() - 12.0, card.top() + 20.0),
+            pos2(card.right() - 12.0, card.top() + 18.0),
             Align2::RIGHT_CENTER,
-            format!("[{}]", zone.key_hint),
-            FontId::monospace(10.5),
-            if active {
+            format!("{dist_m}m [{}]", zone.key_hint),
+            FontId::monospace(10.0),
+            if hovered {
+                tokens.accent_amber
+            } else if active {
                 tokens.accent_fern
             } else {
                 tokens.text_muted
@@ -661,27 +1024,29 @@ fn paint_zone_map_overlay(
         );
 
         for (f_idx, feat) in zone.features.iter().enumerate() {
-            let fy = card.top() + 44.0 + f_idx as f32 * 18.0;
+            let fy = card.top() + 38.0 + f_idx as f32 * 16.0;
             if fy + 8.0 < card.bottom() {
                 painter.circle_filled(
                     pos2(card.left() + 16.0, fy),
-                    2.2,
-                    if active {
+                    2.0,
+                    if active || hovered {
                         tokens.accent_fern
                     } else {
                         tokens.text_muted
                     },
                 );
                 painter.text(
-                    pos2(card.left() + 25.0, fy),
+                    pos2(card.left() + 24.0, fy),
                     Align2::LEFT_CENTER,
                     *feat,
-                    FontId::monospace(10.5),
+                    FontId::monospace(10.0),
                     tokens.text_muted,
                 );
             }
         }
     }
+
+    clicked_zone
 }
 
 fn paint_voyager_optic_reticle(
@@ -1071,7 +1436,7 @@ mod tests {
     fn fernbank_hud_zone_map_and_optics_pass_brand_isolation_audit() {
         let mut strings: Vec<&'static str> = vec![
             "FERNBANK 6-ZONE SHOWCASE NAVIGATOR",
-            "F5 - F10 FAST TRAVEL",
+            "CLICK ZONE OR F5-F10 TO FAST TRAVEL",
             "4X BDC",
             "8X MIL-DOT",
         ];
@@ -1081,6 +1446,97 @@ mod tests {
             strings.push(zone.match_name);
             strings.extend_from_slice(&zone.features);
         }
+        for z in FernbankZone::ALL {
+            strings.push(zone_compass_name(z));
+        }
         assert_eq!(audit_fernbank_surface_strings(&strings), Ok(()));
+    }
+
+    #[test]
+    fn fernbank_hud_compass_bar_and_clickable_zone_map_work() {
+        let state = FernbankHudState {
+            first_person: false,
+            speed_mps: 0.0,
+            altitude_m: 2.0,
+            wetness: 0.0,
+            show_hud: true,
+            zone_name: "COASTAL BAY",
+            mode_pill: None,
+        };
+        let nav = FernbankHudNavContext {
+            player_pos: [0.0, 2.0, 0.0],
+            player_yaw_rad: 0.0,
+        };
+        let viewport = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
+        let top_left_hyper_box = Rect::from_min_size(pos2(24.0, 24.0), vec2(464.0, 74.0));
+        let compass_rect = top_compass_bar_rect(viewport);
+        assert!(
+            !compass_rect.intersects(top_left_hyper_box),
+            "compass bar {compass_rect:?} must not overlap top-left box"
+        );
+        assert!(
+            !compass_rect.intersects(top_center_zone_strip_rect(viewport)),
+            "compass bar {compass_rect:?} must sit below top-center zone strip"
+        );
+
+        // Click on the 4th zone card (CitySample Highway: col=1, row=1) inside the 1280x720 modal.
+        let panel_w = (1280.0_f32 - 48.0).clamp(520.0, 920.0);
+        let panel_h = (720.0_f32 - 120.0).clamp(320.0, 440.0);
+        let panel_rect = Rect::from_center_size(viewport.center(), vec2(panel_w, panel_h));
+        let pad_x = 18.0;
+        let top_y = panel_rect.top() + 46.0;
+        let body_h = (panel_rect.height() - 64.0).max(200.0);
+        let radar_w = (panel_w * 0.34).clamp(170.0, 265.0);
+        let cards_left = panel_rect.left() + pad_x + radar_w + 14.0;
+        let cards_w = (panel_rect.right() - pad_x - cards_left).max(260.0);
+        let card_w = (cards_w - 10.0) / 2.0;
+        let card_h = (body_h - 20.0) / 3.0;
+        let click_pos = pos2(
+            cards_left + card_w + 10.0 + card_w * 0.5,
+            top_y + card_h + 10.0 + card_h * 0.5,
+        );
+
+        let ctx = egui::Context::default();
+        let extras = FernbankHudExtras {
+            show_zone_map: true,
+            voyager_optic: None,
+        };
+        // Frame 1: register widget rects; Frame 2: press; Frame 3: release -> clicked().
+        let mut clicked = None;
+        for step in 0..3 {
+            let mut raw = egui::RawInput {
+                screen_rect: Some(viewport),
+                ..Default::default()
+            };
+            if step == 1 {
+                raw.events.push(egui::Event::PointerMoved(click_pos));
+                raw.events.push(egui::Event::PointerButton {
+                    pos: click_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            } else if step == 2 {
+                raw.events.push(egui::Event::PointerMoved(click_pos));
+                raw.events.push(egui::Event::PointerButton {
+                    pos: click_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let mut out = ctx.run_ui(raw, |ui| {
+                let out = paint_fernbank_hud_with_actions(ui, &state, &extras, Some(&nav));
+                if out.clicked_zone.is_some() {
+                    clicked = out.clicked_zone;
+                }
+            });
+            out.textures_delta.clear();
+        }
+        assert_eq!(
+            clicked,
+            Some(3),
+            "clicking CitySample Highway card must return zone index 3"
+        );
     }
 }

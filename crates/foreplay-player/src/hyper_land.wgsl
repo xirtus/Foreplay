@@ -155,23 +155,26 @@ fn voronoi_ridge(p:vec2f,t:f32)->f32{
     return sqrt(md2)-sqrt(md1);
 }
 fn caustics_dual(uv:vec2f,t:f32)->f32{
-    // 2.4x tighter cells with 2-octave fBm domain-warping to break up hexagonal regularity.
+    // Razor-sharp dual-layer Voronoi caustic filaments with 2-octave domain-warping
+    // and focused refractive nodal hotspots where layer 1 & layer 2 ridges intersect.
     let warp_a=vec2f(
         noise(uv*0.85+vec2f(t*0.18,-t*0.12)),
         noise(uv*0.85+vec2f(17.3-t*0.14,9.1+t*0.16))
     )-0.5;
     let warp_b=vec2f(
-        noise(uv*2.15-vec2f(t*0.24,t*0.19)),
-        noise(uv*2.15+vec2f(5.7+t*0.21,23.4-t*0.15))
+        noise(uv*2.25-vec2f(t*0.24,t*0.19)),
+        noise(uv*2.25+vec2f(5.7+t*0.21,23.4-t*0.15))
     )-0.5;
-    let w_uv=uv*2.4+warp_a*1.15+warp_b*0.48;
+    let w_uv=uv*2.55+warp_a*1.18+warp_b*0.46;
     let rot=mat2x2f(0.819,-0.574,0.574,0.819);
     let c1=voronoi_ridge(w_uv*1.12+vec2f(t*0.22,-t*0.15),t*1.15);
-    let c2=voronoi_ridge(rot*w_uv*1.58+warp_a*0.65+vec2f(-t*0.17,t*0.24),t*1.32+1.7);
-    let net=pow(clamp(1.0-min(c1,c2)*3.1,0.0,1.0),3.6);
-    let cross_glint=pow(clamp(1.0-abs(c1-c2)*3.4,0.0,1.0),4.5)*0.35;
-    let shimmer=0.65+0.35*noise(uv*1.45+vec2f(t*0.31,-t*0.27));
-    return clamp((net+cross_glint)*shimmer,0.0,1.0);
+    let c2=voronoi_ridge(rot*w_uv*1.62+warp_a*0.65+vec2f(-t*0.17,t*0.24),t*1.32+1.7);
+    let spine1=exp(-c1*18.0);
+    let spine2=exp(-c2*21.0)*0.90;
+    let filament=max(spine1,spine2);
+    let cross_focus=exp(-(c1+c2)*15.5)*0.85;
+    let shimmer=0.68+0.32*noise(uv*1.65+vec2f(t*0.31,-t*0.27));
+    return clamp((filament+cross_focus)*shimmer,0.0,1.35);
 }
 fn rock_fbm(uv:vec2f)->f32{
     let r=mat2x2f(0.8,-0.6,0.6,0.8);
@@ -275,14 +278,22 @@ fn sample_pbr_triplanar(pos:vec3f,n:vec3f,tw:vec3f,scale:f32,layer:i32,norm_stre
         let dune=vec2f(p.x+p.z*0.33,p.z*0.72)*0.54;
         let sand_ribs=noise(dune*vec2f(0.65,5.1)+roll*0.3);
         let damp_height=p.y-f.origin.w;
+        // Live FluidFlux SWE (vel_x, vel_z, foam, wetness_mask) sampled cleanly into terrain shader.
+        let land_flux=textureSampleLevel(flux_tex,ifft_samp,p.xz/24.0,0.0);
+        let flux_vel=land_flux.rg;
+        let flux_foam=land_flux.b;
+        let flux_wet=land_flux.a;
+        let flux_shore_band=(1.0-smoothstep(0.18,1.35,damp_height))*smoothstep(-0.35,0.02,damp_height);
+        let flux_wet_boost=flux_wet*flux_shore_band*(0.42+0.58*clamp(length(flux_vel)*2.4+flux_foam,0.0,1.0));
         // Expanded dark glossy wet-sand swash zone reaching up to +1.35 m above waterline.
         let swash_n=noise(p.xz*0.18+vec2f(f.eye.w*0.07,-f.eye.w*0.05))*0.58
                    +noise(dune*0.78-vec2f(f.eye.w*0.14,f.eye.w*0.09))*0.42;
         let swash_phase=0.5+0.5*sin(f.eye.w*1.05+swash_n*4.6+sin(p.x*0.08-p.z*0.07)*1.4);
         let wet_limit=0.86+0.26*swash_phase+0.24*swash_n;
         let dry=smoothstep(-0.15,wet_limit,damp_height);
-        let shore_wet=1.-dry;
-        let active_swash=1.-smoothstep(-0.15,0.36+0.30*swash_phase+0.18*swash_n,damp_height);
+        let effective_dry=clamp(min(dry,1.0-flux_wet_boost*0.85),0.0,1.0);
+        let shore_wet=clamp(max(1.0-dry,flux_wet_boost),0.0,1.0);
+        let active_swash=clamp(max(1.0-smoothstep(-0.15,0.36+0.30*swash_phase+0.18*swash_n,damp_height),flux_wet_boost*0.85),0.0,1.0);
         let rain_wet=f.wind.z;
         let wetness=clamp(max(shore_wet,rain_wet*0.72),0.,1.);
         let cliff_slope=1.0-n.y;
@@ -320,8 +331,8 @@ fn sample_pbr_triplanar(pos:vec3f,n:vec3f,tw:vec3f,scale:f32,layer:i32,norm_stre
         if beach>0.001 || shore_wet>0.001 {
             let sand_uv_a=p.xz*0.26;
             let sand_uv_b=rot*p.xz*0.105+vec2f(3.7,1.9);
-            let s_a=sample_pbr_planar(sand_uv_a,0,0.44*pbr_near*mix(0.14,1.0,dry));
-            let s_b=sample_pbr_planar(sand_uv_b,0,0.22*pbr_near*mix(0.14,1.0,dry));
+            let s_a=sample_pbr_planar(sand_uv_a,0,0.44*pbr_near*mix(0.14,1.0,effective_dry));
+            let s_b=sample_pbr_planar(sand_uv_b,0,0.22*pbr_near*mix(0.14,1.0,effective_dry));
             let sand_alb=mix(s_a.albedo,s_b.albedo,0.36);
             let sand_w=clamp(max(beach,shore_wet*0.85),0.0,1.0);
             quartz=mix(quartz,quartz*(0.52+0.88*sand_alb),0.68*sand_w);
@@ -345,12 +356,18 @@ fn sample_pbr_triplanar(pos:vec3f,n:vec3f,tw:vec3f,scale:f32,layer:i32,norm_stre
         }
 
         let strata=mix(stone,quartz,beach*0.84);
-        // Porosity darkening on wet sand/rock shoreline: * mix(0.42, 1.0, dry)
-        let porosity=mix(0.42,1.0,dry)*(1.-rain_wet*0.24*dry);
+        // Porosity darkening on wet sand/rock shoreline driven by swash + FluidFlux wetness_mask.
+        let porosity=mix(0.42,1.0,effective_dry)*(1.-rain_wet*0.24*effective_dry);
         var base=mix(strata,grass_loam,grass)*porosity;
+        if flux_foam>0.01 && damp_height>-0.15 && damp_height<0.45 {
+            let swash_uv=(p.xz-flux_vel*2.0)*3.6;
+            let swash_lace=smoothstep(0.42,0.84,noise(swash_uv)*0.6+noise(swash_uv*2.3-f.eye.w*0.5)*0.4);
+            let swash_mask=flux_foam*swash_lace*(1.0-smoothstep(0.05,0.42,damp_height))*smoothstep(-0.15,0.02,damp_height)*(1.0-cliff_mask);
+            base=mix(base,vec3f(0.82,0.88,0.89),swash_mask*0.48);
+        }
         let slope=mix(transpose(rot)*(hard.xy*2.-1.),close_grain.xy*2.-1.,grass);
         // Flatten micro-roughness inside active wet swash film for crisp mirror-like sheen.
-        let detail_amp=mix(0.26,0.8,grass)*close*mix(0.18,1.0,dry);
+        let detail_amp=mix(0.26,0.8,grass)*close*mix(0.18,1.0,effective_dry);
         var normal=normalize(n+vec3f(slope.x,0.,-slope.y)*detail_amp+pbr_norm);
         var cliff_ao=1.0;
         var snow_mask=0.0;
@@ -524,19 +541,21 @@ fn sample_pbr_triplanar(pos:vec3f,n:vec3f,tw:vec3f,scale:f32,layer:i32,norm_stre
             col=mix(lit_land,wet_sky,refl_weight);
         }
         col*=shadow;
-        if f.eye.y<f.origin.w-0.02 && damp_height<0.0 {
+        let uw_eye_t=1.0-smoothstep(f.origin.w-0.14,f.origin.w-0.01,f.eye.y);
+        if uw_eye_t>0.001 && damp_height<0.0 {
             let sub_depth=max(0.0,-damp_height);
             let c_fade=exp(-sub_depth*0.32)*smoothstep(0.22,0.58,sub_depth)*(1.-smoothstep(18.,48.,d))*max(f.sun.y,0.05);
             let caust=caustics_dual(p.xz*0.75,f.eye.w)*c_fade;
-            col+=base*vec3f(0.68,0.92,0.86)*f.key.rgb*caust*0.28;
+            let uw_lit=col+base*vec3f(0.68,0.92,0.86)*f.key.rgb*caust*0.28;
             let uw_fog=exp(-d*vec3f(0.24,0.085,0.055));
             let uw_col=vec3f(0.012,0.145,0.235)*(0.45*f.ambient.rgb+0.55*f.key.rgb*max(f.sun.y+0.2,0.1));
-            col=mix(uw_col,col,uw_fog);
-        } else {
+            col=mix(col,mix(uw_col,uw_lit,uw_fog),uw_eye_t);
+        }
+        if uw_eye_t<0.999 {
             // Smooth atmospheric aerial-perspective scattering for monumental distant mountain depth.
             let scatter_d=max(d-55.0,0.0);
             let height_atten=exp(-max(damp_height,0.0)*0.012);
-            let aerial_t=clamp(1.0-exp(-scatter_d*(0.00085+f.key.w*0.0022)*(0.55+0.45*height_atten)),0.0,0.78);
+            let aerial_t=clamp(1.0-exp(-scatter_d*(0.00085+f.key.w*0.0022)*(0.55+0.45*height_atten)),0.0,0.78)*(1.0-uw_eye_t);
             let sun_fwd=pow(max(dot(-view_dir,f.sun.xyz),0.0),4.0)*0.34*f.sun.w;
             let aerial_col=mix(f.haze.rgb*vec3f(0.88,0.95,1.06),f.key.rgb*vec3f(1.02,0.92,0.78),sun_fwd);
             col=mix(col,aerial_col,aerial_t);
@@ -651,10 +670,27 @@ fn pool_vertex(v:u32,instance:u32)->SeaVertex{
     let world=level+vec3f(0.,y_off,0.);
     return SeaVertex(f.clip*vec4f(world,1.),world,slope,1.85,instance,vec2f(wall_edge,jac),uv*0.5+0.5);
 }
+// Recover wave convergence (-div v) and surface slope from flux_tex (R=vel_x, G=vel_z, B=foam, A=wetness_mask).
+fn flux_wave_eval(uv:vec2f)->vec4f{
+    let c=textureSampleLevel(flux_tex,ifft_samp,uv,0.0);
+    let texel=1.0/64.0;
+    let fl=textureSampleLevel(flux_tex,ifft_samp,uv-vec2f(texel,0.0),0.0);
+    let fr=textureSampleLevel(flux_tex,ifft_samp,uv+vec2f(texel,0.0),0.0);
+    let ft=textureSampleLevel(flux_tex,ifft_samp,uv-vec2f(0.0,texel),0.0);
+    let fb=textureSampleLevel(flux_tex,ifft_samp,uv+vec2f(0.0,texel),0.0);
+    let conv=clamp(-((fr.r-fl.r)+(fb.g-ft.g))*2.4,-0.8,0.8);
+    let el=length(fl.rg)+fl.b*0.5;
+    let er=length(fr.rg)+fr.b*0.5;
+    let et=length(ft.rg)+ft.b*0.5;
+    let eb=length(fb.rg)+fb.b*0.5;
+    let slope=clamp(vec2f(er-el,eb-et)*1.35+c.rg*0.30,vec2f(-1.2),vec2f(1.2));
+    let height=clamp(conv*0.35+(length(c.rg)+c.b*0.35)*0.18,-0.45,0.45);
+    return vec4f(height,slope.x,slope.y,c.b);
+}
 fn pool_vertex_flux(v:u32,instance:u32)->SeaVertex{
     var sv=pool_vertex(v,instance);
     let flux_uv=clamp(sv.flux_uv,vec2f(0.01),vec2f(0.99));
-    let flux=textureSampleLevel(flux_tex,ifft_samp,flux_uv,0.0);
+    let flux=flux_wave_eval(flux_uv);
     let damp=1.-smoothstep(0.86,1.,sv.extra.x);
     sv.p.y+=flux.r*0.45*damp;
     sv.screen=f.clip*vec4f(sv.p,1.);
@@ -755,12 +791,15 @@ fn coast_vertex_ifft(v:u32)->SeaVertex{
     let clamped_horiz=raw_horiz*min(1.0,0.48/max(horiz_len,0.0001));
     // Live FluidFlux shallow-water splash wave displacement in near-shore player zone.
     let flux_uv=xz/24.0;
-    let flux=textureSampleLevel(flux_tex,ifft_samp,flux_uv,0.0);
     let flux_mask=(1.-smoothstep(3.0,10.0,distance(xz,f.hero.xz)))
         *(1.-smoothstep(0.5,4.5,depth))
         *smoothstep(0.02,0.25,depth)
         *step(abs(f.hero.y-f.origin.w),2.5);
-    let world_y=f.origin.w+disp.y*atten+roller.disp.y*roller_fade+flux.r*0.35*flux_mask;
+    var flux_lift=0.0;
+    if flux_mask>0.001 {
+        flux_lift=flux_wave_eval(flux_uv).r*0.35*flux_mask;
+    }
+    let world_y=f.origin.w+disp.y*atten+roller.disp.y*roller_fade+flux_lift;
     let world=vec3f(xz.x+clamped_horiz.x,world_y,xz.y+clamped_horiz.y);
     return SeaVertex(
         f.clip*vec4f(world,1.),
@@ -850,6 +889,40 @@ fn wash(p:vec2f,depth:f32,t:f32,level:f32)->vec3f{
     return vec3f(slope*0.36,froth)*mask;
 }
 
+// Concentric FluidFlux wading & swimming surface ripples + torso/leg frothy wake
+// radiating up to 7.5 m around `f.hero.xyz` when the hero is near or in water.
+fn wading_ripples_eval(p:vec2f,depth:f32,t:f32,level:f32,footprint:f32)->vec3f{
+    let delta=p-f.hero.xz;
+    let dist2=dot(delta,delta);
+    let immersion=level-f.hero.y;
+    if dist2>=56.25 || depth<=0.015 || immersion<-0.28 || immersion>2.35 {
+        return vec3f(0.);
+    }
+    let r=sqrt(dist2);
+    let rad=select(vec2f(0.),delta/r,r>0.02);
+    let speed=clamp(f.current.z,0.,7.);
+    let move_factor=smoothstep(0.05,1.85,speed);
+    let dist_env=(1.-smoothstep(0.6,7.5,r))*smoothstep(0.08,0.28,r);
+    let depth_env=smoothstep(0.015,0.22,depth);
+    let imm_env=smoothstep(-0.28,0.08,immersion)*(1.-smoothstep(1.65,2.35,immersion));
+    let vis=1.-smoothstep(0.03,0.22,footprint);
+    let env=dist_env*depth_env*imm_env*vis;
+    if env<=0.001 {
+        return vec3f(0.);
+    }
+    let warp_n=noise(p*2.8+vec2f(t*0.52,-t*0.41))-0.5;
+    let ring_decay=exp(-r*0.34)*(0.40+0.60*move_factor+0.14*sin(t*3.1));
+    let phase1=r*13.8-t*6.8+warp_n*1.35;
+    let phase2=r*26.4-t*9.6-warp_n*0.95;
+    let ring_slope=rad*(cos(phase1)*0.68+cos(phase2)*0.32)*ring_decay*env*0.46;
+    let inner_ring_foam=smoothstep(0.68,0.98,sin(phase1))*exp(-r*0.72)*(0.20+0.45*move_factor);
+    let torso_band=exp(-pow((r-0.36)/0.28,2.0))*(0.34+0.66*move_factor);
+    let bubble_uv=p*9.5-rad*t*0.85+vec2f(warp_n*1.4,-warp_n*1.1);
+    let bubble_lace=smoothstep(0.42,0.84,noise(bubble_uv)*0.55+noise(bubble_uv*2.3+t*0.6)*0.45);
+    let wade_froth=(inner_ring_foam+torso_band)*bubble_lace*env*0.70;
+    return vec3f(ring_slope,wade_froth);
+}
+
 fn ggx_ndf(ndoth:f32,roughness:f32)->f32{
     let a=max(roughness*roughness,0.0004);
     let a2=a*a;
@@ -885,6 +958,22 @@ fn water_sky_reflect(q:vec3f)->vec3f{
     return sky+sun_glow;
 }
 
+fn eval_underwater_surface(d:vec3f,n:vec3f,gradient:vec2f,range:f32)->vec3f{
+    let n_down=normalize(vec3f(gradient.x,-1.,gradient.y));
+    let cos_up=clamp(dot(-d,-n_down),0.,1.);
+    let snell=smoothstep(0.61,0.71,cos_up);
+    let refr_dir=normalize(vec3f(d.x*1.333,max(d.y,0.08),d.z*1.333)+n.xzy*0.18);
+    let up_sky=water_sky_reflect(refr_dir);
+    let sun_dot=max(dot(refr_dir,f.sun.xyz),0.);
+    let sun_glint=f.key.rgb*(pow(sun_dot,42.)*0.55+pow(sun_dot,320.)*2.4)*(1.-0.6*f.ambient.w);
+    let rim=exp(-pow((cos_up-0.6612)*16.0,2.0))*0.42*vec3f(0.35,0.88,0.96)*f.key.rgb;
+    let tir_col=vec3f(0.014,0.165,0.245)*(0.45*f.ambient.rgb+0.55*f.key.rgb*max(f.sun.y+0.25,0.1));
+    let surf=mix(tir_col,up_sky+sun_glint,snell)+rim;
+    let uw_fog=exp(-range*vec3f(0.24,0.085,0.055));
+    let uw_ambient=vec3f(0.010,0.135,0.225)*(0.48*f.ambient.rgb+0.52*f.key.rgb*max(f.sun.y+0.2,0.1));
+    return mix(uw_ambient,surf,uw_fog);
+}
+
 @fragment fn sea_fs(in:SeaVertex)->@location(0)vec4f{
     // Sample 3-cascade analytical IFFT normals & Jacobian foam at exact per-pixel world XZ
     // in uniform control flow (zero vertex-interpolated coordinate distortion).
@@ -894,6 +983,10 @@ fn water_sky_reflect(q:vec3f)->vec3f{
     let nf2=textureSample(ifft_norm_foam,ifft_samp,p/17.0,2);
     let flux_uv=select(p/24.0,clamp(in.flux_uv,vec2f(0.01),vec2f(0.99)),in.basin>0u);
     let flux_s=textureSample(flux_tex,ifft_samp,flux_uv);
+    let flux_vel=flux_s.rg;
+    let flux_foam=flux_s.b;
+    let flux_wet=flux_s.a;
+    let flux_speed=clamp(length(flux_vel)*2.4,0.0,1.0);
     if f.hero.w<0.5 {return project_sea(in);}
     let t=f.eye.w;
     let d=normalize(in.p-f.eye.xyz);
@@ -914,7 +1007,7 @@ fn water_sky_reflect(q:vec3f)->vec3f{
         still_depth=max(depth_at(p),0.);
         let seabed_y=level-depth_at(p);
         depth=max(in.p.y-seabed_y,0.);
-        if f.eye.y>=level-0.02 && depth<=0.001 {
+        if depth<=0.001 {
             discard;
         }
     }
@@ -936,6 +1029,7 @@ fn water_sky_reflect(q:vec3f)->vec3f{
         fine=(cap1*0.68+cap2*0.42)*visible;
     }
     let wake=wash(p,depth,t,level);
+    let wade=wading_ripples_eval(p,depth,t,level,footprint);
     let windscale=0.145+0.18*wind+f.storm.x*0.12;
     let mid=1.-smoothstep(0.09,0.76,footprint);
     let fingers=sin(dot(water,vec2f(1.37,3.5))+a*3.)*mid;
@@ -1037,27 +1131,30 @@ fn water_sky_reflect(q:vec3f)->vec3f{
         0.,
         pool
     );
-    let ocean_grad=ifft_slope+roller_slope+swash_slope+shallow_cap+(coarse*0.22*mid+fine*0.52)*windscale+wake.xy+flux_s.gb*0.45*coast_flux_mask;
-    let pool_grad=in.slope+shallow_cap*0.55+(swell_detail+roll+(coarse*mid+fine*0.84)*windscale)*0.44+pool_refl+wake.xy+flux_s.gb*0.55;
+    var flux_slope=vec2f(0.);
+    var flux_height=0.0;
+    if pool || coast_flux_mask>0.001 {
+        let fw=flux_wave_eval(flux_uv);
+        flux_height=fw.r;
+        flux_slope=fw.gb;
+    }
+    let ocean_grad=ifft_slope+roller_slope+swash_slope+shallow_cap+(coarse*0.22*mid+fine*0.52)*windscale+wake.xy+wade.xy+flux_slope*0.45*coast_flux_mask;
+    let pool_grad=in.slope+shallow_cap*0.55+(swell_detail+roll+(coarse*mid+fine*0.84)*windscale)*0.44+pool_refl+wake.xy+wade.xy+flux_slope*0.55;
     let gradient=select(ocean_grad,pool_grad,pool);
     let n_raw=normalize(vec3f(-gradient.x,1.,-gradient.y));
     let n=normalize(vec3f(n_raw.x,max(n_raw.y,0.35),n_raw.z));
 
-    // Submerged camera looking up at the water surface: Snell's window + underwater depth fog.
-    if f.eye.y<level-0.02 {
-        let n_down=normalize(vec3f(gradient.x,-1.,gradient.y));
-        let cos_up=clamp(dot(-d,-n_down),0.,1.);
-        let snell=smoothstep(0.61,0.71,cos_up);
-        let refr_dir=normalize(vec3f(d.x*1.333,max(d.y,0.08),d.z*1.333)+n.xzy*0.18);
-        let up_sky=water_sky_reflect(refr_dir);
-        let sun_dot=max(dot(refr_dir,f.sun.xyz),0.);
-        let sun_glint=f.key.rgb*(pow(sun_dot,42.)*0.55+pow(sun_dot,320.)*2.4)*(1.-0.6*f.ambient.w);
-        let rim=exp(-pow((cos_up-0.6612)*16.0,2.0))*0.42*vec3f(0.35,0.88,0.96)*f.key.rgb;
-        let tir_col=vec3f(0.014,0.165,0.245)*(0.45*f.ambient.rgb+0.55*f.key.rgb*max(f.sun.y+0.25,0.1));
-        let surf=mix(tir_col,up_sky+sun_glint,snell)+rim;
-        let uw_fog=exp(-range*vec3f(0.24,0.085,0.055));
-        let uw_ambient=vec3f(0.010,0.135,0.225)*(0.48*f.ambient.rgb+0.52*f.key.rgb*max(f.sun.y+0.2,0.1));
-        return finish(mix(uw_ambient,surf,uw_fog));
+    // Smooth Underwater Meniscus Band (waterline_curve_width = 1.0) eliminating any binary cut at water_level.
+    let waterline_curve_width=1.0;
+    let eye_rel=f.eye.y-level;
+    let wave_curve=(in.p.y-level)*0.65+(a-0.5)*0.07;
+    let signed_water_dist=eye_rel-wave_curve;
+    let meniscus_span=0.24*waterline_curve_width;
+    let submerged_mix=1.0-smoothstep(-meniscus_span,meniscus_span*0.45,signed_water_dist);
+    let eye_near_water=1.0-smoothstep(0.08,waterline_curve_width,abs(eye_rel));
+    let uw_alpha=select(smoothstep(0.0,0.06,depth),1.0,pool);
+    if submerged_mix>=0.999 && eye_near_water<=0.001 {
+        return finish_alpha(eval_underwater_surface(d,n,gradient,range),uw_alpha);
     }
 
     let v=-d;
@@ -1115,8 +1212,11 @@ fn water_sky_reflect(q:vec3f)->vec3f{
     let illumination=f.ambient.rgb*0.74+f.key.rgb*(0.28+0.38*sun_lift);
     let banks=noise(p*0.073+coarse*0.18);
     let seabed_ripples=0.92+0.14*noise(p*2.6+vec2f(banks*2.2,0.0));
+    let shore_wet_band=select(1.0-smoothstep(0.02,0.85,depth),0.0,pool);
+    let wet_mask_px=clamp(flux_wet*shore_wet_band,0.0,1.0);
+    let wet_sand_darken=mix(1.0,0.52,wet_mask_px);
     let sand=select(
-        mix(vec3f(0.52,0.41,0.26),vec3f(0.84,0.69,0.44),banks)*seabed_ripples,
+        mix(vec3f(0.52,0.41,0.26),vec3f(0.84,0.69,0.44),banks)*seabed_ripples*wet_sand_darken,
         vec3f(0.36,0.82,0.86),
         pool
     );
@@ -1133,8 +1233,8 @@ fn water_sky_reflect(q:vec3f)->vec3f{
         let c_depth=exp(-optical_depth*select(0.36,0.19,pool))*c_shallow_fade;
         caustic=c_raw*c_depth*visible*(0.42+0.58*sun_lift)*(1.-0.52*f.ambient.w);
     }
-    let caustic_tint=select(vec3f(0.88,0.98,0.90),vec3f(0.65,0.98,1.0),pool);
-    let seabed=sand*(0.88+0.20*banks)+caustic_tint*caustic*select(0.42,0.48,pool);
+    let caustic_tint=select(vec3f(0.90,0.99,0.92),vec3f(0.68,0.99,1.0),pool);
+    let seabed=sand*(0.88+0.20*banks)+caustic_tint*caustic*select(0.56,0.62,pool);
     let lit_procedural_seabed=seabed*illumination;
     let lit_volume=volume*illumination;
 
@@ -1157,15 +1257,15 @@ fn water_sky_reflect(q:vec3f)->vec3f{
         let scene_r=decode_scene(textureSampleLevel(scene_color_tex,ifft_samp,uv_r,0.0).rgb).r;
         let scene_g=decode_scene(textureSampleLevel(scene_color_tex,ifft_samp,uv_g,0.0).rgb).g;
         let scene_b=decode_scene(textureSampleLevel(scene_color_tex,ifft_samp,uv_b,0.0).rgb).b;
-        let refracted_scene=vec3f(scene_r,scene_g,scene_b);
-        let lit_refracted=refracted_scene+caustic_tint*caustic*select(0.36,0.42,pool)*f.key.rgb;
+        let refracted_scene=vec3f(scene_r,scene_g,scene_b)*mix(1.0,0.68,wet_mask_px*(1.0-smoothstep(0.05,0.55,contact_depth)));
+        let lit_refracted=refracted_scene+caustic_tint*caustic*select(0.48,0.54,pool)*f.key.rgb;
         let refract_blend=select(1.-smoothstep(45.,110.,range),1.0,pool);
         let under_col=mix(lit_procedural_seabed,lit_refracted,refract_blend);
         clear=mix(lit_volume,under_col,transmittance);
     }
 
     // Backlit emerald-turquoise SSS through curling 3D shoaling wave lips & ocean swells.
-    let crest_jac=select(ifft_foam_raw*0.75+roller_curl*0.92,in.extra.y+abs(flux_s.r)*1.5,pool);
+    let crest_jac=select(ifft_foam_raw*0.75+roller_curl*0.92,in.extra.y+abs(flux_height)*1.5,pool);
     let crest_h=select(
         clamp((in.p.y-level)*1.65+crest_jac*0.58,0.,1.38)*shoal_damp_px,
         clamp((in.p.y-level)*5.4+crest_jac*0.65,0.,1.25),
@@ -1215,25 +1315,36 @@ fn water_sky_reflect(q:vec3f)->vec3f{
     let d_sparkle=ggx_ndf(ndoth,rough_sparkle);
     let d_sheen=ggx_ndf(ndoth,rough_sheen);
     let f_spec=0.02+0.98*pow(1.-max(dot(h_vec,v),0.),5.0);
+    let wet_sheen=wet_mask_px*(1.0-smoothstep(0.04,0.45,depth));
     let sun_vis=smoothstep(-0.04,0.08,f.sun.y)*(1.-0.62*f.ambient.w);
-    let swash_glint_boost=1.0+shallow_mask*(1.05+1.35*ridge_crest);
+    let swash_glint_boost=1.0+shallow_mask*(1.05+1.35*ridge_crest)+wet_sheen*0.65;
     let sparkle_lobe=min(d_sparkle*0.058*visible*swash_glint_boost,8.4);
     let glitter=(f.key.rgb*(d_sheen*0.095)+mix(f.key.rgb,vec3f(1.0,0.995,0.96),0.68)*sparkle_lobe)*f_spec*ndotl*sun_vis;
 
-    // Velocity-advected lacy foam (flux_tex flow + shoaling roller advection) & plunge mist.
-    // Dual-phase flow-map advection creates organic streaks trailing off breaking crests & swash.
-    let adv_vel=select(flux_s.gb*2.15*coast_flux_mask-shore_dir*(roller_curl*1.25),flux_s.gb*1.6,pool);
+    // Velocity-advected + curl-warped lacy foam (flux_tex (vel_x, vel_z, foam) + shoaling roller advection) & plunge mist.
+    // Dual-phase flow-map advection + orthogonal curl eddies create swirling whitewater curls & bubbly trails.
+    let adv_vel=select(
+        clamp(flux_vel*3.6,vec2f(-2.6),vec2f(2.6))*coast_flux_mask-shore_dir*(roller_curl*1.35),
+        clamp(flux_vel*3.0,vec2f(-2.2),vec2f(2.2)),
+        pool
+    );
+    let curl_n1=noise(p*0.85+vec2f(t*0.14,-t*0.11))-0.5;
+    let curl_n2=noise(spin*p*1.95-vec2f(t*0.21,t*0.17))-0.5;
+    let curl_swirl=vec2f(-curl_n2,curl_n1)*(0.42+0.95*roller_curl+0.62*shore);
     let adv_p0=fract(t*0.24);
     let adv_p1=fract(t*0.24+0.5);
     let adv_blend=abs(2.0*adv_p0-1.0);
-    let w_uv0=water-adv_vel*adv_p0;
-    let w_uv1=water-adv_vel*adv_p1;
+    let w_uv0=water-adv_vel*adv_p0+curl_swirl*0.55;
+    let w_uv1=water-adv_vel*adv_p1+curl_swirl*0.55;
     let fbm_foam0=noise(w_uv0*3.8+coarse*1.2)*0.55+noise(spin*w_uv0*9.4+t*0.42)*0.30+noise(w_uv0*21.-t*0.68)*0.15;
     let fbm_foam1=noise(w_uv1*3.8+coarse*1.2)*0.55+noise(spin*w_uv1*9.4+t*0.42)*0.30+noise(w_uv1*21.-t*0.68)*0.15;
     let fbm_foam=mix(fbm_foam0,fbm_foam1,adv_blend);
     let web_a=1.0-abs(noise(w_uv0*6.2+vec2f(3.1,7.4))*2.0-1.0);
     let web_b=1.0-abs(noise(w_uv1*6.2+vec2f(3.1,7.4))*2.0-1.0);
-    let adv_lace=smoothstep(0.40,0.86,fbm_foam*0.56+pow(mix(web_a,web_b,adv_blend),2.6)*0.54);
+    let adv_lace=smoothstep(0.38,0.85,fbm_foam*0.54+pow(mix(web_a,web_b,adv_blend),2.4)*0.56);
+    let bubble_cells=noise(w_uv0*19.5+curl_swirl*4.2)*0.58+noise(spin*w_uv1*36.0-t*0.75)*0.42;
+    let bubble_pop=smoothstep(0.42,0.88,bubble_cells)*(1.-smoothstep(0.14,0.75,footprint));
+    let surf_curl_lace=smoothstep(0.35,0.83,adv_lace*0.72+bubble_pop*0.38);
     let patch_break_global=smoothstep(0.28,0.78,noise(p*0.54+vec2f(t*0.07,-t*0.05))*0.62+lobe_c*0.38);
     let crest_foam=select(
         smoothstep(0.08,0.78,ifft_foam_raw*(0.78+0.55*fbm_foam)+f.storm.x*0.18)
@@ -1241,45 +1352,45 @@ fn water_sky_reflect(q:vec3f)->vec3f{
         0.,
         pool
     );
-    // Breaking shoaling roller lip foam: crisp white aerated foam strictly on the thin breaking lip.
+    // Breaking shoaling roller lip foam: crisp white aerated curls strictly on the breaking lip & curling plume.
     let roller_foam=select(
-        smoothstep(0.34,0.82,roller_curl+flux_s.a*0.55*coast_flux_mask)
-            *adv_lace*patch_break_global*(0.58+0.42*mid),
+        smoothstep(0.30,0.80,roller_curl*1.08+roller_crest*0.24+flux_foam*0.55*coast_flux_mask)
+            *surf_curl_lace*patch_break_global*(0.62+0.38*mid),
         0.,
         pool
     );
     var shore_foam=0.;
     if shore>0. {
-        // Thin, crisp white aerated foam on the leading breaking lip + delicate gossamer lacy
-        // receding swash trails driven by flux_tex velocity (ZERO uniform static white bands).
-        let flow_p=p-adv_vel*0.42-flux_s.gb*0.55*coast_flux_mask;
+        // Thin, crisp white aerated foam on the leading breaking lip + curl-warped lacy bubbly
+        // receding swash trails driven by flux_tex (vel_x, vel_z, foam) (ZERO uniform static white bands).
+        let flow_p=p-adv_vel*0.48-flux_vel*2.2*coast_flux_mask+curl_swirl*0.38;
         let along_s=dot(flow_p,shore_dir);
         let across_s=dot(flow_p,vec2f(-shore_dir.y,shore_dir.x));
         let lace_uv=vec2f(across_s*3.8,along_s*8.2-t*1.15)+coarse*1.35;
         let cell_a=noise(lace_uv);
         let cell_b=noise(lace_uv*2.6+vec2f(t*0.28,-t*0.42));
         let web_ridge=1.0-abs(noise(lace_uv*1.95+vec2f(4.2,9.7))*2.0-1.0);
-        let lacy_noise=cell_a*0.32+cell_b*0.26+pow(web_ridge,3.0)*0.52;
-        let lacy_mask=smoothstep(0.46,0.84,lacy_noise);
-        let lip_foam=primary_lip_edge*lacy_mask*patch_break_global*(0.78+0.22*wind);
-        // Delicate lacy receding swash trail directly behind the breaking lip.
-        let trail_env=smoothstep(0.0,0.06,lip_delta)*(1.0-smoothstep(0.08,0.44,lip_delta))*lip_env*surf_zone;
-        let gossamer=smoothstep(0.58,0.90,pow(web_ridge,3.2)*0.72+cell_b*0.34);
-        let receding_trail=trail_env*gossamer*patch_break_global*(0.42+0.36*clamp(length(flux_s.gb),0.0,1.0));
-        let thin_contact=(1.-smoothstep(0.008,0.052+lobe_d*0.032,depth))
+        let lacy_noise=cell_a*0.30+cell_b*0.24+pow(web_ridge,2.8)*0.52+bubble_pop*0.16;
+        let lacy_mask=smoothstep(0.42,0.82,lacy_noise);
+        let lip_foam=primary_lip_edge*lacy_mask*patch_break_global*(0.80+0.20*wind);
+        // Delicate lacy bubbly receding swash trail directly behind the breaking lip.
+        let trail_env=smoothstep(0.0,0.06,lip_delta)*(1.0-smoothstep(0.08,0.48,lip_delta))*lip_env*surf_zone;
+        let gossamer=smoothstep(0.54,0.88,pow(web_ridge,3.0)*0.68+cell_b*0.28+bubble_pop*0.24);
+        let receding_trail=trail_env*gossamer*patch_break_global*(0.46+0.44*flux_speed+0.48*flux_foam*coast_flux_mask);
+        let thin_contact=(1.-smoothstep(0.008,0.056+lobe_d*0.034,depth))
             *smoothstep(0.0,0.012,depth)
-            *smoothstep(0.52,0.88,lacy_noise+fbm_foam*0.14)
+            *smoothstep(0.48,0.86,lacy_noise+fbm_foam*0.14)
             *patch_break_global;
-        shore_foam=clamp(lip_foam*0.84+receding_trail*0.58+thin_contact*0.44,0.,0.92)*(0.48+0.52*mid);
+        shore_foam=clamp(lip_foam*0.88+receding_trail*0.64+thin_contact*0.48,0.,0.95)*(0.48+0.52*mid);
     }
     var pool_foam=0.;
     if pool {
         let edge=smoothstep(0.935,0.996,in.extra.x);
-        let flux_edge_splash=abs(flux_s.r)*1.4*smoothstep(0.75,0.98,in.extra.x);
-        let flux_foam=clamp(flux_s.a*0.92+flux_edge_splash,0.,1.);
-        pool_foam=clamp(edge*smoothstep(0.32,0.82,fbm_foam)*0.55+flux_foam*(0.45+0.55*fbm_foam),0.,1.);
+        let flux_edge_splash=abs(flux_height)*1.4*smoothstep(0.75,0.98,in.extra.x);
+        let flux_foam_pool=clamp(flux_foam*(0.85+0.45*flux_speed)+flux_edge_splash,0.,1.);
+        pool_foam=clamp(edge*smoothstep(0.32,0.82,fbm_foam)*0.55+flux_foam_pool*(0.45+0.55*fbm_foam),0.,1.);
     }
-    let coast_flux_foam=flux_s.a*0.82*coast_flux_mask*adv_lace;
+    let coast_flux_foam=flux_foam*(0.76+0.44*flux_speed)*coast_flux_mask*surf_curl_lace;
     // Subtle lacy contact foam around submerged 3D geometry (dock pilings, boulders, bridge piers, wading legs).
     var object_contact_foam=0.0;
     if has_object_contact && (pool || scene_water_thickness<depth-0.04) {
@@ -1289,11 +1400,14 @@ fn water_sky_reflect(q:vec3f)->vec3f{
         let contact_dist_fade=1.0-smoothstep(35.0,110.0,range);
         object_contact_foam=contact_band*contact_lace*contact_dist_fade*0.72;
     }
-    let frothy=clamp(shore_foam+object_contact_foam+roller_foam*0.88+crest_foam*0.78+pool_foam+wake.z+coast_flux_foam,0.,1.);
-    let body=mix(clear+sss,reflected,fresnel)+glitter;
-    let foam_col=vec3f(0.92,0.975,0.965)*(0.68*f.ambient.rgb+0.34*f.key.rgb);
+    let frothy=clamp(shore_foam+object_contact_foam+roller_foam*0.92+crest_foam*0.78+pool_foam+wake.z+wade.z+coast_flux_foam,0.,1.);
+    let surf_fresnel=mix(fresnel,clamp(fresnel*1.38+0.05,0.0,0.92),wet_sheen*0.62);
+    let body=mix(clear+sss,reflected,surf_fresnel)+glitter;
+    let foam_density=smoothstep(0.26,0.80,frothy);
+    let foam_tint=mix(vec3f(0.64,0.90,0.89),vec3f(0.96,0.99,0.995),foam_density)*(0.90+0.12*bubble_pop);
+    let foam_col=foam_tint*(0.64*f.ambient.rgb+0.38*f.key.rgb);
     // Subtle sunlit plunge mist lifting off active breaking crests and high-energy flux splash zones.
-    let mist_energy=clamp(roller_curl*0.65+flux_s.a*0.55*coast_flux_mask,0.,1.)*patch_break_global*(1.-smoothstep(35.,130.,range));
+    let mist_energy=clamp(roller_curl*0.65+flux_foam*0.55*coast_flux_mask,0.,1.)*patch_break_global*(1.-smoothstep(35.,130.,range));
     let mist_col=mix(f.haze.rgb,vec3f(0.88,0.96,0.97)*f.key.rgb,0.55);
     let c=mix(mix(body,foam_col,frothy),mist_col,mist_energy*0.18);
     let horizon=f.haze.rgb+vec3f(0.78,0.216,0.065)*pow(max(dot(q,f.sun.xyz),0.),5.)*(1.-smoothstep(0.,0.4,f.sun.y))*f.sun.w;
@@ -1306,5 +1420,30 @@ fn water_sky_reflect(q:vec3f)->vec3f{
         1.0,
         pool
     );
-    return finish_alpha(final_rgb,edge_alpha);
+    var out_rgb=final_rgb;
+    var out_alpha=edge_alpha;
+    if submerged_mix>0.001 || eye_near_water>0.001 {
+        let uw_col=eval_underwater_surface(d,n,gradient,range);
+        out_rgb=mix(final_rgb,uw_col,submerged_mix);
+        out_alpha=mix(edge_alpha,uw_alpha,submerged_mix);
+        let surface_eye_delta=(in.p.y-f.eye.y)+(a-0.5)*0.05;
+        let curve_sigma=0.14*waterline_curve_width;
+        let rim_profile=exp(-pow(surface_eye_delta/curve_sigma,2.0))*(1.0-smoothstep(6.0,34.0,range));
+        let transition_band=4.0*submerged_mix*(1.0-submerged_mix);
+        let meniscus_band=clamp(max(rim_profile,transition_band*0.92),0.0,1.0)*eye_near_water;
+        if meniscus_band>0.001 {
+            let meniscus_dir=normalize(vec3f(d.x,max(abs(d.y),0.12),d.z));
+            let meniscus_sky=water_sky_reflect(meniscus_dir);
+            let meniscus_sun=f.key.rgb*(0.45+1.45*pow(max(dot(meniscus_dir,f.sun.xyz),0.0),12.0))*f.sun.w;
+            let meniscus_col=mix(
+                vec3f(0.28,0.92,0.98)*(0.55*f.ambient.rgb+0.65*f.key.rgb),
+                meniscus_sky*1.15+meniscus_sun,
+                0.58,
+            );
+            let dark_lip=exp(-pow((surface_eye_delta+0.035)/0.04,2.0))*eye_near_water*(1.0-smoothstep(6.0,28.0,range));
+            out_rgb=mix(out_rgb*(1.0-0.32*dark_lip),meniscus_col,meniscus_band*0.78)+meniscus_col*(meniscus_band*0.28);
+            out_alpha=clamp(max(out_alpha,meniscus_band*0.85),0.0,1.0);
+        }
+    }
+    return finish_alpha(out_rgb,out_alpha);
 }

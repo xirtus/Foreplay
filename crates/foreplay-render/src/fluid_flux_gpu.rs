@@ -35,12 +35,123 @@ pub const DEFAULT_FLUID_FLUX_HEIGHT: u32 = 128;
 /// Default wet-sand saturation depth threshold in meters (`5 mm`).
 pub const DEFAULT_WET_DEPTH_THRESHOLD_M: f32 = 0.005;
 
+/// Maximum number of batched impulses executed in a single `cs_flux_inject_impulse_batch` dispatch.
+pub const MAX_BATCHED_FLUX_IMPULSES: usize = 8;
+
 /// Compute workgroup X/Y dimension (`8×8 = 64` threads per workgroup).
 const WORKGROUP_DIM: u32 = 8;
 
 // ============================================================================
 // 1. Configuration & GPU-Shared Data Structures
 // ============================================================================
+
+/// Extended FluidFlux physical parameters controlling shoreline foam advection, breaking-crest
+/// steepness detection, wet-sand drainage, and shallow-bed friction.
+///
+/// Stored separately from [`FluidFluxGpuConfig`] so existing [`FluidFluxGpuConfig`] struct
+/// literals remain 100% source-compatible while allowing fine-grained FluidFlux tuning via
+/// [`FluidFluxGpu::with_physics_params`] and [`FluidFluxGpu::set_physics_params`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FluidFluxPhysicsParams {
+    /// Exponential shoreline & crest foam decay rate in `1/s` (FluidFlux `FoamFadeSpeed`, default `0.45`).
+    pub foam_decay_rate: f32,
+    /// Dimensionless multiplier on shallow-water velocity `(u, v)` driving semi-Lagrangian foam
+    /// advection downstream (FluidFlux `AdvectFoam`, default `1.25`).
+    pub foam_advect_speed: f32,
+    /// Wave height / surface gradient threshold `|grad(h)|` above which waves break into whitewater
+    /// crests (default `0.25`).
+    pub breaking_crest_threshold: f32,
+    /// Exponential wet-sand drainage/drying rate in `1/s` when `water_depth <= wet_depth_threshold`
+    /// (FluidFlux `WetmapDryingSpeed`, default `0.08`).
+    pub wet_sand_drain_rate: f32,
+    /// Shallow-water bed friction coefficient damping thin swash films in `m/s` (FluidFlux `Friction`,
+    /// default `0.002`).
+    pub bed_friction: f32,
+    /// Wave height gradient `|grad(h)|` bore foam generation scale (FluidFlux `FoamHeightScale`,
+    /// default `1.4`).
+    pub foam_height_scale: f32,
+    /// Extra decay multiplier applied to stranded foam on dry sand (`water_depth <= 0.001` m,
+    /// default `2.0`).
+    pub dry_foam_decay_multiplier: f32,
+}
+
+impl Default for FluidFluxPhysicsParams {
+    fn default() -> Self {
+        Self {
+            foam_decay_rate: 0.45,
+            foam_advect_speed: 1.25,
+            breaking_crest_threshold: 0.25,
+            wet_sand_drain_rate: 0.08,
+            bed_friction: 0.002,
+            foam_height_scale: 1.4,
+            dry_foam_decay_multiplier: 2.0,
+        }
+    }
+}
+
+impl FluidFluxPhysicsParams {
+    /// Derive aligned physical parameters from a [`FluidFluxGpuConfig`].
+    #[inline]
+    #[must_use]
+    pub const fn from_config(config: &FluidFluxGpuConfig) -> Self {
+        Self {
+            foam_decay_rate: config.foam_decay,
+            foam_advect_speed: 1.25,
+            breaking_crest_threshold: config.breaking_steepness_threshold,
+            wet_sand_drain_rate: config.wetness_dry_rate,
+            bed_friction: 0.002,
+            foam_height_scale: 1.4,
+            dry_foam_decay_multiplier: 2.0,
+        }
+    }
+}
+
+/// FluidFlux seabed caustics & foam-shadow alignment parameters (`MF_CausticsSample` /
+/// `MF_CausticsFoamShadow` parity).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FluidFluxCausticsParams {
+    /// Refraction light-direction UV shift per meter of water depth (default `0.008`).
+    pub light_direction_shift: f32,
+    /// Shallow-water velocity `(vel_x, vel_z)` caustic advection multiplier (default `1.25`).
+    pub advection_velocity_scale: f32,
+    /// Surface-curvature caustic focusing gain (default `4.0`).
+    pub caustics_intensity_scale: f32,
+    /// Beer-Lambert depth falloff coefficient in `1/m` (default `0.35`).
+    pub depth_falloff: f32,
+    /// Surface foam cover attenuation multiplier shadowing seabed caustics (default `1.4`).
+    pub foam_shadow_cover: f32,
+    /// Minimum residual light floor under opaque surface foam in `[0.0, 1.0]` (default `0.25`).
+    pub foam_shadow_dark: f32,
+    /// Wet sand albedo darkening strength in `[0.0, 0.9]` when `wetness_mask = 1.0` (default `0.55`).
+    pub wet_sand_darken: f32,
+}
+
+impl Default for FluidFluxCausticsParams {
+    fn default() -> Self {
+        Self {
+            light_direction_shift: 0.008,
+            advection_velocity_scale: 1.25,
+            caustics_intensity_scale: 4.0,
+            depth_falloff: 0.35,
+            foam_shadow_cover: 1.4,
+            foam_shadow_dark: 0.25,
+            wet_sand_darken: 0.55,
+        }
+    }
+}
+
+/// Evaluated FluidFlux seabed caustics & wet-sand shading terms at a grid cell.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FluidFluxCausticsSample {
+    /// Net caustic irradiance multiplier (zero on dry ground, attenuated by depth & foam shadow).
+    pub intensity: f32,
+    /// Velocity-advected + refracted caustic UV offset `[du, dv]` in world meters.
+    pub uv_advect_offset: [f32; 2],
+    /// Foam shadow transmittance multiplier in `[foam_shadow_dark, 1.0]`.
+    pub foam_shadow: f32,
+    /// Wet-sand seabed/shore albedo darkening factor in `[0.1, 1.0]`.
+    pub wet_sand_albedo_scale: f32,
+}
 
 /// Configuration for the GPU 2D shallow-water solver ([`FluidFluxGpu`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -119,9 +230,21 @@ impl FluidFluxGpuConfig {
         dx * dx
     }
 
-    /// Pack solver constants and timestep `dt` into GPU uniform layout.
+    /// Derive aligned [`FluidFluxPhysicsParams`] from this configuration.
+    #[inline]
     #[must_use]
-    pub fn to_gpu_uniforms(&self, dt: f32) -> GpuFluxUniforms {
+    pub const fn physics_params(&self) -> FluidFluxPhysicsParams {
+        FluidFluxPhysicsParams::from_config(self)
+    }
+
+    /// Pack solver constants, explicit [`FluidFluxPhysicsParams`], and timestep `dt` into GPU
+    /// uniform layout (`80` bytes).
+    #[must_use]
+    pub fn to_gpu_uniforms_with(
+        &self,
+        dt: f32,
+        physics: &FluidFluxPhysicsParams,
+    ) -> GpuFluxUniforms {
         let (w, h) = self.sanitized_dims();
         let dx = self.cell_size.max(0.05);
         GpuFluxUniforms {
@@ -135,16 +258,28 @@ impl FluidFluxGpuConfig {
             wet_params: [
                 self.max_velocity.max(0.1),
                 self.wet_depth_threshold.max(1e-5),
-                self.wetness_dry_rate.max(0.0),
-                self.breaking_steepness_threshold.max(0.01),
+                physics.wet_sand_drain_rate.max(0.0),
+                physics.breaking_crest_threshold.max(0.01),
             ],
             foam_params: [
                 self.shoreline_foam_depth.max(0.01),
                 self.foam_wave_generate.max(0.0),
                 self.foam_shallow_generate.max(0.0),
-                self.foam_decay.max(0.0),
+                physics.foam_decay_rate.max(0.0),
+            ],
+            advect_params: [
+                physics.foam_advect_speed.max(0.0),
+                physics.bed_friction.max(0.0),
+                physics.foam_height_scale.max(0.0),
+                physics.dry_foam_decay_multiplier.max(1.0),
             ],
         }
+    }
+
+    /// Pack solver constants and timestep `dt` into GPU uniform layout.
+    #[must_use]
+    pub fn to_gpu_uniforms(&self, dt: f32) -> GpuFluxUniforms {
+        self.to_gpu_uniforms_with(dt, &self.physics_params())
     }
 }
 
@@ -184,7 +319,7 @@ pub struct GpuFluxPipes {
     pub flux_bottom: f32,
 }
 
-/// GPU uniform block for shallow-water integration (`64` bytes, 16-byte aligned).
+/// GPU uniform block for shallow-water integration (`80` bytes, 16-byte aligned).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct GpuFluxUniforms {
@@ -192,11 +327,15 @@ pub struct GpuFluxUniforms {
     pub dims: [u32; 4],
     /// `[cell_size, dt, gravity, flux_damping]`
     pub sim_params: [f32; 4],
-    /// `[max_velocity, wet_depth_threshold, wetness_dry_rate, breaking_steepness_threshold]`
+    /// `[max_velocity, wet_depth_threshold, wet_sand_drain_rate, breaking_crest_threshold]`
     pub wet_params: [f32; 4],
-    /// `[shoreline_foam_depth, foam_wave_generate, foam_shallow_generate, foam_decay]`
+    /// `[shoreline_foam_depth, foam_wave_generate, foam_shallow_generate, foam_decay_rate]`
     pub foam_params: [f32; 4],
+    /// `[foam_advect_speed, bed_friction, foam_height_scale, dry_foam_decay_multiplier]`
+    pub advect_params: [f32; 4],
 }
+
+const _: () = assert!(std::mem::size_of::<GpuFluxUniforms>() == 80);
 
 /// Impulse injection mode executed by `cs_flux_inject_impulse`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -225,6 +364,32 @@ pub enum FluxWaveEdge {
     Top = 2,
     /// Bottom boundary (`z = height - 1`, pushes `-Z`).
     Bottom = 3,
+}
+
+/// GPU storage payload for `cs_flux_inject_impulse_batch` (`400` bytes, 16-byte aligned).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct GpuFluxImpulseBatch {
+    /// `[count, _pad0, _pad1, _pad2]`
+    pub counts: [u32; 4],
+    /// Up to [`MAX_BATCHED_FLUX_IMPULSES`] queued impulses applied in one compute pass.
+    pub impulses: [GpuFluxImpulse; MAX_BATCHED_FLUX_IMPULSES],
+}
+
+const _: () = assert!(std::mem::size_of::<GpuFluxImpulseBatch>() == 400);
+
+impl GpuFluxImpulseBatch {
+    /// Pack up to [`MAX_BATCHED_FLUX_IMPULSES`] impulses into a single GPU batch payload.
+    #[must_use]
+    pub fn from_slice(slice: &[GpuFluxImpulse]) -> Self {
+        let n = slice.len().min(MAX_BATCHED_FLUX_IMPULSES);
+        let mut batch = Self {
+            counts: [n as u32, 0, 0, 0],
+            impulses: [GpuFluxImpulse::default(); MAX_BATCHED_FLUX_IMPULSES],
+        };
+        batch.impulses[..n].copy_from_slice(&slice[..n]);
+        batch
+    }
 }
 
 /// GPU uniform payload for `cs_flux_inject_impulse` (`48` bytes, 16-byte aligned).
@@ -292,6 +457,7 @@ impl GpuFluxImpulse {
     }
 
     /// Create an analytical/SWE shoaling wave roller forcing payload.
+    #[allow(clippy::too_many_arguments)]
     #[must_use]
     pub fn shoaling_wave_roller(
         wave_height_m: f32,
@@ -598,22 +764,99 @@ impl FluidFluxReadback {
             .map(|c| c.water_depth)
             .fold(0.0_f32, f32::max)
     }
+
+    /// Evaluate FluidFlux-aligned seabed caustics, foam shadowing, and wet-sand albedo darkening
+    /// at cell `(x, z)` from surface curvature, velocity advection, depth attenuation, and foam.
+    #[must_use]
+    pub fn sample_caustics_at(
+        &self,
+        x: u32,
+        z: u32,
+        sun_dir_xz: [f32; 2],
+        time_s: f32,
+        params: &FluidFluxCausticsParams,
+    ) -> FluidFluxCausticsSample {
+        let c = self.cell(x, z);
+        let wet_sand_albedo_scale =
+            (1.0 - c.wetness_mask.clamp(0.0, 1.0) * params.wet_sand_darken.clamp(0.0, 0.9))
+                .clamp(0.1, 1.0);
+        if c.obstacle_mask >= 0.5 || c.water_depth <= 1e-4 {
+            return FluidFluxCausticsSample {
+                intensity: 0.0,
+                uv_advect_offset: [0.0, 0.0],
+                foam_shadow: 1.0,
+                wet_sand_albedo_scale,
+            };
+        }
+
+        let xl = x.saturating_sub(1);
+        let xr = (x + 1).min(self.width - 1);
+        let zt = z.saturating_sub(1);
+        let zb = (z + 1).min(self.height - 1);
+
+        let cl = self.cell(xl, z);
+        let cr = self.cell(xr, z);
+        let ct = self.cell(x, zt);
+        let cb = self.cell(x, zb);
+
+        let dx = self.cell_size.max(0.05);
+        let eta_c = c.terrain_height + c.water_depth;
+        let eta_l = cl.terrain_height + cl.water_depth;
+        let eta_r = cr.terrain_height + cr.water_depth;
+        let eta_t = ct.terrain_height + ct.water_depth;
+        let eta_b = cb.terrain_height + cb.water_depth;
+
+        let slope_x = (eta_r - eta_l) / (2.0 * dx);
+        let slope_z = (eta_b - eta_t) / (2.0 * dx);
+        let laplacian = (eta_l + eta_r + eta_t + eta_b - 4.0 * eta_c) / (dx * dx);
+        // Negative surface Laplacian focuses refracted rays onto the bed; steep surface ripples also focus light.
+        let focus = ((-laplacian).max(0.0) * 0.45
+            + (slope_x * slope_x + slope_z * slope_z).sqrt() * 1.1
+            + c.breaking_crest * 0.35)
+            * params.caustics_intensity_scale.max(0.0);
+
+        let depth = c.water_depth.max(0.0);
+        let wet_fade = (depth / 0.06).clamp(0.0, 1.0);
+        let depth_atten = (-params.depth_falloff.max(0.0) * depth).exp();
+
+        let foam_dark = params.foam_shadow_dark.clamp(0.0, 1.0);
+        let foam_cover = (c.foam_density * params.foam_shadow_cover.max(0.0)).clamp(0.0, 1.0);
+        let foam_shadow = 1.0 + (foam_dark - 1.0) * foam_cover;
+
+        let intensity = ((0.25 + focus) * wet_fade * depth_atten * foam_shadow).max(0.0);
+        let shift = params.light_direction_shift * depth;
+        let uv_advect_offset = [
+            c.vel_x * params.advection_velocity_scale * time_s
+                + (sun_dir_xz[0] + slope_x) * shift,
+            c.vel_z * params.advection_velocity_scale * time_s
+                + (sun_dir_xz[1] + slope_z) * shift,
+        ];
+
+        FluidFluxCausticsSample {
+            intensity,
+            uv_advect_offset,
+            foam_shadow,
+            wet_sand_albedo_scale,
+        }
+    }
 }
 
 // ============================================================================
 // 2. WGSL Compute Shaders (Pipe Flux, Height/Velocity/Wet/Foam, Impulse)
 // ============================================================================
 
-/// Complete WGSL source containing all three FluidFlux shallow-water compute entry points:
+/// Complete WGSL source containing all four FluidFlux shallow-water compute entry points:
 /// - `cs_flux_pipes`
 /// - `cs_flux_height_velocity`
 /// - `cs_flux_inject_impulse`
+/// - `cs_flux_inject_impulse_batch`
 pub const FLUID_FLUX_GPU_WGSL: &str = r#"
 struct FluxUniforms {
-    dims: vec4<u32>,        // [width, height, _, _]
-    sim_params: vec4<f32>,  // [cell_size, dt, gravity, flux_damping]
-    wet_params: vec4<f32>,  // [max_velocity, wet_depth_threshold, wetness_dry_rate, breaking_steepness_threshold]
-    foam_params: vec4<f32>, // [shoreline_foam_depth, foam_wave_generate, foam_shallow_generate, foam_decay]
+    dims: vec4<u32>,          // [width, height, _, _]
+    sim_params: vec4<f32>,    // [cell_size, dt, gravity, flux_damping]
+    wet_params: vec4<f32>,    // [max_velocity, wet_depth_threshold, wet_sand_drain_rate, breaking_crest_threshold]
+    foam_params: vec4<f32>,   // [shoreline_foam_depth, foam_wave_generate, foam_shallow_generate, foam_decay_rate]
+    advect_params: vec4<f32>, // [foam_advect_speed, bed_friction, foam_height_scale, dry_foam_decay_multiplier]
 };
 
 struct FluxCell {
@@ -640,6 +883,11 @@ struct FluxImpulse {
     flags: vec4<u32>,  // [kind, edge, _, _]
 };
 
+struct FluxImpulseBatch {
+    counts: vec4<u32>, // [count, _, _, _]
+    impulses: array<FluxImpulse, 8>,
+};
+
 @group(0) @binding(0) var<uniform> u_flux: FluxUniforms;
 
 // Pass 1 (cs_flux_pipes) bindings
@@ -650,8 +898,9 @@ struct FluxImpulse {
 // Pass 2 (cs_flux_height_velocity) bindings
 @group(0) @binding(4) var<storage, read_write> cells_out: array<FluxCell>;
 
-// Pass 3 (cs_flux_inject_impulse) bindings
+// Pass 3 (cs_flux_inject_impulse / cs_flux_inject_impulse_batch) bindings
 @group(0) @binding(5) var<uniform> u_impulse: FluxImpulse;
+@group(0) @binding(6) var<storage, read> u_impulse_batch: FluxImpulseBatch;
 
 fn cell_index(x: u32, z: u32, w: u32) -> u32 {
     return z * w + x;
@@ -709,7 +958,9 @@ fn cs_flux_pipes(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dx = u_flux.sim_params.x;
     let dt = u_flux.sim_params.y;
     let gravity = u_flux.sim_params.z;
-    let damping = exp(-u_flux.sim_params.w * dt);
+    let bed_friction = u_flux.advect_params.y;
+    let h_fric = max(c.water_depth, 0.04);
+    let damping = exp(-(u_flux.sim_params.w + bed_friction / h_fric) * dt);
     let max_vel = u_flux.wet_params.x;
     let cell_area = dx * dx;
 
@@ -784,7 +1035,7 @@ fn cs_flux_pipes(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 
 // ----------------------------------------------------------------------------
-// Pass 2: Depth & velocity integration, wet-sand mask, breaking crest & foam
+// Pass 2: Depth & velocity integration, wet-sand drain, breaking crest & foam
 // ----------------------------------------------------------------------------
 @compute @workgroup_size(8, 8, 1)
 fn cs_flux_height_velocity(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -803,21 +1054,25 @@ fn cs_flux_height_velocity(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dt = u_flux.sim_params.y;
     let max_vel = u_flux.wet_params.x;
     let wet_thresh = u_flux.wet_params.y;
-    let wet_dry_rate = u_flux.wet_params.z;
-    let break_steep_thresh = u_flux.wet_params.w;
+    let wet_sand_drain_rate = u_flux.wet_params.z;
+    let breaking_crest_threshold = u_flux.wet_params.w;
 
     let shore_depth = u_flux.foam_params.x;
     let foam_wave_gen = u_flux.foam_params.y;
     let foam_shallow_gen = u_flux.foam_params.z;
-    let foam_decay = u_flux.foam_params.w;
+    let foam_decay_rate = u_flux.foam_params.w;
+
+    let foam_advect_speed = u_flux.advect_params.x;
+    let foam_height_scale = u_flux.advect_params.z;
+    let dry_foam_decay_mult = u_flux.advect_params.w;
 
     if (is_solid(c)) {
         var out_solid = c;
         out_solid.water_depth = 0.0;
         out_solid.vel_x = 0.0;
         out_solid.vel_z = 0.0;
-        out_solid.foam_density = max(0.0, c.foam_density * exp(-foam_decay * 2.0 * dt));
-        out_solid.wetness_mask = max(0.0, c.wetness_mask * exp(-wet_dry_rate * dt));
+        out_solid.foam_density = max(0.0, c.foam_density * exp(-foam_decay_rate * dry_foam_decay_mult * dt));
+        out_solid.wetness_mask = max(0.0, c.wetness_mask * exp(-wet_sand_drain_rate * dt));
         out_solid.breaking_crest = 0.0;
         cells_out[idx] = out_solid;
         return;
@@ -848,7 +1103,7 @@ fn cs_flux_height_velocity(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     let new_depth = max(0.0, c.water_depth + dt * (in_sum - out_sum) / cell_area);
 
-    // Recover horizontal velocity from average net pipe flux across the cell
+    // Recover horizontal velocity (u, v) from average net pipe flux across the cell
     let qx = 0.5 * ((in_left - p.flux_left) + (p.flux_right - in_right));
     let qz = 0.5 * ((in_top - p.flux_top) + (p.flux_bottom - in_bottom));
     let h_avg = 0.5 * (c.water_depth + new_depth);
@@ -861,15 +1116,18 @@ fn cs_flux_height_velocity(@builtin(global_invocation_id) gid: vec3<u32>) {
         vz = clamp(qz / denom, -max_vel, max_vel);
     }
 
-    // Wet-sand absorption mask: instant saturate when depth > wet_thresh, smooth evaporation when dry
+    // Wet-sand absorption & drainage: instant saturate above wet_thresh, exponential drain when dry
     var wetness = c.wetness_mask;
     if (new_depth > wet_thresh) {
         wetness = 1.0;
     } else {
-        wetness = max(0.0, wetness * exp(-wet_dry_rate * dt));
+        wetness = max(0.0, wetness * exp(-wet_sand_drain_rate * dt));
+        if (wetness < 1e-4) {
+            wetness = 0.0;
+        }
     }
 
-    // Breaking-wave crest & shoreline turbulence detection via div(v) and surface steepness
+    // Breaking-wave crest & shoreline turbulence detection via div(v), |grad(eta)|, and |grad(h)|
     let xl = select(0u, x - 1u, x > 0u);
     let xr = min(x + 1u, w - 1u);
     let zt = select(0u, z - 1u, z > 0u);
@@ -880,42 +1138,59 @@ fn cs_flux_height_velocity(@builtin(global_invocation_id) gid: vec3<u32>) {
     let ct = cells_in[cell_index(x, zt, w)];
     let cb = cells_in[cell_index(x, zb, w)];
 
-    let div_v = ((cr.vel_x - cl.vel_x) + (cb.vel_z - ct.vel_z)) / (2.0 * dx);
+    let inv_two_dx = 1.0 / (2.0 * dx);
+    let div_v = ((cr.vel_x - cl.vel_x) + (cb.vel_z - ct.vel_z)) * inv_two_dx;
     let convergence = max(0.0, -div_v);
 
     let eta_l = cl.terrain_height + cl.water_depth;
     let eta_r = cr.terrain_height + cr.water_depth;
     let eta_t = ct.terrain_height + ct.water_depth;
     let eta_b = cb.terrain_height + cb.water_depth;
-    let grad_x = (eta_r - eta_l) / (2.0 * dx);
-    let grad_z = (eta_b - eta_t) / (2.0 * dx);
-    let steepness = sqrt(grad_x * grad_x + grad_z * grad_z);
+    let grad_eta_x = (eta_r - eta_l) * inv_two_dx;
+    let grad_eta_z = (eta_b - eta_t) * inv_two_dx;
+    let surface_steepness = sqrt(grad_eta_x * grad_eta_x + grad_eta_z * grad_eta_z);
 
-    let steep_excess = max(0.0, steepness - break_steep_thresh);
+    let grad_h_x = (cr.water_depth - cl.water_depth) * inv_two_dx;
+    let grad_h_z = (cb.water_depth - ct.water_depth) * inv_two_dx;
+    let wave_height_grad = sqrt(grad_h_x * grad_h_x + grad_h_z * grad_h_z);
+
+    let speed = sqrt(vx * vx + vz * vz);
+    // Gate |grad(h)| by active flow so calm hydrostatic water on a sloped beach does not falsely foam.
+    let flow_gate = clamp(speed * 1.5, 0.0, 1.0);
+    let effective_steepness = max(surface_steepness, wave_height_grad * flow_gate);
+
+    let steep_excess = max(0.0, effective_steepness - breaking_crest_threshold);
     var breaking = 0.0;
     if (new_depth > 0.002) {
         breaking = clamp(steep_excess * 2.5 + convergence * 0.55, 0.0, 1.0);
     }
 
-    let speed = sqrt(vx * vx + vz * vz);
     var shore_factor = 0.0;
     if (new_depth > 0.001 && new_depth < shore_depth) {
         shore_factor = 1.0 - (new_depth / shore_depth);
     }
 
-    let foam_spawn = (breaking * foam_wave_gen + shore_factor * speed * foam_shallow_gen) * dt;
+    let grad_bore = max(0.0, wave_height_grad * flow_gate - breaking_crest_threshold * 0.65);
+    let foam_spawn = (
+        breaking * foam_wave_gen
+        + grad_bore * foam_height_scale
+        + shore_factor * speed * foam_shallow_gen
+    ) * dt;
 
-    // Semi-Lagrangian foam advection along horizontal velocity
-    let back_x = f32(x) - (vx * dt) / dx;
-    let back_z = f32(z) - (vz * dt) / dx;
+    // Semi-Lagrangian foam advection along shallow-water velocity (u, v) * foam_advect_speed
+    let back_x = f32(x) - (vx * foam_advect_speed * dt) / dx;
+    let back_z = f32(z) - (vz * foam_advect_speed * dt) / dx;
     let advected_foam = sample_foam_bilinear(back_x, back_z, w, h);
 
-    let decay_mult = select(1.8, 1.0, new_depth > 0.001);
-    let new_foam = clamp(
-        advected_foam * exp(-foam_decay * decay_mult * dt) + foam_spawn,
+    let decay_mult = select(dry_foam_decay_mult, 1.0, new_depth > 0.001);
+    var new_foam = clamp(
+        advected_foam * exp(-foam_decay_rate * decay_mult * dt) + foam_spawn,
         0.0,
         1.0
     );
+    if (new_foam < 1e-4) {
+        new_foam = 0.0;
+    }
 
     cells_out[idx] = FluxCell(
         c.terrain_height,
@@ -930,34 +1205,26 @@ fn cs_flux_height_velocity(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 
 // ----------------------------------------------------------------------------
-// Pass 3: Footstep/splash, waterfall, and coastal wave-maker impulse injection
+// Pass 3: Shared impulse evaluation + single & batched compute entry points
 // ----------------------------------------------------------------------------
-@compute @workgroup_size(8, 8, 1)
-fn cs_flux_inject_impulse(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let w = u_flux.dims.x;
-    let h = u_flux.dims.y;
-    if (gid.x >= w || gid.y >= h) {
-        return;
-    }
-
-    let x = gid.x;
-    let z = gid.y;
-    let idx = cell_index(x, z, w);
-    var c = cells_out[idx];
-
-    if (is_solid(c)) {
-        return;
-    }
-
-    let kind = u_impulse.flags.x;
-    let edge = u_impulse.flags.y;
-    let cx = u_impulse.shape.x;
-    let cz = u_impulse.shape.y;
-    let radius = max(u_impulse.shape.z, 0.5);
-    let depth_delta = u_impulse.shape.w;
-    let v_param_x = u_impulse.motion.x;
-    let v_param_z = u_impulse.motion.y;
-    let foam_boost = u_impulse.motion.z;
+fn apply_impulse_to_cell(
+    c_in: FluxCell,
+    imp: FluxImpulse,
+    x: u32,
+    z: u32,
+    w: u32,
+    h: u32,
+) -> FluxCell {
+    var c = c_in;
+    let kind = imp.flags.x;
+    let edge = imp.flags.y;
+    let cx = imp.shape.x;
+    let cz = imp.shape.y;
+    let radius = max(imp.shape.z, 0.5);
+    let depth_delta = imp.shape.w;
+    let v_param_x = imp.motion.x;
+    let v_param_z = imp.motion.y;
+    let foam_boost = imp.motion.z;
     let max_vel = u_flux.wet_params.x;
     let wet_thresh = u_flux.wet_params.y;
 
@@ -966,7 +1233,7 @@ fn cs_flux_inject_impulse(@builtin(global_invocation_id) gid: vec3<u32>) {
     var add_vz = 0.0;
 
     if (kind == 0u) {
-        // RadialSplash: footsteps, swimming splashes, stone drops
+        // RadialSplash: footsteps, swimming splashes, plunge-pool agitation
         let dx_c = f32(x) - cx;
         let dz_c = f32(z) - cz;
         let dist = sqrt(dx_c * dx_c + dz_c * dz_c);
@@ -979,7 +1246,7 @@ fn cs_flux_inject_impulse(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
         }
     } else if (kind == 1u) {
-        // Waterfall / directional source
+        // Waterfall / directional flood source
         let dx_c = f32(x) - cx;
         let dz_c = f32(z) - cz;
         let dist = sqrt(dx_c * dx_c + dz_c * dz_c);
@@ -1015,18 +1282,16 @@ fn cs_flux_inject_impulse(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
     } else if (kind == 3u) {
         // ShoalingWaveRoller: analytical/SWE shoaling wave forcing + breaking-crest foam.
-        // shape = [wave_height_m, period_s, breaking_steepness_ratio, time_s]
-        // motion = [dir_x, dir_z, dt_imp, ref_depth_m]
         if (c.water_depth > 0.04) {
             let dx = u_flux.sim_params.x;
             let gravity = u_flux.sim_params.z;
-            let wave_h0 = max(u_impulse.shape.x, 0.01);
-            let period = max(u_impulse.shape.y, 0.25);
-            let break_ratio = clamp(u_impulse.shape.z, 0.35, 1.25);
-            let time_s = u_impulse.shape.w;
+            let wave_h0 = max(imp.shape.x, 0.01);
+            let period = max(imp.shape.y, 0.25);
+            let break_ratio = clamp(imp.shape.z, 0.35, 1.25);
+            let time_s = imp.shape.w;
             let dir = normalize(vec2<f32>(v_param_x, v_param_z));
             let dt_imp = clamp(foam_boost, 0.0001, 0.1);
-            let ref_depth = max(u_impulse.motion.w, 0.25);
+            let ref_depth = max(imp.motion.w, 0.25);
 
             let d_eff = max(c.water_depth, 0.06);
             let c_wave = sqrt(gravity * d_eff);
@@ -1038,7 +1303,7 @@ fn cs_flux_inject_impulse(@builtin(global_invocation_id) gid: vec3<u32>) {
 
             // Asymmetric cnoidal/trochoidal rolling crest: steep forward face, broad trough.
             let asym = sin(phase) + 0.36 * sin(2.0 * phase - 0.35);
-            let shoal_ks = clamp(pow(ref_depth / d_eff, 0.25), 0.75, 2.25);
+            let shoal_ks = clamp(sqrt(sqrt(ref_depth / d_eff)), 0.75, 2.25);
             let h_unclipped = wave_h0 * shoal_ks;
             let h_ratio = h_unclipped / d_eff;
             let brk = clamp((h_ratio - break_ratio * 0.85) / (break_ratio * 0.45), 0.0, 1.0);
@@ -1060,9 +1325,8 @@ fn cs_flux_inject_impulse(@builtin(global_invocation_id) gid: vec3<u32>) {
             if (c.water_depth > wet_thresh) {
                 c.wetness_mask = 1.0;
             }
-            cells_out[idx] = c;
         }
-        return;
+        return c;
     }
 
     if (weight > 0.0) {
@@ -1073,8 +1337,52 @@ fn cs_flux_inject_impulse(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (c.water_depth > wet_thresh) {
             c.wetness_mask = 1.0;
         }
-        cells_out[idx] = c;
     }
+    return c;
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn cs_flux_inject_impulse(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let w = u_flux.dims.x;
+    let h = u_flux.dims.y;
+    if (gid.x >= w || gid.y >= h) {
+        return;
+    }
+
+    let x = gid.x;
+    let z = gid.y;
+    let idx = cell_index(x, z, w);
+    let c = cells_out[idx];
+
+    if (is_solid(c)) {
+        return;
+    }
+
+    cells_out[idx] = apply_impulse_to_cell(c, u_impulse, x, z, w, h);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn cs_flux_inject_impulse_batch(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let w = u_flux.dims.x;
+    let h = u_flux.dims.y;
+    if (gid.x >= w || gid.y >= h) {
+        return;
+    }
+
+    let x = gid.x;
+    let z = gid.y;
+    let idx = cell_index(x, z, w);
+    var c = cells_out[idx];
+
+    if (is_solid(c)) {
+        return;
+    }
+
+    let count = min(u_impulse_batch.counts.x, 8u);
+    for (var i = 0u; i < count; i = i + 1u) {
+        c = apply_impulse_to_cell(c, u_impulse_batch.impulses[i], x, z, w, h);
+    }
+    cells_out[idx] = c;
 }
 "#;
 
@@ -1137,21 +1445,25 @@ fn read_mapped_bytes(
 #[derive(Debug)]
 pub struct FluidFluxGpu {
     config: FluidFluxGpuConfig,
+    physics_params: FluidFluxPhysicsParams,
     active_index: usize,
     uniform_buf: wgpu::Buffer,
     impulse_buf: wgpu::Buffer,
+    impulse_batch_buf: wgpu::Buffer,
     cell_buffers: [wgpu::Buffer; 2],
     pipe_buffers: [wgpu::Buffer; 2],
     pipe_flux_pipes: wgpu::ComputePipeline,
     pipe_height_velocity: wgpu::ComputePipeline,
     pipe_inject_impulse: wgpu::ComputePipeline,
+    pipe_inject_impulse_batch: wgpu::ComputePipeline,
     bg_pipes: [wgpu::BindGroup; 2],
     bg_height_velocity: [wgpu::BindGroup; 2],
     bg_impulse: [wgpu::BindGroup; 2],
+    bg_impulse_batch: [wgpu::BindGroup; 2],
 }
 
 impl FluidFluxGpu {
-    /// Allocate GPU ping-pong buffers and compile all three FluidFlux compute pipelines.
+    /// Allocate GPU ping-pong buffers and compile all four FluidFlux compute pipelines.
     ///
     /// If `initial_cells` is `Some`, its length must equal `config.cell_count()`; otherwise the
     /// grid starts with flat zero-height dry cells.
@@ -1179,9 +1491,11 @@ impl FluidFluxGpu {
             }
         };
 
+        let physics_params = config.physics_params();
         let zero_pipes = vec![GpuFluxPipes::default(); count];
-        let uniforms = config.to_gpu_uniforms(1.0 / 60.0);
+        let uniforms = config.to_gpu_uniforms_with(1.0 / 60.0, &physics_params);
         let default_impulse = GpuFluxImpulse::default();
+        let default_batch = GpuFluxImpulseBatch::default();
 
         let uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("fluid_flux_uniforms"),
@@ -1193,6 +1507,12 @@ impl FluidFluxGpu {
             label: Some("fluid_flux_impulse"),
             contents: bytemuck::bytes_of(&default_impulse),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+
+        let impulse_batch_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("fluid_flux_impulse_batch"),
+            contents: bytemuck::bytes_of(&default_batch),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
 
         let cell_usage =
@@ -1295,6 +1615,26 @@ impl FluidFluxGpu {
                 cache: None,
             });
 
+        // Pipeline 4: cs_flux_inject_impulse_batch (bindings 0, 4, 6)
+        let bgl_imp_batch = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("fluid_flux_bgl_impulse_batch"),
+            entries: &[bgl_uniform(0), bgl_storage(4, false), bgl_storage(6, true)],
+        });
+        let pl_imp_batch = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("fluid_flux_pl_impulse_batch"),
+            bind_group_layouts: &[Some(&bgl_imp_batch)],
+            immediate_size: 0,
+        });
+        let pipe_inject_impulse_batch =
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("cs_flux_inject_impulse_batch"),
+                layout: Some(&pl_imp_batch),
+                module: &shader,
+                entry_point: Some("cs_flux_inject_impulse_batch"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+
         let cell_buffers = [cell_buf_0, cell_buf_1];
         let pipe_buffers = [pipe_buf_0, pipe_buf_1];
 
@@ -1372,19 +1712,44 @@ impl FluidFluxGpu {
             })
         });
 
+        let bg_impulse_batch = [0usize, 1usize].map(|p| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("fluid_flux_bg_impulse_batch"),
+                layout: &bgl_imp_batch,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: cell_buffers[p].as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: impulse_batch_buf.as_entire_binding(),
+                    },
+                ],
+            })
+        });
+
         Self {
             config,
+            physics_params,
             active_index: 0,
             uniform_buf,
             impulse_buf,
+            impulse_batch_buf,
             cell_buffers,
             pipe_buffers,
             pipe_flux_pipes,
             pipe_height_velocity,
             pipe_inject_impulse,
+            pipe_inject_impulse_batch,
             bg_pipes,
             bg_height_velocity,
             bg_impulse,
+            bg_impulse_batch,
         }
     }
 
@@ -1393,6 +1758,35 @@ impl FluidFluxGpu {
     #[must_use]
     pub const fn config(&self) -> &FluidFluxGpuConfig {
         &self.config
+    }
+
+    /// Extended FluidFlux physical parameters (`foam_decay_rate`, `foam_advect_speed`,
+    /// `breaking_crest_threshold`, `wet_sand_drain_rate`, `bed_friction`, `foam_height_scale`).
+    #[inline]
+    #[must_use]
+    pub const fn physics_params(&self) -> &FluidFluxPhysicsParams {
+        &self.physics_params
+    }
+
+    /// Builder-style override for extended [`FluidFluxPhysicsParams`].
+    #[inline]
+    #[must_use]
+    pub const fn with_physics_params(mut self, params: FluidFluxPhysicsParams) -> Self {
+        self.physics_params = params;
+        self
+    }
+
+    /// Update extended [`FluidFluxPhysicsParams`] in place (applied on the next uniform upload).
+    #[inline]
+    pub fn set_physics_params(&mut self, params: FluidFluxPhysicsParams) {
+        self.physics_params = params;
+    }
+
+    /// Upload current solver uniforms for timestep `dt` prior to [`Self::encode_substep`].
+    #[inline]
+    pub fn upload_uniforms(&self, queue: &wgpu::Queue, dt: f32) {
+        let uniforms = self.config.to_gpu_uniforms_with(dt, &self.physics_params);
+        queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
     }
 
     /// Active ping-pong cell storage buffer (`GpuFluxCell` array of length `width * height`).
@@ -1477,8 +1871,7 @@ impl FluidFluxGpu {
         if substeps == 0 || sub_dt <= 0.0 {
             return;
         }
-        let uniforms = self.config.to_gpu_uniforms(sub_dt);
-        queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
+        self.upload_uniforms(queue, sub_dt);
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("fluid_flux_step_encoder"),
@@ -1486,6 +1879,58 @@ impl FluidFluxGpu {
         for _ in 0..substeps {
             self.encode_substep(&mut encoder);
         }
+        queue.submit(Some(encoder.finish()));
+    }
+
+    /// Upload up to [`MAX_BATCHED_FLUX_IMPULSES`] impulses into the batch storage buffer.
+    #[inline]
+    pub fn upload_impulse_batch(&self, queue: &wgpu::Queue, impulses: &[GpuFluxImpulse]) {
+        let batch = GpuFluxImpulseBatch::from_slice(impulses);
+        queue.write_buffer(&self.impulse_batch_buf, 0, bytemuck::bytes_of(&batch));
+    }
+
+    /// Encode a single compute pass injecting all previously uploaded batch impulses into the
+    /// currently active cell buffer.
+    pub fn encode_impulse_batch(&self, encoder: &mut wgpu::CommandEncoder) {
+        let (wg_x, wg_y) = self.workgroup_dims();
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("fluid_flux_impulse_batch_pass"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.pipe_inject_impulse_batch);
+        pass.set_bind_group(0, &self.bg_impulse_batch[self.active_index], &[]);
+        pass.dispatch_workgroups(wg_x, wg_y, 1);
+    }
+
+    /// Upload and inject up to [`MAX_BATCHED_FLUX_IMPULSES`] impulses in a single compute pass
+    /// inside an existing frame `encoder` (for example combining coastal rollers + flood + waterfall).
+    pub fn encode_impulses(
+        &self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        impulses: &[GpuFluxImpulse],
+    ) {
+        if impulses.is_empty() {
+            return;
+        }
+        self.upload_impulse_batch(queue, impulses);
+        self.encode_impulse_batch(encoder);
+    }
+
+    /// Inject up to [`MAX_BATCHED_FLUX_IMPULSES`] impulses in a single GPU submission.
+    pub fn inject_impulses(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        impulses: &[GpuFluxImpulse],
+    ) {
+        if impulses.is_empty() {
+            return;
+        }
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("fluid_flux_impulse_batch_encoder"),
+        });
+        self.encode_impulses(queue, &mut encoder, impulses);
         queue.submit(Some(encoder.finish()));
     }
 
@@ -1618,10 +2063,9 @@ mod tests {
     fn fluid_flux_wgsl_validates_all_three_compute_pipelines_on_metal() {
         let device_wrap = WgpuRenderDevice::new_or_fallback();
         let Some(device) = device_wrap.device() else {
-            assert!(
-                !cfg!(target_os = "macos"),
-                "macOS Metal adapter must be available for FluidFlux WGSL validation"
-            );
+            if cfg!(target_os = "macos") {
+                panic!("macOS Metal adapter must be available for FluidFlux WGSL validation");
+            }
             return;
         };
 
@@ -1635,6 +2079,7 @@ mod tests {
             "cs_flux_pipes",
             "cs_flux_height_velocity",
             "cs_flux_inject_impulse",
+            "cs_flux_inject_impulse_batch",
         ] {
             let _pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(entry),
@@ -1657,10 +2102,9 @@ mod tests {
     fn live_metal_fluid_flux_conserves_water_mass_and_propagates_wave() {
         let device_wrap = WgpuRenderDevice::new_or_fallback();
         let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
-            assert!(
-                !cfg!(target_os = "macos"),
-                "macOS Metal adapter must execute FluidFlux GPU mass conservation test"
-            );
+            if cfg!(target_os = "macos") {
+                panic!("macOS Metal adapter must execute FluidFlux GPU mass conservation test");
+            }
             return;
         };
 
@@ -1785,10 +2229,9 @@ mod tests {
     fn live_metal_fluid_flux_wet_sand_persists_after_swash_recedes_and_generates_foam() {
         let device_wrap = WgpuRenderDevice::new_or_fallback();
         let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
-            assert!(
-                !cfg!(target_os = "macos"),
-                "macOS Metal adapter must execute FluidFlux wet-sand & foam test"
-            );
+            if cfg!(target_os = "macos") {
+                panic!("macOS Metal adapter must execute FluidFlux wet-sand & foam test");
+            }
             return;
         };
 
@@ -1949,10 +2392,9 @@ mod tests {
     fn live_metal_fluid_flux_flood_surge_cascades_over_cliff_into_plunge_pool() {
         let device_wrap = WgpuRenderDevice::new_or_fallback();
         let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
-            assert!(
-                !cfg!(target_os = "macos"),
-                "macOS Metal adapter must execute FluidFlux flood-to-waterfall cascade test"
-            );
+            if cfg!(target_os = "macos") {
+                panic!("macOS Metal adapter must execute FluidFlux flood-to-waterfall cascade test");
+            }
             return;
         };
 
@@ -2108,10 +2550,9 @@ mod tests {
     fn live_metal_fluid_flux_shoaling_waves_steepen_toward_shore_and_break() {
         let device_wrap = WgpuRenderDevice::new_or_fallback();
         let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
-            assert!(
-                !cfg!(target_os = "macos"),
-                "macOS Metal adapter must execute FluidFlux shoaling wave test"
-            );
+            if cfg!(target_os = "macos") {
+                panic!("macOS Metal adapter must execute FluidFlux shoaling wave test");
+            }
             return;
         };
 
@@ -2210,6 +2651,336 @@ mod tests {
         assert!(
             shallow_peak_foam > deep_peak_foam + 0.05 && shallow_peak_foam > 0.10,
             "Breaking shoaling crests must generate higher foam in shallow surf zone (deep={deep_peak_foam}, shallow={shallow_peak_foam})"
+        );
+    }
+
+    #[test]
+    fn live_metal_fluid_flux_foam_advects_downstream_and_decays() {
+        let device_wrap = WgpuRenderDevice::new_or_fallback();
+        let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
+            if cfg!(target_os = "macos") {
+                panic!("macOS Metal adapter must execute FluidFlux foam advection & decay test");
+            }
+            return;
+        };
+
+        let config = FluidFluxGpuConfig {
+            width: 96,
+            height: 32,
+            cell_size: 0.5,
+            flux_damping: 0.04,
+            foam_wave_generate: 0.0,
+            foam_shallow_generate: 0.0,
+            shoreline_foam_depth: 0.10,
+            ..FluidFluxGpuConfig::default()
+        };
+        let physics = FluidFluxPhysicsParams {
+            foam_decay_rate: 0.85,
+            foam_advect_speed: 2.0,
+            breaking_crest_threshold: 0.25,
+            wet_sand_drain_rate: 0.65,
+            bed_friction: 0.001,
+            foam_height_scale: 0.0,
+            dry_foam_decay_multiplier: 2.0,
+        };
+
+        // Sloped channel bed driving steady +X shallow-water velocity `(u, v)` into a deep basin,
+        // plus an exposed dry wet-sand shelf at `z < 4` to verify `wet_sand_drain_rate`.
+        let mut init_cells = vec![GpuFluxCell::default(); config.cell_count()];
+        for z in 0..config.height {
+            for x in 0..config.width {
+                let idx = (z as usize) * (config.width as usize) + (x as usize);
+                if z < 4 {
+                    init_cells[idx] = GpuFluxCell {
+                        terrain_height: 12.0,
+                        water_depth: 0.0,
+                        wetness_mask: 1.0,
+                        ..GpuFluxCell::default()
+                    };
+                } else if x < 76 {
+                    let bed = 6.0 - (x as f32 / 76.0) * 5.0;
+                    init_cells[idx] = GpuFluxCell {
+                        terrain_height: bed,
+                        water_depth: 1.0,
+                        wetness_mask: 1.0,
+                        ..GpuFluxCell::default()
+                    };
+                } else {
+                    init_cells[idx] = GpuFluxCell {
+                        terrain_height: -3.0,
+                        water_depth: 4.0,
+                        wetness_mask: 1.0,
+                        ..GpuFluxCell::default()
+                    };
+                }
+            }
+        }
+
+        let mut solver = FluidFluxGpu::new(device, config, Some(&init_cells))
+            .with_physics_params(physics);
+
+        // Build sustained +X channel flow before injecting a localized breaking-crest foam patch.
+        solver.step_substeps(device, queue, 0.02, 40);
+        solver.inject_impulse(
+            device,
+            queue,
+            GpuFluxImpulse::waterfall(28.0, 16.0, 4.0, 0.0, 2.5, 0.0, 0.9),
+        );
+
+        let before = solver
+            .readback_cells(device, queue)
+            .expect("initial foam readback must succeed");
+        let foam_centroid = |snap: &FluidFluxReadback| -> (f64, f64) {
+            let mut sum_w = 0.0_f64;
+            let mut sum_wx = 0.0_f64;
+            for x in 12..84 {
+                let f = f64::from(snap.cell(x, 16).foam_density);
+                sum_w += f;
+                sum_wx += f * f64::from(x);
+            }
+            (sum_w, if sum_w > 1e-6 { sum_wx / sum_w } else { 0.0 })
+        };
+        let (foam_mass_before, centroid_before) = foam_centroid(&before);
+        let dry_wetness_before = before.cell(10, 1).wetness_mask;
+
+        // Step 45 frames (~0.9 s) so shallow-water (u, v) advects the foam patch downstream & decays it.
+        solver.step_substeps(device, queue, 0.02, 45);
+        let after = solver
+            .readback_cells(device, queue)
+            .expect("post-advection foam readback must succeed");
+        let (foam_mass_after, centroid_after) = foam_centroid(&after);
+        let dry_wetness_after = after.cell(10, 1).wetness_mask;
+
+        // Also verify FluidFlux caustics evaluation: foam shadows caustics, wet sand darkens albedo.
+        let clear_caustics = before.sample_caustics_at(
+            60,
+            16,
+            [0.3, 0.2],
+            1.0,
+            &FluidFluxCausticsParams::default(),
+        );
+        let foamy_caustics = before.sample_caustics_at(
+            28,
+            16,
+            [0.3, 0.2],
+            1.0,
+            &FluidFluxCausticsParams::default(),
+        );
+
+        println!(
+            "FluidFlux foam advection: centroid {centroid_before:.2} -> {centroid_after:.2} cells | foam_mass {foam_mass_before:.3} -> {foam_mass_after:.3} | dry_wetness {dry_wetness_before:.3} -> {dry_wetness_after:.3} | caustics foam_shadow clear={:.3} foamy={:.3}",
+            clear_caustics.foam_shadow,
+            foamy_caustics.foam_shadow
+        );
+
+        assert!(
+            centroid_after > centroid_before + 3.0,
+            "Foam patch must advect downstream along shallow-water (u, v): before={centroid_before}, after={centroid_after}"
+        );
+        assert!(
+            foam_mass_after > 0.05 && foam_mass_after < foam_mass_before * 0.80,
+            "Foam mass must decay exponentially via foam_decay_rate while trailing downstream: before={foam_mass_before}, after={foam_mass_after}"
+        );
+        assert!(
+            dry_wetness_after < dry_wetness_before * 0.65,
+            "Dry sand wetness_mask must drain exponentially via wet_sand_drain_rate: before={dry_wetness_before}, after={dry_wetness_after}"
+        );
+        assert!(
+            foamy_caustics.foam_shadow < clear_caustics.foam_shadow,
+            "Surface foam must shadow seabed caustics (clear={}, foamy={})",
+            clear_caustics.foam_shadow,
+            foamy_caustics.foam_shadow
+        );
+    }
+
+    #[test]
+    fn live_metal_fluid_flux_and_particles_combined_budget() {
+        use crate::fluid_particles_gpu::{
+            default_waterfall_and_surf_emitters, FluidParticleEmitter, FluidParticlesConfig,
+            FluidParticlesGpu, DEFAULT_FLUID_PARTICLE_COUNT,
+        };
+
+        let device_wrap = WgpuRenderDevice::new_or_fallback();
+        let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
+            if cfg!(target_os = "macos") {
+                panic!("macOS Metal adapter must execute combined FluidFlux + FluidParticles budget test");
+            }
+            return;
+        };
+
+        let flux_cfg = FluidFluxGpuConfig {
+            width: 128,
+            height: 128,
+            cell_size: 0.5,
+            flux_damping: 0.12,
+            ..FluidFluxGpuConfig::default()
+        };
+        let flux_physics = FluidFluxPhysicsParams {
+            foam_decay_rate: 0.50,
+            foam_advect_speed: 1.35,
+            breaking_crest_threshold: 0.24,
+            wet_sand_drain_rate: 0.10,
+            ..FluidFluxPhysicsParams::default()
+        };
+
+        // Combined coastal shoaling beach + mountain flood valley + waterfall cliff plunge pool.
+        let mut init_cells = vec![GpuFluxCell::default(); flux_cfg.cell_count()];
+        for z in 0..flux_cfg.height {
+            for x in 0..flux_cfg.width {
+                let idx = (z as usize) * (flux_cfg.width as usize) + (x as usize);
+                let dz = (z as i32 - 64).abs() as f32;
+                let (bed, depth) = if x < 40 {
+                    // Mountain flood valley sloping toward cliff lip
+                    let bank = ((dz - 10.0).max(0.0) * 0.4).min(5.0);
+                    (8.0 - (x as f32 / 40.0) * 2.5 + bank, 0.25)
+                } else if x < 46 {
+                    // Steep waterfall drop from 5.5 m -> -1.5 m plunge pool
+                    let t = (x - 40) as f32 / 6.0;
+                    (5.5 * (1.0 - t) - 1.5 * t, 0.05)
+                } else {
+                    // Plunge basin transitioning across shoaling surf ramp onto sandy shore (x >= 112)
+                    let bed = -2.2 + ((x - 46) as f32 / 66.0) * 2.2;
+                    (bed, (-bed).max(0.0))
+                };
+                init_cells[idx] = GpuFluxCell {
+                    terrain_height: bed,
+                    water_depth: depth,
+                    wetness_mask: if depth > flux_cfg.wet_depth_threshold {
+                        1.0
+                    } else {
+                        0.0
+                    },
+                    ..GpuFluxCell::default()
+                };
+            }
+        }
+
+        let mut flux =
+            FluidFluxGpu::new(device, flux_cfg, Some(&init_cells)).with_physics_params(flux_physics);
+
+        let mut emitters = default_waterfall_and_surf_emitters(0.0);
+        emitters.push(FluidParticleEmitter::flood_rapids(
+            [-18.0, 6.0, 0.0],
+            [8.0, -1.0, 0.0],
+            [1.0, -0.15, 0.0],
+            5.2,
+            1.4,
+        ));
+        let particle_cfg = FluidParticlesConfig {
+            particle_count: DEFAULT_FLUID_PARTICLE_COUNT,
+            water_level_y: 0.0,
+            ..FluidParticlesConfig::default()
+        };
+        let mut particles = FluidParticlesGpu::new(device, particle_cfg, &emitters);
+
+        let flood_source = FloodSource {
+            source_x: 10.0,
+            source_z: 64.0,
+            radius_cells: 4.5,
+            discharge_rate_m3_s: 38.0,
+            surge_pulse_duration_s: 0.0,
+            flow_dir_x: 1.0,
+            flow_dir_z: 0.0,
+            exit_speed_mps: 3.8,
+            foam_boost: 0.30,
+        };
+        let spillway = WaterfallSpillway {
+            lip_x: 42.0,
+            lip_z: 64.0,
+            cliff_drop_elevation_m: 7.0,
+            spillway_width_cells: 8.0,
+            plunge_x: 50.0,
+            plunge_z: 64.0,
+            plunge_radius_cells: 5.5,
+        };
+        let coastal = CoastalWaveForcing {
+            wave_height_m: 0.72,
+            period_s: 5.0,
+            dir_x: 1.0,
+            dir_z: 0.0,
+            breaking_steepness_ratio: 0.78,
+            reference_depth_m: 2.2,
+        };
+
+        let dt = 1.0_f32 / 60.0;
+        let run_combined_frame = |flux_solver: &mut FluidFluxGpu,
+                                  part_solver: &mut FluidParticlesGpu,
+                                  t_s: f32| {
+            let impulses = [
+                coastal.to_impulse(t_s, dt),
+                flood_source.to_impulse(dt, flux_cfg.cell_size, t_s),
+                spillway.plunge_impulse(38.0, dt, flux_cfg.cell_size, flux_cfg.gravity),
+            ];
+            flux_solver.upload_uniforms(queue, dt);
+            part_solver.upload_uniforms(queue, dt);
+
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("combined_fluid_flux_particles_frame"),
+            });
+            flux_solver.encode_impulses(queue, &mut encoder, &impulses);
+            flux_solver.encode_substep(&mut encoder);
+            part_solver.encode_step(&mut encoder);
+            queue.submit(Some(encoder.finish()));
+        };
+
+        // Warm up Metal compute pipelines and uniform caches before measuring 60 frames.
+        for w_step in 0..3 {
+            run_combined_frame(&mut flux, &mut particles, (w_step as f32) * dt);
+        }
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("Metal warmup poll must succeed");
+
+        let frames = 60_u32;
+        let t_start = Instant::now();
+        for f in 0..frames {
+            let t_s = ((f + 3) as f32) * dt;
+            run_combined_frame(&mut flux, &mut particles, t_s);
+        }
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("Metal 60-frame combined poll must succeed");
+        let combined_ms_per_frame = (t_start.elapsed().as_secs_f64() * 1000.0) / f64::from(frames);
+
+        let flux_snap = flux
+            .readback_cells(device, queue)
+            .expect("combined flux readback must succeed");
+        let part_stats = particles
+            .readback_stats(device, queue)
+            .expect("combined particles readback must succeed");
+        let indirect = particles
+            .readback_indirect_args(device, queue)
+            .expect("combined indirect args readback must succeed");
+
+        let max_foam = flux_snap
+            .cells
+            .iter()
+            .map(|c| c.foam_density)
+            .fold(0.0_f32, f32::max);
+        let max_breaking = flux_snap
+            .cells
+            .iter()
+            .map(|c| c.breaking_crest)
+            .fold(0.0_f32, f32::max);
+        let all_flux_finite = flux_snap
+            .cells
+            .iter()
+            .all(|c| c.water_depth.is_finite() && c.water_depth >= 0.0 && c.vel_x.is_finite() && c.vel_z.is_finite());
+
+        println!(
+            "FluidFlux (128x128 coastal+waterfall+flood) + FluidParticles (8192) Metal combined: {combined_ms_per_frame:.4} ms/frame (target < 0.6000 ms) | max_foam={max_foam:.3}, max_breaking={max_breaking:.3} | alive={}, mist_mean={:.3} m",
+            part_stats.alive_count,
+            part_stats.mean_mist_size_m
+        );
+
+        assert!(all_flux_finite, "All combined FluidFlux cells must stay finite & non-negative");
+        assert!(part_stats.all_finite, "All 8,192 FluidParticles must stay finite");
+        assert_eq!(part_stats.alive_count, DEFAULT_FLUID_PARTICLE_COUNT as usize);
+        assert_eq!(indirect.instance_count, DEFAULT_FLUID_PARTICLE_COUNT);
+        assert!(max_foam > 0.05 && max_breaking > 0.02, "Combined forcing must generate surf/plunge foam and breaking crests");
+        assert!(
+            combined_ms_per_frame < 0.6,
+            "Combined FluidFluxGpu + FluidParticlesGpu Metal frame time must stay < 0.6 ms/frame, got {combined_ms_per_frame:.4} ms/frame"
         );
     }
 }

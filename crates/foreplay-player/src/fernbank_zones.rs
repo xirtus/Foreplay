@@ -347,6 +347,39 @@ pub struct ZoneWaypoint {
     pub accent_rgba: [f32; 4],
 }
 
+/// Analytical support deck heights (meters, Y-up) for the four elevated showcase zones
+/// (`VoyagerArena`, `CitySampleHighway`, `XTrickyPeak`, `SkatePlaza`) so fast-traveling
+/// or walking onto any zone pad never drops the player through thin air.
+///
+/// `CoastalBay` and `WaterfallCliff` rely on the underlying terrain heightfield and
+/// return `None`.
+#[must_use]
+pub fn zone_floor_height_at(pos: [f32; 3]) -> Option<f32> {
+    let [x, _y, z] = pos;
+    if !x.is_finite() || !z.is_finite() {
+        return None;
+    }
+    // 1. Voyager Tactical Arena concrete range pad: center [140, 11.75, -62], half [22, 0.25, 34].
+    if (x - 140.0).abs() <= 22.0 && (z - (-62.0)).abs() <= 34.0 {
+        return Some(12.0);
+    }
+    // 2. CitySample Highway asphalt straightaway & drift corner apron around [-160, 8, 110].
+    let on_highway_straight = (x - (-160.0)).abs() <= 16.0 && (90.0..=295.0).contains(&z);
+    let on_highway_drift_apron = (x - (-105.0)).hypot(z - 270.0) <= 68.0;
+    if on_highway_straight || on_highway_drift_apron {
+        return Some(8.0);
+    }
+    // 3. X-Tricky Alpine Peak summit deck around [220, 95, 180].
+    if (x - 220.0).abs() <= 32.0 && (z - 180.0).abs() <= 32.0 {
+        return Some(95.0);
+    }
+    // 4. Coastal Skate Plaza concrete deck around [-95, 6, -130].
+    if (x - (-95.0)).abs() <= 40.0 && (z - (-130.0)).abs() <= 40.0 {
+        return Some(6.0);
+    }
+    None
+}
+
 /// Instant zone fast-travel controller and proximity tracker for the 6-zone open world.
 #[derive(Clone, Debug)]
 pub struct ZoneFastTravel {
@@ -2483,5 +2516,35 @@ mod tests {
             v3_dot(view_xz, to_lip_xz),
             v3_dot(view_xz, to_plunge_xz)
         );
+    }
+
+    #[test]
+    fn zone_floor_height_supports_all_four_analytical_pads() {
+        assert_eq!(
+            zone_floor_height_at(FernbankZone::VoyagerArena.waypoint().spawn_pos),
+            Some(12.0)
+        );
+        assert_eq!(
+            zone_floor_height_at(FernbankZone::CitySampleHighway.waypoint().spawn_pos),
+            Some(8.0)
+        );
+        assert_eq!(
+            zone_floor_height_at(FernbankZone::XTrickyPeak.waypoint().spawn_pos),
+            Some(95.0)
+        );
+        assert_eq!(
+            zone_floor_height_at(FernbankZone::SkatePlaza.waypoint().spawn_pos),
+            Some(6.0)
+        );
+        // CoastalBay and WaterfallCliff use terrain heightfield.
+        assert_eq!(
+            zone_floor_height_at(FernbankZone::CoastalBay.waypoint().spawn_pos),
+            None
+        );
+        assert_eq!(
+            zone_floor_height_at(FernbankZone::WaterfallCliff.waypoint().spawn_pos),
+            None
+        );
+        assert_eq!(zone_floor_height_at([f32::NAN, 0.0, 0.0]), None);
     }
 }

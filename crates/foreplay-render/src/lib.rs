@@ -9,6 +9,7 @@ pub mod continuum_vfx;
 pub mod cwbvh_batch_ray;
 pub mod destructible_meshlet;
 pub mod fluid_flux_gpu;
+pub mod fluid_particles_gpu;
 pub mod fluid_surface;
 pub mod flux_swarm;
 pub mod frame_pipeline_1000fps;

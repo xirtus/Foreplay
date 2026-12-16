@@ -792,19 +792,41 @@ impl View {
             self.renderer.spawn_fernbank_tracer(origin, dir, color);
         }
     }
-    fn fernbank_effective_floor_at(&self, x: f32, z: f32, above_y: f32) -> f32 {
-        let base_floor = self.game.floor.floor(x, z, above_y);
+    fn fernbank_analytical_floor_at(&self, x: f32, z: f32, above_y: f32) -> Option<f32> {
         let wf_floor = self
             .fernbank_waterfall_site
             .cliff_floor_height_at(x, z)
             .filter(|&wf| !above_y.is_finite() || wf <= above_y);
-        wf_floor.map_or(base_floor, |wf| {
-            if base_floor.is_finite() {
-                base_floor.max(wf)
-            } else {
-                wf
-            }
-        })
+        let zone_floor = if self.fernbank_sports.active_sport
+            == crate::fernbank_sports::ActiveSport::XTrickySnow
+        {
+            let (snow_h, _) = self
+                .fernbank_sports
+                .xtricky
+                .slope
+                .sample_height_and_normal(x, z);
+            (!above_y.is_finite() || snow_h <= above_y).then_some(snow_h)
+        } else {
+            crate::fernbank_zones::zone_floor_height_at([x, above_y, z])
+                .filter(|&zf| !above_y.is_finite() || zf <= above_y)
+        };
+        match (wf_floor, zone_floor) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        }
+    }
+    fn fernbank_effective_floor_at(&self, x: f32, z: f32, above_y: f32) -> f32 {
+        let base_floor = self.game.floor.floor(x, z, above_y);
+        self.fernbank_analytical_floor_at(x, z, above_y)
+            .map_or(base_floor, |af| {
+                if base_floor.is_finite() {
+                    base_floor.max(af)
+                } else {
+                    af
+                }
+            })
     }
     fn step_fernbank_environment(&mut self, dt_s: f32) {
         use crate::fernbank_micro_realism::{
@@ -1155,7 +1177,7 @@ impl View {
             FernbankZone::VoyagerArena => "VOYAGER ARENA",
             FernbankZone::CitySampleHighway => "CITYSAMPLE HIGHWAY",
             FernbankZone::XTrickyPeak => "X-TRICKY PEAK",
-            FernbankZone::SkatePlaza => "SKATE PLAZA",
+            FernbankZone::SkatePlaza => "SKATE3 PLAZA",
         }
     }
     fn jump_to_fernbank_zone(&mut self, zone: crate::fernbank_zones::FernbankZone) {
@@ -1165,45 +1187,28 @@ impl View {
         }
         self.take_control();
         self.clear_fernbank_mode_inputs();
+        self.fernbank_show_zone_map = false;
         self.fernbank_vehicles.occupied = false;
         self.fernbank_sports.exit_sport();
         self.fernbank_loco.reset();
 
         let wp = self.fernbank_zones.jump_to(zone);
-        let base_floor = self
-            .game
-            .floor
-            .floor(wp.spawn_pos[0], wp.spawn_pos[2], wp.spawn_pos[1] + 8.0);
-        let wf_floor = self
-            .fernbank_waterfall_site
-            .cliff_floor_height_at(wp.spawn_pos[0], wp.spawn_pos[2]);
-        let effective_floor = wf_floor.map_or(base_floor, |wf| {
-            if base_floor.is_finite() {
-                base_floor.max(wf)
-            } else {
-                wf
-            }
-        });
+        let effective_floor = self.fernbank_effective_floor_at(
+            wp.spawn_pos[0],
+            wp.spawn_pos[2],
+            wp.spawn_pos[1] + 8.0,
+        );
         let floor_y = effective_floor;
-        let safe_y = match zone {
-            FernbankZone::WaterfallCliff => {
-                if effective_floor.is_finite() {
-                    wp.spawn_pos[1].max(effective_floor)
-                } else {
-                    wp.spawn_pos[1]
-                }
-            }
-            _ => {
-                if effective_floor.is_finite() {
-                    wp.spawn_pos[1].max(effective_floor + 1.5)
-                } else {
-                    wp.spawn_pos[1]
-                }
-            }
+        let safe_y = if effective_floor.is_finite() {
+            wp.spawn_pos[1].max(effective_floor)
+        } else {
+            wp.spawn_pos[1]
         };
 
         self.game.player.position = bevy_math::Vec3::new(wp.spawn_pos[0], safe_y, wp.spawn_pos[2]);
         self.game.player.velocity = bevy_math::Vec3::ZERO;
+        self.game.player.mode = Mode::Grounded;
+        self.game.yaw = wp.spawn_yaw_rad;
         self.game.player.yaw = wp.spawn_yaw_rad;
         self.game.player.pitch = wp.spawn_pitch_rad;
 
@@ -1236,32 +1241,35 @@ impl View {
                 self.game.player.first_person = false;
                 self.game.player.position =
                     bevy_math::Vec3::from_array(self.fernbank_vehicles.position);
+                self.game.yaw = self.fernbank_vehicles.yaw_rad;
                 self.game.player.yaw = self.fernbank_vehicles.yaw_rad;
             }
             FernbankZone::XTrickyPeak => {
                 self.fernbank_sports.enter_xtricky_snow();
                 self.game.player.first_person = false;
                 let pos = self.fernbank_sports.xtricky.position;
-                let snow_floor = self.game.floor.floor(pos[0], pos[2], pos[1] + 8.0);
+                let snow_floor = self.fernbank_effective_floor_at(pos[0], pos[2], pos[1] + 8.0);
                 let y = if snow_floor.is_finite() {
-                    pos[1].max(snow_floor + 1.5)
+                    pos[1].max(snow_floor)
                 } else {
                     pos[1]
                 };
                 self.game.player.position = bevy_math::Vec3::new(pos[0], y, pos[2]);
+                self.game.yaw = self.fernbank_sports.xtricky.yaw_rad;
                 self.game.player.yaw = self.fernbank_sports.xtricky.yaw_rad;
             }
             FernbankZone::SkatePlaza => {
                 self.fernbank_sports.enter_skate3_plaza();
                 self.game.player.first_person = false;
                 let pos = self.fernbank_sports.skate3.board.position;
-                let skate_floor = self.game.floor.floor(pos[0], pos[2], pos[1] + 8.0);
+                let skate_floor = self.fernbank_effective_floor_at(pos[0], pos[2], pos[1] + 8.0);
                 let y = if skate_floor.is_finite() {
-                    pos[1].max(skate_floor + 1.5)
+                    pos[1].max(skate_floor)
                 } else {
                     pos[1]
                 };
                 self.game.player.position = bevy_math::Vec3::new(pos[0], y, pos[2]);
+                self.game.yaw = self.fernbank_sports.skate3.board.yaw_rad;
                 self.game.player.yaw = self.fernbank_sports.skate3.board.yaw_rad;
             }
         }
@@ -1995,6 +2003,7 @@ impl View {
             && self.game.play.narrative_actor().is_none()
             && self.game.play.cinematic().is_none()
             && self.game.starwheel().is_none()
+            && !(self.config.profile == AssetProfile::Fernbank && self.fernbank_show_zone_map)
     }
     pub(crate) fn wants_cursor_capture(&self) -> bool {
         self.mouse_look_captured && self.can_capture_mouse_look()
@@ -2618,18 +2627,17 @@ impl View {
                 }
                 KeyF if self.fernbank_live_gameplay() && self.fernbank_vehicles.occupied => {
                     let exit_pos = self.fernbank_vehicles.exit_vehicle();
-                    let floor_y = self
-                        .game
-                        .floor
-                        .floor(exit_pos[0], exit_pos[2], exit_pos[1] + 4.0);
+                    let floor_y =
+                        self.fernbank_effective_floor_at(exit_pos[0], exit_pos[2], exit_pos[1] + 4.0);
                     let safe_y = if floor_y.is_finite() {
-                        exit_pos[1].max(floor_y + 0.5)
+                        exit_pos[1].max(floor_y)
                     } else {
                         exit_pos[1]
                     };
                     self.game.player.position =
                         bevy_math::Vec3::new(exit_pos[0], safe_y, exit_pos[2]);
                     self.game.player.velocity = bevy_math::Vec3::ZERO;
+                    self.game.player.mode = Mode::Grounded;
                     self.tell("Vehicle    /    Exited");
                 }
                 KeyF if self.fernbank_live_gameplay()
@@ -2976,6 +2984,12 @@ impl View {
                 }
                 KeyN if self.config.profile == AssetProfile::Fernbank => {
                     self.fernbank_show_zone_map = !self.fernbank_show_zone_map;
+                    if self.fernbank_show_zone_map {
+                        self.mouse_look_captured = false;
+                        self.voyager_ads = false;
+                        self.voyager_trigger_held = false;
+                        self.right_drag = false;
+                    }
                 }
                 KeyU if self.config.profile == AssetProfile::Fernbank => {
                     if self.game.play.walking() {
@@ -3132,6 +3146,12 @@ impl View {
             self.keys.mouse([xy[0] - old[0], xy[1] - old[1]])
         }
         self.cursor = Some(xy);
+        if self.config.profile == AssetProfile::Fernbank
+            && self.fernbank_show_zone_map
+            && self.page == Page::Game
+        {
+            self.renderer.push_fernbank_cursor(xy, size);
+        }
         let scale = hyper_draw::scale(size);
         let pos = pos2(xy[0] / scale, xy[1] / scale);
         let before = self.selection;
@@ -3232,6 +3252,13 @@ impl View {
             return Ok(());
         }
         if self.gestures.active() {
+            return Ok(());
+        }
+        if self.config.profile == AssetProfile::Fernbank
+            && self.fernbank_show_zone_map
+            && self.page == Page::Game
+        {
+            self.renderer.push_fernbank_click(right, down);
             return Ok(());
         }
         if self.page == Page::Chart && (!down || right || self.hit.is_none()) {
@@ -3395,6 +3422,12 @@ impl View {
         }
     }
     fn simulate(&mut self, dt: f64) -> Result<(), String> {
+        if self.config.profile == AssetProfile::Fernbank
+            && let Some(zone_idx) = self.renderer.take_fernbank_clicked_zone()
+        {
+            self.fernbank_show_zone_map = false;
+            self.jump_to_fernbank_zone(crate::fernbank_zones::FernbankZone::from_index(zone_idx));
+        }
         if self.passage.confirm.is_some() && self.tour.is_none() {
             return Ok(());
         }
@@ -3426,7 +3459,8 @@ impl View {
                 };
                 self.renderer.link.filter(&self.game, &mut cmd);
                 let pending = self.game.play.respawn_seconds().is_some();
-                let was_grounded_on_wf = if self.config.profile == AssetProfile::Fernbank
+                let prev_player_y = self.game.player.position.y;
+                let was_grounded_on_analytical = if self.config.profile == AssetProfile::Fernbank
                     && self.tour.is_none()
                     && self.game.play.walking()
                     && !self.fernbank_vehicles.occupied
@@ -3434,10 +3468,9 @@ impl View {
                         == crate::fernbank_sports::ActiveSport::None
                 {
                     let p = self.game.player.position;
-                    self.fernbank_waterfall_site
-                        .cliff_floor_height_at(p.x, p.z)
-                        .is_some_and(|wf| {
-                            (p.y - wf).abs() <= 0.08 && self.game.player.velocity.y <= 0.05
+                    self.fernbank_analytical_floor_at(p.x, p.z, p.y + 1.5)
+                        .is_some_and(|af| {
+                            (p.y - af).abs() <= 0.08 && self.game.player.velocity.y <= 0.05
                         })
                 } else {
                     false
@@ -3471,26 +3504,19 @@ impl View {
                                 == crate::fernbank_sports::ActiveSport::None
                         {
                             let pos = self.game.player.position;
-                            let base_floor = self.game.floor.floor(pos.x, pos.z, pos.y + 1.5);
-                            let wf_floor = self
-                                .fernbank_waterfall_site
-                                .cliff_floor_height_at(pos.x, pos.z)
-                                .filter(|&wf| wf <= pos.y + 1.5);
-                            let effective_floor = wf_floor.map_or(base_floor, |wf| {
-                                if base_floor.is_finite() {
-                                    base_floor.max(wf)
-                                } else {
-                                    wf
-                                }
-                            });
-                            if was_grounded_on_wf
+                            let probe_y = prev_player_y.max(pos.y) + 1.5;
+                            let analytical_floor =
+                                self.fernbank_analytical_floor_at(pos.x, pos.z, probe_y);
+                            let effective_floor =
+                                self.fernbank_effective_floor_at(pos.x, pos.z, probe_y);
+                            if was_grounded_on_analytical
                                 && (cmd.buttons & foreplay_player::hyper::session::JUMP != 0)
                                 && self.game.player.velocity.y <= 0.1
                                 && !self.fernbank_loco.wingsuit_active
                             {
                                 self.game.player.velocity.y = 6.35;
                                 self.game.player.mode = Mode::Airborne;
-                            } else if wf_floor.is_some()
+                            } else if analytical_floor.is_some()
                                 && effective_floor.is_finite()
                                 && self.game.player.position.y <= effective_floor + 0.04
                                 && self.game.player.velocity.y <= 0.0
@@ -3548,16 +3574,19 @@ impl View {
                                 ..Default::default()
                             },
                         );
-                        for enemy in self.fernbank_encounter.enemies.values_mut() {
-                            if enemy.is_alive() {
-                                let y = self.game.floor.floor(
-                                    enemy.position[0],
-                                    enemy.position[2],
-                                    enemy.position[1] + 2.5,
-                                );
-                                if y.is_finite() {
-                                    enemy.position[1] = y;
-                                }
+                        let pos_list: Vec<_> = self
+                            .fernbank_encounter
+                            .enemies
+                            .iter()
+                            .filter(|(_, e)| e.is_alive())
+                            .map(|(&id, e)| (id, e.position))
+                            .collect();
+                        for (id, ep) in pos_list {
+                            let y = self.fernbank_effective_floor_at(ep[0], ep[2], ep[1] + 2.5);
+                            if y.is_finite()
+                                && let Some(enemy) = self.fernbank_encounter.enemies.get_mut(&id)
+                            {
+                                enemy.position[1] = y;
                             }
                         }
                         for ev in encounter_frame.events {
@@ -3730,7 +3759,14 @@ impl View {
             ) || (self.page == Page::Settings && self.return_to == Page::Home);
             sound.push(driver, menu, &self.prefs.live.options);
         }
-        self.paint(d, q, t)
+        self.paint(d, q, t)?;
+        if self.config.profile == AssetProfile::Fernbank
+            && let Some(zone_idx) = self.renderer.take_fernbank_clicked_zone()
+        {
+            self.fernbank_show_zone_map = false;
+            self.jump_to_fernbank_zone(crate::fernbank_zones::FernbankZone::from_index(zone_idx));
+        }
+        Ok(())
     }
 
     fn paint(&mut self, d: &Device, q: &Queue, t: &Texture) -> Result<(), String> {
@@ -5842,5 +5878,378 @@ mod camera_control_tests {
             fb.game.player.position.y
         );
         assert_eq!(fb.game.player.mode, Mode::Grounded);
+    }
+
+    #[test]
+    fn fernbank_gta_vi_and_hyper_full_world_interactivity_qa() {
+        use crate::fernbank_sports::ActiveSport;
+        use crate::fernbank_zones::{
+            FernbankZone, VoyagerOpticKind, VoyagerPerspective, VoyagerWeaponKind,
+            WATERFALL_CLIFF_LIP_POS, WATERFALL_PLUNGE_LAGOON_POS,
+        };
+        use std::collections::HashSet;
+
+        // 0. Track H (--hyper) must remain 100% isolated from ALL Fernbank zone hotkeys & map.
+        let Some(mut hyper) = open_showcase_view() else {
+            return;
+        };
+        assert_eq!(hyper.config.profile, AssetProfile::Hyper);
+        let hyper_pos0 = hyper.game.player.position;
+        for key in [
+            KeyCode::F6,
+            KeyCode::F8,
+            KeyCode::F10,
+            KeyCode::KeyN,
+            KeyCode::KeyY,
+            KeyCode::KeyU,
+            KeyCode::KeyO,
+        ] {
+            hyper.keyboard(key, true, false, None).expect("Hyper key down");
+            hyper.keyboard(key, false, false, None).expect("Hyper key up");
+        }
+        assert_eq!(hyper.fernbank_zones.teleport_count(), 0);
+        assert!(!hyper.fernbank_show_zone_map);
+        assert!(!hyper.fernbank_vehicles.occupied);
+        assert_eq!(hyper.fernbank_sports.active_sport, ActiveSport::None);
+        assert!(!hyper.fernbank_flood_pulse.active);
+        assert!(!hyper.fernbank_loco.wingsuit_active);
+        assert!(
+            (hyper.game.player.position - hyper_pos0).length() < 1e-4,
+            "Hyper player position must not warp on Fernbank hotkeys"
+        );
+        drop(hyper);
+
+        // 1. Track F (--fernbank): verify all 6 zones have finite solid floor support (`player.y >= floor`).
+        let Some(mut fb) = open_showcase_view_with_flag("--fernbank") else {
+            return;
+        };
+        assert_eq!(fb.config.profile, AssetProfile::Fernbank);
+        for &zone in &FernbankZone::ALL {
+            fb.jump_to_fernbank_zone(zone);
+            assert_eq!(fb.fernbank_zones.current_zone(), zone);
+            let pos = fb.game.player.position;
+            let floor_y = fb.fernbank_effective_floor_at(pos.x, pos.z, pos.y + 4.0);
+            assert!(
+                floor_y.is_finite(),
+                "zone {zone:?} must have finite effective floor at spawn {pos:?}"
+            );
+            assert!(
+                pos.y >= floor_y - 1e-3,
+                "zone {zone:?} spawned below floor: player.y={}, floor={floor_y}",
+                pos.y
+            );
+            // Step 30 ticks with no input: zero mid-air drops below floor.
+            for _ in 0..30 {
+                fb.simulate(1. / 120.).expect("step stationary zone spawn");
+            }
+            let pos_after = fb.game.player.position;
+            let floor_after =
+                fb.fernbank_effective_floor_at(pos_after.x, pos_after.z, pos_after.y + 4.0);
+            assert!(
+                floor_after.is_finite() && pos_after.y >= floor_after - 0.15,
+                "zone {zone:?} dropped below floor after 30 ticks: y={}, floor={floor_after}",
+                pos_after.y
+            );
+        }
+
+        // 2. WaterfallCliff (F6): overlook [143.0, 36.0, -98.0], look at lip/plunge, KeyY flood, KeyU wingsuit.
+        fb.keyboard(KeyCode::F6, true, false, None).expect("F6 down");
+        fb.keyboard(KeyCode::F6, false, false, None).expect("F6 up");
+        assert_eq!(fb.fernbank_zones.current_zone(), FernbankZone::WaterfallCliff);
+        assert!(
+            (fb.game.player.position - bevy_math::Vec3::new(143.0, 36.0, -98.0)).length() < 1e-3,
+            "F6 must spawn at [143.0, 36.0, -98.0], got {:?}",
+            fb.game.player.position
+        );
+        let look = fb.fernbank_look_dir();
+        let to_lip =
+            (bevy_math::Vec3::from_array(WATERFALL_CLIFF_LIP_POS) - fb.game.player.position)
+                .normalize();
+        let to_plunge =
+            (bevy_math::Vec3::from_array(WATERFALL_PLUNGE_LAGOON_POS) - fb.game.player.position)
+                .normalize();
+        let look_xz = look.with_y(0.0).normalize_or_zero();
+        let plunge_xz = to_plunge.with_y(0.0).normalize_or_zero();
+        assert!(
+            look.dot(to_lip) > 0.85
+                && look.dot(to_plunge) > 0.65
+                && look_xz.dot(plunge_xz) > 0.90,
+            "F6 camera must look toward waterfall lip & plunge pool (lip={}, plunge={}, plunge_xz={})",
+            look.dot(to_lip),
+            look.dot(to_plunge),
+            look_xz.dot(plunge_xz)
+        );
+        let base_q = fb.fernbank_flood_pulse.current_discharge_m3_s();
+        fb.keyboard(KeyCode::KeyY, true, false, None).expect("KeyY down");
+        fb.keyboard(KeyCode::KeyY, false, false, None).expect("KeyY up");
+        assert!(fb.fernbank_flood_pulse.active);
+        for _ in 0..120 {
+            fb.simulate(1. / 120.).expect("step flood surge");
+        }
+        assert!(
+            fb.fernbank_flood_pulse.surge_intensity() > 0.05
+                && fb.fernbank_flood_pulse.current_discharge_m3_s() > base_q,
+            "KeyY must amplify waterfall flood surge discharge"
+        );
+        fb.keyboard(KeyCode::KeyU, true, false, None).expect("KeyU down");
+        fb.keyboard(KeyCode::KeyU, false, false, None).expect("KeyU up");
+        assert!(fb.fernbank_loco.wingsuit_active);
+        assert_eq!(fb.game.player.mode, Mode::Airborne);
+        for _ in 0..30 {
+            fb.simulate(1. / 120.).expect("step wingsuit flight");
+        }
+        assert!(
+            fb.fernbank_loco.wingsuit_active
+                && fb.game.player.velocity.with_y(0.0).length() > 10.0,
+            "KeyU must sustain forward wingsuit flight"
+        );
+
+        // 3. CitySampleHighway (F8): enter vehicle, accelerate, crash into barrier, KeyF exit grounded.
+        fb.keyboard(KeyCode::F8, true, false, None).expect("F8 down");
+        fb.keyboard(KeyCode::F8, false, false, None).expect("F8 up");
+        assert_eq!(fb.fernbank_zones.current_zone(), FernbankZone::CitySampleHighway);
+        assert!(fb.fernbank_vehicles.occupied, "F8 must enter vehicle cleanly");
+
+        fb.keyboard(KeyCode::KeyW, true, false, None).expect("W drive down");
+        fb.keyboard(KeyCode::ShiftLeft, true, false, None)
+            .expect("Shift nitro down");
+        let mut peak_speed_kmh = 0.0_f32;
+        for _ in 0..600 {
+            fb.simulate(1. / 120.).expect("step vehicle drive & crash");
+            peak_speed_kmh = peak_speed_kmh.max(fb.fernbank_vehicles.drivetrain.speed_kmh);
+            if fb.fernbank_vehicles.damage.total_impacts > 0 {
+                break;
+            }
+        }
+        fb.keyboard(KeyCode::KeyW, false, false, None).expect("W drive up");
+        fb.keyboard(KeyCode::ShiftLeft, false, false, None)
+            .expect("Shift nitro up");
+        assert!(
+            peak_speed_kmh > 60.0,
+            "vehicle must accelerate briskly with W+Shift (peak={peak_speed_kmh} km/h)"
+        );
+        assert!(
+            fb.fernbank_vehicles.damage.total_impacts > 0
+                && fb.fernbank_vehicles.damage.front_crush_peak > 0.0,
+            "driving along highway straight must impact Concrete Crash Barrier 1"
+        );
+
+        fb.keyboard(KeyCode::KeyF, true, false, None).expect("KeyF exit down");
+        fb.keyboard(KeyCode::KeyF, false, false, None).expect("KeyF exit up");
+        assert!(!fb.fernbank_vehicles.occupied);
+        let exit_pos = fb.game.player.position;
+        let exit_floor = fb.fernbank_effective_floor_at(exit_pos.x, exit_pos.z, exit_pos.y + 4.0);
+        assert!(
+            exit_floor.is_finite() && exit_pos.y >= exit_floor - 1e-3,
+            "KeyF vehicle exit must land on solid floor: y={}, floor={exit_floor}",
+            exit_pos.y
+        );
+        for _ in 0..90 {
+            fb.simulate(1. / 120.).expect("step after vehicle exit");
+        }
+        let settled_pos = fb.game.player.position;
+        let settled_floor =
+            fb.fernbank_effective_floor_at(settled_pos.x, settled_pos.z, settled_pos.y + 4.0);
+        assert!(
+            settled_pos.y >= settled_floor - 1e-3,
+            "exited player must remain grounded on highway deck: y={}, floor={settled_floor}",
+            settled_pos.y
+        );
+
+        // 4. VoyagerArena (F7): cycle all 5 weapons & 5 optics, fire ballistic shots, toggle 1P/3P.
+        fb.keyboard(KeyCode::F7, true, false, None).expect("F7 down");
+        fb.keyboard(KeyCode::F7, false, false, None).expect("F7 up");
+        assert_eq!(fb.fernbank_zones.current_zone(), FernbankZone::VoyagerArena);
+        assert_eq!(fb.fernbank_voyager.perspective, VoyagerPerspective::FirstPerson);
+
+        let mut seen_weapons = HashSet::new();
+        seen_weapons.insert(fb.fernbank_voyager.active_weapon().kind);
+        for _ in 0..VoyagerWeaponKind::ALL.len() {
+            fb.keyboard(KeyCode::Tab, true, false, None).expect("Tab weapon cycle down");
+            fb.keyboard(KeyCode::Tab, false, false, None).expect("Tab weapon cycle up");
+            seen_weapons.insert(fb.fernbank_voyager.active_weapon().kind);
+        }
+        assert_eq!(seen_weapons.len(), 5, "Tab must cycle through all 5 Voyager weapons");
+
+        let mut seen_optics = HashSet::new();
+        seen_optics.insert(fb.fernbank_voyager.optic.kind);
+        for _ in 0..VoyagerOpticKind::ALL.len() {
+            fb.keyboard(KeyCode::KeyO, true, false, None).expect("KeyO optic cycle down");
+            fb.keyboard(KeyCode::KeyO, false, false, None).expect("KeyO optic cycle up");
+            seen_optics.insert(fb.fernbank_voyager.optic.kind);
+        }
+        assert_eq!(seen_optics.len(), 5, "KeyO must cycle through all 5 Voyager optics");
+
+        fb.click(false, true).expect("capture cursor in Voyager");
+        fb.click(false, false).expect("capture cursor up");
+        assert!(fb.wants_cursor_capture());
+        let ammo_before = fb.fernbank_voyager.active_weapon().mag_ammo;
+        fb.click(false, true).expect("Voyager LMB fire down");
+        fb.click(false, false).expect("Voyager LMB fire up");
+        assert_eq!(fb.fernbank_voyager.active_weapon().mag_ammo, ammo_before - 1);
+        assert!(
+            !fb.fernbank_voyager.projectiles.is_empty(),
+            "Voyager fire must spawn live ballistic projectile(s)"
+        );
+        let p0 = fb.fernbank_voyager.projectiles[0].pos;
+        for _ in 0..10 {
+            fb.simulate(1. / 120.).expect("step Voyager ballistics");
+        }
+        if let Some(p1) = fb.fernbank_voyager.projectiles.first() {
+            let disp = bevy_math::Vec3::from_array(p1.pos)
+                .distance(bevy_math::Vec3::from_array(p0));
+            assert!(disp > 0.5, "ballistic projectile must advance in flight: {disp}");
+        }
+
+        fb.keyboard(KeyCode::KeyV, true, false, None).expect("KeyV 3P down");
+        fb.keyboard(KeyCode::KeyV, false, false, None).expect("KeyV 3P up");
+        assert!(!fb.game.player.first_person);
+        assert_eq!(fb.fernbank_voyager.perspective, VoyagerPerspective::ThirdPerson);
+        fb.keyboard(KeyCode::KeyV, true, false, None).expect("KeyV 1P down");
+        fb.keyboard(KeyCode::KeyV, false, false, None).expect("KeyV 1P up");
+        assert!(fb.game.player.first_person);
+        assert_eq!(fb.fernbank_voyager.perspective, VoyagerPerspective::FirstPerson);
+
+        // 5. XTrickyPeak (F9) & SkatePlaza (F10): stay grounded on decks & accept trick/grind inputs.
+        fb.keyboard(KeyCode::F9, true, false, None).expect("F9 down");
+        fb.keyboard(KeyCode::F9, false, false, None).expect("F9 up");
+        assert_eq!(fb.fernbank_zones.current_zone(), FernbankZone::XTrickyPeak);
+        assert_eq!(fb.fernbank_sports.active_sport, ActiveSport::XTrickySnow);
+        let snow_floor = fb.fernbank_effective_floor_at(
+            fb.game.player.position.x,
+            fb.game.player.position.z,
+            fb.game.player.position.y + 4.0,
+        );
+        assert!(fb.game.player.position.y >= snow_floor - 1e-3);
+
+        fb.keyboard(KeyCode::KeyW, true, false, None).expect("XTricky W down");
+        fb.keyboard(KeyCode::KeyD, true, false, None).expect("XTricky D carve down");
+        for _ in 0..90 {
+            fb.simulate(1. / 120.).expect("step XTricky carve");
+        }
+        fb.keyboard(KeyCode::KeyD, false, false, None).expect("XTricky D up");
+        fb.keyboard(KeyCode::Space, true, false, None).expect("XTricky jump charge");
+        for _ in 0..15 {
+            fb.simulate(1. / 120.).expect("step XTricky crouch");
+        }
+        fb.keyboard(KeyCode::Space, false, false, None).expect("XTricky jump pop");
+        fb.keyboard(KeyCode::KeyQ, true, false, None).expect("XTricky grab down");
+        for _ in 0..20 {
+            fb.simulate(1. / 120.).expect("step XTricky air grab");
+        }
+        fb.keyboard(KeyCode::KeyQ, false, false, None).expect("XTricky grab up");
+        fb.keyboard(KeyCode::KeyW, false, false, None).expect("XTricky W up");
+        assert!(
+            !fb.fernbank_sports.xtricky.carve_marks.is_empty(),
+            "XTricky carving must leave snowpack carve marks"
+        );
+        assert!(
+            fb.fernbank_sports.xtricky.position.iter().all(|v| v.is_finite()),
+            "XTricky rider position must remain finite"
+        );
+
+        fb.keyboard(KeyCode::F10, true, false, None).expect("F10 down");
+        fb.keyboard(KeyCode::F10, false, false, None).expect("F10 up");
+        assert_eq!(fb.fernbank_zones.current_zone(), FernbankZone::SkatePlaza);
+        assert_eq!(fb.fernbank_sports.active_sport, ActiveSport::Skate3);
+        let skate_floor = fb.fernbank_effective_floor_at(
+            fb.game.player.position.x,
+            fb.game.player.position.z,
+            fb.game.player.position.y + 4.0,
+        );
+        assert!(
+            (skate_floor - 6.0).abs() < 1e-3 && fb.game.player.position.y >= skate_floor - 1e-3,
+            "SkatePlaza must spawn grounded on y=6.0 concrete deck (y={}, floor={skate_floor})",
+            fb.game.player.position.y
+        );
+        fb.keyboard(KeyCode::KeyW, true, false, None).expect("Skate W push down");
+        for _ in 0..35 {
+            fb.simulate(1. / 120.).expect("step Skate3 push");
+        }
+        fb.keyboard(KeyCode::Space, true, false, None).expect("Skate Ollie hold");
+        for _ in 0..10 {
+            fb.simulate(1. / 120.).expect("step Skate3 crouch");
+        }
+        fb.keyboard(KeyCode::Space, false, false, None).expect("Skate Ollie pop");
+        fb.keyboard(KeyCode::KeyQ, true, false, None).expect("Skate Kickflip down");
+        for _ in 0..15 {
+            fb.simulate(1. / 120.).expect("step Skate3 kickflip");
+        }
+        fb.keyboard(KeyCode::KeyQ, false, false, None).expect("Skate Kickflip up");
+        fb.keyboard(KeyCode::KeyW, false, false, None).expect("Skate W push up");
+        assert!(
+            !fb.fernbank_sports.skate3.current_line_tricks.is_empty()
+                || fb.fernbank_sports.skate3.total_score > 0
+                || fb.fernbank_sports.skate3.combo_score > 0,
+            "SkatePlaza must accept Ollie + Kickflip trick inputs"
+        );
+
+        // 6. KeyN opens Zone Map, releases cursor capture, and fast-travels cleanly via from_index(i).
+        fb.click(false, true).expect("capture cursor before KeyN");
+        fb.click(false, false).expect("capture cursor up");
+        assert!(fb.wants_cursor_capture());
+
+        fb.keyboard(KeyCode::KeyN, true, false, None).expect("KeyN open map down");
+        fb.keyboard(KeyCode::KeyN, false, false, None).expect("KeyN open map up");
+        assert!(fb.fernbank_show_zone_map);
+        assert!(
+            !fb.wants_cursor_capture(),
+            "opening KeyN Zone Map must release cursor capture so player can click cards/pins"
+        );
+
+        for i in 0..FernbankZone::ALL.len() {
+            fb.fernbank_show_zone_map = true;
+            let target_zone = FernbankZone::from_index(i);
+            fb.jump_to_fernbank_zone(target_zone);
+            assert_eq!(fb.fernbank_zones.current_zone(), target_zone);
+            assert!(
+                !fb.fernbank_show_zone_map,
+                "fast-traveling to {target_zone:?} must close Zone Map cleanly"
+            );
+        }
+
+        // Verify live Zone Map click flow through Renderer::overlay -> take_fernbank_clicked_zone().
+        fb.keyboard(KeyCode::KeyN, true, false, None).expect("KeyN reopen map");
+        fb.keyboard(KeyCode::KeyN, false, false, None).expect("KeyN up");
+        assert!(fb.fernbank_show_zone_map);
+        let (ref d, ref q, _fmt) = fb.scene_device.clone();
+        let target_tex = crate::hyper_draw::target(d, 1280, 720);
+        let audio_driver = foreplay_audio::CpalAudioDriver::new_virtual(48_000);
+        fb.draw(d, q, &target_tex, &audio_driver)
+            .expect("render frame 1 registering Zone Map card rects");
+
+        let panel_w = (1280.0_f32 - 48.0).clamp(520.0, 920.0);
+        let panel_h = (720.0_f32 - 120.0).clamp(320.0, 440.0);
+        let panel_left = (1280.0 - panel_w) * 0.5;
+        let panel_top = (720.0 - panel_h) * 0.5;
+        let top_y = panel_top + 46.0;
+        let body_h = (panel_h - 64.0).max(200.0);
+        let radar_w = (panel_w * 0.34).clamp(170.0, 265.0);
+        let cards_left = panel_left + 18.0 + radar_w + 14.0;
+        let cards_w = (panel_left + panel_w - 18.0 - cards_left).max(260.0);
+        let card_w = (cards_w - 10.0) / 2.0;
+        let card_h = (body_h - 20.0) / 3.0;
+        // Click Zone 1 (WaterfallCliff: idx=1 -> col=1, row=0).
+        let click_xy = [
+            cards_left + card_w + 10.0 + card_w * 0.5,
+            top_y + card_h * 0.5,
+        ];
+        fb.cursor(click_xy, [1280, 720]);
+        fb.click(false, true).expect("Zone Map card press");
+        fb.draw(d, q, &target_tex, &audio_driver)
+            .expect("render frame 2 processing press");
+        fb.click(false, false).expect("Zone Map card release");
+        fb.draw(d, q, &target_tex, &audio_driver)
+            .expect("render frame 3 triggering fast-travel on card release");
+
+        assert_eq!(
+            fb.fernbank_zones.current_zone(),
+            FernbankZone::WaterfallCliff,
+            "clicking WaterfallCliff card in Zone Map must fast-travel to WaterfallCliff"
+        );
+        assert!(
+            !fb.fernbank_show_zone_map,
+            "clicking a Zone Map card must close the Zone Map"
+        );
     }
 }

@@ -81,8 +81,7 @@ struct FluxCell {
 @group(0) @binding(1) var flux_out: texture_storage_2d<rgba16float, write>;
 
 const GRID_DIM: u32 = 64u;
-const REST_DEPTH: f32 = 1.2;
-const INV_TWO_DX: f32 = 2.0;
+const MAX_VEL_INV: f32 = 0.125;
 
 @compute @workgroup_size(8, 8, 1)
 fn cs_flux_blit(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -93,19 +92,11 @@ fn cs_flux_blit(@builtin(global_invocation_id) gid: vec3<u32>) {
     let z = gid.y;
     let idx = z * GRID_DIM + x;
     let c = cells[idx];
-    let xl = select(0u, x - 1u, x > 0u);
-    let xr = min(x + 1u, GRID_DIM - 1u);
-    let zt = select(0u, z - 1u, z > 0u);
-    let zb = min(z + 1u, GRID_DIM - 1u);
-    let hl = cells[z * GRID_DIM + xl].water_depth;
-    let hr = cells[z * GRID_DIM + xr].water_depth;
-    let ht = cells[zt * GRID_DIM + x].water_depth;
-    let hb = cells[zb * GRID_DIM + x].water_depth;
-    let height_delta = clamp(c.water_depth - REST_DEPTH, -0.8, 0.8);
-    let slope_x = clamp((hr - hl) * INV_TWO_DX, -2.5, 2.5);
-    let slope_z = clamp((hb - ht) * INV_TWO_DX, -2.5, 2.5);
+    let vel_x = clamp(c.vel_x * MAX_VEL_INV, -1.0, 1.0);
+    let vel_z = clamp(c.vel_z * MAX_VEL_INV, -1.0, 1.0);
     let foam = clamp(c.foam_density + c.breaking_crest * 0.45, 0.0, 1.0);
-    textureStore(flux_out, vec2<u32>(x, z), vec4<f32>(height_delta, slope_x, slope_z, foam));
+    let wetness = clamp(c.wetness_mask, 0.0, 1.0);
+    textureStore(flux_out, vec2<u32>(x, z), vec4<f32>(vel_x, vel_z, foam, wetness));
 }
 "#;
 struct FluxBlit {
@@ -448,7 +439,8 @@ impl Land {
             format: TextureFormat::Rgba16Float,
             usage: TextureUsages::TEXTURE_BINDING
                 | TextureUsages::STORAGE_BINDING
-                | TextureUsages::COPY_DST,
+                | TextureUsages::COPY_DST
+                | TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         let view = tex.create_view(&TextureViewDescriptor {
@@ -940,7 +932,7 @@ impl Land {
             bind_group_layouts: &[
                 Some(&layout),
                 Some(details),
-                None,
+                Some(&ifft_layout),
                 Some(&pbr_atlas_layout),
             ],
             immediate_size: 0,
@@ -1481,6 +1473,7 @@ impl Land {
         p.set_bind_group(1, details, &[]);
         p.draw(0..3, 0..1);
         p.set_pipeline(&self.tiles);
+        p.set_bind_group(2, &self.ifft_bind_group, &[]);
         p.set_bind_group(3, &self.pbr_atlas_bg, &[]);
         for &(i, n) in &self.commands {
             p.draw(0..n, i..i + 1)
@@ -1964,4 +1957,241 @@ fn hyper_land_fluid_flux_wake_plunge_and_shoaling_on_metal() {
         max_foam > 0.02 && max_depth_delta > 0.005,
         "FluidFluxGpu must show live wake/plunge/shoaling response on Metal (max_foam={max_foam}, max_depth_delta={max_depth_delta})"
     );
+
+    // Verify cs_flux_blit packs (vel_x, vel_z, foam, wetness_mask) into Rgba16Float flux_tex
+    // and that rendering land + sea right inside the Underwater Meniscus Band (eye.y near water_level)
+    // validates cleanly on Apple Silicon Metal.
+    fn f16_bits_to_f32(bits: u16) -> f32 {
+        let sign = ((bits & 0x8000) as u32) << 16;
+        let exp = ((bits >> 10) & 0x1f) as u32;
+        let mant = (bits & 0x03ff) as u32;
+        let out = if exp == 0 {
+            if mant == 0 {
+                sign
+            } else {
+                let mut m = mant;
+                let mut e = 127 - 14;
+                while (m & 0x0400) == 0 {
+                    m <<= 1;
+                    e -= 1;
+                }
+                sign | (e << 23) | ((m & 0x03ff) << 13)
+            }
+        } else if exp == 31 {
+            sign | 0x7f80_0000 | (mant << 13)
+        } else {
+            sign | ((exp + (127 - 15)) << 23) | (mant << 13)
+        };
+        f32::from_bits(out)
+    }
+
+    let blit_tex = &land.flux_blit.as_ref().expect("flux_blit present")._tex;
+    let row_bytes = 64u32 * 8;
+    let readback_buf = d.create_buffer(&BufferDescriptor {
+        label: Some("flux_tex readback"),
+        size: (row_bytes * 64) as u64,
+        usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut enc = d.create_command_encoder(&CommandEncoderDescriptor {
+        label: Some("flux_tex copy + meniscus render"),
+    });
+    enc.copy_texture_to_buffer(
+        TexelCopyTextureInfo {
+            texture: blit_tex,
+            mip_level: 0,
+            origin: Origin3d::ZERO,
+            aspect: TextureAspect::All,
+        },
+        TexelCopyBufferInfo {
+            buffer: &readback_buf,
+            layout: TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row_bytes),
+                rows_per_image: Some(64),
+            },
+        },
+        Extent3d {
+            width: 64,
+            height: 64,
+            depth_or_array_layers: 1,
+        },
+    );
+    q.submit([enc.finish()]);
+    let slice = readback_buf.slice(..);
+    slice.map_async(MapMode::Read, |r| r.expect("flux_tex map"));
+    let _ = d.poll(PollType::wait_indefinitely());
+    let mapped = slice.get_mapped_range().expect("flux_tex mapped range");
+    let words: &[u16] = bytemuck::cast_slice(&mapped);
+    let mut max_abs_vx = 0.0_f32;
+    let mut max_abs_vz = 0.0_f32;
+    let mut max_tex_foam = 0.0_f32;
+    let mut max_tex_wet = 0.0_f32;
+    for px in words.chunks_exact(4) {
+        let vx = f16_bits_to_f32(px[0]);
+        let vz = f16_bits_to_f32(px[1]);
+        let fm = f16_bits_to_f32(px[2]);
+        let wt = f16_bits_to_f32(px[3]);
+        assert!(vx.is_finite() && vz.is_finite() && fm.is_finite() && wt.is_finite());
+        max_abs_vx = max_abs_vx.max(vx.abs());
+        max_abs_vz = max_abs_vz.max(vz.abs());
+        max_tex_foam = max_tex_foam.max(fm);
+        max_tex_wet = max_tex_wet.max(wt);
+    }
+    drop(mapped);
+    readback_buf.unmap();
+    assert!(
+        max_abs_vx > 0.005 && max_abs_vz > 0.005 && max_tex_foam > 0.02 && max_tex_wet > 0.5,
+        "flux_tex must pack non-zero (vel_x, vel_z, foam, wetness_mask): vx={max_abs_vx}, vz={max_abs_vz}, foam={max_tex_foam}, wet={max_tex_wet}"
+    );
+
+    // Render land + sea right inside the Underwater Meniscus Band (eye.y near water_level = 0.0).
+    land.style(true);
+    land.frame[48..52].copy_from_slice(&[0.0, -0.2, -1.0, 1.0]);
+    land.frame[52..56].copy_from_slice(&[0.45, 0.75, 0.48, 1.0]); // sun
+    land.frame[56..60].copy_from_slice(&[1.0, 0.96, 0.90, 0.001]); // key
+    land.frame[60..64].copy_from_slice(&[0.42, 0.56, 0.78, 0.25]); // ambient
+    land.frame[64..68].copy_from_slice(&[0.3, 0.2, 0.0, 0.0]); // wind
+    land.frame[68..72].copy_from_slice(&[0.0; 4]); // storm
+    land.frame[72..76].copy_from_slice(&[0.6, 0.75, 0.9, 0.0]); // haze
+    land.water_motion(Vec3::new(0.4, 0.0, -1.8), 64, 60.0);
+    let dummy_tex = d.create_texture(&TextureDescriptor {
+        label: Some("meniscus_test_details_tex"),
+        size: Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 2,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba8Unorm,
+        usage: TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let dummy_view = dummy_tex.create_view(&TextureViewDescriptor {
+        dimension: Some(TextureViewDimension::D2Array),
+        array_layer_count: Some(2),
+        ..Default::default()
+    });
+    let dummy_sampler = d.create_sampler(&SamplerDescriptor::default());
+    let details_bg = d.create_bind_group(&BindGroupDescriptor {
+        label: Some("meniscus_test_details_bg"),
+        layout: &details,
+        entries: &[
+            BindGroupEntry {
+                binding: 0,
+                resource: BindingResource::TextureView(&dummy_view),
+            },
+            BindGroupEntry {
+                binding: 1,
+                resource: BindingResource::TextureView(&dummy_view),
+            },
+            BindGroupEntry {
+                binding: 2,
+                resource: BindingResource::Sampler(&dummy_sampler),
+            },
+        ],
+    });
+    let color_view = d
+        .create_texture(&TextureDescriptor {
+            label: Some("meniscus_test_color"),
+            size: Extent3d {
+                width: 32,
+                height: 32,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8UnormSrgb,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+        .create_view(&Default::default());
+    let depth_view = d
+        .create_texture(&TextureDescriptor {
+            label: Some("meniscus_test_depth"),
+            size: Extent3d {
+                width: 32,
+                height: 32,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Depth32Float,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+        .create_view(&Default::default());
+    let meniscus_guard = d.push_error_scope(ErrorFilter::Validation);
+    for eye_y in [-0.05_f32, 0.05_f32] {
+        let eye = Vec3::new(0.0, eye_y, 2.0);
+        let clip = bevy_math::proj::perspective(60.0_f32.to_radians(), 1.0, 0.065, 2250.0)
+            * Mat4::from_translation(-eye);
+        land.frame[..16].copy_from_slice(&clip.to_cols_array());
+        land.frame[16..32].copy_from_slice(&clip.inverse().to_cols_array());
+        land.frame[32..36].copy_from_slice(&eye.extend(1.5 + eye_y).to_array());
+        q.write_buffer(&land.uniform, 0, bytemuck::cast_slice(&land.frame));
+        land.flush_and_step_fluid_flux(q, Vec3::new(0.0, -0.2, -1.0), 1.5 + eye_y);
+        let mut render_enc = d.create_command_encoder(&CommandEncoderDescriptor {
+            label: Some("meniscus_band_render_pass"),
+        });
+        {
+            let mut pass = render_enc.begin_render_pass(&RenderPassDescriptor {
+                label: Some("meniscus_opaque"),
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: &color_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: Operations {
+                        load: LoadOp::Clear(Color::BLACK),
+                        store: StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                    view: &depth_view,
+                    depth_ops: Some(Operations {
+                        load: LoadOp::Clear(1.0),
+                        store: StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            land.draw_opaque(&mut pass, &details_bg);
+        }
+        land.capture_scene_color(&mut render_enc, &color_view, [32, 32]);
+        land.capture_scene_depth(&mut render_enc, &depth_view, [32, 32]);
+        {
+            let mut pass = render_enc.begin_render_pass(&RenderPassDescriptor {
+                label: Some("meniscus_sea"),
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: &color_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: Operations {
+                        load: LoadOp::Load,
+                        store: StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                    view: &depth_view,
+                    depth_ops: Some(Operations {
+                        load: LoadOp::Load,
+                        store: StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            land.draw_sea(&mut pass, &details_bg);
+        }
+        q.submit(Some(render_enc.finish()));
+    }
+    let _ = d.poll(PollType::wait_indefinitely());
+    if let Some(err) = pollster::block_on(meniscus_guard.pop()) {
+        panic!("Underwater meniscus band render failed Metal validation: {err}");
+    }
 }

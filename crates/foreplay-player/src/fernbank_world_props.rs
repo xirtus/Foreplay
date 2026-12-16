@@ -34,7 +34,7 @@ use bevy_math::{Mat3, Mat4, Quat, Vec3};
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::*;
 
-/// Maximum triangle budget per cooked `.fpa` prop mesh before uniform stride decimation.
+/// Maximum triangle budget per cooked `.fpa`/`.fpm` prop mesh before uniform stride decimation.
 pub const MAX_COOKED_TRIS: usize = 30_000;
 /// Maximum vertex count accepted in an `FPSKIN01` header.
 const FPSKIN01_MAX_VERTS: usize = 1_000_000;
@@ -42,6 +42,14 @@ const FPSKIN01_MAX_VERTS: usize = 1_000_000;
 const FPSKIN01_MAX_INDICES: usize = 6_000_000;
 /// `FPSKIN01` vertex stride in bytes (`pos3 + norm3 + uv2 + 8*u32 influences`).
 const FPSKIN01_STRIDE: usize = 64;
+/// Maximum vertex count accepted in an `FPUE5MSH` `.fpm` header.
+const FPM_MAX_VERTS: usize = 10_000_000;
+/// Maximum index count accepted in an `FPUE5MSH` `.fpm` header.
+const FPM_MAX_INDICES: usize = 30_000_000;
+/// Maximum section count accepted in an `FPUE5MSH` `.fpm` header.
+const FPM_MAX_SECTIONS: usize = 65_536;
+/// `FPUE5MSH` vertex stride in bytes (`pos3 + norm3 + uv2` as `f32`).
+const FPM_STRIDE: usize = 32;
 /// Initial capacity of the per-frame dynamic cooked-instance uniform buffer.
 const INITIAL_COOKED_INST_CAPACITY: usize = 64;
 
@@ -197,7 +205,7 @@ pub mod material_kind {
     pub const WATERFALL: f32 = 7.0;
 }
 
-/// Curated Fernbank cooked `FPSKIN01` `.fpa` prop identifiers loaded from `port_mounts/fernbank/props/`.
+/// Curated Fernbank cooked `FPSKIN01` `.fpa` and FluidFlux `FPUE5MSH` `.fpm` prop identifiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CookedMeshId {
     VehicleChallenger,
@@ -215,11 +223,16 @@ pub enum CookedMeshId {
     SportSkateboard,
     CoastalYacht,
     CoastalBuoy,
+    FluidFluxRevealRock1,
+    FluidFluxRevealRock2,
+    FluidFluxRiverRock,
+    FluidFluxBoat,
+    FluidFluxPalm,
 }
 
 impl CookedMeshId {
-    /// All 15 curated Fernbank cooked `.fpa` meshes.
-    pub const ALL: [Self; 15] = [
+    /// All 20 curated Fernbank `.fpa` and FluidFlux `.fpm` cooked meshes.
+    pub const ALL: [Self; 20] = [
         Self::VehicleChallenger,
         Self::VehicleBmw1m,
         Self::VehicleGuntruck,
@@ -235,9 +248,14 @@ impl CookedMeshId {
         Self::SportSkateboard,
         Self::CoastalYacht,
         Self::CoastalBuoy,
+        Self::FluidFluxRevealRock1,
+        Self::FluidFluxRevealRock2,
+        Self::FluidFluxRiverRock,
+        Self::FluidFluxBoat,
+        Self::FluidFluxPalm,
     ];
 
-    /// Filename inside `port_mounts/fernbank/props/`.
+    /// Filename inside `port_mounts/fernbank/props/` or `port_mounts/port-archives/fluid-flux/scene/meshes/`.
     #[must_use]
     pub const fn filename(self) -> &'static str {
         match self {
@@ -256,7 +274,24 @@ impl CookedMeshId {
             Self::SportSkateboard => "skate3_carbon_skateboard.fpa",
             Self::CoastalYacht => "coastal_yacht.fpa",
             Self::CoastalBuoy => "buoy.fpa",
+            Self::FluidFluxRevealRock1 => "132.fpm",
+            Self::FluidFluxRevealRock2 => "136.fpm",
+            Self::FluidFluxRiverRock => "140.fpm",
+            Self::FluidFluxBoat => "29.fpm",
+            Self::FluidFluxPalm => "102.fpm",
         }
+    }
+
+    #[must_use]
+    const fn is_fpm(self) -> bool {
+        matches!(
+            self,
+            Self::FluidFluxRevealRock1
+                | Self::FluidFluxRevealRock2
+                | Self::FluidFluxRiverRock
+                | Self::FluidFluxBoat
+                | Self::FluidFluxPalm
+        )
     }
 
     #[must_use]
@@ -276,7 +311,12 @@ impl CookedMeshId {
             | Self::SportSnowboard
             | Self::SportSkateboard
             | Self::CoastalYacht
-            | Self::CoastalBuoy => material_kind::GENERIC_PBR,
+            | Self::CoastalBuoy
+            | Self::FluidFluxRevealRock1
+            | Self::FluidFluxRevealRock2
+            | Self::FluidFluxRiverRock
+            | Self::FluidFluxBoat
+            | Self::FluidFluxPalm => material_kind::GENERIC_PBR,
         }
     }
 }
@@ -305,145 +345,109 @@ pub struct CookedPropMesh {
     pub aabb_max: [f32; 3],
 }
 
-/// Safe, zero-`unsafe` static base-pose parser for `FPSKIN01` `.fpa` binaries.
-///
-/// Decodes UE cm/Z-up positions and normals into Foreplay Y-up meters, validates bounds and
-/// indices, and automatically decimates meshes exceeding `30,000` triangles for fast GPU upload.
-#[must_use]
-pub fn parse_fpskin01_static(bytes: &[u8]) -> Option<CookedPropMesh> {
-    fn take<'a>(c: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
-        let (head, tail) = c.split_at_checked(n)?;
-        *c = tail;
-        Some(head)
-    }
-    let mut cur = bytes;
-    let u32_le = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
-    let f32_le = |b: &[u8]| f32::from_bits(u32_le(b));
+#[inline]
+fn take_bytes<'a>(c: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+    let (head, tail) = c.split_at_checked(n)?;
+    *c = tail;
+    Some(head)
+}
 
-    if take(&mut cur, 8)? != b"FPSKIN01" {
-        return None;
-    }
-    let joints = u32_le(take(&mut cur, 4)?) as usize;
-    let nv = u32_le(take(&mut cur, 4)?) as usize;
-    let ni = u32_le(take(&mut cur, 4)?) as usize;
-    let np = u32_le(take(&mut cur, 4)?) as usize;
-    if !(1..=256).contains(&joints)
-        || !(1..=FPSKIN01_MAX_VERTS).contains(&nv)
-        || !(3..=FPSKIN01_MAX_INDICES).contains(&ni)
-        || !ni.is_multiple_of(3)
-        || !(1..=256).contains(&np)
-    {
-        return None;
-    }
-    for _ in 0..joints {
-        let _ = take(&mut cur, 44)?;
-        let nb = take(&mut cur, 2)?;
-        let nlen = u16::from_le_bytes([nb[0], nb[1]]) as usize;
-        let _ = take(&mut cur, nlen)?;
-    }
-    let mut raw_parts = Vec::with_capacity(np);
-    let mut ix_sum = 0usize;
-    for _ in 0..np {
-        let mat_id = u32_le(take(&mut cur, 4)?);
-        let count = u32_le(take(&mut cur, 4)?) as usize;
-        if !count.is_multiple_of(3) || ix_sum.checked_add(count)? > ni {
-            return None;
-        }
-        raw_parts.push((mat_id, ix_sum..ix_sum + count));
-        ix_sum += count;
-    }
-    if ix_sum != ni {
-        return None;
-    }
-    let v_bytes = take(&mut cur, nv.checked_mul(FPSKIN01_STRIDE)?)?;
-    let ix_bytes = take(&mut cur, ni.checked_mul(4)?)?;
-    if !cur.is_empty() {
-        return None;
-    }
+#[inline]
+fn read_u32_le(b: &[u8]) -> u32 {
+    u32::from_le_bytes([b[0], b[1], b[2], b[3]])
+}
 
-    let mut positions = Vec::with_capacity(nv);
-    let mut normals = Vec::with_capacity(nv);
-    let mut uvs = Vec::with_capacity(nv);
-    let mut aabb_min = Vec3::splat(f32::INFINITY);
-    let mut aabb_max = Vec3::splat(f32::NEG_INFINITY);
-    for row in v_bytes.chunks_exact(FPSKIN01_STRIDE) {
-        let p = Vec3::new(f32_le(&row[4..8]), f32_le(&row[8..12]), -f32_le(&row[0..4])) * 0.01;
-        if !p.is_finite() {
-            return None;
-        }
-        let n = Vec3::new(f32_le(&row[16..20]), f32_le(&row[20..24]), -f32_le(&row[12..16]))
-            .try_normalize()
-            .unwrap_or(Vec3::Y);
-        let (u, v) = (f32_le(&row[24..28]), f32_le(&row[28..32]));
-        aabb_min = aabb_min.min(p);
-        aabb_max = aabb_max.max(p);
-        positions.push(p.to_array());
-        normals.push(n.to_array());
-        uvs.push([if u.is_finite() { u } else { 0.0 }, if v.is_finite() { v } else { 0.0 }]);
+#[inline]
+fn read_f32_le(b: &[u8]) -> f32 {
+    f32::from_bits(read_u32_le(b))
+}
+
+/// Validates indices against `positions.len()`, decimates cleanly when triangles exceed
+/// [`MAX_COOKED_TRIS`], and builds a [`CookedPropMesh`].
+fn finalize_cooked_prop_mesh(
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    uvs: Vec<[f32; 2]>,
+    raw_parts: Vec<(u32, std::ops::Range<usize>)>,
+    ix_bytes: &[u8],
+    aabb_min: Vec3,
+    aabb_max: Vec3,
+) -> Option<CookedPropMesh> {
+    let nv = positions.len();
+    let ni = ix_bytes.len() / 4;
+    if nv == 0 || ni < 3 || !ni.is_multiple_of(3) {
+        return None;
     }
 
     let mut raw_indices = Vec::with_capacity(ni);
     for chunk in ix_bytes.chunks_exact(4) {
-        let idx = u32_le(chunk);
+        let idx = read_u32_le(chunk);
         if (idx as usize) >= nv {
             return None;
         }
         raw_indices.push(idx);
     }
 
+    let np = raw_parts.len();
     let tri_count = ni / 3;
-    let (positions, normals, uvs, indices, submeshes) = if tri_count > MAX_COOKED_TRIS {
-        let stride = tri_count.div_ceil(MAX_COOKED_TRIS);
-        let mut kept_ix = Vec::with_capacity(MAX_COOKED_TRIS * 3 + np * 3);
-        let mut kept_parts = Vec::with_capacity(np);
-        let mut tri_global = 0usize;
-        for (mat_id, range) in raw_parts {
-            let start = kept_ix.len();
-            let part_tris = range.len() / 3;
-            let mut kept_any = false;
-            for (local_ti, tri) in raw_indices[range.clone()].chunks_exact(3).enumerate() {
-                if tri_global.is_multiple_of(stride)
-                    || (!kept_any && local_ti + 1 == part_tris)
-                {
-                    kept_ix.extend_from_slice(tri);
-                    kept_any = true;
+    let (positions, normals, uvs, indices, submeshes, aabb_min, aabb_max) =
+        if tri_count > MAX_COOKED_TRIS {
+            let stride = tri_count.div_ceil(MAX_COOKED_TRIS);
+            let mut kept_ix = Vec::with_capacity(MAX_COOKED_TRIS * 3 + np * 3);
+            let mut kept_parts = Vec::with_capacity(np);
+            let mut tri_global = 0usize;
+            for (mat_id, range) in raw_parts {
+                let start = kept_ix.len();
+                let part_tris = range.len() / 3;
+                let mut kept_any = false;
+                for (local_ti, tri) in raw_indices[range.clone()].chunks_exact(3).enumerate() {
+                    if tri_global.is_multiple_of(stride)
+                        || (!kept_any && local_ti + 1 == part_tris)
+                    {
+                        kept_ix.extend_from_slice(tri);
+                        kept_any = true;
+                    }
+                    tri_global += 1;
                 }
-                tri_global += 1;
+                kept_parts.push(CookedPropSubmesh {
+                    material_id: mat_id,
+                    index_range: start..kept_ix.len(),
+                });
             }
-            kept_parts.push(CookedPropSubmesh {
-                material_id: mat_id,
-                index_range: start..kept_ix.len(),
-            });
-        }
-        let mut remap = vec![u32::MAX; nv];
-        let mut c_pos = Vec::new();
-        let mut c_norm = Vec::new();
-        let mut c_uv = Vec::new();
-        for idx in &mut kept_ix {
-            let old = *idx as usize;
-            let mapped = if remap[old] == u32::MAX {
-                let next = c_pos.len() as u32;
-                remap[old] = next;
-                c_pos.push(positions[old]);
-                c_norm.push(normals[old]);
-                c_uv.push(uvs[old]);
-                next
-            } else {
-                remap[old]
-            };
-            *idx = mapped;
-        }
-        (c_pos, c_norm, c_uv, kept_ix, kept_parts)
-    } else {
-        let parts = raw_parts
-            .into_iter()
-            .map(|(material_id, index_range)| CookedPropSubmesh {
-                material_id,
-                index_range,
-            })
-            .collect();
-        (positions, normals, uvs, raw_indices, parts)
-    };
+            let mut remap = vec![u32::MAX; nv];
+            let mut c_pos = Vec::new();
+            let mut c_norm = Vec::new();
+            let mut c_uv = Vec::new();
+            let mut c_mn = Vec3::splat(f32::INFINITY);
+            let mut c_mx = Vec3::splat(f32::NEG_INFINITY);
+            for idx in &mut kept_ix {
+                let old = *idx as usize;
+                let mapped = if remap[old] == u32::MAX {
+                    let next = c_pos.len() as u32;
+                    remap[old] = next;
+                    let p = Vec3::from_array(positions[old]);
+                    c_mn = c_mn.min(p);
+                    c_mx = c_mx.max(p);
+                    c_pos.push(positions[old]);
+                    c_norm.push(normals[old]);
+                    c_uv.push(uvs[old]);
+                    next
+                } else {
+                    remap[old]
+                };
+                *idx = mapped;
+            }
+            (c_pos, c_norm, c_uv, kept_ix, kept_parts, c_mn, c_mx)
+        } else {
+            let parts = raw_parts
+                .into_iter()
+                .map(|(material_id, index_range)| CookedPropSubmesh {
+                    material_id,
+                    index_range,
+                })
+                .collect();
+            (positions, normals, uvs, raw_indices, parts, aabb_min, aabb_max)
+        };
 
     let vcount = positions.len();
     Some(CookedPropMesh {
@@ -460,6 +464,168 @@ pub fn parse_fpskin01_static(bytes: &[u8]) -> Option<CookedPropMesh> {
         aabb_min: aabb_min.to_array(),
         aabb_max: aabb_max.to_array(),
     })
+}
+
+/// Safe, zero-`unsafe` static base-pose parser for `FPSKIN01` `.fpa` binaries.
+///
+/// Decodes UE cm/Z-up positions and normals into Foreplay Y-up meters, validates bounds and
+/// indices, and automatically decimates meshes exceeding `30,000` triangles for fast GPU upload.
+#[must_use]
+pub fn parse_fpskin01_static(bytes: &[u8]) -> Option<CookedPropMesh> {
+    let mut cur = bytes;
+    if take_bytes(&mut cur, 8)? != b"FPSKIN01" {
+        return None;
+    }
+    let joints = read_u32_le(take_bytes(&mut cur, 4)?) as usize;
+    let nv = read_u32_le(take_bytes(&mut cur, 4)?) as usize;
+    let ni = read_u32_le(take_bytes(&mut cur, 4)?) as usize;
+    let np = read_u32_le(take_bytes(&mut cur, 4)?) as usize;
+    if !(1..=256).contains(&joints)
+        || !(1..=FPSKIN01_MAX_VERTS).contains(&nv)
+        || !(3..=FPSKIN01_MAX_INDICES).contains(&ni)
+        || !ni.is_multiple_of(3)
+        || !(1..=256).contains(&np)
+    {
+        return None;
+    }
+    for _ in 0..joints {
+        let _ = take_bytes(&mut cur, 44)?;
+        let nb = take_bytes(&mut cur, 2)?;
+        let nlen = u16::from_le_bytes([nb[0], nb[1]]) as usize;
+        let _ = take_bytes(&mut cur, nlen)?;
+    }
+    let mut raw_parts = Vec::with_capacity(np);
+    let mut ix_sum = 0usize;
+    for _ in 0..np {
+        let mat_id = read_u32_le(take_bytes(&mut cur, 4)?);
+        let count = read_u32_le(take_bytes(&mut cur, 4)?) as usize;
+        if !count.is_multiple_of(3) || ix_sum.checked_add(count)? > ni {
+            return None;
+        }
+        raw_parts.push((mat_id, ix_sum..ix_sum + count));
+        ix_sum += count;
+    }
+    if ix_sum != ni {
+        return None;
+    }
+    let v_bytes = take_bytes(&mut cur, nv.checked_mul(FPSKIN01_STRIDE)?)?;
+    let ix_bytes = take_bytes(&mut cur, ni.checked_mul(4)?)?;
+    if !cur.is_empty() {
+        return None;
+    }
+
+    let mut positions = Vec::with_capacity(nv);
+    let mut normals = Vec::with_capacity(nv);
+    let mut uvs = Vec::with_capacity(nv);
+    let mut aabb_min = Vec3::splat(f32::INFINITY);
+    let mut aabb_max = Vec3::splat(f32::NEG_INFINITY);
+    for row in v_bytes.chunks_exact(FPSKIN01_STRIDE) {
+        let p = Vec3::new(
+            read_f32_le(&row[4..8]),
+            read_f32_le(&row[8..12]),
+            -read_f32_le(&row[0..4]),
+        ) * 0.01;
+        if !p.is_finite() {
+            return None;
+        }
+        let n = Vec3::new(
+            read_f32_le(&row[16..20]),
+            read_f32_le(&row[20..24]),
+            -read_f32_le(&row[12..16]),
+        )
+        .try_normalize()
+        .unwrap_or(Vec3::Y);
+        let (u, v) = (read_f32_le(&row[24..28]), read_f32_le(&row[28..32]));
+        aabb_min = aabb_min.min(p);
+        aabb_max = aabb_max.max(p);
+        positions.push(p.to_array());
+        normals.push(n.to_array());
+        uvs.push([
+            if u.is_finite() { u } else { 0.0 },
+            if v.is_finite() { v } else { 0.0 },
+        ]);
+    }
+
+    finalize_cooked_prop_mesh(positions, normals, uvs, raw_parts, ix_bytes, aabb_min, aabb_max)
+}
+
+/// Safe, zero-`unsafe` static mesh parser for Unreal `FPUE5MSH` `.fpm` binaries.
+///
+/// Mirrors `scripts/ue_surface_mesh.py`: decodes 32-byte `pos3 + norm3 + uv2` UE cm/Z-up
+/// vertices into Foreplay Y-up meters (`[py, pz, -px] * 0.01`), preserves material sections,
+/// validates bounds and triangle indices, and decimates cleanly if `> 30,000` triangles.
+#[must_use]
+pub fn parse_fpm_static(bytes: &[u8]) -> Option<CookedPropMesh> {
+    let mut cur = bytes;
+    if take_bytes(&mut cur, 8)? != b"FPUE5MSH" {
+        return None;
+    }
+    let nv = read_u32_le(take_bytes(&mut cur, 4)?) as usize;
+    let ni = read_u32_le(take_bytes(&mut cur, 4)?) as usize;
+    let np = read_u32_le(take_bytes(&mut cur, 4)?) as usize;
+    if !(1..=FPM_MAX_VERTS).contains(&nv)
+        || !(3..=FPM_MAX_INDICES).contains(&ni)
+        || !ni.is_multiple_of(3)
+        || !(1..=FPM_MAX_SECTIONS).contains(&np)
+    {
+        return None;
+    }
+
+    let sec_bytes = take_bytes(&mut cur, np.checked_mul(12)?)?;
+    let v_bytes = take_bytes(&mut cur, nv.checked_mul(FPM_STRIDE)?)?;
+    let ix_bytes = take_bytes(&mut cur, ni.checked_mul(4)?)?;
+    if !cur.is_empty() {
+        return None;
+    }
+
+    let mut raw_parts = Vec::with_capacity(np);
+    let mut ix_sum = 0usize;
+    for chunk in sec_bytes.chunks_exact(12) {
+        let _slot = read_u32_le(&chunk[0..4]);
+        let mat_id = read_u32_le(&chunk[4..8]);
+        let count = read_u32_le(&chunk[8..12]) as usize;
+        if count == 0 || !count.is_multiple_of(3) || ix_sum.checked_add(count)? > ni {
+            return None;
+        }
+        raw_parts.push((mat_id, ix_sum..ix_sum + count));
+        ix_sum += count;
+    }
+    if ix_sum != ni {
+        return None;
+    }
+
+    let mut positions = Vec::with_capacity(nv);
+    let mut normals = Vec::with_capacity(nv);
+    let mut uvs = Vec::with_capacity(nv);
+    let mut aabb_min = Vec3::splat(f32::INFINITY);
+    let mut aabb_max = Vec3::splat(f32::NEG_INFINITY);
+    for row in v_bytes.chunks_exact(FPM_STRIDE) {
+        let p = Vec3::new(
+            read_f32_le(&row[4..8]),
+            read_f32_le(&row[8..12]),
+            -read_f32_le(&row[0..4]),
+        ) * 0.01;
+        let raw_n = Vec3::new(
+            read_f32_le(&row[16..20]),
+            read_f32_le(&row[20..24]),
+            -read_f32_le(&row[12..16]),
+        );
+        if !p.is_finite() || !raw_n.is_finite() {
+            return None;
+        }
+        let n = raw_n.try_normalize().unwrap_or(Vec3::Y);
+        let (u, v) = (read_f32_le(&row[24..28]), read_f32_le(&row[28..32]));
+        aabb_min = aabb_min.min(p);
+        aabb_max = aabb_max.max(p);
+        positions.push(p.to_array());
+        normals.push(n.to_array());
+        uvs.push([
+            if u.is_finite() { u } else { 0.0 },
+            if v.is_finite() { v } else { 0.0 },
+        ]);
+    }
+
+    finalize_cooked_prop_mesh(positions, normals, uvs, raw_parts, ix_bytes, aabb_min, aabb_max)
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -483,8 +649,87 @@ fn default_material_roughness() -> f32 {
 }
 
 #[derive(Debug)]
+struct DecodedMipTexture {
+    width: u32,
+    height: u32,
+    mip_levels: Vec<Vec<u8>>,
+}
+
+fn build_srgb_mip_chain(img: image::RgbaImage) -> DecodedMipTexture {
+    // Cap oversized textures at 1024px while keeping all standard 8..1024px props at full resolution.
+    let base = if img.width() > 1024 || img.height() > 1024 {
+        let scale = 1024.0 / (img.width().max(img.height()) as f32);
+        let nw = ((img.width() as f32) * scale).round().max(1.0) as u32;
+        let nh = ((img.height() as f32) * scale).round().max(1.0) as u32;
+        image::imageops::resize(&img, nw, nh, image::imageops::FilterType::Triangle)
+    } else {
+        img
+    };
+
+    let width = base.width().max(1);
+    let height = base.height().max(1);
+    let max_dim = width.max(height);
+    let mip_count = (max_dim.ilog2() + 1) as usize;
+    let mut mip_levels = Vec::with_capacity(mip_count);
+    mip_levels.push(base.into_raw());
+
+    let mut srgb_to_lin = [0.0_f32; 256];
+    for (i, slot) in srgb_to_lin.iter_mut().enumerate() {
+        *slot = (i as f32 / 255.0).powf(2.2);
+    }
+    let lin_to_srgb = |v: f32| -> u8 {
+        (v.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0 + 0.5)
+            .clamp(0.0, 255.0) as u8
+    };
+
+    let mut pw = width;
+    let mut ph = height;
+    for _ in 1..mip_count {
+        let nw = (pw / 2).max(1);
+        let nh = (ph / 2).max(1);
+        let prev = mip_levels.last().expect("at least base mip exists");
+        let mut next = vec![0u8; (nw * nh * 4) as usize];
+        for y in 0..nh {
+            let sy0 = (y * 2).min(ph - 1);
+            let sy1 = (y * 2 + 1).min(ph - 1);
+            for x in 0..nw {
+                let sx0 = (x * 2).min(pw - 1);
+                let sx1 = (x * 2 + 1).min(pw - 1);
+                let mut lr = 0.0_f32;
+                let mut lg = 0.0_f32;
+                let mut lb = 0.0_f32;
+                let mut la = 0.0_f32;
+                for (px, py) in [(sx0, sy0), (sx1, sy0), (sx0, sy1), (sx1, sy1)] {
+                    let off = ((py * pw + px) * 4) as usize;
+                    lr += srgb_to_lin[prev[off] as usize];
+                    lg += srgb_to_lin[prev[off + 1] as usize];
+                    lb += srgb_to_lin[prev[off + 2] as usize];
+                    la += f32::from(prev[off + 3]) * (1.0 / 255.0);
+                }
+                let out_off = ((y * nw + x) * 4) as usize;
+                next[out_off] = lin_to_srgb(lr * 0.25);
+                next[out_off + 1] = lin_to_srgb(lg * 0.25);
+                next[out_off + 2] = lin_to_srgb(lb * 0.25);
+                next[out_off + 3] = ((la * 0.25 * 255.0) + 0.5).clamp(0.0, 255.0) as u8;
+            }
+        }
+        mip_levels.push(next);
+        pw = nw;
+        ph = nh;
+    }
+
+    DecodedMipTexture {
+        width,
+        height,
+        mip_levels,
+    }
+}
+
+#[derive(Debug)]
 struct CookedCpuLibrary {
     meshes: HashMap<CookedMeshId, CookedPropMesh>,
+    submesh_tex_keys: HashMap<CookedMeshId, Vec<Option<Arc<str>>>>,
+    textures: HashMap<Arc<str>, Arc<DecodedMipTexture>>,
 }
 
 static COOKED_CPU_CACHE: OnceLock<Mutex<BTreeMap<PathBuf, Arc<CookedCpuLibrary>>>> =
@@ -559,24 +804,122 @@ fn cooked_normalization_matrix(id: CookedMeshId, mesh: &CookedPropMesh) -> Mat4 
             Quat::IDENTITY,
             2.60 / span.x,
         ),
+        CookedMeshId::FluidFluxRevealRock1
+        | CookedMeshId::FluidFluxRevealRock2
+        | CookedMeshId::FluidFluxRiverRock => (center_xz, Quat::IDENTITY, 1.0),
+        CookedMeshId::FluidFluxBoat => (
+            Vec3::new(center_xyz.x, mn.y + 0.18 * span.y, center_xyz.z),
+            Quat::IDENTITY,
+            1.0,
+        ),
+        CookedMeshId::FluidFluxPalm => (
+            Vec3::new(center_xyz.x, mn.y + 0.03 * span.y, center_xyz.z),
+            Quat::IDENTITY,
+            1.0,
+        ),
     };
     Mat4::from_scale_rotation_translation(Vec3::splat(scale), rot, Vec3::ZERO)
         * Mat4::from_translation(-pivot)
 }
+
+#[must_use]
+fn fluid_flux_material_defaults(
+    id: CookedMeshId,
+    material_id: u32,
+) -> Option<([f32; 3], f32, f32, f32)> {
+    match id {
+        CookedMeshId::FluidFluxRevealRock1 => {
+            Some(([0.34, 0.35, 0.33], 0.02, 0.78, material_kind::GENERIC_PBR))
+        }
+        CookedMeshId::FluidFluxRevealRock2 => {
+            Some(([0.38, 0.36, 0.33], 0.02, 0.80, material_kind::GENERIC_PBR))
+        }
+        CookedMeshId::FluidFluxRiverRock => {
+            Some(([0.28, 0.31, 0.33], 0.02, 0.52, material_kind::GENERIC_PBR))
+        }
+        CookedMeshId::FluidFluxBoat => Some(match material_id {
+            27 => ([0.46, 0.28, 0.16], 0.04, 0.62, material_kind::GENERIC_PBR),
+            28 => ([0.56, 0.38, 0.22], 0.02, 0.68, material_kind::GENERIC_PBR),
+            25 => ([0.28, 0.18, 0.11], 0.04, 0.64, material_kind::GENERIC_PBR),
+            26 => ([0.16, 0.38, 0.44], 0.08, 0.42, material_kind::GENERIC_PBR),
+            593 => ([0.65, 0.67, 0.70], 0.85, 0.32, material_kind::BRUSHED_STEEL),
+            _ => ([0.44, 0.30, 0.18], 0.04, 0.64, material_kind::GENERIC_PBR),
+        }),
+        CookedMeshId::FluidFluxPalm => {
+            Some(([0.24, 0.35, 0.14], 0.02, 0.74, material_kind::GENERIC_PBR))
+        }
+        _ => None,
+    }
+}
+
+fn resolve_cooked_mesh_path(
+    props_dir: &Path,
+    canonical_props: &Path,
+    id: CookedMeshId,
+) -> Option<PathBuf> {
+    let direct = props_dir.join(id.filename());
+    if direct.is_file() {
+        return Some(direct);
+    }
+    if id.is_fpm() {
+        for anc in canonical_props.ancestors().take(4) {
+            let sibling = anc
+                .join("port-archives/fluid-flux/scene/meshes")
+                .join(id.filename());
+            if sibling.is_file() {
+                return Some(sibling);
+            }
+            let repo_rel = anc
+                .join("port_mounts/port-archives/fluid-flux/scene/meshes")
+                .join(id.filename());
+            if repo_rel.is_file() {
+                return Some(repo_rel);
+            }
+        }
+    }
+    None
+}
+
+type MipTextureCache = HashMap<String, Option<(Arc<str>, Arc<DecodedMipTexture>)>>;
 
 fn apply_materials_and_normalize(
     id: CookedMeshId,
     mut mesh: CookedPropMesh,
     props_dir: &Path,
     materials: &HashMap<u32, RawPropMaterialEntry>,
-    tex_cache: &mut HashMap<String, Option<image::RgbaImage>>,
-) -> CookedPropMesh {
+    tex_cache: &mut MipTextureCache,
+    decoded_textures: &mut HashMap<Arc<str>, Arc<DecodedMipTexture>>,
+) -> (CookedPropMesh, Vec<Option<Arc<str>>>) {
     let default_kind = id.default_material_kind();
+    let mut submesh_tex_keys = Vec::with_capacity(mesh.submeshes.len());
     for sub in &mesh.submeshes {
         let entry = materials.get(&sub.material_id);
-        let tint = entry.map_or([0.76, 0.78, 0.82], |m| m.tint);
-        let metallic = entry.map_or(0.25, |m| m.metallic.clamp(0.0, 1.0));
-        let roughness = entry.map_or(0.45, |m| m.roughness.clamp(0.04, 1.0));
+        let fallback_mat = if entry.is_none() {
+            fluid_flux_material_defaults(id, sub.material_id)
+        } else {
+            None
+        };
+        let tint = entry.map_or(
+            fallback_mat.map_or([0.76, 0.78, 0.82], |m| m.0),
+            |m| m.tint,
+        );
+        let metallic = entry.map_or(
+            fallback_mat.map_or(0.25, |m| m.1),
+            |m| m.metallic.clamp(0.0, 1.0),
+        );
+        let raw_roughness = entry.map_or(
+            fallback_mat.map_or(0.45, |m| m.2),
+            |m| m.roughness.clamp(0.04, 1.0),
+        );
+        let roughness = if entry.is_some() && raw_roughness >= 0.99 {
+            match id {
+                CookedMeshId::WildlifeHammerheadShark | CookedMeshId::WildlifeSeaTurtle => 0.34,
+                CookedMeshId::SportSnowboard | CookedMeshId::CoastalYacht => 0.36,
+                _ => raw_roughness,
+            }
+        } else {
+            raw_roughness
+        };
 
         let is_glow = (id == CookedMeshId::VoyagerNighthawkDrone
             && tint[2] > 0.75
@@ -585,47 +928,52 @@ fn apply_materials_and_normalize(
         let (emissive, mat_kind) = if is_glow {
             (1.8, material_kind::EMISSIVE_TECH)
         } else {
-            (0.0, default_kind)
+            (0.0, fallback_mat.map_or(default_kind, |m| m.3))
         };
 
-        let img_opt = entry
+        let tex_key = entry
             .and_then(|m| m.albedo_png.as_deref())
             .filter(|name| !name.is_empty() && !name.contains("..") && !name.contains('/'))
             .and_then(|name| {
-                tex_cache
+                let loaded = tex_cache
                     .entry(name.to_owned())
                     .or_insert_with(|| {
                         let p = props_dir.join(name);
                         std::fs::read(&p)
                             .ok()
                             .and_then(|b| image::load_from_memory(&b).ok())
-                            .map(|im| im.to_rgba8())
-                    })
-                    .as_ref()
+                            .map(|im| {
+                                let key: Arc<str> = Arc::from(name);
+                                let mips = Arc::new(build_srgb_mip_chain(im.to_rgba8()));
+                                (key, mips)
+                            })
+                    });
+                loaded.as_ref().map(|(key, mips)| {
+                    decoded_textures
+                        .entry(Arc::clone(key))
+                        .or_insert_with(|| Arc::clone(mips));
+                    Arc::clone(key)
+                })
             });
+        submesh_tex_keys.push(tex_key);
 
+        let linear_tint = [tint[0].max(0.0), tint[1].max(0.0), tint[2].max(0.0)];
         for &idx in &mesh.indices[sub.index_range.clone()] {
             let vi = idx as usize;
             if vi >= mesh.positions.len() {
                 continue;
             }
-            let color = if let Some(img) = img_opt
-                && img.width() > 0
-                && img.height() > 0
-            {
-                let uv = mesh.uvs[vi];
-                let px = ((uv[0].rem_euclid(1.0)) * (img.width() - 1) as f32).round() as u32;
-                let py = ((uv[1].rem_euclid(1.0)) * (img.height() - 1) as f32).round() as u32;
-                let p = img.get_pixel(px.min(img.width() - 1), py.min(img.height() - 1));
-                [
-                    (f32::from(p[0]) / 255.0).powf(2.2) * tint[0].max(0.0),
-                    (f32::from(p[1]) / 255.0).powf(2.2) * tint[1].max(0.0),
-                    (f32::from(p[2]) / 255.0).powf(2.2) * tint[2].max(0.0),
-                ]
+            let vertex_col = if id == CookedMeshId::FluidFluxPalm && entry.is_none() {
+                let pos = mesh.positions[vi];
+                let radial = pos[0].hypot(pos[2]);
+                let canopy_h = ((pos[1] - 6.8) / 2.6).clamp(0.0, 1.0);
+                let canopy_r = ((radial - 0.9) / 1.1).clamp(0.0, 1.0);
+                let frond = canopy_h.max(canopy_r);
+                lerp3([0.36, 0.27, 0.19], [0.15, 0.38, 0.09], frond)
             } else {
-                [tint[0].max(0.0), tint[1].max(0.0), tint[2].max(0.0)]
+                linear_tint
             };
-            mesh.colors[vi] = color;
+            mesh.colors[vi] = vertex_col;
             mesh.roughness[vi] = roughness;
             mesh.metallic[vi] = metallic;
             mesh.emissive[vi] = emissive;
@@ -647,7 +995,7 @@ fn apply_materials_and_normalize(
     }
     mesh.aabb_min = mn.to_array();
     mesh.aabb_max = mx.to_array();
-    mesh
+    (mesh, submesh_tex_keys)
 }
 
 fn load_or_get_cooked_cpu_library(props_dir: &Path) -> Arc<CookedCpuLibrary> {
@@ -671,22 +1019,41 @@ fn load_or_get_cooked_cpu_library(props_dir: &Path) -> Arc<CookedCpuLibrary> {
         })
         .unwrap_or_default();
 
-    let mut tex_cache: HashMap<String, Option<image::RgbaImage>> = HashMap::new();
+    let mut tex_cache: MipTextureCache = HashMap::new();
+    let mut decoded_textures: HashMap<Arc<str>, Arc<DecodedMipTexture>> = HashMap::new();
     let mut meshes = HashMap::new();
+    let mut submesh_tex_keys = HashMap::new();
     for &id in &CookedMeshId::ALL {
-        let path = props_dir.join(id.filename());
+        let Some(path) = resolve_cooked_mesh_path(props_dir, &key, id) else {
+            continue;
+        };
         let Ok(bytes) = std::fs::read(&path) else {
             continue;
         };
-        let Some(parsed) = parse_fpskin01_static(&bytes) else {
+        let Some(parsed) = (if id.is_fpm() {
+            parse_fpm_static(&bytes)
+        } else {
+            parse_fpskin01_static(&bytes)
+        }) else {
             continue;
         };
-        let normalized =
-            apply_materials_and_normalize(id, parsed, props_dir, &materials, &mut tex_cache);
+        let (normalized, tex_keys) = apply_materials_and_normalize(
+            id,
+            parsed,
+            props_dir,
+            &materials,
+            &mut tex_cache,
+            &mut decoded_textures,
+        );
         meshes.insert(id, normalized);
+        submesh_tex_keys.insert(id, tex_keys);
     }
 
-    let lib = Arc::new(CookedCpuLibrary { meshes });
+    let lib = Arc::new(CookedCpuLibrary {
+        meshes,
+        submesh_tex_keys,
+        textures: decoded_textures,
+    });
     if let Ok(mut guard) = cache.lock() {
         guard.insert(key, Arc::clone(&lib));
     }
@@ -707,10 +1074,23 @@ struct CookedDrawInstance {
 }
 
 #[derive(Debug)]
+struct PendingTexUpload {
+    texture: Texture,
+    mips: Arc<DecodedMipTexture>,
+}
+
+#[derive(Debug)]
+struct CookedGpuSubmesh {
+    index_start: u32,
+    index_count: u32,
+    tex_bg: Arc<BindGroup>,
+}
+
+#[derive(Debug)]
 struct CookedGpuMesh {
     vb: Buffer,
     ib: Buffer,
-    index_count: u32,
+    submeshes: Vec<CookedGpuSubmesh>,
 }
 
 #[derive(Debug)]
@@ -874,7 +1254,6 @@ struct CookedInstanceUniform {
 }
 
 @group(0) @binding(0) var<uniform> u: WorldPropsUniform;
-@group(1) @binding(0) var<uniform> cooked_inst: CookedInstanceUniform;
 
 struct VertexIn {
     @location(0) pos: vec3f,
@@ -907,6 +1286,18 @@ fn hash21(p: vec2f) -> f32 {
     return fract((p3.x + p3.y) * p3.z);
 }
 
+fn hash22(p: vec2f) -> vec2f {
+    var p3 = fract(vec3f(p.x, p.y, p.x) * vec3f(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+fn hash31(p: vec3f) -> f32 {
+    var p3 = fract(p * 0.1031);
+    p3 += dot(p3, p3.zyx + 31.32);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
 fn value_noise(p: vec2f) -> f32 {
     let i = floor(p);
     let f = fract(p);
@@ -916,6 +1307,27 @@ fn value_noise(p: vec2f) -> f32 {
     let c = hash21(i + vec2f(0.0, 1.0));
     let d = hash21(i + vec2f(1.0, 1.0));
     return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
+}
+
+fn noise3(p: vec3f) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let w = f * f * (3.0 - 2.0 * f);
+    let n000 = hash31(i + vec3f(0.0, 0.0, 0.0));
+    let n100 = hash31(i + vec3f(1.0, 0.0, 0.0));
+    let n010 = hash31(i + vec3f(0.0, 1.0, 0.0));
+    let n110 = hash31(i + vec3f(1.0, 1.0, 0.0));
+    let n001 = hash31(i + vec3f(0.0, 0.0, 1.0));
+    let n101 = hash31(i + vec3f(1.0, 0.0, 1.0));
+    let n011 = hash31(i + vec3f(0.0, 1.0, 1.0));
+    let n111 = hash31(i + vec3f(1.0, 1.0, 1.0));
+    let nx00 = mix(n000, n100, w.x);
+    let nx10 = mix(n010, n110, w.x);
+    let nx01 = mix(n001, n101, w.x);
+    let nx11 = mix(n011, n111, w.x);
+    let nxy0 = mix(nx00, nx10, w.y);
+    let nxy1 = mix(nx01, nx11, w.y);
+    return mix(nxy0, nxy1, w.z);
 }
 
 fn fbm2(p: vec2f) -> f32 {
@@ -928,6 +1340,77 @@ fn fbm2(p: vec2f) -> f32 {
         amp *= 0.5;
     }
     return v;
+}
+
+fn fbm3(p: vec3f) -> f32 {
+    var v = 0.0;
+    var amp = 0.54;
+    var freq = p;
+    for (var i = 0; i < 3; i = i + 1) {
+        v += amp * noise3(freq);
+        freq = freq * 2.09 + vec3f(13.7, 7.3, 19.1);
+        amp *= 0.5;
+    }
+    return v;
+}
+
+// Returns vec4f(edge_crack_dist, grad_x, grad_y, cell_id) with analytical Voronoi edge gradient.
+fn voronoi_rock(p: vec2f) -> vec4f {
+    let n = floor(p);
+    let f = fract(p);
+    var d1 = 8.0;
+    var d2 = 8.0;
+    var r1 = vec2f(0.0);
+    var r2 = vec2f(0.0);
+    var cell_id = 0.0;
+    for (var j = -1; j <= 1; j = j + 1) {
+        for (var i = -1; i <= 1; i = i + 1) {
+            let g = vec2f(f32(i), f32(j));
+            let o = hash22(n + g);
+            let r = g + (0.14 + 0.72 * o) - f;
+            let d = dot(r, r);
+            if (d < d1) {
+                d2 = d1;
+                r2 = r1;
+                d1 = d;
+                r1 = r;
+                cell_id = o.x;
+            } else if (d < d2) {
+                d2 = d;
+                r2 = r;
+            }
+        }
+    }
+    let len1 = sqrt(max(d1, 1e-6));
+    let len2 = sqrt(max(d2, 1e-6));
+    let crack = len2 - len1;
+    let grad = r1 / len1 - r2 / len2;
+    return vec4f(crack, grad.x, grad.y, cell_id);
+}
+
+fn triplanar_fbm_grad(p: vec3f, tri_w: vec3f, scale: f32) -> vec4f {
+    let eps = 0.06;
+    let pyz = p.yz * scale;
+    let pxz = p.xz * scale;
+    let pxy = p.xy * scale;
+
+    let hyz = fbm2(pyz);
+    let hyz_u = (fbm2(pyz + vec2f(eps, 0.0)) - hyz) / eps;
+    let hyz_v = (fbm2(pyz + vec2f(0.0, eps)) - hyz) / eps;
+
+    let hxz = fbm2(pxz);
+    let hxz_u = (fbm2(pxz + vec2f(eps, 0.0)) - hxz) / eps;
+    let hxz_v = (fbm2(pxz + vec2f(0.0, eps)) - hxz) / eps;
+
+    let hxy = fbm2(pxy);
+    let hxy_u = (fbm2(pxy + vec2f(eps, 0.0)) - hxy) / eps;
+    let hxy_v = (fbm2(pxy + vec2f(0.0, eps)) - hxy) / eps;
+
+    let val = hyz * tri_w.x + hxz * tri_w.y + hxy * tri_w.z;
+    let grad = vec3f(0.0, hyz_u, hyz_v) * (tri_w.x * scale)
+             + vec3f(hxz_u, 0.0, hxz_v) * (tri_w.y * scale)
+             + vec3f(hxy_u, hxy_v, 0.0) * (tri_w.z * scale);
+    return vec4f(grad, val);
 }
 
 fn d_ggx(ndoth: f32, roughness: f32) -> f32 {
@@ -981,7 +1464,7 @@ fn encode_output(linear_rgb: vec3f) -> vec3f {
 }
 
 // ============================================================================
-// 1. Opaque PBR World Props Pipeline
+// 1. Opaque PBR World Props Pipeline (Procedural AAA Triplanar + Cooked UV)
 // ============================================================================
 
 @vertex
@@ -990,6 +1473,612 @@ fn vs_opaque(in: VertexIn) -> VertexOut {
     let n = safe_normalize(in.normal, vec3f(0.0, 1.0, 0.0));
     return VertexOut(clip, in.pos, n, in.uv, in.color_rough, in.metal_emissive);
 }
+
+struct SurfaceEval {
+    albedo: vec3f,
+    normal: vec3f,
+    roughness: f32,
+    metallic: f32,
+    emissive: f32,
+    clearcoat: f32,
+    f0_override: vec3f,
+    snow_glint: f32,
+    sss_fill: vec3f,
+}
+
+fn eval_basalt_rock(
+    P: vec3f,
+    Ng: vec3f,
+    base_albedo: vec3f,
+    base_rough: f32,
+    base_metal: f32,
+    time: f32,
+    surge: f32,
+) -> SurfaceEval {
+    let tri_raw = pow(abs(Ng), vec3f(5.0));
+    let tri_w = tri_raw / max(tri_raw.x + tri_raw.y + tri_raw.z, 1e-4);
+
+    // Domain-warp coordinates slightly so flat box faces never reveal straight grid seams.
+    let warp = (fbm3(P * 0.42) - 0.5) * 0.75;
+    let pw = P + vec3f(warp, warp * 0.6, -warp * 0.8);
+
+    // Macro columnar basalt fracture cells (vertically stretched on cliff flanks YZ/XY).
+    let mac_yz = voronoi_rock(vec2f(pw.y * 0.24, pw.z * 0.62));
+    let mac_xz = voronoi_rock(pw.xz * 0.52);
+    let mac_xy = voronoi_rock(vec2f(pw.x * 0.62, pw.y * 0.24));
+
+    let mac_crack = mac_yz.x * tri_w.x + mac_xz.x * tri_w.y + mac_xy.x * tri_w.z;
+    let mac_cell = mac_yz.w * tri_w.x + mac_xz.w * tri_w.y + mac_xy.w * tri_w.z;
+
+    let bevel_mac_yz = 1.0 - smoothstep(0.0, 0.22, mac_yz.x);
+    let bevel_mac_xz = 1.0 - smoothstep(0.0, 0.22, mac_xz.x);
+    let bevel_mac_xy = 1.0 - smoothstep(0.0, 0.22, mac_xy.x);
+
+    let g_mac = vec3f(0.0, mac_yz.y * 0.24, mac_yz.z * 0.62) * (tri_w.x * bevel_mac_yz)
+              + vec3f(mac_xz.y * 0.52, 0.0, mac_xz.z * 0.52) * (tri_w.y * bevel_mac_xz)
+              + vec3f(mac_xy.y * 0.62, mac_xy.z * 0.24, 0.0) * (tri_w.z * bevel_mac_xy);
+
+    // Medium fractured basalt chips & stratification ridges.
+    let mid_yz = voronoi_rock(vec2f(pw.y * 1.15, pw.z * 1.55) + 4.2);
+    let mid_xz = voronoi_rock(pw.xz * 1.45 + 7.1);
+    let mid_xy = voronoi_rock(vec2f(pw.x * 1.55, pw.y * 1.15) + 1.9);
+
+    let mid_crack = mid_yz.x * tri_w.x + mid_xz.x * tri_w.y + mid_xy.x * tri_w.z;
+    let bevel_mid_yz = 1.0 - smoothstep(0.0, 0.26, mid_yz.x);
+    let bevel_mid_xz = 1.0 - smoothstep(0.0, 0.26, mid_xz.x);
+    let bevel_mid_xy = 1.0 - smoothstep(0.0, 0.26, mid_xy.x);
+
+    let g_mid = vec3f(0.0, mid_yz.y * 1.15, mid_yz.z * 1.55) * (tri_w.x * bevel_mid_yz)
+              + vec3f(mid_xz.y * 1.45, 0.0, mid_xz.z * 1.45) * (tri_w.y * bevel_mid_xz)
+              + vec3f(mid_xy.y * 1.55, mid_xy.z * 1.15, 0.0) * (tri_w.z * bevel_mid_xy);
+
+    // High-frequency volcanic grain + mineral micro-bump.
+    let fbm_hi = triplanar_fbm_grad(P, tri_w, 4.8);
+    let fbm_fine = fbm3(P * 14.5);
+
+    let grad_total = g_mac * 1.65 + g_mid * 0.72 + fbm_hi.xyz * 0.16;
+    let grad_tan = grad_total - Ng * dot(grad_total, Ng);
+    let cam_dist = length(u.eye_time.xyz - P);
+    let bump_fade = 1.0 - smoothstep(65.0, 220.0, cam_dist);
+    var N = safe_normalize(Ng - grad_tan * (0.58 * bump_fade), Ng);
+
+    // Crevice ambient occlusion + natural volcanic mineral tint variation.
+    let crack_ao = smoothstep(0.01, 0.14, mac_crack) * (0.68 + 0.32 * smoothstep(0.01, 0.16, mid_crack));
+    let mineral_tint = mix(vec3f(0.76, 0.79, 0.84), vec3f(1.22, 1.14, 1.06), mac_cell);
+    let strata = 0.88 + 0.24 * value_noise(vec2f(P.y * 1.85 + warp * 1.6, P.x * 0.15 + P.z * 0.15));
+    var albedo = base_albedo * mineral_tint * strata * (0.48 + 0.56 * crack_ao) * (0.82 + 0.36 * fbm_fine);
+    var roughness = clamp(base_rough + (0.5 - fbm_hi.w) * 0.20 + (1.0 - crack_ao) * 0.18, 0.14, 0.96);
+
+    // Lush mossy green lichen accumulation on upward-facing micro/macro normals (N.y > 0.45).
+    let up_mask = smoothstep(0.45, 0.76, N.y);
+    let moss_macro = fbm3(P * 0.42 + vec3f(3.1, 0.0, 7.4));
+    let moss_detail = fbm3(P * 2.25 + vec3f(11.3, 4.7, 2.9));
+    let moss_pattern = moss_macro * 0.64 + moss_detail * 0.36;
+    let green_bias = clamp((base_albedo.g - base_albedo.r) * 7.0, 0.0, 0.32);
+    let moss_mask = clamp(
+        up_mask * smoothstep(0.36 - green_bias, 0.66 - green_bias * 0.4, moss_pattern),
+        0.0,
+        0.92,
+    );
+    let moss_deep = vec3f(0.045, 0.118, 0.036);
+    let moss_lichen = vec3f(0.165, 0.218, 0.072);
+    let moss_albedo = mix(moss_deep, moss_lichen, smoothstep(0.45, 0.84, moss_detail))
+                    * (0.75 + 0.35 * crack_ao);
+    albedo = mix(albedo, moss_albedo, moss_mask);
+    roughness = mix(roughness, 0.88, moss_mask);
+    // Smooth rock crevices slightly beneath soft moss cushions.
+    N = safe_normalize(mix(N, Ng, moss_mask * 0.38), N);
+
+    // Wet dark mineral sheen near waterfall spray (y < 10 m, plunge proximity, or wet spillway).
+    let low_wet = 1.0 - smoothstep(5.5, 10.5, P.y);
+    let plunge_dist = length(P.xz - vec2f(147.0, -80.5));
+    let plunge_spray = (1.0 - smoothstep(6.5, 22.0, plunge_dist))
+                     * (1.0 - smoothstep(9.0, 25.0 + 9.0 * surge, P.y));
+    let base_wet = clamp((0.50 - base_rough) * 2.2, 0.0, 1.0);
+    let wetness = clamp(
+        max(max(low_wet, plunge_spray), base_wet)
+            + 0.24 * surge * (1.0 - smoothstep(6.0, 24.0, plunge_dist)),
+        0.0,
+        1.0,
+    );
+    if (wetness > 0.01) {
+        // Porous dark mineral darkening + specular water-film sheen.
+        albedo *= mix(1.0, 0.42, wetness);
+        roughness = mix(roughness, 0.11, wetness * (1.0 - moss_mask * 0.45));
+        // Subtle animated waterfall spray shimmer running down wet vertical rock faces.
+        let side_mask = 1.0 - smoothstep(0.65, 0.95, abs(Ng.y));
+        if (side_mask > 0.05) {
+            let drip = value_noise(vec2f((P.x + P.z) * 2.2, P.y * 1.4 + time * 1.65));
+            let drip_g = vec3f(0.0, (drip - 0.5) * 0.18, (drip - 0.5) * 0.18);
+            N = safe_normalize(N + (drip_g - N * dot(drip_g, N)) * (wetness * side_mask * 0.35), N);
+        }
+    }
+
+    let f0 = mix(vec3f(0.04), vec3f(0.062), wetness);
+    return SurfaceEval(albedo, N, roughness, base_metal, 0.0, 0.0, f0, 0.0, vec3f(0.0));
+}
+
+fn eval_concrete(
+    P: vec3f,
+    Ng: vec3f,
+    uv: vec2f,
+    base_albedo: vec3f,
+    base_rough: f32,
+    base_metal: f32,
+) -> SurfaceEval {
+    let tri_raw = pow(abs(Ng), vec3f(5.0));
+    let tri_w = tri_raw / max(tri_raw.x + tri_raw.y + tri_raw.z, 1e-4);
+
+    // Multi-scale triplanar concrete pour + sand aggregate + fine mineral speckle.
+    let pour = fbm3(P * 0.55);
+    let agg_grad = triplanar_fbm_grad(P, tri_w, 7.5);
+    let speckle = fbm3(P * 26.0);
+
+    // Form-tie seam lines (walls) & expansion joints (horizontal pads).
+    let is_horiz = smoothstep(0.55, 0.85, abs(Ng.y));
+    let u_wall = P.x + P.z;
+    let v_wall = P.y;
+    let panel_u = abs(fract(u_wall / 2.4) - 0.5) * 2.4;
+    let panel_v = abs(fract(v_wall / 1.2) - 0.5) * 1.2;
+    let wall_seam = 1.0 - smoothstep(0.015, 0.055, min(panel_u, panel_v));
+
+    // Recessed circular form-tie dimples centered inside concrete wall panels.
+    let tie_cell = vec2f(fract(u_wall / 1.2 + 0.5) - 0.5, fract(v_wall / 1.2 + 0.5) - 0.5);
+    let tie_dist = length(tie_cell * 1.2);
+    let form_tie = (1.0 - smoothstep(0.032, 0.068, tie_dist)) * (1.0 - is_horiz);
+
+    // 3m x 3m pad expansion joint grid.
+    let pad_x = abs(fract(P.x / 3.0) - 0.5) * 3.0;
+    let pad_z = abs(fract(P.z / 3.0) - 0.5) * 3.0;
+    let pad_joint = 1.0 - smoothstep(0.018, 0.062, min(pad_x, pad_z));
+
+    let joint_mask = clamp(mix(wall_seam, pad_joint, is_horiz) + form_tie * 0.85, 0.0, 1.0);
+
+    // Drip weathering + bottom ambient-occlusion grime + subtle chamfered UV edge wear.
+    let drip = fbm2(vec2f((P.x + P.z) * 1.35, P.y * 0.28));
+    let bottom_grime = smoothstep(0.0, 0.36, uv.y);
+    let edge_d = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+    let edge_wear = (1.0 - smoothstep(0.0, 0.055, edge_d)) * 0.08;
+
+    let grad_tan = agg_grad.xyz - Ng * dot(agg_grad.xyz, Ng);
+    let cam_dist = length(u.eye_time.xyz - P);
+    let bump_fade = 1.0 - smoothstep(35.0, 130.0, cam_dist);
+    let N = safe_normalize(Ng - grad_tan * (0.24 * bump_fade), Ng);
+
+    var albedo = base_albedo
+        * (0.80 + 0.28 * pour)
+        * (0.86 + 0.28 * speckle)
+        * (0.74 + 0.26 * bottom_grime)
+        * (0.88 + 0.18 * drip);
+    albedo = albedo * (1.0 - 0.36 * joint_mask) + vec3f(edge_wear);
+
+    let roughness = clamp(
+        base_rough + (0.5 - agg_grad.w) * 0.18 + joint_mask * 0.12,
+        0.42,
+        0.98,
+    );
+    let f0 = mix(vec3f(0.04), albedo, base_metal);
+    return SurfaceEval(albedo, N, roughness, base_metal, 0.0, 0.0, f0, 0.0, vec3f(0.0));
+}
+
+fn eval_snow_pack(
+    P: vec3f,
+    Ng: vec3f,
+    L: vec3f,
+    V: vec3f,
+    base_albedo: vec3f,
+    base_rough: f32,
+) -> SurfaceEval {
+    // Directional wind-swept sastrugi micro-ripples across alpine kickers & carved trenches.
+    let wind_dir = vec2f(0.84, 0.542);
+    let cross_dir = vec2f(-wind_dir.y, wind_dir.x);
+    let warp = (fbm2(P.xz * 0.55) - 0.5) * 1.4;
+    let u_along = dot(P.xz, wind_dir) * 0.65 + warp * 0.45;
+    let u_cross = dot(P.xz, cross_dir) * 2.85 + warp;
+
+    let eps = 0.04;
+    let wave = sin(u_cross * 2.1 + fbm2(vec2f(u_along, u_cross * 0.4)) * 2.6);
+    let wave_x = sin((u_cross + cross_dir.x * 2.85 * eps) * 2.1 + fbm2(vec2f(u_along, u_cross * 0.4)) * 2.6);
+    let wave_z = sin((u_cross + cross_dir.y * 2.85 * eps) * 2.1 + fbm2(vec2f(u_along, u_cross * 0.4)) * 2.6);
+
+    let g_xz = vec3f((wave_x - wave) / eps, 0.0, (wave_z - wave) / eps);
+    let grad_tan = g_xz - Ng * dot(g_xz, Ng);
+    let cam_dist = length(u.eye_time.xyz - P);
+    let ripple_fade = 1.0 - smoothstep(25.0, 95.0, cam_dist);
+    let N = safe_normalize(Ng - grad_tan * (0.14 * ripple_fade), Ng);
+
+    let drift = fbm2(P.xz * 0.95);
+    let albedo = base_albedo * (0.93 + 0.09 * drift + 0.04 * wave);
+    let roughness = clamp(base_rough * (0.78 + 0.34 * drift), 0.28, 0.82);
+
+    // Subsurface cool-blue shadow scattering + forward crest translucency.
+    let ndotl_raw = dot(N, L);
+    let shadow_weight = pow(clamp(1.0 - max(ndotl_raw, 0.0), 0.0, 1.0), 1.6);
+    let back_scatter = pow(max(dot(V, safe_normalize(-L + N * 0.45, -L)), 0.0), 3.0);
+    let sss_fill = vec3f(0.24, 0.48, 0.86) * (0.28 * shadow_weight)
+                 + vec3f(0.45, 0.72, 1.0) * (0.26 * back_scatter);
+
+    // Dual-layer stochastic ice-crystal sun glints.
+    let H = safe_normalize(L + V, N);
+    let view_spark = pow(max(dot(H, N), 0.0), 18.0);
+    let cell_a = floor(P * 22.0);
+    let cell_b = floor(P * 46.0 + vec3f(7.3, 3.1, 11.7));
+    let sparkle_a = step(0.935, hash31(cell_a));
+    let sparkle_b = step(0.962, hash31(cell_b)) * 1.45;
+    let glint_fade = 1.0 - smoothstep(14.0, 58.0, cam_dist);
+    let snow_glint = (sparkle_a + sparkle_b) * view_spark * 2.6 * glint_fade;
+
+    return SurfaceEval(albedo, N, roughness, 0.0, 0.0, 0.0, vec3f(0.04), snow_glint, sss_fill);
+}
+
+fn eval_lagoon_water(
+    P: vec3f,
+    Ng: vec3f,
+    base_albedo: vec3f,
+    time: f32,
+    surge: f32,
+) -> SurfaceEval {
+    // Plunge lagoon center [148.72, -78.56] & spillway flow.
+    let d_plunge = length(P.xz - vec2f(148.72, -78.56));
+    let ring_wave = sin(d_plunge * 3.1 - time * (5.2 + 4.2 * surge)) * exp(-d_plunge * 0.065);
+    let caust_a = fbm2(P.xz * 0.95 - vec2f(0.0, time * 1.35));
+    let caust_b = fbm2(P.xz * 1.85 + vec2f(time * 0.75, -time * 1.05));
+    let caustic = pow(clamp(1.0 - abs(caust_a - caust_b) * 2.8, 0.0, 1.0), 2.5);
+
+    let ripple_gx = (fbm2((P.xz + vec2f(0.08, 0.0)) * 1.8 + time * 0.6) - caust_b) * 1.6;
+    let ripple_gz = (fbm2((P.xz + vec2f(0.0, 0.08)) * 1.8 - time * 0.6) - caust_b) * 1.6;
+    let rad_dir = select(vec2f(0.0), (P.xz - vec2f(148.72, -78.56)) / max(d_plunge, 0.1), d_plunge > 0.1);
+    let g_wave = vec3f(ripple_gx + rad_dir.x * ring_wave * 0.45, 0.0, ripple_gz + rad_dir.y * ring_wave * 0.45);
+    let N = safe_normalize(Ng - (g_wave - Ng * dot(g_wave, Ng)) * 0.48, Ng);
+
+    let impact_foam = (1.0 - smoothstep(2.5, 7.5 + 3.5 * surge, d_plunge))
+                    * smoothstep(0.38, 0.72, caust_a + ring_wave * 0.35);
+    var albedo = mix(base_albedo * 0.85, vec3f(0.18, 0.92, 0.88), caustic * 0.55);
+    albedo = mix(albedo, vec3f(0.92, 0.98, 1.0), impact_foam * 0.72);
+    let roughness = mix(0.055, 0.42, impact_foam * 0.65);
+    let emissive = 0.24 + 0.35 * caustic + 0.25 * impact_foam + 0.12 * surge;
+
+    return SurfaceEval(albedo, N, roughness, 0.02, emissive, 0.0, vec3f(0.022), 0.0, vec3f(0.0));
+}
+
+fn shade_pbr_surface(
+    in: VertexOut,
+    base_albedo: vec3f,
+    is_cooked: bool,
+    dl_dx: f32,
+    dl_dy: f32,
+    dp_dx: vec3f,
+    dp_dy: vec3f,
+) -> vec4f {
+    let Ng = safe_normalize(in.world_normal, vec3f(0.0, 1.0, 0.0));
+    let P = in.world_pos;
+    let V = safe_normalize(u.eye_time.xyz - P, vec3f(0.0, 0.0, 1.0));
+    let L = safe_normalize(u.sun_surge.xyz, vec3f(0.4, 0.8, 0.4));
+    let time = u.eye_time.w;
+    let surge = clamp(u.sun_surge.w, 0.0, 1.0);
+
+    let base_rough = clamp(in.color_rough.w, 0.04, 1.0);
+    let base_metal = clamp(in.metal_emissive.x, 0.0, 1.0);
+    let base_emissive = max(in.metal_emissive.y, 0.0);
+    let kind = in.metal_emissive.z;
+
+    let base_luma = dot(base_albedo, vec3f(0.299, 0.587, 0.114));
+    let is_basalt_rock = !is_cooked && (
+        (kind >= 2.5 && kind < 3.5 && base_luma < 0.34 && base_metal < 0.07)
+        || (kind < 0.5 && base_luma < 0.21 && base_metal < 0.075)
+    );
+    let is_lagoon = !is_cooked && (kind >= 5.5 && kind < 6.5)
+        && base_rough < 0.16 && base_albedo.g > 0.45 && base_albedo.b > 0.45
+        && base_albedo.r < 0.22 && base_emissive < 0.45;
+
+    var surf = SurfaceEval(
+        base_albedo,
+        Ng,
+        base_rough,
+        base_metal,
+        base_emissive,
+        0.0,
+        mix(vec3f(0.04), max(base_albedo, vec3f(0.03)), base_metal),
+        0.0,
+        vec3f(0.0),
+    );
+
+    if (is_basalt_rock) {
+        surf = eval_basalt_rock(P, Ng, base_albedo, base_rough, base_metal, time, surge);
+    } else if (kind > 0.5 && kind < 1.5) {
+        // MAT_CAR_PAINT: triplanar metallic flake sparkle + clearcoat scaled by glossiness.
+        let flake = noise3(P * 38.0);
+        surf.albedo *= 0.94 + 0.13 * flake;
+        surf.clearcoat = 0.88 * (1.0 - smoothstep(0.58, 0.88, base_rough));
+    } else if (kind >= 1.5 && kind < 2.5) {
+        // MAT_TIRE_RUBBER: circumferential tread grooves + dusty sidewall weathering.
+        let tread = 0.84 + 0.16 * sin(in.uv.y * 46.0);
+        let dust = fbm3(P * 3.5);
+        surf.albedo *= tread * (0.90 + 0.16 * dust);
+        surf.roughness = max(base_rough, 0.72);
+    } else if (kind >= 2.5 && kind < 3.5) {
+        surf = eval_concrete(P, Ng, in.uv, base_albedo, base_rough, base_metal);
+    } else if (kind >= 3.5 && kind < 4.5) {
+        // MAT_BRUSHED_STEEL: fine anisotropic machined grain.
+        let brush = value_noise(vec2f(in.uv.x * 6.0, in.uv.y * 72.0)) * 0.65
+                  + value_noise(vec2f(P.x * 18.0 + P.z * 18.0, P.y * 4.0)) * 0.35;
+        surf.albedo *= 0.89 + 0.20 * brush;
+        surf.roughness = clamp(base_rough + (0.5 - brush) * 0.14, 0.08, 0.55);
+    } else if (kind >= 4.5 && kind < 5.5) {
+        surf = eval_snow_pack(P, Ng, L, V, base_albedo, base_rough);
+    } else if (is_lagoon) {
+        surf = eval_lagoon_water(P, Ng, base_albedo, time, surge);
+    } else if (kind >= 5.5 && kind < 6.5) {
+        // MAT_EMISSIVE_TECH: harmonic HDR pulse on drone cores / headlights / UBER rails.
+        let pulse = 0.88 + 0.12 * sin(time * 5.2 + P.x * 0.7 + P.z * 0.7);
+        surf.emissive *= pulse;
+    }
+
+    // Mikkelsen screen-space luminance micro-normal bump for cooked GPU textures.
+    if (is_cooked) {
+        let r1 = cross(dp_dy, surf.normal);
+        let r2 = cross(surf.normal, dp_dx);
+        let det = dot(dp_dx, r1);
+        if (abs(det) > 1e-8) {
+            let surf_grad = sign(det) * (dl_dx * r1 + dl_dy * r2) / max(abs(det), 1e-5);
+            let sg_len = length(surf_grad);
+            let clamped = select(surf_grad, surf_grad * (1.4 / max(sg_len, 1e-5)), sg_len > 1.4);
+            let cam_dist = length(u.eye_time.xyz - P);
+            let micro_fade = 1.0 - smoothstep(14.0, 48.0, cam_dist);
+            surf.normal = safe_normalize(surf.normal - clamped * (0.26 * micro_fade), surf.normal);
+        }
+    }
+
+    let N = surf.normal;
+    let H = safe_normalize(L + V, N);
+    let ndotv = max(dot(N, V), 1e-4);
+    let ndotl = max(dot(N, L), 0.0);
+    let ndoth = max(dot(N, H), 0.0);
+    let vdoth = max(dot(V, H), 0.0);
+
+    let d_term = d_ggx(ndoth, surf.roughness);
+    let v_term = v_smith_ggx_correlated(ndotv, max(ndotl, 1e-4), surf.roughness);
+    let f_term = f_schlick(vdoth, surf.f0_override);
+
+    let spec = (d_term * v_term) * f_term;
+    let kd = (vec3f(1.0) - f_term) * (1.0 - surf.metallic);
+    let diffuse = kd * surf.albedo * (1.0 / PI);
+
+    let sun_rgb = u.sun_fog.rgb;
+    var color = (diffuse + spec) * sun_rgb * ndotl;
+
+    // Optional clearcoat lobe for glossy vehicles.
+    if (surf.clearcoat > 0.01) {
+        let cc_d = d_ggx(ndoth, 0.065);
+        let cc_v = v_smith_ggx_correlated(ndotv, max(ndotl, 1e-4), 0.065);
+        let cc_f = f_schlick(vdoth, vec3f(0.04));
+        color += (cc_d * cc_v) * cc_f * sun_rgb * ndotl * surf.clearcoat;
+    }
+
+    // Sky hemisphere ambient + ground bounce + analytical IBL reflection.
+    let sky_rgb = u.sky_meta.rgb;
+    let fog_rgb = u.fog_ground.rgb;
+    let ground_bounce = mix(
+        vec3f(0.10, 0.11, 0.09),
+        vec3f(0.24, 0.34, 0.52),
+        select(0.0, 0.75, kind >= 4.5 && kind < 5.5),
+    );
+    let hemi = mix(ground_bounce, sky_rgb * 0.85, 0.5 + 0.5 * N.y);
+    color += surf.albedo * (1.0 - surf.metallic * 0.85) * hemi * 0.55;
+    color += surf.sss_fill * (sky_rgb * 0.55 + sun_rgb * 0.35);
+
+    let R = reflect(-V, N);
+    let env_spec = sample_env_sky(R, L, sky_rgb, fog_rgb, sun_rgb);
+    let fresnel_view = f_schlick(ndotv, surf.f0_override);
+    let env_strength = mix(0.88, 0.12, surf.roughness * surf.roughness);
+    color += env_spec * fresnel_view * env_strength * (0.45 + 0.55 * surf.metallic + 0.45 * surf.clearcoat);
+
+    // Crisp grazing Fresnel rim catching sun + sky.
+    let rim = pow(clamp(1.0 - ndotv, 0.0, 1.0), 4.0);
+    color += (sky_rgb * 0.30 + sun_rgb * 0.14 * max(dot(N, L) * 0.5 + 0.5, 0.0))
+           * rim * (1.0 - surf.roughness * 0.55);
+
+    // Snow crystal sparkle & HDR emissive glow (triggers AgX bloom in Rgba16Float).
+    color += sun_rgb * surf.snow_glint;
+    color += surf.albedo * surf.emissive;
+
+    // Height-fog aerial perspective.
+    color = apply_height_fog(color, P, V);
+    return vec4f(encode_output(color), 1.0);
+}
+
+@fragment
+fn fs_opaque(in: VertexOut) -> @location(0) vec4f {
+    return shade_pbr_surface(
+        in,
+        max(in.color_rough.rgb, vec3f(0.0)),
+        false,
+        0.0,
+        0.0,
+        vec3f(0.0),
+        vec3f(0.0),
+    );
+}
+
+// ============================================================================
+// 2. Translucent Multi-Stream Waterfall Curtain & Zone Sky Beacon Pipeline
+// ============================================================================
+
+@vertex
+fn vs_waterfall(in: VertexIn) -> VertexOut {
+    let time = u.eye_time.w;
+    let surge = clamp(u.sun_surge.w, 0.0, 1.0);
+    let n = safe_normalize(in.normal, vec3f(0.0, 0.0, 1.0));
+
+    var displaced = in.pos;
+    // Apply hydrodynamic curtain undulation only to waterfall sheets (kind >= 6.5), keeping zone beacons straight.
+    if (in.metal_emissive.z >= 6.5) {
+        let fall_speed = 6.5 + 9.5 * surge;
+        let v = in.uv.y;
+        let u_coord = in.uv.x;
+        let edge_env = sin(clamp(u_coord, 0.0, 1.0) * PI);
+        let wave_a = sin(v * 15.0 - time * fall_speed + u_coord * 5.0);
+        let wave_b = cos(v * 27.0 - time * (fall_speed * 1.45) - u_coord * 9.0);
+        let amp = (0.06 + 0.16 * surge) * edge_env * smoothstep(0.02, 0.25, v);
+        displaced = in.pos + n * ((wave_a * 0.65 + wave_b * 0.35) * amp);
+    }
+
+    let clip = u.view_proj * vec4f(displaced, 1.0);
+    return VertexOut(clip, displaced, n, in.uv, in.color_rough, in.metal_emissive);
+}
+
+@fragment
+fn fs_waterfall(in: VertexOut) -> @location(0) vec4f {
+    let time = u.eye_time.w;
+    let surge = clamp(u.sun_surge.w, 0.0, 1.0);
+    let V = safe_normalize(u.eye_time.xyz - in.world_pos, vec3f(0.0, 0.0, 1.0));
+    let L = safe_normalize(u.sun_surge.xyz, vec3f(0.4, 0.8, 0.4));
+
+    // Double-sided normal orientation so wingsuit fly-throughs behind the curtain shade cleanly.
+    var N = safe_normalize(in.world_normal, vec3f(0.0, 0.0, 1.0));
+    if (dot(N, V) < 0.0) {
+        N = -N;
+    }
+
+    let uv = in.uv;
+    let base_alpha = clamp(in.metal_emissive.w, 0.0, 1.0);
+
+    // Branch cleanly to Zone Sky Beacon volumetric light spire when material_kind < 6.5.
+    if (in.metal_emissive.z < 6.5) {
+        let ndotv = clamp(abs(dot(N, V)), 0.0, 1.0);
+        let beam_mode = clamp(in.metal_emissive.x, 0.0, 1.0);
+        // Volumetric cylindrical falloff eliminates polygonal edges on spires while keeping rings crisp.
+        let vol_profile = mix(pow(ndotv, 0.90), 0.45 + 0.55 * ndotv, beam_mode);
+        let base_in = smoothstep(0.0, 0.025, uv.y);
+        let alt_fade = mix(pow(clamp(1.0 - uv.y, 0.0, 1.0), 1.35), 1.0, step(0.85, beam_mode));
+        let scan = 0.72 + 0.28 * sin(uv.y * 36.0 - time * 5.4);
+        let alpha = clamp(base_alpha * vol_profile * base_in * alt_fade * scan, 0.0, 0.92);
+        if (alpha < 0.004) {
+            discard;
+        }
+        let rad = max(in.color_rough.rgb, vec3f(0.0)) * max(in.metal_emissive.y, 1.0) * (0.78 + 0.32 * scan);
+        let fogged = mix(rad, apply_height_fog(rad, in.world_pos, V), 0.35);
+        return vec4f(encode_output(fogged), alpha);
+    }
+
+    let base_foam = clamp(in.metal_emissive.x, 0.0, 1.0);
+    let glint_boost = max(in.metal_emissive.y, 0.5);
+
+    // 1. Braided multi-stream channels so dark wet cliff rock peeks behind inter-stream gaps.
+    let flow_vel = 1.85 + 3.15 * surge;
+    let stretch_y = uv.y * (1.0 + 0.52 * uv.y);
+    let braid_warp = (fbm2(vec2f(uv.x * 4.5, uv.y * 2.2 - time * (flow_vel * 0.42))) - 0.5) * 0.16;
+    let stream_phase = (uv.x + braid_warp) * 4.5 * PI;
+    let braid_a = 0.5 + 0.5 * cos(stream_phase);
+    let braid_b = fbm2(vec2f(uv.x * 8.8 + 2.3, uv.y * 3.1 - time * (flow_vel * 0.68)));
+
+    let lip_merge = 1.0 - smoothstep(0.02, 0.18, uv.y);
+    let ledge_1 = exp(-pow((uv.y - 0.38) * 11.0, 2.0));
+    let ledge_2 = exp(-pow((uv.y - 0.71) * 10.0, 2.0));
+    let plunge_merge = smoothstep(0.74, 0.96, uv.y);
+
+    let braid_raw = clamp(braid_a * 0.66 + braid_b * 0.48 - 0.12, 0.0, 1.0);
+    let stream_density = clamp(
+        smoothstep(0.16 - 0.12 * surge, 0.72, braid_raw)
+            + lip_merge * 0.78
+            + plunge_merge * 0.68
+            + (ledge_1 + ledge_2) * 0.38,
+        0.06,
+        1.0,
+    );
+
+    // 2. Multi-layer accelerating whitewater foam streaks.
+    let uv_coarse = vec2f(uv.x * 8.0, stretch_y * 4.2 - time * flow_vel);
+    let uv_mid    = vec2f(uv.x * 18.0 + 3.1, stretch_y * 9.5 - time * (flow_vel * 1.48));
+    let uv_fine   = vec2f(uv.x * 40.0 - 1.7, stretch_y * 19.5 - time * (flow_vel * 2.25));
+
+    let streak_coarse = fbm2(uv_coarse);
+    let streak_mid    = fbm2(uv_mid);
+    let streak_fine   = value_noise(uv_fine);
+
+    // Finite-difference normal perturbation for sunlit ripples, braids & sparkles.
+    let eps = 0.032;
+    let h_u = fbm2(uv_mid + vec2f(eps, 0.0)) - streak_mid;
+    let h_v = fbm2(uv_mid + vec2f(0.0, eps)) - streak_mid;
+    let up_ref = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(N.y) > 0.94);
+    let T = safe_normalize(cross(up_ref, N), vec3f(1.0, 0.0, 0.0));
+    let B = safe_normalize(cross(N, T), vec3f(0.0, 1.0, 0.0));
+    let ripple_strength = 0.62 + 0.48 * surge;
+    let braid_slope = -sin(stream_phase) * 0.16;
+    let Np = safe_normalize(N + (T * (h_u + braid_slope) + B * h_v) * (ripple_strength * 4.5), N);
+
+    // Combine aerated foam layers: lip crest + shatter ledges + streaks + plunge boil.
+    let lip_crest = 1.0 - smoothstep(0.0, 0.15, uv.y);
+    let plunge_boil = smoothstep(0.68, 0.96, uv.y);
+    let streak_comb = streak_coarse * 0.48 + streak_mid * 0.34 + streak_fine * 0.18;
+    let foam_mask = clamp(
+        smoothstep(0.32 - 0.16 * surge, 0.76, streak_comb + base_foam * 0.42 + (ledge_1 + ledge_2) * 0.32)
+            * stream_density
+            + lip_crest * 0.48
+            + plunge_boil * (0.52 + 0.25 * surge),
+        0.0,
+        1.0,
+    );
+
+    // 3. Intense backlit turquoise-emerald subsurface scattering (SSS) + deep coastal water core.
+    let water_deep = vec3f(0.03, 0.31, 0.39);
+    let water_jade = vec3f(0.10, 0.78, 0.72);
+    let sss_dir = safe_normalize(-L + Np * 0.46, -L);
+    let sss_trans = pow(max(dot(V, sss_dir), 0.0), 2.5) * (0.55 + 0.45 * (1.0 - foam_mask * 0.55));
+    let ndotl = max(dot(Np, L), 0.0);
+    let sun_rgb = u.sun_fog.rgb;
+    let sky_rgb = u.sky_meta.rgb;
+
+    var water_rgb = mix(water_deep, water_jade, 0.38 + 0.48 * streak_coarse);
+    water_rgb = water_rgb * (sky_rgb * 0.65 + sun_rgb * (0.30 + 0.56 * ndotl))
+              + water_jade * sun_rgb * (1.15 * sss_trans);
+
+    // Bright aerated whitewater foam lit by sun + cool sky shadow.
+    let foam_tint = mix(vec3f(0.84, 0.94, 0.99), vec3f(1.0, 0.99, 0.97), clamp(ndotl + 0.25, 0.0, 1.0));
+    let foam_rgb = foam_tint * (sky_rgb * 0.56 + sun_rgb * (0.48 + 0.68 * ndotl));
+
+    var color = mix(water_rgb, foam_rgb, foam_mask);
+
+    // 4. Volumetric mist halo billowing at the plunge base.
+    let mist_zone = smoothstep(0.66, 0.98, uv.y);
+    let mist_billow = fbm2(vec2f(uv.x * 5.2 + time * 0.18, uv.y * 3.4 - time * 0.58));
+    let mie_mist = pow(max(dot(-V, L), 0.0), 3.0);
+    let mist_rgb = sky_rgb * 0.72 + sun_rgb * (0.42 + 0.58 * mie_mist) + vec3f(0.06, 0.16, 0.18);
+    color = mix(color, mist_rgb, mist_zone * mist_billow * (0.58 + 0.24 * surge));
+
+    // Normal-perturbed sunlit specular sparkles & Fresnel sky glint.
+    let H = safe_normalize(L + V, Np);
+    let ndoth = max(dot(Np, H), 0.0);
+    let ndotv = max(dot(Np, V), 1e-4);
+    let spec_broad = pow(ndoth, 48.0) * 0.90;
+    let sparkle = pow(ndoth, 220.0) * smoothstep(0.45, 0.88, streak_fine) * 4.8 * glint_boost;
+    let fresnel = pow(clamp(1.0 - ndotv, 0.0, 1.0), 4.0);
+    color += sun_rgb * (spec_broad + sparkle) + sky_rgb * (0.44 * fresnel);
+
+    // Soft lateral edge fade + inter-stream gap transparency + aerated plunge-pool mist fade.
+    let edge_fade = smoothstep(0.0, 0.13, uv.x) * (1.0 - smoothstep(0.87, 1.0, uv.x));
+    let top_fade = smoothstep(0.0, 0.03, uv.y);
+    let mist_base_fade = 1.0 - smoothstep(0.84, 1.0, uv.y);
+    let stream_alpha = mix(0.24, 1.0, stream_density);
+    let alpha = clamp(
+        base_alpha * edge_fade * top_fade * (0.28 + 0.72 * mist_base_fade)
+            * stream_alpha * (0.44 + 0.46 * foam_mask + 0.18 * surge),
+        0.0,
+        0.95,
+    );
+    if (alpha < 0.004) {
+        discard;
+    }
+
+    color = apply_height_fog(color, in.world_pos, V);
+    return vec4f(encode_output(color), alpha);
+}
+"#;
+
+const COOKED_PROPS_WGSL_EXT: &str = r#"
+@group(1) @binding(0) var<uniform> cooked_inst: CookedInstanceUniform;
+@group(2) @binding(0) var cooked_tex: texture_2d<f32>;
+@group(2) @binding(1) var cooked_sampler: sampler;
 
 @vertex
 fn vs_cooked(in: VertexIn) -> VertexOut {
@@ -1017,229 +2106,22 @@ fn vs_cooked(in: VertexIn) -> VertexOut {
 }
 
 @fragment
-fn fs_opaque(in: VertexOut) -> @location(0) vec4f {
-    let N = safe_normalize(in.world_normal, vec3f(0.0, 1.0, 0.0));
-    let V = safe_normalize(u.eye_time.xyz - in.world_pos, vec3f(0.0, 0.0, 1.0));
-    let L = safe_normalize(u.sun_surge.xyz, vec3f(0.4, 0.8, 0.4));
-    let H = safe_normalize(L + V, N);
-    let time = u.eye_time.w;
-
-    var albedo = max(in.color_rough.rgb, vec3f(0.0));
-    var roughness = clamp(in.color_rough.w, 0.04, 1.0);
-    var metallic = clamp(in.metal_emissive.x, 0.0, 1.0);
-    var emissive = max(in.metal_emissive.y, 0.0);
-    let kind = in.metal_emissive.z;
-
-    // Material-kind procedural micro-detail without texture bindings.
-    var clearcoat = 0.0;
-    var snow_glint = 0.0;
-
-    if (kind > 0.5 && kind < 1.5) {
-        // MAT_CAR_PAINT: metallic flake shimmer + automotive clearcoat.
-        let flake = value_noise(in.world_pos.xz * 26.0 + in.world_pos.yy * 18.0);
-        albedo *= 0.94 + 0.12 * flake;
-        clearcoat = 0.85;
-    } else if (kind >= 1.5 && kind < 2.5) {
-        // MAT_TIRE_RUBBER: subtle tread rib grooves and matte dusty rim.
-        let tread = 0.86 + 0.14 * sin(in.uv.y * 42.0);
-        albedo *= tread;
-        roughness = max(roughness, 0.72);
-    } else if (kind >= 2.5 && kind < 3.5) {
-        // MAT_CONCRETE: aggregate grain + subtle bottom-edge weathering.
-        let grain = fbm2(in.world_pos.xz * 2.4 + in.world_pos.xy * 1.9);
-        let grime = smoothstep(0.0, 0.35, in.uv.y);
-        albedo *= (0.82 + 0.30 * grain) * (0.78 + 0.22 * grime);
-        roughness = clamp(roughness + (0.5 - grain) * 0.18, 0.45, 0.98);
-    } else if (kind >= 3.5 && kind < 4.5) {
-        // MAT_BRUSHED_STEEL: directional brushed streaks along rail/panel UV.
-        let brush = value_noise(vec2f(in.uv.x * 6.0, in.uv.y * 64.0));
-        albedo *= 0.90 + 0.18 * brush;
-        roughness = clamp(roughness + (0.5 - brush) * 0.12, 0.08, 0.55);
-    } else if (kind >= 4.5 && kind < 5.5) {
-        // MAT_SNOW_PACK: snowpack grain + view-dependent ice crystal glints.
-        let drift = value_noise(in.world_pos.xz * 1.6);
-        albedo *= 0.94 + 0.08 * drift;
-        let cell = floor(in.world_pos.xz * 18.0 + in.world_pos.y * 9.0);
-        let rnd = hash21(cell);
-        let view_spark = pow(max(dot(H, N), 0.0), 24.0);
-        snow_glint = step(0.92, rnd) * view_spark * 2.2;
-    } else if (kind >= 5.5 && kind < 6.5) {
-        // MAT_EMISSIVE_TECH: subtle harmonic pulse on drone cores / UBER neon rails.
-        let pulse = 0.88 + 0.12 * sin(time * 5.2 + in.world_pos.x * 0.7 + in.world_pos.z * 0.7);
-        emissive *= pulse;
-    }
-
-    let ndotv = max(dot(N, V), 1e-4);
-    let ndotl = max(dot(N, L), 0.0);
-    let ndoth = max(dot(N, H), 0.0);
-    let vdoth = max(dot(V, H), 0.0);
-
-    let f0 = mix(vec3f(0.04), albedo, metallic);
-    let d_term = d_ggx(ndoth, roughness);
-    let v_term = v_smith_ggx_correlated(ndotv, max(ndotl, 1e-4), roughness);
-    let f_term = f_schlick(vdoth, f0);
-
-    let spec = (d_term * v_term) * f_term;
-    let kd = (vec3f(1.0) - f_term) * (1.0 - metallic);
-    let diffuse = kd * albedo * (1.0 / PI);
-
-    let sun_rgb = u.sun_fog.rgb;
-    var color = (diffuse + spec) * sun_rgb * ndotl;
-
-    // Optional clearcoat lobe for deformable CitySample vehicles.
-    if (clearcoat > 0.01) {
-        let cc_d = d_ggx(ndoth, 0.07);
-        let cc_v = v_smith_ggx_correlated(ndotv, max(ndotl, 1e-4), 0.07);
-        let cc_f = f_schlick(vdoth, vec3f(0.04));
-        color += (cc_d * cc_v) * cc_f * sun_rgb * ndotl * clearcoat;
-    }
-
-    // Sky hemisphere ambient + ground bounce + analytical IBL reflection.
-    let sky_rgb = u.sky_meta.rgb;
-    let fog_rgb = u.fog_ground.rgb;
-    let ground_bounce = mix(vec3f(0.10, 0.11, 0.09), vec3f(0.24, 0.34, 0.52), select(0.0, 0.75, kind >= 4.5 && kind < 5.5));
-    let hemi = mix(ground_bounce, sky_rgb * 0.85, 0.5 + 0.5 * N.y);
-    color += albedo * (1.0 - metallic * 0.85) * hemi * 0.55;
-
-    let R = reflect(-V, N);
-    let env_spec = sample_env_sky(R, L, sky_rgb, fog_rgb, sun_rgb);
-    let fresnel_view = f_schlick(ndotv, f0);
-    let env_strength = mix(0.85, 0.12, roughness * roughness);
-    color += env_spec * fresnel_view * env_strength * (0.45 + 0.55 * metallic + 0.45 * clearcoat);
-
-    // Crisp grazing Fresnel rim catching sun + sky.
-    let rim = pow(clamp(1.0 - ndotv, 0.0, 1.0), 4.0);
-    color += (sky_rgb * 0.30 + sun_rgb * 0.14 * max(dot(N, L) * 0.5 + 0.5, 0.0)) * rim * (1.0 - roughness * 0.55);
-
-    // Snow crystal sparkle & HDR emissive glow (triggers AgX bloom in Rgba16Float).
-    color += sun_rgb * snow_glint;
-    color += albedo * emissive;
-
-    // Height-fog aerial perspective.
-    color = apply_height_fog(color, in.world_pos, V);
-    return vec4f(encode_output(color), 1.0);
-}
-
-// ============================================================================
-// 2. Translucent Animated Waterfall Curtain Pipeline
-// ============================================================================
-
-@vertex
-fn vs_waterfall(in: VertexIn) -> VertexOut {
-    let time = u.eye_time.w;
-    let surge = clamp(u.sun_surge.w, 0.0, 1.0);
-    let n = safe_normalize(in.normal, vec3f(0.0, 0.0, 1.0));
-
-    // Live hydrodynamic curtain undulation amplified during KeyY Mountain Flood Surges.
-    let fall_speed = 6.5 + 9.5 * surge;
-    let v = in.uv.y;
-    let u_coord = in.uv.x;
-    let edge_env = sin(clamp(u_coord, 0.0, 1.0) * PI);
-    let wave_a = sin(v * 15.0 - time * fall_speed + u_coord * 5.0);
-    let wave_b = cos(v * 27.0 - time * (fall_speed * 1.45) - u_coord * 9.0);
-    let amp = (0.06 + 0.16 * surge) * edge_env * smoothstep(0.02, 0.25, v);
-    let displaced = in.pos + n * ((wave_a * 0.65 + wave_b * 0.35) * amp);
-
-    let clip = u.view_proj * vec4f(displaced, 1.0);
-    return VertexOut(clip, displaced, n, in.uv, in.color_rough, in.metal_emissive);
-}
-
-@fragment
-fn fs_waterfall(in: VertexOut) -> @location(0) vec4f {
-    let time = u.eye_time.w;
-    let surge = clamp(u.sun_surge.w, 0.0, 1.0);
-    let V = safe_normalize(u.eye_time.xyz - in.world_pos, vec3f(0.0, 0.0, 1.0));
-    let L = safe_normalize(u.sun_surge.xyz, vec3f(0.4, 0.8, 0.4));
-
-    // Double-sided normal orientation so wingsuit fly-throughs behind the curtain shade cleanly.
-    var N = safe_normalize(in.world_normal, vec3f(0.0, 0.0, 1.0));
-    if (dot(N, V) < 0.0) {
-        N = -N;
-    }
-
-    let uv = in.uv;
-    let base_foam = clamp(in.metal_emissive.x, 0.0, 1.0);
-    let glint_boost = max(in.metal_emissive.y, 0.5);
-    let base_alpha = clamp(in.metal_emissive.w, 0.0, 1.0);
-
-    // Multi-layer vertical scrolling whitewater foam streaks (surge-amplified velocity).
-    let flow_vel = 1.65 + 2.85 * surge;
-    let stretch_y = uv.y * (1.0 + 0.35 * uv.y);
-
-    let uv_coarse = vec2f(uv.x * 7.5, stretch_y * 3.8 - time * flow_vel);
-    let uv_mid    = vec2f(uv.x * 16.0 + 3.1, stretch_y * 8.5 - time * (flow_vel * 1.48));
-    let uv_fine   = vec2f(uv.x * 34.0 - 1.7, stretch_y * 17.0 - time * (flow_vel * 2.15));
-
-    let streak_coarse = fbm2(uv_coarse);
-    let streak_mid    = value_noise(uv_mid);
-    let streak_fine   = value_noise(uv_fine);
-
-    // Finite-difference normal perturbation for sunlit ripples & sparkles.
-    let eps = 0.035;
-    let h_u = value_noise(uv_mid + vec2f(eps, 0.0)) - streak_mid;
-    let h_v = value_noise(uv_mid + vec2f(0.0, eps)) - streak_mid;
-    let up_ref = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(N.y) > 0.94);
-    let T = safe_normalize(cross(up_ref, N), vec3f(1.0, 0.0, 0.0));
-    let B = safe_normalize(cross(N, T), vec3f(0.0, 1.0, 0.0));
-    let ripple_strength = 0.55 + 0.45 * surge;
-    let Np = safe_normalize(N + (T * h_u + B * h_v) * (ripple_strength * 4.2), N);
-
-    // Combine aerated foam layers: cliff lip crest + streaks + plunge boil.
-    let lip_crest = 1.0 - smoothstep(0.0, 0.14, uv.y);
-    let plunge_boil = smoothstep(0.66, 0.96, uv.y);
-    let streak_comb = streak_coarse * 0.50 + streak_mid * 0.32 + streak_fine * 0.18;
-    let foam_mask = clamp(
-        smoothstep(0.36 - 0.16 * surge, 0.78, streak_comb + base_foam * 0.45)
-            + lip_crest * 0.42
-            + plunge_boil * (0.48 + 0.25 * surge),
-        0.0,
-        1.0
+fn fs_cooked(in: VertexOut) -> @location(0) vec4f {
+    let tex_sample = textureSample(cooked_tex, cooked_sampler, in.uv);
+    let tex_luma = dot(tex_sample.rgb, vec3f(0.299, 0.587, 0.114));
+    let dl_dx = dpdx(tex_luma);
+    let dl_dy = dpdy(tex_luma);
+    let dp_dx = dpdx(in.world_pos);
+    let dp_dy = dpdy(in.world_pos);
+    return shade_pbr_surface(
+        in,
+        max(in.color_rough.rgb * tex_sample.rgb, vec3f(0.0)),
+        true,
+        dl_dx,
+        dl_dy,
+        dp_dx,
+        dp_dy,
     );
-
-    // Backlit emerald-turquoise subsurface scattering (SSS) + deep coastal water core.
-    let water_deep = vec3f(0.05, 0.34, 0.42);
-    let water_jade = vec3f(0.14, 0.68, 0.66);
-    let sss_dir = safe_normalize(-L + Np * 0.42, -L);
-    let sss_trans = pow(max(dot(V, sss_dir), 0.0), 3.2) * (0.45 + 0.55 * (1.0 - foam_mask * 0.6));
-    let ndotl = max(dot(Np, L), 0.0);
-    let sun_rgb = u.sun_fog.rgb;
-    let sky_rgb = u.sky_meta.rgb;
-
-    var water_rgb = mix(water_deep, water_jade, 0.35 + 0.45 * streak_coarse);
-    water_rgb = water_rgb * (sky_rgb * 0.65 + sun_rgb * (0.28 + 0.55 * ndotl))
-              + water_jade * sun_rgb * (0.85 * sss_trans);
-
-    // Bright aerated whitewater foam lit by sun + cool sky shadow.
-    let foam_tint = mix(vec3f(0.84, 0.93, 0.98), vec3f(1.0, 0.99, 0.97), clamp(ndotl + 0.25, 0.0, 1.0));
-    let foam_rgb = foam_tint * (sky_rgb * 0.52 + sun_rgb * (0.45 + 0.65 * ndotl));
-
-    var color = mix(water_rgb, foam_rgb, foam_mask);
-
-    // Normal-perturbed sunlit specular sparkles & Fresnel sky glint.
-    let H = safe_normalize(L + V, Np);
-    let ndoth = max(dot(Np, H), 0.0);
-    let ndotv = max(dot(Np, V), 1e-4);
-    let spec_broad = pow(ndoth, 48.0) * 0.85;
-    let sparkle = pow(ndoth, 220.0) * smoothstep(0.45, 0.88, streak_fine) * 4.5 * glint_boost;
-    let fresnel = pow(clamp(1.0 - ndotv, 0.0, 1.0), 4.0);
-    color += sun_rgb * (spec_broad + sparkle) + sky_rgb * (0.42 * fresnel);
-
-    // Soft lateral edge fade + aerated plunge-pool mist fade at the base.
-    let edge_fade = smoothstep(0.0, 0.14, uv.x) * (1.0 - smoothstep(0.86, 1.0, uv.x));
-    let top_fade = smoothstep(0.0, 0.03, uv.y);
-    let mist_base_fade = 1.0 - smoothstep(0.82, 1.0, uv.y);
-    let alpha = clamp(
-        base_alpha * edge_fade * top_fade * (0.25 + 0.75 * mist_base_fade)
-            * (0.42 + 0.48 * foam_mask + 0.18 * surge),
-        0.0,
-        0.95
-    );
-    if (alpha < 0.004) {
-        discard;
-    }
-
-    color = apply_height_fog(color, in.world_pos, V);
-    return vec4f(encode_output(color), alpha);
 }
 "#;
 
@@ -1258,6 +2140,10 @@ pub struct FernbankWorldPropsPass {
     cooked_inst_cap: usize,
     cooked_inst_stride: usize,
     cooked_inst_staging: Vec<u8>,
+    cooked_tex_bgl: BindGroupLayout,
+    cooked_sampler: Sampler,
+    fallback_tex_bg: Arc<BindGroup>,
+    pending_tex_uploads: Vec<PendingTexUpload>,
     cooked_instances: Vec<CookedDrawInstance>,
     cooked_library: Option<Box<CookedGpuLibrary>>,
     static_opaque_vb: Buffer,
@@ -1287,6 +2173,11 @@ impl FernbankWorldPropsPass {
         let module = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("Fernbank world props & waterfall shader"),
             source: ShaderSource::Wgsl(FERNBANK_WORLD_PROPS_WGSL.into()),
+        });
+        let cooked_wgsl = format!("{FERNBANK_WORLD_PROPS_WGSL}\n{COOKED_PROPS_WGSL_EXT}");
+        let cooked_module = device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("Fernbank cooked props textured shader"),
+            source: ShaderSource::Wgsl(cooked_wgsl.into()),
         });
 
         let bind_group_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
@@ -1325,9 +2216,35 @@ impl FernbankWorldPropsPass {
             }],
         });
 
+        let cooked_tex_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("Fernbank cooked albedo texture bind group layout"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+
         let cooked_pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: Some("Fernbank cooked props pipeline layout"),
-            bind_group_layouts: &[Some(&bind_group_layout), Some(&cooked_inst_bgl)],
+            bind_group_layouts: &[
+                Some(&bind_group_layout),
+                Some(&cooked_inst_bgl),
+                Some(&cooked_tex_bgl),
+            ],
             immediate_size: 0,
         });
 
@@ -1372,14 +2289,14 @@ impl FernbankWorldPropsPass {
             label: Some("Fernbank cooked FPSKIN01 opaque PBR pipeline"),
             layout: Some(&cooked_pipeline_layout),
             vertex: VertexState {
-                module: &module,
+                module: &cooked_module,
                 entry_point: Some("vs_cooked"),
                 buffers: &[Some(PropVertex::LAYOUT)],
                 compilation_options: Default::default(),
             },
             fragment: Some(FragmentState {
-                module: &module,
-                entry_point: Some("fs_opaque"),
+                module: &cooked_module,
+                entry_point: Some("fs_cooked"),
                 targets: &[Some(ColorTargetState {
                     format: color_format,
                     blend: None,
@@ -1472,6 +2389,38 @@ impl FernbankWorldPropsPass {
             cooked_inst_stride,
         );
 
+        let cooked_sampler = device.create_sampler(&SamplerDescriptor {
+            label: Some("Fernbank cooked albedo sampler"),
+            address_mode_u: AddressMode::Repeat,
+            address_mode_v: AddressMode::Repeat,
+            address_mode_w: AddressMode::ClampToEdge,
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            mipmap_filter: MipmapFilterMode::Linear,
+            anisotropy_clamp: 8,
+            ..Default::default()
+        });
+
+        let fallback_mips = Arc::new(DecodedMipTexture {
+            width: 1,
+            height: 1,
+            mip_levels: vec![vec![255, 255, 255, 255]],
+        });
+        let (fallback_tex, fallback_tex_bg) = create_cooked_gpu_texture(
+            device,
+            &cooked_tex_bgl,
+            &cooked_sampler,
+            "Fernbank cooked 1x1 white fallback albedo",
+            1,
+            1,
+            1,
+        );
+        let fallback_tex_bg = Arc::new(fallback_tex_bg);
+        let pending_tex_uploads = vec![PendingTexUpload {
+            texture: fallback_tex,
+            mips: fallback_mips,
+        }];
+
         let static_opaque_vb = create_vertex_buffer(
             device,
             "Fernbank world props static opaque VB",
@@ -1501,6 +2450,10 @@ impl FernbankWorldPropsPass {
             cooked_inst_cap: INITIAL_COOKED_INST_CAPACITY,
             cooked_inst_stride,
             cooked_inst_staging: Vec::new(),
+            cooked_tex_bgl,
+            cooked_sampler,
+            fallback_tex_bg,
+            pending_tex_uploads,
             cooked_instances: Vec::with_capacity(INITIAL_COOKED_INST_CAPACITY),
             cooked_library: None,
             static_opaque_vb,
@@ -1518,15 +2471,36 @@ impl FernbankWorldPropsPass {
         })
     }
 
-    /// Load and upload all available cooked `FPSKIN01` `.fpa` meshes from `props_dir` onto the GPU.
+    /// Load and upload all available cooked `FPSKIN01` `.fpa` and FluidFlux `FPUE5MSH` `.fpm`
+    /// meshes and their full-resolution mipmapped `Rgba8UnormSrgb` albedo textures onto the GPU.
     ///
     /// Returns the number of cooked models uploaded. Missing or invalid files are skipped cleanly
-    /// so procedural fallback meshes remain active.
+    /// so procedural fallback meshes and the 1×1 white texture fallback remain active.
     pub fn load_cooked_props_from_dir(&mut self, device: &Device, props_dir: &Path) -> usize {
         if !props_dir.is_dir() {
             return 0;
         }
         let cpu_lib = load_or_get_cooked_cpu_library(props_dir);
+
+        let mut tex_bgs: HashMap<Arc<str>, Arc<BindGroup>> =
+            HashMap::with_capacity(cpu_lib.textures.len());
+        for (name, mips) in &cpu_lib.textures {
+            let (texture, bg) = create_cooked_gpu_texture(
+                device,
+                &self.cooked_tex_bgl,
+                &self.cooked_sampler,
+                name.as_ref(),
+                mips.width,
+                mips.height,
+                mips.mip_levels.len() as u32,
+            );
+            tex_bgs.insert(Arc::clone(name), Arc::new(bg));
+            self.pending_tex_uploads.push(PendingTexUpload {
+                texture,
+                mips: Arc::clone(mips),
+            });
+        }
+
         let mut gpu_meshes = HashMap::with_capacity(cpu_lib.meshes.len());
         for (&id, mesh) in &cpu_lib.meshes {
             if mesh.positions.is_empty() || mesh.indices.is_empty() {
@@ -1557,12 +2531,58 @@ impl FernbankWorldPropsPass {
                 contents: bytemuck::cast_slice(&mesh.indices),
                 usage: BufferUsages::INDEX,
             });
+
+            let tex_keys = cpu_lib.submesh_tex_keys.get(&id);
+            let mut gpu_submeshes: Vec<(Option<Arc<str>>, CookedGpuSubmesh)> =
+                Vec::with_capacity(mesh.submeshes.len());
+            for (si, sub) in mesh.submeshes.iter().enumerate() {
+                let count = sub.index_range.len() as u32;
+                if count == 0 {
+                    continue;
+                }
+                let start = sub.index_range.start as u32;
+                let key = tex_keys
+                    .and_then(|keys| keys.get(si))
+                    .and_then(|opt| opt.as_ref())
+                    .cloned();
+                let bg = key
+                    .as_ref()
+                    .and_then(|k| tex_bgs.get(k))
+                    .cloned()
+                    .unwrap_or_else(|| Arc::clone(&self.fallback_tex_bg));
+
+                if let Some((prev_key, prev_sub)) = gpu_submeshes.last_mut()
+                    && *prev_key == key
+                    && prev_sub.index_start + prev_sub.index_count == start
+                {
+                    prev_sub.index_count += count;
+                    continue;
+                }
+                gpu_submeshes.push((
+                    key,
+                    CookedGpuSubmesh {
+                        index_start: start,
+                        index_count: count,
+                        tex_bg: bg,
+                    },
+                ));
+            }
+            let submeshes = if gpu_submeshes.is_empty() {
+                vec![CookedGpuSubmesh {
+                    index_start: 0,
+                    index_count: mesh.indices.len() as u32,
+                    tex_bg: Arc::clone(&self.fallback_tex_bg),
+                }]
+            } else {
+                gpu_submeshes.into_iter().map(|(_, sub)| sub).collect()
+            };
+
             gpu_meshes.insert(
                 id,
                 CookedGpuMesh {
                     vb,
                     ib,
-                    index_count: mesh.indices.len() as u32,
+                    submeshes,
                 },
             );
         }
@@ -2722,6 +3742,138 @@ impl FernbankWorldPropsPass {
         }
     }
 
+    /// Push a sleek, glowing translucent vertical zone sky beacon spire & hovering diamond ring
+    /// at `[world_xz[0], base_y, world_xz[1]]` rendered through the alpha-blended `waterfall_pipe`.
+    pub fn push_zone_beacon(
+        &mut self,
+        world_xz: [f32; 2],
+        base_y: f32,
+        color: [f32; 3],
+        time_s: f32,
+    ) {
+        if !world_xz[0].is_finite() || !world_xz[1].is_finite() || !base_y.is_finite() {
+            return;
+        }
+        let t = if time_s.is_finite() { time_s } else { 0.0 };
+        let col = [
+            if color[0].is_finite() { color[0].clamp(0.0, 4.0) } else { 0.25 },
+            if color[1].is_finite() { color[1].clamp(0.0, 4.0) } else { 0.85 },
+            if color[2].is_finite() { color[2].clamp(0.0, 4.0) } else { 1.0 },
+        ];
+        let origin = Vec3::new(world_xz[0], base_y, world_xz[1]);
+
+        let push_tapered_ring = |verts: &mut Vec<PropVertex>,
+                                 segs: u32,
+                                 y0: f32,
+                                 y1: f32,
+                                 r0: f32,
+                                 r1: f32,
+                                 v0: f32,
+                                 v1: f32,
+                                 yaw_off: f32,
+                                 beam_mode: f32,
+                                 emissive: f32,
+                                 alpha: f32| {
+            let dy = (y1 - y0).max(1e-3);
+            let dr = r0 - r1;
+            for i in 0..segs {
+                let u0 = i as f32 / segs as f32;
+                let u1 = (i + 1) as f32 / segs as f32;
+                let a0 = u0 * TAU + yaw_off;
+                let a1 = u1 * TAU + yaw_off;
+                let rad0 = Vec3::new(a0.cos(), 0.0, -a0.sin());
+                let rad1 = Vec3::new(a1.cos(), 0.0, -a1.sin());
+                let n0 = (rad0 * dy + Vec3::Y * dr).try_normalize().unwrap_or(rad0);
+                let n1 = (rad1 * dy + Vec3::Y * dr).try_normalize().unwrap_or(rad1);
+
+                let p00 = origin + Vec3::new(rad0.x * r0, y0, rad0.z * r0);
+                let p10 = origin + Vec3::new(rad1.x * r0, y0, rad1.z * r0);
+                let p11 = origin + Vec3::new(rad1.x * r1, y1, rad1.z * r1);
+                let p01 = origin + Vec3::new(rad0.x * r1, y1, rad0.z * r1);
+
+                let mk = |pos: Vec3, n: Vec3, uv: [f32; 2]| {
+                    PropVertex::new(
+                        pos,
+                        n,
+                        uv,
+                        col,
+                        0.10,
+                        beam_mode,
+                        emissive,
+                        material_kind::EMISSIVE_TECH,
+                        alpha,
+                    )
+                };
+                let q00 = mk(p00, n0, [u0, v0]);
+                let q10 = mk(p10, n1, [u1, v0]);
+                let q11 = mk(p11, n1, [u1, v1]);
+                let q01 = mk(p01, n0, [u0, v1]);
+                verts.push(q00);
+                verts.push(q10);
+                verts.push(q11);
+                verts.push(q00);
+                verts.push(q11);
+                verts.push(q01);
+            }
+        };
+
+        // 1. Sleek outer volumetric light column (3 tapered vertical tiers rising 48 m into the sky).
+        let outer_tiers = [
+            (0.0_f32, 5.5_f32, 0.92_f32, 0.44_f32, 0.0_f32, 0.12_f32),
+            (5.5, 21.0, 0.44, 0.28, 0.12, 0.45),
+            (21.0, 48.0, 0.28, 0.14, 0.45, 1.0),
+        ];
+        for (y0, y1, r0, r1, v0, v1) in outer_tiers {
+            push_tapered_ring(
+                &mut self.waterfall_verts,
+                12,
+                y0,
+                y1,
+                r0,
+                r1,
+                v0,
+                v1,
+                0.0,
+                0.0,
+                2.4,
+                0.60,
+            );
+        }
+
+        // 2. Intense bright inner core laser spire (44 m).
+        push_tapered_ring(
+            &mut self.waterfall_verts,
+            8,
+            0.0,
+            44.0,
+            0.20,
+            0.05,
+            0.0,
+            1.0,
+            FRAC_PI_4 * 0.5,
+            0.45,
+            3.8,
+            0.84,
+        );
+
+        // 3. Hovering, rotating translucent beacon halo ring near base_y + 2.4 m.
+        let halo_y = 2.4 + 0.32 * (t * 2.2).sin();
+        push_tapered_ring(
+            &mut self.waterfall_verts,
+            8,
+            halo_y - 0.18,
+            halo_y + 0.18,
+            1.12,
+            0.96,
+            0.08,
+            0.14,
+            t * 1.25,
+            1.0,
+            2.9,
+            0.78,
+        );
+    }
+
     /// Grow GPU vertex buffers (power-of-two growth) if the current frame exceeds capacity.
     /// Zero allocations once the scene's peak vertex count has been warmed up.
     pub fn ensure_gpu_capacity(&mut self, device: &Device) {
@@ -2789,6 +3941,36 @@ impl FernbankWorldPropsPass {
         time_s: f32,
         flood_surge: f32,
     ) {
+        if !self.pending_tex_uploads.is_empty() {
+            for up in self.pending_tex_uploads.drain(..) {
+                let mut w = up.mips.width.max(1);
+                let mut h = up.mips.height.max(1);
+                for (mip_idx, data) in up.mips.mip_levels.iter().enumerate() {
+                    queue.write_texture(
+                        TexelCopyTextureInfo {
+                            texture: &up.texture,
+                            mip_level: mip_idx as u32,
+                            origin: Origin3d::ZERO,
+                            aspect: TextureAspect::All,
+                        },
+                        data,
+                        TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(4 * w),
+                            rows_per_image: Some(h),
+                        },
+                        Extent3d {
+                            width: w,
+                            height: h,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                    w = (w / 2).max(1);
+                    h = (h / 2).max(1);
+                }
+            }
+        }
+
         if self.static_opaque_verts.is_empty()
             && self.opaque_verts.is_empty()
             && self.waterfall_verts.is_empty()
@@ -2871,7 +4053,14 @@ impl FernbankWorldPropsPass {
                 render_pass.set_bind_group(1, &self.cooked_inst_bg, &[dyn_offset]);
                 render_pass.set_vertex_buffer(0, gpu_mesh.vb.slice(..));
                 render_pass.set_index_buffer(gpu_mesh.ib.slice(..), IndexFormat::Uint32);
-                render_pass.draw_indexed(0..gpu_mesh.index_count, 0, 0..1);
+                for sub in &gpu_mesh.submeshes {
+                    render_pass.set_bind_group(2, sub.tex_bg.as_ref(), &[]);
+                    render_pass.draw_indexed(
+                        sub.index_start..sub.index_start + sub.index_count,
+                        0,
+                        0..1,
+                    );
+                }
             }
         }
 
@@ -2884,6 +4073,47 @@ impl FernbankWorldPropsPass {
             render_pass.draw(0..self.waterfall_verts.len() as u32, 0..1);
         }
     }
+}
+
+fn create_cooked_gpu_texture(
+    device: &Device,
+    layout: &BindGroupLayout,
+    sampler: &Sampler,
+    label: &str,
+    width: u32,
+    height: u32,
+    mip_level_count: u32,
+) -> (Texture, BindGroup) {
+    let texture = device.create_texture(&TextureDescriptor {
+        label: Some(label),
+        size: Extent3d {
+            width: width.max(1),
+            height: height.max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: mip_level_count.max(1),
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba8UnormSrgb,
+        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&TextureViewDescriptor::default());
+    let bg = device.create_bind_group(&BindGroupDescriptor {
+        label: Some(label),
+        layout,
+        entries: &[
+            BindGroupEntry {
+                binding: 0,
+                resource: BindingResource::TextureView(&view),
+            },
+            BindGroupEntry {
+                binding: 1,
+                resource: BindingResource::Sampler(sampler),
+            },
+        ],
+    });
+    (texture, bg)
 }
 
 fn create_vertex_buffer(device: &Device, label: &str, vertex_capacity: usize) -> Buffer {
@@ -3747,20 +4977,40 @@ mod tests {
             props.clear();
 
             let loaded = props.load_cooked_props_from_dir(&device, &props_dir);
-            assert_eq!(loaded, CookedMeshId::ALL.len());
+            let fluid_flux_meshes_dir =
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../port_mounts/port-archives/fluid-flux/scene/meshes");
+            if fluid_flux_meshes_dir.join("132.fpm").is_file() {
+                assert_eq!(loaded, CookedMeshId::ALL.len());
+                assert!(props.has_cooked_mesh(CookedMeshId::FluidFluxRevealRock1));
+                assert!(props.has_cooked_mesh(CookedMeshId::FluidFluxRevealRock2));
+                assert!(props.has_cooked_mesh(CookedMeshId::FluidFluxRiverRock));
+                assert!(props.has_cooked_mesh(CookedMeshId::FluidFluxBoat));
+                assert!(props.has_cooked_mesh(CookedMeshId::FluidFluxPalm));
+            } else {
+                assert!(loaded >= 15);
+            }
             assert!(props.has_cooked_mesh(CookedMeshId::VehicleChallenger));
             assert!(props.has_cooked_mesh(CookedMeshId::WeaponUrgiCarbine));
             assert!(props.has_cooked_mesh(CookedMeshId::VoyagerNighthawkDrone));
             assert!(props.has_cooked_mesh(CookedMeshId::WildlifeHammerheadShark));
             assert!(props.has_cooked_mesh(CookedMeshId::SportSnowboard));
             assert!(props.has_cooked_mesh(CookedMeshId::CoastalYacht));
+            assert!(
+                !props.pending_tex_uploads.is_empty(),
+                "loaded cooked props should queue GPU Rgba8UnormSrgb albedo texture uploads"
+            );
 
-            assert!(props.push_cooked_instance(
-                CookedMeshId::VehicleChallenger,
-                Mat4::from_translation(Vec3::new(-160.0, 8.0, 110.0)),
-                None,
-                None,
-            ));
+            // Queue every available cooked mesh (textured + 1x1 white fallback) in one batch.
+            for (idx, &cid) in CookedMeshId::ALL.iter().enumerate() {
+                if props.has_cooked_mesh(cid) {
+                    assert!(props.push_cooked_instance(
+                        cid,
+                        Mat4::from_translation(Vec3::new(-160.0 + idx as f32 * 4.0, 8.0, 110.0)),
+                        None,
+                        None,
+                    ));
+                }
+            }
 
             let color_view = device
                 .create_texture(&TextureDescriptor {
@@ -3832,9 +5082,409 @@ mod tests {
                 timeout: Some(std::time::Duration::from_secs(5)),
             });
             assert!(
+                props.pending_tex_uploads.is_empty(),
+                "pending GPU albedo texture uploads must drain after upload_and_draw"
+            );
+            assert!(
                 pollster::block_on(guard.pop()).is_none(),
                 "cooked_pipe must produce zero Metal/wgpu validation errors"
             );
         }
+    }
+
+    fn build_synthetic_fpm(tri_count: usize, sections: usize) -> Vec<u8> {
+        let nv = 3usize;
+        let ni = tri_count * 3;
+        let np = sections.max(1);
+        let base_tris = tri_count / np;
+        let rem_tris = tri_count % np;
+        let mut out = Vec::with_capacity(20 + np * 12 + nv * FPM_STRIDE + ni * 4);
+        out.extend_from_slice(b"FPUE5MSH");
+        out.extend_from_slice(&(nv as u32).to_le_bytes());
+        out.extend_from_slice(&(ni as u32).to_le_bytes());
+        out.extend_from_slice(&(np as u32).to_le_bytes());
+        for s in 0..np {
+            let sec_tris = base_tris + usize::from(s == 0) * rem_tris;
+            out.extend_from_slice(&(s as u32).to_le_bytes());
+            out.extend_from_slice(&(131u32 + s as u32).to_le_bytes());
+            out.extend_from_slice(&((sec_tris * 3) as u32).to_le_bytes());
+        }
+        // Encode CCW Foreplay Y-up meters into UE cm/Z-up ([py, pz, -px] * 0.01).
+        let verts_m = [
+            ([0.0f32, 0.0, 0.0], [0.0f32, 1.0, 0.0], [0.0f32, 0.0]),
+            ([2.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0]),
+            ([0.0, 0.0, -3.0], [0.0, 1.0, 0.0], [0.0, 1.0]),
+        ];
+        for (pos, norm, uv) in verts_m {
+            let ue_p = [-pos[2] * 100.0, pos[0] * 100.0, pos[1] * 100.0];
+            let ue_n = [-norm[2], norm[0], norm[1]];
+            for f in ue_p.into_iter().chain(ue_n).chain(uv) {
+                out.extend_from_slice(&f.to_le_bytes());
+            }
+        }
+        for _ in 0..tri_count {
+            for idx in [0u32, 1, 2] {
+                out.extend_from_slice(&idx.to_le_bytes());
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn parse_fpm_static_parses_synthetic_decimates_and_loads_fluid_flux_fpm() {
+        // 1. Reject invalid magic, truncated payload, non-triangle count, and bad section sums.
+        assert!(parse_fpm_static(b"NOTFPM00").is_none());
+        let small = build_synthetic_fpm(4, 1);
+        assert!(parse_fpm_static(&small[..small.len() - 4]).is_none());
+        let mut bad_idx = small.clone();
+        let last_off = bad_idx.len() - 4;
+        bad_idx[last_off..].copy_from_slice(&99u32.to_le_bytes());
+        assert!(parse_fpm_static(&bad_idx).is_none());
+
+        // 2. Decode synthetic FPUE5MSH -> Foreplay Y-up meters & verify CCW winding.
+        let mesh = parse_fpm_static(&small).expect("valid synthetic FPUE5MSH");
+        assert_eq!(mesh.positions.len(), 3);
+        assert_eq!(mesh.indices.len(), 12);
+        assert_eq!(mesh.submeshes.len(), 1);
+        assert_eq!(mesh.submeshes[0].material_id, 131);
+        assert!((mesh.aabb_max[0] - 2.0).abs() < 1e-4);
+        assert!((mesh.aabb_min[2] - (-3.0)).abs() < 1e-4);
+
+        // 3. Automatic stride decimation > 30,000 triangles across multiple sections.
+        let dense = build_synthetic_fpm(65_000, 2);
+        let decimated = parse_fpm_static(&dense).expect("dense FPUE5MSH decimates cleanly");
+        let kept_tris = decimated.indices.len() / 3;
+        assert!(
+            kept_tris > 0 && kept_tris <= MAX_COOKED_TRIS,
+            "decimated .fpm triangle count must be in 1..={MAX_COOKED_TRIS}, got {kept_tris}"
+        );
+        assert_eq!(decimated.submeshes.len(), 2);
+        assert!(!decimated.submeshes[0].index_range.is_empty());
+        assert!(!decimated.submeshes[1].index_range.is_empty());
+
+        // 4. Clean fallback when FluidFlux .fpm directory is absent.
+        let instance = Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
+            power_preference: PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            ..Default::default()
+        }))
+        .expect("Metal/wgpu adapter should be available");
+        let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
+            label: Some("FluidFlux .fpm GPU test device"),
+            ..Default::default()
+        }))
+        .expect("wgpu device should initialize");
+        let mut props = FernbankWorldPropsPass::new(
+            &device,
+            TextureFormat::Rgba16Float,
+            TextureFormat::Depth32Float,
+        )
+        .expect("pass should compile");
+        props.push_cooked_mesh(&mesh, Mat4::IDENTITY, None, None);
+        assert_valid_ccw_mesh(&props.opaque_verts, "synthetic FPUE5MSH mesh");
+        props.clear();
+        assert_eq!(
+            props.load_cooked_props_from_dir(&device, Path::new("/nonexistent_fluid_flux_dir")),
+            0
+        );
+
+        // 5. Real FluidFlux .fpm binaries from port_mounts/port-archives/fluid-flux/scene/meshes/.
+        let ff_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../port_mounts/port-archives/fluid-flux/scene/meshes");
+        let rock1_path = ff_dir.join("132.fpm");
+        if rock1_path.is_file() {
+            let rock1_bytes = std::fs::read(&rock1_path).expect("read 132.fpm");
+            let rock1 = parse_fpm_static(&rock1_bytes).expect("parse 132.fpm SM_GroundRevealRock001");
+            assert_eq!(rock1.indices.len() / 3, 13_536);
+            assert_eq!(rock1.submeshes.len(), 1);
+            assert_eq!(rock1.submeshes[0].material_id, 131);
+            assert!(rock1.aabb_max[2] - rock1.aabb_min[2] > 3.0);
+
+            let boat_bytes = std::fs::read(ff_dir.join("29.fpm")).expect("read 29.fpm");
+            let boat = parse_fpm_static(&boat_bytes).expect("parse 29.fpm SM_Boat");
+            assert_eq!(boat.indices.len() / 3, 904);
+            assert_eq!(boat.submeshes.len(), 5);
+
+            let palm_bytes = std::fs::read(ff_dir.join("102.fpm")).expect("read 102.fpm");
+            let palm = parse_fpm_static(&palm_bytes).expect("parse 102.fpm SM_Palm");
+            assert_eq!(palm.indices.len() / 3, 2_353);
+            assert!(palm.aabb_max[1] - palm.aabb_min[1] > 14.0);
+
+            let loaded = props.load_cooked_props_from_dir(&device, &ff_dir);
+            assert_eq!(loaded, 5);
+            let ff_ids = [
+                CookedMeshId::FluidFluxRevealRock1,
+                CookedMeshId::FluidFluxRevealRock2,
+                CookedMeshId::FluidFluxRiverRock,
+                CookedMeshId::FluidFluxBoat,
+                CookedMeshId::FluidFluxPalm,
+            ];
+            for (idx, &cid) in ff_ids.iter().enumerate() {
+                assert!(props.has_cooked_mesh(cid), "missing FluidFlux mesh {cid:?}");
+                assert!(props.push_cooked_instance(
+                    cid,
+                    Mat4::from_translation(Vec3::new(idx as f32 * 6.0, 0.0, 0.0)),
+                    None,
+                    None,
+                ));
+            }
+
+            let color_view = device
+                .create_texture(&TextureDescriptor {
+                    label: Some("FluidFlux .fpm test color"),
+                    size: Extent3d {
+                        width: 64,
+                        height: 64,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: TextureDimension::D2,
+                    format: TextureFormat::Rgba16Float,
+                    usage: TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default());
+            let depth_view = device
+                .create_texture(&TextureDescriptor {
+                    label: Some("FluidFlux .fpm test depth"),
+                    size: Extent3d {
+                        width: 64,
+                        height: 64,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: TextureDimension::D2,
+                    format: TextureFormat::Depth32Float,
+                    usage: TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default());
+
+            let eye = Vec3::new(12.0, 6.0, 18.0);
+            let view_proj = proj::perspective(60.0_f32.to_radians(), 1.0, 0.1, 500.0)
+                * Mat4::from_translation(-eye);
+            let sun_dir = Vec3::new(0.5, 0.7, 0.5).normalize();
+
+            let guard = device.push_error_scope(ErrorFilter::Validation);
+            let mut encoder = device.create_command_encoder(&Default::default());
+            {
+                let mut rp = encoder.begin_render_pass(&RenderPassDescriptor {
+                    label: Some("FluidFlux .fpm Metal validation pass"),
+                    color_attachments: &[Some(RenderPassColorAttachment {
+                        view: &color_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: Operations {
+                            load: LoadOp::Clear(Color::BLACK),
+                            store: StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                        view: &depth_view,
+                        depth_ops: Some(Operations {
+                            load: LoadOp::Clear(1.0),
+                            store: StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                props.upload_and_draw(&device, &queue, &mut rp, view_proj, eye, sun_dir, 1.0, 0.0);
+            }
+            queue.submit([encoder.finish()]);
+            let _ = device.poll(PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(5)),
+            });
+            assert!(
+                pollster::block_on(guard.pop()).is_none(),
+                "FluidFlux .fpm meshes must render cleanly on Metal with zero validation errors"
+            );
+        }
+    }
+
+    #[test]
+    fn zone_beacons_and_triplanar_basalt_waterfall_render_cleanly_on_metal() {
+        // 1. Verify sRGB mip-chain generation down to 1x1.
+        let img = image::RgbaImage::from_pixel(16, 8, image::Rgba([200, 120, 60, 255]));
+        let mips = build_srgb_mip_chain(img);
+        assert_eq!(mips.width, 16);
+        assert_eq!(mips.height, 8);
+        assert_eq!(mips.mip_levels.len(), 5);
+        assert_eq!(mips.mip_levels.last().expect("1x1 mip").len(), 4);
+
+        let instance = Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
+            power_preference: PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            ..Default::default()
+        }))
+        .expect("Metal/wgpu adapter should be available");
+        let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
+            label: Some("Fernbank Wave 33B shader validation device"),
+            ..Default::default()
+        }))
+        .expect("wgpu device should initialize");
+
+        let color_format = TextureFormat::Rgba16Float;
+        let depth_format = TextureFormat::Depth32Float;
+        let mut props = FernbankWorldPropsPass::new(&device, color_format, depth_format)
+            .expect("pass should compile with triplanar rock & zone beacon shaders");
+
+        // 2. Non-finite beacon inputs must be safely ignored.
+        props.push_zone_beacon([f32::NAN, 0.0], 10.0, [1.0, 0.5, 0.2], 1.0);
+        assert_eq!(props.waterfall_vertex_count(), 0);
+
+        // 3. Valid zone beacon emits strictly CCW outward finite triangles.
+        props.push_zone_beacon([143.0, -98.0], 36.0, [0.24, 0.86, 0.72], 2.5);
+        assert!(props.waterfall_vertex_count() > 100);
+        assert_valid_ccw_mesh(&props.waterfall_verts, "zone sky beacon");
+
+        // 4. Stage basalt gorge rocks, concrete barrier, snow kicker, lagoon water, and waterfall.
+        props.push_box(
+            Vec3::new(146.0, 4.0, -80.0),
+            Vec3::new(3.0, 2.2, 2.8),
+            Quat::from_rotation_y(0.4),
+            [0.14, 0.19, 0.16],
+            0.78,
+            0.04,
+            0.0,
+            material_kind::GENERIC_PBR,
+        );
+        props.push_box(
+            Vec3::new(142.0, 28.0, -88.0),
+            Vec3::new(4.5, 8.0, 3.0),
+            Quat::IDENTITY,
+            [0.18, 0.20, 0.22],
+            0.86,
+            0.04,
+            0.0,
+            material_kind::CONCRETE,
+        );
+        props.push_box(
+            Vec3::new(-160.0, 9.0, 110.0),
+            Vec3::new(3.0, 0.8, 0.4),
+            Quat::IDENTITY,
+            [0.58, 0.59, 0.60],
+            0.88,
+            0.05,
+            0.0,
+            material_kind::CONCRETE,
+        );
+        props.push_box(
+            Vec3::new(148.72, 2.35, -78.56),
+            Vec3::new(10.5, 0.14, 10.5),
+            Quat::IDENTITY,
+            [0.06, 0.78, 0.80],
+            0.08,
+            0.04,
+            0.28,
+            material_kind::EMISSIVE_TECH,
+        );
+        props.push_ramp(
+            Vec3::new(219.0, 95.0, 181.0),
+            Vec3::new(2.5, 1.0, 4.0),
+            Quat::IDENTITY,
+            [0.94, 0.97, 1.0],
+            0.52,
+            0.0,
+            0.0,
+            material_kind::SNOW_PACK,
+        );
+        props.push_waterfall_quad(
+            Vec3::new(138.0, 36.5, -88.0),
+            Vec3::new(146.0, 36.5, -88.0),
+            Vec3::new(152.0, 2.5, -78.5),
+            Vec3::new(144.0, 2.5, -78.5),
+            Vec3::Z,
+            Vec3::Z,
+            Vec3::Z,
+            Vec3::Z,
+            [0.0, 0.0],
+            [1.0, 0.0],
+            [1.0, 1.0],
+            [0.0, 1.0],
+            0.45,
+            0.88,
+        );
+
+        let color_view = device
+            .create_texture(&TextureDescriptor {
+                label: Some("Wave 33B test color"),
+                size: Extent3d {
+                    width: 64,
+                    height: 64,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: color_format,
+                usage: TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        let depth_view = device
+            .create_texture(&TextureDescriptor {
+                label: Some("Wave 33B test depth"),
+                size: Extent3d {
+                    width: 64,
+                    height: 64,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: depth_format,
+                usage: TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+
+        let eye = Vec3::new(143.0, 36.0, -98.0);
+        let view_proj = proj::perspective(60.0_f32.to_radians(), 1.0, 0.1, 500.0)
+            * Mat4::from_translation(-eye);
+        let sun_dir = Vec3::new(0.55, 0.65, 0.52).normalize();
+
+        let guard = device.push_error_scope(ErrorFilter::Validation);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut rp = encoder.begin_render_pass(&RenderPassDescriptor {
+                label: Some("Wave 33B basalt & beacon validation pass"),
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: &color_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: Operations {
+                        load: LoadOp::Clear(Color::BLACK),
+                        store: StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                    view: &depth_view,
+                    depth_ops: Some(Operations {
+                        load: LoadOp::Clear(1.0),
+                        store: StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            props.upload_and_draw(&device, &queue, &mut rp, view_proj, eye, sun_dir, 4.5, 0.65);
+        }
+        queue.submit([encoder.finish()]);
+        let _ = device.poll(PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(5)),
+        });
+        assert!(
+            pollster::block_on(guard.pop()).is_none(),
+            "Triplanar basalt, concrete, snow, waterfall, and zone beacons must produce zero Metal validation errors"
+        );
     }
 }

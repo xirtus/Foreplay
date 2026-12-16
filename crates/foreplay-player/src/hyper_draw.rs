@@ -4,11 +4,16 @@ use crate::{hyper_actor::HyperActor, hyper_geometry::HyperGeometry, hyper_land::
 use crate::{
     fernbank_grade::{FernbankGradeParams, FernbankGradePass},
     fernbank_vfx_pass::{FernbankVfxPass, sun_tint_for_sky},
-    fernbank_world_props::{
-        CookedMeshId, EnemyModelArchetype, EnemyTelegraphState, FernbankWorldPropsPass,
-        OceanWildlifeKind, PropVertex, VoyagerOpticModelKind, VoyagerWeaponModelKind,
-        material_kind,
+    fernbank_world_population::{
+        CookedPropKind, DEFAULT_POPULATION_SEED, FernbankWorldPopulation, PlacedCookedProp,
+        PopulationCategory, default_island_height, is_road_or_track_corridor,
     },
+    fernbank_world_props::{
+        CookedMeshId, CookedPropMesh, EnemyModelArchetype, EnemyTelegraphState,
+        FernbankWorldPropsPass, OceanWildlifeKind, PropVertex, VoyagerOpticModelKind,
+        VoyagerWeaponModelKind, material_kind, parse_fpskin01_static,
+    },
+    fernbank_zones::{FernbankZone, zone_floor_height_at},
     hyper_actor::Residents,
     hyper_light::{Optics, sunlight},
     hyper_signs::Signs,
@@ -123,6 +128,620 @@ fn discover_fernbank_props_dir(overrides: &AssetResolver) -> Option<std::path::P
     manifest_cand.is_dir().then_some(manifest_cand)
 }
 
+fn cooked_mesh_id_for_prop(kind: CookedPropKind) -> Option<CookedMeshId> {
+    match kind {
+        CookedPropKind::CityDodgeChallenger => Some(CookedMeshId::VehicleChallenger),
+        CookedPropKind::CityBmw1m => Some(CookedMeshId::VehicleBmw1m),
+        CookedPropKind::CityGuntruck => Some(CookedMeshId::VehicleGuntruck),
+        CookedPropKind::VoyagerUrgiCarbine => Some(CookedMeshId::WeaponUrgiCarbine),
+        CookedPropKind::VoyagerSniperRifle => Some(CookedMeshId::WeaponSniperRifle),
+        CookedPropKind::VoyagerBenelliShotgun => Some(CookedMeshId::WeaponBenelliShotgun),
+        CookedPropKind::VoyagerMp7Smg => Some(CookedMeshId::WeaponMp7Smg),
+        CookedPropKind::VoyagerPaintballCarbine => Some(CookedMeshId::WeaponPaintballCarbine),
+        CookedPropKind::VoyagerNighthawkDrone => Some(CookedMeshId::VoyagerNighthawkDrone),
+        CookedPropKind::GreatHammerheadShark => Some(CookedMeshId::WildlifeHammerheadShark),
+        CookedPropKind::SeaTurtle => Some(CookedMeshId::WildlifeSeaTurtle),
+        CookedPropKind::XTrickySnowboard => Some(CookedMeshId::SportSnowboard),
+        CookedPropKind::Skate3CarbonSkateboard => Some(CookedMeshId::SportSkateboard),
+        CookedPropKind::CoastalYacht => Some(CookedMeshId::CoastalYacht),
+        CookedPropKind::Buoy => Some(CookedMeshId::CoastalBuoy),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+struct ExtraPropMaterialEntry {
+    #[serde(default = "default_extra_tint")]
+    tint: [f32; 3],
+    #[serde(default)]
+    metallic: f32,
+    #[serde(default = "default_extra_roughness")]
+    roughness: f32,
+    #[serde(default)]
+    albedo_png: Option<String>,
+}
+
+fn default_extra_tint() -> [f32; 3] {
+    [1.0, 1.0, 1.0]
+}
+
+fn default_extra_roughness() -> f32 {
+    0.55
+}
+
+type ExtraCookedMeshMap = std::collections::HashMap<CookedPropKind, CookedPropMesh>;
+
+static EXTRA_COOKED_MESH_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::BTreeMap<std::path::PathBuf, std::sync::Arc<ExtraCookedMeshMap>>>,
+> = std::sync::OnceLock::new();
+
+fn extra_prop_tri_budget(kind: CookedPropKind) -> usize {
+    match kind {
+        CookedPropKind::CoastalFern
+        | CookedPropKind::CoastalAnthurium
+        | CookedPropKind::CoastalShrubSorrel => 60,
+        CookedPropKind::CoastalPachiraTree => 140,
+        CookedPropKind::CoastalHeliGriffon
+        | CookedPropKind::CoastalJetF15
+        | CookedPropKind::FlamingoFloatie
+        | CookedPropKind::DuckFloatie
+        | CookedPropKind::SharkFloatie
+        | CookedPropKind::HammerheadRigged
+        | CookedPropKind::RealisticShark => 400,
+        _ => 240,
+    }
+}
+
+fn sample_srgb_image_linear(img: &image::RgbaImage, uv: [f32; 2]) -> [f32; 3] {
+    let w = img.width().max(1);
+    let h = img.height().max(1);
+    let u = uv[0].rem_euclid(1.0);
+    let v = uv[1].rem_euclid(1.0);
+    let px = ((u * (w as f32)) as u32).min(w - 1);
+    let py = ((v * (h as f32)) as u32).min(h - 1);
+    let p = img.get_pixel(px, py).0;
+    [
+        (f32::from(p[0]) / 255.0).powf(2.2),
+        (f32::from(p[1]) / 255.0).powf(2.2),
+        (f32::from(p[2]) / 255.0).powf(2.2),
+    ]
+}
+
+fn decimate_and_normalize_extra_prop(
+    kind: CookedPropKind,
+    mut mesh: CookedPropMesh,
+    props_dir: &Path,
+    materials: &std::collections::HashMap<u32, ExtraPropMaterialEntry>,
+    tex_cache: &mut std::collections::HashMap<String, Option<image::RgbaImage>>,
+) -> CookedPropMesh {
+    let default_kind = match kind {
+        CookedPropKind::CityFutureMotorbike => material_kind::CAR_PAINT,
+        CookedPropKind::CoastalHeliGriffon
+        | CookedPropKind::CoastalJetF15
+        | CookedPropKind::VoyagerProximityMine
+        | CookedPropKind::VoyagerRpg7Launcher => material_kind::BRUSHED_STEEL,
+        _ => material_kind::GENERIC_PBR,
+    };
+
+    for sub in &mesh.submeshes {
+        let entry = materials.get(&sub.material_id);
+        let tint = entry.map_or([0.76, 0.78, 0.82], |m| m.tint);
+        let metallic = entry.map_or(0.15, |m| m.metallic.clamp(0.0, 1.0));
+        let roughness = entry.map_or(0.55, |m| m.roughness.clamp(0.04, 1.0));
+        let tex_img = entry
+            .and_then(|m| m.albedo_png.as_deref())
+            .filter(|name| !name.is_empty() && !name.contains("..") && !name.contains('/'))
+            .and_then(|name| {
+                tex_cache
+                    .entry(name.to_owned())
+                    .or_insert_with(|| {
+                        std::fs::read(props_dir.join(name))
+                            .ok()
+                            .and_then(|b| image::load_from_memory(&b).ok())
+                            .map(|im| im.to_rgba8())
+                    })
+                    .as_ref()
+            });
+
+        for &idx in &mesh.indices[sub.index_range.clone()] {
+            let vi = idx as usize;
+            if vi >= mesh.positions.len() {
+                continue;
+            }
+            let base_rgb = tex_img.map_or([1.0, 1.0, 1.0], |im| {
+                sample_srgb_image_linear(im, mesh.uvs[vi])
+            });
+            mesh.colors[vi] = [
+                (base_rgb[0] * tint[0]).clamp(0.0, 2.0),
+                (base_rgb[1] * tint[1]).clamp(0.0, 2.0),
+                (base_rgb[2] * tint[2]).clamp(0.0, 2.0),
+            ];
+            mesh.roughness[vi] = roughness;
+            mesh.metallic[vi] = metallic;
+            mesh.emissive[vi] = 0.0;
+            mesh.material_kinds[vi] = default_kind;
+        }
+    }
+
+    let mn = Vec3::from_array(mesh.aabb_min);
+    let mx = Vec3::from_array(mesh.aabb_max);
+    let span = (mx - mn).max(Vec3::splat(1e-3));
+    let center_xyz = (mn + mx) * 0.5;
+    let center_xz = Vec3::new(center_xyz.x, mn.y, center_xyz.z);
+
+    let target = kind.target_extent_m();
+    let (pivot, rot, scale) = match kind {
+        CookedPropKind::CoastalHeliGriffon => (
+            center_xyz,
+            Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2),
+            target / span.x.max(span.z),
+        ),
+        CookedPropKind::CoastalJetF15 => (
+            center_xyz,
+            Quat::from_rotation_y(std::f32::consts::FRAC_PI_2),
+            target / span.x.max(span.z),
+        ),
+        CookedPropKind::FlamingoFloatie
+        | CookedPropKind::DuckFloatie
+        | CookedPropKind::SharkFloatie => (
+            Vec3::new(center_xyz.x, mn.y + 0.30 * span.y, center_xyz.z),
+            Quat::IDENTITY,
+            target / span.x.max(span.y).max(span.z),
+        ),
+        CookedPropKind::HammerheadRigged | CookedPropKind::RealisticShark => (
+            center_xyz,
+            Quat::from_rotation_y(std::f32::consts::PI),
+            target / span.z.max(span.x),
+        ),
+        CookedPropKind::VoyagerRpg7Launcher => (
+            center_xyz,
+            Quat::IDENTITY,
+            target / span.z.max(span.x),
+        ),
+        _ if kind.category() == PopulationCategory::CharacterCrowd => (
+            center_xz,
+            Quat::IDENTITY,
+            target / span.y.max(0.5),
+        ),
+        _ => (
+            center_xz,
+            Quat::IDENTITY,
+            target / span.x.max(span.y).max(span.z),
+        ),
+    };
+    let norm_mat = Mat4::from_scale_rotation_translation(Vec3::splat(scale), rot, Vec3::ZERO)
+        * Mat4::from_translation(-pivot);
+    let nmat = Mat3::from_mat4(norm_mat);
+
+    let budget = extra_prop_tri_budget(kind);
+    let total_tris = mesh.indices.len() / 3;
+    let stride = if total_tris > budget {
+        total_tris.div_ceil(budget)
+    } else {
+        1
+    };
+
+    let mut remap = vec![u32::MAX; mesh.positions.len()];
+    let mut out_pos = Vec::new();
+    let mut out_norm = Vec::new();
+    let mut out_uv = Vec::new();
+    let mut out_col = Vec::new();
+    let mut out_rough = Vec::new();
+    let mut out_metal = Vec::new();
+    let mut out_emis = Vec::new();
+    let mut out_kind = Vec::new();
+    let mut out_ix = Vec::new();
+    let mut out_mn = Vec3::splat(f32::INFINITY);
+    let mut out_mx = Vec3::splat(f32::NEG_INFINITY);
+
+    for (ti, tri) in mesh.indices.chunks_exact(3).enumerate() {
+        if stride > 1 && !ti.is_multiple_of(stride) && ti + 1 != total_tris {
+            continue;
+        }
+        for &raw_i in tri {
+            let old = raw_i as usize;
+            if old >= mesh.positions.len() {
+                continue;
+            }
+            let mapped = if remap[old] == u32::MAX {
+                let next = out_pos.len() as u32;
+                remap[old] = next;
+                let tp = norm_mat.transform_point3(Vec3::from_array(mesh.positions[old]));
+                let tn = (nmat * Vec3::from_array(mesh.normals[old]))
+                    .try_normalize()
+                    .unwrap_or(Vec3::Y);
+                out_mn = out_mn.min(tp);
+                out_mx = out_mx.max(tp);
+                out_pos.push(tp.to_array());
+                out_norm.push(tn.to_array());
+                out_uv.push(mesh.uvs[old]);
+                out_col.push(mesh.colors[old]);
+                out_rough.push(mesh.roughness[old]);
+                out_metal.push(mesh.metallic[old]);
+                out_emis.push(mesh.emissive[old]);
+                out_kind.push(mesh.material_kinds[old]);
+                next
+            } else {
+                remap[old]
+            };
+            out_ix.push(mapped);
+        }
+    }
+
+    CookedPropMesh {
+        positions: out_pos,
+        normals: out_norm,
+        uvs: out_uv,
+        indices: out_ix.clone(),
+        submeshes: vec![crate::fernbank_world_props::CookedPropSubmesh {
+            material_id: 0,
+            index_range: 0..out_ix.len(),
+        }],
+        colors: out_col,
+        roughness: out_rough,
+        metallic: out_metal,
+        emissive: out_emis,
+        material_kinds: out_kind,
+        aabb_min: if out_mn.is_finite() {
+            out_mn.to_array()
+        } else {
+            [0.0; 3]
+        },
+        aabb_max: if out_mx.is_finite() {
+            out_mx.to_array()
+        } else {
+            [0.0; 3]
+        },
+    }
+}
+
+fn load_or_get_extra_cooked_meshes(props_dir: &Path) -> std::sync::Arc<ExtraCookedMeshMap> {
+    let key = props_dir
+        .canonicalize()
+        .unwrap_or_else(|_| props_dir.to_path_buf());
+    let cache = EXTRA_COOKED_MESH_CACHE.get_or_init(|| std::sync::Mutex::new(Default::default()));
+    if let Ok(guard) = cache.lock()
+        && let Some(existing) = guard.get(&key)
+    {
+        return std::sync::Arc::clone(existing);
+    }
+
+    let materials: std::collections::HashMap<u32, ExtraPropMaterialEntry> =
+        std::fs::read(props_dir.join("materials.json"))
+            .ok()
+            .and_then(|bytes| {
+                serde_json::from_slice::<std::collections::HashMap<String, ExtraPropMaterialEntry>>(
+                    &bytes,
+                )
+                .ok()
+            })
+            .map(|raw| {
+                raw.into_iter()
+                    .filter_map(|(k, v)| k.parse::<u32>().ok().map(|id| (id, v)))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+    let mut tex_cache = std::collections::HashMap::new();
+    let mut map = std::collections::HashMap::new();
+    for &kind in &CookedPropKind::ALL {
+        if cooked_mesh_id_for_prop(kind).is_some() {
+            continue;
+        }
+        let path = props_dir.join(kind.filename());
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let Some(parsed) = parse_fpskin01_static(&bytes) else {
+            continue;
+        };
+        let processed = decimate_and_normalize_extra_prop(
+            kind,
+            parsed,
+            props_dir,
+            &materials,
+            &mut tex_cache,
+        );
+        if !processed.positions.is_empty() && processed.indices.len() >= 3 {
+            map.insert(kind, processed);
+        }
+    }
+
+    let arc = std::sync::Arc::new(map);
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(key, std::sync::Arc::clone(&arc));
+    }
+    arc
+}
+
+fn fernbank_fluid_particle_emitters(
+    water_y: f32,
+) -> [foreplay_render::fluid_particles_gpu::FluidParticleEmitter; 10] {
+    use foreplay_render::fluid_particles_gpu::FluidParticleEmitter;
+    [
+        FluidParticleEmitter::waterfall_crest(
+            [142.0, 36.5, -88.0],
+            [-2.4, 0.0, 1.7],
+            [0.58, -0.45, 0.8146],
+            5.8,
+            0.85,
+            0.42,
+        ),
+        FluidParticleEmitter::flood_rapids(
+            [136.2, 36.9, -96.1],
+            [-2.0, 0.0, 1.4],
+            [0.58, -0.10, 0.8146],
+            4.2,
+            0.65,
+        ),
+        FluidParticleEmitter::ledge_impact(
+            [142.4, 31.4, -85.8],
+            [-1.8, 0.0, 1.3],
+            [0.58, 0.45, 0.8146],
+            5.2,
+            0.75,
+        ),
+        FluidParticleEmitter::ledge_impact(
+            [145.4, 21.5, -83.2],
+            [-2.2, 0.0, 1.6],
+            [0.58, 0.52, 0.8146],
+            6.4,
+            0.90,
+        ),
+        FluidParticleEmitter::plunge_pool_boil([148.72, 2.5, -78.56], 4.8, 4.6, 0.76),
+        FluidParticleEmitter::plunge_pool_boil([148.72, 4.95, -78.56], 5.6, 3.8, 0.82),
+        FluidParticleEmitter::surf_roller(
+            [234.0, water_y + 0.40, -25.0],
+            [0.0, 0.0, 28.0],
+            [-0.85, 0.52, 0.0],
+            4.2,
+            1.2,
+        ),
+        FluidParticleEmitter::surf_roller(
+            [-24.0, water_y + 0.40, -196.0],
+            [32.0, 0.0, 0.0],
+            [0.0, 0.52, 0.85],
+            4.0,
+            1.2,
+        ),
+        FluidParticleEmitter::wade_splash([150.5, 4.95, -73.0], [1.2, 1.6], 3.4, 0.55),
+        FluidParticleEmitter::wade_splash([238.5, water_y + 0.08, -32.0], [-1.4, 0.8], 3.2, 0.55),
+    ]
+}
+
+fn fernbank_fluid_flux_waterfall_rock_placements() -> Vec<(CookedMeshId, Mat4, Option<[f32; 3]>)> {
+    let site = crate::fernbank_waterfall::WaterfallCliffSite::fernbank_coastal_overlook();
+    let lip = Vec3::from_array(site.cliff_lip_pos);
+    let outward = Vec3::from_array(site.outward_dir);
+    let right = Vec3::from_array(site.lateral_right());
+    let gorge_yaw = site.outward_dir[0].atan2(site.outward_dir[2]);
+    let pool_w = (site.plunge_pool_pos[0] - site.cliff_lip_pos[0]) * site.outward_dir[0]
+        + (site.plunge_pool_pos[2] - site.cliff_lip_pos[2]) * site.outward_dir[2];
+
+    let local_mat =
+        |u: f32, y: f32, w: f32, yaw: f32, pitch: f32, roll: f32, scale: f32| -> Mat4 {
+            let pos = (lip + right * u + outward * w).with_y(y);
+            let rot = Quat::from_rotation_y(gorge_yaw + yaw)
+                * Quat::from_rotation_x(pitch)
+                * Quat::from_rotation_z(roll);
+            Mat4::from_scale_rotation_translation(Vec3::splat(scale), rot, pos)
+        };
+
+    let wet_dark = Some([0.66, 0.70, 0.74]);
+    let wet_slate = Some([0.62, 0.68, 0.73]);
+    let damp_basalt = Some([0.74, 0.77, 0.80]);
+
+    let mut rocks = Vec::with_capacity(30);
+
+    // 1. Waterfall Crest ([142.0, 36.5, -88.0]): left & right cliff jaw outcrops + spillway boulders.
+    rocks.push((
+        CookedMeshId::FluidFluxRevealRock2,
+        local_mat(-5.6, 35.2, -0.8, 0.35, 0.55, -0.45, 2.8),
+        damp_basalt,
+    ));
+    rocks.push((
+        CookedMeshId::FluidFluxRevealRock1,
+        local_mat(-4.9, 35.8, -2.6, -0.45, 0.32, -0.25, 2.4),
+        None,
+    ));
+    rocks.push((
+        CookedMeshId::FluidFluxRiverRock,
+        local_mat(-4.2, 36.15, -1.2, 0.80, 0.12, -0.10, 3.8),
+        wet_dark,
+    ));
+    rocks.push((
+        CookedMeshId::FluidFluxRevealRock2,
+        local_mat(4.6, 35.1, 0.1, -0.40, 0.52, 0.48, 2.5),
+        damp_basalt,
+    ));
+    rocks.push((
+        CookedMeshId::FluidFluxRiverRock,
+        local_mat(4.2, 36.15, -1.5, -0.65, 0.10, 0.12, 3.5),
+        wet_dark,
+    ));
+    rocks.push((
+        CookedMeshId::FluidFluxRiverRock,
+        local_mat(0.4, 35.95, -0.8, 0.25, 0.08, 0.06, 2.8),
+        wet_slate,
+    ));
+
+    // 2. Mid-Cascade Ledges: upper/lower shatter outcrops, cheek shelves & lower gorge buttresses.
+    rocks.push((
+        CookedMeshId::FluidFluxRevealRock1,
+        local_mat(-1.4, 29.8, 1.4, 0.15, 0.38, -0.18, 2.4),
+        wet_slate,
+    ));
+    rocks.push((
+        CookedMeshId::FluidFluxRiverRock,
+        local_mat(0.2, 30.8, 2.0, -0.35, 0.22, 0.14, 3.4),
+        wet_slate,
+    ));
+    rocks.push((
+        CookedMeshId::FluidFluxRevealRock2,
+        local_mat(-5.6, 26.2, 2.4, 0.60, 0.35, -0.78, 3.2),
+        damp_basalt,
+    ));
+    rocks.push((
+        CookedMeshId::FluidFluxRevealRock1,
+        local_mat(-4.6, 23.6, 3.6, -0.50, 0.45, -0.62, 2.6),
+        wet_dark,
+    ));
+    rocks.push((
+        CookedMeshId::FluidFluxRevealRock2,
+        local_mat(5.6, 21.8, 3.0, -0.55, 0.32, 0.75, 3.1),
+        damp_basalt,
+    ));
+    rocks.push((
+        CookedMeshId::FluidFluxRevealRock1,
+        local_mat(4.7, 19.6, 4.2, 0.45, 0.40, 0.58, 2.5),
+        wet_dark,
+    ));
+    rocks.push((
+        CookedMeshId::FluidFluxRevealRock1,
+        local_mat(1.2, 17.6, 3.8, -0.20, 0.42, 0.16, 2.7),
+        wet_slate,
+    ));
+    rocks.push((
+        CookedMeshId::FluidFluxRiverRock,
+        local_mat(-0.4, 18.4, 4.5, 0.50, 0.25, -0.15, 3.8),
+        wet_slate,
+    ));
+    rocks.push((
+        CookedMeshId::FluidFluxRevealRock2,
+        local_mat(-6.2, 12.2, 5.4, 0.40, 0.28, -0.82, 3.6),
+        None,
+    ));
+    rocks.push((
+        CookedMeshId::FluidFluxRevealRock2,
+        local_mat(6.4, 11.4, 5.2, -0.42, 0.25, 0.80, 3.5),
+        None,
+    ));
+
+    // 3. Plunge-Pool Rim ([148.72, 2.5, -78.56]): jagged cliff-base outcrops & wet river boulders.
+    // Seated around y=3.8..4.5 so tilted outcrops anchor into the 2.5m basin and rise above the 4.8m shore.
+    const RIM_SPECS: [(CookedMeshId, f32, f32, f32, f32, f32, f32, bool); 8] = [
+        (CookedMeshId::FluidFluxRevealRock2, -2.55, 11.4, 4.1, 0.52, -0.38, 3.8, true),
+        (CookedMeshId::FluidFluxRevealRock1, -1.95, 11.0, 4.0, 0.65, -0.45, 4.8, false),
+        (CookedMeshId::FluidFluxRevealRock2, -1.25, 11.8, 4.2, 0.48, -0.52, 4.0, true),
+        (CookedMeshId::FluidFluxRevealRock1, -0.68, 12.6, 4.3, 0.44, -0.36, 4.5, false),
+        (CookedMeshId::FluidFluxRevealRock1, 0.68, 12.4, 4.3, 0.46, 0.38, 4.5, false),
+        (CookedMeshId::FluidFluxRevealRock2, 1.25, 11.6, 4.2, 0.50, 0.50, 4.1, true),
+        (CookedMeshId::FluidFluxRevealRock1, 1.95, 11.2, 4.0, 0.62, 0.44, 4.7, false),
+        (CookedMeshId::FluidFluxRevealRock2, 2.55, 11.5, 4.1, 0.54, 0.36, 3.7, true),
+    ];
+    for (idx, (cid, theta, ring_r, base_y, pitch, roll, scale, damp)) in
+        RIM_SPECS.into_iter().enumerate()
+    {
+        let u = theta.sin() * ring_r;
+        let w = pool_w + theta.cos() * ring_r;
+        let yaw = theta + if idx % 2 == 0 { 0.35 } else { -0.45 };
+        rocks.push((
+            cid,
+            local_mat(u, base_y, w, yaw, pitch, roll, scale),
+            damp.then_some([0.74, 0.77, 0.80]),
+        ));
+    }
+
+    const RIVER_BOULDERS: [(f32, f32, f32, f32, f32); 6] = [
+        (-0.48, 9.8, 4.55, 0.25, 5.4),
+        (-1.55, 9.4, 4.35, -0.55, 6.2),
+        (-2.25, 8.8, 4.20, 0.90, 5.8),
+        (0.48, 9.8, 4.55, -0.30, 5.2),
+        (1.55, 9.5, 4.35, 0.65, 6.0),
+        (2.25, 8.9, 4.20, -0.85, 5.6),
+    ];
+    for (theta, ring_r, base_y, yaw, scale) in RIVER_BOULDERS {
+        let u = theta.sin() * ring_r;
+        let w = pool_w + theta.cos() * ring_r;
+        rocks.push((
+            CookedMeshId::FluidFluxRiverRock,
+            local_mat(u, base_y, w, yaw, 0.14, -0.10, scale),
+            wet_slate,
+        ));
+    }
+
+    rocks
+}
+
+fn fernbank_fluid_flux_boat_placements(water_y: f32, time_s: f32) -> Vec<(Mat4, Option<[f32; 3]>)> {
+    const BOAT_ANCHORS: [([f32; 2], f32, f32, f32); 3] = [
+        // Calm East Coastal Lagoon (visible along SE coastal horizon & lagoon beach).
+        ([249.5, -56.0], -0.42, 1.15, 0.3),
+        // East Coastal Bay open channel straight along Waterfall Overlook SE sightline.
+        ([253.0, 20.0], 0.85, 1.20, 1.8),
+        // North-West Coastal Bay harbor cove.
+        ([-68.0, -192.0], -1.15, 1.15, 3.4),
+    ];
+    BOAT_ANCHORS
+        .into_iter()
+        .map(|([bx, bz], base_yaw, scale, phase)| {
+            let t = if time_s.is_finite() { time_s } else { 0.0 };
+            let heave = (t * 1.05 + phase).sin() * 0.085 + (t * 1.82 + phase * 1.3).cos() * 0.025;
+            let roll = (t * 0.88 + phase * 0.7).cos() * 0.045;
+            let pitch = (t * 0.96 + phase * 1.1).sin() * 0.032;
+            let yaw = base_yaw + (t * 0.32 + phase).sin() * 0.04;
+            let rot = Quat::from_rotation_y(yaw)
+                * Quat::from_rotation_x(pitch)
+                * Quat::from_rotation_z(roll);
+            let model = Mat4::from_scale_rotation_translation(
+                Vec3::splat(scale),
+                rot,
+                Vec3::new(bx, water_y + heave, bz),
+            );
+            (model, None)
+        })
+        .collect()
+}
+
+fn append_fernbank_fluid_flux_lagoon_palms(
+    out: &mut Vec<(CookedMeshId, Mat4, Option<[f32; 3]>)>,
+    water_y: f32,
+    mut terrain_height_at: impl FnMut(f32, f32) -> f32,
+) {
+    const PALM_SHORE_SPOTS: [([f32; 2], f32, f32, f32, f32, [f32; 3]); 17] = [
+        // East Coastal Lagoon west sandy shore.
+        ([226.5, -72.0], 0.45, 0.04, -0.05, 0.72, [0.96, 1.03, 0.92]),
+        ([225.0, -54.0], -1.10, -0.03, 0.06, 0.78, [1.02, 1.05, 0.94]),
+        ([223.8, -36.0], 2.15, 0.05, 0.03, 0.68, [0.94, 1.00, 0.90]),
+        ([223.5, -18.0], -2.40, -0.04, -0.05, 0.82, [1.00, 1.04, 0.95]),
+        ([224.0, 2.0], 0.90, 0.03, 0.04, 0.74, [0.97, 1.02, 0.91]),
+        ([223.8, 22.0], -0.65, -0.05, -0.03, 0.79, [1.01, 1.05, 0.93]),
+        ([223.5, 44.0], 1.75, 0.04, 0.05, 0.70, [0.95, 1.01, 0.90]),
+        ([222.8, 64.0], -1.85, -0.03, 0.04, 0.76, [0.99, 1.03, 0.92]),
+        // East Coastal Lagoon eastern barrier spit.
+        ([266.8, -78.0], 2.55, 0.05, -0.06, 0.66, [0.96, 1.02, 0.90]),
+        ([266.0, -60.0], -2.10, -0.04, 0.05, 0.71, [1.00, 1.04, 0.94]),
+        ([266.5, -84.0], 0.25, 0.06, 0.03, 0.62, [0.94, 0.99, 0.88]),
+        // North-West Coastal Bay shoreline dunes.
+        ([-44.0, -166.0], 1.15, 0.04, -0.04, 0.74, [0.98, 1.03, 0.93]),
+        ([156.0, -196.0], -0.85, -0.03, 0.05, 0.77, [1.01, 1.04, 0.94]),
+        ([186.0, -186.0], 2.20, 0.05, 0.03, 0.72, [0.96, 1.01, 0.91]),
+        // Plunge Lagoon coastal hillside framing.
+        ([164.0, -72.0], -1.45, 0.04, -0.04, 0.76, [0.95, 1.03, 0.92]),
+        ([166.0, -84.0], 0.75, -0.03, 0.05, 0.81, [1.00, 1.05, 0.94]),
+        ([158.0, -64.0], 2.40, 0.04, 0.03, 0.71, [0.94, 1.00, 0.90]),
+    ];
+
+    for ([px, pz], yaw, pitch, roll, scale, tint) in PALM_SHORE_SPOTS {
+        if is_road_or_track_corridor(px, pz) {
+            continue;
+        }
+        let y = terrain_height_at(px, pz);
+        if !y.is_finite() || y < water_y + 0.25 {
+            continue;
+        }
+        let rot = Quat::from_rotation_y(yaw)
+            * Quat::from_rotation_x(pitch)
+            * Quat::from_rotation_z(roll);
+        let model = Mat4::from_scale_rotation_translation(
+            Vec3::splat(scale),
+            rot,
+            Vec3::new(px, y, pz),
+        );
+        out.push((CookedMeshId::FluidFluxPalm, model, Some(tint)));
+    }
+}
+
 fn vehicle_model_matrix(
     pos: [f32; 3],
     yaw_rad: f32,
@@ -169,7 +788,15 @@ pub(crate) struct Renderer {
     grade: Option<FernbankGradePass>,
     grade_target: Option<([u32; 2], TextureView)>,
     vfx: Option<FernbankVfxPass>,
+    fluid_particles: Option<Box<foreplay_render::fluid_particles_gpu::FluidParticlesGpu>>,
+    fluid_last_time: Option<f64>,
+    fernbank_mist_accum: f32,
     world_props: Option<Box<FernbankWorldPropsPass>>,
+    world_population: Option<Box<FernbankWorldPopulation>>,
+    fernbank_static_cooked_instances: Vec<(CookedMeshId, Mat4, Option<[f32; 3]>)>,
+    fernbank_dynamic_props: Vec<PlacedCookedProp>,
+    fernbank_extra_cooked_meshes: Option<std::sync::Arc<ExtraCookedMeshMap>>,
+    fernbank_zone_beacons: Vec<([f32; 2], f32, [f32; 3])>,
     fernbank_waterfall_layers: Vec<WaterfallLayerStaging>,
     fernbank_flood_surge: f32,
     fernbank_zone_name: &'static str,
@@ -186,6 +813,10 @@ pub(crate) struct Renderer {
     fernbank_voyager_view: FernbankVoyagerViewState,
     fernbank_cooked_poses: FernbankCookedPoseSnapshot,
     fernbank_show_zone_map: bool,
+    fernbank_clicked_zone: Option<usize>,
+    fernbank_ui_events: Vec<egui::Event>,
+    fernbank_cursor_pos: Option<egui::Pos2>,
+    fernbank_last_scale: f32,
     fernbank_lens_wetness: f32,
     fernbank_camera_offset: Vec3,
     last_clip: Option<(Mat4, Vec3)>,
@@ -468,16 +1099,102 @@ impl Renderer {
             None
         };
         let mut optics = Optics::new(d, scene_format)?;
-        let (grade, vfx, world_props) = if profile == AssetProfile::Fernbank {
+        let (
+            grade,
+            vfx,
+            fluid_particles,
+            world_props,
+            world_population,
+            fernbank_static_cooked_instances,
+            fernbank_extra_cooked_meshes,
+            fernbank_zone_beacons,
+        ) = if profile == AssetProfile::Fernbank {
             optics.set_fernbank_hdr(true);
             let mut props_pass = Box::new(FernbankWorldPropsPass::new(
                 d,
                 scene_format,
                 TextureFormat::Depth32Float,
             )?);
-            if let Some(props_dir) = discover_fernbank_props_dir(overrides) {
+            let extra_meshes = if let Some(props_dir) = discover_fernbank_props_dir(overrides) {
                 props_pass.load_cooked_props_from_dir(d, &props_dir);
+                Some(load_or_get_extra_cooked_meshes(&props_dir))
+            } else {
+                None
+            };
+            let water_y = game.water.map_or(0.0, |(_, h, _)| h);
+            let fluid_emitters = fernbank_fluid_particle_emitters(water_y);
+            let fluid_cfg = foreplay_render::fluid_particles_gpu::FluidParticlesConfig {
+                particle_count: 8_192,
+                water_level_y: water_y,
+                ..Default::default()
+            };
+            let mut fluid_gpu = Box::new(
+                foreplay_render::fluid_particles_gpu::FluidParticlesGpu::new(
+                    d,
+                    fluid_cfg,
+                    &fluid_emitters,
+                ),
+            );
+            fluid_gpu.init_render_pipeline(d, scene_format, TextureFormat::Depth32Float);
+            let terrain_height_at = |x: f32, z: f32| -> f32 {
+                game.floor
+                    .landscape
+                    .as_ref()
+                    .and_then(|hf| hf.sample(x, z))
+                    .unwrap_or_else(|| default_island_height(x, z))
+            };
+            let pop = Box::new(FernbankWorldPopulation::generate_with_terrain(
+                DEFAULT_POPULATION_SEED,
+                water_y,
+                |x, z| Some(terrain_height_at(x, z)),
+            ));
+            let mut static_cooked: Vec<(CookedMeshId, Mat4, Option<[f32; 3]>)> = pop
+                .static_props()
+                .iter()
+                .filter_map(|p| {
+                    let cid = cooked_mesh_id_for_prop(p.kind)?;
+                    if !props_pass.has_cooked_mesh(cid) {
+                        return None;
+                    }
+                    Some((cid, Mat4::from_cols_array_2d(&p.to_col_major_mat4()), p.tint_rgb))
+                })
+                .collect();
+            if props_pass.has_cooked_mesh(CookedMeshId::FluidFluxPalm) {
+                append_fernbank_fluid_flux_lagoon_palms(
+                    &mut static_cooked,
+                    water_y,
+                    terrain_height_at,
+                );
             }
+            let wf_site = crate::fernbank_waterfall::WaterfallCliffSite::fernbank_coastal_overlook();
+            let beacons: Vec<([f32; 2], f32, [f32; 3])> = FernbankZone::ALL
+                .iter()
+                .map(|&zone| {
+                    let wp = zone.waypoint();
+                    let base = game
+                        .floor
+                        .floor(wp.spawn_pos[0], wp.spawn_pos[2], wp.spawn_pos[1] + 24.0);
+                    let wf = wf_site
+                        .cliff_floor_height_at(wp.spawn_pos[0], wp.spawn_pos[2])
+                        .filter(|&h| h <= wp.spawn_pos[1] + 8.0);
+                    let zf = zone_floor_height_at(wp.spawn_pos);
+                    let mut y = wp.spawn_pos[1];
+                    if base.is_finite() {
+                        y = y.max(base);
+                    }
+                    if let Some(h) = wf {
+                        y = y.max(h);
+                    }
+                    if let Some(h) = zf {
+                        y = y.max(h);
+                    }
+                    (
+                        [wp.spawn_pos[0], wp.spawn_pos[2]],
+                        y,
+                        [wp.accent_rgba[0], wp.accent_rgba[1], wp.accent_rgba[2]],
+                    )
+                })
+                .collect();
             (
                 Some(FernbankGradePass::new_hdr(d, scene_format, format)?),
                 Some(FernbankVfxPass::new(
@@ -485,10 +1202,15 @@ impl Renderer {
                     scene_format,
                     TextureFormat::Depth32Float,
                 )?),
+                Some(fluid_gpu),
                 Some(props_pass),
+                Some(pop),
+                static_cooked,
+                extra_meshes,
+                beacons,
             )
         } else {
-            (None, None, None)
+            (None, None, None, None, None, Vec::new(), None, Vec::new())
         };
         let residents = Residents::new(
             d,
@@ -571,7 +1293,15 @@ impl Renderer {
             grade,
             grade_target: None,
             vfx,
+            fluid_particles,
+            fluid_last_time: None,
+            fernbank_mist_accum: 0.0,
             world_props,
+            world_population,
+            fernbank_static_cooked_instances,
+            fernbank_dynamic_props: Vec::new(),
+            fernbank_extra_cooked_meshes,
+            fernbank_zone_beacons,
             fernbank_waterfall_layers: Vec::new(),
             fernbank_flood_surge: 0.0,
             fernbank_zone_name: "COASTAL BAY",
@@ -592,6 +1322,10 @@ impl Renderer {
             fernbank_voyager_view: FernbankVoyagerViewState::default(),
             fernbank_cooked_poses: FernbankCookedPoseSnapshot::default(),
             fernbank_show_zone_map: false,
+            fernbank_clicked_zone: None,
+            fernbank_ui_events: Vec::new(),
+            fernbank_cursor_pos: None,
+            fernbank_last_scale: 1.0,
             fernbank_lens_wetness: 0.0,
             fernbank_camera_offset: Vec3::ZERO,
             last_clip: None,
@@ -628,12 +1362,16 @@ impl Renderer {
         self.smooth_fov_time = None;
         self.vfx_last_time = None;
         self.vfx_last_buttons = 0;
+        self.fluid_last_time = None;
+        self.fernbank_mist_accum = 0.0;
         self.fernbank_enemies.reset();
         self.fernbank_enemy_snapshots.clear();
         self.fernbank_ocean_transforms.clear();
         self.fernbank_sky_transforms.clear();
         self.fernbank_voyager_view = FernbankVoyagerViewState::default();
         self.fernbank_show_zone_map = false;
+        self.fernbank_clicked_zone = None;
+        self.fernbank_ui_events.clear();
         self.fernbank_lens_wetness = 0.0;
         self.fernbank_camera_offset = Vec3::ZERO;
         self.fernbank_camera_override = None;
@@ -681,6 +1419,28 @@ impl Renderer {
             self.fernbank_voyager_view = view;
             self.fernbank_show_zone_map = show_zone_map;
         }
+    }
+    pub(crate) fn push_fernbank_cursor(&mut self, xy: [f32; 2], _size: [u32; 2]) {
+        if self.profile == AssetProfile::Fernbank && self.fernbank_show_zone_map {
+            let s = self.fernbank_last_scale.max(0.1);
+            let pos = egui::pos2(xy[0] / s, xy[1] / s);
+            self.fernbank_cursor_pos = Some(pos);
+            self.fernbank_ui_events.push(egui::Event::PointerMoved(pos));
+        }
+    }
+    pub(crate) fn push_fernbank_click(&mut self, right: bool, down: bool) {
+        if self.profile == AssetProfile::Fernbank && self.fernbank_show_zone_map && !right {
+            let pos = self.fernbank_cursor_pos.unwrap_or(egui::Pos2::ZERO);
+            self.fernbank_ui_events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: down,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+    }
+    pub(crate) fn take_fernbank_clicked_zone(&mut self) -> Option<usize> {
+        self.fernbank_clicked_zone.take()
     }
     pub(crate) fn set_fernbank_cooked_poses(&mut self, poses: FernbankCookedPoseSnapshot) {
         if self.profile == AssetProfile::Fernbank {
@@ -915,7 +1675,43 @@ impl Renderer {
                     push_sport_mesh(props, mesh);
                 }
             }
+            if let (Some(pop), Some(extra)) = (
+                self.world_population.as_ref(),
+                self.fernbank_extra_cooked_meshes.as_ref(),
+            ) {
+                for p in pop.static_props() {
+                    if cooked_mesh_id_for_prop(p.kind).is_none()
+                        && let Some(mesh) = extra.get(&p.kind)
+                    {
+                        let model = Mat4::from_cols_array_2d(&p.to_col_major_mat4());
+                        props.push_cooked_mesh(mesh, model, p.tint_rgb, None);
+                    }
+                }
+            }
             props.commit_static_opaque();
+        }
+
+        // 0b. Static & Dynamic FernbankWorldPopulation cooked `.fpa` & `.fpm` instances.
+        for &(cid, model, tint) in &self.fernbank_static_cooked_instances {
+            props.push_cooked_instance(cid, model, tint, None);
+        }
+        for (cid, model, tint) in fernbank_fluid_flux_waterfall_rock_placements() {
+            props.push_cooked_instance(cid, model, tint, None);
+        }
+        if let Some(pop) = &self.world_population {
+            pop.dynamic_props_into(time_s, &mut self.fernbank_dynamic_props);
+            for p in &self.fernbank_dynamic_props {
+                let model = Mat4::from_cols_array_2d(&p.to_col_major_mat4());
+                if let Some(cid) = cooked_mesh_id_for_prop(p.kind)
+                    && props.has_cooked_mesh(cid)
+                {
+                    props.push_cooked_instance(cid, model, p.tint_rgb, None);
+                } else if let Some(extra) = &self.fernbank_extra_cooked_meshes
+                    && let Some(mesh) = extra.get(&p.kind)
+                {
+                    props.push_cooked_mesh(mesh, model, p.tint_rgb, None);
+                }
+            }
         }
 
         // 1. Live 3D Deformable CitySample Vehicle (real cooked FPSKIN01 or procedural fallback) + debris.
@@ -1113,8 +1909,13 @@ impl Renderer {
             );
         }
 
-        // 7. Anchored Coastal Bay Yacht & Channel Buoys (with subtle ocean wave heave/roll).
+        // 7. Anchored Coastal Bay Yacht, FluidFlux Boats & Channel Buoys (wave heave/roll).
         let water_y = poses.water_surface_y;
+        if props.has_cooked_mesh(CookedMeshId::FluidFluxBoat) {
+            for (model, tint) in fernbank_fluid_flux_boat_placements(water_y, time_s) {
+                props.push_cooked_instance(CookedMeshId::FluidFluxBoat, model, tint, None);
+            }
+        }
         if props.has_cooked_mesh(CookedMeshId::CoastalYacht) {
             let yacht_heave = (time_s * 0.85).sin() * 0.14;
             let yacht_roll = (time_s * 0.65).cos() * 0.025;
@@ -1283,6 +2084,18 @@ impl Renderer {
         let game_time = game.tick as f64 / 120.;
         let time = self.lens.map_or(game_time, |l| l.time);
         if world {
+            if self.profile == AssetProfile::Fernbank
+                && let Some(fp) = &mut self.fluid_particles
+            {
+                let fp_dt = self
+                    .fluid_last_time
+                    .map_or(1.0 / 60.0, |prev| (time - prev).clamp(1.0 / 240.0, 0.1) as f32);
+                self.fluid_last_time = Some(time);
+                fp.config_mut().mist_updraft = 2.2 + 2.8 * self.fernbank_flood_surge;
+                fp.config_mut().impact_radial_expand = 3.6 + 3.4 * self.fernbank_flood_surge;
+                fp.upload_uniforms(q, fp_dt);
+                fp.encode_step(&mut encoder);
+            }
             self.prewarm(d, self.golden)?;
             let ratio = w as f32 / h as f32;
             // Mirrors the active camera cut (MovieSceneCameraCutTrack). Preserve
@@ -1752,24 +2565,71 @@ impl Renderer {
                 });
                 self.land.draw_sea(&mut pass, &self.surface.detail.group);
             }
-            if self.profile == AssetProfile::Fernbank
-                && !self.fernbank_waterfall_layers.is_empty()
-                && let Some(props) = &mut self.world_props
-            {
-                props.clear();
-                for layer in &self.fernbank_waterfall_layers {
-                    props.push_waterfall_indexed(
-                        &layer.positions,
-                        &layer.normals,
-                        &layer.uvs,
-                        &layer.foam_weights,
-                        &layer.indices,
-                        layer.alpha,
-                    );
+            if self.profile == AssetProfile::Fernbank {
+                let mut draw_waterfall = false;
+                if let Some(props) = &mut self.world_props {
+                    props.clear();
+                    for layer in &self.fernbank_waterfall_layers {
+                        props.push_waterfall_indexed(
+                            &layer.positions,
+                            &layer.normals,
+                            &layer.uvs,
+                            &layer.foam_weights,
+                            &layer.indices,
+                            layer.alpha,
+                        );
+                    }
+                    if self.lens.is_none() {
+                        let t_s = time as f32;
+                        let surge = self.fernbank_flood_surge;
+                        let cam_fwd = (eye - Vec3::new(148.72, 2.5, -78.56))
+                            .with_y(0.0)
+                            .try_normalize()
+                            .unwrap_or(Vec3::Z);
+                        let cam_right = cam_fwd.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
+                        for puff_i in 0..8usize {
+                            let phase = ((t_s * 0.48) + (puff_i as f32) * 0.125).fract();
+                            let ang = (puff_i as f32) * (std::f32::consts::TAU / 8.0) + t_s * 0.15;
+                            let rad = (2.8 + 4.8 * phase) * (1.0 + 0.55 * surge);
+                            let center = Vec3::new(
+                                148.72 + ang.cos() * rad,
+                                2.8 + phase * (4.4 + 2.6 * surge),
+                                -78.56 + ang.sin() * rad,
+                            );
+                            let hw = (2.4 + 2.8 * phase) * (1.0 + 0.35 * surge);
+                            let hh = (1.6 + 2.0 * phase) * (1.0 + 0.35 * surge);
+                            let alpha =
+                                (phase * 4.0).min(1.0) * (1.0 - phase) * (0.42 + 0.25 * surge);
+                            props.push_waterfall_quad(
+                                center - cam_right * hw + Vec3::Y * hh,
+                                center + cam_right * hw + Vec3::Y * hh,
+                                center + cam_right * hw - Vec3::Y * hh,
+                                center - cam_right * hw - Vec3::Y * hh,
+                                cam_fwd,
+                                cam_fwd,
+                                cam_fwd,
+                                cam_fwd,
+                                [0.0, 0.0],
+                                [1.0, 0.0],
+                                [1.0, 1.0],
+                                [0.0, 1.0],
+                                0.92,
+                                alpha,
+                            );
+                        }
+                        for &(xz, base_y, rgb) in &self.fernbank_zone_beacons {
+                            props.push_zone_beacon(xz, base_y, rgb, t_s);
+                        }
+                    }
+                    draw_waterfall = props.waterfall_vertex_count() > 0;
                 }
-                if props.waterfall_vertex_count() > 0 {
+                let draw_fluid_particles = self
+                    .fluid_particles
+                    .as_ref()
+                    .is_some_and(|fp| fp.has_render_pipeline());
+                if draw_waterfall || draw_fluid_particles {
                     let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-                        label: Some("Fernbank translucent waterfall curtain"),
+                        label: Some("Fernbank translucent waterfall curtain, particles & beacons"),
                         color_attachments: &[Some(RenderPassColorAttachment {
                             view: &scene.color,
                             depth_slice: None,
@@ -1789,16 +2649,49 @@ impl Renderer {
                         }),
                         ..Default::default()
                     });
-                    props.upload_and_draw(
-                        d,
-                        q,
-                        &mut pass,
-                        clip,
-                        eye,
-                        sky.light,
-                        time as f32,
-                        self.fernbank_flood_surge,
-                    );
+                    if draw_waterfall
+                        && let Some(props) = &mut self.world_props
+                    {
+                        props.upload_and_draw(
+                            d,
+                            q,
+                            &mut pass,
+                            clip,
+                            eye,
+                            sky.light,
+                            time as f32,
+                            self.fernbank_flood_surge,
+                        );
+                    }
+                    if let Some(fp) = &self.fluid_particles {
+                        let cam_right = orientation
+                            .row(0)
+                            .truncate()
+                            .try_normalize()
+                            .unwrap_or(Vec3::X)
+                            .to_array();
+                        let cam_up = orientation
+                            .row(1)
+                            .truncate()
+                            .try_normalize()
+                            .unwrap_or(Vec3::Y)
+                            .to_array();
+                        let sun_dir = sky
+                            .light
+                            .try_normalize()
+                            .unwrap_or(Vec3::new(0.45, 0.80, 0.39).normalize())
+                            .to_array();
+                        fp.encode_draw(
+                            &mut pass,
+                            q,
+                            clip.to_cols_array_2d(),
+                            cam_right,
+                            cam_up,
+                            sun_dir,
+                            self.format,
+                            TextureFormat::Depth32Float,
+                        );
+                    }
                 }
             }
             self.surface.outline(
@@ -1857,6 +2750,42 @@ impl Renderer {
                         if pressed & VAULT != 0 {
                             let guard_origin = game.player.position + Vec3::Y * 1.25 + aim_dir * 0.55;
                             vfx.spawn_parry_sparks(guard_origin.to_array(), (-aim_dir).to_array());
+                        }
+                        if self.fluid_particles.is_some() && vfx_dt > 0.0 {
+                            self.fernbank_mist_accum += vfx_dt;
+                            if self.fernbank_mist_accum >= 0.075 {
+                                self.fernbank_mist_accum = 0.0;
+                                if vfx.active_tracer_count() < 22
+                                    && eye.distance(Vec3::new(145.5, 18.0, -83.0)) < 165.0
+                                {
+                                    let surge = self.fernbank_flood_surge;
+                                    let t = time as f32;
+                                    let ang = (t * 2.7).rem_euclid(std::f32::consts::TAU);
+                                    let (s, c) = ang.sin_cos();
+                                    let plunge = [
+                                        148.72 + c * (2.4 + 2.2 * surge),
+                                        2.75,
+                                        -78.56 + s * (2.4 + 2.2 * surge),
+                                    ];
+                                    let lip = [
+                                        142.0 + s * 2.1,
+                                        36.5,
+                                        -88.0 + c * 1.5,
+                                    ];
+                                    vfx.spawn_tracer_with_lifetime(
+                                        plunge,
+                                        [c * 0.55, 0.82 + 0.25 * surge, s * 0.55],
+                                        [0.86, 0.96, 1.02],
+                                        0.28 + 0.12 * surge,
+                                    );
+                                    vfx.spawn_tracer_with_lifetime(
+                                        lip,
+                                        [0.58, -0.55, 0.81],
+                                        [0.90, 0.97, 1.04],
+                                        0.24 + 0.10 * surge,
+                                    );
+                                }
+                            }
                         }
                     }
 
@@ -1942,6 +2871,7 @@ impl Renderer {
     ) -> Result<(), String> {
         let (w, h) = (output.width(), output.height());
         let scale = scale([w, h]);
+        self.fernbank_last_scale = scale;
         let mut raw = egui::RawInput {
             time: Some(time),
             screen_rect: Some(egui::Rect::from_min_size(
@@ -1950,10 +2880,16 @@ impl Renderer {
             )),
             ..Default::default()
         };
+        if self.profile == AssetProfile::Fernbank && self.fernbank_show_zone_map {
+            raw.events.append(&mut self.fernbank_ui_events);
+        } else {
+            self.fernbank_ui_events.clear();
+        }
         raw.viewports
             .get_mut(&egui::ViewportId::ROOT)
             .unwrap()
             .native_pixels_per_point = Some(scale);
+        let mut clicked_zone_out: Option<usize> = None;
         let mut ui = self.ui.run_ui(raw, |ui| {
             if world && pins {
                 self.link.paint_pings(ui, game);
@@ -1995,14 +2931,25 @@ impl Renderer {
                         None
                     },
                 };
-                if extras == crate::fernbank_hud::FernbankHudExtras::default() {
-                    crate::fernbank_hud::paint_fernbank_hud(ui, &hud_state);
-                } else {
-                    crate::fernbank_hud::paint_fernbank_hud_with_extras(ui, &hud_state, &extras);
+                let nav = crate::fernbank_hud::FernbankHudNavContext {
+                    player_pos: game.player.position.to_array(),
+                    player_yaw_rad: game.player.yaw,
+                };
+                let hud_out = crate::fernbank_hud::paint_fernbank_hud_with_actions(
+                    ui,
+                    &hud_state,
+                    &extras,
+                    Some(&nav),
+                );
+                if hud_out.clicked_zone.is_some() {
+                    clicked_zone_out = hud_out.clicked_zone;
                 }
             }
             self.link.paint(ui);
         });
+        if clicked_zone_out.is_some() {
+            self.fernbank_clicked_zone = clicked_zone_out;
+        }
         for (id, set) in &ui.textures_delta.set {
             for change in set {
                 self.hud.update_texture(d, q, *id, change);
@@ -2137,8 +3084,19 @@ pub(crate) fn capture(d: &Device, q: &Queue, t: &Texture, path: &Path) -> Result
 
 #[cfg(test)]
 mod tests {
-    use super::{blend_smooth_fov, fernbank_muzzle_ray};
-    use bevy_math::Vec3;
+    use super::{
+        append_fernbank_fluid_flux_lagoon_palms, blend_smooth_fov,
+        fernbank_fluid_flux_boat_placements, fernbank_fluid_flux_waterfall_rock_placements,
+        fernbank_fluid_particle_emitters, fernbank_muzzle_ray,
+    };
+    use crate::fernbank_world_population::is_road_or_track_corridor;
+    use crate::fernbank_world_props::{CookedMeshId, FernbankWorldPropsPass};
+    use crate::showcase_draw::look_at;
+    use bevy_math::{Mat4, Vec3, proj};
+    use foreplay_render::fluid_particles_gpu::{
+        FluidParticleKind, FluidParticlesConfig, FluidParticlesGpu,
+    };
+    use wgpu::*;
 
     #[test]
     fn fernbank_muzzle_ray_is_normalized_and_forward_offset() {
@@ -2151,6 +3109,257 @@ mod tests {
         let (origin_3p, dir_3p) = fernbank_muzzle_ray(eye, look, player, false);
         assert!((dir_3p.length() - 1.0).abs() < 1e-5);
         assert!(origin_3p.y > player.y + 1.0);
+    }
+
+    #[test]
+    fn fernbank_fluid_flux_placements_and_emitters_cover_waterfall_and_lagoon() {
+        let rocks = fernbank_fluid_flux_waterfall_rock_placements();
+        assert!(rocks.len() >= 25, "expected crest, ledge & plunge-pool rocks");
+
+        let mut saw_rock1 = false;
+        let mut saw_rock2 = false;
+        let mut saw_river = false;
+        let mut saw_crest = false;
+        let mut saw_mid = false;
+        let mut saw_plunge = false;
+        let overlook_stand = Vec3::new(143.0, 36.0, -98.0);
+
+        let site = crate::fernbank_waterfall::WaterfallCliffSite::fernbank_coastal_overlook();
+        let lip = Vec3::from_array(site.cliff_lip_pos);
+        let outward = Vec3::from_array(site.outward_dir);
+        let lateral_right = Vec3::from_array(site.lateral_right());
+
+        for (cid, mat, _tint) in &rocks {
+            assert!(mat.is_finite(), "rock transform must be finite");
+            let pos = mat.w_axis.truncate();
+            let sx = mat.x_axis.truncate().length();
+            let sy = mat.y_axis.truncate().length();
+            let sz = mat.z_axis.truncate().length();
+            assert!((sx - sy).abs() < 1e-3 && (sy - sz).abs() < 1e-3 && sx >= 1.5);
+            assert!(
+                pos.distance(overlook_stand) > 6.0,
+                "rock at {pos:?} must not obstruct overlook stand"
+            );
+            let rel = (pos - lip).with_y(0.0);
+            let u_local = rel.dot(lateral_right);
+            let w_local = rel.dot(outward);
+            let on_overlook_terrace =
+                (4.7..=10.5).contains(&u_local) && (-13.5..=-6.75).contains(&w_local);
+            let on_launch_spur =
+                (7.4..=10.5).contains(&u_local) && (-6.75..=-0.30).contains(&w_local);
+            assert!(
+                !on_overlook_terrace && !on_launch_spur,
+                "rock at (u={u_local:.2}, w={w_local:.2}) must stay clear of overlook terrace & launch spur"
+            );
+            match cid {
+                CookedMeshId::FluidFluxRevealRock1 => saw_rock1 = true,
+                CookedMeshId::FluidFluxRevealRock2 => saw_rock2 = true,
+                CookedMeshId::FluidFluxRiverRock => saw_river = true,
+                _ => panic!("unexpected mesh id in waterfall rock list: {cid:?}"),
+            }
+            if pos.y > 34.0 {
+                saw_crest = true;
+            } else if pos.y > 10.0 {
+                saw_mid = true;
+            } else {
+                saw_plunge = true;
+            }
+        }
+        assert!(saw_rock1 && saw_rock2 && saw_river);
+        assert!(saw_crest && saw_mid && saw_plunge);
+
+        let boats_t0 = fernbank_fluid_flux_boat_placements(-0.08, 0.0);
+        let boats_t1 = fernbank_fluid_flux_boat_placements(-0.08, 1.2);
+        assert_eq!(boats_t0.len(), 3);
+        for ((m0, _), (m1, _)) in boats_t0.iter().zip(&boats_t1) {
+            assert!(m0.is_finite() && m1.is_finite());
+            assert!((m0.w_axis.y - (-0.08)).abs() < 0.25);
+            assert!((m0.w_axis.y - m1.w_axis.y).abs() > 1e-4, "boats must heave over time");
+        }
+
+        let mut palms = Vec::new();
+        append_fernbank_fluid_flux_lagoon_palms(&mut palms, -0.08, |_x, _z| 1.45);
+        assert!(!palms.is_empty());
+        for (cid, mat, _tint) in &palms {
+            assert_eq!(*cid, CookedMeshId::FluidFluxPalm);
+            assert!(mat.is_finite());
+            let p = mat.w_axis.truncate();
+            assert!(p.y >= -0.08 + 0.25);
+            assert!(!is_road_or_track_corridor(p.x, p.z));
+        }
+
+        let emitters = fernbank_fluid_particle_emitters(-0.08);
+        let has_kind = |target: FluidParticleKind| {
+            let code = target as u32;
+            emitters
+                .iter()
+                .any(|e| e.flags[1] == code || e.flags[2] == code)
+        };
+        assert!(has_kind(FluidParticleKind::WaterfallMist));
+        assert!(has_kind(FluidParticleKind::PlungeSpray));
+        assert!(has_kind(FluidParticleKind::SurfFoam));
+        assert!(has_kind(FluidParticleKind::WadeSplash));
+    }
+
+    #[test]
+    fn fernbank_fluid_particles_hdr_indirect_draw_validates_on_metal() {
+        let instance = Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
+            power_preference: PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            ..Default::default()
+        }))
+        .expect("Metal/wgpu adapter should be available");
+        let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
+            label: Some("Fernbank FluidParticles HDR validation device"),
+            ..Default::default()
+        }))
+        .expect("wgpu device should initialize");
+
+        let emitters = fernbank_fluid_particle_emitters(-0.08);
+        let cfg = FluidParticlesConfig {
+            particle_count: 8_192,
+            water_level_y: -0.08,
+            ..Default::default()
+        };
+        let mut fp = FluidParticlesGpu::new(&device, cfg, &emitters);
+        fp.init_render_pipeline(&device, TextureFormat::Rgba16Float, TextureFormat::Depth32Float);
+        assert!(fp.has_render_pipeline());
+
+        let mut props = FernbankWorldPropsPass::new(
+            &device,
+            TextureFormat::Rgba16Float,
+            TextureFormat::Depth32Float,
+        )
+        .expect("props pass should compile");
+        let ff_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../port_mounts/fernbank/props");
+        if ff_dir.is_dir() {
+            props.load_cooked_props_from_dir(&device, &ff_dir);
+            for (cid, model, tint) in fernbank_fluid_flux_waterfall_rock_placements() {
+                props.push_cooked_instance(cid, model, tint, None);
+            }
+            for (model, tint) in fernbank_fluid_flux_boat_placements(-0.08, 0.5) {
+                props.push_cooked_instance(CookedMeshId::FluidFluxBoat, model, tint, None);
+            }
+        }
+        props.push_waterfall_quad(
+            Vec3::new(140.0, 36.0, -88.0),
+            Vec3::new(144.0, 36.0, -88.0),
+            Vec3::new(144.0, 2.5, -78.0),
+            Vec3::new(140.0, 2.5, -78.0),
+            Vec3::Z,
+            Vec3::Z,
+            Vec3::Z,
+            Vec3::Z,
+            [0.0, 0.0],
+            [1.0, 0.0],
+            [1.0, 1.0],
+            [0.0, 1.0],
+            0.8,
+            0.9,
+        );
+
+        let color_view = device
+            .create_texture(&TextureDescriptor {
+                label: Some("Fernbank fluid particles test HDR color"),
+                size: Extent3d {
+                    width: 64,
+                    height: 64,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Rgba16Float,
+                usage: TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        let depth_view = device
+            .create_texture(&TextureDescriptor {
+                label: Some("Fernbank fluid particles test depth"),
+                size: Extent3d {
+                    width: 64,
+                    height: 64,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Depth32Float,
+                usage: TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+
+        let eye = Vec3::new(143.0, 37.5, -98.0);
+        let look = Vec3::new(148.72, 12.0, -78.56);
+        let orientation = look_at(Vec3::ZERO, look - eye);
+        let clip = proj::perspective(60.0_f32.to_radians(), 1.0, 0.065, 2250.0)
+            * orientation
+            * Mat4::from_translation(-eye);
+        let cam_right = orientation.row(0).truncate().normalize().to_array();
+        let cam_up = orientation.row(1).truncate().normalize().to_array();
+        let sun_dir = Vec3::new(0.45, 0.80, 0.39).normalize().to_array();
+
+        let guard = device.push_error_scope(ErrorFilter::Validation);
+        fp.upload_uniforms(&queue, 1.0 / 60.0);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        fp.encode_step(&mut encoder);
+        {
+            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                label: Some("Fernbank HDR translucent + FluidParticles test pass"),
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: &color_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: Operations {
+                        load: LoadOp::Clear(Color::BLACK),
+                        store: StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                    view: &depth_view,
+                    depth_ops: Some(Operations {
+                        load: LoadOp::Clear(1.0),
+                        store: StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            props.upload_and_draw(
+                &device,
+                &queue,
+                &mut pass,
+                clip,
+                eye,
+                Vec3::from_array(sun_dir),
+                0.5,
+                0.0,
+            );
+            fp.encode_draw(
+                &mut pass,
+                &queue,
+                clip.to_cols_array_2d(),
+                cam_right,
+                cam_up,
+                sun_dir,
+                TextureFormat::Rgba16Float,
+                TextureFormat::Depth32Float,
+            );
+        }
+        queue.submit([encoder.finish()]);
+        let _ = device.poll(PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(5)),
+        });
+        assert!(
+            pollster::block_on(guard.pop()).is_none(),
+            "FluidParticlesGpu HDR encode_draw + FluidFlux props must validate cleanly on Metal"
+        );
     }
 
     #[test]
