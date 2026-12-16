@@ -20,6 +20,8 @@ pub mod debugger;
 pub mod ai_harness;
 pub mod polyamour_model;
 pub mod threejs_studio;
+pub mod canvas_dock;
+pub mod living_world_dock;
 
 use egui::{Id, WidgetText};
 use egui_dock::{DockState, NodeIndex, TabViewer};
@@ -49,6 +51,7 @@ pub enum EditorTab {
     AiHarness,
     PolyamourModel,
     ThreeJsStudio,
+    UniversalToolkit,
 }
 
 impl EditorTab {
@@ -75,6 +78,7 @@ impl EditorTab {
             Self::AiHarness => "AI Harness",
             Self::PolyamourModel => "Model (Polyamour 3D)",
             Self::ThreeJsStudio => "Three.js Studio (3JSE)",
+            Self::UniversalToolkit => "Universal Toolkit",
         }
     }
 }
@@ -118,6 +122,7 @@ pub fn build_default_dock_state() -> DockState<EditorTab> {
             EditorTab::NodeSignalsGroups,
             EditorTab::History,
             EditorTab::FeelSpec,
+            EditorTab::UniversalToolkit,
         ],
     );
 
@@ -185,6 +190,15 @@ impl TabViewer for EditorTabViewer<'_> {
             EditorTab::AiHarness => ai_harness::show(self.app, ui),
             EditorTab::PolyamourModel => polyamour_model::show(self.app, ui),
             EditorTab::ThreeJsStudio => threejs_studio::show(self.app, ui),
+            EditorTab::UniversalToolkit => {
+                let cmds = self
+                    .app
+                    .toolkit_panel
+                    .ui(ui, &self.app.session.tree.active_scene);
+                for cmd in cmds {
+                    self.app.execute_command(cmd);
+                }
+            }
         }
     }
 }

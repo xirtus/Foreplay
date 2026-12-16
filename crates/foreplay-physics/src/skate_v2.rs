@@ -2477,4 +2477,279 @@ mod tests {
         assert!(slide_rig.slip.is_sliding);
         assert!(slide_rig.rider_vel.length() < grip_rig.rider_vel.length() - 1.0);
     }
+
+    fn assert_skate_invariants(rig: &SkateRigV2, env: &SkateEnvironment, frame: usize) {
+        assert!(
+            rig.rider_pos.is_finite()
+                && rig.rider_vel.is_finite()
+                && rig.rider_yaw.is_finite()
+                && rig.crouch_depth.is_finite()
+                && rig.balance_meter.is_finite()
+                && rig.board.position.is_finite()
+                && rig.board.orientation.is_finite()
+                && rig.board.linear_velocity.is_finite()
+                && rig.front_foot_target.is_finite()
+                && rig.back_foot_target.is_finite(),
+            "non-finite skate state detected at frame {frame}"
+        );
+        let min_board_y = env.ground_y + DECK_RIDE_HEIGHT * 0.5 - 1e-4;
+        assert!(
+            rig.board.position.y >= min_board_y,
+            "board penetrated ground at frame {frame}: y={} < {min_board_y}",
+            rig.board.position.y
+        );
+        assert!(
+            rig.rider_pos.y >= env.ground_y - 1e-4,
+            "rider CoM penetrated ground at frame {frame}: y={}",
+            rig.rider_pos.y
+        );
+    }
+
+    fn gauntlet_step_input(frame: usize, rig: &SkateRigV2) -> SkateInput {
+        match frame {
+            // Phase 1: Push acceleration from standstill along +Z.
+            0..=79 => SkateInput {
+                push: true,
+                ..neutral_input()
+            },
+            // Phase 2: Crouch-load + Kickflip air trick (auto-catch + clean land).
+            80..=95 => SkateInput {
+                right_stick: Vec2::new(0.0, -0.85),
+                ..neutral_input()
+            },
+            96 => SkateInput {
+                right_stick: Vec2::new(-0.68, 0.72),
+                ..neutral_input()
+            },
+            97..=219 => neutral_input(),
+            // Phase 3: Build speed, Ollie onto rail, balance along grind, exit cleanly.
+            220..=259 => SkateInput {
+                push: true,
+                ..neutral_input()
+            },
+            260..=273 => SkateInput {
+                right_stick: Vec2::new(0.0, -0.85),
+                ..neutral_input()
+            },
+            274 => SkateInput {
+                right_stick: Vec2::new(0.0, 0.85),
+                ..neutral_input()
+            },
+            275..=469 => {
+                if rig.state == SkateState::Grinding {
+                    SkateInput {
+                        left_stick: Vec2::new(-rig.balance_meter.clamp(-1.0, 1.0), 0.0),
+                        ..neutral_input()
+                    }
+                } else {
+                    neutral_input()
+                }
+            }
+            // Phase 4: Carving / turn grip (spans across frame-500 rollback boundary).
+            470..=509 => SkateInput {
+                push: true,
+                left_stick: Vec2::new(0.45, 0.0),
+                ..neutral_input()
+            },
+            510..=549 => SkateInput {
+                push: true,
+                left_stick: Vec2::new(-0.45, 0.0),
+                ..neutral_input()
+            },
+            // Phase 5: Manual balance hold + clean release.
+            550..=564 => SkateInput {
+                push: true,
+                ..neutral_input()
+            },
+            565..=634 => {
+                let corr = -rig.balance_meter * 0.12;
+                SkateInput {
+                    right_stick: Vec2::new(0.0, -0.36 + corr),
+                    ..neutral_input()
+                }
+            }
+            635..=659 => neutral_input(),
+            // Phase 6: 180° ground revert spin.
+            660..=669 => SkateInput {
+                push: true,
+                ..neutral_input()
+            },
+            670 => SkateInput {
+                revert: true,
+                ..neutral_input()
+            },
+            671..=709 => neutral_input(),
+            // Phase 7: High-speed push + Ollie + intentional 90° sideways air spin -> bail handoff.
+            710..=809 => SkateInput {
+                push: true,
+                ..neutral_input()
+            },
+            810..=823 => SkateInput {
+                right_stick: Vec2::new(0.0, -0.85),
+                ..neutral_input()
+            },
+            824 => SkateInput {
+                right_stick: Vec2::new(0.0, 0.85),
+                ..neutral_input()
+            },
+            825..=899 => {
+                if rig.state == SkateState::Airborne {
+                    SkateInput {
+                        left_stick: Vec2::new(1.0, 0.0),
+                        ..neutral_input()
+                    }
+                } else {
+                    neutral_input()
+                }
+            }
+            900..=999 => neutral_input(),
+            _ => neutral_input(),
+        }
+    }
+
+    #[test]
+    fn skate3_1000_frame_deterministic_replay_rollback_oracle_gauntlet() {
+        const TOTAL_FRAMES: usize = 1000;
+        const ROLLBACK_FRAME: usize = 500;
+
+        let mut env = SkateEnvironment::default();
+        env.rails.push(GrindRail::segment(
+            Vec3::new(0.0, 0.65, 11.0),
+            Vec3::new(0.0, 0.65, 22.0),
+            0.10,
+        ));
+
+        let mut rig_a = SkateRigV2::new(Vec3::ZERO, FootStance::Regular);
+        let mut recorded_inputs = Vec::with_capacity(TOTAL_FRAMES);
+        let mut digests_a = Vec::with_capacity(TOTAL_FRAMES);
+        let mut snapshot_500: Option<SkateRigV2> = None;
+
+        // Telemetry flags confirming every maneuver in the gauntlet occurred.
+        let mut max_push_speed = 0.0_f32;
+        let mut saw_carve_turn_with_grip = false;
+        let mut saw_ollie_trigger = false;
+        let mut saw_kickflip_land = false;
+        let mut saw_rail_grind = false;
+        let mut saw_grind_exit = false;
+        let mut saw_manual_state = false;
+        let mut saw_manual_land = false;
+        let mut saw_revert_land = false;
+        let mut bail_handoff_opt: Option<BailImpulseHandoff> = None;
+        let mut ragdoll_opt: Option<ActiveRagdollRig> = None;
+
+        for frame in 0..TOTAL_FRAMES {
+            if frame == ROLLBACK_FRAME {
+                snapshot_500 = Some(rig_a.clone());
+            }
+
+            let input = gauntlet_step_input(frame, &rig_a);
+            recorded_inputs.push(input);
+            let ev = rig_a.step_120hz(&input, &env);
+            assert_skate_invariants(&rig_a, &env, frame);
+            digests_a.push(rig_a.state_digest());
+
+            if frame < 80 {
+                max_push_speed = max_push_speed.max(rig_a.rider_vel.length());
+            }
+            if (470..550).contains(&frame)
+                && rig_a.rider_yaw.abs() > 0.15
+                && !rig_a.slip.is_sliding
+            {
+                saw_carve_turn_with_grip = true;
+            }
+            if ev.triggered_trick == Some(SkateTrick::Ollie) {
+                saw_ollie_trigger = true;
+            }
+            if ev.landed_trick == Some(SkateTrick::Kickflip) {
+                saw_kickflip_land = true;
+            }
+            if rig_a.state == SkateState::Grinding {
+                saw_rail_grind = true;
+            }
+            if ev.landed_trick == Some(SkateTrick::FiftyFiftyGrind) {
+                saw_grind_exit = true;
+            }
+            if rig_a.state == SkateState::Manual {
+                saw_manual_state = true;
+            }
+            if ev.landed_trick == Some(SkateTrick::Manual) {
+                saw_manual_land = true;
+            }
+            if ev.landed_trick == Some(SkateTrick::Revert) {
+                saw_revert_land = true;
+            }
+            if let Some(handoff) = ev.bail_handoff
+                && bail_handoff_opt.is_none()
+            {
+                let mut ragdoll = ActiveRagdollRig::new(rig_a.board.position);
+                handoff.apply_to_ragdoll(&mut ragdoll);
+                bail_handoff_opt = Some(handoff);
+                ragdoll_opt = Some(ragdoll);
+            }
+        }
+
+        // 1. Verify all 7 gauntlet maneuvers executed cleanly.
+        assert!(
+            max_push_speed > 4.0,
+            "push acceleration should exceed 4.0 m/s, got {max_push_speed}"
+        );
+        assert!(
+            saw_carve_turn_with_grip,
+            "carving phase must turn with urethane grip"
+        );
+        assert!(saw_ollie_trigger, "gauntlet must trigger an Ollie");
+        assert!(saw_kickflip_land, "gauntlet must land a Kickflip cleanly");
+        assert!(saw_rail_grind, "gauntlet must snap into rail grind");
+        assert!(saw_grind_exit, "gauntlet must exit rail grind cleanly");
+        assert!(saw_manual_state && saw_manual_land, "gauntlet must hold and land a Manual");
+        assert!(saw_revert_land, "gauntlet must execute a 180° Revert");
+        assert_eq!(rig_a.stance, FootStance::Fakie);
+
+        let handoff = bail_handoff_opt.expect("high-speed sideways landing must trigger bail handoff");
+        assert_eq!(rig_a.state, SkateState::Bailed);
+        assert_eq!(handoff.reason, BailReason::SidewaysLanding);
+        assert!(handoff.linear_impulse.length() > 150.0);
+
+        let ragdoll = ragdoll_opt.expect("ragdoll must receive bail handoff");
+        assert!(ragdoll.root_velocity.is_finite());
+        assert!(ragdoll.root_velocity.length() > 1.5);
+        assert!(
+            ragdoll.joints[HumanoidSegment::Pelvis.index()]
+                .angular_velocity
+                .length()
+                > 1.0
+        );
+
+        // 2. Bit-exact determinism: independent Run B produces identical digests on all 1,000 frames.
+        let mut rig_b = SkateRigV2::new(Vec3::ZERO, FootStance::Regular);
+        for (frame, input) in recorded_inputs.iter().enumerate() {
+            rig_b.step_120hz(input, &env);
+            assert_skate_invariants(&rig_b, &env, frame);
+            assert_eq!(
+                rig_b.state_digest(),
+                digests_a[frame],
+                "independent run diverged at frame {frame}"
+            );
+        }
+        assert_eq!(rig_a.state_digest(), rig_b.state_digest());
+        assert_eq!(rig_a.tick, TOTAL_FRAMES as u64);
+
+        // 3. Mid-run snapshot + rollback at frame 500 + replay 500..1000 produces bit-exact frame-1000 digest.
+        let mut rolled_back = snapshot_500.expect("snapshot captured at frame 500");
+        assert_eq!(rolled_back.tick, ROLLBACK_FRAME as u64);
+        for frame in ROLLBACK_FRAME..TOTAL_FRAMES {
+            rolled_back.step_120hz(&recorded_inputs[frame], &env);
+            assert_skate_invariants(&rolled_back, &env, frame);
+            assert_eq!(
+                rolled_back.state_digest(),
+                digests_a[frame],
+                "rollback replay diverged at frame {frame}"
+            );
+        }
+        assert_eq!(
+            rolled_back.state_digest(),
+            digests_a[TOTAL_FRAMES - 1],
+            "frame-1000 digest after rollback at frame 500 must be bit-exact"
+        );
+    }
 }

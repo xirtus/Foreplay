@@ -3,19 +3,82 @@
 //! plus Godot 4 `CharacterBody3D::move_and_slide`, 2D physics server, raycasts,
 //! Area3D triggers, and 3D constraints.
 
+pub mod active_ragdoll_locomotion;
+pub mod aerial_armor;
+pub mod chaos_flesh_vehicles_fluids;
+pub mod chaos_fracture;
 pub mod character_controller;
+pub mod chemistry_recall;
+pub mod conservative;
+pub mod crush_collapse;
+pub mod destruction_cloth_crush;
+pub mod euphoria_ragdoll;
+pub mod expedition;
+pub mod free_climb_ik;
+pub mod grab_and_time;
+pub mod ipc;
+pub mod magnus;
+pub mod mover2;
+pub mod parkour_climb;
 pub mod rapier_backend;
 pub mod server_2d;
+pub mod skate;
+pub mod skate_v2;
+pub mod spinner_drone_ecb;
+pub mod traversal;
 pub mod trimesh_convex;
+pub mod vehicle;
+pub mod vehicle_demolition;
+pub mod xtricky_snow;
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, RwLock};
 use bevy_math::Vec3;
 use foreplay_ir::{NodeId, PhysicsBackend};
 
+pub use aerial_armor::{
+    AerialFlightController, FlightEnvironment, FlightFeelSpec, FlightInput, FlightMode,
+    FlightTelemetry, TankFeelSpec, TankInput, TankStepOutput, TrackedTankDynamics,
+};
+pub use chaos_flesh_vehicles_fluids::*;
+pub use chaos_fracture::{
+    CollapseReceipt, FractureDebrisChunk, StructuralMaterial, StructuralPiece,
+    StructuralStressGraph,
+};
+pub use chemistry_recall::{
+    CellCoord, ChemistryCell, ChemistryEvent, ChemistryGrid, ChemistryMaterial,
+    CompositeAssemblyProperties, ElectricShockDome, Element, ElementalInteractionSolver,
+    FrozenIcePlatform, RECALL_MAX_TICKS, RecallCancelBehavior, RecallCancelOutcome,
+    RecallHistoryRing, RecallMode, RecallSample, RecallWorldCoordinator, ThermalUpdraft,
+    WeldAssemblyGraph, WeldBodySpec, WeldError, WeldJoint,
+};
+pub use destruction_cloth_crush::*;
 pub use character_controller::{
     CharacterBody2DController, CharacterBody3DController, KinematicSlideCollision2D,
     KinematicSlideCollision3D,
+};
+pub use euphoria_ragdoll::{
+    ActiveRagdollController, ActiveRagdollReceipt, BalanceState, LIMB_COUNT, PdMuscleConfig,
+    RagdollLimbId, RagdollLimbState,
+};
+pub use grab_and_time::{
+    DisabledRotationAxes, GrabError, GrabHandleFeelSpec, GrabInput, GrabOwnershipToken,
+    GrabReconcileResult, GrabReleaseReason, GrabRotationAxis, GrabStepResult,
+    ReplicatedGrabHandle, ServerGrabArbiter, ServerGrabSnapshot, TimeBubble,
+    TimeDilationController, TimeDilationFeelSpec, TimeEntityConfig, TimeStepSummary,
+};
+pub use mover2::{
+    forward_from_yaw, yaw_from_xz, ActiveLayeredMove, AnimNextEvalContext, AnimNextEvalOutput,
+    AnimNextTrait, AnimNextTraitStack, GaitBlendWeights, InertialBlendOutput, LayeredMove,
+    LayeredMoveStack, MixMode, MoverAuxState, MoverController, MoverEvent, MoverEventBuffer,
+    MoverFeelSpec, MoverInput, MoverModeId, MoverStepOutput, MoverSyncState, ProposedMove,
+    TransitionEval, MAX_ANIM_TRAITS, MAX_LAYERED_MOVES, MAX_MOVER_EVENTS,
+};
+pub use parkour_climb::{
+    ClimbActionResult, ClimbFeelSpec, ClimbInput, ClimbState, CornerTransitionKind,
+    FreeClimbController, GrappleFeelSpec, GrappleInput, GrapplePendulumSolver, GrappleState,
+    SwimController, SwimFeelSpec, SwimInput, SwimMode, SwimStepOutput, WallProbeResult,
+    WaterVolume,
 };
 pub use rapier_backend::{
     BodyStateSnapshot3D, BodyType, HotswapPhysicsBridge3D, JointConfig2D, JointConfig3D,
@@ -24,9 +87,25 @@ pub use rapier_backend::{
     RigidBodyConfig2D, RigidBodyConfig3D, ShapeConfig2D, ShapeConfig3D, ShapeHit2D, ShapeHit3D,
 };
 pub use server_2d::{CharacterBody2D, Collider2D, PhysicsBody2D, PhysicsServer2D, RayHit2D, StaticRect2D};
+pub use spinner_drone_ecb::{
+    EcbCollisionOutcome, EcbDiamond, KiteDroneController, KiteDroneFeelSpec, KiteDroneInput,
+    KiteDroneSnapshot, KiteDroneState, KiteDroneTelemetry, LedgeGrabContext, LedgeGrabResult,
+    LedgeSide, LedgeSweetspotBox, SableSpinnerFeelSpec, SableSpinnerInput, SableSpinnerRig,
+    SableSpinnerSnapshot, SableSpinnerTelemetry, SmashAttackSpec, SmashDiConfig,
+    SmashDiKnockback, SmashHitSolution, SmashHitstunTracker, StageLedge2D, StagePlatform2D,
+};
 pub use trimesh_convex::{
     closest_point_on_triangle, gjk_intersects, ContactManifold3D, ConvexHullCollider3D,
     RagdollBone, RagdollBoneId, RagdollRig3D, TriMeshCollider3D,
+};
+pub use vehicle::{
+    BurnoutBoostAndTakedown, BurnoutBoostConfig, BurnoutBoostTelemetry, BurnoutDriveContext,
+    DirtbikeFeelSpec, DirtbikeInput, DirtbikeLandingCheck, DirtbikeLandingQuality,
+    DirtbikeRollbackSnapshot, DirtbikeStepOutput, DirtbikeWheelConfig, DirtbikeWheelState,
+    LeadVehicleObservation, NearMissObservation, PowertrainStepOutput, RaycastVehicle,
+    TakedownContactInput, TakedownEvaluation, TakedownOutcome, TrafficIdmConfig,
+    TrafficVehicleFollower, TransmissionGearbox, TwoWheelDirtbikeRig, VehicleFeelSpec,
+    VehicleInput, VehicleRollbackSnapshot, WheelConfig, WheelState,
 };
 
 /// 3D collision shape for broad-phase and narrow-phase queries.
@@ -469,7 +548,7 @@ fn ray_intersect_aabb(from: Vec3, dir: Vec3, min: Vec3, max: Vec3) -> Option<(f3
             let inv_d = 1.0 / d;
             let mut t1 = (mi - p) * inv_d;
             let mut t2 = (ma - p) * inv_d;
-            let mut n = if inv_d < 0.0 {
+            let n = if inv_d < 0.0 {
                 let mut v = Vec3::ZERO; v[i] = 1.0; v
             } else {
                 let mut v = Vec3::ZERO; v[i] = -1.0; v
@@ -477,7 +556,6 @@ fn ray_intersect_aabb(from: Vec3, dir: Vec3, min: Vec3, max: Vec3) -> Option<(f3
 
             if t1 > t2 {
                 std::mem::swap(&mut t1, &mut t2);
-                n = -n;
             }
 
             if t1 > tmin {

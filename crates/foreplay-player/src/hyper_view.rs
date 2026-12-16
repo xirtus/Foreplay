@@ -1,0 +1,4684 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Desktop project mount and interactive source-level inspection. A cold boot
+//! starts at the configured menu level. Direct level selection is a developer
+//! convenience and never contributes to story completion or quest progress.
+use crate::{
+    hyper_draw::{self, Renderer},
+    hyper_keys::Keys,
+    hyper_preferences::Preferences,
+};
+use egui::{Align2, Color32, FontFamily, FontId, Rect, pos2, vec2};
+use foreplay_fps::voyager_port::{
+    VoyagerWeaponArchetype, VoyagerWeaponController, VoyagerWeaponEvent, VoyagerWeaponInput,
+};
+use foreplay_physics::expedition::Mode;
+use foreplay_platform::save_slot::SaveSlot;
+use foreplay_player::{
+    asset_profile::{AssetProfile, AssetResolver},
+    fernbank_locomotion::FernbankLocomotionExt,
+    hyper::{
+        Project,
+        session::{Campaign, Command},
+    },
+};
+use foreplay_sim::fernbank_encounter::{
+    DEFAULT_LOOT_PICKUP_RADIUS_M, EncounterError, EncounterEvent, EncounterInput,
+    EnemyAiBehavior, FernbankEncounterDirector, GatherNode, StrikeKind,
+};
+use foreplay_sim::social_economy::AlertnessTier;
+
+const FERNBANK_ENCOUNTER_SEED: u64 = 0xFE4B_A001;
+const VOYAGER_DEFAULT_RESERVE_AMMO: u32 = 120;
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
+use wgpu::{Device, Queue, Texture, TextureFormat};
+use winit::keyboard::KeyCode;
+
+const PLAYTEST_BUG_DUMP_SCHEMA: &str = "foreplay.playtest_bug_dump/1";
+const PLAYTEST_BUG_DUMP_DIR: &str = "/tmp/foreplay-bugdumps";
+
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    const OFFSET_BASIS: u64 = 0xcbf29ce484222325;
+    const PRIME: u64 = 0x00000100000001b3;
+    let mut hash = OFFSET_BASIS;
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(PRIME);
+    }
+    hash
+}
+
+fn redact_unix_user_prefix(input: &str, prefix: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(idx) = rest.find(prefix) {
+        out.push_str(&rest[..idx]);
+        let after_prefix = &rest[idx + prefix.len()..];
+        let next_slash = after_prefix.find('/').unwrap_or(after_prefix.len());
+        out.push_str("<HOME>");
+        rest = &after_prefix[next_slash..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn redact_home_path(path: &Path) -> String {
+    let mut text = path.to_string_lossy().into_owned();
+    if let Ok(home) = std::env::var("HOME") {
+        let trimmed = home.trim_end_matches('/');
+        if !trimmed.is_empty() {
+            text = text.replace(trimmed, "<HOME>");
+        }
+    }
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        let trimmed = profile.trim_end_matches(['\\', '/']);
+        if !trimmed.is_empty() {
+            text = text.replace(trimmed, "<HOME>");
+        }
+    }
+    text = redact_unix_user_prefix(&text, "/Users/");
+    text = redact_unix_user_prefix(&text, "/home/");
+    text
+}
+
+struct PlaytestBugDumpInput<'a> {
+    profile: &'a str,
+    scene: &'a str,
+    sim_tick: u64,
+    game_digest: u64,
+    player_pos: [f32; 3],
+    first_person: bool,
+    golden_style: bool,
+    recent_inputs_count: usize,
+    mount_path: &'a Path,
+}
+
+fn canonical_bug_dump_bytes(input: &PlaytestBugDumpInput<'_>, redacted_mount: &str) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(128);
+    buf.extend_from_slice(PLAYTEST_BUG_DUMP_SCHEMA.as_bytes());
+    buf.push(0);
+    buf.extend_from_slice(input.profile.as_bytes());
+    buf.push(0);
+    buf.extend_from_slice(input.scene.as_bytes());
+    buf.push(0);
+    buf.extend_from_slice(&input.sim_tick.to_le_bytes());
+    buf.extend_from_slice(&input.game_digest.to_le_bytes());
+    for coord in input.player_pos {
+        let bits = if coord == 0.0 {
+            0.0_f32.to_bits()
+        } else {
+            coord.to_bits()
+        };
+        buf.extend_from_slice(&bits.to_le_bytes());
+    }
+    buf.push(u8::from(input.first_person));
+    buf.push(u8::from(input.golden_style));
+    buf.extend_from_slice(&(input.recent_inputs_count as u64).to_le_bytes());
+    buf.extend_from_slice(redacted_mount.as_bytes());
+    buf
+}
+
+fn build_playtest_bug_dump_json(input: &PlaytestBugDumpInput<'_>) -> (String, serde_json::Value) {
+    let redacted_mount = redact_home_path(input.mount_path);
+    let canonical = canonical_bug_dump_bytes(input, &redacted_mount);
+    let state_digest_hex = format!("{:016x}", fnv1a_64(&canonical));
+    let payload = serde_json::json!({
+        "schema": PLAYTEST_BUG_DUMP_SCHEMA,
+        "profile": input.profile,
+        "scene": input.scene,
+        "sim_tick": input.sim_tick,
+        "state_digest_hex": state_digest_hex,
+        "player_pos": input.player_pos,
+        "first_person": input.first_person,
+        "golden_style": input.golden_style,
+        "recent_inputs_count": input.recent_inputs_count,
+        "redacted_mount": redacted_mount,
+    });
+    (state_digest_hex, payload)
+}
+
+fn write_playtest_bug_dump(dir: &Path, input: &PlaytestBugDumpInput<'_>) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("Bug dump dir error: {e}"))?;
+    let (digest_hex, payload) = build_playtest_bug_dump_json(input);
+    let filename = format!(
+        "bugdump_{}_t{}_{}.json",
+        input.profile, input.sim_tick, digest_hex
+    );
+    let out_path = dir.join(filename);
+    let bytes =
+        serde_json::to_vec_pretty(&payload).map_err(|e| format!("Bug dump encode error: {e}"))?;
+    std::fs::write(&out_path, bytes).map_err(|e| format!("Bug dump write error: {e}"))?;
+    Ok(out_path)
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Options {
+    pub profile: AssetProfile,
+    pub overrides: AssetResolver,
+    pub archive: PathBuf,
+    pub root: PathBuf,
+    level: String,
+    arrival: Option<String>,
+    walk: Option<Walk>,
+    vistas: bool,
+    wayfarer: bool,
+    time: String,
+    weather: Option<String>,
+    golden: Option<bool>,
+    isolated: bool,
+    record_inputs: bool,
+    muted: bool,
+}
+/// Auto-discovers `port_mounts/fernbank` relative to CWD or an ancestor repo root
+/// when `fernbank_overrides.json` is present. Only used for `AssetProfile::Fernbank`.
+fn discover_default_fernbank_overrides() -> Option<PathBuf> {
+    let manifest = foreplay_player::asset_profile::OVERRIDE_MANIFEST_FILE;
+    let rel = PathBuf::from("port_mounts/fernbank");
+    if rel.join(manifest).is_file() {
+        return Some(rel);
+    }
+    let cwd = std::env::current_dir().ok()?;
+    for ancestor in cwd.ancestors().skip(1) {
+        let candidate = ancestor.join("port_mounts/fernbank");
+        if candidate.join(manifest).is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+impl Options {
+    pub(crate) fn parse(args: &[String]) -> Result<Self, String> {
+        let get = |name: &str| {
+            args.iter()
+                .position(|a| a == name)
+                .and_then(|i| args.get(i + 1))
+                .filter(|a| !a.starts_with("--"))
+                .cloned()
+        };
+        let has_hyper = args.iter().any(|a| a == "--hyper");
+        let has_fernbank = args.iter().any(|a| a == "--fernbank");
+        if has_hyper && has_fernbank {
+            return Err("Choose either --hyper or --fernbank, not both".into());
+        }
+        let profile = if has_fernbank {
+            AssetProfile::Fernbank
+        } else {
+            AssetProfile::Hyper
+        };
+        let overrides = match profile {
+            AssetProfile::Hyper => {
+                if args.iter().any(|a| a == "--fernbank-overrides") {
+                    return Err("--fernbank-overrides is only valid with --fernbank".into());
+                }
+                AssetResolver::hyper()
+            }
+            AssetProfile::Fernbank => {
+                let flag_present = args.iter().any(|a| a == "--fernbank-overrides");
+                let flag_value = get("--fernbank-overrides");
+                if flag_present && flag_value.is_none() {
+                    return Err("--fernbank-overrides requires a directory path".into());
+                }
+                let override_root = flag_value
+                    .map(PathBuf::from)
+                    .or_else(|| std::env::var_os("FOREPLAY_FERNBANK_OVERRIDES").map(PathBuf::from))
+                    .or_else(discover_default_fernbank_overrides);
+                AssetResolver::fernbank(override_root)?
+            }
+        };
+        let mode_flag = match profile {
+            AssetProfile::Fernbank => "--fernbank",
+            AssetProfile::Hyper => "--hyper",
+        };
+        let archive = get("--mount")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("FOREPLAY_HYPER_ARCHIVE").map(PathBuf::from))
+            .unwrap_or_else(|| PathBuf::from("port_mounts/port-archives/hyper-gamedev-suite"));
+        let native = archive.join("motion/native");
+        let root = get("--hyper-source")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("FOREPLAY_HYPER_ROOT").map(PathBuf::from))
+            .or_else(|| {
+                native
+                    .join("manifest.json")
+                    .is_file()
+                    .then(|| native.clone())
+            })
+            .or_else(|| {
+                let base = PathBuf::from(std::env::var_os("HOME")?)
+                    .join("Library/Application Support/com.epicgames.eglv2/FabLibrary");
+                let mut candidates = std::fs::read_dir(base)
+                    .ok()?
+                    .flatten()
+                    .map(|p| p.path())
+                    .filter(|p| p.join("GDS_Core.uproject").is_file());
+                let candidate = candidates.next()?;
+                candidates.next().is_none().then_some(candidate)
+            })
+            .ok_or(
+                "Build the native bank or pass --hyper-source with your local GDS project folder",
+            )?;
+        if root == native && native.join("manifest.json").is_file() {
+            if native.is_symlink() {
+                return Err("The native bank must be local to this archive".into());
+            }
+        } else if !root.join("GDS_Core.uproject").is_file() {
+            return Err("Missing GDS_Core.uproject in supplied project".into());
+        }
+        Ok(Self {
+            profile,
+            overrides,
+            archive,
+            root,
+            level: get(mode_flag).unwrap_or_else(|| "menu".into()),
+            arrival: get("--arrival"),
+            walk: Walk::parse(args)?,
+            wayfarer: args.iter().any(|arg| arg == "--wayfarer"),
+            record_inputs: args.iter().any(|arg| arg == "--record-inputs"),
+            vistas: args.iter().any(|arg| arg == "--vistas"),
+            time: get("--time").unwrap_or_else(|| "showcase".into()),
+            weather: get("--weather"),
+            golden: match get("--style").as_deref() {
+                Some("golden") => Some(true),
+                Some("project") => Some(false),
+                None if !args.iter().any(|a| a == "--style") => None,
+                _ => return Err("Hyper style must be golden or project".into()),
+            },
+            muted: args.iter().any(|a| a == "--mute"),
+            isolated: args
+                .iter()
+                .any(|a| matches!(a.as_str(), "--gallery" | "--frames" | "--movie")),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Page {
+    Intro,
+    Walks,
+    Vistas,
+    Treasure,
+    Wayfarer,
+    Home,
+    Play,
+    Settings,
+    Credits,
+    Game,
+    Pause,
+    Destinations,
+    Chart,
+    Load,
+    Save,
+}
+impl Page {
+    fn labels(self) -> &'static [&'static str] {
+        match self {
+            Page::Home => &["Play", "Settings", "Credits", "Quit"],
+            Page::Play => &[
+                "New Game",
+                "Resume",
+                "Load Game",
+                "Browse Games",
+                "Host Game",
+            ],
+            Page::Load | Page::Save => &["Quick save", "Journey 1", "Journey 2", "Journey 3"],
+            Page::Pause => &[
+                "Return to game",
+                "World map",
+                "Save game",
+                "Load game",
+                "Settings",
+                "Character",
+                "Main menu",
+            ],
+            _ => &[],
+        }
+    }
+}
+#[path = "hyper_loading.rs"]
+pub(crate) mod loading;
+#[path = "hyper_movie.rs"]
+pub(crate) mod movie;
+#[path = "hyper_notices.rs"]
+mod notices;
+#[path = "hyper_passage.rs"]
+mod passage;
+#[path = "hyper_slots.rs"]
+mod slots;
+#[path = "hyper_tour.rs"]
+mod tour;
+#[path = "hyper_treasure_view.rs"]
+mod treasure;
+#[path = "hyper_vistas.rs"]
+mod vistas;
+#[path = "hyper_walk_menu.rs"]
+mod walks;
+#[path = "hyper_wayfarer.rs"]
+mod wayfarer;
+use tour::{Tour, Walk};
+pub(crate) struct View {
+    passage: passage::Passage,
+    preview: Option<loading::Preview>,
+    entered_loading: bool,
+    cut: Option<hyper_draw::Lens>,
+    scene_device: (Device, Queue, TextureFormat),
+    slots: slots::Slots,
+    inspect: crate::hyper_inspect::Inspect,
+    gestures: crate::hyper_actor::actions::Wheel,
+    widgets: crate::hyper_widgets::Widgets,
+    hit: Option<usize>,
+    chart: Option<crate::hyper_chart::Chart>,
+    story: crate::hyper_story::Story,
+    game: Campaign,
+    renderer: Renderer,
+    keys: Keys,
+    config: Options,
+    project: Project,
+    page: Page,
+    return_to: Page,
+    selection: usize,
+    prefs: Preferences,
+    body_request: Option<(u32, bool)>,
+    album: vistas::Album,
+    chest: treasure::Preview,
+    book: wayfarer::Book,
+    section: usize,
+    remap: bool,
+    tab_hit: Option<usize>,
+    tour: Option<Tour>,
+    sound: Option<Box<crate::hyper_audio::Sound>>,
+    zoom: f32,
+    started: Instant,
+    last: Instant,
+    dt: f64,
+    notice: Option<(Instant, String)>,
+    pub quit: bool,
+    cursor: Option<[f32; 2]>,
+    right_drag: bool,
+    mouse_look_captured: bool,
+    recent_inputs_count: usize,
+    fernbank_loco: FernbankLocomotionExt,
+    fernbank_encounter: FernbankEncounterDirector,
+    fernbank_guard_held: bool,
+    fernbank_combat_pose: crate::fernbank_enemies::PlayerCombatPoseState,
+    fernbank_micro: Box<crate::fernbank_micro_realism::FernbankMicroRealism>,
+    fernbank_step_dist: f32,
+    fernbank_next_foot: crate::fernbank_micro_realism::FootSide,
+    fernbank_waterfall_site: crate::fernbank_waterfall::WaterfallCliffSite,
+    fernbank_flood_pulse: crate::fernbank_waterfall::FloodPulseState,
+    fernbank_waterfall_mesh: crate::fernbank_waterfall::WaterfallCascadeMesh,
+    fernbank_waterfall_emit_accum: f32,
+    voyager_weapon: VoyagerWeaponController,
+    voyager_ads: bool,
+    voyager_trigger_held: bool,
+    pub initialized: bool,
+}
+impl View {
+    pub(crate) fn new(
+        d: &Device,
+        q: &Queue,
+        fmt: TextureFormat,
+        mut config: Options,
+    ) -> Result<Self, String> {
+        if config.wayfarer && config.vistas
+            || config.walk.is_some_and(|w| w.wayfarer() != config.wayfarer)
+        {
+            return Err(
+                "Select --wayfarer only with a Wayfarer walk. Vistas require the showcase.".into(),
+            );
+        }
+        let project = Project::mount(&config.archive)?;
+        if let Some(mode) = config.walk {
+            if config.arrival.is_some() || !matches!(config.level.as_str(), "showcase" | "menu") {
+                return Err("For guided walks, omit other levels and arrivals".into());
+            }
+            if mode.standalone() {
+                config.level = mode.start().into();
+            } else {
+                config.arrival = Some(project.resolve(mode.start())?.to_string());
+                config.level = "showcase".into();
+            }
+        }
+        let id = project.resolve(&config.level)?;
+        let menu = id == project.menu;
+        // Resolve the actual menu game mode before preloading its playable target.
+        if menu {
+            let boot = project.instantiate(id)?;
+            println!(
+                "Startup {}   {} actors",
+                boot.scene.name, boot.counts.actors
+            );
+        }
+        let mut game = Campaign::open(
+            &config.archive,
+            &project,
+            if menu { project.showcase } else { id },
+            config.arrival.as_deref(),
+        )?;
+        if config.wayfarer {
+            game.enable_wayfarer(&project)?;
+        } else if config.walk.is_none() || config.walk == Some(Walk::Progression) {
+            game.enable_player_level_clock()?;
+        }
+        let mut keys = Keys::load(&config.archive)?;
+        let mut prefs =
+            Preferences::open(config.isolated, game.tuning.min_zoom, game.tuning.max_zoom);
+        if let Some(style) = config.golden {
+            prefs.live.options.golden = style;
+        }
+        if let Err(e) = keys.configure(&prefs.live.keys) {
+            eprintln!("Restoring default keyboard bindings. {e}");
+            prefs.live.keys.clear();
+        }
+        keys.settings(&prefs.live.options);
+        keys.walking = prefs.live.options.walk;
+        let mut renderer = Renderer::prepared_with_overrides(
+            d,
+            q,
+            fmt,
+            &config.archive,
+            &config.root,
+            &game,
+            prefs.live.options.golden,
+            &config.overrides,
+        )?;
+        renderer
+            .sky
+            .configure(&config.time, config.weather.as_deref())?;
+        let tour = if let Some(mode) = config.walk {
+            Some(Tour::load(mode, &project, || {
+                let mut game =
+                    Campaign::open(&config.archive, &project, id, config.arrival.as_deref())?;
+                if config.wayfarer {
+                    game.enable_wayfarer(&project)?;
+                } else if mode == Walk::Progression {
+                    game.enable_player_level_clock()?;
+                }
+                Ok(game)
+            })?)
+        } else {
+            None
+        };
+        let mut widgets = crate::hyper_widgets::Widgets::load(&config.archive, &renderer.ui)?;
+        widgets.set_profile(config.profile);
+        println!(
+            "Menu {:?}, {:?}, settings {:?}",
+            widgets.menu_entries(),
+            widgets.play_entries(),
+            widgets.settings_entries()
+        );
+        let sound = if config.muted {
+            None
+        } else {
+            let mut audio = Box::new(crate::hyper_audio::Sound::load(&config.archive)?);
+            if config.wayfarer {
+                audio.add_chime();
+            }
+            if config.profile == AssetProfile::Fernbank {
+                audio.enable_fernbank_soundscape();
+            }
+            Some(audio)
+        };
+        let chart = game
+            .atlas
+            .as_ref()
+            .map(|a| crate::hyper_chart::Chart::load(&config.archive, &renderer.ui, a))
+            .transpose()?;
+        let story = crate::hyper_story::Story::load(&config.archive, &renderer.ui)?;
+        let mut slots = slots::Slots::new(config.isolated, config.wayfarer);
+        if !config.isolated {
+            slots.read(&game);
+        }
+        let fernbank_waterfall_site =
+            crate::fernbank_waterfall::WaterfallCliffSite::fernbank_coastal_overlook();
+        let fernbank_flood_pulse = crate::fernbank_waterfall::FloodPulseState::default();
+        let fernbank_waterfall_mesh = crate::fernbank_waterfall::WaterfallCascadeMesh::generate(
+            &fernbank_waterfall_site,
+            &fernbank_flood_pulse,
+            16,
+            6,
+        );
+        let mut view = Self {
+            passage: Default::default(),
+            preview: None,
+            entered_loading: false,
+            cut: None,
+            scene_device: (d.clone(), q.clone(), fmt),
+            slots,
+            inspect: crate::hyper_inspect::Inspect::load(&config.archive)?,
+            gestures: Default::default(),
+            story,
+            chart,
+            sound,
+            widgets,
+            hit: None,
+            game,
+            renderer,
+            keys,
+            config,
+            project,
+            page: if menu { Page::Intro } else { Page::Game },
+            return_to: Page::Home,
+            selection: 0,
+            zoom: prefs.live.options.zoom,
+            prefs,
+            body_request: None,
+            album: Default::default(),
+            chest: Default::default(),
+            book: Default::default(),
+            section: 0,
+            remap: false,
+            tab_hit: None,
+            tour,
+            started: Instant::now(),
+            last: Instant::now(),
+            dt: 0.,
+            notice: None,
+            quit: false,
+            cursor: None,
+            right_drag: false,
+            mouse_look_captured: false,
+            recent_inputs_count: 0,
+            fernbank_loco: FernbankLocomotionExt::new(),
+            fernbank_encounter: FernbankEncounterDirector::default_fernbank_zone(
+                FERNBANK_ENCOUNTER_SEED,
+            ),
+            fernbank_guard_held: false,
+            fernbank_combat_pose: crate::fernbank_enemies::PlayerCombatPoseState::new(),
+            fernbank_micro: Box::new(crate::fernbank_micro_realism::FernbankMicroRealism::new()),
+            fernbank_step_dist: 0.0,
+            fernbank_next_foot: crate::fernbank_micro_realism::FootSide::Left,
+            fernbank_waterfall_site,
+            fernbank_flood_pulse,
+            fernbank_waterfall_mesh,
+            fernbank_waterfall_emit_accum: 0.0,
+            voyager_weapon: VoyagerWeaponController::new(
+                VoyagerWeaponArchetype::Carbine,
+                VOYAGER_DEFAULT_RESERVE_AMMO,
+            ),
+            voyager_ads: false,
+            voyager_trigger_held: false,
+            initialized: false,
+        };
+        if !menu && view.config.wayfarer && view.tour.is_none() {
+            view.open_book(true);
+        }
+        if view.config.vistas {
+            if view.config.walk.is_some() || !menu || view.config.arrival.is_some() {
+                return Err(
+                    "Launch --vistas from the showcase menu without another walk or arrival".into(),
+                );
+            }
+            view.switch(Page::Vistas);
+        }
+        view.sync_body(true);
+        view.anchor_fernbank_starter_camp();
+        view.zoom = view
+            .zoom
+            .clamp(view.game.tuning.min_zoom, view.game.tuning.max_zoom);
+        println!(
+            "Arrival {}   {:?}   {} player starts",
+            view.game.arrival().title,
+            view.game.player.position,
+            view.game.counts().starts
+        );
+        Ok(view)
+    }
+    pub(crate) fn closing(&mut self) {
+        self.renderer.link.leave();
+        if let Err(e) = self.prefs.persist() {
+            eprintln!("{e}");
+        }
+    }
+    fn tell(&mut self, s: impl Into<String>) {
+        self.notice = Some((Instant::now(), s.into()))
+    }
+    fn anchor_fernbank_starter_camp(&mut self) {
+        if self.config.profile != AssetProfile::Fernbank {
+            return;
+        }
+        let player_pos = self.game.player.position;
+        let fwd = bevy_math::Vec3::from_array(self.fernbank_forward_xz());
+        let floor = &self.game.floor;
+        crate::fernbank_enemies::anchor_starter_camp_around_player(
+            &mut self.fernbank_encounter,
+            player_pos,
+            fwd,
+            |x, z, ref_y| {
+                let y = floor.floor(x, z, ref_y + 4.0);
+                if y.is_finite() { y } else { ref_y }
+            },
+        );
+    }
+    fn spawn_fernbank_enemy_burst(
+        &mut self,
+        origin: bevy_math::Vec3,
+        color: [f32; 3],
+        rays: usize,
+    ) {
+        for i in 0..rays {
+            let ang = (i as f32 / rays.max(1) as f32) * std::f32::consts::TAU;
+            let (s, c) = ang.sin_cos();
+            let dir = bevy_math::Vec3::new(c * 0.85, 0.35 + 0.15 * (i % 2) as f32, s * 0.85)
+                .normalize_or_zero();
+            self.renderer.spawn_fernbank_tracer(origin, dir, color);
+        }
+    }
+    fn step_fernbank_environment(&mut self, dt_s: f32) {
+        use crate::fernbank_micro_realism::{
+            FootSide, MicroRealismInput, SurfaceBurstKind, SurfaceMaterial,
+        };
+        let pos = self.game.player.position;
+        let vel = self.game.player.velocity;
+        let horiz_speed = vel.x.hypot(vel.z);
+        let grounded = self.game.player.mode == Mode::Grounded;
+        let game_time = self.game.tick as f64 / 120.0;
+        let sky_sample = self.renderer.sky.sample(game_time);
+        let rain_intensity = sky_sample.wet.clamp(0.0, 1.0);
+
+        let sea_level = self
+            .game
+            .water_surface_at(pos)
+            .or_else(|| self.game.water.map(|(_, h, _)| h));
+        let ground_y = {
+            let y = self.game.floor.floor(pos.x, pos.z, pos.y + 1.5);
+            if y.is_finite() { y } else { pos.y }
+        };
+        let water_depth_m = sea_level
+            .filter(|&wy| pos.y <= wy + 0.35)
+            .map_or(0.0, |wy| (wy - ground_y).max(0.0));
+        let underwater = sea_level.is_some_and(|wy| pos.y + 1.45 < wy);
+
+        // Estimate local terrain normal via finite-difference height samples.
+        let eps = 0.45;
+        let hx_p = self.game.floor.floor(pos.x + eps, pos.z, pos.y + 1.5);
+        let hx_m = self.game.floor.floor(pos.x - eps, pos.z, pos.y + 1.5);
+        let hz_p = self.game.floor.floor(pos.x, pos.z + eps, pos.y + 1.5);
+        let hz_m = self.game.floor.floor(pos.x, pos.z - eps, pos.y + 1.5);
+        let ground_normal = if hx_p.is_finite()
+            && hx_m.is_finite()
+            && hz_p.is_finite()
+            && hz_m.is_finite()
+        {
+            let dx = (hx_p - hx_m) / (2.0 * eps);
+            let dz = (hz_p - hz_m) / (2.0 * eps);
+            bevy_math::Vec3::new(-dx, 1.0, -dz)
+                .try_normalize()
+                .unwrap_or(bevy_math::Vec3::Y)
+                .to_array()
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+
+        let elev_above_sea = sea_level.map_or(pos.y, |wy| pos.y - wy);
+        let base_surface = if ground_normal[1] < 0.78 || elev_above_sea > 18.0 {
+            SurfaceMaterial::Rock
+        } else if elev_above_sea < 1.35 {
+            SurfaceMaterial::WetSand
+        } else if elev_above_sea < 2.6 {
+            SurfaceMaterial::DrySand
+        } else {
+            SurfaceMaterial::Grass
+        };
+        let in_puddle = rain_intensity > 0.35 && water_depth_m <= 0.03 && ground_normal[1] > 0.92;
+        let surface = SurfaceMaterial::classify(base_surface, water_depth_m, in_puddle);
+
+        // Footstep cadence for both micro-realism footprints/splashes and live modal audio.
+        let mut foot_plant = None;
+        if grounded && horiz_speed > 0.35 {
+            self.fernbank_step_dist += horiz_speed * dt_s;
+            if self.fernbank_step_dist >= 0.92 {
+                self.fernbank_step_dist -= 0.92;
+                let foot = self.fernbank_next_foot;
+                self.fernbank_next_foot = match foot {
+                    FootSide::Left => FootSide::Right,
+                    FootSide::Right => FootSide::Left,
+                };
+                foot_plant = Some(foot);
+                let wet_sand = water_depth_m > 0.01
+                    || matches!(
+                        surface,
+                        SurfaceMaterial::WetSand
+                            | SurfaceMaterial::ShallowWater
+                            | SurfaceMaterial::Puddle
+                    )
+                    || rain_intensity > 0.25;
+                if let Some(sound) = &mut self.sound {
+                    sound.trigger_fernbank_footstep(wet_sand);
+                }
+            }
+        } else if !grounded {
+            self.fernbank_step_dist = 0.0;
+        }
+
+        // Advance mountain flood pulse and compute waterfall proximity.
+        self.fernbank_flood_pulse.update(dt_s);
+        let plunge_pos = bevy_math::Vec3::from_array(self.fernbank_waterfall_site.plunge_pool_pos);
+        let lip_pos = bevy_math::Vec3::from_array(self.fernbank_waterfall_site.cliff_lip_pos);
+        let wf_dist = pos.distance(plunge_pos).min(pos.distance(lip_pos));
+        let waterfall_proximity = (1.0 - (wf_dist / 32.0)).clamp(0.0, 1.0);
+
+        let micro_input = MicroRealismInput {
+            dt: dt_s,
+            position: pos.to_array(),
+            velocity: vel.to_array(),
+            yaw_rad: self.game.player.yaw,
+            ground_normal,
+            water_depth_m,
+            surface,
+            grounded,
+            sprinting: grounded && horiz_speed > 5.2,
+            sliding: self.fernbank_loco.slide_ticks_remaining > 0,
+            wingsuiting: self.fernbank_loco.wingsuit_active,
+            rain_intensity,
+            sun_exposure: (sky_sample.day * (1.0 - rain_intensity * 0.7)).clamp(0.0, 1.0),
+            waterfall_proximity,
+            foot_plant,
+            sprint_cut: false,
+            camera_submerged: underwater,
+        };
+        self.fernbank_micro.step(&micro_input);
+
+        // Spawn real 3D HDR splash, drip, and surface kick-up bursts into fernbank_vfx_pass.
+        for splash in self.fernbank_micro.splash_events().to_vec() {
+            let origin = bevy_math::Vec3::from_array(splash.position) + bevy_math::Vec3::Y * 0.06;
+            let rays = (usize::from(splash.particle_count) / 10).clamp(2, 5);
+            for i in 0..rays {
+                let ang = (i as f32 / rays as f32) * std::f32::consts::TAU + game_time as f32;
+                let (s, c) = ang.sin_cos();
+                let dir = bevy_math::Vec3::new(
+                    c * splash.radial_speed_mps,
+                    splash.upward_speed_mps.max(0.6),
+                    s * splash.radial_speed_mps,
+                )
+                .normalize_or_zero();
+                self.renderer.spawn_fernbank_tracer_with_lifetime(
+                    origin,
+                    dir,
+                    [1.35, 1.85, 2.05],
+                    0.16,
+                );
+            }
+        }
+        for drip in self.fernbank_micro.drip_events().to_vec() {
+            let origin = bevy_math::Vec3::from_array(drip.position);
+            let dir = bevy_math::Vec3::from_array(drip.velocity)
+                .try_normalize()
+                .unwrap_or(bevy_math::Vec3::NEG_Y);
+            self.renderer.spawn_fernbank_tracer_with_lifetime(
+                origin,
+                dir,
+                [0.95, 1.38, 1.72],
+                0.08,
+            );
+        }
+        for burst in self.fernbank_micro.surface_bursts().to_vec() {
+            let origin = bevy_math::Vec3::from_array(burst.position) + bevy_math::Vec3::Y * 0.04;
+            let base_dir = bevy_math::Vec3::from_array(burst.direction)
+                .try_normalize()
+                .unwrap_or(bevy_math::Vec3::Y);
+            let tint = match burst.kind {
+                SurfaceBurstKind::SandSprayPuff | SurfaceBurstKind::DustMoteCloud => {
+                    [1.48, 1.22, 0.80]
+                }
+                SurfaceBurstKind::WetSandClump => [0.92, 0.78, 0.56],
+                SurfaceBurstKind::GravelPebbleScatter => [1.12, 1.08, 1.02],
+                SurfaceBurstKind::GrassBladeFlick => [0.78, 1.38, 0.64],
+                SurfaceBurstKind::WoodDustThud => [1.24, 0.96, 0.68],
+            };
+            self.renderer
+                .spawn_fernbank_tracer_with_lifetime(origin, base_dir, tint, 0.12);
+        }
+
+        // Continuously emit live waterfall ribbon & plunge-pool mist/spray particles into fernbank_vfx_pass.
+        self.fernbank_waterfall_emit_accum += dt_s;
+        let emit_interval = if self.fernbank_flood_pulse.active {
+            0.055
+        } else {
+            0.095
+        };
+        if self.fernbank_waterfall_emit_accum >= emit_interval {
+            self.fernbank_waterfall_emit_accum -= emit_interval;
+            let budget = if self.fernbank_flood_pulse.active {
+                6
+            } else {
+                3
+            };
+            let particles = self.fernbank_waterfall_mesh.emit_waterfall_particles(
+                &self.fernbank_waterfall_site,
+                &self.fernbank_flood_pulse,
+                game_time as f32,
+                budget,
+            );
+            for p in particles {
+                let origin = bevy_math::Vec3::from_array(p.position);
+                let dir = bevy_math::Vec3::from_array(p.velocity)
+                    .try_normalize()
+                    .unwrap_or(bevy_math::Vec3::NEG_Y);
+                let hdr_scale = 1.15 + 0.65 * self.fernbank_flood_pulse.surge_intensity();
+                let color = [
+                    p.tint_rgba[0] * hdr_scale,
+                    p.tint_rgba[1] * hdr_scale,
+                    p.tint_rgba[2] * hdr_scale,
+                ];
+                self.renderer
+                    .spawn_fernbank_tracer_with_lifetime(origin, dir, color, 0.24);
+            }
+        }
+
+        // Update live procedural Fernbank coastal soundscape beds.
+        if let Some(sound) = &mut self.sound {
+            let shore_prox = sea_level
+                .map_or(0.25, |wy| (1.0 - ((pos.y - wy).abs() / 45.0)).clamp(0.0, 1.0))
+                .max(waterfall_proximity);
+            let wind_speed_mps = 3.5
+                + rain_intensity * 14.0
+                + if self.fernbank_loco.wingsuit_active {
+                    self.fernbank_loco.wingsuit_airspeed.max(18.0)
+                } else {
+                    vel.length() * 0.4
+                };
+            sound.update_fernbank_soundscape(
+                shore_prox,
+                rain_intensity,
+                wind_speed_mps,
+                underwater,
+                self.fernbank_loco.wingsuit_active,
+            );
+        }
+    }
+    fn capture_playtest_bug_dump_to(&self, dir: &Path) -> Result<PathBuf, String> {
+        let profile = match self.config.profile {
+            AssetProfile::Hyper => "hyper",
+            AssetProfile::Fernbank => "fernbank",
+        };
+        let scene = self
+            .game
+            .arrivals
+            .get(self.game.current)
+            .map(|a| a.title.as_str())
+            .unwrap_or(self.config.level.as_str());
+        let input = PlaytestBugDumpInput {
+            profile,
+            scene,
+            sim_tick: u64::from(self.game.tick),
+            game_digest: self.game.digest(),
+            player_pos: self.game.player.position.to_array(),
+            first_person: self.game.player.first_person,
+            golden_style: self.prefs.live.options.golden,
+            recent_inputs_count: self.recent_inputs_count,
+            mount_path: &self.config.archive,
+        };
+        write_playtest_bug_dump(dir, &input)
+    }
+    fn switch(&mut self, p: Page) {
+        self.book.pending = None;
+        self.renderer.link.ping_cancel();
+        self.renderer.link.chat_cancel();
+        self.inspect.close();
+        self.gestures.cancel();
+        if p == Page::Home
+            && let Some(s) = &mut self.sound
+        {
+            s.reset();
+        }
+        if p == Page::Home {
+            self.renderer.link.leave();
+            self.renderer.follow = None;
+        }
+        if self.page == Page::Settings
+            && p != Page::Settings
+            && let Err(e) = self.prefs.persist()
+        {
+            self.tell(e);
+        }
+        if let Some(sound) = &mut self.sound {
+            sound.click();
+        }
+        self.hit = None;
+        self.tab_hit = None;
+        self.remap = false;
+        let p = if p == Page::Chart && self.chart.is_none() {
+            Page::Destinations
+        } else {
+            p
+        };
+        self.page = p;
+        self.selection = if p == Page::Destinations {
+            self.game
+                .current
+                .min(self.game.counts().starts.saturating_sub(1))
+        } else if p == Page::Chart {
+            self.chart.as_mut().unwrap().reset();
+            crate::hyper_chart::Chart::nearest(&self.game)
+        } else {
+            0
+        };
+        self.keys.clear();
+        self.dt = 0.;
+        self.started = Instant::now();
+        self.last = self.started;
+        self.right_drag = false;
+        self.mouse_look_captured = false;
+        self.voyager_ads = false;
+        self.voyager_trigger_held = false;
+        self.fernbank_guard_held = false;
+    }
+    fn fernbank_live_gameplay(&self) -> bool {
+        self.config.profile == AssetProfile::Fernbank
+            && self.page == Page::Game
+            && self.game.play.walking()
+            && self.tour.is_none()
+    }
+    fn fernbank_forward_xz(&self) -> [f32; 3] {
+        let yaw = self.game.player.yaw;
+        [yaw.sin(), 0.0, -yaw.cos()]
+    }
+    fn fernbank_look_dir(&self) -> bevy_math::Vec3 {
+        let yaw = self.game.player.yaw;
+        let pitch = self.game.player.pitch;
+        let cos_p = pitch.cos();
+        bevy_math::Vec3::new(yaw.sin() * cos_p, pitch.sin(), -yaw.cos() * cos_p)
+            .normalize_or_zero()
+    }
+    fn handle_voyager_weapon_events(&mut self, events: Vec<VoyagerWeaponEvent>) {
+        for event in events {
+            match event {
+                VoyagerWeaponEvent::Fired {
+                    recoil_kick_deg, ..
+                } => {
+                    let origin = self.game.player.position;
+                    let look = self.fernbank_look_dir();
+                    let right = look
+                        .cross(bevy_math::Vec3::Y)
+                        .try_normalize()
+                        .unwrap_or(bevy_math::Vec3::X);
+                    let muzzle_origin = if self.game.player.first_person {
+                        origin + bevy_math::Vec3::Y * 1.62 + look * 0.55 + right * 0.14
+                            - bevy_math::Vec3::Y * 0.10
+                    } else {
+                        origin + bevy_math::Vec3::Y * 1.38 + look * 0.45 + right * 0.22
+                    };
+                    self.renderer
+                        .spawn_fernbank_muzzle_flash(muzzle_origin, look);
+                    self.renderer.spawn_fernbank_tracer(
+                        muzzle_origin + look * 0.40,
+                        look,
+                        [2.85, 2.05, 0.85],
+                    );
+                    self.fernbank_combat_pose.trigger_voyager_recoil();
+                    self.fernbank_micro.trigger_impact(
+                        crate::fernbank_micro_realism::ImpactImpulseKind::Gunshot,
+                        0.45,
+                    );
+                    if let Some(sound) = &mut self.sound {
+                        sound.trigger_fernbank_shot(0);
+                    }
+                    self.game.player.pitch = (self.game.player.pitch
+                        + recoil_kick_deg.y.to_radians())
+                    .clamp(-1.45, 1.45);
+                    let mut best_hit: Option<(foreplay_sim::ids::StableSimId, f32)> = None;
+                    for (&id, enemy) in &self.fernbank_encounter.enemies {
+                        if !enemy.is_alive() {
+                            continue;
+                        }
+                        let to_enemy = bevy_math::Vec3::from_array(enemy.position) - origin;
+                        let along = to_enemy.dot(look);
+                        if along <= 0.0 || along > 65.0 {
+                            continue;
+                        }
+                        let perp = to_enemy - look * along;
+                        let horiz_perp = bevy_math::Vec2::new(perp.x, perp.z).length();
+                        let vert_delta = (enemy.position[1] - origin.y).abs();
+                        if perp.length() <= 1.5 || (horiz_perp <= 1.25 && vert_delta <= 3.0) {
+                            match best_hit {
+                                None => best_hit = Some((id, along)),
+                                Some((_, best_along)) if along < best_along => {
+                                    best_hit = Some((id, along))
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    if let Some((enemy_id, _)) = best_hit
+                        && let Some(enemy) = self.fernbank_encounter.enemies.get_mut(&enemy_id)
+                    {
+                        let dmg = f64::from(self.voyager_weapon.spec.base_damage);
+                        let hit_pos = bevy_math::Vec3::from_array(enemy.position)
+                            + bevy_math::Vec3::Y * 1.15;
+                        enemy.health = (enemy.health - dmg).max(0.0);
+                        if enemy.health <= 0.0 {
+                            enemy.behavior = EnemyAiBehavior::Defeated;
+                            enemy.defense.lower_guard();
+                            self.spawn_fernbank_enemy_burst(hit_pos, [3.1, 1.35, 0.55], 6);
+                            self.tell(format!("Hit    /    Enemy -{dmg:.0} Defeated"));
+                        } else {
+                            enemy.perception.alertness = AlertnessTier::Combat;
+                            enemy.perception.primary_target = Some(self.fernbank_encounter.player.id);
+                            self.spawn_fernbank_enemy_burst(hit_pos, [2.95, 2.15, 0.85], 3);
+                            self.tell(format!("Hit    /    Enemy -{dmg:.0}"));
+                        }
+                    } else {
+                        self.tell(format!(
+                            "Shot    /    Ammo {}/{}",
+                            self.voyager_weapon.total_loaded_rounds(),
+                            self.voyager_weapon.reserve_ammo
+                        ));
+                    }
+                }
+                VoyagerWeaponEvent::DryFire => {
+                    self.tell("Weapon    /    Empty (Press R to Reload)");
+                }
+                VoyagerWeaponEvent::ReloadStarted { tactical, .. } => {
+                    self.tell(if tactical {
+                        "Weapon    /    Reloading (+1 Tactical)"
+                    } else {
+                        "Weapon    /    Reloading"
+                    });
+                }
+                VoyagerWeaponEvent::ReloadCompleted {
+                    mag_rounds,
+                    chambered,
+                    reserve_ammo,
+                    ..
+                } => {
+                    let loaded = mag_rounds + u16::from(chambered);
+                    self.tell(format!("Weapon    /    Loaded {loaded}/{reserve_ammo}"));
+                }
+                VoyagerWeaponEvent::FireModeChanged { .. } | VoyagerWeaponEvent::Overheated => {}
+            }
+        }
+    }
+    fn fernbank_gather_or_craft(&mut self) {
+        let player_pos = self.game.player.position.to_array();
+        self.fernbank_encounter.player.position = player_pos;
+        let mut nearest_node: Option<(foreplay_sim::ids::StableSimId, f32)> = None;
+        for (&id, node) in &self.fernbank_encounter.resource_nodes {
+            if !node.is_ready() {
+                continue;
+            }
+            let dist = bevy_math::Vec3::from_array(node.position)
+                .distance(self.game.player.position);
+            if dist <= node.interact_radius_m {
+                match nearest_node {
+                    None => nearest_node = Some((id, dist)),
+                    Some((_, best)) if dist < best => nearest_node = Some((id, dist)),
+                    _ => {}
+                }
+            }
+        }
+        if let Some((node_id, _)) = nearest_node {
+            match self.fernbank_encounter.gather_resource_node(node_id) {
+                Ok(EncounterEvent::ResourceGathered { kind, quantity, .. }) => {
+                    if let Some(sound) = &mut self.sound {
+                        sound.trigger_fernbank_loot();
+                    }
+                    let material = match kind {
+                        GatherNode::TimberTree => "Timber Log",
+                        GatherNode::IronVein => "Iron Ore",
+                        GatherNode::HealingHerb => "Healing Herb",
+                    };
+                    self.tell(format!("Gather    /    +{quantity} {material}"));
+                }
+                Ok(_) => {
+                    if let Some(sound) = &mut self.sound {
+                        sound.trigger_fernbank_loot();
+                    }
+                    self.tell("Gather    /    +Material");
+                }
+                Err(EncounterError::InsufficientStamina { .. }) => {
+                    self.tell("Gather    /    Low Stamina");
+                }
+                Err(_) => self.tell("Gather    /    Unavailable"),
+            }
+            return;
+        }
+        let mut nearest_bench: Option<(foreplay_sim::ids::StableSimId, f32)> = None;
+        for (&id, wb) in &self.fernbank_encounter.workbenches {
+            let dist = bevy_math::Vec3::from_array(wb.position)
+                .distance(self.game.player.position);
+            if dist <= wb.interact_radius_m {
+                match nearest_bench {
+                    None => nearest_bench = Some((id, dist)),
+                    Some((_, best)) if dist < best => nearest_bench = Some((id, dist)),
+                    _ => {}
+                }
+            }
+        }
+        if let Some((wb_id, _)) = nearest_bench {
+            let ids = self.fernbank_encounter.ids;
+            let recipes = [
+                ids.recipe_iron_longsword,
+                ids.recipe_reinforced_brigandine,
+                ids.recipe_coastal_buckler,
+                ids.recipe_herbal_tonic,
+            ];
+            for recipe_id in recipes {
+                if self
+                    .fernbank_encounter
+                    .enqueue_craft_at_workbench(wb_id, recipe_id, 1)
+                    .is_ok()
+                {
+                    if let Some(sound) = &mut self.sound {
+                        sound.trigger_fernbank_loot();
+                    }
+                    self.tell("Craft    /    Forged Upgrade");
+                    return;
+                }
+            }
+            self.tell("Craft    /    Need Materials");
+            return;
+        }
+        if !self
+            .fernbank_encounter
+            .collect_nearby_loot(DEFAULT_LOOT_PICKUP_RADIUS_M)
+            .is_empty()
+        {
+            if let Some(sound) = &mut self.sound {
+                sound.trigger_fernbank_loot();
+            }
+            self.tell("Gather    /    +Loot");
+            return;
+        }
+        self.tell("Gather    /    No Resource Nearby");
+    }
+    #[allow(dead_code)]
+    pub(crate) fn fernbank_hud_snapshot(
+        &self,
+    ) -> (
+        f32,
+        f32,
+        f32,
+        f32,
+        f32,
+        bool,
+        bool,
+        u16,
+        bool,
+        u32,
+        usize,
+        Option<f32>,
+    ) {
+        let hp = self
+            .fernbank_encounter
+            .player
+            .health(&self.fernbank_encounter.ids) as f32;
+        let max_hp = (100.0 + self.fernbank_encounter.player.max_health_bonus) as f32;
+        let stamina = self.fernbank_encounter.player.stamina() as f32;
+        let max_stamina = self.fernbank_encounter.player.defense.max_stamina as f32;
+        let airspeed = if self.fernbank_loco.wingsuit_active {
+            self.fernbank_loco.wingsuit_airspeed
+        } else {
+            self.game.player.velocity.length()
+        };
+        let wingsuit_active = self.fernbank_loco.wingsuit_active;
+        let first_person = self.game.player.first_person;
+        let ammo_in_mag = self.voyager_weapon.mag_rounds;
+        let chambered = self.voyager_weapon.chambered;
+        let reserve_ammo = self.voyager_weapon.reserve_ammo;
+        let player_pos = self.game.player.position;
+        let mut enemies_alive = 0usize;
+        let mut nearest_enemy: Option<(f32, f32)> = None;
+        for enemy in self.fernbank_encounter.enemies.values() {
+            if !enemy.is_alive() {
+                continue;
+            }
+            enemies_alive += 1;
+            let dist = bevy_math::Vec3::from_array(enemy.position).distance(player_pos);
+            match nearest_enemy {
+                None => nearest_enemy = Some((dist, enemy.health as f32)),
+                Some((best_dist, _)) if dist < best_dist => {
+                    nearest_enemy = Some((dist, enemy.health as f32))
+                }
+                _ => {}
+            }
+        }
+        (
+            hp,
+            max_hp,
+            stamina,
+            max_stamina,
+            airspeed,
+            wingsuit_active,
+            first_person,
+            ammo_in_mag,
+            chambered,
+            reserve_ammo,
+            enemies_alive,
+            nearest_enemy.map(|(_, hp)| hp),
+        )
+    }
+    fn can_capture_mouse_look(&self) -> bool {
+        self.page == Page::Game
+            && self.preview.is_none()
+            && self.passage.confirm.is_none()
+            && !self.inspect.active()
+            && !self.gestures.active()
+            && !self.renderer.link.modal()
+            && !self.renderer.link.chat_active()
+            && !self.renderer.link.pinging()
+            && self.game.play.walking()
+            && !self.game.play.narrative_open()
+            && self.game.play.narrative_actor().is_none()
+            && self.game.play.cinematic().is_none()
+            && self.game.starwheel().is_none()
+    }
+    pub(crate) fn wants_cursor_capture(&self) -> bool {
+        self.mouse_look_captured && self.can_capture_mouse_look()
+    }
+    pub(crate) fn release_cursor_capture(&mut self) {
+        self.mouse_look_captured = false;
+    }
+    pub(crate) fn mouse_motion(&mut self, delta: [f32; 2]) {
+        if !self.wants_cursor_capture() {
+            return;
+        }
+        if !delta[0].is_finite() || !delta[1].is_finite() || (delta[0] == 0. && delta[1] == 0.) {
+            return;
+        }
+        self.take_control();
+        self.keys.mouse(delta);
+    }
+    fn take_control(&mut self) {
+        if self.tour.take().is_some() {
+            self.passage.elapsed = None;
+            self.renderer.link.ping_cancel();
+            self.renderer.follow = None;
+            self.tell("You have control");
+        }
+    }
+    fn section(&mut self, tab: usize) {
+        self.selection = 0;
+        self.section = tab;
+        self.remap = false;
+        self.hit = None;
+        self.tab_hit = None;
+    }
+    fn adjust(&mut self, direction: i32) {
+        if self.section == 3 && self.selection > 0 {
+            self.remap = true;
+            return;
+        }
+        let o = &mut self.prefs.live.options;
+        o.adjust(
+            self.section,
+            self.selection,
+            direction,
+            self.game.tuning.min_zoom,
+            self.game.tuning.max_zoom,
+        );
+        self.keys.settings(o);
+        if self.section == 3 {
+            self.keys.walking = o.walk;
+        }
+        if self.section == 0 && self.selection == 1 {
+            self.zoom = o.zoom;
+        }
+    }
+    // Each pad crossing supersedes the previous appearance. Keep F7 as an
+    // explicit preference and restore it upon starting an unrelated session.
+    fn sync_body(&mut self, reset: bool) {
+        let body = self.game.play.body_request();
+        if reset || self.body_request != body {
+            self.renderer
+                .actor
+                .set_body(body.map_or(self.prefs.live.secondary, |(_, secondary)| secondary));
+            self.body_request = body;
+        }
+    }
+    fn profile(&mut self) {
+        self.renderer
+            .actor
+            .set_body(!self.renderer.actor.is_secondary());
+        self.prefs.live.secondary = self.renderer.actor.is_secondary();
+        if let Err(e) = self.prefs.persist() {
+            self.tell(e);
+            return;
+        }
+        if self.page == Page::Game {
+            self.tell(format!(
+                "Character     /     {}",
+                self.renderer.actor.body_name()
+            ));
+        }
+    }
+    fn has_walks(&self) -> bool {
+        self.game.map == self.project.showcase
+    }
+    fn select(&mut self) -> Result<(), String> {
+        use Page::*;
+        if self.game.visiting() && self.page == Page::Pause && matches!(self.selection, 1..=3 | 6) {
+            self.tell("Use the return door to bring your pack home first");
+            return Ok(());
+        }
+        match (self.page, self.selection) {
+            (Intro, _) => self.switch(Home),
+            (Home, 0) => self.switch(Play),
+            (Home, 1) | (Pause, 4) => {
+                self.return_to = self.page;
+                self.switch(Settings)
+            }
+            (Home, 2) => self.switch(Credits),
+            (Home, 3) => self.quit = true,
+            (Home, 4) if self.has_walks() => self.switch(Walks),
+            (Wayfarer, i) => self.pick_rune(i),
+            (Walks, i) => {
+                if let Err(e) = self.begin_walk(i) {
+                    self.tell(e);
+                }
+            }
+            (Play, 0) => {
+                self.tour = None;
+                self.fernbank_loco.reset();
+                self.fernbank_encounter =
+                    FernbankEncounterDirector::default_fernbank_zone(FERNBANK_ENCOUNTER_SEED);
+                self.fernbank_guard_held = false;
+                self.fernbank_combat_pose.reset();
+                self.fernbank_micro =
+                    Box::new(crate::fernbank_micro_realism::FernbankMicroRealism::new());
+                self.fernbank_step_dist = 0.0;
+                self.fernbank_flood_pulse = crate::fernbank_waterfall::FloodPulseState::default();
+                self.fernbank_waterfall_emit_accum = 0.0;
+                self.voyager_weapon = VoyagerWeaponController::new(
+                    VoyagerWeaponArchetype::Carbine,
+                    VOYAGER_DEFAULT_RESERVE_AMMO,
+                );
+                self.voyager_ads = false;
+                self.voyager_trigger_held = false;
+                self.passage = Default::default();
+                self.renderer.actor.clear_replica();
+                self.zoom = self.prefs.live.options.zoom;
+                self.keys.walking = self.prefs.live.options.walk;
+                self.renderer.reset_residents();
+                if self.game.tick != 0 || self.game.current != 0 && self.config.arrival.is_none() {
+                    self.game = Campaign::open(
+                        &self.config.archive,
+                        &self.project,
+                        self.game.map,
+                        self.config.arrival.as_deref(),
+                    )?;
+                    if self.config.wayfarer {
+                        self.game.enable_wayfarer(&self.project)?;
+                    }
+                }
+                if !self.config.wayfarer {
+                    self.game.enable_player_level_clock()?;
+                }
+                self.sync_body(true);
+                self.anchor_fernbank_starter_camp();
+                if self.config.wayfarer {
+                    self.open_book(true);
+                } else {
+                    self.switch(Game);
+                }
+            }
+            (Play, 1) => self.resume_latest(),
+            (Play, 2) | (Pause, 3) => self.browse(false),
+            (Load | Save, _) => self.choose_slot(),
+            (Play, 3 | 4) if !self.config.wayfarer => {
+                self.renderer.link.menu(self.selection == 4, &self.game)
+            }
+            (Settings, _) => self.adjust(1),
+            (Credits, _) => self.switch(Home),
+            (Pause, 0) => self.switch(Game),
+            (Pause, 1) => self.switch(Chart),
+            (Pause, 2) => self.browse(true),
+            (Pause, 5) => self.profile(),
+            (Pause, 6) if self.game.map != self.project.showcase => self.swap_scene(None)?,
+            (Pause, 6) => self.switch(Home),
+            (Destinations | Chart, i) => {
+                let i = if self.page == Chart {
+                    self.game.atlas.as_ref().unwrap().items[i].arrival
+                } else {
+                    i
+                };
+                self.tour = None;
+                self.fernbank_loco.reset();
+                self.passage = Default::default();
+                self.renderer.follow = None;
+                self.game.step(Command {
+                    arrival: Some(i as u32),
+                    ..Default::default()
+                })?;
+                self.switch(Game);
+                self.notice = None;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    fn back(&mut self) {
+        use Page::*;
+        let next = match self.page {
+            Intro => Home,
+            Home => {
+                self.quit = true;
+                return;
+            }
+            Game if !self.game.play.walking() || self.game.play.narrative_actor().is_some() => {
+                self.keys.key(KeyCode::Backspace, true);
+                self.keys.key(KeyCode::Backspace, false);
+                return;
+            }
+            Game => Pause,
+            Walks | Play | Credits => Home,
+            Vistas => self.return_to,
+            Save if self.slots.confirm.take().is_some() => return,
+            Save | Load | Settings => self.return_to,
+            Pause | Destinations | Chart | Wayfarer | Treasure => Game,
+        };
+        self.switch(next)
+    }
+    /// Winit provides layout-aware text only on key events. Keep drafts
+    /// separate from gameplay taps and let local replication keep ticking.
+    pub(crate) fn keyboard(
+        &mut self,
+        key: KeyCode,
+        down: bool,
+        repeat: bool,
+        text: Option<&str>,
+    ) -> Result<(), String> {
+        if !down {
+            return self.input(key, false);
+        }
+        let active = self.renderer.link.chat_active();
+        if repeat
+            && !active
+            && matches!(key, KeyCode::ArrowUp | KeyCode::ArrowDown)
+            && self.can_capture_mouse_look()
+        {
+            self.take_control();
+            self.keys.key(key, true);
+            return Ok(());
+        }
+        if repeat
+            && (!active
+                || matches!(
+                    key,
+                    KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Tab | KeyCode::Escape
+                ))
+        {
+            return Ok(());
+        }
+        let can_open = !repeat
+            && self.page == Page::Game
+            && self.game.play.walking()
+            && !self.game.play.narrative_open()
+            && !self.gestures.active()
+            && !self.inspect.active()
+            && !self.renderer.link.modal()
+            && self.renderer.link.connected();
+        if (active || can_open) && self.renderer.link.chat_key(key, text, can_open) {
+            if !active {
+                self.renderer.link.ping_cancel();
+                self.take_control();
+                self.keys.clear();
+                self.right_drag = false;
+                self.mouse_look_captured = false;
+            }
+            return Ok(());
+        }
+        if repeat || active {
+            return Ok(());
+        }
+        self.input(key, true)
+    }
+    pub(crate) fn input(&mut self, k: KeyCode, down: bool) -> Result<(), String> {
+        if self.preview.is_some() {
+            return self.preview_input(k, down);
+        }
+        use KeyCode::*;
+        if !down {
+            if k == KeyE && self.config.profile == AssetProfile::Fernbank {
+                self.fernbank_guard_held = false;
+                self.fernbank_combat_pose.trigger_parry_guard(false);
+                self.fernbank_encounter.player_guard_or_parry(false);
+            }
+            if k == KeyZ && self.renderer.link.pinging() {
+                self.renderer.link.ping_key(&self.game, false);
+            }
+            self.keys.key(k, false);
+            if k == KeyT && self.gestures.active() {
+                if let Some(code) = self.gestures.release() {
+                    self.renderer.actor.trigger(code);
+                }
+                self.keys.clear();
+            }
+            return Ok(());
+        }
+        if self.inspect.active() {
+            match k {
+                Escape | KeyR | Backspace => {
+                    self.inspect.close();
+                    self.right_drag = false;
+                    self.hit = None;
+                }
+                Home => self.inspect.reset(),
+                ArrowUp => self.inspect.turn(0., -0.25, 0.),
+                ArrowDown => self.inspect.turn(0., 0.25, 0.),
+                ArrowLeft => self.inspect.turn(-0.35, 0., 0.),
+                ArrowRight => self.inspect.turn(0.35, 0., 0.),
+                Equal | NumpadAdd => self.inspect.turn(0., 0., 1.),
+                Minus | NumpadSubtract => self.inspect.turn(0., 0., -1.),
+                _ => {}
+            }
+            return Ok(());
+        }
+        if self.gate_input(k) {
+            if self.passage.confirm.is_some() {
+                self.mouse_look_captured = false;
+            }
+            return Ok(());
+        }
+        if self.page == Page::Treasure {
+            if self.chest.input(k) {
+                self.back();
+            }
+            return Ok(());
+        }
+        if self.renderer.link.key(k) {
+            return Ok(());
+        }
+        if self.config.wayfarer && self.book_input(k) {
+            return Ok(());
+        }
+        if self.page == Page::Vistas {
+            match k {
+                Escape | Backspace | F8 | Tab => self.back(),
+                ArrowLeft | KeyA | ArrowUp => self.album.advance(-1),
+                ArrowRight | KeyD | ArrowDown | Space => self.album.advance(1),
+                Home => self.album.advance(0),
+                Minus | NumpadSubtract => self.album.zoom(-1.),
+                Equal | NumpadAdd => self.album.zoom(1.),
+                F1 => self.album.clean = !self.album.clean,
+                F3 => self.album.light(),
+                F6 => self.prefs.live.options.golden = !self.prefs.live.options.golden,
+                _ => {}
+            }
+            return Ok(());
+        }
+        if k == F8
+            && self.game.map == self.project.showcase
+            && !self.gestures.active()
+            && !self.renderer.link.connected()
+            && (self.page == Page::Home
+                || self.page == Page::Game
+                    && self.game.play.walking()
+                    && !self.game.play.narrative_open())
+        {
+            self.return_to = self.page;
+            self.notice = None;
+            self.album = Default::default();
+            self.switch(Page::Vistas);
+            return Ok(());
+        }
+        if k == F2 && self.page == Page::Home && self.has_walks() {
+            self.switch(Page::Walks);
+            return Ok(());
+        }
+        if self.gestures.active() {
+            self.gestures.key(k);
+            return Ok(());
+        }
+        if k == KeyR
+            && self.page == Page::Game
+            && self.game.play.walking()
+            && self.game.play.near_treasure()
+            && self.game.play.cinematic().is_none()
+            && self.renderer.residents.treasure_transform().is_some()
+            && !self.renderer.link.connected()
+        {
+            self.chest = Default::default();
+            self.notice = None;
+            self.switch(Page::Treasure);
+            return Ok(());
+        }
+        if k == KeyR
+            && self.page == Page::Game
+            && let Some((id, label)) = self.game.play.inspection()
+        {
+            self.keys.clear();
+            self.right_drag = false;
+            self.mouse_look_captured = false;
+            self.hit = None;
+            self.notice = None;
+            match self.inspect.open(&id, &label) {
+                Ok(false) => self.tell("No local model for this item"),
+                Err(e) => self.tell(e),
+                Ok(true) => {}
+            }
+            return Ok(());
+        }
+        if k == KeyT
+            && self.page == Page::Game
+            && self.game.play.walking()
+            && self.game.player.mode == Mode::Grounded
+        {
+            self.take_control();
+            self.keys.clear();
+            self.gestures.open();
+            self.right_drag = false;
+            self.mouse_look_captured = false;
+            return Ok(());
+        }
+        if self.page == Page::Settings && self.remap {
+            if k != Escape {
+                match self.keys.bind(self.selection - 1, k) {
+                    Ok(keys) => {
+                        self.prefs.live.keys = keys;
+                        self.notice = None;
+                    }
+                    Err(e) => {
+                        self.tell(e);
+                        return Ok(());
+                    }
+                }
+            }
+            self.remap = false;
+            return Ok(());
+        }
+        if self.renderer.link.pinging()
+            && matches!(k, Escape | KeyT | KeyM | Tab | KeyR | KeyI | KeyJ | KeyF)
+        {
+            self.renderer.link.ping_cancel();
+            if k == Escape {
+                return Ok(());
+            }
+        }
+        if k == KeyZ
+            && self.page == Page::Game
+            && self.game.player.mode != Mode::Swimming
+            && self.game.play.walking()
+            && self.game.play.cinematic().is_none()
+            && !self.game.play.narrative_open()
+            && self.game.ping_labels().is_some()
+            && !self.renderer.link.modal()
+            && !self.renderer.link.chat_active()
+        {
+            self.take_control();
+            self.mouse_look_captured = false;
+            self.renderer.link.ping_key(&self.game, true);
+            return Ok(());
+        }
+        if k == Escape {
+            self.mouse_look_captured = false;
+            self.back();
+            return Ok(());
+        }
+        if self.page != Page::Game
+            && matches!(
+                k,
+                ArrowUp | ArrowDown | ArrowLeft | ArrowRight | KeyW | KeyS | KeyA | KeyD | Tab
+            )
+        {
+            self.slots.confirm = None;
+            if let Some(sound) = &mut self.sound {
+                sound.hover();
+            }
+        }
+        if self.page == Page::Settings {
+            let n = self.widgets.settings_count(self.section).max(1);
+            match k {
+                Tab => self.section((self.section + 1) % 5),
+                ArrowUp | KeyW => self.selection = (self.selection + n - 1) % n,
+                ArrowDown | KeyS => self.selection = (self.selection + 1) % n,
+                ArrowLeft | KeyA => self.adjust(-1),
+                ArrowRight | KeyD | Enter | NumpadEnter | Space => self.adjust(1),
+                Backspace if self.section == 3 => {
+                    self.prefs.live.keys.clear();
+                    self.keys.configure(&self.prefs.live.keys)?;
+                    self.tell("Default keys restored");
+                }
+                Backspace => self.back(),
+                _ => {}
+            }
+            return Ok(());
+        }
+        if self.page != Page::Game {
+            let n = if self.page == Page::Walks {
+                walks::count(self.config.wayfarer)
+            } else if self.page == Page::Play && self.config.wayfarer {
+                3
+            } else if self.page == Page::Home && self.has_walks() {
+                self.page.labels().len() + 1
+            } else if self.page == Page::Destinations {
+                self.game.counts().starts
+            } else if self.page == Page::Chart {
+                self.game.atlas.as_ref().unwrap().items.len()
+            } else {
+                self.page.labels().len()
+            }
+            .max(1);
+            match k {
+                ArrowRight | KeyD | ArrowLeft | KeyA
+                    if self.page == Page::Walks && !self.config.wayfarer =>
+                {
+                    self.selection = walks::shift(
+                        self.selection,
+                        if matches!(k, KeyA | ArrowLeft) { -1 } else { 1 },
+                        false,
+                    );
+                }
+                ArrowUp | ArrowLeft | KeyW | KeyA => self.selection = (self.selection + n - 1) % n,
+                ArrowDown | ArrowRight | KeyS | KeyD => self.selection = (self.selection + 1) % n,
+                Tab | PageDown | PageUp if self.page == Page::Walks => {
+                    let delta = if k == PageUp { -1 } else { 1 };
+                    self.selection = if self.config.wayfarer {
+                        walks::extra_shift(self.selection, delta)
+                    } else {
+                        walks::shift(self.selection, delta, true)
+                    };
+                }
+                KeyR if self.page == Page::Chart => {
+                    let chart = self.chart.as_mut().unwrap();
+                    chart.routes = !chart.routes;
+                }
+                KeyL if self.page == Page::Chart => self.chart.as_mut().unwrap().nearby(&self.game),
+                PageDown => self.selection = (self.selection + 10).min(n - 1),
+                PageUp => self.selection = self.selection.saturating_sub(10),
+                Enter | NumpadEnter | Space => self.select()?,
+                Tab if self.page == Page::Chart => self.switch(Page::Destinations),
+                Tab if self.page == Page::Destinations && self.chart.is_some() => {
+                    self.switch(Page::Chart)
+                }
+                Backspace | Tab => self.back(),
+                KeyM if matches!(self.page, Page::Chart | Page::Destinations) => self.back(),
+                Minus | Equal if self.page == Page::Chart => {
+                    self.scroll(if k == Minus { -1. } else { 1. })
+                }
+                _ => {}
+            }
+            if self.page == Page::Chart
+                && matches!(
+                    k,
+                    ArrowDown
+                        | ArrowUp
+                        | ArrowLeft
+                        | ArrowRight
+                        | PageDown
+                        | PageUp
+                        | KeyW
+                        | KeyA
+                        | KeyS
+                        | KeyD
+                )
+            {
+                self.chart
+                    .as_mut()
+                    .unwrap()
+                    .reveal(&self.game, self.selection);
+            }
+        } else {
+            if k != F11 {
+                self.recent_inputs_count = self.recent_inputs_count.saturating_add(1);
+            }
+            match k {
+                ArrowUp | ArrowDown
+                    if self.game.play.narrative_actor().is_some() || !self.game.play.walking() =>
+                {
+                    self.take_control();
+                    let code = if k == ArrowUp {
+                        BracketLeft
+                    } else {
+                        BracketRight
+                    };
+                    self.keys.key(code, true);
+                    self.keys.key(code, false);
+                }
+                ArrowUp | ArrowDown => {
+                    self.take_control();
+                    self.keys.key(k, true);
+                }
+                KeyV => {
+                    if self.game.play.walking() {
+                        self.take_control();
+                        self.game.player.first_person = !self.game.player.first_person;
+                        self.tell(if self.game.player.first_person {
+                            "Camera    /    First-Person (Wide-Angle)"
+                        } else {
+                            "Camera    /    Third-Person"
+                        });
+                    }
+                }
+                KeyB if self.config.profile == AssetProfile::Fernbank => {
+                    if self.game.play.walking() {
+                        self.take_control();
+                        self.game.side = if self.game.side < 0. { 1. } else { -1. };
+                        self.tell(if self.game.side < 0. {
+                            "Shoulder    /    Left"
+                        } else {
+                            "Shoulder    /    Right"
+                        });
+                    }
+                }
+                KeyQ if self.fernbank_live_gameplay() => {
+                    self.fernbank_encounter.player.position = self.game.player.position.to_array();
+                    self.fernbank_encounter.player.facing = self.fernbank_forward_xz();
+                    match self
+                        .fernbank_encounter
+                        .player_melee_combo_strike(StrikeKind::Light)
+                    {
+                        Ok(events) => {
+                            let combo_step = self.fernbank_encounter.player.combo_step;
+                            self.fernbank_combat_pose.trigger_melee_slash(combo_step);
+                            if let Some(sound) = &mut self.sound {
+                                sound.trigger_fernbank_slash(combo_step);
+                            }
+                            if events.iter().any(|e| {
+                                matches!(
+                                    e,
+                                    EncounterEvent::PlayerMeleeHit { .. }
+                                        | EncounterEvent::EnemyDefeated { .. }
+                                )
+                            }) {
+                                self.fernbank_micro.trigger_impact(
+                                    crate::fernbank_micro_realism::ImpactImpulseKind::MeleeImpact,
+                                    0.65,
+                                );
+                            }
+                            let fwd = bevy_math::Vec3::from_array(self.fernbank_forward_xz());
+                            let right = fwd
+                                .cross(bevy_math::Vec3::Y)
+                                .try_normalize()
+                                .unwrap_or(bevy_math::Vec3::X);
+                            let up = bevy_math::Vec3::Y;
+                            let base = self.game.player.position + up * 1.25 + fwd * 0.85;
+                            let dir_sign = if self.fernbank_encounter.player.combo_step % 2 == 0 {
+                                -1.0_f32
+                            } else {
+                                1.0_f32
+                            };
+                            for i in 0..5 {
+                                let t = (i as f32 - 2.0) * 0.42;
+                                let arc_pos =
+                                    base + right * (t * dir_sign * 0.55) + up * (t * 0.22);
+                                let arc_dir = (fwd * 0.55
+                                    + right * (dir_sign * 0.78)
+                                    + up * (0.28 - t * 0.14))
+                                    .normalize_or_zero();
+                                let color = if i % 2 == 0 {
+                                    [2.85, 2.05, 0.72]
+                                } else {
+                                    [3.15, 2.48, 1.15]
+                                };
+                                self.renderer.spawn_fernbank_tracer(arc_pos, arc_dir, color);
+                            }
+                            for ev in &events {
+                                match ev {
+                                    EncounterEvent::EnemyDefeated { enemy_id, .. } => {
+                                        if let Some(enemy) =
+                                            self.fernbank_encounter.enemies.get(enemy_id)
+                                        {
+                                            let pos = bevy_math::Vec3::from_array(enemy.position)
+                                                + bevy_math::Vec3::Y * 1.15;
+                                            self.spawn_fernbank_enemy_burst(
+                                                pos,
+                                                [3.1, 1.35, 0.55],
+                                                6,
+                                            );
+                                        }
+                                    }
+                                    EncounterEvent::PlayerMeleeHit { enemy_id, .. } => {
+                                        if let Some(enemy) =
+                                            self.fernbank_encounter.enemies.get(enemy_id)
+                                        {
+                                            let pos = bevy_math::Vec3::from_array(enemy.position)
+                                                + bevy_math::Vec3::Y * 1.15;
+                                            self.spawn_fernbank_enemy_burst(
+                                                pos,
+                                                [3.0, 2.2, 0.9],
+                                                3,
+                                            );
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            if events
+                                .iter()
+                                .any(|e| matches!(e, EncounterEvent::EnemyDefeated { .. }))
+                            {
+                                self.tell("Combat    /    Enemy Defeated +Loot");
+                            } else if let Some(EncounterEvent::PlayerMeleeHit {
+                                combo_step,
+                                damage,
+                                ..
+                            }) = events
+                                .iter()
+                                .find(|e| matches!(e, EncounterEvent::PlayerMeleeHit { .. }))
+                            {
+                                self.tell(format!(
+                                    "Combat    /    Combo Hit {combo_step} ({damage:.0} dmg)"
+                                ));
+                            } else {
+                                self.tell(format!(
+                                    "Combat    /    Combo Hit {} (0 dmg)",
+                                    self.fernbank_encounter.player.combo_step
+                                ));
+                            }
+                        }
+                        Err(EncounterError::InsufficientStamina { .. }) => {
+                            self.tell("Combat    /    Low Stamina");
+                        }
+                        Err(EncounterError::PlayerStaggered) => {
+                            self.tell("Combat    /    Staggered");
+                        }
+                        Err(EncounterError::Combat(_)) => {}
+                        Err(_) => {}
+                    }
+                }
+                KeyE if self.fernbank_live_gameplay() && self.game.transfer_target().is_none() => {
+                    self.fernbank_guard_held = true;
+                    self.fernbank_combat_pose.trigger_parry_guard(true);
+                    self.fernbank_encounter.player_guard_or_parry(true);
+                    self.fernbank_micro.trigger_impact(
+                        crate::fernbank_micro_realism::ImpactImpulseKind::MeleeImpact,
+                        0.32,
+                    );
+                    if let Some(sound) = &mut self.sound {
+                        sound.trigger_fernbank_parry(false);
+                    }
+                    let fwd = bevy_math::Vec3::from_array(self.fernbank_forward_xz());
+                    let right = fwd
+                        .cross(bevy_math::Vec3::Y)
+                        .try_normalize()
+                        .unwrap_or(bevy_math::Vec3::X);
+                    let guard_origin =
+                        self.game.player.position + bevy_math::Vec3::Y * 1.28 + fwd * 0.65;
+                    self.renderer.spawn_fernbank_parry_sparks(guard_origin, fwd);
+                    for angle in [-0.75_f32, 0.0, 0.75] {
+                        let (s, c) = angle.sin_cos();
+                        let fan_dir = (fwd * (0.45 * c)
+                            + right * (0.85 * s)
+                            + bevy_math::Vec3::Y * 0.35)
+                            .normalize_or_zero();
+                        self.renderer.spawn_fernbank_tracer(
+                            guard_origin,
+                            fan_dir,
+                            [0.65, 2.45, 2.85],
+                        );
+                    }
+                    self.tell("Combat    /    Guard / Parry Window");
+                }
+                KeyG if self.fernbank_live_gameplay() => {
+                    self.fernbank_gather_or_craft();
+                }
+                KeyR if self.fernbank_live_gameplay() => {
+                    let reload_events = self.voyager_weapon.tick_120hz(VoyagerWeaponInput {
+                        reload_pressed: true,
+                        ads_held: self.voyager_ads,
+                        ..Default::default()
+                    });
+                    if reload_events.is_empty() {
+                        if self.voyager_weapon.is_reloading() {
+                            self.tell("Weapon    /    Reloading");
+                        } else {
+                            self.tell(format!(
+                                "Weapon    /    Full ({}/{})",
+                                self.voyager_weapon.total_loaded_rounds(),
+                                self.voyager_weapon.reserve_ammo
+                            ));
+                        }
+                    } else {
+                        self.handle_voyager_weapon_events(reload_events);
+                    }
+                }
+                Space if self.config.profile == AssetProfile::Fernbank => {
+                    self.take_control();
+                    if self.game.play.walking()
+                        && matches!(self.game.player.mode, Mode::Airborne | Mode::Vaulting)
+                    {
+                        let pos = self.game.player.position;
+                        let floor_y = self.game.floor.floor(pos.x, pos.z, pos.y + 0.4);
+                        let height_above_ground = (pos.y - floor_y).max(0.0);
+                        if let Some(cue) = self.fernbank_loco.try_double_jump(
+                            self.game.player.mode,
+                            &mut self.game.player.velocity,
+                            self.game.player.yaw,
+                            height_above_ground,
+                        ) {
+                            self.tell(cue.hud_text());
+                        } else {
+                            self.keys.key(k, true);
+                        }
+                    } else {
+                        self.keys.key(k, true);
+                    }
+                }
+                KeyY if self.config.profile == AssetProfile::Fernbank => {
+                    if self.game.play.walking() {
+                        self.fernbank_flood_pulse.trigger();
+                        self.fernbank_waterfall_mesh =
+                            crate::fernbank_waterfall::WaterfallCascadeMesh::generate(
+                                &self.fernbank_waterfall_site,
+                                &self.fernbank_flood_pulse,
+                                16,
+                                6,
+                            );
+                        self.fernbank_micro.trigger_impact(
+                            crate::fernbank_micro_realism::ImpactImpulseKind::WaterfallPlunge,
+                            0.65,
+                        );
+                        self.tell("Mountain Flood Surge!");
+                    }
+                }
+                KeyU if self.config.profile == AssetProfile::Fernbank => {
+                    if self.game.play.walking() {
+                        self.take_control();
+                        let launch = self.fernbank_waterfall_site.wingsuit_launch_transform();
+                        self.game.player.position = bevy_math::Vec3::from_array(launch.position);
+                        self.game.player.yaw = launch.yaw_rad;
+                        self.game.player.pitch = launch.pitch_rad;
+                        self.game.player.mode = Mode::Airborne;
+                        let fwd = bevy_math::Vec3::from_array(launch.forward);
+                        self.game.player.velocity =
+                            fwd * 20.0 + bevy_math::Vec3::new(0.0, 2.5, 0.0);
+                        if !self.fernbank_loco.wingsuit_active {
+                            let _ = self.fernbank_loco.toggle_wingsuit(
+                                Mode::Airborne,
+                                &mut self.game.player.velocity,
+                                self.game.player.yaw,
+                            );
+                        } else {
+                            self.fernbank_loco.wingsuit_airspeed = 20.0;
+                        }
+                        self.tell("Flight    /    Waterfall Cliff Wingsuit Launch");
+                    }
+                }
+                KeyX if self.config.profile == AssetProfile::Fernbank => {
+                    if self.game.play.walking()
+                        && let Some(cue) = self.fernbank_loco.toggle_wingsuit(
+                            self.game.player.mode,
+                            &mut self.game.player.velocity,
+                            self.game.player.yaw,
+                        )
+                    {
+                        self.take_control();
+                        self.tell(cue.hud_text());
+                    }
+                }
+                ControlLeft | KeyC if self.config.profile == AssetProfile::Fernbank => {
+                    self.take_control();
+                    if self.game.play.walking()
+                        && let Some(cue) = self.fernbank_loco.try_sprint_slide(
+                            self.game.player.mode,
+                            &mut self.game.player.velocity,
+                            self.game.player.yaw,
+                        )
+                    {
+                        self.tell(cue.hud_text());
+                    } else {
+                        self.keys.key(k, true);
+                    }
+                }
+                KeyM => self.switch(Page::Chart),
+                Tab => self.switch(Page::Pause),
+                F1 => self.prefs.live.options.show_hud = !self.prefs.live.options.show_hud,
+                F3 => {
+                    let note = self.renderer.sky.next_time();
+                    self.tell(note);
+                }
+                F4 => {
+                    let note = self.renderer.sky.next_weather(self.game.tick as f64 / 120.);
+                    self.tell(note);
+                }
+                F5 => self.quick_save(),
+                F6 => {
+                    let golden = !self.prefs.live.options.golden;
+                    self.prefs.live.options.golden = golden;
+                    self.tell(if golden {
+                        "World style    /    Golden"
+                    } else {
+                        "World style    /    Project"
+                    });
+                }
+                F7 => self.profile(),
+                F9 => {
+                    if let Err(e) = self.restore_slot(0) {
+                        self.tell(e)
+                    }
+                }
+                F11 => match self.capture_playtest_bug_dump_to(Path::new(PLAYTEST_BUG_DUMP_DIR)) {
+                    Ok(_) => self.tell("Bug dump saved    /    F11"),
+                    Err(e) => self.tell(e),
+                },
+                Minus => self.scroll(-1.),
+                Equal => self.scroll(1.),
+                _ => {
+                    self.take_control();
+                    self.keys.key(k, true)
+                }
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn cursor(&mut self, xy: [f32; 2], size: [u32; 2]) {
+        if let Some(p) = &mut self.preview {
+            p.cursor(xy, size);
+            return;
+        }
+        if self.inspect.active() {
+            if self.right_drag
+                && let Some(old) = self.cursor
+            {
+                let t = 0.008 / hyper_draw::scale(size);
+                self.inspect
+                    .turn((xy[0] - old[0]) * t, (xy[1] - old[1]) * t, 0.);
+            }
+            self.cursor = Some(xy);
+            return;
+        }
+        if self.renderer.link.modal() {
+            self.renderer.link.cursor(xy, size);
+            return;
+        }
+        if self.gestures.active() {
+            self.gestures.cursor(xy, size);
+            self.cursor = Some(xy);
+            return;
+        }
+        if self.page == Page::Treasure {
+            if self.right_drag
+                && let Some(old) = self.cursor
+            {
+                let scale = hyper_draw::scale(size);
+                self.chest
+                    .turn((xy[0] - old[0]) / scale, (xy[1] - old[1]) / scale);
+            }
+            self.cursor = Some(xy);
+            return;
+        }
+        if self.page == Page::Vistas {
+            if self.right_drag
+                && let Some(old) = self.cursor
+            {
+                let scale = hyper_draw::scale(size);
+                self.album
+                    .turn((xy[0] - old[0]) / scale, (xy[1] - old[1]) / scale);
+            }
+            self.cursor = Some(xy);
+            return;
+        }
+        if self.renderer.link.pinging() {
+            if let Some(old) = self.cursor {
+                self.renderer
+                    .link
+                    .ping_mouse([xy[0] - old[0], xy[1] - old[1]]);
+            }
+            self.cursor = Some(xy);
+            return;
+        }
+        if self.right_drag
+            && !self.wants_cursor_capture()
+            && self.page == Page::Game
+            && let Some(old) = self.cursor
+        {
+            self.take_control();
+            self.keys.mouse([xy[0] - old[0], xy[1] - old[1]])
+        }
+        self.cursor = Some(xy);
+        let scale = hyper_draw::scale(size);
+        let pos = pos2(xy[0] / scale, xy[1] / scale);
+        let before = self.selection;
+        self.tab_hit = None;
+        let row = |r: std::ops::Range<f32>, top: f32, step: f32, n: usize| {
+            let idx = (pos.y - top) / step;
+            (r.contains(&pos.x) && idx >= 0. && (idx as usize) < n).then_some(idx as usize)
+        };
+        self.hit = match self.page {
+            Page::Chart => self.chart.as_mut().unwrap().hover(pos),
+            Page::Settings if !self.remap => {
+                self.tab_hit = self.widgets.settings_tab_hit(pos);
+                self.widgets
+                    .hit(pos)
+                    .filter(|i| *i < self.widgets.settings_count(self.section))
+            }
+            Page::Walks => {
+                let rect = Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    vec2(size[0] as f32, size[1] as f32) / scale,
+                );
+                if self.config.wayfarer {
+                    self.tab_hit = walks::extra_page_at(rect, pos);
+                    walks::extra_hit(rect, pos, self.selection)
+                } else {
+                    self.tab_hit = walks::page_at(rect, pos);
+                    walks::hit(rect, pos, false, self.selection)
+                }
+            }
+            Page::Wayfarer => self.book.hit(
+                Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    vec2(size[0] as f32, size[1] as f32) / scale,
+                ),
+                pos,
+            ),
+            Page::Home if self.has_walks() => walks::hit(
+                Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    vec2(size[0] as f32, size[1] as f32) / scale,
+                ),
+                pos,
+                true,
+                self.selection,
+            )
+            .or_else(|| self.widgets.hit(pos).filter(|i| *i < 4)),
+            Page::Home | Page::Play => self
+                .widgets
+                .hit(pos)
+                .filter(|i| *i < self.page.labels().len()),
+            Page::Save | Page::Load => {
+                row(104.0..908., 195., 96., 4).filter(|&i| pos.y < 283. + i as f32 * 96.)
+            }
+            Page::Pause => row(72.0..520., 256., 52., self.page.labels().len()),
+            Page::Destinations => {
+                let first = self.selection / 10 * 10;
+                row(
+                    60.0..672.,
+                    142.,
+                    44.,
+                    (self.game.counts().starts.max(1) - first).min(10),
+                )
+                .map(|i| i + first)
+            }
+            Page::Game if self.game.play.narrative_open() => self.story.hit(pos),
+            Page::Game if self.prefs.live.options.show_hud && !self.game.play.walking() => {
+                self.widgets.hit(pos).or_else(|| self.widgets.pack_hit(pos))
+            }
+            _ => None,
+        };
+        if self.page != Page::Game
+            && let Some(i) = self.hit
+        {
+            self.selection = i;
+            if before != i {
+                self.slots.confirm = None;
+            }
+            if before != i
+                && let Some(sound) = &mut self.sound
+            {
+                sound.hover();
+            }
+        }
+    }
+    pub(crate) fn click(&mut self, right: bool, down: bool) -> Result<(), String> {
+        if self.preview.is_some() {
+            return self.preview_click(right, down);
+        }
+        if self.passage.confirm.is_some() || self.renderer.link.chat_active() {
+            return Ok(());
+        }
+        if self.inspect.active() || matches!(self.page, Page::Vistas | Page::Treasure) {
+            self.right_drag = down;
+            return Ok(());
+        }
+        if self.renderer.link.modal() {
+            self.renderer.link.click(right, down);
+            return Ok(());
+        }
+        if self.gestures.active() {
+            return Ok(());
+        }
+        if self.page == Page::Chart && (!down || right || self.hit.is_none()) {
+            self.chart.as_mut().unwrap().drag(down);
+            return Ok(());
+        }
+        if self.page == Page::Walks
+            && down
+            && !right
+            && let Some(tab) = self.tab_hit
+        {
+            self.selection = tab;
+            self.hit = None;
+            return Ok(());
+        }
+        if self.page == Page::Settings
+            && down
+            && let Some(tab) = self.tab_hit
+        {
+            self.section(tab);
+        } else if right {
+            self.right_drag = down;
+            if self.fernbank_live_gameplay() && self.mouse_look_captured {
+                self.voyager_ads = down;
+            } else if !down {
+                self.voyager_ads = false;
+            }
+        } else if !down && !right {
+            self.voyager_trigger_held = false;
+            self.voyager_weapon.prev_trigger_held = false;
+        } else if down
+            && self.page == Page::Game
+            && let Some(i) = self.hit.filter(|i| *i < 9)
+        {
+            self.take_control();
+            use KeyCode::*;
+            let k = if self
+                .game
+                .play
+                .narrative_panel()
+                .is_some_and(|panel| panel.options.is_empty())
+            {
+                Enter
+            } else {
+                [
+                    Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9,
+                ][i]
+            };
+            self.keys.key(k, true);
+            self.keys.key(k, false);
+            self.hit = None;
+        } else if down
+            && (matches!(self.page, Page::Credits | Page::Intro)
+                || (self.hit.is_some() && self.page != Page::Game))
+        {
+            if let Some(i) = self.hit {
+                self.selection = i;
+            }
+            self.select()?
+        } else if down && !right && self.can_capture_mouse_look() {
+            if self.mouse_look_captured && self.fernbank_live_gameplay() {
+                self.voyager_trigger_held = true;
+                let events = self.voyager_weapon.tick_120hz(VoyagerWeaponInput {
+                    trigger_held: true,
+                    ads_held: self.voyager_ads,
+                    ..Default::default()
+                });
+                self.handle_voyager_weapon_events(events);
+            } else {
+                self.mouse_look_captured = true;
+                self.right_drag = false;
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn scroll(&mut self, delta: f32) {
+        if let Some(p) = &mut self.preview {
+            p.scroll(delta);
+            return;
+        }
+        if self.renderer.link.chat_active() {
+            return;
+        }
+        if self.inspect.active() {
+            self.inspect.turn(0., 0., delta);
+            return;
+        }
+        if !delta.is_finite() || delta == 0. {
+            return;
+        }
+        if self.page == Page::Treasure {
+            self.chest.zoom(delta);
+            return;
+        }
+        if self.page == Page::Vistas {
+            self.album.zoom(delta);
+            return;
+        }
+        if self.page == Page::Chart {
+            self.chart.as_mut().unwrap().zoom(delta);
+            self.hit = None;
+            return;
+        }
+        if self.page != Page::Game {
+            let _ = self.input(
+                if delta > 0. {
+                    KeyCode::ArrowUp
+                } else {
+                    KeyCode::ArrowDown
+                },
+                true,
+            );
+            return;
+        }
+        if !self.game.play.walking() || self.game.play.narrative_actor().is_some() {
+            self.take_control();
+            let k = if delta > 0. {
+                KeyCode::BracketLeft
+            } else {
+                KeyCode::BracketRight
+            };
+            self.keys.key(k, true);
+            self.keys.key(k, false);
+            return;
+        }
+        if self.game.play.focus_cycle().is_some() {
+            let key = if delta > 0. {
+                KeyCode::BracketRight
+            } else {
+                KeyCode::BracketLeft
+            };
+            self.take_control();
+            self.keys.key(key, true);
+            self.keys.key(key, false);
+            return;
+        }
+        let t = &self.game.tuning;
+        self.zoom = (self.zoom - delta * t.zoom_step).clamp(t.min_zoom, t.max_zoom);
+    }
+    pub(crate) fn focus_lost(&mut self) {
+        if let Some(p) = &mut self.preview {
+            p.clear();
+            return;
+        }
+        self.renderer.link.ping_cancel();
+        self.renderer.link.chat_cancel();
+        self.gestures.cancel();
+        self.keys.clear();
+        self.right_drag = false;
+        self.mouse_look_captured = false;
+        self.voyager_ads = false;
+        self.voyager_trigger_held = false;
+        self.fernbank_guard_held = false;
+        if self.initialized && self.page == Page::Game && self.passage.confirm.is_none() {
+            self.switch(Page::Pause)
+        }
+    }
+    fn simulate(&mut self, dt: f64) -> Result<(), String> {
+        if self.passage.confirm.is_some() && self.tour.is_none() {
+            return Ok(());
+        }
+        if let Some(p) = &mut self.preview {
+            return p.step(dt);
+        }
+        if self.page == Page::Treasure {
+            self.chest.step(dt);
+        }
+        if self.page == Page::Game && !self.inspect.active() {
+            self.dt += (dt * 120.).clamp(0., 12.);
+            while self.dt >= 1. {
+                let mut cmd = if let Some(slot) = self.book.pending.take() {
+                    Command {
+                        slot,
+                        ..Default::default()
+                    }
+                } else if self.renderer.link.chat_active() {
+                    Command::default()
+                } else if let Some(t) = &self.tour {
+                    *t.tape
+                        .get(self.walk_tick() as usize)
+                        .ok_or("Guided input exhausted")?
+                } else {
+                    self.keys.step_for(
+                        self.game.player.mode == Mode::Swimming,
+                        self.config.wayfarer,
+                    )?
+                };
+                self.renderer.link.filter(&self.game, &mut cmd);
+                let pending = self.game.play.respawn_seconds().is_some();
+                if !self.step_gate(cmd)? {
+                    self.game.step(cmd)?;
+                }
+                if self.config.profile == AssetProfile::Fernbank
+                    && self.tour.is_none()
+                    && self.game.play.walking()
+                {
+                    if cmd.arrival.is_some()
+                        || pending && self.game.play.respawn_seconds().is_none()
+                    {
+                        self.fernbank_loco.reset();
+                        self.fernbank_guard_held = false;
+                        self.fernbank_combat_pose.reset();
+                        self.fernbank_micro = Box::new(
+                            crate::fernbank_micro_realism::FernbankMicroRealism::new(),
+                        );
+                        self.fernbank_step_dist = 0.0;
+                        self.fernbank_flood_pulse =
+                            crate::fernbank_waterfall::FloodPulseState::default();
+                        self.fernbank_waterfall_emit_accum = 0.0;
+                        self.voyager_ads = false;
+                        self.voyager_trigger_held = false;
+                        self.anchor_fernbank_starter_camp();
+                    } else {
+                        self.fernbank_combat_pose.step(1.0 / 120.0);
+                        self.step_fernbank_environment(1.0 / 120.0);
+                        if let Some(cue) = self.fernbank_loco.step_120hz(
+                            self.game.player.mode,
+                            &mut self.game.player.velocity,
+                            self.game.player.yaw,
+                            self.game.player.pitch,
+                        ) {
+                            self.tell(cue.hud_text());
+                        }
+                        let encounter_frame = self.fernbank_encounter.step_120hz(
+                            self.game.player.position.to_array(),
+                            self.game.player.velocity.to_array(),
+                            EncounterInput {
+                                guard_held: self.fernbank_guard_held,
+                                aim_dir: Some(self.fernbank_forward_xz()),
+                                ..Default::default()
+                            },
+                        );
+                        for enemy in self.fernbank_encounter.enemies.values_mut() {
+                            if enemy.is_alive() {
+                                let y = self.game.floor.floor(
+                                    enemy.position[0],
+                                    enemy.position[2],
+                                    enemy.position[1] + 2.5,
+                                );
+                                if y.is_finite() {
+                                    enemy.position[1] = y;
+                                }
+                            }
+                        }
+                        for ev in encounter_frame.events {
+                            match ev {
+                                EncounterEvent::PerfectParryTriggered {
+                                    enemy_id,
+                                    reflected_damage,
+                                    ..
+                                } => {
+                                    self.fernbank_combat_pose.trigger_perfect_parry();
+                                    self.fernbank_micro.trigger_impact(
+                                        crate::fernbank_micro_realism::ImpactImpulseKind::MeleeImpact,
+                                        0.95,
+                                    );
+                                    if let Some(sound) = &mut self.sound {
+                                        sound.trigger_fernbank_parry(true);
+                                    }
+                                    if let Some(enemy) =
+                                        self.fernbank_encounter.enemies.get(&enemy_id)
+                                    {
+                                        let pos = bevy_math::Vec3::from_array(enemy.position)
+                                            + bevy_math::Vec3::Y * 1.2;
+                                        self.spawn_fernbank_enemy_burst(
+                                            pos,
+                                            [0.65, 2.75, 2.95],
+                                            6,
+                                        );
+                                    }
+                                    self.tell(format!(
+                                        "Combat    /    Perfect Parry ({reflected_damage:.0} dmg)"
+                                    ));
+                                }
+                                EncounterEvent::EnemyTelegraphStarted { enemy_id, .. } => {
+                                    if let Some(enemy) =
+                                        self.fernbank_encounter.enemies.get(&enemy_id)
+                                    {
+                                        let pos = bevy_math::Vec3::from_array(enemy.position)
+                                            + bevy_math::Vec3::Y * 1.45;
+                                        self.spawn_fernbank_enemy_burst(pos, [3.1, 0.55, 0.62], 4);
+                                    }
+                                }
+                                EncounterEvent::EnemyDefeated { enemy_id, .. } => {
+                                    if let Some(enemy) =
+                                        self.fernbank_encounter.enemies.get(&enemy_id)
+                                    {
+                                        let pos = bevy_math::Vec3::from_array(enemy.position)
+                                            + bevy_math::Vec3::Y * 1.15;
+                                        self.spawn_fernbank_enemy_burst(pos, [3.1, 1.35, 0.55], 6);
+                                    }
+                                }
+                                EncounterEvent::CraftBatchCompleted { .. } => {
+                                    self.tell("Craft    /    Forged Upgrade Ready");
+                                }
+                                _ => {}
+                            }
+                        }
+                        let weapon_events = self.voyager_weapon.tick_120hz(VoyagerWeaponInput {
+                            trigger_held: self.voyager_trigger_held && self.mouse_look_captured,
+                            ads_held: self.voyager_ads && self.mouse_look_captured,
+                            ..Default::default()
+                        });
+                        if !weapon_events.is_empty() {
+                            self.handle_voyager_weapon_events(weapon_events);
+                        }
+                    }
+                }
+                if self.mouse_look_captured && !self.can_capture_mouse_look() {
+                    self.mouse_look_captured = false;
+                }
+                if cmd.arrival.is_some() || pending && self.game.play.respawn_seconds().is_none() {
+                    self.renderer.link.ping_clear();
+                } else if self.renderer.link.pinging()
+                    && (self.game.player.mode == Mode::Swimming
+                        || !self.game.play.walking()
+                        || self.game.play.cinematic().is_some())
+                {
+                    self.renderer.link.ping_cancel();
+                }
+                self.sync_body(false);
+                self.renderer.sky.update(
+                    self.game.tick as f64 / 120.,
+                    self.game.play.environment_request(),
+                );
+                if let Some(sound) = &mut self.sound {
+                    sound.step(&self.game, &self.renderer.sky)?;
+                }
+                if let Some(t) = &self.tour {
+                    let now = self.walk_tick();
+                    let h = self.renderer.follow.unwrap_or(self.game.yaw);
+                    let focus = if self.game.player.velocity.with_y(0.).length_squared() < 0.0025 {
+                        self.game.player.yaw
+                    } else {
+                        self.game.yaw
+                    };
+                    let d = focus - h;
+                    let angle = d.sin().atan2(d.cos());
+                    // At the exhibits the player deliberately turns toward
+                    // the readout between stops. Complete the pan during
+                    // the pause so the camera sees the effect of each pad.
+                    self.renderer.follow = match t.mode {
+                        Walk::Perspective
+                        | Walk::Survey
+                        | Walk::Focus
+                        | Walk::Chime
+                        | Walk::Guard
+                        | Walk::Palette
+                        | Walk::Trail
+                        | Walk::Escort => None,
+                        Walk::Clock | Walk::Network | Walk::Portals
+                            if self.game.player.velocity.with_y(0.).length_squared() < 0.0025 =>
+                        {
+                            Some(h + (angle * 0.22).clamp(-0.14, 0.14))
+                        }
+                        _ => Some(h + (angle * 0.060).clamp(-0.021, 0.021)),
+                    };
+                    if let Some((_, name, expected)) = t.stages.iter().find(|v| v.0 == now) {
+                        if self.game.digest() != *expected {
+                            return Err(format!("State changed during {name}"));
+                        }
+                        if t.mode == Walk::Survey {
+                            self.renderer
+                                .link
+                                .survey_step(&self.game, self.zoom, name)?;
+                        }
+                    }
+                    if now as usize == t.tape.len() {
+                        self.tour = None;
+                        self.renderer.follow = None;
+                        self.tell("Walk complete    /    You have control");
+                        self.dt = 1.;
+                    }
+                }
+                self.dt -= 1.;
+                self.check_loading();
+                if self.preview.is_some() {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn draw(
+        &mut self,
+        d: &Device,
+        q: &Queue,
+        t: &Texture,
+        driver: &foreplay_audio::CpalAudioDriver,
+    ) -> Result<(), String> {
+        if self.renderer.link.poll(&mut self.game) {
+            self.renderer.link.ping_clear();
+            self.sync_body(true);
+            self.passage = Default::default();
+            self.renderer.actor.clear_replica();
+            self.tour = None;
+            self.renderer.follow = None;
+            self.switch(Page::Game);
+        }
+        let now = Instant::now();
+        self.simulate(now.duration_since(self.last).as_secs_f64())?;
+        self.last = now;
+        self.initialized = true;
+        if let Some(sound) = &mut self.sound {
+            let menu = matches!(
+                self.page,
+                Page::Walks | Page::Intro | Page::Home | Page::Play | Page::Credits
+            ) || (self.page == Page::Settings && self.return_to == Page::Home);
+            sound.push(driver, menu, &self.prefs.live.options);
+        }
+        self.paint(d, q, t)
+    }
+
+    fn paint(&mut self, d: &Device, q: &Queue, t: &Texture) -> Result<(), String> {
+        let settings = &self.prefs.live.options;
+        let profile = self.renderer.actor.body_name();
+        let in_room = self.renderer.link.connected();
+        self.renderer.optics.shadows = settings.shadows;
+        self.renderer.optics.post = settings.post;
+        self.renderer.golden = settings.golden;
+        if let Some(p) = &mut self.preview {
+            return p.draw(&mut self.renderer, &self.game, d, q, t);
+        }
+        self.renderer.optics.brightness = settings.brightness;
+        let walk_tick = self.walk_tick();
+        let widgets = &mut self.widgets;
+        if self.page == Page::Settings || self.page == Page::Game {
+            widgets.keyboard(self.keys.keyboard(), self.remap);
+        }
+        let game = &self.game;
+        let notice = self
+            .notice
+            .as_ref()
+            .filter(|(when, _)| when.elapsed().as_secs_f32() < 3.4);
+        let sec = if self.config.isolated {
+            0.
+        } else {
+            self.started.elapsed().as_secs_f32()
+        };
+        let world = !(matches!(
+            self.page,
+            Page::Walks | Page::Intro | Page::Home | Page::Play | Page::Credits
+        ) || self.page == Page::Settings && self.return_to == Page::Home);
+        let scenic = settings.golden
+            && game.map == self.project.showcase
+            && matches!(self.page, Page::Intro | Page::Home | Page::Play);
+        let title_album = vistas::Album::default();
+        let treasure_model = self.renderer.residents.treasure_transform();
+        let local = !self.renderer.link.connected();
+        self.renderer
+            .residents
+            .treasure_preview((self.page == Page::Treasure).then(|| self.chest.seconds()));
+        self.renderer.lens = if self.cut.is_some() {
+            self.cut
+        } else if self.page == Page::Treasure {
+            Some(
+                self.chest
+                    .lens(treasure_model.ok_or("Missing animation model")?),
+            )
+        } else if self.page == Page::Vistas {
+            Some(self.album.shot(sec, false))
+        } else if scenic {
+            Some(title_album.shot(sec, true))
+        } else {
+            None
+        };
+        let pins = if self.page == Page::Chart {
+            self.renderer.link.chart_pings(game)
+        } else {
+            Vec::new()
+        };
+        let show_pings = self.page == Page::Game
+            && game.play.walking()
+            && game.play.cinematic().is_none()
+            && settings.show_hud
+            && !self.inspect.active();
+        self.renderer.save_preview = if world {
+            self.slots.capture_target(d, t, game.map)
+        } else {
+            None
+        };
+        let preparation = (game.arrival().level == 5642).then(|| self.renderer.preparation());
+        if self.config.profile == AssetProfile::Fernbank
+            && world
+            && self.tour.is_none()
+            && game.play.walking()
+        {
+            self.renderer.set_fernbank_enemies(&self.fernbank_encounter);
+            self.renderer
+                .actor
+                .set_fernbank_combat_pose(self.fernbank_combat_pose.sample_impulse());
+            let shake = self.fernbank_micro.rage.camera_shake_offset;
+            let cam_offset = bevy_math::Vec3::new(
+                shake[0],
+                self.fernbank_micro.rage.landing_dip_m + shake[1],
+                shake[2],
+            );
+            self.renderer.set_fernbank_micro_camera(
+                self.fernbank_micro.lens_wetness_for_grade(),
+                cam_offset,
+            );
+        } else {
+            self.renderer.clear_fernbank_enemies();
+            self.renderer.actor.set_fernbank_combat_pose(None);
+            self.renderer
+                .set_fernbank_micro_camera(0.0, bevy_math::Vec3::ZERO);
+        }
+        self.renderer.draw(d,q,t,game,self.zoom,world||scenic,show_pings,|ui|{
+            let rect=ui.max_rect();
+            let x=rect.min.x;
+            let y=rect.min.y;
+            let paint=ui.painter().clone();
+            let font=|n|FontId::new(n,FontFamily::Name("Coast".into()));
+            let cream=Color32::from_rgb(255,249,227);
+            let muted=Color32::from_rgb(182,201,207);
+            let amber=Color32::from_rgb(247,195,109);
+            let dark=Color32::from_rgba_unmultiplied(8,16,25,232);
+            let outline=|a:f32,b:f32,w:f32,h:f32|paint.rect_filled(Rect::from_min_size(pos2(x+a,y+b),vec2(w,h)),6.,dark);
+            let label=|a:f32,b:f32,s:&str,n:f32,c:Color32|paint.text(pos2(x+a,y+b),Align2::LEFT_CENTER,s,font(n),c);
+            match self.page{
+                Page::Wayfarer=>if let Some(info)=game.play.wayfarer(){self.book.paint(ui,&info,self.selection)},
+                Page::Vistas=>self.album.paint(ui),
+                Page::Treasure=>self.chest.paint(ui),
+                Page::Intro=>{
+                    if scenic {widgets.title_screen(ui,sec);} else {widgets.startup(ui,sec);}
+                    if let Some(version)=self.project.game_version(){
+                        widgets.version(ui,version,false,scenic);
+                    }
+                }
+                Page::Home=>{if scenic{widgets.title_menu(ui,self.selection,title_album.title());}else{widgets.menu(ui,self.selection);}
+                    if let Some(version)=self.project.game_version(){widgets.version(ui,version,true,scenic);}
+                    if self.config.wayfarer {wayfarer::badge(ui);} if self.game.map==self.project.showcase {walks::badge(ui,self.selection==4);}
+                }
+                Page::Walks=>{walks::paint(ui,&self.project,game,self.chart.as_ref(),self.selection,self.config.wayfarer);}
+                Page::Play if scenic||self.config.wayfarer=>{widgets.choices(ui,self.selection,scenic,self.config.wayfarer);if self.config.wayfarer {wayfarer::solo(ui);}}
+                Page::Play=>{widgets.switcher(ui,self.selection);}
+                Page::Credits=>{widgets.credits(ui,sec);}
+                Page::Game if let Some(s)=game.play.cinematic()=>{
+                    if settings.show_hud {
+                        let anchor=rect.right_bottom()-vec2(34.,38.);
+                        let start=anchor-vec2(188.,0.);
+                        let t=s.elapsed as f32 / s.duration as f32;
+                        let hint=if s.skippable{"Enter    ·    Skip scene"}else{"Island flight"};
+                        paint.text(anchor-vec2(0.,11.)+vec2(0.,1.),Align2::RIGHT_BOTTOM,hint,font(16.),Color32::from_black_alpha(190));
+                        paint.text(anchor-vec2(0.,11.),Align2::RIGHT_BOTTOM,hint,font(16.),cream);
+                        paint.line_segment([start,anchor],egui::Stroke::new(3.,Color32::from_black_alpha(154)));
+                        paint.line_segment([start,start.lerp(anchor,t)],egui::Stroke::new(2.,amber));
+                    }
+                }
+                Page::Game if game.play.narrative_open()=>{
+                    if let Some(panel)=game.play.narrative_panel(){
+                        let body=notices::instructions(panel.body,&self.keys.keyboard());
+                        self.story.paint(ui,&panel.title,&body,&panel.options,panel.cursor,panel.remaining,panel.background);
+                    }
+                }
+                Page::Game if let Some(wheel)=game.starwheel()=>{
+                    crate::hyper_starwheel::draw(ui,wheel);
+                }
+                Page::Game if settings.show_hud=>{
+                    widgets.play(ui,game,self.tour.is_some());
+                    let bindings=self.keys.keyboard();
+                    for prompt in game.play.information_prompts(){ notices::paint(ui,prompt,&bindings[13].1); }
+                    if game.play.walking(){
+                        if let Some(note)=game.play.guide_prompt(){notices::guide(ui,note,&bindings);}
+                        if let Some(info)=game.play.wayfarer(){wayfarer::hud(ui,&info);}
+                        let name=if game.jet{format!("Jetpack    {:.1} s",game.player.jetpack_seconds())}
+                            else if let Some(t)=&self.tour{format!("{}     ·     {:.0}%", t.goal(walk_tick),100.*walk_tick as f32/t.tape.len() as f32)}
+                            else if let Some(label)=self.passage.return_hint(game){label}
+                            else{area_title(game,game.current)};
+                        let title=name.chars().take(56).collect::<String>();
+                        let font_size=if title.len()>39 {15.} else {18.};
+                        outline(24.,24.,464.,74.);
+                        label(42.,48.,&title,font_size,cream);
+                        if let Some(gate)=game.transfer_target(){
+                            label(42.,76.,&format!("E   Travel    /    {}",gate.label),15.,amber);
+                        }else if game.color_target().is_some(){
+                            label(42.,76.,&format!("{}   Change block color",bindings[13].1),15.,amber);
+                        }else if game.play.near_treasure(){
+                            let hint=if treasure_model.is_some() && local{"     R  Inspect animation"}else{""};
+                            label(42.,76.,&format!("{}   Check chest{hint}",bindings[13].1),15.,amber);
+                        }
+                        else if game.starwheel_ready(){label(42.,76.,&format!("Shift+{}   Practice starwheel",bindings[13].1),15.,amber);}
+                        else if let Some(prompt)=game.gate_prompt(){
+                            let text=if prompt=="Raise tide gate"{format!("{}   {prompt}",bindings[13].1)}else{prompt.to_owned()};
+                            label(42.,76.,&text,15.,amber);
+                        }
+                        else if let Some(prompt)=game.ride_prompt(){label(42.,76.,prompt,15.,amber);}
+                        else if let Some(prompt)=game.zip_prompt(){
+                            let action=if game.riding(){prompt.to_owned()}else{format!("{}   {prompt}",bindings[13].1)};
+                            label(42.,76.,&action,15.,amber);
+                        }
+                        else if let Some((i,count))=game.play.focus_cycle(){label(42.,76.,&format!("Target {i}/{count}    Wheel or [ ]    Change       {}    Use",bindings[13].1),14.,amber);}
+                        else if game.player.mode==Mode::Swimming {
+                            let head=if self.tour.is_some(){"Take control    ·    "}else{""};
+                            label(42.,76.,&format!("{head}Z  Rise     {}  Dive     {}  Sprint",bindings[4].1,bindings[8].1),14.,muted);
+                        }
+                        else if let Some(ground)=game.play.footing(game.player.position){
+                            let layer=if ground.shallow {"Shallows"} else if ground.splash {"Wet"} else {"Dry"};
+                            let material=match ground.surface{foreplay_player::hyper_play::StepSurface::Default=>"Path".to_owned(), v=>format!("{v:?}")};
+                            label(42.,76.,&format!("{material}    /    {layer}       ·       Listen as you walk"),15.,amber);
+                        }
+                        else if game.ping_focus().is_some() && game.arrival().level==5650 {
+                            label(42.,76.,"Z   Mark location       Hold Z   Choose a signal",14.,muted);
+                        }
+                        else if self.tour.is_some(){ label(42.,76.,"Guided walk     ·     Move to take control",14.,muted); }
+                        else if in_room {label(42.,76.,"Enter   Chat       /   Commands       Tab   Menu",14.,muted);}
+                        else { label(42.,76.,&format!("{}  Interact    {}  Pack    K  Craft    P  Stats    L  Quests    M  Map",bindings[13].1,bindings[14].1),13.,muted); }
+                        if game.player.stamina<99.99 {
+                            let extent=game.player.stamina.clamp(0.,100.)/100.;
+                            let from=pos2(x+34.,y+94.);
+                            let ink=if extent<0.22{amber}else{Color32::from_rgb(137,222,205)};
+                            paint.line_segment([from,from+vec2(444.,0.)],egui::Stroke::new(2.5,dark));
+                            paint.line_segment([from,from+vec2(444.*extent,0.)],egui::Stroke::new(2.5,ink));
+                        }
+                        if self.chart.as_ref().is_some_and(|chart|chart.routes)
+                            && let Some(region)=game.region(){
+                            let route=region.route.map(|route|format!(
+                                "{}   ·   {:.0} m along route",
+                                route.name,route.distance
+                            ));
+                            outline(rect.width()-339.,24.,315.,if route.is_some(){69.}else{42.});
+                            label(rect.width()-322.,45.,region.name,16.,cream);
+                            if let Some(route)=route {label(rect.width()-322.,72.,&route,13.,amber);}
+                        }
+                        if let Some(prep)=preparation {
+                            let total=prep.ready+prep.queued+prep.failed;
+                            outline(24.,112.,350.,131.);
+                            label(42.,137.,"DEVICE PREPARATION",14.,amber);
+                            label(42.,167.,&format!("{} / {} pipelines ready",prep.ready,total),20.,cream);
+                            label(42.,197.,&format!("Foliage  {}     Outlines  {}     Scenes  {}",prep.flora,prep.outlines,prep.rooms),15.,muted);
+                            let extra=if self.config.isolated {String::new()} else {format!("   ·   {:.1} ms",prep.millis)};
+                            label(42.,221.,&format!("{} queued    {} failed{extra}",prep.queued,prep.failed),14.,muted);
+                        }
+                        paint.circle_stroke(rect.center(),3.4,egui::Stroke::new(1.2,cream));
+                    }
+                }
+                Page::Chart=>{self.chart.as_mut().unwrap().paint(ui,game,self.selection,&pins);}
+                Page::Destinations=>{
+                    let first=(self.selection/10)*10;
+                    let n=game.counts().starts.max(1);
+                    outline(42.,38.,650.,636.);
+                    label(74.,82.,"Arrival points",31.,cream);
+                    label(74.,119.,"Developer travel   /   Authored PlayerStart positions",15.,amber);
+                    for (idx,a) in game.arrivals.iter().take(n).enumerate().skip(first).take(10){
+                        let fy=164.+(idx-first)as f32*44.;
+                        let tint=if idx==self.selection {amber}else{cream};
+                        if idx==self.selection {paint.rect_filled(Rect::from_min_size(pos2(60.,fy-19.),vec2(612.,38.)),4.,Color32::from_white_alpha(18));}
+                        label(75.,fy,&format!("{:02}",idx+1),14.,muted);
+                        label(115.,fy,&area_title(game,idx).chars().take(45).collect::<String>(),16.,tint);
+                        label(574.,fy,&format!("{:.0} m",game.player.position.distance(a.position)),15.,muted);
+                    }
+                    label(74.,630.,&format!("{} / {}    Arrows   Select      Enter   Travel      Esc   Back",self.selection+1,n),15.,cream);
+                }
+                Page::Settings=>{widgets.settings(ui,self.section,self.selection,settings);}
+                Page::Load|Page::Save=>self.slots.paint(ui,self.selection,self.page==Page::Save),
+                Page::Pause=>{
+                    outline(42.,62.,565.,600.);
+                    label(72.,130.,"Paused",39.,cream);
+                    label(72.,191.,"Enter   Select      Esc   Return",16.,muted);
+                    for (idx,item) in self.page.labels().iter().enumerate(){
+                        let pos=282.+52.*idx as f32;
+                        let tint=if idx==self.selection {amber}else{cream};
+                        if idx==self.selection {label(72.,pos,"›",24.,amber);}
+                        label(102.,pos,item,20.,tint);
+                        if *item=="Character"{label(345.,pos,&format!("{profile}     F7"),17.,amber);}
+                    }
+                }
+                _=>{}
+            }
+            if self.gestures.active(){self.gestures.paint(ui);}
+            self.inspect.draw(ui,Some(widgets),settings.golden);
+            if let Some((_,label))=notice{
+                let at=rect.center_top()+vec2(0.,132.);
+                let msg=label.chars().take(75).collect::<String>();
+                paint.rect_filled(Rect::from_center_size(at,vec2(640.,40.)),6.,dark);
+                paint.text(at,Align2::CENTER_CENTER,msg,font(16.),amber);
+            }
+            self.passage.panel(ui);
+        })?;
+        if let Some(preview) = self.renderer.save_preview.take()
+            && let Err(error) = self.slots.finish_capture(d, q, preview)
+        {
+            self.tell(format!("Game saved without a preview     /     {error}"));
+        }
+        Ok(())
+    }
+}
+
+fn area_title(game: &Campaign, i: usize) -> String {
+    let a = &game.arrivals[i];
+    if !a.title.starts_with("PlayerStart") {
+        return a.title.clone();
+    }
+    let name = game
+        .world
+        .scene
+        .nodes
+        .get(&a.node)
+        .and_then(|n| n.parent)
+        .and_then(|id| game.world.scene.nodes.get(&id))
+        .map_or("Station", |n| n.name.as_str());
+    let mut out = String::new();
+    let mut lower = false;
+    for ch in name.trim_start_matches("LI_").chars() {
+        if ch == '_' || (lower && ch.is_uppercase()) {
+            out.push(' ');
+        }
+        if ch != '_' {
+            out.push(ch);
+        }
+        lower = ch.is_lowercase();
+    }
+    out
+}
+fn write_gallery(
+    view: &View,
+    folder: &Path,
+    startup: std::time::Duration,
+    frames: Vec<serde_json::Value>,
+    walked: Option<f32>,
+) -> Result<(), String> {
+    let mut stats = serde_json::json!({"schema":"foreplay.hyper_gallery/1","startup_ms":startup.as_secs_f64()*1e3,
+        "counts":view.game.counts(),"frames":frames});
+    if let Some(walked) = walked {
+        stats["walked_m"] = serde_json::json!(walked);
+    }
+    std::fs::write(
+        folder.join("results.json"),
+        serde_json::to_vec_pretty(&stats).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())
+}
+
+pub(crate) fn gallery(options: Options, folder: &Path) -> Result<(), String> {
+    if options.record_inputs && options.walk.is_none() {
+        return Err("Choose a guided walk to record its inputs".into());
+    }
+    if folder.exists() {
+        return Err(format!(
+            "Choose a fresh local gallery folder   {}",
+            folder.display()
+        ));
+    }
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    let gpu = foreplay_render::WgpuRenderDevice::new_or_fallback();
+    let d = gpu
+        .device()
+        .ok_or("A GPU is required for level presentation")?;
+    let q = gpu.queue().ok_or("Missing graphics queue")?;
+    let target = hyper_draw::target(d, 1280, 720);
+    let init = Instant::now();
+    let mut view = View::new(d, q, TextureFormat::Rgba8Unorm, options)?;
+    view.slots.local = Some(folder.join("journeys"));
+    if view.config.record_inputs {
+        let tour = view.tour.as_ref().ok_or("Missing guided inputs")?;
+        let arrival = view.game.arrival();
+        let input = serde_json::json!({
+            "schema":"foreplay.fernbank_reference_inputs/1",
+            "profile":if view.config.wayfarer {"wayfarer"}else{"project"},
+            "walk":format!("{:?}",tour.mode),
+            "map":view.game.map,
+            "arrival":arrival.level,
+            "arrival_title":arrival.title,
+            "ticks_per_second":120,
+            "stops":tour.stages.iter().map(|(tick,name,_)|serde_json::json!({"tick":tick,"name":name})).collect::<Vec<_>>(),
+            "commands":tour.tape,
+        });
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(folder.join("reference-inputs.json"))
+            .map_err(|e| e.to_string())?;
+        serde_json::to_writer(file, &input).map_err(|e| e.to_string())?;
+    }
+    let startup = init.elapsed();
+    let mut frames = vec![];
+    let mut snap = |v: &mut View, title: &str| -> Result<(), String> {
+        let start = Instant::now();
+        v.paint(d, q, &target)?;
+        let digest = hyper_draw::capture(d, q, &target, &folder.join(format!("{title}.png")))?;
+        let (visible, loaded, missing) = v.renderer.stats();
+        let (people, residents) = v.renderer.people();
+        let record = serde_json::json!({"frame":title,"pixel_hash":format!("{digest:016x}"),
+            "visible":visible,"loaded":loaded,"missing":missing,"cover":v.renderer.vegetation(),"resident_draws":people,"residents":residents,"secondary":v.renderer.actor.is_secondary(),"golden":v.renderer.golden,"status":v.game.play.status(),"time_including_png_ms":start.elapsed().as_secs_f64()*1e3,
+            "position":v.game.player.position.to_array(),"tick":v.walk_tick(),"map":v.game.map,"scene_tick":v.game.tick,"instances":v.game.counts().instances,"digest":format!("{:016x}",v.game.digest())});
+        println!("{record}");
+        frames.push(record);
+        Ok(())
+    };
+    use KeyCode::*;
+    if view.config.wayfarer && view.tour.is_none() {
+        wayfarer::gallery(&mut view, &mut snap)?;
+        write_gallery(&view, folder, startup, frames, None)?;
+        println!("Wayfarer sequence and isolation verified");
+        return Ok(());
+    }
+    if view.page == Page::Vistas {
+        let initial = view.game.digest();
+        snap(&mut view, "island-views")?;
+        view.input(F1, true)?;
+        for n in 0..vistas::COUNT {
+            if view.album.index != n {
+                return Err("Scenic view did not change".into());
+            }
+            snap(&mut view, &format!("view-{n:02}"))?;
+            view.input(ArrowRight, true)?;
+        }
+        view.input(F3, true)?;
+        view.scroll(3.);
+        view.cursor([600., 300.], [1280, 720]);
+        view.click(true, true)?;
+        view.cursor([655., 318.], [1280, 720]);
+        view.click(true, false)?;
+        snap(&mut view, "reframed")?;
+        view.input(Home, true)?;
+        snap(&mut view, "returned")?;
+        view.input(Escape, true)?;
+        if view.page != Page::Home || view.game.digest() != initial || view.album.index != 0 {
+            return Err("Scenic view affected play".into());
+        }
+        return write_gallery(&view, folder, startup, frames, None);
+    }
+    if let Some(tour) = &view.tour {
+        let stages = tour.stages.clone();
+        for (tick, name, digest) in stages {
+            while view.walk_tick() < tick {
+                let old = view.walk_tick();
+                view.simulate(1. / 120.)?;
+                if view.walk_tick() != old + 1 {
+                    return Err(format!("No progress while approaching {name}"));
+                }
+            }
+            if view.game.digest() != digest {
+                return Err(format!("Changed game state at {name}"));
+            }
+            if view.config.walk == Some(Walk::Appearance)
+                && matches!(name.as_str(), "primary" | "secondary" | "reset")
+            {
+                if view.renderer.actor.is_secondary() != (name == "secondary")
+                    || view.prefs.live.secondary
+                {
+                    return Err(format!("Appearance pad failed at {name}"));
+                }
+            }
+            if view.config.walk == Some(Walk::Shortcuts) && name == "redberry" {
+                view.input(KeyR, true)?;
+                if !view.inspect.active() {
+                    return Err("No mounted item to inspect".into());
+                }
+                snap(&mut view, "object-card")?;
+                view.input(ArrowRight, true)?;
+                view.input(Equal, true)?;
+                snap(&mut view, "berry-turned")?;
+                view.input(Home, true)?;
+                snap(&mut view, "berry-reset")?;
+                view.input(Escape, true)?;
+                if view.inspect.active() || view.tour.is_none() || view.game.digest() != digest {
+                    return Err("Inspection changed the held item".into());
+                }
+            }
+            if view.config.walk == Some(Walk::Loading) && name == "end" {
+                loading::gallery(&mut view, &mut snap)?;
+            }
+            snap(&mut view, &name)?;
+            if view.config.walk == Some(Walk::Precache) {
+                let p = view.renderer.preparation();
+                if p.queued != 0
+                    || p.failed != 0
+                    || p.ready != p.flora + p.outlines + p.rooms
+                    || p.rooms == 0
+                    || p.outlines == 0
+                    || view.prefs.live.options.golden && p.flora == 0
+                {
+                    return Err(format!("Incomplete device preparation at {name} {p:?}"));
+                }
+            }
+            if view.config.walk == Some(Walk::Pack) && name == "pack-take" {
+                view.widgets.verify_pack_hits()?;
+            }
+            if matches!(
+                (view.config.walk, name.as_str()),
+                (Some(Walk::Workshop), "smelt")
+                    | (Some(Walk::Foundry), "pour")
+                    | (Some(Walk::Pantry), "cooking")
+            ) {
+                if view.game.hearths().count() != 1 || view.game.focused_hearth().is_none() {
+                    return Err("Missing lit station".into());
+                }
+                view.input(F1, true)?;
+                snap(&mut view, "fuel-flame")?;
+                view.input(F1, true)?;
+            }
+            if view.config.walk == Some(Walk::Replication) {
+                let hold = match name.as_str() {
+                    "replica-montage" => Some(("gesture-one", 87)),
+                    "replica-animation" => Some(("gesture-two", 94)),
+                    "cube-on" => Some(("carried-cube", 61)),
+                    _ => None,
+                };
+                if let Some((label, ticks)) = hold {
+                    for _ in 0..ticks {
+                        view.simulate(1. / 120.)?;
+                    }
+                    snap(&mut view, label)?;
+                    if view.game.replica().spawned() != (label == "carried-cube") {
+                        return Err("Actor socket state did not follow trigger".into());
+                    }
+                }
+            }
+            if view.config.walk == Some(Walk::Outline) {
+                use bevy_math::Vec3;
+                let (label, focus, offset, fov) = match name.as_str() {
+                    "through-wall" | "screened" => {
+                        let focus = view
+                            .game
+                            .outline_controls()
+                            .nth(1)
+                            .ok_or("Missing outline target")?
+                            .1;
+                        (
+                            if name == "through-wall" {
+                                "wall-lit"
+                            } else {
+                                "wall-hidden"
+                            },
+                            focus,
+                            Vec3::new(6., 1.4, -1.74),
+                            78.,
+                        )
+                    }
+                    "symbols" => {
+                        let a = view
+                            .game
+                            .outline_sprites()
+                            .next()
+                            .ok_or("Missing gallery")?
+                            .0;
+                        (
+                            "gallery-sprites",
+                            a.w_axis.truncate(),
+                            a.y_axis.truncate().normalize() * 4.,
+                            74.,
+                        )
+                    }
+                    _ => ("", Vec3::ZERO, Vec3::ZERO, 0.),
+                };
+                if !label.is_empty() {
+                    view.cut = Some(hyper_draw::Lens {
+                        eye: focus + offset,
+                        focus,
+                        fov,
+                        hour: 14.,
+                        time: 4.,
+                    });
+                    snap(&mut view, label)?;
+                    view.cut = None;
+                }
+            }
+            if view.config.walk == Some(Walk::Survey) && name == "moving-pack" {
+                view.input(KeyM, true)?;
+                if view.page != Page::Chart {
+                    return Err("Missing survey chart".into());
+                }
+                view.input(KeyL, true)?;
+                snap(&mut view, "moving-chart")?;
+                view.input(Escape, true)?;
+                if view.game.digest() != digest || view.tour.is_none() {
+                    return Err("Survey chart changed a walk".into());
+                }
+            }
+            if view.config.walk == Some(Walk::Markers)
+                && matches!(name.as_str(), "mark" | "pair" | "clear" | "done")
+            {
+                let count = match name.as_str() {
+                    "pair" => 2,
+                    "done" => 0,
+                    _ => 1,
+                };
+                if view.game.play.quest_markers().count() != count {
+                    return Err("Incorrect live markers".into());
+                }
+                view.input(KeyM, true)?;
+                if view.page != Page::Chart {
+                    return Err("Missing waypoint map".into());
+                }
+                view.input(KeyL, true)?;
+                snap(&mut view, &format!("{name}-map"))?;
+                view.input(Escape, true)?;
+                if view.game.digest() != digest || view.tour.is_none() {
+                    return Err("Marker map changed a walk".into());
+                }
+            }
+            if view.config.walk == Some(Walk::Landmarks)
+                && matches!(name.as_str(), "unknown" | "point-three")
+            {
+                let named = view
+                    .game
+                    .play
+                    .discovered_places()
+                    .filter(|x| x.label.is_some())
+                    .count();
+                if named != if name == "unknown" { 0 } else { 3 } {
+                    return Err("Invalid map discovery".into());
+                }
+                view.input(KeyM, true)?;
+                if view.page != Page::Chart {
+                    return Err("Landmarks have no map".into());
+                }
+                view.input(KeyL, true)?;
+                snap(
+                    &mut view,
+                    if named == 0 {
+                        "mystery-map"
+                    } else {
+                        "places-map"
+                    },
+                )?;
+                view.input(Escape, true)?;
+                if view.game.digest() != digest || view.tour.is_none() {
+                    return Err("Viewing map changed a walk".into());
+                }
+            }
+            if view.config.walk == Some(Walk::Guides) && name == "sealed" {
+                view.input(KeyR, true)?;
+                if view.page != Page::Treasure {
+                    return Err("No chest animation preview".into());
+                }
+                snap(&mut view, "preview-closed")?;
+                view.input(F1, true)?;
+                snap(&mut view, "pose-first")?;
+                view.input(F1, true)?;
+                view.input(Space, true)?;
+                for _ in 0..54 {
+                    view.simulate(1. / 30.)?;
+                }
+                view.input(Space, true)?;
+                if (view.chest.seconds() - 1.8).abs() > 0.001 {
+                    return Err("Chest preview clock".into());
+                }
+                snap(&mut view, "preview-motion")?;
+                view.input(End, true)?;
+                snap(&mut view, "preview-open")?;
+                view.input(F1, true)?;
+                snap(&mut view, "pose-last")?;
+                view.input(Home, true)?;
+                snap(&mut view, "pose-rewind")?;
+                view.input(Home, true)?;
+                view.input(Escape, true)?;
+                if view.page != Page::Game
+                    || view.game.digest() != digest
+                    || view.game.tick != tick
+                    || view.tour.is_none()
+                    || !view.game.play.near_treasure()
+                {
+                    return Err("Preview changed chest state or campaign".into());
+                }
+                snap(&mut view, "preview-return")?;
+            }
+            if name == "planks" {
+                view.input(KeyR, true)?;
+                if !view.inspect.active() {
+                    return Err("Could not inspect earned planks".into());
+                }
+                snap(&mut view, "inspect")?;
+                view.input(ArrowRight, true)?;
+                view.scroll(1.);
+                view.simulate(0.1)?;
+                snap(&mut view, "inspect-rotated")?;
+                view.input(Home, true)?;
+                snap(&mut view, "inspect-reset")?;
+                view.input(Escape, true)?;
+                if view.inspect.active() || view.game.tick != tick || view.game.digest() != digest {
+                    return Err("Inspection changed the inventory or quest timer".into());
+                }
+            }
+        }
+        if view.tour.is_some() {
+            return Err("Walk did not hand back control".into());
+        }
+        write_gallery(&view, folder, startup, frames, None)?;
+        if view.config.walk == Some(Walk::Portals) {
+            view.verify_live_gates()?;
+        }
+        println!("Walked and replayed all checkpoints");
+        return Ok(());
+    }
+    if view.page == Page::Intro {
+        snap(&mut view, "intro")?;
+        view.input(Enter, true)?;
+        view.input(ArrowDown, true)?;
+        view.input(Enter, true)?;
+        for name in ["gameplay", "video", "audio", "keyboard", "controls"] {
+            if view.page != Page::Settings {
+                return Err("Settings menu missing".into());
+            }
+            snap(&mut view, name)?;
+            view.input(Tab, true)?;
+        }
+        view.input(Escape, true)?;
+        view.input(F2, true)?;
+        if view.page != Page::Walks {
+            return Err("Guided walks missing".into());
+        }
+        snap(&mut view, "walks")?;
+        view.input(Tab, true)?;
+        if view.selection == 0 {
+            return Err("Walk pages did not advance".into());
+        }
+        view.input(PageUp, true)?;
+        if view.selection != 0 {
+            return Err("Walk pages did not return".into());
+        }
+        view.input(ArrowUp, true)?;
+        if view.selection + 1 != walks::COUNT {
+            return Err("Walk selection did not wrap".into());
+        }
+        snap(&mut view, "walks-last")?;
+        view.test_standalone_walk()?;
+        view.input(ArrowDown, true)?;
+        view.input(Enter, true)?;
+        if view.page != Page::Game || view.tour.is_none() {
+            return Err("Menu walk did not start".into());
+        }
+        for _ in 0..60 {
+            view.simulate(1. / 120.)?;
+        }
+        snap(&mut view, "walk-start")?;
+        view.input(KeyW, true)?;
+        view.simulate(1. / 120.)?;
+        view.input(KeyW, false)?;
+        if view.tour.is_some() {
+            return Err("Menu walk ignored movement".into());
+        }
+        view.input(Tab, true)?;
+        view.input(ArrowUp, true)?;
+        view.input(Enter, true)?;
+        if view.page != Page::Home {
+            return Err("Walk failed to return to Home".into());
+        }
+        view.notice = None;
+        for title in ["home", "play"] {
+            snap(&mut view, title)?;
+            view.input(Enter, true)?;
+            view.input(Enter, false)?;
+        }
+    }
+    if view.page != Page::Game {
+        return Err("Menu did not launch a new game".into());
+    }
+    snap(&mut view, "arrival")?;
+    if view.config.level == "menu"
+        && view.config.time == "showcase"
+        && view.config.weather.is_none()
+    {
+        let state = view.game.digest();
+        let initial = view.prefs.live.options.golden;
+        for label in ["style-switched", "style-restored"] {
+            view.input(F6, true)?;
+            view.input(F6, false)?;
+            view.notice = None;
+            snap(&mut view, label)?;
+            if view.renderer.golden != (initial == (label == "style-restored"))
+                || view.game.digest() != state
+            {
+                return Err(format!(
+                    "World style switch did not preserve state at {label}"
+                ));
+            }
+        }
+        view.input(F1, true)?;
+        for name in view.renderer.sky.names() {
+            view.renderer.sky.configure("showcase", Some(&name))?;
+            snap(&mut view, &format!("sky-{}", name.to_ascii_lowercase()))?;
+        }
+        view.renderer.sky.configure("showcase", None)?;
+        for name in ["sunset", "moon", "dawn", "noon", "clock", "showcase"] {
+            view.input(F3, true)?;
+            view.notice = None;
+            snap(&mut view, name)?;
+        }
+        view.input(F4, true)?;
+        view.renderer.sky.configure("showcase", None)?;
+        view.input(F1, true)?;
+        view.notice = None;
+        if view.game.digest() != state {
+            return Err("Weather modified the player".into());
+        }
+    }
+    let at = view.game.player.position;
+    view.input(KeyW, true)?;
+    for _ in 0..100 {
+        view.simulate(1. / 120.)?;
+    }
+    view.input(KeyW, false)?;
+    snap(&mut view, "walk")?;
+    view.input(F7, true)?;
+    if !view.renderer.actor.is_secondary() {
+        return Err("Character switch failed".into());
+    }
+    snap(&mut view, "secondary")?;
+    view.input(F7, true)?;
+    view.notice = None;
+    let saved = view.game.digest();
+    let tap = |v: &mut View, k: KeyCode| -> Result<(), String> {
+        v.input(k, true)?;
+        v.input(k, false)
+    };
+    view.input(KeyT, true)?;
+    tap(&mut view, KeyD)?;
+    if !view.gestures.active() {
+        return Err("Gesture wheel unavailable".into());
+    }
+    snap(&mut view, "gestures")?;
+    tap(&mut view, Escape)?;
+    view.input(KeyT, false)?;
+    tap(&mut view, Tab)?;
+    tap(&mut view, ArrowDown)?;
+    tap(&mut view, ArrowDown)?;
+    tap(&mut view, Enter)?;
+    if view.page != Page::Save || view.selection != 1 {
+        return Err("Missing manual save slots".into());
+    }
+    tap(&mut view, Enter)?;
+    if view.page != Page::Pause {
+        return Err("Manual save failed".into());
+    }
+    view.paint(d, q, &target)?;
+    tap(&mut view, Escape)?;
+    view.simulate(2. / 120.)?;
+    let quick = view.game.digest();
+    tap(&mut view, F5)?;
+    view.paint(d, q, &target)?;
+    view.notice = None;
+    tap(&mut view, Tab)?;
+    for _ in 0..3 {
+        tap(&mut view, ArrowDown)?;
+    }
+    tap(&mut view, Enter)?;
+    if view.page != Page::Load {
+        return Err("Load selection unavailable".into());
+    }
+    if !(view.slots.has_preview(0) && view.slots.has_preview(1)) {
+        return Err("Save previews did not survive reopening the load screen".into());
+    }
+    snap(&mut view, "load")?;
+    view.selection = 1;
+    tap(&mut view, Enter)?;
+    if view.page != Page::Game || view.game.digest() != saved {
+        return Err("Manual save diverged".into());
+    }
+    tap(&mut view, F9)?;
+    if view.game.digest() != quick {
+        return Err("Quick save diverged".into());
+    }
+    view.notice = None;
+    let walked = at.distance(view.game.player.position);
+    for (code, name) in [
+        (KeyI, "inventory"),
+        (KeyK, "craft"),
+        (KeyL, "quests"),
+        (KeyG, "build"),
+        (KeyP, "attributes"),
+    ] {
+        view.input(code, true)?;
+        view.input(code, false)?;
+        view.simulate(1. / 120.)?;
+        if view.game.play.rows().is_empty() {
+            return Err(format!("No {name} panel"));
+        }
+        snap(&mut view, name)?;
+        view.input(Backspace, true)?;
+        view.input(Backspace, false)?;
+        view.simulate(1. / 120.)?;
+    }
+    if view.game.map == view.project.showcase {
+        if view.config.arrival.is_none() {
+            view.input(KeyW, true)?;
+            for _ in 0..106 {
+                view.simulate(1. / 120.)?;
+            }
+            view.input(KeyW, false)?;
+            view.input(KeyF, true)?;
+            view.input(KeyF, false)?;
+            view.simulate(1. / 120.)?;
+            for i in 1..=3 {
+                if view
+                    .game
+                    .play
+                    .narrative_panel()
+                    .is_none_or(|q| q.background.is_none())
+                {
+                    return Err(format!(
+                        "Introduction page {i} missing at {:?}",
+                        view.game.player.position
+                    ));
+                }
+                snap(&mut view, &format!("passage-{i}"))?;
+                view.input(Enter, true)?;
+                view.input(Enter, false)?;
+                view.simulate(1. / 120.)?;
+            }
+            if view.game.play.narrative_actor().is_some() {
+                return Err("Intro has not finished".into());
+            }
+        }
+        view.input(KeyM, true)?;
+        snap(&mut view, "map")?;
+        view.scroll(3.);
+        view.input(ArrowDown, true)?;
+        snap(&mut view, "zoom")?;
+        let point = view.game.atlas.as_ref().unwrap().items[view.selection].arrival;
+        view.input(Enter, true)?;
+        if view.page != Page::Game || view.game.current != point {
+            return Err("World map destination mismatch".into());
+        }
+        snap(&mut view, "destination")?;
+        view.notice = None;
+        for (id, title) in [
+            (1866, "items"),
+            (1867, "workshop"),
+            (5699, "treaty"),
+            (1873, "vendor"),
+            (5434, "locomotion"),
+        ] {
+            if let Some(i) = view.game.go_to(&id.to_string()) {
+                view.game.step(Command {
+                    arrival: Some(i),
+                    ..Default::default()
+                })?;
+                snap(&mut view, title)?;
+            }
+        }
+    }
+    write_gallery(&view, folder, startup, frames, Some(walked))?;
+    if walked < 0.05 {
+        return Err("Arrival movement was blocked".into());
+    }
+    println!("Verified level, movement and menus in {}", folder.display());
+    Ok(())
+}
+
+#[cfg(test)]
+mod asset_profile_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    fn make_stub_mount(label: &str) -> PathBuf {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let n = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "foreplay_cli_parse_{label}_{}_{n}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let native = dir.join("motion/native");
+        std::fs::create_dir_all(&native).unwrap();
+        std::fs::write(native.join("manifest.json"), b"{}").unwrap();
+        dir
+    }
+
+    #[test]
+    fn cli_parse_distinguishes_fernbank_and_hyper() {
+        let mount = make_stub_mount("profiles");
+        let overrides = mount.join("fernbank_overrides");
+        std::fs::create_dir_all(&overrides).unwrap();
+        std::fs::write(
+            overrides.join("fernbank_overrides.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "bodies": {
+                    "2855": {
+                        "fpa": "2855.fpa",
+                        "json": "2855.json"
+                    }
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(overrides.join("2855.fpa"), b"FPSKIN01").unwrap();
+        std::fs::write(overrides.join("2855.json"), b"{}").unwrap();
+
+        let mount_str = mount.to_string_lossy().into_owned();
+        let overrides_str = overrides.to_string_lossy().into_owned();
+
+        // --hyper parses as AssetProfile::Hyper with level and empty overrides.
+        let hyper_opts = Options::parse(&[
+            "foreplay-player".into(),
+            "--hyper".into(),
+            "showcase".into(),
+            "--mount".into(),
+            mount_str.clone(),
+        ])
+        .expect("parse --hyper");
+        assert_eq!(hyper_opts.profile, AssetProfile::Hyper);
+        assert_eq!(hyper_opts.level, "showcase");
+        assert_eq!(hyper_opts.overrides, AssetResolver::hyper());
+        assert_eq!(hyper_opts.profile.window_title(), "Hyper  •  Foreplay");
+
+        // --fernbank parses as AssetProfile::Fernbank with level and overrides.
+        let fernbank_opts = Options::parse(&[
+            "foreplay-player".into(),
+            "--fernbank".into(),
+            "showcase".into(),
+            "--mount".into(),
+            mount_str.clone(),
+            "--fernbank-overrides".into(),
+            overrides_str.clone(),
+        ])
+        .expect("parse --fernbank");
+        assert_eq!(fernbank_opts.profile, AssetProfile::Fernbank);
+        assert_eq!(fernbank_opts.level, "showcase");
+        assert_eq!(
+            fernbank_opts.profile.window_title(),
+            "Fernbank  •  Foreplay"
+        );
+        assert!(fernbank_opts.overrides.manifest().bodies.contains_key("2855"));
+
+        // Passing both --hyper and --fernbank is rejected.
+        assert!(
+            Options::parse(&[
+                "foreplay-player".into(),
+                "--hyper".into(),
+                "--fernbank".into(),
+                "--mount".into(),
+                mount_str.clone(),
+            ])
+            .is_err()
+        );
+
+        // Passing --fernbank-overrides with --hyper is rejected.
+        assert!(
+            Options::parse(&[
+                "foreplay-player".into(),
+                "--hyper".into(),
+                "--mount".into(),
+                mount_str,
+                "--fernbank-overrides".into(),
+                overrides_str,
+            ])
+            .is_err()
+        );
+
+        let _ = std::fs::remove_dir_all(&mount);
+    }
+
+    #[test]
+    fn fernbank_auto_discovers_default_port_mount_while_hyper_ignores_it() {
+        let mount = make_stub_mount("autodiscover");
+        let mount_str = mount.to_string_lossy().into_owned();
+        let expected_mount = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../port_mounts/fernbank");
+
+        // --hyper must NEVER pick up port_mounts/fernbank even when it exists on disk.
+        let hyper_opts = Options::parse(&[
+            "foreplay-player".into(),
+            "--hyper".into(),
+            "--mount".into(),
+            mount_str.clone(),
+        ])
+        .expect("parse --hyper");
+        assert_eq!(hyper_opts.profile, AssetProfile::Hyper);
+        assert_eq!(hyper_opts.overrides, AssetResolver::hyper());
+        assert!(hyper_opts.overrides.override_root().is_none());
+
+        // --fernbank without --fernbank-overrides auto-discovers port_mounts/fernbank when present.
+        if expected_mount
+            .join(foreplay_player::asset_profile::OVERRIDE_MANIFEST_FILE)
+            .is_file()
+        {
+            let fernbank_opts = Options::parse(&[
+                "foreplay-player".into(),
+                "--fernbank".into(),
+                "--mount".into(),
+                mount_str,
+            ])
+            .expect("parse --fernbank with auto-discovered overrides");
+            assert_eq!(fernbank_opts.profile, AssetProfile::Fernbank);
+            assert_eq!(
+                fernbank_opts.overrides.override_root(),
+                Some(expected_mount.canonicalize().unwrap().as_path())
+            );
+            for body_id in ["2855", "2856", "2857", "2858"] {
+                assert!(
+                    fernbank_opts.overrides.manifest().bodies.contains_key(body_id),
+                    "auto-discovered manifest missing body {body_id}"
+                );
+            }
+        }
+
+        let _ = std::fs::remove_dir_all(&mount);
+    }
+}
+
+#[cfg(test)]
+mod camera_control_tests {
+    use super::*;
+
+    fn open_showcase_view_with_flag(mode_flag: &str) -> Option<Box<View>> {
+        let archive = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../port_mounts/port-archives/hyper-gamedev-suite");
+        if !archive.join("motion/native/manifest.json").is_file() {
+            return None;
+        }
+        let gpu = foreplay_render::WgpuRenderDevice::new_or_fallback();
+        let d = gpu.device()?;
+        let q = gpu.queue()?;
+        let mut opts = Options::parse(&[
+            "foreplay-player".into(),
+            mode_flag.into(),
+            "showcase".into(),
+            "--mount".into(),
+            archive.to_string_lossy().into_owned(),
+            "--mute".into(),
+        ])
+        .expect("parse showcase options");
+        opts.isolated = true;
+        let view = Box::new(
+            View::new(d, q, TextureFormat::Rgba8Unorm, opts).expect("create showcase View"),
+        );
+        Some(view)
+    }
+
+    fn open_showcase_view() -> Option<Box<View>> {
+        open_showcase_view_with_flag("--hyper")
+    }
+
+    #[test]
+    fn arrow_up_and_down_pitch_camera_in_gameplay_and_release_cleanly() {
+        let Some(mut view) = open_showcase_view() else {
+            return;
+        };
+        assert_eq!(view.page, Page::Game);
+        assert!(view.game.play.walking());
+
+        let p0 = view.game.player.pitch;
+
+        // Hold ArrowUp -> pitch increases smoothly.
+        view.keyboard(KeyCode::ArrowUp, true, false, None)
+            .expect("ArrowUp down");
+        for _ in 0..10 {
+            view.simulate(1. / 120.).expect("step ArrowUp");
+        }
+        let p_up = view.game.player.pitch;
+        assert!(
+            p_up > p0 + 0.05,
+            "ArrowUp should pitch camera up: before={p0}, after={p_up}"
+        );
+
+        // Release ArrowUp -> pitch holds steady (no stuck key).
+        view.keyboard(KeyCode::ArrowUp, false, false, None)
+            .expect("ArrowUp up");
+        for _ in 0..5 {
+            view.simulate(1. / 120.).expect("step after ArrowUp release");
+        }
+        let p_after_up = view.game.player.pitch;
+        assert!(
+            (p_after_up - p_up).abs() < 1e-5,
+            "ArrowUp should release cleanly: held={p_up}, after_release={p_after_up}"
+        );
+
+        // Hold ArrowDown -> pitch decreases smoothly.
+        view.keyboard(KeyCode::ArrowDown, true, false, None)
+            .expect("ArrowDown down");
+        for _ in 0..20 {
+            view.simulate(1. / 120.).expect("step ArrowDown");
+        }
+        let p_down = view.game.player.pitch;
+        assert!(
+            p_down < p_up - 0.1,
+            "ArrowDown should pitch camera down: before={p_up}, after={p_down}"
+        );
+
+        // Release ArrowDown -> pitch holds steady (no stuck key).
+        view.keyboard(KeyCode::ArrowDown, false, false, None)
+            .expect("ArrowDown up");
+        for _ in 0..5 {
+            view.simulate(1. / 120.)
+                .expect("step after ArrowDown release");
+        }
+        let p_after_down = view.game.player.pitch;
+        assert!(
+            (p_after_down - p_down).abs() < 1e-5,
+            "ArrowDown should release cleanly: held={p_down}, after_release={p_after_down}"
+        );
+
+        // Key-repeat recovery after keys.clear() re-engages pitch cleanly and releases.
+        view.keys.clear();
+        view.keyboard(KeyCode::ArrowUp, true, true, None)
+            .expect("ArrowUp repeat");
+        for _ in 0..5 {
+            view.simulate(1. / 120.).expect("step ArrowUp repeat");
+        }
+        assert!(
+            view.game.player.pitch > p_after_down + 0.02,
+            "ArrowUp repeat should recover after keys.clear()"
+        );
+        let p_repeat = view.game.player.pitch;
+        view.keyboard(KeyCode::ArrowUp, false, false, None)
+            .expect("ArrowUp release after repeat");
+        for _ in 0..5 {
+            view.simulate(1. / 120.).expect("step after repeat release");
+        }
+        assert!((view.game.player.pitch - p_repeat).abs() < 1e-5);
+    }
+
+    #[test]
+    fn free_mouse_look_captures_in_gameplay_and_releases_on_menu_or_focus_loss() {
+        let Some(mut view) = open_showcase_view() else {
+            return;
+        };
+        assert_eq!(view.page, Page::Game);
+        assert!(view.game.play.walking());
+        assert!(!view.wants_cursor_capture());
+
+        // Motion before capture is ignored.
+        let yaw_idle = view.game.player.yaw;
+        let pitch_idle = view.game.player.pitch;
+        view.mouse_motion([40.0, -30.0]);
+        view.simulate(1. / 120.).expect("step uncaptured");
+        assert!((view.game.player.yaw - yaw_idle).abs() < 1e-5);
+        assert!((view.game.player.pitch - pitch_idle).abs() < 1e-5);
+
+        // Left-click into 3D viewport engages free mouse-look.
+        view.click(false, true).expect("left click down");
+        view.click(false, false).expect("left click up");
+        assert!(view.wants_cursor_capture());
+
+        // Raw mouse motion drives yaw and pitch directly.
+        let yaw0 = view.game.player.yaw;
+        let pitch0 = view.game.player.pitch;
+        view.mouse_motion([45.0, -35.0]);
+        view.simulate(1. / 120.).expect("step captured look");
+        assert!(
+            view.game.player.yaw > yaw0,
+            "positive dx should yaw right: before={yaw0}, after={}",
+            view.game.player.yaw
+        );
+        assert!(
+            view.game.player.pitch > pitch0,
+            "negative dy should pitch up: before={pitch0}, after={}",
+            view.game.player.pitch
+        );
+
+        // Tab opens Pause menu and releases cursor capture.
+        view.keyboard(KeyCode::Tab, true, false, None)
+            .expect("Tab pause");
+        view.keyboard(KeyCode::Tab, false, false, None)
+            .expect("Tab release");
+        assert_eq!(view.page, Page::Pause);
+        assert!(!view.wants_cursor_capture());
+
+        // Escape returns to Game without silently re-capturing.
+        view.keyboard(KeyCode::Escape, true, false, None)
+            .expect("Escape resume");
+        view.keyboard(KeyCode::Escape, false, false, None)
+            .expect("Escape release");
+        assert_eq!(view.page, Page::Game);
+        assert!(!view.wants_cursor_capture());
+
+        // Re-capture, then open Inventory (KeyI) -> auto-releases capture.
+        view.click(false, true).expect("re-capture down");
+        view.click(false, false).expect("re-capture up");
+        assert!(view.wants_cursor_capture());
+        view.keyboard(KeyCode::KeyI, true, false, None)
+            .expect("Inventory open");
+        view.keyboard(KeyCode::KeyI, false, false, None)
+            .expect("Inventory key up");
+        view.simulate(1. / 120.).expect("step inventory open");
+        assert!(!view.game.play.walking());
+        assert!(!view.wants_cursor_capture());
+
+        // Close Inventory (Backspace) and re-capture, then test focus_lost().
+        view.keyboard(KeyCode::Backspace, true, false, None)
+            .expect("Inventory close");
+        view.keyboard(KeyCode::Backspace, false, false, None)
+            .expect("Backspace up");
+        view.simulate(1. / 120.).expect("step inventory close");
+        assert!(view.game.play.walking());
+        view.click(false, true).expect("re-capture before focus_lost");
+        view.click(false, false).expect("re-capture up");
+        assert!(view.wants_cursor_capture());
+
+        view.focus_lost();
+        assert!(!view.wants_cursor_capture());
+
+        // Right-drag fallback still works when mouse-look is not captured.
+        if view.page != Page::Game {
+            view.switch(Page::Game);
+        }
+        assert!(!view.wants_cursor_capture());
+        let yaw_drag = view.game.player.yaw;
+        let pitch_drag = view.game.player.pitch;
+        view.cursor([400.0, 300.0], [1280, 720]);
+        view.click(true, true).expect("right drag start");
+        view.cursor([450.0, 270.0], [1280, 720]);
+        view.click(true, false).expect("right drag end");
+        view.simulate(1. / 120.).expect("step right drag");
+        assert!(view.game.player.yaw > yaw_drag);
+        assert!(view.game.player.pitch > pitch_drag);
+    }
+
+    #[test]
+    fn key_v_toggles_first_person_perspective_anywhere_in_gameplay() {
+        let Some(mut view) = open_showcase_view() else {
+            return;
+        };
+        assert_eq!(view.page, Page::Game);
+        assert!(view.game.play.walking());
+        assert!(!view.game.player.first_person);
+
+        // KeyV toggles directly into first-person with HUD toast and does not double-toggle on step.
+        view.keyboard(KeyCode::KeyV, true, false, None)
+            .expect("KeyV down");
+        view.keyboard(KeyCode::KeyV, false, false, None)
+            .expect("KeyV up");
+        assert!(view.game.player.first_person);
+        assert_eq!(
+            view.notice.as_ref().map(|(_, msg)| msg.as_str()),
+            Some("Camera    /    First-Person (Wide-Angle)")
+        );
+        for _ in 0..5 {
+            view.simulate(1. / 120.).expect("step in first-person");
+        }
+        assert!(
+            view.game.player.first_person,
+            "KeyV must not double-toggle back to third-person on subsequent ticks"
+        );
+
+        // Second KeyV press toggles back to third-person cleanly.
+        view.keyboard(KeyCode::KeyV, true, false, None)
+            .expect("KeyV second down");
+        view.keyboard(KeyCode::KeyV, false, false, None)
+            .expect("KeyV second up");
+        assert!(!view.game.player.first_person);
+        assert_eq!(
+            view.notice.as_ref().map(|(_, msg)| msg.as_str()),
+            Some("Camera    /    Third-Person")
+        );
+        for _ in 0..5 {
+            view.simulate(1. / 120.).expect("step in third-person");
+        }
+        assert!(!view.game.player.first_person);
+
+        // Under Track H (--hyper), KeyB must NOT hijack shoulder side (keeps Hyper rear camera).
+        let hyper_side = view.game.side;
+        view.keyboard(KeyCode::KeyB, true, false, None)
+            .expect("KeyB down in Hyper");
+        view.keyboard(KeyCode::KeyB, false, false, None)
+            .expect("KeyB up in Hyper");
+        assert_eq!(view.game.side, hyper_side);
+
+        // Under Fernbank, KeyB toggles shoulder side with a clean HUD toast.
+        let Some(mut fernbank) = open_showcase_view_with_flag("--fernbank") else {
+            return;
+        };
+        assert_eq!(fernbank.config.profile, AssetProfile::Fernbank);
+        assert!(fernbank.game.side > 0.0);
+        fernbank
+            .keyboard(KeyCode::KeyB, true, false, None)
+            .expect("KeyB down in Fernbank");
+        fernbank
+            .keyboard(KeyCode::KeyB, false, false, None)
+            .expect("KeyB up in Fernbank");
+        assert!(fernbank.game.side < 0.0);
+        assert_eq!(
+            fernbank.notice.as_ref().map(|(_, msg)| msg.as_str()),
+            Some("Shoulder    /    Left")
+        );
+        fernbank
+            .keyboard(KeyCode::KeyB, true, false, None)
+            .expect("KeyB second down in Fernbank");
+        fernbank
+            .keyboard(KeyCode::KeyB, false, false, None)
+            .expect("KeyB second up in Fernbank");
+        assert!(fernbank.game.side > 0.0);
+        assert_eq!(
+            fernbank.notice.as_ref().map(|(_, msg)| msg.as_str()),
+            Some("Shoulder    /    Right")
+        );
+    }
+
+    #[test]
+    fn f11_writes_redacted_playtest_bug_dump_json() {
+        // 1. Direct deterministic helper verification (redaction + exact FNV-1a digest).
+        let temp_dir = std::env::temp_dir().join(format!(
+            "foreplay-bugdump-unit-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        let synthetic_mount = PathBuf::from(
+            "/Users/playtester/Projects/fp-engine/port_mounts/port-archives/hyper-gamedev-suite",
+        );
+        let input = PlaytestBugDumpInput {
+            profile: "fernbank",
+            scene: "showcase",
+            sim_tick: 420,
+            game_digest: 0x0123_4567_89ab_cdef,
+            player_pos: [12.5, 1.75, -8.25],
+            first_person: true,
+            golden_style: false,
+            recent_inputs_count: 7,
+            mount_path: &synthetic_mount,
+        };
+        let out_path =
+            write_playtest_bug_dump(&temp_dir, &input).expect("write deterministic bug dump");
+        let raw = std::fs::read_to_string(&out_path).expect("read bug dump json");
+        assert!(
+            !raw.contains("/Users/"),
+            "bug dump leaked raw /Users/ path: {raw}"
+        );
+        assert!(
+            !raw.contains("/home/"),
+            "bug dump leaked raw /home/ path: {raw}"
+        );
+
+        let parsed: serde_json::Value =
+            serde_json::from_str(&raw).expect("bug dump must be valid JSON");
+        let expected_redacted =
+            "<HOME>/Projects/fp-engine/port_mounts/port-archives/hyper-gamedev-suite";
+        let expected_digest = format!(
+            "{:016x}",
+            fnv1a_64(&canonical_bug_dump_bytes(&input, expected_redacted))
+        );
+        assert_eq!(
+            out_path.file_name().and_then(|n| n.to_str()),
+            Some(format!("bugdump_fernbank_t420_{expected_digest}.json").as_str())
+        );
+        assert_eq!(parsed["schema"], PLAYTEST_BUG_DUMP_SCHEMA);
+        assert_eq!(parsed["profile"], "fernbank");
+        assert_eq!(parsed["scene"], "showcase");
+        assert_eq!(parsed["sim_tick"], 420);
+        assert_eq!(parsed["state_digest_hex"], expected_digest);
+        assert_eq!(parsed["player_pos"], serde_json::json!([12.5, 1.75, -8.25]));
+        assert_eq!(parsed["first_person"], true);
+        assert_eq!(parsed["golden_style"], false);
+        assert_eq!(parsed["recent_inputs_count"], 7);
+        assert_eq!(parsed["redacted_mount"], expected_redacted);
+        let _ = std::fs::remove_dir_all(&temp_dir);
+
+        // 2. Live F11 hotkey verification in Page::Game when showcase mount is present.
+        let Some(mut view) = open_showcase_view() else {
+            return;
+        };
+        assert_eq!(view.page, Page::Game);
+        view.keyboard(KeyCode::KeyV, true, false, None)
+            .expect("KeyV down before F11");
+        view.keyboard(KeyCode::KeyV, false, false, None)
+            .expect("KeyV up before F11");
+        assert!(view.recent_inputs_count >= 1);
+
+        let expected_scene = view
+            .game
+            .arrivals
+            .get(view.game.current)
+            .map(|a| a.title.clone())
+            .unwrap_or_else(|| view.config.level.clone());
+        let live_input = PlaytestBugDumpInput {
+            profile: "hyper",
+            scene: &expected_scene,
+            sim_tick: u64::from(view.game.tick),
+            game_digest: view.game.digest(),
+            player_pos: view.game.player.position.to_array(),
+            first_person: view.game.player.first_person,
+            golden_style: view.prefs.live.options.golden,
+            recent_inputs_count: view.recent_inputs_count,
+            mount_path: &view.config.archive,
+        };
+        let (expected_live_digest, _) = build_playtest_bug_dump_json(&live_input);
+        let expected_live_path = Path::new(PLAYTEST_BUG_DUMP_DIR).join(format!(
+            "bugdump_hyper_t{}_{}.json",
+            view.game.tick, expected_live_digest
+        ));
+        let _ = std::fs::remove_file(&expected_live_path);
+
+        view.keyboard(KeyCode::F11, true, false, None)
+            .expect("F11 down");
+        view.keyboard(KeyCode::F11, false, false, None)
+            .expect("F11 up");
+        assert_eq!(
+            view.notice.as_ref().map(|(_, msg)| msg.as_str()),
+            Some("Bug dump saved    /    F11")
+        );
+        let live_raw = std::fs::read_to_string(&expected_live_path)
+            .expect("F11 must write bug dump JSON to /tmp/foreplay-bugdumps");
+        assert!(
+            !live_raw.contains("/Users/"),
+            "live F11 bug dump leaked raw /Users/ path: {live_raw}"
+        );
+        let live_parsed: serde_json::Value =
+            serde_json::from_str(&live_raw).expect("live F11 bug dump must be valid JSON");
+        assert_eq!(live_parsed["schema"], PLAYTEST_BUG_DUMP_SCHEMA);
+        assert_eq!(live_parsed["profile"], "hyper");
+        assert_eq!(live_parsed["state_digest_hex"], expected_live_digest);
+        assert_eq!(live_parsed["first_person"], true);
+        let _ = std::fs::remove_file(&expected_live_path);
+    }
+
+    #[test]
+    fn fernbank_locomotion_double_jump_and_wingsuit_gated_from_hyper() {
+        // 1. Track H (--hyper) must remain 100% untouched by Fernbank locomotion & wingsuit.
+        let Some(mut hyper) = open_showcase_view() else {
+            return;
+        };
+        assert_eq!(hyper.config.profile, AssetProfile::Hyper);
+        assert_eq!(hyper.page, Page::Game);
+        assert!(hyper.game.play.walking());
+
+        hyper.game.player.mode = Mode::Airborne;
+        hyper.game.player.velocity = bevy_math::Vec3::new(0.0, 1.0, -3.0);
+        hyper
+            .keyboard(KeyCode::Space, true, false, None)
+            .expect("Space down in Hyper");
+        hyper
+            .keyboard(KeyCode::Space, false, false, None)
+            .expect("Space up in Hyper");
+        assert_eq!(hyper.fernbank_loco.air_jumps_remaining, 1);
+        assert!(
+            hyper.game.player.velocity.y < 5.0,
+            "Hyper airborne Space must not trigger Fernbank double jump: vy={}",
+            hyper.game.player.velocity.y
+        );
+
+        hyper
+            .keyboard(KeyCode::KeyX, true, false, None)
+            .expect("KeyX down in Hyper");
+        hyper
+            .keyboard(KeyCode::KeyX, false, false, None)
+            .expect("KeyX up in Hyper");
+        assert!(!hyper.fernbank_loco.wingsuit_active);
+
+        hyper.simulate(1. / 120.).expect("step Hyper");
+        assert_eq!(
+            hyper.fernbank_loco.tick, 0,
+            "Fernbank locomotion stepper must never run in --hyper"
+        );
+
+        // 2. Track F (--fernbank) enables Sprint-Slide, Double Jump, and Wingsuit live.
+        let Some(mut fernbank) = open_showcase_view_with_flag("--fernbank") else {
+            return;
+        };
+        assert_eq!(fernbank.config.profile, AssetProfile::Fernbank);
+        assert_eq!(fernbank.page, Page::Game);
+        assert!(fernbank.game.play.walking());
+
+        // Sprint-Slide via ControlLeft while moving fast on ground.
+        fernbank.game.player.mode = Mode::Grounded;
+        fernbank.game.player.velocity = bevy_math::Vec3::new(0.0, 0.0, -6.0);
+        fernbank
+            .keyboard(KeyCode::ControlLeft, true, false, None)
+            .expect("ControlLeft down in Fernbank");
+        fernbank
+            .keyboard(KeyCode::ControlLeft, false, false, None)
+            .expect("ControlLeft up in Fernbank");
+        assert!(fernbank.fernbank_loco.is_sliding());
+        assert_eq!(
+            fernbank.notice.as_ref().map(|(_, msg)| msg.as_str()),
+            Some("Locomotion    /    Slide")
+        );
+
+        // Double Jump via Space in mid-air.
+        fernbank.game.player.mode = Mode::Airborne;
+        fernbank.game.player.position.y += 12.0;
+        fernbank.game.player.velocity = bevy_math::Vec3::new(0.0, 1.0, -3.0);
+        fernbank
+            .keyboard(KeyCode::Space, true, false, None)
+            .expect("Space airborne down in Fernbank");
+        fernbank
+            .keyboard(KeyCode::Space, false, false, None)
+            .expect("Space airborne up in Fernbank");
+        assert_eq!(fernbank.fernbank_loco.air_jumps_remaining, 0);
+        assert!((fernbank.game.player.velocity.y - 7.4).abs() < 1e-4);
+        assert_eq!(
+            fernbank.notice.as_ref().map(|(_, msg)| msg.as_str()),
+            Some("Locomotion    /    Double Jump")
+        );
+
+        // Wingsuit engage via KeyX in mid-air, glide step at 120 Hz, and clean disengage.
+        fernbank
+            .keyboard(KeyCode::KeyX, true, false, None)
+            .expect("KeyX engage down in Fernbank");
+        fernbank
+            .keyboard(KeyCode::KeyX, false, false, None)
+            .expect("KeyX engage up in Fernbank");
+        assert!(fernbank.fernbank_loco.wingsuit_active);
+        assert_eq!(
+            fernbank.notice.as_ref().map(|(_, msg)| msg.as_str()),
+            Some("Flight    /    Wingsuit Engaged")
+        );
+
+        fernbank.game.player.pitch = -0.45;
+        for _ in 0..10 {
+            fernbank.simulate(1. / 120.).expect("step Fernbank wingsuit");
+        }
+        assert!(fernbank.fernbank_loco.tick >= 10);
+        assert!(fernbank.fernbank_loco.wingsuit_active);
+
+        fernbank
+            .keyboard(KeyCode::KeyX, true, false, None)
+            .expect("KeyX disengage down in Fernbank");
+        fernbank
+            .keyboard(KeyCode::KeyX, false, false, None)
+            .expect("KeyX disengage up in Fernbank");
+        assert!(!fernbank.fernbank_loco.wingsuit_active);
+        assert_eq!(
+            fernbank.notice.as_ref().map(|(_, msg)| msg.as_str()),
+            Some("Flight    /    Wingsuit Disengaged")
+        );
+    }
+
+    #[test]
+    fn fernbank_live_combat_parry_gather_and_voyager_fire_gated_from_hyper() {
+        // 1. Track H (--hyper) must stay 100% untouched by Fernbank encounter & Voyager FPS.
+        let Some(mut hyper) = open_showcase_view() else {
+            return;
+        };
+        assert_eq!(hyper.config.profile, AssetProfile::Hyper);
+        assert_eq!(hyper.page, Page::Game);
+        assert!(hyper.game.play.walking());
+
+        // Capture mouse look in Hyper, then left-click again: must NOT fire Voyager weapon.
+        hyper.click(false, true).expect("Hyper capture click down");
+        hyper.click(false, false).expect("Hyper capture click up");
+        assert!(hyper.mouse_look_captured);
+        hyper.click(false, true).expect("Hyper second click down");
+        hyper.click(false, false).expect("Hyper second click up");
+        assert_eq!(hyper.voyager_weapon.shot_sequence, 0);
+        assert_eq!(hyper.voyager_weapon.total_loaded_rounds(), 30);
+
+        for key in [KeyCode::KeyQ, KeyCode::KeyE, KeyCode::KeyR] {
+            hyper.keyboard(key, true, false, None).expect("Hyper key down");
+            hyper.keyboard(key, false, false, None).expect("Hyper key up");
+        }
+        assert_eq!(hyper.fernbank_encounter.player.combo_step, 0);
+        assert!(!hyper.fernbank_encounter.player.defense.blocking);
+        assert!(!hyper.voyager_weapon.is_reloading());
+
+        hyper.simulate(1. / 120.).expect("step Hyper");
+        assert_eq!(
+            hyper.fernbank_encounter.clock.tick, 0,
+            "Fernbank encounter director must never tick in --hyper"
+        );
+
+        // 2. Track F (--fernbank) wires live melee, parry, gather/craft, and Voyager shooting/reload.
+        let Some(mut fb) = open_showcase_view_with_flag("--fernbank") else {
+            return;
+        };
+        assert_eq!(fb.config.profile, AssetProfile::Fernbank);
+        assert_eq!(fb.page, Page::Game);
+        assert!(fb.game.play.walking());
+
+        let snap0 = fb.fernbank_hud_snapshot();
+        assert!((snap0.0 - 100.0).abs() < 1e-3); // hp
+        assert!((snap0.1 - 100.0).abs() < 1e-3); // max_hp
+        assert!((snap0.2 - 100.0).abs() < 1e-3); // stamina
+        assert_eq!(snap0.7, 29); // ammo_in_mag
+        assert!(snap0.8); // chambered
+        assert_eq!(snap0.9, 120); // reserve_ammo
+        assert_eq!(snap0.10, 4); // enemies_alive
+        assert!(snap0.11.is_some()); // nearest_enemy_hp
+
+        // Position first enemy directly in front of the player for melee & gunfire verification.
+        let player_pos = fb.game.player.position;
+        let fwd = bevy_math::Vec3::from_array(fb.fernbank_forward_xz());
+        let first_enemy_id = *fb
+            .fernbank_encounter
+            .enemies
+            .keys()
+            .next()
+            .expect("default fernbank zone has enemies");
+        let enemy_hp_before = fb.fernbank_encounter.enemies[&first_enemy_id].health;
+        fb.fernbank_encounter
+            .enemies
+            .get_mut(&first_enemy_id)
+            .unwrap()
+            .position = (player_pos + fwd * 1.6).to_array();
+
+        // KeyQ: melee combo strike hits nearby enemy.
+        fb.keyboard(KeyCode::KeyQ, true, false, None)
+            .expect("KeyQ down");
+        fb.keyboard(KeyCode::KeyQ, false, false, None)
+            .expect("KeyQ up");
+        assert_eq!(fb.fernbank_encounter.player.combo_step, 1);
+        let enemy_hp_after_melee = fb.fernbank_encounter.enemies[&first_enemy_id].health;
+        assert!(
+            enemy_hp_after_melee < enemy_hp_before,
+            "KeyQ melee must damage nearby enemy: before={enemy_hp_before}, after={enemy_hp_after_melee}"
+        );
+        assert!(
+            fb.notice
+                .as_ref()
+                .is_some_and(|(_, msg)| msg.starts_with("Combat    /    Combo Hit 1")),
+            "unexpected melee toast: {:?}",
+            fb.notice
+        );
+
+        // KeyE: timed guard / parry window raises guard and releases cleanly.
+        fb.keyboard(KeyCode::KeyE, true, false, None)
+            .expect("KeyE down");
+        assert!(fb.fernbank_encounter.player.defense.blocking);
+        assert_eq!(
+            fb.notice.as_ref().map(|(_, msg)| msg.as_str()),
+            Some("Combat    /    Guard / Parry Window")
+        );
+        fb.keyboard(KeyCode::KeyE, false, false, None)
+            .expect("KeyE up");
+        assert!(!fb.fernbank_encounter.player.defense.blocking);
+
+        // KeyG: gather nearest resource node when in range.
+        let timber_id = *fb
+            .fernbank_encounter
+            .resource_nodes
+            .keys()
+            .next()
+            .expect("default fernbank zone has resource nodes");
+        fb.fernbank_encounter
+            .resource_nodes
+            .get_mut(&timber_id)
+            .unwrap()
+            .position = (player_pos + bevy_math::Vec3::new(1.0, 0.0, 0.0)).to_array();
+        let charges_before = fb.fernbank_encounter.resource_nodes[&timber_id].charges;
+        fb.keyboard(KeyCode::KeyG, true, false, None)
+            .expect("KeyG gather down");
+        fb.keyboard(KeyCode::KeyG, false, false, None)
+            .expect("KeyG gather up");
+        assert_eq!(
+            fb.fernbank_encounter.resource_nodes[&timber_id].charges,
+            charges_before - 1
+        );
+        assert!(
+            fb.notice
+                .as_ref()
+                .is_some_and(|(_, msg)| msg.starts_with("Gather    /    +")),
+            "unexpected gather toast: {:?}",
+            fb.notice
+        );
+
+        // KeyG near workbench (with no ready resource node in range): crafts upgrade.
+        fb.fernbank_encounter
+            .resource_nodes
+            .get_mut(&timber_id)
+            .unwrap()
+            .position = [500.0, 0.0, 500.0];
+        let wb_id = *fb
+            .fernbank_encounter
+            .workbenches
+            .keys()
+            .next()
+            .expect("default fernbank zone has workbench");
+        fb.fernbank_encounter
+            .workbenches
+            .get_mut(&wb_id)
+            .unwrap()
+            .position = (player_pos + bevy_math::Vec3::new(1.0, 0.0, 0.0)).to_array();
+        let ids = fb.fernbank_encounter.ids;
+        let _ = fb.fernbank_encounter.player.inventory.add(
+            ids.item_timber_log,
+            4,
+            &fb.fernbank_encounter.item_catalog,
+        );
+        let _ = fb.fernbank_encounter.player.inventory.add(
+            ids.item_iron_ore,
+            4,
+            &fb.fernbank_encounter.item_catalog,
+        );
+        fb.keyboard(KeyCode::KeyG, true, false, None)
+            .expect("KeyG craft down");
+        fb.keyboard(KeyCode::KeyG, false, false, None)
+            .expect("KeyG craft up");
+        assert_eq!(
+            fb.notice.as_ref().map(|(_, msg)| msg.as_str()),
+            Some("Craft    /    Forged Upgrade")
+        );
+        assert!(
+            fb.fernbank_encounter.workbenches[&wb_id]
+                .queue
+                .active
+                .is_some()
+        );
+
+        // Left-Click: first click captures mouse-look; second click fires Voyager Carbine!
+        fb.game.player.pitch = 0.0;
+        fb.fernbank_encounter
+            .enemies
+            .get_mut(&first_enemy_id)
+            .unwrap()
+            .position = (player_pos + fwd * 8.0).to_array();
+        fb.click(false, true).expect("Fernbank capture click down");
+        fb.click(false, false).expect("Fernbank capture click up");
+        assert!(fb.mouse_look_captured);
+        assert_eq!(fb.voyager_weapon.shot_sequence, 0);
+
+        let pitch_before = fb.game.player.pitch;
+        let hp_before_shot = fb.fernbank_encounter.enemies[&first_enemy_id].health;
+        fb.click(false, true).expect("Fernbank fire click down");
+        fb.click(false, false).expect("Fernbank fire click up");
+        assert_eq!(fb.voyager_weapon.shot_sequence, 1);
+        assert_eq!(fb.voyager_weapon.total_loaded_rounds(), 29);
+        assert!(
+            fb.game.player.pitch > pitch_before,
+            "Voyager fire must apply upward recoil kick: before={pitch_before}, after={}",
+            fb.game.player.pitch
+        );
+        assert!(
+            fb.fernbank_encounter.enemies[&first_enemy_id].health < hp_before_shot,
+            "Voyager fire aimed at enemy in front must deal damage"
+        );
+        assert!(
+            fb.notice
+                .as_ref()
+                .is_some_and(|(_, msg)| msg.starts_with("Hit    /    Enemy -")),
+            "unexpected hit toast: {:?}",
+            fb.notice
+        );
+
+        // KeyR: triggers +1 tactical reload, and simulate() advances encounter & completes reload.
+        fb.keyboard(KeyCode::KeyR, true, false, None)
+            .expect("KeyR reload down");
+        fb.keyboard(KeyCode::KeyR, false, false, None)
+            .expect("KeyR reload up");
+        assert!(fb.voyager_weapon.is_reloading());
+        assert!(
+            fb.notice
+                .as_ref()
+                .is_some_and(|(_, msg)| msg.starts_with("Weapon    /    Reloading")),
+            "unexpected reload toast: {:?}",
+            fb.notice
+        );
+
+        for _ in 0..240 {
+            fb.simulate(1. / 120.).expect("step Fernbank 120 Hz");
+        }
+        assert!(fb.fernbank_encounter.clock.tick >= 240);
+        assert!(!fb.voyager_weapon.is_reloading());
+        assert_eq!(
+            fb.voyager_weapon.total_loaded_rounds(),
+            31,
+            "tactical +1 reload should top Carbine up to 30 mag + 1 chambered"
+        );
+        let snap1 = fb.fernbank_hud_snapshot();
+        assert_eq!(snap1.7, 30);
+        assert!(snap1.8);
+    }
+
+    #[test]
+    fn fernbank_key_u_sky_launches_wingsuit_and_combat_spawns_3d_vfx() {
+        // 1. Track H (--hyper): KeyU is ignored and combat keys spawn zero Fernbank VFX.
+        let Some(mut hyper) = open_showcase_view() else {
+            return;
+        };
+        assert_eq!(hyper.config.profile, AssetProfile::Hyper);
+        let hyper_y_before = hyper.game.player.position.y;
+        hyper
+            .keyboard(KeyCode::KeyU, true, false, None)
+            .expect("Hyper KeyU down");
+        hyper
+            .keyboard(KeyCode::KeyU, false, false, None)
+            .expect("Hyper KeyU up");
+        assert!(
+            (hyper.game.player.position.y - hyper_y_before).abs() < 1e-4,
+            "KeyU must not alter altitude under --hyper"
+        );
+        assert!(!hyper.fernbank_loco.wingsuit_active);
+        assert_eq!(hyper.renderer.active_fernbank_tracers(), 0);
+
+        // 2. Track F (--fernbank): KeyU launches from the waterfall cliff overlook into wingsuit flight.
+        let Some(mut fb) = open_showcase_view_with_flag("--fernbank") else {
+            return;
+        };
+        assert_eq!(fb.config.profile, AssetProfile::Fernbank);
+        assert!(!fb.fernbank_loco.wingsuit_active);
+        let expected_launch = fb.fernbank_waterfall_site.wingsuit_launch_transform();
+
+        fb.keyboard(KeyCode::KeyU, true, false, None)
+            .expect("Fernbank KeyU down");
+        fb.keyboard(KeyCode::KeyU, false, false, None)
+            .expect("Fernbank KeyU up");
+        assert!(
+            (fb.game.player.position - bevy_math::Vec3::from_array(expected_launch.position))
+                .length()
+                < 1e-3,
+            "KeyU must launch player from waterfall cliff overlook: expected {:?}, got {:?}",
+            expected_launch.position,
+            fb.game.player.position
+        );
+        assert_eq!(fb.game.player.mode, Mode::Airborne);
+        assert!(
+            fb.fernbank_loco.wingsuit_active,
+            "KeyU must engage wingsuit immediately"
+        );
+        let horiz_speed = bevy_math::Vec2::new(
+            fb.game.player.velocity.x,
+            fb.game.player.velocity.z,
+        )
+        .length();
+        assert!(
+            horiz_speed >= 10.0,
+            "KeyU launch must impart forward glide velocity: {horiz_speed}"
+        );
+        assert_eq!(
+            fb.notice.as_ref().map(|(_, msg)| msg.as_str()),
+            Some("Flight    /    Waterfall Cliff Wingsuit Launch")
+        );
+        for _ in 0..10 {
+            fb.simulate(1. / 120.).expect("step wingsuit glide after KeyU");
+        }
+        assert!(
+            fb.fernbank_loco.wingsuit_active,
+            "wingsuit must remain active while gliding after KeyU cliff-launch"
+        );
+        assert!(
+            fb.fernbank_micro.tick_count() >= 10,
+            "fernbank_micro must step live under --fernbank"
+        );
+
+        // KeyY: triggers live Mountain Flood Surge.
+        fb.keyboard(KeyCode::KeyY, true, false, None)
+            .expect("Fernbank KeyY down");
+        fb.keyboard(KeyCode::KeyY, false, false, None)
+            .expect("Fernbank KeyY up");
+        assert!(fb.fernbank_flood_pulse.active);
+        assert_eq!(
+            fb.notice.as_ref().map(|(_, msg)| msg.as_str()),
+            Some("Mountain Flood Surge!")
+        );
+
+        // 3. Live 3D combat VFX: Q (slash arc), E (parry shield fan), LMB (Voyager muzzle + tracer).
+        fb.renderer.clear_fernbank_tracers();
+        assert_eq!(fb.renderer.active_fernbank_tracers(), 0);
+
+        fb.keyboard(KeyCode::KeyQ, true, false, None)
+            .expect("Fernbank KeyQ down");
+        fb.keyboard(KeyCode::KeyQ, false, false, None)
+            .expect("Fernbank KeyQ up");
+        assert!(
+            fb.renderer.active_fernbank_tracers() >= 5,
+            "KeyQ melee strike must spawn 3D golden slash arc tracers (got {})",
+            fb.renderer.active_fernbank_tracers()
+        );
+
+        fb.renderer.clear_fernbank_tracers();
+        fb.keyboard(KeyCode::KeyE, true, false, None)
+            .expect("Fernbank KeyE down");
+        fb.keyboard(KeyCode::KeyE, false, false, None)
+            .expect("Fernbank KeyE up");
+        assert!(
+            fb.renderer.active_fernbank_tracers() >= 8,
+            "KeyE parry must spawn 3D cyan/gold shield spark fan (got {})",
+            fb.renderer.active_fernbank_tracers()
+        );
+
+        fb.renderer.clear_fernbank_tracers();
+        fb.click(false, true).expect("capture mouse look down");
+        fb.click(false, false).expect("capture mouse look up");
+        assert!(fb.mouse_look_captured);
+        fb.click(false, true).expect("Voyager fire down");
+        fb.click(false, false).expect("Voyager fire up");
+        assert!(
+            fb.renderer.active_fernbank_tracers() >= 3,
+            "LMB Voyager fire must spawn 3D muzzle flash + golden tracer streak (got {})",
+            fb.renderer.active_fernbank_tracers()
+        );
+    }
+}

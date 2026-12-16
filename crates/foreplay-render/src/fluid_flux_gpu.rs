@@ -208,6 +208,9 @@ pub enum FluxImpulseKind {
     Waterfall = 1,
     /// Coastal wave-maker injecting a shoreline surge strip along a domain boundary.
     CoastalWaveMaker = 2,
+    /// Analytical/SWE shoaling wave roller forcing that steepens toward shore and tracks
+    /// breaking-crest foam when `H / d >= breaking_steepness_ratio` (default `0.78`).
+    ShoalingWaveRoller = 3,
 }
 
 /// Boundary edge targeted by [`FluxImpulseKind::CoastalWaveMaker`].
@@ -286,6 +289,265 @@ impl GpuFluxImpulse {
             motion: [inward_velocity, 0.0, foam_boost.max(0.0), 1.0],
             flags: [FluxImpulseKind::CoastalWaveMaker as u32, edge as u32, 0, 0],
         }
+    }
+
+    /// Create an analytical/SWE shoaling wave roller forcing payload.
+    #[must_use]
+    pub fn shoaling_wave_roller(
+        wave_height_m: f32,
+        period_s: f32,
+        dir_x: f32,
+        dir_z: f32,
+        breaking_steepness_ratio: f32,
+        time_s: f32,
+        dt: f32,
+        ref_depth_m: f32,
+    ) -> Self {
+        let len = (dir_x * dir_x + dir_z * dir_z).sqrt();
+        let (nx, nz) = if len > 1e-5 {
+            (dir_x / len, dir_z / len)
+        } else {
+            (1.0, 0.0)
+        };
+        Self {
+            shape: [
+                wave_height_m.max(0.01),
+                period_s.max(0.25),
+                breaking_steepness_ratio.clamp(0.35, 1.25),
+                time_s,
+            ],
+            motion: [nx, nz, dt.clamp(1e-4, 0.1), ref_depth_m.max(0.25)],
+            flags: [FluxImpulseKind::ShoalingWaveRoller as u32, 0, 0, 0],
+        }
+    }
+}
+
+/// Configurable mountain reservoir flood-surge source that feeds a sloped channel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FloodSource {
+    /// Source center X in simulation grid cell coordinates.
+    pub source_x: f32,
+    /// Source center Z in simulation grid cell coordinates.
+    pub source_z: f32,
+    /// Source footprint radius in cells.
+    pub radius_cells: f32,
+    /// Peak volumetric discharge rate in `m³/s`.
+    pub discharge_rate_m3_s: f32,
+    /// Total duration of a single flood-surge pulse in seconds (`<= 0.0` means steady continuous flow).
+    pub surge_pulse_duration_s: f32,
+    /// Down-channel flow direction along `+X`.
+    pub flow_dir_x: f32,
+    /// Down-channel flow direction along `+Z`.
+    pub flow_dir_z: f32,
+    /// Initial channel flow exit speed at peak surge in `m/s`.
+    pub exit_speed_mps: f32,
+    /// Foam injection boost at the flood headwall.
+    pub foam_boost: f32,
+}
+
+impl Default for FloodSource {
+    fn default() -> Self {
+        Self {
+            source_x: 12.0,
+            source_z: 32.0,
+            radius_cells: 4.5,
+            discharge_rate_m3_s: 36.0,
+            surge_pulse_duration_s: 14.0,
+            flow_dir_x: 1.0,
+            flow_dir_z: 0.0,
+            exit_speed_mps: 3.5,
+            foam_boost: 0.25,
+        }
+    }
+}
+
+impl FloodSource {
+    /// Smooth C¹ surge pulse envelope in `[0.0, 1.0]` at time `elapsed_s` since trigger.
+    ///
+    /// When `surge_pulse_duration_s <= 0.0`, returns `1.0` for steady continuous discharge.
+    #[must_use]
+    pub fn surge_envelope(&self, elapsed_s: f32) -> f32 {
+        if self.surge_pulse_duration_s <= 0.0 {
+            return 1.0;
+        }
+        if elapsed_s <= 0.0 || elapsed_s >= self.surge_pulse_duration_s {
+            return 0.0;
+        }
+        let u = (elapsed_s / self.surge_pulse_duration_s).clamp(0.0, 1.0);
+        // Fast surge front rise (first 20%), sustained crest, smooth recession tail.
+        let rise = (u / 0.20).clamp(0.0, 1.0);
+        let smooth_rise = rise * rise * (3.0 - 2.0 * rise);
+        let tail = ((1.0 - u) / 0.55).clamp(0.0, 1.0);
+        let smooth_tail = tail * tail * (3.0 - 2.0 * tail);
+        (smooth_rise * smooth_tail).clamp(0.0, 1.0)
+    }
+
+    /// Instantaneous volumetric discharge in `m³/s` at `elapsed_s`.
+    #[must_use]
+    pub fn instantaneous_discharge_m3_s(&self, elapsed_s: f32) -> f32 {
+        self.discharge_rate_m3_s.max(0.0) * self.surge_envelope(elapsed_s)
+    }
+
+    /// Convert the mountain flood source into a [`GpuFluxImpulse`] for a timestep `dt`.
+    #[must_use]
+    pub fn to_impulse(&self, dt: f32, cell_size: f32, elapsed_s: f32) -> GpuFluxImpulse {
+        let env = self.surge_envelope(elapsed_s);
+        let dx = cell_size.max(0.05);
+        let r_cells = self.radius_cells.max(1.0);
+        // Integral of quadratic radial weight (1 - r/R)^2 over disk of radius R is (pi/6) * R^2.
+        let eff_area_m2 = (std::f32::consts::FRAC_PI_6 * r_cells * r_cells * dx * dx).max(dx * dx);
+        let volume_step_m3 = self.discharge_rate_m3_s.max(0.0) * env * dt.max(0.0);
+        let depth_delta = (volume_step_m3 / eff_area_m2).min(1.25);
+
+        let dir_len = (self.flow_dir_x * self.flow_dir_x + self.flow_dir_z * self.flow_dir_z).sqrt();
+        let (nx, nz) = if dir_len > 1e-5 {
+            (self.flow_dir_x / dir_len, self.flow_dir_z / dir_len)
+        } else {
+            (1.0, 0.0)
+        };
+        let speed = self.exit_speed_mps.max(0.0) * env;
+        GpuFluxImpulse::waterfall(
+            self.source_x,
+            self.source_z,
+            r_cells,
+            depth_delta,
+            nx * speed,
+            nz * speed,
+            self.foam_boost.max(0.0) * env,
+        )
+    }
+}
+
+/// Configurable waterfall cliff spillway & plunge pool coupling parameters.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WaterfallSpillway {
+    /// Cliff lip center X in grid cell coordinates.
+    pub lip_x: f32,
+    /// Cliff lip center Z in grid cell coordinates.
+    pub lip_z: f32,
+    /// Vertical cliff drop elevation from spillway lip to plunge pool in meters.
+    pub cliff_drop_elevation_m: f32,
+    /// Spillway crest width in cells.
+    pub spillway_width_cells: f32,
+    /// Plunge pool impact center X in grid cell coordinates.
+    pub plunge_x: f32,
+    /// Plunge pool impact center Z in grid cell coordinates.
+    pub plunge_z: f32,
+    /// Plunge pool radial splash & foam ring radius in cells.
+    pub plunge_radius_cells: f32,
+}
+
+impl Default for WaterfallSpillway {
+    fn default() -> Self {
+        Self {
+            lip_x: 48.0,
+            lip_z: 32.0,
+            cliff_drop_elevation_m: 18.0,
+            spillway_width_cells: 6.0,
+            plunge_x: 54.0,
+            plunge_z: 32.0,
+            plunge_radius_cells: 5.5,
+        }
+    }
+}
+
+impl WaterfallSpillway {
+    /// Theoretical free-fall impact speed `sqrt(2 * g * H)` in `m/s`.
+    #[must_use]
+    pub fn freefall_impact_speed_mps(&self, gravity: f32) -> f32 {
+        (2.0 * gravity.max(0.01) * self.cliff_drop_elevation_m.max(0.0)).sqrt()
+    }
+
+    /// Build the plunge-pool radial agitation & foam impulse driven by spillway discharge.
+    #[must_use]
+    pub fn plunge_impulse(
+        &self,
+        spillway_discharge_m3_s: f32,
+        dt: f32,
+        cell_size: f32,
+        gravity: f32,
+    ) -> GpuFluxImpulse {
+        let q = spillway_discharge_m3_s.max(0.0);
+        let dx = cell_size.max(0.05);
+        let r = self.plunge_radius_cells.max(1.0);
+        let impact_v = self.freefall_impact_speed_mps(gravity);
+        // Outward radial boil velocity scales with discharge and drop energy, capped safely.
+        let radial_v = (impact_v * 0.22 * (q / 25.0).clamp(0.0, 1.8)).min(6.0);
+        let foam_boost = ((impact_v / 16.0) * (q / 20.0).clamp(0.0, 1.5) * dt * 3.0).clamp(0.0, 0.85);
+        // Plunge impact transfers momentum & aerated foam without creating spurious extra mass.
+        let _ = dx;
+        GpuFluxImpulse::radial_splash(self.plunge_x, self.plunge_z, r, 0.0, radial_v, foam_boost)
+    }
+}
+
+/// Analytical/SWE shoaling coastal wave forcing parameters.
+///
+/// Drives asymmetric rolling surf waves shoreward and tracks breaking-crest foam when
+/// the local wave height-to-depth ratio meets the McCowan breaking criterion (`H / d >= 0.78`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CoastalWaveForcing {
+    /// Offshore wave height `H_0` in meters.
+    pub wave_height_m: f32,
+    /// Wave period `T` in seconds.
+    pub period_s: f32,
+    /// Propagation direction X component (normalized internally).
+    pub dir_x: f32,
+    /// Propagation direction Z component (normalized internally).
+    pub dir_z: f32,
+    /// Breaking height-to-depth ratio `H / d` threshold (default `0.78`, McCowan criterion).
+    pub breaking_steepness_ratio: f32,
+    /// Reference offshore depth in meters used for Green's law shoaling (`H = H_0 * (d_ref / d)^0.25`).
+    pub reference_depth_m: f32,
+}
+
+impl Default for CoastalWaveForcing {
+    fn default() -> Self {
+        Self {
+            wave_height_m: 0.75,
+            period_s: 5.5,
+            dir_x: 1.0,
+            dir_z: 0.0,
+            breaking_steepness_ratio: 0.78,
+            reference_depth_m: 4.0,
+        }
+    }
+}
+
+impl CoastalWaveForcing {
+    /// Compute Green's law shoaled wave height `H(d)` and breaking intensity `[0.0, 1.0]`
+    /// for a given local water depth `depth_m`.
+    ///
+    /// As `depth_m` decreases toward shore, `H(d)` increases until `H / d >= breaking_steepness_ratio`,
+    /// at which point the wave breaks and transfers energy into rolling crest foam.
+    #[must_use]
+    pub fn shoaled_height_and_breaking(&self, depth_m: f32) -> (f32, f32) {
+        if depth_m <= 1e-3 {
+            return (0.0, 0.0);
+        }
+        let d_ref = self.reference_depth_m.max(0.25);
+        let d_eff = depth_m.max(0.05);
+        let shoal_coeff = (d_ref / d_eff).powf(0.25).clamp(0.75, 2.25);
+        let unclipped_h = self.wave_height_m.max(0.0) * shoal_coeff;
+        let ratio = unclipped_h / d_eff;
+        let thresh = self.breaking_steepness_ratio.clamp(0.35, 1.25);
+        let breaking = ((ratio - thresh * 0.85) / (thresh * 0.45)).clamp(0.0, 1.0);
+        let clipped_h = unclipped_h.min(thresh * d_eff);
+        (clipped_h, breaking)
+    }
+
+    /// Pack forcing parameters into a [`GpuFluxImpulse`] for `cs_flux_inject_impulse`.
+    #[must_use]
+    pub fn to_impulse(&self, time_s: f32, dt: f32) -> GpuFluxImpulse {
+        GpuFluxImpulse::shoaling_wave_roller(
+            self.wave_height_m,
+            self.period_s,
+            self.dir_x,
+            self.dir_z,
+            self.breaking_steepness_ratio,
+            time_s,
+            dt,
+            self.reference_depth_m,
+        )
     }
 }
 
@@ -727,7 +989,7 @@ fn cs_flux_inject_impulse(@builtin(global_invocation_id) gid: vec3<u32>) {
             add_vx = v_param_x * weight;
             add_vz = v_param_z * weight;
         }
-    } else {
+    } else if (kind == 2u) {
         // CoastalWaveMaker: smooth surge strip along domain edge
         var edge_dist = f32(x);
         var dir_x = 1.0;
@@ -751,6 +1013,56 @@ fn cs_flux_inject_impulse(@builtin(global_invocation_id) gid: vec3<u32>) {
             add_vx = dir_x * v_param_x * weight;
             add_vz = dir_z * v_param_x * weight;
         }
+    } else if (kind == 3u) {
+        // ShoalingWaveRoller: analytical/SWE shoaling wave forcing + breaking-crest foam.
+        // shape = [wave_height_m, period_s, breaking_steepness_ratio, time_s]
+        // motion = [dir_x, dir_z, dt_imp, ref_depth_m]
+        if (c.water_depth > 0.04) {
+            let dx = u_flux.sim_params.x;
+            let gravity = u_flux.sim_params.z;
+            let wave_h0 = max(u_impulse.shape.x, 0.01);
+            let period = max(u_impulse.shape.y, 0.25);
+            let break_ratio = clamp(u_impulse.shape.z, 0.35, 1.25);
+            let time_s = u_impulse.shape.w;
+            let dir = normalize(vec2<f32>(v_param_x, v_param_z));
+            let dt_imp = clamp(foam_boost, 0.0001, 0.1);
+            let ref_depth = max(u_impulse.motion.w, 0.25);
+
+            let d_eff = max(c.water_depth, 0.06);
+            let c_wave = sqrt(gravity * d_eff);
+            let wavelength = max(c_wave * period, dx * 3.0);
+            let k_num = 6.2831853 / wavelength;
+            let omega = 6.2831853 / period;
+            let pos_m = vec2<f32>(f32(x), f32(z)) * dx;
+            let phase = dot(pos_m, dir) * k_num - omega * time_s;
+
+            // Asymmetric cnoidal/trochoidal rolling crest: steep forward face, broad trough.
+            let asym = sin(phase) + 0.36 * sin(2.0 * phase - 0.35);
+            let shoal_ks = clamp(pow(ref_depth / d_eff, 0.25), 0.75, 2.25);
+            let h_unclipped = wave_h0 * shoal_ks;
+            let h_ratio = h_unclipped / d_eff;
+            let brk = clamp((h_ratio - break_ratio * 0.85) / (break_ratio * 0.45), 0.0, 1.0);
+            let h_eff = min(h_unclipped, break_ratio * d_eff);
+            let amp = 0.5 * h_eff;
+
+            // Shallow-water orbital forcing accelerates crests shoreward & steepens rollers.
+            let vel_gain = amp * sqrt(gravity / max(d_eff, 0.12)) * dt_imp * 0.75;
+            c.water_depth = max(0.0, c.water_depth + amp * asym * dt_imp * 0.42);
+            c.vel_x = clamp(c.vel_x + dir.x * asym * vel_gain, -max_vel, max_vel);
+            c.vel_z = clamp(c.vel_z + dir.y * asym * vel_gain, -max_vel, max_vel);
+
+            let crest_pos = clamp(asym, 0.0, 1.0);
+            if (brk > 0.0 && crest_pos > 0.15) {
+                let roller_break = clamp(brk * crest_pos, 0.0, 1.0);
+                c.breaking_crest = max(c.breaking_crest, roller_break);
+                c.foam_density = clamp(c.foam_density + roller_break * dt_imp * 3.2, 0.0, 1.0);
+            }
+            if (c.water_depth > wet_thresh) {
+                c.wetness_mask = 1.0;
+            }
+            cells_out[idx] = c;
+        }
+        return;
     }
 
     if (weight > 0.0) {
@@ -1206,6 +1518,57 @@ impl FluidFluxGpu {
         queue.submit(Some(encoder.finish()));
     }
 
+    /// Inject a mountain flood-surge discharge step from a [`FloodSource`] at pulse time `elapsed_s`.
+    pub fn inject_flood_surge(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        source: &FloodSource,
+        elapsed_s: f32,
+        dt: f32,
+    ) {
+        let impulse = source.to_impulse(dt, self.config.cell_size, elapsed_s);
+        if impulse.shape[3] > 0.0 || impulse.motion[2] > 0.0 {
+            self.inject_impulse(device, queue, impulse);
+        }
+    }
+
+    /// Inject waterfall plunge-pool agitation and foam driven by a [`WaterfallSpillway`].
+    pub fn inject_waterfall_spillway(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        spillway: &WaterfallSpillway,
+        discharge_m3_s: f32,
+        dt: f32,
+    ) {
+        if discharge_m3_s <= 0.0 || dt <= 0.0 {
+            return;
+        }
+        let impulse = spillway.plunge_impulse(
+            discharge_m3_s,
+            dt,
+            self.config.cell_size,
+            self.config.gravity,
+        );
+        self.inject_impulse(device, queue, impulse);
+    }
+
+    /// Apply analytical/SWE shoaling wave roller forcing across the wet domain.
+    pub fn apply_coastal_wave_forcing(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        forcing: &CoastalWaveForcing,
+        time_s: f32,
+        dt: f32,
+    ) {
+        if dt <= 0.0 || forcing.wave_height_m <= 0.0 {
+            return;
+        }
+        self.inject_impulse(device, queue, forcing.to_impulse(time_s, dt));
+    }
+
     /// Synchronously read back the active GPU cell buffer to the CPU for verification or buoyancy.
     pub fn readback_cells(
         &self,
@@ -1549,6 +1912,304 @@ mod tests {
         assert!(
             peak_foam_on_shore > 0.05,
             "Breaking wave / shoreline swash must generate foam (peak_foam_on_shore={peak_foam_on_shore})"
+        );
+    }
+
+    #[test]
+    fn coastal_wave_forcing_shoals_and_breaks_at_mccowan_steepness() {
+        let forcing = CoastalWaveForcing {
+            wave_height_m: 0.72,
+            period_s: 5.5,
+            dir_x: 1.0,
+            dir_z: 0.0,
+            breaking_steepness_ratio: 0.78,
+            reference_depth_m: 4.5,
+        };
+
+        let (h_deep, brk_deep) = forcing.shoaled_height_and_breaking(4.5);
+        let (h_mid, brk_mid) = forcing.shoaled_height_and_breaking(1.8);
+        let (h_shallow, brk_shallow) = forcing.shoaled_height_and_breaking(0.8);
+
+        // Green's law: wave height increases as depth decreases before breaking.
+        assert!(
+            h_mid > h_deep,
+            "Wave height must shoal upward in shallower water: deep={h_deep}, mid={h_mid}"
+        );
+        assert!(
+            brk_deep < 0.01 && brk_mid < brk_shallow && brk_shallow > 0.5,
+            "Breaking intensity must rise sharply when H/d >= 0.78: deep={brk_deep}, mid={brk_mid}, shallow={brk_shallow}"
+        );
+        assert!(
+            h_shallow <= 0.78 * 0.8 + 1e-4,
+            "Broken wave height must be depth-limited by H/d <= 0.78, got {h_shallow}"
+        );
+    }
+
+    #[test]
+    fn live_metal_fluid_flux_flood_surge_cascades_over_cliff_into_plunge_pool() {
+        let device_wrap = WgpuRenderDevice::new_or_fallback();
+        let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
+            assert!(
+                !cfg!(target_os = "macos"),
+                "macOS Metal adapter must execute FluidFlux flood-to-waterfall cascade test"
+            );
+            return;
+        };
+
+        let config = FluidFluxGpuConfig {
+            width: 96,
+            height: 64,
+            cell_size: 0.5,
+            max_velocity: 12.0,
+            flux_damping: 0.12,
+            ..FluidFluxGpuConfig::default()
+        };
+
+        // Construct a mountain valley channel (x = 0..46, sloping 12 m -> 8 m),
+        // steep cliff drop (x = 46..50, dropping 8 m -> 0 m), and plunge pool basin (x = 50..96, bed = 0 m).
+        let mut init_cells = vec![GpuFluxCell::default(); config.cell_count()];
+        let z_mid = 32_i32;
+        for z in 0..config.height {
+            for x in 0..config.width {
+                let idx = (z as usize) * (config.width as usize) + (x as usize);
+                let dz = (z as i32 - z_mid).abs() as f32;
+                let (bed, depth) = if x < 46 {
+                    // Gently sloped mountain canyon channel with raised banks outside |dz| > 6
+                    let slope_y = 12.0 - (x as f32 / 46.0) * 4.0;
+                    let bank = ((dz - 5.0).max(0.0) * 0.55).min(6.0);
+                    (slope_y + bank, 0.0)
+                } else if x < 50 {
+                    // Steep cliff face dropping 8 m over 4 cells
+                    let t = (x - 46) as f32 / 4.0;
+                    let bank = ((dz - 6.0).max(0.0) * 0.45).min(4.0);
+                    (8.0 * (1.0 - t) + bank, 0.0)
+                } else {
+                    // Plunge pool basin at 0.0 m with 0.6 m resting water
+                    (0.0, 0.6)
+                };
+                init_cells[idx] = GpuFluxCell {
+                    terrain_height: bed,
+                    water_depth: depth,
+                    wetness_mask: if depth > config.wet_depth_threshold {
+                        1.0
+                    } else {
+                        0.0
+                    },
+                    ..GpuFluxCell::default()
+                };
+            }
+        }
+
+        let mut solver = FluidFluxGpu::new(device, config, Some(&init_cells));
+        let source = FloodSource {
+            source_x: 10.0,
+            source_z: 32.0,
+            radius_cells: 4.0,
+            discharge_rate_m3_s: 42.0,
+            surge_pulse_duration_s: 12.0,
+            flow_dir_x: 1.0,
+            flow_dir_z: 0.0,
+            exit_speed_mps: 4.0,
+            foam_boost: 0.35,
+        };
+        let spillway = WaterfallSpillway {
+            lip_x: 46.0,
+            lip_z: 32.0,
+            cliff_drop_elevation_m: 8.0,
+            spillway_width_cells: 8.0,
+            plunge_x: 54.0,
+            plunge_z: 32.0,
+            plunge_radius_cells: 5.0,
+        };
+
+        let initial_plunge_vol: f64 = init_cells
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| (i % config.width as usize) >= 50)
+            .map(|(_, c)| f64::from(c.water_depth) * f64::from(config.cell_area()))
+            .sum();
+
+        let dt = 0.02_f32;
+        let mut elapsed = 0.0_f32;
+        let mut max_channel_depth = 0.0_f32;
+        let mut max_cliff_foam = 0.0_f32;
+
+        // Run ~12 seconds of flood surge racing down the channel and cascading over the cliff.
+        for step in 0..120 {
+            elapsed += dt * 5.0;
+            solver.inject_flood_surge(device, queue, &source, elapsed, dt * 5.0);
+            let q_now = source.instantaneous_discharge_m3_s(elapsed);
+            if step > 25 && q_now > 1.0 {
+                solver.inject_waterfall_spillway(device, queue, &spillway, q_now, dt * 5.0);
+            }
+            solver.step_substeps(device, queue, dt, 5);
+            if step % 15 == 14 {
+                let snap = solver
+                    .readback_cells(device, queue)
+                    .expect("flood cascade readback must succeed");
+                for x in 14..46 {
+                    max_channel_depth = max_channel_depth.max(snap.cell(x, 32).water_depth);
+                }
+                for x in 46..58 {
+                    max_cliff_foam = max_cliff_foam.max(snap.cell(x, 32).foam_density);
+                }
+            }
+        }
+
+        let after = solver
+            .readback_cells(device, queue)
+            .expect("final flood cascade readback must succeed");
+        let final_plunge_vol: f64 = after
+            .cells
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| (i % config.width as usize) >= 50)
+            .map(|(_, c)| f64::from(c.water_depth) * f64::from(config.cell_area()))
+            .sum();
+
+        // Verify all depths and velocities are finite and strictly bounded (no NaN/blowup on cliff drop).
+        for (i, c) in after.cells.iter().enumerate() {
+            assert!(
+                c.water_depth.is_finite() && c.water_depth >= 0.0,
+                "cell {i} invalid depth={}",
+                c.water_depth
+            );
+            assert!(
+                c.vel_x.is_finite()
+                    && c.vel_z.is_finite()
+                    && c.vel_x.abs() <= config.max_velocity + 1e-4
+                    && c.vel_z.abs() <= config.max_velocity + 1e-4,
+                "cell {i} unbounded velocity ({}, {}) > max {}",
+                c.vel_x,
+                c.vel_z,
+                config.max_velocity
+            );
+        }
+
+        println!(
+            "FluidFlux flood-to-waterfall: max_channel_depth={max_channel_depth:.3} m, plunge_vol={initial_plunge_vol:.2} -> {final_plunge_vol:.2} m3, max_cliff_foam={max_cliff_foam:.3}"
+        );
+
+        assert!(
+            max_channel_depth > 0.25,
+            "Flood surge must raise mountain channel depth, got {max_channel_depth}"
+        );
+        assert!(
+            final_plunge_vol > initial_plunge_vol + 5.0,
+            "Flood water must spill over cliff drop into plunge pool: before={initial_plunge_vol}, after={final_plunge_vol}"
+        );
+        assert!(
+            max_cliff_foam > 0.15,
+            "Waterfall cascade over cliff must generate foam, got {max_cliff_foam}"
+        );
+    }
+
+    #[test]
+    fn live_metal_fluid_flux_shoaling_waves_steepen_toward_shore_and_break() {
+        let device_wrap = WgpuRenderDevice::new_or_fallback();
+        let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
+            assert!(
+                !cfg!(target_os = "macos"),
+                "macOS Metal adapter must execute FluidFlux shoaling wave test"
+            );
+            return;
+        };
+
+        let config = FluidFluxGpuConfig {
+            width: 96,
+            height: 32,
+            cell_size: 0.5,
+            flux_damping: 0.08,
+            ..FluidFluxGpuConfig::default()
+        };
+
+        // Sloping coastal bathymetry: deep offshore at x=0 (bed = -3.8 m) shoaling linearly
+        // up to shallow surf zone at x=76 (bed = -0.25 m) and dry beach at x >= 82.
+        let mut init_cells = vec![GpuFluxCell::default(); config.cell_count()];
+        for z in 0..config.height {
+            for x in 0..config.width {
+                let idx = (z as usize) * (config.width as usize) + (x as usize);
+                let bed = -3.8 + (x as f32 / 82.0) * 3.8;
+                let depth = (-bed).max(0.0);
+                init_cells[idx] = GpuFluxCell {
+                    terrain_height: bed,
+                    water_depth: depth,
+                    wetness_mask: if depth > config.wet_depth_threshold {
+                        1.0
+                    } else {
+                        0.0
+                    },
+                    ..GpuFluxCell::default()
+                };
+            }
+        }
+
+        let mut solver = FluidFluxGpu::new(device, config, Some(&init_cells));
+        let forcing = CoastalWaveForcing {
+            wave_height_m: 0.70,
+            period_s: 4.5,
+            dir_x: 1.0,
+            dir_z: 0.0,
+            breaking_steepness_ratio: 0.78,
+            reference_depth_m: 3.8,
+        };
+
+        let dt = 0.02_f32;
+        let mut time_s = 0.0_f32;
+        let mut deep_peak_breaking = 0.0_f32;
+        let mut shallow_peak_breaking = 0.0_f32;
+        let mut shallow_peak_foam = 0.0_f32;
+        let mut deep_peak_foam = 0.0_f32;
+
+        for step in 0..80 {
+            time_s += dt * 3.0;
+            solver.apply_coastal_wave_forcing(device, queue, &forcing, time_s, dt * 3.0);
+            solver.step_substeps(device, queue, dt, 3);
+            if step % 10 == 9 {
+                let snap = solver
+                    .readback_cells(device, queue)
+                    .expect("shoaling wave readback must succeed");
+                for x in 6..24 {
+                    let c = snap.cell(x, 16);
+                    deep_peak_breaking = deep_peak_breaking.max(c.breaking_crest);
+                    deep_peak_foam = deep_peak_foam.max(c.foam_density);
+                }
+                for x in 56..78 {
+                    let c = snap.cell(x, 16);
+                    shallow_peak_breaking = shallow_peak_breaking.max(c.breaking_crest);
+                    shallow_peak_foam = shallow_peak_foam.max(c.foam_density);
+                }
+            }
+        }
+
+        let final_snap = solver
+            .readback_cells(device, queue)
+            .expect("final shoaling wave readback must succeed");
+        for (i, c) in final_snap.cells.iter().enumerate() {
+            assert!(
+                c.water_depth.is_finite() && c.water_depth >= 0.0,
+                "cell {i} invalid depth {}",
+                c.water_depth
+            );
+            assert!(
+                c.vel_x.is_finite() && c.vel_z.is_finite(),
+                "cell {i} non-finite velocity ({}, {})",
+                c.vel_x,
+                c.vel_z
+            );
+        }
+
+        println!(
+            "FluidFlux shoaling rollers: deep_break={deep_peak_breaking:.3}, shallow_break={shallow_peak_breaking:.3}, deep_foam={deep_peak_foam:.3}, shallow_foam={shallow_peak_foam:.3}"
+        );
+
+        assert!(
+            shallow_peak_breaking > deep_peak_breaking + 0.15 && shallow_peak_breaking > 0.25,
+            "Shoaling waves must steepen & break more strongly in shallow water (deep={deep_peak_breaking}, shallow={shallow_peak_breaking})"
+        );
+        assert!(
+            shallow_peak_foam > deep_peak_foam + 0.05 && shallow_peak_foam > 0.10,
+            "Breaking shoaling crests must generate higher foam in shallow surf zone (deep={deep_peak_foam}, shallow={shallow_peak_foam})"
         );
     }
 }

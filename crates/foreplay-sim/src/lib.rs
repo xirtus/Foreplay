@@ -67,8 +67,11 @@ pub use modifiers::{
     recalculate_dirty_stats,
 };
 pub use vitals::{
-    ActiveStateEffect, ActiveStateEffects, MeterDef, MeterState, StateEffectDef, SurvivalMeters,
-    SurvivalSchema, duration_to_ticks, pulse_to_ticks, step_survival_vitals,
+    ActiveStateEffect, ActiveStateEffects, EffectRules, EffectTickAges, MeterDef, MeterRules,
+    MeterState, StateEffectDef, SurvivalMeters, SurvivalSchema, VitalsTickInput,
+    activate_effect_in_world, apply_consumable_in_world, apply_meter_delta_in_world,
+    duration_to_ticks, pulse_to_ticks, remove_effect_in_world, step_survival_vitals,
+    step_vitals_authoritative_in_world, toggle_meter_enabled_in_world,
 };
 
 /// Canonical fixed execution phases inside [`SimWorld`]'s schedule.
@@ -347,6 +350,61 @@ impl SimWorld {
         for _ in 0..ticks {
             self.schedule.run(&mut self.world);
         }
+    }
+
+    /// Authoritatively activates `effect` on `entity`, cancelling conflicts and resetting tick age.
+    pub fn activate_effect_authoritative(&mut self, entity: StableSimId, effect: EffectId) -> bool {
+        activate_effect_in_world(&mut self.world, entity, effect)
+    }
+
+    /// Authoritatively removes `effect` from `entity`, optionally activating successors.
+    pub fn remove_effect_authoritative(
+        &mut self,
+        entity: StableSimId,
+        effect: EffectId,
+        trigger_successors: bool,
+    ) -> Vec<EffectId> {
+        remove_effect_in_world(&mut self.world, entity, effect, trigger_successors)
+    }
+
+    /// Authoritatively toggles `meter` in `entity`'s disabled-meter bitmask.
+    pub fn toggle_meter_enabled_authoritative(
+        &mut self,
+        entity: StableSimId,
+        meter: MeterId,
+    ) -> Option<bool> {
+        toggle_meter_enabled_in_world(&mut self.world, entity, meter)
+    }
+
+    /// Authoritatively adjusts `meter` by `delta` on `entity`, applying threshold crossings.
+    pub fn apply_meter_delta_authoritative(
+        &mut self,
+        entity: StableSimId,
+        meter: MeterId,
+        delta: f64,
+        respect_disabled: bool,
+    ) -> (Option<f64>, Vec<EffectId>) {
+        apply_meter_delta_in_world(&mut self.world, entity, meter, delta, respect_disabled)
+    }
+
+    /// Authoritatively applies a consumable's meter deltas and effect changes on `entity`.
+    pub fn apply_consumable_authoritative(
+        &mut self,
+        entity: StableSimId,
+        changes: &[(MeterId, f64)],
+        end_effects: &[EffectId],
+        start_effects: &[EffectId],
+    ) -> Vec<EffectId> {
+        apply_consumable_in_world(&mut self.world, entity, changes, end_effects, start_effects)
+    }
+
+    /// Authoritatively steps `entity`'s fixed-rate survival vitals by one tick.
+    pub fn step_vitals_authoritative(
+        &mut self,
+        entity: StableSimId,
+        input: &VitalsTickInput<'_>,
+    ) -> Vec<EffectId> {
+        step_vitals_authoritative_in_world(&mut self.world, entity, input)
     }
 
     /// Computes the canonical FNV-1a 64-bit simulation digest.

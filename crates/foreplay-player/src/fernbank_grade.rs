@@ -56,9 +56,9 @@ impl Default for FernbankGradeParams {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct GradeUniform {
-    /// `[fisheye_k1, exposure, wetness, is_srgb]`
+    /// `[fisheye_k1, exposure, wetness, dst_is_srgb]`
     lens_and_tone: [f32; 4],
-    /// `[ca_strength, vignette_strength, first_person, _pad]`
+    /// `[ca_strength, vignette_strength, first_person, src_is_srgb]`
     optics: [f32; 4],
 }
 
@@ -72,8 +72,8 @@ struct GradeUniform {
 /// 7. Subtle optical vignette + deterministic sub-1% perceptual luminance film-grain.
 pub const FERNBANK_GRADE_WGSL: &str = r#"
 struct GradeUniform {
-    lens_and_tone: vec4f, // x: k1, y: exposure, z: wetness, w: is_srgb
-    optics: vec4f,        // x: ca_strength, y: vignette_strength, z: first_person, w: pad
+    lens_and_tone: vec4f, // x: k1, y: exposure, z: wetness, w: dst_is_srgb
+    optics: vec4f,        // x: ca_strength, y: vignette_strength, z: first_person, w: src_is_srgb
 }
 
 @group(0) @binding(0) var<uniform> params: GradeUniform;
@@ -94,7 +94,7 @@ fn vs(@builtin(vertex_index) idx: u32) -> VertexOut {
 }
 
 fn to_linear(c: vec3f) -> vec3f {
-    return select(pow(max(c, vec3f(0.0)), vec3f(2.2)), max(c, vec3f(0.0)), params.lens_and_tone.w > 0.5);
+    return select(pow(max(c, vec3f(0.0)), vec3f(2.2)), max(c, vec3f(0.0)), params.optics.w > 0.5);
 }
 
 fn to_output(c: vec3f) -> vec3f {
@@ -264,6 +264,7 @@ fn fs(in: VertexOut) -> @location(0) vec4f {
 /// Live `wgpu 30` fullscreen HDR grading & wide-angle lens distortion pass for Fernbank.
 #[derive(Debug)]
 pub struct FernbankGradePass {
+    src_format: TextureFormat,
     format: TextureFormat,
     pipeline: RenderPipeline,
     bind_group_layout: BindGroupLayout,
@@ -272,8 +273,22 @@ pub struct FernbankGradePass {
 }
 
 impl FernbankGradePass {
-    /// Compile the WGSL shader and build the fullscreen render pipeline for `format`.
+    /// Compile the WGSL shader and build the fullscreen render pipeline for `format`
+    /// (assuming source and destination share `format`).
+    #[allow(dead_code)]
     pub fn new(device: &Device, format: TextureFormat) -> Result<Self, String> {
+        Self::new_hdr(device, format, format)
+    }
+
+    /// Compile the WGSL shader and build the fullscreen render pipeline reading from
+    /// `src_format` (e.g., `TextureFormat::Rgba16Float` HDR offscreen target) and
+    /// writing into swapchain/output `dst_format`.
+    pub fn new_hdr(
+        device: &Device,
+        src_format: TextureFormat,
+        dst_format: TextureFormat,
+    ) -> Result<Self, String> {
+        let format = dst_format;
         let guard = device.push_error_scope(ErrorFilter::Validation);
         let module = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("Fernbank HDR & lens grade"),
@@ -356,12 +371,19 @@ impl FernbankGradePass {
             ..Default::default()
         });
         Ok(Self {
+            src_format,
             format,
             pipeline,
             bind_group_layout,
             uniform,
             sampler,
         })
+    }
+
+    /// Format expected for the pre-grade offscreen scene texture.
+    #[allow(dead_code)]
+    pub fn src_format(&self) -> TextureFormat {
+        self.src_format
     }
 
     /// Run the fullscreen HDR grade + lens pass from `src_view` into `dst_view`.
@@ -385,7 +407,7 @@ impl FernbankGradePass {
                 CHROMATIC_ABERRATION_STRENGTH,
                 VIGNETTE_STRENGTH,
                 f32::from(params.first_person),
-                0.0,
+                f32::from(self.src_format.is_srgb()),
             ],
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform_data));
@@ -757,6 +779,64 @@ mod tests {
             assert!(
                 pollster::block_on(guard.pop()).is_none(),
                 "Fernbank grade render pass should produce zero wgpu validation errors for {format:?}"
+            );
+        }
+
+        // Validate true Rgba16Float HDR source -> swapchain/LDR destination on Metal.
+        let hdr_src = device
+            .create_texture(&TextureDescriptor {
+                label: Some("Grade HDR Rgba16Float test source"),
+                size: Extent3d {
+                    width: 64,
+                    height: 64,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Rgba16Float,
+                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        for dst_format in [TextureFormat::Bgra8UnormSrgb, TextureFormat::Rgba8Unorm] {
+            let pass = FernbankGradePass::new_hdr(&device, TextureFormat::Rgba16Float, dst_format)
+                .expect("FERNBANK_GRADE_WGSL should compile for Rgba16Float HDR source");
+            assert_eq!(pass.src_format(), TextureFormat::Rgba16Float);
+            let dst = device
+                .create_texture(&TextureDescriptor {
+                    label: Some("Grade HDR test dst"),
+                    size: Extent3d {
+                        width: 64,
+                        height: 64,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: TextureDimension::D2,
+                    format: dst_format,
+                    usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default());
+            let guard = device.push_error_scope(ErrorFilter::Validation);
+            let mut encoder = device.create_command_encoder(&Default::default());
+            pass.render(
+                &device,
+                &queue,
+                &mut encoder,
+                &hdr_src,
+                &dst,
+                FernbankGradeParams::for_view(false, 0.35),
+            );
+            queue.submit([encoder.finish()]);
+            let _ = device.poll(PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(5)),
+            });
+            assert!(
+                pollster::block_on(guard.pop()).is_none(),
+                "Fernbank Rgba16Float HDR -> {dst_format:?} grade pass should produce zero wgpu validation errors"
             );
         }
     }

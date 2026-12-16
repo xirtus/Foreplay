@@ -27,6 +27,8 @@ const MAX_VOYAGER_VOICES: usize = 4;
 const MAX_PARRY_VOICES: usize = 4;
 const MAX_THUNDER_VOICES: usize = 2;
 const MAX_SPLASH_VOICES: usize = 4;
+const MAX_SLASH_VOICES: usize = 4;
+const MAX_LOOT_VOICES: usize = 4;
 
 /// Sanitize a floating-point value, mapping `NaN` / `±Inf` to `fallback`.
 #[inline]
@@ -253,13 +255,21 @@ pub enum SoundscapeEvent {
     ThunderClap { distance_m: f32 },
     /// Water impact splash combining modal water resonance, bubble plop, and foam spray.
     WaterSplash { intensity: f32 },
+    /// Archetype-tuned weapon discharge (`0` = carbine, `1` = suppressed, `2` = heavy scattergun,
+    /// `3+` = pulse/rail).
+    WeaponShot { archetype: u8 },
+    /// Melee blade slash whoosh + steel edge harmonic scaled by `combo_step` (`0`, `1`, `2+`).
+    BladeSlash { combo_step: u8 },
+    /// Crystalline coastal 3-note arpeggio chime on loot pickup.
+    LootChime,
 }
 
-/// Multi-layer Voyager Carbine shot voice (zero-allocation fixed struct).
+/// Multi-layer Voyager / Fernbank weapon shot voice (zero-allocation fixed struct).
 #[derive(Clone, Copy, Debug, Default)]
 struct VoyagerShotVoice {
     active: bool,
     suppressed: bool,
+    archetype: u8,
     age_samples: u32,
     bolt_delay_samples: u32,
     thump_phase: f32,
@@ -270,10 +280,20 @@ struct VoyagerShotVoice {
 
 impl VoyagerShotVoice {
     fn trigger(&mut self, suppressed: bool, sample_rate: f32) {
+        self.trigger_archetype(u8::from(suppressed), sample_rate);
+    }
+
+    fn trigger_archetype(&mut self, archetype: u8, sample_rate: f32) {
         self.active = true;
-        self.suppressed = suppressed;
+        self.suppressed = archetype == 1;
+        self.archetype = archetype;
         self.age_samples = 0;
-        self.bolt_delay_samples = (0.058 * sample_rate) as u32;
+        let bolt_delay_s = match archetype {
+            2 => 0.105,
+            3.. => 0.042,
+            _ => 0.058,
+        };
+        self.bolt_delay_samples = (bolt_delay_s * sample_rate) as u32;
         self.thump_phase = 0.0;
         self.bolt_phase_a = 0.0;
         self.bolt_phase_b = 0.0;
@@ -286,12 +306,77 @@ impl VoyagerShotVoice {
             return (0.0, 0.0);
         }
         let t = (self.age_samples as f32) / sample_rate;
-        let total_dur = if self.suppressed { 0.16 } else { 0.24 };
+        let total_dur = match self.archetype {
+            1 => 0.16,
+            2 => 0.34,
+            3.. => 0.22,
+            _ => 0.24,
+        };
         if t >= total_dur {
             self.active = false;
             return (0.0, 0.0);
         }
 
+        // Archetype 2: Heavy scattergun / shotgun (deep boom + broad blast + heavy pump clack)
+        if self.archetype == 2 {
+            let crack_env = (-t * 28.0).exp();
+            let (_, crack_bp, crack_hp) =
+                self.crack_filter.process(noise, 1_850.0, 0.85, sample_rate);
+            let crack = (0.72 * crack_bp + 0.28 * crack_hp) * crack_env * 0.88;
+
+            let thump_env = (-t * 11.0).exp();
+            let thump_hz = 32.0 + (142.0 - 32.0) * (-t * 26.0).exp();
+            self.thump_phase = (self.thump_phase + TAU * thump_hz / sample_rate) % TAU;
+            let thump = self.thump_phase.sin() * thump_env * 0.90;
+
+            let mut pump = 0.0;
+            if self.age_samples >= self.bolt_delay_samples {
+                let bt = ((self.age_samples - self.bolt_delay_samples) as f32) / sample_rate;
+                if bt < 0.065 {
+                    let c1 = (-bt * 160.0).exp();
+                    let c2 = if bt >= 0.022 {
+                        (-((bt - 0.022) * 190.0)).exp() * 0.85
+                    } else {
+                        0.0
+                    };
+                    self.bolt_phase_a = (self.bolt_phase_a + TAU * 1_850.0 / sample_rate) % TAU;
+                    self.bolt_phase_b = (self.bolt_phase_b + TAU * 3_120.0 / sample_rate) % TAU;
+                    let metal = 0.50 * self.bolt_phase_a.sin()
+                        + 0.35 * self.bolt_phase_b.sin()
+                        + 0.20 * noise;
+                    pump = metal * (c1 + c2) * 0.32;
+                }
+            }
+
+            self.age_samples = self.age_samples.saturating_add(1);
+            let l = crack * 0.94 + thump + pump * 0.90;
+            let r = crack * 1.06 + thump + pump * 1.10;
+            return (l, r);
+        }
+
+        // Archetype 3+: Pulse / rail discharge (high-frequency plasma chirp + crisp snap)
+        if self.archetype >= 3 {
+            let snap_env = (-t * 72.0).exp();
+            let (_, snap_bp, snap_hp) =
+                self.crack_filter.process(noise, 5_100.0, 1.35, sample_rate);
+            let snap = (0.45 * snap_bp + 0.55 * snap_hp) * snap_env * 0.64;
+
+            let chirp_env = (-t * 20.0).exp();
+            let chirp_hz = 320.0 + (2_800.0 - 320.0) * (-t * 38.0).exp();
+            self.thump_phase = (self.thump_phase + TAU * chirp_hz / sample_rate) % TAU;
+            self.bolt_phase_a = (self.bolt_phase_a + TAU * (chirp_hz * 1.505) / sample_rate) % TAU;
+            let chirp_l = (0.72 * self.thump_phase.sin() + 0.28 * self.bolt_phase_a.sin())
+                * chirp_env
+                * 0.58;
+            let chirp_r = (0.68 * self.thump_phase.sin() + 0.32 * self.bolt_phase_a.sin())
+                * chirp_env
+                * 0.58;
+
+            self.age_samples = self.age_samples.saturating_add(1);
+            return (snap * 0.95 + chirp_l, snap * 1.05 + chirp_r);
+        }
+
+        // Archetypes 0 & 1: Voyager Carbine (bit-exact with VoyagerShot { suppressed })
         // 1. Supersonic transient crack (bright high-energy broadband burst)
         let crack_decay = if self.suppressed { 115.0 } else { 52.0 };
         let crack_env = (-t * crack_decay).exp();
@@ -335,6 +420,134 @@ impl VoyagerShotVoice {
         let l = crack * 0.96 + thump + bolt * 0.92;
         let r = crack * 1.04 + thump + bolt * 1.08;
         (l, r)
+    }
+}
+
+/// Melee blade slash voice (swept turbulent whoosh + steel edge whistle, zero allocation).
+#[derive(Clone, Copy, Debug, Default)]
+struct BladeSlashVoice {
+    active: bool,
+    combo_step: u8,
+    age_samples: u32,
+    edge_phase: f32,
+    sub_phase: f32,
+    whoosh_svf: SvfFilter,
+}
+
+impl BladeSlashVoice {
+    fn trigger(&mut self, combo_step: u8) {
+        self.active = true;
+        self.combo_step = combo_step % 3;
+        self.age_samples = 0;
+        self.edge_phase = 0.0;
+        self.sub_phase = 0.0;
+        self.whoosh_svf.reset();
+    }
+
+    #[inline]
+    fn process(&mut self, noise: f32, sample_rate: f32) -> (f32, f32) {
+        if !self.active {
+            return (0.0, 0.0);
+        }
+        let t = (self.age_samples as f32) / sample_rate;
+        let dur = match self.combo_step {
+            2 => 0.26,
+            1 => 0.19,
+            _ => 0.17,
+        };
+        if t >= dur {
+            self.active = false;
+            return (0.0, 0.0);
+        }
+
+        let (start_fc, end_fc, edge_hz, decay) = match self.combo_step {
+            2 => (2_100.0, 290.0, 2_210.0, 12.5),
+            1 => (2_650.0, 480.0, 1_760.0, 17.0),
+            _ => (2_250.0, 520.0, 1_480.0, 18.5),
+        };
+        let env = (1.0 - (-t * 55.0).exp()) * (-t * decay).exp();
+        let fc = end_fc + (start_fc - end_fc) * (-t * 14.0).exp();
+        let (_, bp, hp) = self.whoosh_svf.process(noise, fc, 2.2, sample_rate);
+        let whoosh = (0.78 * bp + 0.22 * hp) * env * 0.72;
+
+        self.edge_phase = (self.edge_phase + TAU * edge_hz / sample_rate) % TAU;
+        let edge = self.edge_phase.sin() * (-t * (decay * 1.4)).exp() * 0.18;
+
+        let mut sub = 0.0;
+        if self.combo_step == 2 {
+            let sub_hz = 55.0 + 75.0 * (-t * 18.0).exp();
+            self.sub_phase = (self.sub_phase + TAU * sub_hz / sample_rate) % TAU;
+            sub = self.sub_phase.sin() * env * 0.34;
+        }
+
+        // Stereo sweep across the arc of the swing
+        let sweep = (t / dur).clamp(0.0, 1.0);
+        let pan = match self.combo_step {
+            1 => 0.80 - 0.60 * sweep,
+            _ => 0.20 + 0.60 * sweep,
+        };
+        let gain_l = (1.0 - pan).sqrt();
+        let gain_r = pan.sqrt();
+        let sig = whoosh + edge + sub;
+
+        self.age_samples = self.age_samples.saturating_add(1);
+        (sig * gain_l, sig * gain_r)
+    }
+}
+
+/// Crystalline coastal loot pickup chime (3-note ascending arpeggio, zero allocation).
+#[derive(Clone, Copy, Debug, Default)]
+struct LootChimeVoice {
+    active: bool,
+    age_samples: u32,
+    phases: [f32; 3],
+    harmonics: [f32; 3],
+}
+
+impl LootChimeVoice {
+    const NOTE_FREQS_HZ: [f32; 3] = [587.33, 880.0, 1_174.66];
+    const NOTE_STARTS_S: [f32; 3] = [0.0, 0.048, 0.096];
+    const NOTE_PAN: [f32; 3] = [0.32, 0.50, 0.68];
+
+    fn trigger(&mut self) {
+        self.active = true;
+        self.age_samples = 0;
+        self.phases = [0.0; 3];
+        self.harmonics = [0.0; 3];
+    }
+
+    #[inline]
+    fn process(&mut self, sample_rate: f32) -> (f32, f32) {
+        if !self.active {
+            return (0.0, 0.0);
+        }
+        let t = (self.age_samples as f32) / sample_rate;
+        if t >= 0.58 {
+            self.active = false;
+            return (0.0, 0.0);
+        }
+
+        let mut out_l = 0.0_f32;
+        let mut out_r = 0.0_f32;
+        for i in 0..3 {
+            let start = Self::NOTE_STARTS_S[i];
+            if t >= start {
+                let nt = t - start;
+                let freq = Self::NOTE_FREQS_HZ[i];
+                self.phases[i] = (self.phases[i] + TAU * freq / sample_rate) % TAU;
+                self.harmonics[i] =
+                    (self.harmonics[i] + TAU * (freq * 2.005) / sample_rate) % TAU;
+                let env = (1.0 - (-nt * 160.0).exp()) * (-nt * 7.8).exp();
+                let tone =
+                    (0.76 * self.phases[i].sin() + 0.24 * self.harmonics[i].sin()) * env * 0.28;
+                let pan = Self::NOTE_PAN[i];
+                out_l += tone * (1.0 - pan).sqrt();
+                out_r += tone * pan.sqrt();
+            }
+        }
+
+        self.age_samples = self.age_samples.saturating_add(1);
+        (out_l, out_r)
     }
 }
 
@@ -702,6 +915,10 @@ pub struct FernbankSoundscapeEngine {
     thunder_cursor: usize,
     splash_voices: [SplashVoice; MAX_SPLASH_VOICES],
     splash_cursor: usize,
+    slash_voices: [BladeSlashVoice; MAX_SLASH_VOICES],
+    slash_cursor: usize,
+    loot_voices: [LootChimeVoice; MAX_LOOT_VOICES],
+    loot_cursor: usize,
 
     // Embedded physical modal audio graph for footsteps & material impacts
     modal_graph: ModalAudioGraph,
@@ -780,6 +997,10 @@ impl FernbankSoundscapeEngine {
             thunder_cursor: 0,
             splash_voices: [SplashVoice::default(); MAX_SPLASH_VOICES],
             splash_cursor: 0,
+            slash_voices: [BladeSlashVoice::default(); MAX_SLASH_VOICES],
+            slash_cursor: 0,
+            loot_voices: [LootChimeVoice::default(); MAX_LOOT_VOICES],
+            loot_cursor: 0,
             modal_graph,
             modal_buf_l: vec![0.0; MODAL_CHUNK_SIZE],
             modal_buf_r: vec![0.0; MODAL_CHUNK_SIZE],
@@ -880,6 +1101,21 @@ impl FernbankSoundscapeEngine {
                     occlusion_factor: 0.0,
                 };
                 self.modal_graph.dispatch_collision(&collision);
+            }
+            SoundscapeEvent::WeaponShot { archetype } => {
+                let slot = self.voyager_cursor;
+                self.voyager_cursor = (self.voyager_cursor + 1) % MAX_VOYAGER_VOICES;
+                self.voyager_voices[slot].trigger_archetype(archetype, self.sample_rate);
+            }
+            SoundscapeEvent::BladeSlash { combo_step } => {
+                let slot = self.slash_cursor;
+                self.slash_cursor = (self.slash_cursor + 1) % MAX_SLASH_VOICES;
+                self.slash_voices[slot].trigger(combo_step);
+            }
+            SoundscapeEvent::LootChime => {
+                let slot = self.loot_cursor;
+                self.loot_cursor = (self.loot_cursor + 1) % MAX_LOOT_VOICES;
+                self.loot_voices[slot].trigger();
             }
         }
     }
@@ -1057,6 +1293,20 @@ impl FernbankSoundscapeEngine {
                         mix_r += vr;
                     }
                 }
+                for voice in &mut self.slash_voices {
+                    if voice.active {
+                        let (vl, vr) = voice.process(white_fx, sr);
+                        mix_l += vl;
+                        mix_r += vr;
+                    }
+                }
+                for voice in &mut self.loot_voices {
+                    if voice.active {
+                        let (vl, vr) = voice.process(sr);
+                        mix_l += vl;
+                        mix_r += vr;
+                    }
+                }
 
                 // --- 6. Underwater Cascaded 24 dB/oct Low-Pass Muffling ---
                 let (uw_l, uw_r) = self.underwater_filter.process(
@@ -1110,6 +1360,10 @@ impl FernbankSoundscapeEngine {
         self.thunder_cursor = 0;
         self.splash_voices = [SplashVoice::default(); MAX_SPLASH_VOICES];
         self.splash_cursor = 0;
+        self.slash_voices = [BladeSlashVoice::default(); MAX_SLASH_VOICES];
+        self.slash_cursor = 0;
+        self.loot_voices = [LootChimeVoice::default(); MAX_LOOT_VOICES];
+        self.loot_cursor = 0;
         self.modal_graph.reset();
         self.modal_buf_l.fill(0.0);
         self.modal_buf_r.fill(0.0);
@@ -1513,6 +1767,13 @@ mod tests {
                 engine.trigger(SoundscapeEvent::ParryClang { perfect: true });
                 engine.trigger(SoundscapeEvent::ThunderClap { distance_m: 150.0 });
                 engine.trigger(SoundscapeEvent::WaterSplash { intensity: 0.9 });
+                engine.trigger(SoundscapeEvent::WeaponShot {
+                    archetype: (iter % 4) as u8,
+                });
+                engine.trigger(SoundscapeEvent::BladeSlash {
+                    combo_step: (iter % 3) as u8,
+                });
+                engine.trigger(SoundscapeEvent::LootChime);
             }
 
             engine.render_stereo(&mut buf_l[..n], &mut buf_r[..n]);
@@ -1581,5 +1842,49 @@ mod tests {
         let (b_l, b_r) = run_session();
         assert_eq!(a_l, b_l, "left channel PCM must be bit-exact across runs");
         assert_eq!(a_r, b_r, "right channel PCM must be bit-exact across runs");
+    }
+
+    #[test]
+    fn weapon_archetypes_blade_slashes_and_loot_chime_synthesize_bounded_stereo_energy() {
+        let measure = |event: SoundscapeEvent, frames: usize| -> (f32, f32) {
+            let mut engine = FernbankSoundscapeEngine::new();
+            engine.set_env(SoundscapeEnvState::silent());
+            engine.snap_env_smoothers();
+            engine.trigger(event);
+
+            let mut l = vec![0.0_f32; frames];
+            let mut r = vec![0.0_f32; frames];
+            engine.render_stereo(&mut l, &mut r);
+
+            let mut peak = 0.0_f32;
+            for (&sl, &sr) in l.iter().zip(r.iter()) {
+                assert!(sl.is_finite() && (-1.0..=1.0).contains(&sl));
+                assert!(sr.is_finite() && (-1.0..=1.0).contains(&sr));
+                peak = peak.max(sl.abs()).max(sr.abs());
+            }
+            (peak, rms(&l).max(rms(&r)))
+        };
+
+        for archetype in 0..=3 {
+            let (peak, energy) = measure(SoundscapeEvent::WeaponShot { archetype }, 4096);
+            assert!(
+                peak > 0.08 && energy > 0.01,
+                "WeaponShot archetype={archetype} should produce bounded non-zero PCM: peak={peak}, rms={energy}"
+            );
+        }
+
+        for combo_step in 0..=2 {
+            let (peak, energy) = measure(SoundscapeEvent::BladeSlash { combo_step }, 4096);
+            assert!(
+                peak > 0.05 && energy > 0.008,
+                "BladeSlash combo_step={combo_step} should produce bounded non-zero PCM: peak={peak}, rms={energy}"
+            );
+        }
+
+        let (loot_peak, loot_rms) = measure(SoundscapeEvent::LootChime, 8192);
+        assert!(
+            loot_peak > 0.10 && loot_rms > 0.02,
+            "LootChime should produce bounded non-zero PCM: peak={loot_peak}, rms={loot_rms}"
+        );
     }
 }

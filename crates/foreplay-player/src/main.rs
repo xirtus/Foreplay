@@ -3,34 +3,173 @@
 //! Supports:
 //! - Automatic embedded `FPCKEXEC` package boot
 //! - `--self-test`: Comprehensive end-to-end self-test suite exiting 0
+//! - `--run-fscn-headless <path> [ticks]`: Hydrate `.fscn` scene and run at 120 Hz
 //! - `--headless --ticks <N>`: Batch headless simulation
 //! - `--scene <file.fscn>`: Custom scene loading
 //! - `--debug-ipc <127.0.0.1:port>`: Loopback PIE debug server
 //! - `--windowed`: Desktop window loop via `winit 0.30`
+//! - `--frames N`: Stop after N presented frames in windowed mode
+//! - `--mute`: Start the Coastal Temple scene with sound disabled
+//! - `--hyper [menu|showcase|LEVEL]`: Play a locally mounted GDS project
+//! - `--hyper --delivery|--circuits|--carpentry [--movie NEW.mp4]`: Guided walks
+//! - `--showcase [beacon|adventure|drive|skate|fly] [--replay]`: Interactive game trials
+//! - `--verify-gameplay [--gallery NEW_DIR]`: Replay and optionally capture all trials
+//! - `--benchmark-showcase [--frames N]`: Profile synchronized 720p trial renders
+
+mod fernbank_enemies;
+mod fernbank_grade;
+mod fernbank_hud;
+#[allow(dead_code)]
+mod fernbank_micro_realism;
+mod fernbank_vfx_pass;
+#[allow(dead_code)]
+mod fernbank_waterfall;
+mod hyper_actor;
+mod hyper_audio;
+mod hyper_chart;
+mod hyper_draw;
+mod hyper_geometry;
+mod hyper_inspect;
+mod hyper_keys;
+mod hyper_land;
+mod hyper_light;
+mod hyper_link;
+mod hyper_preferences;
+mod hyper_signs;
+mod hyper_story;
+mod hyper_starwheel;
+mod hyper_view;
+mod hyper_widgets;
+mod local_apps;
+mod presentation;
+mod showcase_audio;
+mod showcase_beacons;
+mod showcase_biome;
+mod showcase_botany;
+mod showcase_coast;
+mod showcase_conditions;
+mod showcase_district;
+mod showcase_draw;
+mod showcase_grove;
+mod showcase_headlands;
+mod showcase_hud;
+mod showcase_landmarks;
+mod showcase_mesh;
+mod showcase_models;
+mod showcase_pose;
+mod showcase_view;
+mod showcase_village;
+mod showcase_waypoints;
+mod showcase_wisp;
+mod temple_sound;
+mod temple_view;
 
 use bevy_math::Vec3;
 use foreplay_ir::{IrScene, IrValue, NodeId};
 use foreplay_player::runtime::create_ir_node;
+use foreplay_player::showcase::Game;
 use foreplay_player::{
     detect_current_exe_embedded_pack, embed_pack_trailer, extract_embedded_pack_from_bytes,
-    pack_node_id, DebugCommand, DebugEvent, DebugIpcClient, PlayerBootMode, PlayerRuntime,
+    pack_node_id, DebugCommand, DebugEvent, DebugIpcClient, HydratedGameSession, PlayerBootMode,
+    PlayerRuntime, SessionTelemetryReceipt,
 };
 use foreplay_polyamour::{PolyLinkMessage, PolyamourLiveLinkClient};
 use foreplay_render::SurfaceSwapchainPresenter;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use winit::application::ApplicationHandler;
-use winit::event::WindowEvent;
+use winit::event::{DeviceEvent, DeviceId, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::window::{Window, WindowAttributes, WindowId};
+use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::window::{CursorGrabMode, Window, WindowAttributes, WindowId};
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
+    let mut args: Vec<String> = std::env::args().collect();
+    if let Err(e) = local_apps::launch(&mut args) {
+        eprintln!("{e}");
+        std::process::exit(2);
+    }
+    // A locally packaged macOS trial app opens the course chooser on launch.
+    if std::path::Path::new(&args[0]).file_stem().is_some_and(|stem|stem=="coastal-trials")
+        && !args.iter().any(|s|s.starts_with("--") && !matches!(s.as_str(),"--mute"|"--frames")) {
+        args.push("--showcase".into());
+    }
 
+    if args.iter().any(|a| matches!(a.as_str(), "--hyper" | "--fernbank")) {
+        let options=hyper_view::Options::parse(&args).unwrap_or_else(|e|{eprintln!("{e}");std::process::exit(2);});
+        if let Some(i)=args.iter().position(|a|a=="--movie"){
+            let Some(out)=args.get(i+1).filter(|s|!s.starts_with("--"))else{eprintln!("Pass --movie NEW.mp4");std::process::exit(2)};
+            if args.iter().any(|s|s=="--gallery"){eprintln!("Choose --movie or --gallery");std::process::exit(2)}
+            if let Err(e)=hyper_view::movie::record(options,std::path::Path::new(out)){eprintln!("{e}");std::process::exit(1)}
+        }else if let Some(i)=args.iter().position(|a|a=="--gallery"){
+            let Some(dir)=args.get(i+1).filter(|s|!s.starts_with("--")) else{eprintln!("Pass --gallery NEW_DIR");std::process::exit(2)};
+            if let Err(e)=hyper_view::gallery(options,std::path::Path::new(dir)){eprintln!("{e}");std::process::exit(1)}
+        } else {
+            run_windowed(IrScene::new("MountedGame"),None,&args,None);
+        }
+        return;
+    }
+    if args.iter().any(|a| a == "--benchmark-showcase") {
+        let result=window_frame_limit(&args).map_err(str::to_owned).and_then(|n| {
+            showcase_draw::benchmark(n.unwrap_or(60))
+        });
+        if let Err(message)=result {eprintln!("{message}"); std::process::exit(1);}
+        return;
+    }
+    if args.iter().any(|a| a == "--verify-gameplay") {
+        let gallery = args.iter().position(|a| a == "--gallery").map(|i| {
+            args.get(i+1).filter(|s| !s.starts_with("--")).map(std::path::Path::new)
+              .unwrap_or_else(|| {
+                  eprintln!("--gallery requires an unused directory path");
+                  std::process::exit(2);
+              })
+        });
+        if let Err(error) = showcase_view::verify(gallery) {
+            eprintln!("Gameplay verification failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let Some(i) = args.iter().position(|s| s == "--showcase") {
+        let name = args.get(i+1).filter(|s| !s.starts_with("--")).map_or("beacon", String::as_str);
+        let game = Game::parse(name).unwrap_or_else(|| {
+            eprintln!("Choose --showcase beacon, adventure, drive, skate or fly");
+            std::process::exit(2);
+        });
+        // The individual trials hydrate their own IR when selected.
+        run_windowed(IrScene::new("CoastalTrials"), None, &args, Some(game));
+        return;
+    }
     // 1. Check for --self-test flag
     if args.iter().any(|a| a == "--self-test") {
         run_self_test();
         return;
+    }
+
+    // 1b. Check for --run-fscn-headless <path> [ticks]
+    if let Some((path, headless_ticks)) = parse_run_fscn_headless_args(&args) {
+        match run_fscn_headless_file(&path, headless_ticks) {
+            Ok(receipt) => {
+                println!(
+                    "Foreplay 120Hz Hydrated Session [{}]: ticks={}, subsystems={:?}, camera_pos={:?}, water_height={:?}, sky_daylight={:?}, state_hash=0x{:016x}",
+                    receipt.scene_name,
+                    receipt.frame_count,
+                    receipt.active_subsystems,
+                    receipt.camera_pos,
+                    receipt.water_height_at_origin,
+                    receipt.sky_daylight_factor,
+                    receipt.state_hash_u64,
+                );
+                return;
+            }
+            Err(err) => {
+                eprintln!("Error running --run-fscn-headless {path}: {err}");
+                std::process::exit(1);
+            }
+        }
+    } else if args.iter().any(|a| a == "--run-fscn-headless") {
+        eprintln!("Usage: foreplay-player --run-fscn-headless <path.fscn> [ticks]");
+        std::process::exit(1);
     }
 
     // 2. Check for embedded FPCKEXEC package in current binary
@@ -54,9 +193,13 @@ fn main() {
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
-            "--scene" if i + 1 < args.len() => {
+            "--scene" if args.get(i + 1).is_some_and(|s| !s.starts_with("--")) => {
                 scene_path = Some(args[i + 1].clone());
                 i += 2;
+            }
+            "--scene" => {
+                eprintln!("--scene requires a path to a .fscn file");
+                std::process::exit(2);
             }
             "--debug-ipc" if i + 1 < args.len() => {
                 debug_ipc_addr = Some(args[i + 1].clone());
@@ -84,7 +227,10 @@ fn main() {
 
     // Build or load scene
     let scene = if let Some(path) = &scene_path {
-        load_scene_from_path(path).unwrap_or_else(|_| IrScene::new("Game"))
+        load_scene_from_path(path).unwrap_or_else(|error| {
+            eprintln!("Cannot launch scene {path}: {error}");
+            std::process::exit(1);
+        })
     } else {
         create_default_demo_scene()
     };
@@ -98,7 +244,7 @@ fn main() {
     };
 
     if windowed {
-        run_windowed(scene, debug_ipc_addr.as_deref());
+        run_windowed(scene, debug_ipc_addr.as_deref(), &args, None);
     } else {
         boot_runtime_with_ipc(scene, ticks.unwrap_or(60), debug_ipc_addr.as_deref(), mode);
     }
@@ -142,7 +288,7 @@ fn boot_runtime(scene: IrScene, args: &[String], mode: PlayerBootMode) {
         .map(|s| s.as_str());
 
     if args.iter().any(|a| a == "--windowed") {
-        run_windowed(scene, debug_ipc);
+        run_windowed(scene, debug_ipc, args, None);
     } else {
         boot_runtime_with_ipc(scene, ticks, debug_ipc, mode);
     }
@@ -403,14 +549,70 @@ struct PlayerApp {
     runtime: Option<PlayerRuntime>,
     window: Option<Arc<Window>>,
     presenter: Option<SurfaceSwapchainPresenter<'static>>,
+    temple: Option<temple_view::TempleView>,
+    mounted:Option<hyper_view::Options>,
+    hyper:Option<hyper_view::View>,
+    trial: Option<(Game, bool, bool)>,
+    showcase: Option<showcase_view::ShowcaseView>,
+    max_frames: Option<u64>,
+    presented: u64,
+    retry: presentation::Retry,
+    muted: bool,
+    cursor_captured: bool,
+    failure: Option<String>,
+}
+
+impl PlayerApp {
+    fn sync_cursor_capture(&mut self) {
+        let want = self
+            .hyper
+            .as_ref()
+            .is_some_and(hyper_view::View::wants_cursor_capture);
+        if want == self.cursor_captured {
+            return;
+        }
+        if let Some(window) = &self.window {
+            if want {
+                let grabbed = window
+                    .set_cursor_grab(CursorGrabMode::Locked)
+                    .or_else(|_| window.set_cursor_grab(CursorGrabMode::Confined))
+                    .is_ok();
+                if grabbed {
+                    window.set_cursor_visible(false);
+                    self.cursor_captured = true;
+                } else if let Some(view) = &mut self.hyper {
+                    view.release_cursor_capture();
+                }
+            } else {
+                let _ = window.set_cursor_grab(CursorGrabMode::None);
+                window.set_cursor_visible(true);
+                self.cursor_captured = false;
+            }
+        } else {
+            self.cursor_captured = false;
+        }
+    }
 }
 
 impl ApplicationHandler for PlayerApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_none() {
+            let temple = self.scene.nodes.values()
+                .any(|node| node.properties.contains_key("temple_route"))
+                .then(|| HydratedGameSession::from_ir_scene(self.scene.clone()))
+                .filter(|session| session.temple_walk.is_some());
+            let (title, width, height) = if let Some(options) = &self.mounted {
+                (options.profile.window_title(), 1280., 720.)
+            }else if self.trial.is_some() {
+                ("Coastal Trials  •  Foreplay", 1280.0, 720.0)
+            } else if temple.is_some() {
+                ("Coastal Temple Island  •  Foreplay", 1152.0, 648.0)
+            } else {
+                ("Foreplay Player Runtime", 800.0, 600.0)
+            };
             let win_attrs = WindowAttributes::default()
-                .with_title("Foreplay Player Runtime")
-                .with_inner_size(winit::dpi::LogicalSize::new(800.0, 600.0));
+                .with_title(title)
+                .with_inner_size(winit::dpi::LogicalSize::new(width, height));
             if let Ok(win) = event_loop.create_window(win_attrs) {
                 let arc_win = Arc::new(win);
                 self.window = Some(arc_win.clone());
@@ -435,18 +637,145 @@ impl ApplicationHandler for PlayerApp {
                         size.height.max(1),
                         true,
                     );
+                    if let Some(options)=self.mounted.clone(){
+                        let Some(queue)=runtime.render_device.queue() else{self.failure=Some("Missing level GPU queue".into());event_loop.exit();return};
+                        match hyper_view::View::new(device,queue,presenter.format(),options){
+                            Ok(view)=>self.hyper=Some(view),
+                            Err(e)=>{self.failure=Some(e);event_loop.exit();return;}
+                        }
+                    }
+                    if let Some(session) = temple {
+                        match temple_view::TempleView::new(device, presenter.format(), session, self.muted) {
+                            Ok(view) => self.temple = Some(view),
+                            Err(err) => {
+                                self.failure = Some(err);
+                                event_loop.exit();
+                                return;
+                            }
+                        }
+                    }
+                    if let Some((game,replay,chooser)) = self.trial {
+                        let Some(queue) = runtime.render_device.queue() else {
+                            self.failure = Some("Missing GPU queue for showcase".into());
+                            event_loop.exit();
+                            return;
+                        };
+                        match showcase_view::ShowcaseView::new(device,queue,presenter.format(),game,replay,chooser,self.muted) {
+                            Ok(view) => self.showcase = Some(view),
+                            Err(err) => {
+                                self.failure = Some(err);
+                                event_loop.exit();
+                                return;
+                            }
+                        }
+                    }
                     self.presenter = Some(presenter);
+                } else if self.mounted.is_some() || temple.is_some() || self.trial.is_some() || self.max_frames.is_some() {
+                    self.failure = Some("No hardware surface for windowed playback".into());
+                    event_loop.exit();
+                    return;
                 }
 
                 self.runtime = Some(runtime);
+                arc_win.request_redraw();
+            } else {
+                self.failure = Some("Could not open player window".into());
+                event_loop.exit();
             }
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(at) = self.retry.retry_at() {
+            if std::time::Instant::now() < at {
+                event_loop.set_control_flow(ControlFlow::WaitUntil(at));
+                return;
+            }
+            self.retry.wake();
+            if let Some(window) = &self.window {
+                window.request_redraw();
+            }
+        }
+        event_loop.set_control_flow(ControlFlow::Wait);
+    }
+
+    fn device_event(
+        &mut self,
+        _event_loop: &ActiveEventLoop,
+        _device_id: DeviceId,
+        event: DeviceEvent,
+    ) {
+        if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event
+            && let Some(view) = &mut self.hyper
+            && view.wants_cursor_capture()
+        {
+            view.mouse_motion([dx as f32, dy as f32]);
         }
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => {
+                if let Some(view)=&mut self.hyper{
+                    view.release_cursor_capture();
+                    view.closing();
+                }
+                self.sync_cursor_capture();
                 event_loop.exit();
+            }
+            WindowEvent::KeyboardInput { event, .. } if !event.repeat || self.hyper.is_some() => {
+                if let PhysicalKey::Code(code) = event.physical_key {
+                    if let Some(view)=&mut self.hyper{
+                        if let Err(e)=view.keyboard(code,event.state.is_pressed(),event.repeat,event.text.as_deref()){
+                            self.failure=Some(e);event_loop.exit();
+                        }
+                        let quit = view.quit;
+                        self.sync_cursor_capture();
+                        if quit{event_loop.exit();}
+                    }else if code == KeyCode::Escape && event.state.is_pressed() {
+                        event_loop.exit();
+                    } else if let Some(view) = &mut self.showcase {
+                        if let Err(e) = view.key(code, event.state.is_pressed()) {
+                            self.failure=Some(e);
+                            event_loop.exit();
+                        }
+                    } else if let Some(view) = &mut self.temple {
+                        view.key(code, event.state.is_pressed());
+                        if code == KeyCode::KeyR && event.state.is_pressed() {
+                            view.restart(&self.scene);
+                        }
+                    }
+                }
+            }
+            WindowEvent::CursorMoved{position,..}=>{
+                if let (Some(v),Some(w))=(&mut self.hyper,&self.window){let s=w.inner_size();v.cursor([position.x as f32,position.y as f32],[s.width,s.height]);}
+            }
+            WindowEvent::MouseInput{state,button,..}=>{
+                use winit::event::MouseButton;
+                if let Some(v)=&mut self.hyper && matches!(button,MouseButton::Left|MouseButton::Right){
+                    if let Err(e)=v.click(button==MouseButton::Right,state.is_pressed()){self.failure=Some(e);event_loop.exit();}
+                    let quit = v.quit;
+                    self.sync_cursor_capture();
+                    if quit{event_loop.exit();}
+                }
+            }
+            WindowEvent::MouseWheel{delta,..}=>{
+                use winit::event::MouseScrollDelta::*;
+                if let Some(v)=&mut self.hyper{v.scroll(match delta{LineDelta(_,y)=>y,PixelDelta(p)=>p.y as f32/32.});}
+            }
+            WindowEvent::Focused(false) => {
+                if let Some(v)=&mut self.hyper{v.focus_lost();}
+                self.sync_cursor_capture();
+                if let Some(view) = &mut self.showcase {
+                    view.focus_lost();
+                }
+                if let Some(view) = &mut self.temple {
+                    view.focus_lost();
+                }
+            }
+            WindowEvent::Occluded(false) => {
+                self.retry.wake();
+                if let Some(win) = &self.window {win.request_redraw();}
             }
             WindowEvent::Resized(new_size) => {
                 if let (Some(presenter), Some(runtime)) = (self.presenter.as_mut(), self.runtime.as_mut())
@@ -456,20 +785,60 @@ impl ApplicationHandler for PlayerApp {
                 }
             }
             WindowEvent::RedrawRequested => {
+                if self.retry.retry_at().is_some_and(|at| std::time::Instant::now() < at) {
+                    return;
+                }
                 if let Some(runtime) = self.runtime.as_mut() {
-                    runtime.step_frame(1.0 / 60.0);
-                    let _ = runtime.render_rgba(800, 600);
+                    if self.hyper.is_some() || self.temple.is_some() || self.showcase.is_some() {
+                        runtime.poll_debug_ipc();
+                        runtime.poll_polyamour_live_link();
+                    } else {
+                        runtime.step_frame(1.0 / 60.0);
+                        let _ = runtime.render_rgba(800, 600);
+                    }
 
                     if let (Some(presenter), Some(device), Some(queue)) = (
                         self.presenter.as_mut(),
                         runtime.render_device.device(),
                         runtime.render_device.queue(),
-                    )
-                        && let Ok(frame) = presenter.acquire_frame(device)
-                    {
+                    ) {
+                        let frame = match presenter.acquire_frame(device) {
+                            Ok(frame) => frame,
+                            Err(err) => {
+                                if let Err(message) = self.retry.miss(std::time::Instant::now(),err,self.max_frames.is_some()) {
+                                    self.failure=Some(message);
+                                    event_loop.exit();
+                                }
+                                return;
+                            }
+                        };
+                        if let Some(view) = &mut self.temple
+                            && let Err(error) = view.draw(runtime, &frame.texture)
+                        {
+                            self.failure = Some(error.into());
+                            event_loop.exit();
+                            return;
+                        }
+                        if let Some(view) = &mut self.showcase
+                            && let Err(error) = view.draw(runtime, &frame.texture)
+                        {
+                            self.failure = Some(error);
+                            event_loop.exit();
+                            return;
+                        }
+                        if let Some(v)=&mut self.hyper && let Err(e)=v.draw(device,queue,&frame.texture,&runtime.audio_driver){
+                            self.failure=Some(e);event_loop.exit();return;
+                        }
                         presenter.present(queue, frame);
+                        self.retry.presented();
+                        self.presented += 1;
+                        if self.max_frames.is_some_and(|n| self.presented >= n) {
+                            println!("Presented {} frames", self.presented);
+                            event_loop.exit();
+                        }
                     }
                 }
+                self.sync_cursor_capture();
                 if let Some(win) = &self.window {
                     win.request_redraw();
                 }
@@ -479,9 +848,30 @@ impl ApplicationHandler for PlayerApp {
     }
 }
 
-fn run_windowed(scene: IrScene, debug_ipc_addr: Option<&str>) {
+fn window_frame_limit(args: &[String]) -> Result<Option<u64>, &'static str> {
+    let mut limit = None;
+    for (i, arg) in args.iter().enumerate() {
+        if arg == "--frames" {
+            if limit.is_some() {
+                return Err("Only one --frames limit is allowed");
+            }
+            let value = args.get(i + 1)
+                .and_then(|s| s.parse::<u64>().ok())
+                .filter(|&n| n > 0)
+                .ok_or("--frames requires a positive frame count")?;
+            limit = Some(value);
+        }
+    }
+    Ok(limit)
+}
+
+fn run_windowed(scene: IrScene, debug_ipc_addr: Option<&str>, args: &[String], game: Option<Game>) {
+    let max_frames = window_frame_limit(args).unwrap_or_else(|message| {
+        eprintln!("{message}");
+        std::process::exit(2);
+    });
     let event_loop = EventLoop::new().expect("event loop creates");
-    event_loop.set_control_flow(ControlFlow::Poll);
+    event_loop.set_control_flow(ControlFlow::Wait);
 
     let mut app = PlayerApp {
         scene,
@@ -489,9 +879,32 @@ fn run_windowed(scene: IrScene, debug_ipc_addr: Option<&str>) {
         runtime: None,
         window: None,
         presenter: None,
+        temple: None,
+        hyper: None,
+        mounted: args
+            .iter()
+            .any(|s| matches!(s.as_str(), "--hyper" | "--fernbank"))
+            .then(|| hyper_view::Options::parse(args).expect("validated mount")),
+        trial: game.map(|g| {
+            let replay=args.iter().any(|s|s=="--replay");
+            let chooser=!replay && args.iter().position(|s| s=="--showcase")
+                .is_some_and(|i|args.get(i+1).is_none_or(|s|s.starts_with("--")));
+            (g,replay,chooser)
+        }),
+        showcase: None,
+        max_frames,
+        presented: 0,
+        retry: presentation::Retry::default(),
+        muted: args.iter().any(|s| s == "--mute"),
+        cursor_captured: false,
+        failure: None,
     };
 
-    let _ = event_loop.run_app(&mut app);
+    event_loop.run_app(&mut app).expect("player event loop");
+    if let Some(error) = app.failure {
+        eprintln!("Player startup or render failed: {error}");
+        std::process::exit(1);
+    }
 }
 
 fn create_default_demo_scene() -> IrScene {
@@ -521,4 +934,74 @@ fn load_scene_from_pack_bytes(bytes: &[u8]) -> Result<IrScene, String> {
     }
     // Otherwise fallback to default scene
     Ok(create_default_demo_scene())
+}
+
+fn parse_run_fscn_headless_args(args: &[String]) -> Option<(String, u32)> {
+    let idx = args.iter().position(|a| a == "--run-fscn-headless")?;
+    let path = args.get(idx + 1).filter(|p| !p.starts_with("--"))?.clone();
+    let ticks = args
+        .get(idx + 2)
+        .filter(|t| !t.starts_with("--"))
+        .and_then(|t| t.parse::<u32>().ok())
+        .or_else(|| {
+            args.iter()
+                .position(|a| a == "--ticks")
+                .and_then(|pos| args.get(pos + 1))
+                .and_then(|t| t.parse::<u32>().ok())
+        })
+        .unwrap_or(120);
+    Some((path, ticks))
+}
+
+fn run_fscn_headless_file(path: &str, ticks: u32) -> Result<SessionTelemetryReceipt, String> {
+    let mut session =
+        HydratedGameSession::from_fscn_path(path).map_err(|e| format!("{e}"))?;
+    Ok(session.run_headless_ticks(ticks))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windowed_smoke_cannot_silently_run_forever() {
+        let parse = |input: &str| {
+            window_frame_limit(&input.split_whitespace().map(String::from).collect::<Vec<_>>())
+        };
+        assert_eq!(parse("--windowed"), Ok(None));
+        assert_eq!(parse("--frames 12 --mute"), Ok(Some(12)));
+        for bad in ["--frames", "--frames 0", "--frames --mute", "--frames 4 --frames 1"] {
+            assert!(parse(bad).is_err());
+        }
+    }
+
+    #[test]
+    fn parse_run_fscn_headless_flags() {
+        let with_ticks = vec![
+            "foreplay-player".to_string(),
+            "--run-fscn-headless".to_string(),
+            "templates/skate-sandbox/havana_1960s.fscn".to_string(),
+            "240".to_string(),
+        ];
+        assert_eq!(
+            parse_run_fscn_headless_args(&with_ticks),
+            Some(("templates/skate-sandbox/havana_1960s.fscn".to_string(), 240))
+        );
+
+        let default_ticks = vec![
+            "foreplay-player".to_string(),
+            "--run-fscn-headless".to_string(),
+            "templates/hyper-rpg/combat_arena.fscn".to_string(),
+        ];
+        assert_eq!(
+            parse_run_fscn_headless_args(&default_ticks),
+            Some(("templates/hyper-rpg/combat_arena.fscn".to_string(), 120))
+        );
+
+        let missing_path = vec![
+            "foreplay-player".to_string(),
+            "--run-fscn-headless".to_string(),
+        ];
+        assert_eq!(parse_run_fscn_headless_args(&missing_path), None);
+    }
 }

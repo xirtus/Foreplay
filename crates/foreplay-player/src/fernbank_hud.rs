@@ -16,7 +16,7 @@ pub const FERNBANK_HUD_MODE_1P: &str = "1P WIDE";
 pub const FERNBANK_HUD_MODE_3P: &str = "3P";
 /// Low-profile bottom-center gameplay key-hint strip.
 pub const FERNBANK_HUD_KEY_HINTS: &str =
-    "[U] Sky-Launch Wingsuit  [F4] Rain/Puddles  [V] 1P/3P  [Q] Slash  [E] Parry  [LMB] Shoot  [G] Gather  [M] Map";
+    "[U] Cliff Wingsuit  [Y] Flood Surge  [F4] Rain  [V] 1P/3P  [Q] Slash  [E] Parry  [LMB] Shoot  [G] Gather  [M] Map";
 
 /// Live telemetry and visibility state for the Fernbank gameplay HUD overlay.
 #[derive(Debug, Clone, Copy, PartialEq)]

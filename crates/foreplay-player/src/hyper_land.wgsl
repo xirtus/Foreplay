@@ -18,6 +18,7 @@ struct Frame {
 @group(2) @binding(2) var ifft_samp:sampler;
 @group(2) @binding(3) var flux_tex:texture_2d<f32>;
 @group(2) @binding(4) var scene_color_tex:texture_2d<f32>;
+@group(2) @binding(5) var refract_depth_tex:texture_depth_2d;
 fn finish_alpha(c:vec3f,a:f32)->vec4f{
     return vec4f(select(max(c,vec3f(0.)),pow(max(c,vec3f(0.)),vec3f(1./2.2)),f.stride.w<0.5),clamp(a,0.,1.));
 }
@@ -277,7 +278,8 @@ fn triplanar_rock(pos:vec3f,tw:vec3f)->vec2f{
         let detail_amp=mix(0.26,0.8,grass)*close*mix(0.18,1.0,dry);
         var normal=normalize(n+vec3f(slope.x,0.,-slope.y)*detail_amp);
         var cliff_ao=1.0;
-        if cliff_slope>0.18 {
+        var snow_mask=0.0;
+        if cliff_slope>0.14 || damp_height>22.0 {
             // Crisp multi-scale triplanar fractured rock cliffs with finite-difference bump normals.
             let an=abs(n);
             let tw_raw=pow(max(an,vec3f(0.001)),vec3f(4.0));
@@ -289,34 +291,60 @@ fn triplanar_rock(pos:vec3f,tw:vec3f)->vec2f{
             let rz=triplanar_rock(p+vec3f(0.,0.,rock_eps),tw).x;
             let r_grad=vec3f(rx-rc.x,ry-rc.x,rz-rc.x)/rock_eps;
             let r_tan=r_grad-n*dot(r_grad,n);
-            let rock_dist_keep=1.0-0.52*smoothstep(140.,480.,d);
-            normal=normalize(normal-r_tan*(0.72*cliff_mask*rock_dist_keep));
+            let rock_dist_keep=1.0-0.45*smoothstep(160.,540.,d);
+            normal=normalize(normal-r_tan*(0.76*cliff_mask*rock_dist_keep));
+            // Sharp horizontal & gently tilted geological sedimentary strata bands.
+            let strata_tilt=p.y*0.44+p.x*0.042-p.z*0.031+(rc.x-0.5)*1.85;
+            let strata_band=smoothstep(0.26,0.74,0.5+0.5*sin(strata_tilt*3.14159265));
+            let strata_fine=0.5+0.5*sin(strata_tilt*11.5+noise(p.xz*0.18)*2.4);
+            let strata_crevice=pow(1.0-abs(strata_band*2.0-1.0),4.0)*0.42;
             let mineral=noise(p.xz*0.032+vec2f(p.y*0.085,0.0));
-            let rock_dark=vec3f(0.125,0.132,0.142);
-            let rock_mid=vec3f(0.265,0.242,0.214);
-            let rock_warm=vec3f(0.435,0.372,0.295);
-            let band_t=clamp(rc.x*1.15+0.25,0.,1.);
-            var rock_col=mix(rock_dark,mix(rock_mid,rock_warm,mineral),band_t);
+            let rock_dark=vec3f(0.105,0.114,0.128);
+            let rock_mid=vec3f(0.255,0.236,0.212);
+            let rock_warm=vec3f(0.455,0.378,0.292);
+            let rock_slate=vec3f(0.185,0.205,0.232);
+            let band_t=clamp(rc.x*0.72+strata_band*0.36+strata_fine*0.14,0.,1.);
+            var rock_col=mix(rock_dark,mix(mix(rock_slate,rock_mid,strata_band),rock_warm,mineral),band_t);
             // Subtle alpine/coastal lichen on upper horizontal rock ledges.
-            let ledge_moss=smoothstep(0.48,0.78,normal.y)*smoothstep(f.origin.w+2.8,f.origin.w+9.0,p.y)*(1.0-rc.y);
-            rock_col=mix(rock_col,vec3f(0.165,0.215,0.108),ledge_moss*0.38);
-            cliff_ao=1.0-clamp(rc.y*0.74,0.0,0.74);
+            let ledge_moss=smoothstep(0.48,0.78,normal.y)*smoothstep(f.origin.w+2.8,f.origin.w+10.0,p.y)*(1.0-rc.y)*(1.0-smoothstep(24.0,36.0,damp_height));
+            rock_col=mix(rock_col,vec3f(0.155,0.208,0.102),ledge_moss*0.38);
+            // Talus scree & angular tumbled rock apron at cliff bases.
+            let scree_slope=smoothstep(0.14,0.27,cliff_slope)*(1.0-smoothstep(0.32,0.48,cliff_slope));
+            let scree_elev=smoothstep(1.2,3.5,damp_height)*(1.0-smoothstep(12.0,28.0,damp_height));
+            let scree_grain=noise(p.xz*4.6)*0.55+noise(p.xz*12.4+vec2f(7.1,3.3))*0.45;
+            let scree_col=mix(vec3f(0.19,0.18,0.17),vec3f(0.38,0.35,0.30),scree_grain);
+            let scree_w=scree_slope*scree_elev*(0.45+0.45*scree_grain);
+            // High-elevation alpine snow/frost dusting on upper peaks and ledges.
+            snow_mask=smoothstep(25.0,46.0,damp_height+(rc.x-0.5)*7.0)*smoothstep(0.42,0.78,normal.y+0.12*(rc.x-0.5));
+            // Deep dark wet cliff-crevice AO in fractures & undercut sedimentary seams.
+            let crevice_wet=clamp(rain_wet*0.55+(1.0-smoothstep(0.0,5.5,damp_height))*0.45,0.0,1.0);
+            let crevice_depth=clamp(rc.y*0.76+strata_crevice*0.52,0.0,0.86);
+            cliff_ao=1.0-crevice_depth*(0.78+0.18*crevice_wet);
             let cliff_col=rock_col*cliff_ao*porosity;
+            base=mix(base,scree_col*porosity,scree_w*0.72);
             base=mix(base,cliff_col,cliff_mask);
+            if snow_mask>0.001 {
+                let snow_col=vec3f(0.84,0.89,0.95)*(0.88+0.12*strata_fine);
+                base=mix(base,snow_col,snow_mask*0.86);
+            }
         }
         let view_dir=normalize(f.eye.xyz-p);
         let sun=max(0.,dot(normal,f.sun.xyz));
-        let sky=vec3f(0.295,0.398,0.545)*max(0.22,0.44+normal.y*0.56)*mix(1.0,cliff_ao,cliff_mask*0.70);
+        let sky=vec3f(0.295,0.398,0.545)*max(0.22,0.44+normal.y*0.56)*mix(1.0,cliff_ao,cliff_mask*0.72);
         let light=sky+vec3f(1.82,1.42,0.92)*sun;
         // Mirror-like 0.045 wet roughness on shoreline sand + crisp Fresnel sky/cloud reflection.
-        let rough=mix(0.045,0.64,clamp(1.-wetness,0.,1.));
+        let rough=mix(0.045,mix(0.64,0.36,snow_mask),clamp(1.-wetness,0.,1.));
         let hv=normalize(f.sun.xyz+view_dir);
         let ndoth=max(0.,dot(normal,hv));
         let ndotv=clamp(dot(normal,view_dir),0.001,1.);
         let f_sun=0.02+0.98*pow(1.-max(dot(hv,view_dir),0.),5.0);
-        let spec_ggx=ggx_ndf(ndoth,rough)*f_sun*sun*mix(0.035,0.26,wetness);
+        let spec_ggx=ggx_ndf(ndoth,rough)*f_sun*sun*mix(0.035,0.26,max(wetness,snow_mask*0.35));
         let wet_fresnel=(0.02+0.98*pow(1.-ndotv,5.0))*shore_wet;
-        let lit_land=base*light+f.key.rgb*spec_ggx;
+        // Subtle sunlit alpine rim highlight on the highest mountain peaks & ridges.
+        let peak_mask=smoothstep(18.0,44.0,damp_height);
+        let rim_grazing=pow(1.0-ndotv,3.2)*smoothstep(0.05,0.65,max(dot(normal,f.sun.xyz)+0.25,0.0));
+        let alpine_rim=f.key.rgb*vec3f(1.08,0.96,0.82)*(peak_mask*rim_grazing*0.26*f.sun.w);
+        let lit_land=base*light+f.key.rgb*spec_ggx+alpine_rim;
         var col=lit_land;
         if shore_wet>0.001 {
             let refl_dir=reflect(-view_dir,normal);
@@ -334,6 +362,14 @@ fn triplanar_rock(pos:vec3f,tw:vec3f)->vec2f{
             let uw_fog=exp(-d*vec3f(0.24,0.085,0.055));
             let uw_col=vec3f(0.012,0.145,0.235)*(0.45*f.ambient.rgb+0.55*f.key.rgb*max(f.sun.y+0.2,0.1));
             col=mix(uw_col,col,uw_fog);
+        } else {
+            // Smooth atmospheric aerial-perspective scattering for monumental distant mountain depth.
+            let scatter_d=max(d-55.0,0.0);
+            let height_atten=exp(-max(damp_height,0.0)*0.012);
+            let aerial_t=clamp(1.0-exp(-scatter_d*(0.00085+f.key.w*0.0022)*(0.55+0.45*height_atten)),0.0,0.78);
+            let sun_fwd=pow(max(dot(-view_dir,f.sun.xyz),0.0),4.0)*0.34*f.sun.w;
+            let aerial_col=mix(f.haze.rgb*vec3f(0.88,0.95,1.06),f.key.rgb*vec3f(1.02,0.92,0.78),sun_fwd);
+            col=mix(col,aerial_col,aerial_t);
         }
         return finish(col);
     }
@@ -459,6 +495,62 @@ fn pool_vertex_flux(v:u32,instance:u32)->SeaVertex{
     if instance>0u {return pool_vertex_flux(v,instance);}
     return coast_vertex_ifft(v);
 }
+struct ShoalingRoller {
+    disp:vec3f,
+    slope:vec2f,
+    crest:f32,
+    curl_steep:f32,
+}
+fn shoaling_roller_eval(xz:vec2f,depth:f32,t:f32,wind:f32)->ShoalingRoller{
+    let zero=ShoalingRoller(vec3f(0.),vec2f(0.),0.,0.);
+    if depth<=0.12 || depth>=6.5 {return zero;}
+    let eps=0.65;
+    let d_grad=vec2f(
+        depth_at(xz+vec2f(eps,0.))-depth_at(xz-vec2f(eps,0.)),
+        depth_at(xz+vec2f(0.,eps))-depth_at(xz-vec2f(0.,eps))
+    )/(2.0*eps);
+    let grad_len2=dot(d_grad,d_grad);
+    if grad_len2<1e-5 {return zero;}
+    // shore_dir points seaward (increasing depth); -shore_dir points shoreward toward beach.
+    let shore_dir=d_grad*inverseSqrt(grad_len2);
+    let along_dir=vec2f(-shore_dir.y,shore_dir.x);
+    // Natural cove/headland wave-front curvature + cross-swell phase warp.
+    let cove_a=noise(xz*0.042+vec2f(t*0.018,-t*0.013));
+    let cove_b=noise(xz*0.115-vec2f(t*0.029,t*0.022));
+    let phase_warp=(cove_a-0.5)*3.1+(cove_b-0.5)*1.25+0.45*sin(dot(xz,along_dir)*0.11);
+    // Depth-shoaling envelope peaks in the 0.5..3.4 m surf zone and tapers cleanly to 0 at 0.12 m and 6.5 m.
+    let shoal_env=smoothstep(0.14,0.85,depth)*(1.-smoothstep(3.1,6.2,depth));
+    let curl_env=smoothstep(0.28,1.05,depth)*(1.-smoothstep(2.1,4.6,depth));
+    // Shoaling wavelength compression: phase increases smoothly with depth so crests roll shoreward (-shore_dir).
+    let d_comp=sqrt(max(depth,0.12))*3.25+depth*0.32;
+    let phi1=d_comp-t*1.48+phase_warp;
+    let phi2=d_comp*1.42-t*1.92-phase_warp*0.65+1.9;
+    let s1=sin(phi1);
+    let c1=cos(phi1);
+    let s2=sin(phi2);
+    let c2=cos(phi2);
+    // Asymmetric cnoidal/trochoidal rolling crest: steep shoreward face, broad trough.
+    let asym1=s1+0.36*sin(2.0*phi1-0.42);
+    let asym2=(s2+0.28*sin(2.0*phi2-0.35))*0.34;
+    let crest1=pow(clamp(0.5+0.5*s1,0.,1.),2.25);
+    let crest2=pow(clamp(0.5+0.5*s2,0.,1.),2.4)*0.32;
+    let amp=(0.24+0.14*wind+0.10*f.storm.x)*shoal_env;
+    let lift=amp*(asym1*0.78+asym2);
+    // Forward horizontal curl pushing the thin crest lip toward the beach (-shore_dir).
+    let curl_mag=amp*0.74*(crest1+crest2)*curl_env;
+    let horiz=-shore_dir*curl_mag;
+    // Asymmetric analytical wave slope (steeper on shoreward-facing curling front).
+    let dphi_dd=1.625*inverseSqrt(max(depth,0.12))+0.32;
+    let d_asym1=c1+0.72*cos(2.0*phi1-0.42);
+    let d_asym2=(c2+0.56*cos(2.0*phi2-0.35))*0.34;
+    let slope_mag=clamp(amp*(d_asym1*0.78+d_asym2)*dphi_dd*0.42,-0.85,0.85);
+    let slope=shore_dir*slope_mag;
+    let crest=clamp((crest1+crest2)*shoal_env,0.,1.);
+    // Breaking Jacobian steepness intensifies as H/d approaches McCowan limit (~0.78) in shallow surf.
+    let break_boost=1.-smoothstep(0.45,3.2,depth);
+    let curl_steep=clamp((crest1*0.88+crest2*0.45)*curl_env*(0.45+0.85*break_boost)*(0.82+0.35*wind),0.,1.);
+    return ShoalingRoller(vec3f(horiz.x,lift,horiz.y),slope,crest,curl_steep);
+}
 fn coast_vertex_ifft(v:u32)->SeaVertex{
     if f.hero.w<0.5 {
         let xy=(vec2f(INDICES[v])*2.-1.)*ocean_extent();
@@ -483,11 +575,14 @@ fn coast_vertex_ifft(v:u32)->SeaVertex{
     let disp=d0.xyz*w0+d1.xyz*w1+d2.xyz*w2;
     let bound_fade=1.-smoothstep(0.84,0.99,max(abs(xz.x),abs(xz.y))/max(ocean_extent(),1.));
     let atten=shoal_damp*(0.62+0.38*wind+0.20*f.storm.x)*mix(0.22,1.,body)*bound_fade;
-    // Damp and clamp horizontal choppiness with both depth and distance to prevent triangle folding.
+    // 3D asymmetric shoaling wave rollers in the coastal surf band (depth = 0.2..6.0 m).
+    let roller_fade=(1.-smoothstep(70.,145.,range))*mix(0.35,1.,body)*bound_fade;
+    let roller=shoaling_roller_eval(xz,depth,f.eye.w,wind);
+    // Damp and clamp combined horizontal choppiness + roller curl so triangles never fold.
     let horiz_atten=atten*smoothstep(0.6,3.0,depth)*(1.-smoothstep(45.,160.,range))*0.65;
-    let raw_horiz=disp.xz*horiz_atten;
+    let raw_horiz=disp.xz*horiz_atten+roller.disp.xz*roller_fade;
     let horiz_len=length(raw_horiz);
-    let clamped_horiz=raw_horiz*min(1.0,0.45/max(horiz_len,0.0001));
+    let clamped_horiz=raw_horiz*min(1.0,0.48/max(horiz_len,0.0001));
     // Live FluidFlux shallow-water splash wave displacement in near-shore player zone.
     let flux_uv=xz/24.0;
     let flux=textureSampleLevel(flux_tex,ifft_samp,flux_uv,0.0);
@@ -495,8 +590,17 @@ fn coast_vertex_ifft(v:u32)->SeaVertex{
         *(1.-smoothstep(0.5,4.5,depth))
         *smoothstep(0.02,0.25,depth)
         *step(abs(f.hero.y-f.origin.w),2.5);
-    let world=vec3f(xz.x+clamped_horiz.x,f.origin.w+disp.y*atten+flux.r*0.35*flux_mask,xz.y+clamped_horiz.y);
-    return SeaVertex(f.clip*vec4f(world,1.),world,vec2f(0.),0.,0u,vec2f(0.),flux_uv);
+    let world_y=f.origin.w+disp.y*atten+roller.disp.y*roller_fade+flux.r*0.35*flux_mask;
+    let world=vec3f(xz.x+clamped_horiz.x,world_y,xz.y+clamped_horiz.y);
+    return SeaVertex(
+        f.clip*vec4f(world,1.),
+        world,
+        roller.slope*roller_fade,
+        0.,
+        0u,
+        vec2f(roller.crest*roller_fade,roller.curl_steep*roller_fade),
+        flux_uv
+    );
 }
 fn coast_vertex(v:u32)->SeaVertex{
     if f.hero.w<0.5 {
@@ -581,6 +685,13 @@ fn ggx_ndf(ndoth:f32,roughness:f32)->f32{
     let a2=a*a;
     let d=ndoth*ndoth*(a2-1.0)+1.0;
     return a2/(3.14159265*d*d);
+}
+
+fn linearize_water_depth(ndc_z:f32)->f32{
+    // Matches hyper_draw.rs standard-Z perspective projection (near = 0.065 m, far = 2250.0 m).
+    const Z_NEAR:f32=0.065;
+    const Z_FAR:f32=2250.0;
+    return (Z_NEAR*Z_FAR)/max(Z_FAR-clamp(ndc_z,0.0,1.0)*(Z_FAR-Z_NEAR),1e-4);
 }
 
 fn water_sky_reflect(q:vec3f)->vec3f{
@@ -687,17 +798,31 @@ fn water_sky_reflect(q:vec3f)->vec3f{
     let ridge_crest=clamp(primary_crest+secondary_crest*0.55,0.,1.);
     var swash_slope=vec2f(0.);
     var shore_dir=vec2f(0.,1.);
-    if shore>0.001 && !pool {
+    let roller_band=!pool && still_depth>0.12 && still_depth<6.5 && range<155.0;
+    if (shore>0.001 || roller_band) && !pool {
         let eps=0.55;
         let d_grad=vec2f(
             depth_at(p+vec2f(eps,0.))-depth_at(p-vec2f(eps,0.)),
             depth_at(p+vec2f(0.,eps))-depth_at(p-vec2f(0.,eps))
         )/(2.0*eps);
         shore_dir=d_grad*inverseSqrt(max(dot(d_grad,d_grad),1e-4));
-        let skew1=select(0.14,0.095,lip_delta<0.0);
-        let slope_p=(-lip_delta/max(skew1,0.01))*primary_crest*1.45;
-        let slope_s=(-lip_delta2/0.19)*secondary_crest*0.72;
-        swash_slope=shore_dir*(slope_p+slope_s)*0.24;
+        if shore>0.001 {
+            let skew1=select(0.14,0.095,lip_delta<0.0);
+            let slope_p=(-lip_delta/max(skew1,0.01))*primary_crest*1.45;
+            let slope_s=(-lip_delta2/0.19)*secondary_crest*0.72;
+            swash_slope=shore_dir*(slope_p+slope_s)*0.24;
+        }
+    }
+    // Per-pixel shoaling wave roller refinement for crisp curling wave lips & backlit SSS.
+    var roller_crest=select(in.extra.x,0.,pool);
+    var roller_curl=select(in.extra.y,0.,pool);
+    var roller_slope=select(in.slope,vec2f(0.),pool);
+    if roller_band {
+        let px_roller=shoaling_roller_eval(p,still_depth,t,wind);
+        let px_fade=1.-smoothstep(65.,145.,range);
+        roller_crest=mix(roller_crest,px_roller.crest*px_fade,0.65);
+        roller_curl=mix(roller_curl,px_roller.curl_steep*px_fade,0.70);
+        roller_slope=mix(roller_slope,px_roller.slope*px_fade,0.65);
     }
     // High-frequency shallow-water capillary micro-ripples (wavelength 0.12..0.45 m) for crisp sun-glints.
     let cap_vis=1.-smoothstep(0.018,0.16,footprint);
@@ -734,7 +859,7 @@ fn water_sky_reflect(q:vec3f)->vec3f{
         0.,
         pool
     );
-    let ocean_grad=ifft_slope+swash_slope+shallow_cap+(coarse*0.22*mid+fine*0.52)*windscale+wake.xy+flux_s.gb*0.45*coast_flux_mask;
+    let ocean_grad=ifft_slope+roller_slope+swash_slope+shallow_cap+(coarse*0.22*mid+fine*0.52)*windscale+wake.xy+flux_s.gb*0.45*coast_flux_mask;
     let pool_grad=in.slope+shallow_cap*0.55+(swell_detail+roll+(coarse*mid+fine*0.84)*windscale)*0.44+pool_refl+wake.xy+flux_s.gb*0.55;
     let gradient=select(ocean_grad,pool_grad,pool);
     let n_raw=normalize(vec3f(-gradient.x,1.,-gradient.y));
@@ -764,8 +889,28 @@ fn water_sky_reflect(q:vec3f)->vec3f{
     // Physically-based Schlick Fresnel for air-water interface (F0 = 0.02).
     let fresnel=0.02+0.98*pow(1.-cosine,5.0);
 
-    // Jerlov 1C-3C Beer-Lambert depth absorption computed 100% per-pixel from heightfield.
-    var optical_depth=1.85;
+    // Readable pre-water opaque scene depth (`refract_depth_tex`, @group(2) @binding(5))
+    // for true per-pixel object-contact water thickness around docks, boulders, piers, and wading legs.
+    let depth_dims=textureDimensions(refract_depth_tex);
+    let has_depth_copy=depth_dims.x>1u && depth_dims.y>1u;
+    var scene_water_thickness=-1.0;
+    if has_depth_copy {
+        let px=clamp(vec2i(in.screen.xy),vec2i(0),vec2i(depth_dims)-vec2i(1));
+        let scene_ndc_z=textureLoad(refract_depth_tex,px,0);
+        if scene_ndc_z<0.99999 {
+            let scene_lin_z=linearize_water_depth(scene_ndc_z);
+            let water_lin_z=linearize_water_depth(in.screen.z);
+            let ray_thickness=(scene_lin_z-water_lin_z)*(range/max(water_lin_z,0.065));
+            if ray_thickness>0.0 {
+                scene_water_thickness=ray_thickness*max(abs(d.y),0.15);
+            }
+        }
+    }
+    let has_object_contact=scene_water_thickness>0.0;
+    let contact_depth=select(depth,min(depth,scene_water_thickness),has_object_contact);
+
+    // Jerlov 1C-3C Beer-Lambert depth absorption computed 100% per-pixel from heightfield + live scene depth.
+    var optical_depth=select(1.85,clamp(scene_water_thickness,0.005,4.0),has_object_contact);
     if !pool {
         var smooth_d=clamp(depth,0.,9.);
         if range<85. && depth>0.45 && depth<8.5 {
@@ -778,7 +923,8 @@ fn water_sky_reflect(q:vec3f)->vec3f{
             );
             smooth_d=mix(smooth_d,d_avg,smoothstep(0.55,1.8,depth)*(1.-smoothstep(43.,84.,range)));
         }
-        optical_depth=clamp(smooth_d+0.22*(a+b-1.)*smoothstep(0.15,1.2,depth),0.005,9.);
+        let terrain_optical=clamp(smooth_d+0.22*(a+b-1.)*smoothstep(0.15,1.2,depth),0.005,9.);
+        optical_depth=select(terrain_optical,clamp(min(terrain_optical,scene_water_thickness),0.005,9.),has_object_contact);
     }
     let path=optical_depth/max(0.36,cosine);
     let sigma_a=select(vec3f(0.44,0.145,0.088),vec3f(0.32,0.075,0.042),pool);
@@ -835,21 +981,25 @@ fn water_sky_reflect(q:vec3f)->vec3f{
         clear=mix(lit_volume,under_col,transmittance);
     }
 
-    // Backlit emerald-cyan SSS through ocean swells + warm greenish-amber translucent shore-break crest lip.
-    let crest_jac=select(ifft_foam_raw*0.75,in.extra.y+abs(flux_s.r)*1.5,pool);
+    // Backlit emerald-turquoise SSS through curling 3D shoaling wave lips & ocean swells.
+    let crest_jac=select(ifft_foam_raw*0.75+roller_curl*0.85,in.extra.y+abs(flux_s.r)*1.5,pool);
     let crest_h=select(
-        clamp((in.p.y-level)*1.65+crest_jac*0.55,0.,1.25)*shoal_damp_px,
+        clamp((in.p.y-level)*1.65+crest_jac*0.55,0.,1.35)*shoal_damp_px,
         clamp((in.p.y-level)*5.4+crest_jac*0.65,0.,1.25),
         pool
     );
-    let back_sun=pow(clamp(dot(d,f.sun.xyz),0.,1.),4.0);
+    let back_sun=pow(clamp(dot(d,f.sun.xyz),0.,1.),3.6);
     let sss_mask=crest_h*(0.26+0.74*back_sun)*(1.-fresnel*0.65)*max(f.sun.y+0.18,0.05)*(0.35+0.65*f.sun.w);
     let sss_col=mix(vec3f(0.02,0.44,0.41),vec3f(0.08,0.72,0.64),smoothstep(0.,3.2,optical_depth))
         *f.key.rgb*(1.-0.48*f.ambient.w);
+    let roller_lip_glow=clamp(roller_crest*0.92+roller_curl*0.72,0.,1.35)
+        *(0.30+0.70*back_sun)*(1.-fresnel*0.46)*max(f.sun.y+0.22,0.08)*(0.38+0.62*f.sun.w);
+    let roller_emerald=mix(vec3f(0.02,0.66,0.58),vec3f(0.14,0.88,0.72),clamp(roller_curl*1.15,0.,1.))
+        *f.key.rgb*(1.-0.40*f.ambient.w);
     let crest_lip_sss=ridge_crest*(0.42+0.58*back_sun)*(1.-fresnel*0.55)*max(f.sun.y+0.20,0.08)*(0.35+0.65*f.sun.w);
     let crest_lip_col=mix(vec3f(0.14,0.52,0.36),vec3f(0.36,0.58,0.28),1.-smoothstep(0.06,0.55,depth))
         *f.key.rgb*(1.-0.42*f.ambient.w);
-    let sss=sss_col*sss_mask*select(0.82,0.38,pool)+crest_lip_col*crest_lip_sss*0.95;
+    let sss=sss_col*sss_mask*select(0.82,0.38,pool)+roller_emerald*roller_lip_glow*1.15+crest_lip_col*crest_lip_sss*0.95;
 
     // Sky-dome reflection + Screen-Space Environment Reflections (SSR-lite) + dual-lobe GGX sun glitter.
     let reflected_band=1.+0.14*(noise(crosswind*0.093)-0.5)*(1.-smoothstep(2.,12.,footprint));
@@ -887,32 +1037,51 @@ fn water_sky_reflect(q:vec3f)->vec3f{
     let sparkle_lobe=min(d_sparkle*0.054*visible*swash_glint_boost,7.2);
     let glitter=(f.key.rgb*(d_sheen*0.095)+mix(f.key.rgb,vec3f(1.0,0.99,0.96),0.62)*sparkle_lobe)*f_spec*ndotl*sun_vis;
 
-    // True GPU Jacobian folding foam across all 3 IFFT cascades + thin broken lacy primary swash lip foam.
-    let fbm_foam=noise(water*3.8+coarse*1.2)*0.55+noise(crosswind*9.4+t*0.42)*0.30+noise(water*21.-t*0.68)*0.15;
+    // Velocity-advected lacy foam (flux_tex flow + shoaling roller advection) & plunge mist.
+    // Dual-phase flow-map advection creates organic streaks trailing off breaking crests & swash.
+    let adv_vel=select(flux_s.gb*1.85*coast_flux_mask-shore_dir*(roller_curl*1.15),flux_s.gb*1.6,pool);
+    let adv_p0=fract(t*0.24);
+    let adv_p1=fract(t*0.24+0.5);
+    let adv_blend=abs(2.0*adv_p0-1.0);
+    let w_uv0=water-adv_vel*adv_p0;
+    let w_uv1=water-adv_vel*adv_p1;
+    let fbm_foam0=noise(w_uv0*3.8+coarse*1.2)*0.55+noise(spin*w_uv0*9.4+t*0.42)*0.30+noise(w_uv0*21.-t*0.68)*0.15;
+    let fbm_foam1=noise(w_uv1*3.8+coarse*1.2)*0.55+noise(spin*w_uv1*9.4+t*0.42)*0.30+noise(w_uv1*21.-t*0.68)*0.15;
+    let fbm_foam=mix(fbm_foam0,fbm_foam1,adv_blend);
+    let web_a=1.0-abs(noise(w_uv0*6.2+vec2f(3.1,7.4))*2.0-1.0);
+    let web_b=1.0-abs(noise(w_uv1*6.2+vec2f(3.1,7.4))*2.0-1.0);
+    let adv_lace=smoothstep(0.38,0.86,fbm_foam*0.58+pow(mix(web_a,web_b,adv_blend),2.4)*0.52);
+    let patch_break_global=smoothstep(0.28,0.78,noise(p*0.54+vec2f(t*0.07,-t*0.05))*0.62+lobe_c*0.38);
     let crest_foam=select(
         smoothstep(0.08,0.78,ifft_foam_raw*(0.78+0.55*fbm_foam)+f.storm.x*0.18)
             *smoothstep(0.55,2.2,depth)*(0.42+0.58*mid),
         0.,
         pool
     );
+    // Breaking shoaling roller lip foam: driven strictly by roller Jacobian steepness + velocity-advected lace.
+    let roller_foam=select(
+        smoothstep(0.28,0.84,roller_curl+flux_s.a*0.55*coast_flux_mask)
+            *adv_lace*patch_break_global*(0.52+0.48*mid),
+        0.,
+        pool
+    );
     var shore_foam=0.;
     if shore>0. {
-        // Thin, broken, lacy bubble foam ONLY on the very thin leading edge (~0.06 m) of the primary swash lip
-        // + delicate organic contact micro-bubbles (~65% less milky shallow foam, ZERO solid white stripes).
-        let along_s=dot(p,shore_dir);
-        let across_s=dot(p,vec2f(-shore_dir.y,shore_dir.x));
+        // Thin, broken, velocity-advected lacy bubble foam ONLY on the leading swash lip
+        // + delicate organic contact micro-bubbles (ZERO uniform static white bands).
+        let along_s=dot(p-adv_vel*0.35,shore_dir);
+        let across_s=dot(p-adv_vel*0.35,vec2f(-shore_dir.y,shore_dir.x));
         let lace_uv=vec2f(across_s*3.6,along_s*7.8-t*1.15)+coarse*1.35;
         let cell_a=noise(lace_uv);
         let cell_b=noise(lace_uv*2.6+vec2f(t*0.28,-t*0.42));
         let web_ridge=1.0-abs(noise(lace_uv*1.9+vec2f(4.2,9.7))*2.0-1.0);
         let lacy_noise=cell_a*0.34+cell_b*0.28+pow(web_ridge,2.8)*0.48;
         let lacy_mask=smoothstep(0.45,0.85,lacy_noise);
-        let patch_break=smoothstep(0.32,0.78,noise(p*0.62+vec2f(t*0.08,-t*0.06))*0.65+lobe_c*0.35);
-        let lip_foam=primary_lip_edge*lacy_mask*patch_break*(0.72+0.22*wind);
+        let lip_foam=primary_lip_edge*lacy_mask*patch_break_global*(0.72+0.22*wind);
         let thin_contact=(1.-smoothstep(0.008,0.055+lobe_d*0.035,depth))
             *smoothstep(0.0,0.012,depth)
             *smoothstep(0.50,0.88,lacy_noise+fbm_foam*0.14)
-            *patch_break;
+            *patch_break_global;
         shore_foam=clamp(lip_foam*0.78+thin_contact*0.48,0.,0.88)*(0.45+0.55*mid);
     }
     var pool_foam=0.;
@@ -922,17 +1091,30 @@ fn water_sky_reflect(q:vec3f)->vec3f{
         let flux_foam=clamp(flux_s.a*0.92+flux_edge_splash,0.,1.);
         pool_foam=clamp(edge*smoothstep(0.32,0.82,fbm_foam)*0.55+flux_foam*(0.45+0.55*fbm_foam),0.,1.);
     }
-    let coast_flux_foam=flux_s.a*0.75*coast_flux_mask*(0.45+0.55*fbm_foam);
-    let frothy=clamp(shore_foam+crest_foam*0.78+pool_foam+wake.z+coast_flux_foam,0.,1.);
+    let coast_flux_foam=flux_s.a*0.82*coast_flux_mask*adv_lace;
+    // Subtle lacy contact foam around submerged 3D geometry (dock pilings, boulders, bridge piers, wading legs).
+    var object_contact_foam=0.0;
+    if has_object_contact && (pool || scene_water_thickness<depth-0.04) {
+        let contact_band=(1.0-smoothstep(0.015,0.24+lobe_d*0.08,contact_depth))
+            *smoothstep(0.0,0.018,contact_depth);
+        let contact_lace=smoothstep(0.36,0.82,adv_lace*0.65+fbm_foam*0.45);
+        let contact_dist_fade=1.0-smoothstep(35.0,110.0,range);
+        object_contact_foam=contact_band*contact_lace*contact_dist_fade*0.72;
+    }
+    let frothy=clamp(shore_foam+object_contact_foam+roller_foam*0.88+crest_foam*0.78+pool_foam+wake.z+coast_flux_foam,0.,1.);
     let body=mix(clear+sss,reflected,fresnel)+glitter;
     let foam_col=vec3f(0.92,0.975,0.965)*(0.68*f.ambient.rgb+0.34*f.key.rgb);
-    let c=mix(body,foam_col,frothy);
+    // Subtle sunlit plunge mist lifting off active breaking crests and high-energy flux splash zones.
+    let mist_energy=clamp(roller_curl*0.65+flux_s.a*0.55*coast_flux_mask,0.,1.)*patch_break_global*(1.-smoothstep(35.,130.,range));
+    let mist_col=mix(f.haze.rgb,vec3f(0.88,0.96,0.97)*f.key.rgb,0.55);
+    let c=mix(mix(body,foam_col,frothy),mist_col,mist_energy*0.18);
     let horizon=f.haze.rgb+vec3f(0.78,0.216,0.065)*pow(max(dot(q,f.sun.xyz),0.),5.)*(1.-smoothstep(0.,0.4,f.sun.y))*f.sun.w;
     let grazing=1.-smoothstep(0.1,0.72,abs(d.y));
     let final_rgb=mix(c,horizon,0.60*smoothstep(85.,615.,range)*grazing);
-    // Soft feathered shoreline alpha (depth = 0.0..0.12 m) so water melts onto wet sand with zero seam.
+    // Soft feathered shoreline & object-contact alpha (depth = 0.0..0.12 m) so water melts onto wet sand & pilings with zero seam.
+    let edge_foam=max(shore_foam,object_contact_foam);
     let edge_alpha=select(
-        clamp(max(smoothstep(0.0,0.12,depth),shore_foam*0.85*smoothstep(0.0,0.025,depth)),0.,1.),
+        clamp(max(smoothstep(0.0,0.12,contact_depth),edge_foam*0.85*smoothstep(0.0,0.025,contact_depth)),0.,1.),
         1.0,
         pool
     );

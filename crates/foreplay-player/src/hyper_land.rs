@@ -1,0 +1,1584 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Procedural material over the actual combined height field. GPU memory is
+//! two bytes per sample. No duplicated vertex streams between LODs.
+use crate::hyper_draw::climate::{Sky, WORDS};
+use bevy_math::{Mat4, Vec3};
+use foreplay_player::hyper::ground::Heightfield;
+use foreplay_render::fluid_flux_gpu::{
+    FluidFluxGpu, FluidFluxGpuConfig, GpuFluxCell, GpuFluxImpulse,
+};
+use foreplay_render::ifft_ocean::{IfftCascadeParams, IfftGridSize, IfftOceanConfig, IfftOceanGpu};
+use wgpu::{util::DeviceExt, *};
+const CLIMATE_END: usize = 52 + WORDS;
+const POOL_START: usize = CLIMATE_END + 4;
+const POOL_LIMIT: usize = 4;
+const LAND_FLOATS: usize = POOL_START + POOL_LIMIT * 16;
+const FLUX_GRID_DIM: u32 = 64;
+const FLUX_REST_DEPTH: f32 = 1.2;
+const FLUX_CELL_SIZE: f32 = 0.25;
+const FLUX_COAST_SPAN: f32 = 24.0;
+const SCENE_BLIT_WGSL: &str = r#"
+@group(0) @binding(0) var src_tex: texture_2d<f32>;
+
+@vertex fn vs_blit(@builtin(vertex_index) v: u32) -> @builtin(position) vec4<f32> {
+    let xy = vec2<f32>(f32((v << 1u) & 2u), f32(v & 2u)) * 2.0 - 1.0;
+    return vec4<f32>(xy, 0.0, 1.0);
+}
+
+@fragment fn fs_blit(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    return textureLoad(src_tex, vec2<i32>(pos.xy), 0);
+}
+"#;
+struct RefractTarget {
+    size: [u32; 2],
+    _tex: Texture,
+    view: TextureView,
+    blit_bg: BindGroup,
+}
+const DEPTH_BLIT_WGSL: &str = r#"
+@group(0) @binding(0) var src_depth: texture_depth_2d;
+
+@vertex fn vs_depth_blit(@builtin(vertex_index) v: u32) -> @builtin(position) vec4<f32> {
+    let xy = vec2<f32>(f32((v << 1u) & 2u), f32(v & 2u)) * 2.0 - 1.0;
+    return vec4<f32>(xy, 0.0, 1.0);
+}
+
+@fragment fn fs_depth_blit(@builtin(position) pos: vec4<f32>) -> @builtin(frag_depth) f32 {
+    return textureLoad(src_depth, vec2<i32>(pos.xy), 0);
+}
+"#;
+struct RefractDepthTarget {
+    size: [u32; 2],
+    _tex: Texture,
+    view: TextureView,
+    blit_bg: BindGroup,
+}
+const FLUX_BLIT_WGSL: &str = r#"
+struct FluxCell {
+    terrain_height: f32,
+    water_depth: f32,
+    vel_x: f32,
+    vel_z: f32,
+    foam_density: f32,
+    wetness_mask: f32,
+    obstacle_mask: f32,
+    breaking_crest: f32,
+};
+@group(0) @binding(0) var<storage, read> cells: array<FluxCell>;
+@group(0) @binding(1) var flux_out: texture_storage_2d<rgba16float, write>;
+
+const GRID_DIM: u32 = 64u;
+const REST_DEPTH: f32 = 1.2;
+const INV_TWO_DX: f32 = 2.0;
+
+@compute @workgroup_size(8, 8, 1)
+fn cs_flux_blit(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= GRID_DIM || gid.y >= GRID_DIM) {
+        return;
+    }
+    let x = gid.x;
+    let z = gid.y;
+    let idx = z * GRID_DIM + x;
+    let c = cells[idx];
+    let xl = select(0u, x - 1u, x > 0u);
+    let xr = min(x + 1u, GRID_DIM - 1u);
+    let zt = select(0u, z - 1u, z > 0u);
+    let zb = min(z + 1u, GRID_DIM - 1u);
+    let hl = cells[z * GRID_DIM + xl].water_depth;
+    let hr = cells[z * GRID_DIM + xr].water_depth;
+    let ht = cells[zt * GRID_DIM + x].water_depth;
+    let hb = cells[zb * GRID_DIM + x].water_depth;
+    let height_delta = clamp(c.water_depth - REST_DEPTH, -0.8, 0.8);
+    let slope_x = clamp((hr - hl) * INV_TWO_DX, -2.5, 2.5);
+    let slope_z = clamp((hb - ht) * INV_TWO_DX, -2.5, 2.5);
+    let foam = clamp(c.foam_density + c.breaking_crest * 0.45, 0.0, 1.0);
+    textureStore(flux_out, vec2<u32>(x, z), vec4<f32>(height_delta, slope_x, slope_z, foam));
+}
+"#;
+struct FluxBlit {
+    pipe: ComputePipeline,
+    bgs: [BindGroup; 2],
+    active_parity: usize,
+    _tex: Texture,
+    view: TextureView,
+}
+impl FluxBlit {
+    fn dispatch(&self, d: &Device, q: &Queue) {
+        let mut encoder = d.create_command_encoder(&CommandEncoderDescriptor {
+            label: Some("FluidFlux blit encoder"),
+        });
+        {
+            let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+                label: Some("FluidFlux blit pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.pipe);
+            pass.set_bind_group(0, &self.bgs[self.active_parity], &[]);
+            pass.dispatch_workgroups(FLUX_GRID_DIM.div_ceil(8), FLUX_GRID_DIM.div_ceil(8), 1);
+        }
+        q.submit(Some(encoder.finish()));
+    }
+}
+// Golden concentrates a regular patch under the lens. The vertex shader
+// stretches the outer columns towards the same four authored ocean edges.
+const HALF: u32 = 80;
+const SIDE: u32 = HALF * 2;
+const COUNT: u32 = SIDE * SIDE * 6;
+fn grid() -> Vec<u16> {
+    let stride = (SIDE + 1) as u16;
+    let mut ids = Vec::with_capacity(COUNT as usize);
+    for j in 0..SIDE as u16 {
+        for i in 0..SIDE as u16 {
+            let k = j * stride + i;
+            ids.extend_from_slice(&[k, k + 1, k + 1 + stride, k, k + 1 + stride, k + stride]);
+        }
+    }
+    ids
+}
+pub(crate) struct Land {
+    sky: RenderPipeline,
+    tiles: RenderPipeline,
+    sea: RenderPipeline,
+    device: Device,
+    format: TextureFormat,
+    ocean_grid: Option<Buffer>,
+    group: BindGroup,
+    ifft_ocean: Option<IfftOceanGpu>,
+    fluid_flux: Option<FluidFluxGpu>,
+    flux_blit: Option<FluxBlit>,
+    ifft_layout: BindGroupLayout,
+    ifft_sampler: Sampler,
+    fallback_disp: Option<TextureView>,
+    fallback_nf: Option<TextureView>,
+    fallback_flux: Option<TextureView>,
+    fallback_scene: TextureView,
+    fallback_depth: TextureView,
+    ifft_bind_group: BindGroup,
+    scene_blit_pipe: RenderPipeline,
+    scene_blit_bgl: BindGroupLayout,
+    refract_target: Option<RefractTarget>,
+    depth_blit_pipe: RenderPipeline,
+    depth_blit_bgl: BindGroupLayout,
+    refract_depth_target: Option<RefractDepthTarget>,
+    last_ifft_time: Option<f32>,
+    last_flux_time: Option<f32>,
+    pending_splash_speed: f32,
+    pool_inverses: Vec<Mat4>,
+    uniform: Buffer,
+    frame: [f32; LAND_FLOATS],
+    nx: u32,
+    ny: u32,
+    commands: Vec<(u32, u32)>,
+    water: bool,
+    pools: u32,
+}
+impl Land {
+    fn coastal_ifft_config() -> IfftOceanConfig {
+        IfftOceanConfig {
+            grid_size: IfftGridSize::Size128,
+            wind_speed_mps: 8.0,
+            choppiness: 0.72,
+            foam_threshold: 0.58,
+            depth_m: 45.0,
+            cascades: IfftCascadeParams::default_three_cascades(),
+            ..IfftOceanConfig::default()
+        }
+    }
+
+    fn fallback_ifft_array_view(d: &Device, q: &Queue, label: &str, rgba_f16: [u16; 4]) -> TextureView {
+        let size = Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 3,
+        };
+        let tex = d.create_texture(&TextureDescriptor {
+            label: Some(label),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba16Float,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let layer_bytes = bytemuck::cast_slice(&rgba_f16);
+        let mut all_layers = Vec::with_capacity(layer_bytes.len() * 3);
+        for _ in 0..3 {
+            all_layers.extend_from_slice(layer_bytes);
+        }
+        q.write_texture(
+            tex.as_image_copy(),
+            &all_layers,
+            TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(8),
+                rows_per_image: Some(1),
+            },
+            size,
+        );
+        tex.create_view(&TextureViewDescriptor {
+            label: Some(label),
+            format: Some(TextureFormat::Rgba16Float),
+            dimension: Some(TextureViewDimension::D2Array),
+            aspect: TextureAspect::All,
+            base_mip_level: 0,
+            mip_level_count: Some(1),
+            base_array_layer: 0,
+            array_layer_count: Some(3),
+            usage: None,
+        })
+    }
+
+    fn pool_flux_config() -> FluidFluxGpuConfig {
+        FluidFluxGpuConfig {
+            width: FLUX_GRID_DIM,
+            height: FLUX_GRID_DIM,
+            cell_size: FLUX_CELL_SIZE,
+            gravity: 9.81,
+            flux_damping: 0.35,
+            max_velocity: 8.0,
+            wet_depth_threshold: 0.005,
+            wetness_dry_rate: 0.12,
+            breaking_steepness_threshold: 0.20,
+            shoreline_foam_depth: 0.45,
+            foam_wave_generate: 2.6,
+            foam_shallow_generate: 1.8,
+            foam_decay: 0.55,
+        }
+    }
+
+    fn fallback_flux_view(d: &Device, q: &Queue) -> TextureView {
+        let size = Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        };
+        let tex = d.create_texture(&TextureDescriptor {
+            label: Some("FluidFlux fallback texture"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba16Float,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let zero: [u16; 4] = [0x0000; 4];
+        q.write_texture(
+            tex.as_image_copy(),
+            bytemuck::cast_slice(&zero),
+            TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(8),
+                rows_per_image: Some(1),
+            },
+            size,
+        );
+        tex.create_view(&TextureViewDescriptor {
+            label: Some("FluidFlux fallback view"),
+            format: Some(TextureFormat::Rgba16Float),
+            dimension: Some(TextureViewDimension::D2),
+            ..Default::default()
+        })
+    }
+
+    fn fallback_scene_color_view(d: &Device, q: &Queue) -> TextureView {
+        let size = Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        };
+        let tex = d.create_texture(&TextureDescriptor {
+            label: Some("Water refraction fallback scene texture"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8Unorm,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let zero: [u8; 4] = [0, 0, 0, 255];
+        q.write_texture(
+            tex.as_image_copy(),
+            &zero,
+            TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4),
+                rows_per_image: Some(1),
+            },
+            size,
+        );
+        tex.create_view(&TextureViewDescriptor {
+            label: Some("Water refraction fallback scene view"),
+            format: Some(TextureFormat::Rgba8Unorm),
+            dimension: Some(TextureViewDimension::D2),
+            ..Default::default()
+        })
+    }
+
+    fn fallback_scene_depth_view(d: &Device, q: &Queue) -> TextureView {
+        let size = Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        };
+        let tex = d.create_texture(&TextureDescriptor {
+            label: Some("Water refraction fallback depth texture"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Depth32Float,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&TextureViewDescriptor {
+            label: Some("Water refraction fallback depth view"),
+            format: Some(TextureFormat::Depth32Float),
+            dimension: Some(TextureViewDimension::D2),
+            ..Default::default()
+        });
+        let mut encoder = d.create_command_encoder(&CommandEncoderDescriptor {
+            label: Some("Water fallback depth clear"),
+        });
+        {
+            let _pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                label: Some("Water fallback depth clear pass"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                    view: &view,
+                    depth_ops: Some(Operations {
+                        load: LoadOp::Clear(1.0),
+                        store: StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+        }
+        q.submit(Some(encoder.finish()));
+        view
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn make_sea_bind_group(
+        d: &Device,
+        layout: &BindGroupLayout,
+        disp_view: &TextureView,
+        nf_view: &TextureView,
+        sampler: &Sampler,
+        flux_view: &TextureView,
+        scene_color_view: &TextureView,
+        scene_depth_view: &TextureView,
+    ) -> BindGroup {
+        d.create_bind_group(&BindGroupDescriptor {
+            label: Some("IFFT ocean + refraction bind group"),
+            layout,
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: BindingResource::TextureView(disp_view),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::TextureView(nf_view),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: BindingResource::Sampler(sampler),
+                },
+                BindGroupEntry {
+                    binding: 3,
+                    resource: BindingResource::TextureView(flux_view),
+                },
+                BindGroupEntry {
+                    binding: 4,
+                    resource: BindingResource::TextureView(scene_color_view),
+                },
+                BindGroupEntry {
+                    binding: 5,
+                    resource: BindingResource::TextureView(scene_depth_view),
+                },
+            ],
+        })
+    }
+
+    fn init_fluid_flux(d: &Device, q: &Queue) -> Option<(FluidFluxGpu, FluxBlit)> {
+        let flux_guard = d.push_error_scope(ErrorFilter::Validation);
+        let cfg = Self::pool_flux_config();
+        let init_cells = vec![
+            GpuFluxCell {
+                terrain_height: 0.0,
+                water_depth: FLUX_REST_DEPTH,
+                wetness_mask: 1.0,
+                ..GpuFluxCell::default()
+            };
+            cfg.cell_count()
+        ];
+        let mut solver = FluidFluxGpu::new(d, cfg, Some(&init_cells));
+        let tex_size = Extent3d {
+            width: FLUX_GRID_DIM,
+            height: FLUX_GRID_DIM,
+            depth_or_array_layers: 1,
+        };
+        let tex = d.create_texture(&TextureDescriptor {
+            label: Some("FluidFlux live wave texture"),
+            size: tex_size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba16Float,
+            usage: TextureUsages::TEXTURE_BINDING
+                | TextureUsages::STORAGE_BINDING
+                | TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&TextureViewDescriptor {
+            label: Some("FluidFlux live wave view"),
+            format: Some(TextureFormat::Rgba16Float),
+            dimension: Some(TextureViewDimension::D2),
+            ..Default::default()
+        });
+        let bgl = d.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("FluidFlux blit bgl"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::StorageTexture {
+                        access: StorageTextureAccess::WriteOnly,
+                        format: TextureFormat::Rgba16Float,
+                        view_dimension: TextureViewDimension::D2,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let pl = d.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("FluidFlux blit pl"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
+        let sm = d.create_shader_module(ShaderModuleDescriptor {
+            label: Some("FluidFlux blit wgsl"),
+            source: ShaderSource::Wgsl(FLUX_BLIT_WGSL.into()),
+        });
+        let pipe = d.create_compute_pipeline(&ComputePipelineDescriptor {
+            label: Some("cs_flux_blit"),
+            layout: Some(&pl),
+            module: &sm,
+            entry_point: Some("cs_flux_blit"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let make_bg = |buf: &Buffer| {
+            d.create_bind_group(&BindGroupDescriptor {
+                label: Some("FluidFlux blit bg"),
+                layout: &bgl,
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: buf.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: BindingResource::TextureView(&view),
+                    },
+                ],
+            })
+        };
+        let bg0 = make_bg(solver.active_cell_buffer());
+        solver.step_gpu(d, q, 1.0 / 120.0);
+        let bg1 = make_bg(solver.active_cell_buffer());
+        solver.step_gpu(d, q, 1.0 / 120.0);
+        let blit = FluxBlit {
+            pipe,
+            bgs: [bg0, bg1],
+            active_parity: 0,
+            _tex: tex,
+            view,
+        };
+        blit.dispatch(d, q);
+        if pollster::block_on(flux_guard.pop()).is_none() {
+            Some((solver, blit))
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn new(
+        d: &Device,
+        q: &Queue,
+        fmt: TextureFormat,
+        samples: u32,
+        field: Option<&Heightfield>,
+        ocean: Option<(f32, f32)>,
+        pools: impl Iterator<Item = Mat4>,
+        details: &BindGroupLayout,
+    ) -> Result<Self, String> {
+        let mut frame = [0.; LAND_FLOATS];
+        let mut pool_inverses = Vec::new();
+        let mut count = 0u32;
+        for (i, pool) in pools.enumerate() {
+            let inv = pool.inverse();
+            if i >= POOL_LIMIT || !pool.is_finite() || !inv.is_finite() {
+                return Err("Unsupported pool count or invalid surface transform".into());
+            }
+            let offset = POOL_START + i * 16;
+            frame[offset..offset + 16].copy_from_slice(&pool.to_cols_array());
+            pool_inverses.push(inv);
+            count += 1;
+        }
+        let guard = d.push_error_scope(ErrorFilter::Validation);
+        let uniform = d.create_buffer(&BufferDescriptor {
+            label: Some("Coastal light"),
+            size: (LAND_FLOATS * 4) as u64,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let (w, h) = field.map_or((1, 1), |s| (s.width as u32, s.height as u32));
+        let size = Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        };
+        let tex = d.create_texture(&TextureDescriptor {
+            label: Some("Authored heightfield"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::R16Uint,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let (origin, spacing, data) =
+            field.map_or((Vec3::ZERO, Vec3::ONE, &[0u16][..]), Heightfield::grid);
+        q.write_texture(
+            tex.as_image_copy(),
+            bytemuck::cast_slice(data),
+            TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 2),
+                rows_per_image: Some(h),
+            },
+            size,
+        );
+        let layout = d.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("Landscape inputs"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::VERTEX_FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::VERTEX_FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Uint,
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let group = d.create_bind_group(&BindGroupDescriptor {
+            label: None,
+            layout: &layout,
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::TextureView(&tex.create_view(&Default::default())),
+                },
+            ],
+        });
+        let ifft_ocean = if ocean.is_some() {
+            let ifft_guard = d.push_error_scope(ErrorFilter::Validation);
+            let solver = IfftOceanGpu::new(d, q, Self::coastal_ifft_config());
+            solver.step_gpu(d, q, 0.0, 1.0 / 60.0);
+            if pollster::block_on(ifft_guard.pop()).is_none() {
+                Some(solver)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let (fluid_flux, flux_blit) = if count > 0 || ocean.is_some() {
+            match Self::init_fluid_flux(d, q) {
+                Some((solver, blit)) => (Some(solver), Some(blit)),
+                None => (None, None),
+            }
+        } else {
+            (None, None)
+        };
+        let ifft_layout = d.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("IFFT ocean textures"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::VERTEX_FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: ShaderStages::VERTEX_FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: ShaderStages::VERTEX_FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Depth,
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let ifft_sampler = d.create_sampler(&SamplerDescriptor {
+            label: Some("IFFT ocean sampler"),
+            address_mode_u: AddressMode::Repeat,
+            address_mode_v: AddressMode::Repeat,
+            address_mode_w: AddressMode::ClampToEdge,
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            mipmap_filter: MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        // IEEE-754 binary16: 0.0 = 0x0000, 1.0 = 0x3C00
+        let (fallback_disp, fallback_nf) = if ifft_ocean.is_some() {
+            (None, None)
+        } else {
+            (
+                Some(Self::fallback_ifft_array_view(
+                    d,
+                    q,
+                    "IFFT fallback displacement",
+                    [0x0000, 0x0000, 0x0000, 0x3C00],
+                )),
+                Some(Self::fallback_ifft_array_view(
+                    d,
+                    q,
+                    "IFFT fallback normal foam",
+                    [0x0000, 0x3C00, 0x0000, 0x0000],
+                )),
+            )
+        };
+        let fallback_flux = if flux_blit.is_some() {
+            None
+        } else {
+            Some(Self::fallback_flux_view(d, q))
+        };
+        let fallback_scene = Self::fallback_scene_color_view(d, q);
+        let fallback_depth = Self::fallback_scene_depth_view(d, q);
+        let disp_view = ifft_ocean
+            .as_ref()
+            .map(IfftOceanGpu::displacement_view)
+            .unwrap_or_else(|| fallback_disp.as_ref().unwrap());
+        let nf_view = ifft_ocean
+            .as_ref()
+            .map(IfftOceanGpu::normal_foam_view)
+            .unwrap_or_else(|| fallback_nf.as_ref().unwrap());
+        let flux_view = flux_blit
+            .as_ref()
+            .map(|b| &b.view)
+            .unwrap_or_else(|| fallback_flux.as_ref().unwrap());
+        let ifft_bind_group = Self::make_sea_bind_group(
+            d,
+            &ifft_layout,
+            disp_view,
+            nf_view,
+            &ifft_sampler,
+            flux_view,
+            &fallback_scene,
+            &fallback_depth,
+        );
+        let scene_blit_bgl = d.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("Water scene copy bgl"),
+            entries: &[BindGroupLayoutEntry {
+                binding: 0,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Texture {
+                    sample_type: TextureSampleType::Float { filterable: false },
+                    view_dimension: TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        let scene_blit_pl = d.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("Water scene copy pl"),
+            bind_group_layouts: &[Some(&scene_blit_bgl)],
+            immediate_size: 0,
+        });
+        let scene_blit_sm = d.create_shader_module(ShaderModuleDescriptor {
+            label: Some("Water scene copy wgsl"),
+            source: ShaderSource::Wgsl(SCENE_BLIT_WGSL.into()),
+        });
+        let scene_blit_pipe = d.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("Water scene copy"),
+            layout: Some(&scene_blit_pl),
+            vertex: VertexState {
+                module: &scene_blit_sm,
+                entry_point: Some("vs_blit"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(FragmentState {
+                module: &scene_blit_sm,
+                entry_point: Some("fs_blit"),
+                compilation_options: Default::default(),
+                targets: &[Some(ColorTargetState {
+                    format: fmt,
+                    blend: None,
+                    write_mask: ColorWrites::ALL,
+                })],
+            }),
+            primitive: PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let depth_blit_bgl = d.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("Water scene depth copy bgl"),
+            entries: &[BindGroupLayoutEntry {
+                binding: 0,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Texture {
+                    sample_type: TextureSampleType::Depth,
+                    view_dimension: TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        let depth_blit_pl = d.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("Water scene depth copy pl"),
+            bind_group_layouts: &[Some(&depth_blit_bgl)],
+            immediate_size: 0,
+        });
+        let depth_blit_sm = d.create_shader_module(ShaderModuleDescriptor {
+            label: Some("Water scene depth copy wgsl"),
+            source: ShaderSource::Wgsl(DEPTH_BLIT_WGSL.into()),
+        });
+        let depth_blit_pipe = d.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("Water scene depth copy"),
+            layout: Some(&depth_blit_pl),
+            vertex: VertexState {
+                module: &depth_blit_sm,
+                entry_point: Some("vs_depth_blit"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(FragmentState {
+                module: &depth_blit_sm,
+                entry_point: Some("fs_depth_blit"),
+                compilation_options: Default::default(),
+                targets: &[],
+            }),
+            primitive: PrimitiveState::default(),
+            depth_stencil: Some(DepthStencilState {
+                format: TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(CompareFunction::Always),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let pipes = d.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(&layout), Some(details)],
+            immediate_size: 0,
+        });
+        let sea_pipes = d.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("Sea pipeline layout"),
+            bind_group_layouts: &[Some(&layout), Some(details), Some(&ifft_layout)],
+            immediate_size: 0,
+        });
+        let shader = d.create_shader_module(include_wgsl!("hyper_land.wgsl"));
+        let pipe = |name: &str, pipe_layout: &PipelineLayout| {
+            d.create_render_pipeline(&RenderPipelineDescriptor {
+                label: Some(name),
+                layout: Some(pipe_layout),
+                vertex: VertexState {
+                    module: &shader,
+                    entry_point: Some(&format!("{name}_vs")),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(FragmentState {
+                    module: &shader,
+                    entry_point: Some(&format!("{name}_fs")),
+                    compilation_options: Default::default(),
+                    targets: &[Some(ColorTargetState {
+                        format: fmt,
+                        blend: if name == "sea" {
+                            Some(BlendState::ALPHA_BLENDING)
+                        } else {
+                            None
+                        },
+                        write_mask: ColorWrites::ALL,
+                    })],
+                }),
+                primitive: PrimitiveState::default(),
+                depth_stencil: Some(DepthStencilState {
+                    format: TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(name != "sky"),
+                    depth_compare: Some(CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: MultisampleState {
+                    count: samples,
+                    ..Default::default()
+                },
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let (sky, tiles, sea) = (
+            pipe("sky", &pipes),
+            pipe("land", &pipes),
+            pipe("sea", &sea_pipes),
+        );
+        if let Some(error) = pollster::block_on(guard.pop()) {
+            return Err(error.to_string());
+        }
+        let (nx, ny) = ((w - 1) / 126, (h - 1) / 126);
+        if nx * 126 != w - 1 || ny * 126 != h - 1 || nx * ny >= 65535 {
+            return Err("Unexpected terrain patch topology".into());
+        }
+        frame[36..40].copy_from_slice(&origin.extend(ocean.map_or(-100., |o| o.0)).to_array());
+        frame[40..44].copy_from_slice(
+            &spacing
+                .extend(if fmt.is_srgb() { 1. } else { 0. })
+                .to_array(),
+        );
+        frame[44..48].copy_from_slice(&[w as f32, h as f32, nx as f32, ocean.map_or(0., |o| o.1)]);
+        Ok(Self {
+            sky,
+            tiles,
+            sea,
+            device: d.clone(),
+            format: fmt,
+            ocean_grid: None,
+            group,
+            ifft_ocean,
+            fluid_flux,
+            flux_blit,
+            ifft_layout,
+            ifft_sampler,
+            fallback_disp,
+            fallback_nf,
+            fallback_flux,
+            fallback_scene,
+            fallback_depth,
+            ifft_bind_group,
+            scene_blit_pipe,
+            scene_blit_bgl,
+            refract_target: None,
+            depth_blit_pipe,
+            depth_blit_bgl,
+            refract_depth_target: None,
+            last_ifft_time: None,
+            last_flux_time: None,
+            pending_splash_speed: 0.0,
+            pool_inverses,
+            uniform,
+            frame,
+            nx,
+            ny,
+            commands: vec![],
+            water: ocean.is_some(),
+            pools: count,
+        })
+    }
+    pub(crate) fn style(&mut self, golden: bool) {
+        self.frame[51] = f32::from(golden);
+        if golden && self.water && self.ocean_grid.is_none() {
+            self.ocean_grid = Some(self.device.create_buffer_init(&util::BufferInitDescriptor {
+                label: Some("Ocean grid"),
+                contents: bytemuck::cast_slice(&grid()),
+                usage: BufferUsages::INDEX,
+            }));
+        }
+    }
+    pub(crate) fn water_motion(&mut self, velocity: Vec3, width: u32, horizontal: f32) {
+        let planar = velocity.with_y(0.);
+        let heading = planar.normalize_or(Vec3::NEG_Z);
+        let speed = if planar.is_finite() {
+            planar.length().min(7.)
+        } else {
+            0.
+        };
+        let vertical = if velocity.y.is_finite() {
+            velocity.y.abs() * 0.6
+        } else {
+            0.
+        };
+        self.pending_splash_speed = (speed + vertical).min(8.0);
+        self.frame[CLIMATE_END..POOL_START].copy_from_slice(&[
+            heading.x,
+            heading.z,
+            speed,
+            2. * (0.5 * horizontal.to_radians()).tan() / width.max(1) as f32,
+        ]);
+    }
+    pub(crate) fn prepare(
+        &mut self,
+        q: &Queue,
+        clip: Mat4,
+        eye: Vec3,
+        hero: Vec3,
+        t: f32,
+        sky: Sky,
+    ) {
+        self.frame[..16].copy_from_slice(&clip.to_cols_array());
+        self.frame[16..32].copy_from_slice(&clip.inverse().to_cols_array());
+        self.frame[32..36].copy_from_slice(&eye.extend(t).to_array());
+        sky.write(&mut self.frame[52..CLIMATE_END]);
+        self.frame[48..51].copy_from_slice(&hero.to_array());
+        q.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&self.frame));
+        if self.water
+            && let Some(ifft) = &self.ifft_ocean
+        {
+            let dt = match self.last_ifft_time {
+                Some(prev) => (t - prev).clamp(0.0, 0.1),
+                None => 1.0 / 60.0,
+            };
+            self.last_ifft_time = Some(t);
+            ifft.step_gpu(&self.device, q, t, dt);
+        }
+        if let (Some(flux), Some(blit)) = (&mut self.fluid_flux, &mut self.flux_blit) {
+            let dt = match self.last_flux_time {
+                Some(prev) => (t - prev).clamp(0.0, 0.05),
+                None => 1.0 / 60.0,
+            };
+            self.last_flux_time = Some(t);
+            let mut splash_cell: Option<(f32, f32)> = None;
+            for inv in &self.pool_inverses {
+                let local = inv.transform_point3(hero);
+                if local.x.abs() <= 1.05
+                    && local.z.abs() <= 1.05
+                    && local.y >= -2.4
+                    && local.y <= 0.85
+                {
+                    let u = (local.x * 0.5 + 0.5).clamp(0.03, 0.97);
+                    let v = (local.z * 0.5 + 0.5).clamp(0.03, 0.97);
+                    splash_cell = Some((
+                        u * (FLUX_GRID_DIM as f32 - 1.0),
+                        v * (FLUX_GRID_DIM as f32 - 1.0),
+                    ));
+                    break;
+                }
+            }
+            if splash_cell.is_none() && self.water {
+                let sea_y = self.frame[39];
+                let sub = sea_y - hero.y;
+                if (-0.55..=2.2).contains(&sub) {
+                    let u = (hero.x / FLUX_COAST_SPAN).rem_euclid(1.0);
+                    let v = (hero.z / FLUX_COAST_SPAN).rem_euclid(1.0);
+                    splash_cell = Some((
+                        u * (FLUX_GRID_DIM as f32 - 1.0),
+                        v * (FLUX_GRID_DIM as f32 - 1.0),
+                    ));
+                }
+            }
+            if let Some((cx, cz)) = splash_cell
+                && self.pending_splash_speed > 0.12
+            {
+                let s = (self.pending_splash_speed / 5.0).clamp(0.15, 1.0);
+                let cadence = (t * 10.0).cos();
+                let depth_delta = cadence * (0.08 + 0.14 * s);
+                let radius_cells = 2.2 + 1.8 * s;
+                let radial_velocity = 1.4 + 2.8 * s;
+                let foam_boost = 0.22 + 0.45 * s;
+                flux.inject_impulse(
+                    &self.device,
+                    q,
+                    GpuFluxImpulse::radial_splash(
+                        cx,
+                        cz,
+                        radius_cells,
+                        depth_delta,
+                        radial_velocity,
+                        foam_boost,
+                    ),
+                );
+            }
+            if dt > 0.0 {
+                let substeps = 2u32;
+                let sub_dt = (dt * 0.5).clamp(0.002, 0.02);
+                flux.step_substeps(&self.device, q, sub_dt, substeps);
+                blit.active_parity = (blit.active_parity + substeps as usize) & 1;
+                blit.dispatch(&self.device, q);
+            }
+            self.pending_splash_speed *= 0.85;
+        }
+        self.commands.clear();
+        for j in 0..self.ny {
+            for i in 0..self.nx {
+                let tile = i + j * self.nx;
+                let x = self.frame[36] + (j as f32 + 0.5) * 126. * self.frame[41];
+                let z = self.frame[38] - (i as f32 + 0.5) * 126. * self.frame[40];
+                let near = (eye.x - x).hypot(eye.z - z) < 169.;
+                let dense = self.frame[51] > 0.5 && (eye.x - x).hypot(eye.z - z) < 96.;
+                let id = if dense {
+                    tile + 131072
+                } else if near {
+                    tile
+                } else {
+                    tile + 65536
+                };
+                let vp = clip * Vec3::new(x, 0., z).extend(1.);
+                let r = 120.;
+                if vp.w < -r || vp.x.abs() > vp.w + 2. * r || vp.y.abs() > vp.w + 3. * r {
+                    continue;
+                }
+                self.commands.push((
+                    id,
+                    if dense {
+                        126 * 126 * 6
+                    } else if near {
+                        63 * 63 * 6
+                    } else {
+                        21 * 21 * 6
+                    },
+                ));
+            }
+        }
+    }
+    pub(crate) fn has_water(&self) -> bool {
+        self.water || (self.pools > 0 && self.frame[51] > 0.5)
+    }
+
+    fn rebuild_sea_bind_group(&mut self) {
+        let disp_view = self
+            .ifft_ocean
+            .as_ref()
+            .map(IfftOceanGpu::displacement_view)
+            .unwrap_or_else(|| self.fallback_disp.as_ref().unwrap());
+        let nf_view = self
+            .ifft_ocean
+            .as_ref()
+            .map(IfftOceanGpu::normal_foam_view)
+            .unwrap_or_else(|| self.fallback_nf.as_ref().unwrap());
+        let flux_view = self
+            .flux_blit
+            .as_ref()
+            .map(|b| &b.view)
+            .unwrap_or_else(|| self.fallback_flux.as_ref().unwrap());
+        let color_view = self
+            .refract_target
+            .as_ref()
+            .map(|t| &t.view)
+            .unwrap_or(&self.fallback_scene);
+        let depth_view = self
+            .refract_depth_target
+            .as_ref()
+            .map(|t| &t.view)
+            .unwrap_or(&self.fallback_depth);
+        self.ifft_bind_group = Self::make_sea_bind_group(
+            &self.device,
+            &self.ifft_layout,
+            disp_view,
+            nf_view,
+            &self.ifft_sampler,
+            flux_view,
+            color_view,
+            depth_view,
+        );
+    }
+
+    /// Snapshot the rendered opaque scene color into a reusable texture for
+    /// water refraction and screen-space reflections. Reallocates only on resize.
+    pub(crate) fn capture_scene_color(
+        &mut self,
+        encoder: &mut CommandEncoder,
+        src_color: &TextureView,
+        size: [u32; 2],
+    ) {
+        let [w, h] = size;
+        if w == 0 || h == 0 {
+            return;
+        }
+        if self.refract_target.as_ref().is_none_or(|t| t.size != size) {
+            let tex = self.device.create_texture(&TextureDescriptor {
+                label: Some("Water refraction scene color"),
+                size: Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: self.format,
+                usage: TextureUsages::RENDER_ATTACHMENT
+                    | TextureUsages::TEXTURE_BINDING
+                    | TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = tex.create_view(&Default::default());
+            let blit_bg = self.device.create_bind_group(&BindGroupDescriptor {
+                label: Some("Water scene copy bg"),
+                layout: &self.scene_blit_bgl,
+                entries: &[BindGroupEntry {
+                    binding: 0,
+                    resource: BindingResource::TextureView(src_color),
+                }],
+            });
+            self.refract_target = Some(RefractTarget {
+                size,
+                _tex: tex,
+                view,
+                blit_bg,
+            });
+            self.rebuild_sea_bind_group();
+        }
+        let target = self.refract_target.as_ref().unwrap();
+        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+            label: Some("Water scene color copy"),
+            color_attachments: &[Some(RenderPassColorAttachment {
+                view: &target.view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: Operations {
+                    load: LoadOp::Clear(Color::BLACK),
+                    store: StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.scene_blit_pipe);
+        pass.set_bind_group(0, &target.blit_bg, &[]);
+        pass.draw(0..3, 0..1);
+    }
+
+    /// Snapshot the rendered opaque scene depth into a reusable `Depth32Float`
+    /// texture (`refract_depth_tex`, `@group(2) @binding(5)`) for true per-pixel
+    /// object-contact water thickness and Beer-Lambert attenuation around docks,
+    /// rocks, piers, and wading legs. Reallocates only on resize.
+    pub(crate) fn capture_scene_depth(
+        &mut self,
+        encoder: &mut CommandEncoder,
+        src_depth: &TextureView,
+        size: [u32; 2],
+    ) {
+        let [w, h] = size;
+        if w == 0 || h == 0 {
+            return;
+        }
+        if self
+            .refract_depth_target
+            .as_ref()
+            .is_none_or(|t| t.size != size)
+        {
+            let tex = self.device.create_texture(&TextureDescriptor {
+                label: Some("Water refraction scene depth"),
+                size: Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Depth32Float,
+                usage: TextureUsages::RENDER_ATTACHMENT
+                    | TextureUsages::TEXTURE_BINDING
+                    | TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = tex.create_view(&Default::default());
+            let blit_bg = self.device.create_bind_group(&BindGroupDescriptor {
+                label: Some("Water scene depth copy bg"),
+                layout: &self.depth_blit_bgl,
+                entries: &[BindGroupEntry {
+                    binding: 0,
+                    resource: BindingResource::TextureView(src_depth),
+                }],
+            });
+            self.refract_depth_target = Some(RefractDepthTarget {
+                size,
+                _tex: tex,
+                view,
+                blit_bg,
+            });
+            self.rebuild_sea_bind_group();
+        }
+        let target = self.refract_depth_target.as_ref().unwrap();
+        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+            label: Some("Water scene depth copy"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                view: &target.view,
+                depth_ops: Some(Operations {
+                    load: LoadOp::Clear(1.0),
+                    store: StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.depth_blit_pipe);
+        pass.set_bind_group(0, &target.blit_bg, &[]);
+        pass.draw(0..3, 0..1);
+    }
+
+    pub(crate) fn draw_opaque(&self, p: &mut RenderPass<'_>, details: &BindGroup) {
+        p.set_pipeline(&self.sky);
+        p.set_bind_group(0, &self.group, &[]);
+        p.set_bind_group(1, details, &[]);
+        p.draw(0..3, 0..1);
+        p.set_pipeline(&self.tiles);
+        for &(i, n) in &self.commands {
+            p.draw(0..n, i..i + 1)
+        }
+    }
+
+    pub(crate) fn draw_sea(&self, p: &mut RenderPass<'_>, details: &BindGroup) {
+        if !self.has_water() {
+            return;
+        }
+        p.set_pipeline(&self.sea);
+        p.set_bind_group(0, &self.group, &[]);
+        p.set_bind_group(1, details, &[]);
+        p.set_bind_group(2, &self.ifft_bind_group, &[]);
+        if self.water {
+            if let Some(indices) = &self.ocean_grid
+                && self.frame[51] > 0.5
+            {
+                p.set_index_buffer(indices.slice(..), IndexFormat::Uint16);
+                p.draw_indexed(0..COUNT, 0, 0..1);
+            } else {
+                p.draw(0..6, 0..1)
+            }
+        }
+        if self.pools > 0 && self.frame[51] > 0.5 {
+            // The active swimming volume has no render mesh. Instance zero
+            // stays reserved for the open sea, including in pool-only maps.
+            p.draw(0..40 * 40 * 6, 1..1 + self.pools);
+        }
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn draw(&self, p: &mut RenderPass<'_>, details: &BindGroup) {
+        self.draw_opaque(p, details);
+        self.draw_sea(p, details);
+    }
+}
+
+#[cfg(test)]
+#[path = "hyper_tide_test.rs"]
+mod tests;
+
+#[cfg(test)]
+#[test]
+fn hyper_land_wgsl_validates_on_wgpu_device() {
+    let gpu = foreplay_render::WgpuRenderDevice::new_or_fallback();
+    let d = gpu
+        .device()
+        .expect("WgpuRenderDevice must expose a wgpu::Device on Apple Silicon");
+    let q = gpu
+        .queue()
+        .expect("WgpuRenderDevice must expose a wgpu::Queue");
+    let details = d.create_bind_group_layout(&BindGroupLayoutDescriptor {
+        label: Some("hyper_land_wgsl_test_details"),
+        entries: &[
+            BindGroupLayoutEntry {
+                binding: 0,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Texture {
+                    sample_type: TextureSampleType::Float { filterable: true },
+                    view_dimension: TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            BindGroupLayoutEntry {
+                binding: 1,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Texture {
+                    sample_type: TextureSampleType::Float { filterable: true },
+                    view_dimension: TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            BindGroupLayoutEntry {
+                binding: 2,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                count: None,
+            },
+        ],
+    });
+    let mut land = Land::new(
+        d,
+        q,
+        TextureFormat::Rgba8UnormSrgb,
+        1,
+        None,
+        Some((0.0, 1300.0)),
+        std::iter::once(Mat4::IDENTITY),
+        &details,
+    )
+    .expect("hyper_land.wgsl failed naga/wgpu validation or pipeline compilation");
+    land.style(true);
+    land.water_motion(Vec3::new(0.0, 0.0, -2.5), 1280, 60.0);
+    assert!(land.ocean_grid.is_some());
+    assert!(
+        land.ifft_ocean.is_some(),
+        "IfftOceanGpu must initialize cleanly on Apple Silicon Metal"
+    );
+    assert!(
+        land.fluid_flux.is_some() && land.flux_blit.is_some(),
+        "FluidFluxGpu 64x64 solver and GPU blit pipeline must initialize cleanly on Apple Silicon Metal"
+    );
+    assert_eq!(land.pools, 1);
+
+    // Validate live IFFT step + FluidFlux splash injection/stepping/blit + all 3 render pipelines
+    // (sky, land, sea with @group(2) bindings 0..3) on live Apple Silicon Metal.
+    let guard = d.push_error_scope(ErrorFilter::Validation);
+    if let Some(ifft) = &land.ifft_ocean {
+        ifft.step_gpu(d, q, 1.25, 1.0 / 60.0);
+    }
+    if let (Some(flux), Some(blit)) = (&mut land.fluid_flux, &mut land.flux_blit) {
+        flux.inject_impulse(
+            d,
+            q,
+            GpuFluxImpulse::radial_splash(32.0, 32.0, 4.0, 0.28, 2.2, 0.5),
+        );
+        flux.step_substeps(d, q, 0.012, 4);
+        blit.active_parity = (blit.active_parity + 4) & 1;
+        blit.dispatch(d, q);
+        let snap = flux
+            .readback_cells(d, q)
+            .expect("FluidFluxGpu readback must succeed on Metal");
+        let center_foam = snap.cell(32, 32).foam_density;
+        let max_ring_delta = (34..=40)
+            .map(|x| (snap.cell(x, 32).water_depth - FLUX_REST_DEPTH).abs())
+            .fold(0.0_f32, f32::max);
+        assert!(
+            center_foam > 0.05 && max_ring_delta > 0.005,
+            "FluidFluxGpu must propagate splash wave & foam in pool (center_foam={center_foam}, max_ring_delta={max_ring_delta})"
+        );
+    }
+    let dummy_tex_size = Extent3d {
+        width: 1,
+        height: 1,
+        depth_or_array_layers: 2,
+    };
+    let dummy_tex = d.create_texture(&TextureDescriptor {
+        label: Some("hyper_land_test_details_tex"),
+        size: dummy_tex_size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba8Unorm,
+        usage: TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let dummy_view = dummy_tex.create_view(&TextureViewDescriptor {
+        dimension: Some(TextureViewDimension::D2Array),
+        array_layer_count: Some(2),
+        ..Default::default()
+    });
+    let dummy_sampler = d.create_sampler(&SamplerDescriptor::default());
+    let details_bg = d.create_bind_group(&BindGroupDescriptor {
+        label: Some("hyper_land_test_details_bg"),
+        layout: &details,
+        entries: &[
+            BindGroupEntry {
+                binding: 0,
+                resource: BindingResource::TextureView(&dummy_view),
+            },
+            BindGroupEntry {
+                binding: 1,
+                resource: BindingResource::TextureView(&dummy_view),
+            },
+            BindGroupEntry {
+                binding: 2,
+                resource: BindingResource::Sampler(&dummy_sampler),
+            },
+        ],
+    });
+    let target_size = Extent3d {
+        width: 16,
+        height: 16,
+        depth_or_array_layers: 1,
+    };
+    let color_tex = d.create_texture(&TextureDescriptor {
+        label: Some("hyper_land_test_color"),
+        size: target_size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba8UnormSrgb,
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let depth_tex = d.create_texture(&TextureDescriptor {
+        label: Some("hyper_land_test_depth"),
+        size: target_size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Depth32Float,
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let color_view = color_tex.create_view(&Default::default());
+    let depth_view = depth_tex.create_view(&Default::default());
+    let mut encoder = d.create_command_encoder(&CommandEncoderDescriptor {
+        label: Some("hyper_land_test_render_pass"),
+    });
+    // Pass 1: Opaque sky + terrain (also validates 1x1 fallback before capture).
+    {
+        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+            label: Some("hyper_land_test_opaque_pass"),
+            color_attachments: &[Some(RenderPassColorAttachment {
+                view: &color_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: Operations {
+                    load: LoadOp::Clear(Color::BLACK),
+                    store: StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                view: &depth_view,
+                depth_ops: Some(Operations {
+                    load: LoadOp::Clear(1.0),
+                    store: StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        land.draw_opaque(&mut pass, &details_bg);
+    }
+    // Capture pre-water scene color + depth into reusable refract targets and bind @group(2) @binding(4..5).
+    land.capture_scene_color(&mut encoder, &color_view, [16, 16]);
+    land.capture_scene_depth(&mut encoder, &depth_view, [16, 16]);
+    assert_eq!(
+        land.refract_target.as_ref().map(|t| t.size),
+        Some([16, 16]),
+        "refract_color_tex must match captured viewport size"
+    );
+    assert_eq!(
+        land.refract_depth_target.as_ref().map(|t| t.size),
+        Some([16, 16]),
+        "refract_depth_tex must match captured viewport size"
+    );
+    // Pass 2: Water refraction + SSR pass with LoadOp::Load on color and depth.
+    {
+        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+            label: Some("hyper_land_test_sea_pass"),
+            color_attachments: &[Some(RenderPassColorAttachment {
+                view: &color_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: Operations {
+                    load: LoadOp::Load,
+                    store: StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                view: &depth_view,
+                depth_ops: Some(Operations {
+                    load: LoadOp::Load,
+                    store: StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        land.draw_sea(&mut pass, &details_bg);
+    }
+    q.submit(Some(encoder.finish()));
+    let _ = d.poll(PollType::wait_indefinitely());
+    if let Some(err) = pollster::block_on(guard.pop()) {
+        panic!("hyper_land live Metal IFFT + refraction/SSR ocean render pass failed validation: {err}");
+    }
+
+    // Validate Rgba16Float HDR target compatibility for Fernbank.
+    let hdr_land = Land::new(
+        d,
+        q,
+        TextureFormat::Rgba16Float,
+        1,
+        None,
+        Some((0.0, 1300.0)),
+        std::iter::once(Mat4::IDENTITY),
+        &details,
+    )
+    .expect("hyper_land pipelines must compile cleanly for Rgba16Float HDR targets");
+    assert!(hdr_land.has_water());
+}
