@@ -18,6 +18,7 @@
 
 use bevy_math::{Vec2, Vec3};
 use foreplay_physics::expedition::Mode;
+use foreplay_physics::free_climb_ik::OVERHANG_NORMAL_Y_THRESHOLD;
 use std::f32::consts::PI;
 
 /// Fixed locomotion simulation frequency in Hz.
@@ -49,6 +50,16 @@ pub const SLIDE_MIN_ENTRY_SPEED: f32 = 3.5;
 pub const LEDGE_BOOST_UPWARD_VEL: f32 = 3.6;
 /// Forward carry-through velocity granted by Ledge-Boost / Climb Assist (m/s).
 pub const LEDGE_BOOST_FORWARD_VEL: f32 = 2.6;
+/// Maximum normalized free-climb stamina (`0.0..=1.0`).
+pub const CLIMB_STAMINA_MAX: f32 = 1.0;
+/// Upward velocity boost granted by a live wall-climb assist step (m/s).
+pub const CLIMB_WALL_BOOST_UPWARD_VEL: f32 = 4.2;
+/// Base stamina cost per wall-climb assist step on a vertical wall.
+pub const CLIMB_WALL_BOOST_STAMINA_COST: f32 = 0.14;
+/// Stamina drain multiplier when climbing an overhang (`wall_normal.y < -0.15`).
+pub const CLIMB_OVERHANG_DRAIN_MULTIPLIER: f32 = 2.5;
+/// Stamina regeneration rate per second while grounded or swimming.
+pub const CLIMB_STAMINA_REGEN_PER_SEC: f32 = 0.35;
 
 /// Minimum forward airspeed while gliding in the wingsuit (m/s).
 pub const WINGSUIT_MIN_SPEED: f32 = 11.0;
@@ -161,6 +172,10 @@ pub struct FernbankLocomotionExt {
     pub prev_mode: Mode,
     /// Total ledge-boost assists triggered in this session.
     pub ledge_boosts_triggered: u32,
+    /// Active decaying upward climb-wall boost velocity (m/s).
+    pub climb_wall_boost: f32,
+    /// Normalized free-climb stamina in `0.0..=1.0`.
+    pub climb_stamina: f32,
     /// Total 120 Hz simulation ticks elapsed.
     pub tick: u64,
 }
@@ -188,6 +203,8 @@ impl FernbankLocomotionExt {
             double_tap_ticks: 0,
             prev_mode: Mode::Grounded,
             ledge_boosts_triggered: 0,
+            climb_wall_boost: 0.0,
+            climb_stamina: CLIMB_STAMINA_MAX,
             tick: 0,
         }
     }
@@ -307,6 +324,45 @@ impl FernbankLocomotionExt {
         Some(LocomotionCue::LedgeBoost)
     }
 
+    /// Assists a live wall-climb step when facing a climbable wall with remaining stamina.
+    ///
+    /// Drains `climb_stamina` (accelerated on overhangs where `wall_normal.y < -0.15`),
+    /// grants an upward `climb_wall_boost`, restores the mid-air jump charge, and returns
+    /// `Some(LocomotionCue::LedgeBoost)` on success.
+    pub fn try_wall_climb_step(
+        &mut self,
+        mode: Mode,
+        velocity: &mut Vec3,
+        wall_normal: Vec3,
+        yaw: f32,
+    ) -> Option<LocomotionCue> {
+        if self.wingsuit_active || mode == Mode::Swimming || self.climb_stamina < 0.05 {
+            return None;
+        }
+        let overhang_mult = if wall_normal.y < OVERHANG_NORMAL_Y_THRESHOLD {
+            CLIMB_OVERHANG_DRAIN_MULTIPLIER
+        } else {
+            1.0
+        };
+        let cost = CLIMB_WALL_BOOST_STAMINA_COST * overhang_mult;
+        if self.climb_stamina < cost {
+            self.climb_stamina = 0.0;
+            self.climb_wall_boost = 0.0;
+            return None;
+        }
+
+        self.climb_stamina = (self.climb_stamina - cost).max(0.0);
+        self.climb_wall_boost = CLIMB_WALL_BOOST_UPWARD_VEL;
+        self.air_jumps_remaining = MAX_AIR_JUMPS;
+
+        let fwd = horizontal_forward(yaw);
+        velocity.x += fwd.x * 0.85;
+        velocity.y = velocity.y.max(CLIMB_WALL_BOOST_UPWARD_VEL);
+        velocity.z += fwd.z * 0.85;
+        self.ledge_boosts_triggered = self.ledge_boosts_triggered.saturating_add(1);
+        Some(LocomotionCue::LedgeBoost)
+    }
+
     /// Toggles Wingsuit flight in mid-air (`KeyX`). Disengaging is always allowed.
     pub fn toggle_wingsuit(
         &mut self,
@@ -365,11 +421,19 @@ impl FernbankLocomotionExt {
         if self.double_tap_ticks > 0 {
             self.double_tap_ticks -= 1;
         }
+        if self.climb_wall_boost > 0.0 {
+            self.climb_wall_boost = (self.climb_wall_boost - 8.0 * LOCOMOTION_DT).max(0.0);
+        }
 
         // Reset air jump charge whenever grounded, climbing/vaulting, or swimming.
         if matches!(mode, Mode::Grounded | Mode::Vaulting | Mode::Swimming) {
             self.air_jumps_remaining = MAX_AIR_JUMPS;
             self.double_tap_ticks = 0;
+        }
+        if matches!(mode, Mode::Grounded | Mode::Swimming) {
+            self.climb_stamina =
+                (self.climb_stamina + CLIMB_STAMINA_REGEN_PER_SEC * LOCOMOTION_DT)
+                    .min(CLIMB_STAMINA_MAX);
         }
 
         // Ledge-Boost / Climb Assist: carry forward momentum cleanly upon finishing a vault.
@@ -488,6 +552,8 @@ impl FernbankLocomotionExt {
         };
         fnv1a_mix(&mut h, &[mode_id]);
         fnv1a_mix(&mut h, &self.ledge_boosts_triggered.to_le_bytes());
+        fnv1a_mix_f32(&mut h, self.climb_wall_boost);
+        fnv1a_mix_f32(&mut h, self.climb_stamina);
         fnv1a_mix(&mut h, &self.tick.to_le_bytes());
         h
     }
@@ -694,5 +760,37 @@ mod tests {
         assert_ne!(loco.state_digest(), initial_digest);
         loco.reset();
         assert_eq!(loco.state_digest(), initial_digest);
+    }
+
+    #[test]
+    fn wall_climb_step_boosts_tracks_stamina_and_drains_faster_on_overhang() {
+        let mut loco = FernbankLocomotionExt::new();
+        let mut vel = Vec3::new(0.0, 0.5, 0.0);
+
+        // Vertical wall step boosts upward and drains standard stamina.
+        let cue = loco.try_wall_climb_step(Mode::Airborne, &mut vel, Vec3::Z, 0.0);
+        assert_eq!(cue, Some(LocomotionCue::LedgeBoost));
+        assert!((vel.y - CLIMB_WALL_BOOST_UPWARD_VEL).abs() < 1e-5);
+        assert!((loco.climb_wall_boost - CLIMB_WALL_BOOST_UPWARD_VEL).abs() < 1e-5);
+        let after_vertical = loco.climb_stamina;
+        assert!((after_vertical - (1.0 - CLIMB_WALL_BOOST_STAMINA_COST)).abs() < 1e-5);
+
+        // Overhang wall normal (normal.y < -0.15) drains faster.
+        let overhang_normal = Vec3::new(0.0, -0.5, 0.866_025_4);
+        let over_cue = loco.try_wall_climb_step(Mode::Airborne, &mut vel, overhang_normal, 0.0);
+        assert_eq!(over_cue, Some(LocomotionCue::LedgeBoost));
+        let overhang_drain = after_vertical - loco.climb_stamina;
+        assert!(
+            overhang_drain > CLIMB_WALL_BOOST_STAMINA_COST * 2.0,
+            "overhang climb step should drain faster: drain={overhang_drain}"
+        );
+
+        // Grounded ticks decay climb_wall_boost and regenerate climb_stamina.
+        let low_stamina = loco.climb_stamina;
+        for _ in 0..120 {
+            loco.step_120hz(Mode::Grounded, &mut vel, 0.0, 0.0);
+        }
+        assert_eq!(loco.climb_wall_boost, 0.0);
+        assert!(loco.climb_stamina > low_stamina + 0.30);
     }
 }
