@@ -1,0 +1,1975 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Real-Time 3-Cascade JONSWAP/Hasselmann Stockham Radix-2 IFFT Ocean Compute Pipeline (`MPL-2.0`).
+//!
+//! Inspired by `directed-games/directed-ocean` (MIT), `owenyuwono/poseidon`, and
+//! `konyogony/ocean` (MIT), implemented 100% in safe Rust + WGSL compute shaders on `wgpu 30`
+//! (Apple Silicon Metal / Vulkan / WebGPU):
+//! - **3 non-harmonic spectral cascades** (`250.0 m` primary swell, `67.0 m` mid-chop, `17.0 m`
+//!   capillary detail) with strictly non-overlapping wavenumber bands (`[k_min, k_max)`) so
+//!   cascades sum with zero double-counting and zero visible tiling.
+//! - **JONSWAP + Hasselmann directional spreading spectrum** with finite-depth dispersion
+//!   `omega = sqrt(g * k * tanh(k * depth))` and TMA shallow-water attenuation.
+//! - **8 real spatial fields packed into 4 complex spectra (`2 x vec4<f32>` per cascade)**
+//!   using Hermitian conjugate symmetry:
+//!   - Slice 0: `(H + i*Dx, Dz + i*dH/dx)`
+//!   - Slice 1: `(dH/dz + i*dDx/dx, dDz/dz + i*dDx/dz)`
+//! - **Workgroup shared-memory Radix-2 Stockham IFFT** (`cs_stockham_ifft_horizontal` &
+//!   `cs_stockham_ifft_vertical`, `8 KB` shared memory, zero bit-reversal pass) supporting
+//!   `N = 64`, `128`, or `256`.
+//! - **Analytical surface normals & true Jacobian folding foam** with temporal persistence
+//!   written to filterable `Rgba16Float` `2DArray` textures ready for `hyper_land.rs` binding.
+
+use std::f32::consts::PI;
+
+use bytemuck::{Pod, Zeroable};
+use wgpu::util::DeviceExt;
+
+use crate::RenderHardwareError;
+
+/// Number of spectral ocean cascades (primary swell, mid-chop, capillary detail).
+pub const IFFT_CASCADE_COUNT: usize = 3;
+
+/// Number of `vec4<f32>` complex-packed slices per cascade (2 slices = 4 complex = 8 real fields).
+pub const IFFT_PACKED_SLICES_PER_CASCADE: usize = 2;
+
+/// Total complex-packed slices dispatched through the horizontal and vertical Stockham IFFT passes.
+pub const IFFT_TOTAL_PACKED_SLICES: usize = IFFT_CASCADE_COUNT * IFFT_PACKED_SLICES_PER_CASCADE;
+
+/// Standard Earth gravitational acceleration in m/s^2.
+pub const IFFT_OCEAN_GRAVITY: f32 = 9.81;
+
+/// Maximum supported 1D FFT grid dimension (matches WGSL `var<workgroup>` capacity).
+pub const IFFT_MAX_GRID_SIZE: u32 = 256;
+
+// ============================================================================
+// 1. Configuration & GPU Uniform Structures
+// ============================================================================
+
+/// Supported power-of-two per-cascade FFT grid resolutions (`64`, `128`, or `256`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum IfftGridSize {
+    /// `64 x 64` per cascade (`12,288` total spectral frequencies across 3 cascades).
+    Size64 = 64,
+    /// `128 x 128` per cascade (`49,152` total spectral frequencies across 3 cascades).
+    #[default]
+    Size128 = 128,
+    /// `256 x 256` per cascade (`196,608` total spectral frequencies across 3 cascades).
+    Size256 = 256,
+}
+
+impl IfftGridSize {
+    /// Grid width/height `N` as `u32`.
+    #[inline]
+    #[must_use]
+    pub const fn as_u32(self) -> u32 {
+        self as u32
+    }
+
+    /// Grid width/height `N` as `usize`.
+    #[inline]
+    #[must_use]
+    pub const fn as_usize(self) -> usize {
+        self as usize
+    }
+
+    /// Number of Radix-2 Stockham stages (`log2(N)`).
+    #[inline]
+    #[must_use]
+    pub const fn log2_n(self) -> u32 {
+        match self {
+            Self::Size64 => 6,
+            Self::Size128 => 7,
+            Self::Size256 => 8,
+        }
+    }
+
+    /// Total texels per cascade (`N * N`).
+    #[inline]
+    #[must_use]
+    pub const fn texels_per_cascade(self) -> usize {
+        let n = self.as_usize();
+        n * n
+    }
+}
+
+/// Spectral domain parameters for a single non-harmonic ocean cascade.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IfftCascadeParams {
+    /// World-space tileable patch length `L` in meters.
+    pub patch_length_m: f32,
+    /// Inclusive lower wavenumber cutoff `k_min` (rad/m).
+    pub k_min: f32,
+    /// Exclusive upper wavenumber cutoff `k_max` (rad/m).
+    pub k_max: f32,
+    /// Horizontal Gerstner/Lagrange choppiness multiplier `lambda`.
+    pub choppiness: f32,
+    /// Spectral amplitude scale (default `1.0`).
+    pub amplitude_scale: f32,
+    /// Deterministic PRNG seed offset so each cascade has uncorrelated Gaussian phases.
+    pub seed_offset: f32,
+}
+
+impl IfftCascadeParams {
+    /// Default 3 non-harmonic cascades with non-overlapping wavenumber bands `[k_min, k_max)`.
+    #[must_use]
+    pub const fn default_three_cascades() -> [Self; IFFT_CASCADE_COUNT] {
+        [
+            // Cascade 0: Primary ocean swell (250 m patch, wavelengths > ~11.4 m)
+            Self {
+                patch_length_m: 250.0,
+                k_min: 0.0001,
+                k_max: 0.55,
+                choppiness: 1.15,
+                amplitude_scale: 1.0,
+                seed_offset: 17.0,
+            },
+            // Cascade 1: Mid-scale wind chop (67 m patch, wavelengths ~2.6 m .. 11.4 m)
+            Self {
+                patch_length_m: 67.0,
+                k_min: 0.55,
+                k_max: 2.40,
+                choppiness: 1.05,
+                amplitude_scale: 1.0,
+                seed_offset: 131.0,
+            },
+            // Cascade 2: Fine capillary & short-gravity ripples (17 m patch, wavelengths < ~2.6 m)
+            Self {
+                patch_length_m: 17.0,
+                k_min: 2.40,
+                k_max: 24.0,
+                choppiness: 0.85,
+                amplitude_scale: 1.0,
+                seed_offset: 509.0,
+            },
+        ]
+    }
+}
+
+/// Complete physical configuration for the 3-cascade JONSWAP/Hasselmann IFFT ocean solver.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IfftOceanConfig {
+    /// Per-cascade FFT resolution (`64`, `128`, or `256`; default `128`).
+    pub grid_size: IfftGridSize,
+    /// Wind speed at 10 m reference height `U_10` in m/s (default `14.0`).
+    pub wind_speed_mps: f32,
+    /// Wind propagation direction in radians on the XZ plane (default `0.45`).
+    pub wind_dir_rad: f32,
+    /// Wind fetch distance in kilometers (default `120.0`).
+    pub fetch_km: f32,
+    /// Swell elongation factor in `[0.0, 1.0]` for Hasselmann directional narrowing (default `0.35`).
+    pub swell_factor: f32,
+    /// Global choppiness multiplier combined with each cascade's `choppiness` (default `1.0`).
+    pub choppiness: f32,
+    /// Jacobian foam onset threshold (`foam = clamp(max(prev * decay, threshold - J), 0, 1)`).
+    pub foam_threshold: f32,
+    /// Exponential temporal foam decay rate in `1/s` (default `0.85`).
+    pub foam_decay_rate: f32,
+    /// Mean ocean depth in meters for finite-depth dispersion `omega = sqrt(g * k * tanh(k * d))`.
+    pub depth_m: f32,
+    /// JONSWAP peak-enhancement factor `gamma` (standard `3.3`).
+    pub jonswap_gamma: f32,
+    /// Gravitational acceleration in m/s^2 (default `9.81`).
+    pub gravity: f32,
+    /// Three non-harmonic cascade definitions.
+    pub cascades: [IfftCascadeParams; IFFT_CASCADE_COUNT],
+}
+
+impl Default for IfftOceanConfig {
+    fn default() -> Self {
+        Self {
+            grid_size: IfftGridSize::Size128,
+            wind_speed_mps: 14.0,
+            wind_dir_rad: 0.45,
+            fetch_km: 120.0,
+            swell_factor: 0.35,
+            choppiness: 1.0,
+            foam_threshold: 0.85,
+            foam_decay_rate: 0.85,
+            depth_m: 120.0,
+            jonswap_gamma: 3.3,
+            gravity: IFFT_OCEAN_GRAVITY,
+            cascades: IfftCascadeParams::default_three_cascades(),
+        }
+    }
+}
+
+impl IfftOceanConfig {
+    /// Pack into a 16-byte-aligned GPU uniform block (`160` bytes).
+    #[must_use]
+    pub fn to_gpu_uniforms(&self, time_secs: f32, dt_secs: f32) -> GpuIfftOceanUniforms {
+        let mut gpu_cascades = [GpuIfftCascadeParams::zeroed(); IFFT_CASCADE_COUNT];
+        for (dst, src) in gpu_cascades.iter_mut().zip(self.cascades.iter()) {
+            *dst = GpuIfftCascadeParams {
+                length_k_chop: [
+                    src.patch_length_m.max(1.0),
+                    src.k_min.max(0.0),
+                    src.k_max.max(src.k_min + 1e-4),
+                    (src.choppiness * self.choppiness).max(0.0),
+                ],
+                scale_seed_pad: [src.amplitude_scale.max(0.0), src.seed_offset, 0.0, 0.0],
+            };
+        }
+
+        GpuIfftOceanUniforms {
+            grid: [
+                self.grid_size.as_u32(),
+                self.grid_size.log2_n(),
+                IFFT_CASCADE_COUNT as u32,
+                0,
+            ],
+            wind_fetch_swell: [
+                self.wind_speed_mps.max(0.5),
+                self.wind_dir_rad,
+                (self.fetch_km * 1000.0).max(100.0),
+                self.swell_factor.clamp(0.0, 1.0),
+            ],
+            env_foam: [
+                self.depth_m.max(0.5),
+                self.gravity.max(0.1),
+                self.foam_threshold,
+                self.foam_decay_rate.max(0.0),
+            ],
+            time_gamma: [
+                time_secs,
+                dt_secs.max(0.0),
+                self.jonswap_gamma.clamp(1.0, 7.0),
+                0.0,
+            ],
+            cascades: gpu_cascades,
+        }
+    }
+}
+
+/// GPU-packed per-cascade spectral parameters (`32` bytes, 16-byte aligned).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct GpuIfftCascadeParams {
+    /// `[patch_length_m, k_min, k_max, effective_choppiness]`
+    pub length_k_chop: [f32; 4],
+    /// `[amplitude_scale, seed_offset, 0.0, 0.0]`
+    pub scale_seed_pad: [f32; 4],
+}
+
+/// GPU-packed uniform buffer for all 4 IFFT ocean compute stages (`160` bytes, 16-byte aligned).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct GpuIfftOceanUniforms {
+    /// `[grid_size, log2_n, cascade_count, flags]`
+    pub grid: [u32; 4],
+    /// `[wind_speed_mps, wind_dir_rad, fetch_m, swell_factor]`
+    pub wind_fetch_swell: [f32; 4],
+    /// `[depth_m, gravity, foam_threshold, foam_decay_rate]`
+    pub env_foam: [f32; 4],
+    /// `[time_secs, dt_secs, jonswap_gamma, 0.0]`
+    pub time_gamma: [f32; 4],
+    /// Per-cascade spectral parameters.
+    pub cascades: [GpuIfftCascadeParams; IFFT_CASCADE_COUNT],
+}
+
+// ============================================================================
+// 2. CPU Reference Math (JONSWAP, Hasselmann, Finite-Depth Dispersion, Stockham)
+// ============================================================================
+
+/// Finite-depth gravity-wave dispersion relation:
+/// `omega = sqrt(g * k * tanh(k * depth))` and group velocity `d(omega)/dk`.
+#[must_use]
+pub fn finite_depth_dispersion(k: f32, depth_m: f32, gravity: f32) -> (f32, f32) {
+    let k_safe = k.max(1e-6);
+    let g = gravity.max(0.1);
+    let d = depth_m.max(0.5);
+    let kd = (k_safe * d).min(20.0);
+    let th = kd.tanh();
+    let omega = (g * k_safe * th).sqrt().max(1e-6);
+    let sech = 1.0 / kd.cosh();
+    let d_omega_dk = g * (th + kd * sech * sech) / (2.0 * omega);
+    (omega, d_omega_dk)
+}
+
+/// JONSWAP peak angular frequency `omega_p` (rad/s) for wind speed `U_10` (m/s) and fetch `F` (m).
+#[must_use]
+pub fn jonswap_peak_omega(wind_speed_mps: f32, fetch_m: f32, gravity: f32) -> f32 {
+    let u = wind_speed_mps.max(0.5);
+    let f = fetch_m.max(100.0);
+    let g = gravity.max(0.1);
+    22.0 * ((g * g) / (u * f)).powf(1.0 / 3.0)
+}
+
+/// 1D JONSWAP wave energy density `S_JONSWAP(omega)` (m^2 s / rad), always `>= 0.0`.
+#[must_use]
+pub fn jonswap_spectrum(
+    omega: f32,
+    wind_speed_mps: f32,
+    fetch_m: f32,
+    jonswap_gamma: f32,
+    gravity: f32,
+) -> f32 {
+    if omega <= 1e-5 {
+        return 0.0;
+    }
+    let u = wind_speed_mps.max(0.5);
+    let f = fetch_m.max(100.0);
+    let g = gravity.max(0.1);
+    let gamma = jonswap_gamma.clamp(1.0, 7.0);
+
+    let alpha = (0.076 * ((u * u) / (f * g)).powf(0.22)).clamp(0.001, 0.12);
+    let omega_p = jonswap_peak_omega(u, f, g);
+    let sigma = if omega <= omega_p { 0.07 } else { 0.09 };
+
+    let rel = (omega - omega_p) / (sigma * omega_p);
+    let peak_exp = (-0.5 * rel * rel).exp();
+    let pm_exp = (-1.25 * (omega_p / omega).powi(4)).exp();
+
+    let omega5 = omega * omega * omega * omega * omega;
+    let s = (alpha * g * g / omega5) * pm_exp * gamma.powf(peak_exp);
+    if s.is_finite() && s > 0.0 {
+        s
+    } else {
+        0.0
+    }
+}
+
+/// TMA shallow-water attenuation factor `Phi(omega, depth)` in `[0.0, 1.0]`.
+#[must_use]
+pub fn tma_depth_attenuation(omega: f32, depth_m: f32, gravity: f32) -> f32 {
+    let omega_h = omega * (depth_m.max(0.5) / gravity.max(0.1)).sqrt();
+    if omega_h <= 1.0 {
+        0.5 * omega_h * omega_h
+    } else if omega_h < 2.0 {
+        let t = 2.0 - omega_h;
+        1.0 - 0.5 * t * t
+    } else {
+        1.0
+    }
+}
+
+/// Hasselmann (1980) cosine-2s directional spreading function `D(theta, omega)` with swell narrowing.
+#[must_use]
+pub fn hasselmann_directional_spread(
+    theta_rel: f32,
+    omega: f32,
+    omega_p: f32,
+    wind_speed_mps: f32,
+    swell_factor: f32,
+    gravity: f32,
+) -> f32 {
+    let u = wind_speed_mps.max(0.5);
+    let g = gravity.max(0.1);
+    let ratio = (omega / omega_p.max(1e-5)).max(1e-4);
+
+    let s_base = if ratio < 1.0 {
+        6.97 * ratio.powf(4.06)
+    } else {
+        let exp_term = -2.33 - 1.45 * ((u * omega_p / g) - 1.17);
+        9.77 * ratio.powf(exp_term.clamp(-8.0, -0.5))
+    };
+
+    let sw = swell_factor.clamp(0.0, 1.0);
+    let s_swell = 16.0 * (1.0 / ratio).tanh() * sw * sw;
+    let s = (s_base + s_swell).clamp(0.5, 64.0);
+
+    // Accurate normalization Q(s) = Gamma(s + 1) / (2 * sqrt(pi) * Gamma(s + 0.5))
+    let q_s = (0.5 / PI.sqrt()) * (s + 0.25 + 1.0 / (32.0 * (s + 0.5))).sqrt();
+    let c = (0.5 * theta_rel).cos().abs();
+    q_s * c.powf(2.0 * s)
+}
+
+/// Reference 1D Radix-2 Stockham auto-sort inverse FFT on CPU (unnormalized, `+i 2pi k n / N`).
+///
+/// Mirrors the exact butterfly indexing of `cs_stockham_ifft_horizontal` / `cs_stockham_ifft_vertical`.
+#[must_use]
+pub fn stockham_ifft_1d_cpu(input: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    let n = input.len();
+    assert!(n.is_power_of_two() && n >= 2, "FFT length must be a power of 2 >= 2");
+    let log2_n = n.trailing_zeros();
+    let half_n = n >> 1;
+
+    let mut ping = input.to_vec();
+    let mut pong = vec![[0.0_f32; 2]; n];
+
+    for stage in 0..log2_n {
+        let m = 1usize << stage;
+        let (src, dst) = if stage.is_multiple_of(2) {
+            (&ping, &mut pong)
+        } else {
+            (&pong, &mut ping)
+        };
+
+        for tid in 0..half_n {
+            let j = tid & (m - 1);
+            let k = tid >> stage;
+            let in0 = tid;
+            let in1 = tid + half_n;
+            let out0 = (k << (stage + 1)) + j;
+            let out1 = out0 + m;
+
+            let angle = PI * (j as f32) / (m as f32);
+            let (sin_a, cos_a) = angle.sin_cos();
+
+            let u = src[in0];
+            let v_raw = src[in1];
+            let v = [
+                v_raw[0] * cos_a - v_raw[1] * sin_a,
+                v_raw[0] * sin_a + v_raw[1] * cos_a,
+            ];
+
+            dst[out0] = [u[0] + v[0], u[1] + v[1]];
+            dst[out1] = [u[0] - v[0], u[1] - v[1]];
+        }
+    }
+
+    if log2_n.is_multiple_of(2) {
+        ping
+    } else {
+        pong
+    }
+}
+
+/// Exact `O(N^2)` 1D inverse DFT (`sum_k X[k] * exp(+i 2pi k n / N)`) for verification.
+#[must_use]
+pub fn exact_dft_1d_inverse_cpu(input: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    let n = input.len();
+    let mut out = vec![[0.0_f32; 2]; n];
+    for (idx_n, dst) in out.iter_mut().enumerate() {
+        let mut re = 0.0_f64;
+        let mut im = 0.0_f64;
+        for (idx_k, &[x_re, x_im]) in input.iter().enumerate() {
+            let angle =
+                (std::f64::consts::TAU * (idx_k as f64) * (idx_n as f64)) / (n as f64);
+            let (sin_a, cos_a) = angle.sin_cos();
+            re += (x_re as f64) * cos_a - (x_im as f64) * sin_a;
+            im += (x_re as f64) * sin_a + (x_im as f64) * cos_a;
+        }
+        *dst = [re as f32, im as f32];
+    }
+    out
+}
+
+// ============================================================================
+// 3. WGSL Compute Shaders (4-Pass 3-Cascade JONSWAP Stockham IFFT Pipeline)
+// ============================================================================
+
+/// Complete WGSL source for the 4-pass 3-cascade JONSWAP/Hasselmann Stockham Radix-2 IFFT ocean.
+///
+/// Entry points:
+/// 1. `cs_init_h0_spectrum` — Box-Muller Gaussian `h0(k)` weighted by JONSWAP + Hasselmann + TMA.
+/// 2. `cs_time_evolve_spectrum` — Finite-depth dispersion `exp(i*omega*t)` + 8-field Hermitian packing.
+/// 3. `cs_stockham_ifft_horizontal` — Shared-memory Radix-2 Stockham row IFFT (2 complex per `vec4`).
+/// 4. `cs_stockham_ifft_vertical` — Shared-memory Radix-2 Stockham column IFFT (2 complex per `vec4`).
+/// 5. `cs_merge_displacement_normal_foam` — Sign shift `(-1)^(x+y)`, exact normals, Jacobian foam.
+pub const IFFT_OCEAN_WGSL: &str = r#"
+const PI: f32 = 3.14159265358979323846;
+const TAU: f32 = 6.28318530717958647692;
+const MAX_FFT_SIZE: u32 = 256u;
+
+struct CascadeParams {
+    length_k_chop: vec4<f32>,
+    scale_seed_pad: vec4<f32>,
+}
+
+struct OceanUniforms {
+    grid: vec4<u32>,
+    wind_fetch_swell: vec4<f32>,
+    env_foam: vec4<f32>,
+    time_gamma: vec4<f32>,
+    cascades: array<CascadeParams, 3>,
+}
+
+@group(0) @binding(0) var<uniform> params: OceanUniforms;
+
+// Pass 1 output / Pass 2 input: (h0.re, h0.im, omega, k_len)
+@group(0) @binding(1) var<storage, read_write> h0_spectrum_rw: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> h0_spectrum_ro: array<vec4<f32>>;
+
+// Pass 2 output: 6 packed slices (2 per cascade) of vec4<f32> = 2 complex numbers
+@group(0) @binding(3) var<storage, read_write> spectrum_packed_rw: array<vec4<f32>>;
+
+// Pass 3a & 3b ping-pong buffers
+@group(0) @binding(4) var<storage, read> fft_in: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read_write> fft_out: array<vec4<f32>>;
+
+// Pass 4 inputs & outputs
+@group(0) @binding(6) var<storage, read> spectrum_final_ro: array<vec4<f32>>;
+@group(0) @binding(7) var<storage, read_write> foam_state: array<f32>;
+@group(0) @binding(8) var<storage, read_write> displacement_buf: array<vec4<f32>>;
+@group(0) @binding(9) var<storage, read_write> normal_foam_buf: array<vec4<f32>>;
+@group(0) @binding(10) var displacement_tex: texture_storage_2d_array<rgba16float, write>;
+@group(0) @binding(11) var normal_foam_tex: texture_storage_2d_array<rgba16float, write>;
+
+// Shared memory for Radix-2 Stockham IFFT (8 KB total; fits all Metal/Vulkan/WebGPU limits)
+var<workgroup> s_ping: array<vec4<f32>, 256>;
+var<workgroup> s_pong: array<vec4<f32>, 256>;
+
+fn pcg_hash(v_in: u32) -> u32 {
+    let state = v_in * 747796405u + 2891336453u;
+    let word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+fn rand_uniform01(seed: u32) -> f32 {
+    return (f32(pcg_hash(seed)) + 0.5) * (1.0 / 4294967296.0);
+}
+
+fn box_muller_gaussian(x: u32, y: u32, cascade: u32, seed_offset: f32) -> vec2<f32> {
+    let base = (x + 1u) * 1973u + (y + 1u) * 9277u + (cascade + 1u) * 26699u + u32(seed_offset) * 104729u;
+    let u1 = clamp(rand_uniform01(base), 1e-6, 1.0 - 1e-6);
+    let u2 = rand_uniform01(base ^ 0x9e3779b9u);
+    let r = sqrt(-2.0 * log(u1));
+    let phi = TAU * u2;
+    return vec2<f32>(r * cos(phi), r * sin(phi));
+}
+
+fn c_mul(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
+}
+
+fn c_conj(a: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(a.x, -a.y);
+}
+
+// Multiply a complex number by +i: i * (a + i b) = (-b, a)
+fn c_mul_i(a: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(-a.y, a.x);
+}
+
+fn jonswap_eval(omega: f32, wind_u: f32, fetch_m: f32, gamma: f32, g: f32) -> f32 {
+    if (omega <= 1e-5) {
+        return 0.0;
+    }
+    let alpha = clamp(0.076 * pow((wind_u * wind_u) / (fetch_m * g), 0.22), 0.001, 0.12);
+    let omega_p = 22.0 * pow((g * g) / (wind_u * fetch_m), 1.0 / 3.0);
+    let sigma = select(0.09, 0.07, omega <= omega_p);
+    let rel = (omega - omega_p) / (sigma * omega_p);
+    let peak_exp = exp(-0.5 * rel * rel);
+    let r = omega_p / omega;
+    let r2 = r * r;
+    let pm_exp = exp(-1.25 * r2 * r2);
+    let omega2 = omega * omega;
+    let omega5 = omega2 * omega2 * omega;
+    return max((alpha * g * g / omega5) * pm_exp * pow(gamma, peak_exp), 0.0);
+}
+
+fn tma_attenuation(omega: f32, depth_m: f32, g: f32) -> f32 {
+    let omega_h = omega * sqrt(depth_m / g);
+    if (omega_h <= 1.0) {
+        return 0.5 * omega_h * omega_h;
+    }
+    if (omega_h < 2.0) {
+        let t = 2.0 - omega_h;
+        return 1.0 - 0.5 * t * t;
+    }
+    return 1.0;
+}
+
+fn hasselmann_spread(theta_rel: f32, omega: f32, omega_p: f32, wind_u: f32, swell: f32, g: f32) -> f32 {
+    let ratio = max(omega / max(omega_p, 1e-5), 1e-4);
+    var s_base: f32;
+    if (ratio < 1.0) {
+        s_base = 6.97 * pow(ratio, 4.06);
+    } else {
+        let exp_term = clamp(-2.33 - 1.45 * ((wind_u * omega_p / g) - 1.17), -8.0, -0.5);
+        s_base = 9.77 * pow(ratio, exp_term);
+    }
+    let s_swell = 16.0 * tanh(1.0 / ratio) * swell * swell;
+    let s = clamp(s_base + s_swell, 0.5, 64.0);
+    let q_s = (0.5 / sqrt(PI)) * sqrt(s + 0.25 + 1.0 / (32.0 * (s + 0.5)));
+    let c = abs(cos(0.5 * theta_rel));
+    return q_s * pow(c, 2.0 * s);
+}
+
+// ============================================================================
+// Pass 1: Initialize Stationary JONSWAP + Hasselmann h0(k) Spectrum
+// ============================================================================
+@compute @workgroup_size(8, 8, 1)
+fn cs_init_h0_spectrum(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let n = params.grid.x;
+    let cascade = gid.z;
+    if (gid.x >= n || gid.y >= n || cascade >= params.grid.z) {
+        return;
+    }
+
+    let c = params.cascades[cascade];
+    let patch_len = c.length_k_chop.x;
+    let k_min = c.length_k_chop.y;
+    let k_max = c.length_k_chop.z;
+    let amp_scale = c.scale_seed_pad.x;
+    let seed_offset = c.scale_seed_pad.y;
+
+    let half_n = i32(n / 2u);
+    let nx = f32(i32(gid.x) - half_n);
+    let nz = f32(i32(gid.y) - half_n);
+    let dk = TAU / patch_len;
+    let kx = nx * dk;
+    let kz = nz * dk;
+    let k_len = sqrt(kx * kx + kz * kz);
+
+    let idx = cascade * n * n + gid.y * n + gid.x;
+
+    // Exclude DC and frequencies outside this cascade's non-overlapping [k_min, k_max) band
+    if (k_len < max(k_min, 1e-5) || k_len >= k_max) {
+        h0_spectrum_rw[idx] = vec4<f32>(0.0, 0.0, 0.0, k_len);
+        return;
+    }
+
+    let wind_u = params.wind_fetch_swell.x;
+    let wind_dir = params.wind_fetch_swell.y;
+    let fetch_m = params.wind_fetch_swell.z;
+    let swell = params.wind_fetch_swell.w;
+    let depth_m = params.env_foam.x;
+    let g = params.env_foam.y;
+    let gamma = params.time_gamma.z;
+
+    // Finite-depth dispersion: omega = sqrt(g * k * tanh(k * depth))
+    let kd = min(k_len * depth_m, 20.0);
+    let th = tanh(kd);
+    let omega = max(sqrt(g * k_len * th), 1e-5);
+    let ch = cosh(kd);
+    let sech2 = 1.0 / (ch * ch);
+    let d_omega_dk = g * (th + kd * sech2) / (2.0 * omega);
+
+    let omega_p = 22.0 * pow((g * g) / (wind_u * fetch_m), 1.0 / 3.0);
+    let s_1d = jonswap_eval(omega, wind_u, fetch_m, gamma, g) * tma_attenuation(omega, depth_m, g);
+
+    let theta_k = atan2(kz, kx);
+    let theta_rel = theta_k - wind_dir;
+    let d_dir = hasselmann_spread(theta_rel, omega, omega_p, wind_u, swell, g);
+
+    // 2D wavenumber spectral density S(k) = S(omega) * D(theta) * (d_omega / dk) / k
+    let s_2d = max(s_1d * d_dir * (d_omega_dk / k_len), 0.0);
+    let amp = amp_scale * sqrt(0.5 * s_2d) * dk;
+    let gauss = box_muller_gaussian(gid.x, gid.y, cascade, seed_offset);
+
+    h0_spectrum_rw[idx] = vec4<f32>(gauss.x * amp, gauss.y * amp, omega, k_len);
+}
+
+// ============================================================================
+// Pass 2: Time-Evolve Spectrum & Pack 8 Hermitian Fields into 2 vec4<f32> Slices
+// ============================================================================
+@compute @workgroup_size(8, 8, 1)
+fn cs_time_evolve_spectrum(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let n = params.grid.x;
+    let cascade = gid.z;
+    if (gid.x >= n || gid.y >= n || cascade >= params.grid.z) {
+        return;
+    }
+
+    let n2 = n * n;
+    let base_c = cascade * n2;
+    let idx = base_c + gid.y * n + gid.x;
+    let cx = (n - gid.x) % n;
+    let cy = (n - gid.y) % n;
+    let conj_idx = base_c + cy * n + cx;
+
+    let h0_pos = h0_spectrum_ro[idx];
+    let h0_neg = h0_spectrum_ro[conj_idx];
+
+    let omega = h0_pos.z;
+    let t = params.time_gamma.x;
+    let phase = omega * t;
+    let exp_pos = vec2<f32>(cos(phase), sin(phase));
+    let exp_neg = vec2<f32>(exp_pos.x, -exp_pos.y);
+
+    // Conjugate-symmetric height spectrum h(k, t) = h0(k) e^(i*w*t) + conj(h0(-k)) e^(-i*w*t)
+    let h_k = c_mul(h0_pos.xy, exp_pos) + c_mul(c_conj(h0_neg.xy), exp_neg);
+
+    let patch_len = params.cascades[cascade].length_k_chop.x;
+    let half_n = i32(n / 2u);
+    let dk = TAU / patch_len;
+    let kx = f32(i32(gid.x) - half_n) * dk;
+    let kz = f32(i32(gid.y) - half_n) * dk;
+    let k_len = sqrt(kx * kx + kz * kz);
+    let inv_k = select(0.0, 1.0 / k_len, k_len > 1e-6);
+
+    // Horizontal displacements: +i * (k_a / k) * h(k, t) gives pinched crests (dDx/dx < 0 at crests)
+    let ih = c_mul_i(h_k);
+    let dx_k = ih * (kx * inv_k);
+    let dz_k = ih * (kz * inv_k);
+
+    // Analytical height slopes: i * k_a * h(k, t)
+    let dh_dx_k = ih * kx;
+    let dh_dz_k = ih * kz;
+
+    // Horizontal displacement derivatives for exact Jacobian: -(k_a * k_b / k) * h(k, t)
+    let ddx_dx_k = h_k * (-(kx * kx) * inv_k);
+    let ddz_dz_k = h_k * (-(kz * kz) * inv_k);
+    let ddx_dz_k = h_k * (-(kx * kz) * inv_k);
+
+    // Pack 2 Hermitian-symmetric real fields per complex number: C = A + i * B -> IFFT(C) = A_real + i * B_real
+    let packed_h_dx = h_k + c_mul_i(dx_k);
+    let packed_dz_dhx = dz_k + c_mul_i(dh_dx_k);
+    let packed_dhz_ddxx = dh_dz_k + c_mul_i(ddx_dx_k);
+    let packed_ddzz_ddxz = ddz_dz_k + c_mul_i(ddx_dz_k);
+
+    let slice0 = (cascade * 2u) * n2 + gid.y * n + gid.x;
+    let slice1 = (cascade * 2u + 1u) * n2 + gid.y * n + gid.x;
+    spectrum_packed_rw[slice0] = vec4<f32>(packed_h_dx, packed_dz_dhx);
+    spectrum_packed_rw[slice1] = vec4<f32>(packed_dhz_ddxx, packed_ddzz_ddxz);
+}
+
+// ============================================================================
+// Pass 3a & 3b: Workgroup Shared-Memory Radix-2 Stockham Auto-Sort IFFT
+// ============================================================================
+fn stockham_stage_butterfly(tid: u32, stage: u32, half_n: u32, read_from_ping: bool) {
+    if (tid < half_n) {
+        let m = 1u << stage;
+        let j = tid & (m - 1u);
+        let k = tid >> stage;
+        let in0 = tid;
+        let in1 = tid + half_n;
+        let out0 = (k << (stage + 1u)) + j;
+        let out1 = out0 + m;
+
+        let angle = PI * f32(j) / f32(m);
+        let w = vec2<f32>(cos(angle), sin(angle));
+
+        var u: vec4<f32>;
+        var v_raw: vec4<f32>;
+        if (read_from_ping) {
+            u = s_ping[in0];
+            v_raw = s_ping[in1];
+        } else {
+            u = s_pong[in0];
+            v_raw = s_pong[in1];
+        }
+
+        let v = vec4<f32>(c_mul(v_raw.xy, w), c_mul(v_raw.zw, w));
+        if (read_from_ping) {
+            s_pong[out0] = u + v;
+            s_pong[out1] = u - v;
+        } else {
+            s_ping[out0] = u + v;
+            s_ping[out1] = u - v;
+        }
+    }
+}
+
+@compute @workgroup_size(128, 1, 1)
+fn cs_stockham_ifft_horizontal(
+    @builtin(local_invocation_id) lid: vec3<u32>,
+    @builtin(workgroup_id) wid: vec3<u32>,
+) {
+    let n = params.grid.x;
+    let log2_n = params.grid.y;
+    let half_n = n >> 1u;
+    let tid = lid.x;
+    let row = wid.y;
+    let slice = wid.z;
+    let base = slice * n * n + row * n;
+
+    if (tid < n) {
+        s_ping[tid] = fft_in[base + tid];
+    }
+    if (n > 128u && (tid + 128u) < n) {
+        s_ping[tid + 128u] = fft_in[base + tid + 128u];
+    }
+    workgroupBarrier();
+
+    for (var stage: u32 = 0u; stage < log2_n; stage = stage + 1u) {
+        stockham_stage_butterfly(tid, stage, half_n, (stage & 1u) == 0u);
+        workgroupBarrier();
+    }
+
+    let result_in_ping = (log2_n & 1u) == 0u;
+    if (tid < n) {
+        fft_out[base + tid] = select(s_pong[tid], s_ping[tid], result_in_ping);
+    }
+    if (n > 128u && (tid + 128u) < n) {
+        fft_out[base + tid + 128u] = select(s_pong[tid + 128u], s_ping[tid + 128u], result_in_ping);
+    }
+}
+
+@compute @workgroup_size(128, 1, 1)
+fn cs_stockham_ifft_vertical(
+    @builtin(local_invocation_id) lid: vec3<u32>,
+    @builtin(workgroup_id) wid: vec3<u32>,
+) {
+    let n = params.grid.x;
+    let log2_n = params.grid.y;
+    let half_n = n >> 1u;
+    let tid = lid.x;
+    let col = wid.x;
+    let slice = wid.z;
+    let slice_base = slice * n * n;
+
+    if (tid < n) {
+        s_ping[tid] = fft_in[slice_base + tid * n + col];
+    }
+    if (n > 128u && (tid + 128u) < n) {
+        s_ping[tid + 128u] = fft_in[slice_base + (tid + 128u) * n + col];
+    }
+    workgroupBarrier();
+
+    for (var stage: u32 = 0u; stage < log2_n; stage = stage + 1u) {
+        stockham_stage_butterfly(tid, stage, half_n, (stage & 1u) == 0u);
+        workgroupBarrier();
+    }
+
+    let result_in_ping = (log2_n & 1u) == 0u;
+    if (tid < n) {
+        fft_out[slice_base + tid * n + col] = select(s_pong[tid], s_ping[tid], result_in_ping);
+    }
+    if (n > 128u && (tid + 128u) < n) {
+        fft_out[slice_base + (tid + 128u) * n + col] =
+            select(s_pong[tid + 128u], s_ping[tid + 128u], result_in_ping);
+    }
+}
+
+// ============================================================================
+// Pass 4: Sign Shift, Exact Displacement, Analytical Normal & Jacobian Foam
+// ============================================================================
+@compute @workgroup_size(8, 8, 1)
+fn cs_merge_displacement_normal_foam(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let n = params.grid.x;
+    let cascade = gid.z;
+    if (gid.x >= n || gid.y >= n || cascade >= params.grid.z) {
+        return;
+    }
+
+    let n2 = n * n;
+    let local_idx = gid.y * n + gid.x;
+    let slice0_idx = (cascade * 2u) * n2 + local_idx;
+    let slice1_idx = (cascade * 2u + 1u) * n2 + local_idx;
+
+    // Centered-frequency sign shift (-1)^(x + y)
+    let sign = select(1.0, -1.0, ((gid.x + gid.y) & 1u) != 0u);
+    let ab = spectrum_final_ro[slice0_idx] * sign;
+    let cd = spectrum_final_ro[slice1_idx] * sign;
+
+    let h = ab.x;
+    let dx = ab.y;
+    let dz = ab.z;
+    let dh_dx = ab.w;
+
+    let dh_dz = cd.x;
+    let ddx_dx = cd.y;
+    let ddz_dz = cd.z;
+    let ddx_dz = cd.w;
+
+    let lambda = params.cascades[cascade].length_k_chop.w;
+    let foam_threshold = params.env_foam.z;
+    let foam_decay_rate = params.env_foam.w;
+    let dt = params.time_gamma.y;
+
+    // Exact Jacobian determinant J = (1 + lambda * dDx/dx) * (1 + lambda * dDz/dz) - (lambda * dDx/dz)^2
+    let jxx = 1.0 + lambda * ddx_dx;
+    let jzz = 1.0 + lambda * ddz_dz;
+    let jxz = lambda * ddx_dz;
+    let jacobian = jxx * jzz - jxz * jxz;
+
+    // Exact analytical surface normal: normalize(-dH/dx, 1.0, -dH/dz)
+    let normal = normalize(vec3<f32>(-dh_dx, 1.0, -dh_dz));
+
+    // Temporal Jacobian folding foam accumulation
+    let out_idx = cascade * n2 + local_idx;
+    let prev_foam = foam_state[out_idx];
+    let decay = exp(-foam_decay_rate * dt);
+    let foam = clamp(max(prev_foam * decay, foam_threshold - jacobian), 0.0, 1.0);
+    foam_state[out_idx] = foam;
+
+    let disp_val = vec4<f32>(lambda * dx, h, lambda * dz, jacobian);
+    let nf_val = vec4<f32>(normal, foam);
+
+    displacement_buf[out_idx] = disp_val;
+    normal_foam_buf[out_idx] = nf_val;
+
+    let coord = vec2<i32>(i32(gid.x), i32(gid.y));
+    textureStore(displacement_tex, coord, i32(cascade), disp_val);
+    textureStore(normal_foam_tex, coord, i32(cascade), nf_val);
+}
+"#;
+
+// ============================================================================
+// 4. Hardware `wgpu 30` 3-Cascade IFFT Ocean Pipeline
+// ============================================================================
+
+/// CPU readback snapshot of all 3 cascades from [`IfftOceanGpu`].
+#[derive(Clone, Debug)]
+pub struct IfftOceanReadback {
+    /// Grid dimension `N` per cascade.
+    pub grid_size: u32,
+    /// `3 * N * N` displacement entries `[lambda*Dx, H, lambda*Dz, Jacobian]`.
+    pub displacement: Vec<[f32; 4]>,
+    /// `3 * N * N` normal/foam entries `[Nx, Ny, Nz, foam]`.
+    pub normal_foam: Vec<[f32; 4]>,
+}
+
+impl IfftOceanReadback {
+    /// Slice of displacement entries for cascade `0..3`.
+    #[must_use]
+    pub fn cascade_displacement(&self, cascade: usize) -> &[[f32; 4]] {
+        let n2 = (self.grid_size as usize) * (self.grid_size as usize);
+        let start = cascade * n2;
+        &self.displacement[start..start + n2]
+    }
+
+    /// Slice of normal/foam entries for cascade `0..3`.
+    #[must_use]
+    pub fn cascade_normal_foam(&self, cascade: usize) -> &[[f32; 4]] {
+        let n2 = (self.grid_size as usize) * (self.grid_size as usize);
+        let start = cascade * n2;
+        &self.normal_foam[start..start + n2]
+    }
+}
+
+fn bgl_uniform(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
+fn bgl_storage(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
+fn bgl_storage_tex_2d_array(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::StorageTexture {
+            access: wgpu::StorageTextureAccess::WriteOnly,
+            format: wgpu::TextureFormat::Rgba16Float,
+            view_dimension: wgpu::TextureViewDimension::D2Array,
+        },
+        count: None,
+    }
+}
+
+fn read_mapped_bytes(
+    device: &wgpu::Device,
+    buffer: &wgpu::Buffer,
+    byte_len: usize,
+) -> Result<Vec<u8>, RenderHardwareError> {
+    let slice = buffer.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |res| {
+        let _ = tx.send(res);
+    });
+    device.poll(wgpu::PollType::wait_indefinitely())?;
+    rx.recv()
+        .map_err(|_| RenderHardwareError::Execution("GPU readback channel closed".into()))??;
+    let mapped = slice
+        .get_mapped_range()
+        .map_err(|e| RenderHardwareError::Execution(format!("GPU buffer map failed: {e}")))?;
+    let out = mapped[..byte_len.min(mapped.len())].to_vec();
+    drop(mapped);
+    buffer.unmap();
+    Ok(out)
+}
+
+/// Persistent `wgpu 30` 3-cascade JONSWAP/Hasselmann Stockham IFFT ocean GPU pipeline.
+///
+/// Allocates all buffers and `Rgba16Float` `2DArray` textures once at creation time, runs
+/// [`Self::step_gpu`] or [`Self::encode_step`] with zero steady-state allocations, and exposes
+/// filterable displacement and normal/foam [`wgpu::TextureView`]s for direct scene shader binding.
+#[derive(Debug)]
+pub struct IfftOceanGpu {
+    config: IfftOceanConfig,
+    uniform_buf: wgpu::Buffer,
+    _h0_buf: wgpu::Buffer,
+    _spectrum_packed_buf: wgpu::Buffer,
+    _fft_temp_buf: wgpu::Buffer,
+    _foam_state_buf: wgpu::Buffer,
+    displacement_buf: wgpu::Buffer,
+    normal_foam_buf: wgpu::Buffer,
+    displacement_tex: wgpu::Texture,
+    normal_foam_tex: wgpu::Texture,
+    displacement_array_view: wgpu::TextureView,
+    normal_foam_array_view: wgpu::TextureView,
+    cascade_displacement_views: [wgpu::TextureView; IFFT_CASCADE_COUNT],
+    cascade_normal_foam_views: [wgpu::TextureView; IFFT_CASCADE_COUNT],
+    pipe_init_h0: wgpu::ComputePipeline,
+    pipe_time_evolve: wgpu::ComputePipeline,
+    pipe_ifft_horiz: wgpu::ComputePipeline,
+    pipe_ifft_vert: wgpu::ComputePipeline,
+    pipe_merge: wgpu::ComputePipeline,
+    bg_init_h0: wgpu::BindGroup,
+    bg_time_evolve: wgpu::BindGroup,
+    bg_ifft_horiz: wgpu::BindGroup,
+    bg_ifft_vert: wgpu::BindGroup,
+    bg_merge: wgpu::BindGroup,
+}
+
+impl IfftOceanGpu {
+    /// Allocate all GPU resources for the 3-cascade IFFT ocean and initialize the stationary
+    /// JONSWAP + Hasselmann `h0(k)` spectrum on the GPU.
+    #[must_use]
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, config: IfftOceanConfig) -> Self {
+        let n = config.grid_size.as_u32();
+        let n2 = config.grid_size.texels_per_cascade();
+        let total_texels = IFFT_CASCADE_COUNT * n2;
+        let packed_texels = IFFT_TOTAL_PACKED_SLICES * n2;
+
+        let uniforms = config.to_gpu_uniforms(0.0, 0.0);
+        let uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ifft_ocean_uniforms"),
+            contents: bytemuck::bytes_of(&uniforms),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+
+        let vec4_bytes = std::mem::size_of::<[f32; 4]>() as u64;
+        let f32_bytes = std::mem::size_of::<f32>() as u64;
+
+        let h0_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ifft_ocean_h0_spectrum"),
+            size: (total_texels as u64) * vec4_bytes,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let spectrum_packed_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ifft_ocean_spectrum_packed"),
+            size: (packed_texels as u64) * vec4_bytes,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let fft_temp_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ifft_ocean_fft_temp"),
+            size: (packed_texels as u64) * vec4_bytes,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let foam_state_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ifft_ocean_foam_state"),
+            contents: bytemuck::cast_slice(&vec![0.0_f32; total_texels]),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+        let displacement_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ifft_ocean_displacement_buf"),
+            size: (total_texels as u64) * vec4_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let normal_foam_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ifft_ocean_normal_foam_buf"),
+            size: (total_texels as u64) * vec4_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+
+        // Verify foam_state_buf byte size is exact
+        debug_assert_eq!(foam_state_buf.size(), (total_texels as u64) * f32_bytes);
+
+        let tex_extent = wgpu::Extent3d {
+            width: n,
+            height: n,
+            depth_or_array_layers: IFFT_CASCADE_COUNT as u32,
+        };
+        let displacement_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("ifft_ocean_displacement_tex"),
+            size: tex_extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let normal_foam_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("ifft_ocean_normal_foam_tex"),
+            size: tex_extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+
+        let array_view_desc = wgpu::TextureViewDescriptor {
+            label: Some("ifft_ocean_array_view"),
+            format: Some(wgpu::TextureFormat::Rgba16Float),
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            aspect: wgpu::TextureAspect::All,
+            base_mip_level: 0,
+            mip_level_count: Some(1),
+            base_array_layer: 0,
+            array_layer_count: Some(IFFT_CASCADE_COUNT as u32),
+            usage: None,
+        };
+        let displacement_array_view = displacement_tex.create_view(&array_view_desc);
+        let normal_foam_array_view = normal_foam_tex.create_view(&array_view_desc);
+
+        let make_layer_view = |tex: &wgpu::Texture, layer: u32| {
+            tex.create_view(&wgpu::TextureViewDescriptor {
+                label: Some("ifft_ocean_cascade_layer_view"),
+                format: Some(wgpu::TextureFormat::Rgba16Float),
+                dimension: Some(wgpu::TextureViewDimension::D2),
+                aspect: wgpu::TextureAspect::All,
+                base_mip_level: 0,
+                mip_level_count: Some(1),
+                base_array_layer: layer,
+                array_layer_count: Some(1),
+                usage: None,
+            })
+        };
+        let cascade_displacement_views = [
+            make_layer_view(&displacement_tex, 0),
+            make_layer_view(&displacement_tex, 1),
+            make_layer_view(&displacement_tex, 2),
+        ];
+        let cascade_normal_foam_views = [
+            make_layer_view(&normal_foam_tex, 0),
+            make_layer_view(&normal_foam_tex, 1),
+            make_layer_view(&normal_foam_tex, 2),
+        ];
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("ifft_ocean_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(IFFT_OCEAN_WGSL.into()),
+        });
+
+        // Pass 1: cs_init_h0_spectrum (bindings 0, 1)
+        let bgl_init_h0 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("ifft_ocean_bgl_init_h0"),
+            entries: &[bgl_uniform(0), bgl_storage(1, false)],
+        });
+        let pl_init_h0 = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("ifft_ocean_pl_init_h0"),
+            bind_group_layouts: &[Some(&bgl_init_h0)],
+            immediate_size: 0,
+        });
+        let pipe_init_h0 = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("cs_init_h0_spectrum"),
+            layout: Some(&pl_init_h0),
+            module: &shader,
+            entry_point: Some("cs_init_h0_spectrum"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let bg_init_h0 = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ifft_ocean_bg_init_h0"),
+            layout: &bgl_init_h0,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: h0_buf.as_entire_binding(),
+                },
+            ],
+        });
+
+        // Pass 2: cs_time_evolve_spectrum (bindings 0, 2, 3)
+        let bgl_time_evolve = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("ifft_ocean_bgl_time_evolve"),
+            entries: &[bgl_uniform(0), bgl_storage(2, true), bgl_storage(3, false)],
+        });
+        let pl_time_evolve = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("ifft_ocean_pl_time_evolve"),
+            bind_group_layouts: &[Some(&bgl_time_evolve)],
+            immediate_size: 0,
+        });
+        let pipe_time_evolve = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("cs_time_evolve_spectrum"),
+            layout: Some(&pl_time_evolve),
+            module: &shader,
+            entry_point: Some("cs_time_evolve_spectrum"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let bg_time_evolve = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ifft_ocean_bg_time_evolve"),
+            layout: &bgl_time_evolve,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: h0_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: spectrum_packed_buf.as_entire_binding(),
+                },
+            ],
+        });
+
+        // Pass 3a & 3b: Stockham Horizontal & Vertical IFFT (bindings 0, 4, 5)
+        let bgl_ifft = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("ifft_ocean_bgl_ifft"),
+            entries: &[bgl_uniform(0), bgl_storage(4, true), bgl_storage(5, false)],
+        });
+        let pl_ifft = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("ifft_ocean_pl_ifft"),
+            bind_group_layouts: &[Some(&bgl_ifft)],
+            immediate_size: 0,
+        });
+        let pipe_ifft_horiz = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("cs_stockham_ifft_horizontal"),
+            layout: Some(&pl_ifft),
+            module: &shader,
+            entry_point: Some("cs_stockham_ifft_horizontal"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let pipe_ifft_vert = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("cs_stockham_ifft_vertical"),
+            layout: Some(&pl_ifft),
+            module: &shader,
+            entry_point: Some("cs_stockham_ifft_vertical"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let bg_ifft_horiz = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ifft_ocean_bg_ifft_horiz"),
+            layout: &bgl_ifft,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: spectrum_packed_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: fft_temp_buf.as_entire_binding(),
+                },
+            ],
+        });
+        let bg_ifft_vert = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ifft_ocean_bg_ifft_vert"),
+            layout: &bgl_ifft,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: fft_temp_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: spectrum_packed_buf.as_entire_binding(),
+                },
+            ],
+        });
+
+        // Pass 4: cs_merge_displacement_normal_foam (bindings 0, 6, 7, 8, 9, 10, 11)
+        let bgl_merge = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("ifft_ocean_bgl_merge"),
+            entries: &[
+                bgl_uniform(0),
+                bgl_storage(6, true),
+                bgl_storage(7, false),
+                bgl_storage(8, false),
+                bgl_storage(9, false),
+                bgl_storage_tex_2d_array(10),
+                bgl_storage_tex_2d_array(11),
+            ],
+        });
+        let pl_merge = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("ifft_ocean_pl_merge"),
+            bind_group_layouts: &[Some(&bgl_merge)],
+            immediate_size: 0,
+        });
+        let pipe_merge = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("cs_merge_displacement_normal_foam"),
+            layout: Some(&pl_merge),
+            module: &shader,
+            entry_point: Some("cs_merge_displacement_normal_foam"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let bg_merge = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ifft_ocean_bg_merge"),
+            layout: &bgl_merge,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: spectrum_packed_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: foam_state_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: displacement_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: normal_foam_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 10,
+                    resource: wgpu::BindingResource::TextureView(&displacement_array_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: wgpu::BindingResource::TextureView(&normal_foam_array_view),
+                },
+            ],
+        });
+
+        let ocean = Self {
+            config,
+            uniform_buf,
+            _h0_buf: h0_buf,
+            _spectrum_packed_buf: spectrum_packed_buf,
+            _fft_temp_buf: fft_temp_buf,
+            _foam_state_buf: foam_state_buf,
+            displacement_buf,
+            normal_foam_buf,
+            displacement_tex,
+            normal_foam_tex,
+            displacement_array_view,
+            normal_foam_array_view,
+            cascade_displacement_views,
+            cascade_normal_foam_views,
+            pipe_init_h0,
+            pipe_time_evolve,
+            pipe_ifft_horiz,
+            pipe_ifft_vert,
+            pipe_merge,
+            bg_init_h0,
+            bg_time_evolve,
+            bg_ifft_horiz,
+            bg_ifft_vert,
+            bg_merge,
+        };
+        ocean.dispatch_init_h0(device, queue);
+        ocean
+    }
+
+    /// Recompute the stationary `h0(k)` JONSWAP + Hasselmann spectrum after changing wind,
+    /// fetch, swell, depth, or cascade parameters (keeping the allocated `grid_size`).
+    pub fn rebuild_h0_spectrum(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        mut new_config: IfftOceanConfig,
+    ) {
+        new_config.grid_size = self.config.grid_size;
+        self.config = new_config;
+        let uniforms = self.config.to_gpu_uniforms(0.0, 0.0);
+        queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
+        self.dispatch_init_h0(device, queue);
+    }
+
+    fn dispatch_init_h0(&self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let n = self.config.grid_size.as_u32();
+        let wg = n.div_ceil(8);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("ifft_ocean_init_h0_encoder"),
+        });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("cs_init_h0_spectrum_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.pipe_init_h0);
+            pass.set_bind_group(0, &self.bg_init_h0, &[]);
+            pass.dispatch_workgroups(wg, wg, IFFT_CASCADE_COUNT as u32);
+        }
+        queue.submit(Some(encoder.finish()));
+    }
+
+    /// Encode Passes 2 -> 3a -> 3b -> 4 into an existing [`wgpu::CommandEncoder`] with zero
+    /// steady-state allocations.
+    pub fn encode_step(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        queue: &wgpu::Queue,
+        time_secs: f32,
+        dt: f32,
+    ) {
+        let uniforms = self.config.to_gpu_uniforms(time_secs, dt);
+        queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
+
+        let n = self.config.grid_size.as_u32();
+        let wg8 = n.div_ceil(8);
+        let cascades = IFFT_CASCADE_COUNT as u32;
+        let slices = IFFT_TOTAL_PACKED_SLICES as u32;
+
+        // Pass 2: Time-evolve spectrum & pack 8 Hermitian fields into 6 vec4 slices
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("cs_time_evolve_spectrum_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.pipe_time_evolve);
+            pass.set_bind_group(0, &self.bg_time_evolve, &[]);
+            pass.dispatch_workgroups(wg8, wg8, cascades);
+        }
+
+        // Pass 3a: Horizontal shared-memory Radix-2 Stockham IFFT
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("cs_stockham_ifft_horizontal_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.pipe_ifft_horiz);
+            pass.set_bind_group(0, &self.bg_ifft_horiz, &[]);
+            pass.dispatch_workgroups(1, n, slices);
+        }
+
+        // Pass 3b: Vertical shared-memory Radix-2 Stockham IFFT
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("cs_stockham_ifft_vertical_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.pipe_ifft_vert);
+            pass.set_bind_group(0, &self.bg_ifft_vert, &[]);
+            pass.dispatch_workgroups(n, 1, slices);
+        }
+
+        // Pass 4: Sign shift, exact displacement, analytical normal & Jacobian foam
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("cs_merge_displacement_normal_foam_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.pipe_merge);
+            pass.set_bind_group(0, &self.bg_merge, &[]);
+            pass.dispatch_workgroups(wg8, wg8, cascades);
+        }
+    }
+
+    /// Execute one full 3-cascade IFFT ocean frame on the GPU with zero steady-state allocations.
+    pub fn step_gpu(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        time_secs: f32,
+        dt: f32,
+    ) {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("ifft_ocean_step_encoder"),
+        });
+        self.encode_step(&mut encoder, queue, time_secs, dt);
+        queue.submit(Some(encoder.finish()));
+    }
+
+    /// Current ocean configuration.
+    #[inline]
+    #[must_use]
+    pub const fn config(&self) -> &IfftOceanConfig {
+        &self.config
+    }
+
+    /// Per-cascade grid dimension `N`.
+    #[inline]
+    #[must_use]
+    pub const fn grid_size(&self) -> u32 {
+        self.config.grid_size.as_u32()
+    }
+
+    /// 3-layer `Rgba16Float` displacement texture (`[lambda*Dx, H, lambda*Dz, Jacobian]`).
+    #[inline]
+    #[must_use]
+    pub const fn displacement_texture(&self) -> &wgpu::Texture {
+        &self.displacement_tex
+    }
+
+    /// 3-layer `Rgba16Float` normal & foam texture (`[Nx, Ny, Nz, foam]`).
+    #[inline]
+    #[must_use]
+    pub const fn normal_foam_texture(&self) -> &wgpu::Texture {
+        &self.normal_foam_tex
+    }
+
+    /// `D2Array` `TextureView` (3 layers) of displacement + Jacobian for `hyper_land.rs` binding.
+    #[inline]
+    #[must_use]
+    pub const fn displacement_view(&self) -> &wgpu::TextureView {
+        &self.displacement_array_view
+    }
+
+    /// `D2Array` `TextureView` (3 layers) of analytical normal + foam for `hyper_land.rs` binding.
+    #[inline]
+    #[must_use]
+    pub const fn normal_foam_view(&self) -> &wgpu::TextureView {
+        &self.normal_foam_array_view
+    }
+
+    /// Single-cascade `D2` displacement `TextureView` (`cascade` in `0..3`).
+    #[inline]
+    #[must_use]
+    pub fn cascade_displacement_view(&self, cascade: usize) -> &wgpu::TextureView {
+        &self.cascade_displacement_views[cascade]
+    }
+
+    /// Single-cascade `D2` normal & foam `TextureView` (`cascade` in `0..3`).
+    #[inline]
+    #[must_use]
+    pub fn cascade_normal_foam_view(&self, cascade: usize) -> &wgpu::TextureView {
+        &self.cascade_normal_foam_views[cascade]
+    }
+
+    /// `f32` storage buffer holding `3 * N * N` `[lambda*Dx, H, lambda*Dz, Jacobian]` entries.
+    #[inline]
+    #[must_use]
+    pub const fn displacement_buffer(&self) -> &wgpu::Buffer {
+        &self.displacement_buf
+    }
+
+    /// `f32` storage buffer holding `3 * N * N` `[Nx, Ny, Nz, foam]` entries.
+    #[inline]
+    #[must_use]
+    pub const fn normal_foam_buffer(&self) -> &wgpu::Buffer {
+        &self.normal_foam_buf
+    }
+
+    /// Read back all 3 cascades' `f32` displacement and normal/foam buffers from the GPU.
+    pub fn readback_cascade_fields(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<IfftOceanReadback, RenderHardwareError> {
+        let byte_len = self.displacement_buf.size();
+        let staging_disp = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ifft_ocean_staging_disp"),
+            size: byte_len,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let staging_nf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ifft_ocean_staging_nf"),
+            size: byte_len,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("ifft_ocean_readback_encoder"),
+        });
+        encoder.copy_buffer_to_buffer(&self.displacement_buf, 0, &staging_disp, 0, byte_len);
+        encoder.copy_buffer_to_buffer(&self.normal_foam_buf, 0, &staging_nf, 0, byte_len);
+        queue.submit(Some(encoder.finish()));
+
+        let disp_raw = read_mapped_bytes(device, &staging_disp, byte_len as usize)?;
+        let nf_raw = read_mapped_bytes(device, &staging_nf, byte_len as usize)?;
+
+        let displacement: Vec<[f32; 4]> = bytemuck::cast_slice(&disp_raw).to_vec();
+        let normal_foam: Vec<[f32; 4]> = bytemuck::cast_slice(&nf_raw).to_vec();
+
+        Ok(IfftOceanReadback {
+            grid_size: self.config.grid_size.as_u32(),
+            displacement,
+            normal_foam,
+        })
+    }
+}
+
+// ============================================================================
+// 5. Verification Tests (CPU Math + Live Apple Silicon Metal `wgpu 30`)
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use std::f32::consts::TAU;
+    use std::time::Instant;
+
+    use super::*;
+    use crate::WgpuRenderDevice;
+
+    #[test]
+    fn jonswap_spectrum_peaks_near_peak_frequency_and_is_non_negative() {
+        let wind_u = 14.0_f32;
+        let fetch_m = 120_000.0_f32;
+        let gamma = 3.3_f32;
+        let g = IFFT_OCEAN_GRAVITY;
+        let omega_p = jonswap_peak_omega(wind_u, fetch_m, g);
+
+        let mut max_s = -1.0_f32;
+        let mut argmax_omega = 0.0_f32;
+        for step in 1..=2000 {
+            let omega = (step as f32) * 0.005;
+            let s = jonswap_spectrum(omega, wind_u, fetch_m, gamma, g);
+            assert!(
+                s.is_finite() && s >= 0.0,
+                "JONSWAP must be finite and non-negative at omega={omega}, got {s}"
+            );
+            if s > max_s {
+                max_s = s;
+                argmax_omega = omega;
+            }
+        }
+
+        assert!(max_s > 0.1, "JONSWAP peak energy too small: {max_s}");
+        assert!(
+            (argmax_omega - omega_p).abs() / omega_p < 0.03,
+            "JONSWAP peak omega={argmax_omega:.4} deviates from theoretical omega_p={omega_p:.4}"
+        );
+
+        // Verify directional spreading integrates to ~1.0 over [-pi, pi] and is non-negative
+        let samples = 1024;
+        let d_theta = TAU / (samples as f32);
+        let mut integral = 0.0_f32;
+        for i in 0..samples {
+            let theta = -PI + (i as f32 + 0.5) * d_theta;
+            let d = hasselmann_directional_spread(theta, omega_p, omega_p, wind_u, 0.35, g);
+            assert!(d.is_finite() && d >= 0.0);
+            integral += d * d_theta;
+        }
+        assert!(
+            (integral - 1.0).abs() < 0.02,
+            "Hasselmann directional spread must integrate to ~1.0, got {integral:.5}"
+        );
+
+        // Verify finite-depth dispersion approaches deep-water sqrt(g * k) for large depth
+        let (omega_deep, cg_deep) = finite_depth_dispersion(0.5, 500.0, g);
+        let expected_deep = (g * 0.5).sqrt();
+        assert!((omega_deep - expected_deep).abs() < 1e-4);
+        assert!((cg_deep - 0.5 * expected_deep / 0.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn stockham_ifft_1d_matches_exact_dft_on_cpu_and_gpu() {
+        for &grid_size in &[
+            IfftGridSize::Size64,
+            IfftGridSize::Size128,
+            IfftGridSize::Size256,
+        ] {
+            let n = grid_size.as_usize();
+            let mut input_a = Vec::with_capacity(n);
+            let mut input_b = Vec::with_capacity(n);
+            for k in 0..n {
+                let kf = k as f32;
+                input_a.push([(kf * 0.37).sin() * 0.8 + 0.1, (kf * 0.71).cos() * 0.6]);
+                input_b.push([(kf * 0.53).cos() * 0.5, (kf * 0.19).sin() * 0.9 - 0.2]);
+            }
+
+            let dft_a = exact_dft_1d_inverse_cpu(&input_a);
+            let dft_b = exact_dft_1d_inverse_cpu(&input_b);
+            let stockham_a = stockham_ifft_1d_cpu(&input_a);
+            let stockham_b = stockham_ifft_1d_cpu(&input_b);
+
+            let mut max_cpu_err = 0.0_f32;
+            for i in 0..n {
+                max_cpu_err = max_cpu_err
+                    .max((stockham_a[i][0] - dft_a[i][0]).abs())
+                    .max((stockham_a[i][1] - dft_a[i][1]).abs())
+                    .max((stockham_b[i][0] - dft_b[i][0]).abs())
+                    .max((stockham_b[i][1] - dft_b[i][1]).abs());
+            }
+            assert!(
+                max_cpu_err < 1e-3,
+                "CPU Stockham vs exact DFT error too large for N={n}: {max_cpu_err}"
+            );
+
+            // Live GPU verification of cs_stockham_ifft_horizontal on Metal/Vulkan
+            let device_wrap = WgpuRenderDevice::new_or_fallback();
+            let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
+                assert!(
+                    !cfg!(target_os = "macos"),
+                    "macOS Metal hardware adapter must be available for GPU Stockham IFFT test"
+                );
+                continue;
+            };
+
+            let config = IfftOceanConfig {
+                grid_size,
+                ..IfftOceanConfig::default()
+            };
+            let uniforms = config.to_gpu_uniforms(0.0, 0.0);
+
+            let packed_in: Vec<[f32; 4]> = (0..n)
+                .map(|i| [input_a[i][0], input_a[i][1], input_b[i][0], input_b[i][1]])
+                .collect();
+
+            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("test_stockham_wgsl"),
+                source: wgpu::ShaderSource::Wgsl(IFFT_OCEAN_WGSL.into()),
+            });
+            let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("test_stockham_bgl"),
+                entries: &[bgl_uniform(0), bgl_storage(4, true), bgl_storage(5, false)],
+            });
+            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("test_stockham_pl"),
+                bind_group_layouts: &[Some(&bgl)],
+                immediate_size: 0,
+            });
+            let pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("test_cs_stockham_ifft_horizontal"),
+                layout: Some(&pl),
+                module: &shader,
+                entry_point: Some("cs_stockham_ifft_horizontal"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+
+            let u_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("test_stockham_u"),
+                contents: bytemuck::bytes_of(&uniforms),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            let in_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("test_stockham_in"),
+                contents: bytemuck::cast_slice(&packed_in),
+                usage: wgpu::BufferUsages::STORAGE,
+            });
+            let byte_len = std::mem::size_of_val(packed_in.as_slice()) as u64;
+            let out_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("test_stockham_out"),
+                size: byte_len,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            let staging = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("test_stockham_staging"),
+                size: byte_len,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("test_stockham_bg"),
+                layout: &bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: u_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: in_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: out_buf.as_entire_binding(),
+                    },
+                ],
+            });
+
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("test_stockham_enc"),
+            });
+            {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("test_stockham_pass"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&pipe);
+                pass.set_bind_group(0, &bg, &[]);
+                pass.dispatch_workgroups(1, 1, 1);
+            }
+            encoder.copy_buffer_to_buffer(&out_buf, 0, &staging, 0, byte_len);
+            queue.submit(Some(encoder.finish()));
+
+            let raw = read_mapped_bytes(device, &staging, byte_len as usize)
+                .expect("GPU Stockham readback must succeed");
+            let gpu_out: &[[f32; 4]] = bytemuck::cast_slice(&raw);
+
+            let mut max_gpu_err = 0.0_f32;
+            for i in 0..n {
+                max_gpu_err = max_gpu_err
+                    .max((gpu_out[i][0] - dft_a[i][0]).abs())
+                    .max((gpu_out[i][1] - dft_a[i][1]).abs())
+                    .max((gpu_out[i][2] - dft_b[i][0]).abs())
+                    .max((gpu_out[i][3] - dft_b[i][1]).abs());
+            }
+            println!(
+                "Stockham 1D IFFT N={n}: max_cpu_err={max_cpu_err:.2e}, max_gpu_err={max_gpu_err:.2e}"
+            );
+            assert!(
+                max_gpu_err < 1e-3,
+                "GPU Stockham IFFT vs exact DFT error too large for N={n}: {max_gpu_err}"
+            );
+        }
+    }
+
+    #[test]
+    fn ifft_ocean_wgsl_validates_all_four_compute_pipelines_on_metal() {
+        let device_wrap = WgpuRenderDevice::new_or_fallback();
+        let Some(device) = device_wrap.device() else {
+            assert!(
+                !cfg!(target_os = "macos"),
+                "macOS Metal adapter must be available"
+            );
+            return;
+        };
+
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("validate_ifft_ocean_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(IFFT_OCEAN_WGSL.into()),
+        });
+
+        for entry in [
+            "cs_init_h0_spectrum",
+            "cs_time_evolve_spectrum",
+            "cs_stockham_ifft_horizontal",
+            "cs_stockham_ifft_vertical",
+            "cs_merge_displacement_normal_foam",
+        ] {
+            let _pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: None,
+                module: &sm,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+        }
+
+        let err = pollster::block_on(scope.pop());
+        assert!(
+            err.is_none(),
+            "IFFT_OCEAN_WGSL validation error on Metal: {err:?}"
+        );
+    }
+
+    #[test]
+    fn live_metal_3cascade_ifft_ocean_produces_chaotic_waves_unit_normals_and_jacobian_foam() {
+        let device_wrap = WgpuRenderDevice::new_or_fallback();
+        let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
+            assert!(
+                !cfg!(target_os = "macos"),
+                "macOS Metal adapter must execute live 3-cascade IFFT ocean"
+            );
+            return;
+        };
+
+        let config = IfftOceanConfig {
+            grid_size: IfftGridSize::Size128,
+            wind_speed_mps: 16.0,
+            fetch_km: 150.0,
+            choppiness: 1.35,
+            foam_threshold: 0.90,
+            ..IfftOceanConfig::default()
+        };
+
+        let ocean = IfftOceanGpu::new(device, queue, config);
+
+        // Warm-up step so Metal pipelines & caches are hot
+        ocean.step_gpu(device, queue, 0.5, 1.0 / 60.0);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("warm-up poll must succeed");
+
+        // Measure 20 steady-state GPU frames (Passes 2 + 3a + 3b + 4 across all 3 cascades)
+        let bench_frames = 20_u32;
+        let t_start = Instant::now();
+        for f in 1..=bench_frames {
+            let time_secs = 0.5 + (f as f32) * (1.0 / 60.0);
+            ocean.step_gpu(device, queue, time_secs, 1.0 / 60.0);
+        }
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("benchmark poll must succeed");
+        let elapsed_ms = t_start.elapsed().as_secs_f64() * 1000.0;
+        let ms_per_frame = elapsed_ms / (bench_frames as f64);
+
+        let readback = ocean
+            .readback_cascade_fields(device, queue)
+            .expect("GPU IFFT ocean readback must succeed");
+
+        let n = config.grid_size.as_usize();
+        assert_eq!(readback.displacement.len(), IFFT_CASCADE_COUNT * n * n);
+        assert_eq!(readback.normal_foam.len(), IFFT_CASCADE_COUNT * n * n);
+
+        let mut total_foam_nonzero = 0usize;
+        for c in 0..IFFT_CASCADE_COUNT {
+            let disp = readback.cascade_displacement(c);
+            let nf = readback.cascade_normal_foam(c);
+
+            let mut sum_h2 = 0.0_f64;
+            let mut min_h = f32::INFINITY;
+            let mut max_h = f32::NEG_INFINITY;
+            let mut min_j = f32::INFINITY;
+            let mut max_j = f32::NEG_INFINITY;
+            let mut min_foam = f32::INFINITY;
+            let mut max_foam = f32::NEG_INFINITY;
+            let mut max_norm_err = 0.0_f32;
+            let mut non_vertical_normals = 0usize;
+
+            for i in 0..(n * n) {
+                let d = disp[i];
+                let nfv = nf[i];
+                for v in d.iter().chain(nfv.iter()) {
+                    assert!(v.is_finite(), "NaN/Inf detected in cascade {c} texel {i}");
+                }
+
+                let h = d[1];
+                let j = d[3];
+                sum_h2 += (h as f64) * (h as f64);
+                min_h = min_h.min(h);
+                max_h = max_h.max(h);
+                min_j = min_j.min(j);
+                max_j = max_j.max(j);
+
+                let n_len = (nfv[0] * nfv[0] + nfv[1] * nfv[1] + nfv[2] * nfv[2]).sqrt();
+                max_norm_err = max_norm_err.max((n_len - 1.0).abs());
+                assert!(nfv[1] > 0.0, "Normal Y must point upward in cascade {c}");
+                if nfv[0].abs() > 1e-3 || nfv[2].abs() > 1e-3 {
+                    non_vertical_normals += 1;
+                }
+
+                let foam = nfv[3];
+                assert!(
+                    (0.0..=1.0).contains(&foam),
+                    "Foam out of [0, 1] range: {foam}"
+                );
+                min_foam = min_foam.min(foam);
+                max_foam = max_foam.max(foam);
+                if foam > 0.01 {
+                    total_foam_nonzero += 1;
+                }
+            }
+
+            let rms_h = (sum_h2 / ((n * n) as f64)).sqrt();
+            println!(
+                "IFFT Ocean Cascade {c} (L={:.0}m): rms_h={rms_h:.4}m, h=[{min_h:.3}, {max_h:.3}]m, J=[{min_j:.3}, {max_j:.3}], foam=[{min_foam:.3}, {max_foam:.3}], max_|N|-1={max_norm_err:.2e}",
+                config.cascades[c].patch_length_m,
+            );
+
+            assert!(
+                rms_h > 1e-3,
+                "Cascade {c} produced flat waves (rms_h={rms_h})"
+            );
+            assert!(
+                max_norm_err < 1e-5,
+                "Cascade {c} normals not unit length (max_err={max_norm_err})"
+            );
+            assert!(
+                non_vertical_normals > (n * n) / 2,
+                "Cascade {c} normals appear flat ({non_vertical_normals} sloped)"
+            );
+            assert!(
+                (max_j - min_j) > 1e-2,
+                "Cascade {c} Jacobian has no spatial variation: [{min_j}, {max_j}]"
+            );
+        }
+
+        println!(
+            "Live Metal 3-Cascade IFFT Ocean (N={n}, 3x{n}x{n} = {} freqs): avg GPU frame time = {ms_per_frame:.3} ms/frame, foam_texels={total_foam_nonzero}",
+            IFFT_CASCADE_COUNT * n * n,
+        );
+
+        assert!(
+            total_foam_nonzero > 0,
+            "Expected Jacobian folding whitecap foam under 16 m/s storm wind"
+        );
+    }
+}

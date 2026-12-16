@@ -10,11 +10,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use foreplay_rpg::hyper_items::Workshop;
 use foreplay_rpg::inventory::Inventory as RpgInventory;
 use foreplay_sim::{
-    ActiveStateEffects, CraftCmd, CraftingQueue, DEFAULT_SIM_HZ, EffectId, InventoryCmd, ItemId,
-    MeterDef, MeterId, RecipeCatalog, RecipeId, RecipeIngredient, SimConfig, SimError,
-    SimInventory, SimItemCatalog, SimItemDef, SimOutcome, SimRecipe, SimRng, SimSnapshot, SimWorld,
-    StableSimId, StateEffectDef, StationId, StringInterner, SurvivalMeters, SurvivalSchema,
-    VitalsCmd, duration_to_ticks, pulse_to_ticks,
+    ActiveStateEffect, ActiveStateEffects, CraftCmd, CraftingQueue, DEFAULT_SIM_HZ, EffectId,
+    InventoryCmd, ItemId, MeterDef, MeterId, RecipeCatalog, RecipeId, RecipeIngredient, SimConfig,
+    SimError, SimInventory, SimItemCatalog, SimItemDef, SimOutcome, SimRecipe, SimRng,
+    SimSnapshot, SimWorld, StableSimId, StateEffectDef, StationId, StringInterner, SurvivalMeters,
+    SurvivalSchema, VitalsCmd, duration_to_ticks, pulse_to_ticks,
 };
 
 /// Default station key used for stationary bench hydration when a recipe specifies no station.
@@ -27,6 +27,10 @@ pub struct HyperMeterSpec {
     pub min: f64,
     pub max: f64,
     pub initial: f64,
+    /// Per-second regeneration rate from Hyper `Meter::regen`.
+    pub regen: f64,
+    /// Per-second drain rate from Hyper `Meter::drain`.
+    pub drain: f64,
     /// Net per-second rate (negative = drain, positive = regen).
     pub rate_per_sec: f64,
     pub low_threshold: Option<f64>,
@@ -41,8 +45,27 @@ pub struct HyperEffectSpec {
     pub pulse_interval_secs: Option<f64>,
     pub pulse_meter: Option<String>,
     pub pulse_delta: f64,
+    /// Full list of `(interval_secs, delta)` health pulses defined on the Hyper effect.
+    pub pulses: Vec<(f64, f64)>,
     pub cancels: Vec<String>,
     pub successor: Option<String>,
+    /// Full ordered list of successor effects activated on expiry.
+    pub successors: Vec<String>,
+    /// Movement speed multiplier applied while this effect is active.
+    pub speed_multiplier: f64,
+}
+
+/// Live survival runtime state extracted from `hyper_play::survival::Survival`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HyperSurvivalState {
+    /// Current live meter values (overrides `HyperMeterSpec::initial` when hydrating).
+    pub current_meters: BTreeMap<String, f64>,
+    /// Currently active state effects mapped to their elapsed age in 120 Hz ticks.
+    pub active_effects: BTreeMap<String, u64>,
+    /// Meters currently disabled (frozen; no tick drain/regen or pulse).
+    pub disabled_meters: BTreeSet<String>,
+    /// Cumulative dirty-drink roll counter from `Survival`.
+    pub dirty_drinks: u64,
 }
 
 /// Complete Hyper survival configuration used to hydrate [`HyperSimBridge`].
@@ -50,6 +73,7 @@ pub struct HyperEffectSpec {
 pub struct HyperSurvivalSpec {
     pub meters: Vec<HyperMeterSpec>,
     pub effects: Vec<HyperEffectSpec>,
+    pub state: HyperSurvivalState,
 }
 
 impl HyperSurvivalSpec {
@@ -64,6 +88,8 @@ impl HyperSurvivalSpec {
                     min: 0.0,
                     max: 100.0,
                     initial: 80.0,
+                    regen: 1.2,
+                    drain: 0.0,
                     rate_per_sec: 1.2,
                     low_threshold: Some(25.0),
                     high_threshold: None,
@@ -73,6 +99,8 @@ impl HyperSurvivalSpec {
                     min: 0.0,
                     max: 100.0,
                     initial: 90.0,
+                    regen: 3.0,
+                    drain: 0.0,
                     rate_per_sec: 3.0,
                     low_threshold: Some(15.0),
                     high_threshold: None,
@@ -82,6 +110,8 @@ impl HyperSurvivalSpec {
                     min: 0.0,
                     max: 100.0,
                     initial: 75.0,
+                    regen: 0.0,
+                    drain: 0.6,
                     rate_per_sec: -0.6,
                     low_threshold: Some(20.0),
                     high_threshold: None,
@@ -91,6 +121,8 @@ impl HyperSurvivalSpec {
                     min: 0.0,
                     max: 100.0,
                     initial: 60.0,
+                    regen: 0.0,
+                    drain: 1.2,
                     rate_per_sec: -1.2,
                     low_threshold: Some(20.0),
                     high_threshold: None,
@@ -103,8 +135,11 @@ impl HyperSurvivalSpec {
                     pulse_interval_secs: Some(0.25),
                     pulse_meter: Some("Health".to_owned()),
                     pulse_delta: -2.5,
+                    pulses: vec![(0.25, -2.5)],
                     cancels: vec!["State Effect.Recovery".to_owned()],
                     successor: Some("State Effect.Recovery".to_owned()),
+                    successors: vec!["State Effect.Recovery".to_owned()],
+                    speed_multiplier: 1.0,
                 },
                 HyperEffectSpec {
                     name: "State Effect.Recovery".to_owned(),
@@ -112,10 +147,14 @@ impl HyperSurvivalSpec {
                     pulse_interval_secs: Some(0.25),
                     pulse_meter: Some("Health".to_owned()),
                     pulse_delta: 1.5,
+                    pulses: vec![(0.25, 1.5)],
                     cancels: vec![],
                     successor: None,
+                    successors: vec![],
+                    speed_multiplier: 1.0,
                 },
             ],
+            state: HyperSurvivalState::default(),
         }
     }
 }
@@ -220,10 +259,21 @@ impl HyperSimBridgeBuilder {
         hydrate_survival_into_world(&mut world, &self.survival, &mut meter_ids, &mut effect_ids);
 
         let schema_clone = world.world().resource::<SurvivalSchema>().clone();
+        let mut meters = SurvivalMeters::from_schema(&schema_clone);
+        let mut active_effects = ActiveStateEffects::default();
+        hydrate_survival_state_into_components(
+            &self.survival,
+            &schema_clone,
+            &meter_ids,
+            &effect_ids,
+            world.clock().hz,
+            &mut meters,
+            &mut active_effects,
+        );
         let player_id = world.spawn_sim_entity((
             SimInventory::new(self.player_max_slots, self.player_max_weight),
-            SurvivalMeters::from_schema(&schema_clone),
-            ActiveStateEffects::default(),
+            meters,
+            active_effects,
             CraftingQueue::portable(),
         ));
 
@@ -268,6 +318,128 @@ impl HyperSimBridge {
     #[must_use]
     pub fn builder() -> HyperSimBridgeBuilder {
         HyperSimBridgeBuilder::new()
+    }
+
+    /// Hydrates a [`HyperSimBridge`] directly from a [`HyperSurvivalSpec`] without workshop data.
+    #[must_use]
+    pub fn from_survival_spec(survival: HyperSurvivalSpec, config: SimConfig) -> Self {
+        HyperSimBridgeBuilder::new()
+            .with_config(config)
+            .with_survival(survival)
+            .build(None)
+    }
+
+    /// Hydrates a [`SimWorld`] directly from `spec` (including live meter values, disabled meters,
+    /// active effects, dirty-drink rolls, pulses, and successors), steps both `foreplay-sim` and
+    /// the reference 120 Hz Hyper survival model for `ticks` ticks, and asserts that all meter
+    /// values match within `1e-9` and active effect sets match identically on every tick.
+    pub fn step_and_compare_survival(
+        spec: &HyperSurvivalSpec,
+        ticks: u64,
+        rng_seed: u64,
+    ) -> Result<SurvivalDiffReport, String> {
+        let config = SimConfig {
+            hz: DEFAULT_SIM_HZ,
+            rng_seed,
+            ..SimConfig::default()
+        };
+        let mut bridge = Self::from_survival_spec(spec.clone(), config);
+        let player = bridge.player_id;
+        let mut reference = RefSurvivalModel::new(spec, DEFAULT_SIM_HZ, rng_seed);
+
+        assert_survival_parity(&bridge, player, &reference, "initial hydration")?;
+
+        let mut dirty_drink_triggered = false;
+        let mut successor_activated = false;
+        let successor_targets: BTreeSet<&str> = spec
+            .effects
+            .iter()
+            .filter_map(|e| e.successor.as_deref())
+            .collect();
+
+        for tick in 0..ticks {
+            if tick == 0
+                && !bridge.has_effect(player, "State Effect.Sick")
+                && let (Some(&hydration_id), Some(&sick_id)) = (
+                    bridge.meter_ids.get("Hydration"),
+                    bridge.effect_ids.get("State Effect.Sick"),
+                )
+            {
+                bridge.world.push_vitals_cmd(VitalsCmd::DrinkWater {
+                    entity: player,
+                    meter: hydration_id,
+                    hydration_gain: 50.0,
+                    dirty_chance: 1.0,
+                    dirty_effect: sick_id,
+                });
+                let ref_triggered =
+                    reference.drink_water("Hydration", 50.0, 1.0, "State Effect.Sick");
+                bridge.world.step_tick();
+                reference.step_tick();
+                let sim_triggered = bridge.has_effect(player, "State Effect.Sick");
+                if sim_triggered != ref_triggered {
+                    return Err(format!(
+                        "tick {tick}: dirty-drink roll mismatch: sim={sim_triggered} ref={ref_triggered}"
+                    ));
+                }
+                dirty_drink_triggered |= sim_triggered;
+            } else {
+                bridge.world.step_tick();
+                reference.step_tick();
+            }
+
+            let active_now = bridge.active_effect_names(player);
+            if successor_targets
+                .iter()
+                .any(|&succ| active_now.contains(succ))
+            {
+                successor_activated = true;
+            }
+
+            assert_survival_parity(
+                &bridge,
+                player,
+                &reference,
+                &format!("tick {}", tick + 1),
+            )?;
+        }
+
+        let final_meters = spec
+            .meters
+            .iter()
+            .filter_map(|m| {
+                bridge
+                    .meter_value(player, &m.name)
+                    .map(|v| (m.name.clone(), v))
+            })
+            .collect();
+        let final_active_effects = bridge
+            .active_effect_names(player)
+            .into_iter()
+            .collect();
+        let digest = bridge.digest();
+
+        Ok(SurvivalDiffReport {
+            ticks_executed: ticks,
+            dirty_drink_triggered,
+            successor_activated,
+            final_meters,
+            final_active_effects,
+            digest,
+        })
+    }
+
+    /// Returns the sorted set of active state-effect names on `entity`.
+    #[must_use]
+    pub fn active_effect_names(&self, entity: StableSimId) -> BTreeSet<String> {
+        let Some(active) = self.active_effects(entity) else {
+            return BTreeSet::new();
+        };
+        self.effect_ids
+            .iter()
+            .filter(|(_, id)| active.has_effect(**id))
+            .map(|(name, _)| name.clone())
+            .collect()
     }
 
     /// Hydrates a [`HyperSimBridge`] directly from a Hyper [`Workshop`] and [`HyperSurvivalSpec`].
@@ -537,6 +709,60 @@ fn hydrate_survival_into_world(
             cancels,
             successor,
         });
+    }
+}
+
+fn hydrate_survival_state_into_components(
+    survival: &HyperSurvivalSpec,
+    schema: &SurvivalSchema,
+    meter_ids: &BTreeMap<String, MeterId>,
+    effect_ids: &BTreeMap<String, EffectId>,
+    hz: u32,
+    meters: &mut SurvivalMeters,
+    active_effects: &mut ActiveStateEffects,
+) {
+    let hz = hz.max(1);
+    for (name, &value) in &survival.state.current_meters {
+        if let Some(&meter_id) = meter_ids.get(name)
+            && let Some(def) = schema.meter(meter_id)
+            && let Some(state) = meters.meters.iter_mut().find(|m| m.id == meter_id)
+        {
+            state.value = value.clamp(def.min, def.max);
+            state.was_below_low = def.low_threshold.is_some_and(|t| state.value <= t);
+            state.was_above_high = def.high_threshold.is_some_and(|t| state.value >= t);
+        }
+    }
+    for name in &survival.state.disabled_meters {
+        if let Some(&meter_id) = meter_ids.get(name) {
+            meters.set_enabled(meter_id, false);
+        }
+    }
+    for (name, &age_ticks) in &survival.state.active_effects {
+        if let Some(&effect_id) = effect_ids.get(name)
+            && let Some(def) = schema.effect(effect_id)
+        {
+            let remaining_ticks = if def.duration_secs <= 0.0 {
+                u32::MAX
+            } else {
+                let total = duration_to_ticks(def.duration_secs, hz);
+                let elapsed = age_ticks.min(u64::from(u32::MAX)) as u32;
+                let rem = total.saturating_sub(elapsed);
+                if rem == 0 {
+                    continue;
+                }
+                rem
+            };
+            let ticks_until_pulse = def.pulse_interval_secs.map(|s| {
+                let period = pulse_to_ticks(s, hz);
+                let rem = u64::from(period) - (age_ticks % u64::from(period));
+                rem as u32
+            });
+            active_effects.active.push(ActiveStateEffect {
+                effect: effect_id,
+                remaining_ticks,
+                ticks_until_pulse,
+            });
+        }
     }
 }
 
@@ -1039,21 +1265,50 @@ struct RefSurvivalModel {
 
 impl RefSurvivalModel {
     fn new(spec: &HyperSurvivalSpec, hz: u32, rng_seed: u64) -> Self {
+        let hz = hz.max(1);
         let mut meters = BTreeMap::new();
         for m in &spec.meters {
-            let init = m.initial.clamp(m.min, m.max);
-            meters.insert(m.name.clone(), (m.clone(), init));
+            let start = spec
+                .state
+                .current_meters
+                .get(&m.name)
+                .copied()
+                .unwrap_or(m.initial)
+                .clamp(m.min, m.max);
+            meters.insert(m.name.clone(), (m.clone(), start));
         }
         let mut effects_def = BTreeMap::new();
         for e in &spec.effects {
             effects_def.insert(e.name.clone(), e.clone());
         }
+        let mut active = Vec::new();
+        for (name, &age_ticks) in &spec.state.active_effects {
+            if let Some(def) = effects_def.get(name) {
+                let rem = if def.duration_secs <= 0.0 {
+                    u32::MAX
+                } else {
+                    let total = duration_to_ticks(def.duration_secs, hz);
+                    let elapsed = age_ticks.min(u64::from(u32::MAX)) as u32;
+                    let r = total.saturating_sub(elapsed);
+                    if r == 0 {
+                        continue;
+                    }
+                    r
+                };
+                let pulse = def.pulse_interval_secs.map(|s| {
+                    let period = pulse_to_ticks(s, hz);
+                    let r = u64::from(period) - (age_ticks % u64::from(period));
+                    r as u32
+                });
+                active.push((name.clone(), rem, pulse));
+            }
+        }
         Self {
-            hz: hz.max(1),
+            hz,
             meters,
-            disabled: BTreeSet::new(),
+            disabled: spec.state.disabled_meters.clone(),
             effects_def,
-            active: Vec::new(),
+            active,
             rng: SimRng::new(rng_seed),
         }
     }
@@ -1143,8 +1398,8 @@ impl RefSurvivalModel {
         }
     }
 
-    fn has_effect(&self, name: &str) -> bool {
-        self.active.iter().any(|(n, _, _)| n == name)
+    fn active_effect_names(&self) -> BTreeSet<String> {
+        self.active.iter().map(|(n, _, _)| n.clone()).collect()
     }
 }
 
@@ -1313,14 +1568,12 @@ fn assert_survival_parity(
             ));
         }
     }
-    for name in reference.effects_def.keys() {
-        let sim_active = bridge.has_effect(entity, name);
-        let ref_active = reference.has_effect(name);
-        if sim_active != ref_active {
-            return Err(format!(
-                "{stage}: effect {name} active mismatch: sim={sim_active} ref={ref_active}"
-            ));
-        }
+    let sim_active = bridge.active_effect_names(entity);
+    let ref_active = reference.active_effect_names();
+    if sim_active != ref_active {
+        return Err(format!(
+            "{stage}: active effect set mismatch: sim={sim_active:?} ref={ref_active:?}"
+        ));
     }
     Ok(())
 }
@@ -1517,5 +1770,53 @@ mod tests {
         let (digest_b, snap_b) = run_once();
         assert_eq!(digest_a, digest_b);
         assert_eq!(snap_a, snap_b);
+    }
+
+    #[test]
+    fn bridge_step_and_compare_survival_1200_ticks() {
+        let mut spec = HyperSurvivalSpec::canonical_hyper();
+        spec.state.disabled_meters.insert("Food".to_owned());
+        let food_initial = spec
+            .meters
+            .iter()
+            .find(|m| m.name == "Food")
+            .unwrap()
+            .initial;
+
+        let report = HyperSimBridge::step_and_compare_survival(&spec, 1_200, 0xfeed_face_cafe_babe)
+            .expect("1200-tick survival differential check passed");
+        assert_eq!(report.ticks_executed, 1_200);
+        assert!(report.dirty_drink_triggered);
+        assert!(report.successor_activated);
+        assert!(report.final_active_effects.is_empty());
+        assert!(
+            (report.final_meters["Food"] - food_initial).abs() < 1e-12,
+            "disabled Food meter must remain frozen over 1,200 ticks"
+        );
+        assert_ne!(report.digest, 0);
+    }
+
+    #[test]
+    fn bridge_step_and_compare_survival_hydrates_live_state_1200_ticks() {
+        let mut spec = HyperSurvivalSpec::canonical_hyper();
+        spec.state.current_meters.insert("Health".to_owned(), 72.5);
+        spec.state
+            .current_meters
+            .insert("Hydration".to_owned(), 84.0);
+        spec.state.current_meters.insert("Food".to_owned(), 61.25);
+        spec.state.disabled_meters.insert("Food".to_owned());
+        // Mid-flight Sick effect (elapsed 15 ticks out of 120, next pulse in 15 ticks).
+        spec.state
+            .active_effects
+            .insert("State Effect.Sick".to_owned(), 15);
+        spec.state.dirty_drinks = 3;
+
+        let report = HyperSimBridge::step_and_compare_survival(&spec, 1_200, 0x1234_5678_9abc_def0)
+            .expect("1200-tick live-state survival differential check passed");
+        assert_eq!(report.ticks_executed, 1_200);
+        assert!(!report.dirty_drink_triggered);
+        assert!(report.successor_activated);
+        assert!(report.final_active_effects.is_empty());
+        assert!((report.final_meters["Food"] - 61.25).abs() < 1e-12);
     }
 }
