@@ -3,6 +3,8 @@ pub mod canvas2d;
 pub mod gpu_gi_compute;
 pub mod gpu_pathtracer;
 pub mod meshlet;
+pub mod ocean;
+pub mod ocean_gpu;
 pub mod pbr_gi;
 pub mod perceptual;
 pub mod pipeline;
@@ -41,6 +43,8 @@ pub use pbr_gi::{
     agx_tonemap_srgb, render_shaded_pbr_viewport_rgba8, PbrMaterialDesc, PbrViewportParams,
     RadianceCascade2D, RenderTriangleMesh, VoxelGiGrid,
 };
+pub use ocean::{OceanCascade, OceanError, OceanFields, OceanSpectrumParams, OceanSurface};
+pub use ocean_gpu::GpuOceanCascade;
 pub use perceptual::{compute_psnr_rgba8, compute_ssim_rgba8};
 pub use pipeline::{cull_aabbs_frustum, EmissionShape, Frustum, GpuParticles3DSim, Particle3D, Plane, ViewportDebugDraw};
 pub use shader::{compile_gdshader_to_wgsl, ShaderCompileError, ShaderType, ShaderUniform, UniformHint, UniformType, VisualShaderGraph, VisualShaderNode};
