@@ -195,3 +195,12 @@ Following **3JSE Principle #1** (*"Bevy is a dependency, never a fork"*), Forepl
   - `21.1` 10 new `proptest` & corruption fuzzers (**52 / 52 total suites**) across `PLNK` live-link frames, `polyops 2`, raycast/BVH sculpt, heat weights, WASM custom sections, Rust hot-reload migration, and `Moan`/`Splicy` codecs `[semantic]` (Carbon Verifier)
   - *Verified Exit Gate:* **52 / 52** adversarial suites (`79/79` verifier tests) & **557 / 557** total tests across all **19 crates** (`97,333 LoC`) PASS 100% green with **0 clippy warnings** and **0 stubs**.
 
+
+---
+
+## 8. Live Feel Hub (Phase 22 — IN REVIEW, draft PR)
+
+- [ ] **Phase 22 — Live Game-Feel Tuning Hub & Calibrated Presets (`foreplay-core`, `foreplay-editor`)**
+  - `22.1` `feel_hub` module: 30 per-target dials (Combat / Movement / Stealth / Mount) with safe ranges, 11 calibrated presets with per-value source + confidence tags, `FeelTuner` applier (originals, A/B slots, reset, changed-only export) emitting only `EditorCommand::TuneFeelSpec`, and `GameFeelProfile` / `FeelTarget` / `sync_feel_profiles` for per-entity feel `[semantic]`
+  - `22.2` `F8` Feel Hub window (5 tabs, per-target sliders, presets, Save A/B + `F9` flip, reset, copy changed-only export), live in PIE and dropped on PIE stop `[mechanical]`
+  - *Exit Gate:* `foreplay-core` feel_hub tests (7) + `foreplay-editor` headless Feel Hub test PASS; clippy `-D warnings` clean on both crates. Gameplay systems that read `ActiveFeelProfile` are still to come (see `docs/FEEL_HUB.md` §5).

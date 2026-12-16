@@ -10,6 +10,7 @@
 pub mod animation;
 pub mod anim_tree;
 pub mod classdb;
+pub mod feel_hub;
 pub mod ik_motion;
 pub mod navigation;
 pub mod pcg;
