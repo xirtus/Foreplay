@@ -10,10 +10,24 @@
 ## 1. Scope & Architecture
 
 This specification defines the clean-room, deterministic Rust runtime contract for the core Voyager FPS v3 combat loop:
-1. **Weapons & Firing Cadence (`VoyagerWeaponController`):** 5 firearm archetypes (`Carbine`, `Sidearm`, `MarksmanRifle`, `Shotgun`, `Smg`), semi/burst/auto fire selectors, closed-bolt chambered round (`+1` tactical reload vs. empty reload), progressive recoil patterns with spring-damped recovery, thermal heat, and spread bloom.
-2. **Optics & ADS (`VoyagerOpticSpec`):** 5 optic profiles (`IronSights`, `RedDot1x`, `Holo1_5x`, `Acog4x`, `Variable6x`) driving FOV zoom, ADS transition time, dual-render PiP activation, scope sway scaling, sensitivity scaling, and a subtle wide-angle peripheral distortion hint for the render pass.
+1. **Weapons & Firing Cadence (`VoyagerWeaponController`):** 5 firearm archetypes (`Carbine`, `Sidearm`, `MarksmanRifle`, `Shotgun`, `Smg`), `Safe`/`Semi`/`Burst3`/`FullAuto` fire selectors, closed-bolt chambered round (`+1` tactical reload vs. empty reload), progressive recoil patterns with spring-damped recovery, thermal heat, and spread bloom.
+2. **Optics & ADS (`VoyagerOpticSpec`):** 6 optic profiles (`IronSights`, `RedDot1x`, `Holo1_5x`, `Acog4x`, `Variable6x`, `Sniper8x`) driving FOV zoom, ADS transition time, dual-render PiP activation, scope sway scaling, sensitivity scaling, `Shift` breath-hold eligibility (4x/6x/8x), and a subtle wide-angle peripheral distortion hint for the render pass.
 3. **Ballistics & Hit Confirmation (`VoyagerBallisticSolver`):** Wraps `foreplay_fps::ballistics::{BallisticSolver, HitboxHistoryRing}` for parabolic gravity, quadratic aerodynamic drag, multi-material penetration energy loss, oblique grazing-angle ricochet, weakspot hitzone multipliers, and lag-compensated rewind hit confirmation.
 4. **Tactical Stance & Movement (`VoyagerTacticalStance`):** Wraps `foreplay_fps::locomotion::TacticalLocomotion` with continuous free-form lean (`-1.0..=1.0`), sprint-to-crouch slide momentum boost, low-obstacle hurdle/vault/mantle traversal, and stance-dependent recoil/sway/spread multipliers.
+5. **Tactical Gadgets & Throwables (`VoyagerGadgetLoadout`):** 4 gadget slots (`FragGrenade`, `Flashbang`, `SmokeCanister`, `StimPack`) with grenade fuse cooking, parabolic throw + floor bounce physics, area detonation/cloud decay, and instant `StimPack` heal + stamina restoration.
+6. **Suppression, Hit-Flinch & Breath-Hold (`VoyagerCombatCondition`):** Near-miss suppression intensity, spring-damped hit-flinch aim punch, stamina-coupled procedural sway, and `Shift` breath-hold steady aim for 4x/6x/8x optics.
+7. **Full 1P/3P Synchronized State Digest (`voyager_state_digest()`):** Bit-exact 64-bit FNV-1a digest combining weapon, stance, gadgets, combat condition, and 1P/3P perspective state.
+
+### 1.1 REA Archive Coverage (`port_mounts/port-archives/voyager-fps/`)
+
+| Archive Artifact | REA-Verified Count / Scope | Notes |
+|---|---|---|
+| `motion/` | `2,248` files | GASP motion-matching, locomotion, weapon, and traversal clips |
+| `animation-contracts.json.gz` | `1,872` contracts | `1,289` at `30 Hz`, `8,365` total `notify_events` |
+| `surface.jsonl.gz` | `3,185` eligible records | `3,664` selection pool (`3,186` JSONL lines incl. header) |
+| `properties/tables.json.gz` | `80` DataTables | Includes `DT_MontageDetermination`, `DT_GenericInputAction`, `DT_InputViewer_*` |
+| `behavior.json.gz` | `20` config `.ini` files | `30` extracted parameters (`DefaultEngine.ini`, `DefaultGame.ini`, `DefaultInput.ini`, etc.) |
+| `gameplay/` | `3` extracted contracts | `courier.json` (`accel=8.0`, `brake=15.0`, `jump=5.0`), `ladder-controls.json`, `ladder.bin` |
 
 All subsystems are pure-data, `serde`-serializable, allocation-light, and bit-exact at `120 Hz` for client prediction and rollback netcode.
 
@@ -25,6 +39,8 @@ All subsystems are pure-data, `serde`-serializable, allocation-light, and bit-ex
 |---|---|---|
 | `VoyagerWeaponInput` | `trigger_held: bool`, `ads_held: bool`, `reload_pressed: bool`, `cycle_fire_mode_pressed: bool`, `stance_modifiers: VoyagerStanceModifiers` | Maps from Voyager `IA_Fire`, `IA_Aim`/`IA_FirstPersonAim`, `IA_Reload`, plus stance multipliers from `VoyagerTacticalStance`. |
 | `VoyagerStanceInput` | `move_dir: Vec3`, `sprint_held: bool`, `crouch_pressed: bool`, `jump_pressed: bool`, `dash_pressed: bool`, `lean_axis: f32` (`-1.0..=1.0`), `lean_clearance_left: f32`, `lean_clearance_right: f32`, `ground_normal: Vec3`, `vault_probe: Option<TraversalProbe>` | Upgrades Voyager `IMC_FirstPersonPerspective` + `IMC_Cover` (`LeftLean`/`RightLean`) into continuous free-form lean and sprint-to-slide outside cover. |
+| `VoyagerGadgetInput` | `select_gadget: Option<VoyagerGadgetKind>`, `cycle_gadget_pressed: bool`, `use_or_cook_held: bool`, `throw_origin: Vec3`, `throw_dir: Vec3`, `owner_id: u64` | Maps from Voyager `IA_TossGrenade` and `IA_UseMedkit` into deterministic fuse cooking, throwing, and stim injection. |
+| `VoyagerCombatConditionInput` | `breath_hold_held: bool`, `is_sprinting: bool`, `optic: VoyagerOpticSpec`, `ads_alpha: f32`, `stim_active: bool` | Drives `Shift` steady-aim breath-hold on 4x/6x/8x optics, stamina regen, suppression decay, and hit-flinch recovery. |
 | `VoyagerShotOrigin` | `shooter_id: u64`, `muzzle_position: Vec3`, `aim_direction: Vec3`, `tick: u64` | Consumed by `VoyagerBallisticSolver::spawn_shot_projectiles`. |
 
 ---
@@ -54,9 +70,10 @@ Processed once per fixed tick (`Vec<VoyagerWeaponEvent>` / `Vec<BallisticEvent>`
 - **Reload Cancellation:** Starting a reload cancels any active burst queue; firing is blocked while `Reloading { .. }` is active.
 
 ### 4.2 Fire Selector & Cadence (`VoyagerFireMode`)
+- **`Safe`:** Trigger is mechanically blocked; no rounds fire, no ammo is consumed, and any queued burst is cleared.
 - **`Semi`:** Fires 1 shot on trigger rising edge (`trigger_held && !prev_trigger_held`) once `fire_cooldown_s <= 0.0`.
-- **`Burst`:** Trigger rising edge arms `burst_rounds_remaining = spec.burst_count`. Subsequent ticks fire at `60.0 / rpm` cadence until the burst completes, even if trigger is released early, or until out of ammo / overheated.
-- **`Auto`:** Fires continuously while `trigger_held` whenever `fire_cooldown_s <= 0.0`.
+- **`Burst` (`Burst3`):** Trigger rising edge arms `burst_rounds_remaining = spec.burst_count`. Subsequent ticks fire at `60.0 / rpm` cadence until the burst completes, even if trigger is released early, or until out of ammo / overheated.
+- **`Auto` (`FullAuto`):** Fires continuously while `trigger_held` whenever `fire_cooldown_s <= 0.0`.
 - **Cadence Accrual:** `fire_cooldown_s` decrements by `dt`; on shot, `fire_cooldown_s += 60.0 / rpm` (clamped from `0.0`) to preserve exact 120 Hz RPM cadence without frame-rate drift.
 
 ### 4.3 Optics & ADS Transition
@@ -93,13 +110,28 @@ Processed once per fixed tick (`Vec<VoyagerWeaponEvent>` / `Vec<BallisticEvent>`
 
 ### 5.2 `VoyagerOpticSpec` Profiles
 
-| Variant | Magnification | Hip / Base ADS FOV (deg) | ADS Time (s) | Dual-Render PiP | Scope Sway Scale | Peripheral Distortion Hint |
-|---|---:|---:|---:|---|---:|---:|
-| `IronSights` | 1.0x | 90 / 76 | 0.16 | No | 0.75 | 0.00 |
-| `RedDot1x` | 1.0x | 90 / 74 | 0.18 | No | 0.68 | 0.015 |
-| `Holo1_5x` | 1.5x | 90 / 72 | 0.21 | No | 0.62 | 0.030 |
-| `Acog4x` | 4.0x | 90 / 72 | 0.28 | Yes | 0.45 | 0.065 |
-| `Variable6x` | 6.0x | 90 / 72 | 0.34 | Yes | 0.35 | 0.095 |
+| Variant | Magnification | Hip / Base ADS FOV (deg) | ADS Time (s) | Dual-Render PiP | Breath-Hold (`Shift`) | Scope Sway Scale | Peripheral Distortion Hint |
+|---|---:|---:|---:|---|---|---:|---:|
+| `IronSights` | 1.0x | 90 / 76 | 0.16 | No | No | 0.75 | 0.00 |
+| `RedDot1x` | 1.0x | 90 / 74 | 0.18 | No | No | 0.68 | 0.015 |
+| `Holo1_5x` | 1.5x | 90 / 72 | 0.21 | No | No | 0.62 | 0.030 |
+| `Acog4x` | 4.0x | 90 / 72 | 0.28 | Yes | Yes | 0.45 | 0.065 |
+| `Variable6x` | 6.0x | 90 / 72 | 0.34 | Yes | Yes | 0.35 | 0.095 |
+| `Sniper8x` | 8.0x | 90 / 72 | 0.38 | Yes | Yes | 0.28 | 0.110 |
+
+### 5.3 `VoyagerGadgetKind` Tactical Loadout Profiles
+
+| Gadget | Throwable | Fuse (s) | Radius (m) | Max Damage / Heal | Effect Duration (s) | Cooldown (s) | Max Charges |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `FragGrenade` | Yes | 3.5 | 8.0 | 135 dmg | 0.25 | 0.65 | 2 |
+| `Flashbang` | Yes | 1.5 | 12.0 | 5 dmg | 3.2 | 0.55 | 2 |
+| `SmokeCanister` | Yes | 1.2 | 7.5 | 0 | 14.0 | 0.60 | 2 |
+| `StimPack` | No | 0.0 | 0.0 | +45 HP / +0.55 stam | 6.0 | 1.20 | 2 |
+
+### 5.4 Suppression, Hit-Flinch & Breath-Hold (`VoyagerCombatCondition`)
+- **Suppression (`[0.0, 1.0]`):** Near-miss fire raises `suppression` and resets `suppression_decay_delay_s = 0.65 s`, scaling sway (`1.0 + 0.85 * suppression`) and spread (`1.0 + 0.45 * suppression`).
+- **Hit-Flinch:** Incoming damage triggers a critically-damped aim-punch spring (`stiffness = 150.0`, `damping = 24.0`).
+- **`Shift` Breath-Hold:** Active when `breath_hold_held && ads_alpha >= 0.75 && optic.supports_breath_hold()` (4x/6x/8x) and `!breath_hold_exhausted`. Drains stamina at `0.22/s` and scales scope sway by `0.25x`; exhausting stamina locks breath-hold until stamina recovers to `>= 0.30` (regen `0.18/s`, or `0.36/s` while `StimPack` is active).
 
 ---
 

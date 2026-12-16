@@ -5,7 +5,8 @@ use crate::hyper_draw::climate::{Sky, WORDS};
 use bevy_math::{Mat4, Vec3};
 use foreplay_player::hyper::ground::Heightfield;
 use foreplay_render::fluid_flux_gpu::{
-    FluidFluxGpu, FluidFluxGpuConfig, GpuFluxCell, GpuFluxImpulse,
+    CoastalWaveForcing, FloodSource, FluidFluxGpu, FluidFluxGpuConfig, GpuFluxCell, GpuFluxImpulse,
+    WaterfallSpillway,
 };
 use foreplay_render::ifft_ocean::{IfftCascadeParams, IfftGridSize, IfftOceanConfig, IfftOceanGpu};
 use foreplay_render::pbr_material_atlas::{ProceduralPbrAtlas, UploadedPbrAtlasTextures};
@@ -18,6 +19,17 @@ const FLUX_GRID_DIM: u32 = 64;
 const FLUX_REST_DEPTH: f32 = 1.2;
 const FLUX_CELL_SIZE: f32 = 0.25;
 const FLUX_COAST_SPAN: f32 = 24.0;
+const MAX_QUEUED_IMPULSES: usize = 32;
+
+#[derive(Clone, Copy, Debug)]
+enum QueuedFluxEvent {
+    Impulse(GpuFluxImpulse),
+    WaterfallPlunge {
+        source: FloodSource,
+        spillway: WaterfallSpillway,
+        discharge_m3_s: f32,
+    },
+}
 const SCENE_BLIT_WGSL: &str = r#"
 @group(0) @binding(0) var src_tex: texture_2d<f32>;
 
@@ -166,6 +178,8 @@ pub(crate) struct Land {
     last_ifft_time: Option<f32>,
     last_flux_time: Option<f32>,
     pending_splash_speed: f32,
+    queued_flux_events: Vec<QueuedFluxEvent>,
+    coastal_wave_forcing: Option<CoastalWaveForcing>,
     pool_inverses: Vec<Mat4>,
     uniform: Buffer,
     frame: [f32; LAND_FLOATS],
@@ -1026,6 +1040,8 @@ impl Land {
             last_ifft_time: None,
             last_flux_time: None,
             pending_splash_speed: 0.0,
+            queued_flux_events: Vec::with_capacity(MAX_QUEUED_IMPULSES),
+            coastal_wave_forcing: None,
             pool_inverses,
             uniform,
             frame,
@@ -1067,6 +1083,160 @@ impl Land {
             2. * (0.5 * horizontal.to_radians()).tan() / width.max(1) as f32,
         ]);
     }
+
+    fn world_xz_to_flux_cell(&self, world_xz: [f32; 2]) -> (f32, f32) {
+        let max_cell = FLUX_GRID_DIM as f32 - 1.0;
+        for inv in &self.pool_inverses {
+            let pool_y = inv.inverse().w_axis.y;
+            let local = inv.transform_point3(Vec3::new(world_xz[0], pool_y, world_xz[1]));
+            if local.x.abs() <= 1.05 && local.z.abs() <= 1.05 {
+                let u = (local.x * 0.5 + 0.5).clamp(0.03, 0.97);
+                let v = (local.z * 0.5 + 0.5).clamp(0.03, 0.97);
+                return (u * max_cell, v * max_cell);
+            }
+        }
+        let u = (world_xz[0] / FLUX_COAST_SPAN).rem_euclid(1.0);
+        let v = (world_xz[1] / FLUX_COAST_SPAN).rem_euclid(1.0);
+        (u * max_cell, v * max_cell)
+    }
+
+    fn push_flux_event(&mut self, event: QueuedFluxEvent) {
+        if self.fluid_flux.is_some() && self.queued_flux_events.len() < MAX_QUEUED_IMPULSES {
+            self.queued_flux_events.push(event);
+        }
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn inject_player_wake(
+        &mut self,
+        world_xz: [f32; 2],
+        radius_m: f32,
+        velocity_xz: [f32; 2],
+        splash_strength: f32,
+    ) {
+        if !world_xz[0].is_finite()
+            || !world_xz[1].is_finite()
+            || !radius_m.is_finite()
+            || !velocity_xz[0].is_finite()
+            || !velocity_xz[1].is_finite()
+            || !splash_strength.is_finite()
+        {
+            return;
+        }
+        let speed = velocity_xz[0].hypot(velocity_xz[1]).min(12.0);
+        let strength = splash_strength.max(0.0).min(4.0);
+        if strength <= 1e-4 && speed <= 0.05 {
+            return;
+        }
+        let (cx, cz) = self.world_xz_to_flux_cell(world_xz);
+        let radius_cells = (radius_m.max(0.125) / FLUX_CELL_SIZE).clamp(0.5, 16.0);
+        let depth_delta = (0.04 + 0.12 * strength).min(0.45);
+        let radial_velocity = (0.8 + 1.4 * strength + 0.35 * speed).min(6.0);
+        let foam_boost = (0.15 + 0.35 * strength).clamp(0.0, 0.9);
+        self.push_flux_event(QueuedFluxEvent::Impulse(GpuFluxImpulse::radial_splash(
+            cx,
+            cz,
+            radius_cells,
+            depth_delta,
+            radial_velocity,
+            foam_boost,
+        )));
+        if speed > 0.05 {
+            self.push_flux_event(QueuedFluxEvent::Impulse(GpuFluxImpulse::waterfall(
+                cx,
+                cz,
+                (radius_cells * 0.85).max(0.5),
+                (0.02 * strength).min(0.15),
+                velocity_xz[0].clamp(-8.0, 8.0),
+                velocity_xz[1].clamp(-8.0, 8.0),
+                (0.10 * strength).clamp(0.0, 0.5),
+            )));
+        }
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn inject_waterfall_plunge(
+        &mut self,
+        plunge_xz: [f32; 2],
+        cliff_lip_xz: [f32; 2],
+        discharge_m3_s: f32,
+        flood_surge: f32,
+    ) {
+        if !plunge_xz[0].is_finite()
+            || !plunge_xz[1].is_finite()
+            || !cliff_lip_xz[0].is_finite()
+            || !cliff_lip_xz[1].is_finite()
+            || !discharge_m3_s.is_finite()
+            || !flood_surge.is_finite()
+        {
+            return;
+        }
+        let surge = flood_surge.clamp(0.0, 4.0);
+        let effective_discharge = discharge_m3_s.max(0.0) * (1.0 + surge);
+        if effective_discharge <= 1e-4 {
+            return;
+        }
+        let (plunge_x, plunge_z) = self.world_xz_to_flux_cell(plunge_xz);
+        let (lip_x, lip_z) = self.world_xz_to_flux_cell(cliff_lip_xz);
+        let mut dir_x = plunge_x - lip_x;
+        let mut dir_z = plunge_z - lip_z;
+        let len = dir_x.hypot(dir_z);
+        if len > 1e-4 {
+            dir_x /= len;
+            dir_z /= len;
+        } else {
+            dir_x = 1.0;
+            dir_z = 0.0;
+        }
+        let source = FloodSource {
+            source_x: lip_x,
+            source_z: lip_z,
+            radius_cells: 3.5,
+            discharge_rate_m3_s: effective_discharge,
+            surge_pulse_duration_s: 0.0,
+            flow_dir_x: dir_x,
+            flow_dir_z: dir_z,
+            exit_speed_mps: (2.0 + 3.0 * surge).min(8.0),
+            foam_boost: (0.20 + 0.35 * surge).clamp(0.0, 0.85),
+        };
+        let spillway = WaterfallSpillway {
+            lip_x,
+            lip_z,
+            cliff_drop_elevation_m: (6.0 + len * FLUX_CELL_SIZE * 2.0).clamp(6.0, 32.0),
+            spillway_width_cells: 4.0,
+            plunge_x,
+            plunge_z,
+            plunge_radius_cells: 4.5,
+        };
+        self.push_flux_event(QueuedFluxEvent::WaterfallPlunge {
+            source,
+            spillway,
+            discharge_m3_s: effective_discharge,
+        });
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn enable_coastal_shoaling_waves(
+        &mut self,
+        enabled: bool,
+        wave_height_m: f32,
+        period_s: f32,
+    ) {
+        if enabled
+            && wave_height_m.is_finite()
+            && period_s.is_finite()
+            && wave_height_m > 0.0
+            && period_s > 0.0
+        {
+            self.coastal_wave_forcing = Some(CoastalWaveForcing {
+                wave_height_m: wave_height_m.clamp(0.01, 4.0),
+                period_s: period_s.clamp(0.25, 25.0),
+                ..CoastalWaveForcing::default()
+            });
+        } else {
+            self.coastal_wave_forcing = None;
+        }
+    }
     pub(crate) fn prepare(
         &mut self,
         q: &Queue,
@@ -1092,72 +1262,7 @@ impl Land {
             self.last_ifft_time = Some(t);
             ifft.step_gpu(&self.device, q, t, dt);
         }
-        if let (Some(flux), Some(blit)) = (&mut self.fluid_flux, &mut self.flux_blit) {
-            let dt = match self.last_flux_time {
-                Some(prev) => (t - prev).clamp(0.0, 0.05),
-                None => 1.0 / 60.0,
-            };
-            self.last_flux_time = Some(t);
-            let mut splash_cell: Option<(f32, f32)> = None;
-            for inv in &self.pool_inverses {
-                let local = inv.transform_point3(hero);
-                if local.x.abs() <= 1.05
-                    && local.z.abs() <= 1.05
-                    && local.y >= -2.4
-                    && local.y <= 0.85
-                {
-                    let u = (local.x * 0.5 + 0.5).clamp(0.03, 0.97);
-                    let v = (local.z * 0.5 + 0.5).clamp(0.03, 0.97);
-                    splash_cell = Some((
-                        u * (FLUX_GRID_DIM as f32 - 1.0),
-                        v * (FLUX_GRID_DIM as f32 - 1.0),
-                    ));
-                    break;
-                }
-            }
-            if splash_cell.is_none() && self.water {
-                let sea_y = self.frame[39];
-                let sub = sea_y - hero.y;
-                if (-0.55..=2.2).contains(&sub) {
-                    let u = (hero.x / FLUX_COAST_SPAN).rem_euclid(1.0);
-                    let v = (hero.z / FLUX_COAST_SPAN).rem_euclid(1.0);
-                    splash_cell = Some((
-                        u * (FLUX_GRID_DIM as f32 - 1.0),
-                        v * (FLUX_GRID_DIM as f32 - 1.0),
-                    ));
-                }
-            }
-            if let Some((cx, cz)) = splash_cell
-                && self.pending_splash_speed > 0.12
-            {
-                let s = (self.pending_splash_speed / 5.0).clamp(0.15, 1.0);
-                let cadence = (t * 10.0).cos();
-                let depth_delta = cadence * (0.08 + 0.14 * s);
-                let radius_cells = 2.2 + 1.8 * s;
-                let radial_velocity = 1.4 + 2.8 * s;
-                let foam_boost = 0.22 + 0.45 * s;
-                flux.inject_impulse(
-                    &self.device,
-                    q,
-                    GpuFluxImpulse::radial_splash(
-                        cx,
-                        cz,
-                        radius_cells,
-                        depth_delta,
-                        radial_velocity,
-                        foam_boost,
-                    ),
-                );
-            }
-            if dt > 0.0 {
-                let substeps = 2u32;
-                let sub_dt = (dt * 0.5).clamp(0.002, 0.02);
-                flux.step_substeps(&self.device, q, sub_dt, substeps);
-                blit.active_parity = (blit.active_parity + substeps as usize) & 1;
-                blit.dispatch(&self.device, q);
-            }
-            self.pending_splash_speed *= 0.85;
-        }
+        self.flush_and_step_fluid_flux(q, hero, t);
         self.commands.clear();
         for j in 0..self.ny {
             for i in 0..self.nx {
@@ -1412,6 +1517,102 @@ impl Land {
         self.draw_opaque(p, details);
         self.draw_sea(p, details);
     }
+
+    fn flush_and_step_fluid_flux(&mut self, q: &Queue, hero: Vec3, t: f32) {
+        let Some((flux, blit)) = self.fluid_flux.as_mut().zip(self.flux_blit.as_mut()) else {
+            self.queued_flux_events.clear();
+            return;
+        };
+        let dt = match self.last_flux_time {
+            Some(prev) => (t - prev).clamp(0.0, 0.05),
+            None => 1.0 / 60.0,
+        };
+        self.last_flux_time = Some(t);
+        let mut splash_cell: Option<(f32, f32)> = None;
+        for inv in &self.pool_inverses {
+            let local = inv.transform_point3(hero);
+            if local.x.abs() <= 1.05
+                && local.z.abs() <= 1.05
+                && local.y >= -2.4
+                && local.y <= 0.85
+            {
+                let u = (local.x * 0.5 + 0.5).clamp(0.03, 0.97);
+                let v = (local.z * 0.5 + 0.5).clamp(0.03, 0.97);
+                splash_cell = Some((
+                    u * (FLUX_GRID_DIM as f32 - 1.0),
+                    v * (FLUX_GRID_DIM as f32 - 1.0),
+                ));
+                break;
+            }
+        }
+        if splash_cell.is_none() && self.water {
+            let sea_y = self.frame[39];
+            let sub = sea_y - hero.y;
+            if (-0.55..=2.2).contains(&sub) {
+                let u = (hero.x / FLUX_COAST_SPAN).rem_euclid(1.0);
+                let v = (hero.z / FLUX_COAST_SPAN).rem_euclid(1.0);
+                splash_cell = Some((
+                    u * (FLUX_GRID_DIM as f32 - 1.0),
+                    v * (FLUX_GRID_DIM as f32 - 1.0),
+                ));
+            }
+        }
+        if let Some((cx, cz)) = splash_cell
+            && self.pending_splash_speed > 0.12
+        {
+            let s = (self.pending_splash_speed / 5.0).clamp(0.15, 1.0);
+            let cadence = (t * 10.0).cos();
+            let depth_delta = cadence * (0.08 + 0.14 * s);
+            let radius_cells = 2.2 + 1.8 * s;
+            let radial_velocity = 1.4 + 2.8 * s;
+            let foam_boost = 0.22 + 0.45 * s;
+            flux.inject_impulse(
+                &self.device,
+                q,
+                GpuFluxImpulse::radial_splash(
+                    cx,
+                    cz,
+                    radius_cells,
+                    depth_delta,
+                    radial_velocity,
+                    foam_boost,
+                ),
+            );
+        }
+        let event_dt = dt.max(1.0 / 60.0);
+        for event in self.queued_flux_events.drain(..) {
+            match event {
+                QueuedFluxEvent::Impulse(impulse) => {
+                    flux.inject_impulse(&self.device, q, impulse);
+                }
+                QueuedFluxEvent::WaterfallPlunge {
+                    source,
+                    spillway,
+                    discharge_m3_s,
+                } => {
+                    flux.inject_flood_surge(&self.device, q, &source, 0.0, event_dt);
+                    flux.inject_waterfall_spillway(
+                        &self.device,
+                        q,
+                        &spillway,
+                        discharge_m3_s,
+                        event_dt,
+                    );
+                }
+            }
+        }
+        if let Some(forcing) = self.coastal_wave_forcing {
+            flux.apply_coastal_wave_forcing(&self.device, q, &forcing, t, event_dt);
+        }
+        if dt > 0.0 {
+            let substeps = 2u32;
+            let sub_dt = (dt * 0.5).clamp(0.002, 0.02);
+            flux.step_substeps(&self.device, q, sub_dt, substeps);
+            blit.active_parity = (blit.active_parity + substeps as usize) & 1;
+            blit.dispatch(&self.device, q);
+        }
+        self.pending_splash_speed *= 0.85;
+    }
 }
 
 #[cfg(test)]
@@ -1663,4 +1864,104 @@ fn hyper_land_wgsl_validates_on_wgpu_device() {
     )
     .expect("hyper_land pipelines must compile cleanly for Rgba16Float HDR targets");
     assert!(hdr_land.has_water());
+}
+
+#[cfg(test)]
+#[test]
+fn hyper_land_fluid_flux_wake_plunge_and_shoaling_on_metal() {
+    let gpu = foreplay_render::WgpuRenderDevice::new_or_fallback();
+    let d = gpu
+        .device()
+        .expect("WgpuRenderDevice must expose a wgpu::Device on Apple Silicon");
+    let q = gpu
+        .queue()
+        .expect("WgpuRenderDevice must expose a wgpu::Queue");
+    let details = d.create_bind_group_layout(&BindGroupLayoutDescriptor {
+        label: Some("hyper_land_flux_test_details"),
+        entries: &[
+            BindGroupLayoutEntry {
+                binding: 0,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Texture {
+                    sample_type: TextureSampleType::Float { filterable: true },
+                    view_dimension: TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            BindGroupLayoutEntry {
+                binding: 1,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Texture {
+                    sample_type: TextureSampleType::Float { filterable: true },
+                    view_dimension: TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            BindGroupLayoutEntry {
+                binding: 2,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                count: None,
+            },
+        ],
+    });
+    let mut land = Land::new(
+        d,
+        q,
+        TextureFormat::Rgba8UnormSrgb,
+        1,
+        None,
+        Some((0.0, 1300.0)),
+        std::iter::once(Mat4::IDENTITY),
+        &details,
+    )
+    .expect("Land::new must succeed on Metal");
+
+    let guard = d.push_error_scope(ErrorFilter::Validation);
+    land.enable_coastal_shoaling_waves(true, 0.65, 5.0);
+    assert!(land.coastal_wave_forcing.is_some());
+
+    // Queue player wake + waterfall plunge and verify MAX_QUEUED_IMPULSES bound holds.
+    land.inject_player_wake([0.0, 0.0], 0.9, [2.5, 1.2], 1.5);
+    land.inject_waterfall_plunge([0.5, 0.5], [-0.5, -0.5], 28.0, 1.2);
+    for i in 0..40 {
+        land.inject_player_wake([0.1 * (i as f32 % 4.0), 0.0], 0.6, [1.5, 0.0], 0.8);
+    }
+    assert_eq!(
+        land.queued_flux_events.len(),
+        MAX_QUEUED_IMPULSES,
+        "queued_flux_events must be bounded by MAX_QUEUED_IMPULSES"
+    );
+
+    land.flush_and_step_fluid_flux(q, Vec3::ZERO, 0.016);
+    assert!(
+        land.queued_flux_events.is_empty(),
+        "flush_and_step_fluid_flux must drain all queued impulses"
+    );
+
+    let _ = d.poll(PollType::wait_indefinitely());
+    if let Some(err) = pollster::block_on(guard.pop()) {
+        panic!("FluidFluxGpu wake/plunge/shoaling failed Metal validation: {err}");
+    }
+
+    let snap = land
+        .fluid_flux
+        .as_ref()
+        .expect("fluid_flux must be initialized")
+        .readback_cells(d, q)
+        .expect("FluidFluxGpu readback must succeed on Metal");
+    let max_foam = (0..FLUX_GRID_DIM)
+        .flat_map(|z| (0..FLUX_GRID_DIM).map(move |x| (x, z)))
+        .map(|(x, z)| snap.cell(x, z).foam_density)
+        .fold(0.0_f32, f32::max);
+    let max_depth_delta = (0..FLUX_GRID_DIM)
+        .flat_map(|z| (0..FLUX_GRID_DIM).map(move |x| (x, z)))
+        .map(|(x, z)| (snap.cell(x, z).water_depth - FLUX_REST_DEPTH).abs())
+        .fold(0.0_f32, f32::max);
+    assert!(
+        max_foam > 0.02 && max_depth_delta > 0.005,
+        "FluidFluxGpu must show live wake/plunge/shoaling response on Metal (max_foam={max_foam}, max_depth_delta={max_depth_delta})"
+    );
 }

@@ -44,6 +44,7 @@ pub mod pcg;
 pub mod pcg_biome_assemblies;
 pub mod pcg_graph;
 pub mod platformer_precision;
+pub mod rea_living_ecosystems;
 pub mod rollback;
 pub mod scene_residency;
 pub mod object_pool;

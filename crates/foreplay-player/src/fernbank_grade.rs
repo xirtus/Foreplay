@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Fernbank HDR filmic grading (AgX-inspired), subtle wide-angle barrel/fisheye
-//! lens distortion, radial volumetric sun god-rays, peripheral optical softness,
-//! deterministic micro film-grain, and rain-wetness lens micro-sheen post-process pass.
+//! lens distortion, edge-preserving Contrast Adaptive Sharpening (CAS),
+//! distance-adaptive atmospheric aerial perspective + sun-shaft contrast,
+//! radial volumetric sun god-rays, peripheral optical softness, deterministic
+//! micro film-grain, rain-wetness lens micro-sheen, and radial lens
+//! water-droplet refraction beads.
 //!
 //! Strictly gated to `AssetProfile::Fernbank` in `hyper_draw.rs` so Track H
 //! (`--hyper`) remains 100% pixel-identical and the HUD (drawn after grade) stays
@@ -64,12 +67,14 @@ struct GradeUniform {
 
 /// Fullscreen WGSL shader performing:
 /// 1. Edge-preserving Brown-Conrady radial barrel/fisheye distortion (`r' = r * (1 + k1 * r^2)`).
-/// 2. Minimal radial chromatic aberration near frame edges.
-/// 3. Subtle 4-tap highlight bloom/glow + peripheral optical softness (`r > 0.72`).
-/// 4. 6-tap exponentially decaying radial volumetric sun god-rays (`luma > 0.82`).
-/// 5. Split-tone sun warmth vs. cool sky shadow depth + AgX-inspired filmic curve.
-/// 6. +18% vibrance/saturation lift + rain-wetness lens micro-sheen (`wetness > 0.2`).
-/// 7. Subtle optical vignette + deterministic sub-1% perceptual luminance film-grain.
+/// 2. Radial lens water-droplet refraction beads & sunlight rim shimmer (`wetness > 0.05`).
+/// 3. Minimal radial chromatic aberration near frame edges.
+/// 4. Edge-preserving Contrast Adaptive Sharpening (CAS) for crisp terrain, foliage, & car paint.
+/// 5. Subtle 4-tap highlight bloom/glow + peripheral optical softness (`r > 0.72`).
+/// 6. Distance-adaptive atmospheric aerial perspective + sun-shaft contrast (`luma > 0.82`).
+/// 7. Split-tone sun warmth vs. cool sky shadow depth + AgX-inspired filmic curve.
+/// 8. +18% vibrance/saturation lift + rain-wetness lens micro-sheen (`wetness > 0.2`).
+/// 9. Subtle optical vignette + deterministic sub-1% perceptual luminance film-grain.
 pub const FERNBANK_GRADE_WGSL: &str = r#"
 struct GradeUniform {
     lens_and_tone: vec4f, // x: k1, y: exposure, z: wetness, w: dst_is_srgb
@@ -111,6 +116,77 @@ fn remap_fisheye(uv: vec2f, k1: f32) -> vec2f {
     let scale = 1.0 + 2.0 * k;
     let distorted = p * ((1.0 + k * r2) / scale);
     return clamp(distorted * 0.5 + 0.5, vec2f(0.0), vec2f(1.0));
+}
+
+fn hash22(p: vec2f) -> vec2f {
+    let p3 = fract(vec3f(p.x, p.y, p.x) * vec3f(0.1031, 0.1030, 0.0973));
+    let p3s = p3 + dot(p3, vec3f(p3.y, p3.z, p3.x) + 33.33);
+    return fract((vec2f(p3s.x, p3s.x) + vec2f(p3s.y, p3s.z)) * vec2f(p3s.z, p3s.y));
+}
+
+// Evaluates deterministic circular water-droplet beads on the outer lens rim when wetness > 0.05.
+// Returns vec4f(uv_offset.x, uv_offset.y, mask, sun_shimmer).
+fn eval_lens_droplets(uv: vec2f, centered: vec2f, r: f32, wetness: f32) -> vec4f {
+    let wet_act = smoothstep(0.05, 0.65, wetness);
+    let rim_mask = smoothstep(0.50, 0.84, r);
+    if (wet_act <= 0.001 || rim_mask <= 0.001) {
+        return vec4f(0.0);
+    }
+
+    let grid_uv = uv * vec2f(16.0, 9.0);
+    let cell = floor(grid_uv);
+    let local = fract(grid_uv) - 0.5;
+    let rnd = hash22(cell);
+
+    // Droplet density scales smoothly with wetness.
+    if (rnd.x > 0.22 + 0.58 * wet_act) {
+        return vec4f(0.0);
+    }
+
+    let jitter = (rnd - 0.5) * 0.48;
+    let delta = local - jitter;
+    let radius = mix(0.12, 0.28, rnd.y) * (0.75 + 0.25 * wet_act);
+    let dist = length(delta);
+    if (dist >= radius) {
+        return vec4f(0.0);
+    }
+
+    let d_norm = dist / max(radius, 0.001);
+    let edge = 1.0 - smoothstep(0.72, 1.0, d_norm);
+    let dome = sqrt(max(1.0 - d_norm * d_norm, 0.0));
+    let normal_2d = delta / max(radius, 0.001);
+
+    // Spherical refraction offset magnifies and bends light inside the bead.
+    let refract_offset = -normal_2d * (0.022 * dome * rim_mask * wet_act);
+
+    // Sunlight rim shimmer oriented toward the upper-sky sun anchor (0.5, 0.18).
+    let to_sun = normalize(vec2f(0.0, -0.65) - centered * 0.35);
+    let spec_align = max(dot(normal_2d, to_sun), 0.0);
+    let shimmer = pow(spec_align, 6.0) * edge * rim_mask * wet_act * 0.55;
+
+    return vec4f(refract_offset.x, refract_offset.y, edge * rim_mask * wet_act, shimmer);
+}
+
+// Edge-preserving FidelityFX-style Contrast Adaptive Sharpening (CAS) in HDR linear space.
+fn apply_cas_5tap(
+    center: vec3f,
+    n: vec3f,
+    s: vec3f,
+    e: vec3f,
+    w: vec3f,
+    sharpness: f32,
+) -> vec3f {
+    let mn = min(center, min(min(n, s), min(e, w)));
+    let mx = max(center, max(max(n, s), max(e, w)));
+    let luma_mn = dot(mn, vec3f(0.2126, 0.7152, 0.0722));
+    let luma_mx = dot(mx, vec3f(0.2126, 0.7152, 0.0722));
+
+    // Normalize into [0, 1] relative to local HDR peak so bright highlights never ring.
+    let norm_peak = max(luma_mx, 1.0);
+    let amp = clamp(min(luma_mn / norm_peak, max(1.0 - luma_mx / norm_peak, 0.0)) / max(luma_mx / norm_peak, 1e-4), 0.0, 1.0);
+    let weight = -sqrt(amp) * mix(0.0, 0.155, clamp(sharpness, 0.0, 1.0));
+    let sharpened = (center + (n + s + e + w) * weight) / max(1.0 + 4.0 * weight, 0.25);
+    return clamp(sharpened, mn, mx);
 }
 
 fn god_ray_threshold(rgb: vec3f) -> vec3f {
@@ -199,34 +275,58 @@ fn fs(in: VertexOut) -> @location(0) vec4f {
     let r2 = dot(centered, centered);
     let r = sqrt(r2);
 
+    // Radial lens water-droplet refraction beads on outer rim when wetness > 0.05.
+    let droplet = eval_lens_droplets(uv_base, centered, r, wetness);
+    let uv_lens = clamp(uv_base + droplet.xy, vec2f(0.0), vec2f(1.0));
+
     // Minimal optical chromatic aberration ramping smoothly toward the edges.
     let ca_shift = centered * (ca_strength * r2 * 0.5);
-    let uv_r = clamp(uv_base + ca_shift, vec2f(0.0), vec2f(1.0));
-    let uv_b = clamp(uv_base - ca_shift, vec2f(0.0), vec2f(1.0));
+    let uv_r = clamp(uv_lens + ca_shift, vec2f(0.0), vec2f(1.0));
+    let uv_b = clamp(uv_lens - ca_shift, vec2f(0.0), vec2f(1.0));
 
     let raw_r = textureSampleLevel(scene_tex, scene_sampler, uv_r, 0.0).r;
-    let raw_g = textureSampleLevel(scene_tex, scene_sampler, uv_base, 0.0).g;
+    let raw_g = textureSampleLevel(scene_tex, scene_sampler, uv_lens, 0.0).g;
     let raw_b = textureSampleLevel(scene_tex, scene_sampler, uv_b, 0.0).b;
     var linear = to_linear(vec3f(raw_r, raw_g, raw_b));
 
-    // Subtle 4-tap diagonal highlight bloom/glow.
+    // Edge-preserving CAS (Contrast Adaptive Sharpening) on 1-texel cardinal neighbors.
     let dim = vec2f(textureDimensions(scene_tex, 0));
-    let texel = 2.5 / max(dim, vec2f(1.0));
-    let b0 = to_linear(textureSampleLevel(scene_tex, scene_sampler, clamp(uv_base + vec2f( texel.x,  texel.y), vec2f(0.0), vec2f(1.0)), 0.0).rgb);
-    let b1 = to_linear(textureSampleLevel(scene_tex, scene_sampler, clamp(uv_base + vec2f(-texel.x,  texel.y), vec2f(0.0), vec2f(1.0)), 0.0).rgb);
-    let b2 = to_linear(textureSampleLevel(scene_tex, scene_sampler, clamp(uv_base + vec2f( texel.x, -texel.y), vec2f(0.0), vec2f(1.0)), 0.0).rgb);
-    let b3 = to_linear(textureSampleLevel(scene_tex, scene_sampler, clamp(uv_base + vec2f(-texel.x, -texel.y), vec2f(0.0), vec2f(1.0)), 0.0).rgb);
-    let avg_nb = (b0 + b1 + b2 + b3) * 0.25;
+    let px1 = 1.0 / max(dim, vec2f(1.0));
+    let n_lin = to_linear(textureSampleLevel(scene_tex, scene_sampler, clamp(uv_lens + vec2f(0.0, -px1.y), vec2f(0.0), vec2f(1.0)), 0.0).rgb);
+    let s_lin = to_linear(textureSampleLevel(scene_tex, scene_sampler, clamp(uv_lens + vec2f(0.0,  px1.y), vec2f(0.0), vec2f(1.0)), 0.0).rgb);
+    let e_lin = to_linear(textureSampleLevel(scene_tex, scene_sampler, clamp(uv_lens + vec2f( px1.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).rgb);
+    let w_lin = to_linear(textureSampleLevel(scene_tex, scene_sampler, clamp(uv_lens + vec2f(-px1.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).rgb);
 
     // Ultra-subtle peripheral optical softness blended strictly outside r > 0.72.
     let edge_soft = smoothstep(0.72, 1.38, r) * 0.18;
+    let cas_strength = (1.0 - edge_soft * 4.5) * (1.0 - droplet.z * 0.85);
+    linear = apply_cas_5tap(linear, n_lin, s_lin, e_lin, w_lin, max(cas_strength, 0.0));
+
+    // Subtle 4-tap diagonal highlight bloom/glow.
+    let texel = 2.5 / max(dim, vec2f(1.0));
+    let b0 = to_linear(textureSampleLevel(scene_tex, scene_sampler, clamp(uv_lens + vec2f( texel.x,  texel.y), vec2f(0.0), vec2f(1.0)), 0.0).rgb);
+    let b1 = to_linear(textureSampleLevel(scene_tex, scene_sampler, clamp(uv_lens + vec2f(-texel.x,  texel.y), vec2f(0.0), vec2f(1.0)), 0.0).rgb);
+    let b2 = to_linear(textureSampleLevel(scene_tex, scene_sampler, clamp(uv_lens + vec2f( texel.x, -texel.y), vec2f(0.0), vec2f(1.0)), 0.0).rgb);
+    let b3 = to_linear(textureSampleLevel(scene_tex, scene_sampler, clamp(uv_lens + vec2f(-texel.x, -texel.y), vec2f(0.0), vec2f(1.0)), 0.0).rgb);
+    let avg_nb = (b0 + b1 + b2 + b3) * 0.25;
+
     linear = mix(linear, avg_nb, edge_soft);
 
     let bloom = max(avg_nb - vec3f(0.72), vec3f(0.0)) * vec3f(1.05, 1.00, 0.94);
     linear += bloom * 0.14;
 
-    // 6-tap exponentially decaying radial volumetric sun god-rays toward upper-sky anchor.
+    // Distance-adaptive atmospheric aerial perspective: subtle Rayleigh/Mie scatter near horizon.
     let sun_anchor = vec2f(0.5, 0.18);
+    let dist_sun = length(uv_base - sun_anchor);
+    let local_contrast = length(max(max(n_lin, s_lin), max(e_lin, w_lin)) - min(min(n_lin, s_lin), min(e_lin, w_lin)));
+    let horizon_band = smoothstep(0.68, 0.24, uv_base.y) * smoothstep(0.04, 0.26, uv_base.y);
+    let dist_flatness = 1.0 - smoothstep(0.03, 0.22, local_contrast);
+    let aerial_t = horizon_band * dist_flatness * mix(0.055, 0.11, wetness);
+    let sun_align = exp(-dist_sun * 2.6);
+    let aerial_tint = mix(vec3f(0.74, 0.87, 1.04), vec3f(1.08, 0.95, 0.76), sun_align * (1.0 - wetness * 0.6));
+    linear = mix(linear, aerial_tint * max(dot(linear, vec3f(0.2126, 0.7152, 0.0722)), 0.22), aerial_t);
+
+    // 6-tap exponentially decaying radial volumetric sun god-rays toward upper-sky anchor.
     let march_step = (sun_anchor - uv_base) * (0.45 / 6.0);
     var ray_uv = uv_base;
     var ray_accum = vec3f(0.0);
@@ -239,11 +339,14 @@ fn fs(in: VertexOut) -> @location(0) vec4f {
         weight_sum += decay;
         decay *= 0.72;
     }
-    let dist_sun = length(uv_base - sun_anchor);
     let radial_fade = mix(1.0, 0.35, smoothstep(0.25, 1.15, dist_sun));
     let sun_clarity = mix(1.0, 0.45, wetness);
-    let shafts = (ray_accum / max(weight_sum, 0.001)) * vec3f(1.08, 0.97, 0.82) * (0.13 * radial_fade * sun_clarity);
+    let shaft_contrast = mix(0.88, 1.24, sun_align);
+    let shafts = (ray_accum / max(weight_sum, 0.001)) * vec3f(1.08, 0.97, 0.82) * (0.13 * radial_fade * sun_clarity * shaft_contrast);
     linear += shafts;
+
+    // Subtle sunlight rim shimmer on refracting lens water droplets.
+    linear += vec3f(1.05, 1.02, 0.96) * droplet.w;
 
     var graded = agx_grade(linear, exposure, wetness);
 
@@ -615,6 +718,99 @@ pub fn film_grain_delta(pixel_pos: [f32; 2], luma: f32) -> f32 {
     n * (0.0055 * env)
 }
 
+/// CPU mirror of the 5-tap edge-preserving Contrast Adaptive Sharpening (CAS) in `FERNBANK_GRADE_WGSL`.
+#[cfg(test)]
+pub fn apply_cas_5tap_cpu(
+    center: [f32; 3],
+    n: [f32; 3],
+    s: [f32; 3],
+    e: [f32; 3],
+    w: [f32; 3],
+    sharpness: f32,
+) -> [f32; 3] {
+    let mut mn = [0.0f32; 3];
+    let mut mx = [0.0f32; 3];
+    for i in 0..3 {
+        mn[i] = center[i].min(n[i]).min(s[i]).min(e[i]).min(w[i]);
+        mx[i] = center[i].max(n[i]).max(s[i]).max(e[i]).max(w[i]);
+    }
+    let luma_mn = 0.2126 * mn[0] + 0.7152 * mn[1] + 0.0722 * mn[2];
+    let luma_mx = 0.2126 * mx[0] + 0.7152 * mx[1] + 0.0722 * mx[2];
+    let norm_peak = luma_mx.max(1.0);
+    let amp = ((luma_mn / norm_peak).min((1.0 - luma_mx / norm_peak).max(0.0))
+        / (luma_mx / norm_peak).max(1e-4))
+    .clamp(0.0, 1.0);
+    let weight = -amp.sqrt() * (0.155 * sharpness.clamp(0.0, 1.0));
+    let denom = (1.0 + 4.0 * weight).max(0.25);
+    let mut out = [0.0f32; 3];
+    for i in 0..3 {
+        let sharpened = (center[i] + (n[i] + s[i] + e[i] + w[i]) * weight) / denom;
+        out[i] = sharpened.clamp(mn[i], mx[i]);
+    }
+    out
+}
+
+/// CPU mirror of the radial lens water-droplet refraction beads in `FERNBANK_GRADE_WGSL`.
+#[cfg(test)]
+pub fn eval_lens_droplets_cpu(uv: [f32; 2], wetness: f32) -> [f32; 4] {
+    fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+        let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+    fn mix(a: f32, b: f32, t: f32) -> f32 {
+        a + (b - a) * t
+    }
+    fn hash22(px: f32, py: f32) -> [f32; 2] {
+        let mut p3 = [(px * 0.1031).fract(), (py * 0.1030).fract(), (px * 0.0973).fract()];
+        let d = p3[0] * (p3[1] + 33.33) + p3[1] * (p3[2] + 33.33) + p3[2] * (p3[0] + 33.33);
+        for v in &mut p3 {
+            *v += d;
+        }
+        [
+            ((p3[0] + p3[1]) * p3[2]).fract(),
+            ((p3[0] + p3[2]) * p3[1]).fract(),
+        ]
+    }
+    let cx = uv[0] * 2.0 - 1.0;
+    let cy = uv[1] * 2.0 - 1.0;
+    let r = (cx * cx + cy * cy).sqrt();
+    let wet_act = smoothstep(0.05, 0.65, wetness);
+    let rim_mask = smoothstep(0.50, 0.84, r);
+    if wet_act <= 0.001 || rim_mask <= 0.001 {
+        return [0.0; 4];
+    }
+    let gx = uv[0] * 16.0;
+    let gy = uv[1] * 9.0;
+    let cell_x = gx.floor();
+    let cell_y = gy.floor();
+    let local_x = gx.fract() - 0.5;
+    let local_y = gy.fract() - 0.5;
+    let rnd = hash22(cell_x, cell_y);
+    if rnd[0] > 0.22 + 0.58 * wet_act {
+        return [0.0; 4];
+    }
+    let dx = local_x - (rnd[0] - 0.5) * 0.48;
+    let dy = local_y - (rnd[1] - 0.5) * 0.48;
+    let radius = mix(0.12, 0.28, rnd[1]) * (0.75 + 0.25 * wet_act);
+    let dist = (dx * dx + dy * dy).sqrt();
+    if dist >= radius {
+        return [0.0; 4];
+    }
+    let d_norm = dist / radius.max(0.001);
+    let edge = 1.0 - smoothstep(0.72, 1.0, d_norm);
+    let dome = (1.0 - d_norm * d_norm).max(0.0).sqrt();
+    let nx = dx / radius.max(0.001);
+    let ny = dy / radius.max(0.001);
+    let refract_x = -nx * (0.022 * dome * rim_mask * wet_act);
+    let refract_y = -ny * (0.022 * dome * rim_mask * wet_act);
+    let sx = -cx * 0.35;
+    let sy = -0.65 - cy * 0.35;
+    let slen = (sx * sx + sy * sy).sqrt().max(1e-5);
+    let spec_align = (nx * (sx / slen) + ny * (sy / slen)).max(0.0);
+    let shimmer = spec_align.powf(6.0) * edge * rim_mask * wet_act * 0.55;
+    [refract_x, refract_y, edge * rim_mask * wet_act, shimmer]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -839,5 +1035,66 @@ mod tests {
                 "Fernbank Rgba16Float HDR -> {dst_format:?} grade pass should produce zero wgpu validation errors"
             );
         }
+    }
+
+    #[test]
+    fn cas_sharpening_preserves_flats_and_enhances_edges_without_ringing() {
+        let flat = apply_cas_5tap_cpu(
+            [0.42, 0.45, 0.48],
+            [0.42, 0.45, 0.48],
+            [0.42, 0.45, 0.48],
+            [0.42, 0.45, 0.48],
+            [0.42, 0.45, 0.48],
+            1.0,
+        );
+        assert!((flat[0] - 0.42).abs() < 1e-6);
+        assert!((flat[1] - 0.45).abs() < 1e-6);
+
+        // Brighter center surrounded by darker rock/foliage neighbors should lift contrast within bounds.
+        let edge = apply_cas_5tap_cpu(
+            [0.62, 0.60, 0.56],
+            [0.32, 0.30, 0.28],
+            [0.34, 0.32, 0.30],
+            [0.30, 0.28, 0.26],
+            [0.35, 0.33, 0.31],
+            1.0,
+        );
+        assert!(edge[0] >= 0.62 && edge[0] <= 0.62 + 1e-5);
+        // Darker center surrounded by brighter sky should deepen cleanly without going negative.
+        let dark_edge = apply_cas_5tap_cpu(
+            [0.24, 0.25, 0.26],
+            [0.58, 0.60, 0.62],
+            [0.55, 0.57, 0.59],
+            [0.56, 0.58, 0.60],
+            [0.54, 0.56, 0.58],
+            1.0,
+        );
+        assert!(dark_edge[0] <= 0.24 && dark_edge[0] >= 0.0);
+    }
+
+    #[test]
+    fn lens_droplets_respect_wetness_threshold_and_keep_center_clear() {
+        // Dry or mist <= 0.05 produces zero droplet refraction.
+        assert_eq!(eval_lens_droplets_cpu([0.08, 0.12], 0.04), [0.0; 4]);
+        // Center of lens must always remain unobstructed even in heavy rain.
+        assert_eq!(eval_lens_droplets_cpu([0.50, 0.50], 0.95), [0.0; 4]);
+        assert_eq!(eval_lens_droplets_cpu([0.62, 0.50], 0.95), [0.0; 4]);
+
+        // Outer lens rim under wetness > 0.05 produces active refracting droplets with shimmer.
+        let mut active_hits = 0usize;
+        let mut max_shimmer = 0.0f32;
+        for gy in 0..36 {
+            for gx in 0..64 {
+                let uv = [(gx as f32 + 0.5) / 64.0, (gy as f32 + 0.5) / 36.0];
+                let d = eval_lens_droplets_cpu(uv, 0.85);
+                if d[2] > 0.01 {
+                    active_hits += 1;
+                    assert!(d[0].abs() > 0.0 || d[1].abs() > 0.0);
+                    max_shimmer = max_shimmer.max(d[3]);
+                }
+            }
+        }
+        assert!(active_hits > 0, "expected outer-rim lens droplets at wetness=0.85");
+        assert!(max_shimmer > 0.01, "expected sunlight rim shimmer on droplets");
     }
 }

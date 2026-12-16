@@ -276,6 +276,10 @@ struct DefeatFade {
 /// Stateful Fernbank 3D-projected enemy visualizer & nameplate overlay.
 #[derive(Debug, Default)]
 pub struct FernbankEnemyOverlay {
+    /// When `true` (live 3D `FernbankWorldPropsPass` active), skip the flat 2D
+    /// silhouette & ground ring and render only overhead nameplates, parry callouts,
+    /// offscreen chevrons, and defeat bursts.
+    pub use_3d_meshes: bool,
     defeat_fades: BTreeMap<u64, DefeatFade>,
     hit_flashes: BTreeMap<u64, f32>,
     last_hp: BTreeMap<u64, f32>,
@@ -406,11 +410,13 @@ impl FernbankEnemyOverlay {
                 / HIT_FLASH_DURATION_S;
             let dist_player = enemy.position.distance(player_pos);
 
-            // Ground telegraph ring (3D projected circle at feet).
-            paint_ground_telegraph_ring(painter, clip, rect, enemy, &style, time_s);
+            if !self.use_3d_meshes {
+                // Ground telegraph ring (3D projected circle at feet).
+                paint_ground_telegraph_ring(painter, clip, rect, enemy, &style, time_s);
 
-            // 3D-projected archetype silhouette / warrior capsule.
-            paint_enemy_silhouette(painter, clip, rect, cam_right, enemy, &style, flash);
+                // 3D-projected archetype silhouette / warrior capsule.
+                paint_enemy_silhouette(painter, clip, rect, cam_right, enemy, &style, flash);
+            }
 
             // Crisp floating Obsidian-glass nameplate above head.
             if clip_w <= 62.0 {

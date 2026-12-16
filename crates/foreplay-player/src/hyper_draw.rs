@@ -4,13 +4,19 @@ use crate::{hyper_actor::HyperActor, hyper_geometry::HyperGeometry, hyper_land::
 use crate::{
     fernbank_grade::{FernbankGradeParams, FernbankGradePass},
     fernbank_vfx_pass::{FernbankVfxPass, sun_tint_for_sky},
-    fernbank_world_props::{FernbankWorldPropsPass, PropVertex, material_kind},
+    fernbank_world_props::{
+        EnemyModelArchetype, EnemyTelegraphState, FernbankWorldPropsPass, OceanWildlifeKind,
+        PropVertex, VoyagerOpticModelKind, VoyagerWeaponModelKind, material_kind,
+    },
     hyper_actor::Residents,
     hyper_light::{Optics, sunlight},
     hyper_signs::Signs,
     showcase_draw::look_at,
 };
-use bevy_math::{Mat4, Quat, Vec3, proj};
+use bevy_math::{Mat3, Mat4, Quat, Vec3, proj};
+use foreplay_core::rea_living_ecosystems::{
+    BirdSpecies, OceanGpuTransform, OceanSpecies, SkyFlockOutput,
+};
 use foreplay_player::{
     asset_profile::{AssetProfile, AssetResolver},
     hyper::session::Campaign,
@@ -49,6 +55,29 @@ struct WaterfallLayerStaging {
     alpha: f32,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FernbankVoyagerViewState {
+    pub show_viewmodel: bool,
+    pub weapon: VoyagerWeaponModelKind,
+    pub optic: VoyagerOpticModelKind,
+    pub optic_idx: u8,
+    pub ads_blend: f32,
+    pub recoil: f32,
+}
+
+impl Default for FernbankVoyagerViewState {
+    fn default() -> Self {
+        Self {
+            show_viewmodel: false,
+            weapon: VoyagerWeaponModelKind::Carbine,
+            optic: VoyagerOpticModelKind::IronSights,
+            optic_idx: 0,
+            ads_blend: 0.0,
+            recoil: 0.0,
+        }
+    }
+}
+
 pub(crate) struct Renderer {
     pub(crate) bank: precache::Bank,
     features: precache::Features,
@@ -79,6 +108,10 @@ pub(crate) struct Renderer {
     vfx_last_buttons: u32,
     fernbank_enemies: crate::fernbank_enemies::FernbankEnemyOverlay,
     fernbank_enemy_snapshots: Vec<crate::fernbank_enemies::EnemyVisualSnapshot>,
+    fernbank_ocean_transforms: Vec<OceanGpuTransform>,
+    fernbank_sky_transforms: Vec<SkyFlockOutput>,
+    fernbank_voyager_view: FernbankVoyagerViewState,
+    fernbank_show_zone_map: bool,
     fernbank_lens_wetness: f32,
     fernbank_camera_offset: Vec3,
     last_clip: Option<(Mat4, Vec3)>,
@@ -376,7 +409,7 @@ impl Renderer {
             overrides,
         )?;
         let signs = Signs::new(d, q, scene_format, SAMPLES, game)?;
-        let land = Land::new(
+        let mut land = Land::new(
             d,
             q,
             scene_format,
@@ -386,6 +419,9 @@ impl Renderer {
             game.pools(),
             &surface.detail.layout,
         )?;
+        if profile == AssetProfile::Fernbank {
+            land.enable_coastal_shoaling_waves(true, 0.55, 4.8);
+        }
         println!(
             "{}   {} mesh instances   {} absent   {} triangles before culling   {} colliders",
             game.world.scene.name,
@@ -451,8 +487,16 @@ impl Renderer {
             fernbank_camera_override: None,
             vfx_last_time: None,
             vfx_last_buttons: 0,
-            fernbank_enemies: crate::fernbank_enemies::FernbankEnemyOverlay::new(),
+            fernbank_enemies: {
+                let mut overlay = crate::fernbank_enemies::FernbankEnemyOverlay::new();
+                overlay.use_3d_meshes = profile == AssetProfile::Fernbank;
+                overlay
+            },
             fernbank_enemy_snapshots: Vec::new(),
+            fernbank_ocean_transforms: Vec::new(),
+            fernbank_sky_transforms: Vec::new(),
+            fernbank_voyager_view: FernbankVoyagerViewState::default(),
+            fernbank_show_zone_map: false,
             fernbank_lens_wetness: 0.0,
             fernbank_camera_offset: Vec3::ZERO,
             last_clip: None,
@@ -491,6 +535,10 @@ impl Renderer {
         self.vfx_last_buttons = 0;
         self.fernbank_enemies.reset();
         self.fernbank_enemy_snapshots.clear();
+        self.fernbank_ocean_transforms.clear();
+        self.fernbank_sky_transforms.clear();
+        self.fernbank_voyager_view = FernbankVoyagerViewState::default();
+        self.fernbank_show_zone_map = false;
         self.fernbank_lens_wetness = 0.0;
         self.fernbank_camera_offset = Vec3::ZERO;
         self.fernbank_camera_override = None;
@@ -517,14 +565,68 @@ impl Renderer {
             self.fernbank_camera_override = camera_override;
         }
     }
+    pub(crate) fn set_fernbank_ecosystem(
+        &mut self,
+        ocean: &[OceanGpuTransform],
+        sky: &[SkyFlockOutput],
+    ) {
+        if self.profile == AssetProfile::Fernbank {
+            self.fernbank_ocean_transforms.clear();
+            self.fernbank_ocean_transforms.extend_from_slice(ocean);
+            self.fernbank_sky_transforms.clear();
+            self.fernbank_sky_transforms.extend_from_slice(sky);
+        }
+    }
+    pub(crate) fn set_fernbank_voyager_view(
+        &mut self,
+        view: FernbankVoyagerViewState,
+        show_zone_map: bool,
+    ) {
+        if self.profile == AssetProfile::Fernbank {
+            self.fernbank_voyager_view = view;
+            self.fernbank_show_zone_map = show_zone_map;
+        }
+    }
+    pub(crate) fn inject_fernbank_player_wake(
+        &mut self,
+        world_xz: [f32; 2],
+        radius_m: f32,
+        velocity_xz: [f32; 2],
+        splash_strength: f32,
+    ) {
+        if self.profile == AssetProfile::Fernbank {
+            self.land
+                .inject_player_wake(world_xz, radius_m, velocity_xz, splash_strength);
+        }
+    }
+    pub(crate) fn inject_fernbank_waterfall_plunge(
+        &mut self,
+        plunge_xz: [f32; 2],
+        cliff_lip_xz: [f32; 2],
+        discharge_m3_s: f32,
+        flood_surge: f32,
+    ) {
+        if self.profile == AssetProfile::Fernbank {
+            self.land.inject_waterfall_plunge(
+                plunge_xz,
+                cliff_lip_xz,
+                discharge_m3_s,
+                flood_surge,
+            );
+        }
+    }
     pub(crate) fn clear_fernbank_world_props(&mut self) {
         self.fernbank_waterfall_layers.clear();
         self.fernbank_camera_override = None;
         self.fernbank_mode_pill = None;
+        self.fernbank_ocean_transforms.clear();
+        self.fernbank_sky_transforms.clear();
+        self.fernbank_voyager_view = FernbankVoyagerViewState::default();
         if let Some(props) = &mut self.world_props {
             props.clear();
         }
     }
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn update_fernbank_world_props(
         &mut self,
         waterfall: &crate::fernbank_waterfall::WaterfallCascadeMesh,
@@ -532,6 +634,7 @@ impl Renderer {
         vehicle_data: &crate::fernbank_vehicles::LiveVehicleRenderData,
         voyager_boxes: &[crate::fernbank_zones::ArenaPropBox],
         sports_meshes: &[crate::fernbank_sports::SportPropMesh],
+        time_s: f32,
     ) {
         if self.profile != AssetProfile::Fernbank {
             return;
@@ -546,7 +649,6 @@ impl Renderer {
             0.0
         };
 
-        // 1. Live 3D Deformable CitySample Vehicle + 4 wheels + debris + concrete barriers & stunt ramp.
         let push_vehicle_indexed =
             |props: &mut FernbankWorldPropsPass,
              verts: &[crate::fernbank_vehicles::VehicleRenderVertex],
@@ -573,33 +675,8 @@ impl Renderer {
                     props.push_opaque_triangle(mk(&verts[i0]), mk(&verts[i1]), mk(&verts[i2]));
                 }
             };
-        push_vehicle_indexed(
-            props,
-            &vehicle_data.chassis_vertices,
-            &vehicle_data.chassis_indices,
-            material_kind::CAR_PAINT,
-        );
-        push_vehicle_indexed(
-            props,
-            &vehicle_data.wheel_vertices,
-            &vehicle_data.wheel_indices,
-            material_kind::TIRE_RUBBER,
-        );
-        push_vehicle_indexed(
-            props,
-            &vehicle_data.debris_vertices,
-            &vehicle_data.debris_indices,
-            material_kind::CAR_PAINT,
-        );
-        push_vehicle_indexed(
-            props,
-            &vehicle_data.world_prop_vertices,
-            &vehicle_data.world_prop_indices,
-            material_kind::CONCRETE,
-        );
 
-        // 2. Live 3D Voyager Tactical Arena cover walls, pop-up steel targets, and orbiting glowing drones.
-        for b in voyager_boxes {
+        let push_arena_box = |props: &mut FernbankWorldPropsPass, b: &crate::fernbank_zones::ArenaPropBox| {
             use crate::fernbank_zones::ArenaPropKind;
             let mat = match b.kind {
                 ArenaPropKind::RangeFloorPad
@@ -622,49 +699,184 @@ impl Renderer {
                 b.emissive_strength,
                 mat,
             );
+        };
+
+        let push_sport_mesh =
+            |props: &mut FernbankWorldPropsPass, mesh: &crate::fernbank_sports::SportPropMesh| {
+                let (mat, roughness, metallic) = if mesh.label.contains("rail") {
+                    (material_kind::BRUSHED_STEEL, 0.24, 0.88)
+                } else if mesh.label.contains("kicker")
+                    || mesh.label.contains("trench")
+                    || mesh.label.contains("snow")
+                {
+                    (material_kind::SNOW_PACK, 0.68, 0.02)
+                } else if mesh.label.contains("quarter_pipe") {
+                    (material_kind::CONCRETE, 0.82, 0.06)
+                } else {
+                    (material_kind::GENERIC_PBR, 0.45, 0.25)
+                };
+                for tri in mesh.indices.chunks_exact(3) {
+                    let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+                    if i0 >= mesh.vertices.len()
+                        || i1 >= mesh.vertices.len()
+                        || i2 >= mesh.vertices.len()
+                    {
+                        continue;
+                    }
+                    let mk = |v: &crate::fernbank_sports::SportPropVertex| {
+                        PropVertex::new(
+                            Vec3::from_array(v.position),
+                            Vec3::from_array(v.normal),
+                            v.uv,
+                            [v.color[0], v.color[1], v.color[2]],
+                            roughness,
+                            metallic,
+                            0.0,
+                            mat,
+                            v.color[3],
+                        )
+                    };
+                    props.push_opaque_triangle(
+                        mk(&mesh.vertices[i0]),
+                        mk(&mesh.vertices[i1]),
+                        mk(&mesh.vertices[i2]),
+                    );
+                }
+            };
+
+        let is_static_arena_box = |b: &crate::fernbank_zones::ArenaPropBox| {
+            use crate::fernbank_zones::ArenaPropKind;
+            matches!(
+                b.kind,
+                ArenaPropKind::RangeFloorPad | ArenaPropKind::CoverWall | ArenaPropKind::BarrierLow
+            )
+        };
+        let is_dynamic_sport_mesh = |mesh: &crate::fernbank_sports::SportPropMesh| {
+            mesh.label.contains("trench") || mesh.label.contains("skateboard")
+        };
+
+        // 0. Static GPU Prop Cache (uploaded once to GPU VRAM with zero per-frame re-upload).
+        if !props.has_static_opaque() {
+            push_vehicle_indexed(
+                props,
+                &vehicle_data.world_prop_vertices,
+                &vehicle_data.world_prop_indices,
+                material_kind::CONCRETE,
+            );
+            for b in voyager_boxes {
+                if is_static_arena_box(b) {
+                    push_arena_box(props, b);
+                }
+            }
+            for mesh in sports_meshes {
+                if !is_dynamic_sport_mesh(mesh) {
+                    push_sport_mesh(props, mesh);
+                }
+            }
+            props.commit_static_opaque();
         }
 
-        // 3. Live 3D X-Tricky Snow Kickers & carved trenches + Skate3 steel grind rails, quarter-pipes & skateboard.
-        for mesh in sports_meshes {
-            let (mat, roughness, metallic) = if mesh.label.contains("rail") {
-                (material_kind::BRUSHED_STEEL, 0.24, 0.88)
-            } else if mesh.label.contains("kicker")
-                || mesh.label.contains("trench")
-                || mesh.label.contains("snow")
-            {
-                (material_kind::SNOW_PACK, 0.68, 0.02)
-            } else if mesh.label.contains("quarter_pipe") {
-                (material_kind::CONCRETE, 0.82, 0.06)
-            } else {
-                (material_kind::GENERIC_PBR, 0.45, 0.25)
-            };
-            for tri in mesh.indices.chunks_exact(3) {
-                let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
-                if i0 >= mesh.vertices.len()
-                    || i1 >= mesh.vertices.len()
-                    || i2 >= mesh.vertices.len()
-                {
-                    continue;
-                }
-                let mk = |v: &crate::fernbank_sports::SportPropVertex| {
-                    PropVertex::new(
-                        Vec3::from_array(v.position),
-                        Vec3::from_array(v.normal),
-                        v.uv,
-                        [v.color[0], v.color[1], v.color[2]],
-                        roughness,
-                        metallic,
-                        0.0,
-                        mat,
-                        v.color[3],
-                    )
-                };
-                props.push_opaque_triangle(
-                    mk(&mesh.vertices[i0]),
-                    mk(&mesh.vertices[i1]),
-                    mk(&mesh.vertices[i2]),
-                );
+        // 1. Live 3D Deformable CitySample Vehicle + 4 wheels + debris (dynamic).
+        push_vehicle_indexed(
+            props,
+            &vehicle_data.chassis_vertices,
+            &vehicle_data.chassis_indices,
+            material_kind::CAR_PAINT,
+        );
+        push_vehicle_indexed(
+            props,
+            &vehicle_data.wheel_vertices,
+            &vehicle_data.wheel_indices,
+            material_kind::TIRE_RUBBER,
+        );
+        push_vehicle_indexed(
+            props,
+            &vehicle_data.debris_vertices,
+            &vehicle_data.debris_indices,
+            material_kind::CAR_PAINT,
+        );
+
+        // 2. Live 3D Voyager Tactical Arena pop-up steel targets & orbiting drones (dynamic).
+        for b in voyager_boxes {
+            if !is_static_arena_box(b) {
+                push_arena_box(props, b);
             }
+        }
+
+        // 3. Live 3D X-Tricky carved snow trenches & Skate3 live skateboard (dynamic).
+        for mesh in sports_meshes {
+            if is_dynamic_sport_mesh(mesh) {
+                push_sport_mesh(props, mesh);
+            }
+        }
+
+        // 4. Live 3D Articulated Enemies.
+        for enemy in &self.fernbank_enemy_snapshots {
+            use foreplay_sim::fernbank_encounter::{EnemyAiBehavior, EnemyArchetype};
+            let arch = match enemy.archetype {
+                EnemyArchetype::BanditRaider => EnemyModelArchetype::BanditRaider,
+                EnemyArchetype::ShieldSentinel => EnemyModelArchetype::ShieldSentinel,
+                EnemyArchetype::WildWolf => EnemyModelArchetype::WildWolf,
+                EnemyArchetype::CoastalStalker => EnemyModelArchetype::CoastalStalker,
+            };
+            let state = if !enemy.is_alive() {
+                EnemyTelegraphState::Defeated
+            } else if enemy.behavior == EnemyAiBehavior::Staggered
+                || enemy.counter_crit_window_ticks > 0
+            {
+                EnemyTelegraphState::Staggered
+            } else if matches!(enemy.behavior, EnemyAiBehavior::Telegraphing { .. }) {
+                EnemyTelegraphState::Windup
+            } else {
+                EnemyTelegraphState::Patrol
+            };
+            let facing_yaw = (-enemy.facing.x).atan2(-enemy.facing.z);
+            props.push_articulated_enemy(
+                enemy.position,
+                facing_yaw,
+                arch,
+                state,
+                enemy.health_fraction(),
+                time_s,
+            );
+        }
+
+        // 5. Live 3D Ocean Dolphins & Reef Fish.
+        for animal in &self.fernbank_ocean_transforms {
+            let kind = match animal.species {
+                OceanSpecies::CoastalDolphin | OceanSpecies::DeepLeviathan => {
+                    OceanWildlifeKind::Dolphin
+                }
+                OceanSpecies::SchoolingFish | OceanSpecies::MantaRay => OceanWildlifeKind::ReefFish,
+            };
+            let fwd = animal.rotation * Vec3::NEG_Z;
+            let yaw = (-fwd.x).atan2(-fwd.z);
+            let pitch = fwd.y.clamp(-0.99, 0.99).asin();
+            props.push_dolphin_or_fish(
+                animal.position,
+                yaw,
+                pitch,
+                kind,
+                animal.scale,
+                time_s + animal.swim_tail_phase * 0.15,
+            );
+        }
+
+        // 6. Live 3D Sky Seagulls & Pelicans.
+        for bird in &self.fernbank_sky_transforms {
+            let fwd = bird.rotation * Vec3::NEG_Z;
+            let yaw = (-fwd.x).atan2(-fwd.z);
+            let scale = match bird.species {
+                BirdSpecies::CoastalSeagull => 1.0,
+                BirdSpecies::BrownPelican => 1.35,
+            };
+            props.push_seagull(
+                bird.position,
+                yaw,
+                bird.soaring_bank_rad,
+                scale,
+                bird.wing_flap_phase,
+            );
         }
 
         // 4. Stage live 3D Translucent Waterfall Curtain + rock-ledge splashes for post-water draw.
@@ -1135,6 +1347,25 @@ impl Renderer {
                 if self.profile == AssetProfile::Fernbank
                     && let Some(props) = &mut self.world_props
                 {
+                    if self.fernbank_voyager_view.show_viewmodel && self.lens.is_none() {
+                        let fwd = if let Some(s) = shot {
+                            s.forward.normalize_or(Vec3::NEG_Z)
+                        } else {
+                            (look - eye).normalize_or(Vec3::NEG_Z)
+                        };
+                        let right = fwd.cross(Vec3::Y).normalize_or(Vec3::X);
+                        let up = right.cross(fwd);
+                        let cam_rot = Quat::from_mat3(&Mat3::from_cols(right, up, -fwd));
+                        props.push_voyager_1p_viewmodel(
+                            eye,
+                            cam_rot,
+                            self.fernbank_voyager_view.weapon,
+                            self.fernbank_voyager_view.optic,
+                            self.fernbank_voyager_view.ads_blend,
+                            self.fernbank_voyager_view.recoil,
+                            time as f32,
+                        );
+                    }
                     props.upload_and_draw(
                         d,
                         q,
@@ -1404,7 +1635,25 @@ impl Renderer {
                     zone_name: self.fernbank_zone_name,
                     mode_pill: self.fernbank_mode_pill.clone(),
                 };
-                crate::fernbank_hud::paint_fernbank_hud(ui, &hud_state);
+                let extras = crate::fernbank_hud::FernbankHudExtras {
+                    show_zone_map: self.fernbank_show_zone_map,
+                    voyager_optic: if game.player.first_person
+                        && self.fernbank_voyager_view.show_viewmodel
+                        && self.fernbank_voyager_view.ads_blend > 0.05
+                    {
+                        Some((
+                            self.fernbank_voyager_view.optic_idx,
+                            self.fernbank_voyager_view.ads_blend,
+                        ))
+                    } else {
+                        None
+                    },
+                };
+                if extras == crate::fernbank_hud::FernbankHudExtras::default() {
+                    crate::fernbank_hud::paint_fernbank_hud(ui, &hud_state);
+                } else {
+                    crate::fernbank_hud::paint_fernbank_hud_with_extras(ui, &hud_state, &extras);
+                }
             }
             self.link.paint(ui);
         });

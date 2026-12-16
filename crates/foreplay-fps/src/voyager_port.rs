@@ -49,13 +49,24 @@ pub enum VoyagerWeaponArchetype {
     Smg,
 }
 
-/// Selectable firearm trigger mode.
+/// Selectable firearm trigger mode (`Safe`, `Semi`, `Burst3`, `FullAuto`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum VoyagerFireMode {
+    Safe,
     #[default]
     Semi,
     Burst,
     Auto,
+}
+
+impl VoyagerFireMode {
+    /// Alias for 3-round burst fire mode (`Burst`).
+    #[allow(non_upper_case_globals)]
+    pub const Burst3: Self = Self::Burst;
+
+    /// Alias for full-automatic fire mode (`Auto`).
+    #[allow(non_upper_case_globals)]
+    pub const FullAuto: Self = Self::Auto;
 }
 
 /// Voyager FPS optic specification with FOV zoom, ADS timing, dual-render PiP,
@@ -68,6 +79,7 @@ pub enum VoyagerOpticSpec {
     Holo1_5x,
     Acog4x,
     Variable6x,
+    Sniper8x,
 }
 
 /// Resolved numeric parameters for a [`VoyagerOpticSpec`].
@@ -146,7 +158,23 @@ impl VoyagerOpticSpec {
                 peripheral_distortion_hint: 0.095,
                 min_sensitivity_scale: 0.12,
             },
+            Self::Sniper8x => VoyagerOpticProfile {
+                magnification: 8.0,
+                hip_fov_deg: 90.0,
+                base_ads_fov_deg: 72.0,
+                ads_time_s: 0.38,
+                dual_render_pip: true,
+                scope_sway_scale: 0.28,
+                peripheral_distortion_hint: 0.110,
+                min_sensitivity_scale: 0.09,
+            },
         }
+    }
+
+    /// True if this optic supports `Shift` breath-hold steady aim (4x, 6x, 8x magnified optics).
+    #[must_use]
+    pub const fn supports_breath_hold(self) -> bool {
+        matches!(self, Self::Acog4x | Self::Variable6x | Self::Sniper8x)
     }
 
     /// Converts this Voyager optic into `foreplay-fps`'s core [`OpticSpec`].
@@ -274,6 +302,7 @@ impl VoyagerWeaponArchetype {
                     VoyagerFireMode::Auto,
                     VoyagerFireMode::Burst,
                     VoyagerFireMode::Semi,
+                    VoyagerFireMode::Safe,
                 ],
                 burst_count: 3,
                 tactical_reload_s: 1.85,
@@ -313,7 +342,7 @@ impl VoyagerWeaponArchetype {
                 magazine_capacity: 15,
                 supports_chamber_round: true,
                 default_fire_mode: VoyagerFireMode::Semi,
-                supported_fire_modes: vec![VoyagerFireMode::Semi],
+                supported_fire_modes: vec![VoyagerFireMode::Semi, VoyagerFireMode::Safe],
                 burst_count: 1,
                 tactical_reload_s: 1.35,
                 empty_reload_s: 1.85,
@@ -348,7 +377,7 @@ impl VoyagerWeaponArchetype {
                 magazine_capacity: 10,
                 supports_chamber_round: true,
                 default_fire_mode: VoyagerFireMode::Semi,
-                supported_fire_modes: vec![VoyagerFireMode::Semi],
+                supported_fire_modes: vec![VoyagerFireMode::Semi, VoyagerFireMode::Safe],
                 burst_count: 1,
                 tactical_reload_s: 2.15,
                 empty_reload_s: 2.85,
@@ -383,7 +412,7 @@ impl VoyagerWeaponArchetype {
                 magazine_capacity: 8,
                 supports_chamber_round: true,
                 default_fire_mode: VoyagerFireMode::Semi,
-                supported_fire_modes: vec![VoyagerFireMode::Semi],
+                supported_fire_modes: vec![VoyagerFireMode::Semi, VoyagerFireMode::Safe],
                 burst_count: 1,
                 tactical_reload_s: 2.30,
                 empty_reload_s: 2.95,
@@ -421,6 +450,7 @@ impl VoyagerWeaponArchetype {
                     VoyagerFireMode::Auto,
                     VoyagerFireMode::Burst,
                     VoyagerFireMode::Semi,
+                    VoyagerFireMode::Safe,
                 ],
                 burst_count: 3,
                 tactical_reload_s: 1.55,
@@ -768,6 +798,10 @@ impl VoyagerWeaponController {
             }
 
             let wants_shot = match self.fire_mode {
+                VoyagerFireMode::Safe => {
+                    self.burst_rounds_remaining = 0;
+                    false
+                }
                 VoyagerFireMode::Semi => trigger_rising,
                 VoyagerFireMode::Burst => self.burst_rounds_remaining > 0,
                 VoyagerFireMode::Auto => input.trigger_held,
@@ -1354,6 +1388,620 @@ impl VoyagerTacticalStance {
     }
 }
 
+/// Tactical gadget / throwable slot categories in Voyager FPS.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum VoyagerGadgetKind {
+    #[default]
+    FragGrenade,
+    Flashbang,
+    SmokeCanister,
+    StimPack,
+}
+
+impl VoyagerGadgetKind {
+    /// Canonical ordered gadget wheel slots.
+    pub const ALL: [Self; 4] = [
+        Self::FragGrenade,
+        Self::Flashbang,
+        Self::SmokeCanister,
+        Self::StimPack,
+    ];
+
+    /// Zero-based slot index in [`VoyagerGadgetKind::ALL`].
+    #[must_use]
+    pub const fn slot_index(self) -> usize {
+        match self {
+            Self::FragGrenade => 0,
+            Self::Flashbang => 1,
+            Self::SmokeCanister => 2,
+            Self::StimPack => 3,
+        }
+    }
+
+    /// Returns the pure-data [`VoyagerGadgetSpec`] for this gadget kind.
+    #[must_use]
+    pub const fn spec(self) -> VoyagerGadgetSpec {
+        match self {
+            Self::FragGrenade => VoyagerGadgetSpec {
+                kind: self,
+                is_throwable: true,
+                fuse_s: 3.5,
+                radius_m: 8.0,
+                max_damage: 135.0,
+                heal_amount: 0.0,
+                stamina_restore: 0.0,
+                throw_speed_mps: 22.0,
+                effect_duration_s: 0.25,
+                cooldown_s: 0.65,
+                max_charges: 2,
+            },
+            Self::Flashbang => VoyagerGadgetSpec {
+                kind: self,
+                is_throwable: true,
+                fuse_s: 1.5,
+                radius_m: 12.0,
+                max_damage: 5.0,
+                heal_amount: 0.0,
+                stamina_restore: 0.0,
+                throw_speed_mps: 24.0,
+                effect_duration_s: 3.2,
+                cooldown_s: 0.55,
+                max_charges: 2,
+            },
+            Self::SmokeCanister => VoyagerGadgetSpec {
+                kind: self,
+                is_throwable: true,
+                fuse_s: 1.2,
+                radius_m: 7.5,
+                max_damage: 0.0,
+                heal_amount: 0.0,
+                stamina_restore: 0.0,
+                throw_speed_mps: 20.0,
+                effect_duration_s: 14.0,
+                cooldown_s: 0.60,
+                max_charges: 2,
+            },
+            Self::StimPack => VoyagerGadgetSpec {
+                kind: self,
+                is_throwable: false,
+                fuse_s: 0.0,
+                radius_m: 0.0,
+                max_damage: 0.0,
+                heal_amount: 45.0,
+                stamina_restore: 0.55,
+                throw_speed_mps: 0.0,
+                effect_duration_s: 6.0,
+                cooldown_s: 1.20,
+                max_charges: 2,
+            },
+        }
+    }
+}
+
+/// Pure-data tuning parameters for a [`VoyagerGadgetKind`].
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VoyagerGadgetSpec {
+    pub kind: VoyagerGadgetKind,
+    pub is_throwable: bool,
+    pub fuse_s: f32,
+    pub radius_m: f32,
+    pub max_damage: f32,
+    pub heal_amount: f32,
+    pub stamina_restore: f32,
+    pub throw_speed_mps: f32,
+    pub effect_duration_s: f32,
+    pub cooldown_s: f32,
+    pub max_charges: u8,
+}
+
+/// Live in-flight or active-cloud tactical gadget state simulated at 120 Hz.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VoyagerActiveGadget {
+    pub kind: VoyagerGadgetKind,
+    pub owner_id: u64,
+    #[serde(with = "crate::serde_vec3")]
+    pub position: Vec3,
+    #[serde(with = "crate::serde_vec3")]
+    pub velocity: Vec3,
+    pub fuse_remaining_s: f32,
+    pub detonated: bool,
+    pub effect_remaining_s: f32,
+    pub bounces: u8,
+}
+
+/// Per-tick input for [`VoyagerGadgetLoadout::tick`].
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VoyagerGadgetInput {
+    pub select_gadget: Option<VoyagerGadgetKind>,
+    pub cycle_gadget_pressed: bool,
+    pub use_or_cook_held: bool,
+    #[serde(with = "crate::serde_vec3")]
+    pub throw_origin: Vec3,
+    #[serde(with = "crate::serde_vec3")]
+    pub throw_dir: Vec3,
+    pub owner_id: u64,
+}
+
+impl Default for VoyagerGadgetInput {
+    fn default() -> Self {
+        Self {
+            select_gadget: None,
+            cycle_gadget_pressed: false,
+            use_or_cook_held: false,
+            throw_origin: Vec3::new(0.0, 1.5, 0.0),
+            throw_dir: Vec3::Z,
+            owner_id: 0,
+        }
+    }
+}
+
+/// Discrete gadget events emitted by [`VoyagerGadgetLoadout`].
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum VoyagerGadgetEvent {
+    Equipped {
+        kind: VoyagerGadgetKind,
+    },
+    CookingStarted {
+        kind: VoyagerGadgetKind,
+        fuse_s: f32,
+    },
+    Thrown {
+        kind: VoyagerGadgetKind,
+        remaining_charges: u8,
+        remaining_fuse_s: f32,
+    },
+    Detonated {
+        kind: VoyagerGadgetKind,
+        #[serde(with = "crate::serde_vec3")]
+        position: Vec3,
+        radius_m: f32,
+        max_damage: f32,
+    },
+    StimApplied {
+        heal_amount: f32,
+        stamina_restore: f32,
+        duration_s: f32,
+    },
+    OutOfCharges {
+        kind: VoyagerGadgetKind,
+    },
+}
+
+/// Deterministic `120 Hz` tactical gadget & throwable loadout controller.
+#[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VoyagerGadgetLoadout {
+    pub active_slot: VoyagerGadgetKind,
+    /// Remaining charges indexed by [`VoyagerGadgetKind::slot_index`].
+    pub charges: [u8; 4],
+    pub cooking_elapsed_s: Option<f32>,
+    pub use_cooldown_s: f32,
+    pub prev_held: bool,
+    pub stim_buff_remaining_s: f32,
+    pub active_gadgets: Vec<VoyagerActiveGadget>,
+}
+
+impl Default for VoyagerGadgetLoadout {
+    fn default() -> Self {
+        Self {
+            active_slot: VoyagerGadgetKind::FragGrenade,
+            charges: [
+                VoyagerGadgetKind::FragGrenade.spec().max_charges,
+                VoyagerGadgetKind::Flashbang.spec().max_charges,
+                VoyagerGadgetKind::SmokeCanister.spec().max_charges,
+                VoyagerGadgetKind::StimPack.spec().max_charges,
+            ],
+            cooking_elapsed_s: None,
+            use_cooldown_s: 0.0,
+            prev_held: false,
+            stim_buff_remaining_s: 0.0,
+            active_gadgets: Vec::new(),
+        }
+    }
+}
+
+impl VoyagerGadgetLoadout {
+    /// Returns remaining charges for `kind`.
+    #[must_use]
+    pub const fn charges_of(&self, kind: VoyagerGadgetKind) -> u8 {
+        self.charges[kind.slot_index()]
+    }
+
+    /// Advances active thrown gadgets, cooking fuses, and stim timers at `120 Hz`.
+    pub fn tick_120hz(&mut self, input: VoyagerGadgetInput) -> Vec<VoyagerGadgetEvent> {
+        self.tick(VOYAGER_DT, input)
+    }
+
+    /// Advances the gadget loadout by `dt` seconds.
+    pub fn tick(&mut self, dt: f32, input: VoyagerGadgetInput) -> Vec<VoyagerGadgetEvent> {
+        let mut events = Vec::new();
+        if !dt.is_finite() || dt <= 0.0 {
+            return events;
+        }
+        let dt = dt.min(0.1);
+
+        self.use_cooldown_s = (self.use_cooldown_s - dt).max(0.0);
+        self.stim_buff_remaining_s = (self.stim_buff_remaining_s - dt).max(0.0);
+
+        if let Some(target) = input.select_gadget
+            && target != self.active_slot
+            && self.cooking_elapsed_s.is_none()
+        {
+            self.active_slot = target;
+            events.push(VoyagerGadgetEvent::Equipped { kind: target });
+        } else if input.cycle_gadget_pressed && self.cooking_elapsed_s.is_none() {
+            let next_idx = (self.active_slot.slot_index() + 1) % VoyagerGadgetKind::ALL.len();
+            self.active_slot = VoyagerGadgetKind::ALL[next_idx];
+            events.push(VoyagerGadgetEvent::Equipped {
+                kind: self.active_slot,
+            });
+        }
+
+        let spec = self.active_slot.spec();
+        let slot_idx = self.active_slot.slot_index();
+        let rising = input.use_or_cook_held && !self.prev_held;
+
+        if spec.is_throwable {
+            if let Some(cook_elapsed) = self.cooking_elapsed_s {
+                let next_cook = cook_elapsed + dt;
+                if next_cook >= spec.fuse_s {
+                    // Overcooked in hand: immediate detonation at throw_origin.
+                    self.cooking_elapsed_s = None;
+                    self.charges[slot_idx] = self.charges[slot_idx].saturating_sub(1);
+                    self.use_cooldown_s = spec.cooldown_s;
+                    self.active_gadgets.push(VoyagerActiveGadget {
+                        kind: self.active_slot,
+                        owner_id: input.owner_id,
+                        position: input.throw_origin,
+                        velocity: Vec3::ZERO,
+                        fuse_remaining_s: 0.0,
+                        detonated: true,
+                        effect_remaining_s: spec.effect_duration_s,
+                        bounces: 0,
+                    });
+                    events.push(VoyagerGadgetEvent::Detonated {
+                        kind: self.active_slot,
+                        position: input.throw_origin,
+                        radius_m: spec.radius_m,
+                        max_damage: spec.max_damage,
+                    });
+                } else if !input.use_or_cook_held {
+                    // Release throws the cooked projectile with remaining fuse.
+                    let rem_fuse = (spec.fuse_s - next_cook).max(0.05);
+                    self.cooking_elapsed_s = None;
+                    self.charges[slot_idx] = self.charges[slot_idx].saturating_sub(1);
+                    self.use_cooldown_s = spec.cooldown_s;
+                    let dir = input.throw_dir.normalize_or_zero();
+                    let dir = if dir.length_squared() > 1e-6 {
+                        dir
+                    } else {
+                        Vec3::Z
+                    };
+                    self.active_gadgets.push(VoyagerActiveGadget {
+                        kind: self.active_slot,
+                        owner_id: input.owner_id,
+                        position: input.throw_origin,
+                        velocity: dir * spec.throw_speed_mps + Vec3::new(0.0, 2.2, 0.0),
+                        fuse_remaining_s: rem_fuse,
+                        detonated: false,
+                        effect_remaining_s: spec.effect_duration_s,
+                        bounces: 0,
+                    });
+                    events.push(VoyagerGadgetEvent::Thrown {
+                        kind: self.active_slot,
+                        remaining_charges: self.charges[slot_idx],
+                        remaining_fuse_s: rem_fuse,
+                    });
+                } else {
+                    self.cooking_elapsed_s = Some(next_cook);
+                }
+            } else if rising && self.use_cooldown_s <= 0.0 {
+                if self.charges[slot_idx] > 0 {
+                    self.cooking_elapsed_s = Some(0.0);
+                    events.push(VoyagerGadgetEvent::CookingStarted {
+                        kind: self.active_slot,
+                        fuse_s: spec.fuse_s,
+                    });
+                } else {
+                    events.push(VoyagerGadgetEvent::OutOfCharges {
+                        kind: self.active_slot,
+                    });
+                }
+            }
+        } else if rising && self.use_cooldown_s <= 0.0 {
+            // Instant-use gadget (StimPack).
+            if self.charges[slot_idx] > 0 {
+                self.charges[slot_idx] -= 1;
+                self.use_cooldown_s = spec.cooldown_s;
+                self.stim_buff_remaining_s = spec.effect_duration_s;
+                events.push(VoyagerGadgetEvent::StimApplied {
+                    heal_amount: spec.heal_amount,
+                    stamina_restore: spec.stamina_restore,
+                    duration_s: spec.effect_duration_s,
+                });
+            } else {
+                events.push(VoyagerGadgetEvent::OutOfCharges {
+                    kind: self.active_slot,
+                });
+            }
+        }
+        self.prev_held = input.use_or_cook_held;
+
+        // Step active thrown gadgets (gravity, floor bounce, fuse detonation, cloud decay).
+        let gravity = Vec3::new(0.0, -9.81, 0.0);
+        for g in &mut self.active_gadgets {
+            if !g.detonated {
+                g.velocity += gravity * dt;
+                g.position += g.velocity * dt;
+                if g.position.y < 0.0 && g.velocity.y < 0.0 {
+                    g.position.y = 0.0;
+                    g.velocity.y = -g.velocity.y * 0.42;
+                    g.velocity.x *= 0.78;
+                    g.velocity.z *= 0.78;
+                    g.bounces = g.bounces.saturating_add(1);
+                }
+                g.fuse_remaining_s -= dt;
+                if g.fuse_remaining_s <= 0.0 {
+                    g.fuse_remaining_s = 0.0;
+                    g.detonated = true;
+                    let g_spec = g.kind.spec();
+                    events.push(VoyagerGadgetEvent::Detonated {
+                        kind: g.kind,
+                        position: g.position,
+                        radius_m: g_spec.radius_m,
+                        max_damage: g_spec.max_damage,
+                    });
+                }
+            } else {
+                g.effect_remaining_s = (g.effect_remaining_s - dt).max(0.0);
+            }
+        }
+        self.active_gadgets
+            .retain(|g| !g.detonated || g.effect_remaining_s > 0.0);
+
+        events
+    }
+
+    /// Computes a deterministic 64-bit FNV-1a digest of the gadget loadout state.
+    #[must_use]
+    pub fn state_hash(&self) -> u64 {
+        let mut h = FnvHasher::new();
+        h.write_u8(self.active_slot as u8);
+        h.write_bytes(&self.charges);
+        h.write_f32(self.cooking_elapsed_s.unwrap_or(-1.0));
+        h.write_f32(self.use_cooldown_s);
+        h.write_f32(self.stim_buff_remaining_s);
+        h.write_u32(self.active_gadgets.len() as u32);
+        for g in &self.active_gadgets {
+            h.write_u8(g.kind as u8);
+            h.write_u8(u8::from(g.detonated));
+            h.write_f32(g.position.x);
+            h.write_f32(g.position.y);
+            h.write_f32(g.position.z);
+            h.write_f32(g.fuse_remaining_s);
+            h.write_f32(g.effect_remaining_s);
+        }
+        h.finish()
+    }
+}
+
+/// Per-tick input for [`VoyagerCombatCondition::tick`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct VoyagerCombatConditionInput {
+    /// `Shift` steady-aim breath-hold input.
+    pub breath_hold_held: bool,
+    /// True when sprinting (suppresses stamina regen).
+    pub is_sprinting: bool,
+    /// Current optic mounted on the active firearm.
+    pub optic: VoyagerOpticSpec,
+    /// Current ADS blend in `[0.0, 1.0]`.
+    pub ads_alpha: f32,
+    /// True if a `StimPack` buff is currently active.
+    pub stim_active: bool,
+}
+
+/// Suppression, spring-damped hit-flinch, and stamina-sway breath-hold controller.
+#[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VoyagerCombatCondition {
+    /// Accumulated near-miss suppression intensity in `[0.0, 1.0]`.
+    pub suppression: f32,
+    /// Remaining delay before suppression begins decaying (seconds).
+    pub suppression_decay_delay_s: f32,
+    /// Spring-damped hit-flinch offset `(yaw_deg, pitch_deg)`.
+    #[serde(with = "crate::serde_vec2")]
+    pub flinch_angles_deg: Vec2,
+    /// Hit-flinch spring angular velocity (deg/s).
+    #[serde(with = "crate::serde_vec2")]
+    pub flinch_velocity_deg: Vec2,
+    /// Breath-hold / tactical stamina in `[0.0, 1.0]`.
+    pub stamina: f32,
+    /// True when `Shift` steady aim is actively stabilizing a 4x/6x/8x optic.
+    pub breath_hold_active: bool,
+    /// True if breath was exhausted and must recover to `>= 0.30` before re-engaging.
+    pub breath_hold_exhausted: bool,
+    /// Elapsed simulation time used for deterministic sway oscillation.
+    pub sway_clock_s: f32,
+}
+
+impl Default for VoyagerCombatCondition {
+    fn default() -> Self {
+        Self {
+            suppression: 0.0,
+            suppression_decay_delay_s: 0.0,
+            flinch_angles_deg: Vec2::ZERO,
+            flinch_velocity_deg: Vec2::ZERO,
+            stamina: 1.0,
+            breath_hold_active: false,
+            breath_hold_exhausted: false,
+            sway_clock_s: 0.0,
+        }
+    }
+}
+
+impl VoyagerCombatCondition {
+    /// Applies near-miss suppression impulse in `[0.0, 1.0]`.
+    pub fn apply_suppression(&mut self, intensity: f32) {
+        if intensity.is_finite() && intensity > 0.0 {
+            self.suppression = (self.suppression + intensity).clamp(0.0, 1.0);
+            self.suppression_decay_delay_s = 0.65;
+        }
+    }
+
+    /// Applies spring-damped aim-punch flinch from incoming damage.
+    pub fn apply_hit_flinch(&mut self, damage: f32, impulse_dir: Vec2) {
+        if !damage.is_finite() || damage <= 0.0 {
+            return;
+        }
+        let mag = (damage * 0.065).clamp(0.35, 5.5);
+        let dir = if impulse_dir.length_squared() > 1e-6 {
+            impulse_dir.normalize()
+        } else {
+            Vec2::new(0.25, 1.0).normalize()
+        };
+        self.flinch_angles_deg += dir * mag;
+        self.flinch_velocity_deg += dir * (mag * 6.0);
+    }
+
+    /// Restores stamina (e.g. from a `StimPack` injection).
+    pub fn restore_stamina(&mut self, amount: f32) {
+        if amount.is_finite() && amount > 0.0 {
+            self.stamina = (self.stamina + amount).clamp(0.0, 1.0);
+            if self.stamina >= 0.30 {
+                self.breath_hold_exhausted = false;
+            }
+        }
+    }
+
+    /// Combined sway multiplier from breath-hold steady aim, exhaustion, and suppression.
+    #[must_use]
+    pub fn sway_multiplier(&self) -> f32 {
+        let breath_scale = if self.breath_hold_active {
+            0.25
+        } else if self.breath_hold_exhausted {
+            1.35
+        } else {
+            1.0 + (1.0 - self.stamina) * 0.35
+        };
+        let suppression_scale = 1.0 + self.suppression * 0.85;
+        breath_scale * suppression_scale
+    }
+
+    /// Combined spread multiplier from suppression.
+    #[must_use]
+    pub fn spread_multiplier(&self) -> f32 {
+        1.0 + self.suppression * 0.45
+    }
+
+    /// Deterministic procedural scope/weapon sway offset in degrees `(yaw_deg, pitch_deg)`.
+    #[must_use]
+    pub fn sway_offset_deg(
+        &self,
+        optic: VoyagerOpticSpec,
+        ads_alpha: f32,
+        stance: &VoyagerStanceModifiers,
+    ) -> Vec2 {
+        let base_amp = 0.18 * optic.sway_scale_at(ads_alpha) * stance.sway_multiplier.max(0.1);
+        let amp = base_amp * self.sway_multiplier();
+        let t = self.sway_clock_s;
+        Vec2::new(
+            (t * 1.35).sin() * amp,
+            (t * 2.10).cos() * amp * 0.75 + (t * 0.85).sin() * amp * 0.25,
+        )
+    }
+
+    /// Advances suppression, hit-flinch spring, and breath-hold stamina by one `120 Hz` tick.
+    pub fn tick_120hz(&mut self, input: VoyagerCombatConditionInput) {
+        self.tick(VOYAGER_DT, input);
+    }
+
+    /// Advances suppression, hit-flinch spring, and breath-hold stamina by `dt` seconds.
+    pub fn tick(&mut self, dt: f32, input: VoyagerCombatConditionInput) {
+        if !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
+        let dt = dt.min(0.1);
+        self.sway_clock_s += dt;
+
+        // 1. Suppression decay after hold delay.
+        if self.suppression_decay_delay_s > 0.0 {
+            self.suppression_decay_delay_s = (self.suppression_decay_delay_s - dt).max(0.0);
+        } else {
+            self.suppression = (self.suppression - 0.35 * dt).max(0.0);
+        }
+
+        // 2. Hit-flinch critically-damped spring recovery.
+        let flinch_accel = -self.flinch_angles_deg * 150.0 - self.flinch_velocity_deg * 24.0;
+        self.flinch_velocity_deg += flinch_accel * dt;
+        self.flinch_angles_deg += self.flinch_velocity_deg * dt;
+        if self.flinch_angles_deg.length_squared() < 1e-6
+            && self.flinch_velocity_deg.length_squared() < 1e-6
+        {
+            self.flinch_angles_deg = Vec2::ZERO;
+            self.flinch_velocity_deg = Vec2::ZERO;
+        }
+
+        // 3. Stamina & Shift breath-hold steady aim for 4x/6x/8x optics.
+        let can_hold = input.breath_hold_held
+            && input.ads_alpha >= 0.75
+            && input.optic.supports_breath_hold()
+            && !self.breath_hold_exhausted
+            && self.stamina > 0.05;
+
+        if can_hold {
+            self.breath_hold_active = true;
+            self.stamina = (self.stamina - 0.22 * dt).max(0.0);
+            if self.stamina <= 0.0 {
+                self.breath_hold_active = false;
+                self.breath_hold_exhausted = true;
+            }
+        } else {
+            self.breath_hold_active = false;
+            if !input.is_sprinting {
+                let regen = if input.stim_active { 0.36 } else { 0.18 };
+                self.stamina = (self.stamina + regen * dt).min(1.0);
+            }
+            if self.breath_hold_exhausted && self.stamina >= 0.30 {
+                self.breath_hold_exhausted = false;
+            }
+        }
+    }
+
+    /// Computes a deterministic 64-bit FNV-1a digest of the combat condition state.
+    #[must_use]
+    pub fn state_hash(&self) -> u64 {
+        let mut h = FnvHasher::new();
+        h.write_f32(self.suppression);
+        h.write_f32(self.suppression_decay_delay_s);
+        h.write_f32(self.flinch_angles_deg.x);
+        h.write_f32(self.flinch_angles_deg.y);
+        h.write_f32(self.flinch_velocity_deg.x);
+        h.write_f32(self.flinch_velocity_deg.y);
+        h.write_f32(self.stamina);
+        h.write_u8(u8::from(self.breath_hold_active));
+        h.write_u8(u8::from(self.breath_hold_exhausted));
+        h.write_f32(self.sway_clock_s);
+        h.finish()
+    }
+}
+
+/// Computes a full 1P/3P synchronized 64-bit FNV-1a state digest across weapon, stance,
+/// tactical gadgets, combat condition, and perspective lock state.
+#[must_use]
+pub fn voyager_state_digest(
+    weapon: &VoyagerWeaponController,
+    stance: &VoyagerTacticalStance,
+    gadgets: &VoyagerGadgetLoadout,
+    condition: &VoyagerCombatCondition,
+    perspective_1p: bool,
+) -> u64 {
+    let mut h = FnvHasher::new();
+    h.write_bytes(&weapon.state_hash().to_le_bytes());
+    h.write_bytes(&stance.state_hash().to_le_bytes());
+    h.write_bytes(&gadgets.state_hash().to_le_bytes());
+    h.write_bytes(&condition.state_hash().to_le_bytes());
+    h.write_u8(u8::from(perspective_1p));
+    h.finish()
+}
+
 /// Builds a deterministic right-handed orthonormal basis `(right, up)` around `forward`.
 fn orthonormal_basis(forward: Vec3) -> (Vec3, Vec3) {
     let ref_up = if forward.y.abs() < 0.99 {
@@ -1549,6 +2197,7 @@ mod tests {
             VoyagerOpticSpec::Holo1_5x,
             VoyagerOpticSpec::Acog4x,
             VoyagerOpticSpec::Variable6x,
+            VoyagerOpticSpec::Sniper8x,
         ];
         let stance = VoyagerStanceModifiers::default();
 
@@ -1572,11 +2221,16 @@ mod tests {
             prev_fov = fov;
             prev_sway = sway;
 
-            if matches!(optic, VoyagerOpticSpec::Acog4x | VoyagerOpticSpec::Variable6x) {
+            if matches!(
+                optic,
+                VoyagerOpticSpec::Acog4x | VoyagerOpticSpec::Variable6x | VoyagerOpticSpec::Sniper8x
+            ) {
                 assert!(optic.is_dual_render_active(w.ads_alpha));
+                assert!(optic.supports_breath_hold());
                 assert!(w.peripheral_distortion_hint() > 0.05);
             } else {
                 assert!(!optic.is_dual_render_active(w.ads_alpha));
+                assert!(!optic.supports_breath_hold());
             }
         }
     }
@@ -1902,5 +2556,163 @@ mod tests {
         }
         assert!(shotgun.recoil_angles_deg.length() < 0.05);
         assert!(shotgun.spread_bloom_deg < 0.01);
+    }
+
+    #[test]
+    fn fire_mode_safe_semi_burst3_full_auto() {
+        let mut carbine = VoyagerWeaponController::new(VoyagerWeaponArchetype::Carbine, 60);
+        assert!(carbine.set_fire_mode(VoyagerFireMode::Safe));
+        for _ in 0..20 {
+            let evs = carbine.tick_120hz(VoyagerWeaponInput {
+                trigger_held: true,
+                ..Default::default()
+            });
+            assert!(evs.is_empty(), "Safe mode must block all shots");
+        }
+        assert_eq!(carbine.total_loaded_rounds(), 30);
+
+        carbine.tick_120hz(VoyagerWeaponInput::default());
+        assert!(carbine.set_fire_mode(VoyagerFireMode::Burst3));
+        let mut burst_shots = 0;
+        for tick in 0..40 {
+            let evs = carbine.tick_120hz(VoyagerWeaponInput {
+                trigger_held: tick == 0,
+                ..Default::default()
+            });
+            burst_shots += evs
+                .iter()
+                .filter(|e| matches!(e, VoyagerWeaponEvent::Fired { .. }))
+                .count();
+        }
+        assert_eq!(burst_shots, 3);
+
+        assert!(carbine.set_fire_mode(VoyagerFireMode::FullAuto));
+        carbine.fire_cooldown_s = 0.0;
+        let auto_evs = carbine.tick_120hz(VoyagerWeaponInput {
+            trigger_held: true,
+            ..Default::default()
+        });
+        assert!(auto_evs
+            .iter()
+            .any(|e| matches!(e, VoyagerWeaponEvent::Fired { .. })));
+    }
+
+    #[test]
+    fn tactical_gadgets_cook_throw_bounce_detonate_and_stim() {
+        let mut loadout = VoyagerGadgetLoadout::default();
+        assert_eq!(loadout.charges_of(VoyagerGadgetKind::FragGrenade), 2);
+
+        // Cook frag grenade for 0.5s (60 ticks), then release to throw.
+        let start_evs = loadout.tick_120hz(VoyagerGadgetInput {
+            use_or_cook_held: true,
+            ..Default::default()
+        });
+        assert!(start_evs.iter().any(|e| matches!(
+            e,
+            VoyagerGadgetEvent::CookingStarted {
+                kind: VoyagerGadgetKind::FragGrenade,
+                ..
+            }
+        )));
+        for _ in 0..59 {
+            loadout.tick_120hz(VoyagerGadgetInput {
+                use_or_cook_held: true,
+                ..Default::default()
+            });
+        }
+        let throw_evs = loadout.tick_120hz(VoyagerGadgetInput {
+            use_or_cook_held: false,
+            throw_dir: Vec3::new(0.0, 0.25, 1.0),
+            ..Default::default()
+        });
+        assert!(throw_evs.iter().any(|e| matches!(
+            e,
+            VoyagerGadgetEvent::Thrown {
+                kind: VoyagerGadgetKind::FragGrenade,
+                remaining_charges: 1,
+                ..
+            }
+        )));
+
+        // Step until frag detonates (~3.0s remaining fuse = 360 ticks).
+        let mut detonated = false;
+        for _ in 0..370 {
+            let evs = loadout.tick_120hz(VoyagerGadgetInput::default());
+            if evs.iter().any(|e| matches!(
+                e,
+                VoyagerGadgetEvent::Detonated {
+                    kind: VoyagerGadgetKind::FragGrenade,
+                    ..
+                }
+            )) {
+                detonated = true;
+                break;
+            }
+        }
+        assert!(detonated);
+
+        // Select StimPack and apply instant heal/stamina buff.
+        let stim_evs = loadout.tick_120hz(VoyagerGadgetInput {
+            select_gadget: Some(VoyagerGadgetKind::StimPack),
+            use_or_cook_held: true,
+            ..Default::default()
+        });
+        assert!(stim_evs.iter().any(|e| matches!(
+            e,
+            VoyagerGadgetEvent::StimApplied {
+                heal_amount,
+                stamina_restore,
+                ..
+            } if *heal_amount > 40.0 && *stamina_restore > 0.5
+        )));
+        assert_eq!(loadout.charges_of(VoyagerGadgetKind::StimPack), 1);
+    }
+
+    #[test]
+    fn suppression_hit_flinch_and_breath_hold_steady_aim() {
+        let mut cond = VoyagerCombatCondition::default();
+        let baseline_sway = cond.sway_multiplier();
+
+        // 1. Shift breath-hold engages on 4x/8x optics when ADS >= 0.75.
+        cond.tick_120hz(VoyagerCombatConditionInput {
+            breath_hold_held: true,
+            optic: VoyagerOpticSpec::Sniper8x,
+            ads_alpha: 1.0,
+            ..Default::default()
+        });
+        assert!(cond.breath_hold_active);
+        assert!(cond.sway_multiplier() < baseline_sway * 0.5);
+
+        // 2. Suppression and hit-flinch spike sway and aim punch, then decay.
+        cond.apply_suppression(0.8);
+        cond.apply_hit_flinch(35.0, Vec2::new(0.2, 1.0));
+        assert!(cond.flinch_angles_deg.y > 1.0);
+        assert!(cond.spread_multiplier() > 1.3);
+
+        for _ in 0..240 {
+            cond.tick_120hz(VoyagerCombatConditionInput {
+                breath_hold_held: false,
+                optic: VoyagerOpticSpec::Sniper8x,
+                ads_alpha: 1.0,
+                ..Default::default()
+            });
+        }
+        assert!(cond.flinch_angles_deg.length() < 0.05);
+        assert!(cond.suppression < 0.35);
+    }
+
+    #[test]
+    fn voyager_1p_3p_synchronized_state_digest() {
+        let w = VoyagerWeaponController::new(VoyagerWeaponArchetype::Carbine, 90);
+        let s = VoyagerTacticalStance::default();
+        let g = VoyagerGadgetLoadout::default();
+        let c = VoyagerCombatCondition::default();
+
+        let d1 = voyager_state_digest(&w, &s, &g, &c, true);
+        let d1_repeat = voyager_state_digest(&w, &s, &g, &c, true);
+        let d3 = voyager_state_digest(&w, &s, &g, &c, false);
+
+        assert_eq!(d1, d1_repeat);
+        assert_ne!(d1, d3);
     }
 }

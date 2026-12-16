@@ -24,7 +24,7 @@
 //!
 //! Strictly `MPL-2.0` and zero per-frame GPU buffer reallocation once warmed up.
 
-use std::f32::consts::TAU;
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 
 use bevy_math::{Mat4, Quat, Vec3};
 use wgpu::*;
@@ -33,6 +33,133 @@ use wgpu::*;
 pub const INITIAL_OPAQUE_VERTEX_CAPACITY: usize = 4096;
 /// Initial GPU vertex buffer capacity for translucent waterfall geometry (1,024 vertices = 64 KiB).
 pub const INITIAL_WATERFALL_VERTEX_CAPACITY: usize = 1024;
+
+/// 3D articulated enemy archetypes supported by [`FernbankWorldPropsPass::push_articulated_enemy`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EnemyModelArchetype {
+    BanditRaider,
+    ShieldSentinel,
+    WildWolf,
+    CoastalStalker,
+}
+
+/// Combat telegraph & animation state for [`FernbankWorldPropsPass::push_articulated_enemy`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EnemyTelegraphState {
+    Patrol,
+    Windup,
+    Staggered,
+    Defeated,
+}
+
+/// Ocean wildlife species for [`FernbankWorldPropsPass::push_dolphin_or_fish`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OceanWildlifeKind {
+    Dolphin,
+    ReefFish,
+}
+
+/// All 5 Voyager FPS weapon archetypes for [`FernbankWorldPropsPass::push_voyager_1p_viewmodel`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VoyagerWeaponModelKind {
+    Carbine,
+    MarksmanDmr,
+    TacticalShotgun,
+    SubmachineGun,
+    Sidearm,
+}
+
+/// All 5 Voyager tactical optics for [`FernbankWorldPropsPass::push_voyager_1p_viewmodel`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VoyagerOpticModelKind {
+    IronSights,
+    RedDot,
+    Holographic,
+    Acog4x,
+    Sniper8x,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct VoyagerWeaponGeometrySpec {
+    receiver_half: Vec3,
+    receiver_color: [f32; 3],
+    accent_color: [f32; 3],
+    handguard_len: f32,
+    barrel_len: f32,
+    barrel_radius: f32,
+    muzzle_len: f32,
+    muzzle_radius: f32,
+    mag_len: f32,
+    has_stock: bool,
+}
+
+impl VoyagerWeaponGeometrySpec {
+    #[inline]
+    fn for_kind(kind: VoyagerWeaponModelKind) -> Self {
+        match kind {
+            VoyagerWeaponModelKind::Carbine => Self {
+                receiver_half: Vec3::new(0.022, 0.032, 0.095),
+                receiver_color: [0.22, 0.23, 0.25],
+                accent_color: [0.42, 0.36, 0.28],
+                handguard_len: 0.145,
+                barrel_len: 0.095,
+                barrel_radius: 0.009,
+                muzzle_len: 0.038,
+                muzzle_radius: 0.013,
+                mag_len: 0.115,
+                has_stock: true,
+            },
+            VoyagerWeaponModelKind::MarksmanDmr => Self {
+                receiver_half: Vec3::new(0.023, 0.034, 0.115),
+                receiver_color: [0.19, 0.22, 0.20],
+                accent_color: [0.26, 0.30, 0.25],
+                handguard_len: 0.195,
+                barrel_len: 0.165,
+                barrel_radius: 0.010,
+                muzzle_len: 0.052,
+                muzzle_radius: 0.015,
+                mag_len: 0.095,
+                has_stock: true,
+            },
+            VoyagerWeaponModelKind::TacticalShotgun => Self {
+                receiver_half: Vec3::new(0.026, 0.036, 0.105),
+                receiver_color: [0.20, 0.21, 0.23],
+                accent_color: [0.14, 0.14, 0.15],
+                handguard_len: 0.155,
+                barrel_len: 0.140,
+                barrel_radius: 0.013,
+                muzzle_len: 0.032,
+                muzzle_radius: 0.016,
+                mag_len: 0.0,
+                has_stock: true,
+            },
+            VoyagerWeaponModelKind::SubmachineGun => Self {
+                receiver_half: Vec3::new(0.021, 0.031, 0.082),
+                receiver_color: [0.15, 0.16, 0.18],
+                accent_color: [0.24, 0.25, 0.28],
+                handguard_len: 0.088,
+                barrel_len: 0.048,
+                barrel_radius: 0.0085,
+                muzzle_len: 0.095,
+                muzzle_radius: 0.017,
+                mag_len: 0.125,
+                has_stock: true,
+            },
+            VoyagerWeaponModelKind::Sidearm => Self {
+                receiver_half: Vec3::new(0.016, 0.022, 0.072),
+                receiver_color: [0.22, 0.24, 0.27],
+                accent_color: [0.12, 0.13, 0.14],
+                handguard_len: 0.0,
+                barrel_len: 0.028,
+                barrel_radius: 0.008,
+                muzzle_len: 0.085,
+                muzzle_radius: 0.014,
+                mag_len: 0.0,
+                has_stock: false,
+            },
+        }
+    }
+}
 
 /// Material kind discriminants packed into [`PropVertex::metal_emissive`]`[2]`.
 pub mod material_kind {
@@ -556,6 +683,10 @@ pub struct FernbankWorldPropsPass {
     waterfall_pipe: RenderPipeline,
     uniform_buf: Buffer,
     bind_group: BindGroup,
+    static_opaque_vb: Buffer,
+    static_opaque_vb_cap: usize,
+    static_opaque_verts: Vec<PropVertex>,
+    static_opaque_dirty: bool,
     opaque_vb: Buffer,
     opaque_vb_cap: usize,
     waterfall_vb: Buffer,
@@ -695,6 +826,11 @@ impl FernbankWorldPropsPass {
             }],
         });
 
+        let static_opaque_vb = create_vertex_buffer(
+            device,
+            "Fernbank world props static opaque VB",
+            INITIAL_OPAQUE_VERTEX_CAPACITY,
+        );
         let opaque_vb = create_vertex_buffer(
             device,
             "Fernbank world props opaque VB",
@@ -712,6 +848,10 @@ impl FernbankWorldPropsPass {
             waterfall_pipe,
             uniform_buf,
             bind_group,
+            static_opaque_vb,
+            static_opaque_vb_cap: INITIAL_OPAQUE_VERTEX_CAPACITY,
+            static_opaque_verts: Vec::with_capacity(INITIAL_OPAQUE_VERTEX_CAPACITY),
+            static_opaque_dirty: false,
             opaque_vb,
             opaque_vb_cap: INITIAL_OPAQUE_VERTEX_CAPACITY,
             waterfall_vb,
@@ -733,11 +873,48 @@ impl FernbankWorldPropsPass {
         }
     }
 
-    /// Clear staged opaque and waterfall vertices for the next frame while retaining heap capacity.
+    /// Clear staged dynamic opaque and waterfall vertices for the next frame while retaining
+    /// heap capacity and keeping the resident static opaque geometry cache intact.
     #[inline]
     pub fn clear(&mut self) {
         self.opaque_verts.clear();
         self.waterfall_verts.clear();
+    }
+
+    /// Promote all currently staged `opaque_verts` into the GPU-resident static geometry cache
+    /// (`static_opaque_verts`) and mark it for one-time upload on the next draw.
+    ///
+    /// Subsequent frames can call [`Self::clear`] and push only dynamic entities (enemies,
+    /// vehicles, wildlife, 1P viewmodel) without re-uploading static walls, ramps, or rails.
+    pub fn commit_static_opaque(&mut self) {
+        self.static_opaque_verts.clear();
+        self.static_opaque_verts.append(&mut self.opaque_verts);
+        self.static_opaque_dirty = true;
+    }
+
+    /// Clear the GPU-resident static opaque geometry cache (e.g. on zone transition).
+    #[inline]
+    pub fn clear_static_opaque(&mut self) {
+        self.static_opaque_verts.clear();
+        self.static_opaque_dirty = false;
+    }
+
+    /// Returns `true` when static opaque geometry is cached for zero-reupload rendering.
+    #[inline]
+    pub fn has_static_opaque(&self) -> bool {
+        !self.static_opaque_verts.is_empty()
+    }
+
+    /// Number of cached static opaque vertices resident on the GPU.
+    #[inline]
+    pub fn static_opaque_vertex_count(&self) -> usize {
+        self.static_opaque_verts.len()
+    }
+
+    /// Current GPU vertex buffer capacity for cached static opaque geometry.
+    #[inline]
+    pub fn static_opaque_buffer_capacity(&self) -> usize {
+        self.static_opaque_vb_cap
     }
 
     /// Number of staged opaque prop vertices queued for this frame.
@@ -1025,6 +1202,597 @@ impl FernbankWorldPropsPass {
         );
     }
 
+    /// Push a segmented 3D glowing ground ring (e.g. for enemy combat telegraph & parry cues).
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_ground_ring(
+        &mut self,
+        center: Vec3,
+        radius: f32,
+        tube_radius: f32,
+        segments: u32,
+        color: [f32; 3],
+        emissive: f32,
+    ) {
+        let r = radius.abs().max(0.05);
+        let segs = segments.clamp(8, 32);
+        for i in 0..segs {
+            let a0 = (i as f32 / segs as f32) * TAU;
+            let a1 = ((i + 1) as f32 / segs as f32) * TAU;
+            let p0 = center + Vec3::new(a0.cos() * r, 0.0, a0.sin() * r);
+            let p1 = center + Vec3::new(a1.cos() * r, 0.0, a1.sin() * r);
+            self.push_rail(
+                p0,
+                p1,
+                tube_radius.max(0.008),
+                6,
+                color,
+                0.22,
+                0.15,
+                emissive,
+                if emissive > 0.05 {
+                    material_kind::EMISSIVE_TECH
+                } else {
+                    material_kind::BRUSHED_STEEL
+                },
+            );
+        }
+    }
+
+    /// Push a full 3D articulated PBR enemy figure (humanoid or quadruped) with animated limbs,
+    /// weapon/shield, glowing visor/eyes, and a 3D glowing ground telegraph ring.
+    ///
+    /// - `Windup`: pulsing crimson visor, weapon edge, and ground ring.
+    /// - `Staggered`: electric cyan parried pose (recoiled torso, flung arms, pulsing cyan ring).
+    /// - `Defeated`: collapsed prone pose with cooled armor and dim ring.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_articulated_enemy(
+        &mut self,
+        world_pos: Vec3,
+        facing_yaw: f32,
+        archetype: EnemyModelArchetype,
+        state: EnemyTelegraphState,
+        health_ratio: f32,
+        time_s: f32,
+    ) {
+        let yaw = if facing_yaw.is_finite() { facing_yaw } else { 0.0 };
+        let t = if time_s.is_finite() { time_s } else { 0.0 };
+        let hp = if health_ratio.is_finite() {
+            health_ratio.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let base_rot = Quat::from_rotation_y(yaw);
+
+        let (ring_radius, scale) = match archetype {
+            EnemyModelArchetype::BanditRaider => (0.88, 1.0),
+            EnemyModelArchetype::ShieldSentinel => (1.08, 1.10),
+            EnemyModelArchetype::WildWolf => (0.78, 1.0),
+            EnemyModelArchetype::CoastalStalker => (0.86, 0.95),
+        };
+
+        let (telegraph_color, telegraph_emissive) = match state {
+            EnemyTelegraphState::Patrol => ([0.95, 0.56, 0.14], 1.15),
+            EnemyTelegraphState::Windup => {
+                let pulse = 0.5 + 0.5 * (t * 14.0).sin();
+                ([1.0, 0.12, 0.10], 2.8 + 3.0 * pulse)
+            }
+            EnemyTelegraphState::Staggered => {
+                let pulse = 0.5 + 0.5 * (t * 18.0).sin();
+                ([0.14, 0.92, 1.0], 2.6 + 2.4 * pulse)
+            }
+            EnemyTelegraphState::Defeated => ([0.24, 0.26, 0.29], 0.0),
+        };
+
+        // 3D ground telegraph ring + forward facing chevron.
+        let ring_center = world_pos + Vec3::new(0.0, 0.03, 0.0);
+        self.push_ground_ring(
+            ring_center,
+            ring_radius,
+            if state == EnemyTelegraphState::Windup { 0.030 } else { 0.022 },
+            16,
+            telegraph_color,
+            telegraph_emissive,
+        );
+        if state != EnemyTelegraphState::Defeated {
+            let fwd = base_rot * Vec3::NEG_Z;
+            let right = base_rot * Vec3::X;
+            let tip = ring_center + fwd * (ring_radius + 0.18);
+            let wing_l = ring_center + fwd * (ring_radius - 0.04) - right * 0.14;
+            let wing_r = ring_center + fwd * (ring_radius - 0.04) + right * 0.14;
+            self.push_rail(wing_l, tip, 0.018, 6, telegraph_color, 0.25, 0.2, telegraph_emissive, material_kind::EMISSIVE_TECH);
+            self.push_rail(wing_r, tip, 0.018, 6, telegraph_color, 0.25, 0.2, telegraph_emissive, material_kind::EMISSIVE_TECH);
+        }
+
+        if archetype == EnemyModelArchetype::WildWolf {
+            self.push_quadruped_wolf(world_pos, base_rot, state, hp, t, telegraph_color, telegraph_emissive);
+        } else {
+            self.push_humanoid_enemy(
+                world_pos,
+                base_rot,
+                archetype,
+                state,
+                hp,
+                t,
+                scale,
+                telegraph_color,
+                telegraph_emissive,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_humanoid_enemy(
+        &mut self,
+        world_pos: Vec3,
+        base_rot: Quat,
+        archetype: EnemyModelArchetype,
+        state: EnemyTelegraphState,
+        hp: f32,
+        t: f32,
+        scale: f32,
+        telegraph_color: [f32; 3],
+        telegraph_emissive: f32,
+    ) {
+        let (armor_primary, armor_accent) = match archetype {
+            EnemyModelArchetype::BanditRaider => ([0.22, 0.20, 0.22], [0.68, 0.18, 0.14]),
+            EnemyModelArchetype::ShieldSentinel => ([0.26, 0.30, 0.36], [0.76, 0.62, 0.22]),
+            EnemyModelArchetype::CoastalStalker => ([0.14, 0.28, 0.32], [0.22, 0.72, 0.68]),
+            EnemyModelArchetype::WildWolf => ([0.30, 0.28, 0.26], [0.55, 0.45, 0.35]),
+        };
+
+        let body_rot = if state == EnemyTelegraphState::Defeated {
+            base_rot * Quat::from_rotation_x(FRAC_PI_2 - 0.10)
+        } else {
+            base_rot
+        };
+        let body_origin = if state == EnemyTelegraphState::Defeated {
+            world_pos + Vec3::new(0.0, 0.18 * scale, 0.0)
+        } else {
+            world_pos
+        };
+        let xf = |local_pos: Vec3, local_rot: Quat| -> (Vec3, Quat) {
+            (body_origin + body_rot * (local_pos * scale), body_rot * local_rot)
+        };
+
+        // Articulated pose angles by state.
+        let stride = if state == EnemyTelegraphState::Patrol {
+            (t * 5.0).sin() * 0.38
+        } else {
+            0.0
+        };
+        let (torso_pitch, r_arm_pitch, l_arm_pitch, l_arm_roll) = match state {
+            EnemyTelegraphState::Patrol => (0.06, -stride * 0.8 - 0.25, stride * 0.8 - 0.15, 0.10),
+            EnemyTelegraphState::Windup => (-0.18, -1.95 - 0.20 * (t * 14.0).sin(), -0.65, 0.28),
+            EnemyTelegraphState::Staggered => (-0.32, 0.45, 0.55, -0.58),
+            EnemyTelegraphState::Defeated => (0.0, 0.15, -0.20, 0.25),
+        };
+
+        // Legs (thigh + shin + boot).
+        for (side, leg_swing) in [(-1.0_f32, stride), (1.0_f32, -stride)] {
+            let hip_x = 0.13 * side;
+            let leg_q = Quat::from_rotation_x(leg_swing);
+            let (thigh_p, thigh_q) = xf(Vec3::new(hip_x, 0.62, 0.0) + leg_q * Vec3::new(0.0, -0.18, 0.0), leg_q);
+            self.push_box(thigh_p, Vec3::new(0.08, 0.20, 0.09) * scale, thigh_q, armor_primary, 0.55, 0.35, 0.0, material_kind::GENERIC_PBR);
+
+            let knee_p = Vec3::new(hip_x, 0.62, 0.0) + leg_q * Vec3::new(0.0, -0.38, 0.0);
+            let shin_q = Quat::from_rotation_x(leg_swing * 0.55 - 0.08);
+            let (shin_p, shin_world_q) = xf(knee_p + shin_q * Vec3::new(0.0, -0.18, 0.0), shin_q);
+            self.push_box(shin_p, Vec3::new(0.065, 0.19, 0.075) * scale, shin_world_q, [0.16, 0.17, 0.19], 0.42, 0.65, 0.0, material_kind::BRUSHED_STEEL);
+
+            let (boot_p, boot_q) = xf(knee_p + shin_q * Vec3::new(0.0, -0.37, -0.04), shin_world_q);
+            self.push_box(boot_p, Vec3::new(0.07, 0.05, 0.12) * scale, boot_q, [0.10, 0.10, 0.11], 0.72, 0.15, 0.0, material_kind::TIRE_RUBBER);
+        }
+
+        // Pelvis & armored torso.
+        let torso_q = Quat::from_rotation_x(torso_pitch);
+        let (pelvis_p, pelvis_q) = xf(Vec3::new(0.0, 0.84, 0.0), torso_q);
+        self.push_box(pelvis_p, Vec3::new(0.18, 0.09, 0.12) * scale, pelvis_q, armor_primary, 0.58, 0.30, 0.0, material_kind::GENERIC_PBR);
+
+        let chest_w = if archetype == EnemyModelArchetype::ShieldSentinel { 0.26 } else { 0.21 };
+        let (chest_p, chest_q) = xf(Vec3::new(0.0, 0.90, 0.0) + torso_q * Vec3::new(0.0, 0.24, 0.0), torso_q);
+        self.push_box(chest_p, Vec3::new(chest_w, 0.23, 0.14) * scale, chest_q, armor_primary, 0.44, 0.55, 0.0, material_kind::BRUSHED_STEEL);
+
+        // Chest core indicator (reflects health & stagger).
+        let (core_p, core_q) = xf(Vec3::new(0.0, 0.90, 0.0) + torso_q * Vec3::new(0.0, 0.26, -0.145), torso_q);
+        let core_emissive = if state == EnemyTelegraphState::Defeated { 0.0 } else { 0.8 + 1.4 * hp };
+        self.push_box(core_p, Vec3::new(0.07 * hp.max(0.25), 0.04, 0.015) * scale, core_q, telegraph_color, 0.18, 0.20, core_emissive, material_kind::EMISSIVE_TECH);
+
+        // Helmeted head + glowing visor.
+        let head_base = Vec3::new(0.0, 0.90, 0.0) + torso_q * Vec3::new(0.0, 0.56, 0.0);
+        let head_q = torso_q * Quat::from_rotation_x(if state == EnemyTelegraphState::Staggered { -0.22 } else { 0.05 });
+        let (head_p, head_world_q) = xf(head_base, head_q);
+        self.push_box(head_p, Vec3::new(0.12, 0.13, 0.13) * scale, head_world_q, armor_accent, 0.36, 0.65, 0.0, material_kind::BRUSHED_STEEL);
+
+        let (visor_p, visor_q) = xf(head_base + head_q * Vec3::new(0.0, 0.02, -0.132), head_q);
+        self.push_box(visor_p, Vec3::new(0.095, 0.032, 0.014) * scale, visor_q, telegraph_color, 0.12, 0.10, telegraph_emissive, material_kind::EMISSIVE_TECH);
+
+        // Right arm + melee weapon.
+        let r_shoulder = Vec3::new(0.0, 0.90, 0.0) + torso_q * Vec3::new(chest_w + 0.07, 0.40, 0.0);
+        let r_arm_q = torso_q * Quat::from_rotation_x(r_arm_pitch) * Quat::from_rotation_z(-0.14);
+        let (r_pauldron_p, r_pauldron_q) = xf(r_shoulder, r_arm_q);
+        self.push_box(r_pauldron_p, Vec3::new(0.085, 0.075, 0.095) * scale, r_pauldron_q, armor_accent, 0.38, 0.68, 0.0, material_kind::BRUSHED_STEEL);
+
+        let (r_arm_p, r_arm_world_q) = xf(r_shoulder + r_arm_q * Vec3::new(0.0, -0.24, 0.0), r_arm_q);
+        self.push_cylinder(r_arm_p, 0.055 * scale, 0.22 * scale, r_arm_world_q, 8, armor_primary, 0.52, 0.45, 0.0, material_kind::GENERIC_PBR);
+
+        let hand_r = r_shoulder + r_arm_q * Vec3::new(0.0, -0.46, -0.05);
+        let wep_q = r_arm_q * Quat::from_rotation_x(-FRAC_PI_4);
+        let (blade_p, blade_world_q) = xf(hand_r + wep_q * Vec3::new(0.0, 0.0, -0.32), wep_q);
+        let wep_len = if archetype == EnemyModelArchetype::CoastalStalker { 0.24 } else { 0.36 };
+        self.push_box(
+            blade_p,
+            Vec3::new(0.022, 0.045, wep_len) * scale,
+            blade_world_q,
+            if state == EnemyTelegraphState::Windup { telegraph_color } else { [0.80, 0.84, 0.90] },
+            0.22,
+            0.90,
+            if state == EnemyTelegraphState::Windup { telegraph_emissive * 0.7 } else { 0.0 },
+            if state == EnemyTelegraphState::Windup { material_kind::EMISSIVE_TECH } else { material_kind::BRUSHED_STEEL },
+        );
+
+        // Left arm + Shield (ShieldSentinel) or offhand dagger (CoastalStalker).
+        let l_shoulder = Vec3::new(0.0, 0.90, 0.0) + torso_q * Vec3::new(-(chest_w + 0.07), 0.40, 0.0);
+        let l_arm_q = torso_q * Quat::from_rotation_x(l_arm_pitch) * Quat::from_rotation_z(l_arm_roll);
+        let (l_pauldron_p, l_pauldron_q) = xf(l_shoulder, l_arm_q);
+        self.push_box(l_pauldron_p, Vec3::new(0.085, 0.075, 0.095) * scale, l_pauldron_q, armor_accent, 0.38, 0.68, 0.0, material_kind::BRUSHED_STEEL);
+
+        let (l_arm_p, l_arm_world_q) = xf(l_shoulder + l_arm_q * Vec3::new(0.0, -0.24, 0.0), l_arm_q);
+        self.push_cylinder(l_arm_p, 0.055 * scale, 0.22 * scale, l_arm_world_q, 8, armor_primary, 0.52, 0.45, 0.0, material_kind::GENERIC_PBR);
+
+        if archetype == EnemyModelArchetype::ShieldSentinel {
+            let shield_center = l_shoulder + l_arm_q * Vec3::new(-0.08, -0.32, -0.18);
+            let (sh_p, sh_q) = xf(shield_center, l_arm_q);
+            self.push_box(sh_p, Vec3::new(0.28, 0.48, 0.045) * scale, sh_q, [0.24, 0.28, 0.34], 0.32, 0.85, 0.0, material_kind::BRUSHED_STEEL);
+            let (sh_trim_p, sh_trim_q) = xf(shield_center + l_arm_q * Vec3::new(0.0, 0.0, -0.048), l_arm_q);
+            self.push_box(sh_trim_p, Vec3::new(0.05, 0.34, 0.015) * scale, sh_trim_q, telegraph_color, 0.15, 0.20, telegraph_emissive * 0.65, material_kind::EMISSIVE_TECH);
+        } else if archetype == EnemyModelArchetype::CoastalStalker {
+            let hand_l = l_shoulder + l_arm_q * Vec3::new(0.0, -0.46, -0.05);
+            let off_q = l_arm_q * Quat::from_rotation_x(-FRAC_PI_4);
+            let (off_p, off_world_q) = xf(hand_l + off_q * Vec3::new(0.0, 0.0, -0.24), off_q);
+            self.push_box(off_p, Vec3::new(0.020, 0.038, 0.22) * scale, off_world_q, [0.78, 0.86, 0.90], 0.20, 0.92, 0.0, material_kind::BRUSHED_STEEL);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_quadruped_wolf(
+        &mut self,
+        world_pos: Vec3,
+        base_rot: Quat,
+        state: EnemyTelegraphState,
+        hp: f32,
+        t: f32,
+        telegraph_color: [f32; 3],
+        telegraph_emissive: f32,
+    ) {
+        let fur = [0.28, 0.26, 0.25];
+        let mane = [0.18, 0.17, 0.18];
+        let body_rot = if state == EnemyTelegraphState::Defeated {
+            base_rot * Quat::from_rotation_z(FRAC_PI_2 - 0.12)
+        } else {
+            base_rot
+        };
+        let crouch = match state {
+            EnemyTelegraphState::Windup => -0.10,
+            EnemyTelegraphState::Staggered => -0.06,
+            EnemyTelegraphState::Defeated => -0.34,
+            EnemyTelegraphState::Patrol => 0.0,
+        };
+        let xf = |local_pos: Vec3, local_rot: Quat| -> (Vec3, Quat) {
+            (world_pos + body_rot * (local_pos + Vec3::new(0.0, crouch, 0.0)), body_rot * local_rot)
+        };
+
+        // Muscular torso + mane ruff.
+        let (torso_p, torso_q) = xf(Vec3::new(0.0, 0.56, 0.0), Quat::IDENTITY);
+        self.push_box(torso_p, Vec3::new(0.18, 0.17, 0.44), torso_q, fur, 0.82, 0.05, 0.0, material_kind::GENERIC_PBR);
+        let (ruff_p, ruff_q) = xf(Vec3::new(0.0, 0.62, -0.26), Quat::from_rotation_x(0.18));
+        self.push_box(ruff_p, Vec3::new(0.21, 0.19, 0.20), ruff_q, mane, 0.86, 0.04, 0.0, material_kind::GENERIC_PBR);
+
+        // Head, snout, ears, glowing eyes.
+        let head_pitch = match state {
+            EnemyTelegraphState::Windup => -0.20,
+            EnemyTelegraphState::Staggered => 0.28,
+            _ => 0.0,
+        };
+        let head_q = Quat::from_rotation_x(head_pitch);
+        let head_base = Vec3::new(0.0, 0.72, -0.52);
+        let (head_p, head_world_q) = xf(head_base, head_q);
+        self.push_box(head_p, Vec3::new(0.13, 0.12, 0.15), head_world_q, fur, 0.78, 0.05, 0.0, material_kind::GENERIC_PBR);
+
+        let (snout_p, snout_q) = xf(head_base + head_q * Vec3::new(0.0, -0.03, -0.19), head_q);
+        self.push_box(snout_p, Vec3::new(0.07, 0.06, 0.11), snout_q, mane, 0.72, 0.05, 0.0, material_kind::GENERIC_PBR);
+
+        for side in [-1.0_f32, 1.0_f32] {
+            let (ear_p, ear_q) = xf(head_base + head_q * Vec3::new(0.08 * side, 0.15, 0.03), head_q * Quat::from_rotation_z(-0.18 * side));
+            self.push_box(ear_p, Vec3::new(0.035, 0.065, 0.025), ear_q, mane, 0.80, 0.04, 0.0, material_kind::GENERIC_PBR);
+
+            let (eye_p, eye_q) = xf(head_base + head_q * Vec3::new(0.065 * side, 0.035, -0.145), head_q);
+            self.push_box(eye_p, Vec3::new(0.022, 0.016, 0.012), eye_q, telegraph_color, 0.12, 0.10, telegraph_emissive * hp.max(0.35), material_kind::EMISSIVE_TECH);
+        }
+
+        // 4 articulated legs.
+        let gait = if state == EnemyTelegraphState::Patrol { (t * 7.5).sin() * 0.38 } else { 0.0 };
+        for (x, z, swing) in [
+            (-0.14, -0.30, gait),
+            (0.14, -0.30, -gait),
+            (-0.14, 0.30, -gait),
+            (0.14, 0.30, gait),
+        ] {
+            let lq = Quat::from_rotation_x(swing);
+            let (lp, l_world_q) = xf(Vec3::new(x, 0.42, z) + lq * Vec3::new(0.0, -0.19, 0.0), lq);
+            self.push_cylinder(lp, 0.048, 0.20, l_world_q, 8, mane, 0.78, 0.05, 0.0, material_kind::GENERIC_PBR);
+        }
+
+        // Sweeping tail.
+        let tail_wag = if state == EnemyTelegraphState::Defeated { 0.0 } else { (t * 6.0).sin() * 0.25 };
+        let (tail_start, _) = xf(Vec3::new(0.0, 0.62, 0.42), Quat::IDENTITY);
+        let (tail_end, _) = xf(Vec3::new(tail_wag * 0.35, 0.72, 0.78), Quat::IDENTITY);
+        self.push_rail(tail_start, tail_end, 0.042, 6, mane, 0.85, 0.04, 0.0, material_kind::GENERIC_PBR);
+    }
+
+    /// Push a streamlined 3D dolphin or reef fish with dorsal fin, pectoral fins, and
+    /// travelling S-wave swimming tail articulation for `CoastalBay` & `WaterfallCliff`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_dolphin_or_fish(
+        &mut self,
+        world_pos: Vec3,
+        facing_yaw: f32,
+        pitch: f32,
+        kind: OceanWildlifeKind,
+        scale: f32,
+        time_s: f32,
+    ) {
+        let s = scale.abs().max(0.2);
+        let yaw = if facing_yaw.is_finite() { facing_yaw } else { 0.0 };
+        let p = if pitch.is_finite() { pitch.clamp(-1.2, 1.2) } else { 0.0 };
+        let t = if time_s.is_finite() { time_s } else { 0.0 };
+        let base_rot = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(p);
+
+        let (dorsal_col, belly_col, roughness, swim_freq) = match kind {
+            OceanWildlifeKind::Dolphin => ([0.22, 0.38, 0.54], [0.78, 0.84, 0.88], 0.16, 5.5),
+            OceanWildlifeKind::ReefFish => ([0.14, 0.66, 0.72], [0.95, 0.68, 0.18], 0.24, 9.0),
+        };
+        let swim = (t * swim_freq).sin();
+        let xf = |local_pos: Vec3, local_rot: Quat| -> (Vec3, Quat) {
+            (world_pos + base_rot * (local_pos * s), base_rot * local_rot)
+        };
+
+        // Main streamlined torso (aligned along -Z forward).
+        let (body_p, body_q) = xf(Vec3::ZERO, Quat::from_rotation_x(FRAC_PI_2));
+        self.push_cylinder(body_p, 0.22 * s, 0.55 * s, body_q, 12, dorsal_col, roughness, 0.12, 0.0, material_kind::CAR_PAINT);
+
+        // Pale/accent belly keel.
+        let (belly_p, belly_q) = xf(Vec3::new(0.0, -0.10, 0.04), Quat::IDENTITY);
+        self.push_box(belly_p, Vec3::new(0.14, 0.10, 0.44) * s, belly_q, belly_col, roughness, 0.08, 0.0, material_kind::GENERIC_PBR);
+
+        // Tapered snout / rostrum.
+        let (snout_p, snout_q) = xf(Vec3::new(0.0, -0.02, -0.72), Quat::from_rotation_x(FRAC_PI_2));
+        self.push_cylinder(snout_p, 0.11 * s, 0.24 * s, snout_q, 10, dorsal_col, roughness, 0.12, 0.0, material_kind::CAR_PAINT);
+
+        // Swept-back dorsal fin.
+        let (dorsal_p, dorsal_q) = xf(Vec3::new(0.0, 0.28, 0.06), Quat::from_rotation_x(-0.42));
+        self.push_ramp(dorsal_p, Vec3::new(0.025, 0.18, 0.16) * s, dorsal_q, dorsal_col, roughness, 0.10, 0.0, material_kind::CAR_PAINT);
+
+        // Left & right pectoral fins.
+        for side in [-1.0_f32, 1.0_f32] {
+            let pec_q = Quat::from_rotation_y(0.45 * side) * Quat::from_rotation_z(0.28 * side);
+            let (pec_p, pec_world_q) = xf(Vec3::new(0.26 * side, -0.06, -0.12), pec_q);
+            self.push_box(pec_p, Vec3::new(0.18, 0.018, 0.09) * s, pec_world_q, dorsal_col, roughness, 0.10, 0.0, material_kind::GENERIC_PBR);
+        }
+
+        // Articulated swimming tail peduncle + fin (vertical heave for Dolphin, lateral S-wave for ReefFish).
+        let tail_q = match kind {
+            OceanWildlifeKind::Dolphin => Quat::from_rotation_x(swim * 0.34),
+            OceanWildlifeKind::ReefFish => Quat::from_rotation_y(swim * 0.42),
+        };
+        let tail_root = Vec3::new(0.0, 0.0, 0.52);
+        let (ped_p, ped_q) = xf(tail_root + tail_q * Vec3::new(0.0, 0.0, 0.24), tail_q * Quat::from_rotation_x(FRAC_PI_2));
+        self.push_cylinder(ped_p, 0.10 * s, 0.26 * s, ped_q, 8, dorsal_col, roughness, 0.12, 0.0, material_kind::CAR_PAINT);
+
+        let fluke_pos = tail_root + tail_q * Vec3::new(0.0, 0.0, 0.52);
+        let fluke_half = match kind {
+            OceanWildlifeKind::Dolphin => Vec3::new(0.32, 0.022, 0.12) * s,
+            OceanWildlifeKind::ReefFish => Vec3::new(0.022, 0.26, 0.14) * s,
+        };
+        let (fluke_p, fluke_q) = xf(fluke_pos, tail_q);
+        self.push_box(fluke_p, fluke_half, fluke_q, dorsal_col, roughness, 0.12, 0.0, material_kind::CAR_PAINT);
+    }
+
+    /// Push a flapping-wing 3D coastal seagull for `CoastalBay` & `WaterfallCliff`.
+    pub fn push_seagull(
+        &mut self,
+        world_pos: Vec3,
+        facing_yaw: f32,
+        bank_roll: f32,
+        scale: f32,
+        flap_phase: f32,
+    ) {
+        let s = scale.abs().max(0.25);
+        let yaw = if facing_yaw.is_finite() { facing_yaw } else { 0.0 };
+        let roll = if bank_roll.is_finite() { bank_roll.clamp(-1.1, 1.1) } else { 0.0 };
+        let phase = if flap_phase.is_finite() { flap_phase } else { 0.0 };
+        let base_rot = Quat::from_rotation_y(yaw) * Quat::from_rotation_z(roll);
+
+        let white = [0.94, 0.95, 0.97];
+        let slate = [0.36, 0.42, 0.48];
+        let beak = [0.95, 0.68, 0.12];
+        let xf = |local_pos: Vec3, local_rot: Quat| -> (Vec3, Quat) {
+            (world_pos + base_rot * (local_pos * s), base_rot * local_rot)
+        };
+
+        // Gull body, head, beak, and fanned tail.
+        let (body_p, body_q) = xf(Vec3::ZERO, Quat::from_rotation_x(FRAC_PI_2));
+        self.push_cylinder(body_p, 0.075 * s, 0.22 * s, body_q, 8, white, 0.72, 0.02, 0.0, material_kind::GENERIC_PBR);
+
+        let (head_p, head_q) = xf(Vec3::new(0.0, 0.04, -0.25), Quat::IDENTITY);
+        self.push_box(head_p, Vec3::new(0.055, 0.055, 0.075) * s, head_q, white, 0.70, 0.02, 0.0, material_kind::GENERIC_PBR);
+
+        let (beak_p, beak_q) = xf(Vec3::new(0.0, 0.03, -0.36), Quat::IDENTITY);
+        self.push_box(beak_p, Vec3::new(0.016, 0.014, 0.055) * s, beak_q, beak, 0.45, 0.05, 0.0, material_kind::GENERIC_PBR);
+
+        let (tail_p, tail_q) = xf(Vec3::new(0.0, 0.01, 0.27), Quat::IDENTITY);
+        self.push_box(tail_p, Vec3::new(0.11, 0.012, 0.09) * s, tail_q, slate, 0.76, 0.02, 0.0, material_kind::GENERIC_PBR);
+
+        // Two-jointed flapping wings.
+        let inner_flap = phase.sin() * 0.46;
+        let outer_flap = (phase - 0.55).sin() * 0.36;
+        for side in [-1.0_f32, 1.0_f32] {
+            let inner_q = Quat::from_rotation_z(inner_flap * side);
+            let inner_root = Vec3::new(0.06 * side, 0.03, -0.04);
+            let (in_p, in_world_q) = xf(inner_root + inner_q * Vec3::new(0.24 * side, 0.0, 0.0), inner_q);
+            self.push_box(in_p, Vec3::new(0.24, 0.014, 0.11) * s, in_world_q, white, 0.74, 0.02, 0.0, material_kind::GENERIC_PBR);
+
+            let elbow = inner_root + inner_q * Vec3::new(0.46 * side, 0.0, 0.02);
+            let outer_q = inner_q * Quat::from_rotation_z(outer_flap * side) * Quat::from_rotation_y(-0.22 * side);
+            let (out_p, out_world_q) = xf(elbow + outer_q * Vec3::new(0.22 * side, 0.0, 0.0), outer_q);
+            self.push_box(out_p, Vec3::new(0.22, 0.011, 0.085) * s, out_world_q, slate, 0.76, 0.02, 0.0, material_kind::GENERIC_PBR);
+        }
+    }
+
+    /// Push a detailed 1:1 3D PBR first-person Voyager weapon viewmodel in world space
+    /// for all 5 archetypes and all 5 optics, with ADS centering, recoil kickback, and sway.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_voyager_1p_viewmodel(
+        &mut self,
+        camera_eye: Vec3,
+        camera_rot: Quat,
+        weapon: VoyagerWeaponModelKind,
+        optic: VoyagerOpticModelKind,
+        ads_blend: f32,
+        recoil: f32,
+        time_s: f32,
+    ) {
+        let ads = if ads_blend.is_finite() { ads_blend.clamp(0.0, 1.0) } else { 0.0 };
+        let rec = if recoil.is_finite() { recoil.clamp(0.0, 1.0) } else { 0.0 };
+        let t = if time_s.is_finite() { time_s } else { 0.0 };
+        let cam_q = camera_rot.normalize();
+
+        let sway_scale = 1.0 - 0.72 * ads;
+        let sway_x = (t * 1.7).sin() * 0.0045 * sway_scale;
+        let sway_y = (t * 3.4).cos() * 0.0035 * sway_scale;
+
+        let hip_offset = match weapon {
+            VoyagerWeaponModelKind::Sidearm => Vec3::new(0.20, -0.20, -0.40),
+            _ => Vec3::new(0.24, -0.22, -0.46),
+        };
+        let ads_offset = Vec3::new(0.0, -0.115, -0.34);
+        let local_origin = hip_offset.lerp(ads_offset, ads)
+            + Vec3::new(sway_x, sway_y, rec * 0.055);
+
+        let weapon_origin = camera_eye + cam_q * local_origin;
+        let weapon_rot = cam_q * Quat::from_rotation_x(rec * 0.14);
+
+        let xf = |local_pos: Vec3, local_rot: Quat| -> (Vec3, Quat) {
+            (weapon_origin + weapon_rot * local_pos, weapon_rot * local_rot)
+        };
+
+        let spec = VoyagerWeaponGeometrySpec::for_kind(weapon);
+
+        // 1. Receiver body + top Picatinny rail.
+        let (rec_p, rec_q) = xf(Vec3::ZERO, Quat::IDENTITY);
+        self.push_box(rec_p, spec.receiver_half, rec_q, spec.receiver_color, 0.34, 0.72, 0.0, material_kind::BRUSHED_STEEL);
+
+        let (rail_p, rail_q) = xf(Vec3::new(0.0, spec.receiver_half.y + 0.008, -0.02), Quat::IDENTITY);
+        self.push_box(rail_p, Vec3::new(0.012, 0.008, spec.receiver_half.z * 0.92), rail_q, [0.14, 0.15, 0.17], 0.28, 0.88, 0.0, material_kind::BRUSHED_STEEL);
+
+        // 2. Handguard / forend (absent on compact Sidearm).
+        if spec.handguard_len > 0.0 {
+            let hg_z = -(spec.receiver_half.z + spec.handguard_len * 0.5);
+            let (hg_p, hg_q) = xf(Vec3::new(0.0, 0.004, hg_z), Quat::IDENTITY);
+            self.push_box(
+                hg_p,
+                Vec3::new(spec.receiver_half.x * 0.92, spec.receiver_half.y * 0.82, spec.handguard_len * 0.5),
+                hg_q,
+                spec.accent_color,
+                0.44,
+                0.45,
+                0.0,
+                material_kind::GENERIC_PBR,
+            );
+        }
+
+        // 3. Fluted barrel + suppressor/muzzle brake (aligned along -Z).
+        let barrel_z = -(spec.receiver_half.z + spec.handguard_len + spec.barrel_len * 0.5);
+        let (brl_p, brl_q) = xf(Vec3::new(0.0, 0.012, barrel_z), Quat::from_rotation_x(FRAC_PI_2));
+        self.push_cylinder(brl_p, spec.barrel_radius, spec.barrel_len * 0.5, brl_q, 10, [0.18, 0.20, 0.23], 0.24, 0.92, 0.0, material_kind::BRUSHED_STEEL);
+
+        let muzzle_z = -(spec.receiver_half.z + spec.handguard_len + spec.barrel_len + spec.muzzle_len * 0.5);
+        let (muz_p, muz_q) = xf(Vec3::new(0.0, 0.012, muzzle_z), Quat::from_rotation_x(FRAC_PI_2));
+        self.push_cylinder(muz_p, spec.muzzle_radius, spec.muzzle_len * 0.5, muz_q, 10, [0.11, 0.12, 0.14], 0.30, 0.85, 0.0, material_kind::BRUSHED_STEEL);
+
+        // Shotgun underbarrel tube magazine.
+        if weapon == VoyagerWeaponModelKind::TacticalShotgun {
+            let tube_z = -(spec.receiver_half.z + spec.handguard_len * 0.72);
+            let (tube_p, tube_q) = xf(Vec3::new(0.0, -0.022, tube_z), Quat::from_rotation_x(FRAC_PI_2));
+            self.push_cylinder(tube_p, 0.013, (spec.handguard_len + spec.barrel_len * 0.65) * 0.5, tube_q, 8, [0.22, 0.24, 0.26], 0.26, 0.90, 0.0, material_kind::BRUSHED_STEEL);
+        }
+
+        // 4. Pistol grip, magazine, and stock.
+        let grip_q = Quat::from_rotation_x(0.32);
+        let (grip_p, grip_world_q) = xf(Vec3::new(0.0, -spec.receiver_half.y - 0.045, spec.receiver_half.z * 0.45), grip_q);
+        self.push_box(grip_p, Vec3::new(0.015, 0.048, 0.022), grip_world_q, [0.12, 0.12, 0.13], 0.78, 0.05, 0.0, material_kind::TIRE_RUBBER);
+
+        if spec.mag_len > 0.0 {
+            let mag_q = Quat::from_rotation_x(-0.18);
+            let (mag_p, mag_world_q) = xf(Vec3::new(0.0, -spec.receiver_half.y - spec.mag_len * 0.45, -0.025), mag_q);
+            self.push_box(mag_p, Vec3::new(0.013, spec.mag_len * 0.5, 0.028), mag_world_q, [0.15, 0.16, 0.18], 0.42, 0.65, 0.0, material_kind::BRUSHED_STEEL);
+        }
+
+        if spec.has_stock {
+            let (stk_p, stk_q) = xf(Vec3::new(0.0, -0.008, spec.receiver_half.z + 0.095), Quat::IDENTITY);
+            self.push_box(stk_p, Vec3::new(0.017, 0.042, 0.095), stk_q, spec.accent_color, 0.52, 0.25, 0.0, material_kind::GENERIC_PBR);
+        }
+
+        // 5. Mounted Voyager optic on top rail.
+        self.push_voyager_optic(&xf, spec.receiver_half.y + 0.016, optic);
+    }
+
+    fn push_voyager_optic(
+        &mut self,
+        xf: &dyn Fn(Vec3, Quat) -> (Vec3, Quat),
+        rail_top_y: f32,
+        optic: VoyagerOpticModelKind,
+    ) {
+        let dark_metal = [0.13, 0.14, 0.16];
+        match optic {
+            VoyagerOpticModelKind::IronSights => {
+                let (rear_p, rear_q) = xf(Vec3::new(0.0, rail_top_y + 0.014, 0.05), Quat::IDENTITY);
+                self.push_box(rear_p, Vec3::new(0.014, 0.014, 0.010), rear_q, dark_metal, 0.28, 0.90, 0.0, material_kind::BRUSHED_STEEL);
+                let (front_p, front_q) = xf(Vec3::new(0.0, rail_top_y + 0.015, -0.14), Quat::IDENTITY);
+                self.push_box(front_p, Vec3::new(0.004, 0.015, 0.005), front_q, [0.95, 0.35, 0.12], 0.20, 0.20, 1.2, material_kind::EMISSIVE_TECH);
+            }
+            VoyagerOpticModelKind::RedDot => {
+                let (mount_p, mount_q) = xf(Vec3::new(0.0, rail_top_y + 0.008, -0.01), Quat::IDENTITY);
+                self.push_box(mount_p, Vec3::new(0.015, 0.008, 0.026), mount_q, dark_metal, 0.30, 0.88, 0.0, material_kind::BRUSHED_STEEL);
+                let (tube_p, tube_q) = xf(Vec3::new(0.0, rail_top_y + 0.026, -0.01), Quat::from_rotation_x(FRAC_PI_2));
+                self.push_cylinder(tube_p, 0.016, 0.030, tube_q, 12, dark_metal, 0.28, 0.88, 0.0, material_kind::BRUSHED_STEEL);
+                let (lens_p, lens_q) = xf(Vec3::new(0.0, rail_top_y + 0.026, -0.041), Quat::IDENTITY);
+                self.push_box(lens_p, Vec3::new(0.011, 0.011, 0.002), lens_q, [1.0, 0.18, 0.14], 0.08, 0.10, 2.2, material_kind::EMISSIVE_TECH);
+            }
+            VoyagerOpticModelKind::Holographic => {
+                let (base_p, base_q) = xf(Vec3::new(0.0, rail_top_y + 0.009, -0.01), Quat::IDENTITY);
+                self.push_box(base_p, Vec3::new(0.020, 0.009, 0.038), base_q, dark_metal, 0.34, 0.82, 0.0, material_kind::BRUSHED_STEEL);
+                let (hood_p, hood_q) = xf(Vec3::new(0.0, rail_top_y + 0.032, -0.012), Quat::IDENTITY);
+                self.push_box(hood_p, Vec3::new(0.021, 0.016, 0.032), hood_q, [0.18, 0.19, 0.21], 0.38, 0.78, 0.0, material_kind::BRUSHED_STEEL);
+                let (holo_p, holo_q) = xf(Vec3::new(0.0, rail_top_y + 0.028, -0.045), Quat::IDENTITY);
+                self.push_box(holo_p, Vec3::new(0.014, 0.011, 0.002), holo_q, [0.18, 0.96, 0.82], 0.08, 0.10, 2.4, material_kind::EMISSIVE_TECH);
+            }
+            VoyagerOpticModelKind::Acog4x => {
+                let (body_p, body_q) = xf(Vec3::new(0.0, rail_top_y + 0.024, -0.01), Quat::from_rotation_x(FRAC_PI_2));
+                self.push_cylinder(body_p, 0.018, 0.055, body_q, 12, dark_metal, 0.28, 0.88, 0.0, material_kind::BRUSHED_STEEL);
+                let (fiber_p, fiber_q) = xf(Vec3::new(0.0, rail_top_y + 0.045, -0.01), Quat::IDENTITY);
+                self.push_box(fiber_p, Vec3::new(0.004, 0.004, 0.038), fiber_q, [1.0, 0.26, 0.10], 0.10, 0.10, 2.8, material_kind::EMISSIVE_TECH);
+            }
+            VoyagerOpticModelKind::Sniper8x => {
+                let (tube_p, tube_q) = xf(Vec3::new(0.0, rail_top_y + 0.026, -0.02), Quat::from_rotation_x(FRAC_PI_2));
+                self.push_cylinder(tube_p, 0.016, 0.095, tube_q, 12, dark_metal, 0.24, 0.92, 0.0, material_kind::BRUSHED_STEEL);
+                let (bell_p, bell_q) = xf(Vec3::new(0.0, rail_top_y + 0.026, -0.105), Quat::from_rotation_x(FRAC_PI_2));
+                self.push_cylinder(bell_p, 0.024, 0.032, bell_q, 12, dark_metal, 0.24, 0.92, 0.0, material_kind::BRUSHED_STEEL);
+                let (lens_p, lens_q) = xf(Vec3::new(0.0, rail_top_y + 0.026, -0.138), Quat::IDENTITY);
+                self.push_box(lens_p, Vec3::new(0.016, 0.016, 0.002), lens_q, [0.16, 0.84, 0.62], 0.06, 0.15, 1.4, material_kind::EMISSIVE_TECH);
+            }
+        }
+    }
+
     /// Push a translucent animated waterfall curtain quad (`p00 -> p10 -> p11 -> p01`) into the
     /// `waterfall_pipe` staging buffer.
     ///
@@ -1109,6 +1877,17 @@ impl FernbankWorldPropsPass {
     /// Grow GPU vertex buffers (power-of-two growth) if the current frame exceeds capacity.
     /// Zero allocations once the scene's peak vertex count has been warmed up.
     pub fn ensure_gpu_capacity(&mut self, device: &Device) {
+        if self.static_opaque_verts.len() > self.static_opaque_vb_cap {
+            let new_cap = self
+                .static_opaque_verts
+                .len()
+                .next_power_of_two()
+                .max(INITIAL_OPAQUE_VERTEX_CAPACITY);
+            self.static_opaque_vb =
+                create_vertex_buffer(device, "Fernbank world props static opaque VB", new_cap);
+            self.static_opaque_vb_cap = new_cap;
+            self.static_opaque_dirty = true;
+        }
         if self.opaque_verts.len() > self.opaque_vb_cap {
             let new_cap = self
                 .opaque_verts
@@ -1131,9 +1910,10 @@ impl FernbankWorldPropsPass {
     }
 
     /// Upload uniforms + staged dynamic vertex buffers (auto-growing GPU buffers if needed) and
-    /// issue both `opaque_pipe` and `waterfall_pipe` draw calls into `render_pass`.
+    /// issue both `opaque_pipe` (static cached + dynamic) and `waterfall_pipe` draw calls into
+    /// `render_pass`.
     ///
-    /// Safe no-op when both vertex lists are empty (zero panics on empty buffers).
+    /// Safe no-op when all vertex lists are empty (zero panics on empty buffers).
     #[allow(clippy::too_many_arguments)]
     pub fn upload_and_draw(
         &mut self,
@@ -1146,7 +1926,10 @@ impl FernbankWorldPropsPass {
         time_s: f32,
         flood_surge: f32,
     ) {
-        if self.opaque_verts.is_empty() && self.waterfall_verts.is_empty() {
+        if self.static_opaque_verts.is_empty()
+            && self.opaque_verts.is_empty()
+            && self.waterfall_verts.is_empty()
+        {
             return;
         }
 
@@ -1178,11 +1961,27 @@ impl FernbankWorldPropsPass {
         };
         queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniform));
 
+        let mut opaque_bound = false;
+        if !self.static_opaque_verts.is_empty() {
+            let bytes: &[u8] = bytemuck::cast_slice(&self.static_opaque_verts);
+            if self.static_opaque_dirty {
+                queue.write_buffer(&self.static_opaque_vb, 0, bytes);
+                self.static_opaque_dirty = false;
+            }
+            render_pass.set_pipeline(&self.opaque_pipe);
+            render_pass.set_bind_group(0, &self.bind_group, &[]);
+            opaque_bound = true;
+            render_pass.set_vertex_buffer(0, self.static_opaque_vb.slice(..bytes.len() as u64));
+            render_pass.draw(0..self.static_opaque_verts.len() as u32, 0..1);
+        }
+
         if !self.opaque_verts.is_empty() {
             let bytes: &[u8] = bytemuck::cast_slice(&self.opaque_verts);
             queue.write_buffer(&self.opaque_vb, 0, bytes);
-            render_pass.set_pipeline(&self.opaque_pipe);
-            render_pass.set_bind_group(0, &self.bind_group, &[]);
+            if !opaque_bound {
+                render_pass.set_pipeline(&self.opaque_pipe);
+                render_pass.set_bind_group(0, &self.bind_group, &[]);
+            }
             render_pass.set_vertex_buffer(0, self.opaque_vb.slice(..bytes.len() as u64));
             render_pass.draw(0..self.opaque_verts.len() as u32, 0..1);
         }
@@ -1586,5 +2385,334 @@ mod tests {
         props.ensure_gpu_capacity(&device);
         assert!(props.opaque_buffer_capacity() >= props.opaque_vertex_count());
         assert!(props.opaque_buffer_capacity().is_power_of_two());
+    }
+
+    fn assert_valid_ccw_mesh(verts: &[PropVertex], label: &str) {
+        assert!(!verts.is_empty(), "{label} should emit non-zero vertices");
+        assert_eq!(verts.len() % 3, 0, "{label} vertex count must be a multiple of 3");
+        for (idx, tri) in verts.chunks_exact(3).enumerate() {
+            let p0 = Vec3::from_array(tri[0].pos);
+            let p1 = Vec3::from_array(tri[1].pos);
+            let p2 = Vec3::from_array(tri[2].pos);
+            assert!(
+                p0.is_finite() && p1.is_finite() && p2.is_finite(),
+                "{label} tri {idx} has non-finite position"
+            );
+            let face_n = (p1 - p0).cross(p2 - p0);
+            assert!(
+                face_n.length() > 1e-7,
+                "{label} tri {idx} is degenerate"
+            );
+            for v in tri {
+                let n = Vec3::from_array(v.normal);
+                assert!(n.is_finite(), "{label} tri {idx} has non-finite normal");
+                assert!(
+                    (n.length() - 1.0).abs() < 1e-4,
+                    "{label} tri {idx} normal must be unit length"
+                );
+                assert!(
+                    face_n.dot(n) > 0.0,
+                    "{label} tri {idx} winding must be CCW outward"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn articulated_enemies_wildlife_seagulls_and_voyager_1p_emit_valid_3d_meshes() {
+        let instance = Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
+            power_preference: PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            ..Default::default()
+        }))
+        .expect("Metal/wgpu adapter should be available");
+        let (device, _queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
+            label: Some("Fernbank Wave 29B mesh test device"),
+            ..Default::default()
+        }))
+        .expect("wgpu device should initialize");
+
+        let mut pass = FernbankWorldPropsPass::new(
+            &device,
+            TextureFormat::Rgba16Float,
+            TextureFormat::Depth32Float,
+        )
+        .expect("pass should initialize");
+
+        // 1. All 4 enemy archetypes × all 4 telegraph states.
+        for archetype in [
+            EnemyModelArchetype::BanditRaider,
+            EnemyModelArchetype::ShieldSentinel,
+            EnemyModelArchetype::WildWolf,
+            EnemyModelArchetype::CoastalStalker,
+        ] {
+            for state in [
+                EnemyTelegraphState::Patrol,
+                EnemyTelegraphState::Windup,
+                EnemyTelegraphState::Staggered,
+                EnemyTelegraphState::Defeated,
+            ] {
+                pass.clear();
+                pass.push_articulated_enemy(
+                    Vec3::new(4.0, 0.0, -8.0),
+                    0.65,
+                    archetype,
+                    state,
+                    0.75,
+                    3.2,
+                );
+                assert_valid_ccw_mesh(
+                    &pass.opaque_verts,
+                    &format!("enemy {archetype:?} {state:?}"),
+                );
+                if state == EnemyTelegraphState::Windup {
+                    let has_crimson_glow = pass.opaque_verts.iter().any(|v| {
+                        v.metal_emissive[2] == material_kind::EMISSIVE_TECH
+                            && v.metal_emissive[1] > 2.0
+                            && v.color_rough[0] > 0.8
+                    });
+                    assert!(has_crimson_glow, "windup enemy must emit crimson telegraph glow");
+                }
+                if state == EnemyTelegraphState::Staggered {
+                    let has_cyan_glow = pass.opaque_verts.iter().any(|v| {
+                        v.metal_emissive[2] == material_kind::EMISSIVE_TECH
+                            && v.metal_emissive[1] > 2.0
+                            && v.color_rough[2] > 0.8
+                    });
+                    assert!(has_cyan_glow, "staggered enemy must emit electric cyan glow");
+                }
+            }
+        }
+
+        // 2. Ocean wildlife (Dolphin & ReefFish) + Sky Seagull.
+        for kind in [OceanWildlifeKind::Dolphin, OceanWildlifeKind::ReefFish] {
+            pass.clear();
+            pass.push_dolphin_or_fish(Vec3::new(-12.0, -0.4, -20.0), 1.1, 0.15, kind, 1.2, 4.5);
+            assert_valid_ccw_mesh(&pass.opaque_verts, &format!("wildlife {kind:?}"));
+        }
+
+        pass.clear();
+        pass.push_seagull(Vec3::new(8.0, 14.0, -18.0), -0.8, 0.22, 1.0, 2.1);
+        assert_valid_ccw_mesh(&pass.opaque_verts, "seagull");
+
+        // 3. All 5 Voyager 1P weapon viewmodels × all 5 optics (hipfire + ADS + recoil).
+        let cam_rot = Quat::from_rotation_y(0.4) * Quat::from_rotation_x(-0.1);
+        for weapon in [
+            VoyagerWeaponModelKind::Carbine,
+            VoyagerWeaponModelKind::MarksmanDmr,
+            VoyagerWeaponModelKind::TacticalShotgun,
+            VoyagerWeaponModelKind::SubmachineGun,
+            VoyagerWeaponModelKind::Sidearm,
+        ] {
+            for optic in [
+                VoyagerOpticModelKind::IronSights,
+                VoyagerOpticModelKind::RedDot,
+                VoyagerOpticModelKind::Holographic,
+                VoyagerOpticModelKind::Acog4x,
+                VoyagerOpticModelKind::Sniper8x,
+            ] {
+                pass.clear();
+                pass.push_voyager_1p_viewmodel(
+                    Vec3::new(0.0, 1.7, 5.0),
+                    cam_rot,
+                    weapon,
+                    optic,
+                    0.65,
+                    0.25,
+                    2.4,
+                );
+                assert_valid_ccw_mesh(
+                    &pass.opaque_verts,
+                    &format!("voyager 1P {weapon:?} + {optic:?}"),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn static_and_dynamic_dual_buffer_renders_cleanly_on_metal_wgpu() {
+        let instance = Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
+            power_preference: PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            ..Default::default()
+        }))
+        .expect("Metal/wgpu adapter should be available");
+        let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
+            label: Some("Fernbank static/dynamic dual-buffer test device"),
+            ..Default::default()
+        }))
+        .expect("wgpu device should initialize");
+
+        let color_format = TextureFormat::Rgba16Float;
+        let depth_format = TextureFormat::Depth32Float;
+        let mut props = FernbankWorldPropsPass::new(&device, color_format, depth_format)
+            .expect("pass should compile");
+
+        assert!(!props.has_static_opaque());
+        assert_eq!(props.static_opaque_vertex_count(), 0);
+
+        // Stage static arena walls, ramps, and rails, then commit to GPU-resident static cache.
+        props.push_box(
+            Vec3::new(0.0, 1.0, -10.0),
+            Vec3::new(3.0, 1.0, 0.4),
+            Quat::IDENTITY,
+            [0.58, 0.60, 0.62],
+            0.85,
+            0.0,
+            0.0,
+            material_kind::CONCRETE,
+        );
+        props.push_ramp(
+            Vec3::new(-5.0, 0.8, -8.0),
+            Vec3::new(2.0, 0.8, 3.0),
+            Quat::IDENTITY,
+            [0.88, 0.94, 1.0],
+            0.45,
+            0.0,
+            0.0,
+            material_kind::SNOW_PACK,
+        );
+        props.push_rail(
+            Vec3::new(4.0, 0.9, -4.0),
+            Vec3::new(4.0, 0.9, -12.0),
+            0.055,
+            8,
+            [0.82, 0.86, 0.90],
+            0.22,
+            0.94,
+            0.0,
+            material_kind::BRUSHED_STEEL,
+        );
+        let expected_static = props.opaque_vertex_count();
+        assert!(expected_static > 0);
+        props.commit_static_opaque();
+
+        assert!(props.has_static_opaque());
+        assert_eq!(props.static_opaque_vertex_count(), expected_static);
+        assert_eq!(props.opaque_vertex_count(), 0);
+
+        let color_view = device
+            .create_texture(&TextureDescriptor {
+                label: Some("Static+dynamic test color"),
+                size: Extent3d {
+                    width: 64,
+                    height: 64,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: color_format,
+                usage: TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+
+        let depth_view = device
+            .create_texture(&TextureDescriptor {
+                label: Some("Static+dynamic test depth"),
+                size: Extent3d {
+                    width: 64,
+                    height: 64,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: depth_format,
+                usage: TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+
+        let eye = Vec3::new(0.0, 2.0, 6.0);
+        let view_proj = proj::perspective(60.0_f32.to_radians(), 1.0, 0.1, 400.0)
+            * Mat4::from_translation(-eye);
+        let sun_dir = Vec3::new(0.5, 0.7, 0.5).normalize();
+
+        // Render two frames: frame 0 uploads static + dynamic; frame 1 clears dynamic only,
+        // pushes new dynamic 3D enemy + dolphin + seagull + 1P weapon, and reuses resident static VRAM.
+        for frame in 0..2 {
+            props.clear();
+            assert!(props.has_static_opaque(), "clear() must preserve static cache");
+            assert_eq!(props.static_opaque_vertex_count(), expected_static);
+
+            let t = 1.0 + frame as f32 * 0.5;
+            props.push_articulated_enemy(
+                Vec3::new(0.0, 0.0, -4.0),
+                0.2 * frame as f32,
+                EnemyModelArchetype::ShieldSentinel,
+                if frame == 0 {
+                    EnemyTelegraphState::Windup
+                } else {
+                    EnemyTelegraphState::Staggered
+                },
+                0.8,
+                t,
+            );
+            props.push_dolphin_or_fish(
+                Vec3::new(-6.0, -0.3, -9.0),
+                0.5,
+                0.1,
+                OceanWildlifeKind::Dolphin,
+                1.0,
+                t,
+            );
+            props.push_seagull(Vec3::new(5.0, 8.0, -9.0), -0.4, 0.15, 1.0, t * 4.0);
+            props.push_voyager_1p_viewmodel(
+                eye,
+                Quat::IDENTITY,
+                VoyagerWeaponModelKind::Carbine,
+                VoyagerOpticModelKind::Holographic,
+                0.5,
+                0.1,
+                t,
+            );
+
+            let guard = device.push_error_scope(ErrorFilter::Validation);
+            let mut encoder = device.create_command_encoder(&Default::default());
+            {
+                let mut rp = encoder.begin_render_pass(&RenderPassDescriptor {
+                    label: Some("Static+dynamic dual-buffer pass"),
+                    color_attachments: &[Some(RenderPassColorAttachment {
+                        view: &color_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: Operations {
+                            load: LoadOp::Clear(Color::BLACK),
+                            store: StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                        view: &depth_view,
+                        depth_ops: Some(Operations {
+                            load: LoadOp::Clear(1.0),
+                            store: StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                props.upload_and_draw(&device, &queue, &mut rp, view_proj, eye, sun_dir, t, 0.0);
+            }
+            queue.submit([encoder.finish()]);
+            let _ = device.poll(PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(5)),
+            });
+            assert!(
+                pollster::block_on(guard.pop()).is_none(),
+                "frame {frame} static+dynamic dual-buffer draw must produce zero Metal validation errors"
+            );
+            assert!(!props.static_opaque_dirty, "static buffer should be clean after upload");
+        }
+
+        props.clear_static_opaque();
+        assert!(!props.has_static_opaque());
+        assert_eq!(props.static_opaque_vertex_count(), 0);
     }
 }

@@ -3,11 +3,16 @@
 //! starts at the configured menu level. Direct level selection is a developer
 //! convenience and never contributes to story completion or quest progress.
 use crate::{
-    hyper_draw::{self, Renderer},
+    fernbank_world_props::{VoyagerOpticModelKind, VoyagerWeaponModelKind},
+    hyper_draw::{self, FernbankVoyagerViewState, Renderer},
     hyper_keys::Keys,
     hyper_preferences::Preferences,
 };
 use egui::{Align2, Color32, FontFamily, FontId, Rect, pos2, vec2};
+use foreplay_core::rea_living_ecosystems::{
+    BirdSpecies, DynamicEncounterDirector, OceanAnimalConfig, OceanAnimalSchool,
+    OceanGpuTransform, OceanSpecies, SkyFlockConfig, SkyFlockOutput, SkyFlockSystem,
+};
 use foreplay_fps::voyager_port::{
     VoyagerWeaponArchetype, VoyagerWeaponController, VoyagerWeaponEvent, VoyagerWeaponInput,
 };
@@ -431,6 +436,14 @@ pub(crate) struct View {
     voyager_weapon: VoyagerWeaponController,
     voyager_ads: bool,
     voyager_trigger_held: bool,
+    fernbank_ocean_school: OceanAnimalSchool,
+    fernbank_sky_flock: SkyFlockSystem,
+    fernbank_director: DynamicEncounterDirector,
+    fernbank_ocean_transforms: Vec<OceanGpuTransform>,
+    fernbank_sky_transforms: Vec<SkyFlockOutput>,
+    fernbank_show_zone_map: bool,
+    fernbank_voyager_equipped: bool,
+    fernbank_voyager_recoil: f32,
     pub initialized: bool,
 }
 impl View {
@@ -552,6 +565,73 @@ impl View {
         let fernbank_waterfall_site =
             crate::fernbank_waterfall::WaterfallCliffSite::fernbank_coastal_overlook();
         let fernbank_flood_pulse = crate::fernbank_waterfall::FloodPulseState::default();
+        let (fernbank_ocean_school, fernbank_sky_flock) =
+            if config.profile == AssetProfile::Fernbank {
+                let water_y = game.water.map_or(0.0, |(_, h, _)| h);
+                let mut school = OceanAnimalSchool::new(OceanAnimalConfig {
+                    water_surface_y: water_y,
+                    min_depth_m: 0.6,
+                    max_depth_m: 18.0,
+                    domain_center_xz: bevy_math::Vec2::new(0.0, 20.0),
+                    domain_half_extents_xz: bevy_math::Vec2::new(85.0, 85.0),
+                    ..OceanAnimalConfig::default()
+                });
+                for i in 0..6u32 {
+                    let ang = (i as f32 / 6.0) * std::f32::consts::TAU;
+                    let (s, c) = ang.sin_cos();
+                    school.spawn_animal(
+                        i + 1,
+                        OceanSpecies::CoastalDolphin,
+                        bevy_math::Vec3::new(c * 24.0, water_y - 1.4, 20.0 + s * 24.0),
+                        bevy_math::Vec3::new(-s * 4.5, 0.0, c * 4.5),
+                    );
+                }
+                for i in 0..18u32 {
+                    let ang = (i as f32 / 18.0) * std::f32::consts::TAU;
+                    let r = 10.0 + (i % 3) as f32 * 5.0;
+                    let (s, c) = ang.sin_cos();
+                    school.spawn_animal(
+                        100 + i,
+                        OceanSpecies::SchoolingFish,
+                        bevy_math::Vec3::new(c * r, water_y - 1.8 - (i % 4) as f32 * 0.6, 16.0 + s * r),
+                        bevy_math::Vec3::new(-s * 2.4, 0.0, c * 2.4),
+                    );
+                }
+                let mut flock = SkyFlockSystem::new(SkyFlockConfig {
+                    orbit_center: bevy_math::Vec3::new(12.0, 24.0, -18.0),
+                    orbit_radius_m: 44.0,
+                    min_altitude_m: 12.0,
+                    max_altitude_m: 50.0,
+                    cliff_avoid_center: bevy_math::Vec3::from_array(
+                        crate::fernbank_zones::WATERFALL_CLIFF_LIP_POS,
+                    ),
+                    cliff_avoid_radius_m: 12.0,
+                    ..SkyFlockConfig::default()
+                });
+                for i in 0..14u32 {
+                    let ang = (i as f32 / 14.0) * std::f32::consts::TAU;
+                    let (s, c) = ang.sin_cos();
+                    flock.spawn_bird(
+                        i + 1,
+                        BirdSpecies::CoastalSeagull,
+                        bevy_math::Vec3::new(12.0 + c * 32.0, 20.0 + (i % 4) as f32 * 3.5, -18.0 + s * 32.0),
+                        bevy_math::Vec3::new(-s * 7.5, 0.0, c * 7.5),
+                    );
+                }
+                for i in 0..3u32 {
+                    let ang = (i as f32 / 3.0) * std::f32::consts::TAU + 0.5;
+                    let (s, c) = ang.sin_cos();
+                    flock.spawn_bird(
+                        100 + i,
+                        BirdSpecies::BrownPelican,
+                        bevy_math::Vec3::new(12.0 + c * 40.0, 26.0 + i as f32 * 2.0, -18.0 + s * 40.0),
+                        bevy_math::Vec3::new(-s * 6.5, 0.0, c * 6.5),
+                    );
+                }
+                (school, flock)
+            } else {
+                (OceanAnimalSchool::default(), SkyFlockSystem::default())
+            };
         let fernbank_waterfall_mesh = crate::fernbank_waterfall::WaterfallCascadeMesh::generate(
             &fernbank_waterfall_site,
             &fernbank_flood_pulse,
@@ -638,6 +718,14 @@ impl View {
             ),
             voyager_ads: false,
             voyager_trigger_held: false,
+            fernbank_ocean_school,
+            fernbank_sky_flock,
+            fernbank_director: DynamicEncounterDirector::default(),
+            fernbank_ocean_transforms: Vec::new(),
+            fernbank_sky_transforms: Vec::new(),
+            fernbank_show_zone_map: false,
+            fernbank_voyager_equipped: false,
+            fernbank_voyager_recoil: 0.0,
             initialized: false,
         };
         if !menu && view.config.wayfarer && view.tour.is_none() {
@@ -926,6 +1014,25 @@ impl View {
                 self.fernbank_loco.wingsuit_active,
             );
         }
+
+        // Feed live shallow-water player wake and waterfall plunge impulses into FluidFluxGpu.
+        let wake = self.fernbank_micro.wake_impulse();
+        if wake.strength > 0.01 {
+            self.renderer.inject_fernbank_player_wake(
+                [wake.position[0], wake.position[2]],
+                1.8,
+                wake.velocity_xz,
+                wake.strength,
+            );
+        }
+        let plunge = self.fernbank_waterfall_site.plunge_pool_pos;
+        let lip = self.fernbank_waterfall_site.cliff_lip_pos;
+        self.renderer.inject_fernbank_waterfall_plunge(
+            [plunge[0], plunge[2]],
+            [lip[0], lip[2]],
+            self.fernbank_flood_pulse.current_discharge_m3_s(),
+            self.fernbank_flood_pulse.surge_intensity(),
+        );
     }
     fn capture_playtest_bug_dump_to(&self, dir: &Path) -> Result<PathBuf, String> {
         let profile = match self.config.profile {
@@ -1154,6 +1261,10 @@ impl View {
             self.renderer
                 .spawn_fernbank_tracer(muzzle + look * 0.35, look, tc);
             self.fernbank_combat_pose.trigger_voyager_recoil();
+            self.fernbank_voyager_equipped = true;
+            self.fernbank_voyager_recoil = 1.0;
+            self.fernbank_sky_flock
+                .apply_gunshot_impulse(self.game.player.position, 95.0, 14.0);
             self.fernbank_micro.trigger_impact(
                 crate::fernbank_micro_realism::ImpactImpulseKind::Gunshot,
                 0.42,
@@ -1587,6 +1698,10 @@ impl View {
                         [2.85, 2.05, 0.85],
                     );
                     self.fernbank_combat_pose.trigger_voyager_recoil();
+                    self.fernbank_voyager_equipped = true;
+                    self.fernbank_voyager_recoil = 1.0;
+                    self.fernbank_sky_flock
+                        .apply_gunshot_impulse(origin, 95.0, 14.0);
                     self.fernbank_micro.trigger_impact(
                         crate::fernbank_micro_realism::ImpactImpulseKind::Gunshot,
                         0.45,
@@ -2821,6 +2936,9 @@ impl View {
                         self.tell("Mountain Flood Surge!");
                     }
                 }
+                KeyN if self.config.profile == AssetProfile::Fernbank => {
+                    self.fernbank_show_zone_map = !self.fernbank_show_zone_map;
+                }
                 KeyU if self.config.profile == AssetProfile::Fernbank => {
                     if self.game.play.walking() {
                         self.take_control();
@@ -3295,8 +3413,32 @@ impl View {
                         self.anchor_fernbank_starter_camp();
                     } else {
                         self.fernbank_combat_pose.step(1.0 / 120.0);
+                        self.fernbank_voyager_recoil =
+                            (self.fernbank_voyager_recoil - (1.0 / 120.0) * 7.5).max(0.0);
                         self.step_fernbank_environment(1.0 / 120.0);
                         self.step_fernbank_open_world_modes(1.0 / 120.0);
+                        self.fernbank_ocean_transforms =
+                            self.fernbank_ocean_school.step(1.0 / 120.0);
+                        self.fernbank_sky_transforms = self.fernbank_sky_flock.step(1.0 / 120.0);
+                        let active_threat = (self
+                            .fernbank_encounter
+                            .enemies
+                            .values()
+                            .filter(|e| {
+                                e.is_alive()
+                                    && matches!(
+                                        e.behavior,
+                                        EnemyAiBehavior::Chasing
+                                            | EnemyAiBehavior::Telegraphing { .. }
+                                    )
+                            })
+                            .count() as f32
+                            * 0.28)
+                            .clamp(0.0, 1.0);
+                        let sprinting = self.game.player.velocity.with_y(0.0).length() > 5.2;
+                        let _ = self
+                            .fernbank_director
+                            .step(1.0 / 120.0, active_threat, sprinting);
                         if !self.fernbank_vehicles.occupied
                             && self.fernbank_sports.active_sport
                                 == crate::fernbank_sports::ActiveSport::None
@@ -3524,6 +3666,37 @@ impl View {
         } else {
             None
         };
+        let fernbank_voyager_view_state = if self.config.profile == AssetProfile::Fernbank {
+            use crate::fernbank_zones::{VoyagerOpticKind, VoyagerWeaponKind};
+            let weapon = match self.fernbank_voyager.active_weapon().kind {
+                VoyagerWeaponKind::Carbine => VoyagerWeaponModelKind::Carbine,
+                VoyagerWeaponKind::MarksmanDmr => VoyagerWeaponModelKind::MarksmanDmr,
+                VoyagerWeaponKind::TacticalShotgun => VoyagerWeaponModelKind::TacticalShotgun,
+                VoyagerWeaponKind::SubmachineGun => VoyagerWeaponModelKind::SubmachineGun,
+                VoyagerWeaponKind::Sidearm => VoyagerWeaponModelKind::Sidearm,
+            };
+            let (optic, optic_idx) = match self.fernbank_voyager.optic.kind {
+                VoyagerOpticKind::IronSights => (VoyagerOpticModelKind::IronSights, 0),
+                VoyagerOpticKind::RedDot => (VoyagerOpticModelKind::RedDot, 1),
+                VoyagerOpticKind::Holographic => (VoyagerOpticModelKind::Holographic, 2),
+                VoyagerOpticKind::Acog4x => (VoyagerOpticModelKind::Acog4x, 3),
+                VoyagerOpticKind::Sniper8x => (VoyagerOpticModelKind::Sniper8x, 4),
+            };
+            let show_viewmodel = self.game.player.first_person
+                && (self.fernbank_in_voyager_arena()
+                    || self.fernbank_voyager_equipped
+                    || self.voyager_weapon.shot_sequence > 0);
+            Some(FernbankVoyagerViewState {
+                show_viewmodel,
+                weapon,
+                optic,
+                optic_idx,
+                ads_blend: self.fernbank_voyager.optic.ads_blend,
+                recoil: self.fernbank_voyager_recoil,
+            })
+        } else {
+            None
+        };
         let widgets = &mut self.widgets;
         if self.page == Page::Settings || self.page == Page::Game {
             widgets.keyboard(self.keys.keyboard(), self.remap);
@@ -3587,6 +3760,14 @@ impl View {
             && game.play.walking()
         {
             self.renderer.set_fernbank_enemies(&self.fernbank_encounter);
+            self.renderer.set_fernbank_ecosystem(
+                &self.fernbank_ocean_transforms,
+                &self.fernbank_sky_transforms,
+            );
+            if let Some(voyager_view) = fernbank_voyager_view_state {
+                self.renderer
+                    .set_fernbank_voyager_view(voyager_view, self.fernbank_show_zone_map);
+            }
             self.renderer
                 .actor
                 .set_fernbank_combat_pose(self.fernbank_combat_pose.sample_impulse());
@@ -3609,6 +3790,7 @@ impl View {
                 &vehicle_data,
                 &voyager_boxes,
                 &sports_meshes,
+                sec,
             );
             if let Some((zone_label, mode_pill, cam_override)) = fernbank_hud_ctx {
                 self.renderer
