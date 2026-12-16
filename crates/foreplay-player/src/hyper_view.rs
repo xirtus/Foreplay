@@ -410,6 +410,24 @@ pub(crate) struct View {
     fernbank_flood_pulse: crate::fernbank_waterfall::FloodPulseState,
     fernbank_waterfall_mesh: crate::fernbank_waterfall::WaterfallCascadeMesh,
     fernbank_waterfall_emit_accum: f32,
+    fernbank_zones: crate::fernbank_zones::ZoneFastTravel,
+    fernbank_voyager: crate::fernbank_zones::VoyagerLiveArena,
+    fernbank_vehicles: Box<crate::fernbank_vehicles::FernbankVehicleMode>,
+    fernbank_sports: Box<crate::fernbank_sports::FernbankSportsMode>,
+    fernbank_held_w: bool,
+    fernbank_held_s: bool,
+    fernbank_held_a: bool,
+    fernbank_held_d: bool,
+    fernbank_held_space: bool,
+    fernbank_space_released: bool,
+    fernbank_held_shift: bool,
+    fernbank_held_q: bool,
+    fernbank_held_e: bool,
+    fernbank_held_r: bool,
+    fernbank_held_z: bool,
+    fernbank_held_c: bool,
+    fernbank_revert_pressed: bool,
+    fernbank_vfx_emit_accum: f32,
     voyager_weapon: VoyagerWeaponController,
     voyager_ads: bool,
     voyager_trigger_held: bool,
@@ -594,6 +612,26 @@ impl View {
             fernbank_flood_pulse,
             fernbank_waterfall_mesh,
             fernbank_waterfall_emit_accum: 0.0,
+            fernbank_zones: crate::fernbank_zones::ZoneFastTravel::new(),
+            fernbank_voyager: crate::fernbank_zones::VoyagerLiveArena::new(),
+            fernbank_vehicles: Box::new(crate::fernbank_vehicles::FernbankVehicleMode::new(
+                crate::fernbank_vehicles::VehicleArchetype::ApexGT,
+            )),
+            fernbank_sports: Box::new(crate::fernbank_sports::FernbankSportsMode::new()),
+            fernbank_held_w: false,
+            fernbank_held_s: false,
+            fernbank_held_a: false,
+            fernbank_held_d: false,
+            fernbank_held_space: false,
+            fernbank_space_released: false,
+            fernbank_held_shift: false,
+            fernbank_held_q: false,
+            fernbank_held_e: false,
+            fernbank_held_r: false,
+            fernbank_held_z: false,
+            fernbank_held_c: false,
+            fernbank_revert_pressed: false,
+            fernbank_vfx_emit_accum: 0.0,
             voyager_weapon: VoyagerWeaponController::new(
                 VoyagerWeaponArchetype::Carbine,
                 VOYAGER_DEFAULT_RESERVE_AMMO,
@@ -965,6 +1003,546 @@ impl View {
         self.voyager_ads = false;
         self.voyager_trigger_held = false;
         self.fernbank_guard_held = false;
+        self.clear_fernbank_mode_inputs();
+    }
+    fn clear_fernbank_mode_inputs(&mut self) {
+        self.fernbank_held_w = false;
+        self.fernbank_held_s = false;
+        self.fernbank_held_a = false;
+        self.fernbank_held_d = false;
+        self.fernbank_held_space = false;
+        self.fernbank_space_released = false;
+        self.fernbank_held_shift = false;
+        self.fernbank_held_q = false;
+        self.fernbank_held_e = false;
+        self.fernbank_held_r = false;
+        self.fernbank_held_z = false;
+        self.fernbank_held_c = false;
+        self.fernbank_revert_pressed = false;
+    }
+    fn fernbank_in_voyager_arena(&self) -> bool {
+        self.fernbank_live_gameplay()
+            && self.fernbank_zones.current_zone() == crate::fernbank_zones::FernbankZone::VoyagerArena
+            && !self.fernbank_vehicles.occupied
+            && self.fernbank_sports.active_sport == crate::fernbank_sports::ActiveSport::None
+    }
+    fn fernbank_zone_badge_label(&self) -> &'static str {
+        use crate::fernbank_zones::FernbankZone;
+        match self.fernbank_zones.current_zone() {
+            FernbankZone::CoastalBay => "COASTAL BAY",
+            FernbankZone::WaterfallCliff => "WATERFALL CLIFF",
+            FernbankZone::VoyagerArena => "VOYAGER ARENA",
+            FernbankZone::CitySampleHighway => "CITYSAMPLE HIGHWAY",
+            FernbankZone::XTrickyPeak => "X-TRICKY PEAK",
+            FernbankZone::SkatePlaza => "SKATE PLAZA",
+        }
+    }
+    fn jump_to_fernbank_zone(&mut self, zone: crate::fernbank_zones::FernbankZone) {
+        use crate::fernbank_zones::FernbankZone;
+        if self.config.profile != AssetProfile::Fernbank {
+            return;
+        }
+        self.take_control();
+        self.clear_fernbank_mode_inputs();
+        self.fernbank_vehicles.occupied = false;
+        self.fernbank_sports.exit_sport();
+        self.fernbank_loco.reset();
+
+        let wp = self.fernbank_zones.jump_to(zone);
+        let floor_y = self
+            .game
+            .floor
+            .floor(wp.spawn_pos[0], wp.spawn_pos[2], wp.spawn_pos[1] + 8.0);
+        let safe_y = if floor_y.is_finite() {
+            wp.spawn_pos[1].max(floor_y + 1.5)
+        } else {
+            wp.spawn_pos[1]
+        };
+
+        self.game.player.position = bevy_math::Vec3::new(wp.spawn_pos[0], safe_y, wp.spawn_pos[2]);
+        self.game.player.velocity = bevy_math::Vec3::ZERO;
+        self.game.player.yaw = wp.spawn_yaw_rad;
+        self.game.player.pitch = wp.spawn_pitch_rad;
+
+        match zone {
+            FernbankZone::CoastalBay => {}
+            FernbankZone::WaterfallCliff => {
+                // Face outward over the waterfall lip and plunge lagoon.
+                self.game.player.yaw = wp.spawn_yaw_rad;
+                self.game.player.pitch = wp.spawn_pitch_rad;
+            }
+            FernbankZone::VoyagerArena => {
+                if floor_y.is_finite() && floor_y > wp.spawn_pos[1] {
+                    self.fernbank_voyager = crate::fernbank_zones::VoyagerLiveArena::at_origin([
+                        wp.spawn_pos[0],
+                        floor_y + 0.5,
+                        wp.spawn_pos[2],
+                    ]);
+                }
+                self.game.player.first_person =
+                    self.fernbank_voyager.perspective == crate::fernbank_zones::VoyagerPerspective::FirstPerson;
+            }
+            FernbankZone::CitySampleHighway => {
+                if floor_y.is_finite() && floor_y > wp.spawn_pos[1] {
+                    self.fernbank_vehicles.track.origin[1] = floor_y + 0.25;
+                }
+                self.fernbank_vehicles.repair_and_reset();
+                self.fernbank_vehicles.enter_vehicle();
+                self.game.player.first_person = false;
+                self.game.player.position =
+                    bevy_math::Vec3::from_array(self.fernbank_vehicles.position);
+                self.game.player.yaw = self.fernbank_vehicles.yaw_rad;
+            }
+            FernbankZone::XTrickyPeak => {
+                self.fernbank_sports.enter_xtricky_snow();
+                self.game.player.first_person = false;
+                let pos = self.fernbank_sports.xtricky.position;
+                let snow_floor = self.game.floor.floor(pos[0], pos[2], pos[1] + 8.0);
+                let y = if snow_floor.is_finite() {
+                    pos[1].max(snow_floor + 1.5)
+                } else {
+                    pos[1]
+                };
+                self.game.player.position = bevy_math::Vec3::new(pos[0], y, pos[2]);
+                self.game.player.yaw = self.fernbank_sports.xtricky.yaw_rad;
+            }
+            FernbankZone::SkatePlaza => {
+                self.fernbank_sports.enter_skate3_plaza();
+                self.game.player.first_person = false;
+                let pos = self.fernbank_sports.skate3.board.position;
+                let skate_floor = self.game.floor.floor(pos[0], pos[2], pos[1] + 8.0);
+                let y = if skate_floor.is_finite() {
+                    pos[1].max(skate_floor + 1.5)
+                } else {
+                    pos[1]
+                };
+                self.game.player.position = bevy_math::Vec3::new(pos[0], y, pos[2]);
+                self.game.player.yaw = self.fernbank_sports.skate3.board.yaw_rad;
+            }
+        }
+        self.tell(format!("Zone    /    {} — {}", wp.name, wp.recommended_mode));
+    }
+    fn fire_fernbank_voyager_shot(&mut self) {
+        let origin = self.game.player.position;
+        let look = self.fernbank_look_dir();
+        let right = look
+            .cross(bevy_math::Vec3::Y)
+            .try_normalize()
+            .unwrap_or(bevy_math::Vec3::X);
+        let lean_off = bevy_math::Vec3::from_array(
+            self.fernbank_voyager
+                .movement
+                .camera_offset_world(right.to_array()),
+        );
+        let muzzle = if self.game.player.first_person {
+            origin + bevy_math::Vec3::Y * 1.62 + lean_off + look * 0.55 + right * 0.14
+                - bevy_math::Vec3::Y * 0.10
+        } else {
+            origin + bevy_math::Vec3::Y * 1.38 + lean_off + look * 0.45 + right * 0.22
+        };
+        let spawned = self
+            .fernbank_voyager
+            .fire(muzzle.to_array(), look.to_array());
+        if spawned > 0 {
+            let spec = self.fernbank_voyager.active_weapon().spec();
+            let tc = [
+                spec.tracer_rgba[0] * 2.8,
+                spec.tracer_rgba[1] * 2.4,
+                spec.tracer_rgba[2] * 1.8,
+            ];
+            self.renderer.spawn_fernbank_muzzle_flash(muzzle, look);
+            self.renderer
+                .spawn_fernbank_tracer(muzzle + look * 0.35, look, tc);
+            self.fernbank_combat_pose.trigger_voyager_recoil();
+            self.fernbank_micro.trigger_impact(
+                crate::fernbank_micro_realism::ImpactImpulseKind::Gunshot,
+                0.42,
+            );
+            if let Some(sound) = &mut self.sound {
+                sound.trigger_fernbank_shot(0);
+            }
+            self.game.player.pitch = (self.game.player.pitch
+                + spec.recoil_vertical_deg.to_radians() * 0.45)
+                .clamp(-1.45, 1.45);
+        } else if !self.fernbank_voyager.active_weapon().chambered
+            && !self.fernbank_voyager.active_weapon().is_reloading()
+        {
+            self.tell("Voyager    /    Empty — Press R to Reload");
+        }
+    }
+    fn fernbank_mode_pill_text(&self) -> Option<String> {
+        use crate::fernbank_sports::ActiveSport;
+        use crate::fernbank_vehicles::VehicleArchetype;
+        use crate::fernbank_zones::{FernbankZone, VoyagerWeaponKind};
+        if self.fernbank_vehicles.occupied {
+            let name = match self.fernbank_vehicles.archetype {
+                VehicleArchetype::ApexGT => "APEX GT",
+                VehicleArchetype::VanguardMuscle => "VANGUARD V8",
+                VehicleArchetype::Outlander4x4 => "OUTLANDER 4x4",
+            };
+            let dt = &self.fernbank_vehicles.drivetrain;
+            let gear = if dt.gear < 0 {
+                "R".to_string()
+            } else {
+                format!("{}", dt.gear)
+            };
+            let avg_crush = self
+                .fernbank_vehicles
+                .damage
+                .crush_zones
+                .iter()
+                .sum::<f32>()
+                / (crate::fernbank_vehicles::CRUSH_ZONE_COUNT as f32);
+            let chassis_pct = ((1.0 - avg_crush).clamp(0.0, 1.0) * 100.0).round() as u32;
+            let nitro_pct = (dt.nitrous_charge.clamp(0.0, 1.0) * 100.0).round() as u32;
+            return Some(format!(
+                "{name} · {:.0} km/h · GEAR {gear} · NITRO {nitro_pct}% · CHASSIS {chassis_pct}%",
+                dt.speed_kmh
+            ));
+        }
+        if self.fernbank_sports.active_sport != ActiveSport::None {
+            let hud = self.fernbank_sports.hud_telemetry();
+            let prefix = match hud.active_sport {
+                ActiveSport::XTrickySnow => {
+                    if hud.is_tricky_uber {
+                        "UBER TRICKY"
+                    } else {
+                        "X-TRICKY SNOW"
+                    }
+                }
+                ActiveSport::Skate3 => {
+                    if hud.is_grinding {
+                        "SKATE3 GRIND"
+                    } else {
+                        "SKATE3 PLAZA"
+                    }
+                }
+                ActiveSport::None => "",
+            };
+            let pts = hud.total_score + hud.combo_score;
+            let callout = if hud.trick_callout.is_empty() {
+                format!("{:.0} km/h", hud.speed_kmh)
+            } else {
+                hud.trick_callout
+            };
+            return Some(format!("{prefix} · {pts} PTS · {callout}"));
+        }
+        if self.fernbank_zones.current_zone() == FernbankZone::VoyagerArena {
+            let w = self.fernbank_voyager.active_weapon();
+            let wname = match w.kind {
+                VoyagerWeaponKind::Carbine => "CARBINE",
+                VoyagerWeaponKind::MarksmanDmr => "DMR",
+                VoyagerWeaponKind::TacticalShotgun => "SHOTGUN",
+                VoyagerWeaponKind::SubmachineGun => "SMG",
+                VoyagerWeaponKind::Sidearm => "SIDEARM",
+            };
+            let ammo = if w.chambered {
+                format!("{}+1", w.mag_ammo)
+            } else {
+                format!("{}", w.mag_ammo)
+            };
+            let optic = self.fernbank_voyager.optic.spec().display_name;
+            let lean_tag = if self.fernbank_voyager.movement.lean_amount < -0.15 {
+                " · LEAN L"
+            } else if self.fernbank_voyager.movement.lean_amount > 0.15 {
+                " · LEAN R"
+            } else {
+                ""
+            };
+            return Some(format!(
+                "{wname} ({ammo}) · {optic}{lean_tag} · HITS {}",
+                self.fernbank_voyager.total_hits
+            ));
+        }
+        None
+    }
+    fn fernbank_camera_override(&self) -> Option<(bevy_math::Vec3, bevy_math::Vec3, f32)> {
+        use crate::fernbank_sports::ActiveSport;
+        use crate::fernbank_zones::FernbankZone;
+        if self.fernbank_vehicles.occupied {
+            let pose = self.fernbank_vehicles.chase_camera_eye_and_target();
+            return Some((
+                bevy_math::Vec3::from_array(pose.eye),
+                bevy_math::Vec3::from_array(pose.target),
+                pose.fov_deg,
+            ));
+        }
+        match self.fernbank_sports.active_sport {
+            ActiveSport::XTrickySnow => {
+                let s = &self.fernbank_sports.xtricky;
+                let pos = bevy_math::Vec3::from_array(s.position);
+                let fwd = bevy_math::Vec3::new(s.yaw_rad.sin(), 0.0, -s.yaw_rad.cos())
+                    .normalize_or_zero();
+                let eye = pos - fwd * 5.8 + bevy_math::Vec3::Y * 2.55;
+                let target = pos + fwd * 4.0 + bevy_math::Vec3::Y * 1.1;
+                let fov = if s.boost_active { 84.0 } else { 70.0 };
+                return Some((eye, target, fov));
+            }
+            ActiveSport::Skate3 => {
+                let s = &self.fernbank_sports.skate3;
+                let pos = bevy_math::Vec3::from_array(s.board.position);
+                let fwd = bevy_math::Vec3::new(s.board.yaw_rad.sin(), 0.0, -s.board.yaw_rad.cos())
+                    .normalize_or_zero();
+                let eye = pos - fwd * 4.2 + bevy_math::Vec3::Y * 1.75;
+                let target = pos + fwd * 3.0 + bevy_math::Vec3::Y * 0.85;
+                return Some((eye, target, 68.0));
+            }
+            ActiveSport::None => {}
+        }
+        if self.fernbank_zones.current_zone() == FernbankZone::VoyagerArena {
+            let ads = self.fernbank_voyager.optic.ads_blend;
+            let lean = self.fernbank_voyager.movement.lean_amount;
+            if ads > 0.01 || lean.abs() > 0.01 {
+                let look_dir = self.fernbank_look_dir();
+                let right = look_dir
+                    .cross(bevy_math::Vec3::Y)
+                    .try_normalize()
+                    .unwrap_or(bevy_math::Vec3::X);
+                let lean_off = bevy_math::Vec3::from_array(
+                    self.fernbank_voyager
+                        .movement
+                        .camera_offset_world(right.to_array()),
+                );
+                let base_eye = if self.game.player.first_person {
+                    self.game.player.position + bevy_math::Vec3::Y * 1.62
+                } else {
+                    let (e, _) = self.game.camera_facing(self.zoom, self.renderer.follow);
+                    e
+                };
+                let eye = base_eye + lean_off;
+                let target = eye + look_dir * 30.0;
+                return Some((eye, target, self.fernbank_voyager.effective_fov_deg()));
+            }
+        }
+        None
+    }
+    fn step_fernbank_open_world_modes(&mut self, dt_s: f32) {
+        use crate::fernbank_sports::{ActiveSport, Skate3Input, SportParticleKind, XTrickyInput};
+        use crate::fernbank_vehicles::{VehicleControlInput, VehicleVfxKind};
+        use crate::fernbank_zones::{FernbankZone, VoyagerHitFeedback, VoyagerTargetKind};
+
+        self.fernbank_zones.tick(dt_s);
+
+        // 1. Live CitySample Driving & Demolition Simulation (120 Hz).
+        let veh_input = if self.fernbank_vehicles.occupied {
+            let steer = (if self.fernbank_held_d { 1.0 } else { 0.0 })
+                - (if self.fernbank_held_a { 1.0 } else { 0.0 });
+            VehicleControlInput {
+                throttle: if self.fernbank_held_w { 1.0 } else { 0.0 },
+                brake_reverse: if self.fernbank_held_s { 1.0 } else { 0.0 },
+                steer,
+                handbrake: self.fernbank_held_space,
+                nitrous: self.fernbank_held_shift,
+            }
+        } else {
+            VehicleControlInput::default()
+        };
+        self.fernbank_vehicles.step_fixed_120hz(veh_input);
+        if self.fernbank_vehicles.occupied {
+            self.game.player.position =
+                bevy_math::Vec3::from_array(self.fernbank_vehicles.position);
+            self.game.player.velocity =
+                bevy_math::Vec3::from_array(self.fernbank_vehicles.velocity);
+            self.game.player.yaw = self.fernbank_vehicles.yaw_rad;
+        }
+
+        // 2. Live 1:1 Voyager Tactical Arena (lean, ADS, auto-fire, ballistics, targets, drones).
+        self.fernbank_voyager
+            .movement
+            .set_lean_input(self.fernbank_held_z, self.fernbank_held_c);
+        self.fernbank_voyager.optic.ads_held = self.voyager_ads && self.mouse_look_captured;
+        if self.fernbank_in_voyager_arena()
+            && self.voyager_trigger_held
+            && self.mouse_look_captured
+            && self.fernbank_voyager.active_weapon().spec().full_auto
+        {
+            self.fire_fernbank_voyager_shot();
+        }
+        let feedback = self.fernbank_voyager.tick(dt_s).to_vec();
+        for ev in feedback {
+            match ev {
+                VoyagerHitFeedback::Hit {
+                    impact_pos, damage, ..
+                } => {
+                    let pos = bevy_math::Vec3::from_array(impact_pos);
+                    self.spawn_fernbank_enemy_burst(pos, [3.0, 2.35, 0.75], 3);
+                    self.tell(format!("Voyager    /    HIT -{damage:.0}"));
+                }
+                VoyagerHitFeedback::Headshot {
+                    impact_pos, damage, ..
+                } => {
+                    let pos = bevy_math::Vec3::from_array(impact_pos);
+                    self.spawn_fernbank_enemy_burst(pos, [3.4, 0.85, 0.45], 5);
+                    if let Some(sound) = &mut self.sound {
+                        sound.trigger_fernbank_parry(true);
+                    }
+                    self.tell(format!("Voyager    /    HEADSHOT CRIT -{damage:.0}!"));
+                }
+                VoyagerHitFeedback::TargetDown {
+                    kind,
+                    impact_pos,
+                    was_headshot,
+                    ..
+                } => {
+                    let pos = bevy_math::Vec3::from_array(impact_pos);
+                    let rays = if kind == VoyagerTargetKind::ArmoredDrone {
+                        8
+                    } else {
+                        5
+                    };
+                    self.spawn_fernbank_enemy_burst(pos, [3.4, 1.45, 0.35], rays);
+                    let label = match kind {
+                        VoyagerTargetKind::SteelPopup => "STEEL TARGET DOWN",
+                        VoyagerTargetKind::ArmoredDrone => "ARMORED DRONE DESTROYED",
+                    };
+                    if was_headshot {
+                        self.tell(format!("Voyager    /    {label} (CRIT)"));
+                    } else {
+                        self.tell(format!("Voyager    /    {label}"));
+                    }
+                }
+                VoyagerHitFeedback::KillStreak { streak, .. } => {
+                    self.tell(format!("Voyager    /    KILL STREAK x{streak}!"));
+                }
+            }
+        }
+
+        // 3. Live Action Sports (X-Tricky Snowboarding & Skate3 Plaza).
+        match self.fernbank_sports.active_sport {
+            ActiveSport::XTrickySnow => {
+                let steer = (if self.fernbank_held_d { 1.0 } else { 0.0 })
+                    - (if self.fernbank_held_a { 1.0 } else { 0.0 });
+                let input = XTrickyInput {
+                    steer,
+                    tuck: self.fernbank_held_w,
+                    brake_carve: self.fernbank_held_s,
+                    jump_held: self.fernbank_held_space,
+                    jump_released: self.fernbank_space_released,
+                    boost_held: self.fernbank_held_shift,
+                    grab_indy: self.fernbank_held_q,
+                    grab_method: self.fernbank_held_e,
+                    uber_trick: self.fernbank_held_r,
+                    flip_pitch: if self.fernbank_held_s { -1.0 } else { 0.0 },
+                    wingsuit_deploy: false,
+                };
+                if let Some(handoff) = self.fernbank_sports.step_xtricky(input, dt_s) {
+                    self.launch_wingsuit_from_handoff(handoff);
+                } else {
+                    self.game.player.position =
+                        bevy_math::Vec3::from_array(self.fernbank_sports.xtricky.position);
+                    self.game.player.velocity =
+                        bevy_math::Vec3::from_array(self.fernbank_sports.xtricky.velocity);
+                    self.game.player.yaw = self.fernbank_sports.xtricky.yaw_rad;
+                }
+            }
+            ActiveSport::Skate3 => {
+                let carve = (if self.fernbank_held_d { 1.0 } else { 0.0 })
+                    - (if self.fernbank_held_a { 1.0 } else { 0.0 });
+                let input = Skate3Input {
+                    push: self.fernbank_held_w,
+                    brake: self.fernbank_held_s,
+                    carve,
+                    ollie_held: self.fernbank_held_space,
+                    ollie_released: self.fernbank_space_released,
+                    kickflip: self.fernbank_held_q,
+                    heelflip: self.fernbank_held_e,
+                    shuvit_360: self.fernbank_held_r,
+                    manual_tilt: 0.0,
+                    revert_pressed: self.fernbank_revert_pressed,
+                    pump_held: self.fernbank_held_shift,
+                };
+                self.fernbank_sports.step_skate3(input, dt_s);
+                self.game.player.position =
+                    bevy_math::Vec3::from_array(self.fernbank_sports.skate3.board.position);
+                self.game.player.velocity =
+                    bevy_math::Vec3::from_array(self.fernbank_sports.skate3.velocity);
+                self.game.player.yaw = self.fernbank_sports.skate3.board.yaw_rad;
+            }
+            ActiveSport::None => {}
+        }
+        self.fernbank_space_released = false;
+        self.fernbank_revert_pressed = false;
+
+        // 4. Emit 3D HDR VFX particles into fernbank_vfx_pass for Vehicles, Voyager & Sports.
+        self.fernbank_vfx_emit_accum += dt_s;
+        if self.fernbank_vfx_emit_accum >= 0.045 {
+            self.fernbank_vfx_emit_accum = 0.0;
+
+            // Vehicle VFX (tire smoke, hub sparks, nitrous flames, engine smoke/fire, impact sparks).
+            if self.fernbank_vehicles.occupied
+                || self.fernbank_zones.current_zone() == FernbankZone::CitySampleHighway
+            {
+                let vdata = self.fernbank_vehicles.build_live_vehicle_render_data();
+                for ev in vdata.vfx_events.iter().take(6) {
+                    let origin = bevy_math::Vec3::from_array(ev.position);
+                    let dir = bevy_math::Vec3::from_array(ev.velocity)
+                        .try_normalize()
+                        .unwrap_or(bevy_math::Vec3::Y);
+                    let color = match ev.kind {
+                        VehicleVfxKind::NitrousFlame => [0.55, 1.85, 3.4],
+                        VehicleVfxKind::HubSpark | VehicleVfxKind::ImpactSparks => [3.2, 2.2, 0.65],
+                        VehicleVfxKind::EngineFire => [3.4, 1.15, 0.25],
+                        VehicleVfxKind::GlassShatter => [1.8, 2.2, 2.6],
+                        VehicleVfxKind::TireSmoke | VehicleVfxKind::EngineSmoke => {
+                            [1.15, 1.18, 1.25]
+                        }
+                    };
+                    self.renderer.spawn_fernbank_tracer_with_lifetime(
+                        origin,
+                        dir,
+                        color,
+                        ev.lifetime_s.clamp(0.08, 0.32),
+                    );
+                }
+            }
+
+            // Voyager ballistic tracers & drone explosions.
+            for proj in self.fernbank_voyager.projectiles.iter().take(6) {
+                let origin = bevy_math::Vec3::from_array(proj.pos);
+                let dir = bevy_math::Vec3::from_array(proj.vel)
+                    .try_normalize()
+                    .unwrap_or(bevy_math::Vec3::Z);
+                let color = [
+                    proj.tracer_rgba[0] * 2.8,
+                    proj.tracer_rgba[1] * 2.4,
+                    proj.tracer_rgba[2] * 1.6,
+                ];
+                self.renderer
+                    .spawn_fernbank_tracer_with_lifetime(origin, dir, color, 0.08);
+            }
+
+            // X-Tricky snow rooster-tails / UBER trail & Skate3 rail grind sparks.
+            for p in self.fernbank_sports.active_particles().iter().take(6) {
+                let origin = bevy_math::Vec3::from_array(p.position);
+                let dir = bevy_math::Vec3::from_array(p.velocity)
+                    .try_normalize()
+                    .unwrap_or(bevy_math::Vec3::Y);
+                let color = match p.kind {
+                    SportParticleKind::SnowRoosterTail | SportParticleKind::LandPowderBurst => {
+                        [1.65, 1.85, 2.15]
+                    }
+                    SportParticleKind::UberSpeedTrail => [0.85, 2.65, 3.25],
+                    SportParticleKind::GrindSpark => [3.25, 1.95, 0.45],
+                };
+                self.renderer
+                    .spawn_fernbank_tracer_with_lifetime(origin, dir, color, 0.14);
+            }
+        }
+    }
+    fn launch_wingsuit_from_handoff(&mut self, handoff: crate::fernbank_sports::WingsuitHandoff) {
+        self.game.player.position = bevy_math::Vec3::from_array(handoff.position);
+        self.game.player.velocity = bevy_math::Vec3::from_array(handoff.velocity);
+        self.game.player.yaw = handoff.yaw_rad;
+        self.game.player.pitch = handoff.pitch_rad;
+        self.game.player.mode = Mode::Airborne;
+        if !self.fernbank_loco.wingsuit_active {
+            let _ = self.fernbank_loco.toggle_wingsuit(
+                Mode::Airborne,
+                &mut self.game.player.velocity,
+                self.game.player.yaw,
+            );
+        }
+        self.tell("Flight    /    Alpine Cliff Wingsuit Launch!");
     }
     fn fernbank_live_gameplay(&self) -> bool {
         self.config.profile == AssetProfile::Fernbank
@@ -1381,6 +1959,16 @@ impl View {
                 self.fernbank_step_dist = 0.0;
                 self.fernbank_flood_pulse = crate::fernbank_waterfall::FloodPulseState::default();
                 self.fernbank_waterfall_emit_accum = 0.0;
+                self.fernbank_zones = crate::fernbank_zones::ZoneFastTravel::new();
+                self.fernbank_voyager = crate::fernbank_zones::VoyagerLiveArena::new();
+                self.fernbank_vehicles =
+                    Box::new(crate::fernbank_vehicles::FernbankVehicleMode::new(
+                        crate::fernbank_vehicles::VehicleArchetype::ApexGT,
+                    ));
+                self.fernbank_sports =
+                    Box::new(crate::fernbank_sports::FernbankSportsMode::new());
+                self.clear_fernbank_mode_inputs();
+                self.fernbank_vfx_emit_accum = 0.0;
                 self.voyager_weapon = VoyagerWeaponController::new(
                     VoyagerWeaponArchetype::Carbine,
                     VOYAGER_DEFAULT_RESERVE_AMMO,
@@ -1531,10 +2119,31 @@ impl View {
         }
         use KeyCode::*;
         if !down {
-            if k == KeyE && self.config.profile == AssetProfile::Fernbank {
-                self.fernbank_guard_held = false;
-                self.fernbank_combat_pose.trigger_parry_guard(false);
-                self.fernbank_encounter.player_guard_or_parry(false);
+            if self.config.profile == AssetProfile::Fernbank {
+                match k {
+                    KeyW => self.fernbank_held_w = false,
+                    KeyS => self.fernbank_held_s = false,
+                    KeyA => self.fernbank_held_a = false,
+                    KeyD => self.fernbank_held_d = false,
+                    Space => {
+                        if self.fernbank_held_space {
+                            self.fernbank_space_released = true;
+                        }
+                        self.fernbank_held_space = false;
+                    }
+                    ShiftLeft | ShiftRight => self.fernbank_held_shift = false,
+                    KeyQ => self.fernbank_held_q = false,
+                    KeyE => {
+                        self.fernbank_held_e = false;
+                        self.fernbank_guard_held = false;
+                        self.fernbank_combat_pose.trigger_parry_guard(false);
+                        self.fernbank_encounter.player_guard_or_parry(false);
+                    }
+                    KeyR => self.fernbank_held_r = false,
+                    KeyZ => self.fernbank_held_z = false,
+                    KeyC => self.fernbank_held_c = false,
+                    _ => {}
+                }
             }
             if k == KeyZ && self.renderer.link.pinging() {
                 self.renderer.link.ping_key(&self.game, false);
@@ -1600,6 +2209,7 @@ impl View {
             return Ok(());
         }
         if k == F8
+            && self.config.profile != AssetProfile::Fernbank
             && self.game.map == self.project.showcase
             && !self.gestures.active()
             && !self.renderer.link.connected()
@@ -1688,6 +2298,7 @@ impl View {
             }
         }
         if k == KeyZ
+            && !self.fernbank_in_voyager_arena()
             && self.page == Page::Game
             && self.game.player.mode != Mode::Swimming
             && self.game.play.walking()
@@ -1814,7 +2425,146 @@ impl View {
             if k != F11 {
                 self.recent_inputs_count = self.recent_inputs_count.saturating_add(1);
             }
+            if self.fernbank_live_gameplay() {
+                match k {
+                    KeyW => self.fernbank_held_w = true,
+                    KeyS => self.fernbank_held_s = true,
+                    KeyA => self.fernbank_held_a = true,
+                    KeyD => self.fernbank_held_d = true,
+                    Space => self.fernbank_held_space = true,
+                    ShiftLeft | ShiftRight => self.fernbank_held_shift = true,
+                    KeyQ => self.fernbank_held_q = true,
+                    KeyE => self.fernbank_held_e = true,
+                    KeyR => self.fernbank_held_r = true,
+                    KeyZ => self.fernbank_held_z = true,
+                    KeyC => self.fernbank_held_c = true,
+                    _ => {}
+                }
+            }
             match k {
+                F5 if self.fernbank_live_gameplay() => {
+                    let next = self.fernbank_zones.current_zone().next();
+                    self.jump_to_fernbank_zone(next);
+                }
+                F6 if self.fernbank_live_gameplay() => {
+                    self.jump_to_fernbank_zone(crate::fernbank_zones::FernbankZone::WaterfallCliff);
+                }
+                F7 if self.fernbank_live_gameplay() => {
+                    self.jump_to_fernbank_zone(crate::fernbank_zones::FernbankZone::VoyagerArena);
+                }
+                F8 if self.fernbank_live_gameplay() => {
+                    self.jump_to_fernbank_zone(
+                        crate::fernbank_zones::FernbankZone::CitySampleHighway,
+                    );
+                }
+                F9 if self.fernbank_live_gameplay() => {
+                    self.jump_to_fernbank_zone(crate::fernbank_zones::FernbankZone::XTrickyPeak);
+                }
+                F10 if self.fernbank_live_gameplay() => {
+                    self.jump_to_fernbank_zone(crate::fernbank_zones::FernbankZone::SkatePlaza);
+                }
+                KeyF if self.fernbank_live_gameplay() && self.fernbank_vehicles.occupied => {
+                    let exit_pos = self.fernbank_vehicles.exit_vehicle();
+                    let floor_y = self
+                        .game
+                        .floor
+                        .floor(exit_pos[0], exit_pos[2], exit_pos[1] + 4.0);
+                    let safe_y = if floor_y.is_finite() {
+                        exit_pos[1].max(floor_y + 0.5)
+                    } else {
+                        exit_pos[1]
+                    };
+                    self.game.player.position =
+                        bevy_math::Vec3::new(exit_pos[0], safe_y, exit_pos[2]);
+                    self.game.player.velocity = bevy_math::Vec3::ZERO;
+                    self.tell("Vehicle    /    Exited");
+                }
+                KeyF if self.fernbank_live_gameplay()
+                    && !self.fernbank_vehicles.occupied
+                    && self.fernbank_sports.active_sport
+                        == crate::fernbank_sports::ActiveSport::None
+                    && (self.fernbank_zones.current_zone()
+                        == crate::fernbank_zones::FernbankZone::CitySampleHighway
+                        || self
+                            .game
+                            .player
+                            .position
+                            .distance(bevy_math::Vec3::from_array(self.fernbank_vehicles.position))
+                            < 10.0) =>
+                {
+                    self.fernbank_vehicles.enter_vehicle();
+                    self.game.player.first_person = false;
+                    self.tell(format!(
+                        "Vehicle    /    Driving {}",
+                        self.fernbank_vehicles.archetype.display_name()
+                    ));
+                }
+                KeyF if self.fernbank_live_gameplay()
+                    && self.fernbank_sports.active_sport
+                        == crate::fernbank_sports::ActiveSport::Skate3 =>
+                {
+                    self.fernbank_revert_pressed = true;
+                }
+                KeyC if self.fernbank_live_gameplay() && self.fernbank_vehicles.occupied => {
+                    let arch = self.fernbank_vehicles.cycle_archetype();
+                    self.tell(format!("Vehicle    /    {}", arch.display_name()));
+                }
+                KeyR if self.fernbank_live_gameplay() && self.fernbank_vehicles.occupied => {
+                    self.fernbank_vehicles.repair_and_reset();
+                    self.tell("Vehicle    /    Repaired & Reset");
+                }
+                Tab if self.fernbank_in_voyager_arena() => {
+                    let kind = self.fernbank_voyager.cycle_weapon();
+                    self.tell(format!("Voyager    /    {}", kind.spec().display_name));
+                }
+                KeyO if self.fernbank_in_voyager_arena() => {
+                    let optic = self.fernbank_voyager.cycle_optic();
+                    self.tell(format!("Optic    /    {}", optic.spec().display_name));
+                }
+                KeyR if self.fernbank_in_voyager_arena() => {
+                    if self.fernbank_voyager.start_reload() {
+                        let tac = self.fernbank_voyager.active_weapon().is_tactical_reload;
+                        self.tell(if tac {
+                            "Voyager    /    +1 Tactical Reload"
+                        } else {
+                            "Voyager    /    Dry Reload"
+                        });
+                    } else {
+                        self.tell("Voyager    /    Magazine Full");
+                    }
+                }
+                KeyX if self.fernbank_live_gameplay()
+                    && self.fernbank_sports.active_sport
+                        == crate::fernbank_sports::ActiveSport::XTrickySnow =>
+                {
+                    let handoff = self.fernbank_sports.step_xtricky(
+                        crate::fernbank_sports::XTrickyInput {
+                            wingsuit_deploy: true,
+                            ..Default::default()
+                        },
+                        1.0 / 120.0,
+                    );
+                    if let Some(h) = handoff {
+                        self.launch_wingsuit_from_handoff(h);
+                    } else {
+                        // Allow immediate cliff launch even from anywhere on the peak!
+                        let s = &self.fernbank_sports.xtricky;
+                        let h = crate::fernbank_sports::WingsuitHandoff {
+                            position: [s.position[0], s.position[1] + 2.5, s.position[2]],
+                            velocity: [s.velocity[0], s.velocity[1].max(3.5), s.velocity[2]],
+                            yaw_rad: s.yaw_rad,
+                            pitch_rad: -0.15,
+                        };
+                        self.fernbank_sports.exit_sport();
+                        self.launch_wingsuit_from_handoff(h);
+                    }
+                }
+                KeyZ | KeyC if self.fernbank_in_voyager_arena() => {}
+                KeyW | KeyS | KeyA | KeyD | Space | ShiftLeft | ShiftRight | KeyQ | KeyE | KeyR
+                    if self.fernbank_live_gameplay()
+                        && (self.fernbank_vehicles.occupied
+                            || self.fernbank_sports.active_sport
+                                != crate::fernbank_sports::ActiveSport::None) => {}
                 ArrowUp | ArrowDown
                     if self.game.play.narrative_actor().is_some() || !self.game.play.walking() =>
                 {
@@ -1835,6 +2585,13 @@ impl View {
                     if self.game.play.walking() {
                         self.take_control();
                         self.game.player.first_person = !self.game.player.first_person;
+                        if self.config.profile == AssetProfile::Fernbank {
+                            self.fernbank_voyager.perspective = if self.game.player.first_person {
+                                crate::fernbank_zones::VoyagerPerspective::FirstPerson
+                            } else {
+                                crate::fernbank_zones::VoyagerPerspective::ThirdPerson
+                            };
+                        }
                         self.tell(if self.game.player.first_person {
                             "Camera    /    First-Person (Wide-Angle)"
                         } else {
@@ -2381,12 +3138,16 @@ impl View {
         } else if down && !right && self.can_capture_mouse_look() {
             if self.mouse_look_captured && self.fernbank_live_gameplay() {
                 self.voyager_trigger_held = true;
-                let events = self.voyager_weapon.tick_120hz(VoyagerWeaponInput {
-                    trigger_held: true,
-                    ads_held: self.voyager_ads,
-                    ..Default::default()
-                });
-                self.handle_voyager_weapon_events(events);
+                if self.fernbank_in_voyager_arena() {
+                    self.fire_fernbank_voyager_shot();
+                } else {
+                    let events = self.voyager_weapon.tick_120hz(VoyagerWeaponInput {
+                        trigger_held: true,
+                        ads_held: self.voyager_ads,
+                        ..Default::default()
+                    });
+                    self.handle_voyager_weapon_events(events);
+                }
             } else {
                 self.mouse_look_captured = true;
                 self.right_drag = false;
@@ -2472,6 +3233,7 @@ impl View {
         self.voyager_ads = false;
         self.voyager_trigger_held = false;
         self.fernbank_guard_held = false;
+        self.clear_fernbank_mode_inputs();
         if self.initialized && self.page == Page::Game && self.passage.confirm.is_none() {
             self.switch(Page::Pause)
         }
@@ -2534,12 +3296,17 @@ impl View {
                     } else {
                         self.fernbank_combat_pose.step(1.0 / 120.0);
                         self.step_fernbank_environment(1.0 / 120.0);
-                        if let Some(cue) = self.fernbank_loco.step_120hz(
-                            self.game.player.mode,
-                            &mut self.game.player.velocity,
-                            self.game.player.yaw,
-                            self.game.player.pitch,
-                        ) {
+                        self.step_fernbank_open_world_modes(1.0 / 120.0);
+                        if !self.fernbank_vehicles.occupied
+                            && self.fernbank_sports.active_sport
+                                == crate::fernbank_sports::ActiveSport::None
+                            && let Some(cue) = self.fernbank_loco.step_120hz(
+                                self.game.player.mode,
+                                &mut self.game.player.velocity,
+                                self.game.player.yaw,
+                                self.game.player.pitch,
+                            )
+                        {
                             self.tell(cue.hud_text());
                         }
                         let encounter_frame = self.fernbank_encounter.step_120hz(
@@ -2617,13 +3384,17 @@ impl View {
                                 _ => {}
                             }
                         }
-                        let weapon_events = self.voyager_weapon.tick_120hz(VoyagerWeaponInput {
-                            trigger_held: self.voyager_trigger_held && self.mouse_look_captured,
-                            ads_held: self.voyager_ads && self.mouse_look_captured,
-                            ..Default::default()
-                        });
-                        if !weapon_events.is_empty() {
-                            self.handle_voyager_weapon_events(weapon_events);
+                        if !self.fernbank_in_voyager_arena() {
+                            let weapon_events =
+                                self.voyager_weapon.tick_120hz(VoyagerWeaponInput {
+                                    trigger_held: self.voyager_trigger_held
+                                        && self.mouse_look_captured,
+                                    ads_held: self.voyager_ads && self.mouse_look_captured,
+                                    ..Default::default()
+                                });
+                            if !weapon_events.is_empty() {
+                                self.handle_voyager_weapon_events(weapon_events);
+                            }
                         }
                     }
                 }
@@ -2744,6 +3515,15 @@ impl View {
         }
         self.renderer.optics.brightness = settings.brightness;
         let walk_tick = self.walk_tick();
+        let fernbank_hud_ctx = if self.config.profile == AssetProfile::Fernbank {
+            Some((
+                self.fernbank_zone_badge_label(),
+                self.fernbank_mode_pill_text(),
+                self.fernbank_camera_override(),
+            ))
+        } else {
+            None
+        };
         let widgets = &mut self.widgets;
         if self.page == Page::Settings || self.page == Page::Game {
             widgets.keyboard(self.keys.keyboard(), self.remap);
@@ -2820,8 +3600,23 @@ impl View {
                 self.fernbank_micro.lens_wetness_for_grade(),
                 cam_offset,
             );
+            let vehicle_data = self.fernbank_vehicles.build_live_vehicle_render_data();
+            let voyager_boxes = self.fernbank_voyager.arena_prop_boxes();
+            let sports_meshes = self.fernbank_sports.export_all_world_prop_meshes();
+            self.renderer.update_fernbank_world_props(
+                &self.fernbank_waterfall_mesh,
+                self.fernbank_flood_pulse.surge_intensity(),
+                &vehicle_data,
+                &voyager_boxes,
+                &sports_meshes,
+            );
+            if let Some((zone_label, mode_pill, cam_override)) = fernbank_hud_ctx {
+                self.renderer
+                    .set_fernbank_hud_context(zone_label, mode_pill, cam_override);
+            }
         } else {
             self.renderer.clear_fernbank_enemies();
+            self.renderer.clear_fernbank_world_props();
             self.renderer.actor.set_fernbank_combat_pose(None);
             self.renderer
                 .set_fernbank_micro_camera(0.0, bevy_math::Vec3::ZERO);

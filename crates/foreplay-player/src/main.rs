@@ -21,9 +21,17 @@ mod fernbank_grade;
 mod fernbank_hud;
 #[allow(dead_code)]
 mod fernbank_micro_realism;
+#[allow(dead_code)]
+mod fernbank_sports;
+#[allow(dead_code)]
+mod fernbank_vehicles;
 mod fernbank_vfx_pass;
 #[allow(dead_code)]
 mod fernbank_waterfall;
+#[allow(dead_code)]
+mod fernbank_world_props;
+#[allow(dead_code)]
+mod fernbank_zones;
 mod hyper_actor;
 mod hyper_audio;
 mod hyper_chart;

@@ -20,8 +20,8 @@ use foreplay_assets::fernbank_cook::{
 };
 use foreplay_assets::fernbank_player_rig::{
     FERNBANK_CANONICAL_GROUP_IDS, FERNBANK_PLAYER_FEMALE_MATERIAL_ID,
-    FERNBANK_PLAYER_MALE_MATERIAL_ID, build_track_f_asset_register,
-    cook_fernbank_player_assets_to_dir,
+    FERNBANK_PLAYER_MALE_MATERIAL_ID, FERNBANK_PLAYER_OVERRIDE_KEYS, FERNBANK_RESIDENT_CLIP_ROLES,
+    build_track_f_asset_register, cook_fernbank_player_assets_to_dir,
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -62,7 +62,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(sha256_hex(&male_disk_bytes), report.male_rig.fpa_sha256);
     assert_eq!(sha256_hex(&female_disk_bytes), report.female_rig.fpa_sha256);
 
-    // 3. Verify merged fernbank_overrides.json and materials/materials.json.
+    // 3. Verify merged fernbank_overrides.json, F-01/F-02 resident files on disk, and materials/materials.json.
     let manifest: FernbankOverrideManifest =
         serde_json::from_slice(&std::fs::read(&report.manifest_path)?)?;
     if pre_f01_sha.is_some() {
@@ -71,9 +71,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 manifest.bodies.contains_key(body_id),
                 "missing preserved F-01 resident body {body_id} in fernbank_overrides.json"
             );
+            let body_json = out_dir.join(format!("motion/{body_id}.json"));
+            assert!(
+                body_json.exists(),
+                "missing F-01 resident descriptor {}",
+                body_json.display()
+            );
+        }
+        for role in FERNBANK_RESIDENT_CLIP_ROLES {
+            let fpclip = out_dir.join(format!("motion/fernbank_{role}.fpclip"));
+            let native = out_dir.join(format!("motion/native/fernbank_{role}.fpclip.fp"));
+            assert!(
+                fpclip.exists(),
+                "missing F-02 resident clip index {}",
+                fpclip.display()
+            );
+            assert!(
+                native.exists(),
+                "missing F-02 resident native packet {}",
+                native.display()
+            );
         }
     }
-    for key in ["actor", "actor_male", "actor_female"] {
+    for key in FERNBANK_PLAYER_OVERRIDE_KEYS {
         assert!(
             manifest.bodies.contains_key(key),
             "missing cooked F-03 entry {key} in fernbank_overrides.json"
@@ -173,10 +193,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     for g in &groups {
         println!(
-            "    {} [{}] {:?} — provenance SHA-256 {}",
+            "    {} [{}] {:?} ({} refs) — provenance SHA-256 {}",
             g.id,
             g.name,
             g.status,
+            g.replacement_refs.len(),
             g.provenance_sha256.as_deref().unwrap_or("none")
         );
     }

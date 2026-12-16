@@ -13,10 +13,11 @@
 
 use crate::bvh::MIXAMO_24_BONE_NAMES;
 use crate::fernbank_cook::{
-    FERNBANK_MANNEQUIN_MATERIAL_ID, FPSKIN01_MAGIC, FPSKIN01_VERTEX_STRIDE, FernbankBodyOverride,
-    FernbankMaterialEntry, FernbankOverrideManifest, Fpskin01Summary, decode_and_verify_fpskin01,
-    decode_joint_trs, encode_joint_trs, encode_normal_ue, encode_position_ue_cm,
-    mixamo_to_hyper_yaw, pack_skin_weights_65535, sha256_hex,
+    FERNBANK_MANNEQUIN_MATERIAL_ID, FERNBANK_RESIDENT_BODY_IDS, FPSKIN01_MAGIC,
+    FPSKIN01_VERTEX_STRIDE, FernbankBodyOverride, FernbankMaterialEntry, FernbankOverrideManifest,
+    Fpskin01Summary, decode_and_verify_fpskin01, decode_joint_trs, encode_joint_trs,
+    encode_normal_ue, encode_position_ue_cm, mixamo_to_hyper_yaw, pack_skin_weights_65535,
+    sha256_hex,
 };
 use crate::mannequins::{
     BindStance, BodyRegion, BottomStyle, RigDialect, SleeveStyle, StandardCharacterId,
@@ -59,6 +60,38 @@ pub const FERNBANK_FORBIDDEN_HYPER_TOKENS: [&str; 10] = [
 /// Canonical Track F asset replacement group IDs (`F-01` through `F-08`).
 pub const FERNBANK_CANONICAL_GROUP_IDS: [&str; 8] = [
     "F-01", "F-02", "F-03", "F-04", "F-05", "F-06", "F-07", "F-08",
+];
+
+/// All 15 resident animation roles required by `hyper_residents.rs` (`idle` + 14 pose roles).
+pub const FERNBANK_RESIDENT_CLIP_ROLES: [&str; 15] = [
+    "idle",
+    "walk",
+    "run",
+    "break_0",
+    "break_1",
+    "montage_1017",
+    "single_2113",
+    "single_2555",
+    "single_2556",
+    "single_2557",
+    "single_2558",
+    "single_2559",
+    "single_2560",
+    "single_2563",
+    "single_2564",
+];
+
+/// Player override keys registered in `fernbank_overrides.json` for F-03 hero rigs.
+pub const FERNBANK_PLAYER_OVERRIDE_KEYS: [&str; 3] = ["actor", "actor_male", "actor_female"];
+
+/// Live 6-layer tiled `ProceduralPbrAtlas` material layer identifiers for F-04.
+pub const FERNBANK_PBR_ATLAS_LAYER_REFS: [&str; 6] = [
+    "procedural://fernbank/pbr_atlas/sand",
+    "procedural://fernbank/pbr_atlas/fractured_rock",
+    "procedural://fernbank/pbr_atlas/weathered_wood",
+    "procedural://fernbank/pbr_atlas/coastal_grass",
+    "procedural://fernbank/pbr_atlas/packed_snow",
+    "procedural://fernbank/pbr_atlas/wet_asphalt",
 ];
 
 /// Built-in Fernbank Track F player hero presets cooked purely from Foreplay-owned procedural
@@ -1403,6 +1436,8 @@ impl FernbankAssetIndependenceAudit {
 }
 
 /// Builds the complete canonical Track F asset replacement register (`F-01` through `F-08`)
+/// covering all Fernbank zones, NPCs, hero rigs, live PBR atlas layers, 48 kHz modal audio,
+/// brand UI/HUD, continuum/waterfall/4D Gaussian VFX, and multi-zone props/vehicles/sports
 /// with deterministic SHA-256 provenance digests and zero Hyper runtime dependencies.
 #[must_use]
 pub fn build_track_f_asset_register(
@@ -1410,36 +1445,43 @@ pub fn build_track_f_asset_register(
     male: &CookedPlayerRig,
     female: &CookedPlayerRig,
 ) -> Vec<AssetGroupRecord> {
+    let mut f01_refs = Vec::with_capacity(1 + FERNBANK_RESIDENT_BODY_IDS.len());
+    f01_refs.push("motion/fernbank_mannequin.fpa".to_owned());
+    for body_id in FERNBANK_RESIDENT_BODY_IDS {
+        f01_refs.push(format!("motion/{body_id}.json"));
+    }
+
+    let mut f02_refs = Vec::with_capacity(FERNBANK_RESIDENT_CLIP_ROLES.len() * 2);
+    for role in FERNBANK_RESIDENT_CLIP_ROLES {
+        f02_refs.push(format!("motion/fernbank_{role}.fpclip"));
+    }
+    for role in FERNBANK_RESIDENT_CLIP_ROLES {
+        f02_refs.push(format!("motion/native/fernbank_{role}.fpclip.fp"));
+    }
+
+    let mut f04_refs = vec![
+        "materials/materials.json".to_owned(),
+        "materials/900001_albedo.png".to_owned(),
+        "procedural://fernbank/materials/900101".to_owned(),
+        "procedural://fernbank/materials/900102".to_owned(),
+    ];
+    f04_refs.extend(FERNBANK_PBR_ATLAS_LAYER_REFS.iter().map(|&s| s.to_owned()));
+
     vec![
         AssetGroupRecord::with_provenance(
             "F-01",
-            "Resident / NPC Mannequin",
+            "Resident / NPC Mannequins (2855-2858)",
             AssetGroupStatus::Verified,
-            [
-                "motion/fernbank_mannequin.fpa",
-                "motion/2855.json",
-                "motion/2856.json",
-                "motion/2857.json",
-                "motion/2858.json",
-            ],
-            "User-supplied Fernbank wooden mannequin GLB cooked to 25-joint FPSKIN01 + material 900001; zero Hyper runtime dependency",
+            f01_refs,
+            "User-supplied Fernbank wooden mannequin GLB cooked to 25-joint FPSKIN01 + material 900001 covering all 4 resident body IDs (2855-2858, 117 placements); zero Hyper runtime dependency",
             &[f01_fpa_sha256],
         ),
         AssetGroupRecord::with_provenance(
             "F-02",
-            "Resident / NPC Animations",
+            "Resident / NPC Animations (15 Roles)",
             AssetGroupStatus::Verified,
-            [
-                "motion/fernbank_idle.fpclip",
-                "motion/fernbank_walk.fpclip",
-                "motion/fernbank_run.fpclip",
-                "motion/fernbank_break_0.fpclip",
-                "motion/fernbank_break_1.fpclip",
-                "motion/fernbank_montage_1017.fpclip",
-                "motion/native/fernbank_walk.fpclip.fp",
-                "motion/native/fernbank_run.fpclip.fp",
-            ],
-            "15 Fernbank-cooked 25-joint FPMOUNT1 + FPPOSE01 resident animation clips aligned to +X forward and y=0 ground plane",
+            f02_refs,
+            "All 15 Fernbank-cooked 25-joint FPMOUNT1 + FPPOSE01 resident animation clips (idle, walk, run, break_0, break_1, montage_1017, single_2113, single_2555-2560, single_2563, single_2564) aligned to +X forward and y=0 ground plane",
             &[f01_fpa_sha256],
         ),
         AssetGroupRecord::with_provenance(
@@ -1452,71 +1494,76 @@ pub fn build_track_f_asset_register(
                 format!("motion/{}", female.actor_descriptor.fpa_filename),
                 "motion/actor_female.json".to_owned(),
             ],
-            "Foreplay MPL-2.0 procedural standard mannequin + wardrobe shells cooked to verified 25-joint FPSKIN01 binaries (materials 900101/900102)",
+            "Foreplay MPL-2.0 procedural standard mannequin + wardrobe shells cooked to verified 25-joint FPSKIN01 binaries (materials 900101/900102) registered under actor, actor_male, actor_female",
             &[male.fpa_sha256.as_str(), female.fpa_sha256.as_str()],
         ),
         AssetGroupRecord::with_provenance(
             "F-04",
-            "Procedural PBR Materials & Textures",
+            "Live 6-Layer Tiled ProceduralPbrAtlas & Materials",
             AssetGroupStatus::Verified,
-            [
-                "materials/materials.json",
-                "materials/900001_albedo.png",
-                "procedural://fernbank/materials/900101",
-                "procedural://fernbank/materials/900102",
-                "procedural://fernbank/materials/coastal_pbr_atlas",
+            f04_refs,
+            "Dedicated Fernbank material ID range >= 900000 (900001 mannequin albedo, 900101/900102 hero PBR) plus live 6-layer tiled ProceduralPbrAtlas (Sand, FracturedRock, WeatheredWood, CoastalGrass, PackedSnow, WetAsphalt)",
+            &[
+                male.fpa_sha256.as_str(),
+                female.fpa_sha256.as_str(),
+                "foreplay-render:procedural-pbr-atlas-6layer-v1",
             ],
-            "Dedicated Fernbank material ID range >= 900000 (900001 mannequin albedo, 900101/900102 hero PBR, procedural coastal PBR textures)",
-            &[male.fpa_sha256.as_str(), female.fpa_sha256.as_str()],
         ),
         AssetGroupRecord::with_provenance(
             "F-05",
-            "Modal Procedural Audio Soundscape",
+            "Live Zero-Alloc 48 kHz FernbankSoundscape Modal Audio",
             AssetGroupStatus::Verified,
             [
+                "procedural://fernbank/audio/fernbank_soundscape_48khz",
                 "procedural://fernbank/audio/modal_footsteps",
                 "procedural://fernbank/audio/coastal_surf_wind",
-                "procedural://fernbank/audio/ambient_soundscape",
+                "procedural://fernbank/audio/rain_thunder_wingsuit",
+                "procedural://fernbank/audio/combat_voyager_parry_oneshots",
             ],
-            "Pure-Rust foreplay-audio modal synthesis, surface footsteps, and coastal wind/surf ambience; zero external sound wave runtime dependency",
-            &["foreplay-audio:modal-soundscape-v1"],
+            "Live zero-allocation 48 kHz stereo FernbankSoundscape in foreplay-audio (ModalAudioGraph footsteps, coastal surf/wind, rain/thunder/wingsuit rush, Voyager/parry combat one-shots); zero external sound wave runtime dependency",
+            &["foreplay-audio:fernbank-soundscape-48khz-v1"],
         ),
         AssetGroupRecord::with_provenance(
             "F-06",
-            "Fernbank Brand UI / HUD",
+            "Fernbank Brand UI / HUD (fernbank_brand + fernbank_hud)",
             AssetGroupStatus::Verified,
             [
+                "procedural://fernbank/ui/fernbank_brand",
+                "procedural://fernbank/ui/fernbank_hud",
                 "procedural://fernbank/ui/brand_typography",
-                "procedural://fernbank/ui/hud_theme",
                 "procedural://fernbank/ui/credits_panel",
             ],
-            "Fernbank brand-isolated HUD, typography, menus, and credits verified free of third-party engine/source branding",
+            "Fernbank brand-isolated UI/HUD (fernbank_brand + fernbank_hud), typography, menus, and credits verified free of third-party engine/source branding",
             &["docs/ports/fernbank/brand-identity.md:v1"],
         ),
         AssetGroupRecord::with_provenance(
             "F-07",
-            "Continuum / Waterfall VFX",
+            "Continuum VFX, Waterfall Curtain & 4D Gaussian Causal Splats",
             AssetGroupStatus::Verified,
             [
                 "procedural://fernbank/vfx/continuum_water",
-                "procedural://fernbank/vfx/waterfall_mist",
-                "procedural://fernbank/vfx/coastal_spray",
+                "procedural://fernbank/vfx/waterfall_curtain",
+                "procedural://fernbank/vfx/gaussian_4d_causal_splats",
+                "procedural://fernbank/vfx/atmospheric_rain_motes",
+                "procedural://fernbank/vfx/combat_tracers_sparks",
             ],
-            "Foreplay-native GPU continuum water, waterfall foam/mist, and procedural spray shaders; zero external Niagara particle runtime dependency",
-            &["foreplay-render:continuum-waterfall-vfx-v1"],
+            "Foreplay-native GPU continuum water, translucent ballistic waterfall curtain, 4D Gaussian causal splats, atmospheric rain/sun-motes, and combat tracers; zero external Niagara particle runtime dependency",
+            &["foreplay-render:continuum-waterfall-4dgs-vfx-v1"],
         ),
         AssetGroupRecord::with_provenance(
             "F-08",
-            "Coastal Environment / Foliage / Rocks / Props",
+            "Coastal Environment, Voyager Arena Props, CitySample Vehicles, X-Tricky Kickers & Skate3 Rails",
             AssetGroupStatus::Verified,
             [
-                "procedural://fernbank/env/coastal_terrain",
-                "procedural://fernbank/env/basalt_rocks",
-                "procedural://fernbank/env/coastal_foliage",
+                "procedural://fernbank/env/coastal_terrain_foliage_rocks",
+                "procedural://fernbank/env/voyager_arena_props",
+                "procedural://fernbank/env/citysample_deformable_vehicles",
+                "procedural://fernbank/env/xtricky_snow_kickers",
+                "procedural://fernbank/env/skate3_plaza_rails",
                 "procedural://fernbank/env/settlement_props",
             ],
-            "Foreplay-native procedural coastal terrain, wind-swayed foliage, cliff/rock meshes, and settlement props; zero external static-mesh runtime dependency",
-            &["foreplay-render:fernbank-coastal-env-v1"],
+            "Foreplay-native multi-zone 3D world geometry: coastal terrain/foliage/rocks, Voyager tactical arena props/targets/drones, CitySample deformable vehicles & debris, X-Tricky snow kickers/berms, Skate3 plaza grind rails & quarter-pipes; zero external static-mesh runtime dependency",
+            &["foreplay-player:fernbank-multizone-world-props-v1"],
         ),
     ]
 }
@@ -2188,5 +2235,84 @@ mod tests {
         assert_eq!(disk_report.register_sha256, report.independence_report.register_sha256);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn track_f_register_explicitly_covers_all_npcs_15_clips_and_multi_zone_subsystems() {
+        use crate::fernbank_cook::FERNBANK_RESIDENT_POSE_ROLES;
+
+        assert_eq!(FERNBANK_RESIDENT_CLIP_ROLES.len(), 1 + FERNBANK_RESIDENT_POSE_ROLES.len());
+        assert_eq!(FERNBANK_RESIDENT_CLIP_ROLES[0], "idle");
+        assert_eq!(&FERNBANK_RESIDENT_CLIP_ROLES[1..], &FERNBANK_RESIDENT_POSE_ROLES);
+
+        let male = cook_fernbank_player_fpa(FernbankHeroPreset::WayfarerMale).expect("male");
+        let female = cook_fernbank_player_fpa(FernbankHeroPreset::WayfarerFemale).expect("female");
+        let f01_sha = "681bc23e0e806fbc51048333f29a2e4e908b3c28a409ce9223174fc1655fc799";
+        let groups = build_track_f_asset_register(f01_sha, &male, &female);
+
+        let by_id: BTreeMap<&str, &AssetGroupRecord> =
+            groups.iter().map(|g| (g.id.as_str(), g)).collect();
+
+        // F-01: mannequin + all 4 resident body IDs (2855-2858).
+        let f01 = by_id["F-01"];
+        assert!(f01.replacement_refs.contains(&"motion/fernbank_mannequin.fpa".to_owned()));
+        for id in FERNBANK_RESIDENT_BODY_IDS {
+            assert!(f01.replacement_refs.contains(&format!("motion/{id}.json")));
+        }
+
+        // F-02: all 15 .fpclip + 15 native .fpclip.fp files (30 refs).
+        let f02 = by_id["F-02"];
+        assert_eq!(f02.replacement_refs.len(), 30);
+        for role in FERNBANK_RESIDENT_CLIP_ROLES {
+            assert!(f02.replacement_refs.contains(&format!("motion/fernbank_{role}.fpclip")));
+            assert!(
+                f02.replacement_refs
+                    .contains(&format!("motion/native/fernbank_{role}.fpclip.fp"))
+            );
+        }
+
+        // F-03: WayfarerMale + WayfarerFemale hero rigs.
+        let f03 = by_id["F-03"];
+        assert!(f03.replacement_refs.contains(&"motion/fernbank_wayfarer_male.fpa".to_owned()));
+        assert!(f03.replacement_refs.contains(&"motion/fernbank_wayfarer_female.fpa".to_owned()));
+
+        // F-04: all 6 live ProceduralPbrAtlas layers.
+        let f04 = by_id["F-04"];
+        for layer_ref in FERNBANK_PBR_ATLAS_LAYER_REFS {
+            assert!(f04.replacement_refs.contains(&layer_ref.to_owned()));
+        }
+
+        // F-05: 48 kHz FernbankSoundscape modal audio.
+        let f05 = by_id["F-05"];
+        assert!(
+            f05.replacement_refs
+                .contains(&"procedural://fernbank/audio/fernbank_soundscape_48khz".to_owned())
+        );
+
+        // F-06: fernbank_brand + fernbank_hud.
+        let f06 = by_id["F-06"];
+        assert!(f06.replacement_refs.contains(&"procedural://fernbank/ui/fernbank_brand".to_owned()));
+        assert!(f06.replacement_refs.contains(&"procedural://fernbank/ui/fernbank_hud".to_owned()));
+
+        // F-07: Continuum water, waterfall curtain, and 4D Gaussian causal splats.
+        let f07 = by_id["F-07"];
+        assert!(f07.replacement_refs.contains(&"procedural://fernbank/vfx/continuum_water".to_owned()));
+        assert!(f07.replacement_refs.contains(&"procedural://fernbank/vfx/waterfall_curtain".to_owned()));
+        assert!(
+            f07.replacement_refs
+                .contains(&"procedural://fernbank/vfx/gaussian_4d_causal_splats".to_owned())
+        );
+
+        // F-08: Coastal env, Voyager arena, CitySample vehicles, X-Tricky kickers, Skate3 rails.
+        let f08 = by_id["F-08"];
+        for required in [
+            "procedural://fernbank/env/coastal_terrain_foliage_rocks",
+            "procedural://fernbank/env/voyager_arena_props",
+            "procedural://fernbank/env/citysample_deformable_vehicles",
+            "procedural://fernbank/env/xtricky_snow_kickers",
+            "procedural://fernbank/env/skate3_plaza_rails",
+        ] {
+            assert!(f08.replacement_refs.contains(&required.to_owned()));
+        }
     }
 }

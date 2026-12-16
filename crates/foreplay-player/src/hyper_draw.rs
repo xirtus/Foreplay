@@ -4,12 +4,13 @@ use crate::{hyper_actor::HyperActor, hyper_geometry::HyperGeometry, hyper_land::
 use crate::{
     fernbank_grade::{FernbankGradeParams, FernbankGradePass},
     fernbank_vfx_pass::{FernbankVfxPass, sun_tint_for_sky},
+    fernbank_world_props::{FernbankWorldPropsPass, PropVertex, material_kind},
     hyper_actor::Residents,
     hyper_light::{Optics, sunlight},
     hyper_signs::Signs,
     showcase_draw::look_at,
 };
-use bevy_math::{Mat4, Vec3, proj};
+use bevy_math::{Mat4, Quat, Vec3, proj};
 use foreplay_player::{
     asset_profile::{AssetProfile, AssetResolver},
     hyper::session::Campaign,
@@ -39,6 +40,15 @@ pub(crate) struct Lens {
 #[path = "hyper_precache.rs"]
 pub(crate) mod precache;
 
+struct WaterfallLayerStaging {
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    uvs: Vec<[f32; 2]>,
+    foam_weights: Vec<f32>,
+    indices: Vec<u32>,
+    alpha: f32,
+}
+
 pub(crate) struct Renderer {
     pub(crate) bank: precache::Bank,
     features: precache::Features,
@@ -59,6 +69,12 @@ pub(crate) struct Renderer {
     grade: Option<FernbankGradePass>,
     grade_target: Option<([u32; 2], TextureView)>,
     vfx: Option<FernbankVfxPass>,
+    world_props: Option<FernbankWorldPropsPass>,
+    fernbank_waterfall_layers: Vec<WaterfallLayerStaging>,
+    fernbank_flood_surge: f32,
+    fernbank_zone_name: &'static str,
+    fernbank_mode_pill: Option<String>,
+    fernbank_camera_override: Option<(Vec3, Vec3, f32)>,
     vfx_last_time: Option<f64>,
     vfx_last_buttons: u32,
     fernbank_enemies: crate::fernbank_enemies::FernbankEnemyOverlay,
@@ -331,7 +347,7 @@ impl Renderer {
         }
         let actor = HyperActor::new(d, q, scene_format, SAMPLES, archive, root)?;
         let mut optics = Optics::new(d, scene_format)?;
-        let (grade, vfx) = if profile == AssetProfile::Fernbank {
+        let (grade, vfx, world_props) = if profile == AssetProfile::Fernbank {
             optics.set_fernbank_hdr(true);
             (
                 Some(FernbankGradePass::new_hdr(d, scene_format, format)?),
@@ -340,9 +356,14 @@ impl Renderer {
                     scene_format,
                     TextureFormat::Depth32Float,
                 )?),
+                Some(FernbankWorldPropsPass::new(
+                    d,
+                    scene_format,
+                    TextureFormat::Depth32Float,
+                )?),
             )
         } else {
-            (None, None)
+            (None, None, None)
         };
         let residents = Residents::new(
             d,
@@ -422,6 +443,12 @@ impl Renderer {
             grade,
             grade_target: None,
             vfx,
+            world_props,
+            fernbank_waterfall_layers: Vec::new(),
+            fernbank_flood_surge: 0.0,
+            fernbank_zone_name: "COASTAL BAY",
+            fernbank_mode_pill: None,
+            fernbank_camera_override: None,
             vfx_last_time: None,
             vfx_last_buttons: 0,
             fernbank_enemies: crate::fernbank_enemies::FernbankEnemyOverlay::new(),
@@ -466,9 +493,220 @@ impl Renderer {
         self.fernbank_enemy_snapshots.clear();
         self.fernbank_lens_wetness = 0.0;
         self.fernbank_camera_offset = Vec3::ZERO;
+        self.fernbank_camera_override = None;
+        self.fernbank_mode_pill = None;
+        self.fernbank_waterfall_layers.clear();
+        self.fernbank_flood_surge = 0.0;
         self.last_clip = None;
         if let Some(vfx) = &mut self.vfx {
             vfx.clear_tracers();
+        }
+        if let Some(props) = &mut self.world_props {
+            props.clear();
+        }
+    }
+    pub(crate) fn set_fernbank_hud_context(
+        &mut self,
+        zone_name: &'static str,
+        mode_pill: Option<String>,
+        camera_override: Option<(Vec3, Vec3, f32)>,
+    ) {
+        if self.profile == AssetProfile::Fernbank {
+            self.fernbank_zone_name = zone_name;
+            self.fernbank_mode_pill = mode_pill;
+            self.fernbank_camera_override = camera_override;
+        }
+    }
+    pub(crate) fn clear_fernbank_world_props(&mut self) {
+        self.fernbank_waterfall_layers.clear();
+        self.fernbank_camera_override = None;
+        self.fernbank_mode_pill = None;
+        if let Some(props) = &mut self.world_props {
+            props.clear();
+        }
+    }
+    pub(crate) fn update_fernbank_world_props(
+        &mut self,
+        waterfall: &crate::fernbank_waterfall::WaterfallCascadeMesh,
+        flood_surge: f32,
+        vehicle_data: &crate::fernbank_vehicles::LiveVehicleRenderData,
+        voyager_boxes: &[crate::fernbank_zones::ArenaPropBox],
+        sports_meshes: &[crate::fernbank_sports::SportPropMesh],
+    ) {
+        if self.profile != AssetProfile::Fernbank {
+            return;
+        }
+        let Some(props) = &mut self.world_props else {
+            return;
+        };
+        props.clear();
+        self.fernbank_flood_surge = if flood_surge.is_finite() {
+            flood_surge.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+
+        // 1. Live 3D Deformable CitySample Vehicle + 4 wheels + debris + concrete barriers & stunt ramp.
+        let push_vehicle_indexed =
+            |props: &mut FernbankWorldPropsPass,
+             verts: &[crate::fernbank_vehicles::VehicleRenderVertex],
+             indices: &[u32],
+             mat_kind: f32| {
+                for tri in indices.chunks_exact(3) {
+                    let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+                    if i0 >= verts.len() || i1 >= verts.len() || i2 >= verts.len() {
+                        continue;
+                    }
+                    let mk = |v: &crate::fernbank_vehicles::VehicleRenderVertex| {
+                        PropVertex::new(
+                            Vec3::from_array(v.position),
+                            Vec3::from_array(v.normal),
+                            [v.position[0] * 0.25, v.position[2] * 0.25],
+                            [v.color[0], v.color[1], v.color[2]],
+                            v.roughness,
+                            v.metallic,
+                            0.0,
+                            mat_kind,
+                            v.color[3],
+                        )
+                    };
+                    props.push_opaque_triangle(mk(&verts[i0]), mk(&verts[i1]), mk(&verts[i2]));
+                }
+            };
+        push_vehicle_indexed(
+            props,
+            &vehicle_data.chassis_vertices,
+            &vehicle_data.chassis_indices,
+            material_kind::CAR_PAINT,
+        );
+        push_vehicle_indexed(
+            props,
+            &vehicle_data.wheel_vertices,
+            &vehicle_data.wheel_indices,
+            material_kind::TIRE_RUBBER,
+        );
+        push_vehicle_indexed(
+            props,
+            &vehicle_data.debris_vertices,
+            &vehicle_data.debris_indices,
+            material_kind::CAR_PAINT,
+        );
+        push_vehicle_indexed(
+            props,
+            &vehicle_data.world_prop_vertices,
+            &vehicle_data.world_prop_indices,
+            material_kind::CONCRETE,
+        );
+
+        // 2. Live 3D Voyager Tactical Arena cover walls, pop-up steel targets, and orbiting glowing drones.
+        for b in voyager_boxes {
+            use crate::fernbank_zones::ArenaPropKind;
+            let mat = match b.kind {
+                ArenaPropKind::RangeFloorPad
+                | ArenaPropKind::CoverWall
+                | ArenaPropKind::BarrierLow => material_kind::CONCRETE,
+                ArenaPropKind::TargetStand
+                | ArenaPropKind::TargetPlate
+                | ArenaPropKind::TargetHeadPlate
+                | ArenaPropKind::ArmoredDrone => material_kind::BRUSHED_STEEL,
+                ArenaPropKind::DroneCore => material_kind::EMISSIVE_TECH,
+            };
+            let rot = Quat::from_rotation_y(b.yaw_rad) * Quat::from_rotation_x(b.pitch_rad);
+            props.push_box(
+                Vec3::from_array(b.center),
+                Vec3::from_array(b.half_extents),
+                rot,
+                [b.color_rgba[0], b.color_rgba[1], b.color_rgba[2]],
+                b.roughness,
+                b.metallic,
+                b.emissive_strength,
+                mat,
+            );
+        }
+
+        // 3. Live 3D X-Tricky Snow Kickers & carved trenches + Skate3 steel grind rails, quarter-pipes & skateboard.
+        for mesh in sports_meshes {
+            let (mat, roughness, metallic) = if mesh.label.contains("rail") {
+                (material_kind::BRUSHED_STEEL, 0.24, 0.88)
+            } else if mesh.label.contains("kicker")
+                || mesh.label.contains("trench")
+                || mesh.label.contains("snow")
+            {
+                (material_kind::SNOW_PACK, 0.68, 0.02)
+            } else if mesh.label.contains("quarter_pipe") {
+                (material_kind::CONCRETE, 0.82, 0.06)
+            } else {
+                (material_kind::GENERIC_PBR, 0.45, 0.25)
+            };
+            for tri in mesh.indices.chunks_exact(3) {
+                let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+                if i0 >= mesh.vertices.len()
+                    || i1 >= mesh.vertices.len()
+                    || i2 >= mesh.vertices.len()
+                {
+                    continue;
+                }
+                let mk = |v: &crate::fernbank_sports::SportPropVertex| {
+                    PropVertex::new(
+                        Vec3::from_array(v.position),
+                        Vec3::from_array(v.normal),
+                        v.uv,
+                        [v.color[0], v.color[1], v.color[2]],
+                        roughness,
+                        metallic,
+                        0.0,
+                        mat,
+                        v.color[3],
+                    )
+                };
+                props.push_opaque_triangle(
+                    mk(&mesh.vertices[i0]),
+                    mk(&mesh.vertices[i1]),
+                    mk(&mesh.vertices[i2]),
+                );
+            }
+        }
+
+        // 4. Stage live 3D Translucent Waterfall Curtain + rock-ledge splashes for post-water draw.
+        self.fernbank_waterfall_layers.clear();
+        let stage_ribbon = |verts: &[crate::fernbank_waterfall::WaterfallVertex],
+                            indices: &[u32],
+                            alpha: f32|
+         -> WaterfallLayerStaging {
+            let mut positions = Vec::with_capacity(verts.len());
+            let mut normals = Vec::with_capacity(verts.len());
+            let mut uvs = Vec::with_capacity(verts.len());
+            let mut foam_weights = Vec::with_capacity(verts.len());
+            for v in verts {
+                positions.push(v.position);
+                normals.push(v.normal);
+                uvs.push(v.uv);
+                foam_weights.push(v.foam_weight);
+            }
+            WaterfallLayerStaging {
+                positions,
+                normals,
+                uvs,
+                foam_weights,
+                indices: indices.to_vec(),
+                alpha,
+            }
+        };
+        if !waterfall.indices.is_empty() {
+            self.fernbank_waterfall_layers.push(stage_ribbon(
+                &waterfall.vertices,
+                &waterfall.indices,
+                0.90,
+            ));
+        }
+        for ledge in &waterfall.ledge_splashes {
+            if !ledge.indices.is_empty() {
+                self.fernbank_waterfall_layers.push(stage_ribbon(
+                    &ledge.vertices,
+                    &ledge.indices,
+                    0.82,
+                ));
+            }
         }
     }
     pub(crate) fn set_fernbank_enemies(
@@ -591,6 +829,19 @@ impl Renderer {
                 .or_else(|| hearth_camera(game, ratio).map(|(e, l, f)| (e, l, f, false)))
                 .or_else(|| crossing(game, ratio).map(|(e, l, f)| (e, l, f, false)))
                 .or_else(|| conversation(game, ratio).map(|(e, l, f)| (e, l, f, false)))
+                .or_else(|| {
+                    if self.profile == AssetProfile::Fernbank {
+                        self.fernbank_camera_override.map(|(ov_eye, ov_look, ov_vfov)| {
+                            let horiz = 2.0
+                                * ((ov_vfov.to_radians() * 0.5).tan() * ratio)
+                                    .atan()
+                                    .to_degrees();
+                            (ov_eye, ov_look, horiz.clamp(22.0, 112.0), true)
+                        })
+                    } else {
+                        None
+                    }
+                })
                 .unwrap_or_else(|| {
                     let (eye, look) = game.camera_facing(zoom, self.follow);
                     (
@@ -881,6 +1132,20 @@ impl Renderer {
                 {
                     w.draw(&mut pass);
                 }
+                if self.profile == AssetProfile::Fernbank
+                    && let Some(props) = &mut self.world_props
+                {
+                    props.upload_and_draw(
+                        d,
+                        q,
+                        &mut pass,
+                        clip,
+                        eye,
+                        sky.light,
+                        time as f32,
+                        self.fernbank_flood_surge,
+                    );
+                }
             }
             if self.land.has_water() {
                 self.land
@@ -909,6 +1174,55 @@ impl Renderer {
                     ..Default::default()
                 });
                 self.land.draw_sea(&mut pass, &self.surface.detail.group);
+            }
+            if self.profile == AssetProfile::Fernbank
+                && !self.fernbank_waterfall_layers.is_empty()
+                && let Some(props) = &mut self.world_props
+            {
+                props.clear();
+                for layer in &self.fernbank_waterfall_layers {
+                    props.push_waterfall_indexed(
+                        &layer.positions,
+                        &layer.normals,
+                        &layer.uvs,
+                        &layer.foam_weights,
+                        &layer.indices,
+                        layer.alpha,
+                    );
+                }
+                if props.waterfall_vertex_count() > 0 {
+                    let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                        label: Some("Fernbank translucent waterfall curtain"),
+                        color_attachments: &[Some(RenderPassColorAttachment {
+                            view: &scene.color,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: Operations {
+                                load: LoadOp::Load,
+                                store: StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                            view: &scene.depth,
+                            depth_ops: Some(Operations {
+                                load: LoadOp::Load,
+                                store: StoreOp::Store,
+                            }),
+                            stencil_ops: None,
+                        }),
+                        ..Default::default()
+                    });
+                    props.upload_and_draw(
+                        d,
+                        q,
+                        &mut pass,
+                        clip,
+                        eye,
+                        sky.light,
+                        time as f32,
+                        self.fernbank_flood_surge,
+                    );
+                }
             }
             self.surface.outline(
                 &mut self.outliner,
@@ -1087,6 +1401,8 @@ impl Renderer {
                     altitude_m: game.player.position.y,
                     wetness: self.sky.sample(time).wet,
                     show_hud: self.lens.is_none(),
+                    zone_name: self.fernbank_zone_name,
+                    mode_pill: self.fernbank_mode_pill.clone(),
                 };
                 crate::fernbank_hud::paint_fernbank_hud(ui, &hud_state);
             }

@@ -16,16 +16,18 @@ pub const FERNBANK_HUD_MODE_1P: &str = "1P WIDE";
 pub const FERNBANK_HUD_MODE_3P: &str = "3P";
 /// Low-profile bottom-center gameplay key-hint strip.
 pub const FERNBANK_HUD_KEY_HINTS: &str =
-    "[U] Cliff Wingsuit  [Y] Flood Surge  [F4] Rain  [V] 1P/3P  [Q] Slash  [E] Parry  [LMB] Shoot  [G] Gather  [M] Map";
+    "[F5] Zones  [F6] Waterfall  [F7] Voyager  [F8] Drive  [F9] Snow  [F10] Skate  [U] Wingsuit  [V] 1P/3P";
 
 /// Live telemetry and visibility state for the Fernbank gameplay HUD overlay.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct FernbankHudState {
     pub first_person: bool,
     pub speed_mps: f32,
     pub altitude_m: f32,
     pub wetness: f32,
     pub show_hud: bool,
+    pub zone_name: &'static str,
+    pub mode_pill: Option<String>,
 }
 
 impl Default for FernbankHudState {
@@ -36,6 +38,8 @@ impl Default for FernbankHudState {
             altitude_m: 0.0,
             wetness: 0.0,
             show_hud: true,
+            zone_name: "COASTAL BAY",
+            mode_pill: None,
         }
     }
 }
@@ -99,12 +103,16 @@ pub fn paint_fernbank_hud(ui: &egui::Ui, state: &FernbankHudState) {
     if state.first_person {
         paint_first_person_crosshair(painter, rect.center(), &tokens);
     }
+    if let Some(mode_text) = state.mode_pill.as_deref().filter(|s| !s.is_empty()) {
+        paint_mode_pill(painter, rect, mode_text, &tokens);
+    }
     paint_bottom_key_hints(painter, rect, &tokens);
 }
 
 const TOP_RIGHT_BADGE_MARGIN_X: f32 = 16.0;
 const TOP_RIGHT_BADGE_TOP_Y: f32 = 14.0;
 const BOTTOM_KEY_HINTS_CLEARANCE_Y: f32 = 48.0;
+const MODE_PILL_CLEARANCE_Y: f32 = 78.0;
 
 fn top_right_badge_rect(rect: Rect, pill_w: f32, pill_h: f32) -> Rect {
     let min_x = (rect.right() - TOP_RIGHT_BADGE_MARGIN_X - pill_w)
@@ -119,6 +127,12 @@ fn bottom_key_hints_rect(rect: Rect, pill_w: f32, pill_h: f32) -> Rect {
     Rect::from_center_size(center, vec2(pill_w, pill_h))
 }
 
+fn mode_pill_rect(rect: Rect, pill_w: f32, pill_h: f32) -> Rect {
+    let bottom_y = (rect.bottom() - MODE_PILL_CLEARANCE_Y).max(rect.top() + pill_h);
+    let center = pos2(rect.center().x, bottom_y - pill_h * 0.5);
+    Rect::from_center_size(center, vec2(pill_w, pill_h))
+}
+
 fn paint_top_right_badge(
     painter: &egui::Painter,
     rect: Rect,
@@ -126,6 +140,7 @@ fn paint_top_right_badge(
     tokens: &FernbankBrandTokens,
 ) {
     let brand_font = FontId::proportional(13.0);
+    let zone_font = FontId::monospace(11.5);
     let mode_font = FontId::monospace(12.0);
     let telemetry_font = FontId::monospace(12.0);
 
@@ -134,6 +149,9 @@ fn paint_top_right_badge(
         brand_font,
         tokens.accent_fern,
     );
+    let zone_galley = (!state.zone_name.is_empty()).then(|| {
+        painter.layout_no_wrap(state.zone_name.to_owned(), zone_font, tokens.text_primary)
+    });
     let mode_color = if state.first_person {
         tokens.accent_amber
     } else {
@@ -156,9 +174,13 @@ fn paint_top_right_badge(
     let gap = 8.0;
     let dot_r = 3.2;
     let pill_h = 30.0;
+    let zone_w = zone_galley
+        .as_ref()
+        .map_or(0.0, |g| gap + sep_galley.size().x + gap + g.size().x);
     let content_w = (dot_r * 2.0)
         + gap
         + brand_galley.size().x
+        + zone_w
         + gap
         + sep_galley.size().x
         + gap
@@ -199,6 +221,20 @@ fn paint_top_right_badge(
 
     let sw = sep_galley.size().x;
     let sh = sep_galley.size().y;
+
+    if let Some(zg) = zone_galley {
+        painter.galley(
+            pos2(x, cy - sh * 0.5),
+            sep_galley.clone(),
+            tokens.text_muted,
+        );
+        x += sw + gap;
+        let zw = zg.size().x;
+        let zh = zg.size().y;
+        painter.galley(pos2(x, cy - zh * 0.5), zg, tokens.text_primary);
+        x += zw + gap;
+    }
+
     painter.galley(
         pos2(x, cy - sh * 0.5),
         sep_galley.clone(),
@@ -219,6 +255,50 @@ fn paint_top_right_badge(
         pos2(x, cy - th * 0.5),
         telemetry_galley,
         tokens.text_primary,
+    );
+}
+
+fn paint_mode_pill(
+    painter: &egui::Painter,
+    rect: Rect,
+    text: &str,
+    tokens: &FernbankBrandTokens,
+) {
+    let max_pill_w = (rect.width() - 48.0).max(160.0);
+    let pad_x = 14.0;
+    let max_text_w = (max_pill_w - pad_x * 2.0).max(120.0);
+
+    let mut font = FontId::monospace(12.0);
+    let mut galley = painter.layout_no_wrap(text.to_owned(), font.clone(), tokens.accent_amber);
+    if galley.size().x > max_text_w {
+        let shrink = (max_text_w / galley.size().x).clamp(0.65, 1.0);
+        font.size *= shrink;
+        galley = painter.layout_no_wrap(text.to_owned(), font.clone(), tokens.accent_amber);
+    }
+
+    let pill_w = (galley.size().x + pad_x * 2.0).min(max_pill_w);
+    let pill_h = (galley.size().y + 10.0).max(24.0);
+    let pill_rect = mode_pill_rect(rect, pill_w, pill_h);
+    let radius = (pill_h * 0.5).min(12.0);
+
+    painter.rect_filled(
+        pill_rect.translate(vec2(0.0, 2.0)),
+        radius,
+        Color32::from_black_alpha(76),
+    );
+    painter.rect_filled(pill_rect, radius, with_alpha(tokens.surface_glass, 232));
+    painter.rect_stroke(
+        pill_rect,
+        radius,
+        Stroke::new(1.0, with_alpha(tokens.accent_amber, 165)),
+        StrokeKind::Inside,
+    );
+    painter.text(
+        pill_rect.center(),
+        Align2::CENTER_CENTER,
+        text,
+        font,
+        tokens.accent_amber,
     );
 }
 
@@ -341,24 +421,35 @@ mod tests {
             altitude_m: 14.0,
             wetness: 0.0,
             show_hud: true,
+            zone_name: "WATERFALL CLIFF",
+            mode_pill: None,
         };
         let first_person = FernbankHudState {
             first_person: true,
-            ..third_person
+            ..third_person.clone()
+        };
+        let with_pill = FernbankHudState {
+            mode_pill: Some("APEX GT · 142 km/h · GEAR 4 · NITRO 85% · CHASSIS 74%".into()),
+            ..third_person.clone()
         };
         let hidden = FernbankHudState {
             show_hud: false,
-            ..first_person
+            ..first_person.clone()
         };
 
         let shapes_3p = run_headless_hud([1280.0, 720.0], &third_person);
         let shapes_1p = run_headless_hud([1280.0, 720.0], &first_person);
+        let shapes_pill = run_headless_hud([1280.0, 720.0], &with_pill);
         let shapes_hidden = run_headless_hud([1280.0, 720.0], &hidden);
 
         assert!(shapes_3p > 0, "expected visible HUD shapes in 3P mode");
         assert!(
             shapes_1p > shapes_3p,
             "expected extra crosshair shapes in 1P mode (1P={shapes_1p}, 3P={shapes_3p})"
+        );
+        assert!(
+            shapes_pill > shapes_3p,
+            "expected extra mode pill shapes when mode_pill is set"
         );
         assert_eq!(shapes_hidden, 0, "hidden HUD must emit zero shapes");
     }
@@ -371,6 +462,8 @@ mod tests {
             altitude_m: 8.0,
             wetness: 0.0,
             show_hud: true,
+            zone_name: "COASTAL BAY",
+            mode_pill: Some("APEX GT · 142 km/h · GEAR 4 · NITRO 85% · CHASSIS 74%".into()),
         };
         let wet_1p = FernbankHudState {
             first_person: true,
@@ -378,17 +471,23 @@ mod tests {
             altitude_m: 112.0,
             wetness: 0.72,
             show_hud: true,
+            zone_name: "VOYAGER ARENA",
+            mode_pill: Some("CARBINE (30+1) · ACOG 4x · LEAN · HITS 6".into()),
         };
         let readout_dry = dry_3p.telemetry_readout();
         let readout_wet = wet_1p.telemetry_readout();
 
         let surfaces = [
             FERNBANK_HUD_BRAND_BADGE,
+            dry_3p.zone_name,
+            wet_1p.zone_name,
             dry_3p.mode_label(),
             wet_1p.mode_label(),
             FERNBANK_HUD_KEY_HINTS,
             readout_dry.as_str(),
             readout_wet.as_str(),
+            dry_3p.mode_pill.as_deref().unwrap(),
+            wet_1p.mode_pill.as_deref().unwrap(),
         ];
         assert_eq!(audit_fernbank_surface_strings(&surfaces), Ok(()));
     }
@@ -401,6 +500,8 @@ mod tests {
             altitude_m: f32::INFINITY,
             wetness: f32::NEG_INFINITY,
             show_hud: true,
+            zone_name: "X-TRICKY PEAK",
+            mode_pill: Some("UBER TRICKY · 4,200 PTS · 720 INDY GRAB".into()),
         };
         let shapes = run_headless_hud([640.0, 360.0], &edge_state);
         assert!(shapes > 0);
@@ -420,7 +521,7 @@ mod tests {
             let bottom_status_bar =
                 Rect::from_min_max(pos2(0.0, h - 40.0), pos2(w, h));
 
-            let badge = top_right_badge_rect(viewport, 260.0, 30.0);
+            let badge = top_right_badge_rect(viewport, 380.0, 30.0);
             assert!(
                 !badge.intersects(top_left_hyper_box),
                 "top-right badge {badge:?} must not overlap top-left Hyper box on {w}x{h}"
@@ -442,6 +543,16 @@ mod tests {
             assert!(
                 (hints.bottom() - (viewport.bottom() - BOTTOM_KEY_HINTS_CLEARANCE_Y)).abs() < 0.01,
                 "key-hint strip bottom should clear bottom status bar by 48px on {w}x{h}"
+            );
+
+            let mode_pill = mode_pill_rect(viewport, 420.0, 24.0);
+            assert!(
+                !mode_pill.intersects(hints),
+                "mode pill {mode_pill:?} must sit cleanly above key-hint strip {hints:?} on {w}x{h}"
+            );
+            assert!(
+                !mode_pill.intersects(bottom_status_bar),
+                "mode pill {mode_pill:?} must not intersect bottom status bar on {w}x{h}"
             );
         }
     }

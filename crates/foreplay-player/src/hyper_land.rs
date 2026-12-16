@@ -8,6 +8,7 @@ use foreplay_render::fluid_flux_gpu::{
     FluidFluxGpu, FluidFluxGpuConfig, GpuFluxCell, GpuFluxImpulse,
 };
 use foreplay_render::ifft_ocean::{IfftCascadeParams, IfftGridSize, IfftOceanConfig, IfftOceanGpu};
+use foreplay_render::pbr_material_atlas::{ProceduralPbrAtlas, UploadedPbrAtlasTextures};
 use wgpu::{util::DeviceExt, *};
 const CLIMATE_END: usize = 52 + WORDS;
 const POOL_START: usize = CLIMATE_END + 4;
@@ -143,6 +144,8 @@ pub(crate) struct Land {
     format: TextureFormat,
     ocean_grid: Option<Buffer>,
     group: BindGroup,
+    _pbr_atlas: UploadedPbrAtlasTextures,
+    pbr_atlas_bg: BindGroup,
     ifft_ocean: Option<IfftOceanGpu>,
     fluid_flux: Option<FluidFluxGpu>,
     flux_blit: Option<FluxBlit>,
@@ -849,9 +852,83 @@ impl Land {
             multiview_mask: None,
             cache: None,
         });
+        let pbr_atlas = ProceduralPbrAtlas::generate(128, 0xFE4B_A01C).upload_to_wgpu(d, q);
+        let pbr_atlas_layout = d.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("Procedural PBR material atlas layout"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let pbr_atlas_bg = d.create_bind_group(&BindGroupDescriptor {
+            label: Some("Procedural PBR material atlas bind group"),
+            layout: &pbr_atlas_layout,
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: BindingResource::TextureView(&pbr_atlas.albedo_view),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::TextureView(&pbr_atlas.normal_view),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: BindingResource::TextureView(&pbr_atlas.rma_view),
+                },
+                BindGroupEntry {
+                    binding: 3,
+                    resource: BindingResource::Sampler(&pbr_atlas.sampler),
+                },
+            ],
+        });
         let pipes = d.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: None,
             bind_group_layouts: &[Some(&layout), Some(details)],
+            immediate_size: 0,
+        });
+        let land_pipes = d.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("Land PBR pipeline layout"),
+            bind_group_layouts: &[
+                Some(&layout),
+                Some(details),
+                None,
+                Some(&pbr_atlas_layout),
+            ],
             immediate_size: 0,
         });
         let sea_pipes = d.create_pipeline_layout(&PipelineLayoutDescriptor {
@@ -902,7 +979,7 @@ impl Land {
         };
         let (sky, tiles, sea) = (
             pipe("sky", &pipes),
-            pipe("land", &pipes),
+            pipe("land", &land_pipes),
             pipe("sea", &sea_pipes),
         );
         if let Some(error) = pollster::block_on(guard.pop()) {
@@ -927,6 +1004,8 @@ impl Land {
             format: fmt,
             ocean_grid: None,
             group,
+            _pbr_atlas: pbr_atlas,
+            pbr_atlas_bg,
             ifft_ocean,
             fluid_flux,
             flux_blit,
@@ -1297,6 +1376,7 @@ impl Land {
         p.set_bind_group(1, details, &[]);
         p.draw(0..3, 0..1);
         p.set_pipeline(&self.tiles);
+        p.set_bind_group(3, &self.pbr_atlas_bg, &[]);
         for &(i, n) in &self.commands {
             p.draw(0..n, i..i + 1)
         }
@@ -1402,6 +1482,8 @@ fn hyper_land_wgsl_validates_on_wgpu_device() {
         "FluidFluxGpu 64x64 solver and GPU blit pipeline must initialize cleanly on Apple Silicon Metal"
     );
     assert_eq!(land.pools, 1);
+    assert_eq!(land._pbr_atlas.resolution, 128);
+    assert_eq!(land._pbr_atlas.layer_count, 6);
 
     // Validate live IFFT step + FluidFlux splash injection/stepping/blit + all 3 render pipelines
     // (sky, land, sea with @group(2) bindings 0..3) on live Apple Silicon Metal.
