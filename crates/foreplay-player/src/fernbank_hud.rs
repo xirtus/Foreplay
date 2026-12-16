@@ -8,7 +8,7 @@
 use egui::{Align2, Color32, FontId, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
 use foreplay_player::fernbank_brand::FernbankBrandTokens;
 
-/// Brand chip label shown in the top-left Fernbank HUD pill.
+/// Brand chip label shown in the top-right Fernbank HUD pill.
 pub const FERNBANK_HUD_BRAND_BADGE: &str = "FERNBANK";
 /// View-mode tag shown when First-Person Wide mode is active.
 pub const FERNBANK_HUD_MODE_1P: &str = "1P WIDE";
@@ -95,14 +95,31 @@ pub fn paint_fernbank_hud(ui: &egui::Ui, state: &FernbankHudState) {
     let tokens = FernbankBrandTokens::default();
     let painter = ui.painter();
 
-    paint_top_left_badge(painter, rect, state, &tokens);
+    paint_top_right_badge(painter, rect, state, &tokens);
     if state.first_person {
         paint_first_person_crosshair(painter, rect.center(), &tokens);
     }
     paint_bottom_key_hints(painter, rect, &tokens);
 }
 
-fn paint_top_left_badge(
+const TOP_RIGHT_BADGE_MARGIN_X: f32 = 16.0;
+const TOP_RIGHT_BADGE_TOP_Y: f32 = 14.0;
+const BOTTOM_KEY_HINTS_CLEARANCE_Y: f32 = 48.0;
+
+fn top_right_badge_rect(rect: Rect, pill_w: f32, pill_h: f32) -> Rect {
+    let min_x = (rect.right() - TOP_RIGHT_BADGE_MARGIN_X - pill_w)
+        .max(rect.left() + TOP_RIGHT_BADGE_MARGIN_X);
+    let min_y = rect.top() + TOP_RIGHT_BADGE_TOP_Y;
+    Rect::from_min_size(pos2(min_x, min_y), vec2(pill_w, pill_h))
+}
+
+fn bottom_key_hints_rect(rect: Rect, pill_w: f32, pill_h: f32) -> Rect {
+    let bottom_y = (rect.bottom() - BOTTOM_KEY_HINTS_CLEARANCE_Y).max(rect.top() + pill_h);
+    let center = pos2(rect.center().x, bottom_y - pill_h * 0.5);
+    Rect::from_center_size(center, vec2(pill_w, pill_h))
+}
+
+fn paint_top_right_badge(
     painter: &egui::Painter,
     rect: Rect,
     state: &FernbankHudState,
@@ -150,8 +167,9 @@ fn paint_top_left_badge(
         + sep_galley.size().x
         + gap
         + telemetry_galley.size().x;
-    let pill_w = (content_w + pad_x * 2.0).min((rect.width() - 32.0).max(120.0));
-    let pill_rect = Rect::from_min_size(rect.min + vec2(18.0, 16.0), vec2(pill_w, pill_h));
+    let pill_w = (content_w + pad_x * 2.0)
+        .min((rect.width() - TOP_RIGHT_BADGE_MARGIN_X * 2.0).max(120.0));
+    let pill_rect = top_right_badge_rect(rect, pill_w, pill_h);
 
     // Subtle drop shadow + obsidian glass fill + emerald glass hairline border.
     painter.rect_filled(
@@ -246,11 +264,11 @@ fn paint_first_person_crosshair(
 }
 
 fn paint_bottom_key_hints(painter: &egui::Painter, rect: Rect, tokens: &FernbankBrandTokens) {
-    let max_pill_w = (rect.width() - 36.0).max(160.0);
-    let pad_x = 14.0;
+    let max_pill_w = (rect.width() - 32.0).max(160.0);
+    let pad_x = 12.0;
     let max_text_w = (max_pill_w - pad_x * 2.0).max(120.0);
 
-    let mut font = FontId::monospace(11.5);
+    let mut font = FontId::monospace(10.5);
     let mut galley = painter.layout_no_wrap(
         FERNBANK_HUD_KEY_HINTS.to_owned(),
         font.clone(),
@@ -267,19 +285,19 @@ fn paint_bottom_key_hints(painter: &egui::Painter, rect: Rect, tokens: &Fernbank
     }
 
     let pill_w = (galley.size().x + pad_x * 2.0).min(max_pill_w);
-    let pill_h = (galley.size().y + 10.0).max(24.0);
-    let center = pos2(rect.center().x, rect.max.y - 14.0 - pill_h * 0.5);
-    let pill_rect = Rect::from_center_size(center, vec2(pill_w, pill_h));
+    let pill_h = (galley.size().y + 8.0).max(20.0);
+    let pill_rect = bottom_key_hints_rect(rect, pill_w, pill_h);
+    let radius = (pill_h * 0.5).min(11.0);
 
     painter.rect_filled(
         pill_rect.translate(vec2(0.0, 2.0)),
-        12.0,
+        radius,
         Color32::from_black_alpha(64),
     );
-    painter.rect_filled(pill_rect, 12.0, with_alpha(tokens.surface_glass, 212));
+    painter.rect_filled(pill_rect, radius, with_alpha(tokens.surface_glass, 212));
     painter.rect_stroke(
         pill_rect,
-        12.0,
+        radius,
         Stroke::new(1.0, with_alpha(tokens.gallery.frame_border_idle, 180)),
         StrokeKind::Inside,
     );
@@ -387,5 +405,44 @@ mod tests {
         let shapes = run_headless_hud([640.0, 360.0], &edge_state);
         assert!(shapes > 0);
         assert_eq!(edge_state.telemetry_readout(), "0.0 m/s · 0 m");
+    }
+
+    #[test]
+    fn fernbank_hud_layout_avoids_top_left_box_and_bottom_status_bar() {
+        for [w, h] in [
+            [1280.0_f32, 720.0],
+            [1920.0, 1080.0],
+            [1440.0, 900.0],
+            [1680.0, 1050.0],
+        ] {
+            let viewport = Rect::from_min_size(Pos2::ZERO, vec2(w, h));
+            let top_left_hyper_box = Rect::from_min_size(pos2(24.0, 24.0), vec2(464.0, 74.0));
+            let bottom_status_bar =
+                Rect::from_min_max(pos2(0.0, h - 40.0), pos2(w, h));
+
+            let badge = top_right_badge_rect(viewport, 260.0, 30.0);
+            assert!(
+                !badge.intersects(top_left_hyper_box),
+                "top-right badge {badge:?} must not overlap top-left Hyper box on {w}x{h}"
+            );
+            assert!(
+                (badge.right() - (viewport.right() - TOP_RIGHT_BADGE_MARGIN_X)).abs() < 0.01,
+                "badge should anchor to top-right margin on {w}x{h}"
+            );
+            assert!(
+                (badge.top() - TOP_RIGHT_BADGE_TOP_Y).abs() < 0.01,
+                "badge should sit at top + 14.0 on {w}x{h}"
+            );
+
+            let hints = bottom_key_hints_rect(viewport, 680.0, 22.0);
+            assert!(
+                !hints.intersects(bottom_status_bar),
+                "key-hint strip {hints:?} must sit cleanly above bottom status bar on {w}x{h}"
+            );
+            assert!(
+                (hints.bottom() - (viewport.bottom() - BOTTOM_KEY_HINTS_CLEARANCE_Y)).abs() < 0.01,
+                "key-hint strip bottom should clear bottom status bar by 48px on {w}x{h}"
+            );
+        }
     }
 }
