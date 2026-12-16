@@ -12,6 +12,7 @@
 
 pub mod building;
 pub mod clock;
+pub mod combat_defense;
 pub mod crafting;
 pub mod digest;
 pub mod events;

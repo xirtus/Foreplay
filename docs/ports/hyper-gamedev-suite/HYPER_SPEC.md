@@ -390,6 +390,162 @@ Foreplay/Wayfarer demos as Hyper parity:
 
 ---
 
+## Wave 2 System Sheets (Combat, Defense, Attachments & HyperFPS)
+
+### 6. HyperFPS Rig & Procedural Motion (audit row 3; source packages `Plugins/HyperFPS`: `HyperFPSComponent.h`, `HyperFPSTypes.h`, `HyperFPSMotionSettings.h`, `HyperFPSProfiles.h`, `HyperFPSMotionResponse.h`, `Private/Animation/HyperFPSArmSolver.h`)
+
+- **Inputs:**
+  - Presentation input snapshot (`FHyperFPSInputState`): `velocity` (m/s, converted from UE cm/s at load), `look_delta` (rad/deg), `grounded: bool`, `aiming: bool`, `sprinting: bool`, `crouching: bool`, `lean: f32`, `presentation_weight: f32`, `external_pose_weight: f32`, `primary_hand_weight: f32`, `support_hand_weight: f32`.
+  - Discrete impulses/commands: `NotifyShot(scale)`, `NotifyLanding(impact_speed)`, `SetShoulder(Left | Right)` / `ToggleShoulder`.
+  - Fixed-step clock (`120 Hz`, `dt = 1/120 s` canonical; `Simulate(dt)` partitions variable `dt` into deterministic substeps).
+- **Events / messages:**
+  - Host → rig: `HyperFpsInputState`, `NotifyShot`, `NotifyLanding`, `SetShoulder`.
+  - Rig → renderer/pose: `HyperFpsPoseOutput { weapon_offset, weapon_rotation_deg, camera_offset, aim_amount, shoulder_alpha, primary_arm, support_arm }`.
+- **State / components:**
+  - `HyperFpsMotionSettings` (`FHyperFPSMotionSettings`): look/movement sway gains, `aimed_sway_scale`, shot kick & recovery, native spring layer coefficients (`frequency`, `damping`, `target_response`, `amplitude`, `max_offset`, `aimed_scale`), reference speeds (`4.5 m/s` / `450 cm/s` walk, `6.5 m/s` / `650 cm/s` sprint), strides (`3.6 m` / `360 cm`, `4.4 m` / `440 cm`), blend times (`0.15 s`, `0.20 s`), breathing rate/amplitude, ADS in/out (`0.25 s` = `30 ticks` at 120 Hz), eye distances (`0.12 m` / `12 cm`, `0.30 m` / `30 cm`), max translation (`0.30 m` / `30 cm`) and max rotation (`60.0 deg`).
+  - `HyperFpsMotionProfile` (`FHyperFPSMotionProfile`): item/rig profile offsets (`hip_offset`, `sight_anchor_offset`, `sprint_offset`, `crouch_offset`, `shoulder_lateral_offset`), per-shot linear/angular recoil kick, and two-bone arm lengths (`upper_arm_len`, `forearm_len`).
+  - `HyperFpsArmSolver`: spring-damper states (`FHyperFPSMotionResponse`) for sway, bob/breathing, and recoil; ADS blend scalar `[0, 1]`; shoulder blend scalar `[-1, 1]`; two-bone IK solver (`HyperFPSArmSolver::SolveArm`).
+- **State transitions:**
+  - Inventory, ammo, damage, firing, equipment, locomotion, and camera authority remain with the host (`foreplay-sim` / `foreplay-physics`); `HyperFPS` owns first-person pose, IK, and procedural motion only.
+  - Per 120 Hz tick: advance ADS alpha toward `aiming` over `ads_in_time` / `ads_out_time` (`0.25 s`); advance shoulder alpha symmetrically between `-1.0` (Left) and `+1.0` (Right); integrate breathing/stride phase from planar speed; step sway, bob, and recoil spring-dampers (`FHyperFPSMotionResponse`); clamp total translation to `max_translation` (`0.30 m`) and rotation to `max_rotation_deg` (`60.0 deg`); solve two-bone primary/support arm IK preserving bone lengths.
+  - `NotifyShot` injects immediate linear kickback and angular pitch/yaw velocity impulse into the recoil spring, scaled down by `aimed_sway_scale` when ADS.
+  - `NotifyLanding` injects a vertical spring impulse proportional to landing speed.
+- **Data schemas / tables:**
+  - Source `Plugins/HyperFPS` (151 files, 90 code rows): `HyperFPSMotionSettings.h`, `HyperFPSProfiles.h`, `HyperFPSMotionResponse.h`, `HyperFPSArmSolver.h`.
+  - Units converted explicitly at schema load (`cm -> m`, `deg` preserved).
+- **Edge cases:**
+  - Zero or negative `dt` in `Simulate(dt)` is a no-op; large `dt` partitions into bounded fixed substeps so springs never diverge or produce NaN/Inf.
+  - Arm target beyond `upper_arm_len + forearm_len` or below `|upper_arm_len - forearm_len|` clamps cleanly while preserving exact bone lengths.
+  - Shoulder swap is strictly symmetric (`+X` vs `-X` lateral offset) and converges identically in both directions.
+  - Sprinting suppresses ADS blend smoothly rather than snapping.
+- **Track H parity notes (tests, walks, oracle evidence):**
+  - Mounted body-view test: `hyper_actor::body_view::tests::mounted_body_view_both_profiles`.
+  - Clean-room rig tests: `foreplay_fps::hyper_fps_rig::tests::*` (deterministic 120 Hz stepping, ADS/hipfire convergence, recoil kick & spring decay, shoulder swap symmetry, sprint/crouch & breathing sway, two-bone arm IK bone-length preservation).
+  - Remaining: weapon-specific authored asset profiles, authored camera shake curves, and Windows UE 5.8 oracle frame-partition comparison.
+  - Oracle evidence: **none** (0 Windows UE 5.8 runs captured).
+- **Track F/X replacement notes (if Convergence changes it):**
+  - `foreplay-fps::ProceduralWeaponRig` (Voyager-inspired) remains separate for Track X/F; `foreplay-fps::hyper_fps_rig` is the dedicated Track H schema-first HyperFPS rig.
+- **Open questions:**
+  - Export of GDS-C weapon item/rig DataAssets (`DA_HyperFPS_*`) once Windows UE 5.8 oracle extraction runs.
+
+---
+
+### 7. CombatSystem (audit row 13; source packages `Content/Hyper/CombatSystem`, `Content/Hyper/Core/Equipment_Manager`, `DT_Equipment`, `BP_Equipment_Base`, `BP_Equipment_Melee`, `BP_Equipment_Ranged`, `BP_Equipment_Ranged_HitScan`, `BP_Equipment_Throwable`, `BP_Projectile_Base`)
+
+- **Inputs:**
+  - Enhanced Input actions: primary/secondary attack, `IA_Aiming`, `IA_Reload`, `IA_Toggle_FireMode`, `IA_Sheath`.
+  - Headless commands: `StartAttack`, `Reload`, `ToggleFireMode`, `ResolveHit`.
+  - Fixed-step clock (`120 Hz`, `SimTick`).
+- **Events / messages:**
+  - Command queue: `AttackRequest`, `ReloadRequest`, `FireModeToggleRequest`.
+  - Emitted outcomes: `AttackStarted`, `HitResolved { raw_damage, mitigated_damage, final_damage, is_crit, stun_damage, stamina_spent, defense_outcome }`, `ReloadStarted`, `ReloadCompleted`, `FireModeChanged`.
+- **State / components:**
+  - `CombatAttributes` (`Attribute.Persistent.Combat.*`): `base_damage`, `armor`, `armor_penetration`, `crit_chance`, `crit_multiplier`, `stun_damage`, `time_between_attacks_ticks`, `stamina_cost`.
+  - `WeaponSpec` (`F_Equipment` combat slice): `id`, `kind` (`Melee(Light|Medium|Heavy|Stun)` | `Ranged { fire_mode: Single|Burst|Automatic }`), `attributes`, `max_mag_rounds`, `reload_ticks`, `shots_per_fire`, `range_m`, `accepted_fire_modes` bitmask, `compatibility_mask`, `attack_window` (`AttackWindow { windup_ticks, active_ticks, recovery_ticks }` at 120 Hz).
+  - `WeaponCombatState`: `ammo_in_mag`, `reserve_ammo`, `active_fire_mode`, `reload_remaining_ticks`, `cooldown_remaining_ticks`, `attack_elapsed_ticks: Option<u32>`, `combo_index`, `hit_applied_this_swing`.
+- **State transitions:**
+  - **Attack admission:** reject if reloading, on cooldown (`cooldown_remaining_ticks > 0`), mid-attack, insufficient stamina, or (for ranged) `ammo_in_mag == 0`.
+  - **Attack window lifecycle (120 Hz ticks):** `Idle` → `Windup` (`0..windup_ticks`) → `Active` (`windup_ticks..windup_ticks + active_ticks`) → `Recovery` (`windup_ticks + active_ticks..total_ticks`) → `Idle`.
+  - **Ranged firing:** consumes `min(shots_per_fire, ammo_in_mag)` rounds on fire start and sets `cooldown_remaining_ticks = time_between_attacks_ticks`.
+  - **Reload:** requires `ammo_in_mag < max_mag_rounds && reserve_ammo > 0`; ticks down `reload_remaining_ticks` and transfers `min(needed, reserve_ammo)` into `ammo_in_mag` on completion.
+  - **Fire-mode toggle:** cycles only through modes enabled in `accepted_fire_modes` bitmask.
+  - **Hit resolution:** effective armor = `max(0.0, defender_armor - attacker.armor_penetration)`; armor mitigation = `effective_armor / (effective_armor + 100.0)`; critical strike triggers deterministically when `crit_roll < crit_chance` applying `crit_multiplier`; passes mitigated damage through `DefenseSystem::resolve_incoming_hit`.
+- **Data schemas / tables:**
+  - `DT_Equipment` / `F_Equipment` (87 rows in private archive; `scripts/ue_hyper_items.py` currently deny-lists combat fields).
+  - Enums: `E_FireMode` (`Single`, `Burst`, `Automatic`), `E_Melee_Attack_Types` (`Light`, `Medium`, `Heavy`, `Stun`), `E_Melee_Motion_Requirement_Type`.
+  - `F_Ammo` (10 rows), `F_Melee_Combo_Instance`, `F_CombatAttributes_Ranged`, `F_CombatAttributes_Hit_React`, `F_SurfaceImpactResponse`.
+- **Edge cases:**
+  - Interrupted reload or attack never duplicates or loses ammo.
+  - Zero-damage or non-finite inputs clamp cleanly; `armor_penetration > defender_armor` clamps effective armor to `0.0` (never amplifies damage above base).
+  - Throwables (`BP_Equipment_Throwable`) cancellation path must clear active charge state so the weapon can attack again (known source comment edge case).
+  - Single-hit-per-swing guard (`hit_applied_this_swing`) prevents multi-tick double-hits during an `Active` window.
+- **Track H parity notes (tests, walks, oracle evidence):**
+  - Headless sim tests: `foreplay_sim::combat_defense::tests::combat_melee_ranged_windows_and_hit_resolution` (and companion melee/ranged/reload/crit/cooldown tests).
+  - Remaining: decoding private `DT_Equipment` numeric rows, throwables/projectiles, hit-react montages, surface impacts, and live Windows UE 5.8 oracle traces.
+  - Oracle evidence: **none** (0 Windows UE 5.8 runs captured).
+- **Track F/X replacement notes (if Convergence changes it):**
+  - Headless ECS components + typed commands in `foreplay-sim::combat_defense` replace the `BP_Equipment_Base -> Melee / Ranged / HitScan` Blueprint inheritance tree.
+- **Open questions:**
+  - Public normalization of `DT_Equipment` / `F_Ammo` numeric combat rows and `F_Melee_Combo_Instance` timing values.
+  - Exact armor mitigation curve in Blueprint graphs under Windows UE 5.8 oracle.
+
+---
+
+### 8. DefenseSystem (audit row 14; source packages `Content/Hyper/DefenseSystem`, `F_CombatAttributes_Defend`, `AC_CH_Equipment_Manager`)
+
+- **Inputs:**
+  - Enhanced Input action `IA_Defend` (raise/lower guard).
+  - Incoming hit payload `(incoming_damage, stun_damage, current_tick)`.
+  - Fixed-step clock (`120 Hz`).
+- **Events / messages:**
+  - Command queue: `RaiseGuard`, `LowerGuard`.
+  - Emitted outcomes: `DefenseOutcome` (`Unblocked` | `Blocked { stamina_drained, damage_mitigated }` | `PerfectParry { stamina_drained, reflected_damage, attacker_stagger_ticks }` | `GuardBroken { stamina_drained, recovery_ticks, overflow_damage }`).
+- **State / components:**
+  - `DefenseAttributes` (`F_CombatAttributes_Defend` + deterministic guard/parry/poise tuning): `can_defend: bool`, `can_equip_shield_with_weapon: bool`, `block_mitigation: f64` (`0.0..=1.0`), `guard_stamina_drain_per_damage: f64`, `perfect_parry_window_ticks: u32` (at 120 Hz), `parry_stamina_scale: f64`, `parry_reflect_fraction: f64`, `parry_stagger_ticks: u32`, `max_poise: f64`, `guard_break_recovery_ticks: u32`.
+  - `DefenseState`: `blocking: bool`, `guard_raised_tick: Option<u64>`, `stamina: f64`, `max_stamina: f64`, `poise: f64`, `guard_broken_remaining_ticks: u32`, `stagger_remaining_ticks: u32`.
+- **State transitions:**
+  - **Raise guard:** permitted only if `attrs.can_defend && state.guard_broken_remaining_ticks == 0 && state.stagger_remaining_ticks == 0 && state.stamina > 0.0`. Records `guard_raised_tick = Some(current_tick)`.
+  - **Incoming hit resolution (`resolve_incoming_hit`):**
+    1. If `!attrs.can_defend || !state.blocking || state.guard_broken_remaining_ticks > 0`: return full `incoming_damage` and `DefenseOutcome::Unblocked`.
+    2. If `current_tick - guard_raised_tick <= attrs.perfect_parry_window_ticks`: trigger `DefenseOutcome::PerfectParry` — `0.0` health damage taken, stamina cost scaled by `parry_stamina_scale`, reflected damage = `incoming_damage * parry_reflect_fraction`, and attacker stagger = `parry_stagger_ticks`.
+    3. Otherwise compute `stamina_cost = incoming_damage * guard_stamina_drain_per_damage` and `poise_cost = stun_damage`. If `state.stamina < stamina_cost || state.poise <= poise_cost`: drain remaining stamina/poise, drop guard (`blocking = false`, `guard_raised_tick = None`), set `guard_broken_remaining_ticks = attrs.guard_break_recovery_ticks`, and return `DefenseOutcome::GuardBroken` with unmitigated overflow damage proportional to the stamina shortfall.
+    4. Otherwise deduct `stamina_cost` and `poise_cost`, mitigate `incoming_damage * block_mitigation`, and return remaining chip damage with `DefenseOutcome::Blocked`.
+  - **Per-tick step (`step_defense_tick`):** decrement `guard_broken_remaining_ticks` and `stagger_remaining_ticks`; when guard-break ends, restore poise to `attrs.max_poise`.
+- **Data schemas / tables:**
+  - Source `Content/Hyper/DefenseSystem` contains only 2 example map target actors (`BP_FollowSpline`, `BP_Moving_Target`).
+  - Source defense schema lives on `F_Equipment::Defend` (`F_CombatAttributes_Defend`: `CanDefend`, `CanEquipShieldwiththisWeapon`, `DefendAnimation`, `AnimationLayertousewithshield`) and `AC_CH_Equipment_Manager` (`Can Block Damage By Actor`, `Is Blocking`, `Initialize Set To Blocking`).
+- **Edge cases:**
+  - Re-raising guard while already blocking MUST NOT reset `guard_raised_tick` (prevents infinite parry-window refresh).
+  - Attempting to raise guard during `guard_broken_remaining_ticks > 0` is rejected.
+  - Zero-damage incoming hits while blocking drain `0.0` stamina and never trigger guard break.
+- **Track H parity notes (tests, walks, oracle evidence):**
+  - Headless sim tests: `foreplay_sim::combat_defense::tests::defense_block_parry_guard_break_and_unblocked` (plus guard-break recovery and parry-refresh rejection tests).
+  - Note: supplied GDS-C `F_CombatAttributes_Defend` does not decode numeric parry/poise constants; those fields are parameterized in `DefenseAttributes` so Track H can bind exact UE oracle values once captured.
+  - Oracle evidence: **none** (0 Windows UE 5.8 runs captured).
+- **Track F/X replacement notes (if Convergence changes it):**
+  - Clean-room ECS defense component in `foreplay-sim::combat_defense`; replaces the unrelated Wayfarer guard-practice walk as the canonical defense implementation.
+- **Open questions:**
+  - Whether GDS-C outside the supplied edition exposes numeric parry/poise/mitigation defaults or whether blocking is strictly binary shield mitigation.
+
+---
+
+### 9. AttachmentSystem (audit row 16; source packages `Content/Hyper/Core/AttachmentSystem`, `AC_PC_AttachmentManager_Abstract`, `BP_Attachment_Abstract`, `BFL_WeaponAttachment`, `F_Weapon_Attachment`)
+
+- **Inputs:**
+  - Commands: `Attach { spec }`, `Detach { slot }`, `Swap { spec }`.
+- **Events / messages:**
+  - Emitted outcomes (`AC_PC_AttachmentManager_Abstract`): `AttachmentAddedOrRemoved`, `AttachmentToUnequip`, `WeaponStatsRecomputed`.
+- **State / components:**
+  - `AttachmentSlot` (`E_Attachment_Type`, 7 slots): `Scope`, `Stock`, `Underbarrel`, `Muzzle`, `Magazine`, `Flashlight`, `Laser`.
+  - `WeaponAttachmentSpec` (`F_Weapon_Attachment`): `id: u32`, `socket_tag: u32` (interned `Items.Attachment.*`), `slot: AttachmentSlot`, `compatibility_mask: u64`, `conflict_slots_mask: u8` (bitmask of slots that cannot coexist with this attachment), `stat_delta: AttachmentStatDelta`, `visual_overrides: Vec<AttachmentVisualOverride>` (`MuzzleVfx`, `FireSound`, `SilencerSound` mirroring `Equipment.Visual Overrides.*`).
+  - `AttachmentLoadout`: `weapon_compatibility_mask: u64`, canonically slot-ordered `equipped: Vec<WeaponAttachmentSpec>`.
+- **State transitions:**
+  - **Attach / Swap:**
+    1. Validate `(weapon_compatibility_mask & spec.compatibility_mask) != 0`; otherwise reject with `AttachmentError::IncompatibleWeapon` without mutating state.
+    2. Validate no currently equipped attachment in a *different* slot conflicts with `spec.slot` (checking both `spec.conflict_slots_mask` and each existing attachment's `conflict_slots_mask`); otherwise reject with `AttachmentError::SlotConflict` without mutating state.
+    3. If an attachment already occupies `spec.slot`, replace and return `Ok(Some(previous))`; else insert in canonical `AttachmentSlot` order and return `Ok(None)`.
+  - **Detach:** remove attachment in `slot` and return `Ok(removed)`, or `Err(AttachmentError::SlotEmpty(slot))`.
+  - **Stat aggregation (`BFL_WeaponAttachment`):** sum all additive deltas (`damage_add`, `crit_chance_add`, `crit_multiplier_add`, `armor_penetration_add`, `mag_size_add`, `reload_ticks_delta`) and multiply all multiplicative deltas (`damage_mul`, `range_mul`, `recoil_mul`, `spread_mul`) in canonical slot order so results are order-independent and deterministic.
+  - **Weapon compilation (`apply_to_weapon`):** apply aggregated delta to a base `WeaponSpec` with safe lower bounds (`base_damage >= 0.0`, `max_mag_rounds >= 1`, `reload_ticks >= 1`, `crit_chance` clamped to `[0.0, 1.0]`).
+- **Data schemas / tables:**
+  - `F_Weapon_Attachment`: `AttachmentTag`, `AttachmentType` (`E_Attachment_Type`), `AttachmentName`, `AttachmentActorClass`, `UsesSkeletalMesh`, `StaticMesh`, `SkeletalMesh`, `UseEquipOrUnequipAnimation`, `EquipAnimation`, `UnequipAnimation`, `AssignedAttributes`, `CustomOverrides`, `Icon`.
+  - **Tag-count discrepancy (recorded, not silently pinned):** audit §4 cites `37` attachment tags, while `deep_uasset_scrape.json` lists `50` leaf `Items.Attachment.*` tags and `144` `PDA_EquipmentAttachment_C` assets.
+- **Edge cases:**
+  - Rejected attach (incompatible weapon or slot conflict) MUST leave the existing loadout bit-identical.
+  - Bidirectional conflict check: if A conflicts with B's slot, attaching B after A AND attaching A after B must both reject.
+  - Swapping into the same slot replaces the old attachment even if the old attachment had a self-slot conflict bit, while still checking conflicts against all *other* occupied slots.
+  - Negative `mag_size_add` or `reload_ticks_delta` clamps cleanly to `>= 1` (never underflows `u32`).
+- **Track H parity notes (tests, walks, oracle evidence):**
+  - Headless sim tests: `foreplay_sim::combat_defense::tests::attachment_loadout_attach_detach_swap_conflicts_and_stats` (plus order-independence, visual overrides, and clamp tests).
+  - Remaining: mapping all 37 vs 50 `Items.Attachment.*` tags and `144` `PDA_EquipmentAttachment_C` assets, spawned visual mesh attachment actors, and equip/unequip animations.
+  - Oracle evidence: **none** (0 Windows UE 5.8 runs captured).
+- **Track F/X replacement notes (if Convergence changes it):**
+  - Replaces spawned `BP_Attachment_Abstract` actors per attachment with data-oriented `AttachmentLoadout` + compiled `WeaponSpec` stats in `foreplay-sim::combat_defense` (and `foreplay-fps::WeaponBuild` for Voyager/Track X rail clearance).
+- **Open questions:**
+  - Reconciling 37 vs 50 active `Items.Attachment.*` leaf tags from the 144 `PDA_EquipmentAttachment_C` assets.
+
+---
+
 ## Migration & Plan Tracking
 
 Add or update the sheet for any subsequent system in the same change that

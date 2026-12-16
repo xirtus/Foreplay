@@ -59,7 +59,7 @@
       }
     },
     {
-      "demonstrated": "Render a local first-person body and shared shadow for both profiles",
+      "demonstrated": "Render a local first-person body and shared shadow for both profiles, plus deterministic 120 Hz HyperFPS procedural rig & two-bone arm solver (foreplay_fps::hyper_fps_rig)",
       "directories": {
         "plugin/HyperFPS": {
           "code": 90,
@@ -69,7 +69,7 @@
       "domain": 1,
       "id": 3,
       "name": "HyperFPS",
-      "remaining": "No Rust HyperFPS rig/motion schema port (FHyperFPSMotionSettings, FHyperFPSMotionProfile, HyperFPSArmSolver), weapon-specific rig behaviors, or authored camera shake",
+      "remaining": "Weapon-specific authored DataAsset profiles, authored camera shake curves, and independent Windows UE 5.8 oracle comparison",
       "status": "partial",
       "verifier": {
         "rust": "hyper_actor::body_view::tests::mounted_body_view_both_profiles"
@@ -266,6 +266,7 @@
       }
     },
     {
+      "demonstrated": "Headless 120 Hz melee/ranged combat windows (windup/active/recovery), ammo/reload/fire-mode cadence, stamina gating, armor-mitigated and crit hit resolution",
       "directories": {
         "feature/CombatSystem": {
           "blueprint_packages": 5,
@@ -276,10 +277,14 @@
       "domain": 3,
       "id": 13,
       "name": "CombatSystem",
-      "remaining": "Prior verifier (walk 'palette') tested an unrelated Wayfarer paint ability; no Hyper combat actions (melee combos, ranged firing/fire modes/ammo/reload/recoil, throwables, projectiles, hit reactions, or surface impacts) are ported or verified yet",
-      "status": "indexed"
+      "remaining": "Private DT_Equipment/F_Ammo numeric extraction, throwables, projectiles, hit-react montages, surface impacts, and live Windows UE 5.8 oracle comparison",
+      "status": "partial",
+      "verifier": {
+        "rust": "foreplay_sim::combat_defense::tests::combat_melee_ranged_windows_and_hit_resolution"
+      }
     },
     {
+      "demonstrated": "Headless 120 Hz DefenseAttributes/DefenseState resolution covering full block mitigation, perfect parry reflect/stagger, guard break on stamina/poise exhaustion, recovery lockout, and unblocked hits",
       "directories": {
         "feature/DefenseSystem": {
           "blueprint_packages": 2,
@@ -290,8 +295,11 @@
       "domain": 3,
       "id": 14,
       "name": "DefenseSystem",
-      "remaining": "Prior verifier (walk 'guard') tested an original Foreplay guard-practice demo; no Hyper blocking (F_CombatAttributes_Defend / AC_CH_Equipment_Manager blocking) is ported or verified, and Content/Hyper/DefenseSystem contains only two example target actors",
-      "status": "indexed"
+      "remaining": "Live Windows UE 5.8 oracle comparison and authored shield/defend animations (Content/Hyper/DefenseSystem ships only two example target actors)",
+      "status": "partial",
+      "verifier": {
+        "rust": "foreplay_sim::combat_defense::tests::defense_block_parry_guard_break_and_unblocked"
+      }
     },
     {
       "demonstrated": "Five apparel slots equipped on a guided walk",
@@ -319,6 +327,7 @@
       }
     },
     {
+      "demonstrated": "Headless 7-slot WeaponAttachmentSpec/AttachmentLoadout attach, detach, swap, weapon compatibility bitmask, bidirectional slot-conflict rejection, order-independent stat aggregation, and visual/audio overrides",
       "directories": {
         "core/AttachmentSystem": {
           "blueprint_packages": 5,
@@ -329,8 +338,11 @@
       "domain": 3,
       "id": 16,
       "name": "AttachmentSystem",
-      "remaining": "Prior verifier (hyper_actor::field_tools::field_tools_follow_both_moving_mannequins) tested field-tool/accessory hand-socket mounting rather than weapon attachments; no AC_PC_AttachmentManager_Abstract slotting, F_Weapon_Attachment attribute stacking, or visual/audio overrides are ported or verified yet",
-      "status": "indexed"
+      "remaining": "Reconciling 37 vs 50 Items.Attachment.* leaf tags across 144 PDA_EquipmentAttachment_C assets, spawned visual mesh actors, and live Windows UE 5.8 oracle comparison",
+      "status": "partial",
+      "verifier": {
+        "rust": "foreplay_sim::combat_defense::tests::attachment_loadout_attach_detach_swap_conflicts_and_stats"
+      }
     },
     {
       "demonstrated": "Save, equip and clear equipment and shortcut presets with journal restoration",
@@ -1990,8 +2002,8 @@
     "player": 107
   },
   "totals": {
-    "indexed": 5,
-    "partial": 88
+    "indexed": 2,
+    "partial": 91
   },
   "unassigned": [
     "core/_Foundations",
