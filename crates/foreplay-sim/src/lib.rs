@@ -16,6 +16,7 @@ pub mod combat_defense;
 pub mod crafting;
 pub mod digest;
 pub mod events;
+pub mod fernbank_encounter;
 pub mod ids;
 pub mod inventory;
 pub mod large_battle;
