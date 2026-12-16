@@ -24,10 +24,26 @@
 //!
 //! Strictly `MPL-2.0` and zero per-frame GPU buffer reallocation once warmed up.
 
-use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
+use std::collections::{BTreeMap, HashMap};
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
+use std::num::NonZeroU64;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
-use bevy_math::{Mat4, Quat, Vec3};
+use bevy_math::{Mat3, Mat4, Quat, Vec3};
+use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::*;
+
+/// Maximum triangle budget per cooked `.fpa` prop mesh before uniform stride decimation.
+pub const MAX_COOKED_TRIS: usize = 30_000;
+/// Maximum vertex count accepted in an `FPSKIN01` header.
+const FPSKIN01_MAX_VERTS: usize = 1_000_000;
+/// Maximum index count accepted in an `FPSKIN01` header.
+const FPSKIN01_MAX_INDICES: usize = 6_000_000;
+/// `FPSKIN01` vertex stride in bytes (`pos3 + norm3 + uv2 + 8*u32 influences`).
+const FPSKIN01_STRIDE: usize = 64;
+/// Initial capacity of the per-frame dynamic cooked-instance uniform buffer.
+const INITIAL_COOKED_INST_CAPACITY: usize = 64;
 
 /// Initial GPU vertex buffer capacity for opaque world props (4,096 vertices = 256 KiB).
 pub const INITIAL_OPAQUE_VERTEX_CAPACITY: usize = 4096;
@@ -181,6 +197,527 @@ pub mod material_kind {
     pub const WATERFALL: f32 = 7.0;
 }
 
+/// Curated Fernbank cooked `FPSKIN01` `.fpa` prop identifiers loaded from `port_mounts/fernbank/props/`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CookedMeshId {
+    VehicleChallenger,
+    VehicleBmw1m,
+    VehicleGuntruck,
+    WeaponUrgiCarbine,
+    WeaponSniperRifle,
+    WeaponBenelliShotgun,
+    WeaponMp7Smg,
+    WeaponPaintballCarbine,
+    VoyagerNighthawkDrone,
+    WildlifeHammerheadShark,
+    WildlifeSeaTurtle,
+    SportSnowboard,
+    SportSkateboard,
+    CoastalYacht,
+    CoastalBuoy,
+}
+
+impl CookedMeshId {
+    /// All 15 curated Fernbank cooked `.fpa` meshes.
+    pub const ALL: [Self; 15] = [
+        Self::VehicleChallenger,
+        Self::VehicleBmw1m,
+        Self::VehicleGuntruck,
+        Self::WeaponUrgiCarbine,
+        Self::WeaponSniperRifle,
+        Self::WeaponBenelliShotgun,
+        Self::WeaponMp7Smg,
+        Self::WeaponPaintballCarbine,
+        Self::VoyagerNighthawkDrone,
+        Self::WildlifeHammerheadShark,
+        Self::WildlifeSeaTurtle,
+        Self::SportSnowboard,
+        Self::SportSkateboard,
+        Self::CoastalYacht,
+        Self::CoastalBuoy,
+    ];
+
+    /// Filename inside `port_mounts/fernbank/props/`.
+    #[must_use]
+    pub const fn filename(self) -> &'static str {
+        match self {
+            Self::VehicleChallenger => "city_dodge_challenger.fpa",
+            Self::VehicleBmw1m => "city_bmw1m.fpa",
+            Self::VehicleGuntruck => "city_guntruck.fpa",
+            Self::WeaponUrgiCarbine => "voyager_urgi_carbine.fpa",
+            Self::WeaponSniperRifle => "voyager_sniper_rifle.fpa",
+            Self::WeaponBenelliShotgun => "voyager_benelli_shotgun.fpa",
+            Self::WeaponMp7Smg => "voyager_mp7_smg.fpa",
+            Self::WeaponPaintballCarbine => "voyager_paintball_carbine.fpa",
+            Self::VoyagerNighthawkDrone => "voyager_nighthawk_drone.fpa",
+            Self::WildlifeHammerheadShark => "great_hammerhead_shark.fpa",
+            Self::WildlifeSeaTurtle => "seaturtle.fpa",
+            Self::SportSnowboard => "xtricky_snowboard.fpa",
+            Self::SportSkateboard => "skate3_carbon_skateboard.fpa",
+            Self::CoastalYacht => "coastal_yacht.fpa",
+            Self::CoastalBuoy => "buoy.fpa",
+        }
+    }
+
+    #[must_use]
+    const fn default_material_kind(self) -> f32 {
+        match self {
+            Self::VehicleChallenger | Self::VehicleBmw1m | Self::VehicleGuntruck => {
+                material_kind::CAR_PAINT
+            }
+            Self::WeaponUrgiCarbine
+            | Self::WeaponSniperRifle
+            | Self::WeaponBenelliShotgun
+            | Self::WeaponMp7Smg
+            | Self::WeaponPaintballCarbine
+            | Self::VoyagerNighthawkDrone => material_kind::BRUSHED_STEEL,
+            Self::WildlifeHammerheadShark
+            | Self::WildlifeSeaTurtle
+            | Self::SportSnowboard
+            | Self::SportSkateboard
+            | Self::CoastalYacht
+            | Self::CoastalBuoy => material_kind::GENERIC_PBR,
+        }
+    }
+}
+
+/// Submesh triangle range & material ID inside a [`CookedPropMesh`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CookedPropSubmesh {
+    pub material_id: u32,
+    pub index_range: std::ops::Range<usize>,
+}
+
+/// Base-pose static 3D triangle mesh decoded from a cooked `FPSKIN01` `.fpa` binary.
+#[derive(Debug, Clone)]
+pub struct CookedPropMesh {
+    pub positions: Vec<[f32; 3]>,
+    pub normals: Vec<[f32; 3]>,
+    pub uvs: Vec<[f32; 2]>,
+    pub indices: Vec<u32>,
+    pub submeshes: Vec<CookedPropSubmesh>,
+    pub colors: Vec<[f32; 3]>,
+    pub roughness: Vec<f32>,
+    pub metallic: Vec<f32>,
+    pub emissive: Vec<f32>,
+    pub material_kinds: Vec<f32>,
+    pub aabb_min: [f32; 3],
+    pub aabb_max: [f32; 3],
+}
+
+/// Safe, zero-`unsafe` static base-pose parser for `FPSKIN01` `.fpa` binaries.
+///
+/// Decodes UE cm/Z-up positions and normals into Foreplay Y-up meters, validates bounds and
+/// indices, and automatically decimates meshes exceeding `30,000` triangles for fast GPU upload.
+#[must_use]
+pub fn parse_fpskin01_static(bytes: &[u8]) -> Option<CookedPropMesh> {
+    fn take<'a>(c: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+        let (head, tail) = c.split_at_checked(n)?;
+        *c = tail;
+        Some(head)
+    }
+    let mut cur = bytes;
+    let u32_le = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+    let f32_le = |b: &[u8]| f32::from_bits(u32_le(b));
+
+    if take(&mut cur, 8)? != b"FPSKIN01" {
+        return None;
+    }
+    let joints = u32_le(take(&mut cur, 4)?) as usize;
+    let nv = u32_le(take(&mut cur, 4)?) as usize;
+    let ni = u32_le(take(&mut cur, 4)?) as usize;
+    let np = u32_le(take(&mut cur, 4)?) as usize;
+    if !(1..=256).contains(&joints)
+        || !(1..=FPSKIN01_MAX_VERTS).contains(&nv)
+        || !(3..=FPSKIN01_MAX_INDICES).contains(&ni)
+        || !ni.is_multiple_of(3)
+        || !(1..=256).contains(&np)
+    {
+        return None;
+    }
+    for _ in 0..joints {
+        let _ = take(&mut cur, 44)?;
+        let nb = take(&mut cur, 2)?;
+        let nlen = u16::from_le_bytes([nb[0], nb[1]]) as usize;
+        let _ = take(&mut cur, nlen)?;
+    }
+    let mut raw_parts = Vec::with_capacity(np);
+    let mut ix_sum = 0usize;
+    for _ in 0..np {
+        let mat_id = u32_le(take(&mut cur, 4)?);
+        let count = u32_le(take(&mut cur, 4)?) as usize;
+        if !count.is_multiple_of(3) || ix_sum.checked_add(count)? > ni {
+            return None;
+        }
+        raw_parts.push((mat_id, ix_sum..ix_sum + count));
+        ix_sum += count;
+    }
+    if ix_sum != ni {
+        return None;
+    }
+    let v_bytes = take(&mut cur, nv.checked_mul(FPSKIN01_STRIDE)?)?;
+    let ix_bytes = take(&mut cur, ni.checked_mul(4)?)?;
+    if !cur.is_empty() {
+        return None;
+    }
+
+    let mut positions = Vec::with_capacity(nv);
+    let mut normals = Vec::with_capacity(nv);
+    let mut uvs = Vec::with_capacity(nv);
+    let mut aabb_min = Vec3::splat(f32::INFINITY);
+    let mut aabb_max = Vec3::splat(f32::NEG_INFINITY);
+    for row in v_bytes.chunks_exact(FPSKIN01_STRIDE) {
+        let p = Vec3::new(f32_le(&row[4..8]), f32_le(&row[8..12]), -f32_le(&row[0..4])) * 0.01;
+        if !p.is_finite() {
+            return None;
+        }
+        let n = Vec3::new(f32_le(&row[16..20]), f32_le(&row[20..24]), -f32_le(&row[12..16]))
+            .try_normalize()
+            .unwrap_or(Vec3::Y);
+        let (u, v) = (f32_le(&row[24..28]), f32_le(&row[28..32]));
+        aabb_min = aabb_min.min(p);
+        aabb_max = aabb_max.max(p);
+        positions.push(p.to_array());
+        normals.push(n.to_array());
+        uvs.push([if u.is_finite() { u } else { 0.0 }, if v.is_finite() { v } else { 0.0 }]);
+    }
+
+    let mut raw_indices = Vec::with_capacity(ni);
+    for chunk in ix_bytes.chunks_exact(4) {
+        let idx = u32_le(chunk);
+        if (idx as usize) >= nv {
+            return None;
+        }
+        raw_indices.push(idx);
+    }
+
+    let tri_count = ni / 3;
+    let (positions, normals, uvs, indices, submeshes) = if tri_count > MAX_COOKED_TRIS {
+        let stride = tri_count.div_ceil(MAX_COOKED_TRIS);
+        let mut kept_ix = Vec::with_capacity(MAX_COOKED_TRIS * 3 + np * 3);
+        let mut kept_parts = Vec::with_capacity(np);
+        let mut tri_global = 0usize;
+        for (mat_id, range) in raw_parts {
+            let start = kept_ix.len();
+            let part_tris = range.len() / 3;
+            let mut kept_any = false;
+            for (local_ti, tri) in raw_indices[range.clone()].chunks_exact(3).enumerate() {
+                if tri_global.is_multiple_of(stride)
+                    || (!kept_any && local_ti + 1 == part_tris)
+                {
+                    kept_ix.extend_from_slice(tri);
+                    kept_any = true;
+                }
+                tri_global += 1;
+            }
+            kept_parts.push(CookedPropSubmesh {
+                material_id: mat_id,
+                index_range: start..kept_ix.len(),
+            });
+        }
+        let mut remap = vec![u32::MAX; nv];
+        let mut c_pos = Vec::new();
+        let mut c_norm = Vec::new();
+        let mut c_uv = Vec::new();
+        for idx in &mut kept_ix {
+            let old = *idx as usize;
+            let mapped = if remap[old] == u32::MAX {
+                let next = c_pos.len() as u32;
+                remap[old] = next;
+                c_pos.push(positions[old]);
+                c_norm.push(normals[old]);
+                c_uv.push(uvs[old]);
+                next
+            } else {
+                remap[old]
+            };
+            *idx = mapped;
+        }
+        (c_pos, c_norm, c_uv, kept_ix, kept_parts)
+    } else {
+        let parts = raw_parts
+            .into_iter()
+            .map(|(material_id, index_range)| CookedPropSubmesh {
+                material_id,
+                index_range,
+            })
+            .collect();
+        (positions, normals, uvs, raw_indices, parts)
+    };
+
+    let vcount = positions.len();
+    Some(CookedPropMesh {
+        positions,
+        normals,
+        uvs,
+        indices,
+        submeshes,
+        colors: vec![[0.76, 0.78, 0.82]; vcount],
+        roughness: vec![0.45; vcount],
+        metallic: vec![0.25; vcount],
+        emissive: vec![0.0; vcount],
+        material_kinds: vec![material_kind::GENERIC_PBR; vcount],
+        aabb_min: aabb_min.to_array(),
+        aabb_max: aabb_max.to_array(),
+    })
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+struct RawPropMaterialEntry {
+    #[serde(default = "default_material_tint")]
+    tint: [f32; 3],
+    #[serde(default)]
+    metallic: f32,
+    #[serde(default = "default_material_roughness")]
+    roughness: f32,
+    #[serde(default)]
+    albedo_png: Option<String>,
+}
+
+fn default_material_tint() -> [f32; 3] {
+    [1.0, 1.0, 1.0]
+}
+
+fn default_material_roughness() -> f32 {
+    0.55
+}
+
+#[derive(Debug)]
+struct CookedCpuLibrary {
+    meshes: HashMap<CookedMeshId, CookedPropMesh>,
+}
+
+static COOKED_CPU_CACHE: OnceLock<Mutex<BTreeMap<PathBuf, Arc<CookedCpuLibrary>>>> =
+    OnceLock::new();
+
+fn cooked_normalization_matrix(id: CookedMeshId, mesh: &CookedPropMesh) -> Mat4 {
+    let mn = Vec3::from_array(mesh.aabb_min);
+    let mx = Vec3::from_array(mesh.aabb_max);
+    let span = (mx - mn).max(Vec3::splat(1e-3));
+    let center_xyz = (mn + mx) * 0.5;
+    let center_xz = Vec3::new(center_xyz.x, mn.y, center_xyz.z);
+
+    let (pivot, rot, scale) = match id {
+        CookedMeshId::VehicleChallenger => (
+            center_xz,
+            Quat::from_rotation_y(PI),
+            4.52 / span.z,
+        ),
+        CookedMeshId::VehicleBmw1m => (center_xz, Quat::IDENTITY, 4.92 / span.z),
+        CookedMeshId::VehicleGuntruck => (center_xz, Quat::IDENTITY, 5.00 / span.z),
+        CookedMeshId::WeaponUrgiCarbine => (
+            center_xyz,
+            Quat::from_rotation_y(FRAC_PI_2),
+            0.72 / span.x,
+        ),
+        CookedMeshId::WeaponSniperRifle => (center_xyz, Quat::IDENTITY, 0.88 / span.z),
+        CookedMeshId::WeaponBenelliShotgun => (
+            center_xyz,
+            Quat::from_rotation_y(FRAC_PI_2),
+            0.78 / span.x,
+        ),
+        CookedMeshId::WeaponMp7Smg => (
+            center_xyz,
+            Quat::from_rotation_y(FRAC_PI_2),
+            0.52 / span.x,
+        ),
+        CookedMeshId::WeaponPaintballCarbine => (
+            center_xyz,
+            Quat::from_rotation_y(PI),
+            0.48 / span.z,
+        ),
+        CookedMeshId::VoyagerNighthawkDrone => (center_xyz, Quat::IDENTITY, 1.65 / span.z),
+        CookedMeshId::WildlifeHammerheadShark => (
+            center_xyz,
+            Quat::from_rotation_y(PI),
+            1.0,
+        ),
+        CookedMeshId::WildlifeSeaTurtle => (
+            center_xyz,
+            Quat::from_rotation_y(PI),
+            1.60 / span.z,
+        ),
+        CookedMeshId::SportSnowboard => (
+            center_xyz,
+            Quat::from_rotation_y(FRAC_PI_2)
+                * Quat::from_rotation_x(-FRAC_PI_2)
+                * Quat::from_rotation_z(-64.71_f32.to_radians()),
+            1.58 / 14.38,
+        ),
+        CookedMeshId::SportSkateboard => (
+            center_xz,
+            Quat::from_rotation_y(FRAC_PI_2),
+            0.80 / span.x,
+        ),
+        CookedMeshId::CoastalYacht => (
+            Vec3::new(center_xyz.x, mn.y + 0.18 * span.y, center_xyz.z),
+            Quat::IDENTITY,
+            18.0 / span.z,
+        ),
+        CookedMeshId::CoastalBuoy => (
+            Vec3::new(center_xyz.x, mn.y + 0.35 * span.y, center_xyz.z),
+            Quat::IDENTITY,
+            2.60 / span.x,
+        ),
+    };
+    Mat4::from_scale_rotation_translation(Vec3::splat(scale), rot, Vec3::ZERO)
+        * Mat4::from_translation(-pivot)
+}
+
+fn apply_materials_and_normalize(
+    id: CookedMeshId,
+    mut mesh: CookedPropMesh,
+    props_dir: &Path,
+    materials: &HashMap<u32, RawPropMaterialEntry>,
+    tex_cache: &mut HashMap<String, Option<image::RgbaImage>>,
+) -> CookedPropMesh {
+    let default_kind = id.default_material_kind();
+    for sub in &mesh.submeshes {
+        let entry = materials.get(&sub.material_id);
+        let tint = entry.map_or([0.76, 0.78, 0.82], |m| m.tint);
+        let metallic = entry.map_or(0.25, |m| m.metallic.clamp(0.0, 1.0));
+        let roughness = entry.map_or(0.45, |m| m.roughness.clamp(0.04, 1.0));
+
+        let is_glow = (id == CookedMeshId::VoyagerNighthawkDrone
+            && tint[2] > 0.75
+            && tint[1] < 0.25)
+            || (id == CookedMeshId::WeaponBenelliShotgun && tint[1] > 0.85 && tint[0] < 0.1);
+        let (emissive, mat_kind) = if is_glow {
+            (1.8, material_kind::EMISSIVE_TECH)
+        } else {
+            (0.0, default_kind)
+        };
+
+        let img_opt = entry
+            .and_then(|m| m.albedo_png.as_deref())
+            .filter(|name| !name.is_empty() && !name.contains("..") && !name.contains('/'))
+            .and_then(|name| {
+                tex_cache
+                    .entry(name.to_owned())
+                    .or_insert_with(|| {
+                        let p = props_dir.join(name);
+                        std::fs::read(&p)
+                            .ok()
+                            .and_then(|b| image::load_from_memory(&b).ok())
+                            .map(|im| im.to_rgba8())
+                    })
+                    .as_ref()
+            });
+
+        for &idx in &mesh.indices[sub.index_range.clone()] {
+            let vi = idx as usize;
+            if vi >= mesh.positions.len() {
+                continue;
+            }
+            let color = if let Some(img) = img_opt
+                && img.width() > 0
+                && img.height() > 0
+            {
+                let uv = mesh.uvs[vi];
+                let px = ((uv[0].rem_euclid(1.0)) * (img.width() - 1) as f32).round() as u32;
+                let py = ((uv[1].rem_euclid(1.0)) * (img.height() - 1) as f32).round() as u32;
+                let p = img.get_pixel(px.min(img.width() - 1), py.min(img.height() - 1));
+                [
+                    (f32::from(p[0]) / 255.0).powf(2.2) * tint[0].max(0.0),
+                    (f32::from(p[1]) / 255.0).powf(2.2) * tint[1].max(0.0),
+                    (f32::from(p[2]) / 255.0).powf(2.2) * tint[2].max(0.0),
+                ]
+            } else {
+                [tint[0].max(0.0), tint[1].max(0.0), tint[2].max(0.0)]
+            };
+            mesh.colors[vi] = color;
+            mesh.roughness[vi] = roughness;
+            mesh.metallic[vi] = metallic;
+            mesh.emissive[vi] = emissive;
+            mesh.material_kinds[vi] = mat_kind;
+        }
+    }
+
+    let norm_mat = cooked_normalization_matrix(id, &mesh);
+    let nmat = Mat3::from_mat4(norm_mat);
+    let mut mn = Vec3::splat(f32::INFINITY);
+    let mut mx = Vec3::splat(f32::NEG_INFINITY);
+    for (p, n) in mesh.positions.iter_mut().zip(&mut mesh.normals) {
+        let tp = norm_mat.transform_point3(Vec3::from_array(*p));
+        let tn = (nmat * Vec3::from_array(*n)).try_normalize().unwrap_or(Vec3::Y);
+        *p = tp.to_array();
+        *n = tn.to_array();
+        mn = mn.min(tp);
+        mx = mx.max(tp);
+    }
+    mesh.aabb_min = mn.to_array();
+    mesh.aabb_max = mx.to_array();
+    mesh
+}
+
+fn load_or_get_cooked_cpu_library(props_dir: &Path) -> Arc<CookedCpuLibrary> {
+    let key = props_dir
+        .canonicalize()
+        .unwrap_or_else(|_| props_dir.to_path_buf());
+    let cache = COOKED_CPU_CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some(existing) = guard.get(&key)
+    {
+        return Arc::clone(existing);
+    }
+
+    let materials: HashMap<u32, RawPropMaterialEntry> = std::fs::read(props_dir.join("materials.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<HashMap<String, RawPropMaterialEntry>>(&bytes).ok())
+        .map(|raw| {
+            raw.into_iter()
+                .filter_map(|(k, v)| k.parse::<u32>().ok().map(|id| (id, v)))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut tex_cache: HashMap<String, Option<image::RgbaImage>> = HashMap::new();
+    let mut meshes = HashMap::new();
+    for &id in &CookedMeshId::ALL {
+        let path = props_dir.join(id.filename());
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let Some(parsed) = parse_fpskin01_static(&bytes) else {
+            continue;
+        };
+        let normalized =
+            apply_materials_and_normalize(id, parsed, props_dir, &materials, &mut tex_cache);
+        meshes.insert(id, normalized);
+    }
+
+    let lib = Arc::new(CookedCpuLibrary { meshes });
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(key, Arc::clone(&lib));
+    }
+    lib
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+struct CookedInstanceUniform {
+    model: [[f32; 4]; 4],
+    tint_meta: [f32; 4],
+}
+
+#[derive(Debug, Clone, Copy)]
+struct CookedDrawInstance {
+    id: CookedMeshId,
+    uniform: CookedInstanceUniform,
+}
+
+#[derive(Debug)]
+struct CookedGpuMesh {
+    vb: Buffer,
+    ib: Buffer,
+    index_count: u32,
+}
+
+#[derive(Debug)]
+struct CookedGpuLibrary {
+    meshes: HashMap<CookedMeshId, CookedGpuMesh>,
+}
+
 /// GPU-aligned dynamic 3D world-prop vertex (64 bytes = 4 × 16-byte SIMD/GPU lanes, zero padding).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -331,7 +868,13 @@ struct WorldPropsUniform {
     fog_ground: vec4f,  // rgb: horizon fog color, w: ground_y
 }
 
+struct CookedInstanceUniform {
+    model: mat4x4f,
+    tint_meta: vec4f,   // rgb: multiplier (or <0 -> ignore), w: material_kind override (or <0 -> keep)
+}
+
 @group(0) @binding(0) var<uniform> u: WorldPropsUniform;
+@group(1) @binding(0) var<uniform> cooked_inst: CookedInstanceUniform;
 
 struct VertexIn {
     @location(0) pos: vec3f,
@@ -446,6 +989,31 @@ fn vs_opaque(in: VertexIn) -> VertexOut {
     let clip = u.view_proj * vec4f(in.pos, 1.0);
     let n = safe_normalize(in.normal, vec3f(0.0, 1.0, 0.0));
     return VertexOut(clip, in.pos, n, in.uv, in.color_rough, in.metal_emissive);
+}
+
+@vertex
+fn vs_cooked(in: VertexIn) -> VertexOut {
+    let world_pos = (cooked_inst.model * vec4f(in.pos, 1.0)).xyz;
+    let n = safe_normalize((cooked_inst.model * vec4f(in.normal, 0.0)).xyz, vec3f(0.0, 1.0, 0.0));
+    let clip = u.view_proj * vec4f(world_pos, 1.0);
+    let tint = select(
+        in.color_rough.rgb * cooked_inst.tint_meta.rgb,
+        in.color_rough.rgb,
+        cooked_inst.tint_meta.x < 0.0,
+    );
+    let mat_kind = select(
+        in.metal_emissive.z,
+        cooked_inst.tint_meta.w,
+        cooked_inst.tint_meta.w >= 0.0,
+    );
+    return VertexOut(
+        clip,
+        world_pos,
+        n,
+        in.uv,
+        vec4f(tint, in.color_rough.w),
+        vec4f(in.metal_emissive.xy, mat_kind, in.metal_emissive.w),
+    );
 }
 
 @fragment
@@ -680,9 +1248,18 @@ fn fs_waterfall(in: VertexOut) -> @location(0) vec4f {
 pub struct FernbankWorldPropsPass {
     color_format: TextureFormat,
     opaque_pipe: RenderPipeline,
+    cooked_pipe: RenderPipeline,
     waterfall_pipe: RenderPipeline,
     uniform_buf: Buffer,
     bind_group: BindGroup,
+    cooked_inst_bgl: BindGroupLayout,
+    cooked_inst_buf: Buffer,
+    cooked_inst_bg: BindGroup,
+    cooked_inst_cap: usize,
+    cooked_inst_stride: usize,
+    cooked_inst_staging: Vec<u8>,
+    cooked_instances: Vec<CookedDrawInstance>,
+    cooked_library: Option<Box<CookedGpuLibrary>>,
     static_opaque_vb: Buffer,
     static_opaque_vb_cap: usize,
     static_opaque_verts: Vec<PropVertex>,
@@ -732,12 +1309,71 @@ impl FernbankWorldPropsPass {
             immediate_size: 0,
         });
 
+        let cooked_inst_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("Fernbank cooked instance bind group layout"),
+            entries: &[BindGroupLayoutEntry {
+                binding: 0,
+                visibility: ShaderStages::VERTEX,
+                ty: BindingType::Buffer {
+                    ty: BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: NonZeroU64::new(
+                        std::mem::size_of::<CookedInstanceUniform>() as u64,
+                    ),
+                },
+                count: None,
+            }],
+        });
+
+        let cooked_pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("Fernbank cooked props pipeline layout"),
+            bind_group_layouts: &[Some(&bind_group_layout), Some(&cooked_inst_bgl)],
+            immediate_size: 0,
+        });
+
         let opaque_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
             label: Some("Fernbank world props opaque PBR pipeline"),
             layout: Some(&pipeline_layout),
             vertex: VertexState {
                 module: &module,
                 entry_point: Some("vs_opaque"),
+                buffers: &[Some(PropVertex::LAYOUT)],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(FragmentState {
+                module: &module,
+                entry_point: Some("fs_opaque"),
+                targets: &[Some(ColorTargetState {
+                    format: color_format,
+                    blend: None,
+                    write_mask: ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: PrimitiveState {
+                topology: PrimitiveTopology::TriangleList,
+                front_face: FrontFace::Ccw,
+                cull_mode: Some(Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(DepthStencilState {
+                format: depth_format,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(CompareFunction::Less),
+                stencil: StencilState::default(),
+                bias: DepthBiasState::default(),
+            }),
+            multisample: MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let cooked_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("Fernbank cooked FPSKIN01 opaque PBR pipeline"),
+            layout: Some(&cooked_pipeline_layout),
+            vertex: VertexState {
+                module: &module,
+                entry_point: Some("vs_cooked"),
                 buffers: &[Some(PropVertex::LAYOUT)],
                 compilation_options: Default::default(),
             },
@@ -826,6 +1462,16 @@ impl FernbankWorldPropsPass {
             }],
         });
 
+        let align = (device.limits().min_uniform_buffer_offset_alignment as usize).max(32);
+        let cooked_inst_stride =
+            std::mem::size_of::<CookedInstanceUniform>().div_ceil(align) * align;
+        let (cooked_inst_buf, cooked_inst_bg) = create_cooked_inst_buffer(
+            device,
+            &cooked_inst_bgl,
+            INITIAL_COOKED_INST_CAPACITY,
+            cooked_inst_stride,
+        );
+
         let static_opaque_vb = create_vertex_buffer(
             device,
             "Fernbank world props static opaque VB",
@@ -845,9 +1491,18 @@ impl FernbankWorldPropsPass {
         Ok(Self {
             color_format,
             opaque_pipe,
+            cooked_pipe,
             waterfall_pipe,
             uniform_buf,
             bind_group,
+            cooked_inst_bgl,
+            cooked_inst_buf,
+            cooked_inst_bg,
+            cooked_inst_cap: INITIAL_COOKED_INST_CAPACITY,
+            cooked_inst_stride,
+            cooked_inst_staging: Vec::new(),
+            cooked_instances: Vec::with_capacity(INITIAL_COOKED_INST_CAPACITY),
+            cooked_library: None,
             static_opaque_vb,
             static_opaque_vb_cap: INITIAL_OPAQUE_VERTEX_CAPACITY,
             static_opaque_verts: Vec::with_capacity(INITIAL_OPAQUE_VERTEX_CAPACITY),
@@ -861,6 +1516,143 @@ impl FernbankWorldPropsPass {
             fog_density: 0.0022,
             ground_y: 0.0,
         })
+    }
+
+    /// Load and upload all available cooked `FPSKIN01` `.fpa` meshes from `props_dir` onto the GPU.
+    ///
+    /// Returns the number of cooked models uploaded. Missing or invalid files are skipped cleanly
+    /// so procedural fallback meshes remain active.
+    pub fn load_cooked_props_from_dir(&mut self, device: &Device, props_dir: &Path) -> usize {
+        if !props_dir.is_dir() {
+            return 0;
+        }
+        let cpu_lib = load_or_get_cooked_cpu_library(props_dir);
+        let mut gpu_meshes = HashMap::with_capacity(cpu_lib.meshes.len());
+        for (&id, mesh) in &cpu_lib.meshes {
+            if mesh.positions.is_empty() || mesh.indices.is_empty() {
+                continue;
+            }
+            let verts: Vec<PropVertex> = (0..mesh.positions.len())
+                .map(|vi| {
+                    PropVertex::new(
+                        Vec3::from_array(mesh.positions[vi]),
+                        Vec3::from_array(mesh.normals[vi]),
+                        mesh.uvs[vi],
+                        mesh.colors[vi],
+                        mesh.roughness[vi],
+                        mesh.metallic[vi],
+                        mesh.emissive[vi],
+                        mesh.material_kinds[vi],
+                        1.0,
+                    )
+                })
+                .collect();
+            let vb = device.create_buffer_init(&BufferInitDescriptor {
+                label: Some(id.filename()),
+                contents: bytemuck::cast_slice(&verts),
+                usage: BufferUsages::VERTEX,
+            });
+            let ib = device.create_buffer_init(&BufferInitDescriptor {
+                label: Some(id.filename()),
+                contents: bytemuck::cast_slice(&mesh.indices),
+                usage: BufferUsages::INDEX,
+            });
+            gpu_meshes.insert(
+                id,
+                CookedGpuMesh {
+                    vb,
+                    ib,
+                    index_count: mesh.indices.len() as u32,
+                },
+            );
+        }
+        let count = gpu_meshes.len();
+        if count > 0 {
+            self.cooked_library = Some(Box::new(CookedGpuLibrary { meshes: gpu_meshes }));
+        }
+        count
+    }
+
+    /// Returns `true` when `id` has been loaded from a real `.fpa` binary onto the GPU.
+    #[inline]
+    #[must_use]
+    pub fn has_cooked_mesh(&self, id: CookedMeshId) -> bool {
+        self.cooked_library
+            .as_ref()
+            .is_some_and(|lib| lib.meshes.contains_key(&id))
+    }
+
+    /// Total number of cooked `.fpa` meshes uploaded onto the GPU.
+    #[inline]
+    #[must_use]
+    pub fn cooked_mesh_count(&self) -> usize {
+        self.cooked_library.as_ref().map_or(0, |lib| lib.meshes.len())
+    }
+
+    /// Queue a zero-copy GPU-resident cooked `.fpa` mesh instance with world transform `model`.
+    pub fn push_cooked_instance(
+        &mut self,
+        id: CookedMeshId,
+        model: Mat4,
+        tint_override: Option<[f32; 3]>,
+        mat_kind_override: Option<f32>,
+    ) -> bool {
+        if !self.has_cooked_mesh(id) || !model.is_finite() {
+            return false;
+        }
+        let tint_rgb = tint_override.unwrap_or([-1.0, -1.0, -1.0]);
+        let mat_w = mat_kind_override.unwrap_or(-1.0);
+        self.cooked_instances.push(CookedDrawInstance {
+            id,
+            uniform: CookedInstanceUniform {
+                model: model.to_cols_array_2d(),
+                tint_meta: [tint_rgb[0], tint_rgb[1], tint_rgb[2], mat_w],
+            },
+        });
+        true
+    }
+
+    /// Push a [`CookedPropMesh`] directly into the dynamic `opaque_verts` staging buffer.
+    pub fn push_cooked_mesh(
+        &mut self,
+        mesh: &CookedPropMesh,
+        model: Mat4,
+        tint_override: Option<[f32; 3]>,
+        mat_kind_override: Option<f32>,
+    ) {
+        if mesh.positions.is_empty() || mesh.indices.len() < 3 || !model.is_finite() {
+            return;
+        }
+        let nmat = Mat3::from_mat4(model);
+        let mk_vert = |vi: usize| {
+            let p = model.transform_point3(Vec3::from_array(mesh.positions[vi]));
+            let n = (nmat * Vec3::from_array(mesh.normals[vi]))
+                .try_normalize()
+                .unwrap_or(Vec3::Y);
+            let col = tint_override.unwrap_or(mesh.colors[vi]);
+            let mat_kind = mat_kind_override.unwrap_or(mesh.material_kinds[vi]);
+            PropVertex::new(
+                p,
+                n,
+                mesh.uvs[vi],
+                col,
+                mesh.roughness[vi],
+                mesh.metallic[vi],
+                mesh.emissive[vi],
+                mat_kind,
+                1.0,
+            )
+        };
+        for tri in mesh.indices.chunks_exact(3) {
+            let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+            if i0 >= mesh.positions.len()
+                || i1 >= mesh.positions.len()
+                || i2 >= mesh.positions.len()
+            {
+                continue;
+            }
+            self.push_opaque_triangle(mk_vert(i0), mk_vert(i1), mk_vert(i2));
+        }
     }
 
     /// Configure aerial height-fog density and sea/ground reference altitude in meters.
@@ -879,6 +1671,7 @@ impl FernbankWorldPropsPass {
     pub fn clear(&mut self) {
         self.opaque_verts.clear();
         self.waterfall_verts.clear();
+        self.cooked_instances.clear();
     }
 
     /// Promote all currently staged `opaque_verts` into the GPU-resident static geometry cache
@@ -1238,6 +2031,58 @@ impl FernbankWorldPropsPass {
         }
     }
 
+    /// Push only the 3D ground telegraph ring and forward-facing chevron for
+    /// an enemy (used when the enemy body is rendered as a skinned `HyperActor`).
+    pub fn push_ground_telegraph_ring(
+        &mut self,
+        world_pos: Vec3,
+        facing_yaw: f32,
+        archetype: EnemyModelArchetype,
+        state: EnemyTelegraphState,
+        time_s: f32,
+    ) {
+        let yaw = if facing_yaw.is_finite() { facing_yaw } else { 0.0 };
+        let t = if time_s.is_finite() { time_s } else { 0.0 };
+        let base_rot = Quat::from_rotation_y(yaw);
+        let ring_radius = match archetype {
+            EnemyModelArchetype::BanditRaider => 0.88,
+            EnemyModelArchetype::ShieldSentinel => 1.08,
+            EnemyModelArchetype::WildWolf => 0.78,
+            EnemyModelArchetype::CoastalStalker => 0.86,
+        };
+        let (telegraph_color, telegraph_emissive) = match state {
+            EnemyTelegraphState::Patrol => ([0.95, 0.56, 0.14], 1.15),
+            EnemyTelegraphState::Windup => {
+                let pulse = 0.5 + 0.5 * (t * 14.0).sin();
+                ([1.0, 0.12, 0.10], 2.8 + 3.0 * pulse)
+            }
+            EnemyTelegraphState::Staggered => {
+                let pulse = 0.5 + 0.5 * (t * 18.0).sin();
+                ([0.14, 0.92, 1.0], 2.6 + 2.4 * pulse)
+            }
+            EnemyTelegraphState::Defeated => ([0.24, 0.26, 0.29], 0.0),
+        };
+
+        let ring_center = world_pos + Vec3::new(0.0, 0.03, 0.0);
+        self.push_ground_ring(
+            ring_center,
+            ring_radius,
+            if state == EnemyTelegraphState::Windup { 0.030 } else { 0.022 },
+            16,
+            telegraph_color,
+            telegraph_emissive,
+        );
+        if state != EnemyTelegraphState::Defeated {
+            let fwd = base_rot * Vec3::NEG_Z;
+            let right = base_rot * Vec3::X;
+            let tip = ring_center + fwd * (ring_radius + 0.18);
+            let wing_l = ring_center + fwd * (ring_radius - 0.04) - right * 0.14;
+            let wing_r = ring_center + fwd * (ring_radius - 0.04) + right * 0.14;
+            self.push_rail(wing_l, tip, 0.018, 6, telegraph_color, 0.25, 0.2, telegraph_emissive, material_kind::EMISSIVE_TECH);
+            self.push_rail(wing_r, tip, 0.018, 6, telegraph_color, 0.25, 0.2, telegraph_emissive, material_kind::EMISSIVE_TECH);
+        }
+    }
+
     /// Push a full 3D articulated PBR enemy figure (humanoid or quadruped) with animated limbs,
     /// weapon/shield, glowing visor/eyes, and a 3D glowing ground telegraph ring.
     ///
@@ -1263,11 +2108,11 @@ impl FernbankWorldPropsPass {
         };
         let base_rot = Quat::from_rotation_y(yaw);
 
-        let (ring_radius, scale) = match archetype {
-            EnemyModelArchetype::BanditRaider => (0.88, 1.0),
-            EnemyModelArchetype::ShieldSentinel => (1.08, 1.10),
-            EnemyModelArchetype::WildWolf => (0.78, 1.0),
-            EnemyModelArchetype::CoastalStalker => (0.86, 0.95),
+        let scale = match archetype {
+            EnemyModelArchetype::BanditRaider => 1.0,
+            EnemyModelArchetype::ShieldSentinel => 1.10,
+            EnemyModelArchetype::WildWolf => 1.0,
+            EnemyModelArchetype::CoastalStalker => 0.95,
         };
 
         let (telegraph_color, telegraph_emissive) = match state {
@@ -1283,25 +2128,7 @@ impl FernbankWorldPropsPass {
             EnemyTelegraphState::Defeated => ([0.24, 0.26, 0.29], 0.0),
         };
 
-        // 3D ground telegraph ring + forward facing chevron.
-        let ring_center = world_pos + Vec3::new(0.0, 0.03, 0.0);
-        self.push_ground_ring(
-            ring_center,
-            ring_radius,
-            if state == EnemyTelegraphState::Windup { 0.030 } else { 0.022 },
-            16,
-            telegraph_color,
-            telegraph_emissive,
-        );
-        if state != EnemyTelegraphState::Defeated {
-            let fwd = base_rot * Vec3::NEG_Z;
-            let right = base_rot * Vec3::X;
-            let tip = ring_center + fwd * (ring_radius + 0.18);
-            let wing_l = ring_center + fwd * (ring_radius - 0.04) - right * 0.14;
-            let wing_r = ring_center + fwd * (ring_radius - 0.04) + right * 0.14;
-            self.push_rail(wing_l, tip, 0.018, 6, telegraph_color, 0.25, 0.2, telegraph_emissive, material_kind::EMISSIVE_TECH);
-            self.push_rail(wing_r, tip, 0.018, 6, telegraph_color, 0.25, 0.2, telegraph_emissive, material_kind::EMISSIVE_TECH);
-        }
+        self.push_ground_telegraph_ring(world_pos, yaw, archetype, state, t);
 
         if archetype == EnemyModelArchetype::WildWolf {
             self.push_quadruped_wolf(world_pos, base_rot, state, hp, t, telegraph_color, telegraph_emissive);
@@ -1681,6 +2508,27 @@ impl FernbankWorldPropsPass {
         let weapon_origin = camera_eye + cam_q * local_origin;
         let weapon_rot = cam_q * Quat::from_rotation_x(rec * 0.14);
 
+        let cooked_id = match weapon {
+            VoyagerWeaponModelKind::Carbine => CookedMeshId::WeaponUrgiCarbine,
+            VoyagerWeaponModelKind::MarksmanDmr => CookedMeshId::WeaponSniperRifle,
+            VoyagerWeaponModelKind::TacticalShotgun => CookedMeshId::WeaponBenelliShotgun,
+            VoyagerWeaponModelKind::SubmachineGun => CookedMeshId::WeaponMp7Smg,
+            VoyagerWeaponModelKind::Sidearm => CookedMeshId::WeaponPaintballCarbine,
+        };
+        if self.has_cooked_mesh(cooked_id) {
+            let cooked_hip = match weapon {
+                VoyagerWeaponModelKind::Sidearm => Vec3::new(0.20, -0.20, -0.44),
+                _ => Vec3::new(0.23, -0.21, -0.52),
+            };
+            let cooked_ads = Vec3::new(0.0, -0.135, -0.44);
+            let cooked_local = cooked_hip.lerp(cooked_ads, ads)
+                + Vec3::new(sway_x, sway_y, rec * 0.055);
+            let cooked_origin = camera_eye + cam_q * cooked_local;
+            let model = Mat4::from_rotation_translation(weapon_rot, cooked_origin);
+            self.push_cooked_instance(cooked_id, model, None, None);
+            return;
+        }
+
         let xf = |local_pos: Vec3, local_rot: Quat| -> (Vec3, Quat) {
             (weapon_origin + weapon_rot * local_pos, weapon_rot * local_rot)
         };
@@ -1907,13 +2755,28 @@ impl FernbankWorldPropsPass {
                 create_vertex_buffer(device, "Fernbank world props waterfall VB", new_cap);
             self.waterfall_vb_cap = new_cap;
         }
+        if self.cooked_instances.len() > self.cooked_inst_cap {
+            let new_cap = self
+                .cooked_instances
+                .len()
+                .next_power_of_two()
+                .max(INITIAL_COOKED_INST_CAPACITY);
+            let (buf, bg) = create_cooked_inst_buffer(
+                device,
+                &self.cooked_inst_bgl,
+                new_cap,
+                self.cooked_inst_stride,
+            );
+            self.cooked_inst_buf = buf;
+            self.cooked_inst_bg = bg;
+            self.cooked_inst_cap = new_cap;
+        }
     }
 
     /// Upload uniforms + staged dynamic vertex buffers (auto-growing GPU buffers if needed) and
-    /// issue both `opaque_pipe` (static cached + dynamic) and `waterfall_pipe` draw calls into
-    /// `render_pass`.
+    /// issue `opaque_pipe`, `cooked_pipe`, and `waterfall_pipe` draw calls into `render_pass`.
     ///
-    /// Safe no-op when all vertex lists are empty (zero panics on empty buffers).
+    /// Safe no-op when all vertex lists and cooked instances are empty (zero panics on empty buffers).
     #[allow(clippy::too_many_arguments)]
     pub fn upload_and_draw(
         &mut self,
@@ -1929,6 +2792,7 @@ impl FernbankWorldPropsPass {
         if self.static_opaque_verts.is_empty()
             && self.opaque_verts.is_empty()
             && self.waterfall_verts.is_empty()
+            && self.cooked_instances.is_empty()
         {
             return;
         }
@@ -1986,6 +2850,31 @@ impl FernbankWorldPropsPass {
             render_pass.draw(0..self.opaque_verts.len() as u32, 0..1);
         }
 
+        if !self.cooked_instances.is_empty()
+            && let Some(lib) = &self.cooked_library
+        {
+            let total_bytes = self.cooked_instances.len() * self.cooked_inst_stride;
+            self.cooked_inst_staging.resize(total_bytes, 0);
+            for (i, inst) in self.cooked_instances.iter().enumerate() {
+                let offset = i * self.cooked_inst_stride;
+                let src = bytemuck::bytes_of(&inst.uniform);
+                self.cooked_inst_staging[offset..offset + src.len()].copy_from_slice(src);
+            }
+            queue.write_buffer(&self.cooked_inst_buf, 0, &self.cooked_inst_staging);
+            render_pass.set_pipeline(&self.cooked_pipe);
+            render_pass.set_bind_group(0, &self.bind_group, &[]);
+            for (i, inst) in self.cooked_instances.iter().enumerate() {
+                let Some(gpu_mesh) = lib.meshes.get(&inst.id) else {
+                    continue;
+                };
+                let dyn_offset = (i * self.cooked_inst_stride) as u32;
+                render_pass.set_bind_group(1, &self.cooked_inst_bg, &[dyn_offset]);
+                render_pass.set_vertex_buffer(0, gpu_mesh.vb.slice(..));
+                render_pass.set_index_buffer(gpu_mesh.ib.slice(..), IndexFormat::Uint32);
+                render_pass.draw_indexed(0..gpu_mesh.index_count, 0, 0..1);
+            }
+        }
+
         if !self.waterfall_verts.is_empty() {
             let bytes: &[u8] = bytemuck::cast_slice(&self.waterfall_verts);
             queue.write_buffer(&self.waterfall_vb, 0, bytes);
@@ -2005,6 +2894,34 @@ fn create_vertex_buffer(device: &Device, label: &str, vertex_capacity: usize) ->
         usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })
+}
+
+fn create_cooked_inst_buffer(
+    device: &Device,
+    layout: &BindGroupLayout,
+    capacity: usize,
+    stride: usize,
+) -> (Buffer, BindGroup) {
+    let cap = capacity.max(1);
+    let buf = device.create_buffer(&BufferDescriptor {
+        label: Some("Fernbank cooked instance uniform buffer"),
+        size: (cap * stride) as u64,
+        usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let bg = device.create_bind_group(&BindGroupDescriptor {
+        label: Some("Fernbank cooked instance bind group"),
+        layout,
+        entries: &[BindGroupEntry {
+            binding: 0,
+            resource: BindingResource::Buffer(BufferBinding {
+                buffer: &buf,
+                offset: 0,
+                size: NonZeroU64::new(std::mem::size_of::<CookedInstanceUniform>() as u64),
+            }),
+        }],
+    });
+    (buf, bg)
 }
 
 #[cfg(test)]
@@ -2714,5 +3631,210 @@ mod tests {
         props.clear_static_opaque();
         assert!(!props.has_static_opaque());
         assert_eq!(props.static_opaque_vertex_count(), 0);
+    }
+
+    fn build_synthetic_fpskin01(tri_count: usize) -> Vec<u8> {
+        let nv = 3usize;
+        let ni = tri_count * 3;
+        let mut out = Vec::with_capacity(24 + 46 + 4 + 8 + nv * 64 + ni * 4);
+        out.extend_from_slice(b"FPSKIN01");
+        out.extend_from_slice(&1u32.to_le_bytes()); // joints
+        out.extend_from_slice(&(nv as u32).to_le_bytes());
+        out.extend_from_slice(&(ni as u32).to_le_bytes());
+        out.extend_from_slice(&1u32.to_le_bytes()); // np = 1
+        // Joint 0: parent = -1, identity TRS, name = "root"
+        out.extend_from_slice(&(-1i32 as u32).to_le_bytes());
+        for f in [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0] {
+            out.extend_from_slice(&f.to_le_bytes());
+        }
+        out.extend_from_slice(&4u16.to_le_bytes());
+        out.extend_from_slice(b"root");
+        // Submesh 0
+        out.extend_from_slice(&901_000u32.to_le_bytes());
+        out.extend_from_slice(&(ni as u32).to_le_bytes());
+        // 3 vertices encoded in UE cm/Z-up -> Foreplay m/Y-up: [py*0.01, pz*0.01, -px*0.01]
+        let verts_m = [
+            ([0.0f32, 0.0, 0.0], [0.0f32, 1.0, 0.0], [0.0f32, 0.0]),
+            ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0]),
+            ([0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [0.0, 1.0]),
+        ];
+        for (pos, norm, uv) in verts_m {
+            let ue_p = [-pos[2] * 100.0, pos[0] * 100.0, pos[1] * 100.0];
+            let ue_n = [-norm[2], norm[0], norm[1]];
+            for f in ue_p {
+                out.extend_from_slice(&f.to_le_bytes());
+            }
+            for f in ue_n {
+                out.extend_from_slice(&f.to_le_bytes());
+            }
+            for f in uv {
+                out.extend_from_slice(&f.to_le_bytes());
+            }
+            out.extend_from_slice(&65535u32.to_le_bytes());
+            for _ in 0..7 {
+                out.extend_from_slice(&0u32.to_le_bytes());
+            }
+        }
+        for _ in 0..tri_count {
+            for idx in [0u32, 1, 2] {
+                out.extend_from_slice(&idx.to_le_bytes());
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn parse_fpskin01_static_parses_synthetic_decimates_and_loads_real_fpa() {
+        // 1. Reject invalid / truncated buffers safely without panicking.
+        assert!(parse_fpskin01_static(b"NOTFPA").is_none());
+        let valid_small = build_synthetic_fpskin01(4);
+        assert!(parse_fpskin01_static(&valid_small[..valid_small.len() - 4]).is_none());
+
+        // 2. Parse synthetic FPSKIN01 & verify coordinate decoding + CCW triangle emission.
+        let mesh = parse_fpskin01_static(&valid_small).expect("valid synthetic FPSKIN01");
+        assert_eq!(mesh.positions.len(), 3);
+        assert_eq!(mesh.indices.len(), 12);
+        assert_eq!(mesh.submeshes.len(), 1);
+        assert_eq!(mesh.submeshes[0].material_id, 901_000);
+        assert!((mesh.aabb_min[0] - 0.0).abs() < 1e-4);
+        assert!((mesh.aabb_max[0] - 1.0).abs() < 1e-4);
+        assert!((mesh.aabb_min[2] - (-1.0)).abs() < 1e-4);
+
+        // 3. Automatic triangle decimation when > 30,000 triangles.
+        let dense = build_synthetic_fpskin01(65_000);
+        let decimated = parse_fpskin01_static(&dense).expect("dense FPSKIN01 decimates cleanly");
+        let kept_tris = decimated.indices.len() / 3;
+        assert!(
+            kept_tris > 0 && kept_tris <= MAX_COOKED_TRIS,
+            "decimated triangle count must be in 1..={MAX_COOKED_TRIS}, got {kept_tris}"
+        );
+
+        // 4. Real cooked FPSKIN01 `.fpa` binary from port_mounts/fernbank/props/ when present.
+        let props_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../port_mounts/fernbank/props");
+        let challenger_path = props_dir.join("city_dodge_challenger.fpa");
+        if challenger_path.is_file() {
+            let bytes = std::fs::read(&challenger_path).expect("read city_dodge_challenger.fpa");
+            let parsed = parse_fpskin01_static(&bytes).expect("parse city_dodge_challenger.fpa");
+            assert!(parsed.positions.len() > 1000);
+            assert!(parsed.indices.len() / 3 <= MAX_COOKED_TRIS);
+            assert_eq!(parsed.submeshes.len(), 3);
+            assert!(parsed.aabb_max[2] - parsed.aabb_min[2] > 10.0);
+
+            // Also verify GPU library upload & cooked_pipe rendering on Metal/wgpu!
+            let instance = Instance::default();
+            let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
+                power_preference: PowerPreference::HighPerformance,
+                compatible_surface: None,
+                force_fallback_adapter: false,
+                ..Default::default()
+            }))
+            .expect("Metal/wgpu adapter should be available");
+            let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
+                label: Some("Fernbank cooked prop GPU test device"),
+                ..Default::default()
+            }))
+            .expect("wgpu device should initialize");
+            let mut props = FernbankWorldPropsPass::new(
+                &device,
+                TextureFormat::Rgba16Float,
+                TextureFormat::Depth32Float,
+            )
+            .expect("pass should compile with vs_cooked");
+
+            // Push synthetic mesh into opaque_verts to validate CCW triangle winding.
+            props.push_cooked_mesh(&mesh, Mat4::IDENTITY, None, None);
+            assert_valid_ccw_mesh(&props.opaque_verts, "synthetic cooked FPSKIN01 mesh");
+            props.clear();
+
+            let loaded = props.load_cooked_props_from_dir(&device, &props_dir);
+            assert_eq!(loaded, CookedMeshId::ALL.len());
+            assert!(props.has_cooked_mesh(CookedMeshId::VehicleChallenger));
+            assert!(props.has_cooked_mesh(CookedMeshId::WeaponUrgiCarbine));
+            assert!(props.has_cooked_mesh(CookedMeshId::VoyagerNighthawkDrone));
+            assert!(props.has_cooked_mesh(CookedMeshId::WildlifeHammerheadShark));
+            assert!(props.has_cooked_mesh(CookedMeshId::SportSnowboard));
+            assert!(props.has_cooked_mesh(CookedMeshId::CoastalYacht));
+
+            assert!(props.push_cooked_instance(
+                CookedMeshId::VehicleChallenger,
+                Mat4::from_translation(Vec3::new(-160.0, 8.0, 110.0)),
+                None,
+                None,
+            ));
+
+            let color_view = device
+                .create_texture(&TextureDescriptor {
+                    label: Some("Cooked test color"),
+                    size: Extent3d {
+                        width: 64,
+                        height: 64,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: TextureDimension::D2,
+                    format: TextureFormat::Rgba16Float,
+                    usage: TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default());
+            let depth_view = device
+                .create_texture(&TextureDescriptor {
+                    label: Some("Cooked test depth"),
+                    size: Extent3d {
+                        width: 64,
+                        height: 64,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: TextureDimension::D2,
+                    format: TextureFormat::Depth32Float,
+                    usage: TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default());
+
+            let eye = Vec3::new(-160.0, 12.0, 122.0);
+            let view_proj = proj::perspective(60.0_f32.to_radians(), 1.0, 0.1, 500.0)
+                * Mat4::from_translation(-eye);
+            let sun_dir = Vec3::new(0.5, 0.7, 0.5).normalize();
+
+            let guard = device.push_error_scope(ErrorFilter::Validation);
+            let mut encoder = device.create_command_encoder(&Default::default());
+            {
+                let mut rp = encoder.begin_render_pass(&RenderPassDescriptor {
+                    label: Some("Cooked FPSKIN01 Metal validation pass"),
+                    color_attachments: &[Some(RenderPassColorAttachment {
+                        view: &color_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: Operations {
+                            load: LoadOp::Clear(Color::BLACK),
+                            store: StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                        view: &depth_view,
+                        depth_ops: Some(Operations {
+                            load: LoadOp::Clear(1.0),
+                            store: StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                props.upload_and_draw(&device, &queue, &mut rp, view_proj, eye, sun_dir, 1.0, 0.0);
+            }
+            queue.submit([encoder.finish()]);
+            let _ = device.poll(PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(5)),
+            });
+            assert!(
+                pollster::block_on(guard.pop()).is_none(),
+                "cooked_pipe must produce zero Metal/wgpu validation errors"
+            );
+        }
     }
 }

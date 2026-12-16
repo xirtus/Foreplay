@@ -21,11 +21,17 @@ pub const WATERFALL_CLIFF_LIP_POS: [f32; 3] = [142.0, 36.5, -88.0];
 /// Plunge lagoon center matching `fernbank_waterfall::WaterfallCliffSite::fernbank_coastal_overlook()`.
 pub const WATERFALL_PLUNGE_LAGOON_POS: [f32; 3] = [148.72, 2.5, -78.56];
 
-/// Overlook launch perch matching `WaterfallCliffSite::fernbank_coastal_overlook().wingsuit_launch_transform()`.
-pub const WATERFALL_OVERLOOK_SPAWN_POS: [f32; 3] = [147.624_4, 38.7, -90.531_5];
+/// Solid basalt overlook standing position matching
+/// `fernbank_waterfall::WaterfallCliffSite::fernbank_coastal_overlook().overlook_stand_pos()`.
+pub const WATERFALL_OVERLOOK_SPAWN_POS: [f32; 3] = [143.0, 36.0, -98.0];
 
-/// Outward cliff heading yaw in radians (`atan2(0.58, 0.8146)`).
-pub const WATERFALL_OVERLOOK_YAW_RAD: f32 = 0.618_725;
+/// Camera heading yaw in radians (`atan2(dx, -dz)` matching `Expedition::forward()`)
+/// pointing from [`WATERFALL_OVERLOOK_SPAWN_POS`] straight at the waterfall cascade & plunge pool.
+pub const WATERFALL_OVERLOOK_YAW_RAD: f32 = 3.000_497_8;
+
+/// Downward overlook camera pitch in radians (`-0.22 rad`, ~`-12.6 deg`) framing both the
+/// waterfall spillway lip and the turquoise plunge lagoon below.
+pub const WATERFALL_OVERLOOK_PITCH_RAD: f32 = -0.22;
 
 // ============================================================================
 // 0. Internal Vec3 Math Helpers (Zero External Dependencies)
@@ -249,7 +255,7 @@ impl FernbankZone {
                 zone: Self::WaterfallCliff,
                 spawn_pos: WATERFALL_OVERLOOK_SPAWN_POS,
                 spawn_yaw_rad: WATERFALL_OVERLOOK_YAW_RAD,
-                spawn_pitch_rad: -0.209_439_5, // -12 deg overlooking plunge lagoon
+                spawn_pitch_rad: WATERFALL_OVERLOOK_PITCH_RAD,
                 secondary_anchor: Some(WATERFALL_PLUNGE_LAGOON_POS),
                 radius_m: 45.0,
                 name: "Waterfall Cliff",
@@ -2435,5 +2441,47 @@ mod tests {
         assert!(saw_kill_streak, "expected KillStreak(3) after 3 rapid takedowns");
         assert_eq!(arena.total_takedowns, 3);
         assert_eq!(arena.total_headshots, 3);
+    }
+
+    #[test]
+    fn waterfall_cliff_waypoint_overlooks_cascade_and_plunge_lagoon() {
+        let wp = FernbankZone::WaterfallCliff.waypoint();
+        assert_eq!(wp.spawn_pos, [143.0, 36.0, -98.0]);
+        assert!((wp.spawn_pitch_rad - (-0.22)).abs() < 1e-6);
+
+        let (sp, cp) = wp.spawn_pitch_rad.sin_cos();
+        let (sy, cy) = wp.spawn_yaw_rad.sin_cos();
+        let view_dir = v3_normalize([sy * cp, sp, -cy * cp], [0.0, 0.0, 1.0]);
+        let view_xz = v3_normalize([sy, 0.0, -cy], [0.0, 0.0, 1.0]);
+
+        let to_lip = v3_normalize(v3_sub(WATERFALL_CLIFF_LIP_POS, wp.spawn_pos), [0.0, 0.0, 1.0]);
+        let to_lip_xz = v3_normalize(
+            [
+                WATERFALL_CLIFF_LIP_POS[0] - wp.spawn_pos[0],
+                0.0,
+                WATERFALL_CLIFF_LIP_POS[2] - wp.spawn_pos[2],
+            ],
+            [0.0, 0.0, 1.0],
+        );
+        let to_plunge_xz = v3_normalize(
+            [
+                WATERFALL_PLUNGE_LAGOON_POS[0] - wp.spawn_pos[0],
+                0.0,
+                WATERFALL_PLUNGE_LAGOON_POS[2] - wp.spawn_pos[2],
+            ],
+            [0.0, 0.0, 1.0],
+        );
+
+        assert!(
+            v3_dot(view_dir, to_lip) > 0.85,
+            "WaterfallCliff view_dir must face cliff lip: dot={}",
+            v3_dot(view_dir, to_lip)
+        );
+        assert!(
+            v3_dot(view_xz, to_lip_xz) > 0.85 && v3_dot(view_xz, to_plunge_xz) > 0.85,
+            "WaterfallCliff horizontal heading must point directly toward lip & plunge pool: lip_xz={}, plunge_xz={}",
+            v3_dot(view_xz, to_lip_xz),
+            v3_dot(view_xz, to_plunge_xz)
+        );
     }
 }

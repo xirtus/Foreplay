@@ -5,8 +5,9 @@ use crate::{
     fernbank_grade::{FernbankGradeParams, FernbankGradePass},
     fernbank_vfx_pass::{FernbankVfxPass, sun_tint_for_sky},
     fernbank_world_props::{
-        EnemyModelArchetype, EnemyTelegraphState, FernbankWorldPropsPass, OceanWildlifeKind,
-        PropVertex, VoyagerOpticModelKind, VoyagerWeaponModelKind, material_kind,
+        CookedMeshId, EnemyModelArchetype, EnemyTelegraphState, FernbankWorldPropsPass,
+        OceanWildlifeKind, PropVertex, VoyagerOpticModelKind, VoyagerWeaponModelKind,
+        material_kind,
     },
     hyper_actor::Residents,
     hyper_light::{Optics, sunlight},
@@ -78,6 +79,76 @@ impl Default for FernbankVoyagerViewState {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct FernbankCookedPoseSnapshot {
+    pub vehicle_archetype: crate::fernbank_vehicles::VehicleArchetype,
+    pub vehicle_pos: [f32; 3],
+    pub vehicle_yaw_rad: f32,
+    pub vehicle_pitch_rad: f32,
+    pub vehicle_roll_rad: f32,
+    pub vehicle_ride_height_m: f32,
+    pub snowboard_pos: [f32; 3],
+    pub snowboard_yaw_rad: f32,
+    pub snowboard_pitch_rad: f32,
+    pub snowboard_roll_rad: f32,
+    pub skateboard_pos: [f32; 3],
+    pub skateboard_yaw_rad: f32,
+    pub skateboard_pitch_rad: f32,
+    pub skateboard_roll_rad: f32,
+    pub water_surface_y: f32,
+}
+
+fn discover_fernbank_props_dir(overrides: &AssetResolver) -> Option<std::path::PathBuf> {
+    if let Some(p) = overrides
+        .override_root()
+        .map(|r| r.join("props"))
+        .filter(|p| p.is_dir())
+    {
+        return Some(p);
+    }
+    let rel = std::path::Path::new("port_mounts/fernbank/props");
+    if rel.is_dir() {
+        return Some(rel.to_path_buf());
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        for anc in cwd.ancestors() {
+            let cand = anc.join("port_mounts/fernbank/props");
+            if cand.is_dir() {
+                return Some(cand);
+            }
+        }
+    }
+    let manifest_cand = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../port_mounts/fernbank/props");
+    manifest_cand.is_dir().then_some(manifest_cand)
+}
+
+fn vehicle_model_matrix(
+    pos: [f32; 3],
+    yaw_rad: f32,
+    pitch_rad: f32,
+    roll_rad: f32,
+    ride_height_m: f32,
+) -> Mat4 {
+    let (sy, cy) = yaw_rad.sin_cos();
+    let (sp, cp) = pitch_rad.sin_cos();
+    let (sr, cr) = roll_rad.sin_cos();
+    let f0 = Vec3::new(sy, 0.0, cy);
+    let r0 = Vec3::new(cy, 0.0, -sy);
+    let u0 = Vec3::Y;
+    let f1 = (f0 * cp + u0 * sp).normalize_or(Vec3::Z);
+    let u1 = (u0 * cp - f0 * sp).normalize_or(Vec3::Y);
+    let r2 = (r0 * cr - u1 * sr).normalize_or(Vec3::X);
+    let u2 = (r0 * sr + u1 * cr).normalize_or(Vec3::Y);
+    let origin = Vec3::from_array(pos) - u2 * ride_height_m;
+    Mat4::from_cols(
+        r2.extend(0.0),
+        u2.extend(0.0),
+        f1.extend(0.0),
+        origin.extend(1.0),
+    )
+}
+
 pub(crate) struct Renderer {
     pub(crate) bank: precache::Bank,
     features: precache::Features,
@@ -98,7 +169,7 @@ pub(crate) struct Renderer {
     grade: Option<FernbankGradePass>,
     grade_target: Option<([u32; 2], TextureView)>,
     vfx: Option<FernbankVfxPass>,
-    world_props: Option<FernbankWorldPropsPass>,
+    world_props: Option<Box<FernbankWorldPropsPass>>,
     fernbank_waterfall_layers: Vec<WaterfallLayerStaging>,
     fernbank_flood_surge: f32,
     fernbank_zone_name: &'static str,
@@ -108,9 +179,12 @@ pub(crate) struct Renderer {
     vfx_last_buttons: u32,
     fernbank_enemies: crate::fernbank_enemies::FernbankEnemyOverlay,
     fernbank_enemy_snapshots: Vec<crate::fernbank_enemies::EnemyVisualSnapshot>,
+    fernbank_enemy_actor: Option<HyperActor>,
+    fernbank_enemy_instances: Vec<crate::hyper_actor::ActorInstance>,
     fernbank_ocean_transforms: Vec<OceanGpuTransform>,
     fernbank_sky_transforms: Vec<SkyFlockOutput>,
     fernbank_voyager_view: FernbankVoyagerViewState,
+    fernbank_cooked_poses: FernbankCookedPoseSnapshot,
     fernbank_show_zone_map: bool,
     fernbank_lens_wetness: f32,
     fernbank_camera_offset: Vec3,
@@ -379,9 +453,31 @@ impl Renderer {
             surface.hide(index);
         }
         let actor = HyperActor::new(d, q, scene_format, SAMPLES, archive, root)?;
+        let fernbank_enemy_actor = if profile == AssetProfile::Fernbank {
+            Some(HyperActor::body_with_overrides(
+                d,
+                q,
+                scene_format,
+                SAMPLES,
+                archive,
+                root,
+                "2855",
+                overrides,
+            )?)
+        } else {
+            None
+        };
         let mut optics = Optics::new(d, scene_format)?;
         let (grade, vfx, world_props) = if profile == AssetProfile::Fernbank {
             optics.set_fernbank_hdr(true);
+            let mut props_pass = Box::new(FernbankWorldPropsPass::new(
+                d,
+                scene_format,
+                TextureFormat::Depth32Float,
+            )?);
+            if let Some(props_dir) = discover_fernbank_props_dir(overrides) {
+                props_pass.load_cooked_props_from_dir(d, &props_dir);
+            }
             (
                 Some(FernbankGradePass::new_hdr(d, scene_format, format)?),
                 Some(FernbankVfxPass::new(
@@ -389,11 +485,7 @@ impl Renderer {
                     scene_format,
                     TextureFormat::Depth32Float,
                 )?),
-                Some(FernbankWorldPropsPass::new(
-                    d,
-                    scene_format,
-                    TextureFormat::Depth32Float,
-                )?),
+                Some(props_pass),
             )
         } else {
             (None, None, None)
@@ -493,9 +585,12 @@ impl Renderer {
                 overlay
             },
             fernbank_enemy_snapshots: Vec::new(),
+            fernbank_enemy_actor,
+            fernbank_enemy_instances: Vec::new(),
             fernbank_ocean_transforms: Vec::new(),
             fernbank_sky_transforms: Vec::new(),
             fernbank_voyager_view: FernbankVoyagerViewState::default(),
+            fernbank_cooked_poses: FernbankCookedPoseSnapshot::default(),
             fernbank_show_zone_map: false,
             fernbank_lens_wetness: 0.0,
             fernbank_camera_offset: Vec3::ZERO,
@@ -585,6 +680,11 @@ impl Renderer {
         if self.profile == AssetProfile::Fernbank {
             self.fernbank_voyager_view = view;
             self.fernbank_show_zone_map = show_zone_map;
+        }
+    }
+    pub(crate) fn set_fernbank_cooked_poses(&mut self, poses: FernbankCookedPoseSnapshot) {
+        if self.profile == AssetProfile::Fernbank {
+            self.fernbank_cooked_poses = poses;
         }
     }
     pub(crate) fn inject_fernbank_player_wake(
@@ -757,6 +857,48 @@ impl Renderer {
 
         // 0. Static GPU Prop Cache (uploaded once to GPU VRAM with zero per-frame re-upload).
         if !props.has_static_opaque() {
+            for g in crate::fernbank_waterfall::WaterfallCliffSite::fernbank_coastal_overlook()
+                .gorge_prop_boxes()
+            {
+                use crate::fernbank_waterfall::GorgePropKind;
+                let mat = match g.kind {
+                    GorgePropKind::PlungeLagoon | GorgePropKind::SpillwayWater => {
+                        material_kind::EMISSIVE_TECH
+                    }
+                    GorgePropKind::OverlookPlatform
+                    | GorgePropKind::StoneParapet
+                    | GorgePropKind::ApproachRamp
+                    | GorgePropKind::GorgeCliffWall => material_kind::CONCRETE,
+                    GorgePropKind::SpillwayBed
+                    | GorgePropKind::RockLedge
+                    | GorgePropKind::PlungeBoulder => material_kind::GENERIC_PBR,
+                };
+                let rot = Quat::from_rotation_y(g.yaw_rad) * Quat::from_rotation_x(g.pitch_rad);
+                let color = [g.color_rgba[0], g.color_rgba[1], g.color_rgba[2]];
+                if g.is_ramp {
+                    props.push_ramp(
+                        Vec3::from_array(g.center),
+                        Vec3::from_array(g.half_extents),
+                        rot,
+                        color,
+                        g.roughness,
+                        g.metallic,
+                        g.emissive_strength,
+                        mat,
+                    );
+                } else {
+                    props.push_box(
+                        Vec3::from_array(g.center),
+                        Vec3::from_array(g.half_extents),
+                        rot,
+                        color,
+                        g.roughness,
+                        g.metallic,
+                        g.emissive_strength,
+                        mat,
+                    );
+                }
+            }
             push_vehicle_indexed(
                 props,
                 &vehicle_data.world_prop_vertices,
@@ -776,19 +918,40 @@ impl Renderer {
             props.commit_static_opaque();
         }
 
-        // 1. Live 3D Deformable CitySample Vehicle + 4 wheels + debris (dynamic).
-        push_vehicle_indexed(
-            props,
-            &vehicle_data.chassis_vertices,
-            &vehicle_data.chassis_indices,
-            material_kind::CAR_PAINT,
-        );
-        push_vehicle_indexed(
-            props,
-            &vehicle_data.wheel_vertices,
-            &vehicle_data.wheel_indices,
-            material_kind::TIRE_RUBBER,
-        );
+        // 1. Live 3D Deformable CitySample Vehicle (real cooked FPSKIN01 or procedural fallback) + debris.
+        let poses = self.fernbank_cooked_poses;
+        let veh_cooked_id = match poses.vehicle_archetype {
+            crate::fernbank_vehicles::VehicleArchetype::ApexGT => CookedMeshId::VehicleChallenger,
+            crate::fernbank_vehicles::VehicleArchetype::VanguardMuscle => {
+                CookedMeshId::VehicleBmw1m
+            }
+            crate::fernbank_vehicles::VehicleArchetype::Outlander4x4 => {
+                CookedMeshId::VehicleGuntruck
+            }
+        };
+        if props.has_cooked_mesh(veh_cooked_id) {
+            let veh_model = vehicle_model_matrix(
+                poses.vehicle_pos,
+                poses.vehicle_yaw_rad,
+                poses.vehicle_pitch_rad,
+                poses.vehicle_roll_rad,
+                poses.vehicle_ride_height_m,
+            );
+            props.push_cooked_instance(veh_cooked_id, veh_model, None, None);
+        } else {
+            push_vehicle_indexed(
+                props,
+                &vehicle_data.chassis_vertices,
+                &vehicle_data.chassis_indices,
+                material_kind::CAR_PAINT,
+            );
+            push_vehicle_indexed(
+                props,
+                &vehicle_data.wheel_vertices,
+                &vehicle_data.wheel_indices,
+                material_kind::TIRE_RUBBER,
+            );
+        }
         push_vehicle_indexed(
             props,
             &vehicle_data.debris_vertices,
@@ -796,16 +959,56 @@ impl Renderer {
             material_kind::CAR_PAINT,
         );
 
-        // 2. Live 3D Voyager Tactical Arena pop-up steel targets & orbiting drones (dynamic).
+        // 2. Live 3D Voyager Tactical Arena pop-up steel targets & 3 orbiting Nighthawk drones.
         for b in voyager_boxes {
             if !is_static_arena_box(b) {
-                push_arena_box(props, b);
+                if b.kind == crate::fernbank_zones::ArenaPropKind::ArmoredDrone
+                    && props.has_cooked_mesh(CookedMeshId::VoyagerNighthawkDrone)
+                {
+                    let rot = Quat::from_rotation_y(b.yaw_rad) * Quat::from_rotation_x(b.pitch_rad);
+                    let model = Mat4::from_rotation_translation(rot, Vec3::from_array(b.center));
+                    let tint = (b.emissive_strength > 0.0).then_some([1.0, 0.55, 0.22]);
+                    props.push_cooked_instance(
+                        CookedMeshId::VoyagerNighthawkDrone,
+                        model,
+                        tint,
+                        None,
+                    );
+                } else {
+                    push_arena_box(props, b);
+                }
             }
         }
 
-        // 3. Live 3D X-Tricky carved snow trenches & Skate3 live skateboard (dynamic).
+        // 3. Live 3D X-Tricky snowboard & carved trenches + Skate3 carbon skateboard.
+        if props.has_cooked_mesh(CookedMeshId::SportSnowboard) {
+            let snow_rot = Quat::from_rotation_y(-poses.snowboard_yaw_rad)
+                * Quat::from_rotation_x(poses.snowboard_pitch_rad)
+                * Quat::from_rotation_z(poses.snowboard_roll_rad);
+            let snow_pos = Vec3::from_array(poses.snowboard_pos) + snow_rot * Vec3::new(0.0, 0.03, 0.0);
+            props.push_cooked_instance(
+                CookedMeshId::SportSnowboard,
+                Mat4::from_rotation_translation(snow_rot, snow_pos),
+                None,
+                None,
+            );
+        }
         for mesh in sports_meshes {
-            if is_dynamic_sport_mesh(mesh) {
+            if mesh.label == "skate3_live_skateboard"
+                && props.has_cooked_mesh(CookedMeshId::SportSkateboard)
+            {
+                let skate_rot = Quat::from_rotation_y(-poses.skateboard_yaw_rad)
+                    * Quat::from_rotation_x(poses.skateboard_pitch_rad)
+                    * Quat::from_rotation_z(poses.skateboard_roll_rad);
+                let skate_pos =
+                    Vec3::from_array(poses.skateboard_pos) - skate_rot * Vec3::new(0.0, 0.06, 0.0);
+                props.push_cooked_instance(
+                    CookedMeshId::SportSkateboard,
+                    Mat4::from_rotation_translation(skate_rot, skate_pos),
+                    None,
+                    None,
+                );
+            } else if is_dynamic_sport_mesh(mesh) {
                 push_sport_mesh(props, mesh);
             }
         }
@@ -831,35 +1034,66 @@ impl Renderer {
                 EnemyTelegraphState::Patrol
             };
             let facing_yaw = (-enemy.facing.x).atan2(-enemy.facing.z);
-            props.push_articulated_enemy(
-                enemy.position,
-                facing_yaw,
-                arch,
-                state,
-                enemy.health_fraction(),
-                time_s,
-            );
+            if enemy.archetype != EnemyArchetype::WildWolf && self.fernbank_enemy_actor.is_some() {
+                props.push_ground_telegraph_ring(
+                    enemy.position,
+                    facing_yaw,
+                    arch,
+                    state,
+                    time_s,
+                );
+            } else {
+                props.push_articulated_enemy(
+                    enemy.position,
+                    facing_yaw,
+                    arch,
+                    state,
+                    enemy.health_fraction(),
+                    time_s,
+                );
+            }
         }
 
-        // 5. Live 3D Ocean Dolphins & Reef Fish.
+        // 5. Live 3D Ocean Wildlife (Hammerhead Sharks & Sea Turtles, with procedural fallback).
         for animal in &self.fernbank_ocean_transforms {
-            let kind = match animal.species {
+            let cooked_id = match animal.species {
                 OceanSpecies::CoastalDolphin | OceanSpecies::DeepLeviathan => {
-                    OceanWildlifeKind::Dolphin
+                    CookedMeshId::WildlifeHammerheadShark
                 }
-                OceanSpecies::SchoolingFish | OceanSpecies::MantaRay => OceanWildlifeKind::ReefFish,
+                OceanSpecies::SchoolingFish | OceanSpecies::MantaRay => {
+                    CookedMeshId::WildlifeSeaTurtle
+                }
             };
-            let fwd = animal.rotation * Vec3::NEG_Z;
-            let yaw = (-fwd.x).atan2(-fwd.z);
-            let pitch = fwd.y.clamp(-0.99, 0.99).asin();
-            props.push_dolphin_or_fish(
-                animal.position,
-                yaw,
-                pitch,
-                kind,
-                animal.scale,
-                time_s + animal.swim_tail_phase * 0.15,
-            );
+            if props.has_cooked_mesh(cooked_id) {
+                let tail_sway =
+                    Quat::from_rotation_y((time_s * 3.5 + animal.swim_tail_phase).sin() * 0.08);
+                let model = Mat4::from_scale_rotation_translation(
+                    Vec3::splat(animal.scale.max(0.2)),
+                    animal.rotation * tail_sway,
+                    animal.position,
+                );
+                props.push_cooked_instance(cooked_id, model, None, None);
+            } else {
+                let kind = match animal.species {
+                    OceanSpecies::CoastalDolphin | OceanSpecies::DeepLeviathan => {
+                        OceanWildlifeKind::Dolphin
+                    }
+                    OceanSpecies::SchoolingFish | OceanSpecies::MantaRay => {
+                        OceanWildlifeKind::ReefFish
+                    }
+                };
+                let fwd = animal.rotation * Vec3::NEG_Z;
+                let yaw = (-fwd.x).atan2(-fwd.z);
+                let pitch = fwd.y.clamp(-0.99, 0.99).asin();
+                props.push_dolphin_or_fish(
+                    animal.position,
+                    yaw,
+                    pitch,
+                    kind,
+                    animal.scale,
+                    time_s + animal.swim_tail_phase * 0.15,
+                );
+            }
         }
 
         // 6. Live 3D Sky Seagulls & Pelicans.
@@ -877,6 +1111,37 @@ impl Renderer {
                 scale,
                 bird.wing_flap_phase,
             );
+        }
+
+        // 7. Anchored Coastal Bay Yacht & Channel Buoys (with subtle ocean wave heave/roll).
+        let water_y = poses.water_surface_y;
+        if props.has_cooked_mesh(CookedMeshId::CoastalYacht) {
+            let yacht_heave = (time_s * 0.85).sin() * 0.14;
+            let yacht_roll = (time_s * 0.65).cos() * 0.025;
+            let yacht_rot = Quat::from_rotation_y(-0.55) * Quat::from_rotation_z(yacht_roll);
+            props.push_cooked_instance(
+                CookedMeshId::CoastalYacht,
+                Mat4::from_rotation_translation(yacht_rot, Vec3::new(26.0, water_y + yacht_heave, 38.0)),
+                None,
+                None,
+            );
+        }
+        if props.has_cooked_mesh(CookedMeshId::CoastalBuoy) {
+            for (idx, (bx, bz)) in [(12.0_f32, 24.0_f32), (-14.0_f32, 32.0_f32)]
+                .iter()
+                .enumerate()
+            {
+                let phase = time_s * 1.4 + idx as f32 * 1.9;
+                let bob_y = phase.sin() * 0.09;
+                let sway = Quat::from_rotation_z(phase.cos() * 0.07)
+                    * Quat::from_rotation_x((phase * 0.8).sin() * 0.06);
+                props.push_cooked_instance(
+                    CookedMeshId::CoastalBuoy,
+                    Mat4::from_rotation_translation(sway, Vec3::new(*bx, water_y + bob_y, *bz)),
+                    None,
+                    None,
+                );
+            }
         }
 
         // 4. Stage live 3D Translucent Waterfall Curtain + rock-ledge splashes for post-water draw.
@@ -1252,6 +1517,73 @@ impl Renderer {
                 .conversation(game.play.narrative_actor(), game.play.narrative_montage());
             self.residents
                 .prepare(q, clip, eye, game.player.position, game_time);
+            if self.profile == AssetProfile::Fernbank
+                && let Some(enemy_actor) = &mut self.fernbank_enemy_actor
+            {
+                use foreplay_sim::fernbank_encounter::{EnemyAiBehavior, EnemyArchetype};
+                enemy_actor.sun(sky.light);
+                enemy_actor.prepare_camera(q, clip, eye);
+                if self.optics.shadows {
+                    enemy_actor.prepare_shadow(q, sun);
+                }
+                for inst in &mut self.fernbank_enemy_instances {
+                    inst.visible = false;
+                    inst.casts = false;
+                }
+                let mut idx = 0usize;
+                for enemy in &self.fernbank_enemy_snapshots {
+                    if !enemy.is_alive() || enemy.archetype == EnemyArchetype::WildWolf {
+                        continue;
+                    }
+                    if idx >= self.fernbank_enemy_instances.len() {
+                        self.fernbank_enemy_instances
+                            .push(enemy_actor.create_instance(d));
+                    }
+                    let facing_yaw = (-enemy.facing.x).atan2(-enemy.facing.z);
+                    let rot = Quat::from_rotation_y(facing_yaw + std::f32::consts::FRAC_PI_2);
+                    let scale = match enemy.archetype {
+                        EnemyArchetype::ShieldSentinel => 1.10,
+                        EnemyArchetype::CoastalStalker => 0.95,
+                        _ => 1.0,
+                    };
+                    let xf = Mat4::from_scale_rotation_translation(
+                        Vec3::splat(scale),
+                        rot,
+                        enemy.position,
+                    );
+                    let (clip_name, weight) = if enemy.behavior == EnemyAiBehavior::Staggered
+                        || enemy.counter_crit_window_ticks > 0
+                    {
+                        (Some("break_0"), 1.0)
+                    } else if matches!(enemy.behavior, EnemyAiBehavior::Telegraphing { .. }) {
+                        (Some("single_2558"), 1.0)
+                    } else if enemy.behavior == EnemyAiBehavior::Chasing {
+                        (Some("run"), 1.0)
+                    } else if matches!(
+                        enemy.behavior,
+                        EnemyAiBehavior::Patrolling | EnemyAiBehavior::Investigating
+                    ) {
+                        (Some("walk"), 1.0)
+                    } else {
+                        (None, 0.0)
+                    };
+                    let dist = eye.distance(enemy.position + Vec3::Y * 0.95);
+                    let visible = dist < 120.0;
+                    let casts = dist < 34.0;
+                    let phase_time = game_time + (enemy.id as f64) * 0.73;
+                    enemy_actor.prepare_extra_instance(
+                        q,
+                        &mut self.fernbank_enemy_instances[idx],
+                        xf,
+                        clip_name,
+                        phase_time,
+                        weight,
+                        visible,
+                        casts,
+                    );
+                    idx += 1;
+                }
+            }
             self.signs.prepare(
                 q,
                 clip,
@@ -1289,6 +1621,13 @@ impl Renderer {
                     self.actor.draw_shadow(&mut pass);
                 }
                 self.residents.draw_shadow(&mut pass);
+                if self.profile == AssetProfile::Fernbank
+                    && let Some(enemy_actor) = &self.fernbank_enemy_actor
+                {
+                    for inst in &self.fernbank_enemy_instances {
+                        enemy_actor.draw_instance_shadow(&mut pass, inst);
+                    }
+                }
                 self.link.draw_shadow(&mut pass);
             }
             let scene = self.optics.prepare(
@@ -1327,6 +1666,13 @@ impl Renderer {
                     g.draw(&mut pass, &self.surface, false);
                 }
                 self.residents.draw(&mut pass);
+                if self.profile == AssetProfile::Fernbank
+                    && let Some(enemy_actor) = &self.fernbank_enemy_actor
+                {
+                    for inst in &self.fernbank_enemy_instances {
+                        enemy_actor.draw_instance(&mut pass, inst);
+                    }
+                }
                 self.link.draw(&mut pass);
                 if body.is_some() {
                     self.actor.draw_body(&mut pass);

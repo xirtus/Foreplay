@@ -46,6 +46,8 @@ mod hyper_preferences;
 mod hyper_signs;
 mod hyper_story;
 mod hyper_starwheel;
+#[allow(dead_code)]
+mod hyper_survival_world;
 mod hyper_view;
 mod hyper_widgets;
 mod local_apps;

@@ -792,6 +792,20 @@ impl View {
             self.renderer.spawn_fernbank_tracer(origin, dir, color);
         }
     }
+    fn fernbank_effective_floor_at(&self, x: f32, z: f32, above_y: f32) -> f32 {
+        let base_floor = self.game.floor.floor(x, z, above_y);
+        let wf_floor = self
+            .fernbank_waterfall_site
+            .cliff_floor_height_at(x, z)
+            .filter(|&wf| !above_y.is_finite() || wf <= above_y);
+        wf_floor.map_or(base_floor, |wf| {
+            if base_floor.is_finite() {
+                base_floor.max(wf)
+            } else {
+                wf
+            }
+        })
+    }
     fn step_fernbank_environment(&mut self, dt_s: f32) {
         use crate::fernbank_micro_realism::{
             FootSide, MicroRealismInput, SurfaceBurstKind, SurfaceMaterial,
@@ -809,7 +823,7 @@ impl View {
             .water_surface_at(pos)
             .or_else(|| self.game.water.map(|(_, h, _)| h));
         let ground_y = {
-            let y = self.game.floor.floor(pos.x, pos.z, pos.y + 1.5);
+            let y = self.fernbank_effective_floor_at(pos.x, pos.z, pos.y + 1.5);
             if y.is_finite() { y } else { pos.y }
         };
         let water_depth_m = sea_level
@@ -819,10 +833,10 @@ impl View {
 
         // Estimate local terrain normal via finite-difference height samples.
         let eps = 0.45;
-        let hx_p = self.game.floor.floor(pos.x + eps, pos.z, pos.y + 1.5);
-        let hx_m = self.game.floor.floor(pos.x - eps, pos.z, pos.y + 1.5);
-        let hz_p = self.game.floor.floor(pos.x, pos.z + eps, pos.y + 1.5);
-        let hz_m = self.game.floor.floor(pos.x, pos.z - eps, pos.y + 1.5);
+        let hx_p = self.fernbank_effective_floor_at(pos.x + eps, pos.z, pos.y + 1.5);
+        let hx_m = self.fernbank_effective_floor_at(pos.x - eps, pos.z, pos.y + 1.5);
+        let hz_p = self.fernbank_effective_floor_at(pos.x, pos.z + eps, pos.y + 1.5);
+        let hz_m = self.fernbank_effective_floor_at(pos.x, pos.z - eps, pos.y + 1.5);
         let ground_normal = if hx_p.is_finite()
             && hx_m.is_finite()
             && hz_p.is_finite()
@@ -1156,14 +1170,36 @@ impl View {
         self.fernbank_loco.reset();
 
         let wp = self.fernbank_zones.jump_to(zone);
-        let floor_y = self
+        let base_floor = self
             .game
             .floor
             .floor(wp.spawn_pos[0], wp.spawn_pos[2], wp.spawn_pos[1] + 8.0);
-        let safe_y = if floor_y.is_finite() {
-            wp.spawn_pos[1].max(floor_y + 1.5)
-        } else {
-            wp.spawn_pos[1]
+        let wf_floor = self
+            .fernbank_waterfall_site
+            .cliff_floor_height_at(wp.spawn_pos[0], wp.spawn_pos[2]);
+        let effective_floor = wf_floor.map_or(base_floor, |wf| {
+            if base_floor.is_finite() {
+                base_floor.max(wf)
+            } else {
+                wf
+            }
+        });
+        let floor_y = effective_floor;
+        let safe_y = match zone {
+            FernbankZone::WaterfallCliff => {
+                if effective_floor.is_finite() {
+                    wp.spawn_pos[1].max(effective_floor)
+                } else {
+                    wp.spawn_pos[1]
+                }
+            }
+            _ => {
+                if effective_floor.is_finite() {
+                    wp.spawn_pos[1].max(effective_floor + 1.5)
+                } else {
+                    wp.spawn_pos[1]
+                }
+            }
         };
 
         self.game.player.position = bevy_math::Vec3::new(wp.spawn_pos[0], safe_y, wp.spawn_pos[2]);
@@ -1174,7 +1210,9 @@ impl View {
         match zone {
             FernbankZone::CoastalBay => {}
             FernbankZone::WaterfallCliff => {
-                // Face outward over the waterfall lip and plunge lagoon.
+                // Stand solidly grounded on the basalt overlook facing the cascade & plunge lagoon.
+                self.game.player.mode = Mode::Grounded;
+                self.game.yaw = wp.spawn_yaw_rad;
                 self.game.player.yaw = wp.spawn_yaw_rad;
                 self.game.player.pitch = wp.spawn_pitch_rad;
             }
@@ -2903,7 +2941,7 @@ impl View {
                         && matches!(self.game.player.mode, Mode::Airborne | Mode::Vaulting)
                     {
                         let pos = self.game.player.position;
-                        let floor_y = self.game.floor.floor(pos.x, pos.z, pos.y + 0.4);
+                        let floor_y = self.fernbank_effective_floor_at(pos.x, pos.z, pos.y + 0.4);
                         let height_above_ground = (pos.y - floor_y).max(0.0);
                         if let Some(cue) = self.fernbank_loco.try_double_jump(
                             self.game.player.mode,
@@ -3388,6 +3426,22 @@ impl View {
                 };
                 self.renderer.link.filter(&self.game, &mut cmd);
                 let pending = self.game.play.respawn_seconds().is_some();
+                let was_grounded_on_wf = if self.config.profile == AssetProfile::Fernbank
+                    && self.tour.is_none()
+                    && self.game.play.walking()
+                    && !self.fernbank_vehicles.occupied
+                    && self.fernbank_sports.active_sport
+                        == crate::fernbank_sports::ActiveSport::None
+                {
+                    let p = self.game.player.position;
+                    self.fernbank_waterfall_site
+                        .cliff_floor_height_at(p.x, p.z)
+                        .is_some_and(|wf| {
+                            (p.y - wf).abs() <= 0.08 && self.game.player.velocity.y <= 0.05
+                        })
+                } else {
+                    false
+                };
                 if !self.step_gate(cmd)? {
                     self.game.step(cmd)?;
                 }
@@ -3412,6 +3466,40 @@ impl View {
                         self.voyager_trigger_held = false;
                         self.anchor_fernbank_starter_camp();
                     } else {
+                        if !self.fernbank_vehicles.occupied
+                            && self.fernbank_sports.active_sport
+                                == crate::fernbank_sports::ActiveSport::None
+                        {
+                            let pos = self.game.player.position;
+                            let base_floor = self.game.floor.floor(pos.x, pos.z, pos.y + 1.5);
+                            let wf_floor = self
+                                .fernbank_waterfall_site
+                                .cliff_floor_height_at(pos.x, pos.z)
+                                .filter(|&wf| wf <= pos.y + 1.5);
+                            let effective_floor = wf_floor.map_or(base_floor, |wf| {
+                                if base_floor.is_finite() {
+                                    base_floor.max(wf)
+                                } else {
+                                    wf
+                                }
+                            });
+                            if was_grounded_on_wf
+                                && (cmd.buttons & foreplay_player::hyper::session::JUMP != 0)
+                                && self.game.player.velocity.y <= 0.1
+                                && !self.fernbank_loco.wingsuit_active
+                            {
+                                self.game.player.velocity.y = 6.35;
+                                self.game.player.mode = Mode::Airborne;
+                            } else if wf_floor.is_some()
+                                && effective_floor.is_finite()
+                                && self.game.player.position.y <= effective_floor + 0.04
+                                && self.game.player.velocity.y <= 0.0
+                            {
+                                self.game.player.position.y = effective_floor;
+                                self.game.player.velocity.y = 0.0;
+                                self.game.player.mode = Mode::Grounded;
+                            }
+                        }
                         self.fernbank_combat_pose.step(1.0 / 120.0);
                         self.fernbank_voyager_recoil =
                             (self.fernbank_voyager_recoil - (1.0 / 120.0) * 7.5).max(0.0);
@@ -3784,6 +3872,31 @@ impl View {
             let vehicle_data = self.fernbank_vehicles.build_live_vehicle_render_data();
             let voyager_boxes = self.fernbank_voyager.arena_prop_boxes();
             let sports_meshes = self.fernbank_sports.export_all_world_prop_meshes();
+            self.renderer.set_fernbank_cooked_poses(
+                crate::hyper_draw::FernbankCookedPoseSnapshot {
+                    vehicle_archetype: self.fernbank_vehicles.archetype,
+                    vehicle_pos: self.fernbank_vehicles.position,
+                    vehicle_yaw_rad: self.fernbank_vehicles.yaw_rad,
+                    vehicle_pitch_rad: self.fernbank_vehicles.pitch_rad,
+                    vehicle_roll_rad: self.fernbank_vehicles.roll_rad,
+                    vehicle_ride_height_m: self
+                        .fernbank_vehicles
+                        .archetype
+                        .spec()
+                        .ride_height_m(),
+                    snowboard_pos: self.fernbank_sports.xtricky.position,
+                    snowboard_yaw_rad: self.fernbank_sports.xtricky.yaw_rad,
+                    snowboard_pitch_rad: self.fernbank_sports.xtricky.pitch_rad,
+                    snowboard_roll_rad: self.fernbank_sports.xtricky.edge_angle_rad,
+                    skateboard_pos: self.fernbank_sports.skate3.board.position,
+                    skateboard_yaw_rad: self.fernbank_sports.skate3.board.yaw_rad
+                        + self.fernbank_sports.skate3.board.deck_spin_yaw_rad,
+                    skateboard_pitch_rad: self.fernbank_sports.skate3.board.pitch_rad,
+                    skateboard_roll_rad: self.fernbank_sports.skate3.board.roll_rad
+                        + self.fernbank_sports.skate3.board.deck_flip_roll_rad,
+                    water_surface_y: self.game.water.map_or(0.0, |(_, h, _)| h),
+                },
+            );
             self.renderer.update_fernbank_world_props(
                 &self.fernbank_waterfall_mesh,
                 self.fernbank_flood_pulse.surge_intensity(),
@@ -5657,5 +5770,77 @@ mod camera_control_tests {
             "LMB Voyager fire must spawn 3D muzzle flash + golden tracer streak (got {})",
             fb.renderer.active_fernbank_tracers()
         );
+    }
+
+    #[test]
+    fn fernbank_f6_waterfall_cliff_stands_solidly_and_hyper_ignores_f6() {
+        // 1. Track H (--hyper): F6 does not warp to Fernbank WaterfallCliff.
+        let Some(mut hyper) = open_showcase_view() else {
+            return;
+        };
+        assert_eq!(hyper.config.profile, AssetProfile::Hyper);
+        let hyper_pos0 = hyper.game.player.position;
+        hyper
+            .keyboard(KeyCode::F6, true, false, None)
+            .expect("Hyper F6 down");
+        hyper
+            .keyboard(KeyCode::F6, false, false, None)
+            .expect("Hyper F6 up");
+        assert!(
+            (hyper.game.player.position - hyper_pos0).length() < 1e-4,
+            "F6 must not warp player under --hyper"
+        );
+
+        // 2. Track F (--fernbank): F6 lands solidly on the [143.0, 36.0, -98.0] basalt overlook.
+        let Some(mut fb) = open_showcase_view_with_flag("--fernbank") else {
+            return;
+        };
+        assert_eq!(fb.config.profile, AssetProfile::Fernbank);
+        fb.keyboard(KeyCode::F6, true, false, None)
+            .expect("Fernbank F6 down");
+        fb.keyboard(KeyCode::F6, false, false, None)
+            .expect("Fernbank F6 up");
+
+        let expected = fb.fernbank_waterfall_site.overlook_stand_pos();
+        assert!(
+            (fb.game.player.position - bevy_math::Vec3::from_array(expected)).length() < 1e-3,
+            "F6 must place player on basalt overlook {expected:?}, got {:?}",
+            fb.game.player.position
+        );
+        assert_eq!(fb.game.player.mode, Mode::Grounded);
+
+        // Step 120 ticks (1 full second @ 120 Hz): player must NEVER fall into thin air!
+        for _ in 0..120 {
+            fb.simulate(1. / 120.).expect("step 120 Hz on WaterfallCliff overlook");
+        }
+        assert!(
+            (fb.game.player.position.y - expected[1]).abs() < 1e-3,
+            "player must stay solidly on basalt cliff overlook at y={}, got y={}",
+            expected[1],
+            fb.game.player.position.y
+        );
+        assert_eq!(fb.game.player.mode, Mode::Grounded);
+
+        // Pressing Space on the overlook jumps upward cleanly and lands back on y=36.0.
+        fb.keyboard(KeyCode::Space, true, false, None)
+            .expect("Fernbank F6 Space jump down");
+        fb.simulate(1. / 120.).expect("step jump launch tick");
+        fb.keyboard(KeyCode::Space, false, false, None)
+            .expect("Fernbank F6 Space jump up");
+        assert!(
+            fb.game.player.velocity.y > 4.0,
+            "Space on WaterfallCliff overlook must launch upward jump: vy={}",
+            fb.game.player.velocity.y
+        );
+        for _ in 0..240 {
+            fb.simulate(1. / 120.).expect("step jump arc & landing");
+        }
+        assert!(
+            (fb.game.player.position.y - expected[1]).abs() < 1e-3,
+            "player must land solidly back onto WaterfallCliff overlook y={}, got y={}",
+            expected[1],
+            fb.game.player.position.y
+        );
+        assert_eq!(fb.game.player.mode, Mode::Grounded);
     }
 }

@@ -1330,6 +1330,125 @@ impl HyperActor {
         };
         self.draw_parts(pass, frame, shadow, count)
     }
+
+    /// Allocate a lightweight per-instance bone palette & bind groups sharing
+    /// this [`HyperActor`]'s GPU mesh, textures, and pipelines.
+    pub(crate) fn create_instance(&self, device: &Device) -> ActorInstance {
+        let palette = device.create_buffer(&BufferDescriptor {
+            label: Some("fernbank enemy palette"),
+            size: (MAX * 64) as u64,
+            usage: BufferUsages::COPY_DST | BufferUsages::UNIFORM,
+            mapped_at_creation: false,
+        });
+        let bind = |camera: &Buffer| {
+            device.create_bind_group(&BindGroupDescriptor {
+                label: None,
+                layout: &self.globals,
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: camera.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: palette.as_entire_binding(),
+                    },
+                ],
+            })
+        };
+        ActorInstance {
+            color: bind(&self.camera),
+            depth: bind(&self.shadow_camera),
+            palette,
+            visible: false,
+            casts: false,
+        }
+    }
+
+    /// Update the shared camera/sun uniform once per frame before preparing instances.
+    pub(crate) fn prepare_camera(&self, queue: &Queue, clip: Mat4, eye: Vec3) {
+        let view = view_uniform(clip, eye, self.sun);
+        queue.write_buffer(&self.camera, 0, bytemuck::cast_slice(&view));
+    }
+
+    /// Pose and upload one [`ActorInstance`] from `rig.clips[0]` (idle) blended
+    /// with an optional `rig.extra` clip (`"walk"`, `"run"`, `"break_0"`, `"single_*"`).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn prepare_extra_instance(
+        &mut self,
+        queue: &Queue,
+        instance: &mut ActorInstance,
+        actor: Mat4,
+        clip_name: Option<&str>,
+        seconds: f64,
+        blend_weight: f32,
+        visible: bool,
+        casts: bool,
+    ) {
+        instance.visible = false;
+        instance.casts = false;
+        if (!visible && !casts) || !seconds.is_finite() || self.rig.clips.is_empty() {
+            return;
+        }
+        let Ok(local) = self.rig.clips[0].sample_local(seconds, true) else {
+            return;
+        };
+        let extra = clip_name
+            .and_then(|name| self.rig.extra.get_mut(name))
+            .and_then(|m| m.sample_local(seconds, true).ok());
+        let w = blend_weight.clamp(0.0, 1.0);
+        for (i, j) in local.joints.iter().enumerate() {
+            let frame = if i == 0 {
+                actor
+            } else {
+                self.rig.world[self.rig.parents[i] as usize]
+            };
+            let pose = extra
+                .as_ref()
+                .map_or(*j, |a| blend(*j, a.joints[i], w));
+            self.rig.world[i] = frame * trs(pose);
+        }
+        let mut palette = [0.0f32; 16 * MAX];
+        for (dst, (id, inverse)) in palette
+            .chunks_exact_mut(16)
+            .zip(&self.rig.bindings)
+        {
+            dst.copy_from_slice(&(self.rig.world[*id] * *inverse).to_cols_array());
+        }
+        queue.write_buffer(
+            &instance.palette,
+            0,
+            bytemuck::cast_slice(&palette[..16 * self.rig.bindings.len()]),
+        );
+        instance.visible = visible;
+        instance.casts = casts;
+    }
+
+    pub(crate) fn draw_instance(&self, pass: &mut RenderPass<'_>, instance: &ActorInstance) {
+        if instance.visible {
+            self.draw_with(pass, &instance.color, false);
+        }
+    }
+
+    pub(crate) fn draw_instance_shadow(
+        &self,
+        pass: &mut RenderPass<'_>,
+        instance: &ActorInstance,
+    ) {
+        if instance.casts {
+            self.draw_with(pass, &instance.depth, true);
+        }
+    }
+}
+
+/// Lightweight per-instance GPU palette & bind groups for rendering multiple
+/// skinned characters from a single shared [`HyperActor`].
+pub(crate) struct ActorInstance {
+    palette: Buffer,
+    color: BindGroup,
+    depth: BindGroup,
+    pub(crate) visible: bool,
+    pub(crate) casts: bool,
 }
 
 #[test]
