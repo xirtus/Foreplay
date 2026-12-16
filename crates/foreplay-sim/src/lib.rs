@@ -18,6 +18,7 @@ pub mod digest;
 pub mod events;
 pub mod ids;
 pub mod inventory;
+pub mod living_world;
 pub mod modifiers;
 pub mod narrative_orchestrator;
 pub mod vitals;
