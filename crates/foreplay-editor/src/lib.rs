@@ -2,6 +2,7 @@
 
 pub mod camera;
 pub mod demo_scene;
+pub mod feel_hub_panel;
 pub mod tabs;
 pub mod theme;
 pub mod transport;
@@ -128,6 +129,9 @@ pub struct ForeplayEditorApp {
     // Hardware GPU Viewport Renderer & Zero-Copy Viewport Bridge
     pub render_device: Option<foreplay_render::WgpuRenderDevice>,
     pub zero_copy_viewport: Option<foreplay_render::ZeroCopyViewportBridge>,
+
+    // Live Feel Hub (F8) game-feel tuning panel
+    pub feel_hub_state: crate::feel_hub_panel::FeelHubState,
 }
 
 impl std::fmt::Debug for ForeplayEditorApp {
@@ -237,6 +241,7 @@ func _physics_process(delta: float) -> void:
             atlas_scrub_tick: None,
             render_device: Some(foreplay_render::WgpuRenderDevice::new_or_fallback()),
             zero_copy_viewport: Some(foreplay_render::ZeroCopyViewportBridge::new()),
+            feel_hub_state: crate::feel_hub_panel::FeelHubState::default(),
         };
 
         let summary = app.adapter_summary();
@@ -926,6 +931,7 @@ func _physics_process(delta: float) -> void:
         } else if cmd_or_ctrl && input.key_pressed(Key::Y) {
             self.redo();
         }
+        crate::feel_hub_panel::handle_hotkeys(self, &input);
 
         // Top Transport Bar & Menu Bar
         egui::Panel::top("top_transport_panel").show(ui, |ui| {
@@ -951,6 +957,10 @@ func _physics_process(delta: float) -> void:
 
         // Active Modal Dialog (if any)
         crate::modals::render_active_modal(self, ui);
+
+        // Live Feel Hub (F8) floats above everything, including PIE.
+        let ctx = ui.ctx().clone();
+        crate::feel_hub_panel::render(self, &ctx);
     }
 
     /// Headless smoke verification pass executing `egui::Context::run_ui` without a window server.
