@@ -419,6 +419,7 @@ pub(crate) struct View {
     fernbank_voyager: crate::fernbank_zones::VoyagerLiveArena,
     fernbank_vehicles: Box<crate::fernbank_vehicles::FernbankVehicleMode>,
     fernbank_sports: Box<crate::fernbank_sports::FernbankSportsMode>,
+    fernbank_raingame: Box<crate::fernbank_raingame::FernbankRaingameMode>,
     fernbank_held_w: bool,
     fernbank_held_s: bool,
     fernbank_held_a: bool,
@@ -488,6 +489,12 @@ impl View {
             if menu { project.showcase } else { id },
             config.arrival.as_deref(),
         )?;
+        if config.profile == AssetProfile::Fernbank {
+            game.extra_floor = Some(|x, z, above_y| {
+                crate::fernbank_raingame::island_floor_hint(x, z)
+                    .or_else(|| crate::fernbank_zones::zone_floor_height_at([x, above_y, z]))
+            });
+        }
         if config.wayfarer {
             game.enable_wayfarer(&project)?;
         } else if config.walk.is_none() || config.walk == Some(Walk::Progression) {
@@ -698,6 +705,7 @@ impl View {
                 crate::fernbank_vehicles::VehicleArchetype::ApexGT,
             )),
             fernbank_sports: Box::new(crate::fernbank_sports::FernbankSportsMode::new()),
+            fernbank_raingame: Box::new(crate::fernbank_raingame::FernbankRaingameMode::new()),
             fernbank_held_w: false,
             fernbank_held_s: false,
             fernbank_held_a: false,
@@ -806,6 +814,12 @@ impl View {
                 .slope
                 .sample_height_and_normal(x, z);
             (!above_y.is_finite() || snow_h <= above_y).then_some(snow_h)
+        } else if let Some(rg_h) = self
+            .fernbank_raingame
+            .walkable_floor_at([x, above_y, z])
+            .filter(|&rf| !above_y.is_finite() || rf <= above_y)
+        {
+            Some(rg_h)
         } else {
             crate::fernbank_zones::zone_floor_height_at([x, above_y, z])
                 .filter(|&zf| !above_y.is_finite() || zf <= above_y)
@@ -828,14 +842,77 @@ impl View {
                 }
             })
     }
+    fn fernbank_vehicle_ground_y(&self, x: f32, z: f32, ref_y: f32) -> f32 {
+        let floor = self.fernbank_effective_floor_at(x, z, ref_y + 8.0);
+        let ramp = self
+            .fernbank_vehicles
+            .track
+            .stunt_ramp
+            .sample_height_and_normal(x, z)
+            .map(|(ry, _)| ry);
+        match (floor.is_finite() && floor > -25.0, ramp) {
+            (true, Some(ry)) => floor.max(ry),
+            (true, None) => floor,
+            (false, Some(ry)) => ry,
+            (false, None) => ref_y,
+        }
+    }
+    fn fernbank_vehicle_obstacle_blocked(&self, wx: f32, wy: f32, wz: f32, radius: f32) -> bool {
+        let probe = bevy_math::Vec3::new(wx, wy, wz);
+        if self.game.play.building_blocked(probe, radius) {
+            return true;
+        }
+        let on_landscape = self
+            .game
+            .floor
+            .landscape
+            .as_ref()
+            .is_none_or(|t| t.sample(wx, wz).is_some());
+        if on_landscape && self.game.floor.blocked(probe, radius) {
+            return true;
+        }
+        if let Some(pop) = self.renderer.fernbank_world_population() {
+            use crate::fernbank_world_population::{CookedPropKind, PopulationCategory};
+            for prop in pop.static_props() {
+                let prop_radius = match prop.category {
+                    PopulationCategory::CoastalFlora
+                        if prop.kind == CookedPropKind::CoastalPachiraTree =>
+                    {
+                        0.65 * prop.scale
+                    }
+                    PopulationCategory::ParkedVehicle => 1.55 * prop.scale,
+                    _ => continue,
+                };
+                if (wy - prop.position[1]).abs() > 3.2 {
+                    continue;
+                }
+                if (wx - prop.position[0]).hypot(wz - prop.position[2]) < prop_radius + 0.45 {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+    fn fernbank_vehicle_compass_yaw(
+        v: &crate::fernbank_vehicles::FernbankVehicleMode,
+    ) -> f32 {
+        let fwd = v.forward_vec();
+        fwd[0].atan2(-fwd[2])
+    }
     fn step_fernbank_environment(&mut self, dt_s: f32) {
         use crate::fernbank_micro_realism::{
             FootSide, MicroRealismInput, SurfaceBurstKind, SurfaceMaterial,
         };
+        use foreplay_render::gaussian_causal_splats::CausalMaterialKind;
+        let driving = self.fernbank_vehicles.occupied;
         let pos = self.game.player.position;
         let vel = self.game.player.velocity;
         let horiz_speed = vel.x.hypot(vel.z);
-        let grounded = self.game.player.mode == Mode::Grounded;
+        let grounded = if driving {
+            !self.fernbank_vehicles.airborne
+        } else {
+            self.game.player.mode == Mode::Grounded
+        };
         let game_time = self.game.tick as f64 / 120.0;
         let sky_sample = self.renderer.sky.sample(game_time);
         let rain_intensity = sky_sample.wet.clamp(0.0, 1.0);
@@ -849,16 +926,16 @@ impl View {
             if y.is_finite() { y } else { pos.y }
         };
         let water_depth_m = sea_level
-            .filter(|&wy| pos.y <= wy + 0.35)
+            .filter(|&wy| pos.y <= wy + 0.55)
             .map_or(0.0, |wy| (wy - ground_y).max(0.0));
         let underwater = sea_level.is_some_and(|wy| pos.y + 1.45 < wy);
 
         // Estimate local terrain normal via finite-difference height samples.
-        let eps = 0.45;
-        let hx_p = self.fernbank_effective_floor_at(pos.x + eps, pos.z, pos.y + 1.5);
-        let hx_m = self.fernbank_effective_floor_at(pos.x - eps, pos.z, pos.y + 1.5);
-        let hz_p = self.fernbank_effective_floor_at(pos.x, pos.z + eps, pos.y + 1.5);
-        let hz_m = self.fernbank_effective_floor_at(pos.x, pos.z - eps, pos.y + 1.5);
+        let eps = if driving { 1.4 } else { 0.45 };
+        let hx_p = self.fernbank_effective_floor_at(pos.x + eps, pos.z, pos.y + 2.5);
+        let hx_m = self.fernbank_effective_floor_at(pos.x - eps, pos.z, pos.y + 2.5);
+        let hz_p = self.fernbank_effective_floor_at(pos.x, pos.z + eps, pos.y + 2.5);
+        let hz_m = self.fernbank_effective_floor_at(pos.x, pos.z - eps, pos.y + 2.5);
         let ground_normal = if hx_p.is_finite()
             && hx_m.is_finite()
             && hz_p.is_finite()
@@ -887,9 +964,9 @@ impl View {
         let in_puddle = rain_intensity > 0.35 && water_depth_m <= 0.03 && ground_normal[1] > 0.92;
         let surface = SurfaceMaterial::classify(base_surface, water_depth_m, in_puddle);
 
-        // Footstep cadence for both micro-realism footprints/splashes and live modal audio.
+        // Footstep cadence for both micro-realism footprints/splashes and live modal audio (disabled while driving).
         let mut foot_plant = None;
-        if grounded && horiz_speed > 0.35 {
+        if !driving && grounded && horiz_speed > 0.35 {
             self.fernbank_step_dist += horiz_speed * dt_s;
             if self.fernbank_step_dist >= 0.92 {
                 self.fernbank_step_dist -= 0.92;
@@ -911,7 +988,7 @@ impl View {
                     sound.trigger_fernbank_footstep(wet_sand);
                 }
             }
-        } else if !grounded {
+        } else {
             self.fernbank_step_dist = 0.0;
         }
 
@@ -922,6 +999,15 @@ impl View {
         let wf_dist = pos.distance(plunge_pos).min(pos.distance(lip_pos));
         let waterfall_proximity = (1.0 - (wf_dist / 32.0)).clamp(0.0, 1.0);
 
+        let veh_sliding = driving
+            && !self.fernbank_vehicles.airborne
+            && (self.fernbank_vehicles.is_drifting
+                || self
+                    .fernbank_vehicles
+                    .wheels
+                    .iter()
+                    .any(|w| w.tire_smoke_intensity > 0.16)
+                || (self.fernbank_vehicles.external_offroad && horiz_speed > 5.5));
         let micro_input = MicroRealismInput {
             dt: dt_s,
             position: pos.to_array(),
@@ -932,8 +1018,12 @@ impl View {
             surface,
             grounded,
             sprinting: grounded && horiz_speed > 5.2,
-            sliding: self.fernbank_loco.slide_ticks_remaining > 0,
-            wingsuiting: self.fernbank_loco.wingsuit_active,
+            sliding: if driving {
+                veh_sliding
+            } else {
+                self.fernbank_loco.slide_ticks_remaining > 0
+            },
+            wingsuiting: !driving && self.fernbank_loco.wingsuit_active,
             rain_intensity,
             sun_exposure: (sky_sample.day * (1.0 - rain_intensity * 0.7)).clamp(0.0, 1.0),
             waterfall_proximity,
@@ -943,7 +1033,7 @@ impl View {
         };
         self.fernbank_micro.step(&micro_input);
 
-        // Spawn real 3D HDR splash, drip, and surface kick-up bursts into fernbank_vfx_pass.
+        // Spawn real 3D HDR splash, drip, and surface kick-up bursts into fernbank_vfx_pass + causal splats.
         for splash in self.fernbank_micro.splash_events().to_vec() {
             let origin = bevy_math::Vec3::from_array(splash.position) + bevy_math::Vec3::Y * 0.06;
             let rays = (usize::from(splash.particle_count) / 10).clamp(2, 5);
@@ -961,6 +1051,23 @@ impl View {
                     dir,
                     [1.35, 1.85, 2.05],
                     0.16,
+                );
+            }
+            if driving {
+                self.renderer.spawn_fernbank_causal_splat(
+                    origin,
+                    bevy_math::Vec3::new(
+                        vel.x * 0.25,
+                        splash.upward_speed_mps.max(1.8),
+                        vel.z * 0.25,
+                    ),
+                    bevy_math::Vec3::splat(0.75),
+                    [0.82, 0.90, 0.98],
+                    0.52,
+                    CausalMaterialKind::WaterMist,
+                    0.15,
+                    0.12,
+                    0.95,
                 );
             }
         }
@@ -981,17 +1088,30 @@ impl View {
             let base_dir = bevy_math::Vec3::from_array(burst.direction)
                 .try_normalize()
                 .unwrap_or(bevy_math::Vec3::Y);
-            let tint = match burst.kind {
+            let (tint, splat_rgb) = match burst.kind {
                 SurfaceBurstKind::SandSprayPuff | SurfaceBurstKind::DustMoteCloud => {
-                    [1.48, 1.22, 0.80]
+                    ([1.48, 1.22, 0.80], [0.80, 0.68, 0.46])
                 }
-                SurfaceBurstKind::WetSandClump => [0.92, 0.78, 0.56],
-                SurfaceBurstKind::GravelPebbleScatter => [1.12, 1.08, 1.02],
-                SurfaceBurstKind::GrassBladeFlick => [0.78, 1.38, 0.64],
-                SurfaceBurstKind::WoodDustThud => [1.24, 0.96, 0.68],
+                SurfaceBurstKind::WetSandClump => ([0.92, 0.78, 0.56], [0.64, 0.54, 0.38]),
+                SurfaceBurstKind::GravelPebbleScatter => ([1.12, 1.08, 1.02], [0.68, 0.66, 0.62]),
+                SurfaceBurstKind::GrassBladeFlick => ([0.78, 1.38, 0.64], [0.40, 0.58, 0.32]),
+                SurfaceBurstKind::WoodDustThud => ([1.24, 0.96, 0.68], [0.70, 0.58, 0.42]),
             };
             self.renderer
                 .spawn_fernbank_tracer_with_lifetime(origin, base_dir, tint, 0.12);
+            if driving {
+                self.renderer.spawn_fernbank_causal_splat(
+                    origin,
+                    base_dir * (1.8 + (horiz_speed * 0.18).min(4.5)),
+                    bevy_math::Vec3::new(0.62, 0.45, 0.62),
+                    splat_rgb,
+                    0.44,
+                    CausalMaterialKind::Smoke,
+                    0.18,
+                    0.14,
+                    0.85,
+                );
+            }
         }
 
         // Continuously emit live waterfall ribbon & plunge-pool mist/spray particles into fernbank_vfx_pass.
@@ -1051,14 +1171,16 @@ impl View {
             );
         }
 
-        // Feed live shallow-water player wake and waterfall plunge impulses into FluidFluxGpu.
+        // Feed live shallow-water player/vehicle wake and waterfall plunge impulses into FluidFluxGpu.
         let wake = self.fernbank_micro.wake_impulse();
         if wake.strength > 0.01 {
+            let wake_radius = if driving { 2.8 } else { 1.8 };
+            let wake_strength = (wake.strength * if driving { 1.45 } else { 1.0 }).clamp(0.0, 2.5);
             self.renderer.inject_fernbank_player_wake(
                 [wake.position[0], wake.position[2]],
-                1.8,
+                wake_radius,
                 wake.velocity_xz,
-                wake.strength,
+                wake_strength,
             );
         }
         let plunge = self.fernbank_waterfall_site.plunge_pool_pos;
@@ -1178,6 +1300,7 @@ impl View {
             FernbankZone::CitySampleHighway => "CITYSAMPLE HIGHWAY",
             FernbankZone::XTrickyPeak => "X-TRICKY PEAK",
             FernbankZone::SkatePlaza => "SKATE3 PLAZA",
+            FernbankZone::AegeanHarbor => "AEGEAN HARBOR (RAINGAME)",
         }
     }
     fn jump_to_fernbank_zone(&mut self, zone: crate::fernbank_zones::FernbankZone) {
@@ -1189,6 +1312,8 @@ impl View {
         self.clear_fernbank_mode_inputs();
         self.fernbank_show_zone_map = false;
         self.fernbank_vehicles.occupied = false;
+        self.renderer.set_fernbank_driving_occupied(false);
+        self.renderer.clear_fernbank_causal_splats();
         self.fernbank_sports.exit_sport();
         self.fernbank_loco.reset();
 
@@ -1238,11 +1363,13 @@ impl View {
                 }
                 self.fernbank_vehicles.repair_and_reset();
                 self.fernbank_vehicles.enter_vehicle();
+                self.renderer.set_fernbank_driving_occupied(true);
                 self.game.player.first_person = false;
                 self.game.player.position =
                     bevy_math::Vec3::from_array(self.fernbank_vehicles.position);
-                self.game.yaw = self.fernbank_vehicles.yaw_rad;
-                self.game.player.yaw = self.fernbank_vehicles.yaw_rad;
+                let hud_yaw = Self::fernbank_vehicle_compass_yaw(&self.fernbank_vehicles);
+                self.game.yaw = hud_yaw;
+                self.game.player.yaw = hud_yaw;
             }
             FernbankZone::XTrickyPeak => {
                 self.fernbank_sports.enter_xtricky_snow();
@@ -1271,6 +1398,16 @@ impl View {
                 self.game.player.position = bevy_math::Vec3::new(pos[0], y, pos[2]);
                 self.game.yaw = self.fernbank_sports.skate3.board.yaw_rad;
                 self.game.player.yaw = self.fernbank_sports.skate3.board.yaw_rad;
+            }
+            FernbankZone::AegeanHarbor => {
+                self.fernbank_vehicles.repair_and_reset();
+                let car_y = self
+                    .fernbank_raingame
+                    .walkable_floor_at([426.0, 12.0, -220.0])
+                    .unwrap_or(4.5);
+                self.fernbank_vehicles.position = [426.0, car_y + 0.35, -220.0];
+                self.fernbank_vehicles.yaw_rad = 0.25;
+                self.game.player.first_person = false;
             }
         }
         self.tell(format!("Zone    /    {} — {}", wp.name, wp.recommended_mode));
@@ -1418,11 +1555,13 @@ impl View {
         use crate::fernbank_zones::FernbankZone;
         if self.fernbank_vehicles.occupied {
             let pose = self.fernbank_vehicles.chase_camera_eye_and_target();
-            return Some((
-                bevy_math::Vec3::from_array(pose.eye),
-                bevy_math::Vec3::from_array(pose.target),
-                pose.fov_deg,
-            ));
+            let mut eye = bevy_math::Vec3::from_array(pose.eye);
+            let target = bevy_math::Vec3::from_array(pose.target);
+            let cam_floor = self.fernbank_effective_floor_at(eye.x, eye.z, eye.y + 8.0);
+            if cam_floor.is_finite() {
+                eye.y = eye.y.max(cam_floor + 0.90);
+            }
+            return Some((eye, target, pose.fov_deg));
         }
         match self.fernbank_sports.active_sport {
             ActiveSport::XTrickySnow => {
@@ -1473,14 +1612,11 @@ impl View {
         }
         None
     }
-    fn step_fernbank_open_world_modes(&mut self, dt_s: f32) {
-        use crate::fernbank_sports::{ActiveSport, Skate3Input, SportParticleKind, XTrickyInput};
-        use crate::fernbank_vehicles::{VehicleControlInput, VehicleVfxKind};
-        use crate::fernbank_zones::{FernbankZone, VoyagerHitFeedback, VoyagerTargetKind};
+    fn step_fernbank_driving(&mut self, dt_s: f32) {
+        use crate::fernbank_vehicles::{DistrictSurface, VehicleControlInput};
+        use crate::fernbank_zones::FernbankZone;
+        use foreplay_render::gaussian_causal_splats::CausalMaterialKind;
 
-        self.fernbank_zones.tick(dt_s);
-
-        // 1. Live CitySample Driving & Demolition Simulation (120 Hz).
         let veh_input = if self.fernbank_vehicles.occupied {
             let steer = (if self.fernbank_held_d { 1.0 } else { 0.0 })
                 - (if self.fernbank_held_a { 1.0 } else { 0.0 });
@@ -1494,13 +1630,234 @@ impl View {
         } else {
             VehicleControlInput::default()
         };
-        self.fernbank_vehicles.step_fixed_120hz(veh_input);
+
+        let ref_y = self.fernbank_vehicles.position[1];
+        let wheel_xz = self.fernbank_vehicles.wheel_ground_probe_xz();
+        let wheel_ground_y = [
+            self.fernbank_vehicle_ground_y(wheel_xz[0][0], wheel_xz[0][1], ref_y),
+            self.fernbank_vehicle_ground_y(wheel_xz[1][0], wheel_xz[1][1], ref_y),
+            self.fernbank_vehicle_ground_y(wheel_xz[2][0], wheel_xz[2][1], ref_y),
+            self.fernbank_vehicle_ground_y(wheel_xz[3][0], wheel_xz[3][1], ref_y),
+        ];
+        let center_ground_y = self.fernbank_vehicle_ground_y(
+            self.fernbank_vehicles.position[0],
+            self.fernbank_vehicles.position[2],
+            ref_y,
+        );
+        let (_, _, track_surf) = self.fernbank_vehicles.track.sample_ground(
+            self.fernbank_vehicles.position[0],
+            self.fernbank_vehicles.position[2],
+        );
+        let p = self.fernbank_vehicles.position;
+        let on_paved_island_road = ((p[0] - 173.5).abs() <= 6.0 && (-68.0..=15.0).contains(&p[2]))
+            || ((-62.0..=30.0).contains(&p[0]) && (p[2] - 174.0).abs() <= 4.8);
+        let on_road_or_pad = crate::fernbank_zones::zone_floor_height_at(p).is_some()
+            || on_paved_island_road
+            || self
+                .fernbank_raingame
+                .walkable_floor_at(p)
+                .is_some();
+        let (surface, offroad) = if track_surf == DistrictSurface::RampSteel {
+            (DistrictSurface::RampSteel, false)
+        } else if on_road_or_pad {
+            (DistrictSurface::Asphalt, false)
+        } else {
+            (DistrictSurface::CoastalSand, true)
+        };
+
+        let prev_impacts = self.fernbank_vehicles.damage.total_impacts;
+        self.fernbank_vehicles.step_fixed_120hz_with_terrain(
+            veh_input,
+            wheel_ground_y,
+            center_ground_y,
+            surface,
+            offroad,
+        );
+
+        // World obstacle collision probes (buildings, rocks, trees, parked vehicles, colliders).
         if self.fernbank_vehicles.occupied {
+            let spec = self.fernbank_vehicles.archetype.spec();
+            let wheel_bottom_y = (self.fernbank_vehicles.position[1] - spec.ride_height_m())
+                .max(center_ground_y);
+            let probes = self.fernbank_vehicles.chassis_collision_probes();
+            let mut best_hit: Option<([f32; 3], [f32; 3], f32)> = None;
+            let mut best_closing = 0.0_f32;
+            let veh_vel = bevy_math::Vec3::from_array(self.fernbank_vehicles.velocity);
+            for probe in probes {
+                let probe_floor = self.fernbank_vehicle_ground_y(probe[0], probe[2], ref_y);
+                let test_y = wheel_bottom_y.max(probe_floor);
+                if self.fernbank_vehicle_obstacle_blocked(probe[0], test_y, probe[2], 1.35) {
+                    let d = 0.65_f32;
+                    let nx = (i32::from(
+                        self.fernbank_vehicle_obstacle_blocked(probe[0] - d, test_y, probe[2], 0.95),
+                    ) - i32::from(
+                        self.fernbank_vehicle_obstacle_blocked(probe[0] + d, test_y, probe[2], 0.95),
+                    )) as f32;
+                    let nz = (i32::from(
+                        self.fernbank_vehicle_obstacle_blocked(probe[0], test_y, probe[2] - d, 0.95),
+                    ) - i32::from(
+                        self.fernbank_vehicle_obstacle_blocked(probe[0], test_y, probe[2] + d, 0.95),
+                    )) as f32;
+                    let out_n = bevy_math::Vec3::new(nx, 0.0, nz)
+                        .try_normalize()
+                        .unwrap_or_else(|| {
+                            bevy_math::Vec3::new(
+                                self.fernbank_vehicles.position[0] - probe[0],
+                                0.0,
+                                self.fernbank_vehicles.position[2] - probe[2],
+                            )
+                            .try_normalize()
+                            .unwrap_or(
+                                -bevy_math::Vec3::from_array(self.fernbank_vehicles.forward_vec()),
+                            )
+                        });
+                    let closing = -veh_vel.dot(out_n);
+                    if closing > best_closing || best_hit.is_none() {
+                        best_closing = closing;
+                        best_hit = Some((
+                            [probe[0], self.fernbank_vehicles.position[1], probe[2]],
+                            out_n.to_array(),
+                            0.28,
+                        ));
+                    }
+                }
+            }
+            if let Some((hit_world, out_normal, pen_m)) = best_hit {
+                let _ = self
+                    .fernbank_vehicles
+                    .resolve_external_obstacle_hit(hit_world, out_normal, pen_m);
+            }
+        }
+
+        // Gaussian Causal Field wake advection + shockwave + micro-realism camera trauma on crash.
+        let pos = bevy_math::Vec3::from_array(self.fernbank_vehicles.position);
+        let fwd = bevy_math::Vec3::from_array(self.fernbank_vehicles.forward_vec());
+        let veh_speed = bevy_math::Vec3::from_array(self.fernbank_vehicles.velocity)
+            .with_y(0.0)
+            .length();
+        if self.fernbank_vehicles.occupied
+            || self.fernbank_zones.current_zone() == FernbankZone::CitySampleHighway
+        {
+            let vortex_center = pos - fwd * 2.4;
+            let vortex_omega = (veh_speed * 0.42).clamp(0.5, 22.0)
+                * if self.fernbank_vehicles.is_drifting {
+                    1.85
+                } else {
+                    1.0
+                };
+            let wind_dir = (-fwd * (veh_speed * 0.35 + 2.0) + bevy_math::Vec3::Y * 1.4)
+                .try_normalize()
+                .unwrap_or(bevy_math::Vec3::NEG_Z);
+            self.renderer
+                .update_fernbank_causal_field(vortex_center, vortex_omega, wind_dir);
+        }
+
+        if self.fernbank_vehicles.damage.total_impacts > prev_impacts {
+            let impact_pos = pos + fwd * 1.1;
+            let out_dir = (-fwd).with_y(0.45).normalize_or_zero();
+            self.fernbank_micro.trigger_impact(
+                crate::fernbank_micro_realism::ImpactImpulseKind::MeleeImpact,
+                (0.45 + self.fernbank_vehicles.camera_trauma * 0.55).clamp(0.35, 1.0),
+            );
+            self.renderer
+                .trigger_fernbank_causal_shockwave(impact_pos, 1.25, 18.0, 4.5, 26.0);
+            self.renderer.spawn_fernbank_parry_sparks(impact_pos, out_dir);
+            for i in 0..8 {
+                let ang = (i as f32 / 8.0) * std::f32::consts::TAU;
+                let radial =
+                    bevy_math::Vec3::new(ang.cos(), 0.55 + 0.25 * (i % 2) as f32, ang.sin())
+                        .normalize_or_zero();
+                let (mat, color, scale) = if i % 2 == 0 {
+                    (
+                        CausalMaterialKind::Debris,
+                        [2.6, 1.75, 0.55],
+                        bevy_math::Vec3::splat(0.24),
+                    )
+                } else {
+                    (
+                        CausalMaterialKind::Smoke,
+                        [0.72, 0.72, 0.76],
+                        bevy_math::Vec3::splat(0.68),
+                    )
+                };
+                self.renderer.spawn_fernbank_causal_splat(
+                    impact_pos,
+                    radial * (6.0 + (i as f32) * 1.2),
+                    scale,
+                    color,
+                    0.78,
+                    mat,
+                    0.12,
+                    0.08,
+                    1.15,
+                );
+            }
+        }
+
+        if self.fernbank_vehicles.occupied {
+            if self
+                .fernbank_raingame
+                .walkable_floor_at(self.fernbank_vehicles.position)
+                .is_some()
+            {
+                let grip = self.fernbank_raingame.hydroplane_traction_factor(
+                    self.fernbank_vehicles.position[0],
+                    self.fernbank_vehicles.position[2],
+                    veh_speed,
+                );
+                if grip < 0.85 && veh_speed > 10.0 {
+                    let slip = 1.0 - (1.0 - grip) * dt_s * 0.6;
+                    self.fernbank_vehicles.velocity[0] *= slip;
+                    self.fernbank_vehicles.velocity[2] *= slip;
+                }
+            }
             self.game.player.position =
                 bevy_math::Vec3::from_array(self.fernbank_vehicles.position);
             self.game.player.velocity =
                 bevy_math::Vec3::from_array(self.fernbank_vehicles.velocity);
-            self.game.player.yaw = self.fernbank_vehicles.yaw_rad;
+            self.game.player.mode = if self.fernbank_vehicles.airborne {
+                Mode::Airborne
+            } else {
+                Mode::Grounded
+            };
+            let hud_yaw = Self::fernbank_vehicle_compass_yaw(&self.fernbank_vehicles);
+            self.game.player.yaw = hud_yaw;
+            self.game.yaw = hud_yaw;
+        }
+    }
+    fn step_fernbank_open_world_modes(&mut self, dt_s: f32) {
+        use crate::fernbank_sports::{ActiveSport, Skate3Input, SportParticleKind, XTrickyInput};
+        use crate::fernbank_vehicles::VehicleVfxKind;
+        use crate::fernbank_zones::{FernbankZone, VoyagerHitFeedback, VoyagerTargetKind};
+        use foreplay_render::gaussian_causal_splats::CausalMaterialKind;
+
+        self.fernbank_zones.tick(dt_s);
+
+        // 1. Live CitySample Driving & Demolition Simulation (120 Hz + 4-wheel terrain + obstacle collision).
+        self.step_fernbank_driving(dt_s);
+        let rg_veh_pos = self.fernbank_vehicles.occupied.then_some(self.fernbank_vehicles.position);
+        let rg_veh_vel = self.fernbank_vehicles.occupied.then_some(self.fernbank_vehicles.velocity);
+        let rg_impact = self.fernbank_raingame.step_fixed_120hz(
+            dt_s,
+            self.game.player.position.to_array(),
+            rg_veh_pos,
+            rg_veh_vel,
+        );
+        if rg_impact > 0.0 && self.fernbank_vehicles.occupied {
+            self.fernbank_vehicles.velocity[0] *= 0.92;
+            self.fernbank_vehicles.velocity[2] *= 0.92;
+        }
+        for ev in self.fernbank_raingame.vfx_queue.iter().take(6) {
+            let origin = bevy_math::Vec3::from_array(ev.position);
+            let dir = bevy_math::Vec3::from_array(ev.velocity)
+                .try_normalize()
+                .unwrap_or(bevy_math::Vec3::Y);
+            self.renderer.spawn_fernbank_tracer_with_lifetime(
+                origin,
+                dir,
+                ev.color,
+                ev.lifetime_s,
+            );
         }
 
         // 2. Live 1:1 Voyager Tactical Arena (lean, ADS, auto-fire, ballistics, targets, drones).
@@ -1650,6 +2007,75 @@ impl View {
                         color,
                         ev.lifetime_s.clamp(0.08, 0.32),
                     );
+                }
+
+                // Per-wheel causal tire smoke, off-road dust/sand, hub sparks, and nitrous trails.
+                if self.fernbank_vehicles.occupied {
+                    let spec = self.fernbank_vehicles.archetype.spec();
+                    let veh_speed = bevy_math::Vec3::from_array(self.fernbank_vehicles.velocity)
+                        .with_y(0.0)
+                        .length();
+                    let veh_fwd = bevy_math::Vec3::from_array(self.fernbank_vehicles.forward_vec());
+                    for w in &self.fernbank_vehicles.wheels {
+                        if w.hub_spark_intensity > 0.15 {
+                            let p = bevy_math::Vec3::from_array(w.world_pos);
+                            self.renderer.spawn_fernbank_causal_splat(
+                                p,
+                                (-veh_fwd * 4.5) + bevy_math::Vec3::Y * 2.2,
+                                bevy_math::Vec3::splat(0.22),
+                                [3.1, 1.9, 0.45],
+                                0.85,
+                                CausalMaterialKind::Debris,
+                                0.12,
+                                0.08,
+                                0.45,
+                            );
+                        } else if w.grounded
+                            && (w.tire_smoke_intensity > 0.14
+                                || (self.fernbank_vehicles.external_offroad && veh_speed > 4.5))
+                        {
+                            let contact = bevy_math::Vec3::from_array(w.world_pos)
+                                - bevy_math::Vec3::Y * (spec.wheel_radius_m * 0.65);
+                            let tint = if self.fernbank_vehicles.external_offroad {
+                                [0.78, 0.66, 0.46]
+                            } else {
+                                [0.72, 0.74, 0.78]
+                            };
+                            let opacity = w
+                                .tire_smoke_intensity
+                                .max(if self.fernbank_vehicles.external_offroad {
+                                    (veh_speed / 24.0).clamp(0.22, 0.65)
+                                } else {
+                                    0.0
+                                });
+                            self.renderer.spawn_fernbank_causal_splat(
+                                contact,
+                                (-veh_fwd * (veh_speed * 0.18 + 1.2)) + bevy_math::Vec3::Y * 1.1,
+                                bevy_math::Vec3::splat(0.70 + opacity * 0.45),
+                                tint,
+                                (0.28 + opacity * 0.42).clamp(0.25, 0.72),
+                                CausalMaterialKind::Smoke,
+                                0.18,
+                                0.14,
+                                1.1,
+                            );
+                        }
+                    }
+                    if self.fernbank_vehicles.drivetrain.nitrous_active {
+                        let rear = bevy_math::Vec3::from_array(self.fernbank_vehicles.position)
+                            - veh_fwd * spec.half_extents[2];
+                        self.renderer.spawn_fernbank_causal_splat(
+                            rear,
+                            -veh_fwd * 8.0 + bevy_math::Vec3::Y * 0.5,
+                            bevy_math::Vec3::splat(0.55),
+                            [0.55, 1.45, 2.8],
+                            0.72,
+                            CausalMaterialKind::Smoke,
+                            0.14,
+                            0.10,
+                            0.42,
+                        );
+                    }
                 }
             }
 
@@ -2127,6 +2553,8 @@ impl View {
                     Box::new(crate::fernbank_vehicles::FernbankVehicleMode::new(
                         crate::fernbank_vehicles::VehicleArchetype::ApexGT,
                     ));
+                self.renderer.set_fernbank_driving_occupied(false);
+                self.renderer.clear_fernbank_causal_splats();
                 self.fernbank_sports =
                     Box::new(crate::fernbank_sports::FernbankSportsMode::new());
                 self.clear_fernbank_mode_inputs();
@@ -2626,18 +3054,51 @@ impl View {
                     self.jump_to_fernbank_zone(crate::fernbank_zones::FernbankZone::SkatePlaza);
                 }
                 KeyF if self.fernbank_live_gameplay() && self.fernbank_vehicles.occupied => {
+                    let car_pos = self.fernbank_vehicles.position;
+                    let right = self.fernbank_vehicles.right_vec();
                     let exit_pos = self.fernbank_vehicles.exit_vehicle();
-                    let floor_y =
-                        self.fernbank_effective_floor_at(exit_pos[0], exit_pos[2], exit_pos[1] + 4.0);
-                    let safe_y = if floor_y.is_finite() {
-                        exit_pos[1].max(floor_y)
+                    self.renderer.set_fernbank_driving_occupied(false);
+                    let mut chosen = exit_pos;
+                    let floor_l = self.fernbank_effective_floor_at(
+                        exit_pos[0],
+                        exit_pos[2],
+                        exit_pos[1] + 4.0,
+                    );
+                    let safe_l = if floor_l.is_finite() {
+                        exit_pos[1].max(floor_l)
                     } else {
                         exit_pos[1]
                     };
+                    if self.fernbank_vehicle_obstacle_blocked(exit_pos[0], safe_l, exit_pos[2], 0.45) {
+                        let alt = [
+                            car_pos[0] + right[0] * 2.6,
+                            exit_pos[1],
+                            car_pos[2] + right[2] * 2.6,
+                        ];
+                        let floor_r = self.fernbank_effective_floor_at(alt[0], alt[2], alt[1] + 4.0);
+                        if !self.fernbank_vehicle_obstacle_blocked(
+                            alt[0],
+                            if floor_r.is_finite() { alt[1].max(floor_r) } else { alt[1] },
+                            alt[2],
+                            0.45,
+                        ) {
+                            chosen = alt;
+                        }
+                    }
+                    let floor_y =
+                        self.fernbank_effective_floor_at(chosen[0], chosen[2], chosen[1] + 4.0);
+                    let safe_y = if floor_y.is_finite() {
+                        chosen[1].max(floor_y)
+                    } else {
+                        chosen[1]
+                    };
+                    let hud_yaw = Self::fernbank_vehicle_compass_yaw(&self.fernbank_vehicles);
                     self.game.player.position =
-                        bevy_math::Vec3::new(exit_pos[0], safe_y, exit_pos[2]);
+                        bevy_math::Vec3::new(chosen[0], safe_y, chosen[2]);
                     self.game.player.velocity = bevy_math::Vec3::ZERO;
                     self.game.player.mode = Mode::Grounded;
+                    self.game.player.yaw = hud_yaw;
+                    self.game.yaw = hud_yaw;
                     self.tell("Vehicle    /    Exited");
                 }
                 KeyF if self.fernbank_live_gameplay()
@@ -2651,10 +3112,24 @@ impl View {
                             .player
                             .position
                             .distance(bevy_math::Vec3::from_array(self.fernbank_vehicles.position))
-                            < 10.0) =>
+                            < 10.0
+                        || self
+                            .fernbank_raingame
+                            .take_flagged_traffic_car(self.game.player.position.to_array())
+                            .map(|(p, yaw)| {
+                                self.fernbank_vehicles.repair_and_reset();
+                                self.fernbank_vehicles.position = [p[0], p[1] + 0.35, p[2]];
+                                self.fernbank_vehicles.yaw_rad = yaw;
+                                true
+                            })
+                            .unwrap_or(false)) =>
                 {
                     self.fernbank_vehicles.enter_vehicle();
+                    self.renderer.set_fernbank_driving_occupied(true);
                     self.game.player.first_person = false;
+                    let hud_yaw = Self::fernbank_vehicle_compass_yaw(&self.fernbank_vehicles);
+                    self.game.player.yaw = hud_yaw;
+                    self.game.yaw = hud_yaw;
                     self.tell(format!(
                         "Vehicle    /    Driving {}",
                         self.fernbank_vehicles.archetype.display_name()
@@ -2982,7 +3457,7 @@ impl View {
                         self.tell("Mountain Flood Surge!");
                     }
                 }
-                KeyN if self.config.profile == AssetProfile::Fernbank => {
+                KeyM | KeyN if self.config.profile == AssetProfile::Fernbank => {
                     self.fernbank_show_zone_map = !self.fernbank_show_zone_map;
                     if self.fernbank_show_zone_map {
                         self.mouse_look_captured = false;
@@ -2990,6 +3465,26 @@ impl View {
                         self.voyager_trigger_held = false;
                         self.right_drag = false;
                     }
+                }
+                KeyE if self.fernbank_live_gameplay()
+                    && self.fernbank_zones.current_zone()
+                        == crate::fernbank_zones::FernbankZone::AegeanHarbor =>
+                {
+                    if let Some(name) = self
+                        .fernbank_raingame
+                        .interact_near(self.game.player.position.to_array())
+                    {
+                        self.tell(format!("Aegean Harbor    /    {name}"));
+                    }
+                }
+                KeyU if self.config.profile == AssetProfile::Fernbank
+                    && self.fernbank_zones.current_zone()
+                        == crate::fernbank_zones::FernbankZone::AegeanHarbor =>
+                {
+                    let count = self
+                        .fernbank_raingame
+                        .capture_evidence_photo(self.game.player.position.to_array());
+                    self.tell(format!("Casebook    /    Evidence Photo ({count}/5)"));
                 }
                 KeyU if self.config.profile == AssetProfile::Fernbank => {
                     if self.game.play.walking() {
@@ -3024,6 +3519,19 @@ impl View {
                     {
                         self.take_control();
                         self.tell(cue.hud_text());
+                    }
+                }
+                KeyG if self.fernbank_live_gameplay() => {
+                    let preset = self.fernbank_raingame.cycle_weather();
+                    self.tell(format!("Aegean Weather    /    {}", preset.label()));
+                }
+                KeyH if self.fernbank_live_gameplay() => {
+                    if self
+                        .fernbank_raingame
+                        .flag_down_nearest_traffic(self.game.player.position.to_array())
+                        .is_some()
+                    {
+                        self.tell("Raingame    /    Flagged down island car — press [F] to drive!");
                     }
                 }
                 ControlLeft | KeyC if self.config.profile == AssetProfile::Fernbank => {
@@ -3458,6 +3966,17 @@ impl View {
                     )?
                 };
                 self.renderer.link.filter(&self.game, &mut cmd);
+                if self.config.profile == AssetProfile::Fernbank
+                    && self.tour.is_none()
+                    && self.game.play.walking()
+                    && self.fernbank_vehicles.occupied
+                    && cmd.arrival.is_none()
+                {
+                    cmd.movement = [0.0, 0.0, 0.0];
+                    cmd.buttons &= !(foreplay_player::hyper::session::JUMP
+                        | foreplay_player::hyper::session::SPRINT
+                        | foreplay_player::hyper::session::CROUCH);
+                }
                 let pending = self.game.play.respawn_seconds().is_some();
                 let prev_player_y = self.game.player.position.y;
                 let was_grounded_on_analytical = if self.config.profile == AssetProfile::Fernbank
@@ -3529,8 +4048,8 @@ impl View {
                         self.fernbank_combat_pose.step(1.0 / 120.0);
                         self.fernbank_voyager_recoil =
                             (self.fernbank_voyager_recoil - (1.0 / 120.0) * 7.5).max(0.0);
-                        self.step_fernbank_environment(1.0 / 120.0);
                         self.step_fernbank_open_world_modes(1.0 / 120.0);
+                        self.step_fernbank_environment(1.0 / 120.0);
                         self.fernbank_ocean_transforms =
                             self.fernbank_ocean_school.step(1.0 / 120.0);
                         self.fernbank_sky_transforms = self.fernbank_sky_flock.step(1.0 / 120.0);
@@ -3907,7 +4426,13 @@ impl View {
             );
             let vehicle_data = self.fernbank_vehicles.build_live_vehicle_render_data();
             let voyager_boxes = self.fernbank_voyager.arena_prop_boxes();
-            let sports_meshes = self.fernbank_sports.export_all_world_prop_meshes();
+            let mut sports_meshes = self.fernbank_sports.export_all_world_prop_meshes();
+            if self.fernbank_zones.current_zone() == crate::fernbank_zones::FernbankZone::AegeanHarbor
+                || (self.game.player.position.x - crate::fernbank_raingame::RAINGAME_ISLAND_ORIGIN[0]).abs() < 260.0
+            {
+                sports_meshes.extend_from_slice(self.fernbank_raingame.static_prop_meshes());
+                sports_meshes.extend(self.fernbank_raingame.build_dynamic_meshes());
+            }
             self.renderer.set_fernbank_cooked_poses(
                 crate::hyper_draw::FernbankCookedPoseSnapshot {
                     vehicle_archetype: self.fernbank_vehicles.archetype,
@@ -3933,6 +4458,8 @@ impl View {
                     water_surface_y: self.game.water.map_or(0.0, |(_, h, _)| h),
                 },
             );
+            self.renderer
+                .set_fernbank_driving_occupied(self.fernbank_vehicles.occupied);
             self.renderer.update_fernbank_world_props(
                 &self.fernbank_waterfall_mesh,
                 self.fernbank_flood_pulse.surge_intensity(),
@@ -3946,6 +4473,7 @@ impl View {
                     .set_fernbank_hud_context(zone_label, mode_pill, cam_override);
             }
         } else {
+            self.renderer.set_fernbank_driving_occupied(false);
             self.renderer.clear_fernbank_enemies();
             self.renderer.clear_fernbank_world_props();
             self.renderer.actor.set_fernbank_combat_pose(None);
@@ -6250,6 +6778,131 @@ mod camera_control_tests {
         assert!(
             !fb.fernbank_show_zone_map,
             "clicking a Zone Map card must close the Zone Map"
+        );
+    }
+
+    #[test]
+    fn fernbank_gta_vi_driving_controls_terrain_collision_and_causal_field() {
+        use crate::fernbank_zones::FernbankZone;
+        let Some(mut fb) = open_showcase_view_with_flag("--fernbank") else {
+            return;
+        };
+
+        // 1. F8 enters vehicle & sets fernbank_driving_occupied on Renderer so 3P skating actor is skipped.
+        fb.keyboard(KeyCode::F8, true, false, None).expect("F8 down");
+        fb.keyboard(KeyCode::F8, false, false, None).expect("F8 up");
+        assert!(fb.fernbank_vehicles.occupied);
+        let (ref d, ref q, _fmt) = fb.scene_device.clone();
+        let target_tex = crate::hyper_draw::target(d, 1280, 720);
+        let audio_driver = foreplay_audio::CpalAudioDriver::new_virtual(48_000);
+        fb.draw(d, q, &target_tex, &audio_driver)
+            .expect("render while driving on F8");
+        assert!(
+            fb.renderer.is_fernbank_driving_occupied(),
+            "Renderer must hide standing 3P actor while driving"
+        );
+
+        // 2. W moves forward along chase camera forward vector.
+        let pos0 = fb.game.player.position;
+        let (eye0, target0, _) = fb
+            .fernbank_camera_override()
+            .expect("driving chase camera override");
+        let cam_fwd_xz = (target0 - eye0).with_y(0.0).normalize();
+        fb.keyboard(KeyCode::KeyW, true, false, None).expect("W down");
+        for _ in 0..45 {
+            fb.simulate(1. / 120.).expect("step W forward");
+        }
+        let disp_w = (fb.game.player.position - pos0).with_y(0.0).normalize();
+        assert!(
+            disp_w.dot(cam_fwd_xz) > 0.92,
+            "W must accelerate along chase-camera forward (disp={disp_w:?}, cam={cam_fwd_xz:?})"
+        );
+
+        // 3. A turns LEFT (+X) and D turns RIGHT (-X) without steering lock.
+        fb.keyboard(KeyCode::KeyA, true, false, None).expect("A left down");
+        for _ in 0..55 {
+            fb.simulate(1. / 120.).expect("step A left");
+        }
+        fb.keyboard(KeyCode::KeyA, false, false, None).expect("A left up");
+        let fwd_left = fb.fernbank_vehicles.forward_vec();
+        assert!(
+            fwd_left[0] > 0.18,
+            "A must turn vehicle LEFT toward +X (fwd={fwd_left:?})"
+        );
+
+        fb.keyboard(KeyCode::F8, true, false, None).expect("F8 reset down");
+        fb.keyboard(KeyCode::F8, false, false, None).expect("F8 reset up");
+        fb.keyboard(KeyCode::KeyW, true, false, None).expect("W down");
+        fb.keyboard(KeyCode::KeyD, true, false, None).expect("D right down");
+        for _ in 0..65 {
+            fb.simulate(1. / 120.).expect("step D right");
+        }
+        fb.keyboard(KeyCode::KeyD, false, false, None).expect("D right up");
+        fb.keyboard(KeyCode::KeyW, false, false, None).expect("W up");
+        let fwd_right = fb.fernbank_vehicles.forward_vec();
+        assert!(
+            fwd_right[0] < -0.18,
+            "D must turn vehicle RIGHT toward -X (fwd={fwd_right:?})"
+        );
+
+        // 4. Driving off-road on terrain + obstacle collision triggers crush, rebound, causal field, and trauma.
+        fb.jump_to_fernbank_zone(FernbankZone::CoastalBay);
+        let bay_pos = fb.game.player.position;
+        fb.fernbank_vehicles.repair_and_reset();
+        fb.fernbank_vehicles.position = [bay_pos.x, bay_pos.y + 0.55, bay_pos.z];
+        fb.fernbank_vehicles.enter_vehicle();
+        fb.keyboard(KeyCode::KeyW, true, false, None).expect("W coastal down");
+        let mut saw_terrain_tilt = false;
+        for _ in 0..55 {
+            fb.simulate(1. / 120.).expect("step coastal offroad driving");
+            if fb.fernbank_vehicles.pitch_rad.abs() > 1e-3 || fb.fernbank_vehicles.roll_rad.abs() > 1e-3 {
+                saw_terrain_tilt = true;
+            }
+        }
+        fb.keyboard(KeyCode::KeyW, false, false, None).expect("W coastal up");
+        assert!(
+            fb.fernbank_vehicles.external_offroad,
+            "CoastalBay terrain driving must mark offroad surface"
+        );
+        assert!(
+            saw_terrain_tilt || fb.fernbank_vehicles.external_wheel_ground_y.is_some(),
+            "offroad driving must consume 4-wheel terrain heights and respond to ground profile"
+        );
+        assert!(
+            fb.renderer.active_fernbank_causal_splats() > 0,
+            "offroad/drift driving must emit GPU causal field splats"
+        );
+
+        // Reset to F8 and slam Barrier 1 with W+Shift to verify impact shockwave + micro-realism trauma.
+        fb.keyboard(KeyCode::F8, true, false, None).expect("F8 down");
+        fb.keyboard(KeyCode::F8, false, false, None).expect("F8 up");
+        fb.keyboard(KeyCode::KeyW, true, false, None).expect("W slam down");
+        fb.keyboard(KeyCode::ShiftLeft, true, false, None).expect("Shift slam down");
+        for _ in 0..600 {
+            fb.simulate(1. / 120.).expect("step F8 crash");
+            if fb.fernbank_vehicles.damage.total_impacts > 0 {
+                break;
+            }
+        }
+        fb.keyboard(KeyCode::KeyW, false, false, None).expect("W slam up");
+        fb.keyboard(KeyCode::ShiftLeft, false, false, None).expect("Shift slam up");
+        assert!(fb.fernbank_vehicles.damage.total_impacts > 0);
+        assert!(fb.fernbank_vehicles.damage.front_crush_peak > 0.0);
+        assert!(
+            fb.renderer.active_fernbank_causal_splats() > 0 && fb.fernbank_micro.rage.camera_trauma > 0.0,
+            "vehicle crash must spawn causal shockwave splats and micro-realism camera trauma (splats={}, trauma={})",
+            fb.renderer.active_fernbank_causal_splats(),
+            fb.fernbank_micro.rage.camera_trauma
+        );
+
+        // 5. KeyF dismounts and restores standing 3P actor visibility on next draw.
+        fb.keyboard(KeyCode::KeyF, true, false, None).expect("KeyF exit down");
+        fb.keyboard(KeyCode::KeyF, false, false, None).expect("KeyF exit up");
+        fb.draw(d, q, &target_tex, &audio_driver)
+            .expect("render after dismount");
+        assert!(
+            !fb.renderer.is_fernbank_driving_occupied(),
+            "Renderer must restore standing 3P actor after KeyF dismount"
         );
     }
 }

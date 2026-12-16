@@ -203,6 +203,8 @@ pub mod material_kind {
     pub const EMISSIVE_TECH: f32 = 6.0;
     /// Translucent ballistic waterfall curtain sheet rendered by `waterfall_pipe`.
     pub const WATERFALL: f32 = 7.0;
+    /// Procedural Voronoi fractured volcanic basalt & mossy river stone (for `.fpm` & gorge rocks).
+    pub const BASALT_ROCK: f32 = 8.0;
 }
 
 /// Curated Fernbank cooked `FPSKIN01` `.fpa` and FluidFlux `FPUE5MSH` `.fpm` prop identifiers.
@@ -829,13 +831,13 @@ fn fluid_flux_material_defaults(
 ) -> Option<([f32; 3], f32, f32, f32)> {
     match id {
         CookedMeshId::FluidFluxRevealRock1 => {
-            Some(([0.34, 0.35, 0.33], 0.02, 0.78, material_kind::GENERIC_PBR))
+            Some(([0.16, 0.18, 0.16], 0.02, 0.72, material_kind::BASALT_ROCK))
         }
         CookedMeshId::FluidFluxRevealRock2 => {
-            Some(([0.38, 0.36, 0.33], 0.02, 0.80, material_kind::GENERIC_PBR))
+            Some(([0.18, 0.19, 0.16], 0.02, 0.75, material_kind::BASALT_ROCK))
         }
         CookedMeshId::FluidFluxRiverRock => {
-            Some(([0.28, 0.31, 0.33], 0.02, 0.52, material_kind::GENERIC_PBR))
+            Some(([0.13, 0.15, 0.16], 0.02, 0.34, material_kind::BASALT_ROCK))
         }
         CookedMeshId::FluidFluxBoat => Some(match material_id {
             27 => ([0.46, 0.28, 0.16], 0.04, 0.62, material_kind::GENERIC_PBR),
@@ -1498,56 +1500,46 @@ fn eval_basalt_rock(
     let tri_raw = pow(abs(Ng), vec3f(5.0));
     let tri_w = tri_raw / max(tri_raw.x + tri_raw.y + tri_raw.z, 1e-4);
 
-    // Domain-warp coordinates slightly so flat box faces never reveal straight grid seams.
-    let warp = (fbm3(P * 0.42) - 0.5) * 0.75;
-    let pw = P + vec3f(warp, warp * 0.6, -warp * 0.8);
+    // Strong 3D FBM domain warp breaks up flat box planes into natural craggy volcanic stone.
+    let warp_v = vec3f(
+        fbm3(P * 0.36 + vec3f(1.7, 0.0, 3.2)) - 0.5,
+        fbm3(P * 0.36 + vec3f(7.1, 4.3, 0.9)) - 0.5,
+        fbm3(P * 0.36 + vec3f(2.9, 8.5, 5.4)) - 0.5,
+    ) * 1.45;
+    let pw = P + warp_v;
 
-    // Macro columnar basalt fracture cells (vertically stretched on cliff flanks YZ/XY).
-    let mac_yz = voronoi_rock(vec2f(pw.y * 0.24, pw.z * 0.62));
-    let mac_xz = voronoi_rock(pw.xz * 0.52);
-    let mac_xy = voronoi_rock(vec2f(pw.x * 0.62, pw.y * 0.24));
+    // Subtle stratified basalt fracture veins (non-tiling) + organic multi-octave FBM relief.
+    let mac_yz = voronoi_rock(vec2f(pw.y * 0.32, pw.z * 0.72));
+    let mac_xz = voronoi_rock(pw.xz * 0.58);
+    let mac_xy = voronoi_rock(vec2f(pw.x * 0.72, pw.y * 0.32));
 
     let mac_crack = mac_yz.x * tri_w.x + mac_xz.x * tri_w.y + mac_xy.x * tri_w.z;
-    let mac_cell = mac_yz.w * tri_w.x + mac_xz.w * tri_w.y + mac_xy.w * tri_w.z;
+    let bevel_mac_yz = 1.0 - smoothstep(0.0, 0.14, mac_yz.x);
+    let bevel_mac_xz = 1.0 - smoothstep(0.0, 0.14, mac_xz.x);
+    let bevel_mac_xy = 1.0 - smoothstep(0.0, 0.14, mac_xy.x);
 
-    let bevel_mac_yz = 1.0 - smoothstep(0.0, 0.22, mac_yz.x);
-    let bevel_mac_xz = 1.0 - smoothstep(0.0, 0.22, mac_xz.x);
-    let bevel_mac_xy = 1.0 - smoothstep(0.0, 0.22, mac_xy.x);
+    let g_mac = vec3f(0.0, mac_yz.y * 0.32, mac_yz.z * 0.72) * (tri_w.x * bevel_mac_yz)
+              + vec3f(mac_xz.y * 0.58, 0.0, mac_xz.z * 0.58) * (tri_w.y * bevel_mac_xz)
+              + vec3f(mac_xy.y * 0.72, mac_xy.z * 0.32, 0.0) * (tri_w.z * bevel_mac_xy);
 
-    let g_mac = vec3f(0.0, mac_yz.y * 0.24, mac_yz.z * 0.62) * (tri_w.x * bevel_mac_yz)
-              + vec3f(mac_xz.y * 0.52, 0.0, mac_xz.z * 0.52) * (tri_w.y * bevel_mac_xz)
-              + vec3f(mac_xy.y * 0.62, mac_xy.z * 0.24, 0.0) * (tri_w.z * bevel_mac_xy);
-
-    // Medium fractured basalt chips & stratification ridges.
-    let mid_yz = voronoi_rock(vec2f(pw.y * 1.15, pw.z * 1.55) + 4.2);
-    let mid_xz = voronoi_rock(pw.xz * 1.45 + 7.1);
-    let mid_xy = voronoi_rock(vec2f(pw.x * 1.55, pw.y * 1.15) + 1.9);
-
-    let mid_crack = mid_yz.x * tri_w.x + mid_xz.x * tri_w.y + mid_xy.x * tri_w.z;
-    let bevel_mid_yz = 1.0 - smoothstep(0.0, 0.26, mid_yz.x);
-    let bevel_mid_xz = 1.0 - smoothstep(0.0, 0.26, mid_xz.x);
-    let bevel_mid_xy = 1.0 - smoothstep(0.0, 0.26, mid_xy.x);
-
-    let g_mid = vec3f(0.0, mid_yz.y * 1.15, mid_yz.z * 1.55) * (tri_w.x * bevel_mid_yz)
-              + vec3f(mid_xz.y * 1.45, 0.0, mid_xz.z * 1.45) * (tri_w.y * bevel_mid_xz)
-              + vec3f(mid_xy.y * 1.55, mid_xy.z * 1.15, 0.0) * (tri_w.z * bevel_mid_xy);
-
-    // High-frequency volcanic grain + mineral micro-bump.
-    let fbm_hi = triplanar_fbm_grad(P, tri_w, 4.8);
+    let fbm_macro = triplanar_fbm_grad(pw, tri_w, 0.75);
+    let fbm_mid = triplanar_fbm_grad(pw + vec3f(4.3, 1.9, 7.1), tri_w, 2.2);
+    let fbm_hi = triplanar_fbm_grad(P, tri_w, 5.6);
     let fbm_fine = fbm3(P * 14.5);
 
-    let grad_total = g_mac * 1.65 + g_mid * 0.72 + fbm_hi.xyz * 0.16;
+    let grad_total = g_mac * 0.30 + fbm_macro.xyz * 0.85 + fbm_mid.xyz * 0.45 + fbm_hi.xyz * 0.18;
     let grad_tan = grad_total - Ng * dot(grad_total, Ng);
     let cam_dist = length(u.eye_time.xyz - P);
     let bump_fade = 1.0 - smoothstep(65.0, 220.0, cam_dist);
-    var N = safe_normalize(Ng - grad_tan * (0.58 * bump_fade), Ng);
+    var N = safe_normalize(Ng - grad_tan * (0.55 * bump_fade), Ng);
 
-    // Crevice ambient occlusion + natural volcanic mineral tint variation.
-    let crack_ao = smoothstep(0.01, 0.14, mac_crack) * (0.68 + 0.32 * smoothstep(0.01, 0.16, mid_crack));
-    let mineral_tint = mix(vec3f(0.76, 0.79, 0.84), vec3f(1.22, 1.14, 1.06), mac_cell);
-    let strata = 0.88 + 0.24 * value_noise(vec2f(P.y * 1.85 + warp * 1.6, P.x * 0.15 + P.z * 0.15));
-    var albedo = base_albedo * mineral_tint * strata * (0.48 + 0.56 * crack_ao) * (0.82 + 0.36 * fbm_fine);
-    var roughness = clamp(base_rough + (0.5 - fbm_hi.w) * 0.20 + (1.0 - crack_ao) * 0.18, 0.14, 0.96);
+    // Natural organic volcanic mineral variation + crevice AO (without polygon mosaic outlines).
+    let crack_ao = 0.65 + 0.35 * smoothstep(0.01, 0.12, mac_crack);
+    let mineral_var = fbm3(pw * 0.48);
+    let mineral_tint = mix(vec3f(0.72, 0.75, 0.79), vec3f(1.18, 1.12, 1.04), mineral_var);
+    let strata = 0.86 + 0.28 * value_noise(vec2f(P.y * 1.95 + warp_v.x * 1.4, P.x * 0.14 + P.z * 0.14));
+    var albedo = base_albedo * mineral_tint * strata * crack_ao * (0.72 + 0.48 * fbm_macro.w) * (0.84 + 0.32 * fbm_fine);
+    var roughness = clamp(base_rough + (0.5 - fbm_hi.w) * 0.22 + (1.0 - crack_ao) * 0.16, 0.14, 0.96);
 
     // Lush mossy green lichen accumulation on upward-facing micro/macro normals (N.y > 0.45).
     let up_mask = smoothstep(0.45, 0.76, N.y);
@@ -1569,11 +1561,15 @@ fn eval_basalt_rock(
     // Smooth rock crevices slightly beneath soft moss cushions.
     N = safe_normalize(mix(N, Ng, moss_mask * 0.38), N);
 
-    // Wet dark mineral sheen near waterfall spray (y < 10 m, plunge proximity, or wet spillway).
-    let low_wet = 1.0 - smoothstep(5.5, 10.5, P.y);
-    let plunge_dist = length(P.xz - vec2f(147.0, -80.5));
+    // Wet dark mineral sheen near waterfall spray (supports both Fernbank overlook & fluid_flux sandbox).
+    let in_sandbox = length(P.xz) < 48.0;
+    let plunge_xz = select(vec2f(147.0, -80.5), vec2f(0.0, -6.68), in_sandbox);
+    let base_y_ref = select(2.5, 0.0, in_sandbox);
+    let rel_y = P.y - base_y_ref;
+    let low_wet = 1.0 - smoothstep(3.0, 8.0, rel_y);
+    let plunge_dist = length(P.xz - plunge_xz);
     let plunge_spray = (1.0 - smoothstep(6.5, 22.0, plunge_dist))
-                     * (1.0 - smoothstep(9.0, 25.0 + 9.0 * surge, P.y));
+                     * (1.0 - smoothstep(6.5, 23.0 + 9.0 * surge, rel_y));
     let base_wet = clamp((0.50 - base_rough) * 2.2, 0.0, 1.0);
     let wetness = clamp(
         max(max(low_wet, plunge_spray), base_wet)
@@ -1718,7 +1714,7 @@ fn eval_lagoon_water(
     time: f32,
     surge: f32,
 ) -> SurfaceEval {
-    // Plunge lagoon center [148.72, -78.56] & spillway flow.
+    // Plunge lagoon center [148.72, -78.56] & spillway flow (physical PBR olive-emerald, zero neon glow).
     let d_plunge = length(P.xz - vec2f(148.72, -78.56));
     let ring_wave = sin(d_plunge * 3.1 - time * (5.2 + 4.2 * surge)) * exp(-d_plunge * 0.065);
     let caust_a = fbm2(P.xz * 0.95 - vec2f(0.0, time * 1.35));
@@ -1733,12 +1729,13 @@ fn eval_lagoon_water(
 
     let impact_foam = (1.0 - smoothstep(2.5, 7.5 + 3.5 * surge, d_plunge))
                     * smoothstep(0.38, 0.72, caust_a + ring_wave * 0.35);
-    var albedo = mix(base_albedo * 0.85, vec3f(0.18, 0.92, 0.88), caustic * 0.55);
-    albedo = mix(albedo, vec3f(0.92, 0.98, 1.0), impact_foam * 0.72);
-    let roughness = mix(0.055, 0.42, impact_foam * 0.65);
-    let emissive = 0.24 + 0.35 * caustic + 0.25 * impact_foam + 0.12 * surge;
+    let deep_olive = vec3f(0.035, 0.165, 0.135);
+    let jade_caust = vec3f(0.085, 0.30, 0.25);
+    var albedo = mix(mix(deep_olive, base_albedo * 0.28, 0.25), jade_caust, caustic * 0.45);
+    albedo = mix(albedo, vec3f(0.88, 0.91, 0.92), impact_foam * 0.78);
+    let roughness = mix(0.045, 0.46, impact_foam * 0.72);
 
-    return SurfaceEval(albedo, N, roughness, 0.02, emissive, 0.0, vec3f(0.022), 0.0, vec3f(0.0));
+    return SurfaceEval(albedo, N, roughness, 0.0, 0.0, 0.0, vec3f(0.024), 0.0, vec3f(0.0));
 }
 
 fn shade_pbr_surface(
@@ -1763,10 +1760,10 @@ fn shade_pbr_surface(
     let kind = in.metal_emissive.z;
 
     let base_luma = dot(base_albedo, vec3f(0.299, 0.587, 0.114));
-    let is_basalt_rock = !is_cooked && (
+    let is_basalt_rock = (kind >= 7.5 && kind < 8.5) || (!is_cooked && (
         (kind >= 2.5 && kind < 3.5 && base_luma < 0.34 && base_metal < 0.07)
         || (kind < 0.5 && base_luma < 0.21 && base_metal < 0.075)
-    );
+    ));
     let is_lagoon = !is_cooked && (kind >= 5.5 && kind < 6.5)
         && base_rough < 0.16 && base_albedo.g > 0.45 && base_albedo.b > 0.45
         && base_albedo.r < 0.22 && base_emissive < 0.45;
@@ -1815,7 +1812,7 @@ fn shade_pbr_surface(
     }
 
     // Mikkelsen screen-space luminance micro-normal bump for cooked GPU textures.
-    if (is_cooked) {
+    if (is_cooked && !(kind >= 7.5 && kind < 8.5)) {
         let r1 = cross(dp_dy, surf.normal);
         let r2 = cross(surf.normal, dp_dx);
         let det = dot(dp_dx, r1);
@@ -1911,16 +1908,17 @@ fn vs_waterfall(in: VertexIn) -> VertexOut {
     let n = safe_normalize(in.normal, vec3f(0.0, 0.0, 1.0));
 
     var displaced = in.pos;
-    // Apply hydrodynamic curtain undulation only to waterfall sheets (kind >= 6.5), keeping zone beacons straight.
+    // Apply hydrodynamic 3D stream undulation & braided channel relief only to waterfall sheets (kind >= 6.5).
     if (in.metal_emissive.z >= 6.5) {
-        let fall_speed = 6.5 + 9.5 * surge;
+        let fall_speed = 5.5 + 8.5 * surge;
         let v = in.uv.y;
         let u_coord = in.uv.x;
         let edge_env = sin(clamp(u_coord, 0.0, 1.0) * PI);
-        let wave_a = sin(v * 15.0 - time * fall_speed + u_coord * 5.0);
-        let wave_b = cos(v * 27.0 - time * (fall_speed * 1.45) - u_coord * 9.0);
-        let amp = (0.06 + 0.16 * surge) * edge_env * smoothstep(0.02, 0.25, v);
-        displaced = in.pos + n * ((wave_a * 0.65 + wave_b * 0.35) * amp);
+        let wave_a = sin(v * 14.0 - time * fall_speed + u_coord * 5.0);
+        let wave_b = cos(v * 26.0 - time * (fall_speed * 1.45) - u_coord * 9.0);
+        let braid_bulge = (0.5 - 0.5 * cos(u_coord * 4.0 * 6.2831853)) * (0.20 + 0.14 * surge);
+        let amp = (0.06 + 0.14 * surge) * edge_env * smoothstep(0.02, 0.22, v);
+        displaced = in.pos + n * ((wave_a * 0.65 + wave_b * 0.35) * amp + braid_bulge * edge_env * smoothstep(0.03, 0.25, v));
     }
 
     let clip = u.view_proj * vec4f(displaced, 1.0);
@@ -1934,7 +1932,7 @@ fn fs_waterfall(in: VertexOut) -> @location(0) vec4f {
     let V = safe_normalize(u.eye_time.xyz - in.world_pos, vec3f(0.0, 0.0, 1.0));
     let L = safe_normalize(u.sun_surge.xyz, vec3f(0.4, 0.8, 0.4));
 
-    // Double-sided normal orientation so wingsuit fly-throughs behind the curtain shade cleanly.
+    // Double-sided normal orientation so fly-throughs behind the curtain shade cleanly.
     var N = safe_normalize(in.world_normal, vec3f(0.0, 0.0, 1.0));
     if (dot(N, V) < 0.0) {
         N = -N;
@@ -1962,109 +1960,139 @@ fn fs_waterfall(in: VertexOut) -> @location(0) vec4f {
     }
 
     let base_foam = clamp(in.metal_emissive.x, 0.0, 1.0);
-    let glint_boost = max(in.metal_emissive.y, 0.5);
+    let sun_rgb = u.sun_fog.rgb;
+    let sky_rgb = u.sky_meta.rgb;
+    // Physically normalize irradiance by PI to match shade_pbr_surface (zero neon HDR blow-out).
+    let sun_irrad = sun_rgb * (1.0 / PI);
 
-    // 1. Braided multi-stream channels so dark wet cliff rock peeks behind inter-stream gaps.
-    let flow_vel = 1.85 + 3.15 * surge;
-    let stretch_y = uv.y * (1.0 + 0.52 * uv.y);
-    let braid_warp = (fbm2(vec2f(uv.x * 4.5, uv.y * 2.2 - time * (flow_vel * 0.42))) - 0.5) * 0.16;
-    let stream_phase = (uv.x + braid_warp) * 4.5 * PI;
-    let braid_a = 0.5 + 0.5 * cos(stream_phase);
-    let braid_b = fbm2(vec2f(uv.x * 8.8 + 2.3, uv.y * 3.1 - time * (flow_vel * 0.68)));
+    // 1. Braided 4-6 turbulent falling water channels with deep transparent inter-stream gaps
+    //    so dark wet basalt cliff & SM_GroundRevealRock boulders show clearly behind the falls.
+    let flow_vel = 1.60 + 2.40 * surge;
+    let stretch_y = uv.y * (1.0 + 0.68 * uv.y);
+    let warp_n = fbm2(vec2f(uv.x * 4.8 + 1.3, stretch_y * 2.4 - time * (flow_vel * 0.42))) - 0.5;
+    let fine_warp = fbm2(vec2f(uv.x * 11.5 - 2.7, stretch_y * 5.2 - time * (flow_vel * 0.78))) - 0.5;
+    let u_w = uv.x + warp_n * 0.11 + fine_warp * 0.045;
 
-    let lip_merge = 1.0 - smoothstep(0.02, 0.18, uv.y);
-    let ledge_1 = exp(-pow((uv.y - 0.38) * 11.0, 2.0));
-    let ledge_2 = exp(-pow((uv.y - 0.71) * 10.0, 2.0));
-    let plunge_merge = smoothstep(0.74, 0.96, uv.y);
+    let braid_primary = 0.5 - 0.5 * cos(u_w * 4.0 * 6.2831853);
+    let braid_secondary = 0.5 + 0.5 * sin((u_w - 0.04) * 6.0 * 6.2831853 + warp_n * 3.2);
+    let braid_turb = fbm2(vec2f(uv.x * 10.5 + 2.3, stretch_y * 3.4 - time * (flow_vel * 0.64)));
 
-    let braid_raw = clamp(braid_a * 0.66 + braid_b * 0.48 - 0.12, 0.0, 1.0);
-    let stream_density = clamp(
-        smoothstep(0.16 - 0.12 * surge, 0.72, braid_raw)
-            + lip_merge * 0.78
-            + plunge_merge * 0.68
-            + (ledge_1 + ledge_2) * 0.38,
-        0.06,
+    // Carve natural upper-cascade gaps behind the two mossy crest splitter boulders (~0.29 and ~0.69).
+    let crest_split_gap = (
+        exp(-pow((uv.x - 0.29) * 10.5, 2.0))
+        + exp(-pow((uv.x - 0.69) * 10.5, 2.0))
+    ) * (1.0 - smoothstep(0.06, 0.44, uv.y));
+    let ledge_1 = exp(-pow((uv.y - 0.38) * 9.5, 2.0));
+    let ledge_2 = exp(-pow((uv.y - 0.71) * 9.0, 2.0));
+
+    let stream_raw = clamp(
+        braid_primary * 0.46
+            + braid_secondary * 0.28
+            + braid_turb * 0.42
+            + (ledge_1 + ledge_2) * 0.16 * braid_turb
+            + 0.14 * surge
+            - crest_split_gap * 0.46,
+        0.0,
         1.0,
     );
+    var stream_mask = smoothstep(0.32, 0.72, stream_raw);
 
-    // 2. Multi-layer accelerating whitewater foam streaks.
-    let uv_coarse = vec2f(uv.x * 8.0, stretch_y * 4.2 - time * flow_vel);
-    let uv_mid    = vec2f(uv.x * 18.0 + 3.1, stretch_y * 9.5 - time * (flow_vel * 1.48));
-    let uv_fine   = vec2f(uv.x * 40.0 - 1.7, stretch_y * 19.5 - time * (flow_vel * 2.25));
+    // Keep low-alpha radial plunge mist puffs (hyper_draw.rs) soft & cloud-like instead of striped.
+    let is_mist_puff = base_alpha < 0.70 && base_foam > 0.88;
+    if (is_mist_puff) {
+        let rad = length(uv * 2.0 - vec2f(1.0));
+        let puff_cloud = (1.0 - smoothstep(0.20, 0.98, rad)) * (0.55 + 0.45 * braid_turb);
+        stream_mask = puff_cloud;
+    }
+
+    // 2. Multi-layer accelerating whitewater foam streaks & droplet breakup.
+    let uv_coarse = vec2f(uv.x * 8.5, stretch_y * 4.4 - time * flow_vel);
+    let uv_mid    = vec2f(uv.x * 20.0 + 3.1, stretch_y * 10.5 - time * (flow_vel * 1.48));
+    let uv_fine   = vec2f(uv.x * 44.0 - 1.7, stretch_y * 21.0 - time * (flow_vel * 2.25));
 
     let streak_coarse = fbm2(uv_coarse);
     let streak_mid    = fbm2(uv_mid);
     let streak_fine   = value_noise(uv_fine);
 
-    // Finite-difference normal perturbation for sunlit ripples, braids & sparkles.
+    // Finite-difference normal perturbation for sunlit whitewater turbulence & stream ribs.
     let eps = 0.032;
     let h_u = fbm2(uv_mid + vec2f(eps, 0.0)) - streak_mid;
     let h_v = fbm2(uv_mid + vec2f(0.0, eps)) - streak_mid;
     let up_ref = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(N.y) > 0.94);
     let T = safe_normalize(cross(up_ref, N), vec3f(1.0, 0.0, 0.0));
     let B = safe_normalize(cross(N, T), vec3f(0.0, 1.0, 0.0));
-    let ripple_strength = 0.62 + 0.48 * surge;
-    let braid_slope = -sin(stream_phase) * 0.16;
-    let Np = safe_normalize(N + (T * (h_u + braid_slope) + B * h_v) * (ripple_strength * 4.5), N);
+    let ripple_strength = 0.58 + 0.42 * surge;
+    let braid_slope = -sin(u_w * 4.0 * 6.2831853) * 0.14;
+    let Np = safe_normalize(N + (T * (h_u + braid_slope) + B * h_v) * (ripple_strength * 4.2), N);
 
-    // Combine aerated foam layers: lip crest + shatter ledges + streaks + plunge boil.
-    let lip_crest = 1.0 - smoothstep(0.0, 0.15, uv.y);
-    let plunge_boil = smoothstep(0.68, 0.96, uv.y);
-    let streak_comb = streak_coarse * 0.48 + streak_mid * 0.34 + streak_fine * 0.18;
+    // Combine aerated foam cores: crest spill + rock-ledge shatter + turbulent foam streaks.
+    let lip_crest = 1.0 - smoothstep(0.02, 0.18, uv.y);
+    let streak_comb = streak_coarse * 0.46 + streak_mid * 0.34 + streak_fine * 0.20;
     let foam_mask = clamp(
-        smoothstep(0.32 - 0.16 * surge, 0.76, streak_comb + base_foam * 0.42 + (ledge_1 + ledge_2) * 0.32)
-            * stream_density
-            + lip_crest * 0.48
-            + plunge_boil * (0.52 + 0.25 * surge),
+        smoothstep(0.28 - 0.12 * surge, 0.72, streak_comb + base_foam * 0.36 + (ledge_1 + ledge_2) * 0.28 + lip_crest * 0.24)
+            * (0.35 + 0.65 * stream_mask)
+            + select(0.0, 0.85, is_mist_puff),
         0.0,
         1.0,
     );
 
-    // 3. Intense backlit turquoise-emerald subsurface scattering (SSS) + deep coastal water core.
-    let water_deep = vec3f(0.03, 0.31, 0.39);
-    let water_jade = vec3f(0.10, 0.78, 0.72);
-    let sss_dir = safe_normalize(-L + Np * 0.46, -L);
-    let sss_trans = pow(max(dot(V, sss_dir), 0.0), 2.5) * (0.55 + 0.45 * (1.0 - foam_mask * 0.55));
+    // 3. Real sunlit aerated whitewater shading (directional sunlight + cool sky ambient +
+    //    subtle subsurface turquoise ONLY in thin aerated stream edges; max linear albedo ~0.92).
     let ndotl = max(dot(Np, L), 0.0);
-    let sun_rgb = u.sun_fog.rgb;
-    let sky_rgb = u.sky_meta.rgb;
+    let wrap_ndotl = clamp(dot(Np, L) * 0.5 + 0.5, 0.0, 1.0);
+    let ndotv = max(dot(Np, V), 1e-4);
+    let sky_amb = mix(vec3f(0.08, 0.11, 0.13), sky_rgb * 0.44, 0.5 + 0.5 * Np.y);
 
-    var water_rgb = mix(water_deep, water_jade, 0.38 + 0.48 * streak_coarse);
-    water_rgb = water_rgb * (sky_rgb * 0.65 + sun_rgb * (0.30 + 0.56 * ndotl))
-              + water_jade * sun_rgb * (1.15 * sss_trans);
+    // Deep slate-emerald water core & subtle turquoise SSS strictly on thin translucent fringes.
+    let core_deep = vec3f(0.05, 0.15, 0.16);
+    let core_thin = vec3f(0.13, 0.38, 0.39);
+    let thin_edge = stream_mask * (1.0 - smoothstep(0.42, 0.88, foam_mask)) * (1.0 - stream_mask * 0.45);
+    let sss_dir = safe_normalize(-L + Np * 0.35, -L);
+    let sss_trans = pow(max(dot(V, sss_dir), 0.0), 3.0);
 
-    // Bright aerated whitewater foam lit by sun + cool sky shadow.
-    let foam_tint = mix(vec3f(0.84, 0.94, 0.99), vec3f(1.0, 0.99, 0.97), clamp(ndotl + 0.25, 0.0, 1.0));
-    let foam_rgb = foam_tint * (sky_rgb * 0.56 + sun_rgb * (0.48 + 0.68 * ndotl));
+    var water_rgb = mix(core_deep, core_thin, streak_coarse * 0.65)
+                  * (sky_amb + sun_irrad * (0.20 + 0.80 * ndotl));
+    water_rgb += vec3f(0.10, 0.34, 0.34) * sun_irrad * (thin_edge * (0.16 + 0.62 * sss_trans));
+
+    // Sunlit aerated whitewater foam (max linear albedo <= 0.92, zero neon emissive).
+    let foam_albedo = mix(
+        vec3f(0.74, 0.80, 0.83),
+        vec3f(0.90, 0.92, 0.91),
+        smoothstep(0.35, 0.92, foam_mask),
+    );
+    let foam_rgb = foam_albedo * (sky_amb * 1.15 + sun_irrad * (0.16 * wrap_ndotl + 0.94 * ndotl));
 
     var color = mix(water_rgb, foam_rgb, foam_mask);
 
-    // 4. Volumetric mist halo billowing at the plunge base.
-    let mist_zone = smoothstep(0.66, 0.98, uv.y);
-    let mist_billow = fbm2(vec2f(uv.x * 5.2 + time * 0.18, uv.y * 3.4 - time * 0.58));
-    let mie_mist = pow(max(dot(-V, L), 0.0), 3.0);
-    let mist_rgb = sky_rgb * 0.72 + sun_rgb * (0.42 + 0.58 * mie_mist) + vec3f(0.06, 0.16, 0.18);
-    color = mix(color, mist_rgb, mist_zone * mist_billow * (0.58 + 0.24 * surge));
-
-    // Normal-perturbed sunlit specular sparkles & Fresnel sky glint.
+    // Subtle sunlit specular highlights on wet droplets & restrained Fresnel sky reflection.
     let H = safe_normalize(L + V, Np);
     let ndoth = max(dot(Np, H), 0.0);
-    let ndotv = max(dot(Np, V), 1e-4);
-    let spec_broad = pow(ndoth, 48.0) * 0.90;
-    let sparkle = pow(ndoth, 220.0) * smoothstep(0.45, 0.88, streak_fine) * 4.8 * glint_boost;
-    let fresnel = pow(clamp(1.0 - ndotv, 0.0, 1.0), 4.0);
-    color += sun_rgb * (spec_broad + sparkle) + sky_rgb * (0.44 * fresnel);
+    let spec_broad = pow(ndoth, 48.0) * 0.22 * ndotl;
+    let sparkle = pow(ndoth, 190.0) * smoothstep(0.55, 0.92, streak_fine) * 0.72 * ndotl;
+    let fresnel = 0.02 + 0.98 * pow(clamp(1.0 - ndotv, 0.0, 1.0), 5.0);
+    color += sun_irrad * (spec_broad + sparkle) + sky_rgb * (0.15 * fresnel * (1.0 - foam_mask * 0.75));
 
-    // Soft lateral edge fade + inter-stream gap transparency + aerated plunge-pool mist fade.
-    let edge_fade = smoothstep(0.0, 0.13, uv.x) * (1.0 - smoothstep(0.87, 1.0, uv.x));
-    let top_fade = smoothstep(0.0, 0.03, uv.y);
-    let mist_base_fade = 1.0 - smoothstep(0.84, 1.0, uv.y);
-    let stream_alpha = mix(0.24, 1.0, stream_density);
+    // Blend bottom plunge zone softly toward sunlit whitewater mist before alpha fades to 0.0.
+    let mist_zone = smoothstep(0.68, 0.98, uv.y);
+    let mist_billow = fbm2(vec2f(uv.x * 5.2 + time * 0.18, uv.y * 3.4 - time * 0.58));
+    let mist_albedo = vec3f(0.84, 0.88, 0.90);
+    let mist_rgb = mist_albedo * (sky_amb * 1.18 + sun_irrad * (0.28 + 0.65 * wrap_ndotl));
+    color = mix(color, mist_rgb, mist_zone * mist_billow * 0.45);
+
+    // 4. Feather top crest, side edges, and bottom plunge impact smoothly to 0.0 alpha
+    //    (zero hard rectangular border + full transparency in inter-stream gaps).
+    let edge_noise = (fbm2(vec2f(uv.x * 14.0, stretch_y * 6.0 - time * flow_vel)) - 0.5) * 0.10;
+    let edge_x = smoothstep(0.0, 0.16, uv.x + edge_noise)
+               * (1.0 - smoothstep(0.84, 1.0, uv.x + edge_noise))
+               * smoothstep(0.0, 0.03, uv.x)
+               * (1.0 - smoothstep(0.97, 1.0, uv.x));
+    let top_fade = select(smoothstep(0.0, 0.04, uv.y), smoothstep(0.0, 0.22, uv.y), is_mist_puff);
+    let bottom_fade = 1.0 - smoothstep(0.76, 0.99, uv.y);
+    let body_density = mix(0.45, 0.96, foam_mask);
     let alpha = clamp(
-        base_alpha * edge_fade * top_fade * (0.28 + 0.72 * mist_base_fade)
-            * stream_alpha * (0.44 + 0.46 * foam_mask + 0.18 * surge),
+        base_alpha * edge_x * top_fade * bottom_fade * stream_mask * body_density,
         0.0,
-        0.95,
+        0.94,
     );
     if (alpha < 0.004) {
         discard;
@@ -2734,6 +2762,12 @@ impl FernbankWorldPropsPass {
     #[inline]
     pub fn opaque_vertex_count(&self) -> usize {
         self.opaque_verts.len()
+    }
+
+    /// Read-only slice of staged opaque prop vertices queued for this frame.
+    #[inline]
+    pub fn opaque_vertices(&self) -> &[PropVertex] {
+        &self.opaque_verts
     }
 
     /// Number of staged translucent waterfall vertices queued for this frame.

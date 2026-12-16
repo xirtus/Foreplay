@@ -2,44 +2,51 @@
 //! GPU Particle-Physics Fluid Solver (`FluidParticlesGpu`, `MPL-2.0`).
 //!
 //! Hardware `wgpu 30` Apple Silicon Metal / Vulkan / WebGPU compute simulation of up to
-//! `8,192+` ballistic water droplets, billowing waterfall mist plumes, coastal surf spray,
-//! and player wading splash particles:
+//! `24,576+` ballistic water droplets, aerated waterfall sheet streams, rock-ledge shatter spray,
+//! billowing volumetric waterfall mist plumes, lacy coastal surf foam, and player wading splash:
 //!
 //! - **64-Byte GPU-Aligned [`FluidParticle`]**: `pos_age`, `vel_size`, `color_alpha`,
-//!   `kind_seed` (`WaterfallMist`, `PlungeSpray`, `SurfFoam`, `WadeSplash`).
+//!   `kind_seed` (`WaterfallMist`, `PlungeSpray`, `SurfFoam`, `WadeSplash`, `WaterfallStream`).
 //! - **Pure-ALU 3D Divergence-Free Curl-Noise Turbulence (`∇ · (∇ × Ψ) ≡ 0`)**: two-octave
 //!   analytic vector-potential curl makes waterfall mist plumes and surf spindrift billow
 //!   organically with zero 3D texture lookups.
+//! - **Mid-Fall Rock-Ledge Capsule Collision + Shatter/Mist Burst**: up to `3` rock-ledge
+//!   colliders along the waterfall drop deflect fast-falling parcels outward, shatter them into
+//!   finer high-velocity droplets, and spawn billowing mist turbulence.
 //! - **Ballistic Gravity + Analytic Exponential Aerodynamic Drag**: `-9.81 m/s²` gravity for
-//!   droplets/spray, gentle buoyant updraft for billowing mist, wind advection, and
+//!   streams/droplets, gentle buoyant updraft for billowing mist, wind advection, and
 //!   unconditionally stable exponential drag.
-//! - **Plunge-Pool / Sea-Level Bounce & Radial Mist Expansion**: particles impacting
-//!   `water_level_y` rebound with configurable restitution, expand radially outward across the
-//!   water surface, and billow in radius.
-//! - **Deterministic Emitter Respawn**: expired particles recycle deterministically across
-//!   configured emitters ([`FluidEmitterKind::WaterfallCrest`],
-//!   [`FluidEmitterKind::LedgeImpact`], [`FluidEmitterKind::PlungePoolBoil`],
-//!   [`FluidEmitterKind::SurfRoller`], [`FluidEmitterKind::WadeSplash`]) and compact alive
-//!   indices into a 16-byte [`GpuFluidIndirectArgs`] buffer ready for instanced billboard draws.
+//! - **Plunge-Pool / Sea-Level Slam Eruption & Radial Mist Expansion**: high-speed waterfall
+//!   parcels slamming into `water_level_y` erupt into billowing `WaterfallMist` clouds and radial
+//!   whitewater crown spray.
+//! - **Deterministic Weighted Emitter Respawn + Workgroup Compaction**: expired particles recycle
+//!   deterministically across configured emitters ([`FluidEmitterKind::WaterfallCrest`],
+//!   [`FluidEmitterKind::WaterfallSheetStream`], [`FluidEmitterKind::LedgeImpact`],
+//!   [`FluidEmitterKind::PlungePoolBoil`], [`FluidEmitterKind::SurfRoller`],
+//!   [`FluidEmitterKind::WadeSplash`], [`FluidEmitterKind::FloodRapids`]) and compact alive indices
+//!   via shared-memory workgroup atomics into [`GpuFluidIndirectArgs`].
 //! - **Zero-Readback GPU Indirect Billboard Draw Pass** ([`FluidParticlesRenderPass`]):
 //!   renders all living compacted GPU particles directly via `draw_indirect` (`6` quad
 //!   vertices × `alive_count` instances) into `Rgba16Float` HDR + `Depth32Float` with
-//!   volumetric forward-scattered `WaterfallMist`, sunlit specular-glint `PlungeSpray` /
-//!   `WadeSplash` droplets, and frothy `SurfFoam`.
+//!   volumetric daylight `WaterfallMist`, velocity-stretched aerodynamic `WaterfallStream` /
+//!   `PlungeSpray` / `WadeSplash` foam filaments, and lacy cellular `SurfFoam`.
 
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
 use crate::wgpu_backend::RenderHardwareError;
 
-/// Default particle count simulated per dispatch (`8,192`).
-pub const DEFAULT_FLUID_PARTICLE_COUNT: u32 = 8_192;
+/// Default particle count simulated per dispatch (`24,576`).
+pub const DEFAULT_FLUID_PARTICLE_COUNT: u32 = 24_576;
 
 /// Exact byte stride of [`FluidParticle`] (`64` bytes = 1 GPU cache line).
 pub const FLUID_PARTICLE_STRIDE_BYTES: usize = 64;
 
 /// Maximum number of configured fluid particle emitters bound in the emitter storage buffer.
 pub const MAX_FLUID_EMITTERS: usize = 64;
+
+/// Maximum number of mid-fall waterfall rock-ledge colliders bound in [`GpuFluidParticlesUniforms`].
+pub const MAX_FLUID_ROCK_LEDGES: usize = 3;
 
 /// Compute workgroup size along X (`64` threads per workgroup).
 pub const FLUID_PARTICLE_WORKGROUP_SIZE: u32 = 64;
@@ -49,6 +56,9 @@ pub const FLUID_PARTICLE_FLAG_IMPACTED_WATER: u32 = 1 << 16;
 
 /// Bit flag in [`FluidParticle::kind_seed`]`[3]` indicating the particle is currently alive.
 pub const FLUID_PARTICLE_FLAG_ALIVE: u32 = 1 << 17;
+
+/// Bit flag in [`FluidParticle::kind_seed`]`[3]` indicating rock-ledge impact shatter occurred.
+pub const FLUID_PARTICLE_FLAG_IMPACTED_LEDGE: u32 = 1 << 18;
 
 /// Bitmask for extracting the 16-bit lifetime (in milliseconds) from `kind_seed[3]`.
 const LIFE_MS_MASK: u32 = 0xFFFF;
@@ -66,10 +76,12 @@ pub enum FluidParticleKind {
     WaterfallMist = 0,
     /// High-speed ballistic waterfall droplet / plunge spray rebounding off rock & water.
     PlungeSpray = 1,
-    /// Wind-whipped breaking wave spindrift and coastal surf foam aerosol.
+    /// Wind-whipped breaking wave spindrift and lacy coastal surf foam aerosol.
     SurfFoam = 2,
     /// Crisp ballistic wading/swimming splash droplets around the player.
     WadeSplash = 3,
+    /// Dense, velocity-stretched aerated waterfall stream filament pouring off a cliff spillway.
+    WaterfallStream = 4,
 }
 
 impl FluidParticleKind {
@@ -82,6 +94,7 @@ impl FluidParticleKind {
             1 => Self::PlungeSpray,
             2 => Self::SurfFoam,
             3 => Self::WadeSplash,
+            4 => Self::WaterfallStream,
             _ => Self::WaterfallMist,
         }
     }
@@ -104,6 +117,8 @@ pub enum FluidEmitterKind {
     WadeSplash = 4,
     /// Steep mountain flood rapids / spillway bore emitter churning directional spray & mist.
     FloodRapids = 5,
+    /// Dense continuous multi-stream waterfall sheet emitter pouring aerated water curtains.
+    WaterfallSheetStream = 6,
 }
 
 /// 64-byte GPU-aligned fluid particle record (`bytemuck::Pod`, zero padding).
@@ -247,6 +262,13 @@ impl FluidParticle {
         (self.kind_seed[3] & FLUID_PARTICLE_FLAG_IMPACTED_WATER) != 0
     }
 
+    /// Returns `true` if the particle has collided with a mid-fall waterfall rock ledge.
+    #[inline]
+    #[must_use]
+    pub const fn has_impacted_ledge(&self) -> bool {
+        (self.kind_seed[3] & FLUID_PARTICLE_FLAG_IMPACTED_LEDGE) != 0
+    }
+
     /// Returns `true` if the particle is marked alive on the GPU.
     #[inline]
     #[must_use]
@@ -312,12 +334,48 @@ impl FluidParticleEmitter {
                 lip_half_extent[0],
                 lip_half_extent[1],
                 lip_half_extent[2],
-                (speed_mps * 0.35).max(0.4),
+                (speed_mps * 0.65).max(2.2),
             ],
-            size_life_bias: [0.14, 1.4, 2.8, 1.0 - mist_fraction.clamp(0.0, 1.0)],
+            size_life_bias: [0.22, 2.4, 4.0, 1.0 - mist_fraction.clamp(0.0, 1.0)],
             flags: [
                 FluidEmitterKind::WaterfallCrest as u32,
                 FluidParticleKind::PlungeSpray as u32,
+                FluidParticleKind::WaterfallMist as u32,
+                1,
+            ],
+        }
+    }
+
+    /// Create a high-density continuous multi-stream waterfall curtain emitter pouring aerated
+    /// water filaments & droplets (`min_speed_mps..max_speed_mps`, e.g. `2.0..12.0 m/s`) from a
+    /// river spillway lip.
+    #[must_use]
+    pub fn waterfall_sheet_stream(
+        origin: [f32; 3],
+        lip_half_extent: [f32; 3],
+        flow_dir: [f32; 3],
+        min_speed_mps: f32,
+        max_speed_mps: f32,
+        scatter_radius_m: f32,
+    ) -> Self {
+        let dir = normalize_or(flow_dir, [0.42, -0.90, 0.0]);
+        let min_s = min_speed_mps.max(0.5);
+        let max_s = max_speed_mps.max(min_s + 0.5);
+        let mean_s = 0.5 * (min_s + max_s);
+        let half_span = 0.5 * (max_s - min_s);
+        Self {
+            origin_radius: [origin[0], origin[1], origin[2], scatter_radius_m.max(0.08)],
+            dir_speed: [dir[0], dir[1], dir[2], mean_s],
+            extent_spread: [
+                lip_half_extent[0],
+                lip_half_extent[1],
+                lip_half_extent[2],
+                half_span.max(1.5),
+            ],
+            size_life_bias: [0.24, 2.6, 4.4, 0.84],
+            flags: [
+                FluidEmitterKind::WaterfallSheetStream as u32,
+                FluidParticleKind::WaterfallStream as u32,
                 FluidParticleKind::WaterfallMist as u32,
                 1,
             ],
@@ -341,9 +399,9 @@ impl FluidParticleEmitter {
                 ledge_half_extent[0],
                 ledge_half_extent[1],
                 ledge_half_extent[2],
-                (rebound_speed_mps * 0.45).max(0.5),
+                (rebound_speed_mps * 0.48).max(0.6),
             ],
-            size_life_bias: [0.22, 1.2, 2.6, 0.55],
+            size_life_bias: [0.34, 1.8, 3.4, 0.48],
             flags: [
                 FluidEmitterKind::LedgeImpact as u32,
                 FluidParticleKind::WaterfallMist as u32,
@@ -364,8 +422,8 @@ impl FluidParticleEmitter {
         Self {
             origin_radius: [origin[0], origin[1], origin[2], boil_radius_m.max(0.25)],
             dir_speed: [0.0, 1.0, 0.0, updraft_speed_mps.max(0.2)],
-            extent_spread: [0.0, 0.0, 0.0, (updraft_speed_mps * 0.5).max(0.8)],
-            size_life_bias: [0.32, 1.6, 3.4, mist_fraction.clamp(0.0, 1.0)],
+            extent_spread: [0.0, 0.0, 0.0, (updraft_speed_mps * 0.72).max(1.25)],
+            size_life_bias: [0.56, 1.8, 4.6, mist_fraction.clamp(0.0, 1.0)],
             flags: [
                 FluidEmitterKind::PlungePoolBoil as u32,
                 FluidParticleKind::WaterfallMist as u32,
@@ -470,7 +528,7 @@ impl FluidParticleEmitter {
 /// Physical simulation parameters for [`FluidParticlesGpu`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FluidParticlesConfig {
-    /// Total number of simulated GPU particles (default `8_192`).
+    /// Total number of simulated GPU particles (default `24_576`).
     pub particle_count: u32,
     /// Vertical gravitational acceleration in `m/s²` (default `-9.81`).
     pub gravity: f32,
@@ -522,32 +580,174 @@ impl Default for FluidParticlesConfig {
 /// `NS_FluxFoam`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FluidParticlesNiagaraParams {
-    /// Maximum expanding waterfall mist billboard radius in meters (default `3.8`).
+    /// Maximum expanding waterfall mist billboard radius in meters (default `3.6`).
     pub mist_max_radius_m: f32,
 }
 
 impl Default for FluidParticlesNiagaraParams {
     fn default() -> Self {
         Self {
-            mist_max_radius_m: 3.8,
+            mist_max_radius_m: 3.6,
         }
     }
 }
 
-impl FluidParticlesConfig {
-    /// Pack config, Niagara mist parameters, and step delta into 80-byte
-    /// [`GpuFluidParticlesUniforms`].
+/// World-space rock-ledge collision shelf along a waterfall drop.
+///
+/// Evaluated in `cs_step_fluid_particles` as a horizontal capsule shelf centered at `center`
+/// extending `[-half_width_m, +half_width_m]` laterally perpendicular to `outward_normal` with
+/// collision radius `radius_m` (`<= 0.0` disables the slot).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FluidRockLedgeCollider {
+    /// World-space center `[x, y, z]` of the protruding cliff ledge (m).
+    pub center: [f32; 3],
+    /// Capsule cross-section radius in meters (`<= 0.0` disables this collider).
+    pub radius_m: f32,
+    /// Normalized outward deflection direction `[nx, ny, nz]`.
+    pub outward_normal: [f32; 3],
+    /// Lateral half-width along the cliff face in meters.
+    pub half_width_m: f32,
+}
+
+impl FluidRockLedgeCollider {
+    /// Construct an active rock-ledge capsule collider.
     #[must_use]
-    pub fn to_gpu_uniforms_with(
+    pub fn new(
+        center: [f32; 3],
+        radius_m: f32,
+        outward_normal: [f32; 3],
+        half_width_m: f32,
+    ) -> Self {
+        let normal = normalize_or(outward_normal, [0.0, 0.45, 0.89]);
+        Self {
+            center,
+            radius_m: radius_m.max(0.05),
+            outward_normal: normal,
+            half_width_m: half_width_m.max(0.25),
+        }
+    }
+
+    #[inline]
+    fn to_gpu_pair(self) -> ([f32; 4], [f32; 4]) {
+        let normal = normalize_or(self.outward_normal, [0.0, 0.45, 0.89]);
+        (
+            [self.center[0], self.center[1], self.center[2], self.radius_m.max(0.0)],
+            [normal[0], normal[1], normal[2], self.half_width_m.max(0.0)],
+        )
+    }
+}
+
+/// Automatically derive up to `3` rock-ledge collision shelves from configured emitters.
+///
+/// Uses explicit enabled [`FluidEmitterKind::LedgeImpact`] emitters first; if none are present
+/// and a waterfall lip emitter (`WaterfallCrest` or `WaterfallSheetStream`) sits `> 3.5 m` above
+/// `water_level_y`, generates two analytical ballistic ledges at `38%` and `71%` of the drop.
+#[must_use]
+pub fn derive_rock_ledges_from_emitters(
+    emitters: &[FluidParticleEmitter],
+    water_level_y: f32,
+) -> [FluidRockLedgeCollider; MAX_FLUID_ROCK_LEDGES] {
+    let mut out = [FluidRockLedgeCollider::default(); MAX_FLUID_ROCK_LEDGES];
+    let mut count = 0usize;
+
+    for em in emitters {
+        if !em.is_enabled() || em.flags[0] != FluidEmitterKind::LedgeImpact as u32 {
+            continue;
+        }
+        let ext = em.extent_spread;
+        let ext_len = (ext[0] * ext[0] + ext[1] * ext[1] + ext[2] * ext[2]).sqrt();
+        let half_w = ext_len.max(em.origin_radius[3]).max(1.4);
+        let radius = (em.origin_radius[3] * 1.15).clamp(0.75, 1.85);
+        let normal = normalize_or(
+            [em.dir_speed[0], em.dir_speed[1].max(0.28), em.dir_speed[2]],
+            [0.0, 0.45, 0.89],
+        );
+        out[count] = FluidRockLedgeCollider::new(
+            [em.origin_radius[0], em.origin_radius[1], em.origin_radius[2]],
+            radius,
+            normal,
+            half_w,
+        );
+        count += 1;
+        if count >= MAX_FLUID_ROCK_LEDGES {
+            return out;
+        }
+    }
+
+    if count == 0 {
+        for em in emitters {
+            if !em.is_enabled() {
+                continue;
+            }
+            let ek = em.flags[0];
+            if ek != FluidEmitterKind::WaterfallCrest as u32
+                && ek != FluidEmitterKind::WaterfallSheetStream as u32
+            {
+                continue;
+            }
+            let lip_y = em.origin_radius[1];
+            let drop_h = lip_y - water_level_y;
+            if drop_h <= 3.5 {
+                continue;
+            }
+            let fall_t = (2.0 * drop_h / 9.81).sqrt();
+            let dir = normalize_or(
+                [em.dir_speed[0], em.dir_speed[1], em.dir_speed[2]],
+                [0.42, -0.90, 0.0],
+            );
+            let horiz_dir = normalize_or([dir[0], 0.0, dir[2]], [1.0, 0.0, 0.0]);
+            let v_lip = em.dir_speed[3].max(1.5);
+            let v_horiz = (horiz_dir[0] * dir[0] + horiz_dir[2] * dir[2]) * v_lip;
+            let v_vert0 = -dir[1] * v_lip;
+            let ext = em.extent_spread;
+            let half_w = (ext[0] * ext[0] + ext[2] * ext[2]).sqrt().max(1.6);
+
+            for (tier, frac) in [(0usize, 0.38_f32), (1usize, 0.71_f32)] {
+                let t = frac * fall_t;
+                let y = (lip_y - v_vert0 * t - 0.5 * 9.81 * t * t).max(water_level_y + 0.9);
+                let horiz_dist = (v_horiz * t).max(0.2);
+                let cx = em.origin_radius[0] + horiz_dir[0] * horiz_dist;
+                let cz = em.origin_radius[2] + horiz_dir[2] * horiz_dist;
+                let out_n = normalize_or(
+                    [horiz_dir[0] * 0.85, 0.45, horiz_dir[2] * 0.85],
+                    [0.0, 0.45, 0.89],
+                );
+                out[tier] = FluidRockLedgeCollider::new(
+                    [cx, y, cz],
+                    0.85 + 0.18 * (tier as f32),
+                    out_n,
+                    half_w * (0.62 + 0.14 * (tier as f32)),
+                );
+            }
+            break;
+        }
+    }
+
+    out
+}
+
+impl FluidParticlesConfig {
+    /// Pack config, Niagara mist parameters, step delta, and explicit rock-ledge colliders into
+    /// 176-byte [`GpuFluidParticlesUniforms`].
+    #[must_use]
+    pub fn to_gpu_uniforms_with_ledges(
         &self,
         emitter_count: u32,
         step_counter: u32,
         dt: f32,
         elapsed_time_s: f32,
         niagara: &FluidParticlesNiagaraParams,
+        ledges: &[FluidRockLedgeCollider; MAX_FLUID_ROCK_LEDGES],
     ) -> GpuFluidParticlesUniforms {
         let count = self.particle_count.max(1);
         let flags = u32::from(self.respawn_enabled);
+        let mut ledge_centers_radius = [[0.0_f32; 4]; MAX_FLUID_ROCK_LEDGES];
+        let mut ledge_normals_half_w = [[0.0_f32; 4]; MAX_FLUID_ROCK_LEDGES];
+        for i in 0..MAX_FLUID_ROCK_LEDGES {
+            let (cr, nh) = ledges[i].to_gpu_pair();
+            ledge_centers_radius[i] = cr;
+            ledge_normals_half_w[i] = nh;
+        }
         GpuFluidParticlesUniforms {
             counts: [count, emitter_count.min(MAX_FLUID_EMITTERS as u32), step_counter, flags],
             sim_params: [
@@ -574,10 +774,33 @@ impl FluidParticlesConfig {
                 self.mist_updraft.max(0.0),
                 niagara.mist_max_radius_m.max(0.5),
             ],
+            ledge_centers_radius,
+            ledge_normals_half_w,
         }
     }
 
-    /// Pack config and step delta into 80-byte [`GpuFluidParticlesUniforms`].
+    /// Pack config, Niagara mist parameters, and step delta into 176-byte
+    /// [`GpuFluidParticlesUniforms`].
+    #[must_use]
+    pub fn to_gpu_uniforms_with(
+        &self,
+        emitter_count: u32,
+        step_counter: u32,
+        dt: f32,
+        elapsed_time_s: f32,
+        niagara: &FluidParticlesNiagaraParams,
+    ) -> GpuFluidParticlesUniforms {
+        self.to_gpu_uniforms_with_ledges(
+            emitter_count,
+            step_counter,
+            dt,
+            elapsed_time_s,
+            niagara,
+            &[FluidRockLedgeCollider::default(); MAX_FLUID_ROCK_LEDGES],
+        )
+    }
+
+    /// Pack config and step delta into 176-byte [`GpuFluidParticlesUniforms`].
     #[must_use]
     pub fn to_gpu_uniforms(
         &self,
@@ -596,7 +819,7 @@ impl FluidParticlesConfig {
     }
 }
 
-/// 80-byte GPU uniform block bound at `@group(0) @binding(0)`.
+/// 176-byte GPU uniform block bound at `@group(0) @binding(0)`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct GpuFluidParticlesUniforms {
@@ -610,9 +833,13 @@ pub struct GpuFluidParticlesUniforms {
     pub physics_params: [f32; 4],
     /// `[impact_radial_expand, mist_growth_rate, mist_updraft, mist_max_radius_m]`
     pub mist_params: [f32; 4],
+    /// Mid-fall rock-ledge capsule centers & radii `[cx, cy, cz, radius_m]` (`radius_m <= 0` inactive).
+    pub ledge_centers_radius: [[f32; 4]; MAX_FLUID_ROCK_LEDGES],
+    /// Mid-fall rock-ledge outward normals & lateral half-widths `[nx, ny, nz, half_width_m]`.
+    pub ledge_normals_half_w: [[f32; 4]; MAX_FLUID_ROCK_LEDGES],
 }
 
-const _: () = assert!(std::mem::size_of::<GpuFluidParticlesUniforms>() == 80);
+const _: () = assert!(std::mem::size_of::<GpuFluidParticlesUniforms>() == 176);
 
 /// 16-byte GPU `DrawIndirectArgs` ABI buffer populated atomically by `cs_step_fluid_particles`.
 #[repr(C)]
@@ -656,8 +883,12 @@ pub struct FluidParticlesStats {
     pub surf_foam_count: usize,
     /// Count of `WadeSplash` particles.
     pub wade_splash_count: usize,
+    /// Count of `WaterfallStream` particles.
+    pub waterfall_stream_count: usize,
     /// Count of particles that have impacted the water surface during their current lifetime.
     pub impacted_water_count: usize,
+    /// Count of particles that have collided with a mid-fall rock ledge.
+    pub impacted_ledge_count: usize,
     /// True iff every particle position, velocity, size, and color is finite.
     pub all_finite: bool,
     /// Mean particle size of `WaterfallMist` particles in meters.
@@ -695,6 +926,9 @@ impl FluidParticlesStats {
             if p.has_impacted_water() {
                 stats.impacted_water_count += 1;
             }
+            if p.has_impacted_ledge() {
+                stats.impacted_ledge_count += 1;
+            }
             let v = p.velocity();
             let spd = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
             if spd.is_finite() {
@@ -715,6 +949,7 @@ impl FluidParticlesStats {
                 FluidParticleKind::PlungeSpray => stats.plunge_spray_count += 1,
                 FluidParticleKind::SurfFoam => stats.surf_foam_count += 1,
                 FluidParticleKind::WadeSplash => stats.wade_splash_count += 1,
+                FluidParticleKind::WaterfallStream => stats.waterfall_stream_count += 1,
             }
         }
 
@@ -762,36 +997,62 @@ fn hash_unit(seed: u32) -> f32 {
     (hash_u32(seed) & 0x00FF_FFFF) as f32 / 16_777_216.0
 }
 
+#[inline]
+fn emitter_spawn_weight(emitter_kind: u32) -> u32 {
+    match emitter_kind {
+        6 | 0 => 5, // WaterfallSheetStream | WaterfallCrest
+        2 | 5 => 3, // PlungePoolBoil | FloodRapids
+        1 | 3 => 2, // LedgeImpact | SurfRoller
+        _ => 1,     // WadeSplash
+    }
+}
+
 /// Default multi-domain waterfall + coastal surf + wading splash emitter preset.
 ///
-/// Configures 5 complementary emitters matching FluidFlux waterfall & coastal surf dynamics:
-/// 1. Waterfall crest spillway (`WaterfallCrest`)
-/// 2. Intermediate basalt cliff ledge impact (`LedgeImpact`)
-/// 3. Plunge pool boil & radial mist plume (`PlungePoolBoil`)
-/// 4. Coastal shoaling surf roller spray (`SurfRoller`)
-/// 5. Player wading/swimming splash ring (`WadeSplash`)
+/// Configures 7 complementary emitters matching FluidFlux waterfall & coastal surf dynamics:
+/// 1. High-density continuous waterfall sheet curtain (`WaterfallSheetStream`, `2.0..12.0 m/s`)
+/// 2. Waterfall crest spillway (`WaterfallCrest`)
+/// 3. Upper & lower intermediate basalt cliff ledge impacts (`LedgeImpact`)
+/// 4. Plunge pool boil & radial mist plume (`PlungePoolBoil`)
+/// 5. Coastal shoaling surf roller spray (`SurfRoller`)
+/// 6. Player wading/swimming splash ring (`WadeSplash`)
 #[must_use]
 pub fn default_waterfall_and_surf_emitters(water_level_y: f32) -> Vec<FluidParticleEmitter> {
     vec![
+        FluidParticleEmitter::waterfall_sheet_stream(
+            [-12.0, water_level_y + 14.0, -8.0],
+            [0.0, 0.0, 3.2],
+            [0.42, -0.90, 0.0],
+            2.0,
+            12.0,
+            0.58,
+        ),
         FluidParticleEmitter::waterfall_crest(
             [-12.0, water_level_y + 14.0, -8.0],
             [0.0, 0.0, 3.2],
             [0.42, -0.90, 0.0],
-            4.8,
-            0.55,
+            5.4,
+            0.60,
             0.35,
         ),
         FluidParticleEmitter::ledge_impact(
-            [-8.4, water_level_y + 6.2, -8.0],
-            [0.0, 0.0, 2.8],
-            [0.82, 0.45, 0.05],
+            [-9.6, water_level_y + 8.6, -8.0],
+            [0.0, 0.0, 2.4],
+            [0.82, 0.46, 0.05],
             5.6,
-            0.65,
+            0.70,
+        ),
+        FluidParticleEmitter::ledge_impact(
+            [-7.6, water_level_y + 4.1, -8.0],
+            [0.0, 0.0, 2.8],
+            [0.84, 0.42, -0.05],
+            6.0,
+            0.78,
         ),
         FluidParticleEmitter::plunge_pool_boil(
             [-5.2, water_level_y + 0.12, -8.0],
-            2.6,
-            3.8,
+            2.8,
+            4.2,
             0.72,
         ),
         FluidParticleEmitter::surf_roller(
@@ -827,6 +1088,8 @@ fn spawn_particle_at_emitter_cpu(
     let u2 = hash_unit(s2);
     let u3 = hash_unit(s3);
     let u4 = hash_unit(s4);
+    let u_tier = hash_unit(s4 ^ 0xA511_E9B3);
+    let u_rad = hash_unit(s4 ^ 0x63D8_3595);
 
     let use_primary = u0 <= emitter.size_life_bias[3].clamp(0.0, 1.0);
     let raw_kind = if use_primary {
@@ -838,25 +1101,77 @@ fn spawn_particle_at_emitter_cpu(
 
     let angle = u1 * std::f32::consts::TAU;
     let (sin_a, cos_a) = angle.sin_cos();
-    let rad = emitter.origin_radius[3] * u2.sqrt();
-    let line_t = u3 * 2.0 - 1.0;
+    let is_plunge_boil = emitter.flags[0] == FluidEmitterKind::PlungePoolBoil as u32;
+    let rad = if is_plunge_boil {
+        emitter.origin_radius[3] * u_rad.powf(0.45) * (0.45 + 0.95 * u2)
+    } else {
+        emitter.origin_radius[3] * u2.sqrt()
+    };
+    let raw_line = u3 * 2.0 - 1.0;
+    let is_waterfall_lip = emitter.flags[0] == FluidEmitterKind::WaterfallCrest as u32
+        || emitter.flags[0] == FluidEmitterKind::WaterfallSheetStream as u32;
+    let line_t = if is_waterfall_lip {
+        (raw_line + 0.12 * (raw_line * 5.0 * std::f32::consts::PI).sin()).clamp(-1.0, 1.0)
+    } else {
+        raw_line
+    };
+    let chute_factor = 0.5 + 0.5 * (line_t * 5.0 * std::f32::consts::PI).cos();
+    let along_offset = if is_waterfall_lip { u4 * 0.48 } else { 0.0 };
+    let y_jitter = if is_plunge_boil && kind == FluidParticleKind::WaterfallMist {
+        0.18 + 2.2 * u_tier * u_tier
+    } else if is_plunge_boil {
+        0.05 + 0.45 * u4
+    } else {
+        (u4 - 0.5) * 0.25
+    };
 
     let pos = [
-        emitter.origin_radius[0] + emitter.extent_spread[0] * line_t + cos_a * rad,
-        (emitter.origin_radius[1] + emitter.extent_spread[1] * line_t + (u4 - 0.5) * 0.25)
+        emitter.origin_radius[0]
+            + emitter.extent_spread[0] * line_t
+            + cos_a * rad
+            + emitter.dir_speed[0] * along_offset,
+        (emitter.origin_radius[1]
+            + emitter.extent_spread[1] * line_t
+            + y_jitter
+            + emitter.dir_speed[1] * along_offset)
             .max(water_level_y + 0.02),
-        emitter.origin_radius[2] + emitter.extent_spread[2] * line_t + sin_a * rad,
+        emitter.origin_radius[2]
+            + emitter.extent_spread[2] * line_t
+            + sin_a * rad
+            + emitter.dir_speed[2] * along_offset,
     ];
 
-    let base_speed = emitter.dir_speed[3] + (u4 - 0.5) * 2.0 * emitter.extent_spread[3];
+    let base_speed = if emitter.flags[0] == FluidEmitterKind::WaterfallSheetStream as u32 {
+        let min_s = (emitter.dir_speed[3] - emitter.extent_spread[3]).max(0.5);
+        let max_s = (emitter.dir_speed[3] + emitter.extent_spread[3]).max(min_s + 0.5);
+        let t = (0.28 * u4 + 0.44 * chute_factor + 0.28 * u2).clamp(0.0, 1.0);
+        min_s + (max_s - min_s) * t
+    } else if emitter.flags[0] == FluidEmitterKind::WaterfallCrest as u32 {
+        let t = (0.45 + 0.85 * u4 + 0.25 * chute_factor).clamp(0.35, 1.65);
+        emitter.dir_speed[3] * t
+    } else {
+        emitter.dir_speed[3] + (u4 - 0.5) * 2.0 * emitter.extent_spread[3]
+    };
+
     let vel = match emitter.flags[0] {
         2 => {
-            // PlungePoolBoil: outward radial surge + strong buoyant/splash upward boil
-            [
-                cos_a * base_speed * 0.65,
-                base_speed.abs() * (0.55 + 0.65 * u2),
-                sin_a * base_speed * 0.65,
-            ]
+            // PlungePoolBoil: staggered radial spread & multi-tier buoyant mist vs crisp crown spray
+            if kind == FluidParticleKind::WaterfallMist {
+                let radial_mult = 0.55 + 1.15 * u_rad;
+                let up_vel = base_speed.abs() * (0.38 + 1.15 * u_tier) + 0.95 * u_tier;
+                [
+                    cos_a * base_speed * radial_mult,
+                    up_vel,
+                    sin_a * base_speed * radial_mult,
+                ]
+            } else {
+                let radial_mult = 0.52 + 0.65 * u_rad;
+                [
+                    cos_a * base_speed * radial_mult,
+                    base_speed.abs() * (0.65 + 0.78 * u2),
+                    sin_a * base_speed * radial_mult,
+                ]
+            }
         }
         4 => {
             // WadeSplash: cone spray around character contact ring
@@ -874,6 +1189,15 @@ fn spawn_particle_at_emitter_cpu(
                 emitter.dir_speed[2] * base_speed + sin_a * emitter.extent_spread[3] * 0.45,
             ]
         }
+        0 | 6 => {
+            // WaterfallCrest / WaterfallSheetStream: dense forward+downward spillway arc
+            let jitter = emitter.extent_spread[3] * 0.24;
+            [
+                emitter.dir_speed[0] * base_speed + cos_a * jitter,
+                emitter.dir_speed[1] * base_speed + (u2 - 0.35) * jitter * 0.65,
+                emitter.dir_speed[2] * base_speed + sin_a * jitter,
+            ]
+        }
         _ => [
             emitter.dir_speed[0] * base_speed + cos_a * emitter.extent_spread[3] * 0.38,
             emitter.dir_speed[1] * base_speed + (u2 - 0.3) * emitter.extent_spread[3] * 0.35,
@@ -883,31 +1207,41 @@ fn spawn_particle_at_emitter_cpu(
 
     let min_life = emitter.size_life_bias[1].max(0.1);
     let max_life = emitter.size_life_bias[2].max(min_life + 0.05);
-    let life = min_life + (max_life - min_life) * u3;
+    let life = if is_plunge_boil && kind == FluidParticleKind::WaterfallMist {
+        let low_l = min_life * 0.72;
+        let high_l = max_life * 2.15;
+        (low_l + (high_l - low_l) * (0.35 * u3 + 0.65 * u_tier)).clamp(0.15, 65.0)
+    } else {
+        min_life + (max_life - min_life) * u3
+    };
 
     let (base_size, color_alpha) = match kind {
         FluidParticleKind::WaterfallMist => (
-            emitter.size_life_bias[0] * (0.8 + 0.5 * u2),
-            [0.86, 0.94, 0.98, 0.44],
+            (emitter.size_life_bias[0] * (1.35 + 1.25 * u2)).clamp(0.45, 1.35),
+            [0.90, 0.93, 0.96, 0.09],
         ),
         FluidParticleKind::PlungeSpray => (
-            (emitter.size_life_bias[0] * 0.38 * (0.7 + 0.6 * u2)).max(0.02),
-            [0.92, 0.97, 1.0, 0.86],
+            (emitter.size_life_bias[0] * 0.68 * (0.75 + 0.65 * u2)).max(0.08),
+            [0.92, 0.96, 0.99, 0.34],
         ),
         FluidParticleKind::SurfFoam => (
-            emitter.size_life_bias[0] * (0.75 + 0.55 * u2),
-            [0.88, 0.96, 0.97, 0.68],
+            emitter.size_life_bias[0] * (0.85 + 0.65 * u2),
+            [0.93, 0.96, 0.99, 0.42],
         ),
         FluidParticleKind::WadeSplash => (
-            (emitter.size_life_bias[0] * (0.75 + 0.5 * u2)).max(0.015),
-            [0.82, 0.94, 0.99, 0.90],
+            (emitter.size_life_bias[0] * (0.85 + 0.55 * u2)).max(0.035),
+            [0.90, 0.95, 0.99, 0.42],
+        ),
+        FluidParticleKind::WaterfallStream => (
+            (emitter.size_life_bias[0] * (0.85 + 0.65 * u2)).max(0.16),
+            [0.92, 0.96, 0.99, 0.36],
         ),
     };
 
     FluidParticle::new(pos, vel, base_size, color_alpha, kind, emitter_idx, s4, life)
 }
 
-/// Build an initial deterministic particle pool distributed across enabled emitters.
+/// Build an initial deterministic particle pool distributed across enabled emitters by spawn weight.
 #[must_use]
 pub fn build_initial_fluid_particles(
     particle_count: u32,
@@ -915,15 +1249,18 @@ pub fn build_initial_fluid_particles(
     water_level_y: f32,
 ) -> Vec<FluidParticle> {
     let count = particle_count.max(1);
-    let enabled_indices: Vec<u32> = emitters
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| e.is_enabled())
-        .map(|(i, _)| i as u32)
-        .collect();
+    let mut weighted_indices = Vec::with_capacity(emitters.len() * 4);
+    for (i, e) in emitters.iter().enumerate() {
+        if e.is_enabled() {
+            let w = emitter_spawn_weight(e.flags[0]);
+            for _ in 0..w {
+                weighted_indices.push(i as u32);
+            }
+        }
+    }
 
     let mut out = Vec::with_capacity(count as usize);
-    if enabled_indices.is_empty() {
+    if weighted_indices.is_empty() {
         let fallback = FluidParticleEmitter::plunge_pool_boil(
             [0.0, water_level_y + 0.1, 0.0],
             2.0,
@@ -942,7 +1279,7 @@ pub fn build_initial_fluid_particles(
     }
 
     for i in 0..count {
-        let e_idx = enabled_indices[(i as usize) % enabled_indices.len()];
+        let e_idx = weighted_indices[(i as usize) % weighted_indices.len()];
         out.push(spawn_particle_at_emitter_cpu(
             i,
             e_idx,
@@ -967,6 +1304,8 @@ struct FluidParticlesUniforms {
     wind_curl: vec4<f32>,      // [wind_x, wind_y, wind_z, curl_frequency]
     physics_params: vec4<f32>, // [curl_amplitude, mist_drag, droplet_drag, water_restitution]
     mist_params: vec4<f32>,    // [impact_radial_expand, mist_growth_rate, mist_updraft, mist_max_radius_m]
+    ledge_centers_radius: array<vec4<f32>, 3>, // [cx, cy, cz, radius_m]
+    ledge_normals_half_w: array<vec4<f32>, 3>, // [nx, ny, nz, half_width_m]
 };
 
 struct FluidParticle {
@@ -997,18 +1336,29 @@ struct FluidIndirectArgs {
 @group(0) @binding(3) var<storage, read_write> indirect: FluidIndirectArgs;
 @group(0) @binding(4) var<storage, read_write> alive_indices: array<u32>;
 
+var<workgroup> wg_alive_count: atomic<u32>;
+var<workgroup> wg_base_offset: u32;
+var<workgroup> wg_local_indices: array<u32, 64>;
+
 const KIND_MIST: u32 = 0u;
 const KIND_PLUNGE_SPRAY: u32 = 1u;
 const KIND_SURF_FOAM: u32 = 2u;
 const KIND_WADE_SPLASH: u32 = 3u;
+const KIND_WATERFALL_STREAM: u32 = 4u;
 
+const EMIT_WATERFALL_CREST: u32 = 0u;
+const EMIT_LEDGE_IMPACT: u32 = 1u;
 const EMIT_PLUNGE_BOIL: u32 = 2u;
+const EMIT_SURF_ROLLER: u32 = 3u;
 const EMIT_WADE_SPLASH: u32 = 4u;
 const EMIT_FLOOD_RAPIDS: u32 = 5u;
+const EMIT_WATERFALL_SHEET_STREAM: u32 = 6u;
 
-const FLAG_IMPACTED_WATER: u32 = 65536u;  // 1 << 16
-const FLAG_ALIVE: u32 = 131072u;          // 1 << 17
-const LIFE_MS_MASK: u32 = 65535u;         // 0xFFFF
+const FLAG_IMPACTED_WATER: u32 = 65536u;   // 1 << 16
+const FLAG_ALIVE: u32 = 131072u;           // 1 << 17
+const FLAG_IMPACTED_LEDGE: u32 = 262144u;  // 1 << 18
+const LIFE_MS_MASK: u32 = 65535u;          // 0xFFFF
+const PI: f32 = 3.14159265;
 const TAU: f32 = 6.2831853;
 
 fn wang_hash(seed_in: u32) -> u32 {
@@ -1019,6 +1369,14 @@ fn wang_hash(seed_in: u32) -> u32 {
 
 fn rand01(seed: u32) -> f32 {
     return f32(seed & 16777215u) / 16777216.0;
+}
+
+fn safe_normalize_wgsl(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
+    let len_sq = dot(v, v);
+    if (len_sq > 1e-8) {
+        return v * inverseSqrt(len_sq);
+    }
+    return fallback;
 }
 
 // Two-octave pure-ALU divergence-free 3D curl noise: div(curl(Psi)) == 0 identically.
@@ -1060,21 +1418,49 @@ fn curl_noise_3d(pos: vec3<f32>, freq: f32, t: f32) -> vec3<f32> {
     return macro_curl + micro_curl * 0.42;
 }
 
+fn emitter_weight(emitter_kind: u32) -> u32 {
+    if (emitter_kind == EMIT_WATERFALL_CREST || emitter_kind == EMIT_WATERFALL_SHEET_STREAM) {
+        return 5u;
+    }
+    if (emitter_kind == EMIT_PLUNGE_BOIL || emitter_kind == EMIT_FLOOD_RAPIDS) {
+        return 3u;
+    }
+    if (emitter_kind == EMIT_LEDGE_IMPACT || emitter_kind == EMIT_SURF_ROLLER) {
+        return 2u;
+    }
+    return 1u;
+}
+
 fn select_enabled_emitter(start_hint: u32, e_count: u32) -> u32 {
     if (e_count == 0u) {
         return 0u;
     }
-    var idx = start_hint % e_count;
-    for (var step = 0u; step < 64u; step = step + 1u) {
-        if (step >= e_count) {
+    var total_w = 0u;
+    for (var i = 0u; i < 64u; i = i + 1u) {
+        if (i >= e_count) {
             break;
         }
-        let candidate = (idx + step) % e_count;
-        if (emitters[candidate].flags.w != 0u) {
-            return candidate;
+        if (emitters[i].flags.w != 0u) {
+            total_w = total_w + emitter_weight(emitters[i].flags.x);
         }
     }
-    return idx;
+    if (total_w == 0u) {
+        return 0u;
+    }
+    let pick = start_hint % total_w;
+    var accum = 0u;
+    for (var i = 0u; i < 64u; i = i + 1u) {
+        if (i >= e_count) {
+            break;
+        }
+        if (emitters[i].flags.w != 0u) {
+            accum = accum + emitter_weight(emitters[i].flags.x);
+            if (pick < accum) {
+                return i;
+            }
+        }
+    }
+    return 0u;
 }
 
 fn respawn_particle(idx: u32, old_seed: u32) -> FluidParticle {
@@ -1082,12 +1468,13 @@ fn respawn_particle(idx: u32, old_seed: u32) -> FluidParticle {
     let water_y = u.sim_params.w;
 
     let s0 = wang_hash(old_seed ^ (idx * 1664525u + u.counts.z * 1013904223u));
+    let s_emit = wang_hash(s0 ^ 1357913579u);
     let s1 = wang_hash(s0 ^ 2654435761u);
     let s2 = wang_hash(s1 ^ 2246822519u);
     let s3 = wang_hash(s2 ^ 3266489917u);
     let s4 = wang_hash(s3 ^ 668265263u);
 
-    let e_idx = select_enabled_emitter(s0, e_count);
+    let e_idx = select_enabled_emitter(s_emit, e_count);
     let em = emitters[e_idx];
 
     let u0 = rand01(s0);
@@ -1095,6 +1482,8 @@ fn respawn_particle(idx: u32, old_seed: u32) -> FluidParticle {
     let u2 = rand01(s2);
     let u3 = rand01(s3);
     let u4 = rand01(s4);
+    let u_tier = rand01(wang_hash(s4 ^ 2769398195u));
+    let u_rad = rand01(wang_hash(s4 ^ 1675113877u));
 
     let use_primary = u0 <= clamp(em.size_life_bias.w, 0.0, 1.0);
     let kind = select(em.flags.z, em.flags.y, use_primary);
@@ -1102,23 +1491,66 @@ fn respawn_particle(idx: u32, old_seed: u32) -> FluidParticle {
     let angle = u1 * TAU;
     let cos_a = cos(angle);
     let sin_a = sin(angle);
-    let rad = em.origin_radius.w * sqrt(u2);
-    let line_t = u3 * 2.0 - 1.0;
-
-    let spawn_pos = vec3<f32>(
-        em.origin_radius.x + em.extent_spread.x * line_t + cos_a * rad,
-        max(em.origin_radius.y + em.extent_spread.y * line_t + (u4 - 0.5) * 0.25, water_y + 0.02),
-        em.origin_radius.z + em.extent_spread.z * line_t + sin_a * rad
+    let is_plunge_boil = em.flags.x == EMIT_PLUNGE_BOIL;
+    let rad = select(
+        em.origin_radius.w * sqrt(u2),
+        em.origin_radius.w * pow(max(u_rad, 1e-4), 0.45) * (0.45 + 0.95 * u2),
+        is_plunge_boil
+    );
+    let raw_line = u3 * 2.0 - 1.0;
+    let is_waterfall_lip = em.flags.x == EMIT_WATERFALL_CREST
+        || em.flags.x == EMIT_WATERFALL_SHEET_STREAM;
+    let line_t = select(
+        raw_line,
+        clamp(raw_line + 0.12 * sin(raw_line * 5.0 * PI), -1.0, 1.0),
+        is_waterfall_lip
+    );
+    let chute_factor = 0.5 + 0.5 * cos(line_t * 5.0 * PI);
+    let along_offset = select(0.0, u4 * 0.48, is_waterfall_lip);
+    let y_jitter = select(
+        select((u4 - 0.5) * 0.25, 0.05 + 0.45 * u4, is_plunge_boil),
+        0.18 + 2.2 * u_tier * u_tier,
+        is_plunge_boil && kind == KIND_MIST
     );
 
-    let base_speed = em.dir_speed.w + (u4 - 0.5) * 2.0 * em.extent_spread.w;
+    let spawn_pos = vec3<f32>(
+        em.origin_radius.x + em.extent_spread.x * line_t + cos_a * rad + em.dir_speed.x * along_offset,
+        max(
+            em.origin_radius.y + em.extent_spread.y * line_t + y_jitter + em.dir_speed.y * along_offset,
+            water_y + 0.02
+        ),
+        em.origin_radius.z + em.extent_spread.z * line_t + sin_a * rad + em.dir_speed.z * along_offset
+    );
+
+    var base_speed = em.dir_speed.w + (u4 - 0.5) * 2.0 * em.extent_spread.w;
+    if (em.flags.x == EMIT_WATERFALL_SHEET_STREAM) {
+        let min_s = max(em.dir_speed.w - em.extent_spread.w, 0.5);
+        let max_s = max(em.dir_speed.w + em.extent_spread.w, min_s + 0.5);
+        let t_spd = clamp(0.28 * u4 + 0.44 * chute_factor + 0.28 * u2, 0.0, 1.0);
+        base_speed = mix(min_s, max_s, t_spd);
+    } else if (em.flags.x == EMIT_WATERFALL_CREST) {
+        let t_crest = clamp(0.45 + 0.85 * u4 + 0.25 * chute_factor, 0.35, 1.65);
+        base_speed = em.dir_speed.w * t_crest;
+    }
+
     var spawn_vel = vec3<f32>(0.0);
-    if (em.flags.x == EMIT_PLUNGE_BOIL) {
-        spawn_vel = vec3<f32>(
-            cos_a * base_speed * 0.65,
-            abs(base_speed) * (0.55 + 0.65 * u2),
-            sin_a * base_speed * 0.65
-        );
+    if (is_plunge_boil) {
+        if (kind == KIND_MIST) {
+            let radial_mult = 0.55 + 1.15 * u_rad;
+            let up_vel = abs(base_speed) * (0.38 + 1.15 * u_tier) + 0.95 * u_tier;
+            spawn_vel = vec3<f32>(
+                cos_a * base_speed * radial_mult,
+                up_vel,
+                sin_a * base_speed * radial_mult
+            );
+        } else {
+            let radial_mult = 0.52 + 0.65 * u_rad;
+            spawn_vel = vec3<f32>(
+                cos_a * base_speed * radial_mult,
+                abs(base_speed) * (0.65 + 0.78 * u2),
+                sin_a * base_speed * radial_mult
+            );
+        }
     } else if (em.flags.x == EMIT_WADE_SPLASH) {
         spawn_vel = vec3<f32>(
             cos_a * base_speed * 0.52 + em.dir_speed.x * 0.4,
@@ -1131,6 +1563,13 @@ fn respawn_particle(idx: u32, old_seed: u32) -> FluidParticle {
             max(em.dir_speed.y * base_speed, 0.35) + u2 * em.extent_spread.w * 0.55,
             em.dir_speed.z * base_speed + sin_a * em.extent_spread.w * 0.45
         );
+    } else if (is_waterfall_lip) {
+        let jitter = em.extent_spread.w * 0.24;
+        spawn_vel = vec3<f32>(
+            em.dir_speed.x * base_speed + cos_a * jitter,
+            em.dir_speed.y * base_speed + (u2 - 0.35) * jitter * 0.65,
+            em.dir_speed.z * base_speed + sin_a * jitter
+        );
     } else {
         spawn_vel = vec3<f32>(
             em.dir_speed.x * base_speed + cos_a * em.extent_spread.w * 0.38,
@@ -1141,23 +1580,31 @@ fn respawn_particle(idx: u32, old_seed: u32) -> FluidParticle {
 
     let min_life = max(em.size_life_bias.y, 0.1);
     let max_life = max(em.size_life_bias.z, min_life + 0.05);
-    let life_s = min_life + (max_life - min_life) * u3;
+    var life_s = min_life + (max_life - min_life) * u3;
+    if (is_plunge_boil && kind == KIND_MIST) {
+        let low_l = min_life * 0.72;
+        let high_l = max_life * 2.15;
+        life_s = clamp(low_l + (high_l - low_l) * (0.35 * u3 + 0.65 * u_tier), 0.15, 65.0);
+    }
     let life_ms = clamp(u32(round(life_s * 1000.0)), 50u, 65000u);
 
-    var size_m = max(em.size_life_bias.x, 0.015);
-    var col = vec4<f32>(0.90, 0.96, 0.99, 0.65);
+    var size_m = max(em.size_life_bias.x, 0.02);
+    var col = vec4<f32>(0.92, 0.96, 0.99, 0.36);
     if (kind == KIND_MIST) {
-        size_m = em.size_life_bias.x * (0.8 + 0.5 * u2);
-        col = vec4<f32>(0.86, 0.94, 0.98, 0.04);
+        size_m = clamp(em.size_life_bias.x * (1.35 + 1.25 * u2), 0.45, 1.35);
+        col = vec4<f32>(0.90, 0.93, 0.96, 0.09);
     } else if (kind == KIND_PLUNGE_SPRAY) {
-        size_m = max(em.size_life_bias.x * 0.38 * (0.7 + 0.6 * u2), 0.02);
-        col = vec4<f32>(0.92, 0.97, 1.0, 0.86);
+        size_m = max(em.size_life_bias.x * 0.68 * (0.75 + 0.65 * u2), 0.08);
+        col = vec4<f32>(0.92, 0.96, 0.99, 0.34);
     } else if (kind == KIND_SURF_FOAM) {
-        size_m = em.size_life_bias.x * (0.75 + 0.55 * u2);
-        col = vec4<f32>(0.88, 0.96, 0.97, 0.06);
+        size_m = em.size_life_bias.x * (0.85 + 0.65 * u2);
+        col = vec4<f32>(0.93, 0.96, 0.99, 0.24);
+    } else if (kind == KIND_WATERFALL_STREAM) {
+        size_m = max(em.size_life_bias.x * (0.85 + 0.65 * u2), 0.16);
+        col = vec4<f32>(0.92, 0.96, 0.99, 0.36);
     } else {
-        size_m = max(em.size_life_bias.x * (0.75 + 0.5 * u2), 0.015);
-        col = vec4<f32>(0.82, 0.94, 0.99, 0.90);
+        size_m = max(em.size_life_bias.x * (0.85 + 0.55 * u2), 0.035);
+        col = vec4<f32>(0.90, 0.95, 0.99, 0.42);
     }
 
     return FluidParticle(
@@ -1169,178 +1616,329 @@ fn respawn_particle(idx: u32, old_seed: u32) -> FluidParticle {
 }
 
 @compute @workgroup_size(64, 1, 1)
-fn cs_step_fluid_particles(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn cs_step_fluid_particles(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(local_invocation_id) lid_v: vec3<u32>,
+) {
     let idx = gid.x;
+    let lid = lid_v.x;
     let total = u.counts.x;
-    if (idx >= total) {
-        return;
+
+    if (lid == 0u) {
+        atomicStore(&wg_alive_count, 0u);
     }
+    workgroupBarrier();
 
-    var p = particles[idx];
-    let dt = u.sim_params.x;
-    let elapsed_t = u.sim_params.y;
-    let gravity = u.sim_params.z;
-    let water_y = u.sim_params.w;
+    var alive_out = false;
 
-    let wind = u.wind_curl.xyz;
-    let curl_freq = u.wind_curl.w;
-    let curl_amp = u.physics_params.x;
-    let mist_drag = u.physics_params.y;
-    let droplet_drag = u.physics_params.z;
-    let restitution = u.physics_params.w;
+    if (idx < total) {
+        var p = particles[idx];
+        let dt = u.sim_params.x;
+        let elapsed_t = u.sim_params.y;
+        let gravity = u.sim_params.z;
+        let water_y = u.sim_params.w;
 
-    let impact_radial_expand = u.mist_params.x;
-    let mist_growth_rate = u.mist_params.y;
-    let mist_updraft = u.mist_params.z;
-    let mist_max_radius = max(u.mist_params.w, 0.5);
-    let respawn_enabled = (u.counts.w & 1u) != 0u;
+        let wind = u.wind_curl.xyz;
+        let curl_freq = u.wind_curl.w;
+        let curl_amp = u.physics_params.x;
+        let mist_drag = u.physics_params.y;
+        let droplet_drag = u.physics_params.z;
+        let restitution = u.physics_params.w;
 
-    var flags_life = p.kind_seed.w;
-    var is_alive = (flags_life & FLAG_ALIVE) != 0u;
-    let max_life_s = max(f32(flags_life & LIFE_MS_MASK) * 0.001, 0.05);
-    var new_age = p.pos_age.w + dt;
+        let impact_radial_expand = u.mist_params.x;
+        let mist_growth_rate = u.mist_params.y;
+        let mist_updraft = u.mist_params.z;
+        let mist_max_radius = max(u.mist_params.w, 0.5);
+        let respawn_enabled = (u.counts.w & 1u) != 0u;
 
-    if (!is_alive || new_age >= max_life_s) {
-        if (respawn_enabled && u.counts.y > 0u) {
-            p = respawn_particle(idx, p.kind_seed.z);
-            particles[idx] = p;
-            let slot = atomicAdd(&indirect.instance_count, 1u);
-            alive_indices[slot] = idx;
-        } else {
-            p.kind_seed.w = flags_life & (~FLAG_ALIVE);
-            p.color_alpha.w = 0.0;
-            particles[idx] = p;
-        }
-        return;
-    }
+        var flags_life = p.kind_seed.w;
+        let is_alive = (flags_life & FLAG_ALIVE) != 0u;
+        let max_life_s = max(f32(flags_life & LIFE_MS_MASK) * 0.001, 0.05);
+        var new_age = p.pos_age.w + dt;
 
-    let kind = p.kind_seed.x;
-    let e_idx = min(p.kind_seed.y, max(u.counts.y, 1u) - 1u);
-    var seed = wang_hash(p.kind_seed.z ^ u.counts.z);
-    let age_norm = clamp(new_age / max_life_s, 0.0, 1.0);
-
-    var pos = p.pos_age.xyz;
-    var vel = p.vel_size.xyz;
-    var size_m = p.vel_size.w;
-
-    // 1. Lean divergence-free 3D curl turbulence (2-octave on mist/foam, 1-octave on droplets) + buoyancy.
-    var curl_raw = vec3<f32>(0.0);
-    if (curl_amp > 1e-5) {
-        if (kind == KIND_MIST || kind == KIND_SURF_FOAM) {
-            curl_raw = curl_noise_3d(pos, curl_freq, elapsed_t);
-        } else {
-            curl_raw = curl_noise_octave(pos, curl_freq, elapsed_t);
-        }
-    }
-    var acc = vec3<f32>(0.0, gravity, 0.0);
-    var drag_rate = droplet_drag;
-
-    if (kind == KIND_MIST) {
-        // Buoyant waterfall mist billows softly upward and curls outward like dense aerosol plumes.
-        acc = vec3<f32>(0.0, gravity * 0.10 + mist_updraft * (1.0 - age_norm * 0.65), 0.0)
-            + curl_raw * (curl_amp * 1.35);
-        drag_rate = mist_drag;
-    } else if (kind == KIND_PLUNGE_SPRAY) {
-        acc = vec3<f32>(0.0, gravity, 0.0) + curl_raw * (curl_amp * 0.35);
-        drag_rate = droplet_drag;
-    } else if (kind == KIND_SURF_FOAM) {
-        acc = vec3<f32>(0.0, gravity * 0.72, 0.0) + curl_raw * (curl_amp * 0.62);
-        drag_rate = mix(droplet_drag, mist_drag, 0.45);
-    } else {
-        // KIND_WADE_SPLASH
-        acc = vec3<f32>(0.0, gravity, 0.0) + curl_raw * (curl_amp * 0.18);
-        drag_rate = droplet_drag * 0.85;
-    }
-
-    // 2. Analytic exponential aerodynamic drag relative to ambient wind field.
-    let wind_coupling = select(0.25, 1.0, kind == KIND_MIST || kind == KIND_SURF_FOAM);
-    let target_air = wind * wind_coupling;
-    let rel_vel = vel - target_air;
-    vel = target_air + rel_vel * exp(-drag_rate * dt) + acc * dt;
-
-    // Clamp extreme velocities so numerical integration stays strictly finite.
-    let spd = length(vel);
-    if (spd > 45.0) {
-        vel = vel * (45.0 / spd);
-    }
-    pos = pos + vel * dt;
-
-    // 3. Plunge-pool / sea-level water impact bounce & radial mist expansion.
-    if (pos.y <= water_y) {
-        pos.y = water_y + 0.015;
-        flags_life = flags_life | FLAG_IMPACTED_WATER;
-
-        // Compute outward radial direction from the particle's emitter center in XZ.
-        var radial_xz = vec2<f32>(1.0, 0.0);
-        if (u.counts.y > 0u) {
-            let em_origin = emitters[e_idx].origin_radius.xz;
-            let away = pos.xz - em_origin;
-            let away_len = length(away);
-            if (away_len > 0.05) {
-                radial_xz = away / away_len;
+        if (!is_alive || new_age >= max_life_s) {
+            if (respawn_enabled && u.counts.y > 0u) {
+                p = respawn_particle(idx, p.kind_seed.z);
+                particles[idx] = p;
+                alive_out = true;
             } else {
-                let ang = rand01(seed) * TAU;
-                radial_xz = vec2<f32>(cos(ang), sin(ang));
+                p.kind_seed.w = flags_life & (~FLAG_ALIVE);
+                p.color_alpha.w = 0.0;
+                particles[idx] = p;
             }
         } else {
-            let ang = rand01(seed) * TAU;
-            radial_xz = vec2<f32>(cos(ang), sin(ang));
-        }
+            var kind = p.kind_seed.x;
+            let e_idx = min(p.kind_seed.y, max(u.counts.y, 1u) - 1u);
+            let particle_seed = p.kind_seed.z;
+            let mist_tier = rand01(wang_hash(particle_seed ^ 2769398195u));
+            var seed = wang_hash(particle_seed ^ (u.counts.z * 747796405u + idx));
+            let age_norm = clamp(new_age / max_life_s, 0.0, 1.0);
 
-        let u_jit = rand01(wang_hash(seed));
-        if (vel.y < 0.0) {
+            var pos = p.pos_age.xyz;
+            var vel = p.vel_size.xyz;
+            var size_m = p.vel_size.w;
+
+            // 1. Divergence-free 3D curl turbulence (2-octave on mist/foam, 1-octave on droplets/streams) + buoyancy.
+            var curl_raw = vec3<f32>(0.0);
+            if (curl_amp > 1e-5) {
+                if (kind == KIND_MIST || kind == KIND_SURF_FOAM) {
+                    curl_raw = curl_noise_3d(pos, curl_freq, elapsed_t);
+                } else {
+                    curl_raw = curl_noise_octave(pos, curl_freq, elapsed_t);
+                }
+            }
+            var acc = vec3<f32>(0.0, gravity, 0.0);
+            var drag_rate = droplet_drag;
+
             if (kind == KIND_MIST) {
-                vel.y = max(abs(vel.y) * 0.25, 0.90) + impact_radial_expand * 0.35;
-                vel.x = vel.x + radial_xz.x * impact_radial_expand * (0.75 + 0.5 * u_jit);
-                vel.z = vel.z + radial_xz.y * impact_radial_expand * (0.75 + 0.5 * u_jit);
-                size_m = min(size_m + mist_growth_rate * dt * 3.0, mist_max_radius);
+                // Layered buoyant waterfall mist: staggered convective lift carries plumes 0.5..9.0 m
+                // upward and radially outward with curl eddies instead of pooling on a flat bar.
+                let h_above = max(pos.y - water_y, 0.0);
+                let target_h = 0.65 + 8.35 * pow(mist_tier, 1.15);
+                let lift_base = max(mist_updraft, 1.35);
+                let height_gate = 1.0 - smoothstep(target_h * 0.50, target_h, h_above);
+                let over_cap = smoothstep(target_h * 0.82, target_h + 0.9, h_above);
+                let over_cap_sink = over_cap * 2.2;
+                let updraft_acc = lift_base * (0.42 + 1.45 * mist_tier) * height_gate * (1.0 - age_norm * 0.45)
+                    - over_cap_sink;
+                let mist_curl = max(curl_amp, 2.8) * (1.10 + 0.50 * mist_tier);
+                let damped_curl = vec3<f32>(curl_raw.x, curl_raw.y * (1.0 - over_cap), curl_raw.z);
+                acc = vec3<f32>(0.0, updraft_acc, 0.0) + damped_curl * mist_curl;
+                drag_rate = min(mist_drag, 1.65) * (0.85 + 0.35 * (1.0 - mist_tier) + 1.5 * over_cap);
+            } else if (kind == KIND_WATERFALL_STREAM) {
+                acc = vec3<f32>(0.0, gravity, 0.0) + curl_raw * (curl_amp * 0.28);
+                drag_rate = droplet_drag * 0.55;
             } else if (kind == KIND_PLUNGE_SPRAY) {
-                vel.y = abs(vel.y) * restitution + 1.15 * (0.45 + 0.55 * u_jit);
-                vel.x = vel.x * 0.72 + radial_xz.x * impact_radial_expand * 0.72;
-                vel.z = vel.z * 0.72 + radial_xz.y * impact_radial_expand * 0.72;
-                size_m = min(size_m + 0.06 * dt, 0.45);
+                acc = vec3<f32>(0.0, gravity, 0.0) + curl_raw * (curl_amp * 0.36);
+                drag_rate = droplet_drag;
             } else if (kind == KIND_SURF_FOAM) {
-                // Surf foam wisps skim horizontally across the water plane after surf impact.
-                vel.y = abs(vel.y) * restitution * 0.25;
-                vel.x = vel.x * 0.85 + radial_xz.x * impact_radial_expand * 0.55;
-                vel.z = vel.z * 0.85 + radial_xz.y * impact_radial_expand * 0.55;
+                acc = vec3<f32>(0.0, gravity * 0.72, 0.0) + curl_raw * (curl_amp * 0.62);
+                drag_rate = mix(droplet_drag, mist_drag, 0.45);
             } else {
-                vel.y = abs(vel.y) * restitution * 0.65 + 0.35 * u_jit;
-                vel.x = vel.x * 0.80 + radial_xz.x * impact_radial_expand * 0.45;
-                vel.z = vel.z * 0.80 + radial_xz.y * impact_radial_expand * 0.45;
+                // KIND_WADE_SPLASH
+                acc = vec3<f32>(0.0, gravity, 0.0) + curl_raw * (curl_amp * 0.18);
+                drag_rate = droplet_drag * 0.85;
             }
+
+            // 2. Analytic exponential aerodynamic drag relative to ambient wind field.
+            let wind_coupling = select(0.25, 1.0, kind == KIND_MIST || kind == KIND_SURF_FOAM);
+            let target_air = wind * wind_coupling;
+            let rel_vel = vel - target_air;
+            vel = target_air + rel_vel * exp(-drag_rate * dt) + acc * dt;
+
+            // Clamp extreme velocities so numerical integration stays strictly finite.
+            let spd = length(vel);
+            if (spd > 45.0) {
+                vel = vel * (45.0 / spd);
+            }
+            pos = pos + vel * dt;
+
+            // 3a. Mid-fall waterfall rock-ledge capsule collisions (up to 3 ledges):
+            //     fast-falling parcels deflect outward, shatter into finer high-velocity droplets,
+            //     and burst into turbulent mist vapor.
+            if ((kind == KIND_PLUNGE_SPRAY || kind == KIND_WATERFALL_STREAM)
+                && ((flags_life & FLAG_IMPACTED_LEDGE) == 0u)
+                && (vel.y < 1.0)) {
+                for (var li = 0u; li < 3u; li = li + 1u) {
+                    let l_cr = u.ledge_centers_radius[li];
+                    let l_r = l_cr.w;
+                    if (l_r <= 0.001 || abs(pos.y - l_cr.y) > l_r + 0.65) {
+                        continue;
+                    }
+                    let l_nh = u.ledge_normals_half_w[li];
+                    let out_n = safe_normalize_wgsl(l_nh.xyz, vec3<f32>(0.0, 0.45, 0.89));
+                    let lat_axis = safe_normalize_wgsl(
+                        cross(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(out_n.x, 0.0, out_n.z)),
+                        vec3<f32>(1.0, 0.0, 0.0)
+                    );
+                    let rel = pos - l_cr.xyz;
+                    let lat_proj = clamp(dot(rel, lat_axis), -l_nh.w, l_nh.w);
+                    let closest = l_cr.xyz + lat_axis * lat_proj;
+                    let delta = pos - closest;
+                    let dist_sq = dot(delta, delta);
+                    if (dist_sq < l_r * l_r) {
+                        let dist = max(sqrt(dist_sq), 0.0001);
+                        let surf_n = safe_normalize_wgsl(mix(delta / dist, out_n, 0.58), out_n);
+                        pos = closest + surf_n * (l_r + 0.05);
+                        flags_life = flags_life | FLAG_IMPACTED_LEDGE;
+
+                        let s_l0 = wang_hash(seed ^ (li * 1597334677u + 3812015801u));
+                        let s_l1 = wang_hash(s_l0 ^ 2654435761u);
+                        let s_l2 = wang_hash(s_l1 ^ 2246822519u);
+                        let h0 = rand01(s_l0);
+                        let h1 = rand01(s_l1);
+                        let h2 = rand01(s_l2);
+                        seed = s_l2;
+
+                        let impact_spd = length(vel);
+                        let vn = min(dot(vel, surf_n), 0.0);
+                        let v_deflect = vel - surf_n * (1.42 * vn);
+
+                        if (h0 < 0.30) {
+                            kind = KIND_MIST;
+                            vel = v_deflect * 0.35
+                                + surf_n * (1.8 + 2.4 * h1 + impact_spd * 0.14)
+                                + lat_axis * ((h2 - 0.5) * 3.8);
+                            vel.y = max(vel.y, 0.8 + 1.8 * h1);
+                            size_m = 0.55 + 0.55 * h2;
+                            p.color_alpha = vec4<f32>(0.90, 0.93, 0.96, 0.12);
+                        } else {
+                            kind = KIND_PLUNGE_SPRAY;
+                            let cone_lat = (h1 - 0.5) * 6.2;
+                            let upward_kick = select(-0.4, 1.4 + 2.8 * h2, h2 > 0.62);
+                            vel = v_deflect * 0.72
+                                + out_n * (2.4 + 3.6 * h1 + impact_spd * 0.16)
+                                + lat_axis * cone_lat;
+                            vel.y = max(vel.y, upward_kick);
+                            size_m = clamp(size_m * (0.58 + 0.32 * h2), 0.08, 0.24);
+                            p.color_alpha = vec4<f32>(0.92, 0.96, 0.99, 0.34);
+                        }
+                        new_age = min(new_age, max_life_s * 0.42);
+                        break;
+                    }
+                }
+            }
+
+            // 3b. Plunge-pool / sea-level slam eruption, radial whitewater spray & mist expansion.
+            if (pos.y <= water_y) {
+                pos.y = water_y + 0.02;
+                let first_water_hit = (flags_life & FLAG_IMPACTED_WATER) == 0u;
+                flags_life = flags_life | FLAG_IMPACTED_WATER;
+
+                var radial_xz = vec2<f32>(1.0, 0.0);
+                if (u.counts.y > 0u) {
+                    let em_origin = emitters[e_idx].origin_radius.xz;
+                    let away = pos.xz - em_origin;
+                    let away_len = length(away);
+                    if (away_len > 0.05) {
+                        radial_xz = away / away_len;
+                    } else {
+                        let ang = rand01(seed) * TAU;
+                        radial_xz = vec2<f32>(cos(ang), sin(ang));
+                    }
+                } else {
+                    let ang = rand01(seed) * TAU;
+                    radial_xz = vec2<f32>(cos(ang), sin(ang));
+                }
+
+                let u_jit = rand01(wang_hash(seed));
+                let u_jit2 = rand01(wang_hash(seed ^ 2654435761u));
+                if (vel.y < 0.0) {
+                    let impact_vy = abs(vel.y);
+                    if ((kind == KIND_PLUNGE_SPRAY || kind == KIND_WATERFALL_STREAM)
+                        && first_water_hit
+                        && impact_vy > 4.0) {
+                        let target_mist_max = max(mist_max_radius, 1.65);
+                        if (u_jit < 0.28) {
+                            // Erupt into staggered billowing WaterfallMist plunge clouds!
+                            kind = KIND_MIST;
+                            let radial_spd = max(impact_radial_expand, 2.4) * (0.75 + 1.05 * u_jit2)
+                                + min(impact_vy * 0.18, 3.0);
+                            vel.x = vel.x * 0.25 + radial_xz.x * radial_spd;
+                            vel.z = vel.z * 0.25 + radial_xz.y * radial_spd;
+                            vel.y = 1.4 + 4.4 * mist_tier + min(impact_vy * 0.15, 2.2);
+                            pos.y = water_y + 0.12 + 0.35 * mist_tier;
+                            size_m = clamp(0.68 + 0.58 * u_jit2, 0.50, target_mist_max);
+                            p.color_alpha = vec4<f32>(0.90, 0.93, 0.96, 0.14);
+                            new_age = min(new_age, max_life_s * (0.20 + 0.25 * mist_tier));
+                        } else {
+                            // Rebound as frothy radial whitewater crown spray veils!
+                            kind = KIND_PLUNGE_SPRAY;
+                            let radial_spd = impact_radial_expand * (0.90 + 0.75 * u_jit2)
+                                + min(impact_vy * 0.16, 2.8);
+                            vel.y = impact_vy * restitution + 1.8 + 2.8 * u_jit2;
+                            vel.x = vel.x * 0.45 + radial_xz.x * radial_spd;
+                            vel.z = vel.z * 0.45 + radial_xz.y * radial_spd;
+                            size_m = clamp(size_m * 0.85, 0.08, 0.28);
+                            p.color_alpha = vec4<f32>(0.92, 0.96, 0.99, 0.36);
+                            new_age = min(new_age, max_life_s * 0.52);
+                        }
+                    } else if (kind == KIND_MIST) {
+                        pos.y = water_y + 0.08 + 0.25 * u_jit;
+                        vel.y = max(impact_vy * 0.35, 0.85 + 1.65 * mist_tier) + impact_radial_expand * 0.25;
+                        vel.x = vel.x + radial_xz.x * max(impact_radial_expand, 2.2) * (0.65 + 0.60 * u_jit);
+                        vel.z = vel.z + radial_xz.y * max(impact_radial_expand, 2.2) * (0.65 + 0.60 * u_jit);
+                        size_m = min(size_m + max(mist_growth_rate, 0.40) * dt * 2.5, max(mist_max_radius, 1.65));
+                    } else if (kind == KIND_PLUNGE_SPRAY || kind == KIND_WATERFALL_STREAM) {
+                        kind = KIND_PLUNGE_SPRAY;
+                        vel.y = impact_vy * restitution + 1.15 * (0.45 + 0.55 * u_jit);
+                        vel.x = vel.x * 0.72 + radial_xz.x * impact_radial_expand * 0.75;
+                        vel.z = vel.z * 0.72 + radial_xz.y * impact_radial_expand * 0.75;
+                        size_m = clamp(size_m + 0.04 * dt, 0.08, 0.36);
+                    } else if (kind == KIND_SURF_FOAM) {
+                        vel.y = impact_vy * restitution * 0.25;
+                        vel.x = vel.x * 0.85 + radial_xz.x * impact_radial_expand * 0.55;
+                        vel.z = vel.z * 0.85 + radial_xz.y * impact_radial_expand * 0.55;
+                    } else {
+                        vel.y = impact_vy * restitution * 0.65 + 0.35 * u_jit;
+                        vel.x = vel.x * 0.80 + radial_xz.x * impact_radial_expand * 0.45;
+                        vel.z = vel.z * 0.80 + radial_xz.y * impact_radial_expand * 0.45;
+                    }
+                }
+            }
+
+            // 4. Continuous mist billowing expansion & life-curve alpha shaping.
+            let final_age_norm = clamp(new_age / max_life_s, 0.0, 1.0);
+            var alpha = p.color_alpha.w;
+            if (kind == KIND_MIST) {
+                let target_max_r = max(mist_max_radius, 1.65);
+                let growth_r = max(mist_growth_rate, 0.42);
+                size_m = min(size_m + growth_r * dt, target_max_r);
+                let fade_in = smoothstep(0.0, 0.16, final_age_norm);
+                let fade_out = 1.0 - smoothstep(0.36, 1.0, final_age_norm);
+                let wisp_alpha = 0.065 + 0.035 * (1.0 - mist_tier);
+                alpha = clamp(fade_in * fade_out * wisp_alpha, 0.0, 0.11);
+                p.color_alpha.x = 0.90;
+                p.color_alpha.y = 0.93;
+                p.color_alpha.z = 0.96;
+            } else if (kind == KIND_WATERFALL_STREAM) {
+                size_m = clamp(size_m + 0.08 * dt, 0.14, 0.48);
+                let fade_in = smoothstep(0.0, 0.06, final_age_norm);
+                let fade_out = 1.0 - smoothstep(0.70, 1.0, final_age_norm);
+                alpha = clamp(fade_in * fade_out * 0.38, 0.0, 0.44);
+            } else if (kind == KIND_PLUNGE_SPRAY) {
+                size_m = clamp(size_m + 0.06 * dt, 0.09, 0.42);
+                let fade_in = smoothstep(0.0, 0.08, final_age_norm);
+                let fade_out = 1.0 - smoothstep(0.55, 1.0, final_age_norm);
+                alpha = clamp(fade_in * fade_out * 0.28, 0.0, 0.34);
+            } else if (kind == KIND_SURF_FOAM) {
+                size_m = min(size_m + 0.26 * dt, 1.35);
+                let fade_in = smoothstep(0.0, 0.10, final_age_norm);
+                let fade_out = 1.0 - smoothstep(0.50, 1.0, final_age_norm);
+                alpha = clamp(fade_in * fade_out * 0.48, 0.0, 0.56);
+            } else {
+                size_m = max(size_m * (1.0 - 0.05 * dt), 0.03);
+                alpha = clamp((1.0 - smoothstep(0.58, 1.0, final_age_norm)) * 0.44, 0.0, 0.48);
+            }
+
+            p.pos_age = vec4<f32>(pos, new_age);
+            p.vel_size = vec4<f32>(vel, size_m);
+            p.color_alpha.w = alpha;
+            p.kind_seed.x = kind;
+            p.kind_seed.w = flags_life;
+            particles[idx] = p;
+            alive_out = true;
         }
     }
 
-    // 4. Continuous mist billowing expansion & life-curve alpha shaping.
-    var alpha = p.color_alpha.w;
-    if (kind == KIND_MIST) {
-        size_m = min(size_m + mist_growth_rate * dt, mist_max_radius);
-        let fade_in = smoothstep(0.0, 0.12, age_norm);
-        let fade_out = 1.0 - smoothstep(0.55, 1.0, age_norm);
-        alpha = clamp(fade_in * fade_out * 0.58, 0.0, 1.0);
-    } else if (kind == KIND_PLUNGE_SPRAY) {
-        size_m = min(size_m + 0.04 * dt, 0.45);
-        alpha = clamp((1.0 - smoothstep(0.65, 1.0, age_norm)) * 0.88, 0.0, 1.0);
-    } else if (kind == KIND_SURF_FOAM) {
-        size_m = min(size_m + 0.25 * dt, 1.2);
-        let fade_in = smoothstep(0.0, 0.10, age_norm);
-        let fade_out = 1.0 - smoothstep(0.50, 1.0, age_norm);
-        alpha = clamp(fade_in * fade_out * 0.72, 0.0, 1.0);
-    } else {
-        size_m = max(size_m * (1.0 - 0.06 * dt), 0.015);
-        alpha = clamp((1.0 - smoothstep(0.62, 1.0, age_norm)) * 0.92, 0.0, 1.0);
+    if (alive_out) {
+        let local_slot = atomicAdd(&wg_alive_count, 1u);
+        wg_local_indices[local_slot] = idx;
     }
+    workgroupBarrier();
 
-    p.pos_age = vec4<f32>(pos, new_age);
-    p.vel_size = vec4<f32>(vel, size_m);
-    p.color_alpha.w = alpha;
-    p.kind_seed.z = seed;
-    p.kind_seed.w = flags_life;
-    particles[idx] = p;
+    if (lid == 0u) {
+        let wg_count = atomicLoad(&wg_alive_count);
+        if (wg_count > 0u) {
+            wg_base_offset = atomicAdd(&indirect.instance_count, wg_count);
+        }
+    }
+    workgroupBarrier();
 
-    let slot = atomicAdd(&indirect.instance_count, 1u);
-    alive_indices[slot] = idx;
+    let wg_count = atomicLoad(&wg_alive_count);
+    if (lid < wg_count) {
+        alive_indices[wg_base_offset + lid] = wg_local_indices[lid];
+    }
 }
 "#;
 
@@ -1407,11 +2005,16 @@ struct FluidParticle {
 @group(0) @binding(0) var<uniform> draw_u: FluidRenderUniforms;
 @group(0) @binding(1) var<storage, read> particles: array<FluidParticle>;
 @group(0) @binding(2) var<storage, read> alive_indices: array<u32>;
+@group(1) @binding(0) var splash_flipbook_tex: texture_2d<f32>;
+@group(1) @binding(1) var foam_atlas_tex: texture_2d<f32>;
+@group(1) @binding(2) var niagara_samp: sampler;
+@group(1) @binding(3) var scene_depth_tex: texture_depth_2d;
 
 const KIND_MIST: u32 = 0u;
 const KIND_PLUNGE_SPRAY: u32 = 1u;
 const KIND_SURF_FOAM: u32 = 2u;
 const KIND_WADE_SPLASH: u32 = 3u;
+const KIND_WATERFALL_STREAM: u32 = 4u;
 
 const FLAG_ALIVE: u32 = 131072u; // 1 << 17
 const PI: f32 = 3.14159265;
@@ -1424,7 +2027,8 @@ struct FluidParticleVertexOut {
     @location(2) color_alpha: vec4<f32>,
     @location(3) sun_local: vec3<f32>,
     @location(4) scatter_meta: vec4<f32>, // [cos_forward, sun_elev, speed_norm, age_s]
-    @location(5) @interpolate(flat) kind_seed: vec2<u32>,
+    @location(5) height_meta: vec2<f32>,  // [center_height_above_water, pixel_height_above_water]
+    @location(6) @interpolate(flat) kind_seed: vec2<u32>,
 };
 
 fn wang_hash_render(seed_in: u32) -> u32 {
@@ -1435,6 +2039,38 @@ fn wang_hash_render(seed_in: u32) -> u32 {
 
 fn rand01_render(seed: u32) -> f32 {
     return f32(wang_hash_render(seed) & 16777215u) / 16777216.0;
+}
+
+fn hash21_render(p: vec2<f32>) -> f32 {
+    let p3 = fract(vec3<f32>(p.x, p.y, p.x) * 0.1031);
+    let q = p3 + dot(p3, vec3<f32>(p3.y, p3.z, p3.x) + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
+
+fn noise2_render(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = hash21_render(i);
+    let b = hash21_render(i + vec2<f32>(1.0, 0.0));
+    let c = hash21_render(i + vec2<f32>(0.0, 1.0));
+    let d = hash21_render(i + vec2<f32>(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+fn fbm3_render(p: vec2<f32>) -> f32 {
+    var val = 0.0;
+    var amp = 0.54;
+    var freq_p = p;
+    let rot = mat2x2<f32>(0.80, -0.60, 0.60, 0.80);
+    val = val + amp * noise2_render(freq_p);
+    freq_p = rot * freq_p * 2.03 + vec2<f32>(17.1, 31.7);
+    amp = amp * 0.50;
+    val = val + amp * noise2_render(freq_p);
+    freq_p = rot * freq_p * 2.07 + vec2<f32>(11.3, 23.9);
+    amp = amp * 0.50;
+    val = val + amp * noise2_render(freq_p);
+    return val;
 }
 
 fn safe_normalize(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
@@ -1474,6 +2110,7 @@ fn vs_fluid_particle(
             vec4<f32>(0.0),
             vec3<f32>(0.0, 1.0, 0.0),
             vec4<f32>(0.0),
+            vec2<f32>(0.0),
             vec2<u32>(0u, 0u),
         );
     }
@@ -1487,6 +2124,7 @@ fn vs_fluid_particle(
             vec4<f32>(0.0),
             vec3<f32>(0.0, 1.0, 0.0),
             vec4<f32>(0.0),
+            vec2<f32>(0.0),
             vec2<u32>(0u, 0u),
         );
     }
@@ -1502,6 +2140,7 @@ fn vs_fluid_particle(
             vec4<f32>(0.0),
             vec3<f32>(0.0, 1.0, 0.0),
             vec4<f32>(0.0),
+            vec2<f32>(0.0),
             vec2<u32>(0u, 0u),
         );
     }
@@ -1542,26 +2181,39 @@ fn vs_fluid_particle(
     if (kind == KIND_MIST) {
         axis_x = cam_right * c_rot + cam_up * s_rot;
         axis_y = -cam_right * s_rot + cam_up * c_rot;
-        half_w = size_m * 1.05;
-        half_h = size_m * 0.95;
+        half_w = size_m * 1.08;
+        half_h = size_m * 0.96;
     } else if (kind == KIND_SURF_FOAM) {
         axis_x = cam_right * c_rot + cam_up * s_rot;
         axis_y = -cam_right * s_rot + cam_up * c_rot;
         half_w = size_m * 1.18;
         half_h = size_m * 0.88;
     } else {
-        // Ballistic water droplets (PlungeSpray / WadeSplash) stretch smoothly along projected velocity.
+        // Multi-droplet frothy spray veils (WaterfallStream / PlungeSpray / WadeSplash):
+        // cluster footprint holds 5-6 overlapping micro-droplet & aerated filament lobes cleanly.
         let vx = dot(vel, cam_right);
         let vy = dot(vel, cam_up);
         let vel_2d = vec2<f32>(vx, vy);
         let speed_2d = length(vel_2d);
-        if (speed_2d > 0.35) {
+        let speed_3d = length(vel);
+        let proj_ratio = clamp(speed_2d / max(speed_3d, 0.01), 0.0, 1.0);
+        let aero_stretch = clamp(speed_3d * 0.135, 1.25, 3.8);
+        let stretch = mix(1.0, aero_stretch, smoothstep(0.08, 0.48, proj_ratio));
+        let is_wade = (kind == KIND_WADE_SPLASH);
+        let is_stream = (kind == KIND_WATERFALL_STREAM);
+        let base_cluster = select(max(size_m, 0.15), max(size_m, 0.065), is_wade);
+        let cluster_size = select(base_cluster, max(size_m, 0.22), is_stream);
+        let width_scale = select(select(1.18, 1.38, is_stream), 1.05, is_wade);
+        let length_scale = select(select(1.16, 1.24, is_stream), 1.04, is_wade);
+        if (speed_2d > 0.25) {
             let dir_2d = vel_2d / speed_2d;
             axis_y = safe_normalize(cam_right * dir_2d.x + cam_up * dir_2d.y, cam_up);
             axis_x = safe_normalize(cam_right * dir_2d.y - cam_up * dir_2d.x, cam_right);
-            let stretch = 1.0 + clamp(speed_2d * 0.085, 0.0, 1.85);
-            half_w = size_m * 0.88;
-            half_h = size_m * stretch;
+            half_w = cluster_size * width_scale;
+            half_h = cluster_size * stretch * length_scale;
+        } else {
+            half_w = cluster_size * width_scale;
+            half_h = cluster_size * width_scale;
         }
     }
 
@@ -1578,6 +2230,11 @@ fn vs_fluid_particle(
     // View ray from camera toward particle = -to_cam, so backlit alignment is dot(-to_cam, sun_dir).
     let cos_forward = -sun_local.z;
     let speed_norm = clamp(length(vel) / 14.0, 0.0, 1.0);
+    let water_y = draw_u.sun_dir_water.w;
+    let height_meta = vec2<f32>(
+        max(center.y - water_y, 0.0),
+        max(world_pos.y - water_y, 0.0),
+    );
 
     var color_alpha = p.color_alpha;
     color_alpha.w = color_alpha.w * near_fade;
@@ -1589,6 +2246,7 @@ fn vs_fluid_particle(
         color_alpha,
         sun_local,
         vec4<f32>(cos_forward, sun_dir.y, speed_norm, age_s),
+        height_meta,
         vec2<u32>(kind, seed),
     );
 }
@@ -1606,87 +2264,260 @@ fn fs_fluid_particle(in: FluidParticleVertexOut) -> @location(0) vec4<f32> {
 
     let cos_forward = in.scatter_meta.x;
     let sun_elev = in.scatter_meta.y;
+    let speed_norm = in.scatter_meta.z;
+    let age_s = in.scatter_meta.w;
     let kind = in.kind_seed.x;
     let seed = in.kind_seed.y;
 
-    let day = clamp(sun_elev * 2.5 + 0.35, 0.12, 1.0);
+    let day = clamp(sun_elev * 2.5 + 0.35, 0.14, 1.0);
     let warm_t = clamp(sun_elev * 2.2, 0.0, 1.0);
+    // Natural daylight key sun & cool sky-lit mist wrap (bright enough for linear HDR exposure — zero gray smoke!).
     let sun_warm = mix(
-        vec3<f32>(1.24, 0.85, 0.52),
-        vec3<f32>(1.12, 1.04, 0.92),
+        vec3<f32>(1.55, 1.24, 0.92),
+        vec3<f32>(1.65, 1.56, 1.44),
         warm_t
     ) * day;
-    let cool_sky = vec3<f32>(0.40, 0.56, 0.80) * (0.48 + 0.52 * day);
+    let cliff_sky_wrap = vec3<f32>(0.58, 0.68, 0.80) * (0.50 + 0.50 * day);
+
+    let foam_dims = textureDimensions(foam_atlas_tex, 0);
+    let has_real_foam = foam_dims.x > 2u && foam_dims.y > 2u;
+    let splash_dims = textureDimensions(splash_flipbook_tex, 0);
+    let has_real_splash = splash_dims.x > 2u && splash_dims.y > 2u;
+    let depth_dims = textureDimensions(scene_depth_tex, 0);
+    let has_scene_depth = depth_dims.x > 2u && depth_dims.y > 2u;
+
+    // Depth-buffer soft-particle fade (prevents hard clipping planes against rocks & water)
+    var soft_depth_fade = 1.0;
+    if (has_scene_depth) {
+        let px = clamp(vec2<i32>(in.clip_pos.xy), vec2<i32>(0), vec2<i32>(depth_dims) - vec2<i32>(1));
+        let scene_z = textureLoad(scene_depth_tex, px, 0);
+        let part_z = in.clip_pos.z;
+        let dz = scene_z - part_z;
+        if (dz <= 0.0) {
+            discard;
+        }
+        // Perspective depth linearization (near = 0.15 m, far = 2500 m)
+        let near_p = 0.15;
+        let far_p = 2500.0;
+        let lin_scene = (near_p * far_p) / max(far_p - scene_z * (far_p - near_p), 1e-4);
+        let lin_part = (near_p * far_p) / max(far_p - part_z * (far_p - near_p), 1e-4);
+        let fade_span = select(0.45, 1.80, kind == KIND_MIST);
+        soft_depth_fade = smoothstep(0.0, fade_span, lin_scene - lin_part);
+    }
 
     var premul_rgb = vec3<f32>(0.0);
     var out_alpha = 0.0;
 
     if (kind == KIND_MIST) {
-        // Soft multi-lobe volumetric cloud alpha centered on exp(-r2 * 2.8)
-        let base_gauss = exp(-r2 * 2.8);
-        let edge_taper = smoothstep(1.0, 0.22, r2);
-        let a1 = rand01_render(seed ^ 2654435761u) * TAU;
-        let a2 = rand01_render(seed ^ 2246822519u) * TAU;
-        let off1 = vec2<f32>(cos(a1), sin(a1)) * 0.26;
-        let off2 = vec2<f32>(cos(a2), sin(a2)) * 0.28;
-        let d1 = in.rot_uv - off1;
-        let d2 = in.rot_uv - off2;
-        let lobe1 = exp(-dot(d1, d1) * 4.2);
-        let lobe2 = exp(-dot(d2, d2) * 4.6);
-        let shape = clamp((0.68 * base_gauss + 0.22 * lobe1 + 0.18 * lobe2) * edge_taper, 0.0, 1.0);
+        // Wispy translucent volumetric mist: smooth radial Gaussian + real T_WaveFoam texture breakup,
+        // vertical height self-shadowing, dark basalt-shadowed underbelly, and sun N*L + forward-scatter.
+        let base_gauss = exp(-r2 * 3.30) * smoothstep(1.0, 0.16, r2);
+        let seed_off = vec2<f32>(
+            rand01_render(seed ^ 2654435761u),
+            rand01_render(seed ^ 2246822519u)
+        ) * 16.0;
+        let drift_uv = in.rot_uv * 2.35 + seed_off + vec2<f32>(
+            sin(age_s * 0.42),
+            cos(age_s * 0.36)
+        ) * 0.28;
+        let fbm_a = fbm3_render(drift_uv);
+        let fbm_b = fbm3_render(drift_uv * 1.45 + vec2<f32>(4.2, -3.1));
 
-        let wrap_ndl = clamp(dot(n_local, sun_local) * 0.5 + 0.5, 0.0, 1.0);
-        let hg = hg_phase(cos_forward, 0.58);
-        let rim_transmit = 0.45 + 0.85 * (1.0 - shape * 0.65);
-        let lit_rgb = in.color_alpha.rgb * mix(cool_sky, sun_warm * 1.12, pow(wrap_ndl, 0.85))
-            + sun_warm * (hg * rim_transmit * 1.15);
+        let tex_uv = clamp(in.rot_uv * 0.48 + vec2<f32>(0.5), vec2<f32>(0.02), vec2<f32>(0.98));
+        let foam_tex_val = select(
+            0.55,
+            dot(textureSampleLevel(foam_atlas_tex, niagara_samp, tex_uv, 0.0).rgb, vec3<f32>(0.333)),
+            has_real_foam,
+        );
+        let edge_t = smoothstep(0.05, 0.85, 1.0 - r2);
+        let wisp = smoothstep(0.28, 0.88, fbm_a * 0.50 + foam_tex_val * 0.42 + edge_t * 0.22);
+        let shape = clamp(base_gauss * (0.12 + 0.88 * wisp), 0.0, 1.0);
 
-        out_alpha = clamp(in.color_alpha.a * shape * 0.68, 0.0, 0.82);
+        let n_cloud = safe_normalize(
+            vec3<f32>(
+                in.local_uv.x * 0.72 + (fbm_a - 0.5) * 0.65,
+                in.local_uv.y * 0.72 + (fbm_b - 0.5) * 0.65,
+                n_z,
+            ),
+            vec3<f32>(0.0, 0.0, 1.0),
+        );
+        let sun_ndl = clamp(dot(n_cloud, sun_local) * 0.5 + 0.5, 0.0, 1.0);
+        let hg = clamp(hg_phase(cos_forward, 0.55), 0.0, 1.15);
+
+        let center_h = clamp(in.height_meta.x / 6.5, 0.0, 1.0);
+        let local_v = smoothstep(-0.75, 0.65, in.local_uv.y);
+        let vertical_lit = clamp(0.30 + 0.44 * local_v + 0.26 * center_h, 0.0, 1.0);
+
+        let dark_basalt_underbelly = vec3<f32>(0.40, 0.49, 0.60) * (0.52 + 0.48 * day);
+        let shadow_tint = mix(dark_basalt_underbelly, cliff_sky_wrap * 0.96, vertical_lit);
+        let sunlit_tint = sun_warm * (0.52 + 0.48 * pow(sun_ndl, 1.05) + 0.36 * hg) * (0.68 + 0.32 * vertical_lit);
+        let lit_mix = clamp(sun_ndl * 0.68 + vertical_lit * 0.32, 0.0, 1.0);
+        let vapor_albedo = vec3<f32>(0.93, 0.96, 0.99);
+        let lit_rgb = vapor_albedo * mix(shadow_tint, sunlit_tint, lit_mix);
+
+        out_alpha = clamp(in.color_alpha.a * shape * soft_depth_fade * 0.85, 0.0, 0.095);
         premul_rgb = lit_rgb * out_alpha;
     } else if (kind == KIND_SURF_FOAM) {
-        // Soft bubbly whitewater puff
-        let base_foam = exp(-r2 * 3.4) * smoothstep(1.0, 0.14, r2);
-        let p0 = rand01_render(seed) * TAU;
-        let p1 = rand01_render(seed ^ 2246822519u) * TAU;
-        let p2 = rand01_render(seed ^ 3266489917u) * TAU;
-        let b0 = sin(in.rot_uv.x * 8.2 + p0) * cos(in.rot_uv.y * 8.2 + p1);
-        let b1 = sin((in.rot_uv.x - in.rot_uv.y) * 11.5 + p2);
-        let bubble = 0.78 + 0.22 * (0.60 * b0 + 0.40 * b1);
-        let shape = clamp(base_foam * bubble, 0.0, 1.0);
+        // Real FluidFlux T_WaveFoam textured frothy whitewater foam with soft-depth fade.
+        let base_foam = exp(-r2 * 2.4) * smoothstep(1.0, 0.14, r2);
+        let tex_uv = clamp(in.rot_uv * 0.46 + vec2<f32>(0.5), vec2<f32>(0.02), vec2<f32>(0.98));
+        var shape = base_foam;
+        var foam_sample_rgb = vec3<f32>(0.93, 0.96, 0.99);
+        if (has_real_foam) {
+            let fs = textureSampleLevel(foam_atlas_tex, niagara_samp, tex_uv, 0.0);
+            let luma = dot(fs.rgb, vec3<f32>(0.299, 0.587, 0.114));
+            shape = clamp(base_foam * smoothstep(0.24, 0.84, luma), 0.0, 1.0);
+            foam_sample_rgb = mix(vec3<f32>(0.84, 0.89, 0.93), vec3<f32>(0.96, 0.98, 1.0), luma);
+        } else {
+            let p0 = rand01_render(seed) * TAU;
+            let p1 = rand01_render(seed ^ 2246822519u) * TAU;
+            let p2 = rand01_render(seed ^ 3266489917u) * TAU;
+            let uv_f = in.rot_uv * 3.6;
+            let c1 = abs(sin(uv_f.x * 2.1 + cos(uv_f.y * 1.9 + p0)));
+            let c2 = abs(cos(uv_f.y * 2.7 - sin(uv_f.x * 2.5 + p1)));
+            let c3 = abs(sin((uv_f.x + uv_f.y) * 3.5 + p2));
+            let lacy_web = smoothstep(0.16, 0.70, c1 * c2 + 0.36 * c3);
+            shape = clamp(base_foam * (0.28 + 0.72 * lacy_web), 0.0, 1.0);
+        }
 
         let wrap_ndl = clamp(dot(n_local, sun_local) * 0.5 + 0.5, 0.0, 1.0);
-        let under_teal = vec3<f32>(0.50, 0.76, 0.80) * (0.5 + 0.5 * day);
-        let shadow_fill = mix(cool_sky, under_teal, 0.45);
-        let foam_rgb = in.color_alpha.rgb * mix(shadow_fill, sun_warm * 1.18, pow(wrap_ndl, 0.78));
+        let cool_surf_shadow = mix(cliff_sky_wrap, vec3<f32>(0.50, 0.62, 0.70) * day, 0.42);
+        let foam_rgb = foam_sample_rgb * mix(cool_surf_shadow, sun_warm * 1.10, pow(wrap_ndl, 0.85));
 
-        out_alpha = clamp(in.color_alpha.a * shape * 0.86, 0.0, 0.92);
+        out_alpha = clamp(in.color_alpha.a * shape * soft_depth_fade * 0.88, 0.0, 0.58);
         premul_rgb = foam_rgb * out_alpha;
-    } else {
-        // Crisp bright water-droplet core with sunlit specular glint (PlungeSpray / WadeSplash)
+    } else if (has_real_splash) {
+        // Real FluidFlux 4x2 Niagara Splash Flipbook (`T_Splash_N.png`: RGB normal + Alpha splash burst)
+        // blended across consecutive sub-UV frames with tangent-space sunlit specular droplets.
         let is_wade = (kind == KIND_WADE_SPLASH);
-        let core_k = select(6.8, 8.2, is_wade);
-        let core = exp(-r2 * core_k) * smoothstep(1.0, 0.14, r2);
-        let rim = exp(-r2 * 3.0) * (1.0 - r2);
-        let shape = clamp(0.78 * core + 0.28 * rim, 0.0, 1.0);
+        let is_stream = (kind == KIND_WATERFALL_STREAM);
+        let frame_f = clamp(fract(age_s * select(1.4, 0.85, is_stream) + rand01_render(seed ^ 88172645u) * 0.25) * 7.0, 0.0, 6.999);
+        let f0 = u32(floor(frame_f));
+        let f1 = min(f0 + 1u, 7u);
+        let frac_f = fract(frame_f);
+        // Use per-particle rotated UVs (`in.rot_uv`) + random horizontal mirror so bursts NEVER look like repeated stamps!
+        let mirror_x = select(1.0, -1.0, (seed & 1u) == 0u);
+        let rot_m = vec2<f32>(in.rot_uv.x * mirror_x, in.rot_uv.y);
+        let local01 = clamp(rot_m * 0.5 + vec2<f32>(0.5), vec2<f32>(0.02), vec2<f32>(0.98));
+        let uv0 = (vec2<f32>(f32(f0 % 4u), f32(f0 / 4u)) + local01) * vec2<f32>(0.25, 0.5);
+        let uv1 = (vec2<f32>(f32(f1 % 4u), f32(f1 / 4u)) + local01) * vec2<f32>(0.25, 0.5);
+        let s0 = textureSampleLevel(splash_flipbook_tex, niagara_samp, uv0, 0.0);
+        let s1 = textureSampleLevel(splash_flipbook_tex, niagara_samp, uv1, 0.0);
+        let sp = mix(s0, s1, frac_f);
 
-        let fresnel = pow(clamp(1.0 - n_z, 0.0, 1.0), 2.2);
-        let half_local = safe_normalize(sun_local + vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0, 0.0, 1.0));
-        let ndh = max(dot(n_local, half_local), 0.0);
-        let spec_broad = pow(ndh, 36.0);
-        let spec_glint = pow(ndh, 120.0);
+        // T_Splash_N.png encodes splash normal in RGB (white background when alpha=0) and mask in A
+        let mask_a = sp.a;
+        let edge_fade = smoothstep(0.95, 0.22, r2);
+        let shape = clamp(mask_a * edge_fade, 0.0, 1.0);
+        let n_sp = safe_normalize(sp.rgb * 2.0 - vec3<f32>(1.0), vec3<f32>(0.0, 0.0, 1.0));
+        let ndl_sp = clamp(dot(n_sp, sun_local) * 0.5 + 0.5, 0.0, 1.0);
+        let half_sp = safe_normalize(sun_local + vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0, 0.0, 1.0));
+        let spec_sp = pow(max(dot(n_sp, half_sp), 0.0), 72.0) * 0.85;
+        let backlit_hg = clamp(hg_phase(cos_forward, 0.50), 0.0, 0.90) * 0.32;
 
-        let sky_refl = mix(
-            vec3<f32>(0.52, 0.72, 0.94),
-            vec3<f32>(0.94, 0.99, 1.05),
-            0.5 + 0.5 * n_local.y
+        let cool_shadow = mix(cliff_sky_wrap, vec3<f32>(0.42, 0.52, 0.60) * day, 0.36);
+        let foam_white = vec3<f32>(0.92, 0.95, 0.98);
+        let lit_rgb = foam_white * mix(cool_shadow, sun_warm * 1.08, clamp(ndl_sp * 0.82 + backlit_hg, 0.0, 1.0))
+            + sun_warm * spec_sp;
+
+        let peak_cap = select(select(0.62, 0.68, is_stream), 0.72, is_wade);
+        out_alpha = clamp(in.color_alpha.a * shape * soft_depth_fade * 1.45, 0.0, peak_cap);
+        premul_rgb = lit_rgb * out_alpha;
+    } else {
+        // Multi-droplet frothy aerated spray veils (WaterfallStream / PlungeSpray / WadeSplash):
+        // 5-6 soft micro-droplet & sheared filament lobes per billboard with smooth edge feathering.
+        let is_wade = (kind == KIND_WADE_SPLASH);
+        let is_stream = (kind == KIND_WATERFALL_STREAM);
+
+        let veil_ang = (rand01_render(seed ^ 1367130551u) - 0.5) * select(0.42, 0.26, is_stream);
+        let ca = cos(veil_ang);
+        let sa = sin(veil_ang);
+        let uv_rot = vec2<f32>(
+            in.local_uv.x * ca - in.local_uv.y * sa,
+            in.local_uv.x * sa + in.local_uv.y * ca,
         );
-        let wrap_ndl = clamp(dot(n_local, sun_local) * 0.45 + 0.55, 0.0, 1.0);
-        let droplet_tint = mix(in.color_alpha.rgb, sky_refl, 0.28 + 0.42 * fresnel);
-        let lit_rgb = droplet_tint * mix(cool_sky * 1.15, sun_warm * 1.15, wrap_ndl);
-        let glint_hdr = sun_warm * (spec_broad * 0.95 + spec_glint * 2.2) * (0.45 + 0.55 * core);
+        let shear_phase = rand01_render(seed ^ 2971215073u) * TAU;
+        let shear_amp = select(0.14, 0.18, is_stream);
+        let p_uv = vec2<f32>(
+            uv_rot.x + shear_amp * sin(uv_rot.y * 3.2 + shear_phase),
+            uv_rot.y,
+        );
+        let edge_fade = smoothstep(1.0, 0.22, r2);
 
-        out_alpha = clamp(in.color_alpha.a * shape, 0.0, 0.95);
-        premul_rgb = lit_rgb * out_alpha + glint_hdr * (in.color_alpha.a * smoothstep(1.0, 0.15, r2));
+        let lobe_count = select(6u, 5u, is_wade);
+        var lobe_sum = 0.0;
+        var norm_accum = vec2<f32>(0.0);
+        for (var li = 0u; li < 6u; li = li + 1u) {
+            if (li >= lobe_count) {
+                break;
+            }
+            let h_base = seed ^ (li * 2654435761u + 1597334677u);
+            let hx = rand01_render(h_base) * 2.0 - 1.0;
+            let hy = rand01_render(h_base ^ 2246822519u) * 2.0 - 1.0;
+            let hw = rand01_render(h_base ^ 3266489917u);
+            let hl = rand01_render(h_base ^ 668265263u);
+            let hs = rand01_render(h_base ^ 374761393u) - 0.5;
+
+            let ox = hx * select(0.42, 0.38, is_stream);
+            let oy = hy * select(0.44, 0.42, is_stream);
+            let sx = mix(select(0.16, 0.20, is_stream), select(0.30, 0.34, is_stream), hw);
+            let sy = mix(select(0.28, 0.42, is_stream), select(0.58, 0.76, is_stream), hl);
+
+            let d_raw = vec2<f32>(
+                (p_uv.x - ox) + (p_uv.y - oy) * (hs * 0.32),
+                p_uv.y - oy,
+            );
+            let q = vec2<f32>(d_raw.x / sx, d_raw.y / sy);
+            let d2 = dot(q, q);
+            let w_lobe = (0.58 + 0.42 * hl) * exp(-d2 * 1.15);
+            lobe_sum = lobe_sum + w_lobe;
+            norm_accum = norm_accum + vec2<f32>(q.x, q.y * 0.42) * w_lobe;
+        }
+
+        let fbm_seed = vec2<f32>(
+            rand01_render(seed ^ 192837465u),
+            rand01_render(seed ^ 987654321u)
+        ) * 12.0;
+        let fbm_spray = fbm3_render(p_uv * vec2<f32>(3.4, 2.2) + fbm_seed);
+        let lobe_field = 1.0 - exp(-lobe_sum * 0.90);
+        let veil_halo = exp(-r2 * 2.75) * (0.18 + 0.24 * fbm_spray);
+        let wisp_erode = 0.65 + 0.35 * fbm_spray;
+        let shape = clamp((lobe_field * 0.80 + veil_halo * 0.26) * wisp_erode * edge_fade, 0.0, 1.0);
+
+        let n_veil = safe_normalize(
+            vec3<f32>(
+                norm_accum.x * 0.55 + (fbm_spray - 0.5) * 0.25,
+                norm_accum.y * 0.45,
+                max(n_z, 0.25),
+            ),
+            vec3<f32>(0.0, 0.0, 1.0),
+        );
+        let fresnel = pow(clamp(1.0 - n_veil.z, 0.0, 1.0), 2.2);
+        let half_local = safe_normalize(sun_local + vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0, 0.0, 1.0));
+        let ndh = max(dot(n_veil, half_local), 0.0);
+        let spec_broad = pow(ndh, 36.0);
+        let spec_glint = pow(ndh, 110.0);
+
+        let cool_shadow = mix(cliff_sky_wrap * 0.88, vec3<f32>(0.36, 0.46, 0.57) * day, 0.52);
+        let warm_sun = sun_warm * 1.10;
+        let ndl_veil = clamp(dot(n_veil, sun_local) * 0.5 + 0.5, 0.0, 1.0);
+        let backlit_hg = clamp(hg_phase(cos_forward, 0.50), 0.0, 0.90) * 0.30;
+        let lit = clamp(pow(ndl_veil, 0.92) * 0.84 + backlit_hg, 0.0, 1.0);
+
+        let water_edge = vec3<f32>(0.68, 0.78, 0.85);
+        let foam_white = vec3<f32>(0.92, 0.95, 0.98);
+        let droplet_tint = mix(
+            water_edge,
+            foam_white,
+            clamp(0.32 + 0.54 * lobe_field + 0.14 * speed_norm, 0.0, 1.0)
+        );
+        let lit_rgb = droplet_tint * mix(cool_shadow, warm_sun, lit)
+            + cool_shadow * (0.14 * fresnel);
+        let glint_hdr = warm_sun * (spec_broad * 0.24 + spec_glint * 0.38) * lobe_field * edge_fade;
+
+        let peak_cap = select(select(0.40, 0.44, is_stream), 0.48, is_wade);
+        out_alpha = clamp(in.color_alpha.a * shape * soft_depth_fade * 1.04, 0.0, peak_cap);
+        premul_rgb = lit_rgb * out_alpha + glint_hdr * out_alpha;
     }
 
     if (out_alpha < 0.002) {
@@ -1717,6 +2548,15 @@ pub struct FluidParticlesRenderPass {
     uniform_buf: wgpu::Buffer,
     pipeline: wgpu::RenderPipeline,
     bind_group: wgpu::BindGroup,
+    tex_bgl: wgpu::BindGroupLayout,
+    tex_sampler: wgpu::Sampler,
+    splash_tex: wgpu::Texture,
+    splash_view: wgpu::TextureView,
+    foam_tex: wgpu::Texture,
+    foam_view: wgpu::TextureView,
+    _fallback_depth_tex: wgpu::Texture,
+    fallback_depth_view: wgpu::TextureView,
+    tex_bind_group: wgpu::BindGroup,
 }
 
 impl FluidParticlesRenderPass {
@@ -1777,9 +2617,51 @@ impl FluidParticlesRenderPass {
             ],
         });
 
+        let tex_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("fluid_particles_niagara_tex_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
+        });
+
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("fluid_particles_render_pl"),
-            bind_group_layouts: &[Some(&bgl)],
+            bind_group_layouts: &[Some(&bgl), Some(&tex_bgl)],
             immediate_size: 0,
         });
 
@@ -1838,13 +2720,214 @@ impl FluidParticlesRenderPass {
             ],
         });
 
+        let tex_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("fluid_particles_niagara_sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        let make_1x1_rgba = |label: &str| {
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = tex.create_view(&Default::default());
+            (tex, view)
+        };
+        let (splash_tex, splash_view) = make_1x1_rgba("fluid_particles_fallback_splash");
+        let (foam_tex, foam_view) = make_1x1_rgba("fluid_particles_fallback_foam");
+        let fallback_depth_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("fluid_particles_fallback_depth"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let fallback_depth_view = fallback_depth_tex.create_view(&Default::default());
+        let tex_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("fluid_particles_niagara_tex_bg"),
+            layout: &tex_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&splash_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&foam_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&tex_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&fallback_depth_view),
+                },
+            ],
+        });
+
         Self {
             color_format,
             depth_format,
             uniform_buf,
             pipeline,
             bind_group,
+            tex_bgl,
+            tex_sampler,
+            splash_tex,
+            splash_view,
+            foam_tex,
+            foam_view,
+            _fallback_depth_tex: fallback_depth_tex,
+            fallback_depth_view,
+            tex_bind_group,
         }
+    }
+
+    /// Upload real extracted FluidFlux Niagara flipbook (`T_Splash_N.png`) and foam (`T_WaveFoam.png`)
+    /// RGBA8 textures onto GPU and optionally bind a pre-particle `Depth32Float` view for soft-particle fading.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_niagara_textures(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        splash_rgba: Option<(&[u8], u32, u32)>,
+        foam_rgba: Option<(&[u8], u32, u32)>,
+        scene_depth_view: Option<&wgpu::TextureView>,
+    ) {
+        if let Some((bytes, w, h)) = splash_rgba
+            && w > 0
+            && h > 0
+            && bytes.len() == (w as usize) * (h as usize) * 4
+        {
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("fluid_particles_splash_flipbook"),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            queue.write_texture(
+                tex.as_image_copy(),
+                bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(w * 4),
+                    rows_per_image: Some(h),
+                },
+                wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+            self.splash_view = tex.create_view(&Default::default());
+            self.splash_tex = tex;
+        }
+        if let Some((bytes, w, h)) = foam_rgba
+            && w > 0
+            && h > 0
+            && bytes.len() == (w as usize) * (h as usize) * 4
+        {
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("fluid_particles_foam_atlas"),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            queue.write_texture(
+                tex.as_image_copy(),
+                bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(w * 4),
+                    rows_per_image: Some(h),
+                },
+                wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+            self.foam_view = tex.create_view(&Default::default());
+            self.foam_tex = tex;
+        }
+        self.rebuild_tex_bind_group(device, scene_depth_view);
+    }
+
+    /// Rebind the scene `Depth32Float` view (e.g., after swapchain resize) for soft-particle depth fade.
+    pub fn set_scene_depth_view(
+        &mut self,
+        device: &wgpu::Device,
+        scene_depth_view: Option<&wgpu::TextureView>,
+    ) {
+        self.rebuild_tex_bind_group(device, scene_depth_view);
+    }
+
+    fn rebuild_tex_bind_group(
+        &mut self,
+        device: &wgpu::Device,
+        scene_depth_view: Option<&wgpu::TextureView>,
+    ) {
+        let depth_view = scene_depth_view.unwrap_or(&self.fallback_depth_view);
+        self.tex_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("fluid_particles_niagara_tex_bg"),
+            layout: &self.tex_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&self.splash_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&self.foam_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&self.tex_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(depth_view),
+                },
+            ],
+        });
     }
 
     /// Target color attachment format this render pipeline was compiled for.
@@ -1894,6 +2977,7 @@ impl FluidParticlesRenderPass {
 
         render_pass.set_pipeline(&self.pipeline);
         render_pass.set_bind_group(0, &self.bind_group, &[]);
+        render_pass.set_bind_group(1, &self.tex_bind_group, &[]);
         render_pass.draw_indirect(indirect_args_buffer, 0);
     }
 }
@@ -1950,7 +3034,7 @@ fn read_mapped_bytes(
     Ok(out)
 }
 
-/// Persistent `wgpu 30` GPU particle-physics fluid solver (`8,192+` particles on Apple Silicon Metal).
+/// Persistent `wgpu 30` GPU particle-physics fluid solver (`24,576+` particles on Apple Silicon Metal).
 ///
 /// Allocates particle, emitter, indirect-draw, and alive-compaction buffers once at startup and
 /// executes [`Self::step_gpu`] / [`Self::step_substeps`] / [`Self::encode_step`] with zero
@@ -1959,6 +3043,8 @@ fn read_mapped_bytes(
 pub struct FluidParticlesGpu {
     config: FluidParticlesConfig,
     niagara_params: FluidParticlesNiagaraParams,
+    rock_ledges: [FluidRockLedgeCollider; MAX_FLUID_ROCK_LEDGES],
+    custom_rock_ledges: bool,
     emitter_count: u32,
     step_counter: u32,
     elapsed_time_s: f32,
@@ -1989,10 +3075,17 @@ impl FluidParticlesGpu {
         padded_emitters[..clamped_emitters.len()].copy_from_slice(clamped_emitters);
 
         let niagara_params = FluidParticlesNiagaraParams::default();
+        let rock_ledges = derive_rock_ledges_from_emitters(clamped_emitters, config.water_level_y);
         let initial_particles =
             build_initial_fluid_particles(count, clamped_emitters, config.water_level_y);
-        let uniforms =
-            config.to_gpu_uniforms_with(emitter_count, 0, 1.0 / 60.0, 0.0, &niagara_params);
+        let uniforms = config.to_gpu_uniforms_with_ledges(
+            emitter_count,
+            0,
+            1.0 / 60.0,
+            0.0,
+            &niagara_params,
+            &rock_ledges,
+        );
         let cleared_indirect = GpuFluidIndirectArgs::cleared(6);
         let zero_indices = vec![0_u32; count as usize];
 
@@ -2101,6 +3194,8 @@ impl FluidParticlesGpu {
                 ..config
             },
             niagara_params,
+            rock_ledges,
+            custom_rock_ledges: false,
             emitter_count,
             step_counter: 0,
             elapsed_time_s: 0.0,
@@ -2116,8 +3211,8 @@ impl FluidParticlesGpu {
         }
     }
 
-    /// Construct a default `8,192`-particle waterfall crest, rock ledge, plunge boil, surf roller,
-    /// and wading splash simulation preset.
+    /// Construct a default `24,576`-particle waterfall sheet stream, crest, rock ledges, plunge boil,
+    /// surf roller, and wading splash simulation preset.
     #[must_use]
     pub fn new_waterfall_and_surf_preset(device: &wgpu::Device, particle_count: u32) -> Self {
         let config = FluidParticlesConfig {
@@ -2126,6 +3221,42 @@ impl FluidParticlesGpu {
         };
         let emitters = default_waterfall_and_surf_emitters(config.water_level_y);
         Self::new(device, config, &emitters)
+    }
+
+    /// Active mid-fall waterfall rock-ledge collision shelves (`MAX_FLUID_ROCK_LEDGES`).
+    #[inline]
+    #[must_use]
+    pub const fn rock_ledges(&self) -> &[FluidRockLedgeCollider; MAX_FLUID_ROCK_LEDGES] {
+        &self.rock_ledges
+    }
+
+    /// Builder-style override for explicit mid-fall waterfall rock-ledge colliders (up to `3`).
+    #[must_use]
+    pub fn with_rock_ledges(mut self, ledges: &[FluidRockLedgeCollider]) -> Self {
+        self.set_rock_ledges(ledges);
+        self
+    }
+
+    /// Override mid-fall waterfall rock-ledge colliders explicitly (disables auto-derivation from
+    /// emitters until [`Self::clear_rock_ledges_override`] is called).
+    pub fn set_rock_ledges(&mut self, ledges: &[FluidRockLedgeCollider]) {
+        self.rock_ledges = [FluidRockLedgeCollider::default(); MAX_FLUID_ROCK_LEDGES];
+        for (dst, src) in self.rock_ledges.iter_mut().zip(ledges.iter()) {
+            *dst = *src;
+        }
+        self.custom_rock_ledges = true;
+    }
+
+    /// Re-enable automatic rock-ledge collider derivation from `LedgeImpact` / waterfall emitters.
+    pub fn clear_rock_ledges_override(&mut self) {
+        self.custom_rock_ledges = false;
+    }
+
+    /// Mutable handle to the built-in GPU indirect billboard render pass (for binding extracted
+    /// Niagara splash/foam textures and pre-particle scene depth views).
+    #[inline]
+    pub fn render_pass_mut(&mut self) -> Option<&mut FluidParticlesRenderPass> {
+        self.render_pass.as_mut()
     }
 
     /// Active solver configuration.
@@ -2293,6 +3424,9 @@ impl FluidParticlesGpu {
     pub fn update_emitters(&mut self, queue: &wgpu::Queue, emitters: &[FluidParticleEmitter]) {
         let clamped = &emitters[..emitters.len().min(MAX_FLUID_EMITTERS)];
         self.emitter_count = clamped.len() as u32;
+        if !self.custom_rock_ledges {
+            self.rock_ledges = derive_rock_ledges_from_emitters(clamped, self.config.water_level_y);
+        }
         if !clamped.is_empty() {
             queue.write_buffer(&self.emitter_buf, 0, bytemuck::cast_slice(clamped));
         }
@@ -2335,12 +3469,13 @@ impl FluidParticlesGpu {
     pub fn upload_uniforms(&mut self, queue: &wgpu::Queue, dt: f32) {
         let dt_clamped = dt.clamp(1e-5, 0.1);
         self.elapsed_time_s += dt_clamped;
-        let uniforms = self.config.to_gpu_uniforms_with(
+        let uniforms = self.config.to_gpu_uniforms_with_ledges(
             self.emitter_count,
             self.step_counter,
             dt_clamped,
             self.elapsed_time_s,
             &self.niagara_params,
+            &self.rock_ledges,
         );
         queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
     }
@@ -2371,12 +3506,13 @@ impl FluidParticlesGpu {
         }
         let dt_clamped = sub_dt.clamp(1e-5, 0.1);
         self.elapsed_time_s += dt_clamped * (substeps as f32);
-        let uniforms = self.config.to_gpu_uniforms_with(
+        let uniforms = self.config.to_gpu_uniforms_with_ledges(
             self.emitter_count,
             self.step_counter,
             dt_clamped,
             self.elapsed_time_s,
             &self.niagara_params,
+            &self.rock_ledges,
         );
         queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
 
@@ -2546,7 +3682,7 @@ mod tests {
     fn fluid_particle_struct_is_64_bytes_and_aligned() {
         assert_eq!(std::mem::size_of::<FluidParticle>(), 64);
         assert_eq!(std::mem::size_of::<FluidParticleEmitter>(), 80);
-        assert_eq!(std::mem::size_of::<GpuFluidParticlesUniforms>(), 80);
+        assert_eq!(std::mem::size_of::<GpuFluidParticlesUniforms>(), 176);
         assert_eq!(std::mem::size_of::<GpuFluidIndirectArgs>(), 16);
         assert_eq!(std::mem::size_of::<GpuFluidRenderUniforms>(), 112);
 
@@ -2565,6 +3701,7 @@ mod tests {
         assert_eq!(p.seed(), 12345);
         assert!(p.is_alive());
         assert!(!p.has_impacted_water());
+        assert!(!p.has_impacted_ledge());
         assert!((p.max_lifetime_s() - 2.5).abs() < 0.002);
         assert!(p.is_finite());
     }
@@ -2607,11 +3744,11 @@ mod tests {
     }
 
     #[test]
-    fn live_metal_fluid_particles_8192_step_and_boil() {
+    fn live_metal_fluid_particles_24576_step_and_boil() {
         let device_wrap = WgpuRenderDevice::new_or_fallback();
         let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
             if cfg!(target_os = "macos") {
-                panic!("macOS Metal adapter must execute 8,192 fluid particles Metal compute test");
+                panic!("macOS Metal adapter must execute 24,576 fluid particles Metal compute test");
             }
             return;
         };
@@ -2621,9 +3758,10 @@ mod tests {
         let initial_stats = solver
             .readback_stats(device, queue)
             .expect("initial particle readback must succeed");
-        assert_eq!(initial_stats.total_count, 8_192);
-        assert_eq!(initial_stats.alive_count, 8_192);
+        assert_eq!(initial_stats.total_count, 24_576);
+        assert_eq!(initial_stats.alive_count, 24_576);
         assert!(initial_stats.all_finite);
+        assert!(initial_stats.waterfall_stream_count > 3_000);
         assert!(initial_stats.waterfall_mist_count > 500);
         assert!(initial_stats.plunge_spray_count > 500);
         assert!(initial_stats.surf_foam_count > 500);
@@ -2664,25 +3802,26 @@ mod tests {
             .expect("indirect args readback must succeed");
 
         println!(
-            "FluidParticlesGpu 8192 Metal compute: batched={batched_ms_per_step:.4} ms/step, per_frame={per_frame_ms:.4} ms/frame | mist_size: {:.3} -> {:.3} m (max {:.3} m) | mist_spread: {:.3} -> {:.3} m | impacted_water={}",
+            "FluidParticlesGpu 24576 Metal compute: batched={batched_ms_per_step:.4} ms/step, per_frame={per_frame_ms:.4} ms/frame | mist_size: {:.3} -> {:.3} m (max {:.3} m) | mist_spread: {:.3} -> {:.3} m | impacted_ledge={}, impacted_water={}",
             initial_stats.mean_mist_size_m,
             after_stats.mean_mist_size_m,
             after_stats.max_mist_size_m,
             initial_stats.mist_radial_spread_m,
             after_stats.mist_radial_spread_m,
+            after_stats.impacted_ledge_count,
             after_stats.impacted_water_count
         );
 
         assert!(
             after_stats.all_finite,
-            "all 8,192 particles must remain strictly finite after stepping"
+            "all 24,576 particles must remain strictly finite after stepping"
         );
-        assert_eq!(after_stats.alive_count, 8_192);
-        assert_eq!(indirect.instance_count, 8_192);
+        assert_eq!(after_stats.alive_count, 24_576);
+        assert_eq!(indirect.instance_count, 24_576);
         assert_eq!(indirect.vertex_count, 6);
         assert!(
-            batched_ms_per_step < 1.0 && per_frame_ms < 1.0,
-            "8,192-particle Metal GPU step must stay under 1.0 ms (batched={batched_ms_per_step:.4} ms, per_frame={per_frame_ms:.4} ms)"
+            batched_ms_per_step < 0.5 && per_frame_ms < 0.5,
+            "24,576-particle Metal GPU step must stay under 0.5 ms/frame (batched={batched_ms_per_step:.4} ms, per_frame={per_frame_ms:.4} ms)"
         );
         assert!(
             after_stats.mean_mist_size_m > initial_stats.mean_mist_size_m + 0.15,
@@ -2697,9 +3836,92 @@ mod tests {
             after_stats.mist_radial_spread_m
         );
         assert!(
-            after_stats.impacted_water_count > 100,
-            "ballistic plunge/spray/surf droplets must impact water surface and trigger radial bounce/mist expansion, got {}",
+            after_stats.impacted_water_count > 500,
+            "ballistic waterfall/plunge/surf droplets must impact water surface and trigger radial bounce/mist eruption, got {}",
             after_stats.impacted_water_count
+        );
+        assert!(
+            after_stats.impacted_ledge_count > 200,
+            "falling waterfall parcels must collide with mid-fall rock ledges and deflect/shatter, got {}",
+            after_stats.impacted_ledge_count
+        );
+    }
+
+    #[test]
+    fn live_metal_fluid_particles_rock_ledge_deflection_and_plunge_eruption() {
+        let device_wrap = WgpuRenderDevice::new_or_fallback();
+        let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
+            if cfg!(target_os = "macos") {
+                panic!("macOS Metal adapter must execute rock-ledge collision & plunge eruption test");
+            }
+            return;
+        };
+
+        let config = FluidParticlesConfig {
+            particle_count: 4_096,
+            water_level_y: 0.0,
+            ..FluidParticlesConfig::default()
+        };
+        let emitters = [FluidParticleEmitter::waterfall_sheet_stream(
+            [0.0, 18.0, 0.0],
+            [3.2, 0.0, 0.0],
+            [0.0, -0.42, 0.90],
+            2.0,
+            12.0,
+            0.45,
+        )];
+        let ledges = [
+            FluidRockLedgeCollider::new([0.0, 11.0, 3.0], 1.6, [0.0, 0.45, 0.89], 3.5),
+            FluidRockLedgeCollider::new([0.0, 5.2, 5.8], 1.8, [0.0, 0.42, 0.90], 3.8),
+        ];
+
+        let mut solver = FluidParticlesGpu::new(device, config, &emitters).with_rock_ledges(&ledges);
+        let init_stats = solver
+            .readback_stats(device, queue)
+            .expect("initial readback must succeed");
+        assert!(init_stats.waterfall_stream_count > 2_500);
+        let init_mist = init_stats.waterfall_mist_count;
+
+        // Run 150 steps (2.5 s) so falling streams hit both rock ledges and slam into y=0.
+        solver.step_substeps(device, queue, 1.0 / 60.0, 150);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("Metal poll must succeed");
+
+        let after_stats = solver
+            .readback_stats(device, queue)
+            .expect("post-step readback must succeed");
+
+        println!(
+            "Rock-ledge + plunge eruption (4096 WaterfallSheetStream): impacted_ledge={}, impacted_water={}, mist_count: {} -> {}, mist_mean={:.3} m",
+            after_stats.impacted_ledge_count,
+            after_stats.impacted_water_count,
+            init_mist,
+            after_stats.waterfall_mist_count,
+            after_stats.mean_mist_size_m
+        );
+
+        assert!(after_stats.all_finite);
+        assert!(
+            after_stats.impacted_ledge_count > 150,
+            "falling WaterfallSheetStream parcels must collide with mid-fall rock ledges, got {}",
+            after_stats.impacted_ledge_count
+        );
+        assert!(
+            after_stats.impacted_water_count > 400,
+            "falling waterfall parcels must reach and slam into water_level_y, got {}",
+            after_stats.impacted_water_count
+        );
+        assert!(
+            after_stats.waterfall_mist_count > init_mist + 300,
+            "rock-ledge shatter and plunge-pool slam must spawn billowing WaterfallMist clouds (before={}, after={})",
+            init_mist,
+            after_stats.waterfall_mist_count
+        );
+        assert!(
+            after_stats.mean_mist_size_m >= 1.1,
+            "erupted WaterfallMist must grow into >=1.1 m volumetric clouds, got {:.3} m",
+            after_stats.mean_mist_size_m
         );
     }
 
@@ -2931,7 +4153,7 @@ mod tests {
 
         let validation_err = pollster::block_on(scope.pop());
         println!(
-            "FluidParticlesGpu 8192 Metal indirect HDR billboard draw ({width}x{height} Rgba16Float): lit_pixels={lit_pixels}/{}, max_hdr_channel={max_channel:.3}, total_energy={total_energy:.2}, occluded_lit={occluded_lit}",
+            "FluidParticlesGpu 24576 Metal indirect HDR billboard draw ({width}x{height} Rgba16Float): lit_pixels={lit_pixels}/{}, max_hdr_channel={max_channel:.3}, total_energy={total_energy:.2}, occluded_lit={occluded_lit}",
             pixels.len()
         );
 
@@ -2941,7 +4163,7 @@ mod tests {
         );
         assert!(
             lit_pixels > 250,
-            "8,192 live GPU particles must illuminate >250 HDR pixels via draw_indirect, got {lit_pixels}"
+            "24,576 live GPU particles must illuminate >250 HDR pixels via draw_indirect, got {lit_pixels}"
         );
         assert!(
             max_channel > 0.25,
@@ -2950,6 +4172,199 @@ mod tests {
         assert_eq!(
             occluded_lit, 0,
             "Depth32Float LessEqual test must reject all particles behind opaque cliff depth=0.0, got {occluded_lit} lit pixels"
+        );
+
+        // Verify steady-state PlungePoolBoil mist billowing height variance (0.5..9.0 m) &
+        // individual particle translucent alpha caps even under heavy drag / weak updraft config.
+        let boil_cfg = FluidParticlesConfig {
+            particle_count: 1_024,
+            water_level_y: 0.0,
+            wind_velocity: [0.02, 0.0, 0.28],
+            curl_frequency: 0.55,
+            curl_amplitude: 2.2,
+            mist_drag: 3.4,
+            mist_growth_rate: 0.16,
+            mist_updraft: 0.22,
+            ..FluidParticlesConfig::default()
+        };
+        let boil_emitters = [FluidParticleEmitter::plunge_pool_boil([0.0, 0.15, -6.0], 2.7, 2.5, 1.0)];
+        let mut mist_solver = FluidParticlesGpu::new(device, boil_cfg, &boil_emitters)
+            .with_niagara_params(FluidParticlesNiagaraParams {
+                mist_max_radius_m: 0.90,
+            })
+            .with_render_pipeline(device, color_format, depth_format);
+        mist_solver.step_substeps(device, queue, 1.0 / 60.0, 180);
+        let mist_particles = mist_solver
+            .readback_particles(device, queue)
+            .expect("mist particles readback must succeed");
+        let (mut low_band, mut mid_band, mut high_band) = (0_usize, 0_usize, 0_usize);
+        let mut max_mist_y = 0.0_f32;
+        for p in &mist_particles {
+            if p.is_alive() && p.kind() == FluidParticleKind::WaterfallMist {
+                assert!(
+                    p.alpha() <= 0.20,
+                    "WaterfallMist particle alpha must stay <= 0.20, got {}",
+                    p.alpha()
+                );
+                let h = p.position()[1];
+                max_mist_y = max_mist_y.max(h);
+                if (0.3..2.0).contains(&h) {
+                    low_band += 1;
+                } else if (2.0..4.5).contains(&h) {
+                    mid_band += 1;
+                } else if h >= 4.5 && h <= 11.0 {
+                    high_band += 1;
+                }
+            }
+        }
+        assert!(
+            low_band > 40 && mid_band > 60 && high_band > 25 && (4.5..=10.5).contains(&max_mist_y),
+            "PlungePoolBoil mist must billow across layered heights (0.5..9.0 m) instead of flattening onto a bar: low={low_band}, mid={mid_band}, high={high_band}, max_y={max_mist_y:.2}"
+        );
+
+        // Helper rendering an isolated particle layer into clear-transparent Rgba16Float HDR.
+        // Returns (lit_pixels, mean_lum, max_channel, mean_alpha, max_alpha).
+        let render_isolated_hdr = |layer_solver: &mut FluidParticlesGpu,
+                                   cam_pos: bevy_math::Vec3,
+                                   look_target: bevy_math::Vec3|
+         -> (usize, f32, f32, f32, f32) {
+            let mut layer_cam = crate::PerspectiveCamera3D::new(cam_pos, 60.0, 1.0);
+            layer_cam.look_at(look_target, bevy_math::Vec3::Y);
+            let vp = layer_cam.view_projection_matrix().to_cols_array_2d();
+            let cr = (layer_cam.rotation * bevy_math::Vec3::X).to_array();
+            let cu = (layer_cam.rotation * bevy_math::Vec3::Y).to_array();
+            layer_solver.upload_uniforms(queue, 1.0 / 60.0);
+            let mut enc = device.create_command_encoder(&Default::default());
+            layer_solver.encode_step(&mut enc);
+            {
+                let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("fluid_particles_isolated_hdr_pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &hdr_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &depth_view,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(1.0),
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                layer_solver.encode_draw(
+                    &mut rp,
+                    queue,
+                    vp,
+                    cr,
+                    cu,
+                    sun_dir,
+                    color_format,
+                    depth_format,
+                );
+            }
+            queue.submit(Some(enc.finish()));
+            let out_px = readback_rgba16f_pixels(device, queue, &hdr_tex, width, height);
+            let mut count = 0_usize;
+            let mut lum_sum = 0.0_f64;
+            let mut alpha_sum = 0.0_f64;
+            let mut max_c = 0.0_f32;
+            let mut max_a = 0.0_f32;
+            for px in &out_px {
+                let lum = px[0].max(px[1]).max(px[2]);
+                if lum > 0.004 || px[3] > 0.004 {
+                    count += 1;
+                    lum_sum += f64::from(lum);
+                    alpha_sum += f64::from(px[3]);
+                    max_c = max_c.max(lum);
+                    max_a = max_a.max(px[3]);
+                }
+            }
+            let mean_lum = if count > 0 { (lum_sum / count as f64) as f32 } else { 0.0 };
+            let mean_a = if count > 0 { (alpha_sum / count as f64) as f32 } else { 0.0 };
+            (count, mean_lum, max_c, mean_a, max_a)
+        };
+
+        let (mist_lit_px, mist_mean_lum, mist_max_c, mist_mean_a, mist_max_a) = render_isolated_hdr(
+            &mut mist_solver,
+            bevy_math::Vec3::new(0.0, 4.0, 8.0),
+            bevy_math::Vec3::new(0.0, 3.0, -6.0),
+        );
+        assert!(
+            mist_lit_px > 200
+                && (0.015..=0.55).contains(&mist_mean_lum)
+                && mist_max_c > 0.04
+                && mist_max_c < 1.35
+                && mist_mean_a <= 0.45
+                && mist_max_a <= 0.92,
+            "HDR mist must render soft translucent vapor letting rock/water show through: px={mist_lit_px}, mean_lum={mist_mean_lum:.3}, max_c={mist_max_c:.3}, mean_a={mist_mean_a:.3}, max_a={mist_max_a:.3}"
+        );
+
+        let spray_cfg = FluidParticlesConfig {
+            particle_count: 1_024,
+            water_level_y: 0.0,
+            ..FluidParticlesConfig::default()
+        };
+        let spray_emitters = [FluidParticleEmitter::waterfall_sheet_stream(
+            [0.0, 14.0, -6.0],
+            [2.4, 0.0, 0.0],
+            [0.0, -0.35, 0.93],
+            2.5,
+            8.0,
+            0.35,
+        )];
+        let mut spray_solver = FluidParticlesGpu::new(device, spray_cfg, &spray_emitters)
+            .with_render_pipeline(device, color_format, depth_format);
+        spray_solver.step_substeps(device, queue, 1.0 / 60.0, 60);
+        let spray_particles = spray_solver
+            .readback_particles(device, queue)
+            .expect("spray readback must succeed");
+        for p in &spray_particles {
+            if p.is_alive()
+                && matches!(
+                    p.kind(),
+                    FluidParticleKind::WaterfallStream
+                        | FluidParticleKind::PlungeSpray
+                        | FluidParticleKind::WadeSplash
+                )
+            {
+                assert!(
+                    p.alpha() <= 0.48,
+                    "spray/stream particle alpha must stay <= 0.48, got {}",
+                    p.alpha()
+                );
+            }
+        }
+        let (spray_lit_px, spray_mean_lum, spray_max_c, spray_mean_a, spray_max_a) = render_isolated_hdr(
+            &mut spray_solver,
+            bevy_math::Vec3::new(0.0, 6.0, 10.0),
+            bevy_math::Vec3::new(0.0, 6.0, -4.0),
+        );
+        assert!(
+            spray_lit_px > 200
+                && (0.02..=0.75).contains(&spray_mean_lum)
+                && spray_max_c > 0.08
+                && spray_max_c < 2.20
+                && spray_mean_a <= 0.72
+                && spray_max_a <= 1.0,
+            "HDR spray veils must render silky translucent aerated sheets without confetti spikes: px={spray_lit_px}, mean_lum={spray_mean_lum:.3}, max_c={spray_max_c:.3}, mean_a={spray_mean_a:.3}, max_a={spray_max_a:.3}"
+        );
+        let mist_indirect = mist_solver
+            .readback_indirect_args(device, queue)
+            .expect("mist indirect args readback must succeed");
+        assert_eq!(mist_indirect.instance_count, 1_024);
+        let spray_indirect = spray_solver
+            .readback_indirect_args(device, queue)
+            .expect("spray indirect args readback must succeed");
+        assert_eq!(spray_indirect.instance_count, 1_024);
+        println!(
+            "Translucent HDR checks: mist(px={mist_lit_px}, mean={mist_mean_lum:.3}, max={mist_max_c:.3}, mean_a={mist_mean_a:.3}, max_a={mist_max_a:.3}, bands={low_band}/{mid_band}/{high_band}, max_y={max_mist_y:.2}m) | spray(px={spray_lit_px}, mean={spray_mean_lum:.3}, max={spray_max_c:.3}, mean_a={spray_mean_a:.3}, max_a={spray_max_a:.3})"
         );
     }
 }

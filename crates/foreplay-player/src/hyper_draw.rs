@@ -23,6 +23,10 @@ use bevy_math::{Mat3, Mat4, Quat, Vec3, proj};
 use foreplay_core::rea_living_ecosystems::{
     BirdSpecies, OceanGpuTransform, OceanSpecies, SkyFlockOutput,
 };
+use foreplay_render::gaussian_causal_splats::{
+    CausalFieldUniforms, CausalGaussianSplat, CausalMaterialKind, CausalShockwave,
+    CausalSplatAnchor, MAX_CAUSAL_SHOCKWAVES, advect_causal_splats_cpu,
+};
 use foreplay_player::{
     asset_profile::{AssetProfile, AssetResolver},
     hyper::session::Campaign,
@@ -752,20 +756,437 @@ fn vehicle_model_matrix(
     let (sy, cy) = yaw_rad.sin_cos();
     let (sp, cp) = pitch_rad.sin_cos();
     let (sr, cr) = roll_rad.sin_cos();
-    let f0 = Vec3::new(sy, 0.0, cy);
-    let r0 = Vec3::new(cy, 0.0, -sy);
+    // Right-handed Y-up vehicle frame matching cooked `.fpa` meshes (+Z forward, +X left, +Y up).
+    let f0 = Vec3::new(-sy, 0.0, cy);
+    let r0 = Vec3::new(-cy, 0.0, -sy);
     let u0 = Vec3::Y;
     let f1 = (f0 * cp + u0 * sp).normalize_or(Vec3::Z);
     let u1 = (u0 * cp - f0 * sp).normalize_or(Vec3::Y);
-    let r2 = (r0 * cr - u1 * sr).normalize_or(Vec3::X);
     let u2 = (r0 * sr + u1 * cr).normalize_or(Vec3::Y);
+    let l2 = u2.cross(f1).normalize_or(Vec3::X);
     let origin = Vec3::from_array(pos) - u2 * ride_height_m;
     Mat4::from_cols(
-        r2.extend(0.0),
+        l2.extend(0.0),
         u2.extend(0.0),
         f1.extend(0.0),
         origin.extend(1.0),
     )
+}
+
+const MAX_FERNBANK_CAUSAL_SPLATS: usize = 192;
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+struct CausalSplatDrawUniform {
+    view_proj: [[f32; 4]; 4],
+    eye_srgb: [f32; 4],
+    counts: [u32; 4],
+    splats: [GpuLiveCausalSplat; MAX_FERNBANK_CAUSAL_SPLATS],
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+struct GpuLiveCausalSplat {
+    pos_opacity: [f32; 4],
+    axis_u_len: [f32; 4],
+    color_minor: [f32; 4],
+}
+
+const FERNBANK_CAUSAL_SPLATS_WGSL: &str = r#"
+struct GpuLiveCausalSplat {
+    pos_opacity: vec4f,
+    axis_u_len: vec4f,
+    color_minor: vec4f,
+}
+
+struct CausalDrawUniform {
+    view_proj: mat4x4f,
+    eye_srgb: vec4f,
+    counts: vec4u,
+    splats: array<GpuLiveCausalSplat, 192>,
+}
+
+@group(0) @binding(0) var<uniform> u: CausalDrawUniform;
+
+struct VertexOut {
+    @builtin(position) clip_pos: vec4f,
+    @location(0) local_uv: vec2f,
+    @location(1) color: vec3f,
+    @location(2) alpha: f32,
+}
+
+const QUAD: array<vec2f, 6> = array<vec2f, 6>(
+    vec2f(-1.0, -1.0),
+    vec2f( 1.0, -1.0),
+    vec2f( 1.0,  1.0),
+    vec2f(-1.0, -1.0),
+    vec2f( 1.0,  1.0),
+    vec2f(-1.0,  1.0),
+);
+
+fn safe_norm(v: vec3f, fallback: vec3f) -> vec3f {
+    let l2 = dot(v, v);
+    if (l2 > 1e-8) {
+        return v * inverseSqrt(l2);
+    }
+    return fallback;
+}
+
+@vertex
+fn vs(
+    @builtin(vertex_index) vert_idx: u32,
+    @builtin(instance_index) inst_idx: u32,
+) -> VertexOut {
+    let quad = QUAD[vert_idx % 6u];
+    if (inst_idx >= u.counts.x || inst_idx >= 192u) {
+        return VertexOut(vec4f(0.0, 0.0, 2.0, 1.0), quad, vec3f(0.0), 0.0);
+    }
+    let sp = u.splats[inst_idx];
+    let center = sp.pos_opacity.xyz;
+    let alpha = clamp(sp.pos_opacity.w, 0.0, 0.95);
+    let to_cam = safe_norm(u.eye_srgb.xyz - center, vec3f(0.0, 0.0, 1.0));
+    var axis_u = sp.axis_u_len.xyz;
+    axis_u = axis_u - to_cam * dot(axis_u, to_cam);
+    if (dot(axis_u, axis_u) < 1e-6) {
+        let up_ref = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(to_cam.y) > 0.95);
+        axis_u = cross(up_ref, to_cam);
+    }
+    axis_u = safe_norm(axis_u, vec3f(1.0, 0.0, 0.0));
+    let axis_v = safe_norm(cross(to_cam, axis_u), vec3f(0.0, 1.0, 0.0));
+
+    let r_major = max(sp.axis_u_len.w, 0.03);
+    let r_minor = max(sp.color_minor.w, 0.03);
+    let world_pos = center + axis_u * (quad.x * r_major) + axis_v * (quad.y * r_minor);
+    let clip_pos = u.view_proj * vec4f(world_pos, 1.0);
+    return VertexOut(clip_pos, quad, max(sp.color_minor.rgb, vec3f(0.0)), alpha);
+}
+
+@fragment
+fn fs(in: VertexOut) -> @location(0) vec4f {
+    let r2 = dot(in.local_uv, in.local_uv);
+    if (r2 > 1.0) {
+        discard;
+    }
+    let gauss = exp(-r2 * 4.4) * (1.0 - r2);
+    let alpha = clamp(in.alpha * gauss, 0.0, 0.92);
+    if (alpha < 0.002) {
+        discard;
+    }
+    let rgb = select(pow(in.color, vec3f(1.0 / 2.2)), in.color, u.eye_srgb.w > 0.5);
+    return vec4f(rgb, alpha);
+}
+"#;
+
+#[derive(Debug)]
+struct FernbankCausalFieldPass {
+    color_format: TextureFormat,
+    pipeline: RenderPipeline,
+    uniform_buf: Buffer,
+    bind_group: BindGroup,
+    splats: Vec<CausalGaussianSplat>,
+    anchors: Vec<CausalSplatAnchor>,
+    max_ages: Vec<f32>,
+    base_opacities: Vec<f32>,
+    alive: Vec<bool>,
+    cursor: usize,
+    field: CausalFieldUniforms,
+    shockwave_cursor: usize,
+    last_time: Option<f64>,
+}
+
+impl FernbankCausalFieldPass {
+    fn new(
+        device: &Device,
+        color_format: TextureFormat,
+        depth_format: TextureFormat,
+    ) -> Result<Self, String> {
+        let guard = device.push_error_scope(ErrorFilter::Validation);
+        let module = device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("Fernbank 4D Gaussian causal splats"),
+            source: ShaderSource::Wgsl(FERNBANK_CAUSAL_SPLATS_WGSL.into()),
+        });
+        let bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("Fernbank causal splats BGL"),
+            entries: &[BindGroupLayoutEntry {
+                binding: 0,
+                visibility: ShaderStages::VERTEX_FRAGMENT,
+                ty: BindingType::Buffer {
+                    ty: BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("Fernbank causal splats layout"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("Fernbank causal splats pipeline"),
+            layout: Some(&layout),
+            vertex: VertexState {
+                module: &module,
+                entry_point: Some("vs"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(FragmentState {
+                module: &module,
+                entry_point: Some("fs"),
+                targets: &[Some(ColorTargetState {
+                    format: color_format,
+                    blend: Some(BlendState::ALPHA_BLENDING),
+                    write_mask: ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: PrimitiveState {
+                topology: PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(DepthStencilState {
+                format: depth_format,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(CompareFunction::Less),
+                stencil: StencilState::default(),
+                bias: DepthBiasState::default(),
+            }),
+            multisample: MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        if let Some(err) = pollster::block_on(guard.pop()) {
+            return Err(err.to_string());
+        }
+        let uniform_buf = device.create_buffer(&BufferDescriptor {
+            label: Some("Fernbank causal splats uniform"),
+            size: std::mem::size_of::<CausalSplatDrawUniform>() as u64,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bind_group = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("Fernbank causal splats BG"),
+            layout: &bgl,
+            entries: &[BindGroupEntry {
+                binding: 0,
+                resource: uniform_buf.as_entire_binding(),
+            }],
+        });
+        let dummy = CausalGaussianSplat::new(
+            Vec3::ZERO,
+            Vec3::ZERO,
+            Vec3::splat(0.1),
+            Quat::IDENTITY,
+            [0.5, 0.5, 0.5],
+            0.0,
+            CausalMaterialKind::Smoke,
+            0.8,
+            1.5,
+            0.0,
+        );
+        let mut field = CausalFieldUniforms::default();
+        field.splat_count = MAX_FERNBANK_CAUSAL_SPLATS as u32;
+        field.fluid_current_vel_level = [0.0, 0.0, 0.0, -100.0];
+        Ok(Self {
+            color_format,
+            pipeline,
+            uniform_buf,
+            bind_group,
+            splats: vec![dummy; MAX_FERNBANK_CAUSAL_SPLATS],
+            anchors: vec![CausalSplatAnchor::free(); MAX_FERNBANK_CAUSAL_SPLATS],
+            max_ages: vec![1.0; MAX_FERNBANK_CAUSAL_SPLATS],
+            base_opacities: vec![0.0; MAX_FERNBANK_CAUSAL_SPLATS],
+            alive: vec![false; MAX_FERNBANK_CAUSAL_SPLATS],
+            cursor: 0,
+            field,
+            shockwave_cursor: 0,
+            last_time: None,
+        })
+    }
+
+    fn clear(&mut self) {
+        self.alive.fill(false);
+        self.cursor = 0;
+        self.field.shockwave_count = 0;
+        self.field.shockwaves = [CausalShockwave::default(); MAX_CAUSAL_SHOCKWAVES];
+        self.shockwave_cursor = 0;
+        self.last_time = None;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn(
+        &mut self,
+        pos: Vec3,
+        vel: Vec3,
+        scale: Vec3,
+        color_rgb: [f32; 3],
+        opacity: f32,
+        material: CausalMaterialKind,
+        compliance: f32,
+        damping: f32,
+        max_age_s: f32,
+    ) {
+        if !pos.is_finite() || !vel.is_finite() || !scale.is_finite() {
+            return;
+        }
+        let idx = self.cursor;
+        self.cursor = (self.cursor + 1) % MAX_FERNBANK_CAUSAL_SPLATS;
+        let op = opacity.clamp(0.02, 0.95);
+        self.splats[idx] = CausalGaussianSplat::new(
+            pos,
+            vel,
+            scale.max(Vec3::splat(0.05)),
+            Quat::IDENTITY,
+            color_rgb,
+            op,
+            material,
+            compliance,
+            damping,
+            0.0,
+        );
+        self.anchors[idx] = CausalSplatAnchor::free();
+        self.max_ages[idx] = max_age_s.clamp(0.08, 4.0);
+        self.base_opacities[idx] = op;
+        self.alive[idx] = true;
+    }
+
+    fn trigger_shockwave(
+        &mut self,
+        center: Vec3,
+        base_radius: f32,
+        impulse_strength: f32,
+        shell_width: f32,
+        wave_speed: f32,
+    ) {
+        if !center.is_finite() || !impulse_strength.is_finite() {
+            return;
+        }
+        let slot = self.shockwave_cursor;
+        self.shockwave_cursor = (self.shockwave_cursor + 1) % MAX_CAUSAL_SHOCKWAVES;
+        self.field.shockwaves[slot] = CausalShockwave::new(
+            center,
+            base_radius.max(0.25),
+            impulse_strength.clamp(1.0, 80.0),
+            shell_width.max(0.5),
+            wave_speed.max(2.0),
+            0.0,
+        );
+        self.field.shockwave_count = (self.field.shockwave_count + 1).min(MAX_CAUSAL_SHOCKWAVES as u32);
+    }
+
+    fn update_field(&mut self, vortex_center: Vec3, vortex_omega: f32, wind_dir: Vec3) {
+        if vortex_center.is_finite() {
+            self.field.wind_vortex_center_omega = [
+                vortex_center.x,
+                vortex_center.y,
+                vortex_center.z,
+                vortex_omega.clamp(-24.0, 24.0),
+            ];
+        }
+        if wind_dir.is_finite() {
+            self.field.wind_dir_gust = [wind_dir.x, wind_dir.y, wind_dir.z, 0.45];
+        }
+    }
+
+    fn step(&mut self, dt: f32) {
+        if !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
+        let clamped_dt = dt.clamp(1.0 / 240.0, 0.05);
+        self.field.dt = clamped_dt;
+        self.field.time += clamped_dt;
+        let sw_n = (self.field.shockwave_count as usize).min(MAX_CAUSAL_SHOCKWAVES);
+        for sw in &mut self.field.shockwaves[..sw_n] {
+            sw.impulse_falloff_speed_time[3] += clamped_dt;
+            if sw.impulse_falloff_speed_time[3] > 1.25 {
+                sw.impulse_falloff_speed_time[0] = 0.0;
+            }
+        }
+        if self.alive.iter().any(|&a| a) {
+            self.field.splat_count = MAX_FERNBANK_CAUSAL_SPLATS as u32;
+            advect_causal_splats_cpu(&mut self.splats, &self.anchors, &self.field);
+            for i in 0..MAX_FERNBANK_CAUSAL_SPLATS {
+                if !self.alive[i] {
+                    continue;
+                }
+                let age = self.splats[i].age();
+                if !age.is_finite() || age >= self.max_ages[i] {
+                    self.alive[i] = false;
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn active_count(&self) -> usize {
+        self.alive.iter().filter(|&&a| a).count()
+    }
+
+    fn draw(&mut self, queue: &Queue, pass: &mut RenderPass<'_>, view_proj: Mat4, eye: Vec3, time: f64) {
+        let dt = self
+            .last_time
+            .map_or(0.0, |prev| (time - prev).clamp(0.0, 0.05) as f32);
+        self.last_time = Some(time);
+        self.step(dt);
+
+        let mut uniform = CausalSplatDrawUniform {
+            view_proj: view_proj.to_cols_array_2d(),
+            eye_srgb: [
+                eye.x,
+                eye.y,
+                eye.z,
+                if !self.color_format.is_srgb() { 1.0 } else { 0.0 },
+            ],
+            counts: [0; 4],
+            splats: [GpuLiveCausalSplat {
+                pos_opacity: [0.0; 4],
+                axis_u_len: [0.0; 4],
+                color_minor: [0.0; 4],
+            }; MAX_FERNBANK_CAUSAL_SPLATS],
+        };
+        let mut count = 0usize;
+        for i in 0..MAX_FERNBANK_CAUSAL_SPLATS {
+            if !self.alive[i] {
+                continue;
+            }
+            let sp = &self.splats[i];
+            let age_norm = (sp.age() / self.max_ages[i]).clamp(0.0, 1.0);
+            let fade = (1.0 - age_norm * age_norm).max(0.0);
+            let grow = 1.0 + age_norm * 1.45;
+            let op = self.base_opacities[i] * fade;
+            if op < 0.005 {
+                continue;
+            }
+            let p = sp.position();
+            let v = sp.velocity();
+            let s = sp.scale();
+            let col = sp.color_rgb();
+            let axis_u = if v.length_squared() > 0.04 {
+                v.normalize()
+            } else {
+                sp.rotation() * Vec3::X
+            };
+            let major = (s.x.max(s.y).max(s.z) * grow).clamp(0.06, 2.8);
+            let minor = (s.y.min(s.z) * (1.0 + age_norm * 1.1)).clamp(0.05, 2.2);
+            uniform.splats[count] = GpuLiveCausalSplat {
+                pos_opacity: [p.x, p.y, p.z, op],
+                axis_u_len: [axis_u.x, axis_u.y, axis_u.z, major],
+                color_minor: [col[0], col[1], col[2], minor],
+            };
+            count += 1;
+        }
+        if count == 0 {
+            return;
+        }
+        uniform.counts[0] = count as u32;
+        queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniform));
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.draw(0..6, 0..count as u32);
+    }
 }
 
 pub(crate) struct Renderer {
@@ -788,6 +1209,7 @@ pub(crate) struct Renderer {
     grade: Option<FernbankGradePass>,
     grade_target: Option<([u32; 2], TextureView)>,
     vfx: Option<FernbankVfxPass>,
+    causal_field: Option<Box<FernbankCausalFieldPass>>,
     fluid_particles: Option<Box<foreplay_render::fluid_particles_gpu::FluidParticlesGpu>>,
     fluid_last_time: Option<f64>,
     fernbank_mist_accum: f32,
@@ -819,6 +1241,7 @@ pub(crate) struct Renderer {
     fernbank_last_scale: f32,
     fernbank_lens_wetness: f32,
     fernbank_camera_offset: Vec3,
+    fernbank_driving_occupied: bool,
     last_clip: Option<(Mat4, Vec3)>,
     smooth_fov: Option<f32>,
     smooth_fov_time: Option<f64>,
@@ -1102,6 +1525,7 @@ impl Renderer {
         let (
             grade,
             vfx,
+            causal_field,
             fluid_particles,
             world_props,
             world_population,
@@ -1202,6 +1626,11 @@ impl Renderer {
                     scene_format,
                     TextureFormat::Depth32Float,
                 )?),
+                Some(Box::new(FernbankCausalFieldPass::new(
+                    d,
+                    scene_format,
+                    TextureFormat::Depth32Float,
+                )?)),
                 Some(fluid_gpu),
                 Some(props_pass),
                 Some(pop),
@@ -1210,7 +1639,7 @@ impl Renderer {
                 beacons,
             )
         } else {
-            (None, None, None, None, None, Vec::new(), None, Vec::new())
+            (None, None, None, None, None, None, Vec::new(), None, Vec::new())
         };
         let residents = Residents::new(
             d,
@@ -1293,6 +1722,7 @@ impl Renderer {
             grade,
             grade_target: None,
             vfx,
+            causal_field,
             fluid_particles,
             fluid_last_time: None,
             fernbank_mist_accum: 0.0,
@@ -1328,6 +1758,7 @@ impl Renderer {
             fernbank_last_scale: 1.0,
             fernbank_lens_wetness: 0.0,
             fernbank_camera_offset: Vec3::ZERO,
+            fernbank_driving_occupied: false,
             last_clip: None,
             smooth_fov: None,
             smooth_fov_time: None,
@@ -1374,6 +1805,7 @@ impl Renderer {
         self.fernbank_ui_events.clear();
         self.fernbank_lens_wetness = 0.0;
         self.fernbank_camera_offset = Vec3::ZERO;
+        self.fernbank_driving_occupied = false;
         self.fernbank_camera_override = None;
         self.fernbank_mode_pill = None;
         self.fernbank_waterfall_layers.clear();
@@ -1381,6 +1813,9 @@ impl Renderer {
         self.last_clip = None;
         if let Some(vfx) = &mut self.vfx {
             vfx.clear_tracers();
+        }
+        if let Some(cf) = &mut self.causal_field {
+            cf.clear();
         }
         if let Some(props) = &mut self.world_props {
             props.clear();
@@ -1479,12 +1914,22 @@ impl Renderer {
         self.fernbank_waterfall_layers.clear();
         self.fernbank_camera_override = None;
         self.fernbank_mode_pill = None;
+        self.fernbank_driving_occupied = false;
         self.fernbank_ocean_transforms.clear();
         self.fernbank_sky_transforms.clear();
         self.fernbank_voyager_view = FernbankVoyagerViewState::default();
+        if let Some(cf) = &mut self.causal_field {
+            cf.clear();
+        }
         if let Some(props) = &mut self.world_props {
             props.clear();
         }
+    }
+    pub(crate) fn set_fernbank_driving_occupied(&mut self, occupied: bool) {
+        self.fernbank_driving_occupied = self.profile == AssetProfile::Fernbank && occupied;
+    }
+    pub(crate) fn fernbank_world_population(&self) -> Option<&FernbankWorldPopulation> {
+        self.world_population.as_deref()
     }
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn update_fernbank_world_props(
@@ -2041,6 +2486,72 @@ impl Renderer {
             vfx.spawn_parry_sparks(origin.to_array(), normal.to_array());
         }
     }
+    pub(crate) fn update_fernbank_causal_field(
+        &mut self,
+        vortex_center: Vec3,
+        vortex_omega: f32,
+        wind_dir: Vec3,
+    ) {
+        if self.profile == AssetProfile::Fernbank
+            && let Some(cf) = &mut self.causal_field
+        {
+            cf.update_field(vortex_center, vortex_omega, wind_dir);
+        }
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn spawn_fernbank_causal_splat(
+        &mut self,
+        pos: Vec3,
+        vel: Vec3,
+        scale: Vec3,
+        color_rgb: [f32; 3],
+        opacity: f32,
+        material: CausalMaterialKind,
+        compliance: f32,
+        damping: f32,
+        max_age_s: f32,
+    ) {
+        if self.profile == AssetProfile::Fernbank
+            && let Some(cf) = &mut self.causal_field
+        {
+            cf.spawn(
+                pos, vel, scale, color_rgb, opacity, material, compliance, damping, max_age_s,
+            );
+        }
+    }
+    pub(crate) fn trigger_fernbank_causal_shockwave(
+        &mut self,
+        center: Vec3,
+        base_radius: f32,
+        impulse_strength: f32,
+        shell_width: f32,
+        wave_speed: f32,
+    ) {
+        if self.profile == AssetProfile::Fernbank
+            && let Some(cf) = &mut self.causal_field
+        {
+            cf.trigger_shockwave(
+                center,
+                base_radius,
+                impulse_strength,
+                shell_width,
+                wave_speed,
+            );
+        }
+    }
+    pub(crate) fn clear_fernbank_causal_splats(&mut self) {
+        if let Some(cf) = &mut self.causal_field {
+            cf.clear();
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn is_fernbank_driving_occupied(&self) -> bool {
+        self.fernbank_driving_occupied
+    }
+    #[cfg(test)]
+    pub(crate) fn active_fernbank_causal_splats(&self) -> usize {
+        self.causal_field.as_ref().map_or(0, |cf| cf.active_count())
+    }
     #[cfg(test)]
     pub(crate) fn active_fernbank_tracers(&self) -> usize {
         self.vfx.as_ref().map_or(0, |vfx| vfx.active_tracer_count())
@@ -2251,11 +2762,13 @@ impl Renderer {
             };
             self.actor
                 .prepare_player(q, body.unwrap_or(clip), eye, game, speed, game_time);
+            let hide_driving_actor =
+                self.profile == AssetProfile::Fernbank && self.fernbank_driving_occupied;
             let mut props = self
                 .rail
                 .as_ref()
                 .map_or_else(Vec::new, |r| r.props(game.player.position, game.riding()));
-            if self.lens.is_none() && !game.player.first_person {
+            if self.lens.is_none() && !game.player.first_person && !hide_driving_actor {
                 for (asset, model) in self.actor.equipment_models(&game.play)? {
                     props.push((asset, model, Vec::new()));
                 }
@@ -2264,6 +2777,7 @@ impl Renderer {
             self.link.prepare(d, q, clip, eye, time);
             if self.lens.is_none()
                 && !game.player.first_person
+                && !hide_driving_actor
                 && replica.spawned()
                 && let Some(m) = self.actor.head_socket()
             {
@@ -2430,7 +2944,7 @@ impl Renderer {
                 if let Some(g) = &self.grove {
                     g.draw(&mut pass, &self.surface, true);
                 }
-                if self.lens.is_none() {
+                if self.lens.is_none() && !hide_driving_actor {
                     self.actor.draw_shadow(&mut pass);
                 }
                 self.residents.draw_shadow(&mut pass);
@@ -2487,13 +3001,15 @@ impl Renderer {
                     }
                 }
                 self.link.draw(&mut pass);
-                if body.is_some() {
-                    self.actor.draw_body(&mut pass);
-                } else if self.lens.is_none()
-                    && !game.player.first_person
-                    && eye.distance(game.player.position + Vec3::Y * 1.45) > 0.45
-                {
-                    self.actor.draw(&mut pass)
+                if !hide_driving_actor {
+                    if body.is_some() {
+                        self.actor.draw_body(&mut pass);
+                    } else if self.lens.is_none()
+                        && !game.player.first_person
+                        && eye.distance(game.player.position + Vec3::Y * 1.45) > 0.45
+                    {
+                        self.actor.draw(&mut pass)
+                    }
                 }
                 if self.lens.is_none() && shot.is_none() {
                     self.signs.draw(&mut pass);
@@ -2819,6 +3335,9 @@ impl Renderer {
                         sky.wet,
                         sun_tint_for_sky(sky.light, sky.day),
                     );
+                    if let Some(cf) = &mut self.causal_field {
+                        cf.draw(q, &mut pass, clip, eye, time);
+                    }
                 }
                 let grade_wetness = sky.wet.max(self.fernbank_lens_wetness);
                 grade.render(

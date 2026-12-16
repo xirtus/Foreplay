@@ -5,8 +5,8 @@
 //! exporter designed to plug directly into `foreplay-player --fernbank` while mirroring the 8-zone
 //! chassis crush and 10-part detachment contract of `foreplay_physics::vehicle_demolition`.
 //!
-//! Coordinate convention (matching `foreplay_physics::vehicle_demolition` & `crush_collapse`):
-//! `+Z` forward, `+X` right, `+Y` up. Positive steering (`+1.0`) turns right (increasing yaw).
+//! Coordinate convention (right-handed Y-up matching `showcase_draw::look_at` and cooked `.fpa` vehicles):
+//! `+Z` forward, `-X` right (`+X` left), `+Y` up. Positive steering (`+1.0`) turns right (increasing `yaw_rad`).
 
 #![forbid(unsafe_code)]
 
@@ -122,7 +122,7 @@ fn det_signed(seed: u32) -> f32 {
     det_hash01(seed) * 2.0 - 1.0
 }
 
-/// Orthonormal 3D basis (`right = +X`, `up = +Y`, `forward = +Z` in local space).
+/// Orthonormal 3D vehicle basis (`right = -X`, `up = +Y`, `forward = +Z` at zero pose).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Basis3 {
     right: [f32; 3],
@@ -131,16 +131,16 @@ struct Basis3 {
 }
 
 impl Basis3 {
-    /// Constructs a vehicle basis from heading `yaw_rad` (0 = `+Z`, positive turns toward `+X`),
+    /// Constructs a vehicle basis from heading `yaw_rad` (`0` = `+Z`, positive turns right toward `-X`),
     /// `pitch_rad` (positive pitches nose up), and `roll_rad` (positive rolls right side down).
     fn from_yaw_pitch_roll(yaw_rad: f32, pitch_rad: f32, roll_rad: f32) -> Self {
         let (sy, cy) = yaw_rad.sin_cos();
         let (sp, cp) = pitch_rad.sin_cos();
         let (sr, cr) = roll_rad.sin_cos();
 
-        // Yaw around +Y: forward0 = [sy, 0, cy], right0 = [cy, 0, -sy], up0 = [0, 1, 0].
-        let f0 = [sy, 0.0, cy];
-        let r0 = [cy, 0.0, -sy];
+        // Yaw around +Y in right-handed world: forward0 = [-sy, 0, cy], right0 = forward0 x up0 = [-cy, 0, -sy].
+        let f0 = [-sy, 0.0, cy];
+        let r0 = [-cy, 0.0, -sy];
         let u0 = [0.0, 1.0, 0.0];
 
         // Pitch nose up: forward1 = cp * f0 + sp * u0, up1 = -sp * f0 + cp * u0.
@@ -152,7 +152,7 @@ impl Basis3 {
         let u2 = v3_add(v3_scale(r0, sr), v3_scale(u1, cr));
 
         Self {
-            right: v3_normalize(r2, [1.0, 0.0, 0.0]),
+            right: v3_normalize(r2, [-1.0, 0.0, 0.0]),
             up: v3_normalize(u2, [0.0, 1.0, 0.0]),
             forward: v3_normalize(f1, [0.0, 0.0, 1.0]),
         }
@@ -926,6 +926,10 @@ pub struct FernbankVehicleMode {
     pub debris: Vec<DebrisPiece>,
     pub sim_time_s: f32,
     pub tick_count: u64,
+    pub external_wheel_ground_y: Option<[f32; 4]>,
+    pub external_center_ground_y: Option<f32>,
+    pub external_surface: Option<DistrictSurface>,
+    pub external_offroad: bool,
     time_accumulator_s: f32,
     transient_vfx: Vec<VehicleVfxEvent>,
 }
@@ -973,9 +977,100 @@ impl FernbankVehicleMode {
             debris: Vec::new(),
             sim_time_s: 0.0,
             tick_count: 0,
+            external_wheel_ground_y: None,
+            external_center_ground_y: None,
+            external_surface: None,
+            external_offroad: false,
             time_accumulator_s: 0.0,
             transient_vfx: Vec::new(),
         }
+    }
+
+    /// World-space forward unit vector along the vehicle's front bumper.
+    #[must_use]
+    pub fn forward_vec(&self) -> [f32; 3] {
+        Basis3::from_yaw_pitch_roll(self.yaw_rad, self.pitch_rad, self.roll_rad).forward
+    }
+
+    /// World-space right unit vector (`forward × up`).
+    #[must_use]
+    pub fn right_vec(&self) -> [f32; 3] {
+        Basis3::from_yaw_pitch_roll(self.yaw_rad, self.pitch_rad, self.roll_rad).right
+    }
+
+    /// World-space `[x, z]` coordinates of the 4 wheel ground contact probes `[FL, FR, RL, RR]`.
+    #[must_use]
+    pub fn wheel_ground_probe_xz(&self) -> [[f32; 2]; 4] {
+        let spec = self.archetype.spec();
+        let basis = Basis3::from_yaw_pitch_roll(self.yaw_rad, 0.0, 0.0);
+        let offsets = [
+            [-spec.track_half_x, 0.0, spec.wheelbase_half_z],
+            [spec.track_half_x, 0.0, spec.wheelbase_half_z],
+            [-spec.track_half_x, 0.0, -spec.wheelbase_half_z],
+            [spec.track_half_x, 0.0, -spec.wheelbase_half_z],
+        ];
+        offsets.map(|off| {
+            let wp = basis.local_point_to_world(self.position, off);
+            [wp[0], wp[2]]
+        })
+    }
+
+    /// World-space 8 perimeter collision probes (FL, FC, FR, SR, RR, RC, RL, SL).
+    #[must_use]
+    pub fn chassis_collision_probes(&self) -> [[f32; 3]; 8] {
+        let spec = self.archetype.spec();
+        let basis = Basis3::from_yaw_pitch_roll(self.yaw_rad, 0.0, 0.0);
+        let hx = spec.half_extents[0];
+        let hz = spec.half_extents[2];
+        let local = [
+            [-hx, 0.0, hz],
+            [0.0, 0.0, hz],
+            [hx, 0.0, hz],
+            [hx, 0.0, 0.0],
+            [hx, 0.0, -hz],
+            [0.0, 0.0, -hz],
+            [-hx, 0.0, -hz],
+            [-hx, 0.0, 0.0],
+        ];
+        local.map(|off| basis.local_point_to_world(self.position, off))
+    }
+
+    /// Supplies external 4-wheel world terrain heights `[FL, FR, RL, RR]`, center height,
+    /// surface friction class, and off-road flag for the next simulation ticks.
+    pub fn set_external_ground_samples(
+        &mut self,
+        wheel_ground_y: [f32; 4],
+        center_ground_y: f32,
+        surface: DistrictSurface,
+        offroad: bool,
+    ) {
+        if wheel_ground_y.iter().all(|y| y.is_finite()) && center_ground_y.is_finite() {
+            self.external_wheel_ground_y = Some(wheel_ground_y);
+            self.external_center_ground_y = Some(center_ground_y);
+            self.external_surface = Some(surface);
+            self.external_offroad = offroad;
+        }
+    }
+
+    /// Clears external terrain overrides so the vehicle falls back to `CitySampleHighwayTrack`.
+    pub fn clear_external_ground_samples(&mut self) {
+        self.external_wheel_ground_y = None;
+        self.external_center_ground_y = None;
+        self.external_surface = None;
+        self.external_offroad = false;
+    }
+
+    /// Steps one `120 Hz` tick using supplied 4-wheel terrain heights `[FL, FR, RL, RR]`.
+    pub fn step_fixed_120hz_with_terrain(
+        &mut self,
+        raw_input: VehicleControlInput,
+        wheel_ground_y: [f32; 4],
+        center_ground_y: f32,
+        surface: DistrictSurface,
+        offroad: bool,
+    ) {
+        self.set_external_ground_samples(wheel_ground_y, center_ground_y, surface, offroad);
+        self.step_fixed_120hz(raw_input);
     }
 
     fn initial_wheels(
@@ -1013,7 +1108,9 @@ impl FernbankVehicleMode {
         let basis = Basis3::from_yaw_pitch_roll(self.yaw_rad, 0.0, 0.0);
         let dismount_local = [-(spec.half_extents[0] + 1.35), 0.0, 0.0];
         let mut world = basis.local_point_to_world(self.position, dismount_local);
-        let (ground_y, _, _) = self.track.sample_ground(world[0], world[2]);
+        let ground_y = self
+            .external_center_ground_y
+            .unwrap_or_else(|| self.track.sample_ground(world[0], world[2]).0);
         world[1] = ground_y;
         world
     }
@@ -1057,6 +1154,7 @@ impl FernbankVehicleMode {
         self.damage = ChassisDamageState::default();
         self.debris.clear();
         self.transient_vfx.clear();
+        self.clear_external_ground_samples();
         self.wheels = Self::initial_wheels(self.position, 0.0, 0.0, 0.0, &spec);
     }
 
@@ -1134,18 +1232,71 @@ impl FernbankVehicleMode {
 
         let basis_yaw = Basis3::from_yaw_pitch_roll(self.yaw_rad, 0.0, 0.0);
         let local_vel = basis_yaw.world_dir_to_local(self.velocity);
-        let vx = local_vel[0]; // lateral (+X right)
-        let vz = local_vel[2]; // longitudinal (+Z forward)
+        let vx = local_vel[0]; // lateral (+right)
+        let vz = local_vel[2]; // longitudinal (+forward)
 
-        // Sample ground under chassis center.
-        let (ground_y, ground_normal, surface) =
+        // Sample ground under all 4 wheels and chassis center (external world terrain + stunt ramp).
+        let wheel_xz = self.wheel_ground_probe_xz();
+        let (track_center_y, track_center_n, track_surface) =
             self.track.sample_ground(self.position[0], self.position[2]);
+        let wheel_ground_y: [f32; 4] = if let Some(ext_w) = self.external_wheel_ground_y {
+            [0, 1, 2, 3].map(|i| {
+                let ramp_y = self
+                    .track
+                    .stunt_ramp
+                    .sample_height_and_normal(wheel_xz[i][0], wheel_xz[i][1])
+                    .map(|(ry, _)| ry);
+                ramp_y.map_or(ext_w[i], |ry| ry.max(ext_w[i]))
+            })
+        } else {
+            wheel_xz.map(|[wx, wz]| self.track.sample_ground(wx, wz).0)
+        };
+        let avg_wheel_ground_y =
+            0.25 * (wheel_ground_y[0] + wheel_ground_y[1] + wheel_ground_y[2] + wheel_ground_y[3]);
+        let (ground_y, surface) = if let Some(ext_c) = self.external_center_ground_y {
+            let ramp_c = self
+                .track
+                .stunt_ramp
+                .sample_height_and_normal(self.position[0], self.position[2]);
+            if let Some((ry, _)) = ramp_c {
+                if ry >= ext_c - 0.05 {
+                    (ry.max(avg_wheel_ground_y), DistrictSurface::RampSteel)
+                } else {
+                    (avg_wheel_ground_y, self.external_surface.unwrap_or(track_surface))
+                }
+            } else {
+                let blended = 0.5 * (ext_c + avg_wheel_ground_y);
+                (blended, self.external_surface.unwrap_or(track_surface))
+            }
+        } else {
+            (
+                if track_surface == DistrictSurface::RampSteel {
+                    track_center_y
+                } else {
+                    0.5 * (track_center_y + avg_wheel_ground_y)
+                },
+                track_surface,
+            )
+        };
+
+        let front_y = 0.5 * (wheel_ground_y[0] + wheel_ground_y[1]);
+        let rear_y = 0.5 * (wheel_ground_y[2] + wheel_ground_y[3]);
+        let left_y = 0.5 * (wheel_ground_y[0] + wheel_ground_y[2]);
+        let right_y = 0.5 * (wheel_ground_y[1] + wheel_ground_y[3]);
+        let wheel_slope_pitch =
+            ((front_y - rear_y) / (2.0 * spec.wheelbase_half_z.max(0.2))).atan().clamp(-0.62, 0.62);
+        let wheel_slope_roll =
+            ((left_y - right_y) / (2.0 * spec.track_half_x.max(0.2))).atan().clamp(-0.52, 0.52);
+
         let target_ride_y = ground_y + spec.ride_height_m();
         let height_above_target = self.position[1] - target_ride_y;
 
-        // Check if currently grounded or airborne.
+        // Check if currently grounded or airborne (crests launch cleanly when ground drops beneath wheels).
         let was_airborne = self.airborne;
-        let grounded_now = height_above_target <= 0.24 && self.velocity[1] <= 3.5;
+        let crest_launch = !was_airborne
+            && self.velocity[1] > 1.25
+            && height_above_target > 0.14;
+        let grounded_now = !crest_launch && height_above_target <= 0.24 && self.velocity[1] <= 3.5;
 
         // Detect stunt ramp launch lip: if moving fast up the ramp and reaching the lip, launch upward!
         let on_ramp = surface == DistrictSurface::RampSteel;
@@ -1211,21 +1362,25 @@ impl FernbankVehicleMode {
         // Engine health scaling from front crush.
         self.drivetrain.engine_health = (1.0 - self.damage.front_crush_peak * 0.58).clamp(0.32, 1.0);
 
-        // Speed-sensitive steering angle.
+        // Speed-sensitive steering angle (keeps ample authority at high speeds too).
         let speed_abs = vz.abs();
-        let speed_steer_damp = 1.0 / (1.0 + (speed_abs / 34.0).powi(2));
-        let steer_angle = input.steer * spec.max_steer_rad * (0.34 + 0.66 * speed_steer_damp);
+        let speed_steer_damp = 1.0 / (1.0 + (speed_abs / 42.0).powi(2));
+        let steer_angle = input.steer * spec.max_steer_rad * (0.42 + 0.58 * speed_steer_damp);
 
         // Compute longitudinal, lateral, and yaw forces when grounded.
         let mut long_force = 0.0_f32;
         let mut lat_force = 0.0_f32;
         let mut yaw_torque = 0.0_f32;
+        let yaw_inertia =
+            (spec.mass_kg * (spec.half_extents[0].powi(2) + spec.half_extents[2].powi(2)) * 0.30)
+                .max(100.0);
 
         if !self.airborne {
-            // Vertical suspension spring-damper keeping chassis smoothly tracking ground/ramp.
+            // Vertical suspension spring-damper + terrain slope vertical momentum.
             if !on_ramp {
+                let slope_vy = vz * wheel_slope_pitch.tan();
                 let spring_err = target_ride_y - self.position[1];
-                let ay = (spring_err * 95.0 - self.velocity[1] * 14.0).clamp(-35.0, 45.0);
+                let ay = (spring_err * 95.0 + (slope_vy - self.velocity[1]) * 14.0).clamp(-35.0, 45.0);
                 self.velocity[1] += ay * dt;
             } else {
                 // Smoothly follow ramp slope while on the ramp.
@@ -1233,6 +1388,10 @@ impl FernbankVehicleMode {
                     self.position[1] = target_ride_y;
                 }
             }
+
+            // Gravitational grade component on sloped terrain.
+            long_force -= spec.mass_kg * GRAVITY_MPS2 * wheel_slope_pitch.sin();
+            lat_force += spec.mass_kg * GRAVITY_MPS2 * wheel_slope_roll.sin();
 
             let surface_mu = surface.friction_multiplier();
             let wheel_fraction = (attached_wheels as f32 / 4.0).max(0.18);
@@ -1291,7 +1450,7 @@ impl FernbankVehicleMode {
             let rear_attached =
                 usize::from(self.wheels[2].attached) + usize::from(self.wheels[3].attached);
 
-            let vz_eff = vz.abs().max(2.5);
+            let vz_eff = vz.abs().max(2.0);
             let front_lat_v = vx + self.yaw_rate_rad_s * spec.wheelbase_half_z;
             let rear_lat_v = vx - self.yaw_rate_rad_s * spec.wheelbase_half_z;
 
@@ -1308,7 +1467,7 @@ impl FernbankVehicleMode {
                 -mu * normal_load_axle * (c * (ba - e * (ba - ba.atan())).atan()).sin()
             };
 
-            let front_mu = peak_mu * (front_attached as f32 * 0.5).max(0.12);
+            let front_mu = peak_mu * 1.15 * (front_attached as f32 * 0.5).max(0.12);
             let rear_drift_scale = if input.handbrake {
                 spec.drift_grip_scale
             } else {
@@ -1320,14 +1479,20 @@ impl FernbankVehicleMode {
             let fy_rear = pacejka(alpha_r, rear_mu);
 
             // Fade lateral tire forces cleanly to zero at crawl speed to prevent oscillation.
-            let low_speed_blend = (v3_len([vx, 0.0, vz]) / 1.5).clamp(0.0, 1.0);
-            lat_force = (fy_front + fy_rear) * low_speed_blend;
+            let low_speed_blend = (v3_len([vx, 0.0, vz]) / 0.8).clamp(0.0, 1.0);
+            lat_force += (fy_front + fy_rear) * low_speed_blend;
             yaw_torque =
                 (fy_front * spec.wheelbase_half_z - fy_rear * spec.wheelbase_half_z) * low_speed_blend;
 
+            // Crisp speed-adaptive yaw steering & counter-steer assist when turning.
+            if input.steer.abs() > 0.02 && !input.handbrake && speed_abs > 0.6 {
+                let desired_yr = input.steer * steer_sign * (1.28 / (1.0 + speed_abs / 38.0));
+                yaw_torque += (desired_yr - self.yaw_rate_rad_s) * yaw_inertia * 3.8;
+            }
+
             // Handbrake drift initiation yaw kick when steering at speed.
-            if input.handbrake && vz > 7.0 && input.steer.abs() > 0.05 {
-                yaw_torque += input.steer * spec.mass_kg * 5.8 * (vz / 20.0).clamp(0.4, 1.5);
+            if input.handbrake && vz > 6.0 && input.steer.abs() > 0.05 {
+                yaw_torque += input.steer * spec.mass_kg * 3.8 * (vz / 18.0).clamp(0.4, 1.5);
             }
 
             // 3-wheel spark-drag limp physics: missing wheels pull yaw and add scraping drag!
@@ -1442,15 +1607,23 @@ impl FernbankVehicleMode {
             self.velocity[2] *= 0.85;
         }
 
-        // Integrate yaw rate and heading.
-        let yaw_inertia = spec.mass_kg * (spec.half_extents[0].powi(2) + spec.half_extents[2].powi(2)) * 0.42;
-        let yaw_accel = yaw_torque / yaw_inertia.max(100.0);
+        // Integrate yaw rate and heading with natural frame-rate-independent yaw damping.
+        let yaw_accel = yaw_torque / yaw_inertia;
         self.yaw_rate_rad_s += yaw_accel * dt;
-        self.yaw_rate_rad_s *= if self.airborne { 0.992 } else { 0.96 };
+        let yaw_damp_rate = if self.airborne {
+            0.8
+        } else if input.steer.abs() <= 0.05 && !input.handbrake {
+            3.2
+        } else if input.handbrake {
+            0.6
+        } else {
+            1.2
+        };
+        self.yaw_rate_rad_s *= (-yaw_damp_rate * dt).exp();
         self.yaw_rate_rad_s = self.yaw_rate_rad_s.clamp(-3.2, 3.2);
         self.yaw_rad = (self.yaw_rad + self.yaw_rate_rad_s * dt).rem_euclid(TAU);
 
-        // Weight-transfer pitch & roll (plus limp-mode missing-wheel sag).
+        // Weight-transfer & 4-wheel terrain slope pitch & roll (plus limp-mode missing-wheel sag).
         let limp_roll_bias = {
             let l = usize::from(!self.wheels[0].attached) + usize::from(!self.wheels[2].attached);
             let r = usize::from(!self.wheels[1].attached) + usize::from(!self.wheels[3].attached);
@@ -1465,18 +1638,29 @@ impl FernbankVehicleMode {
         if !self.airborne {
             let slope_pitch = if on_ramp {
                 self.track.stunt_ramp.lip_pitch_rad() * 0.85
+            } else if self.external_wheel_ground_y.is_some() {
+                wheel_slope_pitch
             } else {
-                (-ground_normal[2]).asin()
+                (-v3_dot(track_center_n, basis_yaw.forward))
+                    .clamp(-0.98, 0.98)
+                    .asin()
+            };
+            let slope_roll = if self.external_wheel_ground_y.is_some() {
+                wheel_slope_roll
+            } else {
+                v3_dot(track_center_n, basis_yaw.right)
+                    .clamp(-0.98, 0.98)
+                    .asin()
             };
             let target_pitch =
-                (slope_pitch + (local_az / 95.0).clamp(-0.08, 0.09) + limp_pitch_bias).clamp(-0.38, 0.42);
+                (slope_pitch + (local_az / 95.0).clamp(-0.08, 0.09) + limp_pitch_bias).clamp(-0.55, 0.58);
             let target_roll =
-                ((-local_ax / 68.0).clamp(-0.14, 0.14) + limp_roll_bias).clamp(-0.28, 0.28);
-            self.pitch_rad = lerp(self.pitch_rad, target_pitch, 0.14);
-            self.roll_rad = lerp(self.roll_rad, target_roll, 0.14);
+                (slope_roll + (-local_ax / 68.0).clamp(-0.14, 0.14) + limp_roll_bias).clamp(-0.48, 0.48);
+            self.pitch_rad = lerp(self.pitch_rad, target_pitch, 0.18);
+            self.roll_rad = lerp(self.roll_rad, target_roll, 0.18);
         } else {
             // Subtle nose-down gravity pitch during airborne flight.
-            self.pitch_rad = (self.pitch_rad - 0.16 * dt).clamp(-0.42, 0.48);
+            self.pitch_rad = (self.pitch_rad - 0.16 * dt).clamp(-0.48, 0.55);
             self.roll_rad = lerp(self.roll_rad, 0.0, 0.04);
         }
 
@@ -1485,8 +1669,17 @@ impl FernbankVehicleMode {
         self.position[1] += self.velocity[1] * dt;
         self.position[2] += self.velocity[2] * dt;
 
-        // Ground floor clamp so chassis never sinks below pavement/ramp.
-        let (post_ground_y, _, _) = self.track.sample_ground(self.position[0], self.position[2]);
+        // Ground floor clamp so chassis never sinks below terrain/pavement/ramp.
+        let post_ground_y = if let Some(ext_c) = self.external_center_ground_y {
+            let ramp_c = self
+                .track
+                .stunt_ramp
+                .sample_height_and_normal(self.position[0], self.position[2])
+                .map(|(ry, _)| ry);
+            ramp_c.map_or(ext_c, |ry| ry.max(ext_c))
+        } else {
+            self.track.sample_ground(self.position[0], self.position[2]).0
+        };
         let min_y = post_ground_y + spec.half_extents[1] * 0.72 + if self.limp_mode_active { 0.05 } else { spec.wheel_radius_m * 0.55 };
         if self.position[1] < min_y {
             self.position[1] = min_y;
@@ -1501,7 +1694,7 @@ impl FernbankVehicleMode {
         // Update 6-speed automatic gearbox & RPM telemetry.
         self.update_drivetrain(&spec, input.throttle);
 
-        // Update world-space wheel positions from final chassis pose.
+        // Update per-wheel suspension compression & world-space hub positions from terrain + chassis pose.
         let final_basis = Basis3::from_yaw_pitch_roll(self.yaw_rad, self.pitch_rad, self.roll_rad);
         let y_off = -(spec.ride_height_m() - spec.wheel_radius_m);
         let local_wheel_offsets = [
@@ -1511,11 +1704,24 @@ impl FernbankVehicleMode {
             [spec.track_half_x, y_off, -spec.wheelbase_half_z],
         ];
         for (i, offset) in local_wheel_offsets.iter().enumerate() {
-            let lift = (self.wheels[i].compression - 0.35) * spec.suspension_travel_m * 0.6;
-            self.wheels[i].world_pos = final_basis.local_point_to_world(
-                self.position,
-                [offset[0], offset[1] + lift, offset[2]],
-            );
+            let rest_hub = final_basis.local_point_to_world(self.position, *offset);
+            if !self.airborne && self.wheels[i].attached {
+                let target_hub_y = wheel_ground_y[i] + spec.wheel_radius_m;
+                let delta_y = (target_hub_y - rest_hub[1])
+                    .clamp(-spec.suspension_travel_m * 0.65, spec.suspension_travel_m * 0.75);
+                self.wheels[i].compression = (0.38
+                    + (delta_y / spec.suspension_travel_m.max(0.08)) * 0.55)
+                    .clamp(0.02, 0.98);
+                self.wheels[i].grounded =
+                    target_hub_y >= rest_hub[1] - spec.suspension_travel_m * 0.85;
+                self.wheels[i].world_pos = [rest_hub[0], rest_hub[1] + delta_y, rest_hub[2]];
+            } else {
+                let lift = (self.wheels[i].compression - 0.35) * spec.suspension_travel_m * 0.6;
+                self.wheels[i].world_pos = final_basis.local_point_to_world(
+                    self.position,
+                    [offset[0], offset[1] + lift, offset[2]],
+                );
+            }
         }
 
         // Advance all detached flying debris pieces with gravity, spin, and ground bounce.
@@ -1646,29 +1852,55 @@ impl FernbankVehicleMode {
             }
 
             if deepest_pen > 0.0 {
-                // Push vehicle out of barrier.
-                self.position = v3_add(self.position, v3_scale(best_normal, deepest_pen + 0.02));
-
-                let vn = v3_dot(self.velocity, best_normal);
-                if vn < 0.0 {
-                    let closing_speed = -vn;
-                    let restitution = 0.22;
-                    let dv = (1.0 + restitution) * closing_speed;
-                    let impulse_ns = spec.mass_kg * dv;
-
-                    // Apply rebound velocity and scrub tangential velocity slightly.
-                    self.velocity = v3_add(self.velocity, v3_scale(best_normal, dv));
-                    self.velocity[0] *= 0.78;
-                    self.velocity[2] *= 0.78;
-
-                    // Spin vehicle from off-center corner hit.
-                    let arm = v3_sub(best_point, self.position);
-                    let spin_kick = (arm[2] * best_normal[0] - arm[0] * best_normal[2]) * closing_speed * 0.08;
-                    self.yaw_rate_rad_s = (self.yaw_rate_rad_s + spin_kick).clamp(-3.2, 3.2);
-
-                    self.apply_impact_impulse(best_point, best_normal, impulse_ns);
-                }
+                self.apply_surface_collision_response(&spec, best_point, best_normal, deepest_pen);
             }
+        }
+    }
+
+    /// Resolves collision against an external world obstacle (rock, tree, wall, or building)
+    /// using an outward `world_normal` and `penetration_m`, returning the impact impulse (`N·s`).
+    pub fn resolve_external_obstacle_hit(
+        &mut self,
+        hit_world: [f32; 3],
+        outward_normal: [f32; 3],
+        penetration_m: f32,
+    ) -> f32 {
+        let spec = self.archetype.spec();
+        self.apply_surface_collision_response(&spec, hit_world, outward_normal, penetration_m)
+    }
+
+    fn apply_surface_collision_response(
+        &mut self,
+        spec: &VehicleArchetypeSpec,
+        hit_point: [f32; 3],
+        outward_normal: [f32; 3],
+        penetration: f32,
+    ) -> f32 {
+        let normal = v3_normalize(outward_normal, [0.0, 0.0, -1.0]);
+        if penetration > 0.0 && penetration.is_finite() {
+            self.position = v3_add(self.position, v3_scale(normal, penetration + 0.02));
+        }
+        let vn = v3_dot(self.velocity, normal);
+        if vn < 0.0 {
+            let closing_speed = -vn;
+            let restitution = 0.24;
+            let dv = (1.0 + restitution) * closing_speed;
+            let impulse_ns = spec.mass_kg * dv;
+
+            // Apply rebound velocity and scrub tangential velocity slightly.
+            self.velocity = v3_add(self.velocity, v3_scale(normal, dv));
+            self.velocity[0] *= 0.78;
+            self.velocity[2] *= 0.78;
+
+            // Spin vehicle from off-center corner hit around +Y matching Basis3 yaw sign.
+            let arm = v3_sub(hit_point, self.position);
+            let spin_kick = -(arm[2] * normal[0] - arm[0] * normal[2]) * closing_speed * 0.08;
+            self.yaw_rate_rad_s = (self.yaw_rate_rad_s + spin_kick).clamp(-3.2, 3.2);
+
+            self.apply_impact_impulse(hit_point, normal, impulse_ns);
+            impulse_ns
+        } else {
+            0.0
         }
     }
 
@@ -1960,8 +2192,17 @@ impl FernbankVehicleMode {
         let mut eye = basis.local_point_to_world(self.position, [0.0, height_up, -dist_back]);
         let mut target = basis.local_point_to_world(self.position, [0.0, 0.85, 3.8]);
 
-        // Keep camera cleanly above road/ramp surface.
-        let (cam_ground_y, _, _) = self.track.sample_ground(eye[0], eye[2]);
+        // Keep camera cleanly above road/ramp/terrain surface.
+        let cam_ground_y = if let Some(ext_c) = self.external_center_ground_y {
+            let (track_y, _, surf) = self.track.sample_ground(eye[0], eye[2]);
+            if surf == DistrictSurface::RampSteel {
+                track_y.max(ext_c)
+            } else {
+                ext_c
+            }
+        } else {
+            self.track.sample_ground(eye[0], eye[2]).0
+        };
         if eye[1] < cam_ground_y + 0.85 {
             eye[1] = cam_ground_y + 0.85;
         }
@@ -2527,7 +2768,12 @@ fn emit_tri(
 ) {
     let base = verts.len() as u32;
     let n = v3_normalize(normal, [0.0, 1.0, 0.0]);
-    for p in [p0, p1, p2] {
+    let (a, b, c) = if v3_dot(v3_cross(v3_sub(p1, p0), v3_sub(p2, p0)), n) < 0.0 {
+        (p0, p2, p1)
+    } else {
+        (p0, p1, p2)
+    };
+    for p in [a, b, c] {
         verts.push(VehicleRenderVertex {
             position: p,
             normal: n,
@@ -2553,7 +2799,12 @@ fn emit_quad(
 ) {
     let base = verts.len() as u32;
     let n = v3_normalize(normal, [0.0, 1.0, 0.0]);
-    for p in [p0, p1, p2, p3] {
+    let (q1, q3) = if v3_dot(v3_cross(v3_sub(p1, p0), v3_sub(p3, p0)), n) < 0.0 {
+        (p3, p1)
+    } else {
+        (p1, p3)
+    };
+    for p in [p0, q1, p2, q3] {
         verts.push(VehicleRenderVertex {
             position: p,
             normal: n,
@@ -2609,13 +2860,18 @@ fn emit_deformed_subdivided_box<F>(
                 let p11 = grid[(iv + 1) * 3 + (iu + 1)];
                 let p01 = grid[(iv + 1) * 3 + iu];
                 let face_n = v3_normalize(
-                    v3_cross(v3_sub(p10, p00), v3_sub(p01, p00)),
-                    n_axis,
+                    v3_cross(v3_sub(p01, p00), v3_sub(p10, p00)),
+                    basis_face_hint(n_axis, p00, p10, p01),
                 );
                 emit_quad(p00, p10, p11, p01, face_n, color, roughness, metallic, verts, indices);
             }
         }
     }
+}
+
+fn basis_face_hint(n_axis: [f32; 3], p00: [f32; 3], p10: [f32; 3], p01: [f32; 3]) -> [f32; 3] {
+    let _ = n_axis;
+    v3_cross(v3_sub(p10, p00), v3_sub(p01, p00))
 }
 
 fn emit_oriented_box(
@@ -2949,14 +3205,14 @@ mod tests {
         mode.enter_vehicle();
         mode.position[0] = mode.track.origin[0] - 8.0;
 
-        // Deliver a heavy front-left corner impact sufficient to shear off WheelFL.
+        // Deliver a heavy front-left corner impact (+X is left when facing +Z) sufficient to shear off WheelFL.
         let spec = mode.archetype.spec();
         let hit_world = [
-            mode.position[0] - spec.half_extents[0],
+            mode.position[0] + spec.half_extents[0],
             mode.position[1],
             mode.position[2] + spec.half_extents[2],
         ];
-        mode.apply_impact_impulse(hit_world, [0.5, 0.0, -0.86], 52_000.0);
+        mode.apply_impact_impulse(hit_world, [-0.5, 0.0, -0.86], 52_000.0);
 
         assert!(
             mode.damage.is_part_detached(DetachablePartKind::WheelFL),
@@ -3043,5 +3299,133 @@ mod tests {
         mode.repair_and_reset();
         assert_eq!(mode.damage.total_impacts, 0);
         assert!(mode.debris.is_empty());
+    }
+
+    #[test]
+    fn steering_left_right_and_forward_chase_camera_alignment() {
+        // Facing +Z at yaw=0: left = +X, right = -X, forward = +Z.
+        let mut car = FernbankVehicleMode::new(VehicleArchetype::ApexGT);
+        car.enter_vehicle();
+        car.track.barriers[0].center[0] += 80.0;
+        car.track.barriers[1].center[2] += 400.0;
+
+        let accel = VehicleControlInput {
+            throttle: 1.0,
+            ..Default::default()
+        };
+        for _ in 0..90 {
+            car.step_fixed_120hz(accel);
+        }
+        let pose0 = car.chase_camera_eye_and_target();
+        let cam_fwd = v3_normalize(v3_sub(pose0.target, pose0.eye), [0.0, 0.0, 1.0]);
+        let vel_dir = v3_normalize([car.velocity[0], 0.0, car.velocity[2]], [0.0, 0.0, 1.0]);
+        assert!(
+            v3_dot(cam_fwd, vel_dir) > 0.99,
+            "W throttle must accelerate along chase-camera forward (cam={cam_fwd:?}, vel={vel_dir:?})"
+        );
+
+        // Steer LEFT (A => steer=-1.0): heading forward rotates toward +X (positive x component).
+        let steer_left = VehicleControlInput {
+            throttle: 0.75,
+            steer: -1.0,
+            ..Default::default()
+        };
+        for _ in 0..60 {
+            car.step_fixed_120hz(steer_left);
+        }
+        let fwd_after_left = car.forward_vec();
+        assert!(
+            fwd_after_left[0] > 0.20 && car.yaw_rate_rad_s < -0.15,
+            "A (steer=-1) must turn crisply LEFT toward +X without lock (fwd={fwd_after_left:?}, yr={})",
+            car.yaw_rate_rad_s
+        );
+
+        // Steer RIGHT (D => steer=+1.0) even at high speed (>26 m/s): recovers and turns right (-X).
+        let mut fast = FernbankVehicleMode::new(VehicleArchetype::ApexGT);
+        fast.enter_vehicle();
+        fast.track.barriers[0].center[0] += 80.0;
+        fast.track.barriers[1].center[2] += 400.0;
+        fast.velocity = [0.0, 0.0, 28.0];
+        let steer_right = VehicleControlInput {
+            throttle: 0.75,
+            steer: 1.0,
+            ..Default::default()
+        };
+        for _ in 0..60 {
+            fast.step_fixed_120hz(steer_right);
+        }
+        let fwd_after_right = fast.forward_vec();
+        assert!(
+            fwd_after_right[0] < -0.20 && fast.yaw_rate_rad_s > 0.15,
+            "D (steer=+1) at 28 m/s must turn crisply RIGHT toward -X (fwd={fwd_after_right:?}, yr={})",
+            fast.yaw_rate_rad_s
+        );
+    }
+
+    #[test]
+    fn four_wheel_terrain_slope_pitch_roll_and_crest_launch() {
+        let mut truck = FernbankVehicleMode::new(VehicleArchetype::Outlander4x4);
+        truck.enter_vehicle();
+        let spec = truck.archetype.spec();
+        let base_y = truck.track.origin[1];
+
+        // Front wheels elevated (+0.9m) and left wheels elevated (+0.5m) relative to right/rear.
+        for _ in 0..45 {
+            truck.step_fixed_120hz_with_terrain(
+                VehicleControlInput::default(),
+                [base_y + 1.15, base_y + 0.65, base_y + 0.25, base_y - 0.25],
+                base_y + 0.45,
+                DistrictSurface::CoastalSand,
+                true,
+            );
+        }
+        assert!(
+            truck.pitch_rad > 0.12,
+            "uphill front wheels must pitch chassis nose-up (pitch={})",
+            truck.pitch_rad
+        );
+        assert!(
+            truck.roll_rad > 0.08,
+            "higher left wheels must roll right side down (roll={})",
+            truck.roll_rad
+        );
+
+        // Crest launch: fast upward vertical velocity followed by sudden ground drop.
+        truck.position[1] = base_y + spec.ride_height_m() + 0.30;
+        truck.velocity = [0.0, 4.2, 24.0];
+        truck.step_fixed_120hz_with_terrain(
+            VehicleControlInput::default(),
+            [base_y - 1.5; 4],
+            base_y - 1.5,
+            DistrictSurface::CoastalSand,
+            true,
+        );
+        assert!(
+            truck.airborne,
+            "fast crest over drop-off terrain must launch vehicle smoothly airborne"
+        );
+    }
+
+    #[test]
+    fn external_obstacle_hit_rebounds_crushes_and_triggers_trauma() {
+        let mut car = FernbankVehicleMode::new(VehicleArchetype::VanguardMuscle);
+        car.enter_vehicle();
+        car.velocity = [0.0, 0.0, 26.0];
+        let spec = car.archetype.spec();
+        let front_bumper = [
+            car.position[0],
+            car.position[1],
+            car.position[2] + spec.half_extents[2],
+        ];
+        let impulse = car.resolve_external_obstacle_hit(front_bumper, [0.0, 0.0, -1.0], 0.32);
+        assert!(impulse > 10_000.0, "expected strong impact impulse, got {impulse}");
+        assert!(
+            car.velocity[2] < 0.0,
+            "front wall bounce must reverse forward velocity (vz={})",
+            car.velocity[2]
+        );
+        assert!(car.damage.total_impacts > 0);
+        assert!(car.damage.front_crush_peak > 0.0);
+        assert!(car.camera_trauma > 0.25);
     }
 }
