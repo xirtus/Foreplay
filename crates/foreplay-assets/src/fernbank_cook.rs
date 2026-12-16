@@ -646,18 +646,18 @@ fn build_ordered_joints(
         }
         in_stack[si] = true;
         let node_idx = skin_joints[si];
-        if let Some(parent_node) = nodes.get(node_idx).and_then(|n| n.parent) {
-            if let Some(&parent_si) = node_to_skin.get(&parent_node) {
-                visit(
-                    parent_si,
-                    skin_joints,
-                    nodes,
-                    node_to_skin,
-                    visited,
-                    in_stack,
-                    out,
-                )?;
-            }
+        if let Some(parent_node) = nodes.get(node_idx).and_then(|n| n.parent)
+            && let Some(&parent_si) = node_to_skin.get(&parent_node)
+        {
+            visit(
+                parent_si,
+                skin_joints,
+                nodes,
+                node_to_skin,
+                visited,
+                in_stack,
+                out,
+            )?;
         }
         in_stack[si] = false;
         visited[si] = true;
@@ -790,24 +790,24 @@ pub fn extract_embedded_png_from_glb(glb_bytes: &[u8]) -> Result<Option<Vec<u8>>
     };
 
     for image in gltf.images() {
-        if let gltf::image::Source::View { view, mime_type } = image.source() {
-            if mime_type == "image/png" {
-                let start = view.offset();
-                let end = start.saturating_add(view.length());
-                if end > blob.len() {
-                    return Err(FernbankCookError::MissingData(format!(
-                        "embedded PNG buffer view {start}..{end} exceeds GLB BIN chunk ({})",
-                        blob.len()
-                    )));
-                }
-                let png = &blob[start..end];
-                if png.len() < 8 || &png[..8] != b"\x89PNG\r\n\x1a\n" {
-                    return Err(FernbankCookError::MissingData(
-                        "embedded image declared image/png but lacks PNG signature".into(),
-                    ));
-                }
-                return Ok(Some(png.to_vec()));
+        if let gltf::image::Source::View { view, mime_type } = image.source()
+            && mime_type == "image/png"
+        {
+            let start = view.offset();
+            let end = start.saturating_add(view.length());
+            if end > blob.len() {
+                return Err(FernbankCookError::MissingData(format!(
+                    "embedded PNG buffer view {start}..{end} exceeds GLB BIN chunk ({})",
+                    blob.len()
+                )));
             }
+            let png = &blob[start..end];
+            if png.len() < 8 || &png[..8] != b"\x89PNG\r\n\x1a\n" {
+                return Err(FernbankCookError::MissingData(
+                    "embedded image declared image/png but lacks PNG signature".into(),
+                ));
+            }
+            return Ok(Some(png.to_vec()));
         }
     }
     Ok(None)
@@ -862,7 +862,7 @@ pub fn encode_glb_to_fpskin01(
         None => (0..nv as u32).collect(),
     };
     let ni = indices.len();
-    if ni < 3 || ni > 6_000_000 || ni % 3 != 0 {
+    if !(3..=6_000_000).contains(&ni) || !ni.is_multiple_of(3) {
         return Err(FernbankCookError::InvalidSkin(format!(
             "index count {ni} invalid (must be 3..=6_000_000 and multiple of 3)"
         )));
@@ -2009,13 +2009,13 @@ pub fn cook_fernbank_mannequin_glb(
         source,
     })?;
     let input_glb_sha256 = sha256_hex(&glb_bytes);
-    if let Some(expected) = &config.expected_sha256 {
-        if !input_glb_sha256.eq_ignore_ascii_case(expected) {
-            return Err(FernbankCookError::Sha256Mismatch {
-                expected: expected.clone(),
-                actual: input_glb_sha256,
-            });
-        }
+    if let Some(expected) = &config.expected_sha256
+        && !input_glb_sha256.eq_ignore_ascii_case(expected)
+    {
+        return Err(FernbankCookError::Sha256Mismatch {
+            expected: expected.clone(),
+            actual: input_glb_sha256,
+        });
     }
 
     let asset = load_glb_or_gltf_bytes(&glb_bytes)?;
