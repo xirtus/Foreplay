@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Fernbank HDR filmic grading (AgX-inspired) and subtle wide-angle barrel/fisheye
-//! lens post-process pass.
+//! Fernbank HDR filmic grading (AgX-inspired), subtle wide-angle barrel/fisheye
+//! lens distortion, radial volumetric sun god-rays, peripheral optical softness,
+//! deterministic micro film-grain, and rain-wetness lens micro-sheen post-process pass.
 //!
 //! Strictly gated to `AssetProfile::Fernbank` in `hyper_draw.rs` so Track H
-//! (`--hyper`) remains 100% pixel-identical.
+//! (`--hyper`) remains 100% pixel-identical and the HUD (drawn after grade) stays
+//! razor-sharp.
 
 use wgpu::*;
 
@@ -63,9 +65,11 @@ struct GradeUniform {
 /// Fullscreen WGSL shader performing:
 /// 1. Edge-preserving Brown-Conrady radial barrel/fisheye distortion (`r' = r * (1 + k1 * r^2)`).
 /// 2. Minimal radial chromatic aberration near frame edges.
-/// 3. Subtle 4-tap highlight bloom/glow.
-/// 4. Split-tone sun warmth vs. cool sky shadow depth + AgX-inspired filmic curve.
-/// 5. +18% vibrance/saturation lift + subtle optical vignette.
+/// 3. Subtle 4-tap highlight bloom/glow + peripheral optical softness (`r > 0.72`).
+/// 4. 6-tap exponentially decaying radial volumetric sun god-rays (`luma > 0.82`).
+/// 5. Split-tone sun warmth vs. cool sky shadow depth + AgX-inspired filmic curve.
+/// 6. +18% vibrance/saturation lift + rain-wetness lens micro-sheen (`wetness > 0.2`).
+/// 7. Subtle optical vignette + deterministic sub-1% perceptual luminance film-grain.
 pub const FERNBANK_GRADE_WGSL: &str = r#"
 struct GradeUniform {
     lens_and_tone: vec4f, // x: k1, y: exposure, z: wetness, w: is_srgb
@@ -107,6 +111,22 @@ fn remap_fisheye(uv: vec2f, k1: f32) -> vec2f {
     let scale = 1.0 + 2.0 * k;
     let distorted = p * ((1.0 + k * r2) / scale);
     return clamp(distorted * 0.5 + 0.5, vec2f(0.0), vec2f(1.0));
+}
+
+fn god_ray_threshold(rgb: vec3f) -> vec3f {
+    // Strictly zero for luma <= 0.82 so midtones and shadowed silhouettes never wash out;
+    // soft-knee ramp lifts bright sunlit sky/sun luminance smoothly.
+    let luma = dot(rgb, vec3f(0.2126, 0.7152, 0.0722));
+    let excess = max(luma - 0.82, 0.0);
+    let mask = excess / (0.18 + excess);
+    return rgb * mask;
+}
+
+fn film_grain_noise(pixel_pos: vec2f) -> f32 {
+    // Deterministic interleaved gradient noise in [-1.0, 1.0] to eliminate 8-bit sky banding.
+    let p = floor(pixel_pos);
+    let n = fract(52.9829189 * fract(dot(p, vec2f(0.06711056, 0.00583715))));
+    return n * 2.0 - 1.0;
 }
 
 fn agx_curve(x: vec3f) -> vec3f {
@@ -151,6 +171,18 @@ fn agx_grade(rgb_in: vec3f, exposure: f32, wetness: f32) -> vec3f {
     let sat = max_c - min_c;
     let vibrance = 1.0 + 0.18 * (1.0 - sat * 0.35);
     c = max(mix(vec3f(luma), c, vibrance), vec3f(0.0));
+
+    // Rain-wetness lens micro-sheen: active only when wetness > 0.2.
+    // Gently deepens contrast and adds a cool rain-sheen specular lift on bright highlights.
+    let rain_t = smoothstep(0.2, 1.0, wetness);
+    if (rain_t > 0.0) {
+        let pivot = vec3f(0.36);
+        let contrast = 1.0 + 0.08 * rain_t;
+        c = max((c - pivot) * contrast + pivot, vec3f(0.0));
+        let wet_luma = dot(c, vec3f(0.2126, 0.7152, 0.0722));
+        let sheen_mask = smoothstep(0.58, 0.96, wet_luma);
+        c += vec3f(0.84, 0.94, 1.12) * (0.045 * rain_t * sheen_mask);
+    }
     return c;
 }
 
@@ -165,6 +197,7 @@ fn fs(in: VertexOut) -> @location(0) vec4f {
     let uv_base = remap_fisheye(in.uv, k1);
     let centered = in.uv * 2.0 - 1.0;
     let r2 = dot(centered, centered);
+    let r = sqrt(r2);
 
     // Minimal optical chromatic aberration ramping smoothly toward the edges.
     let ca_shift = centered * (ca_strength * r2 * 0.5);
@@ -184,14 +217,45 @@ fn fs(in: VertexOut) -> @location(0) vec4f {
     let b2 = to_linear(textureSampleLevel(scene_tex, scene_sampler, clamp(uv_base + vec2f( texel.x, -texel.y), vec2f(0.0), vec2f(1.0)), 0.0).rgb);
     let b3 = to_linear(textureSampleLevel(scene_tex, scene_sampler, clamp(uv_base + vec2f(-texel.x, -texel.y), vec2f(0.0), vec2f(1.0)), 0.0).rgb);
     let avg_nb = (b0 + b1 + b2 + b3) * 0.25;
+
+    // Ultra-subtle peripheral optical softness blended strictly outside r > 0.72.
+    let edge_soft = smoothstep(0.72, 1.38, r) * 0.18;
+    linear = mix(linear, avg_nb, edge_soft);
+
     let bloom = max(avg_nb - vec3f(0.72), vec3f(0.0)) * vec3f(1.05, 1.00, 0.94);
     linear += bloom * 0.14;
+
+    // 6-tap exponentially decaying radial volumetric sun god-rays toward upper-sky anchor.
+    let sun_anchor = vec2f(0.5, 0.18);
+    let march_step = (sun_anchor - uv_base) * (0.45 / 6.0);
+    var ray_uv = uv_base;
+    var ray_accum = vec3f(0.0);
+    var decay = 1.0;
+    var weight_sum = 0.0;
+    for (var i: i32 = 0; i < 6; i = i + 1) {
+        ray_uv = clamp(ray_uv + march_step, vec2f(0.0), vec2f(1.0));
+        let tap = to_linear(textureSampleLevel(scene_tex, scene_sampler, ray_uv, 0.0).rgb);
+        ray_accum += god_ray_threshold(tap) * decay;
+        weight_sum += decay;
+        decay *= 0.72;
+    }
+    let dist_sun = length(uv_base - sun_anchor);
+    let radial_fade = mix(1.0, 0.35, smoothstep(0.25, 1.15, dist_sun));
+    let sun_clarity = mix(1.0, 0.45, wetness);
+    let shafts = (ray_accum / max(weight_sum, 0.001)) * vec3f(1.08, 0.97, 0.82) * (0.13 * radial_fade * sun_clarity);
+    linear += shafts;
 
     var graded = agx_grade(linear, exposure, wetness);
 
     // Subtle optical vignette.
     let vignette = 1.0 - vignette_strength * smoothstep(0.32, 1.85, r2);
     graded *= vignette;
+
+    // Deterministic sub-1% perceptual luminance film-grain to eliminate 8-bit sky gradient banding.
+    let grain_luma = dot(graded, vec3f(0.2126, 0.7152, 0.0722));
+    let grain_env = smoothstep(0.02, 0.18, grain_luma) * (1.0 - 0.35 * smoothstep(0.80, 1.0, grain_luma));
+    let grain = film_grain_noise(in.pos.xy) * (0.0055 * grain_env);
+    graded = max(graded + vec3f(grain), vec3f(0.0));
 
     return vec4f(to_output(graded), 1.0);
 }
@@ -443,7 +507,90 @@ pub fn apply_agx_grade(rgb_in: [f32; 3], exposure: f32, wetness: f32) -> [f32; 3
     for ch in &mut mapped {
         *ch = mix(luma, *ch, vibrance).max(0.0);
     }
+
+    let rain_t = smoothstep(0.2, 1.0, w);
+    if rain_t > 0.0 {
+        let contrast = 1.0 + 0.08 * rain_t;
+        for ch in &mut mapped {
+            *ch = ((*ch - 0.36) * contrast + 0.36).max(0.0);
+        }
+        let wet_luma = 0.2126 * mapped[0] + 0.7152 * mapped[1] + 0.0722 * mapped[2];
+        let sheen_mask = smoothstep(0.58, 0.96, wet_luma);
+        let sheen = [0.84, 0.94, 1.12];
+        for i in 0..3 {
+            mapped[i] += sheen[i] * (0.045 * rain_t * sheen_mask);
+        }
+    }
     mapped
+}
+
+/// CPU mirror of the radial sun god-ray luminance threshold (`luma > 0.82`) in `FERNBANK_GRADE_WGSL`.
+#[cfg(test)]
+pub fn god_ray_threshold(rgb: [f32; 3]) -> [f32; 3] {
+    let luma = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+    let excess = (luma - 0.82).max(0.0);
+    let mask = excess / (0.18 + excess);
+    [rgb[0] * mask, rgb[1] * mask, rgb[2] * mask]
+}
+
+/// CPU mirror of the 6-tap exponentially decaying radial god-ray accumulator in `FERNBANK_GRADE_WGSL`.
+#[cfg(test)]
+pub fn compute_god_ray_shafts(taps: &[[f32; 3]; 6], uv_base: [f32; 2], wetness: f32) -> [f32; 3] {
+    fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+        let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+    fn mix(a: f32, b: f32, t: f32) -> f32 {
+        a + (b - a) * t
+    }
+    let mut accum = [0.0f32; 3];
+    let mut decay = 1.0f32;
+    let mut weight_sum = 0.0f32;
+    for tap in taps {
+        let contrib = god_ray_threshold(*tap);
+        for i in 0..3 {
+            accum[i] += contrib[i] * decay;
+        }
+        weight_sum += decay;
+        decay *= 0.72;
+    }
+    let dx = uv_base[0] - 0.5;
+    let dy = uv_base[1] - 0.18;
+    let dist_sun = (dx * dx + dy * dy).sqrt();
+    let radial_fade = mix(1.0, 0.35, smoothstep(0.25, 1.15, dist_sun));
+    let sun_clarity = mix(1.0, 0.45, wetness.clamp(0.0, 1.0));
+    let warm_tint = [1.08, 0.97, 0.82];
+    let scale = (0.13 * radial_fade * sun_clarity) / weight_sum.max(0.001);
+    [
+        accum[0] * warm_tint[0] * scale,
+        accum[1] * warm_tint[1] * scale,
+        accum[2] * warm_tint[2] * scale,
+    ]
+}
+
+/// CPU mirror of peripheral optical softness (`r > 0.72`) and sub-1% perceptual grain in `FERNBANK_GRADE_WGSL`.
+#[cfg(test)]
+pub fn peripheral_softness_weight(uv: [f32; 2]) -> f32 {
+    let cx = uv[0] * 2.0 - 1.0;
+    let cy = uv[1] * 2.0 - 1.0;
+    let r = (cx * cx + cy * cy).sqrt();
+    let t = ((r - 0.72) / (1.38 - 0.72)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t) * 0.18
+}
+
+/// CPU mirror of deterministic interleaved-gradient film-grain delta in `FERNBANK_GRADE_WGSL`.
+#[cfg(test)]
+pub fn film_grain_delta(pixel_pos: [f32; 2], luma: f32) -> f32 {
+    fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+        let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+    let px = pixel_pos[0].floor();
+    let py = pixel_pos[1].floor();
+    let inner = (px * 0.06711056 + py * 0.00583715).fract();
+    let n = (52.9829189 * inner).fract() * 2.0 - 1.0;
+    let env = smoothstep(0.02, 0.18, luma) * (1.0 - 0.35 * smoothstep(0.80, 1.0, luma));
+    n * (0.0055 * env)
 }
 
 #[cfg(test)]
@@ -491,6 +638,68 @@ mod tests {
             assert!(right_edge[0] < 1.0 && right_edge[0] > 0.9);
             assert!((right_edge[1] - 0.5).abs() < 1e-6);
         }
+    }
+
+    #[test]
+    fn god_ray_threshold_zero_on_midtones_and_lifts_warm_sky_smoothly() {
+        // Dark and midtone pixels (luma <= 0.82) must produce strictly 0.0 god-ray energy.
+        for dark_or_mid in [
+            [0.0, 0.0, 0.0],
+            [0.12, 0.18, 0.10],
+            [0.45, 0.42, 0.38],
+            [0.80, 0.80, 0.80],
+            [0.82, 0.82, 0.82],
+        ] {
+            let out = god_ray_threshold(dark_or_mid);
+            assert_eq!(
+                out,
+                [0.0, 0.0, 0.0],
+                "midtone {dark_or_mid:?} must have strictly zero god-ray bleed"
+            );
+        }
+
+        // Bright sunlit sky / HDR sun lifts monotonically and warmly without NaN or washout.
+        let sky_soft = god_ray_threshold([0.92, 0.90, 0.88]);
+        let sky_peak = god_ray_threshold([1.15, 1.10, 1.02]);
+        let sun_hdr = god_ray_threshold([2.40, 2.25, 1.95]);
+        let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        assert!(luma(sky_soft) > 0.0, "bright sky above 0.82 should lift smoothly");
+        assert!(luma(sky_peak) > luma(sky_soft));
+        assert!(luma(sun_hdr) > luma(sky_peak));
+
+        let mid_taps = [[0.55, 0.50, 0.46]; 6];
+        assert_eq!(compute_god_ray_shafts(&mid_taps, [0.5, 0.4], 0.0), [0.0, 0.0, 0.0]);
+
+        let sky_taps = [[1.15, 1.12, 1.06]; 6];
+        let dry_shaft = compute_god_ray_shafts(&sky_taps, [0.5, 0.32], 0.0);
+        let wet_shaft = compute_god_ray_shafts(&sky_taps, [0.5, 0.32], 0.85);
+        assert!(dry_shaft[0] > dry_shaft[2], "sun shafts should carry warm golden tint: {dry_shaft:?}");
+        assert!(luma(dry_shaft) > 0.05 && luma(dry_shaft) < 0.25, "shaft lift should be atmospheric: {dry_shaft:?}");
+        assert!(luma(wet_shaft) < luma(dry_shaft), "rain wetness should soften direct sun shafts");
+    }
+
+    #[test]
+    fn peripheral_softness_grain_and_wetness_sheen_behave_cleanly() {
+        // Focal center and inner 72% radius must have zero peripheral softness.
+        assert_eq!(peripheral_softness_weight([0.5, 0.5]), 0.0);
+        assert_eq!(peripheral_softness_weight([0.85, 0.5]), 0.0); // r = 0.70 <= 0.72
+        let corner_soft = peripheral_softness_weight([0.0, 0.0]); // r = sqrt(2)
+        assert!(corner_soft > 0.10 && corner_soft <= 0.18, "corner softness should be subtle: {corner_soft}");
+
+        // Film grain is deterministic and strictly sub-1% perceptual luminance.
+        let g1 = film_grain_delta([320.0, 180.0], 0.55);
+        let g2 = film_grain_delta([320.0, 180.0], 0.55);
+        assert_eq!(g1, g2, "grain must be deterministic");
+        assert!(g1.abs() < 0.01, "grain must remain sub-1%: {g1}");
+        assert_eq!(film_grain_delta([320.0, 180.0], 0.0), 0.0, "pure black should stay clean");
+
+        // Wetness > 0.2 adds subtle cool specular sheen on bright highlights and deepens contrast.
+        let dry_hi = apply_agx_grade([1.4, 1.4, 1.4], DEFAULT_EXPOSURE, 0.15);
+        let wet_hi = apply_agx_grade([1.4, 1.4, 1.4], DEFAULT_EXPOSURE, 0.85);
+        assert!(
+            wet_hi[2] - wet_hi[0] > dry_hi[2] - dry_hi[0],
+            "wetness > 0.2 should add cool rain-sheen on highlights: dry={dry_hi:?}, wet={wet_hi:?}"
+        );
     }
 
     #[test]

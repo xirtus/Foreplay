@@ -22,6 +22,7 @@ pub mod large_battle;
 pub mod living_world;
 pub mod modifiers;
 pub mod narrative_orchestrator;
+pub mod social_economy;
 pub mod vitals;
 
 use std::fmt;
