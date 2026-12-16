@@ -633,6 +633,7 @@
       }
     },
     {
+      "demonstrated": "Headless 120 Hz ECS NarrativeOrchestrator covering authored episodes, prerequisite flag/quest gates, timed choice windows with deterministic timeout fallback, remembered visit branching, speaker/gesture cues, and typed NarrativeEvent outputs",
       "directories": {
         "core/NarrativeOrchestrator": {
           "blueprint_packages": 1,
@@ -643,8 +644,11 @@
       "domain": 5,
       "id": 30,
       "name": "NarrativeOrchestrator",
-      "remaining": "Prior verifier (hyper_play::narrative::tests::remembered_visits_timed_choice_and_gesture) tested DialogueSystem memory/timed choice rather than NarrativeOrchestrator; source contains only abstract BP_NarrativeActor_Abstract and 10 Tags_Narrative.ini rows with no placed instance or episode state machine",
-      "status": "indexed"
+      "remaining": "Source contains only abstract BP_NarrativeActor_Abstract and 10 Tags_Narrative.ini rows with no placed instance or authored episode table in supplied GDS-C; live Windows UE 5.8 oracle comparison if external episode content is supplied",
+      "status": "partial",
+      "verifier": {
+        "rust": "foreplay_sim::narrative_orchestrator::tests::episode_progression_timed_choices_and_remembered_visits"
+      }
     },
     {
       "demonstrated": "Read unlocked entries and page the library",
@@ -1981,6 +1985,7 @@
       }
     },
     {
+      "demonstrated": "Bounded HyperAiSelectionContext serializer (16-item, 8-pinned-node, 16,384-byte UTF-8 preview cap with deterministic truncation) and 5-client MCP stdio config generator (ClaudeDesktop, Cursor, Windsurf, VSCode, Antigravity) targeting foreplay-harness mcp-stdio",
       "directories": {
         "plugin/HyperAIStudioLite": {
           "code": 12,
@@ -1990,8 +1995,11 @@
       "domain": 14,
       "id": 93,
       "name": "HyperAIStudioLite",
-      "remaining": "Prior verifier (hyper::workbench::tests::mounted_run_contexts) tested mounted scenario run_context rather than HyperAIStudioLite; no UE selection-context parity, live editor selection export, loopback MCP server lifecycle, or 5-client managed config onboarding is verified yet (foreplay-harness project.context covers read-only IR snapshots only)",
-      "status": "indexed"
+      "remaining": "Live foreplay-editor selection wiring, compare-and-swap encoding-preserving config writer, Epic EditorToolset actions (source gap), and live Windows UE 5.8 oracle comparison",
+      "status": "partial",
+      "verifier": {
+        "rust": "foreplay_harness::hyper_ai_bridge::tests::selection_context_caps_and_five_client_configs"
+      }
     }
   ],
   "schema": "foreplay.hyper_benchmark/2",
@@ -2002,8 +2010,7 @@
     "player": 107
   },
   "totals": {
-    "indexed": 2,
-    "partial": 91
+    "partial": 93
   },
   "unassigned": [
     "core/_Foundations",

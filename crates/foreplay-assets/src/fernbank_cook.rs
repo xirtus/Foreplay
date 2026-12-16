@@ -7,15 +7,45 @@
 //! texture into a dedicated Fernbank material ID (never reusing Hyper `MI_Manny_*`/`MI_Quinn_*`),
 //! and emits `2855.json`–`2858.json` body descriptors plus `fernbank_overrides.json`.
 
-use crate::glb::{GlbLoadError, GlbPrimitiveMode, LoadedGlbAsset, load_glb_or_gltf_bytes};
+use crate::glb::{
+    GlbAnimationClip, GlbAnimationProperty, GlbInterpolation, GlbLoadError, GlbPrimitiveMode,
+    GlbTrackValues, LoadedGlbAsset, load_glb_or_gltf_bytes,
+};
 use bevy_math::{Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 /// Binary magic header for `FPSKIN01` (64-byte vertex stride, 8 packed influences).
 pub const FPSKIN01_MAGIC: &[u8; 8] = b"FPSKIN01";
+
+/// Binary magic header for `FPMOUNT1` `.fpclip` motion index files.
+pub const FPMOUNT1_MAGIC: &[u8; 8] = b"FPMOUNT1";
+
+/// Binary magic header for `FPPOSE01` native cooked `.fp` motion packets.
+pub const FPPOSE01_MAGIC: &[u8; 8] = b"FPPOSE01";
+
+/// Uniform sample rate (ticks/sec) used for cooked Fernbank resident clips.
+pub const FERNBANK_CLIP_FPS: u32 = 30;
+
+/// All pose roles required by `foreplay-player::hyper_residents` across `2855.json`–`2858.json`.
+pub const FERNBANK_RESIDENT_POSE_ROLES: [&str; 14] = [
+    "walk",
+    "run",
+    "break_0",
+    "break_1",
+    "montage_1017",
+    "single_2113",
+    "single_2555",
+    "single_2556",
+    "single_2557",
+    "single_2558",
+    "single_2559",
+    "single_2560",
+    "single_2563",
+    "single_2564",
+];
 
 /// Vertex stride in bytes for `FPSKIN01` (`3*f32 pos + 3*f32 norm + 2*f32 uv + 8*u32 influences`).
 pub const FPSKIN01_VERTEX_STRIDE: usize = 64;
@@ -60,6 +90,8 @@ pub enum FernbankCookError {
     InvalidSkin(String),
     #[error("invalid FPSKIN01 binary: {0}")]
     InvalidFpskin01(String),
+    #[error("invalid motion clip binary: {0}")]
+    InvalidClip(String),
     #[error("JSON serialization error: {0}")]
     Json(#[from] serde_json::Error),
 }
@@ -126,11 +158,17 @@ pub struct FernbankMaterialEntry {
     pub albedo_png: Option<String>,
 }
 
-/// Summary of an embedded animation clip extracted from the GLB.
+/// Metadata for a cooked Fernbank animation clip written into `<body_id>.json` (`clips` / `poses`).
+///
+/// Matches the JSON fields expected by `foreplay-player::hyper_actor::mounted_pose` (`index`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CookedClipMetadata {
     pub name: String,
-    pub duration: f32,
+    pub index: String,
+    pub duration: f64,
+    pub joints: usize,
+    pub layout: String,
+    pub root_motion: bool,
     pub track_count: usize,
 }
 
@@ -151,7 +189,26 @@ pub struct FernbankBodyDescriptor {
     pub aabb_max: [f32; 3],
     pub height_meters: f32,
     pub clips: Vec<CookedClipMetadata>,
-    pub poses: BTreeMap<String, String>,
+    pub poses: BTreeMap<String, CookedClipMetadata>,
+}
+
+/// Verification summary returned by [`decode_and_verify_fpmount1`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fpmount1Summary {
+    pub joint_count: usize,
+    pub joint_names: Vec<String>,
+    pub parents: Vec<i32>,
+    pub duration: f64,
+}
+
+/// Verification summary returned by [`decode_and_verify_fppose01`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fppose01Summary {
+    pub joint_count: usize,
+    pub joint_names: Vec<String>,
+    pub parents: Vec<i32>,
+    pub duration: f64,
+    pub track_count: usize,
 }
 
 /// Verification summary returned by [`decode_and_verify_fpskin01`].
@@ -183,6 +240,8 @@ pub struct FernbankCookReport {
     pub materials_json_path: PathBuf,
     pub manifest_path: PathBuf,
     pub body_json_paths: Vec<PathBuf>,
+    pub fpclip_paths: Vec<PathBuf>,
+    pub native_fp_paths: Vec<PathBuf>,
     pub clips: Vec<CookedClipMetadata>,
     pub summary: Fpskin01Summary,
 }
@@ -190,9 +249,62 @@ pub struct FernbankCookReport {
 /// Internal joint record after topological ordering.
 #[derive(Clone, Debug)]
 struct OrderedJoint {
+    node_index: usize,
     parent: i32,
     local_trs_ue: [f32; 10],
+    rest_scale: Vec3,
+    rest_rot: Quat,
+    rest_trans: Vec3,
     name: String,
+}
+
+/// Ancestor transform above the root skin joint (e.g. Mixamo `Armature` 0.01 cm->m scale).
+#[derive(Clone, Copy, Debug)]
+struct AncestorTransform {
+    scale: Vec3,
+    rot: Quat,
+    trans: Vec3,
+}
+
+/// One cooked joint channel at uniform `fps` ticks.
+#[derive(Clone, Debug)]
+enum CookedTrack {
+    Translation { joint: usize, keys: Vec<(u32, Vec3)> },
+    Rotation { joint: usize, keys: Vec<(u32, Quat)> },
+    Scale { joint: usize, keys: Vec<(u32, Vec3)> },
+}
+
+/// Complete cooked clip ready for `FPMOUNT1` `.fpclip` + `FPPOSE01` `.fpclip.fp` serialization.
+#[derive(Clone, Debug)]
+struct CookedClip {
+    role: String,
+    index_filename: String,
+    duration: f64,
+    fps: u32,
+    tracks: Vec<CookedTrack>,
+}
+
+/// Computes standard IEEE 802.3 CRC-32 (matching `foreplay-core::mounted_motion::crc32`).
+#[must_use]
+pub fn crc32_ieee(bytes: &[u8]) -> u32 {
+    const TABLE: [u32; 256] = {
+        let mut t = [0u32; 256];
+        let mut i = 0usize;
+        while i < 256 {
+            let mut x = i as u32;
+            let mut b = 0;
+            while b < 8 {
+                x = (x >> 1) ^ if x & 1 == 1 { 0xedb8_8320 } else { 0 };
+                b += 1;
+            }
+            t[i] = x;
+            i += 1;
+        }
+        t
+    };
+    !bytes
+        .iter()
+        .fold(!0_u32, |acc, &b| (acc >> 8) ^ TABLE[((acc as u8) ^ b) as usize])
 }
 
 /// Computes the FIPS 180-4 SHA-256 digest of `data` using pure safe Rust.
@@ -461,11 +573,12 @@ pub fn pack_skin_weights_65535(joints: [u16; 4], weights: [f32; 4], joint_count:
 }
 
 /// Topologically orders the skin joints so that joint 0 has `parent == -1` and every joint `i > 0`
-/// has `0 <= parent < i`, returning the ordered joints and a remap table `old_skin_idx -> new_idx`.
+/// has `0 <= parent < i`, returning the ordered joints, a remap table `old_skin_idx -> new_idx`,
+/// and the ancestor transform above the root joint.
 fn build_ordered_joints(
     asset: &LoadedGlbAsset,
     skin_idx: usize,
-) -> Result<(Vec<OrderedJoint>, Vec<u16>), FernbankCookError> {
+) -> Result<(Vec<OrderedJoint>, Vec<u16>, AncestorTransform), FernbankCookError> {
     let skin = asset
         .skins
         .get(skin_idx)
@@ -601,13 +714,25 @@ fn build_ordered_joints(
             .unwrap_or_else(|| format!("joint_{new_idx}"));
 
         ordered.push(OrderedJoint {
+            node_index: node_idx,
             parent,
             local_trs_ue,
+            rest_scale: scale,
+            rest_rot: rot,
+            rest_trans: trans_m,
             name,
         });
     }
 
-    Ok((ordered, old_to_new))
+    Ok((
+        ordered,
+        old_to_new,
+        AncestorTransform {
+            scale: anc_scale,
+            rot: anc_rot,
+            trans: anc_trans,
+        },
+    ))
 }
 
 /// Extracts the first embedded PNG image (base-color texture) directly from a GLB container.
@@ -671,7 +796,7 @@ pub fn encode_glb_to_fpskin01(
         )));
     }
 
-    let (ordered_joints, old_to_new) = build_ordered_joints(asset, skin_idx)?;
+    let (ordered_joints, old_to_new, _) = build_ordered_joints(asset, skin_idx)?;
     let joint_count = ordered_joints.len();
 
     let nv = prim.positions.len();
@@ -939,6 +1064,856 @@ pub fn decode_and_verify_fpskin01(data: &[u8]) -> Result<Fpskin01Summary, Fernba
     })
 }
 
+/// Samples a `Vec3` track (handling `Linear`, `Step`, and `CubicSpline` stride-3 layouts) at `t`.
+fn sample_glb_vec3(
+    timestamps: &[f32],
+    values: &[[f32; 3]],
+    interpolation: GlbInterpolation,
+    t: f32,
+) -> Option<Vec3> {
+    if timestamps.is_empty() || values.is_empty() {
+        return None;
+    }
+    let key_at = |idx: usize| -> Vec3 {
+        let raw = if interpolation == GlbInterpolation::CubicSpline {
+            values
+                .get(idx * 3 + 1)
+                .or_else(|| values.last())
+                .copied()
+                .unwrap_or([0.0, 0.0, 0.0])
+        } else {
+            values
+                .get(idx)
+                .or_else(|| values.last())
+                .copied()
+                .unwrap_or([0.0, 0.0, 0.0])
+        };
+        let v = Vec3::from_array(raw);
+        if v.is_finite() { v } else { Vec3::ZERO }
+    };
+
+    let last = timestamps.len() - 1;
+    if t <= timestamps[0] || last == 0 {
+        return Some(key_at(0));
+    }
+    if t >= timestamps[last] {
+        return Some(key_at(last));
+    }
+    let hi = timestamps.partition_point(|&ts| ts < t).clamp(1, last);
+    let lo = hi - 1;
+    if interpolation == GlbInterpolation::Step {
+        return Some(key_at(lo));
+    }
+    let span = timestamps[hi] - timestamps[lo];
+    let alpha = if span > 1e-7 {
+        ((t - timestamps[lo]) / span).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    Some(key_at(lo).lerp(key_at(hi), alpha))
+}
+
+/// Samples a `Quat` track (handling `Linear`, `Step`, and `CubicSpline` stride-3 layouts) at `t`.
+fn sample_glb_quat(
+    timestamps: &[f32],
+    values: &[[f32; 4]],
+    interpolation: GlbInterpolation,
+    t: f32,
+) -> Option<Quat> {
+    if timestamps.is_empty() || values.is_empty() {
+        return None;
+    }
+    let key_at = |idx: usize| -> Quat {
+        let raw = if interpolation == GlbInterpolation::CubicSpline {
+            values
+                .get(idx * 3 + 1)
+                .or_else(|| values.last())
+                .copied()
+                .unwrap_or([0.0, 0.0, 0.0, 1.0])
+        } else {
+            values
+                .get(idx)
+                .or_else(|| values.last())
+                .copied()
+                .unwrap_or([0.0, 0.0, 0.0, 1.0])
+        };
+        normalize_quat_or_identity(Quat::from_array(raw))
+    };
+
+    let last = timestamps.len() - 1;
+    if t <= timestamps[0] || last == 0 {
+        return Some(key_at(0));
+    }
+    if t >= timestamps[last] {
+        return Some(key_at(last));
+    }
+    let hi = timestamps.partition_point(|&ts| ts < t).clamp(1, last);
+    let lo = hi - 1;
+    if interpolation == GlbInterpolation::Step {
+        return Some(key_at(lo));
+    }
+    let span = timestamps[hi] - timestamps[lo];
+    let alpha = if span > 1e-7 {
+        ((t - timestamps[lo]) / span).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let a = key_at(lo);
+    let mut b = key_at(hi);
+    if a.dot(b) < 0.0 {
+        b = -b;
+    }
+    Some(normalize_quat_or_identity(a.slerp(b, alpha)))
+}
+
+/// Extracts a native glTF animation clip onto the topologically sorted skeleton at uniform `fps`.
+fn extract_glb_clip_onto_skeleton(
+    clip: &GlbAnimationClip,
+    joints: &[OrderedJoint],
+    ancestor: AncestorTransform,
+    role: &str,
+    fps: u32,
+) -> CookedClip {
+    let mut node_to_joint = BTreeMap::new();
+    for (ji, j) in joints.iter().enumerate() {
+        node_to_joint.insert(j.node_index, ji);
+    }
+
+    let last_tick = (f64::from(clip.duration.max(0.1)) * f64::from(fps))
+        .round()
+        .max(1.0) as u32;
+    let duration = f64::from(last_tick) / f64::from(fps);
+
+    let mut seen: BTreeSet<(usize, u8)> = BTreeSet::new();
+    let mut tracks = Vec::new();
+
+    for track in &clip.tracks {
+        let Some(&joint) = node_to_joint.get(&track.target_node) else {
+            continue;
+        };
+        let prop_kind = match track.property {
+            GlbAnimationProperty::Translation => 0u8,
+            GlbAnimationProperty::Rotation => 1u8,
+            GlbAnimationProperty::Scale => 2u8,
+            GlbAnimationProperty::MorphWeights => continue,
+        };
+        if !seen.insert((joint, prop_kind)) {
+            continue;
+        }
+        if track.timestamps.is_empty() {
+            continue;
+        }
+
+        match &track.values {
+            GlbTrackValues::Translations(vals) if prop_kind == 0 => {
+                let mut keys = Vec::with_capacity((last_tick + 1) as usize);
+                for tick in 0..=last_tick {
+                    let t = tick as f32 / fps as f32;
+                    let raw_t = sample_glb_vec3(&track.timestamps, vals, track.interpolation, t)
+                        .unwrap_or(Vec3::ZERO);
+                    let trans_m = if joint == 0 {
+                        ancestor.trans + ancestor.rot * (ancestor.scale * raw_t)
+                    } else {
+                        ancestor.scale * raw_t
+                    };
+                    keys.push((tick, trans_m));
+                }
+                tracks.push(CookedTrack::Translation { joint, keys });
+            }
+            GlbTrackValues::Rotations(vals) if prop_kind == 1 => {
+                let mut keys = Vec::with_capacity((last_tick + 1) as usize);
+                for tick in 0..=last_tick {
+                    let t = tick as f32 / fps as f32;
+                    let raw_r = sample_glb_quat(&track.timestamps, vals, track.interpolation, t)
+                        .unwrap_or(Quat::IDENTITY);
+                    let rot = if joint == 0 {
+                        normalize_quat_or_identity(ancestor.rot * raw_r)
+                    } else {
+                        normalize_quat_or_identity(raw_r)
+                    };
+                    keys.push((tick, rot));
+                }
+                tracks.push(CookedTrack::Rotation { joint, keys });
+            }
+            GlbTrackValues::Scales(vals) if prop_kind == 2 => {
+                let mut keys = Vec::with_capacity((last_tick + 1) as usize);
+                for tick in 0..=last_tick {
+                    let t = tick as f32 / fps as f32;
+                    let raw_s = sample_glb_vec3(&track.timestamps, vals, track.interpolation, t)
+                        .unwrap_or(Vec3::ONE);
+                    let s = if raw_s.is_finite() && raw_s.abs().min_element() > 1e-4 {
+                        raw_s
+                    } else {
+                        Vec3::ONE
+                    };
+                    keys.push((tick, s));
+                }
+                tracks.push(CookedTrack::Scale { joint, keys });
+            }
+            _ => {}
+        }
+    }
+
+    CookedClip {
+        role: role.to_owned(),
+        index_filename: format!("fernbank_{role}.fpclip"),
+        duration,
+        fps,
+        tracks,
+    }
+}
+
+/// Finds a joint index by case-insensitive suffix (e.g. `"hips"`, `"spine2"`, `"head"`).
+fn find_joint_suffix(joints: &[OrderedJoint], suffix: &str) -> Option<usize> {
+    joints.iter().position(|j| {
+        let lower = j.name.to_ascii_lowercase();
+        let trimmed = lower.rsplit(':').next().unwrap_or(lower.as_str());
+        trimmed == suffix
+    })
+}
+
+/// Synthesizes a smooth, loop-seamless procedural animation clip onto the exact `joints` skeleton
+/// for any Fernbank resident role (`idle`, `break_0`, `break_1`, `montage_1017`, `single_*`, or
+/// fallback `walk`/`run`).
+fn synthesize_procedural_clip(joints: &[OrderedJoint], role: &str, fps: u32) -> CookedClip {
+    let duration_s: f64 = match role {
+        "idle" | "single_2113" | "break_0" | "single_2563" => 4.0,
+        "break_1" => 6.0,
+        "montage_1017" => 0.9,
+        "walk" => 1.0,
+        "run" => 0.65,
+        "single_2558" => 1.4,
+        "single_2559" | "single_2560" => 1.8,
+        "single_2564" => 3.0,
+        _ => 2.0,
+    };
+    let last_tick = (duration_s * f64::from(fps)).round().max(1.0) as u32;
+    let duration = f64::from(last_tick) / f64::from(fps);
+
+    let hips = find_joint_suffix(joints, "hips").unwrap_or(0);
+    let spine = find_joint_suffix(joints, "spine");
+    let spine1 = find_joint_suffix(joints, "spine1");
+    let spine2 = find_joint_suffix(joints, "spine2");
+    let neck = find_joint_suffix(joints, "neck");
+    let head = find_joint_suffix(joints, "head");
+    let l_shoulder = find_joint_suffix(joints, "leftshoulder");
+    let r_shoulder = find_joint_suffix(joints, "rightshoulder");
+    let l_arm = find_joint_suffix(joints, "leftarm");
+    let r_arm = find_joint_suffix(joints, "rightarm");
+    let l_forearm = find_joint_suffix(joints, "leftforearm");
+    let r_forearm = find_joint_suffix(joints, "rightforearm");
+    let l_upleg = find_joint_suffix(joints, "leftupleg");
+    let r_upleg = find_joint_suffix(joints, "rightupleg");
+    let l_leg = find_joint_suffix(joints, "leftleg");
+    let r_leg = find_joint_suffix(joints, "rightleg");
+
+    let mut rot_channels: BTreeMap<usize, Vec<(u32, Quat)>> = BTreeMap::new();
+    let mut trans_channels: BTreeMap<usize, Vec<(u32, Vec3)>> = BTreeMap::new();
+
+    let push_rot = |map: &mut BTreeMap<usize, Vec<(u32, Quat)>>,
+                    joint_opt: Option<usize>,
+                    tick: u32,
+                    delta: Quat| {
+        if let Some(j) = joint_opt {
+            let rest = joints[j].rest_rot;
+            let q = normalize_quat_or_identity(rest * delta);
+            map.entry(j).or_default().push((tick, q));
+        }
+    };
+    let push_trans = |map: &mut BTreeMap<usize, Vec<(u32, Vec3)>>,
+                      joint: usize,
+                      tick: u32,
+                      offset_m: Vec3| {
+        let rest = joints[joint].rest_trans;
+        map.entry(joint).or_default().push((tick, rest + offset_m));
+    };
+
+    let tau = std::f32::consts::TAU;
+    for tick in 0..=last_tick {
+        let u = tick as f32 / last_tick as f32;
+        let phase = tau * u;
+        let s1 = phase.sin();
+        let c1 = phase.cos();
+        let s2 = (2.0 * phase).sin();
+
+        match role {
+            "idle" | "single_2113" => {
+                // Calm standing breathing & subtle weight sway.
+                push_trans(&mut trans_channels, hips, tick, Vec3::new(0.008 * s1, 0.004 * s2, 0.0));
+                push_rot(&mut rot_channels, Some(hips), tick, Quat::from_rotation_z(0.012 * s1));
+                push_rot(&mut rot_channels, spine, tick, Quat::from_rotation_x(0.018 * s1));
+                push_rot(&mut rot_channels, spine2, tick, Quat::from_rotation_x(0.022 * s1));
+                push_rot(
+                    &mut rot_channels,
+                    head,
+                    tick,
+                    Quat::from_rotation_y(0.04 * s1) * Quat::from_rotation_x(0.015 * c1),
+                );
+                push_rot(&mut rot_channels, l_arm, tick, Quat::from_rotation_z(0.025 * s1));
+                push_rot(&mut rot_channels, r_arm, tick, Quat::from_rotation_z(-0.025 * s1));
+            }
+            "break_0" => {
+                // Idle fidget: shoulder roll + gentle torso twist + weight shift.
+                push_trans(&mut trans_channels, hips, tick, Vec3::new(0.022 * s1, -0.006 * s2.abs(), 0.0));
+                push_rot(&mut rot_channels, Some(hips), tick, Quat::from_rotation_y(0.05 * s1));
+                push_rot(&mut rot_channels, spine1, tick, Quat::from_rotation_y(0.08 * s1));
+                push_rot(&mut rot_channels, spine2, tick, Quat::from_rotation_x(0.04 * s2));
+                push_rot(&mut rot_channels, l_shoulder, tick, Quat::from_rotation_z(0.08 * s1));
+                push_rot(&mut rot_channels, r_shoulder, tick, Quat::from_rotation_z(-0.08 * s1));
+                push_rot(&mut rot_channels, l_forearm, tick, Quat::from_rotation_x(0.12 * s1.max(0.0)));
+                push_rot(&mut rot_channels, r_forearm, tick, Quat::from_rotation_x(0.12 * (-s1).max(0.0)));
+                push_rot(&mut rot_channels, head, tick, Quat::from_rotation_z(0.07 * s1));
+            }
+            "break_1" => {
+                // Idle scan: look smoothly left, pause, then right.
+                push_trans(&mut trans_channels, hips, tick, Vec3::new(0.010 * s1, 0.004 * s2, 0.0));
+                push_rot(&mut rot_channels, spine2, tick, Quat::from_rotation_y(0.10 * s1));
+                push_rot(&mut rot_channels, neck, tick, Quat::from_rotation_y(0.16 * s1));
+                push_rot(
+                    &mut rot_channels,
+                    head,
+                    tick,
+                    Quat::from_rotation_y(0.32 * s1) * Quat::from_rotation_x(0.04 * s2),
+                );
+                push_rot(&mut rot_channels, l_arm, tick, Quat::from_rotation_x(0.04 * s1));
+                push_rot(&mut rot_channels, r_arm, tick, Quat::from_rotation_x(-0.04 * s1));
+            }
+            "montage_1017" => {
+                // Jump / react montage: quick anticipation crouch -> hop -> soft landing.
+                let arc = (std::f32::consts::PI * u).sin();
+                let crouch = if u < 0.2 {
+                    -0.06 * (u / 0.2)
+                } else if u > 0.85 {
+                    -0.04 * ((1.0 - u) / 0.15)
+                } else {
+                    0.0
+                };
+                push_trans(&mut trans_channels, hips, tick, Vec3::new(0.0, 0.22 * arc + crouch, 0.0));
+                push_rot(&mut rot_channels, spine, tick, Quat::from_rotation_x(0.14 * (1.0 - arc)));
+                push_rot(&mut rot_channels, l_arm, tick, Quat::from_rotation_x(-0.45 * arc));
+                push_rot(&mut rot_channels, r_arm, tick, Quat::from_rotation_x(-0.45 * arc));
+                push_rot(&mut rot_channels, l_upleg, tick, Quat::from_rotation_x(-0.35 * arc));
+                push_rot(&mut rot_channels, r_upleg, tick, Quat::from_rotation_x(-0.35 * arc));
+                push_rot(&mut rot_channels, l_leg, tick, Quat::from_rotation_x(0.55 * arc));
+                push_rot(&mut rot_channels, r_leg, tick, Quat::from_rotation_x(0.55 * arc));
+            }
+            "single_2555" | "single_2556" | "single_2558" => {
+                // Swimming forward / backward / sprint: prone tilt + alternating stroke & flutter kick.
+                let dir = if role == "single_2555" { -1.0 } else { 1.0 };
+                let amp = if role == "single_2558" { 1.3 } else { 1.0 };
+                push_trans(&mut trans_channels, hips, tick, Vec3::new(0.0, 0.03 * s2, 0.0));
+                push_rot(
+                    &mut rot_channels,
+                    Some(hips),
+                    tick,
+                    Quat::from_rotation_x(0.45 * dir) * Quat::from_rotation_z(0.08 * s1),
+                );
+                push_rot(&mut rot_channels, spine2, tick, Quat::from_rotation_y(0.12 * s1));
+                push_rot(&mut rot_channels, l_arm, tick, Quat::from_rotation_x(-0.65 * amp * s1));
+                push_rot(&mut rot_channels, r_arm, tick, Quat::from_rotation_x(0.65 * amp * s1));
+                push_rot(&mut rot_channels, l_upleg, tick, Quat::from_rotation_x(0.28 * amp * s1));
+                push_rot(&mut rot_channels, r_upleg, tick, Quat::from_rotation_x(-0.28 * amp * s1));
+                push_rot(&mut rot_channels, l_leg, tick, Quat::from_rotation_x(0.25 * (0.5 + 0.5 * s1)));
+                push_rot(&mut rot_channels, r_leg, tick, Quat::from_rotation_x(0.25 * (0.5 - 0.5 * s1)));
+            }
+            "single_2557" | "single_2559" | "single_2560" | "single_2564" => {
+                // Treading water (idle / strafe left / strafe right / cough).
+                let lean = match role {
+                    "single_2559" => 0.16,
+                    "single_2560" => -0.16,
+                    _ => 0.0,
+                };
+                let cough = if role == "single_2564" { 0.16 * s2.max(0.0) } else { 0.0 };
+                push_trans(&mut trans_channels, hips, tick, Vec3::new(0.015 * s1, 0.035 * s1, 0.0));
+                push_rot(&mut rot_channels, Some(hips), tick, Quat::from_rotation_z(lean + 0.04 * s1));
+                push_rot(&mut rot_channels, spine2, tick, Quat::from_rotation_x(0.08 + cough));
+                push_rot(&mut rot_channels, head, tick, Quat::from_rotation_x(-0.06 + cough));
+                push_rot(&mut rot_channels, l_arm, tick, Quat::from_rotation_z(0.28 + 0.18 * s1));
+                push_rot(&mut rot_channels, r_arm, tick, Quat::from_rotation_z(-0.28 - 0.18 * s1));
+                push_rot(&mut rot_channels, l_upleg, tick, Quat::from_rotation_x(-0.22 + 0.16 * s1));
+                push_rot(&mut rot_channels, r_upleg, tick, Quat::from_rotation_x(-0.22 - 0.16 * s1));
+                push_rot(&mut rot_channels, l_leg, tick, Quat::from_rotation_x(0.35 + 0.15 * c1));
+                push_rot(&mut rot_channels, r_leg, tick, Quat::from_rotation_x(0.35 - 0.15 * c1));
+            }
+            "single_2563" => {
+                // Buoyant supine float drift.
+                push_trans(&mut trans_channels, hips, tick, Vec3::new(0.02 * s1, 0.025 * c1, 0.0));
+                push_rot(
+                    &mut rot_channels,
+                    Some(hips),
+                    tick,
+                    Quat::from_rotation_x(-0.55) * Quat::from_rotation_z(0.05 * s1),
+                );
+                push_rot(&mut rot_channels, l_arm, tick, Quat::from_rotation_z(0.35 + 0.05 * s1));
+                push_rot(&mut rot_channels, r_arm, tick, Quat::from_rotation_z(-0.35 - 0.05 * s1));
+                push_rot(&mut rot_channels, head, tick, Quat::from_rotation_y(0.06 * s1));
+            }
+            _ => {
+                // Fallback procedural locomotion (`walk` / `run`).
+                let amp = if role == "run" { 1.45 } else { 1.0 };
+                push_trans(&mut trans_channels, hips, tick, Vec3::new(0.0, 0.03 * amp * s2.abs(), 0.0));
+                push_rot(&mut rot_channels, spine, tick, Quat::from_rotation_y(0.08 * amp * s1));
+                push_rot(&mut rot_channels, l_upleg, tick, Quat::from_rotation_x(0.35 * amp * s1));
+                push_rot(&mut rot_channels, r_upleg, tick, Quat::from_rotation_x(-0.35 * amp * s1));
+                push_rot(&mut rot_channels, l_leg, tick, Quat::from_rotation_x(0.45 * amp * s1.max(0.0)));
+                push_rot(&mut rot_channels, r_leg, tick, Quat::from_rotation_x(0.45 * amp * (-s1).max(0.0)));
+                push_rot(&mut rot_channels, l_arm, tick, Quat::from_rotation_x(-0.30 * amp * s1));
+                push_rot(&mut rot_channels, r_arm, tick, Quat::from_rotation_x(0.30 * amp * s1));
+            }
+        }
+    }
+
+    let mut tracks = Vec::with_capacity(trans_channels.len() + rot_channels.len());
+    for (joint, keys) in trans_channels {
+        tracks.push(CookedTrack::Translation { joint, keys });
+    }
+    for (joint, keys) in rot_channels {
+        tracks.push(CookedTrack::Rotation { joint, keys });
+    }
+
+    CookedClip {
+        role: role.to_owned(),
+        index_filename: format!("fernbank_{role}.fpclip"),
+        duration,
+        fps,
+        tracks,
+    }
+}
+
+/// Encodes a valid `FPMOUNT1` `.fpclip` index binary matching `foreplay-core::mounted_motion`.
+///
+/// The 9 channel offsets per joint are zeroed because keyframe tracks are carried in the paired
+/// native `FPPOSE01` `.fpclip.fp` packet bound via `crc32_ieee(fpclip_bytes)`.
+fn encode_fpmount1_fpclip(
+    joints: &[OrderedJoint],
+    duration: f64,
+) -> Result<Vec<u8>, FernbankCookError> {
+    if joints.is_empty() || joints.len() > 4096 {
+        return Err(FernbankCookError::InvalidClip(format!(
+            "joint count {} outside 1..=4096",
+            joints.len()
+        )));
+    }
+    if !(0.0..=36000.0).contains(&duration) || !duration.is_finite() || duration <= 0.0 {
+        return Err(FernbankCookError::InvalidClip(format!(
+            "invalid clip duration {duration}"
+        )));
+    }
+
+    let mut out = Vec::with_capacity(28 + joints.len() * 100);
+    out.extend_from_slice(FPMOUNT1_MAGIC);
+    out.extend_from_slice(&0u32.to_le_bytes()); // source_len (native packet holds tracks)
+    out.extend_from_slice(&crc32_ieee(&[]).to_le_bytes()); // source_crc for empty source
+    out.extend_from_slice(&(joints.len() as u32).to_le_bytes());
+    out.extend_from_slice(&duration.to_le_bytes());
+
+    for j in joints {
+        out.extend_from_slice(&(j.parent as u32).to_le_bytes());
+        for f in j.local_trs_ue {
+            out.extend_from_slice(&f.to_le_bytes());
+        }
+        // 9 channel offsets (all 0: tracks live in native FPPOSE01 packet)
+        for _ in 0..9 {
+            out.extend_from_slice(&0u32.to_le_bytes());
+        }
+        let name_bytes = j.name.as_bytes();
+        let name_len = u16::try_from(name_bytes.len()).map_err(|_| {
+            FernbankCookError::InvalidClip(format!("joint name too long: {}", j.name))
+        })?;
+        out.extend_from_slice(&name_len.to_le_bytes());
+        out.extend_from_slice(name_bytes);
+    }
+
+    Ok(out)
+}
+
+/// Decodes and strictly validates an `FPMOUNT1` `.fpclip` binary against the exact parser rules
+/// of `foreplay-core::mounted_motion::MountedMotion::read_channels`.
+pub fn decode_and_verify_fpmount1(data: &[u8]) -> Result<Fpmount1Summary, FernbankCookError> {
+    let mut cursor = data;
+    let mut take = |n: usize| -> Result<&[u8], FernbankCookError> {
+        let (head, tail) = cursor
+            .split_at_checked(n)
+            .ok_or_else(|| FernbankCookError::InvalidClip("truncated FPMOUNT1 buffer".into()))?;
+        cursor = tail;
+        Ok(head)
+    };
+    let read_u32 = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+    let read_f32 = |b: &[u8]| f32::from_bits(read_u32(b));
+
+    let magic = take(8)?;
+    if magic != FPMOUNT1_MAGIC {
+        return Err(FernbankCookError::InvalidClip(
+            "expected FPMOUNT1 magic".into(),
+        ));
+    }
+    let _source_len = read_u32(take(4)?);
+    let _source_crc = read_u32(take(4)?);
+    let n = read_u32(take(4)?) as usize;
+    let dur_bytes = take(8)?;
+    let duration = f64::from_le_bytes([
+        dur_bytes[0],
+        dur_bytes[1],
+        dur_bytes[2],
+        dur_bytes[3],
+        dur_bytes[4],
+        dur_bytes[5],
+        dur_bytes[6],
+        dur_bytes[7],
+    ]);
+    if !(1..=4096).contains(&n) || !(0.0..=36000.0).contains(&duration) || duration <= 0.0 {
+        return Err(FernbankCookError::InvalidClip(
+            "invalid FPMOUNT1 joint count or duration".into(),
+        ));
+    }
+
+    let mut parents = Vec::with_capacity(n);
+    let mut joint_names = Vec::with_capacity(n);
+    for i in 0..n {
+        let parent = read_u32(take(4)?) as i32;
+        if parent < if i == 0 { -1 } else { 0 } || parent >= i as i32 {
+            return Err(FernbankCookError::InvalidClip(format!(
+                "invalid parent {parent} for joint {i}"
+            )));
+        }
+        parents.push(parent);
+        let mut trs = [0.0f32; 10];
+        for slot in &mut trs {
+            *slot = read_f32(take(4)?);
+        }
+        let _ = decode_joint_trs(trs)?;
+        let _offsets = take(36)?;
+        let len_b = take(2)?;
+        let len = u16::from_le_bytes([len_b[0], len_b[1]]) as usize;
+        let name = std::str::from_utf8(take(len)?)
+            .map_err(|e| FernbankCookError::InvalidClip(e.to_string()))?;
+        if name.is_empty() {
+            return Err(FernbankCookError::InvalidClip("empty joint name".into()));
+        }
+        joint_names.push(name.to_owned());
+    }
+
+    if !cursor.is_empty() {
+        return Err(FernbankCookError::InvalidClip(format!(
+            "{} trailing bytes at end of FPMOUNT1",
+            cursor.len()
+        )));
+    }
+
+    Ok(Fpmount1Summary {
+        joint_count: n,
+        joint_names,
+        parents,
+        duration,
+    })
+}
+
+/// Encodes one track into the `FPPOSE01` wire format (exact mirror of
+/// `foreplay-core/src/mounted_motion/cooked.rs::encode`).
+fn encode_fppose01_track<T: Copy, const N: usize>(
+    out: &mut Vec<u8>,
+    kind: u8,
+    joint: usize,
+    fps: u32,
+    keys: &[(u32, T)],
+    to_array: impl Fn(T) -> [f32; N],
+) -> Result<(), FernbankCookError> {
+    const UNIFORM: u8 = 4;
+    const REPEAT: u8 = 8;
+
+    let Some(&(start, first_val)) = keys.first() else {
+        return Err(FernbankCookError::InvalidClip("empty track keys".into()));
+    };
+    let first = to_array(first_val);
+    let stride = if keys.len() >= 2 {
+        keys[1].0.checked_sub(start).ok_or_else(|| {
+            FernbankCookError::InvalidClip("non-monotonic track timestamps".into())
+        })?
+    } else {
+        0
+    };
+    let mut uniform = keys.len() >= 3 && stride > 0;
+    let mut repeat = keys.len() > 1;
+    for (i, &(t, v)) in keys.iter().enumerate() {
+        uniform &= stride
+            .checked_mul(i as u32)
+            .and_then(|d| start.checked_add(d))
+            == Some(t);
+        repeat &= first.map(f32::to_bits) == to_array(v).map(f32::to_bits);
+    }
+
+    out.push(kind | (UNIFORM * u8::from(uniform)) | (REPEAT * u8::from(repeat)));
+    out.extend_from_slice(&(joint as u32).to_le_bytes());
+    out.extend_from_slice(&fps.to_le_bytes());
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&(keys.len() as u32).to_le_bytes());
+    if uniform {
+        out.extend_from_slice(&start.to_le_bytes());
+        out.extend_from_slice(&stride.to_le_bytes());
+    }
+    for (i, &(t, v)) in keys.iter().enumerate() {
+        if !uniform {
+            out.extend_from_slice(&t.to_le_bytes());
+        }
+        if !repeat || i == 0 {
+            for f in to_array(v) {
+                out.extend_from_slice(&f.to_le_bytes());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Encodes a native `FPPOSE01` `.fpclip.fp` packet bound to `fpclip_index` via CRC-32.
+fn encode_fppose01_packet(
+    fpclip_index: &[u8],
+    joints: &[OrderedJoint],
+    clip: &CookedClip,
+) -> Result<Vec<u8>, FernbankCookError> {
+    let mut out = vec![0u8; 16];
+    out.extend_from_slice(&clip.duration.to_le_bytes());
+    out.extend_from_slice(&(joints.len() as u32).to_le_bytes());
+
+    for j in joints {
+        out.extend_from_slice(&j.parent.to_le_bytes());
+        for f in j.rest_rot.to_array() {
+            out.extend_from_slice(&f.to_le_bytes());
+        }
+        for f in j.rest_trans.to_array() {
+            out.extend_from_slice(&f.to_le_bytes());
+        }
+        for f in j.rest_scale.to_array() {
+            out.extend_from_slice(&f.to_le_bytes());
+        }
+        let name_bytes = j.name.as_bytes();
+        out.extend_from_slice(&(name_bytes.len() as u32).to_le_bytes());
+        out.extend_from_slice(name_bytes);
+    }
+
+    out.extend_from_slice(&(clip.tracks.len() as u32).to_le_bytes());
+    for track in &clip.tracks {
+        match track {
+            CookedTrack::Translation { joint, keys } => {
+                encode_fppose01_track(&mut out, 0, *joint, clip.fps, keys, |v| v.to_array())?;
+            }
+            CookedTrack::Rotation { joint, keys } => {
+                encode_fppose01_track(&mut out, 1, *joint, clip.fps, keys, |q| q.to_array())?;
+            }
+            CookedTrack::Scale { joint, keys } => {
+                encode_fppose01_track(&mut out, 2, *joint, clip.fps, keys, |v| v.to_array())?;
+            }
+        }
+    }
+
+    let payload_crc = crc32_ieee(&out[16..]);
+    let index_crc = crc32_ieee(fpclip_index);
+    out[..8].copy_from_slice(FPPOSE01_MAGIC);
+    out[8..12].copy_from_slice(&index_crc.to_le_bytes());
+    out[12..16].copy_from_slice(&payload_crc.to_le_bytes());
+    Ok(out)
+}
+
+/// Decodes and strictly validates a native `FPPOSE01` `.fpclip.fp` packet against `fpclip_index`
+/// using the exact rules of `foreplay-core::mounted_motion::MountedMotion::from_cooked`.
+pub fn decode_and_verify_fppose01(
+    fpclip_index: &[u8],
+    packet: &[u8],
+) -> Result<Fppose01Summary, FernbankCookError> {
+    const UNIFORM: u8 = 4;
+    const REPEAT: u8 = 8;
+
+    let mut cursor = packet;
+    let mut take = |n: usize| -> Result<&[u8], FernbankCookError> {
+        let (head, tail) = cursor
+            .split_at_checked(n)
+            .ok_or_else(|| FernbankCookError::InvalidClip("truncated FPPOSE01 packet".into()))?;
+        cursor = tail;
+        Ok(head)
+    };
+    let read_u32 = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+    let read_f32 = |b: &[u8]| f32::from_bits(read_u32(b));
+
+    if take(8)? != FPPOSE01_MAGIC {
+        return Err(FernbankCookError::InvalidClip(
+            "expected FPPOSE01 magic".into(),
+        ));
+    }
+    let expected_index_crc = read_u32(take(4)?);
+    let expected_payload_crc = read_u32(take(4)?);
+    if expected_index_crc != crc32_ieee(fpclip_index) {
+        return Err(FernbankCookError::InvalidClip(
+            "FPPOSE01 index CRC-32 mismatch".into(),
+        ));
+    }
+    if expected_payload_crc != crc32_ieee(&packet[16..]) {
+        return Err(FernbankCookError::InvalidClip(
+            "FPPOSE01 payload CRC-32 mismatch".into(),
+        ));
+    }
+
+    let dur_b = take(8)?;
+    let duration = f64::from_le_bytes([
+        dur_b[0], dur_b[1], dur_b[2], dur_b[3], dur_b[4], dur_b[5], dur_b[6], dur_b[7],
+    ]);
+    let n = read_u32(take(4)?) as usize;
+    if !(1..=4096).contains(&n) || !(0.0..=36000.001).contains(&duration) || duration == 0.0 {
+        return Err(FernbankCookError::InvalidClip(
+            "invalid FPPOSE01 duration or joint count".into(),
+        ));
+    }
+
+    let mut parents = Vec::with_capacity(n);
+    let mut joint_names = Vec::with_capacity(n);
+    for i in 0..n {
+        let id = read_u32(take(4)?) as i32;
+        let q = Quat::from_xyzw(
+            read_f32(take(4)?),
+            read_f32(take(4)?),
+            read_f32(take(4)?),
+            read_f32(take(4)?),
+        );
+        if id >= i as i32 || id < if i == 0 { -1 } else { 0 } || !q.is_normalized() {
+            return Err(FernbankCookError::InvalidClip(format!(
+                "invalid FPPOSE01 joint {i}"
+            )));
+        }
+        let _trans = [read_f32(take(4)?), read_f32(take(4)?), read_f32(take(4)?)];
+        let _scale = [read_f32(take(4)?), read_f32(take(4)?), read_f32(take(4)?)];
+        let name_len = read_u32(take(4)?) as usize;
+        if !(1..=65535).contains(&name_len) {
+            return Err(FernbankCookError::InvalidClip("invalid joint name length".into()));
+        }
+        let name = std::str::from_utf8(take(name_len)?)
+            .map_err(|e| FernbankCookError::InvalidClip(e.to_string()))?
+            .to_owned();
+        parents.push(id);
+        joint_names.push(name);
+    }
+
+    let channels = read_u32(take(4)?) as usize;
+    if channels > n * 3 {
+        return Err(FernbankCookError::InvalidClip(
+            "FPPOSE01 track count exceeds 3 * joints".into(),
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    for _ in 0..channels {
+        let flags = take(1)?[0];
+        let joint = read_u32(take(4)?) as usize;
+        let num = read_u32(take(4)?);
+        let den = read_u32(take(4)?);
+        let count = read_u32(take(4)?) as usize;
+        let kind = flags & 3;
+        if flags > 15 || kind > 2 || joint >= n || num == 0 || den == 0 || count == 0 {
+            return Err(FernbankCookError::InvalidClip(
+                "invalid FPPOSE01 track header".into(),
+            ));
+        }
+        if !seen.insert((joint, kind)) {
+            return Err(FernbankCookError::InvalidClip(
+                "duplicate (joint, kind) track in FPPOSE01".into(),
+            ));
+        }
+        let grid = if flags & UNIFORM != 0 {
+            let start = read_u32(take(4)?);
+            let step = read_u32(take(4)?);
+            if step == 0 {
+                return Err(FernbankCookError::InvalidClip("zero uniform stride".into()));
+            }
+            Some((start, step))
+        } else {
+            None
+        };
+        let mut prev_tick: Option<u32> = None;
+        for i in 0..count {
+            let tick = match grid {
+                Some((start, step)) => start + step * i as u32,
+                None => read_u32(take(4)?),
+            };
+            if prev_tick.is_some_and(|p| p >= tick) {
+                return Err(FernbankCookError::InvalidClip(
+                    "non-increasing tick in FPPOSE01".into(),
+                ));
+            }
+            let sec = f64::from(tick) * f64::from(den) / f64::from(num);
+            if sec > duration + 1e-10 * duration {
+                return Err(FernbankCookError::InvalidClip(
+                    "tick exceeds clip duration in FPPOSE01".into(),
+                ));
+            }
+            prev_tick = Some(tick);
+            if (flags & REPEAT) == 0 || i == 0 {
+                let floats = if kind == 1 { 4 } else { 3 };
+                let mut vals = [0.0f32; 4];
+                for slot in vals.iter_mut().take(floats) {
+                    *slot = read_f32(take(4)?);
+                    if !slot.is_finite() {
+                        return Err(FernbankCookError::InvalidClip(
+                            "non-finite keyframe value in FPPOSE01".into(),
+                        ));
+                    }
+                }
+                if kind == 1 {
+                    let q = Quat::from_array(vals);
+                    if q.length_squared() < 1e-12 {
+                        return Err(FernbankCookError::InvalidClip(
+                            "zero quaternion in FPPOSE01".into(),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    if !cursor.is_empty() {
+        return Err(FernbankCookError::InvalidClip(format!(
+            "{} trailing bytes at end of FPPOSE01",
+            cursor.len()
+        )));
+    }
+
+    Ok(Fppose01Summary {
+        joint_count: n,
+        joint_names,
+        parents,
+        duration,
+        track_count: channels,
+    })
+}
+
+/// Builds the complete Fernbank resident clip suite (`idle` + all 14 `FERNBANK_RESIDENT_POSE_ROLES`)
+/// onto the exact sorted Mixamo skeleton of `asset`.
+fn build_resident_clips(
+    asset: &LoadedGlbAsset,
+    joints: &[OrderedJoint],
+    ancestor: AncestorTransform,
+) -> Vec<CookedClip> {
+    let find_glb_clip = |needle: &str| {
+        asset
+            .animations
+            .iter()
+            .find(|c| c.name.to_ascii_lowercase().contains(needle))
+    };
+
+    let mut out = Vec::with_capacity(1 + FERNBANK_RESIDENT_POSE_ROLES.len());
+    out.push(synthesize_procedural_clip(joints, "idle", FERNBANK_CLIP_FPS));
+
+    for &role in &FERNBANK_RESIDENT_POSE_ROLES {
+        let clip = match role {
+            "walk" => find_glb_clip("walk")
+                .map(|c| extract_glb_clip_onto_skeleton(c, joints, ancestor, "walk", FERNBANK_CLIP_FPS))
+                .unwrap_or_else(|| synthesize_procedural_clip(joints, "walk", FERNBANK_CLIP_FPS)),
+            "run" => find_glb_clip("run")
+                .map(|c| extract_glb_clip_onto_skeleton(c, joints, ancestor, "run", FERNBANK_CLIP_FPS))
+                .unwrap_or_else(|| synthesize_procedural_clip(joints, "run", FERNBANK_CLIP_FPS)),
+            _ => synthesize_procedural_clip(joints, role, FERNBANK_CLIP_FPS),
+        };
+        out.push(clip);
+    }
+
+    out
+}
+
 /// Cooks a Fernbank wooden mannequin `.glb` into `out_dir` (e.g. `port_mounts/fernbank/`),
 /// writing `motion/fernbank_mannequin.fpa`, `motion/2855.json`–`2858.json`,
 /// `materials/900001_albedo.png`, `materials/materials.json`, and `fernbank_overrides.json`.
@@ -962,14 +1937,26 @@ pub fn cook_fernbank_mannequin_glb(
     }
 
     let asset = load_glb_or_gltf_bytes(&glb_bytes)?;
+    let (_, skin_idx) = asset
+        .nodes
+        .iter()
+        .find_map(|n| match (n.mesh_index, n.skin_index) {
+            (Some(m), Some(s)) => Some((m, s)),
+            _ => None,
+        })
+        .ok_or_else(|| {
+            FernbankCookError::MissingData("no skinned mesh node found in GLB".into())
+        })?;
+    let (ordered_joints, _, ancestor) = build_ordered_joints(&asset, skin_idx)?;
     let fpa_bytes = encode_glb_to_fpskin01(&asset, config.material_id)?;
     let summary = decode_and_verify_fpskin01(&fpa_bytes)?;
     let fpa_sha256 = sha256_hex(&fpa_bytes);
 
     let motion_dir = out_dir.join("motion");
+    let native_dir = motion_dir.join("native");
     let materials_dir = out_dir.join("materials");
-    std::fs::create_dir_all(&motion_dir).map_err(|source| FernbankCookError::Io {
-        path: motion_dir.clone(),
+    std::fs::create_dir_all(&native_dir).map_err(|source| FernbankCookError::Io {
+        path: native_dir.clone(),
         source,
     })?;
     std::fs::create_dir_all(&materials_dir).map_err(|source| FernbankCookError::Io {
@@ -1046,25 +2033,78 @@ pub fn cook_fernbank_mannequin_glb(
         }
     })?;
 
-    // 3. Collect embedded animation clip metadata (`Walking`, `Running`, etc.)
-    let clips: Vec<CookedClipMetadata> = asset
-        .animations
-        .iter()
-        .map(|clip| CookedClipMetadata {
-            name: clip.name.clone(),
+    // 3. Cook all resident animation roles (`idle` + 14 pose roles) into `FPMOUNT1` `.fpclip`
+    //    and native `FPPOSE01` `.fpclip.fp` packets onto the exact 24-joint Mixamo skeleton.
+    let cooked_clips = build_resident_clips(&asset, &ordered_joints, ancestor);
+    let mut fpclip_paths = Vec::with_capacity(cooked_clips.len());
+    let mut native_fp_paths = Vec::with_capacity(cooked_clips.len());
+    let mut clip_meta_by_role = BTreeMap::new();
+    let mut report_clips = Vec::with_capacity(cooked_clips.len());
+
+    let expected_parents: Vec<i32> = ordered_joints.iter().map(|j| j.parent).collect();
+    for clip in &cooked_clips {
+        let fpclip_bytes = encode_fpmount1_fpclip(&ordered_joints, clip.duration)?;
+        let fpclip_summary = decode_and_verify_fpmount1(&fpclip_bytes)?;
+        if fpclip_summary.joint_names != summary.joint_names
+            || fpclip_summary.parents != expected_parents
+        {
+            return Err(FernbankCookError::InvalidClip(format!(
+                "FPMOUNT1 hierarchy mismatch for role {}",
+                clip.role
+            )));
+        }
+
+        let fppose_bytes = encode_fppose01_packet(&fpclip_bytes, &ordered_joints, clip)?;
+        let fppose_summary = decode_and_verify_fppose01(&fpclip_bytes, &fppose_bytes)?;
+        if fppose_summary.joint_names != summary.joint_names
+            || fppose_summary.parents != expected_parents
+        {
+            return Err(FernbankCookError::InvalidClip(format!(
+                "FPPOSE01 hierarchy mismatch for role {}",
+                clip.role
+            )));
+        }
+
+        let fpclip_path = motion_dir.join(&clip.index_filename);
+        std::fs::write(&fpclip_path, &fpclip_bytes).map_err(|source| FernbankCookError::Io {
+            path: fpclip_path.clone(),
+            source,
+        })?;
+        fpclip_paths.push(fpclip_path);
+
+        let native_fp_path = native_dir.join(format!("{}.fp", clip.index_filename));
+        std::fs::write(&native_fp_path, &fppose_bytes).map_err(|source| FernbankCookError::Io {
+            path: native_fp_path.clone(),
+            source,
+        })?;
+        native_fp_paths.push(native_fp_path);
+
+        let meta = CookedClipMetadata {
+            name: clip.role.clone(),
+            index: clip.index_filename.clone(),
             duration: clip.duration,
+            joints: ordered_joints.len(),
+            layout: "FPMOUNT1".to_owned(),
+            root_motion: false,
             track_count: clip.tracks.len(),
-        })
-        .collect();
+        };
+        report_clips.push(meta.clone());
+        clip_meta_by_role.insert(clip.role.clone(), meta);
+    }
+
+    let idle_meta = clip_meta_by_role
+        .get("idle")
+        .cloned()
+        .ok_or_else(|| FernbankCookError::InvalidClip("missing idle clip".into()))?;
+    let base_clips = vec![idle_meta.clone(), idle_meta.clone(), idle_meta];
 
     let mut poses = BTreeMap::new();
-    for clip in &clips {
-        let lower = clip.name.to_ascii_lowercase();
-        if lower.contains("walk") {
-            poses.insert("walk".to_owned(), clip.name.clone());
-        } else if lower.contains("run") {
-            poses.insert("run".to_owned(), clip.name.clone());
-        }
+    for &role in &FERNBANK_RESIDENT_POSE_ROLES {
+        let meta = clip_meta_by_role
+            .get(role)
+            .cloned()
+            .ok_or_else(|| FernbankCookError::InvalidClip(format!("missing pose role {role}")))?;
+        poses.insert(role.to_owned(), meta);
     }
 
     // 4. Write body descriptors (`2855.json`–`2858.json`) and `fernbank_overrides.json`
@@ -1087,7 +2127,7 @@ pub fn cook_fernbank_mannequin_glb(
             aabb_min: summary.aabb_min,
             aabb_max: summary.aabb_max,
             height_meters: summary.height_meters,
-            clips: clips.clone(),
+            clips: base_clips.clone(),
             poses: poses.clone(),
         };
         let body_json_path = motion_dir.join(&json_filename);
@@ -1104,7 +2144,7 @@ pub fn cook_fernbank_mannequin_glb(
                 fpa: config.fpa_filename.clone(),
                 json: json_filename,
                 motion_root: Some("motion".to_owned()),
-                native_root: None,
+                native_root: Some("motion/native".to_owned()),
                 materials_dir: Some("materials".to_owned()),
                 sha256: Some(fpa_sha256.clone()),
             },
@@ -1129,7 +2169,9 @@ pub fn cook_fernbank_mannequin_glb(
         materials_json_path,
         manifest_path,
         body_json_paths,
-        clips,
+        fpclip_paths,
+        native_fp_paths,
+        clips: report_clips,
         summary,
     })
 }
@@ -1349,7 +2391,7 @@ mod tests {
                     fpa: DEFAULT_MANNEQUIN_FPA_NAME.to_owned(),
                     json: format!("{body_id}.json"),
                     motion_root: Some("motion".to_owned()),
-                    native_root: None,
+                    native_root: Some("motion/native".to_owned()),
                     materials_dir: Some("materials".to_owned()),
                     sha256: Some("0".repeat(64)),
                 },
@@ -1366,7 +2408,164 @@ mod tests {
             assert_eq!(entry.fpa, DEFAULT_MANNEQUIN_FPA_NAME);
             assert_eq!(entry.json, format!("{body_id}.json"));
             assert_eq!(entry.motion_root.as_deref(), Some("motion"));
+            assert_eq!(entry.native_root.as_deref(), Some("motion/native"));
             assert_eq!(entry.materials_dir.as_deref(), Some("materials"));
+        }
+    }
+
+    #[test]
+    fn fpmount1_and_fppose01_round_trip_with_identical_joint_hierarchy() {
+        assert_eq!(crc32_ieee(b"123456789"), 0xcbf4_3926);
+
+        let asset = LoadedGlbAsset {
+            default_scene: Some(0),
+            scenes: vec![GlbScene {
+                name: Some("Scene".into()),
+                root_nodes: vec![3],
+            }],
+            nodes: vec![
+                GlbNode {
+                    index: 0,
+                    name: Some("mixamorig:Head".into()),
+                    parent: Some(1),
+                    children: vec![],
+                    translation: [0.0, 80.0, 0.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [1.0, 1.0, 1.0],
+                    mesh_index: None,
+                    skin_index: None,
+                    camera_index: None,
+                },
+                GlbNode {
+                    index: 1,
+                    name: Some("mixamorig:Hips".into()),
+                    parent: Some(3),
+                    children: vec![0],
+                    translation: [0.0, 90.0, 0.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [1.0, 1.0, 1.0],
+                    mesh_index: None,
+                    skin_index: None,
+                    camera_index: None,
+                },
+                GlbNode {
+                    index: 2,
+                    name: Some("char1".into()),
+                    parent: Some(3),
+                    children: vec![],
+                    translation: [0.0, 0.0, 0.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [1.0, 1.0, 1.0],
+                    mesh_index: Some(0),
+                    skin_index: Some(0),
+                    camera_index: None,
+                },
+                GlbNode {
+                    index: 3,
+                    name: Some("Armature".into()),
+                    parent: None,
+                    children: vec![1, 2],
+                    translation: [0.0, 0.0, 0.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [0.01, 0.01, 0.01],
+                    mesh_index: None,
+                    skin_index: None,
+                    camera_index: None,
+                },
+            ],
+            meshes: vec![GlbMesh {
+                name: Some("char1".into()),
+                primitives: vec![GlbPrimitive {
+                    material_index: Some(0),
+                    mode: GlbPrimitiveMode::Triangles,
+                    positions: vec![[-0.25, 0.0, 0.0], [0.25, 0.0, 0.0], [0.0, 1.70, 0.0]],
+                    normals: vec![[0.0, 0.0, 1.0]; 3],
+                    uvs: vec![[0.0, 0.0], [1.0, 0.0], [0.5, 1.0]],
+                    tangents: vec![],
+                    joints_0: vec![[1, 0, 0, 0]; 3],
+                    weights_0: vec![[1.0, 0.0, 0.0, 0.0]; 3],
+                    indices: Some(vec![0, 1, 2]),
+                }],
+            }],
+            materials: vec![GlbMaterial {
+                name: Some("Material_1".into()),
+                base_color_factor: [1.0, 1.0, 1.0, 1.0],
+                metallic_factor: 0.0,
+                roughness_factor: 0.65,
+                emissive_factor: [0.0, 0.0, 0.0],
+                alpha_mode: GlbAlphaMode::Opaque,
+                double_sided: true,
+                unlit: false,
+            }],
+            skins: vec![GlbSkin {
+                name: Some("Armature".into()),
+                skeleton_root: Some(1),
+                joints: vec![0, 1],
+                inverse_bind_matrices: vec![],
+            }],
+            animations: vec![
+                GlbAnimationClip {
+                    name: "Walking".into(),
+                    duration: 1.0,
+                    tracks: vec![crate::glb::GlbAnimationTrack {
+                        target_node: 1,
+                        property: GlbAnimationProperty::Translation,
+                        interpolation: GlbInterpolation::Linear,
+                        timestamps: vec![0.0, 0.5, 1.0],
+                        values: GlbTrackValues::Translations(vec![
+                            [0.0, 90.0, 0.0],
+                            [0.0, 93.0, 0.0],
+                            [0.0, 90.0, 0.0],
+                        ]),
+                    }],
+                },
+                GlbAnimationClip {
+                    name: "Running".into(),
+                    duration: 0.6,
+                    tracks: vec![crate::glb::GlbAnimationTrack {
+                        target_node: 0,
+                        property: GlbAnimationProperty::Rotation,
+                        interpolation: GlbInterpolation::Linear,
+                        timestamps: vec![0.0, 0.3, 0.6],
+                        values: GlbTrackValues::Rotations(vec![
+                            [0.0, 0.0, 0.0, 1.0],
+                            [0.0, 0.1, 0.0, 0.9949874],
+                            [0.0, 0.0, 0.0, 1.0],
+                        ]),
+                    }],
+                },
+            ],
+        };
+
+        let fpa = encode_glb_to_fpskin01(&asset, FERNBANK_MANNEQUIN_MATERIAL_ID)
+            .expect("encode FPSKIN01");
+        let fpa_summary = decode_and_verify_fpskin01(&fpa).expect("verify FPSKIN01");
+        let (ordered_joints, _, ancestor) = build_ordered_joints(&asset, 0).expect("joints");
+        let expected_parents: Vec<i32> = ordered_joints.iter().map(|j| j.parent).collect();
+
+        let clips = build_resident_clips(&asset, &ordered_joints, ancestor);
+        assert_eq!(clips.len(), 1 + FERNBANK_RESIDENT_POSE_ROLES.len());
+        assert_eq!(clips[0].role, "idle");
+
+        for clip in &clips {
+            let fpclip = encode_fpmount1_fpclip(&ordered_joints, clip.duration)
+                .expect("encode FPMOUNT1");
+            let fpclip_sum = decode_and_verify_fpmount1(&fpclip).expect("verify FPMOUNT1");
+            assert_eq!(fpclip_sum.joint_names, fpa_summary.joint_names);
+            assert_eq!(fpclip_sum.parents, expected_parents);
+
+            let packet = encode_fppose01_packet(&fpclip, &ordered_joints, clip)
+                .expect("encode FPPOSE01");
+            let packet_sum =
+                decode_and_verify_fppose01(&fpclip, &packet).expect("verify FPPOSE01");
+            assert_eq!(packet_sum.joint_names, fpa_summary.joint_names);
+            assert_eq!(packet_sum.parents, expected_parents);
+            assert!(packet_sum.track_count > 0);
+
+            // Corruption detection: flip a payload byte and verify CRC rejects it.
+            let mut corrupted = packet.clone();
+            corrupted[20] ^= 0x01;
+            assert!(decode_and_verify_fppose01(&fpclip, &corrupted).is_err());
         }
     }
 }

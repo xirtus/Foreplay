@@ -9,8 +9,9 @@
 //! Optional positional arguments: `[input_glb_path] [output_dir]`
 
 use foreplay_assets::fernbank_cook::{
-    EXPECTED_MESHY_MANNEQUIN_SHA256, FERNBANK_RESIDENT_BODY_IDS, FernbankCookConfig,
-    FernbankOverrideManifest, cook_fernbank_mannequin_glb,
+    EXPECTED_MESHY_MANNEQUIN_SHA256, FERNBANK_RESIDENT_BODY_IDS, FERNBANK_RESIDENT_POSE_ROLES,
+    FernbankBodyDescriptor, FernbankCookConfig, FernbankOverrideManifest,
+    cook_fernbank_mannequin_glb, decode_and_verify_fpmount1, decode_and_verify_fppose01,
 };
 use std::path::PathBuf;
 
@@ -47,14 +48,55 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         report.summary.height_meters
     );
 
-    // Re-parse `fernbank_overrides.json` to confirm all 4 resident body IDs are present.
+    // Re-parse `fernbank_overrides.json` and `2855.json`–`2858.json` to confirm all 4 resident
+    // body IDs, `native_root`, and every cooked `.fpclip` + `native/*.fpclip.fp` packet validate.
     let manifest_bytes = std::fs::read(&report.manifest_path)?;
     let manifest: FernbankOverrideManifest = serde_json::from_slice(&manifest_bytes)?;
     for body_id in FERNBANK_RESIDENT_BODY_IDS {
-        assert!(
-            manifest.bodies.contains_key(body_id),
-            "missing body {body_id} in fernbank_overrides.json"
+        let entry = manifest
+            .bodies
+            .get(body_id)
+            .unwrap_or_else(|| panic!("missing body {body_id} in fernbank_overrides.json"));
+        assert_eq!(
+            entry.motion_root.as_deref(),
+            Some("motion"),
+            "unexpected motion_root for {body_id}"
         );
+        assert_eq!(
+            entry.native_root.as_deref(),
+            Some("motion/native"),
+            "unexpected native_root for {body_id}"
+        );
+        let body_json_path = out_dir.join("motion").join(&entry.json);
+        let desc: FernbankBodyDescriptor = serde_json::from_slice(&std::fs::read(&body_json_path)?)?;
+        assert!(!desc.clips.is_empty(), "{body_id}.json missing clips[0]");
+        assert_eq!(desc.clips[0].index, "fernbank_idle.fpclip");
+        for &role in &FERNBANK_RESIDENT_POSE_ROLES {
+            assert!(
+                desc.poses.contains_key(role),
+                "{body_id}.json missing pose role {role}"
+            );
+        }
+    }
+
+    assert_eq!(
+        report.fpclip_paths.len(),
+        1 + FERNBANK_RESIDENT_POSE_ROLES.len(),
+        "expected 15 cooked .fpclip files"
+    );
+    assert_eq!(
+        report.native_fp_paths.len(),
+        report.fpclip_paths.len(),
+        "expected 1:1 native .fpclip.fp packets"
+    );
+    for (fpclip_path, native_path) in report.fpclip_paths.iter().zip(&report.native_fp_paths) {
+        let index_bytes = std::fs::read(fpclip_path)?;
+        let packet_bytes = std::fs::read(native_path)?;
+        let idx_sum = decode_and_verify_fpmount1(&index_bytes)?;
+        let pkt_sum = decode_and_verify_fppose01(&index_bytes, &packet_bytes)?;
+        assert_eq!(idx_sum.joint_names, report.summary.joint_names);
+        assert_eq!(pkt_sum.joint_names, report.summary.joint_names);
+        assert_eq!(idx_sum.parents, pkt_sum.parents);
     }
 
     println!("Fernbank F-01 NPC Mannequin cooked & verified:");
@@ -95,7 +137,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         manifest.bodies.keys().collect::<Vec<_>>()
     );
     println!(
-        "  Embedded clips: {:?}",
+        "  Cooked clips:   {} (.fpclip + native/*.fpclip.fp): {:?}",
+        report.clips.len(),
         report
             .clips
             .iter()

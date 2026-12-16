@@ -19,6 +19,7 @@ pub mod events;
 pub mod ids;
 pub mod inventory;
 pub mod modifiers;
+pub mod narrative_orchestrator;
 pub mod vitals;
 
 use std::fmt;

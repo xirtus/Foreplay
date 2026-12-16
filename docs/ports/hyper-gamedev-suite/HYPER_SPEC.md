@@ -546,6 +546,92 @@ Foreplay/Wayfarer demos as Hyper parity:
 
 ---
 
+### 10. NarrativeOrchestrator (audit row 30; source packages `Content/Hyper/Core/NarrativeOrchestrator`, `BP_NarrativeActor_Abstract` (753), `Tags_Narrative.ini`)
+
+- **Inputs:**
+  - Commands: `StartEpisode { episode }`, `AdvanceBeat`, `SelectChoice { choice }`, `SetFlag { flag, value }`, `MarkQuestCompleted { quest }`.
+  - Fixed-step clock (`120 Hz` integer ticks; `step_tick()`).
+- **Events / messages:**
+  - Emitted typed `NarrativeEvent` queue (drained per tick):
+    - `EpisodeStarted { episode: EpisodeId, entry_beat: BeatId }`
+    - `BeatEntered { episode: EpisodeId, beat: BeatId, speaker: SpeakerId, gesture: Option<GestureId>, visit_count: u32 }`
+    - `ChoiceResolved { episode: EpisodeId, beat: BeatId, choice: ChoiceId, timed_out: bool }`
+    - `QuestAdvanced { quest: QuestId, stage: u32 }`
+    - `FlagSet { flag: FlagId, value: bool }`
+    - `DialogueHandoff { dialogue: DialogueId, speaker: SpeakerId }`
+    - `EpisodeCompleted { episode: EpisodeId }`
+- **State / components:**
+  - `EpisodeId(u32)`, `BeatId(u32)`, `ChoiceId(u32)`, `SpeakerId(u32)`, `GestureId(u32)`, `FlagId(u32)`, `QuestId(u32)`, `DialogueId(u32)` — dense `Copy` interned IDs (no string lookups on the hot path).
+  - `EpisodeDef`: `id`, `entry_beat`, `required_flags`, `forbidden_flags`, `required_completed_quests`, `beats` (ordered `BTreeMap<BeatId, BeatDef>`).
+  - `BeatDef`: `id`, `speaker`, `gesture`, `line_key`, `auto_next: Option<BeatId>`, `visit_branches: Vec<VisitBranch>` (sorted descending by `min_visits`), `choices: Vec<BeatChoice>`, `timed_window: Option<TimedChoiceWindow>` (`duration_ticks: u32` at 120 Hz + `timeout_choice: ChoiceId`), `on_enter_effects: Vec<NarrativeEffect>`.
+  - `NarrativeOrchestrator` (`Component` + `Resource`): `episodes`, `active_episode: Option<EpisodeId>`, `active_beat: Option<BeatId>`, `choice_timer_ticks: Option<u32>`, `flags: BTreeSet<FlagId>`, `completed_quests: BTreeSet<QuestId>`, `beat_visits: BTreeMap<BeatId, u32>`, `episode_visits: BTreeMap<EpisodeId, u32>`, `completed_episodes: BTreeSet<EpisodeId>`, `pending_events: Vec<NarrativeEvent>`, `tick: u64`.
+- **State transitions:**
+  - **StartEpisode:** reject if an episode is already active, episode is unknown, any `required_flags` is absent, any `forbidden_flags` is present, or any `required_completed_quests` is not completed. Otherwise increment `episode_visits`, emit `EpisodeStarted`, and enter `entry_beat` (resolving any matching `visit_branches` override).
+  - **Beat entry:** increment `beat_visits[beat]` (1-indexed visit count), emit `BeatEntered { speaker, gesture, visit_count }`, apply `on_enter_effects` atomically (mutating flags and emitting `FlagSet` / `QuestAdvanced` / `DialogueHandoff`), and arm `choice_timer_ticks = timed_window.map(|w| w.duration_ticks)` if the beat has a timed choice window.
+  - **AdvanceBeat:** permitted only on a beat without unresolved choices; transitions to `auto_next` or completes the episode (`EpisodeCompleted`) when `auto_next` is `None`.
+  - **SelectChoice:** validates choice exists on the active beat and passes its prerequisite flags, quest gates, and `min_visits`; clears `choice_timer_ticks`, emits `ChoiceResolved { timed_out: false }`, applies choice effects, and transitions to `choice.next_beat` or completes the episode.
+  - **120 Hz `step_tick()`:** increments `tick`; if `choice_timer_ticks` is `Some(rem)` and decrements to `0`, deterministically resolves the beat's `timeout_choice` (or falls back to the first currently eligible choice if `timeout_choice` is gated) with `timed_out: true`.
+  - **Deterministic digest:** `state_digest(&self) -> u64` computes a canonical FNV-1a 64-bit hash over `tick`, active episode/beat, timer, flags, completed quests, visit counters, and completed episodes.
+- **Data schemas / tables:**
+  - Source `Content/Hyper/Core/NarrativeOrchestrator` contains only 1 abstract Blueprint (`BP_NarrativeActor_Abstract`, package 753) and 10 `Tags_Narrative.ini` rows; no placed instance or authored episode DataTable exists in the supplied GDS-C edition.
+- **Edge cases:**
+  - Starting a gated episode with missing prerequisite flags or quests fails cleanly without mutating visit counters or emitting events.
+  - Re-entering a beat or episode increments its remembered visit counter monotonically so revisit branches (`visit_count >= min_visits`) trigger deterministically.
+  - Selecting a choice before the 120 Hz timer expires cancels the timer so the timeout fallback never double-fires on subsequent ticks.
+  - If a timed window's authored `timeout_choice` is gated by flags/quests, fallback deterministically selects the first eligible choice (or completes the beat cleanly if none are eligible).
+- **Track H parity notes (tests, walks, oracle evidence):**
+  - Headless sim tests: `foreplay_sim::narrative_orchestrator::tests::episode_progression_timed_choices_and_remembered_visits` (plus prerequisite gating, timeout vs manual choice, visit branching, and FNV-1a deterministic replay tests).
+  - Replaces the prior misattributed verifier (`hyper_play::narrative::tests::remembered_visits_timed_choice_and_gesture`, which tested `DialogueSystem` rather than `NarrativeOrchestrator`).
+  - Remaining: no authored episode DataTable or placed `BP_NarrativeActor_Abstract` instance exists in supplied GDS-C; live Windows UE 5.8 oracle comparison if external episode content is later supplied.
+  - Oracle evidence: **none** (0 Windows UE 5.8 runs captured).
+- **Track F/X replacement notes (if Convergence changes it):**
+  - Pure-Rust ECS `NarrativeOrchestrator` in `foreplay-sim::narrative_orchestrator` (`MPL-2.0`) with dense integer IDs and typed `NarrativeEvent` outputs; ready for both Track H and Fernbank/Convergence episodic storytelling.
+- **Open questions:**
+  - Whether any GDS-C expansion outside the supplied archive ships a concrete `BP_NarrativeActor_Abstract` subclass or episode DataTable.
+
+---
+
+### 11. HyperAIStudioLite (audit row 93; source packages `Plugins/HyperAIStudioLite`, 12 code files / 18 files total)
+
+- **Inputs:**
+  - Read-only selection snapshot: selected items (actors/assets/nodes), pinned nodes, optional link metadata, and capture options (`max_items`, `max_pinned_nodes`, `max_preview_bytes`).
+  - Client onboarding request: target `McpClient` (`ClaudeDesktop`, `Cursor`, `Windsurf`, `VSCode`, `Antigravity`), optional custom binary path and extra args.
+- **Events / messages:**
+  - Pure serializer / generator API in `foreplay-harness::hyper_ai_bridge` (`GPL-3.0-only`):
+    - `HyperAiSelectionContext::from_selection(...)` → bounded, canonically ordered context with `selection_truncated`, `pins_truncated`, and `preview_truncated` flags.
+    - `HyperAiSelectionContext::to_bounded_json()` / `to_bounded_markdown()` → deterministic UTF-8 output guaranteed `<= 16,384` bytes (`MAX_PREVIEW_BYTES`) with an explicit truncation indicator when clipped.
+    - `McpClientConfigGenerator::generate(client)` → valid JSON configuration string + canonical config path for each of the 5 supported AI clients pointing at `foreplay-harness mcp-stdio`.
+- **State / components:**
+  - `HyperAiSelectionLimits`: `MAX_SELECTED_ITEMS = 16`, `MAX_PINNED_NODES = 8`, `MAX_PREVIEW_BYTES = 16_384` (16 KiB).
+  - `SelectedItem`: `id: String`, `label: String`, `kind: SelectionItemKind` (`Actor` | `Asset` | `Node`), `class_name: String`, `path: String`, `summary: Option<String>`.
+  - `PinnedNode`: `node_id: String`, `title: String`, `class_name: String`, `pin_count: usize`, `linked_ids: Vec<String>`.
+  - `HyperAiSelectionContext`: `scene_name: String`, `selected_items: Vec<SelectedItem>`, `pinned_nodes: Vec<PinnedNode>`, `total_selected_items: usize`, `total_pinned_nodes: usize`, `selection_truncated: bool`, `pins_truncated: bool`, `preview_truncated: bool`.
+  - `McpClient`: `ClaudeDesktop`, `Cursor`, `Windsurf`, `VSCode`, `Antigravity`.
+  - `McpClientConfig`: `client: McpClient`, `default_path: &'static str`, `root_key: &'static str`, `server_name: String`, `json: String`.
+- **State transitions:**
+  - **Selection capture:** deduplicates items by `id`, sorts canonically for byte-exact determinism, truncates `selected_items` at `<= 16` (setting `selection_truncated = true` when `total_selected_items > 16`), and truncates `pinned_nodes` at `<= 8` (setting `pins_truncated = true` when `total_pinned_nodes > 8`).
+  - **Bounded preview serialization:** serializes to JSON (or Markdown); if output exceeds `16,384` bytes, progressively trims trailing items/summaries or clips on a valid UTF-8 boundary and appends a deterministic truncation indicator (`preview_truncated: true` in JSON, or `\n<!-- TRUNCATED: exceeded 16384-byte preview budget -->` in Markdown) while keeping final byte length strictly `<= 16,384`.
+  - **Client config generation:** emits valid JSON matching each client's container schema (`"mcpServers"` for `ClaudeDesktop`, `Cursor`, `Windsurf`, `Antigravity`; `"servers"` with `"type": "stdio"` for `VSCode`) invoking `["mcp-stdio"]` on `foreplay-harness`.
+- **Data schemas / tables:**
+  - Mirrors `HyperAIStudioFramework.h/.cpp` (`FSelectionCaptureOptions`: 16 items, 8 pins, 16 KiB preview budget) and `HyperAIStudioLiteSetup.cpp` (5-client onboarding config generator).
+  - Source `Plugins/HyperAIStudioLite` is a Win64-only `EditorNoCommandlet` plugin wrapping Epic's `ModelContextProtocol` and `EditorToolset` engine plugins (which are not shipped in the GDS-C archive).
+- **Edge cases:**
+  - Multi-byte UTF-8 strings near the 16,384-byte boundary never split a codepoint.
+  - Empty selections serialize cleanly with `selection_truncated: false`, `pins_truncated: false`, `preview_truncated: false`.
+  - Oversized single-item summaries still produce valid, parseable JSON strictly `<= 16,384` bytes with `preview_truncated: true`.
+  - All 5 generated client configs parse as valid JSON objects containing the exact `foreplay-harness` command and `mcp-stdio` argument.
+- **Track H parity notes (tests, walks, oracle evidence):**
+  - Headless harness tests: `foreplay_harness::hyper_ai_bridge::tests::selection_context_caps_and_five_client_configs` (plus cap enforcement, deterministic JSON serialization, UTF-8 boundary truncation, and 5-client schema tests).
+  - Replaces the prior misattributed verifier (`hyper::workbench::tests::mounted_run_contexts`, which tested mounted scenario runs rather than `HyperAIStudioLite`).
+  - Remaining: live `foreplay-editor` selection wiring, compare-and-swap config file writer with UTF-16LE/BOM preservation, loopback HTTP transport if needed, Epic `EditorToolset` parity (source gap), and Windows UE 5.8 oracle capture.
+  - Oracle evidence: **none** (0 Windows UE 5.8 runs captured).
+- **Track F/X replacement notes (if Convergence changes it):**
+  - Foreplay natively exposes `foreplay-harness mcp-stdio` over JSON-RPC stdio rather than Epic's Win64-only in-editor HTTP server; `McpClientConfigGenerator` targets the 5 modern stdio clients (`ClaudeDesktop`, `Cursor`, `Windsurf`, `VSCode`, `Antigravity`).
+- **Open questions:**
+  - Whether Track H requires Codex TOML / Gemini CLI HTTP onboarding in addition to the 5 stdio JSON clients, and whether live editor selection should push updates over `foreplay-harness mcp-stdio`.
+
+---
+
 ## Migration & Plan Tracking
 
 Add or update the sheet for any subsequent system in the same change that
