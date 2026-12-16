@@ -29,6 +29,17 @@ pub const FPPOSE01_MAGIC: &[u8; 8] = b"FPPOSE01";
 /// Uniform sample rate (ticks/sec) used for cooked Fernbank resident clips.
 pub const FERNBANK_CLIP_FPS: u32 = 30;
 
+/// Rigid Y-axis yaw alignment (`+90°`) from Mixamo/glTF character space (`+Z` forward, `+X` left,
+/// `+Y` up) into Hyper `SKM_Manny` / `hyper_actor.rs` actor space (`+X` forward, `-Z` left,
+/// `+Z` right, `+Y` up).
+pub const MIXAMO_TO_HYPER_YAW_RAD: f32 = std::f32::consts::FRAC_PI_2;
+
+/// Returns the rigid yaw quaternion aligning Mixamo `+Z`-forward characters to Hyper `+X`-forward.
+#[must_use]
+pub fn mixamo_to_hyper_yaw() -> Quat {
+    Quat::from_rotation_y(MIXAMO_TO_HYPER_YAW_RAD)
+}
+
 /// All pose roles required by `foreplay-player::hyper_residents` across `2855.json`–`2858.json`.
 pub const FERNBANK_RESIDENT_POSE_ROLES: [&str; 14] = [
     "walk",
@@ -572,21 +583,37 @@ pub fn pack_skin_weights_65535(joints: [u16; 4], weights: [f32; 4], joint_count:
     out
 }
 
-/// Topologically orders the skin joints so that joint 0 has `parent == -1` and every joint `i > 0`
-/// has `0 <= parent < i`, returning the ordered joints, a remap table `old_skin_idx -> new_idx`,
-/// and the ancestor transform above the root joint.
+/// Computes the vertical grounding offset (`-min_y`) for a skinned mesh primitive so its lowest
+/// vertex rests flush on the ground plane (`y == 0.0`).
+fn compute_ground_shift_y(positions: &[[f32; 3]]) -> f32 {
+    let mut min_y = f32::INFINITY;
+    for p in positions {
+        if p[1].is_finite() {
+            min_y = min_y.min(p[1]);
+        }
+    }
+    if min_y.is_finite() { -min_y } else { 0.0 }
+}
+
+/// Topologically orders the skin joints behind a synthetic ground-origin `"root"` joint (`0`,
+/// `parent == -1`, matching `2855.fpa`'s `root` -> `pelvis` convention so `remove_root_motion`
+/// preserves hip vertical bob and rotation), applies [`mixamo_to_hyper_yaw`] + `ground_shift_y`
+/// to the Mixamo root joint (`1`), and returns the ordered joints, a remap table
+/// `old_skin_idx -> new_idx`, and the ancestor transform above the Mixamo root joint.
 fn build_ordered_joints(
     asset: &LoadedGlbAsset,
     skin_idx: usize,
+    ground_shift_y: f32,
 ) -> Result<(Vec<OrderedJoint>, Vec<u16>, AncestorTransform), FernbankCookError> {
     let skin = asset
         .skins
         .get(skin_idx)
         .ok_or_else(|| FernbankCookError::MissingData(format!("skin {skin_idx} not found")))?;
     let joint_count = skin.joints.len();
-    if joint_count == 0 || joint_count > FPSKIN01_MAX_JOINTS {
+    if joint_count == 0 || joint_count + 1 > FPSKIN01_MAX_JOINTS {
         return Err(FernbankCookError::InvalidSkin(format!(
-            "joint count {joint_count} outside 1..={FPSKIN01_MAX_JOINTS}"
+            "joint count {} (including synthetic root) outside 2..={FPSKIN01_MAX_JOINTS}",
+            joint_count + 1
         )));
     }
 
@@ -651,8 +678,9 @@ fn build_ordered_joints(
     }
 
     let mut old_to_new = vec![0u16; joint_count];
-    for (new_idx, &old_si) in topo_old_indices.iter().enumerate() {
-        old_to_new[old_si] = new_idx as u16;
+    for (topo_idx, &old_si) in topo_old_indices.iter().enumerate() {
+        // Reserve joint 0 for synthetic `"root"`; Mixamo joints occupy `1..=joint_count`.
+        old_to_new[old_si] = (topo_idx + 1) as u16;
     }
 
     // Propagate any uniform ancestor scale (e.g. Blender/Mixamo `Armature` scale 0.01) into
@@ -667,8 +695,27 @@ fn build_ordered_joints(
         .map(|m| m.to_scale_rotation_translation())
         .unwrap_or((Vec3::ONE, Quat::IDENTITY, Vec3::ZERO));
 
-    let mut ordered = Vec::with_capacity(joint_count);
-    for (new_idx, &old_si) in topo_old_indices.iter().enumerate() {
+    let yaw_align = mixamo_to_hyper_yaw();
+    let ground_shift = Vec3::new(0.0, ground_shift_y, 0.0);
+
+    let mut ordered = Vec::with_capacity(joint_count + 1);
+    // Joint 0: synthetic `"root"` at ground origin (0, 0, 0) with identity rotation, matching
+    // `2855.fpa` (`root` -> `pelvis`) so `MountedMotion::sample_local(..., true)` strips only
+    // root motion without freezing `mixamorig:Hips` vertical bounce or rotation.
+    let root_trs_ue = encode_joint_trs(Vec3::ONE, Quat::IDENTITY, Vec3::ZERO);
+    let _ = decode_joint_trs(root_trs_ue)?;
+    ordered.push(OrderedJoint {
+        node_index: usize::MAX,
+        parent: -1,
+        local_trs_ue: root_trs_ue,
+        rest_scale: Vec3::ONE,
+        rest_rot: Quat::IDENTITY,
+        rest_trans: Vec3::ZERO,
+        name: "root".to_owned(),
+    });
+
+    for (topo_idx, &old_si) in topo_old_indices.iter().enumerate() {
+        let new_idx = topo_idx + 1;
         let node_idx = skin.joints[old_si];
         let node = asset.nodes.get(node_idx).ok_or_else(|| {
             FernbankCookError::InvalidSkin(format!("skin joint node {node_idx} out of bounds"))
@@ -678,13 +725,11 @@ fn build_ordered_joints(
             .parent
             .and_then(|p| node_to_skin.get(&p))
             .map(|&parent_old_si| i32::from(old_to_new[parent_old_si]))
-            .unwrap_or(-1);
+            .unwrap_or(0);
 
         // `hyper_actor.rs::joint` requires joint 0 to have parent -1 and all i > 0 to have
-        // 0 <= parent < i. Attach any secondary orphan root to joint 0 if encountered.
-        let parent = if new_idx == 0 {
-            -1
-        } else if parent_new < 0 || parent_new >= new_idx as i32 {
+        // 0 <= parent < i. Attach the Mixamo root (and any orphan root) to synthetic `root` (0).
+        let parent = if topo_idx == 0 || parent_new < 0 || parent_new >= new_idx as i32 {
             0
         } else {
             parent_new
@@ -694,11 +739,13 @@ fn build_ordered_joints(
         let raw_r = normalize_quat_or_identity(Quat::from_array(node.rotation));
         let raw_s = Vec3::from_array(node.scale);
 
-        let (scale, rot, trans_m) = if new_idx == 0 {
+        let (scale, rot, trans_m) = if topo_idx == 0 {
+            let orig_rot = normalize_quat_or_identity(anc_rot * raw_r);
+            let orig_trans = anc_trans + anc_rot * (anc_scale * raw_t);
             (
                 raw_s,
-                normalize_quat_or_identity(anc_rot * raw_r),
-                anc_trans + anc_rot * (anc_scale * raw_t),
+                normalize_quat_or_identity(yaw_align * orig_rot),
+                yaw_align * orig_trans + ground_shift,
             )
         } else {
             (raw_s, raw_r, anc_scale * raw_t)
@@ -796,7 +843,11 @@ pub fn encode_glb_to_fpskin01(
         )));
     }
 
-    let (ordered_joints, old_to_new, _) = build_ordered_joints(asset, skin_idx)?;
+    let ground_shift_y = compute_ground_shift_y(&prim.positions);
+    let ground_shift = Vec3::new(0.0, ground_shift_y, 0.0);
+    let yaw_align = mixamo_to_hyper_yaw();
+
+    let (ordered_joints, old_to_new, _) = build_ordered_joints(asset, skin_idx, ground_shift_y)?;
     let joint_count = ordered_joints.len();
 
     let nv = prim.positions.len();
@@ -853,13 +904,14 @@ pub fn encode_glb_to_fpskin01(
 
     // 4. Vertex buffer (64 bytes per vertex)
     for vi in 0..nv {
-        let pos = Vec3::from_array(prim.positions[vi]);
-        let norm = prim
-            .normals
-            .get(vi)
-            .copied()
-            .map(Vec3::from_array)
-            .unwrap_or(Vec3::Y);
+        let pos = yaw_align * Vec3::from_array(prim.positions[vi]) + ground_shift;
+        let norm = yaw_align
+            * prim
+                .normals
+                .get(vi)
+                .copied()
+                .map(Vec3::from_array)
+                .unwrap_or(Vec3::Y);
         let uv = prim.uvs.get(vi).copied().unwrap_or([0.0, 0.0]);
         let raw_j = prim.joints_0.get(vi).copied().unwrap_or([0, 0, 0, 0]);
         let raw_w = prim
@@ -1171,13 +1223,19 @@ fn extract_glb_clip_onto_skeleton(
     clip: &GlbAnimationClip,
     joints: &[OrderedJoint],
     ancestor: AncestorTransform,
+    ground_shift_y: f32,
     role: &str,
     fps: u32,
 ) -> CookedClip {
     let mut node_to_joint = BTreeMap::new();
     for (ji, j) in joints.iter().enumerate() {
-        node_to_joint.insert(j.node_index, ji);
+        if j.node_index != usize::MAX {
+            node_to_joint.insert(j.node_index, ji);
+        }
     }
+
+    let yaw_align = mixamo_to_hyper_yaw();
+    let ground_shift = Vec3::new(0.0, ground_shift_y, 0.0);
 
     let last_tick = (f64::from(clip.duration.max(0.1)) * f64::from(fps))
         .round()
@@ -1211,8 +1269,9 @@ fn extract_glb_clip_onto_skeleton(
                     let t = tick as f32 / fps as f32;
                     let raw_t = sample_glb_vec3(&track.timestamps, vals, track.interpolation, t)
                         .unwrap_or(Vec3::ZERO);
-                    let trans_m = if joint == 0 {
-                        ancestor.trans + ancestor.rot * (ancestor.scale * raw_t)
+                    let trans_m = if joint == 1 {
+                        let orig = ancestor.trans + ancestor.rot * (ancestor.scale * raw_t);
+                        yaw_align * orig + ground_shift
                     } else {
                         ancestor.scale * raw_t
                     };
@@ -1226,8 +1285,8 @@ fn extract_glb_clip_onto_skeleton(
                     let t = tick as f32 / fps as f32;
                     let raw_r = sample_glb_quat(&track.timestamps, vals, track.interpolation, t)
                         .unwrap_or(Quat::IDENTITY);
-                    let rot = if joint == 0 {
-                        normalize_quat_or_identity(ancestor.rot * raw_r)
+                    let rot = if joint == 1 {
+                        normalize_quat_or_identity(yaw_align * ancestor.rot * raw_r)
                     } else {
                         normalize_quat_or_identity(raw_r)
                     };
@@ -1290,7 +1349,8 @@ fn synthesize_procedural_clip(joints: &[OrderedJoint], role: &str, fps: u32) -> 
     let last_tick = (duration_s * f64::from(fps)).round().max(1.0) as u32;
     let duration = f64::from(last_tick) / f64::from(fps);
 
-    let hips = find_joint_suffix(joints, "hips").unwrap_or(0);
+    let hips = find_joint_suffix(joints, "hips").unwrap_or(1.min(joints.len().saturating_sub(1)));
+    let yaw_align = mixamo_to_hyper_yaw();
     let spine = find_joint_suffix(joints, "spine");
     let spine1 = find_joint_suffix(joints, "spine1");
     let spine2 = find_joint_suffix(joints, "spine2");
@@ -1325,7 +1385,10 @@ fn synthesize_procedural_clip(joints: &[OrderedJoint], role: &str, fps: u32) -> 
                       tick: u32,
                       offset_m: Vec3| {
         let rest = joints[joint].rest_trans;
-        map.entry(joint).or_default().push((tick, rest + offset_m));
+        // Rotate Mixamo-space hip offsets (X=lateral, Y=up, Z=forward) into Hyper actor space.
+        map.entry(joint)
+            .or_default()
+            .push((tick, rest + yaw_align * offset_m));
     };
 
     let tau = std::f32::consts::TAU;
@@ -1887,6 +1950,7 @@ fn build_resident_clips(
     asset: &LoadedGlbAsset,
     joints: &[OrderedJoint],
     ancestor: AncestorTransform,
+    ground_shift_y: f32,
 ) -> Vec<CookedClip> {
     let find_glb_clip = |needle: &str| {
         asset
@@ -1901,10 +1965,28 @@ fn build_resident_clips(
     for &role in &FERNBANK_RESIDENT_POSE_ROLES {
         let clip = match role {
             "walk" => find_glb_clip("walk")
-                .map(|c| extract_glb_clip_onto_skeleton(c, joints, ancestor, "walk", FERNBANK_CLIP_FPS))
+                .map(|c| {
+                    extract_glb_clip_onto_skeleton(
+                        c,
+                        joints,
+                        ancestor,
+                        ground_shift_y,
+                        "walk",
+                        FERNBANK_CLIP_FPS,
+                    )
+                })
                 .unwrap_or_else(|| synthesize_procedural_clip(joints, "walk", FERNBANK_CLIP_FPS)),
             "run" => find_glb_clip("run")
-                .map(|c| extract_glb_clip_onto_skeleton(c, joints, ancestor, "run", FERNBANK_CLIP_FPS))
+                .map(|c| {
+                    extract_glb_clip_onto_skeleton(
+                        c,
+                        joints,
+                        ancestor,
+                        ground_shift_y,
+                        "run",
+                        FERNBANK_CLIP_FPS,
+                    )
+                })
                 .unwrap_or_else(|| synthesize_procedural_clip(joints, "run", FERNBANK_CLIP_FPS)),
             _ => synthesize_procedural_clip(joints, role, FERNBANK_CLIP_FPS),
         };
@@ -1937,7 +2019,7 @@ pub fn cook_fernbank_mannequin_glb(
     }
 
     let asset = load_glb_or_gltf_bytes(&glb_bytes)?;
-    let (_, skin_idx) = asset
+    let (mesh_idx, skin_idx) = asset
         .nodes
         .iter()
         .find_map(|n| match (n.mesh_index, n.skin_index) {
@@ -1947,7 +2029,13 @@ pub fn cook_fernbank_mannequin_glb(
         .ok_or_else(|| {
             FernbankCookError::MissingData("no skinned mesh node found in GLB".into())
         })?;
-    let (ordered_joints, _, ancestor) = build_ordered_joints(&asset, skin_idx)?;
+    let ground_shift_y = asset
+        .meshes
+        .get(mesh_idx)
+        .and_then(|m| m.primitives.first())
+        .map(|p| compute_ground_shift_y(&p.positions))
+        .unwrap_or(0.0);
+    let (ordered_joints, _, ancestor) = build_ordered_joints(&asset, skin_idx, ground_shift_y)?;
     let fpa_bytes = encode_glb_to_fpskin01(&asset, config.material_id)?;
     let summary = decode_and_verify_fpskin01(&fpa_bytes)?;
     let fpa_sha256 = sha256_hex(&fpa_bytes);
@@ -2034,8 +2122,8 @@ pub fn cook_fernbank_mannequin_glb(
     })?;
 
     // 3. Cook all resident animation roles (`idle` + 14 pose roles) into `FPMOUNT1` `.fpclip`
-    //    and native `FPPOSE01` `.fpclip.fp` packets onto the exact 24-joint Mixamo skeleton.
-    let cooked_clips = build_resident_clips(&asset, &ordered_joints, ancestor);
+    //    and native `FPPOSE01` `.fpclip.fp` packets onto the exact 25-joint (`root` + 24 Mixamo) skeleton.
+    let cooked_clips = build_resident_clips(&asset, &ordered_joints, ancestor, ground_shift_y);
     let mut fpclip_paths = Vec::with_capacity(cooked_clips.len());
     let mut native_fp_paths = Vec::with_capacity(cooked_clips.len());
     let mut clip_meta_by_role = BTreeMap::new();
@@ -2369,15 +2457,16 @@ mod tests {
         let bytes = encode_glb_to_fpskin01(&asset, FERNBANK_MANNEQUIN_MATERIAL_ID)
             .expect("encode FPSKIN01");
         let summary = decode_and_verify_fpskin01(&bytes).expect("verify FPSKIN01");
-        assert_eq!(summary.joint_count, 2);
+        assert_eq!(summary.joint_count, 3);
         assert_eq!(
             summary.joint_names,
-            vec!["mixamorig:Hips", "mixamorig:Head"]
+            vec!["root", "mixamorig:Hips", "mixamorig:Head"]
         );
         assert_eq!(summary.vertex_count, 3);
         assert_eq!(summary.triangle_count, 1);
         assert_eq!(summary.material_ids, vec![FERNBANK_MANNEQUIN_MATERIAL_ID]);
         assert!((summary.height_meters - 1.70).abs() < 1e-4);
+        assert!(summary.aabb_min[1].abs() < 1e-4);
         assert!(summary.min_bind_det_abs > 0.99);
     }
 
@@ -2540,10 +2629,10 @@ mod tests {
         let fpa = encode_glb_to_fpskin01(&asset, FERNBANK_MANNEQUIN_MATERIAL_ID)
             .expect("encode FPSKIN01");
         let fpa_summary = decode_and_verify_fpskin01(&fpa).expect("verify FPSKIN01");
-        let (ordered_joints, _, ancestor) = build_ordered_joints(&asset, 0).expect("joints");
+        let (ordered_joints, _, ancestor) = build_ordered_joints(&asset, 0, 0.0).expect("joints");
         let expected_parents: Vec<i32> = ordered_joints.iter().map(|j| j.parent).collect();
 
-        let clips = build_resident_clips(&asset, &ordered_joints, ancestor);
+        let clips = build_resident_clips(&asset, &ordered_joints, ancestor, 0.0);
         assert_eq!(clips.len(), 1 + FERNBANK_RESIDENT_POSE_ROLES.len());
         assert_eq!(clips[0].role, "idle");
 
@@ -2567,5 +2656,203 @@ mod tests {
             corrupted[20] ^= 0x01;
             assert!(decode_and_verify_fppose01(&fpclip, &corrupted).is_err());
         }
+    }
+
+    #[test]
+    fn mixamo_yaw_alignment_and_ground_contact_match_hyper_manny() {
+        // Synthetic Mixamo character floating +0.95m above ground with +Z toes, +X left, -X right.
+        let float_offset = 0.95_f32;
+        let asset = LoadedGlbAsset {
+            default_scene: Some(0),
+            scenes: vec![GlbScene {
+                name: Some("Scene".into()),
+                root_nodes: vec![3],
+            }],
+            nodes: vec![
+                GlbNode {
+                    index: 0,
+                    name: Some("mixamorig:LeftToeBase".into()),
+                    parent: Some(1),
+                    children: vec![],
+                    // In Mixamo cm: left (+12 cm X), down (-90 cm Y), forward (+14 cm Z).
+                    translation: [12.0, -90.0, 14.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [1.0, 1.0, 1.0],
+                    mesh_index: None,
+                    skin_index: None,
+                    camera_index: None,
+                },
+                GlbNode {
+                    index: 1,
+                    name: Some("mixamorig:Hips".into()),
+                    parent: Some(3),
+                    children: vec![0],
+                    // Floating +0.95m above normal 0.90m hip height -> 185 cm.
+                    translation: [0.0, 90.0 + float_offset * 100.0, 0.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [1.0, 1.0, 1.0],
+                    mesh_index: None,
+                    skin_index: None,
+                    camera_index: None,
+                },
+                GlbNode {
+                    index: 2,
+                    name: Some("char1".into()),
+                    parent: Some(3),
+                    children: vec![],
+                    translation: [0.0, 0.0, 0.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [1.0, 1.0, 1.0],
+                    mesh_index: Some(0),
+                    skin_index: Some(0),
+                    camera_index: None,
+                },
+                GlbNode {
+                    index: 3,
+                    name: Some("Armature".into()),
+                    parent: None,
+                    children: vec![1, 2],
+                    translation: [0.0, 0.0, 0.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [0.01, 0.01, 0.01],
+                    mesh_index: None,
+                    skin_index: None,
+                    camera_index: None,
+                },
+            ],
+            meshes: vec![GlbMesh {
+                name: Some("char1".into()),
+                primitives: vec![GlbPrimitive {
+                    material_index: Some(0),
+                    mode: GlbPrimitiveMode::Triangles,
+                    // Left shoulder (+0.30 X), Right shoulder (-0.30 X), Toe tip (+0.15 Z, min_y = float_offset).
+                    positions: vec![
+                        [0.30, 1.40 + float_offset, 0.0],
+                        [-0.30, 1.40 + float_offset, 0.0],
+                        [0.0, float_offset, 0.15],
+                    ],
+                    normals: vec![[0.0, 0.0, 1.0]; 3],
+                    uvs: vec![[0.0, 0.0]; 3],
+                    tangents: vec![],
+                    joints_0: vec![[1, 0, 0, 0]; 3],
+                    weights_0: vec![[1.0, 0.0, 0.0, 0.0]; 3],
+                    indices: Some(vec![0, 1, 2]),
+                }],
+            }],
+            materials: vec![],
+            skins: vec![GlbSkin {
+                name: Some("Armature".into()),
+                skeleton_root: Some(1),
+                joints: vec![0, 1],
+                inverse_bind_matrices: vec![],
+            }],
+            animations: vec![GlbAnimationClip {
+                name: "Walking".into(),
+                duration: 1.0,
+                tracks: vec![crate::glb::GlbAnimationTrack {
+                    target_node: 1,
+                    property: GlbAnimationProperty::Translation,
+                    interpolation: GlbInterpolation::Linear,
+                    timestamps: vec![0.0, 0.5, 1.0],
+                    values: GlbTrackValues::Translations(vec![
+                        [0.0, 90.0 + float_offset * 100.0, 5.0],
+                        [0.0, 86.0 + float_offset * 100.0, 5.0],
+                        [0.0, 90.0 + float_offset * 100.0, 5.0],
+                    ]),
+                }],
+            }],
+        };
+
+        let fpa = encode_glb_to_fpskin01(&asset, FERNBANK_MANNEQUIN_MATERIAL_ID)
+            .expect("encode aligned FPSKIN01");
+        let summary = decode_and_verify_fpskin01(&fpa).expect("verify aligned FPSKIN01");
+
+        // 1. Ground-plane foot contact: floating +0.95m offset must be eliminated (min_y == 0.0).
+        assert!(
+            summary.aabb_min[1].abs() < 0.02,
+            "feet must sit on ground plane y=0, got aabb_min[1]={}",
+            summary.aabb_min[1]
+        );
+        assert!(
+            (summary.height_meters - 1.40).abs() < 1e-4,
+            "height must be preserved, got {}",
+            summary.height_meters
+        );
+
+        // 2. Forward-axis alignment: Mixamo +Z toe (0.15m) -> Hyper +X forward (+0.15m),
+        //    and Mixamo +/-0.30m X shoulder width -> Hyper +/-0.30m Z width.
+        assert!(
+            (summary.aabb_max[0] - 0.15).abs() < 1e-4 && summary.aabb_min[0].abs() < 1e-4,
+            "toes must point along +X forward, got x=[{}, {}]",
+            summary.aabb_min[0],
+            summary.aabb_max[0]
+        );
+        assert!(
+            (summary.aabb_min[2] + 0.30).abs() < 1e-4 && (summary.aabb_max[2] - 0.30).abs() < 1e-4,
+            "shoulder span must lie along Z (left=-Z, right=+Z), got z=[{}, {}]",
+            summary.aabb_min[2],
+            summary.aabb_max[2]
+        );
+
+        // 3. Synthetic `root` joint at index 0 with `mixamorig:Hips` at index 1 (parent 0),
+        //    so `remove_root_motion = true` leaves hip vertical bob and rotation intact.
+        let ground_shift_y = compute_ground_shift_y(&asset.meshes[0].primitives[0].positions);
+        let (joints, _, ancestor) =
+            build_ordered_joints(&asset, 0, ground_shift_y).expect("ordered joints");
+        assert_eq!(joints[0].name, "root");
+        assert_eq!(joints[0].parent, -1);
+        assert!(joints[0].rest_trans.length() < 1e-6);
+        assert_eq!(joints[1].name, "mixamorig:Hips");
+        assert_eq!(joints[1].parent, 0);
+        assert!(
+            (joints[1].rest_trans.y - 0.90).abs() < 1e-4,
+            "grounded hips height should be 0.90m, got {}",
+            joints[1].rest_trans.y
+        );
+
+        // 4. World position of `LeftToeBase` (child of Hips) must point +X forward and -Z left.
+        let hips_world = Mat4::from_scale_rotation_translation(
+            joints[1].rest_scale,
+            joints[1].rest_rot,
+            joints[1].rest_trans,
+        );
+        let toe_local = Mat4::from_scale_rotation_translation(
+            joints[2].rest_scale,
+            joints[2].rest_rot,
+            joints[2].rest_trans,
+        );
+        let toe_world = (hips_world * toe_local).w_axis.truncate();
+        assert!(
+            (toe_world.x - 0.14).abs() < 1e-4
+                && toe_world.y.abs() < 1e-4
+                && (toe_world.z + 0.12).abs() < 1e-4,
+            "LeftToeBase world pos must be (+0.14 fwd, 0.0 ground, -0.12 left), got {toe_world:?}"
+        );
+
+        // 5. Walk animation track targets joint 1 (`mixamorig:Hips`, NOT joint 0 `root`)
+        //    and has both yaw alignment (+Z -> +X) and ground shift (-0.95m) applied.
+        let walk = extract_glb_clip_onto_skeleton(
+            &asset.animations[0],
+            &joints,
+            ancestor,
+            ground_shift_y,
+            "walk",
+            FERNBANK_CLIP_FPS,
+        );
+        let hips_track = walk.tracks.iter().find_map(|t| match t {
+            CookedTrack::Translation { joint: 1, keys } => Some(keys),
+            _ => None,
+        });
+        let keys = hips_track.expect("walk clip must animate joint 1 (mixamorig:Hips)");
+        let first = keys[0].1;
+        let mid = keys[keys.len() / 2].1;
+        assert!(
+            (first.x - 0.05).abs() < 1e-4 && (first.y - 0.90).abs() < 1e-4 && first.z.abs() < 1e-4,
+            "walk hips key[0] should be (+0.05, 0.90, 0.0), got {first:?}"
+        );
+        assert!(
+            (mid.y - 0.86).abs() < 1e-3,
+            "walk hips mid-stride drop should reach ~0.86m, got {mid:?}"
+        );
     }
 }

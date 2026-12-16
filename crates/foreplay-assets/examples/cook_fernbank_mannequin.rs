@@ -41,7 +41,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         report.summary.triangle_count, 146_826,
         "triangle count mismatch"
     );
-    assert_eq!(report.summary.joint_count, 24, "joint count mismatch");
+    assert_eq!(report.summary.joint_count, 25, "joint count mismatch (root + 24 Mixamo joints)");
+    assert_eq!(
+        report.summary.joint_names.first().map(String::as_str),
+        Some("root"),
+        "joint[0] must be synthetic ground-origin root"
+    );
+    assert!(
+        report.summary.aabb_min[1].abs() < 0.02,
+        "feet must rest on ground plane y=0, got aabb_min[1]={:.4} m",
+        report.summary.aabb_min[1]
+    );
+    let depth_x = report.summary.aabb_max[0] - report.summary.aabb_min[0];
+    let width_z = report.summary.aabb_max[2] - report.summary.aabb_min[2];
+    assert!(
+        width_z > depth_x,
+        "expected Hyper +X forward / +/-Z shoulder span (width_z={width_z:.4} > depth_x={depth_x:.4})"
+    );
     assert!(
         (report.summary.height_meters - 1.70).abs() < 0.05,
         "unexpected mannequin height: {:.4} m",
