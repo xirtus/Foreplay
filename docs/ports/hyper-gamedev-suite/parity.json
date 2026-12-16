@@ -1,0 +1,2004 @@
+{
+  "core_directories": 75,
+  "criteria": {
+    "equivalent": "Requires independent, equivalent scenario evidence.",
+    "indexed": "Matching source directory. No runtime assertion.",
+    "needs_mapping": "No direct directory match yet.",
+    "partial": "A concrete Rust behavior passed. Remaining equivalence is open."
+  },
+  "equivalent": 0,
+  "rows": [
+    {
+      "demonstrated": "Capsule walk, climb, vault, mantle and cable traversal",
+      "directories": {
+        "core/Locomotion": {
+          "blueprint_packages": 15,
+          "files": 22,
+          "packages": 22
+        },
+        "feature/Locomotion": {
+          "blueprint_packages": 177,
+          "files": 3500,
+          "packages": 3500
+        }
+      },
+      "domain": 1,
+      "id": 1,
+      "name": "Locomotion",
+      "remaining": "Transition and collision comparison on every obstacle",
+      "status": "partial",
+      "verifier": {
+        "digest": "3fb5dd5152d5f2ed",
+        "frame": "summit",
+        "walk": "training"
+      }
+    },
+    {
+      "demonstrated": "Switch perspective and shoulders at the first-person station",
+      "directories": {
+        "core/FirstPerson": {
+          "blueprint_packages": 6,
+          "files": 7,
+          "packages": 7
+        },
+        "feature/FirstPerson": {
+          "blueprint_packages": 8,
+          "files": 31,
+          "packages": 31
+        }
+      },
+      "domain": 1,
+      "id": 2,
+      "name": "FirstPerson",
+      "remaining": "Compare authored camera effects and transition timing",
+      "status": "partial",
+      "verifier": {
+        "digest": "de58ec79e7aa63f4",
+        "frame": "view-toggle",
+        "walk": "perspective"
+      }
+    },
+    {
+      "demonstrated": "Render a local first-person body and shared shadow for both profiles",
+      "directories": {
+        "plugin/HyperFPS": {
+          "code": 90,
+          "files": 151
+        }
+      },
+      "domain": 1,
+      "id": 3,
+      "name": "HyperFPS",
+      "remaining": "No Rust HyperFPS rig/motion schema port (FHyperFPSMotionSettings, FHyperFPSMotionProfile, HyperFPSArmSolver), weapon-specific rig behaviors, or authored camera shake",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_actor::body_view::tests::mounted_body_view_both_profiles"
+      }
+    },
+    {
+      "demonstrated": "Pool entry, diving, oxygen depletion, recovery, ramp exit and underwater restore",
+      "directories": {
+        "core/SwimmingSystem": {
+          "blueprint_packages": 1,
+          "files": 1,
+          "packages": 1
+        },
+        "feature/SwimmingSystem": {
+          "blueprint_packages": 6,
+          "files": 9,
+          "packages": 9
+        }
+      },
+      "domain": 1,
+      "id": 4,
+      "name": "SwimmingSystem",
+      "remaining": "Swimming pose, buoyancy and fluid reference traces",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper::session::swimming::mounted_pool_crossing_and_exposure"
+      }
+    },
+    {
+      "demonstrated": "Ragdoll toggle and persisted state for the mounted animal demonstration",
+      "directories": {
+        "core/Ragdoll": {
+          "blueprint_packages": 3,
+          "files": 3,
+          "packages": 3
+        },
+        "feature/Ragdoll": {
+          "blueprint_packages": 7,
+          "files": 21,
+          "packages": 21
+        }
+      },
+      "domain": 1,
+      "id": 5,
+      "name": "Ragdoll",
+      "remaining": "Constraint comparison and other characters",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_play::social::tests::mounted_ragdoll_toggle_and_save"
+      }
+    },
+    {
+      "demonstrated": "Wayfarer mount, ride and dismount using mounted animal rig as a reference",
+      "directories": {
+        "core/MountSystem": {
+          "blueprint_packages": 3,
+          "files": 3,
+          "packages": 3
+        }
+      },
+      "domain": 1,
+      "id": 6,
+      "name": "MountSystem",
+      "remaining": "Supplied Core mounting callbacks are abstract; no concrete rideable actor was recovered",
+      "status": "partial",
+      "verifier": {
+        "digest": "0545e4a5a765aa3a",
+        "frame": "trail-saddle",
+        "walk": "trail"
+      }
+    },
+    {
+      "demonstrated": "Map destinations bind the numbered starts without moving their anchors",
+      "directories": {
+        "feature/Teleport": {
+          "blueprint_packages": 3,
+          "files": 3,
+          "packages": 3
+        }
+      },
+      "domain": 1,
+      "id": 7,
+      "name": "Teleport",
+      "remaining": "Other teleport modes, followers and asynchronous transitions",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper::travel::tests::fast_travel_resolves_all_numbered_actor_imports_without_moving_start_points"
+      }
+    },
+    {
+      "demonstrated": "Activate an original Wayfarer ability with mana, release timing and cooldown",
+      "directories": {
+        "core/AbilitySystem": {
+          "blueprint_packages": 4,
+          "files": 30,
+          "packages": 30
+        }
+      },
+      "domain": 2,
+      "id": 8,
+      "name": "AbilitySystem",
+      "remaining": "Other authored effect hierarchies and independent original execution",
+      "status": "partial",
+      "verifier": {
+        "digest": "22a643e4c16af9a7",
+        "frame": "chime-harmony",
+        "walk": "chime"
+      }
+    },
+    {
+      "demonstrated": "Source rates and status changes from placed pads",
+      "directories": {
+        "core/Attribute_System": {
+          "blueprint_packages": 13,
+          "files": 32,
+          "packages": 32
+        },
+        "feature/Attribute_System": {
+          "blueprint_packages": 27,
+          "files": 36,
+          "packages": 36
+        }
+      },
+      "domain": 2,
+      "id": 9,
+      "name": "Attribute_System",
+      "remaining": "All interacting modifiers and long sessions",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_play::tests::authored_survival_rates_and_status_pads"
+      }
+    },
+    {
+      "demonstrated": "Health loss after oxygen exhaustion and restoration from checkpoint",
+      "directories": {
+        "core/ActorHealth": {
+          "blueprint_packages": 1,
+          "files": 1,
+          "packages": 1
+        },
+        "feature/ActorHealth": {
+          "blueprint_packages": 3,
+          "files": 6,
+          "packages": 6
+        }
+      },
+      "domain": 2,
+      "id": 10,
+      "name": "ActorHealth",
+      "remaining": "Other actors and simultaneous recovery rules",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper::session::swimming::mounted_pool_crossing_and_exposure"
+      }
+    },
+    {
+      "demonstrated": "Award level and points on the native threshold tick, resume mid-award and preserve old replay timing",
+      "directories": {
+        "core/Level_Manager": {
+          "blueprint_packages": 4,
+          "files": 8,
+          "packages": 8
+        },
+        "feature/Level_Manager": {
+          "blueprint_packages": 9,
+          "files": 16,
+          "packages": 16
+        }
+      },
+      "domain": 2,
+      "id": 11,
+      "name": "Level_Manager",
+      "remaining": "Original callback cadence, actual unlock timing and presentation differences",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper::session::level_clock::player_level_clock_marker_checkpoint_and_old_tape"
+      }
+    },
+    {
+      "demonstrated": "Select and restore a local class with its passive effect",
+      "directories": {
+        "core/ClassSelection": {
+          "files": 2,
+          "packages": 2
+        }
+      },
+      "domain": 2,
+      "id": 12,
+      "name": "ClassSelection",
+      "remaining": "Supplied Core class catalog has no populated class table",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_play::wayfarer::classes::original_class_passive_and_discontinuities"
+      }
+    },
+    {
+      "directories": {
+        "feature/CombatSystem": {
+          "blueprint_packages": 5,
+          "files": 33,
+          "packages": 33
+        }
+      },
+      "domain": 3,
+      "id": 13,
+      "name": "CombatSystem",
+      "remaining": "Prior verifier (walk 'palette') tested an unrelated Wayfarer paint ability; no Hyper combat actions (melee combos, ranged firing/fire modes/ammo/reload/recoil, throwables, projectiles, hit reactions, or surface impacts) are ported or verified yet",
+      "status": "indexed"
+    },
+    {
+      "directories": {
+        "feature/DefenseSystem": {
+          "blueprint_packages": 2,
+          "files": 2,
+          "packages": 2
+        }
+      },
+      "domain": 3,
+      "id": 14,
+      "name": "DefenseSystem",
+      "remaining": "Prior verifier (walk 'guard') tested an original Foreplay guard-practice demo; no Hyper blocking (F_CombatAttributes_Defend / AC_CH_Equipment_Manager blocking) is ported or verified, and Content/Hyper/DefenseSystem contains only two example target actors",
+      "status": "indexed"
+    },
+    {
+      "demonstrated": "Five apparel slots equipped on a guided walk",
+      "directories": {
+        "core/Equipment_Manager": {
+          "blueprint_packages": 20,
+          "files": 55,
+          "packages": 55
+        },
+        "feature/Equipment_Manager": {
+          "blueprint_packages": 31,
+          "files": 218,
+          "packages": 218
+        }
+      },
+      "domain": 3,
+      "id": 15,
+      "name": "Equipment_Manager",
+      "remaining": "Remaining combinations, dyes and accessory conflicts",
+      "status": "partial",
+      "verifier": {
+        "digest": "a86073da5ab6cfdf",
+        "frame": "outfit",
+        "walk": "wardrobe"
+      }
+    },
+    {
+      "directories": {
+        "core/AttachmentSystem": {
+          "blueprint_packages": 5,
+          "files": 8,
+          "packages": 8
+        }
+      },
+      "domain": 3,
+      "id": 16,
+      "name": "AttachmentSystem",
+      "remaining": "Prior verifier (hyper_actor::field_tools::field_tools_follow_both_moving_mannequins) tested field-tool/accessory hand-socket mounting rather than weapon attachments; no AC_PC_AttachmentManager_Abstract slotting, F_Weapon_Attachment attribute stacking, or visual/audio overrides are ported or verified yet",
+      "status": "indexed"
+    },
+    {
+      "demonstrated": "Save, equip and clear equipment and shortcut presets with journal restoration",
+      "directories": {
+        "core/LoadoutManager": {
+          "blueprint_packages": 1,
+          "files": 3,
+          "packages": 3
+        }
+      },
+      "domain": 3,
+      "id": 17,
+      "name": "LoadoutManager",
+      "remaining": "Core's empty perk table and any original preset configurations outside the supplied edition",
+      "status": "partial",
+      "verifier": {
+        "digest": "87121ed0421f9d30",
+        "frame": "loadout-recall",
+        "walk": "loadout"
+      }
+    },
+    {
+      "demonstrated": "Follow the tagged trainer while moving and release the camera",
+      "directories": {
+        "core/TargetLocking": {
+          "blueprint_packages": 1,
+          "files": 1,
+          "packages": 1
+        },
+        "feature/TargetLocking": {
+          "blueprint_packages": 1,
+          "files": 1,
+          "packages": 1
+        }
+      },
+      "domain": 3,
+      "id": 18,
+      "name": "TargetLocking",
+      "remaining": "Other supported tagged actors and multiplayer authority",
+      "status": "partial",
+      "verifier": {
+        "digest": "8473f64c7185abd9",
+        "frame": "hold-guide",
+        "walk": "focus"
+      }
+    },
+    {
+      "demonstrated": "Custom split between two chests and refusal of overdraft",
+      "directories": {
+        "core/Inventory": {
+          "blueprint_packages": 21,
+          "files": 61,
+          "packages": 61
+        },
+        "feature/Inventory": {
+          "blueprint_packages": 93,
+          "files": 125,
+          "packages": 125
+        }
+      },
+      "domain": 4,
+      "id": 19,
+      "name": "Inventory",
+      "remaining": "Concurrent operations and abnormal disconnects",
+      "status": "partial",
+      "verifier": {
+        "digest": "4ed2071105e259e9",
+        "frame": "short",
+        "walk": "storage"
+      }
+    },
+    {
+      "demonstrated": "Seeded contents and authored stack preservation",
+      "directories": {
+        "core/ItemAllocator": {
+          "blueprint_packages": 4,
+          "files": 7,
+          "packages": 7
+        },
+        "feature/ItemAllocator": {
+          "blueprint_packages": 6,
+          "files": 6,
+          "packages": 6
+        }
+      },
+      "domain": 4,
+      "id": 20,
+      "name": "ItemAllocator",
+      "remaining": "Reference allocation frequencies and rarity distribution",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_play::tests::authored_storage_preserves_stack_and_loot_is_seeded"
+      }
+    },
+    {
+      "demonstrated": "Validate optional author rarity assignments with the exact five source palette entries",
+      "directories": {
+        "core/Rarity": {
+          "blueprint_packages": 1,
+          "files": 3,
+          "packages": 3
+        }
+      },
+      "domain": 4,
+      "id": 21,
+      "name": "Rarity",
+      "remaining": "Original Core item records have no assigned rarity",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_play::rarity::mounted_rarity_is_optional_and_cosmetic"
+      }
+    },
+    {
+      "demonstrated": "Reserve inputs, deliver one finished station batch and refund the unfinished batches after reload",
+      "directories": {
+        "core/Crafting": {
+          "blueprint_packages": 5,
+          "files": 9,
+          "packages": 9
+        },
+        "feature/Crafting": {
+          "blueprint_packages": 13,
+          "files": 13,
+          "packages": 13
+        }
+      },
+      "domain": 4,
+      "id": 22,
+      "name": "Crafting",
+      "remaining": "Original queue timing and blocked-output behavior, missing Sprinkler item and unlock, additional station variants",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_play::navigation::production::partial_batch_walk_restores_and_refunds_only_unfinished_work"
+      }
+    },
+    {
+      "demonstrated": "Cost checks, stack quantities, refusal and resale",
+      "directories": {
+        "core/Vendor": {
+          "blueprint_packages": 3,
+          "files": 7,
+          "packages": 7
+        },
+        "feature/Vendor": {
+          "blueprint_packages": 15,
+          "files": 15,
+          "packages": 15
+        }
+      },
+      "domain": 4,
+      "id": 23,
+      "name": "Vendor",
+      "remaining": "Restocking and every trade table",
+      "status": "partial",
+      "verifier": {
+        "digest": "dbf708e62128ec11",
+        "frame": "refused",
+        "walk": "barter"
+      }
+    },
+    {
+      "demonstrated": "Mounted item inspection with a rotatable mesh",
+      "directories": {
+        "core/InspectionSystem": {
+          "blueprint_packages": 4,
+          "files": 15,
+          "packages": 15
+        }
+      },
+      "domain": 4,
+      "id": 24,
+      "name": "InspectionSystem",
+      "remaining": "Unsupported assets and inspection other than items",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_inspect::tests::mounted_inventory_rotation"
+      }
+    },
+    {
+      "demonstrated": "Buy and apply a lesson that teaches a recipe",
+      "directories": {
+        "core/UnlockSystem": {
+          "blueprint_packages": 4,
+          "files": 8,
+          "packages": 8
+        }
+      },
+      "domain": 4,
+      "id": 25,
+      "name": "UnlockSystem",
+      "remaining": "Other gates and duplicate unlock conditions",
+      "status": "partial",
+      "verifier": {
+        "digest": "bbbff56b8e6911d5",
+        "frame": "learned",
+        "walk": "scholar"
+      }
+    },
+    {
+      "demonstrated": "Share a mounted quest with a late guest and advance an authored discovery on the host",
+      "directories": {
+        "core/QuestManager": {
+          "blueprint_packages": 9,
+          "files": 31,
+          "packages": 31
+        },
+        "feature/QuestManager": {
+          "blueprint_packages": 7,
+          "files": 9,
+          "packages": 9
+        }
+      },
+      "domain": 5,
+      "id": 26,
+      "name": "QuestManager",
+      "remaining": "Guest delivery and other shared event types, failure paths and original reward ownership",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_link::campaign_test::mounted_shared_quest_late_join_and_guest_discovery"
+      }
+    },
+    {
+      "demonstrated": "Dialogue options gate branch state and payouts",
+      "directories": {
+        "core/DialogueSystem": {
+          "blueprint_packages": 16,
+          "files": 47,
+          "packages": 47
+        },
+        "feature/Dialogue": {
+          "blueprint_packages": 15,
+          "files": 400,
+          "packages": 400
+        }
+      },
+      "domain": 5,
+      "id": 27,
+      "name": "DialogueSystem",
+      "remaining": "Every branch, localization and speaker transition",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_play::narrative::tests::options_alter_quest_state_and_gate_rewards"
+      }
+    },
+    {
+      "demonstrated": "Placed speaker, voiced responses, choice and departure",
+      "directories": {
+        "core/World_Dialogue": {
+          "blueprint_packages": 2,
+          "files": 2,
+          "packages": 2
+        }
+      },
+      "domain": 5,
+      "id": 28,
+      "name": "World_Dialogue",
+      "remaining": "All contextual barks and interruption cases",
+      "status": "partial",
+      "verifier": {
+        "digest": "6c6675f718ed1a29",
+        "frame": "depart",
+        "walk": "conversation"
+      }
+    },
+    {
+      "demonstrated": "Read illustrated pages and reopen known material",
+      "directories": {
+        "core/VisualNovelSystem": {
+          "blueprint_packages": 3,
+          "files": 5,
+          "packages": 5
+        },
+        "feature/VisualNovelSystem": {
+          "blueprint_packages": 1,
+          "files": 1,
+          "packages": 1
+        }
+      },
+      "domain": 5,
+      "id": 29,
+      "name": "VisualNovelSystem",
+      "remaining": "Complete visual novel graphs and scene transitions",
+      "status": "partial",
+      "verifier": {
+        "digest": "7ffcdf990c39bb36",
+        "frame": "reread",
+        "walk": "library"
+      }
+    },
+    {
+      "directories": {
+        "core/NarrativeOrchestrator": {
+          "blueprint_packages": 1,
+          "files": 1,
+          "packages": 1
+        }
+      },
+      "domain": 5,
+      "id": 30,
+      "name": "NarrativeOrchestrator",
+      "remaining": "Prior verifier (hyper_play::narrative::tests::remembered_visits_timed_choice_and_gesture) tested DialogueSystem memory/timed choice rather than NarrativeOrchestrator; source contains only abstract BP_NarrativeActor_Abstract and 10 Tags_Narrative.ini rows with no placed instance or episode state machine",
+      "status": "indexed"
+    },
+    {
+      "demonstrated": "Read unlocked entries and page the library",
+      "directories": {
+        "core/DatabankSystem": {
+          "blueprint_packages": 2,
+          "files": 9,
+          "packages": 9
+        }
+      },
+      "domain": 5,
+      "id": 31,
+      "name": "DatabankSystem",
+      "remaining": "Remaining categories, links and search",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_play::narrative::library::library_known_entries_and_pagination"
+      }
+    },
+    {
+      "demonstrated": "Exercise all authored LI_Guide control pads, shared welcome trigger, and sealed-chest guide prompt with save resume",
+      "directories": {
+        "core/Guide_System": {
+          "blueprint_packages": 2,
+          "files": 7,
+          "packages": 7
+        },
+        "feature/GuideSystem": {
+          "blueprint_packages": 6,
+          "files": 11,
+          "packages": 11
+        }
+      },
+      "domain": 5,
+      "id": 32,
+      "name": "Guide_System",
+      "remaining": "Full set of guide triggers, video/media presentation, missing locked-chest item/loot rows, and live Unreal timing comparison",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_play::navigation::guides::all_guide_controls_and_sealed_chest_resume"
+      }
+    },
+    {
+      "demonstrated": "Locally simulated resident movement and rewind",
+      "directories": {
+        "core/NPCBehaviorSystem": {
+          "blueprint_packages": 1,
+          "files": 22,
+          "packages": 22
+        },
+        "feature/AI": {
+          "blueprint_packages": 19,
+          "files": 20,
+          "packages": 20
+        },
+        "feature/NPCBehaviorSystem": {
+          "blueprint_packages": 1,
+          "files": 3,
+          "packages": 3
+        }
+      },
+      "domain": 6,
+      "id": 33,
+      "name": "AI",
+      "remaining": "Group and schedule behavior across maps",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_actor::residents::mounted_roam_and_rewind"
+      }
+    },
+    {
+      "demonstrated": "Resident approach, hold and home behavior",
+      "directories": {
+        "core/NPCBehaviorSystem": {
+          "blueprint_packages": 1,
+          "files": 22,
+          "packages": 22
+        },
+        "feature/NPCBehaviorSystem": {
+          "blueprint_packages": 1,
+          "files": 3,
+          "packages": 3
+        }
+      },
+      "domain": 6,
+      "id": 34,
+      "name": "NPCBehaviorSystem",
+      "remaining": "All navigation areas and task trees",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper::session::roam::tests::brakes_to_hold_then_returns_to_home_without_cutting_through_neighbour"
+      }
+    },
+    {
+      "demonstrated": "Walk, wait and resume with an existing resident in Wayfarer",
+      "directories": {
+        "core/CompanionSystem": {
+          "blueprint_packages": 5,
+          "files": 17,
+          "packages": 17
+        }
+      },
+      "domain": 6,
+      "id": 35,
+      "name": "CompanionSystem",
+      "remaining": "Core ships empty companion and routine tables",
+      "status": "partial",
+      "verifier": {
+        "digest": "9ce63c6b445cb68b",
+        "frame": "escort-alongside",
+        "walk": "escort"
+      }
+    },
+    {
+      "demonstrated": "Local sight occlusion, hearing and rollback",
+      "directories": {
+        "core/Perception": {
+          "blueprint_packages": 1,
+          "files": 5,
+          "packages": 5
+        },
+        "feature/Perception": {
+          "blueprint_packages": 2,
+          "files": 3,
+          "packages": 3
+        }
+      },
+      "domain": 6,
+      "id": 36,
+      "name": "Perception",
+      "remaining": "Full source perception radii and stimulus priorities",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper::session::roam::tests::occlusion_and_hearing_reset_and_rollback"
+      }
+    },
+    {
+      "demonstrated": "Affiliation membership and restoration",
+      "directories": {
+        "feature/TeamAffiliation": {
+          "blueprint_packages": 6,
+          "files": 9,
+          "packages": 9
+        }
+      },
+      "domain": 6,
+      "id": 37,
+      "name": "TeamAffiliation",
+      "remaining": "Remaining relation matrix and group interactions",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_play::social::tests::mounted_membership_memory_and_legacy_save"
+      }
+    },
+    {
+      "demonstrated": "Remembered state survives save and migration",
+      "directories": {
+        "core/Memory": {
+          "blueprint_packages": 3,
+          "files": 4,
+          "packages": 4
+        },
+        "feature/Memory": {
+          "blueprint_packages": 6,
+          "files": 8,
+          "packages": 8
+        }
+      },
+      "domain": 6,
+      "id": 38,
+      "name": "Memory",
+      "remaining": "Long-term event history and update ordering",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_play::social::tests::mounted_membership_memory_and_legacy_save"
+      }
+    },
+    {
+      "demonstrated": "Cycle nearby targets while they remain reachable",
+      "directories": {
+        "core/Interaction": {
+          "blueprint_packages": 8,
+          "files": 9,
+          "packages": 9
+        },
+        "feature/Interaction": {
+          "blueprint_packages": 36,
+          "files": 40,
+          "packages": 40
+        }
+      },
+      "domain": 7,
+      "id": 39,
+      "name": "Interaction",
+      "remaining": "Long holds, cancellation and alternate input devices",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_play::focus::tests::overlap_focus_persists_only_while_reachable"
+      }
+    },
+    {
+      "demonstrated": "A locked gate accepts its earned key and permits crossing",
+      "directories": {
+        "core/LockSystem": {
+          "blueprint_packages": 3,
+          "files": 5,
+          "packages": 5
+        },
+        "feature/LockSystem": {
+          "blueprint_packages": 5,
+          "files": 9,
+          "packages": 9
+        }
+      },
+      "domain": 7,
+      "id": 40,
+      "name": "LockSystem",
+      "remaining": "Locks on other actors and alternate access conditions",
+      "status": "partial",
+      "verifier": {
+        "digest": "0f6277379b662f68",
+        "frame": "through",
+        "walk": "keyquest"
+      }
+    },
+    {
+      "demonstrated": "Recognize a sealed chest and preview its opening animation",
+      "directories": {
+        "core/LockpickSystem": {
+          "blueprint_packages": 1,
+          "files": 1,
+          "packages": 1
+        }
+      },
+      "domain": 7,
+      "id": 41,
+      "name": "LockpickSystem",
+      "remaining": "An authored lockpicking challenge and its outcomes",
+      "status": "partial",
+      "verifier": {
+        "digest": "80194f0e710881fc",
+        "frame": "sealed",
+        "walk": "guides"
+      }
+    },
+    {
+      "demonstrated": "Wall placement and curved fence built after gathering materials",
+      "directories": {
+        "core/BuildingSystem": {
+          "blueprint_packages": 10,
+          "files": 18,
+          "packages": 18
+        },
+        "feature/BuildingSystem": {
+          "blueprint_packages": 3,
+          "files": 3,
+          "packages": 3
+        }
+      },
+      "domain": 7,
+      "id": 42,
+      "name": "BuildingSystem",
+      "remaining": "Snapping, dismantling, resource economies and network replication",
+      "status": "partial",
+      "verifier": {
+        "digest": "f184039e4d46922f",
+        "frame": "fence",
+        "walk": "builder"
+      }
+    },
+    {
+      "demonstrated": "Resolve placed path curves and bridge distances into native route geometry",
+      "directories": {
+        "feature/Environment_Building": {
+          "blueprint_packages": 2,
+          "files": 3,
+          "packages": 3
+        }
+      },
+      "domain": 7,
+      "id": 43,
+      "name": "Environment_Building",
+      "remaining": "Unreal procedural rebuilds and all construction configurations",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper::session::regions::tests::mounted_regions_and_path_projection"
+      }
+    },
+    {
+      "demonstrated": "Plant, water and harvest an original Wayfarer bed using actual inventory and equipped tools",
+      "directories": {
+        "core/FarmingSystem": {
+          "blueprint_packages": 2,
+          "files": 14,
+          "packages": 14
+        }
+      },
+      "domain": 7,
+      "id": 44,
+      "name": "FarmingSystem",
+      "remaining": "No supplied Farmables rows for an original crop cycle",
+      "status": "partial",
+      "verifier": {
+        "digest": "c3911f23f3cac0a0",
+        "frame": "homestead-harvest",
+        "walk": "homestead"
+      }
+    },
+    {
+      "demonstrated": "Cast and land a catch in the original Wayfarer field activity",
+      "directories": {
+        "core/Fishing": {
+          "blueprint_packages": 3,
+          "files": 5,
+          "packages": 5
+        }
+      },
+      "domain": 7,
+      "id": 45,
+      "name": "Fishing",
+      "remaining": "No supplied fish rows for original rewards or outcome timing",
+      "status": "partial",
+      "verifier": {
+        "digest": "9283a427bd6fb0a3",
+        "frame": "homestead-landed",
+        "walk": "homestead"
+      }
+    },
+    {
+      "demonstrated": "Root a cutting and tend the resulting Wayfarer tree",
+      "directories": {
+        "feature/TreeCutting": {
+          "files": 1,
+          "packages": 1
+        }
+      },
+      "domain": 7,
+      "id": 46,
+      "name": "TreeCutting",
+      "remaining": "No placed original tree cutting controller",
+      "status": "partial",
+      "verifier": {
+        "digest": "f9611238a0d13fe2",
+        "frame": "homestead-willow",
+        "walk": "homestead"
+      }
+    },
+    {
+      "demonstrated": "Mounted timer increments and solar pitch",
+      "directories": {
+        "core/TimeManager": {
+          "blueprint_packages": 4,
+          "files": 7,
+          "packages": 7
+        },
+        "feature/TimeManager": {
+          "blueprint_packages": 3,
+          "files": 3,
+          "packages": 3
+        }
+      },
+      "domain": 8,
+      "id": 47,
+      "name": "TimeManager",
+      "remaining": "Long time jumps, pauses and synchronization",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_draw::climate::tests::relay_follows_timer_increments_and_canonical_pitch"
+      }
+    },
+    {
+      "demonstrated": "Seasonal light and clock phases",
+      "directories": {
+        "core/DayNightCycle": {
+          "blueprint_packages": 1,
+          "files": 5,
+          "packages": 5
+        },
+        "feature/DayNightCycle": {
+          "blueprint_packages": 3,
+          "files": 15,
+          "packages": 15
+        }
+      },
+      "domain": 8,
+      "id": 48,
+      "name": "DayNightCycle",
+      "remaining": "Absolute sky color, ambient light and transitions",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_draw::climate::tests::seasonal_clock_phases_and_all_mounted_weather"
+      }
+    },
+    {
+      "demonstrated": "Weather preview selection and rendered phase changes",
+      "directories": {
+        "core/WeatherManager": {
+          "blueprint_packages": 7,
+          "files": 29,
+          "packages": 29
+        }
+      },
+      "domain": 8,
+      "id": 49,
+      "name": "WeatherManager",
+      "remaining": "Volumes, forecast and cross-platform image comparison",
+      "status": "partial",
+      "verifier": {
+        "digest": "8b58b5c96825d88d",
+        "frame": "sky-clear",
+        "walk": "menu"
+      }
+    },
+    {
+      "demonstrated": "Travel map, local relief and three discovered places",
+      "directories": {
+        "core/MapSystem": {
+          "blueprint_packages": 14,
+          "files": 31,
+          "packages": 31
+        },
+        "feature/MapSystem": {
+          "blueprint_packages": 32,
+          "files": 50,
+          "packages": 50
+        }
+      },
+      "domain": 8,
+      "id": 50,
+      "name": "MapSystem",
+      "remaining": "Marker classes, authored styling and discovery persistence beyond tested paths",
+      "status": "partial",
+      "verifier": {
+        "digest": "5fd8e0d397376bbc",
+        "frame": "places-map",
+        "walk": "landmarks"
+      }
+    },
+    {
+      "demonstrated": "Independent quest markers appear and clear at the correct triggers",
+      "directories": {
+        "core/MapManagement": {
+          "blueprint_packages": 1,
+          "files": 3,
+          "packages": 3
+        }
+      },
+      "domain": 8,
+      "id": 51,
+      "name": "MapManagement",
+      "remaining": "All map providers and marker priorities",
+      "status": "partial",
+      "verifier": {
+        "digest": "f357e4689bb6634a",
+        "frame": "pair-map",
+        "walk": "markers"
+      }
+    },
+    {
+      "demonstrated": "Compose nested level instances and translated actor identities",
+      "directories": {
+        "feature/LevelInstanceManager": {
+          "blueprint_packages": 4,
+          "files": 11,
+          "packages": 11
+        }
+      },
+      "domain": 8,
+      "id": 52,
+      "name": "LevelInstanceManager",
+      "remaining": "Streaming, unloading and rebasing",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper::tests::private_world"
+      }
+    },
+    {
+      "demonstrated": "Resolve thirteen district anchors and advance position across a source route",
+      "directories": {
+        "feature/RegionManager": {
+          "files": 2,
+          "packages": 2
+        }
+      },
+      "domain": 8,
+      "id": 53,
+      "name": "RegionManager",
+      "remaining": "The original has no direct actor-to-region bindings for the mounted example",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper::session::regions::tests::mounted_regions_and_path_projection"
+      }
+    },
+    {
+      "demonstrated": "Light groups and plate events from the mounted trigger graph",
+      "directories": {
+        "core/PowerManagment": {
+          "files": 1,
+          "packages": 1
+        }
+      },
+      "domain": 8,
+      "id": 54,
+      "name": "PowerManagment",
+      "remaining": "Broader power distribution and device graphs",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_play::fixtures::tests::trigger_graph_drives_all_lamps_and_pressure_plate"
+      }
+    },
+    {
+      "demonstrated": "Use a Wayfarer gate to promote a static instance into a collision actor and restore the static slot",
+      "directories": {
+        "core/MeshToActorSwapSystem": {
+          "blueprint_packages": 6,
+          "files": 7,
+          "packages": 7
+        }
+      },
+      "domain": 8,
+      "id": 55,
+      "name": "MeshToActorSwapSystem",
+      "remaining": "The original mesh-swap receiver is abstract in the supplied project",
+      "status": "partial",
+      "verifier": {
+        "digest": "199d7e7d6c25495c",
+        "frame": "gate-reset",
+        "walk": "gates"
+      }
+    },
+    {
+      "demonstrated": "Menu navigation, selectable controls and hit regions",
+      "directories": {
+        "core/UI": {
+          "blueprint_packages": 2,
+          "files": 5,
+          "packages": 5
+        },
+        "feature/UI": {
+          "blueprint_packages": 299,
+          "files": 471,
+          "packages": 471
+        }
+      },
+      "domain": 9,
+      "id": 56,
+      "name": "UI",
+      "remaining": "Full widget tree, layout, scaling and accessibility comparison",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_widgets::tests::mounted_egui_navigation"
+      }
+    },
+    {
+      "demonstrated": "Boot into the supplied menu, start and resume a journey",
+      "directories": {
+        "core/MainMenu": {
+          "blueprint_packages": 2,
+          "files": 2,
+          "packages": 2
+        },
+        "feature/MainMenu": {
+          "blueprint_packages": 40,
+          "files": 59,
+          "packages": 59
+        }
+      },
+      "domain": 9,
+      "id": 57,
+      "name": "MainMenu",
+      "remaining": "Remaining online prompts, credits and interruption behavior",
+      "status": "partial",
+      "verifier": {
+        "digest": "d74af4bc590d815a",
+        "frame": "home",
+        "walk": "menu"
+      }
+    },
+    {
+      "demonstrated": "Custom and standard information panels at nine anchors",
+      "directories": {
+        "core/Information_Prompt": {
+          "blueprint_packages": 4,
+          "files": 7,
+          "packages": 7
+        },
+        "feature/Information_Prompt": {
+          "blueprint_packages": 6,
+          "files": 10,
+          "packages": 10
+        }
+      },
+      "domain": 9,
+      "id": 58,
+      "name": "Information_Prompt",
+      "remaining": "Simultaneous stacks and alternate widgets",
+      "status": "partial",
+      "verifier": {
+        "digest": "76a62c5bef29dd42",
+        "frame": "bottom-right",
+        "walk": "information"
+      }
+    },
+    {
+      "demonstrated": "Interaction hint retains its timer across exits and re-arms",
+      "directories": {
+        "core/InputPromptRenderer": {
+          "blueprint_packages": 1,
+          "files": 2,
+          "packages": 2
+        },
+        "feature/InputPromptRenderer": {
+          "blueprint_packages": 5,
+          "files": 6,
+          "packages": 6
+        }
+      },
+      "domain": 9,
+      "id": 59,
+      "name": "InputPromptRenderer",
+      "remaining": "All source binding styles and device glyphs",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_play::navigation::library::input_hint_retains_expiry_on_exit_and_rearms"
+      }
+    },
+    {
+      "demonstrated": "Stencil-tested outlines switch on the placed rings, with depth occlusion",
+      "directories": {
+        "core/Outliner_System": {
+          "blueprint_packages": 4,
+          "files": 6,
+          "packages": 6
+        },
+        "feature/Outliner_System": {
+          "blueprint_packages": 9,
+          "files": 18,
+          "packages": 18
+        }
+      },
+      "domain": 9,
+      "id": 60,
+      "name": "Outliner_System",
+      "remaining": "Material and overlap configurations outside the exhibit",
+      "status": "partial",
+      "verifier": {
+        "digest": "45a8f3f4eb0c4f9c",
+        "frame": "wall-hidden",
+        "walk": "outline"
+      }
+    },
+    {
+      "demonstrated": "Follow a moving actor with a survey marker and show it on the chart",
+      "directories": {
+        "core/PingSystem": {
+          "blueprint_packages": 2,
+          "files": 4,
+          "packages": 4
+        },
+        "feature/PingSystem": {
+          "blueprint_packages": 8,
+          "files": 9,
+          "packages": 9
+        }
+      },
+      "domain": 9,
+      "id": 61,
+      "name": "PingSystem",
+      "remaining": "Full team distribution, transport and marker styles",
+      "status": "partial",
+      "verifier": {
+        "digest": "e29f9ad7f08f05df",
+        "frame": "moving-chart",
+        "walk": "survey"
+      }
+    },
+    {
+      "demonstrated": "Read mounted step samples and exercise the audio mixer",
+      "directories": {
+        "core/FootstepSystem": {
+          "blueprint_packages": 4,
+          "files": 7,
+          "packages": 7
+        },
+        "feature/FootstepSystem": {
+          "blueprint_packages": 4,
+          "files": 14,
+          "packages": 14
+        }
+      },
+      "domain": 9,
+      "id": 62,
+      "name": "FootstepSystem",
+      "remaining": "Per-surface sound selection and acoustic reference",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_audio::tests::mounted_sound"
+      }
+    },
+    {
+      "demonstrated": "Looped menu music reaches the audio driver",
+      "directories": {
+        "core/BackgroundMusicSystem": {
+          "files": 1,
+          "packages": 1
+        }
+      },
+      "domain": 9,
+      "id": 63,
+      "name": "BackgroundMusicSystem",
+      "remaining": "Level music variation and crossfade behavior",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_audio::tests::mounted_sound"
+      }
+    },
+    {
+      "demonstrated": "Preview several authored loading profiles and return to control",
+      "directories": {
+        "plugin/HyperLoadingScreen": {
+          "blueprint_packages": 6,
+          "code": 92,
+          "files": 156,
+          "packages": 19
+        }
+      },
+      "domain": 9,
+      "id": 64,
+      "name": "HyperLoadingScreen",
+      "remaining": "All startup configurations and provider-specific flow",
+      "status": "partial",
+      "verifier": {
+        "digest": "9010910a6fc84f49",
+        "frame": "turntable",
+        "walk": "loading"
+      }
+    },
+    {
+      "demonstrated": "Legacy save migration, multi-slot selection and damaged generation fallback",
+      "directories": {
+        "core/Save": {
+          "blueprint_packages": 10,
+          "files": 15,
+          "packages": 15
+        },
+        "feature/Save": {
+          "blueprint_packages": 12,
+          "files": 22,
+          "packages": 22
+        }
+      },
+      "domain": 10,
+      "id": 65,
+      "name": "Save",
+      "remaining": "Source save interchange and platform cloud saves",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper::session::checkpoint::tests::mounted_v2_migration_multiple_slots_and_invalid_generation"
+      }
+    },
+    {
+      "demonstrated": "Restore a saved session preview and verify overwrite behavior",
+      "directories": {
+        "plugin/HyperGlobalSaveSystemPlugin": {
+          "blueprint_packages": 1,
+          "code": 56,
+          "files": 67,
+          "packages": 1
+        }
+      },
+      "domain": 10,
+      "id": 66,
+      "name": "HyperGlobalSaveSystemPlugin",
+      "remaining": "Other provider backends and all engine-level save callbacks",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_view::slots::preview::tests::mounted_save_preview_walk_and_overwrite"
+      }
+    },
+    {
+      "demonstrated": "Countdown and relocation at placed arena pads",
+      "directories": {
+        "core/Respawn": {
+          "blueprint_packages": 7,
+          "files": 9,
+          "packages": 9
+        },
+        "feature/Respawn": {
+          "blueprint_packages": 23,
+          "files": 30,
+          "packages": 30
+        }
+      },
+      "domain": 10,
+      "id": 67,
+      "name": "Respawn",
+      "remaining": "All modes and interruption cases",
+      "status": "partial",
+      "verifier": {
+        "digest": "61e5c4327be70bef",
+        "frame": "arena",
+        "walk": "respawn"
+      }
+    },
+    {
+      "demonstrated": "Timed return and relocation of collected supplies",
+      "directories": {
+        "core/RespawnActorManager": {
+          "blueprint_packages": 1,
+          "files": 1,
+          "packages": 1
+        },
+        "feature/RespawnActorManager": {
+          "blueprint_packages": 6,
+          "files": 10,
+          "packages": 10
+        }
+      },
+      "domain": 10,
+      "id": 68,
+      "name": "RespawnActorManager",
+      "remaining": "All generated actors and long-running network sessions",
+      "status": "partial",
+      "verifier": {
+        "digest": "e9ab60a1b46ae800",
+        "frame": "relocated",
+        "walk": "pickups"
+      }
+    },
+    {
+      "demonstrated": "Run the placed framework's local replicated actor demonstration",
+      "directories": {
+        "core/OnlineMultiplayerFramework": {
+          "blueprint_packages": 2,
+          "files": 6,
+          "packages": 6
+        },
+        "feature/OnlineMultiplayerFramework": {
+          "blueprint_packages": 47,
+          "files": 58,
+          "packages": 58
+        }
+      },
+      "domain": 11,
+      "id": 69,
+      "name": "OnlineMultiplayerFramework",
+      "remaining": "Remote online-provider flows and full session lifecycle",
+      "status": "partial",
+      "verifier": {
+        "digest": "1dd909979f01aed1",
+        "frame": "five-cubes",
+        "walk": "network"
+      }
+    },
+    {
+      "demonstrated": "Use a typed capability surface for the native loopback provider",
+      "directories": {
+        "plugin/HyperOnlineIntegration": {
+          "blueprint_packages": 8,
+          "code": 274,
+          "files": 300,
+          "packages": 8
+        }
+      },
+      "domain": 11,
+      "id": 70,
+      "name": "HyperOnlineIntegration",
+      "remaining": "Provider accounts, cloud saves, voice and external service verification",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper::provider::tests::exhaustive_local_capabilities"
+      }
+    },
+    {
+      "demonstrated": "Direct local room entry, simulation and leave between two processes",
+      "directories": {
+        "core/SessionManager": {
+          "blueprint_packages": 14,
+          "files": 36,
+          "packages": 36
+        },
+        "feature/SessionManager": {
+          "blueprint_packages": 9,
+          "files": 10,
+          "packages": 10
+        }
+      },
+      "domain": 11,
+      "id": 71,
+      "name": "SessionManager",
+      "remaining": "Hosted discovery, service accounts and migration",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_link::room::tests::two_process_join_roll_leave"
+      }
+    },
+    {
+      "demonstrated": "Guest arrival and ordering of contested item grants",
+      "directories": {
+        "core/PlayerManager": {
+          "blueprint_packages": 15,
+          "files": 25,
+          "packages": 25
+        },
+        "feature/PlayerManager": {
+          "blueprint_packages": 29,
+          "files": 34,
+          "packages": 34
+        }
+      },
+      "domain": 11,
+      "id": 72,
+      "name": "PlayerManager",
+      "remaining": "Roster changes, spectators and higher player counts",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper::session::tests::guest_spawn_and_contested_items_replay_in_original_order"
+      }
+    },
+    {
+      "demonstrated": "Duplicate input handling for a shared switch",
+      "directories": {
+        "core/ReplicationSubSystem": {
+          "blueprint_packages": 6,
+          "files": 6,
+          "packages": 6
+        },
+        "feature/ReplicationSubSystem": {
+          "blueprint_packages": 8,
+          "files": 14,
+          "packages": 14
+        }
+      },
+      "domain": 11,
+      "id": 73,
+      "name": "ReplicationSubSystem",
+      "remaining": "Loss and reconciliation for other replicated state",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_link::room::ledger::tests::a_switch_never_pays_out_or_toggles_twice"
+      }
+    },
+    {
+      "demonstrated": "Local chat retransmission, throttling and muting",
+      "directories": {
+        "core/ChatSystem": {
+          "blueprint_packages": 4,
+          "files": 7,
+          "packages": 7
+        },
+        "feature/ChatSystem": {
+          "blueprint_packages": 2,
+          "files": 2,
+          "packages": 2
+        }
+      },
+      "domain": 11,
+      "id": 74,
+      "name": "ChatSystem",
+      "remaining": "Service integration, message history and accessibility",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_link::chat::tests::commands_retransmit_throttle_and_mute"
+      }
+    },
+    {
+      "demonstrated": "Exercise native guild requests, approvals and ranks with authority checks",
+      "directories": {
+        "core/GuildManager": {
+          "blueprint_packages": 3,
+          "files": 8,
+          "packages": 8
+        }
+      },
+      "domain": 11,
+      "id": 75,
+      "name": "GuildManager",
+      "remaining": "No supplied concrete guild component, persistent provider or original online reference",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_play::guild::guild_authority_and_lifecycle"
+      }
+    },
+    {
+      "demonstrated": "Typed dispatch to overlapping trigger targets",
+      "directories": {
+        "core/EventTrigger": {
+          "blueprint_packages": 4,
+          "files": 6,
+          "packages": 6
+        },
+        "feature/EventManager": {
+          "blueprint_packages": 13,
+          "files": 17,
+          "packages": 17
+        }
+      },
+      "domain": 12,
+      "id": 76,
+      "name": "EventTrigger",
+      "remaining": "All event types and queue priorities",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_play::fixtures::tests::overlapping_relays_dispatch_each_typed_event"
+      }
+    },
+    {
+      "demonstrated": "Play and skip the mounted camera sequence and restore control",
+      "directories": {
+        "core/SequenceManager": {
+          "blueprint_packages": 2,
+          "files": 3,
+          "packages": 3
+        },
+        "feature/SequenceManager": {
+          "blueprint_packages": 5,
+          "files": 13,
+          "packages": 13
+        }
+      },
+      "domain": 12,
+      "id": 77,
+      "name": "SequenceManager",
+      "remaining": "Other sequence types and animation channels",
+      "status": "partial",
+      "verifier": {
+        "digest": "c9d90e8e3aec575e",
+        "frame": "skipped",
+        "walk": "cinema"
+      }
+    },
+    {
+      "demonstrated": "Switch and reset avatar on the placed pads",
+      "directories": {
+        "core/AvatarContext": {
+          "blueprint_packages": 4,
+          "files": 4,
+          "packages": 4
+        },
+        "feature/AvatarContext": {
+          "blueprint_packages": 3,
+          "files": 4,
+          "packages": 4
+        }
+      },
+      "domain": 12,
+      "id": 78,
+      "name": "AvatarContext",
+      "remaining": "Other visual overrides and mixed equipment",
+      "status": "partial",
+      "verifier": {
+        "digest": "dd125f7a4f22834d",
+        "frame": "secondary",
+        "walk": "appearance"
+      }
+    },
+    {
+      "demonstrated": "Query the mounted Survival mode's public and zone spawn points",
+      "directories": {
+        "core/GameModeSystem": {
+          "blueprint_packages": 4,
+          "files": 5,
+          "packages": 5
+        }
+      },
+      "domain": 12,
+      "id": 79,
+      "name": "GameModeSystem",
+      "remaining": "Native mode initialization, provider policies and player-facing spawn selection",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper::session::open_spawn::open_spawn_selects_only_accessible_live_sites"
+      }
+    },
+    {
+      "demonstrated": "Select a map destination with keyboard and pointer controls",
+      "directories": {
+        "core/SelectionFlow": {
+          "blueprint_packages": 1,
+          "files": 1,
+          "packages": 1
+        }
+      },
+      "domain": 12,
+      "id": 80,
+      "name": "SelectionFlow",
+      "remaining": "Character and loadout selection workflows",
+      "status": "partial",
+      "verifier": {
+        "digest": "fb4672fc495e602d",
+        "frame": "zoom",
+        "walk": "menu"
+      }
+    },
+    {
+      "demonstrated": "Gameplay tag aliases and row resolution",
+      "directories": {
+        "core/GameplayTags": {
+          "blueprint_packages": 7,
+          "files": 13,
+          "packages": 13
+        },
+        "feature/GameplayTags": {
+          "blueprint_packages": 1,
+          "files": 1,
+          "packages": 1
+        }
+      },
+      "domain": 12,
+      "id": 81,
+      "name": "GameplayTags",
+      "remaining": "All payload semantics, dynamic registrations and redirects",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper::tags::tests::mounted_aliases_rows_and_identity"
+      }
+    },
+    {
+      "demonstrated": "Mounted mapper and identity resolution",
+      "directories": {
+        "feature/TagMapper": {
+          "blueprint_packages": 14,
+          "files": 15,
+          "packages": 15
+        }
+      },
+      "domain": 12,
+      "id": 82,
+      "name": "TagMapper",
+      "remaining": "Unresolved and excluded rows",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper::tags::tests::mounted_aliases_rows_and_identity"
+      }
+    },
+    {
+      "demonstrated": "Exercise generic typed field reads and deterministic collection operations",
+      "directories": {
+        "core/Generic": {
+          "blueprint_packages": 24,
+          "files": 34,
+          "packages": 34
+        },
+        "feature/Generic": {
+          "blueprint_packages": 1,
+          "files": 1,
+          "packages": 1
+        }
+      },
+      "domain": 12,
+      "id": 83,
+      "name": "Generic",
+      "remaining": "Remaining Unreal utility functions and edge cases",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper::workbench::tests::generic_channels_and_arrays"
+      }
+    },
+    {
+      "demonstrated": "Resolve a repeated source actor through its level instance chain",
+      "directories": {
+        "core/ActorIdentifier": {
+          "blueprint_packages": 2,
+          "files": 3,
+          "packages": 3
+        }
+      },
+      "domain": 12,
+      "id": 84,
+      "name": "ActorIdentifier",
+      "remaining": "Runtime-created actors and remote identity",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper::tags::tests::repeated_source_actor_uses_instance_guid_chain"
+      }
+    },
+    {
+      "demonstrated": "Recognize a bounded local chat command set and complete registered command names",
+      "directories": {
+        "core/Console_Command_Manager": {
+          "blueprint_packages": 4,
+          "files": 5,
+          "packages": 5
+        }
+      },
+      "domain": 12,
+      "id": 85,
+      "name": "Console_Command_Manager",
+      "remaining": "Project-specific command registrations and custom argument types",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_link::chat::tests::commands_retransmit_throttle_and_mute"
+      }
+    },
+    {
+      "demonstrated": "Display the active game instance version on startup and the menu",
+      "directories": {
+        "core/GameVersion": {
+          "blueprint_packages": 1,
+          "files": 1,
+          "packages": 1
+        }
+      },
+      "domain": 12,
+      "id": 86,
+      "name": "GameVersion",
+      "remaining": "Other localization and release stage configurations",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper::identity::tests::mounted_version_comes_from_the_active_instance"
+      }
+    },
+    {
+      "demonstrated": "Execute three authored overlap timers and reuse, grow and drain the actor pools",
+      "directories": {
+        "core/ObjectPool": {
+          "blueprint_packages": 4,
+          "files": 6,
+          "packages": 6
+        },
+        "feature/ObjectPooler": {
+          "blueprint_packages": 6,
+          "files": 8,
+          "packages": 8
+        }
+      },
+      "domain": 13,
+      "id": 87,
+      "name": "ObjectPool",
+      "remaining": "Source VFX and pool configurations outside the exhibit",
+      "status": "partial",
+      "verifier": {
+        "digest": "4a2b6e3a2b8ab49d",
+        "frame": "pool-overflow",
+        "walk": "pooling"
+      }
+    },
+    {
+      "demonstrated": "Track stationary and moving proximity displays using their source positions",
+      "directories": {
+        "core/PeriodicPlayerDistanceChecker": {
+          "blueprint_packages": 3,
+          "files": 5,
+          "packages": 5
+        },
+        "feature/PeriodicPlayerDistanceChecker": {
+          "blueprint_packages": 1,
+          "files": 1,
+          "packages": 1
+        }
+      },
+      "domain": 13,
+      "id": 88,
+      "name": "PeriodicPlayerDistanceChecker",
+      "remaining": "Other shapes and authored thresholds",
+      "status": "partial",
+      "verifier": {
+        "digest": "88aae083f136184a",
+        "frame": "combined-range",
+        "walk": "distance"
+      }
+    },
+    {
+      "demonstrated": "Sample AC_PlayerProximity spheres (900 cm and 425 cm) on 12-tick cadence with first-enter/last-leave state and orbiting display",
+      "directories": {
+        "feature/PlayerProximity": {
+          "blueprint_packages": 5,
+          "files": 6,
+          "packages": 6
+        }
+      },
+      "domain": 13,
+      "id": 89,
+      "name": "PlayerProximity",
+      "remaining": "All proximity listeners, non-sphere shapes, and high population loads",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper::session::distance::mounted_orbit_and_first_enter_last_exit"
+      }
+    },
+    {
+      "demonstrated": "Report ready counts for compiled device pipelines",
+      "directories": {
+        "feature/Performance": {
+          "files": 1,
+          "packages": 1
+        }
+      },
+      "domain": 13,
+      "id": 90,
+      "name": "Performance",
+      "remaining": "Profiling across independent hardware and project sizes",
+      "status": "partial",
+      "verifier": {
+        "digest": "599dba9135023bae",
+        "frame": "warm-prepared",
+        "walk": "precache"
+      }
+    },
+    {
+      "demonstrated": "Keep valid compiled render pipelines across resize and visual profiles",
+      "directories": {
+        "plugin/HyperPSOPrecaching": {
+          "blueprint_packages": 1,
+          "code": 81,
+          "files": 134,
+          "packages": 1
+        }
+      },
+      "domain": 13,
+      "id": 91,
+      "name": "HyperPSOPrecaching",
+      "remaining": "Unreal shader caches, wgpu PipelineCache, reference/compute preloaders, frame-budgeted streaming scheduler, and full pipeline inventory",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_draw::precache::mounted_precache_retains_device_handles"
+      }
+    },
+    {
+      "demonstrated": "Match indexed placement visibility with scalar camera and shadow tests",
+      "directories": {
+        "plugin/HyperInstanceOptimizer": {
+          "code": 34,
+          "files": 46
+        }
+      },
+      "domain": 13,
+      "id": 92,
+      "name": "HyperInstanceOptimizer",
+      "remaining": "Dynamic instance migration across the complete project and upstream performance comparison",
+      "status": "partial",
+      "verifier": {
+        "rust": "hyper_geometry::cells::tests::mounted_instance_plan_matches_scalar_camera_and_sun"
+      }
+    },
+    {
+      "directories": {
+        "plugin/HyperAIStudioLite": {
+          "code": 12,
+          "files": 18
+        }
+      },
+      "domain": 14,
+      "id": 93,
+      "name": "HyperAIStudioLite",
+      "remaining": "Prior verifier (hyper::workbench::tests::mounted_run_contexts) tested mounted scenario run_context rather than HyperAIStudioLite; no UE selection-context parity, live editor selection export, loopback MCP server lifecycle, or 5-client managed config onboarding is verified yet (foreplay-harness project.context covers read-only IR snapshots only)",
+      "status": "indexed"
+    }
+  ],
+  "schema": "foreplay.hyper_benchmark/2",
+  "source_tree": "7f03afb429bc1702d501a17a4a1a32f2e1dd3bac29501f2d3bb7386d7d322dd6",
+  "target": "Feature, visual and efficiency parity with a distinct Rust template",
+  "tests": {
+    "library": 215,
+    "player": 107
+  },
+  "totals": {
+    "indexed": 5,
+    "partial": 88
+  },
+  "unassigned": [
+    "core/_Foundations",
+    "feature/ResourcePack",
+    "feature/WeatherSystem",
+    "feature/_Foundations",
+    "feature/_Templates"
+  ],
+  "walks": 76
+}

@@ -1,0 +1,23 @@
+[package]
+name = "foreplay-sim"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Headless, deterministic Bevy 0.20 ECS gameplay simulation substrate (Inventory, Crafting, Survival Vitals, Stat Modifiers, Building Snap Math)"
+
+[dependencies]
+foreplay-ir = { path = "../foreplay-ir" }
+foreplay-abilities = { path = "../foreplay-abilities" }
+foreplay-rpg = { path = "../foreplay-rpg" }
+bevy_ecs = { workspace = true }
+bevy_math = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+
+[lints]
+workspace = true

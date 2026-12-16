@@ -1,0 +1,397 @@
+# HYPER_SPEC — behavior and data schemas extracted from Hyper
+
+This is the specification source for schema-first, behavior-driven Rust
+implementation (see [schema-first-porting.md](schema-first-porting.md)).
+Hyper is a design specification and data-schema source here, not code to
+translate. Record inputs, state, transitions, edge cases and data schemas;
+do not reproduce Blueprint node graphs or Unreal OOP structure in Rust.
+
+**Status (2026-12-16, Wave 1A):** Canonical Timing & Rate Contract and the
+first five priority system sheets (Inventory, Crafting, Building snap sockets,
+Stat modifiers, Survival vitals) are specified below, along with the
+Track H schema-only boundary for empty source tables. Existing source-backed
+ports in `foreplay-player/src/hyper*` remain the live baseline until each
+system's `foreplay-sim` ECS slice and headless equivalence tests pass. Zero
+Windows UE 5.8 oracle packs have been captured yet
+([oracle-evidence.md](oracle-evidence.md)); all parity notes below are
+source-extraction and self-replay evidence, not independent oracle proof.
+
+## Sheet template
+
+Copy this block per system (keep provenance: package paths, feature-audit
+row, game maps/exhibits, and any oracle run id):
+
+```text
+### <System name> (audit row <n>, source packages <…>)
+- Inputs:
+- Events / messages:
+- State / components:
+- State transitions:
+- Data schemas / tables:
+- Edge cases:
+- Track H parity notes (tests, walks, oracle evidence):
+- Track F/X replacement notes (if Convergence changes it):
+- Open questions:
+```
+
+## Canonical Timing & Rate Contract
+
+Resolves the workspace-wide 60 Hz / 100 Hz / 120 Hz discrepancy flagged in
+[reports/SUMMARY.md](reports/SUMMARY.md) and
+[reports/ported-review.md](reports/ported-review.md).
+
+1. **Canonical simulation clock (`120 Hz` fixed-step integer ticks):**
+   - `foreplay-sim` runs on a monotonic integer tick counter (`SimTick(u64)`)
+     at **`SIM_HZ = 120`** (`dt = 1/120 s` exact rational).
+   - This matches the existing deterministic spine (`expedition.rs::HZ = 120`,
+     `Campaign::step`, and all 76 recorded walks / 873 checkpoints / 387,440
+     ticks) and is an exact integer multiple of `60 Hz`, `40 Hz`, `30 Hz`,
+     `24 Hz`, `15 Hz`, `12 Hz`, `10 Hz`, `8 Hz`, `6 Hz`, `5 Hz`, `4 Hz`,
+     `2 Hz`, and `1 Hz`.
+   - No gameplay decision, timer, or state transition may read wall-clock time
+     or variable frame `dt`.
+
+2. **Exact conversion rules for `60 Hz` authored/config data:**
+   - Source `DefaultEngine.ini` (`FixedTickFrameRate = 60`) and audit B3
+     intervals convert by exact doubling:
+     `ticks_120 = ticks_60 * 2` (e.g., `60 s = 3,600 ticks @ 60 Hz = 7,200 ticks @ 120 Hz`).
+   - Per-second rates (`rate_per_sec`) apply as `rate_per_sec / 120.0` per
+     tick (or exact rational/fixed-point accumulation where specified).
+
+3. **Exact conversion rules for `100 Hz` float-authored timers and durations:**
+   - Authored durations in seconds (`s >= 0.0`, e.g., crafting times, fuel
+     burn, status durations, decay windows, pulse periods) convert **once at
+     schema load** to integer ticks:
+     - `0` ticks if `s == 0.0` (instant).
+     - `max(1, floor(s * 120.0 + 0.5))` (half-up rounding) for `s > 0.0`.
+     - Common exact conversions at 120 Hz: `0.1 s = 12`, `0.25 s = 30`,
+       `1 s = 120`, `5 s = 600`, `10 s = 1,200`, `15 s = 1,800`,
+       `35 s = 4,200`, `60 s = 7,200`, `120 s = 14,400`,
+       `1,000 s = 120,000`, `4,000 s = 480,000`.
+   - Periodic emitters whose authored frequency does not divide 120 evenly
+     (such as `LI_Pooling`'s `0.01 s` / `100 Hz` pad) MUST use a deterministic
+     integer phase accumulator rather than truncating `120 / freq` to `1`:
+     `acc += freq_hz; while acc >= 120 { emit(); acc -= 120; }`.
+     This preserves exact long-run rate (`100` events per `120` ticks) with
+     zero floating-point drift.
+
+4. **Coincident-tick event ordering:**
+   - When a periodic pulse (e.g., Bleeding damage, oxygen depletion) and an
+     effect expiration or deadline fall on the same integer tick `T`, the
+     **pulse applies before expiry** (matches `survival.md` and `survival.rs`).
+   - Timer-wheel / analytical catch-up systems MUST preserve exact
+     single-tick ordering for blocked-output retries, fuel pause/resume, and
+     threshold re-entry.
+
+5. **Subsystem cadence rules:**
+   - **Perception (`AC_CH_Perception` / `BP_AIController_Perception`):**
+     documented source cadence is `8 Hz` = exact **`15 ticks`** at 120 Hz.
+     Existing `hyper_roam.rs` uses **`14 ticks`** (~8.57 Hz); Track H keeps
+     `14 ticks` as the recorded-walk baseline until a Windows oracle capture
+     confirms whether 15-tick (8 Hz) is the authoritative UE cadence.
+   - **Level Manager (`AC_PS_LevelManager`):** the `0.000100 s` Blueprint
+     timer literal is **not** evidence of a 10 kHz callback. Canonical sim
+     commits XP, level-up overflow, and skill-point grants deterministically
+     on the tick of `XpGained`. The shared animated HUD display clock runs at
+     120 Hz and snaps to target after `240 ticks` (`2.0 s`) for fresh local
+     campaigns; guests settle immediately (`leveling.md`, `level_clock.rs`).
+   - **Periodic proximity (`AC_CH_PlayerDistance_Checker`):** `0.1 s` = exact
+     **`12 ticks`** at 120 Hz (`distance.rs`).
+   - **Sequences (`SequenceManager`):** `24,000 MovieScene ticks/s` = exact
+     **`200` MovieScene ticks per 120 Hz sim tick** (`5 s = 600` sim ticks).
+
+6. **Save & replay boundary:**
+   - Legacy saves (`VERSION 3`, `*_v1` compatibility fields) and recorded
+     command tapes convert at the persistence/host boundary only; `foreplay-sim`
+     stores only canonical 120 Hz integer ticks and deadlines.
+
+---
+
+## Priority System Sheets (Wave 1A)
+
+### 1. Inventory (grids, stacks, transfers, equipment) (audit rows 19, 15, 20, 21; source packages `Content/Hyper/Core/Inventory`, `Content/Hyper/Inventory`, `Content/Hyper/Core/Equipment_Manager`, `Content/Hyper/Equipment_Manager`, `Content/Hyper/Core/Rarity`, `Content/Hyper/Core/ItemAllocator`)
+
+- **Inputs:**
+  - Player/agent commands: `AddItem`, `RemoveItem`, `SplitStack`, `MergeStacks`, `MoveSlot`, `TransferItem { from_container, to_container, slot, qty }`, `EquipItem { slot, target_equip_slot }`, `UnequipItem { equip_slot }`, `UseItemAction { slot, action }`, `DropItem`, `OpenContainer`, `LootDraw`.
+  - Fixed-step clock tick (`SimTick` at 120 Hz) for perishable item decay clocks.
+- **Events / messages:**
+  - Command queue (consumed once per tick in inventory phase): `InventoryCommand`, `EquipmentCommand`, `LootCommand`.
+  - Emitted outcomes: `InventoryChanged { container, dirty_mask }`, `ItemAdded`, `ItemRemoved`, `ItemTransferred`, `ItemExpired { container, slot, byproduct }`, `EquipmentChanged { entity, equip_slot, item }`, `InventoryRejected { reason }`.
+- **State / components:**
+  - `InventoryContainer`: `container_type: InventoryTypeBits` (5 `InventoryTypes.*`: `Player`, `NPC`, `Storage`, `Vendor`, `CraftingStations`), `slot_cap: u16`, `weight_limit_mg: u32` (base player limit `250.0` weight units), `dynamic_sizing: bool` (skips fixed cap and compacts gaps when enabled), `preserving: bool` (preserving bin 4x decay extension), `slots: Vec<Option<ItemStack>>`, `cached_weight_mg: u32`, `dirty: bool`.
+  - `ItemStack` / `ItemInstance`: `item_id: ItemDefId(u32)`, `count: u16`, `age_ticks: Option<u32>` (front-unit perishable clock), `durability: Option<u32>`, `instance_id: Option<u64>`.
+  - `EquipmentSlots`: fixed 15-slot array indexed by `E_Equipment_Slots` (`Head`, `Body`, `Hands`, `Legs`, `Feet`, `Necklace`, `Ring1`, `Ring2`, `PrimaryWeapon`, `Throwable`, `Backpack`, `Ammo`, `ConsumableSlot1`, `ConsumableSlot2`, `Offhand`) plus `body_profile: BodyProfile` (`Masculine` | `Feminine`).
+  - `BackpackLink`: worn backpack binds a 4-wide / 16-slot sub-container and applies accessory inventory grants (e.g. `+100` weight, `+10` slots from `accessories.json`).
+  - `LootContainerState`: `loot_list: LootListId(u32)`, `seeded_drawn: bool`, `rng_seed: u64`.
+- **State transitions:**
+  - **Add (`Can All Items Be Added`):** validate finite quantity, stackability (`stack_cap`, default `100`), slot availability (existing compatible stacks then empty slots), and total weight `<= weight_limit_mg`. Commit atomically; if any unit fails capacity or weight, reject with zero mutation.
+  - **Split:** divide `count` into `(count - split_qty, split_qty)` into a free slot; both stacks inherit `age_ticks` of the source stack. Reject atomically if no free slot exists or `split_qty == 0 || split_qty >= count`.
+  - **Merge:** combine compatible `ItemDefId` stacks up to `stack_cap`; merged stack retains the **older** (larger) `age_ticks`.
+  - **Transfer:** validate destination container accepts the item (185 reviewed transferable rows; nested containers excluded), fits capacity and weight; debit source and credit destination in one atomic transaction. On failure, both containers remain untouched.
+  - **Equip / Unequip:** validate `AcceptedEquipmentProfiles` (gender/body profile), slot compatibility (`Equipatthisslot`), and two-handed/offhand rules. Same-slot conflict swaps the previous item back into the bag atomically; full bag rejects the swap.
+  - **Perishable decay:** on tick `age_ticks >= decay_limit_ticks` (`120,000` ticks = 1,000 s in bag; `480,000` ticks = 4,000 s in preserving bin at 120 Hz), decrement front unit and emit optional byproduct (39 of 40 decay rows destroy, 6 produce byproducts, milk excluded). Vendor shelves never decay.
+  - **Loot draw (`ItemAllocator`):** on first open/use, draw independently seeded quantities from `F_Loot` (`min_restock..=max_restock`, `max_stock`, `spawn_chance`); spent loot stays spent.
+- **Data schemas / tables:**
+  - `F_Item` (`items.json`, `scripts/ue_hyper_items.py`): **243** rows (`153` stackable, `151` inherited stack cap `100`, `87` `F_Equipment` joins, `40` decay rows, `482` trade-price entries). `F_Inventory_Slot_Item.Amount` defaults to `1`.
+  - Containers (`stores.json`): player base weight `250`, prototype `36` slots, authored chests `12` / `24` / `36` slots, loot bags `24` slots, worn backpack `16` slots (`4`-wide), `15` placed overrides, `18` starting stacks, `159` stock units.
+  - Tags: `40` `ItemAction.*` tags (interned `ItemActionMask(u64)`), `654` `Items.*` tags (interned `TagId(u32)` with ancestor bitset), `5` `InventoryTypes.*`, `6` `Rarity.*` tiers (`None=0, Common, Uncommon, Rare, Epic, Legendary`; `DA_Rarity` 846 has 5 palette records; **all 243 source items carry `Rarity.None`**).
+  - `F_Loot`: `8` rows, `12` explicit lines.
+- **Edge cases:**
+  - Rarity lookup is strictly cosmetic (`None` is distinct from `Common`) and MUST NOT alter price, loot weights, capacity, or gameplay state digests.
+  - Packed weight adds `+100` rounded up (`items.md`).
+  - Nested containers cannot be transferred into another container.
+  - Legacy 36-slot saves retain existing contents until reopened/modified.
+  - Failed add, split, transfer, or equip swap MUST leave prior container and equipment state bit-identical.
+  - Overdraft transfer or zero-quantity request is rejected without side effects.
+- **Track H parity notes (tests, walks, oracle evidence):**
+  - Receipts: `items.json` (`243` items, `87` equipment joins), `stores.json`, `accessories.json`, `rarity.json`.
+  - Walks/tests: walk `storage` (frame `short`, digest `4ed2071105e259e9`), walk `wardrobe` (frame `outfit`, digest `a86073da5ab6cfdf`), `hyper_play::tests::authored_storage_preserves_stack_and_loot_is_seeded`, `hyper_play::rarity::mounted_rarity_is_optional_and_cosmetic`, `foreplay-rpg::hyper_items` unit tests.
+  - Oracle evidence: **none** (0 Windows UE 5.8 runs captured).
+- **Track F/X replacement notes (if Convergence changes it):**
+  - `foreplay-sim` replaces `PlayState` `BTreeMap<String, _>` and `Vec<ItemStack>` cloning with dense `ItemDefId(u32)`, `ItemActionMask(u64)`, fixed-point milligrams `weight_mg: u32`, dirty-flag change detection, and `foreplay-rpg::spatial_grid::SpatialGridInventory` where multi-cell grids are used.
+  - Track F/X may populate rarity tiers and loot tables with Fernbank-owned data (recorded as divergence, never Track H parity).
+- **Open questions:**
+  - Concurrent multi-player container access and abnormal disconnect rollback semantics (audit row 19 remaining).
+  - Exact behavior of the unexercised subset of the 40 `ItemAction.*` tags.
+  - Whether `ItemAllocator` 480 s allocation / 600 s reset graph branches are enabled in any uninspected map, and exact per-chest quality-to-`F_Loot` mapping.
+  - Full 15-slot `E_Equipment_Slots` + two-handed/offhand + leader-pose interaction matrix under Windows oracle.
+
+---
+
+### 2. Crafting (queues, reservations, station storage, cancellation/refunds) (audit rows 22, 25; source packages `Content/Hyper/Core/Crafting`, `Content/Hyper/Crafting`, `Content/Hyper/Core/UnlockSystem`, `AC_Crafting_Abstract`, `CH_GDS-C`, `F_Crafting_Recipe`)
+
+- **Inputs:**
+  - Player/agent commands: `CraftEnqueue { station: Option<Entity>, recipe: RecipeId, quantity: OrderQty }`, `CraftCancel { station: Option<Entity>, job_index: u8 }`, `StationTogglePower { station: Entity, lit: bool }`, `StationAddFuel { station: Entity, slot }`, `LearnRecipe { lesson_slot }`.
+  - `OrderQty`: `One | Five | Ten | All | Custom(u16)` (matching selector `511` and `AC_Crafting` actions).
+  - Fixed-step clock tick (`SimTick` at 120 Hz).
+- **Events / messages:**
+  - Command queue: `CraftRequest`, `CraftCancelRequest`, `FuelIgniteRequest`, `LearnRecipeRequest`.
+  - Emitted outcomes: `CraftJobQueued`, `CraftBatchCompleted { station, recipe, output_item, qty, xp }`, `CraftBlocked { station, retry_at_tick }`, `CraftCancelled { station, refunded_batches, refunded_items }`, `FuelConsumed { station, remaining_ticks }`, `RecipeUnlocked { entity, recipe }`, `CraftRejected { reason }`.
+- **State / components:**
+  - `CraftQueue`: `max_slots: u8` (`4` personal from `CH_GDS-C` override, `6` station from `AC_Crafting_Abstract`), `jobs: SmallVec<[CraftJob; 6]>`, `blocked_retry_tick: Option<SimTick>`.
+  - `CraftJob`: `recipe: RecipeId(u32)`, `remaining_batches: u16`, `elapsed_ticks: u32`, `duration_ticks: u32`, `reserved_inputs: SmallVec<[ReservedStack; 4]>` (populated for station orders; empty for carried/personal orders).
+  - `StationStorage`: `InventoryContainer` (`InventoryTypes.CraftingStations`) holding station inputs and finished outputs, plus `station_type: StationTagId(u16)`.
+  - `FuelBurner`: `lit: bool`, `remaining_burn_ticks: u32`, `requires_fuel: bool`.
+  - `RecipeKnowledge`: dense bitset over `RecipeId(u32)` initialized from `known_by_default`.
+- **State transitions:**
+  - **Eligibility check:** recipe must be known in `RecipeKnowledge`, have a resolvable positive output (111 of 116 rows), and match `station_type` (empty station list = portable; any single matching station tag suffices). Queue must have a free slot (`jobs.len() < max_slots`) and `batch_count <= recipe.max_queue_stack` (default `5`).
+  - **Enqueue (carried vs station):**
+    - *Station order:* immediately reserve exact required ingredient units from station/player input storage into `job.reserved_inputs` (preserving perishable `age_ticks` on reserved food). Reject atomically if inputs are insufficient.
+    - *Carried (personal) order:* validate inputs exist at enqueue, but **debit inputs at batch completion** (matching `items.md` / `queue.rs`).
+  - **Advancement (head-only):** only `jobs[0]` advances. If station requires fuel and `!FuelBurner.lit` (or `remaining_burn_ticks == 0` and no fuel available to auto-ignite), work pauses without losing `elapsed_ticks`. Lit fuel stations continue burning `remaining_burn_ticks` even when the queue is idle.
+  - **Fuel ignition:** logs / coal = `60 s` (`7,200 ticks`), planks = `35 s` (`4,200 ticks`), sticks = `15 s` (`1,800 ticks`).
+  - **Batch completion & blocked output:** when `elapsed_ticks >= duration_ticks`:
+    - Attempt to deliver `output_qty` into `StationStorage` (or player bag for carried craft).
+    - If output storage cannot fit the batch, mark `blocked_retry_tick = Some(now + 120)` (`1 s` retry at 120 Hz) and retain the batch without consuming/losing progress.
+    - On delivery success: grant recipe `XP` at delivery time, decrement `remaining_batches`, reset `elapsed_ticks = 0` (or pop `jobs[0]` when `remaining_batches == 0`).
+  - **Cancellation & refund:** cancelling a job refunds **only unfinished batches** from `reserved_inputs` (preserving original freshness/age) back to inventory; already-delivered batches and their XP are untouched.
+  - **Recipe unlock (`UnlockSystem`):** consuming a zero-input lesson item (`ItemAction.Learn` + `RecipeAttributes.WhichItemtolearn`) unlocks the target recipe and consumes 1 lesson unit **only if** the recipe was previously unknown and resolves to a valid output recipe.
+- **Data schemas / tables:**
+  - `F_Crafting_Recipe` (`items.json`, `ue_hyper_items.py`, `ue_hyper_queue.py`, `ue_hyper_fuel.py`): **116** rows (`111` craftable, `4` zero-input lessons, `1` missing output `Sprinkler`), `216` ingredient lines, default duration `5 s` (`600 ticks`), default max queue stack `5`.
+  - Stations: `119` station refs across `12` types; `9` station classes on placed components (`97` links); `19` player-inventory refs; `3` links to `2` station types without confirmed components.
+- **Edge cases:**
+  - Partial batch reload: saving mid-queue after 1 batch delivers and reloading must restore remaining batches and refund only unfinished work on cancel.
+  - `Sprinkler` recipe has no output item and no teaching row — must fail validation cleanly on craft/learn rather than panicking or granting a phantom item.
+  - Lesson targeting an already-known recipe or an item with no output recipe must reject without consuming the lesson item.
+  - Weather shutdown hooks (`fuel.rs`) are out of scope for Wave 1A.
+  - Repair (`121` repair references in `F_Item`) has no active timed repair loop in the supplied graphs.
+- **Track H parity notes (tests, walks, oracle evidence):**
+  - Receipts: `items.json`, `ue_hyper_queue.py`, `ue_hyper_fuel.py`.
+  - Tests/walks: `hyper_play::navigation::production::partial_batch_walk_restores_and_refunds_only_unfinished_work`, walk `scholar` (frame `learned`, digest `bbbff56b8e6911d5`), `foreplay-rpg::hyper_items` crafting/lesson tests.
+  - Oracle evidence: **none** (0 Windows UE 5.8 runs captured).
+- **Track F/X replacement notes (if Convergence changes it):**
+  - Replace per-tick polling of every station with an absolute-tick timer wheel (`NextCraftEventAt(SimTick)`) and per-station `CraftQueue` ECS components (enabling concurrent multi-station crafting instead of Hyper's current single live campaign queue).
+- **Open questions:**
+  - Exact UE 100 Hz float callback vs 120 Hz tick boundary rounding for non-integer recipe durations.
+  - Authoritative UE blocked-output retry cadence (`1 s` is currently a local Foreplay policy).
+  - Multi-station simultaneous queues vs single active campaign queue.
+  - Missing `Sprinkler` item/unlock/route and `Factory.Research.*` (20 tags, no populated DataTable).
+
+---
+
+### 3. Building snap sockets (audit rows 42, 43; source packages `Content/Hyper/Core/BuildingSystem`, `Content/Hyper/BuildingSystem`, `Content/Hyper/Environment_Building`, `AC_CH_BuildingSystem_Base`, `BP_Buildable_Base`, `DT_Buildables`)
+
+- **Inputs:**
+  - Enhanced Input actions (11): `IA_SpawnBuildable`, `IA_StopBuildMode`, `IA_AddSplinePoint`, `IA_ElevateGhost`, `IA_ElevateGhostDown`, `IA_RotateGhostUp`, `IA_RotateGhostDown`, `IA_OverrideToNoSnapping`, `IA_TryRepair`, `IA_OpenRadialMenu`, `IA_CloseRadialMenu`.
+  - Commands: `EnterBuildMode { buildable: BuildSpecId }`, `ExitBuildMode`, `UpdateGhostAim { ray_origin, ray_dir }`, `RotateGhost { steps: i8 }`, `ElevateGhost { delta_cm: f32 }`, `ToggleSnapOverride(bool)`, `ConfirmPlacement`, `AddSplinePoint`, `ContributeResources { piece, add_all }`, `RepairPiece { piece }`, `UpgradePiece { piece }`, `DismantlePiece { piece }`.
+- **Events / messages:**
+  - Command queue: `BuildCommand`.
+  - Emitted outcomes: `GhostUpdated { transform, snapped_socket: Option<SocketRef>, valid, reject_reason }`, `BuildablePlaced { entity, spec, transform, finished }`, `BuildResourcesAdded { entity, remaining_cost }`, `BuildableFinished { entity }`, `BuildableRepaired { entity, durability }`, `BuildableUpgraded { entity, new_spec }`, `BuildableDismantled { entity, refunded_items }`.
+- **State / components:**
+  - `BuildModeState` (per builder entity): `active: bool`, `selected_spec: Option<BuildSpecId(u32)>`, `ghost_transform: Transform`, `snapped_socket: Option<(Entity, SocketIndex)>`, `snap_override_disabled: bool` (`Override_to_no_snapping`), `rotation_step: i16`, `elevation_offset_m: f32`, `can_build: bool`, `active_spline_points: Vec<Vec3>`.
+  - `BuildPiece`: `spec: BuildSpecId(u32)`, `tier: BuildableTier`, `modular_type: BuildableModularType`, `state: BuildLifecycle` (`Ghost | UnderConstruction | Finished | Destructed`), `durability: f32`, `max_durability: f32`, `extensions_built: u8`, `remaining_cost: SmallVec<[(ItemDefId, u16); 6]>`, `dont_save: bool`.
+  - `SnapSocketSet`: immutable handle to `BuildSpec`'s `F_Socket_Transforms` (local socket transforms + `Accepted_Snapping_Tags` bitmask) plus runtime occupancy bitmask (`u32`/`u64`) recomputed only when a neighbor piece is placed/destroyed (`DirtySockets`).
+  - `BuildableUnlocks`: dense bitset over `BuildSpecId(u32)`.
+- **State transitions:**
+  - **Trace & candidate resolution (`Trace_Build_Distance = 1000 cm` / `10.0 m`):** cast along `spec.trace_channel`. If `!snap_override_disabled`, query spatial index for nearby `BuildPiece` sockets whose `Accepted_Snapping_Tags` match `spec.modular_type` / snap tag and select the nearest valid unoccupied socket within snap capture radius; apply `F_Socket_Transforms` + allowed `rotate_while_snapped` rotation steps.
+  - **Validity checks (`CanBuild`):**
+    1. If `spec.snap_only` (`CanonlybebuildatSnappingPoint`), require `snapped_socket.is_some()`.
+    2. Surface slope within `[spec.min_angle, spec.max_angle]` (and `align_to_normal` if flagged).
+    3. Footprint support check (`Check_If_Building_Is_Floating` / foundation & ceiling placement rules; `Max_Foundation_Extension_Height` / `MaxBuildHeight`).
+    4. Overlap check (`Check_For_Overlap` / `precision_overlap`), respecting `avoid_child`.
+    5. Unlock check (`Is Buildable Unlocked`) and build count cap (`256` in current Foreplay adapter).
+  - **Placement (`Spawn_Buildable`):**
+    - If `Global_Direct_Placement_Mode` or `spec.direct_placement`: debit full `RequiredResourcestoBuild` atomically and spawn `Finished`.
+    - Otherwise spawn `UnderConstruction` ghost; interacting ("Try Add Resource") with `Global_Add_All_Available_Resources_On_Interact = true` contributes available matching items until `remaining_cost` is empty, then transitions to `Finished` (`Set Buildable To Finished`).
+  - **Spline build mode (`IsaSplineBuilding`):** add control points up to `MaxSplineBuildingLength`, compute segment count/length (`BP_Spline_Base`: `Calculate Required Spline Sections`), scale cost by segments, and commit spline pieces.
+  - **Repair / Upgrade / Dismantle:**
+    - *Repair:* if `spec.can_be_repaired && durability < max_durability`, debit repair materials scaled by `repair_factor` and restore durability.
+    - *Upgrade:* if `spec.can_be_upgraded`, validate upgrade row cost and swap `spec` + `tier` + `max_durability` while preserving sockets.
+    - *Dismantle:* refuse if piece is a live crafting station/container with active stock or reservations (`reclaim.rs` guards); otherwise compute deterministic per-unit refunds (seeded from blueprint + transform), credit bag, clear parent socket occupancy, and despawn.
+- **Data schemas / tables:**
+  - `DT_Buildables` (`building.json`, `scripts/ue_hyper_build.py`): **32** rows (`30` costed across `55` cost lines in `foreplay-rpg::hyper_items`, `29` distinct meshes, `1` spline `Defence_Wooden_Wall`, `2` steep-surface, `31` repairable, all `32` `snap_only = false`).
+  - `F_Buildable_Info`: **46** source fields (currently only **13** extracted in `building.json`; missing socket tags/transforms, upgrade row, extension rules, categories, and spline parameters).
+  - Enums: `E_Buildable_Tiers` (`5`: Thatch, Wooden, Stone, None, Metal); `E_Buildable_Modular_Type` (`25`: Foundation, Foundation_Triangle, Extension, Wall, Window/Door frames, slopes, ceilings, roofs, stairs, railing, door/window, defence lock/wall/gate parts, …); `E_Buildable_Categories` (`19`); `Tags_BuildingSystem.ini` (`6`: Build, Cancel Upgrade, Destroy, Repair, Rotate, Upgrade).
+  - `Accepted_Snapping_Tags` on `BP_Buildable_Base`: `Foundation`, `Wall`, `Ceiling`, `Door`, `Window`, `Ramp`, `Stairs`, `Roof_Slope`, `Lock`, `Foundation_Triangle`, `Roof_Slope_Half`, `Wall_Slope`, etc.
+- **Edge cases:**
+  - All 32 currently shipped `DT_Buildables` rows have `snap_only = false`, so free placement works for all 32; snap sockets MUST still be schema-ready for modular pieces and `F_Socket_Transforms` extraction.
+  - Dismantling a station or chest with active craft reservations or stored items MUST be blocked (or explicitly drained) so items are never silently destroyed.
+  - Refund determinism: partial/random reclaim rolls must be seeded from `(spec_id, quantized_transform)` so replay and save/load stay deterministic.
+  - Steep-surface pieces (`2` rows, e.g., `Torch_Wall`) allow vertical/wall normals rather than floor-only slope limits.
+- **Track H parity notes (tests, walks, oracle evidence):**
+  - Receipts: `building.json` (`foreplay.hyper_building/1`), `scene/mesh-bounds.json`.
+  - Existing Rust: `hyper_play/construction.rs`, `surfaces.rs` (2 m straight/bowed spline preset), `reclaim.rs`; walk `builder`.
+  - Extraction gap: `ue_hyper_build.py` must be extended from 13 to all 46 `F_Buildable_Info` fields plus `BP_Buildable_Base` `F_Socket_Transforms` before full socket parity can be tested.
+  - Oracle evidence: **none** (0 Windows UE 5.8 runs captured).
+- **Track F/X replacement notes (if Convergence changes it):**
+  - Reuse and extend `foreplay-rpg::building_survival::{BuildGridGraph, SnapSlot}` with structural stability/collapse propagation and dirty-cell socket recomputation (`Changed<BuildPiece>`) for Fernbank / Convergence. Record stability collapse as a Track F/X divergence unless present in Hyper.
+- **Open questions:**
+  - Exact socket capture radius, priority tie-breaking when multiple sockets fall under the trace ray, and `rotate_while_snapped` step angles in `AC_CH_BuildingSystem_Base` Blueprint graphs.
+  - Full 46-field extraction of `DT_Buildables` and `F_Socket_Transforms` from `BP_Buildable_Base` child classes.
+  - Exact repair timer cadence and upgrade/extension chain rules under Windows oracle.
+
+---
+
+### 4. Stat modifiers (audit rows 9, 11, 15, 16; source packages `Content/Hyper/Core/Attribute_System`, `Content/Hyper/Attribute_System`, `Content/Hyper/Core/Equipment_Manager`, `Content/Hyper/Core/AttachmentSystem`, `Content/Hyper/Core/Level_Manager`, `AC_CH_Attribute_Manager_Base` (104), `DA_SkillAttributeScalingDefault` (138), `DT_Attribute_State_Effects` (246), `AC_PS_LevelManager` (1910))
+
+- **Inputs:**
+  - Modifier sources:
+    1. Base CDO values (`AC_CH_Attribute_Manager_Base` 104: 61 persistent attributes).
+    2. Active `F_State_Effects` (`AssignedAttributes`, multiplicative `speed`, per-meter `[consumption, regeneration]` deltas).
+    3. Equipped items (`F_Equipment::AssignedAttributes` across 87 rows) and weapon attachments (`BFL_WeaponAttachment::Combines the assigned attributes from the equipment with its attachments`, `F_Weapon_Attachment::AssignedAttributes`).
+    4. Ammo modifiers (`F_Ammo` added damage attributes across 10 rows).
+    5. Skill-level scaling curves (`DA_SkillAttributeScalingDefault` 138: 4 curves, 8 keys; `AC_PS_LevelManager` 1910: 29 `Skill.*` tracks, 98 intervals).
+    6. Consumables (`60` consumables, `133` item attribute changes in `survival.json`).
+- **Events / messages:**
+  - Command/event queue: `ModifierAdded { entity, handle, source, attr, op, value }`, `ModifierRemoved { entity, handle }`, `XpGained { entity, skill, amount }`, `EquipmentChanged`, `AttachmentChanged`, `EffectAdded`, `EffectRemoved`.
+  - Emitted outcomes: `AttributesRecomputed { entity, dirty_attr_mask }`, `LevelUp { entity, skill, old_level, new_level, points_granted }`.
+- **State / components:**
+  - `AttributeBlock` (dense array indexed by interned `AttrId(u16)`, reusing/adapting `foreplay-abilities::{AttributeValue, AttributeSet, ModifierOp}`): stores `base: f32`, `current: f32`, `dirty: bool`.
+  - `ActiveModifiers`: flat `SmallVec`/`Vec<ModifierEntry>` with `{ handle: ModifierHandle(u32), source: ModifierSource, attr: AttrId(u16), op: ModifierOp, value: f32 }`.
+  - `DerivedCombatStats` / `DerivedMovementSpeed`: cached derived outputs recomputed **only** when `AttributeBlock.dirty` is set (zero per-tick polling).
+  - `SkillProgress` (`Level_Manager`): 29 `Skill.*` tracks (`level: u8` 1..=99, `xp: u32`), 3 point pools (`[1, 1, 1]` increment per level).
+- **State transitions:**
+  - **Dirty-flag recomputation:** adding/removing equipment, attachments, state effects, or levelling a skill sets `dirty_attr_mask` for affected `AttrId`s. Once per tick (in the stat phase, before survival/movement/combat read derived values), recompute only dirty attributes:
+    - `effective = (base + sum(Additive)) * product(Multiplicative)` (with explicit `Override` precedence if present, then clamp to `[min, max]`).
+    - Movement speed multiplier is the exact **product** of all active state-effect `speed` factors (`survival.rs`).
+    - Per-meter net rate is `base_regen - base_consumption + sum(effect_regen_deltas) - sum(effect_consumption_deltas)`.
+    - Negative health pulses scale by active exposure multiplier (`survival.rs`).
+  - **Skill scaling:** when `XpGained` crosses one or more of the 98 level thresholds (`50`, `68`, `107`, `130`, …), carry overflow across levels, cap at level 99, grant point pool increments, evaluate `DA_SkillAttributeScalingDefault` curves, and mark dependent `AttrId`s dirty.
+  - **Attachment aggregation:** when an attachment is added/removed on an equipped weapon, re-aggregate `equipment.assigned_attributes + sum(attachment.assigned_attributes)` and mark affected combat `AttrId`s dirty.
+- **Data schemas / tables:**
+  - `AC_CH_Attribute_Manager_Base` (104): **61** `Persistent Attributes` (maxima for vitals, consumption/regeneration rates, armor, armor penetration, stun damage, base damage, critical strike chance/multiplier, maximum shield, food/hydration stamina multipliers, `.Downed` / `Health On Revive` variants, and **28** `Skill.*` entries).
+  - `AC_PS_LevelManager` (1910): **29** `Skill.*` tracks (adds `Skill.Melee` to abstract's 28), `98` intervals, `3` point pools, `4` placed XP pickups (`progress.json`); CDO XP factors (`Ranged/Melee/Ability/Lockpick = 2.0`).
+  - `DA_SkillAttributeScalingDefault` (138, `skill-scaling.json`): `4` curves, `8` keys.
+  - `Attribute.Persistent.Combat.*` tags: Generic (`Base Damage`, `Armor`, `Armor Penetration Damage`, `Critical Strike Chance/Multiplier`, `Stun Damage`, `Time Between Attacks`), Ranged (`Aiming FOV`, `Range`, `Max Rounds In Magazine`, `Recoil.*`, `Spray.*`, `Projectile.*`, `Lose Lock Distance`), Crosshair (`Spread.*`).
+- **Edge cases:**
+  - **Skill count discrepancy:** `AC_PS_LevelManager` defines 29 `Skill.*` tracks (including `Skill.Melee`), whereas `AC_CH_Attribute_Manager_Base` CDO has 28 `Skill.*` persistent attributes. Schema must map both cleanly by `SkillId(u16)` without panicking on `Skill.Melee`.
+  - **No NaN / Inf:** all modifier inputs and recomputed values must pass finite validation; division-by-zero or negative maxima clamp cleanly.
+  - **Max-change clamping:** reducing a `Maximum *` attribute (e.g., unequipping a max-health/weight-granting accessory) must clamp or flag over-cap state deterministically without corrupting inventory or vitals.
+  - **Level cap overflow:** XP at level 99 clamps at final threshold without double-granting skill points.
+- **Track H parity notes (tests, walks, oracle evidence):**
+  - Receipts: `survival.json`, `progress.json`, `skill-scaling.json`, `items.json`.
+  - Tests/walks: `hyper_play::tests::authored_survival_rates_and_status_pads`, `hyper::session::level_clock::player_level_clock_marker_checkpoint_and_old_tape`, walks `progression_tour`, `infirmary_tour`.
+  - Note: `scripts/ue_hyper_items.py` currently deny-lists `weapon|ammo|damage|attack|reload|fire|shoot`, so combat stat rows in `DT_Equipment`/`F_Ammo` are not yet publicly normalized.
+  - Oracle evidence: **none** (0 Windows UE 5.8 runs captured).
+- **Track F/X replacement notes (if Convergence changes it):**
+  - Extend `foreplay-abilities::AttributeSet` with interned `AttrId(u16)` and bitset dirty masks instead of creating a parallel GAS/attribute crate; keep `foreplay-rpg::perks_upgrades::GearAttributeMapping` aligned via adapter.
+- **Open questions:**
+  - Exact stacking and precedence rules when multiple concurrent modifiers (equipment + attachment + state effect + skill curve) target the same attribute.
+  - Whether all 61 persistent attributes enter the Wave 1B `foreplay-sim` slice or only the survival + equipment + skill-scaling subset first.
+  - Authoritative XP factor application (`2.0` on Ranged/Melee/Ability/Lockpick) and external bonus providers under Windows oracle.
+  - `Items.Attachment.*` count discrepancy (`37` in audit vs `50` leaves in `deep_uasset_scrape.json`).
+
+---
+
+### 5. Survival vitals (audit rows 9, 10, 4; source packages `Content/Hyper/Core/Attribute_System`, `Content/Hyper/Attribute_System`, `Content/Hyper/Core/ActorHealth`, `Content/Hyper/ActorHealth`, `Content/Hyper/Core/SwimmingSystem`, `AC_CH_Attribute_Manager_Base` (104), `BP_State_Effect` (106), `DT_Attribute_State_Effects` (246), `LI_Attributes` (136), `AC_Actor_Health_Abstract` (211), `LI_ActorHealth` (100))
+
+- **Inputs:**
+  - Fixed-step clock tick (`SimTick` at 120 Hz).
+  - External events: `ConsumeItem { entity, item }`, `ApplyEffectPad { entity, effect }`, `RemoveEffectPad { entity, effect }`, `DamageEvent { entity, amount, source }`, `HealEvent { entity, amount }`, `WaterStateChanged { entity, in_water, underwater }`, `ExposureChanged { entity, factor }`.
+- **Events / messages:**
+  - Command/event queue: `VitalDelta`, `StatusApply`, `StatusRemove`, `DamageEvent`, `HealEvent`.
+  - Emitted outcomes: `ThresholdCrossed { entity, meter, band: Normal | Low | Zero }`, `EffectAdded { entity, effect, deadline_tick }`, `EffectRemoved { entity, effect, reason: Expired | Cancelled | Remedy | Threshold }`, `EffectPulseFired { entity, effect, delta }`, `HealthZero { entity }`.
+- **State / components:**
+  - `SurvivalMeters` (dense fixed array):
+    - 8 decoded non-persistent attributes from `AC_CH_Attribute_Manager_Base` (104): `Energy`, `Food`, `Hydration`, `Mana`, `Oxygen`, `Stamina`, `Shield`, `Weight`.
+    - Plus derived `Health` meter (backed by `Maximum Health` persistent attribute + effects/scaling; see discrepancy below).
+    - Per-meter threshold band bitset (`low_mask: u16`, `zero_mask: u16`) for dirty-flag threshold edge detection.
+  - `ActiveStatusEffects`: bitset `active_mask: u64` (covers all 32 `DT_Attribute_State_Effects` rows) + compact active entries `{ effect_id: EffectId(u16), age_ticks: u32, next_pulse_tick: Option<SimTick>, expire_tick: Option<SimTick> }`.
+  - `RecoveryRngState`: `{ activation_count: u64, policy_sig: u64 }` (counter-based SplitMix64 for Bleeding auto-recovery, independent of rendering).
+  - `ActorHealth` (for world props/exhibits, `AC_Actor_Health_Abstract` 211): `{ current: f32, max: f32 }` (CDO defaults `100.0 / 100.0`).
+- **State transitions (per 120 Hz tick, fixed phase order):**
+  1. **Apply incoming commands/events** (consumables, status pads, damage/heal, swimming state).
+     - Consumables apply immediate meter deltas and add/remove authored effects.
+     - Activating an effect cancels all effects listed in `Onactivatedremovetheseeffects` (`cancels`).
+     - Removing an **active** effect activates its `Onremovedactivatetheseeffects` (`successor`, e.g., `Wet -> Damp`). Removing an absent effect is a strict no-op.
+  2. **Integrate continuous meter rates:** advance each meter by `(effective_regen - effective_consumption) / 120.0`, clamping to `[0.0, effective_max]`.
+     - Swimming oxygen: starts at `100.0`, drains `4.0 / s` while underwater, regenerates `30.0 / s` in air.
+  3. **Process scheduled pulses & expirations (coincident-tick rule):**
+     - For any active effect with `next_pulse_tick == Some(now)`: apply signed pulse delta (negative health pulses scale by exposure; Bleeding = `-2.0` Health per `5 s` / `600 ticks`; empty oxygen = `-4.0` Health/s). Advance `next_pulse_tick += period_ticks`.
+     - **After** pulses on tick `now`, expire any effect with `expire_tick == Some(now)`, firing its successor if any.
+  4. **Auto-recovery (Bleeding only):** of the 32 populated `F_State_Effects` rows, only `Bleeding` enables auto-recovery. On application (including reapplication), draw from SplitMix64(counter): if `< 0.75`, set `expire_tick = now + 1,200` (`10 s`), else `now + 14,400` (`120 s`). On save-load, a persisted remaining deadline overrides a fresh draw. (`Infected` has a fallback field, but its enabling flag is unset.)
+  5. **Evaluate threshold crossings:** compare each meter against `Attribute Low Range Threshold` (`Energy`, `Food` = `5`; `Health`, `Hydration`, `Mana`, `Oxygen`, `Stamina` = `10`) and `0`. Crossing downward into Low or Zero adds the mapped low/zero state effect; crossing upward removes it. Removing an effect that alters max/rates can re-cross thresholds in the same tick.
+  6. **ActorHealth (`AC_Actor_Health`):** `DamageEvent` decrements `current` clamped to `0`; crossing to `0` emits `HealthZero`.
+- **Data schemas / tables:**
+  - `survival.json` (`scripts/ue_hyper_survival.py`): `8` meters, `32` `F_State_Effects` rows (from `DT_Attribute_State_Effects` 246; composite `DT_Status_Effects` 247), `60` consumables, `133` item changes, `8` pulses, `16` remove pads, `240` icons.
+  - `recovery.json` (`scripts/ue_hyper_recovery.py`): `Bleeding`, chance `0.75`, early `1,200` ticks (`10 s`), late `14,400` ticks (`120 s`).
+  - `LI_ActorHealth` (100): `4` exhibit counters `[50,100,25]`, `[100,500,50]`, `[500,1000,100]`, `[100,100,25]`.
+- **Edge cases:**
+  - **8 vs 10 non-persistent vitals discrepancy:** audit §4 describes 10 non-persistent vitals including `Health` and `Magic`, whereas the decoded `AC_CH_Attribute_Manager_Base` CDO has 8 (`Energy`, `Food`, `Hydration`, `Mana`, `Oxygen`, `Stamina`, `Shield`, `Weight`), derives `Health` from `Maximum Health`, and has no `Magic` attribute. Track H follows the decoded CDO + derived `Health` until oracle confirmation.
+  - Coincident pulse and expiry on the exact same tick: **pulse MUST apply before expiry**.
+  - Removing an absent status does nothing and MUST NOT trigger its successor.
+  - Legacy save with an active unscheduled Bleeding status remains unscheduled until reapplication (`survival.md`).
+  - HUD remedy suggestion picks an item in the bag favoring the fewest matched removal categories (presentation policy, not sim state).
+- **Track H parity notes (tests, walks, oracle evidence):**
+  - Receipts: `survival.json`, `recovery.json`.
+  - Tests/walks: `hyper_play::tests::authored_survival_rates_and_status_pads`, `hyper::session::swimming::mounted_pool_crossing_and_exposure`, walk `infirmary_tour` (`LI_Attributes` 136).
+  - Note: `ActorHealth` (row 10) is currently exercised only via the four `LI_ActorHealth` exhibit counters (`hyper_play/avatar.rs`) and swimming oxygen-exhaustion health loss; a general world-prop `ActorHealth` component is not yet ported.
+  - Oracle evidence: **none** (0 Windows UE 5.8 runs captured).
+- **Track F/X replacement notes (if Convergence changes it):**
+  - Do NOT silently replace Hyper's 8-meter + derived `Health` model with `foreplay-rpg::building_survival::SurvivalVitals` (which is deficit-based); any switch to deficit-based vitals is a Track F/X divergence only.
+  - Camera modifiers (`CM_Drunk/Freezing/LowHealth/Poisoned/Stunned/Wet`) and floating damage text remain presentation-only consumers of `EffectAdded`/`DamageEvent`.
+- **Open questions:**
+  - Windows oracle confirmation of `Health`/`Magic`/`Weight` (8 vs 10 vitals) and `Mana` vs `Magic`.
+  - Exact revive/downed flow (`Health On Revive`, `.Downed` attributes) and simultaneous recovery rules when multiple effects/regens interact.
+  - Unreal's random stream vs Foreplay's deterministic SplitMix64 counter for Bleeding auto-recovery.
+
+---
+
+## Schema-Only Domains on Track H (Empty Source Tables)
+
+In the supplied **Hyper GameDev Suite — Core (GDS-C) V5** archive, the
+following domains define Blueprint interfaces, structs, enums, or tag
+vocabularies but ship **zero populated gameplay DataTable rows** or
+abstract-only components. On **Track H**, `foreplay-ir` / `foreplay-sim` MUST
+model their **schemas and empty tables explicitly** (preserving interfaces and
+tag vocabularies) and MUST NOT fabricate gameplay rows or count original
+Foreplay/Wayfarer demos as Hyper parity:
+
+| Domain / System | Audit Row(s) | Empty / Abstract Source Fact | Track H Policy |
+| :--- | :--- | :--- | :--- |
+| **ClassSelection** (& SelectionFlow) | 12 (80) | `BPI_ClassSelection_GameInstance` (880) & `BP_GameInstance_Base` (503) have an empty class definition and **0 class rows**. | Schema-only (`ClassDef` empty table + interface events). `hyper_play/wayfarer/classes.rs` is original Foreplay work, not parity. |
+| **AbilitySystem** | 8 | `DT_Ability_State_Effects` (185) is **empty**; `AC_PC_AbilityManager_Abstract` (183) has unassigned slots `[4,0,0]` + 3 passive and stubbed query functions; 0 placed ability actors. | Schema-only (`AbilityDef` empty table + slot/cast interfaces). Wayfarer `chime` drill is original work, not parity. |
+| **Perks / LoadoutManager** | 17 | `DT_Perks` has **0 rows**; `AC_PC_LoadoutManager_Abstract` index is `-1`; no authored loadout presets. | Schema-only (`F_Loadout` 4-role schema + empty `DT_Perks`). Foreplay's 4-slot wardrobe/hotbar journal is local policy. |
+| **CompanionSystem & NPC Routines** | 34, 35 | `DT_Companions` (292) has **0 rows**; `DT_NPC_Config_Routine_Base` (5554) has **0 rows**; `PDA_RoutineTasks` has no defaults; **0** StateTree/BehaviorTree/BlackboardData assets. | Schema-only (`F_Companion`, `F_NPC_RoutineManagement`, `AC_PC_Companion_Storage_Abstract` 24-slot/6-col schema). Wayfarer `escort` is original work, not parity. |
+| **FarmingSystem** | 44 | `F_Plant` (9-substruct schema) is declared, but `DT_Farmables` has **0 rows**; `AC_CH_Farming_Abstract` is event-only. | Schema-only (`PlantDef` empty table). Wayfarer potato bed (`homestead`) is original work, not parity. |
+| **Fishing** | 45 | `F_Fish` / `E_FishBehaviour` declared, but **no `F_Fish` DataTable** exists among the 25 DataTables and no placed fishing spot. | Schema-only (`FishDef` empty table). Wayfarer angling (`homestead`) is original work, not parity. |
+| **TreeCutting** | 46 | `Content/Hyper/TreeCutting/` contains only `MF_OffsetMask.uasset` (1 MaterialFunction); no tree actor or cutting/regrowth controller. | Schema-only placeholder. Wayfarer willow coppice (`homestead`) is original work, not parity. |
+| **Other empty/abstract tables (reference)** | 6, 21, 25, 75 | `MountSystem` (row 6: abstract predicates return `false`), `Rarity` (row 21: all 243 items `Rarity.None`), `Factory.Research.*` (row 25: no populated research table), `Guild` (row 75: abstract only). | Keep empty/cosmetic/abstract on Track H; populate freely on Track F/X with provenance. |
+
+---
+
+## Migration & Plan Tracking
+
+Add or update the sheet for any subsequent system in the same change that
+starts or materially changes its Rust implementation, and link the migration
+and headless tests from `PLAN.md` §13.
