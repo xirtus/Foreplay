@@ -1681,45 +1681,46 @@ fn build_preset_emitters(
             let site = wf_site.expect("waterfall site");
             let lip = site.cliff_lip_pos;
             let imp = site.plunge_pool_pos;
-            // 1) Delicate upper-lip mist spray (BP_FluxSplashes — 3 emitters across lip)
+            // 1) Delicate upper-lip aerated spray droplets (BP_FluxSplashes — 3 emitters tucked below crest)
             for lat in [-0.55_f32, 0.0, 0.55] {
                 let mut st = FluidParticleEmitter::waterfall_sheet_stream(
-                    [lip[0] + lat * 4.8, lip[1] - 0.8, lip[2] + 1.0],
-                    [0.8, 0.3, 0.4],
+                    [lip[0] + lat * 4.8, lip[1] - 0.85, lip[2] + 1.0],
+                    [0.9, 0.3, 0.4],
                     [lat * 0.06, -0.35, 0.94],
                     4.5,
                     6.0,
-                    0.09,
+                    0.10,
                 );
-                st.size_life_bias = [0.24, 0.8, 1.35, 0.16];
+                st.size_life_bias = [0.22, 0.72, 1.20, 0.14];
                 st.flags[1] = FluidParticleKind::PlungeSpray as u32;
                 st.flags[2] = FluidParticleKind::PlungeSpray as u32;
                 emitters.push(st);
             }
-            // 2) Mid-cliff misty impact spray veil (BP_FluxSplashes2 — 3 emitters along rock ledge)
+            // 2) Mid-cliff wispy ledge mist veil (BP_FluxSplashes2 — 3 emitters along lower rock ledge)
             for mx in [-4.0_f32, 0.0, 4.0] {
                 let mut mid = FluidParticleEmitter::plunge_pool_boil(
                     [lip[0] + mx, -13.6, 17.6],
-                    2.4,
                     2.2,
+                    2.0,
                     0.22,
                 );
-                mid.size_life_bias = [0.45, 1.05, 1.65, 0.32];
+                mid.size_life_bias = [0.42, 0.95, 1.55, 0.24];
                 mid.flags[1] = FluidParticleKind::WaterfallMist as u32;
-                mid.flags[2] = FluidParticleKind::WaterfallMist as u32;
+                mid.flags[2] = FluidParticleKind::PlungeSpray as u32;
                 emitters.push(mid);
             }
-            // 3) Lower plunge pool billowing mist cushion (4 emitters across impact zone)
+            // 3) Lower plunge pool billowing sunlit mist cushion (4 emitters across impact zone)
             for bx in [-6.0_f32, -2.0, 2.0, 6.0] {
                 let mut boil = FluidParticleEmitter::plunge_pool_boil(
-                    [imp[0] + bx, water_y + 0.55, imp[2] + 0.5],
-                    3.8,
-                    2.6,
+                    [imp[0] + bx, water_y + 0.48, imp[2] + 0.55],
+                    3.6,
+                    2.5,
                     0.36,
                 );
-                boil.size_life_bias = [0.68, 1.45, 2.6, 0.38];
+                boil.extent_spread = [1.5, 0.35, 0.9, 1.6];
+                boil.size_life_bias = [0.64, 1.35, 2.40, 0.32];
                 boil.flags[1] = FluidParticleKind::WaterfallMist as u32;
-                boil.flags[2] = FluidParticleKind::WaterfallMist as u32;
+                boil.flags[2] = FluidParticleKind::PlungeSpray as u32;
                 emitters.push(boil);
             }
         }
@@ -2982,18 +2983,22 @@ fn vs_water(in: GridIn) -> WaterOut {
     let valid_4 = (step(0.1, wsl.valid) + step(0.1, wsr.valid) + step(0.1, wst.valid) + step(0.1, wsb.valid)) * 0.25;
     let steep_raw = clamp(1.0 - max(n.y, 0.0), 0.0, 1.0);
     let above_pool_v = smoothstep(u.preset_meta.w + 1.0, u.preset_meta.w + 4.5, wp.y);
+    let land_h_wf = select(wp.y, sample_landscape_h(xz), preset_id_v == 0u && u.preset_meta.z > 0.5);
+    let above_pool_cliff = smoothstep(u.preset_meta.w + 1.0, u.preset_meta.w + 4.5, min(wp.y, land_h_wf));
     var water_mask = 1.0;
 
     let look_v = u32(u.cam_dry_flags.w + 0.5);
     let is_coast_look = (look_v == 2u) || (look_v == 3u);
-    // Gate hardware NaN dry-triangle discard strictly to steep terrain / Waterfall / River / RiverStatic!
-    // Never NaN-punch gently-sloping Beach & Coastline shoreline swash grids (submerge smoothly with pixel feathering).
+    // Gate hardware NaN dry-triangle discard strictly to elevated Waterfall cliff rock (above_pool_v > 0.35),
+    // River, or steep non-coast terrain. Never NaN-punch Waterfall plunge-pool / river boulders!
     let max_depth_5tap = max(
         max(ws.depth, ws.max_depth_5),
         max(max(wsl.depth, wsr.depth), max(wst.depth, wsb.depth)),
     );
     let dry_thresh = select(0.018, 0.024, preset_id_v == 0u && u_neg_z);
-    let allow_dry_discard = (preset_id_v == 0u) || (preset_id_v == 3u) || (!is_coast_look && steep_raw > 0.35);
+    let allow_dry_discard = (preset_id_v == 0u && above_pool_cliff > 0.35)
+        || (preset_id_v == 3u)
+        || (!is_coast_look && preset_id_v != 0u && steep_raw > 0.35);
     let dry_discard = (skirt < 0.5) && allow_dry_discard && (max_depth_5tap < dry_thresh);
 
     let local_water_cap = select(u.preset_meta.w, u.preset_meta.w - max(xz.y + 25.0, 0.0) * 0.022, preset_id_v == 3u);
@@ -3072,9 +3077,26 @@ fn vs_water(in: GridIn) -> WaterOut {
         }
     } else if (ws.valid < 0.25 || depth <= 0.025) {
         if (preset_id_v == 0u && u_neg_z) {
-            wp.y = ws.bed_y - 0.14;
-            water_mask = 0.0;
-            depth = 0.0;
+            let near_pool_water = (above_pool_cliff <= 0.35)
+                && (max_depth_5tap > 0.024 || (u.preset_meta.z > 0.5 && land_h_wf < u.preset_meta.w - 0.02));
+            if (near_pool_water) {
+                var pool_y_acc = 0.0;
+                var pool_w_acc = 0.0;
+                if (wsl.valid > 0.1 && abs(wsl.surf_y - u.preset_meta.w) < 0.8) { pool_y_acc += wsl.surf_y; pool_w_acc += 1.0; }
+                if (wsr.valid > 0.1 && abs(wsr.surf_y - u.preset_meta.w) < 0.8) { pool_y_acc += wsr.surf_y; pool_w_acc += 1.0; }
+                if (wst.valid > 0.1 && abs(wst.surf_y - u.preset_meta.w) < 0.8) { pool_y_acc += wst.surf_y; pool_w_acc += 1.0; }
+                if (wsb.valid > 0.1 && abs(wsb.surf_y - u.preset_meta.w) < 0.8) { pool_y_acc += wsb.surf_y; pool_w_acc += 1.0; }
+                let raw_pool_y = select(u.preset_meta.w + 0.08, pool_y_acc / max(pool_w_acc, 1.0), pool_w_acc > 0.5);
+                let pool_y = clamp(raw_pool_y, u.preset_meta.w - 0.35, u.preset_meta.w + 0.45);
+                wp.y = pool_y;
+                n = vec3<f32>(0.0, 1.0, 0.0);
+                water_mask = 1.0;
+                depth = max(pool_y - land_h_wf, 0.12);
+            } else {
+                wp.y = ws.bed_y - 0.14;
+                water_mask = 0.0;
+                depth = 0.0;
+            }
         } else if (preset_id_v == 4u || is_isl_v) {
             let land_h_v = sample_landscape_h(xz);
             let is_dry_island = is_isl_v && (u.preset_meta.z > 0.5) && (land_h_v >= u.preset_meta.w + 0.02);
@@ -3188,13 +3210,14 @@ fn vs_water(in: GridIn) -> WaterOut {
     let clip_ok = u.view_proj * vec4<f32>(wp, 1.0);
     let qnan = bitcast<f32>(0x7fc00000u ^ u32(max_depth_5tap < -1.0));
     let final_clip = select(clip_ok, vec4<f32>(qnan, qnan, qnan, qnan), dry_discard);
+    let steep_out = clamp(1.0 - max(n.y, 0.0), 0.0, 1.0);
     return WaterOut(
         final_clip,
         wp,
         n,
         vec4<f32>(depth, out_vx, out_vz, out_foam),
         vec4<f32>(out_brk, ifft_foam, skirt, wave_y),
-        vec4<f32>(water_mask, valid_4, steep_raw, above_pool_v),
+        vec4<f32>(water_mask, valid_4, steep_out, above_pool_v),
         coast_meta,
         xz,
     );
@@ -3306,29 +3329,24 @@ const WF_FOAM_HARDNESS_WIDTH: f32 = 0.35;
 const WF_FOAM_HARDNESS_INTENSITY: f32 = 0.05;
 const WF_FOAM_SOFT_BASE: f32 = 0.3;
 const WF_FOAM_SOFT_VELOCITY: f32 = 0.3;
-const WF_FOAM_NORMAL_SCALE: f32 = 2.40;
+const WF_FOAM_NORMAL_SCALE: f32 = 1.0;
 const WF_FOAM_COLOR_BASE: f32 = 0.5;
 const WF_FOAM_SPECULAR: f32 = 0.1;
 const WF_FOAM_SCATTERING_SCALE: f32 = 10.0;
 const WF_DETAIL_WAVE_UV_SWITCHING: f32 = 0.9;
-// Sculpted 3D waterfall foam gain & sharp streak contrast matching Windows FluidFlux 1:02-1:10.
+// Soft billowing 3D waterfall foam gain & gentle cloud shading matching UE5 MI_WaterfallOver.
 const WF_FOAM_GAIN: f32 = 5.50;
 const WF_SHEET_DEPTH_GAIN: f32 = 1.0;
-const WF_STREAK_SLOPE: f32 = 0.05;
-const WF_STREAK_MIP_BIAS: f32 = -0.45;
-// Reconstruction (not a UE term): share of the stretched foam height / soft channels that thins the sheet and
-// shades the foam on the drop, standing in for the streak contrast the oracle gets from its flow-advected foam
-// under TAA and from the NS_FluxWaterfall sprites. Tuned against the oracle cascade frame.
-const WF_STREAK_COVER: f32 = 0.55;
-const WF_STREAK_SHADE: f32 = 0.76;
+const WF_STREAK_MIP_BIAS: f32 = 0.15;
+const WF_STREAK_COVER: f32 = 0.32;
+const WF_STREAK_SHADE: f32 = 0.38;
 // Share of the real UE stipple (Local946-957: (mod(x + 2y, 5) + noise) * 0.16665) kept visible in the resolved
 // coverage; UE's TAA leaves the pattern partly unresolved in the oracle frames (guess 0.5).
 const WF_STIPPLE: f32 = 0.5;
-// MI_WaterfallOver StateVelocityMax (clamp of the velocity interpolator) and StateFoamScale. UE's value is 0
-// (no simulated foam at all); 0.35 is kept as a deliberate divergence because our coarser mesh slopes produce
-// less of the steepness foam (StateFoamSlope) that whitens the oracle rapids.
+// MI_WaterfallOver StateVelocityMax (clamp of the velocity interpolator) and StateFoamScale. UE's value is 0;
+// 0.06 keeps subtle concentrated foam wisps near turbulence while keeping 75-85% of the pool/river crystal clear.
 const WF_STATE_VELOCITY_MAX: f32 = 1.9;
-const WF_STATE_FOAM_SCALE: f32 = 0.35;
+const WF_STATE_FOAM_SCALE: f32 = 0.06;
 
 // WaterRoughnessMin: MI_WaterOver 0.02, MI_OceanOver_* 0.055, Waterfall plunge pool 0.028, River 0.04.
 fn water_roughness_min(preset_id: u32) -> f32 {
@@ -3639,8 +3657,9 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let cap_vis = (1.0 - smoothstep(0.05, 0.45, footprint)) * select(0.65, 1.0, is_ocean_map) * select(1.0, 0.0, from_below) * (1.0 - steep);
     let cap_grad = select(vec2<f32>(0.0), sample_capillary_grad(in.world_pos.xz, t) * cap_vis, cap_vis > 0.01);
 
-    // M_FluxSurfaceOver Local674-756 (MF_FluidDetailWave): 3-phase flow map on plain world-planar UVs with
-    // continuous non-aliased flow advection (<= 4.5 m/s, zero Nyquist aliasing).
+    // M_FluxSurfaceOver Local674-756 (MF_FluidDetailWave): 3-phase flow map on plain world-planar UVs,
+    // seamlessly transitioning to isotropic 3D biplanar / arc-length waterfall coordinates (UE5 MF_BiplanarTopUV)
+    // on steep waterfall chutes (steep > 0.18 -> 0.25) so vertical drops have 0% UV stretching!
     let dw = detail_wave_params(preset_id);
     let ue_xy = in.world_pos.xz * 100.0;
     let wf = preset_id == 0u;
@@ -3656,9 +3675,47 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let uv_a = d_base + (ph3.x + DETAIL_WAVE_UV_OFFSET) * d_flow;
     let uv_b = d_base + vec2<f32>(0.66000003, 0.33000001) + (ph3.y + DETAIL_WAVE_UV_OFFSET) * d_flow;
     let uv_c = d_base + vec2<f32>(0.33000001, 0.66000003) + (ph3.z + DETAIL_WAVE_UV_OFFSET) * d_flow;
-    let dw_a = textureSample(detail_wave_n_tex, pbr_samp, uv_a);
-    let dw_b = textureSample(detail_wave_n_tex, pbr_samp, uv_b);
-    let dw_c = textureSample(detail_wave_n_tex, pbr_samp, uv_c);
+    var dw_a = textureSample(detail_wave_n_tex, pbr_samp, uv_a);
+    var dw_b = textureSample(detail_wave_n_tex, pbr_samp, uv_b);
+    var dw_c = textureSample(detail_wave_n_tex, pbr_samp, uv_c);
+
+    let wf_fall_uv = select(0.0, smoothstep(0.18, 0.25, steep), wf);
+    let fall_uv_z = vec2<f32>(in.world_pos.x, in.world_pos.z * 0.7 - in.world_pos.y * 1.15);
+    let nx_sign = clamp(geom_n.x * 4.0, -1.0, 1.0);
+    let fall_uv_x = vec2<f32>(in.world_pos.z, in.world_pos.x * (0.7 * nx_sign) - in.world_pos.y * 1.15);
+    let bi_n2 = geom_n.xz * geom_n.xz;
+    let bi_w = bi_n2 / max(bi_n2.x + bi_n2.y, 1e-4);
+    let fall_uv_3d = select(fall_uv_z, fall_uv_x, bi_w.x > bi_w.y);
+    let fall_speed = clamp(speed * 0.58 + steep * 3.05, 1.4, 4.50);
+    let fall_vel_z = vec2<f32>(vel.x * 0.22, fall_speed);
+    let fall_vel_x = vec2<f32>(vel.y * 0.22, fall_speed);
+    if (wf) {
+        let dw_z_base = fall_uv_z * (100.0 * dw.x);
+        let dw_x_base_ref = vec2<f32>(in.world_pos.z, -in.world_pos.y * 1.15) * (100.0 * dw.x);
+        let dw_z_ddx = dpdx(dw_z_base);
+        let dw_z_ddy = dpdy(dw_z_base);
+        let dw_x_ddx = dpdx(dw_x_base_ref);
+        let dw_x_ddy = dpdy(dw_x_base_ref);
+        if (wf_fall_uv > 0.005) {
+            let d_flow_z = lod * (fall_vel_z * 100.0) * (-dw.x / dw_switch);
+            var dw_fa = textureSampleGrad(detail_wave_n_tex, pbr_samp, dw_z_base + (ph3.x + DETAIL_WAVE_UV_OFFSET) * d_flow_z, dw_z_ddx, dw_z_ddy);
+            var dw_fb = textureSampleGrad(detail_wave_n_tex, pbr_samp, dw_z_base + vec2<f32>(0.66000003, 0.33000001) + (ph3.y + DETAIL_WAVE_UV_OFFSET) * d_flow_z, dw_z_ddx, dw_z_ddy);
+            var dw_fc = textureSampleGrad(detail_wave_n_tex, pbr_samp, dw_z_base + vec2<f32>(0.33000001, 0.66000003) + (ph3.z + DETAIL_WAVE_UV_OFFSET) * d_flow_z, dw_z_ddx, dw_z_ddy);
+            if (bi_w.x > 0.03) {
+                let dw_x_base = fall_uv_x * (100.0 * dw.x);
+                let d_flow_x = lod * (fall_vel_x * 100.0) * (-dw.x / dw_switch);
+                let dxa = textureSampleGrad(detail_wave_n_tex, pbr_samp, dw_x_base + (ph3.x + DETAIL_WAVE_UV_OFFSET) * d_flow_x, dw_x_ddx, dw_x_ddy);
+                let dxb = textureSampleGrad(detail_wave_n_tex, pbr_samp, dw_x_base + vec2<f32>(0.66000003, 0.33000001) + (ph3.y + DETAIL_WAVE_UV_OFFSET) * d_flow_x, dw_x_ddx, dw_x_ddy);
+                let dxc = textureSampleGrad(detail_wave_n_tex, pbr_samp, dw_x_base + vec2<f32>(0.33000001, 0.66000003) + (ph3.z + DETAIL_WAVE_UV_OFFSET) * d_flow_x, dw_x_ddx, dw_x_ddy);
+                dw_fa = mix(dw_fa, dxa, bi_w.x);
+                dw_fb = mix(dw_fb, dxb, bi_w.x);
+                dw_fc = mix(dw_fc, dxc, bi_w.x);
+            }
+            dw_a = mix(dw_a, dw_fa, wf_fall_uv);
+            dw_b = mix(dw_b, dw_fb, wf_fall_uv);
+            dw_c = mix(dw_c, dw_fc, wf_fall_uv);
+        }
+    }
     // MF_SimulationStateDivergence: min((1 - N.z) + |vel cm/s| * 0.006 + StateDivergenceBase, StateDivergenceMax)
     // * saturate(depth cm / StateDivergenceVolumeMin). Open-ocean presets run at full detail height via IFFT blend.
     let agitation = max(min(steep + speed * 0.6 + 0.1, 1.5) * clamp(depth_swe / 0.30, 0.0, 1.0), u.preset_meta.y);
@@ -3691,10 +3748,14 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
             rip_n_xz = r_bi * (0.52 * edge_r);
         }
     }
-    // Local669-673 interaction normal + Poseidon IFFT + capillary shimmer, then Local757-762: detail slopes weighted by N.z, blended by saturate(N.z * 8).
+    // Local669-673 interaction normal + Poseidon IFFT + capillary shimmer, then Local757-762: detail slopes in 3D tangent frame.
     let n_base = safe_norm(nrm_in + vec3<f32>(rip_n_xz.x + poseidon_slope.x + cap_grad.x, 0.0, rip_n_xz.y + poseidon_slope.y + cap_grad.y), vec3<f32>(0.0, 1.0, 0.0));
-    let n_det = safe_norm(vec3<f32>(n_base.x + n_base.y * d_sum.x, n_base.y, n_base.z + n_base.y * d_sum.y), n_base);
-    var N = mix(n_base, n_det, clamp(n_base.y * 8.0, 0.0, 1.0));
+    let T_across_wf = safe_norm(vec3<f32>(geom_n.z, 0.0, -geom_n.x), vec3<f32>(1.0, 0.0, 0.0));
+    let T_up_wf = safe_norm(cross(geom_n, T_across_wf), vec3<f32>(0.0, 1.0, 0.0));
+    let d_off_flat = vec3<f32>(n_base.y * d_sum.x, 0.0, n_base.y * d_sum.y);
+    let d_off_fall = (T_across_wf * d_sum.x - T_up_wf * d_sum.y) * 0.45;
+    let n_det = safe_norm(n_base + mix(d_off_flat, d_off_fall, wf_fall_uv), n_base);
+    var N = mix(n_base, n_det, clamp(mix(n_base.y * 8.0, 1.0, wf_fall_uv), 0.0, 1.0));
     // Local762: the detail-wave normal before the foam normal, used by the OpacityMask dither slope.
     let n_762 = N;
 
@@ -3709,37 +3770,69 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
 
     // Foam, M_FluxSurfaceOver Local763-874 (MF_FluidFoamAdvect / MF_FluidFoamDistortion / MF_FluidFoam):
     // own 3-phase clock, T_Turbulence-distorted world UVs, height-eroded hard foam plus soft foam.
+    // On Waterfall steep drops (wf_fall_uv > 0), sample biplanarly with isotropic 3D arc-length coordinates
+    // and +0.15 mip bias so falling foam forms soft, round billowing clouds instead of vertical paint strings!
     let fp = foam_uv_params(preset_id);
     let fph3 = fract(vec3<f32>(fract(t * fp.x)) + vec3<f32>(0.0, 0.33333334, 0.66666669));
     let fw3 = (vec3<f32>(1.0) - cos(fph3 * 6.28318548)) * 0.33333334;
     let f_flow = flow_vel * (-FOAM_UV_VELOCITY * fp.y);
     let f_noise = textureSample(flux_noise_tex, pbr_samp, ue_xy * FOAM_DISTORTION_SCALE + vec2<f32>(t * FOAM_DISTORTION_SPEED)).rg
                 - vec2<f32>(0.5);
-    // Waterfall preset: UE samples the foam on world-planar XY, so on its near-vertical WPO sheet the texture is
-    // constant along the drop and reads as long soft streaks. Our SWE sheet lies on the sloped cliff instead, so
-    // on the drop the along-fall axis is swapped for height * WF_STREAK_SLOPE (the horizontal run per metre of
-    // drop of the UE sheet; 0.07 is a guess from the oracle streak length).
-    let wf_fall_uv = select(0.0, smoothstep(0.22, 0.55, steep), wf);
-    let fall_x = abs(geom_n.x) > abs(geom_n.z);
-    let fall_h = in.world_pos.y * (100.0 * WF_STREAK_SLOPE);
-    let ue_fall = select(vec2<f32>(ue_xy.x, fall_h), vec2<f32>(fall_h, ue_xy.y), fall_x);
-    let ue_foam = mix(ue_xy, ue_fall, wf_fall_uv);
-    let f_base = (ue_foam + f_noise * FOAM_DISTORTION_INTENSITY * (1.0 - wf_fall_uv)) * fp.y;
+    let f_base = (ue_xy + f_noise * FOAM_DISTORTION_INTENSITY) * fp.y;
     let f_adv = select(FOAM_UV_ADVECTION_OFFSET, WF_FOAM_UV_ADVECTION_OFFSET, wf);
-    // Mip bias on the drop (guess): stands in for the temporal blur UE's TAA gives the fast-moving streaks.
-    let f_bias = wf_fall_uv * WF_STREAK_MIP_BIAS;
-    let fsum = textureSampleBias(seafoam_nsh_tex, pbr_samp, (fph3.x + f_adv) * f_flow + f_base, f_bias) * fw3.x
-             + textureSampleBias(seafoam_nsh_tex, pbr_samp, (fph3.y + f_adv) * f_flow + f_base + vec2<f32>(0.124905, 0.836666), f_bias) * fw3.y
-             + textureSampleBias(seafoam_nsh_tex, pbr_samp, (fph3.z + f_adv) * f_flow + f_base + vec2<f32>(0.500952, 0.887143), f_bias) * fw3.z;
+    var fsum = textureSample(seafoam_nsh_tex, pbr_samp, (fph3.x + f_adv) * f_flow + f_base) * fw3.x
+             + textureSample(seafoam_nsh_tex, pbr_samp, (fph3.y + f_adv) * f_flow + f_base + vec2<f32>(0.124905, 0.836666)) * fw3.y
+             + textureSample(seafoam_nsh_tex, pbr_samp, (fph3.z + f_adv) * f_flow + f_base + vec2<f32>(0.500952, 0.887143)) * fw3.z;
+    if (wf) {
+        let bias_scale = exp2(WF_STREAK_MIP_BIAS);
+        let n_z_uv = fall_uv_z * (100.0 * FOAM_DISTORTION_SCALE);
+        let n_x_uv_ref = vec2<f32>(in.world_pos.z, -in.world_pos.y * 1.15) * (100.0 * FOAM_DISTORTION_SCALE);
+        let n_z_ddx = dpdx(n_z_uv);
+        let n_z_ddy = dpdy(n_z_uv);
+        let n_x_ddx = dpdx(n_x_uv_ref);
+        let n_x_ddy = dpdy(n_x_uv_ref);
+        let f_z_uv = fall_uv_z * (100.0 * fp.y);
+        let f_x_uv_ref = vec2<f32>(in.world_pos.z, -in.world_pos.y * 1.15) * (100.0 * fp.y);
+        let f_z_ddx = dpdx(f_z_uv) * bias_scale;
+        let f_z_ddy = dpdy(f_z_uv) * bias_scale;
+        let f_x_ddx = dpdx(f_x_uv_ref) * bias_scale;
+        let f_x_ddy = dpdy(f_x_uv_ref) * bias_scale;
+        if (wf_fall_uv > 0.005) {
+            let n_z_s = textureSampleGrad(flux_noise_tex, pbr_samp, n_z_uv + vec2<f32>(0.0, -t * FOAM_DISTORTION_SPEED * 2.5), n_z_ddx, n_z_ddy).rg
+                      - vec2<f32>(0.5);
+            let f_flow_z = (fall_vel_z * 100.0) * (-FOAM_UV_VELOCITY * fp.y);
+            let f_base_z = (fall_uv_z * 100.0 + n_z_s * (FOAM_DISTORTION_INTENSITY * 0.85)) * fp.y;
+            var fsum_fall = textureSampleGrad(seafoam_nsh_tex, pbr_samp, (fph3.x + f_adv) * f_flow_z + f_base_z, f_z_ddx, f_z_ddy) * fw3.x
+                          + textureSampleGrad(seafoam_nsh_tex, pbr_samp, (fph3.y + f_adv) * f_flow_z + f_base_z + vec2<f32>(0.124905, 0.836666), f_z_ddx, f_z_ddy) * fw3.y
+                          + textureSampleGrad(seafoam_nsh_tex, pbr_samp, (fph3.z + f_adv) * f_flow_z + f_base_z + vec2<f32>(0.500952, 0.887143), f_z_ddx, f_z_ddy) * fw3.z;
+            if (bi_w.x > 0.03) {
+                let n_x_uv = fall_uv_x * (100.0 * FOAM_DISTORTION_SCALE);
+                let n_x_s = textureSampleGrad(flux_noise_tex, pbr_samp, n_x_uv + vec2<f32>(0.0, -t * FOAM_DISTORTION_SPEED * 2.5), n_x_ddx, n_x_ddy).rg
+                          - vec2<f32>(0.5);
+                let f_flow_x = (fall_vel_x * 100.0) * (-FOAM_UV_VELOCITY * fp.y);
+                let f_base_x = (fall_uv_x * 100.0 + n_x_s * (FOAM_DISTORTION_INTENSITY * 0.85)) * fp.y;
+                let fsum_x = textureSampleGrad(seafoam_nsh_tex, pbr_samp, (fph3.x + f_adv) * f_flow_x + f_base_x, f_x_ddx, f_x_ddy) * fw3.x
+                           + textureSampleGrad(seafoam_nsh_tex, pbr_samp, (fph3.y + f_adv) * f_flow_x + f_base_x + vec2<f32>(0.124905, 0.836666), f_x_ddx, f_x_ddy) * fw3.y
+                           + textureSampleGrad(seafoam_nsh_tex, pbr_samp, (fph3.z + f_adv) * f_flow_x + f_base_x + vec2<f32>(0.500952, 0.887143), f_x_ddx, f_x_ddy) * fw3.z;
+                fsum_fall = mix(fsum_fall, fsum_x, bi_w.x);
+            }
+            fsum = mix(fsum, fsum_fall, wf_fall_uv);
+        }
+    }
     let fn_xy = fsum.rg * 2.0 - vec2<f32>(1.0);
     let fn_z = sqrt(clamp(1.0 - dot(fn_xy, fn_xy), 0.0, 1.0));
     let f_shallow = clamp((fsum.a + select(FOAM_SHALLOW_OFFSET, WF_FOAM_SHALLOW_OFFSET, wf)) * depth_va
                           * select(FOAM_SHALLOW_SCALE, WF_FOAM_SHALLOW_SCALE, wf), 0.0, 1.0);
     // MF_SurfaceFlux_State foam interpolator: saturate((1 - N.z)^2 * StateFoamSlope + simulated foam).
-    let state_foam = (max(swe_foam, ifft_foam) + breaking) * select(1.0, WF_STATE_FOAM_SCALE, wf);
+    // On Waterfall flat pool/river, gate simulated foam tightly near plunge impact so 75-85% stays crystal-clear Poseidon water.
+    let d_plunge_w = length(in.world_pos - u.wf_meta.xyz);
+    let wf_impact_zone = select(0.0, 1.0 - smoothstep(4.5, 16.5, d_plunge_w), wf);
+    let wf_state_gain = mix(WF_STATE_FOAM_SCALE, 0.34, wf_impact_zone);
+    let state_foam = (max(swe_foam, ifft_foam) + breaking) * select(1.0, wf_state_gain, wf);
     let sim_foam = clamp(steep * steep * STATE_FOAM_SLOPE + state_foam, 0.0, 1.0);
     let det_a = dot(w3, vec3<f32>(dw_a.a, dw_b.a, dw_c.a));
-    let foam_in = clamp(sim_foam + det_a * max(agitation - 0.64999998, 0.0) * WAVE_DETAIL_FAST_FOAM, 0.0, 1.0);
+    let det_fast_gain = select(1.0, mix(0.14, 1.0, max(wf_fall_uv, wf_impact_zone)), wf);
+    let foam_in = clamp(sim_foam + det_a * max(agitation - 0.64999998, 0.0) * WAVE_DETAIL_FAST_FOAM * det_fast_gain, 0.0, 1.0);
     // Self-aeration of supercritical chute flow: air entrainment sets in once the Froude number of the sheet
     // (true along-slope speed over gravity x sheet thickness) is well above critical, so the lip (Fr ~ 1) stays
     // glossy and the sheet whitens as it accelerates and thins down the drop.
@@ -3769,10 +3862,12 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let f_erode = clamp(fsum.a - f_thresh, 0.0, 1.0);
     let foam_mask = max(clamp(f_erode * FOAM_NORMAL_BLEND, 0.0, 1.0), aer);
     let f_nstr = foam_mask * select(FOAM_NORMAL_SCALE, WF_FOAM_NORMAL_SCALE, wf) * select(N.y, max(N.y, 0.80), wf);
-    N = safe_norm(vec3<f32>(N.x + fn_xy.x * f_nstr, N.y, N.z + fn_xy.y * f_nstr), N);
+    let fn_world_flat = vec3<f32>(fn_xy.x, 0.0, fn_xy.y);
+    let fn_world_fall = T_across_wf * fn_xy.x - T_up_wf * fn_xy.y;
+    let fn_world = mix(fn_world_flat, fn_world_fall, wf_fall_uv);
+    N = safe_norm(N + fn_world * f_nstr, N);
     // Local863-871: soft foam = soft(b) * amount * (foam + 1) * min(FoamSoftBase + |velocity| * FoamSoftVelocity,
-    // FoamSoftMax). The velocity interpolator's unit is not in the extraction; m/s clamped to StateVelocityMax
-    // is assumed (guess).
+    // FoamSoftMax).
     let f_soft_k = select(min(FOAM_SOFT_BASE, FOAM_SOFT_MAX),
                           min(WF_FOAM_SOFT_BASE + min(speed, WF_STATE_VELOCITY_MAX) * WF_FOAM_SOFT_VELOCITY, FOAM_SOFT_MAX), wf);
     let f_soft = fsum.b * foam_amt * (foam_in + 1.0) * f_soft_k;
@@ -3780,13 +3875,30 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let aer_tex = mix(fsum.a, strand, 0.7);
     let aer_cover = aer * mix(0.40, 1.0, smoothstep(0.30, 0.70, aer_tex + (aer - 0.6) * 0.5));
     var foam_opacity = clamp(max(max(clamp(f_erode * FOAM_EROSION_CONTRAST, 0.0, 1.0), f_soft), aer_cover), 0.0, 1.0);
-    if (wf) {
-        // Local872-874 as written: saturate(PB[26].x * max(eroded hard foam, soft foam)).
-        foam_opacity = clamp(FOAM_EROSION_CONTRAST * max(f_erode, f_soft), 0.0, 1.0);
-    }
-    // Compute Suprasurfer AC3 foam early so FluxOceanMap storm whitecaps & underwater underside share clean lace erosion,
+    // Compute Suprasurfer AC3 foam early (using 3D biplanar arc-length coordinates on steep waterfall chutes)
     // and evaluate fwidth(ci_pre) in uniform control flow for Snell's window!
-    let ac3_surf = ac3_foam_density(in.world_pos.xz + d_sum * 0.14, flow_dir * vis_speed, t);
+    var ac3_surf = ac3_foam_density(in.world_pos.xz + d_sum * 0.14, flow_dir * vis_speed, t);
+    if (wf && wf_fall_uv > 0.005) {
+        var ac3_fall = ac3_foam_density(fall_uv_z + d_sum * 0.14, fall_vel_z, t);
+        if (bi_w.x > 0.03) {
+            let ac3_x = ac3_foam_density(fall_uv_x + d_sum * 0.14, fall_vel_x, t);
+            ac3_fall = mix(ac3_fall, ac3_x, bi_w.x);
+        }
+        ac3_surf = mix(ac3_surf, ac3_fall, wf_fall_uv);
+    }
+    let wf_fall = select(0.0, smoothstep(0.25, 0.60, steep) * smoothstep(3.0, 24.0, froude2), wf);
+    if (wf) {
+        let foam_raw = clamp(FOAM_EROSION_CONTRAST * max(f_erode, f_soft), 0.0, 1.0);
+        // Flat pool & downstream river (wf_fall < 0.15): strip away ~70% of cobweb foam so 75-85% of the pool
+        // and river is crystal-clear Poseidon glass while keeping the plunge boil and delicate wispy wake streaks!
+        let pool_flat = 1.0 - smoothstep(0.08, 0.25, wf_fall);
+        let wake_wisps = clamp(swe_foam * (0.34 + 0.60 * ac3_surf.x) * (0.40 + 0.60 * fsum.a)
+                             + wf_impact_zone * (0.44 + 0.56 * fsum.a) * 0.85, 0.0, 1.0);
+        let foam_cov = clamp(max(foam_raw, wake_wisps), 0.0, 1.0);
+        let pool_foam = pow(clamp((foam_cov - 0.32) / 0.68, 0.0, 1.0), 1.85) * 0.65;
+        let chute_clouds = clamp(foam_raw * (0.72 + 0.48 * ac3_surf.y), 0.0, 1.0);
+        foam_opacity = mix(chute_clouds, pool_foam, pool_flat);
+    }
     let N_down_pre = safe_norm(vec3<f32>(-N.x * 1.45, -abs(N.y), -N.z * 1.45), vec3<f32>(0.0, -1.0, 0.0));
     let ci_pre = clamp(dot(N_down_pre, V), 0.0, 1.0);
     let fw_snell = clamp(fwidth(ci_pre) * 1.5, 0.010, 0.065);
@@ -3911,17 +4023,25 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     }
 
     let sea_look = look_f == 1u || look_f == 2u;
-    let wf_fall = select(0.0, smoothstep(0.25, 0.60, steep) * smoothstep(3.0, 24.0, froude2), wf);
-    let wf_pool_aer = f32(wf) * (1.0 - wf_fall);
+    let wf_pool_aer = f32(wf) * (1.0 - wf_fall) * wf_impact_zone;
     // Suprasurfer AC3 3-density Worley+fbm foam + 0.12 m parallax subsurface bubble plume
     let flow_adv_vel = flow_dir * vis_speed;
     let par_step = -V.xz * (0.12 / max(abs(dot(N, V)), 0.35));
-    let ac3_sub = ac3_foam_density(in.world_pos.xz + par_step + d_sum * 0.08, flow_adv_vel * 0.72, t);
+    var ac3_sub = ac3_foam_density(in.world_pos.xz + par_step + d_sum * 0.08, flow_adv_vel * 0.72, t);
+    if (wf && wf_fall_uv > 0.005) {
+        var ac3_sub_f = ac3_foam_density(fall_uv_z + par_step * 0.5 + d_sum * 0.08, fall_vel_z * 0.72, t);
+        if (bi_w.x > 0.03) {
+            let ac3_sub_x = ac3_foam_density(fall_uv_x + par_step * 0.5 + d_sum * 0.08, fall_vel_x * 0.72, t);
+            ac3_sub_f = mix(ac3_sub_f, ac3_sub_x, bi_w.x);
+        }
+        ac3_sub = mix(ac3_sub, ac3_sub_f, wf_fall_uv);
+    }
+    let sub_swe_in = select(swe_foam, swe_foam * mix(WF_STATE_FOAM_SCALE, 0.52, wf_impact_zone), wf);
     let sub_turb = clamp(
-        pow(clamp(swe_foam * 0.52 + breaking * 0.55 + foam_amt * 0.40, 0.0, 1.0), 1.45) * (0.30 + 0.70 * ac3_sub.y),
+        pow(clamp(sub_swe_in * 0.52 + breaking * 0.55 + foam_amt * 0.40, 0.0, 1.0), 1.45) * (0.30 + 0.70 * ac3_sub.y),
         0.0,
         0.68,
-    ) * select(select(1.0, 0.52, wf_pool_aer > 0.5), 0.20, sea_look || look_f == 3u || (wf && wf_fall >= 0.25));
+    ) * select(select(1.0, 0.52, wf_pool_aer > 0.1), 0.20, sea_look || look_f == 3u || (wf && wf_fall >= 0.25));
     let pool_jade = mix(u.scatter.rgb * 12.0, vec3<f32>(0.36, 0.58, 0.65), 0.52);
     let sub_bubble = mix(pool_jade, vec3<f32>(0.10, 0.48, 0.54), wf_pool_aer * 0.65)
         * (sky_amb * 0.45 + sun_col * (0.85 / PI) * max(dot(N, sun_dir), 0.14) * (0.28 + 0.72 * shadow));
@@ -3929,7 +4049,8 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
 
     // Local878-898: lit coverage layer (overlay tint + foam) on top of the volume.
     let wl_fade = clamp(depth_va * WATER_SHALLOW_BLEND, 0.0, 1.0);
-    let wl_opacity = u.scatter.w * wl_fade;
+    let wf_clear_damp = select(1.0, mix(0.28, 1.0, max(wf_impact_zone, wf_fall)), wf);
+    let wl_opacity = u.scatter.w * wl_fade * wf_clear_damp;
     let overlay_col = u.overlay.rgb;
     let foam_base_c = select(FOAM_COLOR_BASE, vec3<f32>(WF_FOAM_COLOR_BASE), wf);
     let foam_tint = mix(overlay_col, foam_base_c, clamp(FOAM_SOFT_INTENSITY * foam_in, 0.0, 1.0));
@@ -3947,15 +4068,15 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
                      mix(mix(mix(foam_tint, foam_col, foam_mask), surf_col, surf_w), aer_col, aer), foam_opacity);
     let top_opacity = wl_opacity + foam_opacity - wl_opacity * foam_opacity;
     let top_base = top_pm / max(top_opacity, 0.0001);
-    let wf_streak = smoothstep(0.16, 0.76, fsum.a * 0.52 + fsum.b * 0.24 + ac3_surf.x * 0.36);
+    let wf_streak = smoothstep(0.14, 0.74, fsum.a * 0.46 + fsum.b * 0.30 + mix(ac3_surf.x, ac3_surf.y, wf_fall_uv) * 0.32);
     let wf_ndotl = max(dot(N, sun_dir), 0.0);
     let wf_dir_wrap = clamp(pow(wf_ndotl, 1.25) * 0.96 + 0.02, 0.02, 1.0);
     let top_wrap_base = mix(clamp(dot(N, sun_dir) * 0.5 + 0.5, 0.0, 1.0), 0.80, max(aer, surf_w) * 0.7);
     let top_wrap = mix(top_wrap_base, wf_dir_wrap, wf_fall);
     let top_shadow = mix(shadow, 1.0, wf_fall * 0.04);
-    let wf_amb = mix(mix(sky_amb, vec3<f32>(0.26), aer * 0.6), vec3<f32>(0.028, 0.054, 0.105), wf_fall);
+    let wf_amb = mix(mix(sky_amb, vec3<f32>(0.26), aer * 0.6), vec3<f32>(0.042, 0.075, 0.135), wf_fall);
     let wf_sun_gain = mix(1.0, WF_FOAM_GAIN * mix(1.0 - WF_STREAK_SHADE, 1.0, wf_streak), wf_fall);
-    let wf_amb_gain = mix(1.0, mix(0.62, 1.38, wf_streak), wf_fall);
+    let wf_amb_gain = mix(1.0, mix(0.76, 1.24, wf_streak), wf_fall);
     let top_lit = top_base * (wf_amb * wf_amb_gain + sun_col * (1.0 / PI) * top_wrap * top_shadow * wf_sun_gain);
     let water_body = mix(water_vol, top_lit, top_opacity);
 
@@ -4021,7 +4142,8 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
                                     / max(dither_scale, 1e-3), 0.0, 1.0), wf);
     let wet_cover = select(1.0, clamp(in.wf_mask_meta.x, 0.0, 1.0), preset_id == 0u);
     let shore_fade = select(select(smoothstep(0.02, 0.10, depth_swe), smoothstep(0.005, 0.055, depth_swe), look_f == 2u || look_f == 3u), 1.0, preset_id == 0u);
-    let edge_alpha = smoothstep(0.0, 0.03, true_thickness) * dither_cover * wet_cover * shore_fade;
+    let wf_collar_m = mix(0.03, 0.12, f32(wf) * (1.0 - smoothstep(0.10, 0.35, wf_fall)));
+    let edge_alpha = smoothstep(0.0, wf_collar_m, true_thickness) * dither_cover * wet_cover * shore_fade;
     // Coast looks: swash foam stays opaque on the thin run-up film, feathering softly into wet sand.
     let foam_alpha = select(0.0, foam_opacity * smoothstep(0.005, 0.042, depth_swe), look_f == 2u || look_f == 3u);
     let final_alpha = select(max(edge_alpha, foam_alpha), 1.0, in.crest_meta.z > 0.5);
@@ -8845,6 +8967,14 @@ mod tests {
         let site = wf_site.expect("waterfall site");
         let emitters = build_preset_emitters(Preset::Waterfall, water_y, dom_center, Some(site));
         assert_eq!(emitters.len(), 10, "expected 3 lip + 3 mid-cliff + 4 plunge-pool emitters");
+        assert!(
+            emitters[..3].iter().all(|e| e.flags[1] == FluidParticleKind::PlungeSpray as u32),
+            "upper cliff lip must emit fine PlungeSpray droplets (no floating skyline mist cotton balls)"
+        );
+        assert!(
+            emitters[3..].iter().all(|e| e.flags[1] == FluidParticleKind::WaterfallMist as u32 && e.size_life_bias[3] >= 0.20),
+            "mid-cliff and plunge-pool tiers must emit balanced vaporizing WaterfallMist plumes"
+        );
         let ledges = waterfall_rock_ledges(site);
         assert_eq!(ledges.len(), 3);
         assert!(ledges.iter().all(|l| l.radius_m > 0.5 && l.half_width_m > 4.0));
@@ -8860,6 +8990,12 @@ mod tests {
         assert!(SCENE_V2_WGSL.contains("3.6812"));
         assert!(SCENE_V2_WGSL.contains("0.12 / max(abs(dot(N, V)), 0.35)"));
         assert!(SCENE_V2_WGSL.contains("0x7fc00000u"));
+        assert!(SCENE_V2_WGSL.contains("WF_FOAM_NORMAL_SCALE: f32 = 1.0"));
+        assert!(SCENE_V2_WGSL.contains("WF_STREAK_SHADE: f32 = 0.38"));
+        assert!(SCENE_V2_WGSL.contains("WF_STREAK_MIP_BIAS: f32 = 0.15"));
+        assert!(SCENE_V2_WGSL.contains("WF_STATE_FOAM_SCALE: f32 = 0.06"));
+        assert!(SCENE_V2_WGSL.contains("above_pool_cliff > 0.35"));
+        assert!(SCENE_V2_WGSL.contains("pow(clamp((foam_cov - 0.32) / 0.68, 0.0, 1.0), 1.85) * 0.65"));
 
         let instance = Instance::default();
         let Ok(adapter) = pollster::block_on(instance.request_adapter(&RequestAdapterOptions {

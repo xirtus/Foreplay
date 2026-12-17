@@ -2980,13 +2980,17 @@ fn vs_fluid_particle(
         );
         base_op = select(mix(0.44, 0.64, op_var), mix(0.28, 0.38, op_var), is_crest);
     } else {
-        // Mode 2: M_SplashDrop / Drops_0 — silky velocity-aligned waterfall plumes & filaments (4.5x..10.5x).
-        let drop_stretch_t = speed_t * proj_t;
+        // Mode 2: M_SplashDrop / Drops_0 — feathered multi-droplet spray bursts & silky falling filaments.
+        // Dampen velocity stretch on slow splashes and upward plunge-pool rebounds so droplets
+        // never stiffen into rigid vertical sticks protruding out of the plunge pool or cliff.
+        let drop_speed_t = smoothstep(3.0, 10.8, speed_3d);
+        let fall_stretch = mix(0.28, 1.0, smoothstep(1.2, -4.5, vel.y));
+        let drop_stretch_t = drop_speed_t * proj_t * fall_stretch;
         stretch_factor = drop_stretch_t;
         let len_var = rand01_render(seed ^ 719283641u);
-        let max_along = mix(4.6, 6.6, len_var);
-        let perp_mult = mix(0.90, 0.37, pow(drop_stretch_t, 0.80));
-        let along_mult = mix(1.25, max_along, pow(drop_stretch_t, 0.72));
+        let max_along = mix(4.6, 6.2, len_var);
+        let perp_mult = mix(0.90, 0.38, pow(drop_stretch_t, 0.80));
+        let along_mult = mix(1.20, max_along, pow(drop_stretch_t, 0.72));
         let size_curve = select(
             0.87 * (1.0 - smoothstep(0.70, 1.0, age_norm) * 0.85),
             mix(1.0, 0.87, age_norm / 0.70),
@@ -3001,7 +3005,7 @@ fn vs_fluid_particle(
         half_w = base_r * perp_mult;
         half_h = base_r * along_mult;
         life_curve = smoothstep(0.0, 0.07, age_norm) * (1.0 - smoothstep(0.66, 1.0, age_norm));
-        base_op = mix(0.40, 0.58, op_var);
+        base_op = mix(0.38, 0.54, op_var);
     }
 
     var world_pos = center + axis_x * (quad.x * half_w) + axis_y * (quad.y * half_h);
@@ -3125,7 +3129,7 @@ fn fs_fluid_particle(in: FluidParticleVertexOut) -> @location(0) vec4<f32> {
         linear_depth_diff = max(lin_scene - lin_part, 0.0);
         let fade_span = select(0.75, 1.0, kind == KIND_MIST);
         let d_norm = clamp(linear_depth_diff / fade_span, 0.0, 1.0);
-        soft_depth_fade = select(d_norm * d_norm * (3.0 - 2.0 * d_norm), d_norm, kind == KIND_MIST);
+        soft_depth_fade = d_norm * d_norm * (3.0 - 2.0 * d_norm);
     }
 
     let seed_off = vec2<f32>(
@@ -3137,15 +3141,16 @@ fn fs_fluid_particle(in: FluidParticleVertexOut) -> @location(0) vec4<f32> {
     var out_alpha = 0.0;
 
     if (kind == KIND_MIST) {
-        // Mode 1: Exact M_WaterSplash.ps.hlsl (lines 14-158, Soft=2.0, ColorScale=0.6, Alpha=2.8, FadeDistance=1.0m)
+        // Mode 1: M_WaterSplash — sunlit vaporizing waterfall mist plumes with silky FBM vapor
+        // smoothing, HG rim forward-scattering, warm-white top hemisphere & cool sky undersides.
         if (r2 >= 1.0) {
             discard;
         }
         let uv0 = in.local_uv * 0.5 + vec2<f32>(0.5);
         let d = uv0 - vec2<f32>(0.5);
         let r = length(d);
-        let jit_uv = uv0 * 5.0 + seed_off * 0.25 + vec2<f32>(age_s * 0.18, -age_s * 0.14);
-        let flow_jitter = (vec2<f32>(noise2_render(jit_uv), noise2_render(jit_uv + vec2<f32>(13.7, 7.9))) - vec2<f32>(0.5)) * 0.015;
+        let jit_uv = uv0 * 4.2 + seed_off * 0.25 + vec2<f32>(age_s * 0.18, -age_s * 0.14);
+        let flow_jitter = (vec2<f32>(noise2_render(jit_uv), noise2_render(jit_uv + vec2<f32>(13.7, 7.9))) - vec2<f32>(0.5)) * 0.028;
         let zoom = (1.0 - pow(max(age_norm, 1e-5), 0.20)) * 5.0 + 1.0;
         let seed_tile = vec2<f32>(
             rand01_render(seed ^ 1029384756u),
@@ -3153,25 +3158,30 @@ fn fs_fluid_particle(in: FluidParticleVertexOut) -> @location(0) vec4<f32> {
         );
         let uv_exp = ((d / (r + 3.0)) * zoom + vec2<f32>(0.5) + flow_jitter) * 2.0 + vec2<f32>(0.08) + seed_tile;
 
-        var foam_r = 0.0;
-        var foam_grad = vec2<f32>(0.0);
+        let p_uv = uv_exp * 2.0 + seed_tile * 1.7;
+        let fg = fbm3_grad_render(p_uv);
+        let s_val = clamp(fg.x * 1.05, 0.0, 1.0);
+        let vapor_r = pow(s_val, 1.65);
+        let d_foam = 1.65 * pow(max(s_val, 1e-4), 0.65) * 1.05 * 2.0;
+        let vapor_grad = clamp(-fg.yz * d_foam * 0.35, vec2<f32>(-0.80), vec2<f32>(0.80));
+
+        var foam_r = vapor_r;
+        var foam_grad = vapor_grad;
         if (has_real_foam) {
-            foam_r = textureSampleLevel(foam_atlas_tex, niagara_samp, uv_exp, 0.0).r;
-            let eps = 3.0 / f32(max(foam_dims.x, 64u));
-            let f_px = textureSampleLevel(foam_atlas_tex, niagara_samp, uv_exp + vec2<f32>(eps, 0.0), 0.0).r;
-            let f_py = textureSampleLevel(foam_atlas_tex, niagara_samp, uv_exp + vec2<f32>(0.0, eps), 0.0).r;
-            foam_grad = clamp(vec2<f32>(foam_r - f_px, foam_r - f_py) * 14.0, vec2<f32>(-0.85), vec2<f32>(0.85));
-        } else {
-            let p_uv = uv_exp * 2.4;
-            let fg = fbm3_grad_render(p_uv);
-            let s_val = clamp(fg.x * 1.05, 0.0, 1.0);
-            foam_r = pow(s_val, 2.2);
-            let d_foam = 2.2 * pow(max(s_val, 1e-4), 1.2) * 1.05 * 2.4;
-            foam_grad = clamp(-fg.yz * d_foam * 0.35, vec2<f32>(-0.85), vec2<f32>(0.85));
+            let tex_uv = uv_exp * 0.75;
+            let tex_r = textureSampleLevel(foam_atlas_tex, niagara_samp, tex_uv, 0.0).r;
+            let eps = 4.0 / f32(max(foam_dims.x, 64u));
+            let f_px = textureSampleLevel(foam_atlas_tex, niagara_samp, tex_uv + vec2<f32>(eps, 0.0), 0.0).r;
+            let f_py = textureSampleLevel(foam_atlas_tex, niagara_samp, tex_uv + vec2<f32>(0.0, eps), 0.0).r;
+            let tex_grad = clamp(vec2<f32>(tex_r - f_px, tex_r - f_py) * 9.0, vec2<f32>(-0.80), vec2<f32>(0.80));
+            // Smooth cellular wave-foam texture with soft FBM vapor puffs so overlapping clouds blend like mist.
+            let vapor_soft = smoothstep(0.10, 0.76, s_val);
+            foam_r = mix(vapor_soft, tex_r, 0.72);
+            foam_grad = mix(vapor_grad, tex_grad, 0.42);
         }
 
-        // Dual normal-mapped 3D cloud normal: expanding foam micro-normal + SphereRenderNormalsMap * 0.5 -> world space
-        let dome_n = vec3<f32>(d.x * 2.0, d.y * 2.0, sqrt(max(1.0 - 4.0 * dot(d, d), 0.01))) * 0.5;
+        // Dual normal-mapped 3D cloud normal: billowing vapor micro-normal + SphereRenderNormalsMap * 0.52 -> world space
+        let dome_n = vec3<f32>(d.x * 2.0, d.y * 2.0, sqrt(max(1.0 - 4.0 * dot(d, d), 0.01))) * 0.52;
         let foam_n = vec3<f32>(foam_grad.x, foam_grad.y, 0.0);
         let n_local = safe_normalize(foam_n + dome_n, vec3<f32>(0.0, 0.0, 1.0));
         let n_world = safe_normalize(
@@ -3179,38 +3189,46 @@ fn fs_fluid_particle(in: FluidParticleVertexOut) -> @location(0) vec4<f32> {
             vec3<f32>(0.0, 1.0, 0.0),
         );
 
-        // Exact age-eroding cloud density (M_WaterSplash.ps.hlsl lines 99-133)
+        // Age-eroding cloud density (M_WaterSplash.ps.hlsl) with organic edge warp
         let t2 = age_norm * age_norm;
+        let r_organic = clamp(r + (0.45 - foam_r) * 0.045, 0.0, 0.72);
         let rad_max = mix(0.80, 0.85, t2);
-        let radial = clamp((1.0 - r / rad_max) * 1.6666666, 0.0, 1.0);
+        let radial = clamp((1.0 - r_organic / rad_max) * 1.6666666, 0.0, 1.0);
         let peak = mix(0.45, 0.19, t2);
         let erosion = (1.0 - foam_r) * mix(0.55, 0.45, t2);
         let density = radial * peak - erosion;
-        let base_color = clamp(((1.0 - clamp(density, 0.0, 1.0)) + 0.30) * 0.6, 0.35, 0.90);
+        let base_color = clamp(((1.0 - clamp(density, 0.0, 1.0)) + 0.32) * 0.62, 0.38, 0.94);
 
-        // Volumetric cloud lighting: sun wrap-diffuse + Henyey-Greenstein forward scattering + sky ambient bounce
+        // Volumetric sunlit vapor scattering: HG forward + thin-edge rim scatter, warm-white top & cool sky underside
         let sun_dir_w = safe_normalize(draw_u.sun_dir_water.xyz, vec3<f32>(0.45, 0.80, 0.39));
-        let wrap_ndl = clamp((dot(n_world, sun_dir_w) + 0.45) / 1.45, 0.0, 1.0);
-        let hg = clamp(hg_phase(cos_forward, 0.58), 0.0, 1.45);
-        let fwd_scatter = (hg * 0.44 + backlit_pow4 * 0.32) * (0.30 + 0.70 * wrap_ndl);
+        let wrap_ndl = clamp((dot(n_world, sun_dir_w) + 0.46) / 1.46, 0.0, 1.0);
+        let hg = clamp(hg_phase(cos_forward, 0.60), 0.0, 1.60);
+        let edge_thin = pow(clamp(1.0 - density * 1.8, 0.0, 1.0), 1.30) * smoothstep(0.49, 0.18, r_organic);
+        let rim_scatter = edge_thin * (0.22 + 0.46 * hg + 0.38 * backlit_pow4);
+        let fwd_scatter = (hg * 0.48 + backlit_pow4 * 0.35) * (0.30 + 0.70 * wrap_ndl) + rim_scatter * 0.70;
         let sky_bounce_t = clamp(0.5 + 0.5 * n_world.y, 0.0, 1.0);
         let center_h = clamp(in.height_meta.x / 6.5, 0.0, 1.0);
-        let sky_hemi = clamp(sky_bounce_t * 0.72 + center_h * 0.28, 0.0, 1.0);
+        let sky_hemi = clamp(sky_bounce_t * 0.74 + center_h * 0.26, 0.0, 1.0);
 
-        let shaded_underside = vec3<f32>(0.24, 0.36, 0.56) * (0.50 + 0.50 * day);
-        let cool_sky_bounce = vec3<f32>(0.54, 0.70, 0.90) * (0.52 + 0.48 * day);
-        let ambient_sky = mix(shaded_underside, cool_sky_bounce, sky_hemi);
+        let shaded_underside = vec3<f32>(0.25, 0.38, 0.59) * (0.50 + 0.50 * day);
+        let cool_sky_top = mix(
+            vec3<f32>(0.60, 0.76, 0.94) * (0.52 + 0.48 * day),
+            vec3<f32>(0.98, 0.96, 0.92) * day,
+            0.34 * sky_bounce_t,
+        );
+        let ambient_sky = mix(shaded_underside, cool_sky_top, sky_hemi);
         let shadow_ambient = mix(
             gorge_shadow_slate * vec3<f32>(0.85, 0.96, 1.16),
             ambient_sky,
             0.28 + 0.72 * sun_vis,
         );
-        let sun_radiance = mix(sun_warm, vec3<f32>(1.60, 1.62, 1.66) * day, 0.40)
-            * (0.45 + 0.75 * wrap_ndl + fwd_scatter)
+        let sun_radiance = mix(sun_warm, vec3<f32>(1.65, 1.63, 1.61) * day, 0.42)
+            * (0.48 + 0.78 * wrap_ndl + fwd_scatter)
             * sun_vis;
         let lit_rgb = in.color_alpha.rgb * base_color * (shadow_ambient * 0.65 + sun_radiance);
 
-        let circle_feather = smoothstep(0.50, 0.32, r);
+        // Silky cloud-puff edge feathering so overlapping plumes dissolve seamlessly with zero circular rims
+        let circle_feather = smoothstep(0.49, 0.23, r_organic) * exp(-r_organic * r_organic * 0.90);
         let op = clamp(clamp(density, 0.0, 1.0) * in.color_alpha.a * 2.8 * circle_feather, 0.0, 1.0);
         out_alpha = op * soft_depth_fade;
         premul_rgb = lit_rgb * out_alpha;
@@ -3311,43 +3329,84 @@ fn fs_fluid_particle(in: FluidParticleVertexOut) -> @location(0) vec4<f32> {
         );
         premul_rgb = flip_rgb * out_alpha;
     } else {
-        // Mode 2: M_SplashDrop — silky luminous velocity-stretched waterfall filaments & droplets.
-        let u_c = in.local_uv.x;
+        // Mode 2: M_SplashDrop — feathered multi-droplet spray bursts & sparkling airborne filaments.
         let v01 = (1.0 - in.local_uv.y) * 0.5;
-        let head_v = 0.14;
+        let flutter_phase = rand01_render(seed ^ 518273641u) * TAU;
+        let flutter = sin(v01 * mix(3.5, 7.5, stretch_factor) + flutter_phase + age_s * 4.5)
+            * 0.045 * stretch_factor * sin(clamp(v01, 0.0, 1.0) * PI);
+        let u_c = in.local_uv.x + flutter;
+        let head_v = 0.15;
         let profile_r = select(
-            mix(0.92, 0.46, smoothstep(head_v, 0.96, v01)),
-            sqrt(max(1.0 - pow((head_v - v01) / head_v, 2.0), 0.0)) * 0.92,
+            mix(0.94, 0.50, smoothstep(head_v, 0.96, v01)),
+            sqrt(max(1.0 - pow((head_v - v01) / head_v, 2.0), 0.0)) * 0.94,
             v01 < head_v,
         );
-        let x_norm = abs(u_c) / max(profile_r * 0.90, 0.06);
+        let x_norm = abs(u_c) / max(profile_r * 0.92, 0.06);
         if (x_norm >= 1.0 || v01 <= 0.002 || v01 >= 0.998) {
             discard;
         }
-        let nx = clamp(u_c / max(profile_r * 0.90, 0.06), -1.0, 1.0);
-        let ny = select(0.0, -(head_v - v01) / head_v * 0.60, v01 < head_v);
-        let nz = sqrt(max(1.0 - nx * nx - ny * ny * 0.45, 0.04));
-        let n_drop = safe_normalize(vec3<f32>(nx, ny, nz), vec3<f32>(0.0, 0.0, 1.0));
+        let nx_base = clamp(u_c / max(profile_r * 0.92, 0.06), -1.0, 1.0);
+        let ny_base = select(0.0, -(head_v - v01) / head_v * 0.55, v01 < head_v);
+        let nz_base = sqrt(max(1.0 - nx_base * nx_base - ny_base * ny_base * 0.45, 0.04));
 
-        // Silky longitudinal water-filament modulation (stretched along flow, zero polka-dot stipple!)
+        // Silky longitudinal water-filament modulation + multi-droplet bead breakup along flow axis
         let fil_uv = mix(
             in.rot_uv * 2.1 + seed_off,
-            vec2<f32>(in.local_uv.x * 2.65 + seed_off.x, in.local_uv.y * 0.45 - age_s * 0.65 + seed_off.y),
+            vec2<f32>(u_c * 2.65 + seed_off.x, in.local_uv.y * 0.55 - age_s * 0.65 + seed_off.y),
             stretch_factor,
         );
         let fil_a = fbm3_render(fil_uv);
         let fil_b = fbm3_render(fil_uv * vec2<f32>(1.85, 0.72) + vec2<f32>(3.7, 9.1));
         let fil_mix = fil_a * 0.65 + fil_b * 0.35;
         let filament_strands = smoothstep(0.16, 0.78, fil_mix * 0.72 + (1.0 - x_norm * 0.55) * 0.28);
-        let stream_env = mix(0.88, 0.48 + 0.68 * filament_strands, smoothstep(0.18, 0.78, stretch_factor));
+        let stream_env = mix(0.92, 0.52 + 0.62 * filament_strands, smoothstep(0.18, 0.78, stretch_factor));
 
-        // Smooth Gaussian-bell lateral fill + rounded head + soft tapered tail + Suprasurfer SpraySheets tearing
-        let core_soft = smoothstep(1.0, 0.15, x_norm);
-        let lat_bell = pow(core_soft, 1.15);
-        let head_aa = smoothstep(0.0, 0.09, v01);
-        let tail_fade = pow(smoothstep(1.0, 0.06, v01), 0.68);
+        // Multi-droplet pearl breakup along stretched trajectory so quads read as shattering water droplets & mist
+        let bead_seed = rand01_render(seed ^ 371928411u) * 19.3;
+        let bead_freq = mix(2.4, 6.2, stretch_factor);
+        let bead_v1 = v01 * bead_freq + bead_seed + age_s * 1.1;
+        let cell1 = floor(bead_v1);
+        let frac1 = fract(bead_v1);
+        let off_u1 = (hash21_render(vec2<f32>(cell1, bead_seed)) - 0.5) * 0.28 * stretch_factor;
+        let off_v1 = (hash21_render(vec2<f32>(cell1 + 7.3, bead_seed)) - 0.5) * 0.24;
+        let du1 = (in.local_uv.x - off_u1) * 1.65;
+        let dv1 = (frac1 - 0.5 - off_v1) * 1.85;
+        let bead1 = exp(-(du1 * du1 + dv1 * dv1) * 5.2);
+
+        let bead_v2 = v01 * (bead_freq * 1.65) + bead_seed * 2.17 + 3.7 - age_s * 0.8;
+        let cell2 = floor(bead_v2);
+        let frac2 = fract(bead_v2);
+        let off_u2 = (hash21_render(vec2<f32>(cell2, bead_seed + 4.1)) - 0.5) * 0.30 * stretch_factor;
+        let off_v2 = (hash21_render(vec2<f32>(cell2 + 11.7, bead_seed + 4.1)) - 0.5) * 0.24;
+        let du2 = (in.local_uv.x - off_u2) * 1.85;
+        let dv2 = (frac2 - 0.5 - off_v2) * 2.0;
+        let bead2 = exp(-(du2 * du2 + dv2 * dv2) * 6.2);
+
+        let bead_mask = clamp(bead1 * 0.82 + bead2 * 0.58, 0.0, 1.0);
+        let bead_n = safe_normalize(
+            vec3<f32>(
+                nx_base + (du1 * bead1 + du2 * bead2 * 0.7) * 0.85,
+                ny_base - (dv1 * bead1 + dv2 * bead2 * 0.7) * 0.85,
+                nz_base,
+            ),
+            vec3<f32>(0.0, 0.0, 1.0),
+        );
+        let n_drop = safe_normalize(
+            mix(vec3<f32>(nx_base, ny_base, nz_base), bead_n, smoothstep(0.10, 0.65, stretch_factor)),
+            vec3<f32>(0.0, 0.0, 1.0),
+        );
+
+        // Soft Gaussian lateral falloff + feathered ends (continuous gossamer core + discrete droplet beads)
+        let lat_bell = exp(-x_norm * x_norm * 1.55) * smoothstep(1.0, 0.08, x_norm);
+        let head_aa = smoothstep(0.0, 0.10, v01);
+        let tail_fade = pow(smoothstep(1.0, 0.06, v01), 0.88);
+
+        let shatter_w = smoothstep(0.12, 0.65, stretch_factor);
+        let gossamer_core = lat_bell * (0.44 + 0.14 * filament_strands);
+        let spray_shape = mix(lat_bell, clamp(gossamer_core + bead_mask * lat_bell * 0.72, 0.0, 1.0), shatter_w);
+
         let fresnel_rim = pow(clamp(1.0 - n_drop.z, 0.0, 1.0), 1.6);
-        let base_a = mix(0.74, 0.52, fresnel_rim * 0.55);
+        let base_a = mix(0.76, 0.56, fresnel_rim * 0.50);
 
         // Suprasurfer SpraySheets (GaussianSpray.js:131-145): 2D value-noise tearing shreds
         // fast-falling airborne sheets/streaks into discrete filaments/droplets as age progresses.
@@ -3363,11 +3422,10 @@ fn fs_fluid_particle(in: FluidParticleVertexOut) -> @location(0) vec4<f32> {
         let is_sheet_streak = select(0.0, 1.0, kind == KIND_WATERFALL_STREAM || kind == KIND_PLUNGE_SPRAY);
         let tear_weight = is_sheet_streak * smoothstep(0.12, 0.55, stretch_factor) * tear_prog;
         let sheet_tear_alpha = mix(1.0, sil * emerge * tip * holes, tear_weight);
-        let sheet_tear_luma = mix(1.0, tear * 0.4 + 0.8, 0.45 * is_sheet_streak * smoothstep(0.12, 0.55, stretch_factor));
+        let sheet_tear_luma = mix(1.0, 0.94 + tear * 0.22, 0.45 * is_sheet_streak * smoothstep(0.12, 0.55, stretch_factor));
 
-        let raw_alpha = clamp(base_a * lat_bell * head_aa * tail_fade * stream_env * sheet_tear_alpha, 0.0, 1.0);
-
-        let drop_opacity = clamp(pow(raw_alpha, 1.35) * 1.15, 0.0, 1.0);
+        let raw_alpha = clamp(base_a * spray_shape * head_aa * tail_fade * stream_env * sheet_tear_alpha, 0.0, 1.0);
+        let drop_opacity = clamp(pow(raw_alpha, 1.15) * 1.15, 0.0, 1.0);
 
         let ndl = clamp(dot(n_drop, sun_local) * 0.50 + 0.50, 0.0, 1.0);
         let fresnel_edge = pow(clamp(1.0 - n_drop.z, 0.0, 1.0), 2.0);
@@ -3376,27 +3434,28 @@ fn fs_fluid_particle(in: FluidParticleVertexOut) -> @location(0) vec4<f32> {
         let glint_seed = rand01_render(seed ^ 918273645u);
         let sparkle_boost = 0.65 + 0.90 * pow(glint_seed, 2.2);
 
-        // Luminous sunlit silver-white filaments vs cool sky-slate shaded water troughs.
-        let sky_shadow = mix(gorge_shadow_slate * 1.05, vec3<f32>(0.44, 0.62, 0.84) * day, 0.70)
-            * (0.44 + 0.56 * sun_vis);
-        let broad_trans = pow(clamp(cos_forward * 0.5 + 0.5, 0.0, 1.0), 1.35) * 0.40;
-        let scatter_trans = clamp(hg_phase(cos_forward, 0.54) * 0.36 + backlit_pow4 * 0.30 + broad_trans, 0.0, 0.95);
-        let silver_sun = mix(sun_warm, vec3<f32>(1.56, 1.60, 1.66) * day, 0.44);
-        let sunlit_water = silver_sun * (0.86 + scatter_trans * 0.42) * (0.30 + 0.70 * sun_vis);
-        let lit_weight = clamp((pow(ndl, 0.85) * 0.68 + scatter_trans * 0.48) * (0.32 + 0.68 * sun_vis), 0.0, 1.0);
-        let body_col = mix(sky_shadow, vec3<f32>(0.97, 0.99, 1.0) * sunlit_water, lit_weight) * sheet_tear_luma;
+        // Luminous airy sky-white / pale mist-blue shadow bounce (eliminates stiff dark-grey needles over whitewater!)
+        let sky_shadow = mix(vec3<f32>(0.50, 0.64, 0.80) * day, vec3<f32>(0.74, 0.84, 0.95) * day, 0.65)
+            * (0.72 + 0.28 * sun_vis);
+        let broad_trans = pow(clamp(cos_forward * 0.5 + 0.5, 0.0, 1.0), 1.35) * 0.44;
+        let scatter_trans = clamp(hg_phase(cos_forward, 0.54) * 0.40 + backlit_pow4 * 0.34 + broad_trans, 0.0, 0.98);
+        let silver_sun = mix(sun_warm, vec3<f32>(1.62, 1.65, 1.70) * day, 0.46);
+        let sunlit_water = silver_sun * (0.90 + scatter_trans * 0.45) * (0.36 + 0.64 * sun_vis);
+        let lit_weight = clamp((pow(ndl, 0.85) * 0.68 + scatter_trans * 0.48) * (0.34 + 0.66 * sun_vis), 0.0, 1.0);
+        let body_col = mix(sky_shadow, vec3<f32>(0.98, 0.995, 1.0) * sunlit_water, lit_weight) * sheet_tear_luma;
         let rim_col = mix(
-            vec3<f32>(0.62, 0.80, 0.98) * day,
-            vec3<f32>(1.20, 1.24, 1.28) * silver_sun,
-            0.45 + 0.55 * sun_vis,
+            vec3<f32>(0.74, 0.88, 1.0) * day,
+            vec3<f32>(1.24, 1.28, 1.32) * silver_sun,
+            0.48 + 0.52 * sun_vis,
         );
         let head_glint = smoothstep(0.32, 0.05, v01) * (0.40 + 0.60 * n_drop.z);
-        let lit_rgb = body_col + rim_col * (fresnel_edge * 0.32);
+        let bead_glint = bead_mask * (0.28 + 0.72 * spec_glint) * shatter_w;
+        let lit_rgb = body_col + rim_col * (fresnel_edge * 0.36);
         let glint_hdr = silver_sun
-            * ((spec_glint * sparkle_boost * 0.52 + head_glint * 0.36 * sparkle_boost + fresnel_edge * 0.22)
-                * (0.28 + 0.72 * sun_vis));
+            * ((spec_glint * sparkle_boost * 0.58 + bead_glint * sparkle_boost * 0.42 + head_glint * 0.32 * sparkle_boost + fresnel_edge * 0.24)
+                * (0.34 + 0.66 * sun_vis));
 
-        out_alpha = clamp(in.color_alpha.a * drop_opacity * soft_depth_fade, 0.0, 0.56);
+        out_alpha = clamp(in.color_alpha.a * drop_opacity * soft_depth_fade, 0.0, 0.48);
         premul_rgb = (lit_rgb + glint_hdr) * out_alpha;
     }
 
