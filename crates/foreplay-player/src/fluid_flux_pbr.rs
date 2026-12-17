@@ -720,7 +720,7 @@ fn value_noise3(p: vec3<f32>) -> f32 {
 
 // VisibilityBase(0.1) + |v| * VisibilityVelocityScale / 1000 at a nominal 2 m/s; gain matches fs_terrain.
 // Guess: brightness trim for photoscan rock albedo (see fs_pbr rock branch).
-const ROCK_ALBEDO_GAIN: f32 = 1.30;
+const ROCK_ALBEDO_GAIN: f32 = 1.50;
 const CAUSTICS_PROP_VISIBILITY: f32 = 0.24;
 const CAUSTICS_LIGHT_GAIN: f32 = 1.0;
 // Same constants as fs_terrain in fluid_flux_v2.rs.
@@ -885,6 +885,11 @@ fn fs_pbr(in: VertOut) -> @location(0) vec4<f32> {
         if (flags < 1.05) {
             let rock_luma = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
             albedo = mix(albedo, vec3<f32>(rock_luma), 0.5) * vec3<f32>(1.0, 0.8, 0.75);
+        } else {
+            // Guess: saturation lift for the untinted scans, offsetting the AgX desaturation so the baked lichen
+            // reads as the oracle's yellow-green (oracle mossy boulder sRGB ~ (133,128,86), ours was (135,132,116)).
+            let rock_luma = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
+            albedo = max(mix(vec3<f32>(rock_luma), albedo, 1.45), vec3<f32>(0.0));
         }
         albedo = albedo * ROCK_ALBEDO_GAIN * rock_micro_alb * rock_micro_tint;
 
