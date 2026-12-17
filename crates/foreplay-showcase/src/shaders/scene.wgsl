@@ -253,7 +253,7 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
         let rip = sin(dot(xz, vec2f(0.55, 0.85)) * 3.0 + vnoise(xz * 0.3) * 6.0);
         nn = normalize(n + vec3f(0.08 * rip, 0.0, 0.06 * rip) * dfade + dn * 0.6);
         let weed = smoothstep(0.6, 0.8, fbm2(xz * 0.03 + 11.0, 4)) * smoothstep(-1.0, -3.0, p.y);
-        albedo = mix(vec3f(0.80, 0.72, 0.55), vec3f(0.62, 0.55, 0.42), macro2);
+        albedo = mix(vec3f(0.86, 0.78, 0.60), vec3f(0.70, 0.63, 0.48), macro2);
         albedo = mix(albedo, vec3f(0.12, 0.16, 0.06), weed * 0.7);
         albedo = mix(albedo, rock * 1.6, smoothstep(0.35, 0.7, slope));
         rough = 0.85;
@@ -309,9 +309,15 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
     if (p.y < 0.35) {
         // caustics on the sea floor (light already attenuated by the water shader)
         let depth = max(-p.y, 0.0);
-        let c = caustic(xz, g.cam_pos.w) * smoothstep(0.05, 1.0, depth);
-        let c2 = caustic(xz * 1.06 + 0.7, g.cam_pos.w * 1.1);
-        col += albedo * sun_radiance() * sh * (c * 0.30 + c2 * 0.15) * max(n.y, 0.0);
+        // sharp sun-dappled network (~1 m cells) over a broad shimmer
+        let fade = smoothstep(0.05, 1.0, depth);
+        let c = caustic(xz * 2.3, g.cam_pos.w) * fade;
+        let c2 = caustic(xz * 2.3 * 1.07 + 0.7, g.cam_pos.w * 1.1) * fade;
+        let c3 = caustic(xz * 0.7 + 4.0, g.cam_pos.w * 0.8);
+        let net = c * 0.65 + c2 * 0.35;
+        col += albedo * sun_radiance() * sh * (net * vec3f(0.95, 1.0, 1.05) * 1.4 + c3 * 0.12) * max(n.y, 0.0) * exp(-0.04 * depth);
+        // sunlit sand: a little extra direct light the water column eats less of
+        col += albedo * sun_radiance() * sh * 0.08 * max(dot(nn, sun_dir()), 0.0) * fade;
     }
     if (g.cam_pos.y > 0.0 || p.y > 0.0) {
         col = apply_fog(col, p);
@@ -462,6 +468,7 @@ fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     s.emissive = vec3f(0.0);
     s.spec = 1.0;
     let micro = vnoise(uv * 6.0);
+    var out_a = 1.0;
     switch i.mat {
         case 1u: { // plaster
             let grain = fbm2(uv * 3.0 + p.xz * 0.1, 4);
@@ -535,7 +542,43 @@ fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
             s.rough = 0.6;
         }
         case 6u: { // metal
-            if (i.aux > 0.5) {
+            if (i.aux > 1.5) {
+                // polished dark stone walkway tiles (aux 2: tube deck, uv = lateral m / arc m;
+                // aux 3: dome and hub floors, world-space grid). Gloss goes to the alpha
+                // channel so the medium pass can add screen-space reflections.
+                var tq: vec2f;
+                var tid: vec2f;
+                if (i.aux < 2.5) {
+                    let lat = array<f32, 4>(0.0, 0.52, 2.02, 3.52);
+                    var col_i = 0;
+                    for (var c = 1; c < 4; c++) { if (uv.x > lat[c]) { col_i = c; } }
+                    let x0 = lat[col_i];
+                    var x1 = 4.04;
+                    if (col_i < 3) { x1 = lat[col_i + 1]; }
+                    let along = 1.25;
+                    tq = vec2f(min(uv.x - x0, x1 - uv.x), min(fract(uv.y / along), 1.0 - fract(uv.y / along)) * along);
+                    tid = vec2f(f32(col_i), floor(uv.y / along));
+                } else {
+                    let w = p.xz / 1.25;
+                    tq = min(fract(w), 1.0 - fract(w)) * 1.25;
+                    tid = floor(w);
+                }
+                let fw = max(length(gx) + length(gy), 1e-4);
+                let seam = 1.0 - smoothstep(0.006, 0.006 + fw * 1.2, min(tq.x, tq.y));
+                let h = hash12(tid + 17.0);
+                let veins = fbm2(p.xz * vec2f(1.7, 0.6) + h * 40.0, 4);
+                s.albedo = base * (0.8 + 0.45 * h) * (0.85 + 0.3 * veins);
+                s.albedo = mix(s.albedo, vec3f(0.01), seam);
+                s.metal = 0.0;
+                s.spec = 1.0;
+                s.rough = 0.9;
+                out_a = 2.0 + (1.0 - seam) * (0.55 + 0.35 * h - 0.25 * smoothstep(0.55, 0.8, veins));
+                if (i.aux < 2.5) {
+                    // cyan under-glow spilling from the bench plinths onto the walkway
+                    let e = min(uv.x, 4.04 - uv.x);
+                    s.emissive = vec3f(0.12, 0.85, 1.05) * (exp(-e / 0.07) * 0.9 + exp(-e / 0.35) * 0.18);
+                }
+            } else if (i.aux > 0.5) {
                 let cor = sin(uv.x * 2.0 * PI / 0.076);
                 let tng = normalize(cross(n, vec3f(0.0, 1.0, 0.0)) + vec3f(1e-4));
                 s.n = normalize(n + tng * cor * 0.35);
@@ -684,5 +727,5 @@ fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     if (g.cam_pos.y > 0.0 || p.y > 0.0) {
         col = apply_fog(col, p);
     }
-    return vec4f(col, 1.0);
+    return vec4f(col, out_a);
 }

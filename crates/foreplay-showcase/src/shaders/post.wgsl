@@ -42,11 +42,126 @@ fn sphere_exit(o: vec3f, d: vec3f, c: vec3f, r: f32) -> f32 {
     return -b + sqrt(max(b * b - cc, 0.0));
 }
 
+// Length of the ray ro + rd t (0..tmax) that runs inside the dry tube / domes,
+// counted from the start (the camera is either inside or outside them).
+fn dry_length(ro: vec3f, rd: vec3f) -> f32 {
+    let tc = g.tunnel.xy;
+    let rel = vec2f((ro.x - tc.x) / g.tunnel.z, (ro.z - tc.y) / g.tunnel.w);
+    let ang = atan2(rel.y, rel.x);
+    let axis = vec3f(tc.x + g.tunnel.z * cos(ang), g.tunnel2.x, tc.y + g.tunnel.w * sin(ang));
+    let tang = normalize(vec3f(-g.tunnel.z * sin(ang), 0.0, g.tunnel.w * cos(ang)));
+    var dry = cyl_exit(ro, rd, axis, tang, g.tunnel2.y);
+    dry = max(dry, sphere_exit(ro, rd, g.dome0.xyz, g.tunnel2.z));
+    dry = max(dry, sphere_exit(ro, rd, g.dome1.xyz, g.tunnel2.z));
+    return dry;
+}
+
+// In-scatter colour of the open water along `rd` at `depth`: deep blue below
+// and sideways, bright cyan toward the sunlit surface.
+fn sea_inscatter(rd: vec3f, depth: f32) -> vec3f {
+    let up = smoothstep(-0.35, 0.7, rd.y);
+    let deep = vec3f(0.008, 0.085, 0.20);
+    let bright = vec3f(0.09, 0.48, 0.76);
+    let mu = dot(rd, sun_dir());
+    return mix(deep, bright, up) * (0.85 + 0.6 * hg(mu, 0.55)) * exp(-0.03 * depth) * sun_radiance().g / 5.0;
+}
+
+// Sunlit tropical water: absorption, blue in-scatter with a bright gradient
+// toward the surface, and (optionally) god-ray shafts. `p` is where the ray
+// ends (a surface, or a point far along the ray for open water).
+fn water_medium(col_in: vec3f, ro: vec3f, p: vec3f, jitter: f32, shafts_on: bool) -> vec3f {
+    var col = col_in;
+    let seg = p - ro;
+    let tmax = min(length(seg), 2500.0);
+    let rd = seg / max(length(seg), 1e-4);
+    var t_under = tmax;
+    if (rd.y > 0.0) {
+        t_under = min(tmax, max(-ro.y, 0.0) / rd.y);
+    }
+    let dry = dry_length(ro, rd);
+    let L = max(min(t_under, tmax) - dry, 0.0);
+    if (L <= 0.0) {
+        return col;
+    }
+    let sigma = vec3f(0.16, 0.052, 0.036);
+    let T = exp(-sigma * L);
+    let depth = max(-ro.y, 0.0);
+    let up = smoothstep(-0.35, 0.9, rd.y);
+    let mu = dot(rd, sun_dir());
+    col = col * T + sea_inscatter(rd, depth) * (1.0 - T);
+    if (!shafts_on) {
+        return col;
+    }
+    // god rays: march the water segment, sample caustic shafts projected along the sun
+    let s = sun_dir();
+    var shafts = 0.0;
+    let steps = 20;
+    let t0 = dry;
+    let t1 = min(min(t_under, tmax), dry + 60.0);
+    let dt = (t1 - t0) / f32(steps);
+    for (var k = 0; k < steps; k++) {
+        let tt = t0 + (f32(k) + jitter) * dt;
+        let q = ro + rd * tt;
+        let upq = max(-q.y, 0.0);
+        let sxz = q.xz + s.xz / max(s.y, 0.2) * upq;
+        // broad soft shafts: low-frequency caustic sheets, smeared along the light
+        let c = caustic(sxz * 0.5, g.cam_pos.w * 0.35) + 0.6 * caustic(sxz * 0.85 + 3.1, g.cam_pos.w * 0.5);
+        shafts += c * exp(-0.07 * upq) * exp(-0.045 * (tt - t0)) * dt;
+    }
+    let toward = 0.6 + 1.6 * pow(max(mu, 0.0), 3.0) + 0.8 * up;
+    col += sun_radiance() * vec3f(0.30, 0.80, 1.0) * shafts * 0.035 * toward;
+    return col;
+}
+
+fn project_uv(q: vec3f) -> vec3f {
+    let c = g.view_proj * vec4f(q, 1.0);
+    let n = c.xyz / c.w;
+    return vec3f(n.x * 0.5 + 0.5, 0.5 - n.y * 0.5, n.z);
+}
+
+// Screen-space reflection of the polished walkway. Returns rgb + hit flag.
+fn floor_ssr(p: vec3f, r: vec3f, dims: vec2f, jitter: f32) -> vec4f {
+    var t_prev = 0.0;
+    for (var i = 1; i <= 40; i++) {
+        let t = 0.04 + pow(f32(i) + jitter - 0.5, 1.65) * 0.085;
+        let q = p + r * t;
+        let s = project_uv(q);
+        if (s.x < 0.0 || s.y < 0.0 || s.x > 1.0 || s.y > 1.0 || s.z <= 0.0) {
+            break;
+        }
+        let ds = textureLoad(t_d, vec2i(s.xy * dims), 0);
+        let lq = linear_depth(s.z);
+        let ls = linear_depth(max(ds, 1e-7));
+        let thick = max(0.25, (t - t_prev) * 2.0);
+        if (lq > ls && lq - ls < thick) {
+            // refine
+            var a = t_prev;
+            var b = t;
+            for (var j = 0; j < 6; j++) {
+                let m = 0.5 * (a + b);
+                let sm = project_uv(p + r * m);
+                let dm = textureLoad(t_d, vec2i(sm.xy * dims), 0);
+                if (linear_depth(sm.z) > linear_depth(max(dm, 1e-7))) { b = m; } else { a = m; }
+            }
+            let sh = project_uv(p + r * b);
+            let px = vec2i(sh.xy * dims);
+            let c = textureLoad(t_a, px, 0).rgb;
+            let dh = textureLoad(t_d, px, 0);
+            let hp = world_from_screen(sh.xy, max(dh, 1e-7));
+            let edge = smoothstep(0.0, 0.06, min(min(sh.x, 1.0 - sh.x), min(sh.y, 1.0 - sh.y)));
+            return vec4f(water_medium(c, p, hp, jitter, false), edge);
+        }
+        t_prev = t;
+    }
+    return vec4f(0.0);
+}
+
 @fragment
 fn fs_medium(i: FOut) -> @location(0) vec4f {
     let dims = vec2f(textureDimensions(t_a));
     let px = vec2i(i.uv * dims);
-    var col = textureLoad(t_a, px, 0).rgb;
+    let src = textureLoad(t_a, px, 0);
+    var col = src.rgb;
     let ro = g.cam_pos.xyz;
     if (ro.y > 0.2) {
         return vec4f(col, 1.0);
@@ -58,49 +173,40 @@ fn fs_medium(i: FOut) -> @location(0) vec4f {
     } else {
         p = world_from_screen(i.uv, d);
     }
-    let seg = p - ro;
-    var tmax = min(length(seg), 2500.0);
-    let rd = normalize(seg);
-    // the part of the ray below the sea surface
-    var t_under = tmax;
-    if (rd.y > 0.0) {
-        t_under = min(tmax, -ro.y / rd.y);
+    // interleaved gradient noise: decorrelated ray-march offsets with little visible grain
+    let jitter = fract(52.9829189 * fract(dot(i.pos.xy, vec2f(0.06711056, 0.00583715))));
+    if (src.a > 1.5 && d > 0.0) {
+        // polished walkway: reflect the arches, LEDs and the bright water
+        let gloss = clamp(src.a - 2.0, 0.0, 1.0);
+        let rd = normalize(p - ro);
+        let wob = vec2f(vnoise(p.xz * 11.0), vnoise(p.xz * 11.0 + 7.3)) - 0.5;
+        let n = normalize(vec3f(wob.x * 0.006, 1.0, wob.y * 0.006));
+        let r = reflect(rd, n);
+        let cosv = clamp(-dot(rd, n), 0.0, 1.0);
+        let F = 0.03 + 0.97 * pow(1.0 - cosv, 5.0);
+        let env = water_medium(vec3f(0.0), p, p + r * 80.0, jitter, false);
+        let h = floor_ssr(p + n * 0.01, r, dims, jitter);
+        let refl = mix(env, h.rgb, h.a);
+        col += refl * F * gloss;
     }
-    // dry part: inside the tunnel tube / domes near the camera
-    var dry = 0.0;
-    let tc = g.tunnel.xy;
-    let rel = vec2f((ro.x - tc.x) / g.tunnel.z, (ro.z - tc.y) / g.tunnel.w);
-    let ang = atan2(rel.y, rel.x);
-    let axis = vec3f(tc.x + g.tunnel.z * cos(ang), g.tunnel2.x, tc.y + g.tunnel.w * sin(ang));
-    let tang = normalize(vec3f(-g.tunnel.z * sin(ang), 0.0, g.tunnel.w * cos(ang)));
-    dry = max(dry, cyl_exit(ro, rd, axis, tang, g.tunnel2.y));
-    dry = max(dry, sphere_exit(ro, rd, g.dome0.xyz, g.tunnel2.z));
-    dry = max(dry, sphere_exit(ro, rd, g.dome1.xyz, g.tunnel2.z));
-    let L = max(min(t_under, tmax) - dry, 0.0);
-    if (L <= 0.0) {
-        return vec4f(col, 1.0);
+    let rdv = normalize(p - ro);
+    if (d <= 0.0 && rdv.y > 0.0) {
+        // past the end of the sea mesh: the ray still meets the surface
+        p = ro + rdv * (-ro.y / rdv.y);
+        col = vec3f(0.1);
     }
-    let sigma = SEA_SIGMA * 0.75 + vec3f(0.0, 0.004, 0.006);
-    let T = exp(-sigma * L);
-    let depth_light = exp(-sigma * max(-ro.y, 0.0) * 0.6);
-    let amb = SEA_SCATTER * (sun_radiance() * 0.16 * depth_light + vec3f(0.55, 0.62, 0.7) * 0.8) * 1.9;
-    col = col * T + amb * (1.0 - T);
-    // god rays: march the water segment, sample caustic shafts projected along the sun
-    let s = sun_dir();
-    var shafts = 0.0;
-    let steps = 14;
-    let t0 = dry;
-    let t1 = min(t_under, tmax);
-    let dt = (t1 - t0) / f32(steps);
-    for (var k = 0; k < steps; k++) {
-        let tt = t0 + (f32(k) + hash12(i.uv * 913.0 + f32(k))) * dt;
-        let q = ro + rd * tt;
-        let up = max(-q.y, 0.0);
-        let sxz = q.xz + s.xz / max(s.y, 0.2) * up;
-        let c = caustic(sxz * 0.35, g.cam_pos.w * 0.5);
-        shafts += c * exp(-0.09 * up) * exp(-0.06 * tt) * dt;
+    if (p.y > -1.6 && rdv.y > 0.0) {
+        // the sea surface seen from below: outside Snell's window it mirrors the
+        // deep water (match the open-water in-scatter so it meets the far haze
+        // seamlessly); inside the window it is bright, brightest toward the sun
+        let mu = dot(rdv, sun_dir());
+        let sw = smoothstep(-1.6, -0.7, p.y);
+        let lum = luminance(col);
+        var surf = sea_inscatter(rdv, max(-ro.y, 0.0)) * (0.95 + 0.5 * lum / (lum + 0.15));
+        surf += vec3f(0.35, 0.80, 0.95) * smoothstep(0.55, 0.85, rdv.y) * (0.5 + 1.5 * pow(max(mu, 0.0), 4.0)) * sun_radiance().g / 5.0 * (0.7 + 0.6 * lum);
+        col = mix(col, surf, 0.8 * sw);
     }
-    col += sun_radiance() * vec3f(0.25, 0.65, 0.75) * shafts * 0.006;
+    col = water_medium(col, ro, p, jitter, true);
     return vec4f(col, 1.0);
 }
 

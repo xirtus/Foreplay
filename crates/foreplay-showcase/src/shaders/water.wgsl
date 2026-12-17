@@ -667,6 +667,8 @@ struct GOut {
     @location(0) world: vec3f,
     @location(1) normal: vec3f,
     @location(2) color: vec4f,
+    @location(3) uv: vec2f,
+    @location(4) aux: f32,
 }
 
 @vertex
@@ -676,33 +678,85 @@ fn vs_glass(i: WIn) -> GOut {
     o.pos = g.view_proj * vec4f(i.pos, 1.0);
     o.normal = i.normal;
     o.color = i.color;
+    o.uv = i.uv;
+    o.aux = i.aux;
     return o;
 }
 
+fn glass_screen(q: vec3f) -> vec2f {
+    let c = g.view_proj * vec4f(q, 1.0);
+    return vec2f(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5);
+}
+
+// Thick acrylic: Fresnel reflection, a slight refraction offset of the scene
+// behind (the opaque HDR copy), bright edges where panels meet the arch frames
+// and the plinth, and faint smudges / water spots. Output is alpha-blended, so
+// the colour is solved so that the blend yields the refracted result while
+// keeping any glass layer already drawn behind.
 @fragment
 fn fs_glass(i: GOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     let p = i.world;
     let v = normalize(g.cam_pos.xyz - p);
     var n = normalize(i.normal);
     if (!ff) { n = -n; }
-    let cosv = abs(dot(n, v));
-    let F = fresnel(cosv, vec3f(0.04)).x;
+    let cosv = clamp(abs(dot(n, v)), 0.0, 1.0);
+    let F = fresnel(cosv, vec3f(0.045)).x;
     let r = reflect(-v, n);
+    let tube = i.aux > 0.5;
     var refl: vec3f;
     if (p.y < 0.0) {
-        // underwater: reflect the lit water column, not the sky
-        refl = SEA_SCATTER * (sun_radiance() * 0.12 + vec3f(0.5)) * (0.6 + 0.6 * max(r.y, 0.0));
-        if (!ff) {
-            // inside looking out: faint reflection of the warm interior lights
-            refl = vec3f(0.18, 0.2, 0.22) * 0.6;
+        if (ff) {
+            // outside looking at the glass: the sunlit water column
+            refl = vec3f(0.03, 0.22, 0.30) * (0.6 + 1.2 * max(r.y, 0.0)) * sun_radiance().g / 5.0;
+        } else {
+            // inside looking out: the dim lit interior (benches, LEDs, floor)
+            let down = smoothstep(0.1, -0.6, r.y);
+            refl = mix(vec3f(0.035, 0.06, 0.07), vec3f(0.08, 0.22, 0.26), down);
         }
     } else {
         refl = sky_reflect(r);
     }
-    // thin bright edge highlight + slight tint
-    let edge = pow(1.0 - cosv, 4.0);
-    let rgb = refl * F + i.color.rgb * vec3f(0.01, 0.02, 0.025) + vec3f(0.6, 0.8, 0.9) * edge * 0.05;
-    let a = clamp(F + 0.04 + edge * 0.15, 0.0, 0.95);
+    // refraction: shift the scene behind along the tangential normal
+    let suv = i.pos.xy * g.screen.zw;
+    let tang = n - v * dot(n, v);
+    let ruv = glass_screen(p + tang * 0.22 - n * 0.02);
+    var off = clamp(ruv - suv, vec2f(-0.03), vec2f(0.03));
+    let d_off = textureSampleLevel(t_scene_depth, s_clamp, suv + off, 0);
+    let d_px = textureSampleLevel(t_scene_depth, s_clamp, suv, 0);
+    // keep the shift within one surface: no foreground bleeding, no far-water leaks
+    if (d_off > i.pos.z || abs(linear_depth(max(d_off, 1e-7)) - linear_depth(max(d_px, 1e-7))) > 0.15 * linear_depth(max(d_px, 1e-7)) + 0.3) {
+        off = vec2f(0.0);
+    }
+    let behind = textureSampleLevel(t_scene, s_clamp, suv, 0.0).rgb;
+    let behind_r = textureSampleLevel(t_scene, s_clamp, suv + off, 0.0).rgb;
+
+    // smudges, water spots and fine scratches
+    let sm = smoothstep(0.55, 0.85, fbm2(i.uv * vec2f(0.9, 0.7) + vec2f(3.0, 1.0), 4));
+    let spots = smoothstep(0.82, 0.95, vnoise(i.uv * 9.0)) * 0.6;
+    let dirt = clamp(sm * 0.7 + spots, 0.0, 1.0);
+
+    // bright joint lines beside each arch frame and above the plinth
+    var glint = 0.0;
+    if (tube) {
+        let dr = abs(fract(i.uv.y / 5.0 + 0.5) - 0.5) * 5.0;
+        let fw = max(fwidth(i.uv.y), 1e-4);
+        glint = (1.0 - smoothstep(0.0, fw * 1.5 + 0.004, abs(dr - 0.15))) * 0.5;
+        let ue = min(i.uv.x, 15.08 - i.uv.x);
+        let fu = max(fwidth(i.uv.x), 1e-4);
+        glint = max(glint, (1.0 - smoothstep(0.0, fu * 1.5 + 0.004, abs(ue - 1.02))) * 0.6);
+    } else {
+        glint = 0.0;
+    }
+    let edge = pow(1.0 - cosv, 3.0);
+    let lightdir = 0.5 + 0.5 * clamp(-n.y * select(1.0, -1.0, ff), -1.0, 1.0);
+    let hi = vec3f(0.7, 0.95, 1.0) * (glint * (0.35 + 0.65 * lightdir) * (0.25 + 0.75 * edge)) * 1.6;
+
+    let trans = (1.0 - F) * (1.0 - dirt * 0.12) * vec3f(0.95, 0.985, 1.0);
+    let haze = vec3f(0.12, 0.30, 0.34) * dirt * 0.10;
+    let want = behind_r * trans + refl * F + hi + haze;
+    let a = clamp(F + 0.08 + dirt * 0.06 + glint * 0.2, 0.08, 0.95);
+    // premultiplied blend: out + dst * (1 - a) == want + (dst - behind) * (1 - a)
+    let rgb = want - behind * (1.0 - a);
     return vec4f(rgb, a);
 }
 
