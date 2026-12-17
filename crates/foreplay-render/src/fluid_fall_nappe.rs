@@ -9,11 +9,18 @@
 //!    outflow velocity, the depth `h0`, the discharge per metre `q = h0 |v0|`, and the time at which
 //!    the parabola `p(tau) = p0 + v0 tau + g tau^2 / 2` hits rock or pool. A hit on a face that is
 //!    itself steep relaunches the water along that face (a "hop"), so a fall that skips down a
-//!    convex cliff becomes a chain of parabolas ("tiers") with one continuous clock.
+//!    convex cliff becomes a chain of parabolas ("tiers") with one continuous clock. A hop that
+//!    would come straight back down is a "slide": a short parabola fitted between two points
+//!    riding just above the rock, so water running down a face stays one continuous chain until
+//!    the rock turns gentle or the pool is reached.
 //! 2. **Nappe ribbons** ([`FALL_NAPPE_WGSL`] `vs_ribbon` / `fs_ribbon`): one mesh per run of
-//!    neighbouring samples, parametrised by (sample, tau). Glassy refracting water near the lip,
-//!    whitening as `h = q / |v|` thins, then eroding into ragged clumps. The erosion noise is a
-//!    function of `(arc, t - tau)`: features are born at the lip and ride the parabola down.
+//!    neighbouring samples (a lone sample gets a narrow ribbon of its own), parametrised by
+//!    (sample, fall time). A lip strip starts `lip_upstream_m` before the break, lying on the SWE
+//!    surface and fading in, stays glassy and refracting for the first part of the drop, whitens,
+//!    then erodes into ragged clumps; coverage and opacity follow the discharge `q`. The erosion
+//!    noise is a function of `(arc, t - tau)`: features are born at the lip and ride the parabola
+//!    down. Where a chain ends on gentle rock or in the pool a short foam skirt is thrown forward.
+//!    Noise scales smaller than a pixel are replaced by their mean, so nothing relies on TAA.
 //! 3. **Ballistic streak droplets** (`vs_drop` / `fs_drop`): `N` instances with no buffer and no
 //!    compute pass. The vertex shader hashes the instance index to a lip sample (discharge-weighted
 //!    CDF), a birth phase and a velocity jitter, evaluates the closed-form parabola, and emits a
@@ -139,8 +146,21 @@ pub struct FallNappeParams {
     pub aerate_feed_radius_m: f32,
     /// Maximum hops per lip sample.
     pub max_tiers: usize,
-    /// Hops shorter than this (s) end the chain: the water is sliding, not falling.
+    /// Hops shorter than this (s) are replaced by a slide segment: the water is sliding, not falling.
     pub min_hop_s: f32,
+    /// GUESS: duration of one slide segment (s). A slide is a chain of short parabolas fitted to
+    /// the rock so the same closed-form shader draws it.
+    pub slide_step_s: f32,
+    /// GUESS: share of the potential energy a slide turns into speed (the rest is friction).
+    pub slide_energy_keep: f32,
+    /// GUESS: fastest sliding speed (m/s).
+    pub slide_max_mps: f32,
+    /// GUESS: sliding water rides this far above the bed along the rock normal (m).
+    pub slide_lift_m: f32,
+    /// The ribbon starts this far upstream of the lip, lying on the SWE surface (m).
+    pub lip_upstream_m: f32,
+    /// GUESS: half width (m) of the ribbon drawn for a lip sample without strip neighbours.
+    pub lone_half_width_m: f32,
     /// Longest fall marched (s).
     pub max_fall_s: f32,
     /// GUESS: fall distance to sheet breakup = `breakup_base_m + breakup_per_depth * h0` (m).
@@ -193,7 +213,9 @@ impl Default for FallNappeParams {
         Self {
             // The task brief says ~55; 52 lets the ribbon start inside the fade band of the SWE film.
             lip_slope_deg: 52.0,
-            skip_slope_deg: 48.0,
+            // `fs_water` fades the SWE film out between ~37 and ~47 deg when the nappe is on; the
+            // slide ribbons run down to just below the start of that fade.
+            skip_slope_deg: 36.0,
             min_depth_m: 0.03,
             min_drop_m: 1.0,
             drop_probe_cells: 3.0,
@@ -205,10 +227,18 @@ impl Default for FallNappeParams {
             pool_depth_m: 0.35,
             hop_tangent_keep: 0.78,
             hop_kick: 0.16,
-            hop_q_keep: 0.9,
+            hop_q_keep: 0.95,
             aerate_feed_radius_m: 3.5,
-            max_tiers: 10,
-            min_hop_s: 0.07,
+            max_tiers: 48,
+            min_hop_s: 0.10,
+            slide_step_s: 0.12,
+            slide_energy_keep: 0.6,
+            slide_max_mps: 9.0,
+            // The drawn rock has relief finer than the 0.5 m SWE grid; 0.06 m left the ribbon
+            // poking in and out of it (white flecks on rock).
+            slide_lift_m: 0.15,
+            lip_upstream_m: 0.8,
+            lone_half_width_m: 0.22,
             max_fall_s: 6.0,
             breakup_base_m: 1.0,
             breakup_per_depth: 4.0,
@@ -282,6 +312,11 @@ pub struct FallLipSample {
     pub polyline: u32,
     /// Index of the sample along its polyline.
     pub along: u32,
+    /// `true` for a slide segment (water running down the rock, not flying).
+    pub slide: bool,
+    /// Tier 0 only: height correction (m) of the upstream end of the ribbon so that it lies on
+    /// the SWE surface `lip_upstream_m` before the launch point.
+    pub up_corr_m: f32,
 }
 
 impl FallLipSample {
@@ -382,6 +417,48 @@ fn march_parabola(
         FallImpactKind::Rock
     };
     (tau, p, n, kind)
+}
+
+/// One slide segment from `p0` (already riding above the bed) with speed `|v0|`: a parabola of
+/// duration `slide_step_s` fitted to end on the rock further down. Returns
+/// `(fitted launch velocity, tau, end position, end normal, kind)`. GUESS model.
+fn slide_segment(
+    hf: &FallHeightField<'_>,
+    p0: [f32; 3],
+    v0: [f32; 3],
+    params: &FallNappeParams,
+) -> ([f32; 3], f32, [f32; 3], [f32; 3], FallImpactKind) {
+    let dt = params.slide_step_s;
+    let g0 = hf.ground_grad(p0[0], p0[2]);
+    let s0 = (g0[0] * g0[0] + g0[1] * g0[1]).sqrt();
+    // Direction: half the current heading, half straight downhill.
+    let vh = (v0[0] * v0[0] + v0[2] * v0[2]).sqrt().max(1e-4);
+    let down = if s0 > 1e-3 { [-g0[0] / s0, -g0[1] / s0] } else { [v0[0] / vh, v0[2] / vh] };
+    let m = [0.5 * v0[0] / vh + 0.5 * down[0], 0.5 * v0[2] / vh + 0.5 * down[1]];
+    let ml = (m[0] * m[0] + m[1] * m[1]).sqrt();
+    let dir = if ml > 1e-3 { [m[0] / ml, m[1] / ml] } else { down };
+    let cos_slope = 1.0 / (1.0 + s0 * s0).sqrt();
+    let step = (len3(v0).clamp(1.0, params.slide_max_mps) * cos_slope * dt).max(0.5 * hf.cell_m);
+    let (bx, bz) = (p0[0] + dir[0] * step, p0[2] + dir[1] * step);
+    let g = hf.ground_grad(bx, bz);
+    let slope = (g[0] * g[0] + g[1] * g[1]).sqrt();
+    let n_len = (g[0] * g[0] + 1.0 + g[1] * g[1]).sqrt();
+    let n = [-g[0] / n_len, 1.0 / n_len, -g[1] / n_len];
+    let lift = params.slide_lift_m;
+    let pb = [bx + n[0] * lift, hf.surface(bx, bz) + n[1] * lift, bz + n[2] * lift];
+    let kind = if !hf.inside(bx, bz, 1.5) {
+        FallImpactKind::Void
+    } else if hf.depth(bx, bz) >= params.pool_depth_m && slope < 0.35 {
+        FallImpactKind::Pool
+    } else if slope >= params.skip_slope_deg.to_radians().tan() && pb[1] < p0[1] - 0.02 {
+        FallImpactKind::SteepFace
+    } else {
+        // Gentle rock (the SWE film takes over) or a pocket the slide cannot leave.
+        FallImpactKind::Rock
+    };
+    // p(dt) = p0 + v dt + g dt^2 / 2 = pb.
+    let v = [(pb[0] - p0[0]) / dt, (pb[1] - p0[1]) / dt + 0.5 * FALL_GRAVITY * dt, (pb[2] - p0[2]) / dt];
+    (v, dt, pb, n, kind)
 }
 
 /// Fall time at which a sheet of launch thickness `h0` and launch velocity `v0` starts to break up.
@@ -590,9 +667,16 @@ pub fn detect_fall_lips(hf: &FallHeightField<'_>, params: &FallNappeParams) -> F
         for (ai, (cell, arc)) in resample_chain(chain, params.sample_spacing_m).into_iter().enumerate() {
             // Launch just past the lip cell centre so the ribbon overlaps the end of the SWE film.
             let out = 0.15 * hf.cell_m + params.lip_push_m;
-            let mut p0 = [cell.x + cell.dir[0] * out, cell.surf - 0.5 * cell.h0, cell.z + cell.dir[1] * out];
+            // The ribbon is the UPPER surface of the nappe (what the eye sees), so it leaves from
+            // the free surface, not from mid-depth.
+            let mut p0 = [cell.x + cell.dir[0] * out, cell.surf, cell.z + cell.dir[1] * out];
             let dive = params.lip_dive * cell.slope_up.min(1.4);
             let mut v0 = [cell.dir[0] * cell.speed, -cell.speed * dive, cell.dir[1] * cell.speed];
+            // Upstream end of the ribbon: the straight line back along v0 is parallel to the
+            // upstream bed; `up_corr_m` bends it onto the actual SWE surface there.
+            let up_t = params.lip_upstream_m / cell.speed.max(0.5);
+            let up_xz = [p0[0] - cell.dir[0] * params.lip_upstream_m, p0[2] - cell.dir[1] * params.lip_upstream_m];
+            let up_corr_m = (hf.surface(up_xz[0], up_xz[1]) - (p0[1] - v0[1] * up_t)).clamp(-0.6, 0.6);
             let mut h0 = cell.h0;
             let mut q = h0 * len3(v0);
             let mut tau_acc = 0.0_f32;
@@ -602,10 +686,26 @@ pub fn detect_fall_lips(hf: &FallHeightField<'_>, params: &FallNappeParams) -> F
             let fed = landings.iter().any(|l| {
                 (l[0] - cell.x).powi(2) + (l[2] - cell.z).powi(2) < r2 && l[1] > cell.surf - 1.0
             });
-            let mut aer0 = if fed { 1.0_f32 } else { 0.0 };
+            // GUESS: water that reaches the lip down a chute (mean bed slope over the 4 m upstream
+            // steeper than ~19 deg) is already partly white, fully white from ~40 deg; only a lip
+            // behind a gentle reach, like the crest of the fall, is glassy.
+            let reach = 4.0_f32;
+            let reach_slope = (hf.ground(cell.x - cell.dir[0] * reach, cell.z - cell.dir[1] * reach)
+                - hf.ground(cell.x, cell.z))
+                / reach;
+            let chute = ((reach_slope - 0.35) / 0.5).clamp(0.0, 1.0);
+            let mut aer0 = if fed { 1.0_f32 } else { chute };
             let mut tau_break = breakup_time(h0, v0, params) * (1.0 - aer0);
             for tier in 0..params.max_tiers {
-                let (tau, pos, normal, kind) = march_parabola(hf, p0, v0, params);
+                let (mut tau, mut pos, mut normal, mut kind) = march_parabola(hf, p0, v0, params);
+                // A hop that comes straight back down is water sliding on the rock: replace it by
+                // a short parabola fitted between two points riding just above the bed.
+                let slide = tier > 0 && tau < params.min_hop_s && kind != FallImpactKind::Void;
+                if slide {
+                    let seg = slide_segment(hf, p0, v0, params);
+                    v0 = seg.0;
+                    (tau, pos, normal, kind) = (seg.1, seg.2, seg.3, seg.4);
+                }
                 let sample = FallLipSample {
                     p0,
                     v0,
@@ -622,10 +722,12 @@ pub fn detect_fall_lips(hf: &FallHeightField<'_>, params: &FallNappeParams) -> F
                     tier: tier as u32,
                     polyline: pi as u32,
                     along: ai as u32,
+                    slide,
+                    up_corr_m: if tier == 0 { up_corr_m } else { 0.0 },
                 };
                 all.push(sample);
                 let chain_ends = kind != FallImpactKind::SteepFace
-                    || (tier > 0 && tau < params.min_hop_s)
+                    || tau_acc + tau > params.max_fall_s
                     || tier + 1 == params.max_tiers;
                 if chain_ends {
                     // Only water that has really fallen (GUESS: 0.6 s, about 2 m) arrives white.
@@ -634,22 +736,38 @@ pub fn detect_fall_lips(hf: &FallHeightField<'_>, params: &FallNappeParams) -> F
                     }
                     break;
                 }
-                // Hop: keep most of the tangential velocity, add an outward kick (rough rock).
                 let vi = sample.vel(tau);
-                let vn = dot3(vi, normal);
-                let vt = [vi[0] - vn * normal[0], vi[1] - vn * normal[1], vi[2] - vn * normal[2]];
-                let kick = params.hop_kick * len3(vi);
-                v0 = [
-                    vt[0] * params.hop_tangent_keep + normal[0] * kick,
-                    vt[1] * params.hop_tangent_keep + normal[1] * kick,
-                    vt[2] * params.hop_tangent_keep + normal[2] * kick,
-                ];
-                p0 = [pos[0] + normal[0] * 0.08, pos[1] + normal[1] * 0.08, pos[2] + normal[2] * 0.08];
+                if slide {
+                    // Keep sliding: along the segment just covered, faster by the height lost.
+                    let drop = (p0[1] - pos[1]).max(0.0);
+                    let spd0 = len3(v0);
+                    let spd = (spd0 * spd0 + 2.0 * FALL_GRAVITY * drop * params.slide_energy_keep)
+                        .sqrt()
+                        .min(params.slide_max_mps);
+                    let d = [pos[0] - p0[0], pos[1] - p0[1], pos[2] - p0[2]];
+                    let dl = len3(d).max(1e-4);
+                    v0 = [d[0] / dl * spd, d[1] / dl * spd, d[2] / dl * spd];
+                    p0 = pos;
+                } else {
+                    // Hop: keep most of the tangential velocity, add an outward kick (rough rock).
+                    let vn = dot3(vi, normal);
+                    let vt = [vi[0] - vn * normal[0], vi[1] - vn * normal[1], vi[2] - vn * normal[2]];
+                    let kick = params.hop_kick * len3(vi);
+                    v0 = [
+                        vt[0] * params.hop_tangent_keep + normal[0] * kick,
+                        vt[1] * params.hop_tangent_keep + normal[1] * kick,
+                        vt[2] * params.hop_tangent_keep + normal[2] * kick,
+                    ];
+                    p0 = [pos[0] + normal[0] * 0.12, pos[1] + normal[1] * 0.12, pos[2] + normal[2] * 0.12];
+                }
                 // Aeration reached on the way down plus what the impact adds (GUESS 0.6).
                 let fall_aer = ((tau - 0.12 * tau_break) / (0.43 * tau_break).max(1e-3)).clamp(0.0, 1.0);
                 aer0 = (aer0.max(fall_aer) + 0.6).min(1.0);
                 tau_acc += tau;
-                q *= params.hop_q_keep;
+                // Only a real impact throws discharge away as spray (GUESS: hops longer than 0.3 s).
+                if !slide && tau > 0.3 {
+                    q *= params.hop_q_keep;
+                }
                 h0 = q / len3(v0).max(0.5);
                 tau_break = 0.0;
             }
@@ -669,7 +787,9 @@ pub fn detect_fall_lips(hf: &FallHeightField<'_>, params: &FallNappeParams) -> F
                 && p.tier == s.tier
                 && p.along + 1 == s.along
                 && gap < 4.0 * params.sample_spacing_m
-                && (p.tau_impact - s.tau_impact).abs() < 0.3
+                // Ribbon rows are at equal fall TIME, so neighbours that land at different times
+                // still share a sheet: the shorter one stops on its ledge (GUESS limit 0.8 s).
+                && (p.tau_impact - s.tau_impact).abs() < 0.8
         };
         if joins {
             strips.last_mut().expect("strip open").1 += 1;
@@ -694,7 +814,8 @@ pub struct GpuFallLip {
     pub n_kind: [f32; 4],
     /// x = breakup time, y = arc length along the lip, z = time spent in earlier tiers, w = launch aeration.
     pub misc: [f32; 4],
-    /// x = cumulative droplet weight (0..1], y = strip id, z = tier, w = unused.
+    /// x = cumulative droplet weight (0..1], y = strip id, z = tier (+ 0.5 for a slide segment),
+    /// w = upstream height correction (m, tier 0 only).
     pub link: [f32; 4],
 }
 
@@ -704,12 +825,15 @@ pub struct GpuFallLip {
 pub struct FallRibbonVertex {
     /// Index into the lip sample buffer.
     pub lip: u32,
-    /// Fraction of the fall time (0 = launch, 1 = impact).
+    /// Row coordinate. `0..` = fall time in seconds (the shader clamps it to the sample's impact
+    /// time); `-1..0` = upstream approach as a fraction of `lip_upstream_m` (lip strips) or of
+    /// 0.04 s back along the parabola (hop / slide strips); `1000..=1001` = impact
+    /// skirt (`s - 1000` runs 0 at the impact to 1 at the skirt's outer edge).
     pub s: f32,
     /// Distance to the nearer side edge of the strip (m).
     pub edge_m: f32,
-    /// Unused.
-    pub pad: f32,
+    /// Sideways shift along the lip (m): widens strip ends and lone samples.
+    pub lateral_m: f32,
 }
 
 /// CPU-built GPU payload: lip records with the droplet CDF, and the ribbon mesh.
@@ -721,8 +845,11 @@ pub struct FallNappeMesh {
     pub vertices: Vec<FallRibbonVertex>,
     /// Ribbon triangle indices.
     pub indices: Vec<u32>,
-    /// Number of strips that got a ribbon (two or more samples).
+    /// Number of strips that got a ribbon.
     pub ribbon_strips: u32,
+    /// Reference discharge (m^2/s): the 90th percentile of the lip (tier 0) samples. Coverage and
+    /// droplet size are driven by `q / q_ref`.
+    pub q_ref: f32,
 }
 
 /// Build the lip records (with the discharge-weighted droplet CDF) and the ribbon mesh.
@@ -758,37 +885,57 @@ pub fn build_fall_nappe_mesh(set: &FallLipSet, params: &FallNappeParams) -> Fall
             imp_tau: [s.impact_pos[0], s.impact_pos[1], s.impact_pos[2], s.tau_impact],
             n_kind: [s.impact_normal[0], s.impact_normal[1], s.impact_normal[2], s.kind as u32 as f32],
             misc: [s.tau_break, s.arc_m, s.tau_acc, s.aer0],
-            link: [acc.min(1.0), strip_of[i] as f32, s.tier as f32, 0.0],
+            link: [acc.min(1.0), strip_of[i] as f32, s.tier as f32 + if s.slide { 0.5 } else { 0.0 }, s.up_corr_m],
         });
     }
     if let Some(last) = mesh.lips.last_mut() {
         last.link[0] = 1.0;
     }
+    let mut qs: Vec<f32> = set.samples.iter().filter(|s| s.tier == 0).map(|s| s.q).collect();
+    qs.sort_by(f32::total_cmp);
+    mesh.q_ref = qs.get(qs.len() * 9 / 10).copied().unwrap_or(1.0).max(1e-3);
+    // Upstream rows of a lip strip and skirt rows of a strip that ends.
+    const UP_ROWS: u32 = 4;
+    const SKIRT_ROWS: u32 = 3;
     for &(first, count) in &set.strips {
-        if count < 2 {
-            continue;
-        }
         mesh.ribbon_strips += 1;
         let run = &set.samples[first as usize..(first + count) as usize];
         let tau_max = run.iter().map(|s| s.tau_impact).fold(0.0_f32, f32::max);
-        let rows = ((tau_max / params.ribbon_row_s).ceil() as u32).clamp(4, 96);
+        let fall_rows = ((tau_max / params.ribbon_row_s).ceil() as u32).clamp(2, 96);
+        let lip = run[0].tier == 0;
+        let ends = run.iter().any(|s| s.kind != FallImpactKind::SteepFace);
+        let mut rows: Vec<f32> = Vec::new();
+        if lip {
+            rows.extend((0..UP_ROWS).map(|j| -1.0 + j as f32 / UP_ROWS as f32));
+        } else {
+            // A hop / slide starts a little before its launch point so tiers overlap (no seam).
+            rows.push(-1.0);
+        }
+        rows.extend((0..=fall_rows).map(|r| tau_max * r as f32 / fall_rows as f32));
+        // (A lone sample gets no skirt: a 0.4 m wide tongue reads as a pipe, not as a splash.)
+        if ends && count >= 2 {
+            rows.extend((1..=SKIRT_ROWS).map(|k| 1000.0 + k as f32 / SKIRT_ROWS as f32));
+        }
+        // Columns: one per sample, plus an outer column on each side so that neighbouring strips
+        // overlap; a lone sample becomes a narrow three-column ribbon.
+        let half = if count < 2 { params.lone_half_width_m } else { 0.5 * params.sample_spacing_m };
+        let arc0 = run[0].arc_m - half;
+        let arc1 = run[run.len() - 1].arc_m + half;
+        let mut columns: Vec<(u32, f32)> = Vec::with_capacity(run.len() + 2);
+        columns.push((first, -half));
+        columns.extend((0..count).map(|k| (first + k, 0.0)));
+        columns.push((first + count - 1, half));
         let base = mesh.vertices.len() as u32;
-        let arc0 = run[0].arc_m;
-        let arc1 = run[run.len() - 1].arc_m;
-        for (k, s) in run.iter().enumerate() {
-            let edge = (s.arc_m - arc0).min(arc1 - s.arc_m).max(0.0);
-            for r in 0..=rows {
-                mesh.vertices.push(FallRibbonVertex {
-                    lip: first + k as u32,
-                    s: r as f32 / rows as f32,
-                    edge_m: edge,
-                    pad: 0.0,
-                });
+        for &(lip_idx, lateral) in &columns {
+            let arc = set.samples[lip_idx as usize].arc_m + lateral;
+            let edge = (arc - arc0).min(arc1 - arc).max(0.0);
+            for &row in &rows {
+                mesh.vertices.push(FallRibbonVertex { lip: lip_idx, s: row, edge_m: edge, lateral_m: lateral });
             }
         }
-        let stride = rows + 1;
-        for k in 0..count - 1 {
-            for r in 0..rows {
+        let stride = rows.len() as u32;
+        for k in 0..columns.len() as u32 - 1 {
+            for r in 0..stride - 1 {
                 let a = base + k * stride + r;
                 let b = a + stride;
                 mesh.indices.extend_from_slice(&[a, b, a + 1, a + 1, b, b + 1]);
@@ -849,7 +996,7 @@ pub struct GpuFallNappeUniforms {
     pub tune1: [f32; 4],
     /// x = pixels per (metre / metre of depth), y = strand amplitude (m), z = droplet spread (m/s), w = bounce life (s).
     pub tune2: [f32; 4],
-    /// x = near, y = far, zw = unused.
+    /// x = near, y = far, z = upstream ribbon length (m), w = reference discharge `q_ref` (m^2/s).
     pub planes: [f32; 4],
 }
 
@@ -968,44 +1115,95 @@ struct RibbonOut {
     @location(1) vel: vec3<f32>,
     @location(2) a: vec4<f32>,   // arc, edge, tau, tau_impact
     @location(3) b: vec4<f32>,   // h0, q, tau_break, launch aeration
-    @location(4) c: vec4<f32>,   // tau_acc, kind, tier, shadow
+    @location(4) c: vec4<f32>,   // tau_acc, kind, tier (+0.5 slide), shadow
     @location(5) nrm: vec3<f32>, // analytic sheet normal (smooth across the coarse mesh)
+    @location(6) d: vec4<f32>,   // upstream (0 lip .. 1 far), skirt (0 impact .. 1 edge), q / q_ref, chain ends here (0/1)
 };
 
 @vertex
 fn vs_ribbon(@location(0) lip_idx: u32, @location(1) sv: vec3<f32>) -> RibbonOut {
     let n_lips = u32(u.counts.x);
     let l = lips[lip_idx];
-    let tau = sv.x * l.imp_tau.w;
-    var p = parabola(l, tau);
-    let vel = l.v_q.xyz + vec3<f32>(0.0, -u.tune0.z * tau, 0.0);
+    let grav = u.tune0.z;
+    let tau_imp = l.imp_tau.w;
+    // Row coordinate: see `FallRibbonVertex::s`.
+    let lip_tier = l.link.z < 0.25;
+    let back = clamp(-sv.x, 0.0, 1.0);
+    let up = select(0.0, back, lip_tier);
+    let skirt = clamp(sv.x - 1000.0, 0.0, 1.0);
+    let tau = clamp(sv.x, 0.0, tau_imp);
+    // Hop / slide tiers reach 0.04 s back along their own parabola to overlap the tier before.
+    var p = parabola(l, select(tau, -0.04 * back, back > 0.0 && !lip_tier));
+    var vel = l.v_q.xyz + vec3<f32>(0.0, -grav * tau, 0.0);
 
-    // Sheet normal from the neighbouring samples of the same strip at the same fall fraction.
+    // Sheet tangent from the neighbouring samples of the same strip at the same fall TIME (each
+    // clamped to its own impact); a lone sample uses the horizontal normal of its velocity.
     let i_prev = select(lip_idx, lip_idx - 1u, lip_idx > 0u);
     let i_next = min(lip_idx + 1u, n_lips - 1u);
     var lp = lips[i_prev];
     var ln = lips[i_next];
     if (lp.link.y != l.link.y) { lp = l; }
     if (ln.link.y != l.link.y) { ln = l; }
-    let across = parabola(ln, sv.x * ln.imp_tau.w) - parabola(lp, sv.x * lp.imp_tau.w);
-    let nrm_raw = cross(vel, across);
-    let nrm = nrm_raw * inverseSqrt(max(dot(nrm_raw, nrm_raw), 1e-8));
+    var across = parabola(ln, min(tau, ln.imp_tau.w)) - parabola(lp, min(tau, lp.imp_tau.w));
+    if (dot(across, across) < 1e-6) {
+        across = cross(vec3<f32>(0.0, 1.0, 0.0), l.v_q.xyz) + vec3<f32>(1e-4, 0.0, 0.0);
+    }
+    let tangent = normalize(across);
+    var nrm_raw = cross(vel, tangent);
+    var nrm = nrm_raw * inverseSqrt(max(dot(nrm_raw, nrm_raw), 1e-8));
+
+    if (up > 0.0) {
+        // Upstream approach: back along the launch velocity (parallel to the upstream bed), bent
+        // onto the SWE surface by the stored correction. C1 with the parabola at the lip.
+        let t_up = u.planes.z / max(length(l.v_q.xz), 0.5);
+        p = l.p_h0.xyz - l.v_q.xyz * (up * t_up) + vec3<f32>(0.0, l.link.w * up * up, 0.0);
+    }
+    if (lip_tier) {
+        // GUESS: the first part rides 3 cm above the SWE surface so it is never buried in it.
+        p.y += 0.03 * (1.0 - smoothstep(0.0, 0.3, tau));
+    }
+    let n_imp = normalize(l.n_kind.xyz);
+    if (skirt > 0.0) {
+        // Impact skirt: a short foam apron thrown along the ledge / pool from the impact line.
+        // GUESS: length 0.2 m + 0.08 s of the tangential impact speed, at most 0.8 m.
+        let vi = l.v_q.xyz + vec3<f32>(0.0, -grav * tau_imp, 0.0);
+        let vt = vi - dot(vi, n_imp) * n_imp;
+        let vtl = length(vt);
+        let flat_v = vec3<f32>(l.v_q.x, 0.0, l.v_q.z) + vec3<f32>(1e-4, 0.0, 0.0);
+        let tdir = select(normalize(flat_v), vt / max(vtl, 1e-4), vtl > 0.05);
+        let reach = clamp(0.20 + 0.08 * vtl, 0.2, 0.8);
+        p = l.imp_tau.xyz + tdir * (reach * skirt) + n_imp * (0.05 + 0.10 * sin(3.14159 * skirt));
+        vel = tdir * max(vtl, 1.0);
+        nrm = n_imp;
+    }
+    p += tangent * sv.z;
 
     // Strands: the sheet wobbles out of its plane, more the longer it has fallen. The wobble is
-    // advected like everything else (function of arc and birth time).
+    // advected like everything else (function of arc and birth time) and is zero at both ends of
+    // every tier so that tiers join and sliding water stays on the rock.
     let birth = u.eye_time.w - (tau + l.misc.z);
     let wob = vnoise(vec2<f32>(l.misc.y * 1.9 + 3.7, birth * 2.3)) - 0.5;
-    let amp = u.tune2.y * (0.15 + min(tau + l.misc.z, 2.5)) * smoothstep(0.0, 0.25, tau);
+    let window = smoothstep(0.0, 0.25, tau) * smoothstep(0.0, 0.12, tau_imp - tau);
+    let amp = u.tune2.y * (0.15 + min(tau + l.misc.z, 2.5)) * window;
     p += nrm * (wob * 2.0 * amp);
 
     var out: RibbonOut;
     out.clip = u.view_proj * vec4<f32>(p, 1.0);
+    if (lip_tier) {
+        // The glassy overlay near the lip must win the depth test against the SWE surface it
+        // lies on: take the depth of a point 10 cm nearer the eye (position is unchanged).
+        let near_p = p + normalize(u.eye_time.xyz - p) * (0.10 * (1.0 - smoothstep(0.0, 0.2, tau)));
+        let near_c = u.view_proj * vec4<f32>(near_p, 1.0);
+        out.clip.z = near_c.z / max(near_c.w, 1e-5) * out.clip.w;
+    }
     out.world = p;
     out.vel = vel;
-    out.a = vec4<f32>(l.misc.y, sv.y, tau, l.imp_tau.w);
+    // The skirt keeps ageing (GUESS 0.25 s over its length) so the advected noise varies along it.
+    out.a = vec4<f32>(l.misc.y + sv.z, sv.y, tau + 0.25 * skirt, tau_imp);
     out.b = vec4<f32>(l.p_h0.w, l.v_q.w, l.misc.x, l.misc.w);
     out.c = vec4<f32>(l.misc.z, l.n_kind.w, l.link.z, shadow_at(p));
     out.nrm = nrm;
+    out.d = vec4<f32>(up, skirt, l.v_q.w / u.planes.w, select(0.0, 1.0, l.n_kind.w < 1.5));
     return out;
 }
 
@@ -1015,51 +1213,87 @@ fn fs_ribbon(in: RibbonOut) -> @location(0) vec4<f32> {
     let tau = in.a.z;
     let tau_imp = in.a.w;
     let tau_b = max(in.b.z, 0.05);
-    let aer0 = in.b.w;
+    let up = in.d.x;
+    let skirt = in.d.y;
+    let aer0 = in.b.w * (1.0 - up);
+    let hop = step(0.5, in.c.z);
     let speed = max(length(in.vel), 0.3);
     let birth = u.eye_time.w - (tau + in.c.x);
     let len_m = u.tune0.x;
     let per_m = u.tune0.y;
+    let frag_lin = linear_depth(in.clip.z);
 
     // Three advected scales: clumps (which water is there at all), strands (the fibrous body of
     // white water, narrow across the fall) and fibres (frayed detail).
-    let n_clump = advected_noise(arc, birth, speed, len_m, per_m, 0.0);
-    let n_strand = advected_noise(arc, birth, speed, len_m * 0.35, per_m * 7.0, 41.7);
-    let n_fibre = advected_noise(arc, birth, speed, len_m * 0.14, per_m * 24.0, 93.1);
-    let n = n_clump * 0.46 + n_strand * 0.37 + n_fibre * 0.17;
+    let n_clump_raw = advected_noise(arc, birth, speed, len_m, per_m, 0.0);
+    let n_strand_raw = advected_noise(arc, birth, speed, len_m * 0.35, per_m * 7.0, 41.7);
+    let n_fibre_raw = advected_noise(arc, birth, speed, len_m * 0.14, per_m * 24.0, 93.1);
+    // Analytic prefilter (no TAA / dither needed): a scale whose features across the fall are
+    // smaller than about a pixel is replaced by its mean.
+    let px_m = frag_lin / u.tune2.x;
+    let keep_c = 1.0 - smoothstep(0.6, 1.6, px_m * per_m);
+    let keep_s = 1.0 - smoothstep(0.6, 1.6, px_m * per_m * 7.0);
+    let keep_f = 1.0 - smoothstep(0.6, 1.6, px_m * per_m * 24.0);
+    let n_clump = mix(0.5, n_clump_raw, keep_c);
+    let n_strand = mix(0.5, n_strand_raw, keep_s);
+    let n_fibre = mix(0.5, n_fibre_raw, keep_f);
+    // Falling sheets tear into clumps; water that hops / slides down rock is streaky (GUESS mix).
+    let wts = mix(vec3<f32>(0.46, 0.37, 0.17), vec3<f32>(0.12, 0.62, 0.26), hop);
+    let n = dot(vec3<f32>(n_clump, n_strand, n_fibre), wts);
+    let lost = 1.0 - dot(vec3<f32>(keep_c, keep_s, keep_f), wts);
+
+    // Coverage follows discharge: a strong chute keeps a dense, near-opaque core once broken up,
+    // a trickle tears into ribbons (GUESS: `eroded_cover` x 0.75 .. 0.97 over q / q_ref 0.06 .. 0.75).
+    // Water on rock does not tear into islands, it thins into streaks: its floor is higher (GUESS 0.72).
+    let dens = smoothstep(0.06, 0.75, in.d.z);
+    let cover_t = mix(mix(u.tune1.x * 0.75, 0.72, hop), 0.97, dens);
 
     // Erosion: full sheet at the lip, ragged holes after the breakup time, clumps further down.
     // A lip fed with white water (tier 0, aer0 = 1) still leaves the rock as one body and
     // tears over its first 0.12 s; hops (tier > 0) continue the torn state of the hop before.
-    let fed_ramp = mix(smoothstep(0.0, 0.12, tau), 1.0, step(0.5, in.c.z));
-    let erode = max(aer0 * fed_ramp, smoothstep(0.55 * tau_b, 2.0 * tau_b, tau));
-    // Threshold on the noise such that about `tune1.x` of the area survives at full erosion (the
+    let fed_ramp = mix(smoothstep(0.0, 0.12, tau), 1.0, hop);
+    let erode = max(aer0 * fed_ramp, smoothstep(0.8 * tau_b, 2.2 * tau_b, tau));
+    // Threshold on the noise such that about `cover_t` of the area survives at full erosion (the
     // blend is roughly bell-shaped around 0.5; GUESS spread 0.55).
-    let thr_full = 0.5 + (0.5 - u.tune1.x) * 0.55;
+    let thr_full = 0.5 + (0.5 - cover_t) * 0.55;
     // Seen at a grazing angle the line of sight crosses more of the broken sheet, so more of it
-    // is covered (GUESS: up to 0.26 off the threshold at full slant).
+    // is covered (GUESS: up to 0.30 off the threshold at full slant).
     let slant = 1.0 - abs(dot(normalize(in.nrm), normalize(u.eye_time.xyz - in.world)));
-    let thr = mix(-0.25, thr_full - 0.26 * slant * slant, erode);
+    let thr = mix(-0.25, thr_full - 0.30 * slant * slant, erode);
     var cover = smoothstep(thr, thr + 0.07, n);
+    // Energy-conserving far field: what the prefilter removed is replaced by the mean coverage.
+    cover = mix(cover, mix(1.0, cover_t, erode), lost);
 
-    // Thickness h = q / |v|, modulated by the clump noise; thin water is torn first.
+    // Thickness h = q / |v|, modulated by the clump noise.
     let h = in.b.y / speed * (0.45 + 1.1 * n_clump);
 
-    // Side edges of the strip and the end on gentle rock are feathered; a hop onto a steep face
-    // continues seamlessly into the next tier, and a pool swallows the sheet.
+    // Side edges of the strip are feathered. The upstream end fades into the SWE surface it lies
+    // on. A chain that ends on gentle rock or in the pool runs on into its impact skirt; one that
+    // leaves the grid just fades.
     cover *= smoothstep(0.0, 0.14, in.a.y + (n_strand - 0.5) * 0.16);
+    // Only glassy water is drawn upstream of the lip: white water arriving there is already the
+    // SWE surface's own foam.
+    cover *= (1.0 - smoothstep(0.1, 1.0, up)) * (1.0 - in.b.w * step(0.001, up));
+    // A lip that starts white has no upstream part: it fades in raggedly over its first 0.12 s
+    // instead of starting on a hard line.
+    cover *= mix(1.0, smoothstep(0.0, 0.12, tau + (n_strand - 0.5) * 0.10), in.b.w * (1.0 - hop));
     let kind = in.c.y;
-    let continues = kind > 0.5 && kind < 2.5;
-    cover *= select(smoothstep(0.0, 0.06, tau_imp - tau), 1.0, continues);
-    let frag_lin = linear_depth(in.clip.z);
+    cover *= select(1.0, smoothstep(0.0, 0.06, tau_imp - tau), kind > 2.5);
+    if (skirt > 0.0) {
+        // Skirt: foam that thins and tears toward its outer edge; only where the chain ends.
+        // On the pool (kind 1) it is fainter: the pool surface draws its own foam there.
+        cover *= in.d.w * (1.0 - skirt) * (1.0 - skirt) * mix(1.0, 0.6, smoothstep(0.5, 1.0, kind))
+            * smoothstep(skirt - 0.05, skirt + 0.25, n_clump_raw * 0.4 + n_strand_raw * 0.6 + 0.10);
+    }
     let px = vec2<i32>(in.clip.xy);
     let scene_lin = linear_depth(textureLoad(scene_depth_tex, px, 0));
-    cover *= smoothstep(0.0, 0.15, scene_lin - frag_lin);
+    cover *= smoothstep(0.0, 0.05, scene_lin - frag_lin);
     if (cover < 0.004) { discard; }
 
-    // Aeration: glassy until the sheet thins, then white, patchily.
-    let aer_mean = max(aer0, smoothstep(0.12 * tau_b, 0.55 * tau_b, tau));
-    let aer = smoothstep(0.30, 0.72, aer_mean + (n_strand - 0.5) * 0.55 + (0.5 - n_clump) * 0.25);
+    // Aeration: glassy for the first third of the breakup time, then white, patchily.
+    let aer_mean = max(aer0, smoothstep(0.35 * tau_b, 0.95 * tau_b, tau));
+    var aer = smoothstep(0.25, 0.80, aer_mean + (n_strand - 0.5) * 0.30 + (0.5 - n_clump) * 0.40);
+    aer = max(aer, step(0.001, skirt));
 
     // Normal: analytic sheet normal, bumped by the strand relief (surface-gradient form).
     let view = normalize(u.eye_time.xyz - in.world);
@@ -1096,8 +1330,9 @@ fn fs_ribbon(in: RibbonOut) -> @location(0) vec4<f32> {
     let refl = sky(reflect(-view, nrm));
     let half_v = normalize(sun + view);
     let ndh = max(dot(nrm, half_v), 0.0);
-    // Two lobes: a tight sun glint and a broad sheen (GUESS exponents 900 / 60).
-    let spec = (pow(ndh, 900.0) * 60.0 + pow(ndh, 60.0) * 0.9) * shadow;
+    // Two lobes: a tight sun glint and a broad sheen that follows the curve of the sheet over
+    // the lip (GUESS exponents 900 / 40).
+    let spec = (pow(ndh, 900.0) * 60.0 + pow(ndh, 40.0) * 1.2) * shadow;
     let glass = mix(body, refl, fresnel) + u.sun_radiance.rgb * spec;
 
     // Aerated water: white multiple scattering, lit from both sides; strands are bright, the
@@ -1114,8 +1349,8 @@ fn fs_ribbon(in: RibbonOut) -> @location(0) vec4<f32> {
 
     let col = mix(glass, white, aer);
     // Glassy water replaces what is behind it (it already contains the refracted scene); white
-    // water is translucent where thin.
-    let alpha = cover * mix(1.0, mix(0.62, 1.0, dense), aer);
+    // water is translucent where thin, near-opaque in the core of a strong chute.
+    let alpha = cover * mix(1.0, mix(mix(0.60, 0.92, dens), 1.0, dense), aer);
     return vec4<f32>(max(col, vec3<f32>(0.0)) * alpha, alpha);
 }
 
@@ -1166,8 +1401,11 @@ fn vs_drop(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     let g = vec3<f32>(0.0, -u.tune0.z, 0.0);
 
     // Droplets leave the sheet around its breakup time; hops are already broken.
-    let t_start = min(l.misc.x * (0.45 + 0.9 * u01(h2)), tau_imp * 0.85);
-    let bounces = u01(h3) < u.sky_horizon.w && kind < 2.5;
+    // (The sheet stays glassy to ~0.35 of the breakup time, so no droplet leaves before 0.7.)
+    let t_start = min(l.misc.x * (0.7 + 0.9 * u01(h2)), tau_imp * 0.85);
+    // Where the chain ends (gentle rock, pool) most droplets splash; on a steep face few do.
+    let ends = kind < 1.5;
+    let bounces = u01(h3) < u.sky_horizon.w * select(0.45, 1.8, ends) && kind < 2.5;
     let bounce_life = select(0.0, u.tune2.w * (0.45 + 0.75 * u01(h4)), bounces);
     let life = max(tau_imp - t_start + bounce_life, 0.05);
     let phase = u.eye_time.w / life + u01(h5);
@@ -1202,7 +1440,8 @@ fn vs_drop(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
         let side = normalize(cross(nrm, vec3<f32>(jit.z, 0.31, jit.x)) + vec3<f32>(1e-4, 0.0, 0.0));
         let vn = dot(vel, nrm);
         let vt = vel - vn * nrm;
-        let vb = nrm * (0.9 + 2.6 * u01(j3)) + side * (0.5 + 1.8 * abs(jit.y)) + vt * 0.12;
+        // GUESS: an ending impact throws its splash forward (0.3 of the tangential speed).
+        let vb = nrm * (0.9 + 2.6 * u01(j3)) + side * (0.5 + 1.8 * abs(jit.y)) + vt * select(0.12, 0.30, ends);
         p = p + nrm * 0.03 + vb * tb + 0.5 * g * tb * tb;
         vel = vb + g * tb;
         fade = 1.0 - tb / max(bounce_life, 1e-3);
@@ -1224,7 +1463,9 @@ fn vs_drop(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
 
     // Width: size-attenuated, clamped to a pixel range; sub-pixel droplets keep one pixel and
     // lose opacity instead, so distant falls dim smoothly rather than alias.
-    let width_m = u.counts.w * (0.5 + 1.5 * u01(j1) * u01(j1));
+    // Strong chutes shed bigger clumps (GUESS 0.75x..1.35x by relative discharge).
+    let dens = smoothstep(0.06, 0.75, l.v_q.w / u.planes.w);
+    let width_m = u.counts.w * (0.5 + 1.5 * u01(j1) * u01(j1)) * mix(0.75, 1.35, dens);
     let w_true = width_m * u.tune2.x / ca.w;
     let w_px = clamp(w_true, u.tune1.y, u.tune1.z);
     let sub = clamp(w_true / u.tune1.y, 0.0, 1.0);
@@ -1233,7 +1474,11 @@ fn vs_drop(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     let along = select(0.0, 1.0, corner == 2u || corner == 4u || corner == 5u);
     let across = select(-1.0, 1.0, corner == 1u || corner == 2u || corner == 4u);
     let base_ndc = mix(na, nb, along);
-    let off_px = perp * (across * w_px * 0.5) + dir * ((along * 2.0 - 1.0) * w_px * 0.5);
+    // The quad is one pixel wider than the streak and the profile in `fs_drop` falls to zero at
+    // its border, so a streak is antialiased analytically (no TAA needed); the opacity is scaled
+    // to keep the streak's integrated coverage.
+    let w_quad = w_px + 1.0;
+    let off_px = perp * (across * w_quad * 0.5) + dir * ((along * 2.0 - 1.0) * w_quad * 0.5);
     let ndc = base_ndc + off_px * u.screen.zw * 2.0;
     let zw = mix(ca.zw, cb.zw, along);
     out.clip = vec4<f32>(ndc * zw.y, zw.x, zw.y);
@@ -1252,14 +1497,15 @@ fn vs_drop(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     if (sparkle_pick < u.sky_zenith.w * (1.0 + 5.0 * fwd) && twinkle < 0.6) {
         col += u.sun_radiance.rgb * u.sun_radiance.w * shadow;
     }
-    out.color = vec4<f32>(col, u.tune1.w * sub * clamp(fade, 0.0, 1.0));
+    out.color = vec4<f32>(col, min(u.tune1.w * sub * clamp(fade, 0.0, 1.0) * 1.25 * w_px / w_quad, 1.0));
     return out;
 }
 
 @fragment
 fn fs_drop(in: DropOut) -> @location(0) vec4<f32> {
     // Soft across, bright head fading along the tail.
-    let prof = (1.0 - in.uv.x * in.uv.x) * mix(1.0, 0.25, in.uv.y);
+    let px2 = 1.0 - in.uv.x * in.uv.x;
+    let prof = px2 * px2 * smoothstep(0.0, 0.2, in.uv.y) * (1.0 - smoothstep(0.8, 1.0, in.uv.y)) * mix(1.0, 0.25, in.uv.y);
     let a = in.color.a * prof;
     // "Additive-ish" premultiplied: full radiance, 70 % of the occlusion.
     return vec4<f32>(in.color.rgb * a, a * 0.7);
@@ -1278,6 +1524,7 @@ pub struct FluidFallNappe {
     index_count: u32,
     vertex_count: u32,
     lip_count: u32,
+    q_ref: f32,
     bgl: wgpu::BindGroupLayout,
     bind_group: wgpu::BindGroup,
     ribbon_pipeline: wgpu::RenderPipeline,
@@ -1510,6 +1757,7 @@ impl FluidFallNappe {
             index_count: mesh.indices.len() as u32,
             vertex_count: mesh.vertices.len() as u32,
             lip_count: mesh.lips.len() as u32,
+            q_ref: mesh.q_ref,
             bgl,
             bind_group,
             ribbon_pipeline,
@@ -1603,6 +1851,7 @@ impl FluidFallNappe {
         frame: &FluidFallNappeFrame,
         lip_count: u32,
         shadow_bound: bool,
+        q_ref: f32,
     ) -> GpuFallNappeUniforms {
         let (w, h) = (frame.size_px[0].max(1) as f32, frame.size_px[1].max(1) as f32);
         GpuFallNappeUniforms {
@@ -1623,7 +1872,7 @@ impl FluidFallNappe {
                 params.droplet_spread_mps,
                 params.bounce_s,
             ],
-            planes: [frame.near, frame.far, 0.0, 0.0],
+            planes: [frame.near, frame.far, params.lip_upstream_m, q_ref.max(1e-3)],
         }
     }
 
@@ -1631,7 +1880,7 @@ impl FluidFallNappe {
     /// attachment is the scene depth. The uniform write lands before the pass executes, so draw
     /// at most once per queue submission.
     pub fn draw(&self, queue: &wgpu::Queue, pass: &mut wgpu::RenderPass<'_>, frame: &FluidFallNappeFrame) {
-        let uniforms = Self::pack_uniforms(&self.params, frame, self.lip_count, self.shadow_bound);
+        let uniforms = Self::pack_uniforms(&self.params, frame, self.lip_count, self.shadow_bound, self.q_ref);
         queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
         pass.set_bind_group(0, &self.bind_group, &[]);
         if self.index_count > 0 {
@@ -1796,7 +2045,47 @@ mod tests {
             child.p0[0] - first.impact_pos[0],
             child.p0[1] - first.impact_pos[1],
             child.p0[2] - first.impact_pos[2]
-        ]) < 0.1);
+        ]) < 0.15);
+        // No chain stops on the steep face: hops and slides carry it down to gentle rock, the
+        // pool or the grid edge, each tier starting where the one before ended.
+        let field = field(&c);
+        let mut chains: std::collections::BTreeMap<(u32, u32), Vec<&FallLipSample>> = Default::default();
+        for s in &set.samples {
+            chains.entry((s.polyline, s.along)).or_default().push(s);
+        }
+        for chain in chains.values_mut() {
+            chain.sort_by_key(|s| s.tier);
+            assert_ne!(chain.last().expect("non-empty").kind, FallImpactKind::SteepFace);
+            for pair in chain.windows(2) {
+                let (a, b) = (pair[0], pair[1]);
+                let gap = len3([b.p0[0] - a.impact_pos[0], b.p0[1] - a.impact_pos[1], b.p0[2] - a.impact_pos[2]]);
+                assert!(gap < 0.15, "tier {} starts {gap} m from the end of tier {}", b.tier, a.tier);
+                assert!((b.tau_acc - (a.tau_acc + a.tau_impact)).abs() < 1e-4);
+            }
+            for s in chain.iter().filter(|s| s.slide) {
+                // A slide segment is the closed-form parabola through its two end points.
+                let end = s.pos(s.tau_impact);
+                assert!(len3([end[0] - s.impact_pos[0], end[1] - s.impact_pos[1], end[2] - s.impact_pos[2]]) < 1e-3);
+                assert!(s.impact_pos[1] >= field.surface(s.impact_pos[0], s.impact_pos[2]) - 1e-3);
+            }
+        }
+    }
+
+    #[test]
+    fn fluid_fall_ribbon_starts_upstream_on_the_swe_surface() {
+        let c = cliff(10.0, -10.0, 1.0, 0.2, 3.0);
+        let params = FallNappeParams::default();
+        let hf = field(&c);
+        let set = detect_fall_lips(&hf, &params);
+        for s in set.samples.iter().filter(|s| s.tier == 0) {
+            // Launch from the free surface; the upstream end (back along v0 plus the stored
+            // correction, as `vs_ribbon` does) lies on the SWE surface.
+            let vh = (s.v0[0] * s.v0[0] + s.v0[2] * s.v0[2]).sqrt();
+            let t_up = params.lip_upstream_m / vh;
+            let up = [s.p0[0] - s.v0[0] * t_up, s.p0[1] - s.v0[1] * t_up + s.up_corr_m, s.p0[2] - s.v0[2] * t_up];
+            assert!((up[1] - hf.surface(up[0], up[2])).abs() < 0.02, "upstream end {} vs surface", up[1]);
+            assert!(s.aer0 < 0.01, "a lip behind a gentle reach is glassy");
+        }
     }
 
     #[test]
@@ -1815,7 +2104,11 @@ mod tests {
         assert!(mesh.ribbon_strips >= 1);
         assert_eq!(mesh.indices.len() % 3, 0);
         assert!(mesh.indices.iter().all(|&i| (i as usize) < mesh.vertices.len()));
-        assert!(mesh.vertices.iter().all(|v| (v.lip as usize) < mesh.lips.len() && (0.0..=1.0).contains(&v.s)));
+        assert!(mesh.vertices.iter().all(|v| (v.lip as usize) < mesh.lips.len() && (-1.0..=1001.0).contains(&v.s)));
+        // The lip strip has upstream rows; a strip that ends in the pool has skirt rows.
+        assert!(mesh.vertices.iter().any(|v| v.s < 0.0));
+        assert!(mesh.vertices.iter().any(|v| v.s > 1000.0));
+        assert!(mesh.q_ref > 0.0);
         assert_eq!(std::mem::size_of::<GpuFallLip>(), 96);
         assert_eq!(std::mem::size_of::<FallRibbonVertex>(), 16);
     }
@@ -1838,6 +2131,8 @@ mod tests {
             tier: 0,
             polyline: 0,
             along: 0,
+            slide: false,
+            up_corr_m: 0.0,
         };
         let d1 = s.pos(0.0)[1] - s.pos(0.1)[1];
         let d2 = s.pos(0.1)[1] - s.pos(0.2)[1];
@@ -1872,7 +2167,7 @@ mod tests {
             near: 0.15,
             far: 2500.0,
         };
-        let u = FluidFallNappe::pack_uniforms(&params, &frame, 123, true);
+        let u = FluidFallNappe::pack_uniforms(&params, &frame, 123, true, 0.7);
         assert_eq!(u.eye_time, [1.0, 2.0, 3.0, 4.5]);
         assert_eq!(u.counts[0], 123.0);
         assert_eq!(u.counts[1], params.droplet_count as f32);

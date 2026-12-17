@@ -59,6 +59,13 @@ pub struct FluidSprayVolumeParams {
     /// clip of the packet ball against geometry; values of 1 and 3 were tried against the cliff
     /// water sheet and changed the picture very little, so it stays off.
     pub depth_pull_radii: f32,
+    /// GUESS: optical thickness below which spray is treated as a lone packet and faded
+    /// (`tau_eff = tau^2 / (tau + knee)`): a single packet never shows as a round blob, overlapping
+    /// packets add up to a veil. `0` disables the fade.
+    pub lone_knee_tau: f32,
+    /// GUESS: view distance (m) over which packets fade in (`[start, full]`), so a packet close to
+    /// the lens never becomes a screen-sized grey disc.
+    pub near_fade_m: [f32; 2],
     /// Sun radiance already divided by pi, in the scene's HDR units.
     pub sun_radiance: [f32; 3],
     /// Sky ambient radiance in the scene's HDR units.
@@ -70,20 +77,27 @@ impl Default for FluidSprayVolumeParams {
         Self {
             shutter_s: 1.0 / 30.0,
             max_stretch_radii: 5.0,
-            k_ext: 1.0,
+            // Was 1.0 with per-kind extinctions about 4x higher.
+            k_ext: 0.7,
             k_sun: 0.9,
             phase_g: 0.55,
             powder_k: 2.0,
-            kind_ext_per_m: [1.4, 1.6, 1.2, 1.4, 1.8, 1.0],
-            mist_radius_scale: 0.85,
-            drop_radius_scale: 1.15,
-            min_drop_radius_m: 0.10,
+            // Mist / plunge spray / waterfall stream were 1.4 / 1.6 / 1.8: single packets read as
+            // grey blobs in front of the fall. Fainter per packet, wider, so only overlap shows.
+            kind_ext_per_m: [0.12, 0.12, 1.2, 1.4, 0.35, 1.0],
+            mist_radius_scale: 2.2,
+            // Were 1.15 / 0.10: droplet packets clustered into cotton puffs; wider and fainter.
+            drop_radius_scale: 1.8,
+            min_drop_radius_m: 0.16,
             depth_pull_radii: 0.0,
+            lone_knee_tau: 0.06,
+            near_fade_m: [1.5, 7.0],
             // Scene sun is (3.95, 3.62, 3.04) in `SCENE_V2_WGSL`. Divided by pi that is
             // (1.26, 1.15, 0.97), which rendered spray visibly greyer than the sunlit fall sheet,
             // so GUESS x1.5 to sit at the sheet's white after AgX.
             sun_radiance: [1.89, 1.74, 1.48],
-            sky_ambient: [0.40, 0.48, 0.60],
+            // Was (0.40, 0.48, 0.60): shadowed mist read grey-blue against the white fall.
+            sky_ambient: [0.58, 0.64, 0.72],
         }
     }
 }
@@ -160,7 +174,7 @@ struct SprayU {
     tune: vec4<f32>,              // x = phase g, y = powder k, z = min drop radius (m), w = 1 / sun depth range (1/m)
     kind_ext_a: vec4<f32>,        // extinction per metre, kinds 0..3
     kind_ext_b: vec4<f32>,        // xy = kinds 4..5, z = mist radius scale, w = drop radius scale
-    tune2: vec4<f32>,             // x = occlusion depth pull (radii), yzw = unused
+    tune2: vec4<f32>,             // x = occlusion depth pull (radii), y = lone-packet knee (tau), zw = near fade start / full (m)
 };
 
 struct FluidParticle {
@@ -246,18 +260,21 @@ fn load_packet(inst_idx: u32) -> Packet {
 
     var radius = size_m;
     var envelope = 1.0;
+    // GUESS: packets fade in over the first 30-35 % of their life (was 7-10 %). Newborn packets
+    // all sit on their emitter, and that knot of overlapping packets showed as a cotton puff
+    // hanging in front of the fall; they now only count once they have spread out.
     if (kind == KIND_MIST) {
         // Mist packets grow as they age (same growth law the sprite path uses) and thin out
         // with the inverse of their cross-section so a puff keeps its water mass.
         let grow = 0.62 + 0.48 * age_norm;
         radius = size_m * grow * u.kind_ext_b.z;
         envelope = clamp(p.color_alpha.a, 0.0, 1.0)
-            * smoothstep(0.0, 0.10, age_norm) * (1.0 - smoothstep(0.55, 1.0, age_norm))
+            * smoothstep(0.0, 0.35, age_norm) * (1.0 - smoothstep(0.55, 1.0, age_norm))
             * (0.62 * 0.62) / (grow * grow);
     } else {
         let shrink = 1.0 - 0.45 * smoothstep(0.70, 1.0, age_norm);
         radius = max(size_m, u.tune.z) * shrink * u.kind_ext_b.w;
-        envelope = smoothstep(0.0, 0.07, age_norm) * (1.0 - smoothstep(0.66, 1.0, age_norm));
+        envelope = smoothstep(0.0, 0.30, age_norm) * (1.0 - smoothstep(0.66, 1.0, age_norm));
     }
     radius = clamp(radius, 0.02, 4.0);
 
@@ -350,7 +367,10 @@ fn vs_spray_cam(
         return out;
     }
     // Fade packets the camera is about to fly through so one splat never floods the screen.
-    let near_fade = smoothstep(0.25, 1.25, view_depth);
+    // A packet that would span a large part of the screen is haze around the lens, not a puff:
+    // GUESS fade between an angular radius of 0.05 and 0.20 rad.
+    let near_fade = smoothstep(u.tune2.z, max(u.tune2.w, u.tune2.z + 0.01), view_depth)
+        * (1.0 - smoothstep(0.05, 0.20, pk.radius / max(view_depth, 0.01)));
 
     let vel2 = vec2<f32>(dot(pk.vel, cam_right), dot(pk.vel, cam_up));
     let speed2 = length(vel2);
@@ -512,7 +532,9 @@ fn fs_spray_composite(in: CompOut) -> @location(0) vec4<f32> {
         wsum = wsum + w;
     }
     let s = acc / max(wsum, 1e-5);
-    let tau = s.r * u.sun_radiance_kext.w;
+    // Lone-packet fade: thin spray is suppressed quadratically, thick spray is unchanged.
+    let tau_raw = s.r * u.sun_radiance_kext.w;
+    let tau = tau_raw * tau_raw / max(tau_raw + u.tune2.y, 1e-6);
     if (tau < 0.002) {
         discard;
     }
@@ -1078,7 +1100,12 @@ impl FluidSprayVolume {
             ],
             kind_ext_a: [k[0], k[1], k[2], k[3]],
             kind_ext_b: [k[4], k[5], params.mist_radius_scale, params.drop_radius_scale],
-            tune2: [params.depth_pull_radii.max(0.0), 0.0, 0.0, 0.0],
+            tune2: [
+                params.depth_pull_radii.max(0.0),
+                params.lone_knee_tau.max(0.0),
+                params.near_fade_m[0].max(0.0),
+                params.near_fade_m[1].max(0.0),
+            ],
         }
     }
 

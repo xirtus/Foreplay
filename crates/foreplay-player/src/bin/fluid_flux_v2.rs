@@ -1674,8 +1674,8 @@ fn waterfall_rock_ledges(site: WaterfallCliffSite) -> Vec<FluidRockLedgeCollider
 }
 
 /// `--fall-nappe` (default) / `--no-fall-nappe`: draw the Waterfall fall body as analytic free-fall
-/// nappe ribbons + stateless streak droplets (`fluid_fall_nappe`) and hide the draped SWE sheet on
-/// faces steeper than ~55 degrees. `--no-fall-nappe` restores the draped sheet.
+/// nappe ribbons + stateless streak droplets (`fluid_fall_nappe`) and fade the draped SWE sheet out
+/// on faces between ~37 and ~47 degrees (gone above). `--no-fall-nappe` restores the draped sheet.
 static FALL_NAPPE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 /// `--fall-drops N`: droplet instance count of the fall nappe (`0` = module default).
@@ -1761,6 +1761,17 @@ fn build_fall_nappe(
     let mesh = build_fall_nappe_mesh(&set, &params);
     let count_kind = |k: FallImpactKind| set.samples.iter().filter(|s| s.kind == k).count();
     let tier0: Vec<_> = set.samples.iter().filter(|s| s.tier == 0).collect();
+    {
+        let mut qs: Vec<f32> = tier0.iter().map(|s| s.q).collect();
+        qs.sort_by(f32::total_cmp);
+        let pct = |f: f32| qs.get(((qs.len() as f32 - 1.0) * f) as usize).copied().unwrap_or(0.0);
+        println!(
+            "[FALL NAPPE] q m^2/s p10={:.2} p50={:.2} p90={:.2} max={:.2} q_ref={:.2} | slides={} lone strips={}",
+            pct(0.1), pct(0.5), pct(0.9), pct(1.0), mesh.q_ref,
+            set.samples.iter().filter(|s| s.slide).count(),
+            set.strips.iter().filter(|s| s.1 < 2).count(),
+        );
+    }
     let mean = |f: &dyn Fn(&foreplay_render::fluid_fall_nappe::FallLipSample) -> f32| {
         tier0.iter().map(|s| f(s)).sum::<f32>() / tier0.len().max(1) as f32
     };
@@ -4377,16 +4388,19 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let final_alpha = select(max(edge_alpha, foam_alpha), 1.0, in.crest_meta.z > 0.5);
     // [fall-nappe D, Claude / issue #3] When the analytic nappe draws the fall body
     // (`sun_surge.w > 1.5`, set from `FALL_NAPPE_SHEET_FLAG`), the draped SWE sheet is removed on
-    // faces steeper than ~55 deg (steep_raw = 1 - n.y = 0.43; fade from ~46 deg) above the pool. The river above,
+    // steep faces (steep_raw = 1 - n.y) above the pool. The river above,
     // the wet-rock film on gentler slopes and the pool are untouched. Gemini owns `vs_water`;
     // this block only reads its existing `wf_mask_meta` varying.
-    // The fade is a per-pixel, per-TAA-frame dithered discard (not an alpha ramp): this pass writes
-    // depth, and a faint but depth-writing sheet would cut holes into the nappe behind it.
+    // The fade is a plain alpha ramp from ~37 deg (steep_raw 0.20) to ~47 deg (0.32), then a
+    // discard: no dither, so it is stable without TAA. The nappe's slide ribbons ride above the
+    // film down to 36 deg (`skip_slope_deg`), so they cover the ramp. Faded pixels return here and
+    // skip the distance haze below, which is zero within 95 m of the camera.
     if (wf && u.sun_surge.w > 1.5) {
-        let nappe_hide = smoothstep(0.30, 0.42, in.wf_mask_meta.z) * in.wf_mask_meta.w;
-        let nappe_dither = fract(52.9829189 * fract(dot(floor(in.clip.xy) + vec2<f32>(u.flux_flags.w * 5.588, u.flux_flags.w * 3.141),
-                                                        vec2<f32>(0.06711056, 0.00583715))));
-        if (nappe_hide > nappe_dither) { discard; }
+        let nappe_hide = smoothstep(0.20, 0.32, in.wf_mask_meta.z) * in.wf_mask_meta.w;
+        if (nappe_hide > 0.97) { discard; }
+        if (nappe_hide > 0.0) {
+            return vec4<f32>(max(color, vec3<f32>(0.0)), final_alpha * (1.0 - nappe_hide));
+        }
     }
 
     // Directional sky-matched horizon haze (eliminates grey fog seam; ocean melts seamlessly into sunlit sky!)
