@@ -1322,9 +1322,13 @@ fn spawn_particle_at_emitter_cpu(
             (emitter.size_life_bias[0] * 0.68 * (0.75 + 0.65 * u2)).max(0.08),
             [0.95, 0.98, 1.0, 0.36],
         ),
-        FluidParticleKind::SurfFoam | FluidParticleKind::CrestSpray => (
+        FluidParticleKind::SurfFoam => (
             emitter.size_life_bias[0] * (0.85 + 0.65 * u2),
             [0.95, 0.98, 1.0, 0.42],
+        ),
+        FluidParticleKind::CrestSpray => (
+            (emitter.size_life_bias[0] * 0.68 * (0.65 + 0.55 * u2)).max(0.045),
+            [0.92, 0.96, 1.0, 0.28],
         ),
         FluidParticleKind::WadeSplash => (
             (emitter.size_life_bias[0] * (0.85 + 0.55 * u2)).max(0.035),
@@ -1359,19 +1363,17 @@ pub fn build_initial_fluid_particles(
 
     let mut out = Vec::with_capacity(count as usize);
     if weighted_indices.is_empty() {
-        let fallback = FluidParticleEmitter::plunge_pool_boil(
-            [0.0, water_level_y + 0.1, 0.0],
-            2.0,
-            3.5,
-            0.65,
-        );
+        // Scenes with zero enabled emitters (e.g. calm/storm open-ocean, buoyancy tanks, cutaway
+        // sections, or SWE-only splash fields) seed dormant unspawned slots rather than a phantom
+        // plunge-pool waterfall boil at world origin (0, water_level_y, 0).
         for i in 0..count {
-            out.push(spawn_particle_at_emitter_cpu(
-                i,
-                0,
-                &fallback,
-                water_level_y,
-            ));
+            let seed = hash_u32(i.wrapping_mul(747_796_405).wrapping_add(2_891_336_453));
+            out.push(FluidParticle {
+                pos_age: [0.0, water_level_y, 0.0, 0.0],
+                vel_size: [0.0, 0.0, 0.0, 0.1],
+                color_alpha: [0.0; 4],
+                kind_seed: [0, 0, seed, 0],
+            });
         }
         return out;
     }
@@ -1711,9 +1713,12 @@ fn respawn_particle(idx: u32, old_seed: u32) -> FluidParticle {
     } else if (kind == KIND_PLUNGE_SPRAY) {
         size_m = max(em.size_life_bias.x * 0.68 * (0.75 + 0.65 * u2), 0.08);
         col = vec4<f32>(0.95, 0.98, 1.0, 0.36);
-    } else if (kind == KIND_SURF_FOAM || kind == KIND_CREST_SPRAY) {
+    } else if (kind == KIND_SURF_FOAM) {
         size_m = em.size_life_bias.x * (0.85 + 0.65 * u2);
         col = vec4<f32>(0.95, 0.98, 1.0, 0.40);
+    } else if (kind == KIND_CREST_SPRAY) {
+        size_m = max(em.size_life_bias.x * 0.68 * (0.65 + 0.55 * u2), 0.045);
+        col = vec4<f32>(0.92, 0.96, 1.0, 0.28);
     } else if (kind == KIND_WATERFALL_STREAM) {
         size_m = max(em.size_life_bias.x * (0.85 + 0.65 * u2), 0.16);
         col = vec4<f32>(0.95, 0.98, 1.0, 0.36);
@@ -2138,9 +2143,12 @@ fn step_fluid_particle_cell(idx: u32, allow_swe: bool) -> bool {
             } else if (kind == KIND_PLUNGE_SPRAY) {
                 acc = vec3<f32>(0.0, gravity, 0.0) + curl_raw * (curl_amp * 0.16);
                 drag_rate = droplet_drag;
-            } else if (kind == KIND_SURF_FOAM || kind == KIND_CREST_SPRAY) {
+            } else if (kind == KIND_SURF_FOAM) {
                 acc = vec3<f32>(0.0, gravity * 0.72, 0.0) + curl_raw * (curl_amp * 0.62);
                 drag_rate = mix(droplet_drag, mist_drag, 0.45);
+            } else if (kind == KIND_CREST_SPRAY) {
+                acc = vec3<f32>(0.0, gravity * 0.45, 0.0) + curl_raw * (curl_amp * 0.78);
+                drag_rate = mix(droplet_drag, mist_drag, 0.72);
             } else {
                 // KIND_WADE_SPLASH
                 acc = vec3<f32>(0.0, gravity, 0.0) + curl_raw * (curl_amp * 0.12);
@@ -2428,11 +2436,16 @@ fn step_fluid_particle_cell(idx: u32, allow_swe: bool) -> bool {
                 let fade_in = smoothstep(0.0, 0.06, final_age_norm);
                 let fade_out = 1.0 - smoothstep(0.68, 1.0, final_age_norm);
                 alpha = clamp(fade_in * fade_out * 0.38, 0.0, 0.42);
-            } else if (kind == KIND_SURF_FOAM || kind == KIND_CREST_SPRAY) {
+            } else if (kind == KIND_SURF_FOAM) {
                 size_m = clamp(size_m + 0.04 * dt, 0.08, 0.36);
                 let fade_in = smoothstep(0.0, 0.08, final_age_norm);
                 let fade_out = 1.0 - smoothstep(0.48, 1.0, final_age_norm);
                 alpha = clamp(fade_in * fade_out * 0.48, 0.0, 0.56);
+            } else if (kind == KIND_CREST_SPRAY) {
+                size_m = clamp(size_m + 0.04 * dt, 0.045, 0.22);
+                let fade_in = smoothstep(0.0, 0.12, final_age_norm);
+                let fade_out = 1.0 - smoothstep(0.42, 1.0, final_age_norm);
+                alpha = clamp(fade_in * fade_out * 0.30, 0.0, 0.34);
             } else {
                 size_m = max(size_m * (1.0 - 0.05 * dt), 0.03);
                 alpha = clamp((1.0 - smoothstep(0.58, 1.0, final_age_norm)) * 0.44, 0.0, 0.48);
@@ -2931,12 +2944,17 @@ fn vs_fluid_particle(
         life_curve = mist_alpha_curve_render(age_norm);
         base_op = max(p.color_alpha.a, 0.36);
     } else if (kind == KIND_SURF_FOAM || kind == KIND_CREST_SPRAY) {
-        // Mode 3: M_SplashFlipbook / Splash_0 — 4x2 animated flipbook + smooth churning river foam wisps.
+        // Mode 3: M_SplashFlipbook / Splash_0 — 4x2 animated flipbook + river foam / fine ocean spindrift wisps.
+        let is_crest = kind == KIND_CREST_SPRAY;
         let flip_scale = mix(1.07, 3.2, age_norm);
-        let base_flip_r = clamp(size_m, 0.08, 0.34);
+        let base_flip_r = select(
+            clamp(size_m, 0.08, 0.34),
+            clamp(size_m * 0.84, 0.07, 0.26),
+            is_crest,
+        );
         var surf_w_scale = 1.0;
         var surf_h_scale = 1.0;
-        if (kind == KIND_SURF_FOAM && speed_3d > 2.2 && speed_2d > 0.25) {
+        if (!is_crest && speed_3d > 2.2 && speed_2d > 0.25) {
             let foam_stretch = smoothstep(2.2, 10.0, speed_3d) * proj_t;
             stretch_factor = foam_stretch;
             let dir_2d = vel_2d / speed_2d;
@@ -2944,11 +2962,23 @@ fn vs_fluid_particle(
             axis_x = safe_normalize(cam_right * dir_2d.y - cam_up * dir_2d.x, cam_right);
             surf_w_scale = mix(1.0, 0.72, foam_stretch);
             surf_h_scale = mix(1.0, 1.95, foam_stretch);
+        } else if (is_crest && speed_3d > 0.8 && speed_2d > 0.15) {
+            let wisp_shear = smoothstep(0.8, 7.5, speed_3d) * proj_t;
+            stretch_factor = wisp_shear;
+            let dir_2d = vel_2d / speed_2d;
+            axis_y = safe_normalize(cam_right * dir_2d.x + cam_up * dir_2d.y, cam_up);
+            axis_x = safe_normalize(cam_right * dir_2d.y - cam_up * dir_2d.x, cam_right);
+            surf_w_scale = mix(1.0, 0.58, wisp_shear);
+            surf_h_scale = mix(1.0, 1.55, wisp_shear);
         }
         half_w = base_flip_r * flip_scale * surf_w_scale;
         half_h = base_flip_r * flip_scale * surf_h_scale;
-        life_curve = smoothstep(0.0, 0.12, age_norm) * (1.0 - smoothstep(0.45, 1.0, age_norm));
-        base_op = mix(0.44, 0.64, op_var);
+        life_curve = select(
+            smoothstep(0.0, 0.12, age_norm) * (1.0 - smoothstep(0.45, 1.0, age_norm)),
+            smoothstep(0.0, 0.12, age_norm) * (1.0 - smoothstep(0.45, 1.0, age_norm)),
+            is_crest,
+        );
+        base_op = select(mix(0.44, 0.64, op_var), mix(0.28, 0.38, op_var), is_crest);
     } else {
         // Mode 2: M_SplashDrop / Drops_0 — silky velocity-aligned waterfall plumes & filaments (4.5x..10.5x).
         let drop_stretch_t = speed_t * proj_t;
@@ -3185,7 +3215,8 @@ fn fs_fluid_particle(in: FluidParticleVertexOut) -> @location(0) vec4<f32> {
         out_alpha = op * soft_depth_fade;
         premul_rgb = lit_rgb * out_alpha;
     } else if (kind == KIND_SURF_FOAM || kind == KIND_CREST_SPRAY) {
-        // Mode 3: M_SplashFlipbook / Splash_0 + frothy aerated river rapids whitewater wisps.
+        // Mode 3: M_SplashFlipbook / Splash_0 + frothy aerated river rapids whitewater wisps & fine ocean spindrift.
+        let is_crest = kind == KIND_CREST_SPRAY;
         let frame_f = clamp(age_norm * 7.0, 0.0, 6.999);
         let f0 = u32(floor(frame_f));
         let f1 = min(f0 + 1u, 7u);
@@ -3196,12 +3227,13 @@ fn fs_fluid_particle(in: FluidParticleVertexOut) -> @location(0) vec4<f32> {
             0.5 - in.local_uv.y * 0.5,
         );
         let r = sqrt(max(r2, 1e-6));
-        let radial_soft = exp(-r2 * 1.45) * smoothstep(0.98, 0.26, r);
+        let radial_soft = exp(-r2 * select(1.45, 1.90, is_crest))
+            * smoothstep(select(0.98, 0.96, is_crest), select(0.26, 0.18, is_crest), r);
         let edge_fade = smoothstep(0.0, 0.10, local01.x)
             * smoothstep(1.0, 0.90, local01.x)
             * smoothstep(0.0, 0.10, local01.y)
             * smoothstep(1.0, 0.90, local01.y)
-            * smoothstep(0.98, 0.26, r);
+            * smoothstep(select(0.98, 0.96, is_crest), select(0.26, 0.18, is_crest), r);
         if (edge_fade <= 0.001) {
             discard;
         }
@@ -3231,14 +3263,22 @@ fn fs_fluid_particle(in: FluidParticleVertexOut) -> @location(0) vec4<f32> {
             let sp = mix(s0, s1, frac_f);
             sp_rgb = sp.rgb;
             let froth_mod = smoothstep(0.14, 0.78, froth_tex * 0.75 + 0.25);
-            let surf_fill = select(sp.a, max(sp.a, radial_soft * froth_mod * 0.68), kind == KIND_SURF_FOAM);
+            let froth_erode = smoothstep(0.16, 0.80, froth_tex * 0.75 + 0.25);
+            let surf_fill = select(
+                mix(sp.a * (0.52 + 0.48 * froth_erode), radial_soft * froth_erode * 0.88, 0.40),
+                max(sp.a, radial_soft * froth_mod * 0.68),
+                !is_crest,
+            );
             sp_a = surf_fill * edge_fade;
         } else {
             let crown_r = mix(0.28, 0.84, age_norm);
             let ring = exp(-pow((r - crown_r) * 3.4, 2.0));
             let core_mist = exp(-r2 * 3.4) * (1.0 - age_norm * 0.55);
             let froth_mod = smoothstep(0.16, 0.76, froth_tex);
-            sp_a = clamp((ring * 0.58 + core_mist * 0.58) * (0.38 + 0.62 * froth_mod) * edge_fade, 0.0, 1.0);
+            let froth_erode = smoothstep(0.16, 0.80, froth_tex * 0.75 + 0.25);
+            let surf_raw = clamp((ring * 0.58 + core_mist * 0.58) * (0.38 + 0.62 * froth_mod) * edge_fade, 0.0, 1.0);
+            let crest_raw = clamp((ring * 0.28 + core_mist * 0.72) * (0.32 + 0.68 * froth_erode) * radial_soft * edge_fade, 0.0, 1.0);
+            sp_a = select(surf_raw, crest_raw, is_crest);
             let nx_p = in.local_uv.x * 0.65 + (froth_fbm - 0.5) * 0.35;
             let ny_p = in.local_uv.y * 0.65 + (froth_tex - 0.5) * 0.35;
             let nz_p = sqrt(max(1.0 - r2 * 0.6, 0.15));
@@ -3264,7 +3304,11 @@ fn fs_fluid_particle(in: FluidParticleVertexOut) -> @location(0) vec4<f32> {
         let flip_rgb = vec3<f32>(0.94, 0.98, 1.0) * base_mod * mix(cool_flip, warm_flip, lit_mix);
 
         let raw_op = sp_a * clamp(sun_scatter * 0.45 + flip_depth_fade, 0.0, 1.30);
-        out_alpha = clamp(in.color_alpha.a * raw_op * 0.54, 0.0, 0.50);
+        out_alpha = select(
+            clamp(in.color_alpha.a * raw_op * 0.54, 0.0, 0.50),
+            clamp(in.color_alpha.a * raw_op * 0.78, 0.0, 0.34),
+            is_crest,
+        );
         premul_rgb = flip_rgb * out_alpha;
     } else {
         // Mode 2: M_SplashDrop — silky luminous velocity-stretched waterfall filaments & droplets.
@@ -6296,8 +6340,8 @@ mod tests {
         drop_solver.upload_particles(queue, &drop_pool);
         let (late_px, _, _, _, _, _, _) = draw_particles(&mut drop_solver, 0.999);
         assert!(
-            early_px > 4 && late_px > early_px * 2,
-            "M_SplashFlipbook ScaleFactor 1.07->3.2 must expand flipbook area (early_px={early_px}, late_px={late_px})"
+            early_px > 4 && late_px > early_px * 2 && early_max_a <= 0.35,
+            "M_SplashFlipbook ScaleFactor 1.07->3.2 must expand wispy CrestSpray area with soft alpha <= 0.35 (early_px={early_px}, late_px={late_px}, early_max_a={early_max_a:.3})"
         );
 
         // Test DepthFade when scene depth is very close to particle clip depth (~0.9855 at z=10m).
