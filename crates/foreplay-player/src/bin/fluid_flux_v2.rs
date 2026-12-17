@@ -58,7 +58,13 @@ use foreplay_render::fluid_flux_gpu::{
     CoastlineCurlConfig, CoastlineCurlGpu, FluidFluxGpu, FluidFluxGpuConfig, GpuFluxCell,
     bake_mesh_heights_into_swe_bed,
 };
+use foreplay_render::fluid_lip_extractor::{
+    FluidLipExtractorConfig, FluidLipExtractorGpu, GpuLipSegment, extract_lip_segments_cpu,
+};
 use foreplay_render::fluid_spray_volume::{FluidSprayVolume, FluidSprayVolumeFrame, SPRAY_SUN_TARGET_SIZE};
+use foreplay_render::fluid_waterfall_streaks::{
+    FluidWaterfallStreaksCamera, FluidWaterfallStreaksConfig, FluidWaterfallStreaksGpu,
+};
 use foreplay_render::fluid_particles_gpu::{
     FluidParticle, FluidParticleEmitter, FluidParticleKind, FluidParticlesConfig,
     FluidParticlesGpu, FluidParticlesNiagaraParams, FluidRockLedgeCollider, SweSplashFieldDesc,
@@ -1674,6 +1680,279 @@ fn waterfall_rock_ledges(site: WaterfallCliffSite) -> Vec<FluidRockLedgeCollider
 /// lit-volume path, which is the default for [`Preset::Waterfall`]).
 static SPRAY_SPRITES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Filter raw SWE-extracted lip segments to forward-spilling waterfall crest channels around `site`.
+fn filter_waterfall_crest_lips(
+    segs: &[GpuLipSegment],
+    site: WaterfallCliffSite,
+    water_y: f32,
+) -> Vec<GpuLipSegment> {
+    let lip = site.cliff_lip_pos;
+    let mut candidates: Vec<GpuLipSegment> = segs
+        .iter()
+        .copied()
+        .filter(|s| {
+            let [lx, ly, lz, q] = s.pos_q;
+            let tau = s.vel_tau[3];
+            let [ox, oz, _, depth] = s.outward_meta;
+            lx >= lip[0] - 33.0
+                && lx <= lip[0] + 33.0
+                && lz >= lip[2] - 7.5
+                && lz <= lip[2] + 25.0
+                && ly >= water_y + 4.0
+                && oz > 0.08
+                && tau >= 0.35
+                && q >= 0.015
+                && depth >= 0.015
+                && ox.is_finite()
+        })
+        .collect();
+    candidates.sort_by(|a, b| {
+        b.pos_q[3]
+            .total_cmp(&a.pos_q[3])
+            .then_with(|| a.pos_q[0].total_cmp(&b.pos_q[0]))
+    });
+    // Suppress stacked duplicates on the same tier while keeping both upper-crest and mid-cliff cascade ledges.
+    let mut out: Vec<GpuLipSegment> = Vec::with_capacity(candidates.len().min(192));
+    for cand in candidates {
+        let cx = cand.pos_q[0];
+        let cy = cand.pos_q[1];
+        let cz = cand.pos_q[2];
+        let too_close = out.iter().any(|kept| {
+            (kept.pos_q[0] - cx).abs() < 0.90
+                && (kept.pos_q[1] - cy).abs() < 3.6
+                && (kept.pos_q[2] - cz).abs() < 3.2
+        });
+        if !too_close {
+            out.push(cand);
+            if out.len() >= 1024 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Complete multiphase detached glassy nappe + 262k sparkling micro-droplet streak rig for `Preset::Waterfall`.
+struct WaterfallMultiphaseRig {
+    _lip_extractor: FluidLipExtractorGpu,
+    streaks: FluidWaterfallStreaksGpu,
+    active_lips: Vec<GpuLipSegment>,
+    flux_sum: f32,
+    mean_tau: f32,
+}
+
+impl WaterfallMultiphaseRig {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        device: &Device,
+        queue: &Queue,
+        preset: Preset,
+        wf_site: Option<WaterfallCliffSite>,
+        water_y: f32,
+        dom_x0: f32,
+        dom_z0: f32,
+        cell_size: f32,
+        init_cells: &[GpuFluxCell],
+        flux_setup: &FluxDomainSetup,
+    ) -> Option<Self> {
+        if preset != Preset::Waterfall {
+            return None;
+        }
+        let site = wf_site?;
+
+        let cpu_lip_cfg = FluidLipExtractorConfig {
+            grid_w: FLUX_DIM,
+            grid_h: FLUX_DIM,
+            domain_origin_xz: [dom_x0, dom_z0],
+            cell_size_m: cell_size,
+            water_level_y: water_y,
+            min_drop_m: 18.0,
+            ..FluidLipExtractorConfig::default()
+        };
+        let cpu_lips_raw = extract_lip_segments_cpu(init_cells, &cpu_lip_cfg);
+        let cpu_lips = filter_waterfall_crest_lips(&cpu_lips_raw, site, water_y);
+
+        let solver_cfg = flux_setup.solver.config();
+        let lip_origin_xz = if flux_setup.u_along_neg_z {
+            [
+                flux_setup.center_xz[0] - 0.5 * flux_setup.size_xz[0],
+                flux_setup.center_xz[1] - 0.5 * flux_setup.size_xz[1],
+            ]
+        } else {
+            [dom_x0, dom_z0]
+        };
+        let mut gpu_lip_cfg = FluidLipExtractorConfig::from_exact_config(&solver_cfg, lip_origin_xz, water_y);
+        gpu_lip_cfg.min_drop_m = 20.0;
+        gpu_lip_cfg.max_segments = 1024;
+        let mut lip_extractor = FluidLipExtractorGpu::new(device, gpu_lip_cfg);
+        {
+            let mut enc = device.create_command_encoder(&CommandEncoderDescriptor {
+                label: Some("Waterfall Lip Extract Init"),
+            });
+            lip_extractor.extract_from_exact_solver(
+                device,
+                queue,
+                &mut enc,
+                &flux_setup.solver,
+                flux_setup.u_along_neg_z,
+            );
+            queue.submit([enc.finish()]);
+        }
+        let gpu_lips_raw = lip_extractor.readback_segments(device, queue).unwrap_or_default();
+        let gpu_lips = filter_waterfall_crest_lips(&gpu_lips_raw, site, water_y);
+        let cpu_filtered_count = cpu_lips.len();
+        let gpu_filtered_count = gpu_lips.len();
+
+        let active_lips = if gpu_lips.len() >= 8 {
+            gpu_lips
+        } else if cpu_lips.len() >= 8 {
+            cpu_lips
+        } else if !gpu_lips_raw.is_empty() {
+            gpu_lips_raw.clone()
+        } else {
+            cpu_lips_raw.clone()
+        };
+
+        lip_extractor.upload_segments(queue, &active_lips);
+        let streaks_cfg = FluidWaterfallStreaksConfig {
+            color_format: HDR_FORMAT,
+            depth_format: DEPTH_FORMAT,
+            droplet_count: 262_144,
+            max_lip_segments: 1024,
+            max_fall_tau_s: 2.85,
+            shutter_dt_s: 1.0 / 120.0,
+            min_streak_len_px: 2.0,
+            max_streak_len_px: 26.0,
+            min_streak_width_px: 1.0,
+            max_streak_width_px: 2.3,
+            sun_color: [2.25, 2.08, 1.80],
+            sky_zenith_color: [0.04, 0.28, 0.72],
+            sky_horizon_color: [0.24, 0.62, 0.92],
+            absorption_rgb: [0.62, 0.22, 0.13],
+            refraction_strength: 0.046,
+            fresnel_f0: 0.0204,
+            sparkle_intensity: 0.92,
+        };
+        let mut streaks = FluidWaterfallStreaksGpu::new(device, streaks_cfg)
+            .expect("FluidWaterfallStreaksGpu init");
+        streaks.upload_lip_segments(queue, &active_lips);
+
+        let flux_sum: f32 = active_lips.iter().map(|s| s.pos_q[3]).sum();
+        let mean_tau = if active_lips.is_empty() {
+            0.0
+        } else {
+            active_lips.iter().map(|s| s.vel_tau[3]).sum::<f32>() / (active_lips.len() as f32)
+        };
+        println!(
+            "[WATERFALL MULTIPHASE] extracted {} lip segments (cpu_init={}/{}, gpu_exact={}/{}, flux_sum={:.2} m^2/s, mean_tau={:.3} s)",
+            active_lips.len(),
+            cpu_filtered_count,
+            cpu_lips_raw.len(),
+            gpu_filtered_count,
+            gpu_lips_raw.len(),
+            flux_sum,
+            mean_tau,
+        );
+
+        Some(Self {
+            _lip_extractor: lip_extractor,
+            streaks,
+            active_lips,
+            flux_sum,
+            mean_tau,
+        })
+    }
+
+    fn make_camera(
+        view: Mat4,
+        proj: Mat4,
+        eye: Vec3,
+        sun_dir: Vec3,
+        width: u32,
+        height: u32,
+        time_s: f32,
+        water_y: f32,
+    ) -> FluidWaterfallStreaksCamera {
+        let mut cam = FluidWaterfallStreaksCamera::from_view_proj(
+            view,
+            proj,
+            eye.to_array(),
+            sun_dir.to_array(),
+            width,
+            height,
+            time_s,
+            water_y,
+        );
+        cam.exposure = 0.58;
+        cam.near_plane = 0.15;
+        cam.far_plane = 2500.0;
+        cam
+    }
+}
+
+/// Build deterministic initial SWE cell state for a preset over `[dom_x0, dom_z0]`.
+fn build_preset_init_cells(
+    preset: Preset,
+    terrain: Option<&FplHeightfield>,
+    dom_x0: f32,
+    dom_z0: f32,
+    cell_size: f32,
+    water_y: f32,
+    wf_site: Option<WaterfallCliffSite>,
+) -> Vec<GpuFluxCell> {
+    let mut init_cells = Vec::with_capacity((FLUX_DIM * FLUX_DIM) as usize);
+    for cz in 0..FLUX_DIM {
+        for cx in 0..FLUX_DIM {
+            let x = dom_x0 + (cx as f32 + 0.5) * cell_size;
+            let z = dom_z0 + (cz as f32 + 0.5) * cell_size;
+            let th = if let Some(hf) = terrain {
+                hf.sample_clamped(x, z)
+            } else {
+                procedural_basin_floor(preset, x, z, water_y)
+            };
+            let (wd, vx, vz, fm) = match preset {
+                Preset::Waterfall => {
+                    let site = wf_site.expect("waterfall site");
+                    let in_chute = (x - site.cliff_lip_pos[0]).abs() <= 30.0;
+                    if z <= site.cliff_lip_pos[2] + 4.5 && in_chute {
+                        let chute_env = 1.0 - smoothstep(24.0, 30.0, (x - site.cliff_lip_pos[0]).abs());
+                        let raw_wd = (7.32 - th).clamp(0.0, 2.2) * chute_env;
+                        (raw_wd, 0.0, if raw_wd > 0.04 { 3.2 } else { 0.0 }, 0.28 * chute_env)
+                    } else if z > site.cliff_lip_pos[2] + 4.0 {
+                        let d_pl = (x - site.plunge_pool_pos[0]).hypot(z - site.plunge_pool_pos[2]);
+                        let plunge_fm = (1.0 - smoothstep(2.0, 14.0, d_pl)) * 0.85;
+                        ((water_y - th).max(0.0), 0.0, 0.45, plunge_fm)
+                    } else {
+                        (0.0, 0.0, 0.0, 0.0)
+                    }
+                }
+                Preset::RiverDynamic | Preset::RiverStatic => {
+                    let surf = water_y - (z + 25.0) * 0.022;
+                    let wd = (surf - th).max(0.0);
+                    let fm = if wd > 0.02 { 0.10 + 0.14 * smoothstep(0.0, 0.6, 0.6 - wd) } else { 0.0 };
+                    (wd, 0.15, if wd > 0.02 { 2.4 } else { 0.0 }, fm)
+                }
+                _ => {
+                    let wd = (water_y - th).max(0.0);
+                    let fm = if wd > 0.01 && wd < 0.45 { (1.0 - wd / 0.45) * 0.35 } else { 0.0 };
+                    (wd, 0.0, 0.0, fm)
+                }
+            };
+            init_cells.push(GpuFluxCell {
+                terrain_height: th,
+                water_depth: wd,
+                vel_x: vx,
+                vel_z: vz,
+                foam_density: fm,
+                wetness_mask: if wd > 0.01 { 1.0 } else { 0.0 },
+                obstacle_mask: 0.0,
+                breaking_crest: 0.0,
+            });
+        }
+    }
+    init_cells
+}
+
 /// Lit spray volume (issue #3 item 7) plus the fixed orthographic sun camera around the fall.
 struct SprayVolumeRig {
     volume: FluidSprayVolume,
@@ -1689,6 +1968,7 @@ impl SprayVolumeRig {
         preset: Preset,
         particles: &FluidParticlesGpu,
         emitters: &[FluidParticleEmitter],
+        lips: &[GpuLipSegment],
         water_y: f32,
         sun_dir: Vec3,
         width: u32,
@@ -1704,7 +1984,7 @@ impl SprayVolumeRig {
         {
             return None;
         }
-        let (sun_view_proj, sun_depth_range_m) = spray_sun_view_proj(emitters, water_y, sun_dir);
+        let (sun_view_proj, sun_depth_range_m) = spray_sun_view_proj(emitters, lips, water_y, sun_dir);
         let mut volume = FluidSprayVolume::new(
             device,
             particles.particle_buffer(),
@@ -1735,9 +2015,14 @@ impl SprayVolumeRig {
     }
 }
 
-/// Orthographic sun camera enclosing every spray emitter down to the pool, padded for drift.
+/// Orthographic sun camera enclosing every spray emitter and lip segment down to the pool, padded for drift.
 /// Returns `(proj * view, metres spanned by depth 0..1)`.
-fn spray_sun_view_proj(emitters: &[FluidParticleEmitter], water_y: f32, sun_dir: Vec3) -> (Mat4, f32) {
+fn spray_sun_view_proj(
+    emitters: &[FluidParticleEmitter],
+    lips: &[GpuLipSegment],
+    water_y: f32,
+    sun_dir: Vec3,
+) -> (Mat4, f32) {
     // GUESS: spray drifts at most ~9 m beyond the emitter boxes before it dies.
     const DRIFT_PAD_M: f32 = 9.0;
     let mut lo = Vec3::splat(f32::MAX);
@@ -1748,6 +2033,11 @@ fn spray_sun_view_proj(emitters: &[FluidParticleEmitter], water_y: f32, sun_dir:
             + Vec3::splat(e.origin_radius[3].abs());
         lo = lo.min(o - ext);
         hi = hi.max(o + ext);
+    }
+    for s in lips {
+        let p = Vec3::new(s.pos_q[0], s.pos_q[1], s.pos_q[2]);
+        lo = lo.min(p);
+        hi = hi.max(p);
     }
     lo.y = lo.y.min(water_y - 1.0);
     let center = (lo + hi) * 0.5;
@@ -1858,6 +2148,7 @@ fn init_preset_particles_and_flip(
     wf_site: Option<WaterfallCliffSite>,
     init_cells: &[GpuFluxCell],
     flux: &FluxDomainSetup,
+    lip_segments: Option<&[GpuLipSegment]>,
     splash_rgba: Option<&(Vec<u8>, u32, u32)>,
     foam_rgba: Option<&(Vec<u8>, u32, u32)>,
     refract_depth_view: Option<&TextureView>,
@@ -1995,6 +2286,11 @@ fn init_preset_particles_and_flip(
         }
     }
     particles.upload_particles(queue, &seeded);
+    if let Some(lips) = lip_segments
+        && !lips.is_empty()
+    {
+        particles.update_lip_segments(queue, lips);
+    }
     particles.step_substeps(device, queue, 1.0 / 30.0, 45);
     (particles, flip_ssfr, flip_splashed)
 }
@@ -2678,6 +2974,20 @@ fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
     let d_plunge = length(in.world_pos - u.wf_meta.xyz);
     let spray_wet = select(0.0, 1.0 - smoothstep(8.0, 24.0, d_plunge), preset_id == 0u);
     var wetness = clamp(max(max(swe_wet * smoothstep(-0.2, 0.45, 0.45 - h_above), shore_wet), spray_wet * 0.92), 0.0, 1.0);
+    if (preset_id == 0u) {
+        // Phase E: Soaking-wet splash-zone basalt strictly on steep cliff & plunge boulders inside the gorge
+        // (gated by rock slope so distant dry sandy dunes/outer banks stay 100% dry).
+        let dx_wf = abs(in.world_pos.x - u.wf_meta.x);
+        let lat_wet = 1.0 - smoothstep(18.0, 29.0, dx_wf);
+        let z_wet = smoothstep(0.0, 4.0, in.world_pos.z) * (1.0 - smoothstep(24.0, 34.0, in.world_pos.z));
+        let crest_gate = 1.0 - smoothstep(5.5, 8.2, in.world_pos.y);
+        let rock_only = smoothstep(0.22, 0.56, steep);
+        let wet_var = fbm2(in.world_pos.xz * 0.14 + vec2<f32>(in.world_pos.y * 0.08, 2.7));
+        let cliff_splash = lat_wet * z_wet * crest_gate * rock_only * (0.76 + 0.34 * wet_var);
+        let d_pool_xz = length(in.world_pos.xz - u.wf_meta.xz);
+        let pool_splash = (1.0 - smoothstep(8.0, 19.0, d_pool_xz)) * (1.0 - smoothstep(-21.0, -12.0, in.world_pos.y)) * rock_only;
+        wetness = clamp(max(max(swe_wet * crest_gate * smoothstep(-0.2, 0.45, 0.45 - h_above), shore_wet), max(pool_splash * 0.90, cliff_splash)), 0.0, 1.0);
+    }
     if (u32(u.cam_dry_flags.w + 0.5) == 2u && in_dom) {
         // FluxCoastlineMap: the sand is wet exactly as far as the swash tongue of coast_surface reaches (its
         // maximum run-up at this alongshore position), which gives the oracle's sharp wet / dry boundary instead
@@ -2702,15 +3012,29 @@ fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
         roughness = mix(roughness, 0.35, wetness);
         n_detail = mix(vec3<f32>(0.0, 0.0, 1.0), n_detail, max((1.0 - wetness) * (1.0 - wetness), 0.05));
     } else {
-        albedo *= mix(1.0, 0.38, wetness);
-        roughness = mix(roughness, 0.13, wetness * 0.86);
+        let steep_rock_w = smoothstep(0.18, 0.65, steep);
+        let wet_dark = select(0.38, mix(0.36, 0.26, steep_rock_w), preset_id == 0u);
+        albedo *= mix(1.0, wet_dark, wetness);
+        roughness = mix(roughness, select(0.13, 0.09, preset_id == 0u), wetness * select(0.86, 1.0, preset_id == 0u));
     }
 
     // Perturb terrain normal using extracted tangent-space normal maps
     let up_ref = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(geom_N.y) > 0.95);
     let T = safe_norm(cross(up_ref, geom_N), vec3<f32>(1.0, 0.0, 0.0));
     let B = safe_norm(cross(geom_N, T), vec3<f32>(0.0, 0.0, 1.0));
-    let N = safe_norm(geom_N + (T * n_detail.x + B * n_detail.y) * 0.82, geom_N);
+    var N = safe_norm(geom_N + (T * n_detail.x + B * n_detail.y) * 0.82, geom_N);
+    let steep_rock = smoothstep(0.18, 0.65, steep);
+    let runoff_w = select(0.0, wetness * steep_rock, preset_id == 0u);
+    if (runoff_w > 0.01) {
+        let r_uv = vec2<f32>(in.world_pos.x * 2.4 + in.world_pos.z * 0.85, in.world_pos.y * 0.42 + t * 2.35);
+        let r1 = vnoise(r_uv);
+        let r2 = vnoise(vec2<f32>(r_uv.x * 2.1 + 7.3, r_uv.y * 1.35 + t * 1.15));
+        let rx1 = vnoise(r_uv + vec2<f32>(0.18, 0.0)) - r1;
+        let rx2 = vnoise(vec2<f32>(r_uv.x * 2.1 + 7.3 + 0.18, r_uv.y * 1.35 + t * 1.15)) - r2;
+        let ry1 = vnoise(r_uv + vec2<f32>(0.0, 0.18)) - r1;
+        let riv_streak = rx1 * 0.65 + rx2 * 0.35;
+        N = safe_norm(mix(N, geom_N, runoff_w * 0.28) + T * (riv_streak * 0.55 * runoff_w) + vec3<f32>(0.0, ry1 * 0.22 * runoff_w, 0.0), geom_N);
+    }
 
     // M_FluxCausticsDecal Local277-400 with graph defaults (reports/params.md section 6; UE cm): sun-projected,
     // 3-phase flow-advected caustics, shaped C * (C + CausticsIntensityAdd) * CausticsIntensityScale, visibility
@@ -3091,6 +3415,28 @@ fn vs_water(in: GridIn) -> WaterOut {
         || (!is_coast_look && preset_id_v != 0u && steep_raw > 0.35);
     let dry_discard = (skirt < 0.5) && allow_dry_discard && (max_depth_5tap < dry_thresh);
 
+    // On Preset::Waterfall, keep ONLY the upper river shelf + crest lip and lower plunge pool,
+    // cleanly killing the corrugated 2.5D SWE carpet on the steep mid-cliff face.
+    var wf_cliff_keep = 1.0;
+    var wf_cliff_kill_tri = false;
+    if (preset_id_v == 0u) {
+        let pool_keep = 1.0 - smoothstep(u.preset_meta.w + 0.35, u.preset_meta.w + 0.85, wp.y);
+        let shelf_slope = 1.0 - smoothstep(0.28, 0.36, steep_raw);
+        let crest_lip_band = smoothstep(5.05, 5.75, wp.y);
+        let lip_keep = max(
+            shelf_slope * smoothstep(4.2, 5.2, wp.y),
+            crest_lip_band * (1.0 - smoothstep(0.32, 0.48, steep_raw)),
+        );
+        wf_cliff_keep = select(clamp(max(pool_keep, lip_keep), 0.0, 1.0), 1.0, above_pool_cliff <= 0.15);
+        let min_5_y = min(min(wsl.surf_y, wsr.surf_y), min(wst.surf_y, wsb.surf_y));
+        let max_5_y = max(max(wsl.surf_y, wsr.surf_y), max(wst.surf_y, wsb.surf_y));
+        let deep_mid_cliff = (above_pool_cliff > 0.15)
+            && (wp.y > u.preset_meta.w + 1.05) && (min_5_y > u.preset_meta.w + 0.95)
+            && (wp.y < 4.1) && (max_5_y < 4.35);
+        wf_cliff_kill_tri = deep_mid_cliff
+            || ((above_pool_cliff > 0.15) && (steep_raw > 0.30) && (wp.y < 4.1) && (wp.y > u.preset_meta.w + 1.05) && (max_5_y < 4.8));
+    }
+
     let local_water_cap = select(u.preset_meta.w, u.preset_meta.w - max(xz.y + 25.0, 0.0) * 0.022, preset_id_v == 3u);
     let dom_min_v = u.flux_domain.xy;
     let dom_max_v = u.flux_domain.xy + vec2<f32>(u.flux_domain.z);
@@ -3226,7 +3572,7 @@ fn vs_water(in: GridIn) -> WaterOut {
         water_mask = wet_cov * mix(1.0, smoothstep(0.22, 0.94, valid_4), smoothstep(0.18, 0.45, steep_raw));
 
         let thickness_gain = clamp(depth * 5.0, 0.0, 1.0); // StateSteepnessFromHeight = 0.05 cm^-1
-        let steep_push = smoothstep(0.12, 0.46, steep_raw) * above_pool_v * smoothstep(0.20, 0.88, valid_4);
+        let steep_push = smoothstep(0.12, 0.46, steep_raw) * above_pool_v * smoothstep(0.20, 0.88, valid_4) * wf_cliff_keep;
         let normal_push_xz = n.xz * (0.44 * thickness_gain * steep_push);
         let vel_len = length(ws.vel);
         let vel_dir = select(vec2<f32>(0.0, 1.0), ws.vel / max(vel_len, 1e-4), vel_len > 0.08);
@@ -3242,7 +3588,7 @@ fn vs_water(in: GridIn) -> WaterOut {
         let k2 = 6.2831853 / 5.4;
         let ph1 = fall_s * k1 - u.eye_time.w * (v_adv * k1) + sin(cross_s * 0.35 + u.eye_time.w * 0.6) * 0.85;
         let ph2 = fall_s * k2 - u.eye_time.w * (v_adv * k2 * 1.12) + cross_s * 0.55;
-        let billow_mask = smoothstep(0.12, 0.55, depth) * smoothstep(0.32, 0.90, valid_4) * (0.28 + 0.72 * steep_raw) * above_pool_v;
+        let billow_mask = smoothstep(0.12, 0.55, depth) * smoothstep(0.32, 0.90, valid_4) * (0.28 + 0.72 * steep_raw) * above_pool_v * wf_cliff_keep;
         let billow_amp = 0.33 * 0.58 * billow_mask;
         let billow_h = (0.68 * sin(ph1) + 0.32 * sin(ph2)) * billow_amp;
         let chop_s = (0.68 * cos(ph1) + 0.32 * cos(ph2)) * (-0.20) * 0.33 * billow_mask;
@@ -3299,7 +3645,7 @@ fn vs_water(in: GridIn) -> WaterOut {
     let out_brk = select(select(max(ws.breaking * swe_foam_scale, curl_foam * 0.72), 0.0, coast_on), 0.0, on_skirt_v);
     let clip_ok = u.view_proj * vec4<f32>(wp, 1.0);
     let qnan = bitcast<f32>(0x7fc00000u ^ u32(max_depth_5tap < -1.0));
-    let final_clip = select(clip_ok, vec4<f32>(qnan, qnan, qnan, qnan), dry_discard);
+    let final_clip = select(clip_ok, vec4<f32>(qnan, qnan, qnan, qnan), dry_discard || wf_cliff_kill_tri);
     let steep_out = clamp(1.0 - max(n.y, 0.0), 0.0, 1.0);
     return WaterOut(
         final_clip,
@@ -3307,7 +3653,7 @@ fn vs_water(in: GridIn) -> WaterOut {
         n,
         vec4<f32>(depth, out_vx, out_vz, out_foam),
         vec4<f32>(out_brk, ifft_foam, skirt, wave_y),
-        vec4<f32>(water_mask, valid_4, steep_out, above_pool_v),
+        vec4<f32>(water_mask, valid_4, steep_out, wf_cliff_keep),
         coast_meta,
         xz,
     );
@@ -3569,6 +3915,18 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
             if (im.a > 0.45 && in.world_pos.y >= im.x - 0.15 && in.world_pos.y <= im.y + 0.15) {
                 discard;
             }
+        }
+    }
+    let preset_early = u32(u.preset_meta.x + 0.5);
+    var wf_frag_keep = 1.0;
+    if (preset_early == 0u && in.crest_meta.z < 0.5) {
+        let steep_f = clamp(1.0 - max(in.normal.y, 0.0), 0.0, 1.0);
+        let pool_keep_f = 1.0 - smoothstep(u.preset_meta.w + 0.35, u.preset_meta.w + 0.85, in.world_pos.y);
+        let shelf_keep_f = (1.0 - smoothstep(0.28, 0.36, steep_f)) * smoothstep(4.2, 5.2, in.world_pos.y);
+        let lip_band_f = smoothstep(5.05, 5.75, in.world_pos.y) * (1.0 - smoothstep(0.32, 0.48, steep_f));
+        wf_frag_keep = min(in.wf_mask_meta.w, max(pool_keep_f, max(shelf_keep_f, lip_band_f)));
+        if (wf_frag_keep <= 0.003) {
+            discard;
         }
     }
     let t = u.eye_time.w;
@@ -4236,7 +4594,10 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let edge_alpha = smoothstep(0.0, wf_collar_m, true_thickness) * dither_cover * wet_cover * shore_fade;
     // Coast looks: swash foam stays opaque on the thin run-up film, feathering softly into wet sand.
     let foam_alpha = select(0.0, foam_opacity * smoothstep(0.005, 0.042, depth_swe), look_f == 2u || look_f == 3u);
-    let final_alpha = select(max(edge_alpha, foam_alpha), 1.0, in.crest_meta.z > 0.5);
+    let final_alpha = select(max(edge_alpha, foam_alpha), 1.0, in.crest_meta.z > 0.5) * wf_frag_keep;
+    if (final_alpha <= 0.002) {
+        discard;
+    }
 
     // Directional sky-matched horizon haze (eliminates grey fog seam; ocean melts seamlessly into sunlit sky!)
     let to_surf = safe_norm(in.world_pos - u.eye_time.xyz, vec3<f32>(0.0, 0.0, 1.0));
@@ -6373,56 +6734,15 @@ fn capture_all_presets(
         let land_view = land_tex.create_view(&Default::default());
 
         // Build initial SWE cells from actual terrain heightfield or procedural basin floor
-        let mut init_cells = Vec::with_capacity((FLUX_DIM * FLUX_DIM) as usize);
-        for cz in 0..FLUX_DIM {
-            for cx in 0..FLUX_DIM {
-                let x = dom_x0 + (cx as f32 + 0.5) * cell_size;
-                let z = dom_z0 + (cz as f32 + 0.5) * cell_size;
-                let th = if let Some(hf) = &terrain {
-                    hf.sample_clamped(x, z)
-                } else {
-                    procedural_basin_floor(preset, x, z, water_y)
-                };
-                let (wd, vx, vz, fm) = match preset {
-                    Preset::Waterfall => {
-                        let site = wf_site.expect("waterfall site");
-                        let in_chute = (x - site.cliff_lip_pos[0]).abs() <= 8.5;
-                        if z <= site.cliff_lip_pos[2] + 0.5 && in_chute {
-                            let chute_env = 1.0 - smoothstep(4.5, 8.5, (x - site.cliff_lip_pos[0]).abs());
-                            let raw_wd = (site.cliff_lip_pos[1] + 0.45 - th).clamp(0.0, 2.2) * chute_env;
-                            (raw_wd, 0.0, if raw_wd > 0.04 { 3.2 } else { 0.0 }, 0.28 * chute_env)
-                        } else if z > site.cliff_lip_pos[2] + 4.0 {
-                            let d_pl = (x - site.plunge_pool_pos[0]).hypot(z - site.plunge_pool_pos[2]);
-                            let plunge_fm = (1.0 - smoothstep(2.0, 14.0, d_pl)) * 0.85;
-                            ((water_y - th).max(0.0), 0.0, 0.45, plunge_fm)
-                        } else {
-                            (0.0, 0.0, 0.0, 0.0)
-                        }
-                    }
-                    Preset::RiverDynamic | Preset::RiverStatic => {
-                        let surf = water_y - (z + 25.0) * 0.022;
-                        let wd = (surf - th).max(0.0);
-                        let fm = if wd > 0.02 { 0.10 + 0.14 * smoothstep(0.0, 0.6, 0.6 - wd) } else { 0.0 };
-                        (wd, 0.15, if wd > 0.02 { 2.4 } else { 0.0 }, fm)
-                    }
-                    _ => {
-                        let wd = (water_y - th).max(0.0);
-                        let fm = if wd > 0.01 && wd < 0.45 { (1.0 - wd / 0.45) * 0.35 } else { 0.0 };
-                        (wd, 0.0, 0.0, fm)
-                    }
-                };
-                init_cells.push(GpuFluxCell {
-                    terrain_height: th,
-                    water_depth: wd,
-                    vel_x: vx,
-                    vel_z: vz,
-                    foam_density: fm,
-                    wetness_mask: if wd > 0.01 { 1.0 } else { 0.0 },
-                    obstacle_mask: 0.0,
-                    breaking_crest: 0.0,
-                });
-            }
-        }
+        let mut init_cells = build_preset_init_cells(
+            preset,
+            terrain.as_deref(),
+            dom_x0,
+            dom_z0,
+            cell_size,
+            water_y,
+            wf_site,
+        );
 
         // Continuous live CoastlineCurlGpu stepping state (Underwater) + JFA shoreline SDF (Coastline/Beach)
         // initialized against UNBAKED terrain cells so boulders never create artificial shore rings.
@@ -6524,6 +6844,19 @@ fn capture_all_presets(
             flux_setup.size_xz,
             flux_setup.u_along_neg_z,
             flux_setup.top_y_m,
+        );
+
+        let wf_rig = WaterfallMultiphaseRig::new(
+            &device,
+            &queue,
+            preset,
+            wf_site,
+            water_y,
+            dom_x0,
+            dom_z0,
+            cell_size,
+            &init_cells,
+            &flux_setup,
         );
 
         let ifft_sel = if preset == Preset::Ocean { &ifft_storm } else { &ifft_ocean };
@@ -6671,6 +7004,7 @@ fn capture_all_presets(
             wf_site,
             &init_cells,
             &flux_setup,
+            wf_rig.as_ref().map(|r| r.active_lips.as_slice()),
             splash_rgba.as_ref(),
             foam_rgba.as_ref(),
             Some(&refract_depth_view),
@@ -6803,11 +7137,12 @@ fn capture_all_presets(
 
         // Waterfall spray is drawn as one lit volume (sun-view + half-res thickness + composite)
         // unless `--spray-sprites` asks for the old sprite path.
-        let spray_rig = SprayVolumeRig::new(
+        let mut spray_rig = SprayVolumeRig::new(
             &device,
             preset,
             &particles,
             &build_preset_emitters(preset, water_y, dom_center, wf_site),
+            wf_rig.as_ref().map_or(&[][..], |r| r.active_lips.as_slice()),
             water_y,
             sun_dir,
             width,
@@ -6847,7 +7182,7 @@ fn capture_all_presets(
         let shadow_eye = target + sun_dir * (95.0 * 1.8);
         taa.reset();
 
-        let encode_full_frame = |enc: &mut CommandEncoder, jitter_idx: u64, sim_t: f32, taa_state: &mut TaaState, pbr: &mut FluidFluxFullPbrProps, ptcl: &FluidParticlesGpu, cam_eye: Vec3, cam_target: Vec3| {
+        let encode_full_frame = |enc: &mut CommandEncoder, jitter_idx: u64, sim_t: f32, taa_state: &mut TaaState, pbr: &mut FluidFluxFullPbrProps, ptcl: &FluidParticlesGpu, spray: Option<&mut SprayVolumeRig>, cam_eye: Vec3, cam_target: Vec3| {
             let view = Mat4::look_at_rh(cam_eye, cam_target, Vec3::Y);
             let vp_unjittered = proj_unjittered * view;
             let forward = (cam_target - cam_eye).normalize();
@@ -7011,7 +7346,7 @@ fn capture_all_presets(
                 rp.set_index_buffer(w_ib.slice(..), IndexFormat::Uint32);
                 rp.draw_indexed(0..w_idx.len() as u32, 0, 0..1);
 
-                if spray_rig.is_none() {
+                if spray.is_none() && wf_rig.is_none() {
                     ptcl.encode_draw(
                         &mut rp,
                         &queue,
@@ -7052,6 +7387,41 @@ fn capture_all_presets(
                 rp.draw_indexed(0..glass_ic, 0, 0..1);
             }
 
+            // Phase B & C: Detached parabolic glassy nappe ribbons + 262,144 stateless 1/120 s sparkling streaks!
+            if let Some(wf) = &wf_rig {
+                enc.copy_texture_to_texture(hdr_tex.as_image_copy(), refract_tex.as_image_copy(), size);
+                enc.copy_texture_to_texture(depth_tex.as_image_copy(), refract_depth_tex.as_image_copy(), size);
+                let wf_cam = WaterfallMultiphaseRig::make_camera(
+                    view,
+                    proj,
+                    cam_eye,
+                    sun_dir,
+                    width,
+                    height,
+                    sim_t,
+                    water_y,
+                );
+                wf.streaks.render_nappe(
+                    &device,
+                    &queue,
+                    enc,
+                    &wf_cam,
+                    &refract_view,
+                    &refract_depth_view,
+                    &hdr_view,
+                    None,
+                );
+                wf.streaks.render_streaks(
+                    &device,
+                    &queue,
+                    enc,
+                    &wf_cam,
+                    &depth_view,
+                    &hdr_view,
+                    None,
+                );
+            }
+
             // Stage 2c: Narrow-Range Bilateral SSFR 3D Refractive Liquid Droplets over Waterfall Plunge Pool!
             if let Some((flip, ssfr, p_count)) = &flip_ssfr {
                 enc.copy_texture_to_texture(hdr_tex.as_image_copy(), refract_tex.as_image_copy(), size);
@@ -7072,10 +7442,37 @@ fn capture_all_presets(
             // Copy post-water Depth for TAA Reprojection, Underwater Beer-Lambert Volume & Volumetric God-Ray raymarch!
             enc.copy_texture_to_texture(depth_tex.as_image_copy(), final_depth_tex.as_image_copy(), size);
 
-            // Stage 2d: waterfall spray as a lit volume, composited into HDR before TAA / tonemap.
-            if let Some(rig) = &spray_rig {
+            // Stage 2d: waterfall spray as a lit volume (or `--spray-sprites` fallback), composited into HDR before TAA / tonemap.
+            if let Some(rig) = spray {
+                rig.volume.set_time_s(sim_t);
                 let frame = rig.frame(view_proj, cam_eye, cam_right, cam_up, forward, sun_dir);
                 rig.volume.encode(&queue, enc, ptcl.indirect_args_buffer(), &frame, &hdr_view);
+            } else if wf_rig.is_some() {
+                let mut rp = enc.begin_render_pass(&RenderPassDescriptor {
+                    label: Some("Waterfall Spray Sprites Fallback"),
+                    color_attachments: &[Some(RenderPassColorAttachment {
+                        view: &hdr_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: Operations { load: LoadOp::Load, store: StoreOp::Store },
+                    })],
+                    depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                        view: &depth_view,
+                        depth_ops: Some(Operations { load: LoadOp::Load, store: StoreOp::Store }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                ptcl.encode_draw(
+                    &mut rp,
+                    &queue,
+                    view_proj.to_cols_array_2d(),
+                    cam_right.to_array(),
+                    cam_up.to_array(),
+                    sun_dir.to_array(),
+                    HDR_FORMAT,
+                    DEPTH_FORMAT,
+                );
             }
 
             // Stage 2c: Halton-Jittered Flow-Aware YCoCg Variance-Clamped TAA Resolve!
@@ -7121,7 +7518,7 @@ fn capture_all_presets(
                 ifft_sel.step_gpu(&device, &queue, sim_t, FIXED_SIM_DT);
             }
             let mut warm = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("TAA Warmup") });
-            encode_full_frame(&mut warm, j, sim_t, &mut taa, &mut full_pbr_props, &particles, eye, target);
+            encode_full_frame(&mut warm, j, sim_t, &mut taa, &mut full_pbr_props, &particles, spray_rig.as_mut(), eye, target);
             queue.submit([warm.finish()]);
             let _ = device.poll(wgpu::PollType::Wait {
                 submission_index: None,
@@ -7136,7 +7533,7 @@ fn capture_all_presets(
             ifft_sel.step_gpu(&device, &queue, sim_t_final, FIXED_SIM_DT);
         }
         let mut enc = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("FluidFlux v2 Frame") });
-        encode_full_frame(&mut enc, 7, sim_t_final, &mut taa, &mut full_pbr_props, &particles, eye, target);
+        encode_full_frame(&mut enc, 7, sim_t_final, &mut taa, &mut full_pbr_props, &particles, spray_rig.as_mut(), eye, target);
         queue.submit([enc.finish()]);
         let _ = device.poll(wgpu::PollType::Wait {
             submission_index: None,
@@ -7303,11 +7700,65 @@ fn capture_all_presets(
                 s = SPRAY_SUN_TARGET_SIZE,
             );
         }
+        if let Some(wf) = &wf_rig {
+            let view = Mat4::look_at_rh(eye, target, Vec3::Y);
+            let wf_cam = WaterfallMultiphaseRig::make_camera(
+                view,
+                proj_unjittered,
+                eye,
+                sun_dir,
+                width,
+                height,
+                sim_t_final,
+                water_y,
+            );
+            let time_wf_pass = |draw_nappe: bool, draw_streaks: bool| {
+                let mut t_enc = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("Waterfall Streaks Timing") });
+                for _ in 0..8 {
+                    if draw_nappe {
+                        wf.streaks.render_nappe(
+                            &device,
+                            &queue,
+                            &mut t_enc,
+                            &wf_cam,
+                            &refract_view,
+                            &refract_depth_view,
+                            &hdr_view,
+                            None,
+                        );
+                    }
+                    if draw_streaks {
+                        wf.streaks.render_streaks(
+                            &device,
+                            &queue,
+                            &mut t_enc,
+                            &wf_cam,
+                            &depth_view,
+                            &hdr_view,
+                            None,
+                        );
+                    }
+                }
+                let t_s = Instant::now();
+                queue.submit([t_enc.finish()]);
+                let _ = device.poll(wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(std::time::Duration::from_secs(30)),
+                });
+                t_s.elapsed().as_secs_f64() * 1000.0 / 8.0
+            };
+            let nappe_ms = time_wf_pass(true, false);
+            let streaks_ms = time_wf_pass(false, true);
+            println!(
+                "[WATERFALL STREAKS] lips={}, droplets={}, nappe = {nappe_ms:.2} ms, streaks = {streaks_ms:.2} ms (flux_sum={:.2} m^2/s, mean_tau={:.3} s)",
+                wf.active_lips.len(),
+                wf.streaks.config().droplet_count,
+                wf.flux_sum,
+                wf.mean_tau,
+            );
+        }
 
-        // Multi-angle UE 5.9 & Windows FluidFlux 3.0 oracle captures:
-        // - `FluxWaterfallMap_cliff_lip` (exact UE 5.9 cliff_lip camera pose)
-        // - `FluxWaterfallMap_plunge_pool` (Windows win_waterfall_140s / 110s low-angle glassy plunge-pool reflection!)
-        // - `FluxIslandMap_tunnel` (exact UE 5.9 dry underwater glass tunnel)
+        // Multi-angle UE 5.9 & Windows FluidFlux 3.0 oracle captures + multiphase waterfall verification cameras:
         let extra_poses: Vec<(&str, Vec3, Vec3)> = match preset {
             Preset::Waterfall => vec![
                 (
@@ -7319,6 +7770,16 @@ fn capture_all_presets(
                     "v2_FluxWaterfallMap_plunge_pool.png",
                     Vec3::new(-35.5, -26.8, 76.2),
                     Vec3::new(-37.1, -21.0, 18.0),
+                ),
+                (
+                    "v2_FluxWaterfallMap_under_falls.png",
+                    Vec3::new(-37.1, -26.6, 37.5),
+                    Vec3::new(-37.1, 4.0, 11.5),
+                ),
+                (
+                    "v2_FluxWaterfallMap_side_profile.png",
+                    Vec3::new(-61.5, -14.5, 27.5),
+                    Vec3::new(-35.0, -6.5, 10.5),
                 ),
             ],
             Preset::Island => vec![(
@@ -7332,7 +7793,7 @@ fn capture_all_presets(
             taa.reset();
             for j in 0..8u64 {
                 let mut lip_enc = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("Dual-Angle Frame") });
-                encode_full_frame(&mut lip_enc, j, CAPTURE_SIM_T, &mut taa, &mut full_pbr_props, &particles, lip_eye, lip_target);
+                encode_full_frame(&mut lip_enc, j, CAPTURE_SIM_T, &mut taa, &mut full_pbr_props, &particles, spray_rig.as_mut(), lip_eye, lip_target);
                 queue.submit([lip_enc.finish()]);
                 let _ = device.poll(wgpu::PollType::Wait {
                     submission_index: None,
@@ -7417,7 +7878,7 @@ fn capture_all_presets(
                 flux_normal_gpu.encode_generate(&queue, &mut m_enc, 1.0, flux_setup.cell_size_m);
                 flux_caustics_gpu.encode_step(&queue, &mut m_enc, sun_dir.to_array(), sim_t_m, 2.2, 1.45);
                 if step_m >= 22 {
-                    encode_full_frame(&mut m_enc, (step_m - 22) as u64, sim_t_m, &mut taa, &mut full_pbr_props, &particles, eye, target);
+                    encode_full_frame(&mut m_enc, (step_m - 22) as u64, sim_t_m, &mut taa, &mut full_pbr_props, &particles, spray_rig.as_mut(), eye, target);
                 }
                 queue.submit([m_enc.finish()]);
                 let _ = device.poll(wgpu::PollType::Wait {
@@ -7516,6 +7977,7 @@ struct InteractiveSceneState {
     async_ring: Option<FluxAsyncQueryRing>,
     audio_qpos: Vec<Vec3>,
     particles: FluidParticlesGpu,
+    wf_rig: Option<WaterfallMultiphaseRig>,
     spray_rig: Option<SprayVolumeRig>,
     flip_ssfr: Option<(FluidFlipGpu, FluidSsfrGpu, u32)>,
     flip_frame_counter: u32,
@@ -7831,51 +8293,15 @@ impl InteractiveApp {
         );
         let land_view = land_tex.create_view(&Default::default());
 
-        let mut init_cells = Vec::with_capacity((FLUX_DIM * FLUX_DIM) as usize);
-        for cz in 0..FLUX_DIM {
-            for cx in 0..FLUX_DIM {
-                let x = dom_x0 + (cx as f32 + 0.5) * cell_size;
-                let z = dom_z0 + (cz as f32 + 0.5) * cell_size;
-                let th = if let Some(hf) = &terrain {
-                    hf.sample_clamped(x, z)
-                } else {
-                    procedural_basin_floor(preset, x, z, water_y)
-                };
-                let (wd, vx, vz, fm) = match preset {
-                    Preset::Waterfall => {
-                        let site = wf_site.expect("site");
-                        if z > site.cliff_lip_pos[2] + 4.0 {
-                            let d_pl = (x - site.plunge_pool_pos[0]).hypot(z - site.plunge_pool_pos[2]);
-                            let plunge_fm = (1.0 - smoothstep(2.0, 14.0, d_pl)) * 0.85;
-                            ((water_y - th).max(0.0), 0.0, 0.45, plunge_fm)
-                        } else {
-                            (0.0, 0.0, 0.0, 0.0)
-                        }
-                    }
-                    Preset::RiverDynamic | Preset::RiverStatic => {
-                        let surf = water_y - (z + 25.0) * 0.022;
-                        let wd = (surf - th).max(0.0);
-                        let fm = if wd > 0.02 { 0.10 + 0.14 * smoothstep(0.0, 0.6, 0.6 - wd) } else { 0.0 };
-                        (wd, 0.15, if wd > 0.02 { 2.4 } else { 0.0 }, fm)
-                    }
-                    _ => {
-                        let wd = (water_y - th).max(0.0);
-                        let fm = if wd > 0.01 && wd < 0.45 { (1.0 - wd / 0.45) * 0.35 } else { 0.0 };
-                        (wd, 0.0, 0.0, fm)
-                    }
-                };
-                init_cells.push(GpuFluxCell {
-                    terrain_height: th,
-                    water_depth: wd,
-                    vel_x: vx,
-                    vel_z: vz,
-                    foam_density: fm,
-                    wetness_mask: if wd > 0.01 { 1.0 } else { 0.0 },
-                    obstacle_mask: 0.0,
-                    breaking_crest: 0.0,
-                });
-            }
-        }
+        let mut init_cells = build_preset_init_cells(
+            preset,
+            terrain.as_deref(),
+            dom_x0,
+            dom_z0,
+            cell_size,
+            water_y,
+            wf_site,
+        );
 
         let mut coast_curl = LiveCoastlineCurl::new(
             device,
@@ -7949,6 +8375,19 @@ impl InteractiveApp {
             flux.top_y_m,
         );
 
+        let wf_rig = WaterfallMultiphaseRig::new(
+            device,
+            queue,
+            preset,
+            wf_site,
+            water_y,
+            dom_x0,
+            dom_z0,
+            cell_size,
+            &init_cells,
+            &flux,
+        );
+
         let (surf_w, surf_h) = self
             .surface_cfg
             .as_ref()
@@ -7965,6 +8404,7 @@ impl InteractiveApp {
             wf_site,
             &init_cells,
             &flux,
+            wf_rig.as_ref().map(|r| r.active_lips.as_slice()),
             self.splash_rgba.as_ref(),
             self.foam_rgba.as_ref(),
             self.refract_depth_view.as_ref(),
@@ -8063,6 +8503,7 @@ impl InteractiveApp {
                 preset,
                 &particles,
                 &build_preset_emitters(preset, water_y, dom_center, wf_site),
+                wf_rig.as_ref().map_or(&[][..], |r| r.active_lips.as_slice()),
                 water_y,
                 sun_dir,
                 surf_w,
@@ -8108,6 +8549,7 @@ impl InteractiveApp {
             async_ring,
             audio_qpos: Vec::with_capacity(100),
             particles,
+            wf_rig,
             spray_rig,
             flip_ssfr,
             flip_frame_counter: 0,
@@ -8701,6 +9143,7 @@ impl ApplicationHandler for InteractiveApp {
                 scene.particles.update_shadow_matrix(queue, light_vp.to_cols_array_2d());
                 if let Some(rig) = scene.spray_rig.as_mut() {
                     rig.volume.update_shadow_matrix(light_vp.to_cols_array_2d());
+                    rig.volume.set_time_s(self.sim_time);
                 }
                 let shadow_eye = target + sun_dir * (95.0 * 1.8);
                 let optics = scene.preset.water_optics();
@@ -8840,7 +9283,7 @@ impl ApplicationHandler for InteractiveApp {
                     rp.set_vertex_buffer(0, scene.w_vb.slice(..));
                     rp.set_index_buffer(scene.w_ib.slice(..), IndexFormat::Uint32);
                     rp.draw_indexed(0..scene.w_ic, 0, 0..1);
-                    if scene.spray_rig.is_none() {
+                    if scene.spray_rig.is_none() && scene.wf_rig.is_none() {
                         scene.particles.encode_draw(&mut rp, queue, view_proj.to_cols_array_2d(), right.to_array(), cam_up.to_array(), sun_dir.to_array(), HDR_FORMAT, DEPTH_FORMAT);
                     }
                 }
@@ -8859,6 +9302,39 @@ impl ApplicationHandler for InteractiveApp {
                     rp.set_vertex_buffer(0, gvb.slice(..));
                     rp.set_index_buffer(gib.slice(..), IndexFormat::Uint32);
                     rp.draw_indexed(0..scene.glass_ic, 0, 0..1);
+                }
+                if let Some(wf) = &scene.wf_rig {
+                    enc.copy_texture_to_texture(self.hdr_tex.as_ref().unwrap().as_image_copy(), self.refract_tex.as_ref().unwrap().as_image_copy(), size);
+                    enc.copy_texture_to_texture(self.depth_tex.as_ref().unwrap().as_image_copy(), self.refract_depth_tex.as_ref().unwrap().as_image_copy(), size);
+                    let wf_cam = WaterfallMultiphaseRig::make_camera(
+                        view,
+                        proj,
+                        self.eye,
+                        sun_dir,
+                        width,
+                        height,
+                        self.sim_time,
+                        scene.water_y,
+                    );
+                    wf.streaks.render_nappe(
+                        device,
+                        queue,
+                        &mut enc,
+                        &wf_cam,
+                        self.refract_view.as_ref().unwrap(),
+                        self.refract_depth_view.as_ref().unwrap(),
+                        self.hdr_view.as_ref().unwrap(),
+                        None,
+                    );
+                    wf.streaks.render_streaks(
+                        device,
+                        queue,
+                        &mut enc,
+                        &wf_cam,
+                        self.depth_view.as_ref().unwrap(),
+                        self.hdr_view.as_ref().unwrap(),
+                        None,
+                    );
                 }
                 if let Some((flip, ssfr, p_count)) = &scene.flip_ssfr {
                     enc.copy_texture_to_texture(self.hdr_tex.as_ref().unwrap().as_image_copy(), self.refract_tex.as_ref().unwrap().as_image_copy(), size);
@@ -8879,6 +9355,14 @@ impl ApplicationHandler for InteractiveApp {
                 if let Some(rig) = &scene.spray_rig {
                     let frame = rig.frame(view_proj, self.eye, right, cam_up, fwd, sun_dir);
                     rig.volume.encode(queue, &mut enc, scene.particles.indirect_args_buffer(), &frame, self.hdr_view.as_ref().unwrap());
+                } else if scene.wf_rig.is_some() {
+                    let mut rp = enc.begin_render_pass(&RenderPassDescriptor {
+                        label: Some("Interactive Waterfall Spray Sprites"),
+                        color_attachments: &[Some(RenderPassColorAttachment { view: self.hdr_view.as_ref().unwrap(), depth_slice: None, resolve_target: None, ops: Operations { load: LoadOp::Load, store: StoreOp::Store } })],
+                        depth_stencil_attachment: Some(RenderPassDepthStencilAttachment { view: self.depth_view.as_ref().unwrap(), depth_ops: Some(Operations { load: LoadOp::Load, store: StoreOp::Store }), stencil_ops: None }),
+                        ..Default::default()
+                    });
+                    scene.particles.encode_draw(&mut rp, queue, view_proj.to_cols_array_2d(), right.to_array(), cam_up.to_array(), sun_dir.to_array(), HDR_FORMAT, DEPTH_FORMAT);
                 }
                 let taa_out_idx = self.taa.as_mut().unwrap().encode_resolve(
                     queue,
@@ -9160,6 +9644,70 @@ mod tests {
         let ledges = waterfall_rock_ledges(site);
         assert_eq!(ledges.len(), 3);
         assert!(ledges.iter().all(|l| l.radius_m > 0.5 && l.half_width_m > 4.0));
+    }
+
+    #[test]
+    fn waterfall_lip_extractor_covers_crest_channels() {
+        let (dom_center, cell_size, water_y, wf_site) = Preset::Waterfall.domain_spec();
+        let dom_size = (FLUX_DIM as f32) * cell_size;
+        let site = wf_site.expect("waterfall site");
+        let dom_x0 = dom_center[0] - 0.5 * dom_size;
+        let dom_z0 = dom_center[1] - 0.5 * dom_size;
+        let cell_size = dom_size / (FLUX_DIM as f32);
+        let lip_x = site.cliff_lip_pos[0];
+        let lip_z = site.cliff_lip_pos[2];
+
+        let mut cells = Vec::with_capacity((FLUX_DIM * FLUX_DIM) as usize);
+        for cz in 0..FLUX_DIM {
+            for cx in 0..FLUX_DIM {
+                let x = dom_x0 + (cx as f32 + 0.5) * cell_size;
+                let z = dom_z0 + (cz as f32 + 0.5) * cell_size;
+                let in_crest_band = (x - lip_x).abs() <= 26.0;
+                let plateau = if z <= lip_z {
+                    5.8
+                } else {
+                    (5.8 - (z - lip_z) * 5.2).max(water_y - 12.0)
+                };
+                let (wd, vz) = if z <= lip_z + 0.5 && in_crest_band {
+                    (0.85, 3.2)
+                } else if z > lip_z + 8.0 {
+                    ((water_y - plateau).max(0.0), 0.2)
+                } else {
+                    (0.0, 0.0)
+                };
+                cells.push(GpuFluxCell {
+                    terrain_height: plateau,
+                    water_depth: wd,
+                    vel_x: 0.0,
+                    vel_z: vz,
+                    foam_density: 0.0,
+                    wetness_mask: if wd > 0.01 { 1.0 } else { 0.0 },
+                    obstacle_mask: 0.0,
+                    breaking_crest: 0.0,
+                });
+            }
+        }
+
+        let cfg = FluidLipExtractorConfig {
+            grid_w: FLUX_DIM,
+            grid_h: FLUX_DIM,
+            domain_origin_xz: [dom_x0, dom_z0],
+            cell_size_m: cell_size,
+            water_level_y: water_y,
+            min_drop_m: 18.0,
+            ..FluidLipExtractorConfig::default()
+        };
+        let raw = extract_lip_segments_cpu(&cells, &cfg);
+        let filtered = filter_waterfall_crest_lips(&raw, site, water_y);
+        assert!(
+            filtered.len() >= 16,
+            "expected >= 16 crest lip segments spanning waterfall width, got {}",
+            filtered.len()
+        );
+        let min_x = filtered.iter().map(|s| s.pos_q[0]).fold(f32::INFINITY, f32::min);
+        let max_x = filtered.iter().map(|s| s.pos_q[0]).fold(f32::NEG_INFINITY, f32::max);
+        assert!(max_x - min_x >= 30.0, "expected >= 30 m brink coverage, got {:.1} m", max_x - min_x);
+        assert!(filtered.iter().all(|s| s.vel_tau[3] >= 1.5 && s.pos_q[3] > 0.05));
     }
 
     #[test]

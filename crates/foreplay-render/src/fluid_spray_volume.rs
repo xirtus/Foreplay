@@ -74,7 +74,7 @@ impl Default for FluidSprayVolumeParams {
             k_sun: 0.9,
             phase_g: 0.55,
             powder_k: 2.0,
-            kind_ext_per_m: [1.4, 1.6, 1.2, 1.4, 1.8, 1.0],
+            kind_ext_per_m: [0.52, 0.08, 0.12, 0.06, 0.04, 0.06],
             mist_radius_scale: 0.85,
             drop_radius_scale: 1.15,
             min_drop_radius_m: 0.10,
@@ -160,7 +160,7 @@ struct SprayU {
     tune: vec4<f32>,              // x = phase g, y = powder k, z = min drop radius (m), w = 1 / sun depth range (1/m)
     kind_ext_a: vec4<f32>,        // extinction per metre, kinds 0..3
     kind_ext_b: vec4<f32>,        // xy = kinds 4..5, z = mist radius scale, w = drop radius scale
-    tune2: vec4<f32>,             // x = occlusion depth pull (radii), yzw = unused
+    tune2: vec4<f32>,             // x = occlusion depth pull (radii), y = time_s, zw = unused
 };
 
 struct FluidParticle {
@@ -346,11 +346,13 @@ fn vs_spray_cam(
     let cam_right = u.cam_right_shutter.xyz;
     let cam_up = u.cam_up_stretch.xyz;
     let view_depth = dot(pk.center - u.cam_pos_near.xyz, u.cam_fwd_far.xyz);
-    if (view_depth < u.cam_pos_near.w + pk.radius * 0.25) {
+    let ext = pk.sigma * SUPPORT_SIGMAS;
+    // Never let billboard corners cross behind the near plane (prevents sky wedge clipping)
+    // and dissolve mist packets cleanly as the lens enters the plunge bowl.
+    if (view_depth < u.cam_pos_near.w + ext * 1.05) {
         return out;
     }
-    // Fade packets the camera is about to fly through so one splat never floods the screen.
-    let near_fade = smoothstep(0.25, 1.25, view_depth);
+    let near_fade = smoothstep(ext * 1.05 + 0.5, ext * 1.65 + 4.5, view_depth);
 
     let vel2 = vec2<f32>(dot(pk.vel, cam_right), dot(pk.vel, cam_up));
     let speed2 = length(vel2);
@@ -358,7 +360,6 @@ fn vs_spray_cam(
     let tail = min(speed2 * u.cam_right_shutter.w, u.cam_up_stretch.w * pk.radius);
     let axis_a = cam_right * dir2.x + cam_up * dir2.y;
     let axis_b = cam_up * dir2.x - cam_right * dir2.y;
-    let ext = pk.sigma * SUPPORT_SIGMAS;
     let lx = mix(-(ext + tail), ext, quad.x * 0.5 + 0.5);
     let ly = quad.y * ext;
     let world = pk.center + axis_a * lx + axis_b * ly;
@@ -485,6 +486,31 @@ fn linear_depth(z: f32) -> f32 {
     return n * f / max(f - z * (f - n), 1e-6);
 }
 
+fn hash31(p: vec3<f32>) -> f32 {
+    var q = fract(p * 0.1031);
+    q = q + dot(q, q.yzx + vec3<f32>(33.33));
+    return fract((q.x + q.y) * q.z);
+}
+
+fn vnoise3(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let s = f * f * (vec3<f32>(3.0) - 2.0 * f);
+    let n000 = hash31(i + vec3<f32>(0.0, 0.0, 0.0));
+    let n100 = hash31(i + vec3<f32>(1.0, 0.0, 0.0));
+    let n010 = hash31(i + vec3<f32>(0.0, 1.0, 0.0));
+    let n110 = hash31(i + vec3<f32>(1.0, 1.0, 0.0));
+    let n001 = hash31(i + vec3<f32>(0.0, 0.0, 1.0));
+    let n101 = hash31(i + vec3<f32>(1.0, 0.0, 1.0));
+    let n011 = hash31(i + vec3<f32>(0.0, 1.0, 1.0));
+    let n111 = hash31(i + vec3<f32>(1.0, 1.0, 1.0));
+    let nx00 = mix(n000, n100, s.x);
+    let nx10 = mix(n010, n110, s.x);
+    let nx01 = mix(n001, n101, s.x);
+    let nx11 = mix(n011, n111, s.x);
+    return mix(mix(nx00, nx10, s.y), mix(nx01, nx11, s.y), s.z);
+}
+
 @fragment
 fn fs_spray_composite(in: CompOut) -> @location(0) vec4<f32> {
     let full = vec2<i32>(u.target_dims.zw);
@@ -512,8 +538,8 @@ fn fs_spray_composite(in: CompOut) -> @location(0) vec4<f32> {
         wsum = wsum + w;
     }
     let s = acc / max(wsum, 1e-5);
-    let tau = s.r * u.sun_radiance_kext.w;
-    if (tau < 0.002) {
+    let tau_cam = s.r * u.sun_radiance_kext.w;
+    if (tau_cam < 0.002) {
         discard;
     }
     let inv_tau = 1.0 / max(s.r, 1e-5);
@@ -521,24 +547,43 @@ fn fs_spray_composite(in: CompOut) -> @location(0) vec4<f32> {
     let sun_trans = clamp(s.b * inv_tau, 0.0, 1.0);
     let shadow_vis = clamp(s.a * inv_tau, 0.0, 1.0);
 
-    // Composite at the thickness-weighted depth: geometry in front of the spray occludes it.
-    let occl = clamp((lin - mean_depth) / max(0.35, 0.01 * mean_depth) + 1.0, 0.0, 1.0);
-    let opacity = (1.0 - exp(-tau)) * occl;
-
-    // View ray for the phase function.
+    // View ray & reconstructed 3D world-space plume centroid for animated curl-noise wisps.
     let far_h = u.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
     let view_dir = normalize(far_h.xyz / far_h.w - u.cam_pos_near.xyz);
+    let ray_t = mean_depth / max(dot(view_dir, u.cam_fwd_far.xyz), 0.1);
+    let world_pos = u.cam_pos_near.xyz + view_dir * ray_t;
+
+    let time_s = u.tune2.y;
+    let q_base = world_pos * 0.36 + vec3<f32>(0.0, -time_s * 0.42, time_s * 0.18);
+    let wx = vnoise3(q_base * 0.62 + vec3<f32>(3.1, 7.4, 1.9)) - 0.5;
+    let wy = vnoise3(q_base * 0.62 + vec3<f32>(11.7, 2.3, 8.6)) - 0.5;
+    let wz = vnoise3(q_base * 0.62 + vec3<f32>(5.9, 14.2, 4.1)) - 0.5;
+    let curl_warp = vec3<f32>(wy - wz, wz - wx, wx - wy) * 1.45;
+    let q_swirl = q_base + curl_warp;
+    let n_coarse = vnoise3(q_swirl);
+    let n_detail = vnoise3(q_swirl * 2.35 + vec3<f32>(7.3, -time_s * 0.65, 4.1));
+    let wisp_fbm = 0.64 * n_coarse + 0.36 * n_detail;
+    let wisp_mod = mix(0.32, 1.28, smoothstep(0.24, 0.78, wisp_fbm));
+
+    // Phase D Anti-Milk soft-knee optical depth cap (<= 0.55) so mist reads as sunlit
+    // translucent swirling vapor (peak opacity <= 0.48) rather than solid opaque plaster.
+    let tau_knee = 0.55 * (1.0 - exp(-tau_cam / 0.55));
+    let tau_soft = min(tau_knee * wisp_mod, 0.55);
+    let occl = clamp((lin - mean_depth) / max(0.35, 0.01 * mean_depth) + 1.0, 0.0, 1.0);
+    let opacity = min((1.0 - exp(-tau_soft)) * occl, 0.48);
+
+    // View ray for the phase function.
     let sun = normalize(u.sun_dir_shadow.xyz);
     let cos_t = dot(view_dir, sun);
     let g = u.tune.x;
     let hg = clamp((1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * cos_t, 1e-3), 1.5), 0.0, 3.0);
     // Multiple scattering washes the lobe out: only thin spray keeps the forward peak.
-    let phase = mix(1.0, hg, 0.35 * exp(-0.6 * tau));
+    let phase = mix(1.0, hg, 0.35 * exp(-0.6 * tau_soft));
     // Powder term: thin spray scatters little toward the eye, thick spray saturates to white.
-    let powder = 1.0 - exp(-u.tune.y * tau);
+    let powder = 1.0 - exp(-u.tune.y * tau_soft);
     let sun_lit = u.sun_radiance_kext.rgb * sun_trans * shadow_vis * phase * mix(0.70, 1.0, powder);
     // Sky light reaches the whole volume but less of it deep inside thick or shadowed parts.
-    let sky_lit = u.sky_ambient_ksun.rgb * mix(0.70, 1.0, exp(-0.35 * tau)) * mix(0.80, 1.0, sun_trans);
+    let sky_lit = u.sky_ambient_ksun.rgb * mix(0.70, 1.0, exp(-0.35 * tau_soft)) * mix(0.80, 1.0, sun_trans);
     let albedo = vec3<f32>(0.965, 0.98, 1.0);
     let col = albedo * (sun_lit + sky_lit);
     return vec4<f32>(col * opacity, opacity);
@@ -606,6 +651,7 @@ pub struct FluidSprayVolume {
     shadow_view: Option<wgpu::TextureView>,
     shadow_sampler: Option<wgpu::Sampler>,
     light_view_proj: [[f32; 4]; 4],
+    time_s: f32,
     splat_tex_bg: wgpu::BindGroup,
     comp_tex_bg: wgpu::BindGroup,
 }
@@ -884,6 +930,7 @@ impl FluidSprayVolume {
             shadow_view: None,
             shadow_sampler: None,
             light_view_proj: [[0.0; 4]; 4],
+            time_s: 0.0,
             splat_tex_bg,
             comp_tex_bg,
         }
@@ -988,6 +1035,11 @@ impl FluidSprayVolume {
     /// Update the directional light matrix used with the bound shadow map.
     pub fn update_shadow_matrix(&mut self, light_view_proj: [[f32; 4]; 4]) {
         self.light_view_proj = light_view_proj;
+    }
+
+    /// Update the simulation clock (s) used to animate 3D curl-noise mist wisps.
+    pub fn set_time_s(&mut self, time_s: f32) {
+        self.time_s = time_s;
     }
 
     fn rebuild_bind_groups(&mut self, device: &wgpu::Device, scene_depth_view: &wgpu::TextureView) {
@@ -1124,7 +1176,7 @@ impl FluidSprayVolume {
         indirect_args_buffer: &wgpu::Buffer,
         frame: &FluidSprayVolumeFrame,
     ) {
-        let uniforms = Self::pack_uniforms(
+        let mut uniforms = Self::pack_uniforms(
             &self.params,
             frame,
             self.half_size,
@@ -1132,6 +1184,7 @@ impl FluidSprayVolume {
             self.light_view_proj,
             self.shadow_view.is_some(),
         );
+        uniforms.tune2[1] = self.time_s;
         queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
         self.splat_pass(
             encoder,

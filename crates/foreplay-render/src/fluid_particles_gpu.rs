@@ -34,16 +34,26 @@
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
+use crate::fluid_lip_extractor::GpuLipSegment;
 use crate::wgpu_backend::RenderHardwareError;
 
 /// Default particle count simulated per dispatch (`24,576`).
 pub const DEFAULT_FLUID_PARTICLE_COUNT: u32 = 24_576;
+
+/// Recommended high-density waterfall particle count (`65,536`) supported smoothly on Metal.
+pub const DEFAULT_HIGH_DENSITY_FLUID_PARTICLE_COUNT: u32 = 65_536;
 
 /// Exact byte stride of [`FluidParticle`] (`64` bytes = 1 GPU cache line).
 pub const FLUID_PARTICLE_STRIDE_BYTES: usize = 64;
 
 /// Maximum number of configured fluid particle emitters bound in the emitter storage buffer.
 pub const MAX_FLUID_EMITTERS: usize = 64;
+
+/// Maximum internal lip segment buffer capacity (`1024` segments).
+pub const MAX_FLUID_LIP_SEGMENTS: usize = 1024;
+
+/// Coarse 2D entrained-air downdraft grid resolution (`32 × 32`).
+pub const AIR_FIELD_GRID_DIM: u32 = 32;
 
 /// Maximum number of mid-fall waterfall rock-ledge colliders bound in [`GpuFluidParticlesUniforms`].
 pub const MAX_FLUID_ROCK_LEDGES: usize = 3;
@@ -59,6 +69,12 @@ pub const FLUID_PARTICLE_FLAG_ALIVE: u32 = 1 << 17;
 
 /// Bit flag in [`FluidParticle::kind_seed`]`[3]` indicating rock-ledge impact shatter occurred.
 pub const FLUID_PARTICLE_FLAG_IMPACTED_LEDGE: u32 = 1 << 18;
+
+/// Bit flag in [`FluidParticle::kind_seed`]`[3]` indicating aerodynamic Weber-number breakup occurred.
+pub const FLUID_PARTICLE_FLAG_WEBER_BROKEN: u32 = 1 << 19;
+
+/// Bit shift for quantized 8-bit aeration factor `α_air ∈ [0, 1]` inside `kind_seed[3]` (`bits 24..31`).
+pub const FLUID_PARTICLE_AERATION_SHIFT: u32 = 24;
 
 /// Bitmask for extracting the 16-bit lifetime (in milliseconds) from `kind_seed[3]`.
 const LIFE_MS_MASK: u32 = 0xFFFF;
@@ -270,6 +286,20 @@ impl FluidParticle {
     #[must_use]
     pub const fn has_impacted_ledge(&self) -> bool {
         (self.kind_seed[3] & FLUID_PARTICLE_FLAG_IMPACTED_LEDGE) != 0
+    }
+
+    /// Returns `true` if aerodynamic Weber-number breakup (`We > 12`) shattered this parcel.
+    #[inline]
+    #[must_use]
+    pub const fn has_weber_broken(&self) -> bool {
+        (self.kind_seed[3] & FLUID_PARTICLE_FLAG_WEBER_BROKEN) != 0
+    }
+
+    /// Continuous air entrainment / aeration fraction `α_air ∈ [0.0, 1.0]`.
+    #[inline]
+    #[must_use]
+    pub fn aeration(&self) -> f32 {
+        f32::from(((self.kind_seed[3] >> FLUID_PARTICLE_AERATION_SHIFT) & 0xFF) as u8) / 255.0
     }
 
     /// Returns `true` if the particle is marked alive on the GPU.
@@ -1394,9 +1424,244 @@ pub fn build_initial_fluid_particles(
 // 3. WGSL Compute Shader (`cs_step_fluid_particles`)
 // ============================================================================
 
+/// 48-byte GPU uniform block bound at `@group(2) @binding(0)` by `cs_step_fluid_particles`,
+/// `cs_prepare_air_field`, and `cs_update_air_field`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+struct GpuLipAirUniforms {
+    /// `[lip_enabled (0/1), max_lip_count, air_grid_dim (32), prefer_lip_pct (0..100)]`
+    dims: [u32; 4],
+    /// `[weber_crit (12.0), air_flare_height_m (2.8), rt_pulse_strength (1.0), air_drag_coupling (1.0)]`
+    params: [f32; 4],
+    /// `[reserved0, reserved1, reserved2, reserved3]`
+    reserved: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<GpuLipAirUniforms>() == 48);
+
+impl GpuLipAirUniforms {
+    #[inline]
+    fn new(lip_enabled: bool, max_lip_count: u32, prefer_lip_pct: u32) -> Self {
+        Self {
+            dims: [
+                u32::from(lip_enabled),
+                max_lip_count,
+                AIR_FIELD_GRID_DIM,
+                prefer_lip_pct.min(100),
+            ],
+            params: [12.0, 2.8, 1.0, 1.0],
+            reserved: [0.0; 4],
+        }
+    }
+}
+
+const AIR_FIELD_UNIFORM_BYTES: u64 =
+    (2 + (AIR_FIELD_GRID_DIM as u64) * (AIR_FIELD_GRID_DIM as u64)) * 16;
+const AIR_STORAGE_VEC4_LEN: usize =
+    2 + (AIR_FIELD_GRID_DIM as usize) * (AIR_FIELD_GRID_DIM as usize) + 128;
+
+/// Standalone Metal-safe WGSL compute shader populating the `32×32` 2D entrained-air downdraft
+/// and plunge-pool radial flare field (`cs_prepare_air_field` + `cs_update_air_field`).
+pub const FLUID_AIR_FIELD_WGSL: &str = r#"
+struct FluidParticlesUniforms {
+    counts: vec4<u32>,
+    sim_params: vec4<f32>,
+    wind_curl: vec4<f32>,
+    physics_params: vec4<f32>,
+    mist_params: vec4<f32>,
+    ledge_centers_radius: array<vec4<f32>, 3>,
+    ledge_normals_half_w: array<vec4<f32>, 3>,
+};
+
+struct FluidEmitter {
+    origin_radius: vec4<f32>,
+    dir_speed: vec4<f32>,
+    extent_spread: vec4<f32>,
+    size_life_bias: vec4<f32>,
+    flags: vec4<u32>,
+};
+
+struct GpuLipSegment {
+    pos_q: vec4<f32>,
+    vel_tau: vec4<f32>,
+    outward_meta: vec4<f32>,
+};
+
+struct LipAirUniforms {
+    dims: vec4<u32>,
+    params: vec4<f32>,
+    reserved: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u: FluidParticlesUniforms;
+@group(0) @binding(1) var<storage, read> emitters: array<FluidEmitter>;
+@group(0) @binding(2) var<uniform> lip_air_u: LipAirUniforms;
+@group(0) @binding(3) var<storage, read> lip_segments: array<GpuLipSegment>;
+@group(0) @binding(4) var<storage, read> lip_count_buf: array<u32>;
+@group(0) @binding(5) var<storage, read_write> air_rw: array<vec4<f32>>;
+
+const EMIT_WATERFALL_CREST: u32 = 0u;
+const EMIT_WATERFALL_SHEET_STREAM: u32 = 6u;
+
+fn safe_normalize_2d_air(v: vec2<f32>, fallback: vec2<f32>) -> vec2<f32> {
+    let l2 = dot(v, v);
+    if (l2 > 1e-8) {
+        return v * inverseSqrt(l2);
+    }
+    return fallback;
+}
+
+fn active_lip_count_air() -> u32 {
+    if (lip_air_u.dims.x == 0u) {
+        return 0u;
+    }
+    let buf_cap = arrayLength(&lip_segments);
+    let gpu_cnt = select(0u, lip_count_buf[0], arrayLength(&lip_count_buf) > 0u);
+    return min(gpu_cnt, min(lip_air_u.dims.y, buf_cap));
+}
+
+@compute @workgroup_size(1, 1, 1)
+fn cs_prepare_air_field() {
+    if (arrayLength(&air_rw) < 1122u) {
+        return;
+    }
+    let water_y = u.sim_params.w;
+    let g = max(abs(u.sim_params.z), 0.1);
+    let n_lips = active_lip_count_air();
+
+    var min_xz = vec2<f32>(1e9, 1e9);
+    var max_xz = vec2<f32>(-1e9, -1e9);
+    var src_count = 0u;
+    var max_q = 0.0;
+
+    if (n_lips > 0u) {
+        let sample_n = min(n_lips, 32u);
+        for (var i = 0u; i < sample_n; i = i + 1u) {
+            let si = (i * n_lips) / sample_n;
+            let seg = lip_segments[si];
+            let lip_xz = seg.pos_q.xz;
+            let tau = clamp(seg.vel_tau.w, 0.15, 4.0);
+            let imp_xz = lip_xz + seg.vel_tau.xz * tau;
+            let out_xz = safe_normalize_2d_air(seg.outward_meta.xy, vec2<f32>(1.0, 0.0));
+            let q = max(seg.pos_q.w, 0.01);
+            max_q = max(max_q, q);
+            min_xz = min(min_xz, min(lip_xz, imp_xz));
+            max_xz = max(max_xz, max(lip_xz, imp_xz));
+            if (src_count < 48u) {
+                air_rw[1026u + src_count * 2u] = vec4<f32>(lip_xz.x, lip_xz.y, imp_xz.x, imp_xz.y);
+                air_rw[1027u + src_count * 2u] = vec4<f32>(out_xz.x, out_xz.y, q, max(seg.outward_meta.z, 1.0));
+                src_count = src_count + 1u;
+            }
+        }
+    }
+
+    let e_count = min(u.counts.y, 64u);
+    for (var ei = 0u; ei < e_count; ei = ei + 1u) {
+        let em = emitters[ei];
+        if (em.flags.w == 0u) {
+            continue;
+        }
+        let ek = em.flags.x;
+        if (ek != EMIT_WATERFALL_CREST && ek != EMIT_WATERFALL_SHEET_STREAM) {
+            continue;
+        }
+        let drop_h = max(em.origin_radius.y - water_y, 0.5);
+        let spd = max(em.dir_speed.w, 1.0);
+        let v_down0 = max(-em.dir_speed.y * spd, 0.0);
+        let tau = (-v_down0 + sqrt(v_down0 * v_down0 + 2.0 * g * drop_h)) / g;
+        let out_xz = safe_normalize_2d_air(em.dir_speed.xz, vec2<f32>(1.0, 0.0));
+        let q_est = clamp(spd * 0.14, 0.25, 2.2);
+        max_q = max(max_q, q_est);
+
+        for (var k = 0u; k < 5u; k = k + 1u) {
+            if (src_count >= 48u) {
+                break;
+            }
+            let lt = f32(k) * 0.5 - 1.0;
+            let lip_xz = em.origin_radius.xz + em.extent_spread.xz * lt;
+            let imp_xz = lip_xz + em.dir_speed.xz * spd * tau;
+            min_xz = min(min_xz, min(lip_xz, imp_xz));
+            max_xz = max(max_xz, max(lip_xz, imp_xz));
+            air_rw[1026u + src_count * 2u] = vec4<f32>(lip_xz.x, lip_xz.y, imp_xz.x, imp_xz.y);
+            air_rw[1027u + src_count * 2u] = vec4<f32>(out_xz.x, out_xz.y, q_est, 1.8);
+            src_count = src_count + 1u;
+        }
+    }
+
+    if (src_count == 0u) {
+        air_rw[0u] = vec4<f32>(-16.0, -16.0, 32.0, 32.0);
+        air_rw[1u] = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    } else {
+        let center = 0.5 * (min_xz + max_xz);
+        let span = max((max_xz - min_xz) + vec2<f32>(26.0, 26.0), vec2<f32>(32.0, 32.0));
+        let origin = center - 0.5 * span;
+        air_rw[0u] = vec4<f32>(origin.x, origin.y, span.x, span.y);
+        air_rw[1u] = vec4<f32>(1.0, f32(src_count), max(max_q, 0.25), 0.0);
+    }
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn cs_update_air_field(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= 32u || gid.y >= 32u || arrayLength(&air_rw) < 1122u) {
+        return;
+    }
+    let cell_idx = 2u + gid.y * 32u + gid.x;
+    if (air_rw[1u].x < 0.5) {
+        air_rw[cell_idx] = vec4<f32>(0.0);
+        return;
+    }
+
+    let origin = air_rw[0u].xy;
+    let size = max(air_rw[0u].zw, vec2<f32>(1.0));
+    let src_count = min(u32(air_rw[1u].y), 48u);
+    let max_q = max(air_rw[1u].z, 0.25);
+    let cell_xz = origin + ((vec2<f32>(f32(gid.x), f32(gid.y)) + vec2<f32>(0.5)) / 32.0) * size;
+
+    var peak_down_w = 0.0;
+    var peak_flux_down = 0.0;
+    var peak_flare_env = 0.0;
+    var peak_flux_flare = 0.0;
+    var flare_dir_acc = vec2<f32>(0.0);
+
+    for (var i = 0u; i < src_count; i = i + 1u) {
+        let p0 = air_rw[1026u + i * 2u];
+        let p1 = air_rw[1027u + i * 2u];
+        let lip_xz = p0.xy;
+        let imp_xz = p0.zw;
+        let out_xz = p1.xy;
+        let flux_norm = clamp(p1.z / max(max_q, 1.0), 0.15, 1.0);
+        let col_r = max(p1.w * 1.15, 2.0);
+
+        let seg_v = imp_xz - lip_xz;
+        let t_proj = clamp(dot(cell_xz - lip_xz, seg_v) / max(dot(seg_v, seg_v), 1e-4), 0.0, 1.0);
+        let closest_col = lip_xz + seg_v * t_proj;
+        let d_col = length(cell_xz - closest_col);
+        let w_down = exp(-(d_col * d_col) / (col_r * col_r));
+        peak_down_w = max(peak_down_w, w_down);
+        peak_flux_down = max(peak_flux_down, flux_norm * w_down);
+
+        let away = cell_xz - imp_xz;
+        let r = length(away);
+        let away_dir = select(out_xz, away / max(r, 1e-4), r > 0.25);
+        let flare_env = smoothstep(0.10, 0.85, r) * exp(-max(r - 2.2, 0.0) / 8.5);
+        let w_flare = flare_env * (0.4 + 0.6 * flux_norm);
+        flare_dir_acc = flare_dir_acc + away_dir * w_flare;
+        peak_flare_env = max(peak_flare_env, flare_env);
+        peak_flux_flare = max(peak_flux_flare, flux_norm * flare_env);
+    }
+
+    let v_down = -mix(4.6, 6.9, clamp(peak_flux_down, 0.0, 1.0)) * peak_down_w;
+    let flare_dir = safe_normalize_2d_air(flare_dir_acc, vec2<f32>(1.0, 0.0));
+    let flare_speed = mix(2.75, 4.95, clamp(peak_flux_flare, 0.0, 1.0)) * peak_flare_env;
+    let col_mask = clamp(max(peak_down_w, peak_flare_env * 0.85), 0.0, 1.0);
+    air_rw[cell_idx] = vec4<f32>(flare_dir.x * flare_speed, v_down, flare_dir.y * flare_speed, col_mask);
+}
+"#;
+
 /// Complete Metal-safe WGSL compute shader for [`FluidParticlesGpu`].
 ///
-/// Entry point: `cs_step_fluid_particles` (`@workgroup_size(64, 1, 1)`).
+/// Entry points: `cs_step_fluid_particles` (`@workgroup_size(64, 1, 1)`) and
+/// `cs_step_fluid_particles_fast`.
 pub const FLUID_PARTICLES_GPU_WGSL: &str = r#"
 struct FluidParticlesUniforms {
     counts: vec4<u32>,         // [particle_count, emitter_count, step_counter, flags]
@@ -1436,6 +1701,24 @@ struct SweSplashUniforms {
     params: vec4<f32>,      // [top_y_m, slope_threshold, speed_threshold, 0.0]
 };
 
+struct GpuLipSegment {
+    pos_q: vec4<f32>,
+    vel_tau: vec4<f32>,
+    outward_meta: vec4<f32>,
+};
+
+struct LipAirUniforms {
+    dims: vec4<u32>,     // [lip_enabled, max_lip_count, air_grid_dim, prefer_lip_pct]
+    params: vec4<f32>,   // [weber_crit, air_flare_height_m, rt_pulse_strength, air_drag_coupling]
+    reserved: vec4<f32>,
+};
+
+struct AirFieldUniforms {
+    bounds: vec4<f32>,
+    air_info: vec4<f32>,
+    cells: array<vec4<f32>, 1024>,
+};
+
 @group(0) @binding(0) var<uniform> u: FluidParticlesUniforms;
 @group(0) @binding(1) var<storage, read_write> particles: array<FluidParticle>;
 @group(0) @binding(2) var<storage, read> emitters: array<FluidEmitter>;
@@ -1444,6 +1727,10 @@ struct SweSplashUniforms {
 @group(1) @binding(0) var<uniform> swe_u: SweSplashUniforms;
 @group(1) @binding(1) var<storage, read> swe_vel_state: array<vec4<f32>>;
 @group(1) @binding(2) var<storage, read> swe_ground_cm: array<f32>;
+@group(2) @binding(0) var<uniform> lip_air_u: LipAirUniforms;
+@group(2) @binding(1) var<storage, read> lip_segments: array<GpuLipSegment>;
+@group(2) @binding(2) var<storage, read> lip_count_buf: array<u32>;
+@group(2) @binding(3) var<uniform> air_u: AirFieldUniforms;
 
 var<workgroup> wg_alive_count: atomic<u32>;
 var<workgroup> wg_base_offset: u32;
@@ -1467,6 +1754,9 @@ const EMIT_WATERFALL_SHEET_STREAM: u32 = 6u;
 const FLAG_IMPACTED_WATER: u32 = 65536u;   // 1 << 16
 const FLAG_ALIVE: u32 = 131072u;           // 1 << 17
 const FLAG_IMPACTED_LEDGE: u32 = 262144u;  // 1 << 18
+const FLAG_WEBER_BROKEN: u32 = 524288u;    // 1 << 19
+const AERATION_SHIFT: u32 = 24u;
+const AERATION_KEEP_MASK: u32 = 16777215u; // 0x00FFFFFF
 const LIFE_MS_MASK: u32 = 65535u;          // 0xFFFF
 const PI: f32 = 3.14159265;
 const TAU: f32 = 6.2831853;
@@ -2042,6 +2332,152 @@ fn try_respawn_from_swe(idx: u32, old_seed: u32) -> SweRespawnResult {
     );
 }
 
+fn safe_normalize_2d(v: vec2<f32>, fallback: vec2<f32>) -> vec2<f32> {
+    let l2 = dot(v, v);
+    if (l2 > 1e-8) {
+        return v * inverseSqrt(l2);
+    }
+    return fallback;
+}
+
+fn active_lip_count() -> u32 {
+    if (lip_air_u.dims.x == 0u) {
+        return 0u;
+    }
+    let buf_cap = arrayLength(&lip_segments);
+    let gpu_cnt = select(0u, lip_count_buf[0], arrayLength(&lip_count_buf) > 0u);
+    return min(gpu_cnt, min(lip_air_u.dims.y, buf_cap));
+}
+
+fn lip_rayleigh_taylor_pulse(seg_idx: u32, pos_xz: vec2<f32>, q_flux: f32, elapsed_t: f32) -> f32 {
+    // 0.8 - 2.5 Hz Rayleigh-Taylor lip instability pulsing proportional to q_flux.
+    let q_t = clamp(q_flux / 1.5, 0.0, 1.0);
+    let freq_hz = mix(0.8, 2.5, q_t);
+    let phase = f32(seg_idx) * 0.618034 * TAU + pos_xz.x * 0.37 + pos_xz.y * 0.53;
+    let w1 = 0.5 + 0.5 * sin(TAU * freq_hz * elapsed_t + phase);
+    let w2 = 0.5 + 0.5 * sin(TAU * (freq_hz * 1.4142) * elapsed_t + phase * 1.73);
+    let env = pow(0.66 * w1 + 0.34 * w2, 1.55);
+    return mix(1.0, 0.22 + 0.78 * env, clamp(lip_air_u.params.z, 0.0, 1.0));
+}
+
+fn respawn_from_lip_segments(idx: u32, old_seed: u32, n_lips: u32) -> FluidParticle {
+    let elapsed_t = u.sim_params.y;
+    let water_y = u.sim_params.w;
+
+    var s = wang_hash(old_seed ^ (idx * 1664525u + u.counts.z * 1013904223u));
+    var best_idx = 0u;
+    var best_pulse = 1.0;
+    var w_sum = 0.0;
+
+    let probes = min(16u, n_lips);
+    for (var k = 0u; k < probes; k = k + 1u) {
+        s = wang_hash(s ^ (k * 2654435761u + 374761393u));
+        let cand_idx = s % n_lips;
+        let cand = lip_segments[cand_idx];
+        let q = max(cand.pos_q.w, 0.002);
+        let pulse = lip_rayleigh_taylor_pulse(cand_idx, cand.pos_q.xz, q, elapsed_t);
+        let cand_w = q * pulse;
+        w_sum = w_sum + cand_w;
+        s = wang_hash(s ^ 2246822519u);
+        if (k == 0u || rand01(s) * w_sum < cand_w) {
+            best_idx = cand_idx;
+            best_pulse = pulse;
+        }
+    }
+
+    let seg = lip_segments[best_idx];
+    let s1 = wang_hash(s ^ 2654435761u);
+    let s2 = wang_hash(s1 ^ 2246822519u);
+    let s3 = wang_hash(s2 ^ 3266489917u);
+    let s4 = wang_hash(s3 ^ 668265263u);
+    let s5 = wang_hash(s4 ^ 2769398195u);
+
+    let u1 = rand01(s1);
+    let u2 = rand01(s2);
+    let u3 = rand01(s3);
+    let u4 = rand01(s4);
+    let u5 = rand01(s5);
+
+    let out_xz = safe_normalize_2d(seg.outward_meta.xy, vec2<f32>(1.0, 0.0));
+    let tan_xz = vec2<f32>(-out_xz.y, out_xz.x);
+    let seg_w = max(seg.outward_meta.z, 0.15);
+    let crest_h = max(seg.outward_meta.w, 0.02);
+
+    let lat_off = (u1 - 0.5) * seg_w;
+    let v0 = seg.vel_tau.xyz;
+    let v0_dir = safe_normalize_wgsl(v0, vec3<f32>(out_xz.x, -0.2, out_xz.y));
+    let burst_along = (u2 * 0.45 + 0.15 * best_pulse) * max(crest_h, 0.25);
+
+    let spawn_pos = vec3<f32>(
+        seg.pos_q.x + tan_xz.x * lat_off + v0_dir.x * burst_along,
+        max(seg.pos_q.y + (u3 - 0.5) * crest_h * 0.55 + v0_dir.y * burst_along, water_y + 0.03),
+        seg.pos_q.z + tan_xz.y * lat_off + v0_dir.z * burst_along,
+    );
+
+    let speed_mod = 0.85 + 0.36 * best_pulse + (u4 - 0.5) * 0.26;
+    let lat_vel = (u5 - 0.5) * (0.45 + 0.70 * best_pulse);
+    let spawn_vel = v0 * speed_mod + vec3<f32>(tan_xz.x * lat_vel, (u3 - 0.4) * 0.45, tan_xz.y * lat_vel);
+
+    let tau = clamp(seg.vel_tau.w, 0.25, 4.5);
+    var kind = KIND_WATERFALL_STREAM;
+    var size_m = clamp(0.16 + 0.14 * u4 + 0.06 * best_pulse, 0.14, 0.34);
+    var col = vec4<f32>(0.95, 0.98, 1.0, 0.36);
+    var life_s = clamp(tau * (1.20 + 0.55 * u3), 0.75, 7.5);
+
+    if (u1 >= 0.82) {
+        kind = KIND_MIST;
+        size_m = clamp(0.45 + 0.55 * u4, 0.42, 1.15);
+        col = vec4<f32>(0.91, 0.94, 0.98, 0.24);
+        life_s = clamp(1.3 + 1.6 * u3, 0.9, 4.8);
+    } else if (u1 >= 0.72) {
+        kind = KIND_PLUNGE_SPRAY;
+        size_m = clamp(0.10 + 0.14 * u4, 0.08, 0.28);
+        col = vec4<f32>(0.94, 0.97, 1.0, 0.35);
+    }
+
+    let life_ms = clamp(u32(round(life_s * 1000.0)), 100u, 65000u);
+    return FluidParticle(
+        vec4<f32>(spawn_pos, 0.0),
+        vec4<f32>(spawn_vel, size_m),
+        col,
+        vec4<u32>(kind, 0u, s5, life_ms | FLAG_ALIVE),
+    );
+}
+
+fn sample_air_field_bilinear(pos_xz: vec2<f32>) -> vec4<f32> {
+    if (air_u.air_info.x < 0.5) {
+        return vec4<f32>(0.0);
+    }
+    let origin = air_u.bounds.xy;
+    let size = max(air_u.bounds.zw, vec2<f32>(1.0));
+    let u_box = (pos_xz - origin) / size;
+    if (u_box.x <= 0.0 || u_box.x >= 1.0 || u_box.y <= 0.0 || u_box.y >= 1.0) {
+        return vec4<f32>(0.0);
+    }
+    let edge_fade = smoothstep(0.0, 0.06, u_box.x)
+        * (1.0 - smoothstep(0.94, 1.0, u_box.x))
+        * smoothstep(0.0, 0.06, u_box.y)
+        * (1.0 - smoothstep(0.94, 1.0, u_box.y));
+
+    let fx = clamp(u_box.x, 0.0, 1.0) * 32.0 - 0.5;
+    let fz = clamp(u_box.y, 0.0, 1.0) * 32.0 - 0.5;
+    let x0 = i32(floor(fx));
+    let z0 = i32(floor(fz));
+    let tx = clamp(fx - f32(x0), 0.0, 1.0);
+    let tz = clamp(fz - f32(z0), 0.0, 1.0);
+
+    let cx0 = u32(clamp(x0, 0, 31));
+    let cx1 = u32(clamp(x0 + 1, 0, 31));
+    let cz0 = u32(clamp(z0, 0, 31));
+    let cz1 = u32(clamp(z0 + 1, 0, 31));
+
+    let a00 = air_u.cells[cz0 * 32u + cx0];
+    let a10 = air_u.cells[cz0 * 32u + cx1];
+    let a01 = air_u.cells[cz1 * 32u + cx0];
+    let a11 = air_u.cells[cz1 * 32u + cx1];
+    return mix(mix(a00, a10, tx), mix(a01, a11, tx), tz) * edge_fade;
+}
+
 fn step_fluid_particle_cell(idx: u32, allow_swe: bool) -> bool {
     var alive_out = false;
     {
@@ -2071,11 +2507,23 @@ fn step_fluid_particle_cell(idx: u32, allow_swe: bool) -> bool {
         var new_age = p.pos_age.w + dt;
 
         if (!is_alive || new_age >= max_life_s) {
-            if (respawn_enabled && (swe_enabled || u.counts.y > 0u)) {
-                if (swe_enabled) {
+            let n_lips = active_lip_count();
+            let has_lips = n_lips > 0u;
+            if (respawn_enabled && (swe_enabled || has_lips || u.counts.y > 0u)) {
+                let s_pick = wang_hash(p.kind_seed.z ^ (idx * 747796405u + u.counts.z * 2654435761u));
+                let use_lip_roll = (s_pick % 100u) < lip_air_u.dims.w;
+                if (has_lips && (!swe_enabled && u.counts.y == 0u || use_lip_roll)) {
+                    p = respawn_from_lip_segments(idx, p.kind_seed.z, n_lips);
+                    particles[idx] = p;
+                    alive_out = true;
+                } else if (swe_enabled) {
                     let swe_res = try_respawn_from_swe(idx, p.kind_seed.z);
                     if (swe_res.spawned != 0u) {
                         p = swe_res.particle;
+                        particles[idx] = p;
+                        alive_out = true;
+                    } else if (has_lips) {
+                        p = respawn_from_lip_segments(idx, swe_res.next_seed, n_lips);
                         particles[idx] = p;
                         alive_out = true;
                     } else if (u.counts.y > 0u) {
@@ -2088,10 +2536,18 @@ fn step_fluid_particle_cell(idx: u32, allow_swe: bool) -> bool {
                         p.color_alpha.w = 0.0;
                         particles[idx] = p;
                     }
-                } else {
+                } else if (u.counts.y > 0u) {
                     p = respawn_particle(idx, p.kind_seed.z);
                     particles[idx] = p;
                     alive_out = true;
+                } else if (has_lips) {
+                    p = respawn_from_lip_segments(idx, p.kind_seed.z, n_lips);
+                    particles[idx] = p;
+                    alive_out = true;
+                } else {
+                    p.kind_seed.w = flags_life & (~FLAG_ALIVE);
+                    p.color_alpha.w = 0.0;
+                    particles[idx] = p;
                 }
             } else {
                 p.kind_seed.w = flags_life & (~FLAG_ALIVE);
@@ -2103,8 +2559,9 @@ fn step_fluid_particle_cell(idx: u32, allow_swe: bool) -> bool {
             let e_idx = min(p.kind_seed.y, max(u.counts.y, 1u) - 1u);
             let particle_seed = p.kind_seed.z;
             let mist_tier = rand01(wang_hash(particle_seed ^ 2769398195u));
-            var seed = wang_hash(particle_seed ^ (u.counts.z * 747796405u + idx));
+            var seed = wang_hash(particle_seed ^ (u.counts.z * 747796405u + idx) ^ u32(max(new_age, 0.0) * 1000.0));
             let age_norm = clamp(new_age / max_life_s, 0.0, 1.0);
+            var aeration = f32((flags_life >> AERATION_SHIFT) & 255u) / 255.0;
 
             var pos = p.pos_age.xyz;
             var vel = p.vel_size.xyz;
@@ -2119,24 +2576,37 @@ fn step_fluid_particle_cell(idx: u32, allow_swe: bool) -> bool {
                     curl_raw = curl_noise_octave(pos, curl_freq, elapsed_t);
                 }
             }
+
+            // Coarse 32x32 2D entrained-air downdraft + <= 2.8m plunge-pool radial flare field.
+            let h_above_pool = max(pos.y - water_y, 0.0);
+            let air_sample = sample_air_field_bilinear(pos.xz);
+            let flare_height = max(lip_air_u.params.y, 0.5);
+            let flare_band = 1.0 - smoothstep(0.0, flare_height, h_above_pool);
+            let col_vert_band = smoothstep(0.35, flare_height, h_above_pool);
+            let curtain_air = vec3<f32>(
+                air_sample.x * flare_band,
+                mix(air_sample.y * 0.25, air_sample.y, col_vert_band),
+                air_sample.z * flare_band,
+            );
+            let curtain_infl = clamp(air_sample.w * 1.35, 0.0, 1.0);
+
             var acc = vec3<f32>(0.0, gravity, 0.0);
             var drag_rate = droplet_drag;
 
             if (kind == KIND_MIST) {
-                // Layered buoyant waterfall mist (M_WaterSplash / NS_FluxSplashArea FluidDrag = 3.0):
-                // staggered convective lift carries plumes 0.5..9.0 m upward & outward with curl eddies.
-                let h_above = max(pos.y - water_y, 0.0);
-                let target_h = 0.65 + 8.35 * pow(mist_tier, 1.15);
-                let lift_base = max(mist_updraft, 2.50);
-                let height_gate = 1.0 - smoothstep(target_h * 0.50, target_h, h_above);
-                let over_cap = smoothstep(target_h * 0.82, target_h + 0.9, h_above);
-                let over_cap_sink = over_cap * 2.2;
+                // Layered buoyant waterfall mist (M_WaterSplash / NS_FluxSplashArea FluidDrag = 3.0)
+                // coupled to curtain entrained-air downdraft + radial plunge-pool surface flare.
+                let target_h = mix(0.65 + 8.35 * pow(mist_tier, 1.15), 0.95 + 1.75 * mist_tier, curtain_infl);
+                let lift_base = max(mist_updraft, 2.50) * (1.0 - 0.85 * curtain_infl);
+                let height_gate = 1.0 - smoothstep(target_h * 0.50, target_h, h_above_pool);
+                let over_cap = smoothstep(target_h * 0.82, target_h + 0.9, h_above_pool);
+                let over_cap_sink = over_cap * (2.2 + 1.6 * curtain_infl);
                 let updraft_acc = lift_base * (0.45 + 1.75 * mist_tier) * height_gate * (1.0 - age_norm * 0.40)
                     - over_cap_sink;
                 let mist_curl = max(curl_amp, 2.8) * (1.15 + 0.55 * mist_tier);
                 let damped_curl = vec3<f32>(curl_raw.x, curl_raw.y * (1.0 - over_cap), curl_raw.z);
                 acc = vec3<f32>(0.0, updraft_acc, 0.0) + damped_curl * mist_curl;
-                drag_rate = clamp(mist_drag, 0.1, 4.0) * (0.85 + 0.35 * (1.0 - mist_tier) + 1.5 * over_cap);
+                drag_rate = clamp(mist_drag, 0.1, 4.0) * (0.85 + 0.35 * (1.0 - mist_tier) + 1.5 * over_cap + 0.55 * curtain_infl);
             } else if (kind == KIND_WATERFALL_STREAM) {
                 acc = vec3<f32>(0.0, gravity, 0.0) + curl_raw * (curl_amp * 0.18);
                 drag_rate = droplet_drag * 0.45;
@@ -2205,9 +2675,48 @@ fn step_fluid_particle_cell(idx: u32, allow_swe: bool) -> bool {
                 1.0,
                 kind == KIND_MIST || kind == KIND_SURF_FOAM || kind == KIND_CREST_SPRAY,
             );
-            let target_air = wind * wind_coupling;
+            let air_coupling = select(0.35, 1.0, kind == KIND_MIST);
+            let target_air = wind * wind_coupling + curtain_air * air_coupling;
             let rel_vel = vel - target_air;
             vel = target_air + rel_vel * exp(-drag_rate * dt) + acc * dt;
+
+            // 2a. Physical Weber-Number Breakup & Continuous Aeration (α_air):
+            // We = (1.225 * |v_rel|^2 * (2 * radius)) / 0.0728.
+            let v_air_full = wind * wind_coupling + curtain_air + curl_raw * select(0.25, 0.65, kind == KIND_MIST);
+            let v_rel_air = vel - v_air_full;
+            let v_rel_sq = dot(v_rel_air, v_rel_air);
+            let weber = (1.225 * v_rel_sq * max(2.0 * size_m, 0.01)) / 0.0728;
+            let we_crit = max(lip_air_u.params.x, 1.0);
+            if ((kind == KIND_WATERFALL_STREAM || kind == KIND_PLUNGE_SPRAY || kind == KIND_WADE_SPLASH)
+                && weber > we_crit) {
+                let we_excess = sqrt(max(weber - we_crit, 0.0));
+                aeration = clamp(aeration + we_excess * 0.032 * dt, 0.0, 1.0);
+                if (kind == KIND_WATERFALL_STREAM || kind == KIND_PLUNGE_SPRAY) {
+                    let r_eq = clamp((we_crit * 0.0728) / max(2.0 * 1.225 * v_rel_sq, 0.1), 0.045, 0.30);
+                    if (size_m > r_eq) {
+                        let breakup_rate = clamp(we_excess * 0.055, 0.0, 2.8);
+                        size_m = max(mix(r_eq, size_m, exp(-breakup_rate * dt)), 0.055);
+                    }
+                    if (kind == KIND_WATERFALL_STREAM && aeration > 0.72 && weber > 75.0 && age_norm > 0.30) {
+                        let s_we = wang_hash(seed ^ 1928374651u);
+                        let p_break = clamp((aeration - 0.72) * 4.5 * dt, 0.0, 0.22);
+                        if (rand01(s_we) < p_break) {
+                            let h_we = rand01(wang_hash(s_we ^ 2654435761u));
+                            let ang_we = rand01(wang_hash(s_we ^ 2246822519u)) * TAU;
+                            flags_life = flags_life | FLAG_WEBER_BROKEN;
+                            if (h_we < 0.15) {
+                                kind = KIND_MIST;
+                                size_m = clamp(size_m * 2.4 + 0.25, 0.42, 0.95);
+                                vel = vel * 0.55 + vec3<f32>(cos(ang_we) * 1.8, 0.4, sin(ang_we) * 1.8) + curl_raw * 1.2;
+                            } else {
+                                kind = KIND_PLUNGE_SPRAY;
+                                size_m = clamp(size_m * 0.68, 0.055, 0.20);
+                                vel = vel + vec3<f32>(cos(ang_we) * 1.9, (h_we - 0.35) * 2.1, sin(ang_we) * 1.9);
+                            }
+                        }
+                    }
+                }
+            }
 
             // Clamp extreme velocities so numerical integration stays strictly finite.
             let spd = length(vel);
@@ -2308,25 +2817,32 @@ fn step_fluid_particle_cell(idx: u32, allow_swe: bool) -> bool {
                         let impact_spd = length(vel);
                         let vn = min(dot(vel, surf_n), 0.0);
                         let v_deflect = vel - surf_n * (1.42 * vn);
+                        let ortho_tan = safe_normalize_wgsl(
+                            cross(surf_n, lat_axis),
+                            vec3<f32>(0.0, 0.0, 1.0),
+                        );
+                        let fan_phi = (h1 - 0.5) * 2.65; // wide 3D boulder splash fan azimuth
+                        let fan_tan = lat_axis * sin(fan_phi) + ortho_tan * cos(fan_phi);
+                        let ricochet_dir = safe_normalize_wgsl(
+                            surf_n * (0.42 + 0.58 * h2) + fan_tan * (0.78 + 0.45 * h0),
+                            surf_n,
+                        );
+                        aeration = clamp(max(aeration + 0.45, 0.55), 0.0, 1.0);
 
-                        if (h0 < 0.30) {
+                        if (h0 < 0.36) {
                             kind = KIND_MIST;
-                            vel = v_deflect * 0.35
-                                + surf_n * (1.8 + 2.4 * h1 + impact_spd * 0.14)
-                                + lat_axis * ((h2 - 0.5) * 3.8);
-                            vel.y = max(vel.y, 0.8 + 1.8 * h1);
+                            vel = v_deflect * 0.25
+                                + ricochet_dir * (2.2 + 2.8 * h1 + impact_spd * 0.16);
+                            vel.y = max(vel.y, 0.7 + 1.6 * h1);
                             size_m = 0.55 + 0.55 * h2;
                             p.color_alpha = vec4<f32>(0.91, 0.94, 0.98, 0.24);
                         } else {
                             kind = KIND_PLUNGE_SPRAY;
-                            let cone_lat = (h1 - 0.5) * 6.2;
-                            let upward_kick = select(-0.4, 1.4 + 2.8 * h2, h2 > 0.62);
-                            vel = v_deflect * 0.72
-                                + out_n * (2.4 + 3.6 * h1 + impact_spd * 0.16)
-                                + lat_axis * cone_lat;
-                            vel.y = max(vel.y, upward_kick);
-                            size_m = clamp(size_m * (0.58 + 0.32 * h2), 0.08, 0.24);
-                            p.color_alpha = vec4<f32>(0.92, 0.96, 0.99, 0.34);
+                            let fan_spd = 2.6 + 3.8 * h1 + impact_spd * 0.42;
+                            vel = v_deflect * 0.35 + ricochet_dir * fan_spd;
+                            vel.y = max(vel.y, select(-0.4, 1.3 + 2.6 * h2, h2 > 0.58));
+                            size_m = clamp(size_m * (0.45 + 0.32 * h2), 0.055, 0.22);
+                            p.color_alpha = vec4<f32>(0.93, 0.97, 1.0, 0.35);
                         }
                         new_age = min(new_age, max_life_s * 0.42);
                         break;
@@ -2427,15 +2943,23 @@ fn step_fluid_particle_cell(idx: u32, allow_swe: bool) -> bool {
                 p.color_alpha.y = 0.94;
                 p.color_alpha.z = 0.98;
             } else if (kind == KIND_WATERFALL_STREAM) {
-                size_m = clamp(size_m + 0.04 * dt, 0.14, 0.42);
+                size_m = clamp(size_m + select(0.0, 0.04 * dt, aeration < 0.20), 0.05, 0.42);
                 let fade_in = smoothstep(0.0, 0.05, final_age_norm);
                 let fade_out = 1.0 - smoothstep(0.70, 1.0, final_age_norm);
                 alpha = clamp(fade_in * fade_out * 0.40, 0.0, 0.44);
+                p.color_alpha = vec4<f32>(
+                    mix(p.color_alpha.rgb, vec3<f32>(0.98, 0.99, 1.0), aeration * 0.65),
+                    alpha,
+                );
             } else if (kind == KIND_PLUNGE_SPRAY) {
-                size_m = clamp(size_m + 0.02 * dt, 0.08, 0.36);
+                size_m = clamp(size_m + select(0.0, 0.02 * dt, aeration < 0.20), 0.05, 0.36);
                 let fade_in = smoothstep(0.0, 0.06, final_age_norm);
                 let fade_out = 1.0 - smoothstep(0.68, 1.0, final_age_norm);
                 alpha = clamp(fade_in * fade_out * 0.38, 0.0, 0.42);
+                p.color_alpha = vec4<f32>(
+                    mix(p.color_alpha.rgb, vec3<f32>(0.98, 0.99, 1.0), aeration * 0.65),
+                    alpha,
+                );
             } else if (kind == KIND_SURF_FOAM) {
                 size_m = clamp(size_m + 0.04 * dt, 0.08, 0.36);
                 let fade_in = smoothstep(0.0, 0.08, final_age_norm);
@@ -2451,6 +2975,8 @@ fn step_fluid_particle_cell(idx: u32, allow_swe: bool) -> bool {
                 alpha = clamp((1.0 - smoothstep(0.58, 1.0, final_age_norm)) * 0.44, 0.0, 0.48);
             }
 
+            let aer_q = clamp(u32(round(clamp(aeration, 0.0, 1.0) * 255.0)), 0u, 255u);
+            flags_life = (flags_life & AERATION_KEEP_MASK) | (aer_q << AERATION_SHIFT);
             p.pos_age = vec4<f32>(pos, new_age);
             p.vel_size = vec4<f32>(vel, size_m);
             p.color_alpha.w = alpha;
@@ -4164,6 +4690,22 @@ pub struct FluidParticlesGpu {
     dummy_swe_ground_buf: wgpu::Buffer,
     swe_bind_group: wgpu::BindGroup,
     swe_field_desc: Option<SweSplashFieldDesc>,
+    lip_step_bgl: wgpu::BindGroupLayout,
+    air_bgl: wgpu::BindGroupLayout,
+    lip_air_uniform_buf: wgpu::Buffer,
+    owned_lip_segments_buf: wgpu::Buffer,
+    owned_lip_count_buf: wgpu::Buffer,
+    air_field_buf: wgpu::Buffer,
+    air_uniform_buf: wgpu::Buffer,
+    lip_step_bind_group: wgpu::BindGroup,
+    air_bind_group: wgpu::BindGroup,
+    air_prepare_pipeline: wgpu::ComputePipeline,
+    air_update_pipeline: wgpu::ComputePipeline,
+    lip_enabled: bool,
+    external_lip_segments: bool,
+    cpu_lip_count: u32,
+    air_field_dirty: bool,
+    last_air_water_y: f32,
     render_pass: Option<FluidParticlesRenderPass>,
 }
 
@@ -4242,6 +4784,10 @@ impl FluidParticlesGpu {
             label: Some("fluid_particles_gpu_wgsl"),
             source: wgpu::ShaderSource::Wgsl(FLUID_PARTICLES_GPU_WGSL.into()),
         });
+        let air_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("fluid_air_field_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(FLUID_AIR_FIELD_WGSL.into()),
+        });
 
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("fluid_particles_bgl"),
@@ -4259,9 +4805,36 @@ impl FluidParticlesGpu {
             entries: &[bgl_uniform(0), bgl_storage(1, true), bgl_storage(2, true)],
         });
 
+        let lip_step_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("fluid_particles_lip_step_bgl"),
+            entries: &[
+                bgl_uniform(0),
+                bgl_storage(1, true),
+                bgl_storage(2, true),
+                bgl_uniform(3),
+            ],
+        });
+
+        let air_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("fluid_particles_air_bgl"),
+            entries: &[
+                bgl_uniform(0),
+                bgl_storage(1, true),
+                bgl_uniform(2),
+                bgl_storage(3, true),
+                bgl_storage(4, true),
+                bgl_storage(5, false),
+            ],
+        });
+
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("fluid_particles_pl"),
-            bind_group_layouts: &[Some(&bgl), Some(&swe_bgl)],
+            bind_group_layouts: &[Some(&bgl), Some(&swe_bgl), Some(&lip_step_bgl)],
+            immediate_size: 0,
+        });
+        let air_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("fluid_particles_air_pl"),
+            bind_group_layouts: &[Some(&air_bgl)],
             immediate_size: 0,
         });
 
@@ -4278,6 +4851,22 @@ impl FluidParticlesGpu {
             layout: Some(&pipeline_layout),
             module: &shader,
             entry_point: Some("cs_step_fluid_particles_fast"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let air_prepare_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("cs_prepare_air_field"),
+            layout: Some(&air_pipeline_layout),
+            module: &air_shader,
+            entry_point: Some("cs_prepare_air_field"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let air_update_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("cs_update_air_field"),
+            layout: Some(&air_pipeline_layout),
+            module: &air_shader,
+            entry_point: Some("cs_update_air_field"),
             compilation_options: Default::default(),
             cache: None,
         });
@@ -4346,6 +4935,90 @@ impl FluidParticlesGpu {
             ],
         });
 
+        let lip_air_uniforms = GpuLipAirUniforms::new(false, 0, 70);
+        let lip_air_uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("fluid_particles_lip_air_uniforms"),
+            contents: bytemuck::bytes_of(&lip_air_uniforms),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let zero_lips = vec![GpuLipSegment::zeroed(); MAX_FLUID_LIP_SEGMENTS];
+        let owned_lip_segments_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("fluid_particles_owned_lip_segments"),
+            contents: bytemuck::cast_slice(&zero_lips),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+        let zero_lip_count = [0_u32; 4];
+        let owned_lip_count_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("fluid_particles_owned_lip_count"),
+            contents: bytemuck::cast_slice(&zero_lip_count),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+        let zero_air_storage = vec![[0.0_f32; 4]; AIR_STORAGE_VEC4_LEN];
+        let air_field_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("fluid_particles_air_storage"),
+            contents: bytemuck::cast_slice(&zero_air_storage),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        });
+        let zero_air_uniform = vec![0_u8; AIR_FIELD_UNIFORM_BYTES as usize];
+        let air_uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("fluid_particles_air_uniform"),
+            contents: &zero_air_uniform,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let lip_step_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("fluid_particles_lip_step_bg"),
+            layout: &lip_step_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: lip_air_uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: owned_lip_segments_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: owned_lip_count_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: air_uniform_buf.as_entire_binding(),
+                },
+            ],
+        });
+        let air_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("fluid_particles_air_bg"),
+            layout: &air_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: emitter_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: lip_air_uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: owned_lip_segments_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: owned_lip_count_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: air_field_buf.as_entire_binding(),
+                },
+            ],
+        });
+
+        let last_air_water_y = config.water_level_y;
         Self {
             config: FluidParticlesConfig {
                 particle_count: count,
@@ -4372,6 +5045,22 @@ impl FluidParticlesGpu {
             dummy_swe_ground_buf,
             swe_bind_group,
             swe_field_desc: None,
+            lip_step_bgl,
+            air_bgl,
+            lip_air_uniform_buf,
+            owned_lip_segments_buf,
+            owned_lip_count_buf,
+            air_field_buf,
+            air_uniform_buf,
+            lip_step_bind_group,
+            air_bind_group,
+            air_prepare_pipeline,
+            air_update_pipeline,
+            lip_enabled: false,
+            external_lip_segments: false,
+            cpu_lip_count: 0,
+            air_field_dirty: true,
+            last_air_water_y,
             render_pass: None,
         }
     }
@@ -4698,6 +5387,234 @@ impl FluidParticlesGpu {
         if !clamped.is_empty() {
             queue.write_buffer(&self.emitter_buf, 0, bytemuck::cast_slice(clamped));
         }
+        self.air_field_dirty = true;
+    }
+
+    /// Builder-style binding of an external GPU-populated `GpuLipSegment` storage buffer and
+    /// atomic `u32` segment-count buffer (e.g. from `FluidLipExtractorGpu`) for pulsing
+    /// Rayleigh–Taylor cluster emission (`0.8–2.5 Hz`) and curtain-driven entrained-air downdraft.
+    #[must_use]
+    pub fn with_lip_segments_buffer(
+        mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        segments_buf: &wgpu::Buffer,
+        count_buf: &wgpu::Buffer,
+    ) -> Self {
+        self.set_lip_segments_buffer(device, queue, segments_buf, count_buf);
+        self
+    }
+
+    /// Bind an external GPU-populated `GpuLipSegment` storage buffer and `u32` segment-count buffer.
+    pub fn set_lip_segments_buffer(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        segments_buf: &wgpu::Buffer,
+        count_buf: &wgpu::Buffer,
+    ) {
+        let prefer_pct = if self.emitter_count == 0 { 100 } else { 72 };
+        let lip_u = GpuLipAirUniforms::new(true, u32::MAX, prefer_pct);
+        queue.write_buffer(&self.lip_air_uniform_buf, 0, bytemuck::bytes_of(&lip_u));
+        self.lip_step_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("fluid_particles_lip_step_ext_bg"),
+            layout: &self.lip_step_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.lip_air_uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: segments_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: count_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: self.air_uniform_buf.as_entire_binding(),
+                },
+            ],
+        });
+        self.air_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("fluid_particles_air_ext_bg"),
+            layout: &self.air_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.emitter_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.lip_air_uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: segments_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: count_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: self.air_field_buf.as_entire_binding(),
+                },
+            ],
+        });
+        self.lip_enabled = true;
+        self.external_lip_segments = true;
+        self.air_field_dirty = true;
+    }
+
+    /// Detach any external lip-segment buffers and revert to the internal owned buffers.
+    pub fn clear_lip_segments_buffer(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        self.external_lip_segments = false;
+        self.lip_enabled = self.cpu_lip_count > 0;
+        let prefer_pct = if self.emitter_count == 0 { 100 } else { 72 };
+        let lip_u = GpuLipAirUniforms::new(self.lip_enabled, self.cpu_lip_count, prefer_pct);
+        queue.write_buffer(&self.lip_air_uniform_buf, 0, bytemuck::bytes_of(&lip_u));
+        self.lip_step_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("fluid_particles_lip_step_bg"),
+            layout: &self.lip_step_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.lip_air_uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.owned_lip_segments_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.owned_lip_count_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: self.air_uniform_buf.as_entire_binding(),
+                },
+            ],
+        });
+        self.air_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("fluid_particles_air_bg"),
+            layout: &self.air_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.emitter_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.lip_air_uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: self.owned_lip_segments_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: self.owned_lip_count_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: self.air_field_buf.as_entire_binding(),
+                },
+            ],
+        });
+        self.air_field_dirty = true;
+    }
+
+    /// Upload CPU-extracted [`GpuLipSegment`]s into the internal GPU lip buffer with zero
+    /// buffer reallocations, enabling pulsing Rayleigh–Taylor emission & entrained-air downdraft.
+    ///
+    /// Pass `&[]` to disable lip-segment emission.
+    pub fn update_lip_segments(&mut self, queue: &wgpu::Queue, segments: &[GpuLipSegment]) {
+        let count = segments.len().min(MAX_FLUID_LIP_SEGMENTS);
+        if count > 0 {
+            queue.write_buffer(
+                &self.owned_lip_segments_buf,
+                0,
+                bytemuck::cast_slice(&segments[..count]),
+            );
+        }
+        let header = [count as u32, count as u32, 0, 0];
+        queue.write_buffer(&self.owned_lip_count_buf, 0, bytemuck::cast_slice(&header));
+        self.cpu_lip_count = count as u32;
+        self.lip_enabled = count > 0;
+        let prefer_pct = if self.emitter_count == 0 { 100 } else { 72 };
+        let lip_u = GpuLipAirUniforms::new(self.lip_enabled, count as u32, prefer_pct);
+        queue.write_buffer(&self.lip_air_uniform_buf, 0, bytemuck::bytes_of(&lip_u));
+        self.air_field_dirty = true;
+    }
+
+    /// Number of CPU-uploaded lip segments currently active (`0` when external buffer or disabled).
+    #[inline]
+    #[must_use]
+    pub const fn lip_segment_count(&self) -> u32 {
+        self.cpu_lip_count
+    }
+
+    /// Coarse `32×32` 2D entrained-air downdraft + radial pool flare storage buffer (`1024 × vec4<f32>`).
+    #[inline]
+    #[must_use]
+    pub fn air_field_buffer(&self) -> &wgpu::Buffer {
+        &self.air_field_buf
+    }
+
+    /// Read back the `32×32` 2D entrained-air downdraft velocity grid `[flare_vx, v_down_y, flare_vz, mask]`.
+    pub fn readback_air_field(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<Vec<[f32; 4]>, RenderHardwareError> {
+        let byte_len = u64::from(AIR_FIELD_GRID_DIM * AIR_FIELD_GRID_DIM) * 16;
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("fluid_particles_air_field_staging"),
+            size: byte_len,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("fluid_particles_air_field_readback"),
+        });
+        encoder.copy_buffer_to_buffer(&self.air_field_buf, 32, &staging, 0, byte_len);
+        queue.submit(Some(encoder.finish()));
+
+        let raw = read_mapped_bytes(device, &staging, byte_len as usize)?;
+        Ok(bytemuck::cast_slice(&raw).to_vec())
+    }
+
+    /// Read back the active `32×32` entrained-air grid world XZ bounds `[origin_x, origin_z, size_x, size_z]`.
+    pub fn readback_air_bounds(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<[f32; 4], RenderHardwareError> {
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("fluid_particles_air_bounds_staging"),
+            size: 16,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("fluid_particles_air_bounds_readback"),
+        });
+        encoder.copy_buffer_to_buffer(&self.air_field_buf, 0, &staging, 0, 16);
+        queue.submit(Some(encoder.finish()));
+
+        let raw = read_mapped_bytes(device, &staging, 16)?;
+        Ok(*bytemuck::from_bytes(&raw))
     }
 
     /// Upload an explicit particle array to the GPU particle buffer.
@@ -4716,6 +5633,35 @@ impl FluidParticlesGpu {
     ///
     /// Callers should write uniforms beforehand via [`Self::upload_uniforms`].
     pub fn encode_step(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        if self.air_field_dirty {
+            {
+                let mut air_prep = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("fluid_particles_air_prepare_pass"),
+                    timestamp_writes: None,
+                });
+                air_prep.set_pipeline(&self.air_prepare_pipeline);
+                air_prep.set_bind_group(0, &self.air_bind_group, &[]);
+                air_prep.dispatch_workgroups(1, 1, 1);
+            }
+            {
+                let mut air_upd = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("fluid_particles_air_update_pass"),
+                    timestamp_writes: None,
+                });
+                air_upd.set_pipeline(&self.air_update_pipeline);
+                air_upd.set_bind_group(0, &self.air_bind_group, &[]);
+                let air_wg = AIR_FIELD_GRID_DIM.div_ceil(8);
+                air_upd.dispatch_workgroups(air_wg, air_wg, 1);
+            }
+            encoder.copy_buffer_to_buffer(
+                &self.air_field_buf,
+                0,
+                &self.air_uniform_buf,
+                0,
+                AIR_FIELD_UNIFORM_BYTES,
+            );
+            self.air_field_dirty = false;
+        }
         encoder.copy_buffer_to_buffer(&self.indirect_clear_buf, 0, &self.indirect_buf, 0, 16);
         let wg_x = self
             .config
@@ -4734,6 +5680,7 @@ impl FluidParticlesGpu {
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &self.bind_group, &[]);
             pass.set_bind_group(1, &self.swe_bind_group, &[]);
+            pass.set_bind_group(2, &self.lip_step_bind_group, &[]);
             pass.dispatch_workgroups(wg_x, 1, 1);
         }
         self.step_counter = self.step_counter.wrapping_add(1);
@@ -4743,6 +5690,12 @@ impl FluidParticlesGpu {
     pub fn upload_uniforms(&mut self, queue: &wgpu::Queue, dt: f32) {
         let dt_clamped = dt.clamp(1e-5, 0.1);
         self.elapsed_time_s += dt_clamped;
+        if self.external_lip_segments
+            || (self.config.water_level_y - self.last_air_water_y).abs() > 1e-4
+        {
+            self.air_field_dirty = true;
+            self.last_air_water_y = self.config.water_level_y;
+        }
         let uniforms = self.config.to_gpu_uniforms_with_ledges(
             self.emitter_count,
             self.step_counter,
@@ -4780,6 +5733,12 @@ impl FluidParticlesGpu {
         }
         let dt_clamped = sub_dt.clamp(1e-5, 0.1);
         self.elapsed_time_s += dt_clamped * (substeps as f32);
+        if self.external_lip_segments
+            || (self.config.water_level_y - self.last_air_water_y).abs() > 1e-4
+        {
+            self.air_field_dirty = true;
+            self.last_air_water_y = self.config.water_level_y;
+        }
         let uniforms = self.config.to_gpu_uniforms_with_ledges(
             self.emitter_count,
             self.step_counter,
@@ -5013,6 +5972,26 @@ mod tests {
             layout: None,
             module: &sm,
             entry_point: Some("cs_step_fluid_particles_fast"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let air_sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("validate_fluid_air_field_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(FLUID_AIR_FIELD_WGSL.into()),
+        });
+        let _air_prep = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("cs_prepare_air_field"),
+            layout: None,
+            module: &air_sm,
+            entry_point: Some("cs_prepare_air_field"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let _air_upd = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("cs_update_air_field"),
+            layout: None,
+            module: &air_sm,
+            entry_point: Some("cs_update_air_field"),
             compilation_options: Default::default(),
             cache: None,
         });
@@ -7152,6 +8131,378 @@ mod tests {
         );
         println!(
             "WPO + SpraySheets + Stratified SWE verified: wpo_lit={wpo_lit_px} px in front of cliff | SpraySheets alpha_sum {early_alpha_sum:.2}->{late_alpha_sum:.2} | 256x128 (0.78% chute) alive={alive_strat}/1024"
+        );
+    }
+
+    #[test]
+    fn live_metal_65536_lip_pulse_emission_and_weber_breakup() {
+        use crate::fluid_lip_extractor::{
+            extract_lip_segments_cpu, FluidLipExtractorConfig, FluidLipExtractorGpu,
+        };
+        use crate::fluid_flux_gpu::GpuFluxCell;
+
+        let _gpu_guard = METAL_GPU_TEST_GUARD
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let device_wrap = WgpuRenderDevice::new_or_fallback();
+        let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
+            if cfg!(target_os = "macos") {
+                panic!("macOS Metal adapter must execute 65,536 lip pulse & Weber breakup test");
+            }
+            return;
+        };
+
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+
+        // Build synthetic 32x32 cliff lip grid feeding FluidLipExtractorGpu -> FluidParticlesGpu (65,536).
+        let gw = 32_u32;
+        let gh = 32_u32;
+        let mut cells = vec![GpuFluxCell::default(); (gw * gh) as usize];
+        for z in 0..gh {
+            for x in 0..gw {
+                let idx = (z * gw + x) as usize;
+                let bed = if x <= 10 {
+                    18.0
+                } else if x <= 14 {
+                    18.0 * (1.0 - (x - 10) as f32 / 4.0)
+                } else {
+                    -2.0
+                };
+                let wet = (8..24).contains(&z) && x <= 12;
+                cells[idx] = GpuFluxCell {
+                    terrain_height: bed,
+                    water_depth: if wet { 0.36 } else { 0.0 },
+                    vel_x: if wet { 3.5 } else { 0.0 },
+                    ..GpuFluxCell::default()
+                };
+            }
+        }
+        let lip_cfg = FluidLipExtractorConfig {
+            grid_w: gw,
+            grid_h: gh,
+            domain_origin_xz: [-8.0, -8.0],
+            cell_size_m: 0.5,
+            water_level_y: 0.0,
+            ..FluidLipExtractorConfig::default()
+        };
+        let cpu_lips = extract_lip_segments_cpu(&cells, &lip_cfg);
+        assert!(!cpu_lips.is_empty());
+
+        let mut extractor = FluidLipExtractorGpu::new(device, lip_cfg);
+        extractor.upload_segments(queue, &cpu_lips);
+
+        let p_count = DEFAULT_HIGH_DENSITY_FLUID_PARTICLE_COUNT;
+        let cfg = FluidParticlesConfig {
+            particle_count: p_count,
+            water_level_y: 0.0,
+            respawn_enabled: true,
+            ..FluidParticlesConfig::default()
+        };
+        let mut solver = FluidParticlesGpu::new(device, cfg, &[]).with_lip_segments_buffer(
+            device,
+            queue,
+            extractor.segments_buffer(),
+            extractor.segment_count_buffer(),
+        );
+
+        // Warm up & spawn 65,536 particles from live GPU lip segments.
+        solver.step_gpu(device, queue, 1.0 / 60.0);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("65k warmup poll");
+
+        let steps = 40_u32;
+        let t0 = Instant::now();
+        solver.step_substeps(device, queue, 1.0 / 60.0, steps);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("65k benchmark poll");
+        let ms_per_step = (t0.elapsed().as_secs_f64() * 1000.0) / f64::from(steps);
+
+        let stats = solver
+            .readback_stats(device, queue)
+            .expect("65k stats readback");
+        assert_eq!(stats.total_count, 65_536);
+        assert_eq!(stats.alive_count, 65_536);
+        assert!(stats.all_finite);
+
+        // Direct Weber-number breakup verification:
+        // Compare high-speed falling stream packet (We >> 12) vs calm low-speed droplet (We < 12).
+        let mut weber_solver = FluidParticlesGpu::new(
+            device,
+            FluidParticlesConfig {
+                particle_count: 512,
+                water_level_y: 0.0,
+                wind_velocity: [0.0, 0.0, 0.0],
+                curl_amplitude: 0.2,
+                droplet_drag: 0.05,
+                respawn_enabled: false,
+                ..FluidParticlesConfig::default()
+            },
+            &[],
+        );
+        let mut pool = Vec::with_capacity(512);
+        for i in 0..256_u32 {
+            // High Weber: |v_rel| = 16 m/s, diameter = 0.56 m -> We ~ 2,400 >> 12
+            let mut p = FluidParticle::new(
+                [0.0, 34.0, (i as f32) * 0.02],
+                [2.0, -16.0, 0.0],
+                0.28,
+                [0.95, 0.98, 1.0, 0.36],
+                FluidParticleKind::WaterfallStream,
+                0,
+                i + 100,
+                4.0,
+            );
+            p.pos_age[3] = 1.4;
+            pool.push(p);
+        }
+        for i in 256..512_u32 {
+            // Sub-critical Weber: gentle toss (|v| <= 3.5 m/s, d = 0.010 m -> We < 2.0 << 12)
+            pool.push(FluidParticle::new(
+                [20.0, 34.0, ((i - 256) as f32) * 0.02],
+                [0.2, 3.8, 0.0],
+                0.005,
+                [0.95, 0.98, 1.0, 0.36],
+                FluidParticleKind::WadeSplash,
+                0,
+                i + 100,
+                4.0,
+            ));
+        }
+        weber_solver.upload_particles(queue, &pool);
+        weber_solver.step_substeps(device, queue, 1.0 / 60.0, 48);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("Weber step poll");
+        let after = weber_solver
+            .readback_particles(device, queue)
+            .expect("Weber readback");
+        let hi_aeration: f32 = after[..256].iter().map(FluidParticle::aeration).sum::<f32>() / 256.0;
+        let hi_mean_size: f32 = after[..256].iter().map(FluidParticle::size).sum::<f32>() / 256.0;
+        let hi_broken_n: usize = after[..256].iter().filter(|p| p.has_weber_broken()).count();
+        let lo_aeration: f32 = after[256..].iter().map(FluidParticle::aeration).sum::<f32>() / 256.0;
+
+        // Also test update_lip_segments CPU convenience path + verify Rayleigh-Taylor pulse emission.
+        solver.clear_lip_segments_buffer(device, queue);
+        solver.update_lip_segments(queue, &cpu_lips);
+        assert_eq!(solver.lip_segment_count() as usize, cpu_lips.len());
+        solver.step_gpu(device, queue, 1.0 / 60.0);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("update_lip_segments poll");
+
+        let err = pollster::block_on(scope.pop());
+        assert!(err.is_none(), "Metal validation error: {err:?}");
+        assert!(
+            hi_aeration > 0.25 && lo_aeration < 0.01 && hi_broken_n > 0,
+            "High-Weber stream (We >> 12) must gain aeration ({hi_aeration:.3}) and shatter ({hi_broken_n} broken) while We < 12 stays near zero ({lo_aeration:.3})"
+        );
+        assert!(
+            hi_mean_size < 0.26,
+            "High-Weber breakup must shrink coherent stream radius from 0.28 m, got {hi_mean_size:.3} m"
+        );
+        assert!(
+            ms_per_step < 0.75,
+            "65,536-particle Metal compute step must run smoothly (< 0.75 ms/step), got {ms_per_step:.4} ms"
+        );
+        println!(
+            "65,536 Lip-Pulse & Weber breakup verified: {ms_per_step:.4} ms/step | hi_aeration={hi_aeration:.3} (lo={lo_aeration:.3}), broken={hi_broken_n}/256 | hi_size: 0.280 -> {hi_mean_size:.3} m"
+        );
+    }
+
+    #[test]
+    fn live_metal_rock_ledge_radial_ricochet_fan() {
+        let _gpu_guard = METAL_GPU_TEST_GUARD
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let device_wrap = WgpuRenderDevice::new_or_fallback();
+        let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
+            if cfg!(target_os = "macos") {
+                panic!("macOS Metal adapter must execute rock-ledge radial ricochet fan test");
+            }
+            return;
+        };
+
+        let cfg = FluidParticlesConfig {
+            particle_count: 1_024,
+            water_level_y: 0.0,
+            curl_amplitude: 0.1,
+            respawn_enabled: false,
+            ..FluidParticlesConfig::default()
+        };
+        let ledge = FluidRockLedgeCollider::new([0.0, 8.0, 0.0], 1.6, [0.0, 0.45, 0.89], 3.5);
+        let mut solver = FluidParticlesGpu::new(device, cfg, &[]).with_rock_ledges(&[ledge]);
+
+        let pool: Vec<FluidParticle> = (0..1_024_u32)
+            .map(|i| {
+                let lat = ((i as f32 / 1024.0) - 0.5) * 4.0;
+                FluidParticle::new(
+                    [lat, 10.2, 0.0],
+                    [0.0, -10.0, 0.15],
+                    0.22,
+                    [0.95, 0.98, 1.0, 0.36],
+                    FluidParticleKind::WaterfallStream,
+                    0,
+                    i.wrapping_mul(747_796_405) ^ 0x1357_9BDF,
+                    4.0,
+                )
+            })
+            .collect();
+        solver.upload_particles(queue, &pool);
+        solver.step_substeps(device, queue, 1.0 / 60.0, 20);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("ledge ricochet poll");
+
+        let after = solver.readback_particles(device, queue).expect("readback");
+        let mut hit_ledge = 0_usize;
+        let mut mist_promoted = 0_usize;
+        let (mut pos_x, mut neg_x, mut pos_z) = (0_usize, 0_usize, 0_usize);
+        let mut aer_sum = 0.0_f64;
+        for p in &after {
+            if p.has_impacted_ledge() {
+                hit_ledge += 1;
+                aer_sum += f64::from(p.aeration());
+                if p.kind() == FluidParticleKind::WaterfallMist {
+                    mist_promoted += 1;
+                }
+                let [vx, _, vz] = p.velocity();
+                if vx > 1.0 {
+                    pos_x += 1;
+                } else if vx < -1.0 {
+                    neg_x += 1;
+                }
+                if vz > 1.2 {
+                    pos_z += 1;
+                }
+            }
+        }
+        let mean_aer = if hit_ledge > 0 {
+            (aer_sum / hit_ledge as f64) as f32
+        } else {
+            0.0
+        };
+        assert!(
+            hit_ledge > 700,
+            "falling WaterfallStream must impact rock ledge (>700/1024), got {hit_ledge}"
+        );
+        assert!(
+            pos_x > 80 && neg_x > 80 && pos_z > 200,
+            "rock-ledge shatter must produce wide 3D outward radial splash fan (+X={pos_x}, -X={neg_x}, +Z={pos_z})"
+        );
+        assert!(
+            mist_promoted > 150 && mean_aer > 0.45,
+            "rock-ledge shatter must spike aeration ({mean_aer:.3}) and promote fine spray to mist ({mist_promoted})"
+        );
+        println!(
+            "Rock-ledge 3D radial ricochet fan verified: hits={hit_ledge}/1024 | fan(+X={pos_x}, -X={neg_x}, +Z={pos_z}) | mist_promoted={mist_promoted} | mean_aeration={mean_aer:.3}"
+        );
+    }
+
+    #[test]
+    fn live_metal_entrained_air_downdraft_and_radial_mist_flare() {
+        let _gpu_guard = METAL_GPU_TEST_GUARD
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let device_wrap = WgpuRenderDevice::new_or_fallback();
+        let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
+            if cfg!(target_os = "macos") {
+                panic!("macOS Metal adapter must execute entrained-air downdraft test");
+            }
+            return;
+        };
+
+        let cfg = FluidParticlesConfig {
+            particle_count: 1_024,
+            water_level_y: 0.0,
+            wind_velocity: [0.0, 0.0, 0.0],
+            curl_amplitude: 1.5,
+            mist_drag: 3.2,
+            respawn_enabled: false,
+            ..FluidParticlesConfig::default()
+        };
+        // Straight falling waterfall curtain at (0, 14, 0) impacting around (2.0, 0, 0).
+        let emitters = [FluidParticleEmitter::waterfall_sheet_stream(
+            [0.0, 14.0, 0.0],
+            [0.0, 0.0, 2.0],
+            [0.18, -0.98, 0.0],
+            6.0,
+            8.0,
+            0.3,
+        )];
+        let mut solver = FluidParticlesGpu::new(device, cfg, &emitters);
+
+        // Seed mist right at the plunge-pool entry column (x=1.8..2.6, y=0.6..2.2, z=-1.5..1.5).
+        let mist_seed: Vec<FluidParticle> = (0..1_024_u32)
+            .map(|i| {
+                let ang = (i as f32 / 1024.0) * std::f32::consts::TAU;
+                let r = 0.6 + 0.9 * ((i % 17) as f32 / 16.0);
+                FluidParticle::new(
+                    [2.0 + ang.cos() * r, 0.45 + ((i % 9) as f32) * 0.22, ang.sin() * r],
+                    [0.0, 0.2, 0.0],
+                    0.55,
+                    [0.91, 0.94, 0.98, 0.24],
+                    FluidParticleKind::WaterfallMist,
+                    0,
+                    i + 42,
+                    4.0,
+                )
+            })
+            .collect();
+        solver.upload_particles(queue, &mist_seed);
+
+        solver.step_substeps(device, queue, 1.0 / 60.0, 75);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("entrained air poll");
+
+        let air_grid = solver
+            .readback_air_field(device, queue)
+            .expect("air field readback");
+        assert_eq!(air_grid.len(), (AIR_FIELD_GRID_DIM * AIR_FIELD_GRID_DIM) as usize);
+
+        let mut min_vy = 0.0_f32;
+        let mut max_flare = 0.0_f32;
+        for cell in &air_grid {
+            assert!(cell.iter().all(|v| v.is_finite()));
+            min_vy = min_vy.min(cell[1]);
+            max_flare = max_flare.max(cell[0].hypot(cell[2]));
+        }
+        assert!(
+            (-7.2..=-4.3).contains(&min_vy),
+            "32x32 entrained-air downdraft inside curtain column must be in [-7.0, -4.5] m/s, got min_vy={min_vy:.3}"
+        );
+        assert!(
+            (2.5..=5.2).contains(&max_flare),
+            "32x32 plunge-pool radial flare speed must be in [2.5, 5.0] m/s, got max_flare={max_flare:.3}"
+        );
+
+        let after_stats = solver
+            .readback_stats(device, queue)
+            .expect("mist stats readback");
+        let after_particles = solver
+            .readback_particles(device, queue)
+            .expect("mist readback");
+        let mean_y: f32 = after_particles
+            .iter()
+            .filter(|p| p.is_alive())
+            .map(|p| p.position()[1])
+            .sum::<f32>()
+            / (after_stats.alive_count.max(1) as f32);
+
+        assert!(
+            after_stats.mist_radial_spread_m > 3.0,
+            "entrained-air radial pool flare must billow mist outward horizontally (> 3.0 m), got {:.3} m",
+            after_stats.mist_radial_spread_m
+        );
+        assert!(
+            mean_y < 3.4,
+            "entrained-air downdraft + radial flare must keep waterfall mist billowing over the pool surface (< 3.4 m) instead of shooting straight into sky, got mean_y={mean_y:.3} m"
+        );
+        println!(
+            "32x32 Entrained-Air Downdraft verified: col_vy={min_vy:.2} m/s | radial_flare={max_flare:.2} m/s | mist_spread={:.2} m | mean_y={mean_y:.2} m",
+            after_stats.mist_radial_spread_m
         );
     }
 }

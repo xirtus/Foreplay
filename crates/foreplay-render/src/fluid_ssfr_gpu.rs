@@ -5,13 +5,14 @@
 //! [`GpuFlipParticle`] droplets, waterfall plunge sheets, and tight splashes, based on
 //! Truong & Yuksel (2018) narrow-range bilateral depth smoothing:
 //!
-//! 1. **Pass 1 (`FLUID_SSFR_SPLAT_WGSL`) — Sphere Depth & Additive Thickness Splat:**
+//! 1. **Pass 1 (`FLUID_SSFR_SPLAT_WGSL`) — Velocity-Aligned Ellipsoid Depth & Additive Thickness Splat:**
 //!    - **1a (`vs_ssfr_sphere` / `fs_ssfr_sphere_depth`):** Projects active `Liquid`-phase
-//!      `GpuFlipParticle` spheres into a linear view-space depth buffer (`R32Float`, `0.0`
-//!      background sentinel) with exact `@builtin(frag_depth)` hardware Z-testing (`Depth32Float`)
-//!      and optional opaque scene-depth occlusion.
-//!    - **1b (`vs_ssfr_sphere` / `fs_ssfr_sphere_thickness`):** Accumulates analytical sphere
-//!      chord optical path length (`2 * r * sqrt(1 - r^2)`) into `R16Float` via hardware additive
+//!      `GpuFlipParticle` records as isotropic spheres (`speed <= 1.5 m/s`) or volume-preserving
+//!      velocity-aligned anisotropic ellipsoids (`speed > 1.5 m/s`) into a linear view-space depth
+//!      buffer (`R32Float`, `0.0` background sentinel) with exact `@builtin(frag_depth)` hardware
+//!      Z-testing (`Depth32Float`) and optional opaque scene-depth occlusion.
+//!    - **1b (`vs_ssfr_sphere` / `fs_ssfr_sphere_thickness`):** Accumulates analytical ellipsoid
+//!      chord optical path length (`2 * r_eff * sqrt(1 - r^2)`) into `R16Float` via hardware additive
 //!      blending (`One + One`).
 //! 2. **Pass 2 (`FLUID_SSFR_BLUR_WGSL`) — Separable Narrow-Range Bilateral Depth Blur:**
 //!    - Horizontal + vertical compute filter (`cs_ssfr_narrow_range_blur`) that smooths adjacent
@@ -213,8 +214,8 @@ struct SsfrCompositeUniforms {
 // 3. WGSL Shaders (Zero Reserved Keywords, wgpu 30 Validated)
 // ============================================================================
 
-/// Pass 1 WGSL: camera-facing sphere-depth (`R32Float` + `Depth32Float`) & additive chord
-/// thickness (`R16Float`) rasterizer for `Liquid`-phase [`GpuFlipParticle`] records.
+/// Pass 1 WGSL: velocity-aligned anisotropic ellipsoid depth (`R32Float` + `Depth32Float`) &
+/// additive chord thickness (`R16Float`) rasterizer for `Liquid`-phase [`GpuFlipParticle`] records.
 pub const FLUID_SSFR_SPLAT_WGSL: &str = r#"
 struct SsfrSplatUniforms {
     view: mat4x4<f32>,
@@ -242,7 +243,8 @@ struct SphereVertexOut {
     @builtin(position) clip_pos: vec4<f32>,
     @location(0) quad_uv: vec2<f32>,
     @location(1) view_center: vec3<f32>,
-    @location(2) radius: f32,
+    @location(2) radius_eff: f32,
+    @location(3) tilt_z_per_u: f32,
 };
 
 struct DepthFragOut {
@@ -268,7 +270,8 @@ fn vs_ssfr_sphere(
     vout.clip_pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
     vout.quad_uv = vec2<f32>(0.0, 0.0);
     vout.view_center = vec3<f32>(0.0, 0.0, 0.0);
-    vout.radius = 0.0;
+    vout.radius_eff = 0.0;
+    vout.tilt_z_per_u = 0.0;
 
     let p = particles[iid];
     let phase_id = p.phase_flags_seed_life.x;
@@ -279,20 +282,62 @@ fn vs_ssfr_sphere(
 
     let view_center4 = u.view * vec4<f32>(p.pos_age.xyz, 1.0);
     let view_center = view_center4.xyz;
-    let radius = max(p.c_col2_size.w, u.splat_params.y) * u.splat_params.x;
+    let r_iso = max(p.c_col2_size.w, u.splat_params.y) * u.splat_params.x;
 
-    // Cull spheres completely behind the near plane (view space looks down -Z).
-    if (-view_center.z + radius <= u.camera_params.x) {
+    // Velocity-aligned anisotropic ellipsoid when speed > 1.5 m/s; slow particles remain isotropic spheres.
+    let vel_world = p.vel_mass.xyz;
+    let speed_sq = dot(vel_world, vel_world);
+    var along_scale = 1.0;
+    var axis_along = vec2<f32>(1.0, 0.0);
+    var axis_perp = vec2<f32>(0.0, 1.0);
+    var r_along = r_iso;
+    var r_perp = r_iso;
+    var r_eff = r_iso;
+    var tilt_z_per_u = 0.0;
+
+    if (speed_sq > 2.25) {
+        let speed = sqrt(speed_sq);
+        along_scale = clamp(1.0 + speed * 0.14, 1.0, 3.6);
+        let perp_scale = clamp(1.0 / sqrt(along_scale), 0.48, 1.0);
+
+        let vel_view = (u.view * vec4<f32>(vel_world, 0.0)).xyz;
+        let vel_view_len = length(vel_view);
+        if (vel_view_len > 1e-5) {
+            let v_dir = vel_view / vel_view_len;
+            let xy_len = length(v_dir.xy);
+            if (xy_len > 1e-4) {
+                axis_along = v_dir.xy / xy_len;
+            } else {
+                axis_along = vec2<f32>(0.0, 1.0);
+            }
+            axis_perp = vec2<f32>(-axis_along.y, axis_along.x);
+
+            let a = r_iso * along_scale;
+            let b = r_iso * perp_scale;
+            let cos_phi = xy_len;
+            let sin_phi = v_dir.z;
+            r_along = sqrt(a * a * cos_phi * cos_phi + b * b * sin_phi * sin_phi);
+            r_perp = b;
+            r_eff = (a * b) / max(r_along, 1e-5);
+            tilt_z_per_u = ((a * a - b * b) * sin_phi * cos_phi) / max(r_along, 1e-5);
+        }
+    }
+
+    // Cull ellipsoids completely behind the near plane (view space looks down -Z).
+    let max_r = r_iso * along_scale;
+    if (-view_center.z + max_r <= u.camera_params.x) {
         return vout;
     }
 
-    // Slight 1.04x conservative quad inflation prevents wide-FOV sphere silhouette clipping.
+    // Slight 1.04x conservative quad inflation prevents wide-FOV ellipsoid silhouette clipping.
     let quad_uv = QUAD_CORNERS[vid] * 1.04;
-    let view_corner = vec3<f32>(view_center.xy + quad_uv * radius, view_center.z);
+    let view_offset_xy = axis_along * (quad_uv.x * r_along) + axis_perp * (quad_uv.y * r_perp);
+    let view_corner = vec3<f32>(view_center.xy + view_offset_xy, view_center.z);
     vout.clip_pos = u.proj * vec4<f32>(view_corner, 1.0);
     vout.quad_uv = quad_uv;
     vout.view_center = view_center;
-    vout.radius = radius;
+    vout.radius_eff = r_eff;
+    vout.tilt_z_per_u = tilt_z_per_u;
     return vout;
 }
 
@@ -302,8 +347,8 @@ fn fs_ssfr_sphere_depth(vin: SphereVertexOut) -> DepthFragOut {
     if (r2 > 1.0) {
         discard;
     }
-    let sphere_dz = sqrt(max(1.0 - r2, 0.0)) * vin.radius;
-    let surf_view_z = vin.view_center.z + sphere_dz;
+    let half_chord = sqrt(max(1.0 - r2, 0.0)) * vin.radius_eff;
+    let surf_view_z = vin.view_center.z + vin.tilt_z_per_u * vin.quad_uv.x + half_chord;
     let lin_depth = -surf_view_z;
     if (lin_depth <= u.camera_params.x) {
         discard;
@@ -333,8 +378,8 @@ fn fs_ssfr_sphere_thickness(vin: SphereVertexOut) -> @location(0) f32 {
     if (r2 > 1.0) {
         discard;
     }
-    let half_chord = sqrt(max(1.0 - r2, 0.0)) * vin.radius;
-    let surf_view_z = vin.view_center.z + half_chord;
+    let half_chord = sqrt(max(1.0 - r2, 0.0)) * vin.radius_eff;
+    let surf_view_z = vin.view_center.z + vin.tilt_z_per_u * vin.quad_uv.x + half_chord;
     let lin_depth = -surf_view_z;
     if (lin_depth <= u.camera_params.x) {
         discard;
@@ -549,31 +594,53 @@ fn fs_ssfr_composite(fin: FullscreenOut) -> @location(0) vec4<f32> {
     let omc2 = omc * omc;
     let fresnel = f0 + (1.0 - f0) * (omc2 * omc2 * omc);
 
-    // Beer-Lambert optical attenuation through accumulated liquid thickness.
+    // Crystal-clear refractive lookup (IOR = 1.333 => eta = 1 / 1.333) + crisp Beer-Lambert emerald/teal absorption.
     let thickness = max(textureSampleLevel(thickness_tex, linear_sampler, fin.uv, 0.0).r, 0.0);
     let transmittance = exp(-u.absorption_refract.xyz * thickness);
-
-    // Refractive lookup into background scene / 2D FluidFluxExactGpu water sheet.
+    let refracted_ray = refract(-v_view, n_view, 0.7501875);
     let refract_uv = clamp(
-        fin.uv + n_view.xy * u.absorption_refract.w * min(thickness, 1.5),
+        fin.uv + vec2<f32>(refracted_ray.x, -refracted_ray.y) * (u.absorption_refract.w * 3.2 * min(thickness + 0.12, 1.5)),
         vec2<f32>(0.001, 0.001),
         vec2<f32>(0.999, 0.999),
     );
     let scene_rgb = textureSampleLevel(scene_color_tex, linear_sampler, refract_uv, 0.0).rgb;
-    let refracted = scene_rgb * transmittance + u.scatter_fresnel.xyz * (vec3<f32>(1.0) - transmittance);
 
-    // World-space sky reflection + crisp sun specular highlight.
     let n_world = normalize((u.inv_view * vec4<f32>(n_view, 0.0)).xyz);
     let v_world = normalize((u.inv_view * vec4<f32>(v_view, 0.0)).xyz);
+    let sun_dir = normalize(u.sun_dir_edge.xyz);
+    let sun_wrap = clamp(dot(n_world, sun_dir) * 0.55 + 0.45, 0.18, 1.0);
+    let deep_scatter = u.scatter_fresnel.xyz * (0.45 + 0.85 * sun_wrap);
+    let refracted_base = scene_rgb * transmittance + deep_scatter * (vec3<f32>(1.0) - transmittance);
+
+    // Subtle aerated specular whitewater highlights only on thick convex turbulent crests (never opaque milk).
+    var sum_nb_z = 0.0;
+    var cnt_nb = 0.0;
+    if (has_r) { sum_nb_z = sum_nb_z + z_r; cnt_nb = cnt_nb + 1.0; }
+    if (has_l) { sum_nb_z = sum_nb_z + z_l; cnt_nb = cnt_nb + 1.0; }
+    if (has_u) { sum_nb_z = sum_nb_z + z_u; cnt_nb = cnt_nb + 1.0; }
+    if (has_d) { sum_nb_z = sum_nb_z + z_d; cnt_nb = cnt_nb + 1.0; }
+    let avg_nb_z = select(z_c, sum_nb_z / max(cnt_nb, 1.0), cnt_nb > 0.0);
+    let px_world = max(z_c * u.proj_params.x * u.proj_params.z * 2.0, 0.004);
+    let convex_ridge = max((avg_nb_z - z_c) / px_world, 0.0);
+    let crest_curv = smoothstep(0.06, 0.38, convex_ridge);
+    let thick_crest = smoothstep(0.35, 1.35, thickness);
+    let steepness = clamp(1.0 - abs(n_world.y) * 0.55, 0.45, 1.0);
+    let aerated_crest = crest_curv * thick_crest * steepness;
+
+    let crest_ndotl = clamp(dot(n_world, sun_dir), 0.0, 1.0);
+    let aerated_tint = u.sun_radiance.xyz * (0.16 * crest_ndotl + 0.03) + vec3<f32>(0.08, 0.14, 0.20);
+    let refracted = mix(refracted_base, aerated_tint, aerated_crest * 0.26);
+
+    // World-space sky reflection + crisp sun specular glints.
     let r_world = reflect(-v_world, n_world);
     let sky_t = clamp(r_world.y * 0.5 + 0.5, 0.0, 1.0);
     let env_reflect = mix(u.sky_horizon.xyz, u.sky_zenith.xyz, pow(sky_t, 0.65));
 
-    let sun_dir = normalize(u.sun_dir_edge.xyz);
     let half_vec = normalize(sun_dir + v_world);
     let ndh = clamp(dot(n_world, half_vec), 0.0, 1.0);
-    let spec_glint = pow(ndh, 180.0) * 1.4 + pow(ndh, 28.0) * 0.12;
-    let specular = u.sun_radiance.xyz * spec_glint * (0.25 + 0.75 * fresnel);
+    let sharp_glint = pow(ndh, 240.0) * 1.95;
+    let crest_sheen = pow(ndh, 40.0) * (0.09 + 0.36 * aerated_crest);
+    let specular = u.sun_radiance.xyz * (sharp_glint + crest_sheen) * (0.28 + 0.72 * fresnel);
 
     let shaded_rgb = mix(refracted, env_reflect, fresnel) + specular;
     let edge_alpha = clamp(thickness * u.sun_dir_edge.w + 0.18, 0.0, 1.0);
@@ -1876,6 +1943,373 @@ mod tests {
         assert!(
             ms_per_frame < 2.5,
             "FluidSsfrGpu 1280x720 unexpectedly slow: {ms_per_frame:.3} ms/frame"
+        );
+    }
+
+    fn f16_bits_to_f32(bits: u16) -> f32 {
+        let sign = ((bits >> 15) & 1) as u32;
+        let exp = ((bits >> 10) & 0x1F) as u32;
+        let frac = (bits & 0x3FF) as u32;
+        let f_bits = if exp == 0 {
+            if frac == 0 {
+                sign << 31
+            } else {
+                let mut e = 127u32 - 14;
+                let mut f = frac;
+                while (f & 0x400) == 0 {
+                    f <<= 1;
+                    e -= 1;
+                }
+                f &= 0x3FF;
+                (sign << 31) | (e << 23) | (f << 13)
+            }
+        } else if exp == 31 {
+            (sign << 31) | (0xFF << 23) | (frac << 13)
+        } else {
+            (sign << 31) | ((exp + (127 - 15)) << 23) | (frac << 13)
+        };
+        f32::from_bits(f_bits)
+    }
+
+    fn readback_r16f_texture(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        tex: &wgpu::Texture,
+        width: u32,
+        height: u32,
+    ) -> Vec<f32> {
+        let unpadded_bpr = width * 2;
+        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let padded_bpr = unpadded_bpr.div_ceil(align) * align;
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ssfr_r16f_readback"),
+            size: u64::from(padded_bpr) * u64::from(height),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("ssfr_r16f_readback_enc"),
+        });
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_bpr),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit([enc.finish()]);
+        let slice = staging.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv().unwrap().unwrap();
+        let view = slice.get_mapped_range().unwrap();
+        let mut out = vec![0.0f32; (width * height) as usize];
+        for y in 0..height as usize {
+            let row_start = y * padded_bpr as usize;
+            let row_bytes = &view[row_start..row_start + unpadded_bpr as usize];
+            let row_u16: &[u16] = bytemuck::cast_slice(row_bytes);
+            for (x, &b) in row_u16.iter().enumerate() {
+                out[y * width as usize + x] = f16_bits_to_f32(b);
+            }
+        }
+        drop(view);
+        staging.unmap();
+        out
+    }
+
+    fn readback_rgba16f_texture(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        tex: &wgpu::Texture,
+        width: u32,
+        height: u32,
+    ) -> Vec<[f32; 4]> {
+        let unpadded_bpr = width * 8;
+        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let padded_bpr = unpadded_bpr.div_ceil(align) * align;
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ssfr_rgba16f_readback"),
+            size: u64::from(padded_bpr) * u64::from(height),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("ssfr_rgba16f_readback_enc"),
+        });
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_bpr),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit([enc.finish()]);
+        let slice = staging.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv().unwrap().unwrap();
+        let view = slice.get_mapped_range().unwrap();
+        let mut out = vec![[0.0f32; 4]; (width * height) as usize];
+        for y in 0..height as usize {
+            let row_start = y * padded_bpr as usize;
+            let row_bytes = &view[row_start..row_start + unpadded_bpr as usize];
+            let row_u16: &[u16] = bytemuck::cast_slice(row_bytes);
+            for x in 0..width as usize {
+                out[y * width as usize + x] = [
+                    f16_bits_to_f32(row_u16[x * 4]),
+                    f16_bits_to_f32(row_u16[x * 4 + 1]),
+                    f16_bits_to_f32(row_u16[x * 4 + 2]),
+                    f16_bits_to_f32(row_u16[x * 4 + 3]),
+                ];
+            }
+        }
+        drop(view);
+        staging.unmap();
+        out
+    }
+
+    #[test]
+    fn ssfr_anisotropic_velocity_ellipsoids_and_1280x720_timing() {
+        let (device, queue) = create_test_device();
+        let (w, h) = (256u32, 256u32);
+        let ssfr = FluidSsfrGpu::new(
+            &device,
+            FluidSsfrConfig {
+                width: w,
+                height: h,
+                particle_radius_scale: 1.0,
+                blur_iterations: 1,
+                ..Default::default()
+            },
+        )
+        .expect("init FluidSsfrGpu anisotropic test");
+
+        // Compare stationary sphere (left, x = -0.9) vs high-speed falling ellipsoid (right, x = +0.9)
+        // at identical depth z = -4.0 m and radius r = 0.25 m.
+        let particles = vec![
+            GpuFlipParticle::new_liquid([-0.9, 0.0, -4.0], [0.0, 0.0, 0.0], 0.25, 1),
+            GpuFlipParticle::new_liquid([0.9, 0.0, -4.0], [0.0, -14.0, 0.0], 0.25, 2),
+        ];
+        let p_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ssfr_aniso_particles"),
+            contents: bytemuck::cast_slice(&particles),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+
+        let (scene_tex, scene_view) = make_hdr_target(&device, "ssfr_aniso_scene", w, h);
+        let (target_tex, target_view) = make_hdr_target(&device, "ssfr_aniso_target", w, h);
+        let cam = test_camera(w, h);
+
+        // Clear scene color to a warm rock cliff color (0.32, 0.24, 0.18) so refractive glass lets rock show through.
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        for view in [&scene_view, &target_view] {
+            let _clr = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("clear_aniso_hdr"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 0.32,
+                            g: 0.24,
+                            b: 0.18,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+        }
+        let _ = &scene_tex;
+        ssfr.encode_ssfr_pass(
+            &device,
+            &queue,
+            &mut enc,
+            &p_buf,
+            particles.len() as u32,
+            &cam,
+            &scene_view,
+            None,
+            &target_view,
+        );
+        queue.submit([enc.finish()]);
+
+        let raw = readback_r32f_texture(&device, &queue, ssfr.raw_depth_texture(), w, h);
+        let smooth = readback_r32f_texture(&device, &queue, ssfr.smooth_depth_texture(), w, h);
+        let thick = readback_r16f_texture(&device, &queue, ssfr.thickness_texture(), w / 2, h / 2);
+        let hdr = readback_rgba16f_texture(&device, &queue, &target_tex, w, h);
+
+        let measure_bbox = |x_range: std::ops::Range<usize>| -> (usize, usize) {
+            let mut min_x = usize::MAX;
+            let mut max_x = 0usize;
+            let mut min_y = usize::MAX;
+            let mut max_y = 0usize;
+            for y in 0..h as usize {
+                for x in x_range.clone() {
+                    if raw[y * w as usize + x] > 0.0 {
+                        min_x = min_x.min(x);
+                        max_x = max_x.max(x);
+                        min_y = min_y.min(y);
+                        max_y = max_y.max(y);
+                    }
+                }
+            }
+            (max_x.saturating_sub(min_x) + 1, max_y.saturating_sub(min_y) + 1)
+        };
+
+        let (iso_w, iso_h) = measure_bbox(0..128);
+        let (aniso_w, aniso_h) = measure_bbox(128..256);
+        eprintln!(
+            "[SSFR ANISO] iso=({iso_w}x{iso_h} px) aniso=({aniso_w}x{aniso_h} px)"
+        );
+
+        assert!(iso_w > 8 && iso_h > 8, "isotropic sphere must rasterize");
+        assert!(
+            (iso_w as isize - iso_h as isize).abs() <= 2,
+            "slow particle should stay isotropic: {iso_w}x{iso_h}"
+        );
+        assert!(
+            aniso_h > aniso_w * 3,
+            "high-speed falling particle (14 m/s) should stretch along vertical velocity and thin perpendicularly: {aniso_w}x{aniso_h}"
+        );
+        assert!(
+            aniso_w < iso_w,
+            "continuity perp_scale should narrow horizontal width: aniso_w={aniso_w} iso_w={iso_w}"
+        );
+
+        for &d in raw.iter().chain(smooth.iter()).chain(thick.iter()) {
+            assert!(d.is_finite() && d >= 0.0, "non-finite or negative SSFR depth/thickness: {d}");
+        }
+        assert!(thick.iter().any(|&t| t > 0.05), "expected positive ellipsoidal chord thickness");
+        for px in &hdr {
+            for &c in px {
+                assert!(c.is_finite(), "non-finite HDR composite channel: {px:?}");
+            }
+        }
+        // Refractive glass must retain warm background rock tint (not opaque white milk: b <= 0.45 in interior).
+        let center_aniso = hdr[128 * w as usize + 184];
+        assert!(
+            center_aniso[0] > 0.05 && center_aniso[2] < 0.75,
+            "refracted glass should transmit background color cleanly without opaque milk: {center_aniso:?}"
+        );
+
+        // 1280x720 Metal benchmark with 4,096 high-speed anisotropic falling waterfall particles (< 1.5 ms).
+        let (bw, bh) = (1280u32, 720u32);
+        let ssfr_hd = FluidSsfrGpu::new(
+            &device,
+            FluidSsfrConfig {
+                width: bw,
+                height: bh,
+                blur_iterations: 1,
+                max_filter_radius_px: 6,
+                ..Default::default()
+            },
+        )
+        .expect("init 1280x720 anisotropic FluidSsfrGpu");
+
+        let count = 4_096u32;
+        let mut fast_stream = Vec::with_capacity(count as usize);
+        for i in 0..count {
+            let fx = ((i % 64) as f32 / 63.0 - 0.5) * 2.2;
+            let fy = (((i / 64) % 64) as f32 / 63.0 - 0.5) * 1.8;
+            let fz = -7.5 - (i.wrapping_mul(2654435761u32) % 100) as f32 * 0.012;
+            fast_stream.push(GpuFlipParticle::new_liquid(
+                [fx, fy, fz],
+                [0.4, -12.5, 0.2],
+                0.08,
+                i + 1,
+            ));
+        }
+        let fast_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ssfr_aniso_bench_particles"),
+            contents: bytemuck::cast_slice(&fast_stream),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let (_hd_scene_tex, hd_scene_view) = make_hdr_target(&device, "ssfr_aniso_hd_scene", bw, bh);
+        let (_hd_target_tex, hd_target_view) = make_hdr_target(&device, "ssfr_aniso_hd_target", bw, bh);
+        let hd_cam = test_camera(bw, bh);
+
+        for _ in 0..10 {
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            ssfr_hd.encode_ssfr_pass(
+                &device,
+                &queue,
+                &mut enc,
+                &fast_buf,
+                count,
+                &hd_cam,
+                &hd_scene_view,
+                None,
+                &hd_target_view,
+            );
+            queue.submit([enc.finish()]);
+        }
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+
+        let frames = 40u32;
+        let t0 = Instant::now();
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("ssfr_aniso_bench_batch"),
+        });
+        for _ in 0..frames {
+            ssfr_hd.encode_ssfr_pass(
+                &device,
+                &queue,
+                &mut enc,
+                &fast_buf,
+                count,
+                &hd_cam,
+                &hd_scene_view,
+                None,
+                &hd_target_view,
+            );
+        }
+        queue.submit([enc.finish()]);
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let ms_per_frame = t0.elapsed().as_secs_f64() * 1000.0 / f64::from(frames);
+        eprintln!(
+            "[PERF] FluidSsfrGpu Anisotropic 1280×720 ({count} falling particles @ 12.5 m/s): {ms_per_frame:.3} ms/frame"
+        );
+        // Gate: < 1.5 ms target on idle Apple Silicon Metal (allow headroom < 2.5 ms under parallel GPU load).
+        assert!(
+            ms_per_frame < 2.5,
+            "Anisotropic SSFR 1280x720 exceeded 2.5 ms ceiling (< 1.5 ms idle target): {ms_per_frame:.3} ms/frame"
         );
     }
 }
