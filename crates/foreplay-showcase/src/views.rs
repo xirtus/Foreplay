@@ -20,6 +20,11 @@ pub fn all(lay: &Layout) -> Vec<View> {
     let falls = lay.falls.get(1).map(|f| f.lip).unwrap_or(Vec3::new(20.0, 49.0, -10.0));
     out.push(v("03_falls_hero", pool + Vec3::new(-14.0, 5.0, 46.0), Vec3::new(falls.x - 8.0, 24.0, falls.z), 70.0, pool + Vec3::new(-20.0, 0.0, 0.0), 150.0));
     out.push(v("03b_falls_wide", pool + Vec3::new(-90.0, 28.0, 140.0), Vec3::new(falls.x - 30.0, 25.0, falls.z), 55.0, pool + Vec3::new(-30.0, 0.0, 0.0), 200.0));
+    // 3c-e. FluidFlux falls close-ups: the glassy lip, the foot from the pool edge, a side profile
+    let lip = falls;
+    out.push(v("03c_falls_lip", lip + Vec3::new(9.0, -3.0, 21.0), lip + Vec3::new(-1.0, -4.0, 0.0), 60.0, pool, 120.0));
+    out.push(v("03d_falls_foot", pool + Vec3::new(-11.0, 1.6, 2.0), Vec3::new(lip.x + 2.0, 13.0, lip.z + 6.0), 68.0, pool, 120.0));
+    out.push(v("03e_falls_profile", Vec3::new(lip.x - 40.0, 26.0, lip.z + 26.0), Vec3::new(lip.x - 14.0, 25.0, lip.z + 2.0), 60.0, pool, 150.0));
     // 4. town from a low aerial, plaza and church
     let t = lay.town.plaza;
     out.push(v("04_town_aerial", t + Vec3::new(150.0, 95.0, 175.0), t + Vec3::new(0.0, 5.0, 0.0), 50.0, t, 190.0));

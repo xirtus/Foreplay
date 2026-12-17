@@ -566,7 +566,19 @@ fn shade_inland(i: WOut) -> vec4f {
         scatter = vec3f(0.01, 0.07, 0.06);
         rough_scale = 0.45;
     }
+    // plunge pool: churn under the falls (i.foam = 0..1 boil mask from scene.rs)
+    let churn = select(0.0, i.foam, i.kind == 103u);
+    if (i.kind == 103u) { rough_scale = mix(0.8, 2.6, churn); }
     var n = water_normal(p.xz, i.swell_n, t, i.flow, rough_scale, dist, v.y);
+    if (i.kind == 103u && churn > 0.01) {
+        // boil domes: chaotic, fast-moving surface heaving outward from the impact
+        let bq = p.xz * 0.9 + vec2f(sin(t * 0.7), t * 0.9) ;
+        let e = 0.15;
+        let b0 = fbm2(bq, 3);
+        let bx = fbm2(bq + vec2f(e, 0.0), 3);
+        let bz = fbm2(bq + vec2f(0.0, e), 3);
+        n = normalize(n + vec3f(-(bx - b0), 0.0, -(bz - b0)) / e * 0.35 * churn);
+    }
     n = normalize(mix(n, vec3f(0.0, 1.0, 0.0), smoothstep(250.0, 2500.0, dist) * 0.65));
     // inland water is only ever seen from above; its underside (e.g. the
     // outlet channel seen from the plunge pool) must not draw
@@ -592,7 +604,14 @@ fn shade_inland(i: WOut) -> vec4f {
     let T = exp(-sigma * (thick + floor_depth * 0.85));
     let sun_in = sun_radiance() * max(sun_dir().y, 0.1);
     let inscatter = scatter * (sun_in * 0.09 + vec3f(0.30, 0.42, 0.55) * 0.55) * (1.0 - exp(-sigma * thick * 0.9 - 0.02));
-    let under = refr * T + inscatter;
+    var under = refr * T + inscatter;
+    if (i.kind == 103u) {
+        // entrained bubbles: the churned water glows milky turquoise instead of
+        // showing the dark bed
+        let bub = churn * smoothstep(0.25, 0.65, fbm2(p.xz * 0.6 - vec2f(0.0, t * 0.8), 3) + 0.3 * churn);
+        let aer_col = vec3f(0.30, 0.62, 0.60) * (sun_radiance() * 0.08 + vec3f(0.45, 0.55, 0.6));
+        under = mix(under, aer_col, clamp(bub * 0.85 + churn * 0.45, 0.0, 0.92));
+    }
 
     // ---- reflection
     let r = reflect(-v, n);
@@ -604,7 +623,21 @@ fn shade_inland(i: WOut) -> vec4f {
 
     // ---- foam
     let fnoise = fbm2(p.xz * 0.35 + vec2f(t * 0.05, -t * 0.03), 4);
-    var foam = i.foam * smoothstep(0.3, 0.7, fnoise + 0.2 * sin(t * 3.0 + p.z * 0.8));
+    var foam = 0.0;
+    if (i.kind == 103u) {
+        // churning white boil: dense foam cells advecting radially out of the
+        // impact zones, breaking into lacy streaks and bubble rafts further out
+        let q = p.xz * 0.45;
+        let cells = fbm2(q * 0.8 + vec2f(t * 0.12, -t * 0.25), 4);
+        let lace = fbm2(q * 2.6 + vec2f(-t * 0.4, t * 0.25) + cells * 2.5, 3);
+        let core = smoothstep(0.42, 0.8, churn);
+        let mid = smoothstep(0.64 - 0.55 * churn, 0.76 - 0.45 * churn, cells * 0.6 + lace * 0.4 + 0.2 * churn);
+        foam += max(core * (0.75 + 0.25 * lace), mid * smoothstep(0.08, 0.35, churn));
+        // drifting foam streaks downstream
+        foam += smoothstep(0.62, 0.8, lace) * smoothstep(0.03, 0.2, churn) * 0.5;
+    } else {
+        foam += i.foam * smoothstep(0.3, 0.7, fnoise + 0.2 * sin(t * 3.0 + p.z * 0.8));
+    }
     foam += smoothstep(0.35, 0.0, vdepth) * smoothstep(0.4, 0.7, fnoise) * 0.6;
     foam = clamp(foam, 0.0, 1.0);
     let foam_col = vec3f(0.92, 0.95, 0.97) * (sun_radiance() * 0.11 * shadow_at(p, vec3f(0.0, 1.0, 0.0)) + vec3f(0.55, 0.62, 0.72));
@@ -674,6 +707,11 @@ fn fs_glass(i: GOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
 }
 
 // ================================================================== waterfall curtains
+// Aerated white-water body of the falls. With the FluidFlux systems active this
+// layer is drawn over the library's glassy nappe: it is fully clear at the lip
+// (so the green poured-glass crest shows), then the sheet breaks into white
+// aerated ropes with open gaps a few metres down, and boils into a solid white
+// skirt at the foot. Without them (fallback) the same layer is the whole fall.
 @fragment
 fn fs_falls(i: WOut2) -> @location(0) vec4f {
     let p = i.world;
@@ -684,30 +722,39 @@ fn fs_falls(i: WOut2) -> @location(0) vec4f {
     let side = i.extra.y;
     let v = normalize(g.cam_pos.xyz - p);
     let speed = 2.6 + sqrt(2.0 * 9.81 * max(fall, 0.0));
-    // streaks in metres: fine vertical strands that stretch with speed
+    // advect with the water: features keep their metre length as the sheet accelerates
     let xm = u * width + i.aux * 13.0;
-    let s1 = fbm2(vec2f(xm * 2.4, fall * 0.22 - t * speed * 0.22), 4);
-    let s2 = fbm2(vec2f(xm * 6.5 + 5.0, fall * 0.5 - t * speed * 0.5), 3);
-    let strands = s1 * 0.7 + s2 * 0.45;
-    // ragged, wandering edges and gaps; the sheet breaks into ropes lower down
-    let wob = (fbm2(vec2f(fall * 0.08 - t * 0.3, i.aux * 7.0), 3) - 0.5) * 0.3;
-    let uu = u + wob * smoothstep(0.0, 6.0, fall);
-    let edges = smoothstep(0.0, 0.14, uu) * smoothstep(1.0, 0.86, uu);
-    let ropes = smoothstep(0.25, 0.6, fbm2(vec2f(xm * 0.45, fall * 0.03 - t * 0.15), 3));
-    let aer = smoothstep(0.0, mix(16.0, 7.0, side), fall);
-    // clear glassy green at the lip, white aerated water below
-    var dens = smoothstep(0.25, 0.75, strands);
-    dens = mix(dens * 0.35 + 0.10, dens * 0.9 + 0.22, aer);
-    dens *= edges * mix(1.0, mix(0.35, 1.0, ropes), aer);
-    // spray halo at the bottom third
-    let lower = smoothstep(0.55, 1.0, i.tt);
-    let sh = shadow_at(p, normalize(i.normal));
-    let fwd = pow(clamp(dot(-v, sun_dir()), 0.0, 1.0), 4.0);
-    let lit = sun_radiance() * 0.14 * (0.35 + 0.65 * sh) * (0.75 + 0.8 * fwd) + vec3f(0.62, 0.72, 0.84) * 0.9;
+    let birth = t - sqrt(2.0 * max(fall, 0.0) / 9.81);
+    // ropes: 0.6-1.6 m wide columns that wander slowly and split lower down
+    let wob = (fbm2(vec2f(fall * 0.05 - t * 0.2, i.aux * 7.0 + xm * 0.05), 3) - 0.5) * 1.6;
+    let rope = fbm2(vec2f((xm + wob) * 0.85, birth * 0.35), 4);
+    let strand = fbm2(vec2f((xm + wob) * 4.2 + 5.0, birth * 1.6 + fall * 0.07), 3);
+    let clump = fbm2(vec2f(xm * 1.7 + 11.0, birth * 2.4 + fall * 0.16), 3);
+    // ragged edges that fray outward
+    let uu = u + (fbm2(vec2f(fall * 0.09 - t * 0.35, i.aux * 3.0), 3) - 0.5) * 0.25 * smoothstep(0.0, 8.0, fall);
+    let edges = smoothstep(0.0, 0.10, uu) * smoothstep(1.0, 0.90, uu);
+    // aeration: clear glass at the lip, white within a few metres, fully white at the foot
+    let aer = smoothstep(mix(1.2, 0.3, side), mix(9.0, 3.5, side), fall);
+    let foot = smoothstep(0.72, 1.0, i.tt);
+    var dens = smoothstep(0.40, 0.54, rope * 0.6 + strand * 0.4 + 0.06 * aer);
+    dens = max(dens, smoothstep(0.55, 0.72, clump) * 0.8);
+    // gaps open up mid-fall, close again in the boiling skirt
+    let gaps = mix(1.0, smoothstep(0.33, 0.43, rope), smoothstep(4.0, 14.0, fall) * (1.0 - foot));
+    // a thin translucent veil of spray always fills between the ropes
+    dens = clamp(mix(0.42 * smoothstep(0.25, 0.4, rope), 1.0, dens * gaps) + foot * 0.55 * smoothstep(0.3, 0.6, clump + 0.15), 0.0, 1.0);
+    // lighting: multiple-scattering white water, shadowed and self-shadowed in the gaps
     let nrm = normalize(i.normal);
-    let glass = sky_reflect(reflect(-v, nrm)) * 0.3 + vec3f(0.05, 0.12, 0.10);
-    let col = mix(glass, lit * vec3f(0.96, 0.99, 1.0), clamp(aer * 0.7 + dens, 0.0, 1.0));
-    let a = clamp(dens * (0.7 + 0.3 * aer) + 0.10 * edges * (1.0 - aer) + 0.15 * lower * edges, 0.0, 0.97);
+    let sh = shadow_at(p, nrm);
+    let ndl = clamp(dot(nrm, sun_dir()) * 0.6 + 0.4, 0.0, 1.0);
+    let fwd = pow(clamp(dot(-v, sun_dir()), 0.0, 1.0), 6.0);
+    let thick = 0.55 + 0.45 * strand;
+    let lit = sun_radiance() * 0.15 * ndl * (0.3 + 0.7 * sh) * (0.8 + 0.6 * fwd) * thick
+        + vec3f(0.50, 0.60, 0.72) * (0.75 + 0.25 * strand);
+    // cool blue-grey cores where the water is thickest and least lit
+    let core = vec3f(0.30, 0.40, 0.46) * (0.6 + 0.4 * sh);
+    let col = mix(core, lit, smoothstep(0.15, 0.75, dens * thick + 0.2));
+    let a = clamp(pow(dens, 0.8) * aer * edges * 1.1 + 0.25 * foot * edges, 0.0, 0.97);
+    if (a < 0.004) { discard; }
     return vec4f(apply_fog(col, p) * a, a);
 }
 
@@ -770,7 +817,7 @@ fn fs_mist(i: MOut) -> @location(0) vec4f {
     let r = length(i.uv);
     if (r > 1.0) { discard; }
     let n = fbm2(i.uv * 2.0 + i.seed * 17.0 + g.cam_pos.w * 0.1, 4);
-    var a = (1.0 - smoothstep(0.2, 1.0, r)) * smoothstep(0.25, 0.7, n) * 0.22;
+    var a = (1.0 - smoothstep(0.2, 1.0, r)) * smoothstep(0.25, 0.7, n) * 0.10;
     // soft particles against the scene depth
     let suv = i.pos.xy * g.screen.zw;
     let sd = linear_depth(textureSampleLevel(t_scene_depth, s_clamp, suv, 0));
