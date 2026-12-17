@@ -76,14 +76,12 @@ pub enum FluidParticleKind {
     WaterfallMist = 0,
     /// High-speed ballistic waterfall droplet / plunge spray rebounding off rock & water.
     PlungeSpray = 1,
-    /// Wind-whipped breaking wave spindrift and lacy coastal surf foam aerosol (`M_SplashFlipbook`).
+    /// Wind-whipped breaking wave spindrift and lacy coastal surf foam aerosol.
     SurfFoam = 2,
-    /// Crisp ballistic wading/swimming splash droplets around the player (`M_SplashDrop`).
+    /// Crisp ballistic wading/swimming splash droplets around the player.
     WadeSplash = 3,
-    /// Dense, velocity-stretched aerated waterfall stream filament pouring off a cliff spillway (`M_SplashDrop`).
+    /// Dense, velocity-stretched aerated waterfall stream filament pouring off a cliff spillway.
     WaterfallStream = 4,
-    /// Animated 4x2 crest / impact splash flipbook burst (`M_SplashFlipbook` + `Splash_0`).
-    CrestSpray = 5,
 }
 
 impl FluidParticleKind {
@@ -97,7 +95,6 @@ impl FluidParticleKind {
             2 => Self::SurfFoam,
             3 => Self::WadeSplash,
             4 => Self::WaterfallStream,
-            5 => Self::CrestSpray,
             _ => Self::WaterfallMist,
         }
     }
@@ -568,8 +565,8 @@ impl Default for FluidParticlesConfig {
             wind_velocity: [1.6, 0.15, 0.45],
             curl_frequency: 0.38,
             curl_amplitude: 4.6,
-            mist_drag: 3.0,
-            droplet_drag: 1.5,
+            mist_drag: 2.1,
+            droplet_drag: 0.42,
             water_restitution: 0.32,
             impact_radial_expand: 3.6,
             mist_growth_rate: 0.95,
@@ -1043,9 +1040,7 @@ impl FluidParticlesStats {
                     emitter_mist_sum_xz[e_slot].2 += 1;
                 }
                 FluidParticleKind::PlungeSpray => stats.plunge_spray_count += 1,
-                FluidParticleKind::SurfFoam | FluidParticleKind::CrestSpray => {
-                    stats.surf_foam_count += 1;
-                }
+                FluidParticleKind::SurfFoam => stats.surf_foam_count += 1,
                 FluidParticleKind::WadeSplash => stats.wade_splash_count += 1,
                 FluidParticleKind::WaterfallStream => stats.waterfall_stream_count += 1,
             }
@@ -1214,7 +1209,7 @@ fn spawn_particle_at_emitter_cpu(
         raw_line
     };
     let chute_factor = 0.5 + 0.5 * (line_t * 5.0 * std::f32::consts::PI).cos();
-    let along_offset = if is_waterfall_lip { u4 * 0.65 } else { 0.0 };
+    let along_offset = if is_waterfall_lip { u4 * 0.48 } else { 0.0 };
     let y_jitter = if is_plunge_boil && kind == FluidParticleKind::WaterfallMist {
         0.18 + 2.2 * u_tier * u_tier
     } else if is_plunge_boil {
@@ -1315,24 +1310,24 @@ fn spawn_particle_at_emitter_cpu(
 
     let (base_size, color_alpha) = match kind {
         FluidParticleKind::WaterfallMist => (
-            (emitter.size_life_bias[0] * (1.15 + 1.15 * u2)).clamp(0.42, 1.25),
-            [0.93, 0.96, 1.0, 0.085],
+            (emitter.size_life_bias[0] * (1.35 + 1.25 * u2)).clamp(0.45, 1.35),
+            [0.90, 0.93, 0.96, 0.09],
         ),
         FluidParticleKind::PlungeSpray => (
             (emitter.size_life_bias[0] * 0.68 * (0.75 + 0.65 * u2)).max(0.08),
-            [0.95, 0.98, 1.0, 0.36],
+            [0.92, 0.96, 0.99, 0.34],
         ),
-        FluidParticleKind::SurfFoam | FluidParticleKind::CrestSpray => (
+        FluidParticleKind::SurfFoam => (
             emitter.size_life_bias[0] * (0.85 + 0.65 * u2),
-            [0.95, 0.98, 1.0, 0.42],
+            [0.93, 0.96, 0.99, 0.42],
         ),
         FluidParticleKind::WadeSplash => (
             (emitter.size_life_bias[0] * (0.85 + 0.55 * u2)).max(0.035),
-            [0.93, 0.97, 1.0, 0.42],
+            [0.90, 0.95, 0.99, 0.42],
         ),
         FluidParticleKind::WaterfallStream => (
             (emitter.size_life_bias[0] * (0.85 + 0.65 * u2)).max(0.16),
-            [0.95, 0.98, 1.0, 0.36],
+            [0.92, 0.96, 0.99, 0.36],
         ),
     };
 
@@ -1452,7 +1447,6 @@ const KIND_PLUNGE_SPRAY: u32 = 1u;
 const KIND_SURF_FOAM: u32 = 2u;
 const KIND_WADE_SPLASH: u32 = 3u;
 const KIND_WATERFALL_STREAM: u32 = 4u;
-const KIND_CREST_SPRAY: u32 = 5u;
 
 const EMIT_WATERFALL_CREST: u32 = 0u;
 const EMIT_LEDGE_IMPACT: u32 = 1u;
@@ -1477,13 +1471,6 @@ fn wang_hash(seed_in: u32) -> u32 {
 
 fn rand01(seed: u32) -> f32 {
     return f32(seed & 16777215u) / 16777216.0;
-}
-
-fn mist_alpha_curve(age_norm: f32) -> f32 {
-    let fade_in = smoothstep(0.0, 0.16, age_norm);
-    let mid_dip = mix(1.0, 0.95, smoothstep(0.16, 0.50, age_norm));
-    let fade_out = 1.0 - smoothstep(0.50, 1.0, age_norm);
-    return fade_in * mid_dip * fade_out;
 }
 
 fn safe_normalize_wgsl(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
@@ -1621,7 +1608,7 @@ fn respawn_particle(idx: u32, old_seed: u32) -> FluidParticle {
         is_waterfall_lip
     );
     let chute_factor = 0.5 + 0.5 * cos(line_t * 5.0 * PI);
-    let along_offset = select(0.0, u4 * 0.65, is_waterfall_lip);
+    let along_offset = select(0.0, u4 * 0.48, is_waterfall_lip);
     let y_jitter = select(
         select((u4 - 0.5) * 0.25, 0.05 + 0.45 * u4, is_plunge_boil),
         0.18 + 2.2 * u_tier * u_tier,
@@ -1704,22 +1691,22 @@ fn respawn_particle(idx: u32, old_seed: u32) -> FluidParticle {
     let life_ms = clamp(u32(round(life_s * 1000.0)), 50u, 65000u);
 
     var size_m = max(em.size_life_bias.x, 0.02);
-    var col = vec4<f32>(0.95, 0.98, 1.0, 0.36);
+    var col = vec4<f32>(0.92, 0.96, 0.99, 0.36);
     if (kind == KIND_MIST) {
-        size_m = clamp(em.size_life_bias.x * (1.15 + 1.15 * u2), 0.42, 1.25);
-        col = vec4<f32>(0.93, 0.96, 1.0, 0.085);
+        size_m = clamp(em.size_life_bias.x * (1.35 + 1.25 * u2), 0.45, 1.35);
+        col = vec4<f32>(0.90, 0.93, 0.96, 0.09);
     } else if (kind == KIND_PLUNGE_SPRAY) {
         size_m = max(em.size_life_bias.x * 0.68 * (0.75 + 0.65 * u2), 0.08);
-        col = vec4<f32>(0.95, 0.98, 1.0, 0.36);
-    } else if (kind == KIND_SURF_FOAM || kind == KIND_CREST_SPRAY) {
+        col = vec4<f32>(0.92, 0.96, 0.99, 0.34);
+    } else if (kind == KIND_SURF_FOAM) {
         size_m = em.size_life_bias.x * (0.85 + 0.65 * u2);
-        col = vec4<f32>(0.95, 0.98, 1.0, 0.40);
+        col = vec4<f32>(0.93, 0.96, 0.99, 0.24);
     } else if (kind == KIND_WATERFALL_STREAM) {
         size_m = max(em.size_life_bias.x * (0.85 + 0.65 * u2), 0.16);
-        col = vec4<f32>(0.95, 0.98, 1.0, 0.36);
+        col = vec4<f32>(0.92, 0.96, 0.99, 0.36);
     } else {
         size_m = max(em.size_life_bias.x * (0.85 + 0.55 * u2), 0.035);
-        col = vec4<f32>(0.93, 0.97, 1.0, 0.42);
+        col = vec4<f32>(0.90, 0.95, 0.99, 0.42);
     }
 
     return FluidParticle(
@@ -1743,149 +1730,6 @@ fn swe_cell_idx(ix: i32, iy: i32, w: u32, h: u32) -> u32 {
     return min(cy * w + cx, safe_max);
 }
 
-fn spawn_swe_cell_particle(
-    ix: i32,
-    iy: i32,
-    ic: u32,
-    seed_in: u32,
-    grad_u: f32,
-    grad_v: f32,
-    slope: f32,
-    is_steep_chute: bool,
-    swe_w: u32,
-    swe_h: u32,
-    u_along_neg_z: bool,
-    origin_x: f32,
-    origin_z: f32,
-    size_x: f32,
-    size_z: f32,
-    top_y_m: f32,
-) -> SweRespawnResult {
-    let st = swe_vel_state[ic];
-    let h_cm = st.z;
-    let g_c = swe_ground_cm[ic];
-
-    let s1 = wang_hash(seed_in ^ 2654435761u);
-    let s2 = wang_hash(s1 ^ 2246822519u);
-    let s3 = wang_hash(s2 ^ 3266489917u);
-    let s4 = wang_hash(s3 ^ 668265263u);
-    let s5 = wang_hash(s4 ^ 2769398195u);
-
-    let u1 = rand01(s1);
-    let u2 = rand01(s2);
-    let u3 = rand01(s3);
-    let u4 = rand01(s4);
-    let u5 = rand01(s5);
-
-    let u_coord = (f32(ix) + u1) / f32(swe_w);
-    let v_coord = (f32(iy) + u2) / f32(swe_h);
-    let fp_x = select(
-        origin_x + (u_coord - 0.5) * size_x,
-        origin_x + (v_coord - 0.5) * size_x,
-        u_along_neg_z,
-    );
-    let fp_z = select(
-        origin_z + (v_coord - 0.5) * size_z,
-        origin_z + (0.5 - u_coord) * size_z,
-        u_along_neg_z,
-    );
-    let world_y = top_y_m - g_c * 0.01 + max(h_cm, 0.0) * 0.01;
-    let spawn_pos = vec3<f32>(fp_x, world_y + 0.04 + 0.14 * u3, fp_z);
-
-    let raw_flow_xz = select(vec2<f32>(st.x, st.y), vec2<f32>(st.y, -st.x), u_along_neg_z);
-    let raw_down_xz = select(vec2<f32>(grad_u, grad_v), vec2<f32>(grad_v, -grad_u), u_along_neg_z);
-    let flow_len = length(raw_flow_xz);
-    let flow_xz = select(
-        vec2<f32>(0.0),
-        raw_flow_xz * (min(flow_len, 16.0) / max(flow_len, 1e-4)),
-        flow_len > 1e-4,
-    );
-    let down_len = length(raw_down_xz);
-    let down_dir = select(
-        vec2<f32>(0.0),
-        raw_down_xz / max(down_len, 1e-4),
-        down_len > 1e-4,
-    );
-
-    let s_kind = wang_hash(s5 ^ 3735928559u);
-    let u_kind = rand01(s_kind);
-    let angle = u4 * TAU;
-    let curl_kick = curl_noise_octave(spawn_pos, u.wind_curl.w, u.sim_params.y) * 0.45;
-
-    var kind = KIND_PLUNGE_SPRAY;
-    var size_m = 0.14 + 0.18 * u4;
-    var col = vec4<f32>(0.95, 0.98, 1.0, 0.40);
-    var life_s = 0.55 + 0.60 * u5;
-    var spawn_vel = vec3<f32>(0.0);
-
-    if (is_steep_chute) {
-        // Steep waterfall chute: 70% high-speed falling PlungeSpray threads (M_SplashDrop,
-        // 8..18 m/s downward + 1.5..3.2 m/s outward kick, radius 0.14..0.32 m, life 0.55..1.15 s)
-        // and 30% airy backlit WaterfallMist plumes (M_WaterSplash, radius 0.45..1.10 m,
-        // life 1.0..1.8 s).
-        let out_kick = 1.5 + 1.7 * u4;
-        if (u_kind < 0.70) {
-            kind = KIND_PLUNGE_SPRAY;
-            let down_spd = 8.0 + 10.0 * u3;
-            spawn_vel = vec3<f32>(
-                flow_xz.x * 0.35 + down_dir.x * out_kick + cos(angle) * 0.65,
-                -down_spd,
-                flow_xz.y * 0.35 + down_dir.y * out_kick + sin(angle) * 0.65,
-            ) + curl_kick;
-            size_m = 0.14 + 0.18 * u4;
-            col = vec4<f32>(0.95, 0.98, 1.0, 0.40);
-            life_s = 0.55 + 0.60 * u5;
-        } else {
-            kind = KIND_MIST;
-            spawn_vel = vec3<f32>(
-                flow_xz.x * 0.35 + down_dir.x * out_kick + cos(angle) * 0.85,
-                -1.35 + 2.25 * u3,
-                flow_xz.y * 0.35 + down_dir.y * out_kick + sin(angle) * 0.85,
-            ) + curl_kick * 1.3;
-            size_m = 0.45 + 0.65 * u4;
-            col = vec4<f32>(0.93, 0.96, 1.0, 0.08);
-            life_s = 1.0 + 0.8 * u5;
-        }
-    } else {
-        // Fast river drops & rapids: frothy aerated SurfFoam spray wisps + directional PlungeSpray streaks.
-        let spread_r = 0.55 + 1.10 * u5;
-        let up_vel = 0.55 + 1.65 * u3 + 0.20 * min(flow_len, 10.0);
-        spawn_vel = vec3<f32>(
-            flow_xz.x * 0.75 + cos(angle) * spread_r,
-            up_vel,
-            flow_xz.y * 0.75 + sin(angle) * spread_r,
-        ) + curl_kick;
-        if (u_kind < 0.74) {
-            let use_surf = (st.w > 0.22) || (slope > 0.14) || (u_kind >= 0.34);
-            kind = select(KIND_PLUNGE_SPRAY, KIND_SURF_FOAM, use_surf);
-            size_m = select(0.14 + 0.14 * u4, 0.16 + 0.16 * u4, kind == KIND_SURF_FOAM);
-            col = vec4<f32>(0.95, 0.98, 1.0, select(0.38, 0.42, kind == KIND_SURF_FOAM));
-            life_s = 0.50 + 0.55 * u5;
-        } else {
-            kind = KIND_MIST;
-            size_m = 0.40 + 0.48 * u4;
-            col = vec4<f32>(0.93, 0.96, 1.0, 0.075);
-            life_s = 0.95 + 0.75 * u5;
-        }
-    }
-    let sv_len = length(spawn_vel);
-    if (sv_len > 30.0) {
-        spawn_vel = spawn_vel * (30.0 / sv_len);
-    }
-    let life_ms = clamp(u32(round(life_s * 1000.0)), 100u, 65000u);
-
-    return SweRespawnResult(
-        FluidParticle(
-            vec4<f32>(spawn_pos, 0.0),
-            vec4<f32>(spawn_vel, size_m),
-            col,
-            vec4<u32>(kind, 0u, s5, life_ms | FLAG_ALIVE),
-        ),
-        1u,
-        s5,
-    );
-}
-
 fn try_respawn_from_swe(idx: u32, old_seed: u32) -> SweRespawnResult {
     let swe_w = max(swe_u.dims_flags.x, 1u);
     let swe_h = max(swe_u.dims_flags.y, 1u);
@@ -1898,8 +1742,6 @@ fn try_respawn_from_swe(idx: u32, old_seed: u32) -> SweRespawnResult {
     let top_y_m = swe_u.params.x;
     let slope_thresh = swe_u.params.y;
     let speed_thresh = swe_u.params.z;
-    let chute_slope_min = min(slope_thresh, 0.25);
-    let chute_speed_min = min(speed_thresh, 1.8);
 
     let du_m = select(size_x / f32(swe_w), size_z / f32(swe_w), u_along_neg_z);
     let dv_m = select(size_z / f32(swe_h), size_x / f32(swe_h), u_along_neg_z);
@@ -1907,15 +1749,8 @@ fn try_respawn_from_swe(idx: u32, old_seed: u32) -> SweRespawnResult {
     let inv_2dv = 0.01 / max(2.0 * dv_m, 1e-4);
 
     var s = wang_hash(old_seed ^ (idx * 1664525u + u.counts.z * 1013904223u));
-    var has_fallback = false;
-    var fb_ix: i32 = 0;
-    var fb_iy: i32 = 0;
-    var fb_ic: u32 = 0u;
-    var fb_s: u32 = 0u;
-    var fb_grad = vec2<f32>(0.0);
-    var fb_slope: f32 = 0.0;
 
-    for (var attempt = 0u; attempt < 72u; attempt = attempt + 1u) {
+    for (var attempt = 0u; attempt < 48u; attempt = attempt + 1u) {
         s = wang_hash(s ^ (attempt * 2654435761u + 374761393u));
         let cell_pick = s % total_cells;
         let ix = i32(cell_pick % swe_w);
@@ -1923,7 +1758,7 @@ fn try_respawn_from_swe(idx: u32, old_seed: u32) -> SweRespawnResult {
         let ic = swe_cell_idx(ix, iy, swe_w, swe_h);
         let st = swe_vel_state[ic];
         let h_cm = st.z;
-        if (h_cm <= 0.8) {
+        if (h_cm <= 2.0) {
             continue;
         }
 
@@ -1934,76 +1769,118 @@ fn try_respawn_from_swe(idx: u32, old_seed: u32) -> SweRespawnResult {
         let ib = swe_cell_idx(ix, iy + 1, swe_w, swe_h);
         // Compute WATER SURFACE slope (h - g), NOT underwater seabed slope!
         // Calm flat lake water over submerged boulders has surface slope ~ 0 (zero phantom lake mist dots!),
-        // while steep waterfall chutes & cliff lips have steep surface slope (> 0.25) and flow speed (> 1.8 m/s).
+        // while steep waterfall chutes & cliff lips have large surface slope (> 1.5)!
         let hl = swe_vel_state[il].z;
         let hr = swe_vel_state[ir].z;
         let ht = swe_vel_state[it].z;
         let hb = swe_vel_state[ib].z;
         let s_c = h_cm - g_c;
-        let s_l = select(s_c, hl - swe_ground_cm[il], hl > 0.8);
-        let s_r = select(s_c, hr - swe_ground_cm[ir], hr > 0.8);
-        let s_t = select(s_c, ht - swe_ground_cm[it], ht > 0.8);
-        let s_b = select(s_c, hb - swe_ground_cm[ib], hb > 0.8);
+        let s_l = select(s_c, hl - swe_ground_cm[il], hl > 2.0);
+        let s_r = select(s_c, hr - swe_ground_cm[ir], hr > 2.0);
+        let s_t = select(s_c, ht - swe_ground_cm[it], ht > 2.0);
+        let s_b = select(s_c, hb - swe_ground_cm[ib], hb > 2.0);
 
         let grad_u = (s_l - s_r) * inv_2du;
         let grad_v = (s_t - s_b) * inv_2dv;
         let slope = length(vec2<f32>(grad_u, grad_v));
         let speed = length(st.xy);
 
-        let is_steep_chute = (slope > chute_slope_min && speed > chute_speed_min) || (slope > slope_thresh);
-        if (is_steep_chute) {
-            return spawn_swe_cell_particle(
-                ix,
-                iy,
-                ic,
-                s,
-                grad_u,
-                grad_v,
-                slope,
-                true,
-                swe_w,
-                swe_h,
+        if (slope > slope_thresh || speed > speed_thresh) {
+            let s1 = wang_hash(s ^ 2654435761u);
+            let s2 = wang_hash(s1 ^ 2246822519u);
+            let s3 = wang_hash(s2 ^ 3266489917u);
+            let s4 = wang_hash(s3 ^ 668265263u);
+            let s5 = wang_hash(s4 ^ 2769398195u);
+
+            let u1 = rand01(s1);
+            let u2 = rand01(s2);
+            let u3 = rand01(s3);
+            let u4 = rand01(s4);
+            let u5 = rand01(s5);
+
+            let u_coord = (f32(ix) + u1) / f32(swe_w);
+            let v_coord = (f32(iy) + u2) / f32(swe_h);
+            let fp_x = select(
+                origin_x + (u_coord - 0.5) * size_x,
+                origin_x + (v_coord - 0.5) * size_x,
                 u_along_neg_z,
-                origin_x,
-                origin_z,
-                size_x,
-                size_z,
-                top_y_m,
+            );
+            let fp_z = select(
+                origin_z + (v_coord - 0.5) * size_z,
+                origin_z + (0.5 - u_coord) * size_z,
+                u_along_neg_z,
+            );
+            let world_y = top_y_m - g_c * 0.01 + max(h_cm, 0.0) * 0.01;
+            let spawn_pos = vec3<f32>(fp_x, world_y + 0.05 + 0.14 * u3, fp_z);
+
+            let raw_flow_xz = select(vec2<f32>(st.x, st.y), vec2<f32>(st.y, -st.x), u_along_neg_z);
+            let raw_down_xz = select(vec2<f32>(grad_u, grad_v), vec2<f32>(grad_v, -grad_u), u_along_neg_z);
+            let flow_len = length(raw_flow_xz);
+            let flow_xz = select(
+                vec2<f32>(0.0),
+                raw_flow_xz * (min(flow_len, 16.0) / max(flow_len, 1e-4)),
+                flow_len > 1e-4,
+            );
+            let down_len = length(raw_down_xz);
+            let down_dir = select(
+                vec2<f32>(0.0),
+                raw_down_xz / max(down_len, 1e-4),
+                down_len > 1e-4,
+            );
+
+            let angle = u4 * TAU;
+            let slope_boost = clamp(slope, 0.0, 3.5);
+            let spread_r = (0.75 + 1.65 * u5) + slope_boost * 0.65;
+            let curl_kick = curl_noise_octave(spawn_pos, u.wind_curl.w, u.sim_params.y) * 0.55;
+            let up_vel = 1.10 + 2.35 * u3 + 0.32 * min(flow_len, 10.0) + 0.42 * slope_boost;
+            var spawn_vel = vec3<f32>(
+                flow_xz.x * 0.78 + down_dir.x * (1.05 + 1.30 * slope_boost) + cos(angle) * spread_r,
+                up_vel,
+                flow_xz.y * 0.78 + down_dir.y * (1.05 + 1.30 * slope_boost) + sin(angle) * spread_r,
+            ) + curl_kick;
+            let sv_len = length(spawn_vel);
+            if (sv_len > 30.0) {
+                spawn_vel = spawn_vel * (30.0 / sv_len);
+            }
+
+            var kind = KIND_PLUNGE_SPRAY;
+            var size_m = 0.14 + 0.14 * u4;
+            var col = vec4<f32>(0.92, 0.96, 0.99, 0.34);
+            var life_s = 1.4 + 1.8 * u5;
+            if (u5 < 0.36 || st.w > 0.65) {
+                kind = KIND_MIST;
+                size_m = 0.55 + 0.65 * u4;
+                col = vec4<f32>(0.90, 0.93, 0.96, 0.09);
+                life_s = 2.0 + 2.6 * u3;
+                spawn_vel.y = max(spawn_vel.y, 1.4 + 2.2 * u3);
+            } else if (slope > slope_thresh * 1.35 && u5 < 0.72) {
+                // Chute droplets leave with the sheet (flow + downslope, no radial burst or upward kick) and
+                // then free-fall, so the renderer stretches them into the falling streaks of the oracle.
+                kind = KIND_WATERFALL_STREAM;
+                size_m = 0.18 + 0.16 * u4;
+                col = vec4<f32>(0.92, 0.96, 0.99, 0.36);
+                life_s = 1.8 + 2.0 * u3;
+                let sheet_xz = flow_xz * 0.78 + down_dir * (1.05 + 1.30 * slope_boost);
+                // The sheet runs down the chute face: vertical speed = horizontal speed x bed slope.
+                spawn_vel = vec3<f32>(
+                    sheet_xz.x,
+                    -max(length(sheet_xz) * min(slope, 5.0) * 0.8, 0.5 + 1.5 * u3),
+                    sheet_xz.y,
+                );
+            }
+            let life_ms = clamp(u32(round(life_s * 1000.0)), 100u, 65000u);
+
+            return SweRespawnResult(
+                FluidParticle(
+                    vec4<f32>(spawn_pos, 0.0),
+                    vec4<f32>(spawn_vel, size_m),
+                    col,
+                    vec4<u32>(kind, 0u, s5, life_ms | FLAG_ALIVE),
+                ),
+                1u,
+                s5,
             );
         }
-
-        let is_fast_rapids = (speed > speed_thresh)
-            || (speed > min(speed_thresh, 2.2) && slope > 0.08 && st.w > 0.22);
-        if (is_fast_rapids && !has_fallback) {
-            has_fallback = true;
-            fb_ix = ix;
-            fb_iy = iy;
-            fb_ic = ic;
-            fb_s = s;
-            fb_grad = vec2<f32>(grad_u, grad_v);
-            fb_slope = slope;
-        }
-    }
-
-    if (has_fallback) {
-        return spawn_swe_cell_particle(
-            fb_ix,
-            fb_iy,
-            fb_ic,
-            fb_s,
-            fb_grad.x,
-            fb_grad.y,
-            fb_slope,
-            false,
-            swe_w,
-            swe_h,
-            u_along_neg_z,
-            origin_x,
-            origin_z,
-            size_x,
-            size_z,
-            top_y_m,
-        );
     }
 
     return SweRespawnResult(
@@ -2098,7 +1975,7 @@ fn cs_step_fluid_particles(
             // 1. Divergence-free 3D curl turbulence (2-octave on mist/foam, 1-octave on droplets/streams) + buoyancy.
             var curl_raw = vec3<f32>(0.0);
             if (curl_amp > 1e-5) {
-                if (kind == KIND_MIST || kind == KIND_SURF_FOAM || kind == KIND_CREST_SPRAY) {
+                if (kind == KIND_MIST || kind == KIND_SURF_FOAM) {
                     curl_raw = curl_noise_3d(pos, curl_freq, elapsed_t);
                 } else {
                     curl_raw = curl_noise_octave(pos, curl_freq, elapsed_t);
@@ -2108,33 +1985,33 @@ fn cs_step_fluid_particles(
             var drag_rate = droplet_drag;
 
             if (kind == KIND_MIST) {
-                // Layered buoyant waterfall mist (M_WaterSplash / NS_FluxSplashArea FluidDrag = 3.0):
-                // staggered convective lift carries plumes 0.5..9.0 m upward & outward with curl eddies.
+                // Layered buoyant waterfall mist: staggered convective lift carries plumes 0.5..9.0 m
+                // upward and radially outward with curl eddies instead of pooling on a flat bar.
                 let h_above = max(pos.y - water_y, 0.0);
                 let target_h = 0.65 + 8.35 * pow(mist_tier, 1.15);
-                let lift_base = max(mist_updraft, 2.50);
+                let lift_base = max(mist_updraft, 1.35);
                 let height_gate = 1.0 - smoothstep(target_h * 0.50, target_h, h_above);
                 let over_cap = smoothstep(target_h * 0.82, target_h + 0.9, h_above);
                 let over_cap_sink = over_cap * 2.2;
-                let updraft_acc = lift_base * (0.45 + 1.75 * mist_tier) * height_gate * (1.0 - age_norm * 0.40)
+                let updraft_acc = lift_base * (0.42 + 1.45 * mist_tier) * height_gate * (1.0 - age_norm * 0.45)
                     - over_cap_sink;
-                let mist_curl = max(curl_amp, 2.8) * (1.15 + 0.55 * mist_tier);
+                let mist_curl = max(curl_amp, 2.8) * (1.10 + 0.50 * mist_tier);
                 let damped_curl = vec3<f32>(curl_raw.x, curl_raw.y * (1.0 - over_cap), curl_raw.z);
                 acc = vec3<f32>(0.0, updraft_acc, 0.0) + damped_curl * mist_curl;
-                drag_rate = clamp(mist_drag, 0.1, 4.0) * (0.85 + 0.35 * (1.0 - mist_tier) + 1.5 * over_cap);
+                drag_rate = min(mist_drag, 1.65) * (0.85 + 0.35 * (1.0 - mist_tier) + 1.5 * over_cap);
             } else if (kind == KIND_WATERFALL_STREAM) {
-                acc = vec3<f32>(0.0, gravity, 0.0) + curl_raw * (curl_amp * 0.18);
-                drag_rate = droplet_drag * 0.45;
+                acc = vec3<f32>(0.0, gravity, 0.0) + curl_raw * (curl_amp * 0.28);
+                drag_rate = droplet_drag * 0.55;
             } else if (kind == KIND_PLUNGE_SPRAY) {
-                acc = vec3<f32>(0.0, gravity, 0.0) + curl_raw * (curl_amp * 0.16);
+                acc = vec3<f32>(0.0, gravity, 0.0) + curl_raw * (curl_amp * 0.36);
                 drag_rate = droplet_drag;
-            } else if (kind == KIND_SURF_FOAM || kind == KIND_CREST_SPRAY) {
+            } else if (kind == KIND_SURF_FOAM) {
                 acc = vec3<f32>(0.0, gravity * 0.72, 0.0) + curl_raw * (curl_amp * 0.62);
                 drag_rate = mix(droplet_drag, mist_drag, 0.45);
             } else {
                 // KIND_WADE_SPLASH
-                acc = vec3<f32>(0.0, gravity, 0.0) + curl_raw * (curl_amp * 0.12);
-                drag_rate = droplet_drag;
+                acc = vec3<f32>(0.0, gravity, 0.0) + curl_raw * (curl_amp * 0.18);
+                drag_rate = droplet_drag * 0.85;
             }
 
             // 2. Analytic exponential aerodynamic drag relative to ambient wind field + optional SWE drift.
@@ -2182,11 +2059,7 @@ fn cs_step_fluid_particles(
                     }
                 }
             }
-            let wind_coupling = select(
-                0.22,
-                1.0,
-                kind == KIND_MIST || kind == KIND_SURF_FOAM || kind == KIND_CREST_SPRAY,
-            );
+            let wind_coupling = select(0.25, 1.0, kind == KIND_MIST || kind == KIND_SURF_FOAM);
             let target_air = wind * wind_coupling;
             let rel_vel = vel - target_air;
             vel = target_air + rel_vel * exp(-drag_rate * dt) + acc * dt;
@@ -2355,8 +2228,8 @@ fn cs_step_fluid_particles(
                             vel.z = vel.z * 0.25 + radial_xz.y * radial_spd;
                             vel.y = 1.4 + 4.4 * mist_tier + min(impact_vy * 0.15, 2.2);
                             pos.y = water_y + 0.12 + 0.35 * mist_tier;
-                            size_m = clamp(0.55 + 0.50 * u_jit2, 0.45, target_mist_max);
-                            p.color_alpha = vec4<f32>(0.93, 0.96, 1.0, 0.12);
+                            size_m = clamp(0.68 + 0.58 * u_jit2, 0.50, target_mist_max);
+                            p.color_alpha = vec4<f32>(0.90, 0.93, 0.96, 0.14);
                             new_age = min(new_age, max_life_s * (0.20 + 0.25 * mist_tier));
                         } else {
                             // Rebound as frothy radial whitewater crown spray veils!
@@ -2382,7 +2255,7 @@ fn cs_step_fluid_particles(
                         vel.x = vel.x * 0.72 + radial_xz.x * impact_radial_expand * 0.75;
                         vel.z = vel.z * 0.72 + radial_xz.y * impact_radial_expand * 0.75;
                         size_m = clamp(size_m + 0.04 * dt, 0.08, 0.36);
-                    } else if (kind == KIND_SURF_FOAM || kind == KIND_CREST_SPRAY) {
+                    } else if (kind == KIND_SURF_FOAM) {
                         vel.y = impact_vy * restitution * 0.25;
                         vel.x = vel.x * 0.85 + radial_xz.x * impact_radial_expand * 0.55;
                         vel.z = vel.z * 0.85 + radial_xz.y * impact_radial_expand * 0.55;
@@ -2398,29 +2271,30 @@ fn cs_step_fluid_particles(
             let final_age_norm = clamp(new_age / max_life_s, 0.0, 1.0);
             var alpha = p.color_alpha.w;
             if (kind == KIND_MIST) {
-                let target_max_r = max(mist_max_radius, 1.25);
+                let target_max_r = max(mist_max_radius, 1.65);
                 let growth_r = max(mist_growth_rate, 0.42);
                 size_m = min(size_m + growth_r * dt, target_max_r);
-                let curve = mist_alpha_curve(final_age_norm);
-                let wisp_alpha = 0.055 + 0.032 * (1.0 - mist_tier);
-                alpha = clamp(curve * wisp_alpha, 0.0, 0.095);
-                p.color_alpha.x = 0.93;
-                p.color_alpha.y = 0.96;
-                p.color_alpha.z = 1.0;
+                let fade_in = smoothstep(0.0, 0.16, final_age_norm);
+                let fade_out = 1.0 - smoothstep(0.36, 1.0, final_age_norm);
+                let wisp_alpha = 0.065 + 0.035 * (1.0 - mist_tier);
+                alpha = clamp(fade_in * fade_out * wisp_alpha, 0.0, 0.11);
+                p.color_alpha.x = 0.90;
+                p.color_alpha.y = 0.93;
+                p.color_alpha.z = 0.96;
             } else if (kind == KIND_WATERFALL_STREAM) {
-                size_m = clamp(size_m + 0.04 * dt, 0.14, 0.42);
-                let fade_in = smoothstep(0.0, 0.05, final_age_norm);
-                let fade_out = 1.0 - smoothstep(0.70, 1.0, final_age_norm);
-                alpha = clamp(fade_in * fade_out * 0.40, 0.0, 0.44);
-            } else if (kind == KIND_PLUNGE_SPRAY) {
-                size_m = clamp(size_m + 0.02 * dt, 0.08, 0.36);
+                size_m = clamp(size_m + 0.08 * dt, 0.14, 0.48);
                 let fade_in = smoothstep(0.0, 0.06, final_age_norm);
-                let fade_out = 1.0 - smoothstep(0.68, 1.0, final_age_norm);
-                alpha = clamp(fade_in * fade_out * 0.38, 0.0, 0.42);
-            } else if (kind == KIND_SURF_FOAM || kind == KIND_CREST_SPRAY) {
-                size_m = clamp(size_m + 0.04 * dt, 0.08, 0.36);
+                let fade_out = 1.0 - smoothstep(0.70, 1.0, final_age_norm);
+                alpha = clamp(fade_in * fade_out * 0.38, 0.0, 0.44);
+            } else if (kind == KIND_PLUNGE_SPRAY) {
+                size_m = clamp(size_m + 0.06 * dt, 0.09, 0.42);
                 let fade_in = smoothstep(0.0, 0.08, final_age_norm);
-                let fade_out = 1.0 - smoothstep(0.48, 1.0, final_age_norm);
+                let fade_out = 1.0 - smoothstep(0.55, 1.0, final_age_norm);
+                alpha = clamp(fade_in * fade_out * 0.28, 0.0, 0.34);
+            } else if (kind == KIND_SURF_FOAM) {
+                size_m = min(size_m + 0.26 * dt, 1.35);
+                let fade_in = smoothstep(0.0, 0.10, final_age_norm);
+                let fade_out = 1.0 - smoothstep(0.50, 1.0, final_age_norm);
                 alpha = clamp(fade_in * fade_out * 0.48, 0.0, 0.56);
             } else {
                 size_m = max(size_m * (1.0 - 0.05 * dt), 0.03);
@@ -2575,7 +2449,6 @@ const KIND_PLUNGE_SPRAY: u32 = 1u;
 const KIND_SURF_FOAM: u32 = 2u;
 const KIND_WADE_SPLASH: u32 = 3u;
 const KIND_WATERFALL_STREAM: u32 = 4u;
-const KIND_CREST_SPRAY: u32 = 5u;
 
 const FLAG_ALIVE: u32 = 131072u; // 1 << 17
 const LIFE_MS_MASK: u32 = 65535u; // 0xFFFF
@@ -2643,13 +2516,6 @@ fn safe_normalize(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
         return v * inverseSqrt(len_sq);
     }
     return fallback;
-}
-
-fn mist_alpha_curve_render(age_norm: f32) -> f32 {
-    let fade_in = smoothstep(0.0, 0.16, age_norm);
-    let mid_dip = mix(1.0, 0.95, smoothstep(0.16, 0.50, age_norm));
-    let fade_out = 1.0 - smoothstep(0.50, 1.0, age_norm);
-    return fade_in * mid_dip * fade_out;
 }
 
 fn hg_phase(cos_theta: f32, g: f32) -> f32 {
@@ -2772,76 +2638,63 @@ fn vs_fluid_particle(
         quad.x * s_rot + quad.y * c_rot,
     );
 
-    // Project 3D velocity onto camera plane for UE 5.9 Drops_0 ScaleSpriteSizeBySpeed.
+    // Project 3D velocity onto camera plane for NS_FluxSplashArea velocity-stretched falling plumes.
     let vx = dot(vel, cam_right);
     let vy = dot(vel, cam_up);
     let vel_2d = vec2<f32>(vx, vy);
     let speed_2d = length(vel_2d);
     let speed_3d = length(vel);
     let proj_ratio = clamp(speed_2d / max(speed_3d, 0.01), 0.0, 1.0);
-    let speed_t = smoothstep(1.2, 10.5, speed_3d);
-    let proj_t = smoothstep(0.05, 0.34, proj_ratio);
+    let speed_t = smoothstep(2.5, 11.0, speed_3d);
+    let proj_t = smoothstep(0.08, 0.46, proj_ratio);
+    let fall_t = smoothstep(0.35, -2.2, vel.y);
+
+    // M_WaterSplash lifetime expansion for rising mist & water-level surf foam (balanced screen overdraw).
+    let life_expand = 0.72 + 0.85 * age_norm;
 
     var axis_x = cam_right * c_rot + cam_up * s_rot;
     var axis_y = -cam_right * s_rot + cam_up * c_rot;
     var half_w = size_m;
     var half_h = size_m;
     var stretch_factor = 0.0;
-    var life_curve = mist_alpha_curve_render(age_norm);
-    let op_var = rand01_render(seed ^ 192837465u);
-    var base_op = mix(0.038, 0.064, op_var);
 
     if (kind == KIND_MIST) {
-        // Mode 1: M_WaterSplash / NS_FluxSplashArea — soft atmospheric backlit plunge mist.
-        let mist_expand = 0.62 + 0.48 * age_norm;
-        let mist_r = size_m * mist_expand;
-        let aspect_var = mix(0.92, 1.10, rand01_render(seed ^ 44321987u));
-        half_w = mist_r * aspect_var;
-        half_h = mist_r * (2.0 - aspect_var);
-        life_curve = mist_alpha_curve_render(age_norm);
-        base_op = mix(0.044, 0.070, op_var);
-    } else if (kind == KIND_SURF_FOAM || kind == KIND_CREST_SPRAY) {
-        // Mode 3: M_SplashFlipbook / Splash_0 — 4x2 animated flipbook + smooth churning river foam wisps.
-        let flip_scale = mix(1.07, 3.2, age_norm);
-        let base_flip_r = clamp(size_m, 0.08, 0.34);
-        var surf_w_scale = 1.0;
-        var surf_h_scale = 1.0;
-        if (kind == KIND_SURF_FOAM && speed_3d > 2.2 && speed_2d > 0.25) {
-            let foam_stretch = smoothstep(2.2, 10.0, speed_3d) * proj_t;
-            stretch_factor = foam_stretch;
+        // Fast-falling WaterfallMist (>2.5 m/s) stretches into falling volumetric spray sheets;
+        // slower/rising plunge-pool mist expands smoothly over lifetime as billowing vapor clouds.
+        let mist_stretch_t = speed_t * fall_t * proj_t;
+        stretch_factor = mist_stretch_t;
+        if (mist_stretch_t > 0.02 && speed_2d > 0.25) {
             let dir_2d = vel_2d / speed_2d;
             axis_y = safe_normalize(cam_right * dir_2d.x + cam_up * dir_2d.y, cam_up);
             axis_x = safe_normalize(cam_right * dir_2d.y - cam_up * dir_2d.x, cam_right);
-            surf_w_scale = mix(1.0, 0.72, foam_stretch);
-            surf_h_scale = mix(1.0, 1.95, foam_stretch);
+            let fall_base = size_m * mix(life_expand, 0.85 + 0.65 * age_norm, mist_stretch_t);
+            half_w = fall_base * mix(1.06, 1.15, mist_stretch_t);
+            half_h = fall_base * mix(0.98, 2.40, mist_stretch_t);
+        } else {
+            let mist_r = size_m * life_expand;
+            half_w = mist_r * 1.06;
+            half_h = mist_r * 0.98;
         }
-        half_w = base_flip_r * flip_scale * surf_w_scale;
-        half_h = base_flip_r * flip_scale * surf_h_scale;
-        life_curve = smoothstep(0.0, 0.12, age_norm) * (1.0 - smoothstep(0.45, 1.0, age_norm));
-        base_op = mix(0.44, 0.64, op_var);
+    } else if (kind == KIND_SURF_FOAM) {
+        // Surface foam lives in the SWE foam channel shaded by the water material (M_FluxSurfaceOver);
+        // FluidFlux has no foam billboards, so these quads are collapsed.
+        half_w = 0.0;
+        half_h = 0.0;
     } else {
-        // Mode 2: M_SplashDrop / Drops_0 — silky velocity-aligned waterfall plumes & filaments (4.5x..10.5x).
-        let drop_stretch_t = speed_t * proj_t;
-        stretch_factor = drop_stretch_t;
-        let len_var = rand01_render(seed ^ 719283641u);
-        let max_along = mix(4.6, 6.6, len_var);
-        let perp_mult = mix(0.90, 0.37, pow(drop_stretch_t, 0.80));
-        let along_mult = mix(1.25, max_along, pow(drop_stretch_t, 0.72));
-        let size_curve = select(
-            0.87 * (1.0 - smoothstep(0.70, 1.0, age_norm) * 0.85),
-            mix(1.0, 0.87, age_norm / 0.70),
-            age_norm < 0.70,
-        );
-        if (drop_stretch_t > 0.02 && speed_2d > 0.15) {
+        // Splash sprites (PlungeSpray / WaterfallStream / WadeSplash): slow particles show the T_Splash_N
+        // flipbook quad; fast ones become thin streaks stretched ~12x along the projected velocity, like the
+        // velocity-aligned M_SplashDrop particles of the FluidFlux splash emitters. Only falling droplets
+        // stretch; rising or sideways spray stays a flipbook splash.
+        let plume_stretch_t = speed_t * proj_t * smoothstep(0.55, 0.9, -vel.y / max(speed_3d, 1e-3));
+        stretch_factor = plume_stretch_t;
+        let base_r = size_m * mix(life_expand, 1.0, plume_stretch_t);
+        if (plume_stretch_t > 0.02 && speed_2d > 0.25) {
             let dir_2d = vel_2d / speed_2d;
             axis_y = safe_normalize(cam_right * dir_2d.x + cam_up * dir_2d.y, cam_up);
             axis_x = safe_normalize(cam_right * dir_2d.y - cam_up * dir_2d.x, cam_right);
         }
-        let base_r = max(size_m, select(0.11, 0.04, kind == KIND_WADE_SPLASH)) * size_curve;
-        half_w = base_r * perp_mult;
-        half_h = base_r * along_mult;
-        life_curve = smoothstep(0.0, 0.07, age_norm) * (1.0 - smoothstep(0.66, 1.0, age_norm));
-        base_op = mix(0.40, 0.58, op_var);
+        half_w = base_r * mix(1.0, 0.35, plume_stretch_t);
+        half_h = base_r * mix(1.0, 4.2, plume_stretch_t);
     }
 
     let world_pos = center + axis_x * (quad.x * half_w) + axis_y * (quad.y * half_h);
@@ -2856,12 +2709,25 @@ fn vs_fluid_particle(
     );
     // View ray from camera toward particle = -to_cam, so backlit alignment is dot(-to_cam, sun_dir).
     let cos_forward = -sun_local.z;
-    let speed_norm = clamp(speed_3d / 18.0, 0.0, 1.0);
+    let speed_norm = clamp(speed_3d / 14.0, 0.0, 1.0);
     let water_y = draw_u.sun_dir_water.w;
     let height_meta = vec2<f32>(
         max(center.y - water_y, 0.0),
         max(world_pos.y - water_y, 0.0),
     );
+
+    // M_WaterSplash ParticleRelativeTime opacity curve: smooth fade-in (0..0.16) & soft cloud fade-out
+    // ((1 - age_norm)^1.6), keeping per-sprite opacity soft (0.08..0.28) so overlapping layers build
+    // rich volumetric mist & waterfall spray plumes without white clipping.
+    let life_fade_in = smoothstep(0.0, 0.16, age_norm);
+    let life_fade_out = pow(clamp(1.0 - age_norm, 0.0, 1.0), 1.6);
+    let life_curve = life_fade_in * life_fade_out;
+    let op_var = rand01_render(seed ^ 192837465u);
+    var base_op = mix(0.10, 0.15, op_var);
+    if (kind != KIND_MIST) {
+        // Sprite opacity is shaped per pixel by the flipbook alpha (M_SplashFlipbook), not capped per kind.
+        base_op = mix(0.75, 1.0, op_var);
+    }
 
     var color_alpha = p.color_alpha;
     color_alpha.w = base_op * life_curve * near_fade;
@@ -2883,6 +2749,14 @@ fn vs_fluid_particle(
 @fragment
 fn fs_fluid_particle(in: FluidParticleVertexOut) -> @location(0) vec4<f32> {
     let r2 = dot(in.local_uv, in.local_uv);
+    if (r2 >= 1.0) {
+        discard;
+    }
+
+    // Smooth radial Gaussian cloud envelope: zero star-dot spikes and zero square billboard edges.
+    let r = sqrt(r2);
+    let cloud_env = exp(-r2 * 3.2) * smoothstep(1.0, 0.18, r);
+    let n_z = sqrt(max(1.0 - r2, 0.0));
     let sun_local = safe_normalize(in.sun_local, vec3<f32>(0.3, 0.7, 0.6));
 
     let cos_forward = in.scatter_meta.x;
@@ -2896,7 +2770,7 @@ fn fs_fluid_particle(in: FluidParticleVertexOut) -> @location(0) vec4<f32> {
 
     let day = clamp(sun_elev * 2.5 + 0.35, 0.14, 1.0);
     let warm_t = clamp(sun_elev * 2.2, 0.0, 1.0);
-    // Natural daylight key sun & cool sky-lit wrap.
+    // Natural daylight key sun & cool sky-lit mist wrap (M_WaterSplash TLM_VolumetricDirectional parity).
     let sun_warm = mix(
         vec3<f32>(1.55, 1.24, 0.92),
         vec3<f32>(1.65, 1.56, 1.44),
@@ -2914,9 +2788,9 @@ fn fs_fluid_particle(in: FluidParticleVertexOut) -> @location(0) vec4<f32> {
     let depth_dims = textureDimensions(scene_depth_tex, 0);
     let has_scene_depth = depth_dims.x > 2u && depth_dims.y > 2u;
 
-    // Depth-buffer soft-particle fade (generous 1.65 m boulder fade for mist, 0.75 m for streams).
-    var linear_depth_diff = 100.0;
+    // Depth-buffer soft-particle fade (M_WaterSplash FadeDistance = 100 cm = 1.0 m; 1.85 m for mist).
     var soft_depth_fade = 1.0;
+    var soft_depth_m = 1.0;
     if (has_scene_depth) {
         let px = clamp(vec2<i32>(in.clip_pos.xy), vec2<i32>(0), vec2<i32>(depth_dims) - vec2<i32>(1));
         let scene_z = textureLoad(scene_depth_tex, px, 0);
@@ -2925,236 +2799,144 @@ fn fs_fluid_particle(in: FluidParticleVertexOut) -> @location(0) vec4<f32> {
         if (dz <= 0.0) {
             discard;
         }
+        // Perspective depth linearization (near = 0.15 m, far = 2500 m)
         let near_p = 0.15;
         let far_p = 2500.0;
         let lin_scene = (near_p * far_p) / max(far_p - scene_z * (far_p - near_p), 1e-4);
         let lin_part = (near_p * far_p) / max(far_p - part_z * (far_p - near_p), 1e-4);
-        linear_depth_diff = max(lin_scene - lin_part, 0.0);
-        let fade_span = select(0.75, 1.65, kind == KIND_MIST);
-        let d_norm = clamp(linear_depth_diff / fade_span, 0.0, 1.0);
-        soft_depth_fade = d_norm * d_norm * (3.0 - 2.0 * d_norm);
+        let fade_span = select(1.00, 1.85, kind == KIND_MIST);
+        soft_depth_m = lin_scene - lin_part;
+        soft_depth_fade = smoothstep(0.0, fade_span, soft_depth_m);
     }
 
-    let seed_off = vec2<f32>(
-        rand01_render(seed ^ 2654435761u),
-        rand01_render(seed ^ 2246822519u)
-    ) * 24.0;
+    // Shared organic cloud breakup: hardware-filtered dual-scale T_WaveFoam (8x faster than 2x 3D FBM!)
+    // with single-octave FBM fallback for unit tests without real foam texture.
+    let foam_jit = (vec2<f32>(
+        rand01_render(seed ^ 1367130551u),
+        rand01_render(seed ^ 2971215073u)
+    ) - vec2<f32>(0.5)) * 0.16;
+    let foam_uv_raw = mix(
+        in.rot_uv * 0.40,
+        vec2<f32>(in.rot_uv.x * 0.40, in.local_uv.y * 0.32 - fract(age_s * 0.18) * 0.12),
+        stretch_factor * 0.50
+    ) + vec2<f32>(0.5) + foam_jit;
+    let foam_uv = clamp(foam_uv_raw, vec2<f32>(0.02), vec2<f32>(0.98));
+
+    var fbm_a = 0.55;
+    var fbm_b = 0.50;
+    var foam_cloud = 0.55;
+    var foam_sample_rgb = vec3<f32>(0.92, 0.95, 0.98);
+    if (has_real_foam) {
+        let fs = textureSampleLevel(foam_atlas_tex, niagara_samp, foam_uv, 0.0);
+        let foam_uv2 = clamp(vec2<f32>(foam_uv.y, 1.0 - foam_uv.x) * 0.78 + vec2<f32>(0.11, 0.13), vec2<f32>(0.02), vec2<f32>(0.98));
+        let fs2 = textureSampleLevel(foam_atlas_tex, niagara_samp, foam_uv2, 0.0);
+        let foam_luma = dot(fs.rgb, vec3<f32>(0.299, 0.587, 0.114));
+        let foam_luma2 = dot(fs2.rgb, vec3<f32>(0.299, 0.587, 0.114));
+        fbm_a = foam_luma;
+        fbm_b = foam_luma2;
+        foam_cloud = clamp(foam_luma * 0.65 + foam_luma2 * 0.35, 0.0, 1.0);
+        foam_sample_rgb = mix(vec3<f32>(0.85, 0.90, 0.94), vec3<f32>(0.96, 0.98, 1.0), foam_cloud);
+    } else {
+        let seed_off = vec2<f32>(
+            rand01_render(seed ^ 2654435761u),
+            rand01_render(seed ^ 2246822519u)
+        ) * 16.0;
+        let flow_uv = mix(
+            in.rot_uv * 2.20,
+            vec2<f32>(in.local_uv.x * 2.55, in.local_uv.y * 1.45 - age_s * 0.55),
+            stretch_factor * 0.65
+        );
+        let drift_uv = flow_uv + seed_off + vec2<f32>(sin(age_s * 0.42), cos(age_s * 0.36)) * 0.24;
+        fbm_a = fbm3_render(drift_uv);
+        fbm_b = clamp(1.0 - fbm_a * 0.65 + 0.15, 0.0, 1.0);
+        foam_cloud = fbm_a;
+    }
+
+    // Soft rotated 4x2 T_Splash_N cloud modulation: gently enriches billowing fluid turbulence and
+    // volumetric normal relief inside cloud_env without ever stamping harsh spiky starburst edges!
+    var splash_cloud_mod = 1.0;
+    var n_splash_xy = vec2<f32>(0.0);
+    // Flipbook texel for the sprite branch; without the real texture a soft disc stands in.
+    var sp = vec4<f32>(0.5, 0.5, 1.0, cloud_env);
+    if (has_real_splash) {
+        let frame_f = clamp(age_norm * 8.0, 0.0, 6.999);
+        let f0 = u32(floor(frame_f));
+        let f1 = min(f0 + 1u, 7u);
+        let frac_f = fract(frame_f);
+        let mirror_x = select(1.0, -1.0, (seed & 1u) == 0u);
+        let rot_m = mix(vec2<f32>(in.rot_uv.x * mirror_x, in.rot_uv.y), in.local_uv, step(0.3, stretch_factor));
+        let local01 = clamp(rot_m * 0.5 + vec2<f32>(0.5), vec2<f32>(0.01), vec2<f32>(0.99));
+        let uv0 = (vec2<f32>(f32(f0 % 4u), f32(f0 / 4u)) + local01) * vec2<f32>(0.25, 0.5);
+        let uv1 = (vec2<f32>(f32(f1 % 4u), f32(f1 / 4u)) + local01) * vec2<f32>(0.25, 0.5);
+        let s0 = textureSampleLevel(splash_flipbook_tex, niagara_samp, uv0, 0.0);
+        let s1 = textureSampleLevel(splash_flipbook_tex, niagara_samp, uv1, 0.0);
+        sp = mix(s0, s1, frac_f);
+        let sp_soft = smoothstep(0.02, 0.72, sp.a);
+        splash_cloud_mod = mix(0.78, 1.08, sp_soft);
+        n_splash_xy = (sp.rg * 2.0 - vec2<f32>(1.0)) * sp_soft * 0.24;
+    }
 
     var premul_rgb = vec3<f32>(0.0);
     var out_alpha = 0.0;
 
     if (kind == KIND_MIST) {
-        // Mode 1: M_WaterSplash / NS_FluxSplashArea — smooth Gaussian * FBM volumetric spray veil.
-        // Zero circular cookie-cutter or polka-dot stipple!
-        if (r2 >= 1.0) {
-            discard;
-        }
-        let r = sqrt(r2);
-        let gauss = exp(-r2 * 3.15);
-        let edge_taper = smoothstep(1.0, 0.08, r);
-        let cloud_env = gauss * edge_taper;
-        let n_z = sqrt(max(1.0 - r2, 0.0));
-
-        let mist_uv = in.rot_uv * 1.65 + seed_off
-            + vec2<f32>(sin(age_s * 0.32), cos(age_s * 0.27)) * 0.26;
-        let wisp_macro = fbm3_render(mist_uv);
-        let wisp_detail = fbm3_render(mist_uv * 2.05 + vec2<f32>(5.3, -age_s * 0.22));
-
-        let core_anchor = smoothstep(0.55, 0.0, r) * 0.24;
-        let age_erode = mix(0.18, 0.38, age_norm * age_norm);
-        let wisp_field = wisp_macro * 0.66 + wisp_detail * 0.34 + core_anchor;
-        let wisp = smoothstep(age_erode, 0.86, wisp_field);
-        let shape = clamp(cloud_env * (0.08 * smoothstep(0.65, 0.0, r) + 0.92 * wisp), 0.0, 1.0);
+        // Soft billowing volumetric waterfall mist (MF_Splash radial cloud erosion + T_WaveFoam +
+        // subtle 4x2 splash turbulence, height self-shadowing, and sunlit forward scattering).
+        let core_fill = smoothstep(0.05, 0.85, 1.0 - r2);
+        let age_erode = mix(0.24, 0.36, age_norm * age_norm);
+        let wisp = smoothstep(age_erode, 0.88, foam_cloud * 0.56 + fbm_b * 0.24 + core_fill * 0.26);
+        let shape = clamp(cloud_env * (0.28 + 0.72 * wisp) * mix(1.0, splash_cloud_mod, 0.35), 0.0, 1.0);
 
         let n_cloud = safe_normalize(
             vec3<f32>(
-                in.local_uv.x * 0.58 + (wisp_macro - 0.5) * 0.52,
-                in.local_uv.y * 0.58 + (wisp_detail - 0.5) * 0.52,
-                max(n_z, 0.20),
+                in.local_uv.x * 0.68 + (fbm_a - 0.5) * 0.55 + n_splash_xy.x * 0.5,
+                in.local_uv.y * 0.68 + (fbm_b - 0.5) * 0.55 + n_splash_xy.y * 0.5,
+                max(n_z, 0.18),
             ),
             vec3<f32>(0.0, 0.0, 1.0),
         );
         let sun_ndl = clamp(dot(n_cloud, sun_local) * 0.5 + 0.5, 0.0, 1.0);
-        let hg = clamp(hg_phase(cos_forward, 0.60), 0.0, 1.35);
-        let backlit_scatter = hg * 0.38 + backlit_pow4 * 0.34;
+        let hg = clamp(hg_phase(cos_forward, 0.55), 0.0, 1.15);
+        let backlit_scatter = hg * 0.30 + backlit_pow4 * 0.28;
 
         let center_h = clamp(in.height_meta.x / 6.5, 0.0, 1.0);
-        let local_v = smoothstep(-0.78, 0.68, in.local_uv.y);
-        let vertical_lit = clamp(0.28 + 0.46 * local_v + 0.26 * center_h, 0.0, 1.0);
+        let local_v = smoothstep(-0.75, 0.65, in.local_uv.y);
+        let vertical_lit = clamp(0.30 + 0.44 * local_v + 0.26 * center_h, 0.0, 1.0);
 
-        // Cool blue-slate shaded undersides vs sunlit forward-scatter silver-white highlights.
-        let shaded_underside = vec3<f32>(0.24, 0.36, 0.56) * (0.50 + 0.50 * day);
-        let cool_sky_mist = vec3<f32>(0.48, 0.63, 0.82) * (0.52 + 0.48 * day);
-        let ambient_tint = mix(shaded_underside, cool_sky_mist, vertical_lit);
-        let shadow_tint = mix(
-            gorge_shadow_slate * vec3<f32>(0.85, 0.95, 1.15),
-            ambient_tint,
-            0.28 + 0.72 * sun_vis,
-        );
-
-        let silver_sun = mix(sun_warm, vec3<f32>(1.58, 1.62, 1.68) * day, 0.42);
-        let sunlit_tint = silver_sun
-            * (0.56 + 0.44 * sun_ndl + backlit_scatter)
-            * (0.72 + 0.28 * vertical_lit);
-        let lit_mix = clamp(sun_ndl * 0.66 + vertical_lit * 0.34, 0.0, 1.0) * (0.12 + 0.88 * sun_vis);
-        let vapor_albedo = vec3<f32>(0.94, 0.97, 1.0);
+        let dark_basalt_underbelly = vec3<f32>(0.40, 0.49, 0.60) * (0.52 + 0.48 * day);
+        let ambient_tint = mix(dark_basalt_underbelly, cliff_sky_wrap * 0.96, vertical_lit);
+        let shadow_tint = mix(gorge_shadow_slate, ambient_tint, 0.30 + 0.70 * sun_vis);
+        let sunlit_tint = sun_warm * (0.52 + 0.48 * pow(sun_ndl, 1.05) + backlit_scatter) * (0.68 + 0.32 * vertical_lit);
+        let lit_mix = clamp(sun_ndl * 0.68 + vertical_lit * 0.32, 0.0, 1.0) * (0.14 + 0.86 * sun_vis);
+        let vapor_albedo = vec3<f32>(0.93, 0.96, 0.99);
         let lit_rgb = vapor_albedo * mix(shadow_tint, sunlit_tint, lit_mix);
 
-        out_alpha = clamp(in.color_alpha.a * shape * soft_depth_fade, 0.0, 0.090);
+        out_alpha = clamp(in.color_alpha.a * shape * soft_depth_fade, 0.0, 0.14);
         premul_rgb = lit_rgb * out_alpha;
-    } else if (kind == KIND_SURF_FOAM || kind == KIND_CREST_SPRAY) {
-        // Mode 3: M_SplashFlipbook / Splash_0 + frothy aerated river rapids whitewater wisps.
-        let frame_f = clamp(age_norm * 7.0, 0.0, 6.999);
-        let f0 = u32(floor(frame_f));
-        let f1 = min(f0 + 1u, 7u);
-        let frac_f = fract(frame_f);
-        let mirror_x = select(1.0, -1.0, (seed & 1u) == 0u);
-        let local01 = vec2<f32>(
-            in.local_uv.x * mirror_x * 0.5 + 0.5,
-            0.5 - in.local_uv.y * 0.5,
-        );
-        let r = sqrt(max(r2, 1e-6));
-        let radial_soft = exp(-r2 * 1.45) * smoothstep(0.98, 0.26, r);
-        let edge_fade = smoothstep(0.0, 0.10, local01.x)
-            * smoothstep(1.0, 0.90, local01.x)
-            * smoothstep(0.0, 0.10, local01.y)
-            * smoothstep(1.0, 0.90, local01.y)
-            * smoothstep(0.98, 0.26, r);
-        if (edge_fade <= 0.001) {
-            discard;
-        }
-
-        let wisp_uv = in.rot_uv * 2.0 + seed_off + vec2<f32>(0.0, -age_s * 0.40);
-        let froth_fbm = fbm3_render(wisp_uv);
-        var froth_tex = froth_fbm;
-        if (has_real_foam) {
-            let foam_uv = clamp(
-                in.rot_uv * 0.40 + vec2<f32>(0.5) + (seed_off - vec2<f32>(12.0)) * 0.006,
-                vec2<f32>(0.02),
-                vec2<f32>(0.98),
-            );
-            let fs = textureSampleLevel(foam_atlas_tex, niagara_samp, foam_uv, 0.0);
-            let tex_luma = dot(fs.rgb, vec3<f32>(0.299, 0.587, 0.114));
-            froth_tex = mix(froth_fbm, tex_luma, 0.42);
-        }
-
-        var sp_rgb = vec3<f32>(0.5, 0.5, 1.0);
-        var sp_a = 0.0;
-        if (has_real_splash) {
-            let clamped01 = clamp(local01, vec2<f32>(0.004), vec2<f32>(0.996));
-            let uv0 = (vec2<f32>(f32(f0 % 4u), f32(f0 / 4u)) + clamped01) * vec2<f32>(0.25, 0.5);
-            let uv1 = (vec2<f32>(f32(f1 % 4u), f32(f1 / 4u)) + clamped01) * vec2<f32>(0.25, 0.5);
-            let s0 = textureSampleLevel(splash_flipbook_tex, niagara_samp, uv0, 0.0);
-            let s1 = textureSampleLevel(splash_flipbook_tex, niagara_samp, uv1, 0.0);
-            let sp = mix(s0, s1, frac_f);
-            sp_rgb = sp.rgb;
-            let froth_mod = smoothstep(0.14, 0.78, froth_tex * 0.75 + 0.25);
-            let surf_fill = select(sp.a, max(sp.a, radial_soft * froth_mod * 0.68), kind == KIND_SURF_FOAM);
-            sp_a = surf_fill * edge_fade;
-        } else {
-            let crown_r = mix(0.28, 0.84, age_norm);
-            let ring = exp(-pow((r - crown_r) * 3.4, 2.0));
-            let core_mist = exp(-r2 * 3.4) * (1.0 - age_norm * 0.55);
-            let froth_mod = smoothstep(0.16, 0.76, froth_tex);
-            sp_a = clamp((ring * 0.58 + core_mist * 0.58) * (0.38 + 0.62 * froth_mod) * edge_fade, 0.0, 1.0);
-            let nx_p = in.local_uv.x * 0.65 + (froth_fbm - 0.5) * 0.35;
-            let ny_p = in.local_uv.y * 0.65 + (froth_tex - 0.5) * 0.35;
-            let nz_p = sqrt(max(1.0 - r2 * 0.6, 0.15));
-            sp_rgb = normalize(vec3<f32>(nx_p, ny_p, nz_p)) * 0.5 + vec3<f32>(0.5);
-        }
-
-        let n_tan = safe_normalize(
-            vec3<f32>(sp_rgb.x * 2.0 - 1.0, sp_rgb.y * 2.0 - 1.0, max(sp_rgb.z * 2.0 - 1.0, 0.15)),
-            vec3<f32>(0.0, 0.0, 1.0),
-        );
-        let sun_scatter = clamp(pow(max(dot(n_tan, sun_local) + 0.12, 0.0), 12.0), 0.0, 1.0);
-        let flip_depth_fade = select(
-            1.0,
-            clamp(pow(linear_depth_diff * 0.9, 2.0), 0.0, 1.0),
-            has_scene_depth,
-        );
-        let base_mod = clamp(sun_scatter * 0.40 + sp_a * 0.32 + 0.62, 0.45, 1.08);
-        let wrap_ndl = clamp(dot(n_tan, sun_local) * 0.5 + 0.5, 0.0, 1.0);
-        let cool_flip = mix(gorge_shadow_slate * 1.15, vec3<f32>(0.56, 0.74, 0.90) * day, 0.58);
-        let warm_flip = mix(sun_warm, vec3<f32>(1.56, 1.60, 1.66) * day, 0.40)
-            * (1.0 + sun_scatter * 0.55 + backlit_pow4 * 0.25);
-        let lit_mix = clamp(wrap_ndl * 0.65 + 0.22, 0.0, 1.0) * (0.20 + 0.80 * sun_vis);
-        let flip_rgb = vec3<f32>(0.94, 0.98, 1.0) * base_mod * mix(cool_flip, warm_flip, lit_mix);
-
-        let raw_op = sp_a * clamp(sun_scatter * 0.45 + flip_depth_fade, 0.0, 1.30);
-        out_alpha = clamp(in.color_alpha.a * raw_op * 0.54, 0.0, 0.50);
-        premul_rgb = flip_rgb * out_alpha;
     } else {
-        // Mode 2: M_SplashDrop — silky luminous velocity-stretched waterfall filaments & droplets.
-        let u_c = in.local_uv.x;
-        let v01 = (1.0 - in.local_uv.y) * 0.5;
-        let head_v = 0.14;
-        let profile_r = select(
-            mix(0.92, 0.46, smoothstep(head_v, 0.96, v01)),
-            sqrt(max(1.0 - pow((head_v - v01) / head_v, 2.0), 0.0)) * 0.92,
-            v01 < head_v,
-        );
-        let x_norm = abs(u_c) / max(profile_r * 0.90, 0.06);
-        if (x_norm >= 1.0 || v01 <= 0.002 || v01 >= 0.998) {
-            discard;
-        }
-        let nx = clamp(u_c / max(profile_r * 0.90, 0.06), -1.0, 1.0);
-        let ny = select(0.0, -(head_v - v01) / head_v * 0.60, v01 < head_v);
-        let nz = sqrt(max(1.0 - nx * nx - ny * ny * 0.45, 0.04));
-        let n_drop = safe_normalize(vec3<f32>(nx, ny, nz), vec3<f32>(0.0, 0.0, 1.0));
+        // M_SplashFlipbook.hlsl: N = tex.rgb * 2 - 1, spec = saturate(pow(dot(N, L) + 0.1, 32)),
+        // BaseColor = spec + (tex.a - 0.5), Opacity = alpha * tex.a * (0.5 * spec + saturate(depthFade * 0.09 /cm)^2) * 0.5.
+        // The sprite dissolves by eroding the flipbook alpha with age instead of fading as a ghost.
+        let n_ts = safe_normalize(sp.rgb * 2.0 - vec3<f32>(1.0), vec3<f32>(0.0, 0.0, 1.0));
+        let spec = clamp(pow(max(dot(n_ts, sun_local) + 0.1, 0.0), 32.0), 0.0, 1.0);
+        let erode = clamp((sp.a - age_norm * 0.85) / 0.15, 0.0, 1.0);
+        let soft = clamp(soft_depth_m * 9.0, 0.0, 1.0);
+        let base = clamp(spec + (sp.a - 0.5), 0.0, 1.0);
+        let wrap_ndl = clamp(dot(n_ts, sun_local) * 0.5 + 0.5, 0.0, 1.0);
+        let cool_shadow = mix(gorge_shadow_slate, cliff_sky_wrap, 0.30 + 0.70 * sun_vis);
+        let lit_rgb = base * mix(cool_shadow, sun_warm, wrap_ndl * (0.14 + 0.86 * sun_vis))
+            + sun_warm * spec * sun_vis;
 
-        // Silky longitudinal water-filament modulation (stretched along flow, zero polka-dot stipple!)
-        let fil_uv = mix(
-            in.rot_uv * 2.1 + seed_off,
-            vec2<f32>(in.local_uv.x * 2.65 + seed_off.x, in.local_uv.y * 0.45 - age_s * 0.65 + seed_off.y),
-            stretch_factor,
-        );
-        let fil_a = fbm3_render(fil_uv);
-        let fil_b = fbm3_render(fil_uv * vec2<f32>(1.85, 0.72) + vec2<f32>(3.7, 9.1));
-        let fil_mix = fil_a * 0.65 + fil_b * 0.35;
-        let filament_strands = smoothstep(0.16, 0.78, fil_mix * 0.72 + (1.0 - x_norm * 0.55) * 0.28);
-        let stream_env = mix(0.88, 0.48 + 0.68 * filament_strands, smoothstep(0.18, 0.78, stretch_factor));
+        let book_alpha = sp.a * erode * (0.5 * spec + soft * soft) * 0.5;
 
-        // Smooth Gaussian-bell lateral fill + rounded head + soft tapered tail (zero hard box edges)
-        let core_soft = smoothstep(1.0, 0.15, x_norm);
-        let lat_bell = pow(core_soft, 1.15);
-        let head_aa = smoothstep(0.0, 0.09, v01);
-        let tail_fade = pow(smoothstep(1.0, 0.06, v01), 0.68);
-        let fresnel_rim = pow(clamp(1.0 - n_drop.z, 0.0, 1.0), 1.6);
-        let base_a = mix(0.74, 0.52, fresnel_rim * 0.55);
-        let raw_alpha = clamp(base_a * lat_bell * head_aa * tail_fade * stream_env, 0.0, 1.0);
+        // Fast, velocity-stretched particles are M_SplashDrop.hlsl droplets: white lit streak, Opacity = 2 * a^2.
+        let drop_a = exp(-5.0 * in.local_uv.x * in.local_uv.x) * (1.0 - in.local_uv.y * in.local_uv.y);
+        let drop_alpha = clamp(2.0 * drop_a * drop_a, 0.0, 1.0) * soft * (1.0 - age_norm);
+        let drop_rgb = mix(cool_shadow, sun_warm, 0.14 + 0.86 * sun_vis);
+        let drop_t = smoothstep(0.2, 0.6, stretch_factor);
 
-        let drop_opacity = clamp(pow(raw_alpha, 1.35) * 1.15, 0.0, 1.0);
-
-        let ndl = clamp(dot(n_drop, sun_local) * 0.50 + 0.50, 0.0, 1.0);
-        let fresnel_edge = pow(clamp(1.0 - n_drop.z, 0.0, 1.0), 2.0);
-        let half_vec = safe_normalize(sun_local + vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0, 0.0, 1.0));
-        let spec_glint = pow(max(dot(n_drop, half_vec), 0.0), 20.0);
-        let glint_seed = rand01_render(seed ^ 918273645u);
-        let sparkle_boost = 0.65 + 0.90 * pow(glint_seed, 2.2);
-
-        // Luminous sunlit silver-white filaments vs cool sky-slate shaded water troughs.
-        let sky_shadow = mix(gorge_shadow_slate * 1.05, vec3<f32>(0.44, 0.62, 0.84) * day, 0.70)
-            * (0.44 + 0.56 * sun_vis);
-        let broad_trans = pow(clamp(cos_forward * 0.5 + 0.5, 0.0, 1.0), 1.35) * 0.40;
-        let scatter_trans = clamp(hg_phase(cos_forward, 0.54) * 0.36 + backlit_pow4 * 0.30 + broad_trans, 0.0, 0.95);
-        let silver_sun = mix(sun_warm, vec3<f32>(1.56, 1.60, 1.66) * day, 0.44);
-        let sunlit_water = silver_sun * (0.86 + scatter_trans * 0.42) * (0.30 + 0.70 * sun_vis);
-        let lit_weight = clamp((pow(ndl, 0.85) * 0.68 + scatter_trans * 0.48) * (0.32 + 0.68 * sun_vis), 0.0, 1.0);
-        let body_col = mix(sky_shadow, vec3<f32>(0.97, 0.99, 1.0) * sunlit_water, lit_weight);
-        let rim_col = mix(
-            vec3<f32>(0.62, 0.80, 0.98) * day,
-            vec3<f32>(1.20, 1.24, 1.28) * silver_sun,
-            0.45 + 0.55 * sun_vis,
-        );
-        let head_glint = smoothstep(0.32, 0.05, v01) * (0.40 + 0.60 * n_drop.z);
-        let lit_rgb = body_col + rim_col * (fresnel_edge * 0.32);
-        let glint_hdr = silver_sun
-            * ((spec_glint * sparkle_boost * 0.52 + head_glint * 0.36 * sparkle_boost + fresnel_edge * 0.22)
-                * (0.28 + 0.72 * sun_vis));
-
-        out_alpha = clamp(in.color_alpha.a * drop_opacity * soft_depth_fade, 0.0, 0.56);
-        premul_rgb = (lit_rgb + glint_hdr) * out_alpha;
+        out_alpha = clamp(in.color_alpha.a * mix(book_alpha, drop_alpha, drop_t), 0.0, 1.0);
+        premul_rgb = mix(lit_rgb, drop_rgb, drop_t) * out_alpha;
     }
 
     if (out_alpha < 0.002) {
@@ -5776,774 +5558,6 @@ mod tests {
         );
         println!(
             "Shadowed mist HDR draw: sunlit=({lit_r:.3},{lit_g:.3},{lit_b:.3}, px={lit_count}, luma={lit_luma:.3}, B/R={lit_blue_ratio:.3}) | shadowed=({sh_r:.3},{sh_g:.3},{sh_b:.3}, px={sh_count}, luma={sh_luma:.3}, B/R={sh_blue_ratio:.3})"
-        );
-    }
-
-    #[test]
-    fn live_metal_three_niagara_visual_modes_splash_drop_flipbook_mist() {
-        let device_wrap = WgpuRenderDevice::new_or_fallback();
-        let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
-            if cfg!(target_os = "macos") {
-                panic!("macOS Metal adapter must execute three Niagara visual modes test");
-            }
-            return;
-        };
-
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let color_format = wgpu::TextureFormat::Rgba16Float;
-        let depth_format = wgpu::TextureFormat::Depth32Float;
-        let width = 128_u32;
-        let height = 128_u32;
-        let tex_size = wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        };
-        let hdr_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("test_3modes_hdr"),
-            size: tex_size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: color_format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let hdr_view = hdr_tex.create_view(&Default::default());
-        let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("test_3modes_depth"),
-            size: tex_size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: depth_format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
-        let depth_view = depth_tex.create_view(&Default::default());
-
-        // Scene depth texture for FadeDistance=1.0m (mist) and DepthFade=saturate(((d)*0.9)^2) (flipbook).
-        let scene_depth_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("test_3modes_scene_depth"),
-            size: tex_size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: depth_format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
-        let scene_depth_view = scene_depth_tex.create_view(&Default::default());
-
-        // Synthetic 4x2 (256x128) T_Splash_N flipbook (8 frames, each 64x64 with growing splash ring).
-        let fb_w = 256_u32;
-        let fb_h = 128_u32;
-        let mut splash_rgba = vec![0_u8; (fb_w * fb_h * 4) as usize];
-        for fy in 0..2_u32 {
-            for fx in 0..4_u32 {
-                let frame = fy * 4 + fx;
-                let ring_r = 0.20 + 0.10 * (frame as f32);
-                for py in 0..64_u32 {
-                    for px in 0..64_u32 {
-                        let gx = fx * 64 + px;
-                        let gy = fy * 64 + py;
-                        let u = (px as f32 + 0.5) / 64.0 * 2.0 - 1.0;
-                        let v = (py as f32 + 0.5) / 64.0 * 2.0 - 1.0;
-                        let r = (u * u + v * v).sqrt();
-                        let ring = (-((r - ring_r) * 5.0).powi(2)).exp();
-                        let core = (-r * r * 5.5).exp() * (1.0 - (frame as f32) * 0.08);
-                        let alpha = ((ring * 0.85 + core * 0.65).clamp(0.0, 1.0) * 255.0) as u8;
-                        let len = (u * u + v * v + 0.35).sqrt();
-                        let nx = ((u / len) * 0.5 + 0.5).clamp(0.0, 1.0);
-                        let ny = ((v / len) * 0.5 + 0.5).clamp(0.0, 1.0);
-                        let nz = ((0.6 / len) * 0.5 + 0.5).clamp(0.0, 1.0);
-                        let off = ((gy * fb_w + gx) * 4) as usize;
-                        splash_rgba[off] = (nx * 255.0) as u8;
-                        splash_rgba[off + 1] = (ny * 255.0) as u8;
-                        splash_rgba[off + 2] = (nz * 255.0) as u8;
-                        splash_rgba[off + 3] = alpha;
-                    }
-                }
-            }
-        }
-        // Synthetic 64x64 T_WaveFoam texture.
-        let foam_w = 64_u32;
-        let foam_h = 64_u32;
-        let mut foam_rgba = vec![0_u8; (foam_w * foam_h * 4) as usize];
-        for y in 0..foam_h {
-            for x in 0..foam_w {
-                let u = x as f32 * 0.25;
-                let v = y as f32 * 0.25;
-                let val = (0.55 + 0.35 * (u.sin() * v.cos())).clamp(0.0, 1.0);
-                let b = (val * 255.0) as u8;
-                let off = ((y * foam_w + x) * 4) as usize;
-                foam_rgba[off] = b;
-                foam_rgba[off + 1] = b;
-                foam_rgba[off + 2] = b;
-                foam_rgba[off + 3] = 255;
-            }
-        }
-
-        let mut cam = crate::PerspectiveCamera3D::new(bevy_math::Vec3::new(0.0, 2.0, 10.0), 60.0, 1.0);
-        cam.look_at(bevy_math::Vec3::new(0.0, 2.0, 0.0), bevy_math::Vec3::Y);
-        let view_proj = cam.view_projection_matrix().to_cols_array_2d();
-        let cam_right = (cam.rotation * bevy_math::Vec3::X).to_array();
-        let cam_up = (cam.rotation * bevy_math::Vec3::Y).to_array();
-        let sun_dir = [0.45, 0.72, -0.52];
-
-        let draw_particles = |solver: &mut FluidParticlesGpu, scene_depth_clear: f32| -> (usize, u32, u32, u32, u32, f32, f32) {
-            solver.upload_uniforms(queue, 1.0 / 1000.0);
-            let mut enc = device.create_command_encoder(&Default::default());
-            solver.encode_step(&mut enc);
-            {
-                let _dp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("test_3modes_scene_depth_clear"),
-                    color_attachments: &[],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &scene_depth_view,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(scene_depth_clear),
-                            store: wgpu::StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    }),
-                    ..Default::default()
-                });
-            }
-            {
-                let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("test_3modes_hdr_draw"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &hdr_view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &depth_view,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(1.0),
-                            store: wgpu::StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    }),
-                    ..Default::default()
-                });
-                solver.encode_draw(
-                    &mut rp,
-                    queue,
-                    view_proj,
-                    cam_right,
-                    cam_up,
-                    sun_dir,
-                    color_format,
-                    depth_format,
-                );
-            }
-            queue.submit(Some(enc.finish()));
-            let pixels = readback_rgba16f_pixels(device, queue, &hdr_tex, width, height);
-            let (mut min_x, mut max_x, mut min_y, mut max_y) = (width, 0_u32, height, 0_u32);
-            let mut count = 0_usize;
-            let mut max_lum = 0.0_f32;
-            let mut max_alpha = 0.0_f32;
-            for y in 0..height {
-                for x in 0..width {
-                    let px = pixels[(y * width + x) as usize];
-                    assert!(px.iter().all(|c| c.is_finite()));
-                    let lum = px[0].max(px[1]).max(px[2]);
-                    if lum > 0.008 || px[3] > 0.008 {
-                        count += 1;
-                        min_x = min_x.min(x);
-                        max_x = max_x.max(x);
-                        min_y = min_y.min(y);
-                        max_y = max_y.max(y);
-                        max_lum = max_lum.max(lum);
-                        max_alpha = max_alpha.max(px[3]);
-                    }
-                }
-            }
-            (count, min_x, max_x, min_y, max_y, max_lum, max_alpha)
-        };
-
-        // 1) PlungeSpray (M_SplashDrop) high-speed falling streak vs slow droplet aspect ratio!
-        let mut drop_solver = FluidParticlesGpu::new(
-            device,
-            FluidParticlesConfig {
-                particle_count: 64,
-                respawn_enabled: false,
-                ..FluidParticlesConfig::default()
-            },
-            &[],
-        )
-        .with_render_pipeline(device, color_format, depth_format);
-        drop_solver.render_pass_mut().unwrap().set_niagara_textures(
-            device,
-            queue,
-            Some((&splash_rgba, fb_w, fb_h)),
-            Some((&foam_rgba, foam_w, foam_h)),
-            Some(&scene_depth_view),
-        );
-        let mut drop_pool = vec![
-            FluidParticle {
-                pos_age: [0.0, 0.0, 0.0, 0.0],
-                vel_size: [0.0, 0.0, 0.0, 0.1],
-                color_alpha: [0.0; 4],
-                kind_seed: [0, 0, 1, 0],
-            };
-            64
-        ];
-        // Fast falling 16 m/s PlungeSpray droplet at (0, 2, 0), radius 0.25m, mid-life.
-        let mut fast_drop = FluidParticle::new(
-            [0.0, 2.0, 0.0],
-            [0.0, -16.0, 0.0],
-            0.25,
-            [0.95, 0.98, 1.0, 0.40],
-            FluidParticleKind::PlungeSpray,
-            0,
-            42,
-            1.0,
-        );
-        fast_drop.pos_age[3] = 0.25;
-        drop_pool[0] = fast_drop;
-        drop_solver.upload_particles(queue, &drop_pool);
-        let (fast_px, f_minx, f_maxx, f_miny, f_maxy, fast_lum, fast_max_a) =
-            draw_particles(&mut drop_solver, 0.999);
-        let fast_w = f_maxx.saturating_sub(f_minx) + 1;
-        let fast_h = f_maxy.saturating_sub(f_miny) + 1;
-        let aspect = (fast_h as f32) / (fast_w.max(1) as f32);
-        let fast_straight_lum = fast_lum / fast_max_a.max(1e-4);
-        assert!(
-            fast_px > 20 && aspect >= 6.0 && fast_lum > 0.05 && fast_straight_lum > 0.95,
-            "16 m/s PlungeSpray must stretch into narrow, tall velocity-aligned water streak (px={fast_px}, w={fast_w}, h={fast_h}, aspect={aspect:.2}, lum={fast_lum:.3}, straight_lum={fast_straight_lum:.3})"
-        );
-
-        // 2) CrestSpray / SurfFoam (M_SplashFlipbook) 4x2 animated flipbook & 1.07 -> 3.2 growth + DepthFade!
-        let mut early_flip = FluidParticle::new(
-            [0.0, 2.0, 0.0],
-            [0.0, 0.2, 0.0],
-            0.25,
-            [0.95, 0.98, 1.0, 0.45],
-            FluidParticleKind::CrestSpray,
-            0,
-            77,
-            1.0,
-        );
-        early_flip.pos_age[3] = 0.12;
-        drop_pool[0] = early_flip;
-        drop_solver.upload_particles(queue, &drop_pool);
-        let (early_px, _, _, _, _, _, early_max_a) = draw_particles(&mut drop_solver, 0.999);
-
-        let mut late_flip = early_flip;
-        late_flip.pos_age[3] = 0.55;
-        drop_pool[0] = late_flip;
-        drop_solver.upload_particles(queue, &drop_pool);
-        let (late_px, _, _, _, _, _, _) = draw_particles(&mut drop_solver, 0.999);
-        assert!(
-            early_px > 4 && late_px > early_px * 2,
-            "M_SplashFlipbook ScaleFactor 1.07->3.2 must expand flipbook area (early_px={early_px}, late_px={late_px})"
-        );
-
-        // Test DepthFade when scene depth is very close to particle clip depth (~0.9855 at z=10m).
-        // Perspective depth at 10.0 m with near=0.15, far=2500: z_ndc = (2500/2499.85)*(1 - 0.15/10) = 0.98506.
-        // Putting scene_depth slightly behind particle (e.g. +0.25 m at 10.25 m => z_ndc = 0.98542) must fade!
-        let (_, _, _, _, _, _, close_depth_a) = draw_particles(&mut drop_solver, 0.98542);
-        assert!(
-            close_depth_a < early_max_a * 0.65,
-            "M_SplashFlipbook DepthFade must softly attenuate near scene geometry: open_a={early_max_a:.3}, close_a={close_depth_a:.3}"
-        );
-
-        // 3) WaterfallMist (M_WaterSplash) alpha curve (0 -> 1.0 @ 0.16 -> 0.95 @ 0.50 -> 0 @ 1.0) & subtlety!
-        let mut mist_p = FluidParticle::new(
-            [0.0, 2.0, 0.0],
-            [0.0, 0.3, 0.0],
-            0.9,
-            [0.90, 0.93, 0.96, 0.09],
-            FluidParticleKind::WaterfallMist,
-            0,
-            99,
-            1.0,
-        );
-        mist_p.pos_age[3] = 0.16;
-        drop_pool[0] = mist_p;
-        drop_solver.upload_particles(queue, &drop_pool);
-        let (_, _, _, _, _, _, mist_peak_a) = draw_particles(&mut drop_solver, 0.999);
-
-        mist_p.pos_age[3] = 0.50;
-        drop_pool[0] = mist_p;
-        drop_solver.upload_particles(queue, &drop_pool);
-        let (_, _, _, _, _, _, mist_mid_a) = draw_particles(&mut drop_solver, 0.999);
-
-        mist_p.pos_age[3] = 0.90;
-        drop_pool[0] = mist_p;
-        drop_solver.upload_particles(queue, &drop_pool);
-        let (_, _, _, _, _, _, mist_tail_a) = draw_particles(&mut drop_solver, 0.999);
-
-        assert!(
-            mist_peak_a > 0.02
-                && mist_peak_a <= 0.15
-                && mist_mid_a >= mist_peak_a * 0.85
-                && mist_tail_a < mist_mid_a * 0.40,
-            "WaterfallMist must follow subtle 0->1.0@0.16->0.95@0.50->0@1.0 curve: peak={mist_peak_a:.4}, mid={mist_mid_a:.4}, tail={mist_tail_a:.4}"
-        );
-
-        let err = pollster::block_on(scope.pop());
-        assert!(
-            err.is_none(),
-            "Three Niagara visual modes Metal test must emit zero validation errors: {err:?}"
-        );
-        println!(
-            "3 Niagara modes verified: Drop(px={fast_px}, {fast_w}x{fast_h}, aspect={aspect:.2}x, lum={fast_lum:.3}) | Flipbook(px {early_px}->{late_px}, DepthFade {early_max_a:.3}->{close_depth_a:.3}) | Mist(alpha {mist_peak_a:.3}->{mist_mid_a:.3}->{mist_tail_a:.3})"
-        );
-    }
-
-    #[test]
-    fn live_metal_swe_waterfall_spawns_70_plunge_spray_and_30_mist() {
-        let device_wrap = WgpuRenderDevice::new_or_fallback();
-        let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
-            if cfg!(target_os = "macos") {
-                panic!("macOS Metal adapter must execute SWE 70/30 waterfall spawn test");
-            }
-            return;
-        };
-
-        let w = 64_u32;
-        let h = 32_u32;
-        let mut ground_cm = vec![0.0_f32; (w * h) as usize];
-        let mut vel_state = vec![[0.0_f32; 4]; (w * h) as usize];
-        for iy in 0..h {
-            for ix in 0..w {
-                let ic = (iy * w + ix) as usize;
-                let g = if ix < 20 {
-                    0.0
-                } else if ix < 36 {
-                    ((ix - 20) as f32 / 16.0) * 1600.0
-                } else {
-                    1600.0
-                };
-                ground_cm[ic] = g;
-                if (20..36).contains(&ix) && (8..24).contains(&iy) {
-                    vel_state[ic] = [4.0, 0.0, 16.0, 0.4];
-                }
-            }
-        }
-        let vel_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("swe_70_30_vel"),
-            contents: bytemuck::cast_slice(&vel_state),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-        let ground_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("swe_70_30_ground"),
-            contents: bytemuck::cast_slice(&ground_cm),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-
-        let particle_count = 2_048_u32;
-        let mut solver = FluidParticlesGpu::new(
-            device,
-            FluidParticlesConfig {
-                particle_count,
-                respawn_enabled: true,
-                ..FluidParticlesConfig::default()
-            },
-            &[],
-        );
-        let dead: Vec<FluidParticle> = (0..particle_count)
-            .map(|i| FluidParticle {
-                pos_age: [0.0; 4],
-                vel_size: [0.0, 0.0, 0.0, 0.1],
-                color_alpha: [0.0; 4],
-                kind_seed: [0, 0, i.wrapping_mul(747_796_405) ^ 0x9E37_79B9, 0],
-            })
-            .collect();
-        solver.upload_particles(queue, &dead);
-        solver.set_swe_field(
-            device,
-            queue,
-            &vel_buf,
-            &ground_buf,
-            SweSplashFieldDesc {
-                width: w,
-                height: h,
-                origin_xz: [0.0, 0.0],
-                size_xz: [32.0, 16.0],
-                top_y_m: 20.0,
-                u_along_neg_z: false,
-                slope_threshold: 0.35,
-                speed_threshold: 2.5,
-            },
-        );
-        solver.step_gpu(device, queue, 1.0 / 60.0);
-        device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .expect("Metal poll must succeed");
-
-        let spawned = solver.readback_particles(device, queue).expect("readback");
-        let (mut drop_n, mut mist_n) = (0_usize, 0_usize);
-        for p in &spawned {
-            if !p.is_alive() {
-                continue;
-            }
-            match p.kind() {
-                FluidParticleKind::PlungeSpray => {
-                    drop_n += 1;
-                    let vy = p.velocity()[1];
-                    assert!(
-                        (-19.5..=-7.0).contains(&vy),
-                        "SWE PlungeSpray must launch downward at 8..18 m/s (with curl), got vy={vy:.2}"
-                    );
-                    assert!(
-                        (0.139..=0.321).contains(&p.size()),
-                        "SWE PlungeSpray radius must be 0.14..0.32 m, got {:.3}",
-                        p.size()
-                    );
-                    assert!(
-                        (0.54..=1.16).contains(&p.max_lifetime_s()),
-                        "SWE PlungeSpray lifetime must be 0.55..1.15 s, got {:.3}",
-                        p.max_lifetime_s()
-                    );
-                }
-                FluidParticleKind::WaterfallMist => {
-                    mist_n += 1;
-                    assert!(
-                        (0.44..=1.11).contains(&p.size()),
-                        "SWE WaterfallMist radius must be 0.45..1.10 m, got {:.3}",
-                        p.size()
-                    );
-                    assert!(
-                        (0.99..=1.81).contains(&p.max_lifetime_s()),
-                        "SWE WaterfallMist lifetime must be 1.0..1.8 s, got {:.3}",
-                        p.max_lifetime_s()
-                    );
-                }
-                other => panic!("Unexpected particle kind on steep waterfall chute: {other:?}"),
-            }
-        }
-        let total = drop_n + mist_n;
-        let drop_frac = drop_n as f32 / (total.max(1) as f32);
-        assert!(
-            total > 1500 && (0.63..=0.77).contains(&drop_frac),
-            "Steep SWE waterfall must spawn ~70% PlungeSpray & ~30% WaterfallMist (drop={drop_n}, mist={mist_n}, frac={drop_frac:.3})"
-        );
-        println!(
-            "SWE 70/30 waterfall spawning verified: total={total}/2048, PlungeSpray={drop_n} ({:.1}%), WaterfallMist={mist_n} ({:.1}%)",
-            drop_frac * 100.0,
-            (1.0 - drop_frac) * 100.0
-        );
-    }
-
-    #[test]
-    fn live_metal_silky_waterfall_plumes_and_zero_stipple() {
-        let device_wrap = WgpuRenderDevice::new_or_fallback();
-        let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
-            if cfg!(target_os = "macos") {
-                panic!("macOS Metal adapter must execute silky waterfall plumes & zero-stipple test");
-            }
-            return;
-        };
-
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-
-        // 1) Verify steep SWE chutes (slope > 0.25 && speed > 1.8, h_cm = 1.4) concentrate particles
-        //    even when caller passes high thresholds (slope_threshold = 1.55, speed_threshold = 4.8),
-        //    while calm flat water (slope = 0, speed = 0.5) spawns zero phantom particles!
-        let w = 64_u32;
-        let h = 32_u32;
-        let mut ground_cm = vec![0.0_f32; (w * h) as usize];
-        let mut vel_state = vec![[0.0_f32; 4]; (w * h) as usize];
-        for iy in 0..h {
-            for ix in 0..w {
-                let ic = (iy * w + ix) as usize;
-                // ix 0..20: calm flat lake/reservoir (g = 0, h = 80 cm, speed = 0.5) -> ZERO spawns!
-                // ix 20..36: upper steep spillway chute (slope ~ 0.50 m/m, h = 1.4 cm, speed = 2.4 m/s) -> HIGH density!
-                // ix 36..64: wide flat fast outflow (g = 400, h = 18 cm, speed = 5.5 m/s) -> secondary fallback!
-                let g = if ix < 20 {
-                    0.0
-                } else if ix < 36 {
-                    ((ix - 20) as f32 / 16.0) * 400.0
-                } else {
-                    400.0
-                };
-                ground_cm[ic] = g;
-                if ix < 20 {
-                    vel_state[ic] = [0.5, 0.0, 80.0, 0.0];
-                } else if (20..36).contains(&ix) && (8..24).contains(&iy) {
-                    vel_state[ic] = [2.4, 0.0, 1.4, 0.2];
-                } else if (36..64).contains(&ix) && (4..28).contains(&iy) {
-                    vel_state[ic] = [5.5, 0.0, 18.0, 0.45];
-                }
-            }
-        }
-        let vel_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("swe_chute_vel"),
-            contents: bytemuck::cast_slice(&vel_state),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-        let ground_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("swe_chute_ground"),
-            contents: bytemuck::cast_slice(&ground_cm),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-
-        let particle_count = 2_048_u32;
-        let mut solver = FluidParticlesGpu::new(
-            device,
-            FluidParticlesConfig {
-                particle_count,
-                respawn_enabled: true,
-                ..FluidParticlesConfig::default()
-            },
-            &[],
-        );
-        let dead: Vec<FluidParticle> = (0..particle_count)
-            .map(|i| FluidParticle {
-                pos_age: [0.0; 4],
-                vel_size: [0.0, 0.0, 0.0, 0.1],
-                color_alpha: [0.0; 4],
-                kind_seed: [0, 0, i.wrapping_mul(2_654_435_761) ^ 0xA511_E9B3, 0],
-            })
-            .collect();
-        solver.upload_particles(queue, &dead);
-        solver.set_swe_field(
-            device,
-            queue,
-            &vel_buf,
-            &ground_buf,
-            SweSplashFieldDesc {
-                width: w,
-                height: h,
-                origin_xz: [0.0, 0.0],
-                size_xz: [32.0, 16.0],
-                top_y_m: 10.0,
-                u_along_neg_z: false,
-                slope_threshold: 1.55,
-                speed_threshold: 4.8,
-            },
-        );
-        solver.step_gpu(device, queue, 1.0 / 60.0);
-        device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .expect("Metal SWE chute poll must succeed");
-
-        let spawned = solver.readback_particles(device, queue).expect("readback");
-        let (mut calm_lake_n, mut steep_chute_n, mut flat_rapids_n) = (0_usize, 0_usize, 0_usize);
-        for p in &spawned {
-            if !p.is_alive() {
-                continue;
-            }
-            let x = p.position()[0];
-            if x < -6.05 {
-                calm_lake_n += 1;
-            } else if (-6.05..=2.05).contains(&x) {
-                steep_chute_n += 1;
-            } else {
-                flat_rapids_n += 1;
-            }
-        }
-        assert_eq!(
-            calm_lake_n, 0,
-            "calm flat water (slope=0, speed=0.5) must spawn ZERO phantom particles, got {calm_lake_n}"
-        );
-        assert!(
-            steep_chute_n > 1400 && steep_chute_n > flat_rapids_n * 3,
-            "steep SWE chute (slope>0.25, speed>1.8) must dominate emission density even over wider flat rapids: steep={steep_chute_n}, flat_rapids={flat_rapids_n}"
-        );
-
-        // 2) Verify silky continuous streak shading (zero polka-dot stipple holes) and smooth
-        //    zero-hard-edge SurfFoam & WaterfallMist borders in Rgba16Float HDR.
-        let color_format = wgpu::TextureFormat::Rgba16Float;
-        let depth_format = wgpu::TextureFormat::Depth32Float;
-        let width = 128_u32;
-        let height = 128_u32;
-        let tex_size = wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        };
-        let hdr_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("test_silky_hdr"),
-            size: tex_size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: color_format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let hdr_view = hdr_tex.create_view(&Default::default());
-        let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("test_silky_depth"),
-            size: tex_size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: depth_format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
-        let depth_view = depth_tex.create_view(&Default::default());
-
-        let mut render_solver = FluidParticlesGpu::new(
-            device,
-            FluidParticlesConfig {
-                particle_count: 64,
-                respawn_enabled: false,
-                ..FluidParticlesConfig::default()
-            },
-            &[],
-        )
-        .with_render_pipeline(device, color_format, depth_format);
-
-        let mut cam = crate::PerspectiveCamera3D::new(bevy_math::Vec3::new(0.0, 2.0, 8.0), 60.0, 1.0);
-        cam.look_at(bevy_math::Vec3::new(0.0, 2.0, 0.0), bevy_math::Vec3::Y);
-        let vp = cam.view_projection_matrix().to_cols_array_2d();
-        let cr = (cam.rotation * bevy_math::Vec3::X).to_array();
-        let cu = (cam.rotation * bevy_math::Vec3::Y).to_array();
-        let sun_dir = [0.35, 0.72, -0.58];
-
-        let render_single = |rs: &mut FluidParticlesGpu, p: FluidParticle| -> Vec<[f32; 4]> {
-            let mut pool = vec![
-                FluidParticle {
-                    pos_age: [0.0; 4],
-                    vel_size: [0.0, 0.0, 0.0, 0.1],
-                    color_alpha: [0.0; 4],
-                    kind_seed: [0, 0, 1, 0],
-                };
-                64
-            ];
-            pool[0] = p;
-            rs.upload_particles(queue, &pool);
-            rs.upload_uniforms(queue, 1.0 / 1000.0);
-            let mut enc = device.create_command_encoder(&Default::default());
-            rs.encode_step(&mut enc);
-            {
-                let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("test_silky_single_pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &hdr_view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &depth_view,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(1.0),
-                            store: wgpu::StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    }),
-                    ..Default::default()
-                });
-                rs.encode_draw(&mut rp, queue, vp, cr, cu, sun_dir, color_format, depth_format);
-            }
-            queue.submit(Some(enc.finish()));
-            readback_rgba16f_pixels(device, queue, &hdr_tex, width, height)
-        };
-
-        // Test A: Fast falling PlungeSpray streak (11 m/s) has continuous vertical spine (zero stipple gaps)
-        // and aspect ratio in 4.5x..12.0x.
-        let mut streak = FluidParticle::new(
-            [0.0, 2.0, 0.0],
-            [0.0, -11.0, 0.0],
-            0.24,
-            [0.95, 0.98, 1.0, 0.40],
-            FluidParticleKind::PlungeSpray,
-            0,
-            1337,
-            1.0,
-        );
-        streak.pos_age[3] = 0.25;
-        let streak_px = render_single(&mut render_solver, streak);
-        let (mut min_x, mut max_x, mut min_y, mut max_y) = (width, 0_u32, height, 0_u32);
-        let mut active_rows = 0_usize;
-        let mut gap_rows = 0_usize;
-        for y in 0..height {
-            let mut row_max_a = 0.0_f32;
-            for x in 0..width {
-                let px = streak_px[(y * width + x) as usize];
-                if px[3] > 0.01 {
-                    min_x = min_x.min(x);
-                    max_x = max_x.max(x);
-                    min_y = min_y.min(y);
-                    max_y = max_y.max(y);
-                    row_max_a = row_max_a.max(px[3]);
-                }
-            }
-            if row_max_a > 0.01 {
-                active_rows += 1;
-            } else if active_rows > 0 && y < height - 1 {
-                // Only check continuity inside the active vertical span below
-            }
-        }
-        for y in (min_y + 1)..max_y {
-            let mut row_max_a = 0.0_f32;
-            for x in min_x..=max_x {
-                row_max_a = row_max_a.max(streak_px[(y * width + x) as usize][3]);
-            }
-            if row_max_a <= 0.005 {
-                gap_rows += 1;
-            }
-        }
-        let sw = max_x.saturating_sub(min_x) + 1;
-        let sh = max_y.saturating_sub(min_y) + 1;
-        let s_aspect = (sh as f32) / (sw.max(1) as f32);
-        assert!(
-            active_rows >= 14 && gap_rows == 0 && (4.5..=10.5).contains(&s_aspect),
-            "PlungeSpray falling streak must be continuous (gap_rows={gap_rows}) with aspect 4.5x..10.5x (got {sw}x{sh} = {s_aspect:.2}x)"
-        );
-
-        // Test B: SurfFoam particle fades smoothly to zero before its bounding perimeter (zero hard box edges!).
-        let mut foam = FluidParticle::new(
-            [0.0, 2.0, 0.0],
-            [3.2, 0.4, 0.0],
-            0.25,
-            [0.95, 0.98, 1.0, 0.42],
-            FluidParticleKind::SurfFoam,
-            0,
-            2026,
-            1.0,
-        );
-        foam.pos_age[3] = 0.35;
-        let foam_px = render_single(&mut render_solver, foam);
-        let mut f_min_x = width;
-        let mut f_max_x = 0_u32;
-        let mut f_min_y = height;
-        let mut f_max_y = 0_u32;
-        let mut f_max_a = 0.0_f32;
-        for y in 0..height {
-            for x in 0..width {
-                let a = foam_px[(y * width + x) as usize][3];
-                if a > 0.005 {
-                    f_min_x = f_min_x.min(x);
-                    f_max_x = f_max_x.max(x);
-                    f_min_y = f_min_y.min(y);
-                    f_max_y = f_max_y.max(y);
-                    f_max_a = f_max_a.max(a);
-                }
-            }
-        }
-        // Check corner pixels of the SurfFoam bounding box are strictly 0 (smooth radial/elliptical falloff!)
-        let corners = [
-            foam_px[(f_min_y * width + f_min_x) as usize][3],
-            foam_px[(f_min_y * width + f_max_x) as usize][3],
-            foam_px[(f_max_y * width + f_min_x) as usize][3],
-            foam_px[(f_max_y * width + f_max_x) as usize][3],
-        ];
-        assert!(
-            f_max_a > 0.04 && corners.iter().all(|&c| c < 0.005),
-            "SurfFoam corners must be 0.0 (zero hard billboard box edges!), max_a={f_max_a:.3}, corners={corners:?}"
-        );
-
-        let err = pollster::block_on(scope.pop());
-        assert!(err.is_none(), "Metal validation error: {err:?}");
-        println!(
-            "Silky waterfall & zero-stipple verified: SWE steep_chute={steep_chute_n}/2048 (calm_lake={calm_lake_n}, flat_rapids={flat_rapids_n}) | Streak({sw}x{sh}, aspect={s_aspect:.2}x, gaps={gap_rows}) | SurfFoam(max_a={f_max_a:.3}, corners={corners:?})"
         );
     }
 }

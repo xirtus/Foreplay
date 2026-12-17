@@ -1109,6 +1109,9 @@ pub struct FluidFluxExactGpu {
     /// Cached frame/iteration counter matching `BP_FluxSimulationDomain::CurrentStateFrame`.
     pub current_iteration: u64,
 
+    /// Real seconds not yet consumed by fixed `1 / IterationsPerSecond` iterations.
+    iteration_debt_s: f32,
+
     /// Strictly opt-in Track X/F two-way erodible sediment bed state (`None` in Track H).
     erosion_state: Option<FluxSedimentErosionState>,
 }
@@ -1373,6 +1376,7 @@ impl FluidFluxExactGpu {
             bg_wet_ping_to_pong,
             bg_wet_pong_to_ping,
             current_iteration: 0,
+            iteration_debt_s: 0.0,
             erosion_state: None,
         })
     }
@@ -1587,6 +1591,46 @@ impl FluidFluxExactGpu {
         }
         self.encode_height_wet_update(&mut encoder);
         queue.submit([encoder.finish()]);
+    }
+
+    /// One rendered frame of `BP_FluxSimulationDomain`: as many fixed iterations as `frame_dt_s` owes at
+    /// `config.iterations_per_second`, capped at `iterations_per_frame_max` (`IterationsPerFrameMax`), then one
+    /// `M_HeightWetUpdate`. Returns the number of iterations encoded.
+    ///
+    /// Call after `set_modifiers`: both write the uniform block and the last write wins. When the cap is hit
+    /// the backlog is dropped instead of chased (the Blueprint's behaviour there is not in the exports).
+    pub fn encode_frame(
+        &mut self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        frame_dt_s: f32,
+        iterations_per_frame_max: u32,
+        pulse_drying: bool,
+    ) -> u32 {
+        let step_s = 1.0 / self.config.iterations_per_second.max(1) as f32;
+        self.iteration_debt_s += frame_dt_s.max(0.0);
+        let due = (self.iteration_debt_s / step_s).floor() as u32;
+        let n = due.min(iterations_per_frame_max);
+        self.iteration_debt_s -= n as f32 * step_s;
+        if due > n {
+            self.iteration_debt_s = self.iteration_debt_s.min(step_s);
+        }
+        self.upload_uniforms(
+            queue,
+            if pulse_drying {
+                self.config.wetmap_drying_speed
+            } else {
+                0.0
+            },
+        );
+        for _ in 0..n {
+            self.encode_integrate_height(encoder);
+            self.encode_apply_modifiers(encoder);
+            self.encode_integrate_velocity(encoder);
+            self.current_iteration += 1;
+        }
+        self.encode_height_wet_update(encoder);
+        n
     }
 
     /// Synchronous readback of `IntegrateVelocityTarget` (`RGBA32F`).
