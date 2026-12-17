@@ -80,7 +80,7 @@ fn vs_water(i: WIn) -> WOut {
 }
 
 // Fine ripples: sum of sines with hashed directions (analytic gradient).
-fn ripple_grad(xz: vec2f, t: f32, flow: vec2f, scale: f32) -> vec2f {
+fn ripple_grad(xz: vec2f, t: f32, flow: vec2f, scale: f32, footprint: f32) -> vec2f {
     var gsum = vec2f(0.0);
     var amp = 0.035 * scale;
     var wl = 5.5;
@@ -88,18 +88,24 @@ fn ripple_grad(xz: vec2f, t: f32, flow: vec2f, scale: f32) -> vec2f {
         let a = hash12(vec2f(f32(k), 3.7)) * 6.28318;
         let d = vec2f(cos(a), sin(a));
         let kk = 6.28318 / wl;
-        let c = sqrt(9.81 / kk) + dot(d, flow);
-        let ph = kk * dot(d, xz - flow * t) - c * kk * t * 0.8 + hash12(vec2f(f32(k), 1.1)) * 6.28;
-        gsum += d * kk * amp * cos(ph);
+        // flow-map advection with two blended phases, so a spatially varying
+        // flow never shears the pattern into bands
+        let c = sqrt(9.81 / kk);
+        let ph0 = kk * dot(d, xz) - c * kk * t * 0.8 + hash12(vec2f(f32(k), 1.1)) * 6.28;
+        let ph = ph0 - kk * dot(d, flow) * fract(t * 0.25) * 4.0;
+        // band-limit: drop octaves shorter than a few pixels (kills moire rings)
+        let keep = smoothstep(footprint * 2.0, footprint * 6.0, wl);
+        gsum += d * kk * amp * cos(ph) * keep;
         amp *= 0.78;
         wl *= 0.74;
     }
     return gsum;
 }
 
-fn water_normal(xz: vec2f, base_n: vec3f, t: f32, flow: vec2f, scale: f32, dist: f32) -> vec3f {
+fn water_normal(xz: vec2f, base_n: vec3f, t: f32, flow: vec2f, scale: f32, dist: f32, vy: f32) -> vec3f {
     let fade = 1.0 - smoothstep(15.0, 400.0, dist);
-    let gr = ripple_grad(xz, t, flow, scale) * (0.12 + 0.88 * fade);
+    let footprint = dist * 1.6 * g.screen.w / max(abs(vy), 0.12);
+    let gr = ripple_grad(xz, t, flow, scale, footprint) * (0.12 + 0.88 * fade);
     // large-scale noise to break repetition
     let m = (fbm2(xz * 0.02 + t * 0.01, 3) - 0.5) * 0.6;
     return normalize(base_n + vec3f(-gr.x, 0.0, -gr.y) * (1.0 + m));
@@ -128,11 +134,17 @@ fn fs_water(i: WOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
         scatter = vec3f(0.015, 0.075, 0.065);
         rough_scale = 0.8;
     }
-    var n = water_normal(p.xz, i.swell_n, t, i.flow, rough_scale, dist);
+    var n = water_normal(p.xz, i.swell_n, t, i.flow, rough_scale, dist, v.y);
+    // far field: swell facets average out over a pixel, so the surface reads
+    // calmer (stops the mottled cloud reflections near the horizon)
+    n = normalize(mix(n, vec3f(0.0, 1.0, 0.0), smoothstep(250.0, 2500.0, dist) * 0.65));
     let underwater_view = g.cam_pos.y < p.y - 0.05;
 
     // ---- view from below the surface (inside the tunnel / diving)
     if (underwater_view) {
+        // inland water is only ever seen from above; its underside (e.g. the
+        // outlet channel seen from the plunge pool) must not draw
+        if (i.kind != 100u) { discard; }
         n = -n;
         let cosi = clamp(dot(v, n), 0.0, 1.0);
         let eta = 1.33;
@@ -143,7 +155,7 @@ fn fs_water(i: WOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
         if (sin2t < 1.0) {
             above = sky(normalize(vec3f(rdir.x, abs(rdir.y), rdir.z)), true);
         }
-        let deep = scatter * (sun_radiance() * 0.08 + vec3f(0.35));
+        let deep = scatter * (sun_radiance() * 0.32 + vec3f(1.4)) * (0.8 + 0.4 * clamp(-v.y, 0.0, 1.0));
         let F = fresnel(cosi, vec3f(0.02));
         var col = mix(deep * 1.2, above * (1.0 - F.x), snell);
         return vec4f(col, 1.0);
@@ -152,7 +164,9 @@ fn fs_water(i: WOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     // ---- refraction (through the surface onto the floor / tunnel)
     let scene_d = textureSampleLevel(t_scene_depth, s_clamp, screen_uv, 0);
     let surf_lin = dist;
-    let off = n.xz * 0.06 * clamp(vdepth, 0.0, 3.0) / max(dist * 0.02, 1.0);
+    // screen-space refraction offset: small, from the ripples only (the swell
+    // tilts the whole surface and would smear the floor), shrinking with range
+    let off = (n.xz - i.swell_n.xz * 0.7) * 0.0045 * clamp(vdepth, 0.0, 2.5) / max(dist * 0.05, 1.0);
     var ruv = screen_uv + off;
     var rd = textureSampleLevel(t_scene_depth, s_clamp, ruv, 0);
     var floor_lin = linear_depth(rd);
@@ -179,7 +193,7 @@ fn fs_water(i: WOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     let F = fresnel(max(dot(n, v), 0.0), vec3f(0.02)).x;
     // sun glint
     let h = normalize(sun_dir() + v);
-    let spec = d_ggx(max(dot(n, h), 0.0), 0.05 + dist * 0.00012) * 0.25 * F;
+    let spec = d_ggx(max(dot(n, h), 0.0), 0.012 + dist * 0.00008) * 0.25 * F;
     var col = mix(under, refl, F) + sun_radiance() * spec * shadow_at(p, vec3f(0.0, 1.0, 0.0));
 
     // ---- foam
@@ -258,26 +272,34 @@ fn fs_falls(i: WOut2) -> @location(0) vec4f {
     let t = g.cam_pos.w;
     let u = i.uv.x;
     let fall = i.uv.y;
+    let width = i.extra.x;
+    let side = i.extra.y;
     let v = normalize(g.cam_pos.xyz - p);
-    // streaks moving down, stretched with fall distance
-    let sx = u * 38.0 + i.aux * 13.0;
     let speed = 2.6 + sqrt(2.0 * 9.81 * max(fall, 0.0));
-    let s1 = fbm2(vec2f(sx, fall * 0.35 - t * speed * 0.35), 4);
-    let s2 = fbm2(vec2f(sx * 2.3 + 5.0, fall * 0.6 - t * speed * 0.6), 3);
-    var dens = smoothstep(0.3, 0.8, s1 * 0.75 + s2 * 0.5);
-    // ragged, wandering edges and gaps in the sheet
-    let wob = (fbm2(vec2f(fall * 0.08 - t * 0.3, i.aux * 7.0), 3) - 0.5) * 0.35;
+    // streaks in metres: fine vertical strands that stretch with speed
+    let xm = u * width + i.aux * 13.0;
+    let s1 = fbm2(vec2f(xm * 2.4, fall * 0.22 - t * speed * 0.22), 4);
+    let s2 = fbm2(vec2f(xm * 6.5 + 5.0, fall * 0.5 - t * speed * 0.5), 3);
+    let strands = s1 * 0.7 + s2 * 0.45;
+    // ragged, wandering edges and gaps; the sheet breaks into ropes lower down
+    let wob = (fbm2(vec2f(fall * 0.08 - t * 0.3, i.aux * 7.0), 3) - 0.5) * 0.3;
     let uu = u + wob * smoothstep(0.0, 6.0, fall);
-    let edges = smoothstep(0.0, 0.18, uu) * smoothstep(1.0, 0.82, uu);
-    let gaps = smoothstep(0.2, 0.55, fbm2(vec2f(sx * 0.15, fall * 0.05 - t * 0.2), 3));
-    // aeration grows as it falls: clear glassy at the lip, white lower down
-    let aer = smoothstep(0.0, 18.0, fall);
-    dens = mix(dens * 0.5 + 0.06, dens * 0.85 + 0.25, aer) * edges * mix(0.55, 1.0, gaps);
+    let edges = smoothstep(0.0, 0.14, uu) * smoothstep(1.0, 0.86, uu);
+    let ropes = smoothstep(0.25, 0.6, fbm2(vec2f(xm * 0.45, fall * 0.03 - t * 0.15), 3));
+    let aer = smoothstep(0.0, mix(16.0, 7.0, side), fall);
+    // clear glassy green at the lip, white aerated water below
+    var dens = smoothstep(0.25, 0.75, strands);
+    dens = mix(dens * 0.35 + 0.10, dens * 0.9 + 0.22, aer);
+    dens *= edges * mix(1.0, mix(0.35, 1.0, ropes), aer);
+    // spray halo at the bottom third
+    let lower = smoothstep(0.55, 1.0, i.tt);
     let sh = shadow_at(p, normalize(i.normal));
-    let lit = sun_radiance() * 0.11 * (0.5 + 0.5 * sh) * (0.7 + 0.6 * pow(clamp(dot(-v, sun_dir()), 0.0, 1.0), 4.0)) + vec3f(0.55, 0.65, 0.78);
-    let glass = sky_reflect(reflect(-v, normalize(i.normal))) * 0.25;
-    let col = mix(glass, lit * vec3f(0.95, 0.98, 1.0), clamp(aer + dens, 0.0, 1.0));
-    let a = clamp(dens * (0.65 + 0.35 * aer) + 0.08 * edges, 0.0, 0.97);
+    let fwd = pow(clamp(dot(-v, sun_dir()), 0.0, 1.0), 4.0);
+    let lit = sun_radiance() * 0.14 * (0.35 + 0.65 * sh) * (0.75 + 0.8 * fwd) + vec3f(0.62, 0.72, 0.84) * 0.9;
+    let nrm = normalize(i.normal);
+    let glass = sky_reflect(reflect(-v, nrm)) * 0.3 + vec3f(0.05, 0.12, 0.10);
+    let col = mix(glass, lit * vec3f(0.96, 0.99, 1.0), clamp(aer * 0.7 + dens, 0.0, 1.0));
+    let a = clamp(dens * (0.7 + 0.3 * aer) + 0.10 * edges * (1.0 - aer) + 0.15 * lower * edges, 0.0, 0.97);
     return vec4f(apply_fog(col, p) * a, a);
 }
 
@@ -287,6 +309,8 @@ struct WOut2 {
     @location(1) normal: vec3f,
     @location(2) uv: vec2f,
     @location(3) aux: f32,
+    @location(4) extra: vec2f,
+    @location(5) tt: f32,
 }
 
 @vertex
@@ -301,6 +325,8 @@ fn vs_falls(i: WIn) -> WOut2 {
     o.normal = i.normal;
     o.uv = i.uv;
     o.aux = i.aux;
+    o.extra = i.color.xy;
+    o.tt = i.wind;
     return o;
 }
 

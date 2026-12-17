@@ -172,7 +172,8 @@ fn atlas_mips(img: &image::RgbaImage) -> Vec<image::RgbaImage> {
         let n = img.pixels().filter(|p| p[3] >= 128).count();
         n as f32 / (img.width() * img.height()) as f32
     };
-    while cur.width() > 4 {
+    // stop while a 4x4 cell is still 16 px, so cells never bleed into each other
+    while cur.width() > 64 {
         let w = cur.width() / 2;
         let h = cur.height() / 2;
         let mut next = image::RgbaImage::new(w, h);
@@ -874,8 +875,8 @@ const IDENT: InstanceRaw = InstanceRaw {
 
 pub fn sun_dir() -> Vec3 {
     // late-morning sun from the south-east-ish, ~42 deg up
-    let az = 212f32.to_radians();
-    let el = 40f32.to_radians();
+    let az = 48f32.to_radians();
+    let el = 38f32.to_radians();
     Vec3::new(az.sin() * el.cos(), el.sin(), az.cos() * el.cos()).normalize()
 }
 
@@ -954,10 +955,15 @@ fn build_sea(eye: Vec3) -> Mesh {
 fn build_mist(scene: &Scene) -> Mesh {
     let mut m = Mesh::new();
     let mut rng = crate::mesh::Rng::new(77);
-    for f in &scene.layout.falls {
-        for _ in 0..26 {
-            let c = f.foot + Vec3::new(rng.range(-f.width, f.width), rng.range(0.0, 7.0), rng.range(-2.0, 12.0));
-            let size = rng.range(4.0, 10.0);
+    let side = crate::scene::side_falls(&scene.layout);
+    for (k, f) in scene.layout.falls.iter().chain(side.iter()).enumerate() {
+        let main = k < scene.layout.falls.len();
+        let count = if main { 44 } else { 8 };
+        for j in 0..count {
+            // low, dense spray at the foot plus a few tall plumes drifting up the face
+            let tall = main && j % 5 == 0;
+            let c = f.foot + Vec3::new(rng.range(-f.width, f.width), if tall { rng.range(6.0, 22.0) } else { rng.range(0.0, 6.0) }, rng.range(-1.0, if main { 16.0 } else { 4.0 }));
+            let size = if main { rng.range(5.0, 13.0) } else { rng.range(2.0, 4.5) };
             let seed = rng.f();
             let base = m.vertices.len() as u32;
             for (u, v) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {

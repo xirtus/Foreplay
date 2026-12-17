@@ -220,37 +220,77 @@ fn build_inland_water(lay: &Layout) -> Mesh {
     m
 }
 
+/// Side ribbons: thin falls and seeps spilling over the escarpment away from
+/// the main triple fall (lip found by scanning the cliff for its sharpest drop).
+pub fn side_falls(lay: &Layout) -> Vec<crate::layout::Waterfall> {
+    let mut out = Vec::new();
+    for (x, w) in [(-52.0f32, 2.2f32), (-34.0, 3.6), (-21.0, 1.4), (58.0, 4.2), (71.0, 1.8), (86.0, 2.8)] {
+        let zc = lay.cliff_line(x);
+        let mut best = (0.0f32, zc);
+        let mut z = zc - 50.0;
+        while z < zc + 50.0 {
+            let d = lay.h(x, z) - lay.h(x, z + 3.0);
+            if d > best.0 {
+                best = (d, z);
+            }
+            z += 0.5;
+        }
+        if best.0 < 4.0 {
+            continue;
+        }
+        let lip_z = best.1 - 0.5;
+        let top = lay.h(x, lip_z);
+        // walk down to the foot
+        let mut fz = lip_z + 1.0;
+        while fz < lip_z + 40.0 && lay.h(x, fz) - lay.h(x, fz + 1.0) > 0.35 {
+            fz += 0.5;
+        }
+        let foot_y = lay.h(x, fz);
+        if top - foot_y < 8.0 {
+            continue;
+        }
+        out.push(crate::layout::Waterfall { lip: Vec3::new(x, top + 0.15, lip_z), width: w, foot: Vec3::new(x, foot_y, fz) });
+    }
+    out
+}
+
 fn build_falls(lay: &Layout) -> Mesh {
     let mut m = Mesh::new();
-    for (k, f) in lay.falls.iter().enumerate() {
-        // Ballistic nappe: leaves the lip at ~2.5 m/s, falls to the pool.
-        let v0 = 2.6;
-        let drop = f.lip.y - f.foot.y;
+    let side = side_falls(lay);
+    for (k, f) in lay.falls.iter().chain(side.iter()).enumerate() {
+        let main = k < lay.falls.len();
+        // Ballistic nappe: the main falls leave the lip at ~2.6 m/s; the side
+        // ribbons cling to the rock face and only push out slightly.
+        let v0 = if main { 2.6 } else { 0.9 };
+        let drop = (f.lip.y - f.foot.y).max(1.0);
         let t_end = (2.0 * drop / 9.81).sqrt();
-        let rows = 48;
-        let cols = 24;
+        let rows = 56;
+        let cols = if main { 28 } else { 8 };
+        // free-standing distance in front of the cliff for a side ribbon
+        let run = (f.foot.z - f.lip.z).max(0.5);
         let mut grid = vec![0u32; (rows + 1) * (cols + 1)];
         for r in 0..=rows {
             let tt = r as f32 / rows as f32;
             let t = tt * t_end;
-            let fall = 0.5 * 9.81 * t * t;
-            let z = f.lip.z + v0 * t + 0.6 * tt;
+            let fall = (0.5 * 9.81 * t * t).min(drop);
+            let z = if main { f.lip.z + v0 * t + 0.6 * tt } else { f.lip.z + (v0 * t).min(run * 0.6) + run * 0.45 * tt * tt };
             let y = f.lip.y - fall;
             for c in 0..=cols {
                 let u = c as f32 / cols as f32;
-                // the sheet spreads a little as it falls, edges curl back
-                let spread = 1.0 + 0.25 * tt;
+                // the sheet fans out as it falls, edges curl back
+                let spread = if main { 1.0 + 0.45 * tt } else { 1.0 + 1.4 * tt };
                 let x = f.lip.x + (u - 0.5) * f.width * spread;
                 let edge = ((u - 0.5).abs() * 2.0).powi(4);
-                let pos = Vec3::new(x, y, z - edge * 1.2);
-                let tangent = Vec3::new(0.0, -9.81 * t, v0).normalize();
+                let pos = Vec3::new(x, y, z - edge * if main { 1.6 } else { 0.3 });
+                let tangent = Vec3::new(0.0, -9.81 * t - 0.5, v0).normalize();
                 let n = Vec3::X.cross(tangent).normalize();
                 let i = m.vertices.len() as u32;
                 m.vertices.push(Vertex {
                     pos: pos.to_array(),
                     normal: n.to_array(),
                     uv: [u, fall],
-                    color: [1.0; 4],
+                    // r = sheet width in metres (streak scale), g = 1 for side ribbons
+                    color: [f.width * spread, if main { 0.0 } else { 1.0 }, 1.0, 1.0],
                     mat: 0,
                     aux: k as f32,
                     wind: tt,

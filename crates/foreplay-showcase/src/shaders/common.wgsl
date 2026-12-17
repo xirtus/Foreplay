@@ -302,6 +302,18 @@ struct Surface {
     spec: f32,
 }
 
+// 0..1: how far inside the glass tunnel tube or a dome a point is.
+fn interior_at(p: vec3f) -> f32 {
+    let q = p.xz - g.tunnel.xy;
+    let t = atan2(q.y / g.tunnel.w, q.x / g.tunnel.z);
+    let e = vec2f(g.tunnel.z * cos(t), g.tunnel.w * sin(t));
+    let d = length(vec2f(length(q - e), p.y - g.tunnel2.x));
+    var k = 1.0 - smoothstep(g.tunnel2.y - 0.2, g.tunnel2.y + 0.6, d);
+    k = max(k, 1.0 - smoothstep(g.tunnel2.z - 0.3, g.tunnel2.z + 0.8, length(p - g.dome0.xyz)));
+    k = max(k, 1.0 - smoothstep(g.tunnel2.z - 0.3, g.tunnel2.z + 0.8, length(p - g.dome1.xyz)));
+    return k * step(p.y, 0.0);
+}
+
 fn shade(s: Surface, p: vec3f, v: vec3f, shadow: f32) -> vec3f {
     let l = sun_dir();
     let n = s.n;
@@ -324,7 +336,7 @@ fn shade(s: Surface, p: vec3f, v: vec3f, shadow: f32) -> vec3f {
         col += s.albedo * s.transl * sunc * back * vec3f(1.0, 1.05, 0.7) / PI;
     }
     // ambient: sky dome + ground bounce, AO
-    let sky_up = vec3f(0.30, 0.44, 0.70) * 1.05;
+    let sky_up = vec3f(0.34, 0.45, 0.62) * 1.05;
     let ground = vec3f(0.22, 0.20, 0.15) * 0.55;
     let amb = mix(ground, sky_up, n.y * 0.5 + 0.5);
     // sun-side bounce light
@@ -337,6 +349,15 @@ fn shade(s: Surface, p: vec3f, v: vec3f, shadow: f32) -> vec3f {
         env = SEA_SCATTER * (sun_radiance() * 0.2 + vec3f(1.2)) * (0.7 + 0.6 * max(r.y, 0.0));
     }
     col += env * Fv * s.ao * (1.0 - s.rough * 0.85) * mix(1.0, smoothstep(-0.2, 0.3, r.y), 0.6);
+    // interior of the glass tunnel / domes: LED strip fill plus the bright
+    // blue-green water world seen through the glass, reflected in polished metal
+    let inside = interior_at(p);
+    if (inside > 0.0) {
+        let led = vec3f(0.55, 0.72, 0.80) * (0.55 + 0.45 * clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+        col += s.albedo * (1.0 - s.metal * 0.6) * led * s.ao * inside * 1.4;
+        let wenv = vec3f(0.10, 0.42, 0.50) * (0.8 + 1.4 * smoothstep(-0.2, 0.8, r.y)) + vec3f(1.2, 1.4, 1.4) * pow(max(r.y, 0.0), 24.0);
+        col += wenv * mix(Fv, f0 + 0.15, s.metal) * (1.0 - s.rough * 0.7) * s.ao * inside * 1.8;
+    }
     col += s.emissive;
     return col;
 }

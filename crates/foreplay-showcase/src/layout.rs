@@ -635,7 +635,7 @@ impl Layout {
             });
         }
         for (k, dx) in [-18.0f32, 0.0, 18.0].iter().enumerate() {
-            let w = [7.0, 9.5, 7.5][k];
+            let w = [11.0, 13.5, 11.0][k];
             let lip = Vec3::new(chan_x + dx, LAKE_LEVEL - 0.3, edge_z);
             self.falls.push(Waterfall { lip, width: w, foot: Vec3::new(chan_x + dx, POOL_LEVEL, edge_z + 9.0) });
         }

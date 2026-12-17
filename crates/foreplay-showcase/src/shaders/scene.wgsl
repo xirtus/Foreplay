@@ -125,6 +125,11 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
         var rk = rock;
         rk = mix(rk, moss, smoothstep(0.55, 0.85, n.y + 0.2 * micro) * 0.8);
         rk = mix(rk, lichen, smoothstep(0.75, 0.95, micro) * 0.25);
+        // ferns and moss hanging on ledges of the cliff face, thinning out
+        // where the rock is sheer and dry
+        let ledge = smoothstep(0.55, 0.8, fbm2(vec2f(p.x * 0.09 + p.z * 0.05, p.y * 0.22), 4));
+        let drip = smoothstep(0.5, 0.9, vnoise(vec2f(p.x * 0.6 + p.z * 0.3, p.y * 0.05)));
+        rk = mix(rk, mix(moss * 1.3, vec3f(0.10, 0.16, 0.05), micro), max(ledge, drip * 0.6) * 0.85);
         // wet streaks below the falls / seeps
         rk *= 1.0 - 0.35 * smoothstep(0.6, 0.9, vnoise(vec2f(p.x * 0.4, p.y * 0.02)));
         albedo = mix(albedo, rk, rocky);
@@ -149,7 +154,7 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
             rough = mix(rough, 0.7, m.g);
         }
         // darken under forest canopy
-        ao *= 1.0 - 0.45 * m.a;
+        ao *= 1.0 - 0.62 * m.a;
     }
 
     var s: Surface;
@@ -275,7 +280,7 @@ fn atlas_uv(uv: vec2f, cell: f32) -> vec2f {
     let c = u32(cell + 0.5);
     let cx = f32(c % 4u);
     let cy = f32(c / 4u);
-    let inner = clamp(uv, vec2f(0.004), vec2f(0.996));
+    let inner = clamp(uv, vec2f(0.03), vec2f(0.97));
     return (vec2f(cx, cy) + inner) * 0.25;
 }
 
@@ -437,8 +442,9 @@ fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
             let t = textureSample(t_atlas, s_linear, atlas_uv(uv, i.aux));
             if (t.a < 0.5) { discard; }
             s.albedo = t.rgb * base * 1.35;
-            s.rough = 0.5;
-            s.spec = 0.7;
+            // waxy but not mirror-like: a thin sheen only at grazing angles
+            s.rough = 0.62;
+            s.spec = 0.3;
             s.transl = 1.6;
             // leaves facing away from the sun still get skylight through the crown
             s.ao = mix(0.55, 1.0, i.ao);

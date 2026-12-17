@@ -664,7 +664,7 @@ fn paint_seagrass(cv: &mut Canvas, rng: &mut Rng) {
 
 fn paint_pine_clump(cv: &mut Canvas, rng: &mut Rng) {
     let col = rgb(58, 88, 44);
-    let twig = rgb(90, 66, 46);
+    let twig = rgb(52, 40, 30);
     // a few twigs from the bottom ending in needle pompoms
     let root = Vec2::new(256.0, 505.0);
     let mut heads = Vec::new();
@@ -1453,46 +1453,111 @@ fn olive(seed: u64) -> Mesh {
     m
 }
 
-/// Tropical / Mediterranean broadleaf tree with lobed rounded crown.
-/// `spread` > 1 makes a flat-topped spreading tree.
+/// One branch of a grown tree: a slightly curved tube that bends toward the
+/// light (thick wood) or sags (thin wood), then forks. Pipe-model radii.
+#[allow(clippy::too_many_arguments)]
+fn grow_branch(m: &mut Mesh, rng: &mut Rng, p0: Vec3, d0: Vec3, len: f32, r: f32, depth: u32, flat: f32, spots: &mut Vec<(Vec3, Vec3, f32)>) {
+    let segs = if depth >= 2 { 3 } else { 2 };
+    let mut pts = vec![p0];
+    let mut radii = vec![r];
+    let mut p = p0;
+    let mut d = d0;
+    for k in 1..=segs {
+        let t = k as f32 / segs as f32;
+        let light = Vec3::Y * (0.10 + 0.10 * depth as f32) * (1.0 - flat);
+        let sag = -Vec3::Y * 0.10 * (3.0 - depth as f32).max(0.0) * t;
+        let jitter = Vec3::new(rng.range(-0.12, 0.12), rng.range(-0.08, 0.08), rng.range(-0.12, 0.12));
+        d = (d + light + sag + jitter).normalize();
+        p += d * len / segs as f32;
+        pts.push(p);
+        radii.push(r * (1.0 - 0.28 * t));
+    }
+    let sides = if depth >= 3 { 7 } else if depth >= 1 { 5 } else { 3 };
+    let wind: Vec<f32> = (0..pts.len()).map(|i| 0.08 + 0.12 * (4 - depth.min(4)) as f32 + 0.05 * i as f32).collect();
+    let ao: Vec<f32> = (0..pts.len()).map(|i| 0.5 + 0.04 * i as f32 + 0.04 * (4 - depth.min(4)) as f32).collect();
+    tube(m, &pts, &radii, sides, BROAD_BARK, bark::FURROWED, &wind, &ao, if depth >= 3 { 0.08 } else { 0.0 }, rng.next_u64() as u32);
+    let tip = p;
+    if depth == 0 {
+        spots.push((tip, d, 1.0));
+        // a side twig halfway along carries leaves too
+        spots.push((pts[1] + any_perp(d) * len * 0.15, (d + any_perp(d) * 0.6).normalize(), 0.75));
+        return;
+    }
+    // fork: 2-3 children around the parent axis, golden-angle spaced
+    let kids = if rng.f() < 0.45 { 3 } else { 2 };
+    let a0 = rng.f() * TAU;
+    let side0 = any_perp(d);
+    let side1 = d.cross(side0);
+    for c in 0..kids {
+        let az = a0 + c as f32 * 2.399_963;
+        let spread = rng.range(0.45, 0.85) * (1.0 + 0.35 * flat);
+        let out = side0 * az.cos() + side1 * az.sin();
+        let cd = (d * spread.cos() + out * spread.sin()).normalize();
+        let cl = len * rng.range(0.66, 0.80);
+        let cr = r * 0.72 / (kids as f32).powf(0.2);
+        // one child sometimes leaves from the middle of the parent (lateral)
+        let from = if c == 2 { pts[segs / 2 + 1] } else { tip };
+        grow_branch(m, rng, from, cd, cl, cr, depth - 1, flat, spots);
+    }
+    // inner leaves along thicker wood keep the crown from being hollow
+    if depth == 1 {
+        spots.push((pts[segs / 2], (d + Vec3::Y * 0.3).normalize(), 0.6));
+    }
+}
+
+/// Tropical / Mediterranean broadleaf tree grown from a branching rule
+/// (trunk, scaffold limbs, forks down to twigs) with leaf clusters on the
+/// twig tips. `spread` > 1 makes a flat-topped spreading tree.
 fn broadleaf(seed: u64, h: f32, spread: f32, cell_id: u32) -> Mesh {
     let mut rng = Rng::new(seed);
     let mut m = Mesh::new();
-    let hf = h * rng.range(0.32, 0.45);
+    let hf = h * rng.range(0.30, 0.40);
     let mut pts = Vec::new();
     let mut radii = Vec::new();
-    let r0 = h * 0.028;
-    for i in 0..6 {
-        let t = i as f32 / 5.0;
-        pts.push(Vec3::new(0.15 * (t * 4.0 + seed as f32).sin(), hf * t, 0.15 * (t * 3.0).cos() - 0.15));
-        radii.push(r0 * (1.0 - 0.3 * t) * (1.0 + 0.9 * (-t * 10.0).exp()));
+    let r0 = h * 0.03;
+    for i in 0..7 {
+        let t = i as f32 / 6.0;
+        pts.push(Vec3::new(0.18 * (t * 4.0 + seed as f32).sin(), hf * t, 0.18 * (t * 3.0).cos() - 0.18));
+        // root flare at the base
+        radii.push(r0 * (1.0 - 0.25 * t) * (1.0 + 1.1 * (-t * 12.0).exp()));
     }
-    tube(&mut m, &pts, &radii, 7, BROAD_BARK, bark::FURROWED, &[0.0, 0.0, 0.03, 0.05, 0.07, 0.1], &[0.4, 0.6, 0.7, 0.72, 0.7, 0.65], 0.2, seed as u32);
+    tube(&mut m, &pts, &radii, 9, BROAD_BARK, bark::FURROWED, &[0.0, 0.0, 0.02, 0.04, 0.05, 0.07, 0.09], &[0.35, 0.55, 0.65, 0.7, 0.7, 0.68, 0.65], 0.22, seed as u32);
     let top = *pts.last().unwrap();
     let flat = ((spread - 1.0) * 1.5).clamp(0.0, 0.9);
-    let limb = (h - hf) * 0.55 * spread;
-    let ends = branch_system(&mut m, &mut rng, top, 3, (limb * 0.8, limb * 1.1), (0.55 - 0.3 * flat, 1.15 - 0.4 * flat), r0 * 0.6, BROAD_BARK, bark::FURROWED, 1, flat);
-    let mut cen = Vec3::ZERO;
-    for (e, _) in &ends {
-        cen += *e;
+    let limb_len = (h - hf) * 0.42 * spread;
+    let mut spots = Vec::new();
+    let limbs = 3 + (rng.next_u64() % 2) as usize;
+    let a0 = rng.f() * TAU;
+    for l in 0..limbs {
+        let az = a0 + l as f32 * TAU / limbs as f32 + rng.range(-0.3, 0.3);
+        let el = rng.range(0.55, 1.05) - 0.35 * flat;
+        let d = horiz(az) * el.cos() + Vec3::Y * el.sin();
+        let from = top - Vec3::Y * rng.range(0.0, hf * 0.18);
+        let ll = limb_len * rng.range(0.85, 1.1);
+        grow_branch(&mut m, &mut rng, from, d, ll, r0 * 0.62, 3, flat, &mut spots);
     }
-    cen /= ends.len() as f32;
-    let crad = (h - hf) * 0.5 * spread;
-    let crown = Crown { c: cen + Vec3::Y * 0.5, r: Vec3::new(crad + 1.5, (h - hf) * 0.45, crad + 1.5) };
-    let lobe_r = (h - hf) * 0.28 * (1.0 + 0.2 * spread);
-    for (e, _) in &ends {
-        let lc = *e + Vec3::Y * lobe_r * 0.35;
-        for k in 0..13 {
-            let y = 1.0 - 1.6 * (k as f32 + rng.f()) / 13.0;
-            let rr = (1.0 - y.clamp(-1.0, 1.0).powi(2)).sqrt();
-            let a = k as f32 * 2.399_963 + rng.f();
-            let unit = Vec3::new(rr * a.cos(), y * (1.0 - 0.35 * flat), rr * a.sin());
-            let c = lc + unit * lobe_r * rng.range(0.6, 1.0);
-            let facing = (crown.radial(c) * 0.6 + unit * 0.6 + Vec3::new(rng.range(-0.3, 0.3), 0.2, rng.range(-0.3, 0.3))).normalize();
-            let sz = lobe_r * rng.range(0.95, 1.25);
-            card(&mut m, c, facing, (c - *e).normalize_or(Vec3::Y), sz, sz, cell_id, leaf_tint(&mut rng, 0.12), (0.4, 1.0), Some(&crown));
+    // leader continues upward a little in upright trees
+    if flat < 0.3 {
+        grow_branch(&mut m, &mut rng, top, Vec3::Y, limb_len * 0.8, r0 * 0.5, 2, flat, &mut spots);
+    }
+    // crown envelope from the leaf spots (for normals / AO)
+    let mut lo = Vec3::splat(f32::MAX);
+    let mut hi = Vec3::splat(f32::MIN);
+    for (p, _, _) in &spots {
+        lo = lo.min(*p);
+        hi = hi.max(*p);
+    }
+    let crown = Crown { c: (lo + hi) * 0.5 + Vec3::Y * 0.3, r: ((hi - lo) * 0.5 + Vec3::splat(1.2)).max(Vec3::splat(1.0)) };
+    let leaf = (h / 11.0).clamp(0.7, 1.3);
+    for (p, d, w) in &spots {
+        let n = (5.0 + 4.0 * w) as usize;
+        for _ in 0..n {
+            let off = Vec3::new(rng.range(-1.0, 1.0), rng.range(-0.6, 0.8), rng.range(-1.0, 1.0)) * 0.75 * leaf;
+            let c = *p + *d * 0.35 * leaf + off;
+            let facing = (crown.radial(c) * 0.7 + Vec3::new(rng.range(-0.5, 0.5), rng.range(-0.2, 0.6), rng.range(-0.5, 0.5))).normalize();
+            let sz = leaf * rng.range(1.05, 1.55) * (0.8 + 0.2 * w);
+            card(&mut m, c, facing, (*d + Vec3::Y * 0.25).normalize(), sz, sz, cell_id, leaf_tint(&mut rng, 0.12), (0.5, 1.0), Some(&crown));
         }
-        card(&mut m, lc, Vec3::new(rng.range(-0.5, 0.5), 1.0, rng.range(-0.5, 0.5)), Vec3::X, lobe_r * 1.4, lobe_r * 1.4, cell_id, [0.85; 3], (0.3, 0.7), Some(&crown));
     }
     m
 }

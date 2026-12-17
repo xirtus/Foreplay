@@ -42,7 +42,7 @@ pub fn all(lay: &Layout) -> Vec<View> {
     let tp = lay.tunnel.point(1.95);
     let tt = lay.tunnel.tangent(1.95);
     let inward = Vec3::new(-(tp.x - lay.tunnel.center.x), 0.0, -(tp.z - lay.tunnel.center.y)).normalize();
-    out.push(v("08_lagoon_glass", tp + tt * 35.0 - inward * 18.0 + Vec3::new(0.0, 14.0, 0.0), tp - tt * 25.0 + inward * 6.0 + Vec3::new(0.0, -8.0, 0.0), 65.0, tp, 140.0));
+    out.push(v("08_lagoon_glass", tp + tt * 13.0 - inward * 3.0 + Vec3::new(0.0, 6.5, 0.0), tp - tt * 14.0 + Vec3::new(0.0, -6.5, 0.0), 72.0, tp, 140.0));
     out.push(v("08b_lagoon_shore", tp + inward * 120.0 + Vec3::new(0.0, 22.0, 0.0), tp - inward * 20.0 + Vec3::new(0.0, -6.0, 0.0), 65.0, tp + inward * 60.0, 200.0));
     // 9. inside the tunnel (concept 04)
     let ti = lay.tunnel.point(2.5);
