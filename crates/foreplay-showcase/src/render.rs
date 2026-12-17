@@ -1070,9 +1070,11 @@ impl Renderer {
                     ..Default::default()
                 });
                 rp.set_bind_group(0, &bg_main, &[]);
-                rp.set_pipeline(&self.p_falls);
-                draw1(&mut rp, &self.falls);
-                if std::env::var("FALLS_NO_SPRAY").is_err() {
+                // Gemini's FluidFlux look: clear poured-glass nappe only. The old
+                // white curtain + billboard mist are kept only on request.
+                if std::env::var("FALLS_CURTAIN").is_ok() {
+                    rp.set_pipeline(&self.p_falls);
+                    draw1(&mut rp, &self.falls);
                     rp.set_pipeline(&self.p_mist);
                     draw1(&mut rp, &self.mist);
                 }
