@@ -408,6 +408,19 @@ fn value_noise2(p: vec2<f32>) -> f32 {
     return mix(mix(a, b, u2.x), mix(c, d, u2.x), u2.y);
 }
 
+// Speed-invariant advected octave cross-fade (inspired by Claude's fluid_fall_nappe.rs):
+// keeps liquid clumps & strands at natural physical meter length as gravity accelerates them.
+fn advected_noise2(lat_m: f32, birth_t: f32, speed: f32, len_m: f32, per_m: f32, seed: f32) -> f32 {
+    let lod = log2(max(speed / max(len_m, 0.05), 1.0));
+    let k = floor(lod);
+    let w = smoothstep(0.0, 1.0, lod - k);
+    let fa = exp2(k);
+    let na = value_noise2(vec2<f32>(lat_m * per_m + k * 17.31 + seed, birth_t * fa));
+    let nb = value_noise2(vec2<f32>(lat_m * per_m + (k + 1.0) * 17.31 + seed, birth_t * fa * 2.0));
+    let gain = inverseSqrt(w * w + (1.0 - w) * (1.0 - w));
+    return clamp(0.5 + (mix(na, nb, w) - 0.5) * gain, 0.0, 1.0);
+}
+
 fn linearize_ndc_z(ndc_z: f32) -> f32 {
     let near_p = u.sky_horizon_near.w;
     let far_p = u.absorption_far.w;
@@ -459,39 +472,55 @@ fn fs_nappe(fin: NappeVertexOut) -> @location(0) vec4<f32> {
         discard;
     }
 
-    // 2. Lean 3-tap co-moving flow-space Rayleigh-Taylor & Kelvin-Helmholtz breakup fields.
-    let advect_t = tau - time_s;
-    let lobe_coarse = value_noise2(vec2<f32>(lat_m * 1.85, advect_t * 1.45));
-    let lobe_detail = value_noise2(vec2<f32>(lat_m * 3.9 + 13.7, advect_t * 2.7 - 7.3));
-    let strand_noise = value_noise2(vec2<f32>(lat_m * 7.4 + 11.3, advect_t * 1.1));
+    // 2. Speed-invariant advected clump/strand/fibre fields (constant physical scale under gravity).
+    let birth_t = time_s - tau;
+    let fall_spd = max(q_flux / max(h_tau, 0.01), 1.5);
+    let lobe_coarse = advected_noise2(lat_m, birth_t, fall_spd, 1.6, 1.45, 0.0);
+    let lobe_detail = advected_noise2(lat_m, birth_t, fall_spd, 0.55, 3.6, 41.7);
+    let strand_noise = advected_noise2(lat_m, birth_t, fall_spd, 0.24, 9.5, 93.1);
 
-    // Breakup grows organically in Zone 2 (tau in [0.25, 1.05 s]), carving dramatic vertical lacy streams & open porous air gaps.
-    let zone2_t = smoothstep(0.24, 1.05, tau);
-    let flux_hold = clamp(q_flux * 0.09, 0.0, 0.11);
+    // Organic curved stream silhouette & Zone 2 porous Rayleigh-Taylor gaps (water pours in coherent glossy lobes).
+    let zone2_t = smoothstep(0.28, 1.15, tau);
+    let flux_hold = clamp(q_flux * 0.08, 0.0, 0.10);
     let lobe_fbm = 0.58 * lobe_coarse + 0.42 * lobe_detail;
-    let breakup_field = clamp(0.56 * lobe_fbm + 0.44 * strand_noise, 0.0, 1.0);
-    let hole_threshold = zone2_t * (0.56 - flux_hold);
+    let breakup_field = clamp(0.58 * lobe_fbm + 0.42 * strand_noise, 0.0, 1.0);
+    let hole_threshold = zone2_t * (0.44 - flux_hold);
     if (breakup_field < hole_threshold) {
         discard;
     }
-    let edge_cutout = smoothstep(hole_threshold, hole_threshold + 0.15, breakup_field);
+    // Soft rounded lateral ribbon edge prevents straight vertical quad borders in close side-profile views.
+    let u_edge = smoothstep(0.0, 0.22, fin.lip_coord.y) * smoothstep(1.0, 0.78, fin.lip_coord.y);
+    let edge_cutout = smoothstep(hole_threshold, hole_threshold + 0.14, breakup_field) * u_edge;
+    if (edge_cutout <= 0.005) {
+        discard;
+    }
 
-    // 3. Analytical + micro-ripple surface normal perturbation.
-    let ripple_lat = sin(lat_m * 16.0 + advect_t * 9.0) * 0.16;
-    let ripple_flow = (lobe_detail - 0.5) * 0.30;
-    let ripple_amp = 0.34 + 0.68 * zone2_t;
-    var n_world = safe_norm3(
-        fin.world_normal + (fin.tangent_dir * ripple_lat + fin.flow_dir * ripple_flow) * ripple_amp,
-        fin.world_normal,
-    );
-
+    // 3. Curved poured-glass liquid lens normal: cylindrical cross-section + surface-gradient meniscus waves.
     let v_world = safe_norm3(u.camera_time.xyz - fin.world_pos, vec3<f32>(0.0, 0.0, 1.0));
-    if (dot(n_world, v_world) < 0.0) {
-        n_world = -n_world;
+    let u_centered = (fin.lip_coord.y - 0.5) * 2.0; // [-1, +1] across pouring lobe width
+    let cyl_bend = u_centered * 0.54;
+    var ng = safe_norm3(fin.world_normal + fin.tangent_dir * cyl_bend, fin.world_normal);
+    if (dot(ng, v_world) < 0.0) {
+        ng = -ng;
+    }
+    // Surface-gradient height relief (crisp poured-glass capillary bulges & flowing ripples).
+    let dpx = dpdx(fin.world_pos);
+    let dpy = dpdy(fin.world_pos);
+    let bump_h = lobe_coarse * 0.055 + lobe_detail * 0.024 + strand_noise * 0.010;
+    let r1 = cross(dpy, ng);
+    let r2 = cross(ng, dpx);
+    let det = dot(dpx, r1);
+    var n_world = ng;
+    if (abs(det) > 1e-7) {
+        let grad = (dpdx(bump_h) * r1 + dpdy(bump_h) * r2) * sign(det);
+        n_world = safe_norm3(abs(det) * ng - grad, ng);
+    }
+    if (dot(n_world, v_world) < 0.06) {
+        n_world = safe_norm3(n_world + v_world * (0.06 - dot(n_world, v_world)), ng);
     }
     let sun_dir = safe_norm3(u.sun_water.xyz, vec3<f32>(0.45, 0.78, 0.43));
 
-    // 4. Zone 1 crystal-clear IOR 1.333 refraction of opaque scene color + Beer-Lambert emerald/teal.
+    // 4. True 3D projected optical lens refraction (IOR = 1.333, depth-validated so foreground rocks never bleed!).
     let screen_uv = clamp(fin.clip_pos.xy * u.viewport.zw, vec2<f32>(0.001), vec2<f32>(0.999));
     let f0 = u.sun_fresnel.w;
     let cos_theta = clamp(dot(n_world, v_world), 0.0, 1.0);
@@ -499,47 +528,98 @@ fn fs_nappe(fin: NappeVertexOut) -> @location(0) vec4<f32> {
     let omc2 = omc * omc;
     let fresnel = f0 + (1.0 - f0) * (omc2 * omc2 * omc);
 
-    let refract_ray = refract(-v_world, n_world, 0.7501875);
-    let refract_uv = clamp(
-        screen_uv + refract_ray.xz * (u.sky_zenith_refract.w * min(h_tau * 5.2 + 0.22, 1.8)),
-        vec2<f32>(0.001, 0.001),
-        vec2<f32>(0.999, 0.999),
-    );
-    let behind_rgb = textureSampleLevel(scene_color_tex, linear_sampler, refract_uv, 0.0).rgb;
-    let optical_path = h_tau * (1.25 + 1.05 * zone2_t);
-    let beer_transmittance = exp(-u.absorption_far.xyz * optical_path);
-    let deep_water_tint = vec3<f32>(0.025, 0.14, 0.18) * (0.42 + 0.58 * clamp(dot(n_world, sun_dir) * 0.5 + 0.5, 0.0, 1.0));
-    let refracted_glass = behind_rgb * beer_transmittance + deep_water_tint * (vec3<f32>(1.0) - beer_transmittance);
+    let frag_lin_z = linearize_ndc_z(frag_ndc_z);
+    var behind_gap_m = 2.2;
+    if (scene_ndc_z < 0.9999) {
+        behind_gap_m = clamp(linearize_ndc_z(scene_ndc_z) - frag_lin_z, 0.08, 8.0);
+    }
+    let lens_travel_m = clamp(behind_gap_m * 0.55, 0.16, 1.65) * clamp(u.sky_zenith_refract.w * 28.0, 0.45, 2.2);
 
-    // Sky reflection + sharp GGX sun glint.
+    let r_refr_g = refract(-v_world, n_world, 0.7501875); // 1.0 / 1.333
+    let r_refr_r = refract(-v_world, n_world, 0.7524454); // 1.0 / 1.329
+    let r_refr_b = refract(-v_world, n_world, 0.7473842); // 1.0 / 1.338
+
+    let c_rg = u.view_proj * vec4<f32>(fin.world_pos + r_refr_g * lens_travel_m, 1.0);
+    let c_rr = u.view_proj * vec4<f32>(fin.world_pos + r_refr_r * lens_travel_m, 1.0);
+    let c_rb = u.view_proj * vec4<f32>(fin.world_pos + r_refr_b * lens_travel_m, 1.0);
+
+    let uv_g_raw = vec2<f32>(c_rg.x / max(c_rg.w, 0.05) * 0.5 + 0.5, 0.5 - c_rg.y / max(c_rg.w, 0.05) * 0.5);
+    let uv_r_raw = vec2<f32>(c_rr.x / max(c_rr.w, 0.05) * 0.5 + 0.5, 0.5 - c_rr.y / max(c_rr.w, 0.05) * 0.5);
+    let uv_b_raw = vec2<f32>(c_rb.x / max(c_rb.w, 0.05) * 0.5 + 0.5, 0.5 - c_rb.y / max(c_rb.w, 0.05) * 0.5);
+
+    var uv_g = clamp(screen_uv + clamp(uv_g_raw - screen_uv, vec2<f32>(-0.075), vec2<f32>(0.075)), vec2<f32>(0.002), vec2<f32>(0.998));
+    var uv_r = clamp(screen_uv + clamp(uv_r_raw - screen_uv, vec2<f32>(-0.078), vec2<f32>(0.078)), vec2<f32>(0.002), vec2<f32>(0.998));
+    var uv_b = clamp(screen_uv + clamp(uv_b_raw - screen_uv, vec2<f32>(-0.078), vec2<f32>(0.078)), vec2<f32>(0.002), vec2<f32>(0.998));
+
+    // Depth-validate refracted texel: reject foreground rocks closer than the water sheet!
+    let px_g = clamp(vec2<i32>(uv_g * u.viewport.xy), vec2<i32>(0), depth_dims - vec2<i32>(1));
+    let refr_lin_z = linearize_ndc_z(textureLoad(scene_depth_tex, px_g, 0));
+    if (refr_lin_z <= frag_lin_z || c_rg.w <= 0.05) {
+        uv_g = screen_uv;
+        uv_r = screen_uv;
+        uv_b = screen_uv;
+    }
+
+    let behind_rgb = vec3<f32>(
+        textureSampleLevel(scene_color_tex, linear_sampler, uv_r, 0.0).r,
+        textureSampleLevel(scene_color_tex, linear_sampler, uv_g, 0.0).g,
+        textureSampleLevel(scene_color_tex, linear_sampler, uv_b, 0.0).b,
+    );
+
+    // Crystal-clear glass Beer-Lambert transmission + subtle turquoise volume tint (like UE5.1 690s poured glass).
+    let optical_path = h_tau * (1.10 + 0.55 * zone2_t);
+    let beer_transmittance = exp(-u.absorption_far.xyz * optical_path);
+    let caustic_focus = 1.0 + 0.30 * clamp(lobe_detail - 0.42, 0.0, 0.58) * (1.0 - fresnel);
+    let deep_water_tint = vec3<f32>(0.04, 0.22, 0.30) * (0.48 + 0.52 * clamp(dot(n_world, sun_dir) * 0.5 + 0.5, 0.0, 1.0));
+    let refracted_glass = behind_rgb * beer_transmittance * caustic_focus
+        + deep_water_tint * (vec3<f32>(1.0) - beer_transmittance) * 0.85;
+
+    // Mirror sky reflection & grazing liquid meniscus rim (makes clear glass water unmistakably legible!).
     let r_world = reflect(-v_world, n_world);
     let sky_t = clamp(r_world.y * 0.5 + 0.5, 0.0, 1.0);
-    let env_sky = mix(u.sky_horizon_near.xyz, u.sky_zenith_refract.xyz, pow(sky_t, 0.65));
+    let env_sky_raw = mix(u.sky_horizon_near.xyz, u.sky_zenith_refract.xyz, pow(sky_t, 0.65));
+    let env_sky = mix(env_sky_raw, u.sky_horizon_near.xyz * 0.28, smoothstep(0.0, -0.25, r_world.y));
+    let meniscus_rim = pow(omc, 2.8) * (0.40 + 0.60 * edge_cutout);
 
     let half_vec = safe_norm3(sun_dir + v_world, sun_dir);
     let ndh = clamp(dot(n_world, half_vec), 0.0, 1.0);
     let ndl = clamp(dot(n_world, sun_dir), 0.0, 1.0);
 
-    // 5. Zone 3 high-contrast lacy aerated heads (stays glassy near lip; crisp sunlit ridges vs dark slate bellies).
-    let lacy_crest = smoothstep(0.56, 0.92, breakup_field) * smoothstep(0.35, 0.88, strand_noise);
-    let aeration_raw = lacy_crest * (0.58 + 0.34 * clamp(q_flux * 0.40, 0.0, 1.0));
-    let aeration = clamp(aeration_raw * smoothstep(0.45, 1.15, tau), 0.0, 0.72);
+    // 5. COLLISION-CURATED WHITEWATER GOLDEN RATIO:
+    // Upper lip & smooth troughs stay crystal-clear poured glass refracting wet rock;
+    // luminous whitewater ignites on turbulent shear crests, rock-ledge impacts, close rock grazes & plunge-pool boil!
+    let rock_impact = smoothstep(tau_max - 0.28, tau_max - 0.02, tau);
+    let rock_graze = (1.0 - smoothstep(0.18, 1.15, behind_gap_m)) * smoothstep(0.14, 0.48, tau);
+    let pool_collision = 1.0 - smoothstep(u.sun_water.w + 0.4, u.sun_water.w + 5.2, fin.world_pos.y);
+    let shear_vein = smoothstep(0.56, 0.88, breakup_field) * smoothstep(0.42, 0.84, strand_noise) * smoothstep(0.35, 1.05, tau);
 
-    let slate_shadow = vec3<f32>(0.06, 0.12, 0.20) * (0.60 + 0.40 * sky_t);
-    let sun_lit_foam = u.sun_fresnel.xyz * (0.16 + 0.68 * pow(ndl, 1.55)) + env_sky * 0.10;
-    let backlit_mie = pow(clamp(dot(sun_dir, -v_world), 0.0, 1.0), 4.5) * 0.42 * u.sun_fresnel.xyz;
-    let aerated_head_rgb = mix(slate_shadow, sun_lit_foam, smoothstep(0.05, 0.72, ndl)) + backlit_mie;
+    let collision_energy = clamp(
+        max(max(rock_impact * 0.94, pool_collision * 0.95), max(rock_graze * 0.78, shear_vein * 0.68)),
+        0.0,
+        0.95,
+    );
+    let aeration = collision_energy * (0.42 + 0.58 * smoothstep(0.28, 0.78, breakup_field));
 
-    let glass_rgb = mix(refracted_glass, env_sky, fresnel * 0.72);
+    let slate_shadow = vec3<f32>(0.09, 0.17, 0.26) * (0.62 + 0.38 * sky_t);
+    let sun_lit_foam = u.sun_fresnel.xyz * (0.24 + 0.76 * pow(ndl, 1.35)) + env_sky * 0.16;
+    let backlit_mie = pow(clamp(dot(sun_dir, -v_world), 0.0, 1.0), 4.0) * 0.45 * u.sun_fresnel.xyz;
+    let aerated_head_rgb = mix(slate_shadow, sun_lit_foam, smoothstep(0.04, 0.68, ndl)) + backlit_mie;
+
+    let glass_rgb = mix(refracted_glass, env_sky, clamp(fresnel * 0.92 + meniscus_rim * 0.42, 0.0, 0.94));
     let base_surface = mix(glass_rgb, aerated_head_rgb, aeration);
 
-    let ggx_rough = mix(0.045, 0.11, aeration);
+    // Dual-lobe poured-glass mirror sun highlight: tight pinpoint crystal glint + soft sheen.
+    let spec_pin = pow(ndh, 720.0) * 32.0 + pow(ndh, 64.0) * 0.65;
+    let ggx_rough = mix(0.032, 0.11, aeration);
     let spec_d = ggx_ndf(ndh, ggx_rough);
-    let spec_glint = u.sun_fresnel.xyz * (spec_d * 0.055 * (0.15 + 0.85 * ndl) * (0.35 + 0.65 * fresnel + 0.45 * aeration));
+    let spec_glint = u.sun_fresnel.xyz
+        * ((spec_pin * (1.0 - aeration * 0.75) * 0.025 + spec_d * 0.024)
+            * (0.18 + 0.82 * ndl) * (0.45 + 0.55 * fresnel + 0.35 * aeration));
 
     let final_rgb = (base_surface + spec_glint) * u.sim_params.x;
-    let glass_alpha = mix(0.52, 0.88, fresnel);
-    let alpha = clamp(mix(glass_alpha, 0.90, aeration) * edge_cutout * geom_fade, 0.0, 0.94);
+    // Output full lens replacement inside the stream body (feathered cleanly at cutouts/edges) so
+    // refracted rock replaces un-refracted rock sharply with zero muddy double-image ghosting!
+    let alpha = clamp(edge_cutout * geom_fade, 0.0, 0.98);
 
     return vec4<f32>(final_rgb, alpha);
 }
@@ -690,12 +770,22 @@ fn vs_streak(
     var p = vec3<f32>(0.0);
     var v = vec3<f32>(0.0);
     var life_fade = 1.0;
+    var is_collision = 0.0;
 
     if (tau <= impact_tau) {
         p = p_spawn + v0 * tau + 0.5 * g_vec * tau * tau;
         v = v0 + g_vec * tau;
-        life_fade = smoothstep(0.0, 0.05, tau) * (0.85 + 0.15 * clamp(q_flux * 0.4, 0.0, 1.0));
+        let impact_prox = smoothstep(impact_tau - 0.22, impact_tau, tau);
+        let pool_prox = 1.0 - smoothstep(u.sun_water.w + 0.4, u.sun_water.w + 4.8, p.y);
+        is_collision = clamp(max(impact_prox, pool_prox), 0.0, 1.0);
+        // Keep open free-fall transparent so the poured-glass nappe lens shines through;
+        // retain silky shimmering free-fall water filaments (~52%) while unleashing 100% frothy spray at collisions!
+        if (is_collision < 0.05 && r_core < 0.48) {
+            return vout;
+        }
+        life_fade = smoothstep(0.0, 0.08, tau) * (0.85 + 0.15 * clamp(q_flux * 0.4, 0.0, 1.0));
     } else {
+        is_collision = 1.0;
         let p_hit = p_spawn + v0 * impact_tau + 0.5 * g_vec * impact_tau * impact_tau;
         let v_hit = v0 + g_vec * impact_tau;
         let dt_b = tau - impact_tau;
@@ -733,7 +823,7 @@ fn vs_streak(
         return vout;
     }
 
-    let shutter_dt = u.sim_params.z;
+    let shutter_dt = u.sim_params.z * (0.24 + 0.52 * r_seed);
     let clip1 = clip0 + u.view_proj * vec4<f32>(v * shutter_dt, 0.0);
     if (clip1.w <= 0.05) {
         return vout;
@@ -748,13 +838,17 @@ fn vs_streak(
     let dir_px = select(vec2<f32>(0.0, 1.0), delta_px / max(raw_len, 1e-4), raw_len > 1e-4);
     let perp_px = vec2<f32>(-dir_px.y, dir_px.x);
 
-    // Clamp motion-blur streak length (2.0..26.0 px) and razor-thin width (1.1..2.6 px).
-    let len_px = clamp(raw_len, u.streak_clamp.x, u.streak_clamp.y);
+    // Perspective sub-pixel softening (Claude's fluid_fall_nappe insight): distant droplets dim smoothly
+    // instead of staying razor-sharp 2px pins; tumbling droplets vary in dash length (never uniform rain!).
+    let len_px = clamp(raw_len, u.streak_clamp.x * 0.85, u.streak_clamp.y * 0.85);
     let w_t = r_core * r_core;
-    let width_px = mix(u.streak_clamp.z, u.streak_clamp.w, w_t * w_t);
+    let world_diam_m = mix(0.018, 0.055, w_t) * mix(0.85, 1.25, is_collision);
+    let proj_w_px = (world_diam_m * vp.y * 0.72) / max(clip0.w, 0.25);
+    let width_px = clamp(proj_w_px, u.streak_clamp.z, u.streak_clamp.w * 1.15);
+    let sub_pixel_fade = clamp(proj_w_px / max(u.streak_clamp.z, 0.8), 0.22, 1.0);
     let radius_px = 0.5 * width_px;
     let half_seg = 0.5 * len_px;
-    let aa_pad = 0.25;
+    let aa_pad = 0.95;
 
     var quad_corners = array<vec2<f32>, 4>(
         vec2<f32>(-1.0, -1.0),
@@ -796,13 +890,16 @@ fn vs_streak(
     let glint_gate = smoothstep(0.955, 0.996, ndh);
     let glint_hdr = clamp(ggx_raw * 0.095 * glint_gate * u.sim_params.w, 0.0, 4.5) * u.sun_fresnel.xyz;
 
-    let alpha_base = mix(0.18, 0.62, r_core) * life_fade;
+    let freefall_alpha = mix(0.075, 0.24, r_core);
+    let collision_alpha = mix(0.28, 0.72, r_core);
+    let alpha_base = mix(freefall_alpha, collision_alpha, is_collision) * life_fade * sub_pixel_fade;
     let exp_scale = u.sim_params.x;
-    let premul_rgb = (watery_core_rgb * alpha_base + glint_hdr * life_fade) * exp_scale;
+    let glint_boost = mix(1.30, 0.95, is_collision) * sub_pixel_fade;
+    let premul_rgb = (watery_core_rgb * alpha_base + glint_hdr * glint_boost * life_fade) * exp_scale;
 
     vout.clip_pos = vec4<f32>(out_ndc_x * out_w, out_ndc_y * out_w, out_ndc_z * out_w, out_w);
     vout.local_dims = vec4<f32>(local_px.x, local_px.y, half_seg, radius_px);
-    vout.premul_rgba = vec4<f32>(premul_rgb, alpha_base);
+    vout.premul_rgba = vec4<f32>(premul_rgb, alpha_base * 0.72);
     return vout;
 }
 
@@ -810,7 +907,11 @@ fn vs_streak(
 fn fs_streak(fin: StreakVertexOut) -> @location(0) vec4<f32> {
     let q_along = abs(fin.local_dims.x) - fin.local_dims.z;
     let sdf = length(vec2<f32>(max(q_along, 0.0), fin.local_dims.y)) - fin.local_dims.w;
-    let aa = 1.0 - smoothstep(-0.25, 0.25, sdf);
+    // Silky motion-blurred droplet feathering + bright head fading smoothly into soft tail (no sharp rain pins).
+    let radial_soft = 1.0 - smoothstep(-0.65, 0.95, sdf);
+    let along_signed = clamp(fin.local_dims.x / max(fin.local_dims.z + fin.local_dims.w + 0.95, 1.0), -1.0, 1.0);
+    let head_to_tail = mix(0.28, 1.0, smoothstep(-1.0, 0.55, along_signed)) * (1.0 - smoothstep(0.65, 1.0, along_signed));
+    let aa = radial_soft * radial_soft * head_to_tail;
     if (aa <= 0.002) {
         discard;
     }
