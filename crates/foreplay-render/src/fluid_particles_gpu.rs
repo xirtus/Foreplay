@@ -2723,7 +2723,9 @@ fn vs_fluid_particle(
     let life_fade_out = pow(clamp(1.0 - age_norm, 0.0, 1.0), 1.6);
     let life_curve = life_fade_in * life_fade_out;
     let op_var = rand01_render(seed ^ 192837465u);
-    var base_op = mix(0.10, 0.15, op_var);
+    // Mist sprites are a faint veil (guess 0.04..0.07, was 0.10..0.15): the UE oracle plunge pool shows light
+    // spray with the white pool and lower rocks visible through it, not a stacked fog bank.
+    var base_op = mix(0.04, 0.07, op_var);
     if (kind != KIND_MIST) {
         // Sprite opacity is shaped per pixel by the flipbook alpha (M_SplashFlipbook), not capped per kind.
         base_op = mix(0.75, 1.0, op_var);
@@ -2911,7 +2913,7 @@ fn fs_fluid_particle(in: FluidParticleVertexOut) -> @location(0) vec4<f32> {
         let vapor_albedo = vec3<f32>(0.93, 0.96, 0.99);
         let lit_rgb = vapor_albedo * mix(shadow_tint, sunlit_tint, lit_mix);
 
-        out_alpha = clamp(in.color_alpha.a * shape * soft_depth_fade, 0.0, 0.14);
+        out_alpha = clamp(in.color_alpha.a * shape * soft_depth_fade, 0.0, 0.07);
         premul_rgb = lit_rgb * out_alpha;
     } else {
         // M_SplashFlipbook.hlsl: N = tex.rgb * 2 - 1, spec = saturate(pow(dot(N, L) + 0.1, 32)),

@@ -719,6 +719,8 @@ fn value_noise3(p: vec3<f32>) -> f32 {
 }
 
 // VisibilityBase(0.1) + |v| * VisibilityVelocityScale / 1000 at a nominal 2 m/s; gain matches fs_terrain.
+// Guess: brightness trim for photoscan rock albedo after the UE Desat/Tint (see fs_pbr rock branch).
+const ROCK_ALBEDO_GAIN: f32 = 1.30;
 const CAUSTICS_PROP_VISIBILITY: f32 = 0.24;
 const CAUSTICS_LIGHT_GAIN: f32 = 1.0;
 // Same constants as fs_terrain in fluid_flux_v2.rs.
@@ -875,8 +877,15 @@ fn fs_pbr(in: VertOut) -> @location(0) vec4<f32> {
 
     if (is_rock) {
         // Sculpted high-contrast volcanic basalt + triplanar world-space mineral micro-variation
-        albedo = pow(max(albedo, vec3<f32>(0.002)), vec3<f32>(0.98))
-               * vec3<f32>(1.08, 1.06, 1.03)
+        // M_Photoscan_Master via MI_GroundRevealRock001a (FLUIDFLUX_EXHAUSTION_SPEC.md mesh 132): Desat=0.5,
+        // Tint=[1,0.8,0.75]. The texture is half-desaturated (which also mutes the green baked into the scan) and
+        // then tinted warm grey-brown. The other two rock instances are assumed to use the same values (guess), and
+        // desaturate-before-tint order is a guess. ROCK_ALBEDO_GAIN is a guess that offsets the tint's ~16% luma
+        // loss plus our missing Lumen bounce; the oracle rocks read clearly lighter than ours did.
+        let rock_luma = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
+        albedo = mix(albedo, vec3<f32>(rock_luma), 0.5)
+               * vec3<f32>(1.0, 0.8, 0.75)
+               * ROCK_ALBEDO_GAIN
                * rock_micro_alb
                * rock_micro_tint;
 
@@ -895,7 +904,8 @@ fn fs_pbr(in: VertOut) -> @location(0) vec4<f32> {
             let spray_h = 1.0 - smoothstep(1.5, 9.5, h_above_w);
             spray_wet = (1.0 - smoothstep(spray_r * 0.18, spray_r * 0.72, d_spray)) * spray_h;
         }
-        wet_band = clamp(max(shore_wet, spray_wet * 0.92), 0.0, 1.0);
+        // Spray wetting is weak (guess 0.45, was 0.92): oracle rocks flanking the falls stay light and matte.
+        wet_band = clamp(max(shore_wet, spray_wet * 0.45), 0.0, 1.0);
         wet = clamp(max(wet_band, live_wet), 0.0, 1.0);
 
         // Steep/wet chutes stay bare dark glossy wet basalt; upward-facing dry ledges grow moss + lichen
@@ -908,14 +918,17 @@ fn fs_pbr(in: VertOut) -> @location(0) vec4<f32> {
         // Moss only grows on rock the live HeightWet map reports dry (oracle: submerged river bed is bare grey rock).
         let above_water_moss = smoothstep(0.02, 0.62, h_above_w) * (1.0 - smoothstep(0.05, 0.45, live_wet));
         let raw_moss = clamp(
-            up_ledge * mix(0.45, 1.10, rock_n_up) * smoothstep(0.44, 0.76, moss_organic) * above_water_moss * chute_suppress * 0.66,
+            up_ledge * mix(0.45, 1.10, rock_n_up) * smoothstep(0.56, 0.84, moss_organic) * above_water_moss * chute_suppress * 0.30,
             0.0,
-            0.66,
+            0.30,
         );
 
-        let moss_deep = vec3<f32>(0.048, 0.082, 0.018);
-        let moss_lush = vec3<f32>(0.165, 0.228, 0.042);
-        let moss_gold = vec3<f32>(0.295, 0.330, 0.058);
+        // M_Photoscan_Master has no moss layer: the oracle's modest yellow-green on top faces is in the scan
+        // albedo. The procedural layer is therefore a thin, rarer olive overlay (coverage 0.30, colours are guesses
+        // picked from the oracle waterfall front shot), not a saturated green carpet.
+        let moss_deep = vec3<f32>(0.070, 0.082, 0.038);
+        let moss_lush = vec3<f32>(0.170, 0.190, 0.078);
+        let moss_gold = vec3<f32>(0.300, 0.305, 0.120);
         var moss_col = mix(moss_deep, moss_lush, smoothstep(0.20, 0.75, cavity_ao));
         moss_col = mix(moss_col, moss_gold, smoothstep(0.42, 0.88, n_micro * 0.65 + N.y * 0.35) * 0.74);
         moss_col *= mix(1.0, 0.64, wet);
@@ -927,15 +940,16 @@ fn fs_pbr(in: VertOut) -> @location(0) vec4<f32> {
         let lich_field = lich_c1 * 0.58 + lich_c2 * 0.27 + tri_moss_var * 0.15;
         let dry_ledge = smoothstep(0.42, 0.78, geom_N.y) * smoothstep(0.25, 1.05, h_above_w) * (1.0 - smoothstep(0.30, 0.75, wet));
         let lichen_mask = clamp(
-            smoothstep(0.54, 0.66, lich_field) * smoothstep(0.36, 0.65, lich_patch) * dry_ledge * 0.88,
+            smoothstep(0.56, 0.70, lich_field) * smoothstep(0.42, 0.70, lich_patch) * dry_ledge * 0.42,
             0.0,
-            0.88,
+            0.42,
         );
-        let lichen_chartreuse = vec3<f32>(0.42, 0.47, 0.13);
-        let lichen_pale = vec3<f32>(0.50, 0.53, 0.36);
+        // Dull yellow-green crust (guess from the oracle front shot), far less saturated than before.
+        let lichen_chartreuse = vec3<f32>(0.40, 0.41, 0.20);
+        let lichen_pale = vec3<f32>(0.48, 0.48, 0.36);
         let lichen_col = mix(lichen_chartreuse, lichen_pale, smoothstep(0.45, 0.85, lich_c2));
 
-        moss_mask = clamp(max(raw_moss, lichen_mask), 0.0, 0.90);
+        moss_mask = clamp(max(raw_moss, lichen_mask), 0.0, 0.45);
         let veg_col = mix(moss_col, lichen_col, clamp(lichen_mask / max(moss_mask, 1e-4), 0.0, 1.0));
 
         // Physical porous volcanic basalt wetting strictly where wet > 0.01 (M_Photoscan_Master + M_HeightWetUpdate):
@@ -943,7 +957,8 @@ fn fs_pbr(in: VertOut) -> @location(0) vec4<f32> {
         if (wet > 0.01) {
             let bare_wet = wet * (1.0 - moss_mask * 0.55);
             let wet_basalt_tint = mix(vec3<f32>(1.0), vec3<f32>(0.90, 0.95, 1.02), bare_wet * 0.32);
-            albedo = albedo * mix(1.0, 0.62, bare_wet) * wet_basalt_tint;
+            // Wet darkening 0.72 (guess, was 0.62): oracle wet river-bed rock is mid grey, not near black.
+            albedo = albedo * mix(1.0, 0.72, bare_wet) * wet_basalt_tint;
         }
         albedo = mix(albedo, veg_col, moss_mask);
 
@@ -1029,7 +1044,7 @@ fn fs_pbr(in: VertOut) -> @location(0) vec4<f32> {
         water_caustic_bounce = vec3<f32>(0.24, 0.44, 0.56) * (plunge_atten * face_plunge * cb_shimmer * 0.85);
     }
 
-    let dry_amb = (sky_lobe + ground_lobe + water_caustic_bounce) * cavity_ao * select(0.72, 0.66 * mix(0.80, 1.0, cavity_ao), is_rock);
+    let dry_amb = (sky_lobe + ground_lobe + water_caustic_bounce) * cavity_ao * select(0.72, 0.84 * mix(0.80, 1.0, cavity_ao), is_rock);
     // Deep ocean emerald-teal indirect ambient for submerged rocks (matches win_waterfall_170s.png!)
     let ocean_amb = vec3<f32>(0.022, 0.112, 0.122)
         * (0.45 + 0.55 * clamp(0.5 + 0.5 * N.y, 0.0, 1.0))
