@@ -1,0 +1,1268 @@
+//! The designed island: coastline, terrain, escarpment, lake, falls, river,
+//! road network, the radial hill town, the radial harbour and the tunnel ring.
+//!
+//! Everything is deterministic. The terrain is baked once into a 1 m grid
+//! (`Grid`) so every query (`height`, `masks`) is a cheap bilinear lookup.
+//!
+//! Axes: +X east, -Z north, +Y up, metres, sea level y = 0.
+
+use crate::noise::{fbm, lerp, ridged, smoothstep};
+use bevy_math::{Vec2, Vec3};
+
+/// Baked world extent (metres) on X and Z.
+pub const EXT_X: f32 = 820.0;
+pub const EXT_Z: f32 = 700.0;
+/// Baked grid spacing (metres).
+pub const CELL: f32 = 1.0;
+
+/// Island ellipse radii (metres).
+pub const RX: f32 = 560.0;
+pub const RZ: f32 = 400.0;
+
+pub const LAKE_LEVEL: f32 = 49.0;
+pub const POOL_LEVEL: f32 = 6.5;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoadKind {
+    /// Two-lane asphalt with markings (mesh ribbon).
+    Asphalt,
+    /// Narrow asphalt, no centre line.
+    Lane,
+    /// Cobbled town street (painted into terrain, no mesh).
+    Cobble,
+    /// Dirt / sand footpath (painted into terrain).
+    Dirt,
+}
+
+#[derive(Clone, Debug)]
+pub struct Road {
+    /// Centre line with road-surface heights (y).
+    pub pts: Vec<Vec3>,
+    pub width: f32,
+    pub kind: RoadKind,
+    pub closed: bool,
+}
+
+/// A house lot: footprint centre on the ground, facing direction (yaw, the
+/// front door looks along +Z rotated by yaw), width along the street, depth.
+#[derive(Clone, Copy, Debug)]
+pub struct Lot {
+    pub center: Vec3,
+    pub yaw: f32,
+    pub width: f32,
+    pub depth: f32,
+    pub floors: u32,
+    pub seed: u64,
+}
+
+/// The walled hill town (NW plateau). Streets radiate from the plaza and are
+/// crossed by concentric ring lanes; the wall runs along `wall`.
+#[derive(Clone, Debug)]
+pub struct Town {
+    pub plaza: Vec3,
+    pub plaza_radius: f32,
+    pub radius: f32,
+    /// Radial streets, each from the plaza edge outward (xz + ground y).
+    pub radials: Vec<Vec<Vec3>>,
+    /// Concentric ring lanes (closed loops).
+    pub rings: Vec<Vec<Vec3>>,
+    /// Closed wall polyline (ground heights), slightly inside `radius`.
+    pub wall: Vec<Vec3>,
+    /// Gate positions on the wall (where a radial street leaves the town).
+    pub gates: Vec<Vec3>,
+    /// Church footprint centre and yaw (front faces the plaza).
+    pub church: Vec3,
+    pub church_yaw: f32,
+}
+
+/// The timber harbour (SE bay): a boardwalk arc around the bay, piers
+/// radiating into the bay towards `bay_center`, houses in arcs behind.
+#[derive(Clone, Debug)]
+pub struct Harbor {
+    pub bay_center: Vec3,
+    /// Boardwalk centre line along the shore (deck height y).
+    pub boardwalk: Vec<Vec3>,
+    /// Piers: (shore end, sea end), deck height y.
+    pub piers: Vec<(Vec3, Vec3)>,
+    /// Village plaza (market square) behind the boardwalk.
+    pub plaza: Vec3,
+}
+
+/// The underwater glass tunnel ring.
+#[derive(Clone, Debug)]
+pub struct Tunnel {
+    pub center: Vec2,
+    pub rx: f32,
+    pub rz: f32,
+    /// Tube axis height.
+    pub y: f32,
+    /// Tube radius (outer glass).
+    pub radius: f32,
+    /// Observation domes on the ring (centre of dome floor).
+    pub domes: Vec<Vec3>,
+    pub dome_radius: f32,
+    /// Spur tube from the ring to the island (axis points).
+    pub spur: Vec<Vec3>,
+}
+
+impl Tunnel {
+    /// Axis point at ring angle `t` (radians, 0 = east, pi/2 = south).
+    pub fn point(&self, t: f32) -> Vec3 {
+        Vec3::new(self.center.x + self.rx * t.cos(), self.y, self.center.y + self.rz * t.sin())
+    }
+    /// Unit tangent at angle `t`.
+    pub fn tangent(&self, t: f32) -> Vec3 {
+        Vec3::new(-self.rx * t.sin(), 0.0, self.rz * t.cos()).normalize()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Waterfall {
+    /// Lip centre (top of the fall, water surface).
+    pub lip: Vec3,
+    pub width: f32,
+    /// Foot of the fall (pool surface).
+    pub foot: Vec3,
+}
+
+/// Painted terrain masks, each 0..1.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Masks {
+    /// Under an asphalt ribbon (incl. 1 m shoulder).
+    pub road: f32,
+    /// Cobbles / paving (town streets, plazas, quay).
+    pub paved: f32,
+    /// Bare dirt / sand path / trampled ground.
+    pub dirt: f32,
+    /// Forest floor (under canopy).
+    pub forest: f32,
+    /// No vegetation here (buildings, water, roads).
+    pub clear: f32,
+}
+
+/// A baked scalar grid over the world extent.
+#[derive(Clone, Debug)]
+pub struct Grid<T: Copy> {
+    pub nx: usize,
+    pub nz: usize,
+    pub data: Vec<T>,
+}
+
+impl<T: Copy + Default> Grid<T> {
+    fn new() -> Self {
+        let nx = (2.0 * EXT_X / CELL) as usize + 1;
+        let nz = (2.0 * EXT_Z / CELL) as usize + 1;
+        Self { nx, nz, data: vec![T::default(); nx * nz] }
+    }
+    #[inline]
+    pub fn idx(&self, i: usize, j: usize) -> usize {
+        j * self.nx + i
+    }
+    #[inline]
+    pub fn world(&self, i: usize, j: usize) -> Vec2 {
+        Vec2::new(-EXT_X + i as f32 * CELL, -EXT_Z + j as f32 * CELL)
+    }
+}
+
+impl Grid<f32> {
+    pub fn sample(&self, x: f32, z: f32) -> f32 {
+        let fx = ((x + EXT_X) / CELL).clamp(0.0, (self.nx - 1) as f32 - 0.001);
+        let fz = ((z + EXT_Z) / CELL).clamp(0.0, (self.nz - 1) as f32 - 0.001);
+        let (i, j) = (fx as usize, fz as usize);
+        let (tx, tz) = (fx - i as f32, fz - j as f32);
+        let a = self.data[self.idx(i, j)];
+        let b = self.data[self.idx(i + 1, j)];
+        let c = self.data[self.idx(i, j + 1)];
+        let d = self.data[self.idx(i + 1, j + 1)];
+        lerp(lerp(a, b, tx), lerp(c, d, tx), tz)
+    }
+}
+
+pub struct Layout {
+    pub height: Grid<f32>,
+    /// rgba = road, paved, dirt, forest (0..1); `clear` grid separately.
+    pub masks: Grid<[f32; 4]>,
+    pub clear: Grid<f32>,
+    pub roads: Vec<Road>,
+    pub town: Town,
+    pub harbor: Harbor,
+    pub tunnel: Tunnel,
+    pub falls: Vec<Waterfall>,
+    /// River centre line, y = water surface, from the plunge pool to the sea.
+    pub river: Vec<Vec3>,
+    pub river_width: Vec<f32>,
+    pub lake_center: Vec3,
+    pub pool_center: Vec3,
+    pub pool_radius: f32,
+    /// Blast door: centre of the door at ground, and the outward facing yaw.
+    pub bunker_door: Vec3,
+    pub bunker_yaw: f32,
+    pub lookout: Vec3,
+    pub spire: Vec3,
+    /// SW surf beach: centre of the beach on the waterline and the seaward direction.
+    pub surf_beach: Vec3,
+    pub surf_dir: Vec2,
+    /// Offshore sea stacks (base centre at sea floor, top height, radius).
+    pub sea_stacks: Vec<(Vec3, f32, f32)>,
+    /// Stone bridges where roads cross the river: (centre, yaw along road, span).
+    pub bridges: Vec<(Vec3, f32, f32)>,
+}
+
+// ----------------------------------------------------------------------------
+// Analytic shape functions (before road carving)
+// ----------------------------------------------------------------------------
+
+/// Coastline radius factor for ellipse-normalised polar angle `a`.
+fn coast_factor(a: f32) -> f32 {
+    let mut c = 1.0
+        + 0.045 * (2.0 * a + 0.7).cos()
+        + 0.035 * (3.0 * a + 2.1).cos()
+        + 0.025 * (5.0 * a + 0.3).cos()
+        + 0.012 * (9.0 * a + 1.7).cos();
+    // SE harbour bay (a ~ 0.80), SW surf bay (a ~ 2.30), S river cove (a ~ 1.62)
+    let dent = |c0: f32, w: f32, d: f32| {
+        let mut da = (a - c0).rem_euclid(std::f32::consts::TAU);
+        if da > std::f32::consts::PI {
+            da -= std::f32::consts::TAU;
+        }
+        d * (-(da * da) / (w * w)).exp()
+    };
+    c -= dent(0.80, 0.16, 0.16);
+    c -= dent(2.30, 0.32, 0.09);
+    c -= dent(1.60, 0.07, 0.05);
+    // NE headland, W headland
+    c += dent(-0.75, 0.22, 0.05);
+    c += dent(3.25, 0.15, 0.04);
+    c
+}
+
+/// Signed inland coordinate: 0 on the coast, >0 inland (1 at centre), <0 at sea.
+pub fn coast_s(x: f32, z: f32) -> f32 {
+    let nx = x / RX;
+    let nz = z / RZ;
+    let a = nz.atan2(nx);
+    let rn = (nx * nx + nz * nz).sqrt();
+    let wobble = fbm(Vec2::new(x, z) * 0.012, 4, 17) * 0.035;
+    1.0 - rn / (coast_factor(a) + wobble)
+}
+
+/// Escarpment centre line (z of the cliff) at a given x.
+fn cliff_z(x: f32) -> f32 {
+    -20.0 + 25.0 * (x * 0.006 + 0.5).sin() + fbm(Vec2::new(x * 0.004, 3.0), 3, 5) * 10.0
+}
+
+/// Half width of the escarpment band: a sheer cliff in the middle, a long
+/// slope in the east (switchbacks) and a gentle ramp in the west.
+fn cliff_halfwidth(x: f32) -> f32 {
+    3.5 + 42.0 * smoothstep(300.0, 400.0, x) + 30.0 * smoothstep(-330.0, -460.0, x)
+}
+
+/// Plateau shape north of the escarpment.
+fn plateau_height(x: f32, z: f32, s: f32) -> f32 {
+    let p = Vec2::new(x, z);
+    let mut h = 50.0 + fbm(p * 0.006, 4, 31) * 5.0;
+    // descends to the north coast
+    h -= 34.0 * smoothstep(0.32, 0.0, s);
+    // lower in the far west so the west ramp is gentle
+    h -= 22.0 * smoothstep(-260.0, -470.0, x);
+    // NE lookout hill
+    let d_ne = p.distance(Vec2::new(300.0, -190.0));
+    h += 42.0 * (-(d_ne * d_ne) / (2.0 * 95.0 * 95.0)).exp();
+    // NW town hill (flattish top)
+    let d_town = p.distance(Vec2::new(-285.0, -150.0));
+    h += 14.0 * smoothstep(150.0, 60.0, d_town);
+    // pines ridge between lake and town
+    h += 8.0 * ridged(p * 0.008, 3, 44) * smoothstep(0.1, 0.3, s);
+    h
+}
+
+fn lowland_height(x: f32, z: f32, s: f32) -> f32 {
+    let p = Vec2::new(x, z);
+    let rolling = fbm(p * 0.008, 5, 7) * 6.0 + ridged(p * 0.004, 3, 9) * 6.0;
+    // beach profile: 0..1.6 m across the first ~25 m, then up into the lowland
+    let beach = 1.6 * smoothstep(0.0, 0.05, s);
+    let inland = 12.0 * smoothstep(0.03, 0.45, s);
+    beach + inland + rolling * smoothstep(0.03, 0.2, s)
+}
+
+fn sea_height(x: f32, z: f32, s: f32) -> f32 {
+    let p = Vec2::new(x, z);
+    let off = -s; // > 0 at sea
+    // gentle sandy lagoon shelf, then the reef drop-off into deep blue
+    let mut h = -0.35 - 13.0 * smoothstep(0.0, 0.24, off) - 34.0 * smoothstep(0.30, 0.62, off);
+    // sand ripples and bommies
+    h += fbm(p * 0.05, 3, 61) * 0.5 + (ridged(p * 0.02, 3, 63) - 0.45).max(0.0) * 6.0 * smoothstep(0.02, 0.1, off);
+    h
+}
+
+/// Rocky sea-cliff coast mask by angle (1 = rocky headland, 0 = beach).
+fn rocky_coast(x: f32, z: f32) -> f32 {
+    let a = (z / RZ).atan2(x / RX);
+    let n = fbm(Vec2::new(a.cos(), a.sin()) * 2.3, 3, 77) * 0.6 + 0.5;
+    // keep the surf bay, harbour bay and river cove sandy
+    let beachy = |c0: f32, w: f32| {
+        let mut da = (a - c0).rem_euclid(std::f32::consts::TAU);
+        if da > std::f32::consts::PI {
+            da -= std::f32::consts::TAU;
+        }
+        (-(da * da) / (w * w)).exp()
+    };
+    let keep = beachy(2.30, 0.4).max(beachy(0.80, 0.3)).max(beachy(1.60, 0.25));
+    (smoothstep(0.55, 0.75, n) * (1.0 - keep)).clamp(0.0, 1.0)
+}
+
+/// Raw terrain before roads/features.
+fn base_height(x: f32, z: f32) -> f32 {
+    let s = coast_s(x, z);
+    let land = lowland_height(x, z, s);
+    let sea = sea_height(x, z, s);
+    let mut h = if s >= 0.0 { land } else { sea };
+    // blend the waterline smoothly
+    h = lerp(sea, h, smoothstep(-0.015, 0.01, s));
+
+    // rocky sea cliffs on headlands
+    let rk = rocky_coast(x, z);
+    if rk > 0.0 && s > -0.03 {
+        let cliff = 9.0 * smoothstep(-0.01, 0.025, s) + ridged(Vec2::new(x, z) * 0.03, 3, 91) * 4.0;
+        h = h.max(lerp(h, cliff + land * 0.5, rk * smoothstep(-0.03, 0.0, s)));
+    }
+
+    // escarpment: plateau north of the cliff line
+    let zc = cliff_z(x) + (ridged(Vec2::new(x * 0.04, 1.0), 3, 13) - 0.5) * 10.0;
+    let w = cliff_halfwidth(x);
+    let q = smoothstep(w, -w, z - zc);
+    if q > 0.0 && s > -0.02 {
+        let ph = plateau_height(x, z, s).max(land);
+        let coast_fade = smoothstep(-0.02, 0.06, s);
+        h = lerp(h, ph, q * coast_fade);
+    }
+    h
+}
+
+// ----------------------------------------------------------------------------
+// Layout construction
+// ----------------------------------------------------------------------------
+
+fn polyline_resample(pts: &[Vec2], step: f32, closed: bool) -> Vec<Vec2> {
+    let mut out = Vec::new();
+    let n = pts.len();
+    let segs = if closed { n } else { n - 1 };
+    // Catmull-Rom through the control points
+    let get = |i: isize| -> Vec2 {
+        if closed {
+            pts[i.rem_euclid(n as isize) as usize]
+        } else {
+            pts[i.clamp(0, n as isize - 1) as usize]
+        }
+    };
+    for s in 0..segs {
+        let (p0, p1, p2, p3) = (get(s as isize - 1), get(s as isize), get(s as isize + 1), get(s as isize + 2));
+        let len = p1.distance(p2);
+        let k = (len / step).ceil().max(1.0) as usize;
+        for t in 0..k {
+            let t = t as f32 / k as f32;
+            let t2 = t * t;
+            let t3 = t2 * t;
+            let p = 0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3);
+            out.push(p);
+        }
+    }
+    if !closed {
+        out.push(*pts.last().unwrap());
+    }
+    out
+}
+
+/// Distance from p to segment ab, and the parameter t.
+fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> (f32, f32) {
+    let ab = b - a;
+    let t = ((p - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
+    ((a + ab * t).distance(p), t)
+}
+
+impl Layout {
+    pub fn new() -> Self {
+        let mut height: Grid<f32> = Grid::new();
+        // 1. analytic terrain
+        for j in 0..height.nz {
+            for i in 0..height.nx {
+                let w = height.world(i, j);
+                let k = height.idx(i, j);
+                height.data[k] = base_height(w.x, w.y);
+            }
+        }
+        let masks: Grid<[f32; 4]> = Grid::new();
+        let clear: Grid<f32> = Grid::new();
+
+        let tunnel = Tunnel {
+            center: Vec2::new(0.0, 15.0),
+            rx: RX * 1.24,
+            rz: RZ * 1.30,
+            y: -9.5,
+            radius: 3.4,
+            domes: Vec::new(),
+            dome_radius: 15.0,
+            spur: Vec::new(),
+        };
+
+        let mut lay = Layout {
+            height,
+            masks,
+            clear,
+            roads: Vec::new(),
+            town: Town {
+                plaza: Vec3::ZERO,
+                plaza_radius: 18.0,
+                radius: 100.0,
+                radials: Vec::new(),
+                rings: Vec::new(),
+                wall: Vec::new(),
+                gates: Vec::new(),
+                church: Vec3::ZERO,
+                church_yaw: 0.0,
+            },
+            harbor: Harbor { bay_center: Vec3::ZERO, boardwalk: Vec::new(), piers: Vec::new(), plaza: Vec3::ZERO },
+            tunnel,
+            falls: Vec::new(),
+            river: Vec::new(),
+            river_width: Vec::new(),
+            lake_center: Vec3::new(20.0, LAKE_LEVEL, -112.0),
+            pool_center: Vec3::ZERO,
+            pool_radius: 32.0,
+            bunker_door: Vec3::ZERO,
+            bunker_yaw: 0.0,
+            lookout: Vec3::ZERO,
+            spire: Vec3::ZERO,
+            surf_beach: Vec3::ZERO,
+            surf_dir: Vec2::ZERO,
+            sea_stacks: Vec::new(),
+            bridges: Vec::new(),
+        };
+        lay.carve_lake_falls_river();
+        lay.build_town();
+        lay.build_harbor();
+        lay.build_roads();
+        lay.build_tunnel_features();
+        lay.place_landmarks();
+        lay.paint_forest();
+        lay
+    }
+
+    pub fn h(&self, x: f32, z: f32) -> f32 {
+        self.height.sample(x, z)
+    }
+
+    pub fn normal(&self, x: f32, z: f32) -> Vec3 {
+        let e = 1.0;
+        let dx = self.h(x + e, z) - self.h(x - e, z);
+        let dz = self.h(x, z + e) - self.h(x, z - e);
+        Vec3::new(-dx, 2.0 * e, -dz).normalize()
+    }
+
+    pub fn masks(&self, x: f32, z: f32) -> Masks {
+        let fx = ((x + EXT_X) / CELL).round().clamp(0.0, (self.masks.nx - 1) as f32) as usize;
+        let fz = ((z + EXT_Z) / CELL).round().clamp(0.0, (self.masks.nz - 1) as f32) as usize;
+        let m = self.masks.data[self.masks.idx(fx, fz)];
+        Masks { road: m[0], paved: m[1], dirt: m[2], forest: m[3], clear: self.clear.data[self.clear.idx(fx, fz)] }
+    }
+
+    /// Coast coordinate (see [`coast_s`]).
+    pub fn coast(&self, x: f32, z: f32) -> f32 {
+        coast_s(x, z)
+    }
+
+    /// Escarpment z at x (for placing cliff dressing).
+    pub fn cliff_line(&self, x: f32) -> f32 {
+        cliff_z(x)
+    }
+
+    /// Slope in degrees.
+    pub fn slope_deg(&self, x: f32, z: f32) -> f32 {
+        self.normal(x, z).y.clamp(-1.0, 1.0).acos().to_degrees()
+    }
+
+    // ---------------------------------------------------------------- editing
+
+    /// Apply `f(old_height, world_xz) -> new_height` inside a box.
+    fn edit(&mut self, lo: Vec2, hi: Vec2, mut f: impl FnMut(f32, Vec2) -> f32) {
+        let g = &mut self.height;
+        let i0 = (((lo.x + EXT_X) / CELL).floor().max(0.0)) as usize;
+        let i1 = (((hi.x + EXT_X) / CELL).ceil() as usize).min(g.nx - 1);
+        let j0 = (((lo.y + EXT_Z) / CELL).floor().max(0.0)) as usize;
+        let j1 = (((hi.y + EXT_Z) / CELL).ceil() as usize).min(g.nz - 1);
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                let w = g.world(i, j);
+                let k = g.idx(i, j);
+                g.data[k] = f(g.data[k], w);
+            }
+        }
+    }
+
+    fn paint(&mut self, lo: Vec2, hi: Vec2, mut f: impl FnMut(&mut [f32; 4], &mut f32, Vec2)) {
+        let nx = self.masks.nx;
+        let nz = self.masks.nz;
+        let i0 = (((lo.x + EXT_X) / CELL).floor().max(0.0)) as usize;
+        let i1 = (((hi.x + EXT_X) / CELL).ceil() as usize).min(nx - 1);
+        let j0 = (((lo.y + EXT_Z) / CELL).floor().max(0.0)) as usize;
+        let j1 = (((hi.y + EXT_Z) / CELL).ceil() as usize).min(nz - 1);
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                let w = self.masks.world(i, j);
+                let k = j * nx + i;
+                let (m, c) = (&mut self.masks.data[k], &mut self.clear.data[k]);
+                f(m, c, w);
+            }
+        }
+    }
+
+    /// Carve / fill the terrain along a 3D centre line so the ground meets
+    /// `pts.y - depth` across `half` metres, blending over `shoulder` metres.
+    fn carve_path(&mut self, pts: &[Vec3], half: f32, shoulder: f32, depth: f32, closed: bool) {
+        let n = pts.len();
+        let segs = if closed { n } else { n - 1 };
+        for s in 0..segs {
+            let a = pts[s];
+            let b = pts[(s + 1) % n];
+            let (a2, b2) = (Vec2::new(a.x, a.z), Vec2::new(b.x, b.z));
+            let r = half + shoulder;
+            let lo = a2.min(b2) - Vec2::splat(r);
+            let hi = a2.max(b2) + Vec2::splat(r);
+            self.edit(lo, hi, |old, p| {
+                let (d, t) = seg_dist(p, a2, b2);
+                if d > r {
+                    return old;
+                }
+                let target = lerp(a.y, b.y, t) - depth;
+                let k = 1.0 - smoothstep(half, r, d);
+                lerp(old, target, k)
+            });
+        }
+    }
+
+    fn paint_path(&mut self, pts: &[Vec3], half: f32, feather: f32, channel: usize, closed: bool) {
+        let n = pts.len();
+        let segs = if closed { n } else { n - 1 };
+        for s in 0..segs {
+            let a = pts[s];
+            let b = pts[(s + 1) % n];
+            let (a2, b2) = (Vec2::new(a.x, a.z), Vec2::new(b.x, b.z));
+            let r = half + feather;
+            let lo = a2.min(b2) - Vec2::splat(r);
+            let hi = a2.max(b2) + Vec2::splat(r);
+            self.paint(lo, hi, |m, c, p| {
+                let (d, _) = seg_dist(p, a2, b2);
+                let k = 1.0 - smoothstep(half, r, d);
+                m[channel] = m[channel].max(k);
+                *c = c.max(1.0 - smoothstep(half, half + feather * 0.5 + 1.0, d));
+            });
+        }
+    }
+
+    /// Smooth road heights along a 2D polyline: sample terrain, low-pass,
+    /// clamp the grade, keep above sea level.
+    fn grade(&self, pts2: &[Vec2], closed: bool, max_grade: f32, min_y: f32) -> Vec<Vec3> {
+        let n = pts2.len();
+        let raw: Vec<f32> = pts2.iter().map(|p| self.h(p.x, p.y)).collect();
+        let mut y = raw.clone();
+        for _ in 0..40 {
+            let prev = y.clone();
+            for i in 0..n {
+                let (a, b) = if closed {
+                    ((i + n - 1) % n, (i + 1) % n)
+                } else {
+                    (i.saturating_sub(1), (i + 1).min(n - 1))
+                };
+                y[i] = 0.25 * prev[a] + 0.5 * prev[i] + 0.25 * prev[b];
+            }
+        }
+        // grade limit (forward + backward passes)
+        for _ in 0..3 {
+            for i in 1..n {
+                let d = pts2[i].distance(pts2[i - 1]);
+                y[i] = y[i].clamp(y[i - 1] - d * max_grade, y[i - 1] + d * max_grade);
+            }
+            for i in (0..n - 1).rev() {
+                let d = pts2[i].distance(pts2[i + 1]);
+                y[i] = y[i].clamp(y[i + 1] - d * max_grade, y[i + 1] + d * max_grade);
+            }
+        }
+        pts2.iter().zip(y).map(|(p, y)| Vec3::new(p.x, y.max(min_y), p.y)).collect()
+    }
+
+    // ---------------------------------------------------------------- features
+
+    fn carve_lake_falls_river(&mut self) {
+        let lc = Vec2::new(self.lake_center.x, self.lake_center.z);
+        // Lake bowl with a rim; irregular shore.
+        self.edit(lc - Vec2::splat(140.0), lc + Vec2::splat(140.0), |old, p| {
+            let d = p - lc;
+            let a = d.y.atan2(d.x);
+            let r = (d.x / 82.0).powi(2) + (d.y / 50.0).powi(2);
+            let r = r.sqrt() / (1.0 + 0.12 * (3.0 * a + 1.0).sin() + 0.07 * (5.0 * a + 2.0).cos());
+            let bed = LAKE_LEVEL - 9.0 * smoothstep(1.0, 0.25, r);
+            let rim = LAKE_LEVEL + 1.2 + (r - 1.0).max(0.0) * 30.0;
+            if r < 1.0 {
+                bed.min(old)
+            } else {
+                // shore: never let the rim fall below the lake level
+                lerp(old.max(rim.min(old.max(LAKE_LEVEL + 1.2))), old, smoothstep(1.0, 1.6, r))
+            }
+        });
+
+        // Outlet channel to the cliff edge and three falls.
+        let edge_z = cliff_z(20.0) - 2.0;
+        let lake_south = lc.y + 46.0;
+        let chan_x = 20.0;
+        self.edit(Vec2::new(chan_x - 40.0, lake_south - 5.0), Vec2::new(chan_x + 40.0, edge_z + 4.0), |old, p| {
+            let d = (p.x - chan_x).abs();
+            let bed = LAKE_LEVEL - 1.5;
+            let k = 1.0 - smoothstep(26.0, 34.0, d);
+            if p.y < edge_z + 1.0 {
+                lerp(old, old.min(bed), k)
+            } else {
+                old
+            }
+        });
+        // rock pillars between the three falls (raise two ridges)
+        for px in [chan_x - 9.0, chan_x + 9.0] {
+            self.edit(Vec2::new(px - 4.0, edge_z - 14.0), Vec2::new(px + 4.0, edge_z + 3.0), |old, p| {
+                let d = (p.x - px).abs();
+                let k = 1.0 - smoothstep(1.5, 3.8, d);
+                let along = smoothstep(edge_z - 14.0, edge_z - 6.0, p.y);
+                old.max(lerp(old, LAKE_LEVEL + 2.5, k * along))
+            });
+        }
+        for (k, dx) in [-18.0f32, 0.0, 18.0].iter().enumerate() {
+            let w = [7.0, 9.5, 7.5][k];
+            let lip = Vec3::new(chan_x + dx, LAKE_LEVEL - 0.3, edge_z);
+            self.falls.push(Waterfall { lip, width: w, foot: Vec3::new(chan_x + dx, POOL_LEVEL, edge_z + 9.0) });
+        }
+
+        // Plunge pool at the foot.
+        let pc = Vec2::new(chan_x, edge_z + 30.0);
+        self.pool_center = Vec3::new(pc.x, POOL_LEVEL, pc.y);
+        let pr = self.pool_radius;
+        self.edit(pc - Vec2::splat(pr + 30.0), pc + Vec2::splat(pr + 30.0), |old, p| {
+            let d = p.distance(pc) / pr;
+            let bed = POOL_LEVEL - 7.0 * smoothstep(1.0, 0.2, d);
+            if d < 1.0 {
+                bed.min(old)
+            } else {
+                lerp(POOL_LEVEL + 0.8, old, smoothstep(1.0, 1.5, d)).min(old.max(POOL_LEVEL + 0.8))
+            }
+        });
+        // the pool must reach the cliff foot under the falls
+        self.edit(Vec2::new(chan_x - 32.0, edge_z - 1.0), Vec2::new(chan_x + 32.0, pc.y), |old, p| {
+            let k = (1.0 - smoothstep(24.0, 30.0, (p.x - chan_x).abs())) * smoothstep(edge_z - 1.0, edge_z + 3.0, p.y);
+            lerp(old, old.min(POOL_LEVEL - 3.0), k)
+        });
+
+        // River from the pool to the south cove, meandering.
+        let ctrl = [
+            pc + Vec2::new(0.0, pr * 0.8),
+            Vec2::new(-12.0, 105.0),
+            Vec2::new(30.0, 165.0),
+            Vec2::new(-8.0, 230.0),
+            Vec2::new(22.0, 295.0),
+            Vec2::new(4.0, 350.0),
+            Vec2::new(2.0, 420.0),
+        ];
+        let pts = polyline_resample(&ctrl, 4.0, false);
+        let n = pts.len();
+        let mut river = Vec::with_capacity(n);
+        let mut widths = Vec::with_capacity(n);
+        for (i, p) in pts.iter().enumerate() {
+            let t = i as f32 / (n - 1) as f32;
+            let s = coast_s(p.x, p.y);
+            let level = lerp(POOL_LEVEL - 0.3, 0.05, smoothstep(0.0, 1.0, t.powf(0.8))).max(0.05);
+            let level = if s < 0.02 { 0.05 } else { level };
+            river.push(Vec3::new(p.x, level, p.y));
+            widths.push(lerp(13.0, 24.0, t));
+        }
+        // carve: water 1.8 m deep at centre, banks sloping
+        for (i, w) in river.iter().zip(widths.iter()) {
+            let c = Vec2::new(i.x, i.z);
+            let half = *w * 0.5;
+            let lvl = i.y;
+            self.edit(c - Vec2::splat(half + 14.0), c + Vec2::splat(half + 14.0), |old, p| {
+                let d = p.distance(c);
+                let bed = lvl - 1.8 * smoothstep(half, half * 0.2, d) - 0.2;
+                let bank = lvl + 0.6 + (d - half).max(0.0) * 0.35;
+                if d < half {
+                    old.min(bed)
+                } else if d < half + 14.0 {
+                    old.min(bank)
+                } else {
+                    old
+                }
+            });
+        }
+        self.river = river;
+        self.river_width = widths;
+
+        // Blast door in the cliff face, west of the falls.
+        let bx = chan_x - 62.0;
+        let bz = cliff_z(bx) + 3.5;
+        self.bunker_door = Vec3::new(bx, 0.0, bz);
+        self.bunker_yaw = 0.0; // faces +Z (south)
+        // flatten a forecourt in front of it
+        let fy = self.h(bx, bz + 25.0).max(POOL_LEVEL + 1.5);
+        self.edit(Vec2::new(bx - 22.0, bz - 3.0), Vec2::new(bx + 22.0, bz + 30.0), |old, p| {
+            let k = (1.0 - smoothstep(10.0, 20.0, (p.x - bx).abs())) * (1.0 - smoothstep(18.0, 28.0, p.y - bz));
+            let k = k * smoothstep(bz - 3.0, bz, p.y);
+            lerp(old, fy, k)
+        });
+        self.bunker_door.y = fy;
+    }
+
+    fn build_town(&mut self) {
+        let plaza2 = Vec2::new(-285.0, -150.0);
+        let plaza_y = self.h(plaza2.x, plaza2.y) + 0.5;
+        let radius = 100.0;
+        let pr = self.town.plaza_radius;
+        // Terrace the hill: blend toward a gently domed shape, flat plaza.
+        self.edit(plaza2 - Vec2::splat(radius + 40.0), plaza2 + Vec2::splat(radius + 40.0), |old, p| {
+            let d = p.distance(plaza2);
+            let dome = plaza_y - 0.0009 * d * d;
+            let k = 1.0 - smoothstep(radius * 0.9, radius + 30.0, d);
+            let h = lerp(old, dome, k * 0.85);
+            if d < pr + 4.0 {
+                lerp(h, plaza_y, 1.0 - smoothstep(pr, pr + 4.0, d))
+            } else {
+                h
+            }
+        });
+        let plaza = Vec3::new(plaza2.x, plaza_y, plaza2.y);
+
+        // Radial streets: 8 spokes with organic bends.
+        let angles = [-2.75f32, -1.95, -1.20, -0.45, 0.30, 1.05, 1.80, 2.50];
+        let mut radials = Vec::new();
+        for (k, a0) in angles.iter().enumerate() {
+            let mut pts = Vec::new();
+            let steps = 24;
+            for s in 0..=steps {
+                let r = pr + (radius + 12.0 - pr) * s as f32 / steps as f32;
+                let a = a0 + 0.12 * (r * 0.045 + k as f32).sin() + 0.0009 * r;
+                let p = plaza2 + Vec2::new(a.cos(), a.sin()) * r;
+                pts.push(p);
+            }
+            radials.push(pts);
+        }
+        // Ring lanes.
+        let mut rings = Vec::new();
+        for (k, rr) in [44.0f32, 76.0].iter().enumerate() {
+            let mut pts = Vec::new();
+            for s in 0..72 {
+                let a = s as f32 / 72.0 * std::f32::consts::TAU;
+                let r = rr + 3.5 * (3.0 * a + k as f32).sin() + 2.0 * (5.0 * a).cos();
+                pts.push(plaza2 + Vec2::new(a.cos(), a.sin()) * r);
+            }
+            rings.push(pts);
+        }
+        // Wall.
+        let mut wall2 = Vec::new();
+        for s in 0..120 {
+            let a = s as f32 / 120.0 * std::f32::consts::TAU;
+            let r = radius + 4.0 * (2.0 * a + 0.4).sin() + 2.5 * (7.0 * a).cos();
+            wall2.push(plaza2 + Vec2::new(a.cos(), a.sin()) * r);
+        }
+        // paint/carve streets
+        let to3 = |lay: &Layout, v: &[Vec2]| -> Vec<Vec3> { v.iter().map(|p| Vec3::new(p.x, lay.h(p.x, p.y), p.y)).collect() };
+        let mut radials3 = Vec::new();
+        for r in &radials {
+            let mut p3 = to3(self, r);
+            // smooth heights along the street
+            for _ in 0..6 {
+                let prev = p3.clone();
+                for i in 1..p3.len() - 1 {
+                    p3[i].y = 0.25 * prev[i - 1].y + 0.5 * prev[i].y + 0.25 * prev[i + 1].y;
+                }
+            }
+            self.carve_path(&p3, 2.6, 3.0, 0.05, false);
+            self.paint_path(&p3, 2.8, 1.2, 1, false);
+            radials3.push(p3);
+        }
+        let mut rings3 = Vec::new();
+        for r in &rings {
+            let p3 = to3(self, r);
+            self.carve_path(&p3, 1.9, 2.5, 0.05, true);
+            self.paint_path(&p3, 2.0, 1.0, 1, true);
+            rings3.push(p3);
+        }
+        // plaza paving
+        self.paint(plaza2 - Vec2::splat(pr + 4.0), plaza2 + Vec2::splat(pr + 4.0), |m, c, p| {
+            let k = 1.0 - smoothstep(pr, pr + 2.0, p.distance(plaza2));
+            m[1] = m[1].max(k);
+            *c = c.max(k);
+        });
+        // whole town interior: no wild vegetation (gardens are placed by the town generator)
+        self.paint(plaza2 - Vec2::splat(radius + 10.0), plaza2 + Vec2::splat(radius + 10.0), |_m, c, p| {
+            let k = 1.0 - smoothstep(radius - 2.0, radius + 6.0, p.distance(plaza2));
+            *c = c.max(k);
+        });
+        let wall = to3(self, &wall2);
+        // gates where radials cross the wall
+        let mut gates = Vec::new();
+        for r in &radials3 {
+            if let Some(p) = r.iter().find(|p| Vec2::new(p.x, p.z).distance(plaza2) > radius - 1.0) {
+                gates.push(*p);
+            }
+        }
+        let ca = -std::f32::consts::FRAC_PI_2 + 0.33; // north side of the plaza
+        let church2 = plaza2 + Vec2::new(ca.cos(), ca.sin()) * (pr + 13.0);
+        let church = Vec3::new(church2.x, self.h(church2.x, church2.y), church2.y);
+        // flatten the church plot
+        self.edit(church2 - Vec2::splat(18.0), church2 + Vec2::splat(18.0), |old, p| {
+            let k = 1.0 - smoothstep(11.0, 16.0, p.distance(church2));
+            lerp(old, plaza_y, k)
+        });
+        let church_yaw = {
+            let d = plaza2 - church2;
+            d.x.atan2(d.y)
+        };
+        self.town = Town {
+            plaza,
+            plaza_radius: pr,
+            radius,
+            radials: radials3,
+            rings: rings3,
+            wall,
+            gates,
+            church: Vec3::new(church.x, plaza_y, church.z),
+            church_yaw,
+        };
+    }
+
+    fn build_harbor(&mut self) {
+        // Bay centre offshore in the SE dent.
+        let a = 0.80f32;
+        let coast_r = coast_factor(a);
+        let dir = Vec2::new(a.cos() * RX, a.sin() * RZ);
+        let bay = dir * (coast_r + 0.07);
+        let shore_r = dir.length() * (coast_r + 0.07) - dir.length() * (coast_r - 0.005);
+        // Dredge the bay a little deeper for boats.
+        self.edit(bay - Vec2::splat(140.0), bay + Vec2::splat(140.0), |old, p| {
+            let d = p.distance(bay);
+            if coast_s(p.x, p.y) < -0.005 {
+                old.min(lerp(-4.5, old, smoothstep(shore_r * 0.6, shore_r * 1.1, d)))
+            } else {
+                old
+            }
+        });
+        // Boardwalk: arc around the bay on the shoreline, deck at +1.6 m.
+        let inward = (-bay).normalize();
+        let base_a = inward.y.atan2(inward.x);
+        let mut bw = Vec::new();
+        for s in 0..=40 {
+            let t = -1.05 + 2.1 * s as f32 / 40.0;
+            let aa = base_a + t;
+            let d = Vec2::new(aa.cos(), aa.sin());
+            // walk outward from the bay centre until we hit land
+            let mut r = 30.0;
+            while r < 260.0 && coast_s(bay.x + d.x * r, bay.y + d.y * r) < -0.002 {
+                r += 1.0;
+            }
+            let p = bay + d * (r - 3.0);
+            bw.push(p);
+        }
+        let bw3: Vec<Vec3> = bw.iter().map(|p| Vec3::new(p.x, 1.7, p.y)).collect();
+        // Piers radiate from the boardwalk toward the bay centre.
+        let mut piers = Vec::new();
+        for k in [6usize, 13, 20, 27, 34] {
+            let s = bw[k];
+            let to = (bay - s).normalize();
+            let len = [38.0, 52.0, 64.0, 50.0, 36.0][(k - 6) / 7];
+            let e = s + to * len;
+            piers.push((Vec3::new(s.x, 1.7, s.y), Vec3::new(e.x, 1.7, e.y)));
+        }
+        // Village plaza: inland behind the middle of the boardwalk.
+        let mid = bw[20];
+        let pl = mid - (bay - mid).normalize() * 38.0;
+        let ply = self.h(pl.x, pl.y).max(2.2);
+        self.edit(pl - Vec2::splat(30.0), pl + Vec2::splat(30.0), |old, p| {
+            let k = 1.0 - smoothstep(14.0, 24.0, p.distance(pl));
+            lerp(old, ply, k)
+        });
+        self.paint(pl - Vec2::splat(20.0), pl + Vec2::splat(20.0), |m, c, p| {
+            let k = 1.0 - smoothstep(12.0, 15.0, p.distance(pl));
+            m[1] = m[1].max(k);
+            *c = c.max(k);
+        });
+        // sandy/dirt lanes in arcs behind the boardwalk (radial village)
+        for (ring, rr) in [(0, 22.0f32), (1, 46.0)] {
+            let _ = ring;
+            let mut lane = Vec::new();
+            for s in 0..=30 {
+                let t = -0.95 + 1.9 * s as f32 / 30.0;
+                let aa = base_a + t;
+                let d = Vec2::new(aa.cos(), aa.sin());
+                let mut r = 30.0;
+                while r < 300.0 && coast_s(bay.x + d.x * r, bay.y + d.y * r) < -0.002 {
+                    r += 1.0;
+                }
+                let p = bay + d * (r + rr);
+                lane.push(Vec3::new(p.x, self.h(p.x, p.y), p.y));
+            }
+            self.paint_path(&lane, 1.8, 1.5, 2, false);
+            self.roads.push(Road { pts: lane, width: 3.6, kind: RoadKind::Dirt, closed: false });
+        }
+        self.harbor = Harbor { bay_center: Vec3::new(bay.x, 0.0, bay.y), boardwalk: bw3, piers, plaza: Vec3::new(pl.x, ply, pl.y) };
+    }
+
+    fn build_roads(&mut self) {
+        // --- Ring road ---------------------------------------------------
+        // Walk the coast at a fixed inset; replace the east escarpment
+        // crossing with switchbacks.
+        let mut ring2: Vec<Vec2> = Vec::new();
+        let n = 160;
+        for k in 0..n {
+            let a = k as f32 / n as f32 * std::f32::consts::TAU;
+            // find coast radius along this ray
+            let d = Vec2::new(a.cos(), a.sin());
+            let mut r = 0.3;
+            while r < 1.5 && coast_s(d.x * r * RX, d.y * r * RZ) > 0.0 {
+                r += 0.002;
+            }
+            // inset: more where the coast is rocky, follow the beach otherwise
+            let p0 = Vec2::new(d.x * r * RX, d.y * r * RZ);
+            let inset = 0.12 + 0.03 * rocky_coast(p0.x, p0.y);
+            let p = Vec2::new(d.x * (r - inset) * RX, d.y * (r - inset) * RZ);
+            ring2.push(p);
+        }
+        // Avoid the town (push outward of the wall) and the harbour village.
+        let town2 = Vec2::new(self.town.plaza.x, self.town.plaza.z);
+        let harbor_pl = Vec2::new(self.harbor.plaza.x, self.harbor.plaza.z);
+        for p in ring2.iter_mut() {
+            let d = *p - town2;
+            if d.length() < self.town.radius + 28.0 {
+                *p = town2 + d.normalize() * (self.town.radius + 28.0);
+            }
+            let dh = *p - harbor_pl;
+            if dh.length() < 75.0 {
+                *p = harbor_pl + dh.normalize() * 75.0;
+            }
+        }
+        // Switchbacks on the east escarpment: find ring points inside the band.
+        let in_band = |p: Vec2| p.x > 280.0 && (p.y - cliff_z(p.x)).abs() < cliff_halfwidth(p.x) + 12.0;
+        let first = ring2.iter().position(|p| in_band(*p));
+        let mut ring_pts3: Vec<Vec3>;
+        if let Some(first) = first {
+            let mut last = first;
+            while in_band(ring2[(last + 1) % n]) {
+                last = (last + 1) % n;
+            }
+            // ring is ordered by angle: east (a~0) to south... the band is crossed
+            // going from north (z<0) to south (z>0) as the angle wraps. Build legs.
+            let south_end = ring2[(last + 1) % n];
+            let north_end = ring2[(first + n - 1) % n];
+            let (s_pt, n_pt) = if south_end.y > north_end.y { (south_end, north_end) } else { (north_end, south_end) };
+            let y_s = self.h(s_pt.x, s_pt.y);
+            let y_n = self.h(n_pt.x, n_pt.y);
+            let legs = 5;
+            let x_w = s_pt.x.min(n_pt.x) - 95.0;
+            let x_e = s_pt.x.max(n_pt.x) - 12.0;
+            let mut sw: Vec<Vec3> = Vec::new();
+            for l in 0..=legs {
+                let t = l as f32 / legs as f32;
+                let z = lerp(s_pt.y - 6.0, n_pt.y + 6.0, t);
+                let y = lerp(y_s, y_n, t);
+                let x = if l % 2 == 0 { x_e } else { x_w };
+                // hairpin: a short arc at each end
+                sw.push(Vec3::new(x, y, z));
+            }
+            // Smooth the switchback polyline with rounded hairpins.
+            let mut sw_full: Vec<Vec3> = Vec::new();
+            for i in 0..sw.len() {
+                let p = sw[i];
+                if i > 0 && i < sw.len() - 1 {
+                    // turn around a semicircle of radius ~ half leg spacing
+                    let prev = sw[i - 1];
+                    let next = sw[i + 1];
+                    let c = Vec3::new(p.x, p.y, 0.5 * (prev.z.max(p.z) + next.z.min(p.z)) );
+                    let _ = c;
+                    let r = (next.z - prev.z).abs() * 0.25;
+                    let side = if p.x > (prev.x + next.x) * 0.5 { 1.0 } else { -1.0 };
+                    for k in 0..=8 {
+                        let th = k as f32 / 8.0 * std::f32::consts::PI;
+                        let zz = lerp(p.z - r * (if next.z < p.z { -1.0 } else { 1.0 }) * 0.0, p.z, 0.0) + (th.cos() - 0.0) * 0.0;
+                        let _ = zz;
+                        let ang = -std::f32::consts::FRAC_PI_2 + th;
+                        let dz = if next.z < prev.z { -1.0 } else { 1.0 };
+                        let center = Vec3::new(p.x - side * r * 0.2, p.y, p.z);
+                        sw_full.push(Vec3::new(center.x + side * r * ang.cos(), p.y, center.z + dz * r * ang.sin()));
+                    }
+                } else {
+                    sw_full.push(p);
+                }
+            }
+            // assemble ring: points outside the band (in order) + switchbacks
+            ring_pts3 = Vec::new();
+            let mut k = (last + 1) % n;
+            let grade_ring: Vec<Vec2> = {
+                let mut v = Vec::new();
+                loop {
+                    v.push(ring2[k]);
+                    k = (k + 1) % n;
+                    if k == first {
+                        break;
+                    }
+                }
+                v
+            };
+            let rest = polyline_resample(&grade_ring, 6.0, false);
+            let rest3 = self.grade(&rest, false, 0.09, 1.2);
+            ring_pts3.extend(rest3);
+            // rest ends at the north end of the band: switchbacks go north->south
+            let mut sw_rev = sw_full.clone();
+            if sw_rev.first().map(|p| p.z).unwrap_or(0.0) > sw_rev.last().map(|p| p.z).unwrap_or(0.0) {
+                // starts south; we need north first
+                sw_rev.reverse();
+            }
+            // make the transitions seamless in height
+            if let (Some(a), Some(b)) = (ring_pts3.last().copied(), ring_pts3.first().copied()) {
+                let m = sw_rev.len();
+                let (y0, y1) = (sw_rev[0].y, sw_rev[m - 1].y);
+                for (i, p) in sw_rev.iter_mut().enumerate() {
+                    let t = i as f32 / (m - 1) as f32;
+                    p.y = lerp(a.y, b.y, t) + (p.y - lerp(y0, y1, t)) * 0.0;
+                }
+            }
+            let sw_res = {
+                let v2: Vec<Vec2> = sw_rev.iter().map(|p| Vec2::new(p.x, p.z)).collect();
+                let r = polyline_resample(&v2, 5.0, false);
+                let m = r.len();
+                let (y0, y1) = (sw_rev[0].y, sw_rev[sw_rev.len() - 1].y);
+                r.into_iter().enumerate().map(|(i, p)| Vec3::new(p.x, lerp(y0, y1, i as f32 / (m - 1) as f32), p.y)).collect::<Vec<_>>()
+            };
+            ring_pts3.extend(sw_res);
+        } else {
+            let r = polyline_resample(&ring2, 6.0, true);
+            ring_pts3 = self.grade(&r, true, 0.09, 1.2);
+        }
+        self.carve_path(&ring_pts3, 5.0, 9.0, 0.12, true);
+        self.paint_path(&ring_pts3, 5.0, 2.5, 0, true);
+        self.roads.push(Road { pts: ring_pts3, width: 8.5, kind: RoadKind::Asphalt, closed: true });
+
+        // --- Town roads: west gate down to the ring road, east gate to the lake.
+        let town2 = Vec2::new(self.town.plaza.x, self.town.plaza.z);
+        let ring = self.roads.last().unwrap().pts.clone();
+        let nearest_ring = |p: Vec2| -> Vec2 {
+            ring.iter().map(|q| Vec2::new(q.x, q.z)).min_by(|a, b| a.distance(p).total_cmp(&b.distance(p))).unwrap()
+        };
+        let gates = self.town.gates.clone();
+        let gate_w = gates.iter().min_by(|a, b| a.x.total_cmp(&b.x)).copied();
+        let gate_s = gates.iter().max_by(|a, b| a.z.total_cmp(&b.z)).copied();
+        let gate_e = gates.iter().max_by(|a, b| a.x.total_cmp(&b.x)).copied();
+        if let Some(g) = gate_w {
+            let g2 = Vec2::new(g.x, g.z);
+            let r = nearest_ring(g2 + (g2 - town2).normalize() * 40.0);
+            let ctrl = [g2, g2 + (g2 - town2).normalize() * 25.0, r];
+            let p = polyline_resample(&ctrl, 4.0, false);
+            let p3 = self.grade(&p, false, 0.12, 1.0);
+            self.carve_path(&p3, 3.6, 6.0, 0.1, false);
+            self.paint_path(&p3, 3.6, 2.0, 0, false);
+            self.roads.push(Road { pts: p3, width: 6.5, kind: RoadKind::Lane, closed: false });
+        }
+        if let Some(g) = gate_s {
+            // a cobbled stair-lane hugging the cliff down to the lowland
+            let g2 = Vec2::new(g.x, g.z);
+            let r = nearest_ring(g2 + Vec2::new(-30.0, 120.0));
+            let ctrl = [g2, g2 + Vec2::new(-35.0, 18.0), g2 + Vec2::new(-80.0, 55.0), r];
+            let p = polyline_resample(&ctrl, 3.0, false);
+            let p3 = self.grade(&p, false, 0.2, 1.0);
+            self.carve_path(&p3, 1.6, 3.0, 0.05, false);
+            self.paint_path(&p3, 1.7, 1.2, 2, false);
+            self.roads.push(Road { pts: p3, width: 3.2, kind: RoadKind::Dirt, closed: false });
+        }
+        if let Some(g) = gate_e {
+            let g2 = Vec2::new(g.x, g.z);
+            let lc = Vec2::new(self.lake_center.x, self.lake_center.z);
+            let ctrl = [
+                g2,
+                Vec2::new(-150.0, -150.0),
+                lc + Vec2::new(-60.0, -75.0),
+                lc + Vec2::new(40.0, -90.0),
+                Vec2::new(170.0, -150.0),
+                Vec2::new(250.0, -110.0),
+                nearest_ring(Vec2::new(380.0, -95.0)),
+            ];
+            let p = polyline_resample(&ctrl, 5.0, false);
+            let p3 = self.grade(&p, false, 0.1, LAKE_LEVEL + 1.0);
+            self.carve_path(&p3, 3.6, 7.0, 0.1, false);
+            self.paint_path(&p3, 3.6, 2.0, 0, false);
+            self.roads.push(Road { pts: p3, width: 6.5, kind: RoadKind::Lane, closed: false });
+        }
+        // --- Harbour road: ring road -> harbour plaza.
+        let hp = Vec2::new(self.harbor.plaza.x, self.harbor.plaza.z);
+        let bay = Vec2::new(self.harbor.bay_center.x, self.harbor.bay_center.z);
+        let r = nearest_ring(hp + (hp - bay).normalize() * 70.0);
+        let p = polyline_resample(&[r, hp + (hp - bay).normalize() * 20.0, hp], 4.0, false);
+        let p3 = self.grade(&p, false, 0.08, 1.5);
+        self.carve_path(&p3, 3.4, 5.0, 0.1, false);
+        self.paint_path(&p3, 3.4, 2.0, 0, false);
+        self.roads.push(Road { pts: p3, width: 6.5, kind: RoadKind::Lane, closed: false });
+
+        // --- Falls road: from the ring road (south) up the west bank to the bunker forecourt.
+        let bd = Vec2::new(self.bunker_door.x, self.bunker_door.z + 22.0);
+        let start = nearest_ring(Vec2::new(-60.0, 330.0));
+        let ctrl = [start, Vec2::new(-70.0, 250.0), Vec2::new(-60.0, 160.0), Vec2::new(-62.0, 90.0), bd];
+        let p = polyline_resample(&ctrl, 4.0, false);
+        let p3 = self.grade(&p, false, 0.08, 1.5);
+        self.carve_path(&p3, 3.2, 6.0, 0.1, false);
+        self.paint_path(&p3, 3.2, 2.0, 0, false);
+        self.roads.push(Road { pts: p3, width: 6.0, kind: RoadKind::Lane, closed: false });
+
+        // Dirt paths: lakeshore loop, lookout trail, surf path.
+        let lc = Vec2::new(self.lake_center.x, self.lake_center.z);
+        let mut shore = Vec::new();
+        for k in 0..48 {
+            let a = k as f32 / 48.0 * std::f32::consts::TAU;
+            let mut r = 0.4;
+            while r < 2.5 {
+                let p = lc + Vec2::new(a.cos() * 82.0, a.sin() * 50.0) * r;
+                if self.h(p.x, p.y) > LAKE_LEVEL + 0.8 {
+                    break;
+                }
+                r += 0.02;
+            }
+            shore.push(lc + Vec2::new(a.cos() * 82.0, a.sin() * 50.0) * (r + 0.12));
+        }
+        let p = polyline_resample(&shore, 4.0, true);
+        let p3: Vec<Vec3> = p.iter().map(|q| Vec3::new(q.x, self.h(q.x, q.y), q.y)).collect();
+        self.paint_path(&p3, 1.3, 1.2, 2, true);
+        self.roads.push(Road { pts: p3, width: 2.6, kind: RoadKind::Dirt, closed: true });
+
+        // River crossings -> stone bridges.
+        let river = self.river.clone();
+        let roads = self.roads.clone();
+        for road in roads.iter().filter(|r| matches!(r.kind, RoadKind::Asphalt | RoadKind::Lane)) {
+            for w in road.pts.windows(2) {
+                let (a, b) = (Vec2::new(w[0].x, w[0].z), Vec2::new(w[1].x, w[1].z));
+                for (ri, rp) in river.iter().enumerate() {
+                    let c = Vec2::new(rp.x, rp.z);
+                    let (d, t) = seg_dist(c, a, b);
+                    if d < 2.0 && self.bridges.iter().all(|(bc, _, _)| Vec2::new(bc.x, bc.z).distance(c) > 30.0) {
+                        let y = lerp(w[0].y, w[1].y, t).max(rp.y + 3.0);
+                        let dir = b - a;
+                        self.bridges.push((Vec3::new(c.x, y, c.y), dir.x.atan2(dir.y), self.river_width[ri] + 8.0));
+                    }
+                }
+            }
+        }
+    }
+
+    fn build_tunnel_features(&mut self) {
+        let t = self.tunnel.clone();
+        // Domes: SW and SE.
+        let mut domes = Vec::new();
+        for a in [2.35f32, 0.75] {
+            let p = t.point(a);
+            domes.push(Vec3::new(p.x, self.h(p.x, p.z).max(t.y - 12.0), p.z));
+        }
+        // Spur from the south of the ring to the south coast (east of the river mouth).
+        let s0 = t.point(1.62);
+        let mut spur = Vec::new();
+        let target = Vec2::new(70.0, 0.0);
+        for k in 0..=24 {
+            let f = k as f32 / 24.0;
+            let p = Vec2::new(s0.x, s0.z).lerp(target, f * 0.55);
+            spur.push(Vec3::new(p.x, t.y, p.y));
+        }
+        // Trench the sea floor along the ring so the tube rests on a sand bed,
+        // and below the domes.
+        let ring: Vec<Vec3> = (0..360).map(|k| t.point(k as f32 / 360.0 * std::f32::consts::TAU)).collect();
+        let bed = t.y - t.radius - 0.6;
+        for w in ring.windows(2).chain(std::iter::once(&[ring[359], ring[0]][..])) {
+            let (a, b) = (Vec2::new(w[0].x, w[0].z), Vec2::new(w[1].x, w[1].z));
+            self.edit(a.min(b) - Vec2::splat(14.0), a.max(b) + Vec2::splat(14.0), |old, p| {
+                let (d, _) = seg_dist(p, a, b);
+                let k = 1.0 - smoothstep(4.0, 12.0, d);
+                if old > bed { lerp(old, bed, k * 0.9) } else { lerp(old, bed, k) }
+            });
+        }
+        for d in &domes {
+            let c = Vec2::new(d.x, d.z);
+            self.edit(c - Vec2::splat(30.0), c + Vec2::splat(30.0), |old, p| {
+                let k = 1.0 - smoothstep(t.dome_radius, t.dome_radius + 12.0, p.distance(c));
+                lerp(old, bed, k)
+            });
+        }
+        let domes = domes.into_iter().map(|d| Vec3::new(d.x, bed, d.z)).collect();
+        self.tunnel.domes = domes;
+        self.tunnel.spur = spur;
+    }
+
+    fn place_landmarks(&mut self) {
+        // Lookout on the NE hill top.
+        let mut best = (Vec2::new(300.0, -190.0), f32::MIN);
+        for dz in -30..=30 {
+            for dx in -30..=30 {
+                let p = Vec2::new(300.0 + dx as f32 * 2.0, -190.0 + dz as f32 * 2.0);
+                let h = self.h(p.x, p.y);
+                if h > best.1 {
+                    best = (p, h);
+                }
+            }
+        }
+        self.lookout = Vec3::new(best.0.x, best.1, best.0.y);
+        // Weather spire on the plateau east of the lake, near the cliff edge.
+        let sp = Vec2::new(150.0, cliff_z(150.0) - 30.0);
+        self.spire = Vec3::new(sp.x, self.h(sp.x, sp.y), sp.y);
+        // Trails to both.
+        let lc = Vec2::new(self.lake_center.x, self.lake_center.z);
+        for target in [best.0, sp] {
+            let ctrl = [lc + Vec2::new(70.0, -20.0), (lc + target) * 0.5 + Vec2::new(10.0, -25.0), target];
+            let p = polyline_resample(&ctrl, 3.0, false);
+            let p3: Vec<Vec3> = p.iter().map(|q| Vec3::new(q.x, self.h(q.x, q.y), q.y)).collect();
+            self.paint_path(&p3, 1.2, 1.0, 2, false);
+            self.roads.push(Road { pts: p3, width: 2.4, kind: RoadKind::Dirt, closed: false });
+        }
+        // SW surf beach: the sandy bay at a ~ 2.30.
+        let a = 2.30f32;
+        let d = Vec2::new(a.cos(), a.sin());
+        let mut r = 0.4;
+        while coast_s(d.x * r * RX, d.y * r * RZ) > 0.0 {
+            r += 0.002;
+        }
+        let p = Vec2::new(d.x * r * RX, d.y * r * RZ);
+        self.surf_beach = Vec3::new(p.x, 0.0, p.y);
+        self.surf_dir = Vec2::new(d.x / RX, d.y / RZ).normalize();
+        // Sea stacks off the rocky headlands.
+        let stacks = [(-0.25f32, 1.13, 26.0, 9.0), (-0.35, 1.18, 18.0, 6.0), (2.95, 1.12, 30.0, 10.0), (3.05, 1.2, 16.0, 6.0), (-1.2, 1.14, 22.0, 8.0)];
+        for (a, rr, top, rad) in stacks {
+            let p = Vec2::new(a.cos() * RX * rr, a.sin() * RZ * rr);
+            let base = self.h(p.x, p.y);
+            self.sea_stacks.push((Vec3::new(p.x, base, p.y), top, rad));
+        }
+    }
+
+    fn paint_forest(&mut self) {
+        let lc = Vec2::new(self.lake_center.x, self.lake_center.z);
+        let nx = self.masks.nx;
+        for j in 0..self.masks.nz {
+            for i in 0..nx {
+                let w = self.masks.world(i, j);
+                let k = j * nx + i;
+                let s = coast_s(w.x, w.y);
+                if s < 0.02 {
+                    continue;
+                }
+                let n = fbm(w * 0.01, 4, 211) * 0.5 + 0.5;
+                // plateau + slopes: dense; lowland: patchy groves
+                let h = self.height.data[k];
+                let plateau = smoothstep(25.0, 40.0, h);
+                let near_lake = 1.0 - smoothstep(60.0, 110.0, w.distance(lc));
+                let f = (plateau * smoothstep(0.35, 0.6, n) + (1.0 - plateau) * smoothstep(0.55, 0.75, n)) * (1.0 - near_lake * 0.6);
+                let f = f * smoothstep(0.03, 0.1, s);
+                self.masks.data[k][3] = f.clamp(0.0, 1.0) * (1.0 - self.clear.data[k]);
+            }
+        }
+    }
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self::new()
+    }
+}

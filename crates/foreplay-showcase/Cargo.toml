@@ -1,0 +1,17 @@
+[package]
+name = "foreplay-showcase"
+description = "Fernbank Island / SupraSurfer showcase level: procedural AAA island rendered with wgpu"
+version.workspace = true
+edition.workspace = true
+license = "MPL-2.0"
+
+[dependencies]
+bevy_math = { workspace = true }
+wgpu = { workspace = true }
+winit = { workspace = true }
+bytemuck = { workspace = true }
+pollster = { workspace = true }
+image = { workspace = true }
+
+[lints]
+workspace = true

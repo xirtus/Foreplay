@@ -1958,6 +1958,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-showcase"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "image",
+ "pollster",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
 name = "foreplay-sim"
 version = "1.1.0"
 dependencies = [

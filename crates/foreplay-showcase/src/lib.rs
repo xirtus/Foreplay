@@ -1,0 +1,15 @@
+//! Fernbank Island — SupraSurfer showcase level.
+//!
+//! A fully procedural island built to show what Foreplay renders: clear
+//! glass-like lagoon water over sand and reef, a walled hill town with
+//! streets radiating from its plaza, a timber harbour with radial piers,
+//! a basalt escarpment with triple falls, and an underwater glass tunnel ring.
+
+pub mod layout;
+pub mod mesh;
+pub mod noise;
+pub mod mapview;
+pub mod harbor;
+pub mod marine;
+pub mod town;
+pub mod vegetation;
