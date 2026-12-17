@@ -74,7 +74,7 @@ impl Default for FluidSprayVolumeParams {
             k_sun: 0.9,
             phase_g: 0.55,
             powder_k: 2.0,
-            kind_ext_per_m: [0.52, 0.08, 0.12, 0.06, 0.04, 0.06],
+            kind_ext_per_m: [0.98, 0.14, 0.18, 0.08, 0.05, 0.08],
             mist_radius_scale: 0.85,
             drop_radius_scale: 1.15,
             min_drop_radius_m: 0.10,
@@ -553,24 +553,27 @@ fn fs_spray_composite(in: CompOut) -> @location(0) vec4<f32> {
     let ray_t = mean_depth / max(dot(view_dir, u.cam_fwd_far.xyz), 0.1);
     let world_pos = u.cam_pos_near.xyz + view_dir * ray_t;
 
+    // Suprasurfer elemental 3D curl-swirled vapor: billows upward & radially outward from the plunge line.
+    // Smooth single-fold curl at 0.24/m avoids amplifying Rgba16Float mean_depth steps into contour rings up close!
     let time_s = u.tune2.y;
-    let q_base = world_pos * 0.36 + vec3<f32>(0.0, -time_s * 0.42, time_s * 0.18);
-    let wx = vnoise3(q_base * 0.62 + vec3<f32>(3.1, 7.4, 1.9)) - 0.5;
-    let wy = vnoise3(q_base * 0.62 + vec3<f32>(11.7, 2.3, 8.6)) - 0.5;
-    let wz = vnoise3(q_base * 0.62 + vec3<f32>(5.9, 14.2, 4.1)) - 0.5;
-    let curl_warp = vec3<f32>(wy - wz, wz - wx, wx - wy) * 1.45;
-    let q_swirl = q_base + curl_warp;
+    let q_base = world_pos * 0.24 + vec3<f32>(0.0, -time_s * 0.52, -time_s * 0.36);
+    let wx = vnoise3(q_base * 0.65 + vec3<f32>(3.1, 7.4, 1.9)) - 0.5;
+    let wy = vnoise3(q_base * 0.65 + vec3<f32>(11.7, 2.3, 8.6)) - 0.5;
+    let wz = vnoise3(q_base * 0.65 + vec3<f32>(5.9, 14.2, 4.1)) - 0.5;
+    let curl_macro = vec3<f32>(wy - wz, wz - wx, wx - wy) * 0.92;
+    let q_swirl = q_base + curl_macro;
     let n_coarse = vnoise3(q_swirl);
-    let n_detail = vnoise3(q_swirl * 2.35 + vec3<f32>(7.3, -time_s * 0.65, 4.1));
-    let wisp_fbm = 0.64 * n_coarse + 0.36 * n_detail;
-    let wisp_mod = mix(0.32, 1.28, smoothstep(0.24, 0.78, wisp_fbm));
+    let n_detail = vnoise3(q_swirl * 1.85 + vec3<f32>(7.3, -time_s * 0.72, -time_s * 0.42));
+    let wisp_fbm = 0.65 * n_coarse + 0.35 * n_detail;
+    // Silky rolling wisps: dense sunlit elemental vapor cores alternating with translucent swirling eddies.
+    let wisp_mod = mix(0.38, 1.42, smoothstep(0.18, 0.84, wisp_fbm));
 
-    // Phase D Anti-Milk soft-knee optical depth cap (<= 0.55) so mist reads as sunlit
-    // translucent swirling vapor (peak opacity <= 0.48) rather than solid opaque plaster.
-    let tau_knee = 0.55 * (1.0 - exp(-tau_cam / 0.55));
-    let tau_soft = min(tau_knee * wisp_mod, 0.55);
+    // Soft-knee optical depth cap (<= 0.78) so plunge-base vapor reads as rich rolling elemental steam/spray
+    // mixing with the water (peak opacity <= 0.66) without turning into a solid opaque milk wall.
+    let tau_knee = 0.78 * (1.0 - exp(-tau_cam / 0.78));
+    let tau_soft = min(tau_knee * wisp_mod, 0.82);
     let occl = clamp((lin - mean_depth) / max(0.35, 0.01 * mean_depth) + 1.0, 0.0, 1.0);
-    let opacity = min((1.0 - exp(-tau_soft)) * occl, 0.48);
+    let opacity = min((1.0 - exp(-tau_soft)) * occl, 0.66);
 
     // View ray for the phase function.
     let sun = normalize(u.sun_dir_shadow.xyz);
@@ -578,14 +581,15 @@ fn fs_spray_composite(in: CompOut) -> @location(0) vec4<f32> {
     let g = u.tune.x;
     let hg = clamp((1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * cos_t, 1e-3), 1.5), 0.0, 3.0);
     // Multiple scattering washes the lobe out: only thin spray keeps the forward peak.
-    let phase = mix(1.0, hg, 0.35 * exp(-0.6 * tau_soft));
+    let phase = mix(1.0, hg, 0.42 * exp(-0.5 * tau_soft));
     // Powder term: thin spray scatters little toward the eye, thick spray saturates to white.
     let powder = 1.0 - exp(-u.tune.y * tau_soft);
-    let sun_lit = u.sun_radiance_kext.rgb * sun_trans * shadow_vis * phase * mix(0.70, 1.0, powder);
-    // Sky light reaches the whole volume but less of it deep inside thick or shadowed parts.
-    let sky_lit = u.sky_ambient_ksun.rgb * mix(0.70, 1.0, exp(-0.35 * tau_soft)) * mix(0.80, 1.0, sun_trans);
-    let albedo = vec3<f32>(0.965, 0.98, 1.0);
-    let col = albedo * (sun_lit + sky_lit);
+    let sun_lit = u.sun_radiance_kext.rgb * sun_trans * shadow_vis * phase * mix(0.72, 1.06, powder);
+    // Sky light + subtle turquoise plunge-pool bounce tint on shaded vapor undersides for real water-vapor mixing!
+    let sky_lit = u.sky_ambient_ksun.rgb * mix(0.72, 1.0, exp(-0.35 * tau_soft)) * mix(0.80, 1.0, sun_trans);
+    let pool_bounce = vec3<f32>(0.10, 0.32, 0.38) * (1.0 - sun_trans) * 0.45;
+    let albedo = mix(vec3<f32>(0.84, 0.95, 0.98), vec3<f32>(0.98, 0.99, 1.0), clamp(sun_trans * 0.65 + n_detail * 0.35, 0.0, 1.0));
+    let col = albedo * (sun_lit + sky_lit + pool_bounce);
     return vec4<f32>(col * opacity, opacity);
 }
 "#;

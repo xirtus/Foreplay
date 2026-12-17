@@ -2101,16 +2101,16 @@ fn build_preset_emitters(
                 mid.flags[2] = FluidParticleKind::PlungeSpray as u32;
                 emitters.push(mid);
             }
-            // 3) Lower plunge pool billowing sunlit mist cushion (4 emitters across impact zone)
-            for bx in [-6.0_f32, -2.0, 2.0, 6.0] {
+            // 3) Lower plunge pool billowing elemental vapor & mixing boil (6 emitters across full 24m waterfall foot!)
+            for bx in [-12.0_f32, -7.2, -2.4, 2.4, 7.2, 12.0] {
                 let mut boil = FluidParticleEmitter::plunge_pool_boil(
-                    [imp[0] + bx, water_y + 0.48, imp[2] + 0.55],
-                    3.6,
-                    2.5,
-                    0.36,
+                    [imp[0] + bx, water_y + 0.36, imp[2] + 0.65],
+                    4.0,
+                    2.8,
+                    0.58,
                 );
-                boil.extent_spread = [1.5, 0.35, 0.9, 1.6];
-                boil.size_life_bias = [0.64, 1.35, 2.40, 0.32];
+                boil.extent_spread = [2.4, 0.45, 1.5, 2.2];
+                boil.size_life_bias = [0.76, 1.52, 2.80, 0.46];
                 boil.flags[1] = FluidParticleKind::WaterfallMist as u32;
                 boil.flags[2] = FluidParticleKind::PlungeSpray as u32;
                 emitters.push(boil);
@@ -4284,10 +4284,16 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let f_shallow = clamp((fsum.a + select(FOAM_SHALLOW_OFFSET, WF_FOAM_SHALLOW_OFFSET, wf)) * depth_va
                           * select(FOAM_SHALLOW_SCALE, WF_FOAM_SHALLOW_SCALE, wf), 0.0, 1.0);
     // MF_SurfaceFlux_State foam interpolator: saturate((1 - N.z)^2 * StateFoamSlope + simulated foam).
-    // On Waterfall flat pool/river, gate simulated foam tightly near plunge impact so 75-85% stays crystal-clear Poseidon water.
-    let d_plunge_w = length(in.world_pos - u.wf_meta.xyz);
-    let wf_impact_zone = select(0.0, 1.0 - smoothstep(4.5, 16.5, d_plunge_w), wf);
-    let wf_state_gain = mix(WF_STATE_FOAM_SCALE, 0.34, wf_impact_zone);
+    // On Waterfall flat pool/river, measure impact distance across the ENTIRE 26m waterfall foot line
+    // (not just a single center point!) so every chute generates churning turquoise-white plunge mixing
+    // right where it hits the pool, clearing rapidly into crystal-clear Poseidon water downstream!
+    let dx_imp_line = max(abs(in.world_pos.x - u.wf_meta.x) - 12.8, 0.0);
+    let dz_imp_line = in.world_pos.z - u.wf_meta.z;
+    let dy_imp_line = in.world_pos.y - u.wf_meta.y;
+    let d_plunge_w = length(vec3<f32>(dx_imp_line, dy_imp_line * 0.5, dz_imp_line));
+    let wf_impact_zone = select(0.0, 1.0 - smoothstep(2.2, 10.5, d_plunge_w), wf);
+    let wf_boil_core = select(0.0, 1.0 - smoothstep(0.8, 5.8, d_plunge_w), wf);
+    let wf_state_gain = mix(WF_STATE_FOAM_SCALE, 0.62, wf_impact_zone);
     let state_foam = (max(swe_foam, ifft_foam) + breaking) * select(1.0, wf_state_gain, wf);
     let sim_foam = clamp(steep * steep * STATE_FOAM_SLOPE + state_foam, 0.0, 1.0);
     let det_a = dot(w3, vec3<f32>(dw_a.a, dw_b.a, dw_c.a));
@@ -4349,13 +4355,17 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let wf_fall = select(0.0, smoothstep(0.25, 0.60, steep) * smoothstep(3.0, 24.0, froude2), wf);
     if (wf) {
         let foam_raw = clamp(FOAM_EROSION_CONTRAST * max(f_erode, f_soft), 0.0, 1.0);
-        // Flat pool & downstream river (wf_fall < 0.15): strip away ~70% of cobweb foam so 75-85% of the pool
-        // and river is crystal-clear Poseidon glass while keeping the plunge boil and delicate wispy wake streaks!
+        // Flat pool & downstream river (wf_fall < 0.15): keep 75-85% of the downstream pool crystal-clear
+        // Poseidon glass, while igniting churning turbulent foam & swirling mixing eddies right along the 26m impact foot!
         let pool_flat = 1.0 - smoothstep(0.08, 0.25, wf_fall);
+        let swirl_boil = wf_boil_core * (0.45 + 0.55 * ac3_surf.y) * (0.42 + 0.58 * fsum.a) * 1.15;
         let wake_wisps = clamp(swe_foam * (0.34 + 0.60 * ac3_surf.x) * (0.40 + 0.60 * fsum.a)
-                             + wf_impact_zone * (0.44 + 0.56 * fsum.a) * 0.85, 0.0, 1.0);
+                             + wf_impact_zone * (0.48 + 0.52 * fsum.a) * (0.45 + 0.55 * ac3_surf.x)
+                             + swirl_boil, 0.0, 1.0);
         let foam_cov = clamp(max(foam_raw, wake_wisps), 0.0, 1.0);
-        let pool_foam = pow(clamp((foam_cov - 0.32) / 0.68, 0.0, 1.0), 1.85) * 0.65;
+        let clear_pool_foam = pow(clamp((foam_cov - 0.32) / 0.68, 0.0, 1.0), 1.85) * 0.65;
+        let boil_pool_foam = smoothstep(0.18, 0.84, foam_cov) * 0.88;
+        let pool_foam = mix(clear_pool_foam, boil_pool_foam, clamp(wf_boil_core * 1.15, 0.0, 1.0));
         let chute_clouds = clamp(foam_raw * (0.72 + 0.48 * ac3_surf.y), 0.0, 1.0);
         foam_opacity = mix(chute_clouds, pool_foam, pool_flat);
     }
@@ -4496,16 +4506,16 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
         }
         ac3_sub = mix(ac3_sub, ac3_sub_f, wf_fall_uv);
     }
-    let sub_swe_in = select(swe_foam, swe_foam * mix(WF_STATE_FOAM_SCALE, 0.52, wf_impact_zone), wf);
+    let sub_swe_in = select(swe_foam, swe_foam * mix(WF_STATE_FOAM_SCALE, 0.72, wf_impact_zone) + wf_boil_core * 0.85, wf);
     let sub_turb = clamp(
-        pow(clamp(sub_swe_in * 0.52 + breaking * 0.55 + foam_amt * 0.40, 0.0, 1.0), 1.45) * (0.30 + 0.70 * ac3_sub.y),
+        pow(clamp(sub_swe_in * 0.58 + breaking * 0.55 + foam_amt * 0.42 + wf_impact_zone * 0.48, 0.0, 1.0), 1.25) * (0.35 + 0.65 * ac3_sub.y),
         0.0,
-        0.68,
-    ) * select(select(1.0, 0.52, wf_pool_aer > 0.1), 0.20, sea_look || look_f == 3u || (wf && wf_fall >= 0.25));
+        0.86,
+    ) * select(select(1.0, mix(0.55, 1.0, wf_boil_core), wf_pool_aer > 0.05), 0.20, sea_look || look_f == 3u || (wf && wf_fall >= 0.25));
     let pool_jade = mix(u.scatter.rgb * 12.0, vec3<f32>(0.36, 0.58, 0.65), 0.52);
-    let sub_bubble = mix(pool_jade, vec3<f32>(0.10, 0.48, 0.54), wf_pool_aer * 0.65)
-        * (sky_amb * 0.45 + sun_col * (0.85 / PI) * max(dot(N, sun_dir), 0.14) * (0.28 + 0.72 * shadow));
-    water_vol = mix(water_vol, sub_bubble, sub_turb * 0.38);
+    let sub_bubble = mix(pool_jade, vec3<f32>(0.22, 0.66, 0.76), clamp(wf_pool_aer * 0.75 + wf_boil_core * 0.45, 0.0, 1.0))
+        * (sky_amb * 0.55 + sun_col * (0.95 / PI) * max(dot(N, sun_dir), 0.16) * (0.35 + 0.65 * shadow));
+    water_vol = mix(water_vol, sub_bubble, sub_turb * mix(0.38, 0.74, wf_impact_zone));
 
     // Local878-898: lit coverage layer (overlay tint + foam) on top of the volume.
     let wl_fade = clamp(depth_va * WATER_SHALLOW_BLEND, 0.0, 1.0);
@@ -9644,7 +9654,7 @@ mod tests {
         let (dom_center, _, water_y, wf_site) = Preset::Waterfall.domain_spec();
         let site = wf_site.expect("waterfall site");
         let emitters = build_preset_emitters(Preset::Waterfall, water_y, dom_center, Some(site));
-        assert_eq!(emitters.len(), 10, "expected 3 lip + 3 mid-cliff + 4 plunge-pool emitters");
+        assert_eq!(emitters.len(), 12, "expected 3 lip + 3 mid-cliff + 6 full-width plunge-pool emitters");
         assert!(
             emitters[..3].iter().all(|e| e.flags[1] == FluidParticleKind::PlungeSpray as u32),
             "upper cliff lip must emit fine PlungeSpray droplets (no floating skyline mist cotton balls)"
