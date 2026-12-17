@@ -12,6 +12,7 @@ pub mod fluid_flip_gpu;
 pub mod fluid_flux_exact_gpu;
 pub mod fluid_flux_gpu;
 pub mod fluid_particles_gpu;
+pub mod fluid_fall_nappe;
 pub mod fluid_spray_volume;
 pub mod fluid_ssfr_gpu;
 pub mod fluid_surface;

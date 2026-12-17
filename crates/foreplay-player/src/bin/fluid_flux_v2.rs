@@ -58,6 +58,9 @@ use foreplay_render::fluid_flux_gpu::{
     CoastlineCurlConfig, CoastlineCurlGpu, FluidFluxGpu, FluidFluxGpuConfig, GpuFluxCell,
     bake_mesh_heights_into_swe_bed,
 };
+use foreplay_render::fluid_fall_nappe::{
+    FallHeightField, FallImpactKind, FallNappeParams, FluidFallNappe, FluidFallNappeFrame, build_fall_nappe_mesh, detect_fall_lips,
+};
 use foreplay_render::fluid_spray_volume::{FluidSprayVolume, FluidSprayVolumeFrame, SPRAY_SUN_TARGET_SIZE};
 use foreplay_render::fluid_particles_gpu::{
     FluidParticle, FluidParticleEmitter, FluidParticleKind, FluidParticlesConfig,
@@ -1668,6 +1671,141 @@ fn waterfall_rock_ledges(site: WaterfallCliffSite) -> Vec<FluidRockLedgeCollider
         FluidRockLedgeCollider::new([lip[0], -13.6, 17.6], 1.6, [0.0, 0.38, 0.92], 9.0),
         FluidRockLedgeCollider::new([lip[0], -20.8, 23.5], 1.5, [0.0, 0.32, 0.95], 9.0),
     ]
+}
+
+/// `--fall-nappe` (default) / `--no-fall-nappe`: draw the Waterfall fall body as analytic free-fall
+/// nappe ribbons + stateless streak droplets (`fluid_fall_nappe`) and hide the draped SWE sheet on
+/// faces steeper than ~55 degrees. `--no-fall-nappe` restores the draped sheet.
+static FALL_NAPPE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// `--fall-drops N`: droplet instance count of the fall nappe (`0` = module default).
+static FALL_NAPPE_DROPS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Added to `SceneUniform::sun_surge.w` when the nappe replaces the steep part of the SWE sheet
+/// (`fs_water` reads `sun_surge.w > 1.5`; the surge value itself stays below 1).
+const FALL_NAPPE_SHEET_FLAG: f32 = 2.0;
+
+/// Build the fall nappe for the Waterfall preset from the warmed exact SWE state (CPU readback,
+/// once at preset load). `None` for other presets, with `--no-fall-nappe`, or when no lip is found.
+#[allow(clippy::too_many_arguments)]
+fn build_fall_nappe(
+    device: &Device,
+    queue: &Queue,
+    preset: Preset,
+    flux: &FluxDomainSetup,
+    wf_site: Option<WaterfallCliffSite>,
+    scene_color_view: &TextureView,
+    scene_depth_view: &TextureView,
+    shadow_view: &TextureView,
+    shadow_sampler: &Sampler,
+) -> Option<FluidFallNappe> {
+    if preset != Preset::Waterfall || !flux.u_along_neg_z || !FALL_NAPPE.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
+    let site = wf_site?;
+    let t0 = Instant::now();
+    let cfg = FluidFluxExactConfig::ue59_waterfall();
+    // Same conversions as `FLUX_BLIT_WGSL`: grid u runs along world -Z, v along world +X.
+    let vel_to_mps = cfg.area_world_pixel_size * 0.01 * cfg.simulation_delta_time * cfg.iterations_per_second as f32;
+    let (gw, gh) = (flux.grid_w as usize, flux.grid_h as usize);
+    let ground_cm = flux.solver.readback_ground_cm(device, queue);
+    let state = flux.solver.readback_velocity_state(device, queue);
+    if ground_cm.len() != gw * gh || state.len() != gw * gh {
+        return None;
+    }
+    let cell = flux.cell_size_m;
+    let x_of = |iy: usize| flux.center_xz[0] - flux.size_xz[0] * 0.5 + (iy as f32 + 0.5) * cell;
+    let z_of = |ix: usize| flux.center_xz[1] + flux.size_xz[1] * 0.5 - (ix as f32 + 0.5) * cell;
+    // Window around the fall: lip to plunge pool plus a margin (the rest of the 128 x 512 m domain
+    // is river; small rapids there keep the SWE sheet).
+    let (lip, pool) = (site.cliff_lip_pos, site.plunge_pool_pos);
+    let (x_lo, x_hi) = (lip[0].min(pool[0]) - 26.0, lip[0].max(pool[0]) + 26.0);
+    let (z_lo, z_hi) = (lip[2].min(pool[2]) - 14.0, lip[2].max(pool[2]) + 18.0);
+    let iys: Vec<usize> = (0..gh).filter(|&iy| (x_lo..=x_hi).contains(&x_of(iy))).collect();
+    // World +Z ascending = grid ix descending.
+    let ixs: Vec<usize> = (0..gw).rev().filter(|&ix| (z_lo..=z_hi).contains(&z_of(ix))).collect();
+    if iys.len() < 8 || ixs.len() < 8 {
+        return None;
+    }
+    let (nx, nz) = (iys.len(), ixs.len());
+    let mut ground = Vec::with_capacity(nx * nz);
+    let mut depth = Vec::with_capacity(nx * nz);
+    let mut vel_x = Vec::with_capacity(nx * nz);
+    let mut vel_z = Vec::with_capacity(nx * nz);
+    for &ix in &ixs {
+        for &iy in &iys {
+            let ic = iy * gw + ix;
+            let s = state[ic];
+            ground.push((cfg.capture_height_cm - ground_cm[ic]) * 0.01);
+            depth.push((s[2] * 0.01).max(0.0));
+            vel_x.push(s[1] * vel_to_mps);
+            vel_z.push(-s[0] * vel_to_mps);
+        }
+    }
+    let hf = FallHeightField {
+        nx,
+        nz,
+        origin_xz: [x_of(iys[0]), z_of(ixs[0])],
+        cell_m: cell,
+        ground_m: &ground,
+        depth_m: &depth,
+        vel_x: &vel_x,
+        vel_z: &vel_z,
+    };
+    let mut params = FallNappeParams::default();
+    let drops = FALL_NAPPE_DROPS.load(std::sync::atomic::Ordering::Relaxed);
+    if drops > 0 {
+        params.droplet_count = drops;
+    }
+    let set = detect_fall_lips(&hf, &params);
+    let mesh = build_fall_nappe_mesh(&set, &params);
+    let count_kind = |k: FallImpactKind| set.samples.iter().filter(|s| s.kind == k).count();
+    let tier0: Vec<_> = set.samples.iter().filter(|s| s.tier == 0).collect();
+    let mean = |f: &dyn Fn(&foreplay_render::fluid_fall_nappe::FallLipSample) -> f32| {
+        tier0.iter().map(|s| f(s)).sum::<f32>() / tier0.len().max(1) as f32
+    };
+    println!(
+        "[FALL NAPPE] lip cells={} polylines={} samples={} (tier0={}, max tier={}) strips={} ribbons={} verts={} tris={} droplets={} | impacts rock={} pool={} steep={} void={} | tier0 mean h0={:.3} m |v0|={:.2} m/s tau_impact={:.2} s tau_break={:.2} s y0={:.1} | CPU {:.1} ms",
+        set.lip_cells,
+        set.polylines,
+        set.samples.len(),
+        tier0.len(),
+        set.samples.iter().map(|s| s.tier).max().unwrap_or(0),
+        set.strips.len(),
+        mesh.ribbon_strips,
+        mesh.vertices.len(),
+        mesh.indices.len() / 3,
+        params.droplet_count,
+        count_kind(FallImpactKind::Rock),
+        count_kind(FallImpactKind::Pool),
+        count_kind(FallImpactKind::SteepFace),
+        count_kind(FallImpactKind::Void),
+        mean(&|s| s.h0),
+        mean(&|s| (s.v0[0] * s.v0[0] + s.v0[1] * s.v0[1] + s.v0[2] * s.v0[2]).sqrt()),
+        mean(&|s| s.tau_impact),
+        mean(&|s| s.tau_break),
+        mean(&|s| s.p0[1]),
+        t0.elapsed().as_secs_f64() * 1000.0,
+    );
+    let mut nappe = FluidFallNappe::new(device, HDR_FORMAT, DEPTH_FORMAT, &mesh, params, scene_color_view, scene_depth_view)?;
+    nappe.set_shadow_map(device, shadow_view, shadow_sampler);
+    Some(nappe)
+}
+
+/// Frame description for [`FluidFallNappe::draw`] from the camera used by the water pass.
+fn fall_nappe_frame(view_proj: Mat4, light_vp: Mat4, eye: Vec3, sun_dir: Vec3, time_s: f32, width: u32, height: u32) -> FluidFallNappeFrame {
+    FluidFallNappeFrame {
+        view_proj: view_proj.to_cols_array_2d(),
+        light_view_proj: light_vp.to_cols_array_2d(),
+        cam_pos: eye.to_array(),
+        sun_dir: sun_dir.normalize_or(Vec3::Y).to_array(),
+        time_s,
+        size_px: [width, height],
+        // Both the capture and the interactive camera use a 58 degree vertical field of view.
+        proj_y_scale: 1.0 / (29.0_f32.to_radians()).tan(),
+        near: 0.15,
+        far: 2500.0,
+    }
 }
 
 /// `--spray-sprites`: draw waterfall spray with the old per-particle sprite path (A/B against the
@@ -4237,6 +4375,19 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     // Coast looks: swash foam stays opaque on the thin run-up film, feathering softly into wet sand.
     let foam_alpha = select(0.0, foam_opacity * smoothstep(0.005, 0.042, depth_swe), look_f == 2u || look_f == 3u);
     let final_alpha = select(max(edge_alpha, foam_alpha), 1.0, in.crest_meta.z > 0.5);
+    // [fall-nappe D, Claude / issue #3] When the analytic nappe draws the fall body
+    // (`sun_surge.w > 1.5`, set from `FALL_NAPPE_SHEET_FLAG`), the draped SWE sheet is removed on
+    // faces steeper than ~55 deg (steep_raw = 1 - n.y = 0.43; fade from ~46 deg) above the pool. The river above,
+    // the wet-rock film on gentler slopes and the pool are untouched. Gemini owns `vs_water`;
+    // this block only reads its existing `wf_mask_meta` varying.
+    // The fade is a per-pixel, per-TAA-frame dithered discard (not an alpha ramp): this pass writes
+    // depth, and a faint but depth-writing sheet would cut holes into the nappe behind it.
+    if (wf && u.sun_surge.w > 1.5) {
+        let nappe_hide = smoothstep(0.30, 0.42, in.wf_mask_meta.z) * in.wf_mask_meta.w;
+        let nappe_dither = fract(52.9829189 * fract(dot(floor(in.clip.xy) + vec2<f32>(u.flux_flags.w * 5.588, u.flux_flags.w * 3.141),
+                                                        vec2<f32>(0.06711056, 0.00583715))));
+        if (nappe_hide > nappe_dither) { discard; }
+    }
 
     // Directional sky-matched horizon haze (eliminates grey fog seam; ocean melts seamlessly into sunlit sky!)
     let to_surf = safe_norm(in.world_pos - u.eye_time.xyz, vec3<f32>(0.0, 0.0, 1.0));
@@ -6817,6 +6968,19 @@ fn capture_all_presets(
             &full_pbr_props.shadow_sampler,
             light_vp,
         );
+        // Fall body as analytic nappe ribbons + stateless droplets (`--no-fall-nappe` disables).
+        let fall_nappe = build_fall_nappe(
+            &device,
+            &queue,
+            preset,
+            &flux_setup,
+            wf_site,
+            &refract_view,
+            &refract_depth_view,
+            &full_pbr_props.shadow_view,
+            &full_pbr_props.shadow_sampler,
+        );
+        let nappe_sheet_flag = if fall_nappe.is_some() { FALL_NAPPE_SHEET_FLAG } else { 0.0 };
 
         let optics = preset.water_optics();
         let plunge_pos = wf_site.map_or(Vec3::ZERO, |s| Vec3::from_array(s.plunge_pool_pos));
@@ -6862,7 +7026,7 @@ fn capture_all_presets(
                 inv_view_proj: view_proj.inverse().to_cols_array_2d(),
                 light_view_proj: light_vp.to_cols_array_2d(),
                 eye_time: [cam_eye.x, cam_eye.y, cam_eye.z, sim_t],
-                sun_surge: [sun_dir.x, sun_dir.y, sun_dir.z, 0.15],
+                sun_surge: [sun_dir.x, sun_dir.y, sun_dir.z, 0.15 + nappe_sheet_flag],
                 preset_meta: [
                     preset.id_f32(),
                     if preset.uses_ocean_ifft() { 1.0 } else { 0.0 },
@@ -7023,6 +7187,29 @@ fn capture_all_presets(
                         DEPTH_FORMAT,
                     );
                 }
+            }
+
+            // Stage 2a: fall nappe ribbons + stateless streak droplets. They refract the scene
+            // WITH the river / pool surface, so the colour copy is refreshed first (depth stays
+            // the pre-water copy: the pool floor, which the nappe may dip below at impact).
+            if let Some(nappe) = &fall_nappe {
+                enc.copy_texture_to_texture(hdr_tex.as_image_copy(), refract_tex.as_image_copy(), size);
+                let mut rp = enc.begin_render_pass(&RenderPassDescriptor {
+                    label: Some("Fall Nappe Pass"),
+                    color_attachments: &[Some(RenderPassColorAttachment {
+                        view: &hdr_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: Operations { load: LoadOp::Load, store: StoreOp::Store },
+                    })],
+                    depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                        view: &depth_view,
+                        depth_ops: Some(Operations { load: LoadOp::Load, store: StoreOp::Store }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                nappe.draw(&queue, &mut rp, &fall_nappe_frame(view_proj, light_vp, cam_eye, sun_dir, sim_t, width, height));
             }
 
             // Stage 2b: Verbatim M_FogVolumeGlass Translucent Underwater Tunnel / Dome / Cutaway Aquarium Glass!
@@ -7308,31 +7495,63 @@ fn capture_all_presets(
         // - `FluxWaterfallMap_cliff_lip` (exact UE 5.9 cliff_lip camera pose)
         // - `FluxWaterfallMap_plunge_pool` (Windows win_waterfall_140s / 110s low-angle glassy plunge-pool reflection!)
         // - `FluxIslandMap_tunnel` (exact UE 5.9 dry underwater glass tunnel)
-        let extra_poses: Vec<(&str, Vec3, Vec3)> = match preset {
+        // Fall-body judging views (issue #3, fall nappe): `foot_up` stands in the pool at the base of
+        // the main fall looking steeply up (the angle of the "milk" complaint), `side_profile` looks
+        // along the cliff face so water leaving the rock is visible, `mid_close` hangs level a few
+        // metres off mid-fall, `lip_close` looks at the top lip where the water must still be glassy.
+        // `mid_close_t1/_t2` repeat `mid_close` 0.1 s and 0.2 s later; the three are also
+        // written side by side as `..._mid_close_motion.png`.
+        let mid_close = (Vec3::new(-37.4, -9.5, 19.5), Vec3::new(-37.2, -10.6, 10.0));
+        let extra_poses: Vec<(&str, Vec3, Vec3, f32)> = match preset {
             Preset::Waterfall => vec![
                 (
                     "v2_FluxWaterfallMap_cliff_lip.png",
                     Vec3::new(-56.0, 22.0, -18.0),
                     Vec3::new(-30.0, -14.0, 28.0),
+                    0.0,
                 ),
                 (
                     "v2_FluxWaterfallMap_plunge_pool.png",
                     Vec3::new(-35.5, -26.8, 76.2),
                     Vec3::new(-37.1, -21.0, 18.0),
+                    0.0,
                 ),
+                (
+                    "v2_FluxWaterfallMap_foot_up.png",
+                    Vec3::new(-34.5, -26.8, 33.0),
+                    Vec3::new(-37.0, -5.0, 9.0),
+                    0.0,
+                ),
+                (
+                    "v2_FluxWaterfallMap_side_profile.png",
+                    Vec3::new(-55.0, -9.0, 24.0),
+                    Vec3::new(-37.0, -13.0, 12.0),
+                    0.0,
+                ),
+                (
+                    "v2_FluxWaterfallMap_lip_close.png",
+                    Vec3::new(-39.0, 5.5, 13.0),
+                    Vec3::new(-37.5, 3.5, 4.5),
+                    0.0,
+                ),
+                ("v2_FluxWaterfallMap_mid_close.png", mid_close.0, mid_close.1, 0.0),
+                ("v2_FluxWaterfallMap_mid_close_t1.png", mid_close.0, mid_close.1, 0.1),
+                ("v2_FluxWaterfallMap_mid_close_t2.png", mid_close.0, mid_close.1, 0.2),
             ],
             Preset::Island => vec![(
                 "v2_FluxIslandMap_tunnel.png",
                 Vec3::new(14.757, -5.631, -4.121),
                 Vec3::new(17.226, -5.434, 5.522),
+                0.0,
             )],
             _ => Vec::new(),
         };
-        for (extra_name, lip_eye, lip_target) in extra_poses {
+        let mut motion_strip: Vec<Vec<u8>> = Vec::new();
+        for (extra_name, lip_eye, lip_target, t_offset) in extra_poses {
             taa.reset();
             for j in 0..8u64 {
                 let mut lip_enc = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("Dual-Angle Frame") });
-                encode_full_frame(&mut lip_enc, j, CAPTURE_SIM_T, &mut taa, &mut full_pbr_props, &particles, lip_eye, lip_target);
+                encode_full_frame(&mut lip_enc, j, CAPTURE_SIM_T + t_offset, &mut taa, &mut full_pbr_props, &particles, lip_eye, lip_target);
                 queue.submit([lip_enc.finish()]);
                 let _ = device.poll(wgpu::PollType::Wait {
                     submission_index: None,
@@ -7373,6 +7592,24 @@ fn capture_all_presets(
             image::save_buffer(&lip_path, &rgba_l, width, height, image::ColorType::Rgba8)
                 .map_err(|e| format!("save {}: {e}", lip_path.display()))?;
             println!("[CAPTURE v2] {} ({}x{}, multi-angle oracle)", lip_path.display(), width, height);
+            if extra_name.contains("_mid_close") {
+                motion_strip.push(rgba_l);
+            }
+        }
+        if motion_strip.len() == 3 {
+            // t, t + 0.1 s, t + 0.2 s side by side: features must travel down and accelerate.
+            let mut strip = vec![0u8; (width * 3 * height * 4) as usize];
+            let row = (width * 4) as usize;
+            for (k, frame) in motion_strip.iter().enumerate() {
+                for y in 0..height as usize {
+                    let dst = y * row * 3 + k * row;
+                    strip[dst..dst + row].copy_from_slice(&frame[y * row..(y + 1) * row]);
+                }
+            }
+            let strip_path = out_dir.join("v2_FluxWaterfallMap_mid_close_motion.png");
+            image::save_buffer(&strip_path, &strip, width * 3, height, image::ColorType::Rgba8)
+                .map_err(|e| format!("save {}: {e}", strip_path.display()))?;
+            println!("[CAPTURE v2] {} (3-frame motion strip, dt = 0.1 s)", strip_path.display());
         }
 
         // Real-time multi-frame motion proof (`--verify-motion`): step 30 real GPU frames (0.50 s) of
@@ -7517,6 +7754,8 @@ struct InteractiveSceneState {
     audio_qpos: Vec<Vec3>,
     particles: FluidParticlesGpu,
     spray_rig: Option<SprayVolumeRig>,
+    /// Analytic fall body (`--no-fall-nappe` leaves it `None`); lips are detected once at load.
+    fall_nappe: Option<FluidFallNappe>,
     flip_ssfr: Option<(FluidFlipGpu, FluidSsfrGpu, u32)>,
     flip_frame_counter: u32,
     boats: Vec<FloatingRigidBody>,
@@ -8073,6 +8312,20 @@ impl InteractiveApp {
                 light_vp,
             )
         });
+        let fall_nappe = match (self.refract_view.as_ref(), self.refract_depth_view.as_ref()) {
+            (Some(rc_v), Some(rd_v)) => build_fall_nappe(
+                device,
+                queue,
+                preset,
+                &flux,
+                wf_site,
+                rc_v,
+                rd_v,
+                &full_pbr_props.shadow_view,
+                &full_pbr_props.shadow_sampler,
+            ),
+            _ => None,
+        };
         let pbr_water_y = if preset == Preset::RiverDynamic { water_y - 0.72 } else { water_y };
         let plunge_pos = wf_site.map_or(Vec3::ZERO, |s| Vec3::from_array(s.plunge_pool_pos));
         full_pbr_props.upload_frame(
@@ -8109,6 +8362,7 @@ impl InteractiveApp {
             audio_qpos: Vec::with_capacity(100),
             particles,
             spray_rig,
+            fall_nappe,
             flip_ssfr,
             flip_frame_counter: 0,
             boats,
@@ -8715,7 +8969,13 @@ impl ApplicationHandler for InteractiveApp {
                     inv_view_proj: view_proj.inverse().to_cols_array_2d(),
                     light_view_proj: light_vp.to_cols_array_2d(),
                     eye_time: [self.eye.x, self.eye.y, self.eye.z, self.sim_time],
-                    sun_surge: [sun_dir.x, sun_dir.y, sun_dir.z, if self.surge_timer > 0.0 { 0.85 } else { 0.15 }],
+                    sun_surge: [
+                        sun_dir.x,
+                        sun_dir.y,
+                        sun_dir.z,
+                        (if self.surge_timer > 0.0 { 0.85 } else { 0.15 })
+                            + if scene.fall_nappe.is_some() { FALL_NAPPE_SHEET_FLAG } else { 0.0 },
+                    ],
                     preset_meta: [
                         scene.preset.id_f32(),
                         if scene.preset.uses_ocean_ifft() { 1.0 } else { 0.0 },
@@ -8843,6 +9103,17 @@ impl ApplicationHandler for InteractiveApp {
                     if scene.spray_rig.is_none() {
                         scene.particles.encode_draw(&mut rp, queue, view_proj.to_cols_array_2d(), right.to_array(), cam_up.to_array(), sun_dir.to_array(), HDR_FORMAT, DEPTH_FORMAT);
                     }
+                }
+                // Fall nappe ribbons + stateless droplets over the water (same order as the capture path).
+                if let Some(nappe) = &scene.fall_nappe {
+                    enc.copy_texture_to_texture(self.hdr_tex.as_ref().unwrap().as_image_copy(), self.refract_tex.as_ref().unwrap().as_image_copy(), size);
+                    let mut rp = enc.begin_render_pass(&RenderPassDescriptor {
+                        label: Some("Interactive Fall Nappe Pass"),
+                        color_attachments: &[Some(RenderPassColorAttachment { view: self.hdr_view.as_ref().unwrap(), depth_slice: None, resolve_target: None, ops: Operations { load: LoadOp::Load, store: StoreOp::Store } })],
+                        depth_stencil_attachment: Some(RenderPassDepthStencilAttachment { view: self.depth_view.as_ref().unwrap(), depth_ops: Some(Operations { load: LoadOp::Load, store: StoreOp::Store }), stencil_ops: None }),
+                        ..Default::default()
+                    });
+                    nappe.draw(queue, &mut rp, &fall_nappe_frame(view_proj, light_vp, self.eye, sun_dir, self.sim_time, width, height));
                 }
                 if let (Some(gvb), Some(gib)) = (&scene.glass_vb, &scene.glass_ib) {
                     enc.copy_texture_to_texture(self.hdr_tex.as_ref().unwrap().as_image_copy(), self.refract_tex.as_ref().unwrap().as_image_copy(), size);
@@ -9097,6 +9368,14 @@ fn main() -> Result<(), String> {
             verify_motion = true;
         } else if a == "--spray-sprites" {
             SPRAY_SPRITES.store(true, std::sync::atomic::Ordering::Relaxed);
+        } else if a == "--fall-nappe" {
+            FALL_NAPPE.store(true, std::sync::atomic::Ordering::Relaxed);
+        } else if a == "--no-fall-nappe" {
+            FALL_NAPPE.store(false, std::sync::atomic::Ordering::Relaxed);
+        } else if a == "--fall-drops" {
+            if let Some(n) = args.next().and_then(|v| v.parse::<u32>().ok()) {
+                FALL_NAPPE_DROPS.store(n, std::sync::atomic::Ordering::Relaxed);
+            }
         }
     }
     if interactive {
