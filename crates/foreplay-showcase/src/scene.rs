@@ -38,6 +38,8 @@ impl Scene {
         eprintln!("[scene] harbour+marine {:?}", t.elapsed());
         content.merge(crate::vegetation::build(&layout));
         eprintln!("[scene] vegetation {:?}", t.elapsed());
+        // high-detail escarpment rock over the stretched heightfield cliff band
+        content.opaque.append(&layout.cliff.mesh(&layout), bevy_math::Mat4::IDENTITY);
         let atlas = crate::vegetation::foliage_atlas();
         let roads = build_roads(&layout);
         let inland_water = build_inland_water(&layout);

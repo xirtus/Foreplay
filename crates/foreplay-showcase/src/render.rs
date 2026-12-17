@@ -97,6 +97,9 @@ pub struct Renderer {
     height_view: wgpu::TextureView,
     masks_view: wgpu::TextureView,
     atlas_view: wgpu::TextureView,
+    rock_alb_view: wgpu::TextureView,
+    rock_dat_view: wgpu::TextureView,
+    sampler_repeat: wgpu::Sampler,
     shadow_view: wgpu::TextureView,
     dummy_depth_view: wgpu::TextureView,
     sampler_linear: wgpu::Sampler,
@@ -305,6 +308,46 @@ impl Renderer {
             wgpu::util::TextureDataOrder::MipMajor,
             &atlas_bytes,
         );
+        // photoscan rock texture arrays (albedo sRGB + normal/rough/AO), full mips
+        let rock = crate::rocktex::build();
+        let rock_array = |layers: &[image::RgbaImage], srgb: bool, label: &str| {
+            let mut bytes = Vec::new();
+            let mut levels = 0;
+            for l in layers {
+                let m = crate::rocktex::mips(l, srgb);
+                levels = m.len() as u32;
+                for lv in &m {
+                    bytes.extend_from_slice(lv.as_raw());
+                }
+            }
+            device.create_texture_with_data(
+                &queue,
+                &wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d { width: crate::rocktex::SIZE, height: crate::rocktex::SIZE, depth_or_array_layers: layers.len() as u32 },
+                    mip_level_count: levels,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: if srgb { wgpu::TextureFormat::Rgba8UnormSrgb } else { wgpu::TextureFormat::Rgba8Unorm },
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                },
+                wgpu::util::TextureDataOrder::LayerMajor,
+                &bytes,
+            )
+        };
+        let rock_alb_tex = rock_array(&rock.albedo, true, "rock albedo");
+        let rock_dat_tex = rock_array(&rock.data, false, "rock data");
+        let array_view = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+        let sampler_repeat = device.create_sampler(&wgpu::SamplerDescriptor {
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 4,
+            ..Default::default()
+        });
         let shadow_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("shadow"),
             size: wgpu::Extent3d { width: SHADOW_SIZE, height: SHADOW_SIZE, depth_or_array_layers: 1 },
@@ -360,6 +403,12 @@ impl Renderer {
             ty: B::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
             count: None,
         };
+        let tex_array = |binding: u32| E {
+            binding,
+            visibility: S::FRAGMENT,
+            ty: B::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false },
+            count: None,
+        };
         let samp = |binding: u32, t: wgpu::SamplerBindingType| E { binding, visibility: S::VERTEX_FRAGMENT, ty: B::Sampler(t), count: None };
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("main bgl"),
@@ -374,6 +423,9 @@ impl Renderer {
                 tex(7, true),
                 dtex(8),
                 samp(9, wgpu::SamplerBindingType::Filtering),
+                tex_array(10),
+                tex_array(11),
+                samp(12, wgpu::SamplerBindingType::Filtering),
             ],
         });
         let post_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -531,6 +583,9 @@ impl Renderer {
             height_view: height_tex.create_view(&Default::default()),
             masks_view: masks_tex.create_view(&Default::default()),
             atlas_view: atlas_tex.create_view(&Default::default()),
+            rock_alb_view: array_view(&rock_alb_tex),
+            rock_dat_view: array_view(&rock_dat_tex),
+            sampler_repeat,
             shadow_view: shadow_tex.create_view(&Default::default()),
             dummy_depth_view: dummy_depth.create_view(&Default::default()),
             sampler_linear,
@@ -598,6 +653,9 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 7, resource: R::TextureView(scene) },
                 wgpu::BindGroupEntry { binding: 8, resource: R::TextureView(scene_depth) },
                 wgpu::BindGroupEntry { binding: 9, resource: R::Sampler(&self.sampler_clamp) },
+                wgpu::BindGroupEntry { binding: 10, resource: R::TextureView(&self.rock_alb_view) },
+                wgpu::BindGroupEntry { binding: 11, resource: R::TextureView(&self.rock_dat_view) },
+                wgpu::BindGroupEntry { binding: 12, resource: R::Sampler(&self.sampler_repeat) },
             ],
         })
     }

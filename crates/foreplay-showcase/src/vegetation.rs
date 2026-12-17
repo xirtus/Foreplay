@@ -33,7 +33,7 @@
 
 use crate::layout::{Layout, EXT_X, EXT_Z, LAKE_LEVEL};
 use crate::mesh::{mat, Content, Instance, InstancedSet, Mesh, Paint, Rng, Vertex};
-use crate::noise::{fbm, ridged, smoothstep};
+use crate::noise::{fbm, smoothstep};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
@@ -1099,7 +1099,8 @@ const PINE_BARK: [f32; 3] = [0.34, 0.19, 0.12];
 const FIR_BARK: [f32; 3] = [0.24, 0.20, 0.17];
 const OLIVE_BARK: [f32; 3] = [0.33, 0.32, 0.28];
 const BROAD_BARK: [f32; 3] = [0.30, 0.27, 0.22];
-const BASALT: [f32; 3] = [0.105, 0.098, 0.092];
+const BASALT: [f32; 3] = [0.15, 0.14, 0.13];
+const STACK_ROCK: [f32; 3] = [0.24, 0.235, 0.22];
 
 /// Coconut palm: curved leaning trunk (leans toward local +Z), drooping fronds.
 fn palm(seed: u64, height: f32, lean: f32, fronds: usize, dead: usize) -> Mesh {
@@ -1694,40 +1695,80 @@ fn vine_curtain(seed: u64, w: f32, h: f32) -> Mesh {
     m
 }
 
-/// Boulder: displaced geosphere with planar fractures, unit size (radius ~1).
+/// Boulder: a fractured block, unit size (radius ~1). A lumpy geosphere is
+/// split by `cuts` fracture planes (one optionally near-horizontal, for slabs),
+/// then the sharp edges where two fractures meet are chipped by small chamfer
+/// planes, and the facets get only a whisper of noise so they stay flat with
+/// crisp creases (crease-split normals).
 fn boulder(seed: u64, freq: usize, stretch: Vec3, cuts: usize) -> Mesh {
     let mut rng = Rng::new(seed);
     let (verts, tris) = geosphere(freq);
-    let waves: Vec<(Vec3, f32, f32)> = (0..7).map(|i| {
-        let d = Vec3::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)).normalize_or(Vec3::X);
-        (d * rng.range(1.5, 4.0) * (1.0 + i as f32 * 0.8), rng.f() * TAU, 0.1 / (1.0 + i as f32 * 0.5))
-    }).collect();
-    let planes: Vec<(Vec3, f32)> = (0..cuts)
-        .map(|_| {
-            let d = Vec3::new(rng.range(-1.0, 1.0), rng.range(-0.4, 1.0), rng.range(-1.0, 1.0)).normalize_or(Vec3::Y);
-            (d, rng.range(0.5, 0.8))
+    let waves: Vec<(Vec3, f32, f32)> = (0..9)
+        .map(|i| {
+            let d = Vec3::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)).normalize_or(Vec3::X);
+            (d * rng.range(1.5, 4.0) * (1.0 + i as f32 * 0.9), rng.f() * TAU, 0.12 / (1.0 + i as f32 * 0.6))
         })
         .collect();
-    let mut m = Mesh::new();
-    for p in &verts {
-        let mut r = 1.0;
-        for (k, ph, a) in &waves {
-            r += (p.dot(*k) + ph).sin() * a;
+    // primary fractures: spread over the sphere (rejecting near-duplicates)
+    let mut planes: Vec<(Vec3, f32)> = Vec::new();
+    let mut tries = 0;
+    while planes.len() < cuts && tries < 400 {
+        tries += 1;
+        let d = Vec3::new(rng.range(-1.0, 1.0), rng.range(-0.5, 1.0), rng.range(-1.0, 1.0)).normalize_or(Vec3::Y);
+        if planes.iter().any(|(n, _)| n.dot(d) > 0.8) {
+            continue;
         }
-        let mut q = *p * r;
-        for (n, d) in &planes {
-            let e = q.dot(*n) - d;
+        let depth = if planes.is_empty() && stretch.y < 0.8 { rng.range(0.38, 0.5) } else { rng.range(0.5, 0.82) };
+        let d = if planes.is_empty() && stretch.y < 0.8 { (Vec3::Y + d * 0.15).normalize() } else { d };
+        planes.push((d, depth));
+    }
+    let mut pts: Vec<Vec3> = verts
+        .iter()
+        .map(|p| {
+            let mut r = 1.0;
+            for (k, ph, a) in &waves {
+                r += (p.dot(*k) + ph).sin() * a;
+            }
+            *p * r
+        })
+        .collect();
+    let cut = |pts: &mut Vec<Vec3>, n: Vec3, d: f32| {
+        for q in pts.iter_mut() {
+            let e = q.dot(n) - d;
             if e > 0.0 {
-                q -= *n * e;
+                *q -= n * e;
             }
         }
+    };
+    for (n, d) in &planes {
+        cut(&mut pts, *n, *d);
+    }
+    // chipped edges: chamfer where two fracture faces meet at a sharp angle
+    let support = |pts: &Vec<Vec3>, n: Vec3| pts.iter().map(|q| q.dot(n)).fold(f32::MIN, f32::max);
+    let mut chips = Vec::new();
+    for i in 0..planes.len() {
+        for j in i + 1..planes.len() {
+            let (a, b) = (planes[i].0, planes[j].0);
+            if a.dot(b) < 0.35 && a.dot(b) > -0.6 && rng.f() < 0.6 {
+                chips.push(((a + b).normalize(), rng.range(0.03, 0.11)));
+            }
+        }
+    }
+    for (n, depth) in chips {
+        let s = support(&pts, n);
+        cut(&mut pts, n, s - depth);
+    }
+    let mut m = Mesh::new();
+    for (p, q) in verts.iter().zip(pts.iter()) {
+        // faint grain on the facets so they are not perfectly planar
+        let mut q = *q + *p * ((p.x * 23.0 + p.y * 17.0).sin() * (p.z * 19.0 - p.x * 7.0).cos()) * 0.008;
         // flattened bottom (buried)
         if q.y < -0.55 {
             q.y = -0.55 + (q.y + 0.55) * 0.3;
         }
         let q = q * stretch;
-        let ao = 0.5 + 0.5 * smoothstep(-0.6 * stretch.y, 0.5 * stretch.y, q.y);
-        vtx(&mut m, q, *p, Vec2::new(q.x + q.z, q.y), BASALT, mat::ROCK, 0.0, 0.0, ao);
+        let ao = 0.45 + 0.55 * smoothstep(-0.6 * stretch.y, 0.5 * stretch.y, q.y);
+        vtx(&mut m, q, *p, Vec2::new(q.x + q.z, q.y), crate::cliff::GRANITE, mat::ROCK, 0.0, 0.0, ao);
     }
     for t in tris {
         m.tri(t[0], t[2], t[1]);
@@ -1741,7 +1782,7 @@ fn boulder(seed: u64, freq: usize, stretch: Vec3, cuts: usize) -> Mesh {
             tri.swap(1, 2);
         }
     }
-    crease_normals(&m, 0.72)
+    crease_normals(&m, 0.8)
 }
 
 /// Un-index a mesh and give each corner the average normal of the adjacent
@@ -2120,7 +2161,9 @@ const FERNS: [&str; 2] = ["fern_a", "fern_b"];
 const GRASSES: [&str; 2] = ["grass_tuft_a", "grass_tuft_b"];
 const BEACH_GRASSES: [&str; 2] = ["beach_grass_a", "beach_grass_b"];
 const SEAGRASSES: [&str; 2] = ["seagrass_a", "seagrass_b"];
-const BOULDERS: [&str; 4] = ["boulder_round", "boulder_slab", "boulder_block", "boulder_long"];
+const BOULDERS: [&str; 7] = ["boulder_round", "boulder_slab", "boulder_block", "boulder_long", "boulder_shard", "boulder_flat", "boulder_cube"];
+/// Low-poly fractured stones for rocks under ~0.9 m (they are the majority).
+const PEBBLES: [&str; 3] = ["boulder_pebble_a", "boulder_pebble_b", "boulder_pebble_c"];
 const COLUMNS: [&str; 2] = ["basalt_columns_a", "basalt_columns_b"];
 
 fn make_prototypes(s: &mut Sets) {
@@ -2164,10 +2207,16 @@ fn make_prototypes(s: &mut Sets) {
     s.proto("kelp_a", kelp(97, 5), true);
     s.proto("kelp_b", kelp(98, 4), true);
     s.proto("cliff_vines", vine_curtain(99, 4.0, 8.0), false);
-    s.proto("boulder_round", boulder(101, 4, Vec3::new(1.0, 0.85, 1.0), 6), true);
-    s.proto("boulder_slab", boulder(102, 4, Vec3::new(1.3, 0.55, 1.0), 8), true);
-    s.proto("boulder_block", boulder(103, 5, Vec3::new(0.9, 1.15, 0.95), 9), true);
-    s.proto("boulder_long", boulder(104, 4, Vec3::new(1.5, 0.7, 0.8), 7), true);
+    s.proto("boulder_round", boulder(101, 5, Vec3::new(1.0, 0.85, 1.0), 7), true);
+    s.proto("boulder_slab", boulder(102, 5, Vec3::new(1.35, 0.55, 1.0), 9), true);
+    s.proto("boulder_block", boulder(103, 6, Vec3::new(0.9, 1.15, 0.95), 10), true);
+    s.proto("boulder_long", boulder(104, 5, Vec3::new(1.5, 0.7, 0.8), 8), true);
+    s.proto("boulder_shard", boulder(105, 5, Vec3::new(0.75, 1.4, 0.9), 11), true);
+    s.proto("boulder_flat", boulder(106, 5, Vec3::new(1.4, 0.42, 1.2), 9), true);
+    s.proto("boulder_cube", boulder(107, 6, Vec3::new(1.0, 0.95, 1.05), 12), true);
+    s.proto("boulder_pebble_a", boulder(108, 3, Vec3::new(1.0, 0.7, 0.9), 8), true);
+    s.proto("boulder_pebble_b", boulder(109, 3, Vec3::new(1.2, 0.5, 1.0), 7), true);
+    s.proto("boulder_pebble_c", boulder(110, 3, Vec3::new(0.9, 0.95, 1.0), 9), true);
     s.proto("basalt_columns_a", basalt_columns(111, 10, 3, 0.55), true);
     s.proto("basalt_columns_b", basalt_columns(112, 8, 3, 0.7), true);
 }
@@ -2598,11 +2647,13 @@ pub fn build(lay: &Layout) -> Content {
     // ------------------------------------------------ rocks
     {
         let mut rocks = Spacing::new(4.0);
-        let place_rock = |sets: &mut Sets, rocks: &mut Spacing, rng: &mut Rng, p: Vec2, size: f32, flat: f32| {
-            if !rocks.free(p, size * 1.1) {
-                return;
+        // `water`: surface level the rock stands in (wet band in the shader),
+        // passed as instance phase + 100 (rocks do not animate)
+        let place_rock = |sets: &mut Sets, rocks: &mut Spacing, rng: &mut Rng, p: Vec2, size: f32, flat: f32, water: Option<f32>| -> bool {
+            if !rocks.free(p, size * 1.05) {
+                return false;
             }
-            let name = *rng.pick(&BOULDERS);
+            let name = if size < 0.9 { *rng.pick(&PEBBLES) } else { *rng.pick(&BOULDERS) };
             let y = {
                 let mut h = lay.h(p.x, p.y);
                 for k in 0..6 {
@@ -2612,51 +2663,93 @@ pub fn build(lay: &Layout) -> Content {
                 h
             };
             let sy = size * rng.range(0.75, 1.1) * flat;
+            let phase = water.map(|w| 100.0 + w).unwrap_or(0.0);
+            // settle into the slope: tilt most of the way onto the ground normal
+            let yaw = rng.f() * TAU;
+            let n = lay.normal(p.x, p.y);
+            let nl = Vec3::new(n.x * yaw.cos() - n.z * yaw.sin(), n.y, n.x * yaw.sin() + n.z * yaw.cos());
+            let tilt = Vec2::new(nl.z.atan2(nl.y), (-nl.x).clamp(-1.0, 1.0).asin()) * 0.75 + Vec2::new(rng.range(-0.12, 0.12), rng.range(-0.12, 0.12));
+            let slope_sink = (1.0 - n.y) * 1.5;
             sets.push(
                 name,
-                inst(Vec3::new(p.x, y + sy * 0.1, p.y), rng.f() * TAU, Vec3::new(size * rng.range(0.85, 1.15), sy, size * rng.range(0.85, 1.15)), Vec2::new(rng.range(-0.15, 0.15), rng.range(-0.15, 0.15)), tint_var(rng, 0.15, 0.04), 0.0),
+                inst(Vec3::new(p.x, y + sy * (0.3 - slope_sink).max(-0.1), p.y), yaw, Vec3::new(size * rng.range(0.85, 1.15), sy, size * rng.range(0.85, 1.15)), tilt, tint_var(rng, 0.14, 0.04), phase),
             );
-            rocks.add(p, size * 1.1);
+            rocks.add(p, size * 1.05);
+            true
+        };
+        // rocks may sit in the cleared water margins, just not on roads and paths
+        let masks_rock = |p: Vec2| {
+            let m = lay.masks(p.x, p.y);
+            m.road <= 0.2 && m.paved <= 0.2 && m.dirt <= 0.2
+        };
+        // power-law sizes: many small stones, few big blocks
+        let pl = |rng: &mut Rng, lo: f32, hi: f32| lo + (hi - lo) * rng.f().powf(2.3);
+        // a rock plus a few smaller satellites around it
+        let cluster = |sets: &mut Sets, rocks: &mut Spacing, rng: &mut Rng, p: Vec2, size: f32, flat: f32, water: Option<f32>, ok: &dyn Fn(Vec2) -> bool| {
+            if !place_rock(sets, rocks, rng, p, size, flat, water) {
+                return;
+            }
+            if size > 1.2 {
+                for _ in 0..(1 + (size * 1.5) as usize).min(5) {
+                    let a = rng.f() * TAU;
+                    let q = p + Vec2::new(a.cos(), a.sin()) * size * rng.range(1.15, 1.9);
+                    if ok(q) {
+                        let sz = size * rng.range(0.18, 0.45);
+                        let fl = rng.range(0.6, 1.0);
+                        place_rock(sets, rocks, rng, q, sz, fl, water);
+                    }
+                }
+            }
         };
         // pool rim and in the shallows
-        for k in 0..90 {
-            let a = k as f32 / 90.0 * TAU + rng.range(-0.03, 0.03);
-            let r = lay.pool_radius + rng.range(-5.0, 12.0);
+        for k in 0..180 {
+            let a = k as f32 / 180.0 * TAU + rng.range(-0.02, 0.02);
+            let r = lay.pool_radius + rng.range(-5.0, 5.0) + rng.f().powi(3) * 14.0;
             let p = g.pool + Vec2::new(a.cos(), a.sin()) * r;
-            if p.y < g.pool.y - lay.pool_radius * 0.6 || !g.masks_ok(p) {
+            if p.y < g.pool.y - lay.pool_radius * 0.6 || !masks_rock(p) {
                 continue; // the falls side is open water
             }
-            let size = rng.range(0.5, 2.6) * if r < lay.pool_radius { 0.8 } else { 1.0 };
-             place_rock(&mut sets, &mut rocks, &mut rng, p, size, 1.0);
+            let size = pl(&mut rng, 0.6, 4.2) * if r < lay.pool_radius { 0.85 } else { 1.0 };
+            let water = if r < lay.pool_radius + 5.0 { Some(crate::layout::POOL_LEVEL) } else { None };
+            let fl = rng.range(0.7, 1.0);
+            cluster(&mut sets, &mut rocks, &mut rng, p, size, fl, water, &|q| masks_rock(q));
         }
-        // river boulders
-        for (i, (q, w)) in lay.river.iter().zip(lay.river_width.iter()).enumerate() {
-            if i % 2 != 0 {
-                continue;
-            }
-            for _ in 0..2 {
-                let off = Vec2::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)).normalize_or(Vec2::X) * (w * 0.5 + rng.range(-w * 0.45, 7.0));
+        // river boulders: in the stream and strewn along both banks
+        for (q, w) in lay.river.iter().zip(lay.river_width.iter()) {
+            for _ in 0..7 {
+                let side = if rng.f() < 0.5 { -1.0 } else { 1.0 };
+                let along = rng.range(-2.0, 2.0);
+                let i_dir = Vec2::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)).normalize_or(Vec2::X);
+                let off = i_dir * along + Vec2::new(-i_dir.y, i_dir.x) * side * (w * 0.5 + rng.range(-w * 0.5, 9.0));
                 let p = Vec2::new(q.x, q.z) + off;
-                if lay.coast(p.x, p.y) < 0.01 || !g.masks_ok(p) || rng.f() < 0.4 {
+                if lay.coast(p.x, p.y) < 0.01 || !masks_rock(p) || rng.f() < 0.25 {
                     continue;
                 }
-                let sz = rng.range(0.4, 1.8); place_rock(&mut sets, &mut rocks, &mut rng, p, sz, 0.85);
+                let in_stream = g.river_edge(p) < 0.5;
+                // stream rocks stand on the bed (~2 m down): big enough to break the surface
+                let sz = if in_stream { pl(&mut rng, 1.1, 2.6) } else { pl(&mut rng, 0.5, 3.4) };
+                let fl = if in_stream { rng.range(0.9, 1.15) } else { rng.range(0.6, 0.95) };
+                let water = if g.river_edge(p) < 3.0 { Some(q.y) } else { None };
+                cluster(&mut sets, &mut rocks, &mut rng, p, sz, fl, water, &|q| masks_rock(q));
             }
         }
-        // cliff foot talus
-        for f in &faces {
-            for _ in 0..3 {
-                let along = rng.range(-1.0, 1.0);
-                let dist = rng.f().powf(1.8) * 26.0;
-                let p = Vec2::new(f.x + along, f.z_bot + 1.0) + f.out * dist;
-                if !g.masks_ok(p) || g.in_water(p, lay.h(p.x, p.y), 0.0) || rng.f() < 0.3 {
+        // cliff foot talus: below the rock mesh where there is one, else the faces
+        let mut foot: Vec<(Vec2, Vec2)> = lay.cliff.cols.iter().step_by(3).map(|c| (Vec2::new(c.x, c.z_bot + 2.5), Vec2::Y)).collect();
+        foot.extend(faces.iter().filter(|f| lay.cliff.column(f.x).is_none()).map(|f| (Vec2::new(f.x, f.z_bot + 1.0), f.out)));
+        for (base, out) in &foot {
+            for _ in 0..2 {
+                let dist = rng.f().powf(1.6) * 24.0;
+                let p = *base + Vec2::new(rng.range(-1.0, 1.0), 0.0) + *out * dist;
+                let h = lay.h(p.x, p.y);
+                if !masks_rock(p) || g.in_water(p, h, 0.0) || rng.f() < 0.35 {
                     continue;
                 }
-                let size = rng.range(0.5, 3.2) * (1.0 - dist / 40.0);
-                let fl = rng.range(0.7, 1.0); place_rock(&mut sets, &mut rocks, &mut rng, p, size, fl);
+                let size = pl(&mut rng, 0.4, 3.8) * (1.0 - dist / 36.0);
+                let fl = rng.range(0.65, 1.0);
+                cluster(&mut sets, &mut rocks, &mut rng, p, size, fl, None, &|q| masks_rock(q) && !g.in_water(q, lay.h(q.x, q.y), 0.0));
             }
         }
-        // rocky coasts, plateau outcrops, reef bommies
+        // rocky coasts / headlands, plateau outcrops, reef bommies
         for p in candidates(lo, hi, 3.0, 7500) {
             let s = lay.coast(p.x, p.y);
             let h = lay.h(p.x, p.y);
@@ -2664,16 +2757,22 @@ pub fn build(lay: &Layout) -> Content {
             if (-0.035..0.03).contains(&s) && h > -4.0 {
                 let slope = lay.slope_deg(p.x, p.y);
                 let rocky = smoothstep(12.0, 30.0, slope).max(smoothstep(4.0, 8.0, h) * (1.0 - smoothstep(0.0, 0.03, s)));
-                if rng.f() < rocky * 0.55 * (0.4 + n) && g.masks_ok(p) {
-                    let sz = rng.range(0.7, 3.4); let fl = rng.range(0.7, 1.0); place_rock(&mut sets, &mut rocks, &mut rng, p, sz, fl);
+                if rng.f() < rocky * 0.8 * (0.4 + n) && masks_rock(p) {
+                    let sz = pl(&mut rng, 0.6, 4.2);
+                    let fl = rng.range(0.65, 1.0);
+                    let water = if h < 2.5 { Some(0.0) } else { None };
+                    cluster(&mut sets, &mut rocks, &mut rng, p, sz, fl, water, &|q| masks_rock(q));
                 }
             } else if s < -0.02 && (-12.0..-3.0).contains(&h) {
                 let d = smoothstep(0.66, 0.82, n) * 0.15;
                 if rng.f() < d && p.distance(Vec2::new(lay.harbor.bay_center.x, lay.harbor.bay_center.z)) > 110.0 {
-                    let sz = rng.range(1.5, 4.0); let fl = rng.range(0.5, 0.8); place_rock(&mut sets, &mut rocks, &mut rng, p, sz, fl);
+                    let sz = rng.range(1.5, 4.0);
+                    let fl = rng.range(0.5, 0.8);
+                    place_rock(&mut sets, &mut rocks, &mut rng, p, sz, fl, Some(0.0));
                 }
-            } else if s > 0.05 && h > 25.0 && rng.f() < 0.012 * smoothstep(0.6, 0.8, n) && g.ok(p, 40.0, 0.5).is_some() {
-                let sz = rng.range(0.6, 2.2); place_rock(&mut sets, &mut rocks, &mut rng, p, sz, 0.8);
+            } else if s > 0.05 && h > 25.0 && rng.f() < 0.014 * smoothstep(0.6, 0.8, n) && g.ok(p, 40.0, 0.5).is_some() {
+                let sz = pl(&mut rng, 0.6, 2.8);
+                cluster(&mut sets, &mut rocks, &mut rng, p, sz, 0.8, None, &|q| masks_rock(q));
             }
         }
     }
@@ -2685,7 +2784,8 @@ pub fn build(lay: &Layout) -> Content {
         let blocked = |x: f32| falls.iter().any(|(fx, w)| (x - fx).abs() < w * 0.5 + 4.0) || (x - bx).abs() < 16.0;
         let mut x_next = -1e9;
         for f in &faces {
-            if f.x < x_next || blocked(f.x) {
+            // the photoscan rock mesh replaces the column curtain where it exists
+            if f.x < x_next || blocked(f.x) || lay.cliff.column(f.x).is_some() {
                 continue;
             }
             // no columns where a road or path climbs the face
@@ -2728,6 +2828,58 @@ pub fn build(lay: &Layout) -> Content {
         }
     }
 
+    // ------------------------------------------------ dressing on the rock mesh: vines over the lip and
+    // off overhanging ledges, ferns and moss tufts on the shelves
+    {
+        let cliff = &lay.cliff;
+        let surface_max = |c: &crate::cliff::Column, y0: f32, y1: f32| -> f32 {
+            c.pts.iter().filter(|p| p.y >= y0 && p.y <= y1).map(|p| p.x).fold(f32::MIN, f32::max)
+        };
+        let mut x_next = -1e9;
+        for c in cliff.cols.iter() {
+            if c.x < x_next {
+                continue;
+            }
+            x_next = c.x + rng.range(3.0, 7.0);
+            let lip = c.pts.iter().zip(c.disp.iter()).filter(|(p, _)| p.y > c.h_top - 1.5).map(|(p, d)| (*p, *d)).last();
+            let Some((lp, ld)) = lip else { continue };
+            if ld < 0.2 || rng.f() < 0.35 {
+                continue;
+            }
+            let sc = rng.range(0.6, 1.3);
+            let hang = 8.0 * sc * 1.2;
+            let zmax = surface_max(c, lp.y - hang, lp.y - 0.5);
+            if zmax - lp.x > 1.5 {
+                continue; // a bulge below would leave the vine floating
+            }
+            let p = Vec3::new(c.x, lp.y + 0.2, zmax.max(lp.x) + 0.25);
+            sets.push("cliff_vines", inst(p, 0.0, Vec3::new(sc, sc * rng.range(0.9, 1.4), sc), Vec2::new(-0.05, 0.0), tint_var(&mut rng, 0.12, 0.08), rng.f() * TAU));
+        }
+        for (p, _) in cliff.ledges(3) {
+            let c = match cliff.column(p.x) {
+                Some(c) => c,
+                None => continue,
+            };
+            let r = rng.f();
+            if r < 0.07 {
+                // vine curtain hanging off the shelf edge
+                let sc = rng.range(0.35, 0.8);
+                let hang = 8.0 * sc * 1.2;
+                let zmax = surface_max(c, p.y - hang, p.y - 0.3);
+                if zmax - p.z < 0.8 && p.y - hang > c.h_bot - 2.0 {
+                    let q = Vec3::new(p.x, p.y + 0.1, zmax.max(p.z) + 0.2);
+                    sets.push("cliff_vines", inst(q, rng.range(-0.25, 0.25), Vec3::new(sc, sc * rng.range(0.8, 1.3), sc), Vec2::new(-0.04, 0.0), tint_var(&mut rng, 0.12, 0.08), rng.f() * TAU));
+                }
+            } else if r < 0.5 {
+                let sc = rng.range(0.6, 1.2);
+                sets.push(rng.pick(&FERNS), inst(p + Vec3::new(0.0, -0.1, -0.2), rng.f() * TAU, Vec3::splat(sc), Vec2::new(rng.range(-0.2, 0.2), rng.range(-0.2, 0.2)), tint_var(&mut rng, 0.12, 0.08), rng.f() * TAU));
+            } else if r < 0.62 {
+                let sc = rng.range(0.5, 0.9);
+                sets.push(rng.pick(&SHRUBS), inst(p + Vec3::new(0.0, -0.2, -0.3), rng.f() * TAU, Vec3::splat(sc), Vec2::ZERO, tint_var(&mut rng, 0.12, 0.08), rng.f() * TAU));
+            }
+        }
+    }
+
     let mut content = Content::default();
     stacks.indices.shrink_to_fit();
     content.opaque = stacks;
@@ -2739,20 +2891,26 @@ pub fn build(lay: &Layout) -> Content {
 /// notch at the waterline and a domed top (the shader moss-covers it).
 fn sea_stack(m: &mut Mesh, base: Vec3, top: f32, rad: f32, seed: u64) {
     let mut rng = Rng::new(seed);
-    let sides = 22u32;
-    let rings = 18usize;
+    let sides = 60u32;
     let y0 = base.y - 1.0;
+    let rings = (((top - y0) / 0.6).ceil() as usize).clamp(18, 80);
     let c = Vec2::new(base.x, base.z);
     let ph: [f32; 3] = std::array::from_fn(|_| rng.f() * TAU);
     let start = m.vertices.len() as u32;
+    let circ = TAU * rad;
     let radius_at = |y: f32, th: f32| -> f32 {
         let f = ((y - y0) / (top - y0)).clamp(0.0, 1.0);
-        let mut r = rad * (1.2 - 0.45 * f);
+        let mut r = rad * (1.12 - 0.4 * f);
         // wave notch around the waterline
-        r *= 1.0 - 0.18 * (-((y - 0.8) / 2.0).powi(2)).exp();
-        // columnar grooves + lumps
-        r *= 1.0 + 0.06 * (th * 9.0 + ph[0]).sin() + 0.05 * (th * 4.0 + y * 0.15 + ph[1]).sin() + 0.08 * ridged(Vec2::new(th * 2.0, y * 0.12 + ph[2]), 3, seed as u32);
-        r
+        r *= 1.0 - 0.16 * (-((y - 0.8) / 2.0).powi(2)).exp();
+        // big lobes so the stack is not a cylinder
+        r *= 1.0 + 0.08 * (th * 3.0 + ph[0]).sin() + 0.05 * (th * 5.0 + y * 0.05 + ph[1]).sin();
+        // same slab / joint / ridged rock as the escarpment, wrapped seamlessly
+        let u = th / TAU * circ;
+        let w = smoothstep(0.75, 1.0, th / TAU);
+        let d0 = crate::cliff::slab_disp(u, y, seed as u32).0;
+        let d1 = crate::cliff::slab_disp(u - circ, y, seed as u32).0;
+        r + (d0 * (1.0 - w) + d1 * w) * 0.55 * (0.5 + 0.5 * f.min(0.8) / 0.8) - 0.6
     };
     for i in 0..rings {
         let f = i as f32 / (rings - 1) as f32;
@@ -2762,8 +2920,8 @@ fn sea_stack(m: &mut Mesh, base: Vec3, top: f32, rad: f32, seed: u64) {
             let r = radius_at(y, th);
             let lean = Vec2::new(ph[0].cos(), ph[0].sin()) * 0.08 * (y - y0);
             let p = Vec3::new(c.x + th.cos() * r + lean.x, y, c.y + th.sin() * r + lean.y);
-            let ao = 0.45 + 0.55 * f.sqrt();
-            vtx(m, p, Vec3::new(th.cos(), 0.0, th.sin()), Vec2::new(th * rad, y), BASALT, mat::ROCK, 0.0, 0.0, ao);
+            let ao = 0.5 + 0.5 * f.sqrt();
+            vtx(m, p, Vec3::new(th.cos(), 0.0, th.sin()), Vec2::new(th * rad, y), STACK_ROCK, mat::ROCK, 2.0, 0.0, ao);
         }
     }
     let row = sides + 1;
@@ -2783,10 +2941,10 @@ fn sea_stack(m: &mut Mesh, base: Vec3, top: f32, rad: f32, seed: u64) {
     }
     cen /= sides as f32;
     let cbase = m.vertices.len() as u32;
-    vtx(m, cen + Vec3::Y * 0.8, Vec3::Y, Vec2::new(cen.x, cen.z), BASALT, mat::ROCK, 0.0, 0.0, 1.0);
+    vtx(m, cen + Vec3::Y * 0.8, Vec3::Y, Vec2::new(cen.x, cen.z), STACK_ROCK, mat::ROCK, 2.0, 0.0, 1.0);
     for p in &top_ring {
         let mid = p.lerp(cen, 0.45) + Vec3::Y * 0.55;
-        vtx(m, mid, Vec3::Y, Vec2::new(mid.x, mid.z), BASALT, mat::ROCK, 0.0, 0.0, 1.0);
+        vtx(m, mid, Vec3::Y, Vec2::new(mid.x, mid.z), STACK_ROCK, mat::ROCK, 2.0, 0.0, 1.0);
     }
     for j in 0..sides {
         let j2 = (j + 1) % sides;

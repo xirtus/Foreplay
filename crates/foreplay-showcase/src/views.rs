@@ -58,5 +58,22 @@ pub fn all(lay: &Layout) -> Vec<View> {
     // 12. from the lookout over the lake toward the town
     let lk = lay.lookout;
     out.push(v("12_lookout_lake", lk + Vec3::new(0.0, 24.0, 0.0), lay.lake_center + Vec3::new(-120.0, -8.0, 0.0), 60.0, lay.lake_center, 320.0));
+    // 13. close on the escarpment rock west of the falls, from the pool shallows
+    {
+        let eye = pool + Vec3::new(-24.0, 0.0, 14.0);
+        let eye = Vec3::new(eye.x, lay.h(eye.x, eye.z).max(crate::layout::POOL_LEVEL) + 2.0, eye.z);
+        let tgt = Vec3::new(-30.0, 26.0, lay.cliff_line(-30.0));
+        out.push(v("13_cliff_face", eye, tgt, 64.0, (eye + tgt) * 0.5, 90.0));
+    }
+    // 14. boulder-strewn riverbank below the pool, looking upstream to the falls
+    if lay.river.len() > 12 {
+        let r = lay.river[9];
+        let up = lay.river[3];
+        let dir = (Vec3::new(up.x - r.x, 0.0, up.z - r.z)).normalize_or_zero();
+        let side = Vec3::new(-dir.z, 0.0, dir.x);
+        let e = Vec3::new(r.x, 0.0, r.z) - side * (lay.river_width[9] * 0.5 + 2.0);
+        let e = Vec3::new(e.x, lay.h(e.x, e.z).max(r.y) + 2.4, e.z);
+        out.push(v("14_riverbank_boulders", e, Vec3::new(up.x, r.y + 0.5, up.z) + side * 3.0, 66.0, Vec3::new(r.x, r.y, r.z), 110.0));
+    }
     out
 }
