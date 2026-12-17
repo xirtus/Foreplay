@@ -1711,22 +1711,34 @@ fn filter_waterfall_crest_lips(
             .total_cmp(&a.pos_q[3])
             .then_with(|| a.pos_q[0].total_cmp(&b.pos_q[0]))
     });
-    // Suppress stacked duplicates on the same tier while keeping both upper-crest and mid-cliff cascade ledges.
-    let mut out: Vec<GpuLipSegment> = Vec::with_capacity(candidates.len().min(192));
+    // Cluster & fuse nearby lip cells on the same tier into broad, organic variable-width pouring curtains
+    // (wide 2.5-5.8 m roaring torrents on high-flux chutes, medium 1.4-2.6 m ledge cascades, and 0.6-1.2 m side trickles).
+    let mut out: Vec<GpuLipSegment> = Vec::with_capacity(candidates.len().min(128));
     for cand in candidates {
         let cx = cand.pos_q[0];
         let cy = cand.pos_q[1];
         let cz = cand.pos_q[2];
-        let too_close = out.iter().any(|kept| {
-            (kept.pos_q[0] - cx).abs() < 0.90
+        if let Some(kept) = out.iter_mut().find(|kept| {
+            (kept.pos_q[0] - cx).abs() < 2.2
                 && (kept.pos_q[1] - cy).abs() < 3.6
                 && (kept.pos_q[2] - cz).abs() < 3.2
-        });
-        if !too_close {
-            out.push(cand);
-            if out.len() >= 1024 {
-                break;
-            }
+        }) {
+            // Merge sibling cell width & slightly nudge center so contiguous chutes fuse into one wide organic curtain!
+            let added_w = cand.outward_meta[2].max(0.35) * 0.85;
+            kept.outward_meta[2] = (kept.outward_meta[2] + added_w).min(6.2);
+            kept.pos_q[3] = kept.pos_q[3].max(cand.pos_q[3]) + cand.pos_q[3] * 0.15;
+            kept.vel_tau[3] = kept.vel_tau[3].max(cand.vel_tau[3]);
+            continue;
+        }
+        let mut wide = cand;
+        // Organic flux-driven width variance so individual streams vary wildly instead of identical skinny noodles.
+        let h_hash = ((cx * 12.9898 + cy * 78.233 + cz * 37.719).sin() * 43758.5453).fract().abs();
+        let flux_w = (cand.pos_q[3] * 0.52).clamp(0.45, 2.2);
+        let var_scale = 0.72 + 1.45 * h_hash * h_hash;
+        wide.outward_meta[2] = (cand.outward_meta[2].max(0.45) * (1.35 + flux_w) * var_scale).clamp(0.65, 5.8);
+        out.push(wide);
+        if out.len() >= 1024 {
+            break;
         }
     }
     out

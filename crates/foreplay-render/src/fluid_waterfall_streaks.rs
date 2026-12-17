@@ -348,8 +348,9 @@ fn vs_nappe(
     let tangent = vec3<f32>(out_xz.y, 0.0, -out_xz.x);
     let out_3d = vec3<f32>(out_xz.x, 0.0, out_xz.y);
 
-    // Slight 2% lateral overlap prevents subpixel cracks between contiguous lip segments.
-    let u_m = (u_frac - 0.5) * seg_width * 1.02;
+    // Natural aerodynamic lateral flare as water falls and spreads into the air (fuses adjacent chutes organically).
+    let flare = 1.16 + 0.38 * tau;
+    let u_m = (u_frac - 0.5) * seg_width * flare;
     let lip_world = p_lip + tangent * u_m;
     let lat_coord = dot(lip_world.xz, tangent.xz) + lip_world.y * 0.35;
 
@@ -465,48 +466,50 @@ fn fs_nappe(fin: NappeVertexOut) -> @location(0) vec4<f32> {
         }
     }
 
-    let pool_fade = smoothstep(u.sun_water.w - 0.18, u.sun_water.w + 0.16, fin.world_pos.y);
-    let tau_end_fade = 1.0 - smoothstep(tau_max * 0.92, tau_max * 1.01, tau);
+    let pool_fade = smoothstep(u.sun_water.w - 0.15, u.sun_water.w + 0.45, fin.world_pos.y);
+    let tau_end_fade = 1.0 - smoothstep(tau_max * 0.78, tau_max * 1.00, tau);
     let geom_fade = depth_soft * pool_fade * tau_end_fade;
     if (geom_fade <= 0.005) {
         discard;
     }
 
-    // 2. Speed-invariant advected clump/strand/fibre fields (constant physical scale under gravity).
+    // 2. Multi-scale advected fields: lean macro sheet variation (3-5m) + speed-invariant lobes & strands
+    // so water naturally forms irregular wide pouring curtains AND delicate slender side streams.
     let birth_t = time_s - tau;
     let fall_spd = max(q_flux / max(h_tau, 0.01), 1.5);
-    let lobe_coarse = advected_noise2(lat_m, birth_t, fall_spd, 1.6, 1.45, 0.0);
-    let lobe_detail = advected_noise2(lat_m, birth_t, fall_spd, 0.55, 3.6, 41.7);
-    let strand_noise = advected_noise2(lat_m, birth_t, fall_spd, 0.24, 9.5, 93.1);
+    let macro_sheet = value_noise2(vec2<f32>(lat_m * 0.42 + 19.3, birth_t * 0.55));
+    let lobe_coarse = advected_noise2(lat_m, birth_t, fall_spd, 1.5, 1.35, 0.0);
+    let lobe_detail = advected_noise2(lat_m, birth_t, fall_spd, 0.55, 3.4, 41.7);
+    let strand_noise = value_noise2(vec2<f32>(lat_m * 7.8 + 93.1, birth_t * 1.45));
 
-    // Organic curved stream silhouette & Zone 2 porous Rayleigh-Taylor gaps (water pours in coherent glossy lobes).
-    let zone2_t = smoothstep(0.28, 1.15, tau);
-    let flux_hold = clamp(q_flux * 0.08, 0.0, 0.10);
-    let lobe_fbm = 0.58 * lobe_coarse + 0.42 * lobe_detail;
-    let breakup_field = clamp(0.58 * lobe_fbm + 0.42 * strand_noise, 0.0, 1.0);
-    let hole_threshold = zone2_t * (0.44 - flux_hold);
+    // Organic irregular sheet silhouette: macro_sheet varies local thickness while preserving 15-35% Zone 2 porosity.
+    let zone2_t = smoothstep(0.26, 1.10, tau);
+    let flux_hold = clamp(q_flux * 0.05, 0.0, 0.09);
+    let lobe_fbm = 0.52 * lobe_coarse + 0.48 * lobe_detail;
+    let breakup_field = clamp(0.62 * lobe_fbm + 0.38 * strand_noise, 0.0, 1.0);
+    let hole_threshold = zone2_t * (0.50 - flux_hold) * mix(0.84, 1.24, 1.0 - macro_sheet);
     if (breakup_field < hole_threshold) {
         discard;
     }
-    // Soft rounded lateral ribbon edge prevents straight vertical quad borders in close side-profile views.
-    let u_edge = smoothstep(0.0, 0.22, fin.lip_coord.y) * smoothstep(1.0, 0.78, fin.lip_coord.y);
-    let edge_cutout = smoothstep(hole_threshold, hole_threshold + 0.14, breakup_field) * u_edge;
+    // Noise-warped organic lateral edge so fused wide curtains blend seamlessly without uniform tube stripes.
+    let u_warp = fin.lip_coord.y + (macro_sheet - 0.5) * 0.28 + (lobe_coarse - 0.5) * 0.14;
+    let u_edge = smoothstep(0.0, 0.26, u_warp) * smoothstep(1.0, 0.74, u_warp);
+    let edge_cutout = smoothstep(hole_threshold, hole_threshold + 0.16, breakup_field) * u_edge;
     if (edge_cutout <= 0.005) {
         discard;
     }
 
-    // 3. Curved poured-glass liquid lens normal: cylindrical cross-section + surface-gradient meniscus waves.
+    // 3. World-space continuous multi-scale curved liquid-curtain normal (NOT identical per-cell cylinders!).
     let v_world = safe_norm3(u.camera_time.xyz - fin.world_pos, vec3<f32>(0.0, 0.0, 1.0));
-    let u_centered = (fin.lip_coord.y - 0.5) * 2.0; // [-1, +1] across pouring lobe width
-    let cyl_bend = u_centered * 0.54;
-    var ng = safe_norm3(fin.world_normal + fin.tangent_dir * cyl_bend, fin.world_normal);
+    let macro_curve = (macro_sheet - 0.5) * 0.65 + (lobe_coarse - 0.5) * 0.42;
+    var ng = safe_norm3(fin.world_normal + fin.tangent_dir * macro_curve, fin.world_normal);
     if (dot(ng, v_world) < 0.0) {
         ng = -ng;
     }
-    // Surface-gradient height relief (crisp poured-glass capillary bulges & flowing ripples).
+    // Surface-gradient height relief (crisp poured-glass macro bulges, medium lobes & flowing capillary ripples).
     let dpx = dpdx(fin.world_pos);
     let dpy = dpdy(fin.world_pos);
-    let bump_h = lobe_coarse * 0.055 + lobe_detail * 0.024 + strand_noise * 0.010;
+    let bump_h = macro_sheet * 0.095 + lobe_coarse * 0.050 + lobe_detail * 0.022 + strand_noise * 0.010;
     let r1 = cross(dpy, ng);
     let r2 = cross(ng, dpx);
     let det = dot(dpx, r1);
