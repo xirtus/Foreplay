@@ -110,6 +110,8 @@ pub struct Renderer {
     atlas_view: wgpu::TextureView,
     rock_alb_view: wgpu::TextureView,
     rock_dat_view: wgpu::TextureView,
+    ground_alb_view: wgpu::TextureView,
+    ground_dat_view: wgpu::TextureView,
     sampler_repeat: wgpu::Sampler,
     /// Both cascades as a depth array (layer 0 wide, layer 1 near).
     shadow_view: wgpu::TextureView,
@@ -189,13 +191,25 @@ const TERRAIN_ATTRS: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => 
 
 /// Generate mips for the RGBA8 foliage atlas (box filter, alpha-preserving coverage boost).
 fn atlas_mips(img: &image::RgbaImage) -> Vec<image::RgbaImage> {
+    // vegetation atlas: 4 columns of square cells
+    let cell0 = img.width() / 4;
+    let (cols, rows) = (4u32, img.height() / cell0);
+    let cell_cov = |im: &image::RgbaImage, cx: u32, cy: u32, scale: f32| {
+        let c = im.width() / cols;
+        let mut n = 0u32;
+        for y in cy * c..(cy + 1) * c {
+            for x in cx * c..(cx + 1) * c {
+                if im.get_pixel(x, y)[3] as f32 * scale >= 128.0 {
+                    n += 1;
+                }
+            }
+        }
+        n as f32 / (c * c) as f32
+    };
+    let coverage0: Vec<f32> = (0..cols * rows).map(|k| cell_cov(img, k % cols, k / cols, 1.0)).collect();
     let mut out = vec![img.clone()];
     let mut cur = img.clone();
-    let coverage0 = {
-        let n = img.pixels().filter(|p| p[3] >= 128).count();
-        n as f32 / (img.width() * img.height()) as f32
-    };
-    // stop while a 4x4 cell is still 16 px, so cells never bleed into each other
+    // stop while a cell is still 16 px, so cells never bleed into each other
     while cur.width() > 64 {
         let w = cur.width() / 2;
         let h = cur.height() / 2;
@@ -227,21 +241,32 @@ fn atlas_mips(img: &image::RgbaImage) -> Vec<image::RgbaImage> {
                 );
             }
         }
-        // rescale alpha so the coverage at the 0.5 test matches the top level
-        let mut scale = 1.0f32;
-        for _ in 0..10 {
-            let n = next.pixels().filter(|p| (p[3] as f32 * scale) >= 128.0).count();
-            let cov = n as f32 / (w * h) as f32;
-            if cov < coverage0 * 0.98 {
-                scale *= 1.08;
-            } else if cov > coverage0 * 1.05 {
-                scale /= 1.04;
-            } else {
-                break;
+        // per cell: rescale alpha so the coverage at the 0.5 test matches the
+        // top level (thin blades and needles keep their density at distance)
+        let c = w / cols;
+        for k in 0..cols * rows {
+            let (cx, cy) = (k % cols, k / cols);
+            let target = coverage0[k as usize];
+            if target <= 0.0 {
+                continue;
             }
-        }
-        for p in next.pixels_mut() {
-            p[3] = ((p[3] as f32) * scale).min(255.0) as u8;
+            let mut scale = 1.0f32;
+            for _ in 0..14 {
+                let cov = cell_cov(&next, cx, cy, scale);
+                if cov < target * 0.97 {
+                    scale *= 1.08;
+                } else if cov > target * 1.04 {
+                    scale /= 1.04;
+                } else {
+                    break;
+                }
+            }
+            for y in cy * c..(cy + 1) * c {
+                for x in cx * c..(cx + 1) * c {
+                    let p = next.get_pixel_mut(x, y);
+                    p[3] = ((p[3] as f32) * scale).min(255.0) as u8;
+                }
+            }
         }
         out.push(next.clone());
         cur = next;
@@ -331,6 +356,7 @@ impl Renderer {
         // photoscan rock texture arrays (albedo sRGB + normal/rough/AO), full mips
         let rock = crate::rocktex::build();
         let rock_array = |layers: &[image::RgbaImage], srgb: bool, label: &str| {
+            let size = layers[0].width();
             let mut bytes = Vec::new();
             let mut levels = 0;
             for l in layers {
@@ -344,7 +370,7 @@ impl Renderer {
                 &queue,
                 &wgpu::TextureDescriptor {
                     label: Some(label),
-                    size: wgpu::Extent3d { width: crate::rocktex::SIZE, height: crate::rocktex::SIZE, depth_or_array_layers: layers.len() as u32 },
+                    size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: layers.len() as u32 },
                     mip_level_count: levels,
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
@@ -358,6 +384,10 @@ impl Renderer {
         };
         let rock_alb_tex = rock_array(&rock.albedo, true, "rock albedo");
         let rock_dat_tex = rock_array(&rock.data, false, "rock data");
+        // land textures: painted lawn, sand, bark scan (groundtex.rs)
+        let ground = crate::groundtex::build();
+        let ground_alb_tex = rock_array(&ground.albedo, true, "ground albedo");
+        let ground_dat_tex = rock_array(&ground.data, false, "ground data");
         let array_view = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
         let sampler_repeat = device.create_sampler(&wgpu::SamplerDescriptor {
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -452,6 +482,8 @@ impl Renderer {
                 tex_array(10),
                 tex_array(11),
                 samp(12, wgpu::SamplerBindingType::Filtering),
+                tex_array(13),
+                tex_array(14),
             ],
         });
         let post_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -632,6 +664,8 @@ impl Renderer {
             atlas_view: atlas_tex.create_view(&Default::default()),
             rock_alb_view: array_view(&rock_alb_tex),
             rock_dat_view: array_view(&rock_dat_tex),
+            ground_alb_view: array_view(&ground_alb_tex),
+            ground_dat_view: array_view(&ground_dat_tex),
             sampler_repeat,
             shadow_view: shadow_tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() }),
             shadow_layers: [0, 1].map(|l| {
@@ -714,6 +748,8 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 10, resource: R::TextureView(&self.rock_alb_view) },
                 wgpu::BindGroupEntry { binding: 11, resource: R::TextureView(&self.rock_dat_view) },
                 wgpu::BindGroupEntry { binding: 12, resource: R::Sampler(&self.sampler_repeat) },
+                wgpu::BindGroupEntry { binding: 13, resource: R::TextureView(&self.ground_alb_view) },
+                wgpu::BindGroupEntry { binding: 14, resource: R::TextureView(&self.ground_dat_view) },
             ],
         })
     }

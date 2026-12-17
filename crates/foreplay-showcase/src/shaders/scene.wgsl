@@ -175,6 +175,146 @@ fn rock_surface(p: vec3f, n: vec3f, base: vec3f, ao_in: f32, wet_in: f32, kind: 
     return s;
 }
 
+
+// ================================================================== land textures
+// groundtex.rs: 0 painted lawn (1.6 m tile), 1 sand (1.2 m), 2 bark_willow.
+// Data = GL normal xy, rough, AO / relative height (same packing as rock).
+@group(0) @binding(13) var t_ground_alb: texture_2d_array<f32>;
+@group(0) @binding(14) var t_ground_dat: texture_2d_array<f32>;
+
+struct GS {
+    alb: vec3f,
+    dn: vec3f,    // world-space normal offset (horizontal)
+    rough: f32,
+    h: f32,       // AO / relative height
+}
+
+fn rot2(a: f32) -> mat2x2f {
+    let c = cos(a);
+    let s = sin(a);
+    return mat2x2f(vec2f(c, s), vec2f(-s, c));
+}
+
+fn land_fetch(src: i32, layer: i32, uv: vec2f, du: vec2f, dv: vec2f) -> array<vec4f, 2> {
+    if (src == 0) {
+        return array<vec4f, 2>(textureSampleGrad(t_ground_alb, s_repeat, uv, layer, du, dv), textureSampleGrad(t_ground_dat, s_repeat, uv, layer, du, dv));
+    }
+    return array<vec4f, 2>(textureSampleGrad(t_rock_alb, s_repeat, uv, layer, du, dv), textureSampleGrad(t_rock_dat, s_repeat, uv, layer, du, dv));
+}
+
+// Sample of a land layer (src 0 = ground array, 1 = rock array) at `tile`
+// metres per repeat: top-down, rotated by `a` (breaks the grid of repeats),
+// plus side projections on slopes so hillsides do not smear.
+fn land_tex(src: i32, layer: i32, p: vec3f, n: vec3f, tile: f32, a: f32, off: vec2f, gx: vec3f, gy: vec3f) -> GS {
+    var bw = pow(abs(n), vec3f(4.0));
+    bw /= (bw.x + bw.y + bw.z);
+    var o: GS;
+    o.alb = vec3f(0.0);
+    o.dn = vec3f(0.0);
+    o.rough = 0.0;
+    o.h = 0.0;
+    var ws = 0.0;
+    if (bw.y > 0.03) {
+        let r = rot2(a);
+        let f = land_fetch(src, layer, r * p.xz / tile + off, r * gx.xz / tile, r * gy.xz / tile);
+        let t = f[1].xy * 2.0 - 1.0;
+        let w = transpose(r) * vec2f(t.x, -t.y);
+        o.alb += f[0].rgb * bw.y;
+        o.dn += vec3f(w.x, 0.0, w.y) * bw.y;
+        o.rough += f[1].z * bw.y;
+        o.h += f[1].w * bw.y;
+        ws += bw.y;
+    }
+    let sg = select(vec3f(-1.0), vec3f(1.0), n >= vec3f(0.0));
+    if (bw.x > 0.03) {
+        let U = vec3f(0.0, 0.0, -sg.x);
+        let f = land_fetch(src, layer, vec2f(dot(p, U), -p.y) / tile + off.yx, vec2f(dot(gx, U), -gx.y) / tile, vec2f(dot(gy, U), -gy.y) / tile);
+        let t = f[1].xy * 2.0 - 1.0;
+        o.alb += f[0].rgb * bw.x;
+        o.dn += (U * t.x + vec3f(0.0, 1.0, 0.0) * t.y) * bw.x;
+        o.rough += f[1].z * bw.x;
+        o.h += f[1].w * bw.x;
+        ws += bw.x;
+    }
+    if (bw.z > 0.03) {
+        let U = vec3f(sg.z, 0.0, 0.0);
+        let f = land_fetch(src, layer, vec2f(dot(p, U), -p.y) / tile + off + 0.37, vec2f(dot(gx, U), -gx.y) / tile, vec2f(dot(gy, U), -gy.y) / tile);
+        let t = f[1].xy * 2.0 - 1.0;
+        o.alb += f[0].rgb * bw.z;
+        o.dn += (U * t.x + vec3f(0.0, 1.0, 0.0) * t.y) * bw.z;
+        o.rough += f[1].z * bw.z;
+        o.h += f[1].w * bw.z;
+        ws += bw.z;
+    }
+    ws = max(ws, 1e-4);
+    o.alb /= ws;
+    o.dn /= ws;
+    o.rough /= ws;
+    o.h /= ws;
+    return o;
+}
+
+fn gs_mix(a: GS, b: GS, t: f32) -> GS {
+    var o: GS;
+    o.alb = mix(a.alb, b.alb, t);
+    o.dn = mix(a.dn, b.dn, t);
+    o.rough = mix(a.rough, b.rough, t);
+    o.h = mix(a.h, b.h, t);
+    return o;
+}
+
+// Two rotated, offset scales blended by a noise field with a height-aware
+// edge: no visible repeat at any distance.
+fn land_layer(src: i32, layer: i32, p: vec3f, n: vec3f, tile: f32, gx: vec3f, gy: vec3f, seed: f32) -> GS {
+    let xz = p.xz;
+    let b = land_tex(src, layer, p, n, tile * 2.63, 2.3 + seed, vec2f(0.57, 0.29) + seed, gx, gy);
+    // far away both scales are mip-averaged: one sample does
+    if (length(g.cam_pos.xyz - p) > 140.0) {
+        return b;
+    }
+    let a = land_tex(src, layer, p, n, tile, 0.6 + seed, vec2f(0.13, 0.71) * seed, gx, gy);
+    let nf = vnoise(xz * 0.23 + seed * 7.0) * 0.65 + vnoise(xz * 0.061 + seed * 3.0) * 0.35;
+    let w = smoothstep(-0.12, 0.12, nf - 0.5 + (b.h - a.h) * 0.35);
+    return gs_mix(a, b, w);
+}
+
+// Macro grass tone (linear albedo) shared by the terrain and the blades so
+// the near groundcover melts into the far texture.
+fn grass_tone(xz: vec2f) -> vec3f {
+    let m1 = fbm2(xz * 0.011, 4);
+    let m2 = fbm2(xz * 0.047 + 3.0, 3);
+    let m3 = vnoise(xz * 0.19);
+    let m4 = fbm2(xz * 0.13 + 11.0, 2);
+    let lush = vec3f(0.084, 0.128, 0.046);
+    let mid = vec3f(0.122, 0.148, 0.062);
+    let dry = vec3f(0.185, 0.168, 0.094);
+    var c = mix(lush, mid, smoothstep(0.25, 0.75, m1));
+    c = mix(c, dry, smoothstep(0.55, 0.85, m2) * 0.8);
+    // clump-scale mottling: darker thick patches, paler thin ones
+    c *= (0.72 + 0.5 * smoothstep(0.2, 0.8, m4)) * (0.88 + 0.24 * m3);
+    return c;
+}
+
+fn lawn_mean() -> vec3f {
+    return textureSampleLevel(t_ground_alb, s_repeat, vec2f(0.5), 0, 12.0).rgb;
+}
+
+// Height the rendered terrain mesh actually has (every 2nd texel, split
+// along the b-c diagonal like render.rs), so blades sit on the surface.
+fn terrain_mesh_h(xz: vec2f) -> f32 {
+    let f = (xz + g.extent.xy) / (g.extent.z * 2.0);
+    let i = vec2i(floor(f));
+    let t = fract(f);
+    let a = height_texel(i * 2);
+    let b = height_texel((i + vec2i(1, 0)) * 2);
+    let c = height_texel((i + vec2i(0, 1)) * 2);
+    let d = height_texel((i + vec2i(1, 1)) * 2);
+    if (t.x + t.y < 1.0) {
+        return a + (b - a) * t.x + (c - a) * t.y;
+    }
+    return d + (c - d) * (1.0 - t.x) + (b - d) * (1.0 - t.y);
+}
+
 // ================================================================== terrain
 struct TOut {
     @builtin(position) pos: vec4f,
@@ -215,29 +355,21 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
     let slope = 1.0 - n.y;
 
     // macro variation
-    let macro1 = fbm2(xz * 0.012, 4);
     let macro2 = fbm2(xz * 0.07 + 3.0, 3);
     let micro = vnoise(xz * 1.7) * 0.5 + vnoise(xz * 5.3) * 0.5;
 
-    // detail normal (fades with distance)
+    // detail normal (fades with distance); land uses its texture normals instead
     let dfade = 1.0 - smoothstep(60.0, 400.0, dist);
-    let e = 0.15;
-    let hb = fbm2(xz * 0.9, 3);
-    let hx = fbm2((xz + vec2f(e, 0.0)) * 0.9, 3);
-    let hz = fbm2((xz + vec2f(0.0, e)) * 0.9, 3);
-    let dn = vec3f(-(hx - hb) / e, 0.0, -(hz - hb) / e) * 0.35 * dfade;
+    var dn = vec3f(0.0);
+    if (p.y < 0.35) {
+        let e = 0.15;
+        let hb = fbm2(xz * 0.9, 3);
+        let hx = fbm2((xz + vec2f(e, 0.0)) * 0.9, 3);
+        let hz = fbm2((xz + vec2f(0.0, e)) * 0.9, 3);
+        dn = vec3f(-(hx - hb) / e, 0.0, -(hz - hb) / e) * 0.35 * dfade;
+    }
 
     // --- materials
-    let sand_c = vec3f(0.78, 0.66, 0.46) * (0.9 + 0.2 * macro2);
-    let wet_sand = vec3f(0.36, 0.29, 0.19);
-    let grass_a = vec3f(0.085, 0.17, 0.035);
-    let grass_b = vec3f(0.20, 0.25, 0.06);
-    let grass_c = vec3f(0.05, 0.11, 0.03);
-    var grass = mix(grass_a, grass_b, smoothstep(0.35, 0.75, macro1));
-    grass = mix(grass, grass_c, smoothstep(0.55, 0.85, macro2) * 0.7);
-    grass *= 0.85 + 0.3 * micro;
-    let forest = mix(vec3f(0.06, 0.06, 0.03), vec3f(0.10, 0.08, 0.04), micro);
-    let dirt = mix(vec3f(0.30, 0.21, 0.13), vec3f(0.40, 0.31, 0.20), micro);
     // sea-floor rock tint
     let strata = sin(p.y * 2.2 + fbm2(xz * 0.05, 2) * 6.0) * 0.5 + 0.5;
     let rock = mix(vec3f(0.11, 0.10, 0.09), vec3f(0.24, 0.21, 0.18), strata * 0.5 + micro * 0.4);
@@ -258,15 +390,79 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
         albedo = mix(albedo, rock * 1.6, smoothstep(0.35, 0.7, slope));
         rough = 0.85;
     } else {
-        // land
-        let beach = (1.0 - smoothstep(1.4, 3.2, p.y)) * (1.0 - smoothstep(0.25, 0.45, slope));
+        // land: textured lawn / forest litter / dirt / sand with macro tone,
+        // height-blended transitions and detail normals that fade with distance
+        let beach = (1.0 - smoothstep(1.4, 3.2, p.y + (macro2 - 0.5) * 0.8)) * (1.0 - smoothstep(0.25, 0.45, slope));
         let wet = 1.0 - smoothstep(0.35, 0.9, p.y);
-        let rocky = smoothstep(0.32, 0.55, slope + (macro2 - 0.5) * 0.15);
-        albedo = mix(grass, forest, m.a * 0.85);
-        albedo = mix(albedo, dirt, smoothstep(0.18, 0.32, slope) * 0.6);
-        albedo = mix(albedo, sand_c, beach);
-        albedo = mix(albedo, wet_sand, wet * beach);
-        if (wet * beach > 0.3) { rough = 0.35; }
+        let rocky = smoothstep(0.44, 0.66, slope + (macro2 - 0.5) * 0.15);
+        let nscale = 1.0 - smoothstep(30.0, 160.0, dist);
+        // lawn
+        // layer weights first, so layers with no weight are never sampled
+        let wf0 = clamp(m.a * 0.95, 0.0, 1.0);
+        let wd0 = clamp(smoothstep(0.3, 0.46, slope) * 0.5 + smoothstep(0.62, 0.8, fbm2(xz * 0.09 + 5.0, 3)) * 0.35 * (1.0 - wf0), 0.0, 1.0);
+        var gm: GS;
+        // lawn
+        let open = rocky < 0.98;
+        if (wf0 < 0.99 && open) {
+            let lw = land_layer(0, 0, p, n, 1.6, gx, gy, 0.0);
+            let lmean = lawn_mean();
+            let tone = grass_tone(xz);
+            var grass_c = lw.alb / max(lmean, vec3f(0.01)) * tone;
+            // broad luminance breakup (thin / thick sward, soil showing) so the
+            // middle distance is not a flat colour once the blades mip out
+            let br = land_tex(1, 2, p, n, 9.5, 1.1, vec2f(0.3, 0.8), gx, gy);
+            let br2 = land_tex(0, 0, p, n, 6.1, 2.7, vec2f(0.6, 0.1), gx, gy);
+            let brk = clamp(luminance(br.alb) / ROCK_L2, 0.55, 1.5) * clamp(luminance(br2.alb) / max(luminance(lmean), 0.01), 0.6, 1.4);
+            grass_c *= mix(1.0, brk, 0.55 + 0.3 * (1.0 - nscale));
+            // keep some of the painted hue (yellow tips, straw) in the near field
+            grass_c = mix(grass_c, lw.alb * luminance(tone) / max(luminance(lmean), 0.01), 0.25);
+            gm = lw;
+            albedo = grass_c;
+        }
+        // forest floor: the photoscan litter, darker and browner in the tropics
+        if (wf0 > 0.01 && open) {
+            let fl = land_layer(1, 2, p, n, 2.4, gx, gy, 1.7);
+            let forest_c = fl.alb * vec3f(0.62, 0.52, 0.40) * (0.8 + 0.3 * macro2);
+            var wf = wf0;
+            if (wf0 < 0.99) {
+                wf = smoothstep(0.0, 1.0, clamp(wf + (fl.h - gm.h) * 0.6 * wf * (1.0 - wf) * 4.0, 0.0, 1.0));
+                gm = gs_mix(gm, fl, wf);
+                albedo = mix(albedo, forest_c, wf);
+            } else {
+                gm = fl;
+                albedo = forest_c;
+            }
+        }
+        // bare earth: litter scan desaturated toward red-brown laterite (also paths)
+        let path = clamp(m.b, 0.0, 1.0);
+        var dirt_c = vec3f(0.3, 0.22, 0.15);
+        if ((wd0 > 0.01 && open) || path > 0.01) {
+            let fd = land_layer(1, 2, p * 1.3 + 17.0, n, 2.0, gx * 1.3, gy * 1.3, 3.1);
+            dirt_c = mix(vec3f(luminance(fd.alb)), fd.alb, 0.3) * vec3f(1.25, 0.92, 0.66) * (0.85 + 0.3 * micro);
+            let wd2 = smoothstep(0.0, 1.0, clamp(wd0 + (fd.h - gm.h) * 0.5 * wd0 * (1.0 - wd0) * 4.0, 0.0, 1.0));
+            albedo = mix(albedo, dirt_c, wd2);
+            gm = gs_mix(gm, fd, wd2);
+        }
+        // sand
+        var bb = 0.0;
+        if (beach > 0.01 && open) {
+            let sd = land_layer(0, 1, p, n, 1.2, gx, gy, 0.4);
+            let sand_tex = sd.alb * (0.92 + 0.16 * macro2);
+            let wet_sand_c = sand_tex * vec3f(0.45, 0.42, 0.38);
+            bb = smoothstep(0.0, 1.0, clamp(beach + (sd.h - gm.h) * 0.6 * beach * (1.0 - beach) * 4.0, 0.0, 1.0));
+            albedo = mix(albedo, mix(sand_tex, wet_sand_c, wet), bb);
+            gm = gs_mix(gm, sd, bb);
+        }
+        nn = normalize(n + gm.dn * 0.9 * nscale);
+        ao = mix(1.0, mix(0.55, 1.0, gm.h), nscale * 0.8 + 0.2);
+        rough = mix(0.97, gm.rough, 0.3);
+        spec = mix(0.25, 0.5, bb);
+        if (wet * bb > 0.3) { rough = mix(rough, 0.3, wet); spec = 0.6; }
+        // a sward is a volume of blades, not a sheet: bend the shading normal
+        // toward the viewer and the sky (kills the grazing Fresnel sheen of a
+        // smooth surface; blades on a shaded bank still see the sky dome)
+        let veg = (1.0 - bb * wet) * (1.0 - rocky);
+        nn = normalize(nn + normalize(v + vec3f(0.0, 1.0, 0.0)) * 0.3 * veg);
         // cliff rock: the photoscan rock surface on rocky slopes
         if (rocky > 0.02) {
             let rs = rock_surface(p, n, vec3f(0.30, 0.295, 0.28), 1.0, 0.0, 3.0, dist, gx, gy);
@@ -274,19 +470,19 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
             nn = normalize(mix(nn, rs.n, rocky));
             rough = mix(rough, rs.rough, rocky);
             ao = mix(ao, rs.ao, rocky);
+            spec = mix(spec, 0.5, rocky);
         }
-        // painted paths
-        let path = clamp(m.b, 0.0, 1.0);
-        albedo = mix(albedo, dirt * vec3f(1.1, 1.0, 0.9), path);
+        // painted paths: packed earth
+        albedo = mix(albedo, dirt_c * vec3f(1.15, 1.05, 0.95), path);
         // road shoulders (gravel)
-        albedo = mix(albedo, vec3f(0.22, 0.2, 0.18) * (0.8 + 0.4 * micro), clamp(m.r, 0.0, 1.0));
+        albedo = mix(albedo, vec3f(0.22, 0.2, 0.18) * (0.8 + 0.4 * micro) * (0.7 + 0.6 * gm.h), clamp(m.r, 0.0, 1.0));
         // cobbles
         if (m.g > 0.01) {
             let cb = cobble(xz);
             let stone = mix(vec3f(0.42, 0.37, 0.30), vec3f(0.62, 0.56, 0.47), cb.y) * (0.85 + 0.3 * micro);
             let c = mix(vec3f(0.16, 0.14, 0.11), stone, cb.x);
             albedo = mix(albedo, c, m.g);
-            nn = normalize(mix(nn, normalize(n + vec3f(0.0, 0.0, 0.0)), m.g));
+            nn = normalize(mix(nn, n, m.g));
             ao = mix(ao, 0.75 + 0.25 * cb.x, m.g);
             rough = mix(rough, 0.7, m.g);
         }
@@ -368,7 +564,126 @@ fn animate(i: VIn) -> vec3f {
     return lp;
 }
 
+
+// ------------------------------------------------------------ groundcover
+// Camera-local GPU groundcover (vegetation::GROUNDCOVER, mat 24): each clump
+// root wraps toroidally around the camera, snaps to a world spot (stable
+// hash), sits on the terrain mesh, is filtered by the land masks and fades
+// by distance. Radii match vegetation::groundcover_patches.
+const GC_NEAR_R: f32 = 11.0;
+const GC_MID_R: f32 = 46.0;
+
+fn gc_hide(root: vec2f) -> vec3f {
+    return vec3f(root.x, -500.0, root.y);
+}
+
+fn groundcover(i: VIn) -> VOut {
+    var o: VOut;
+    let P = i.color.a;
+    let R = P * 0.5;
+    let code = i.normal.y;
+    let ring = floor(code / 8.0 + 0.01);
+    let kind = code - ring * 8.0;
+    let cam = g.cam_pos.xz;
+    let t = g.cam_pos.w;
+    let tile = round((cam - i.normal.xz) / P);
+    var root = i.normal.xz + tile * P;
+    let hs = hash22(root * 0.731 + vec2f(17.3, 5.1));
+    let h3 = hash12(root * 1.37 + vec2f(3.7, 9.1));
+    root += (hs - 0.5) * 0.15;
+    let d = distance(root, cam);
+    var fade = 1.0 - smoothstep(R * 0.7, R * 0.97, d);
+    if (ring > 0.5 && ring < 1.5) {
+        fade *= smoothstep(GC_NEAR_R * 0.7, GC_NEAR_R * 0.97, d);
+    } else if (ring > 2.5) {
+        fade *= smoothstep(GC_MID_R * 0.7, GC_MID_R * 0.97, d);
+    }
+    let h = terrain_mesh_h(root);
+    let m = masks_at(root);
+    let tn = terrain_n(root);
+    let slope = 1.0 - tn.y;
+    // open land only: no roads, paving, paths, cliffs, beach sand or water channels
+    var dens = (1.0 - smoothstep(0.05, 0.25, m.r)) * (1.0 - smoothstep(0.03, 0.15, m.g)) * step(0.6, h);
+    let hn = (terrain_mesh_h(root + vec2f(4.0, 0.0)) + terrain_mesh_h(root - vec2f(4.0, 0.0)) + terrain_mesh_h(root + vec2f(0.0, 4.0)) + terrain_mesh_h(root - vec2f(0.0, 4.0))) * 0.25;
+    dens *= 1.0 - smoothstep(0.2, 0.6, hn - h);
+    // the terrain's own sand mask (fs_terrain `beach`), plus a margin
+    let mac2 = fbm2(root * 0.07 + 3.0, 3);
+    let beach = smoothstep(0.02, 0.3, (1.0 - smoothstep(1.4, 3.2, h + (mac2 - 0.5) * 0.8)) * (1.0 - smoothstep(0.25, 0.45, slope)) + (1.0 - smoothstep(1.0, 2.0, h)));
+    let rocky = smoothstep(0.38, 0.58, slope);
+    let tall = smoothstep(0.5, 0.78, fbm2(root * 0.035 + 7.0, 3)) * (1.0 - smoothstep(0.1, 0.4, m.b));
+    var cell = i.aux;
+    var hscale = 1.0;
+    var wscale = 1.0;
+    if (kind < 0.5) {
+        dens *= (1.0 - smoothstep(0.1, 0.45, m.b)) * (1.0 - rocky) * (1.0 - beach) * mix(1.0, 0.35, smoothstep(0.3, 0.8, m.a));
+        dens *= smoothstep(0.08, 0.3, vnoise(root * 0.21 + 3.0) + 0.2);
+        hscale = mix(0.22, 0.62, tall) * (0.7 + 0.6 * hs.x) * select(1.0, 1.35, ring > 2.5);
+        if (h3 < tall * 0.8) { cell = 17.0; }
+        wscale = 0.8 + 0.4 * hs.y;
+    } else if (kind < 1.5) {
+        let forest = smoothstep(0.35, 0.7, m.a);
+        dens *= (1.0 - smoothstep(0.1, 0.45, m.b)) * (1.0 - rocky) * (1.0 - beach) * (0.55 + 0.45 * forest);
+        if (forest > 0.5) {
+            cell = 5.0; // ferns under the canopy
+            hscale = 0.6 + 0.5 * hs.x;
+            wscale = hscale * 1.4;
+        } else {
+            // flower drifts in the meadows
+            if (cell > 17.5 && cell < 18.5) { dens *= smoothstep(0.45, 0.7, vnoise(root * 0.08 + 11.0)); }
+            hscale = mix(0.3, 0.55, tall) * (0.8 + 0.4 * hs.x);
+            wscale = 0.8 + 0.4 * hs.y;
+        }
+    } else if (kind < 2.5) {
+        // fallen leaves under the canopy and along forest edges
+        dens *= (smoothstep(0.1, 0.6, m.a) * 1.2 + 0.12 * (1.0 - beach)) * (1.0 - smoothstep(0.3, 0.5, slope));
+        wscale = 0.8 + 0.5 * hs.x;
+    } else {
+        // pebbles on paths, shoulders, slopes and the upper beach
+        dens *= clamp(m.b * 1.5 + m.r + smoothstep(0.2, 0.35, slope) + beach * 0.25 * step(1.0, h) + 0.08, 0.0, 1.0) * (1.0 - smoothstep(0.42, 0.6, slope));
+        wscale = 0.7 + 0.6 * hs.x;
+    }
+    fade *= step(h3, dens);
+    var wp: vec3f;
+    var nrm = tn;
+    if (fade < 0.02) {
+        wp = gc_hide(root);
+    } else {
+        let a = hs.x * 37.0 + hs.y * 11.0;
+        let rr = rot2(a);
+        var off = i.pos;
+        let oxz = rr * off.xz * wscale * select(sqrt(fade), 1.0, kind > 1.5);
+        if (kind < 1.5) {
+            let hh = off.y * hscale * fade;
+            // wind: gusting lean, stronger at the tips (Hyper flora)
+            let gust = sin(dot(root, vec2f(0.67, -0.29)) * 0.35 + t * 1.53);
+            let bend = sin(dot(root, vec2f(-1.57, 0.44)) + t * 2.65 + gust * 0.8);
+            let sway = vec2f(0.18, -0.075) * (0.6 * gust + 0.4 * bend + 0.5) * i.wind * hscale * 1.6 * g.params.w;
+            wp = vec3f(root.x + oxz.x + sway.x, h - 0.04 + hh, root.y + oxz.y + sway.y);
+            // dome normal: blades fan out of the clump, mostly facing up
+            nrm = normalize(vec3f(oxz.x, 0.0, oxz.y) * 2.2 + tn * 1.0);
+        } else {
+            let q = root + oxz;
+            wp = vec3f(q.x, terrain_mesh_h(q) + 0.025 + (kind - 2.0) * 0.01, q.y);
+        }
+    }
+    o.world = wp;
+    o.pos = g.view_proj * vec4f(wp, 1.0);
+    o.normal = nrm;
+    o.uv = i.uv;
+    var tone = i.color.rgb;
+    if (kind < 0.5) { tone = grass_tone(root) * i.color.rgb; }
+    o.color = vec4f(tone, 1.0);
+    o.mat = 24u;
+    o.aux = cell;
+    o.ao = i.ao;
+    o.local = vec3f(kind, ring, h3);
+    return o;
+}
+
 fn transform(i: VIn) -> VOut {
+    if (i.mat == 24u) {
+        return groundcover(i);
+    }
     let model = mat4x4f(i.m0, i.m1, i.m2, i.m3);
     let nmat = mat3x3f(i.n0.xyz, i.n1.xyz, i.n2.xyz);
     var wp = (model * vec4f(animate(i), 1.0)).xyz;
@@ -422,12 +737,19 @@ fn vs_object_shadow(i: VIn) -> SOut {
     return s;
 }
 
+// interleaved gradient noise (screen-space dither)
+fn ign(px: vec2f) -> f32 {
+    return fract(52.9829189 * fract(dot(px, vec2f(0.06711056, 0.00583715))));
+}
+
+const ATLAS_ROWS: f32 = 6.0; // vegetation::ATLAS_ROWS
+
 fn atlas_uv(uv: vec2f, cell: f32) -> vec2f {
     let c = u32(cell + 0.5);
     let cx = f32(c % 4u);
     let cy = f32(c / 4u);
     let inner = clamp(uv, vec2f(0.03), vec2f(0.97));
-    return (vec2f(cx, cy) + inner) * 0.25;
+    return (vec2f(cx, cy) + inner) / vec2f(4.0, ATLAS_ROWS);
 }
 
 @fragment
@@ -454,7 +776,7 @@ fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     let gy = dpdy(p);
     let v = normalize(g.cam_pos.xyz - p);
     var n = normalize(i.normal);
-    if (!ff && i.mat != 9u) { n = -n; }
+    if (!ff && i.mat != 9u && i.mat != 24u) { n = -n; }
     let dist = length(g.cam_pos.xyz - p);
     let base = i.color.rgb;
     let uv = i.uv;
@@ -624,29 +946,102 @@ fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
             s.rough = 0.8;
         }
         case 9u: { // foliage
-            let t = textureSample(t_atlas, s_linear, atlas_uv(uv, i.aux));
-            if (t.a < 0.5) { discard; }
-            s.albedo = t.rgb * base * 1.35;
-            // waxy but not mirror-like: a thin sheen only at grazing angles
-            s.rough = 0.62;
-            s.spec = 0.3;
-            s.transl = 1.6;
-            // leaves facing away from the sun still get skylight through the crown
-            s.ao = mix(0.55, 1.0, i.ao);
+            let auv = atlas_uv(uv, i.aux);
+            let t = textureSample(t_atlas, s_linear, auv);
+            // relax the cut as the footprint grows (coverage-preserving mips keep
+            // the silhouette) and dither the edge band: alpha-to-coverage-like
+            let fw = max(length(dpdx(auv)), length(dpdy(auv))) * 2048.0;
+            let thr = mix(0.5, 0.36, smoothstep(1.0, 8.0, fw)) + (ign(i.pos.xy) - 0.5) * 0.16;
+            if (t.a < thr) { discard; }
+            var c = t.rgb * base;
+            // natural hue variety across a crown and between trees, less saturated
+            let hv = vnoise3(p * 0.35) - 0.5;
+            c *= vec3f(1.0 + hv * 0.25, 1.0, 1.0 - hv * 0.35);
+            c = mix(vec3f(luminance(c)), c, 0.74);
+            s.albedo = c * vec3f(1.15, 1.12, 0.92);
+            // leaf-scale normal flicker from the painted texture
+            let fl = vec3f(t.g - t.r, t.r + t.g - 0.3, t.b - t.g) * 2.0 + (hash22(floor(p.xz * 4.0) + floor(p.y * 4.0)).xyx - 0.5) * 0.6;
+            s.n = normalize(n + fl * 0.2);
+            // waxy but matte at canopy scale: a dark crown must not mirror the sky
+            s.rough = 0.8;
+            s.spec = 0.1;
+            s.transl = 0.9;
+            // crown self-occlusion: deep interior leaves get little skylight
+            s.ao = mix(0.3, 1.0, pow(clamp(i.ao, 0.0, 1.0), 1.2));
             if (p.y < -0.3) { s.transl = 0.4; }
         }
-        case 10u: { // bark
-            var c = base;
-            if (i.aux > 0.5 && i.aux < 1.5) {
-                let ring = smoothstep(0.0, 0.15, fract(uv.y / 0.12)) * 0.4 + 0.6;
-                c *= ring * (0.85 + 0.3 * vnoise(uv * vec2f(20.0, 3.0)));
+        case 24u: { // camera-local groundcover (grass, plants, litter, pebbles)
+            let kind = i.local.x;
+            let auv = atlas_uv(uv, i.aux);
+            let t = textureSample(t_atlas, s_linear, auv);
+            let fw = max(length(dpdx(auv)), length(dpdy(auv))) * 2048.0;
+            let thr = mix(0.5, 0.33, smoothstep(1.0, 8.0, fw)) + (ign(i.pos.xy) - 0.5) * 0.14;
+            if (t.a < thr) { discard; }
+            let hf = clamp(i.ao, 0.0, 1.0);
+            if (kind < 0.5) {
+                // blades take the terrain's macro grass tone so the lawn melts into the ground
+                let mean = textureSampleLevel(t_atlas, s_linear, atlas_uv(vec2f(0.5), i.aux), 5.0).rgb;
+                let tl = luminance(t.rgb) / max(luminance(mean), 0.01);
+                let hue = t.rgb / max(mean, vec3f(0.01));
+                s.albedo = base * mix(vec3f(tl), hue, 0.45) * 1.05;
+                s.n = normalize(n * 0.5 + vec3f(0.0, 0.8, 0.0));
+                // distant rings: the card stands for many blades, less self-shadowing
+                s.ao = mix(0.32, 1.0, pow(hf, 0.7));
+                // far away a card stands for many blades: only the dense dark base
+                // survives the mips, so shade it as the sward's mean instead
+                let farb = smoothstep(14.0, 40.0, dist);
+                s.albedo = mix(s.albedo, base * mix(vec3f(1.0), hue, 0.3), farb);
+                s.ao = mix(s.ao, 0.8 + 0.2 * hf, farb);
+                s.transl = 0.8;
+                s.rough = 0.85;
+                s.spec = 0.08;
+            } else if (kind < 1.5) {
+                s.albedo = t.rgb * base * 0.95;
+                s.n = normalize(n * 0.6 + vec3f(0.0, 0.6, 0.0));
+                s.ao = mix(0.4, 1.0, hf);
+                s.transl = 0.8;
+                s.rough = 0.6;
+                s.spec = 0.35;
             } else {
-                let furrow = vnoise(vec2f(uv.x * 18.0, uv.y * 1.2)) * 0.6 + vnoise(vec2f(uv.x * 50.0, uv.y * 4.0)) * 0.4;
-                c *= 0.6 + 0.6 * furrow;
-                s.n = normalize(n + (furrow - 0.5) * 0.3 * vec3f(1.0, 0.0, 1.0));
+                s.albedo = t.rgb * base * 0.9;
+                s.n = n;
+                s.ao = 0.8;
+                s.rough = 0.85;
+                s.spec = 0.3;
+            }
+        }
+        case 10u: { // bark: CC0 bark_willow scan (groundtex layer 2) over the procedural styles
+            var c = base;
+            let buv = vec2f(uv.x * 2.0, uv.y / 1.3);
+            let bdu = dpdx(buv);
+            let bdv = dpdy(buv);
+            let ba = textureSampleGrad(t_ground_alb, s_repeat, buv, 2, bdu, bdv).rgb;
+            let bd = textureSampleGrad(t_ground_dat, s_repeat, buv, 2, bdu, bdv);
+            let bmean = textureSampleLevel(t_ground_alb, s_repeat, vec2f(0.5), 2, 12.0).rgb;
+            let bl = luminance(ba) / max(luminance(bmean), 0.01);
+            let tng = normalize(cross(vec3f(0.0, 1.0, 0.0), n) + vec3f(1e-4, 0.0, 0.0));
+            let btg = normalize(cross(n, tng));
+            let bt = bd.xy * 2.0 - 1.0;
+            let close = 1.0 - smoothstep(15.0, 60.0, dist);
+            if (i.aux > 0.5 && i.aux < 1.5) {
+                // palm: leaf-scar rings on a fibrous grey trunk
+                let ring = smoothstep(0.0, 0.15, fract(uv.y / 0.12)) * 0.4 + 0.6;
+                c *= ring * mix(1.0, clamp(bl, 0.6, 1.4), 0.6);
+                s.n = normalize(n + (tng * bt.x + btg * bt.y) * 0.4 * close);
+            } else if (i.aux > 3.5) {
+                c *= 0.9 + 0.2 * vnoise(uv * vec2f(8.0, 2.0));
+            } else {
+                // furrowed / plated / olive: the scan's own relief and tone
+                c *= clamp(mix(vec3f(bl), ba / max(bmean, vec3f(0.01)), 0.35), vec3f(0.35), vec3f(1.7));
+                s.n = normalize(n + (tng * bt.x + btg * bt.y) * 0.9 * close);
+                s.ao *= mix(1.0, bd.w, 0.8);
+                // moss on the shaded lower trunk
+                let moss = (1.0 - smoothstep(0.3, 2.5, uv.y)) * smoothstep(0.4, 0.7, vnoise(uv * vec2f(6.0, 1.5)));
+                c = mix(c, vec3f(0.07, 0.10, 0.035), moss * 0.6);
             }
             s.albedo = c;
             s.rough = 0.9;
+            s.spec = 0.4;
             s.albedo = mix(s.albedo, vec3f(0.05, 0.07, 0.03), smoothstep(0.5, -0.3, p.y) * 0.7);
         }
         case 11u: { // emissive
@@ -719,6 +1114,14 @@ fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
         sh = shadow_at(p, n) * cloud_shadow(p);
     }
     var col = shade(s, p, v, sh);
+    if ((i.mat == 9u || i.mat == 24u) && p.y > -0.3) {
+        // thin-leaf subsurface: warm-green light through leaves facing away
+        // from the sun, strongest looking toward it (forward scattering)
+        let l = sun_dir();
+        let fwd = pow(clamp(dot(-v, l), 0.0, 1.0), 4.0);
+        let thru = clamp(-dot(s.n, l), 0.0, 1.0) * 0.35 + fwd * 0.9;
+        col += s.albedo * vec3f(1.05, 1.15, 0.45) * sun_radiance() * sh * thru * s.ao * 0.5;
+    }
     if (p.y < 0.0 && i.mat != 11u) {
         // underwater objects get caustics too
         let c = caustic(p.xz, g.cam_pos.w);

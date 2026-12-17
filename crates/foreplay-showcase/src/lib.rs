@@ -17,5 +17,6 @@ pub mod town;
 pub mod vegetation;
 pub mod render;
 pub mod rocktex;
+pub mod groundtex;
 pub mod scene;
 pub mod views;

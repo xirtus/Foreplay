@@ -1,0 +1,393 @@
+//! Land-surface texture set for the terrain and the trees: a painted tropical
+//! lawn, beach sand and the CC0 `bark_willow` scan (Poly Haven, see
+//! `templates/coastal-materials/attribution.json`).
+//!
+//! * Layer 0, lawn: a top-down canopy of ~70k tapered grass blades painted
+//!   onto a wrapping canvas in height order (lower blades are darker and
+//!   occluded), over a thatch / soil underlayer, with the engine's
+//!   `ProceduralPbrAtlas` CoastalGrass layer as clump-scale modulation. The
+//!   blade heights give the normal map and the cavity AO.
+//! * Layer 1, sand: the engine `ProceduralPbrAtlas` Sand layer (wind ripples)
+//!   upsampled, plus painted grains: quartz, dark mineral specks and shell
+//!   grit, so it reads at the scale of a footprint.
+//! * Layer 2, bark: `bark_willow` (diffuse, GL normal, roughness).
+//!
+//! Same packing as `rocktex`: albedo sRGB rgb (a = 1); data rg = GL normal xy
+//! (0..1), b = roughness, a = AO / relative height.
+
+use crate::mesh::Rng;
+use foreplay_render::pbr_material_atlas::{PbrAtlasLayer, ProceduralPbrAtlas};
+use image::{Rgba, RgbaImage};
+
+pub const SIZE: u32 = 1024;
+pub const LAYERS: u32 = 3;
+
+#[derive(Debug)]
+pub struct GroundTextures {
+    pub albedo: Vec<RgbaImage>,
+    pub data: Vec<RgbaImage>,
+}
+
+fn srgb_to_lin(v: f32) -> f32 {
+    v.max(0.0).powf(2.2)
+}
+fn lin_to_u8(v: f32) -> u8 {
+    (v.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8
+}
+
+/// Bilinear sample of a packed RGBA8 square image at wrapping uv.
+fn sample_wrap(px: &[u8], res: u32, u: f32, v: f32, ch: usize) -> f32 {
+    let x = u * res as f32 - 0.5;
+    let y = v * res as f32 - 0.5;
+    let (x0, y0) = (x.floor(), y.floor());
+    let (tx, ty) = (x - x0, y - y0);
+    let r = res as i32;
+    let at = |i: i32, j: i32| px[((j.rem_euclid(r) * r + i.rem_euclid(r)) as usize) * 4 + ch] as f32 / 255.0;
+    let (i, j) = (x0 as i32, y0 as i32);
+    let a = at(i, j) * (1.0 - tx) + at(i + 1, j) * tx;
+    let b = at(i, j + 1) * (1.0 - tx) + at(i + 1, j + 1) * tx;
+    a * (1.0 - ty) + b * ty
+}
+
+fn blur_wrap(v: &[f32], n: usize, r: i32) -> Vec<f32> {
+    let mut tmp = vec![0.0f32; n * n];
+    let mut out = vec![0.0f32; n * n];
+    let w = (2 * r + 1) as f32;
+    for y in 0..n {
+        let row = &v[y * n..(y + 1) * n];
+        let mut s: f32 = (-r..=r).map(|d| row[d.rem_euclid(n as i32) as usize]).sum();
+        for x in 0..n {
+            tmp[y * n + x] = s / w;
+            s += row[(x as i32 + r + 1).rem_euclid(n as i32) as usize] - row[(x as i32 - r).rem_euclid(n as i32) as usize];
+        }
+    }
+    for x in 0..n {
+        let mut s: f32 = (-r..=r).map(|d| tmp[d.rem_euclid(n as i32) as usize * n + x]).sum();
+        for y in 0..n {
+            out[y * n + x] = s / w;
+            s += tmp[(y as i32 + r + 1).rem_euclid(n as i32) as usize * n + x] - tmp[(y as i32 - r).rem_euclid(n as i32) as usize * n + x];
+        }
+    }
+    out
+}
+
+/// Periodic value noise on an n x n lattice over the unit tile.
+fn pnoise(u: f32, v: f32, n: i32, seed: u32) -> f32 {
+    let h = |i: i32, j: i32| {
+        let mut x = (i.rem_euclid(n) as u32).wrapping_mul(0x8da6_b343) ^ (j.rem_euclid(n) as u32).wrapping_mul(0xd816_3841) ^ seed.wrapping_mul(0x9e37_79b9);
+        x ^= x >> 15;
+        x = x.wrapping_mul(0x2c1b_3c6d);
+        x ^= x >> 12;
+        (x & 0xffff) as f32 / 65535.0
+    };
+    let x = u * n as f32;
+    let y = v * n as f32;
+    let (i, j) = (x.floor() as i32, y.floor() as i32);
+    let (tx, ty) = (x - x.floor(), y - y.floor());
+    let (sx, sy) = (tx * tx * (3.0 - 2.0 * tx), ty * ty * (3.0 - 2.0 * ty));
+    let a = h(i, j) + (h(i + 1, j) - h(i, j)) * sx;
+    let b = h(i, j + 1) + (h(i + 1, j + 1) - h(i, j + 1)) * sx;
+    a + (b - a) * sy
+}
+
+/// Wrapping canvas with colour (linear), height and a "z-buffer" so blades
+/// painted later but lower do not cover higher ones.
+struct Canvas {
+    n: usize,
+    col: Vec<[f32; 3]>,
+    hgt: Vec<f32>,
+}
+
+impl Canvas {
+    fn new(n: usize) -> Self {
+        Self { n, col: vec![[0.0; 3]; n * n], hgt: vec![0.0; n * n] }
+    }
+
+    /// A tapered blade from `p` along `d` (unit) of length `len` px and base
+    /// width `w` px; height rises from `h0` at the base to `h1` at the tip.
+    #[allow(clippy::too_many_arguments)]
+    fn blade(&mut self, p: [f32; 2], d: [f32; 2], curve: f32, len: f32, w: f32, h0: f32, h1: f32, base: [f32; 3], tip: [f32; 3], seed: u32) {
+        let n = self.n as i32;
+        let r = len + w + 2.0;
+        let (x0, x1) = ((p[0] - r).floor() as i32, (p[0] + r).ceil() as i32);
+        let (y0, y1) = ((p[1] - r).floor() as i32, (p[1] + r).ceil() as i32);
+        let perp = [-d[1], d[0]];
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let q = [x as f32 + 0.5 - p[0], y as f32 + 0.5 - p[1]];
+                let s = (q[0] * d[0] + q[1] * d[1]) / len;
+                if !(0.0..=1.0).contains(&s) {
+                    continue;
+                }
+                // bend: the centre line drifts sideways quadratically
+                let lat = q[0] * perp[0] + q[1] * perp[1] - curve * s * s * len;
+                let half = w * 0.5 * (1.0 - s.powf(1.4)).max(0.04);
+                let a = lat.abs();
+                if a > half + 0.5 {
+                    continue;
+                }
+                let cov = (half + 0.5 - a).clamp(0.0, 1.0);
+                let h = h0 + (h1 - h0) * s;
+                let k = (y.rem_euclid(n) * n + x.rem_euclid(n)) as usize;
+                if h < self.hgt[k] - 0.02 {
+                    continue;
+                }
+                // midrib ridge, light/dark halves, faint streaks
+                let across = lat / half.max(0.3);
+                let rib = 1.0 - 0.18 * (1.0 - (across.abs() * 3.0).min(1.0));
+                let side = if across > 0.0 { 1.06 } else { 0.92 };
+                let streak = 0.94 + 0.12 * ((s * 37.0 + seed as f32 * 0.13).sin() * 0.5 + 0.5);
+                let t = s.powf(1.5);
+                let c = [base[0] + (tip[0] - base[0]) * t, base[1] + (tip[1] - base[1]) * t, base[2] + (tip[2] - base[2]) * t];
+                let kk = rib * side * streak;
+                for ch in 0..3 {
+                    self.col[k][ch] = self.col[k][ch] * (1.0 - cov) + c[ch] * kk * cov;
+                }
+                // the blade is a thin ridge: round its cross-section into the height
+                let hh = h + 0.012 * (1.0 - across * across).max(0.0);
+                self.hgt[k] = self.hgt[k] * (1.0 - cov) + hh.max(self.hgt[k]) * cov;
+            }
+        }
+    }
+
+    fn disc(&mut self, p: [f32; 2], r: f32, h: f32, col: [f32; 3]) {
+        let n = self.n as i32;
+        for y in (p[1] - r - 1.0).floor() as i32..=(p[1] + r + 1.0).ceil() as i32 {
+            for x in (p[0] - r - 1.0).floor() as i32..=(p[0] + r + 1.0).ceil() as i32 {
+                let dx = x as f32 + 0.5 - p[0];
+                let dy = y as f32 + 0.5 - p[1];
+                let d = (dx * dx + dy * dy).sqrt();
+                let cov = (r + 0.5 - d).clamp(0.0, 1.0);
+                if cov <= 0.0 {
+                    continue;
+                }
+                let k = (y.rem_euclid(n) * n + x.rem_euclid(n)) as usize;
+                let dome = (1.0 - (d / r.max(0.5)).powi(2)).max(0.0).sqrt();
+                let hh = h + dome * r * 0.004;
+                if hh < self.hgt[k] {
+                    continue;
+                }
+                let shade = 0.8 + 0.3 * dome - 0.15 * (dx + dy) / r.max(0.5) * 0.5;
+                for ch in 0..3 {
+                    self.col[k][ch] = self.col[k][ch] * (1.0 - cov) + col[ch] * shade * cov;
+                }
+                self.hgt[k] = self.hgt[k] * (1.0 - cov) + hh * cov;
+            }
+        }
+    }
+
+    /// Pack: albedo sRGB, data = normal xy from the height field (strength
+    /// `ns`), roughness from `rough(k)`, AO from the local cavity.
+    fn pack(&self, ns: f32, rough: impl Fn(usize) -> f32, ao_k: f32) -> (RgbaImage, RgbaImage) {
+        let n = self.n;
+        let blur = blur_wrap(&self.hgt, n, 6);
+        let mut alb = RgbaImage::new(n as u32, n as u32);
+        let mut dat = RgbaImage::new(n as u32, n as u32);
+        for y in 0..n {
+            for x in 0..n {
+                let k = y * n + x;
+                let at = |i: isize, j: isize| self.hgt[((y as isize + j).rem_euclid(n as isize) as usize) * n + (x as isize + i).rem_euclid(n as isize) as usize];
+                let dx = (at(1, 0) - at(-1, 0)) * ns;
+                let dy = (at(0, 1) - at(0, -1)) * ns;
+                // GL convention: +y is up the image (v decreasing)
+                let (nx, ny, nz) = (-dx, dy, 1.0f32);
+                let l = (nx * nx + ny * ny + nz * nz).sqrt();
+                let ao = (1.0 + (self.hgt[k] - blur[k]) * ao_k).clamp(0.35, 1.0);
+                let c = self.col[k];
+                alb.put_pixel(x as u32, y as u32, Rgba([lin_to_u8(c[0]), lin_to_u8(c[1]), lin_to_u8(c[2]), 255]));
+                dat.put_pixel(
+                    x as u32,
+                    y as u32,
+                    Rgba([((nx / l * 0.5 + 0.5) * 255.0) as u8, ((ny / l * 0.5 + 0.5) * 255.0) as u8, (rough(k).clamp(0.0, 1.0) * 255.0) as u8, (ao * 255.0) as u8]),
+                );
+            }
+        }
+        (alb, dat)
+    }
+}
+
+fn lin(c: [u8; 3]) -> [f32; 3] {
+    [srgb_to_lin(c[0] as f32 / 255.0), srgb_to_lin(c[1] as f32 / 255.0), srgb_to_lin(c[2] as f32 / 255.0)]
+}
+
+fn jitter(c: [f32; 3], rng: &mut Rng, v: f32, hue: f32) -> [f32; 3] {
+    let k = 1.0 + rng.range(-v, v);
+    let h = rng.range(-hue, hue);
+    [c[0] * k * (1.0 + h), c[1] * k, c[2] * k * (1.0 - h)]
+}
+
+/// Tropical lawn (carpet / Bermuda grass), one tile = 1.6 m.
+fn paint_lawn(atlas: &ProceduralPbrAtlas) -> (RgbaImage, RgbaImage) {
+    let n = SIZE as usize;
+    let mut cv = Canvas::new(n);
+    let grass = atlas.layer(PbrAtlasLayer::CoastalGrass);
+    let gres = atlas.resolution;
+    // underlayer: soil and thatch, mottled
+    let soil = lin([74, 60, 40]);
+    let thatch = lin([120, 104, 66]);
+    for y in 0..n {
+        for x in 0..n {
+            let (u, v) = (x as f32 / n as f32, y as f32 / n as f32);
+            let m = pnoise(u, v, 24, 11) * 0.6 + pnoise(u, v, 96, 12) * 0.4;
+            let k = y * n + x;
+            for ch in 0..3 {
+                cv.col[k][ch] = soil[ch] + (thatch[ch] - soil[ch]) * m;
+            }
+            cv.hgt[k] = m * 0.05;
+        }
+    }
+    let mut rng = Rng::new(0x1a_57);
+    // grass palette (sRGB): olive-green tropical lawn, not saturated
+    let greens = [lin([78, 104, 40]), lin([92, 118, 46]), lin([66, 94, 38]), lin([104, 122, 52]), lin([84, 112, 54])];
+    let yellow = lin([150, 146, 78]);
+    let straw = lin([158, 136, 90]);
+    let dark = lin([38, 58, 26]);
+    let total = 72_000;
+    // height order: paint low blades first
+    let mut blades: Vec<(f32, [f32; 2])> = (0..total).map(|_| (rng.f(), [rng.f() * n as f32, rng.f() * n as f32])).collect();
+    blades.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    for (layer, p) in blades {
+        let (u, v) = (p[0] / n as f32, p[1] / n as f32);
+        // clump modulation from the engine CoastalGrass layer + a dry patch field
+        let clump = sample_wrap(&grass.rma_rgba8, gres, u, v, 3);
+        let dry = pnoise(u, v, 6, 21);
+        if rng.f() > 0.55 + 0.6 * clump {
+            continue;
+        }
+        let a = rng.f() * std::f32::consts::TAU;
+        let d = [a.cos(), a.sin()];
+        let len = rng.range(14.0, 46.0) * (0.7 + 0.5 * layer);
+        let w = rng.range(2.2, 4.6);
+        let is_straw = rng.f() < 0.05 + 0.18 * (dry - 0.4).max(0.0) * 2.0;
+        let g = *rng.pick(&greens);
+        let shade = 0.55 + 0.6 * layer; // deeper blades are in the canopy's shadow
+        let base = if is_straw { jitter(straw, &mut rng, 0.15, 0.05) } else { jitter([g[0] * 0.7, g[1] * 0.72, g[2] * 0.7], &mut rng, 0.12, 0.08) };
+        let mut tip = if is_straw { jitter(straw, &mut rng, 0.12, 0.04) } else { jitter(g, &mut rng, 0.15, 0.1) };
+        if !is_straw && rng.f() < 0.12 + 0.25 * dry {
+            tip = [tip[0] * 0.6 + yellow[0] * 0.4, tip[1] * 0.6 + yellow[1] * 0.4, tip[2] * 0.6 + yellow[2] * 0.4];
+        }
+        let base = [base[0] * shade, base[1] * shade, base[2] * shade];
+        let tip = [tip[0] * shade, tip[1] * shade, tip[2] * shade];
+        let h0 = layer * 0.6;
+        cv.blade(p, d, rng.range(-0.25, 0.25), len, w, h0, h0 + 0.25 + 0.15 * rng.f(), base, tip, rng.next_u64() as u32);
+    }
+    // a few dark gaps / dead runners
+    for _ in 0..900 {
+        let p = [rng.f() * n as f32, rng.f() * n as f32];
+        let a = rng.f() * std::f32::consts::TAU;
+        cv.blade(p, [a.cos(), a.sin()], rng.range(-0.4, 0.4), rng.range(20.0, 60.0), rng.range(1.2, 2.0), 0.05, 0.12, dark, jitter(straw, &mut rng, 0.2, 0.05), 3);
+    }
+    cv.pack(9.0, |_| 0.9, 4.0)
+}
+
+/// Beach sand, one tile = 1.2 m.
+fn paint_sand(atlas: &ProceduralPbrAtlas) -> (RgbaImage, RgbaImage) {
+    let n = SIZE as usize;
+    let mut cv = Canvas::new(n);
+    let sand = atlas.layer(PbrAtlasLayer::Sand);
+    let res = atlas.resolution;
+    for y in 0..n {
+        for x in 0..n {
+            let (u, v) = (x as f32 / n as f32, y as f32 / n as f32);
+            let k = y * n + x;
+            let h = sample_wrap(&sand.rma_rgba8, res, u, v, 3);
+            let c = [sample_wrap(&sand.albedo_rgba8, res, u, v, 0), sample_wrap(&sand.albedo_rgba8, res, u, v, 1), sample_wrap(&sand.albedo_rgba8, res, u, v, 2)];
+            // fine grain noise at pixel scale
+            let gr = pnoise(u, v, 512, 31) * 0.6 + pnoise(u, v, 256, 32) * 0.4;
+            // pull the engine colour toward a pale coral-sand tone
+            let target = [0.80, 0.70, 0.52];
+            for ch in 0..3 {
+                cv.col[k][ch] = srgb_to_lin(c[ch] * 0.45 + target[ch] * 0.55) * (0.86 + 0.28 * gr);
+            }
+            cv.hgt[k] = h * 0.35 + gr * 0.05;
+        }
+    }
+    let mut rng = Rng::new(0x5a_4d);
+    let quartz = lin([226, 214, 186]);
+    let mineral = lin([112, 98, 82]);
+    let shell = lin([222, 196, 170]);
+    let coral = lin([200, 150, 130]);
+    for _ in 0..26_000 {
+        let p = [rng.f() * n as f32, rng.f() * n as f32];
+        let roll = rng.f();
+        let (c, r) = if roll < 0.72 {
+            (jitter(quartz, &mut rng, 0.1, 0.05), rng.range(0.6, 1.4))
+        } else if roll < 0.85 {
+            (jitter(mineral, &mut rng, 0.25, 0.1), rng.range(0.5, 1.1))
+        } else if roll < 0.97 {
+            (jitter(shell, &mut rng, 0.12, 0.05), rng.range(1.0, 2.4))
+        } else {
+            (jitter(coral, &mut rng, 0.15, 0.08), rng.range(1.2, 3.2))
+        };
+        let k = ((p[1] as usize) % n) * n + (p[0] as usize) % n;
+        let h = cv.hgt[k];
+        cv.disc(p, r, h + 0.01, c);
+    }
+    let hgt = cv.hgt.clone();
+    cv.pack(6.0, move |k| 0.86 + 0.1 * (hgt[k] * 3.0).fract(), 3.0)
+}
+
+fn load(bytes: &[u8]) -> RgbaImage {
+    let img = image::load_from_memory(bytes).expect("decode bark").to_rgba8();
+    if img.width() != SIZE || img.height() != SIZE {
+        image::imageops::resize(&img, SIZE, SIZE, image::imageops::FilterType::Triangle)
+    } else {
+        img
+    }
+}
+
+macro_rules! tex {
+    ($f:literal) => {
+        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../templates/coastal-materials/", $f))
+    };
+}
+
+fn bark() -> (RgbaImage, RgbaImage) {
+    let diff = load(tex!("bark_willow_diff_1k.jpg"));
+    let nor = load(tex!("bark_willow_nor_gl_1k.jpg"));
+    let rough = load(tex!("bark_willow_rough_1k.jpg"));
+    let n = SIZE as usize;
+    let lum: Vec<f32> = diff.pixels().map(|p| 0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32).collect();
+    let bl = blur_wrap(&lum, n, 10);
+    let mut dat = RgbaImage::new(SIZE, SIZE);
+    for (k, (p, q)) in nor.pixels().zip(rough.pixels()).enumerate() {
+        let ao = (1.0 + (lum[k] - bl[k]) / 255.0 * 1.6).clamp(0.4, 1.0);
+        dat.put_pixel((k % n) as u32, (k / n) as u32, Rgba([p[0], p[1], q[0], (ao * 255.0) as u8]));
+    }
+    (diff, dat)
+}
+
+pub fn build() -> GroundTextures {
+    let t = std::time::Instant::now();
+    let atlas = ProceduralPbrAtlas::generate(256, 0x0F_E2B);
+    let (lawn, (sand, bark)) = std::thread::scope(|s| {
+        let a = &atlas;
+        let h1 = s.spawn(move || paint_lawn(a));
+        let h2 = s.spawn(move || paint_sand(a));
+        let b = bark();
+        (h1.join().expect("lawn"), (h2.join().expect("sand"), b))
+    });
+    eprintln!("[groundtex] built in {:?}", t.elapsed());
+    GroundTextures { albedo: vec![lawn.0, sand.0, bark.0], data: vec![lawn.1, sand.1, bark.1] }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn ground_tiles_png() {
+        let t = super::build();
+        assert_eq!(t.albedo.len(), super::LAYERS as usize);
+        let _ = std::fs::create_dir_all("/tmp/showcase_previews");
+        for (i, (a, d)) in t.albedo.iter().zip(t.data.iter()).enumerate() {
+            a.save(format!("/tmp/showcase_previews/ground_{i}_albedo.png")).unwrap();
+            d.save(format!("/tmp/showcase_previews/ground_{i}_data.png")).unwrap();
+        }
+        // the lawn is mostly green, not soil: mean green dominates red
+        let (mut r, mut g) = (0u64, 0u64);
+        for p in t.albedo[0].pixels() {
+            r += p[0] as u64;
+            g += p[1] as u64;
+        }
+        assert!(g > r, "lawn not green: r {r} g {g}");
+    }
+}
