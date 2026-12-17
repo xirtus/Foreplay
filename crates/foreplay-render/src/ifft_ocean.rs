@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Real-Time 3-Cascade JONSWAP/Hasselmann Stockham Radix-2 IFFT Ocean Compute Pipeline (`MPL-2.0`).
 //!
-//! Inspired by `directed-games/directed-ocean` (MIT), `owenyuwono/poseidon`, and
-//! `konyogony/ocean` (MIT), implemented 100% in safe Rust + WGSL compute shaders on `wgpu 30`
+//! Inspired by `directed-games/directed-ocean` (MIT), `owenyuwono/poseidon` (Suprasurfer / Poseidon),
+//! and `konyogony/ocean` (MIT), implemented 100% in safe Rust + WGSL compute shaders on `wgpu 30`
 //! (Apple Silicon Metal / Vulkan / WebGPU):
 //! - **3 non-harmonic spectral cascades** (`250.0 m` primary swell, `67.0 m` mid-chop, `17.0 m`
 //!   capillary detail) with strictly non-overlapping wavenumber bands (`[k_min, k_max)`) so
 //!   cascades sum with zero double-counting and zero visible tiling.
 //! - **JONSWAP + Hasselmann directional spreading spectrum** with finite-depth dispersion
 //!   `omega = sqrt(g * k * tanh(k * depth))` and TMA shallow-water attenuation.
+//! - **Quartic `chop(k)` lowpass + downwind crest lean (`chopLean = 0.62`)** in the frequency domain
+//!   so gravity swells sculpt authentic forward-leaning sharp crests while short micro-ripples stay
+//!   smooth and free of self-intersection folds.
 //! - **8 real spatial fields packed into 4 complex spectra (`2 x vec4<f32>` per cascade)**
 //!   using Hermitian conjugate symmetry:
 //!   - Slice 0: `(H + i*Dx, Dz + i*dH/dx)`
@@ -16,10 +19,15 @@
 //! - **Workgroup shared-memory Radix-2 Stockham IFFT** (`cs_stockham_ifft_horizontal` &
 //!   `cs_stockham_ifft_vertical`, `8 KB` shared memory, zero bit-reversal pass) supporting
 //!   `N = 64`, `128`, or `256`.
-//! - **Analytical surface normals & true Jacobian folding foam** with temporal persistence
-//!   written to filterable `Rgba16Float` `2DArray` textures ready for `hyper_land.rs` binding.
+//! - **Analytic `lambda_min` Jacobian foam + 4-tap `±0.5` texel spatial tent blur + `0.03 * U10`
+//!   downwind surface drift** using ping-pong `Rgba16Float` history textures for smooth coherent
+//!   lacy whitecap streaks.
+//! - **Toksvig variance-preserving roughness (`lostVar`) & Solonenko-Mobley Jerlov `1C` 2-tap
+//!   crest subsurface scattering** (both CPU reference and [`IFFT_OCEAN_SHADING_WGSL`]) over the
+//!   5-level `Rgba16Float` `2DArray` mip chain ready for scene shader binding.
 
 use std::f32::consts::PI;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
@@ -43,6 +51,99 @@ pub const IFFT_MAX_GRID_SIZE: u32 = 256;
 
 /// Target number of GPU mipmap levels generated for ocean displacement and normal/foam textures.
 pub const IFFT_OCEAN_MIP_LEVELS: u32 = 5;
+
+/// Quartic `chop(k)` lowpass knee wavenumber in rad/m (~22.4 m waves; Poseidon `chopFalloff = 0.28`).
+pub const IFFT_CHOP_FALLOFF_RAD_PER_M: f32 = 0.28;
+
+/// Residual choppiness floor on short capillary ripples (Poseidon `chopFloor = 0.20`).
+pub const IFFT_CHOP_FLOOR: f32 = 0.20;
+
+/// Downwind fore-aft crest lean factor (`chopLean = 0.62`, ~32 deg forward phase shift).
+pub const IFFT_CHOP_LEAN: f32 = 0.62;
+
+/// Surface foam drift speed as a fraction of `U_10` wind speed (`0.03 * U_10`).
+pub const IFFT_FOAM_DRIFT_FRACTION: f32 = 0.03;
+
+/// Spatial foam dissipation rate in `1/s` for the 4-tap `±0.5` texel tent blur (Poseidon `foamSpread = 1.32`).
+pub const IFFT_FOAM_SPREAD_RATE: f32 = 1.32;
+
+/// Maximum per-step spatial tent blur blend weight (hitch guard).
+pub const IFFT_FOAM_BLUR_W_MAX: f32 = 0.30;
+
+/// Area-loss compensation gain on injected `lambda_min` foaminess (`FOAM_INJECT_GAIN = 1.048`).
+pub const IFFT_FOAM_INJECT_GAIN: f32 = 1.048;
+
+/// Minimum effective foam decay time constant in seconds (`dt = 0` pause guard).
+pub const IFFT_FOAM_TAU_FLOOR_S: f32 = 1e-3;
+
+/// Maximum effective foam decay time constant in frames (`f16` round-to-nearest stall guard).
+pub const IFFT_FOAM_TAU_MAX_STEPS: f32 = 1500.0;
+
+/// Ceiling on internal accumulated foam depth before `[0, 1]` surface clamping.
+pub const IFFT_FOAM_HISTORY_MAX: f32 = 8.0;
+
+/// Cascade footprint divisor for Toksvig normal band-limiting (`FEATURE_DIV = 45.0`).
+pub const IFFT_TOKSVIG_FEATURE_DIV: f32 = 45.0;
+
+/// Minimum surface micro-roughness floor (`ROUGH_FLOOR = 0.075`).
+pub const IFFT_ROUGH_FLOOR: f32 = 0.075;
+
+/// Sub-pixel slope variance weight into roughness (`ROUGH_FROM_VAR = 0.60`).
+pub const IFFT_ROUGH_FROM_VAR: f32 = 0.60;
+
+/// Distance footprint variance weight into roughness (`ROUGH_FROM_FOOT = 0.30`).
+pub const IFFT_ROUGH_FROM_FOOT: f32 = 0.30;
+
+/// Footprint saturation scale in `1/m` (`ROUGH_FOOT_SCALE = 0.55`).
+pub const IFFT_ROUGH_FOOT_SCALE: f32 = 0.55;
+
+/// Upper ceiling for Toksvig ocean surface roughness (`ROUGH_MAX = 0.60`).
+pub const IFFT_ROUGH_MAX: f32 = 0.60;
+
+/// Minimum GGX specular glitter roughness (`SPEC_ROUGH_MIN = 0.12`).
+pub const IFFT_SPEC_ROUGH_MIN: f32 = 0.12;
+
+/// Maximum GGX specular glitter roughness (`SPEC_ROUGH_MAX = 0.40`).
+pub const IFFT_SPEC_ROUGH_MAX: f32 = 0.40;
+
+/// Distance in meters over which horizon specular spread reaches `IFFT_SPEC_SPREAD`.
+pub const IFFT_SPEC_SPREAD_RANGE_M: f32 = 4000.0;
+
+/// Additional roughness^2 added at `IFFT_SPEC_SPREAD_RANGE_M` (`SPEC_SPREAD = 0.035`).
+pub const IFFT_SPEC_SPREAD: f32 = 0.035;
+
+/// Solonenko & Mobley (2015) Jerlov `1C` spectral absorption `a(600, 550, 450 nm)` in `1/m`.
+pub const IFFT_JERLOV_1C_ABSORPTION: [f32; 3] = [0.2360, 0.0760, 0.1050];
+
+/// Solonenko & Mobley (2015) Jerlov `1C` spectral scattering `b(600, 550, 450 nm)` in `1/m`.
+pub const IFFT_JERLOV_1C_SCATTERING: [f32; 3] = [0.3140, 0.3650, 0.5140];
+
+/// Petzold average marine particle scattering asymmetry factor `g = 0.924`.
+pub const IFFT_PETZOLD_PARTICLE_G: f32 = 0.924;
+
+/// Refractive index of seawater at 35 PSU / 589 nm (`n = 1.34`, Quan & Fry 1995).
+pub const IFFT_WATER_IOR: f32 = 1.34;
+
+/// Local mean height filter radius in meters for the 2-tap crest thickness probe (`CREST_RADIUS = 5.0`).
+pub const IFFT_SSS_CREST_RADIUS_M: f32 = 5.0;
+
+/// Crest proudness depth scale in meters (`SSS_DEPTH = 0.80`).
+pub const IFFT_SSS_DEPTH_M: f32 = 0.80;
+
+/// Subsurface scatter knee gain (`SSS_GAIN = 1.7`).
+pub const IFFT_SSS_GAIN: f32 = 1.7;
+
+/// Maximum subsurface scatter asymptotic transmittance multiplier (`SSS_MAX = 0.75`).
+pub const IFFT_SSS_MAX: f32 = 0.75;
+
+/// Effective multiple-scattering Henyey-Greenstein forward asymmetry (`SSS_G = 0.62`).
+pub const IFFT_SSS_FORWARD_G: f32 = 0.62;
+
+/// Optical path length in meters at the thinnest crest lip (`LIP_TIP = 0.60`).
+pub const IFFT_SSS_LIP_TIP_M: f32 = 0.60;
+
+/// Optical path length in meters at the thick crest base (`LIP_BASE = 3.00`).
+pub const IFFT_SSS_LIP_BASE_M: f32 = 3.00;
 
 /// Clamp the target 5-level ocean mipmap chain safely to `<= 1 + log2(N)` for grid dimension `N`.
 #[inline]
@@ -467,6 +568,212 @@ pub fn exact_dft_1d_inverse_cpu(input: &[[f32; 2]]) -> Vec<[f32; 2]> {
     out
 }
 
+/// Poseidon quartic wavenumber choppiness lowpass `chop(k) = floor + (1 - floor) / (1 + (k / 0.28)^4)`.
+///
+/// Preserves full horizontal displacement on gravity swells while tapering short ripples toward
+/// `0.20` so micro-ripples never fold into self-intersecting spikes.
+#[inline]
+#[must_use]
+pub fn quartic_chop_lowpass(k_len: f32) -> f32 {
+    let r = k_len.max(0.0) / IFFT_CHOP_FALLOFF_RAD_PER_M;
+    let r2 = r * r;
+    let r4 = r2 * r2;
+    IFFT_CHOP_FLOOR + (1.0 - IFFT_CHOP_FLOOR) / (1.0 + r4)
+}
+
+/// Downwind fore-aft crest lean weight `(k_hat . wind_hat) * 0.62 * chop(k)`.
+///
+/// Odd in `k` so the real in-phase displacement term preserves Hermitian conjugate symmetry while
+/// shifting peak horizontal compression forward of the wave crest.
+#[inline]
+#[must_use]
+pub fn crest_lean_weight(k_hat: [f32; 2], wind_dir_rad: f32, chop: f32) -> f32 {
+    let (sin_w, cos_w) = wind_dir_rad.sin_cos();
+    (k_hat[0] * cos_w + k_hat[1] * sin_w) * IFFT_CHOP_LEAN * chop
+}
+
+/// Analytic minimum eigenvalue `lambda_min` of the symmetric 2x2 horizontal deformation Jacobian
+/// `[[jxx, jxz], [jxz, jzz]]`.
+///
+/// Returns `1.0` on flat water, approaches `0.0` at a breaking cusp, and goes negative on folds.
+#[inline]
+#[must_use]
+pub fn analytic_jacobian_lambda_min(jxx: f32, jzz: f32, jxz: f32) -> f32 {
+    let half = 0.5 * (jxx + jzz);
+    let diff = jxx - jzz;
+    let disc = 0.5 * (diff * diff + 4.0 * jxz * jxz).sqrt();
+    half - disc
+}
+
+/// Exact unpolarized dielectric Fresnel reflectance for air/water (`eta = n_incident / n_transmitted`).
+#[inline]
+#[must_use]
+pub fn fresnel_dielectric_water(cos_i: f32, eta: f32) -> f32 {
+    let ci = cos_i.abs().clamp(0.0, 1.0);
+    let k = 1.0 - eta * eta * (1.0 - ci * ci);
+    let ct = k.max(0.0).sqrt();
+    let ec = eta * ci;
+    let et = eta * ct;
+    let rs = (ec - ct) / (ec + ct).max(1e-5);
+    let rp = (et - ci) / (et + ci).max(1e-5);
+    0.5 * (rs * rs + rp * rp)
+}
+
+/// Peak-normalized Henyey-Greenstein forward scattering lobe `p(cos_theta) / p(1)`.
+#[inline]
+#[must_use]
+pub fn henyey_greenstein_peak_norm(g: f32, cos_theta: f32) -> f32 {
+    let one_minus_g = 1.0 - g;
+    let denom = (1.0 + g * g - 2.0 * g * cos_theta).max(1e-4);
+    let r = (one_minus_g * one_minus_g) / denom;
+    r * r.sqrt()
+}
+
+/// Solonenko & Mobley (2015) Jerlov `1C` diffusion (transport) attenuation `mu` (`1/m` per RGB).
+///
+/// Computed via `mu = sqrt(3 * a * (a + b * (1 - g_particle)))` at 600 / 550 / 450 nm with
+/// Petzold marine particle asymmetry `g = 0.924`.
+#[must_use]
+pub fn solonenko_mobley_jerlov_1c_mu() -> [f32; 3] {
+    let one_minus_g = 1.0 - IFFT_PETZOLD_PARTICLE_G;
+    let mut mu = [0.0_f32; 3];
+    for c in 0..3 {
+        let a = IFFT_JERLOV_1C_ABSORPTION[c];
+        let b = IFFT_JERLOV_1C_SCATTERING[c];
+        mu[c] = (3.0 * a * (a + b * one_minus_g)).sqrt();
+    }
+    mu
+}
+
+/// Output of CPU Toksvig variance-preserving multi-cascade normal & roughness evaluation.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ToksvigOceanNormalSample {
+    /// Band-limited unit surface normal `[Nx, Ny, Nz]`.
+    pub normal: [f32; 3],
+    /// Accumulated band-limited height slope `[dH/dx, dH/dz]`.
+    pub slope: [f32; 2],
+    /// Total sub-pixel normal/slope variance folded into roughness (`lostVar`).
+    pub lost_var: f32,
+    /// Toksvig variance-preserving surface roughness in `[IFFT_ROUGH_FLOOR, IFFT_ROUGH_MAX]`.
+    pub roughness: f32,
+    /// GGX specular glitter roughness including distance spread & foam broadening.
+    pub spec_roughness: f32,
+}
+
+/// Evaluate Poseidon/Toksvig variance-preserving ocean roughness (`lostVar`) from per-cascade
+/// mip-sampled normals `[Nx, Ny, Nz]` and pixel world footprint.
+///
+/// Matches `eval_ifft_toksvig_roughness_from_textures` in [`IFFT_OCEAN_SHADING_WGSL`] 1:1.
+#[must_use]
+pub fn eval_toksvig_ocean_roughness(
+    cascade_normals: &[[f32; 3]; IFFT_CASCADE_COUNT],
+    cascade_patch_lengths: &[f32; IFFT_CASCADE_COUNT],
+    footprint_m: f32,
+    view_dist_m: f32,
+    foam: f32,
+) -> ToksvigOceanNormalSample {
+    let foot = footprint_m.max(1e-3);
+    let mut slope_x = 0.0_f32;
+    let mut slope_z = 0.0_f32;
+    let mut lost_var = 0.0_f32;
+
+    for i in 0..IFFT_CASCADE_COUNT {
+        let n = cascade_normals[i];
+        let n_len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        let toksvig_len_var = if n_len > 1e-4 {
+            ((1.0 - n_len.min(1.0)) / n_len).max(0.0)
+        } else {
+            0.0
+        };
+        let ny_safe = n[1].max(0.25);
+        let sx = -n[0] / ny_safe;
+        let sz = -n[2] / ny_safe;
+        let w = ((cascade_patch_lengths[i] / IFFT_TOKSVIG_FEATURE_DIV) / foot).clamp(0.0, 1.0);
+        slope_x += sx * w;
+        slope_z += sz * w;
+        lost_var += (sx * sx + sz * sz) * (1.0 - w * w) + toksvig_len_var;
+    }
+
+    let inv_len = 1.0 / (slope_x * slope_x + 1.0 + slope_z * slope_z).sqrt();
+    let normal = [-slope_x * inv_len, inv_len, -slope_z * inv_len];
+
+    let foot_term = (foot * IFFT_ROUGH_FOOT_SCALE).clamp(0.0, 1.0) * IFFT_ROUGH_FROM_FOOT;
+    let roughness = (IFFT_ROUGH_FLOOR * IFFT_ROUGH_FLOOR
+        + lost_var * IFFT_ROUGH_FROM_VAR
+        + foot_term)
+        .sqrt()
+        .min(IFFT_ROUGH_MAX);
+
+    let dist_spread =
+        (view_dist_m.max(0.0) / IFFT_SPEC_SPREAD_RANGE_M).clamp(0.0, 1.0) * IFFT_SPEC_SPREAD;
+    let foam_broaden = foam.clamp(0.0, 1.0) * 0.22;
+    let spec_roughness = (roughness * roughness + dist_spread + foam_broaden)
+        .sqrt()
+        .clamp(IFFT_SPEC_ROUGH_MIN, IFFT_SPEC_ROUGH_MAX);
+
+    ToksvigOceanNormalSample {
+        normal,
+        slope: [slope_x, slope_z],
+        lost_var,
+        roughness,
+        spec_roughness,
+    }
+}
+
+/// Evaluate Solonenko-Mobley Jerlov `1C` 2-tap backlit crest subsurface scatter glow (RGB).
+///
+/// `crest_rel_m` is the sharp-minus-wide displacement height difference `(h_sharp - h_wide)`
+/// summed over the swell and mid-chop cascades (blur radius `5.0 m`), `view_dir_to_cam` points
+/// surface-to-camera, and `sun_dir` points surface-to-sun. Matches
+/// `eval_ifft_jerlov_1c_2tap_crest_sss` in [`IFFT_OCEAN_SHADING_WGSL`] 1:1.
+#[must_use]
+pub fn eval_jerlov_1c_2tap_crest_sss(
+    crest_rel_m: f32,
+    world_height_m: f32,
+    normal: [f32; 3],
+    view_dir_to_cam: [f32; 3],
+    sun_dir: [f32; 3],
+    sun_color: [f32; 3],
+    sss_strength: f32,
+) -> [f32; 3] {
+    let crest_n = crest_rel_m / IFFT_SSS_DEPTH_M;
+    let crest_p = 0.5 * (crest_n + (crest_n * crest_n + 0.15 * 0.15).sqrt());
+    let thin_p = crest_p / (crest_p + 0.70);
+
+    let h_n = world_height_m / 2.6;
+    let lift = (h_n / (h_n.abs() + 1.3)) * 0.5 + 0.5;
+    let thin = thin_p * (0.25 + 0.90 * lift);
+
+    let n_dot_sun = normal[0] * sun_dir[0] + normal[1] * sun_dir[1] + normal[2] * sun_dir[2];
+    let cos_in = (-n_dot_sun).clamp(0.0, 1.0);
+    let eta_aw = 1.0 / IFFT_WATER_IOR;
+    let t_in = 1.0 - fresnel_dielectric_water(cos_in, eta_aw);
+
+    let v_dot_neg_sun = -(view_dir_to_cam[0] * sun_dir[0]
+        + view_dir_to_cam[1] * sun_dir[1]
+        + view_dir_to_cam[2] * sun_dir[2]);
+    let fwd = henyey_greenstein_peak_norm(IFFT_SSS_FORWARD_G, v_dot_neg_sun.clamp(0.0, 1.0));
+
+    let nov = (normal[0] * view_dir_to_cam[0]
+        + normal[1] * view_dir_to_cam[1]
+        + normal[2] * view_dir_to_cam[2])
+        .clamp(0.0, 1.0);
+    let eta2 = eta_aw * eta_aw;
+    let cos_t = (1.0 - eta2 * (1.0 - nov * nov)).max(0.0).sqrt();
+    let lip_d =
+        (IFFT_SSS_LIP_BASE_M + (IFFT_SSS_LIP_TIP_M - IFFT_SSS_LIP_BASE_M) * thin_p) / cos_t.max(0.1);
+
+    let mu = solonenko_mobley_jerlov_1c_mu();
+    let sss = fwd * cos_in * t_in * thin * sss_strength.max(0.0) * IFFT_SSS_GAIN;
+    let amp = (sss / (sss + 1.0)) * IFFT_SSS_MAX;
+
+    [
+        (-mu[0] * lip_d).exp() * sun_color[0] * amp,
+        (-mu[1] * lip_d).exp() * sun_color[1] * amp,
+        (-mu[2] * lip_d).exp() * sun_color[2] * amp,
+    ]
+}
+
 // ============================================================================
 // 3. WGSL Compute Shaders (4-Pass 3-Cascade JONSWAP Stockham IFFT Pipeline)
 // ============================================================================
@@ -475,15 +782,25 @@ pub fn exact_dft_1d_inverse_cpu(input: &[[f32; 2]]) -> Vec<[f32; 2]> {
 ///
 /// Entry points:
 /// 1. `cs_init_h0_spectrum` — Box-Muller Gaussian `h0(k)` weighted by JONSWAP + Hasselmann + TMA.
-/// 2. `cs_time_evolve_spectrum` — Finite-depth dispersion `exp(i*omega*t)` + 8-field Hermitian packing.
+/// 2. `cs_time_evolve_spectrum` — Finite-depth dispersion, quartic `chop(k)` lowpass, crest lean (`0.62`), and 8-field packing.
 /// 3. `cs_stockham_ifft_horizontal` — Shared-memory Radix-2 Stockham row IFFT (2 complex per `vec4`).
 /// 4. `cs_stockham_ifft_vertical` — Shared-memory Radix-2 Stockham column IFFT (2 complex per `vec4`).
-/// 5. `cs_merge_displacement_normal_foam` — Sign shift `(-1)^(x+y)`, exact normals, Jacobian foam.
+/// 5. `cs_merge_displacement_normal_foam` — Sign shift `(-1)^(x+y)`, exact normals, analytic `lambda_min` foam with 4-tap `±0.5` tent blur & `0.03 * U10` wind drift.
 /// 6. `cs_downsample_ocean_mip` — `2x2` box-filter mip downsample across all 3 cascades with normal renormalization.
 pub const IFFT_OCEAN_WGSL: &str = r#"
 const PI: f32 = 3.14159265358979323846;
 const TAU: f32 = 6.28318530717958647692;
 const MAX_FFT_SIZE: u32 = 256u;
+const CHOP_FALLOFF: f32 = 0.28;
+const CHOP_FLOOR: f32 = 0.20;
+const CHOP_LEAN: f32 = 0.62;
+const FOAM_DRIFT_FRACTION: f32 = 0.03;
+const FOAM_SPREAD_RATE: f32 = 1.32;
+const FOAM_BLUR_W_MAX: f32 = 0.30;
+const FOAM_INJECT_GAIN: f32 = 1.048;
+const FOAM_TAU_FLOOR: f32 = 0.001;
+const FOAM_TAU_STEPS: f32 = 1500.0;
+const FOAM_HISTORY_MAX: f32 = 8.0;
 
 struct CascadeParams {
     length_k_chop: vec4<f32>,
@@ -524,6 +841,11 @@ struct OceanUniforms {
 @group(0) @binding(13) var src_normal_foam_mip: texture_2d_array<f32>;
 @group(0) @binding(14) var dst_displacement_mip: texture_storage_2d_array<rgba16float, write>;
 @group(0) @binding(15) var dst_normal_foam_mip: texture_storage_2d_array<rgba16float, write>;
+
+// Pass 4 ping-pong foam history textures for 4-tap +-0.5 texel spatial tent blur + 0.03*U10 drift
+@group(0) @binding(16) var foam_hist_src: texture_2d_array<f32>;
+@group(0) @binding(17) var foam_hist_dst: texture_storage_2d_array<rgba16float, write>;
+@group(0) @binding(18) var foam_hist_sampler: sampler;
 
 // Shared memory for Radix-2 Stockham IFFT (8 KB total; fits all Metal/Vulkan/WebGPU limits)
 var<workgroup> s_ping: array<vec4<f32>, 256>;
@@ -671,6 +993,25 @@ fn cs_init_h0_spectrum(@builtin(global_invocation_id) gid: vec3<u32>) {
     h0_spectrum_rw[idx] = vec4<f32>(gauss.x * amp, gauss.y * amp, omega, k_len);
 }
 
+fn quartic_chop_lowpass(k_len: f32) -> f32 {
+    let r = max(k_len, 0.0) / CHOP_FALLOFF;
+    let r2 = r * r;
+    let r4 = r2 * r2;
+    return CHOP_FLOOR + (1.0 - CHOP_FLOOR) / (1.0 + r4);
+}
+
+fn crest_lean_weight(k_hat: vec2<f32>, wind_dir: f32, chop: f32) -> f32 {
+    let wind_hat = vec2<f32>(cos(wind_dir), sin(wind_dir));
+    return dot(k_hat, wind_hat) * CHOP_LEAN * chop;
+}
+
+fn analytic_jacobian_lambda_min(jxx: f32, jzz: f32, jxz: f32) -> f32 {
+    let half_tr = 0.5 * (jxx + jzz);
+    let diff = jxx - jzz;
+    let disc = 0.5 * sqrt(diff * diff + 4.0 * jxz * jxz);
+    return half_tr - disc;
+}
+
 // ============================================================================
 // Pass 2: Time-Evolve Spectrum & Pack 8 Hermitian Fields into 2 vec4<f32> Slices
 // ============================================================================
@@ -695,10 +1036,11 @@ fn cs_time_evolve_spectrum(@builtin(global_invocation_id) gid: vec3<u32>) {
     let omega = h0_pos.z;
     let t = params.time_gamma.x;
     let phase = omega * t;
-    let exp_pos = vec2<f32>(cos(phase), sin(phase));
+    // Propagate waves downwind along +wind_dir: h(k, t) = h0(k) e^(-i*w*t) + conj(h0(-k)) e^(+i*w*t)
+    let exp_pos = vec2<f32>(cos(phase), -sin(phase));
     let exp_neg = vec2<f32>(exp_pos.x, -exp_pos.y);
 
-    // Conjugate-symmetric height spectrum h(k, t) = h0(k) e^(i*w*t) + conj(h0(-k)) e^(-i*w*t)
+    // Conjugate-symmetric height spectrum h(k, t)
     let h_k = c_mul(h0_pos.xy, exp_pos) + c_mul(c_conj(h0_neg.xy), exp_neg);
 
     let patch_len = params.cascades[cascade].length_k_chop.x;
@@ -708,20 +1050,27 @@ fn cs_time_evolve_spectrum(@builtin(global_invocation_id) gid: vec3<u32>) {
     let kz = f32(i32(gid.y) - half_n) * dk;
     let k_len = sqrt(kx * kx + kz * kz);
     let inv_k = select(0.0, 1.0 / k_len, k_len > 1e-6);
+    let k_hat = vec2<f32>(kx * inv_k, kz * inv_k);
 
-    // Horizontal displacements: +i * (k_a / k) * h(k, t) gives pinched crests (dDx/dx < 0 at crests)
-    let ih = c_mul_i(h_k);
-    let dx_k = ih * (kx * inv_k);
-    let dz_k = ih * (kz * inv_k);
+    // Quartic chop(k) lowpass + downwind fore-aft crest lean (chopLean = 0.62)
+    let chop = quartic_chop_lowpass(k_len);
+    let lean = crest_lean_weight(k_hat, params.wind_fetch_swell.y, chop);
+    let hc = c_mul(h_k, vec2<f32>(lean, chop));
+    let ihc = c_mul_i(hc);
+
+    // Horizontal displacements: (lean + i * chop) * (k_a / k) * h(k, t)
+    let dx_k = hc * k_hat.x;
+    let dz_k = hc * k_hat.y;
 
     // Analytical height slopes: i * k_a * h(k, t)
+    let ih = c_mul_i(h_k);
     let dh_dx_k = ih * kx;
     let dh_dz_k = ih * kz;
 
-    // Horizontal displacement derivatives for exact Jacobian: -(k_a * k_b / k) * h(k, t)
-    let ddx_dx_k = h_k * (-(kx * kx) * inv_k);
-    let ddz_dz_k = h_k * (-(kz * kz) * inv_k);
-    let ddx_dz_k = h_k * (-(kx * kz) * inv_k);
+    // Exact analytical horizontal displacement derivatives: i * k_a * d_b(k, t)
+    let ddx_dx_k = ihc * (kx * k_hat.x);
+    let ddz_dz_k = ihc * (kz * k_hat.y);
+    let ddx_dz_k = ihc * (kx * k_hat.y);
 
     // Pack 2 Hermitian-symmetric real fields per complex number: C = A + i * B -> IFFT(C) = A_real + i * B_real
     let packed_h_dx = h_k + c_mul_i(dx_k);
@@ -875,35 +1224,60 @@ fn cs_merge_displacement_normal_foam(@builtin(global_invocation_id) gid: vec3<u3
     let ddx_dz = cd.w;
 
     let lambda = params.cascades[cascade].length_k_chop.w;
+    let patch_len = params.cascades[cascade].length_k_chop.x;
+    let wind_u = params.wind_fetch_swell.x;
+    let wind_dir = params.wind_fetch_swell.y;
     let foam_threshold = params.env_foam.z;
     let foam_decay_rate = params.env_foam.w;
     let dt = params.time_gamma.y;
 
-    // Exact Jacobian determinant J = (1 + lambda * dDx/dx) * (1 + lambda * dDz/dz) - (lambda * dDx/dz)^2
+    // Analytic minimum eigenvalue lambda_min of the symmetric 2x2 horizontal deformation Jacobian
     let jxx = 1.0 + lambda * ddx_dx;
     let jzz = 1.0 + lambda * ddz_dz;
     let jxz = lambda * ddx_dz;
-    let jacobian = jxx * jzz - jxz * jxz;
+    let lambda_min = analytic_jacobian_lambda_min(jxx, jzz, jxz);
 
     // Exact analytical surface normal: normalize(-dH/dx, 1.0, -dH/dz)
     let normal = normalize(vec3<f32>(-dh_dx, 1.0, -dh_dz));
 
-    // Temporal Jacobian folding foam accumulation
+    // Semi-Lagrangian 0.03 * U10 downwind drift + 4-tap +-0.5 texel spatial tent blur
+    let drift_vel = vec2<f32>(cos(wind_dir), sin(wind_dir)) * (FOAM_DRIFT_FRACTION * wind_u);
+    let tx = 1.0 / f32(n);
+    let uv = (vec2<f32>(f32(gid.x), f32(gid.y)) + vec2<f32>(0.5, 0.5)) * tx
+        - (drift_vel * dt) / max(patch_len, 1.0);
+    let l_i = i32(cascade);
+    let t_center = textureSampleLevel(foam_hist_src, foam_hist_sampler, uv, l_i, 0.0).x;
+    let t_pp = textureSampleLevel(foam_hist_src, foam_hist_sampler, uv + vec2<f32>( 0.5 * tx,  0.5 * tx), l_i, 0.0).x;
+    let t_np = textureSampleLevel(foam_hist_src, foam_hist_sampler, uv + vec2<f32>(-0.5 * tx,  0.5 * tx), l_i, 0.0).x;
+    let t_pn = textureSampleLevel(foam_hist_src, foam_hist_sampler, uv + vec2<f32>( 0.5 * tx, -0.5 * tx), l_i, 0.0).x;
+    let t_nn = textureSampleLevel(foam_hist_src, foam_hist_sampler, uv + vec2<f32>(-0.5 * tx, -0.5 * tx), l_i, 0.0).x;
+    let f_tent = 0.25 * (t_pp + t_np + t_pn + t_nn);
+    let blur_w = min(dt * FOAM_SPREAD_RATE, FOAM_BLUR_W_MAX);
+    let prev_foam = mix(t_center, f_tent, blur_w);
+
+    // Cascade-period-scaled exponential decay with f16 round-to-nearest stall & dt=0 pause guards
+    let tau_base = select(1e6, 1.0 / max(foam_decay_rate, 1e-5), foam_decay_rate > 1e-5);
+    let tau_scale = sqrt(max(patch_len, 1.0) / 144.0);
+    let tau_eff = max(min(tau_base * tau_scale, dt * FOAM_TAU_STEPS), FOAM_TAU_FLOOR);
+    let decay = select(exp(-dt / tau_eff), 1.0, foam_decay_rate <= 0.0 || dt <= 0.0);
+
+    let foam_inj = max((foam_threshold - lambda_min) * FOAM_INJECT_GAIN, 0.0);
+    let foam_acc = min(max(prev_foam * decay, foam_inj), FOAM_HISTORY_MAX);
+    let foam = clamp(foam_acc, 0.0, 1.0);
+
     let out_idx = cascade * n2 + local_idx;
-    let prev_foam = foam_state[out_idx];
-    let decay = exp(-foam_decay_rate * dt);
-    let foam = clamp(max(prev_foam * decay, foam_threshold - jacobian), 0.0, 1.0);
     foam_state[out_idx] = foam;
 
-    let disp_val = vec4<f32>(lambda * dx, h, lambda * dz, jacobian);
+    let disp_val = vec4<f32>(lambda * dx, h, lambda * dz, lambda_min);
     let nf_val = vec4<f32>(normal, foam);
 
     displacement_buf[out_idx] = disp_val;
     normal_foam_buf[out_idx] = nf_val;
 
     let coord = vec2<i32>(i32(gid.x), i32(gid.y));
-    textureStore(displacement_tex, coord, i32(cascade), disp_val);
-    textureStore(normal_foam_tex, coord, i32(cascade), nf_val);
+    textureStore(displacement_tex, coord, l_i, disp_val);
+    textureStore(normal_foam_tex, coord, l_i, nf_val);
+    textureStore(foam_hist_dst, coord, l_i, vec4<f32>(foam_acc, 0.0, 0.0, 1.0));
 }
 
 // ============================================================================
@@ -948,6 +1322,193 @@ fn cs_downsample_ocean_mip(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dst_coord = vec2<i32>(i32(gid.x), i32(gid.y));
     textureStore(dst_displacement_mip, dst_coord, l, disp_avg);
     textureStore(dst_normal_foam_mip, dst_coord, l, vec4<f32>(n_norm, foam_avg));
+}
+"#;
+
+/// Reusable WGSL surface-shading library implementing Poseidon / Suprasurfer
+/// **Toksvig Variance-Preserving Roughness (`lostVar`)** and
+/// **Solonenko-Mobley Jerlov `1C` 2-Tap Crest Subsurface Scattering** over the 5-level
+/// `Rgba16Float` `2DArray` textures produced by [`IfftOceanGpu`].
+pub const IFFT_OCEAN_SHADING_WGSL: &str = r#"
+const IFFT_SHADE_FEATURE_DIV: f32 = 45.0;
+const IFFT_SHADE_ROUGH_FLOOR: f32 = 0.075;
+const IFFT_SHADE_ROUGH_FROM_VAR: f32 = 0.60;
+const IFFT_SHADE_ROUGH_FROM_FOOT: f32 = 0.30;
+const IFFT_SHADE_ROUGH_FOOT_SCALE: f32 = 0.55;
+const IFFT_SHADE_ROUGH_MAX: f32 = 0.60;
+const IFFT_SHADE_SPEC_ROUGH_MIN: f32 = 0.12;
+const IFFT_SHADE_SPEC_ROUGH_MAX: f32 = 0.40;
+const IFFT_SHADE_SPEC_SPREAD_RANGE: f32 = 4000.0;
+const IFFT_SHADE_SPEC_SPREAD: f32 = 0.035;
+
+const IFFT_SHADE_WATER_IOR: f32 = 1.34;
+const IFFT_SHADE_PETZOLD_G: f32 = 0.924;
+const IFFT_SHADE_CREST_RADIUS: f32 = 5.0;
+const IFFT_SHADE_SSS_DEPTH: f32 = 0.80;
+const IFFT_SHADE_SSS_GAIN: f32 = 1.7;
+const IFFT_SHADE_SSS_MAX: f32 = 0.75;
+const IFFT_SHADE_SSS_G: f32 = 0.62;
+const IFFT_SHADE_LIP_TIP: f32 = 0.60;
+const IFFT_SHADE_LIP_BASE: f32 = 3.00;
+
+struct IfftOceanSurfaceShadingSample {
+    displacement: vec3<f32>,
+    normal: vec3<f32>,
+    slope: vec2<f32>,
+    foam: f32,
+    lost_var: f32,
+    roughness: f32,
+    spec_roughness: f32,
+    crest_rel_m: f32,
+    sss_glow: vec3<f32>,
+}
+
+fn ifft_fresnel_dielectric(cos_i: f32, eta: f32) -> f32 {
+    let ci = clamp(abs(cos_i), 0.0, 1.0);
+    let k = 1.0 - eta * eta * (1.0 - ci * ci);
+    let ct = sqrt(max(k, 0.0));
+    let ec = eta * ci;
+    let et = eta * ct;
+    let rs = (ec - ct) / max(ec + ct, 1e-5);
+    let rp = (et - ci) / max(et + ci, 1e-5);
+    return 0.5 * (rs * rs + rp * rp);
+}
+
+fn ifft_hg_forward_peak_norm(g: f32, cos_theta: f32) -> f32 {
+    let omg = 1.0 - g;
+    let r = (omg * omg) / max(1.0 + g * g - 2.0 * g * cos_theta, 1e-4);
+    return r * sqrt(r);
+}
+
+fn ifft_solonenko_mobley_jerlov_1c_mu() -> vec3<f32> {
+    let a = vec3<f32>(0.2360, 0.0760, 0.1050);
+    let b = vec3<f32>(0.3140, 0.3650, 0.5140);
+    let omg = 1.0 - IFFT_SHADE_PETZOLD_G;
+    return sqrt(3.0 * a * (a + b * omg));
+}
+
+fn eval_ifft_jerlov_1c_2tap_crest_sss(
+    crest_rel_m: f32,
+    world_height_m: f32,
+    normal: vec3<f32>,
+    view_dir_to_cam: vec3<f32>,
+    sun_dir: vec3<f32>,
+    sun_color: vec3<f32>,
+    sss_strength: f32,
+) -> vec3<f32> {
+    let crest_n = crest_rel_m / IFFT_SHADE_SSS_DEPTH;
+    let crest_p = 0.5 * (crest_n + sqrt(crest_n * crest_n + 0.15 * 0.15));
+    let thin_p = crest_p / (crest_p + 0.70);
+
+    let h_n = world_height_m / 2.6;
+    let lift = (h_n / (abs(h_n) + 1.3)) * 0.5 + 0.5;
+    let thin = thin_p * (0.25 + 0.90 * lift);
+
+    let cos_in = clamp(-dot(normal, sun_dir), 0.0, 1.0);
+    let eta_aw = 1.0 / IFFT_SHADE_WATER_IOR;
+    let t_in = 1.0 - ifft_fresnel_dielectric(cos_in, eta_aw);
+
+    let fwd = ifft_hg_forward_peak_norm(IFFT_SHADE_SSS_G, clamp(dot(view_dir_to_cam, -sun_dir), 0.0, 1.0));
+    let nov = clamp(dot(normal, view_dir_to_cam), 0.0, 1.0);
+    let eta2 = eta_aw * eta_aw;
+    let cos_t = sqrt(max(1.0 - eta2 * (1.0 - nov * nov), 0.0));
+    let lip_d = mix(IFFT_SHADE_LIP_BASE, IFFT_SHADE_LIP_TIP, thin_p) / max(cos_t, 0.1);
+
+    let mu = ifft_solonenko_mobley_jerlov_1c_mu();
+    let t_vol = exp(-mu * lip_d);
+    let sss = fwd * cos_in * t_in * thin * max(sss_strength, 0.0) * IFFT_SHADE_SSS_GAIN;
+    return t_vol * sun_color * ((sss / (sss + 1.0)) * IFFT_SHADE_SSS_MAX);
+}
+
+fn eval_ifft_ocean_toksvig_and_sss(
+    disp_tex: texture_2d_array<f32>,
+    nf_tex: texture_2d_array<f32>,
+    ocean_samp: sampler,
+    world_xz: vec2<f32>,
+    patch_lengths: vec3<f32>,
+    grid_size: f32,
+    footprint_m: f32,
+    view_dist_m: f32,
+    view_dir_to_cam: vec3<f32>,
+    sun_dir: vec3<f32>,
+    sun_color: vec3<f32>,
+    sss_strength: f32,
+) -> IfftOceanSurfaceShadingSample {
+    let foot = max(footprint_m, 1e-3);
+    let lens = array<f32, 3>(patch_lengths.x, patch_lengths.y, patch_lengths.z);
+
+    var disp_sum = vec3<f32>(0.0);
+    var slope_sum = vec2<f32>(0.0);
+    var lost_var = 0.0;
+    var foam = 0.0;
+    var crest_rel_m = 0.0;
+
+    for (var c: i32 = 0; c < 3; c = c + 1) {
+        let patch_l = lens[c];
+        let texel_m = patch_l / max(grid_size, 1.0);
+        let lod = max(log2(foot / max(texel_m, 1e-4)), 0.0);
+        let uv = world_xz / max(patch_l, 1.0);
+
+        let d_sharp = textureSampleLevel(disp_tex, ocean_samp, uv, c, lod);
+        disp_sum = disp_sum + d_sharp.xyz;
+
+        // 2-tap crest thickness probe across swell & mid-chop cascades (0 and 1)
+        if (c < 2) {
+            let blur_lod = max(0.0, log2(IFFT_SHADE_CREST_RADIUS / max(texel_m, 1e-4)));
+            let h_wide = textureSampleLevel(disp_tex, ocean_samp, uv, c, max(lod, blur_lod)).y;
+            crest_rel_m = crest_rel_m + (d_sharp.y - h_wide);
+        }
+
+        let nf_c = textureSampleLevel(nf_tex, ocean_samp, uv, c, lod);
+        let n_len = length(nf_c.xyz);
+        let toksvig_len_var = select(0.0, max((1.0 - min(n_len, 1.0)) / n_len, 0.0), n_len > 1e-4);
+        let slope_c = -nf_c.xz / max(nf_c.y, 0.25);
+        let w = clamp((patch_l / IFFT_SHADE_FEATURE_DIV) / foot, 0.0, 1.0);
+
+        slope_sum = slope_sum + slope_c * w;
+        lost_var = lost_var + dot(slope_c, slope_c) * (1.0 - w * w) + toksvig_len_var;
+        foam = max(foam, nf_c.w);
+    }
+
+    let normal = normalize(vec3<f32>(-slope_sum.x, 1.0, -slope_sum.y));
+    let foot_term = clamp(foot * IFFT_SHADE_ROUGH_FOOT_SCALE, 0.0, 1.0) * IFFT_SHADE_ROUGH_FROM_FOOT;
+    let roughness = min(
+        sqrt(
+            IFFT_SHADE_ROUGH_FLOOR * IFFT_SHADE_ROUGH_FLOOR
+                + lost_var * IFFT_SHADE_ROUGH_FROM_VAR
+                + foot_term
+        ),
+        IFFT_SHADE_ROUGH_MAX,
+    );
+    let dist_spread = clamp(max(view_dist_m, 0.0) / IFFT_SHADE_SPEC_SPREAD_RANGE, 0.0, 1.0)
+        * IFFT_SHADE_SPEC_SPREAD;
+    let spec_roughness = clamp(
+        sqrt(roughness * roughness + dist_spread + clamp(foam, 0.0, 1.0) * 0.22),
+        IFFT_SHADE_SPEC_ROUGH_MIN,
+        IFFT_SHADE_SPEC_ROUGH_MAX,
+    );
+
+    let sss_glow = eval_ifft_jerlov_1c_2tap_crest_sss(
+        crest_rel_m,
+        disp_sum.y,
+        normal,
+        view_dir_to_cam,
+        sun_dir,
+        sun_color,
+        sss_strength,
+    );
+
+    return IfftOceanSurfaceShadingSample(
+        disp_sum,
+        normal,
+        slope_sum,
+        clamp(foam, 0.0, 1.0),
+        lost_var,
+        roughness,
+        spec_roughness,
+        crest_rel_m,
+        sss_glow,
+    );
 }
 "#;
 
@@ -1023,6 +1584,28 @@ fn bgl_sampled_tex_2d_array(binding: u32) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
+fn bgl_filterable_tex_2d_array(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2Array,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
+fn bgl_filtering_sampler(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+        count: None,
+    }
+}
+
 fn bgl_storage_tex_2d_array(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
@@ -1072,6 +1655,9 @@ pub struct IfftOceanGpu {
     _spectrum_packed_buf: wgpu::Buffer,
     _fft_temp_buf: wgpu::Buffer,
     _foam_state_buf: wgpu::Buffer,
+    _foam_hist_tex: [wgpu::Texture; 2],
+    _foam_hist_sampler: wgpu::Sampler,
+    foam_parity: AtomicUsize,
     displacement_buf: wgpu::Buffer,
     normal_foam_buf: wgpu::Buffer,
     displacement_tex: wgpu::Texture,
@@ -1090,7 +1676,7 @@ pub struct IfftOceanGpu {
     bg_time_evolve: wgpu::BindGroup,
     bg_ifft_horiz: wgpu::BindGroup,
     bg_ifft_vert: wgpu::BindGroup,
-    bg_merge: wgpu::BindGroup,
+    bg_merge: [wgpu::BindGroup; 2],
     bg_downsample_mips: Vec<wgpu::BindGroup>,
 }
 
@@ -1182,6 +1768,56 @@ impl IfftOceanGpu {
                 | wgpu::TextureUsages::STORAGE_BINDING
                 | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+        });
+        let make_foam_hist_tex = |label: &str| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: tex_extent,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+                view_formats: &[],
+            })
+        };
+        let foam_hist_tex = [
+            make_foam_hist_tex("ifft_ocean_foam_hist_0"),
+            make_foam_hist_tex("ifft_ocean_foam_hist_1"),
+        ];
+        let foam_hist_views = [
+            foam_hist_tex[0].create_view(&wgpu::TextureViewDescriptor {
+                label: Some("ifft_ocean_foam_hist_view_0"),
+                format: Some(wgpu::TextureFormat::Rgba16Float),
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                aspect: wgpu::TextureAspect::All,
+                base_mip_level: 0,
+                mip_level_count: Some(1),
+                base_array_layer: 0,
+                array_layer_count: Some(IFFT_CASCADE_COUNT as u32),
+                usage: None,
+            }),
+            foam_hist_tex[1].create_view(&wgpu::TextureViewDescriptor {
+                label: Some("ifft_ocean_foam_hist_view_1"),
+                format: Some(wgpu::TextureFormat::Rgba16Float),
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                aspect: wgpu::TextureAspect::All,
+                base_mip_level: 0,
+                mip_level_count: Some(1),
+                base_array_layer: 0,
+                array_layer_count: Some(IFFT_CASCADE_COUNT as u32),
+                usage: None,
+            }),
+        ];
+        let foam_hist_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("ifft_ocean_foam_hist_sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
         });
 
         let array_view_desc = wgpu::TextureViewDescriptor {
@@ -1380,7 +2016,7 @@ impl IfftOceanGpu {
             ],
         });
 
-        // Pass 4: cs_merge_displacement_normal_foam (bindings 0, 6, 7, 8, 9, 10, 11)
+        // Pass 4: cs_merge_displacement_normal_foam (bindings 0, 6, 7, 8, 9, 10, 11, 16, 17, 18)
         let bgl_merge = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("ifft_ocean_bgl_merge"),
             entries: &[
@@ -1391,6 +2027,9 @@ impl IfftOceanGpu {
                 bgl_storage(9, false),
                 bgl_storage_tex_2d_array(10),
                 bgl_storage_tex_2d_array(11),
+                bgl_filterable_tex_2d_array(16),
+                bgl_storage_tex_2d_array(17),
+                bgl_filtering_sampler(18),
             ],
         });
         let pl_merge = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1406,40 +2045,58 @@ impl IfftOceanGpu {
             compilation_options: Default::default(),
             cache: None,
         });
-        let bg_merge = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("ifft_ocean_bg_merge"),
-            layout: &bgl_merge,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 6,
-                    resource: spectrum_packed_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 7,
-                    resource: foam_state_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 8,
-                    resource: displacement_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 9,
-                    resource: normal_foam_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 10,
-                    resource: wgpu::BindingResource::TextureView(&disp_mip_views[0]),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 11,
-                    resource: wgpu::BindingResource::TextureView(&nf_mip_views[0]),
-                },
-            ],
-        });
+        let make_merge_bg = |label: &str, hist_src: &wgpu::TextureView, hist_dst: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: &bgl_merge,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: spectrum_packed_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: foam_state_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 8,
+                        resource: displacement_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 9,
+                        resource: normal_foam_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 10,
+                        resource: wgpu::BindingResource::TextureView(&disp_mip_views[0]),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 11,
+                        resource: wgpu::BindingResource::TextureView(&nf_mip_views[0]),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 16,
+                        resource: wgpu::BindingResource::TextureView(hist_src),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 17,
+                        resource: wgpu::BindingResource::TextureView(hist_dst),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 18,
+                        resource: wgpu::BindingResource::Sampler(&foam_hist_sampler),
+                    },
+                ],
+            })
+        };
+        let bg_merge = [
+            make_merge_bg("ifft_ocean_bg_merge_0", &foam_hist_views[0], &foam_hist_views[1]),
+            make_merge_bg("ifft_ocean_bg_merge_1", &foam_hist_views[1], &foam_hist_views[0]),
+        ];
 
         // Pass 5: cs_downsample_ocean_mip (bindings 12, 13, 14, 15)
         let bgl_downsample = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1499,6 +2156,9 @@ impl IfftOceanGpu {
             _spectrum_packed_buf: spectrum_packed_buf,
             _fft_temp_buf: fft_temp_buf,
             _foam_state_buf: foam_state_buf,
+            _foam_hist_tex: foam_hist_tex,
+            _foam_hist_sampler: foam_hist_sampler,
+            foam_parity: AtomicUsize::new(0),
             displacement_buf,
             normal_foam_buf,
             displacement_tex,
@@ -1607,14 +2267,15 @@ impl IfftOceanGpu {
             pass.dispatch_workgroups(n, 1, slices);
         }
 
-        // Pass 4: Sign shift, exact displacement, analytical normal & Jacobian foam
+        // Pass 4: Sign shift, exact displacement, analytical normal, lambda_min & tent-blurred wind-drifted foam
+        let merge_parity = self.foam_parity.fetch_xor(1, Ordering::AcqRel) & 1;
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("cs_merge_displacement_normal_foam_pass"),
                 timestamp_writes: None,
             });
             pass.set_pipeline(&self.pipe_merge);
-            pass.set_bind_group(0, &self.bg_merge, &[]);
+            pass.set_bind_group(0, &self.bg_merge[merge_parity], &[]);
             pass.dispatch_workgroups(wg8, wg8, cascades);
         }
 
@@ -2496,5 +3157,780 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn quartic_chop_lowpass_and_downwind_crest_lean_physics_on_cpu_and_metal() {
+        // 1. CPU math checks: quartic chop(k) knee & floor, odd downwind crest lean
+        assert!((quartic_chop_lowpass(0.0) - 1.0).abs() < 1e-6);
+        assert!(
+            quartic_chop_lowpass(0.05) > 0.99,
+            "125 m swell must keep >99% choppiness"
+        );
+        assert!(
+            (quartic_chop_lowpass(IFFT_CHOP_FALLOFF_RAD_PER_M) - 0.60).abs() < 1e-5,
+            "Knee k=0.28 must land at midpoint (1.0 + 0.20)/2 = 0.60"
+        );
+        assert!(
+            quartic_chop_lowpass(5.0) < 0.2001,
+            "Short capillary ripples must sit at chopFloor=0.20"
+        );
+        assert!(quartic_chop_lowpass(0.1) > quartic_chop_lowpass(0.5));
+        assert!(quartic_chop_lowpass(0.5) > quartic_chop_lowpass(2.5));
+
+        let lean_fwd = crest_lean_weight([1.0, 0.0], 0.0, 1.0);
+        let lean_back = crest_lean_weight([-1.0, 0.0], 0.0, 1.0);
+        let lean_perp = crest_lean_weight([0.0, 1.0], 0.0, 1.0);
+        assert!((lean_fwd - IFFT_CHOP_LEAN).abs() < 1e-6);
+        assert!((lean_back + IFFT_CHOP_LEAN).abs() < 1e-6);
+        assert!(lean_perp.abs() < 1e-6);
+
+        // 2. Live Metal GPU check: monochromatic downwind mode (kx > 0, kz = 0, wind_dir = 0)
+        //    proves downwind propagation, forward crest lean (Dx > 0 at peak), and max
+        //    compression (min lambda_min) shifting ahead (+X) of the height crest.
+        let device_wrap = WgpuRenderDevice::new_or_fallback();
+        let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
+            if cfg!(target_os = "macos") {
+                panic!("macOS Metal adapter must validate quartic chop + crest lean");
+            }
+            return;
+        };
+
+        let n = 64usize;
+        let patch_len = 250.0_f32;
+        let config = IfftOceanConfig {
+            grid_size: IfftGridSize::Size64,
+            wind_speed_mps: 14.0,
+            wind_dir_rad: 0.0,
+            choppiness: 1.0,
+            foam_threshold: 0.85,
+            cascades: [
+                IfftCascadeParams {
+                    patch_length_m: patch_len,
+                    k_min: 0.0001,
+                    k_max: 0.55,
+                    choppiness: 1.0,
+                    amplitude_scale: 1.0,
+                    seed_offset: 1.0,
+                },
+                IfftCascadeParams::default_three_cascades()[1],
+                IfftCascadeParams::default_three_cascades()[2],
+            ],
+            ..IfftOceanConfig::default()
+        };
+
+        // Inject a clean monochromatic wave at centered index (nx = +2, nz = 0) -> k = 4pi/250 = 0.0503 rad/m.
+        // Both +k and -k carry omega in .z (matching Pass 1 cs_init_h0_spectrum).
+        let mut h0_init = vec![[0.0_f32; 4]; IFFT_CASCADE_COUNT * n * n];
+        let half_n = n / 2;
+        let kx = 2.0 * std::f32::consts::TAU / patch_len;
+        let (omega, _) = finite_depth_dispersion(kx, config.depth_m, config.gravity);
+        let mono_idx = half_n * n + (half_n + 2);
+        let conj_idx = half_n * n + (half_n - 2);
+        h0_init[mono_idx] = [1.25, 0.0, omega, kx];
+        h0_init[conj_idx] = [0.0, 0.0, omega, kx];
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("test_mono_chop_lean_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(IFFT_OCEAN_WGSL.into()),
+        });
+        let vec4_bytes = std::mem::size_of::<[f32; 4]>() as u64;
+        let total_texels = IFFT_CASCADE_COUNT * n * n;
+        let packed_texels = IFFT_TOTAL_PACKED_SLICES * n * n;
+
+        let u_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("mono_u"),
+            contents: bytemuck::bytes_of(&config.to_gpu_uniforms(0.0, 1.0 / 60.0)),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let h0_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("mono_h0"),
+            contents: bytemuck::cast_slice(&h0_init),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let spec_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("mono_spec"),
+            size: (packed_texels as u64) * vec4_bytes,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let temp_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("mono_temp"),
+            size: (packed_texels as u64) * vec4_bytes,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let foam_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("mono_foam"),
+            contents: bytemuck::cast_slice(&vec![0.0_f32; total_texels]),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let disp_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("mono_disp"),
+            size: (total_texels as u64) * vec4_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let nf_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("mono_nf"),
+            size: (total_texels as u64) * vec4_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let tex_extent = wgpu::Extent3d {
+            width: n as u32,
+            height: n as u32,
+            depth_or_array_layers: IFFT_CASCADE_COUNT as u32,
+        };
+        let make_tex = |label: &str| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: tex_extent,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+                view_formats: &[],
+            })
+        };
+        let disp_tex = make_tex("mono_disp_tex");
+        let nf_tex = make_tex("mono_nf_tex");
+        let hist_src_tex = make_tex("mono_hist_src");
+        let hist_dst_tex = make_tex("mono_hist_dst");
+        let view_desc = wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            array_layer_count: Some(IFFT_CASCADE_COUNT as u32),
+            ..Default::default()
+        };
+        let hist_samp = device.create_sampler(&wgpu::SamplerDescriptor {
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+
+        let bgl_te = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[bgl_uniform(0), bgl_storage(2, true), bgl_storage(3, false)],
+        });
+        let bgl_ifft = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[bgl_uniform(0), bgl_storage(4, true), bgl_storage(5, false)],
+        });
+        let bgl_merge = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[
+                bgl_uniform(0),
+                bgl_storage(6, true),
+                bgl_storage(7, false),
+                bgl_storage(8, false),
+                bgl_storage(9, false),
+                bgl_storage_tex_2d_array(10),
+                bgl_storage_tex_2d_array(11),
+                bgl_filterable_tex_2d_array(16),
+                bgl_storage_tex_2d_array(17),
+                bgl_filtering_sampler(18),
+            ],
+        });
+        let make_pipe = |entry: &str, bgl: &wgpu::BindGroupLayout| {
+            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: None,
+                bind_group_layouts: &[Some(bgl)],
+                immediate_size: 0,
+            });
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&pl),
+                module: &shader,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let p_te = make_pipe("cs_time_evolve_spectrum", &bgl_te);
+        let p_h = make_pipe("cs_stockham_ifft_horizontal", &bgl_ifft);
+        let p_v = make_pipe("cs_stockham_ifft_vertical", &bgl_ifft);
+        let p_m = make_pipe("cs_merge_displacement_normal_foam", &bgl_merge);
+
+        let bg_te = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &bgl_te,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: u_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: h0_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: spec_buf.as_entire_binding() },
+            ],
+        });
+        let bg_h = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &bgl_ifft,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: u_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: spec_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 5, resource: temp_buf.as_entire_binding() },
+            ],
+        });
+        let bg_v = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &bgl_ifft,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: u_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: temp_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 5, resource: spec_buf.as_entire_binding() },
+            ],
+        });
+        let disp_v = disp_tex.create_view(&view_desc);
+        let nf_v = nf_tex.create_view(&view_desc);
+        let hs_v = hist_src_tex.create_view(&view_desc);
+        let hd_v = hist_dst_tex.create_view(&view_desc);
+        let bg_m = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &bgl_merge,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: u_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 6, resource: spec_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 7, resource: foam_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 8, resource: disp_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 9, resource: nf_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&disp_v) },
+                wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::TextureView(&nf_v) },
+                wgpu::BindGroupEntry { binding: 16, resource: wgpu::BindingResource::TextureView(&hs_v) },
+                wgpu::BindGroupEntry { binding: 17, resource: wgpu::BindingResource::TextureView(&hd_v) },
+                wgpu::BindGroupEntry { binding: 18, resource: wgpu::BindingResource::Sampler(&hist_samp) },
+            ],
+        });
+
+        let run_at_time = |time_s: f32| -> Vec<[f32; 4]> {
+            queue.write_buffer(&u_buf, 0, bytemuck::bytes_of(&config.to_gpu_uniforms(time_s, 1.0 / 60.0)));
+            let staging = device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: (n * n) as u64 * vec4_bytes,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let mut enc = device.create_command_encoder(&Default::default());
+            {
+                let mut pass = enc.begin_compute_pass(&Default::default());
+                pass.set_pipeline(&p_te);
+                pass.set_bind_group(0, &bg_te, &[]);
+                pass.dispatch_workgroups((n as u32).div_ceil(8), (n as u32).div_ceil(8), 3);
+            }
+            {
+                let mut pass = enc.begin_compute_pass(&Default::default());
+                pass.set_pipeline(&p_h);
+                pass.set_bind_group(0, &bg_h, &[]);
+                pass.dispatch_workgroups(1, n as u32, IFFT_TOTAL_PACKED_SLICES as u32);
+            }
+            {
+                let mut pass = enc.begin_compute_pass(&Default::default());
+                pass.set_pipeline(&p_v);
+                pass.set_bind_group(0, &bg_v, &[]);
+                pass.dispatch_workgroups(n as u32, 1, IFFT_TOTAL_PACKED_SLICES as u32);
+            }
+            {
+                let mut pass = enc.begin_compute_pass(&Default::default());
+                pass.set_pipeline(&p_m);
+                pass.set_bind_group(0, &bg_m, &[]);
+                pass.dispatch_workgroups((n as u32).div_ceil(8), (n as u32).div_ceil(8), 3);
+            }
+            enc.copy_buffer_to_buffer(&disp_buf, 0, &staging, 0, (n * n) as u64 * vec4_bytes);
+            queue.submit(Some(enc.finish()));
+            let raw = read_mapped_bytes(device, &staging, n * n * 16).expect("readback");
+            bytemuck::cast_slice(&raw).to_vec()
+        };
+
+        let row_t0 = run_at_time(0.0);
+        // At x = 0 (index 0, row 0), H = 1.25 (peak) and Dx = 1.25 * chop * 0.62 > 0 (forward lean!)
+        let d0 = row_t0[0];
+        let expected_chop = quartic_chop_lowpass(kx);
+        let expected_dx0 = d0[1] * IFFT_CHOP_LEAN * expected_chop;
+        assert!(
+            (d0[0] - expected_dx0).abs() < 1e-4 && d0[0] > 0.70,
+            "Monochromatic crest at x=0 must lean forward (+X): Dx={}, expected={}",
+            d0[0],
+            expected_dx0
+        );
+        // Minimum lambda_min (maximum horizontal compression) must sit AHEAD of the crest (x in 1..16), NOT at x=0
+        let (min_x, min_l) = (0..n / 2)
+            .map(|x| (x, row_t0[x][3]))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .expect("non-empty");
+        assert!(
+            (1..16).contains(&min_x) && min_l < row_t0[0][3],
+            "Max compression (min lambda_min) must sit ahead of crest in +X: min_x={min_x}, min_l={min_l}, crest_l={}",
+            row_t0[0][3]
+        );
+
+        // Advance time: crest phase (mode 2 across 64 texels -> wavelength = 32 texels) must move DOWNWIND (+X)
+        let row_t1 = run_at_time(1.0);
+        let (peak_x_t1, _) = (0..n / 2)
+            .map(|x| (x, row_t1[x][1]))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .expect("non-empty");
+        assert!(
+            (1..16).contains(&peak_x_t1),
+            "Wave crest must propagate downwind (+X) as time advances: peak_x_t1={peak_x_t1}"
+        );
+    }
+
+    #[test]
+    fn analytic_lambda_min_tent_blur_and_wind_drift_foam_on_cpu_and_metal() {
+        // 1. CPU analytic lambda_min checks
+        assert!((analytic_jacobian_lambda_min(1.0, 1.0, 0.0) - 1.0).abs() < 1e-6);
+        // Uniaxial compression: det(J) = 0.4 * 1.6 = 0.64, while lambda_min = 0.40
+        let l_uni = analytic_jacobian_lambda_min(0.4, 1.6, 0.0);
+        assert!((l_uni - 0.4).abs() < 1e-6 && l_uni < 0.4 * 1.6);
+        // Pure shear: [[1, 0.5], [0.5, 1]] -> eigenvalues 1.5 and 0.5
+        assert!((analytic_jacobian_lambda_min(1.0, 1.0, 0.5) - 0.5).abs() < 1e-6);
+
+        // 2. Live Metal verification of 4-tap +-0.5 tent blur + 0.03*U10 downwind drift
+        let device_wrap = WgpuRenderDevice::new_or_fallback();
+        let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
+            if cfg!(target_os = "macos") {
+                panic!("macOS Metal adapter must test live foam tent blur & wind drift");
+            }
+            return;
+        };
+
+        let n = 64usize;
+        let mut config = IfftOceanConfig {
+            grid_size: IfftGridSize::Size64,
+            wind_speed_mps: 35.0,
+            wind_dir_rad: 0.0, // +X downwind
+            choppiness: 1.55,
+            foam_threshold: 0.90,
+            foam_decay_rate: 0.20,
+            ..IfftOceanConfig::default()
+        };
+        let mut ocean = IfftOceanGpu::new(device, queue, config);
+        for s in 0..3 {
+            ocean.step_gpu(device, queue, 0.2 + (s as f32) * (1.0 / 60.0), 1.0 / 60.0);
+        }
+
+        // Freeze new wave injection (amplitude_scale = 0.0) so existing foam evolves purely under
+        // 4-tap +-0.5 tent blur, 0.03*U10 wind drift, and exponential decay.
+        for c in &mut config.cascades {
+            c.amplitude_scale = 0.0;
+        }
+        ocean.rebuild_h0_spectrum(device, queue, config);
+
+        // Verify dt = 0.0 pause guard preserves finite foam without NaN
+        ocean.step_gpu(device, queue, 0.5, 0.0);
+        let rb_before = ocean
+            .readback_cascade_fields(device, queue)
+            .expect("before readback");
+
+        // Measure Cascade 2 (L = 17 m -> 0.03 * 35 m/s * 0.40 s = 0.42 m ~ 1.58 texels downwind)
+        // Use Cascade 0 if Cascade 2 had sparse initial foam; pick the cascade with highest initial foam sum.
+        let mut best_c = 0usize;
+        let mut best_sum = -1.0_f64;
+        for c in 0..IFFT_CASCADE_COUNT {
+            let s: f64 = rb_before
+                .cascade_normal_foam(c)
+                .iter()
+                .map(|v| v[3] as f64)
+                .sum();
+            if s > best_sum {
+                best_sum = s;
+                best_c = c;
+            }
+        }
+        assert!(best_sum > 0.5, "Expected initial foam to track drift/blur: sum={best_sum}");
+
+        let circular_phase_x = |nf: &[[f32; 4]]| -> (f64, f64, f64, f64) {
+            let mut sum_f = 0.0_f64;
+            let mut max_f = 0.0_f64;
+            let mut cx = 0.0_f64;
+            let mut sx = 0.0_f64;
+            for y in 0..n {
+                for x in 0..n {
+                    let f = nf[y * n + x][3] as f64;
+                    assert!(f.is_finite() && (0.0..=1.0).contains(&f));
+                    sum_f += f;
+                    max_f = max_f.max(f);
+                    let ang = std::f64::consts::TAU * (x as f64) / (n as f64);
+                    cx += f * ang.cos();
+                    sx += f * ang.sin();
+                }
+            }
+            let mean_f = sum_f / ((n * n) as f64);
+            (sx.atan2(cx), max_f, mean_f, sum_f)
+        };
+
+        let (phase_before, max_before, mean_before, _) =
+            circular_phase_x(rb_before.cascade_normal_foam(best_c));
+
+        let step_dt = 0.15_f32;
+        let num_steps = 8u32;
+        for s in 1..=num_steps {
+            ocean.step_gpu(device, queue, 0.5 + (s as f32) * step_dt, step_dt);
+        }
+        let rb_after = ocean
+            .readback_cascade_fields(device, queue)
+            .expect("after readback");
+
+        let (phase_after, max_after, mean_after, _) =
+            circular_phase_x(rb_after.cascade_normal_foam(best_c));
+
+        // Unwrap circular delta in (-pi, pi]
+        let mut d_phase = phase_after - phase_before;
+        while d_phase <= -std::f64::consts::PI {
+            d_phase += std::f64::consts::TAU;
+        }
+        while d_phase > std::f64::consts::PI {
+            d_phase -= std::f64::consts::TAU;
+        }
+        let patch_l = config.cascades[best_c].patch_length_m as f64;
+        let expected_drift_m =
+            (IFFT_FOAM_DRIFT_FRACTION as f64) * (config.wind_speed_mps as f64) * ((num_steps as f64) * (step_dt as f64));
+        let measured_drift_m = d_phase * patch_l / std::f64::consts::TAU;
+        println!(
+            "Foam tent blur + wind drift (cascade={best_c}, L={patch_l}m): expected_drift={expected_drift_m:.3}m, measured_drift={measured_drift_m:.3}m, peak/mean: {:.3} -> {:.3}",
+            max_before / mean_before.max(1e-6),
+            max_after / mean_after.max(1e-6),
+        );
+
+        assert!(
+            measured_drift_m > 0.0 && (measured_drift_m - expected_drift_m).abs() < 0.35 * expected_drift_m.max(0.5),
+            "Foam must drift downwind by ~0.03*U10*t: expected={expected_drift_m:.3}m, measured={measured_drift_m:.3}m"
+        );
+        assert!(
+            (max_after / mean_after.max(1e-6)) < (max_before / mean_before.max(1e-6)),
+            "4-tap tent blur must smooth foam peaks relative to mean"
+        );
+    }
+
+    #[test]
+    fn toksvig_roughness_and_jerlov_1c_2tap_crest_sss_on_cpu_and_live_metal() {
+        // 1. CPU Solonenko-Mobley Jerlov 1C & Toksvig roughness checks
+        let mu = solonenko_mobley_jerlov_1c_mu();
+        assert!((mu[0] - 0.428933).abs() < 1e-4, "Jerlov 1C R mu={}", mu[0]);
+        assert!((mu[1] - 0.153794).abs() < 1e-4, "Jerlov 1C G mu={}", mu[1]);
+        assert!((mu[2] - 0.213026).abs() < 1e-4, "Jerlov 1C B mu={}", mu[2]);
+        assert!(mu[1] < mu[2] && mu[2] < mu[0], "1C must transmit green/blue far better than red");
+
+        let sss_backlit = eval_jerlov_1c_2tap_crest_sss(
+            0.9,
+            1.6,
+            [0.0, 0.707, -0.707],
+            [0.0, 0.2, -0.98],
+            [0.0, 0.2, 0.98],
+            [1.0, 0.96, 0.88],
+            1.0,
+        );
+        assert!(
+            sss_backlit[1] > sss_backlit[0] && sss_backlit[2] > sss_backlit[0],
+            "Backlit Jerlov 1C crest must glow emerald-teal: {:?}",
+            sss_backlit
+        );
+        let sss_frontlit = eval_jerlov_1c_2tap_crest_sss(
+            0.9,
+            1.6,
+            [0.0, 0.707, 0.707],
+            [0.0, 0.2, -0.98],
+            [0.0, 0.2, 0.98],
+            [1.0, 0.96, 0.88],
+            1.0,
+        );
+        assert!(sss_frontlit.iter().all(|&v| v.abs() < 1e-6));
+
+        let patch_lengths = [250.0, 67.0, 17.0];
+        let sloped_normals = [
+            [0.12, 0.985, -0.12],
+            [-0.22, 0.965, 0.14],
+            [0.30, 0.92, -0.25],
+        ];
+        let near_cpu = eval_toksvig_ocean_roughness(&sloped_normals, &patch_lengths, 0.03, 8.0, 0.0);
+        let far_cpu = eval_toksvig_ocean_roughness(&sloped_normals, &patch_lengths, 8.0, 2500.0, 0.0);
+        assert!(
+            far_cpu.lost_var > near_cpu.lost_var
+                && far_cpu.roughness > near_cpu.roughness
+                && far_cpu.spec_roughness > near_cpu.spec_roughness,
+            "Toksvig lostVar must raise distant horizon roughness: near={near_cpu:?}, far={far_cpu:?}"
+        );
+
+        // 2. Live Metal validation & execution of IFFT_OCEAN_SHADING_WGSL over real IfftOceanGpu mipmaps
+        let device_wrap = WgpuRenderDevice::new_or_fallback();
+        let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
+            if cfg!(target_os = "macos") {
+                panic!("macOS Metal adapter must execute IFFT_OCEAN_SHADING_WGSL probe");
+            }
+            return;
+        };
+
+        let config = IfftOceanConfig {
+            grid_size: IfftGridSize::Size128,
+            wind_speed_mps: 16.0,
+            choppiness: 1.25,
+            ..IfftOceanConfig::default()
+        };
+        let ocean = IfftOceanGpu::new(device, queue, config);
+        for s in 0..4 {
+            ocean.step_gpu(device, queue, 0.4 + (s as f32) * (1.0 / 60.0), 1.0 / 60.0);
+        }
+
+        let rb = ocean
+            .readback_cascade_fields(device, queue)
+            .expect("readback must succeed");
+        let n = config.grid_size.as_usize();
+        let disp0 = rb.cascade_displacement(0);
+        let nf0 = rb.cascade_normal_foam(0);
+        let nf1 = rb.cascade_normal_foam(1);
+        let nf2 = rb.cascade_normal_foam(2);
+        // Find a steep upper-crest location in world space across all 3 cascades so the wave wall
+        // has a genuine steep face backlit by a low golden-hour sun.
+        let mut best_score = f32::NEG_INFINITY;
+        let mut best_xz = [0.0_f32; 2];
+        let mut best_n = [0.0_f32, 1.0, 0.0];
+        let dx0 = config.cascades[0].patch_length_m / n as f32;
+        for gy in 0..n {
+            for gx in 0..n {
+                let idx0 = gy * n + gx;
+                let h0 = disp0[idx0][1];
+                if h0 < 1.5 {
+                    continue;
+                }
+                let wx = (gx as f32 + 0.5) * dx0;
+                let wz = (gy as f32 + 0.5) * dx0;
+                let sample_slope = |nf: &[[f32; 4]], patch_l: f32| -> [f32; 2] {
+                    let u = (wx / patch_l).rem_euclid(1.0) * (n as f32);
+                    let v = (wz / patch_l).rem_euclid(1.0) * (n as f32);
+                    let ix = (u as usize).min(n - 1);
+                    let iy = (v as usize).min(n - 1);
+                    let nv = nf[iy * n + ix];
+                    let ny = nv[1].max(0.25);
+                    [-nv[0] / ny, -nv[2] / ny]
+                };
+                let s0 = sample_slope(nf0, config.cascades[0].patch_length_m);
+                let s1 = sample_slope(nf1, config.cascades[1].patch_length_m);
+                let s2 = sample_slope(nf2, config.cascades[2].patch_length_m);
+                let sx = s0[0] + s1[0] + s2[0];
+                let sz = s0[1] + s1[1] + s2[1];
+                let inv_l = 1.0 / (sx * sx + 1.0 + sz * sz).sqrt();
+                let n_tot = [-sx * inv_l, inv_l, -sz * inv_l];
+                let slope_mag = (n_tot[0] * n_tot[0] + n_tot[2] * n_tot[2]).sqrt();
+                let score = h0 + 4.0 * slope_mag;
+                if score > best_score {
+                    best_score = score;
+                    best_xz = [wx, wz];
+                    best_n = n_tot;
+                }
+            }
+        }
+        let world_x = best_xz[0];
+        let world_z = best_xz[1];
+        let horiz_len = (best_n[0] * best_n[0] + best_n[2] * best_n[2]).sqrt().max(1e-4);
+        let hx = best_n[0] / horiz_len;
+        let hz = best_n[2] / horiz_len;
+
+        #[repr(C)]
+        #[derive(Clone, Copy, Pod, Zeroable)]
+        struct ShadeProbeIn {
+            world_xz_foot_dist: [f32; 4],
+            view_dir_sss: [f32; 4],
+            sun_dir_pad: [f32; 4],
+            sun_col_pad: [f32; 4],
+        }
+
+        #[repr(C)]
+        #[derive(Clone, Copy, Debug, Pod, Zeroable)]
+        struct ShadeProbeOut {
+            normal_rough: [f32; 4],
+            lost_spec_crest_foam: [f32; 4],
+            sss_glow_pad: [f32; 4],
+        }
+
+        let probes = [
+            // 0: Near-field open water
+            ShadeProbeIn {
+                world_xz_foot_dist: [42.0, 19.0, 0.04, 10.0],
+                view_dir_sss: [0.0, 0.25, -0.968, 1.0],
+                sun_dir_pad: [0.0, 0.20, 0.98, 0.0],
+                sun_col_pad: [1.0, 0.96, 0.88, 0.0],
+            },
+            // 1: Distant horizon (large footprint + long view distance)
+            ShadeProbeIn {
+                world_xz_foot_dist: [42.0, 19.0, 8.0, 2500.0],
+                view_dir_sss: [0.0, 0.05, -0.998, 1.0],
+                sun_dir_pad: [0.0, 0.20, 0.98, 0.0],
+                sun_col_pad: [1.0, 0.96, 0.88, 0.0],
+            },
+            // 2: Backlit wave crest wall (low golden-hour sun behind wave face, camera facing wall)
+            ShadeProbeIn {
+                world_xz_foot_dist: [world_x, world_z, 0.12, 25.0],
+                view_dir_sss: [hx * 0.99, 0.14, hz * 0.99, 1.0],
+                sun_dir_pad: [-hx * 0.995, 0.08, -hz * 0.995, 0.0],
+                sun_col_pad: [1.0, 0.96, 0.88, 0.0],
+            },
+            // 3: Front-lit wave crest (sun aligned with normal: dot(N, sun_dir) > 0 -> 0 SSS)
+            ShadeProbeIn {
+                world_xz_foot_dist: [world_x, world_z, 0.12, 25.0],
+                view_dir_sss: [hx * 0.99, 0.14, hz * 0.99, 1.0],
+                sun_dir_pad: [hx * 0.35, 0.93, hz * 0.35, 0.0],
+                sun_col_pad: [1.0, 0.96, 0.88, 0.0],
+            },
+        ];
+
+        let probe_wgsl = format!(
+            "{IFFT_OCEAN_SHADING_WGSL}
+struct ProbeIn {{
+    world_xz_foot_dist: vec4<f32>,
+    view_dir_sss: vec4<f32>,
+    sun_dir_pad: vec4<f32>,
+    sun_col_pad: vec4<f32>,
+}}
+struct ProbeOut {{
+    normal_rough: vec4<f32>,
+    lost_spec_crest_foam: vec4<f32>,
+    sss_glow_pad: vec4<f32>,
+}}
+@group(0) @binding(0) var disp_tex: texture_2d_array<f32>;
+@group(0) @binding(1) var nf_tex: texture_2d_array<f32>;
+@group(0) @binding(2) var ocean_samp: sampler;
+@group(0) @binding(3) var<storage, read> probes_in: array<ProbeIn>;
+@group(0) @binding(4) var<storage, read_write> probes_out: array<ProbeOut>;
+
+@compute @workgroup_size(4, 1, 1)
+fn cs_test_ocean_shading_probe(@builtin(global_invocation_id) gid: vec3<u32>) {{
+    let i = gid.x;
+    if (i >= 4u) {{ return; }}
+    let p = probes_in[i];
+    let s = eval_ifft_ocean_toksvig_and_sss(
+        disp_tex,
+        nf_tex,
+        ocean_samp,
+        p.world_xz_foot_dist.xy,
+        vec3<f32>(250.0, 67.0, 17.0),
+        128.0,
+        p.world_xz_foot_dist.z,
+        p.world_xz_foot_dist.w,
+        normalize(p.view_dir_sss.xyz),
+        normalize(p.sun_dir_pad.xyz),
+        p.sun_col_pad.xyz,
+        p.view_dir_sss.w,
+    );
+    probes_out[i] = ProbeOut(
+        vec4<f32>(s.normal, s.roughness),
+        vec4<f32>(s.lost_var, s.spec_roughness, s.crest_rel_m, s.foam),
+        vec4<f32>(s.sss_glow, 1.0),
+    );
+}}
+"
+        );
+
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("test_ifft_ocean_shading_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(probe_wgsl.into()),
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("test_shade_trilinear"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        let in_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("probe_in"),
+            contents: bytemuck::cast_slice(&probes),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let out_bytes = std::mem::size_of::<[ShadeProbeOut; 4]>() as u64;
+        let out_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("probe_out"),
+            size: out_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("probe_staging"),
+            size: out_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("cs_test_ocean_shading_probe"),
+            layout: None,
+            module: &sm,
+            entry_point: Some("cs_test_ocean_shading_probe"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("probe_bg"),
+            layout: &pipe.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(ocean.displacement_view()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(ocean.normal_foam_view()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: in_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: out_buf.as_entire_binding(),
+                },
+            ],
+        });
+        let mut enc = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&pipe);
+            pass.set_bind_group(0, &bg, &[]);
+            pass.dispatch_workgroups(1, 1, 1);
+        }
+        enc.copy_buffer_to_buffer(&out_buf, 0, &staging, 0, out_bytes);
+        queue.submit(Some(enc.finish()));
+        let err = pollster::block_on(scope.pop());
+        assert!(err.is_none(), "IFFT_OCEAN_SHADING_WGSL Metal validation error: {err:?}");
+
+        let raw = read_mapped_bytes(device, &staging, out_bytes as usize).expect("probe readback");
+        let gpu_out: &[ShadeProbeOut] = bytemuck::cast_slice(&raw);
+
+        let near = gpu_out[0];
+        let horizon = gpu_out[1];
+        let backlit_crest = gpu_out[2];
+        let frontlit_crest = gpu_out[3];
+
+        assert!(
+            horizon.normal_rough[3] > near.normal_rough[3]
+                && horizon.lost_spec_crest_foam[0] > near.lost_spec_crest_foam[0]
+                && horizon.lost_spec_crest_foam[1] > near.lost_spec_crest_foam[1],
+            "Distant horizon must gain Toksvig roughness & lostVar: near={near:?}, horizon={horizon:?}"
+        );
+        assert!(
+            backlit_crest.lost_spec_crest_foam[2] > 0.1,
+            "2-tap crest probe must detect positive proudness at wave crest: crest_rel_m={}",
+            backlit_crest.lost_spec_crest_foam[2]
+        );
+        assert!(
+            backlit_crest.sss_glow_pad[1] > backlit_crest.sss_glow_pad[0]
+                && backlit_crest.sss_glow_pad[2] > backlit_crest.sss_glow_pad[0]
+                && backlit_crest.sss_glow_pad[1] > 0.01,
+            "Backlit wave crest must emit emerald-teal Jerlov 1C SSS glow on Metal: {:?}",
+            backlit_crest.sss_glow_pad
+        );
+        assert!(
+            frontlit_crest.sss_glow_pad[0].abs() < 1e-5
+                && frontlit_crest.sss_glow_pad[1].abs() < 1e-5
+                && frontlit_crest.sss_glow_pad[2].abs() < 1e-5,
+            "Front-lit slope must have 0 backlit SSS glow: {:?}",
+            frontlit_crest.sss_glow_pad
+        );
     }
 }
