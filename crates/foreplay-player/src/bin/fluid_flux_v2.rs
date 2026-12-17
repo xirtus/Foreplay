@@ -58,6 +58,7 @@ use foreplay_render::fluid_flux_gpu::{
     CoastlineCurlConfig, CoastlineCurlGpu, FluidFluxGpu, FluidFluxGpuConfig, GpuFluxCell,
     bake_mesh_heights_into_swe_bed,
 };
+use foreplay_render::fluid_spray_volume::{FluidSprayVolume, FluidSprayVolumeFrame, SPRAY_SUN_TARGET_SIZE};
 use foreplay_render::fluid_particles_gpu::{
     FluidParticle, FluidParticleEmitter, FluidParticleKind, FluidParticlesConfig,
     FluidParticlesGpu, FluidParticlesNiagaraParams, FluidRockLedgeCollider, SweSplashFieldDesc,
@@ -1667,6 +1668,95 @@ fn waterfall_rock_ledges(site: WaterfallCliffSite) -> Vec<FluidRockLedgeCollider
         FluidRockLedgeCollider::new([lip[0], -13.6, 17.6], 1.6, [0.0, 0.38, 0.92], 9.0),
         FluidRockLedgeCollider::new([lip[0], -20.8, 23.5], 1.5, [0.0, 0.32, 0.95], 9.0),
     ]
+}
+
+/// `--spray-sprites`: draw waterfall spray with the old per-particle sprite path (A/B against the
+/// lit-volume path, which is the default for [`Preset::Waterfall`]).
+static SPRAY_SPRITES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Lit spray volume (issue #3 item 7) plus the fixed orthographic sun camera around the fall.
+struct SprayVolumeRig {
+    volume: FluidSprayVolume,
+    sun_view_proj: Mat4,
+    sun_depth_range_m: f32,
+}
+
+impl SprayVolumeRig {
+    /// Build the rig for presets whose particles are waterfall spray; `None` keeps the sprite path.
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        device: &Device,
+        preset: Preset,
+        particles: &FluidParticlesGpu,
+        emitters: &[FluidParticleEmitter],
+        water_y: f32,
+        sun_dir: Vec3,
+        width: u32,
+        height: u32,
+        final_depth_view: &TextureView,
+        shadow_view: &TextureView,
+        shadow_sampler: &Sampler,
+        light_vp: Mat4,
+    ) -> Option<Self> {
+        if preset != Preset::Waterfall
+            || emitters.is_empty()
+            || SPRAY_SPRITES.load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return None;
+        }
+        let (sun_view_proj, sun_depth_range_m) = spray_sun_view_proj(emitters, water_y, sun_dir);
+        let mut volume = FluidSprayVolume::new(
+            device,
+            particles.particle_buffer(),
+            particles.alive_indices_buffer(),
+            HDR_FORMAT,
+            width,
+            height,
+            final_depth_view,
+        );
+        volume.set_shadow_map(device, final_depth_view, shadow_view, shadow_sampler, light_vp.to_cols_array_2d());
+        Some(Self { volume, sun_view_proj, sun_depth_range_m })
+    }
+
+    fn frame(&self, view_proj: Mat4, eye: Vec3, right: Vec3, up: Vec3, forward: Vec3, sun_dir: Vec3) -> FluidSprayVolumeFrame {
+        FluidSprayVolumeFrame {
+            view_proj: view_proj.to_cols_array_2d(),
+            inv_view_proj: view_proj.inverse().to_cols_array_2d(),
+            sun_view_proj: self.sun_view_proj.to_cols_array_2d(),
+            sun_depth_range_m: self.sun_depth_range_m,
+            cam_pos: eye.to_array(),
+            cam_right: right.to_array(),
+            cam_up: up.to_array(),
+            cam_forward: forward.to_array(),
+            sun_dir: sun_dir.normalize_or(Vec3::Y).to_array(),
+            near: 0.15,
+            far: 2500.0,
+        }
+    }
+}
+
+/// Orthographic sun camera enclosing every spray emitter down to the pool, padded for drift.
+/// Returns `(proj * view, metres spanned by depth 0..1)`.
+fn spray_sun_view_proj(emitters: &[FluidParticleEmitter], water_y: f32, sun_dir: Vec3) -> (Mat4, f32) {
+    // GUESS: spray drifts at most ~9 m beyond the emitter boxes before it dies.
+    const DRIFT_PAD_M: f32 = 9.0;
+    let mut lo = Vec3::splat(f32::MAX);
+    let mut hi = Vec3::splat(f32::MIN);
+    for e in emitters {
+        let o = Vec3::new(e.origin_radius[0], e.origin_radius[1], e.origin_radius[2]);
+        let ext = Vec3::new(e.extent_spread[0], e.extent_spread[1], e.extent_spread[2]).abs()
+            + Vec3::splat(e.origin_radius[3].abs());
+        lo = lo.min(o - ext);
+        hi = hi.max(o + ext);
+    }
+    lo.y = lo.y.min(water_y - 1.0);
+    let center = (lo + hi) * 0.5;
+    let radius = (hi - lo).length() * 0.5 + DRIFT_PAD_M;
+    let dir = sun_dir.normalize_or(Vec3::new(0.4, 0.8, 0.4));
+    let up = if dir.y.abs() > 0.96 { Vec3::Z } else { Vec3::Y };
+    let view = Mat4::look_at_rh(center + dir * (radius * 2.0), center, up);
+    let proj = Mat4::orthographic_rh(-radius, radius, -radius, radius, radius, radius * 3.0);
+    (proj * view, radius * 2.0)
 }
 
 fn build_preset_emitters(
@@ -6711,6 +6801,23 @@ fn capture_all_presets(
             light_vp.to_cols_array_2d(),
         );
 
+        // Waterfall spray is drawn as one lit volume (sun-view + half-res thickness + composite)
+        // unless `--spray-sprites` asks for the old sprite path.
+        let spray_rig = SprayVolumeRig::new(
+            &device,
+            preset,
+            &particles,
+            &build_preset_emitters(preset, water_y, dom_center, wf_site),
+            water_y,
+            sun_dir,
+            width,
+            height,
+            &final_depth_view,
+            &full_pbr_props.shadow_view,
+            &full_pbr_props.shadow_sampler,
+            light_vp,
+        );
+
         let optics = preset.water_optics();
         let plunge_pos = wf_site.map_or(Vec3::ZERO, |s| Vec3::from_array(s.plunge_pool_pos));
         let pbr_water_y = if preset == Preset::RiverDynamic { water_y - 0.72 } else { water_y };
@@ -6904,16 +7011,18 @@ fn capture_all_presets(
                 rp.set_index_buffer(w_ib.slice(..), IndexFormat::Uint32);
                 rp.draw_indexed(0..w_idx.len() as u32, 0, 0..1);
 
-                ptcl.encode_draw(
-                    &mut rp,
-                    &queue,
-                    view_proj.to_cols_array_2d(),
-                    cam_right.to_array(),
-                    cam_up.to_array(),
-                    sun_dir.to_array(),
-                    HDR_FORMAT,
-                    DEPTH_FORMAT,
-                );
+                if spray_rig.is_none() {
+                    ptcl.encode_draw(
+                        &mut rp,
+                        &queue,
+                        view_proj.to_cols_array_2d(),
+                        cam_right.to_array(),
+                        cam_up.to_array(),
+                        sun_dir.to_array(),
+                        HDR_FORMAT,
+                        DEPTH_FORMAT,
+                    );
+                }
             }
 
             // Stage 2b: Verbatim M_FogVolumeGlass Translucent Underwater Tunnel / Dome / Cutaway Aquarium Glass!
@@ -6962,6 +7071,12 @@ fn capture_all_presets(
 
             // Copy post-water Depth for TAA Reprojection, Underwater Beer-Lambert Volume & Volumetric God-Ray raymarch!
             enc.copy_texture_to_texture(depth_tex.as_image_copy(), final_depth_tex.as_image_copy(), size);
+
+            // Stage 2d: waterfall spray as a lit volume, composited into HDR before TAA / tonemap.
+            if let Some(rig) = &spray_rig {
+                let frame = rig.frame(view_proj, cam_eye, cam_right, cam_up, forward, sun_dir);
+                rig.volume.encode(&queue, enc, ptcl.indirect_args_buffer(), &frame, &hdr_view);
+            }
 
             // Stage 2c: Halton-Jittered Flow-Aware YCoCg Variance-Clamped TAA Resolve!
             let taa_out_idx = taa_state.encode_resolve(
@@ -7150,6 +7265,44 @@ fn capture_all_presets(
             audio_wavs_loaded,
             audio_rms,
         );
+        if let Some(rig) = &spray_rig {
+            // Cost of the three spray-volume passes alone: 8 repeats in one submission.
+            let view = Mat4::look_at_rh(eye, target, Vec3::Y);
+            let fwd = (target - eye).normalize();
+            let right = fwd.cross(Vec3::Y).normalize();
+            let up = right.cross(fwd).normalize();
+            let frame = rig.frame(proj_unjittered * view, eye, right, up, fwd, sun_dir);
+            let alive = particles
+                .readback_indirect_args(&device, &queue)
+                .map_or(0, |a| a.instance_count);
+            let time_pass = |thickness: bool, composite: bool| {
+                let mut t_enc = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("Spray Volume Timing") });
+                for _ in 0..8 {
+                    if thickness {
+                        rig.volume.encode_thickness(&queue, &mut t_enc, particles.indirect_args_buffer(), &frame);
+                    }
+                    if composite {
+                        rig.volume.encode_composite(&mut t_enc, &hdr_view);
+                    }
+                }
+                let t_s = Instant::now();
+                queue.submit([t_enc.finish()]);
+                let _ = device.poll(wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(std::time::Duration::from_secs(30)),
+                });
+                t_s.elapsed().as_secs_f64() * 1000.0 / 8.0
+            };
+            let thick_ms = time_pass(true, false);
+            let comp_ms = time_pass(false, true);
+            let half = rig.volume.half_size();
+            println!(
+                "[SPRAY VOLUME] 3 passes: sun {s}x{s} + camera {}x{} Rgba16Float thickness = {thick_ms:.2} ms, composite {width}x{height} = {comp_ms:.2} ms (alive instances={alive}, 6 verts each, drawn twice)",
+                half[0],
+                half[1],
+                s = SPRAY_SUN_TARGET_SIZE,
+            );
+        }
 
         // Multi-angle UE 5.9 & Windows FluidFlux 3.0 oracle captures:
         // - `FluxWaterfallMap_cliff_lip` (exact UE 5.9 cliff_lip camera pose)
@@ -7363,6 +7516,7 @@ struct InteractiveSceneState {
     async_ring: Option<FluxAsyncQueryRing>,
     audio_qpos: Vec<Vec3>,
     particles: FluidParticlesGpu,
+    spray_rig: Option<SprayVolumeRig>,
     flip_ssfr: Option<(FluidFlipGpu, FluidSsfrGpu, u32)>,
     flip_frame_counter: u32,
     boats: Vec<FloatingRigidBody>,
@@ -7903,6 +8057,22 @@ impl InteractiveApp {
             &full_pbr_props.shadow_sampler,
             light_vp.to_cols_array_2d(),
         );
+        let spray_rig = self.final_depth_view.as_ref().and_then(|fd_v| {
+            SprayVolumeRig::new(
+                device,
+                preset,
+                &particles,
+                &build_preset_emitters(preset, water_y, dom_center, wf_site),
+                water_y,
+                sun_dir,
+                surf_w,
+                surf_h,
+                fd_v,
+                &full_pbr_props.shadow_view,
+                &full_pbr_props.shadow_sampler,
+                light_vp,
+            )
+        });
         let pbr_water_y = if preset == Preset::RiverDynamic { water_y - 0.72 } else { water_y };
         let plunge_pos = wf_site.map_or(Vec3::ZERO, |s| Vec3::from_array(s.plunge_pool_pos));
         full_pbr_props.upload_frame(
@@ -7938,6 +8108,7 @@ impl InteractiveApp {
             async_ring,
             audio_qpos: Vec::with_capacity(100),
             particles,
+            spray_rig,
             flip_ssfr,
             flip_frame_counter: 0,
             boats,
@@ -8528,6 +8699,9 @@ impl ApplicationHandler for InteractiveApp {
                 let sun_dir = scene.preset.sun_dir();
                 let light_vp = FluidFluxFullPbrProps::compute_sun_light_view_proj(target, sun_dir, 95.0);
                 scene.particles.update_shadow_matrix(queue, light_vp.to_cols_array_2d());
+                if let Some(rig) = scene.spray_rig.as_mut() {
+                    rig.volume.update_shadow_matrix(light_vp.to_cols_array_2d());
+                }
                 let shadow_eye = target + sun_dir * (95.0 * 1.8);
                 let optics = scene.preset.water_optics();
                 let plunge_pos = scene.wf_site.map_or(Vec3::ZERO, |s| Vec3::from_array(s.plunge_pool_pos));
@@ -8666,7 +8840,9 @@ impl ApplicationHandler for InteractiveApp {
                     rp.set_vertex_buffer(0, scene.w_vb.slice(..));
                     rp.set_index_buffer(scene.w_ib.slice(..), IndexFormat::Uint32);
                     rp.draw_indexed(0..scene.w_ic, 0, 0..1);
-                    scene.particles.encode_draw(&mut rp, queue, view_proj.to_cols_array_2d(), right.to_array(), cam_up.to_array(), sun_dir.to_array(), HDR_FORMAT, DEPTH_FORMAT);
+                    if scene.spray_rig.is_none() {
+                        scene.particles.encode_draw(&mut rp, queue, view_proj.to_cols_array_2d(), right.to_array(), cam_up.to_array(), sun_dir.to_array(), HDR_FORMAT, DEPTH_FORMAT);
+                    }
                 }
                 if let (Some(gvb), Some(gib)) = (&scene.glass_vb, &scene.glass_ib) {
                     enc.copy_texture_to_texture(self.hdr_tex.as_ref().unwrap().as_image_copy(), self.refract_tex.as_ref().unwrap().as_image_copy(), size);
@@ -8700,6 +8876,10 @@ impl ApplicationHandler for InteractiveApp {
                     );
                 }
                 enc.copy_texture_to_texture(self.depth_tex.as_ref().unwrap().as_image_copy(), self.final_depth_tex.as_ref().unwrap().as_image_copy(), size);
+                if let Some(rig) = &scene.spray_rig {
+                    let frame = rig.frame(view_proj, self.eye, right, cam_up, fwd, sun_dir);
+                    rig.volume.encode(queue, &mut enc, scene.particles.indirect_args_buffer(), &frame, self.hdr_view.as_ref().unwrap());
+                }
                 let taa_out_idx = self.taa.as_mut().unwrap().encode_resolve(
                     queue,
                     &mut enc,
@@ -8915,6 +9095,8 @@ fn main() -> Result<(), String> {
             interactive = true;
         } else if a == "--verify-motion" {
             verify_motion = true;
+        } else if a == "--spray-sprites" {
+            SPRAY_SPRITES.store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }
     if interactive {
