@@ -1,6 +1,6 @@
 //! Vegetation and natural rock dressing for Fernbank Island.
 //!
-//! * [`foliage_atlas`]: a procedurally painted 2048x2048 RGBA atlas (4x4 cells
+//! * [`foliage_atlas`]: a procedurally painted 2048x3072 RGBA atlas (4x6 cells
 //!   of 512 px, sRGB colour, alpha = coverage for alpha testing at 0.5).
 //! * [`build`]: prototype meshes (palms, pines, cypresses, olives, broadleaf
 //!   trees, shrubs, ferns, grass, seagrass, kelp, boulders, basalt columns)
@@ -30,6 +30,14 @@
 //! | 13 | large tropical leaves (banana / elephant-ear), base at the bottom |
 //! | 14 | hanging vine curtain (anchor at the TOP) |
 //! | 15 | hibiscus shrub: glossy leaves + red / orange flowers |
+//! | 16 | lawn grass clump: dense fine blades (camera-local groundcover) |
+//! | 17 | meadow grass: taller mixed blades with seed heads |
+//! | 18 | wildflowers on stems (white / yellow / lilac) among blades |
+//! | 19 | small broadleaf weeds / seedlings, base at the bottom |
+//! | 20 | fallen leaf litter, painted top-down (flat card) |
+//! | 21 | pebbles and grit, painted top-down (flat card) |
+//! | 22 | tropical broadleaf B: larger, darker glossy leaves |
+//! | 23 | spare (empty) |
 
 use crate::layout::{Layout, EXT_X, EXT_Z, LAKE_LEVEL};
 use crate::mesh::{mat, Content, Instance, InstancedSet, Mesh, Paint, Rng, Vertex};
@@ -43,6 +51,9 @@ use std::f32::consts::{PI, TAU};
 // ============================================================================
 
 const CPX: usize = 512;
+/// Atlas grid: 4 columns x ATLAS_ROWS rows of CPX cells (scene.wgsl `atlas_uv` matches).
+pub const ATLAS_ROWS: u32 = 6;
+const ATLAS_CELLS: u32 = 4 * ATLAS_ROWS;
 
 /// Atlas cell ids.
 pub mod cell {
@@ -62,6 +73,13 @@ pub mod cell {
     pub const BIG_LEAF: u32 = 13;
     pub const VINE: u32 = 14;
     pub const HIBISCUS: u32 = 15;
+    pub const LAWN: u32 = 16;
+    pub const MEADOW: u32 = 17;
+    pub const WILDFLOWERS: u32 = 18;
+    pub const WEEDS: u32 = 19;
+    pub const LITTER: u32 = 20;
+    pub const PEBBLES: u32 = 21;
+    pub const BROADLEAF_B: u32 = 22;
 }
 
 #[inline]
@@ -312,9 +330,9 @@ fn along(pts: &[Vec2], s: f32) -> (Vec2, f32) {
 fn paint_palm(cv: &mut Canvas, rng: &mut Rng, dead: bool) {
     // rachis: base at the bottom centre, tip at the top
     let rachis = arc_pts(Vec2::new(256.0, 510.0), 0.0, 0.05, 500.0, 12);
-    let leaf_col = if dead { rgb(150, 112, 62) } else { rgb(92, 128, 44) };
+    let leaf_col = if dead { rgb(150, 112, 62) } else { rgb(84, 108, 48) };
     let rach_col = if dead { rgb(128, 96, 58) } else { rgb(168, 160, 80) };
-    let n = 48;
+    let n = 62;
     for side in [-1.0f32, 1.0] {
         for k in 0..n {
             let s = 0.05 + 0.93 * (k as f32 + rng.range(-0.3, 0.3)) / n as f32;
@@ -332,7 +350,11 @@ fn paint_palm(cv: &mut Canvas, rng: &mut Rng, dead: bool) {
             if !dead && rng.f() < 0.12 {
                 c = mix3(c, rgb(170, 150, 70), 0.5);
             }
-            let w = rng.range(8.0, 11.0) * if dead { 0.8 } else { 1.0 };
+            // older leaflets near the base: darker, bluer; young ones near the tip lighter
+            if !dead {
+                c = mix3(mul3(c, 0.78), mix3(c, rgb(120, 130, 64), 0.25), s);
+            }
+            let w = rng.range(6.5, 9.0) * if dead { 0.8 } else { 1.0 };
             // clamp so the leaflet stays inside the cell
             let reach = (len * (start - a).sin().abs()).max(1.0);
             let len = len * (240.0 / reach).min(1.0);
@@ -345,7 +367,7 @@ fn paint_palm(cv: &mut Canvas, rng: &mut Rng, dead: bool) {
 fn paint_conifer(cv: &mut Canvas, rng: &mut Rng) {
     let main = arc_pts(Vec2::new(256.0, 508.0), rng.range(-0.05, 0.05), rng.range(-0.1, 0.1), 470.0, 10);
     let twig_col = rgb(96, 70, 48);
-    let needle = rgb(44, 78, 50);
+    let needle = rgb(44, 68, 50);
     let mut twigs: Vec<Vec<Vec2>> = vec![main.clone()];
     let n = 11;
     for k in 0..n {
@@ -372,7 +394,7 @@ fn paint_conifer(cv: &mut Canvas, rng: &mut Rng) {
     // needles
     for t in &twigs {
         let total: f32 = t.windows(2).map(|w| w[0].distance(w[1])).sum();
-        let cnt = (total / 3.2) as usize;
+        let cnt = (total / 2.5) as usize;
         for i in 0..cnt {
             let s = i as f32 / cnt as f32;
             let (p, a) = along(t, s);
@@ -384,7 +406,7 @@ fn paint_conifer(cv: &mut Canvas, rng: &mut Rng) {
                 c = mix3(c, rgb(110, 140, 70), tipness * 0.6 * rng.f());
                 let e = p + dir(ang) * len;
                 let pts = [p, (p + e) * 0.5 + dir(ang + 1.57) * 1.0, e];
-                cv.stroke(&pts, &[1.3, 1.1, 0.4], move |s, t, _x, _y| {
+                cv.stroke(&pts, &[1.0, 0.85, 0.3], move |s, t, _x, _y| {
                     let k = (0.8 + 0.3 * s) * (1.0 - 0.25 * t.abs());
                     [c[0] * k, c[1] * k, c[2] * k, 1.0]
                 });
@@ -663,7 +685,7 @@ fn paint_seagrass(cv: &mut Canvas, rng: &mut Rng) {
 }
 
 fn paint_pine_clump(cv: &mut Canvas, rng: &mut Rng) {
-    let col = rgb(58, 88, 44);
+    let col = rgb(54, 76, 46);
     let twig = rgb(52, 40, 30);
     // a few twigs from the bottom ending in needle pompoms
     let root = Vec2::new(256.0, 505.0);
@@ -676,13 +698,13 @@ fn paint_pine_clump(cv: &mut Canvas, rng: &mut Rng) {
     }
     heads.sort_by(|a, b| b.y.partial_cmp(&a.y).unwrap());
     for h in heads {
-        for _ in 0..70 {
+        for _ in 0..115 {
             let a = rng.range(-1.9, 1.9) + rng.range(-0.3, 0.3);
             let len = rng.range(55.0, 95.0) * (1.0 - 0.25 * (a.abs() / 1.9));
             let c = vary(col, rng, 0.2, 0.1);
             let e = h + dir(a) * len;
             let m = (h + e) * 0.5 + dir(a + 1.57) * rng.range(-4.0, 4.0);
-            cv.stroke(&[h, m, e], &[1.5, 1.3, 0.5], move |s, t, _x, _y| {
+            cv.stroke(&[h, m, e], &[1.1, 0.95, 0.35], move |s, t, _x, _y| {
                 let k = (0.75 + 0.4 * s) * (1.0 - 0.2 * t.abs());
                 [c[0] * k, c[1] * k, c[2] * k, 1.0]
             });
@@ -748,6 +770,210 @@ fn paint_vines(cv: &mut Canvas, rng: &mut Rng) {
     }
 }
 
+
+/// Dense blades across the whole cell width (groundcover lawn / meadow).
+/// `spread` = half width of the root zone in px; blades lean outward.
+#[allow(clippy::too_many_arguments)]
+fn paint_blades(cv: &mut Canvas, rng: &mut Rng, blades: usize, spread: f32, len: (f32, f32), wmax: f32, greens: &[[f32; 3]], tip: [f32; 3], dry: [f32; 3], dry_frac: f32) {
+    // tall blades first so short front ones overlap them
+    let mut items: Vec<(f32, f32)> = (0..blades).map(|_| (rng.range(len.0, len.1), rng.range(-spread, spread))).collect();
+    items.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+    for (k, (l, dx)) in items.into_iter().enumerate() {
+        let x = 256.0 + dx;
+        let lean = dx / spread.max(1.0) * 0.18 + rng.range(-0.22, 0.22);
+        let bend = lean.signum() * rng.range(0.05, 0.7);
+        let pts = arc_pts(Vec2::new(x, 511.0), lean, lean + bend, l, 9);
+        if pts.iter().any(|p| p.x < 4.0 || p.x > 508.0 || p.y < 3.0) {
+            continue;
+        }
+        let w = rng.range(wmax * 0.5, wmax);
+        let widths: Vec<f32> = (0..9).map(|i| w * 0.5 * (1.0 - (i as f32 / 8.0).powf(1.8)).max(0.04)).collect();
+        let is_dry = rng.f() < dry_frac;
+        let g = *rng.pick(greens);
+        // deeper (behind) blades darker: the clump's own self-shadowing
+        let depth = rng.f();
+        let b = mul3(vary(g, rng, 0.12, 0.06), 0.45 + 0.25 * depth);
+        let t = if is_dry { vary(dry, rng, 0.12, 0.05) } else { mul3(vary(mix3(g, tip, rng.f() * 0.6), rng, 0.12, 0.08), 0.75 + 0.35 * depth) };
+        let seed = k as u32 * 13 + 5;
+        cv.stroke(&pts, &widths, move |s, tt, x, y| {
+            let c = mix3(b, t, smoothstep(0.0, 0.9, s));
+            let rib = 1.0 - 0.22 * (1.0 - (tt.abs() * 4.0).min(1.0));
+            let side = if tt > 0.0 { 1.05 } else { 0.9 };
+            let k = rib * side * (0.92 + 0.12 * hash2(x as i32 / 2, y as i32 / 5, seed));
+            [c[0] * k, c[1] * k, c[2] * k, 1.0]
+        });
+    }
+}
+
+fn paint_wildflowers(cv: &mut Canvas, rng: &mut Rng) {
+    let greens = [rgb(70, 96, 44), rgb(82, 104, 50), rgb(60, 86, 42)];
+    paint_blades(cv, rng, 40, 170.0, (140.0, 330.0), 9.0, &greens, rgb(130, 140, 70), rgb(170, 150, 100), 0.1);
+    let petals = [rgb(240, 238, 228), rgb(236, 200, 60), rgb(190, 160, 220), rgb(250, 246, 236), rgb(230, 120, 60)];
+    for k in 0..14 {
+        let x = 256.0 + rng.range(-180.0, 180.0);
+        let lean = (x - 256.0) / 180.0 * 0.3 + rng.range(-0.2, 0.2);
+        let l = rng.range(220.0, 440.0);
+        let stem = arc_pts(Vec2::new(x, 511.0), lean, lean + rng.range(-0.3, 0.3), l, 7);
+        if stem.iter().any(|p| p.x < 30.0 || p.x > 482.0 || p.y < 30.0) {
+            continue;
+        }
+        cv.twig(&stem, 2.6, 1.6, rgb(76, 96, 48));
+        // two leaves on the stem
+        for j in 0..2 {
+            let (q, a) = along(&stem, 0.2 + 0.25 * j as f32);
+            let sd = if j % 2 == 0 { 1.0 } else { -1.0 };
+            cv.leaf(q, a + sd * 0.8, rng.range(40.0, 60.0), 14.0, sd * 0.3, vary(rgb(70, 98, 46), rng, 0.1, 0.06), 0.0, k * 3 + j, 0.7);
+        }
+        let (top, _) = along(&stem, 0.999);
+        let c = *rng.pick(&petals);
+        let np = 5 + (rng.next_u64() % 4) as u32;
+        let size = rng.range(16.0, 26.0);
+        let rot = rng.f() * TAU;
+        for j in 0..np {
+            let a = rot + j as f32 * TAU / np as f32;
+            cv.leaf(top, a, size, size * 0.55, 0.0, mul3(vary(c, rng, 0.08, 0.03), rng.range(0.85, 1.05)), 0.0, k * 11 + j, 1.1);
+        }
+        cv.disc(top, size * 0.25, rgb(230, 180, 40), k);
+    }
+}
+
+fn paint_weeds(cv: &mut Canvas, rng: &mut Rng) {
+    // a few rosettes of broad, veined leaves on short stalks (plantain, taro seedlings, clover)
+    let greens = [rgb(66, 96, 42), rgb(78, 104, 48), rgb(56, 84, 40), rgb(90, 108, 52)];
+    for k in 0..3 {
+        let cx = 256.0 + (k as f32 - 1.0) * 140.0 + rng.range(-20.0, 20.0);
+        let n = 5 + (rng.next_u64() % 3) as usize;
+        for j in 0..n {
+            let a = -1.1 + 2.2 * (j as f32 + rng.range(0.2, 0.8)) / n as f32;
+            let stalk_l = rng.range(40.0, 130.0);
+            let stalk = arc_pts(Vec2::new(cx, 511.0), a * 0.6, a * 0.9, stalk_l, 4);
+            let (q, d) = along(&stalk, 0.999);
+            let len = rng.range(110.0, 190.0).min(q.y - 6.0);
+            let c = vary(*rng.pick(&greens), rng, 0.1, 0.06);
+            cv.twig(&stalk, 3.0, 2.2, mix3(c, rgb(120, 120, 70), 0.3));
+            if q.x - len * 0.6 < 4.0 || q.x + len * 0.6 > 508.0 {
+                continue;
+            }
+            cv.leaf(q, d, len, len * rng.range(0.45, 0.62), a.signum() * rng.range(0.1, 0.5), c, 1.0, (k * 10 + j) as u32, 0.9);
+        }
+    }
+}
+
+/// Top-down leaf litter: fallen leaves of several species and ages, twigs.
+fn paint_litter(cv: &mut Canvas, rng: &mut Rng) {
+    let cols = [rgb(122, 86, 48), rgb(146, 104, 52), rgb(98, 70, 42), rgb(170, 128, 62), rgb(110, 96, 52), rgb(84, 92, 48), rgb(70, 52, 36)];
+    for _ in 0..10 {
+        let p = Vec2::new(rng.range(40.0, 472.0), rng.range(40.0, 472.0));
+        let a = rng.f() * TAU;
+        let pts = arc_pts(p, a, a + rng.range(-0.4, 0.4), rng.range(60.0, 160.0), 5);
+        if pts.iter().all(|q| q.x > 8.0 && q.x < 504.0 && q.y > 8.0 && q.y < 504.0) {
+            cv.twig(&pts, 3.0, 1.5, rgb(88, 66, 46));
+        }
+    }
+    for k in 0..90 {
+        let r = 230.0 * rng.f().sqrt();
+        let t = rng.f() * TAU;
+        let c0 = Vec2::new(256.0, 256.0) + Vec2::new(t.cos(), t.sin()) * r;
+        let a = rng.f() * TAU;
+        let l = rng.range(40.0, 90.0);
+        let base = c0 - dir(a) * l * 0.5;
+        if (base + dir(a) * l - Vec2::splat(256.0)).length() > 250.0 {
+            continue;
+        }
+        let c = mul3(vary(*rng.pick(&cols), rng, 0.15, 0.08), 0.75 + 0.4 * (k as f32 / 90.0));
+        cv.leaf(base, a, l, l * rng.range(0.35, 0.6), rng.range(-0.5, 0.5), c, 1.0, k, rng.range(0.6, 1.0));
+    }
+}
+
+/// Top-down pebbles, basalt and coral grit.
+fn paint_pebbles(cv: &mut Canvas, rng: &mut Rng) {
+    let cols = [rgb(96, 92, 86), rgb(120, 112, 100), rgb(70, 68, 64), rgb(150, 140, 122), rgb(110, 96, 80), rgb(184, 176, 160)];
+    for k in 0..70 {
+        let r = 220.0 * rng.f().sqrt();
+        let t = rng.f() * TAU;
+        let c0 = Vec2::new(256.0, 256.0) + Vec2::new(t.cos(), t.sin()) * r;
+        let size = if k < 12 { rng.range(18.0, 34.0) } else { rng.range(5.0, 15.0) };
+        let a = rng.f() * TAU;
+        let el = rng.range(0.55, 0.95);
+        let col = vary(*rng.pick(&cols), rng, 0.12, 0.05);
+        let seed = k as u32;
+        // an ellipse as a short fat stroke, lit from the upper left
+        let d = dir(a) * size * (1.0 - el);
+        cv.stroke(&[c0 - d, c0 + d], &[size * el, size * el], move |_s, tt, x, y| {
+            let lx = (x - c0.x) / size;
+            let ly = (y - c0.y) / size;
+            let lit = 1.0 - 0.35 * (lx + ly) - 0.25 * tt.abs().powi(3);
+            let k = lit * (0.88 + 0.2 * hash2(x as i32, y as i32, seed));
+            [col[0] * k, col[1] * k, col[2] * k, 1.0]
+        });
+    }
+}
+
+/// Natural tropical canopy spray: leaves arranged along a branched twig
+/// system (alternate pairs plus a whorl at each tip) rather than a uniform
+/// disc, so sky shows through; deep leaves darker and bluer, outer ones
+/// lighter and yellower.
+#[allow(clippy::too_many_arguments)]
+fn paint_canopy(cv: &mut Canvas, rng: &mut Rng, radius: f32, leaf_len: (f32, f32), wr: (f32, f32), palette: &[[f32; 3]], twig_col: [f32; 3], shape: f32, spacing: f32) {
+    let centre = Vec2::new(256.0, 256.0);
+    let root = Vec2::new(256.0, 256.0 + radius * 0.98);
+    let mut twigs: Vec<(Vec<Vec2>, f32)> = Vec::new();
+    let nb = 8;
+    for b in 0..nb {
+        let a = -1.2 + 2.4 * (b as f32 + rng.range(0.2, 0.8)) / nb as f32;
+        let l = radius * rng.range(1.0, 1.45);
+        let t = arc_pts(root, a * 0.4, a * 1.15, l, 7);
+        for j in 1..5 {
+            let (q, d) = along(&t, j as f32 / 5.0 + rng.range(-0.04, 0.04));
+            let sd = if (j + b) % 2 == 0 { -1.0 } else { 1.0 };
+            let sl = radius * rng.range(0.28, 0.5);
+            let st = arc_pts(q, d + sd * 0.75, d + sd * 0.35, sl, 5);
+            for k in 1..3 {
+                let (q2, d2) = along(&st, k as f32 / 3.0);
+                let sd2 = -sd;
+                let st2 = arc_pts(q2, d2 + sd2 * 0.7, d2 + sd2 * 0.3, sl * 0.45, 4);
+                twigs.push((st2, 1.0));
+            }
+            twigs.push((st, 1.6));
+        }
+        twigs.push((t, 2.6));
+    }
+    for (t, w) in &twigs {
+        cv.twig(t, *w, 0.9, twig_col);
+    }
+    // leaves along each twig
+    let mut items: Vec<(f32, Vec2, f32, f32)> = Vec::new();
+    for (t, _) in &twigs {
+        let total: f32 = t.windows(2).map(|w| w[0].distance(w[1])).sum();
+        let cnt = (total / spacing).max(1.0) as usize;
+        for i in 0..=cnt {
+            let s = (i as f32 / cnt as f32).min(0.999);
+            let (p, a) = along(t, s);
+            if p.distance(centre) > radius {
+                continue;
+            }
+            let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
+            items.push((rng.f(), p, a + sd * rng.range(0.45, 1.05), 1.0));
+            if i == cnt {
+                for _ in 0..4 {
+                    items.push((rng.f(), p, a + rng.range(-1.2, 1.2), 1.1));
+                }
+            }
+        }
+    }
+    items.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    let n = palette.len();
+    for (depth, p, ang, big) in items {
+        let l = rng.range(leaf_len.0, leaf_len.1) * big;
+        let w = l * rng.range(wr.0, wr.1);
+        // hue by depth: interior blue-green, crown surface yellow-green
+        let c = palette[((depth * n as f32) as usize).min(n - 1)];
+        let c = vary(c, rng, 0.1, 0.07);
+        let c = mul3(mix3(mul3(c, 0.55), c, depth), 0.6 + 0.5 * depth);
+        cv.leaf(p, ang, l, w, rng.range(-0.35, 0.35), c, 1.0, rng.next_u64() as u32, shape);
+    }
+}
+
 /// Paint one atlas cell.
 fn paint_cell(idx: u32) -> Canvas {
     let mut cv = Canvas::new();
@@ -757,11 +983,12 @@ fn paint_cell(idx: u32) -> Canvas {
         cell::PALM => paint_palm(&mut cv, &mut rng, false),
         cell::CONIFER => paint_conifer(&mut cv, &mut rng),
         cell::BROADLEAF => {
-            let pal = [rgb(60, 104, 36), rgb(78, 120, 40), rgb(46, 86, 34), rgb(98, 134, 46), rgb(70, 100, 30)];
-            paint_cluster(&mut cv, &mut rng, c, 245.0, 420, (40.0, 70.0), (0.38, 0.55), &pal, rgb(80, 64, 46), 0.75);
+            // muted natural greens, interior (first) to sunlit surface (last)
+            let pal = [rgb(44, 66, 40), rgb(56, 78, 42), rgb(66, 88, 44), rgb(80, 98, 48), rgb(98, 110, 54)];
+            paint_canopy(&mut cv, &mut rng, 248.0, (30.0, 52.0), (0.36, 0.52), &pal, rgb(84, 70, 54), 0.72, 15.0);
         }
         cell::CYPRESS => paint_cypress(&mut cv, &mut rng),
-        cell::GRASS => paint_grass(&mut cv, &mut rng, rgb(46, 80, 28), rgb(150, 170, 74), rgb(190, 170, 110), 30, 13.0, 0),
+        cell::GRASS => paint_grass(&mut cv, &mut rng, rgb(44, 66, 30), rgb(112, 124, 64), rgb(160, 146, 100), 34, 11.0, 0),
         cell::FERN => paint_fern(&mut cv, &mut rng),
         cell::BOUGAINVILLEA => {
             let pal = [rgb(46, 88, 34), rgb(60, 100, 36), rgb(38, 74, 30)];
@@ -780,6 +1007,23 @@ fn paint_cell(idx: u32) -> Canvas {
         cell::DEAD_PALM => paint_palm(&mut cv, &mut rng, true),
         cell::BIG_LEAF => paint_big_leaves(&mut cv, &mut rng),
         cell::VINE => paint_vines(&mut cv, &mut rng),
+        cell::LAWN => {
+            let greens = [rgb(78, 102, 44), rgb(90, 112, 50), rgb(66, 92, 40), rgb(100, 116, 56), rgb(72, 98, 50)];
+            paint_blades(&mut cv, &mut rng, 170, 200.0, (120.0, 470.0), 8.0, &greens, rgb(136, 140, 76), rgb(170, 152, 104), 0.07);
+        }
+        cell::MEADOW => {
+            let greens = [rgb(84, 104, 48), rgb(96, 112, 54), rgb(70, 92, 44), rgb(110, 118, 60)];
+            paint_blades(&mut cv, &mut rng, 90, 200.0, (260.0, 500.0), 12.0, &greens, rgb(150, 150, 84), rgb(186, 164, 112), 0.14);
+            paint_grass(&mut cv, &mut rng, rgb(84, 100, 50), rgb(150, 150, 84), rgb(190, 170, 120), 0, 8.0, 5);
+        }
+        cell::WILDFLOWERS => paint_wildflowers(&mut cv, &mut rng),
+        cell::WEEDS => paint_weeds(&mut cv, &mut rng),
+        cell::LITTER => paint_litter(&mut cv, &mut rng),
+        cell::PEBBLES => paint_pebbles(&mut cv, &mut rng),
+        cell::BROADLEAF_B => {
+            let pal = [rgb(36, 60, 36), rgb(48, 74, 40), rgb(60, 86, 44), rgb(74, 96, 46), rgb(90, 104, 50)];
+            paint_canopy(&mut cv, &mut rng, 248.0, (44.0, 76.0), (0.42, 0.6), &pal, rgb(80, 66, 50), 0.85, 22.0);
+        }
         cell::HIBISCUS => {
             let pal = [rgb(34, 76, 30), rgb(46, 90, 34), rgb(28, 64, 26)];
             paint_cluster(&mut cv, &mut rng, c, 245.0, 300, (44.0, 64.0), (0.5, 0.7), &pal, rgb(84, 66, 46), 0.9);
@@ -792,12 +1036,12 @@ fn paint_cell(idx: u32) -> Canvas {
     cv
 }
 
-/// Foliage atlas: 2048x2048 RGBA (sRGB colour, alpha = coverage), 4x4 cells of 512 px.
+/// Foliage atlas: 2048x3072 RGBA (sRGB colour, alpha = coverage), 4x6 cells of 512 px.
 /// See the module docs for the cell table.
 pub fn foliage_atlas() -> image::RgbaImage {
-    let mut img = image::RgbaImage::new(2048, 2048);
+    let mut img = image::RgbaImage::new(4 * CPX as u32, ATLAS_ROWS * CPX as u32);
     let cells: Vec<(u32, Canvas)> = std::thread::scope(|s| {
-        let hs: Vec<_> = (0..16u32).map(|i| s.spawn(move || (i, paint_cell(i)))).collect();
+        let hs: Vec<_> = (0..ATLAS_CELLS).map(|i| s.spawn(move || (i, paint_cell(i)))).collect();
         hs.into_iter().map(|h| h.join().expect("paint cell")).collect()
     });
     for (idx, cv) in cells {
@@ -2186,7 +2430,7 @@ fn make_prototypes(s: &mut Sets) {
     s.proto("olive_b", olive(52), true);
     s.proto("olive_c", olive(53), true);
     s.proto("broadleaf_a", broadleaf(61, 11.0, 1.0, cell::BROADLEAF), true);
-    s.proto("broadleaf_b", broadleaf(62, 9.0, 1.35, cell::BROADLEAF), true);
+    s.proto("broadleaf_b", broadleaf(62, 9.0, 1.35, cell::BROADLEAF_B), true);
     s.proto("broadleaf_c", broadleaf(63, 14.0, 0.85, cell::BROADLEAF), true);
     s.proto("shrub_green_a", shrub(71, 1.2, 1.6, cell::BROADLEAF, 34), true);
     s.proto("shrub_green_b", shrub(72, 0.9, 1.1, cell::BROADLEAF, 26), true);
@@ -2219,6 +2463,125 @@ fn make_prototypes(s: &mut Sets) {
     s.proto("boulder_pebble_c", boulder(110, 3, Vec3::new(0.9, 0.95, 1.0), 9), true);
     s.proto("basalt_columns_a", basalt_columns(111, 10, 3, 0.55), true);
     s.proto("basalt_columns_b", basalt_columns(112, 8, 3, 0.7), true);
+}
+
+
+// ============================================================================
+// Camera-local groundcover (GPU placed)
+// ============================================================================
+
+/// Material id of the camera-local groundcover patches. Vertex encoding:
+/// `pos` = offset from the clump root (metres, unit scale), `normal` =
+/// (root x, code, root z) with code = kind + 8 * ring, `color.a` = patch
+/// period (the patch wraps toroidally around the camera), `aux` = atlas
+/// cell, `wind` = sway weight, `ao` = height fraction. scene.wgsl
+/// (`groundcover`) snaps every root to the world, conforms it to the
+/// terrain mesh, filters by the land masks, varies it by world hash and
+/// fades it out with distance (Hyper-style LOD), so a dense lawn follows the
+/// camera for the cost of one small static mesh.
+pub const GROUNDCOVER: u32 = 24;
+
+/// Groundcover kinds (low 3 bits of the code).
+mod gc {
+    pub const GRASS: f32 = 0.0;
+    pub const PLANT: f32 = 1.0;
+    pub const LITTER: f32 = 2.0;
+    pub const PEBBLES: f32 = 3.0;
+}
+
+#[allow(clippy::too_many_arguments)]
+fn gc_vtx(m: &mut Mesh, off: Vec3, root: Vec2, code: f32, period: f32, uv: Vec2, cell_id: u32, wind: f32, hf: f32, tint: [f32; 3]) -> u32 {
+    let i = m.vertices.len() as u32;
+    m.vertices.push(Vertex {
+        pos: off.to_array(),
+        normal: [root.x, code, root.y],
+        uv: uv.to_array(),
+        color: [tint[0], tint[1], tint[2], period],
+        mat: GROUNDCOVER,
+        aux: cell_id as f32,
+        wind,
+        ao: hf,
+    });
+    i
+}
+
+/// Upright crossed cards at a root: `cards` quads of width w, height 1 (scaled on the GPU).
+#[allow(clippy::too_many_arguments)]
+fn gc_upright(m: &mut Mesh, rng: &mut Rng, root: Vec2, code: f32, period: f32, cards: usize, w: f32, cell_id: u32) {
+    let a0 = rng.f() * PI;
+    let tint = leaf_tint(rng, 0.1);
+    for k in 0..cards {
+        let az = a0 + k as f32 * PI / cards as f32 + rng.range(-0.25, 0.25);
+        let side = horiz(az) * w * 0.5;
+        let lean = Vec3::new(-side.z, 0.0, side.x).normalize() * rng.range(-0.12, 0.12);
+        let ht = rng.range(0.65, 1.15);
+        let b = m.vertices.len() as u32;
+        gc_vtx(m, -side, root, code, period, Vec2::new(0.0, 1.0), cell_id, 0.0, 0.0, tint);
+        gc_vtx(m, side, root, code, period, Vec2::new(1.0, 1.0), cell_id, 0.0, 0.0, tint);
+        gc_vtx(m, side * 1.1 + Vec3::Y * ht + lean, root, code, period, Vec2::new(1.0, 0.0), cell_id, 1.0, 1.0, tint);
+        gc_vtx(m, -side * 1.1 + Vec3::Y * ht + lean, root, code, period, Vec2::new(0.0, 0.0), cell_id, 1.0, 1.0, tint);
+        m.quad_idx(b, b + 1, b + 2, b + 3);
+    }
+}
+
+/// Flat card lying on the ground (litter, pebbles), size s.
+fn gc_flat(m: &mut Mesh, rng: &mut Rng, root: Vec2, code: f32, period: f32, s: f32, cell_id: u32) {
+    let a = rng.f() * TAU;
+    let (u, v) = (horiz(a) * s * 0.5, horiz(a + PI * 0.5) * s * 0.5);
+    let tint = leaf_tint(rng, 0.12);
+    let b = m.vertices.len() as u32;
+    for (o, uv) in [(-u - v, Vec2::new(0.0, 1.0)), (u - v, Vec2::new(1.0, 1.0)), (u + v, Vec2::new(1.0, 0.0)), (-u + v, Vec2::new(0.0, 0.0))] {
+        gc_vtx(m, o, root, code, period, uv, cell_id, 0.0, 0.0, tint);
+    }
+    m.quad_idx(b, b + 1, b + 2, b + 3);
+}
+
+/// One toroidal patch: roots on a jittered grid of `step` over a period of
+/// 2 * radius, each emitting `emit`.
+fn gc_patch(seed: u64, radius: f32, step: f32, mut emit: impl FnMut(&mut Mesh, &mut Rng, Vec2, f32)) -> Mesh {
+    let mut rng = Rng::new(seed);
+    let mut m = Mesh::new();
+    let period = radius * 2.0;
+    let n = (period / step).round() as i32;
+    let step = period / n as f32;
+    for j in 0..n {
+        for i in 0..n {
+            let root = Vec2::new(-radius + (i as f32 + rng.range(0.1, 0.9)) * step, -radius + (j as f32 + rng.range(0.1, 0.9)) * step);
+            emit(&mut m, &mut rng, root, period);
+        }
+    }
+    // two unreferenced far vertices: the per-view culler sees a world-sized
+    // bound, so the single identity instance is always drawn (the shader
+    // moves the patch with the camera)
+    for x in [-30_000.0f32, 30_000.0] {
+        gc_vtx(&mut m, Vec3::new(x, 0.0, 0.0), Vec2::ZERO, 0.0, period, Vec2::ZERO, cell::LAWN, 0.0, 0.0, [1.0; 3]);
+    }
+    m
+}
+
+/// Near (dense), mid and far lawn rings (ring 0, 1, 3) plus the flora /
+/// litter / pebble patch (ring 2).
+/// Radii must match `GC_*` in scene.wgsl.
+fn groundcover_patches() -> Vec<(&'static str, Mesh)> {
+    let near = gc_patch(0x6C_0001, 11.0, 0.18, |m, rng, root, period| gc_upright(m, rng, root, gc::GRASS, period, 3, 0.4, cell::LAWN));
+    let mid = gc_patch(0x6C_0002, 46.0, 0.62, |m, rng, root, period| gc_upright(m, rng, root, gc::GRASS + 8.0, period, 2, 0.75, cell::LAWN));
+    let flora = gc_patch(0x6C_0003, 24.0, 0.85, |m, rng, root, period| {
+        let r = rng.f();
+        let code = 16.0;
+        if r < 0.3 {
+            gc_upright(m, rng, root, code + gc::PLANT, period, 2, 0.5, cell::WILDFLOWERS);
+        } else if r < 0.55 {
+            gc_upright(m, rng, root, code + gc::PLANT, period, 2, 0.45, cell::WEEDS);
+        } else if r < 0.85 {
+            let sz = rng.range(0.7, 1.2);
+            gc_flat(m, rng, root, code + gc::LITTER, period, sz, cell::LITTER);
+        } else {
+            let sz = rng.range(0.4, 0.8);
+            gc_flat(m, rng, root, code + gc::PEBBLES, period, sz, cell::PEBBLES);
+        }
+    });
+    let far = gc_patch(0x6C_0004, 110.0, 1.45, |m, rng, root, period| gc_upright(m, rng, root, gc::GRASS + 24.0, period, 2, 0.95, cell::LAWN));
+    vec![("groundcover_grass_near", near), ("groundcover_grass_mid", mid), ("groundcover_grass_flora", flora), ("groundcover_grass_far", far)]
 }
 
 /// Hot spots where the cameras linger (grass gets denser there).
@@ -2880,6 +3243,11 @@ pub fn build(lay: &Layout) -> Content {
         }
     }
 
+    // camera-local groundcover: one identity instance each, placed on the GPU
+    for (name, mesh) in groundcover_patches().into_iter().filter(|_| std::env::var("GC_OFF").is_err()) {
+        sets.proto(name, mesh, false);
+        sets.push(name, inst(Vec3::ZERO, 0.0, Vec3::ONE, Vec2::ZERO, [1.0; 3], 0.0));
+    }
     let mut content = Content::default();
     stacks.indices.shrink_to_fit();
     content.opaque = stacks;
@@ -2972,11 +3340,11 @@ mod tests {
         let t = std::time::Instant::now();
         let img = foliage_atlas();
         eprintln!("atlas in {:?}", t.elapsed());
-        assert_eq!(img.dimensions(), (2048, 2048));
+        assert_eq!(img.dimensions(), (2048, 512 * ATLAS_ROWS));
         img.save("/tmp/foliage_atlas.png").unwrap();
         // preview over a checker so the alpha-tested silhouette can be judged
-        let mut bg = image::RgbImage::new(1024, 1024);
-        let small = image::imageops::resize(&img, 1024, 1024, image::imageops::FilterType::Triangle);
+        let small = image::imageops::resize(&img, 1024, 256 * ATLAS_ROWS, image::imageops::FilterType::Triangle);
+        let mut bg = image::RgbImage::new(1024, 256 * ATLAS_ROWS);
         for (x, y, p) in small.enumerate_pixels() {
             let a = if p[3] >= 128 { 1.0 } else { 0.0 };
             let checker = if ((x / 16) + (y / 16)) % 2 == 0 { 200.0 } else { 160.0 };
@@ -2984,8 +3352,8 @@ mod tests {
             bg.put_pixel(x, y, image::Rgb([c(p[0]), c(p[1]), c(p[2])]));
         }
         bg.save("/tmp/foliage_atlas_preview.png").unwrap();
-        // every cell has coverage
-        for c in 0..16u32 {
+        // every painted cell has coverage
+        for c in 0..22u32 {
             let (ox, oy) = ((c % 4) * 512, (c / 4) * 512);
             let mut n = 0;
             for y in (0..512).step_by(4) {
@@ -3218,7 +3586,7 @@ mod tests {
             }
         }
         for s in &c.instanced {
-            if s.name.starts_with("seagrass") || s.name.starts_with("kelp") {
+            if s.name.starts_with("seagrass") || s.name.starts_with("kelp") || s.name.starts_with("groundcover") {
                 continue;
             }
             for inst in &s.instances {
