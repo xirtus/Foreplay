@@ -75,6 +75,60 @@ const FLUX_SUBSTEPS: u32 = 4;
 const FIXED_SIM_DT: f32 = 1.0 / 60.0;
 /// Shader time of the still captures (`--capture`); `--verify-motion` then advances from it.
 const CAPTURE_SIM_T: f32 = 2.4;
+/// Motion-smeared stills (`--capture-smear N`): a still is the mean of N sub-frames spread over this exposure
+/// (s), like a camera shutter. 1/20 s is a guess between the 1/30 s and 1/15 s that make falling water read as
+/// moving in a photo; the UE oracle frames get a comparable smear from TAA history on moving water.
+const CAPTURE_SMEAR_EXPOSURE_S: f32 = 1.0 / 20.0;
+/// Default sub-frame count of the Waterfall preset (other presets default to 0 = single frame, unchanged).
+const CAPTURE_SMEAR_WATERFALL: u32 = 8;
+
+/// Sub-frame count of the capture smear: the `--capture-smear` override, else the preset default.
+fn capture_smear_subframes(preset: Preset, flag: Option<u32>) -> u32 {
+    flag.unwrap_or(if preset == Preset::Waterfall { CAPTURE_SMEAR_WATERFALL } else { 0 }).min(64)
+}
+
+/// Shutter accumulator of the capture smear. The post pass writes display-referred sRGB bytes, so sub-frames are
+/// decoded to linear light (sRGB EOTF), averaged, and encoded back; averaging the bytes directly would darken
+/// moving highlights. (This is display-linear, after the tonemap; the HDR buffer is not read back.)
+struct SmearAccum {
+    sum: Vec<f32>,
+    frames: u32,
+    lut: [f32; 256],
+}
+
+impl SmearAccum {
+    fn new(len: usize) -> Self {
+        let mut lut = [0.0_f32; 256];
+        for (i, v) in lut.iter_mut().enumerate() {
+            let c = i as f32 / 255.0;
+            *v = if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+        }
+        Self { sum: vec![0.0; len], frames: 0, lut }
+    }
+
+    fn add(&mut self, rgba: &[u8]) {
+        for (acc, &b) in self.sum.iter_mut().zip(rgba) {
+            *acc += self.lut[b as usize];
+        }
+        self.frames += 1;
+    }
+
+    fn resolve(&self) -> Vec<u8> {
+        let inv = 1.0 / self.frames.max(1) as f32;
+        self.sum
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| {
+                if i % 4 == 3 {
+                    return 255;
+                }
+                let l = (v * inv).clamp(0.0, 1.0);
+                let c = if l <= 0.003_130_8 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 };
+                (c * 255.0 + 0.5) as u8
+            })
+            .collect()
+    }
+}
 
 fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     let t = ((x - e0) / (e1 - e0).max(1e-6)).clamp(0.0, 1.0);
@@ -3311,21 +3365,57 @@ const WF_DETAIL_WAVE_UV_SWITCHING: f32 = 0.9;
 // Guess: brightness of the falls foam layer relative to FoamColorBase x direct light. UE lights the foam through
 // the SingleLayerWater path (FoamScatteringScale 10 feeds the volume scattering) plus auto exposure; the oracle
 // sheets read near white, sunlit and shaded alike. Tuned against the oracle cascade frame.
-const WF_FOAM_GAIN: f32 = 6.5;
+// Round 7: 6.5 -> 4.5; at 6.5 the sheet sat far above tonemap white, so no shading inside it survived (flat white).
+const WF_FOAM_GAIN: f32 = 4.5;
 const WF_SHEET_DEPTH_GAIN: f32 = 0.8;
 const WF_STREAK_SLOPE: f32 = 0.05;
 const WF_STREAK_MIP_BIAS: f32 = 0.75;
 // Reconstruction (not a UE term): share of the stretched foam height / soft channels that thins the sheet and
 // shades the foam on the drop, standing in for the streak contrast the oracle gets from its flow-advected foam
 // under TAA and from the NS_FluxWaterfall sprites. Tuned against the oracle cascade frame.
-const WF_STREAK_COVER: f32 = 0.40;
-const WF_STREAK_SHADE: f32 = 0.62;
+// Round 7: the wide grey bands are gone; the wisp field only shades the foam by WF_STREAK_SHADE (the oracle
+// sheets stay near white, their structure is coverage, not grey paint) and thins the sheet by WF_STREAK_COVER.
+const WF_STREAK_COVER: f32 = 0.55;
+const WF_STREAK_SHADE: f32 = 0.42;
+// Sheet tearing (round 7 reconstruction of UE's dithered OpacityMask on a thin sheet, Local923-961: UE subtracts a
+// per-pixel temporal dither from the depth Mask, so a thin sheet is cut into holes that TAA and motion smear into
+// torn, feathered water). Here the dither is replaced by a flow-advected breakup noise (wf_strand_field().y), so
+// the holes have the shape of falling clumps instead of a screen-door pattern:
+//   m = Mask / scale;  coverage = saturate((m (1 + WF_TEAR_KNEE) / (m + WF_TEAR_KNEE) - tear * erosion) / WF_TEAR_SOFT)
+// The knee compresses the ratio so that a thick sheet is not many ramps away from a thin one (without it the
+// tears came out as hard-edged cut-outs in a flat white body).
+// All values are guesses sized on the oracle cascade frame.
+// Erosion on a slow thick sheet / added on a fast thin sheet (chute Froude^2 between WF_TEAR_FROUDE.x and .y).
+const WF_TEAR_BASE: f32 = 0.55;
+const WF_TEAR_FAST: f32 = 0.70;
+const WF_TEAR_FROUDE: vec2<f32> = vec2<f32>(8.0, 60.0);
+// Width of the coverage ramp around a tear edge (in Mask / scale units): feathered, not cut out.
+const WF_TEAR_SOFT: f32 = 0.85;
+const WF_TEAR_KNEE: f32 = 0.6;
+// Share of the breakup clumps that shades the foam of the intact sheet (thinner clumps are greyer), giving the
+// soft cloudy mottling of the oracle sheets instead of a flat white body.
+const WF_CLUMP_SHADE: f32 = 0.45;
+// Even the intact sheet is a veil: its thin clumps let this share of the rock behind show through (guess).
+const WF_CLUMP_VEIL: f32 = 0.32;
+// Extra erosion over the last metres above the pool (the sheet breaks into spray before it lands; UE hides the
+// line under NS_FluxWaterfall splash sprites) and the height range of that foot above the pool level (m).
+const WF_TEAR_FOOT: f32 = 0.5;
+const WF_TEAR_FOOT_M: vec2<f32> = vec2<f32>(0.3, 3.5);
 // Falling strands of the curtain (reconstruction, all guesses sized on the oracle cascade frame, ~8.6 cm per pixel
 // at the falls): the T_Seafoam height channel on the vertical plane of the fall (5 m and 11 m tiles across),
 // stretched WF_STRAND_STRETCH : 1 along the drop and scrolled down at WF_STRAND_SPEED m/s. They replace the
 // flow-warped foam texture as the streak source on the drop, because our SWE velocity field creases that texture.
 const WF_STRAND_STRETCH: f32 = 14.0;
 const WF_STRAND_SPEED: f32 = 6.0;
+// Round 7 wisp layers (guesses): two finer T_Seafoam layers, tiles WF_WISP_TILE_M across (x = fine, y = hair),
+// stretched WF_WISP_STRETCH : 1 and falling at WF_WISP_SPEED x WF_STRAND_SPEED (thin water falls apart at
+// different speeds, which is what breaks the straight lines up in motion).
+const WF_WISP_TILE_M: vec2<f32> = vec2<f32>(2.1, 0.9);
+const WF_WISP_STRETCH: vec2<f32> = vec2<f32>(9.0, 16.0);
+const WF_WISP_SPEED: vec2<f32> = vec2<f32>(1.25, 0.85);
+// Breakup clumps of the tear noise: width / height of a clump (m) and its fall speed relative to the strands.
+const WF_TEAR_CLUMP_M: vec2<f32> = vec2<f32>(1.7, 4.2);
+const WF_TEAR_SPEED: f32 = 0.8;
 // A UE fall sheet hangs near vertical after its WPO push, so from above it is seen edge-on and almost vanishes
 // (oracle cliff_lip frame). Our SWE sheet lies on the sloped cliff, so the white-curtain treatment is faded out
 // between these view elevations (sin of the eye elevation above the surface point; guess).
@@ -3335,8 +3425,9 @@ const WF_CURTAIN_TINT: vec3<f32> = vec3<f32>(1.0, 0.96, 0.86);
 // Opacity floor of the foam layer on the drop: between the strands the curtain is still a white veil (guess).
 const WF_CURTAIN_VEIL: f32 = 0.72;
 // Share of the real UE stipple (Local946-957: (mod(x + 2y, 5) + noise) * 0.16665) kept visible in the resolved
-// coverage; UE's TAA leaves the pattern partly unresolved in the oracle frames (guess 0.3).
-const WF_STIPPLE: f32 = 0.3;
+// coverage; UE's TAA leaves the pattern partly unresolved in the oracle frames (guess; 0.3 until round 7, 0.16
+// now that the torn sheet has wide areas of mid coverage where 0.3 printed a visible hatch).
+const WF_STIPPLE: f32 = 0.16;
 // MI_WaterfallOver StateVelocityMax (clamp of the velocity interpolator) and StateFoamScale. UE's value is 0
 // (no simulated foam at all); 0.35 is kept as a deliberate divergence because our coarser mesh slopes produce
 // less of the steepness foam (StateFoamSlope) that whitens the oracle rapids.
@@ -3448,16 +3539,24 @@ fn ac3_foam_density(p_xz: vec2<f32>, flow_vel: vec2<f32>, t: f32) -> vec2<f32> {
     return vec2<f32>(crisp_lace, bubble_core);
 }
 
-// Vertical strand field of the Waterfall curtain (see WF_STRAND_*): h = horizontal position across the fall (m),
-// y = height (m). Two layers of the T_Seafoam height channel on the vertical plane, stretched along the drop and
-// scrolled at two fall speeds, give broken wisps; a value-noise layer varies their density across the fall.
-fn wf_strand_field(h: f32, y: f32, t: f32) -> f32 {
+// Vertical strand field of the Waterfall curtain (see WF_STRAND_* / WF_WISP_* / WF_TEAR_*): h = horizontal
+// position across the fall (m), y = height (m). Returns x = wisp streaks (the wide T_Seafoam layer of round 6 at a
+// low weight plus two finer layers falling at their own speeds), y = breakup noise of the sheet tearing (falling
+// value-noise clumps with streaky borders). The sideways meander (two value-noise offsets, 0.8 m and 0.22 m
+// amplitude; guesses) keeps the streaks from being ruler-straight.
+fn wf_strand_field(h: f32, y: f32, t: f32) -> vec2<f32> {
     let v = y + t * WF_STRAND_SPEED;
-    let hm = h + (vnoise(vec2<f32>(h * 0.30, v * 0.05 + 3.7)) - 0.5) * 0.8;
+    let hm = h + (vnoise(vec2<f32>(h * 0.30, v * 0.05 + 3.7)) - 0.5) * 0.8
+               + (vnoise(vec2<f32>(h * 1.7 + 9.1, v * 0.31)) - 0.5) * 0.22;
     let a = textureSampleBias(seafoam_nsh_tex, pbr_samp, vec2<f32>(hm * 0.20, v * 0.20 / WF_STRAND_STRETCH), -1.0).a;
-    let b = textureSampleBias(seafoam_nsh_tex, pbr_samp, vec2<f32>(hm * 0.09 + 0.37, (y + t * WF_STRAND_SPEED * 0.7) * 0.09 / WF_STRAND_STRETCH + 0.61), -1.0).a;
-    let c = vnoise(vec2<f32>(hm * 1.3, v * 1.3 / WF_STRAND_STRETCH));
-    return a * 0.50 + b * 0.30 + c * 0.20;
+    let kf = 1.0 / WF_WISP_TILE_M;
+    let vf = vec2<f32>(y) + t * WF_STRAND_SPEED * WF_WISP_SPEED;
+    let f = textureSampleBias(seafoam_nsh_tex, pbr_samp, vec2<f32>(hm * kf.x + 0.37, vf.x * kf.x / WF_WISP_STRETCH.x + 0.61), -1.0).a;
+    let g = textureSampleBias(seafoam_nsh_tex, pbr_samp, vec2<f32>(hm * kf.y + 0.71, vf.y * kf.y / WF_WISP_STRETCH.y + 0.13), -1.0).a;
+    let wisp = a * 0.22 + f * 0.43 + g * 0.35;
+    let vt = y + t * WF_STRAND_SPEED * WF_TEAR_SPEED;
+    let clump = fbm2(vec2<f32>(hm / WF_TEAR_CLUMP_M.x + 4.3, vt / WF_TEAR_CLUMP_M.y));
+    return vec2<f32>(wisp, clump * 0.86 + f * 0.08 + g * 0.06);
 }
 
 @fragment
@@ -4033,12 +4132,15 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let wf_top_thin = select(1.0, 1.0 - 0.7 * smoothstep(0.30, 0.60, steep) * (1.0 - wf_view), wf);
     let wf_fall = select(0.0, smoothstep(0.18, 0.45, steep) * smoothstep(2.0, 12.0, froude2) * wf_view, wf);
     var wf_streak = smoothstep(0.20, 0.70, fsum.a * 0.6 + fsum.b * 0.4);
+    var wf_tear = 0.5;
     if (wf) {
         // Strands on the two vertical planes, weighted by the facing of the sheet (no seam where it turns).
         let s_hw = geom_n.xz * geom_n.xz / max(dot(geom_n.xz, geom_n.xz), 1e-4);
         let s_x = wf_strand_field(in.world_pos.x, in.world_pos.y, t);
         let s_z = wf_strand_field(in.world_pos.z + 23.0, in.world_pos.y, t);
-        wf_streak = smoothstep(0.40, 0.74, s_x * s_hw.y + s_z * s_hw.x);
+        let s_f = s_x * s_hw.y + s_z * s_hw.x;
+        wf_streak = smoothstep(0.34, 0.70, s_f.x);
+        wf_tear = s_f.y;
     }
     // Half-Lambert wrap stands in for multiple scattering inside the aerated foam layer.
     // Aerated water is a deep multiple scatterer: its response to the sheet's bumps is flattened further.
@@ -4049,7 +4151,8 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let top_opacity = max(top_opacity_m, wf_fall * mix(WF_CURTAIN_VEIL, 1.0, wf_streak));
     let top_base = mix(top_base_m, vec3<f32>(WF_FOAM_COLOR_BASE) * WF_CURTAIN_TINT, wf_fall);
     let top_lit = top_base * (mix(sky_amb, vec3<f32>(0.26), aer * 0.6) + sun_col * (1.0 / PI) * top_wrap * top_shadow)
-                * mix(1.0, WF_FOAM_GAIN * mix(1.0 - WF_STREAK_SHADE, 1.0, wf_streak), wf_fall);
+                * mix(1.0, WF_FOAM_GAIN * mix(1.0 - WF_STREAK_SHADE, 1.0, wf_streak)
+                                        * mix(1.0, 1.0 - WF_CLUMP_SHADE, smoothstep(0.35, 0.75, wf_tear)), wf_fall);
     let water_body = mix(water_vol, top_lit, top_opacity);
 
     // Local899-922: Specular and Roughness pins (WaterSpecular = (0.07, 1, 5, 0), horizon distance 100000 cm).
@@ -4142,10 +4245,24 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     // lines along every fold that came within 3 cm of the rock.
     var edge_alpha = mix(smoothstep(0.0, 0.03, true_thickness), 1.0, wf_fall) * dither_cover * wet_cover * shore_fade * wf_top_thin;
     if (wf) {
+        // Sheet tearing on the drop (see WF_TEAR_*): the same Mask / scale ratio, left unclamped, minus the
+        // flow-advected breakup noise. Erosion grows with the chute Froude number (thin and fast) and over the
+        // foot of the fall; the mesh water mask is folded into the ratio so the side silhouettes are eroded by
+        // the same noise instead of ending on the straight mesh edge.
+        let tear_fast = smoothstep(WF_TEAR_FROUDE.x, WF_TEAR_FROUDE.y, froude2);
+        let tear_foot = 1.0 - smoothstep(WF_TEAR_FOOT_M.x, WF_TEAR_FOOT_M.y, in.world_pos.y - u.preset_meta.w);
+        let tear_e = WF_TEAR_BASE + WF_TEAR_FAST * tear_fast + WF_TEAR_FOOT * tear_foot;
+        let tear_mask = depth_swe * 100.0 * WF_SHEET_DEPTH_GAIN * mix(1.0 - WF_STREAK_COVER, 1.0 + WF_STREAK_COVER, wf_streak)
+                        / max(dither_scale, 1e-3) * wet_cover * wet_cover;
+        let tear_cover = clamp((tear_mask * (1.0 + WF_TEAR_KNEE) / (tear_mask + WF_TEAR_KNEE) - wf_tear * tear_e) / WF_TEAR_SOFT, 0.0, 1.0);
+        let clump_thin = smoothstep(0.35, 0.75, wf_tear);
+        edge_alpha = mix(edge_alpha, tear_cover * (1.0 - WF_CLUMP_VEIL * clump_thin) * wf_top_thin, wf_fall);
         let st_px = floor(in.clip.xy);
         let st_d = ((st_px.x + 2.0 * st_px.y) % 5.0 + fract(sin(dot(st_px, vec2<f32>(12.9898, 78.233))) * 43758.5453)) * 0.16665;
         let st_hard = smoothstep(st_d - 0.08, st_d + 0.08, edge_alpha);
-        edge_alpha = mix(edge_alpha, st_hard, WF_STIPPLE * wf_fall * smoothstep(0.0, 0.08, edge_alpha) * (1.0 - smoothstep(0.92, 1.0, edge_alpha)));
+        // Round 7: the stipple is kept on the thin fringe only (coverage under ~0.6, guess); with the torn sheet at mid
+        // coverage over wide areas it printed a hatch over the whole fall, which the oracle only shows at thin edges.
+        edge_alpha = mix(edge_alpha, st_hard, WF_STIPPLE * wf_fall * smoothstep(0.0, 0.08, edge_alpha) * (1.0 - smoothstep(0.30, 0.62, edge_alpha)));
     }
     // Coast looks: swash foam stays opaque on the thin run-up film.
     let foam_alpha = select(0.0, foam_opacity * smoothstep(0.005, 0.042, depth_swe), look_f == 2u || look_f == 3u);
@@ -5538,6 +5655,7 @@ fn capture_all_presets(
     height: u32,
     filter: Option<&str>,
     verify_motion: bool,
+    smear_flag: Option<u32>,
 ) -> Result<(), String> {
     std::fs::create_dir_all(out_dir).map_err(|e| format!("mkdir {}: {e}", out_dir.display()))?;
     let mut cache = SceneCache::load()?;
@@ -6968,6 +7086,104 @@ fn capture_all_presets(
         drop(mapped);
         readback_buf.unmap();
 
+        // Capture smear (`--capture-smear N`, default CAPTURE_SMEAR_WATERFALL on the Waterfall preset): the frame
+        // above is sub-frame 0; N - 1 more sub-frames follow over CAPTURE_SMEAR_EXPOSURE_S with the whole world
+        // moving (SWE solver, particles, ripples, flow normals, caustics, shader time) and are averaged in linear
+        // light. `smear_t` is the running shader time, so later poses carry on from it instead of rewinding.
+        let smear_n = capture_smear_subframes(preset, smear_flag);
+        let smear_dt = CAPTURE_SMEAR_EXPOSURE_S / smear_n.max(1) as f32;
+        let mut smear_t = sim_t_final;
+        let read_out_frame = || -> Result<Vec<u8>, String> {
+            let mut copy = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("Smear Readback") });
+            copy.copy_texture_to_buffer(
+                out_tex.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &readback_buf,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(padded_bpr),
+                        rows_per_image: Some(height),
+                    },
+                },
+                size,
+            );
+            queue.submit([copy.finish()]);
+            let slice = readback_buf.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(MapMode::Read, move |r| { let _ = tx.send(r); });
+            let _ = device.poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(15)),
+            });
+            rx.recv().map_err(|e| format!("{e}"))?.map_err(|e| format!("{e:?}"))?;
+            let mapped = slice.get_mapped_range().map_err(|e| format!("{e:?}"))?;
+            let mut px = Vec::with_capacity((width * height * 4) as usize);
+            for row in 0..height as usize {
+                let start = row * padded_bpr as usize;
+                px.extend_from_slice(&mapped[start..start + unpadded_bpr as usize]);
+            }
+            drop(mapped);
+            readback_buf.unmap();
+            Ok(px)
+        };
+        // One smear sub-frame: advance the world by `smear_dt`, render from the given camera, read it back.
+        macro_rules! smear_subframe {
+            ($jitter:expr, $eye:expr, $target:expr) => {{
+                smear_t += smear_dt;
+                let frame_mods = prepare_frame_modifiers(
+                    &flux_setup.base_mods,
+                    preset,
+                    smear_t,
+                    flux_setup.u_along_neg_z,
+                    dom_size,
+                    0.0,
+                );
+                flux_setup.solver.set_modifiers(&queue, &frame_mods);
+                // One SWE step per sub-frame (the live loop runs 3 per 1/60 s frame; 1 per 1/160 s is close).
+                flux_setup.solver.step(&device, &queue, 1, false);
+                coast_curl.step_and_upload(&device, &queue, smear_t);
+                if preset.uses_ocean_ifft() {
+                    ifft_sel.step_gpu(&device, &queue, smear_t, smear_dt);
+                }
+                particles.step_substeps(&device, &queue, smear_dt, 1);
+                let mut s_enc = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("Smear Sub-frame") });
+                let wet_idx = if flux_setup.solver.wet_ping_is_current() { 0 } else { 1 };
+                {
+                    let mut cp = s_enc.begin_compute_pass(&Default::default());
+                    cp.set_pipeline(&blit_pipe);
+                    cp.set_bind_group(0, &flux_setup.blit_bgs[wet_idx], &[]);
+                    cp.dispatch_workgroups(flux_setup.grid_w.div_ceil(8), flux_setup.grid_h.div_ceil(8), 1);
+                }
+                ripple_gpu.encode_step(&queue, &mut s_enc);
+                flux_normal_gpu.encode_generate(&queue, &mut s_enc, 1.0, flux_setup.cell_size_m);
+                flux_caustics_gpu.encode_step(&queue, &mut s_enc, sun_dir.to_array(), smear_t, 2.2, 1.45);
+                encode_full_frame(&mut s_enc, $jitter, smear_t, &mut taa, &mut full_pbr_props, &particles, $eye, $target);
+                queue.submit([s_enc.finish()]);
+                let _ = device.poll(wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(std::time::Duration::from_secs(15)),
+                });
+                read_out_frame()?
+            }};
+        }
+        if smear_n > 1 {
+            let t_smear = Instant::now();
+            let mut acc = SmearAccum::new(rgba.len());
+            acc.add(&rgba);
+            for k in 1..smear_n {
+                let px = smear_subframe!(7 + u64::from(k), eye, target);
+                acc.add(&px);
+            }
+            rgba = acc.resolve();
+            println!(
+                "[CAPTURE v2] {} smear: {} sub-frames over {:.1} ms exposure, {:.0} ms extra",
+                preset.map_name(),
+                smear_n,
+                CAPTURE_SMEAR_EXPOSURE_S * 1000.0,
+                t_smear.elapsed().as_secs_f64() * 1000.0
+            );
+        }
+
         // Live non-blocking 10x10 FluxAsyncQueryRing + 12-WAV FluidFluxSpatialAudio verification!
         let mut audio_wavs_loaded = 0usize;
         let mut audio_rms = 0.0_f32;
@@ -7087,7 +7303,9 @@ fn capture_all_presets(
             taa.reset();
             for j in 0..8u64 {
                 let mut lip_enc = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("Dual-Angle Frame") });
-                encode_full_frame(&mut lip_enc, j, CAPTURE_SIM_T, &mut taa, &mut full_pbr_props, &particles, lip_eye, lip_target);
+                // Without smear the extra poses keep the frozen CAPTURE_SIM_T; with smear they start at the running time.
+                let lip_t = if smear_n > 1 { smear_t } else { CAPTURE_SIM_T };
+                encode_full_frame(&mut lip_enc, j, lip_t, &mut taa, &mut full_pbr_props, &particles, lip_eye, lip_target);
                 queue.submit([lip_enc.finish()]);
                 let _ = device.poll(wgpu::PollType::Wait {
                     submission_index: None,
@@ -7124,6 +7342,15 @@ fn capture_all_presets(
             }
             drop(mapped_l);
             readback_buf.unmap();
+            if smear_n > 1 {
+                let mut acc = SmearAccum::new(rgba_l.len());
+                acc.add(&rgba_l);
+                for k in 1..smear_n {
+                    let px = smear_subframe!(7 + u64::from(k), lip_eye, lip_target);
+                    acc.add(&px);
+                }
+                rgba_l = acc.resolve();
+            }
             let lip_path = out_dir.join(extra_name);
             image::save_buffer(&lip_path, &rgba_l, width, height, image::ColorType::Rgba8)
                 .map_err(|e| format!("save {}: {e}", lip_path.display()))?;
@@ -8824,6 +9051,7 @@ fn main() -> Result<(), String> {
     let mut interactive = false;
     let mut verify_motion = false;
     let mut filter: Option<String> = None;
+    let mut smear_flag: Option<u32> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         if a == "--capture" {
@@ -8836,12 +9064,15 @@ fn main() -> Result<(), String> {
             interactive = true;
         } else if a == "--verify-motion" {
             verify_motion = true;
+        } else if a == "--capture-smear" {
+            // Sub-frames per still (0 or 1 = off). Default: CAPTURE_SMEAR_WATERFALL on Waterfall, off elsewhere.
+            smear_flag = args.next().and_then(|n| n.parse().ok());
         }
     }
     if interactive {
         run_interactive_window()
     } else {
-        capture_all_presets(&out_dir, 1280, 720, filter.as_deref(), verify_motion)
+        capture_all_presets(&out_dir, 1280, 720, filter.as_deref(), verify_motion, smear_flag)
     }
 }
 
