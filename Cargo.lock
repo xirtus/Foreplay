@@ -1963,6 +1963,7 @@ version = "1.1.0"
 dependencies = [
  "bevy_math",
  "bytemuck",
+ "foreplay-render",
  "image",
  "pollster",
  "wgpu",

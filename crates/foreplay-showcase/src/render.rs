@@ -4,6 +4,9 @@
 //! underwater medium with god rays, bloom, ACES grade, supersampling.
 #![allow(deprecated)]
 
+#[path = "ocean.rs"]
+mod ocean;
+
 use crate::layout::{CELL, EXT_X, EXT_Z};
 use crate::mesh::{Instance, Mesh, Vertex};
 use crate::scene::Scene;
@@ -108,6 +111,7 @@ pub struct Renderer {
     p_object: wgpu::RenderPipeline,
     p_object_shadow: wgpu::RenderPipeline,
     p_water: wgpu::RenderPipeline,
+    ocean: ocean::SeaOcean,
     p_glass: wgpu::RenderPipeline,
     p_falls: wgpu::RenderPipeline,
     p_mist: wgpu::RenderPipeline,
@@ -392,6 +396,8 @@ impl Renderer {
         let water_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("water"), source: wgpu::ShaderSource::Wgsl(shader_src("water").into()) });
         let post_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("post"), source: wgpu::ShaderSource::Wgsl(shader_src("post").into()) });
         let pl_main = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&bgl)], immediate_size: 0 });
+        let sea_ocean = ocean::SeaOcean::new(&device, &queue, lay);
+        let pl_water = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("water"), bind_group_layouts: &[Some(&bgl), Some(&sea_ocean.bgl)], immediate_size: 0 });
         let pl_post = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&bgl), Some(&post_bgl)], immediate_size: 0 });
 
         let depth_rev = |write: bool| wgpu::DepthStencilState {
@@ -458,7 +464,7 @@ impl Renderer {
         let p_terrain_shadow = mk("terrain shadow", &pl_main, &scene_mod, "vs_terrain_shadow", None, &[Some(tlay)], None, None, Some(depth_shadow.clone()));
         let p_object = mk("object", &pl_main, &scene_mod, "vs_object", Some("fs_object"), &[Some(vlayout()), Some(ilayout())], Some(HDR), None, Some(depth_rev(true)));
         let p_object_shadow = mk("object shadow", &pl_main, &scene_mod, "vs_object_shadow", Some("fs_object_shadow"), &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_shadow));
-        let p_water = mk("water", &pl_main, &water_mod, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
+        let p_water = mk("water", &pl_water, &water_mod, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
         let p_glass = mk("glass", &pl_main, &water_mod, "vs_glass", Some("fs_glass"), &[Some(vlayout())], Some(HDR), Some(blend_alpha), Some(depth_rev(false)));
         let p_falls = mk("falls", &pl_main, &water_mod, "vs_falls", Some("fs_falls"), &[Some(vlayout())], Some(HDR), Some(blend_premul), Some(depth_rev(false)));
         let p_mist = mk("mist", &pl_main, &water_mod, "vs_mist", Some("fs_mist"), &[Some(vlayout())], Some(HDR), Some(blend_premul), Some(depth_rev(false)));
@@ -545,6 +551,7 @@ impl Renderer {
             p_object,
             p_object_shadow,
             p_water,
+            ocean: sea_ocean,
             p_glass,
             p_falls,
             p_mist,
@@ -791,7 +798,9 @@ impl Renderer {
             draw1(&mut rp, &self.mist);
         }
         copy_tex(&mut enc, &hdr, &scene_c, iw, ih);
-        // ---- water
+        // ---- water (IFFT ocean stepped deterministically to the view time)
+        self.ocean.step_to(&self.device, &self.queue, view.time);
+        let bg_ocean = self.ocean.bind_group(&self.device);
         let sea = build_sea(view.eye);
         let sea_gpu = upload_mesh(&self.device, &sea, "sea");
         {
@@ -811,6 +820,7 @@ impl Renderer {
                 ..Default::default()
             });
             rp.set_bind_group(0, &bg_main, &[]);
+            rp.set_bind_group(1, &bg_ocean, &[]);
             rp.set_pipeline(&self.p_water);
             draw1(&mut rp, &sea_gpu);
             draw1(&mut rp, &self.inland_water);
@@ -920,24 +930,30 @@ fn fullscreen(enc: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, p: &wg
     rp.draw(0..3, 0..1);
 }
 
-/// Radial sea grid centred under the camera, out to the horizon.
+/// Radial sea grid centred under the camera, out to the horizon. Rings are
+/// spaced so cells stay roughly square (dense near the eye for the IFFT
+/// displacement); `aux` carries the local cell size so the vertex shader can
+/// pick a Nyquist-safe mip of the displacement cascades.
 fn build_sea(eye: Vec3) -> Mesh {
     let mut m = Mesh::new();
-    let seg = 384;
+    let seg = 640usize;
+    let ang = std::f32::consts::TAU / seg as f32;
     let mut r = 0.0f32;
-    let mut dr = 0.6f32.max(eye.y.abs() * 0.004);
+    let r0 = 0.25f32.max(eye.y.abs() * 0.0025);
     let c = Vec2::new(eye.x, eye.z);
     let center = m.vertices.len() as u32;
-    let mk = |pos: Vec3| Vertex { pos: pos.to_array(), normal: [0.0, 1.0, 0.0], uv: [0.0; 2], color: [1.0; 4], mat: 100, aux: 0.0, wind: 0.0, ao: 1.0 };
-    m.vertices.push(mk(Vec3::new(c.x, 0.0, c.y)));
+    let mk = |pos: Vec3, cell: f32| Vertex { pos: pos.to_array(), normal: [0.0, 1.0, 0.0], uv: [0.0; 2], color: [1.0; 4], mat: 100, aux: cell, wind: 0.0, ao: 1.0 };
+    m.vertices.push(mk(Vec3::new(c.x, 0.0, c.y), r0));
     let mut prev: Option<u32> = None;
     while r < 40000.0 {
+        // near-square cells: radial step ~2.2x the arc step, never below r0
+        let dr = r0.max(r * ang * 2.2);
         r += dr;
-        dr *= 1.035;
         let base = m.vertices.len() as u32;
+        let cell = dr.max(r * ang);
         for k in 0..seg {
-            let a = k as f32 / seg as f32 * std::f32::consts::TAU;
-            m.vertices.push(mk(Vec3::new(c.x + a.cos() * r, 0.0, c.y + a.sin() * r)));
+            let a = k as f32 * ang;
+            m.vertices.push(mk(Vec3::new(c.x + a.cos() * r, 0.0, c.y + a.sin() * r), cell));
         }
         for k in 0..seg as u32 {
             let k1 = (k + 1) % seg as u32;
