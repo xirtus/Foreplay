@@ -1499,9 +1499,11 @@ fn eval_sky_linear(rd: vec3<f32>, sun_dir: vec3<f32>) -> vec3<f32> {
     let cloud_lit = mix(cloud_shadow_col, cloud_bright_col, puff_lit);
     if (is_wf_sky) {
         // Crisp Nordic sunlit azure sky matching UE 5.9 FluxWaterfallMap oracle!
-        let wf_horizon = vec3<f32>(0.46, 0.76, 0.96);
-        let wf_mid = vec3<f32>(0.18, 0.50, 0.86);
-        let wf_zenith = vec3<f32>(0.07, 0.28, 0.68);
+        // Colours tuned so the AgX output matches the oracle cascade frame's sky (sRGB ~ (144,204,230) low to
+        // (114,183,221) high); AgX desaturates, hence the low red.
+        let wf_horizon = vec3<f32>(0.34, 0.86, 1.16);
+        let wf_mid = vec3<f32>(0.11, 0.56, 1.02);
+        let wf_zenith = vec3<f32>(0.04, 0.30, 0.78);
         sky = mix(wf_horizon, wf_mid, smoothstep(0.0, 0.26, up));
         sky = mix(sky, wf_zenith, pow(clamp(up, 0.0, 1.0), 0.72));
         if (up < 0.0) {
@@ -2317,11 +2319,38 @@ const CHEAP_SCATTERING_SCALE: f32 = 10.0;
 const PHASE_G_DEEP_SUN_LOW: f32 = -0.7;
 const PHASE_G_DEEP_SUN_HIGH: f32 = 0.5;
 
-// (FoamUVSpeed, FoamUVScale [1/cm]): MI_RiverSurfaceOver 0.8 / 0.0015, graph default 1.5 / 0.0022.
+// (FoamUVSpeed, FoamUVScale [1/cm]): MI_RiverSurfaceOver 0.8 / 0.0015, graph default 1.5 / 0.0022,
+// MI_WaterOver (parent of MI_WaterfallOver) 0.8 / 0.0012.
 fn foam_uv_params(preset_id: u32) -> vec2<f32> {
+    if (preset_id == 0u) { return vec2<f32>(0.8, 0.0012); }
     if (preset_id == 3u) { return vec2<f32>(0.8, 0.0015); }
     return vec2<f32>(1.5, 0.0022);
 }
+
+// MI_WaterfallOver and its parent MI_WaterOver (rea_data_assets.json), the foam overrides of the falls material.
+const WF_FOAM_UV_ADVECTION_OFFSET: f32 = -0.4;
+const WF_FOAM_SHALLOW_OFFSET: f32 = 0.01;
+const WF_FOAM_SHALLOW_SCALE: f32 = 0.02;
+const WF_FOAM_HARDNESS_WIDTH: f32 = 0.35;
+const WF_FOAM_HARDNESS_INTENSITY: f32 = 0.05;
+const WF_FOAM_SOFT_BASE: f32 = 0.3;
+const WF_FOAM_SOFT_VELOCITY: f32 = 0.3;
+const WF_FOAM_NORMAL_SCALE: f32 = 1.0;
+const WF_FOAM_COLOR_BASE: f32 = 0.5;
+const WF_FOAM_SPECULAR: f32 = 0.1;
+const WF_FOAM_SCATTERING_SCALE: f32 = 10.0;
+const WF_DETAIL_WAVE_UV_SWITCHING: f32 = 0.9;
+// Guess: brightness of the falls foam layer relative to FoamColorBase x direct light. UE lights the foam through
+// the SingleLayerWater path (FoamScatteringScale 10 feeds the volume scattering) plus auto exposure; the oracle
+// sheets read near white, sunlit and shaded alike. Tuned against the oracle cascade frame.
+const WF_FOAM_GAIN: f32 = 2.1;
+const WF_SHEET_DEPTH_GAIN: f32 = 1.0;
+const WF_STREAK_SLOPE: f32 = 0.07;
+// MI_WaterfallOver StateVelocityMax (clamp of the velocity interpolator) and StateFoamScale. UE's value is 0
+// (no simulated foam at all); 0.35 is kept as a deliberate divergence because our coarser mesh slopes produce
+// less of the steepness foam (StateFoamSlope) that whitens the oracle rapids.
+const WF_STATE_VELOCITY_MAX: f32 = 1.9;
+const WF_STATE_FOAM_SCALE: f32 = 0.35;
 
 // WaterRoughnessMin: MI_WaterOver 0.02, MI_OceanOver_* 0.07, graph default / MI_RiverSurfaceOver 0.05.
 fn water_roughness_min(preset_id: u32) -> f32 {
@@ -2462,10 +2491,12 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let dw = detail_wave_params(preset_id);
     let ue_xy = in.world_pos.xz * 100.0;
     let flow_vel = vel * 100.0;
-    let ph3 = fract(vec3<f32>(fract(t * DETAIL_WAVE_UV_SWITCHING)) + vec3<f32>(0.0, 0.33333334, 0.66666669));
+    let wf = preset_id == 0u;
+    let dw_switch = select(DETAIL_WAVE_UV_SWITCHING, WF_DETAIL_WAVE_UV_SWITCHING, wf);
+    let ph3 = fract(vec3<f32>(fract(t * dw_switch)) + vec3<f32>(0.0, 0.33333334, 0.66666669));
     let w3 = (vec3<f32>(1.0) - cos(ph3 * 6.28318548)) * 0.33333334;
     let lod = clamp(1.0 - dist_w * 100.0 / DETAIL_WAVE_RANGE, 0.0, 1.0);
-    let d_flow = lod * flow_vel * (-dw.x / DETAIL_WAVE_UV_SWITCHING);
+    let d_flow = lod * flow_vel * (-dw.x / dw_switch);
     let d_base = ue_xy * dw.x;
     let uv_a = d_base + (ph3.x + DETAIL_WAVE_UV_OFFSET) * d_flow;
     let uv_b = d_base + vec2<f32>(0.66000003, 0.33000001) + (ph3.y + DETAIL_WAVE_UV_OFFSET) * d_flow;
@@ -2512,6 +2543,8 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let n_base = safe_norm(nrm_in + vec3<f32>(rip_n_xz.x, 0.0, rip_n_xz.y), vec3<f32>(0.0, 1.0, 0.0));
     let n_det = safe_norm(vec3<f32>(n_base.x + n_base.y * d_sum.x, n_base.y, n_base.z + n_base.y * d_sum.y), n_base);
     var N = mix(n_base, n_det, clamp(n_base.y * 8.0, 0.0, 1.0));
+    // Local762: the detail-wave normal before the foam normal, used by the OpacityMask dither slope.
+    let n_762 = N;
 
     // Scene depth behind the water at this pixel (UE SceneDepthWithoutWater - PixelDepth, Local822-825).
     let screen_uv = in.clip.xy * u.screen_dim.zw;
@@ -2530,15 +2563,26 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let f_flow = flow_vel * (-FOAM_UV_VELOCITY * fp.y);
     let f_noise = textureSample(flux_noise_tex, pbr_samp, ue_xy * FOAM_DISTORTION_SCALE + vec2<f32>(t * FOAM_DISTORTION_SPEED)).rg
                 - vec2<f32>(0.5);
-    let f_base = (ue_xy + f_noise * FOAM_DISTORTION_INTENSITY) * fp.y;
-    let fsum = textureSample(seafoam_nsh_tex, pbr_samp, (fph3.x + FOAM_UV_ADVECTION_OFFSET) * f_flow + f_base) * fw3.x
-             + textureSample(seafoam_nsh_tex, pbr_samp, (fph3.y + FOAM_UV_ADVECTION_OFFSET) * f_flow + f_base + vec2<f32>(0.124905, 0.836666)) * fw3.y
-             + textureSample(seafoam_nsh_tex, pbr_samp, (fph3.z + FOAM_UV_ADVECTION_OFFSET) * f_flow + f_base + vec2<f32>(0.500952, 0.887143)) * fw3.z;
+    // Waterfall preset: UE samples the foam on world-planar XY, so on its near-vertical WPO sheet the texture is
+    // constant along the drop and reads as long soft streaks. Our SWE sheet lies on the sloped cliff instead, so
+    // on the drop the along-fall axis is swapped for height * WF_STREAK_SLOPE (the horizontal run per metre of
+    // drop of the UE sheet; 0.07 is a guess from the oracle streak length).
+    let wf_fall_uv = select(0.0, smoothstep(0.22, 0.55, steep), wf);
+    let fall_x = abs(geom_n.x) > abs(geom_n.z);
+    let fall_h = in.world_pos.y * (100.0 * WF_STREAK_SLOPE);
+    let ue_fall = select(vec2<f32>(ue_xy.x, fall_h), vec2<f32>(fall_h, ue_xy.y), fall_x);
+    let ue_foam = mix(ue_xy, ue_fall, wf_fall_uv);
+    let f_base = (ue_foam + f_noise * FOAM_DISTORTION_INTENSITY * (1.0 - wf_fall_uv)) * fp.y;
+    let f_adv = select(FOAM_UV_ADVECTION_OFFSET, WF_FOAM_UV_ADVECTION_OFFSET, wf);
+    let fsum = textureSample(seafoam_nsh_tex, pbr_samp, (fph3.x + f_adv) * f_flow + f_base) * fw3.x
+             + textureSample(seafoam_nsh_tex, pbr_samp, (fph3.y + f_adv) * f_flow + f_base + vec2<f32>(0.124905, 0.836666)) * fw3.y
+             + textureSample(seafoam_nsh_tex, pbr_samp, (fph3.z + f_adv) * f_flow + f_base + vec2<f32>(0.500952, 0.887143)) * fw3.z;
     let fn_xy = fsum.rg * 2.0 - vec2<f32>(1.0);
     let fn_z = sqrt(clamp(1.0 - dot(fn_xy, fn_xy), 0.0, 1.0));
-    let f_shallow = clamp((fsum.a + FOAM_SHALLOW_OFFSET) * depth_va * FOAM_SHALLOW_SCALE, 0.0, 1.0);
+    let f_shallow = clamp((fsum.a + select(FOAM_SHALLOW_OFFSET, WF_FOAM_SHALLOW_OFFSET, wf)) * depth_va
+                          * select(FOAM_SHALLOW_SCALE, WF_FOAM_SHALLOW_SCALE, wf), 0.0, 1.0);
     // MF_SurfaceFlux_State foam interpolator: saturate((1 - N.z)^2 * StateFoamSlope + simulated foam).
-    let state_foam = max(swe_foam, ifft_foam) + breaking;
+    let state_foam = (max(swe_foam, ifft_foam) + breaking) * select(1.0, WF_STATE_FOAM_SCALE, wf);
     let sim_foam = clamp(steep * steep * STATE_FOAM_SLOPE + state_foam, 0.0, 1.0);
     let det_a = dot(w3, vec3<f32>(dw_a.a, dw_b.a, dw_c.a));
     let foam_in = clamp(sim_foam + det_a * max(agitation - 0.64999998, 0.0) * WAVE_DETAIL_FAST_FOAM, 0.0, 1.0);
@@ -2548,11 +2592,12 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let v_slope = speed / max(geom_n.y, 0.12);
     let froude2 = v_slope * v_slope / (9.81 * max(depth_swe * geom_n.y, 0.01));
     let aer_gate = smoothstep(0.30, 0.60, steep);
-    let aer = smoothstep(AER_FR2_ONSET, AER_FR2_FULL, froude2) * aer_gate;
+    // The Waterfall preset uses the material's own foam path instead (see `wf` below), so `aer` is off there.
+    let aer = select(smoothstep(AER_FR2_ONSET, AER_FR2_FULL, froude2) * aer_gate, 0.0, wf);
     // Falling strands: foam height projected on the two vertical planes, stretched ~15:1 along the drop and
     // scrolled at two fall speeds; only evaluated on the chutes.
     var strand = 0.5;
-    if (aer_gate > 0.001) {
+    if (aer_gate > 0.001 && !wf) {
         let hw = geom_n.xz * geom_n.xz / max(dot(geom_n.xz, geom_n.xz), 1e-4);
         let sy = in.world_pos.y;
         let s_zx = textureSample(seafoam_nsh_tex, pbr_samp, vec2<f32>(in.world_pos.x * 1.10, sy * 0.070 + t * 0.62)).a * hw.y
@@ -2564,16 +2609,27 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let foam_amt = max(f_shallow * foam_in, aer);
     // Height erosion: threshold (I + 1) * (1 + amount / (W - 1)). The graph defaults (W = -1, I = 1) pin the
     // threshold at 1 and kill the hard foam; FOAM_HARDNESS_* below (W = -1, I = 0) erode from 1 down to 0.5, so even saturated foam stays a lace of height peaks.
-    let f_thresh = clamp((FOAM_HARDNESS_INTENSITY + 1.0) / (FOAM_HARDNESS_WIDTH - 1.0) * (FOAM_HARDNESS_WIDTH - 1.0 + foam_amt), 0.0, 1.0);
+    let fh_w = select(FOAM_HARDNESS_WIDTH, WF_FOAM_HARDNESS_WIDTH, wf);
+    let fh_i = select(FOAM_HARDNESS_INTENSITY, WF_FOAM_HARDNESS_INTENSITY, wf);
+    let f_thresh = clamp((fh_i + 1.0) / (fh_w - 1.0) * (fh_w - 1.0 + foam_amt), 0.0, 1.0);
     let f_erode = clamp(fsum.a - f_thresh, 0.0, 1.0);
     let foam_mask = max(clamp(f_erode * FOAM_NORMAL_BLEND, 0.0, 1.0), aer);
-    let f_nstr = foam_mask * FOAM_NORMAL_SCALE * N.y;
+    let f_nstr = foam_mask * select(FOAM_NORMAL_SCALE, WF_FOAM_NORMAL_SCALE, wf) * N.y;
     N = safe_norm(vec3<f32>(N.x + fn_xy.x * f_nstr, N.y, N.z + fn_xy.y * f_nstr), N);
-    let f_soft = fsum.b * foam_amt * (foam_in + 1.0) * min(FOAM_SOFT_BASE, FOAM_SOFT_MAX);
+    // Local863-871: soft foam = soft(b) * amount * (foam + 1) * min(FoamSoftBase + |velocity| * FoamSoftVelocity,
+    // FoamSoftMax). The velocity interpolator's unit is not in the extraction; m/s clamped to StateVelocityMax
+    // is assumed (guess).
+    let f_soft_k = select(min(FOAM_SOFT_BASE, FOAM_SOFT_MAX),
+                          min(WF_FOAM_SOFT_BASE + min(speed, WF_STATE_VELOCITY_MAX) * WF_FOAM_SOFT_VELOCITY, FOAM_SOFT_MAX), wf);
+    let f_soft = fsum.b * foam_amt * (foam_in + 1.0) * f_soft_k;
     // Aerated sheet: opaque bubbly water, with the stretched foam height leaving fine darker strands.
     let aer_tex = mix(fsum.a, strand, 0.7);
     let aer_cover = aer * mix(0.40, 1.0, smoothstep(0.30, 0.70, aer_tex + (aer - 0.6) * 0.5));
     var foam_opacity = clamp(max(max(clamp(f_erode * FOAM_EROSION_CONTRAST, 0.0, 1.0), f_soft), aer_cover), 0.0, 1.0);
+    if (wf) {
+        // Local872-874 as written: saturate(PB[26].x * max(eroded hard foam, soft foam)).
+        foam_opacity = clamp(FOAM_EROSION_CONTRAST * max(f_erode, f_soft), 0.0, 1.0);
+    }
     if (look_f >= 1u && look_f <= 3u) {
         // Breaking surf / swash / whitecaps (looks 1-3): opaque white foam eroded into lace by the foam texture.
         foam_opacity = max(foam_opacity, clamp((fsum.a * 0.6 + fsum.b * 0.6 + state_foam * 1.6 - 1.0) * 2.5, 0.0, 1.0));
@@ -2655,7 +2711,7 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let shore_w = select(select(0.0, shore_lin, u.shore_absorption.w > 0.0 && in.crest_meta.z < 0.5),
                          shore_lin * shore_lin, u.shore_absorption.w < 0.0);
     let sigma_s = mix(u.scatter.rgb, u.shore_scatter.rgb, shore_w)
-                * (1.0 + wave_scatter + FOAM_SCATTERING_SCALE * clamp(foam_in, 0.0, 1.0));
+                * (1.0 + wave_scatter + select(FOAM_SCATTERING_SCALE, WF_FOAM_SCATTERING_SCALE, wf) * clamp(foam_in, 0.0, 1.0));
     let sigma_a = vec3<f32>(1.0) / (mix(u.absorption.rgb, u.shore_absorption.rgb, shore_w) * (1.0 + wave_scatter));
     let color_behind = mix(u.color_behind.rgb, u.shore_behind.rgb, shore_w);
     let sigma_e = sigma_a + sigma_s;
@@ -2684,10 +2740,12 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let wl_fade = clamp(depth_va * WATER_SHALLOW_BLEND, 0.0, 1.0);
     let wl_opacity = u.scatter.w * wl_fade;
     let overlay_col = u.overlay.rgb;
-    let foam_tint = mix(overlay_col, FOAM_COLOR_BASE, clamp(FOAM_SOFT_INTENSITY * foam_in, 0.0, 1.0));
+    let foam_base_c = select(FOAM_COLOR_BASE, vec3<f32>(WF_FOAM_COLOR_BASE), wf);
+    let foam_tint = mix(overlay_col, foam_base_c, clamp(FOAM_SOFT_INTENSITY * foam_in, 0.0, 1.0));
     // Saturated foam is brighter (multiple scattering) and keeps the height texture as visible bubble clumps.
-    let foam_col = FOAM_COLOR_BASE * ((fn_z + fsum.a) * FOAM_COLOR_DETAIL)
-                 * (1.0 + smoothstep(0.55, 0.95, foam_amt) * mix(-0.15, 0.75, smoothstep(0.35, 0.85, fsum.a)));
+    // Waterfall preset: exact Local888-891, FoamColorBase * (foamNormal.z + height) * FoamColorDetail.
+    let foam_col = foam_base_c * ((fn_z + fsum.a) * FOAM_COLOR_DETAIL)
+                 * select(1.0 + smoothstep(0.55, 0.95, foam_amt) * mix(-0.15, 0.75, smoothstep(0.35, 0.85, fsum.a)), 1.0, wf);
     let aer_col = vec3<f32>(AER_ALBEDO) * mix(0.48, 1.0, smoothstep(0.25, 0.75, aer_tex));
     // Surf whitewater (look 2) is as bright as the aerated chute water (AER_ALBEDO), keeping the foam height
     // texture as bubble clumps; thin lace between the streaks keeps the FoamColorBase tint.
@@ -2699,7 +2757,12 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     // Half-Lambert wrap stands in for multiple scattering inside the aerated foam layer.
     // Aerated water is a deep multiple scatterer: its response to the sheet's bumps is flattened further.
     let top_wrap = mix(clamp(dot(N, sun_dir) * 0.5 + 0.5, 0.0, 1.0), 0.80, max(aer, surf_w) * 0.7);
-    let top_lit = top_base * (mix(sky_amb, vec3<f32>(0.26), aer * 0.6) + sun_col * (1.0 / PI) * top_wrap * shadow);
+    // Waterfall preset: the falls foam is a thick multiple scatterer, so shadowed sheets keep ~45 % of the sun
+    // term (guess against the oracle's bluish-white shaded sheets) and the layer gets WF_FOAM_GAIN on the drop.
+    let wf_fall = select(0.0, smoothstep(0.25, 0.60, steep), wf);
+    let top_shadow = mix(shadow, 1.0, wf_fall * 0.45);
+    let top_lit = top_base * (mix(sky_amb, vec3<f32>(0.26), aer * 0.6) + sun_col * (1.0 / PI) * top_wrap * top_shadow)
+                * mix(1.0, WF_FOAM_GAIN, wf_fall);
     let water_body = mix(water_vol, top_lit, top_opacity);
 
     // Local899-922: Specular and Roughness pins (WaterSpecular = (0.07, 1, 5, 0), horizon distance 100000 cm).
@@ -2708,7 +2771,7 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let s_f0 = clamp((s_range - length(cam_rel)) / (s_range * 0.89999998), 0.0, 1.0);
     let ndotv = clamp(dot(N, V), 0.0, 1.0);
     let s_fres = clamp(0.07 + pow(1.0 - ndotv, 5.0), 0.0, 1.0);
-    let specular = mix(s_f0 * s_f0 * s_fres * wl_fade, FOAM_SPECULAR, max(foam_mask, surf_w * foam_opacity));
+    let specular = mix(s_f0 * s_f0 * s_fres * wl_fade, select(FOAM_SPECULAR, WF_FOAM_SPECULAR, wf), max(foam_mask, surf_w * foam_opacity));
     // Dense whitewater (saturated foam) is matte; only thin lace keeps the FoamRoughness sheen.
     let dense_foam = max(smoothstep(0.55, 0.95, foam_amt) * foam_mask, surf_w * foam_opacity);
     let roughness = mix(mix(water_roughness_min(preset_id), FOAM_ROUGHNESS, foam_mask), 0.65, max(aer, dense_foam));
@@ -2759,10 +2822,16 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     // max((1 - N.z) * WaterDitherSlope, WaterDitherMasking). The dither is uniform on [0, 0.83325], so the
     // TAA-resolved coverage is evaluated analytically as alpha instead of discarding.
     let dm = water_dither_params(preset_id);
-    let dither_scale = max((1.0 - N.y) * dm.x, dm.y) * 0.83325;
+    // Local958-961 take the slope from Local762 (detail-wave normal before the foam normal and horizon fix).
+    let dither_scale = max((1.0 - select(N.y, n_762.y, wf)) * dm.x, dm.y) * 0.83325;
     // An aerated sheet scatters at any thickness: it only thins out to the dither where the sheet itself ends.
-    let dither_cover = max(clamp(depth_swe * 100.0 / max(dither_scale, 1e-3), 0.0, 1.0),
-                           aer * smoothstep(0.025, 0.09, depth_swe));
+    // Waterfall preset: plain UE coverage, P(Mask - dither * scale > 0) = saturate(depth cm / scale). On the drop
+    // (scale ~ 25-40 cm) a sheet thinner than that is partly see-through, which is what makes the oracle falls
+    // translucent and feathered. WF_SHEET_DEPTH_GAIN (guess) maps our SWE column depth on the drop onto the
+    // Mask interpolator (UE: 5-tap max depth after its own WPO), tuned against the oracle frame.
+    let dither_cover = select(max(clamp(depth_swe * 100.0 / max(dither_scale, 1e-3), 0.0, 1.0),
+                                  aer * smoothstep(0.025, 0.09, depth_swe)),
+                              clamp(depth_swe * 100.0 * WF_SHEET_DEPTH_GAIN / max(dither_scale, 1e-3), 0.0, 1.0), wf);
     let wet_cover = select(1.0, clamp(in.wf_mask_meta.x, 0.0, 1.0), preset_id == 0u);
     // Our mesh has no HeightWet shoreline tuck, so thin dry-border slivers are faded by SWE depth.
     let shore_fade = select(select(smoothstep(0.02, 0.10, depth_swe), smoothstep(0.025, 0.05, depth_swe), look_f == 2u || look_f == 3u), 1.0, preset_id == 0u);

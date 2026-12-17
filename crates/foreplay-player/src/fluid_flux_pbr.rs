@@ -719,7 +719,7 @@ fn value_noise3(p: vec3<f32>) -> f32 {
 }
 
 // VisibilityBase(0.1) + |v| * VisibilityVelocityScale / 1000 at a nominal 2 m/s; gain matches fs_terrain.
-// Guess: brightness trim for photoscan rock albedo after the UE Desat/Tint (see fs_pbr rock branch).
+// Guess: brightness trim for photoscan rock albedo (see fs_pbr rock branch).
 const ROCK_ALBEDO_GAIN: f32 = 1.30;
 const CAUSTICS_PROP_VISIBILITY: f32 = 0.24;
 const CAUSTICS_LIGHT_GAIN: f32 = 1.0;
@@ -877,17 +877,16 @@ fn fs_pbr(in: VertOut) -> @location(0) vec4<f32> {
 
     if (is_rock) {
         // Sculpted high-contrast volcanic basalt + triplanar world-space mineral micro-variation
-        // M_Photoscan_Master via MI_GroundRevealRock001a (FLUIDFLUX_EXHAUSTION_SPEC.md mesh 132): Desat=0.5,
-        // Tint=[1,0.8,0.75]. The texture is half-desaturated (which also mutes the green baked into the scan) and
-        // then tinted warm grey-brown. The other two rock instances are assumed to use the same values (guess), and
-        // desaturate-before-tint order is a guess. ROCK_ALBEDO_GAIN is a guess that offsets the tint's ~16% luma
-        // loss plus our missing Lumen bounce; the oracle rocks read clearly lighter than ours did.
-        let rock_luma = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
-        albedo = mix(albedo, vec3<f32>(rock_luma), 0.5)
-               * vec3<f32>(1.0, 0.8, 0.75)
-               * ROCK_ALBEDO_GAIN
-               * rock_micro_alb
-               * rock_micro_tint;
+        // M_Photoscan_Master (rea_data_assets.json material_instances): only MI_GroundRevealRock001a (mesh 132,
+        // flags 1.0) sets Desaturation = 0.5 and TintColor = (1, 0.8, 0.75). MI_GroundRevealRock002 (flags 1.1) and
+        // MI_River_Rock_01 (flags 1.2) leave both at the parent defaults (assumed 0 / white), so their scans keep
+        // their own colour: River_Rock_01 carries the oracle's yellow-green lichen in its albedo. Desaturate-
+        // before-tint order is a guess. ROCK_ALBEDO_GAIN is a guess standing in for our missing Lumen bounce.
+        if (flags < 1.05) {
+            let rock_luma = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
+            albedo = mix(albedo, vec3<f32>(rock_luma), 0.5) * vec3<f32>(1.0, 0.8, 0.75);
+        }
+        albedo = albedo * ROCK_ALBEDO_GAIN * rock_micro_alb * rock_micro_tint;
 
         // Organic world-space noise for patchy cliff moss & non-uniform waterline capillary edge
         let n_macro = value_noise3(in.world_pos * 0.34);
@@ -1240,7 +1239,7 @@ fn prop_material_spec(mesh_id: u32) -> (&'static [&'static str], &'static [&'sta
                 "Demo__Environment__Rocks__Environments__Meshes__GroundRevealRock002__T_GroundRevealRock002_N.png",
                 "138_T_GroundRevealRock002_N.png",
             ],
-            [1.02, 1.01, 0.99, 1.0],
+            [1.02, 1.01, 0.99, 1.1],
             [78, 78, 82, 220],
         ),
         140 => (
@@ -1252,7 +1251,7 @@ fn prop_material_spec(mesh_id: u32) -> (&'static [&'static str], &'static [&'sta
                 "Demo__Environment__Rocks__Environments__Meshes__River_Rock_01__T_River_Rock_01_N.png",
                 "142_T_River_Rock_01_N.png",
             ],
-            [1.02, 1.02, 1.00, 1.0],
+            [1.02, 1.02, 1.00, 1.2],
             [76, 78, 74, 215],
         ),
         101 | 102 => (
