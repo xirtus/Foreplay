@@ -1,6 +1,6 @@
 //! wgpu renderer for the showcase: shadow map, HDR opaque pass (sky, terrain,
 //! roads, buildings, instanced vegetation/sea life), clear glass, waterfall
-//! curtains and mist, refractive water with Beer-Lambert absorption,
+//! FluidFlux falls, refractive water with Beer-Lambert absorption,
 //! underwater medium with god rays, bloom, ACES grade, supersampling.
 #![allow(deprecated)]
 
@@ -10,7 +10,7 @@ mod ocean;
 use crate::layout::{CELL, EXT_X, EXT_Z};
 use crate::mesh::{Instance, Mesh, Vertex};
 use crate::scene::Scene;
-use bevy_math::{Mat3, Mat4, Vec2, Vec3, Vec4};
+use bevy_math::{Mat3, Mat4, Vec2, Vec3};
 use wgpu::util::DeviceExt;
 
 pub const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -132,8 +132,6 @@ pub struct Renderer {
     p_water: wgpu::RenderPipeline,
     ocean: ocean::SeaOcean,
     p_glass: wgpu::RenderPipeline,
-    p_falls: wgpu::RenderPipeline,
-    p_mist: wgpu::RenderPipeline,
     p_medium: wgpu::RenderPipeline,
     p_ao: wgpu::RenderPipeline,
     p_bright: wgpu::RenderPipeline,
@@ -144,8 +142,6 @@ pub struct Renderer {
     statics: Vec<GpuMesh>,
     glass: GpuMesh,
     inland_water: GpuMesh,
-    falls: GpuMesh,
-    mist: GpuMesh,
     sets: Vec<GpuSet>,
     identity_inst: wgpu::Buffer,
     tunnel: [f32; 4],
@@ -154,14 +150,25 @@ pub struct Renderer {
     falls_fx: Option<crate::falls_fx::FallsFx>,
 }
 
-fn shader_src(part: &str) -> String {
+fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
     let common = include_str!("shaders/common.wgsl");
+    // footprint of the tiered boulder cascade (its ledges shade as wet mossy rock)
+    let c = &lay.cascade;
+    let cas = format!(
+        "const CASCADE_BOX = vec4f({:.2}, {:.2}, {:.2}, {:.2});\nconst CASCADE_Y = vec2f({:.2}, {:.2});",
+        c.x_lo - 4.0,
+        c.edge_z - 1.0,
+        c.x_hi + 4.0,
+        c.edge_z + 19.0,
+        crate::layout::POOL_LEVEL + 0.3,
+        crate::layout::LAKE_LEVEL - 1.0
+    );
     let body = match part {
         "scene" => include_str!("shaders/scene.wgsl"),
         "water" => include_str!("shaders/water.wgsl"),
         _ => concat!(include_str!("shaders/post.wgsl"), "\n", include_str!("shaders/grade.wgsl")),
     };
-    format!("{common}\n{body}")
+    format!("{common}\n{cas}\n{body}")
 }
 
 fn upload_mesh(device: &wgpu::Device, m: &Mesh, label: &str) -> GpuMesh {
@@ -504,9 +511,9 @@ impl Renderer {
         });
 
         // ---- pipelines
-        let scene_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("scene"), source: wgpu::ShaderSource::Wgsl(shader_src("scene").into()) });
-        let water_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("water"), source: wgpu::ShaderSource::Wgsl(shader_src("water").into()) });
-        let post_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("post"), source: wgpu::ShaderSource::Wgsl(shader_src("post").into()) });
+        let scene_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("scene"), source: wgpu::ShaderSource::Wgsl(shader_src("scene", lay).into()) });
+        let water_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("water"), source: wgpu::ShaderSource::Wgsl(shader_src("water", lay).into()) });
+        let post_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("post"), source: wgpu::ShaderSource::Wgsl(shader_src("post", lay).into()) });
         let pl_main = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&bgl)], immediate_size: 0 });
         let sea_ocean = ocean::SeaOcean::new(&device, &queue, lay);
         let pl_water = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("water"), bind_group_layouts: &[Some(&bgl), Some(&sea_ocean.bgl)], immediate_size: 0 });
@@ -527,10 +534,6 @@ impl Renderer {
             bias: wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 },
         };
         let prim = wgpu::PrimitiveState { cull_mode: None, ..Default::default() };
-        let blend_premul = wgpu::BlendState {
-            color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
-            alpha: wgpu::BlendComponent::OVER,
-        };
         let blend_alpha = wgpu::BlendState {
             color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
             alpha: wgpu::BlendComponent::OVER,
@@ -578,8 +581,6 @@ impl Renderer {
         let p_object_shadow = mk("object shadow", &pl_main, &scene_mod, "vs_object_shadow", Some("fs_object_shadow"), &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_shadow));
         let p_water = mk("water", &pl_water, &water_mod, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
         let p_glass = mk("glass", &pl_main, &water_mod, "vs_glass", Some("fs_glass"), &[Some(vlayout())], Some(HDR), Some(blend_alpha), Some(depth_rev(false)));
-        let p_falls = mk("falls", &pl_main, &water_mod, "vs_falls", Some("fs_falls"), &[Some(vlayout())], Some(HDR), Some(blend_premul), Some(depth_rev(false)));
-        let p_mist = mk("mist", &pl_main, &water_mod, "vs_mist", Some("fs_mist"), &[Some(vlayout())], Some(HDR), Some(blend_premul), Some(depth_rev(false)));
         let p_medium = mk("medium", &pl_post, &post_mod, "vs_post", Some("fs_medium"), &[], Some(HDR), None, None);
         let p_ao = mk("gtao contact", &pl_post, &post_mod, "vs_post", Some("fs_ao"), &[], Some(HDR), None, None);
         let p_bright = mk("bright", &pl_post, &post_mod, "vs_post", Some("fs_bright"), &[], Some(HDR), None, None);
@@ -617,8 +618,6 @@ impl Renderer {
         let statics = vec![upload_mesh(&device, &scene.content.opaque, "opaque"), upload_mesh(&device, &scene.roads, "roads")];
         let glass = upload_mesh(&device, &scene.content.glass, "glass");
         let inland_water = upload_mesh(&device, &scene.inland_water, "inland water");
-        let falls = upload_mesh(&device, &scene.falls, "falls");
-        let mist = upload_mesh(&device, &build_mist(scene), "mist");
         let mut sets = Vec::new();
         for s in &scene.content.instanced {
             if s.instances.is_empty() || s.mesh.indices.is_empty() {
@@ -646,15 +645,11 @@ impl Renderer {
         let t = &lay.tunnel;
         let d0 = t.domes.first().copied().unwrap_or(Vec3::splat(1e6));
         let d1 = t.domes.get(1).copied().unwrap_or(Vec3::splat(1e6));
-        let falls_fx = if std::env::var("FALLS_LEGACY").is_ok() {
-            None
-        } else {
-            match crate::falls_fx::FallsFx::new(&device, &queue, lay, HDR) {
-                Ok(f) => Some(f),
-                Err(e) => {
-                    eprintln!("[render] FluidFlux falls unavailable ({e}); using curtain fallback");
-                    None
-                }
+        let falls_fx = match crate::falls_fx::FallsFx::new(&device, &queue, lay, HDR) {
+            Ok(f) => Some(f),
+            Err(e) => {
+                eprintln!("[render] FluidFlux falls unavailable ({e})");
+                None
             }
         };
         Self {
@@ -688,8 +683,6 @@ impl Renderer {
             p_water,
             ocean: sea_ocean,
             p_glass,
-            p_falls,
-            p_mist,
             p_medium,
             p_ao,
             p_bright,
@@ -700,8 +693,6 @@ impl Renderer {
             statics,
             glass,
             inland_water,
-            falls,
-            mist,
             sets,
             identity_inst,
             tunnel: [t.center.x, t.center.y, t.rx, t.rz],
@@ -1012,12 +1003,6 @@ impl Renderer {
             rp.set_bind_group(0, &bg_main, &[]);
             rp.set_pipeline(&self.p_glass);
             draw1(&mut rp, &self.glass);
-            if self.falls_fx.is_none() {
-                rp.set_pipeline(&self.p_falls);
-                draw1(&mut rp, &self.falls);
-                rp.set_pipeline(&self.p_mist);
-                draw1(&mut rp, &self.mist);
-            }
         }
         copy_tex(&mut enc, &hdr, &scene_c, iw, ih);
         // ---- water (IFFT ocean stepped deterministically to the view time)
@@ -1053,32 +1038,6 @@ impl Renderer {
             copy_tex(&mut enc, &hdr, &scene_c, iw, ih);
             copy_tex(&mut enc, &depth, &scene_d, iw, ih);
             fx.encode_nappe(ff, &self.device, &self.queue, &mut enc, &v_scene_c, &v_hdr);
-            {
-                let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("falls body + mist"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &v_hdr,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &v_depth,
-                        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
-                        stencil_ops: None,
-                    }),
-                    ..Default::default()
-                });
-                rp.set_bind_group(0, &bg_main, &[]);
-                // Gemini's FluidFlux look: clear poured-glass nappe only. The old
-                // white curtain + billboard mist are kept only on request.
-                if std::env::var("FALLS_CURTAIN").is_ok() {
-                    rp.set_pipeline(&self.p_falls);
-                    draw1(&mut rp, &self.falls);
-                    rp.set_pipeline(&self.p_mist);
-                    draw1(&mut rp, &self.mist);
-                }
-            }
             fx.encode_spray(ff, &self.device, &self.queue, &mut enc, &v_hdr);
         }
         // ---- Hyper GTAO/SSGI + contact shadows: hdr -> hdr2
@@ -1226,27 +1185,3 @@ fn build_sea(eye: Vec3) -> Mesh {
     m
 }
 
-/// Mist billboards at the foot of the falls (pos = centre, uv = corner, aux = size, wind = seed).
-fn build_mist(scene: &Scene) -> Mesh {
-    let mut m = Mesh::new();
-    let mut rng = crate::mesh::Rng::new(77);
-    let side = crate::scene::side_falls(&scene.layout);
-    for (k, f) in scene.layout.falls.iter().chain(side.iter()).enumerate() {
-        let main = k < scene.layout.falls.len();
-        let count = if main { 44 } else { 8 };
-        for j in 0..count {
-            // low, dense spray at the foot plus a few tall plumes drifting up the face
-            let tall = main && j % 5 == 0;
-            let c = f.foot + Vec3::new(rng.range(-f.width, f.width), if tall { rng.range(6.0, 22.0) } else { rng.range(0.0, 6.0) }, rng.range(-1.0, if main { 16.0 } else { 4.0 }));
-            let size = if main { rng.range(5.0, 13.0) } else { rng.range(2.0, 4.5) };
-            let seed = rng.f();
-            let base = m.vertices.len() as u32;
-            for (u, v) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-                m.vertices.push(Vertex { pos: c.to_array(), normal: [0.0, 1.0, 0.0], uv: [u, v], color: [1.0; 4], mat: 0, aux: size, wind: seed, ao: 1.0 });
-            }
-            m.quad_idx(base, base + 1, base + 2, base + 3);
-        }
-    }
-    let _ = Vec4::ZERO;
-    m
-}

@@ -179,6 +179,8 @@ impl Grid<f32> {
 }
 
 pub struct Layout {
+    /// Tiered boulder cascade + fused lips under the falls.
+    pub cascade: crate::cascade::Cascade,
     pub height: Grid<f32>,
     /// rgba = road, paved, dirt, forest (0..1); `clear` grid separately.
     pub masks: Grid<[f32; 4]>,
@@ -440,6 +442,7 @@ impl Layout {
             sea_stacks: Vec::new(),
             bridges: Vec::new(),
             cliff: Default::default(),
+            cascade: Default::default(),
         };
         lay.carve_lake_falls_river();
         lay.build_town();
@@ -449,6 +452,11 @@ impl Layout {
         lay.build_tunnel_features();
         lay.place_landmarks();
         lay.paint_forest();
+        {
+            let mut cas = std::mem::take(&mut lay.cascade);
+            cas.finish(&|x, z| lay.h(x, z));
+            lay.cascade = cas;
+        }
         lay.cliff = crate::cliff::Cliff::build(&lay);
         lay
     }
@@ -661,6 +669,13 @@ impl Layout {
         self.edit(Vec2::new(chan_x - 32.0, edge_z - 1.0), Vec2::new(chan_x + 32.0, pc.y), |old, p| {
             let k = (1.0 - smoothstep(24.0, 30.0, (p.x - chan_x).abs())) * smoothstep(edge_z - 1.0, edge_z + 3.0, p.y);
             lerp(old, old.min(POOL_LEVEL - 3.0), k)
+        });
+        // tiered boulder cascade under the three falls
+        self.cascade = crate::cascade::Cascade::design(chan_x, edge_z);
+        let cas = self.cascade.clone();
+        self.edit(Vec2::new(cas.x_lo - 7.0, edge_z - 4.0), Vec2::new(cas.x_hi + 7.0, edge_z + 22.0), |old, p| match cas.profile(p.x, p.y) {
+            Some(y) => lerp(old, y, cas.wx(p.x)),
+            None => old,
         });
 
         // River from the pool to the south cove, meandering.
@@ -1138,7 +1153,9 @@ impl Layout {
         for k in 0..48 {
             let a = k as f32 / 48.0 * std::f32::consts::TAU;
             let mut r = 0.4;
-            while r < 2.5 {
+            // capped at 1.6: across the outlet the shore never rises, and the
+            // loop must cross the channel there instead of running down the falls
+            while r < 1.6 {
                 let p = lc + Vec2::new(a.cos() * 82.0, a.sin() * 50.0) * r;
                 if self.h(p.x, p.y) > LAKE_LEVEL + 0.8 {
                     break;

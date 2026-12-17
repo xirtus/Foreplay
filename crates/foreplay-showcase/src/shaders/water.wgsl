@@ -1,4 +1,4 @@
-// Sea, inland water, clear glass and waterfall curtains. Prepended with common.wgsl.
+// Sea, inland water and clear glass. Prepended with common.wgsl.
 //
 // The sea (kind 100) is the engine's 3-cascade JONSWAP IFFT ocean
 // (foreplay_render::ifft_ocean, cascades tiled at 250 / 67 / 17 m like
@@ -548,6 +548,34 @@ fn shade_sea(i: WOut, gx: vec2f, gy: vec2f, from_below: bool) -> vec4f {
     return vec4f(col, 1.0);
 }
 
+// Gemini's FluidFlux waterfall-preset water (fluid_flux_v2.rs SCENE_V2_WGSL
+// `fs_water`, preset 0 "Poseidon pool" + its river): MI_WaterfallOver /
+// CP_OceanBlue_02 SingleLayerWater optics (absorption distances 4.9 / 12.6 /
+// 24.5 m, tiny scattering, ColorScaleBehindWater, 4 % overlay), HG in-scatter,
+// churning turquoise bubble mixing and swirling boil foam along the whole
+// impact line (`wf_impact_zone` / `wf_boil_core`), crystal clear downstream.
+// The SWE foam / AC3 Worley textures are replaced by procedural fbm here.
+const WF_ABSORB_M = vec3f(4.9, 12.6, 24.5);
+const WF_SIGMA_S = vec3f(0.00075, 0.00375, 0.0045);
+const WF_BEHIND = vec3f(0.65, 0.78, 0.7475);
+const WF_OVERLAY = vec3f(0.15, 0.30, 0.45);
+const WF_OVERLAY_ALPHA: f32 = 0.04;
+const WF_FOAM_SCATTERING_SCALE: f32 = 10.0;
+const WF_FOAM_COLOR_BASE: f32 = 0.5;
+const WF_FOAM_COLOR_DETAIL: f32 = 0.5;
+const PHASE_G_DEEP_SUN_LOW: f32 = -0.7;
+const PHASE_G_DEEP_SUN_HIGH: f32 = 0.5;
+const CHEAP_SCATTERING_POWER: f32 = 2.0;
+const CHEAP_SCATTERING_SCALE: f32 = 10.0;
+
+// AC3-style two-density foam field (x: wisps, y: dense cells), advected
+fn ac3_foam(xz: vec2f, vel: vec2f, t: f32) -> vec2f {
+    let q = xz - vel * t;
+    let a = fbm2(q * 0.55 + vec2f(t * 0.07, 0.0), 4);
+    let b = fbm2(q * 1.4 + a * 1.6 + vec2f(0.0, -t * 0.11), 3);
+    return vec2f(smoothstep(0.35, 0.75, b), smoothstep(0.4, 0.7, a * 0.6 + b * 0.4));
+}
+
 fn shade_inland(i: WOut) -> vec4f {
     let p = i.world;
     let t = g.cam_pos.w;
@@ -557,91 +585,113 @@ fn shade_inland(i: WOut) -> vec4f {
     let screen_uv = i.pos.xy * g.screen.zw;
     let ground = terrain_h(p.xz);
     let vdepth = max(p.y - ground, 0.0);
-
-    var sigma = vec3f(0.6, 0.2, 0.17);
-    var scatter = vec3f(0.015, 0.075, 0.065);
-    var rough_scale = 0.8;
-    if (i.kind == 101u) { // lake: deep green-blue, calm
-        sigma = vec3f(0.55, 0.16, 0.13);
-        scatter = vec3f(0.01, 0.07, 0.06);
-        rough_scale = 0.45;
-    }
-    // plunge pool: churn under the falls (i.foam = 0..1 boil mask from scene.rs)
-    let churn = select(0.0, i.foam, i.kind == 103u);
-    if (i.kind == 103u) { rough_scale = mix(0.8, 2.6, churn); }
-    var n = water_normal(p.xz, i.swell_n, t, i.flow, rough_scale, dist, v.y);
-    if (i.kind == 103u && churn > 0.01) {
-        // boil domes: chaotic, fast-moving surface heaving outward from the impact
-        let bq = p.xz * 0.9 + vec2f(sin(t * 0.7), t * 0.9) ;
-        let e = 0.15;
-        let b0 = fbm2(bq, 3);
-        let bx = fbm2(bq + vec2f(e, 0.0), 3);
-        let bz = fbm2(bq + vec2f(0.0, e), 3);
-        n = normalize(n + vec3f(-(bx - b0), 0.0, -(bz - b0)) / e * 0.35 * churn);
-    }
-    n = normalize(mix(n, vec3f(0.0, 1.0, 0.0), smoothstep(250.0, 2500.0, dist) * 0.65));
     // inland water is only ever seen from above; its underside (e.g. the
     // outlet channel seen from the plunge pool) must not draw
     if (g.cam_pos.y < p.y - 0.05) { discard; }
 
-    // ---- refraction (through the surface onto the floor)
-    let scene_d = textureSampleLevel(t_scene_depth, s_clamp, screen_uv, 0);
-    let surf_lin = dist;
-    let off = (n.xz - i.swell_n.xz * 0.7) * 0.0045 * clamp(vdepth, 0.0, 2.5) / max(dist * 0.05, 1.0);
-    var ruv = screen_uv + off;
+    let pool = i.kind == 103u;
+    // impact line distance (pool vertices carry it in the foam slot)
+    let d_imp = select(60.0, i.foam, pool);
+    let wf_impact_zone = 1.0 - smoothstep(2.2, 10.5, d_imp);
+    let wf_boil_core = 1.0 - smoothstep(0.8, 5.8, d_imp);
+    let river_foam = select(i.foam, 0.0, pool);
+
+    var rough_scale = mix(0.55, 2.4, wf_impact_zone);
+    if (i.kind == 101u) { rough_scale = 0.45; }
+    var n = water_normal(p.xz, i.swell_n, t, i.flow, rough_scale, dist, v.y);
+    if (wf_boil_core > 0.01) {
+        // boil domes heaving outward from the impacts
+        let bq = p.xz * 0.9 + vec2f(sin(t * 0.7), t * 0.9);
+        let e = 0.15;
+        let b0 = fbm2(bq, 3);
+        let bx = fbm2(bq + vec2f(e, 0.0), 3);
+        let bz = fbm2(bq + vec2f(0.0, e), 3);
+        n = normalize(n + vec3f(-(bx - b0), 0.0, -(bz - b0)) / e * 0.35 * wf_boil_core);
+    }
+    n = normalize(mix(n, vec3f(0.0, 1.0, 0.0), smoothstep(250.0, 2500.0, dist) * 0.65));
+
+    // ---- depth-tested screen-space refraction (IOR 1.025 -> 1.01 over 50 m)
+    let refr_ior = mix(1.025, 1.01, clamp(dist / 50.0, 0.0, 1.0));
+    let refr_gain = (refr_ior - 1.0) * 40.0;
+    let off = n.xz * 0.028 * refr_gain * clamp(vdepth * 0.64, 0.0, 1.0) / max(dist * 0.05, 1.0);
+    var ruv = clamp(screen_uv + off, vec2f(0.002), vec2f(0.998));
     var rd = textureSampleLevel(t_scene_depth, s_clamp, ruv, 0);
-    var floor_lin = linear_depth(rd);
-    if (floor_lin < linear_depth(i.pos.z)) {
+    if (linear_depth(rd) < linear_depth(i.pos.z)) {
         ruv = screen_uv;
-        rd = scene_d;
-        floor_lin = linear_depth(rd);
+        rd = textureSampleLevel(t_scene_depth, s_clamp, screen_uv, 0);
     }
-    if (rd <= 0.0) { floor_lin = surf_lin + 400.0; }
+    var floor_lin = linear_depth(rd);
+    if (rd <= 0.0) { floor_lin = dist + 400.0; }
     let surf_z = linear_depth(i.pos.z);
-    let thick = clamp((floor_lin - surf_z) * surf_lin / max(surf_z, 1e-3), 0.0, 400.0);
-    let refr = textureSampleLevel(t_scene, s_clamp, ruv, 0.0).rgb;
-    let floor_depth = min(vdepth, thick * max(v.y, 0.05) + 0.5);
-    let T = exp(-sigma * (thick + floor_depth * 0.85));
-    let sun_in = sun_radiance() * max(sun_dir().y, 0.1);
-    let inscatter = scatter * (sun_in * 0.09 + vec3f(0.30, 0.42, 0.55) * 0.55) * (1.0 - exp(-sigma * thick * 0.9 - 0.02));
-    var under = refr * T + inscatter;
-    if (i.kind == 103u) {
-        // entrained bubbles: the churned water glows milky turquoise instead of
-        // showing the dark bed
-        let bub = churn * smoothstep(0.25, 0.65, fbm2(p.xz * 0.6 - vec2f(0.0, t * 0.8), 3) + 0.3 * churn);
-        let aer_col = vec3f(0.30, 0.62, 0.60) * (sun_radiance() * 0.08 + vec3f(0.45, 0.55, 0.6));
-        under = mix(under, aer_col, clamp(bub * 0.85 + churn * 0.45, 0.0, 0.92));
-    }
+    let path_m = clamp((floor_lin - surf_z) * dist / max(surf_z, 1e-3), 0.0, 400.0);
+    let refr_bg = textureSampleLevel(t_scene, s_clamp, ruv, 0.0).rgb;
 
-    // ---- reflection
+    // ---- SingleLayerWater volume
+    let sun_dir_v = sun_dir();
+    let shadow = shadow_at(p, vec3f(0.0, 1.0, 0.0));
+    let sun_col = sun_radiance() * 0.76;
+    let sky_amb = vec3f(0.16, 0.24, 0.35);
+    let fa = fbm2(p.xz * 0.8 + i.flow * t * 0.6, 3);
+    let ac3 = ac3_foam(p.xz, i.flow * 0.8 + select(vec2f(0.0), normalize(p.xz - vec2f(0.0, p.z - 1.0)) * 0.0, pool), t);
+    let foam_in = clamp(river_foam + wf_impact_zone * 0.62, 0.0, 1.0);
+    let wave_scatter = clamp(pow(clamp(mix(1.0, abs(dot(n, v)), 0.5) - v.y, 0.0, 1.0), CHEAP_SCATTERING_POWER) * CHEAP_SCATTERING_SCALE, 0.0, 1.0);
+    let sigma_s = WF_SIGMA_S * (1.0 + wave_scatter + WF_FOAM_SCATTERING_SCALE * foam_in);
+    let sigma_a = vec3f(1.0) / (WF_ABSORB_M * (1.0 + wave_scatter));
+    let sigma_e = sigma_a + sigma_s;
+    let transmittance = exp(-sigma_e * path_m);
+    let phase_g = mix(PHASE_G_DEEP_SUN_LOW, PHASE_G_DEEP_SUN_HIGH, clamp(sun_dir_v.y, 0.0, 1.0));
+    let phase_den = 1.0 + phase_g * phase_g + 2.0 * phase_g * dot(v, sun_dir_v);
+    let phase_hg = (1.0 - phase_g * phase_g) / (4.0 * PI * phase_den * sqrt(max(phase_den, 1e-4)));
+    let in_scatter = sigma_s / max(sigma_e, vec3f(1e-5)) * (sun_col * phase_hg * shadow + sky_amb * 0.25);
+    var water_vol = in_scatter * (vec3f(1.0) - transmittance) + refr_bg * transmittance * WF_BEHIND;
+    // deep water column keeps its turquoise body (sky-lit multiple scattering)
+    water_vol += vec3f(0.006, 0.05, 0.06) * (vec3f(1.0) - transmittance) * (sun_col.g * 0.25 + 0.5);
+
+    // ---- churning turquoise subsurface bubble mixing along the impact line
+    let wf_pool_aer = wf_impact_zone;
+    let sub_in = wf_boil_core * 0.85 + river_foam * 0.3;
+    let sub_turb = clamp(pow(clamp(sub_in * 0.58 + foam_in * 0.42 + wf_impact_zone * 0.48, 0.0, 1.0), 1.25) * (0.35 + 0.65 * ac3.y), 0.0, 0.86)
+        * select(1.0, mix(0.55, 1.0, wf_boil_core), wf_pool_aer > 0.05);
+    let pool_jade = mix(WF_SIGMA_S * 12.0, vec3f(0.36, 0.58, 0.65), 0.52);
+    let sub_bubble = mix(pool_jade, vec3f(0.22, 0.66, 0.76), clamp(wf_pool_aer * 0.75 + wf_boil_core * 0.45, 0.0, 1.0))
+        * (sky_amb * 0.55 + sun_col * (0.95 / PI) * max(dot(n, sun_dir_v), 0.16) * (0.35 + 0.65 * shadow));
+    water_vol = mix(water_vol, sub_bubble, sub_turb * mix(0.38, 0.74, wf_impact_zone));
+
+    // ---- foam: swirling boil on the impact line, wisps in the wake, clear beyond
+    let swirl_boil = wf_boil_core * (0.45 + 0.55 * ac3.y) * (0.42 + 0.58 * fa) * 1.15;
+    let wake_wisps = clamp(river_foam * (0.34 + 0.60 * ac3.x) * (0.40 + 0.60 * fa)
+                         + wf_impact_zone * (0.48 + 0.52 * fa) * (0.45 + 0.55 * ac3.x) + swirl_boil, 0.0, 1.0);
+    let clear_pool_foam = pow(clamp((wake_wisps - 0.32) / 0.68, 0.0, 1.0), 1.85) * 0.65;
+    let boil_pool_foam = smoothstep(0.18, 0.84, wake_wisps) * 0.88;
+    var foam_opacity = mix(clear_pool_foam, boil_pool_foam, clamp(wf_boil_core * 1.15, 0.0, 1.0));
+    // shoreline lace where the water runs thin
+    foam_opacity = max(foam_opacity, smoothstep(0.3, 0.0, vdepth) * smoothstep(0.45, 0.75, fa) * 0.5);
+
+    // ---- lit coverage layer (overlay tint + foam) on top of the volume
+    let wl_fade = clamp(vdepth, 0.0, 1.0);
+    let wf_clear_damp = mix(0.28, 1.0, wf_impact_zone);
+    let wl_opacity = WF_OVERLAY_ALPHA * wl_fade * wf_clear_damp;
+    let fn_z = 0.8 + 0.2 * ac3.x;
+    let foam_col = vec3f(WF_FOAM_COLOR_BASE) * ((fn_z + fa) * WF_FOAM_COLOR_DETAIL) * 2.0;
+    let top_pm = mix(wl_opacity * WF_OVERLAY * 0.1, foam_col, foam_opacity);
+    let top_opacity = wl_opacity + foam_opacity - wl_opacity * foam_opacity;
+    let top_base = top_pm / max(top_opacity, 0.0001);
+    let top_wrap = clamp(dot(n, sun_dir_v) * 0.5 + 0.5, 0.0, 1.0);
+    let top_lit = top_base * (sky_amb + sun_col * (1.0 / PI) * top_wrap * shadow);
+    let water_body = mix(water_vol, top_lit, top_opacity);
+
+    // ---- specular & reflection (WaterSpecular 0.07, F0 = 0.08 * specular)
+    let ndotv = clamp(dot(n, v), 0.0, 1.0);
+    let specular = mix(0.07 + pow(1.0 - ndotv, 5.0), 0.1, foam_opacity);
+    let f0 = 0.08 * clamp(specular, 0.0, 1.0);
+    let fres = f0 + (1.0 - f0) * pow(1.0 - ndotv, 5.0);
     let r = reflect(-v, n);
-    let refl = sky_reflect(r);
-    let F = fresnel(max(dot(n, v), 0.0), vec3f(0.02)).x;
-    let h = normalize(sun_dir() + v);
-    let spec = d_ggx(max(dot(n, h), 0.0), 0.012 + dist * 0.00008) * 0.25 * F;
-    var col = mix(under, refl, F) + sun_radiance() * spec * shadow_at(p, vec3f(0.0, 1.0, 0.0));
-
-    // ---- foam
-    let fnoise = fbm2(p.xz * 0.35 + vec2f(t * 0.05, -t * 0.03), 4);
-    var foam = 0.0;
-    if (i.kind == 103u) {
-        // churning white boil: dense foam cells advecting radially out of the
-        // impact zones, breaking into lacy streaks and bubble rafts further out
-        let q = p.xz * 0.45;
-        let cells = fbm2(q * 0.8 + vec2f(t * 0.12, -t * 0.25), 4);
-        let lace = fbm2(q * 2.6 + vec2f(-t * 0.4, t * 0.25) + cells * 2.5, 3);
-        let core = smoothstep(0.42, 0.8, churn);
-        let mid = smoothstep(0.64 - 0.55 * churn, 0.76 - 0.45 * churn, cells * 0.6 + lace * 0.4 + 0.2 * churn);
-        foam += max(core * (0.75 + 0.25 * lace), mid * smoothstep(0.08, 0.35, churn));
-        // drifting foam streaks downstream
-        foam += smoothstep(0.62, 0.8, lace) * smoothstep(0.03, 0.2, churn) * 0.5;
-    } else {
-        foam += i.foam * smoothstep(0.3, 0.7, fnoise + 0.2 * sin(t * 3.0 + p.z * 0.8));
-    }
-    foam += smoothstep(0.35, 0.0, vdepth) * smoothstep(0.4, 0.7, fnoise) * 0.6;
-    foam = clamp(foam, 0.0, 1.0);
-    let foam_col = vec3f(0.92, 0.95, 0.97) * (sun_radiance() * 0.11 * shadow_at(p, vec3f(0.0, 1.0, 0.0)) + vec3f(0.55, 0.62, 0.72));
-    col = mix(col, foam_col, foam * 0.9);
+    let ssr = ssr_lite(p, r, n, screen_uv, dist);
+    let refl = mix(sky_reflect(r), ssr.rgb, ssr.a);
+    let rough = mix(0.028, 0.3, foam_opacity);
+    let h = normalize(sun_dir_v + v);
+    let spec = d_ggx(max(dot(n, h), 0.0), max(rough * rough, 0.0022) + dist * 0.00008) * 0.25 * fres;
+    var col = mix(water_body, refl, fres * (1.0 - foam_opacity)) + sun_radiance() * spec * shadow * (1.0 - foam_opacity);
     col = apply_fog(col, p);
     return vec4f(col, 1.0);
 }
@@ -758,127 +808,4 @@ fn fs_glass(i: GOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     // premultiplied blend: out + dst * (1 - a) == want + (dst - behind) * (1 - a)
     let rgb = want - behind * (1.0 - a);
     return vec4f(rgb, a);
-}
-
-// ================================================================== waterfall curtains
-// Aerated white-water body of the falls. With the FluidFlux systems active this
-// layer is drawn over the library's glassy nappe: it is fully clear at the lip
-// (so the green poured-glass crest shows), then the sheet breaks into white
-// aerated ropes with open gaps a few metres down, and boils into a solid white
-// skirt at the foot. Without them (fallback) the same layer is the whole fall.
-@fragment
-fn fs_falls(i: WOut2) -> @location(0) vec4f {
-    let p = i.world;
-    let t = g.cam_pos.w;
-    let u = i.uv.x;
-    let fall = i.uv.y;
-    let width = i.extra.x;
-    let side = i.extra.y;
-    let v = normalize(g.cam_pos.xyz - p);
-    let speed = 2.6 + sqrt(2.0 * 9.81 * max(fall, 0.0));
-    // advect with the water: features keep their metre length as the sheet accelerates
-    let xm = u * width + i.aux * 13.0;
-    let birth = t - sqrt(2.0 * max(fall, 0.0) / 9.81);
-    // ropes: 0.6-1.6 m wide columns that wander slowly and split lower down
-    let wob = (fbm2(vec2f(fall * 0.05 - t * 0.2, i.aux * 7.0 + xm * 0.05), 3) - 0.5) * 1.6;
-    let rope = fbm2(vec2f((xm + wob) * 0.85, birth * 0.35), 4);
-    let strand = fbm2(vec2f((xm + wob) * 4.2 + 5.0, birth * 1.6 + fall * 0.07), 3);
-    let clump = fbm2(vec2f(xm * 1.7 + 11.0, birth * 2.4 + fall * 0.16), 3);
-    // ragged edges that fray outward
-    let uu = u + (fbm2(vec2f(fall * 0.09 - t * 0.35, i.aux * 3.0), 3) - 0.5) * 0.25 * smoothstep(0.0, 8.0, fall);
-    let edges = smoothstep(0.0, 0.10, uu) * smoothstep(1.0, 0.90, uu);
-    // aeration: clear glass at the lip, white within a few metres, fully white at the foot
-    let aer = smoothstep(mix(1.2, 0.3, side), mix(9.0, 3.5, side), fall);
-    let foot = smoothstep(0.72, 1.0, i.tt);
-    var dens = smoothstep(0.40, 0.54, rope * 0.6 + strand * 0.4 + 0.06 * aer);
-    dens = max(dens, smoothstep(0.55, 0.72, clump) * 0.8);
-    // gaps open up mid-fall, close again in the boiling skirt
-    let gaps = mix(1.0, smoothstep(0.33, 0.43, rope), smoothstep(4.0, 14.0, fall) * (1.0 - foot));
-    // a thin translucent veil of spray always fills between the ropes
-    dens = clamp(mix(0.42 * smoothstep(0.25, 0.4, rope), 1.0, dens * gaps) + foot * 0.55 * smoothstep(0.3, 0.6, clump + 0.15), 0.0, 1.0);
-    // lighting: multiple-scattering white water, shadowed and self-shadowed in the gaps
-    let nrm = normalize(i.normal);
-    let sh = shadow_at(p, nrm);
-    let ndl = clamp(dot(nrm, sun_dir()) * 0.6 + 0.4, 0.0, 1.0);
-    let fwd = pow(clamp(dot(-v, sun_dir()), 0.0, 1.0), 6.0);
-    let thick = 0.55 + 0.45 * strand;
-    let lit = sun_radiance() * 0.15 * ndl * (0.3 + 0.7 * sh) * (0.8 + 0.6 * fwd) * thick
-        + vec3f(0.50, 0.60, 0.72) * (0.75 + 0.25 * strand);
-    // cool blue-grey cores where the water is thickest and least lit
-    let core = vec3f(0.30, 0.40, 0.46) * (0.6 + 0.4 * sh);
-    let col = mix(core, lit, smoothstep(0.15, 0.75, dens * thick + 0.2));
-    let a = clamp(pow(dens, 0.8) * aer * edges * 1.1 + 0.25 * foot * edges, 0.0, 0.97);
-    if (a < 0.004) { discard; }
-    return vec4f(apply_fog(col, p) * a, a);
-}
-
-struct WOut2 {
-    @builtin(position) pos: vec4f,
-    @location(0) world: vec3f,
-    @location(1) normal: vec3f,
-    @location(2) uv: vec2f,
-    @location(3) aux: f32,
-    @location(4) extra: vec2f,
-    @location(5) tt: f32,
-}
-
-@vertex
-fn vs_falls(i: WIn) -> WOut2 {
-    var o: WOut2;
-    // slight wobble of the sheet
-    let t = g.cam_pos.w;
-    var p = i.pos;
-    p.z += sin(t * 3.0 + i.uv.x * 9.0 + i.uv.y * 0.4) * 0.12 * i.wind;
-    o.world = p;
-    o.pos = g.view_proj * vec4f(p, 1.0);
-    o.normal = i.normal;
-    o.uv = i.uv;
-    o.aux = i.aux;
-    o.extra = i.color.xy;
-    o.tt = i.wind;
-    return o;
-}
-
-// ================================================================== mist billboards
-struct MOut {
-    @builtin(position) pos: vec4f,
-    @location(0) world: vec3f,
-    @location(1) uv: vec2f,
-    @location(2) seed: f32,
-}
-
-@vertex
-fn vs_mist(i: WIn) -> MOut {
-    // i.pos = centre, i.uv = corner (-1..1), i.aux = size, i.wind = seed
-    let t = g.cam_pos.w;
-    let fwd = normalize(i.pos - g.cam_pos.xyz);
-    let right = normalize(cross(fwd, vec3f(0.0, 1.0, 0.0)));
-    let up = cross(right, fwd);
-    var c = i.pos;
-    c.y += fract(t * 0.05 + i.wind) * 6.0;
-    let size = i.aux * (0.8 + 0.4 * fract(t * 0.05 + i.wind));
-    let p = c + (right * i.uv.x + up * i.uv.y) * size;
-    var o: MOut;
-    o.world = p;
-    o.pos = g.view_proj * vec4f(p, 1.0);
-    o.uv = i.uv;
-    o.seed = i.wind;
-    return o;
-}
-
-@fragment
-fn fs_mist(i: MOut) -> @location(0) vec4f {
-    let r = length(i.uv);
-    if (r > 1.0) { discard; }
-    let n = fbm2(i.uv * 2.0 + i.seed * 17.0 + g.cam_pos.w * 0.1, 4);
-    var a = (1.0 - smoothstep(0.2, 1.0, r)) * smoothstep(0.25, 0.7, n) * 0.10;
-    // soft particles against the scene depth
-    let suv = i.pos.xy * g.screen.zw;
-    let sd = linear_depth(textureSampleLevel(t_scene_depth, s_clamp, suv, 0));
-    // both along the camera axis (view-z), not ray distance vs view-z
-    let md = linear_depth(i.pos.z);
-    a *= smoothstep(0.0, 3.0, sd - md);
-    let v = normalize(g.cam_pos.xyz - i.world);
-    let lit = sun_radiance() * 0.10 * (0.6 + 1.2 * hg(dot(-v, sun_dir()), 0.6)) + vec3f(0.55, 0.62, 0.72);
-    return vec4f(lit * a, a);
 }

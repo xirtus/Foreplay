@@ -19,8 +19,6 @@ pub struct Scene {
     pub roads: Mesh,
     /// Lake / pool / river surfaces (uv = flow velocity m/s, aux = foam amount).
     pub inland_water: Mesh,
-    /// Waterfall curtains (uv.x across 0..1, uv.y = metres fallen, aux = fall index).
-    pub falls: Mesh,
     pub atlas: image::RgbaImage,
 }
 
@@ -40,10 +38,11 @@ impl Scene {
         eprintln!("[scene] vegetation {:?}", t.elapsed());
         // high-detail escarpment rock over the stretched heightfield cliff band
         content.opaque.append(&layout.cliff.mesh(&layout), bevy_math::Mat4::IDENTITY);
+        // tiered boulder cascade under the falls
+        content.opaque.append(&layout.cascade.mesh, bevy_math::Mat4::IDENTITY);
         let atlas = crate::vegetation::foliage_atlas();
         let roads = build_roads(&layout);
         let inland_water = build_inland_water(&layout);
-        let falls = build_falls(&layout);
         let inst: usize = content.instanced.iter().map(|s| s.mesh.triangle_count() * s.instances.len()).sum();
         eprintln!(
             "[scene] opaque {} tris, glass {} tris, roads {} tris, {} instanced sets ({} tris)",
@@ -53,7 +52,7 @@ impl Scene {
             content.instanced.len(),
             inst
         );
-        Self { layout, content, roads, inland_water, falls, atlas }
+        Self { layout, content, roads, inland_water, atlas }
     }
 }
 
@@ -177,18 +176,18 @@ fn build_inland_water(lay: &Layout) -> Mesh {
     let pr = lay.pool_radius + 8.0;
     let center = water_vertex(&mut m, Vec3::new(pc.x, POOL_LEVEL, pc.z), water::POOL, Vec2::ZERO, 0.0);
     let mut prev: Vec<u32> = Vec::new();
-    for r in 1..=16 {
-        let rr = r as f32 / 16.0;
+    for r in 1..=40 {
+        let rr = r as f32 / 40.0;
         let mut cur = Vec::new();
-        for a in 0..64 {
-            let t = a as f32 / 64.0 * std::f32::consts::TAU;
+        for a in 0..160 {
+            let t = a as f32 / 160.0 * std::f32::consts::TAU;
             let p = Vec3::new(pc.x + t.cos() * pr * rr, POOL_LEVEL, pc.z + t.sin() * pr * rr - 6.0 * (1.0 - rr));
             let out = Vec2::new(t.cos(), t.sin());
-            let foam = pool_churn(lay, p);
+            let foam = pool_impact_dist(lay, p);
             cur.push(water_vertex(&mut m, p, water::POOL, out * 0.6 * rr, foam));
         }
-        for a in 0..64 {
-            let b = (a + 1) % 64;
+        for a in 0..160 {
+            let b = (a + 1) % 160;
             if prev.is_empty() {
                 m.tri(center, cur[b], cur[a]);
             } else {
@@ -222,19 +221,25 @@ fn build_inland_water(lay: &Layout) -> Mesh {
     m
 }
 
-/// Churn amount (0..1) of the plunge pool at `p`: 1 in the boil under each of
-/// the three main falls (the curtains land ~7.5 m out from the lip), fading
-/// over ~30 m as the aerated water spreads and the bubbles rise out.
-fn pool_churn(lay: &Layout, p: Vec3) -> f32 {
-    let mut m = 0.0f32;
-    for f in &lay.falls {
-        let c = Vec2::new(f.lip.x, f.lip.z + 7.5);
-        let dx = ((p.x - c.x).abs() - f.width * 0.55).max(0.0);
-        let dz = (p.z - c.y) * if p.z < c.y { 2.0 } else { 1.0 };
-        let d = (dx * dx + dz * dz).sqrt();
-        m = m.max((-d / 15.0).exp() * 0.75 + (-d / 5.0).exp() * 0.25);
+/// Distance (m) from `p` to the plunge-pool impact line: every cascade chute
+/// that lands in the pool (Gemini measures `wf_impact_zone` / `wf_boil_core`
+/// along the whole 26 m foot line rather than a single plunge point). Stored in
+/// the pool vertices' foam slot; the water shader turns it into the impact
+/// zone and boil core.
+fn pool_impact_dist(lay: &Layout, p: Vec3) -> f32 {
+    let mut d = 60.0f32;
+    for s in &lay.cascade.lips {
+        let t = s.vel_tau[3];
+        let ix = s.pos_q[0] + s.vel_tau[0] * t;
+        let iz = s.pos_q[2] + s.vel_tau[2] * t;
+        let iy = s.pos_q[1] + s.vel_tau[1] * t - 4.905 * t * t;
+        if iy > POOL_LEVEL + 1.5 {
+            continue;
+        }
+        let dx = ((p.x - ix).abs() - s.outward_meta[2] * 0.5).max(0.0);
+        d = d.min(Vec2::new(dx, p.z - iz).length());
     }
-    m.min(1.0)
+    d
 }
 
 /// Side ribbons: thin falls and seeps spilling over the escarpment away from
@@ -269,62 +274,4 @@ pub fn side_falls(lay: &Layout) -> Vec<crate::layout::Waterfall> {
         out.push(crate::layout::Waterfall { lip: Vec3::new(x, top + 0.15, lip_z), width: w, foot: Vec3::new(x, foot_y, fz) });
     }
     out
-}
-
-fn build_falls(lay: &Layout) -> Mesh {
-    let mut m = Mesh::new();
-    let side = side_falls(lay);
-    for (k, f) in lay.falls.iter().chain(side.iter()).enumerate() {
-        let main = k < lay.falls.len();
-        // Ballistic nappe: the main falls leave the lip at ~2.6 m/s; the side
-        // ribbons cling to the rock face and only push out slightly.
-        let v0 = if main { 2.6 } else { 0.9 };
-        let drop = (f.lip.y - f.foot.y).max(1.0);
-        let t_end = (2.0 * drop / 9.81).sqrt();
-        let rows = 56;
-        let cols = if main { 28 } else { 8 };
-        // free-standing distance in front of the cliff for a side ribbon
-        let run = (f.foot.z - f.lip.z).max(0.5);
-        let mut grid = vec![0u32; (rows + 1) * (cols + 1)];
-        for r in 0..=rows {
-            let tt = r as f32 / rows as f32;
-            let t = tt * t_end;
-            let fall = (0.5 * 9.81 * t * t).min(drop);
-            let z = if main { f.lip.z + v0 * t + 0.6 * tt } else { f.lip.z + (v0 * t).min(run * 0.6) + run * 0.45 * tt * tt };
-            let y = f.lip.y - fall;
-            for c in 0..=cols {
-                let u = c as f32 / cols as f32;
-                // the sheet fans out as it falls, edges curl back
-                let spread = if main { 1.0 + 0.45 * tt } else { 1.0 + 1.4 * tt };
-                let x = f.lip.x + (u - 0.5) * f.width * spread;
-                let edge = ((u - 0.5).abs() * 2.0).powi(4);
-                let pos = Vec3::new(x, y, z - edge * if main { 1.6 } else { 0.3 });
-                let tangent = Vec3::new(0.0, -9.81 * t - 0.5, v0).normalize();
-                let n = Vec3::X.cross(tangent).normalize();
-                let i = m.vertices.len() as u32;
-                m.vertices.push(Vertex {
-                    pos: pos.to_array(),
-                    normal: n.to_array(),
-                    uv: [u, fall],
-                    // r = sheet width in metres (streak scale), g = 1 for side ribbons
-                    color: [f.width * spread, if main { 0.0 } else { 1.0 }, 1.0, 1.0],
-                    mat: 0,
-                    aux: k as f32,
-                    wind: tt,
-                    ao: 1.0,
-                });
-                grid[r * (cols + 1) + c] = i;
-            }
-        }
-        for r in 0..rows {
-            for c in 0..cols {
-                let a = grid[r * (cols + 1) + c];
-                let b = grid[r * (cols + 1) + c + 1];
-                let cc = grid[(r + 1) * (cols + 1) + c + 1];
-                let d = grid[(r + 1) * (cols + 1) + c];
-                m.quad_idx(a, b, cc, d);
-            }
-        }
-    }
-    m
 }

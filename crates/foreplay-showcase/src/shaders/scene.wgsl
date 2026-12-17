@@ -394,7 +394,10 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
         // height-blended transitions and detail normals that fade with distance
         let beach = (1.0 - smoothstep(1.4, 3.2, p.y + (macro2 - 0.5) * 0.8)) * (1.0 - smoothstep(0.25, 0.45, slope));
         let wet = 1.0 - smoothstep(0.35, 0.9, p.y);
-        let rocky = smoothstep(0.44, 0.66, slope + (macro2 - 0.5) * 0.15);
+        var rocky = smoothstep(0.44, 0.66, slope + (macro2 - 0.5) * 0.15);
+        // the tiered boulder cascade under the falls: its ledges are bare rock
+        let cb = min(min(xz.x - CASCADE_BOX.x, CASCADE_BOX.z - xz.x), min(xz.y - CASCADE_BOX.y, CASCADE_BOX.w - xz.y));
+        rocky = max(rocky, smoothstep(0.0, 3.0, cb) * smoothstep(CASCADE_Y.x, CASCADE_Y.x + 1.0, p.y) * (1.0 - smoothstep(CASCADE_Y.y, CASCADE_Y.y + 1.5, p.y)));
         let nscale = 1.0 - smoothstep(30.0, 160.0, dist);
         // lawn
         // layer weights first, so layers with no weight are never sampled

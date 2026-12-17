@@ -16,7 +16,7 @@
 use crate::layout::{Layout, POOL_LEVEL};
 use bevy_math::{Mat4, Vec3};
 use foreplay_render::fluid_lip_extractor::GpuLipSegment;
-use foreplay_render::fluid_particles_gpu::{FluidParticleEmitter, FluidParticleKind, FluidParticlesConfig, FluidParticlesGpu, FluidParticlesNiagaraParams};
+use foreplay_render::fluid_particles_gpu::{FluidParticleEmitter, FluidParticleKind, FluidRockLedgeCollider, FluidParticlesConfig, FluidParticlesGpu, FluidParticlesNiagaraParams};
 use foreplay_render::fluid_spray_volume::{FluidSprayVolume, FluidSprayVolumeFrame, FluidSprayVolumeParams};
 use foreplay_render::fluid_waterfall_streaks::{FluidWaterfallStreaksCamera, FluidWaterfallStreaksConfig, FluidWaterfallStreaksGpu};
 
@@ -24,7 +24,11 @@ use foreplay_render::fluid_waterfall_streaks::{FluidWaterfallStreaksCamera, Flui
 pub const STD_NEAR: f32 = 0.5;
 pub const STD_FAR: f32 = 3000.0;
 const GRAVITY: f32 = 9.81;
+/// Gemini runs 10 240 particles for 12 emitters over a 24 m foot; our foot
+/// and ledges are about twice as wide, so the pool is scaled with them.
 const PARTICLE_COUNT: u32 = 16_384;
+/// Gemini's streak-camera exposure (`WaterfallMultiphaseRig::make_camera`).
+const EXPOSURE: f32 = 0.58;
 
 const CONVERT_WGSL: &str = r#"
 struct P { near_rev: f32, near_s: f32, far_s: f32, pad: f32 };
@@ -54,20 +58,12 @@ fn fs(@builtin(position) pos: vec4f) -> FOut {
 }
 "#;
 
-/// One main or side fall, as authored lip segments plus where it lands.
-struct FallInfo {
-    main: bool,
-    lip: Vec3,
-    width: f32,
-    /// Mean landing point (pool surface or first rock hit).
-    impact: Vec3,
-}
-
 #[allow(missing_debug_implementations)]
 pub struct FallsFx {
     streaks: FluidWaterfallStreaksGpu,
     pub lips: Vec<GpuLipSegment>,
     emitters: Vec<FluidParticleEmitter>,
+    ledges: Vec<FluidRockLedgeCollider>,
     convert_pipeline: wgpu::RenderPipeline,
     convert_bgl: wgpu::BindGroupLayout,
     convert_ubo: wgpu::Buffer,
@@ -89,6 +85,12 @@ fn hash(a: f32, b: f32) -> f32 {
     ((a * 12.9898 + b * 78.233).sin() * 43758.547).fract().abs()
 }
 
+/// Where a lip's free-fall parabola ends (its impact point).
+fn lip_impact(s: &GpuLipSegment) -> Vec3 {
+    let t = s.vel_tau[3];
+    Vec3::new(s.pos_q[0] + s.vel_tau[0] * t, s.pos_q[1] + s.vel_tau[1] * t - 0.5 * GRAVITY * t * t, s.pos_q[2] + s.vel_tau[2] * t)
+}
+
 /// March the free-fall parabola from `p0` with `v0` until it meets the pool
 /// surface or the terrain. Returns (tau, impact point).
 fn impact(lay: &Layout, p0: Vec3, v0: Vec3, graze: f32) -> (f32, Vec3) {
@@ -108,84 +110,110 @@ fn impact(lay: &Layout, p0: Vec3, v0: Vec3, graze: f32) -> (f32, Vec3) {
     (t, p)
 }
 
-/// Author the lip segments of the three main falls and the side ribbons.
-fn author_lips(lay: &Layout) -> (Vec<GpuLipSegment>, Vec<FallInfo>) {
-    let side = crate::scene::side_falls(lay);
-    let mut lips = Vec::new();
-    let mut infos = Vec::new();
-    for (k, f) in lay.falls.iter().chain(side.iter()).enumerate() {
-        let main = k < lay.falls.len();
-        // main falls: broad-crested weir, critical depth ~0.7 m -> v ~ sqrt(g h) ~ 2.6 m/s
-        // side ribbons: thin seeps pushing just clear of the rock
-        let n = if main { (f.width / 1.9).ceil() as usize } else { (f.width / 1.6).ceil().max(1.0) as usize };
+/// Lips: the cascade's fused crest / ledge chutes (Gemini's extractor +
+/// `filter_waterfall_crest_lips`, see `cascade.rs`) plus the thin side ribbons
+/// seeping over the escarpment. Returns (lips, side ribbons as (lip, width, impact)).
+fn author_lips(lay: &Layout) -> (Vec<GpuLipSegment>, Vec<(Vec3, f32, Vec3)>) {
+    let mut lips = lay.cascade.lips.clone();
+    let mut sides = Vec::new();
+    for (k, f) in crate::scene::side_falls(lay).iter().enumerate() {
+        let n = (f.width / 1.6).ceil().max(1.0) as usize;
         let seg_w = f.width / n as f32;
         let mut imp_sum = Vec3::ZERO;
         for s in 0..n {
             let u = (s as f32 + 0.5) / n as f32 - 0.5;
             let h = hash(f.lip.x + s as f32 * 3.1, k as f32);
             let h2 = hash(f.lip.z + s as f32 * 1.7, 9.0 + k as f32);
-            // slightly bowed crest: centre pushes out further than the edges
-            let bow = 1.0 - (u * 2.0).powi(2) * 0.35;
-            let (speed, q, depth, w_scale) = if main {
-                ((2.4 + 0.9 * h) * bow, (1.1 + 1.3 * h2) * bow, 0.45 + 0.3 * h2, 1.05 + 0.35 * h)
-            } else {
-                (1.5 + 0.6 * h, 0.18 + 0.2 * h2, 0.08 + 0.06 * h2, 1.0 + 0.2 * h)
-            };
-            let x = f.lip.x + u * f.width;
-            let lip = Vec3::new(x, f.lip.y, f.lip.z - if main { 0.0 } else { 0.2 });
+            let (speed, q, depth, w_scale) = (1.5 + 0.6 * h, 0.18 + 0.2 * h2, 0.08 + 0.06 * h2, 1.0 + 0.2 * h);
+            let lip = Vec3::new(f.lip.x + u * f.width, f.lip.y, f.lip.z - 0.2);
             let v0 = Vec3::new(0.0, -0.35, speed);
-            let (tau, hit) = impact(lay, lip, v0, if main { 0.05 } else { 1.2 });
+            let (tau, hit) = impact(lay, lip, v0, 1.2);
             imp_sum += hit;
-            lips.push(GpuLipSegment {
-                pos_q: [lip.x, lip.y, lip.z, q],
-                vel_tau: [v0.x, v0.y, v0.z, tau],
-                outward_meta: [0.0, 1.0, seg_w * w_scale, depth],
-            });
+            lips.push(GpuLipSegment { pos_q: [lip.x, lip.y, lip.z, q], vel_tau: [v0.x, v0.y, v0.z, tau], outward_meta: [0.0, 1.0, seg_w * w_scale, depth] });
         }
-        let impact = imp_sum / n as f32;
-        eprintln!("[falls_fx] fall {k} ({}) lip {:.1?} width {:.1} -> {n} segments, impact {:.1?} tau {:.2}", if main { "main" } else { "side" }, f.lip, f.width, impact, lips.last().map(|l| l.vel_tau[3]).unwrap_or(0.0));
-        infos.push(FallInfo { main, lip: f.lip, width: f.width, impact });
+        sides.push((f.lip, f.width, imp_sum / n as f32));
     }
-    (lips, infos)
+    (lips, sides)
 }
 
-fn author_emitters(infos: &[FallInfo]) -> Vec<FluidParticleEmitter> {
+/// The highest-flux lip in each of `bins` equal X bins of `lips`.
+fn best_per_bin(lips: &[&GpuLipSegment], bins: usize, x0: f32, x1: f32) -> Vec<GpuLipSegment> {
+    let mut best: Vec<Option<GpuLipSegment>> = vec![None; bins];
+    for s in lips {
+        let b = (((s.pos_q[0] - x0) / (x1 - x0).max(1e-3)) * bins as f32).floor().clamp(0.0, bins as f32 - 1.0) as usize;
+        if best[b].map(|o| s.pos_q[3] > o.pos_q[3]).unwrap_or(true) {
+            best[b] = Some(**s);
+        }
+    }
+    best.into_iter().flatten().collect()
+}
+
+/// Gemini's `build_preset_emitters` for `Preset::Waterfall` (fluid_flux_v2.rs,
+/// full-width plunge mixing from ab5aea5), spread over our wider, tiered fall:
+/// 1) aerated sheet spray tucked below the crest on the strongest chutes,
+/// 2) wispy mist veils where chutes strike each ledge,
+/// 3) billowing vapour + mixing boil every 4.8 m along the whole pool impact line.
+fn author_emitters(lay: &Layout, sides: &[(Vec3, f32, Vec3)]) -> Vec<FluidParticleEmitter> {
     let mut out = Vec::new();
     let wy = POOL_LEVEL;
-    for f in infos {
-        let hw = f.width * 0.5;
-        if f.main {
-            // aerated sheet filaments peeling off just below the crest
-            let mut st = FluidParticleEmitter::waterfall_sheet_stream([f.lip.x, f.lip.y - 1.0, f.lip.z + 1.0], [hw * 0.9, 0.4, 0.4], [0.0, -0.4, 0.92], 3.0, 7.0, 0.12);
-            st.size_life_bias = [0.24, 2.6, 3.6, 0.55];
-            st.flags[2] = FluidParticleKind::PlungeSpray as u32;
-            out.push(st);
-            // heavy billowing boil and vapour across the whole foot
-            for j in 0..3 {
-                let bx = (j as f32 - 1.0) * hw * 0.62;
-                let mut boil = FluidParticleEmitter::plunge_pool_boil([f.impact.x + bx, wy + 0.4, f.impact.z + 0.6], (hw * 0.45).max(2.0), 3.2, 0.62);
-                boil.extent_spread = [hw * 0.35, 0.45, 1.6, 2.4];
-                boil.size_life_bias = [0.85, 1.8, 3.6, 0.55];
-                boil.flags[1] = FluidParticleKind::WaterfallMist as u32;
-                boil.flags[2] = FluidParticleKind::PlungeSpray as u32;
-                out.push(boil);
-            }
-            // vapour veil climbing the lower third of the face
-            let mut veil = FluidParticleEmitter::plunge_pool_boil([f.impact.x, wy + 7.0, f.impact.z - 0.5], hw * 0.7, 2.2, 0.9);
-            veil.size_life_bias = [0.7, 1.6, 3.2, 0.85];
-            veil.flags[1] = FluidParticleKind::WaterfallMist as u32;
-            veil.flags[2] = FluidParticleKind::WaterfallMist as u32;
-            out.push(veil);
-        } else {
-            let mut st = FluidParticleEmitter::waterfall_sheet_stream([f.lip.x, f.lip.y - 0.6, f.lip.z + 0.5], [hw * 0.8, 0.3, 0.2], [0.0, -0.6, 0.8], 1.2, 3.0, 0.08);
-            st.size_life_bias = [0.14, 1.6, 2.6, 0.7];
-            out.push(st);
-            let mut boil = FluidParticleEmitter::plunge_pool_boil([f.impact.x, f.impact.y + 0.3, f.impact.z + 0.3], (hw * 0.8).max(0.8), 1.6, 0.6);
-            boil.size_life_bias = [0.4, 1.2, 2.4, 0.5];
+    let lips = &lay.cascade.lips;
+    let (x0, x1) = (lay.cascade.x_lo - 2.0, lay.cascade.x_hi + 2.0);
+    // 1) upper-lip aerated spray droplets (BP_FluxSplashes)
+    let crest: Vec<&GpuLipSegment> = lips.iter().filter(|s| s.pos_q[1] > crate::cascade::CREST_SURFACE - 2.5).collect();
+    for s in best_per_bin(&crest, 6, x0, x1) {
+        let mut st = FluidParticleEmitter::waterfall_sheet_stream([s.pos_q[0], s.pos_q[1] - 0.85, s.pos_q[2] + 1.0], [0.9 * (s.outward_meta[2] / 2.4).max(0.6), 0.3, 0.4], [0.0, -0.35, 0.94], 4.5, 6.0, 0.10);
+        st.size_life_bias = [0.22, 0.72, 1.20, 0.14];
+        st.flags[1] = FluidParticleKind::PlungeSpray as u32;
+        st.flags[2] = FluidParticleKind::PlungeSpray as u32;
+        out.push(st);
+    }
+    // 2) mid-cliff ledge mist veils (BP_FluxSplashes2) at ledge impacts
+    let ledge_hits: Vec<&GpuLipSegment> = lips.iter().filter(|s| lip_impact(s).y > wy + 2.0).collect();
+    for s in best_per_bin(&ledge_hits, 9, x0, x1) {
+        let p = lip_impact(&s);
+        let mut mid = FluidParticleEmitter::plunge_pool_boil([p.x, p.y, p.z], 2.2, 2.0, 0.22);
+        mid.size_life_bias = [0.42, 0.95, 1.55, 0.24];
+        mid.flags[1] = FluidParticleKind::WaterfallMist as u32;
+        mid.flags[2] = FluidParticleKind::PlungeSpray as u32;
+        out.push(mid);
+    }
+    // 3) plunge pool billowing vapour & mixing boil across the full foot
+    let pool_hits: Vec<Vec3> = lips.iter().map(lip_impact).filter(|p| p.y <= wy + 2.0).collect();
+    if !pool_hits.is_empty() {
+        let lo = pool_hits.iter().map(|p| p.x).fold(f32::MAX, f32::min);
+        let hi = pool_hits.iter().map(|p| p.x).fold(f32::MIN, f32::max);
+        let n = (((hi - lo) / 4.8).round() as usize).max(1) + 1;
+        for j in 0..n {
+            let bx = lo + (hi - lo) * j as f32 / (n - 1).max(1) as f32;
+            // impact z of the nearest chute
+            let iz = pool_hits.iter().min_by(|a, b| (a.x - bx).abs().total_cmp(&(b.x - bx).abs())).map(|p| p.z).unwrap_or(0.0);
+            let mut boil = FluidParticleEmitter::plunge_pool_boil([bx, wy + 0.36, iz + 0.65], 4.0, 2.8, 0.58);
+            boil.extent_spread = [2.4, 0.45, 1.5, 2.2];
+            boil.size_life_bias = [0.76, 1.52, 2.80, 0.46];
+            boil.flags[1] = FluidParticleKind::WaterfallMist as u32;
+            boil.flags[2] = FluidParticleKind::PlungeSpray as u32;
             out.push(boil);
         }
     }
+    // side ribbons: thin sheet spray and a small boil where they land
+    for (lip, width, imp) in sides {
+        let hw = width * 0.5;
+        let mut st = FluidParticleEmitter::waterfall_sheet_stream([lip.x, lip.y - 0.6, lip.z + 0.5], [hw * 0.8, 0.3, 0.2], [0.0, -0.6, 0.8], 1.2, 3.0, 0.08);
+        st.size_life_bias = [0.14, 1.6, 2.6, 0.7];
+        out.push(st);
+        let mut boil = FluidParticleEmitter::plunge_pool_boil([imp.x, imp.y + 0.3, imp.z + 0.3], (hw * 0.8).max(0.8), 1.6, 0.6);
+        boil.size_life_bias = [0.4, 1.2, 2.4, 0.5];
+        out.push(boil);
+    }
     out
+}
+
+/// Gemini's `waterfall_rock_ledges`: one capsule shelf per ledge brink so
+/// spray and droplets bounce off the tiers.
+fn rock_ledges(lay: &Layout) -> Vec<FluidRockLedgeCollider> {
+    let c = &lay.cascade;
+    let half = (c.x_hi - c.x_lo) * 0.5 + 2.0;
+    (1..crate::cascade::TIERS).map(|k| FluidRockLedgeCollider::new([c.chan_x, c.tier_y(k, c.chan_x), c.brink_z(k, c.chan_x)], 1.5, [0.0, 0.35, 0.94], half)).collect()
 }
 
 /// Orthographic sun camera enclosing every emitter and lip, padded for drift
@@ -217,28 +245,29 @@ fn spray_sun_view_proj(emitters: &[FluidParticleEmitter], lips: &[GpuLipSegment]
 
 impl FallsFx {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, lay: &Layout, hdr: wgpu::TextureFormat) -> Result<Self, String> {
-        let (lips, infos) = author_lips(lay);
-        let emitters = author_emitters(&infos);
-        let droplets = std::env::var("FALLS_DROPLETS").ok().and_then(|s| s.parse().ok()).unwrap_or(196_608);
+        let (lips, sides) = author_lips(lay);
+        let emitters = author_emitters(lay, &sides);
+        let ledges = rock_ledges(lay);
+        let droplets = std::env::var("FALLS_DROPLETS").ok().and_then(|s| s.parse().ok()).unwrap_or(262_144);
+        // Gemini's WaterfallMultiphaseRig streak config, verbatim
         let cfg = FluidWaterfallStreaksConfig {
             color_format: hdr,
             depth_format: wgpu::TextureFormat::Depth32Float,
             droplet_count: droplets,
-            max_lip_segments: 256,
-            max_fall_tau_s: 3.0,
+            max_lip_segments: 1024,
+            max_fall_tau_s: 2.85,
             shutter_dt_s: 1.0 / 120.0,
             min_streak_len_px: 2.0,
             max_streak_len_px: 26.0,
             min_streak_width_px: 1.0,
             max_streak_width_px: 2.3,
-            // scene units: sun radiance 5.2, whites sit near 1.2-1.6 before exposure
-            sun_color: [1.55, 1.44, 1.26],
-            sky_zenith_color: [0.10, 0.26, 0.62],
-            sky_horizon_color: [0.45, 0.62, 0.80],
-            absorption_rgb: [3.0, 0.9, 1.2],
+            sun_color: [2.25, 2.08, 1.80],
+            sky_zenith_color: [0.04, 0.28, 0.72],
+            sky_horizon_color: [0.24, 0.62, 0.92],
+            absorption_rgb: [0.62, 0.22, 0.13],
             refraction_strength: 0.046,
             fresnel_f0: 0.0204,
-            sparkle_intensity: 0.8,
+            sparkle_intensity: 0.92,
         };
         let mut streaks = FluidWaterfallStreaksGpu::new(device, cfg).map_err(|e| format!("streaks: {e:?}"))?;
         streaks.upload_lip_segments(queue, &lips);
@@ -281,7 +310,7 @@ impl FallsFx {
             cache: None,
         });
         let convert_ubo = device.create_buffer(&wgpu::BufferDescriptor { label: Some("falls depth convert ubo"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        Ok(Self { streaks, lips, emitters, convert_pipeline, convert_bgl, convert_ubo })
+        Ok(Self { streaks, lips, emitters, ledges, convert_pipeline, convert_bgl, convert_ubo })
     }
 
     /// Build the per-view resources and warm the particles up deterministically
@@ -327,13 +356,12 @@ impl FallsFx {
         let p_cfg = FluidParticlesConfig {
             particle_count: PARTICLE_COUNT,
             water_level_y: POOL_LEVEL,
-            wind_velocity: [0.9, 0.25, 0.6],
             ..FluidParticlesConfig::default()
         };
         let mut particles = FluidParticlesGpu::new(device, p_cfg, &self.emitters);
-        particles.set_niagara_params(FluidParticlesNiagaraParams { mist_max_radius_m: 2.6 });
-        // the falls are free-standing curtains: no mid-fall rock shelves
-        particles.set_rock_ledges(&[]);
+        particles.set_niagara_params(FluidParticlesNiagaraParams { mist_max_radius_m: 1.45 });
+        // the three cascade ledges (Gemini's waterfall_rock_ledges)
+        particles.set_rock_ledges(&self.ledges);
         particles.update_lip_segments(queue, &self.lips);
         let steps = 120 + ((time.max(0.0) * 30.0) as u32 % 30);
         particles.step_substeps(device, queue, 1.0 / 30.0, steps);
@@ -343,7 +371,8 @@ impl FallsFx {
         let proj = Mat4::perspective_rh(fov_deg.to_radians(), aspect, STD_NEAR, STD_FAR);
         let vp = proj * view;
         let mut spray = FluidSprayVolume::new(device, particles.particle_buffer(), particles.alive_indices_buffer(), crate::render::HDR, iw, ih, &std_depth_view);
-        spray.params = FluidSprayVolumeParams { sun_radiance: [1.25, 1.17, 1.02], sky_ambient: [0.42, 0.50, 0.62], k_ext: 1.0, ..FluidSprayVolumeParams::default() };
+        // Gemini's SprayVolumeRig runs the library defaults
+        spray.params = FluidSprayVolumeParams::default();
         spray.set_shadow_map(device, &std_depth_view, shadow.0, shadow.1, shadow.2.to_cols_array_2d());
         spray.set_time_s(time);
         let (sun_vp, sun_range) = spray_sun_view_proj(&self.emitters, &self.lips, POOL_LEVEL, sun);
@@ -365,7 +394,7 @@ impl FallsFx {
             far: STD_FAR,
         };
         let mut cam = FluidWaterfallStreaksCamera::from_view_proj(view, proj, eye.to_array(), sun.to_array(), iw, ih, time, POOL_LEVEL);
-        cam.exposure = 1.0;
+        cam.exposure = EXPOSURE;
         cam.near_plane = STD_NEAR;
         cam.far_plane = STD_FAR;
         FallsFrame { _std_depth: std_depth, std_depth_view, particles, spray, spray_frame, cam, convert_bg }

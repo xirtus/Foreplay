@@ -1939,6 +1939,22 @@ fn vine_curtain(seed: u64, w: f32, h: f32) -> Mesh {
     m
 }
 
+/// One of the seven `BOULDERS` prototypes (same seeds / shapes) at a given
+/// geosphere frequency (5 = the instanced ones, 7 = hero blocks).
+pub(crate) fn boulder_proto(i: usize, freq: usize) -> Mesh {
+    const P: [(u64, Vec3, usize); 7] = [
+        (101, Vec3::new(1.0, 0.85, 1.0), 7),
+        (102, Vec3::new(1.35, 0.55, 1.0), 9),
+        (103, Vec3::new(0.9, 1.15, 0.95), 10),
+        (104, Vec3::new(1.5, 0.7, 0.8), 8),
+        (105, Vec3::new(0.75, 1.4, 0.9), 11),
+        (106, Vec3::new(1.4, 0.42, 1.2), 9),
+        (107, Vec3::new(1.0, 0.95, 1.05), 12),
+    ];
+    let (seed, stretch, cuts) = P[i % 7];
+    boulder(seed, freq, stretch, cuts)
+}
+
 /// Boulder: a fractured block, unit size (radius ~1). A lumpy geosphere is
 /// split by `cuts` fracture planes (one optionally near-horizontal, for slabs),
 /// then the sharp edges where two fractures meet are chipped by small chamfer
@@ -3244,7 +3260,7 @@ pub fn build(lay: &Layout) -> Content {
     }
 
     // camera-local groundcover: one identity instance each, placed on the GPU
-    // (GC_OFF=1 drops it, for A/B timing like FALLS_LEGACY)
+    // (GC_OFF=1 drops it, for A/B timing)
     for (name, mesh) in groundcover_patches().into_iter().filter(|_| std::env::var("GC_OFF").is_err()) {
         sets.proto(name, mesh, false);
         sets.push(name, inst(Vec3::ZERO, 0.0, Vec3::ONE, Vec2::ZERO, [1.0; 3], 0.0));
@@ -3546,8 +3562,10 @@ mod tests {
             }
         }
         img.save("/tmp/veg_scatter.png").unwrap();
-        // grown broadleaf trees raised this from 6M; the renderer culls per view
-        assert!(total_tris <= 14_000_000, "too many instanced triangles: {total_tris}");
+        // grown broadleaf trees raised this from 6M; the renderer culls per view.
+        // 14.1M: the boulder cascade under the falls reshaped the terrain round
+        // the pool and a few more ground plants settle on its flanks (+~35k)
+        assert!(total_tris <= 14_100_000, "too many instanced triangles: {total_tris}");
         assert!((6000..=9000).contains(&trees), "tree count {trees}");
         let grass: usize = c.instanced.iter().filter(|s| s.name.contains("grass_tuft") || s.name.starts_with("beach_grass")).map(|s| s.instances.len()).sum();
         assert!(grass <= 61_000, "grass {grass}");
