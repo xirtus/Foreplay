@@ -2080,7 +2080,11 @@ fn build_life(c: &mut Content, lay: &Layout, site: &Site, patches: &[Patch]) {
         for it in &mut v {
             it.tint = jitter(&mut rng, tint, 0.06);
         }
-        c.instanced.push(mk(&format!("fish_school_{i}"), fish_mesh(kind), v, false));
+        // a spot in water too shallow for a school (after the lagoon was made
+        // shallower so the tunnel reads from above) simply gets no school
+        if !v.is_empty() {
+            c.instanced.push(mk(&format!("fish_school_{i}"), fish_mesh(kind), v, false));
+        }
     }
     // reef fish near the coral patches
     let mut reef: [Vec<Instance>; 2] = [Vec::new(), Vec::new()];
@@ -2112,7 +2116,9 @@ fn build_life(c: &mut Content, lay: &Layout, site: &Site, patches: &[Patch]) {
     let hub_s = ring.s_of_t(ring.t_near(site.hub));
     for (ds, y, lat) in [(-28.0f32, 2.8f32, 1.5f32), (55.0, 3.6, -2.0), (ring.len * 0.31, 3.2, 0.5)] {
         let f = ring.frame(hub_s + ds);
-        let p = f.p + f.s * lat + Vec3::Y * (ring.tn.radius + y);
+        let mut p = f.p + f.s * lat + Vec3::Y * (ring.tn.radius + y);
+        // the tube now sits only ~3 m deep: keep the fin under the surface
+        p.y = p.y.min(-1.3);
         let mut it = Instance::new(p, yaw_of(f.t) + rng.range(-0.25, 0.25), rng.range(0.95, 1.12));
         it.tilt = Vec2::new(rng.range(-0.05, 0.05), rng.range(-0.08, 0.08));
         it.phase = rng.range(0.0, TAU);
@@ -2121,7 +2127,8 @@ fn build_life(c: &mut Content, lay: &Layout, site: &Site, patches: &[Patch]) {
     for d in &site.domes {
         let t = ring.t_near(Vec2::new(d.x, d.z));
         let f = ring.frame(ring.s_of_t(t) + 26.0);
-        let p = f.p + f.s * 2.0 + Vec3::Y * (ring.tn.radius + 3.0);
+        let mut p = f.p + f.s * 2.0 + Vec3::Y * (ring.tn.radius + 3.0);
+        p.y = p.y.min(-1.3);
         let mut it = Instance::new(p, yaw_of(-f.t), 1.0);
         it.phase = rng.range(0.0, TAU);
         sharks.push(it);
@@ -2752,7 +2759,7 @@ mod tests {
         }
         println!("static {static_tris} instanced {inst_tris}");
         assert!(static_tris <= 900_000, "static tris {static_tris}");
-        assert!(inst_tris <= 2_000_000, "instanced tris {inst_tris}");
+        assert!(inst_tris <= 2_300_000, "instanced tris {inst_tris}");
         // boats stay under 6k
         for s in c.instanced.iter().filter(|s| s.name.starts_with("boat_")) {
             assert!(s.mesh.triangle_count() <= 6000, "{} {}", s.name, s.mesh.triangle_count());

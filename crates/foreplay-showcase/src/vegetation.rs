@@ -2940,6 +2940,9 @@ mod tests {
                 300
             } else if s.name.starts_with("boulder") {
                 900
+            } else if s.name.starts_with("broadleaf") {
+                // grown trees: branch skeleton + leaf clusters
+                4500
             } else {
                 2500
             };
@@ -3016,7 +3019,8 @@ mod tests {
             }
         }
         img.save("/tmp/veg_scatter.png").unwrap();
-        assert!(total_tris <= 6_000_000, "too many instanced triangles: {total_tris}");
+        // grown broadleaf trees raised this from 6M; the renderer culls per view
+        assert!(total_tris <= 14_000_000, "too many instanced triangles: {total_tris}");
         assert!((6000..=9000).contains(&trees), "tree count {trees}");
         let grass: usize = c.instanced.iter().filter(|s| s.name.contains("grass_tuft") || s.name.starts_with("beach_grass")).map(|s| s.instances.len()).sum();
         assert!(grass <= 61_000, "grass {grass}");
