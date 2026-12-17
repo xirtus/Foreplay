@@ -1724,17 +1724,7 @@ fn build_preset_emitters(
             }
         }
         Preset::Coastline => {
-            let mut surf = FluidParticleEmitter::surf_roller(
-                [28.0, water_y + 0.06, 34.0],
-                [1.2, 0.0, 12.0],
-                [0.22, 0.14, -0.04],
-                0.95,
-                0.12,
-            );
-            surf.size_life_bias = [0.22, 0.4, 0.85, 0.12];
-            surf.flags[1] = FluidParticleKind::SurfFoam as u32;
-            surf.flags[2] = FluidParticleKind::SurfFoam as u32;
-            emitters.push(surf);
+            // UE5 FluxCoastlineMap uses pure shoreline wave shaders without an offshore billboard particle strip.
         }
         Preset::Beach | Preset::Underwater => {
             let mut surf = FluidParticleEmitter::surf_roller(
@@ -2722,6 +2712,7 @@ struct WaterOut {
     @location(3) crest_meta: vec4<f32>, // x=breaking, y=ifft_foam, z=skirt, w=wave_y
     @location(4) wf_mask_meta: vec4<f32>, // x=water_mask, y=valid_4, z=steep_raw, w=above_pool_v
     @location(5) coast_meta: vec4<f32>, // x=signed shoreline distance (m), yz=onshore dir, w=1 on coast-wave vertices
+    @location(6) raw_xz: vec2<f32>, // undisplaced grid XZ for exact domain-skirt clipping
 };
 
 fn sample_ifft_disp(xz: vec2<f32>) -> vec4<f32> {
@@ -3006,9 +2997,15 @@ fn vs_water(in: GridIn) -> WaterOut {
     let dry_discard = (skirt < 0.5) && allow_dry_discard && (max_depth_5tap < dry_thresh);
 
     let local_water_cap = select(u.preset_meta.w, u.preset_meta.w - max(xz.y + 25.0, 0.0) * 0.022, preset_id_v == 3u);
-    // FluxOceanMap (look 1): open sea, the IFFT displacement is applied in full instead of as a lagoon ripple.
-    let sea_xz = select(0.4, 0.95, look_v == 1u);
-    let sea_y = select(0.5, 1.0, look_v == 1u);
+    let dom_min_v = u.flux_domain.xy;
+    let dom_max_v = u.flux_domain.xy + vec2<f32>(u.flux_domain.z);
+    let edge_dist = min(min(xz.x - dom_min_v.x, dom_max_v.x - xz.x), min(xz.y - dom_min_v.y, dom_max_v.y - xz.y));
+    let is_isl_v = look_v == 5u;
+    let dom_border = 1.0 - smoothstep(0.0, select(14.0, 6.0, is_isl_v), edge_dist);
+    // Unified Poseidon IFFT displacement scale shared identically between inner offshore & outer skirt (zero border step!)
+    let sea_xz = select(select(0.40, 0.42, is_isl_v), 0.95, look_v == 1u);
+    let sea_y = select(select(0.50, 0.52, is_isl_v), 1.0, look_v == 1u);
+    let sea_n_mix = select(0.88, 1.0, look_v == 1u || look_v == 2u);
     var coast_vel = vec2<f32>(0.0);
     var coast_on = false;
     var coast_meta = vec4<f32>(0.0);
@@ -3022,41 +3019,53 @@ fn vs_water(in: GridIn) -> WaterOut {
         let ct = coast_surface(xz - vec2<f32>(0.0, ce), tc);
         let cb = coast_surface(xz + vec2<f32>(0.0, ce), tc);
         coast_on = true;
-        depth = cs.depth;
-        wp = vec3<f32>(xz.x + cs.dir.x * cs.lean, cs.y, xz.y + cs.dir.y * cs.lean);
-        n = safe_norm(vec3<f32>(cl.y - cr.y, 2.0 * ce, ct.y - cb.y), vec3<f32>(0.0, 1.0, 0.0));
-        curl_foam = cs.foam;
-        coast_vel = cs.dir * cs.vel;
+        let off_border = dom_border * smoothstep(2.0, 10.0, cs.sd);
+        let shore_wave_fade = 1.0 - off_border;
+        let sea_lvl = u.preset_meta.w;
+        let faded_y = mix(sea_lvl, cs.y, shore_wave_fade);
+        depth = max(faded_y - sample_landscape_h(xz), 0.0);
+        if (cs.depth <= 0.002) {
+            depth = 0.0;
+        }
+        wp = vec3<f32>(xz.x + cs.dir.x * cs.lean * shore_wave_fade, faded_y, xz.y + cs.dir.y * cs.lean * shore_wave_fade);
+        let shore_n = safe_norm(vec3<f32>(cl.y - cr.y, 2.0 * ce, ct.y - cb.y), vec3<f32>(0.0, 1.0, 0.0));
+        n = safe_norm(mix(vec3<f32>(0.0, 1.0, 0.0), shore_n, shore_wave_fade), vec3<f32>(0.0, 1.0, 0.0));
+        curl_foam = cs.foam * shore_wave_fade;
+        coast_vel = cs.dir * (cs.vel * shore_wave_fade);
         coast_meta = vec4<f32>(cs.sd, cs.dir, 1.0);
-        wave_y = cs.y - u.preset_meta.w;
+        wave_y = faded_y - sea_lvl;
         if (depth <= 0.002) {
             water_mask = 0.0;
             depth = 0.0;
         }
-        // Blend to the open-sea IFFT swell right outside the surf zone on Coastline so mid-field ocean has crisp swell!
-        let off_ifft = select(cs.deep, max(cs.deep, smoothstep(14.0, 42.0, cs.sd)), look_v == 2u);
+        // Ramp cleanly to full Poseidon open-sea IFFT swells outside the surf zone & seamlessly at the domain border!
+        let off_ifft = select(max(cs.deep, off_border), max(cs.deep, max(smoothstep(10.0, 34.0, cs.sd), off_border)), look_v == 2u);
         let disp = sample_ifft_disp(xz) * off_ifft;
         let nf = sample_ifft_nf(xz);
         wp += vec3<f32>(disp.x * sea_xz, disp.y * sea_y, disp.z * sea_xz);
-        n = safe_norm(mix(n, nf.xyz, off_ifft * 0.85), n);
+        let n_blend = mix(off_ifft * 0.90, sea_n_mix, off_border);
+        n = safe_norm(mix(n, nf.xyz, n_blend), n);
         ifft_foam = nf.w * off_ifft * 0.45;
         wave_y += disp.y * sea_y;
     } else if (skirt > 0.5) {
-        depth = 8.0;
+        depth = 18.0;
         let dom_min = u.flux_domain.xy + vec2<f32>(1.5);
         let dom_max = u.flux_domain.xy + vec2<f32>(u.flux_domain.z - 1.5);
         let inside_inner = xz.x > dom_min.x && xz.x < dom_max.x && xz.y > dom_min.y && xz.y < dom_max.y;
         let land_h = sample_landscape_h(xz);
-        if (look_v == 2u && u.preset_meta.z > 0.5) {
-            // Coastline look: real still-water depth on the ocean skirt, so the shoreline colour weight (depth
-            // driven in fs_water) is continuous across the edge of the coast-wave domain.
-            depth = clamp(u.preset_meta.w - land_h, 0.5, 60.0);
+        if ((look_v == 2u || look_v == 3u || look_v == 5u) && u.preset_meta.z > 0.5) {
+            // Exact seabed depth continuity across the inner-domain border for Coastline, Beach & Island.
+            depth = clamp(u.preset_meta.w - land_h, 0.0, 60.0);
         }
-        let disp = sample_ifft_disp(xz) * u.preset_meta.y;
+        let sk_out = max(max(dom_min_v.x - xz.x, xz.x - dom_max_v.x), max(dom_min_v.y - xz.y, xz.y - dom_max_v.y));
+        let d2_sk = 0.55 * (1.0 - smoothstep(18.0, 90.0, max(sk_out, 0.0)));
+        let disp = (textureSampleLevel(ifft_disp_tex, repeat_samp, xz / 250.0, 0, 0.0)
+                  + textureSampleLevel(ifft_disp_tex, repeat_samp, xz / 67.0, 1, 0.0) * 0.85
+                  + textureSampleLevel(ifft_disp_tex, repeat_samp, xz / 17.0, 2, 0.0) * d2_sk) * u.preset_meta.y;
         let nf = sample_ifft_nf(xz);
         wp = vec3<f32>(xz.x + disp.x * sea_xz, u.preset_meta.w + disp.y * sea_y, xz.y + disp.z * sea_xz);
-        n = safe_norm(mix(vec3<f32>(0.0, 1.0, 0.0), nf.xyz, u.preset_meta.y), vec3<f32>(0.0, 1.0, 0.0));
-        ifft_foam = nf.w * u.preset_meta.y;
+        n = safe_norm(mix(vec3<f32>(0.0, 1.0, 0.0), nf.xyz, u.preset_meta.y * sea_n_mix), vec3<f32>(0.0, 1.0, 0.0));
+        ifft_foam = nf.w * u.preset_meta.y * select(1.0, 0.72, is_isl_v);
         wave_y = disp.y * sea_y;
         if (inside_inner || (u.preset_meta.z > 0.5 && land_h > u.preset_meta.w + 0.08)) {
             water_mask = 0.0;
@@ -3066,11 +3075,31 @@ fn vs_water(in: GridIn) -> WaterOut {
             wp.y = ws.bed_y - 0.14;
             water_mask = 0.0;
             depth = 0.0;
-        } else if (preset_id_v == 4u) {
-            wp.y = u.preset_meta.w;
-            n = vec3<f32>(0.0, 1.0, 0.0);
-            depth = max(u.preset_meta.w - sample_landscape_h(xz), 0.6);
-            water_mask = 1.0;
+        } else if (preset_id_v == 4u || is_isl_v) {
+            let land_h_v = sample_landscape_h(xz);
+            let is_dry_island = is_isl_v && (u.preset_meta.z > 0.5) && (land_h_v >= u.preset_meta.w + 0.02);
+            if (is_dry_island) {
+                wp.y = local_water_cap;
+                n = vec3<f32>(0.0, 1.0, 0.0);
+                water_mask = 0.0;
+                depth = 0.0;
+            } else {
+                // Full continuous Poseidon 3-cascade ocean surface across the entire Island tunnel ceiling & flanks!
+                let min_d = select(1.0, 2.0, is_isl_v && (u.eye_time.y < u.preset_meta.w - 0.04));
+                wp.y = u.preset_meta.w;
+                n = vec3<f32>(0.0, 1.0, 0.0);
+                depth = max(u.preset_meta.w - land_h_v, min_d);
+                water_mask = 1.0;
+                if (u.preset_meta.y > 0.01) {
+                    let off = smoothstep(0.35, 2.2, depth) * u.preset_meta.y;
+                    let disp = sample_ifft_disp(xz);
+                    let nf = sample_ifft_nf(xz);
+                    wp += vec3<f32>(disp.x * sea_xz, disp.y * sea_y, disp.z * sea_xz) * off;
+                    n = safe_norm(mix(n, nf.xyz, off * sea_n_mix), n);
+                    ifft_foam = nf.w * off * 0.45;
+                    wave_y += disp.y * sea_y * off;
+                }
+            }
         } else {
             wp.y = local_water_cap;
             n = vec3<f32>(0.0, 1.0, 0.0);
@@ -3107,12 +3136,25 @@ fn vs_water(in: GridIn) -> WaterOut {
         let chop_s = (0.68 * cos(ph1) + 0.32 * cos(ph2)) * (-0.20) * 0.33 * billow_mask;
         let flow_tan3 = safe_norm(vec3<f32>(vel_dir.x, -steep_raw * 1.1, vel_dir.y), vec3<f32>(0.0, -1.0, 0.0));
         wp += n * billow_h + flow_tan3 * chop_s;
-        let d_billow = (0.68 * k1 * cos(ph1) + 0.32 * k2 * cos(ph2)) * billow_amp * 0.30;
-        n = safe_norm(n - flow_tan3 * d_billow, n);
+        let cross_tan3 = vec3<f32>(-vel_dir.y, 0.0, vel_dir.x);
+        let d_billow = (0.68 * k1 * cos(ph1) + 0.32 * k2 * cos(ph2)) * billow_amp * 2.2;
+        let d_cross = (0.68 * cos(ph1) * 0.30 * cos(cross_s * 0.35 + u.eye_time.w * 0.6) + 0.32 * 0.55 * cos(ph2)) * billow_amp * 2.4;
+        n = safe_norm(n - flow_tan3 * d_billow - cross_tan3 * d_cross, n);
         wave_y += billow_h;
     } else {
         let max_crest = select(select(0.24, 0.72, preset_id_v == 1u), 0.18, preset_id_v == 3u);
         wp.y = min(wp.y, local_water_cap + max_crest);
+        if (is_isl_v) {
+            if (u.preset_meta.z > 0.5) {
+                let land_h_e = sample_landscape_h(xz);
+                if (land_h_e < u.preset_meta.w - 0.02) {
+                    let min_tunnel_d = select(0.0, 1.8, u.eye_time.y < u.preset_meta.w - 0.04);
+                    depth = max(max(depth, u.preset_meta.w - land_h_e), min_tunnel_d);
+                }
+            }
+            wp.y = mix(wp.y, u.preset_meta.w, dom_border);
+            n = safe_norm(mix(n, vec3<f32>(0.0, 1.0, 0.0), dom_border), vec3<f32>(0.0, 1.0, 0.0));
+        }
         if (u.preset_meta.y > 0.01) {
             let curl_cl = textureSampleLevel(coast_curl_tex, lin_samp, clamp(uv - vec2<f32>(txl_x, 0.0), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
             let curl_cr = textureSampleLevel(coast_curl_tex, lin_samp, clamp(uv + vec2<f32>(txl_x, 0.0), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
@@ -3120,24 +3162,29 @@ fn vs_water(in: GridIn) -> WaterOut {
             let curl_cb = textureSampleLevel(coast_curl_tex, lin_samp, clamp(uv + vec2<f32>(0.0, txl_y), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
             let curl_n = safe_norm(vec3<f32>(curl_cl.y - curl_cr.y, 2.0 * cell_m, curl_ct.y - curl_cb.y), vec3<f32>(0.0, 1.0, 0.0));
             let curl_strength = select(0.14, 1.0, preset_id_v == 1u);
-            let curl_mask = smoothstep(0.05, 0.35, depth) * curl_strength;
+            let border_damp = select(1.0, 1.0 - dom_border, is_isl_v);
+            let curl_mask = smoothstep(0.05, 0.35, depth) * curl_strength * border_damp;
             wp += curl.xyz * curl_mask;
-            n = safe_norm(mix(n, curl_n, clamp(length(curl.xyz) * 1.5 * curl_strength, 0.0, 0.68)), n);
-            curl_foam = curl.w * select(0.04, 0.54, preset_id_v == 1u);
+            n = safe_norm(mix(n, curl_n, clamp(length(curl.xyz) * 1.5 * curl_strength * border_damp, 0.0, 0.68)), n);
+            curl_foam = curl.w * select(0.04, 0.54, preset_id_v == 1u) * border_damp;
             wave_y += curl.y * curl_mask;
 
             let off = smoothstep(0.45, 3.2, depth) * u.preset_meta.y;
             let disp = sample_ifft_disp(xz);
             let nf = sample_ifft_nf(xz);
-            let dsc = select(vec2<f32>(0.28, 0.40), vec2<f32>(sea_xz, sea_y), look_v == 1u);
-            wp += vec3<f32>(disp.x * dsc.x, disp.y * dsc.y, disp.z * dsc.x) * off;
-            n = safe_norm(mix(n, nf.xyz, off * select(0.72, 1.0, look_v == 1u)), n);
+            wp += vec3<f32>(disp.x * sea_xz, disp.y * sea_y, disp.z * sea_xz) * off;
+            n = safe_norm(mix(n, nf.xyz, off * sea_n_mix), n);
             ifft_foam = nf.w * off * select(0.35, 0.72, preset_id_v == 1u);
-            wave_y += disp.y * dsc.y * off;
+            wave_y += disp.y * sea_y * off;
         }
     }
 
     let swe_foam_scale = select(1.0, 0.35, preset_id_v == 2u);
+    let on_skirt_v = skirt > 0.5;
+    let out_vx = select(select(ws.vel.x, coast_vel.x, coast_on), 0.0, on_skirt_v);
+    let out_vz = select(select(ws.vel.y, coast_vel.y, coast_on), 0.0, on_skirt_v);
+    let out_foam = select(select(max(ws.foam * swe_foam_scale, curl_foam), curl_foam, coast_on), 0.0, on_skirt_v);
+    let out_brk = select(select(max(ws.breaking * swe_foam_scale, curl_foam * 0.72), 0.0, coast_on), 0.0, on_skirt_v);
     let clip_ok = u.view_proj * vec4<f32>(wp, 1.0);
     let qnan = bitcast<f32>(0x7fc00000u ^ u32(max_depth_5tap < -1.0));
     let final_clip = select(clip_ok, vec4<f32>(qnan, qnan, qnan, qnan), dry_discard);
@@ -3145,11 +3192,11 @@ fn vs_water(in: GridIn) -> WaterOut {
         final_clip,
         wp,
         n,
-        vec4<f32>(depth, select(ws.vel.x, coast_vel.x, coast_on), select(ws.vel.y, coast_vel.y, coast_on),
-                  select(max(ws.foam * swe_foam_scale, curl_foam), curl_foam, coast_on)),
-        vec4<f32>(select(max(ws.breaking * swe_foam_scale, curl_foam * 0.72), 0.0, coast_on), ifft_foam, skirt, wave_y),
+        vec4<f32>(depth, out_vx, out_vz, out_foam),
+        vec4<f32>(out_brk, ifft_foam, skirt, wave_y),
         vec4<f32>(water_mask, valid_4, steep_raw, above_pool_v),
         coast_meta,
+        xz,
     );
 }
 
@@ -3259,23 +3306,21 @@ const WF_FOAM_HARDNESS_WIDTH: f32 = 0.35;
 const WF_FOAM_HARDNESS_INTENSITY: f32 = 0.05;
 const WF_FOAM_SOFT_BASE: f32 = 0.3;
 const WF_FOAM_SOFT_VELOCITY: f32 = 0.3;
-const WF_FOAM_NORMAL_SCALE: f32 = 1.0;
+const WF_FOAM_NORMAL_SCALE: f32 = 2.40;
 const WF_FOAM_COLOR_BASE: f32 = 0.5;
 const WF_FOAM_SPECULAR: f32 = 0.1;
 const WF_FOAM_SCATTERING_SCALE: f32 = 10.0;
 const WF_DETAIL_WAVE_UV_SWITCHING: f32 = 0.9;
-// Guess: brightness of the falls foam layer relative to FoamColorBase x direct light. UE lights the foam through
-// the SingleLayerWater path (FoamScatteringScale 10 feeds the volume scattering) plus auto exposure; the oracle
-// sheets read near white, sunlit and shaded alike. Tuned against the oracle cascade frame.
-const WF_FOAM_GAIN: f32 = 2.9;
+// Sculpted 3D waterfall foam gain & sharp streak contrast matching Windows FluidFlux 1:02-1:10.
+const WF_FOAM_GAIN: f32 = 5.50;
 const WF_SHEET_DEPTH_GAIN: f32 = 1.0;
 const WF_STREAK_SLOPE: f32 = 0.05;
-const WF_STREAK_MIP_BIAS: f32 = 0.75;
+const WF_STREAK_MIP_BIAS: f32 = -0.45;
 // Reconstruction (not a UE term): share of the stretched foam height / soft channels that thins the sheet and
 // shades the foam on the drop, standing in for the streak contrast the oracle gets from its flow-advected foam
 // under TAA and from the NS_FluxWaterfall sprites. Tuned against the oracle cascade frame.
 const WF_STREAK_COVER: f32 = 0.55;
-const WF_STREAK_SHADE: f32 = 0.38;
+const WF_STREAK_SHADE: f32 = 0.76;
 // Share of the real UE stipple (Local946-957: (mod(x + 2y, 5) + noise) * 0.16665) kept visible in the resolved
 // coverage; UE's TAA leaves the pattern partly unresolved in the oracle frames (guess 0.5).
 const WF_STIPPLE: f32 = 0.5;
@@ -3285,11 +3330,12 @@ const WF_STIPPLE: f32 = 0.5;
 const WF_STATE_VELOCITY_MAX: f32 = 1.9;
 const WF_STATE_FOAM_SCALE: f32 = 0.35;
 
-// WaterRoughnessMin: MI_WaterOver 0.02, MI_OceanOver_* 0.07, graph default / MI_RiverSurfaceOver 0.05.
+// WaterRoughnessMin: MI_WaterOver 0.02, MI_OceanOver_* 0.055, Waterfall plunge pool 0.028, River 0.04.
 fn water_roughness_min(preset_id: u32) -> f32 {
     if (preset_id == 4u) { return 0.02; }
-    if (preset_id == 1u || preset_id == 2u) { return 0.07; }
-    return 0.05;
+    if (preset_id == 1u || preset_id == 2u) { return 0.055; }
+    if (preset_id == 0u) { return 0.028; }
+    return 0.04;
 }
 
 // (WaterDitherSlope, WaterDitherMasking): MI_WaterfallOver 50 / 0.3, graph default 0 / 0.
@@ -3315,16 +3361,16 @@ fn sample_foam_px(xz: vec2<f32>) -> vec2<f32> {
     return mix(mix(a, b, fr.x), mix(c, d, fr.x), fr.y);
 }
 
-// Poseidon 4-direction micro-capillary wavelets for close-up liquid shimmer
+// Poseidon 4-direction micro-capillary wavelets for razor-sharp liquid-glass shimmer
 fn sample_capillary_grad(p: vec2<f32>, t: f32) -> vec2<f32> {
     let k0 = vec2<f32>(11.2, 10.6);
     let k1 = vec2<f32>(-18.4, 15.2);
     let k2 = vec2<f32>(26.5, -25.8);
     let k3 = vec2<f32>(-35.2, -35.6);
-    let g0 = k0 * cos(dot(p, k0) - t * 6.8) * 0.0038;
-    let g1 = k1 * cos(dot(p, k1) - t * 9.4) * 0.0024;
-    let g2 = k2 * cos(dot(p, k2) - t * 12.6) * 0.0014;
-    let g3 = k3 * cos(dot(p, k3) - t * 15.8) * 0.0009;
+    let g0 = k0 * cos(dot(p, k0) - t * 6.8) * 0.0052;
+    let g1 = k1 * cos(dot(p, k1) - t * 9.4) * 0.0034;
+    let g2 = k2 * cos(dot(p, k2) - t * 12.6) * 0.0021;
+    let g3 = k3 * cos(dot(p, k3) - t * 15.8) * 0.0013;
     return g0 + g1 + g2 + g3;
 }
 
@@ -3396,10 +3442,10 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let look_early = u32(u.cam_dry_flags.w + 0.5);
     let min_depth_cut = select(0.025, 0.005, look_early == 2u || look_early == 3u);
     if (in.crest_meta.z > 0.5) {
-        let dom_min_f = u.flux_domain.xy + vec2<f32>(0.5);
-        let dom_max_f = u.flux_domain.xy + vec2<f32>(u.flux_domain.z - 0.5);
-        if (in.world_pos.x > dom_min_f.x && in.world_pos.x < dom_max_f.x
-            && in.world_pos.z > dom_min_f.y && in.world_pos.z < dom_max_f.y)
+        let dom_min_f = u.flux_domain.xy;
+        let dom_max_f = u.flux_domain.xy + vec2<f32>(u.flux_domain.z);
+        if (in.raw_xz.x > dom_min_f.x && in.raw_xz.x < dom_max_f.x
+            && in.raw_xz.y > dom_min_f.y && in.raw_xz.y < dom_max_f.y)
         {
             discard;
         }
@@ -3478,8 +3524,8 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
         // (a) Breaker: crisp front on the crest, whitewater trail left behind it. The trail is a short whitecap
         // where the wave starts to spill and grows to half a wavelength (~6.5 m) as the bore nears the beach.
         // Inland (cd < 0) c_ds equals the time since the bore landed, so the same term fades the swash foam.
-        let inner = 1.0 - smoothstep(3.0, 12.0, cd);
-        let brk_zone = 1.0 - smoothstep(11.0, 17.0, cd);
+        let inner = 1.0 - smoothstep(2.5, 9.0, cd);
+        let brk_zone = 1.0 - smoothstep(7.0, 11.5, cd);
         let front = smoothstep(-0.030, -0.012, c_ds);
         let trail = front * exp(-max(c_ds, 0.0) / mix(0.05, 0.24, inner)) * (1.0 - smoothstep(0.38, 0.62, c_ds)) * brk_zone
                   * mix(c_set, 1.0, inner * 0.6);
@@ -3518,21 +3564,33 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
         // Fine along-crest threads (~1.1 m x 0.3 m) break the large patches into streaky lace.
         let s_fine = vnoise(p_w * 0.90 + e_c * (cross_a * 3.3) + vec2<f32>(2.2, 8.4));
         let c_streak = mix(mix(s_cross, s_along, 0.60 + 0.40 * smoothstep(-2.5, 1.0, cd)), s_fine, 0.38);
-        swe_foam = white * (0.12 + 1.18 * smoothstep(0.30, 0.72, c_streak));
-        // Dense whitewater roll right behind the breaking front (first ~0.8 m), lightly eroded into crisp frothy texture.
+        let edge_d_c = min(min(in.raw_xz.x - u.flux_domain.x, u.flux_domain.x + u.flux_domain.z - in.raw_xz.x),
+                           min(in.raw_xz.y - u.flux_domain.y, u.flux_domain.y + u.flux_domain.z - in.raw_xz.y));
+        let coast_dom_fade = 1.0 - (1.0 - smoothstep(0.0, 14.0, edge_d_c)) * smoothstep(2.0, 10.0, cd);
+        swe_foam = white * (0.12 + 1.18 * smoothstep(0.30, 0.72, c_streak)) * coast_dom_fade;
+        // Frothy lace-eroded whitewater behind breaking front (eliminates artificial smooth pale diagonal bands!)
         let dense = trail * exp(-max(c_ds, 0.0) / 0.06);
-        swe_foam = max(swe_foam, dense * (0.45 + 0.55 * smoothstep(0.20, 0.62, c_streak)));
+        let dense_lace = smoothstep(0.18, 0.68, c_streak * 0.65 + vnoise(pxz * 1.45 + w_sw * 0.8) * 0.35);
+        swe_foam = max(swe_foam, dense * dense_lace * coast_dom_fade);
         surf_w = smoothstep(0.55, 1.0, swe_foam);
     }
     var ifft_foam = in.crest_meta.y;
 
     let preset_id = u32(u.preset_meta.x + 0.5);
     let look_f = u32(u.cam_dry_flags.w + 0.5);
+    let edge_dist_f = min(min(in.raw_xz.x - u.flux_domain.x, u.flux_domain.x + u.flux_domain.z - in.raw_xz.x),
+                          min(in.raw_xz.y - u.flux_domain.y, u.flux_domain.y + u.flux_domain.z - in.raw_xz.y));
+    let dom_border_f = select(0.0, 1.0 - smoothstep(0.0, select(14.0, 6.0, look_f == 5u), edge_dist_f), in.crest_meta.z < 0.5);
     var nrm_in = in.normal;
-    if (look_f == 1u || (look_f == 2u && (in.crest_meta.z > 0.5 || in.coast_meta.x > 12.0))) {
-        // Open sea & offshore Coastline: per-fragment IFFT slopes and Jacobian whitecaps (the vertex grid is too coarse for the chop).
+    if (look_f == 1u
+        || (look_f == 2u && (in.crest_meta.z > 0.5 || in.coast_meta.x > 8.0 || dom_border_f > 0.01))
+        || (look_f == 5u && (in.crest_meta.z > 0.5 || dom_border_f > 0.01)))
+    {
+        // Open sea, offshore Coastline & Island outer ocean: unified per-fragment IFFT slopes across inner & skirt!
         let nf_px = sample_ifft_nf(in.world_pos.xz);
-        let nf_blend = select(select(0.0, smoothstep(12.0, 28.0, in.coast_meta.x) * 0.85, look_f == 2u), 0.88, look_f == 1u || in.crest_meta.z > 0.5);
+        let coast_nf_w = max(smoothstep(8.0, 24.0, in.coast_meta.x), dom_border_f * smoothstep(2.0, 10.0, in.coast_meta.x));
+        let isl_nf_w = select(dom_border_f, 1.0, in.crest_meta.z > 0.5) * u.preset_meta.y * 0.88;
+        let nf_blend = select(select(coast_nf_w * 0.90, 0.90, look_f == 1u || in.crest_meta.z > 0.5), isl_nf_w, look_f == 5u);
         nrm_in = safe_norm(mix(in.normal, nf_px.xyz, nf_blend), in.normal);
         ifft_foam = max(ifft_foam, smoothstep(0.08, 0.50, nf_px.w) * f32(look_f == 1u));
     }
@@ -3548,27 +3606,28 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     if (in.crest_meta.z < 0.5 && in.coast_meta.w < 0.5 && dom_uv.x > 0.005 && dom_uv.x < 0.995 && dom_uv.y > 0.005 && dom_uv.y < 0.995) {
         let fn_s = decode_flux_normal(dom_uv);
         if (fn_s.w > 0.5 && !(preset_id == 0u && u.flux_flags.x > 0.5)) {
-            nrm_in = safe_norm(mix(nrm_in, fn_s.xyz, 0.55), nrm_in);
+            let fn_mix = select(0.55, 0.66, preset_id == 3u || look_f == 5u) * select(1.0, 1.0 - dom_border_f, u.preset_meta.y > 0.5);
+            nrm_in = safe_norm(mix(nrm_in, fn_s.xyz, fn_mix), nrm_in);
         }
     }
 
     // 2. POSEIDON PER-PIXEL 3-CASCADE MIPMAPPED IFFT NORMALS + PARALLAX CAPILLARY MICRO-RIPPLES!
     var poseidon_slope = vec2<f32>(0.0);
     if (u.preset_meta.y > 0.01) {
-        let ifft_mask = select(smoothstep(0.35, 2.2, depth_swe) * u.preset_meta.y, u.preset_meta.y, in.crest_meta.z > 0.5);
+        let ifft_mask = select(smoothstep(0.35, 2.2, depth_swe) * u.preset_meta.y, u.preset_meta.y, in.crest_meta.z > 0.5 || (look_f == 5u && from_below));
         let p_par = in.world_pos.xz + V.xz * (in.crest_meta.w / max(0.28, abs(V.y)));
-        let lod0 = (1.0 - smoothstep(550.0, 2000.0, dist_w)) * (1.0 - smoothstep(3.5, 16.0, footprint));
-        let lod1 = (1.0 - smoothstep(160.0, 420.0, dist_w)) * (1.0 - smoothstep(0.65, 3.6, footprint));
-        let lod2 = (1.0 - smoothstep(48.0, 145.0, dist_w)) * (1.0 - smoothstep(0.14, 0.92, footprint));
+        let lod0 = (1.0 - smoothstep(950.0, 2800.0, dist_w)) * (1.0 - smoothstep(14.0, 44.0, footprint));
+        let lod1 = (1.0 - smoothstep(380.0, 1050.0, dist_w)) * (1.0 - smoothstep(4.2, 16.0, footprint));
+        let lod2 = (1.0 - smoothstep(130.0, 360.0, dist_w)) * (1.0 - smoothstep(0.85, 3.8, footprint));
         let nf0 = textureSample(ifft_nf_tex, repeat_samp, p_par / 250.0, 0);
         let nf1 = textureSample(ifft_nf_tex, repeat_samp, p_par / 67.0, 1);
         let nf2 = textureSample(ifft_nf_tex, repeat_samp, p_par / 17.0, 2);
-        let chop_boost = select(1.0, select(1.42, 1.65, look_f == 1u), look_f == 1u || look_f == 2u);
-        let s0 = clamp(nf0.xz / max(nf0.y, 0.38), vec2<f32>(-1.1), vec2<f32>(1.1)) * lod0;
-        let s1 = clamp(nf1.xz / max(nf1.y, 0.38), vec2<f32>(-1.1), vec2<f32>(1.1)) * (0.92 * lod1 * chop_boost);
-        let s2 = clamp(nf2.xz / max(nf2.y, 0.38), vec2<f32>(-1.1), vec2<f32>(1.1)) * (0.78 * lod2 * chop_boost);
-        let poseidon_gain = select(select(1.0, 0.28, look_f == 3u), select(1.08, 1.05, look_f == 1u), look_f == 1u || look_f == 2u);
-        let coast_off = select(1.0, smoothstep(11.0, 26.0, in.coast_meta.x), look_f == 2u && in.crest_meta.z < 0.5);
+        let chop_boost = select(select(1.18, 1.45, look_f == 5u), select(1.85, 1.78, look_f == 1u), look_f == 1u || look_f == 2u);
+        let s0 = clamp(nf0.xz / max(nf0.y, 0.36), vec2<f32>(-1.2), vec2<f32>(1.2)) * lod0;
+        let s1 = clamp(nf1.xz / max(nf1.y, 0.36), vec2<f32>(-1.2), vec2<f32>(1.2)) * (0.96 * lod1 * chop_boost);
+        let s2 = clamp(nf2.xz / max(nf2.y, 0.36), vec2<f32>(-1.2), vec2<f32>(1.2)) * (0.86 * lod2 * chop_boost);
+        let poseidon_gain = select(select(select(1.08, 1.18, look_f == 5u), 0.38, look_f == 3u), select(1.22, 1.18, look_f == 1u), look_f == 1u || look_f == 2u);
+        let coast_off = select(1.0, max(smoothstep(7.0, 21.0, in.coast_meta.x), dom_border_f * smoothstep(2.0, 10.0, in.coast_meta.x)), look_f == 2u && in.crest_meta.z < 0.5);
         poseidon_slope = (s0 + s1 + s2) * (ifft_mask * poseidon_gain * coast_off);
         if (look_f != 2u && look_f != 3u) {
             let px_foam = clamp(max(nf0.w * lod0, max(nf1.w * lod1, nf2.w * lod2)), 0.0, 1.0) * ifft_mask;
@@ -3577,7 +3636,7 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     }
 
     let is_ocean_map = u.preset_meta.y > 0.5 && (preset_id == 1u || preset_id == 2u || preset_id == 5u || preset_id == 6u);
-    let cap_vis = (1.0 - smoothstep(0.022, 0.22, footprint)) * select(0.35, 1.0, is_ocean_map) * select(1.0, 0.0, from_below) * (1.0 - steep);
+    let cap_vis = (1.0 - smoothstep(0.05, 0.45, footprint)) * select(0.65, 1.0, is_ocean_map) * select(1.0, 0.0, from_below) * (1.0 - steep);
     let cap_grad = select(vec2<f32>(0.0), sample_capillary_grad(in.world_pos.xz, t) * cap_vis, cap_vis > 0.01);
 
     // M_FluxSurfaceOver Local674-756 (MF_FluidDetailWave): 3-phase flow map on plain world-planar UVs with
@@ -3709,7 +3768,7 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let f_thresh = clamp((fh_i + 1.0) / (fh_w - 1.0) * (fh_w - 1.0 + foam_amt), 0.0, 1.0);
     let f_erode = clamp(fsum.a - f_thresh, 0.0, 1.0);
     let foam_mask = max(clamp(f_erode * FOAM_NORMAL_BLEND, 0.0, 1.0), aer);
-    let f_nstr = foam_mask * select(FOAM_NORMAL_SCALE, WF_FOAM_NORMAL_SCALE, wf) * N.y;
+    let f_nstr = foam_mask * select(FOAM_NORMAL_SCALE, WF_FOAM_NORMAL_SCALE, wf) * select(N.y, max(N.y, 0.80), wf);
     N = safe_norm(vec3<f32>(N.x + fn_xy.x * f_nstr, N.y, N.z + fn_xy.y * f_nstr), N);
     // Local863-871: soft foam = soft(b) * amount * (foam + 1) * min(FoamSoftBase + |velocity| * FoamSoftVelocity,
     // FoamSoftMax). The velocity interpolator's unit is not in the extraction; m/s clamped to StateVelocityMax
@@ -3786,8 +3845,8 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
             let sun_denom = max(1.0 - dot(H_uw, N_down) - 0.014, 0.005);
             let uw_sun_bloom = min(vec3<f32>(0.0030, 0.0032, 0.0026) / (sun_denom * sun_denom), vec3<f32>(6.0));
             sky_through += uw_sun_bloom;
-            let backlit_foam = vec3<f32>(1.18, 1.24, 1.28) * (0.65 + 0.55 * max(sun_dir.y, 0.25)) * 1.35;
-            sky_through = mix(sky_through, backlit_foam, smoothstep(0.10, 0.58, foam_u) * 0.92);
+            let backlit_foam = vec3<f32>(0.55, 0.82, 0.92) * (0.65 + 0.55 * max(sun_dir.y, 0.25)) * 1.15;
+            sky_through = mix(sky_through, backlit_foam, smoothstep(0.22, 0.72, foam_u) * 0.55);
             let f_int = clamp(0.02 + 0.98 * pow(1.0 - cos_t, 5.0), 0.02, 0.94);
             uw_surf = mix(tir_col, sky_through, (1.0 - f_int) * window_mask);
         }
@@ -3852,6 +3911,8 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     }
 
     let sea_look = look_f == 1u || look_f == 2u;
+    let wf_fall = select(0.0, smoothstep(0.25, 0.60, steep) * smoothstep(3.0, 24.0, froude2), wf);
+    let wf_pool_aer = f32(wf) * (1.0 - wf_fall);
     // Suprasurfer AC3 3-density Worley+fbm foam + 0.12 m parallax subsurface bubble plume
     let flow_adv_vel = flow_dir * vis_speed;
     let par_step = -V.xz * (0.12 / max(abs(dot(N, V)), 0.35));
@@ -3860,8 +3921,9 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
         pow(clamp(swe_foam * 0.52 + breaking * 0.55 + foam_amt * 0.40, 0.0, 1.0), 1.45) * (0.30 + 0.70 * ac3_sub.y),
         0.0,
         0.68,
-    ) * select(1.0, 0.20, sea_look || look_f == 3u || wf);
-    let sub_bubble = mix(u.scatter.rgb * 12.0, vec3<f32>(0.36, 0.58, 0.65), 0.52)
+    ) * select(select(1.0, 0.52, wf_pool_aer > 0.5), 0.20, sea_look || look_f == 3u || (wf && wf_fall >= 0.25));
+    let pool_jade = mix(u.scatter.rgb * 12.0, vec3<f32>(0.36, 0.58, 0.65), 0.52);
+    let sub_bubble = mix(pool_jade, vec3<f32>(0.10, 0.48, 0.54), wf_pool_aer * 0.65)
         * (sky_amb * 0.45 + sun_col * (0.85 / PI) * max(dot(N, sun_dir), 0.14) * (0.28 + 0.72 * shadow));
     water_vol = mix(water_vol, sub_bubble, sub_turb * 0.38);
 
@@ -3885,12 +3947,16 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
                      mix(mix(mix(foam_tint, foam_col, foam_mask), surf_col, surf_w), aer_col, aer), foam_opacity);
     let top_opacity = wl_opacity + foam_opacity - wl_opacity * foam_opacity;
     let top_base = top_pm / max(top_opacity, 0.0001);
-    let wf_fall = select(0.0, smoothstep(0.25, 0.60, steep) * smoothstep(3.0, 24.0, froude2), wf);
-    let wf_streak = smoothstep(0.20, 0.70, fsum.a * 0.6 + fsum.b * 0.4);
-    let top_wrap = mix(clamp(dot(N, sun_dir) * 0.5 + 0.5, 0.0, 1.0), 0.80, max(max(aer, surf_w) * 0.7, wf_fall * 0.9));
-    let top_shadow = mix(shadow, 1.0, wf_fall * 0.55);
-    let top_lit = top_base * (mix(sky_amb, vec3<f32>(0.26), aer * 0.6) + sun_col * (1.0 / PI) * top_wrap * top_shadow)
-                * mix(1.0, WF_FOAM_GAIN * mix(1.0 - WF_STREAK_SHADE, 1.0, wf_streak), wf_fall);
+    let wf_streak = smoothstep(0.16, 0.76, fsum.a * 0.52 + fsum.b * 0.24 + ac3_surf.x * 0.36);
+    let wf_ndotl = max(dot(N, sun_dir), 0.0);
+    let wf_dir_wrap = clamp(pow(wf_ndotl, 1.25) * 0.96 + 0.02, 0.02, 1.0);
+    let top_wrap_base = mix(clamp(dot(N, sun_dir) * 0.5 + 0.5, 0.0, 1.0), 0.80, max(aer, surf_w) * 0.7);
+    let top_wrap = mix(top_wrap_base, wf_dir_wrap, wf_fall);
+    let top_shadow = mix(shadow, 1.0, wf_fall * 0.04);
+    let wf_amb = mix(mix(sky_amb, vec3<f32>(0.26), aer * 0.6), vec3<f32>(0.028, 0.054, 0.105), wf_fall);
+    let wf_sun_gain = mix(1.0, WF_FOAM_GAIN * mix(1.0 - WF_STREAK_SHADE, 1.0, wf_streak), wf_fall);
+    let wf_amb_gain = mix(1.0, mix(0.62, 1.38, wf_streak), wf_fall);
+    let top_lit = top_base * (wf_amb * wf_amb_gain + sun_col * (1.0 / PI) * top_wrap * top_shadow * wf_sun_gain);
     let water_body = mix(water_vol, top_lit, top_opacity);
 
     // Local899-922: Specular and Roughness pins (WaterSpecular = (0.07, 1, 5, 0), horizon distance 100000 cm).
@@ -3906,7 +3972,7 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
 
     // Engine side: dielectric F0 = 0.08 * Specular, Schlick Fresnel, EnvBRDFApprox on open sea & rough waterfall foam.
     let f0 = 0.08 * specular;
-    let slope_sigma_k = select(0.2, 0.11, look_f == 1u || look_f == 2u);
+    let slope_sigma_k = select(0.2, 0.10, sea_look);
     let slope_sigma = select(0.0, slope_sigma_k * smoothstep(10.0, 85.0, dist_w), sea_look);
     let nov_env = min(sqrt(ndotv * ndotv + slope_sigma * slope_sigma), 1.0);
     let eb_r = roughness * vec4<f32>(-1.0, -0.0275, -0.572, 0.022) + vec4<f32>(1.0, 0.0425, 1.04, -0.04);
@@ -3930,15 +3996,15 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let ndoth = max(dot(N, H), 0.0);
     let ndotl = max(dot(N, sun_dir), 0.0);
     let vdoth = max(dot(V, H), 0.0);
-    // Sharper specular highlight floor on Coastline & Ocean for crisp sparkling glints on IFFT facets
-    let alpha_floor = select(0.01, 0.0018, look_f == 1u || look_f == 2u);
+    // Razor-sharp specular highlight floor on open ocean, Coastline, Island & Waterfall plunge pool
+    let alpha_floor = select(select(0.0022, 0.007, look_f == 5u), 0.0014, sea_look);
     let alpha = max(roughness * roughness, alpha_floor);
     let a2 = alpha * alpha;
     let d_den = (ndoth * a2 - ndoth) * ndoth + 1.0;
     let ggx_d = a2 / (PI * d_den * d_den);
     let ggx_vis = 0.5 / max(ndotl * (ndotv * (1.0 - alpha) + alpha) + ndotv * (ndotl * (1.0 - alpha) + alpha), 1e-4);
     let f_h = f0 + (1.0 - f0) * pow(1.0 - vdoth, 5.0);
-    let spec_boost = select(1.0, select(1.55, 3.2, look_f == 1u), look_f == 1u || look_f == 2u);
+    let spec_boost = select(select(1.0, 1.48 * (1.0 - wf_fall), wf), select(2.45, 3.2, look_f == 1u), sea_look);
     let sun_spec = min(sun_col * spec_boost * (ggx_d * ggx_vis * f_h) * ndotl * shadow, vec3<f32>(8.0));
 
     var color = mix(water_body, env_refl, fresnel) + sun_spec;
@@ -4302,20 +4368,62 @@ fn mist_noise3(p: vec3<f32>) -> f32 {
     return mix(a, b, w.z);
 }
 
+fn rcas_luma(c: vec3<f32>) -> f32 {
+    return max(dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0);
+}
+
+fn rcas_compress(c: vec3<f32>) -> vec3<f32> {
+    return max(c, vec3<f32>(0.0)) / (1.0 + rcas_luma(c));
+}
+
+fn rcas_decompress(ck: vec3<f32>) -> vec3<f32> {
+    let l = min(rcas_luma(ck), 0.995);
+    return max(ck, vec3<f32>(0.0)) / max(1.0 - l, 0.005);
+}
+
+// AMD FidelityFX RCAS (Robust Contrast-Adaptive Sharpening) 5-tap cross kernel
+// in Karis-compressed HDR space: limit = 0.25 anti-ringing clamp, sharpness = 0.62.
+fn ffx_rcas_hdr(p: vec2<i32>, max_p: vec2<i32>) -> array<vec3<f32>, 2> {
+    let e_raw = textureLoad(hdr_tex, p, 0).rgb;
+    let b_raw = textureLoad(hdr_tex, clamp(p + vec2<i32>(0, 1), vec2<i32>(0), max_p), 0).rgb;
+    let h_raw = textureLoad(hdr_tex, clamp(p + vec2<i32>(0, -1), vec2<i32>(0), max_p), 0).rgb;
+    let f_raw = textureLoad(hdr_tex, clamp(p + vec2<i32>(1, 0), vec2<i32>(0), max_p), 0).rgb;
+    let d_raw = textureLoad(hdr_tex, clamp(p + vec2<i32>(-1, 0), vec2<i32>(0), max_p), 0).rgb;
+    let avg4 = (b_raw + h_raw + f_raw + d_raw) * 0.25;
+
+    let b = rcas_compress(b_raw);
+    let d = rcas_compress(d_raw);
+    let e = rcas_compress(e_raw);
+    let f = rcas_compress(f_raw);
+    let h = rcas_compress(h_raw);
+
+    let bL = rcas_luma(b);
+    let dL = rcas_luma(d);
+    let eL = rcas_luma(e);
+    let fL = rcas_luma(f);
+    let hL = rcas_luma(h);
+
+    let mn4L = min(min(bL, dL), min(fL, hL));
+    let mx4L = max(max(bL, dL), max(fL, hL));
+    let hit_min = min(mn4L, eL) / max(4.0 * mx4L, 1e-5);
+    let hit_max = (1.0 - max(mx4L, eL)) / min(4.0 * mn4L - 4.0, -1e-5);
+    let lobe = max(-hit_min, hit_max);
+    let rcas_limit = 0.25;
+    let rcas_sharpness = 0.62;
+    let w = max(-rcas_limit, min(lobe, 0.0)) * rcas_sharpness;
+    let out_k = (w * (b + d + f + h) + e) / (4.0 * w + 1.0);
+    return array<vec3<f32>, 2>(rcas_decompress(out_k), avg4);
+}
+
 @fragment
 fn fs_post(in: PostOut) -> @location(0) vec4<f32> {
     let dim_i = vec2<i32>(textureDimensions(hdr_tex, 0));
     let dim = vec2<f32>(dim_i);
-    let px = 1.0 / max(dim, vec2<f32>(1.0));
-    let c0 = textureSampleLevel(hdr_tex, hdr_samp, in.uv, 0.0).rgb;
-    let c_n = textureSampleLevel(hdr_tex, hdr_samp, clamp(in.uv + vec2<f32>(0.0, px.y), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb;
-    let c_s = textureSampleLevel(hdr_tex, hdr_samp, clamp(in.uv - vec2<f32>(0.0, px.y), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb;
-    let c_e = textureSampleLevel(hdr_tex, hdr_samp, clamp(in.uv + vec2<f32>(px.x, 0.0), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb;
-    let c_w = textureSampleLevel(hdr_tex, hdr_samp, clamp(in.uv - vec2<f32>(px.x, 0.0), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb;
-    let avg4 = (c_n + c_s + c_e + c_w) * 0.25;
-    // Clamped RCAS micro-clarity sharpening (zero dark ringing halos around bright water specular sparkles!)
-    let sharp_delta = clamp((c0 - avg4) * 0.22, -c0 * 0.25, c0 * 0.35 + vec3<f32>(0.08));
-    var c = max(c0 + sharp_delta, vec3<f32>(0.0));
+    let max_p = max(dim_i - vec2<i32>(1), vec2<i32>(0));
+    let p_hdr = clamp(vec2<i32>(in.uv * dim), vec2<i32>(0), max_p);
+    let rcas_res = ffx_rcas_hdr(p_hdr, max_p);
+    var c = rcas_res[0];
+    let avg4 = rcas_res[1];
     // Apply 8-direction Screen-Space GTAO crevice occlusion
     let depth_dims = vec2<i32>(textureDimensions(scene_depth_tex, 0));
     let gtao = compute_ss_gtao(in.uv, depth_dims);
@@ -4492,6 +4600,106 @@ fn build_rect_grid(x0: f32, x1: f32, z0: f32, z1: f32, nx: u32, nz: u32, skirt: 
         }
     }
     (verts, indices)
+}
+
+/// High-resolution ocean skirt grid outside `[dom_x0, dom_x1] x [dom_z0, dom_z1]`:
+/// concentrates triangles smoothly near the SWE domain boundary (~1-2 m spacing) while
+/// reaching outer `land_bounds` / horizon, omitting interior quads with a 1.0 m safety
+/// overlap so `fs_water` clips cleanly at `raw_xz` with zero gap or double-blending.
+fn build_ocean_skirt_grid(
+    x0: f32,
+    x1: f32,
+    z0: f32,
+    z1: f32,
+    dom_x0: f32,
+    dom_x1: f32,
+    dom_z0: f32,
+    dom_z1: f32,
+    nx: u32,
+    nz: u32,
+) -> (Vec<GridVert>, Vec<u32>) {
+    let build_skirt_axis = |a0: f32, a1: f32, da0: f32, da1: f32, n: u32| -> (Vec<f32>, u32, u32) {
+        let hole0 = (da0 + 1.5).min((da0 + da1) * 0.5);
+        let hole1 = (da1 - 1.5).max((da0 + da1) * 0.5);
+        let n_mid = (n / 3).max(48);
+        let side_n = ((n.saturating_sub(n_mid)) / 2).max(32);
+        let mut pts = Vec::with_capacity((side_n * 2 + n_mid + 1) as usize);
+        let stretch = |s: f32| 0.04 * s + 0.96 * s.powf(3.4);
+        for i in 0..side_n {
+            let s = 1.0 - (i as f32 / side_n as f32);
+            pts.push(hole0 - stretch(s) * (hole0 - a0));
+        }
+        for i in 0..=n_mid {
+            pts.push(hole0 + (i as f32 / n_mid as f32) * (hole1 - hole0));
+        }
+        for i in 1..=side_n {
+            let s = i as f32 / side_n as f32;
+            pts.push(hole1 + stretch(s) * (a1 - hole1));
+        }
+        (pts, side_n, side_n + n_mid)
+    };
+    let (xs, ix_h0, ix_h1) = build_skirt_axis(x0, x1, dom_x0, dom_x1, nx);
+    let (zs, iz_h0, iz_h1) = build_skirt_axis(z0, z1, dom_z0, dom_z1, nz);
+    let mx = (xs.len() - 1) as u32;
+    let mz = (zs.len() - 1) as u32;
+    let stride = mx + 1;
+    let mut verts = Vec::with_capacity(xs.len() * zs.len());
+    let mut indices = Vec::with_capacity((mx * mz * 6) as usize);
+    for &z in &zs {
+        for &x in &xs {
+            verts.push(GridVert { xz_meta: [x, z, 1.0, 0.0] });
+        }
+    }
+    for gz in 0..mz {
+        for gx in 0..mx {
+            if gx >= ix_h0 && gx < ix_h1 && gz >= iz_h0 && gz < iz_h1 {
+                continue;
+            }
+            let i0 = gz * stride + gx;
+            let i1 = i0 + 1;
+            let i2 = i0 + stride;
+            let i3 = i2 + 1;
+            indices.extend_from_slice(&[i0, i2, i1, i1, i2, i3]);
+        }
+    }
+    (verts, indices)
+}
+
+fn build_preset_water_grid(
+    preset: Preset,
+    u_along_neg_z: bool,
+    dom_x0: f32,
+    dom_z0: f32,
+    dom_size: f32,
+    land_bounds: [f32; 4],
+) -> (Vec<GridVert>, Vec<u32>) {
+    let (mut w_verts, mut w_idx) = if preset == Preset::Waterfall && u_along_neg_z {
+        build_waterfall_adaptive_grid()
+    } else if preset == Preset::Section {
+        build_rect_grid(-12.60, 12.60, -12.60, 12.60, 192, 192, 0.0)
+    } else {
+        let wn = if matches!(preset, Preset::Coastline | Preset::Beach) { 448 } else { 256 };
+        build_rect_grid(dom_x0, dom_x0 + dom_size, dom_z0, dom_z0 + dom_size, wn, wn, 0.0)
+    };
+    if preset.uses_ocean_ifft() {
+        let sk_n = if matches!(preset, Preset::Ocean | Preset::Island) { 224 } else { 192 };
+        let (sk_v, sk_i) = build_ocean_skirt_grid(
+            land_bounds[0].min(dom_x0 - 260.0),
+            land_bounds[1].max(dom_x0 + dom_size + 260.0),
+            land_bounds[2].min(dom_z0 - 260.0),
+            land_bounds[3].max(dom_z0 + dom_size + 260.0),
+            dom_x0,
+            dom_x0 + dom_size,
+            dom_z0,
+            dom_z0 + dom_size,
+            sk_n,
+            sk_n,
+        );
+        let base = w_verts.len() as u32;
+        w_verts.extend(sk_v);
+        w_idx.extend(sk_i.into_iter().map(|i| i + base));
+    }
+    (w_verts, w_idx)
 }
 
 /// Cliff-concentrated adaptive `BP_FluxSurface` grid for `FluxWaterfallMap`:
@@ -5919,7 +6127,7 @@ fn capture_all_presets(
         } else {
             [dom_x0, dom_x0 + dom_size, dom_z0, dom_z0 + dom_size]
         };
-        let (lw, lh) = (256u32, 256u32);
+        let (lw, lh) = if terrain.is_some() { (512u32, 512u32) } else { (256u32, 256u32) };
         let land_data = if let Some(hf) = &terrain {
             hf.build_gpu_grid(land_bounds, lw, lh)
         } else {
@@ -6261,33 +6469,19 @@ fn capture_all_presets(
         );
 
         // Terrain & high-density continuous BP_FluxSurface water grid (ZERO fake waterfall cards!)
-        let (t_verts, t_idx) = build_rect_grid(land_bounds[0], land_bounds[1], land_bounds[2], land_bounds[3], 192, 192, 0.0);
+        let tn = if terrain.is_some() { 256 } else { 192 };
+        let (t_verts, t_idx) = build_rect_grid(land_bounds[0], land_bounds[1], land_bounds[2], land_bounds[3], tn, tn, 0.0);
         let t_vb = device.create_buffer_init(&BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&t_verts), usage: BufferUsages::VERTEX });
         let t_ib = device.create_buffer_init(&BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&t_idx), usage: BufferUsages::INDEX });
 
-        let (mut w_verts, mut w_idx) = if preset == Preset::Waterfall && flux_setup.u_along_neg_z {
-            build_waterfall_adaptive_grid()
-        } else if preset == Preset::Section {
-            build_rect_grid(-12.60, 12.60, -12.60, 12.60, 192, 192, 0.0)
-        } else {
-            let wn = if matches!(preset, Preset::Coastline | Preset::Beach) { 448 } else { 256 };
-            build_rect_grid(dom_x0, dom_x0 + dom_size, dom_z0, dom_z0 + dom_size, wn, wn, 0.0)
-        };
-        // Extend ocean/lake skirt beyond SWE domain on open-ocean maps
-        let (sk_v, sk_i) = build_rect_grid(
-            land_bounds[0].min(dom_x0 - 260.0),
-            land_bounds[1].max(dom_x0 + dom_size + 260.0),
-            land_bounds[2].min(dom_z0 - 260.0),
-            land_bounds[3].max(dom_z0 + dom_size + 260.0),
-            if preset == Preset::Ocean { 224 } else { 72 },
-            if preset == Preset::Ocean { 224 } else { 72 },
-            1.0,
+        let (w_verts, w_idx) = build_preset_water_grid(
+            preset,
+            flux_setup.u_along_neg_z,
+            dom_x0,
+            dom_z0,
+            dom_size,
+            land_bounds,
         );
-        if preset.uses_ocean_ifft() {
-            let base = w_verts.len() as u32;
-            w_verts.extend(sk_v);
-            w_idx.extend(sk_i.into_iter().map(|i| i + base));
-        }
         let w_vb = device.create_buffer_init(&BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&w_verts), usage: BufferUsages::VERTEX });
         let w_ib = device.create_buffer_init(&BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&w_idx), usage: BufferUsages::INDEX });
 
@@ -7328,7 +7522,7 @@ impl InteractiveApp {
         } else {
             [dom_x0, dom_x0 + dom_size, dom_z0, dom_z0 + dom_size]
         };
-        let (lw, lh) = (256u32, 256u32);
+        let (lw, lh) = if terrain.is_some() { (512u32, 512u32) } else { (256u32, 256u32) };
         let land_data = if let Some(hf) = &terrain {
             hf.build_gpu_grid(land_bounds, lw, lh)
         } else {
@@ -7505,30 +7699,18 @@ impl InteractiveApp {
         );
         let _ = flip_splashed;
 
-        let (t_verts, t_idx) = build_rect_grid(land_bounds[0], land_bounds[1], land_bounds[2], land_bounds[3], 192, 192, 0.0);
+        let tn = if terrain.is_some() { 256 } else { 192 };
+        let (t_verts, t_idx) = build_rect_grid(land_bounds[0], land_bounds[1], land_bounds[2], land_bounds[3], tn, tn, 0.0);
         let t_vb = device.create_buffer_init(&BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&t_verts), usage: BufferUsages::VERTEX });
         let t_ib = device.create_buffer_init(&BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&t_idx), usage: BufferUsages::INDEX });
-        let (mut w_verts, mut w_idx) = if preset == Preset::Waterfall && flux.u_along_neg_z {
-            build_waterfall_adaptive_grid()
-        } else if preset == Preset::Section {
-            build_rect_grid(-12.60, 12.60, -12.60, 12.60, 192, 192, 0.0)
-        } else {
-            build_rect_grid(dom_x0, dom_x0 + dom_size, dom_z0, dom_z0 + dom_size, 256, 256, 0.0)
-        };
-        if preset.uses_ocean_ifft() {
-            let (sk_v, sk_i) = build_rect_grid(
-                land_bounds[0].min(dom_x0 - 260.0),
-                land_bounds[1].max(dom_x0 + dom_size + 260.0),
-                land_bounds[2].min(dom_z0 - 260.0),
-                land_bounds[3].max(dom_z0 + dom_size + 260.0),
-                72,
-                72,
-                1.0,
-            );
-            let base = w_verts.len() as u32;
-            w_verts.extend(sk_v);
-            w_idx.extend(sk_i.into_iter().map(|i| i + base));
-        }
+        let (w_verts, w_idx) = build_preset_water_grid(
+            preset,
+            flux.u_along_neg_z,
+            dom_x0,
+            dom_z0,
+            dom_size,
+            land_bounds,
+        );
         let w_vb = device.create_buffer_init(&BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&w_verts), usage: BufferUsages::VERTEX });
         let w_ib = device.create_buffer_init(&BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&w_idx), usage: BufferUsages::INDEX });
 
