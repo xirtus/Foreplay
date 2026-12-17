@@ -13,3 +13,6 @@ pub mod harbor;
 pub mod marine;
 pub mod town;
 pub mod vegetation;
+pub mod render;
+pub mod scene;
+pub mod views;

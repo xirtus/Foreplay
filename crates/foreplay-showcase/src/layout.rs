@@ -227,7 +227,7 @@ fn coast_factor(a: f32) -> f32 {
         }
         d * (-(da * da) / (w * w)).exp()
     };
-    c -= dent(0.80, 0.16, 0.16);
+    c -= dent(0.80, 0.19, 0.22);
     c -= dent(2.30, 0.32, 0.09);
     c -= dent(1.60, 0.07, 0.05);
     // NE headland, W headland
@@ -254,7 +254,7 @@ fn cliff_z(x: f32) -> f32 {
 /// Half width of the escarpment band: a sheer cliff in the middle, a long
 /// slope in the east (switchbacks) and a gentle ramp in the west.
 fn cliff_halfwidth(x: f32) -> f32 {
-    3.5 + 42.0 * smoothstep(300.0, 400.0, x) + 30.0 * smoothstep(-330.0, -460.0, x)
+    3.5 + 46.0 * smoothstep(250.0, 370.0, x) + 30.0 * smoothstep(-330.0, -460.0, x)
 }
 
 /// Plateau shape north of the escarpment.
@@ -289,7 +289,7 @@ fn sea_height(x: f32, z: f32, s: f32) -> f32 {
     let p = Vec2::new(x, z);
     let off = -s; // > 0 at sea
     // gentle sandy lagoon shelf, then the reef drop-off into deep blue
-    let mut h = -0.35 - 13.0 * smoothstep(0.0, 0.24, off) - 34.0 * smoothstep(0.30, 0.62, off);
+    let mut h = -0.35 - 7.0 * smoothstep(0.0, 0.30, off) - 36.0 * smoothstep(0.34, 0.66, off);
     // sand ripples and bommies
     h += fbm(p * 0.05, 3, 61) * 0.5 + (ridged(p * 0.02, 3, 63) - 0.45).max(0.0) * 6.0 * smoothstep(0.02, 0.1, off);
     h
@@ -398,7 +398,7 @@ impl Layout {
             center: Vec2::new(0.0, 15.0),
             rx: RX * 1.24,
             rz: RZ * 1.30,
-            y: -9.5,
+            y: -6.2,
             radius: 3.4,
             domes: Vec::new(),
             dome_radius: 15.0,
@@ -442,6 +442,7 @@ impl Layout {
         lay.build_town();
         lay.build_harbor();
         lay.build_roads();
+        lay.recarve_river();
         lay.build_tunnel_features();
         lay.place_landmarks();
         lay.paint_forest();
@@ -716,6 +717,39 @@ impl Layout {
         self.bunker_door.y = fy;
     }
 
+    /// Re-cut the river bed after roads were graded across it (bridges span it),
+    /// and keep vegetation off the water and the falls/pool area.
+    fn recarve_river(&mut self) {
+        let river = self.river.clone();
+        let widths = self.river_width.clone();
+        for (i, w) in river.iter().zip(widths.iter()) {
+            let c = Vec2::new(i.x, i.z);
+            let half = *w * 0.5;
+            let lvl = i.y;
+            self.edit(c - Vec2::splat(half + 6.0), c + Vec2::splat(half + 6.0), |old, p| {
+                let d = p.distance(c);
+                let bed = lvl - 1.8 * smoothstep(half, half * 0.2, d) - 0.2;
+                let bank = lvl + 0.6 + (d - half).max(0.0) * 0.6;
+                if d < half { old.min(bed) } else if d < half + 6.0 { old.min(bank.max(old.min(bank + 2.0))) } else { old }
+            });
+            self.paint(c - Vec2::splat(half + 4.0), c + Vec2::splat(half + 4.0), |_m, cl, p| {
+                let k = 1.0 - smoothstep(half + 1.0, half + 3.5, p.distance(c));
+                *cl = cl.max(k);
+            });
+        }
+        let pc = Vec2::new(self.pool_center.x, self.pool_center.z);
+        let pr = self.pool_radius + 16.0;
+        self.paint(pc - Vec2::splat(pr + 40.0), pc + Vec2::splat(pr + 40.0), |_m, cl, p| {
+            let k = 1.0 - smoothstep(pr, pr + 8.0, p.distance(pc));
+            *cl = cl.max(k);
+        });
+        let bd = Vec2::new(self.bunker_door.x, self.bunker_door.z);
+        self.paint(bd - Vec2::splat(40.0), bd + Vec2::splat(40.0), |_m, cl, p| {
+            let k = 1.0 - smoothstep(22.0, 30.0, p.distance(bd + Vec2::new(0.0, 10.0)));
+            *cl = cl.max(k);
+        });
+    }
+
     fn build_town(&mut self) {
         let plaza2 = Vec2::new(-285.0, -150.0);
         let plaza_y = self.h(plaza2.x, plaza2.y) + 0.5;
@@ -741,8 +775,10 @@ impl Layout {
         for (k, a0) in angles.iter().enumerate() {
             let mut pts = Vec::new();
             let steps = 24;
+            // radials 1 and 2 start behind the church square
+            let r0 = if k == 1 || k == 2 { 50.0 } else { pr };
             for s in 0..=steps {
-                let r = pr + (radius + 12.0 - pr) * s as f32 / steps as f32;
+                let r = r0 + (radius + 12.0 - r0) * s as f32 / steps as f32;
                 let a = a0 + 0.12 * (r * 0.045 + k as f32).sin() + 0.0009 * r;
                 let p = plaza2 + Vec2::new(a.cos(), a.sin()) * r;
                 pts.push(p);
@@ -780,19 +816,19 @@ impl Layout {
                 }
             }
             self.carve_path(&p3, 2.6, 3.0, 0.05, false);
-            self.paint_path(&p3, 2.8, 1.2, 1, false);
+            self.paint_path(&p3, 3.6, 1.4, 1, false);
             radials3.push(p3);
         }
         let mut rings3 = Vec::new();
         for r in &rings {
             let p3 = to3(self, r);
             self.carve_path(&p3, 1.9, 2.5, 0.05, true);
-            self.paint_path(&p3, 2.0, 1.0, 1, true);
+            self.paint_path(&p3, 2.8, 1.2, 1, true);
             rings3.push(p3);
         }
         // plaza paving
         self.paint(plaza2 - Vec2::splat(pr + 4.0), plaza2 + Vec2::splat(pr + 4.0), |m, c, p| {
-            let k = 1.0 - smoothstep(pr, pr + 2.0, p.distance(plaza2));
+            let k = 1.0 - smoothstep(pr + 2.5, pr + 4.0, p.distance(plaza2));
             m[1] = m[1].max(k);
             *c = c.max(k);
         });
@@ -809,7 +845,7 @@ impl Layout {
                 gates.push(*p);
             }
         }
-        let ca = -std::f32::consts::FRAC_PI_2 + 0.33; // north side of the plaza
+        let ca = -1.53f32; // north side of the plaza, between radials 1 and 2
         let church2 = plaza2 + Vec2::new(ca.cos(), ca.sin()) * (pr + 13.0);
         let church = Vec3::new(church2.x, self.h(church2.x, church2.y), church2.y);
         // flatten the church plot
@@ -872,7 +908,7 @@ impl Layout {
         for k in [6usize, 13, 20, 27, 34] {
             let s = bw[k];
             let to = (bay - s).normalize();
-            let len = [38.0, 52.0, 64.0, 50.0, 36.0][(k - 6) / 7];
+            let len = ([38.0f32, 52.0, 64.0, 50.0, 36.0][(k - 6) / 7]).min(s.distance(bay) - 14.0).max(12.0);
             let e = s + to * len;
             piers.push((Vec3::new(s.x, 1.7, s.y), Vec3::new(e.x, 1.7, e.y)));
         }
@@ -945,97 +981,76 @@ impl Layout {
         }
         // Switchbacks on the east escarpment: find ring points inside the band.
         let in_band = |p: Vec2| p.x > 280.0 && (p.y - cliff_z(p.x)).abs() < cliff_halfwidth(p.x) + 12.0;
-        let first = ring2.iter().position(|p| in_band(*p));
+        let first = (0..n).find(|&k| in_band(ring2[k]) && !in_band(ring2[(k + n - 1) % n]));
         let mut ring_pts3: Vec<Vec3>;
         if let Some(first) = first {
             let mut last = first;
             while in_band(ring2[(last + 1) % n]) {
                 last = (last + 1) % n;
             }
-            // ring is ordered by angle: east (a~0) to south... the band is crossed
-            // going from north (z<0) to south (z>0) as the angle wraps. Build legs.
             let south_end = ring2[(last + 1) % n];
             let north_end = ring2[(first + n - 1) % n];
             let (s_pt, n_pt) = if south_end.y > north_end.y { (south_end, north_end) } else { (north_end, south_end) };
             let y_s = self.h(s_pt.x, s_pt.y);
             let y_n = self.h(n_pt.x, n_pt.y);
-            let legs = 5;
-            let x_w = s_pt.x.min(n_pt.x) - 95.0;
-            let x_e = s_pt.x.max(n_pt.x) - 12.0;
-            let mut sw: Vec<Vec3> = Vec::new();
-            for l in 0..=legs {
-                let t = l as f32 / legs as f32;
-                let z = lerp(s_pt.y - 6.0, n_pt.y + 6.0, t);
-                let y = lerp(y_s, y_n, t);
-                let x = if l % 2 == 0 { x_e } else { x_w };
-                // hairpin: a short arc at each end
-                sw.push(Vec3::new(x, y, z));
-            }
-            // Smooth the switchback polyline with rounded hairpins.
-            let mut sw_full: Vec<Vec3> = Vec::new();
-            for i in 0..sw.len() {
-                let p = sw[i];
-                if i > 0 && i < sw.len() - 1 {
-                    // turn around a semicircle of radius ~ half leg spacing
-                    let prev = sw[i - 1];
-                    let next = sw[i + 1];
-                    let c = Vec3::new(p.x, p.y, 0.5 * (prev.z.max(p.z) + next.z.min(p.z)) );
-                    let _ = c;
-                    let r = (next.z - prev.z).abs() * 0.25;
-                    let side = if p.x > (prev.x + next.x) * 0.5 { 1.0 } else { -1.0 };
-                    for k in 0..=8 {
-                        let th = k as f32 / 8.0 * std::f32::consts::PI;
-                        let zz = lerp(p.z - r * (if next.z < p.z { -1.0 } else { 1.0 }) * 0.0, p.z, 0.0) + (th.cos() - 0.0) * 0.0;
-                        let _ = zz;
-                        let ang = -std::f32::consts::FRAC_PI_2 + th;
-                        let dz = if next.z < prev.z { -1.0 } else { 1.0 };
-                        let center = Vec3::new(p.x - side * r * 0.2, p.y, p.z);
-                        sw_full.push(Vec3::new(center.x + side * r * ang.cos(), p.y, center.z + dz * r * ang.sin()));
+            // Hairpin legs running east-west across the slope, climbing northward.
+            let z_s = s_pt.y - 6.0;
+            let z_n = n_pt.y + 6.0;
+            let legs = (((z_s - z_n) / 20.0).round() as usize).max(2);
+            let spacing = (z_s - z_n) / legs as f32;
+            let x_e = s_pt.x.min(n_pt.x) - 14.0;
+            let x_w = x_e - 85.0;
+            let mut path: Vec<Vec2> = vec![s_pt, Vec2::new(x_e + 6.0, z_s)];
+            for l in 0..legs {
+                let z = z_s - l as f32 * spacing;
+                let westward = l % 2 == 0;
+                let (xa, xb) = if westward { (x_e, x_w) } else { (x_w, x_e) };
+                let k = 10;
+                for t in 0..=k {
+                    path.push(Vec2::new(lerp(xa, xb, t as f32 / k as f32), z));
+                }
+                if l + 1 < legs {
+                    // semicircle turn of radius spacing/2 beyond xb
+                    let r = spacing * 0.5;
+                    let cz = z - r;
+                    let dir = if westward { -1.0 } else { 1.0 };
+                    for t in 1..10 {
+                        let th = t as f32 / 10.0 * std::f32::consts::PI;
+                        path.push(Vec2::new(xb + dir * r * 0.9 * th.sin(), cz + r * th.cos()));
                     }
-                } else {
-                    sw_full.push(p);
                 }
             }
-            // assemble ring: points outside the band (in order) + switchbacks
+            let last_x = if legs % 2 == 0 { x_e } else { x_w };
+            path.push(Vec2::new(last_x + if legs % 2 == 0 { 6.0 } else { 0.0 }, z_n));
+            path.push(n_pt);
+            // heights linear in arc length
+            let mut arc = vec![0.0f32; path.len()];
+            for i in 1..path.len() {
+                arc[i] = arc[i - 1] + path[i].distance(path[i - 1]);
+            }
+            let total = *arc.last().unwrap();
+            let sw: Vec<Vec3> = path.iter().zip(arc.iter()).map(|(p, a)| Vec3::new(p.x, lerp(y_s, y_n, a / total), p.y)).collect();
+            // ring order runs north end -> ... -> south end? append north->south.
             ring_pts3 = Vec::new();
             let mut k = (last + 1) % n;
-            let grade_ring: Vec<Vec2> = {
-                let mut v = Vec::new();
-                loop {
-                    v.push(ring2[k]);
-                    k = (k + 1) % n;
-                    if k == first {
-                        break;
-                    }
+            let mut rest2 = Vec::new();
+            loop {
+                rest2.push(ring2[k]);
+                k = (k + 1) % n;
+                if k == first {
+                    break;
                 }
-                v
-            };
-            let rest = polyline_resample(&grade_ring, 6.0, false);
+            }
+            let rest = polyline_resample(&rest2, 6.0, false);
             let rest3 = self.grade(&rest, false, 0.09, 1.2);
+            let start_is_south = rest3.first().map(|p| p.z).unwrap_or(0.0) > rest3.last().map(|p| p.z).unwrap_or(0.0);
             ring_pts3.extend(rest3);
-            // rest ends at the north end of the band: switchbacks go north->south
-            let mut sw_rev = sw_full.clone();
-            if sw_rev.first().map(|p| p.z).unwrap_or(0.0) > sw_rev.last().map(|p| p.z).unwrap_or(0.0) {
-                // starts south; we need north first
-                sw_rev.reverse();
+            let mut sw = sw;
+            if start_is_south {
+                // rest goes south -> north, so continue north -> south
+                sw.reverse();
             }
-            // make the transitions seamless in height
-            if let (Some(a), Some(b)) = (ring_pts3.last().copied(), ring_pts3.first().copied()) {
-                let m = sw_rev.len();
-                let (y0, y1) = (sw_rev[0].y, sw_rev[m - 1].y);
-                for (i, p) in sw_rev.iter_mut().enumerate() {
-                    let t = i as f32 / (m - 1) as f32;
-                    p.y = lerp(a.y, b.y, t) + (p.y - lerp(y0, y1, t)) * 0.0;
-                }
-            }
-            let sw_res = {
-                let v2: Vec<Vec2> = sw_rev.iter().map(|p| Vec2::new(p.x, p.z)).collect();
-                let r = polyline_resample(&v2, 5.0, false);
-                let m = r.len();
-                let (y0, y1) = (sw_rev[0].y, sw_rev[sw_rev.len() - 1].y);
-                r.into_iter().enumerate().map(|(i, p)| Vec3::new(p.x, lerp(y0, y1, i as f32 / (m - 1) as f32), p.y)).collect::<Vec<_>>()
-            };
-            ring_pts3.extend(sw_res);
+            ring_pts3.extend(sw.into_iter().skip(1));
         } else {
             let r = polyline_resample(&ring2, 6.0, true);
             ring_pts3 = self.grade(&r, true, 0.09, 1.2);

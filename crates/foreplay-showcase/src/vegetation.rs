@@ -2007,7 +2007,7 @@ struct Face {
 fn scan_faces(lay: &Layout) -> Vec<Face> {
     let mut out = Vec::new();
     let mut x = -340.0;
-    while x <= 310.0 {
+    while x <= 240.0 {
         let zc = lay.cliff_line(x);
         let mut best: Option<(f32, f32)> = None;
         let mut run: Option<f32> = None;

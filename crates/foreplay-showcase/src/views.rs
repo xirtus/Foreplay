@@ -1,0 +1,62 @@
+//! Named camera views used for captures (several angles of every landmark).
+
+use crate::layout::Layout;
+use crate::render::View;
+use bevy_math::Vec3;
+
+fn v(name: &str, eye: Vec3, target: Vec3, fov: f32, shadow_center: Vec3, shadow_radius: f32) -> View {
+    View { name: name.into(), eye, target, fov_deg: fov, time: 12.0, shadow_center, shadow_radius, exposure: 0.78 }
+}
+
+pub fn all(lay: &Layout) -> Vec<View> {
+    let mut out = Vec::new();
+    let c = Vec3::new(0.0, 20.0, 0.0);
+    // 1. hero aerial from the south-south-east, tunnel ring and domes in view (concept 05)
+    out.push(v("01_aerial_hero", Vec3::new(260.0, 520.0, 1050.0), Vec3::new(-20.0, 0.0, 20.0), 50.0, c, 760.0));
+    // 2. high overhead map view (concept 07)
+    out.push(v("02_overhead", Vec3::new(0.0, 1500.0, 260.0), Vec3::new(0.0, 0.0, 10.0), 55.0, c, 780.0));
+    // 3. falls and the cliff from the plunge pool (concept 02)
+    let pool = lay.pool_center;
+    let falls = lay.falls.get(1).map(|f| f.lip).unwrap_or(Vec3::new(20.0, 49.0, -10.0));
+    out.push(v("03_falls_hero", pool + Vec3::new(-14.0, 5.0, 46.0), Vec3::new(falls.x - 8.0, 24.0, falls.z), 70.0, pool + Vec3::new(-20.0, 0.0, 0.0), 150.0));
+    out.push(v("03b_falls_wide", pool + Vec3::new(-90.0, 28.0, 140.0), Vec3::new(falls.x - 30.0, 25.0, falls.z), 55.0, pool + Vec3::new(-30.0, 0.0, 0.0), 200.0));
+    // 4. town from a low aerial, plaza and church
+    let t = lay.town.plaza;
+    out.push(v("04_town_aerial", t + Vec3::new(150.0, 95.0, 175.0), t + Vec3::new(0.0, 5.0, 0.0), 50.0, t, 190.0));
+    // 5. town street level looking up a radial street toward the plaza
+    let r = &lay.town.radials[4];
+    let e = r[r.len() * 3 / 4];
+    let tg = r[2];
+    out.push(v("05_town_street", e + Vec3::new(0.0, 1.8, 0.0), tg + Vec3::new(0.0, 6.0, 0.0), 65.0, (e + tg) * 0.5, 120.0));
+    // 6. harbour with the radial piers and boats
+    let b = lay.harbor.bay_center;
+    let hp = lay.harbor.plaza;
+    out.push(v("06_harbor", b + (b - hp).normalize() * 120.0 + Vec3::new(30.0, 55.0, 0.0), (b + hp) * 0.5, 55.0, (b + hp) * 0.5, 200.0));
+    // 7. surf beach at sand level
+    let sb = lay.surf_beach;
+    let along = Vec3::new(-lay.surf_dir.y, 0.0, lay.surf_dir.x);
+    let se = sb - Vec3::new(lay.surf_dir.x, 0.0, lay.surf_dir.y) * 18.0 + along * 60.0;
+    let se = Vec3::new(se.x, lay.h(se.x, se.z).max(0.0) + 1.8, se.z);
+    out.push(v("07_surf_beach", se, sb - along * 40.0 + Vec3::new(lay.surf_dir.x, 0.0, lay.surf_dir.y) * 40.0 + Vec3::new(0.0, 1.0, 0.0), 65.0, sb, 160.0));
+    // 8. clear lagoon over the tunnel (the glass-water shot)
+    let tp = lay.tunnel.point(1.95);
+    let tt = lay.tunnel.tangent(1.95);
+    let inward = Vec3::new(-(tp.x - lay.tunnel.center.x), 0.0, -(tp.z - lay.tunnel.center.y)).normalize();
+    out.push(v("08_lagoon_glass", tp + tt * 35.0 - inward * 18.0 + Vec3::new(0.0, 14.0, 0.0), tp - tt * 25.0 + inward * 6.0 + Vec3::new(0.0, -8.0, 0.0), 65.0, tp, 140.0));
+    out.push(v("08b_lagoon_shore", tp + inward * 120.0 + Vec3::new(0.0, 22.0, 0.0), tp - inward * 20.0 + Vec3::new(0.0, -6.0, 0.0), 65.0, tp + inward * 60.0, 200.0));
+    // 9. inside the tunnel (concept 04)
+    let ti = lay.tunnel.point(2.5);
+    let tdir = lay.tunnel.tangent(2.5);
+    out.push(v("09_tunnel_inside", ti + Vec3::new(0.0, -0.6, 0.0), ti + tdir * 40.0 + Vec3::new(0.0, -0.4, 0.0), 75.0, ti, 120.0));
+    // 10. underwater outside view of a dome
+    if let Some(d) = lay.tunnel.domes.first() {
+        let dd = Vec3::new(d.x - lay.tunnel.center.x, 0.0, d.z - lay.tunnel.center.y).normalize();
+        out.push(v("10_dome_underwater", *d + dd * 34.0 + Vec3::new(0.0, 9.0, 0.0), *d + Vec3::new(0.0, 7.0, 0.0), 65.0, *d, 120.0));
+    }
+    // 11. east switchbacks from the air
+    out.push(v("11_switchbacks", Vec3::new(640.0, 150.0, 140.0), Vec3::new(400.0, 25.0, -40.0), 50.0, Vec3::new(400.0, 25.0, -40.0), 240.0));
+    // 12. from the lookout over the lake toward the town
+    let lk = lay.lookout;
+    out.push(v("12_lookout_lake", lk + Vec3::new(0.0, 24.0, 0.0), lay.lake_center + Vec3::new(-120.0, -8.0, 0.0), 60.0, lay.lake_center, 320.0));
+    out
+}
