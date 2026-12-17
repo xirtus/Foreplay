@@ -3267,18 +3267,32 @@ const WF_DETAIL_WAVE_UV_SWITCHING: f32 = 0.9;
 // Guess: brightness of the falls foam layer relative to FoamColorBase x direct light. UE lights the foam through
 // the SingleLayerWater path (FoamScatteringScale 10 feeds the volume scattering) plus auto exposure; the oracle
 // sheets read near white, sunlit and shaded alike. Tuned against the oracle cascade frame.
-const WF_FOAM_GAIN: f32 = 2.9;
-const WF_SHEET_DEPTH_GAIN: f32 = 1.0;
+const WF_FOAM_GAIN: f32 = 6.5;
+const WF_SHEET_DEPTH_GAIN: f32 = 0.8;
 const WF_STREAK_SLOPE: f32 = 0.05;
 const WF_STREAK_MIP_BIAS: f32 = 0.75;
 // Reconstruction (not a UE term): share of the stretched foam height / soft channels that thins the sheet and
 // shades the foam on the drop, standing in for the streak contrast the oracle gets from its flow-advected foam
 // under TAA and from the NS_FluxWaterfall sprites. Tuned against the oracle cascade frame.
-const WF_STREAK_COVER: f32 = 0.55;
-const WF_STREAK_SHADE: f32 = 0.38;
+const WF_STREAK_COVER: f32 = 0.40;
+const WF_STREAK_SHADE: f32 = 0.62;
+// Falling strands of the curtain (reconstruction, all guesses sized on the oracle cascade frame, ~8.6 cm per pixel
+// at the falls): the T_Seafoam height channel on the vertical plane of the fall (5 m and 11 m tiles across),
+// stretched WF_STRAND_STRETCH : 1 along the drop and scrolled down at WF_STRAND_SPEED m/s. They replace the
+// flow-warped foam texture as the streak source on the drop, because our SWE velocity field creases that texture.
+const WF_STRAND_STRETCH: f32 = 14.0;
+const WF_STRAND_SPEED: f32 = 6.0;
+// A UE fall sheet hangs near vertical after its WPO push, so from above it is seen edge-on and almost vanishes
+// (oracle cliff_lip frame). Our SWE sheet lies on the sloped cliff, so the white-curtain treatment is faded out
+// between these view elevations (sin of the eye elevation above the surface point; guess).
+const WF_VIEW_FADE: vec2<f32> = vec2<f32>(0.12, 0.40);
+// Warm white of the sunlit oracle sheets (sRGB ~ (217, 216, 211)); tint is a guess.
+const WF_CURTAIN_TINT: vec3<f32> = vec3<f32>(1.0, 0.96, 0.86);
+// Opacity floor of the foam layer on the drop: between the strands the curtain is still a white veil (guess).
+const WF_CURTAIN_VEIL: f32 = 0.72;
 // Share of the real UE stipple (Local946-957: (mod(x + 2y, 5) + noise) * 0.16665) kept visible in the resolved
-// coverage; UE's TAA leaves the pattern partly unresolved in the oracle frames (guess 0.5).
-const WF_STIPPLE: f32 = 0.5;
+// coverage; UE's TAA leaves the pattern partly unresolved in the oracle frames (guess 0.3).
+const WF_STIPPLE: f32 = 0.3;
 // MI_WaterfallOver StateVelocityMax (clamp of the velocity interpolator) and StateFoamScale. UE's value is 0
 // (no simulated foam at all); 0.35 is kept as a deliberate divergence because our coarser mesh slopes produce
 // less of the steepness foam (StateFoamSlope) that whitens the oracle rapids.
@@ -3388,6 +3402,18 @@ fn ac3_foam_density(p_xz: vec2<f32>, flow_vel: vec2<f32>, t: f32) -> vec2<f32> {
     let crisp_lace = clamp(cell_lace * smoothstep(0.28, 0.72, fine_erode + med_mask * 0.35), 0.0, 1.0);
     let bubble_core = clamp((1.0 - smoothstep(0.10, 0.62, w3.x)) * (0.45 + 0.55 * med_mask), 0.0, 1.0);
     return vec2<f32>(crisp_lace, bubble_core);
+}
+
+// Vertical strand field of the Waterfall curtain (see WF_STRAND_*): h = horizontal position across the fall (m),
+// y = height (m). Two layers of the T_Seafoam height channel on the vertical plane, stretched along the drop and
+// scrolled at two fall speeds, give broken wisps; a value-noise layer varies their density across the fall.
+fn wf_strand_field(h: f32, y: f32, t: f32) -> f32 {
+    let v = y + t * WF_STRAND_SPEED;
+    let hm = h + (vnoise(vec2<f32>(h * 0.30, v * 0.05 + 3.7)) - 0.5) * 0.8;
+    let a = textureSampleBias(seafoam_nsh_tex, pbr_samp, vec2<f32>(hm * 0.20, v * 0.20 / WF_STRAND_STRETCH), -1.0).a;
+    let b = textureSampleBias(seafoam_nsh_tex, pbr_samp, vec2<f32>(hm * 0.09 + 0.37, (y + t * WF_STRAND_SPEED * 0.7) * 0.09 / WF_STRAND_STRETCH + 0.61), -1.0).a;
+    let c = vnoise(vec2<f32>(hm * 1.3, v * 1.3 / WF_STRAND_STRETCH));
+    return a * 0.50 + b * 0.30 + c * 0.20;
 }
 
 @fragment
@@ -3677,7 +3703,12 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let f_shallow = clamp((fsum.a + select(FOAM_SHALLOW_OFFSET, WF_FOAM_SHALLOW_OFFSET, wf)) * depth_va
                           * select(FOAM_SHALLOW_SCALE, WF_FOAM_SHALLOW_SCALE, wf), 0.0, 1.0);
     // MF_SurfaceFlux_State foam interpolator: saturate((1 - N.z)^2 * StateFoamSlope + simulated foam).
-    let state_foam = (max(swe_foam, ifft_foam) + breaking) * select(1.0, WF_STATE_FOAM_SCALE, wf);
+    // The StateFoamScale divergence (see WF_STATE_FOAM_SCALE) is for the rapids above the falls; at pool level
+    // (wf_mask_meta.w = 0) UE's own value 0 applies, which keeps the plunge pool dark instead of laced and bright
+    // from the FoamScatteringScale boost. Only the churn at the foot of the falls keeps it (an ellipse around the
+    // plunge point; 11 m x 6 m extents are guesses, the same footprint as the plunge mist in fs_post).
+    let wf_churn = 1.0 - smoothstep(0.8, 1.8, length((in.world_pos.xz - (u.wf_meta.xz + vec2<f32>(0.0, -2.0))) / vec2<f32>(11.0, 6.0)));
+    let state_foam = (max(swe_foam, ifft_foam) + breaking) * select(1.0, WF_STATE_FOAM_SCALE * max(in.wf_mask_meta.w, wf_churn), wf);
     let sim_foam = clamp(steep * steep * STATE_FOAM_SLOPE + state_foam, 0.0, 1.0);
     let det_a = dot(w3, vec3<f32>(dw_a.a, dw_b.a, dw_c.a));
     let foam_in = clamp(sim_foam + det_a * max(agitation - 0.64999998, 0.0) * WAVE_DETAIL_FAST_FOAM, 0.0, 1.0);
@@ -3883,12 +3914,34 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let surf_col = vec3<f32>(AER_ALBEDO) * surf_bright * mix(0.65, 1.0, smoothstep(0.2, 0.8, fsum.a));
     let top_pm = mix(wl_opacity * overlay_col * 0.1,
                      mix(mix(mix(foam_tint, foam_col, foam_mask), surf_col, surf_w), aer_col, aer), foam_opacity);
-    let top_opacity = wl_opacity + foam_opacity - wl_opacity * foam_opacity;
-    let top_base = top_pm / max(top_opacity, 0.0001);
-    let wf_fall = select(0.0, smoothstep(0.25, 0.60, steep) * smoothstep(3.0, 24.0, froude2), wf);
-    let wf_streak = smoothstep(0.20, 0.70, fsum.a * 0.6 + fsum.b * 0.4);
-    let top_wrap = mix(clamp(dot(N, sun_dir) * 0.5 + 0.5, 0.0, 1.0), 0.80, max(max(aer, surf_w) * 0.7, wf_fall * 0.9));
-    let top_shadow = mix(shadow, 1.0, wf_fall * 0.55);
+    let top_opacity_m = wl_opacity + foam_opacity - wl_opacity * foam_opacity;
+    let top_base_m = top_pm / max(top_opacity_m, 0.0001);
+    // Waterfall preset: the falls foam is a thick multiple scatterer, so shadowed sheets keep ~80 % of the sun
+    // term (guess against the oracle's bluish-white shaded sheets), its response to the creases of our SWE mesh
+    // is flattened like the aerated layer, and the layer gets WF_FOAM_GAIN on the drop.
+    // Gated by the chute Froude number (onset / full are guesses) so short steep steps in the upstream rapids keep
+    // the plain foam shading instead of turning into flat white patches.
+    let wf_view = 1.0 - smoothstep(WF_VIEW_FADE.x, WF_VIEW_FADE.y, V.y);
+    // Same edge-on argument for coverage: seen from above, the steep fall patches thin out to 30 % (guess) so the
+    // cliff shows through instead of a flat pale patch lying on the slope.
+    let wf_top_thin = select(1.0, 1.0 - 0.7 * smoothstep(0.30, 0.60, steep) * (1.0 - wf_view), wf);
+    let wf_fall = select(0.0, smoothstep(0.18, 0.45, steep) * smoothstep(2.0, 12.0, froude2) * wf_view, wf);
+    var wf_streak = smoothstep(0.20, 0.70, fsum.a * 0.6 + fsum.b * 0.4);
+    if (wf) {
+        // Strands on the two vertical planes, weighted by the facing of the sheet (no seam where it turns).
+        let s_hw = geom_n.xz * geom_n.xz / max(dot(geom_n.xz, geom_n.xz), 1e-4);
+        let s_x = wf_strand_field(in.world_pos.x, in.world_pos.y, t);
+        let s_z = wf_strand_field(in.world_pos.z + 23.0, in.world_pos.y, t);
+        wf_streak = smoothstep(0.40, 0.74, s_x * s_hw.y + s_z * s_hw.x);
+    }
+    // Half-Lambert wrap stands in for multiple scattering inside the aerated foam layer.
+    // Aerated water is a deep multiple scatterer: its response to the sheet's bumps is flattened further.
+    let top_wrap = mix(clamp(dot(N, sun_dir) * 0.5 + 0.5, 0.0, 1.0), 0.80, max(max(aer, surf_w) * 0.7, wf_fall));
+    let top_shadow = mix(shadow, 1.0, wf_fall * 0.80);
+    // On the drop the foam layer is the curtain itself: a flat FoamColorBase white veil (the flow-warped foam
+    // texture only shows the creases of our SWE velocity field there), never thinner than WF_CURTAIN_VEIL.
+    let top_opacity = max(top_opacity_m, wf_fall * mix(WF_CURTAIN_VEIL, 1.0, wf_streak));
+    let top_base = mix(top_base_m, vec3<f32>(WF_FOAM_COLOR_BASE) * WF_CURTAIN_TINT, wf_fall);
     let top_lit = top_base * (mix(sky_amb, vec3<f32>(0.26), aer * 0.6) + sun_col * (1.0 / PI) * top_wrap * top_shadow)
                 * mix(1.0, WF_FOAM_GAIN * mix(1.0 - WF_STREAK_SHADE, 1.0, wf_streak), wf_fall);
     let water_body = mix(water_vol, top_lit, top_opacity);
@@ -3914,13 +3967,22 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let eb_ab = vec2<f32>(-1.04, 1.04) * eb_a + eb_r.zw;
     let env_brdf = clamp(f0 * eb_ab.x + clamp(50.0 * f0, 0.0, 1.0) * eb_ab.y, 0.0, 1.0);
     let fresnel_bare = f0 + (1.0 - f0) * pow(1.0 - ndotv, 5.0);
-    let fresnel = select(mix(fresnel_bare, env_brdf * mix(1.0, 0.3, wf_fall), select(0.0, foam_opacity, wf)), env_brdf, sea_look);
+    // The curtain is a diffuse multiple scatterer: mirror reflection (and the sun glint below) is damped to 15 %
+    // on the drop (guess), which also removes the sky-blue veins in the creases of our SWE sheet.
+    let fresnel = select(mix(fresnel_bare, env_brdf * mix(1.0, 0.3, wf_fall), select(0.0, foam_opacity, wf)) * (1.0 - 0.85 * wf_fall), env_brdf, sea_look);
     let R_raw = reflect(-V, N);
     // The same facet tilt lifts the mean reflected ray off the horizon into the bluer sky.
     let R_sky = safe_norm(vec3<f32>(R_raw.x, max(R_raw.y + slope_sigma, 0.025), R_raw.z), vec3<f32>(0.0, 0.2, 1.0));
     // Sky reflections come from the SkyLight capture: Intensity 0.6 is the median of the extracted
     // SkyLightComponent.Intensity values (surface-recipes.json); the per-map value is not recorded (guess).
-    let sky_refl = eval_sky_linear(R_sky, sun_dir) * select(1.0, 0.6, sea_look);
+    var sky_refl = eval_sky_linear(R_sky, sun_dir) * select(1.0, 0.6, sea_look);
+    if (wf) {
+        // Plunge pool: the gorge walls fill most of the low reflection hemisphere (Lumen reflections in the
+        // oracle show dark rock, not sky, in the pool). Where screen-space reflection misses, low rays over the
+        // pool level reflect a dark rock colour instead of the open sky (colour and angles are guesses).
+        let gorge = (1.0 - in.wf_mask_meta.w) * (1.0 - smoothstep(0.25, 0.60, R_raw.y));
+        sky_refl = mix(sky_refl, vec3<f32>(0.060, 0.062, 0.055), gorge * 0.85);
+    }
     let need_ssr = fresnel > 0.04 && !(preset_id == 0u && steep > 0.34);
     let ssr = select(vec4<f32>(0.0), trace_ssr(in.world_pos, R_raw, in.clip.xy), need_ssr);
     let env_refl = mix(sky_refl, ssr.rgb, ssr.a);
@@ -3939,7 +4001,7 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let ggx_vis = 0.5 / max(ndotl * (ndotv * (1.0 - alpha) + alpha) + ndotv * (ndotl * (1.0 - alpha) + alpha), 1e-4);
     let f_h = f0 + (1.0 - f0) * pow(1.0 - vdoth, 5.0);
     let spec_boost = select(1.0, select(1.55, 3.2, look_f == 1u), look_f == 1u || look_f == 2u);
-    let sun_spec = min(sun_col * spec_boost * (ggx_d * ggx_vis * f_h) * ndotl * shadow, vec3<f32>(8.0));
+    let sun_spec = min(sun_col * spec_boost * (ggx_d * ggx_vis * f_h) * ndotl * shadow, vec3<f32>(8.0)) * (1.0 - 0.85 * wf_fall);
 
     var color = mix(water_body, env_refl, fresnel) + sun_spec;
 
@@ -3948,15 +4010,32 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     // alpha (with soft WF_STREAK_COVER modulation on waterfall drops, free of static screen-door dots).
     let dm = water_dither_params(preset_id);
     // Local958-961 take the slope from Local762 (detail-wave normal before the foam normal and horizon fix).
-    let dither_scale = max((1.0 - select(N.y, n_762.y, wf)) * dm.x, dm.y) * 0.83325;
+    // On the drop the slope comes from the vertex-stage steepness (wf_mask_meta.z, before the billows) so the
+    // per-pixel creases of the SWE sheet do not print into the coverage.
+    let dither_slope = select(1.0 - N.y, mix(1.0 - n_762.y, in.wf_mask_meta.z, wf_fall), wf);
+    let dither_scale = max(dither_slope * dm.x, dm.y) * 0.83325;
+    // An aerated sheet scatters at any thickness: it only thins out to the dither where the sheet itself ends.
+    // Waterfall preset: plain UE coverage, P(Mask - dither * scale > 0) = saturate(depth cm / scale). On the drop
+    // (scale ~ 25-40 cm) a sheet thinner than that is partly see-through, which is what makes the oracle falls
+    // translucent and feathered. WF_SHEET_DEPTH_GAIN (guess) maps our SWE column depth on the drop onto the
+    // Mask interpolator (UE: 5-tap max depth after its own WPO), tuned against the oracle frame.
     let dither_cover = select(max(clamp(depth_swe * 100.0 / max(dither_scale, 1e-3), 0.0, 1.0),
                                   aer * smoothstep(0.025, 0.09, depth_swe)),
                               clamp(depth_swe * 100.0 * WF_SHEET_DEPTH_GAIN * mix(1.0, mix(1.0 - WF_STREAK_COVER, 1.0 + WF_STREAK_COVER, wf_streak), wf_fall)
                                     / max(dither_scale, 1e-3), 0.0, 1.0), wf);
     let wet_cover = select(1.0, clamp(in.wf_mask_meta.x, 0.0, 1.0), preset_id == 0u);
+    // Our mesh has no HeightWet shoreline tuck, so thin dry-border slivers are faded by SWE depth.
     let shore_fade = select(select(smoothstep(0.02, 0.10, depth_swe), smoothstep(0.005, 0.055, depth_swe), look_f == 2u || look_f == 3u), 1.0, preset_id == 0u);
-    let edge_alpha = smoothstep(0.0, 0.03, true_thickness) * dither_cover * wet_cover * shore_fade;
-    // Coast looks: swash foam stays opaque on the thin run-up film, feathering softly into wet sand.
+    // The soft intersection fade is dropped on the curtain: the sheet hugs the cliff there, so the fade drew dark
+    // lines along every fold that came within 3 cm of the rock.
+    var edge_alpha = mix(smoothstep(0.0, 0.03, true_thickness), 1.0, wf_fall) * dither_cover * wet_cover * shore_fade * wf_top_thin;
+    if (wf) {
+        let st_px = floor(in.clip.xy);
+        let st_d = ((st_px.x + 2.0 * st_px.y) % 5.0 + fract(sin(dot(st_px, vec2<f32>(12.9898, 78.233))) * 43758.5453)) * 0.16665;
+        let st_hard = smoothstep(st_d - 0.08, st_d + 0.08, edge_alpha);
+        edge_alpha = mix(edge_alpha, st_hard, WF_STIPPLE * wf_fall * smoothstep(0.0, 0.08, edge_alpha) * (1.0 - smoothstep(0.92, 1.0, edge_alpha)));
+    }
+    // Coast looks: swash foam stays opaque on the thin run-up film.
     let foam_alpha = select(0.0, foam_opacity * smoothstep(0.005, 0.042, depth_swe), look_f == 2u || look_f == 3u);
     let final_alpha = select(max(edge_alpha, foam_alpha), 1.0, in.crest_meta.z > 0.5);
 
