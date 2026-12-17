@@ -8610,7 +8610,7 @@ impl ApplicationHandler for InteractiveApp {
             event_loop
                 .create_window(
                     Window::default_attributes()
-                        .with_title("Foreplay FluidFlux — Live Metal 512² SWE + Nanite + Underwater Snell's Window")
+                        .with_title("Foreplay Neptune — Live Metal 512² SWE + Multiphase Waterfalls + IFFT Ocean")
                         .with_inner_size(LogicalSize::new(1280u32, 720u32)),
                 )
                 .expect("create window"),
@@ -9561,7 +9561,7 @@ impl ApplicationHandler for InteractiveApp {
                         }
                     };
                     w.set_title(&format!(
-                        "Foreplay FluidFlux — {} | {:.0} FPS ({:.1} ms){} | [1-0,-] 11 Maps [V] Avatar [WASD/QE] Move [Y] Surge [Space] Splash",
+                        "Foreplay Neptune — {} | {:.0} FPS ({:.1} ms){} | [1-0,-] 11 Maps [V] Avatar [WASD/QE] Move [Y] Surge [Space] Splash",
                         scene.preset.map_name(), fps, 1000.0 / fps.max(1.0), state_tag,
                     ));
                     self.fps_accum = 0.0;
