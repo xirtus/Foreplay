@@ -3,6 +3,7 @@
 @group(1) @binding(0) var t_a: texture_2d<f32>;
 @group(1) @binding(1) var t_d: texture_depth_2d;
 @group(1) @binding(2) var t_b: texture_2d<f32>;
+@group(1) @binding(3) var t_d2: texture_depth_2d;
 
 struct FOut {
     @builtin(position) pos: vec4f,
@@ -143,35 +144,156 @@ fn fs_blur_v(i: FOut) -> @location(0) vec4f {
     return vec4f(blur(i.uv, vec2f(0.0, 1.0)), 1.0);
 }
 
-fn aces(x: vec3f) -> vec3f {
-    // Stephen Hill's fitted ACES (RRT+ODT)
-    let m1 = mat3x3f(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777);
-    let m2 = mat3x3f(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602);
-    let v = m1 * x;
-    let a = v * (v + 0.0245786) - 0.000090537;
-    let b = v * (0.983729 * v + 0.4329510) + 0.238081;
-    return clamp(m2 * (a / b), vec3f(0.0), vec3f(1.0));
+// ================================================================== Hyper screen-space optics
+// GTAO + coloured SSGI and screen-space contact shadows, ported from
+// foreplay-player hyper_shade.wgsl (screen_space_gtao_ssgi,
+// screen_space_contact_shadow). Here they run as a pass over the lit HDR
+// image: t_a = HDR colour, t_d = final depth, t_d2 = opaque-only depth (so
+// water, glass and spray are left alone). Our depth is reverse-Z infinite
+// (0 = sky). The radii scale with distance so the island-scale aerials get
+// building/tree contact occlusion as well as the street-level shots.
+
+fn ign(xy: vec2f) -> f32 {
+    return fract(52.9829189 * fract(dot(xy, vec2f(0.06711056, 0.00583715))));
+}
+
+fn ss_pos(xy: vec2i, dims: vec2i) -> vec3f {
+    let q = clamp(xy, vec2i(0), dims - 1);
+    let d = textureLoad(t_d2, q, 0);
+    let uv = (vec2f(q) + 0.5) / vec2f(dims);
+    return world_from_screen(uv, max(d, 1e-7));
+}
+
+fn pick_grad(a: vec3f, b: vec3f, c: vec3f) -> vec3f {
+    let f = c - b;
+    let r = b - a;
+    return select(r, f, dot(f, f) < dot(r, r));
+}
+
+// vec4(bounce rgb, ao)
+fn gtao_ssgi(xy: vec2i, dims: vec2i, p: vec3f, n: vec3f, d: f32) -> vec4f {
+    // world radius of the occlusion hemisphere grows with distance
+    let rad = clamp(d * 0.018, 0.55, 7.0);
+    let rad2 = rad * rad;
+    let focal = f32(dims.y) * 0.5 * g.view_proj[1][1];
+    let screen_r = clamp(rad * focal / max(d, 0.3), 3.0, 72.0);
+    let base_angle = 6.2831853 * ign(vec2f(xy));
+    let jitter_r = ign(vec2f(xy) + vec2f(11.7, 23.1));
+    var occ = 0.0;
+    var bounce = vec3f(0.0);
+    let N = 10;
+    for (var i = 0; i < N; i++) {
+        let a = base_angle + (f32(i) + 0.5) * (6.2831853 / f32(N));
+        let step_frac = mix(0.22, 1.0, fract(jitter_r + f32(i) * 0.381966));
+        let ofs = vec2i(round(vec2f(cos(a), sin(a)) * screen_r * step_frac));
+        let sxy = clamp(xy + ofs, vec2i(0), dims - 1);
+        let sz = textureLoad(t_d2, sxy, 0);
+        if (sz <= 0.0) { continue; }
+        let sp = ss_pos(sxy, dims);
+        let delta = sp - p;
+        let dist2 = dot(delta, delta) / rad2;
+        let dirn = delta * inverseSqrt(max(dot(delta, delta), 1e-6));
+        let cos_h = dot(n, dirn);
+        let elev = clamp((cos_h - 0.10) / 0.90, 0.0, 1.0);
+        let range_falloff = 1.0 - smoothstep(0.35, 1.0, dist2);
+        let micro = 1.0 / (1.0 + dist2 * 1.4);
+        occ += elev * range_falloff * micro;
+        if (elev > 0.0) {
+            let s_lin = textureLoad(t_a, sxy, 0).rgb;
+            let gi_range = 1.0 - smoothstep(0.3, 1.6, dist2);
+            let gi_w = elev * max(cos_h, 0.0) * gi_range / (0.35 + dist2);
+            bounce += min(s_lin, vec3f(1.8)) * gi_w;
+        }
+    }
+    let raw_ao = 1.0 - occ / f32(N) * 1.75;
+    let ao = clamp(raw_ao, 0.30, 1.0);
+    let b = min(bounce / f32(N) * 0.85, vec3f(0.65));
+    return vec4f(b, ao);
+}
+
+// 0 = fully lit, 1 = occluded toward the sun within a short range
+fn contact_occlusion(xy: vec2i, dims: vec2i, p: vec3f, d: f32) -> f32 {
+    let s = sun_dir();
+    let jit = ign(vec2f(xy) + vec2f(17.3, 31.7));
+    let max_dist = clamp(d * 0.035, 0.35, 4.0);
+    let min_bias = clamp(d * 0.0016, 0.012, 0.35);
+    let max_thick = clamp(d * 0.02, 0.22, 3.0);
+    var occluded = 0.0;
+    let steps = 8;
+    for (var i = 0; i < steps; i++) {
+        let frac = (f32(i) + 0.35 + 0.65 * jit) / f32(steps);
+        let mp = p + s * (frac * frac * max_dist + 0.02);
+        let clip = g.view_proj * vec4f(mp, 1.0);
+        if (clip.w <= 1e-4) { break; }
+        let ndc = clip.xyz / clip.w;
+        let suv = ndc.xy * vec2f(0.5, -0.5) + 0.5;
+        if (any(suv < vec2f(0.0)) || any(suv > vec2f(1.0))) { break; }
+        let sxy = clamp(vec2i(suv * vec2f(dims)), vec2i(0), dims - 1);
+        let sz = textureLoad(t_d2, sxy, 0);
+        if (sz <= 0.0) { continue; }
+        let sp = ss_pos(sxy, dims);
+        let delta = length(mp - g.cam_pos.xyz) - length(sp - g.cam_pos.xyz);
+        if (delta > min_bias && delta < max_thick) {
+            let hit = smoothstep(min_bias, min_bias * 2.4, delta) * (1.0 - smoothstep(max_thick * 0.55, max_thick, delta));
+            let border = smoothstep(0.0, 0.03, min(min(suv.x, 1.0 - suv.x), min(suv.y, 1.0 - suv.y)));
+            occluded = max(occluded, hit * border);
+        }
+    }
+    return occluded;
 }
 
 @fragment
-fn fs_final(i: FOut) -> @location(0) vec4f {
-    var c = textureSampleLevel(t_a, s_clamp, i.uv, 0.0).rgb;
-    let bloom = textureSampleLevel(t_b, s_clamp, i.uv, 0.0).rgb;
-    c += bloom * 0.06;
-    c *= g.sun_color.w;
-    // white balance / warmth
-    c *= vec3f(1.0 + g.grade.z * 0.04, 1.0, 1.0 - g.grade.z * 0.05);
-    var m = aces(c);
-    // saturation + contrast in display space
-    let l = luminance(m);
-    m = mix(vec3f(l), m, g.grade.x);
-    m = clamp((m - 0.5) * g.grade.y + 0.5, vec3f(0.0), vec3f(1.0));
-    // vignette
-    let d = i.uv - 0.5;
-    m *= 1.0 - g.grade.w * dot(d, d) * 1.4;
-    // encode sRGB
-    let srgb = select(1.055 * pow(m, vec3f(1.0 / 2.4)) - 0.055, m * 12.92, m <= vec3f(0.0031308));
-    // tiny dither
-    let dither = (hash12(i.pos.xy) - 0.5) / 255.0;
-    return vec4f(srgb + dither, 1.0);
+fn fs_ao(i: FOut) -> @location(0) vec4f {
+    let dims = vec2i(textureDimensions(t_a));
+    let xy = vec2i(i.pos.xy);
+    let col = textureLoad(t_a, xy, 0).rgb;
+    if (g.post.x + g.post.y <= 0.0) {
+        return vec4f(col, 1.0);
+    }
+    let d = textureLoad(t_d2, xy, 0);
+    let dfin = textureLoad(t_d, xy, 0);
+    // sky, or something transparent (water, glass, spray) drawn over the opaque surface
+    if (d <= 0.0 || abs(dfin - d) > d * 1e-4) {
+        return vec4f(col, 1.0);
+    }
+    let p = ss_pos(xy, dims);
+    let ro = g.cam_pos.xyz;
+    let dist = length(p - ro);
+    if (dist > 1600.0) {
+        return vec4f(col, 1.0);
+    }
+    let u = vec2i(1, 0);
+    let v = vec2i(0, 1);
+    let dx = pick_grad(ss_pos(xy - u, dims), p, ss_pos(xy + u, dims));
+    let dy = pick_grad(ss_pos(xy - v, dims), p, ss_pos(xy + v, dims));
+    var n = normalize(cross(dy, dx));
+    if (dot(n, p - ro) > 0.0) { n = -n; }
+    let gi = gtao_ssgi(xy, dims, p, n, dist);
+    // split the pixel into its sun-lit and ambient-lit shares so AO only
+    // touches the ambient part and contact shadows only the direct part
+    let nl = max(dot(n, sun_dir()), 0.0);
+    var sh = 1.0;
+    if (ro.y > 0.0 || p.y > -0.5) {
+        sh = shadow_at(p, n) * cloud_shadow(p);
+    }
+    let direct = luminance(sun_radiance()) * nl * sh / PI;
+    let amb = 0.55;
+    let amb_frac = amb / (amb + direct);
+    // fog in front of the surface is not occluded
+    var trans = 1.0;
+    if (ro.y > 0.0 || p.y > 0.0) {
+        trans = fog_term(p).trans;
+    }
+    var contact = 0.0;
+    if (nl > 0.02 && sh > 0.05 && dist < 260.0) {
+        contact = contact_occlusion(xy, dims, p, dist) * (1.0 - smoothstep(160.0, 260.0, dist));
+    }
+    let fade = 1.0 - smoothstep(900.0, 1600.0, dist);
+    let ao_k = g.post.x * fade * trans;
+    var k = 1.0 - amb_frac * (1.0 - gi.a) * ao_k;
+    k *= 1.0 - (1.0 - amb_frac) * contact * g.post.y * 0.85 * trans;
+    var out = col * k;
+    out += col * gi.rgb * g.post.z * (0.35 + 0.3 * amb_frac) * fade * trans;
+    return vec4f(out, 1.0);
 }
+

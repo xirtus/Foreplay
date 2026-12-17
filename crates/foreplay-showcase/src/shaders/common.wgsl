@@ -15,6 +15,11 @@ struct Globals {
     dome1: vec4f,
     extent: vec4f,      // EXT_X, EXT_Z, CELL, nx
     grade: vec4f,       // x saturation, y contrast, z warmth, w vignette
+    shadow_near: mat4x4f, // near shadow cascade (layer 1)
+    cascade: vec4f,     // x near texel (m), y near depth bias, z wide depth bias, w near enabled
+    post: vec4f,        // x GTAO strength, y contact shadow strength, z SSGI strength, w CAS sharpen
+    lens: vec4f,        // x chromatic aberration, y vignette, z grain, w god-ray strength
+    atmo: vec4f,        // x marine-layer density, y aerial density, z cloud coverage boost, w aerial grade
 }
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -22,7 +27,7 @@ struct Globals {
 @group(0) @binding(2) var t_masks: texture_2d<f32>;
 @group(0) @binding(3) var t_atlas: texture_2d<f32>;
 @group(0) @binding(4) var s_linear: sampler;
-@group(0) @binding(5) var t_shadow: texture_depth_2d;
+@group(0) @binding(5) var t_shadow: texture_depth_2d_array;
 @group(0) @binding(6) var s_shadow: sampler_comparison;
 @group(0) @binding(7) var t_scene: texture_2d<f32>;
 @group(0) @binding(8) var t_scene_depth: texture_depth_2d;
@@ -153,128 +158,344 @@ fn masks_at(xz: vec2f) -> vec4f {
 }
 
 // ---------------------------------------------------------------- sky
+// Physical sky, Perlin-Worley cumulus and height fog ported from the Hyper
+// optics stack (foreplay-player hyper_shade.wgsl: atmosphere_sky,
+// cloud_density, volumetric_height_fog), re-anchored to world space: the
+// cloud layer is a spherical shell 1700 m above sea level so the visible
+// clouds and their ground shadows come from the same density field.
 fn sun_dir() -> vec3f { return normalize(g.sun_dir.xyz); }
 fn sun_radiance() -> vec3f { return g.sun_color.rgb * g.sun_dir.w; }
 
 fn hg(mu: f32, gg: f32) -> f32 {
     let g2 = gg * gg;
-    return (1.0 - g2) / (4.0 * PI * pow(1.0 + g2 - 2.0 * gg * mu, 1.5));
+    let denom = max(1.0 + g2 - 2.0 * gg * mu, 0.0008);
+    return (1.0 - g2) / (4.0 * PI * denom * sqrt(denom));
 }
 
-// Clear-sky radiance (no clouds, no sun disk).
+const CLOUD_BASE: f32 = 1700.0;
+const EARTH_R: f32 = 6360000.0;
+const SKY_HAZE: vec3f = vec3f(0.56, 0.70, 0.88);
+
+// Warmth of the sun near the horizon (golden-hour tint); midday is near-white.
+fn sun_warmth() -> vec3f {
+    let el = clamp(sun_dir().y, -0.25, 1.0);
+    let horizon_sun = smoothstep(-0.12, 0.38, el) * (1.0 - smoothstep(0.18, 0.72, el));
+    return mix(vec3f(1.12, 0.94, 0.74), vec3f(1.48, 0.64, 0.26), horizon_sun);
+}
+
+// Clear-sky radiance (no clouds, no sun disk): Rayleigh zenith-to-horizon
+// optical-depth ramp, warm horizon band toward the sun, Mie aureole.
 fn sky_base(dir: vec3f) -> vec3f {
     let s = sun_dir();
+    let key = g.sun_color.rgb;
     let y = max(dir.y, 0.0);
-    let mu = dot(dir, s);
-    let zenith = vec3f(0.04, 0.15, 0.60);
-    let horizon = vec3f(0.36, 0.56, 0.86);
-    var c = mix(horizon, zenith, pow(y, 0.42));
-    // Rayleigh brightening around the sun + Mie halo
-    c *= 1.0 + 0.35 * mu * mu;
-    c += vec3f(1.0, 0.86, 0.66) * (0.65 * hg(mu, 0.76) + 0.08) * (1.0 - 0.6 * y);
-    // warm low horizon band
-    c += vec3f(0.30, 0.22, 0.12) * pow(1.0 - y, 8.0) * 0.6;
+    let cos_t = dot(dir, s);
+    let mu = max(cos_t, 0.0);
+    let rayleigh_t = pow(1.0 - y, 5.0);
+    let zenith = vec3f(0.075, 0.215, 0.60);
+    let mid = vec3f(0.22, 0.45, 0.82);
+    let horizon = SKY_HAZE;
+    var c = mix(zenith, mid, smoothstep(0.72, 0.12, y));
+    c = mix(c, horizon, rayleigh_t);
+    // Rayleigh phase brightening toward / away from the sun
+    c *= 0.92 + 0.16 * (0.75 + 0.75 * cos_t * cos_t);
+    let warm = sun_warmth();
+    c += warm * key * pow(mu, 3.2) * exp(-y * 7.5) * 0.30;
+    // Mie forward scattering: broad lobe + tight corona
+    c += (hg(cos_t, 0.74) * 0.11 + hg(cos_t, 0.94) * 0.018) * warm * key;
     if (dir.y < 0.0) {
-        // below horizon: hazy sea-level colour
-        c = mix(c, vec3f(0.20, 0.36, 0.55), smoothstep(0.0, -0.15, dir.y));
+        // below the horizon: hazy marine colour so grazing reflections stay grounded
+        let ground = mix(horizon * 0.80, vec3f(0.20, 0.34, 0.50), smoothstep(0.0, -0.25, dir.y));
+        c = mix(c, ground, smoothstep(0.0, -0.06, dir.y));
     }
-    return c * 1.15;
+    return c * 1.08;
+}
+
+fn cloud_mottle(p: vec2f) -> f32 {
+    return vnoise(p);
+}
+fn cloud_worley(p: vec2f) -> f32 {
+    let n = floor(p);
+    let f = fract(p);
+    var d = 1.0;
+    for (var j = -1; j <= 1; j++) {
+        for (var i = -1; i <= 1; i++) {
+            let gg = vec2f(f32(i), f32(j));
+            let r = gg + hash22(n + gg) - f;
+            d = min(d, dot(r, r));
+        }
+    }
+    return 1.0 - clamp(sqrt(d), 0.0, 1.0);
+}
+fn cloud_fbm(p0: vec2f, oct: i32) -> f32 {
+    let rot = mat2x2f(0.8, -0.6, 0.6, 0.8);
+    var p = p0;
+    var sum = 0.0;
+    var amp = 0.52;
+    for (var i = 0; i < oct; i++) {
+        sum += amp * cloud_mottle(p);
+        p = rot * p * 2.07 + vec2f(11.3, 5.7);
+        amp *= 0.5;
+    }
+    return sum;
+}
+// Perlin-Worley shape field: x = base shape, y = wispy erosion term.
+fn cloud_shape(q: vec2f, oct: i32) -> vec2f {
+    let base_fbm = cloud_fbm(q, oct);
+    let cell = cloud_worley(q * 1.75 + vec2f(2.4, -1.8));
+    let wisp = cloud_worley(q * 4.1 - vec2f(7.1, 3.3));
+    return vec2f(clamp(mix(base_fbm, base_fbm * 0.68 + cell * 0.42, 0.58), 0.0, 1.0), wisp);
+}
+fn cloud_remap(sh: vec2f, threshold: f32) -> f32 {
+    let raw = clamp((sh.x - threshold) / max(0.08, 1.0 - threshold), 0.0, 1.0);
+    let eroded = clamp(raw - (1.0 - sh.y) * 0.24 * (1.0 - raw), 0.0, 1.0);
+    return smoothstep(0.0, 0.85, eroded);
+}
+fn cloud_threshold(coverage: f32) -> f32 {
+    return mix(0.64, 0.22, coverage);
+}
+// Perlin-Worley cumulus density at cloud-layer coordinate q (1 unit ~ 1.2 km).
+fn cloud_density_q(q: vec2f, coverage: f32, oct: i32) -> f32 {
+    return cloud_remap(cloud_shape(q, oct), cloud_threshold(coverage));
+}
+fn cloud_q(xz: vec2f) -> vec2f {
+    let wind = vec2f(8.0, 3.0) * g.cam_pos.w;
+    return (xz + wind) * 0.00085 + vec2f(3.7, 1.3);
+}
+fn cloud_cover() -> f32 {
+    return clamp(g.params.z + g.atmo.z, 0.05, 0.96);
 }
 
 // Cumulus layer: returns rgb premultiplied + alpha.
 fn clouds(ro: vec3f, dir: vec3f) -> vec4f {
-    if (dir.y < 0.01) { return vec4f(0.0); }
-    let h = 1700.0;
-    let t = (h - ro.y) / dir.y;
-    if (t < 0.0) { return vec4f(0.0); }
+    if (dir.y < 0.0) { return vec4f(0.0); }
+    let h = CLOUD_BASE - ro.y;
+    if (h <= 0.0) { return vec4f(0.0); }
+    let y = dir.y;
+    // distance to a spherical shell CLOUD_BASE above sea level (curves to the horizon)
+    let t = sqrt(EARTH_R * EARTH_R * y * y + 2.0 * EARTH_R * h + h * h) - EARTH_R * y;
     let p = ro + dir * t;
-    let wind = vec2f(8.0, 3.0) * g.cam_pos.w;
-    let uv = (p.xz + wind) * 0.00045;
-    var d = fbm2(uv, 6);
-    d += 0.25 * fbm2(uv * 3.1 + 7.0, 4) - 0.12;
-    let cov = g.params.z;
-    let dens = smoothstep(1.0 - cov, 1.0 - cov + 0.28, d);
-    // lighting: sample toward the sun for self shadowing
-    let uv2 = uv + sun_dir().xz * 0.03;
-    let d2 = fbm2(uv2, 5) + 0.25 * fbm2(uv2 * 3.1 + 7.0, 3) - 0.12;
-    let shade = clamp(1.0 - (d2 - d) * 3.5 - dens * 0.45, 0.25, 1.15);
+    let q = cloud_q(p.xz);
+    let cov = cloud_cover();
+    // fewer octaves far away (they would only alias)
+    let oct = select(4, 3, t > 25000.0);
+    let dens = cloud_density_q(q, cov, oct);
+    let fade = exp(-t * 0.000016);
+    let alpha = clamp(dens * fade * 1.12, 0.0, 0.97);
+    if (alpha < 0.002) { return vec4f(0.0); }
     let s = sun_dir();
-    let mu = dot(dir, s);
-    let lit = sun_radiance() * 0.12 * shade * (0.8 + 1.2 * hg(mu, 0.6)) + vec3f(0.42, 0.50, 0.62) * 0.9;
-    let fade = smoothstep(0.01, 0.12, dir.y) * exp(-t * 0.000012);
-    let a = dens * fade;
-    return vec4f(lit * a, a);
+    let cos_t = dot(dir, s);
+    let mu = max(cos_t, 0.0);
+    // directional self-shadowing: two optical-depth taps toward the sun
+    let sun_step = s.xz / max(s.y, 0.28);
+    let d1 = cloud_density_q(q + sun_step * 0.32, cov, 3);
+    let d2 = cloud_density_q(q + sun_step * 0.82, cov, 3);
+    let sun_od = d1 * 0.62 + d2 * 0.88;
+    let beer = exp(-sun_od * 2.35);
+    let powder = 1.0 - exp(-dens * 2.8) * 0.68;
+    let phase = mix(hg(cos_t, 0.72) * 0.48, hg(cos_t, -0.22) * 0.32, 0.32);
+    let silver = exp(-sun_od * 1.15) * pow(mu, 6.0) * 0.95;
+    let key = g.sun_color.rgb * 1.85;
+    let sun_lit = key * sun_warmth() * (beer * powder * (0.85 + phase * 1.65) + silver);
+    let zenith = vec3f(0.075, 0.215, 0.60);
+    let base_ambient = mix(SKY_HAZE * 0.58, zenith * 0.92 + vec3f(0.34, 0.45, 0.62) * vec3f(0.45, 0.54, 0.72), 0.55);
+    let base_shade = base_ambient * mix(1.25, 0.62, clamp(dens * 0.85 + cov * 0.35, 0.0, 1.0));
+    var col = base_shade + sun_lit;
+    // distant clouds take on the horizon scatter (aerial depth)
+    let dist_haze = clamp(smoothstep(0.28, 0.02, y) * 0.52 + (1.0 - exp(-t * 0.00003)) * 0.3, 0.0, 0.8);
+    col = mix(col, sky_base(vec3f(dir.x, max(dir.y, 0.02), dir.z)), dist_haze);
+    return vec4f(col * alpha, alpha);
+}
+
+fn shell_t(ro: vec3f, y: f32, alt: f32) -> f32 {
+    let h = alt - ro.y;
+    return sqrt(EARTH_R * EARTH_R * y * y + 2.0 * EARTH_R * h + h * h) - EARTH_R * y;
+}
+
+// Directly visible sky: the same cumulus field marched through a 750 m slab
+// so the clouds get rounded, self-shadowed tops and darker flat bases (the
+// 2D layer above stays for reflections and fog, where it is cheaper).
+const CLOUD_TOP: f32 = 750.0;
+fn clouds_volume(ro: vec3f, dir: vec3f, jitter: f32) -> vec4f {
+    if (dir.y < 0.0 || ro.y > CLOUD_BASE) { return vec4f(0.0); }
+    let y = dir.y;
+    let t0 = shell_t(ro, y, CLOUD_BASE);
+    if (t0 > 70000.0) { return clouds(ro, dir); }
+    let t1 = shell_t(ro, y, CLOUD_BASE + CLOUD_TOP);
+    let s = sun_dir();
+    let cos_t = dot(dir, s);
+    let mu = max(cos_t, 0.0);
+    let cov = cloud_cover();
+    let thr0 = cloud_threshold(cov);
+    let key = g.sun_color.rgb * 1.85 * sun_warmth();
+    let phase = mix(hg(cos_t, 0.72) * 0.48, hg(cos_t, -0.22) * 0.32, 0.32);
+    let zenith = vec3f(0.075, 0.215, 0.60);
+    let amb_top = mix(SKY_HAZE * 0.7, zenith + vec3f(0.30, 0.36, 0.42), 0.55) * 1.2;
+    let amb_base = SKY_HAZE * vec3f(0.42, 0.45, 0.52);
+    let sun_step = s.xz / max(s.y, 0.28);
+    let steps = 10;
+    let dt = (t1 - t0) / f32(steps);
+    var T = 1.0;
+    var col = vec3f(0.0);
+    let oct = select(4, 3, t0 > 25000.0);
+    for (var k = 0; k < steps; k++) {
+        let hf = (f32(k) + jitter) / f32(steps);
+        let p = ro + dir * (t0 + dt * (f32(k) + jitter));
+        let q = cloud_q(p.xz) + sun_step * hf * 0.05;
+        let sh = cloud_shape(q, oct);
+        // the threshold rises with height: domed tops, slightly rounded base
+        let thr = thr0 + 0.34 * hf * hf + 0.10 * pow(1.0 - hf, 6.0);
+        let dens = cloud_remap(sh, thr);
+        if (dens <= 0.001) { continue; }
+        // optical depth toward the sun through the rest of the cloud
+        let sh2 = cloud_shape(q + sun_step * 0.22, 3);
+        let od = cloud_remap(sh2, thr0 + 0.34 * min(hf + 0.25, 1.0) * min(hf + 0.25, 1.0)) * 1.4 + (1.0 - hf) * dens * 0.9;
+        let beer = exp(-od * 2.2);
+        let powder = 1.0 - exp(-dens * 3.0) * 0.6;
+        let silver = exp(-od * 1.1) * pow(mu, 6.0) * 0.9;
+        let lit = key * (beer * powder * (0.8 + phase * 1.6) + silver) + mix(amb_base, amb_top, hf);
+        let sigma = dens * 0.0065;
+        let a = 1.0 - exp(-sigma * min(dt, 1200.0));
+        col += T * a * lit;
+        T *= 1.0 - a;
+        if (T < 0.02) { break; }
+    }
+    let fade = exp(-t0 * 0.000016);
+    let alpha = (1.0 - T) * fade;
+    if (alpha < 0.002) { return vec4f(0.0); }
+    // distant clouds take on the horizon scatter
+    let dist_haze = clamp(smoothstep(0.28, 0.02, y) * 0.45 + (1.0 - exp(-t0 * 0.00003)) * 0.3, 0.0, 0.8);
+    let c = mix(col / max(1.0 - T, 1e-3), sky_base(vec3f(dir.x, max(dir.y, 0.02), dir.z)), dist_haze);
+    return vec4f(c * alpha, alpha);
 }
 
 fn sky(dir: vec3f, with_sun: bool) -> vec3f {
     var c = sky_base(dir);
     if (with_sun) {
         let mu = dot(dir, sun_dir());
-        c += sun_radiance() * 900.0 * smoothstep(0.99995, 0.99999, mu);
+        // limb-darkened solar disk
+        let disk = smoothstep(0.99995, 0.99999, mu);
+        c += sun_radiance() * 900.0 * disk * (0.6 + 0.4 * smoothstep(0.99995, 1.0, mu));
     }
-    let cl = clouds(g.cam_pos.xyz, dir);
+    var cl: vec4f;
+    if (with_sun) {
+        // interleaved-gradient jitter on the pixel this direction lands on, so
+        // the slab march resolves to fine, even grain instead of slices
+        let clip = g.view_proj * vec4f(g.cam_pos.xyz + dir * 1000.0, 1.0);
+        let px = (clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5) * g.screen.xy;
+        let jit = fract(52.9829189 * fract(dot(floor(px), vec2f(0.06711056, 0.00583715))));
+        cl = clouds_volume(g.cam_pos.xyz, dir, jit);
+    } else {
+        cl = clouds(g.cam_pos.xyz, dir);
+    }
     c = c * (1.0 - cl.a) + cl.rgb;
     return c;
 }
 
-// Cheap reflection sky (no clouds raymarch detail, but clouds included).
+// Reflection sky (clouds included, no sun disk: the BRDF adds the sun).
 fn sky_reflect(dir: vec3f) -> vec3f {
     return sky(vec3f(dir.x, max(dir.y, 0.02), dir.z), false);
 }
 
 // ---------------------------------------------------------------- fog
-fn apply_fog(col: vec3f, p: vec3f) -> vec3f {
-    let v = p - g.cam_pos.xyz;
-    let d = length(v);
-    let dir = v / max(d, 1e-3);
-    // exponential height fog integrated along the ray
-    let dens = g.params.y;
-    let falloff = 1.0 / 450.0;
-    let h0 = max(g.cam_pos.y, 0.0);
-    let dy = dir.y * d;
-    var od: f32;
-    if (abs(dy) > 0.01) {
-        od = dens * exp(-h0 * falloff) * (1.0 - exp(-dy * falloff)) / (dy * falloff) * d;
-    } else {
-        od = dens * exp(-h0 * falloff) * d;
+// Exact average density of an exponential height layer over the sight segment
+// [y_a, y_b]; capped at 1 below base_y.
+fn height_density_avg(y_a: f32, y_b: f32, base_y: f32, scale_h: f32) -> f32 {
+    let low = min(y_a, y_b);
+    let high = max(y_a, y_b);
+    let span = high - low;
+    if (span <= 0.01) {
+        return exp(-max(low - base_y, 0.0) / scale_h);
     }
-    let fog = 1.0 - exp(-od);
-    let mu = dot(dir, sun_dir());
-    let inscat = sky_base(vec3f(dir.x, max(dir.y, 0.0) * 0.4 + 0.02, dir.z)) * 0.95 + sun_radiance() * 0.06 * hg(mu, 0.7);
-    return mix(col, inscat, fog);
+    let below = clamp(base_y - low, 0.0, span);
+    let a = max(low - base_y, 0.0);
+    let b = max(high - base_y, 0.0);
+    let above_int = scale_h * (exp(-a / scale_h) - exp(-b / scale_h));
+    return clamp((below + above_int) / span, 0.0, 1.0);
+}
+
+struct FogTerm {
+    trans: f32,
+    inscatter: vec3f,
+}
+
+// Two-band height fog: a low coastal/valley marine layer plus upper-air aerial
+// perspective, Rayleigh sky inscatter and Mie forward-scattered sun haze.
+fn fog_term(p: vec3f) -> FogTerm {
+    let ro = g.cam_pos.xyz;
+    let v = p - ro;
+    let dist = length(v);
+    let ray = v / max(dist, 1e-3);
+    let s = sun_dir();
+    let cos_t = dot(ray, s);
+    let y0 = max(ro.y, 0.0);
+    let y1 = max(p.y, 0.0);
+    let valley_avg = height_density_avg(y0, y1, 3.0, 38.0);
+    let aerial_avg = height_density_avg(y0, y1, 0.0, 1200.0);
+    let tau_valley = dist * valley_avg * g.atmo.x;
+    let tau_aerial = dist * aerial_avg * g.atmo.y;
+    let tau = tau_valley + tau_aerial;
+    var f: FogTerm;
+    f.trans = exp(-tau);
+    let rayleigh_phase = 0.75 + 0.25 * cos_t * cos_t;
+    let horizon = sky_base(vec3f(ray.x, max(ray.y, 0.0) * 0.35 + 0.03, ray.z));
+    let rayleigh_col = mix(SKY_HAZE * vec3f(0.92, 0.97, 1.05), horizon, 0.6) * mix(0.9, 1.08, rayleigh_phase);
+    let mie_lobe = clamp(hg(cos_t, 0.66) * 0.42 + pow(max(cos_t, 0.0), 5.0) * 0.38, 0.0, 1.15);
+    let valley_frac = clamp(tau_valley / max(tau, 1e-5), 0.0, 1.0);
+    let mie_col = sun_radiance() * 0.17 * sun_warmth() * mie_lobe * (0.55 + 0.45 * valley_frac);
+    f.inscatter = (rayleigh_col + mie_col) * (1.0 - f.trans);
+    return f;
+}
+
+fn apply_fog(col: vec3f, p: vec3f) -> vec3f {
+    let f = fog_term(p);
+    return col * f.trans + f.inscatter;
 }
 
 // ---------------------------------------------------------------- shadows
-fn shadow_at(p: vec3f, n: vec3f) -> f32 {
-    let texel = g.tunnel2.w;
+// Two cascades in one depth array: layer 0 is the wide map fitted to the
+// view's shadow area, layer 1 a tight map in front of the camera.
+// Returns (lit fraction, coverage weight).
+fn shadow_cascade(m: mat4x4f, layer: i32, p: vec3f, n: vec3f, texel: f32, bias: f32) -> vec2f {
     let pp = p + n * texel * 1.5 + sun_dir() * texel * 0.5;
-    let s = g.shadow_mat * vec4f(pp, 1.0);
+    let s = m * vec4f(pp, 1.0);
     let uv = vec2f(s.x * 0.5 + 0.5, 0.5 - s.y * 0.5);
-    if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 || s.z > 1.0) {
-        return 1.0;
+    let e = max(abs(s.x), abs(s.y));
+    if (e > 1.0 || s.z > 1.0 || s.z < 0.0) {
+        return vec2f(1.0, 0.0);
     }
     let dims = vec2f(textureDimensions(t_shadow));
     let ts = 1.0 / dims;
     var sum = 0.0;
-    let z = s.z - 0.0004;
+    let z = s.z - bias;
     for (var j = -2; j <= 2; j++) {
         for (var i = -2; i <= 2; i++) {
             let o = vec2f(f32(i), f32(j)) * ts * 1.1;
-            sum += textureSampleCompareLevel(t_shadow, s_shadow, uv + o, z);
+            sum += textureSampleCompareLevel(t_shadow, s_shadow, uv + o, layer, z);
         }
     }
-    return sum / 25.0;
+    return vec2f(sum / 25.0, 1.0 - smoothstep(0.86, 0.98, e));
+}
+
+fn shadow_at(p: vec3f, n: vec3f) -> f32 {
+    var near = vec2f(1.0, 0.0);
+    if (g.cascade.w > 0.5) {
+        near = shadow_cascade(g.shadow_near, 1, p, n, g.cascade.x, g.cascade.y);
+        if (near.y >= 0.999) {
+            return near.x;
+        }
+    }
+    let wide = shadow_cascade(g.shadow_mat, 0, p, n, g.tunnel2.w, g.cascade.z);
+    let w = select(1.0, wide.x, wide.y > 0.0);
+    return mix(w, near.x, near.y);
 }
 
 fn cloud_shadow(p: vec3f) -> f32 {
     let s = sun_dir();
-    let t = (1700.0 - p.y) / max(s.y, 0.05);
-    let q = p + s * t;
-    let wind = vec2f(8.0, 3.0) * g.cam_pos.w;
-    let uv = (q.xz + wind) * 0.00045;
-    let d = fbm2(uv, 4) + 0.25 * fbm2(uv * 3.1 + 7.0, 2) - 0.12;
-    let cov = g.params.z;
-    return 1.0 - 0.55 * smoothstep(1.0 - cov, 1.0 - cov + 0.3, d);
+    let t = (CLOUD_BASE - p.y) / max(s.y, 0.05);
+    let q = cloud_q((p + s * t).xz);
+    let d = cloud_density_q(q, cloud_cover(), 3);
+    return 1.0 - 0.6 * d;
 }
 
 // ---------------------------------------------------------------- BRDF

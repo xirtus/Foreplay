@@ -17,6 +17,9 @@ pub const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 pub const OUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const SHADOW_SIZE: u32 = 4096;
+/// The views' exposures were set for the old ACES grade; the AgX curve has a
+/// brighter mid-tone, so scale them once here.
+const EXPOSURE_AGX: f32 = 0.80;
 
 /// One camera view.
 #[derive(Clone, Debug)]
@@ -49,6 +52,11 @@ struct Globals {
     dome1: [f32; 4],
     extent: [f32; 4],
     grade: [f32; 4],
+    shadow_near: [[f32; 4]; 4],
+    cascade: [f32; 4],
+    post: [f32; 4],
+    lens: [f32; 4],
+    atmo: [f32; 4],
 }
 
 #[repr(C)]
@@ -103,8 +111,14 @@ pub struct Renderer {
     rock_alb_view: wgpu::TextureView,
     rock_dat_view: wgpu::TextureView,
     sampler_repeat: wgpu::Sampler,
+    /// Both cascades as a depth array (layer 0 wide, layer 1 near).
     shadow_view: wgpu::TextureView,
+    /// Per-layer views: render targets, and layer 0 for the FluidFlux spray.
+    shadow_layers: [wgpu::TextureView; 2],
     dummy_depth_view: wgpu::TextureView,
+    dummy_depth_array: wgpu::TextureView,
+    /// Globals copy whose shadow_mat is the near cascade (near shadow pass only).
+    globals_near: wgpu::Buffer,
     sampler_linear: wgpu::Sampler,
     sampler_clamp: wgpu::Sampler,
     sampler_shadow: wgpu::Sampler,
@@ -119,6 +133,7 @@ pub struct Renderer {
     p_falls: wgpu::RenderPipeline,
     p_mist: wgpu::RenderPipeline,
     p_medium: wgpu::RenderPipeline,
+    p_ao: wgpu::RenderPipeline,
     p_bright: wgpu::RenderPipeline,
     p_blur_h: wgpu::RenderPipeline,
     p_blur_v: wgpu::RenderPipeline,
@@ -142,7 +157,7 @@ fn shader_src(part: &str) -> String {
     let body = match part {
         "scene" => include_str!("shaders/scene.wgsl"),
         "water" => include_str!("shaders/water.wgsl"),
-        _ => include_str!("shaders/post.wgsl"),
+        _ => concat!(include_str!("shaders/post.wgsl"), "\n", include_str!("shaders/grade.wgsl")),
     };
     format!("{common}\n{body}")
 }
@@ -355,7 +370,7 @@ impl Renderer {
         });
         let shadow_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("shadow"),
-            size: wgpu::Extent3d { width: SHADOW_SIZE, height: SHADOW_SIZE, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d { width: SHADOW_SIZE, height: SHADOW_SIZE, depth_or_array_layers: 2 },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -402,6 +417,12 @@ impl Renderer {
             ty: B::Texture { sample_type: wgpu::TextureSampleType::Float { filterable }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
             count: None,
         };
+        let dtex_array = |binding: u32| E {
+            binding,
+            visibility: S::VERTEX_FRAGMENT,
+            ty: B::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false },
+            count: None,
+        };
         let dtex = |binding: u32| E {
             binding,
             visibility: S::VERTEX_FRAGMENT,
@@ -423,7 +444,7 @@ impl Renderer {
                 tex(2, true),
                 tex(3, true),
                 samp(4, wgpu::SamplerBindingType::Filtering),
-                dtex(5),
+                dtex_array(5),
                 samp(6, wgpu::SamplerBindingType::Comparison),
                 tex(7, true),
                 dtex(8),
@@ -435,10 +456,16 @@ impl Renderer {
         });
         let post_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("post bgl"),
-            entries: &[tex(0, true), dtex(1), tex(2, true)],
+            entries: &[tex(0, true), dtex(1), tex(2, true), dtex(3)],
         });
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("globals"),
+            size: std::mem::size_of::<Globals>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let globals_near = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("globals near cascade"),
             size: std::mem::size_of::<Globals>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
@@ -522,6 +549,7 @@ impl Renderer {
         let p_falls = mk("falls", &pl_main, &water_mod, "vs_falls", Some("fs_falls"), &[Some(vlayout())], Some(HDR), Some(blend_premul), Some(depth_rev(false)));
         let p_mist = mk("mist", &pl_main, &water_mod, "vs_mist", Some("fs_mist"), &[Some(vlayout())], Some(HDR), Some(blend_premul), Some(depth_rev(false)));
         let p_medium = mk("medium", &pl_post, &post_mod, "vs_post", Some("fs_medium"), &[], Some(HDR), None, None);
+        let p_ao = mk("gtao contact", &pl_post, &post_mod, "vs_post", Some("fs_ao"), &[], Some(HDR), None, None);
         let p_bright = mk("bright", &pl_post, &post_mod, "vs_post", Some("fs_bright"), &[], Some(HDR), None, None);
         let p_blur_h = mk("blur h", &pl_post, &post_mod, "vs_post", Some("fs_blur_h"), &[], Some(HDR), None, None);
         let p_blur_v = mk("blur v", &pl_post, &post_mod, "vs_post", Some("fs_blur_v"), &[], Some(HDR), None, None);
@@ -605,8 +633,13 @@ impl Renderer {
             rock_alb_view: array_view(&rock_alb_tex),
             rock_dat_view: array_view(&rock_dat_tex),
             sampler_repeat,
-            shadow_view: shadow_tex.create_view(&Default::default()),
+            shadow_view: shadow_tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() }),
+            shadow_layers: [0, 1].map(|l| {
+                shadow_tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2), base_array_layer: l, array_layer_count: Some(1), ..Default::default() })
+            }),
             dummy_depth_view: dummy_depth.create_view(&Default::default()),
+            dummy_depth_array: dummy_depth.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() }),
+            globals_near,
             sampler_linear,
             sampler_clamp,
             sampler_shadow,
@@ -624,6 +657,7 @@ impl Renderer {
             p_falls,
             p_mist,
             p_medium,
+            p_ao,
             p_bright,
             p_blur_h,
             p_blur_v,
@@ -658,12 +692,16 @@ impl Renderer {
     }
 
     fn main_bg(&self, shadow: &wgpu::TextureView, scene: &wgpu::TextureView, scene_depth: &wgpu::TextureView) -> wgpu::BindGroup {
+        self.main_bg_with(&self.globals, shadow, scene, scene_depth)
+    }
+
+    fn main_bg_with(&self, globals: &wgpu::Buffer, shadow: &wgpu::TextureView, scene: &wgpu::TextureView, scene_depth: &wgpu::TextureView) -> wgpu::BindGroup {
         use wgpu::BindingResource as R;
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &self.bgl,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.globals.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: R::TextureView(&self.height_view) },
                 wgpu::BindGroupEntry { binding: 2, resource: R::TextureView(&self.masks_view) },
                 wgpu::BindGroupEntry { binding: 3, resource: R::TextureView(&self.atlas_view) },
@@ -680,7 +718,7 @@ impl Renderer {
         })
     }
 
-    fn post_bg(&self, a: &wgpu::TextureView, d: &wgpu::TextureView, b: &wgpu::TextureView) -> wgpu::BindGroup {
+    fn post_bg(&self, a: &wgpu::TextureView, d: &wgpu::TextureView, b: &wgpu::TextureView, d2: &wgpu::TextureView) -> wgpu::BindGroup {
         use wgpu::BindingResource as R;
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
@@ -689,6 +727,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 0, resource: R::TextureView(a) },
                 wgpu::BindGroupEntry { binding: 1, resource: R::TextureView(d) },
                 wgpu::BindGroupEntry { binding: 2, resource: R::TextureView(b) },
+                wgpu::BindGroupEntry { binding: 3, resource: R::TextureView(d2) },
             ],
         })
     }
@@ -710,6 +749,8 @@ impl Renderer {
         let depth = self.tex2d("depth", iw, ih, DEPTH, usage_rt);
         let scene_c = self.tex2d("scene copy", iw, ih, HDR, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
         let scene_d = self.tex2d("scene depth copy", iw, ih, DEPTH, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::RENDER_ATTACHMENT);
+        let opaque_d = self.tex2d("opaque depth", iw, ih, DEPTH, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
+        let v_opaque_d = opaque_d.create_view(&Default::default());
         let (bw, bh) = ((iw / 4).max(1), (ih / 4).max(1));
         let bloom1 = self.tex2d("bloom1", bw, bh, HDR, usage_rt);
         let bloom2 = self.tex2d("bloom2", bw, bh, HDR, usage_rt);
@@ -732,13 +773,31 @@ impl Renderer {
         let light_view = Mat4::look_at_rh(view.shadow_center + sun * r * 3.0, view.shadow_center, Vec3::Y);
         let light_proj = Mat4::orthographic_rh(-r, r, -r, r, 0.0, r * 6.0);
         let shadow_mat = light_proj * light_view;
+        // near cascade: a tight map in front of the camera (close-ups get
+        // crisp contact-scale shadows; the wide map still covers the island)
+        let fwd = (view.target - view.eye).normalize();
+        let near_r = (r * 0.42).clamp(28.0, 150.0);
+        let t_ground = if fwd.y < -0.01 { (view.eye.y - view.shadow_center.y.max(0.0)) / -fwd.y } else { f32::MAX };
+        let near_center = view.eye + fwd * (near_r * 0.85).min(t_ground.max(near_r * 0.3));
+        // snap to whole texels so the cascade does not swim
+        let near_texel = 2.0 * near_r / SHADOW_SIZE as f32;
+        let near_back = (near_r * 3.0).max(450.0);
+        let near_view = Mat4::look_at_rh(near_center + sun * near_back, near_center, Vec3::Y);
+        let nc = near_view.transform_point3(near_center);
+        let snap = Vec3::new((nc.x / near_texel).round() * near_texel - nc.x, (nc.y / near_texel).round() * near_texel - nc.y, 0.0);
+        let near_view = Mat4::from_translation(snap) * near_view;
+        let near_proj = Mat4::orthographic_rh(-near_r, near_r, -near_r, near_r, 0.0, near_back + near_r * 3.0);
+        let shadow_near = near_proj * near_view;
+        // the near map only pays off when it is much finer than the wide one
+        // and only when it lands near the ground (aerials keep the wide map)
+        let near_on = near_r < r * 0.75 && near_center.y - view.shadow_center.y.max(0.0) < near_r * 0.8 && std::env::var("POST_NO_NEAR").is_err();
         let g = Globals {
             view_proj: vp.to_cols_array_2d(),
             inv_view_proj: vp.inverse().to_cols_array_2d(),
             shadow_mat: shadow_mat.to_cols_array_2d(),
             cam_pos: view.eye.extend(view.time).to_array(),
             sun_dir: sun.extend(5.2).to_array(),
-            sun_color: [1.0, 0.93, 0.83, view.exposure],
+            sun_color: [1.0, 0.93, 0.83, view.exposure * EXPOSURE_AGX],
             screen: [iw as f32, ih as f32, 1.0 / iw as f32, 1.0 / ih as f32],
             params: [near, 0.00006, 0.42, 1.0],
             tunnel: self.tunnel,
@@ -746,17 +805,26 @@ impl Renderer {
             dome0: self.domes[0],
             dome1: self.domes[1],
             extent: [EXT_X, EXT_Z, CELL, 0.0],
-            grade: [1.08, 1.06, 1.0, 0.22],
+            grade: [1.2, 1.1, 0.5, 0.0],
+            shadow_near: shadow_near.to_cols_array_2d(),
+            // depth bias in NDC: ~2.5 texels of the near map, wide map as before
+            cascade: [near_texel, near_texel * 2.5 / (near_back + near_r * 3.0), 0.0004, if near_on { 1.0 } else { 0.0 }],
+            post: if std::env::var("POST_NO_AO").is_ok() { [0.0, 0.0, 0.0, 0.55] } else { [1.0, 1.0, 0.35, 0.55] },
+            lens: [0.0012, 0.14, 0.006, 0.13],
+            atmo: [0.00008, 0.000055, -0.03, 0.05],
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
+        let g_near = Globals { shadow_mat: shadow_near.to_cols_array_2d(), ..g };
+        self.queue.write_buffer(&self.globals_near, 0, bytemuck::bytes_of(&g_near));
 
         // ---- per-view instance culling
-        let fwd = (view.target - view.eye).normalize();
         let cos_half = ((view.fov_deg.to_radians() * 0.5).tan() * (1.0 + aspect * aspect).sqrt()).atan().cos();
         let mut inst_bufs: Vec<(usize, wgpu::Buffer, u32, wgpu::Buffer, u32)> = Vec::new();
+        let mut near_bufs: Vec<(usize, wgpu::Buffer, u32)> = Vec::new();
         for (k, s) in self.sets.iter().enumerate() {
             let mut vis: Vec<InstanceRaw> = Vec::new();
             let mut shadow: Vec<InstanceRaw> = Vec::new();
+            let mut near: Vec<InstanceRaw> = Vec::new();
             for inst in &s.instances {
                 let rad = s.radius * inst.scale.max_element();
                 let d = inst.pos - view.eye;
@@ -769,21 +837,32 @@ impl Renderer {
                 if s.casts_shadow && Vec2::new(inst.pos.x - view.shadow_center.x, inst.pos.z - view.shadow_center.z).length() < r + rad && dist < s.max_dist.min(r * 2.5) {
                     shadow.push(raw);
                 }
+                if near_on && s.casts_shadow && dist < s.max_dist + rad {
+                    let q = shadow_near.project_point3(inst.pos);
+                    let m = 1.0 + rad / near_r;
+                    if q.x.abs() < m && q.y.abs() < m && q.z < 1.0 + rad / near_back {
+                        near.push(raw);
+                    }
+                }
             }
             let mk = |v: &Vec<InstanceRaw>| {
                 let data: &[InstanceRaw] = if v.is_empty() { std::slice::from_ref(&IDENT) } else { v };
                 self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(data), usage: wgpu::BufferUsages::VERTEX })
             };
             inst_bufs.push((k, mk(&vis), vis.len() as u32, mk(&shadow), shadow.len() as u32));
+            if !near.is_empty() {
+                near_bufs.push((k, mk(&near), near.len() as u32));
+            }
         }
 
         let falls_frame = self.falls_fx.as_ref().map(|fx| {
             let t = std::time::Instant::now();
-            let ff = fx.prepare(&self.device, &self.queue, viewm, view.fov_deg, view.eye, view.time, iw, ih, near, &v_depth, (&self.shadow_view, &self.sampler_shadow, shadow_mat));
+            let ff = fx.prepare(&self.device, &self.queue, viewm, view.fov_deg, view.eye, view.time, iw, ih, near, &v_depth, (&self.shadow_layers[0], &self.sampler_shadow, shadow_mat));
             eprintln!("[render] falls fx prepare {:?}", t.elapsed());
             (fx, ff)
         });
-        let bg_shadowpass = self.main_bg(&self.dummy_depth_view, &v_scene_c, &v_scene_d);
+        let bg_shadowpass = self.main_bg(&self.dummy_depth_array, &v_scene_c, &v_scene_d);
+        let bg_shadow_near = self.main_bg_with(&self.globals_near, &self.dummy_depth_array, &v_scene_c, &v_scene_d);
         let bg_main = self.main_bg(&self.shadow_view, &v_scene_c, &v_scene_d);
         let mut enc = self.device.create_command_encoder(&Default::default());
         // ---- shadow
@@ -792,7 +871,7 @@ impl Renderer {
                 label: Some("shadow"),
                 color_attachments: &[],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.shadow_view,
+                    view: &self.shadow_layers[0],
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
                     stencil_ops: None,
                 }),
@@ -809,6 +888,33 @@ impl Renderer {
             }
             for (k, _, _, buf, n) in &inst_bufs {
                 if *n > 0 {
+                    draw(&mut rp, &self.sets[*k].mesh, buf, *n);
+                }
+            }
+        }
+        // ---- near shadow cascade
+        {
+            let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("shadow near"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.shadow_layers[1],
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            if near_on {
+                rp.set_bind_group(0, &bg_shadow_near, &[]);
+                rp.set_pipeline(&self.p_terrain_shadow);
+                rp.set_vertex_buffer(0, self.terrain.vb.slice(..));
+                rp.set_index_buffer(self.terrain.ib.slice(..), wgpu::IndexFormat::Uint32);
+                rp.draw_indexed(0..self.terrain.count, 0, 0..1);
+                rp.set_pipeline(&self.p_object_shadow);
+                for m in &self.statics {
+                    draw(&mut rp, m, &self.identity_inst, 1);
+                }
+                for (k, buf, n) in &near_bufs {
                     draw(&mut rp, &self.sets[*k].mesh, buf, *n);
                 }
             }
@@ -849,6 +955,7 @@ impl Renderer {
         }
         copy_tex(&mut enc, &hdr, &scene_c, iw, ih);
         copy_tex(&mut enc, &depth, &scene_d, iw, ih);
+        copy_tex(&mut enc, &depth, &opaque_d, iw, ih);
         // ---- glass, falls, mist
         {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -936,19 +1043,22 @@ impl Renderer {
             }
             fx.encode_spray(ff, &self.device, &self.queue, &mut enc, &v_hdr);
         }
-        // ---- medium -> hdr2
+        // ---- Hyper GTAO/SSGI + contact shadows: hdr -> hdr2
         let dummy_b = &v_b2;
-        let bg_med = self.post_bg(&v_hdr, &v_depth, dummy_b);
-        fullscreen(&mut enc, &v_hdr2, &self.p_medium, &bg_main, &bg_med);
+        let bg_ao = self.post_bg(&v_hdr, &v_depth, dummy_b, &v_opaque_d);
+        fullscreen(&mut enc, &v_hdr2, &self.p_ao, &bg_main, &bg_ao);
+        // ---- underwater medium: hdr2 -> hdr
+        let bg_med = self.post_bg(&v_hdr2, &v_depth, dummy_b, &self.dummy_depth_view);
+        fullscreen(&mut enc, &v_hdr, &self.p_medium, &bg_main, &bg_med);
         // ---- bloom
-        let bg_br = self.post_bg(&v_hdr2, &self.dummy_depth_view, dummy_b);
+        let bg_br = self.post_bg(&v_hdr, &self.dummy_depth_view, dummy_b, &self.dummy_depth_view);
         fullscreen(&mut enc, &v_b1, &self.p_bright, &bg_main, &bg_br);
-        let bg_h = self.post_bg(&v_b1, &self.dummy_depth_view, &v_hdr);
+        let bg_h = self.post_bg(&v_b1, &self.dummy_depth_view, &v_hdr2, &self.dummy_depth_view);
         fullscreen(&mut enc, &v_b2, &self.p_blur_h, &bg_main, &bg_h);
-        let bg_v = self.post_bg(&v_b2, &self.dummy_depth_view, &v_hdr);
+        let bg_v = self.post_bg(&v_b2, &self.dummy_depth_view, &v_hdr2, &self.dummy_depth_view);
         fullscreen(&mut enc, &v_b1, &self.p_blur_v, &bg_main, &bg_v);
-        // ---- final
-        let bg_f = self.post_bg(&v_hdr2, &self.dummy_depth_view, &v_b1);
+        // ---- Fernbank grade (AgX, CAS, aerial perspective, god rays, lens)
+        let bg_f = self.post_bg(&v_hdr, &v_depth, &v_b1, &self.dummy_depth_view);
         let _ = (ow, oh);
         fullscreen(&mut enc, out_view, &self.p_final, &bg_main, &bg_f);
         self.queue.submit([enc.finish()]);
