@@ -4,7 +4,9 @@
 //! and 124 triangles, computing bounding spheres and normal cones for hierarchical
 //! frustum and backface cluster culling.
 
-use bevy_math::Vec3;
+use std::collections::BTreeMap;
+
+use bevy_math::{Mat4, Vec3, Vec4};
 use crate::pipeline::Frustum;
 
 /// Maximum unique vertices per meshlet (DirectX 12 / Vulkan Mesh Shader hardware constraint).
@@ -51,14 +53,44 @@ impl Default for Meshlet {
     }
 }
 
-/// Partition indexed triangle geometry into hardware-ready meshlet clusters.
+mod cluster;
+mod lod;
+#[cfg(test)]
+mod topology_tests;
+
+/// Cluster triangles by shared edges and spatial locality. The order of whole
+/// triangles may change. Use [`pack_meshlet_indices`] with indirect draws, or
+/// [`build_meshlets_ordered`] to keep an existing index buffer.
+///
+/// Empty position buffers produce no meshlets. Trailing incomplete triangles
+/// are ignored. Every complete triangle must reference valid vertices.
+#[must_use]
+pub fn build_meshlets(positions: &[[f32; 3]], indices: &[u32]) -> Vec<Meshlet> {
+    cluster::cluster(positions, indices, None)
+}
+
+/// Reconstruct the global index buffer addressed by [`pack_gpu_meshlets`].
+#[must_use]
+pub fn pack_meshlet_indices(meshlets: &[Meshlet]) -> Vec<u32> {
+    let count: usize = meshlets.iter().map(|m| m.triangles.len()).sum();
+    let mut indices = Vec::with_capacity(count * 3);
+    for meshlet in meshlets {
+        for triangle in &meshlet.triangles {
+            indices.extend(triangle.map(|v| meshlet.vertices[v as usize]));
+        }
+    }
+    indices
+}
+
+/// Partition indexed geometry while retaining the original draw order.
+/// Uses the same input conventions as [`build_meshlets`].
 ///
 /// Guaranteed invariants:
 /// - `meshlet.vertices.len() <= 64`
 /// - `meshlet.triangles.len() <= 124`
 /// - Every input triangle is preserved.
 #[must_use]
-pub fn build_meshlets(positions: &[[f32; 3]], indices: &[u32]) -> Vec<Meshlet> {
+pub fn build_meshlets_ordered(positions: &[[f32; 3]], indices: &[u32]) -> Vec<Meshlet> {
     if positions.is_empty() || indices.len() < 3 {
         return Vec::new();
     }
@@ -66,35 +98,14 @@ pub fn build_meshlets(positions: &[[f32; 3]], indices: &[u32]) -> Vec<Meshlet> {
     let mut meshlets = Vec::new();
     let mut current = Meshlet::new();
 
-    let tri_count = indices.len() / 3;
-    for t in 0..tri_count {
-        let i0 = indices[t * 3];
-        let i1 = indices[t * 3 + 1];
-        let i2 = indices[t * 3 + 2];
-
-        // Check how many new vertices this triangle would introduce
-        let has0 = current.vertices.contains(&i0);
-        let has1 = current.vertices.contains(&i1);
-        let has2 = current.vertices.contains(&i2);
-
-        let new_verts = (!has0 as usize) + (!has1 as usize) + (!has2 as usize);
-
-        // If adding this triangle exceeds max vertices or max triangles, finalize current meshlet
-        if (current.vertices.len() + new_verts > MAX_MESHLET_VERTICES
-            || current.triangles.len() >= MAX_MESHLET_TRIANGLES)
-            && !current.triangles.is_empty()
-        {
+    for &[a, b, c] in indices.as_chunks::<3>().0 {
+        let triangle = [a, b, c];
+        if !try_add_triangle(&mut current, triangle) {
             finalize_meshlet_bounds(&mut current, positions);
-            meshlets.push(current);
-            current = Meshlet::new();
+            meshlets.push(std::mem::take(&mut current));
+            let added = try_add_triangle(&mut current, triangle);
+            debug_assert!(added, "a single triangle fits in an empty meshlet");
         }
-
-        // Add vertices and get local indices
-        let l0 = add_or_get_vertex(&mut current.vertices, i0);
-        let l1 = add_or_get_vertex(&mut current.vertices, i1);
-        let l2 = add_or_get_vertex(&mut current.vertices, i2);
-
-        current.triangles.push([l0, l1, l2]);
     }
 
     if !current.triangles.is_empty() {
@@ -105,14 +116,37 @@ pub fn build_meshlets(positions: &[[f32; 3]], indices: &[u32]) -> Vec<Meshlet> {
     meshlets
 }
 
-fn add_or_get_vertex(verts: &mut Vec<u32>, v: u32) -> u8 {
-    if let Some(pos) = verts.iter().position(|&x| x == v) {
-        pos as u8
-    } else {
-        let idx = verts.len() as u8;
-        verts.push(v);
-        idx
+/// Resolve local indices once and commit the triangle only if it fits.
+fn try_add_triangle(meshlet: &mut Meshlet, triangle: [u32; 3]) -> bool {
+    if meshlet.triangles.len() == MAX_MESHLET_TRIANGLES {
+        return false;
     }
+
+    let vertex_count = meshlet.vertices.len();
+    let mut new_vertices = [0; 3];
+    let mut new_count = 0;
+    let local = triangle.map(|vertex| {
+        if let Some(index) = meshlet.vertices.iter().position(|&entry| entry == vertex) {
+            return index as u8;
+        }
+        if let Some(index) = new_vertices[..new_count]
+            .iter()
+            .position(|&entry| entry == vertex)
+        {
+            return (vertex_count + index) as u8;
+        }
+        let index = vertex_count + new_count;
+        new_vertices[new_count] = vertex;
+        new_count += 1;
+        index as u8
+    });
+    if vertex_count + new_count > MAX_MESHLET_VERTICES {
+        return false;
+    }
+
+    meshlet.vertices.extend_from_slice(&new_vertices[..new_count]);
+    meshlet.triangles.push(local);
+    true
 }
 
 /// Compute bounding sphere and normal cone for a meshlet cluster.
@@ -141,7 +175,8 @@ fn finalize_meshlet_bounds(meshlet: &mut Meshlet, positions: &[[f32; 3]]) {
 
     // 2. Normal cone: average triangle normals
     let mut avg_normal = Vec3::ZERO;
-    let mut face_normals = Vec::with_capacity(meshlet.triangles.len());
+    let mut face_normals = [Vec3::ZERO; MAX_MESHLET_TRIANGLES];
+    let mut face_count = 0;
 
     for tri in &meshlet.triangles {
         let vi0 = meshlet.vertices[tri[0] as usize] as usize;
@@ -157,7 +192,8 @@ fn finalize_meshlet_bounds(meshlet: &mut Meshlet, positions: &[[f32; 3]]) {
         let fnorm = e1.cross(e2).normalize_or_zero();
         if fnorm.length_squared() > 1e-6 {
             avg_normal += fnorm;
-            face_normals.push(fnorm);
+            face_normals[face_count] = fnorm;
+            face_count += 1;
         }
     }
 
@@ -165,7 +201,7 @@ fn finalize_meshlet_bounds(meshlet: &mut Meshlet, positions: &[[f32; 3]]) {
     if avg_len > 1e-6 {
         meshlet.axis = avg_normal / avg_len;
         let mut min_dot = 1.0_f32;
-        for fnorm in &face_normals {
+        for fnorm in &face_normals[..face_count] {
             min_dot = min_dot.min(meshlet.axis.dot(*fnorm));
         }
         meshlet.cutoff = min_dot.clamp(-1.0, 1.0);
@@ -173,6 +209,18 @@ fn finalize_meshlet_bounds(meshlet: &mut Meshlet, positions: &[[f32; 3]]) {
         meshlet.axis = Vec3::Y;
         meshlet.cutoff = -1.0; // omnidirectional
     }
+}
+
+/// Mirrors meshopt_Bounds sphere-based cone test (src/meshoptimizer.h).
+/// Our cutoff is cos(half-angle). Account for both the cone spread and the
+/// possible position of a face within the sphere. Leave a small allowance for
+/// round-off when the cosine of a narrow cone rounds to one.
+pub(crate) fn cone_backfacing(to_camera: Vec3, radius: f32, axis: Vec3, cutoff: f32) -> bool {
+    if cutoff <= 0.0 {
+        return false;
+    }
+    let sin_cutoff = (1.0 - cutoff * cutoff).max(0.0).sqrt();
+    to_camera.dot(axis) < -(sin_cutoff + 0.001) * to_camera.length() - radius
 }
 
 /// Cull meshlets using frustum sphere tests and backface normal cone rejection.
@@ -195,22 +243,8 @@ pub fn cull_meshlets(meshlets: &[Meshlet], frustum: &Frustum, camera_pos: Vec3) 
             continue;
         }
 
-        // 2. Backface cluster culling using normal cone
-        // If all face normals in the cluster point away from the camera, cull the entire cluster!
-        if m.cutoff > 0.0 {
-            let to_cam = camera_pos - m.center;
-            let dist = to_cam.length();
-            if dist > m.radius {
-                let to_cam_dir = to_cam / dist;
-                // If dot product with cone axis is less than -sin(angle) * (r/d) - cutoff:
-                // Conservatively: if to_cam_dir.dot(axis) + (m.radius / dist) < -sqrt(1 - cutoff^2):
-                let sin_cutoff = (1.0 - m.cutoff * m.cutoff).max(0.0).sqrt();
-                let backface_threshold = -sin_cutoff * (m.radius / dist) - 0.01;
-                if to_cam_dir.dot(m.axis) < backface_threshold && to_cam_dir.dot(m.axis) < 0.0 {
-                    // Cluster is backfacing camera
-                    continue;
-                }
-            }
+        if cone_backfacing(camera_pos - m.center, m.radius, m.axis, m.cutoff) {
+            continue;
         }
 
         visible.push(i);
@@ -313,15 +347,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let cutoff = m.cone.w;
     if (cutoff > 0.0) {
         let to_cam = u_cull.camera_and_count.xyz - center;
-        let dist = length(to_cam);
-        if (dist > radius) {
-            let to_cam_dir = to_cam / dist;
-            let sin_cutoff = sqrt(max(1.0 - cutoff * cutoff, 0.0));
-            let threshold = -sin_cutoff * (radius / dist) - 0.01;
-            let ndot = dot(to_cam_dir, m.cone.xyz);
-            if (ndot < threshold && ndot < 0.0) {
-                return;
-            }
+        let sin_cutoff = sqrt(max(1.0 - cutoff * cutoff, 0.0));
+        let threshold = -(sin_cutoff + 0.001) * length(to_cam) - radius;
+        if (dot(to_cam, m.cone.xyz) < threshold) {
+            return;
         }
     }
 
@@ -338,6 +367,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 "#;
 
 /// Convert CPU `Meshlet` clusters into GPU-aligned `GpuMeshletBounds`.
+/// Offsets address the index buffer returned by [`pack_meshlet_indices`].
 #[must_use]
 pub fn pack_gpu_meshlets(meshlets: &[Meshlet]) -> Vec<GpuMeshletBounds> {
     let mut packed = Vec::with_capacity(meshlets.len());
@@ -373,12 +403,11 @@ impl GpuMeshletCuller {
         }
 
         let packed = pack_gpu_meshlets(meshlets);
-        if let (Some(device), Some(queue)) = (device_wrap.device(), device_wrap.queue()) {
-            if let Some(draws) =
+        if let (Some(device), Some(queue)) = (device_wrap.device(), device_wrap.queue())
+            && let Some(draws) =
                 Self::dispatch_wgpu_cull(device, queue, &packed, frustum, camera_pos)
-            {
-                return (draws, true);
-            }
+        {
+            return (draws, true);
         }
 
         // Deterministic CPU fallback matching GPU shader math
@@ -536,6 +565,811 @@ impl GpuMeshletCuller {
     }
 }
 
+// ============================================================================
+// Rust-Native Nanite: Hierarchical Meshlet LOD DAG (`MPL-2.0`)
+// ============================================================================
+
+/// Default number of meshlet clusters packed into a single demand-paged `.fpck` page.
+pub const CLUSTERS_PER_PAGE: usize = 16;
+
+/// A single node in the hierarchical Nanite [`MeshletDag`].
+///
+/// Enforces the strict crack-free Nanite LOD cut invariant:
+/// `parent_error >= lod_error` and for every parent node `P`,
+/// `P.lod_error >= max(child.lod_error for child in P.children)`.
+#[derive(Clone, PartialEq, Debug)]
+pub struct MeshletClusterNode {
+    /// Unique cluster node identifier (index in `MeshletDag::nodes`).
+    pub id: u32,
+    /// Hierarchy level (`0` = finest leaf meshlet, increasing toward coarse root).
+    pub lod_level: u8,
+    /// Cluster geometry, bounding sphere, and normal cone.
+    pub meshlet: Meshlet,
+    /// Axis-aligned bounding box minimum corner in object space.
+    pub bounds_min: Vec3,
+    /// Axis-aligned bounding box maximum corner in object space.
+    pub bounds_max: Vec3,
+    /// Geometric simplification error of this cluster in object-space units (`0.0` for leaves).
+    pub lod_error: f32,
+    /// Shared error of this node's parent group (`f32::INFINITY` for root nodes).
+    pub parent_error: f32,
+    /// Shared bounding sphere center of the parent group (for crack-free sibling cut evaluation).
+    pub parent_bounds_center: Vec3,
+    /// Shared bounding sphere radius of the parent group.
+    pub parent_bounds_radius: f32,
+    /// Child cluster IDs (empty for LOD 0 leaves).
+    pub children: Vec<u32>,
+    /// Parent cluster ID (`None` for root nodes).
+    pub parent: Option<u32>,
+    /// Streaming `.fpck` page index owning this cluster.
+    pub page_id: u32,
+}
+
+/// Multi-level hierarchical Nanite meshlet LOD DAG.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct MeshletDag {
+    /// All cluster nodes across all LOD levels, indexed by `MeshletClusterNode::id`.
+    pub nodes: Vec<MeshletClusterNode>,
+    /// Root cluster IDs at the coarsest LOD level.
+    pub roots: Vec<u32>,
+    /// Highest LOD level present in the DAG.
+    pub max_lod_level: u8,
+    /// Number of `.fpck` streaming pages spanned by this DAG.
+    pub total_pages: u32,
+}
+
+impl MeshletDag {
+    fn projection_scale(fov_y: f32, viewport_height: f32) -> f32 {
+        let half_fov = (fov_y * 0.5).clamp(1e-3, std::f32::consts::FRAC_PI_2 - 1e-3);
+        viewport_height.max(1.0) / (2.0 * half_fov.tan())
+    }
+
+    /// Project an object-space geometric error onto screen pixels for a perspective viewport.
+    #[must_use]
+    pub fn projected_error_px(
+        error: f32,
+        bounds_center: Vec3,
+        bounds_radius: f32,
+        camera_pos: Vec3,
+        fov_y: f32,
+        viewport_height: f32,
+    ) -> f32 {
+        Self::project_error(
+            error,
+            bounds_center,
+            bounds_radius,
+            camera_pos,
+            Self::projection_scale(fov_y, viewport_height),
+        )
+    }
+
+    fn project_error(
+        error: f32,
+        bounds_center: Vec3,
+        bounds_radius: f32,
+        camera_pos: Vec3,
+        proj_scale: f32,
+    ) -> f32 {
+        if !error.is_finite() {
+            return f32::INFINITY;
+        }
+        if error <= 0.0 {
+            return 0.0;
+        }
+        let dist = (camera_pos.distance(bounds_center) - bounds_radius).max(1e-4);
+        (error / dist) * proj_scale
+    }
+
+    /// Select a crack-free LOD cluster cut whose projected screen-space error is
+    /// within `error_threshold_px` (in pixels).
+    ///
+    /// Performs top-down DAG traversal from `self.roots`: a node is selected if it is
+    /// a leaf or its projected geometric error is `<= error_threshold_px`; otherwise
+    /// traversal refines into its children. Crack-free transitions rely on the
+    /// builder preserving every patch boundary, even across different LODs.
+    #[must_use]
+    pub fn select_lod_cut(
+        &self,
+        camera_pos: Vec3,
+        fov_y: f32,
+        viewport_height: f32,
+        error_threshold_px: f32,
+    ) -> Vec<u32> {
+        if self.nodes.is_empty() || self.roots.is_empty() {
+            return Vec::new();
+        }
+
+        let threshold = error_threshold_px.max(0.0);
+        let scale = Self::projection_scale(fov_y, viewport_height);
+        let mut selected = Vec::with_capacity(self.roots.len());
+        let mut stack: Vec<u32> = self.roots.iter().copied().rev().collect();
+
+        while let Some(node_id) = stack.pop() {
+            let Some(node) = self.nodes.get(node_id as usize) else {
+                continue;
+            };
+            if node.children.is_empty() {
+                selected.push(node.id);
+                continue;
+            }
+            let err_px = Self::project_error(
+                node.lod_error,
+                node.meshlet.center,
+                node.meshlet.radius,
+                camera_pos,
+                scale,
+            );
+            if err_px <= threshold {
+                selected.push(node.id);
+            } else {
+                for &child_id in node.children.iter().rev() {
+                    stack.push(child_id);
+                }
+            }
+        }
+
+        selected
+    }
+
+    /// Verify the strict Nanite monotonic error invariant across every parent-child edge:
+    /// `parent.lod_error >= child.lod_error` and `child.parent_error == parent.lod_error`.
+    #[must_use]
+    pub fn verify_monotonic_error_invariant(&self) -> bool {
+        for node in &self.nodes {
+            if let Some(parent_id) = node.parent {
+                let Some(parent) = self.nodes.get(parent_id as usize) else {
+                    return false;
+                };
+                if parent.lod_error < node.lod_error {
+                    return false;
+                }
+                if (node.parent_error - parent.lod_error).abs() > 1e-6 {
+                    return false;
+                }
+                if parent.lod_level <= node.lod_level {
+                    return false;
+                }
+            } else if !node.parent_error.is_infinite() {
+                return false;
+            }
+
+            let max_child_err = node
+                .children
+                .iter()
+                .filter_map(|&cid| self.nodes.get(cid as usize))
+                .map(|c| c.lod_error)
+                .fold(0.0_f32, f32::max);
+            if node.lod_error < max_child_err {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// Build a hierarchy over [`build_meshlets`]. Parent patches preserve all
+/// boundary edges by index. Split-index seams are never welded. The hierarchy
+/// may have multiple roots if further merging would exceed the hardware limits.
+#[must_use]
+pub fn build_meshlet_dag(positions: &[[f32; 3]], indices: &[u32]) -> MeshletDag {
+    build_meshlet_dag_with_locks(positions, indices, &[])
+}
+
+/// Additional immutable vertices for shared-index features such as material
+/// boundaries. Mark both endpoints of every edge that must survive all cuts.
+///
+/// # Panics
+/// The mask must be empty or have one entry per position. Triangle input
+/// follows the same conventions as [`build_meshlets`].
+#[must_use]
+pub fn build_meshlet_dag_with_locks(
+    positions: &[[f32; 3]],
+    indices: &[u32],
+    locked_vertices: &[bool],
+) -> MeshletDag {
+    assert!(locked_vertices.is_empty() || locked_vertices.len() == positions.len());
+    let mut topology = cluster::Topology {
+        locked: if locked_vertices.is_empty() {
+            vec![false; positions.len()]
+        } else {
+            locked_vertices.to_vec()
+        },
+        shared: Vec::new(),
+    };
+    let leaves = cluster::cluster(positions, indices, Some(&mut topology));
+    if leaves.is_empty() {
+        return MeshletDag::default();
+    }
+
+    let mut nodes: Vec<MeshletClusterNode> = Vec::with_capacity(leaves.len() * 2);
+
+    // LOD 0: leaf clusters from `build_meshlets`
+    for meshlet in leaves {
+        let (bounds_min, bounds_max) = compute_meshlet_aabb(&meshlet, positions);
+        let id = nodes.len() as u32;
+        let center = meshlet.center;
+        let radius = meshlet.radius;
+        nodes.push(MeshletClusterNode {
+            id,
+            lod_level: 0,
+            meshlet,
+            bounds_min,
+            bounds_max,
+            lod_error: 0.0,
+            parent_error: f32::INFINITY,
+            parent_bounds_center: center,
+            parent_bounds_radius: radius,
+            children: Vec::new(),
+            parent: None,
+            page_id: (id as usize / CLUSTERS_PER_PAGE) as u32,
+        });
+    }
+
+    lod::hierarchy(nodes, positions, topology)
+}
+
+fn compute_meshlet_aabb(meshlet: &Meshlet, positions: &[[f32; 3]]) -> (Vec3, Vec3) {
+    if meshlet.vertices.is_empty() {
+        return (meshlet.center, meshlet.center);
+    }
+    let mut bmin = Vec3::splat(f32::INFINITY);
+    let mut bmax = Vec3::splat(f32::NEG_INFINITY);
+    for &vi in &meshlet.vertices {
+        let p = Vec3::from_array(positions[vi as usize]);
+        bmin = bmin.min(p);
+        bmax = bmax.max(p);
+    }
+    (bmin, bmax)
+}
+
+fn expand_bits_10(v: u32) -> u32 {
+    let mut x = v & 0x3FF;
+    x = (x | (x << 16)) & 0x0300_00FF;
+    x = (x | (x << 8)) & 0x0300_F00F;
+    x = (x | (x << 4)) & 0x030C_30C3;
+    x = (x | (x << 2)) & 0x0924_9249;
+    x
+}
+
+fn morton3d_u30(norm: Vec3) -> u32 {
+    let x = (norm.x.clamp(0.0, 1.0) * 1023.0) as u32;
+    let y = (norm.y.clamp(0.0, 1.0) * 1023.0) as u32;
+    let z = (norm.z.clamp(0.0, 1.0) * 1023.0) as u32;
+    (expand_bits_10(x) << 2) | (expand_bits_10(y) << 1) | expand_bits_10(z)
+}
+
+// ============================================================================
+// Two-Pass Hi-Z Occlusion Culler (`HiZPyramid`, `cull_hiz_two_pass`)
+// ============================================================================
+
+/// Hierarchical Z-buffer mip pyramid for conservative screen-space occlusion culling.
+///
+/// Uses standard Vulkan/wgpu `[0.0, 1.0]` depth (`0.0` = near, `1.0` = far), so each
+/// coarse mip stores the conservative **maximum** depth over its child texels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HiZPyramid {
+    base_width: u32,
+    base_height: u32,
+    mip_dims: Vec<(u32, u32)>,
+    mips: Vec<Vec<f32>>,
+}
+
+impl HiZPyramid {
+    /// Build a full conservative MAX-depth Hi-Z mip pyramid from a linear `[0.0, 1.0]`
+    /// depth buffer of size `width * height`.
+    #[must_use]
+    pub fn build_from_depth(depth_buffer: &[f32], width: u32, height: u32) -> Self {
+        let w = width.max(1);
+        let h = height.max(1);
+        let total = (w as usize) * (h as usize);
+        let mut mip0 = vec![1.0_f32; total];
+        let copy_len = depth_buffer.len().min(total);
+        for (dst, &src) in mip0[..copy_len].iter_mut().zip(&depth_buffer[..copy_len]) {
+            *dst = src.clamp(0.0, 1.0);
+        }
+
+        let mut mip_dims = vec![(w, h)];
+        let mut mips = vec![mip0];
+
+        let mut cur_w = w;
+        let mut cur_h = h;
+        while cur_w > 1 || cur_h > 1 {
+            let next_w = cur_w.div_ceil(2);
+            let next_h = cur_h.div_ceil(2);
+            let prev = mips.last().expect("at least mip 0 exists");
+            let mut next = vec![0.0_f32; (next_w as usize) * (next_h as usize)];
+
+            for y in 0..next_h {
+                let sy0 = y * 2;
+                let sy1 = (sy0 + 1).min(cur_h - 1);
+                // Conservative extra texel coverage for odd parent dimensions
+                let sy2 = if cur_h > 2 && cur_h % 2 == 1 && y + 1 == next_h {
+                    cur_h - 1
+                } else {
+                    sy1
+                };
+                for x in 0..next_w {
+                    let sx0 = x * 2;
+                    let sx1 = (sx0 + 1).min(cur_w - 1);
+                    let sx2 = if cur_w > 2 && cur_w % 2 == 1 && x + 1 == next_w {
+                        cur_w - 1
+                    } else {
+                        sx1
+                    };
+                    let mut max_d = 0.0_f32;
+                    for sy in [sy0, sy1, sy2] {
+                        let row = (sy as usize) * (cur_w as usize);
+                        for sx in [sx0, sx1, sx2] {
+                            max_d = max_d.max(prev[row + (sx as usize)]);
+                        }
+                    }
+                    next[(y as usize) * (next_w as usize) + (x as usize)] = max_d;
+                }
+            }
+
+            mip_dims.push((next_w, next_h));
+            mips.push(next);
+            cur_w = next_w;
+            cur_h = next_h;
+        }
+
+        Self {
+            base_width: w,
+            base_height: h,
+            mip_dims,
+            mips,
+        }
+    }
+
+    /// Number of mip levels in the pyramid.
+    #[must_use]
+    pub fn mip_count(&self) -> usize {
+        self.mips.len()
+    }
+
+    /// Dimensions `(width, height)` of mip `level`.
+    #[must_use]
+    pub fn mip_dimensions(&self, level: usize) -> Option<(u32, u32)> {
+        self.mip_dims.get(level).copied()
+    }
+
+    /// Read a texel from a specific mip level.
+    #[must_use]
+    pub fn sample_mip(&self, level: usize, x: u32, y: u32) -> f32 {
+        let Some(&(w, h)) = self.mip_dims.get(level) else {
+            return 1.0;
+        };
+        let cx = x.min(w - 1) as usize;
+        let cy = y.min(h - 1) as usize;
+        self.mips[level][cy * (w as usize) + cx]
+    }
+
+    /// Conservatively sample the maximum depth across an inclusive pixel rectangle
+    /// `[min_x..=max_x] x [min_y..=max_y]` using the appropriate Hi-Z mip level.
+    #[must_use]
+    pub fn sample_rect_max_depth(&self, min_x: u32, min_y: u32, max_x: u32, max_y: u32) -> f32 {
+        let x0 = min_x.min(self.base_width - 1);
+        let y0 = min_y.min(self.base_height - 1);
+        let x1 = max_x.clamp(x0, self.base_width - 1);
+        let y1 = max_y.clamp(y0, self.base_height - 1);
+
+        let rect_span = (x1 - x0 + 1).max(y1 - y0 + 1);
+        let mut mip = (32 - rect_span.saturating_sub(1).leading_zeros()) as usize;
+        mip = mip.min(self.mips.len().saturating_sub(1));
+
+        let (mw, mh) = self.mip_dims[mip];
+        let mx0 = (x0 >> mip).min(mw - 1);
+        let my0 = (y0 >> mip).min(mh - 1);
+        let mx1 = (x1 >> mip).min(mw - 1);
+        let my1 = (y1 >> mip).min(mh - 1);
+
+        let mut max_depth = 0.0_f32;
+        for my in my0..=my1 {
+            for mx in mx0..=mx1 {
+                max_depth = max_depth.max(self.sample_mip(mip, mx, my));
+            }
+        }
+        max_depth
+    }
+
+    /// Conservatively test whether an axis-aligned bounding box is fully occluded
+    /// behind the Hi-Z depth pyramid when projected by `view_proj`.
+    #[must_use]
+    pub fn is_aabb_occluded(&self, bounds_min: Vec3, bounds_max: Vec3, view_proj: Mat4) -> bool {
+        let corners = [
+            Vec3::new(bounds_min.x, bounds_min.y, bounds_min.z),
+            Vec3::new(bounds_max.x, bounds_min.y, bounds_min.z),
+            Vec3::new(bounds_min.x, bounds_max.y, bounds_min.z),
+            Vec3::new(bounds_max.x, bounds_max.y, bounds_min.z),
+            Vec3::new(bounds_min.x, bounds_min.y, bounds_max.z),
+            Vec3::new(bounds_max.x, bounds_min.y, bounds_max.z),
+            Vec3::new(bounds_min.x, bounds_max.y, bounds_max.z),
+            Vec3::new(bounds_max.x, bounds_max.y, bounds_max.z),
+        ];
+
+        let mut ndc_min_x = f32::INFINITY;
+        let mut ndc_max_x = f32::NEG_INFINITY;
+        let mut ndc_min_y = f32::INFINITY;
+        let mut ndc_max_y = f32::NEG_INFINITY;
+        let mut min_z = f32::INFINITY;
+
+        for c in corners {
+            let clip = view_proj * Vec4::new(c.x, c.y, c.z, 1.0);
+            // If any corner is behind or on the near plane, conservatively treat as visible
+            if clip.w <= 1e-6 {
+                return false;
+            }
+            let ndc = clip.truncate() / clip.w;
+            if ndc.z <= 0.0 {
+                return false;
+            }
+            ndc_min_x = ndc_min_x.min(ndc.x);
+            ndc_max_x = ndc_max_x.max(ndc.x);
+            ndc_min_y = ndc_min_y.min(ndc.y);
+            ndc_max_y = ndc_max_y.max(ndc.y);
+            min_z = min_z.min(ndc.z);
+        }
+
+        // Completely outside viewport bounds
+        if ndc_max_x < -1.0 || ndc_min_x > 1.0 || ndc_max_y < -1.0 || ndc_min_y > 1.0 || min_z > 1.0
+        {
+            return true;
+        }
+
+        let w_f = self.base_width as f32;
+        let h_f = self.base_height as f32;
+
+        let sx0 = ((ndc_min_x.clamp(-1.0, 1.0) * 0.5 + 0.5) * w_f).floor() as u32;
+        let sx1 = ((ndc_max_x.clamp(-1.0, 1.0) * 0.5 + 0.5) * w_f).ceil() as u32;
+        // Screen Y is inverted relative to NDC Y (+1 = top = y 0, -1 = bottom = y h-1)
+        let sy0 = ((1.0 - (ndc_max_y.clamp(-1.0, 1.0) * 0.5 + 0.5)) * h_f).floor() as u32;
+        let sy1 = ((1.0 - (ndc_min_y.clamp(-1.0, 1.0) * 0.5 + 0.5)) * h_f).ceil() as u32;
+
+        let min_px = sx0.min(self.base_width - 1);
+        let max_px = sx1.min(self.base_width - 1);
+        let min_py = sy0.min(self.base_height - 1);
+        let max_py = sy1.min(self.base_height - 1);
+
+        let hiz_max_depth = self.sample_rect_max_depth(min_px, min_py, max_px, max_py);
+        min_z > hiz_max_depth + 1e-5
+    }
+}
+
+/// Output of [`cull_hiz_two_pass`] separating Pass 1, Pass 2 disoccluded, and fully occluded clusters.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HiZTwoPassResult {
+    /// Clusters visible in Pass 1 (against previous-frame Hi-Z).
+    pub pass1_visible: Vec<u32>,
+    /// Clusters rejected in Pass 1 that became visible in Pass 2 (against current-frame Hi-Z).
+    pub pass2_newly_visible: Vec<u32>,
+    /// Clusters occluded in both Pass 1 and Pass 2.
+    pub occluded: Vec<u32>,
+}
+
+impl HiZTwoPassResult {
+    /// Combined list of all visible clusters across Pass 1 and Pass 2.
+    #[must_use]
+    pub fn all_visible(&self) -> Vec<u32> {
+        let mut all = Vec::with_capacity(self.pass1_visible.len() + self.pass2_newly_visible.len());
+        all.extend_from_slice(&self.pass1_visible);
+        all.extend_from_slice(&self.pass2_newly_visible);
+        all
+    }
+}
+
+/// Execute Nanite-style Two-Pass Hi-Z Occlusion Culling over candidate DAG cluster IDs.
+///
+/// - **Pass 1:** Tests every candidate cluster's AABB against `prev_hiz` (previous frame's
+///   depth pyramid). Passing clusters go to `pass1_visible`.
+/// - **Pass 2:** Re-tests Pass 1 rejects against `curr_hiz` (current frame's depth pyramid
+///   built after rasterizing Pass 1 occluders) to catch disoccluded clusters with zero
+///   one-frame pop-in.
+#[must_use]
+pub fn cull_hiz_two_pass(
+    dag: &MeshletDag,
+    candidate_clusters: &[u32],
+    prev_hiz: &HiZPyramid,
+    curr_hiz: &HiZPyramid,
+    view_proj: Mat4,
+) -> HiZTwoPassResult {
+    let mut result = HiZTwoPassResult::default();
+    let mut pass1_rejected = Vec::new();
+
+    for &cid in candidate_clusters {
+        let Some(node) = dag.nodes.get(cid as usize) else {
+            continue;
+        };
+        if prev_hiz.is_aabb_occluded(node.bounds_min, node.bounds_max, view_proj) {
+            pass1_rejected.push(cid);
+        } else {
+            result.pass1_visible.push(cid);
+        }
+    }
+
+    for cid in pass1_rejected {
+        let node = &dag.nodes[cid as usize];
+        if curr_hiz.is_aabb_occluded(node.bounds_min, node.bounds_max, view_proj) {
+            result.occluded.push(cid);
+        } else {
+            result.pass2_newly_visible.push(cid);
+        }
+    }
+
+    result
+}
+
+// ============================================================================
+// 64-Bit Visibility Buffer (`VisBuffer`) & Demand-Paged `ClusterPageTable`
+// ============================================================================
+
+/// Bitmask for 24-bit cluster IDs stored in visibility buffer pixels (`0..=16,777,215`).
+pub const VIS_CLUSTER_ID_MASK: u32 = 0x00FF_FFFF;
+
+/// Sentinel visibility pixel representing an empty/cleared pixel at maximum depth.
+pub const VIS_CLEAR_PIXEL: u64 = pack_vis_pixel(u32::MAX, VIS_CLUSTER_ID_MASK, u8::MAX);
+
+/// Pack `(depth_u32, cluster_id_u24, tri_id_u8)` into a single 64-bit Visibility Buffer word.
+///
+/// Putting `depth_u32` in the high 32 bits lets a single GPU `atomicMin` perform
+/// combined depth testing and visibility-ID recording in one atomic instruction.
+#[must_use]
+pub const fn pack_vis_pixel(depth_u32: u32, cluster_id_u24: u32, tri_id_u8: u8) -> u64 {
+    ((depth_u32 as u64) << 32)
+        | (((cluster_id_u24 & VIS_CLUSTER_ID_MASK) as u64) << 8)
+        | (tri_id_u8 as u64)
+}
+
+/// Unpack a 64-bit Visibility Buffer word into `(depth_u32, cluster_id_u24, tri_id_u8)`.
+#[must_use]
+pub const fn unpack_vis_pixel(packed: u64) -> (u32, u32, u8) {
+    let depth_u32 = (packed >> 32) as u32;
+    let cluster_id_u24 = ((packed >> 8) & (VIS_CLUSTER_ID_MASK as u64)) as u32;
+    let tri_id_u8 = (packed & 0xFF) as u8;
+    (depth_u32, cluster_id_u24, tri_id_u8)
+}
+
+/// Quantize a normalized `[0.0, 1.0]` depth float into a monotonic `u32`.
+#[must_use]
+pub fn depth_f32_to_u32(depth: f32) -> u32 {
+    (f64::from(depth.clamp(0.0, 1.0)) * f64::from(u32::MAX)).round() as u32
+}
+
+/// Convert a quantized `u32` depth back into `[0.0, 1.0]`.
+#[must_use]
+pub fn depth_u32_to_f32(depth_u32: u32) -> f32 {
+    (f64::from(depth_u32) / f64::from(u32::MAX)) as f32
+}
+
+/// 64-bit Nanite Visibility Buffer storing `(depth_u32, cluster_id_u24, tri_id_u8)` per pixel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VisBuffer {
+    width: u32,
+    height: u32,
+    pixels: Vec<u64>,
+}
+
+impl VisBuffer {
+    /// Allocate a cleared Visibility Buffer of size `width x height`.
+    #[must_use]
+    pub fn new(width: u32, height: u32) -> Self {
+        let w = width.max(1);
+        let h = height.max(1);
+        Self {
+            width: w,
+            height: h,
+            pixels: vec![VIS_CLEAR_PIXEL; (w as usize) * (h as usize)],
+        }
+    }
+
+    /// Buffer width in pixels.
+    #[must_use]
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// Buffer height in pixels.
+    #[must_use]
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// Reset all pixels to [`VIS_CLEAR_PIXEL`].
+    pub fn clear(&mut self) {
+        self.pixels.fill(VIS_CLEAR_PIXEL);
+    }
+
+    /// Atomically (min-depth) write `(depth_u32, cluster_id, tri_id)` at `(x, y)`.
+    ///
+    /// Returns `true` if the new fragment won the depth test and updated the pixel.
+    pub fn write_pixel_raw(&mut self, x: u32, y: u32, depth_u32: u32, cluster_id: u32, tri_id: u8) -> bool {
+        if x >= self.width || y >= self.height {
+            return false;
+        }
+        let idx = (y as usize) * (self.width as usize) + (x as usize);
+        let candidate = pack_vis_pixel(depth_u32, cluster_id, tri_id);
+        if candidate < self.pixels[idx] {
+            self.pixels[idx] = candidate;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Depth-tested write using a normalized `[0.0, 1.0]` depth value.
+    pub fn write_pixel_depth_test(
+        &mut self,
+        x: u32,
+        y: u32,
+        depth: f32,
+        cluster_id: u32,
+        tri_id: u8,
+    ) -> bool {
+        self.write_pixel_raw(x, y, depth_f32_to_u32(depth), cluster_id, tri_id)
+    }
+
+    /// Read and unpack `(depth_u32, cluster_id_u24, tri_id_u8)` at `(x, y)`.
+    ///
+    /// Returns `None` if out of bounds or untouched (`VIS_CLEAR_PIXEL`).
+    #[must_use]
+    pub fn read_pixel(&self, x: u32, y: u32) -> Option<(u32, u32, u8)> {
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        let raw = self.pixels[(y as usize) * (self.width as usize) + (x as usize)];
+        if raw == VIS_CLEAR_PIXEL {
+            None
+        } else {
+            Some(unpack_vis_pixel(raw))
+        }
+    }
+
+    /// Extract a linear `[0.0, 1.0]` depth buffer suitable for [`HiZPyramid::build_from_depth`].
+    #[must_use]
+    pub fn extract_depth_buffer(&self) -> Vec<f32> {
+        self.pixels
+            .iter()
+            .map(|&raw| depth_u32_to_f32(unpack_vis_pixel(raw).0))
+            .collect()
+    }
+}
+
+/// Resident page metadata tracked by [`ClusterPageTable`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClusterPageEntry {
+    pub page_id: u32,
+    pub last_used_frame: u64,
+    pub byte_size: u32,
+}
+
+/// Demand-paged LRU residency tracker for streaming `.fpck` Nanite meshlet pages.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClusterPageTable {
+    capacity_pages: usize,
+    current_frame: u64,
+    resident: BTreeMap<u32, ClusterPageEntry>,
+    pending_requests: Vec<u32>,
+    hit_count: u64,
+    miss_count: u64,
+    evicted_count: u64,
+}
+
+impl ClusterPageTable {
+    /// Create a demand-paged table that can hold up to `capacity_pages` resident `.fpck` pages.
+    #[must_use]
+    pub fn new(capacity_pages: usize) -> Self {
+        Self {
+            capacity_pages: capacity_pages.max(1),
+            current_frame: 0,
+            resident: BTreeMap::new(),
+            pending_requests: Vec::new(),
+            hit_count: 0,
+            miss_count: 0,
+            evicted_count: 0,
+        }
+    }
+
+    /// Advance the residency clock by one frame and clear previous frame's pending misses.
+    pub fn begin_frame(&mut self) {
+        self.current_frame = self.current_frame.saturating_add(1);
+        self.pending_requests.clear();
+    }
+
+    /// Request a `.fpck` meshlet page.
+    ///
+    /// Returns `true` on a resident hit (updating LRU recency), or `false` on a miss
+    /// (enqueueing `page_id` into `pending_requests` for async streaming).
+    pub fn request_page(&mut self, page_id: u32) -> bool {
+        if let Some(entry) = self.resident.get_mut(&page_id) {
+            entry.last_used_frame = self.current_frame;
+            self.hit_count = self.hit_count.saturating_add(1);
+            true
+        } else {
+            self.miss_count = self.miss_count.saturating_add(1);
+            if !self.pending_requests.contains(&page_id) {
+                self.pending_requests.push(page_id);
+            }
+            false
+        }
+    }
+
+    /// Install a streamed `.fpck` page into the resident pool, evicting the
+    /// least-recently-used page if at capacity.
+    ///
+    /// Returns `Some(evicted_page_id)` if an older page was evicted.
+    pub fn install_page(&mut self, page_id: u32, byte_size: u32) -> Option<u32> {
+        self.pending_requests.retain(|&p| p != page_id);
+
+        if let Some(entry) = self.resident.get_mut(&page_id) {
+            entry.last_used_frame = self.current_frame;
+            entry.byte_size = byte_size;
+            return None;
+        }
+
+        let mut evicted = None;
+        if self.resident.len() >= self.capacity_pages {
+            // Deterministic LRU eviction: smallest last_used_frame, tie-break by smallest page_id
+            if let Some((&victim_id, _)) = self
+                .resident
+                .iter()
+                .min_by_key(|(pid, e)| (e.last_used_frame, **pid))
+            {
+                self.resident.remove(&victim_id);
+                self.evicted_count = self.evicted_count.saturating_add(1);
+                evicted = Some(victim_id);
+            }
+        }
+
+        self.resident.insert(
+            page_id,
+            ClusterPageEntry {
+                page_id,
+                last_used_frame: self.current_frame,
+                byte_size,
+            },
+        );
+        evicted
+    }
+
+    /// Whether `page_id` is currently resident.
+    #[must_use]
+    pub fn is_resident(&self, page_id: u32) -> bool {
+        self.resident.contains_key(&page_id)
+    }
+
+    /// Number of currently resident pages.
+    #[must_use]
+    pub fn resident_count(&self) -> usize {
+        self.resident.len()
+    }
+
+    /// Total bytes across all resident pages.
+    #[must_use]
+    pub fn resident_bytes(&self) -> u64 {
+        self.resident.values().map(|e| u64::from(e.byte_size)).sum()
+    }
+
+    /// Page IDs missed this frame awaiting async `.fpck` streaming.
+    #[must_use]
+    pub fn pending_requests(&self) -> &[u32] {
+        &self.pending_requests
+    }
+
+    #[must_use]
+    pub fn hit_count(&self) -> u64 {
+        self.hit_count
+    }
+
+    #[must_use]
+    pub fn miss_count(&self) -> u64 {
+        self.miss_count
+    }
+
+    #[must_use]
+    pub fn evicted_count(&self) -> u64 {
+        self.evicted_count
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -582,6 +1416,27 @@ mod tests {
         }
 
         assert_eq!(total_triangles, indices.len() / 3);
+    }
+
+    #[test]
+    fn meshlet_packing_counts_repeated_new_corners_once() {
+        let positions = [[0.0; 3]; 67];
+        let indices: Vec<_> = (0..63).chain([63, 63, 0, 64, 65, 66]).collect();
+        let meshlets = build_meshlets(&positions, &indices);
+
+        assert_eq!(meshlets.len(), 2);
+        assert_eq!(meshlets[0].vertices.len(), MAX_MESHLET_VERTICES);
+        assert_eq!(meshlets[0].triangles.len(), 22);
+        let unpacked: Vec<_> = meshlets
+            .iter()
+            .flat_map(|meshlet| {
+                meshlet
+                    .triangles
+                    .iter()
+                    .flat_map(|triangle| triangle.map(|local| meshlet.vertices[local as usize]))
+            })
+            .collect();
+        assert_eq!(unpacked, indices);
     }
 
     #[test]
@@ -637,5 +1492,240 @@ mod tests {
             Vec3::new(0.0, 0.0, -5.0),
         );
         assert_eq!(back_draws.len(), 0);
+    }
+
+    pub(super) fn make_dense_grid(grid_size: usize) -> (Vec<[f32; 3]>, Vec<u32>) {
+        let mut positions = Vec::with_capacity(grid_size * grid_size);
+        let mut indices = Vec::with_capacity((grid_size - 1) * (grid_size - 1) * 6);
+
+        for y in 0..grid_size {
+            for x in 0..grid_size {
+                positions.push([x as f32, 0.0, y as f32]);
+            }
+        }
+        for y in 0..(grid_size - 1) {
+            for x in 0..(grid_size - 1) {
+                let tl = (y * grid_size + x) as u32;
+                let tr = tl + 1;
+                let bl = ((y + 1) * grid_size + x) as u32;
+                let br = bl + 1;
+                indices.extend_from_slice(&[tl, bl, tr, tr, bl, br]);
+            }
+        }
+        (positions, indices)
+    }
+
+    #[test]
+    fn nanite_dag_monotonic_error_and_distance_lod_reduction() {
+        // 32x32 grid => 1,922 triangles => ~30+ leaf meshlets => multi-level DAG
+        let (positions, indices) = make_dense_grid(32);
+        let dag = build_meshlet_dag(&positions, &indices);
+
+        assert!(dag.max_lod_level >= 2, "expected multi-level LOD DAG");
+        // 124 border vertices cannot fit a single 64-vertex root.
+        assert!(dag.roots.len() >= 2);
+        assert!(
+            dag.verify_monotonic_error_invariant(),
+            "Nanite parent_error >= max(child_errors) invariant violated"
+        );
+
+        let fov_y = 60.0_f32.to_radians();
+        let viewport_h = 1080.0;
+        let threshold_px = 2.0;
+
+        // Close camera should refine down to fine LOD clusters
+        let near_cut = dag.select_lod_cut(
+            Vec3::new(16.0, 2.0, 16.0),
+            fov_y,
+            viewport_h,
+            threshold_px,
+        );
+        // Medium distance should select intermediate clusters
+        let mid_cut = dag.select_lod_cut(
+            Vec3::new(16.0, 180.0, 16.0),
+            fov_y,
+            viewport_h,
+            threshold_px,
+        );
+        // Very far camera should select the coarsest complete cut
+        let far_cut = dag.select_lod_cut(
+            Vec3::new(16.0, 50_000.0, 16.0),
+            fov_y,
+            viewport_h,
+            threshold_px,
+        );
+
+        assert!(
+            near_cut.len() > mid_cut.len() || mid_cut.len() > far_cut.len(),
+            "LOD cut must reduce cluster count with distance: near={}, mid={}, far={}",
+            near_cut.len(),
+            mid_cut.len(),
+            far_cut.len()
+        );
+        assert!(
+            near_cut.len() > far_cut.len(),
+            "near cut ({}) must have more clusters than far cut ({})",
+            near_cut.len(),
+            far_cut.len()
+        );
+        assert_eq!(far_cut, dag.roots, "very distant camera should select root cluster");
+    }
+
+    #[test]
+    fn hiz_occlusion_culling_wall_and_two_pass_disocclusion() {
+        let mut cam = crate::PerspectiveCamera3D::new(Vec3::new(0.0, 0.0, 10.0), 60.0, 1.0);
+        cam.look_at(Vec3::ZERO, Vec3::Y);
+        let vp = cam.view_projection_matrix();
+
+        // Build two tiny meshes: one near cube at z = +2 (in front), one far cube at z = -10 (behind wall)
+        let positions = [
+            // Cluster 0: near object around (0, 0, 2)
+            [-0.5, -0.5, 2.0],
+            [0.5, -0.5, 2.0],
+            [0.0, 0.5, 2.0],
+            // Cluster 1: far object around (0, 0, -10)
+            [-0.5, -0.5, -10.0],
+            [0.5, -0.5, -10.0],
+            [0.0, 0.5, -10.0],
+        ];
+        // Build a synthetic DAG with two separate leaf nodes so we can test each AABB cleanly
+        let m0 = build_meshlets(&positions[0..3], &[0, 1, 2]).pop().unwrap();
+        let m1 = build_meshlets(&positions[3..6], &[0, 1, 2]).pop().unwrap();
+        let dag = MeshletDag {
+            nodes: vec![
+                MeshletClusterNode {
+                    id: 0,
+                    lod_level: 0,
+                    bounds_min: Vec3::new(-0.5, -0.5, 1.5),
+                    bounds_max: Vec3::new(0.5, 0.5, 2.5),
+                    parent_bounds_center: m0.center,
+                    parent_bounds_radius: m0.radius,
+                    meshlet: m0,
+                    lod_error: 0.0,
+                    parent_error: f32::INFINITY,
+                    children: Vec::new(),
+                    parent: None,
+                    page_id: 0,
+                },
+                MeshletClusterNode {
+                    id: 1,
+                    lod_level: 0,
+                    bounds_min: Vec3::new(-0.5, -0.5, -10.5),
+                    bounds_max: Vec3::new(0.5, 0.5, -9.5),
+                    parent_bounds_center: m1.center,
+                    parent_bounds_radius: m1.radius,
+                    meshlet: m1,
+                    lod_error: 0.0,
+                    parent_error: f32::INFINITY,
+                    children: Vec::new(),
+                    parent: None,
+                    page_id: 0,
+                },
+            ],
+            roots: vec![0, 1],
+            max_lod_level: 0,
+            total_pages: 1,
+        };
+
+        // Compute clip depth of a solid wall at z = -2 (between camera at z=10 and far object at z=-10)
+        let wall_clip = vp * Vec4::new(0.0, 0.0, -2.0, 1.0);
+        let wall_ndc_z = wall_clip.z / wall_clip.w;
+
+        let width = 64u32;
+        let height = 64u32;
+        let wall_depth = vec![wall_ndc_z; (width * height) as usize];
+        let clear_depth = vec![1.0_f32; (width * height) as usize];
+
+        let wall_hiz = HiZPyramid::build_from_depth(&wall_depth, width, height);
+        let clear_hiz = HiZPyramid::build_from_depth(&clear_depth, width, height);
+
+        assert!(wall_hiz.mip_count() >= 7);
+        assert!(!wall_hiz.is_aabb_occluded(dag.nodes[0].bounds_min, dag.nodes[0].bounds_max, vp));
+        assert!(wall_hiz.is_aabb_occluded(dag.nodes[1].bounds_min, dag.nodes[1].bounds_max, vp));
+
+        // Same wall in both passes => cluster 0 visible in Pass 1, cluster 1 occluded
+        let res_occluded = cull_hiz_two_pass(&dag, &[0, 1], &wall_hiz, &wall_hiz, vp);
+        assert_eq!(res_occluded.pass1_visible, vec![0]);
+        assert!(res_occluded.pass2_newly_visible.is_empty());
+        assert_eq!(res_occluded.occluded, vec![1]);
+
+        // Wall removed in current frame => cluster 1 rejected in Pass 1, recovered in Pass 2!
+        let res_disoccluded = cull_hiz_two_pass(&dag, &[0, 1], &wall_hiz, &clear_hiz, vp);
+        assert_eq!(res_disoccluded.pass1_visible, vec![0]);
+        assert_eq!(res_disoccluded.pass2_newly_visible, vec![1]);
+        assert!(res_disoccluded.occluded.is_empty());
+        assert_eq!(res_disoccluded.all_visible(), vec![0, 1]);
+    }
+
+    #[test]
+    fn vis_buffer_64bit_pack_unpack_and_depth_test() {
+        let cases = [
+            (0u32, 0u32, 0u8),
+            (123_456_789u32, 0x00AB_CDEFu32, 123u8),
+            (u32::MAX - 1, VIS_CLUSTER_ID_MASK, 255u8),
+            (0x8000_0000u32, 42u32, 7u8),
+        ];
+        for (depth, cluster_id, tri_id) in cases {
+            let packed = pack_vis_pixel(depth, cluster_id, tri_id);
+            let unpacked = unpack_vis_pixel(packed);
+            assert_eq!(unpacked, (depth, cluster_id, tri_id));
+        }
+
+        // Verify VisBuffer min-depth overwrite semantics and Hi-Z depth extraction
+        let mut vb = VisBuffer::new(8, 8);
+        assert!(vb.read_pixel(3, 4).is_none());
+
+        assert!(vb.write_pixel_depth_test(3, 4, 0.75, 100, 5));
+        // Farther fragment should be rejected
+        assert!(!vb.write_pixel_depth_test(3, 4, 0.90, 200, 9));
+        // Closer fragment should win
+        assert!(vb.write_pixel_depth_test(3, 4, 0.25, 300, 12));
+
+        let (d_u32, cid, tid) = vb.read_pixel(3, 4).expect("pixel written");
+        assert_eq!(cid, 300);
+        assert_eq!(tid, 12);
+        assert!((depth_u32_to_f32(d_u32) - 0.25).abs() < 1e-6);
+
+        let depth_buf = vb.extract_depth_buffer();
+        assert_eq!(depth_buf.len(), 64);
+        assert!((depth_buf[4 * 8 + 3] - 0.25).abs() < 1e-6);
+        assert!((depth_buf[0] - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn cluster_page_table_lru_residency() {
+        let mut table = ClusterPageTable::new(3);
+
+        // Frame 1: miss pages 10, 20, 30 and install them
+        table.begin_frame();
+        assert!(!table.request_page(10));
+        assert!(!table.request_page(20));
+        assert!(!table.request_page(30));
+        assert_eq!(table.pending_requests(), &[10, 20, 30]);
+        assert_eq!(table.miss_count(), 3);
+
+        assert_eq!(table.install_page(10, 4096), None);
+        assert_eq!(table.install_page(20, 4096), None);
+        assert_eq!(table.install_page(30, 4096), None);
+        assert!(table.pending_requests().is_empty());
+        assert_eq!(table.resident_count(), 3);
+        assert_eq!(table.resident_bytes(), 4096 * 3);
+
+        // Frame 2: touch pages 10 and 30 so page 20 becomes LRU
+        table.begin_frame();
+        assert!(table.request_page(10));
+        assert!(table.request_page(30));
+        assert_eq!(table.hit_count(), 2);
+
+        // Frame 3: request & install page 40 -> must evict LRU page 20
+        table.begin_frame();
+        assert!(!table.request_page(40));
+        let evicted = table.install_page(40, 8192);
+        assert_eq!(evicted, Some(20));
+        assert_eq!(table.evicted_count(), 1);
+        assert!(!table.is_resident(20));
+        assert!(table.is_resident(10));
+        assert!(table.is_resident(30));
+        assert!(table.is_resident(40));
     }
 }

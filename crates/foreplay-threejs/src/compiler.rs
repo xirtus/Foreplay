@@ -1,7 +1,8 @@
 //! Three.js + Vite + TypeScript game compiler.
 //!
-//! Generates a complete, zero-placeholder, 100% runnable Vite + TypeScript + Three.js (`^0.174.0`)
-//! web game bundle from Foreplay `IrScene`, GDScripts, and TypeScript components.
+//! Generates a complete, zero-placeholder, 100% runnable Vite + TypeScript + Three.js (`^0.186.0`)
+//! WebGPU + TSL (`three/webgpu` + `three/tsl`) web game bundle from Foreplay `IrScene`,
+//! GDScripts, and TypeScript components.
 
 use crate::error::ThreeJsError;
 use crate::feel::{collect_feel_knobs, generate_feel_ts};
@@ -31,6 +32,54 @@ impl ThreeToneMapping {
     }
 }
 
+/// Rendering backend targeted by generated Three.js (`^0.186.0`) projects.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
+pub enum ThreeJsRenderBackend {
+    /// Three.js 0.186 `three/webgpu` (`WebGPURenderer` + `MeshPhysicalNodeMaterial`) and `three/tsl` node shaders,
+    /// with automatic `WebGLRenderer` fallback when `navigator.gpu` is unavailable.
+    #[default]
+    WebGpuTsl,
+    /// Classic Three.js `WebGLRenderer` with standard PBR materials (`three`).
+    WebGlLegacy,
+}
+
+impl ThreeJsRenderBackend {
+    pub fn uses_webgpu_tsl(&self) -> bool {
+        matches!(self, Self::WebGpuTsl)
+    }
+
+    pub fn three_import_specifier(&self) -> &'static str {
+        match self {
+            Self::WebGpuTsl => "three/webgpu",
+            Self::WebGlLegacy => "three",
+        }
+    }
+}
+
+/// Kind of Three.js Shading Language (`three/tsl`) node material to emit for a scene node.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum TslMaterialKind {
+    /// Clean-room Jerlov coastal water surface (Solonenko & Mobley 2015 optics + analytic wave displacement).
+    JerlovWater,
+    /// Custom node-based PBR surface using `three/tsl` (`Fn`, `uniform`, `positionLocal`, `normalLocal`, `color`, `mix`, `float`).
+    CustomTsl,
+}
+
+/// Extracted metadata for a scene node that compiles to a `three/webgpu` + `three/tsl` node material.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct TslMaterialSpec {
+    pub node_id: u32,
+    pub node_name: String,
+    pub kind: TslMaterialKind,
+    pub base_color_hex: String,
+    pub deep_color_hex: String,
+    pub wave_height: f64,
+    pub choppiness: f64,
+    pub roughness: f64,
+    pub metalness: f64,
+    pub custom_expression: Option<String>,
+}
+
 /// Options controlling 3JSE / Three.js project bundle emission.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct ThreeJsExportOptions {
@@ -39,6 +88,17 @@ pub struct ThreeJsExportOptions {
     pub include_feel_dev_hud: bool,
     pub include_atlas_json: bool,
     pub tone_mapping: ThreeToneMapping,
+}
+
+impl ThreeJsExportOptions {
+    /// Resolves the active rendering backend (`WebGpuTsl` when `use_webgpu_renderer` is enabled).
+    pub fn render_backend(&self) -> ThreeJsRenderBackend {
+        if self.use_webgpu_renderer {
+            ThreeJsRenderBackend::WebGpuTsl
+        } else {
+            ThreeJsRenderBackend::WebGlLegacy
+        }
+    }
 }
 
 impl Default for ThreeJsExportOptions {
@@ -103,11 +163,25 @@ pub fn compile_ir_to_threejs_project(
     let behaviors_ts = generate_behaviors_ts(scene, gd_scripts, ts_scripts, &all_knobs)?;
     files.insert("src/scripts/behaviors.ts".into(), behaviors_ts);
 
+    // 7.5. src/tsl_materials.ts (when WebGPU/TSL backend is active and scene uses water/TSL materials)
+    let backend = opts.render_backend();
+    let tsl_materials = extract_tsl_materials_from_scene(scene);
+    let emit_tsl = backend.uses_webgpu_tsl() && !tsl_materials.is_empty();
+    if emit_tsl {
+        files.insert(
+            "src/tsl_materials.ts".into(),
+            generate_tsl_materials_ts(&tsl_materials),
+        );
+    }
+
     // 8. src/scene.ts
-    files.insert("src/scene.ts".into(), generate_scene_ts(scene));
+    files.insert(
+        "src/scene.ts".into(),
+        generate_scene_ts(scene, backend, &tsl_materials),
+    );
 
     // 9. src/main.ts
-    files.insert("src/main.ts".into(), generate_main_ts(opts));
+    files.insert("src/main.ts".into(), generate_main_ts(opts, emit_tsl));
 
     // 10. src/polyamour_runtime.ts
     let polyamour_assets = crate::parametric_polyamour::extract_polyamour_assets_from_scene(scene);
@@ -157,10 +231,10 @@ fn generate_package_json(slug: &str) -> String {
             "preview": "vite preview"
         },
         "dependencies": {
-            "three": "^0.174.0"
+            "three": crate::THREEJS_TARGET_VERSION
         },
         "devDependencies": {
-            "@types/three": "^0.174.0",
+            "@types/three": crate::THREEJS_TARGET_VERSION,
             "typescript": "^5.7.0",
             "vite": "^6.0.0"
         }
@@ -302,21 +376,220 @@ fn generate_signals_ts(scene: &IrScene) -> String {
     ts
 }
 
-fn generate_scene_ts(scene: &IrScene) -> String {
+/// Inspects an `IrScene` and extracts all nodes requiring `three/webgpu` + `three/tsl` node materials.
+pub fn extract_tsl_materials_from_scene(scene: &IrScene) -> Vec<TslMaterialSpec> {
+    let mut specs = Vec::new();
+    for node in sort_nodes_parent_first(scene) {
+        let is_water_class = matches!(
+            node.class_name.as_str(),
+            "WaterSurface3D" | "OceanWater3D" | "PerfectWave3D"
+        );
+        let material_kind_prop = extract_string_prop(&node.properties, "material_kind", "");
+        let shader_backend_prop = extract_string_prop(&node.properties, "shader_backend", "");
+        let custom_tsl_prop = match node.properties.get("tsl_shader") {
+            Some(IrValue::String(s)) if !s.trim().is_empty() => Some(s.clone()),
+            _ => None,
+        };
+
+        let is_water_prop = matches!(material_kind_prop, "water" | "jerlov_water" | "ocean");
+        let is_custom_tsl =
+            shader_backend_prop.eq_ignore_ascii_case("tsl") || custom_tsl_prop.is_some();
+
+        if is_water_class || is_water_prop || is_custom_tsl {
+            let kind = if is_water_class || is_water_prop {
+                TslMaterialKind::JerlovWater
+            } else {
+                TslMaterialKind::CustomTsl
+            };
+            let base_color_hex = if node.properties.contains_key("color")
+                || node.properties.contains_key("material_color")
+            {
+                extract_color_hex(&node.properties)
+            } else if kind == TslMaterialKind::JerlovWater {
+                "0x1ca3ec".into()
+            } else {
+                "0x7dd3fc".into()
+            };
+            let deep_color_hex = if let Some(IrValue::Color(c)) = node.properties.get("deep_color")
+            {
+                let r = (c[0].clamp(0.0, 1.0) * 255.0) as u32;
+                let g = (c[1].clamp(0.0, 1.0) * 255.0) as u32;
+                let b = (c[2].clamp(0.0, 1.0) * 255.0) as u32;
+                format!("0x{:02x}{:02x}{:02x}", r, g, b)
+            } else {
+                "0x042b44".into()
+            };
+
+            specs.push(TslMaterialSpec {
+                node_id: node.id.index,
+                node_name: node.name.clone(),
+                kind,
+                base_color_hex,
+                deep_color_hex,
+                wave_height: extract_num_prop(&node.properties, "wave_height", 1.8),
+                choppiness: extract_num_prop(&node.properties, "choppiness", 0.65),
+                roughness: extract_num_prop(&node.properties, "roughness", 0.08),
+                metalness: extract_num_prop(&node.properties, "metalness", 0.05),
+                custom_expression: custom_tsl_prop,
+            });
+        }
+    }
+    specs
+}
+
+/// Generates `src/tsl_materials.ts` targeting Three.js `0.186` `three/webgpu` + `three/tsl`.
+pub fn generate_tsl_materials_ts(specs: &[TslMaterialSpec]) -> String {
+    let mut ts = String::new();
+    ts.push_str(
+        "// Foreplay Three.js 0.186 WebGPU / TSL Node Material Codegen\n\
+        // Generated automatically by foreplay-threejs compiler.\n\n\
+        import { MeshPhysicalNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';\n\
+        import { Fn, uniform, positionLocal, normalLocal, color, mix, float, sin, vec3, clamp } from 'three/tsl';\n\
+        import { FeelStore } from './feel';\n\n\
+        export interface TslMaterialHandle {\n\
+            material: MeshPhysicalNodeMaterial | MeshStandardNodeMaterial;\n\
+            update: (timeSeconds: number, feel: FeelStore) => void;\n\
+        }\n\n\
+        const activeHandles: TslMaterialHandle[] = [];\n\n\
+        export function updateTslUniforms(timeSeconds: number, feel: FeelStore): void {\n\
+            for (const handle of activeHandles) {\n\
+                handle.update(timeSeconds, feel);\n\
+            }\n\
+        }\n\n",
+    );
+
+    for spec in specs {
+        let id = spec.node_id;
+        match spec.kind {
+            TslMaterialKind::JerlovWater => {
+                ts.push_str(&format!(
+                    "// Node [{id}: {}] — Clean-Room Jerlov 1C Coastal Water (TSL)\n\
+                    export function createTslMaterial_{id}(feel: FeelStore): MeshPhysicalNodeMaterial {{\n\
+                        const uTime = uniform(float(0.0));\n\
+                        const uWaveHeight = uniform(float({wave_h}));\n\
+                        const uChoppiness = uniform(float({chop}));\n\
+                        const shallowCol = color({shallow});\n\
+                        const deepCol = color({deep});\n\n\
+                        const displaceWave = Fn(() => {{\n\
+                            const p = positionLocal.toVar();\n\
+                            const swell = sin(p.x.mul(0.22).add(uTime.mul(1.8))).mul(uWaveHeight);\n\
+                            const chop = sin(p.z.mul(0.45).sub(uTime.mul(2.4))).mul(uChoppiness).mul(0.35);\n\
+                            return vec3(p.x, p.y.add(swell).add(chop), p.z);\n\
+                        }});\n\n\
+                        const jerlovColor = Fn(() => {{\n\
+                            const fresnelTerm = clamp(float(1.0).sub(normalLocal.y), float(0.0), float(1.0));\n\
+                            return mix(deepCol, shallowCol, fresnelTerm);\n\
+                        }});\n\n\
+                        const material = new MeshPhysicalNodeMaterial({{\n\
+                            roughness: {rough},\n\
+                            metalness: {metal},\n\
+                            transmission: 0.72,\n\
+                            ior: 1.333,\n\
+                            clearcoat: 1.0,\n\
+                            clearcoatRoughness: 0.05,\n\
+                        }});\n\
+                        material.positionNode = displaceWave();\n\
+                        material.colorNode = jerlovColor();\n\n\
+                        activeHandles.push({{\n\
+                            material,\n\
+                            update: (t: number, f: FeelStore) => {{\n\
+                                uTime.value = t;\n\
+                                uWaveHeight.value = f.get('wave.height', {wave_h});\n\
+                                uChoppiness.value = f.get('wave.choppiness', {chop});\n\
+                            }},\n\
+                        }});\n\
+                        void feel;\n\
+                        return material;\n\
+                    }}\n\n",
+                    spec.node_name,
+                    wave_h = spec.wave_height,
+                    chop = spec.choppiness,
+                    shallow = spec.base_color_hex,
+                    deep = spec.deep_color_hex,
+                    rough = spec.roughness,
+                    metal = spec.metalness,
+                ));
+            }
+            TslMaterialKind::CustomTsl => {
+                let note = spec
+                    .custom_expression
+                    .as_deref()
+                    .unwrap_or("normal-driven fresnel tint");
+                ts.push_str(&format!(
+                    "// Node [{id}: {}] — Custom TSL Surface ({note})\n\
+                    export function createTslMaterial_{id}(feel: FeelStore): MeshStandardNodeMaterial {{\n\
+                        const uTime = uniform(float(0.0));\n\
+                        const baseCol = color({base});\n\
+                        const accentCol = color({deep});\n\n\
+                        const shadeSurface = Fn(() => {{\n\
+                            const pulse = sin(positionLocal.y.mul(2.0).add(uTime)).mul(0.5).add(0.5);\n\
+                            const rim = clamp(float(1.0).sub(normalLocal.y), float(0.0), float(1.0));\n\
+                            return mix(baseCol, accentCol, mix(pulse, rim, float(0.5)));\n\
+                        }});\n\n\
+                        const material = new MeshStandardNodeMaterial({{\n\
+                            roughness: {rough},\n\
+                            metalness: {metal},\n\
+                        }});\n\
+                        material.colorNode = shadeSurface();\n\n\
+                        activeHandles.push({{\n\
+                            material,\n\
+                            update: (t: number, _f: FeelStore) => {{\n\
+                                uTime.value = t;\n\
+                            }},\n\
+                        }});\n\
+                        void feel;\n\
+                        return material;\n\
+                    }}\n\n",
+                    spec.node_name,
+                    base = spec.base_color_hex,
+                    deep = spec.deep_color_hex,
+                    rough = spec.roughness,
+                    metal = spec.metalness,
+                ));
+            }
+        }
+    }
+
+    ts
+}
+
+fn generate_scene_ts(
+    scene: &IrScene,
+    backend: ThreeJsRenderBackend,
+    tsl_materials: &[TslMaterialSpec],
+) -> String {
+    let tsl_by_id: BTreeMap<u32, &TslMaterialSpec> =
+        tsl_materials.iter().map(|s| (s.node_id, s)).collect();
+    let use_tsl = backend.uses_webgpu_tsl() && !tsl_materials.is_empty();
+
     let mut ts = String::new();
     ts.push_str(
         "// Foreplay Scene Graph Codegen\n\
         // Generated automatically by foreplay-threejs compiler.\n\n\
         import * as THREE from 'three';\n\
         import { SignalBus } from './signals';\n\
-        import { FeelStore } from './feel';\n\n\
+        import { FeelStore } from './feel';\n",
+    );
+    if use_tsl {
+        let imports: Vec<String> = tsl_materials
+            .iter()
+            .map(|s| format!("createTslMaterial_{}", s.node_id))
+            .collect();
+        ts.push_str(&format!(
+            "import {{ {} }} from './tsl_materials';\n",
+            imports.join(", ")
+        ));
+    }
+    ts.push_str(
+        "\n\
         export interface BuiltScene {\n\
             scene: THREE.Scene;\n\
             camera: THREE.PerspectiveCamera;\n\
             nodes: Map<number, THREE.Object3D | HTMLElement>;\n\
             lights: THREE.Light[];\n\
         }\n\n\
-        export function buildScene(signals: SignalBus, _feel: FeelStore): BuiltScene {\n\
+        export function buildScene(signals: SignalBus, feel: FeelStore): BuiltScene {\n\
+            void feel;\n\
             const scene = new THREE.Scene();\n\
             scene.name = {:?};\n\
             const nodes = new Map<number, THREE.Object3D | HTMLElement>();\n\
@@ -383,23 +656,62 @@ fn generate_scene_ts(scene: &IrScene) -> String {
                         \x20   lights.push({node_var});\n"
                     ));
                 }
+                "WaterSurface3D" | "OceanWater3D" | "PerfectWave3D" => {
+                    let (w, _h, d) = extract_size_prop(&node.properties);
+                    let width = if w == 1.0 { 128.0 } else { w };
+                    let depth = if d == 1.0 { 128.0 } else { d };
+                    if use_tsl && tsl_by_id.contains_key(&id_idx) {
+                        ts.push_str(&format!(
+                            "    const geom_{id_idx} = new THREE.PlaneGeometry({width}, {depth}, 128, 128);\n\
+                            \x20   geom_{id_idx}.rotateX(-Math.PI / 2);\n\
+                            \x20   const mat_{id_idx} = createTslMaterial_{id_idx}(feel);\n\
+                            \x20   const {node_var} = new THREE.Mesh(geom_{id_idx}, mat_{id_idx} as unknown as THREE.Material);\n\
+                            \x20   {node_var}.receiveShadow = true;\n"
+                        ));
+                    } else {
+                        let color_hex = extract_color_hex(&node.properties);
+                        let rough = extract_num_prop(&node.properties, "roughness", 0.08);
+                        ts.push_str(&format!(
+                            "    const geom_{id_idx} = new THREE.PlaneGeometry({width}, {depth}, 64, 64);\n\
+                            \x20   geom_{id_idx}.rotateX(-Math.PI / 2);\n\
+                            \x20   const mat_{id_idx} = new THREE.MeshPhysicalMaterial({{\n\
+                            \x20       color: {color_hex},\n\
+                            \x20       roughness: {rough},\n\
+                            \x20       transmission: 0.72,\n\
+                            \x20       ior: 1.333,\n\
+                            \x20   }});\n\
+                            \x20   const {node_var} = new THREE.Mesh(geom_{id_idx}, mat_{id_idx});\n\
+                            \x20   {node_var}.receiveShadow = true;\n"
+                        ));
+                    }
+                }
                 "MeshInstance3D" | "CSGBox3D" => {
                     let (w, h, d) = extract_size_prop(&node.properties);
-                    let color_hex = extract_color_hex(&node.properties);
-                    let metal = extract_num_prop(&node.properties, "metalness", 0.1);
-                    let rough = extract_num_prop(&node.properties, "roughness", 0.5);
+                    if use_tsl && tsl_by_id.contains_key(&id_idx) {
+                        ts.push_str(&format!(
+                            "    const geom_{id_idx} = new THREE.BoxGeometry({w}, {h}, {d});\n\
+                            \x20   const mat_{id_idx} = createTslMaterial_{id_idx}(feel);\n\
+                            \x20   const {node_var} = new THREE.Mesh(geom_{id_idx}, mat_{id_idx} as unknown as THREE.Material);\n\
+                            \x20   {node_var}.castShadow = true;\n\
+                            \x20   {node_var}.receiveShadow = true;\n"
+                        ));
+                    } else {
+                        let color_hex = extract_color_hex(&node.properties);
+                        let metal = extract_num_prop(&node.properties, "metalness", 0.1);
+                        let rough = extract_num_prop(&node.properties, "roughness", 0.5);
 
-                    ts.push_str(&format!(
-                        "    const geom_{id_idx} = new THREE.BoxGeometry({w}, {h}, {d});\n\
-                        \x20   const mat_{id_idx} = new THREE.MeshStandardMaterial({{\n\
-                        \x20       color: {color_hex},\n\
-                        \x20       metalness: {metal},\n\
-                        \x20       roughness: {rough},\n\
-                        \x20   }});\n\
-                        \x20   const {node_var} = new THREE.Mesh(geom_{id_idx}, mat_{id_idx});\n\
-                        \x20   {node_var}.castShadow = true;\n\
-                        \x20   {node_var}.receiveShadow = true;\n"
-                    ));
+                        ts.push_str(&format!(
+                            "    const geom_{id_idx} = new THREE.BoxGeometry({w}, {h}, {d});\n\
+                            \x20   const mat_{id_idx} = new THREE.MeshStandardMaterial({{\n\
+                            \x20       color: {color_hex},\n\
+                            \x20       metalness: {metal},\n\
+                            \x20       roughness: {rough},\n\
+                            \x20   }});\n\
+                            \x20   const {node_var} = new THREE.Mesh(geom_{id_idx}, mat_{id_idx});\n\
+                            \x20   {node_var}.castShadow = true;\n\
+                            \x20   {node_var}.receiveShadow = true;\n"
+                        ));
+                    }
                 }
                 "GPUParticles3D" => {
                     let color_hex = extract_color_hex(&node.properties);
@@ -518,10 +830,20 @@ fn generate_scene_ts(scene: &IrScene) -> String {
     ts
 }
 
-fn generate_main_ts(opts: &ThreeJsExportOptions) -> String {
+fn generate_main_ts(opts: &ThreeJsExportOptions, has_tsl_materials: bool) -> String {
     let use_webgpu = opts.use_webgpu_renderer;
     let tone_mapping_expr = opts.tone_mapping.js_expression();
     let mount_hud = opts.include_feel_dev_hud;
+    let tsl_import = if has_tsl_materials {
+        "import { updateTslUniforms } from './tsl_materials';\n"
+    } else {
+        ""
+    };
+    let tsl_tick = if has_tsl_materials {
+        "                updateTslUniforms(currentTime / 1000.0, feelStore);\n"
+    } else {
+        ""
+    };
 
     format!(
         "// Foreplay Three.js Runtime Entrypoint\n\
@@ -531,7 +853,7 @@ fn generate_main_ts(opts: &ThreeJsExportOptions) -> String {
         import {{ SignalBus, initSignalConnections }} from './signals';\n\
         import {{ feelStore, mountFeelDevHud }} from './feel';\n\
         import {{ ParametricPolyamourController }} from './polyamour_runtime';\n\
-        import {{ registerBehaviors, Behavior, BehaviorContext, InputState }} from './scripts/behaviors';\n\n\
+        {tsl_import}import {{ registerBehaviors, Behavior, BehaviorContext, InputState }} from './scripts/behaviors';\n\n\
         const canvas = document.getElementById('canvas') as HTMLCanvasElement;\n\
         const signalBus = new SignalBus();\n\n\
         // Input Manager\n\
@@ -649,7 +971,8 @@ fn generate_main_ts(opts: &ThreeJsExportOptions) -> String {
                         b.process(frameDelta, b.ctx);\n\
                     }}\n\
                 }}\n\n\
-                polyamour.tick(frameDelta, currentTime / 1000.0);\n\n\
+                polyamour.tick(frameDelta, currentTime / 1000.0);\n\
+{tsl_tick}\n\
                 if ('renderAsync' in renderer) {{\n\
                     (renderer as any).renderAsync(scene, camera);\n\
                 }} else {{\n\
@@ -874,7 +1197,8 @@ mod tests {
         assert!(bundle.files.contains_key("src/atlas.json"));
 
         let pkg = &bundle.files["package.json"];
-        assert!(pkg.contains("\"three\": \"^0.174.0\""));
+        assert!(pkg.contains("\"three\": \"^0.186.0\""));
+        assert!(pkg.contains("\"@types/three\": \"^0.186.0\""));
         assert!(pkg.contains("\"name\": \"cyber-city-skater\""));
 
         let scene_ts = &bundle.files["src/scene.ts"];
@@ -1015,5 +1339,195 @@ mod tests {
         assert!(scene_ts.contains("userData.grindSplines"));
         assert!(scene_ts.contains("new THREE.CatmullRomCurve3"));
         assert!(scene_ts.contains("setAttribute('uv2'"));
+    }
+
+    #[test]
+    fn generates_threejs_0186_package_json_and_webgpu_tsl_water_module() {
+        assert_eq!(crate::THREEJS_TARGET_VERSION, "^0.186.0");
+
+        let mut scene = IrScene::new("SuprasurferBarrel");
+        scene.feel_overrides.insert("wave.height".into(), 3.2);
+        scene.feel_overrides.insert("wave.choppiness".into(), 0.75);
+
+        let water_id = NodeId::new(10, 1).unwrap();
+        let mut water_props = BTreeMap::new();
+        water_props.insert("size".into(), IrValue::Vec3([256.0, 1.0, 256.0]));
+        water_props.insert("wave_height".into(), IrValue::F64(3.2));
+        water_props.insert("choppiness".into(), IrValue::F64(0.75));
+        water_props.insert("color".into(), IrValue::Color([0.11, 0.64, 0.92, 1.0]));
+        water_props.insert("deep_color".into(), IrValue::Color([0.02, 0.17, 0.27, 1.0]));
+
+        scene.nodes.insert(
+            water_id,
+            IrNode {
+                id: water_id,
+                name: "PerfectBarrelWave".into(),
+                class_name: "PerfectWave3D".into(),
+                parent: None,
+                instance_scene: None,
+                properties: water_props,
+                groups: vec!["water".into(), "surf_wave".into()],
+            },
+        );
+
+        let board_id = NodeId::new(11, 1).unwrap();
+        let mut board_props = BTreeMap::new();
+        board_props.insert("shader_backend".into(), IrValue::String("tsl".into()));
+        board_props.insert("tsl_shader".into(), IrValue::String("iridescent_board_wax".into()));
+        board_props.insert("size".into(), IrValue::Vec3([0.55, 0.08, 1.95]));
+        scene.nodes.insert(
+            board_id,
+            IrNode {
+                id: board_id,
+                name: "Surfboard".into(),
+                class_name: "MeshInstance3D".into(),
+                parent: None,
+                instance_scene: None,
+                properties: board_props,
+                groups: vec!["player_board".into()],
+            },
+        );
+
+        let opts = ThreeJsExportOptions {
+            project_name: "Suprasurfer 3JSurf".into(),
+            use_webgpu_renderer: true,
+            include_feel_dev_hud: true,
+            include_atlas_json: true,
+            tone_mapping: ThreeToneMapping::AgX,
+        };
+        assert_eq!(opts.render_backend(), ThreeJsRenderBackend::WebGpuTsl);
+        assert_eq!(opts.render_backend().three_import_specifier(), "three/webgpu");
+
+        let bundle = compile_ir_to_threejs_project(&scene, &BTreeMap::new(), &BTreeMap::new(), &opts)
+            .expect("WebGPU/TSL compilation succeeds");
+
+        let pkg = &bundle.files["package.json"];
+        assert!(pkg.contains("\"three\": \"^0.186.0\""));
+        assert!(pkg.contains("\"@types/three\": \"^0.186.0\""));
+
+        let tsl_ts = bundle
+            .files
+            .get("src/tsl_materials.ts")
+            .expect("src/tsl_materials.ts must be emitted for WebGPU/TSL scenes");
+        assert!(tsl_ts.contains("from 'three/webgpu'"));
+        assert!(tsl_ts.contains("MeshPhysicalNodeMaterial"));
+        assert!(tsl_ts.contains("MeshStandardNodeMaterial"));
+        assert!(tsl_ts.contains("from 'three/tsl'"));
+        for sym in ["Fn", "uniform", "positionLocal", "normalLocal", "color", "mix", "float"] {
+            assert!(
+                tsl_ts.contains(sym),
+                "expected TSL symbol `{sym}` in src/tsl_materials.ts"
+            );
+        }
+        assert!(tsl_ts.contains("createTslMaterial_10"));
+        assert!(tsl_ts.contains("createTslMaterial_11"));
+        assert!(tsl_ts.contains("updateTslUniforms"));
+
+        let scene_ts = &bundle.files["src/scene.ts"];
+        assert!(scene_ts.contains("from './tsl_materials'"));
+        assert!(scene_ts.contains("createTslMaterial_10(feel)"));
+        assert!(scene_ts.contains("createTslMaterial_11(feel)"));
+
+        let main_ts = &bundle.files["src/main.ts"];
+        assert!(main_ts.contains("import('three/webgpu')"));
+        assert!(main_ts.contains("updateTslUniforms(currentTime / 1000.0, feelStore)"));
+    }
+
+    #[test]
+    fn webgl_legacy_backend_falls_back_without_tsl_module() {
+        let mut scene = IrScene::new("LegacyWaterTest");
+        let water_id = NodeId::new(1, 1).unwrap();
+        scene.nodes.insert(
+            water_id,
+            IrNode {
+                id: water_id,
+                name: "OceanPlane".into(),
+                class_name: "WaterSurface3D".into(),
+                parent: None,
+                instance_scene: None,
+                properties: BTreeMap::new(),
+                groups: vec![],
+            },
+        );
+
+        let opts = ThreeJsExportOptions {
+            project_name: "Legacy Water".into(),
+            use_webgpu_renderer: false,
+            include_feel_dev_hud: false,
+            include_atlas_json: false,
+            tone_mapping: ThreeToneMapping::Neutral,
+        };
+        assert_eq!(opts.render_backend(), ThreeJsRenderBackend::WebGlLegacy);
+        assert_eq!(opts.render_backend().three_import_specifier(), "three");
+
+        let bundle = compile_ir_to_threejs_project(&scene, &BTreeMap::new(), &BTreeMap::new(), &opts)
+            .expect("WebGL fallback compilation succeeds");
+
+        assert!(!bundle.files.contains_key("src/tsl_materials.ts"));
+        let scene_ts = &bundle.files["src/scene.ts"];
+        assert!(scene_ts.contains("new THREE.MeshPhysicalMaterial"));
+        assert!(!scene_ts.contains("./tsl_materials"));
+    }
+
+    #[test]
+    fn threejs_0186_json_roundtrip_preserves_feel_and_compiles_cleanly() {
+        let mut scene = IrScene::new("SurfRoundTrip");
+        scene.feel_overrides.insert("surf.max_speed".into(), 15.0);
+        scene.feel_overrides.insert("surf.carve_turn_rate".into(), 4.5);
+
+        let cam_id = NodeId::new(1, 1).unwrap();
+        let mut cam_props = BTreeMap::new();
+        cam_props.insert("position".into(), IrValue::Vec3([0.0, 4.0, 12.0]));
+        scene.nodes.insert(
+            cam_id,
+            IrNode {
+                id: cam_id,
+                name: "TubeCam".into(),
+                class_name: "Camera3D".into(),
+                parent: None,
+                instance_scene: None,
+                properties: cam_props,
+                groups: vec!["camera".into()],
+            },
+        );
+
+        let mesh_id = NodeId::new(2, 1).unwrap();
+        let mut mesh_props = BTreeMap::new();
+        mesh_props.insert("position".into(), IrValue::Vec3([0.0, 0.0, 0.0]));
+        mesh_props.insert("size".into(), IrValue::Vec3([2.0, 0.2, 2.0]));
+        scene.nodes.insert(
+            mesh_id,
+            IrNode {
+                id: mesh_id,
+                name: "WaveDeck".into(),
+                class_name: "MeshInstance3D".into(),
+                parent: None,
+                instance_scene: None,
+                properties: mesh_props,
+                groups: vec!["surf".into()],
+            },
+        );
+
+        let exported_json = crate::importer::export_ir_to_threejs_json(&scene);
+        let reimported = crate::importer::import_threejs_json_to_ir(&exported_json)
+            .expect("re-import from Three.js JSON succeeds");
+
+        assert_eq!(reimported.nodes.len(), scene.nodes.len());
+        assert_eq!(
+            reimported.feel_overrides.get("surf.max_speed"),
+            Some(&15.0)
+        );
+
+        let bundle = compile_ir_to_threejs_project(
+            &reimported,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &ThreeJsExportOptions::default(),
+        )
+        .expect("round-tripped scene compiles cleanly");
+
+        assert!(bundle.files["package.json"].contains("\"three\": \"^0.186.0\""));
+        assert!(bundle.files["src/feel.ts"].contains("surf.max_speed"));
+        assert!(bundle.files["src/scene.ts"].contains("TubeCam"));
     }
 }

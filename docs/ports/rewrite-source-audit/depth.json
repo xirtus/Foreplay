@@ -1,0 +1,5144 @@
+{
+  "additional": [
+    "athena",
+    "crowdsim",
+    "director",
+    "electric-dreams-env",
+    "flock",
+    "fluid-flux",
+    "maut",
+    "npc-eyes",
+    "ocean-animals",
+    "ocean-monster",
+    "stamina"
+  ],
+  "projects": {
+    "athena": {
+      "behavior": {
+        "call_sites": 808,
+        "calls": 618,
+        "code_files": 38,
+        "events": 3,
+        "parameters": 0,
+        "requirements": 0,
+        "schedule": 0,
+        "scopes": 251,
+        "typed_access": 15
+      },
+      "by_extension": {
+        ".cpp": {
+          "bytes": 82943,
+          "digest_only": 18,
+          "files": 18
+        },
+        ".cs": {
+          "bytes": 1366,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".h": {
+          "bytes": 75859,
+          "digest_only": 19,
+          "files": 19
+        },
+        ".png": {
+          "bytes": 1126,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".uasset": {
+          "bytes": 155630,
+          "files": 2,
+          "tables_verified": 2
+        },
+        ".uplugin": {
+          "bytes": 742,
+          "digest_only": 1,
+          "files": 1
+        }
+      },
+      "by_group": {
+        "assets": {
+          "bytes": 155630,
+          "files": 2,
+          "tables_verified": 2
+        },
+        "code": {
+          "bytes": 160168,
+          "digest_only": 38,
+          "files": 38
+        },
+        "descriptor": {
+          "bytes": 742,
+          "digest_only": 1,
+          "files": 1
+        },
+        "media": {
+          "bytes": 1126,
+          "digest_only": 1,
+          "files": 1
+        }
+      },
+      "database": {
+        "bytes": 57344,
+        "sha256": "5617bfb99fd8bbe49fe6366dfddbceb6b275acada66fc577eb2e96f063c18b3b"
+      },
+      "package_imports": {},
+      "raw_asset_bytes": 0,
+      "structure": {
+        "base_pin_errors": {},
+        "base_properties": {
+          "decoded_properties": 1528,
+          "opaque_properties": 0,
+          "other_export_bytes": 12243,
+          "pcg_edge_exports": 0,
+          "properties": 1528,
+          "reciprocal_pin_edges": 0,
+          "tagged_bytes": 69246,
+          "typed_pins": 18,
+          "verified_pcg_edges": 0
+        },
+        "descriptor_errors": {},
+        "exports": 284,
+        "graph": {
+          "k2": {
+            "base_counter": 6,
+            "counter_difference": 0,
+            "nodes": 6,
+            "tables": 6
+          },
+          "pcg_stages": {}
+        },
+        "graph_packages": 2,
+        "legacy_recovery": {
+          "decoded_properties": 0,
+          "exports": {},
+          "packages": 0
+        },
+        "map_pin_recovery": {},
+        "packages": {
+          "packages": 2,
+          "packages_with_tagged_export": 2,
+          "packages_with_unparsed_export": 0
+        },
+        "registry_errors": {},
+        "sha256": "7bd5c2a84c680097b9a5f1c8ca322c1108712cb18f19e1ee1c3946d48cbca82a",
+        "skipped": 0,
+        "status_after_legacy_recovery": {
+          "tagged": {
+            "exports": 284,
+            "serial_bytes": 81489
+          }
+        },
+        "table_coverage": {
+          "records_checked": 2
+        },
+        "tagged": 284,
+        "unsupported": 0
+      },
+      "tree": {
+        "bytes": 317666,
+        "files": 42,
+        "sha256": "0bbf2a3515481b9fb60797ccae548aa013d63aad68c6a42e2949cbf8060208c6"
+      }
+    },
+    "city-sample": {
+      "animation-contracts": {
+        "counts": {
+          "additive": 33,
+          "blend_axes": 15,
+          "blend_profiles": 12,
+          "blend_samples": 74,
+          "composite_sections": 69,
+          "contacts_left": 1,
+          "duration_us": 2169200007,
+          "editor_without_compressed_stream": 235,
+          "graph_ApplyAdditive": 2,
+          "graph_ApplyMeshSpaceAdditive": 11,
+          "graph_BlendListByBool": 1,
+          "graph_BlendListByEnum": 1,
+          "graph_ComponentToLocalSpace": 25,
+          "graph_ControlRig": 17,
+          "graph_CopyPoseFromMesh": 12,
+          "graph_IKRig": 1,
+          "graph_Inertialization": 4,
+          "graph_LayeredBoneBlend": 31,
+          "graph_LinkedAnimGraph": 1,
+          "graph_LinkedAnimLayer": 8,
+          "graph_LinkedInputPose": 18,
+          "graph_LocalToComponentSpace": 11,
+          "graph_MakeDynamicAdditive": 2,
+          "graph_MeshRefPose": 14,
+          "graph_ModifyBone": 5,
+          "graph_ModifyCurve": 76,
+          "graph_MultiWayBlend": 1,
+          "graph_PoseDriver": 3,
+          "graph_RandomPlayer": 1,
+          "graph_RigidBody": 1,
+          "graph_Root": 87,
+          "graph_SaveCachedPose": 19,
+          "graph_SequenceEvaluator": 10,
+          "graph_SequencePlayer": 60,
+          "graph_Slot": 17,
+          "graph_StageCoachWheelController": 13,
+          "graph_StateMachine": 5,
+          "graph_StateResult": 22,
+          "graph_StrideWarping": 6,
+          "graph_TransitionResult": 40,
+          "graph_TwoBoneIK": 6,
+          "graph_TwoWayBlend": 7,
+          "graph_UseCachedPose": 38,
+          "graph_WheelController": 14,
+          "hz_24": 2,
+          "hz_30": 217,
+          "hz_60": 16,
+          "ik_bones": 201,
+          "ik_goals": 4,
+          "ik_solvers": 2,
+          "model_bone_tracks": 32383,
+          "montage_slots": 35,
+          "native_rate": 235,
+          "notify_events": 535,
+          "notify_intervals": 27,
+          "phase_left_1": 1,
+          "property_fields": 10387,
+          "rate_duration_consistent": 233,
+          "rate_duration_differs": 2,
+          "raw_bone_tracks": 0,
+          "reference_bones": 5481,
+          "registry_matches": 235,
+          "retarget_bind_entries": 40764,
+          "root_locked": 69,
+          "root_motion": 76,
+          "rotation_changing": 25624,
+          "rotation_constant": 6759,
+          "rotation_keys": 9904146,
+          "sampled_key_count": 70018,
+          "scale_changing": 3578,
+          "scale_constant": 28805,
+          "scale_keys": 9904146,
+          "segments": 70,
+          "selected_exports": 1380,
+          "sequences": 235,
+          "slot_groups": 19,
+          "socket_links": 121,
+          "sync_markers": 345,
+          "tagged_exports": 1380,
+          "translation_changing": 24271,
+          "translation_constant": 8112,
+          "translation_keys": 9904146,
+          "translation_mode_Animation": 5166,
+          "translation_mode_AnimationRelative": 147,
+          "translation_mode_AnimationScaled": 151,
+          "translation_mode_Skeleton": 17,
+          "virtual_bones": 5,
+          "with_duration": 235,
+          "with_sample_count": 235
+        },
+        "packages": 425,
+        "skipped": {}
+      },
+      "behavior": {
+        "call_sites": 17338,
+        "calls": 11769,
+        "code_files": 615,
+        "config_files": 25,
+        "events": 152,
+        "parameters": 92,
+        "requirements": 458,
+        "schedule": 178,
+        "scopes": 3619,
+        "typed_access": 845
+      },
+      "by_extension": {
+        ".archive": {
+          "bytes": 1216714,
+          "digest_only": 14,
+          "files": 14
+        },
+        ".bat": {
+          "bytes": 1225,
+          "digest_only": 4,
+          "files": 4
+        },
+        ".bdf": {
+          "bytes": 3759878,
+          "digest_only": 30,
+          "files": 30
+        },
+        ".bin": {
+          "bytes": 335937,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".bmp": {
+          "bytes": 5760276,
+          "digest_only": 2,
+          "files": 2
+        },
+        ".cpp": {
+          "bytes": 2583778,
+          "digest_only": 284,
+          "files": 284
+        },
+        ".cs": {
+          "bytes": 71198,
+          "digest_only": 24,
+          "files": 24
+        },
+        ".csproj": {
+          "bytes": 2044,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".csv": {
+          "bytes": 7654,
+          "digest_only": 2,
+          "files": 2
+        },
+        ".ddp": {
+          "bytes": 23891602128,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".dll": {
+          "bytes": 31701648,
+          "digest_only": 45,
+          "files": 45
+        },
+        ".dylib": {
+          "bytes": 60746632,
+          "digest_only": 22,
+          "files": 22
+        },
+        ".exe": {
+          "bytes": 3689984,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".h": {
+          "bytes": 1071586,
+          "digest_only": 303,
+          "files": 303
+        },
+        ".ini": {
+          "bytes": 238275,
+          "digest_only": 25,
+          "files": 25
+        },
+        ".json": {
+          "bytes": 152860,
+          "digest_only": 5,
+          "files": 5
+        },
+        ".locmeta": {
+          "bytes": 159,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".locres": {
+          "bytes": 128099,
+          "digest_only": 14,
+          "files": 14
+        },
+        ".manifest": {
+          "bytes": 149448,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".modules": {
+          "bytes": 1348,
+          "digest_only": 8,
+          "files": 8
+        },
+        ".pdb": {
+          "bytes": 14769328,
+          "digest_only": 24,
+          "files": 24
+        },
+        ".png": {
+          "bytes": 3937499,
+          "digest_only": 20,
+          "files": 20
+        },
+        ".po": {
+          "bytes": 5057414,
+          "digest_only": 27,
+          "files": 27
+        },
+        ".psv": {
+          "bytes": 1156832,
+          "digest_only": 2,
+          "files": 2
+        },
+        ".sh": {
+          "bytes": 683,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".so": {
+          "bytes": 16660496,
+          "digest_only": 7,
+          "files": 7
+        },
+        ".target": {
+          "bytes": 708596,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".tps": {
+          "bytes": 756,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".txt": {
+          "bytes": 1668,
+          "digest_only": 2,
+          "files": 2
+        },
+        ".uasset": {
+          "bytes": 85491584326,
+          "files": 147931,
+          "tables_verified": 147931
+        },
+        ".uclasses": {
+          "bytes": 25178,
+          "digest_only": 8,
+          "files": 8
+        },
+        ".umap": {
+          "bytes": 358527206,
+          "files": 439,
+          "tables_verified": 439
+        },
+        ".uplugin": {
+          "bytes": 7020,
+          "digest_only": 9,
+          "files": 9
+        },
+        ".uproject": {
+          "bytes": 4247,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".usf": {
+          "bytes": 28908,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".ush": {
+          "bytes": 6060,
+          "digest_only": 3,
+          "files": 3
+        },
+        ".xml": {
+          "bytes": 4794098,
+          "digest_only": 14,
+          "files": 14
+        },
+        ".zip": {
+          "bytes": 585442560,
+          "digest_only": 1,
+          "files": 1
+        },
+        "other": {
+          "bytes": 13603032,
+          "digest_only": 3,
+          "files": 3
+        }
+      },
+      "by_group": {
+        "assets": {
+          "bytes": 74871106024,
+          "files": 33568,
+          "tables_verified": 33568
+        },
+        "bulk_or_cache": {
+          "bytes": 23891602128,
+          "digest_only": 1,
+          "files": 1
+        },
+        "code": {
+          "bytes": 3761530,
+          "digest_only": 615,
+          "files": 615
+        },
+        "config": {
+          "bytes": 238275,
+          "digest_only": 25,
+          "files": 25
+        },
+        "descriptor": {
+          "bytes": 746389,
+          "digest_only": 27,
+          "files": 27
+        },
+        "external_actors": {
+          "bytes": 10620354832,
+          "files": 114303,
+          "tables_verified": 114303
+        },
+        "external_objects": {
+          "bytes": 123470,
+          "files": 60,
+          "tables_verified": 60
+        },
+        "mach_o": {
+          "bytes": 60746632,
+          "digest_only": 22,
+          "files": 22
+        },
+        "maps": {
+          "bytes": 358527206,
+          "files": 439,
+          "tables_verified": 439
+        },
+        "media": {
+          "bytes": 9697775,
+          "digest_only": 22,
+          "files": 22
+        },
+        "other": {
+          "bytes": 682632517,
+          "digest_only": 201,
+          "files": 201
+        }
+      },
+      "code_index": {
+        "inputs": 729,
+        "lines": 318934
+      },
+      "database": {
+        "bytes": 487510016,
+        "sha256": "5658835f400bbccd6c6494216a81b31b378ce3213c3bf3ae0c19bc8eaa739df1"
+      },
+      "mach_o": {
+        "files": 22,
+        "slices": 43
+      },
+      "motion-tracks": {
+        "counts": {
+          "animation_models": 0,
+          "candidate_fields": 1229,
+          "packages": 148370,
+          "rig_sections": 0,
+          "source_packages_checked": 241
+        },
+        "unsupported": {
+          "enum": 3,
+          "inner_type": 17,
+          "nonfinite": 1
+        }
+      },
+      "package_imports": {
+        "engine_mount": 5213,
+        "local": 1085496,
+        "unresolved": 23040
+      },
+      "raw_asset_bytes": 0,
+      "structure": {
+        "base_pin_errors": {
+          "boundary": 154,
+          "map_pin": 173,
+          "name": 1302,
+          "termination": 9,
+          "text_history": 164
+        },
+        "base_properties": {
+          "decoded_properties": 36659084,
+          "opaque_properties": 342188,
+          "other_export_bytes": 3992827091,
+          "pcg_edge_exports": 5471,
+          "properties": 37001272,
+          "reciprocal_pin_edges": 12383,
+          "tagged_bytes": 1898508812,
+          "typed_pins": 44224,
+          "verified_pcg_edges": 5471
+        },
+        "descriptor_errors": {
+          "class_descriptor": 34
+        },
+        "exports": 2445561,
+        "graph": {
+          "flow_roles": {
+            "branch->branch": 103,
+            "branch->call": 258,
+            "branch->cast": 3,
+            "branch->macro": 65,
+            "branch->other_k2": 40,
+            "branch->reroute": 102,
+            "branch->return": 59,
+            "branch->sequence": 15,
+            "branch->spawn": 2,
+            "branch->write": 175,
+            "call->branch": 66,
+            "call->call": 478,
+            "call->cast": 19,
+            "call->macro": 56,
+            "call->other_k2": 75,
+            "call->reroute": 21,
+            "call->return": 27,
+            "call->sequence": 15,
+            "call->spawn": 4,
+            "call->write": 126,
+            "cast->branch": 6,
+            "cast->call": 28,
+            "cast->cast": 9,
+            "cast->macro": 5,
+            "cast->other_k2": 3,
+            "cast->reroute": 8,
+            "cast->return": 49,
+            "cast->sequence": 1,
+            "cast->write": 31,
+            "event->branch": 36,
+            "event->call": 86,
+            "event->cast": 11,
+            "event->macro": 39,
+            "event->other_k2": 156,
+            "event->reroute": 2,
+            "event->sequence": 19,
+            "event->write": 62,
+            "function_entry->branch": 54,
+            "function_entry->call": 58,
+            "function_entry->cast": 35,
+            "function_entry->macro": 26,
+            "function_entry->other_k2": 63,
+            "function_entry->reroute": 1,
+            "function_entry->return": 56,
+            "function_entry->sequence": 27,
+            "function_entry->write": 28,
+            "macro->branch": 29,
+            "macro->call": 159,
+            "macro->cast": 8,
+            "macro->macro": 42,
+            "macro->other_k2": 43,
+            "macro->reroute": 35,
+            "macro->return": 12,
+            "macro->sequence": 17,
+            "macro->write": 18,
+            "other_k2->branch": 47,
+            "other_k2->call": 193,
+            "other_k2->cast": 9,
+            "other_k2->macro": 33,
+            "other_k2->other_k2": 107,
+            "other_k2->reroute": 5,
+            "other_k2->return": 4,
+            "other_k2->sequence": 10,
+            "other_k2->write": 41,
+            "reroute->branch": 41,
+            "reroute->call": 75,
+            "reroute->cast": 3,
+            "reroute->macro": 29,
+            "reroute->other_k2": 14,
+            "reroute->reroute": 72,
+            "reroute->return": 10,
+            "reroute->sequence": 4,
+            "reroute->spawn": 1,
+            "reroute->write": 39,
+            "sequence->branch": 44,
+            "sequence->call": 74,
+            "sequence->cast": 6,
+            "sequence->macro": 37,
+            "sequence->other_k2": 46,
+            "sequence->reroute": 95,
+            "sequence->return": 4,
+            "sequence->sequence": 4,
+            "sequence->write": 22,
+            "spawn->call": 1,
+            "spawn->cast": 1,
+            "spawn->other_k2": 1,
+            "spawn->write": 7,
+            "write->branch": 76,
+            "write->call": 104,
+            "write->cast": 4,
+            "write->macro": 39,
+            "write->other_k2": 27,
+            "write->reroute": 23,
+            "write->return": 20,
+            "write->sequence": 18,
+            "write->spawn": 2,
+            "write->write": 151
+          },
+          "k2": {
+            "base_counter": 14495,
+            "branch_nodes": 485,
+            "connected_nodes": 5201,
+            "contains_cycle": 8,
+            "counter_difference": 1,
+            "data_pin_links": 7792,
+            "distinct_pairs": 4468,
+            "flow_pin_links": 4514,
+            "mixed_pin_links": 3,
+            "nodes": 14496,
+            "reachable_from_explicit_entry": 4330,
+            "tables": 13001
+          },
+          "pcg": {
+            "branch_nodes": 890,
+            "connected_nodes": 4428,
+            "contains_cycle": 0,
+            "distinct_pairs": 5284,
+            "graphs": 83,
+            "reachable_from_explicit_entry": 989
+          },
+          "pcg_stages": {
+            "attribute->attribute": 436,
+            "attribute->boundary": 22,
+            "attribute->composition": 30,
+            "attribute->filter": 68,
+            "attribute->other_local": 105,
+            "attribute->place": 3,
+            "attribute->spatial": 14,
+            "attribute->subgraph": 128,
+            "boundary->attribute": 20,
+            "boundary->filter": 15,
+            "boundary->other_local": 19,
+            "boundary->spatial": 2,
+            "boundary->subgraph": 23,
+            "composition->attribute": 18,
+            "composition->boundary": 4,
+            "composition->composition": 1,
+            "composition->filter": 2,
+            "composition->other_local": 24,
+            "composition->spatial": 1,
+            "composition->subgraph": 13,
+            "filter->attribute": 124,
+            "filter->boundary": 3,
+            "filter->composition": 20,
+            "filter->filter": 87,
+            "filter->other_local": 60,
+            "filter->place": 7,
+            "filter->spatial": 25,
+            "filter->subgraph": 50,
+            "other_local->attribute": 202,
+            "other_local->boundary": 31,
+            "other_local->composition": 44,
+            "other_local->filter": 79,
+            "other_local->other_local": 696,
+            "other_local->place": 12,
+            "other_local->sample": 3,
+            "other_local->spatial": 29,
+            "other_local->subgraph": 958,
+            "place->attribute": 1,
+            "sample->filter": 2,
+            "sample->other_local": 1,
+            "spatial->attribute": 28,
+            "spatial->boundary": 1,
+            "spatial->composition": 3,
+            "spatial->filter": 12,
+            "spatial->other_local": 14,
+            "spatial->sample": 1,
+            "spatial->spatial": 22,
+            "spatial->subgraph": 8,
+            "subgraph->attribute": 90,
+            "subgraph->boundary": 78,
+            "subgraph->composition": 52,
+            "subgraph->filter": 33,
+            "subgraph->other_local": 319,
+            "subgraph->subgraph": 1428
+          },
+          "state_tree": {
+            "exports": 19,
+            "tagged": 19
+          }
+        },
+        "graph_packages": 710,
+        "legacy_recovery": {
+          "decoded_properties": 972,
+          "exports": {
+            "art_omitted": 12,
+            "tagged": 153
+          },
+          "packages": 15
+        },
+        "map_pin_recovery": {
+          "extra_links": 230,
+          "extra_pins": 638,
+          "extra_tables": 117
+        },
+        "packages": {
+          "packages": 148370,
+          "packages_with_tagged_export": 148370,
+          "packages_with_unparsed_export": 21576
+        },
+        "registry_errors": {},
+        "sha256": "c07c4fb4a38b707be1a99aafc6916aaa219bb3e588540552028b93f83bc7b055",
+        "skipped": 28059,
+        "status_after_legacy_recovery": {
+          "art_omitted": {
+            "exports": 28059,
+            "serial_bytes": 1607223017
+          },
+          "boundary": {
+            "exports": 16931,
+            "serial_bytes": 321659
+          },
+          "budget": {
+            "exports": 152,
+            "serial_bytes": 342230554
+          },
+          "export_limit": {
+            "exports": 8,
+            "serial_bytes": 523177877
+          },
+          "guid": {
+            "exports": 1,
+            "serial_bytes": 78909
+          },
+          "name": {
+            "exports": 2086,
+            "serial_bytes": 234642
+          },
+          "tag": {
+            "exports": 4311,
+            "serial_bytes": 4172054
+          },
+          "tagged": {
+            "exports": 2394013,
+            "serial_bytes": 5891390194
+          }
+        },
+        "table_coverage": {
+          "decoded_tags": 2031,
+          "defaults_restored": 377,
+          "records_checked": 148370,
+          "rows": 339,
+          "tables": 7,
+          "tables_with_schema": 2
+        },
+        "tagged": 2394013,
+        "unsupported": 23489
+      },
+      "surface-index": {
+        "art_candidates": 25720,
+        "art_with_settings": 25720,
+        "configured_objects": 1000263,
+        "eligible": 126754,
+        "expressions": 20333,
+        "full_hashes": 122722,
+        "masked_links": 2183,
+        "material_exports": 33002,
+        "material_links": 24108,
+        "named_reroutes": 1120,
+        "objects": 1318155,
+        "packages": 126754,
+        "pin_refs": 18668,
+        "pin_tables": 6642,
+        "pins": 25972,
+        "range_bytes": 1329211170,
+        "reciprocal_wires": 9334,
+        "selection": 126799,
+        "settings": 3571727,
+        "sockets": 25665,
+        "technical_art_exports": 25720,
+        "unpaired_pin_refs": 0,
+        "unresolved_reroute": 2,
+        "use_constant_flags": 150,
+        "vfx_nodes": 6642
+      },
+      "toolchain": {
+        "build_xml": 15,
+        "config": 25,
+        "csharp": 24,
+        "json": 5,
+        "launcher": 5,
+        "plugin": 9,
+        "project": 1,
+        "shader": 4,
+        "zip": 1,
+        "zip_python": 2
+      },
+      "tree": {
+        "bytes": 110499536778,
+        "files": 149283,
+        "sha256": "441a44f2b2aca30354ce1eee695755c313781d57ec9fc0de806ed723ffaf978c"
+      }
+    },
+    "crowdsim": {
+      "behavior": {
+        "call_sites": 556,
+        "calls": 324,
+        "code_files": 43,
+        "events": 2,
+        "parameters": 0,
+        "requirements": 0,
+        "schedule": 0,
+        "scopes": 63,
+        "typed_access": 25
+      },
+      "by_extension": {
+        ".cpp": {
+          "bytes": 61624,
+          "digest_only": 21,
+          "files": 21
+        },
+        ".cs": {
+          "bytes": 1132,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".h": {
+          "bytes": 36746,
+          "digest_only": 21,
+          "files": 21
+        },
+        ".png": {
+          "bytes": 31935,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".uasset": {
+          "bytes": 62718326,
+          "files": 61,
+          "tables_verified": 61
+        },
+        ".umap": {
+          "bytes": 2342428,
+          "files": 2,
+          "tables_verified": 2
+        },
+        ".uplugin": {
+          "bytes": 782,
+          "digest_only": 1,
+          "files": 1
+        }
+      },
+      "by_group": {
+        "assets": {
+          "bytes": 62718326,
+          "files": 61,
+          "tables_verified": 61
+        },
+        "code": {
+          "bytes": 99502,
+          "digest_only": 43,
+          "files": 43
+        },
+        "descriptor": {
+          "bytes": 782,
+          "digest_only": 1,
+          "files": 1
+        },
+        "maps": {
+          "bytes": 2342428,
+          "files": 2,
+          "tables_verified": 2
+        },
+        "media": {
+          "bytes": 31935,
+          "digest_only": 1,
+          "files": 1
+        }
+      },
+      "database": {
+        "bytes": 323584,
+        "sha256": "53f1cb0dd5fcd643844d2cf89aafb402f9a246b3ef0e98796fbde4ab393747ba"
+      },
+      "package_imports": {
+        "engine_mount": 29,
+        "local": 83,
+        "unresolved": 7
+      },
+      "raw_asset_bytes": 0,
+      "structure": {
+        "base_pin_errors": {},
+        "base_properties": {
+          "decoded_properties": 24425,
+          "opaque_properties": 346,
+          "other_export_bytes": 10651466,
+          "pcg_edge_exports": 0,
+          "properties": 24771,
+          "reciprocal_pin_edges": 201,
+          "tagged_bytes": 2705622,
+          "typed_pins": 740,
+          "verified_pcg_edges": 0
+        },
+        "descriptor_errors": {
+          "class_descriptor": 22
+        },
+        "exports": 1648,
+        "graph": {
+          "bt": {
+            "branch_nodes": 10,
+            "composites": 12,
+            "connected_nodes": 30,
+            "contains_cycle": 0,
+            "distinct_pairs": 26,
+            "missing_children": 1,
+            "parent_backlink": 17,
+            "reachable_from_explicit_entry": 19,
+            "trees": 2,
+            "unconfirmed_parent": 9
+          },
+          "flow_roles": {
+            "branch->call": 5,
+            "branch->reroute": 2,
+            "call->call": 5,
+            "call->other_k2": 2,
+            "cast->other_k2": 2,
+            "cast->write": 1,
+            "event->branch": 1,
+            "event->call": 13,
+            "event->cast": 3,
+            "event->macro": 3,
+            "event->other_k2": 1,
+            "event->write": 2,
+            "macro->call": 4,
+            "macro->write": 1,
+            "other_k2->branch": 1,
+            "other_k2->call": 13,
+            "other_k2->other_k2": 1,
+            "other_k2->write": 2,
+            "reroute->reroute": 2,
+            "reroute->spawn": 2,
+            "spawn->write": 2,
+            "write->branch": 2,
+            "write->call": 1,
+            "write->other_k2": 1,
+            "write->spawn": 2,
+            "write->write": 1
+          },
+          "k2": {
+            "base_counter": 227,
+            "branch_nodes": 5,
+            "connected_nodes": 107,
+            "contains_cycle": 1,
+            "counter_difference": 0,
+            "data_pin_links": 120,
+            "distinct_pairs": 75,
+            "flow_pin_links": 75,
+            "nodes": 227,
+            "reachable_from_explicit_entry": 80,
+            "tables": 227
+          },
+          "pcg_stages": {}
+        },
+        "graph_packages": 19,
+        "legacy_recovery": {
+          "decoded_properties": 0,
+          "exports": {},
+          "packages": 0
+        },
+        "map_pin_recovery": {},
+        "packages": {
+          "packages": 63,
+          "packages_with_tagged_export": 63,
+          "packages_with_unparsed_export": 24
+        },
+        "registry_errors": {},
+        "sha256": "c922d0cc44ca8ffa4c5e9d91418d5a2c03d1bb6c410708e414dc5b91f87757b8",
+        "skipped": 56,
+        "status_after_legacy_recovery": {
+          "art_omitted": {
+            "exports": 56,
+            "serial_bytes": 9013403
+          },
+          "boundary": {
+            "exports": 37,
+            "serial_bytes": 703
+          },
+          "name": {
+            "exports": 23,
+            "serial_bytes": 3896
+          },
+          "tagged": {
+            "exports": 1532,
+            "serial_bytes": 13357088
+          }
+        },
+        "table_coverage": {
+          "records_checked": 63
+        },
+        "tagged": 1532,
+        "unsupported": 60
+      },
+      "tree": {
+        "bytes": 65192973,
+        "files": 108,
+        "sha256": "9e4cae16630a6a4e6c38ee040979ac1dde32b19341b4320cdcb50063bb3db7b2"
+      }
+    },
+    "director": {
+      "behavior": {
+        "call_sites": 503,
+        "calls": 289,
+        "code_files": 13,
+        "events": 4,
+        "parameters": 0,
+        "requirements": 0,
+        "schedule": 0,
+        "scopes": 59,
+        "typed_access": 24
+      },
+      "by_extension": {
+        ".cpp": {
+          "bytes": 59970,
+          "digest_only": 6,
+          "files": 6
+        },
+        ".cs": {
+          "bytes": 1098,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".h": {
+          "bytes": 21377,
+          "digest_only": 6,
+          "files": 6
+        },
+        ".png": {
+          "bytes": 50162,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".uasset": {
+          "bytes": 16165543,
+          "files": 49,
+          "tables_verified": 49
+        },
+        ".umap": {
+          "bytes": 5030429,
+          "files": 3,
+          "tables_verified": 3
+        },
+        ".uplugin": {
+          "bytes": 1026,
+          "digest_only": 1,
+          "files": 1
+        }
+      },
+      "by_group": {
+        "assets": {
+          "bytes": 16165543,
+          "files": 49,
+          "tables_verified": 49
+        },
+        "code": {
+          "bytes": 82445,
+          "digest_only": 13,
+          "files": 13
+        },
+        "descriptor": {
+          "bytes": 1026,
+          "digest_only": 1,
+          "files": 1
+        },
+        "maps": {
+          "bytes": 5030429,
+          "files": 3,
+          "tables_verified": 3
+        },
+        "media": {
+          "bytes": 50162,
+          "digest_only": 1,
+          "files": 1
+        }
+      },
+      "database": {
+        "bytes": 290816,
+        "sha256": "dea5cc1e4dd6c6e58174bce97d339c989f516e75bc17524683ac91ffb86275f0"
+      },
+      "package_imports": {
+        "engine_mount": 44,
+        "local": 113,
+        "unresolved": 5
+      },
+      "raw_asset_bytes": 0,
+      "structure": {
+        "base_pin_errors": {},
+        "base_properties": {
+          "decoded_properties": 42389,
+          "opaque_properties": 2535,
+          "other_export_bytes": 1754624,
+          "pcg_edge_exports": 0,
+          "properties": 44924,
+          "reciprocal_pin_edges": 588,
+          "tagged_bytes": 3193799,
+          "typed_pins": 1977,
+          "verified_pcg_edges": 0
+        },
+        "descriptor_errors": {
+          "class_descriptor": 14
+        },
+        "exports": 5512,
+        "graph": {
+          "flow_roles": {
+            "branch->call": 9,
+            "branch->cast": 1,
+            "branch->macro": 1,
+            "branch->other_k2": 1,
+            "branch->reroute": 2,
+            "call->branch": 4,
+            "call->call": 12,
+            "call->cast": 1,
+            "call->macro": 7,
+            "call->other_k2": 1,
+            "call->reroute": 1,
+            "call->spawn": 1,
+            "call->write": 4,
+            "cast->call": 3,
+            "cast->cast": 3,
+            "cast->macro": 1,
+            "cast->other_k2": 2,
+            "cast->write": 3,
+            "event->branch": 1,
+            "event->call": 5,
+            "event->cast": 1,
+            "event->macro": 6,
+            "event->other_k2": 4,
+            "event->sequence": 2,
+            "function_entry->macro": 1,
+            "function_entry->other_k2": 4,
+            "macro->branch": 3,
+            "macro->call": 14,
+            "macro->cast": 3,
+            "macro->macro": 4,
+            "macro->other_k2": 3,
+            "macro->reroute": 4,
+            "macro->write": 8,
+            "other_k2->branch": 2,
+            "other_k2->call": 7,
+            "other_k2->macro": 7,
+            "other_k2->reroute": 4,
+            "other_k2->write": 4,
+            "reroute->call": 2,
+            "reroute->macro": 2,
+            "reroute->other_k2": 4,
+            "reroute->reroute": 9,
+            "reroute->write": 1,
+            "sequence->call": 1,
+            "sequence->macro": 3,
+            "sequence->sequence": 1,
+            "sequence->write": 1,
+            "write->branch": 1,
+            "write->call": 5,
+            "write->macro": 2,
+            "write->other_k2": 2,
+            "write->reroute": 1,
+            "write->write": 4
+          },
+          "k2": {
+            "base_counter": 553,
+            "branch_nodes": 22,
+            "connected_nodes": 213,
+            "contains_cycle": 1,
+            "counter_difference": 0,
+            "data_pin_links": 400,
+            "distinct_pairs": 180,
+            "flow_pin_links": 183,
+            "nodes": 553,
+            "reachable_from_explicit_entry": 158,
+            "tables": 553
+          },
+          "pcg_stages": {}
+        },
+        "graph_packages": 16,
+        "legacy_recovery": {
+          "decoded_properties": 0,
+          "exports": {},
+          "packages": 0
+        },
+        "map_pin_recovery": {},
+        "packages": {
+          "packages": 52,
+          "packages_with_tagged_export": 52,
+          "packages_with_unparsed_export": 13
+        },
+        "registry_errors": {},
+        "sha256": "164f89c8cb8352f9e3aa197abe1c8202b94c0ef2d8b6a407e9113f1d2edcbfc6",
+        "skipped": 23,
+        "status_after_legacy_recovery": {
+          "art_omitted": {
+            "exports": 23,
+            "serial_bytes": 5784980
+          },
+          "boundary": {
+            "exports": 5,
+            "serial_bytes": 95
+          },
+          "name": {
+            "exports": 8,
+            "serial_bytes": 1727
+          },
+          "tagged": {
+            "exports": 5476,
+            "serial_bytes": 4948423
+          }
+        },
+        "table_coverage": {
+          "records_checked": 52
+        },
+        "tagged": 5476,
+        "unsupported": 13
+      },
+      "tree": {
+        "bytes": 21329605,
+        "files": 67,
+        "sha256": "448b4641d4ad86b0247c7ad0b455e3f3cb0f496cb64b79db3057c348ba0b3e5b"
+      }
+    },
+    "electric-dreams-env": {
+      "behavior": {
+        "call_sites": 969,
+        "calls": 648,
+        "code_files": 42,
+        "config_files": 7,
+        "events": 4,
+        "parameters": 9,
+        "requirements": 0,
+        "schedule": 0,
+        "scopes": 360,
+        "typed_access": 36
+      },
+      "by_extension": {
+        ".bmp": {
+          "bytes": 2131312,
+          "digest_only": 2,
+          "files": 2
+        },
+        ".cpp": {
+          "bytes": 122711,
+          "digest_only": 17,
+          "files": 17
+        },
+        ".cs": {
+          "bytes": 4485,
+          "digest_only": 6,
+          "files": 6
+        },
+        ".ddp": {
+          "bytes": 13520445245,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".dylib": {
+          "bytes": 2336224,
+          "digest_only": 4,
+          "files": 4
+        },
+        ".h": {
+          "bytes": 98108,
+          "digest_only": 19,
+          "files": 19
+        },
+        ".ini": {
+          "bytes": 39089,
+          "digest_only": 7,
+          "files": 7
+        },
+        ".modules": {
+          "bytes": 418,
+          "digest_only": 4,
+          "files": 4
+        },
+        ".png": {
+          "bytes": 104110,
+          "digest_only": 3,
+          "files": 3
+        },
+        ".target": {
+          "bytes": 684767,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".uasset": {
+          "bytes": 46911405702,
+          "files": 23225,
+          "tables_verified": 23225
+        },
+        ".uclasses": {
+          "bytes": 1921,
+          "digest_only": 4,
+          "files": 4
+        },
+        ".umap": {
+          "bytes": 34942974,
+          "files": 163,
+          "tables_verified": 163
+        },
+        ".uplugin": {
+          "bytes": 1650,
+          "digest_only": 3,
+          "files": 3
+        },
+        ".uproject": {
+          "bytes": 2281,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".xml": {
+          "bytes": 1966,
+          "digest_only": 1,
+          "files": 1
+        }
+      },
+      "by_group": {
+        "assets": {
+          "bytes": 42987143610,
+          "files": 2421,
+          "tables_verified": 2421
+        },
+        "bulk_or_cache": {
+          "bytes": 13520445245,
+          "digest_only": 1,
+          "files": 1
+        },
+        "code": {
+          "bytes": 225304,
+          "digest_only": 42,
+          "files": 42
+        },
+        "config": {
+          "bytes": 39089,
+          "digest_only": 7,
+          "files": 7
+        },
+        "descriptor": {
+          "bytes": 691037,
+          "digest_only": 13,
+          "files": 13
+        },
+        "external_actors": {
+          "bytes": 3924082380,
+          "files": 20727,
+          "tables_verified": 20727
+        },
+        "external_objects": {
+          "bytes": 179712,
+          "files": 77,
+          "tables_verified": 77
+        },
+        "mach_o": {
+          "bytes": 2336224,
+          "digest_only": 4,
+          "files": 4
+        },
+        "maps": {
+          "bytes": 34942974,
+          "files": 163,
+          "tables_verified": 163
+        },
+        "media": {
+          "bytes": 2235422,
+          "digest_only": 5,
+          "files": 5
+        },
+        "other": {
+          "bytes": 1966,
+          "digest_only": 1,
+          "files": 1
+        }
+      },
+      "database": {
+        "bytes": 56504320,
+        "sha256": "0484724ebc6b2c877f59e9244ac0b6b780ad6b3226157e23f18a90560f6cbc36"
+      },
+      "mach_o": {
+        "files": 4,
+        "slices": 8
+      },
+      "package_imports": {
+        "engine_mount": 901,
+        "local": 61686,
+        "unresolved": 3759
+      },
+      "raw_asset_bytes": 0,
+      "structure": {
+        "base_pin_errors": {},
+        "base_properties": {
+          "decoded_properties": 2581617,
+          "opaque_properties": 15070,
+          "other_export_bytes": 699512648,
+          "pcg_edge_exports": 2385,
+          "properties": 2596687,
+          "reciprocal_pin_edges": 2590,
+          "tagged_bytes": 153456012,
+          "typed_pins": 9118,
+          "verified_pcg_edges": 2385
+        },
+        "descriptor_errors": {
+          "class_descriptor": 10
+        },
+        "exports": 234434,
+        "graph": {
+          "flow_roles": {
+            "branch->branch": 19,
+            "branch->call": 47,
+            "branch->cast": 3,
+            "branch->macro": 29,
+            "branch->other_k2": 40,
+            "branch->reroute": 2,
+            "branch->return": 7,
+            "branch->sequence": 5,
+            "branch->write": 21,
+            "call->branch": 20,
+            "call->call": 126,
+            "call->cast": 2,
+            "call->macro": 16,
+            "call->other_k2": 49,
+            "call->return": 5,
+            "call->sequence": 2,
+            "call->write": 39,
+            "cast->call": 9,
+            "cast->return": 3,
+            "cast->write": 4,
+            "event->branch": 3,
+            "event->call": 28,
+            "event->macro": 3,
+            "event->other_k2": 7,
+            "event->sequence": 3,
+            "event->write": 1,
+            "function_entry->branch": 6,
+            "function_entry->call": 27,
+            "function_entry->cast": 2,
+            "function_entry->macro": 4,
+            "function_entry->other_k2": 9,
+            "function_entry->return": 7,
+            "function_entry->sequence": 9,
+            "function_entry->write": 15,
+            "macro->branch": 5,
+            "macro->call": 42,
+            "macro->cast": 2,
+            "macro->macro": 12,
+            "macro->other_k2": 16,
+            "macro->reroute": 3,
+            "macro->return": 2,
+            "macro->sequence": 4,
+            "macro->spawn": 1,
+            "macro->write": 17,
+            "other_k2->branch": 32,
+            "other_k2->call": 55,
+            "other_k2->cast": 1,
+            "other_k2->macro": 5,
+            "other_k2->other_k2": 61,
+            "other_k2->reroute": 1,
+            "other_k2->return": 8,
+            "other_k2->sequence": 1,
+            "other_k2->write": 8,
+            "reroute->branch": 3,
+            "reroute->call": 8,
+            "reroute->macro": 2,
+            "reroute->reroute": 2,
+            "reroute->write": 3,
+            "sequence->branch": 12,
+            "sequence->call": 27,
+            "sequence->cast": 6,
+            "sequence->macro": 6,
+            "sequence->other_k2": 2,
+            "sequence->reroute": 9,
+            "sequence->return": 4,
+            "sequence->write": 6,
+            "spawn->write": 1,
+            "write->branch": 8,
+            "write->call": 33,
+            "write->macro": 6,
+            "write->other_k2": 4,
+            "write->reroute": 1,
+            "write->return": 2,
+            "write->sequence": 1,
+            "write->write": 41
+          },
+          "k2": {
+            "base_counter": 2691,
+            "branch_nodes": 105,
+            "connected_nodes": 1156,
+            "contains_cycle": 1,
+            "counter_difference": 0,
+            "data_pin_links": 1555,
+            "distinct_pairs": 1017,
+            "flow_pin_links": 1035,
+            "nodes": 2691,
+            "reachable_from_explicit_entry": 775,
+            "tables": 2691
+          },
+          "pcg": {
+            "branch_nodes": 309,
+            "connected_nodes": 1964,
+            "contains_cycle": 0,
+            "distinct_pairs": 2326,
+            "graphs": 18,
+            "reachable_from_explicit_entry": 246
+          },
+          "pcg_stages": {
+            "attribute->attribute": 325,
+            "attribute->boundary": 4,
+            "attribute->composition": 12,
+            "attribute->filter": 176,
+            "attribute->other_local": 43,
+            "attribute->place": 2,
+            "attribute->sample": 22,
+            "attribute->spatial": 48,
+            "attribute->subgraph": 18,
+            "boundary->attribute": 41,
+            "boundary->composition": 3,
+            "boundary->other_local": 7,
+            "boundary->sample": 1,
+            "boundary->spatial": 7,
+            "composition->attribute": 9,
+            "composition->composition": 6,
+            "composition->filter": 44,
+            "composition->other_local": 18,
+            "composition->place": 2,
+            "composition->spatial": 5,
+            "composition->subgraph": 8,
+            "filter->attribute": 100,
+            "filter->boundary": 3,
+            "filter->composition": 66,
+            "filter->filter": 131,
+            "filter->other_local": 82,
+            "filter->place": 21,
+            "filter->sample": 16,
+            "filter->spatial": 163,
+            "filter->subgraph": 9,
+            "other_local->attribute": 156,
+            "other_local->boundary": 1,
+            "other_local->composition": 23,
+            "other_local->filter": 128,
+            "other_local->other_local": 110,
+            "other_local->place": 8,
+            "other_local->sample": 18,
+            "other_local->spatial": 64,
+            "other_local->subgraph": 16,
+            "place->attribute": 2,
+            "place->composition": 5,
+            "place->filter": 2,
+            "place->other_local": 2,
+            "place->spatial": 28,
+            "place->subgraph": 30,
+            "sample->attribute": 3,
+            "sample->composition": 2,
+            "sample->filter": 13,
+            "sample->other_local": 8,
+            "sample->spatial": 8,
+            "sample->subgraph": 7,
+            "spatial->attribute": 49,
+            "spatial->boundary": 5,
+            "spatial->composition": 39,
+            "spatial->filter": 70,
+            "spatial->other_local": 33,
+            "spatial->place": 60,
+            "spatial->spatial": 54,
+            "spatial->subgraph": 5,
+            "subgraph->composition": 10,
+            "subgraph->filter": 24,
+            "subgraph->other_local": 2,
+            "subgraph->spatial": 5,
+            "subgraph->subgraph": 3
+          }
+        },
+        "graph_packages": 166,
+        "legacy_recovery": {
+          "decoded_properties": 0,
+          "exports": {},
+          "packages": 0
+        },
+        "map_pin_recovery": {},
+        "packages": {
+          "packages": 23388,
+          "packages_with_tagged_export": 23388,
+          "packages_with_unparsed_export": 1587
+        },
+        "registry_errors": {},
+        "sha256": "d7bfb71bf96def18052dff95364ef8f3d8a2e22eb34b8ed48d9553d77d3009da",
+        "skipped": 10705,
+        "status_after_legacy_recovery": {
+          "art_omitted": {
+            "exports": 8657,
+            "serial_bytes": 13595403
+          },
+          "boundary": {
+            "exports": 619,
+            "serial_bytes": 11761
+          },
+          "name": {
+            "exports": 868,
+            "serial_bytes": 485527
+          },
+          "no_script": {
+            "exports": 2048,
+            "serial_bytes": 8044544
+          },
+          "tag": {
+            "exports": 251,
+            "serial_bytes": 59934
+          },
+          "tagged": {
+            "exports": 221991,
+            "serial_bytes": 852968660
+          }
+        },
+        "table_coverage": {
+          "decoded_tags": 18,
+          "records_checked": 23388,
+          "rows": 9,
+          "tables": 1
+        },
+        "tagged": 221991,
+        "unsupported": 1738
+      },
+      "surface-index": {
+        "art_candidates": 8027,
+        "art_with_settings": 5963,
+        "configured_objects": 23942,
+        "eligible": 6009,
+        "expressions": 4842,
+        "full_hashes": 4702,
+        "masked_links": 791,
+        "material_exports": 9223,
+        "material_links": 5611,
+        "named_reroutes": 183,
+        "objects": 80017,
+        "packages": 6009,
+        "pin_refs": 4566,
+        "pin_tables": 1458,
+        "pins": 6114,
+        "range_bytes": 85581343,
+        "reciprocal_wires": 2283,
+        "selection": 6023,
+        "settings": 164160,
+        "sockets": 5881,
+        "technical_art_exports": 8027,
+        "unpaired_pin_refs": 0,
+        "vfx_nodes": 1458
+      },
+      "tree": {
+        "bytes": 60472322963,
+        "files": 23461,
+        "sha256": "a4b08fa40e40a40e72f4127121b35e64fed11eea1aa53cb76a9aced95fb2bdc5"
+      }
+    },
+    "flock": {
+      "behavior": {
+        "call_sites": 269,
+        "calls": 190,
+        "code_files": 5,
+        "events": 0,
+        "parameters": 0,
+        "requirements": 0,
+        "schedule": 0,
+        "scopes": 44,
+        "typed_access": 6
+      },
+      "by_extension": {
+        ".cpp": {
+          "bytes": 33249,
+          "digest_only": 2,
+          "files": 2
+        },
+        ".cs": {
+          "bytes": 1060,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".h": {
+          "bytes": 12971,
+          "digest_only": 2,
+          "files": 2
+        },
+        ".png": {
+          "bytes": 20189,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".uasset": {
+          "bytes": 14168622,
+          "files": 31,
+          "tables_verified": 31
+        },
+        ".umap": {
+          "bytes": 249437,
+          "files": 8,
+          "tables_verified": 8
+        },
+        ".uplugin": {
+          "bytes": 835,
+          "digest_only": 1,
+          "files": 1
+        }
+      },
+      "by_group": {
+        "assets": {
+          "bytes": 14168622,
+          "files": 31,
+          "tables_verified": 31
+        },
+        "code": {
+          "bytes": 47280,
+          "digest_only": 5,
+          "files": 5
+        },
+        "descriptor": {
+          "bytes": 835,
+          "digest_only": 1,
+          "files": 1
+        },
+        "maps": {
+          "bytes": 249437,
+          "files": 8,
+          "tables_verified": 8
+        },
+        "media": {
+          "bytes": 20189,
+          "digest_only": 1,
+          "files": 1
+        }
+      },
+      "database": {
+        "bytes": 188416,
+        "sha256": "06c41198c9c7db87405724c5aa2a9c24300c6fa4cda5ba0d1dcf3749716a1a5d"
+      },
+      "package_imports": {
+        "engine_mount": 30,
+        "local": 38,
+        "unresolved": 12
+      },
+      "raw_asset_bytes": 0,
+      "structure": {
+        "base_pin_errors": {},
+        "base_properties": {
+          "decoded_properties": 3006,
+          "opaque_properties": 86,
+          "other_export_bytes": 77511,
+          "pcg_edge_exports": 0,
+          "properties": 3092,
+          "reciprocal_pin_edges": 51,
+          "tagged_bytes": 156075,
+          "typed_pins": 188,
+          "verified_pcg_edges": 0
+        },
+        "descriptor_errors": {
+          "class_descriptor": 4
+        },
+        "exports": 562,
+        "graph": {
+          "flow_roles": {
+            "branch->write": 1,
+            "call->branch": 1,
+            "event->write": 4,
+            "write->call": 4,
+            "write->write": 1
+          },
+          "k2": {
+            "base_counter": 53,
+            "branch_nodes": 0,
+            "connected_nodes": 15,
+            "contains_cycle": 0,
+            "counter_difference": 0,
+            "data_pin_links": 40,
+            "distinct_pairs": 11,
+            "flow_pin_links": 11,
+            "nodes": 53,
+            "reachable_from_explicit_entry": 15,
+            "tables": 53
+          },
+          "pcg_stages": {}
+        },
+        "graph_packages": 4,
+        "legacy_recovery": {
+          "decoded_properties": 0,
+          "exports": {},
+          "packages": 0
+        },
+        "map_pin_recovery": {},
+        "packages": {
+          "packages": 39,
+          "packages_with_tagged_export": 39,
+          "packages_with_unparsed_export": 18
+        },
+        "registry_errors": {},
+        "sha256": "5daebb96eb457e7fd9e616eeea8d40f46dfe9f75fc5930308077fc4b80aaaad4",
+        "skipped": 41,
+        "status_after_legacy_recovery": {
+          "art_omitted": {
+            "exports": 41,
+            "serial_bytes": 47185
+          },
+          "name": {
+            "exports": 18,
+            "serial_bytes": 5083
+          },
+          "tagged": {
+            "exports": 503,
+            "serial_bytes": 233586
+          }
+        },
+        "table_coverage": {
+          "records_checked": 39
+        },
+        "tagged": 503,
+        "unsupported": 18
+      },
+      "tree": {
+        "bytes": 14486363,
+        "files": 46,
+        "sha256": "68b9b7f95b5d6da566d5f61cfd8ec6f939b7ff2e93afa5930e93346e7fb3a2cf"
+      }
+    },
+    "fluid-flux": {
+      "behavior": {},
+      "by_extension": {
+        ".uasset": {
+          "bytes": 386915530,
+          "files": 851,
+          "tables_verified": 851
+        },
+        ".umap": {
+          "bytes": 55526245,
+          "files": 12,
+          "tables_verified": 12
+        }
+      },
+      "by_group": {
+        "assets": {
+          "bytes": 386915530,
+          "files": 851,
+          "tables_verified": 851
+        },
+        "maps": {
+          "bytes": 55526245,
+          "files": 12,
+          "tables_verified": 12
+        }
+      },
+      "database": {
+        "bytes": 5070848,
+        "sha256": "49201d1afcc32648daaa8b3f8a4c95e3da603a1ba95dd98e94a7adda96d2f57a"
+      },
+      "package_imports": {
+        "engine_mount": 718,
+        "local": 3372,
+        "unresolved": 654
+      },
+      "raw_asset_bytes": 0,
+      "structure": {
+        "base_pin_errors": {},
+        "base_properties": {
+          "decoded_properties": 698315,
+          "opaque_properties": 39793,
+          "other_export_bytes": 27529107,
+          "pcg_edge_exports": 0,
+          "properties": 738108,
+          "reciprocal_pin_edges": 12971,
+          "tagged_bytes": 54141504,
+          "typed_pins": 40460,
+          "verified_pcg_edges": 0
+        },
+        "descriptor_errors": {
+          "class_descriptor": 120
+        },
+        "exports": 48724,
+        "graph": {
+          "flow_roles": {
+            "branch->branch": 53,
+            "branch->call": 198,
+            "branch->cast": 3,
+            "branch->macro": 30,
+            "branch->other_k2": 80,
+            "branch->reroute": 25,
+            "branch->return": 60,
+            "branch->sequence": 14,
+            "branch->write": 109,
+            "call->branch": 61,
+            "call->call": 611,
+            "call->cast": 10,
+            "call->macro": 35,
+            "call->other_k2": 39,
+            "call->reroute": 6,
+            "call->return": 29,
+            "call->sequence": 19,
+            "call->spawn": 1,
+            "call->write": 139,
+            "cast->branch": 2,
+            "cast->call": 24,
+            "cast->cast": 3,
+            "cast->macro": 4,
+            "cast->other_k2": 3,
+            "cast->return": 11,
+            "cast->write": 12,
+            "event->branch": 24,
+            "event->call": 97,
+            "event->cast": 1,
+            "event->macro": 12,
+            "event->other_k2": 35,
+            "event->reroute": 1,
+            "event->sequence": 3,
+            "event->write": 18,
+            "function_entry->branch": 79,
+            "function_entry->call": 119,
+            "function_entry->cast": 10,
+            "function_entry->macro": 30,
+            "function_entry->other_k2": 66,
+            "function_entry->reroute": 2,
+            "function_entry->return": 108,
+            "function_entry->sequence": 76,
+            "function_entry->write": 74,
+            "macro->branch": 28,
+            "macro->call": 84,
+            "macro->cast": 8,
+            "macro->macro": 29,
+            "macro->other_k2": 62,
+            "macro->reroute": 4,
+            "macro->return": 19,
+            "macro->sequence": 4,
+            "macro->write": 55,
+            "other_k2->branch": 29,
+            "other_k2->call": 210,
+            "other_k2->cast": 4,
+            "other_k2->macro": 36,
+            "other_k2->other_k2": 126,
+            "other_k2->reroute": 4,
+            "other_k2->return": 15,
+            "other_k2->sequence": 22,
+            "other_k2->write": 92,
+            "reroute->branch": 7,
+            "reroute->call": 32,
+            "reroute->macro": 4,
+            "reroute->other_k2": 10,
+            "reroute->reroute": 4,
+            "reroute->return": 1,
+            "reroute->sequence": 1,
+            "reroute->write": 10,
+            "sequence->branch": 61,
+            "sequence->call": 174,
+            "sequence->cast": 8,
+            "sequence->macro": 27,
+            "sequence->other_k2": 145,
+            "sequence->reroute": 31,
+            "sequence->return": 13,
+            "sequence->sequence": 15,
+            "sequence->write": 43,
+            "spawn->reroute": 1,
+            "write->branch": 38,
+            "write->call": 165,
+            "write->macro": 43,
+            "write->other_k2": 51,
+            "write->reroute": 16,
+            "write->return": 12,
+            "write->sequence": 34,
+            "write->write": 208
+          },
+          "k2": {
+            "base_counter": 11878,
+            "branch_nodes": 452,
+            "connected_nodes": 5066,
+            "contains_cycle": 4,
+            "counter_difference": 0,
+            "data_pin_links": 8626,
+            "distinct_pairs": 4306,
+            "flow_pin_links": 4321,
+            "nodes": 11878,
+            "reachable_from_explicit_entry": 4801,
+            "tables": 11878
+          },
+          "pcg_stages": {}
+        },
+        "graph_packages": 117,
+        "legacy_recovery": {
+          "decoded_properties": 0,
+          "exports": {},
+          "packages": 0
+        },
+        "map_pin_recovery": {},
+        "packages": {
+          "packages": 863,
+          "packages_with_tagged_export": 863,
+          "packages_with_unparsed_export": 171
+        },
+        "registry_errors": {},
+        "sha256": "7e7c4026e3cf09381d5b9eebbd4936ac1bad742b10fdbdc2e0ad7de477a783ff",
+        "skipped": 1037,
+        "status_after_legacy_recovery": {
+          "art_omitted": {
+            "exports": 1037,
+            "serial_bytes": 5007295
+          },
+          "boundary": {
+            "exports": 454,
+            "serial_bytes": 8626
+          },
+          "name": {
+            "exports": 138,
+            "serial_bytes": 33787
+          },
+          "tagged": {
+            "exports": 47095,
+            "serial_bytes": 81670611
+          }
+        },
+        "table_coverage": {
+          "records_checked": 863
+        },
+        "tagged": 47095,
+        "unsupported": 592
+      },
+      "surface-index": {
+        "art_candidates": 948,
+        "art_with_settings": 569,
+        "configured_objects": 4597,
+        "eligible": 653,
+        "expressions": 11602,
+        "full_hashes": 624,
+        "masked_links": 963,
+        "material_exports": 13082,
+        "material_links": 13257,
+        "named_reroutes": 173,
+        "objects": 24396,
+        "packages": 653,
+        "pin_refs": 22018,
+        "pin_tables": 6883,
+        "pins": 31464,
+        "range_bytes": 36099686,
+        "reciprocal_wires": 11009,
+        "selection": 653,
+        "settings": 18335,
+        "sockets": 13986,
+        "technical_art_exports": 948,
+        "unpaired_pin_refs": 0,
+        "unresolved_reroute": 1,
+        "use_constant_flags": 74,
+        "vfx_nodes": 6883
+      },
+      "tree": {
+        "bytes": 442441775,
+        "files": 863,
+        "sha256": "5b56153d3e5452f77550b61055af2dc356bef28421874836c0148bdb9a0ddae7"
+      }
+    },
+    "hyper-gamedev-suite": {
+      "animation-contracts": {
+        "counts": {
+          "additive": 122,
+          "attribute_curves": 1068,
+          "attribute_keys": 1104,
+          "blend_axes": 29,
+          "blend_profiles": 27,
+          "blend_samples": 161,
+          "composite_sections": 220,
+          "contacts_left": 604,
+          "contacts_right": 621,
+          "contacts_unsided": 79,
+          "custom_play_rates": 27,
+          "duration_us": 5976066653,
+          "editor_without_compressed_stream": 1913,
+          "feature_Curve": 9,
+          "feature_Group": 19,
+          "feature_Heading": 6,
+          "feature_Pose": 4,
+          "feature_Position": 22,
+          "feature_Trajectory": 23,
+          "feature_Velocity": 41,
+          "graph_ApplyAdditive": 11,
+          "graph_ApplyMeshSpaceAdditive": 12,
+          "graph_BlendListByBool": 30,
+          "graph_BlendListByEnum": 21,
+          "graph_BlendListByInt": 3,
+          "graph_BlendStack": 3,
+          "graph_BlendStackInput": 6,
+          "graph_BlendStackResult": 6,
+          "graph_ComponentToLocalSpace": 31,
+          "graph_Constraint": 3,
+          "graph_ControlRig": 12,
+          "graph_CopyBone": 13,
+          "graph_CopyPoseFromMesh": 1,
+          "graph_CustomTransitionResult": 3,
+          "graph_DeadBlending": 3,
+          "graph_Fabrik": 5,
+          "graph_FootPlacement": 1,
+          "graph_HandIKRetargeting": 1,
+          "graph_HyperFPS": 1,
+          "graph_IdentityPose": 7,
+          "graph_Inertialization": 7,
+          "graph_LayeredBoneBlend": 36,
+          "graph_LegIK": 4,
+          "graph_LinkedAnimGraph": 14,
+          "graph_LinkedAnimLayer": 26,
+          "graph_LinkedInputPose": 30,
+          "graph_LocalToComponentSpace": 31,
+          "graph_LookAt": 1,
+          "graph_MakeDynamicAdditive": 2,
+          "graph_ModifyBone": 26,
+          "graph_ModifyCurve": 3,
+          "graph_MotionMatching": 3,
+          "graph_OffsetRootBone": 3,
+          "graph_OrientationWarping": 10,
+          "graph_PoseDriver": 65,
+          "graph_PoseSearchHistoryCollector": 3,
+          "graph_PoseSnapshot": 9,
+          "graph_RemapCurves": 1,
+          "graph_ResetRoot": 6,
+          "graph_RetargetPoseFromMesh": 5,
+          "graph_RigidBody": 5,
+          "graph_Root": 87,
+          "graph_RotateRootBone": 1,
+          "graph_SaveCachedPose": 56,
+          "graph_SequenceEvaluator": 50,
+          "graph_SequencePlayer": 51,
+          "graph_Slot": 32,
+          "graph_StateMachine": 24,
+          "graph_StateResult": 107,
+          "graph_Steering": 12,
+          "graph_StrideWarping": 6,
+          "graph_TransitionPoseEvaluator": 6,
+          "graph_TransitionResult": 179,
+          "graph_TwoBoneIK": 7,
+          "graph_TwoWayBlend": 15,
+          "graph_UseCachedPose": 115,
+          "hz_120": 5,
+          "hz_24": 38,
+          "hz_30": 1831,
+          "hz_60": 18,
+          "hz_other": 21,
+          "ik_bones": 953,
+          "ik_goals": 28,
+          "ik_retarget_chains": 194,
+          "ik_solvers": 7,
+          "montage_slots": 229,
+          "native_rate": 674,
+          "notify_events": 14244,
+          "notify_intervals": 2119,
+          "phase_left_0": 59,
+          "phase_left_1": 103,
+          "phase_left_2": 63,
+          "phase_left_3": 85,
+          "phase_left_4": 79,
+          "phase_left_5": 63,
+          "phase_left_6": 63,
+          "phase_left_7": 89,
+          "phase_right_0": 71,
+          "phase_right_1": 93,
+          "phase_right_2": 87,
+          "phase_right_3": 88,
+          "phase_right_4": 63,
+          "phase_right_5": 77,
+          "phase_right_6": 63,
+          "phase_right_7": 79,
+          "phase_unsided_0": 8,
+          "phase_unsided_1": 45,
+          "phase_unsided_2": 26,
+          "platform_rates": 82,
+          "pose_DisableReselection_false": 1061,
+          "pose_DisableReselection_true": 1340,
+          "pose_Enabled_false": 8,
+          "pose_Enabled_true": 2393,
+          "pose_UseGridForSampling_false": 2401,
+          "pose_UseSingleSample_false": 2401,
+          "pose_schema_channels": 58,
+          "pose_sources": 2401,
+          "property_fields": 56633,
+          "rate_duration_consistent": 1913,
+          "raw_bone_tracks": 0,
+          "reference_bones": 1613,
+          "registry_matches": 1913,
+          "registry_rate": 1239,
+          "retarget_bind_entries": 36337,
+          "retarget_operations": 47,
+          "retarget_pose_count": 7,
+          "retarget_source_rig": 6,
+          "retarget_target_rig": 6,
+          "root_locked": 1488,
+          "root_motion": 1533,
+          "sampled_key_count": 191079,
+          "segments": 231,
+          "selected_exports": 6363,
+          "sequences": 1913,
+          "slot_groups": 17,
+          "socket_links": 88,
+          "sync_markers": 1088,
+          "tagged_exports": 6363,
+          "translation_mode_Animation": 1015,
+          "translation_mode_AnimationRelative": 146,
+          "translation_mode_AnimationScaled": 294,
+          "translation_mode_OrientAndScale": 75,
+          "translation_mode_Skeleton": 83,
+          "virtual_bones": 46,
+          "with_duration": 1913,
+          "with_sample_count": 1913
+        },
+        "packages": 2520,
+        "skipped": {}
+      },
+      "behavior": {
+        "call_sites": 58327,
+        "calls": 33161,
+        "code_files": 639,
+        "config_files": 81,
+        "events": 592,
+        "parameters": 112,
+        "requirements": 0,
+        "schedule": 0,
+        "scopes": 5846,
+        "typed_access": 757
+      },
+      "by_extension": {
+        ".blend": {
+          "bytes": 2116136,
+          "digest_only": 3,
+          "files": 3
+        },
+        ".bmp": {
+          "bytes": 2619692,
+          "digest_only": 2,
+          "files": 2
+        },
+        ".cjs": {
+          "bytes": 5349,
+          "digest_only": 2,
+          "files": 2
+        },
+        ".cpp": {
+          "bytes": 5543867,
+          "digest_only": 325,
+          "files": 325
+        },
+        ".cs": {
+          "bytes": 38758,
+          "digest_only": 18,
+          "files": 18
+        },
+        ".dll": {
+          "bytes": 71186432,
+          "digest_only": 89,
+          "files": 89
+        },
+        ".h": {
+          "bytes": 1525340,
+          "digest_only": 292,
+          "files": 292
+        },
+        ".hdt-recovery": {
+          "bytes": 2933,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".html": {
+          "bytes": 8440,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".ico": {
+          "bytes": 9468,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".in": {
+          "bytes": 1799,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".ini": {
+          "bytes": 308218,
+          "digest_only": 81,
+          "files": 81
+        },
+        ".inl": {
+          "bytes": 44230,
+          "digest_only": 4,
+          "files": 4
+        },
+        ".jpg": {
+          "bytes": 64891,
+          "digest_only": 3,
+          "files": 3
+        },
+        ".json": {
+          "bytes": 4543,
+          "digest_only": 2,
+          "files": 2
+        },
+        ".log": {
+          "bytes": 9990124,
+          "digest_only": 2,
+          "files": 2
+        },
+        ".md": {
+          "bytes": 320944,
+          "digest_only": 23,
+          "files": 23
+        },
+        ".modules": {
+          "bytes": 1419,
+          "digest_only": 7,
+          "files": 7
+        },
+        ".mov": {
+          "bytes": 59954430,
+          "digest_only": 3,
+          "files": 3
+        },
+        ".mp4": {
+          "bytes": 20556052,
+          "digest_only": 9,
+          "files": 9
+        },
+        ".pdb": {
+          "bytes": 1586409472,
+          "digest_only": 23,
+          "files": 23
+        },
+        ".png": {
+          "bytes": 2213996,
+          "digest_only": 12,
+          "files": 12
+        },
+        ".py": {
+          "bytes": 28102,
+          "digest_only": 4,
+          "files": 4
+        },
+        ".svg": {
+          "bytes": 658,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".txt": {
+          "bytes": 15251,
+          "digest_only": 2,
+          "files": 2
+        },
+        ".uasset": {
+          "bytes": 12171272459,
+          "files": 13585,
+          "tables_verified": 13585
+        },
+        ".umap": {
+          "bytes": 33984761,
+          "files": 71,
+          "tables_verified": 71
+        },
+        ".uplugin": {
+          "bytes": 8129,
+          "digest_only": 7,
+          "files": 7
+        },
+        ".uproject": {
+          "bytes": 1600,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".wav": {
+          "bytes": 2476932,
+          "digest_only": 3,
+          "files": 3
+        },
+        "other": {
+          "bytes": 543,
+          "digest_only": 5,
+          "files": 5
+        }
+      },
+      "by_group": {
+        "assets": {
+          "bytes": 11979271271,
+          "files": 9431,
+          "tables_verified": 9431
+        },
+        "code": {
+          "bytes": 7152195,
+          "digest_only": 639,
+          "files": 639
+        },
+        "config": {
+          "bytes": 308218,
+          "digest_only": 81,
+          "files": 81
+        },
+        "descriptor": {
+          "bytes": 11148,
+          "digest_only": 15,
+          "files": 15
+        },
+        "external_actors": {
+          "bytes": 191769471,
+          "files": 4045,
+          "tables_verified": 4045
+        },
+        "external_objects": {
+          "bytes": 231717,
+          "files": 109,
+          "tables_verified": 109
+        },
+        "maps": {
+          "bytes": 33984761,
+          "files": 71,
+          "tables_verified": 71
+        },
+        "media": {
+          "bytes": 27931563,
+          "digest_only": 29,
+          "files": 29
+        },
+        "other": {
+          "bytes": 1730054624,
+          "digest_only": 163,
+          "files": 163
+        }
+      },
+      "code_index": {
+        "inputs": 741,
+        "lines": 158540
+      },
+      "database": {
+        "bytes": 57384960,
+        "sha256": "aebe46e7cdadfd2f193a85ea16abab7afe77eb130ce529f8108982a5c82d6b25"
+      },
+      "motion-tracks": {
+        "counts": {
+          "animation_models": 1913,
+          "candidate_fields": 1806923,
+          "packages": 13656,
+          "rig_sections": 1913,
+          "source_packages_checked": 2156
+        },
+        "unsupported": {
+          "nonfinite": 1
+        }
+      },
+      "package_imports": {
+        "engine_mount": 5289,
+        "local": 42301,
+        "unresolved": 4985
+      },
+      "raw_asset_bytes": 0,
+      "source-contracts": {
+        "counts": {
+          "assertion_calls": 4044,
+          "cpp_files": 621,
+          "declarations": 379,
+          "dlls": 89,
+          "export_entries": 19606,
+          "modules_matching_packaged_pdb": 21,
+          "observed_import_symbols": 64201,
+          "pdbs": 23,
+          "pdbs_with_types": 23,
+          "with_literal_contract": 379,
+          "with_local_run_test": 379
+        }
+      },
+      "structure": {
+        "base_pin_errors": {},
+        "base_properties": {
+          "decoded_properties": 5089446,
+          "opaque_properties": 1854232,
+          "other_export_bytes": 457068141,
+          "pcg_edge_exports": 66,
+          "properties": 6943678,
+          "reciprocal_pin_edges": 119385,
+          "tagged_bytes": 2001778661,
+          "typed_pins": 330749,
+          "verified_pcg_edges": 66
+        },
+        "descriptor_errors": {
+          "class_descriptor": 1002
+        },
+        "exports": 355450,
+        "graph": {
+          "eqs": {
+            "Generator_local": 1,
+            "Options_local": 1,
+            "Tests_local": 2,
+            "options": 1,
+            "queries": 1
+          },
+          "eqs_tests": {
+            "Distance": 1,
+            "Trace": 1
+          },
+          "flow_roles": {
+            "async->async": 1,
+            "async->branch": 1,
+            "async->call": 10,
+            "async->other_k2": 2,
+            "async->reroute": 10,
+            "async->write": 2,
+            "branch->async": 2,
+            "branch->branch": 778,
+            "branch->call": 2395,
+            "branch->cast": 47,
+            "branch->macro": 377,
+            "branch->other_k2": 1034,
+            "branch->reroute": 1740,
+            "branch->return": 700,
+            "branch->sequence": 121,
+            "branch->spawn": 7,
+            "branch->write": 1010,
+            "call->async": 3,
+            "call->branch": 1011,
+            "call->call": 2117,
+            "call->cast": 37,
+            "call->macro": 477,
+            "call->other_k2": 679,
+            "call->reroute": 247,
+            "call->return": 481,
+            "call->sequence": 85,
+            "call->spawn": 2,
+            "call->write": 743,
+            "cast->branch": 73,
+            "cast->call": 172,
+            "cast->cast": 11,
+            "cast->macro": 38,
+            "cast->other_k2": 39,
+            "cast->reroute": 57,
+            "cast->return": 58,
+            "cast->sequence": 4,
+            "cast->spawn": 1,
+            "cast->write": 80,
+            "event->async": 27,
+            "event->branch": 470,
+            "event->call": 1001,
+            "event->cast": 38,
+            "event->macro": 277,
+            "event->other_k2": 617,
+            "event->reroute": 61,
+            "event->sequence": 130,
+            "event->spawn": 4,
+            "event->write": 267,
+            "function_entry->branch": 631,
+            "function_entry->call": 859,
+            "function_entry->cast": 60,
+            "function_entry->macro": 428,
+            "function_entry->other_k2": 592,
+            "function_entry->reroute": 9,
+            "function_entry->return": 1291,
+            "function_entry->sequence": 197,
+            "function_entry->spawn": 6,
+            "function_entry->write": 341,
+            "macro->branch": 630,
+            "macro->call": 970,
+            "macro->cast": 143,
+            "macro->macro": 312,
+            "macro->other_k2": 487,
+            "macro->reroute": 533,
+            "macro->return": 247,
+            "macro->sequence": 93,
+            "macro->spawn": 7,
+            "macro->write": 311,
+            "other_k2->async": 3,
+            "other_k2->branch": 805,
+            "other_k2->call": 1385,
+            "other_k2->cast": 42,
+            "other_k2->macro": 379,
+            "other_k2->other_k2": 965,
+            "other_k2->reroute": 307,
+            "other_k2->return": 237,
+            "other_k2->sequence": 161,
+            "other_k2->spawn": 20,
+            "other_k2->write": 433,
+            "reroute->async": 2,
+            "reroute->branch": 590,
+            "reroute->call": 975,
+            "reroute->cast": 30,
+            "reroute->macro": 284,
+            "reroute->other_k2": 640,
+            "reroute->reroute": 850,
+            "reroute->return": 450,
+            "reroute->sequence": 33,
+            "reroute->spawn": 6,
+            "reroute->write": 354,
+            "sequence->branch": 266,
+            "sequence->call": 378,
+            "sequence->cast": 13,
+            "sequence->macro": 190,
+            "sequence->other_k2": 545,
+            "sequence->reroute": 826,
+            "sequence->return": 69,
+            "sequence->sequence": 16,
+            "sequence->write": 111,
+            "spawn->call": 19,
+            "spawn->macro": 5,
+            "spawn->other_k2": 6,
+            "spawn->return": 2,
+            "spawn->write": 17,
+            "write->branch": 329,
+            "write->call": 787,
+            "write->cast": 9,
+            "write->macro": 220,
+            "write->other_k2": 378,
+            "write->reroute": 220,
+            "write->return": 130,
+            "write->sequence": 102,
+            "write->write": 867
+          },
+          "k2": {
+            "base_counter": 107690,
+            "branch_nodes": 4593,
+            "connected_nodes": 47005,
+            "contains_cycle": 54,
+            "counter_difference": 0,
+            "data_pin_links": 77610,
+            "distinct_pairs": 39846,
+            "flow_pin_links": 40147,
+            "mixed_pin_links": 123,
+            "nodes": 107690,
+            "reachable_from_explicit_entry": 37304,
+            "tables": 107690
+          },
+          "pcg": {
+            "branch_nodes": 5,
+            "connected_nodes": 65,
+            "contains_cycle": 0,
+            "distinct_pairs": 66,
+            "graphs": 4,
+            "reachable_from_explicit_entry": 3
+          },
+          "pcg_stages": {
+            "boundary->filter": 1,
+            "filter->boundary": 1,
+            "filter->filter": 8,
+            "filter->place": 8,
+            "filter->sample": 1,
+            "filter->spatial": 2,
+            "other_local->filter": 8,
+            "other_local->other_local": 5,
+            "other_local->sample": 6,
+            "other_local->spatial": 4,
+            "place->boundary": 3,
+            "sample->filter": 4,
+            "sample->spatial": 2,
+            "sample->subgraph": 3,
+            "spatial->filter": 4,
+            "spatial->place": 1,
+            "spatial->sample": 2,
+            "subgraph->other_local": 3
+          }
+        },
+        "graph_packages": 1396,
+        "legacy_recovery": {
+          "decoded_properties": 0,
+          "exports": {},
+          "packages": 0
+        },
+        "map_pin_recovery": {},
+        "packages": {
+          "packages": 13656,
+          "packages_with_tagged_export": 13633,
+          "packages_with_unparsed_export": 0
+        },
+        "registry_errors": {},
+        "sha256": "8fd69d30e8c2696b2fb1096d62e7adac9ff8f790f054bfb695b16d7a59117cf8",
+        "skipped": 12363,
+        "status_after_legacy_recovery": {
+          "art_omitted": {
+            "exports": 6665,
+            "serial_bytes": 382643795
+          },
+          "no_script": {
+            "exports": 5698,
+            "serial_bytes": 2569340
+          },
+          "tagged": {
+            "exports": 343087,
+            "serial_bytes": 2458846802
+          }
+        },
+        "table_coverage": {
+          "decoded_tags": 25813,
+          "defaults_restored": 1690,
+          "records_checked": 13656,
+          "rows": 654,
+          "tables": 25,
+          "tables_with_schema": 8
+        },
+        "tagged": 343087,
+        "unsupported": 0
+      },
+      "surface-index": {
+        "art_candidates": 3310,
+        "art_with_settings": 2871,
+        "configured_objects": 10606,
+        "eligible": 3132,
+        "expressions": 10503,
+        "full_hashes": 2663,
+        "masked_links": 2006,
+        "material_exports": 13806,
+        "material_links": 12281,
+        "named_reroutes": 121,
+        "objects": 31945,
+        "packages": 3132,
+        "pin_refs": 18142,
+        "pin_tables": 7726,
+        "pins": 33077,
+        "range_bytes": 84315863,
+        "reciprocal_wires": 9071,
+        "selection": 3699,
+        "settings": 64129,
+        "sockets": 15541,
+        "technical_art_exports": 3310,
+        "unpaired_pin_refs": 0,
+        "unresolved_reroute": 2,
+        "use_constant_flags": 2273,
+        "vfx_nodes": 7726
+      },
+      "toolchain": {
+        "config": 81,
+        "csharp": 18,
+        "javascript": 2,
+        "json": 2,
+        "plugin": 7,
+        "project": 1,
+        "python": 4
+      },
+      "tree": {
+        "bytes": 13970714968,
+        "files": 14583,
+        "sha256": "7f03afb429bc1702d501a17a4a1a32f2e1dd3bac29501f2d3bb7386d7d322dd6"
+      }
+    },
+    "lyra-starter-game": {
+      "animation-contracts": {
+        "counts": {
+          "additive": 126,
+          "attribute_curves": 1376,
+          "attribute_keys": 1412,
+          "blend_axes": 15,
+          "blend_profiles": 5,
+          "blend_samples": 100,
+          "composite_sections": 66,
+          "contacts_left": 615,
+          "contacts_right": 629,
+          "custom_play_rates": 19,
+          "duration_us": 941449973,
+          "editor_without_compressed_stream": 582,
+          "graph_ApplyAdditive": 5,
+          "graph_ComponentToLocalSpace": 5,
+          "graph_ControlRig": 3,
+          "graph_CopyBone": 1,
+          "graph_CopyPoseFromMesh": 1,
+          "graph_FootPlacement": 1,
+          "graph_HandIKRetargeting": 1,
+          "graph_IdentityPose": 2,
+          "graph_Inertialization": 1,
+          "graph_LayeredBoneBlend": 11,
+          "graph_LegIK": 1,
+          "graph_LinkedAnimLayer": 14,
+          "graph_LinkedInputPose": 11,
+          "graph_LocalRefPose": 3,
+          "graph_LocalToComponentSpace": 5,
+          "graph_ModifyBone": 2,
+          "graph_OrientationWarping": 4,
+          "graph_PoseDriver": 28,
+          "graph_RetargetPoseFromMesh": 2,
+          "graph_Root": 52,
+          "graph_RotateRootBone": 1,
+          "graph_SaveCachedPose": 3,
+          "graph_SequenceEvaluator": 16,
+          "graph_SequencePlayer": 10,
+          "graph_Slot": 8,
+          "graph_StateMachine": 5,
+          "graph_StateResult": 21,
+          "graph_StrideWarping": 4,
+          "graph_TransitionResult": 43,
+          "graph_TwoBoneIK": 2,
+          "graph_TwoWayBlend": 2,
+          "graph_UseCachedPose": 5,
+          "hz_24": 14,
+          "hz_30": 567,
+          "hz_other": 1,
+          "ik_bones": 232,
+          "ik_goals": 8,
+          "ik_retarget_chains": 48,
+          "model_bone_tracks": 62137,
+          "montage_slots": 81,
+          "native_rate": 568,
+          "notify_events": 2498,
+          "notify_intervals": 63,
+          "phase_left_0": 58,
+          "phase_left_1": 110,
+          "phase_left_2": 70,
+          "phase_left_3": 87,
+          "phase_left_4": 80,
+          "phase_left_5": 61,
+          "phase_left_6": 61,
+          "phase_left_7": 88,
+          "phase_right_0": 72,
+          "phase_right_1": 94,
+          "phase_right_2": 95,
+          "phase_right_3": 93,
+          "phase_right_4": 60,
+          "phase_right_5": 77,
+          "phase_right_6": 62,
+          "phase_right_7": 76,
+          "platform_rates": 14,
+          "property_fields": 17004,
+          "rate_duration_consistent": 582,
+          "raw_bone_tracks": 0,
+          "reference_bones": 252,
+          "registry_matches": 582,
+          "registry_rate": 14,
+          "retarget_bind_entries": 29684,
+          "retarget_pose_count": 5,
+          "retarget_source_rig": 3,
+          "retarget_target_rig": 3,
+          "root_locked": 318,
+          "root_motion": 298,
+          "rotation_changing": 35874,
+          "rotation_constant": 26263,
+          "rotation_keys": 2877532,
+          "sampled_key_count": 29791,
+          "scale_changing": 661,
+          "scale_constant": 61476,
+          "scale_keys": 2877532,
+          "segments": 81,
+          "selected_exports": 1744,
+          "sequences": 582,
+          "slot_groups": 6,
+          "socket_links": 14,
+          "sync_markers": 1051,
+          "tagged_exports": 1744,
+          "translation_changing": 17005,
+          "translation_constant": 45132,
+          "translation_keys": 2877532,
+          "translation_mode_Animation": 42,
+          "translation_mode_AnimationScaled": 145,
+          "translation_mode_Skeleton": 65,
+          "virtual_bones": 3,
+          "with_duration": 582,
+          "with_sample_count": 582
+        },
+        "packages": 719,
+        "skipped": {}
+      },
+      "behavior": {
+        "call_sites": 13573,
+        "calls": 10461,
+        "code_files": 746,
+        "config_files": 55,
+        "events": 202,
+        "parameters": 15,
+        "requirements": 0,
+        "schedule": 0,
+        "scopes": 3604,
+        "typed_access": 491
+      },
+      "by_extension": {
+        ".archive": {
+          "bytes": 6251806,
+          "digest_only": 28,
+          "files": 28
+        },
+        ".bat": {
+          "bytes": 3602,
+          "digest_only": 5,
+          "files": 5
+        },
+        ".bin": {
+          "bytes": 335937,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".cpp": {
+          "bytes": 1804581,
+          "digest_only": 354,
+          "files": 354
+        },
+        ".cs": {
+          "bytes": 78010,
+          "digest_only": 39,
+          "files": 39
+        },
+        ".csproj": {
+          "bytes": 1846,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".csv": {
+          "bytes": 8169,
+          "digest_only": 3,
+          "files": 3
+        },
+        ".ddp": {
+          "bytes": 1367953179,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".dll": {
+          "bytes": 24476552,
+          "digest_only": 32,
+          "files": 32
+        },
+        ".dylib": {
+          "bytes": 52004512,
+          "digest_only": 25,
+          "files": 25
+        },
+        ".entitlements": {
+          "bytes": 482,
+          "digest_only": 2,
+          "files": 2
+        },
+        ".exe": {
+          "bytes": 3689984,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".h": {
+          "bytes": 931411,
+          "digest_only": 353,
+          "files": 353
+        },
+        ".ico": {
+          "bytes": 47384,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".ini": {
+          "bytes": 178403,
+          "digest_only": 55,
+          "files": 55
+        },
+        ".json": {
+          "bytes": 147218,
+          "digest_only": 6,
+          "files": 6
+        },
+        ".jsonl": {
+          "bytes": 756121,
+          "digest_only": 3,
+          "files": 3
+        },
+        ".locmeta": {
+          "bytes": 333,
+          "digest_only": 2,
+          "files": 2
+        },
+        ".locres": {
+          "bytes": 1509178,
+          "digest_only": 28,
+          "files": 28
+        },
+        ".log": {
+          "bytes": 284832,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".manifest": {
+          "bytes": 596472,
+          "digest_only": 2,
+          "files": 2
+        },
+        ".md": {
+          "bytes": 46833,
+          "digest_only": 6,
+          "files": 6
+        },
+        ".modules": {
+          "bytes": 1838,
+          "digest_only": 16,
+          "files": 16
+        },
+        ".pdb": {
+          "bytes": 13805328,
+          "digest_only": 21,
+          "files": 21
+        },
+        ".png": {
+          "bytes": 2311539,
+          "digest_only": 19,
+          "files": 19
+        },
+        ".po": {
+          "bytes": 11144537,
+          "digest_only": 54,
+          "files": 54
+        },
+        ".properties": {
+          "bytes": 562,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".replay": {
+          "bytes": 11760007,
+          "digest_only": 2,
+          "files": 2
+        },
+        ".so": {
+          "bytes": 16660496,
+          "digest_only": 7,
+          "files": 7
+        },
+        ".svg": {
+          "bytes": 2367,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".target": {
+          "bytes": 637358,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".tps": {
+          "bytes": 1741,
+          "digest_only": 3,
+          "files": 3
+        },
+        ".ttf": {
+          "bytes": 71768,
+          "digest_only": 3,
+          "files": 3
+        },
+        ".txt": {
+          "bytes": 6016,
+          "digest_only": 10,
+          "files": 10
+        },
+        ".uasset": {
+          "bytes": 2494469693,
+          "files": 8667,
+          "tables_verified": 8667
+        },
+        ".uclasses": {
+          "bytes": 23070,
+          "digest_only": 16,
+          "files": 16
+        },
+        ".umap": {
+          "bytes": 7273985,
+          "files": 23,
+          "tables_verified": 23
+        },
+        ".uplugin": {
+          "bytes": 13767,
+          "digest_only": 21,
+          "files": 21
+        },
+        ".uproject": {
+          "bytes": 5884,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".xml": {
+          "bytes": 4766281,
+          "digest_only": 13,
+          "files": 13
+        },
+        "other": {
+          "bytes": 13638824,
+          "digest_only": 3,
+          "files": 3
+        }
+      },
+      "by_group": {
+        "assets": {
+          "bytes": 2456420018,
+          "files": 3858,
+          "tables_verified": 3858
+        },
+        "bulk_or_cache": {
+          "bytes": 1367953179,
+          "digest_only": 1,
+          "files": 1
+        },
+        "code": {
+          "bytes": 2814002,
+          "digest_only": 746,
+          "files": 746
+        },
+        "config": {
+          "bytes": 178403,
+          "digest_only": 55,
+          "files": 55
+        },
+        "descriptor": {
+          "bytes": 681917,
+          "digest_only": 55,
+          "files": 55
+        },
+        "external_actors": {
+          "bytes": 37963437,
+          "files": 4769,
+          "tables_verified": 4769
+        },
+        "external_objects": {
+          "bytes": 86238,
+          "files": 40,
+          "tables_verified": 40
+        },
+        "mach_o": {
+          "bytes": 52004512,
+          "digest_only": 25,
+          "files": 25
+        },
+        "maps": {
+          "bytes": 7273985,
+          "files": 23,
+          "tables_verified": 23
+        },
+        "media": {
+          "bytes": 2311539,
+          "digest_only": 19,
+          "files": 19
+        },
+        "other": {
+          "bytes": 110014676,
+          "digest_only": 240,
+          "files": 240
+        }
+      },
+      "code_index": {
+        "inputs": 887,
+        "lines": 205952
+      },
+      "database": {
+        "bytes": 29241344,
+        "sha256": "56fdfe079ddf3d48e2282b33ef8d58a9181d51728660bf89209e64015ae38958"
+      },
+      "mach_o": {
+        "files": 25,
+        "slices": 49
+      },
+      "motion-tracks": {
+        "counts": {
+          "animation_models": 35,
+          "candidate_fields": 41616,
+          "packages": 8690,
+          "rig_sections": 35,
+          "source_packages_checked": 311
+        },
+        "unsupported": {
+          "inner_type": 8
+        }
+      },
+      "package_imports": {
+        "engine_mount": 1675,
+        "local": 27517,
+        "unresolved": 6087
+      },
+      "raw_asset_bytes": 0,
+      "source-contracts": {
+        "counts": {
+          "cpp_files": 707,
+          "dlls": 32,
+          "export_entries": 515,
+          "modules_matching_packaged_pdb": 21,
+          "observed_import_symbols": 1480,
+          "pdbs": 21,
+          "pdbs_with_types": 1,
+          "portable_pdbs": 20
+        }
+      },
+      "structure": {
+        "base_pin_errors": {},
+        "base_properties": {
+          "decoded_properties": 2146116,
+          "opaque_properties": 65206,
+          "other_export_bytes": 176287275,
+          "pcg_edge_exports": 0,
+          "properties": 2211322,
+          "reciprocal_pin_edges": 16016,
+          "tagged_bytes": 224898248,
+          "typed_pins": 49060,
+          "verified_pcg_edges": 0
+        },
+        "descriptor_errors": {
+          "class_descriptor": 65
+        },
+        "exports": 167577,
+        "graph": {
+          "bt": {
+            "branch_nodes": 17,
+            "composites": 19,
+            "connected_nodes": 41,
+            "contains_cycle": 0,
+            "distinct_pairs": 39,
+            "parent_backlink": 39,
+            "reachable_from_explicit_entry": 41,
+            "trees": 2
+          },
+          "eqs": {
+            "Generator_local": 5,
+            "Options_local": 5,
+            "Tests_local": 8,
+            "options": 5,
+            "queries": 5
+          },
+          "eqs_tests": {
+            "Distance": 5,
+            "Pathfinding": 2,
+            "Trace": 1
+          },
+          "flow_roles": {
+            "async->branch": 33,
+            "async->call": 17,
+            "async->cast": 5,
+            "async->macro": 7,
+            "async->other_k2": 5,
+            "async->reroute": 3,
+            "async->sequence": 1,
+            "async->write": 25,
+            "branch->async": 10,
+            "branch->branch": 58,
+            "branch->call": 385,
+            "branch->cast": 4,
+            "branch->macro": 34,
+            "branch->other_k2": 44,
+            "branch->reroute": 79,
+            "branch->return": 27,
+            "branch->sequence": 8,
+            "branch->spawn": 3,
+            "branch->write": 104,
+            "call->async": 16,
+            "call->branch": 117,
+            "call->call": 900,
+            "call->cast": 24,
+            "call->macro": 114,
+            "call->other_k2": 64,
+            "call->reroute": 32,
+            "call->return": 53,
+            "call->sequence": 8,
+            "call->spawn": 2,
+            "call->write": 189,
+            "cast->branch": 14,
+            "cast->call": 49,
+            "cast->cast": 7,
+            "cast->macro": 13,
+            "cast->other_k2": 7,
+            "cast->reroute": 7,
+            "cast->return": 10,
+            "cast->write": 23,
+            "event->async": 19,
+            "event->branch": 56,
+            "event->call": 242,
+            "event->cast": 14,
+            "event->macro": 46,
+            "event->other_k2": 114,
+            "event->reroute": 4,
+            "event->sequence": 25,
+            "event->write": 60,
+            "function_entry->branch": 49,
+            "function_entry->call": 146,
+            "function_entry->cast": 13,
+            "function_entry->macro": 38,
+            "function_entry->other_k2": 38,
+            "function_entry->return": 46,
+            "function_entry->sequence": 12,
+            "function_entry->write": 64,
+            "macro->async": 9,
+            "macro->branch": 66,
+            "macro->call": 221,
+            "macro->cast": 20,
+            "macro->macro": 74,
+            "macro->other_k2": 50,
+            "macro->reroute": 36,
+            "macro->return": 17,
+            "macro->sequence": 8,
+            "macro->spawn": 5,
+            "macro->write": 49,
+            "other_k2->async": 13,
+            "other_k2->branch": 30,
+            "other_k2->call": 187,
+            "other_k2->cast": 9,
+            "other_k2->macro": 34,
+            "other_k2->other_k2": 32,
+            "other_k2->reroute": 8,
+            "other_k2->return": 2,
+            "other_k2->sequence": 5,
+            "other_k2->write": 29,
+            "reroute->async": 2,
+            "reroute->branch": 27,
+            "reroute->call": 86,
+            "reroute->cast": 4,
+            "reroute->macro": 17,
+            "reroute->other_k2": 20,
+            "reroute->reroute": 67,
+            "reroute->return": 9,
+            "reroute->sequence": 1,
+            "reroute->spawn": 1,
+            "reroute->write": 34,
+            "sequence->async": 19,
+            "sequence->branch": 24,
+            "sequence->call": 71,
+            "sequence->cast": 1,
+            "sequence->macro": 25,
+            "sequence->other_k2": 11,
+            "sequence->reroute": 50,
+            "sequence->return": 2,
+            "sequence->write": 2,
+            "spawn->call": 1,
+            "spawn->other_k2": 1,
+            "spawn->write": 6,
+            "write->async": 4,
+            "write->branch": 64,
+            "write->call": 217,
+            "write->cast": 4,
+            "write->macro": 48,
+            "write->other_k2": 28,
+            "write->reroute": 23,
+            "write->return": 35,
+            "write->sequence": 16,
+            "write->write": 151
+          },
+          "k2": {
+            "base_counter": 13567,
+            "branch_nodes": 530,
+            "connected_nodes": 6257,
+            "contains_cycle": 16,
+            "counter_difference": 0,
+            "data_pin_links": 10259,
+            "distinct_pairs": 5422,
+            "flow_pin_links": 5462,
+            "nodes": 13567,
+            "reachable_from_explicit_entry": 5726,
+            "tables": 13567
+          },
+          "pcg_stages": {},
+          "state_tree": {
+            "exports": 19,
+            "tagged": 19
+          }
+        },
+        "graph_packages": 364,
+        "legacy_recovery": {
+          "decoded_properties": 0,
+          "exports": {},
+          "packages": 0
+        },
+        "map_pin_recovery": {},
+        "packages": {
+          "packages": 8690,
+          "packages_with_tagged_export": 8679,
+          "packages_with_unparsed_export": 2300
+        },
+        "registry_errors": {},
+        "sha256": "3b3c0a8210e9cdb5180df9df5f711cdd2ae3e11c30fb9f50cee16c5c9bae356d",
+        "skipped": 2810,
+        "status_after_legacy_recovery": {
+          "art_omitted": {
+            "exports": 2810,
+            "serial_bytes": 102153656
+          },
+          "boundary": {
+            "exports": 674,
+            "serial_bytes": 12806
+          },
+          "budget": {
+            "exports": 202,
+            "serial_bytes": 98718606
+          },
+          "name": {
+            "exports": 4485,
+            "serial_bytes": 673359
+          },
+          "tag": {
+            "exports": 6,
+            "serial_bytes": 883464
+          },
+          "tagged": {
+            "exports": 159400,
+            "serial_bytes": 401185523
+          }
+        },
+        "table_coverage": {
+          "decoded_tags": 1706,
+          "records_checked": 8690,
+          "rows": 31,
+          "tables": 8
+        },
+        "tagged": 159400,
+        "unsupported": 5367
+      },
+      "surface-index": {
+        "art_candidates": 894,
+        "art_with_settings": 893,
+        "configured_objects": 4503,
+        "eligible": 2315,
+        "expressions": 7365,
+        "full_hashes": 2249,
+        "masked_links": 866,
+        "material_exports": 8189,
+        "material_links": 8528,
+        "named_reroutes": 173,
+        "objects": 21236,
+        "packages": 2315,
+        "pin_refs": 21886,
+        "pin_tables": 8601,
+        "pins": 36347,
+        "range_bytes": 58406843,
+        "reciprocal_wires": 10943,
+        "selection": 2509,
+        "settings": 24559,
+        "sockets": 9201,
+        "technical_art_exports": 894,
+        "unpaired_pin_refs": 0,
+        "use_constant_flags": 94,
+        "vfx_nodes": 8601
+      },
+      "toolchain": {
+        "build_xml": 16,
+        "config": 56,
+        "csharp": 39,
+        "json": 6,
+        "launcher": 5,
+        "plugin": 21,
+        "project": 1
+      },
+      "tree": {
+        "bytes": 4037701906,
+        "files": 9831,
+        "sha256": "4780daee701d2bacb0ea1905f69be7168888112313c3b43c7316ed9546770c9d"
+      }
+    },
+    "maut": {
+      "behavior": {
+        "call_sites": 270,
+        "calls": 17,
+        "code_files": 7,
+        "events": 0,
+        "parameters": 0,
+        "requirements": 0,
+        "schedule": 0,
+        "scopes": 12,
+        "typed_access": 2
+      },
+      "by_extension": {
+        ".cpp": {
+          "bytes": 17023,
+          "digest_only": 3,
+          "files": 3
+        },
+        ".cs": {
+          "bytes": 1144,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".h": {
+          "bytes": 12580,
+          "digest_only": 3,
+          "files": 3
+        },
+        ".png": {
+          "bytes": 31302,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".uplugin": {
+          "bytes": 779,
+          "digest_only": 1,
+          "files": 1
+        }
+      },
+      "by_group": {
+        "code": {
+          "bytes": 30747,
+          "digest_only": 7,
+          "files": 7
+        },
+        "descriptor": {
+          "bytes": 779,
+          "digest_only": 1,
+          "files": 1
+        },
+        "media": {
+          "bytes": 31302,
+          "digest_only": 1,
+          "files": 1
+        }
+      },
+      "database": {
+        "bytes": 40960,
+        "sha256": "90ec3fcd7b9917e50400304d60374d6dc219da02e1e5602eaa259dc0680d3ccb"
+      },
+      "package_imports": {},
+      "raw_asset_bytes": 0,
+      "structure": {},
+      "tree": {
+        "bytes": 62828,
+        "files": 9,
+        "sha256": "ee0519d698cba510f99d84042de8aec1a2433c1c700b50b4bbb0c45f5963e69c"
+      }
+    },
+    "moores-rpg": {
+      "animation-contracts": {
+        "counts": {
+          "additive": 29,
+          "attribute_curves": 145,
+          "attribute_keys": 4471,
+          "blend_axes": 126,
+          "blend_profiles": 5,
+          "blend_samples": 1358,
+          "composite_sections": 300,
+          "contact_markers": 838,
+          "contacts_unsided": 832,
+          "custom_play_rates": 25,
+          "duration_us": 2045384078,
+          "editor_without_compressed_stream": 1236,
+          "graph_ApplyAdditive": 2,
+          "graph_ApplyMeshSpaceAdditive": 1,
+          "graph_BlendListByBool": 36,
+          "graph_BlendListByEnum": 72,
+          "graph_BlendListByInt": 2,
+          "graph_ComponentToLocalSpace": 7,
+          "graph_ControlRig": 9,
+          "graph_CopyPoseFromMesh": 2,
+          "graph_Inertialization": 6,
+          "graph_LayeredBoneBlend": 17,
+          "graph_LinkedInputPose": 6,
+          "graph_LocalToComponentSpace": 7,
+          "graph_LookAt": 4,
+          "graph_ModifyBone": 2,
+          "graph_PoseDriver": 56,
+          "graph_PoseSnapshot": 7,
+          "graph_RandomPlayer": 1,
+          "graph_RigLogic": 2,
+          "graph_RigidBody": 1,
+          "graph_Root": 20,
+          "graph_SaveCachedPose": 105,
+          "graph_SequencePlayer": 347,
+          "graph_Slot": 21,
+          "graph_StateMachine": 70,
+          "graph_StateResult": 467,
+          "graph_TransitionResult": 665,
+          "graph_UseCachedPose": 202,
+          "hz_24": 29,
+          "hz_25": 1017,
+          "hz_30": 171,
+          "hz_60": 4,
+          "hz_other": 9,
+          "hz_unknown": 6,
+          "ik_bones": 1347,
+          "ik_goals": 28,
+          "ik_retarget_chains": 188,
+          "ik_solvers": 3,
+          "inferred_rate": 73,
+          "model_bone_tracks": 500,
+          "montage_slots": 208,
+          "native_fractional_rate": 2,
+          "native_rate": 102,
+          "notify_events": 1386,
+          "notify_intervals": 194,
+          "phase_unsided_0": 242,
+          "phase_unsided_1": 162,
+          "phase_unsided_3": 16,
+          "phase_unsided_4": 174,
+          "phase_unsided_5": 226,
+          "phase_unsided_7": 12,
+          "platform_rates": 1055,
+          "property_fields": 47837,
+          "rate_duration_consistent": 1230,
+          "raw_bone_tracks": 4779,
+          "reference_bones": 2337,
+          "registry_matches": 1236,
+          "registry_rate": 1055,
+          "retarget_bind_entries": 341678,
+          "retarget_operations": 14,
+          "retarget_pose_count": 8,
+          "retarget_source_rig": 6,
+          "retarget_target_rig": 6,
+          "root_locked": 22,
+          "root_motion": 149,
+          "rotation_changing": 2166,
+          "rotation_constant": 2613,
+          "rotation_keys": 110364,
+          "sampled_key_count": 63670,
+          "scale_changing": 15,
+          "scale_constant": 1731,
+          "scale_empty": 3033,
+          "scale_keys": 5995,
+          "segments": 300,
+          "selected_exports": 6543,
+          "sequences": 1236,
+          "slot_groups": 9,
+          "socket_links": 60,
+          "sync_markers": 966,
+          "tagged_exports": 6543,
+          "translation_changing": 832,
+          "translation_constant": 3947,
+          "translation_keys": 52451,
+          "translation_mode_Animation": 1947,
+          "translation_mode_AnimationRelative": 142,
+          "translation_mode_AnimationScaled": 5,
+          "translation_mode_Skeleton": 243,
+          "unavailable_track_members": 1500,
+          "with_duration": 1236,
+          "with_sample_count": 1236
+        },
+        "packages": 1647,
+        "skipped": {}
+      },
+      "behavior": {
+        "calls": 0,
+        "config_files": 5,
+        "events": 0,
+        "parameters": 5,
+        "requirements": 0,
+        "schedule": 0,
+        "scopes": 0,
+        "typed_access": 0
+      },
+      "by_extension": {
+        ".ini": {
+          "bytes": 103314,
+          "digest_only": 5,
+          "files": 5
+        },
+        ".mingfx": {
+          "bytes": 20385,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".uasset": {
+          "bytes": 19338595677,
+          "files": 7561,
+          "tables_verified": 7561
+        },
+        ".umap": {
+          "bytes": 298651882,
+          "files": 13,
+          "tables_verified": 13
+        },
+        ".uproject": {
+          "bytes": 1039,
+          "digest_only": 1,
+          "files": 1
+        }
+      },
+      "by_group": {
+        "assets": {
+          "bytes": 19338595677,
+          "files": 7561,
+          "tables_verified": 7561
+        },
+        "config": {
+          "bytes": 103314,
+          "digest_only": 5,
+          "files": 5
+        },
+        "descriptor": {
+          "bytes": 1039,
+          "digest_only": 1,
+          "files": 1
+        },
+        "maps": {
+          "bytes": 298651882,
+          "files": 13,
+          "tables_verified": 13
+        },
+        "other": {
+          "bytes": 20385,
+          "digest_only": 1,
+          "files": 1
+        }
+      },
+      "code_index": {
+        "inputs": 6,
+        "lines": 453
+      },
+      "database": {
+        "bytes": 29859840,
+        "sha256": "30bb53a7ffb33b9d0d3a7032b0d7c29881d2d492d9e7fb9ee91d0c1675621b55"
+      },
+      "motion-tracks": {
+        "counts": {
+          "animation_models": 1149,
+          "candidate_fields": 2282591,
+          "packages": 7574,
+          "rig_sections": 1149,
+          "source_packages_checked": 1255
+        },
+        "unsupported": {
+          "inner_type": 1
+        }
+      },
+      "package_imports": {
+        "engine_mount": 2411,
+        "local": 16434,
+        "unresolved": 4670
+      },
+      "raw_asset_bytes": 0,
+      "source-contracts": {
+        "counts": {}
+      },
+      "structure": {
+        "base_pin_errors": {},
+        "base_properties": {
+          "decoded_properties": 5145196,
+          "opaque_properties": 2304969,
+          "other_export_bytes": 477016536,
+          "pcg_edge_exports": 0,
+          "properties": 7450165,
+          "reciprocal_pin_edges": 76872,
+          "tagged_bytes": 924479654,
+          "typed_pins": 285982,
+          "verified_pcg_edges": 0
+        },
+        "descriptor_errors": {
+          "class_descriptor": 312
+        },
+        "exports": 317705,
+        "graph": {
+          "bt": {
+            "branch_nodes": 100,
+            "composites": 114,
+            "connected_nodes": 399,
+            "contains_cycle": 0,
+            "distinct_pairs": 396,
+            "parent_backlink": 390,
+            "reachable_from_explicit_entry": 392,
+            "trees": 2,
+            "unconfirmed_parent": 6
+          },
+          "flow_roles": {
+            "branch->branch": 640,
+            "branch->call": 2262,
+            "branch->cast": 28,
+            "branch->macro": 149,
+            "branch->other_k2": 863,
+            "branch->reroute": 155,
+            "branch->return": 317,
+            "branch->sequence": 31,
+            "branch->spawn": 3,
+            "branch->write": 896,
+            "call->branch": 431,
+            "call->call": 3047,
+            "call->cast": 214,
+            "call->macro": 244,
+            "call->other_k2": 639,
+            "call->reroute": 49,
+            "call->return": 196,
+            "call->sequence": 60,
+            "call->spawn": 15,
+            "call->write": 691,
+            "cast->branch": 25,
+            "cast->call": 226,
+            "cast->cast": 30,
+            "cast->macro": 11,
+            "cast->other_k2": 73,
+            "cast->return": 14,
+            "cast->write": 137,
+            "event->branch": 101,
+            "event->call": 677,
+            "event->cast": 21,
+            "event->macro": 70,
+            "event->other_k2": 453,
+            "event->sequence": 25,
+            "event->write": 199,
+            "function_entry->branch": 286,
+            "function_entry->call": 613,
+            "function_entry->cast": 22,
+            "function_entry->macro": 186,
+            "function_entry->other_k2": 325,
+            "function_entry->reroute": 7,
+            "function_entry->return": 1311,
+            "function_entry->sequence": 229,
+            "function_entry->spawn": 3,
+            "function_entry->write": 227,
+            "macro->branch": 334,
+            "macro->call": 319,
+            "macro->cast": 97,
+            "macro->macro": 62,
+            "macro->other_k2": 137,
+            "macro->reroute": 26,
+            "macro->return": 118,
+            "macro->sequence": 6,
+            "macro->write": 117,
+            "other_k2->branch": 435,
+            "other_k2->call": 1038,
+            "other_k2->cast": 27,
+            "other_k2->macro": 57,
+            "other_k2->other_k2": 612,
+            "other_k2->reroute": 51,
+            "other_k2->return": 74,
+            "other_k2->sequence": 15,
+            "other_k2->spawn": 9,
+            "other_k2->write": 885,
+            "reroute->branch": 44,
+            "reroute->call": 169,
+            "reroute->cast": 1,
+            "reroute->macro": 29,
+            "reroute->other_k2": 39,
+            "reroute->reroute": 43,
+            "reroute->return": 8,
+            "reroute->sequence": 9,
+            "reroute->spawn": 1,
+            "reroute->write": 50,
+            "sequence->branch": 244,
+            "sequence->call": 464,
+            "sequence->cast": 32,
+            "sequence->macro": 103,
+            "sequence->other_k2": 156,
+            "sequence->reroute": 111,
+            "sequence->return": 6,
+            "sequence->sequence": 10,
+            "sequence->write": 124,
+            "spawn->branch": 1,
+            "spawn->call": 8,
+            "spawn->other_k2": 1,
+            "spawn->write": 21,
+            "write->branch": 369,
+            "write->call": 1226,
+            "write->cast": 8,
+            "write->macro": 88,
+            "write->other_k2": 433,
+            "write->reroute": 41,
+            "write->return": 35,
+            "write->sequence": 11,
+            "write->spawn": 7,
+            "write->write": 820
+          },
+          "k2": {
+            "base_counter": 66644,
+            "branch_nodes": 2472,
+            "connected_nodes": 29206,
+            "contains_cycle": 11,
+            "counter_difference": 0,
+            "data_pin_links": 48352,
+            "distinct_pairs": 24981,
+            "flow_pin_links": 25332,
+            "nodes": 66644,
+            "reachable_from_explicit_entry": 26472,
+            "tables": 66644
+          },
+          "pcg_stages": {}
+        },
+        "graph_packages": 481,
+        "legacy_recovery": {
+          "decoded_properties": 0,
+          "exports": {},
+          "packages": 0
+        },
+        "map_pin_recovery": {},
+        "packages": {
+          "packages": 7574,
+          "packages_with_tagged_export": 7574,
+          "packages_with_unparsed_export": 1989
+        },
+        "registry_errors": {},
+        "sha256": "f1ca43ffdfb216f7ea30dd740347dffa740270a9fb9e3c58b484fa3151da3366",
+        "skipped": 13336,
+        "status_after_legacy_recovery": {
+          "art_omitted": {
+            "exports": 6844,
+            "serial_bytes": 1415868438
+          },
+          "boundary": {
+            "exports": 379,
+            "serial_bytes": 7201
+          },
+          "budget": {
+            "exports": 36,
+            "serial_bytes": 21093846
+          },
+          "name": {
+            "exports": 2237,
+            "serial_bytes": 878362
+          },
+          "no_script": {
+            "exports": 6492,
+            "serial_bytes": 3920249
+          },
+          "tag": {
+            "exports": 13,
+            "serial_bytes": 19673
+          },
+          "tagged": {
+            "exports": 301704,
+            "serial_bytes": 1401496190
+          }
+        },
+        "table_coverage": {
+          "decoded_tags": 26993,
+          "defaults_restored": 20288,
+          "records_checked": 7574,
+          "rows": 2726,
+          "tables": 44,
+          "tables_with_schema": 42
+        },
+        "tagged": 301704,
+        "unsupported": 2665
+      },
+      "surface-index": {
+        "art_candidates": 5244,
+        "art_with_settings": 4401,
+        "configured_objects": 12075,
+        "eligible": 4626,
+        "expressions": 10688,
+        "full_hashes": 3197,
+        "masked_links": 1941,
+        "material_exports": 19532,
+        "material_links": 12588,
+        "named_reroutes": 358,
+        "objects": 43681,
+        "packages": 4626,
+        "pin_refs": 25206,
+        "pin_tables": 11478,
+        "pins": 34549,
+        "range_bytes": 184583814,
+        "reciprocal_wires": 12603,
+        "selection": 4751,
+        "settings": 157245,
+        "sockets": 13550,
+        "technical_art_exports": 5244,
+        "unpaired_pin_refs": 0,
+        "unresolved_reroute": 2,
+        "use_constant_flags": 537,
+        "vfx_nodes": 11478
+      },
+      "toolchain": {
+        "config": 5,
+        "project": 1
+      },
+      "tree": {
+        "bytes": 19637372297,
+        "files": 7581,
+        "sha256": "e1896d8f3c2879a4da705da4d462e88073690fa6e38235489967dd6ba375767b"
+      }
+    },
+    "npc-eyes": {
+      "behavior": {
+        "call_sites": 166,
+        "calls": 83,
+        "code_files": 7,
+        "events": 2,
+        "parameters": 0,
+        "requirements": 0,
+        "schedule": 0,
+        "scopes": 45,
+        "typed_access": 7
+      },
+      "by_extension": {
+        ".cpp": {
+          "bytes": 22163,
+          "digest_only": 3,
+          "files": 3
+        },
+        ".cs": {
+          "bytes": 1057,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".h": {
+          "bytes": 8960,
+          "digest_only": 3,
+          "files": 3
+        },
+        ".png": {
+          "bytes": 4917,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".uasset": {
+          "bytes": 10466035,
+          "files": 36,
+          "tables_verified": 36
+        },
+        ".umap": {
+          "bytes": 1002793,
+          "files": 1,
+          "tables_verified": 1
+        },
+        ".uplugin": {
+          "bytes": 855,
+          "digest_only": 1,
+          "files": 1
+        }
+      },
+      "by_group": {
+        "assets": {
+          "bytes": 10466035,
+          "files": 36,
+          "tables_verified": 36
+        },
+        "code": {
+          "bytes": 32180,
+          "digest_only": 7,
+          "files": 7
+        },
+        "descriptor": {
+          "bytes": 855,
+          "digest_only": 1,
+          "files": 1
+        },
+        "maps": {
+          "bytes": 1002793,
+          "files": 1,
+          "tables_verified": 1
+        },
+        "media": {
+          "bytes": 4917,
+          "digest_only": 1,
+          "files": 1
+        }
+      },
+      "database": {
+        "bytes": 180224,
+        "sha256": "adf5909b06c9eaceb15fa395be900fdbcc1716e05e593415d8ff30446b01c06d"
+      },
+      "package_imports": {
+        "engine_mount": 35,
+        "local": 67,
+        "unresolved": 2
+      },
+      "raw_asset_bytes": 0,
+      "structure": {
+        "base_pin_errors": {},
+        "base_properties": {
+          "decoded_properties": 8966,
+          "opaque_properties": 155,
+          "other_export_bytes": 330603,
+          "pcg_edge_exports": 0,
+          "properties": 9121,
+          "reciprocal_pin_edges": 267,
+          "tagged_bytes": 859728,
+          "typed_pins": 879,
+          "verified_pcg_edges": 0
+        },
+        "descriptor_errors": {
+          "class_descriptor": 7
+        },
+        "exports": 1073,
+        "graph": {
+          "flow_roles": {
+            "branch->call": 2,
+            "branch->write": 1,
+            "call->branch": 1,
+            "call->call": 15,
+            "call->macro": 8,
+            "call->reroute": 1,
+            "call->write": 3,
+            "cast->branch": 1,
+            "cast->macro": 1,
+            "cast->reroute": 1,
+            "cast->sequence": 1,
+            "cast->write": 2,
+            "event->call": 3,
+            "event->cast": 3,
+            "event->macro": 1,
+            "event->write": 2,
+            "function_entry->return": 1,
+            "macro->branch": 1,
+            "macro->call": 14,
+            "macro->write": 2,
+            "other_k2->call": 6,
+            "other_k2->macro": 1,
+            "reroute->call": 1,
+            "reroute->macro": 1,
+            "reroute->reroute": 1,
+            "sequence->call": 1,
+            "sequence->write": 1,
+            "write->call": 2,
+            "write->cast": 2,
+            "write->write": 2
+          },
+          "k2": {
+            "base_counter": 234,
+            "branch_nodes": 8,
+            "connected_nodes": 95,
+            "contains_cycle": 1,
+            "counter_difference": 0,
+            "data_pin_links": 178,
+            "distinct_pairs": 82,
+            "flow_pin_links": 82,
+            "nodes": 234,
+            "reachable_from_explicit_entry": 57,
+            "tables": 234
+          },
+          "pcg_stages": {}
+        },
+        "graph_packages": 8,
+        "legacy_recovery": {
+          "decoded_properties": 0,
+          "exports": {},
+          "packages": 0
+        },
+        "map_pin_recovery": {},
+        "packages": {
+          "packages": 37,
+          "packages_with_tagged_export": 37,
+          "packages_with_unparsed_export": 15
+        },
+        "registry_errors": {},
+        "sha256": "d083b6cf84226dea6e50461e3b69976c44b19f4b0c05ba78408b9ac7addcc3a7",
+        "skipped": 52,
+        "status_after_legacy_recovery": {
+          "art_omitted": {
+            "exports": 52,
+            "serial_bytes": 6934694
+          },
+          "boundary": {
+            "exports": 2,
+            "serial_bytes": 38
+          },
+          "name": {
+            "exports": 13,
+            "serial_bytes": 2266
+          },
+          "tagged": {
+            "exports": 1006,
+            "serial_bytes": 1190331
+          }
+        },
+        "table_coverage": {
+          "records_checked": 37
+        },
+        "tagged": 1006,
+        "unsupported": 15
+      },
+      "tree": {
+        "bytes": 11506780,
+        "files": 46,
+        "sha256": "e66439b9478f6279fca7a1c87d6f11918df9a1fb13d23fc19abdfa60638d1366"
+      }
+    },
+    "ocean-animals": {
+      "animation-contracts": {
+        "counts": {
+          "blend_axes": 25,
+          "blend_samples": 92,
+          "duration_us": 277833328,
+          "editor_without_compressed_stream": 74,
+          "graph_ComponentToLocalSpace": 3,
+          "graph_LayeredBoneBlend": 13,
+          "graph_LocalToComponentSpace": 3,
+          "graph_ModifyBone": 25,
+          "graph_Root": 15,
+          "graph_SequencePlayer": 13,
+          "hz_30": 74,
+          "inferred_rate": 74,
+          "property_fields": 1645,
+          "rate_duration_consistent": 74,
+          "raw_bone_tracks": 3278,
+          "registry_matches": 74,
+          "rotation_changing": 847,
+          "rotation_constant": 2431,
+          "rotation_keys": 119272,
+          "sampled_key_count": 8409,
+          "scale_changing": 2,
+          "scale_constant": 497,
+          "scale_empty": 2779,
+          "scale_keys": 899,
+          "selected_exports": 192,
+          "sequences": 74,
+          "tagged_exports": 192,
+          "translation_changing": 205,
+          "translation_constant": 3073,
+          "translation_keys": 28833,
+          "with_duration": 74,
+          "with_sample_count": 74
+        },
+        "packages": 104,
+        "skipped": {}
+      },
+      "behavior": {},
+      "by_extension": {
+        ".uasset": {
+          "bytes": 1223668245,
+          "files": 457,
+          "tables_verified": 457
+        }
+      },
+      "by_group": {
+        "assets": {
+          "bytes": 1223668245,
+          "files": 457,
+          "tables_verified": 457
+        }
+      },
+      "database": {
+        "bytes": 1413120,
+        "sha256": "27733054aadeca330738e9288d9730a1443cc6e6b3120ca36fd6706c88b65a04"
+      },
+      "package_imports": {
+        "engine_mount": 347,
+        "local": 969,
+        "unresolved": 4
+      },
+      "raw_asset_bytes": 0,
+      "structure": {
+        "base_pin_errors": {},
+        "base_properties": {
+          "decoded_properties": 115180,
+          "opaque_properties": 3032,
+          "other_export_bytes": 4854350,
+          "pcg_edge_exports": 0,
+          "properties": 118212,
+          "reciprocal_pin_edges": 6005,
+          "tagged_bytes": 5553637,
+          "typed_pins": 18460,
+          "verified_pcg_edges": 0
+        },
+        "descriptor_errors": {},
+        "exports": 11518,
+        "graph": {
+          "flow_roles": {
+            "branch->branch": 44,
+            "branch->call": 47,
+            "branch->macro": 18,
+            "branch->other_k2": 4,
+            "branch->reroute": 56,
+            "branch->sequence": 4,
+            "branch->write": 106,
+            "call->branch": 9,
+            "call->call": 159,
+            "call->cast": 2,
+            "call->macro": 28,
+            "call->other_k2": 40,
+            "call->reroute": 29,
+            "call->write": 27,
+            "cast->write": 18,
+            "event->branch": 9,
+            "event->call": 9,
+            "event->cast": 14,
+            "event->macro": 1,
+            "function_entry->branch": 70,
+            "function_entry->call": 63,
+            "function_entry->write": 57,
+            "macro->call": 18,
+            "macro->cast": 1,
+            "macro->macro": 22,
+            "macro->other_k2": 1,
+            "macro->reroute": 16,
+            "macro->sequence": 2,
+            "macro->write": 3,
+            "other_k2->branch": 19,
+            "other_k2->call": 4,
+            "other_k2->macro": 2,
+            "other_k2->other_k2": 5,
+            "other_k2->sequence": 12,
+            "other_k2->write": 35,
+            "reroute->branch": 4,
+            "reroute->call": 25,
+            "reroute->cast": 1,
+            "reroute->macro": 14,
+            "reroute->other_k2": 2,
+            "reroute->reroute": 67,
+            "reroute->write": 81,
+            "sequence->branch": 13,
+            "sequence->call": 3,
+            "sequence->other_k2": 20,
+            "write->branch": 15,
+            "write->call": 76,
+            "write->macro": 11,
+            "write->reroute": 30,
+            "write->write": 195
+          },
+          "k2": {
+            "base_counter": 5722,
+            "branch_nodes": 125,
+            "connected_nodes": 1739,
+            "contains_cycle": 14,
+            "counter_difference": 0,
+            "data_pin_links": 4421,
+            "distinct_pairs": 1508,
+            "flow_pin_links": 1511,
+            "nodes": 5722,
+            "reachable_from_explicit_entry": 1303,
+            "tables": 5722
+          },
+          "pcg_stages": {}
+        },
+        "graph_packages": 33,
+        "legacy_recovery": {
+          "decoded_properties": 0,
+          "exports": {},
+          "packages": 0
+        },
+        "map_pin_recovery": {},
+        "packages": {
+          "packages": 457,
+          "packages_with_tagged_export": 457,
+          "packages_with_unparsed_export": 252
+        },
+        "registry_errors": {},
+        "sha256": "f00c3648372c9c345d198a07c21fb401962174647b173b5c6d1cffd0f54a18fd",
+        "skipped": 267,
+        "status_after_legacy_recovery": {
+          "art_omitted": {
+            "exports": 267,
+            "serial_bytes": 26799253
+          },
+          "boundary": {
+            "exports": 3,
+            "serial_bytes": 57
+          },
+          "name": {
+            "exports": 249,
+            "serial_bytes": 70182
+          },
+          "tagged": {
+            "exports": 10999,
+            "serial_bytes": 10407987
+          }
+        },
+        "table_coverage": {
+          "records_checked": 457
+        },
+        "tagged": 10999,
+        "unsupported": 252
+      },
+      "tree": {
+        "bytes": 1223668245,
+        "files": 457,
+        "sha256": "e980a3e032d34e0aecd58d06a8dc744526c45dc8ab804fb30d10f66045856e96"
+      }
+    },
+    "ocean-monster": {
+      "animation-contracts": {
+        "counts": {
+          "duration_us": 244749962,
+          "editor_without_compressed_stream": 141,
+          "hz_120": 1,
+          "hz_24": 140,
+          "inferred_rate": 141,
+          "property_fields": 1416,
+          "rate_duration_consistent": 141,
+          "raw_bone_tracks": 11814,
+          "reference_bones": 456,
+          "registry_matches": 141,
+          "rotation_changing": 9461,
+          "rotation_constant": 2353,
+          "rotation_keys": 370125,
+          "sampled_key_count": 6203,
+          "scale_empty": 11814,
+          "selected_exports": 146,
+          "sequences": 141,
+          "tagged_exports": 146,
+          "translation_changing": 1558,
+          "translation_constant": 10256,
+          "translation_keys": 78814,
+          "translation_mode_Animation": 456,
+          "with_duration": 141,
+          "with_sample_count": 141
+        },
+        "packages": 146,
+        "skipped": {}
+      },
+      "behavior": {},
+      "by_extension": {
+        ".uasset": {
+          "bytes": 857858723,
+          "files": 229,
+          "tables_verified": 229
+        }
+      },
+      "by_group": {
+        "assets": {
+          "bytes": 857858723,
+          "files": 229,
+          "tables_verified": 229
+        }
+      },
+      "database": {
+        "bytes": 565248,
+        "sha256": "be764f61e5f7d3bd7b6f7797146485aaebf574b484134ac9ebe134408a0fb345"
+      },
+      "package_imports": {
+        "engine_mount": 6,
+        "local": 262
+      },
+      "raw_asset_bytes": 0,
+      "structure": {
+        "base_pin_errors": {},
+        "base_properties": {
+          "decoded_properties": 2437,
+          "opaque_properties": 144,
+          "other_export_bytes": 53428,
+          "pcg_edge_exports": 0,
+          "properties": 2581,
+          "reciprocal_pin_edges": 0,
+          "tagged_bytes": 127403,
+          "typed_pins": 0,
+          "verified_pcg_edges": 0
+        },
+        "descriptor_errors": {},
+        "exports": 1156,
+        "graph": {
+          "k2": {
+            "base_counter": 0,
+            "counter_difference": 0
+          },
+          "pcg_stages": {}
+        },
+        "graph_packages": 0,
+        "legacy_recovery": {
+          "decoded_properties": 0,
+          "exports": {},
+          "packages": 0
+        },
+        "map_pin_recovery": {},
+        "packages": {
+          "packages": 229,
+          "packages_with_tagged_export": 229,
+          "packages_with_unparsed_export": 199
+        },
+        "registry_errors": {},
+        "sha256": "abed471bf36806c3efbb492d96d550de4396643fb2a60ebe04a3cbdd57b257d2",
+        "skipped": 199,
+        "status_after_legacy_recovery": {
+          "art_omitted": {
+            "exports": 199,
+            "serial_bytes": 13032323
+          },
+          "name": {
+            "exports": 199,
+            "serial_bytes": 48848
+          },
+          "tagged": {
+            "exports": 758,
+            "serial_bytes": 180831
+          }
+        },
+        "table_coverage": {
+          "records_checked": 229
+        },
+        "tagged": 758,
+        "unsupported": 199
+      },
+      "tree": {
+        "bytes": 857858723,
+        "files": 229,
+        "sha256": "87cbe90f55d87e5558b0366599ff1678842a9d666adad036fa444f09b77bf604"
+      }
+    },
+    "stamina": {
+      "behavior": {
+        "call_sites": 110,
+        "calls": 66,
+        "code_files": 5,
+        "events": 6,
+        "parameters": 0,
+        "requirements": 0,
+        "schedule": 0,
+        "scopes": 25,
+        "typed_access": 1
+      },
+      "by_extension": {
+        ".cpp": {
+          "bytes": 9016,
+          "digest_only": 2,
+          "files": 2
+        },
+        ".cs": {
+          "bytes": 1113,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".h": {
+          "bytes": 5724,
+          "digest_only": 2,
+          "files": 2
+        },
+        ".png": {
+          "bytes": 33602,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".uasset": {
+          "bytes": 34732,
+          "files": 1,
+          "tables_verified": 1
+        },
+        ".uplugin": {
+          "bytes": 766,
+          "digest_only": 1,
+          "files": 1
+        }
+      },
+      "by_group": {
+        "assets": {
+          "bytes": 34732,
+          "files": 1,
+          "tables_verified": 1
+        },
+        "code": {
+          "bytes": 15853,
+          "digest_only": 5,
+          "files": 5
+        },
+        "descriptor": {
+          "bytes": 766,
+          "digest_only": 1,
+          "files": 1
+        },
+        "media": {
+          "bytes": 33602,
+          "digest_only": 1,
+          "files": 1
+        }
+      },
+      "database": {
+        "bytes": 40960,
+        "sha256": "8baaa327745147d73b71c27ae901a5f406edafbadaa337880dedcbd60c7249c8"
+      },
+      "package_imports": {},
+      "raw_asset_bytes": 0,
+      "structure": {
+        "base_pin_errors": {},
+        "base_properties": {
+          "decoded_properties": 119,
+          "opaque_properties": 3,
+          "other_export_bytes": 4597,
+          "pcg_edge_exports": 0,
+          "properties": 122,
+          "reciprocal_pin_edges": 5,
+          "tagged_bytes": 5767,
+          "typed_pins": 14,
+          "verified_pcg_edges": 0
+        },
+        "descriptor_errors": {},
+        "exports": 21,
+        "graph": {
+          "flow_roles": {
+            "event->call": 1
+          },
+          "k2": {
+            "base_counter": 5,
+            "branch_nodes": 0,
+            "connected_nodes": 2,
+            "contains_cycle": 0,
+            "counter_difference": 0,
+            "data_pin_links": 4,
+            "distinct_pairs": 1,
+            "flow_pin_links": 1,
+            "nodes": 5,
+            "reachable_from_explicit_entry": 2,
+            "tables": 5
+          },
+          "pcg_stages": {}
+        },
+        "graph_packages": 1,
+        "legacy_recovery": {
+          "decoded_properties": 0,
+          "exports": {},
+          "packages": 0
+        },
+        "map_pin_recovery": {},
+        "packages": {
+          "packages": 1,
+          "packages_with_tagged_export": 1,
+          "packages_with_unparsed_export": 0
+        },
+        "registry_errors": {},
+        "sha256": "d2447378669fba1b6f980b620b87babb0eccfab61efafebf8ab94ae61180e8cf",
+        "skipped": 0,
+        "status_after_legacy_recovery": {
+          "tagged": {
+            "exports": 21,
+            "serial_bytes": 10364
+          }
+        },
+        "table_coverage": {
+          "records_checked": 1
+        },
+        "tagged": 21,
+        "unsupported": 0
+      },
+      "tree": {
+        "bytes": 84953,
+        "files": 8,
+        "sha256": "ce64f28662e5ee73a4b1ef6e68467f9ae911d5b27aa1ff6052d4b669fa178e11"
+      }
+    },
+    "voyager-fps": {
+      "animation-contracts": {
+        "counts": {
+          "additive": 111,
+          "blend_axes": 63,
+          "blend_profiles": 28,
+          "blend_samples": 254,
+          "composite_sections": 199,
+          "contacts_unsided": 39,
+          "custom_play_rates": 10,
+          "duration_us": 3914561682,
+          "editor_without_compressed_stream": 1457,
+          "feature_Curve": 1,
+          "feature_Group": 6,
+          "feature_Heading": 4,
+          "feature_Pose": 2,
+          "feature_Position": 6,
+          "feature_Trajectory": 6,
+          "feature_Velocity": 14,
+          "graph_AnimDynamics": 10,
+          "graph_ApplyMeshSpaceAdditive": 2,
+          "graph_BlendListByBool": 95,
+          "graph_BlendListByEnum": 73,
+          "graph_BlendStack": 1,
+          "graph_BlendStackInput": 2,
+          "graph_BlendStackResult": 2,
+          "graph_ComponentToLocalSpace": 54,
+          "graph_Constraint": 3,
+          "graph_ControlRig": 10,
+          "graph_CopyPoseFromMesh": 4,
+          "graph_DeadBlending": 1,
+          "graph_FootPlacement": 1,
+          "graph_IdentityPose": 1,
+          "graph_Inertialization": 3,
+          "graph_LayeredBoneBlend": 103,
+          "graph_LegIK": 1,
+          "graph_LinkedAnimLayer": 1,
+          "graph_LinkedInputPose": 9,
+          "graph_LiveLinkPose": 1,
+          "graph_LocalRefPose": 9,
+          "graph_LocalToComponentSpace": 54,
+          "graph_LookAt": 5,
+          "graph_ModifyBone": 32,
+          "graph_ModifyCurve": 5,
+          "graph_MotionMatching": 1,
+          "graph_OffsetRootBone": 1,
+          "graph_OrientationWarping": 2,
+          "graph_PoseBlendNode": 1,
+          "graph_PoseDriver": 82,
+          "graph_PoseSearchHistoryCollector": 1,
+          "graph_PoseSnapshot": 9,
+          "graph_ResetRoot": 2,
+          "graph_RetargetPoseFromMesh": 2,
+          "graph_RigLogic": 1,
+          "graph_RigidBody": 6,
+          "graph_Root": 40,
+          "graph_SaveCachedPose": 130,
+          "graph_SequenceEvaluator": 3,
+          "graph_SequencePlayer": 257,
+          "graph_Slot": 107,
+          "graph_StateMachine": 14,
+          "graph_StateResult": 87,
+          "graph_Steering": 4,
+          "graph_TransitionResult": 153,
+          "graph_TwoBoneIK": 36,
+          "graph_TwoWayBlend": 18,
+          "graph_UseCachedPose": 258,
+          "hz_24": 25,
+          "hz_25": 4,
+          "hz_30": 1289,
+          "hz_60": 19,
+          "hz_other": 120,
+          "ik_bones": 1089,
+          "ik_goals": 36,
+          "ik_retarget_chains": 234,
+          "montage_slots": 133,
+          "native_fractional_rate": 101,
+          "native_rate": 578,
+          "notify_events": 8365,
+          "notify_intervals": 1357,
+          "phase_unsided_0": 2,
+          "phase_unsided_1": 22,
+          "phase_unsided_2": 11,
+          "phase_unsided_5": 2,
+          "phase_unsided_7": 2,
+          "platform_rates": 168,
+          "pose_schema_channels": 14,
+          "pose_sources": 1347,
+          "property_fields": 47354,
+          "rate_duration_consistent": 1386,
+          "rate_duration_differs": 71,
+          "raw_bone_tracks": 0,
+          "reference_bones": 3086,
+          "registry_matches": 1457,
+          "registry_rate": 879,
+          "retarget_bind_entries": 53505,
+          "retarget_pose_count": 10,
+          "retarget_source_rig": 10,
+          "retarget_target_rig": 10,
+          "root_locked": 768,
+          "root_motion": 780,
+          "sampled_key_count": 141071,
+          "segments": 228,
+          "selected_exports": 5694,
+          "sequences": 1457,
+          "slot_groups": 15,
+          "socket_links": 124,
+          "sync_markers": 13,
+          "tagged_exports": 5694,
+          "translation_mode_Animation": 2495,
+          "translation_mode_AnimationRelative": 146,
+          "translation_mode_AnimationScaled": 294,
+          "translation_mode_Skeleton": 151,
+          "with_duration": 1457,
+          "with_sample_count": 1457
+        },
+        "packages": 1872,
+        "skipped": {}
+      },
+      "behavior": {
+        "calls": 0,
+        "config_files": 20,
+        "events": 0,
+        "parameters": 30,
+        "requirements": 0,
+        "schedule": 0,
+        "scopes": 0,
+        "typed_access": 0
+      },
+      "by_extension": {
+        ".archive": {
+          "bytes": 6520830,
+          "digest_only": 8,
+          "files": 8
+        },
+        ".csv": {
+          "bytes": 2065,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".ini": {
+          "bytes": 129803,
+          "digest_only": 20,
+          "files": 20
+        },
+        ".locmeta": {
+          "bytes": 109,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".locres": {
+          "bytes": 1536889,
+          "digest_only": 8,
+          "files": 8
+        },
+        ".manifest": {
+          "bytes": 1094964,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".png": {
+          "bytes": 1440464,
+          "digest_only": 2,
+          "files": 2
+        },
+        ".tga": {
+          "bytes": 2639320,
+          "digest_only": 34,
+          "files": 34
+        },
+        ".txt": {
+          "bytes": 0,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".uasset": {
+          "bytes": 6619703953,
+          "files": 7919,
+          "tables_verified": 7919
+        },
+        ".umap": {
+          "bytes": 24655044,
+          "files": 22,
+          "tables_verified": 22
+        },
+        ".uproject": {
+          "bytes": 1083,
+          "digest_only": 1,
+          "files": 1
+        },
+        ".wav": {
+          "bytes": 1340328,
+          "digest_only": 2,
+          "files": 2
+        }
+      },
+      "by_group": {
+        "assets": {
+          "bytes": 6619703953,
+          "files": 7919,
+          "tables_verified": 7919
+        },
+        "config": {
+          "bytes": 129803,
+          "digest_only": 20,
+          "files": 20
+        },
+        "descriptor": {
+          "bytes": 1083,
+          "digest_only": 1,
+          "files": 1
+        },
+        "maps": {
+          "bytes": 24655044,
+          "files": 22,
+          "tables_verified": 22
+        },
+        "media": {
+          "bytes": 5420112,
+          "digest_only": 38,
+          "files": 38
+        },
+        "other": {
+          "bytes": 9154857,
+          "digest_only": 20,
+          "files": 20
+        }
+      },
+      "code_index": {
+        "inputs": 22,
+        "lines": 1250
+      },
+      "database": {
+        "bytes": 38580224,
+        "sha256": "81eaf43477cc6ad816e860b5381de2f9ed02455b1458f98d4fbfb036b5a7bbce"
+      },
+      "motion-tracks": {
+        "counts": {
+          "animation_models": 1453,
+          "candidate_fields": 1290736,
+          "packages": 7941,
+          "rig_sections": 1453,
+          "source_packages_checked": 1662
+        },
+        "unsupported": {}
+      },
+      "package_imports": {
+        "engine_mount": 3968,
+        "local": 25369,
+        "unresolved": 3870
+      },
+      "raw_asset_bytes": 0,
+      "structure": {
+        "base_pin_errors": {},
+        "base_properties": {
+          "decoded_properties": 3418740,
+          "opaque_properties": 1351784,
+          "other_export_bytes": 343124550,
+          "pcg_edge_exports": 0,
+          "properties": 4770524,
+          "reciprocal_pin_edges": 68806,
+          "tagged_bytes": 1347669945,
+          "typed_pins": 217304,
+          "verified_pcg_edges": 0
+        },
+        "descriptor_errors": {
+          "class_descriptor": 822
+        },
+        "exports": 307847,
+        "graph": {
+          "bt": {
+            "branch_nodes": 83,
+            "composites": 108,
+            "connected_nodes": 289,
+            "contains_cycle": 0,
+            "distinct_pairs": 277,
+            "parent_backlink": 273,
+            "reachable_from_explicit_entry": 284,
+            "trees": 11,
+            "unconfirmed_parent": 4
+          },
+          "eqs": {
+            "Generator_local": 8,
+            "Options_local": 8,
+            "Tests_local": 16,
+            "options": 8,
+            "queries": 8
+          },
+          "eqs_tests": {
+            "Distance": 5,
+            "Dot": 1,
+            "Overlap": 3,
+            "Pathfinding": 3,
+            "Trace": 4
+          },
+          "flow_roles": {
+            "branch->branch": 224,
+            "branch->call": 1065,
+            "branch->cast": 8,
+            "branch->macro": 99,
+            "branch->other_k2": 245,
+            "branch->reroute": 1012,
+            "branch->return": 278,
+            "branch->sequence": 74,
+            "branch->spawn": 8,
+            "branch->write": 757,
+            "call->branch": 223,
+            "call->call": 2850,
+            "call->cast": 48,
+            "call->macro": 194,
+            "call->other_k2": 288,
+            "call->reroute": 126,
+            "call->return": 155,
+            "call->sequence": 74,
+            "call->spawn": 7,
+            "call->write": 542,
+            "cast->branch": 9,
+            "cast->call": 70,
+            "cast->cast": 5,
+            "cast->macro": 1,
+            "cast->other_k2": 8,
+            "cast->reroute": 8,
+            "cast->return": 93,
+            "cast->write": 261,
+            "event->branch": 190,
+            "event->call": 494,
+            "event->cast": 15,
+            "event->macro": 121,
+            "event->other_k2": 408,
+            "event->reroute": 66,
+            "event->sequence": 87,
+            "event->spawn": 4,
+            "event->write": 353,
+            "function_entry->branch": 375,
+            "function_entry->call": 562,
+            "function_entry->cast": 33,
+            "function_entry->macro": 366,
+            "function_entry->other_k2": 361,
+            "function_entry->reroute": 15,
+            "function_entry->return": 548,
+            "function_entry->sequence": 93,
+            "function_entry->spawn": 5,
+            "function_entry->write": 736,
+            "macro->branch": 172,
+            "macro->call": 522,
+            "macro->cast": 176,
+            "macro->macro": 58,
+            "macro->other_k2": 138,
+            "macro->reroute": 445,
+            "macro->return": 79,
+            "macro->sequence": 85,
+            "macro->spawn": 4,
+            "macro->write": 427,
+            "other_k2->branch": 173,
+            "other_k2->call": 728,
+            "other_k2->cast": 12,
+            "other_k2->macro": 53,
+            "other_k2->other_k2": 225,
+            "other_k2->reroute": 121,
+            "other_k2->return": 47,
+            "other_k2->sequence": 21,
+            "other_k2->spawn": 2,
+            "other_k2->write": 424,
+            "reroute->branch": 343,
+            "reroute->call": 1059,
+            "reroute->cast": 17,
+            "reroute->macro": 255,
+            "reroute->other_k2": 167,
+            "reroute->reroute": 386,
+            "reroute->return": 365,
+            "reroute->sequence": 24,
+            "reroute->spawn": 10,
+            "reroute->write": 500,
+            "sequence->branch": 141,
+            "sequence->call": 247,
+            "sequence->cast": 5,
+            "sequence->macro": 41,
+            "sequence->other_k2": 66,
+            "sequence->reroute": 1056,
+            "sequence->return": 3,
+            "sequence->sequence": 6,
+            "sequence->spawn": 1,
+            "sequence->write": 170,
+            "spawn->call": 14,
+            "spawn->other_k2": 3,
+            "spawn->write": 24,
+            "write->branch": 498,
+            "write->call": 1005,
+            "write->cast": 19,
+            "write->macro": 444,
+            "write->other_k2": 290,
+            "write->reroute": 326,
+            "write->return": 121,
+            "write->sequence": 178,
+            "write->spawn": 11,
+            "write->write": 1534
+          },
+          "k2": {
+            "base_counter": 65595,
+            "branch_nodes": 2529,
+            "connected_nodes": 31516,
+            "contains_cycle": 52,
+            "counter_difference": 0,
+            "data_pin_links": 40600,
+            "distinct_pairs": 26680,
+            "flow_pin_links": 26805,
+            "nodes": 65595,
+            "reachable_from_explicit_entry": 28686,
+            "tables": 65595
+          },
+          "pcg_stages": {}
+        },
+        "graph_packages": 822,
+        "legacy_recovery": {
+          "decoded_properties": 0,
+          "exports": {},
+          "packages": 0
+        },
+        "map_pin_recovery": {},
+        "packages": {
+          "packages": 7941,
+          "packages_with_tagged_export": 7941,
+          "packages_with_unparsed_export": 5
+        },
+        "registry_errors": {},
+        "sha256": "2b5fbef74ccf6afea59028f2fd593bb44abd69f7e9abfbedcd7e5856597dcbd0",
+        "skipped": 13610,
+        "status_after_legacy_recovery": {
+          "art_omitted": {
+            "exports": 4850,
+            "serial_bytes": 435523667
+          },
+          "budget": {
+            "exports": 3,
+            "serial_bytes": 6118722
+          },
+          "export_limit": {
+            "exports": 3,
+            "serial_bytes": 69495844
+          },
+          "no_script": {
+            "exports": 8760,
+            "serial_bytes": 10351270
+          },
+          "tagged": {
+            "exports": 294231,
+            "serial_bytes": 1690794495
+          }
+        },
+        "table_coverage": {
+          "decoded_tags": 11435,
+          "defaults_restored": 205,
+          "opaque_tags": 646,
+          "records_checked": 7941,
+          "rows": 489,
+          "tables": 80,
+          "tables_with_schema": 40
+        },
+        "tagged": 294231,
+        "unsupported": 6
+      },
+      "surface-index": {
+        "art_candidates": 2090,
+        "art_with_settings": 2026,
+        "configured_objects": 7658,
+        "eligible": 3185,
+        "expressions": 14451,
+        "full_hashes": 2802,
+        "masked_links": 3226,
+        "material_exports": 17503,
+        "material_links": 16766,
+        "named_reroutes": 177,
+        "objects": 29774,
+        "packages": 3185,
+        "pin_refs": 10598,
+        "pin_tables": 4769,
+        "pins": 20049,
+        "range_bytes": 71358667,
+        "reciprocal_wires": 5299,
+        "selection": 3664,
+        "settings": 39038,
+        "sockets": 19602,
+        "technical_art_exports": 2090,
+        "unpaired_pin_refs": 0,
+        "use_constant_flags": 1753,
+        "vfx_nodes": 4769
+      },
+      "toolchain": {
+        "config": 20,
+        "project": 1
+      },
+      "tree": {
+        "bytes": 6659064852,
+        "files": 8020,
+        "sha256": "39ff73663df319920bce36313359e13cade65a5e60c40eb2cdc911bf0fb7bbe5"
+      }
+    }
+  },
+  "restored": [
+    "city-sample",
+    "hyper-gamedev-suite",
+    "lyra-starter-game",
+    "voyager-fps",
+    "moores-rpg"
+  ],
+  "restored_totals": {
+    "bytes": 154804390801,
+    "exports": 3594140,
+    "files": 189298,
+    "packages": 186231,
+    "skipped": 70178,
+    "tagged": 3492435,
+    "unsupported": 31527
+  },
+  "schema": "foreplay.ue_depth/1"
+}

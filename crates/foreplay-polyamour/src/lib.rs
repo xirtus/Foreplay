@@ -4,25 +4,33 @@
 pub mod io;
 pub mod live_link;
 pub mod mesh;
+pub mod mesh_slicer;
 pub mod modifiers;
 pub mod ops;
 pub mod pathtracer;
 pub mod polyops;
 pub mod primitives;
+pub mod qem_impostor_baker;
+pub mod scene_cow;
 pub mod sculpt_rig;
 pub mod selection_raycast;
+pub mod selectors;
 pub mod semantic_tags;
 
 pub use io::*;
 pub use live_link::*;
 pub use mesh::*;
+pub use mesh_slicer::*;
 pub use modifiers::*;
 pub use ops::*;
 pub use pathtracer::*;
 pub use polyops::*;
 pub use primitives::*;
+pub use qem_impostor_baker::*;
+pub use scene_cow::*;
 pub use sculpt_rig::*;
 pub use selection_raycast::*;
+pub use selectors::*;
 pub use semantic_tags::*;
 
 /// Version of the `polyops` text command protocol.

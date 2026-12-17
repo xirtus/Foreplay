@@ -5,10 +5,11 @@
 //! - Quick-action buttons: Observe Atlas, Auto-Rig Camera, Verify 60 Ticks, Tune FeelSpec.
 //! - Structured JSON-RPC payload view and verification receipts.
 
-use egui::{FontId, RichText, ScrollArea, TextEdit, Ui};
-use foreplay_ir::{EditorCommand, IrNode, IrValue, NodeId};
 use crate::ForeplayEditorApp;
 use crate::theme::{COLOR_ACCENT_BLUE, COLOR_SUCCESS_GREEN, COLOR_TEXT_MUTED};
+use crate::worldcraft::{icon, studio_tray::StudioTools};
+use egui::{FontId, RichText, ScrollArea, TextEdit, Ui};
+use foreplay_ir::{EditorCommand, IrNode, IrValue, NodeId};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AiHarnessState {
@@ -32,25 +33,36 @@ impl Default for AiHarnessState {
 }
 
 pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
-    ui.horizontal(|ui| {
+    let tools = StudioTools::for_app(app);
+    if !tools.in_drawer {
         ui.label(RichText::new("AI Agent Harness (3JSE Bridge)").strong().color(COLOR_ACCENT_BLUE));
-        ui.colored_label(COLOR_TEXT_MUTED, "| Autonomous MCP Agent & Command Bus Interface");
-    });
+        ui.separator();
+    }
 
-    ui.separator();
-
-    // Prompt input bar
+    // A draft is local. Only the explicit session actions below run commands.
     ui.horizontal(|ui| {
-        ui.label("🤖 Agent Prompt:");
-        ui.text_edit_singleline(&mut app.ai_harness_state.prompt_input);
-        if ui.button(RichText::new("Execute Prompt").strong().color(COLOR_SUCCESS_GREEN)).clicked() {
-            let prompt = app.ai_harness_state.prompt_input.clone();
-            app.ai_harness_state.json_output_buffer = format!(
-                "{{\n  \"prompt\": \"{}\",\n  \"status\": \"executed\",\n  \"ticks_verified\": 60,\n  \"affected_nodes\": {}\n}}",
-                prompt,
-                app.session.tree.active_scene.nodes.len()
-            );
-            app.log(crate::tabs::console::LogLevel::Command, format!("AI Agent executed: '{prompt}'"));
+        if tools.in_drawer {
+            ui.label(icon("bot")).on_hover_text("Local prompt preview");
+        } else {
+            ui.label("Prompt:");
+        }
+        let available = (ui.available_width() - if tools.symbolic { 46.0 } else { 125.0 }).max(120.0);
+        ui.add(TextEdit::singleline(&mut app.ai_harness_state.prompt_input)
+            .desired_width(available)
+            .hint_text("Draft a local request…"))
+            .on_hover_text("Preview a request without contacting a model or changing the scene");
+        if tools.button(ui, icon("file-json"), "Preview", RichText::new("Preview request").color(COLOR_SUCCESS_GREEN))
+            .on_hover_text("Build a local JSON preview. No commands run.")
+            .clicked()
+        {
+            let preview = serde_json::json!({
+                "status": "local_preview",
+                "prompt": app.ai_harness_state.prompt_input,
+                "scene": app.session.tree.active_scene.name,
+                "scene_nodes": app.session.tree.active_scene.nodes.len(),
+                "selected_node": app.selected_node.map(|id| format!("{}:{}", id.index, id.generation)),
+            });
+            app.ai_harness_state.json_output_buffer = format!("{preview:#}");
         }
     });
 
@@ -58,7 +70,7 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 
     // Quick Action Buttons
     ui.horizontal(|ui| {
-        if ui.button("🔭 Observe Atlas").clicked() {
+        if tools.button(ui, icon("scan-eye"), "Observe Atlas", "🔭 Observe Atlas").clicked() {
             let atlas = app.session.observe_atlas();
             app.ai_harness_state.json_output_buffer = format!(
                 "{{\n  \"scene\": \"{}\",\n  \"affected_nodes_count\": {},\n  \"edges_count\": {}\n}}",
@@ -68,7 +80,7 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             );
         }
 
-        if ui.button("🎥 Auto-Rig Camera").clicked() {
+        if tools.button(ui, icon("camera"), "Auto-rig camera", "🎥 Auto-Rig Camera").clicked() {
             let next_index = app.session.tree.active_scene.nodes.keys().map(|k| k.index).max().unwrap_or(0) + 1;
             let cam_id = NodeId::new(next_index, 1).expect("valid id");
             let mut props = std::collections::BTreeMap::new();
@@ -92,12 +104,12 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             app.ai_harness_state.json_output_buffer = format!("{{\n  \"action\": \"auto_rig_camera\",\n  \"node_id\": \"{}:{}\"\n}}", cam_id.index, cam_id.generation);
         }
 
-        if ui.button("⚡ Verify 60 Ticks").clicked() {
+        if tools.button(ui, icon("activity"), "Verify 60 ticks", "⚡ Verify 60 Ticks").clicked() {
             let tick = app.session.verify_headless_ticks(60);
             app.ai_harness_state.json_output_buffer = format!("{{\n  \"action\": \"verify_headless_ticks\",\n  \"ticks\": 60,\n  \"world_tick\": {tick}\n}}");
         }
 
-        if ui.button("🎛 Tune FeelSpec").clicked() {
+        if tools.button(ui, icon("sliders-horizontal"), "Tune FeelSpec", "🎛 Tune FeelSpec").on_hover_text("Set ollie_pop_impulse to 7.5").clicked() {
             let cmd = EditorCommand::TuneFeelSpec {
                 key: "ollie_pop_impulse".into(),
                 old_value: None,
@@ -109,7 +121,13 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     });
 
     ui.separator();
-    ui.label(RichText::new("Structured JSON Telemetry & Inspection:").strong());
+    if !tools.symbolic {
+        ui.label(
+            RichText::new("JSON · local session")
+                .strong()
+                .color(COLOR_TEXT_MUTED),
+        );
+    }
 
     ScrollArea::both().show(ui, |ui| {
         ui.add(

@@ -14,5 +14,10 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 
+[dev-dependencies]
+foreplay-core = { path = "../foreplay-core" }
+foreplay-porthost = { path = "../foreplay-porthost" }
+image = { workspace = true }
+
 [lints]
 workspace = true

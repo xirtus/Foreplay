@@ -1,5 +1,6 @@
 [package]
 name = "foreplay-player"
+default-run = "foreplay-player"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,7 +13,13 @@ path = "src/main.rs"
 
 [dependencies]
 foreplay-ir = { path = "../foreplay-ir" }
+foreplay-assets = { path = "../foreplay-assets" }
 foreplay-core = { path = "../foreplay-core" }
+foreplay-abilities = { path = "../foreplay-abilities" }
+foreplay-ai = { path = "../foreplay-ai" }
+foreplay-rpg = { path = "../foreplay-rpg" }
+foreplay-sim = { path = "../foreplay-sim" }
+foreplay-fps = { path = "../foreplay-fps" }
 foreplay-platform = { path = "../foreplay-platform" }
 foreplay-render = { path = "../foreplay-render" }
 foreplay-physics = { path = "../foreplay-physics" }
@@ -23,11 +30,16 @@ foreplay-gdscript = { path = "../foreplay-gdscript" }
 foreplay-gdext = { path = "../foreplay-gdext" }
 foreplay-polyamour = { path = "../foreplay-polyamour" }
 bevy_math = { workspace = true }
+bytemuck = { workspace = true }
+egui = { workspace = true }
+egui-wgpu = { workspace = true }
+gltf = { workspace = true }
+image = { workspace = true }
 wgpu = { workspace = true }
 winit = { workspace = true }
 pollster = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 thiserror = { workspace = true }
 
 [lints]

@@ -23,8 +23,15 @@ use crate::widgets::studio_lcd_hud;
 pub fn render_top_bar(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     // Row 1: Top Menu Bar, Center Studio LCD HUD, and Transport Controls
     ui.horizontal(|ui| {
-        // Engine Logo
+        // Engine Logo + 1-Click Switch to Worldcraft SexOS Dark Glass Shell
         ui.label(RichText::new("FOREPLAY v1.1.0").strong().color(STUDIO_OBSIDIAN_ACCENT));
+        if ui
+            .button(RichText::new("✦ Worldcraft").color(crate::theme::CHROMA_CYAN_2D))
+            .on_hover_text("Switch to SexOS Dark Borderless Glass Worldcraft HUD (Tab)")
+            .clicked()
+        {
+            app.worldcraft.shell = crate::worldcraft::WorkspaceShell::Worldcraft;
+        }
         ui.separator();
 
         // 1. Scene Menu

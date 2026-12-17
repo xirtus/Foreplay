@@ -1,0 +1,19 @@
+{
+  "counts": {
+    "buttons": 9,
+    "confirmations": 2,
+    "item_rows": 243,
+    "loot_row_matches": 0,
+    "loot_rows": 8,
+    "overlap_boxes": 1,
+    "periodic": 3,
+    "required_item_matches": 0
+  },
+  "files": {
+    "guide-controls.json": {
+      "bytes": 981,
+      "sha256": "8e334eebd423cb3ba81a2b5dd941f3b6f5178978637a05ef7be6bb2cab695afa"
+    }
+  },
+  "schema": "foreplay.guide_controls/1"
+}

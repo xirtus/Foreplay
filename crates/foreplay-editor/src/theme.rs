@@ -17,20 +17,41 @@ use egui::{
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize, Hash)]
 pub enum EditorThemePreset {
     #[default]
+    SexOsDarkGlass,
     StudioObsidianPro,
     ClassicGodotSlate,
 }
 
 impl EditorThemePreset {
-    pub const ALL: [Self; 2] = [Self::StudioObsidianPro, Self::ClassicGodotSlate];
+    pub const ALL: [Self; 3] = [
+        Self::SexOsDarkGlass,
+        Self::StudioObsidianPro,
+        Self::ClassicGodotSlate,
+    ];
 
     pub fn display_name(self) -> &'static str {
         match self {
+            Self::SexOsDarkGlass => "SexOS Dark Borderless Glass",
             Self::StudioObsidianPro => "Studio Obsidian Pro (Logic & FCP)",
             Self::ClassicGodotSlate => "Classic Godot Slate",
         }
     }
 }
+
+// =========================================================================
+// SexOS Silk Dark Borderless Glass Palette
+// =========================================================================
+
+/// Primary smoked-obsidian translucent glass fill (`#0b0d13` @ ~82% alpha).
+pub const SEXOS_GLASS_BG: Color32 = Color32::from_rgba_premultiplied(11, 13, 19, 210);
+/// Elevated card / pill fill inside SexOS Dark Glass.
+pub const SEXOS_GLASS_CARD: Color32 = Color32::from_rgba_premultiplied(20, 24, 34, 215);
+/// Hovered pill fill inside SexOS Dark Glass.
+pub const SEXOS_GLASS_HOVER: Color32 = Color32::from_rgba_premultiplied(32, 39, 56, 230);
+/// Subtle active translucent fill.
+pub const SEXOS_GLASS_ACTIVE: Color32 = Color32::from_rgba_premultiplied(45, 58, 92, 235);
+/// Whisper-subtle inner highlight (zero harsh outlines).
+pub const SEXOS_GLASS_WHISPER: Color32 = Color32::from_rgba_premultiplied(14, 14, 14, 14);
 
 // =========================================================================
 // Apple Pro "Studio Obsidian & Chroma" Palette
@@ -88,9 +109,76 @@ pub const COLOR_AXIS_Z: Color32 = Color32::from_rgb(0x4b, 0x7b, 0xeb); // Blue
 /// Applies the active editor theme preset to an `egui::Context`.
 pub fn apply_theme(ctx: &egui::Context, preset: EditorThemePreset) {
     match preset {
+        EditorThemePreset::SexOsDarkGlass => apply_sexos_dark_glass_theme(ctx),
         EditorThemePreset::StudioObsidianPro => apply_studio_obsidian_theme(ctx),
         EditorThemePreset::ClassicGodotSlate => apply_godot_theme(ctx),
     }
+}
+
+/// Applies the SexOS Silk Dark Borderless Glass theme (smoked OLED obsidian, zero harsh borders).
+pub fn apply_sexos_dark_glass_theme(ctx: &egui::Context) {
+    let mut visuals = Visuals::dark();
+
+    visuals.panel_fill = Color32::from_rgb(0x09, 0x0b, 0x10);
+    visuals.window_fill = SEXOS_GLASS_BG;
+    visuals.extreme_bg_color = Color32::from_rgb(0x07, 0x09, 0x0d);
+    visuals.selection.bg_fill = STUDIO_OBSIDIAN_ACCENT;
+    visuals.selection.stroke = Stroke::new(1.0, Color32::WHITE);
+
+    visuals.window_corner_radius = CornerRadius::same(12);
+    visuals.menu_corner_radius = CornerRadius::same(10);
+    visuals.window_stroke = Stroke::NONE;
+
+    visuals.widgets = Widgets {
+        noninteractive: WidgetVisuals {
+            bg_fill: SEXOS_GLASS_BG,
+            weak_bg_fill: SEXOS_GLASS_BG,
+            bg_stroke: Stroke::NONE,
+            corner_radius: CornerRadius::same(8),
+            fg_stroke: Stroke::new(1.0, STUDIO_OBSIDIAN_TEXT_MUTED),
+            expansion: 0.0,
+        },
+        inactive: WidgetVisuals {
+            bg_fill: SEXOS_GLASS_CARD,
+            weak_bg_fill: SEXOS_GLASS_CARD,
+            bg_stroke: Stroke::NONE,
+            corner_radius: CornerRadius::same(8),
+            fg_stroke: Stroke::new(1.0, STUDIO_OBSIDIAN_TEXT_NORMAL),
+            expansion: 0.0,
+        },
+        hovered: WidgetVisuals {
+            bg_fill: SEXOS_GLASS_HOVER,
+            weak_bg_fill: SEXOS_GLASS_HOVER,
+            bg_stroke: Stroke::NONE,
+            corner_radius: CornerRadius::same(8),
+            fg_stroke: Stroke::new(1.0, Color32::WHITE),
+            expansion: 0.5,
+        },
+        active: WidgetVisuals {
+            bg_fill: STUDIO_OBSIDIAN_ACCENT,
+            weak_bg_fill: STUDIO_OBSIDIAN_ACCENT,
+            bg_stroke: Stroke::NONE,
+            corner_radius: CornerRadius::same(8),
+            fg_stroke: Stroke::new(1.0, Color32::WHITE),
+            expansion: 0.5,
+        },
+        open: WidgetVisuals {
+            bg_fill: SEXOS_GLASS_ACTIVE,
+            weak_bg_fill: SEXOS_GLASS_ACTIVE,
+            bg_stroke: Stroke::NONE,
+            corner_radius: CornerRadius::same(8),
+            fg_stroke: Stroke::new(1.0, Color32::WHITE),
+            expansion: 0.0,
+        },
+    };
+
+    ctx.set_visuals(visuals);
+
+    let mut style = (*ctx.style_of(egui::Theme::Dark)).clone();
+    style.spacing.item_spacing = egui::vec2(6.0, 4.0);
+    style.spacing.button_padding = egui::vec2(8.0, 5.0);
+    style.spacing.window_margin = Margin::same(8);
+    ctx.set_style_of(egui::Theme::Dark, style);
 }
 
 /// Applies the macOS Logic Pro 11 + Final Cut Pro 11 "Studio Obsidian & Chroma" luxury styling.

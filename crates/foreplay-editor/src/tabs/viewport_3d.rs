@@ -10,17 +10,15 @@
 //! - Interactive Translate, Rotate, and Scale Gizmos dispatching `EditorCommand::SetProperty`.
 //! - HUD overlay with live FPS, node count, tick count, workspace, and PIE state.
 
-use bevy_math::Vec3;
-use egui::{
-    Align2, Color32, FontId, Key, PointerButton, Pos2, Rect, Sense, Stroke, Ui, Vec2,
-};
-use foreplay_ir::{EditorCommand, IrValue, NodeId};
 use crate::ForeplayEditorApp;
 use crate::camera::{GizmoAxis, GizmoMode};
 use crate::theme::{
     COLOR_ACCENT_BLUE, COLOR_AXIS_X, COLOR_AXIS_Y, COLOR_AXIS_Z, COLOR_BG_DARK, COLOR_BORDER,
     COLOR_SUCCESS_GREEN, COLOR_TEXT_MUTED, COLOR_TEXT_NORMAL, COLOR_WARN_YELLOW,
 };
+use bevy_math::Vec3;
+use egui::{Align2, Color32, FontId, Key, PointerButton, Pos2, Rect, Sense, Stroke, Ui, Vec2};
+use foreplay_ir::{EditorCommand, IrValue, NodeId};
 
 /// 3D Viewport rendering mode.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -33,28 +31,47 @@ pub enum ViewMode3D {
     Collision,
 }
 
-pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
-    // 1. Top Viewport Toolbar
+fn studio_toolbar(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         // Gizmo Mode buttons
-        if ui.selectable_label(app.gizmo_mode == GizmoMode::Select, "🔍 Select [Q]").clicked() {
+        if ui
+            .selectable_label(app.gizmo_mode == GizmoMode::Select, "🔍 Select [Q]")
+            .clicked()
+        {
             app.gizmo_mode = GizmoMode::Select;
         }
-        if ui.selectable_label(app.gizmo_mode == GizmoMode::Translate, "✥ Move [W]").clicked() {
+        if ui
+            .selectable_label(app.gizmo_mode == GizmoMode::Translate, "✥ Move [W]")
+            .clicked()
+        {
             app.gizmo_mode = GizmoMode::Translate;
         }
-        if ui.selectable_label(app.gizmo_mode == GizmoMode::Rotate, "⟳ Rotate [E]").clicked() {
+        if ui
+            .selectable_label(app.gizmo_mode == GizmoMode::Rotate, "⟳ Rotate [E]")
+            .clicked()
+        {
             app.gizmo_mode = GizmoMode::Rotate;
         }
-        if ui.selectable_label(app.gizmo_mode == GizmoMode::Scale, "⤢ Scale [R]").clicked() {
+        if ui
+            .selectable_label(app.gizmo_mode == GizmoMode::Scale, "⤢ Scale [R]")
+            .clicked()
+        {
             app.gizmo_mode = GizmoMode::Scale;
         }
 
         ui.separator();
 
         // Local / Global coordinate space toggle
-        let space_label = if app.is_local_transform { "📦 Local" } else { "🌐 Global" };
-        if ui.button(space_label).on_hover_text("Toggle between Local and Global transform space").clicked() {
+        let space_label = if app.is_local_transform {
+            "📦 Local"
+        } else {
+            "🌐 Global"
+        };
+        if ui
+            .button(space_label)
+            .on_hover_text("Toggle between Local and Global transform space")
+            .clicked()
+        {
             app.is_local_transform = !app.is_local_transform;
         }
 
@@ -64,67 +81,98 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         } else {
             "🧲 Snap OFF"
         };
-        let snap_color = if app.snap_enabled { COLOR_SUCCESS_GREEN } else { COLOR_TEXT_MUTED };
-        if ui.button(egui::RichText::new(snap_label).color(snap_color)).on_hover_text("Toggle grid and angle snapping").clicked() {
+        let snap_color = if app.snap_enabled {
+            COLOR_SUCCESS_GREEN
+        } else {
+            COLOR_TEXT_MUTED
+        };
+        if ui
+            .button(egui::RichText::new(snap_label).color(snap_color))
+            .on_hover_text("Toggle grid and angle snapping")
+            .clicked()
+        {
             app.snap_enabled = !app.snap_enabled;
         }
 
         ui.separator();
 
-        // View Mode dropdown
         egui::ComboBox::from_id_salt("view_mode_3d_combo")
-            .selected_text(match app.view_mode_3d {
-                ViewMode3D::LitNormal => "Lit Normal",
-                ViewMode3D::LitPbrAgx => "✨ Lit PBR AgX Filmic",
-                ViewMode3D::Unshaded => "Unshaded",
-                ViewMode3D::Wireframe => "Wireframe",
-                ViewMode3D::Overdraw => "Overdraw",
-                ViewMode3D::Collision => "Collision Shapes",
-            })
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut app.view_mode_3d, ViewMode3D::LitNormal, "Lit Normal");
-                ui.selectable_value(&mut app.view_mode_3d, ViewMode3D::LitPbrAgx, "✨ Lit PBR AgX Filmic");
-                ui.selectable_value(&mut app.view_mode_3d, ViewMode3D::Unshaded, "Unshaded");
-                ui.selectable_value(&mut app.view_mode_3d, ViewMode3D::Wireframe, "Wireframe");
-                ui.selectable_value(&mut app.view_mode_3d, ViewMode3D::Overdraw, "Overdraw");
-                ui.selectable_value(&mut app.view_mode_3d, ViewMode3D::Collision, "Collision Shapes");
-            });
-
-        // Preview Camera3D toggle
-        let cam_preview_label = if app.preview_camera { "🎥 Camera: Active" } else { "🎥 Preview Camera" };
-        if ui.selectable_label(app.preview_camera, cam_preview_label).clicked() {
-            app.preview_camera = !app.preview_camera;
-        }
-
-        ui.separator();
-
-        let adapter_summary = app.adapter_summary();
-        let is_hw = app.render_device.as_ref().is_some_and(|d| d.is_hardware_accelerated());
-        ui.colored_label(
-            if is_hw { COLOR_SUCCESS_GREEN } else { COLOR_WARN_YELLOW },
-            if is_hw { "⚡ wgpu Hardware" } else { "🖥 wgpu Fallback" },
-        )
-        .on_hover_text(format!("Graphics Adapter: {adapter_summary}"));
-
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("⟲ Reset Camera").clicked() {
-                app.camera_3d = Default::default();
-            }
-        });
+            .selected_text(
+                VIEW_MODES
+                    .iter()
+                    .find(|(mode, _)| *mode == app.view_mode_3d)
+                    .map(|(_, label)| *label)
+                    .unwrap_or("View"),
+            )
+            .show_ui(ui, |ui| choose_view_mode(app, ui));
+        camera_options(app, ui);
     });
+}
 
-    // Check keyboard shortcuts
-    if ui.input(|i| i.key_pressed(Key::Q)) {
-        app.gizmo_mode = GizmoMode::Select;
+const VIEW_MODES: &[(ViewMode3D, &str)] = &[
+    (ViewMode3D::LitNormal, "Lit Normal"),
+    (ViewMode3D::LitPbrAgx, "Lit PBR AgX Filmic"),
+    (ViewMode3D::Unshaded, "Unshaded"),
+    (ViewMode3D::Wireframe, "Wireframe"),
+    (ViewMode3D::Overdraw, "Overdraw"),
+    (ViewMode3D::Collision, "Collision Shapes"),
+];
+
+fn choose_view_mode(app: &mut ForeplayEditorApp, ui: &mut Ui) {
+    for &(mode, name) in VIEW_MODES {
+        ui.selectable_value(&mut app.view_mode_3d, mode, name);
     }
-    if ui.input(|i| i.key_pressed(Key::W)) {
-        app.gizmo_mode = GizmoMode::Translate;
+}
+
+fn camera_options(app: &mut ForeplayEditorApp, ui: &mut Ui) {
+    ui.toggle_value(&mut app.preview_camera, "Preview Camera");
+    if ui.button("Reset Camera").clicked() {
+        app.camera_3d = Default::default();
     }
-    if ui.input(|i| i.key_pressed(Key::E)) {
-        app.gizmo_mode = GizmoMode::Rotate;
+    let hardware = app
+        .render_device
+        .as_ref()
+        .is_some_and(|d| d.is_hardware_accelerated());
+    let (color, label) = if hardware {
+        (COLOR_SUCCESS_GREEN, "wgpu Hardware")
+    } else {
+        (COLOR_WARN_YELLOW, "wgpu Fallback")
+    };
+    ui.colored_label(color, label)
+        .on_hover_text(format!("Graphics Adapter: {}", app.adapter_summary()));
+}
+
+/// Same controls as the docked viewport, collected under Worldcraft's View menu.
+pub(crate) fn view_options(app: &mut ForeplayEditorApp, ui: &mut Ui) {
+    choose_view_mode(app, ui);
+    ui.separator();
+    ui.checkbox(&mut app.worldcraft.viewport_stats, "Viewport statistics");
+    ui.checkbox(&mut app.worldcraft.orientation_axes, "Orientation gizmo");
+    ui.checkbox(&mut app.worldcraft.all_object_labels, "All object names");
+    camera_options(app, ui);
+}
+
+pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
+    let worldcraft = app.worldcraft.shell == crate::worldcraft::WorkspaceShell::Worldcraft;
+    if !worldcraft {
+        studio_toolbar(app, ui);
     }
-    if ui.input(|i| i.key_pressed(Key::R)) {
-        app.gizmo_mode = GizmoMode::Scale;
+
+    // Editing a property, prompt or script must not also switch tools.
+    if !ui.ctx().egui_wants_keyboard_input()
+        && app.active_modal.is_none()
+        && !egui::Popup::is_any_open(ui.ctx())
+    {
+        for (key, mode) in [
+            (Key::Q, GizmoMode::Select),
+            (Key::W, GizmoMode::Translate),
+            (Key::E, GizmoMode::Rotate),
+            (Key::R, GizmoMode::Scale),
+        ] {
+            if ui.input(|i| i.modifiers.is_none() && i.key_pressed(key)) {
+                app.gizmo_mode = mode;
+            }
+        }
     }
 
     // Allocate entire remaining viewport area
@@ -181,29 +229,159 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     // 2. Draw 3D World Origin Axes (X: red, Y: green, Z: blue)
     draw_origin_axes(&painter, &app.camera_3d, rect);
 
-    // 3. Draw Wireframe / Styled 3D Bounding Boxes for every node
-    let nodes = app.session.tree.active_scene.nodes.clone();
-    for (&node_id, node) in &nodes {
+    // Keep the orientation control clear of the active ribbon and drawer. The docked
+    // Studio viewport retains its original top-right placement.
+    let canvas = if worldcraft {
+        crate::worldcraft::canvas_bounds(app, ui.ctx().content_rect()).intersect(rect)
+    } else {
+        rect
+    };
+    let mut gizmo_bounds = canvas;
+    if worldcraft {
+        let console_clearance = if app.worldcraft.cmd_bar_open {
+            108.0
+        } else {
+            0.0
+        };
+        gizmo_bounds.min.y = (canvas.bottom() - console_clearance - 108.0).max(canvas.top());
+    }
+    let show_axes = !worldcraft
+        || (app.worldcraft.orientation_axes && canvas.width() >= 102.0 && canvas.height() >= 102.0);
+    let over_axes = show_axes
+        && response
+            .hover_pos()
+            .is_some_and(|p| orientation_rect(gizmo_bounds).contains(p));
+    let hovered = if worldcraft
+        && !over_axes
+        && app.active_modal.is_none()
+        && !egui::Popup::is_any_open(ui.ctx())
+    {
+        response
+            .hover_pos()
+            .and_then(|mouse| pick_box(app, rect, mouse))
+    } else {
+        None
+    };
+    if worldcraft
+        && !over_axes
+        && app.active_modal.is_none()
+        && (app.worldcraft.mode == crate::worldcraft::WorldcraftMode::SelectTransform
+            || app.worldcraft.receiver_source.is_some())
+        && response.clicked_by(PointerButton::Primary)
+        && !egui::Popup::is_any_open(ui.ctx())
+    {
+        crate::worldcraft::select_or_pick(app, hovered);
+    }
+
+    if worldcraft
+        && let Some(source) = app.worldcraft.receiver_source
+        && let Some(node) = app.session.tree.active_scene.nodes.get(&source)
+        && let Some(from) = app
+            .camera_3d
+            .project(get_vec3_prop(node, "position").unwrap_or(Vec3::ZERO), rect)
+        && let Some(to) = response.hover_pos()
+        && !over_axes
+    {
+        let valid = hovered.is_some_and(|id| id != source);
+        let color = if valid {
+            COLOR_SUCCESS_GREEN
+        } else {
+            COLOR_ACCENT_BLUE
+        };
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        painter.arrow(from, to - from, Stroke::new(1.5, color));
+        painter.circle_stroke(to, 8.0, Stroke::new(1.5, color));
+    }
+    // Worldcraft uses one persistent name pill for the selection. Reveal other names
+    // on hover, with an explicit View option to keep every label on screen.
+    for (&id, node) in &app.session.tree.active_scene.nodes {
+        if worldcraft && !visible_3d(node) {
+            continue;
+        }
         let pos = get_vec3_prop(node, "position").unwrap_or(Vec3::ZERO);
         let scale = get_vec3_prop(node, "scale").unwrap_or(Vec3::ONE);
-        let is_selected = app.selected_node == Some(node_id);
-
-        draw_node_box(&painter, &app.camera_3d, rect, pos, scale, &node.name, is_selected, app.view_mode_3d, &node.class_name);
+        let selected = app.selected_node == Some(id);
+        let name = (!worldcraft
+            || (selected && app.worldcraft.quad_viewport)
+            || (!selected && (app.worldcraft.all_object_labels || hovered == Some(id))))
+        .then_some(node.name.as_str());
+        draw_node_box(
+            &painter,
+            &app.camera_3d,
+            rect,
+            pos,
+            scale,
+            name,
+            selected,
+            app.view_mode_3d,
+            &node.class_name,
+        );
     }
 
-    // 4. Draw & Interact with Gizmo for selected node
     if let Some(selected_id) = app.selected_node
+        && (!worldcraft || app.worldcraft.receiver_source.is_none())
         && app.gizmo_mode != GizmoMode::Select
-        && let Some(node) = nodes.get(&selected_id)
+        && let Some(node) = app.session.tree.active_scene.nodes.get(&selected_id)
+        && (!worldcraft || visible_3d(node))
     {
-        handle_gizmo_interaction(app, rect, &response, &painter, selected_id, node);
+        let node = node.clone();
+        handle_gizmo_interaction(app, rect, &response, &painter, selected_id, &node);
     }
+    if show_axes {
+        draw_orientation_gizmo(&painter, gizmo_bounds, &mut app.camera_3d, &response);
+    }
+    if !worldcraft || app.worldcraft.viewport_stats {
+        let mut bounds = canvas;
+        if worldcraft {
+            bounds.min.y += 52.0;
+        }
+        draw_hud_overlay(&painter, bounds, app);
+    }
+}
 
-    // 5. Draw 3D Orientation Gizmo Widget in top-right corner
-    draw_orientation_gizmo(&painter, rect, &mut app.camera_3d, &response);
+fn visible_3d(node: &foreplay_ir::IrNode) -> bool {
+    !matches!(node.properties.get("visible"), Some(IrValue::Bool(false)))
+        && !matches!(node.properties.get("position"), Some(IrValue::Vec2(_)))
+}
 
-    // 6. Draw HUD stats overlay
-    draw_hud_overlay(&painter, rect, app);
+/// Nearest positive intersection with the same unrotated proxy boxes this view draws.
+/// This deliberately does not claim mesh-accurate selection.
+fn pick_box(app: &ForeplayEditorApp, rect: Rect, mouse: Pos2) -> Option<NodeId> {
+    let cam = app.camera_3d;
+    let xy = (mouse - rect.center()) * (2.0 * (cam.fov_y * 0.5).tan() / rect.height().max(1.0));
+    let direction = cam.forward() + cam.right() * xy.x - cam.up() * xy.y;
+    let eye = cam.eye();
+    app.session
+        .tree
+        .active_scene
+        .nodes
+        .iter()
+        .filter(|(_, node)| visible_3d(node))
+        .filter_map(|(&id, node)| {
+            let origin = eye - get_vec3_prop(node, "position").unwrap_or(Vec3::ZERO);
+            let half =
+                (get_vec3_prop(node, "scale").unwrap_or(Vec3::ONE) * 0.5).max(Vec3::splat(0.1));
+            let mut near: f32 = 0.15;
+            let mut far = f32::INFINITY;
+            for axis in 0..3 {
+                if direction[axis].abs() < 1e-6 {
+                    if origin[axis].abs() > half[axis] {
+                        return None;
+                    }
+                    continue;
+                }
+                let a = (-half[axis] - origin[axis]) / direction[axis];
+                let b = (half[axis] - origin[axis]) / direction[axis];
+                near = near.max(a.min(b));
+                far = far.min(a.max(b));
+                if far < near {
+                    return None;
+                }
+            }
+            Some((near, id))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
+        .map(|(_, id)| id)
 }
 
 fn draw_ground_grid(painter: &egui::Painter, camera: &crate::camera::Camera3D, rect: Rect) {
@@ -245,15 +423,33 @@ fn draw_origin_axes(painter: &egui::Painter, camera: &crate::camera::Camera3D, r
 
     if let Some(x_2d) = x_pt {
         painter.line_segment([o_2d, x_2d], Stroke::new(2.0, COLOR_AXIS_X));
-        painter.text(x_2d, Align2::LEFT_CENTER, "X", FontId::proportional(11.0), COLOR_AXIS_X);
+        painter.text(
+            x_2d,
+            Align2::LEFT_CENTER,
+            "X",
+            FontId::proportional(11.0),
+            COLOR_AXIS_X,
+        );
     }
     if let Some(y_2d) = y_pt {
         painter.line_segment([o_2d, y_2d], Stroke::new(2.0, COLOR_AXIS_Y));
-        painter.text(y_2d, Align2::CENTER_BOTTOM, "Y", FontId::proportional(11.0), COLOR_AXIS_Y);
+        painter.text(
+            y_2d,
+            Align2::CENTER_BOTTOM,
+            "Y",
+            FontId::proportional(11.0),
+            COLOR_AXIS_Y,
+        );
     }
     if let Some(z_2d) = z_pt {
         painter.line_segment([o_2d, z_2d], Stroke::new(2.0, COLOR_AXIS_Z));
-        painter.text(z_2d, Align2::LEFT_CENTER, "Z", FontId::proportional(11.0), COLOR_AXIS_Z);
+        painter.text(
+            z_2d,
+            Align2::LEFT_CENTER,
+            "Z",
+            FontId::proportional(11.0),
+            COLOR_AXIS_Z,
+        );
     }
 }
 
@@ -264,7 +460,7 @@ fn draw_node_box(
     rect: Rect,
     pos: Vec3,
     scale: Vec3,
-    name: &str,
+    name: Option<&str>,
     is_selected: bool,
     view_mode: ViewMode3D,
     class_name: &str,
@@ -291,7 +487,9 @@ fn draw_node_box(
     }
 
     let stroke = match view_mode {
-        ViewMode3D::Collision if class_name.contains("Body") || class_name.contains("Collision") => {
+        ViewMode3D::Collision
+            if class_name.contains("Body") || class_name.contains("Collision") =>
+        {
             Stroke::new(2.0, Color32::from_rgb(0x4e, 0xc9, 0xb0))
         }
         ViewMode3D::Overdraw => {
@@ -303,9 +501,18 @@ fn draw_node_box(
 
     // 12 edges
     let edges = [
-        (0, 1), (1, 2), (2, 3), (3, 0), // back face
-        (4, 5), (5, 6), (6, 7), (7, 4), // front face
-        (0, 4), (1, 5), (2, 6), (3, 7), // connecting
+        (0, 1),
+        (1, 2),
+        (2, 3),
+        (3, 0), // back face
+        (4, 5),
+        (5, 6),
+        (6, 7),
+        (7, 4), // front face
+        (0, 4),
+        (1, 5),
+        (2, 6),
+        (3, 7), // connecting
     ];
 
     for (a, b) in edges {
@@ -315,7 +522,9 @@ fn draw_node_box(
     }
 
     // Name tag above the box
-    if let Some(top_center_2d) = camera.project(pos + Vec3::new(0.0, hy + 0.3, 0.0), rect) {
+    if let Some(name) = name
+        && let Some(top_center_2d) = camera.project(pos + Vec3::new(0.0, hy + 0.3, 0.0), rect)
+    {
         let tag_color = if is_selected {
             COLOR_WARN_YELLOW
         } else {
@@ -358,9 +567,33 @@ fn handle_gizmo_interaction(
 
     if is_rotating {
         // Draw 3 orthogonal rotation rings
-        draw_rotation_ring(painter, &app.camera_3d, rect, pos, axis_len, GizmoAxis::X, COLOR_AXIS_X);
-        draw_rotation_ring(painter, &app.camera_3d, rect, pos, axis_len, GizmoAxis::Y, COLOR_AXIS_Y);
-        draw_rotation_ring(painter, &app.camera_3d, rect, pos, axis_len, GizmoAxis::Z, COLOR_AXIS_Z);
+        draw_rotation_ring(
+            painter,
+            &app.camera_3d,
+            rect,
+            pos,
+            axis_len,
+            GizmoAxis::X,
+            COLOR_AXIS_X,
+        );
+        draw_rotation_ring(
+            painter,
+            &app.camera_3d,
+            rect,
+            pos,
+            axis_len,
+            GizmoAxis::Y,
+            COLOR_AXIS_Y,
+        );
+        draw_rotation_ring(
+            painter,
+            &app.camera_3d,
+            rect,
+            pos,
+            axis_len,
+            GizmoAxis::Z,
+            COLOR_AXIS_Z,
+        );
     } else {
         // Draw translation/scale lines and handles
         if let Some(x_2d) = x_pt {
@@ -368,7 +601,11 @@ fn handle_gizmo_interaction(
             if is_translating {
                 painter.circle_filled(x_2d, 6.0, COLOR_AXIS_X);
             } else if is_scaling {
-                painter.rect_filled(Rect::from_center_size(x_2d, Vec2::splat(10.0)), 1.0, COLOR_AXIS_X);
+                painter.rect_filled(
+                    Rect::from_center_size(x_2d, Vec2::splat(10.0)),
+                    1.0,
+                    COLOR_AXIS_X,
+                );
             }
         }
 
@@ -377,7 +614,11 @@ fn handle_gizmo_interaction(
             if is_translating {
                 painter.circle_filled(y_2d, 6.0, COLOR_AXIS_Y);
             } else if is_scaling {
-                painter.rect_filled(Rect::from_center_size(y_2d, Vec2::splat(10.0)), 1.0, COLOR_AXIS_Y);
+                painter.rect_filled(
+                    Rect::from_center_size(y_2d, Vec2::splat(10.0)),
+                    1.0,
+                    COLOR_AXIS_Y,
+                );
             }
         }
 
@@ -386,7 +627,11 @@ fn handle_gizmo_interaction(
             if is_translating {
                 painter.circle_filled(z_2d, 6.0, COLOR_AXIS_Z);
             } else if is_scaling {
-                painter.rect_filled(Rect::from_center_size(z_2d, Vec2::splat(10.0)), 1.0, COLOR_AXIS_Z);
+                painter.rect_filled(
+                    Rect::from_center_size(z_2d, Vec2::splat(10.0)),
+                    1.0,
+                    COLOR_AXIS_Z,
+                );
             }
         }
     }
@@ -512,20 +757,31 @@ fn draw_rotation_ring(
     }
 }
 
+fn orientation_rect(rect: Rect) -> Rect {
+    Rect::from_min_size(
+        Pos2::new(rect.max.x - 94.0, rect.min.y + 14.0),
+        Vec2::splat(80.0),
+    )
+}
+
 fn draw_orientation_gizmo(
     painter: &egui::Painter,
     rect: Rect,
     camera: &mut crate::camera::Camera3D,
     response: &egui::Response,
 ) {
-    let gizmo_size = 80.0;
-    let gizmo_rect = Rect::from_min_size(
-        Pos2::new(rect.max.x - gizmo_size - 14.0, rect.min.y + 14.0),
-        Vec2::splat(gizmo_size),
+    let gizmo_rect = orientation_rect(rect);
+    painter.rect_filled(
+        gizmo_rect,
+        6.0,
+        Color32::from_rgba_unmultiplied(22, 25, 32, 210),
     );
-
-    painter.rect_filled(gizmo_rect, 6.0, Color32::from_rgba_unmultiplied(22, 25, 32, 210));
-    painter.rect_stroke(gizmo_rect, 6.0, Stroke::new(1.0, COLOR_BORDER), egui::StrokeKind::Inside);
+    painter.rect_stroke(
+        gizmo_rect,
+        6.0,
+        Stroke::new(1.0, COLOR_BORDER),
+        egui::StrokeKind::Inside,
+    );
 
     let center = gizmo_rect.center();
     let arm_len = 26.0;
@@ -536,11 +792,23 @@ fn draw_orientation_gizmo(
 
     let axes = [
         (Vec3::X, "X", COLOR_AXIS_X, 0.0, 0.0),
-        (-Vec3::X, "-X", Color32::from_rgb(180, 70, 70), std::f32::consts::PI, 0.0),
+        (
+            -Vec3::X,
+            "-X",
+            Color32::from_rgb(180, 70, 70),
+            std::f32::consts::PI,
+            0.0,
+        ),
         (Vec3::Y, "Y", COLOR_AXIS_Y, 0.0, 1.45),
         (-Vec3::Y, "-Y", Color32::from_rgb(70, 180, 70), 0.0, -1.45),
         (Vec3::Z, "Z", COLOR_AXIS_Z, std::f32::consts::FRAC_PI_2, 0.0),
-        (-Vec3::Z, "-Z", Color32::from_rgb(70, 70, 180), -std::f32::consts::FRAC_PI_2, 0.0),
+        (
+            -Vec3::Z,
+            "-Z",
+            Color32::from_rgb(70, 70, 180),
+            -std::f32::consts::FRAC_PI_2,
+            0.0,
+        ),
     ];
 
     let mouse_pos = response.hover_pos();
@@ -567,15 +835,30 @@ fn draw_orientation_gizmo(
         }
 
         if depth >= -0.2 {
-            painter.text(pt, Align2::CENTER_CENTER, label, FontId::proportional(9.0), Color32::WHITE);
+            painter.text(
+                pt,
+                Align2::CENTER_CENTER,
+                label,
+                FontId::proportional(9.0),
+                Color32::WHITE,
+            );
         }
     }
 }
 
 fn draw_hud_overlay(painter: &egui::Painter, rect: Rect, app: &ForeplayEditorApp) {
     let hud_rect = Rect::from_min_size(rect.min + Vec2::new(12.0, 12.0), Vec2::new(280.0, 116.0));
-    painter.rect_filled(hud_rect, 4.0, Color32::from_rgba_unmultiplied(26, 29, 36, 220));
-    painter.rect_stroke(hud_rect, 4.0, Stroke::new(1.0, COLOR_BORDER), egui::StrokeKind::Inside);
+    painter.rect_filled(
+        hud_rect,
+        4.0,
+        Color32::from_rgba_unmultiplied(26, 29, 36, 220),
+    );
+    painter.rect_stroke(
+        hud_rect,
+        4.0,
+        Stroke::new(1.0, COLOR_BORDER),
+        egui::StrokeKind::Inside,
+    );
 
     let entity_count = app.session.tree.ir_to_entity.len();
     let tick_count = app.session.tree.tick_count;
@@ -627,7 +910,10 @@ fn draw_hud_overlay(painter: &egui::Painter, rect: Rect, app: &ForeplayEditorApp
     painter.text(
         Pos2::new(text_x, text_y),
         Align2::LEFT_TOP,
-        format!("Mode: {:?} | Snap: {snap_str} | View: {:?}", app.gizmo_mode, app.view_mode_3d),
+        format!(
+            "Mode: {:?} | Snap: {snap_str} | View: {:?}",
+            app.gizmo_mode, app.view_mode_3d
+        ),
         FontId::proportional(10.0),
         COLOR_WARN_YELLOW,
     );
@@ -682,6 +968,11 @@ fn draw_pbr_agx_viewport(app: &mut ForeplayEditorApp, painter: &egui::Painter, r
     let rgba_buffer = if let Some(dev) = &mut app.render_device {
         let mut draw_items = Vec::new();
         for node in app.session.tree.active_scene.nodes.values() {
+            if app.worldcraft.shell == crate::worldcraft::WorkspaceShell::Worldcraft
+                && !visible_3d(node)
+            {
+                continue;
+            }
             let pos = get_vec3_prop(node, "position").unwrap_or(Vec3::ZERO);
             let scale = get_vec3_prop(node, "scale").unwrap_or(Vec3::ONE);
             let color = if let Some(IrValue::Color(c)) = node.properties.get("color") {
@@ -689,8 +980,13 @@ fn draw_pbr_agx_viewport(app: &mut ForeplayEditorApp, painter: &egui::Painter, r
             } else {
                 [0.37, 0.51, 1.0, 1.0]
             };
-            let model_matrix = bevy_math::Mat4::from_scale_rotation_translation(scale, bevy_math::Quat::IDENTITY, pos);
-            let item = foreplay_render::HardwareDrawItem3D::new_cube(1.0, model_matrix, color, 0.35, 0.0);
+            let model_matrix = bevy_math::Mat4::from_scale_rotation_translation(
+                scale,
+                bevy_math::Quat::IDENTITY,
+                pos,
+            );
+            let item =
+                foreplay_render::HardwareDrawItem3D::new_cube(1.0, model_matrix, color, 0.35, 0.0);
             draw_items.push(item);
         }
         let sun = foreplay_render::HardwareLight3D {
@@ -728,7 +1024,16 @@ fn draw_pbr_agx_viewport(app: &mut ForeplayEditorApp, painter: &egui::Painter, r
         vec![0u8; (pbr_w * pbr_h * 4) as usize]
     };
 
-    let color_img = egui::ColorImage::from_rgba_unmultiplied([pbr_w as usize, pbr_h as usize], &rgba_buffer);
-    let tex = painter.ctx().load_texture("viewport_pbr_agx", color_img, egui::TextureOptions::LINEAR);
-    painter.image(tex.id(), rect, Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)), Color32::WHITE);
+    let color_img =
+        egui::ColorImage::from_rgba_unmultiplied([pbr_w as usize, pbr_h as usize], &rgba_buffer);
+    let tex =
+        painter
+            .ctx()
+            .load_texture("viewport_pbr_agx", color_img, egui::TextureOptions::LINEAR);
+    painter.image(
+        tex.id(),
+        rect,
+        Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
+        Color32::WHITE,
+    );
 }

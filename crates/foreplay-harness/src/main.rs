@@ -4,6 +4,8 @@
 //! - `status` (or no args): runs 60 headless verification ticks and prints `[READY]` banner.
 //! - `import-tscn <path>`: parses Godot 4 `.tscn` file, steps 60 ticks, and prints converted `.fscn` + Atlas summary.
 //! - `mcp-stdio`: line-delimited JSON-RPC 2.0 stdio server for LLM agents.
+//! - `project context SCENE [ID ...] [--details] [--links] | run-context EXHIBIT TICKS | capabilities | mcp-stdio`.
+//! - `hyper scorecard [ID] | inspect SCENE | smoke | mcp-stdio`: read-only Hyper trial tools.
 //! - `verify-all-gates`: comprehensive verification runner across Phases 1, 2, 5 & 6.
 
 use foreplay_harness::{HarnessRpcServer, HarnessSession};
@@ -58,7 +60,16 @@ fn main() {
             println!("--- .fscn ---\n{}", session.tree.active_scene.to_fscn_string());
             println!("--- Atlas Summary ---\n{atlas:?}");
         }
-        "mcp-stdio" => {
+        "project" | "hyper" if args.len() != 3 || args[2] != "mcp-stdio" => {
+            match foreplay_harness::hyper::cli(&args[2..]) {
+                Ok(value) => println!("{value}"),
+                Err(error) => {
+                    eprintln!("{}", error.message);
+                    std::process::exit(1);
+                }
+            }
+        }
+        "mcp-stdio" | "project" | "hyper" => {
             let mut session = HarnessSession::new(IrScene::new("McpWorkspace"));
             let stdin = io::stdin();
             let mut stdout = io::stdout();
@@ -71,9 +82,14 @@ fn main() {
                 if trimmed.is_empty() {
                     continue;
                 }
-                let resp = HarnessRpcServer::handle_json(&mut session, trimmed);
-                let _ = writeln!(stdout, "{resp}");
-                let _ = stdout.flush();
+                let resp = if matches!(subcommand, "project" | "hyper") {
+                    HarnessRpcServer::handle_hyper_json(trimmed)
+                } else {
+                    HarnessRpcServer::handle_json(&mut session, trimmed)
+                };
+                if !resp.is_empty() && (writeln!(stdout, "{resp}").is_err() || stdout.flush().is_err()) {
+                    break;
+                }
             }
         }
         "verify-all-gates" => {
@@ -110,7 +126,7 @@ fn main() {
         }
         other => {
             eprintln!(
-                "Unknown subcommand '{other}'. Valid options: status, import-tscn <path>, mcp-stdio, verify-all-gates"
+                "Unknown subcommand '{other}'. Valid options: status, import-tscn <path>, mcp-stdio, project, hyper, verify-all-gates"
             );
             std::process::exit(1);
         }

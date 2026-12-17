@@ -176,17 +176,20 @@ pub enum FernbankZone {
     XTrickyPeak,
     /// Coastal Skate3 street plaza with grind rails, quarter-pipes, manuals & kickflips.
     SkatePlaza,
+    /// 1950s Greek Island raingame district: winding alleys, storm drainage, props & rooftop relays.
+    AegeanHarbor,
 }
 
 impl FernbankZone {
-    /// All 6 Fernbank open-world zones in canonical fast-travel order.
-    pub const ALL: [Self; 6] = [
+    /// All 7 Fernbank open-world zones in canonical fast-travel order.
+    pub const ALL: [Self; 7] = [
         Self::CoastalBay,
         Self::WaterfallCliff,
         Self::VoyagerArena,
         Self::CitySampleHighway,
         Self::XTrickyPeak,
         Self::SkatePlaza,
+        Self::AegeanHarbor,
     ];
 
     /// Zero-based index into [`Self::ALL`].
@@ -199,16 +202,17 @@ impl FernbankZone {
             Self::CitySampleHighway => 3,
             Self::XTrickyPeak => 4,
             Self::SkatePlaza => 5,
+            Self::AegeanHarbor => 6,
         }
     }
 
-    /// Resolve a zone from a zero-based index (wrapping modulo 6).
+    /// Resolve a zone from a zero-based index (wrapping modulo 7).
     #[must_use]
     pub const fn from_index(index: usize) -> Self {
         Self::ALL[index % Self::ALL.len()]
     }
 
-    /// Resolve a zone from a 1-based hotkey digit (`1..=6`).
+    /// Resolve a zone from a 1-based hotkey digit (`1..=7`).
     #[must_use]
     pub const fn from_hotkey_digit(digit: u8) -> Option<Self> {
         match digit {
@@ -218,6 +222,7 @@ impl FernbankZone {
             4 => Some(Self::CitySampleHighway),
             5 => Some(Self::XTrickyPeak),
             6 => Some(Self::SkatePlaza),
+            7 => Some(Self::AegeanHarbor),
             _ => None,
         }
     }
@@ -315,6 +320,19 @@ impl FernbankZone {
                 controls_hint: "W/S Push & Manual | Space Ollie/Kickflip | E Grind Rail | A/D Carve",
                 recommended_mode: "Skate3 Street & Vert",
                 accent_rgba: [0.76, 0.45, 0.98, 1.0],
+            },
+            Self::AegeanHarbor => ZoneWaypoint {
+                zone: Self::AegeanHarbor,
+                spawn_pos: [420.0, 4.6, -220.0],
+                spawn_yaw_rad: 0.0,
+                spawn_pitch_rad: 0.0,
+                secondary_anchor: Some([442.0, 4.6, -236.0]),
+                radius_m: 165.0,
+                name: "Aegean Harbor (1950s)",
+                subtitle: "Greek Island Winding Alleys, Storm Drainage, Props & Rooftop Relays",
+                controls_hint: "F Enter Car | G Weather | H Flag Car | E Tune Relay | I/U Photo Casebook",
+                recommended_mode: "Raingame Greek Island",
+                accent_rgba: [0.22, 0.62, 0.96, 1.0],
             },
         }
     }
@@ -414,9 +432,9 @@ impl ZoneFastTravel {
         }
     }
 
-    /// Return the static registry of all 6 zone waypoints.
+    /// Return the static registry of all 7 zone waypoints.
     #[must_use]
-    pub const fn all_waypoints() -> [ZoneWaypoint; 6] {
+    pub const fn all_waypoints() -> [ZoneWaypoint; 7] {
         [
             FernbankZone::CoastalBay.waypoint(),
             FernbankZone::WaterfallCliff.waypoint(),
@@ -424,6 +442,7 @@ impl ZoneFastTravel {
             FernbankZone::CitySampleHighway.waypoint(),
             FernbankZone::XTrickyPeak.waypoint(),
             FernbankZone::SkatePlaza.waypoint(),
+            FernbankZone::AegeanHarbor.waypoint(),
         ]
     }
 
@@ -2179,6 +2198,7 @@ mod tests {
             FernbankZone::CitySampleHighway,
             FernbankZone::XTrickyPeak,
             FernbankZone::SkatePlaza,
+            FernbankZone::AegeanHarbor,
             FernbankZone::CoastalBay,
         ];
         for expected in expected_order {
@@ -2186,12 +2206,12 @@ mod tests {
             assert_eq!(wp.zone, expected);
             assert_eq!(ft.current_zone(), expected);
         }
-        assert_eq!(ft.visited_count(), 6);
-        assert_eq!(ft.teleport_count(), 6);
+        assert_eq!(ft.visited_count(), 7);
+        assert_eq!(ft.teleport_count(), 7);
 
         // Backward wraparound from CoastalBay goes to SkatePlaza.
         let prev = ft.prev_zone();
-        assert_eq!(prev.zone, FernbankZone::SkatePlaza);
+        assert_eq!(prev.zone, FernbankZone::AegeanHarbor);
 
         // Direct jump and nearest-zone query match exact coordinates.
         let voyager_wp = ft.jump_to(FernbankZone::VoyagerArena);

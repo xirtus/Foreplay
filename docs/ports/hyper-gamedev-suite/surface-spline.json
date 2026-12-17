@@ -1,0 +1,12 @@
+{
+  "counts": {
+    "bounds": 1516,
+    "bytes": 18334936,
+    "components": 1127,
+    "sources": 11,
+    "triangles": 169434,
+    "vertices": 508302
+  },
+  "schema": "foreplay.mounted_hyper_spline/1",
+  "sha256": "880d44620f9ac196c34385124acaa472146a0d502254a3934897e1de89a11d0d"
+}

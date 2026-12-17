@@ -1,0 +1,321 @@
+{
+  "schema_version": "1.0.0",
+  "template": "ocean-marine-ecosystem",
+  "license": "MPL-2.0",
+  "simulation": {
+    "fixed_step_hz": 60.0,
+    "dt": 0.016666668,
+    "deterministic_rng": "SplitMix64",
+    "rollback_enabled": true
+  },
+  "aquarium_bounds": {
+    "center": [0.0, -22.0, 0.0],
+    "half_extents": [160.0, 22.0, 160.0],
+    "max_height": -0.35
+  },
+  "jerlov_water_zones": [
+    {
+      "zone_id": "shallow_reef_1c",
+      "jerlov_type": "Coastal1C",
+      "turbidity": 0.33,
+      "depth_range_m": [0.0, 25.0],
+      "absorption_rgb_inv_m": [0.35, 0.095, 0.055],
+      "scattering_rgb_inv_m": [0.025, 0.042, 0.052],
+      "deep_scatter_color": [0.018, 0.115, 0.165],
+      "petzold_g": 0.924,
+      "fresnel_f0": 0.02037,
+      "caustics_intensity": 0.85,
+      "dustmote_density": 0.35
+    },
+    {
+      "zone_id": "pelagic_open_ocean_i",
+      "jerlov_type": "OceanicI",
+      "turbidity": 0.0,
+      "depth_range_m": [10.0, 120.0],
+      "absorption_rgb_inv_m": [0.065, 0.02, 0.01],
+      "scattering_rgb_inv_m": [0.005, 0.009, 0.018],
+      "deep_scatter_color": [0.012, 0.065, 0.145],
+      "petzold_g": 0.924,
+      "fresnel_f0": 0.02037,
+      "caustics_intensity": 0.45,
+      "dustmote_density": 0.18
+    },
+    {
+      "zone_id": "turbid_estuary_3c",
+      "jerlov_type": "Coastal3C",
+      "turbidity": 0.66,
+      "depth_range_m": [0.0, 15.0],
+      "absorption_rgb_inv_m": [0.52, 0.19, 0.14],
+      "scattering_rgb_inv_m": [0.055, 0.082, 0.088],
+      "deep_scatter_color": [0.032, 0.145, 0.135],
+      "petzold_g": 0.924,
+      "fresnel_f0": 0.02037,
+      "caustics_intensity": 0.3,
+      "dustmote_density": 0.72
+    },
+    {
+      "zone_id": "abyssal_trench",
+      "jerlov_type": "OceanicI",
+      "turbidity": 0.12,
+      "depth_range_m": [120.0, 400.0],
+      "absorption_rgb_inv_m": [0.15, 0.045, 0.025],
+      "scattering_rgb_inv_m": [0.012, 0.018, 0.028],
+      "deep_scatter_color": [0.004, 0.018, 0.048],
+      "petzold_g": 0.924,
+      "fresnel_f0": 0.02037,
+      "caustics_intensity": 0.0,
+      "dustmote_density": 0.55
+    }
+  ],
+  "flock_guilds": {
+    "tight_reef_school": {
+      "species": ["CarideanShrimp", "Cuttlefish", "Piranha"],
+      "preferred_zone": "shallow_reef_1c",
+      "flock_config": {
+        "neighbor_radius": 3.5,
+        "separation_radius": 0.95,
+        "separation_weight": 3.1,
+        "alignment_weight": 1.35,
+        "cohesion_weight": 1.25,
+        "follow_leader_weight": 1.15,
+        "wander_weight": 1.0,
+        "flee_weight": 7.5,
+        "obstacle_avoid_weight": 6.0,
+        "obstacle_avoid_margin": 1.2,
+        "bounds_containment_weight": 7.5,
+        "min_speed": 1.4,
+        "max_speed": 4.8,
+        "escape_speed_multiplier": 2.35,
+        "max_steering_force": 26.0,
+        "wander_radius": 10.0,
+        "wander_interval_secs": 2.0,
+        "wander_arrival_radius": 1.2,
+        "dt": 0.016666668
+      },
+      "shader_params": {
+        "wpo_swim_wobble": {
+          "enabled": true,
+          "frequency_hz": 3.2,
+          "tail_amplitude_m": 0.085,
+          "wavelength_m": 0.65,
+          "speed_rate_scale": 1.4
+        },
+        "sss_strength": 0.65,
+        "wetness_roughness": 0.18,
+        "camouflage_trace_length_m": 2.5
+      }
+    },
+    "pelagic_pod_cruisers": {
+      "species": ["Dolphin", "MantaRay", "Stingray", "MarlinSailfish"],
+      "preferred_zone": "pelagic_open_ocean_i",
+      "flock_config": {
+        "neighbor_radius": 7.5,
+        "separation_radius": 2.4,
+        "separation_weight": 2.6,
+        "alignment_weight": 1.1,
+        "cohesion_weight": 0.85,
+        "follow_leader_weight": 1.25,
+        "wander_weight": 1.1,
+        "flee_weight": 6.5,
+        "obstacle_avoid_weight": 5.5,
+        "obstacle_avoid_margin": 2.0,
+        "bounds_containment_weight": 7.0,
+        "min_speed": 2.5,
+        "max_speed": 8.5,
+        "escape_speed_multiplier": 2.1,
+        "max_steering_force": 20.0,
+        "wander_radius": 28.0,
+        "wander_interval_secs": 3.5,
+        "wander_arrival_radius": 2.5,
+        "dt": 0.016666668
+      },
+      "shader_params": {
+        "wpo_swim_wobble": {
+          "enabled": true,
+          "frequency_hz": 1.85,
+          "tail_amplitude_m": 0.22,
+          "wavelength_m": 1.8,
+          "speed_rate_scale": 1.15
+        },
+        "sss_strength": 0.4,
+        "wetness_roughness": 0.14
+      }
+    },
+    "whale_family_pod": {
+      "species": ["BlueWhale", "WhaleCalf", "HumpbackWhale", "BelugaWhale", "SpermWhale", "WhaleShark", "Manatee", "Sunfish"],
+      "preferred_zone": "pelagic_open_ocean_i",
+      "flock_config": {
+        "neighbor_radius": 18.0,
+        "separation_radius": 7.0,
+        "separation_weight": 3.2,
+        "alignment_weight": 0.95,
+        "cohesion_weight": 0.7,
+        "follow_leader_weight": 1.55,
+        "wander_weight": 0.85,
+        "flee_weight": 3.0,
+        "obstacle_avoid_weight": 6.5,
+        "obstacle_avoid_margin": 4.5,
+        "bounds_containment_weight": 8.0,
+        "min_speed": 1.2,
+        "max_speed": 4.2,
+        "escape_speed_multiplier": 1.65,
+        "max_steering_force": 10.0,
+        "wander_radius": 45.0,
+        "wander_interval_secs": 6.0,
+        "wander_arrival_radius": 5.0,
+        "dt": 0.016666668
+      },
+      "shader_params": {
+        "wpo_swim_wobble": {
+          "enabled": false,
+          "frequency_hz": 0.75,
+          "tail_amplitude_m": 0.45,
+          "wavelength_m": 8.5,
+          "speed_rate_scale": 0.8
+        },
+        "sss_strength": 0.28,
+        "wetness_roughness": 0.16
+      }
+    },
+    "benthic_amphibious_crawlers": {
+      "species": ["HorseshoeCrab", "SpiderCrab", "Porcupinefish_Diodon"],
+      "preferred_zone": "shallow_reef_1c",
+      "flock_config": {
+        "neighbor_radius": 4.0,
+        "separation_radius": 1.5,
+        "separation_weight": 3.0,
+        "alignment_weight": 0.5,
+        "cohesion_weight": 0.45,
+        "follow_leader_weight": 0.6,
+        "wander_weight": 1.2,
+        "flee_weight": 6.0,
+        "obstacle_avoid_weight": 5.0,
+        "obstacle_avoid_margin": 1.0,
+        "bounds_containment_weight": 7.0,
+        "min_speed": 0.6,
+        "max_speed": 2.6,
+        "escape_speed_multiplier": 1.85,
+        "max_steering_force": 14.0,
+        "wander_radius": 8.0,
+        "wander_interval_secs": 3.0,
+        "wander_arrival_radius": 1.0,
+        "dt": 0.016666668
+      },
+      "shader_params": {
+        "wpo_swim_wobble": {
+          "enabled": false,
+          "frequency_hz": 1.2,
+          "tail_amplitude_m": 0.04,
+          "wavelength_m": 0.5,
+          "speed_rate_scale": 1.0
+        },
+        "sss_strength": 0.48,
+        "wetness_roughness": 0.22
+      }
+    }
+  },
+  "apex_predators": [
+    {
+      "id": "GreatWhiteShark",
+      "zone": "pelagic_open_ocean_i",
+      "threat_awareness_radius_m": 18.0,
+      "cruise_speed_mps": 4.5,
+      "lunge_speed_mps": 11.5,
+      "attack_variants": 1,
+      "mouth_proximity_trigger_m": 6.0,
+      "bioluminescent_lure": false
+    },
+    {
+      "id": "Shark_Megalodon",
+      "zone": "pelagic_open_ocean_i",
+      "threat_awareness_radius_m": 32.0,
+      "cruise_speed_mps": 5.0,
+      "lunge_speed_mps": 13.5,
+      "attack_variants": 4,
+      "mouth_proximity_trigger_m": 10.0,
+      "bioluminescent_lure": false
+    },
+    {
+      "id": "HammerheadShark",
+      "zone": "shallow_reef_1c",
+      "threat_awareness_radius_m": 14.0,
+      "cruise_speed_mps": 4.0,
+      "lunge_speed_mps": 9.8,
+      "attack_variants": 4,
+      "mouth_proximity_trigger_m": 4.5,
+      "bioluminescent_lure": false
+    },
+    {
+      "id": "Orca",
+      "zone": "pelagic_open_ocean_i",
+      "threat_awareness_radius_m": 22.0,
+      "cruise_speed_mps": 5.2,
+      "lunge_speed_mps": 12.0,
+      "attack_variants": 2,
+      "mouth_proximity_trigger_m": 7.0,
+      "bioluminescent_lure": false
+    },
+    {
+      "id": "SharkGoblin",
+      "zone": "abyssal_trench",
+      "threat_awareness_radius_m": 14.0,
+      "cruise_speed_mps": 3.2,
+      "lunge_speed_mps": 9.0,
+      "attack_variants": 4,
+      "mouth_proximity_trigger_m": 4.5,
+      "bioluminescent_lure": false
+    },
+    {
+      "id": "AnglerFish",
+      "zone": "abyssal_trench",
+      "threat_awareness_radius_m": 9.5,
+      "cruise_speed_mps": 1.6,
+      "lunge_speed_mps": 6.4,
+      "attack_variants": 4,
+      "mouth_proximity_trigger_m": 3.2,
+      "bioluminescent_lure": true
+    },
+    {
+      "id": "MorayEel",
+      "zone": "shallow_reef_1c",
+      "threat_awareness_radius_m": 7.0,
+      "cruise_speed_mps": 2.2,
+      "lunge_speed_mps": 7.8,
+      "attack_variants": 4,
+      "mouth_proximity_trigger_m": 2.8,
+      "bioluminescent_lure": false
+    },
+    {
+      "id": "GiantSquid",
+      "zone": "abyssal_trench",
+      "threat_awareness_radius_m": 20.0,
+      "cruise_speed_mps": 3.4,
+      "lunge_speed_mps": 10.5,
+      "attack_variants": 2,
+      "mouth_proximity_trigger_m": 6.5,
+      "bioluminescent_lure": true
+    },
+    {
+      "id": "Piranha_Pack",
+      "zone": "turbid_estuary_3c",
+      "threat_awareness_radius_m": 8.0,
+      "cruise_speed_mps": 3.0,
+      "lunge_speed_mps": 7.4,
+      "attack_variants": 5,
+      "mouth_proximity_trigger_m": 2.2,
+      "bioluminescent_lure": false
+    }
+  ],
+  "swim_controller_target_spec": {
+    "module": "foreplay-physics::parkour_climb::SwimController",
+    "status": "wave5_target",
+    "surface_y_m": -0.35,
+    "cruise_speed_mps": 4.5,
+    "sprint_speed_mps": 8.5,
+    "vertical_dive_speed_mps": 3.8,
+    "water_linear_drag": 2.4,
+    "angular_bank_smoothing": 6.0,
+    "emersion_wet_roughness_decay_s": 4.5,
+    "mount_climb_transition_s": 0.45
+  }
+}

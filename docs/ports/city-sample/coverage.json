@@ -1,0 +1,277 @@
+{
+  "by_kind": {
+    "assets": {
+      "bytes": 74871106024,
+      "files": 33568,
+      "sha256": "7250a2ff55482b10d70a78c03a27dac5b9c7d64e40019a6758c351fcb0526f85"
+    },
+    "bulk_or_cache": {
+      "bytes": 23891602128,
+      "files": 1,
+      "sha256": "7008e242f28da546610cb1b75dfb18f905bcd1ada92e6f254612fb853879c01c"
+    },
+    "code": {
+      "bytes": 3761530,
+      "files": 615,
+      "sha256": "b85e7bbbe03d7dcbfb4bc463ca9929748f12cdbad2236229e50461e415766e48"
+    },
+    "config": {
+      "bytes": 238275,
+      "files": 25,
+      "sha256": "a84b9276542929a59323671fe8fffeed450e95e68da77447eda33005aed74377"
+    },
+    "external_actors": {
+      "bytes": 10620354832,
+      "files": 114303,
+      "sha256": "e452a1ec9653bc281c6befc2a9f19afe4d30f95194cf97cc1e4eef99c4ed711d"
+    },
+    "external_objects": {
+      "bytes": 123470,
+      "files": 60,
+      "sha256": "9fd122b35b6957b46f3b5cae1a80835522cdc7d8c980addcff5ac8d98d3097c4"
+    },
+    "mach_o": {
+      "bytes": 60746632,
+      "files": 22,
+      "sha256": "4348f5a0beb6c742d263cf54501909f0654335f9aeee9b60db87f8d746b62320"
+    },
+    "maps": {
+      "bytes": 358527206,
+      "files": 439,
+      "sha256": "6f3ef4086f32656ff8ee88c51ce86c284bac27e81141866eb928cd500f50ba94"
+    },
+    "media": {
+      "bytes": 9697775,
+      "files": 22,
+      "sha256": "93800e3e9d0bb942f70be6267fa3c855d9183dc5f8371370a498136618422e47"
+    },
+    "modules": {
+      "bytes": 1348,
+      "files": 8,
+      "sha256": "7a428fe9f591f69c9fb3d9865c9aab5b8c7ff67638f509e9e5f8de2da61fcd67"
+    },
+    "other": {
+      "bytes": 682632517,
+      "files": 201,
+      "sha256": "8aadc8af9b3653ca686622a8ec587c114742c40173603a770e87b597439b0c23"
+    },
+    "target": {
+      "bytes": 708596,
+      "files": 1,
+      "sha256": "e186ccdccd3a8965990002632d777a9666f789741089aaca44003eb1d3f4145c"
+    },
+    "uclasses": {
+      "bytes": 25178,
+      "files": 8,
+      "sha256": "ee8adbd3816992dbe544a5aac64c299c55d1e747d4cdd46634d240f97fd4ce7c"
+    },
+    "uplugin": {
+      "bytes": 7020,
+      "files": 9,
+      "sha256": "715b8265972cc7973d9ae05e07b2428a638e19f7f8525afec0339700ebc7f6f5"
+    },
+    "uproject": {
+      "bytes": 4247,
+      "files": 1,
+      "sha256": "10b246a17fbf47b871899b5c312777195cc232c9a03324a75ec15302ab05cdfa"
+    }
+  },
+  "dependencies": {
+    "ambiguous_names": 0,
+    "fanout": {
+      "above_ten": 23425,
+      "maximum": 1001,
+      "one_to_ten": 114387,
+      "zero": 10558
+    },
+    "local_edges_by_kind": {
+      "assets": {
+        "assets": 71942
+      },
+      "external_actors": {
+        "assets": 888319,
+        "external_actors": 541,
+        "maps": 114303
+      },
+      "external_objects": {
+        "maps": 60
+      },
+      "maps": {
+        "assets": 10326,
+        "external_actors": 5
+      }
+    },
+    "package_imports": {
+      "engine_mount": 5213,
+      "local": 1085496,
+      "unresolved": 23040
+    },
+    "reachability": {
+      "Crowd": {
+        "direct": 22,
+        "direct_edges_to_seed_groups": {
+          "Crowd": 19,
+          "MassTraffic": 5,
+          "PCG": 0,
+          "RuleProcessor": 0,
+          "WorldPartition": 3
+        },
+        "reachable": {
+          "bytes": 4383498734,
+          "files": 2122,
+          "sha256": "fbedc68d255b8202647b23f0d44952a593fed854fb8e180cb761ce35eb2e9bfd"
+        },
+        "reachable_by_kind": {
+          "assets": 2110,
+          "external_actors": 7,
+          "maps": 5
+        }
+      },
+      "MassTraffic": {
+        "direct": 59,
+        "direct_edges_to_seed_groups": {
+          "Crowd": 2,
+          "MassTraffic": 54,
+          "PCG": 0,
+          "RuleProcessor": 0,
+          "WorldPartition": 10
+        },
+        "reachable": {
+          "bytes": 10455387641,
+          "files": 3396,
+          "sha256": "de308b5fae1bf8bc8491f4b10f05d4b0792e25d207936d31280e69d30079a5cd"
+        },
+        "reachable_by_kind": {
+          "assets": 3368,
+          "external_actors": 16,
+          "maps": 12
+        }
+      },
+      "PCG": {
+        "direct": 259,
+        "direct_edges_to_seed_groups": {
+          "Crowd": 0,
+          "MassTraffic": 0,
+          "PCG": 150,
+          "RuleProcessor": 0,
+          "WorldPartition": 19
+        },
+        "reachable": {
+          "bytes": 28420229082,
+          "files": 3244,
+          "sha256": "e0930ba17a5886129e26365384988884dfacccde1d89f1f9d356d7586371c052"
+        },
+        "reachable_by_kind": {
+          "assets": 3220,
+          "external_actors": 20,
+          "maps": 4
+        }
+      },
+      "RuleProcessor": {
+        "direct": 0,
+        "direct_edges_to_seed_groups": {
+          "Crowd": 0,
+          "MassTraffic": 0,
+          "PCG": 0,
+          "RuleProcessor": 0,
+          "WorldPartition": 0
+        },
+        "reachable": {
+          "bytes": 0,
+          "files": 0,
+          "sha256": "b8e61a119b0539dbd65bd041c12cd3d7d86418cec21924defc3b82aad5fab03b"
+        },
+        "reachable_by_kind": {}
+      },
+      "WorldPartition": {
+        "direct": 114375,
+        "direct_edges_to_seed_groups": {
+          "Crowd": 3,
+          "MassTraffic": 25,
+          "PCG": 24,
+          "RuleProcessor": 0,
+          "WorldPartition": 119387
+        },
+        "reachable": {
+          "bytes": 52692842028,
+          "files": 121867,
+          "sha256": "59be9dbd3ed58481905404573617f85d66279bc370d9f882ba178001711a7ed2"
+        },
+        "reachable_by_kind": {
+          "assets": 7500,
+          "external_actors": 114303,
+          "external_objects": 60,
+          "maps": 4
+        }
+      }
+    },
+    "script_imports_by_kind": {
+      "assets": {
+        "ChaosVehicles": 66,
+        "CoreUObject": 31873,
+        "Engine": 32184,
+        "MassCrowd": 4,
+        "MassTraffic": 40,
+        "Niagara": 57,
+        "PCG": 237,
+        "SmartObjectsModule": 2,
+        "ZoneGraph": 3,
+        "other": 30545
+      },
+      "external_actors": {
+        "CoreUObject": 114080,
+        "Engine": 114294,
+        "MassCrowd": 3,
+        "MassTraffic": 5,
+        "Niagara": 484,
+        "PCG": 19,
+        "ZoneGraph": 4,
+        "other": 15091
+      },
+      "external_objects": {
+        "Engine": 60
+      },
+      "maps": {
+        "ChaosVehicles": 1,
+        "CoreUObject": 406,
+        "Engine": 439,
+        "MassCrowd": 2,
+        "MassTraffic": 9,
+        "Niagara": 1,
+        "PCG": 3,
+        "SmartObjectsModule": 296,
+        "ZoneGraph": 1,
+        "other": 916
+      }
+    },
+    "seed_evidence": {
+      "Crowd": {
+        "imported_type": 22,
+        "script_module": 12
+      },
+      "MassTraffic": {
+        "imported_type": 58,
+        "script_module": 59
+      },
+      "PCG": {
+        "imported_type": 259,
+        "script_module": 259
+      },
+      "WorldPartition": {
+        "external_layout": 114363,
+        "imported_type": 6395,
+        "script_module": 4
+      }
+    },
+    "table_status": {
+      "tables_verified": 148370
+    },
+    "unmounted_files": 0
+  },
+  "schema": "foreplay.ue_city_coverage/1",
+  "tree": {
+    "bytes": 110499536778,
+    "files": 149283,
+    "sha256": "441a44f2b2aca30354ce1eee695755c313781d57ec9fc0de806ed723ffaf978c"
+  }
+}

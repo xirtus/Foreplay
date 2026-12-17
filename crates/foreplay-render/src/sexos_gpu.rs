@@ -22,8 +22,10 @@
 //!    Splicy, Silk, and AI Harness agents.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 use bevy_math::{Mat4, Vec3};
+use foreplay_platform::{DoorbellSubmitReceipt, HostTarget, SatinDoorbellTransport};
 
 use crate::gpu_pathtracer::{GpuBvhNode, GpuPathTriangle};
 
@@ -155,6 +157,22 @@ pub struct Cwbvh8Stats {
     pub cwbvh_bytes: usize,
     pub compression_ratio_vs_bvh2: f32,
     pub max_depth: usize,
+}
+
+/// Telemetry returned by an in-place [`Cwbvh8::refit_triangles`] or
+/// [`TlasBlasCache::refit_mesh_triangles`] operation (no SAH rebuild).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CwbvhRefitReceipt {
+    /// Number of triangles updated in-place.
+    pub triangles_updated: usize,
+    /// Number of 80-byte `Cwbvh8Node`s whose quantized bounds were recomputed bottom-up.
+    pub nodes_refit: usize,
+    /// Total nodes in the `Cwbvh8` (topology unchanged — zero node reallocations).
+    pub total_nodes: usize,
+    /// Updated root AABB after bottom-up refit.
+    pub root_bounds: Aabb3,
+    /// Elapsed wall-clock time in microseconds for the in-place refit.
+    pub refit_time_us: u64,
 }
 
 /// Compressed 8-wide BVH ready for GPU compute traversal or zero-copy SexOS sharing.
@@ -329,6 +347,195 @@ impl Cwbvh8 {
 
         best_tri.map(|idx| (best_t, idx))
     }
+
+    /// Update triangles in-place and recompute quantized child bounds bottom-up without
+    /// a full SAH rebuild, preserving the exact 80-byte [`Cwbvh8Node`] topology and layout.
+    pub fn refit_triangles(&mut self, updated_tris: &[(usize, GpuPathTriangle)]) -> CwbvhRefitReceipt {
+        let start = Instant::now();
+        let total_nodes = self.nodes.len();
+        if self.nodes.is_empty() || updated_tris.is_empty() {
+            return CwbvhRefitReceipt {
+                triangles_updated: 0,
+                nodes_refit: 0,
+                total_nodes,
+                root_bounds: self.bounds,
+                refit_time_us: start.elapsed().as_micros() as u64,
+            };
+        }
+
+        let mut dirty_tris = HashSet::with_capacity(updated_tris.len());
+        let mut triangles_updated = 0usize;
+        for &(tri_idx, tri) in updated_tris {
+            if tri_idx < self.tris.len() {
+                self.tris[tri_idx] = tri;
+                dirty_tris.insert(tri_idx);
+                triangles_updated += 1;
+            }
+        }
+
+        if triangles_updated == 0 {
+            return CwbvhRefitReceipt {
+                triangles_updated: 0,
+                nodes_refit: 0,
+                total_nodes,
+                root_bounds: self.bounds,
+                refit_time_us: start.elapsed().as_micros() as u64,
+            };
+        }
+
+        let mut node_dirty = vec![false; total_nodes];
+        let mut node_bounds = vec![Aabb3::EMPTY; total_nodes];
+        let mut nodes_refit = 0usize;
+
+        // `collapse_to_cwbvh8` emits every child at an index strictly greater than its parent,
+        // so reverse iteration is a guaranteed bottom-up topological post-order pass.
+        for node_idx in (0..total_nodes).rev() {
+            let n = self.nodes[node_idx];
+            let mut is_dirty = false;
+
+            for s in 0..8usize {
+                let meta = n.meta[s];
+                if meta == 0 {
+                    continue;
+                }
+                if ((n.imask >> s) & 1) != 0 {
+                    let child_idx = n.child_base_idx as usize + (meta & 0x1f) as usize;
+                    if child_idx < total_nodes && node_dirty[child_idx] {
+                        is_dirty = true;
+                        break;
+                    }
+                } else {
+                    let tri_offset = (meta & 0x1f) as usize;
+                    let tri_count = (meta >> 5) as usize;
+                    let tri_start = n.tri_base_idx as usize + tri_offset;
+                    let tri_end = (tri_start + tri_count).min(self.tris.len());
+                    for ti in tri_start..tri_end {
+                        if dirty_tris.contains(&ti) {
+                            is_dirty = true;
+                            break;
+                        }
+                    }
+                    if is_dirty {
+                        break;
+                    }
+                }
+            }
+
+            if !is_dirty {
+                continue;
+            }
+
+            let mut slot_aabbs = [None; 8];
+            let mut parent_aabb = Aabb3::EMPTY;
+
+            for (s, slot_aabb) in slot_aabbs.iter_mut().enumerate() {
+                let meta = n.meta[s];
+                if meta == 0 {
+                    continue;
+                }
+                let child_aabb = if ((n.imask >> s) & 1) != 0 {
+                    let child_idx = n.child_base_idx as usize + (meta & 0x1f) as usize;
+                    if child_idx < total_nodes && node_dirty[child_idx] {
+                        node_bounds[child_idx]
+                    } else if child_idx < total_nodes {
+                        decode_cwbvh_node_aabb(&self.nodes[child_idx])
+                    } else {
+                        Aabb3::EMPTY
+                    }
+                } else {
+                    let tri_offset = (meta & 0x1f) as usize;
+                    let tri_count = (meta >> 5) as usize;
+                    let tri_start = n.tri_base_idx as usize + tri_offset;
+                    let tri_end = (tri_start + tri_count).min(self.tris.len());
+                    let mut leaf_aabb = Aabb3::EMPTY;
+                    for tri in &self.tris[tri_start..tri_end] {
+                        leaf_aabb = leaf_aabb.union(path_tri_aabb(tri));
+                    }
+                    leaf_aabb
+                };
+
+                if child_aabb.min.x.is_finite() && child_aabb.max.x.is_finite() {
+                    *slot_aabb = Some(child_aabb);
+                    parent_aabb = parent_aabb.union(child_aabb);
+                }
+            }
+
+            if !parent_aabb.min.x.is_finite() {
+                parent_aabb = Aabb3 {
+                    min: Vec3::ZERO,
+                    max: Vec3::ZERO,
+                };
+            }
+
+            let p = parent_aabb.min;
+            let ext = parent_aabb.extent();
+            let (ex, sx) = quantize_exponent(ext.x);
+            let (ey, sy) = quantize_exponent(ext.y);
+            let (ez, sz) = quantize_exponent(ext.z);
+
+            let node_mut = &mut self.nodes[node_idx];
+            node_mut.p = [p.x, p.y, p.z];
+            node_mut.e = [ex, ey, ez];
+
+            for (s, maybe_b) in slot_aabbs.iter().enumerate() {
+                if let Some(b) = maybe_b {
+                    node_mut.qlo_x[s] = ((b.min.x - p.x) / sx).floor().clamp(0.0, 255.0) as u8;
+                    node_mut.qlo_y[s] = ((b.min.y - p.y) / sy).floor().clamp(0.0, 255.0) as u8;
+                    node_mut.qlo_z[s] = ((b.min.z - p.z) / sz).floor().clamp(0.0, 255.0) as u8;
+                    node_mut.qhi_x[s] = ((b.max.x - p.x) / sx).ceil().clamp(0.0, 255.0) as u8;
+                    node_mut.qhi_y[s] = ((b.max.y - p.y) / sy).ceil().clamp(0.0, 255.0) as u8;
+                    node_mut.qhi_z[s] = ((b.max.z - p.z) / sz).ceil().clamp(0.0, 255.0) as u8;
+                }
+            }
+
+            node_bounds[node_idx] = parent_aabb;
+            node_dirty[node_idx] = true;
+            nodes_refit += 1;
+        }
+
+        if node_dirty[0] {
+            self.bounds = node_bounds[0];
+        }
+
+        CwbvhRefitReceipt {
+            triangles_updated,
+            nodes_refit,
+            total_nodes,
+            root_bounds: self.bounds,
+            refit_time_us: start.elapsed().as_micros() as u64,
+        }
+    }
+}
+
+#[inline]
+fn decode_cwbvh_node_aabb(n: &Cwbvh8Node) -> Aabb3 {
+    let p = Vec3::from_array(n.p);
+    let step = Vec3::new(
+        f32::from_bits((n.e[0] as u32) << 23),
+        f32::from_bits((n.e[1] as u32) << 23),
+        f32::from_bits((n.e[2] as u32) << 23),
+    );
+    let mut bounds = Aabb3::EMPTY;
+    for s in 0..8usize {
+        if n.meta[s] == 0 {
+            continue;
+        }
+        let child_min = Vec3::new(
+            p.x + n.qlo_x[s] as f32 * step.x,
+            p.y + n.qlo_y[s] as f32 * step.y,
+            p.z + n.qlo_z[s] as f32 * step.z,
+        );
+        let child_max = Vec3::new(
+            p.x + n.qhi_x[s] as f32 * step.x,
+            p.y + n.qhi_y[s] as f32 * step.y,
+            p.z + n.qhi_z[s] as f32 * step.z,
+        );
+        bounds = bounds.union(Aabb3 {
+            min: child_min,
+            max: child_max,
+        });
+    }
+    bounds
 }
 
 fn build_bvh2_recursive(
@@ -613,10 +820,10 @@ impl TlasBlasCache {
     /// Register or update a mesh BLAS only when its `geometry_hash` changes.
     pub fn upsert_mesh(&mut self, mesh_id: u64, tris: &[GpuPathTriangle]) -> bool {
         let hash = Self::hash_triangles(tris);
-        if let Some(existing) = self.blas_map.get(&mesh_id) {
-            if existing.geometry_hash == hash {
-                return false;
-            }
+        if let Some(existing) = self.blas_map.get(&mesh_id)
+            && existing.geometry_hash == hash
+        {
+            return false;
         }
         let cwbvh = Cwbvh8::build(tris);
         self.blas_map.insert(
@@ -680,6 +887,25 @@ impl TlasBlasCache {
             }
         }
         best_hit
+    }
+
+    /// Refit triangles inside an already-cached mesh BLAS in-place without a full SAH rebuild,
+    /// refreshing its `geometry_hash` and any active TLAS instance world bounds referencing it.
+    pub fn refit_mesh_triangles(
+        &mut self,
+        mesh_id: u64,
+        updated_tris: &[(usize, GpuPathTriangle)],
+    ) -> Option<CwbvhRefitReceipt> {
+        let blas = self.blas_map.get_mut(&mesh_id)?;
+        let receipt = blas.cwbvh.refit_triangles(updated_tris);
+        blas.geometry_hash = Self::hash_triangles(&blas.cwbvh.tris);
+        let new_local_bounds = blas.cwbvh.bounds;
+        for inst in &mut self.instances {
+            if inst.mesh_id == mesh_id {
+                inst.world_bounds = new_local_bounds.transform(inst.local_to_world);
+            }
+        }
+        Some(receipt)
     }
 }
 
@@ -768,7 +994,7 @@ impl SatinRootTable {
 }
 
 /// Canonical 8-stage Foreplay GPU game-frame execution pipeline on SexOS Satin.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ForeplaySatinStage {
     MeshletCull,
     ClusteredForwardPlus,
@@ -938,6 +1164,89 @@ impl UsermodeSubmitRing {
     }
 }
 
+/// Platform-bridged zero-syscall Satin GPFIFO submission controller.
+///
+/// Wraps [`UsermodeSubmitRing`] with a portable [`SatinDoorbellTransport`] from
+/// `foreplay-platform`. On [`HostTarget::SexOsSilkUserspace`], every full-frame submit
+/// rings `VOLTA_USERMODE_A` directly from user space with **0 kernel syscalls**, while
+/// desktop/CI targets execute the exact same GPFIFO encoding for deterministic parity.
+#[derive(Clone, Debug)]
+pub struct SatinPlatformBridge<T: SatinDoorbellTransport> {
+    ring: UsermodeSubmitRing,
+    transport: T,
+}
+
+impl<T: SatinDoorbellTransport> SatinPlatformBridge<T> {
+    /// Create a bridge from an existing [`UsermodeSubmitRing`] and platform transport.
+    #[must_use]
+    pub fn new(ring: UsermodeSubmitRing, transport: T) -> Self {
+        Self { ring, transport }
+    }
+
+    /// Create a bridge with a freshly allocated power-of-two GPFIFO ring.
+    #[must_use]
+    pub fn with_capacity(capacity_pow2: usize, work_submit_token: u32, transport: T) -> Self {
+        Self {
+            ring: UsermodeSubmitRing::new(capacity_pow2, work_submit_token),
+            transport,
+        }
+    }
+
+    /// Borrow the underlying user-mode GPFIFO ring.
+    #[inline]
+    #[must_use]
+    pub const fn ring(&self) -> &UsermodeSubmitRing {
+        &self.ring
+    }
+
+    /// Borrow the underlying platform doorbell transport.
+    #[inline]
+    #[must_use]
+    pub const fn transport(&self) -> &T {
+        &self.transport
+    }
+
+    /// Mutably borrow the underlying platform doorbell transport.
+    #[inline]
+    pub fn transport_mut(&mut self) -> &mut T {
+        &mut self.transport
+    }
+
+    /// Host target backing this Satin submission bridge.
+    #[inline]
+    #[must_use]
+    pub fn host_target(&self) -> HostTarget {
+        self.transport.host_target()
+    }
+
+    /// Encode the GPFIFO entry via [`UsermodeSubmitRing`] and ring the platform doorbell
+    /// via [`SatinDoorbellTransport::ring_doorbell`].
+    pub fn submit_full_frame(
+        &mut self,
+        pushbuf_gpu_va: u64,
+        batch: &SatinFrameBatch,
+    ) -> Result<DoorbellSubmitReceipt, &'static str> {
+        if batch.pushbuf_words.is_empty() {
+            return Err("cannot submit empty SatinFrameBatch");
+        }
+        if pushbuf_gpu_va == 0 || (pushbuf_gpu_va & 3) != 0 {
+            return Err("pushbuf_gpu_va must be non-zero and 4-byte aligned");
+        }
+
+        let slot_index = self.ring.gp_put;
+        let gpfifo_entry = self.ring.submit_batch(pushbuf_gpu_va, batch);
+        let next_gp_put = self.ring.gp_put;
+        let receipt = self.transport.ring_doorbell(
+            slot_index,
+            next_gp_put,
+            gpfifo_entry,
+            self.ring.work_submit_token,
+        );
+        self.ring.syscalls_invoked += receipt.syscalls_invoked;
+        Ok(receipt)
+    }
+}
+
 // ============================================================================
 // 4. Syscall 90 GPUDirect NVMe -> BAR1 VRAM Asset Streamer
 // ============================================================================
@@ -998,7 +1307,7 @@ impl GpuDirectAssetStreamer {
         if self.quarantined_vas.contains(&bar1_vram_va) {
             return Err("bar1_vram_va is permanently quarantined (UNCERTAIN DMA state)");
         }
-        if bar1_vram_va % 4096 != 0 || byte_len == 0 {
+        if !bar1_vram_va.is_multiple_of(4096) || byte_len == 0 {
             return Err("GPUDirect BAR1 target must be 4 KiB page-aligned and non-empty");
         }
         self.next_id += 1;
@@ -1131,15 +1440,19 @@ mod tests {
     use super::*;
 
     fn make_quad_tris(z: f32) -> Vec<GpuPathTriangle> {
-        let mut t1 = GpuPathTriangle::default();
-        t1.p0 = [-1.0, -1.0, z, 1.0];
-        t1.p1 = [1.0, -1.0, z, 1.0];
-        t1.p2 = [1.0, 1.0, z, 1.0];
+        let t1 = GpuPathTriangle {
+            p0: [-1.0, -1.0, z, 1.0],
+            p1: [1.0, -1.0, z, 1.0],
+            p2: [1.0, 1.0, z, 1.0],
+            ..GpuPathTriangle::default()
+        };
 
-        let mut t2 = GpuPathTriangle::default();
-        t2.p0 = [-1.0, -1.0, z, 1.0];
-        t2.p1 = [1.0, 1.0, z, 1.0];
-        t2.p2 = [-1.0, 1.0, z, 1.0];
+        let t2 = GpuPathTriangle {
+            p0: [-1.0, -1.0, z, 1.0],
+            p1: [1.0, 1.0, z, 1.0],
+            p2: [-1.0, 1.0, z, 1.0],
+            ..GpuPathTriangle::default()
+        };
         vec![t1, t2]
     }
 
@@ -1238,5 +1551,157 @@ mod tests {
         assert!(bus.validate(&cap));
         assert!(bus.revoke(cap.cap_id));
         assert!(!bus.validate(&cap));
+    }
+
+    fn build_full_frame_batch(fence_value: u32) -> SatinFrameBatch {
+        let dispatches: Vec<SatinStageDispatch> = ForeplaySatinStage::FULL_FRAME
+            .iter()
+            .enumerate()
+            .map(|(i, &stage)| SatinStageDispatch {
+                stage,
+                qmd_gpu_va: 0x0010_0000 + (i as u64) * 0x100,
+                root_gpu_va: 0x0020_0000 + (i as u64) * 0x400,
+                root_table: SatinRootTable::encode(
+                    [240, 135, 1],
+                    &[1920, 1080, i as u32, fence_value],
+                    &[(0x0040_0000, 1024 * 1024)],
+                ),
+            })
+            .collect();
+        SatinFrameBatch::build(dispatches, 0x0080_0000, fence_value)
+    }
+
+    #[test]
+    fn satin_platform_bridge_submits_full_frame_zero_syscalls_on_sexos() {
+        use foreplay_platform::HostSatinDoorbell;
+
+        let batch = build_full_frame_batch(101);
+        assert_eq!(batch.dispatches.len(), 8);
+
+        let sexos_transport = HostSatinDoorbell::new(HostTarget::SexOsSilkUserspace, 64);
+        let mut sexos_bridge = SatinPlatformBridge::with_capacity(64, 0xCAFE, sexos_transport);
+
+        let start = Instant::now();
+        let receipt = sexos_bridge
+            .submit_full_frame(0x0030_0000, &batch)
+            .expect("aligned full-frame pushbuffer must submit cleanly");
+        let elapsed_ns = start.elapsed().as_nanos();
+
+        assert_eq!(receipt.host, HostTarget::SexOsSilkUserspace);
+        assert_eq!(receipt.syscalls_invoked, 0);
+        assert_eq!(sexos_bridge.transport().total_syscalls(), 0);
+        assert_eq!(sexos_bridge.ring().syscalls_invoked, 0);
+        assert_eq!(sexos_bridge.transport().total_submits(), 1);
+        assert_eq!(receipt.doorbell_token, 0xCAFE);
+        assert_eq!(receipt.gp_put, 1);
+        assert_eq!(sexos_bridge.transport().shadow_entry(0), Some(receipt.gpfifo_entry));
+        // Sanity check that user-mode submit latency stays well below 5ms even under debug builds.
+        assert!(elapsed_ns < 5_000_000, "unexpected submit latency: {elapsed_ns} ns");
+
+        // Verify deterministic GPFIFO encoding parity on non-SexOS targets.
+        let desktop_transport = HostSatinDoorbell::new(HostTarget::LinuxDesktop, 64);
+        let mut desktop_bridge = SatinPlatformBridge::with_capacity(64, 0xCAFE, desktop_transport);
+        let desktop_receipt = desktop_bridge
+            .submit_full_frame(0x0030_0000, &batch)
+            .expect("desktop parity submit must succeed");
+        assert_eq!(desktop_receipt.gpfifo_entry, receipt.gpfifo_entry);
+        assert_eq!(desktop_receipt.gp_put, receipt.gp_put);
+        assert_eq!(desktop_receipt.syscalls_invoked, 1);
+        assert_eq!(desktop_bridge.transport().total_syscalls(), 1);
+
+        // Reject unaligned pushbuffer VAs.
+        assert!(sexos_bridge.submit_full_frame(0x0030_0002, &batch).is_err());
+    }
+
+    #[test]
+    fn cwbvh8_refit_triangles_reflects_moved_and_destroyed_geometry() {
+        let mut tris = Vec::new();
+        for i in 0..16 {
+            tris.extend(make_quad_tris(-(i as f32) * 2.0 - 2.0));
+        }
+        let mut bvh = Cwbvh8::build(&tris);
+        let initial_node_count = bvh.nodes.len();
+        assert_eq!(std::mem::size_of::<Cwbvh8Node>(), 80);
+
+        // Ray along -Z hits the frontmost quad at z = -2 (t = 4.0 from z = 2.0).
+        let (t0, hit_idx) = bvh
+            .intersect_ray(Vec3::new(0.25, 0.25, 2.0), Vec3::new(0.0, 0.0, -1.0), 100.0)
+            .expect("initial ray must hit front quad");
+        assert!((t0 - 4.0).abs() < 1e-3);
+
+        // Move the hit triangle closer (z = -0.5, so expected t = 2.5) and refit in-place.
+        let mut moved = bvh.tris[hit_idx];
+        moved.p0[2] = -0.5;
+        moved.p1[2] = -0.5;
+        moved.p2[2] = -0.5;
+        let receipt = bvh.refit_triangles(&[(hit_idx, moved)]);
+        assert_eq!(receipt.triangles_updated, 1);
+        assert!(receipt.nodes_refit >= 1);
+        assert_eq!(receipt.total_nodes, initial_node_count);
+        assert_eq!(bvh.nodes.len(), initial_node_count);
+
+        let (t_moved, moved_hit_idx) = bvh
+            .intersect_ray(Vec3::new(0.25, 0.25, 2.0), Vec3::new(0.0, 0.0, -1.0), 100.0)
+            .expect("ray must hit moved triangle");
+        assert_eq!(moved_hit_idx, hit_idx);
+        assert!((t_moved - 2.5).abs() < 1e-3, "expected t=2.5, got {t_moved}");
+
+        // Destroy the front quad triangles (collapse vertices to a degenerate zero-area point)
+        // and verify the ray now passes through to the next quad behind it at z = -4.0 (t = 6.0).
+        let degenerate = GpuPathTriangle {
+            p0: [0.0, 0.0, 0.0, 1.0],
+            p1: [0.0, 0.0, 0.0, 1.0],
+            p2: [0.0, 0.0, 0.0, 1.0],
+            ..GpuPathTriangle::default()
+        };
+        let destroy_list: Vec<(usize, GpuPathTriangle)> = bvh
+            .tris
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.p0[2] > -3.0)
+            .map(|(idx, _)| (idx, degenerate))
+            .collect();
+        assert!(!destroy_list.is_empty());
+        let destroy_receipt = bvh.refit_triangles(&destroy_list);
+        assert_eq!(destroy_receipt.triangles_updated, destroy_list.len());
+        assert_eq!(bvh.nodes.len(), initial_node_count);
+
+        let (t_after_destroy, _) = bvh
+            .intersect_ray(Vec3::new(0.25, 0.25, 2.0), Vec3::new(0.0, 0.0, -1.0), 100.0)
+            .expect("ray must pass through destroyed front quad to z = -4");
+        assert!(
+            (t_after_destroy - 6.0).abs() < 1e-3,
+            "expected t=6.0 after destroying front quad, got {t_after_destroy}"
+        );
+    }
+
+    #[test]
+    fn tlas_blas_cache_refit_mesh_triangles_updates_world_ray_hits() {
+        let tris = make_quad_tris(0.0);
+        let mut cache = TlasBlasCache::new();
+        assert!(cache.upsert_mesh(7, &tris));
+        cache.sync_instances(&[(99, 7, Mat4::from_translation(Vec3::new(0.0, 0.0, -5.0)))]);
+
+        let (t_before, inst_id, tri_idx) = cache
+            .intersect_world(Vec3::new(0.25, -0.25, 0.0), Vec3::new(0.0, 0.0, -1.0), 50.0)
+            .expect("initial world ray must hit quad at z=-5");
+        assert_eq!(inst_id, 99);
+        assert!((t_before - 5.0).abs() < 1e-3);
+
+        // Shift the hit triangle in local space by +2.0 on Z (world z = -3.0 -> t = 3.0).
+        let mut shifted = tris[0];
+        shifted.p0[2] = 2.0;
+        shifted.p1[2] = 2.0;
+        shifted.p2[2] = 2.0;
+        let receipt = cache
+            .refit_mesh_triangles(7, &[(tri_idx, shifted)])
+            .expect("cached mesh 7 must refit in-place");
+        assert_eq!(receipt.triangles_updated, 1);
+
+        let (t_after, inst_after, _) = cache
+            .intersect_world(Vec3::new(0.25, -0.25, 0.0), Vec3::new(0.0, 0.0, -1.0), 50.0)
+            .expect("world ray must hit refitted triangle at z=-3");
+        assert_eq!(inst_after, 99);
+        assert!((t_after - 3.0).abs() < 1e-3, "expected t=3.0, got {t_after}");
     }
 }

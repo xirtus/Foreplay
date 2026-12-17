@@ -1,14 +1,42 @@
-//! Compact replay-frame streaming (`skate2-rust-port` desync-proof lobby model)
-//! + lockstep netcode, zero-panic binary serialization, and jitter buffer interpolation.
+//! Compact replay-frame streaming (`skate2-rust-port` desync-proof lobby model),
+//! lockstep netcode, zero-panic binary serialization, jitter buffer interpolation,
+//! and zero-port-forwarding invite relay + spatial interest filtering.
+
+pub mod harbor_match;
+pub mod iris_quantized;
+pub mod relay;
+pub mod repgraph_netprediction;
+pub mod shard_handoff;
+pub mod survival_server;
+
+pub use iris_quantized::*;
+pub use relay::{
+    BitsetIndexIter, BitsetSpatialInterest, BitsetVisibilityDelta, ChunkCoord, INVITE_CODE_LEN,
+    InviteRelayDirectory, RelayEnvelope, RelayError, RelaySession, SpatialInterestFilter,
+    VisibilityDelta,
+};
+pub use repgraph_netprediction::*;
+pub use survival_server::{
+    SURVIVAL_FLAG_ENTERED, SURVIVAL_FLAG_PROJECTILE, SurvivalServerConfig, SurvivalTickReceipt,
+    SurvivalTickServer,
+};
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use foreplay_ir::NodeId;
 
-/// Maximum simultaneous player limit in a multiplayer session.
+/// Maximum simultaneous player limit in a classic lobby session.
 pub const MAX_PLAYERS: usize = 8;
+/// Maximum simultaneous player limit in a 1,000 Hz survival server session.
+pub const MAX_SURVIVAL_PLAYERS: usize = 2048;
 /// Maximum message history in the lobby chat ring.
 pub const MAX_CHAT_MESSAGES: usize = 64;
+/// Fixed wire size in bytes of [`CompactReplayFrameV2`].
+pub const COMPACT_FRAME_V2_BYTES: usize = 18;
+/// Quantization step in meters for [`CompactReplayFrameV2::pos_delta_q16`] (2 mm -> ±65.534 m).
+pub const POS_DELTA_Q16_SCALE: f32 = 0.002;
+/// Quantization step in m/s for 10-bit signed velocity components (±127.75 m/s).
+pub const VEL_Q10_SCALE: f32 = 0.25;
 
 /// Compact per-entity state/replay frame streamed across jittery links without global sim desync.
 #[derive(Clone, PartialEq, Debug)]
@@ -133,6 +161,223 @@ impl CompactReplayFrame {
             rotation_quat: quat,
             linear_velocity: vel,
         })
+    }
+}
+
+/// Pack a signed 10-bit integer in `-511..=511` into the low 10 bits of a `u32`.
+#[inline]
+fn pack_i10(val: i32) -> u32 {
+    (val.clamp(-511, 511) as u32) & 0x3FF
+}
+
+/// Unpack a signed 10-bit two's-complement integer from the low 10 bits of a `u32`.
+#[inline]
+const fn unpack_i10(bits: u32) -> i32 {
+    let raw = (bits & 0x3FF) as i32;
+    if raw >= 512 {
+        raw - 1024
+    } else {
+        raw
+    }
+}
+
+/// 18-byte bitpacked delta wire frame for 1,000 Hz high-concurrency survival replication.
+///
+/// Wire layout (18 bytes, little-endian, zero heap allocation):
+/// - `peer_slot: u16` (2 B): supports up to [`MAX_SURVIVAL_PLAYERS`] (2,048) players / entities.
+/// - `pos_delta_q16: [i16; 3]` (6 B): 2 mm quantized delta from cell/anchor origin (±65.534 m).
+/// - `vel_q12_packed: u32` (4 B): 3 × 10-bit signed quantized velocity (`±127.75 m/s` at `0.25 m/s` step)
+///   in bits `0..30`, plus 2-bit largest-quaternion-component index (`0..=3`) in bits `30..32`.
+/// - `quat_smallest3_packed: u32` (4 B): 3 × 10-bit signed quantized smallest-3 unit quaternion
+///   components (`[-1/sqrt(2), +1/sqrt(2)]`) in bits `0..30`, plus 2 flag bits in bits `30..32`.
+/// - `tick_seq: u16` (2 B): wrapping 16-bit tick sequence number.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct CompactReplayFrameV2 {
+    pub peer_slot: u16,
+    pub pos_delta_q16: [i16; 3],
+    pub vel_q12_packed: u32,
+    pub quat_smallest3_packed: u32,
+    pub tick_seq: u16,
+}
+
+impl CompactReplayFrameV2 {
+    /// Quantizes floating-point entity state into an 18-byte [`CompactReplayFrameV2`].
+    ///
+    /// Rejects non-finite (`NaN`/`Inf`) coordinates or degenerate/zero-length quaternions.
+    pub fn from_state(
+        peer_slot: u16,
+        tick_seq: u16,
+        pos_delta: [f32; 3],
+        linear_velocity: [f32; 3],
+        rotation_quat: [f32; 4],
+        flags: u8,
+    ) -> Result<Self, ReplayNetError> {
+        if !pos_delta.iter().all(|c| c.is_finite())
+            || !linear_velocity.iter().all(|c| c.is_finite())
+            || !rotation_quat.iter().all(|c| c.is_finite())
+        {
+            return Err(ReplayNetError::NonFiniteFloat);
+        }
+
+        let len_sq = rotation_quat[0] * rotation_quat[0]
+            + rotation_quat[1] * rotation_quat[1]
+            + rotation_quat[2] * rotation_quat[2]
+            + rotation_quat[3] * rotation_quat[3];
+        if len_sq <= 1e-7 {
+            return Err(ReplayNetError::InvalidRotationQuaternion);
+        }
+        let inv_len = 1.0 / len_sq.sqrt();
+        let mut q = [
+            rotation_quat[0] * inv_len,
+            rotation_quat[1] * inv_len,
+            rotation_quat[2] * inv_len,
+            rotation_quat[3] * inv_len,
+        ];
+
+        // Smallest-3 quaternion encoding: find largest |q[i]| and ensure q[largest] >= 0.
+        let mut largest_idx: usize = 0;
+        let mut largest_abs = q[0].abs();
+        for (i, &c) in q.iter().enumerate().skip(1) {
+            let a = c.abs();
+            if a > largest_abs {
+                largest_abs = a;
+                largest_idx = i;
+            }
+        }
+        if q[largest_idx] < 0.0 {
+            for c in &mut q {
+                *c = -*c;
+            }
+        }
+
+        let mut smallest = [0.0f32; 3];
+        let mut s_idx = 0;
+        for (i, &c) in q.iter().enumerate() {
+            if i != largest_idx {
+                smallest[s_idx] = c;
+                s_idx += 1;
+            }
+        }
+
+        let quat_scale = std::f32::consts::SQRT_2 * 511.0;
+        let q0 = pack_i10((smallest[0] * quat_scale).round() as i32);
+        let q1 = pack_i10((smallest[1] * quat_scale).round() as i32);
+        let q2 = pack_i10((smallest[2] * quat_scale).round() as i32);
+        let flag_bits = u32::from(flags & 0x03) << 30;
+        let quat_smallest3_packed = q0 | (q1 << 10) | (q2 << 20) | flag_bits;
+
+        let inv_pos_scale = 1.0 / POS_DELTA_Q16_SCALE;
+        let pos_delta_q16 = [
+            (pos_delta[0] * inv_pos_scale)
+                .round()
+                .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16,
+            (pos_delta[1] * inv_pos_scale)
+                .round()
+                .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16,
+            (pos_delta[2] * inv_pos_scale)
+                .round()
+                .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16,
+        ];
+
+        let inv_vel_scale = 1.0 / VEL_Q10_SCALE;
+        let vx = pack_i10((linear_velocity[0] * inv_vel_scale).round() as i32);
+        let vy = pack_i10((linear_velocity[1] * inv_vel_scale).round() as i32);
+        let vz = pack_i10((linear_velocity[2] * inv_vel_scale).round() as i32);
+        let vel_q12_packed = vx | (vy << 10) | (vz << 20) | ((largest_idx as u32 & 0x03) << 30);
+
+        Ok(Self {
+            peer_slot,
+            pos_delta_q16,
+            vel_q12_packed,
+            quat_smallest3_packed,
+            tick_seq,
+        })
+    }
+
+    /// Encodes this frame into a fixed 18-byte array with **zero heap allocation**.
+    #[inline]
+    pub fn encode_into(&self, out: &mut [u8; COMPACT_FRAME_V2_BYTES]) {
+        out[0..2].copy_from_slice(&self.peer_slot.to_le_bytes());
+        out[2..4].copy_from_slice(&self.pos_delta_q16[0].to_le_bytes());
+        out[4..6].copy_from_slice(&self.pos_delta_q16[1].to_le_bytes());
+        out[6..8].copy_from_slice(&self.pos_delta_q16[2].to_le_bytes());
+        out[8..12].copy_from_slice(&self.vel_q12_packed.to_le_bytes());
+        out[12..16].copy_from_slice(&self.quat_smallest3_packed.to_le_bytes());
+        out[16..18].copy_from_slice(&self.tick_seq.to_le_bytes());
+    }
+
+    /// Zero-panic wire decoder. Returns `Err(ReplayNetError::BufferTooShort)` if `buf.len() < 18`.
+    #[inline]
+    pub fn decode_bytes(buf: &[u8]) -> Result<Self, ReplayNetError> {
+        if buf.len() < COMPACT_FRAME_V2_BYTES {
+            return Err(ReplayNetError::BufferTooShort);
+        }
+        Ok(Self {
+            peer_slot: u16::from_le_bytes([buf[0], buf[1]]),
+            pos_delta_q16: [
+                i16::from_le_bytes([buf[2], buf[3]]),
+                i16::from_le_bytes([buf[4], buf[5]]),
+                i16::from_le_bytes([buf[6], buf[7]]),
+            ],
+            vel_q12_packed: u32::from_le_bytes([buf[8], buf[9], buf[10], buf[11]]),
+            quat_smallest3_packed: u32::from_le_bytes([buf[12], buf[13], buf[14], buf[15]]),
+            tick_seq: u16::from_le_bytes([buf[16], buf[17]]),
+        })
+    }
+
+    /// Reconstructs the 3D position delta in meters from the 2 mm quantized fields.
+    #[inline]
+    #[must_use]
+    pub fn position_delta(&self) -> [f32; 3] {
+        [
+            f32::from(self.pos_delta_q16[0]) * POS_DELTA_Q16_SCALE,
+            f32::from(self.pos_delta_q16[1]) * POS_DELTA_Q16_SCALE,
+            f32::from(self.pos_delta_q16[2]) * POS_DELTA_Q16_SCALE,
+        ]
+    }
+
+    /// Reconstructs the 3D linear velocity in m/s from the packed 10-bit components.
+    #[inline]
+    #[must_use]
+    pub fn linear_velocity(&self) -> [f32; 3] {
+        let vx = unpack_i10(self.vel_q12_packed) as f32 * VEL_Q10_SCALE;
+        let vy = unpack_i10(self.vel_q12_packed >> 10) as f32 * VEL_Q10_SCALE;
+        let vz = unpack_i10(self.vel_q12_packed >> 20) as f32 * VEL_Q10_SCALE;
+        [vx, vy, vz]
+    }
+
+    /// Index (`0..=3`) of the omitted largest quaternion component.
+    #[inline]
+    #[must_use]
+    pub const fn largest_quat_index(&self) -> u8 {
+        ((self.vel_q12_packed >> 30) & 0x03) as u8
+    }
+
+    /// 2-bit entity/frame flags stored in the upper 2 bits of `quat_smallest3_packed`.
+    #[inline]
+    #[must_use]
+    pub const fn flags(&self) -> u8 {
+        ((self.quat_smallest3_packed >> 30) & 0x03) as u8
+    }
+
+    /// Reconstructs the normalized unit quaternion `[x, y, z, w]` from smallest-3 packing.
+    #[inline]
+    #[must_use]
+    pub fn rotation_quat(&self) -> [f32; 4] {
+        let inv_scale = std::f32::consts::FRAC_1_SQRT_2 / 511.0;
+        let c0 = unpack_i10(self.quat_smallest3_packed) as f32 * inv_scale;
+        let c1 = unpack_i10(self.quat_smallest3_packed >> 10) as f32 * inv_scale;
+        let c2 = unpack_i10(self.quat_smallest3_packed >> 20) as f32 * inv_scale;
+        let sum_sq = c0 * c0 + c1 * c1 + c2 * c2;
+        let largest = (1.0 - sum_sq).max(0.0).sqrt();
+
+        let raw = match self.largest_quat_index() {
+            0 => [largest, c0, c1, c2],
+            1 => [c0, largest, c1, c2],
+            2 => [c0, c1, largest, c2],
+            _ => [c0, c1, c2, largest],
+        };
+        normalize4(raw)
     }
 }
 
@@ -669,5 +914,132 @@ mod tests {
         assert_eq!(buffer.rollback_target(5), Some(5));
         // Future packet does not trigger rollback
         assert_eq!(buffer.rollback_target(12), None);
+    }
+
+    #[test]
+    fn compact_replay_frame_v2_roundtrip_all_four_quat_axes() {
+        // Test rotations whose largest component is each of x (0), y (1), z (2), w (3),
+        // including negative largest component (double-cover sign flip).
+        let test_quats: [[f32; 4]; 5] = [
+            [0.85, 0.25, -0.30, 0.35],  // largest = x (0)
+            [-0.20, -0.90, 0.25, 0.29], // largest = y (1), negative sign
+            [0.15, -0.25, 0.92, -0.26], // largest = z (2)
+            [0.10, -0.20, 0.30, 0.93],  // largest = w (3)
+            [0.0, 0.0, 0.0, -1.0],      // negative identity
+        ];
+
+        let mut wire = [0u8; COMPACT_FRAME_V2_BYTES];
+        for (i, &raw_q) in test_quats.iter().enumerate() {
+            let expected_q = normalize4(raw_q);
+            let pos = [12.346, -45.678, 0.124];
+            let vel = [-42.5, 18.25, 100.0];
+            let flags = (i as u8) & 0x03;
+
+            let frame = CompactReplayFrameV2::from_state(
+                1024 + i as u16,
+                60_000 + i as u16,
+                pos,
+                vel,
+                raw_q,
+                flags,
+            )
+            .expect("valid v2 state");
+
+            frame.encode_into(&mut wire);
+            assert_eq!(wire.len(), 18);
+
+            let decoded = CompactReplayFrameV2::decode_bytes(&wire).expect("decode v2");
+            assert_eq!(decoded, frame);
+            assert_eq!(decoded.peer_slot, 1024 + i as u16);
+            assert_eq!(decoded.tick_seq, 60_000 + i as u16);
+            assert_eq!(decoded.flags(), flags);
+
+            // Position delta accuracy within 1 LSB (2 mm)
+            let dec_pos = decoded.position_delta();
+            for axis in 0..3 {
+                assert!(
+                    (dec_pos[axis] - pos[axis]).abs() <= POS_DELTA_Q16_SCALE,
+                    "pos axis {axis} drift: {} vs {}",
+                    dec_pos[axis],
+                    pos[axis]
+                );
+            }
+
+            // Velocity accuracy within 1 LSB (0.25 m/s)
+            let dec_vel = decoded.linear_velocity();
+            for axis in 0..3 {
+                assert!(
+                    (dec_vel[axis] - vel[axis]).abs() <= VEL_Q10_SCALE,
+                    "vel axis {axis} drift: {} vs {}",
+                    dec_vel[axis],
+                    vel[axis]
+                );
+            }
+
+            // Quaternion angular equivalence (|dot(q, q_dec)| close to 1.0, < 0.15 deg error)
+            let dec_q = decoded.rotation_quat();
+            let dot = (expected_q[0] * dec_q[0]
+                + expected_q[1] * dec_q[1]
+                + expected_q[2] * dec_q[2]
+                + expected_q[3] * dec_q[3])
+                .abs();
+            assert!(
+                dot > 0.99999,
+                "quat case {i} dot={dot} expected={expected_q:?} got={dec_q:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn compact_replay_frame_v2_rejects_short_buffers_and_non_finite() {
+        // Zero-panic short buffer rejection for every length 0..18
+        for len in 0..COMPACT_FRAME_V2_BYTES {
+            let short = vec![0u8; len];
+            assert_eq!(
+                CompactReplayFrameV2::decode_bytes(&short),
+                Err(ReplayNetError::BufferTooShort)
+            );
+        }
+
+        // Reject NaN/Inf in position, velocity, or quaternion
+        assert_eq!(
+            CompactReplayFrameV2::from_state(
+                0,
+                1,
+                [f32::NAN, 0.0, 0.0],
+                [0.0; 3],
+                [0.0, 0.0, 0.0, 1.0],
+                0
+            ),
+            Err(ReplayNetError::NonFiniteFloat)
+        );
+        assert_eq!(
+            CompactReplayFrameV2::from_state(
+                0,
+                1,
+                [0.0; 3],
+                [0.0, f32::INFINITY, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+                0
+            ),
+            Err(ReplayNetError::NonFiniteFloat)
+        );
+        assert_eq!(
+            CompactReplayFrameV2::from_state(
+                0,
+                1,
+                [0.0; 3],
+                [0.0; 3],
+                [0.0, 0.0, 0.0, f32::NEG_INFINITY],
+                0
+            ),
+            Err(ReplayNetError::NonFiniteFloat)
+        );
+
+        // Reject zero-length quaternion
+        assert_eq!(
+            CompactReplayFrameV2::from_state(0, 1, [0.0; 3], [0.0; 3], [0.0; 4], 0),
+            Err(ReplayNetError::InvalidRotationQuaternion)
+        );
     }
 }

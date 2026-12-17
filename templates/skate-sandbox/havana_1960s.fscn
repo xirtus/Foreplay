@@ -1,0 +1,146 @@
+[foreplay_scene name="Havana1960sMalecon" format=1]
+[feel_spec key="celestial.day_of_year" value=172.0]
+[feel_spec key="celestial.latitude_deg" value=23.1367]
+[feel_spec key="celestial.mie_anisotropy" value=0.78]
+[feel_spec key="celestial.rayleigh_scale" value=1.05]
+[feel_spec key="celestial.solar_time_hours" value=16.8]
+[feel_spec key="celestial.star_brightness" value=1.0]
+[feel_spec key="celestial.turbidity" value=2.76]
+[feel_spec key="skate.carve_turn_rate" value=2.4]
+[feel_spec key="skate.flickit.anticipation_gate" value=0.9]
+[feel_spec key="skate.flickit.radial_deadzone" value=0.25]
+[feel_spec key="skate.flickit.stick_multiplier" value=1.0]
+[feel_spec key="skate.flip_angular_speed" value=12.566371]
+[feel_spec key="skate.gravity" value=-9.8]
+[feel_spec key="skate.grind_lock_radius" value=0.38]
+[feel_spec key="skate.hero_rig_index" value=0.0]
+[feel_spec key="skate.manual_pid_kd" value=3.2]
+[feel_spec key="skate.manual_pid_kp" value=14.0]
+[feel_spec key="skate.max_speed" value=11.5]
+[feel_spec key="skate.pop_impulse" value=5.4]
+[feel_spec key="skate.powerslide_grip_scale" value=0.22]
+[feel_spec key="skate.push_impulse" value=2.6]
+[feel_spec key="skate.shuv_angular_speed" value=6.2831855]
+[feel_spec key="skate.stance_goofy" value=0.0]
+[feel_spec key="skate.wipeout_impact_threshold" value=14.0]
+[feel_spec key="water.buoyancy_damping" value=2.8]
+[feel_spec key="water.choppiness" value=0.85]
+[feel_spec key="water.foam_threshold" value=0.78]
+[feel_spec key="water.jerlov_turbidity" value=0.33]
+[feel_spec key="water.swell_height" value=1.15]
+[feel_spec key="water.wind_speed" value=12.0]
+[feel_spec key="world.preset_index" value=0.0]
+
+[node id="1:1" name="Havana1960sMalecon" type="Node3D" groups=["world", "skate_district"]]
+atmosphere = "Warm Caribbean late-afternoon golden sun, salt breeze, revolutionary plaza murals, vintage 1950s/60s classic cars"
+position = Vec3(0.0, 0.0, 0.0)
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+world_archetype = "street_plaza_downtown"
+world_preset = "havana_1960s"
+
+[node id="2:1" name="AndreasSkater" type="CharacterBody3D" parent="1:1" groups=["players", "skaters"]]
+deck_mesh = ResourcePath("res://models/skateboard_deck.glb")
+floor_stop_on_slope = true
+hero_rig = "andreas"
+is_grounded = true
+max_slides = 4
+max_speed = 11.5
+pop_impulse = 5.4
+position = Vec3(0.0, 1.0, 0.0)
+rig_path = ResourcePath("res://models/Meshy_AI_Andreas_Xirtus_Rigged_20261111_animated_mixamo_All_animation.glb")
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+skeleton_joints = 24
+stance = "Regular"
+
+[node id="3:1" name="ZTargetSpringArm" type="SpringArm3D" parent="2:1" groups=["cameras", "ztarget"]]
+desired_length = 5.5
+look_ahead_gain = 0.35
+margin = 0.25
+min_length = 0.6
+position = Vec3(0.0, 1.4, 0.0)
+recovery_speed = 6.0
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+spring_length = 5.5
+z_target_cone_deg = 42.0
+z_target_enabled = true
+
+[node id="4:1" name="SkateCamera3D" type="Camera3D" parent="3:1" groups=["cameras"]]
+current = true
+far = 4000.0
+fov = 75.0
+near = 0.05
+position = Vec3(0.0, 1.1, 5.5)
+rotation = Quat(-0.08, 0.0, 0.0, 0.9968)
+scale = Vec3(1.0, 1.0, 1.0)
+
+[node id="5:1" name="MaleconBoulevardGround" type="StaticBody3D" parent="1:1" groups=["geometry", "street"]]
+color = Color(0.55, 0.52, 0.48, 1.0)
+friction = 0.85
+position = Vec3(0.0, -0.25, 0.0)
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(80.0, 0.5, 24.0)
+size = Vec3(80.0, 0.5, 24.0)
+surface_material = "AsphaltSmooth"
+
+[node id="6:1" name="MaleconSeawallLedge" type="StaticBody3D" parent="1:1" groups=["grindable", "geometry", "ledge"]]
+color = Color(0.86, 0.78, 0.64, 1.0)
+coping_grindable = true
+grind_spline = [Vec3(-32.0, 0.65, -8.5), Vec3(0.0, 0.65, -8.5), Vec3(32.0, 0.65, -8.5)]
+position = Vec3(0.0, 0.325, -8.5)
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+size = Vec3(64.0, 0.65, 1.2)
+surface_material = "CoralStone"
+
+[node id="7:1" name="VintageCarGap" type="StaticBody3D" parent="1:1" groups=["gap_obstacle", "grindable", "props"]]
+color = Color(0.18, 0.76, 0.72, 1.0)
+gap_bonus_points = 500
+gap_name = "Vintage Bel-Air Alleyway Gap"
+position = Vec3(14.0, 0.75, 2.5)
+rotation = Quat(0.0, 0.1736, 0.0, 0.9848)
+scale = Vec3(1.0, 1.0, 1.0)
+size = Vec3(4.8, 1.45, 2.0)
+surface_material = "MetalRail"
+
+[node id="8:1" name="OceanWater" type="OceanWater3D" parent="1:1" groups=["environment", "water"]]
+choppiness = 0.85
+color = Color(0.11, 0.64, 0.92, 1.0)
+deep_color = Color(0.016, 0.169, 0.267, 1.0)
+foam_threshold = 0.78
+jerlov_profile = "Coastal1C"
+jerlov_turbidity = 0.33
+material_kind = "water"
+position = Vec3(0.0, -1.2, -72.0)
+roughness = 0.08
+scale = Vec3(1.0, 1.0, 1.0)
+shader_backend = "tsl"
+size = Vec3(240.0, 1.0, 120.0)
+swell_height = 1.15
+wave_height = 1.4
+wind_speed = 12.0
+
+[node id="9:1" name="CelestialSky" type="WorldEnvironment" parent="1:1" groups=["environment", "sky"]]
+ambient_tint = Color(1.0, 0.88, 0.72, 1.0)
+day_of_year = 172.0
+haze = 0.22
+latitude_deg = 23.1367
+mie_anisotropy = 0.78
+rayleigh_scale = 1.05
+solar_time_hours = 16.8
+star_brightness = 1.0
+sun_elevation_deg = 24.0
+turbidity = 2.76
+
+[node id="10:1" name="CaribbeanSunLight" type="DirectionalLight3D" parent="9:1" groups=["lights"]]
+light_color = Color(1.0, 0.9, 0.74, 1.0)
+light_energy = 1.85
+position = Vec3(24.0, 18.0, 20.0)
+rotation = Quat(-0.32, 0.38, 0.14, 0.855)
+scale = Vec3(1.0, 1.0, 1.0)
+
+[connection signal="trick_landed" from="2:1" to="7:1" method="_on_skater_gap_cleared"]
+
+[connection signal="trick_landed" from="2:1" to="3:1" method="_on_trick_landed_trauma"]

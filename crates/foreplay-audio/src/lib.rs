@@ -1,10 +1,20 @@
+pub mod acoustic_raytrace;
 pub mod codecs;
 pub mod effects;
+pub mod fernbank_soundscape;
+pub mod fluid_flux_audio;
 pub mod hardware_io;
+pub mod harmonix_gameplay_volumes;
+pub mod imuse;
+pub mod modal_graph;
+pub mod physical_metasound;
 pub mod procedural_synth;
 pub mod spatial3d;
 pub mod timeline;
 
+pub use acoustic_raytrace::{
+    AcousticEnvironmentSample, AcousticFilterParams, AcousticRaytraceMixer,
+};
 pub use codecs::{
     decode_audio_bytes, decode_raw_pcm_i16, encode_pcm_wav_i16, resample_interleaved_stereo,
     resample_interleaved_stereo_with_quality, AudioCodecError, DecodedAudioAsset, ResampleQuality,
@@ -13,7 +23,18 @@ pub use effects::{
     AudioEffect, AudioEffectChorus, AudioEffectEq3Band, AudioEffectLimiter, AudioEffectLowPassFilter,
     AudioEffectReverb,
 };
+pub use fluid_flux_audio::{
+    FLUID_AUDIO_GRID_DIVISIONS, FLUID_AUDIO_GRID_WIDTH_M, FLUID_AUDIO_SNAP_DISTANCE_M,
+    FluidAudioCellSample, FluidAudioConfig, FluidFluxAudioBank, FluidFluxSpatialAudio,
+    FluidFluxWavKind,
+};
 pub use hardware_io::{AudioOutputBackend, AudioRingBuffer, CpalAudioDriver};
+pub use harmonix_gameplay_volumes::*;
+pub use imuse::{
+    ImuseDirector, ImuseError, ImuseEvent, MusicCue, MusicStem, MusicalPosition, StemMixRule,
+    StemRole, StingerClip, StingerQuantize, TransitionQuantize,
+};
+pub use physical_metasound::*;
 pub use procedural_synth::{SkateFoleySynth, SpatialPanner3D, SpectrumAnalyzer32};
 pub use spatial3d::{
     AttenuationModel, AudioListener3D, AudioStreamPlayer3D, SpatialAudioFrame,

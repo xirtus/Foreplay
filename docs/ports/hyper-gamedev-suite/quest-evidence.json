@@ -1,0 +1,35 @@
+{
+  "config": {
+    "config_names": 2207,
+    "missing_destination_sha256": [
+      "5716670b2c0fac9ed1fab60ebdf0158f36da44fb1cc9ec003e0a13d9c8fc0ff7",
+      "8326a04baf1bd2eeda3e25fbda8b60afaffde3a54b76eff1d6ed848d2bc506ef"
+    ],
+    "missing_destinations": 2,
+    "redirects": 17,
+    "resolved": 15,
+    "with_implicit_parents": 2542
+  },
+  "limits": [
+    "Static paired editor pins and default literals only.",
+    "Tag names are the union of local config lists less explicit removals. Missing redirects may be provided by runtime modules.",
+    "Goal caps, event routing and stage gating are local Foreplay policy. Network replication and full Blueprint execution are outside this study."
+  ],
+  "property_sha256": "51ffec591f50f4a27cb5975e63e329435f6d5918b8767ff8efdbde83334d7599",
+  "quest_graph": {
+    "ability_and_traversal_callbacks": 3,
+    "actor_component_found_branch": true,
+    "actor_units": 1,
+    "exact_source_objective_kinds": 2,
+    "hierarchical_target": true,
+    "integer_progress_addition": true,
+    "item_forwards_stack_amount": true,
+    "item_row_found_branch": true,
+    "item_tag_inputs": 2,
+    "reciprocal_edges": 2754,
+    "typed_pins": 6960,
+    "witness_edges": 26
+  },
+  "schema": "foreplay.quest-evidence/1",
+  "tag_data_sha256": "f743b98d9c6cbf3afc35d41d1476084ff149342873aa0a80c44ab70ee3e702a7"
+}

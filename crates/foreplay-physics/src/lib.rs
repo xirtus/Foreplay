@@ -14,6 +14,7 @@ pub mod crush_collapse;
 pub mod destruction_cloth_crush;
 pub mod euphoria_ragdoll;
 pub mod expedition;
+pub mod fluid_buoyancy;
 pub mod free_climb_ik;
 pub mod grab_and_time;
 pub mod ipc;
@@ -60,6 +61,15 @@ pub use character_controller::{
 pub use euphoria_ragdoll::{
     ActiveRagdollController, ActiveRagdollReceipt, BalanceState, LIMB_COUNT, PdMuscleConfig,
     RagdollLimbId, RagdollLimbState,
+};
+pub use fluid_buoyancy::{
+    BuoyancyConfig, BuoyancyPontoon, BuoyancyStepOutcome, DEFAULT_FRESHWATER_DENSITY_KG_M3,
+    DEFAULT_GRAVITY_M_S2, DEFAULT_SEAWATER_DENSITY_KG_M3, FlatFluidSurface, FloatingRigidBody,
+    FluidDomainKind, FluidSample, FluidSurfaceSampler, RigidBuoyancyState, SineWaveFluidSurface,
+    SwimmingConfig, SwimmingInput, SwimmingMode, SwimmingState, SwimmingStepOutcome,
+    evaluate_pontoon_buoyancy, fluidflux_area_in_fluid, map_directional_resistance,
+    sphere_cap_submerged_volume, sphere_push_area, sphere_under_plane_volume, sphere_volume,
+    step_pontoon_buoyancy, step_swimming,
 };
 pub use grab_and_time::{
     DisabledRotationAxes, GrabError, GrabHandleFeelSpec, GrabInput, GrabOwnershipToken,

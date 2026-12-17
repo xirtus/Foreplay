@@ -5,15 +5,24 @@
 //! world cell streamer, and the multi-frame Differential Oracle.
 
 pub mod archive;
+pub mod bvh_mocap;
 pub mod conformance;
 pub mod gltf_import;
 pub mod oracle;
+pub mod recomp_manifest;
 pub mod resource_loader;
+pub mod static_recomp_hal;
 pub mod streaming;
 pub mod tres;
 pub mod tscn;
 
 pub use archive::{BinaryReadError, BinaryReader, DirectoryPortMount, Endian, SimplePakMount};
+pub use bvh_mocap::{
+    BvhChannel, BvhClip, BvhError, BvhJoint, MIXAMO_24_BONE_COUNT, MIXAMO_24_BONE_NAMES,
+    Mixamo24Mapping, MotionMatchingConfig, MotionPoseFeature, evaluate_frame_world_positions,
+    evaluate_frame_world_transforms, extract_motion_matching_database,
+    extract_motion_matching_database_with_config, map_bvh_to_mixamo_24, parse_bvh,
+};
 pub use conformance::{
     ConformanceReport, generate_godot4_conformance_corpus, run_200_tscn_conformance_gate,
 };
@@ -26,9 +35,21 @@ pub use oracle::{
     DifferentialReport, FrameDifferentialVerdict, OracleFrameSample, evaluate_trace,
     generate_1000_frame_skater_trace, run_1000_frame_differential_gate,
 };
+pub use recomp_manifest::{
+    BinaryDigest, BinaryVerificationOutcome, BinaryVerificationSpec, DEFAULT_INPUT_HZ,
+    DEFAULT_PHYSICS_HZ, DifferentialTraceReport, DigestAlgorithm, FirstDivergence, OracleClock,
+    PhysicsPermit, RecompManifest, RecompManifestError, VirtualMountRule, fnv1a_64_hex, sha256_hex,
+};
 pub use resource_loader::{
     generate_fnv1a_uid, LoadedResource, ResourceLoaderError, ThreadLoadStatus,
     ThreadedResourceLoader, UidRegistry,
+};
+pub use static_recomp_hal::{
+    AotCoverageReport, AotDispatchTable, CpuContextRegs, CustomSvcHandler, DispatchError,
+    DispatchOutcome, GuestIsa, GuestPageInfo, GuestPagedMemory, HleServiceError, HleServiceEvent,
+    HleServiceRouter, HleSleepResult, LiftedFnEntry, LiftedFnHandler, LiftedFnId,
+    MemoryAccessKind, MemoryFault, MemoryRegionTag, PagePermissions, UnliftedTargetRecord,
+    VsyncYield, WxPolicy,
 };
 pub use streaming::{
     ByoRomWizard, CellCoord, CellStreamDelta, RomSignature, RomValidationResult, WorldCellStreamer,

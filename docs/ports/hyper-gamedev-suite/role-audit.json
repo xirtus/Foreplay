@@ -1,0 +1,34 @@
+{
+  "schema": "foreplay.hyper_role_audit/1",
+  "property_sha256": "51ffec591f50f4a27cb5975e63e329435f6d5918b8767ff8efdbde83334d7599",
+  "maps": 71,
+  "12": {
+    "selected_class_fields": 0,
+    "class_tables": 0
+  },
+  "17": {
+    "initial_index": -1,
+    "perk_rows": 0,
+    "direct_children": 0,
+    "rep_notify_calls": 1
+  },
+  "21": {
+    "representations": 5,
+    "items_with_unset_rarity": 243
+  },
+  "75": {
+    "direct_children": 0,
+    "component_instances": 0,
+    "component_calls": 0,
+    "component_event_declarations": 8
+  },
+  "79": {
+    "preset_assets": 11,
+    "setting_entries": 112,
+    "verified_survival_maps": 4,
+    "initializer_instances": 0,
+    "zone_points": 4,
+    "public": 3,
+    "unverified_access": 1
+  }
+}

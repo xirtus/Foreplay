@@ -663,8 +663,16 @@ impl UnifiedFluidWorld {
     ) -> FluidBuoyancyQuery {
         let surface = self.sample_fluid_surface(world_pos, time_secs);
         let radius = probe_radius.max(0.05);
-        let submersion_depth = (surface.height - (world_pos[1] - radius)).max(0.0);
-        let submerged_fraction = (submersion_depth / (2.0 * radius)).clamp(0.0, 1.0);
+        let h_sub = (surface.height - (world_pos[1] - radius)).clamp(0.0, 2.0 * radius);
+        let sphere_volume = (4.0 / 3.0) * std::f32::consts::PI * radius * radius * radius;
+        let displaced_volume = if h_sub <= 0.0 {
+            0.0
+        } else if h_sub >= 2.0 * radius {
+            sphere_volume
+        } else {
+            std::f32::consts::PI * h_sub * h_sub * (3.0 * radius - h_sub) / 3.0
+        };
+        let submerged_fraction = (displaced_volume / sphere_volume.max(1e-6)).clamp(0.0, 1.0);
 
         if submerged_fraction <= 0.0 {
             return FluidBuoyancyQuery {
@@ -676,8 +684,7 @@ impl UnifiedFluidWorld {
             };
         }
 
-        let sphere_volume = (4.0 / 3.0) * std::f32::consts::PI * radius * radius * radius;
-        let displaced_volume = sphere_volume * submerged_fraction;
+        let submersion_depth = h_sub;
         let buoyancy_mag = fluid_density.max(1.0) * self.ocean.gravity * displaced_volume;
         // Buoyancy acts primarily vertically (+Y), slightly tilted by wave slope normal
         let buoyancy_force = [

@@ -1,0 +1,46 @@
+{
+  "counts": {
+    "actor_guids": 10445,
+    "category_sizes": [
+      186,
+      31,
+      31,
+      64,
+      44,
+      0,
+      7,
+      18,
+      11,
+      5
+    ],
+    "config_names": 2207,
+    "distinct_keys": 261,
+    "empty": 1,
+    "excluded": 154,
+    "generators": 10,
+    "inspected": 552,
+    "labels": 228,
+    "map_aliases": 2,
+    "mapped": 397,
+    "missing_destination_sha256": [
+      "5716670b2c0fac9ed1fab60ebdf0158f36da44fb1cc9ec003e0a13d9c8fc0ff7",
+      "8326a04baf1bd2eeda3e25fbda8b60afaffde3a54b76eff1d6ed848d2bc506ef"
+    ],
+    "missing_destinations": 2,
+    "mounted_icons": 184,
+    "placed_identities": 8,
+    "redirects": 17,
+    "resolved": 15,
+    "shared_keys": 98,
+    "source_pickups": 394,
+    "tagged_pickups": 256,
+    "with_implicit_parents": 2542
+  },
+  "files": {
+    "tag-mapper.json": {
+      "bytes": 131553,
+      "sha256": "59faa38b47c030f8713c79dd232a5dd5e452f1c63638a165340ef8f0fe85aef1"
+    }
+  },
+  "schema": "foreplay.tag_mapper/1"
+}

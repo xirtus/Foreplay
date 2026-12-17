@@ -1,0 +1,224 @@
+[foreplay_scene name="CoastalTempleIsland" format=1]
+
+[node id="1:1" name="CapeOfBells" type="Node3D" groups=["island"]]
+position = Vec3(0.0, 0.0, 0.0)
+
+[node id="2:1" name="SeaMist" type="WorldEnvironment" parent="1:1" groups=["noir"]]
+position = Vec3(0.0, 0.0, 0.0)
+solar_time_hours = 17.7
+latitude_deg = 37.0
+day_of_year = 264.0
+fog_density = 0.009
+fog_height_falloff = 0.055
+rain_intensity = 0.0
+wetness = 0.65
+
+[node id="3:1" name="TidalShelf" type="OceanWater3D" parent="1:1" groups=["water"]]
+position = Vec3(0.0, 0.4, 0.0)
+swell_height = 0.55
+choppiness = 1.1
+wind_speed = 10.2
+foam_threshold = 0.55
+
+[node id="4:1" name="BellKeeper" type="CharacterBody3D" parent="1:1" groups=["hero"]]
+position = Vec3(0.0, 2.0, 24.0)
+temple_route = [Vec3(0.0, 2.0, -11.0), Vec3(3.0, 2.0, -11.0), Vec3(3.0, 2.0, -5.0), Vec3(0.0, 2.0, -5.0), Vec3(0.0, 2.0, 24.0)]
+walk_speed_mps = 3.0
+
+[node id="5:1" name="FollowArm" type="SpringArm3D" parent="1:1" groups=["camera"]]
+position = Vec3(0.0, 1.5, 0.0)
+desired_length = 4.5
+margin = 0.16
+
+[node id="6:1" name="TrailCamera" type="Camera3D" parent="1:1" groups=["camera"]]
+position = Vec3(0.0, 4.0, 26.0)
+current = true
+fov = 65.0
+
+[node id="7:1" name="LandingPier" type="StaticBody3D" parent="1:1" groups=["timber"]]
+position = Vec3(0.0, 1.8, 18.0)
+size = Vec3(4.0, 0.4, 16.0)
+
+[node id="8:1" name="BasaltFoot" type="StaticBody3D" parent="1:1" groups=["cliff"]]
+position = Vec3(0.0, 0.45, -4.0)
+size = Vec3(32.0, 0.9, 32.0)
+
+[node id="9:1" name="MossShelf" type="StaticBody3D" parent="1:1" groups=["cliff"]]
+position = Vec3(0.0, 1.2, -4.0)
+size = Vec3(27.0, 0.6, 30.0)
+
+[node id="10:1" name="Courtyard" type="StaticBody3D" parent="1:1" groups=["ruins"]]
+position = Vec3(0.0, 1.75, -4.0)
+size = Vec3(24.0, 0.5, 28.0)
+
+[node id="11:1" name="BellWall" type="StaticBody3D" parent="1:1" groups=["ruins"]]
+position = Vec3(0.0, 4.0, -14.0)
+size = Vec3(13.0, 4.0, 1.0)
+
+[node id="12:1" name="Beacon11" type="OmniLight3D" parent="1:1" groups=["torch"]]
+position = Vec3(-1.75, 3.8, 22.0)
+light_energy = 14.0
+omni_range = 10.0
+
+[node id="13:1" name="Beacon12" type="OmniLight3D" parent="1:1" groups=["torch"]]
+position = Vec3(-1.75, 3.8, 15.0)
+light_energy = 14.0
+omni_range = 10.0
+
+[node id="14:1" name="Beacon13" type="OmniLight3D" parent="1:1" groups=["torch"]]
+position = Vec3(-5.2, 3.8, 9.0)
+light_energy = 14.0
+omni_range = 10.0
+
+[node id="15:1" name="Pillar14" type="StaticBody3D" parent="1:1" groups=["ruins"]]
+position = Vec3(-6.2, 3.8, 9.0)
+size = Vec3(1.1, 3.6, 1.1)
+
+[node id="16:1" name="Beacon15" type="OmniLight3D" parent="1:1" groups=["torch"]]
+position = Vec3(-5.2, 3.8, 5.0)
+light_energy = 14.0
+omni_range = 10.0
+
+[node id="17:1" name="Pillar16" type="StaticBody3D" parent="1:1" groups=["ruins"]]
+position = Vec3(-6.2, 3.8, 5.0)
+size = Vec3(1.1, 3.6, 1.1)
+
+[node id="18:1" name="Beacon17" type="OmniLight3D" parent="1:1" groups=["torch"]]
+position = Vec3(-5.2, 3.8, 1.0)
+light_energy = 14.0
+omni_range = 10.0
+
+[node id="19:1" name="Pillar18" type="StaticBody3D" parent="1:1" groups=["ruins"]]
+position = Vec3(-6.2, 3.8, 1.0)
+size = Vec3(1.1, 3.6, 1.1)
+
+[node id="20:1" name="Beacon19" type="OmniLight3D" parent="1:1" groups=["torch"]]
+position = Vec3(-5.2, 3.8, -3.0)
+light_energy = 14.0
+omni_range = 10.0
+
+[node id="21:1" name="Pillar20" type="StaticBody3D" parent="1:1" groups=["ruins"]]
+position = Vec3(-6.2, 3.8, -3.0)
+size = Vec3(1.1, 3.6, 1.1)
+
+[node id="22:1" name="Beacon21" type="OmniLight3D" parent="1:1" groups=["torch"]]
+position = Vec3(-5.2, 3.8, -7.0)
+light_energy = 14.0
+omni_range = 10.0
+
+[node id="23:1" name="Pillar22" type="StaticBody3D" parent="1:1" groups=["ruins"]]
+position = Vec3(-6.2, 3.8, -7.0)
+size = Vec3(1.1, 3.6, 1.1)
+
+[node id="24:1" name="Beacon23" type="OmniLight3D" parent="1:1" groups=["torch"]]
+position = Vec3(-5.2, 3.8, -11.0)
+light_energy = 14.0
+omni_range = 10.0
+
+[node id="25:1" name="Pillar24" type="StaticBody3D" parent="1:1" groups=["ruins"]]
+position = Vec3(-6.2, 3.8, -11.0)
+size = Vec3(1.1, 3.6, 1.1)
+
+[node id="26:1" name="WindPine25" type="StaticBody3D" parent="1:1" groups=["pine"]]
+position = Vec3(-9.5, 4.5, -13.0)
+size = Vec3(0.55, 5.0, 0.55)
+
+[node id="27:1" name="WindPine26" type="StaticBody3D" parent="1:1" groups=["pine"]]
+position = Vec3(-10.5, 4.5, -7.0)
+size = Vec3(0.55, 5.0, 0.55)
+
+[node id="28:1" name="WindPine27" type="StaticBody3D" parent="1:1" groups=["pine"]]
+position = Vec3(-9.5, 4.5, -2.0)
+size = Vec3(0.55, 5.0, 0.55)
+
+[node id="29:1" name="WindPine28" type="StaticBody3D" parent="1:1" groups=["pine"]]
+position = Vec3(-10.5, 4.5, 4.0)
+size = Vec3(0.55, 5.0, 0.55)
+
+[node id="30:1" name="WindPine29" type="StaticBody3D" parent="1:1" groups=["pine"]]
+position = Vec3(-9.5, 4.5, 8.0)
+size = Vec3(0.55, 5.0, 0.55)
+
+[node id="31:1" name="Beacon30" type="OmniLight3D" parent="1:1" groups=["torch"]]
+position = Vec3(1.75, 3.8, 22.0)
+light_energy = 14.0
+omni_range = 10.0
+
+[node id="32:1" name="Beacon31" type="OmniLight3D" parent="1:1" groups=["torch"]]
+position = Vec3(1.75, 3.8, 15.0)
+light_energy = 14.0
+omni_range = 10.0
+
+[node id="33:1" name="Beacon32" type="OmniLight3D" parent="1:1" groups=["torch"]]
+position = Vec3(5.2, 3.8, 9.0)
+light_energy = 14.0
+omni_range = 10.0
+
+[node id="34:1" name="Pillar33" type="StaticBody3D" parent="1:1" groups=["ruins"]]
+position = Vec3(6.2, 3.8, 9.0)
+size = Vec3(1.1, 3.6, 1.1)
+
+[node id="35:1" name="Beacon34" type="OmniLight3D" parent="1:1" groups=["torch"]]
+position = Vec3(5.2, 3.8, 5.0)
+light_energy = 14.0
+omni_range = 10.0
+
+[node id="36:1" name="Pillar35" type="StaticBody3D" parent="1:1" groups=["ruins"]]
+position = Vec3(6.2, 3.8, 5.0)
+size = Vec3(1.1, 3.6, 1.1)
+
+[node id="37:1" name="Beacon36" type="OmniLight3D" parent="1:1" groups=["torch"]]
+position = Vec3(5.2, 3.8, 1.0)
+light_energy = 14.0
+omni_range = 10.0
+
+[node id="38:1" name="Pillar37" type="StaticBody3D" parent="1:1" groups=["ruins"]]
+position = Vec3(6.2, 3.8, 1.0)
+size = Vec3(1.1, 3.6, 1.1)
+
+[node id="39:1" name="Beacon38" type="OmniLight3D" parent="1:1" groups=["torch"]]
+position = Vec3(5.2, 3.8, -3.0)
+light_energy = 14.0
+omni_range = 10.0
+
+[node id="40:1" name="Pillar39" type="StaticBody3D" parent="1:1" groups=["ruins"]]
+position = Vec3(6.2, 3.8, -3.0)
+size = Vec3(1.1, 3.6, 1.1)
+
+[node id="41:1" name="Beacon40" type="OmniLight3D" parent="1:1" groups=["torch"]]
+position = Vec3(5.2, 3.8, -7.0)
+light_energy = 14.0
+omni_range = 10.0
+
+[node id="42:1" name="Pillar41" type="StaticBody3D" parent="1:1" groups=["ruins"]]
+position = Vec3(6.2, 3.8, -7.0)
+size = Vec3(1.1, 3.6, 1.1)
+
+[node id="43:1" name="Beacon42" type="OmniLight3D" parent="1:1" groups=["torch"]]
+position = Vec3(5.2, 3.8, -11.0)
+light_energy = 14.0
+omni_range = 10.0
+
+[node id="44:1" name="Pillar43" type="StaticBody3D" parent="1:1" groups=["ruins"]]
+position = Vec3(6.2, 3.8, -11.0)
+size = Vec3(1.1, 3.6, 1.1)
+
+[node id="45:1" name="WindPine44" type="StaticBody3D" parent="1:1" groups=["pine"]]
+position = Vec3(9.5, 4.5, -13.0)
+size = Vec3(0.55, 5.0, 0.55)
+
+[node id="46:1" name="WindPine45" type="StaticBody3D" parent="1:1" groups=["pine"]]
+position = Vec3(10.5, 4.5, -7.0)
+size = Vec3(0.55, 5.0, 0.55)
+
+[node id="47:1" name="WindPine46" type="StaticBody3D" parent="1:1" groups=["pine"]]
+position = Vec3(9.5, 4.5, -2.0)
+size = Vec3(0.55, 5.0, 0.55)
+
+[node id="48:1" name="WindPine47" type="StaticBody3D" parent="1:1" groups=["pine"]]
+position = Vec3(10.5, 4.5, 4.0)
+size = Vec3(0.55, 5.0, 0.55)
+
+[node id="49:1" name="WindPine48" type="StaticBody3D" parent="1:1" groups=["pine"]]
+position = Vec3(9.5, 4.5, 8.0)
+size = Vec3(0.55, 5.0, 0.55)

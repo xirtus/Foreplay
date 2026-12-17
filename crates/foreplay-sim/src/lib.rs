@@ -17,6 +17,7 @@ pub mod crafting;
 pub mod digest;
 pub mod events;
 pub mod fernbank_encounter;
+pub mod fluid_ecs;
 pub mod ids;
 pub mod inventory;
 pub mod large_battle;
@@ -53,6 +54,11 @@ pub use digest::{
 };
 pub use events::{
     BuildCmd, CraftCmd, InventoryCmd, ModifierCmd, SimEventQueue, SimOutcome, VitalsCmd,
+};
+pub use fluid_ecs::{
+    AvatarFluidFeedback, BuoyancyBodyComponent, FluidEcsClock, FluidEcsPhase, FluidEcsWorld,
+    FluidSurfaceResource, SwimmingActorComponent, SwimmingAvatarController, SwimmingMode,
+    advance_fluid_ecs_clock, step_fluid_buoyancy_system, step_fluid_swimming_system,
 };
 pub use ids::{
     BlueprintId, EffectId, ItemId, MeterId, RecipeId, StableEntityIndex, StableIdAllocator,

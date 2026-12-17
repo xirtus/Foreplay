@@ -62,6 +62,8 @@ pub struct CharacterBody3DController {
 }
 
 impl CharacterBody3DController {
+    const STAIR_SKIN: f32 = 0.001;
+
     /// Construct a new Godot 4 CharacterBody3D controller.
     #[must_use]
     pub fn new(id: NodeId, position: Vec3) -> Self {
@@ -172,6 +174,82 @@ impl CharacterBody3DController {
         false
     }
 
+    /// Mirrors CharacterVirtual::WalkStairs (Jolt/Physics/Character/CharacterVirtual.cpp).
+    /// Trial sweeps leave the ordinary slide and its contact telemetry intact on failure.
+    fn walk_stairs(
+        &self,
+        query: &r3d::QueryPipeline<'_>,
+        shape: &r3d::SharedShape,
+        start: Vec3,
+        remaining: Vec3,
+        wall: Vec3,
+    ) -> Option<(Vec3, Vec3)> {
+        let up = self.up_direction;
+        let forward = remaining - up * remaining.dot(up);
+        if forward.dot(wall) >= -1e-5 {
+            return None;
+        }
+
+        // Cast one displacement over [0, 1]. Separating initial floor/wall
+        // contacts must not abort the lift. Rapier returns normal1 in world space.
+        let sweep = |from: Vec3, motion: Vec3| {
+            query.cast_shape(
+                &r3d::Pose::from_translation(r3d::Vector::new(from.x, from.y, from.z)),
+                r3d::Vector::new(motion.x, motion.y, motion.z),
+                shape.as_ref(),
+                rapier3d::parry::query::ShapeCastOptions {
+                    max_time_of_impact: 1.0,
+                    stop_at_penetration: false,
+                    ..Default::default()
+                },
+            )
+        };
+        let mut lift = self.step_height;
+        if let Some((_, hit)) = sweep(start, up * lift) {
+            lift = lift * hit.time_of_impact - Self::STAIR_SKIN;
+            if lift <= Self::STAIR_SKIN {
+                return None;
+            }
+        }
+        let lifted = start + up * lift;
+        if sweep(lifted, forward).is_some() {
+            return None;
+        }
+
+        let across = lifted + forward;
+        let down = -up * lift;
+        let (support, landing) = sweep(across, down)?;
+        let drop = lift * landing.time_of_impact;
+        if lift - drop <= Self::STAIR_SKIN {
+            return None;
+        }
+        let n = landing.normal1;
+        let mut normal = Vec3::new(n.x, n.y, n.z);
+
+        // A rounded foot can hit a lip before its centre reaches the tread.
+        // Even a walkable edge normal can hide an over-height riser. Sweep
+        // to the contact's planar projection to check tread height without
+        // actually spending any extra movement.
+        if normal.dot(forward) < -0.001 * forward.length() {
+            let p = landing.witness1;
+            let delta = Vec3::new(p.x, p.y, p.z) - across;
+            let probe = delta - up * delta.dot(up);
+            if probe.dot(forward) <= 0.0 || sweep(across, probe).is_some() {
+                return None;
+            }
+            let (tread, hit) = sweep(across + probe, down)?;
+            let n = hit.normal1;
+            normal = Vec3::new(n.x, n.y, n.z);
+            if tread != support || lift * hit.time_of_impact > drop + Self::STAIR_SKIN {
+                return None;
+            }
+        }
+        if normal.dot(up) < self.floor_max_angle.cos() {
+            return None;
+        }
+        Some((across - up * (drop - Self::STAIR_SKIN).max(0.0), normal))
+    }
+
     /// Godot 4 `move_and_slide` over `RapierSpace3D`.
     pub fn move_and_slide(
         &mut self,
@@ -185,6 +263,12 @@ impl CharacterBody3DController {
 
         let initial_pos = self.position;
         let was_on_floor = self.on_floor;
+        // Use requested motion for jump detection. A wall projection can
+        // introduce a small upward component even on a vertical riser.
+        let walking_stairs = was_on_floor
+            && self.step_height > 0.0
+            && self.step_height.is_finite()
+            && self.velocity.dot(self.up_direction) <= 0.0;
         self.on_floor = false;
         self.on_wall = false;
         self.on_ceiling = false;
@@ -219,8 +303,14 @@ impl CharacterBody3DController {
                 r3d::QueryFilter::default().groups(groups),
             );
 
+            // Detect a wall even when the tick ends exactly at contact.
+            // Only the cast extends beyond the motion budget.
             let opt = rapier3d::parry::query::ShapeCastOptions {
-                max_time_of_impact: 1.0,
+                max_time_of_impact: if walking_stairs {
+                    1.0 + Self::STAIR_SKIN / motion_len
+                } else {
+                    1.0
+                },
                 stop_at_penetration: false,
                 ..Default::default()
             };
@@ -235,101 +325,93 @@ impl CharacterBody3DController {
                 let travel = motion * hit_toi;
                 let remainder = motion - travel;
 
-                // 2. Stair stepping auto-climb
-                let is_wall = hit_n.dot(self.up_direction) < cos_floor;
-                let mut stair_climbed = false;
-
-                if is_wall && self.step_height > 0.0 && was_on_floor {
-                    let lift_vec = self.up_direction * self.step_height;
-                    let lifted_pos = self.position + lift_vec;
-                    let lifted_shape_pos = r3d::Pose::from_translation(r3d::Vector::new(lifted_pos.x, lifted_pos.y, lifted_pos.z));
-                    let fwd_motion = remainder - self.up_direction * remainder.dot(self.up_direction);
-                    let fwd_len = fwd_motion.length();
-
-                    if fwd_len > 1e-4 {
-                        let fwd_hit = query.cast_shape(
-                            &lifted_shape_pos,
-                            r3d::Vector::new(fwd_motion.x, fwd_motion.y, fwd_motion.z),
-                            shape.as_ref(),
-                            opt,
-                        );
-
-                        let fwd_travel = if let Some((_, fwd_cast)) = fwd_hit {
-                            fwd_motion * (fwd_cast.time_of_impact.clamp(0.0, 1.0) - 0.001).max(0.0)
-                        } else {
-                            fwd_motion
-                        };
-
-                        let step_land_pos = lifted_pos + fwd_travel;
-                        let step_land_shape_pos = r3d::Pose::from_translation(r3d::Vector::new(step_land_pos.x, step_land_pos.y, step_land_pos.z));
-                        let down_vec = -self.up_direction * (self.step_height + 0.05);
-
-                        let down_hit = query.cast_shape(
-                            &step_land_shape_pos,
-                            r3d::Vector::new(down_vec.x, down_vec.y, down_vec.z),
-                            shape.as_ref(),
-                            opt,
-                        );
-
-                        if let Some((_, down_cast)) = down_hit {
-                            let step_floor_normal = Vec3::new(down_cast.normal1.x, down_cast.normal1.y, down_cast.normal1.z);
-                            if step_floor_normal.dot(self.up_direction) >= cos_floor {
-                                let down_travel = down_vec * down_cast.time_of_impact.clamp(0.0, 1.0);
-                                self.position = step_land_pos + down_travel + step_floor_normal * 0.001;
-                                self.on_floor = true;
-                                self.floor_normal = step_floor_normal;
-                                stair_climbed = true;
-                                remaining_velocity = fwd_motion / dt_seconds;
-                            }
-                        }
-                    }
+                // Back off along the contact normal by a fixed distance.
+                // A time fraction alone leaves very short ticks touching
+                // the riser, which can mask the floor on the next cast.
+                let safe_toi = if walking_stairs {
+                    let approach = (-hit_n.dot(motion)).max(1e-6);
+                    (cast_hit.time_of_impact - Self::STAIR_SKIN / approach).clamp(0.0, 1.0)
+                } else {
+                    (hit_toi - 0.001).max(0.0)
+                };
+                let unspent = if walking_stairs {
+                    motion * (1.0 - safe_toi)
+                } else {
+                    remainder
+                };
+                let dot_up = hit_n.dot(self.up_direction);
+                let riser = walking_stairs && dot_up.abs() < cos_floor;
+                if riser
+                    && let Some((position, normal)) = self.walk_stairs(
+                        &query,
+                        shape,
+                        self.position + motion * safe_toi,
+                        unspent,
+                        hit_n,
+                    )
+                {
+                    self.position = position;
+                    self.floor_normal = normal;
+                    self.on_floor = true;
+                    self.velocity -= self.up_direction * self.velocity.dot(self.up_direction);
+                    // The sweep already consumed this frame's remaining planar motion.
+                    break;
                 }
 
-                if !stair_climbed {
-                    let safe_toi = (hit_toi - 0.001).max(0.0);
-                    self.position += motion * safe_toi;
+                self.position += motion * safe_toi;
 
-                    let dot_up = hit_n.dot(self.up_direction);
-                    let angle = hit_n.angle_between(self.up_direction);
+                let angle = hit_n.angle_between(self.up_direction);
 
-                    if dot_up >= cos_floor {
-                        self.on_floor = true;
-                        self.floor_normal = hit_n;
-                    } else if dot_up <= -cos_floor {
-                        self.on_ceiling = true;
-                    } else {
-                        self.on_wall = true;
-                        self.wall_normal = hit_n;
-                    }
+                if dot_up >= cos_floor {
+                    self.on_floor = true;
+                    self.floor_normal = hit_n;
+                } else if dot_up <= -cos_floor {
+                    self.on_ceiling = true;
+                } else {
+                    self.on_wall = true;
+                    self.wall_normal = hit_n;
+                }
 
-                    self.slide_collisions.push(KinematicSlideCollision3D {
-                        collider_id,
-                        collider_handle: Some(ch),
-                        position: hit_pt,
-                        normal: hit_n,
-                        travel,
-                        remainder,
-                        angle,
-                        depth: motion_len * (1.0 - hit_toi),
-                    });
+                self.slide_collisions.push(KinematicSlideCollision3D {
+                    collider_id,
+                    collider_handle: Some(ch),
+                    position: hit_pt,
+                    normal: hit_n,
+                    travel,
+                    remainder,
+                    angle,
+                    depth: motion_len * (1.0 - hit_toi),
+                });
 
-                    // Tangent sliding projection
-                    let slide_motion = remainder - hit_n * remainder.dot(hit_n);
-                    remaining_velocity = if dt_seconds > 0.0 { slide_motion / dt_seconds } else { Vec3::ZERO };
+                // A rejected riser's rounded lip must not turn horizontal
+                // motion into a climb. Preserve its real normal in telemetry.
+                let slide_n = if riser {
+                    (hit_n - self.up_direction * dot_up).normalize_or_zero()
+                } else {
+                    hit_n
+                };
+                let slide_motion = unspent - slide_n * unspent.dot(slide_n);
+                remaining_velocity = if dt_seconds > 0.0 {
+                    slide_motion / dt_seconds
+                } else {
+                    Vec3::ZERO
+                };
 
-                    self.velocity -= hit_n * self.velocity.dot(hit_n);
+                self.velocity -= slide_n * self.velocity.dot(slide_n);
 
-                    // Floor stop on slope
-                    if self.floor_stop_on_slope && self.on_floor && self.velocity.dot(self.up_direction) < 0.0 {
-                        self.velocity -= self.up_direction * self.velocity.dot(self.up_direction);
-                    }
+                // Floor stop on slope
+                if self.floor_stop_on_slope
+                    && self.on_floor
+                    && self.velocity.dot(self.up_direction) < 0.0
+                {
+                    self.velocity -= self.up_direction * self.velocity.dot(self.up_direction);
+                }
 
-                    // Constant speed on slope
-                    if self.floor_constant_speed && self.on_floor && target_speed > 1e-4 {
-                        let cur_speed = self.velocity.length();
-                        if cur_speed > 1e-4 {
-                            self.velocity = (self.velocity / cur_speed) * target_speed;
-                        }
+                // Constant speed on slope
+                if self.floor_constant_speed && self.on_floor && target_speed > 1e-4 {
+                    let cur_speed = self.velocity.length();
+                    if cur_speed > 1e-4 {
+                        self.velocity = (self.velocity / cur_speed) * target_speed;
                     }
                 }
             } else {
@@ -339,7 +421,11 @@ impl CharacterBody3DController {
         }
 
         // 3. Floor snapping
-        if was_on_floor && !self.on_floor && self.velocity.dot(self.up_direction) <= 0.0 && self.floor_snap_length > 0.0 {
+        if was_on_floor
+            && !self.on_floor
+            && (walking_stairs || self.velocity.dot(self.up_direction) <= 0.0)
+            && self.floor_snap_length > 0.0
+        {
             self.apply_floor_snap(space, shape);
         }
 
@@ -681,42 +767,194 @@ mod tests {
         assert!(controller.get_wall_normal().x < 0.0);
     }
 
-    #[test]
-    fn character_body_3d_stair_stepping_auto_climb() {
+    // Fixture in local walking coordinates: ground at 0, front edge at X=2.
+    fn stair_scene(
+        height: f32,
+        ceiling: Option<f32>,
+        rotation: Quat,
+    ) -> (RapierSpace3D, CharacterBody3DController, r3d::SharedShape) {
         let mut space = RapierSpace3D::new();
-
-        // Ground slab at Y = 0
-        let ground_id = NodeId::new(2020, 1).unwrap();
-        space.add_rigid_body(ground_id, &RigidBodyConfig3D {
-            body_type: BodyType::Fixed,
-            position: Vec3::ZERO,
-            ..Default::default()
-        });
-        space.add_collider(ground_id, ShapeConfig3D::Cuboid { half_extents: Vec3::new(10.0, 0.1, 10.0) }, 0.0, 0.0, 1, 1);
-
-        // Stair step of height 0.3m (top at Y = 0.4)
-        let step_id = NodeId::new(2021, 1).unwrap();
-        space.add_rigid_body(step_id, &RigidBodyConfig3D {
-            body_type: BodyType::Fixed,
-            position: Vec3::new(3.0, 0.25, 0.0),
-            ..Default::default()
-        });
-        space.add_collider(step_id, ShapeConfig3D::Cuboid { half_extents: Vec3::new(1.0, 0.15, 2.0) }, 0.0, 0.0, 1, 1);
-
-        let char_id = NodeId::new(2022, 1).unwrap();
-        let mut controller = CharacterBody3DController::new(char_id, Vec3::new(1.5, 0.6, 0.0));
-        controller.step_height = 0.35; // Capable of stepping over 0.3m step
-        controller.on_floor = true;
-        let char_shape = r3d::SharedShape::capsule_y(0.25, 0.25);
-
-        for _ in 0..10 {
-            controller.velocity = Vec3::new(3.0, 0.0, 0.0);
-            controller.move_and_slide(0.05, &space, &char_shape);
+        let mut slab = |id, position, half_extents| {
+            let id = NodeId::new(id, 1).unwrap();
+            space.add_rigid_body(
+                id,
+                &RigidBodyConfig3D {
+                    body_type: BodyType::Fixed,
+                    position: rotation * position,
+                    rotation,
+                    ..Default::default()
+                },
+            );
+            space.add_collider(id, ShapeConfig3D::Cuboid { half_extents }, 0.0, 0.0, 1, 1);
+        };
+        slab(2020, Vec3::new(0.0, -0.1, 0.0), Vec3::new(10.0, 0.1, 10.0));
+        slab(
+            2021,
+            Vec3::new(3.0, height * 0.5, 0.0),
+            Vec3::new(1.0, height * 0.5, 2.0),
+        );
+        if let Some(y) = ceiling {
+            slab(
+                2023,
+                Vec3::new(2.0, y + 0.05, 0.0),
+                Vec3::new(2.0, 0.05, 2.0),
+            );
         }
 
-        assert!(controller.position.x > 2.2, "controller should have stepped onto/over the step: x = {}", controller.position.x);
-        assert!(controller.position.y >= 0.85, "controller should be on top of step: y = {}", controller.position.y);
-        assert!(controller.is_on_floor());
+        let mut body = CharacterBody3DController::new(
+            NodeId::new(2022, 1).unwrap(),
+            rotation * Vec3::new(1.5, 0.51, 0.0),
+        );
+        body.up_direction = rotation * Vec3::Y;
+        body.step_height = 0.35;
+        let axis = r3d::Vector::new(
+            body.up_direction.x,
+            body.up_direction.y,
+            body.up_direction.z,
+        );
+        let shape = r3d::SharedShape::capsule(-axis * 0.25, axis * 0.25, 0.25);
+        assert!(body.apply_floor_snap(&space, &shape));
+        (space, body, shape)
+    }
+
+    #[test]
+    fn character_body_3d_stair_stepping_auto_climb() {
+        for (ticks, dt) in [(10, 0.05), (20, 1.0 / 60.0)] {
+            let (space, mut body, shape) = stair_scene(0.3, None, Quat::IDENTITY);
+            for _ in 0..ticks {
+                let start = body.position;
+                body.velocity = Vec3::X * 3.0;
+                body.move_and_slide(dt, &space, &shape);
+                assert!(body.is_on_floor(), "lost support at {:?}", body.position);
+                assert!(body.get_floor_normal().y >= body.floor_max_angle.cos());
+                assert!(body.position.x - start.x <= 3.0 * dt + 1e-4);
+                assert!(body.position.y - start.y <= body.step_height + 1e-4);
+            }
+            assert!(
+                body.position.x > 2.2,
+                "failed to advance: {:?}",
+                body.position
+            );
+            assert!((body.position.y - 0.8).abs() < 0.003);
+        }
+    }
+
+    #[test]
+    fn character_body_3d_stair_consumes_oblique_motion_once() {
+        for angle in [0.0, 0.55] {
+            let rotation = Quat::from_rotation_y(angle);
+            let (space, mut body, shape) = stair_scene(0.3, None, rotation);
+            let start = body.position;
+            body.velocity = rotation * Vec3::new(3.0, 0.0, 1.0);
+            let velocity = body.velocity;
+            body.move_and_slide(0.2, &space, &shape);
+            let end = rotation.inverse() * body.position;
+            assert!((end - Vec3::new(2.1, 0.8, 0.2)).length() < 0.003, "{end:?}");
+            assert!(body.is_on_floor() && !body.is_on_wall());
+            assert!(body.get_floor_normal().y > 0.99);
+            assert_eq!(body.velocity, velocity);
+            assert_eq!(body.get_real_velocity(), (body.position - start) / 0.2);
+        }
+    }
+
+    #[test]
+    fn character_body_3d_stair_blocked_lift_or_tall_step_keeps_wall_slide() {
+        for (height, ceiling) in [(0.3, Some(1.15)), (0.36, None), (0.8, None)] {
+            let (space, mut body, shape) = stair_scene(height, ceiling, Quat::IDENTITY);
+            body.velocity = Vec3::new(3.0, 0.0, 1.0);
+            body.move_and_slide(0.2, &space, &shape);
+            assert!(body.is_on_wall() && body.is_on_floor(), "{body:?}");
+            assert!(!body.is_on_ceiling());
+            assert!((body.position - Vec3::new(1.75, 0.5, 0.2)).length() < 0.004);
+            let wall = body.get_slide_collision(0).unwrap();
+            assert_eq!(wall.collider_id, NodeId::new(2021, 1));
+            assert!(wall.normal.x < -0.99);
+            assert!((body.velocity - Vec3::Z).length() < 0.003);
+        }
+    }
+
+    #[test]
+    fn character_body_3d_stair_cannot_ratchet_up_a_tall_riser() {
+        for height in [0.36, 0.4, 0.8] {
+            for offset in [0.0, 0.05, 0.1, 0.15, 0.2] {
+                let (space, mut body, shape) = stair_scene(height, None, Quat::IDENTITY);
+                body.position.x += offset;
+                for _ in 0..10 {
+                    body.velocity = Vec3::X * 3.0;
+                    body.move_and_slide(0.05, &space, &shape);
+                    assert!(body.position.y < 0.505, "{height}, {offset}: {body:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn character_body_3d_stair_blocked_lip_keeps_support_across_ticks() {
+        // The first step touches the rounded foot below its centre. The
+        // second puts the front face exactly five 60 Hz ticks away.
+        for (height, ceiling) in [(0.2, 1.19), (0.3, 1.12)] {
+            let (space, base, shape) = stair_scene(height, Some(ceiling), Quat::IDENTITY);
+            for (hz, side) in [(30, 1.5), (60, 0.0), (120, 0.35)] {
+                let mut body = base.clone();
+                for _ in 0..hz / 2 {
+                    body.velocity = Vec3::new(3.0, 0.0, side);
+                    body.move_and_slide(1.0 / hz as f32, &space, &shape);
+                    assert!(body.is_on_floor(), "{height} at {hz} Hz: {body:?}");
+                    assert!((body.position.y - 0.5).abs() < 0.003);
+                    assert!(body.position.x < 1.76);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn character_body_3d_stair_diagonal_gravity_at_height_limit() {
+        let (space, mut body, shape) = stair_scene(0.35, None, Quat::IDENTITY);
+        for _ in 0..30 {
+            let start = body.position;
+            body.velocity = Vec3::new(3.0, -9.81 / 60.0, 1.5);
+            body.move_and_slide(1.0 / 60.0, &space, &shape);
+            assert!(body.is_on_floor());
+            assert!(body.position.x - start.x <= 0.0501);
+            let dx = (2.0 - body.position.x).max(0.0);
+            let dy = (body.position.y - 0.25 - body.step_height).max(0.0);
+            assert!(dx.hypot(dy) >= 0.2499, "capsule penetrated the step");
+        }
+        assert!(body.position.x > 2.5 && (body.position.y - 0.85).abs() < 0.003);
+    }
+
+    #[test]
+    fn character_body_3d_stair_respects_custom_up_and_available_clearance() {
+        let rotation = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+        let (space, mut body, shape) = stair_scene(0.3, Some(1.32), rotation);
+        body.velocity = rotation * Vec3::new(3.0, -0.1, 0.0);
+        body.move_and_slide(0.2, &space, &shape);
+        let end = rotation.inverse() * body.position;
+        assert!(
+            (end - Vec3::new(2.1, 0.8, 0.0)).length() < 0.004,
+            "{body:?}"
+        );
+        assert!(body.is_on_floor());
+        assert!(body.get_floor_normal().dot(body.up_direction) > 0.99);
+        assert!(body.velocity.dot(body.up_direction).abs() < 1e-4);
+    }
+
+    #[test]
+    fn character_body_3d_stair_requires_grounded_approach_and_raised_support() {
+        let (space, body, shape) = stair_scene(0.3, None, Quat::IDENTITY);
+        for (grounded, velocity) in [
+            (false, Vec3::X * 3.0),
+            (true, Vec3::new(3.0, 0.1, 0.0)),
+            // A long sweep clears the entire obstacle but lands at ground level.
+            (true, Vec3::X * 15.0),
+        ] {
+            let mut trial = body.clone();
+            trial.on_floor = grounded;
+            trial.velocity = velocity;
+            trial.move_and_slide(0.2, &space, &shape);
+            assert!(trial.is_on_wall());
+            assert!(trial.position.x <= 1.751 && trial.position.y < 0.53);
+        }
     }
 
     #[test]

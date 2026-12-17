@@ -3,6 +3,9 @@
 
 pub mod gamepad_gilrs;
 pub mod input_map;
+pub mod ring_transport;
+pub mod save_slot;
+pub mod sexos_runtime;
 
 pub use gamepad_gilrs::{
     from_winit_keycode, from_winit_mouse_button, map_gilrs_axis, map_gilrs_button,
@@ -11,6 +14,17 @@ pub use gamepad_gilrs::{
 pub use input_map::{
     ActionConfig, GamepadAxisId, GamepadButtonId, InputEvent, InputMap, InputServer, InputTrigger,
     KeyCodeId, MouseButtonId,
+};
+pub use ring_transport::{
+    DoorbellSubmitReceipt, HostSatinDoorbell, PacketRingStats, PacketSlot, PreallocatedPacketRing,
+    SatinDoorbellTransport, ZeroCopyPacketRing, PACKET_RING_SLOT_BYTES,
+};
+pub use sexos_runtime::{
+    CoreAssignment, CorePinningPlan, CoreRole, DirectStorageError, DirectStorageLendTransport,
+    DirectStorageOp, DirectStorageTransferReceipt, DirectStorageTransferRequest, HidSample,
+    HostDirectStorageLend, PdxChannelStats, PdxDomain, PdxMessage, PdxPartnerChannel, PdxReceipt,
+    UsermodeHidRing, GPUDIRECT_PAGE_BYTES, POSIX_IPC_HANDOFF_LATENCY_NS,
+    SEXOS_PDX_HANDOFF_LATENCY_NS, SEXOS_SYSCALL_GPUDIRECT_LEND,
 };
 
 /// Target execution host detected or configured at compile/boot time.

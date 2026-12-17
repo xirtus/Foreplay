@@ -1,0 +1,84 @@
+{
+  "schema": "foreplay.skate_world_themes/0.2",
+  "skater_roster": [
+    {
+      "id": "andreas",
+      "display_name": "Andreas (graphene.movie)",
+      "rig_path": "/Users/xmacbookm5/Projects/Meshy_AI_Andreas_Xirtus_Rigged_20261111_animated_mixamo_All_animation.glb",
+      "skeleton_joints": 24,
+      "stance_default": "Regular"
+    },
+    {
+      "id": "ian_crossland",
+      "display_name": "Ian Crossland",
+      "source_project": "/Users/xmacbookm5/Projects/crossland",
+      "skeleton_joints": 24,
+      "stance_default": "Goofy"
+    },
+    {
+      "id": "suprasurfer_roster",
+      "display_name": "Suprasurfer Character Pack",
+      "source_project": "/Users/xmacbookm5/Projects/suprasurfer",
+      "skeleton_joints": 24,
+      "stance_default": "Regular"
+    }
+  ],
+  "worlds": [
+    {
+      "id": "havana_1960s",
+      "name": "1960s Havana, Cuba",
+      "archetype": "street_plaza_downtown",
+      "atmosphere": "Warm Caribbean late-afternoon golden sun, salt breeze, revolutionary plaza murals, vintage 1950s/60s classic cars parked as gap obstacles",
+      "primary_surfaces": ["CoralStone", "Marble", "AsphaltSmooth", "MetalRail"],
+      "sky_preset": { "sun_elevation_deg": 24.0, "haze": 0.22, "ambient_tint": [1.0, 0.88, 0.72] },
+      "signature_spots": [
+        "Malecon Coral-Stone Seawall Ledge Run",
+        "Colonial Arcade Stair & Hubba Plaza",
+        "Vintage Bel-Air Alleyway Gap",
+        "Marble Fountain Manual Pad"
+      ]
+    },
+    {
+      "id": "ancient_krakatoa",
+      "name": "Ancient Mid-Erupting Krakatoa",
+      "archetype": "waterfront_volcanic_coast",
+      "atmosphere": "Dramatic volcanic eruption plume on the horizon, glowing obsidian basalt ledges, steaming coastal bowls, drifting embers, and crashing tropical ocean spray",
+      "primary_surfaces": ["Granite", "CoralStone", "MetalRail"],
+      "sky_preset": { "sun_elevation_deg": 12.0, "haze": 0.58, "ambient_tint": [1.0, 0.52, 0.32] },
+      "signature_spots": [
+        "Obsidian Basalt Sea-Cliff Quarterpipe",
+        "Caldera Rim Glowing Ash Spine Transfer",
+        "Steaming Lava-Channel Rail Grind",
+        "Black-Sand Volcanic Tidal Bowl"
+      ]
+    },
+    {
+      "id": "atlantis_aliens_egypt",
+      "name": "Ancient Aliens Atlantis-Egypt",
+      "archetype": "modern_architectural_sky_gardens",
+      "atmosphere": "Hovering flying saucers levitating glowing pyramid blocks overhead, Nile river canals & futuristic crystal aqueducts, lush tropical palm oases, and stepped limestone/gold sky-terraces",
+      "primary_surfaces": ["Marble", "CoralStone", "MetalRail"],
+      "sky_preset": { "sun_elevation_deg": 42.0, "haze": 0.18, "ambient_tint": [0.95, 0.92, 0.78] },
+      "signature_spots": [
+        "Saucer Tractor-Beam Pyramid Bank-to-Bank",
+        "Nile Crystal Aqueduct Endless Grind",
+        "Atlantis Hanging Palm Sky-Garden Bowl",
+        "Golden Obelisk Stepped Plaza Hubbas"
+      ]
+    },
+    {
+      "id": "ancient_athens_hills",
+      "name": "Ancient Athens (San Francisco-Scale Hills)",
+      "archetype": "hillbomb_acropolis_bowls",
+      "atmosphere": "Steep marble hill-bombs plunging from the Acropolis down San Francisco-grade slopes past Doric colonnades, sunlit Aegean vistas, olive terraces, and carved stone amphitheater bowls",
+      "primary_surfaces": ["Marble", "Granite", "Brick", "MetalRail"],
+      "sky_preset": { "sun_elevation_deg": 38.0, "haze": 0.14, "ambient_tint": [0.92, 0.96, 1.0] },
+      "signature_spots": [
+        "Acropolis Lombard-Grade Marble Hill-Bomb",
+        "Parthenon Colonnade 14-Stair Handrail",
+        "Dionysus Stone Amphitheater Mega-Bowl",
+        "Agora Olive-Terrace Tech Ledge Line"
+      ]
+    }
+  ]
+}

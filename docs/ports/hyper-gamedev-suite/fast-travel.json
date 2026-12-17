@@ -1,0 +1,12 @@
+{
+  "bytes": 17629408,
+  "destinations": 13,
+  "icons": 13,
+  "local_sha256": "c5c9e2825e6fbd53d34a8f655179c349744c139c4c16d2c262b1093b36a055a6",
+  "map_pixels": [
+    2048,
+    2048
+  ],
+  "resolved_imports": 13,
+  "schema": "foreplay.hyper_travel/1"
+}

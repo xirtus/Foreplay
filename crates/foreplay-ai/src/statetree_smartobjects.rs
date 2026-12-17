@@ -1,0 +1,3159 @@
+//! Clean-room UE 5.9 `StateTree`, `SmartObjects`, and `ZoneGraph` AI architecture.
+//!
+//! Upgrades Unreal Engine 5.9's modern AI stack (`StateTree`, `SmartObjects`, `ZoneGraph`,
+//! `MassAI`, `MassCrowd`) into deterministic, rollback-ready Rust / Bevy `0.20` ECS primitives:
+//! - [`StateTreeAsset`] & [`StateTreeInstance`]: Hierarchical HFSM + BT + Utility hybrid with
+//!   transactional selection, event/tick/completion/failure triggers, delayed transitions, and
+//!   exact shared-ancestor path diffing (`exited_states` bottom-up, `entered_states` top-down).
+//! - [`SmartObjectRegistry`]: World affordance registry (`SmartObjectDef`, `SmartObjectSlot`,
+//!   `SlotClaimHandle`) with typed slots, local entry transforms, tag merging/filtering,
+//!   single-call atomic `find_and_claim_slot`, monotonic claim generations, tick-based
+//!   reservation expiry, interruption release, and `use_slot` completion.
+//! - [`ZoneGraphTopology`]: Multi-lane 3D road & pedestrian network (`ZoneLane`, `ZoneLaneLink`,
+//!   `LaneLinkKind`) supporting directed passing-lane queries (`find_adjacent_passing_lane`),
+//!   lane closure gating, and consistent admissible A\* routing (`route_lanes`) including
+//!   mid-route lane changes.
+//!
+//! Licensed under `MPL-2.0` as part of the Foreplay runtime substrate.
+
+use std::cmp::{Ordering, Reverse};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
+
+use bevy_ecs::prelude::{Component, Resource};
+use bevy_math::{Quat, Vec3};
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::blackboard::{Blackboard, EntityId};
+use crate::htn::{WorldCondition, WorldEffect};
+use crate::serde_math;
+use crate::utility::Consideration;
+
+mod quat_serde {
+    use bevy_math::Quat;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub(crate) fn serialize<S: Serializer>(q: &Quat, serializer: S) -> Result<S::Ok, S::Error> {
+        [q.x, q.y, q.z, q.w].serialize(serializer)
+    }
+
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Quat, D::Error> {
+        let [x, y, z, w] = <[f32; 4]>::deserialize(deserializer)?;
+        Ok(Quat::from_xyzw(x, y, z, w))
+    }
+}
+
+mod vec3_vec_serde {
+    use bevy_math::Vec3;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub(crate) fn serialize<S: Serializer>(v: &[Vec3], serializer: S) -> Result<S::Ok, S::Error> {
+        let triples: Vec<[f32; 3]> = v.iter().map(|p| [p.x, p.y, p.z]).collect();
+        triples.serialize(serializer)
+    }
+
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<Vec3>, D::Error> {
+        let triples = Vec::<[f32; 3]>::deserialize(deserializer)?;
+        Ok(triples
+            .into_iter()
+            .map(|[x, y, z]| Vec3::new(x, y, z))
+            .collect())
+    }
+}
+
+// ============================================================================
+// 1. StateTree (HFSM + BT + Utility Hybrid)
+// ============================================================================
+
+/// Index-based handle identifying a [`StateNode`] inside a [`StateTreeAsset`].
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+pub struct StateNodeId(pub usize);
+
+impl From<usize> for StateNodeId {
+    fn from(value: usize) -> Self {
+        Self(value)
+    }
+}
+
+/// Child-selection strategy when entering a composite [`StateNode`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SelectionBehavior {
+    /// Selects the first enabled child in declaration order whose prerequisites pass.
+    #[default]
+    FirstValid,
+    /// Scores enabled valid children via utility considerations and picks the highest.
+    HighestUtility,
+}
+
+/// Event/condition trigger that fires a [`StateTransition`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum StateTransitionTrigger {
+    /// Fires when the owning state completes (`Succeeded` or `Failed`).
+    OnStateCompleted,
+    /// Fires specifically when the owning state completes with `Failed`.
+    OnStateFailed,
+    /// Fires when a matching event tag is present in the instance event queue.
+    OnEvent(String),
+    /// Evaluated every simulation tick while the owning state is active.
+    OnTickCondition,
+}
+
+/// Priority ordering when multiple transitions fire in the same tick.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+pub enum TransitionPriority {
+    Low = 1,
+    #[default]
+    Normal = 2,
+    Medium = 3,
+    High = 4,
+    Critical = 5,
+}
+
+/// Destination of a [`StateTransition`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum StateTarget {
+    /// Transition to a specific state node (validating ancestor prerequisites).
+    State(StateNodeId),
+    /// Complete the entire StateTree execution with [`StateRunStatus::Succeeded`].
+    TreeSucceeded,
+    /// Complete the entire StateTree execution with [`StateRunStatus::Failed`].
+    TreeFailed,
+    /// Re-run selection starting from the asset's root state.
+    RestartRoot,
+}
+
+/// Runtime status of a [`StateTreeInstance`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum StateRunStatus {
+    #[default]
+    Running,
+    Succeeded,
+    Failed,
+    Stopped,
+}
+
+/// Declarative transition edge attached to a [`StateNode`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StateTransition {
+    pub trigger: StateTransitionTrigger,
+    pub conditions: Vec<WorldCondition>,
+    pub target: StateTarget,
+    pub priority: TransitionPriority,
+    /// Optional delay in simulation ticks after trigger+conditions first match.
+    pub delay_ticks: u32,
+    /// Consumes the matching queued event when this transition is selected.
+    pub consume_event: bool,
+    /// Forces re-entry of `target` even if it is already an active ancestor.
+    pub reselect_target_as_new: bool,
+    pub enabled: bool,
+}
+
+impl StateTransition {
+    /// Creates an enabled transition targeting `target_state` at `Normal` priority.
+    pub fn to_state(trigger: StateTransitionTrigger, target_state: StateNodeId) -> Self {
+        Self {
+            trigger,
+            conditions: Vec::new(),
+            target: StateTarget::State(target_state),
+            priority: TransitionPriority::Normal,
+            delay_ticks: 0,
+            consume_event: true,
+            reselect_target_as_new: false,
+            enabled: true,
+        }
+    }
+
+    /// Creates an enabled transition completing the tree (`TreeSucceeded` or `TreeFailed`).
+    pub fn to_outcome(trigger: StateTransitionTrigger, succeeded: bool) -> Self {
+        Self {
+            trigger,
+            conditions: Vec::new(),
+            target: if succeeded {
+                StateTarget::TreeSucceeded
+            } else {
+                StateTarget::TreeFailed
+            },
+            priority: TransitionPriority::Normal,
+            delay_ticks: 0,
+            consume_event: true,
+            reselect_target_as_new: false,
+            enabled: true,
+        }
+    }
+
+    /// Attaches a blackboard condition to this transition.
+    pub fn with_condition(mut self, condition: WorldCondition) -> Self {
+        self.conditions.push(condition);
+        self
+    }
+
+    /// Sets transition priority.
+    pub fn with_priority(mut self, priority: TransitionPriority) -> Self {
+        self.priority = priority;
+        self
+    }
+
+    /// Sets optional delay ticks before firing.
+    pub fn with_delay_ticks(mut self, delay_ticks: u32) -> Self {
+        self.delay_ticks = delay_ticks;
+        self
+    }
+
+    /// Controls whether the target state should be exited/re-entered if already active.
+    pub fn with_reselect_target_as_new(mut self, reselect: bool) -> Self {
+        self.reselect_target_as_new = reselect;
+        self
+    }
+}
+
+/// Single node inside a [`StateTreeAsset`] hierarchy.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StateNode {
+    pub id: StateNodeId,
+    pub name: String,
+    pub parent: Option<StateNodeId>,
+    pub children: Vec<StateNodeId>,
+    pub selection_behavior: SelectionBehavior,
+    pub enter_conditions: Vec<WorldCondition>,
+    pub considerations: Vec<Consideration>,
+    pub utility_weight: f64,
+    pub transitions: Vec<StateTransition>,
+    pub on_enter_effects: Vec<WorldEffect>,
+    pub on_exit_effects: Vec<WorldEffect>,
+    /// Optional automatic success completion after running `N` ticks.
+    pub auto_complete_ticks: Option<u32>,
+    pub enabled: bool,
+}
+
+impl StateNode {
+    /// Creates a new enabled state node.
+    pub fn new(id: StateNodeId, name: impl Into<String>, parent: Option<StateNodeId>) -> Self {
+        Self {
+            id,
+            name: name.into(),
+            parent,
+            children: Vec::new(),
+            selection_behavior: SelectionBehavior::FirstValid,
+            enter_conditions: Vec::new(),
+            considerations: Vec::new(),
+            utility_weight: 1.0,
+            transitions: Vec::new(),
+            on_enter_effects: Vec::new(),
+            on_exit_effects: Vec::new(),
+            auto_complete_ticks: None,
+            enabled: true,
+        }
+    }
+
+    pub fn enter_conditions_met(&self, blackboard: &Blackboard) -> bool {
+        self.enabled && self.enter_conditions.iter().all(|c| c.evaluate(blackboard))
+    }
+
+    /// Evaluates the utility score for [`SelectionBehavior::HighestUtility`].
+    pub fn evaluate_utility(&self, blackboard: &Blackboard) -> f64 {
+        let base = if self.utility_weight.is_finite() {
+            self.utility_weight.max(0.0)
+        } else {
+            0.0
+        };
+        if self.considerations.is_empty() {
+            return base;
+        }
+        let mut product = 1.0;
+        for c in &self.considerations {
+            let v = c.evaluate(blackboard).clamp(0.0, 1.0);
+            if v <= 0.0 {
+                return 0.0;
+            }
+            product *= v;
+        }
+        let count = self.considerations.len() as f64;
+        let mod_factor = 1.0 - (1.0 / count);
+        let makeup = (1.0 - product) * mod_factor;
+        let compensated = product + makeup * product;
+        (base * compensated).max(0.0)
+    }
+}
+
+/// Errors produced when building, validating, or stepping a StateTree.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum StateTreeError {
+    #[error("state node {0:?} does not exist in StateTreeAsset")]
+    UnknownState(StateNodeId),
+    #[error("state tree cycle or invalid parent chain detected at {0:?}")]
+    InvalidHierarchy(StateNodeId),
+    #[error("failed to select any valid initial state from root {0:?}")]
+    NoValidEntryState(StateNodeId),
+}
+
+/// Immutable compiled-style StateTree asset shared across any number of NPCs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StateTreeAsset {
+    pub name: String,
+    pub root: StateNodeId,
+    pub nodes: Vec<StateNode>,
+}
+
+impl StateTreeAsset {
+    /// Creates a new [`StateTreeAsset`] with a root node at index `0`.
+    pub fn new(name: impl Into<String>, root_name: impl Into<String>) -> Self {
+        let root_id = StateNodeId(0);
+        let root_node = StateNode::new(root_id, root_name, None);
+        Self {
+            name: name.into(),
+            root: root_id,
+            nodes: vec![root_node],
+        }
+    }
+
+    /// Appends a child node under `parent` and returns its [`StateNodeId`].
+    pub fn add_child(
+        &mut self,
+        parent: StateNodeId,
+        name: impl Into<String>,
+    ) -> Result<StateNodeId, StateTreeError> {
+        if parent.0 >= self.nodes.len() {
+            return Err(StateTreeError::UnknownState(parent));
+        }
+        let id = StateNodeId(self.nodes.len());
+        let node = StateNode::new(id, name, Some(parent));
+        self.nodes.push(node);
+        self.nodes[parent.0].children.push(id);
+        Ok(id)
+    }
+
+    /// Returns a reference to node `id`.
+    pub fn node(&self, id: StateNodeId) -> Option<&StateNode> {
+        self.nodes.get(id.0)
+    }
+
+    /// Returns a mutable reference to node `id`.
+    pub fn node_mut(&mut self, id: StateNodeId) -> Option<&mut StateNode> {
+        self.nodes.get_mut(id.0)
+    }
+
+    /// Finds the first state node matching `name`.
+    pub fn find_by_name(&self, name: &str) -> Option<StateNodeId> {
+        self.nodes.iter().find(|n| n.name == name).map(|n| n.id)
+    }
+
+    /// Validates parent/child links and cycle-freedom.
+    pub fn validate(&self) -> Result<(), StateTreeError> {
+        if self.root.0 >= self.nodes.len() {
+            return Err(StateTreeError::UnknownState(self.root));
+        }
+        for (idx, node) in self.nodes.iter().enumerate() {
+            if node.id.0 != idx {
+                return Err(StateTreeError::InvalidHierarchy(node.id));
+            }
+            if let Some(parent) = node.parent
+                && (parent.0 >= self.nodes.len() || parent == node.id)
+            {
+                return Err(StateTreeError::InvalidHierarchy(node.id));
+            }
+            for &child in &node.children {
+                let child_node = self
+                    .nodes
+                    .get(child.0)
+                    .ok_or(StateTreeError::UnknownState(child))?;
+                if child_node.parent != Some(node.id) {
+                    return Err(StateTreeError::InvalidHierarchy(child));
+                }
+            }
+            // Cycle guard along parent chain
+            let mut cursor = node.parent;
+            let mut steps = 0usize;
+            while let Some(p) = cursor {
+                steps += 1;
+                if steps > self.nodes.len() {
+                    return Err(StateTreeError::InvalidHierarchy(node.id));
+                }
+                cursor = self
+                    .nodes
+                    .get(p.0)
+                    .ok_or(StateTreeError::UnknownState(p))?
+                    .parent;
+            }
+        }
+        Ok(())
+    }
+
+    /// Selects a complete path from `root` passing through `target` down to a leaf.
+    fn select_path_through(
+        &self,
+        target: StateNodeId,
+        blackboard: &Blackboard,
+    ) -> Option<Vec<StateNodeId>> {
+        let mut prefix = Vec::new();
+        let mut cursor = Some(target);
+        let mut guard = 0usize;
+        while let Some(id) = cursor {
+            guard += 1;
+            if guard > self.nodes.len() {
+                return None;
+            }
+            let node = self.node(id)?;
+            if !node.enter_conditions_met(blackboard) {
+                return None;
+            }
+            prefix.push(id);
+            if id == self.root {
+                break;
+            }
+            cursor = node.parent;
+        }
+        if prefix.last().copied() != Some(self.root) {
+            return None;
+        }
+        prefix.reverse();
+
+        let mut full_path = prefix;
+        self.descend_selection(target, blackboard, &mut full_path)?;
+        Some(full_path)
+    }
+
+    fn descend_selection(
+        &self,
+        current: StateNodeId,
+        blackboard: &Blackboard,
+        out_path: &mut Vec<StateNodeId>,
+    ) -> Option<()> {
+        let node = self.node(current)?;
+        if node.children.is_empty() {
+            return Some(());
+        }
+
+        match node.selection_behavior {
+            SelectionBehavior::FirstValid => {
+                for &child_id in &node.children {
+                    let child = self.node(child_id)?;
+                    if !child.enter_conditions_met(blackboard) {
+                        continue;
+                    }
+                    let saved_len = out_path.len();
+                    out_path.push(child_id);
+                    if self
+                        .descend_selection(child_id, blackboard, out_path)
+                        .is_some()
+                    {
+                        return Some(());
+                    }
+                    out_path.truncate(saved_len);
+                }
+                None
+            }
+            SelectionBehavior::HighestUtility => {
+                let mut candidates: Vec<(usize, StateNodeId, f64)> = node
+                    .children
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(order, &child_id)| {
+                        let child = self.node(child_id)?;
+                        if !child.enter_conditions_met(blackboard) {
+                            return None;
+                        }
+                        let score = child.evaluate_utility(blackboard);
+                        Some((order, child_id, score))
+                    })
+                    .collect();
+
+                candidates.sort_by(|a, b| {
+                    b.2.partial_cmp(&a.2)
+                        .unwrap_or(Ordering::Equal)
+                        .then_with(|| a.0.cmp(&b.0))
+                });
+
+                for (_, child_id, _) in candidates {
+                    let saved_len = out_path.len();
+                    out_path.push(child_id);
+                    if self
+                        .descend_selection(child_id, blackboard, out_path)
+                        .is_some()
+                    {
+                        return Some(());
+                    }
+                    out_path.truncate(saved_len);
+                }
+                None
+            }
+        }
+    }
+}
+
+/// Queued event delivered to a [`StateTreeInstance`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StateTreeEvent {
+    pub tag: String,
+    pub origin: Option<String>,
+}
+
+/// Armed delayed transition waiting for `remaining_ticks == 0`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingDelayedTransition {
+    pub source_state: StateNodeId,
+    pub transition_index: usize,
+    pub remaining_ticks: u32,
+    pub event_tag: Option<String>,
+}
+
+/// Summary returned by [`StateTreeInstance::start`], [`StateTreeInstance::step_tick`], and [`StateTreeInstance::stop`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StateTreeStepOutput {
+    /// States exited during this step in strict bottom-up (leaf-to-ancestor) order.
+    pub exited_states: Vec<StateNodeId>,
+    /// States entered during this step in strict top-down (ancestor-to-leaf) order.
+    pub entered_states: Vec<StateNodeId>,
+    /// Shared active ancestors that remained running with zero exit/re-entry churn.
+    pub sustained_states: Vec<StateNodeId>,
+    /// Full active root-to-leaf path after this step.
+    pub active_path: Vec<StateNodeId>,
+    pub run_status: StateRunStatus,
+    pub triggered_transition: Option<StateTransitionTrigger>,
+}
+
+/// Per-entity Bevy `0.20` ECS runtime instance for executing a [`StateTreeAsset`].
+#[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StateTreeInstance {
+    pub active_path: Vec<StateNodeId>,
+    pub state_ticks: BTreeMap<StateNodeId, u32>,
+    pub pending_events: VecDeque<StateTreeEvent>,
+    pub delayed_transition: Option<PendingDelayedTransition>,
+    pub pending_completion: Option<(StateNodeId, StateRunStatus)>,
+    pub run_status: StateRunStatus,
+    pub total_ticks: u64,
+}
+
+impl Default for StateTreeInstance {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl StateTreeInstance {
+    pub fn new() -> Self {
+        Self {
+            active_path: Vec::new(),
+            state_ticks: BTreeMap::new(),
+            pending_events: VecDeque::new(),
+            delayed_transition: None,
+            pending_completion: None,
+            run_status: StateRunStatus::Running,
+            total_ticks: 0,
+        }
+    }
+
+    /// Queues an event tag to be evaluated during the next [`Self::step_tick`].
+    pub fn send_event(&mut self, tag: impl Into<String>) {
+        self.pending_events.push_back(StateTreeEvent {
+            tag: tag.into(),
+            origin: None,
+        });
+    }
+
+    /// Queues an event tag with an optional origin label.
+    pub fn send_event_with_origin(
+        &mut self,
+        tag: impl Into<String>,
+        origin: impl Into<String>,
+    ) {
+        self.pending_events.push_back(StateTreeEvent {
+            tag: tag.into(),
+            origin: Some(origin.into()),
+        });
+    }
+
+    /// Signals completion (`Succeeded` or `Failed`) for the currently active leaf state.
+    pub fn complete_active_state(&mut self, status: StateRunStatus) {
+        if let Some(&leaf) = self.active_path.last() {
+            self.complete_state(leaf, status);
+        }
+    }
+
+    /// Signals completion (`Succeeded` or `Failed`) for a specific active state.
+    pub fn complete_state(&mut self, state_id: StateNodeId, status: StateRunStatus) {
+        if matches!(status, StateRunStatus::Succeeded | StateRunStatus::Failed)
+            && self.active_path.contains(&state_id)
+        {
+            self.pending_completion = Some((state_id, status));
+        }
+    }
+
+    /// Returns the currently active leaf [`StateNodeId`], if any.
+    pub fn active_leaf(&self) -> Option<StateNodeId> {
+        self.active_path.last().copied()
+    }
+
+    /// Returns `true` if `state_id` is anywhere along the active root-to-leaf path.
+    pub fn is_state_active(&self, state_id: StateNodeId) -> bool {
+        self.active_path.contains(&state_id)
+    }
+
+    /// Returns how many ticks `state_id` has remained continuously active (without re-entry).
+    pub fn state_elapsed_ticks(&self, state_id: StateNodeId) -> Option<u32> {
+        self.state_ticks.get(&state_id).copied()
+    }
+
+    /// Starts (or restarts) the StateTree from `asset.root`, returning top-down entered states.
+    pub fn start(
+        &mut self,
+        asset: &StateTreeAsset,
+        blackboard: &mut Blackboard,
+    ) -> Result<StateTreeStepOutput, StateTreeError> {
+        asset.validate()?;
+        let exited = self.exit_range_bottom_up(0, asset, blackboard);
+        self.pending_completion = None;
+        self.delayed_transition = None;
+        self.run_status = StateRunStatus::Running;
+
+        let new_path = asset
+            .select_path_through(asset.root, blackboard)
+            .ok_or(StateTreeError::NoValidEntryState(asset.root))?;
+
+        let entered = self.enter_range_top_down(&new_path, 0, asset, blackboard);
+        self.active_path = new_path.clone();
+
+        Ok(StateTreeStepOutput {
+            exited_states: exited,
+            entered_states: entered,
+            sustained_states: Vec::new(),
+            active_path: new_path,
+            run_status: self.run_status,
+            triggered_transition: None,
+        })
+    }
+
+    /// Stops all active states bottom-up and transitions to [`StateRunStatus::Stopped`].
+    pub fn stop(
+        &mut self,
+        asset: &StateTreeAsset,
+        blackboard: &mut Blackboard,
+    ) -> StateTreeStepOutput {
+        let exited = self.exit_range_bottom_up(0, asset, blackboard);
+        self.active_path.clear();
+        self.pending_completion = None;
+        self.delayed_transition = None;
+        self.pending_events.clear();
+        self.run_status = StateRunStatus::Stopped;
+        StateTreeStepOutput {
+            exited_states: exited,
+            entered_states: Vec::new(),
+            sustained_states: Vec::new(),
+            active_path: Vec::new(),
+            run_status: StateRunStatus::Stopped,
+            triggered_transition: None,
+        }
+    }
+
+    /// Advances the StateTree by one deterministic fixed simulation tick.
+    pub fn step_tick(
+        &mut self,
+        asset: &StateTreeAsset,
+        blackboard: &mut Blackboard,
+    ) -> Result<StateTreeStepOutput, StateTreeError> {
+        if matches!(
+            self.run_status,
+            StateRunStatus::Succeeded | StateRunStatus::Failed | StateRunStatus::Stopped
+        ) {
+            self.pending_events.clear();
+            return Ok(StateTreeStepOutput {
+                active_path: self.active_path.clone(),
+                run_status: self.run_status,
+                ..Default::default()
+            });
+        }
+
+        if self.active_path.is_empty() {
+            return self.start(asset, blackboard);
+        }
+
+        self.total_ticks = self.total_ticks.saturating_add(1);
+        for &state_id in &self.active_path {
+            let entry = self.state_ticks.entry(state_id).or_insert(0);
+            *entry = entry.saturating_add(1);
+        }
+
+        // Check automatic timed completion from leaf up to root if no manual completion was set.
+        if self.pending_completion.is_none() {
+            for &state_id in self.active_path.iter().rev() {
+                if let Some(node) = asset.node(state_id)
+                    && let Some(limit) = node.auto_complete_ticks
+                    && self.state_ticks.get(&state_id).copied().unwrap_or(0) >= limit
+                {
+                    self.pending_completion = Some((state_id, StateRunStatus::Succeeded));
+                    break;
+                }
+            }
+        }
+
+        // Advance any armed delayed transition; clear if its source state is no longer active.
+        if let Some(delayed) = &mut self.delayed_transition {
+            if !self.active_path.contains(&delayed.source_state) {
+                self.delayed_transition = None;
+            } else {
+                delayed.remaining_ticks = delayed.remaining_ticks.saturating_sub(1);
+            }
+        }
+
+        let mut output = self.evaluate_and_apply_transitions(asset, blackboard);
+        self.pending_events.clear();
+        if output.active_path.is_empty() && !self.active_path.is_empty() {
+            output.active_path = self.active_path.clone();
+        }
+        output.run_status = self.run_status;
+        Ok(output)
+    }
+
+    fn evaluate_and_apply_transitions(
+        &mut self,
+        asset: &StateTreeAsset,
+        blackboard: &mut Blackboard,
+    ) -> StateTreeStepOutput {
+        // 1. Check expired delayed transition first.
+        if let Some(delayed) = self.delayed_transition.clone()
+            && delayed.remaining_ticks == 0
+        {
+            self.delayed_transition = None;
+            if let Some(depth) = self
+                .active_path
+                .iter()
+                .position(|&s| s == delayed.source_state)
+                && let Some(node) = asset.node(delayed.source_state)
+                && let Some(trans) = node.transitions.get(delayed.transition_index)
+                && trans.enabled
+                && trans.conditions.iter().all(|c| c.evaluate(blackboard))
+                && let Some(result) = self.commit_transition(
+                    asset,
+                    blackboard,
+                    depth,
+                    trans,
+                    false,
+                    delayed.event_tag.as_deref(),
+                )
+            {
+                return result;
+            }
+        }
+
+        // 2. Collect non-completion transition candidates (OnEvent / OnTickCondition) sorted by
+        //    priority DESC, then deeper depth DESC, then declaration index ASC.
+        #[derive(Clone)]
+        struct Candidate {
+            priority: TransitionPriority,
+            depth: usize,
+            trans_idx: usize,
+            matched_event_idx: Option<usize>,
+        }
+
+        let mut candidates = Vec::new();
+        for (depth, &state_id) in self.active_path.iter().enumerate() {
+            let Some(node) = asset.node(state_id) else {
+                continue;
+            };
+            for (trans_idx, trans) in node.transitions.iter().enumerate() {
+                if !trans.enabled {
+                    continue;
+                }
+                match &trans.trigger {
+                    StateTransitionTrigger::OnTickCondition => {
+                        if trans.conditions.iter().all(|c| c.evaluate(blackboard)) {
+                            candidates.push(Candidate {
+                                priority: trans.priority,
+                                depth,
+                                trans_idx,
+                                matched_event_idx: None,
+                            });
+                        }
+                    }
+                    StateTransitionTrigger::OnEvent(tag) => {
+                        if let Some(ev_idx) = self.pending_events.iter().position(|e| &e.tag == tag)
+                            && trans.conditions.iter().all(|c| c.evaluate(blackboard))
+                        {
+                            candidates.push(Candidate {
+                                priority: trans.priority,
+                                depth,
+                                trans_idx,
+                                matched_event_idx: Some(ev_idx),
+                            });
+                        }
+                    }
+                    StateTransitionTrigger::OnStateCompleted
+                    | StateTransitionTrigger::OnStateFailed => {}
+                }
+            }
+        }
+
+        candidates.sort_by(|a, b| {
+            b.priority
+                .cmp(&a.priority)
+                .then_with(|| b.depth.cmp(&a.depth))
+                .then_with(|| a.trans_idx.cmp(&b.trans_idx))
+        });
+
+        for cand in candidates {
+            let source_state = self.active_path[cand.depth];
+            let trans = &asset.nodes[source_state.0].transitions[cand.trans_idx];
+            if trans.delay_ticks > 0 {
+                let already_armed = self.delayed_transition.as_ref().is_some_and(|d| {
+                    d.source_state == source_state && d.transition_index == cand.trans_idx
+                });
+                if !already_armed {
+                    let event_tag = cand
+                        .matched_event_idx
+                        .and_then(|i| self.pending_events.get(i))
+                        .map(|e| e.tag.clone());
+                    self.delayed_transition = Some(PendingDelayedTransition {
+                        source_state,
+                        transition_index: cand.trans_idx,
+                        remaining_ticks: trans.delay_ticks,
+                        event_tag,
+                    });
+                }
+                return StateTreeStepOutput {
+                    sustained_states: self.active_path.clone(),
+                    active_path: self.active_path.clone(),
+                    run_status: self.run_status,
+                    ..Default::default()
+                };
+            }
+
+            let event_tag = cand
+                .matched_event_idx
+                .and_then(|i| self.pending_events.get(i))
+                .map(|e| e.tag.clone());
+            if let Some(result) = self.commit_transition(
+                asset,
+                blackboard,
+                cand.depth,
+                trans,
+                false,
+                event_tag.as_deref(),
+            ) {
+                if trans.consume_event
+                    && let Some(ev_idx) = cand.matched_event_idx
+                {
+                    self.pending_events.remove(ev_idx);
+                }
+                return result;
+            }
+        }
+
+        // 3. Evaluate completion transitions from completed state up toward root.
+        if let Some((completed_state, status)) = self.pending_completion.take()
+            && let Some(start_depth) = self
+                .active_path
+                .iter()
+                .position(|&s| s == completed_state)
+        {
+            for depth in (0..=start_depth).rev() {
+                let state_id = self.active_path[depth];
+                let Some(node) = asset.node(state_id) else {
+                    continue;
+                };
+                // Prioritize OnStateFailed over generic OnStateCompleted on failure, or by priority.
+                let mut comp_indices: Vec<(TransitionPriority, u8, usize)> = node
+                    .transitions
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(idx, trans)| {
+                        if !trans.enabled {
+                            return None;
+                        }
+                        let specificity = match (&trans.trigger, status) {
+                            (StateTransitionTrigger::OnStateFailed, StateRunStatus::Failed) => 2u8,
+                            (
+                                StateTransitionTrigger::OnStateCompleted,
+                                StateRunStatus::Succeeded | StateRunStatus::Failed,
+                            ) => 1u8,
+                            _ => return None,
+                        };
+                        if trans.conditions.iter().all(|c| c.evaluate(blackboard)) {
+                            Some((trans.priority, specificity, idx))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+
+                comp_indices.sort_by(|a, b| {
+                    b.0.cmp(&a.0)
+                        .then_with(|| b.1.cmp(&a.1))
+                        .then_with(|| a.2.cmp(&b.2))
+                });
+
+                for (_, _, trans_idx) in comp_indices {
+                    let trans = &node.transitions[trans_idx];
+                    if let Some(result) =
+                        self.commit_transition(asset, blackboard, depth, trans, true, None)
+                    {
+                        return result;
+                    }
+                }
+            }
+
+            // Unhandled completion propagates terminal status and cleans active states bottom-up.
+            let exited = self.exit_range_bottom_up(0, asset, blackboard);
+            self.active_path.clear();
+            self.delayed_transition = None;
+            self.run_status = status;
+            return StateTreeStepOutput {
+                exited_states: exited,
+                entered_states: Vec::new(),
+                sustained_states: Vec::new(),
+                active_path: Vec::new(),
+                run_status: status,
+                triggered_transition: None,
+            };
+        }
+
+        StateTreeStepOutput {
+            sustained_states: self.active_path.clone(),
+            active_path: self.active_path.clone(),
+            run_status: self.run_status,
+            ..Default::default()
+        }
+    }
+
+    fn commit_transition(
+        &mut self,
+        asset: &StateTreeAsset,
+        blackboard: &mut Blackboard,
+        source_depth: usize,
+        trans: &StateTransition,
+        is_completion: bool,
+        _event_tag: Option<&str>,
+    ) -> Option<StateTreeStepOutput> {
+        match trans.target {
+            StateTarget::TreeSucceeded | StateTarget::TreeFailed => {
+                let outcome = if matches!(trans.target, StateTarget::TreeSucceeded) {
+                    StateRunStatus::Succeeded
+                } else {
+                    StateRunStatus::Failed
+                };
+                let exited = self.exit_range_bottom_up(0, asset, blackboard);
+                self.active_path.clear();
+                self.delayed_transition = None;
+                self.pending_completion = None;
+                self.run_status = outcome;
+                Some(StateTreeStepOutput {
+                    exited_states: exited,
+                    entered_states: Vec::new(),
+                    sustained_states: Vec::new(),
+                    active_path: Vec::new(),
+                    run_status: outcome,
+                    triggered_transition: Some(trans.trigger.clone()),
+                })
+            }
+            StateTarget::RestartRoot | StateTarget::State(_) => {
+                let target_id = match trans.target {
+                    StateTarget::State(id) => id,
+                    StateTarget::RestartRoot => asset.root,
+                    StateTarget::TreeSucceeded | StateTarget::TreeFailed => unreachable!(),
+                };
+                let new_path = asset.select_path_through(target_id, blackboard)?;
+
+                // Longest common prefix of shared ancestors.
+                let mut lcp = 0usize;
+                while lcp < self.active_path.len()
+                    && lcp < new_path.len()
+                    && self.active_path[lcp] == new_path[lcp]
+                {
+                    lcp += 1;
+                }
+
+                //UE5.9 CompletedTransitionStatesCreateNewStates: if a completed state (or target)
+                // lies in the common prefix, force re-entry at that depth without churning parents above it.
+                if is_completion {
+                    lcp = lcp.min(source_depth);
+                }
+                if trans.reselect_target_as_new
+                    && let Some(target_depth) = new_path.iter().position(|&s| s == target_id)
+                {
+                    lcp = lcp.min(target_depth);
+                }
+
+                let exited_states = self.exit_range_bottom_up(lcp, asset, blackboard);
+                let sustained_states = new_path[..lcp].to_vec();
+                let entered_states =
+                    self.enter_range_top_down(&new_path, lcp, asset, blackboard);
+
+                self.active_path = new_path.clone();
+                self.pending_completion = None;
+                if let Some(delayed) = &self.delayed_transition
+                    && !self.active_path.contains(&delayed.source_state)
+                {
+                    self.delayed_transition = None;
+                }
+
+                Some(StateTreeStepOutput {
+                    exited_states,
+                    entered_states,
+                    sustained_states,
+                    active_path: new_path,
+                    run_status: self.run_status,
+                    triggered_transition: Some(trans.trigger.clone()),
+                })
+            }
+        }
+    }
+
+    fn exit_range_bottom_up(
+        &mut self,
+        keep_prefix_len: usize,
+        asset: &StateTreeAsset,
+        blackboard: &mut Blackboard,
+    ) -> Vec<StateNodeId> {
+        let mut exited = Vec::new();
+        for &state_id in self.active_path[keep_prefix_len..].iter().rev() {
+            if let Some(node) = asset.node(state_id) {
+                for effect in &node.on_exit_effects {
+                    effect.apply(blackboard);
+                }
+            }
+            self.state_ticks.remove(&state_id);
+            exited.push(state_id);
+        }
+        exited
+    }
+
+    fn enter_range_top_down(
+        &mut self,
+        new_path: &[StateNodeId],
+        start_depth: usize,
+        asset: &StateTreeAsset,
+        blackboard: &mut Blackboard,
+    ) -> Vec<StateNodeId> {
+        let mut entered = Vec::new();
+        for &state_id in &new_path[start_depth..] {
+            self.state_ticks.insert(state_id, 0);
+            if let Some(node) = asset.node(state_id) {
+                for effect in &node.on_enter_effects {
+                    effect.apply(blackboard);
+                }
+            }
+            entered.push(state_id);
+        }
+        entered
+    }
+}
+
+// ============================================================================
+// 2. SmartObjects (Affordance Slots, Atomic Claim/Expiry & Usage Lifecycle)
+// ============================================================================
+
+/// Unique identifier for a registered world SmartObject instance.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+pub struct SmartObjectId(pub u64);
+
+/// Reservation priority for SmartObject slots (higher values can preempt lower `Claimed` reservations).
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+pub enum ClaimPriority {
+    Low = 1,
+    BelowNormal = 2,
+    #[default]
+    Normal = 3,
+    AboveNormal = 4,
+    High = 5,
+}
+
+/// How slot activity tags interact with their parent [`SmartObjectDef`] tags.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TagMergingPolicy {
+    /// Merge parent object tags and slot tags.
+    #[default]
+    Combine,
+    /// Use slot tags exclusively if non-empty; otherwise inherit parent tags.
+    Override,
+}
+
+/// Generational handle proving ownership of a claimed or occupied [`SmartObjectSlot`].
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+pub struct SlotClaimHandle {
+    pub object_id: SmartObjectId,
+    pub slot_index: usize,
+    pub agent_id: EntityId,
+    pub claim_generation: u64,
+}
+
+/// Runtime reservation state of a [`SmartObjectSlot`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SmartObjectSlotState {
+    #[default]
+    Free,
+    Claimed {
+        agent_id: EntityId,
+        priority: ClaimPriority,
+        claim_generation: u64,
+        claimed_at_tick: u64,
+        expires_at_tick: Option<u64>,
+    },
+    Occupied {
+        agent_id: EntityId,
+        priority: ClaimPriority,
+        claim_generation: u64,
+        started_at_tick: u64,
+    },
+}
+
+/// Template describing one typed interactive slot inside a [`SmartObjectDef`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SmartObjectSlotTemplate {
+    pub name: String,
+    /// Semantic slot type (e.g., `"bench_seat"`, `"cover_left"`, `"anvil_work"`, `"arcade_p1"`, `"cafe_chair"`).
+    pub slot_kind: String,
+    pub activity_tags: BTreeSet<String>,
+    pub required_user_tags: BTreeSet<String>,
+    #[serde(with = "serde_math::vec3")]
+    pub entry_offset: Vec3,
+    #[serde(with = "quat_serde")]
+    pub entry_rotation: Quat,
+    /// Default ticks before an unclaimed/unused `Claimed` reservation automatically expires (`0` = never expires).
+    pub reservation_ttl_ticks: u32,
+    pub enabled: bool,
+}
+
+impl SmartObjectSlotTemplate {
+    /// Creates a new slot template with `entry_offset`, identity rotation, and a `120`-tick reservation TTL.
+    pub fn new(
+        name: impl Into<String>,
+        slot_kind: impl Into<String>,
+        entry_offset: Vec3,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            slot_kind: slot_kind.into(),
+            activity_tags: BTreeSet::new(),
+            required_user_tags: BTreeSet::new(),
+            entry_offset,
+            entry_rotation: Quat::IDENTITY,
+            reservation_ttl_ticks: 120,
+            enabled: true,
+        }
+    }
+
+    pub fn with_entry_rotation(mut self, rotation: Quat) -> Self {
+        self.entry_rotation = rotation;
+        self
+    }
+
+    pub fn with_activity_tag(mut self, tag: impl Into<String>) -> Self {
+        self.activity_tags.insert(tag.into());
+        self
+    }
+
+    pub fn with_required_user_tag(mut self, tag: impl Into<String>) -> Self {
+        self.required_user_tags.insert(tag.into());
+        self
+    }
+
+    pub fn with_reservation_ttl_ticks(mut self, ttl_ticks: u32) -> Self {
+        self.reservation_ttl_ticks = ttl_ticks;
+        self
+    }
+}
+
+/// Reusable definition for world SmartObjects (benches, cover points, forging anvils, arcade cabinets, cafe chairs).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SmartObjectDef {
+    pub def_id: String,
+    pub activity_tags: BTreeSet<String>,
+    pub required_user_tags: BTreeSet<String>,
+    pub tag_merging_policy: TagMergingPolicy,
+    pub slots: Vec<SmartObjectSlotTemplate>,
+}
+
+impl SmartObjectDef {
+    pub fn new(def_id: impl Into<String>) -> Self {
+        Self {
+            def_id: def_id.into(),
+            activity_tags: BTreeSet::new(),
+            required_user_tags: BTreeSet::new(),
+            tag_merging_policy: TagMergingPolicy::Combine,
+            slots: Vec::new(),
+        }
+    }
+
+    pub fn with_activity_tag(mut self, tag: impl Into<String>) -> Self {
+        self.activity_tags.insert(tag.into());
+        self
+    }
+
+    pub fn with_required_user_tag(mut self, tag: impl Into<String>) -> Self {
+        self.required_user_tags.insert(tag.into());
+        self
+    }
+
+    pub fn with_tag_merging_policy(mut self, policy: TagMergingPolicy) -> Self {
+        self.tag_merging_policy = policy;
+        self
+    }
+
+    pub fn with_slot(mut self, slot: SmartObjectSlotTemplate) -> Self {
+        self.slots.push(slot);
+        self
+    }
+}
+
+/// Live runtime slot on a spawned SmartObject instance.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SmartObjectSlot {
+    pub name: String,
+    pub slot_kind: String,
+    pub activity_tags: BTreeSet<String>,
+    pub required_user_tags: BTreeSet<String>,
+    #[serde(with = "serde_math::vec3")]
+    pub entry_offset: Vec3,
+    #[serde(with = "quat_serde")]
+    pub entry_rotation: Quat,
+    pub reservation_ttl_ticks: u32,
+    pub enabled: bool,
+    pub state: SmartObjectSlotState,
+}
+
+impl SmartObjectSlot {
+    fn from_template(t: &SmartObjectSlotTemplate) -> Self {
+        Self {
+            name: t.name.clone(),
+            slot_kind: t.slot_kind.clone(),
+            activity_tags: t.activity_tags.clone(),
+            required_user_tags: t.required_user_tags.clone(),
+            entry_offset: t.entry_offset,
+            entry_rotation: t.entry_rotation,
+            reservation_ttl_ticks: t.reservation_ttl_ticks,
+            enabled: t.enabled,
+            state: SmartObjectSlotState::Free,
+        }
+    }
+
+    /// Computes effective activity tags according to parent `TagMergingPolicy`.
+    pub fn matches_activity_tags(
+        &self,
+        parent_tags: &BTreeSet<String>,
+        policy: TagMergingPolicy,
+        required_tags: &[&str],
+    ) -> bool {
+        if required_tags.is_empty() {
+            return true;
+        }
+        match policy {
+            TagMergingPolicy::Combine => required_tags
+                .iter()
+                .all(|tag| self.activity_tags.contains(*tag) || parent_tags.contains(*tag)),
+            TagMergingPolicy::Override => {
+                let effective = if self.activity_tags.is_empty() {
+                    parent_tags
+                } else {
+                    &self.activity_tags
+                };
+                required_tags.iter().all(|tag| effective.contains(*tag))
+            }
+        }
+    }
+
+    pub fn matches_user_tags(
+        &self,
+        parent_required_user_tags: &BTreeSet<String>,
+        user_tags: &BTreeSet<String>,
+    ) -> bool {
+        parent_required_user_tags
+            .iter()
+            .all(|req| user_tags.contains(req))
+            && self
+                .required_user_tags
+                .iter()
+                .all(|req| user_tags.contains(req))
+    }
+}
+
+/// Spawned world SmartObject instance containing one or more [`SmartObjectSlot`]s.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SmartObjectInstance {
+    pub id: SmartObjectId,
+    pub def_id: String,
+    #[serde(with = "serde_math::vec3")]
+    pub position: Vec3,
+    #[serde(with = "quat_serde")]
+    pub rotation: Quat,
+    pub enabled: bool,
+    pub activity_tags: BTreeSet<String>,
+    pub required_user_tags: BTreeSet<String>,
+    pub tag_merging_policy: TagMergingPolicy,
+    pub slots: Vec<SmartObjectSlot>,
+}
+
+impl SmartObjectInstance {
+    /// Computes world-space entry `(position, rotation)` for `slot_index`.
+    pub fn slot_world_transform(&self, slot_index: usize) -> Option<(Vec3, Quat)> {
+        let slot = self.slots.get(slot_index)?;
+        let world_pos = self.position + self.rotation * slot.entry_offset;
+        let world_rot = (self.rotation * slot.entry_rotation).normalize();
+        Some((world_pos, world_rot))
+    }
+}
+
+/// Query parameters for [`SmartObjectRegistry::find_and_claim_slot_filtered`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SmartObjectClaimQuery {
+    pub agent_id: EntityId,
+    #[serde(with = "serde_math::vec3")]
+    pub query_pos: Vec3,
+    pub required_tags: Vec<String>,
+    pub user_tags: BTreeSet<String>,
+    pub max_distance: Option<f32>,
+    pub priority: ClaimPriority,
+    /// Optional override for reservation expiry TTL (`Some(0)` disables expiry).
+    pub reservation_ttl_ticks: Option<u32>,
+}
+
+/// Result returned when completing a slot interaction via [`SmartObjectRegistry::use_slot`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SmartObjectUseOutcome {
+    pub object_id: SmartObjectId,
+    pub slot_index: usize,
+    pub slot_kind: String,
+    pub agent_id: EntityId,
+    pub completed_at_tick: u64,
+}
+
+/// Errors produced by [`SmartObjectRegistry`] operations.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum SmartObjectError {
+    #[error("unknown SmartObject definition `{0}`")]
+    UnknownDefinition(String),
+    #[error("unknown SmartObject instance {0:?}")]
+    UnknownObject(SmartObjectId),
+    #[error("invalid slot index {slot_index} on SmartObject {object_id:?}")]
+    InvalidSlot {
+        object_id: SmartObjectId,
+        slot_index: usize,
+    },
+    #[error("SmartObject {0:?} or its slot is disabled")]
+    Disabled(SmartObjectId),
+    #[error("slot {slot_index} on {object_id:?} is unavailable or claimed at higher priority")]
+    SlotUnavailable {
+        object_id: SmartObjectId,
+        slot_index: usize,
+    },
+    #[error("claim handle {0:?} is stale, expired, or does not own the slot")]
+    InvalidClaimHandle(SlotClaimHandle),
+}
+
+/// Central deterministic world SmartObject registry & reservation allocator.
+#[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SmartObjectRegistry {
+    pub current_tick: u64,
+    next_object_id: u64,
+    next_claim_generation: u64,
+    pub definitions: BTreeMap<String, SmartObjectDef>,
+    pub objects: BTreeMap<SmartObjectId, SmartObjectInstance>,
+}
+
+impl Default for SmartObjectRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SmartObjectRegistry {
+    pub fn new() -> Self {
+        Self {
+            current_tick: 0,
+            next_object_id: 1,
+            next_claim_generation: 1,
+            definitions: BTreeMap::new(),
+            objects: BTreeMap::new(),
+        }
+    }
+
+    /// Registers or replaces a reusable [`SmartObjectDef`] template.
+    pub fn register_definition(&mut self, def: SmartObjectDef) {
+        self.definitions.insert(def.def_id.clone(), def);
+    }
+
+    /// Spawns a world instance from a previously registered [`SmartObjectDef`].
+    pub fn spawn_object(
+        &mut self,
+        def_id: &str,
+        position: Vec3,
+        rotation: Quat,
+    ) -> Result<SmartObjectId, SmartObjectError> {
+        let def = self
+            .definitions
+            .get(def_id)
+            .ok_or_else(|| SmartObjectError::UnknownDefinition(def_id.to_string()))?
+            .clone();
+        Ok(self.register_object(&def, position, rotation))
+    }
+
+    /// Registers a world SmartObject instance directly from a [`SmartObjectDef`].
+    pub fn register_object(
+        &mut self,
+        def: &SmartObjectDef,
+        position: Vec3,
+        rotation: Quat,
+    ) -> SmartObjectId {
+        let id = SmartObjectId(self.next_object_id);
+        self.next_object_id = self.next_object_id.saturating_add(1);
+        let slots = def
+            .slots
+            .iter()
+            .map(SmartObjectSlot::from_template)
+            .collect();
+        self.objects.insert(
+            id,
+            SmartObjectInstance {
+                id,
+                def_id: def.def_id.clone(),
+                position,
+                rotation: rotation.normalize(),
+                enabled: true,
+                activity_tags: def.activity_tags.clone(),
+                required_user_tags: def.required_user_tags.clone(),
+                tag_merging_policy: def.tag_merging_policy,
+                slots,
+            },
+        );
+        id
+    }
+
+    /// Removes a SmartObject from the world registry.
+    pub fn despawn_object(&mut self, object_id: SmartObjectId) -> bool {
+        self.objects.remove(&object_id).is_some()
+    }
+
+    /// Enables or disables a SmartObject instance.
+    pub fn set_object_enabled(&mut self, object_id: SmartObjectId, enabled: bool) -> bool {
+        if let Some(obj) = self.objects.get_mut(&object_id) {
+            obj.enabled = enabled;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Enables or disables an individual slot on a SmartObject instance.
+    pub fn set_slot_enabled(
+        &mut self,
+        object_id: SmartObjectId,
+        slot_index: usize,
+        enabled: bool,
+    ) -> bool {
+        if let Some(obj) = self.objects.get_mut(&object_id)
+            && let Some(slot) = obj.slots.get_mut(slot_index)
+        {
+            slot.enabled = enabled;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Returns world-space entry `(position, rotation)` for an object slot.
+    pub fn slot_world_transform(
+        &self,
+        object_id: SmartObjectId,
+        slot_index: usize,
+    ) -> Option<(Vec3, Quat)> {
+        self.objects
+            .get(&object_id)
+            .and_then(|obj| obj.slot_world_transform(slot_index))
+    }
+
+    /// Atomically finds the nearest available slot matching `required_tag` and claims it for `agent_id`.
+    ///
+    /// Eliminates UE 5.9's two-step `FindSmartObjects` -> `MarkSlotAsClaimed` contention race:
+    /// two agents querying the same single-slot object in the same frame will never be handed
+    /// the same slot.
+    pub fn find_and_claim_slot(
+        &mut self,
+        agent_id: EntityId,
+        query_pos: Vec3,
+        required_tag: &str,
+    ) -> Option<SlotClaimHandle> {
+        let required_tags = if required_tag.is_empty() {
+            Vec::new()
+        } else {
+            vec![required_tag.to_string()]
+        };
+        self.find_and_claim_slot_filtered(&SmartObjectClaimQuery {
+            agent_id,
+            query_pos,
+            required_tags,
+            user_tags: BTreeSet::new(),
+            max_distance: None,
+            priority: ClaimPriority::Normal,
+            reservation_ttl_ticks: None,
+        })
+    }
+
+    /// Atomically finds and claims the best matching slot under full tag, range, priority, and TTL filters.
+    pub fn find_and_claim_slot_filtered(
+        &mut self,
+        query: &SmartObjectClaimQuery,
+    ) -> Option<SlotClaimHandle> {
+        let req_refs: Vec<&str> = query.required_tags.iter().map(String::as_str).collect();
+        let max_dist_sq = query
+            .max_distance
+            .filter(|d| d.is_finite() && *d >= 0.0)
+            .map(|d| d * d);
+
+        // Candidate tuple: (needs_preemption, dist_sq, object_id, slot_index)
+        let mut best: Option<(bool, f32, SmartObjectId, usize)> = None;
+
+        for (&object_id, obj) in &self.objects {
+            if !obj.enabled {
+                continue;
+            }
+            for (slot_index, slot) in obj.slots.iter().enumerate() {
+                if !slot.enabled {
+                    continue;
+                }
+                if !slot.matches_activity_tags(&obj.activity_tags, obj.tag_merging_policy, &req_refs)
+                {
+                    continue;
+                }
+                if !slot.matches_user_tags(&obj.required_user_tags, &query.user_tags) {
+                    continue;
+                }
+
+                let needs_preemption = match slot.state {
+                    SmartObjectSlotState::Free => false,
+                    SmartObjectSlotState::Claimed {
+                        agent_id: holder,
+                        priority: holder_prio,
+                        ..
+                    } => {
+                        if holder != query.agent_id && query.priority > holder_prio {
+                            true
+                        } else {
+                            continue;
+                        }
+                    }
+                    SmartObjectSlotState::Occupied { .. } => continue,
+                };
+
+                let Some((entry_pos, _)) = obj.slot_world_transform(slot_index) else {
+                    continue;
+                };
+                let dist_sq = query.query_pos.distance_squared(entry_pos);
+                if let Some(limit_sq) = max_dist_sq
+                    && dist_sq > limit_sq
+                {
+                    continue;
+                }
+
+                let cand = (needs_preemption, dist_sq, object_id, slot_index);
+                let replace = match best {
+                    None => true,
+                    Some(cur) => {
+                        (cand.0, cand.1.to_bits(), cand.2, cand.3)
+                            < (cur.0, cur.1.to_bits(), cur.2, cur.3)
+                    }
+                };
+                if replace {
+                    best = Some(cand);
+                }
+            }
+        }
+
+        let (_, _, object_id, slot_index) = best?;
+        self.claim_slot(
+            object_id,
+            slot_index,
+            query.agent_id,
+            query.priority,
+            query.reservation_ttl_ticks,
+        )
+        .ok()
+    }
+
+    /// Explicitly claims `(object_id, slot_index)` for `agent_id`.
+    pub fn claim_slot(
+        &mut self,
+        object_id: SmartObjectId,
+        slot_index: usize,
+        agent_id: EntityId,
+        priority: ClaimPriority,
+        ttl_ticks_override: Option<u32>,
+    ) -> Result<SlotClaimHandle, SmartObjectError> {
+        let obj = self
+            .objects
+            .get_mut(&object_id)
+            .ok_or(SmartObjectError::UnknownObject(object_id))?;
+        if !obj.enabled {
+            return Err(SmartObjectError::Disabled(object_id));
+        }
+        let slot = obj
+            .slots
+            .get_mut(slot_index)
+            .ok_or(SmartObjectError::InvalidSlot {
+                object_id,
+                slot_index,
+            })?;
+        if !slot.enabled {
+            return Err(SmartObjectError::Disabled(object_id));
+        }
+
+        match slot.state {
+            SmartObjectSlotState::Free => {}
+            SmartObjectSlotState::Claimed {
+                agent_id: holder,
+                priority: holder_prio,
+                ..
+            } if holder != agent_id && priority > holder_prio => {}
+            _ => {
+                return Err(SmartObjectError::SlotUnavailable {
+                    object_id,
+                    slot_index,
+                });
+            }
+        }
+
+        let claim_generation = self.next_claim_generation;
+        self.next_claim_generation = self.next_claim_generation.saturating_add(1);
+        let ttl = ttl_ticks_override.unwrap_or(slot.reservation_ttl_ticks);
+        let expires_at_tick = if ttl > 0 {
+            Some(self.current_tick.saturating_add(u64::from(ttl)))
+        } else {
+            None
+        };
+
+        slot.state = SmartObjectSlotState::Claimed {
+            agent_id,
+            priority,
+            claim_generation,
+            claimed_at_tick: self.current_tick,
+            expires_at_tick,
+        };
+
+        Ok(SlotClaimHandle {
+            object_id,
+            slot_index,
+            agent_id,
+            claim_generation,
+        })
+    }
+
+    /// Transitions a `Claimed` slot into `Occupied` once the agent reaches the entry transform.
+    pub fn begin_use_slot(
+        &mut self,
+        handle: SlotClaimHandle,
+    ) -> Result<(Vec3, Quat), SmartObjectError> {
+        let obj = self
+            .objects
+            .get_mut(&handle.object_id)
+            .ok_or(SmartObjectError::InvalidClaimHandle(handle))?;
+        if !obj.enabled {
+            return Err(SmartObjectError::Disabled(handle.object_id));
+        }
+        let world_tf = obj
+            .slot_world_transform(handle.slot_index)
+            .ok_or(SmartObjectError::InvalidClaimHandle(handle))?;
+        let slot = obj
+            .slots
+            .get_mut(handle.slot_index)
+            .ok_or(SmartObjectError::InvalidClaimHandle(handle))?;
+
+        match slot.state {
+            SmartObjectSlotState::Claimed {
+                agent_id,
+                priority,
+                claim_generation,
+                expires_at_tick,
+                ..
+            } if agent_id == handle.agent_id
+                && claim_generation == handle.claim_generation
+                && expires_at_tick.is_none_or(|exp| self.current_tick < exp) =>
+            {
+                slot.state = SmartObjectSlotState::Occupied {
+                    agent_id,
+                    priority,
+                    claim_generation,
+                    started_at_tick: self.current_tick,
+                };
+                Ok(world_tf)
+            }
+            _ => Err(SmartObjectError::InvalidClaimHandle(handle)),
+        }
+    }
+
+    /// Completes slot interaction from `Claimed` or `Occupied` and frees the slot cleanly.
+    pub fn use_slot(
+        &mut self,
+        handle: SlotClaimHandle,
+    ) -> Result<SmartObjectUseOutcome, SmartObjectError> {
+        let obj = self
+            .objects
+            .get_mut(&handle.object_id)
+            .ok_or(SmartObjectError::InvalidClaimHandle(handle))?;
+        let slot = obj
+            .slots
+            .get_mut(handle.slot_index)
+            .ok_or(SmartObjectError::InvalidClaimHandle(handle))?;
+
+        let valid = match slot.state {
+            SmartObjectSlotState::Claimed {
+                agent_id,
+                claim_generation,
+                expires_at_tick,
+                ..
+            } => {
+                agent_id == handle.agent_id
+                    && claim_generation == handle.claim_generation
+                    && expires_at_tick.is_none_or(|exp| self.current_tick < exp)
+            }
+            SmartObjectSlotState::Occupied {
+                agent_id,
+                claim_generation,
+                ..
+            } => agent_id == handle.agent_id && claim_generation == handle.claim_generation,
+            SmartObjectSlotState::Free => false,
+        };
+
+        if !valid {
+            return Err(SmartObjectError::InvalidClaimHandle(handle));
+        }
+
+        let slot_kind = slot.slot_kind.clone();
+        slot.state = SmartObjectSlotState::Free;
+
+        Ok(SmartObjectUseOutcome {
+            object_id: handle.object_id,
+            slot_index: handle.slot_index,
+            slot_kind,
+            agent_id: handle.agent_id,
+            completed_at_tick: self.current_tick,
+        })
+    }
+
+    /// Releases a claimed or occupied slot (e.g., on StateTree interruption or cancellation).
+    pub fn release_slot(&mut self, handle: SlotClaimHandle) -> bool {
+        let Some(obj) = self.objects.get_mut(&handle.object_id) else {
+            return false;
+        };
+        let Some(slot) = obj.slots.get_mut(handle.slot_index) else {
+            return false;
+        };
+        let matches = match slot.state {
+            SmartObjectSlotState::Claimed {
+                agent_id,
+                claim_generation,
+                ..
+            }
+            | SmartObjectSlotState::Occupied {
+                agent_id,
+                claim_generation,
+                ..
+            } => agent_id == handle.agent_id && claim_generation == handle.claim_generation,
+            SmartObjectSlotState::Free => false,
+        };
+        if matches {
+            slot.state = SmartObjectSlotState::Free;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Releases all `Claimed` or `Occupied` slots held by `agent_id` (e.g., on despawn/death/interrupt).
+    pub fn release_agent_claims(&mut self, agent_id: EntityId) -> usize {
+        let mut released = 0usize;
+        for obj in self.objects.values_mut() {
+            for slot in &mut obj.slots {
+                let held = match slot.state {
+                    SmartObjectSlotState::Claimed {
+                        agent_id: holder, ..
+                    }
+                    | SmartObjectSlotState::Occupied {
+                        agent_id: holder, ..
+                    } => holder == agent_id,
+                    SmartObjectSlotState::Free => false,
+                };
+                if held {
+                    slot.state = SmartObjectSlotState::Free;
+                    released += 1;
+                }
+            }
+        }
+        released
+    }
+
+    /// Advances the registry simulation clock by one tick and expires overdue `Claimed` reservations.
+    ///
+    /// Returns the expired [`SlotClaimHandle`]s so callers can notify interrupted agents.
+    pub fn step_tick(&mut self) -> Vec<SlotClaimHandle> {
+        self.current_tick = self.current_tick.saturating_add(1);
+        let mut expired = Vec::new();
+
+        for (&object_id, obj) in &mut self.objects {
+            for (slot_index, slot) in obj.slots.iter_mut().enumerate() {
+                if let SmartObjectSlotState::Claimed {
+                    agent_id,
+                    claim_generation,
+                    expires_at_tick: Some(exp),
+                    ..
+                } = slot.state
+                    && self.current_tick >= exp
+                {
+                    slot.state = SmartObjectSlotState::Free;
+                    expired.push(SlotClaimHandle {
+                        object_id,
+                        slot_index,
+                        agent_id,
+                        claim_generation,
+                    });
+                }
+            }
+        }
+        expired
+    }
+}
+
+// ============================================================================
+// 3. ZoneGraph Topology & Consistent Multi-Lane A* Routing
+// ============================================================================
+
+/// Identifier for a lane inside a [`ZoneGraphTopology`].
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+pub struct LaneId(pub u32);
+
+impl From<u32> for LaneId {
+    fn from(value: u32) -> Self {
+        Self(value)
+    }
+}
+
+/// Travel direction of a [`ZoneLane`] relative to its point ordering.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum LaneDirection {
+    /// Non-traversable median or spacer lane.
+    None,
+    #[default]
+    Forward,
+    Backward,
+}
+
+/// Spatial relationship between connected [`ZoneLane`]s (mirroring UE 5.9 `EZoneLaneLinkType` + `EZoneLaneLinkFlags`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum LaneLinkKind {
+    Outgoing,
+    Incoming,
+    AdjacentLeft,
+    AdjacentRight,
+    Merging,
+    Splitting,
+    Intersecting,
+}
+
+/// Directed topological edge between two [`ZoneLane`]s.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ZoneLaneLink {
+    pub target_lane: LaneId,
+    pub kind: LaneLinkKind,
+    pub opposite_direction: bool,
+    pub source_distance: Option<f32>,
+    pub target_distance: Option<f32>,
+}
+
+impl ZoneLaneLink {
+    pub fn new(target_lane: LaneId, kind: LaneLinkKind) -> Self {
+        Self {
+            target_lane,
+            kind,
+            opposite_direction: false,
+            source_distance: None,
+            target_distance: None,
+        }
+    }
+
+    pub fn with_opposite_direction(mut self, opposite: bool) -> Self {
+        self.opposite_direction = opposite;
+        self
+    }
+}
+
+/// Single polyline traffic or pedestrian lane inside a [`ZoneGraphTopology`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ZoneLane {
+    pub id: LaneId,
+    pub zone_id: u32,
+    #[serde(with = "vec3_vec_serde")]
+    pub points: Vec<Vec3>,
+    pub cumulative_distances: Vec<f32>,
+    pub width: f32,
+    pub speed_limit: f32,
+    pub direction: LaneDirection,
+    pub tags: BTreeSet<String>,
+    pub closed: bool,
+    pub links: Vec<ZoneLaneLink>,
+}
+
+impl ZoneLane {
+    /// Builds a new arc-length-parameterized [`ZoneLane`].
+    pub fn new(
+        id: LaneId,
+        zone_id: u32,
+        points: Vec<Vec3>,
+        width: f32,
+        speed_limit: f32,
+    ) -> Self {
+        let mut lane = Self {
+            id,
+            zone_id,
+            points,
+            cumulative_distances: Vec::new(),
+            width: width.max(0.25),
+            speed_limit: speed_limit.max(0.1),
+            direction: LaneDirection::Forward,
+            tags: BTreeSet::new(),
+            closed: false,
+            links: Vec::new(),
+        };
+        lane.rebuild_distances();
+        lane
+    }
+
+    pub fn with_tag(mut self, tag: impl Into<String>) -> Self {
+        self.tags.insert(tag.into());
+        self
+    }
+
+    pub fn with_direction(mut self, direction: LaneDirection) -> Self {
+        self.direction = direction;
+        self
+    }
+
+    pub fn with_closed(mut self, closed: bool) -> Self {
+        self.closed = closed;
+        self
+    }
+
+    pub fn rebuild_distances(&mut self) {
+        self.cumulative_distances.clear();
+        if self.points.is_empty() {
+            return;
+        }
+        self.cumulative_distances.push(0.0);
+        let mut total = 0.0f32;
+        for pair in self.points.windows(2) {
+            total += (pair[1] - pair[0]).length();
+            self.cumulative_distances.push(total);
+        }
+    }
+
+    pub fn total_length(&self) -> f32 {
+        self.cumulative_distances.last().copied().unwrap_or(0.0)
+    }
+
+    pub fn start_point(&self) -> Vec3 {
+        self.points.first().copied().unwrap_or(Vec3::ZERO)
+    }
+
+    pub fn end_point(&self) -> Vec3 {
+        self.points.last().copied().unwrap_or(Vec3::ZERO)
+    }
+
+    pub fn passes_tags(&self, required_tags: &[&str]) -> bool {
+        required_tags.iter().all(|tag| self.tags.contains(*tag))
+    }
+
+    pub fn is_traversable(&self, required_tags: &[&str]) -> bool {
+        !self.closed
+            && self.direction != LaneDirection::None
+            && self.passes_tags(required_tags)
+    }
+
+    /// Samples `(world_position, forward_tangent)` at `distance` along the lane.
+    pub fn sample_at_distance(&self, distance: f32) -> Option<(Vec3, Vec3)> {
+        if self.points.is_empty() {
+            return None;
+        }
+        if self.points.len() == 1 {
+            return Some((self.points[0], Vec3::X));
+        }
+        let clamped = distance.clamp(0.0, self.total_length());
+        for i in 0..(self.points.len() - 1) {
+            let d0 = self.cumulative_distances[i];
+            let d1 = self.cumulative_distances[i + 1];
+            if clamped <= d1 || i + 2 == self.points.len() {
+                let seg_len = d1 - d0;
+                let t = if seg_len > f32::EPSILON {
+                    ((clamped - d0) / seg_len).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let p0 = self.points[i];
+                let p1 = self.points[i + 1];
+                let pos = p0.lerp(p1, t);
+                let tan = (p1 - p0).normalize_or(Vec3::X);
+                return Some((pos, tan));
+            }
+        }
+        None
+    }
+
+    /// Finds `(distance_along_lane, distance_squared, closest_point)` for `point`.
+    pub fn nearest_point(&self, point: Vec3) -> Option<(f32, f32, Vec3)> {
+        if self.points.is_empty() {
+            return None;
+        }
+        if self.points.len() == 1 {
+            let p = self.points[0];
+            return Some((0.0, point.distance_squared(p), p));
+        }
+        let mut best_dist_sq = f32::INFINITY;
+        let mut best_along = 0.0;
+        let mut best_pos = self.points[0];
+        for i in 0..(self.points.len() - 1) {
+            let a = self.points[i];
+            let b = self.points[i + 1];
+            let ab = b - a;
+            let ab_len_sq = ab.length_squared();
+            let t = if ab_len_sq > f32::EPSILON {
+                ((point - a).dot(ab) / ab_len_sq).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let proj = a + ab * t;
+            let dist_sq = point.distance_squared(proj);
+            if dist_sq < best_dist_sq {
+                best_dist_sq = dist_sq;
+                let d0 = self.cumulative_distances[i];
+                let d1 = self.cumulative_distances[i + 1];
+                best_along = d0 + (d1 - d0) * t;
+                best_pos = proj;
+            }
+        }
+        Some((best_along, best_dist_sq, best_pos))
+    }
+}
+
+/// One hop in a [`ZoneLaneRoute`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ZoneLaneRouteStep {
+    pub lane_id: LaneId,
+    pub via_link: Option<LaneLinkKind>,
+    pub cumulative_cost: f32,
+}
+
+/// Optimal A\* lane route returned by [`ZoneGraphTopology::route_lanes`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ZoneLaneRoute {
+    pub lanes: Vec<LaneId>,
+    pub steps: Vec<ZoneLaneRouteStep>,
+    pub total_cost: f32,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct AStarQueueEntry {
+    f_score: f32,
+    g_score: f32,
+    lane_id: LaneId,
+}
+
+impl Eq for AStarQueueEntry {}
+
+impl Ord for AStarQueueEntry {
+    fn cmp(&self, other: &Self) -> Ordering {
+        // Reverse order for min-heap via BinaryHeap<AStarQueueEntry>.
+        other
+            .f_score
+            .total_cmp(&self.f_score)
+            .then_with(|| other.g_score.total_cmp(&self.g_score))
+            .then_with(|| other.lane_id.cmp(&self.lane_id))
+    }
+}
+
+impl PartialOrd for AStarQueueEntry {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// Multi-lane ZoneGraph topology supporting passing-lane queries and admissible A\* lane routing.
+#[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ZoneGraphTopology {
+    pub lanes: BTreeMap<LaneId, ZoneLane>,
+    /// Extra cost penalty applied when executing an adjacent lane change during [`Self::route_lanes`].
+    pub lane_change_penalty: f32,
+}
+
+impl Default for ZoneGraphTopology {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ZoneGraphTopology {
+    pub fn new() -> Self {
+        Self {
+            lanes: BTreeMap::new(),
+            lane_change_penalty: 2.5,
+        }
+    }
+
+    pub fn add_lane(&mut self, lane: ZoneLane) -> LaneId {
+        let id = lane.id;
+        self.lanes.insert(id, lane);
+        id
+    }
+
+    pub fn lane(&self, id: LaneId) -> Option<&ZoneLane> {
+        self.lanes.get(&id)
+    }
+
+    pub fn lane_mut(&mut self, id: LaneId) -> Option<&mut ZoneLane> {
+        self.lanes.get_mut(&id)
+    }
+
+    pub fn set_lane_closed(&mut self, id: LaneId, closed: bool) -> bool {
+        if let Some(lane) = self.lanes.get_mut(&id) {
+            lane.closed = closed;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Adds a directed [`ZoneLaneLink`] from `from` to `to`.
+    pub fn connect_lanes(
+        &mut self,
+        from: LaneId,
+        to: LaneId,
+        kind: LaneLinkKind,
+        opposite_direction: bool,
+    ) -> bool {
+        if !self.lanes.contains_key(&to) {
+            return false;
+        }
+        if let Some(src) = self.lanes.get_mut(&from) {
+            src.links.push(
+                ZoneLaneLink::new(to, kind).with_opposite_direction(opposite_direction),
+            );
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Connects `from` -> `to` as `Outgoing` and `to` -> `from` as `Incoming`.
+    pub fn connect_sequential(&mut self, from: LaneId, to: LaneId) -> bool {
+        if !self.lanes.contains_key(&from) || !self.lanes.contains_key(&to) {
+            return false;
+        }
+        self.connect_lanes(from, to, LaneLinkKind::Outgoing, false);
+        self.connect_lanes(to, from, LaneLinkKind::Incoming, false);
+        true
+    }
+
+    /// Connects two parallel lanes symmetrically (`left_lane -> right_lane` via `AdjacentRight`
+    /// and `right_lane -> left_lane` via `AdjacentLeft`).
+    pub fn connect_adjacent_lanes(
+        &mut self,
+        left_lane: LaneId,
+        right_lane: LaneId,
+        opposite_direction: bool,
+    ) -> bool {
+        if !self.lanes.contains_key(&left_lane) || !self.lanes.contains_key(&right_lane) {
+            return false;
+        }
+        self.connect_lanes(
+            left_lane,
+            right_lane,
+            LaneLinkKind::AdjacentRight,
+            opposite_direction,
+        );
+        self.connect_lanes(
+            right_lane,
+            left_lane,
+            LaneLinkKind::AdjacentLeft,
+            opposite_direction,
+        );
+        true
+    }
+
+    /// Finds the nearest traversable lane to `world_pos` matching `required_tags`.
+    pub fn find_nearest_lane(
+        &self,
+        world_pos: Vec3,
+        required_tags: &[&str],
+    ) -> Option<(LaneId, f32, Vec3)> {
+        let mut best: Option<(f32, LaneId, f32, Vec3)> = None;
+        for (&id, lane) in &self.lanes {
+            if !lane.is_traversable(required_tags) {
+                continue;
+            }
+            let Some((along, dist_sq, closest)) = lane.nearest_point(world_pos) else {
+                continue;
+            };
+            let replace = match best {
+                None => true,
+                Some((best_sq, best_id, _, _)) => {
+                    (dist_sq.to_bits(), id) < (best_sq.to_bits(), best_id)
+                }
+            };
+            if replace {
+                best = Some((dist_sq, id, along, closest));
+            }
+        }
+        best.map(|(_, id, along, closest)| (id, along, closest))
+    }
+
+    /// Queries a valid same-direction adjacent lane for passing or lane-changing.
+    ///
+    /// Rejects closed lanes, `LaneDirection::None` medians, tag mismatches, and
+    /// `opposite_direction` oncoming lanes. Orders `AdjacentLeft` vs. `AdjacentRight`
+    /// according to `prefer_left`, then breaks ties by higher `speed_limit` and lower [`LaneId`].
+    pub fn find_adjacent_passing_lane(
+        &self,
+        lane_id: LaneId,
+        required_tags: &[&str],
+        prefer_left: bool,
+    ) -> Option<LaneId> {
+        let lane = self.lanes.get(&lane_id)?;
+        let mut best: Option<(u8, Reverse<u32>, LaneId)> = None;
+
+        for link in &lane.links {
+            if link.opposite_direction {
+                continue;
+            }
+            let side_rank = match link.kind {
+                LaneLinkKind::AdjacentLeft => {
+                    if prefer_left {
+                        0u8
+                    } else {
+                        1u8
+                    }
+                }
+                LaneLinkKind::AdjacentRight => {
+                    if prefer_left {
+                        1u8
+                    } else {
+                        0u8
+                    }
+                }
+                _ => continue,
+            };
+
+            let Some(dest) = self.lanes.get(&link.target_lane) else {
+                continue;
+            };
+            if !dest.is_traversable(required_tags) {
+                continue;
+            }
+
+            // Encode speed_limit descending deterministically via Reverse(f32::to_bits).
+            let key = (side_rank, Reverse(dest.speed_limit.max(0.0).to_bits()), dest.id);
+            let replace = match best {
+                None => true,
+                Some(cur) => key < cur,
+            };
+            if replace {
+                best = Some(key);
+            }
+        }
+
+        best.map(|(_, _, target)| target)
+    }
+
+    /// Computes the shortest valid lane path from `start_lane` to `goal_lane` using A\*.
+    ///
+    /// Upgrades UE 5.9's `FZoneGraphAStar` by supporting mid-route `AdjacentLeft` /
+    /// `AdjacentRight` lane changes (when `allow_lane_changes == true` and `!opposite_direction`),
+    /// `Merging`, `Splitting`, `Intersecting`, and `Outgoing` transitions, while gating out
+    /// `closed` lanes, `Incoming`-only edges, and tag mismatches with an admissible Euclidean heuristic.
+    pub fn route_lanes(
+        &self,
+        start_lane: LaneId,
+        goal_lane: LaneId,
+        required_tags: &[&str],
+        allow_lane_changes: bool,
+    ) -> Option<ZoneLaneRoute> {
+        let start = self.lanes.get(&start_lane)?;
+        let goal = self.lanes.get(&goal_lane)?;
+        if !start.is_traversable(required_tags) || !goal.is_traversable(required_tags) {
+            return None;
+        }
+
+        if start_lane == goal_lane {
+            return Some(ZoneLaneRoute {
+                lanes: vec![start_lane],
+                steps: vec![ZoneLaneRouteStep {
+                    lane_id: start_lane,
+                    via_link: None,
+                    cumulative_cost: 0.0,
+                }],
+                total_cost: 0.0,
+            });
+        }
+
+        let goal_anchor = goal.end_point();
+        let penalty = self.lane_change_penalty.max(0.0);
+
+        let mut g_scores: BTreeMap<LaneId, f32> = BTreeMap::new();
+        let mut came_from: BTreeMap<LaneId, (LaneId, LaneLinkKind)> = BTreeMap::new();
+        let mut closed_set: BTreeSet<LaneId> = BTreeSet::new();
+        let mut open = BinaryHeap::new();
+
+        g_scores.insert(start_lane, 0.0);
+        open.push(AStarQueueEntry {
+            f_score: start.end_point().distance(goal_anchor),
+            g_score: 0.0,
+            lane_id: start_lane,
+        });
+
+        while let Some(current) = open.pop() {
+            if current.lane_id == goal_lane {
+                let mut rev_steps = Vec::new();
+                let mut cursor = goal_lane;
+                loop {
+                    let g = g_scores.get(&cursor).copied().unwrap_or(0.0);
+                    let via = came_from.get(&cursor).map(|(_, kind)| *kind);
+                    rev_steps.push(ZoneLaneRouteStep {
+                        lane_id: cursor,
+                        via_link: via,
+                        cumulative_cost: g,
+                    });
+                    if cursor == start_lane {
+                        break;
+                    }
+                    cursor = came_from.get(&cursor)?.0;
+                }
+                rev_steps.reverse();
+                let lanes = rev_steps.iter().map(|s| s.lane_id).collect();
+                return Some(ZoneLaneRoute {
+                    lanes,
+                    steps: rev_steps,
+                    total_cost: current.g_score,
+                });
+            }
+
+            if !closed_set.insert(current.lane_id) {
+                continue;
+            }
+            let Some(cur_lane) = self.lanes.get(&current.lane_id) else {
+                continue;
+            };
+
+            for link in &cur_lane.links {
+                let traversable_link = match link.kind {
+                    LaneLinkKind::Outgoing
+                    | LaneLinkKind::Merging
+                    | LaneLinkKind::Splitting
+                    | LaneLinkKind::Intersecting => true,
+                    LaneLinkKind::AdjacentLeft | LaneLinkKind::AdjacentRight => {
+                        allow_lane_changes && !link.opposite_direction
+                    }
+                    LaneLinkKind::Incoming => false,
+                };
+                if !traversable_link {
+                    continue;
+                }
+
+                let next_id = link.target_lane;
+                if closed_set.contains(&next_id) {
+                    continue;
+                }
+                let Some(next_lane) = self.lanes.get(&next_id) else {
+                    continue;
+                };
+                if !next_lane.is_traversable(required_tags) {
+                    continue;
+                }
+
+                let anchor_dist = cur_lane.end_point().distance(next_lane.end_point());
+                let step_cost = match link.kind {
+                    LaneLinkKind::AdjacentLeft | LaneLinkKind::AdjacentRight => {
+                        let min_lateral = 0.5 * (cur_lane.width + next_lane.width);
+                        anchor_dist.max(min_lateral) + penalty
+                    }
+                    _ => next_lane.total_length().max(anchor_dist).max(0.01),
+                };
+
+                let tentative_g = current.g_score + step_cost;
+                let prev_best = g_scores.get(&next_id).copied().unwrap_or(f32::INFINITY);
+                if tentative_g < prev_best {
+                    g_scores.insert(next_id, tentative_g);
+                    came_from.insert(next_id, (current.lane_id, link.kind));
+                    let h = if next_id == goal_lane {
+                        0.0
+                    } else {
+                        next_lane.end_point().distance(goal_anchor)
+                    };
+                    open.push(AStarQueueEntry {
+                        f_score: tentative_g + h,
+                        g_score: tentative_g,
+                        lane_id: next_id,
+                    });
+                }
+            }
+        }
+
+        None
+    }
+}
+
+// ============================================================================
+// Unit Tests
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::blackboard::BlackboardValue;
+    use crate::utility::ResponseCurve;
+
+    fn build_combat_statetree() -> (StateTreeAsset, [StateNodeId; 7]) {
+        let mut tree = StateTreeAsset::new("npc_combat", "Root");
+        let root = tree.root;
+        let combat = tree.add_child(root, "Combat").unwrap();
+        let melee = tree.add_child(combat, "Melee").unwrap();
+        let ranged = tree.add_child(combat, "Ranged").unwrap();
+        let aim = tree.add_child(ranged, "Aim").unwrap();
+        let reload = tree.add_child(ranged, "Reload").unwrap();
+        let patrol = tree.add_child(root, "Patrol").unwrap();
+
+        // Combat enters only when in_combat == true; otherwise falls through to Patrol.
+        tree.node_mut(combat).unwrap().enter_conditions.push(
+            WorldCondition::Equals {
+                key: "in_combat".into(),
+                value: BlackboardValue::Bool(true),
+            },
+        );
+
+        // Combat uses HighestUtility between Melee and Ranged.
+        tree.node_mut(combat).unwrap().selection_behavior = SelectionBehavior::HighestUtility;
+        tree.node_mut(melee).unwrap().considerations.push(Consideration {
+            blackboard_key: "melee_score".into(),
+            min_input: 0.0,
+            max_input: 1.0,
+            curve: ResponseCurve::Linear {
+                slope: 1.0,
+                intercept: 0.0,
+            },
+            invert: false,
+        });
+        tree.node_mut(ranged)
+            .unwrap()
+            .considerations
+            .push(Consideration {
+                blackboard_key: "ranged_score".into(),
+                min_input: 0.0,
+                max_input: 1.0,
+                curve: ResponseCurve::Linear {
+                    slope: 1.0,
+                    intercept: 0.0,
+                },
+                invert: false,
+            });
+
+        // Counter effects on enter/exit to prove zero re-entry churn on shared ancestors!
+        tree.node_mut(root)
+            .unwrap()
+            .on_enter_effects
+            .push(WorldEffect::AddInt {
+                key: "root_enters".into(),
+                delta: 1,
+            });
+        tree.node_mut(combat)
+            .unwrap()
+            .on_enter_effects
+            .push(WorldEffect::AddInt {
+                key: "combat_enters".into(),
+                delta: 1,
+            });
+        tree.node_mut(ranged)
+            .unwrap()
+            .on_enter_effects
+            .push(WorldEffect::AddInt {
+                key: "ranged_enters".into(),
+                delta: 1,
+            });
+        tree.node_mut(aim)
+            .unwrap()
+            .on_enter_effects
+            .push(WorldEffect::AddInt {
+                key: "aim_enters".into(),
+                delta: 1,
+            });
+        tree.node_mut(aim)
+            .unwrap()
+            .on_exit_effects
+            .push(WorldEffect::AddInt {
+                key: "aim_exits".into(),
+                delta: 1,
+            });
+        tree.node_mut(reload)
+            .unwrap()
+            .on_enter_effects
+            .push(WorldEffect::AddInt {
+                key: "reload_enters".into(),
+                delta: 1,
+            });
+
+        // Aim -> Reload on out_of_ammo event; Reload -> Aim on OnStateCompleted;
+        // Ranged -> Melee on OnStateFailed; Combat -> Patrol on tick when in_combat == false.
+        tree.node_mut(aim)
+            .unwrap()
+            .transitions
+            .push(StateTransition::to_state(
+                StateTransitionTrigger::OnEvent("out_of_ammo".into()),
+                reload,
+            ));
+        tree.node_mut(reload)
+            .unwrap()
+            .transitions
+            .push(StateTransition::to_state(
+                StateTransitionTrigger::OnStateCompleted,
+                aim,
+            ));
+        tree.node_mut(ranged)
+            .unwrap()
+            .transitions
+            .push(StateTransition::to_state(
+                StateTransitionTrigger::OnStateFailed,
+                melee,
+            ));
+        tree.node_mut(combat).unwrap().transitions.push(
+            StateTransition::to_state(StateTransitionTrigger::OnTickCondition, patrol)
+                .with_condition(WorldCondition::Equals {
+                    key: "in_combat".into(),
+                    value: BlackboardValue::Bool(false),
+                })
+                .with_priority(TransitionPriority::High),
+        );
+
+        (tree, [root, combat, melee, ranged, aim, reload, patrol])
+    }
+
+    #[test]
+    fn statetree_shared_ancestor_diffing_event_and_completion_transitions() {
+        let (tree, [root, combat, melee, ranged, aim, reload, patrol]) = build_combat_statetree();
+        let mut bb = Blackboard::new();
+        bb.set_bool("in_combat", true);
+        bb.set_float("melee_score", 0.2);
+        bb.set_float("ranged_score", 0.9);
+
+        let mut inst = StateTreeInstance::new();
+        let start = inst.start(&tree, &mut bb).unwrap();
+        assert_eq!(start.entered_states, vec![root, combat, ranged, aim]);
+        assert!(start.exited_states.is_empty());
+        assert_eq!(inst.active_path, vec![root, combat, ranged, aim]);
+
+        // Tick twice so shared ancestors accumulate ticks.
+        inst.step_tick(&tree, &mut bb).unwrap();
+        inst.step_tick(&tree, &mut bb).unwrap();
+        assert_eq!(inst.state_elapsed_ticks(combat), Some(2));
+        assert_eq!(inst.state_elapsed_ticks(ranged), Some(2));
+
+        // Event triggers Aim -> Reload. Shared ancestors [Root, Combat, Ranged] MUST NOT exit or re-enter!
+        inst.send_event("out_of_ammo");
+        let reload_step = inst.step_tick(&tree, &mut bb).unwrap();
+        assert_eq!(reload_step.exited_states, vec![aim]);
+        assert_eq!(reload_step.entered_states, vec![reload]);
+        assert_eq!(reload_step.sustained_states, vec![root, combat, ranged]);
+        assert_eq!(bb.get_int("root_enters"), Some(1));
+        assert_eq!(bb.get_int("combat_enters"), Some(1));
+        assert_eq!(bb.get_int("ranged_enters"), Some(1));
+        assert_eq!(bb.get_int("aim_exits"), Some(1));
+        assert_eq!(bb.get_int("reload_enters"), Some(1));
+        // Shared ancestor tick counters kept intact!
+        assert_eq!(inst.state_elapsed_ticks(combat), Some(3));
+        assert_eq!(inst.state_elapsed_ticks(ranged), Some(3));
+
+        // Complete Reload -> transitions back to Aim without churning Ranged/Combat/Root.
+        inst.complete_active_state(StateRunStatus::Succeeded);
+        let back_to_aim = inst.step_tick(&tree, &mut bb).unwrap();
+        assert_eq!(back_to_aim.exited_states, vec![reload]);
+        assert_eq!(back_to_aim.entered_states, vec![aim]);
+        assert_eq!(back_to_aim.sustained_states, vec![root, combat, ranged]);
+        assert_eq!(bb.get_int("combat_enters"), Some(1));
+        assert_eq!(bb.get_int("aim_enters"), Some(2));
+
+        // Fail Aim without a leaf OnStateFailed handler -> bubbles up to Ranged::OnStateFailed -> Melee!
+        // Notice bottom-up exit: [Aim, Ranged] (leaving Combat and Root intact!).
+        inst.complete_active_state(StateRunStatus::Failed);
+        let fail_step = inst.step_tick(&tree, &mut bb).unwrap();
+        assert_eq!(fail_step.exited_states, vec![aim, ranged]);
+        assert_eq!(fail_step.entered_states, vec![melee]);
+        assert_eq!(fail_step.sustained_states, vec![root, combat]);
+        assert_eq!(bb.get_int("combat_enters"), Some(1));
+
+        // Tick condition on parent Combat interrupts Melee -> Patrol (bottom-up exit [Melee, Combat]).
+        bb.set_bool("in_combat", false);
+        let exit_combat = inst.step_tick(&tree, &mut bb).unwrap();
+        assert_eq!(exit_combat.exited_states, vec![melee, combat]);
+        assert_eq!(exit_combat.entered_states, vec![patrol]);
+        assert_eq!(exit_combat.sustained_states, vec![root]);
+    }
+
+    #[test]
+    fn statetree_utility_fallback_and_delayed_transition() {
+        let mut tree = StateTreeAsset::new("utility_tree", "Root");
+        let root = tree.root;
+        tree.node_mut(root).unwrap().selection_behavior = SelectionBehavior::HighestUtility;
+
+        let locked_high = tree.add_child(root, "LockedHigh").unwrap();
+        tree.node_mut(locked_high).unwrap().utility_weight = 10.0;
+        tree.node_mut(locked_high)
+            .unwrap()
+            .enter_conditions
+            .push(WorldCondition::Equals {
+                key: "has_key".into(),
+                value: BlackboardValue::Bool(true),
+            });
+
+        let fallback = tree.add_child(root, "FallbackMid").unwrap();
+        tree.node_mut(fallback).unwrap().utility_weight = 3.0;
+
+        let done = tree.add_child(root, "Done").unwrap();
+        tree.node_mut(fallback).unwrap().transitions.push(
+            StateTransition::to_state(StateTransitionTrigger::OnTickCondition, done)
+                .with_condition(WorldCondition::Equals {
+                    key: "advance".into(),
+                    value: BlackboardValue::Bool(true),
+                })
+                .with_delay_ticks(2),
+        );
+
+        let mut bb = Blackboard::new();
+        bb.set_bool("has_key", false);
+        bb.set_bool("advance", false);
+
+        let mut inst = StateTreeInstance::new();
+        inst.start(&tree, &mut bb).unwrap();
+        // LockedHigh fails enter_condition -> falls back cleanly to FallbackMid.
+        assert_eq!(inst.active_leaf(), Some(fallback));
+
+        // Arm 2-tick delayed transition.
+        bb.set_bool("advance", true);
+        inst.step_tick(&tree, &mut bb).unwrap();
+        assert_eq!(inst.active_leaf(), Some(fallback));
+        inst.step_tick(&tree, &mut bb).unwrap();
+        assert_eq!(inst.active_leaf(), Some(fallback));
+        let final_step = inst.step_tick(&tree, &mut bb).unwrap();
+        assert_eq!(final_step.exited_states, vec![fallback]);
+        assert_eq!(final_step.entered_states, vec![done]);
+    }
+
+    #[test]
+    fn smartobject_atomic_claim_contention_expiry_and_use_completion() {
+        let mut registry = SmartObjectRegistry::new();
+
+        // 2-seat park bench and 1-slot forging anvil.
+        let bench_def = SmartObjectDef::new("park_bench")
+            .with_activity_tag("sit")
+            .with_activity_tag("rest")
+            .with_slot(
+                SmartObjectSlotTemplate::new("LeftSeat", "bench_seat", Vec3::new(-0.5, 0.0, 0.4))
+                    .with_reservation_ttl_ticks(3),
+            )
+            .with_slot(
+                SmartObjectSlotTemplate::new("RightSeat", "bench_seat", Vec3::new(0.5, 0.0, 0.4))
+                    .with_reservation_ttl_ticks(3),
+            );
+
+        let anvil_def = SmartObjectDef::new("forging_anvil")
+            .with_activity_tag("craft")
+            .with_required_user_tag("blacksmith")
+            .with_slot(
+                SmartObjectSlotTemplate::new("SmithSpot", "anvil_work", Vec3::new(0.0, 0.0, -1.0))
+                    .with_activity_tag("forge")
+                    .with_reservation_ttl_ticks(10),
+            );
+
+        registry.register_definition(bench_def);
+        registry.register_definition(anvil_def);
+
+        let bench_id = registry
+            .spawn_object("park_bench", Vec3::new(10.0, 0.0, 0.0), Quat::IDENTITY)
+            .unwrap();
+        let anvil_id = registry
+            .spawn_object("forging_anvil", Vec3::new(2.0, 0.0, 0.0), Quat::IDENTITY)
+            .unwrap();
+
+        // Multi-agent contention on 2-slot bench: 3 agents race atomically; 3rd gets None!
+        let c1 = registry
+            .find_and_claim_slot(EntityId(1), Vec3::new(9.0, 0.0, 0.0), "sit")
+            .expect("agent 1 claims left seat");
+        let c2 = registry
+            .find_and_claim_slot(EntityId(2), Vec3::new(11.0, 0.0, 0.0), "sit")
+            .expect("agent 2 claims right seat");
+        assert_ne!(c1.slot_index, c2.slot_index);
+        assert_eq!(c1.object_id, bench_id);
+        assert_eq!(c2.object_id, bench_id);
+        assert_eq!(
+            registry.find_and_claim_slot(EntityId(3), Vec3::new(10.0, 0.0, 0.0), "sit"),
+            None
+        );
+
+        // Agent 1 arrives and enters Occupied state; Agent 2 stalls and its reservation expires at tick 3!
+        let (entry_pos, _) = registry.begin_use_slot(c1).unwrap();
+        assert!((entry_pos - Vec3::new(9.5, 0.0, 0.4)).length() < 1e-4);
+
+        assert!(registry.step_tick().is_empty()); // tick 1
+        assert!(registry.step_tick().is_empty()); // tick 2
+        let expired = registry.step_tick(); // tick 3 -> c2 expires, c1 (Occupied) stays valid!
+        assert_eq!(expired, vec![c2]);
+
+        // Stale claim c2 can no longer be used (ABA protection).
+        assert_eq!(
+            registry.use_slot(c2),
+            Err(SmartObjectError::InvalidClaimHandle(c2))
+        );
+
+        // Agent 3 can now atomically claim the freed slot.
+        let c3 = registry
+            .find_and_claim_slot(EntityId(3), Vec3::new(11.0, 0.0, 0.0), "sit")
+            .expect("agent 3 takes expired seat");
+        assert_eq!(c3.slot_index, c2.slot_index);
+        assert_ne!(c3.claim_generation, c2.claim_generation);
+
+        // Agent 1 finishes using slot via use_slot completion, freeing slot 0.
+        let outcome = registry.use_slot(c1).unwrap();
+        assert_eq!(outcome.slot_kind, "bench_seat");
+        assert_eq!(outcome.agent_id, EntityId(1));
+        assert_eq!(
+            registry.objects[&bench_id].slots[c1.slot_index].state,
+            SmartObjectSlotState::Free
+        );
+
+        // Interruption cleanup releases Agent 3's claim.
+        assert_eq!(registry.release_agent_claims(EntityId(3)), 1);
+        assert_eq!(
+            registry.objects[&bench_id].slots[c3.slot_index].state,
+            SmartObjectSlotState::Free
+        );
+
+        // Required user tag gating on anvil: civilian rejected, blacksmith accepted.
+        let civilian_try = registry.find_and_claim_slot_filtered(&SmartObjectClaimQuery {
+            agent_id: EntityId(4),
+            query_pos: Vec3::ZERO,
+            required_tags: vec!["forge".into()],
+            user_tags: BTreeSet::new(),
+            max_distance: None,
+            priority: ClaimPriority::Normal,
+            reservation_ttl_ticks: None,
+        });
+        assert_eq!(civilian_try, None);
+
+        let smith_claim = registry
+            .find_and_claim_slot_filtered(&SmartObjectClaimQuery {
+                agent_id: EntityId(5),
+                query_pos: Vec3::ZERO,
+                required_tags: vec!["forge".into()],
+                user_tags: BTreeSet::from(["blacksmith".into()]),
+                max_distance: None,
+                priority: ClaimPriority::Normal,
+                reservation_ttl_ticks: None,
+            })
+            .unwrap();
+        assert_eq!(smith_claim.object_id, anvil_id);
+    }
+
+    #[test]
+    fn zonegraph_adjacent_passing_lane_and_astar_routing() {
+        let mut graph = ZoneGraphTopology::new();
+
+        // 2-lane highway segment A (lanes 1=slow right, 2=fast left, 3=oncoming left)
+        // connecting into intersection / exit segment B (lane 4 from lane 2, longer detour 5 from lane 1)
+        // and final destination lane 6.
+        let l1 = graph.add_lane(
+            ZoneLane::new(
+                LaneId(1),
+                1,
+                vec![Vec3::new(0.0, 0.0, 3.5), Vec3::new(50.0, 0.0, 3.5)],
+                3.5,
+                15.0,
+            )
+            .with_tag("vehicle"),
+        );
+        let l2 = graph.add_lane(
+            ZoneLane::new(
+                LaneId(2),
+                1,
+                vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(50.0, 0.0, 0.0)],
+                3.5,
+                25.0,
+            )
+            .with_tag("vehicle")
+            .with_tag("passing"),
+        );
+        let l3_oncoming = graph.add_lane(
+            ZoneLane::new(
+                LaneId(3),
+                1,
+                vec![Vec3::new(50.0, 0.0, -3.5), Vec3::new(0.0, 0.0, -3.5)],
+                3.5,
+                25.0,
+            )
+            .with_tag("vehicle"),
+        );
+        let l4_direct = graph.add_lane(
+            ZoneLane::new(
+                LaneId(4),
+                2,
+                vec![Vec3::new(50.0, 0.0, 0.0), Vec3::new(80.0, 0.0, 0.0)],
+                3.5,
+                20.0,
+            )
+            .with_tag("vehicle"),
+        );
+        let l5_detour = graph.add_lane(
+            ZoneLane::new(
+                LaneId(5),
+                3,
+                vec![
+                    Vec3::new(50.0, 0.0, 3.5),
+                    Vec3::new(65.0, 0.0, 40.0),
+                    Vec3::new(80.0, 0.0, 0.0),
+                ],
+                3.5,
+                12.0,
+            )
+            .with_tag("vehicle"),
+        );
+        let l6_goal = graph.add_lane(
+            ZoneLane::new(
+                LaneId(6),
+                4,
+                vec![Vec3::new(80.0, 0.0, 0.0), Vec3::new(120.0, 0.0, 0.0)],
+                3.5,
+                20.0,
+            )
+            .with_tag("vehicle"),
+        );
+
+        // Adjacent links: l2 is left of l1 (same direction); l3 is left of l2 (opposite direction!).
+        assert!(graph.connect_adjacent_lanes(l2, l1, false));
+        assert!(graph.connect_adjacent_lanes(l3_oncoming, l2, true));
+
+        // Sequential highway exits.
+        assert!(graph.connect_sequential(l2, l4_direct));
+        assert!(graph.connect_sequential(l4_direct, l6_goal));
+        assert!(graph.connect_sequential(l1, l5_detour));
+        assert!(graph.connect_sequential(l5_detour, l6_goal));
+
+        // Passing lane queries:
+        // From l1 (right lane), left passing lane is l2.
+        assert_eq!(
+            graph.find_adjacent_passing_lane(l1, &["vehicle"], true),
+            Some(l2)
+        );
+        // From l2 (fast lane), oncoming l3 MUST NOT be returned as a passing lane!
+        assert_eq!(
+            graph.find_adjacent_passing_lane(l2, &["vehicle", "passing"], true),
+            None
+        );
+        // Right lane change from l2 -> l1 works when not requiring "passing" tag.
+        assert_eq!(
+            graph.find_adjacent_passing_lane(l2, &["vehicle"], false),
+            Some(l1)
+        );
+
+        // A* route from l1 to l6_goal:
+        // With lane changes enabled, shortest path shifts l1 -> l2 -> l4_direct -> l6_goal!
+        let route_with_lc = graph.route_lanes(l1, l6_goal, &["vehicle"], true).unwrap();
+        assert_eq!(route_with_lc.lanes, vec![l1, l2, l4_direct, l6_goal]);
+        assert_eq!(
+            route_with_lc.steps[1].via_link,
+            Some(LaneLinkKind::AdjacentLeft)
+        );
+
+        // Without lane changes, A* must take the longer l1 -> l5_detour -> l6_goal route.
+        let route_no_lc = graph.route_lanes(l1, l6_goal, &["vehicle"], false).unwrap();
+        assert_eq!(route_no_lc.lanes, vec![l1, l5_detour, l6_goal]);
+        assert!(route_with_lc.total_cost < route_no_lc.total_cost);
+
+        // Closing l4_direct dynamically reroutes even with lane changes enabled.
+        assert!(graph.set_lane_closed(l4_direct, true));
+        let reroute = graph.route_lanes(l1, l6_goal, &["vehicle"], true).unwrap();
+        assert_eq!(reroute.lanes, vec![l1, l5_detour, l6_goal]);
+    }
+
+    #[test]
+    fn statetree_first_valid_backtracking_self_loop_and_failed_transition_safety() {
+        let mut tree = StateTreeAsset::new("bt_hfsm", "Root");
+        let root = tree.root;
+        let group_a = tree.add_child(root, "GroupA").unwrap();
+        let locked_leaf = tree.add_child(group_a, "LockedLeaf").unwrap();
+        tree.node_mut(locked_leaf)
+            .unwrap()
+            .enter_conditions
+            .push(WorldCondition::Equals {
+                key: "allow_a".into(),
+                value: BlackboardValue::Bool(true),
+            });
+
+        let group_b = tree.add_child(root, "GroupB").unwrap();
+        let work_leaf = tree.add_child(group_b, "WorkLeaf").unwrap();
+        tree.node_mut(work_leaf).unwrap().auto_complete_ticks = Some(2);
+        tree.node_mut(work_leaf)
+            .unwrap()
+            .on_enter_effects
+            .push(WorldEffect::AddInt {
+                key: "work_runs".into(),
+                delta: 1,
+            });
+        tree.node_mut(group_b)
+            .unwrap()
+            .on_enter_effects
+            .push(WorldEffect::AddInt {
+                key: "group_b_enters".into(),
+                delta: 1,
+            });
+
+        // Self-loop on WorkLeaf completion; event "try_a" attempts locked_leaf (must NOT tear down WorkLeaf if locked);
+        // event "finish_tree" completes entire tree with Succeeded.
+        tree.node_mut(work_leaf)
+            .unwrap()
+            .transitions
+            .push(StateTransition::to_state(
+                StateTransitionTrigger::OnStateCompleted,
+                work_leaf,
+            ));
+        tree.node_mut(work_leaf)
+            .unwrap()
+            .transitions
+            .push(StateTransition::to_state(
+                StateTransitionTrigger::OnEvent("try_a".into()),
+                locked_leaf,
+            ));
+        tree.node_mut(root)
+            .unwrap()
+            .transitions
+            .push(StateTransition::to_outcome(
+                StateTransitionTrigger::OnEvent("finish_tree".into()),
+                true,
+            ));
+
+        let mut bb = Blackboard::new();
+        bb.set_bool("allow_a", false);
+
+        let mut inst = StateTreeInstance::new();
+        // FirstValid tries GroupA -> LockedLeaf fails -> backtracks cleanly to GroupB -> WorkLeaf!
+        let start = inst.start(&tree, &mut bb).unwrap();
+        assert_eq!(start.entered_states, vec![root, group_b, work_leaf]);
+
+        // Failed transition target selection MUST preserve active state without teardown!
+        inst.send_event("try_a");
+        let noop_step = inst.step_tick(&tree, &mut bb).unwrap();
+        assert!(noop_step.exited_states.is_empty());
+        assert!(noop_step.entered_states.is_empty());
+        assert_eq!(inst.active_leaf(), Some(work_leaf));
+
+        // Tick 2 triggers auto_complete_ticks=2 -> self-loop re-enters WorkLeaf without churning GroupB/Root.
+        let loop_step = inst.step_tick(&tree, &mut bb).unwrap();
+        assert_eq!(loop_step.exited_states, vec![work_leaf]);
+        assert_eq!(loop_step.entered_states, vec![work_leaf]);
+        assert_eq!(loop_step.sustained_states, vec![root, group_b]);
+        assert_eq!(bb.get_int("work_runs"), Some(2));
+        assert_eq!(bb.get_int("group_b_enters"), Some(1));
+
+        // Event completes tree with Succeeded and exits bottom-up.
+        inst.send_event("finish_tree");
+        let finish_step = inst.step_tick(&tree, &mut bb).unwrap();
+        assert_eq!(finish_step.run_status, StateRunStatus::Succeeded);
+        assert_eq!(finish_step.exited_states, vec![work_leaf, group_b, root]);
+
+        // Verify Serialize + Deserialize bounds and deterministic stop() teardown.
+        fn assert_serde<T: Serialize + for<'de> Deserialize<'de>>() {}
+        assert_serde::<StateTreeAsset>();
+        assert_serde::<StateTreeInstance>();
+        assert_serde::<SmartObjectRegistry>();
+        assert_serde::<ZoneGraphTopology>();
+
+        let mut inst_stop = StateTreeInstance::new();
+        let mut bb_stop = Blackboard::new();
+        bb_stop.set_bool("allow_a", false);
+        inst_stop.start(&tree, &mut bb_stop).unwrap();
+        let stopped = inst_stop.stop(&tree, &mut bb_stop);
+        assert_eq!(stopped.run_status, StateRunStatus::Stopped);
+        assert_eq!(stopped.exited_states, vec![work_leaf, group_b, root]);
+        assert!(inst_stop.active_path.is_empty());
+    }
+
+    #[test]
+    fn smartobject_priority_preemption_rotated_transform_and_override_tags() {
+        let mut registry = SmartObjectRegistry::new();
+
+        let arcade_def = SmartObjectDef::new("arcade_cabinet")
+            .with_activity_tag("play_generic")
+            .with_tag_merging_policy(TagMergingPolicy::Override)
+            .with_slot(
+                SmartObjectSlotTemplate::new("P1", "arcade_p1", Vec3::new(0.0, 0.0, 1.0))
+                    .with_activity_tag("arcade_play")
+                    .with_entry_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)),
+            );
+
+        // Rotate cabinet 90 degrees around Y: local +Z offset maps to +X in world space.
+        let rot_90 = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
+        let obj_id = registry.register_object(&arcade_def, Vec3::new(5.0, 0.0, 2.0), rot_90);
+
+        // Override policy hides parent "play_generic" on P1 because P1 defines non-empty activity_tags.
+        assert_eq!(
+            registry.find_and_claim_slot(EntityId(1), Vec3::ZERO, "play_generic"),
+            None
+        );
+
+        // Low priority agent claims P1.
+        let low_claim = registry
+            .find_and_claim_slot_filtered(&SmartObjectClaimQuery {
+                agent_id: EntityId(10),
+                query_pos: Vec3::ZERO,
+                required_tags: vec!["arcade_play".into()],
+                user_tags: BTreeSet::new(),
+                max_distance: None,
+                priority: ClaimPriority::Low,
+                reservation_ttl_ticks: None,
+            })
+            .unwrap();
+
+        // High priority agent preempts Low priority Claimed reservation!
+        let high_claim = registry
+            .find_and_claim_slot_filtered(&SmartObjectClaimQuery {
+                agent_id: EntityId(20),
+                query_pos: Vec3::ZERO,
+                required_tags: vec!["arcade_play".into()],
+                user_tags: BTreeSet::new(),
+                max_distance: None,
+                priority: ClaimPriority::High,
+                reservation_ttl_ticks: None,
+            })
+            .unwrap();
+        assert_eq!(high_claim.object_id, obj_id);
+        assert!(!registry.release_slot(low_claim));
+
+        // High priority agent begins using -> Occupied cannot be preempted even by High priority.
+        let (world_pos, _) = registry.begin_use_slot(high_claim).unwrap();
+        assert!((world_pos - Vec3::new(6.0, 0.0, 2.0)).length() < 1e-4);
+
+        let blocked = registry.find_and_claim_slot_filtered(&SmartObjectClaimQuery {
+            agent_id: EntityId(30),
+            query_pos: Vec3::ZERO,
+            required_tags: vec!["arcade_play".into()],
+            user_tags: BTreeSet::new(),
+            max_distance: None,
+            priority: ClaimPriority::High,
+            reservation_ttl_ticks: None,
+        });
+        assert_eq!(blocked, None);
+    }
+
+    #[test]
+    fn zonegraph_mid_route_multihop_lane_change_merge_split_and_3d_queries() {
+        let mut graph = ZoneGraphTopology::new();
+
+        // Entry lane -> 3-lane highway middle zone (right, center, left) -> split ramp -> goal.
+        // Mid-route right -> center -> left tests multi-hop non-start/non-end adjacent routing!
+        let entry = graph.add_lane(
+            ZoneLane::new(
+                LaneId(10),
+                1,
+                vec![Vec3::new(0.0, 0.0, 7.0), Vec3::new(20.0, 0.0, 7.0)],
+                3.5,
+                20.0,
+            )
+            .with_tag("ped_or_car"),
+        );
+        let mid_right = graph.add_lane(
+            ZoneLane::new(
+                LaneId(11),
+                2,
+                vec![Vec3::new(20.0, 0.0, 7.0), Vec3::new(70.0, 5.0, 7.0)],
+                3.5,
+                20.0,
+            )
+            .with_tag("ped_or_car"),
+        );
+        let mid_center = graph.add_lane(
+            ZoneLane::new(
+                LaneId(12),
+                2,
+                vec![Vec3::new(20.0, 0.0, 3.5), Vec3::new(70.0, 5.0, 3.5)],
+                3.5,
+                25.0,
+            )
+            .with_tag("ped_or_car"),
+        );
+        let mid_left = graph.add_lane(
+            ZoneLane::new(
+                LaneId(13),
+                2,
+                vec![Vec3::new(20.0, 0.0, 0.0), Vec3::new(70.0, 5.0, 0.0)],
+                3.5,
+                30.0,
+            )
+            .with_tag("ped_or_car"),
+        );
+        let ramp_split = graph.add_lane(
+            ZoneLane::new(
+                LaneId(14),
+                3,
+                vec![Vec3::new(70.0, 5.0, 0.0), Vec3::new(90.0, 5.0, -5.0)],
+                3.5,
+                20.0,
+            )
+            .with_tag("ped_or_car"),
+        );
+        let merge_goal = graph.add_lane(
+            ZoneLane::new(
+                LaneId(15),
+                4,
+                vec![Vec3::new(90.0, 5.0, -5.0), Vec3::new(110.0, 5.0, -5.0)],
+                3.5,
+                20.0,
+            )
+            .with_tag("ped_or_car"),
+        );
+
+        assert!(graph.connect_sequential(entry, mid_right));
+        assert!(graph.connect_adjacent_lanes(mid_center, mid_right, false));
+        assert!(graph.connect_adjacent_lanes(mid_left, mid_center, false));
+        assert!(graph.connect_lanes(mid_left, ramp_split, LaneLinkKind::Splitting, false));
+        assert!(graph.connect_lanes(ramp_split, merge_goal, LaneLinkKind::Merging, false));
+        // Add an Incoming link back to entry; reverse traversal MUST NOT be allowed.
+        assert!(graph.connect_lanes(entry, merge_goal, LaneLinkKind::Incoming, false));
+
+        let route = graph
+            .route_lanes(entry, merge_goal, &["ped_or_car"], true)
+            .expect("multi-hop mid-route lane change path should succeed");
+        assert_eq!(
+            route.lanes,
+            vec![entry, mid_right, mid_center, mid_left, ramp_split, merge_goal]
+        );
+        assert_eq!(route.steps[2].via_link, Some(LaneLinkKind::AdjacentLeft));
+        assert_eq!(route.steps[3].via_link, Some(LaneLinkKind::AdjacentLeft));
+        assert_eq!(route.steps[4].via_link, Some(LaneLinkKind::Splitting));
+        assert_eq!(route.steps[5].via_link, Some(LaneLinkKind::Merging));
+
+        // Incoming-only reverse routing from merge_goal to entry must return None.
+        assert_eq!(
+            graph.route_lanes(merge_goal, entry, &["ped_or_car"], true),
+            None
+        );
+
+        // 3D nearest lane + midpoint sampling on ramp_split.
+        let (nearest, along, _) = graph
+            .find_nearest_lane(Vec3::new(80.0, 5.0, -2.5), &["ped_or_car"])
+            .unwrap();
+        assert_eq!(nearest, ramp_split);
+        let (sample_pos, _) = graph.lane(ramp_split).unwrap().sample_at_distance(along).unwrap();
+        assert!((sample_pos - Vec3::new(80.0, 5.0, -2.5)).length() < 1e-3);
+    }
+}

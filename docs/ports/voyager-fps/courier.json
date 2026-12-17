@@ -1,0 +1,15 @@
+{
+  "counts": {
+    "bindings": 8,
+    "gaits": 4,
+    "keys": 6,
+    "packages": 3
+  },
+  "files": {
+    "courier.json": {
+      "bytes": 234,
+      "sha256": "6edac0608c51adf5bf9b0c43775d54296176aa0a10a262bebc2442b432023265"
+    }
+  },
+  "schema": "foreplay.courier/1"
+}

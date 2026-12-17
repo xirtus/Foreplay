@@ -1,0 +1,17 @@
+[package]
+name = "foreplay-fps"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Clean-room, rollback-ready FPS/TPS camera rig, procedural weapon sway/recoil/ADS, deterministic ballistics (drag, penetration, ricochet, lag-compensated rewind), and tactical locomotion"
+
+[dependencies]
+foreplay-ir = { path = "../foreplay-ir" }
+bevy_ecs = { workspace = true }
+bevy_math = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

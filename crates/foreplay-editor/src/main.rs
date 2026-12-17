@@ -170,7 +170,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         eframe::run_native(
             "Foreplay Game Engine — v1.1.0",
             native_options,
-            Box::new(|_cc| Ok(Box::new(app))),
+            Box::new(|cc| {
+                foreplay_editor::worldcraft::install_icons(&cc.egui_ctx);
+                Ok(Box::new(app))
+            }),
         )?;
     } else {
         println!("Foreplay Game Engine Editor v1.1.0 (Headless Smoke Verification)");
@@ -181,6 +184,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         println!("Active Theme: {:?}", app.theme_preset);
 
+        // Select each shell explicitly. The Worldcraft default would otherwise
+        // render the same viewport for every Studio tab in this smoke pass.
+        use foreplay_editor::worldcraft::{StudioTrayTab, WorkspaceShell, WorldcraftMode};
+        app.worldcraft.shell = WorkspaceShell::Worldcraft;
+        for symbolic in [true, false] {
+            app.worldcraft.symbolic = symbolic;
+            for mode in WorldcraftMode::ALL {
+                app.worldcraft.mode = mode;
+                assert!(!app.run_headless_frame([960.0, 600.0]).shapes.is_empty());
+            }
+            for tab in StudioTrayTab::ALL {
+                app.worldcraft.active_tray = Some(tab);
+                assert!(!app.run_headless_frame([1440.0, 900.0]).shapes.is_empty());
+            }
+            app.worldcraft.active_tray = None;
+            println!("  ✓ Worldcraft modes and drawers in {}", if symbolic { "symbols" } else { "expanded labels" });
+        }
+        app.worldcraft.shell = WorkspaceShell::StudioObsidian;
         // 1. Verify all 8 workspaces
         println!(
             "\n[1/3] Verifying 8 IDE Workspaces (3D, 2D, Model, Script, Three.js, Atlas, Port Diff, AssetLib):"

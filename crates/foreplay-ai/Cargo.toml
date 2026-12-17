@@ -1,0 +1,17 @@
+[package]
+name = "foreplay-ai"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Universal deterministic, rollback-ready Rust NPC AI toolkit with typed Blackboard, event-driven sensory perception & memory, Utility AI, HTN/GOAP planner, and zero-alloc RVO2 crowd avoidance"
+
+[dependencies]
+foreplay-ir = { path = "../foreplay-ir" }
+bevy_ecs = { workspace = true }
+bevy_math = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

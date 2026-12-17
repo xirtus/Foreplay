@@ -29,8 +29,8 @@ pub struct FernbankShowcaseZone {
     pub features: [&'static str; 3],
 }
 
-/// Canonical 6-zone Fernbank showcase directory.
-pub const FERNBANK_SHOWCASE_ZONES: [FernbankShowcaseZone; 6] = [
+/// Canonical 7-zone Fernbank showcase directory.
+pub const FERNBANK_SHOWCASE_ZONES: [FernbankShowcaseZone; 7] = [
     FernbankShowcaseZone {
         index: 1,
         key_hint: "F5",
@@ -72,6 +72,13 @@ pub const FERNBANK_SHOWCASE_ZONES: [FernbankShowcaseZone; 6] = [
         short_label: "6 Skate3 Plaza",
         match_name: "SKATE3 PLAZA",
         features: ["Concrete Bowls", "Grind Rails", "Flow Lines"],
+    },
+    FernbankShowcaseZone {
+        index: 7,
+        key_hint: "7",
+        short_label: "7 Aegean Harbor",
+        match_name: "AEGEAN HARBOR",
+        features: ["1950s Greek Alleys", "Storm Drainage", "Props & Rooftops"],
     },
 ];
 
@@ -612,6 +619,7 @@ fn zone_compass_name(zone: FernbankZone) -> &'static str {
         FernbankZone::CitySampleHighway => "Highway",
         FernbankZone::XTrickyPeak => "X-Tricky",
         FernbankZone::SkatePlaza => "Skate",
+        FernbankZone::AegeanHarbor => "Aegean",
     }
 }
 

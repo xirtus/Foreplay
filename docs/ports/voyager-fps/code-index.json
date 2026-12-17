@@ -1,0 +1,49 @@
+{
+  "database_sha256": "6ff0a91afe744cb1e7ea53fdd88b926e7902ceefb493cc92e75d3b4b664542ae",
+  "file_kinds": {
+    "binary": 36,
+    "config": 20,
+    "image": 2,
+    "localization": 18,
+    "notes": 1,
+    "project": 1,
+    "table": 1
+  },
+  "index_scope": "Local lexical names and line references. Non-package binary rows are inventory only. Any ZIP is hashed as a file, without member inspection.",
+  "indexed_files": 22,
+  "indexed_lines": 1250,
+  "key": "voyager-fps",
+  "placement": {
+    "bytes": 6659064852,
+    "expected_totals_checked": false,
+    "files": 8020,
+    "packages_excluded": 7941
+  },
+  "schema": "foreplay.ue_code_index/1",
+  "subsystem_files": {
+    "Animation": 2,
+    "Audio": 4,
+    "Camera": 2,
+    "Chaos": 1,
+    "ControlRig": 1,
+    "Crowd": 1,
+    "EnhancedInput": 2,
+    "GameMode": 1,
+    "GameplayCue": 1,
+    "GameplayTag": 1,
+    "HLOD": 1,
+    "Lumen": 1,
+    "MotionWarping": 1,
+    "Nanite": 1,
+    "Team": 1,
+    "Vehicle": 2
+  },
+  "symbols": {
+    "column": 6,
+    "json_key": 34,
+    "plugin_reference": 14,
+    "property": 963,
+    "section": 52,
+    "subsystem": 137
+  }
+}

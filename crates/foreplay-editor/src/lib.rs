@@ -6,9 +6,12 @@ pub mod tabs;
 pub mod theme;
 pub mod transport;
 pub mod bottom_panel;
+pub mod locomotion_studio;
 pub mod modals;
 pub mod scene_doc;
+pub mod toolkit_inspectors;
 pub mod widgets;
+pub mod worldcraft;
 
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -128,6 +131,8 @@ pub struct ForeplayEditorApp {
     // Hardware GPU Viewport Renderer & Zero-Copy Viewport Bridge
     pub render_device: Option<foreplay_render::WgpuRenderDevice>,
     pub zero_copy_viewport: Option<foreplay_render::ZeroCopyViewportBridge>,
+    pub toolkit_panel: toolkit_inspectors::UniversalToolkitPanel,
+    pub worldcraft: worldcraft::WorldcraftState,
 }
 
 impl std::fmt::Debug for ForeplayEditorApp {
@@ -139,6 +144,7 @@ impl std::fmt::Debug for ForeplayEditorApp {
             .field("selected_node", &self.selected_node)
             .field("open_scenes_count", &self.open_scenes.len())
             .field("active_modal", &self.active_modal)
+            .field("toolkit_panel", &self.toolkit_panel)
             .finish()
     }
 }
@@ -237,6 +243,8 @@ func _physics_process(delta: float) -> void:
             atlas_scrub_tick: None,
             render_device: Some(foreplay_render::WgpuRenderDevice::new_or_fallback()),
             zero_copy_viewport: Some(foreplay_render::ZeroCopyViewportBridge::new()),
+            toolkit_panel: toolkit_inspectors::UniversalToolkitPanel::new(),
+            worldcraft: worldcraft::WorldcraftState::default(),
         };
 
         let summary = app.adapter_summary();
@@ -312,6 +320,7 @@ func _physics_process(delta: float) -> void:
         if let Err(err) = self.session.execute(cmd) {
             self.log(LogLevel::Warn, format!("Command failed: {err}"));
         } else {
+            worldcraft::spatial_agent::expire_rollback(self);
             self.command_history_count += 1;
             let state_hash = self.session.tree.active_scene.nodes.len() as u64;
             self.atlas_recorder.record_frame(tick, state_hash, pulses, feel_changes);
@@ -322,6 +331,7 @@ func _physics_process(delta: float) -> void:
     pub fn undo(&mut self) {
         match self.session.undo() {
             Ok(true) => {
+                worldcraft::spatial_agent::expire_rollback(self);
                 self.log(LogLevel::Command, "Undo successful (restored previous state)");
             }
             Ok(false) => {
@@ -337,6 +347,7 @@ func _physics_process(delta: float) -> void:
     pub fn redo(&mut self) {
         match self.session.redo() {
             Ok(true) => {
+                worldcraft::spatial_agent::expire_rollback(self);
                 self.log(LogLevel::Command, "Redo successful");
             }
             Ok(false) => {
@@ -390,6 +401,12 @@ func _physics_process(delta: float) -> void:
             return;
         }
 
+        if index != self.active_scene_index {
+            worldcraft::spatial_agent::expire_rollback(self);
+            // Node IDs are scoped to a document.
+            self.worldcraft.receiver_source = None;
+            self.node_dock_state.target_node_id = None;
+        }
         // Sync current active session into doc
         if self.active_scene_index < self.open_scenes.len() {
             self.open_scenes[self.active_scene_index].session =
@@ -888,10 +905,14 @@ func _physics_process(delta: float) -> void:
         }
     }
 
-    /// Renders the entire Godot-parity IDE UI into the provided `egui::Ui`.
+    /// Renders the entire Foreplay Editor UI (SexOS Dark Glass Worldcraft or Studio Obsidian Pro IDE).
     pub fn render_ui(&mut self, ui: &mut Ui) {
-        // Apply active theme preset (Studio Obsidian Pro by default)
-        crate::theme::apply_theme(ui.ctx(), self.theme_preset);
+        // Apply active theme preset (SexOS Dark Glass when in Worldcraft shell, or user-selected preset in IDE shell)
+        let effective_theme = match self.worldcraft.shell {
+            worldcraft::WorkspaceShell::Worldcraft => crate::theme::EditorThemePreset::SexOsDarkGlass,
+            worldcraft::WorkspaceShell::StudioObsidian => self.theme_preset,
+        };
+        crate::theme::apply_theme(ui.ctx(), effective_theme);
 
         // Update frame timer / FPS calculation
         if let Some(prev) = self.last_frame_instant {
@@ -908,46 +929,62 @@ func _physics_process(delta: float) -> void:
             let _ = self.step_pie_gdscript();
         }
 
-        // Handle global Undo/Redo & Modal keyboard shortcuts
+        // Handle global Undo/Redo, Tab Shell Switch, & Modal keyboard shortcuts
         let input = ui.input(|i| i.clone());
         let cmd_or_ctrl = input.modifiers.command || input.modifiers.ctrl;
-        if cmd_or_ctrl && input.modifiers.shift && input.key_pressed(Key::P) {
-            self.active_modal = Some(ActiveModal::CommandPalette);
-        } else if input.modifiers.alt && input.key_pressed(Key::P) {
-            self.active_modal = Some(ActiveModal::ProjectSettings);
-        } else if cmd_or_ctrl && input.key_pressed(Key::A) {
-            self.active_modal = Some(ActiveModal::CreateNodeDialog);
-        } else if cmd_or_ctrl && input.key_pressed(Key::Z) {
-            if input.modifiers.shift {
+        let shortcuts = !ui.ctx().egui_wants_keyboard_input() && self.active_modal.is_none();
+        if shortcuts && input.key_pressed(Key::Tab) && !cmd_or_ctrl {
+            self.worldcraft.shell = match self.worldcraft.shell {
+                worldcraft::WorkspaceShell::Worldcraft => worldcraft::WorkspaceShell::StudioObsidian,
+                worldcraft::WorkspaceShell::StudioObsidian => worldcraft::WorkspaceShell::Worldcraft,
+            };
+        }
+        if shortcuts {
+            if cmd_or_ctrl && input.modifiers.shift && input.key_pressed(Key::P) {
+                self.active_modal = Some(ActiveModal::CommandPalette);
+            } else if input.modifiers.alt && input.key_pressed(Key::P) {
+                self.active_modal = Some(ActiveModal::ProjectSettings);
+            } else if cmd_or_ctrl && input.key_pressed(Key::A) {
+                self.active_modal = Some(ActiveModal::CreateNodeDialog);
+            } else if cmd_or_ctrl && input.key_pressed(Key::Z) {
+                if input.modifiers.shift {
+                    self.redo();
+                } else {
+                    self.undo();
+                }
+            } else if cmd_or_ctrl && input.key_pressed(Key::Y) {
                 self.redo();
-            } else {
-                self.undo();
             }
-        } else if cmd_or_ctrl && input.key_pressed(Key::Y) {
-            self.redo();
         }
 
-        // Top Transport Bar & Menu Bar
-        egui::Panel::top("top_transport_panel").show(ui, |ui| {
-            crate::transport::render_top_bar(self, ui);
-        });
+        match self.worldcraft.shell {
+            worldcraft::WorkspaceShell::Worldcraft => {
+                worldcraft::render_worldcraft_shell(self, ui);
+            }
+            worldcraft::WorkspaceShell::StudioObsidian => {
+                // Top Transport Bar & Menu Bar
+                egui::Panel::top("top_transport_panel").show(ui, |ui| {
+                    crate::transport::render_top_bar(self, ui);
+                });
 
-        // Bottom Collapsible Switcher Bar & Panel
-        egui::Panel::bottom("bottom_dock_panel").show(ui, |ui| {
-            crate::bottom_panel::render_bottom_panel(self, ui);
-        });
+                // Bottom Collapsible Switcher Bar & Panel
+                egui::Panel::bottom("bottom_dock_panel").show(ui, |ui| {
+                    crate::bottom_panel::render_bottom_panel(self, ui);
+                });
 
-        // Center Docking Panels (SceneHierarchy, Viewport, Inspector, Atlas, Script, PortDiff, Console)
-        egui::CentralPanel::default().show(ui, |ui| {
-            let mut dock_state = std::mem::replace(&mut self.dock_state, DockState::new(Vec::new()));
-            let mut tab_viewer = EditorTabViewer::new(self);
+                // Center Docking Panels (SceneHierarchy, Viewport, Inspector, Atlas, Script, PortDiff, Console)
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut dock_state = std::mem::replace(&mut self.dock_state, DockState::new(Vec::new()));
+                    let mut tab_viewer = EditorTabViewer::new(self);
 
-            egui_dock::DockArea::new(&mut dock_state)
-                .style(egui_dock::Style::from_egui(ui.style()))
-                .show_inside(ui, &mut tab_viewer);
+                    egui_dock::DockArea::new(&mut dock_state)
+                        .style(egui_dock::Style::from_egui(ui.style()))
+                        .show_inside(ui, &mut tab_viewer);
 
-            self.dock_state = dock_state;
-        });
+                    self.dock_state = dock_state;
+                });
+            }
+        }
 
         // Active Modal Dialog (if any)
         crate::modals::render_active_modal(self, ui);
@@ -956,6 +993,7 @@ func _physics_process(delta: float) -> void:
     /// Headless smoke verification pass executing `egui::Context::run_ui` without a window server.
     pub fn run_headless_frame(&mut self, viewport_size: [f32; 2]) -> egui::FullOutput {
         let ctx = egui::Context::default();
+        worldcraft::install_icons(&ctx);
         let raw_input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,

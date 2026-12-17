@@ -1,0 +1,65 @@
+[foreplay_scene name="TheLastBeacon" format=1]
+
+[node id="1:1" name="Brinehaven" type="Node3D" groups=["world", "campaign"]]
+seed = 345129
+schema = 1
+reward_xp = 240
+reward_gold = 36
+
+[node id="2:1" name="Wayfarer" type="CharacterBody3D" parent="1:1" groups=["hero","players"]]
+model = "res://models/orchard-keeper.glb"
+position = Vec3(0.0, 0.0, 17.0)
+gas_health = 120
+gas_mana = 65
+move_speed = 6.4
+sprint_speed = 9.0
+interact_radius = 2.65
+
+[node id="3:1" name="Keeper of Tides" type="Area3D" parent="1:1" groups=["station","harbor"]]
+position = Vec3(-2.0, 0.0, 12.0)
+quest = "Lantern Treaty"
+
+[node id="4:1" name="Cedar Grove" type="Area3D" parent="1:1" groups=["station","grove"]]
+position = Vec3(-20.0, 0.0, -2.0)
+
+[node id="5:1" name="Moonflower Farm" type="Area3D" parent="1:1" groups=["station","garden"]]
+position = Vec3(16.0, 0.0, -17.0)
+
+[node id="6:1" name="Driftwood Pier" type="Area3D" parent="1:1" groups=["station","pier"]]
+position = Vec3(27.0, 0.0, 4.0)
+
+[node id="7:1" name="Northlight" type="Area3D" parent="1:1" groups=["station","beacon"]]
+position = Vec3(0.0, 0.0, -36.0)
+
+[node id="8:1" name="Lantern Workshop" type="Area3D" parent="1:1" groups=["station","workshop"]]
+position = Vec3(-8.0, 0.0, 4.0)
+ore_cost = 6
+ore_required = 2
+
+[node id="9:1" name="Tide Guild" type="Area3D" parent="1:1" groups=["station","guild"]]
+position = Vec3(8.0, 0.0, 4.0)
+
+[node id="10:1" name="Ash Wisp" type="CharacterBody3D" parent="1:1" groups=["enemies","wisp"]]
+position = Vec3(0.0, 0.0, -9.0)
+gas_health = 58
+color = 16747855
+affinity = "Mist"
+
+[node id="11:1" name="Evening Wisp" type="CharacterBody3D" parent="1:1" groups=["enemies","wisp"]]
+position = Vec3(0.0, 0.0, -21.0)
+gas_health = 92
+color = 10521343
+affinity = "Sun"
+
+[node id="12:1" name="Harbor Light" type="Node3D" parent="1:1" groups=["quest"]]
+objective_tag = "Relic.Glass"
+source_tag = "Source.Wisp"
+event_tag = "Event.Pickup"
+required = 2
+reward = "Sunstone"
+
+[node id="13:1" name="Twin Tides" type="Node3D" parent="1:1" groups=["spellbook"]]
+spell_cost = 12
+spell_cooldown_ticks = 51
+pulse_cooldown_ticks = 32
+range = 7.5

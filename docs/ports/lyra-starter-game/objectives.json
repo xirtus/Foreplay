@@ -1,0 +1,19 @@
+{
+  "counts": {
+    "camera_probes": 7,
+    "capture_ticks": 300,
+    "linked_grants": 2,
+    "movement_inputs": 7,
+    "score_ticks": 60,
+    "target_branches": 2,
+    "teams": 2,
+    "verified_packages": 12
+  },
+  "files": {
+    "objectives.bin": {
+      "bytes": 189,
+      "sha256": "3d1d453889501691332d2ed9c710a40ed7496a95e14c7e72eca06975e9d865c1"
+    }
+  },
+  "schema": "foreplay.objectives/1"
+}

@@ -1,0 +1,179 @@
+{
+  "schema_version": "1.0.0",
+  "template_id": "action-rpg",
+  "source_audit": "docs/ports/action-rpg-ue4/01_feature_audit.md",
+  "simulation": {
+    "fixed_step_hz": 60.0,
+    "gravity_mps2": -9.8,
+    "rollback_enabled": true
+  },
+  "canonical_gameplay_tags": [
+    "Ability.Item",
+    "Ability.Melee",
+    "Ability.Melee.Close",
+    "Ability.Melee.Far",
+    "Ability.Ranged",
+    "Ability.Skill",
+    "Cooldown.Skill",
+    "EffectContainer.Default",
+    "Event.Montage.Player.Combo.BurstPound",
+    "Event.Montage.Player.Combo.ChestKick",
+    "Event.Montage.Player.Combo.FrontalAttack",
+    "Event.Montage.Player.Combo.GroundPound",
+    "Event.Montage.Player.Combo.JumpSlam",
+    "Event.Montage.Shared.UseItem",
+    "Event.Montage.Shared.UseSkill",
+    "Event.Montage.Shared.WeaponHit",
+    "Status.DamageImmune"
+  ],
+  "attributes": {
+    "Health": { "base": 120.0, "min": 0.0, "max_attribute": "MaxHealth", "proportional_max_scaling": true },
+    "MaxHealth": { "base": 120.0, "min": 1.0, "max": 9999.0 },
+    "Mana": { "base": 80.0, "min": 0.0, "max_attribute": "MaxMana", "proportional_max_scaling": true },
+    "MaxMana": { "base": 80.0, "min": 0.0, "max": 9999.0 },
+    "AttackPower": { "base": 18.0, "min": 1.0, "max": 999.0 },
+    "DefensePower": { "base": 10.0, "min": 1.0, "max": 999.0 },
+    "MoveSpeed": { "base": 6.0, "min": 0.0, "max": 20.0 },
+    "Damage": { "base": 0.0, "meta_attribute": true, "replicated": false }
+  },
+  "damage_execution": {
+    "formula": "DamageDone = (BaseDamage * Source.AttackPower) / max(Target.DefensePower, 1.0)",
+    "snapshot_source_attributes": ["AttackPower", "Damage"],
+    "live_target_attributes": ["DefensePower"],
+    "immune_target_tag": "Status.DamageImmune"
+  },
+  "abilities": [
+    {
+      "id": "ga_melee_sword_combo",
+      "ability_tags": ["Ability.Melee", "Ability.Melee.Close"],
+      "activation_blocked_tags": ["Status.Stunned"],
+      "ability_level": 1,
+      "mana_cost": 0.0,
+      "cooldown_ticks": 0,
+      "cooldown_tags": [],
+      "frame_data": {
+        "startup_ticks": 5,
+        "active_ticks": 5,
+        "recovery_ticks": 10,
+        "cancel_after_tick": 12,
+        "hitstop_ticks": 3
+      },
+      "event_triggers": [
+        [6, "Event.Montage.Shared.WeaponHit"]
+      ],
+      "effect_containers": {
+        "Event.Montage.Shared.WeaponHit": {
+          "target_selector": "EventTarget",
+          "base_damage": 22.0,
+          "damage_execution": "RpgDamageExecution"
+        }
+      }
+    },
+    {
+      "id": "ga_skill_ground_pound",
+      "ability_tags": ["Ability.Skill", "Ability.Melee.Far"],
+      "activation_blocked_tags": ["Cooldown.Skill"],
+      "ability_level": 1,
+      "mana_cost": 25.0,
+      "cooldown_ticks": 240,
+      "cooldown_tags": ["Cooldown.Skill"],
+      "frame_data": {
+        "startup_ticks": 10,
+        "active_ticks": 8,
+        "recovery_ticks": 16,
+        "cancel_after_tick": 26,
+        "hitstop_ticks": 6
+      },
+      "event_triggers": [
+        [12, "Event.Montage.Player.Combo.GroundPound"]
+      ],
+      "effect_containers": {
+        "Event.Montage.Player.Combo.GroundPound": {
+          "target_selector": { "SphereOverlap": { "radius_m": 4.2 } },
+          "base_damage": 48.0,
+          "damage_execution": "RpgDamageExecution"
+        }
+      }
+    },
+    {
+      "id": "ga_skill_jump_slam",
+      "ability_tags": ["Ability.Skill", "Ability.Melee.Far"],
+      "activation_blocked_tags": ["Cooldown.Skill"],
+      "ability_level": 1,
+      "mana_cost": 30.0,
+      "cooldown_ticks": 300,
+      "cooldown_tags": ["Cooldown.Skill"],
+      "frame_data": {
+        "startup_ticks": 12,
+        "active_ticks": 6,
+        "recovery_ticks": 18,
+        "cancel_after_tick": 28,
+        "hitstop_ticks": 7
+      },
+      "event_triggers": [
+        [14, "Event.Montage.Player.Combo.JumpSlam"]
+      ],
+      "effect_containers": {
+        "Event.Montage.Player.Combo.JumpSlam": {
+          "target_selector": { "SphereOverlap": { "radius_m": 4.8 } },
+          "base_damage": 60.0,
+          "damage_execution": "RpgDamageExecution"
+        }
+      }
+    },
+    {
+      "id": "ga_item_health_potion",
+      "ability_tags": ["Ability.Item"],
+      "ability_level": 1,
+      "mana_cost": 0.0,
+      "cooldown_ticks": 90,
+      "cooldown_tags": [],
+      "frame_data": {
+        "startup_ticks": 6,
+        "active_ticks": 2,
+        "recovery_ticks": 10,
+        "cancel_after_tick": 14,
+        "hitstop_ticks": 0
+      },
+      "event_triggers": [
+        [7, "Event.Montage.Shared.UseItem"]
+      ],
+      "effect_containers": {
+        "Event.Montage.Shared.UseItem": {
+          "target_selector": "SelfOwner",
+          "heal_health": 50.0
+        }
+      }
+    },
+    {
+      "id": "ga_roll_evade",
+      "ability_tags": ["Ability.Melee"],
+      "ability_level": 1,
+      "mana_cost": 0.0,
+      "cooldown_ticks": 18,
+      "cooldown_tags": [],
+      "frame_data": {
+        "startup_ticks": 2,
+        "active_ticks": 11,
+        "recovery_ticks": 7,
+        "iframe_window": [2, 13],
+        "cancel_after_tick": 15,
+        "hitstop_ticks": 0
+      },
+      "granted_tags_during_iframes": ["Status.DamageImmune"]
+    }
+  ],
+  "combo_chains": {
+    "sword_3hit": [
+      { "stage": 1, "event_tag": "Event.Montage.Player.Combo.FrontalAttack", "window_ticks": [8, 18], "damage_mult": 1.0 },
+      { "stage": 2, "event_tag": "Event.Montage.Player.Combo.ChestKick", "window_ticks": [10, 20], "damage_mult": 1.25 },
+      { "stage": 3, "event_tag": "Event.Montage.Player.Combo.BurstPound", "window_ticks": [12, 24], "damage_mult": 1.65 }
+    ]
+  },
+  "slotted_loadout": {
+    "Weapon.0": "ga_melee_sword_combo",
+    "Skill.0": "ga_skill_ground_pound",
+    "Skill.1": "ga_skill_jump_slam",
+    "Potion.0": "ga_item_health_potion"
+  }
+}

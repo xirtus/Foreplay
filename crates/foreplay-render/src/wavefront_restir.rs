@@ -710,6 +710,7 @@ impl WavefrontRestirEngine {
 
     /// Encode the complete Wavefront + ReSTIR DI frame into a SexOS zero-syscall `SatinFrameBatch`.
     #[must_use]
+    #[allow(clippy::too_many_arguments)]
     pub fn encode_satin_frame_batch(
         width: u32,
         height: u32,
@@ -772,21 +773,21 @@ impl WavefrontRestirEngine {
 
         let uniforms = self.build_uniforms(camera, w, h, triangles.len() as u32, lights.len() as u32);
 
-        if let (Some(device), Some(queue)) = (device_wrap.device(), device_wrap.queue()) {
-            if let Some((rgba8, hits_count)) = self.dispatch_wgpu_wavefront_restir(
+        if let (Some(device), Some(queue)) = (device_wrap.device(), device_wrap.queue())
+            && let Some((rgba8, hits_count)) = self.dispatch_wgpu_wavefront_restir(
                 device, queue, &uniforms, triangles, lights, w, h,
-            ) {
-                self.frame_index = self.frame_index.wrapping_add(1);
-                return WavefrontFrameResult {
-                    width: w,
-                    height: h,
-                    rgba8,
-                    hardware_gpu: true,
-                    primary_hits: hits_count,
-                    light_count: lights.len() as u32,
-                    frame_ms: t0.elapsed().as_secs_f64() * 1000.0,
-                };
-            }
+            )
+        {
+            self.frame_index = self.frame_index.wrapping_add(1);
+            return WavefrontFrameResult {
+                width: w,
+                height: h,
+                rgba8,
+                hardware_gpu: true,
+                primary_hits: hits_count,
+                light_count: lights.len() as u32,
+                frame_ms: t0.elapsed().as_secs_f64() * 1000.0,
+            };
         }
 
         // Deterministic CPU fallback using Cwbvh8 + WRS ReSTIR DI
@@ -1124,17 +1125,21 @@ mod tests {
     use super::*;
 
     fn test_scene() -> (Vec<GpuPathTriangle>, Vec<RestirLight>, GpuPathCamera) {
-        let mut t1 = GpuPathTriangle::default();
-        t1.p0 = [-2.0, -2.0, -3.0, 1.0];
-        t1.p1 = [2.0, -2.0, -3.0, 1.0];
-        t1.p2 = [2.0, 2.0, -3.0, 1.0];
-        t1.albedo = [0.85, 0.85, 0.9, 1.0];
+        let t1 = GpuPathTriangle {
+            p0: [-2.0, -2.0, -3.0, 1.0],
+            p1: [2.0, -2.0, -3.0, 1.0],
+            p2: [2.0, 2.0, -3.0, 1.0],
+            albedo: [0.85, 0.85, 0.9, 1.0],
+            ..GpuPathTriangle::default()
+        };
 
-        let mut t2 = GpuPathTriangle::default();
-        t2.p0 = [-2.0, -2.0, -3.0, 1.0];
-        t2.p1 = [2.0, 2.0, -3.0, 1.0];
-        t2.p2 = [-2.0, 2.0, -3.0, 1.0];
-        t2.albedo = [0.85, 0.85, 0.9, 1.0];
+        let t2 = GpuPathTriangle {
+            p0: [-2.0, -2.0, -3.0, 1.0],
+            p1: [2.0, 2.0, -3.0, 1.0],
+            p2: [-2.0, 2.0, -3.0, 1.0],
+            albedo: [0.85, 0.85, 0.9, 1.0],
+            ..GpuPathTriangle::default()
+        };
 
         // 64 dynamic lights to exercise O(1) ReSTIR DI reservoir resampling
         let lights: Vec<RestirLight> = (0..64)

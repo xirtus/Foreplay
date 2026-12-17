@@ -2,7 +2,13 @@
 resolver = "2"
 members = [
     "crates/foreplay-ir",
+    "crates/foreplay-assets",
     "crates/foreplay-core",
+    "crates/foreplay-abilities",
+    "crates/foreplay-ai",
+    "crates/foreplay-rpg",
+    "crates/foreplay-sim",
+    "crates/foreplay-fps",
     "crates/foreplay-platform",
     "crates/foreplay-render",
     "crates/foreplay-physics",

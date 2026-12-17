@@ -1,0 +1,16 @@
+{
+  "counts": {
+    "control_points": 33,
+    "displays": 2,
+    "duration": 2880,
+    "faces": 8,
+    "tick_interval": 12
+  },
+  "files": {
+    "distance.json": {
+      "bytes": 1620,
+      "sha256": "e5d6b4fbf57743c176f7823ec3da26e3c9c9ba3263483013916a77fa3d9d232c"
+    }
+  },
+  "schema": "foreplay.hyper_distance/1"
+}

@@ -1,0 +1,52 @@
+{
+  "schema_version": "1.0.0",
+  "simulation": {
+    "fixed_step_hz": 120.0,
+    "input_poll_hz": 60.0,
+    "fixed_ticks_per_input_poll": 2
+  },
+  "tuning": {
+    "gravity": -9.8,
+    "pop_impulse": 5.4,
+    "push_impulse": 2.6,
+    "max_speed": 11.5,
+    "flip_angular_speed": 12.566371,
+    "shuv_angular_speed": 6.2831855,
+    "carve_turn_rate": 2.4,
+    "powerslide_grip_scale": 0.22,
+    "manual_pid_kp": 14.0,
+    "manual_pid_ki": 1.5,
+    "manual_pid_kd": 3.2,
+    "grind_lock_radius": 0.38,
+    "wipeout_impact_threshold": 14.0,
+    "wipeout_recovery_secs": 1.5,
+    "flickit": {
+      "radial_deadzone": 0.25,
+      "anti_deadzone": 0.0,
+      "radial_gain": 1.4285715,
+      "component_filter": 0.1,
+      "anticipation_gate": 0.9,
+      "stick_multiplier": 1.0,
+      "trigger_threshold": 0.2,
+      "max_gap": 10,
+      "cooldown_samples": 8
+    }
+  },
+  "feel_spec_overrides": {
+    "skate.gravity": -9.8,
+    "skate.pop_impulse": 5.4,
+    "skate.push_impulse": 2.6,
+    "skate.max_speed": 11.5,
+    "skate.flip_angular_speed": 12.566371,
+    "skate.shuv_angular_speed": 6.2831855,
+    "skate.carve_turn_rate": 2.4,
+    "skate.powerslide_grip_scale": 0.22,
+    "skate.manual_pid_kp": 14.0,
+    "skate.manual_pid_kd": 3.2,
+    "skate.grind_lock_radius": 0.38,
+    "skate.wipeout_impact_threshold": 14.0,
+    "skate.flickit.radial_deadzone": 0.25,
+    "skate.flickit.anticipation_gate": 0.9,
+    "skate.flickit.stick_multiplier": 1.0
+  }
+}

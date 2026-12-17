@@ -1,0 +1,16 @@
+{
+  "actor_sha256": "ff4bf69f5b5902de7df65a2843f696aa6d0d9b4cca75ce05c4c8e30943d5e6d1",
+  "actors": {
+    "bench": 15,
+    "discover": 4,
+    "missing_item": 4,
+    "pickup": 390,
+    "quest": 2,
+    "vendor": 16
+  },
+  "bench_classes": 9,
+  "category_and_direct_stock": 404,
+  "private_sha256": "11a823630f5431701c8c7dbcd6151717c1ca3068b17cf19fbf3209220276577d",
+  "schema": "foreplay.hyper_interactions/1",
+  "vendor_classes": 13
+}

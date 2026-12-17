@@ -1,0 +1,15 @@
+{
+  "counts": {
+    "bindings": 1,
+    "clips": 1,
+    "links": 34,
+    "packages": 5
+  },
+  "files": {
+    "roll.json": {
+      "bytes": 353,
+      "sha256": "c9f92a344945d69cdc640a4c4e9e5c7a7851e9c55b3a3cba777d087831de05d3"
+    }
+  },
+  "schema": "foreplay.roll/1"
+}

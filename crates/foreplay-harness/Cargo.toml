@@ -8,6 +8,7 @@ description = "3JSE-style AI Agent API / MCP server, Undo/Redo journal, and 10-G
 
 [dependencies]
 foreplay-ir = { path = "../foreplay-ir" }
+foreplay-net = { path = "../foreplay-net" }
 foreplay-core = { path = "../foreplay-core" }
 foreplay-render = { path = "../foreplay-render" }
 foreplay-physics = { path = "../foreplay-physics" }

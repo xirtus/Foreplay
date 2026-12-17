@@ -431,7 +431,7 @@ impl NavMesh3D {
 
         let mut sum = [0.0f32; 3];
         for &idx in indices {
-            let v = self.vertices[idx];
+            let v = *self.vertices.get(idx)?;
             sum[0] += v[0];
             sum[1] += v[1];
             sum[2] += v[2];
@@ -440,150 +440,644 @@ impl NavMesh3D {
         Some([sum[0] / count, sum[1] / count, sum[2] / count])
     }
 
-    /// Finds the closest polygon centroid to a given 3D point.
+    /// Returns the nearest walkable polygon. Prefer containment in XZ, resolving
+    /// overlapping floors by height. Off mesh, retain the nearest-centroid fallback.
     pub fn find_closest_polygon(&self, point: [f32; 3]) -> Option<usize> {
-        let mut closest = None;
-        let mut min_d2 = f32::INFINITY;
-
-        for (i, _) in self.polygons.iter().enumerate() {
-            if let Some(c) = self.polygon_centroid(i) {
-                let d2 = (c[0] - point[0]).powi(2)
-                    + (c[1] - point[1]).powi(2)
-                    + (c[2] - point[2]).powi(2);
-                if d2 < min_d2 {
-                    min_d2 = d2;
-                    closest = Some(i);
-                }
-            }
-        }
-
-        closest
+        closest(
+            self,
+            self.polygons
+                .iter()
+                .enumerate()
+                .filter_map(|(i, _)| Face::new(self, i)),
+            point,
+        )
     }
 
-    /// Returns whether two polygons share at least one edge (2 shared vertices).
+    /// Only a full boundary edge with opposite interiors forms a portal.
     pub fn are_polygons_adjacent(&self, p0: usize, p1: usize) -> bool {
-        let Some(idx0) = self.polygons.get(p0) else {
+        let (Some(a), Some(b)) = (Face::new(self, p0), Face::new(self, p1)) else {
             return false;
         };
-        let Some(idx1) = self.polygons.get(p1) else {
-            return false;
-        };
-
-        let mut shared = 0;
-        for &i0 in idx0 {
-            if idx1.contains(&i0) {
-                shared += 1;
-            }
-        }
-        shared >= 2
+        self.shared_edge(a, b).is_some()
     }
 
-    /// Computes smooth 3D waypoints path between `start` and `target` using polygon-graph A*.
-    pub fn find_path(&self, start: [f32; 3], target: [f32; 3]) -> Option<Vec<[f32; 3]>> {
-        let start_poly = self.find_closest_polygon(start)?;
-        let target_poly = self.find_closest_polygon(target)?;
+    fn shared_edge(&self, a: Face, b: Face) -> Option<[usize; 2]> {
+        if a.id == b.id {
+            return None;
+        }
+        a.edges(self).find(|&[l, r]| {
+            b.edges(self).any(|e| e == [r, l])
+                && !self.polygons.iter().enumerate().any(|(id, ids)| {
+                    id != a.id
+                        && id != b.id
+                        && ids.contains(&l)
+                        && ids.contains(&r)
+                        && Face::new(self, id)
+                            .is_some_and(|f| f.edges(self).any(|e| e == [l, r] || e == [r, l]))
+                })
+        })
+    }
 
+    fn portal(&self, from: Face, to: Face, [l, r]: [usize; 2]) -> Portal {
+        let a = from.slope;
+        let b = to.slope;
+        // Vertex heights are f32. Avoid spurious grade changes from rounding
+        // the vertices of a single inclined plane.
+        let scale = a.into_iter().chain(b).map(f64::abs).fold(0.0, f64::max);
+        let crease = (0..2).any(|i| (a[i] - b[i]).abs() > 8.0 * f32::EPSILON as f64 * scale);
+        Portal {
+            left: self.vertices[l],
+            right: self.vertices[r],
+            crease,
+        }
+    }
+
+    /// Index the shared edges once for a batch of queries. The borrow keeps
+    /// public vertex and polygon edits from invalidating the index.
+    pub fn prepare(&self) -> NavMeshQuery<'_> {
+        NavMeshQuery::new(self)
+    }
+
+    /// Select a corridor with centroid A* and pull a taut path through its
+    /// portals. For repeated lookups use [Self::prepare].
+    pub fn find_path(&self, start: [f32; 3], target: [f32; 3]) -> Option<Vec<[f32; 3]>> {
+        // At most one portal: no graph or A* storage is necessary.
+        if self.polygons.len() <= 2 {
+            let faces = [Face::new(self, 0), Face::new(self, 1)];
+            let locate = |p| closest(self, faces.iter().flatten().copied(), p);
+            let a = faces[locate(start)?]?;
+            let b = faces[locate(target)?]?;
+            if a.id == b.id {
+                return Some(vec![start, target]);
+            }
+            let edge = self.shared_edge(a, b)?;
+            return Some(pull(start, &[self.portal(a, b, edge), Portal::end(target)]));
+        }
+        self.prepare().find_path(start, target)
+    }
+}
+
+type Point = [f32; 3];
+
+fn distance_sq(a: Point, b: Point) -> f64 {
+    (0..3).map(|i| (a[i] as f64 - b[i] as f64).powi(2)).sum()
+}
+
+// Mirrors dtTriArea2D (Detour/Include/DetourCommon.h), with the conventional
+// XZ cross-product sign (positive turns go left) and widened arithmetic.
+fn turn(a: Point, b: Point, c: Point) -> f64 {
+    (b[0] as f64 - a[0] as f64) * (c[2] as f64 - a[2] as f64)
+        - (b[2] as f64 - a[2] as f64) * (c[0] as f64 - a[0] as f64)
+}
+
+#[derive(Debug, Copy, Clone)]
+struct Face {
+    id: usize,
+    center: Point,
+    slope: [f64; 2],
+    clockwise: bool,
+    min: [f32; 2],
+    max: [f32; 2],
+}
+
+impl Face {
+    fn new(mesh: &NavMesh3D, id: usize) -> Option<Self> {
+        let ids = mesh.polygons.get(id)?;
+        let center = mesh.polygon_centroid(id)?;
+        let a = mesh.vertices[ids[0]];
+        let mut min = [a[0], a[2]];
+        let mut max = min;
+        let mut area: f64 = 0.0;
+        let mut slope = [0.0; 2];
+        // Pick the widest projected triangle of the fan, allowing collinear
+        // edge subdivisions. Reject flat-in-XZ and non-finite faces.
+        let mut b = a;
+        for &idx in &ids[1..] {
+            let c = mesh.vertices[idx];
+            for (i, axis) in [0, 2].into_iter().enumerate() {
+                min[i] = min[i].min(c[axis]);
+                max[i] = max[i].max(c[axis]);
+            }
+            let det = turn(a, b, c);
+            if det.abs() > area.abs() {
+                area = det;
+                let dy_b = b[1] as f64 - a[1] as f64;
+                let dy_c = c[1] as f64 - a[1] as f64;
+                let d = |k: usize| {
+                    dy_b * (c[k] as f64 - a[k] as f64) - dy_c * (b[k] as f64 - a[k] as f64)
+                };
+                slope = [d(2) / det, -d(0) / det];
+            }
+            b = c;
+        }
+        (area != 0.0 && center.iter().all(|v| v.is_finite())).then_some(Self {
+            id,
+            center,
+            slope,
+            clockwise: area < 0.0,
+            min,
+            max,
+        })
+    }
+
+    // Mirrors dtNavMeshQuery::getPortalPoints (Detour/Source/DetourNavMeshQuery.cpp).
+    // Normalize each boundary so it runs left to right when exiting the face.
+    fn edges(self, mesh: &NavMesh3D) -> impl Iterator<Item = [usize; 2]> + '_ {
+        let ids = &mesh.polygons[self.id];
+        ids.iter()
+            .zip(ids.iter().cycle().skip(1))
+            .filter_map(move |(&a, &b)| {
+                let (u, v) = (mesh.vertices[a], mesh.vertices[b]);
+                (u[0] != v[0] || u[2] != v[2]).then_some(if self.clockwise {
+                    [a, b]
+                } else {
+                    [b, a]
+                })
+            })
+    }
+
+    fn contains(self, mesh: &NavMesh3D, p: Point) -> bool {
+        p[0] >= self.min[0]
+            && p[0] <= self.max[0]
+            && p[2] >= self.min[1]
+            && p[2] <= self.max[1]
+            && self
+                .edges(mesh)
+                .all(|[a, b]| turn(mesh.vertices[a], mesh.vertices[b], p) <= 0.0)
+    }
+}
+
+fn closest(mesh: &NavMesh3D, faces: impl Iterator<Item = Face>, p: Point) -> Option<usize> {
+    if !p.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let mut best = None;
+    let mut best_distance = f64::INFINITY;
+    let mut inside = false;
+    for face in faces {
+        let distance = if face.contains(mesh, p) {
+            let a = mesh.vertices[mesh.polygons[face.id][0]];
+            let y = a[1] as f64
+                + face.slope[0] * (p[0] as f64 - a[0] as f64)
+                + face.slope[1] * (p[2] as f64 - a[2] as f64);
+            if !inside {
+                inside = true;
+                best_distance = f64::INFINITY;
+            }
+            (p[1] as f64 - y).abs()
+        } else if inside {
+            continue;
+        } else {
+            distance_sq(face.center, p)
+        };
+        if distance < best_distance {
+            best = Some(face.id);
+            best_distance = distance;
+            if inside && distance == 0.0 {
+                break;
+            }
+        }
+    }
+    best
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Link {
+    to: usize,
+    edge: [usize; 2],
+}
+
+/// Borrowed adjacency and face geometry for a manifold mesh of planar
+/// convex polygons. Polygon ids are indices into the source mesh.
+#[derive(Debug)]
+pub struct NavMeshQuery<'a> {
+    mesh: &'a NavMesh3D,
+    faces: Vec<Option<Face>>,
+    offsets: Vec<usize>,
+    links: Vec<Link>,
+}
+
+impl<'a> NavMeshQuery<'a> {
+    fn new(mesh: &'a NavMesh3D) -> Self {
+        let faces: Vec<_> = (0..mesh.polygons.len())
+            .map(|id| Face::new(mesh, id))
+            .collect();
+        let mut edges = Vec::with_capacity(mesh.polygons.iter().map(Vec::len).sum());
+        for face in faces.iter().flatten() {
+            edges.extend(face.edges(mesh).map(|edge| (edge, face.id)));
+        }
+        let key = |&([a, b], _): &([usize; 2], usize)| (a.min(b), a.max(b));
+        edges.sort_unstable_by_key(key);
+        // Only pairs with opposing interiors form portals. Leave boundary
+        // edges and ambiguous non-manifold seams closed.
+        let portals = edges.chunk_by(|a, b| key(a) == key(b)).filter_map(|group| {
+            let &[([l, r], from), ([u, v], to)] = group else {
+                return None;
+            };
+            (from != to && [l, r] == [v, u]).then_some((from, to, [l, r]))
+        });
+
+        // Count and prefix-sum incident links. Write backwards from each
+        // face's exclusive end, leaving offsets pointing at the first link.
+        let mut offsets = vec![0; faces.len() + 1];
+        for (a, b, _) in portals.clone() {
+            offsets[a] += 1;
+            offsets[b] += 1;
+        }
+        for i in 1..offsets.len() {
+            offsets[i] += offsets[i - 1];
+        }
+        let mut links = vec![Link::default(); offsets[faces.len()]];
+        for (a, b, [l, r]) in portals.rev() {
+            offsets[a] -= 1;
+            offsets[b] -= 1;
+            links[offsets[a]] = Link {
+                to: b,
+                edge: [l, r],
+            };
+            links[offsets[b]] = Link {
+                to: a,
+                edge: [r, l],
+            };
+        }
+        Self {
+            mesh,
+            faces,
+            offsets,
+            links,
+        }
+    }
+
+    fn neighbors(&self, poly: usize) -> &[Link] {
+        &self.links[self.offsets[poly]..self.offsets[poly + 1]]
+    }
+
+    fn edge(&self, from: usize, to: usize) -> Option<[usize; 2]> {
+        self.faces.get(from)?;
+        self.neighbors(from)
+            .iter()
+            .find(|link| link.to == to)
+            .map(|link| link.edge)
+    }
+
+    /// Check the indexed portals. Edges incident on more than two faces are closed.
+    pub fn are_polygons_adjacent(&self, from: usize, to: usize) -> bool {
+        self.edge(from, to).is_some()
+    }
+
+    /// Return original endpoints and intervening corners. Creases between
+    /// planes contribute a waypoint at the projected path's crossing.
+    pub fn find_path(&self, start: [f32; 3], target: [f32; 3]) -> Option<Vec<[f32; 3]>> {
+        let locate = |p| closest(self.mesh, self.faces.iter().flatten().copied(), p);
+        let start_poly = locate(start)?;
+        let target_poly = locate(target)?;
         if start_poly == target_poly {
             return Some(vec![start, target]);
         }
 
+        let end = Portal::end(target);
+        if let Some(edge) = self.edge(start_poly, target_poly) {
+            let portal = self
+                .mesh
+                .portal(self.faces[start_poly]?, self.faces[target_poly]?, edge);
+            return Some(pull(start, &[portal, end]));
+        }
+
         #[derive(Copy, Clone, PartialEq)]
         struct PolyNode {
-            f_score: f32,
-            g_score: f32,
+            f_score: f64,
             poly: usize,
         }
 
         impl Eq for PolyNode {}
-
         impl Ord for PolyNode {
             fn cmp(&self, other: &Self) -> Ordering {
-                other.f_score.partial_cmp(&self.f_score).unwrap_or(Ordering::Equal)
+                other
+                    .f_score
+                    .total_cmp(&self.f_score)
+                    .then_with(|| other.poly.cmp(&self.poly))
             }
         }
-
         impl PartialOrd for PolyNode {
             fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
                 Some(self.cmp(other))
             }
         }
 
-        let mut dist: BTreeMap<usize, f32> = BTreeMap::new();
-        let mut parent: BTreeMap<usize, usize> = BTreeMap::new();
+        let mut dist = vec![f64::INFINITY; self.faces.len()];
+        let mut parent = vec![None; self.faces.len()];
         let mut heap = BinaryHeap::new();
-
-        dist.insert(start_poly, 0.0);
+        dist[start_poly] = 0.0;
         heap.push(PolyNode {
             f_score: 0.0,
-            g_score: 0.0,
             poly: start_poly,
         });
-
-        while let Some(PolyNode {
-            f_score: _,
-            g_score,
-            poly,
-        }) = heap.pop()
-        {
-            if poly == target_poly {
-                // Reconstruct polygon centroids path
-                let mut poly_path = Vec::new();
-                let mut curr = target_poly;
-                poly_path.push(curr);
-                while let Some(&p) = parent.get(&curr) {
-                    poly_path.push(p);
-                    curr = p;
-                }
-                poly_path.reverse();
-
-                let mut waypoints = Vec::with_capacity(poly_path.len() + 2);
-                waypoints.push(start);
-                for p in poly_path {
-                    if let Some(c) = self.polygon_centroid(p) {
-                        waypoints.push(c);
-                    }
-                }
-                waypoints.push(target);
-                return Some(waypoints);
-            }
-
-            if let Some(&best) = dist.get(&poly)
-                && g_score > best
-            {
+        let goal = self.faces[target_poly]?.center;
+        while let Some(PolyNode { poly, f_score }) = heap.pop() {
+            let center = self.faces[poly]?.center;
+            if f_score > dist[poly] + distance_sq(center, goal).sqrt() {
                 continue;
             }
-
-            let c_curr = self.polygon_centroid(poly).unwrap_or([0.0, 0.0, 0.0]);
-
-            for next_poly in 0..self.polygons.len() {
-                if next_poly != poly && self.are_polygons_adjacent(poly, next_poly) {
-                    let c_next = self.polygon_centroid(next_poly).unwrap_or([0.0, 0.0, 0.0]);
-                    let step_cost = ((c_next[0] - c_curr[0]).powi(2)
-                        + (c_next[1] - c_curr[1]).powi(2)
-                        + (c_next[2] - c_curr[2]).powi(2))
-                    .sqrt();
-
-                    let next_cost = g_score + step_cost;
-                    if next_cost < dist.get(&next_poly).copied().unwrap_or(f32::INFINITY) {
-                        dist.insert(next_poly, next_cost);
-                        parent.insert(next_poly, poly);
-
-                        let c_target = self.polygon_centroid(target_poly).unwrap_or([0.0, 0.0, 0.0]);
-                        let h = ((c_target[0] - c_next[0]).powi(2)
-                            + (c_target[1] - c_next[1]).powi(2)
-                            + (c_target[2] - c_next[2]).powi(2))
-                        .sqrt();
-
-                        heap.push(PolyNode {
-                            f_score: next_cost + h,
-                            g_score: next_cost,
-                            poly: next_poly,
-                        });
-                    }
+            if poly == target_poly {
+                // Build in reverse, starting with a zero-width final portal.
+                let mut portals = vec![end];
+                let mut curr = poly;
+                while let Some(Link { to: prev, edge }) = parent[curr] {
+                    portals.push(self.mesh.portal(self.faces[prev]?, self.faces[curr]?, edge));
+                    curr = prev;
+                }
+                portals.reverse();
+                return Some(pull(start, &portals));
+            }
+            for &Link { to, edge } in self.neighbors(poly) {
+                let next = self.faces[to]?.center;
+                let cost = dist[poly] + distance_sq(center, next).sqrt();
+                if cost < dist[to] {
+                    dist[to] = cost;
+                    parent[to] = Some(Link { to: poly, edge });
+                    heap.push(PolyNode {
+                        poly: to,
+                        f_score: cost + distance_sq(next, goal).sqrt(),
+                    });
                 }
             }
         }
-
         None
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Portal {
+    left: Point,
+    right: Point,
+    crease: bool,
+}
+
+impl Portal {
+    fn end(target: Point) -> Self {
+        Self {
+            left: target,
+            right: target,
+            crease: false,
+        }
+    }
+}
+
+// A grazing path can close the funnel exactly along a wall. Discard
+// the intermediate corner only if the 3D segments continue straight.
+fn append_point(path: &mut Vec<Point>, end: Point) {
+    if path.last() == Some(&end) {
+        return;
+    }
+    if let [.., a, b] = path.as_slice() {
+        let ab: [f64; 3] = std::array::from_fn(|k| b[k] as f64 - a[k] as f64);
+        let bc: [f64; 3] = std::array::from_fn(|k| end[k] as f64 - b[k] as f64);
+        if (0..3).all(|i| {
+            let j = (i + 1) % 3;
+            ab[i] * bc[j] == ab[j] * bc[i] && ab[i] * bc[i] >= 0.
+        }) {
+            path.pop();
+        }
+    }
+    path.push(end);
+}
+
+// Mirrors dtNavMeshQuery::appendPortals (Detour/Source/DetourNavMeshQuery.cpp).
+// Cross a change of grade on the actual shared edge, preserving the XZ line.
+fn append_segment(path: &mut Vec<Point>, portals: &[Portal], end: Point) {
+    let start = *path.last().unwrap();
+    for &Portal {
+        left,
+        right,
+        crease,
+    } in portals
+    {
+        if !crease {
+            continue;
+        }
+        let a = turn(start, end, left);
+        let b = turn(start, end, right);
+        if a == b {
+            continue;
+        }
+        let t = (a / (a - b)).clamp(0.0, 1.0);
+        let p = std::array::from_fn(|i| (left[i] as f64 * (1.0 - t) + right[i] as f64 * t) as f32);
+        append_point(path, p);
+    }
+    append_point(path, end);
+}
+
+// Mirrors dtNavMeshQuery::findStraightPath (Detour/Source/DetourNavMeshQuery.cpp,
+// recastnavigation 9f4ce644). Tighten either leg until it crosses the opposite
+// one, then commit the opposite corner and restart just beyond that portal.
+fn pull(start: Point, portals: &[Portal]) -> Vec<Point> {
+    let mut path = vec![start];
+    let mut apex = start;
+    let mut begin = 0;
+    while begin < portals.len() {
+        let mut i = begin;
+        let (mut left, mut right) = (apex, apex);
+        let (mut li, mut ri) = (begin, begin);
+        let (corner, index) = loop {
+            let p = portals[i];
+            if turn(apex, right, p.right) >= 0.0 {
+                if right != apex && turn(apex, left, p.right) >= 0.0 {
+                    break (left, li);
+                }
+                right = p.right;
+                ri = i;
+            }
+            if turn(apex, left, p.left) <= 0.0 {
+                if left != apex && turn(apex, right, p.left) <= 0.0 {
+                    break (right, ri);
+                }
+                left = p.left;
+                li = i;
+            }
+            if i + 1 == portals.len() {
+                break (p.left, i);
+            }
+            i += 1;
+        };
+        append_segment(&mut path, &portals[begin..index], corner);
+        apex = corner;
+        begin = index + 1;
+    }
+    path
+}
+
+#[cfg(test)]
+mod navigation_tests {
+    use super::*;
+
+    fn tile(x: f32, z: f32) -> Vec<Point> {
+        vec![
+            [x, 0., z],
+            [x + 1., 0., z],
+            [x + 1., 0., z + 1.],
+            [x, 0., z + 1.],
+        ]
+    }
+
+    fn corridor(cells: &[(i32, i32)], reversed: usize) -> NavMesh3D {
+        let mut mesh = NavMesh3D::new();
+        for (i, &(x, z)) in cells.iter().enumerate() {
+            let mut points = tile(x as f32, z as f32);
+            if reversed & (1 << i) != 0 {
+                points.reverse();
+            }
+            mesh.add_polygon(points);
+        }
+        mesh
+    }
+
+    #[test]
+    fn straight_corridor_and_portal_endpoints() {
+        let mut mesh = corridor(&[(0, 0), (1, 0), (2, 0), (3, 0)], 5);
+        let query = mesh.prepare();
+        for (a, b) in [
+            ([0.2, 0., 0.2], [3.7, 0., 0.6]),
+            ([1., 0., 0.5], [3.7, 0., 0.2]),
+            ([0., 0., 0.], [4., 0., 0.]),
+            ([1., 0., 1.], [3., 0., 1.]),
+        ] {
+            assert_eq!(query.find_path(a, b), Some(vec![a, b]));
+            assert_eq!(query.find_path(b, a), Some(vec![b, a]));
+        }
+        mesh.polygons[1].clear();
+        assert_eq!(mesh.find_path([0.5, 0., 0.5], [3.5, 0., 0.5]), None);
+    }
+
+    #[test]
+    fn mixed_winding_l_bend_in_both_directions() {
+        let a = [0.5, 0., 0.5];
+        let b = [2.5, 0., 2.5];
+        let corner = [2., 0., 1.];
+        for mask in 0..32 {
+            let mesh = corridor(&[(0, 0), (1, 0), (2, 0), (2, 1), (2, 2)], mask);
+            assert!(mesh.are_polygons_adjacent(0, 1));
+            assert_eq!(mesh.find_path(a, b), Some(vec![a, corner, b]));
+            assert_eq!(mesh.find_path(b, a), Some(vec![b, corner, a]));
+        }
+    }
+
+    #[test]
+    fn alternating_bends_restart_from_each_inner_corner() {
+        let mesh = corridor(
+            &[(0, 0), (1, 0), (2, 0), (2, 1), (2, 2), (3, 2), (4, 2)],
+            83,
+        );
+        let a = [0.5, 0., 0.5];
+        let b = [4.5, 0., 2.5];
+        assert_eq!(
+            mesh.find_path(a, b),
+            Some(vec![a, [2., 0., 1.], [3., 0., 2.], b])
+        );
+    }
+
+    #[test]
+    fn diagonal_point_and_degenerate_contacts_are_closed() {
+        let mut mesh = corridor(&[(0, 0), (1, 1)], 0);
+        // The diagonal of the square is an edge of this triangle.
+        mesh.add_polygon(vec![[0., 0., 0.], [1., 0., 1.], [0., 0., 2.]]);
+        mesh.add_polygon(vec![[1., 0., 0.], [1., 0., 0.], [1., 0., 1.]]);
+        mesh.add_polygon(vec![]);
+        mesh.polygons.push(vec![0, 1, usize::MAX]);
+        for id in 0..mesh.polygons.len() {
+            assert!(!mesh.are_polygons_adjacent(0, id));
+        }
+        assert_eq!(mesh.find_path([0.8, 0., 0.2], [0.1, 0., 1.5]), None);
+        assert_eq!(mesh.find_path([0.8, 0., 0.2], [1.5, 0., 1.5]), None);
+        assert_eq!(mesh.find_path([f32::NAN, 0., 0.], [1., 0., 0.]), None);
+    }
+
+    #[test]
+    fn containment_wins_over_centroid_distance_and_stacked_floors() {
+        let mut mesh = NavMesh3D::new();
+        mesh.add_polygon(vec![
+            [0., 0., 0.],
+            [100., 0., 0.],
+            [100., 0., 1.],
+            [0., 0., 1.],
+        ]);
+        mesh.add_polygon(tile(100.1, 0.));
+        mesh.add_polygon(
+            tile(99., 0.)
+                .into_iter()
+                .map(|[x, _, z]| [x, 3. + z, z])
+                .collect(),
+        );
+        let end = [99.9, 0., 0.5];
+        assert_eq!(mesh.find_closest_polygon(end), Some(0));
+        assert_eq!(mesh.find_path(end, [100.2, 0., 0.5]), None);
+        assert_eq!(mesh.find_path(end, [99.9, 3.5, 0.5]), None);
+    }
+
+    #[test]
+    fn nonmanifold_edges_do_not_connect_any_pair() {
+        let mut mesh = corridor(&[(0, 0), (1, 0)], 0);
+        mesh.add_polygon(vec![[1., 0., 0.], [1., 0., 1.], [2., 1., 0.5]]);
+        let query = mesh.prepare();
+        for (a, b) in [(0, 1), (0, 2), (1, 2)] {
+            assert!(!mesh.are_polygons_adjacent(a, b));
+            assert!(!query.are_polygons_adjacent(a, b));
+        }
+        assert_eq!(query.find_path([0.5, 0., 0.5], [1.5, 0., 0.5]), None);
+    }
+
+    #[test]
+    fn triangulated_incline_roundoff_keeps_a_straight_line() {
+        let mut mesh = NavMesh3D::new();
+        for x in 0..6 {
+            let [a, b, c, d] = tile(x as f32, 0.)[..] else {
+                unreachable!()
+            };
+            mesh.add_polygon(vec![a, b, c]);
+            mesh.add_polygon(vec![d, c, a]);
+        }
+        for [x, y, z] in &mut mesh.vertices {
+            *y = 0.1 * *x + 0.3 * *z;
+        }
+        let a = [0.25, 0.25, 0.75];
+        let b = [5.75, 0.65, 0.25];
+        assert_eq!(mesh.find_path(a, b), Some(vec![a, b]));
+    }
+
+    #[test]
+    fn boundary_path_keeps_each_change_of_grade_once() {
+        let mut mesh = corridor(&[(0, 0), (1, 0), (2, 0), (3, 0)], 9);
+        for [x, y, z] in &mut mesh.vertices {
+            *y = *x % 2.0 + *z;
+        }
+        let q = mesh.prepare();
+        let a = [1., 1., 0.];
+        let b = [2., 0., 0.];
+        let c = [3., 1., 0.];
+        let d = [4., 0., 0.];
+        assert_eq!(q.find_path(a, d), Some(vec![a, b, c, d]));
+        assert_eq!(q.find_path(d, a), Some(vec![d, c, b, a]));
+        // Preserve the original two-endpoint convention for a stationary query.
+        assert_eq!(q.find_path(a, a), Some(vec![a, a]));
+    }
+
+    #[test]
+    fn sloped_planes_keep_corner_height_and_crossings_at_grade_changes() {
+        let mut mesh = corridor(&[(0, 0), (1, 0), (2, 0), (2, 1), (2, 2)], 0);
+        for [x, y, z] in &mut mesh.vertices {
+            *y = *x + *z;
+        }
+        let a = [0.5, 1., 0.5];
+        let b = [2.5, 5., 2.5];
+        assert_eq!(mesh.find_path(a, b), Some(vec![a, [2., 3., 1.], b]));
+        let c = [2.5, 3., 0.5];
+        assert_eq!(mesh.find_path(a, c), Some(vec![a, c]));
+
+        let mut ridge = corridor(&[(0, 0), (1, 0)], 1);
+        for [x, y, _] in &mut ridge.vertices {
+            *y = 1. - (*x - 1.).abs();
+        }
+        let a = [0.25, 0.25, 0.125];
+        let b = [1.75, 0.25, 0.625];
+        assert_eq!(ridge.find_path(a, b), Some(vec![a, [1., 1., 0.375], b]));
     }
 }

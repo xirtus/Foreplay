@@ -1,0 +1,110 @@
+[foreplay_scene name="SkyGates" format=1]
+
+[node id="1:1" name="Airfield" type="Node3D" groups=["course"]]
+position = Vec3(5.0, -0.1, -250.0)
+size = Vec3(100.0, 0.2, 540.0)
+
+[node id="2:1" name="Kestrel" type="CharacterBody3D" parent="1:1" groups=["start"]]
+model = "res://models/alpine-aircraft.glb"
+position = Vec3(0.0, 0.9, 0.0)
+forward = [Vec3(0.0, 1800.0, 1.0)]
+lift = [Vec3(0.0, 840.0, 1.0), Vec3(1260.0, 1680.0, -1.0)]
+right = [Vec3(620.0, 750.0, 1.0), Vec3(830.0, 1008.0, -1.0)]
+brake = [Vec3(1800.0, 2400.0, 1.0)]
+
+[node id="3:1" name="Departure" type="StaticBody3D" parent="1:1" groups=["runway"]]
+position = Vec3(0.0, 0.02, -30.0)
+size = Vec3(18.0, 0.04, 84.0)
+
+[node id="4:1" name="Crosswind" type="Area3D" parent="1:1" groups=["gate"]]
+position = Vec3(1.0, 9.0, -100.0)
+size = Vec3(15.0, 15.0, 0.5)
+
+[node id="5:1" name="HighPoint" type="Area3D" parent="1:1" groups=["gate"]]
+position = Vec3(10.0, 17.0, -220.0)
+size = Vec3(16.0, 16.0, 0.5)
+
+[node id="6:1" name="Approach" type="Area3D" parent="1:1" groups=["gate"]]
+position = Vec3(11.0, 10.0, -335.0)
+size = Vec3(16.0, 16.0, 0.5)
+
+[node id="7:1" name="Arrival" type="StaticBody3D" parent="1:1" groups=["finish"]]
+position = Vec3(12.0, 0.02, -445.0)
+size = Vec3(26.0, 0.04, 130.0)
+
+[node id="41:1" name="Terrace" type="Node3D" parent="1:1" groups=["frontage"]]
+street_id = 41
+seed = 2709
+start = Vec3(-70.0, 0.25, -337.0)
+end = Vec3(-70.0, 0.31, -98.0)
+depth = 20.0
+mean_width = 19.0
+min_storeys = 2
+max_storeys = 6
+detail = "middle"
+
+[node id="42:1" name="PierForty" type="Node3D" parent="1:1" groups=["frontage"]]
+street_id = 42
+seed = 6921
+start = Vec3(-103.0, 0.62, -358.0)
+end = Vec3(-103.0, 0.71, -90.0)
+depth = 26.0
+mean_width = 18.0
+min_storeys = 4
+max_storeys = 15
+detail = "far"
+
+[node id="43:1" name="Junction" type="Node3D" parent="1:1" groups=["frontage"]]
+street_id = 43
+seed = 873
+start = Vec3(-145.0, 0.95, -409.0)
+end = Vec3(-145.0, 1.49, -135.0)
+depth = 33.0
+mean_width = 24.0
+min_storeys = 7
+max_storeys = 24
+detail = "far"
+
+[node id="44:1" name="Strand" type="Node3D" parent="1:1" groups=["frontage"]]
+street_id = 44
+seed = 6440
+start = Vec3(89.0, 0.38, -83.0)
+end = Vec3(89.0, 0.54, -384.0)
+depth = 22.0
+mean_width = 21.0
+min_storeys = 2
+max_storeys = 9
+detail = "middle"
+
+[node id="45:1" name="IslandCenter" type="Node3D" parent="1:1" groups=["frontage"]]
+street_id = 45
+seed = 191
+start = Vec3(128.0, 0.37, -148.0)
+end = Vec3(128.0, 0.51, -385.0)
+depth = 24.0
+mean_width = 19.0
+min_storeys = 5
+max_storeys = 16
+detail = "far"
+
+[node id="46:1" name="FerryBasin" type="Node3D" parent="1:1" groups=["frontage"]]
+street_id = 46
+seed = 19100
+start = Vec3(-83.0, 0.25, -600.0)
+end = Vec3(108.0, 0.25, -600.0)
+depth = 27.0
+mean_width = 18.0
+min_storeys = 4
+max_storeys = 12
+detail = "middle"
+
+[node id="47:1" name="HarborRidge" type="Node3D" parent="1:1" groups=["frontage"]]
+street_id = 47
+seed = 481
+start = Vec3(-124.0, 0.56, -643.0)
+end = Vec3(126.0, 0.56, -643.0)
+depth = 32.0
+mean_width = 27.0
+min_storeys = 8
+max_storeys = 22
+detail = "far"

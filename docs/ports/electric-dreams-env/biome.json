@@ -1,0 +1,151 @@
+{
+  "component_quads": {
+    "127": 2064
+  },
+  "explicit_parameters": {
+    "Looseness": {
+      "maximum": 5.0,
+      "median": 0.1,
+      "minimum": 0.0,
+      "n": 8
+    },
+    "LowerBound": {
+      "maximum": 1.0,
+      "median": 0.3,
+      "minimum": 0.0,
+      "n": 103
+    },
+    "PointSteepness": {
+      "maximum": 1.0,
+      "median": 1.0,
+      "minimum": 0.0,
+      "n": 4
+    },
+    "PointsPerSquaredMeter": {
+      "maximum": 1.0,
+      "median": 0.001,
+      "minimum": 0.00025,
+      "n": 13
+    },
+    "ScaleMaxMeanAbsoluteAxis": {
+      "maximum": 58.666667,
+      "median": 1.33,
+      "minimum": 0.4,
+      "n": 73
+    },
+    "ScaleMinMeanAbsoluteAxis": {
+      "maximum": 40.0,
+      "median": 0.9,
+      "minimum": 0.11,
+      "n": 80
+    },
+    "UpperBound": {
+      "maximum": 0.99,
+      "median": 0.535,
+      "minimum": 0.0,
+      "n": 46
+    },
+    "entry_weight": {
+      "maximum": 20,
+      "median": 1,
+      "minimum": 0,
+      "n": 111
+    },
+    "foliageScaleXMax": {
+      "maximum": 1.5,
+      "median": 1.2,
+      "minimum": 0.25,
+      "n": 19
+    },
+    "foliageScaleXMin": {
+      "maximum": 0.522863,
+      "median": 0.522863,
+      "minimum": 0.1,
+      "n": 19
+    },
+    "weighted_slots": {
+      "maximum": 9,
+      "median": 2,
+      "minimum": 1,
+      "n": 45
+    }
+  },
+  "foliage_overrides": {
+    "CullDistance": 5,
+    "Density": 19,
+    "DensityFalloff": 62,
+    "GroundSlopeAngle": 5,
+    "Radius": 4,
+    "RandomPitchAngle": 4,
+    "ScaleCurve": 62,
+    "ScaleX": 19,
+    "WorldPositionOffsetDisableDistance": 5,
+    "ZOffset": 9,
+    "types": 62
+  },
+  "graph_property_coverage": {
+    "decoded_top_level": 56716,
+    "opaque_bytes": 85,
+    "opaque_point_arrays": 1,
+    "tagged_objects": 21876
+  },
+  "groups": {
+    "PCGGraph": {
+      "bytes": 14549306,
+      "files": 18
+    },
+    "PCGLandscapeCache": {
+      "bytes": 1623382051,
+      "files": 4
+    },
+    "StaticMesh": {
+      "bytes": 30595874355,
+      "files": 1112
+    },
+    "Texture2D": {
+      "bytes": 13536113869,
+      "files": 731
+    },
+    "derived_cache": {
+      "bytes": 13520445245,
+      "files": 1
+    },
+    "other": {
+      "bytes": 1181958137,
+      "files": 21595
+    }
+  },
+  "methods": {
+    "PCGAttributeNoiseSettings": 104,
+    "PCGDensityFilterSettings": 114,
+    "PCGDifferenceSettings": 65,
+    "PCGMeshSelectorWeighted": 45,
+    "PCGSelfPruningSettings": 11,
+    "PCGStaticMeshSpawnerSettings": 75,
+    "PCGSurfaceSamplerSettings": 14,
+    "PCGTransformPointsSettings": 160
+  },
+  "motifs": {
+    "graphs": 18,
+    "noise_density_transform": 21,
+    "noise_density_transform_spawn": 3,
+    "reciprocal_edges": 2385
+  },
+  "packages": 23388,
+  "pruning": {
+    "AllEqual": 10,
+    "implicit": 1
+  },
+  "schema": "foreplay.electric-biome/1",
+  "terrain": {
+    "Landscape": 3,
+    "LandscapeHeightfieldCollisionComponent": 2064,
+    "LandscapeStreamingProxy": 516,
+    "PCGComponent": 118,
+    "PCGManagedISMComponent": 10883,
+    "collision_references": 2064,
+    "components": 2064,
+    "heightmap_references": 2064,
+    "positive_mip_delta": 1420
+  }
+}

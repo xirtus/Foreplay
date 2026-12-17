@@ -1,0 +1,25 @@
+{
+  "counts": {
+    "abstract_grid_width": 6,
+    "abstract_storage_slots": 24,
+    "actor_records": 10445,
+    "behavior_graph_assets": 0,
+    "companion_rows": 0,
+    "direct_subclasses": 0,
+    "leaders": 12,
+    "maps": 71,
+    "matching_placement_keys": 0,
+    "properties": "51ffec591f50f4a27cb5975e63e329435f6d5918b8767ff8efdbde83334d7599",
+    "residents": "b1f5579f8f13d182d8c799393a51dcdbc73921d98df19440c0c9d7cd0cb80efb",
+    "routine_rows": 0,
+    "single_spot_definitions": 1,
+    "steering": {
+      "follow": 10,
+      "retreat": 2,
+      "wander": 12
+    },
+    "world": "e710fcaf30e7d7efd8175b3b0335ebe2bacc1785c1e1ad43482292b2749da927"
+  },
+  "files": {},
+  "schema": "foreplay.leader_evidence/1"
+}

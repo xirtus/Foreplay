@@ -1,0 +1,5059 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Nanite-Class GPU Meshlet Cluster-DAG Builder & Compute Indirect Culler (`MPL-2.0`).
+//!
+//! Replaces brute-force full-detail instancing and CPU proxy meshes with a hardware-accelerated
+//! GPU-driven cluster DAG pipeline targeting `wgpu 30` on Apple Silicon Metal, Vulkan, and DX12:
+//!
+//! 1. **[`ClusterDagBuilder`] (3D Morton Spatial Partitioner + Multi-Level LOD DAG):**
+//!    - Quantizes triangle centroids onto a 30-bit 3D Morton / Z-order curve (`10 bits/axis`)
+//!      for tight cache-coherent spatial locality.
+//!    - Packs clusters of up to `128` triangles (`MAX_MESHLET_TRIS = 128`) and `128` unique
+//!      vertices (`MAX_MESHLET_VERTS = 128`), writing contiguous index ranges into a reordered
+//!      global `u32` index buffer while preserving 100% of original LOD0 vertex fidelity.
+//!    - Computes tight Ritter/centroid bounding spheres (`center`, `radius`) and conservative
+//!      outward normal cones (`axis`, `cutoff = sin(half_angle)`) per cluster.
+//!    - Groups adjacent clusters into spatial patches and builds a multi-level LOD hierarchy
+//!      (`LOD0 -> LOD1 -> LOD2 -> ...`) via boundary-locked Quadric Error Metric (QEM) edge
+//!      collapses with exact displacement tracking and monotonic parent-enclosing bounds so the
+//!      screen-space error cut is **watertight** (zero cracks, zero overlapping LODs).
+//!
+//! 2. **[`NaniteClusterCullerGpu`] (`cs_cull_clusters` Compute + GPU Indirect Draw Compaction):**
+//!    - Uploads 64-byte [`GpuClusterBounds`], 96-byte [`GpuClusterInstance`] transforms, and
+//!      16-byte [`GpuClusterDrawDesc`] `(instance, cluster)` work descriptors.
+//!    - Compute shader `cs_cull_clusters` extracts all 6 frustum planes directly from `view_proj`
+//!      once per workgroup, then tests every `(instance, cluster)` pair in parallel for:
+//!      - Conservative 6-plane frustum sphere intersection.
+//!      - Exact local-space backface normal-cone culling (immune to non-uniform instance scale):
+//!        `dot(normalize(center - eye), cone_axis) >= cone_cutoff + radius / dist`.
+//!      - Watertight screen-space projected error LOD cut:
+//!        `self_err_px < pixel_threshold && parent_err_px >= pixel_threshold`.
+//!    - Atomically compacts surviving clusters into [`GpuDrawIndexedIndirectArgs`] (`20 B`, ready
+//!      for `multi_draw_indexed_indirect` / `multi_draw_indexed_indirect_count`),
+//!      [`GpuVisibleClusterDraw`] (`32 B`), atomic [`GpuClusterCullStats`] (`32 B`), and a
+//!      single-draw [`GpuDrawIndirectArgs`] (`16 B`) buffer for 1-draw vertex-pulling paths.
+
+use std::cmp::Ordering;
+use std::collections::{BinaryHeap, HashMap};
+use std::mem::{align_of, size_of};
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+
+use bevy_math::{Mat4, Vec3};
+use bytemuck::{Pod, Zeroable};
+use thiserror::Error;
+use wgpu::util::DeviceExt;
+
+/// Maximum triangles packed into a single Nanite meshlet cluster.
+pub const MAX_MESHLET_TRIS: usize = 128;
+
+/// Maximum unique vertices referenced by a single Nanite meshlet cluster.
+pub const MAX_MESHLET_VERTS: usize = 128;
+
+/// Compute shader workgroup size (`64` threads per workgroup).
+pub const NANITE_CULL_WORKGROUP_SIZE: u32 = 64;
+
+/// Default maximum cluster group fan-in per parent LOD node.
+pub const DEFAULT_CLUSTER_GROUP_SIZE: usize = 4;
+
+/// Default maximum number of LOD levels in the cluster DAG.
+pub const DEFAULT_MAX_LOD_LEVELS: usize = 4;
+
+/// Default watertight screen-space error threshold in pixels (`1.0 px`).
+pub const DEFAULT_PIXEL_ERROR_THRESHOLD: f32 = 1.0;
+
+/// Finite sentinel parent error for root clusters (`> 1e20` avoids fast-math `Inf`/`NaN` traps).
+pub const ROOT_PARENT_ERROR: f32 = 1.0e24;
+
+/// Cull uniform flag: enable 6-plane frustum sphere culling.
+pub const CULL_FLAG_FRUSTUM: u32 = 1 << 0;
+
+/// Cull uniform flag: enable backface normal-cone cluster culling.
+pub const CULL_FLAG_BACKFACE: u32 = 1 << 1;
+
+/// Cull uniform flag: enable watertight screen-space error LOD selection.
+pub const CULL_FLAG_LOD: u32 = 1 << 2;
+
+/// Cull uniform flag: emit `first_instance = 0` for devices lacking `INDIRECT_FIRST_INSTANCE`.
+pub const CULL_FLAG_ZERO_FIRST_INSTANCE: u32 = 1 << 3;
+
+/// Cull uniform flag: enable GPU Hi-Z depth-max pyramid occlusion culling.
+pub const CULL_FLAG_HIZ_OCCLUSION: u32 = 1 << 4;
+
+/// Default conservative NDC depth bias for Hi-Z occlusion culling (prevents self-culling/popping).
+pub const DEFAULT_HIZ_DEPTH_BIAS: f32 = 0.0005;
+
+/// Default active cull flags (frustum + backface normal-cone + screen-error LOD).
+pub const DEFAULT_CULL_FLAGS: u32 = CULL_FLAG_FRUSTUM | CULL_FLAG_BACKFACE | CULL_FLAG_LOD;
+
+/// Instance flag: disable backface normal-cone culling (e.g. double-sided foliage or thin cards).
+pub const INSTANCE_FLAG_DISABLE_BACKFACE: u32 = 1 << 0;
+
+/// Instance flag: force full-detail LOD0 regardless of distance.
+pub const INSTANCE_FLAG_FORCE_LOD0: u32 = 1 << 1;
+
+/// Errors returned by cluster DAG construction or GPU culling setup/readback.
+#[derive(Debug, Error)]
+pub enum NaniteClusterError {
+    /// Input mesh or descriptor arrays failed validation.
+    #[error("invalid nanite cluster input: {0}")]
+    InvalidInput(String),
+    /// GPU execution or staging buffer mapping failed.
+    #[error("nanite gpu execution error: {0}")]
+    Execution(String),
+    /// `wgpu` device polling failed.
+    #[error("nanite gpu poll error: {0}")]
+    Poll(#[from] wgpu::PollError),
+}
+
+// ============================================================================
+// 1. GPU-Shared ABI Structs (Strictly Aligned & Verified)
+// ============================================================================
+
+/// 64-byte GPU-resident cluster metadata node (`align(16)`).
+///
+/// `errors_and_draw` packs `[self_error.to_bits(), parent_error.to_bits(), first_index,
+/// packed_meta]`, where `packed_meta = (index_count & 0xFFFF) | ((lod_level & 0xFF) << 16) |
+/// ((flags & 0xFF) << 24)`.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct GpuClusterBounds {
+    /// `xyz` = local-space bounding sphere center, `w` = local-space radius.
+    pub bounds_sphere: [f32; 4],
+    /// `xyz` = unit normal cone axis in local space, `w` = `sin(half_angle)` (`>= 1.0` disables cull).
+    pub normal_cone: [f32; 4],
+    /// `xyz` = parent group local bounding sphere center, `w` = parent group radius.
+    pub parent_sphere: [f32; 4],
+    /// `[self_error_bits, parent_error_bits, first_index, packed_meta]`.
+    pub errors_and_draw: [u32; 4],
+}
+
+impl GpuClusterBounds {
+    /// Construct a packed 64-byte GPU cluster metadata descriptor.
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub const fn new(
+        bounds_center: [f32; 3],
+        bounds_radius: f32,
+        cone_axis: [f32; 3],
+        cone_cutoff: f32,
+        parent_center: [f32; 3],
+        parent_radius: f32,
+        self_error: f32,
+        parent_error: f32,
+        first_index: u32,
+        index_count: u32,
+        lod_level: u32,
+        flags: u32,
+    ) -> Self {
+        let packed_meta = (index_count & 0xFFFF)
+            | ((lod_level & 0xFF) << 16)
+            | ((flags & 0xFF) << 24);
+        Self {
+            bounds_sphere: [
+                bounds_center[0],
+                bounds_center[1],
+                bounds_center[2],
+                bounds_radius,
+            ],
+            normal_cone: [cone_axis[0], cone_axis[1], cone_axis[2], cone_cutoff],
+            parent_sphere: [
+                parent_center[0],
+                parent_center[1],
+                parent_center[2],
+                parent_radius,
+            ],
+            errors_and_draw: [
+                self_error.to_bits(),
+                parent_error.to_bits(),
+                first_index,
+                packed_meta,
+            ],
+        }
+    }
+
+    /// Number of indices in this cluster (`<= 384`).
+    #[inline]
+    #[must_use]
+    pub const fn index_count(&self) -> u32 {
+        self.errors_and_draw[3] & 0xFFFF
+    }
+
+    /// Starting offset in the shared `u32` index buffer.
+    #[inline]
+    #[must_use]
+    pub const fn first_index(&self) -> u32 {
+        self.errors_and_draw[2]
+    }
+
+    /// Cluster LOD level (`0` = full detail).
+    #[inline]
+    #[must_use]
+    pub const fn lod_level(&self) -> u32 {
+        (self.errors_and_draw[3] >> 16) & 0xFF
+    }
+
+    /// Local geometric error in meters (`0.0` for LOD0).
+    #[inline]
+    #[must_use]
+    pub const fn self_error(&self) -> f32 {
+        f32::from_bits(self.errors_and_draw[0])
+    }
+
+    /// Parent group geometric error in meters (`ROOT_PARENT_ERROR` for roots).
+    #[inline]
+    #[must_use]
+    pub const fn parent_error(&self) -> f32 {
+        f32::from_bits(self.errors_and_draw[1])
+    }
+}
+
+/// 96-byte per-instance GPU transform & material descriptor (`align(16)`).
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct GpuClusterInstance {
+    /// Column-major local-to-world transform matrix.
+    pub model: [[f32; 4]; 4],
+    /// Material tint RGB + flags W (compatible with `FluidFluxFullPbrProps` `tint_flags`).
+    pub tint_flags: [f32; 4],
+    /// `[cluster_offset, cluster_count, user_instance_id, flags]`.
+    pub mesh_info: [u32; 4],
+}
+
+impl Default for GpuClusterInstance {
+    fn default() -> Self {
+        Self::new(Mat4::IDENTITY, [1.0, 1.0, 1.0, 1.0], 0, 0, 0, 0)
+    }
+}
+
+impl GpuClusterInstance {
+    /// Build an instance descriptor from a `Mat4` transform and mesh cluster range.
+    #[must_use]
+    pub const fn new(
+        model: Mat4,
+        tint_flags: [f32; 4],
+        cluster_offset: u32,
+        cluster_count: u32,
+        user_instance_id: u32,
+        flags: u32,
+    ) -> Self {
+        Self {
+            model: model.to_cols_array_2d(),
+            tint_flags,
+            mesh_info: [cluster_offset, cluster_count, user_instance_id, flags],
+        }
+    }
+}
+
+/// 16-byte `(instance, cluster)` work-item descriptor processed by `cs_cull_clusters`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct GpuClusterDrawDesc {
+    /// Index into `GpuClusterInstance` storage buffer.
+    pub instance_index: u32,
+    /// Index into `GpuClusterBounds` storage buffer.
+    pub cluster_index: u32,
+    /// Base vertex offset added to indexed vertices in the render pass.
+    pub base_vertex: i32,
+    /// Optional user flags / material bucket ID propagated into [`GpuVisibleClusterDraw`].
+    pub draw_flags: u32,
+}
+
+/// 20-byte hardware `DrawIndexedIndirectArgs` ABI struct (`wgpu` / Metal / Vulkan / DX12).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct GpuDrawIndexedIndirectArgs {
+    /// Number of indices (`tris * 3`, `<= 384`).
+    pub index_count: u32,
+    /// Instance count (`1` for surviving clusters, `0` for cleared/unused trailing slots).
+    pub instance_count: u32,
+    /// First index in the global `u32` index buffer.
+    pub first_index: u32,
+    /// Signed base vertex offset.
+    pub base_vertex: i32,
+    /// First instance (`user_instance_id`, or `0` when `CULL_FLAG_ZERO_FIRST_INSTANCE` is set).
+    pub first_instance: u32,
+}
+
+/// 16-byte hardware `DrawIndirectArgs` ABI struct for 1-draw vertex-pulling render passes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct GpuDrawIndirectArgs {
+    /// Vertices per cluster slot (`MAX_MESHLET_TRIS * 3 = 384`).
+    pub vertex_count: u32,
+    /// Surviving visible cluster-instance count (atomically incremented by GPU).
+    pub instance_count: u32,
+    /// Always `0`.
+    pub first_vertex: u32,
+    /// Always `0`.
+    pub first_instance: u32,
+}
+
+/// 32-byte compacted visible cluster draw record emitted alongside `GpuDrawIndexedIndirectArgs`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct GpuVisibleClusterDraw {
+    /// Instance index in `GpuClusterInstance` buffer.
+    pub instance_index: u32,
+    /// Cluster index in `GpuClusterBounds` buffer.
+    pub cluster_index: u32,
+    /// Selected LOD level (`0` = finest).
+    pub lod_level: u32,
+    /// First index in shared `u32` index buffer.
+    pub first_index: u32,
+    /// Number of indices in this cluster (`<= 384`).
+    pub index_count: u32,
+    /// Base vertex offset.
+    pub base_vertex: i32,
+    /// User draw flags copied from [`GpuClusterDrawDesc`].
+    pub draw_flags: u32,
+    /// Reserved alignment padding.
+    pub reserved: u32,
+}
+
+/// 112-byte uniform block passed to `cs_cull_clusters`.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct GpuClusterCullUniforms {
+    /// Combined camera `projection * view` matrix (6 frustum planes extracted inside WGSL).
+    pub view_proj: [[f32; 4]; 4],
+    /// `xyz` = camera world eye position, `w` = camera near plane distance (`> 0`).
+    pub camera_pos_near: [f32; 4],
+    /// `x` = `proj_scale` (`0.5 * viewport_h * proj_m11`), `y` = `pixel_error_threshold`,
+    /// `z` = `viewport_width`, `w` = `viewport_height`.
+    pub proj_viewport_err: [f32; 4],
+    /// `x` = `total_draw_descs`, `y` = `max_indirect_draws`, `z` = `cull_flags`, `w` = `0`.
+    pub counts_flags: [u32; 4],
+}
+
+/// 32-byte atomic GPU culling telemetry counters (`visible_draws` sits at offset `0` so this
+/// buffer also serves directly as a `multi_draw_indexed_indirect_count` count buffer).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct GpuClusterCullStats {
+    /// Surviving cluster-instance draws compacted into `indirect_draws[0..visible_draws]`.
+    pub visible_draws: u32,
+    /// Pairs rejected by 6-plane frustum sphere intersection.
+    pub culled_frustum: u32,
+    /// Pairs rejected by conservative backface normal-cone culling.
+    pub culled_backface: u32,
+    /// Pairs rejected because another LOD level along the DAG path covers the pixel budget.
+    pub culled_lod: u32,
+    /// Surviving LOD0 draws.
+    pub lod0_drawn: u32,
+    /// Surviving LOD1 draws.
+    pub lod1_drawn: u32,
+    /// Surviving LOD2+ draws.
+    pub lod2_plus_drawn: u32,
+    /// Total `(instance, cluster)` pairs evaluated by `cs_cull_clusters`.
+    pub total_tested: u32,
+}
+
+/// 96-byte uniform block supplying Hi-Z depth-pyramid projection & parameters to `cs_cull_clusters`.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct GpuHiZCullUniforms {
+    /// Combined `projection * view` matrix that rendered the bound Hi-Z depth buffer.
+    pub hiz_view_proj: [[f32; 4]; 4],
+    /// `[hiz_mip0_width, hiz_mip0_height, max_mip_level, depth_bias]`.
+    pub hiz_size_mips_bias: [f32; 4],
+    /// `[enabled (0/1), temporal_edge_guard (0/1), 0, 0]`.
+    pub hiz_flags: [u32; 4],
+}
+
+/// 16-byte atomic GPU Hi-Z occlusion telemetry counters.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct GpuHiZCullStats {
+    /// Clusters rejected because `z_min > hiz_max_z + depth_bias`.
+    pub culled_hiz: u32,
+    /// Clusters evaluated against the Hi-Z pyramid (after frustum + backface + LOD).
+    pub tested_hiz: u32,
+    /// Tested clusters conservatively kept (crossed near plane or viewport edge).
+    pub skipped_conservative: u32,
+    /// Reserved alignment padding.
+    pub reserved: u32,
+}
+
+const _: () = assert!(size_of::<GpuClusterBounds>() == 64);
+const _: () = assert!(align_of::<GpuClusterBounds>() == 16);
+const _: () = assert!(size_of::<GpuClusterInstance>() == 96);
+const _: () = assert!(align_of::<GpuClusterInstance>() == 16);
+const _: () = assert!(size_of::<GpuClusterDrawDesc>() == 16);
+const _: () = assert!(size_of::<GpuDrawIndexedIndirectArgs>() == 20);
+const _: () = assert!(size_of::<GpuDrawIndirectArgs>() == 16);
+const _: () = assert!(size_of::<GpuVisibleClusterDraw>() == 32);
+const _: () = assert!(size_of::<GpuClusterCullUniforms>() == 112);
+const _: () = assert!(size_of::<GpuClusterCullStats>() == 32);
+const _: () = assert!(size_of::<GpuHiZCullUniforms>() == 96);
+const _: () = assert!(align_of::<GpuHiZCullUniforms>() == 16);
+const _: () = assert!(size_of::<GpuHiZCullStats>() == 16);
+
+// ============================================================================
+// 2. CPU Clustered Mesh & Multi-Level DAG Builder
+// ============================================================================
+
+/// 32-byte interleaved vertex matching `FluidFluxFullPbrProps` (`pos, normal, uv`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct ClusterVertex {
+    pub pos: [f32; 3],
+    pub normal: [f32; 3],
+    pub uv: [f32; 2],
+}
+
+const _: () = assert!(size_of::<ClusterVertex>() == 32);
+
+impl ClusterVertex {
+    /// Vertex attributes (`@location(0..=2)`) compatible with standard PBR vertex shaders.
+    pub const ATTRIBS: [wgpu::VertexAttribute; 3] = [
+        wgpu::VertexAttribute {
+            offset: 0,
+            shader_location: 0,
+            format: wgpu::VertexFormat::Float32x3,
+        },
+        wgpu::VertexAttribute {
+            offset: 12,
+            shader_location: 1,
+            format: wgpu::VertexFormat::Float32x3,
+        },
+        wgpu::VertexAttribute {
+            offset: 24,
+            shader_location: 2,
+            format: wgpu::VertexFormat::Float32x2,
+        },
+    ];
+
+    /// `wgpu::VertexBufferLayout` for [`ClusterVertex`] (`array_stride = 32`).
+    pub const LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+        array_stride: size_of::<Self>() as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &Self::ATTRIBS,
+    };
+}
+
+/// CPU-side metadata for one Nanite meshlet cluster.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClusterMeta {
+    pub bounds_center: [f32; 3],
+    pub bounds_radius: f32,
+    pub cone_axis: [f32; 3],
+    pub cone_cutoff: f32,
+    pub parent_center: [f32; 3],
+    pub parent_radius: f32,
+    pub self_error: f32,
+    pub parent_error: f32,
+    pub first_index: u32,
+    pub index_count: u32,
+    pub unique_vertex_count: u32,
+    pub lod_level: u32,
+    pub parent_cluster: Option<u32>,
+}
+
+impl ClusterMeta {
+    /// Convert to packed 64-byte [`GpuClusterBounds`].
+    #[must_use]
+    pub const fn to_gpu(&self) -> GpuClusterBounds {
+        GpuClusterBounds::new(
+            self.bounds_center,
+            self.bounds_radius,
+            self.cone_axis,
+            self.cone_cutoff,
+            self.parent_center,
+            self.parent_radius,
+            self.self_error,
+            self.parent_error,
+            self.first_index,
+            self.index_count,
+            self.lod_level,
+            0,
+        )
+    }
+}
+
+/// Configuration for [`ClusterDagBuilder`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClusterBuildConfig {
+    /// Maximum triangles per cluster (default `128`).
+    pub max_tris_per_cluster: usize,
+    /// Maximum unique vertices per cluster (default `128`).
+    pub max_verts_per_cluster: usize,
+    /// Maximum LOD hierarchy levels to generate (default `4`).
+    pub max_lod_levels: usize,
+    /// Target child clusters merged per simplified parent cluster (default `4`).
+    pub group_size: usize,
+}
+
+impl Default for ClusterBuildConfig {
+    fn default() -> Self {
+        Self {
+            max_tris_per_cluster: MAX_MESHLET_TRIS,
+            max_verts_per_cluster: MAX_MESHLET_VERTS,
+            max_lod_levels: DEFAULT_MAX_LOD_LEVELS,
+            group_size: DEFAULT_CLUSTER_GROUP_SIZE,
+        }
+    }
+}
+
+/// Clustered multi-LOD mesh ready for zero-copy upload to [`NaniteClusterCullerGpu`].
+#[derive(Clone, Debug, Default)]
+pub struct ClusteredMesh {
+    /// Global vertices (100% of original LOD0 vertices preserved verbatim).
+    pub vertices: Vec<ClusterVertex>,
+    /// Contiguous reordered `u32` triangle indices across all LOD levels.
+    pub indices: Vec<u32>,
+    /// Cluster descriptors ordered `LOD0`, then `LOD1`, then `LOD2`, etc.
+    pub clusters: Vec<ClusterMeta>,
+    /// Packed 64-byte [`GpuClusterBounds`] matching `clusters` 1:1.
+    pub gpu_clusters: Vec<GpuClusterBounds>,
+    /// Number of LOD levels present (`>= 1` for non-empty meshes).
+    pub lod_count: u32,
+    /// Cluster count per LOD level.
+    pub lod_cluster_counts: Vec<u32>,
+    /// Triangle count per LOD level (`lod_triangle_counts[0] == original triangle count`).
+    pub lod_triangle_counts: Vec<u32>,
+    /// Local bounding sphere center of the full mesh.
+    pub mesh_center: [f32; 3],
+    /// Local bounding sphere radius of the full mesh.
+    pub mesh_radius: f32,
+}
+
+impl ClusteredMesh {
+    /// Total clusters across all LOD levels.
+    #[inline]
+    #[must_use]
+    pub fn total_clusters(&self) -> usize {
+        self.clusters.len()
+    }
+
+    /// Number of triangles in full-detail LOD0 (`0` if empty).
+    #[inline]
+    #[must_use]
+    pub fn lod0_triangle_count(&self) -> u32 {
+        self.lod_triangle_counts.first().copied().unwrap_or(0)
+    }
+
+    /// Slice of full-detail LOD0 clusters.
+    #[inline]
+    #[must_use]
+    pub fn lod0_clusters(&self) -> &[ClusterMeta] {
+        let count = self.lod_cluster_counts.first().copied().unwrap_or(0) as usize;
+        &self.clusters[..count.min(self.clusters.len())]
+    }
+
+    /// Ready-to-upload slice of 64-byte [`GpuClusterBounds`].
+    #[inline]
+    #[must_use]
+    pub fn to_gpu_clusters(&self) -> &[GpuClusterBounds] {
+        &self.gpu_clusters
+    }
+
+    /// Upload global vertex and reordered index buffers to `device`.
+    ///
+    /// Both buffers include `STORAGE` usage alongside `VERTEX` / `INDEX` so callers can use either
+    /// standard `set_vertex_buffer`/`set_index_buffer` (`multi_draw_indexed_indirect`) or
+    /// 1-draw vertex pulling (`draw_indirect`).
+    #[must_use]
+    pub fn upload_geometry_buffers(
+        &self,
+        device: &wgpu::Device,
+        label: &str,
+    ) -> (wgpu::Buffer, wgpu::Buffer) {
+        let dummy_vert = [ClusterVertex::default()];
+        let vert_slice = if self.vertices.is_empty() {
+            &dummy_vert[..]
+        } else {
+            &self.vertices
+        };
+        let dummy_idx = [0u32, 0u32, 0u32];
+        let idx_slice = if self.indices.is_empty() {
+            &dummy_idx[..]
+        } else {
+            &self.indices
+        };
+
+        let vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(&format!("{label}_cluster_vb")),
+            contents: bytemuck::cast_slice(vert_slice),
+            usage: wgpu::BufferUsages::VERTEX
+                | wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST,
+        });
+        let ib = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(&format!("{label}_cluster_ib")),
+            contents: bytemuck::cast_slice(idx_slice),
+            usage: wgpu::BufferUsages::INDEX
+                | wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST,
+        });
+        (vb, ib)
+    }
+}
+
+/// Real 128-triangle Morton spatial clusterer and multi-level LOD DAG builder.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ClusterDagBuilder;
+
+impl ClusterDagBuilder {
+    /// Partition an indexed triangle mesh into spatially coherent 128-triangle Morton clusters
+    /// and construct a watertight multi-level LOD cluster DAG using default settings.
+    #[must_use]
+    pub fn build(
+        positions: &[[f32; 3]],
+        normals: &[[f32; 3]],
+        uvs: &[[f32; 2]],
+        indices: &[u32],
+    ) -> ClusteredMesh {
+        Self::build_with_config(&ClusterBuildConfig::default(), positions, normals, uvs, indices)
+    }
+
+    /// Partition and build a cluster DAG with explicit [`ClusterBuildConfig`].
+    #[must_use]
+    pub fn build_with_config(
+        config: &ClusterBuildConfig,
+        positions: &[[f32; 3]],
+        normals: &[[f32; 3]],
+        uvs: &[[f32; 2]],
+        indices: &[u32],
+    ) -> ClusteredMesh {
+        match Self::try_build_with_config(config, positions, normals, uvs, indices) {
+            Ok(mesh) => mesh,
+            Err(_) => ClusteredMesh::default(),
+        }
+    }
+
+    /// Validating builder returning [`NaniteClusterError`] on empty or out-of-bounds input.
+    pub fn try_build(
+        positions: &[[f32; 3]],
+        normals: &[[f32; 3]],
+        uvs: &[[f32; 2]],
+        indices: &[u32],
+    ) -> Result<ClusteredMesh, NaniteClusterError> {
+        Self::try_build_with_config(
+            &ClusterBuildConfig::default(),
+            positions,
+            normals,
+            uvs,
+            indices,
+        )
+    }
+
+    /// Validating builder with explicit [`ClusterBuildConfig`].
+    pub fn try_build_with_config(
+        config: &ClusterBuildConfig,
+        positions: &[[f32; 3]],
+        normals: &[[f32; 3]],
+        uvs: &[[f32; 2]],
+        indices: &[u32],
+    ) -> Result<ClusteredMesh, NaniteClusterError> {
+        if positions.is_empty() || indices.len() < 3 {
+            return Err(NaniteClusterError::InvalidInput(
+                "mesh must contain at least 1 vertex and 1 triangle".into(),
+            ));
+        }
+        let max_tris = config.max_tris_per_cluster.clamp(1, MAX_MESHLET_TRIS);
+        let max_verts = config.max_verts_per_cluster.clamp(3, MAX_MESHLET_VERTS);
+        let max_levels = config.max_lod_levels.max(1);
+        let group_size = config.group_size.clamp(2, 8);
+
+        let vert_count = positions.len();
+        let mut vertices = Vec::with_capacity(vert_count);
+        let mut pos_vec = Vec::with_capacity(vert_count);
+        for i in 0..vert_count {
+            let p = positions[i];
+            let p_v = Vec3::from_array(p);
+            if !p_v.is_finite() {
+                return Err(NaniteClusterError::InvalidInput(format!(
+                    "non-finite position at vertex {i}"
+                )));
+            }
+            let raw_n = normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]);
+            let n_v = Vec3::from_array(raw_n);
+            let n = if n_v.is_finite() && n_v.length_squared() > 1e-10 {
+                n_v.normalize().to_array()
+            } else {
+                [0.0, 1.0, 0.0]
+            };
+            let uv = uvs.get(i).copied().unwrap_or([0.0, 0.0]);
+            vertices.push(ClusterVertex {
+                pos: p,
+                normal: n,
+                uv,
+            });
+            pos_vec.push(p_v);
+        }
+
+        let tri_count = indices.len() / 3;
+        let mut raw_tris = Vec::with_capacity(tri_count);
+        for chunk in indices.chunks_exact(3) {
+            let [a, b, c] = [chunk[0], chunk[1], chunk[2]];
+            if a as usize >= vert_count || b as usize >= vert_count || c as usize >= vert_count {
+                return Err(NaniteClusterError::InvalidInput(format!(
+                    "triangle index out of bounds ({a}, {b}, {c}) >= {vert_count}"
+                )));
+            }
+            raw_tris.push([a, b, c]);
+        }
+
+        let (mesh_center_v, mesh_radius) = compute_bounding_sphere(&pos_vec);
+
+        // 1. Sort LOD0 triangles along 30-bit 3D Morton Z-order curve over centroids.
+        let sorted_tris = morton_sort_triangles(&raw_tris, &pos_vec);
+
+        // 2. Pack spatially coherent LOD0 clusters (<= max_tris, <= max_verts).
+        let mut all_indices: Vec<u32> = Vec::with_capacity(raw_tris.len() * 6);
+        let mut clusters: Vec<ClusterMeta> = Vec::new();
+        let mut cluster_tris_store: Vec<Vec<[u32; 3]>> = Vec::new();
+
+        let mut vert_stamp = vec![0u32; vert_count];
+        let mut stamp = 1u32;
+        let mut cur_tris: Vec<[u32; 3]> = Vec::with_capacity(max_tris);
+        let mut cur_unique_verts: usize = 0;
+
+        for tri in sorted_tris {
+            let new_verts = count_new_stamped_verts(tri, &vert_stamp, stamp);
+            if !cur_tris.is_empty()
+                && (cur_tris.len() >= max_tris || cur_unique_verts + new_verts > max_verts)
+            {
+                push_cluster(
+                    &cur_tris,
+                    &pos_vec,
+                    0,
+                    0.0,
+                    cur_unique_verts as u32,
+                    &mut all_indices,
+                    &mut clusters,
+                    &mut cluster_tris_store,
+                );
+                cur_tris.clear();
+                cur_unique_verts = 0;
+                stamp = stamp.wrapping_add(1);
+                if stamp == 0 {
+                    vert_stamp.fill(0);
+                    stamp = 1;
+                }
+            }
+
+            let added = stamp_tri_verts(tri, &mut vert_stamp, stamp);
+            cur_unique_verts += added;
+            cur_tris.push(tri);
+        }
+
+        if !cur_tris.is_empty() {
+            push_cluster(
+                &cur_tris,
+                &pos_vec,
+                0,
+                0.0,
+                cur_unique_verts as u32,
+                &mut all_indices,
+                &mut clusters,
+                &mut cluster_tris_store,
+            );
+        }
+
+        let lod0_clusters = clusters.len() as u32;
+        let lod0_tris = raw_tris.len() as u32;
+        let mut lod_cluster_counts = vec![lod0_clusters];
+        let mut lod_triangle_counts = vec![lod0_tris];
+
+        // 3. Build positional canonical IDs + open boundary & UV-seam locks.
+        let topo = compute_positional_topology(&pos_vec, &raw_tris, mesh_radius);
+
+        // 4. Iteratively build LOD1, LOD2, ... via spatial cluster grouping + boundary-locked QEM.
+        let mut current_level_indices: Vec<usize> = (0..clusters.len()).collect();
+        let mut pos_ref_stamp = vec![0u32; topo.num_pos_ids];
+        let mut pos_ref_counts = vec![0u32; topo.num_pos_ids];
+        let mut ref_stamp = 1u32;
+
+        for lod_level in 1..max_levels {
+            if current_level_indices.len() < 2 {
+                break;
+            }
+
+            // Count how many distinct clusters at `lod_level - 1` reference each canonical `pos_id`.
+            pos_ref_counts.fill(0);
+            for &cid in &current_level_indices {
+                ref_stamp = ref_stamp.wrapping_add(1);
+                if ref_stamp == 0 {
+                    pos_ref_stamp.fill(0);
+                    ref_stamp = 1;
+                }
+                for &[a, b, c] in &cluster_tris_store[cid] {
+                    for v in [a, b, c] {
+                        let pid = topo.pos_ids[v as usize] as usize;
+                        if pos_ref_stamp[pid] != ref_stamp {
+                            pos_ref_stamp[pid] = ref_stamp;
+                            pos_ref_counts[pid] += 1;
+                        }
+                    }
+                }
+            }
+
+            // Order current-level clusters along Morton curve and pack tight spatial groups.
+            let groups = build_spatial_cluster_groups(&current_level_indices, &clusters, group_size);
+            let mut next_level_indices: Vec<usize> = Vec::new();
+            let mut next_level_tris: u32 = 0;
+
+            for group in groups {
+                if group.len() < 2 {
+                    continue;
+                }
+                if try_build_parent_cluster(
+                    &group,
+                    &pos_vec,
+                    &topo,
+                    &pos_ref_counts,
+                    max_tris,
+                    max_verts,
+                    mesh_radius,
+                    lod_level as u32,
+                    &mut all_indices,
+                    &mut clusters,
+                    &mut cluster_tris_store,
+                    &mut next_level_tris,
+                    &mut next_level_indices,
+                )
+                .is_some()
+                {
+                    continue;
+                }
+
+                // If a 3..=4-cluster group hit boundary lock saturation, fall back to pairs of 2.
+                if group.len() > 2 {
+                    for pair in group.chunks(2) {
+                        if pair.len() == 2 {
+                            let _ = try_build_parent_cluster(
+                                pair,
+                                &pos_vec,
+                                &topo,
+                                &pos_ref_counts,
+                                max_tris,
+                                max_verts,
+                                mesh_radius,
+                                lod_level as u32,
+                                &mut all_indices,
+                                &mut clusters,
+                                &mut cluster_tris_store,
+                                &mut next_level_tris,
+                                &mut next_level_indices,
+                            );
+                        }
+                    }
+                }
+            }
+
+            if next_level_indices.is_empty() {
+                break;
+            }
+            lod_cluster_counts.push(next_level_indices.len() as u32);
+            lod_triangle_counts.push(next_level_tris);
+            current_level_indices = next_level_indices;
+        }
+
+        let gpu_clusters: Vec<GpuClusterBounds> = clusters.iter().map(ClusterMeta::to_gpu).collect();
+        let lod_count = lod_cluster_counts.len() as u32;
+
+        Ok(ClusteredMesh {
+            vertices,
+            indices: all_indices,
+            clusters,
+            gpu_clusters,
+            lod_count,
+            lod_cluster_counts,
+            lod_triangle_counts,
+            mesh_center: mesh_center_v.to_array(),
+            mesh_radius,
+        })
+    }
+}
+
+// ----------------------------------------------------------------------------
+// 2A. Morton Z-Order Sort, Bounding Sphere & Normal Cone Geometry
+// ----------------------------------------------------------------------------
+
+#[inline]
+fn expand_bits_10(mut v: u32) -> u32 {
+    v &= 0x03FF;
+    v = (v | (v << 16)) & 0x0300_00FF;
+    v = (v | (v << 8)) & 0x0300_F00F;
+    v = (v | (v << 4)) & 0x030C_30C3;
+    v = (v | (v << 2)) & 0x0924_9249;
+    v
+}
+
+/// Compute 30-bit 3D Morton / Z-order code for quantized `x, y, z in 0..1024`.
+#[inline]
+#[must_use]
+pub fn morton3d_10bit(x: u32, y: u32, z: u32) -> u32 {
+    expand_bits_10(x) | (expand_bits_10(y) << 1) | (expand_bits_10(z) << 2)
+}
+
+#[inline]
+fn quantize_to_10bit(val: f32, min: f32, inv_extent: f32) -> u32 {
+    let t = ((val - min) * inv_extent).clamp(0.0, 1.0);
+    (t * 1023.0).round() as u32
+}
+
+fn morton_sort_triangles(tris: &[[u32; 3]], positions: &[Vec3]) -> Vec<[u32; 3]> {
+    if tris.len() <= 1 {
+        return tris.to_vec();
+    }
+
+    let mut min_c = Vec3::splat(f32::MAX);
+    let mut max_c = Vec3::splat(f32::MIN);
+    let mut centroids = Vec::with_capacity(tris.len());
+    for &[a, b, c] in tris {
+        let centroid =
+            (positions[a as usize] + positions[b as usize] + positions[c as usize]) * (1.0 / 3.0);
+        min_c = min_c.min(centroid);
+        max_c = max_c.max(centroid);
+        centroids.push(centroid);
+    }
+
+    let extent = (max_c - min_c).max(Vec3::splat(1e-6));
+    let inv_extent = Vec3::new(1.0 / extent.x, 1.0 / extent.y, 1.0 / extent.z);
+
+    let mut keyed: Vec<(u32, usize)> = centroids
+        .iter()
+        .enumerate()
+        .map(|(idx, &c)| {
+            let qx = quantize_to_10bit(c.x, min_c.x, inv_extent.x);
+            let qy = quantize_to_10bit(c.y, min_c.y, inv_extent.y);
+            let qz = quantize_to_10bit(c.z, min_c.z, inv_extent.z);
+            (morton3d_10bit(qx, qy, qz), idx)
+        })
+        .collect();
+    keyed.sort_unstable_by_key(|&(code, idx)| (code, idx));
+
+    keyed.into_iter().map(|(_, idx)| tris[idx]).collect()
+}
+
+#[inline]
+fn count_new_stamped_verts(tri: [u32; 3], stamps: &[u32], stamp: u32) -> usize {
+    let [a, b, c] = tri;
+    let mut n = usize::from(stamps[a as usize] != stamp);
+    if b != a && stamps[b as usize] != stamp {
+        n += 1;
+    }
+    if c != a && c != b && stamps[c as usize] != stamp {
+        n += 1;
+    }
+    n
+}
+
+#[inline]
+fn stamp_tri_verts(tri: [u32; 3], stamps: &mut [u32], stamp: u32) -> usize {
+    let mut added = 0;
+    for v in tri {
+        let slot = &mut stamps[v as usize];
+        if *slot != stamp {
+            *slot = stamp;
+            added += 1;
+        }
+    }
+    added
+}
+
+/// Ritter + centroid tightened bounding sphere (guaranteed zero-false-negative enclosure).
+fn compute_bounding_sphere(points: &[Vec3]) -> (Vec3, f32) {
+    if points.is_empty() {
+        return (Vec3::ZERO, 0.0);
+    }
+
+    // 1. Ritter's extreme-axis initial sphere + expansion
+    let mut min_idx = [0usize; 3];
+    let mut max_idx = [0usize; 3];
+    for (i, &p) in points.iter().enumerate().skip(1) {
+        for axis in 0..3 {
+            if p[axis] < points[min_idx[axis]][axis] {
+                min_idx[axis] = i;
+            }
+            if p[axis] > points[max_idx[axis]][axis] {
+                max_idx[axis] = i;
+            }
+        }
+    }
+
+    let mut best_span = -1.0_f32;
+    let mut best_pair = (0usize, 0usize);
+    for axis in 0..3 {
+        let span = points[max_idx[axis]].distance_squared(points[min_idx[axis]]);
+        if span > best_span {
+            best_span = span;
+            best_pair = (min_idx[axis], max_idx[axis]);
+        }
+    }
+
+    let mut r_center = (points[best_pair.0] + points[best_pair.1]) * 0.5;
+    let mut r_radius = (best_span.max(0.0).sqrt()) * 0.5;
+    for &p in points {
+        let d = p.distance(r_center);
+        if d > r_radius {
+            let new_r = 0.5 * (r_radius + d);
+            let k = (new_r - r_radius) / d.max(1e-12);
+            r_center += (p - r_center) * k;
+            r_radius = new_r;
+        }
+    }
+
+    // 2. Compare against centroid-centered sphere and choose tighter fit
+    let mut c_center = Vec3::ZERO;
+    for &p in points {
+        c_center += p;
+    }
+    c_center /= points.len() as f32;
+    let mut c_radius = 0.0_f32;
+    for &p in points {
+        c_radius = c_radius.max(p.distance_squared(c_center));
+    }
+    c_radius = c_radius.sqrt();
+
+    let (center, mut radius) = if c_radius < r_radius {
+        (c_center, c_radius)
+    } else {
+        (r_center, r_radius)
+    };
+
+    // 3. Exact enclosing pass with epsilon safety padding
+    for &p in points {
+        radius = radius.max(p.distance(center));
+    }
+    radius += radius * 1e-5 + 1e-6;
+    (center, radius)
+}
+
+/// Compute tight outward normal cone `(axis, cutoff = sin(half_angle))`.
+///
+/// Any triangle cluster with face normals spanning `>= 90 deg` half-angle returns `cutoff = 1.0`,
+/// cleanly disabling backface cluster culling for spherical/folded clusters.
+fn compute_normal_cone(tris: &[[u32; 3]], positions: &[Vec3]) -> (Vec3, f32) {
+    let mut normals = Vec::with_capacity(tris.len());
+    let mut sum = Vec3::ZERO;
+    for &[a, b, c] in tris {
+        let p0 = positions[a as usize];
+        let p1 = positions[b as usize];
+        let p2 = positions[c as usize];
+        let cross = (p1 - p0).cross(p2 - p0);
+        let len_sq = cross.length_squared();
+        if len_sq > 1e-20 {
+            let n = cross / len_sq.sqrt();
+            sum += n;
+            normals.push(n);
+        }
+    }
+
+    if normals.is_empty() || sum.length_squared() <= 1e-12 {
+        return (Vec3::Y, 1.0);
+    }
+
+    let mut axis = sum.normalize();
+    let min_dot_for = |ax: Vec3| -> (f32, Vec3) {
+        let mut min_d = 1.0_f32;
+        let mut worst = ax;
+        for &n in &normals {
+            let d = n.dot(ax);
+            if d < min_d {
+                min_d = d;
+                worst = n;
+            }
+        }
+        (min_d, worst)
+    };
+
+    // Refine spherical-cap center iteratively toward worst-angle normal if it widens `min_dot`.
+    let (mut best_min_dot, mut worst_n) = min_dot_for(axis);
+    for _ in 0..4 {
+        let cand = axis + worst_n * 0.35;
+        if cand.length_squared() <= 1e-12 {
+            break;
+        }
+        let cand_ax = cand.normalize();
+        let (d, w) = min_dot_for(cand_ax);
+        if d > best_min_dot {
+            axis = cand_ax;
+            best_min_dot = d;
+            worst_n = w;
+        } else {
+            break;
+        }
+    }
+
+    if best_min_dot <= 1e-4 {
+        return (axis, 1.0);
+    }
+
+    let cos_half = best_min_dot.clamp(0.0, 1.0);
+    let sin_half = (1.0 - cos_half * cos_half).max(0.0).sqrt();
+    let cutoff = (sin_half + 2e-4).min(1.0);
+    if cutoff >= 0.9995 {
+        (axis, 1.0)
+    } else {
+        (axis, cutoff)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_cluster(
+    tris: &[[u32; 3]],
+    positions: &[Vec3],
+    lod_level: u32,
+    self_error: f32,
+    unique_verts: u32,
+    all_indices: &mut Vec<u32>,
+    clusters: &mut Vec<ClusterMeta>,
+    cluster_tris_store: &mut Vec<Vec<[u32; 3]>>,
+) -> usize {
+    let first_index = all_indices.len() as u32;
+    let index_count = (tris.len() * 3) as u32;
+
+    let mut pts = Vec::with_capacity(tris.len() * 3);
+    for &[a, b, c] in tris {
+        all_indices.push(a);
+        all_indices.push(b);
+        all_indices.push(c);
+        pts.push(positions[a as usize]);
+        pts.push(positions[b as usize]);
+        pts.push(positions[c as usize]);
+    }
+
+    let (center, radius) = compute_bounding_sphere(&pts);
+    let (axis, cutoff) = compute_normal_cone(tris, positions);
+    let cid = clusters.len();
+
+    clusters.push(ClusterMeta {
+        bounds_center: center.to_array(),
+        bounds_radius: radius,
+        cone_axis: axis.to_array(),
+        cone_cutoff: cutoff,
+        parent_center: center.to_array(),
+        parent_radius: radius,
+        self_error,
+        parent_error: ROOT_PARENT_ERROR,
+        first_index,
+        index_count,
+        unique_vertex_count: unique_verts,
+        lod_level,
+        parent_cluster: None,
+    });
+    cluster_tris_store.push(tris.to_vec());
+    cid
+}
+
+// ----------------------------------------------------------------------------
+// 2B. Positional Topology, Spatial Grouping & Boundary-Locked QEM Simplifier
+// ----------------------------------------------------------------------------
+
+struct PositionalTopology {
+    pos_ids: Vec<u32>,
+    num_pos_ids: usize,
+    open_boundary_pos: Vec<bool>,
+    seam_pos: Vec<bool>,
+}
+
+fn compute_positional_topology(
+    positions: &[Vec3],
+    tris: &[[u32; 3]],
+    mesh_radius: f32,
+) -> PositionalTopology {
+    let quant = 10_000.0 / mesh_radius.max(1.0);
+    let mut pos_map: HashMap<[i64; 3], u32> = HashMap::with_capacity(positions.len());
+    let mut pos_ids = Vec::with_capacity(positions.len());
+    let mut pos_vert_counts: Vec<u32> = Vec::with_capacity(positions.len());
+
+    for &p in positions {
+        let key = [
+            (p.x as f64 * quant as f64).round() as i64,
+            (p.y as f64 * quant as f64).round() as i64,
+            (p.z as f64 * quant as f64).round() as i64,
+        ];
+        let pid = *pos_map.entry(key).or_insert_with(|| {
+            let id = pos_vert_counts.len() as u32;
+            pos_vert_counts.push(0);
+            id
+        });
+        pos_vert_counts[pid as usize] += 1;
+        pos_ids.push(pid);
+    }
+
+    let num_pos_ids = pos_vert_counts.len();
+    let seam_pos: Vec<bool> = pos_vert_counts.into_iter().map(|c| c > 1).collect();
+
+    let mut edge_counts: HashMap<(u32, u32), u32> = HashMap::with_capacity(tris.len() * 2);
+    for &[a, b, c] in tris {
+        let pa = pos_ids[a as usize];
+        let pb = pos_ids[b as usize];
+        let pc = pos_ids[c as usize];
+        for (u, v) in [(pa, pb), (pb, pc), (pc, pa)] {
+            if u == v {
+                continue;
+            }
+            let edge = if u < v { (u, v) } else { (v, u) };
+            *edge_counts.entry(edge).or_insert(0) += 1;
+        }
+    }
+
+    let mut open_boundary_pos = vec![false; num_pos_ids];
+    for ((u, v), count) in edge_counts {
+        if count == 1 {
+            open_boundary_pos[u as usize] = true;
+            open_boundary_pos[v as usize] = true;
+        }
+    }
+
+    PositionalTopology {
+        pos_ids,
+        num_pos_ids,
+        open_boundary_pos,
+        seam_pos,
+    }
+}
+
+fn build_spatial_cluster_groups(
+    level_indices: &[usize],
+    clusters: &[ClusterMeta],
+    group_size: usize,
+) -> Vec<Vec<usize>> {
+    if level_indices.is_empty() {
+        return Vec::new();
+    }
+
+    let mut min_c = Vec3::splat(f32::MAX);
+    let mut max_c = Vec3::splat(f32::MIN);
+    for &cid in level_indices {
+        let c = Vec3::from_array(clusters[cid].bounds_center);
+        min_c = min_c.min(c);
+        max_c = max_c.max(c);
+    }
+    let extent = (max_c - min_c).max(Vec3::splat(1e-6));
+    let inv_extent = Vec3::new(1.0 / extent.x, 1.0 / extent.y, 1.0 / extent.z);
+
+    let mut ordered: Vec<(u32, usize)> = level_indices
+        .iter()
+        .map(|&cid| {
+            let c = Vec3::from_array(clusters[cid].bounds_center);
+            let qx = quantize_to_10bit(c.x, min_c.x, inv_extent.x);
+            let qy = quantize_to_10bit(c.y, min_c.y, inv_extent.y);
+            let qz = quantize_to_10bit(c.z, min_c.z, inv_extent.z);
+            (morton3d_10bit(qx, qy, qz), cid)
+        })
+        .collect();
+    ordered.sort_unstable_by_key(|&(code, cid)| (code, cid));
+
+    let n = ordered.len();
+    let mut used = vec![false; n];
+    let mut groups = Vec::with_capacity(n.div_ceil(group_size));
+    const SEARCH_WINDOW: usize = 48;
+
+    for i in 0..n {
+        if used[i] {
+            continue;
+        }
+        used[i] = true;
+        let seed_cid = ordered[i].1;
+        let seed_center = Vec3::from_array(clusters[seed_cid].bounds_center);
+        let mut group = Vec::with_capacity(group_size);
+        group.push(seed_cid);
+
+        let mut candidates: Vec<(f32, usize)> = Vec::with_capacity(SEARCH_WINDOW);
+        let end = (i + 1 + SEARCH_WINDOW).min(n);
+        for j in (i + 1)..end {
+            if used[j] {
+                continue;
+            }
+            let c = Vec3::from_array(clusters[ordered[j].1].bounds_center);
+            candidates.push((seed_center.distance_squared(c), j));
+        }
+        candidates.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+
+        for &(_, j) in candidates.iter().take(group_size - 1) {
+            used[j] = true;
+            group.push(ordered[j].1);
+        }
+        groups.push(group);
+    }
+
+    groups
+}
+
+/// Symmetric 4x4 Garland-Heckbert Quadric Error Matrix stored as 10 `f64`s.
+#[derive(Clone, Copy, Default)]
+struct Quadric {
+    a2: f64,
+    ab: f64,
+    ac: f64,
+    ad: f64,
+    b2: f64,
+    bc: f64,
+    bd: f64,
+    c2: f64,
+    cd: f64,
+    d2: f64,
+}
+
+impl Quadric {
+    fn from_plane(a: f64, b: f64, c: f64, d: f64, weight: f64) -> Self {
+        Self {
+            a2: a * a * weight,
+            ab: a * b * weight,
+            ac: a * c * weight,
+            ad: a * d * weight,
+            b2: b * b * weight,
+            bc: b * c * weight,
+            bd: b * d * weight,
+            c2: c * c * weight,
+            cd: c * d * weight,
+            d2: d * d * weight,
+        }
+    }
+
+    #[inline]
+    fn add_assign(&mut self, o: Self) {
+        self.a2 += o.a2;
+        self.ab += o.ab;
+        self.ac += o.ac;
+        self.ad += o.ad;
+        self.b2 += o.b2;
+        self.bc += o.bc;
+        self.bd += o.bd;
+        self.c2 += o.c2;
+        self.cd += o.cd;
+        self.d2 += o.d2;
+    }
+
+    #[inline]
+    fn eval(&self, p: Vec3) -> f64 {
+        let x = p.x as f64;
+        let y = p.y as f64;
+        let z = p.z as f64;
+        let q = self.a2 * x * x
+            + 2.0 * self.ab * x * y
+            + 2.0 * self.ac * x * z
+            + 2.0 * self.ad * x
+            + self.b2 * y * y
+            + 2.0 * self.bc * y * z
+            + 2.0 * self.bd * y
+            + self.c2 * z * z
+            + 2.0 * self.cd * z
+            + self.d2;
+        q.max(0.0)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct EdgeCollapseCand {
+    cost: f64,
+    src: u32,
+    dst: u32,
+    generation: u32,
+}
+
+impl PartialEq for EdgeCollapseCand {
+    fn eq(&self, other: &Self) -> bool {
+        self.cost == other.cost && self.src == other.src && self.dst == other.dst
+    }
+}
+
+impl Eq for EdgeCollapseCand {}
+
+impl PartialOrd for EdgeCollapseCand {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for EdgeCollapseCand {
+    fn cmp(&self, other: &Self) -> Ordering {
+        // Reverse ordering for min-heap via BinaryHeap.
+        other
+            .cost
+            .total_cmp(&self.cost)
+            .then_with(|| other.src.cmp(&self.src))
+            .then_with(|| other.dst.cmp(&self.dst))
+    }
+}
+
+fn simplify_cluster_group_qem(
+    group: &[usize],
+    clusters: &[ClusterMeta],
+    cluster_tris_store: &[Vec<[u32; 3]>],
+    positions: &[Vec3],
+    topo: &PositionalTopology,
+    global_pos_ref_counts: &[u32],
+    max_tris: usize,
+    max_verts: usize,
+    mesh_radius: f32,
+    lod_level: u32,
+) -> Option<(Vec<[u32; 3]>, u32, f32)> {
+    // 1. Gather all triangles and count how many clusters *inside this group* use each `pos_id`.
+    let mut combined_tris: Vec<[u32; 3]> = Vec::with_capacity(group.len() * max_tris);
+    let mut group_pos_refs: HashMap<u32, u32> = HashMap::with_capacity(group.len() * max_verts);
+    let mut max_child_err = 0.0_f32;
+
+    for &cid in group {
+        max_child_err = max_child_err.max(clusters[cid].self_error);
+        let mut seen_in_cluster: Vec<u32> = Vec::with_capacity(max_verts);
+        for &tri in &cluster_tris_store[cid] {
+            combined_tris.push(tri);
+            for v in tri {
+                let pid = topo.pos_ids[v as usize];
+                if !seen_in_cluster.contains(&pid) {
+                    seen_in_cluster.push(pid);
+                }
+            }
+        }
+        for pid in seen_in_cluster {
+            *group_pos_refs.entry(pid).or_insert(0) += 1;
+        }
+    }
+
+    if combined_tris.is_empty() {
+        return None;
+    }
+
+    // 2. Remap global vertex indices to dense local indices 0..nv.
+    let mut global_map: HashMap<u32, u32> = HashMap::with_capacity(combined_tris.len());
+    let mut local_to_global: Vec<u32> = Vec::with_capacity(combined_tris.len());
+    let mut local_tris: Vec<[u32; 3]> = Vec::with_capacity(combined_tris.len());
+
+    let mut intern_v = |gv: u32| -> u32 {
+        if let Some(&lv) = global_map.get(&gv) {
+            return lv;
+        }
+        let lv = local_to_global.len() as u32;
+        global_map.insert(gv, lv);
+        local_to_global.push(gv);
+        lv
+    };
+
+    for [a, b, c] in &combined_tris {
+        local_tris.push([intern_v(*a), intern_v(*b), intern_v(*c)]);
+    }
+
+    // Weld unlocked interior vertices sharing `pos_id` when the mesh is flat-shaded/split-vertex
+    // or at coarse LOD2+ levels where internal UV seams merge seamlessly without geometric cracks.
+    let weld_interior = local_to_global.len() > combined_tris.len() * 2 || lod_level >= 2;
+    if weld_interior {
+        let mut pid_rep: HashMap<u32, u32> = HashMap::with_capacity(group_pos_refs.len());
+        let mut welded_tris = Vec::with_capacity(combined_tris.len());
+        global_map.clear();
+        local_to_global.clear();
+
+        let mut intern_welded = |gv: u32| -> u32 {
+            let pid = topo.pos_ids[gv as usize];
+            let g_refs = group_pos_refs.get(&pid).copied().unwrap_or(0);
+            let is_external = topo.open_boundary_pos[pid as usize]
+                || g_refs < global_pos_ref_counts[pid as usize];
+            let rep_gv = if is_external {
+                gv
+            } else {
+                *pid_rep.entry(pid).or_insert(gv)
+            };
+            if let Some(&lv) = global_map.get(&rep_gv) {
+                return lv;
+            }
+            let lv = local_to_global.len() as u32;
+            global_map.insert(rep_gv, lv);
+            local_to_global.push(rep_gv);
+            lv
+        };
+
+        for [a, b, c] in &combined_tris {
+            let la = intern_welded(*a);
+            let lb = intern_welded(*b);
+            let lc = intern_welded(*c);
+            if la != lb && lb != lc && lc != la {
+                welded_tris.push([la, lb, lc]);
+            }
+        }
+        local_tris = welded_tris;
+    }
+
+    let nv = local_to_global.len();
+    let nt = local_tris.len();
+    if nt == 0 || nv < 3 {
+        return None;
+    }
+
+    let local_pos: Vec<Vec3> = local_to_global
+        .iter()
+        .map(|&gv| positions[gv as usize])
+        .collect();
+
+    let mut locked = vec![false; nv];
+    for (lv, &gv) in local_to_global.iter().enumerate() {
+        let pid = topo.pos_ids[gv as usize];
+        let g_refs = group_pos_refs.get(&pid).copied().unwrap_or(0);
+        let shared_externally =
+            topo.open_boundary_pos[pid as usize] || g_refs < global_pos_ref_counts[pid as usize];
+        let on_uv_seam = !weld_interior && topo.seam_pos[pid as usize];
+        locked[lv] = shared_externally || on_uv_seam;
+    }
+
+    // 3. Build per-vertex QEMs and incident triangle adjacency.
+    let mut quadrics = vec![Quadric::default(); nv];
+    let mut tri_alive = vec![true; nt];
+    let mut tri_normals = Vec::with_capacity(nt);
+    let mut vert_tris: Vec<Vec<usize>> = vec![Vec::new(); nv];
+
+    for (ti, &[a, b, c]) in local_tris.iter().enumerate() {
+        let p0 = local_pos[a as usize];
+        let p1 = local_pos[b as usize];
+        let p2 = local_pos[c as usize];
+        let cross = (p1 - p0).cross(p2 - p0);
+        let len = cross.length();
+        let n = if len > 1e-10 {
+            let unit = cross / len;
+            let area = (len * 0.5) as f64;
+            let d = -(unit.x as f64 * p0.x as f64
+                + unit.y as f64 * p0.y as f64
+                + unit.z as f64 * p0.z as f64);
+            let q = Quadric::from_plane(unit.x as f64, unit.y as f64, unit.z as f64, d, area);
+            quadrics[a as usize].add_assign(q);
+            quadrics[b as usize].add_assign(q);
+            quadrics[c as usize].add_assign(q);
+            unit
+        } else {
+            Vec3::ZERO
+        };
+        tri_normals.push(n);
+        vert_tris[a as usize].push(ti);
+        vert_tris[b as usize].push(ti);
+        vert_tris[c as usize].push(ti);
+    }
+
+    let mut vert_alive = vec![true; nv];
+    let mut vert_gen = vec![0u32; nv];
+    let mut vert_disp = vec![0.0_f32; nv];
+    let mut live_tris = nt;
+    let mut live_verts = nv;
+    let mut group_max_disp = 0.0_f32;
+
+    let mut heap = BinaryHeap::with_capacity(nt * 3);
+    let push_edge = |u: u32,
+                     v: u32,
+                     quadrics: &[Quadric],
+                     local_pos: &[Vec3],
+                     vert_gen: &[u32],
+                     heap: &mut BinaryHeap<EdgeCollapseCand>| {
+        if u == v || locked[u as usize] {
+            return;
+        }
+        let mut combined = quadrics[u as usize];
+        combined.add_assign(quadrics[v as usize]);
+        let edge_len2 = local_pos[u as usize].distance_squared(local_pos[v as usize]) as f64;
+        let cost = combined.eval(local_pos[v as usize]) + edge_len2 * 1e-6;
+        heap.push(EdgeCollapseCand {
+            cost,
+            src: u,
+            dst: v,
+            generation: vert_gen[u as usize].wrapping_add(vert_gen[v as usize]),
+        });
+    };
+
+    for &[a, b, c] in &local_tris {
+        for (u, v) in [(a, b), (b, a), (b, c), (c, b), (c, a), (a, c)] {
+            push_edge(u, v, &quadrics, &local_pos, &vert_gen, &mut heap);
+        }
+    }
+
+    while (live_tris > max_tris || live_verts > max_verts) && !heap.is_empty() {
+        let Some(cand) = heap.pop() else {
+            break;
+        };
+        let u = cand.src as usize;
+        let v = cand.dst as usize;
+        if !vert_alive[u]
+            || !vert_alive[v]
+            || locked[u]
+            || cand.generation != vert_gen[u].wrapping_add(vert_gen[v])
+        {
+            continue;
+        }
+
+        // Verify edge (u, v) is still present and check flip + duplicate-triangle safety.
+        let mut shares_edge = false;
+        let mut flip_unsafe = false;
+        let mut collapsed_count = 0usize;
+
+        for &ti in &vert_tris[u] {
+            if !tri_alive[ti] {
+                continue;
+            }
+            let tri = local_tris[ti];
+            let has_v = tri.contains(&(v as u32));
+            if has_v {
+                shares_edge = true;
+                collapsed_count += 1;
+                continue;
+            }
+            let new_tri = tri.map(|id| if id == u as u32 { v as u32 } else { id });
+            let old_n = tri_normals[ti];
+            let p0 = local_pos[new_tri[0] as usize];
+            let p1 = local_pos[new_tri[1] as usize];
+            let p2 = local_pos[new_tri[2] as usize];
+            let new_cross = (p1 - p0).cross(p2 - p0);
+            let new_len2 = new_cross.length_squared();
+            if new_len2 <= 1e-20 {
+                flip_unsafe = true;
+                break;
+            }
+            if old_n.length_squared() > 0.5 && (new_cross / new_len2.sqrt()).dot(old_n) < 0.35 {
+                flip_unsafe = true;
+                break;
+            }
+        }
+
+        if !shares_edge || flip_unsafe || collapsed_count == 0 {
+            continue;
+        }
+
+        // Reject pinched fin folds where replacing u->v produces a triangle matching an existing
+        // sorted triple incident to v.
+        let mut creates_duplicate = false;
+        'outer: for &ti_u in &vert_tris[u] {
+            if !tri_alive[ti_u] || local_tris[ti_u].contains(&(v as u32)) {
+                continue;
+            }
+            let mut nu = local_tris[ti_u].map(|id| if id == u as u32 { v as u32 } else { id });
+            nu.sort_unstable();
+            for &ti_v in &vert_tris[v] {
+                if !tri_alive[ti_v] || local_tris[ti_v].contains(&(u as u32)) {
+                    continue;
+                }
+                let mut nv_tri = local_tris[ti_v];
+                nv_tri.sort_unstable();
+                if nu == nv_tri {
+                    creates_duplicate = true;
+                    break 'outer;
+                }
+            }
+        }
+        if creates_duplicate {
+            continue;
+        }
+
+        // Commit collapse u -> v.
+        let edge_disp = local_pos[v].distance(local_pos[u]);
+        vert_disp[v] = vert_disp[v].max(vert_disp[u] + edge_disp);
+        group_max_disp = group_max_disp.max(vert_disp[v]);
+
+        let q_u = quadrics[u];
+        quadrics[v].add_assign(q_u);
+        vert_alive[u] = false;
+        live_verts = live_verts.saturating_sub(1);
+        vert_gen[u] = vert_gen[u].wrapping_add(1);
+        vert_gen[v] = vert_gen[v].wrapping_add(1);
+
+        let moved_tris = std::mem::take(&mut vert_tris[u]);
+        for ti in moved_tris {
+            if !tri_alive[ti] {
+                continue;
+            }
+            let tri = &mut local_tris[ti];
+            if tri.contains(&(v as u32)) {
+                tri_alive[ti] = false;
+                live_tris = live_tris.saturating_sub(1);
+                continue;
+            }
+            for slot in tri.iter_mut() {
+                if *slot == u as u32 {
+                    *slot = v as u32;
+                }
+            }
+            let p0 = local_pos[tri[0] as usize];
+            let p1 = local_pos[tri[1] as usize];
+            let p2 = local_pos[tri[2] as usize];
+            let cross = (p1 - p0).cross(p2 - p0);
+            tri_normals[ti] = cross.normalize_or_zero();
+            vert_tris[v].push(ti);
+        }
+
+        // Re-enqueue updated neighbor collapses around v.
+        let mut neighbors: Vec<u32> = Vec::with_capacity(16);
+        for &ti in &vert_tris[v] {
+            if !tri_alive[ti] {
+                continue;
+            }
+            for &nb in &local_tris[ti] {
+                if nb != v as u32 && !neighbors.contains(&nb) {
+                    neighbors.push(nb);
+                }
+            }
+        }
+        for nb in neighbors {
+            push_edge(v as u32, nb, &quadrics, &local_pos, &vert_gen, &mut heap);
+            push_edge(nb, v as u32, &quadrics, &local_pos, &vert_gen, &mut heap);
+        }
+    }
+
+    if live_tris == 0 || live_tris > max_tris {
+        return None;
+    }
+
+    // Collect final simplified triangles and verify unique vertex count <= max_verts.
+    let mut out_tris = Vec::with_capacity(live_tris);
+    let mut used_local = vec![false; nv];
+    let mut unique_count = 0u32;
+    for (ti, &alive) in tri_alive.iter().enumerate() {
+        if !alive {
+            continue;
+        }
+        let tri = local_tris[ti];
+        let g_tri = [
+            local_to_global[tri[0] as usize],
+            local_to_global[tri[1] as usize],
+            local_to_global[tri[2] as usize],
+        ];
+        if g_tri[0] == g_tri[1] || g_tri[1] == g_tri[2] || g_tri[0] == g_tri[2] {
+            continue;
+        }
+        for lv in tri {
+            if !used_local[lv as usize] {
+                used_local[lv as usize] = true;
+                unique_count += 1;
+            }
+        }
+        out_tris.push(g_tri);
+    }
+
+    if out_tris.is_empty() || out_tris.len() > max_tris || unique_count as usize > max_verts {
+        return None;
+    }
+
+    // Ensure strict monotonic error increase across levels for watertight DAG cut.
+    let min_step_err = 1e-4 * mesh_radius.max(1.0);
+    let parent_self_err = max_child_err + group_max_disp.max(min_step_err);
+    Some((out_tris, unique_count, parent_self_err))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn try_build_parent_cluster(
+    group: &[usize],
+    positions: &[Vec3],
+    topo: &PositionalTopology,
+    global_pos_ref_counts: &[u32],
+    max_tris: usize,
+    max_verts: usize,
+    mesh_radius: f32,
+    lod_level: u32,
+    all_indices: &mut Vec<u32>,
+    clusters: &mut Vec<ClusterMeta>,
+    cluster_tris_store: &mut Vec<Vec<[u32; 3]>>,
+    next_level_tris: &mut u32,
+    next_level_indices: &mut Vec<usize>,
+) -> Option<usize> {
+    let (out_tris, unique_verts, parent_err) = simplify_cluster_group_qem(
+        group,
+        clusters,
+        cluster_tris_store,
+        positions,
+        topo,
+        global_pos_ref_counts,
+        max_tris,
+        max_verts,
+        mesh_radius,
+        lod_level,
+    )?;
+
+    let tri_count = out_tris.len() as u32;
+    let p_idx = push_cluster(
+        &out_tris,
+        positions,
+        lod_level,
+        parent_err,
+        unique_verts,
+        all_indices,
+        clusters,
+        cluster_tris_store,
+    );
+
+    // Enforce child-sphere enclosure inside parent sphere so `dist_parent <= dist_child` everywhere,
+    // making `parent_err_px >= child_self_err_px` strictly monotonic in all 3D viewpoints.
+    let p_center = Vec3::from_array(clusters[p_idx].bounds_center);
+    let mut p_radius = clusters[p_idx].bounds_radius;
+    for &cid in group {
+        let c_center = Vec3::from_array(clusters[cid].bounds_center);
+        let c_radius = clusters[cid].bounds_radius;
+        p_radius = p_radius.max(p_center.distance(c_center) + c_radius + 1e-5);
+    }
+    clusters[p_idx].bounds_radius = p_radius;
+    clusters[p_idx].parent_center = p_center.to_array();
+    clusters[p_idx].parent_radius = p_radius;
+
+    for &cid in group {
+        clusters[cid].parent_center = p_center.to_array();
+        clusters[cid].parent_radius = p_radius;
+        clusters[cid].parent_error = parent_err;
+        clusters[cid].parent_cluster = Some(p_idx as u32);
+    }
+
+    *next_level_tris += tri_count;
+    next_level_indices.push(p_idx);
+    Some(p_idx)
+}
+
+// ============================================================================
+// 3. WGSL Compute Shaders (`cs_hiz_from_depth`, `cs_hiz_downsample`, `cs_cull_clusters`)
+// ============================================================================
+
+/// WGSL compute shader copying/conservatively downsampling a `Depth32Float` buffer into
+/// mip 0 of a power-of-two `R32Float` Hi-Z max-depth pyramid (`1.0` = far sky).
+pub const NANITE_HIZ_FROM_DEPTH_WGSL: &str = r#"
+@group(0) @binding(0) var src_depth: texture_depth_2d;
+@group(0) @binding(1) var dst_hiz: texture_storage_2d<r32float, write>;
+
+@compute @workgroup_size(8, 8, 1)
+fn cs_hiz_from_depth(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let dst_dim = textureDimensions(dst_hiz);
+    if (gid.x >= dst_dim.x || gid.y >= dst_dim.y) {
+        return;
+    }
+    let src_dim = textureDimensions(src_depth, 0);
+    let x0 = (gid.x * src_dim.x) / dst_dim.x;
+    let x1 = min(((gid.x + 1u) * src_dim.x + dst_dim.x - 1u) / dst_dim.x, src_dim.x);
+    let y0 = (gid.y * src_dim.y) / dst_dim.y;
+    let y1 = min(((gid.y + 1u) * src_dim.y + dst_dim.y - 1u) / dst_dim.y, src_dim.y);
+    let end_x = max(x1, min(x0 + 1u, src_dim.x));
+    let end_y = max(y1, min(y0 + 1u, src_dim.y));
+
+    var max_d: f32 = 0.0;
+    for (var sy: u32 = y0; sy < end_y; sy = sy + 1u) {
+        for (var sx: u32 = x0; sx < end_x; sx = sx + 1u) {
+            let d = textureLoad(src_depth, vec2<i32>(i32(sx), i32(sy)), 0);
+            max_d = max(max_d, d);
+        }
+    }
+    textureStore(dst_hiz, vec2<i32>(i32(gid.x), i32(gid.y)), vec4<f32>(max_d, 0.0, 0.0, 1.0));
+}
+"#;
+
+/// WGSL compute shader `cs_hiz_downsample` reducing mip `k-1` into mip `k` via
+/// `max(d00, d10, d01, d11)` for standard `[0, 1]` near-to-far depth (`1.0` = far sky).
+pub const NANITE_HIZ_DOWNSAMPLE_WGSL: &str = r#"
+@group(0) @binding(0) var src_hiz: texture_2d<f32>;
+@group(0) @binding(1) var dst_hiz: texture_storage_2d<r32float, write>;
+
+@compute @workgroup_size(8, 8, 1)
+fn cs_hiz_downsample(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let dst_dim = textureDimensions(dst_hiz);
+    if (gid.x >= dst_dim.x || gid.y >= dst_dim.y) {
+        return;
+    }
+    let src_dim = vec2<i32>(textureDimensions(src_hiz, 0));
+    let sx0 = min(i32(gid.x * 2u), src_dim.x - 1);
+    let sy0 = min(i32(gid.y * 2u), src_dim.y - 1);
+    let sx1 = min(sx0 + 1, src_dim.x - 1);
+    let sy1 = min(sy0 + 1, src_dim.y - 1);
+
+    let d00 = textureLoad(src_hiz, vec2<i32>(sx0, sy0), 0).x;
+    let d10 = textureLoad(src_hiz, vec2<i32>(sx1, sy0), 0).x;
+    let d01 = textureLoad(src_hiz, vec2<i32>(sx0, sy1), 0).x;
+    let d11 = textureLoad(src_hiz, vec2<i32>(sx1, sy1), 0).x;
+    let max_d = max(max(d00, d10), max(d01, d11));
+    textureStore(dst_hiz, vec2<i32>(i32(gid.x), i32(gid.y)), vec4<f32>(max_d, 0.0, 0.0, 1.0));
+}
+"#;
+
+/// WGSL `@compute @workgroup_size(64, 1, 1)` GPU frustum + backface normal-cone +
+/// watertight screen-error LOD + optional Hi-Z occlusion culler and indirect draw compactor.
+pub const NANITE_CLUSTER_CULL_WGSL: &str = r#"
+const CULL_FLAG_FRUSTUM: u32 = 1u;
+const CULL_FLAG_BACKFACE: u32 = 2u;
+const CULL_FLAG_LOD: u32 = 4u;
+const CULL_FLAG_ZERO_FIRST_INSTANCE: u32 = 8u;
+const CULL_FLAG_HIZ_OCCLUSION: u32 = 16u;
+
+const INST_FLAG_DISABLE_BACKFACE: u32 = 1u;
+const INST_FLAG_FORCE_LOD0: u32 = 2u;
+
+const SINGLE_DRAW_VERTEX_COUNT: u32 = 384u;
+
+struct GpuClusterBounds {
+    bounds_sphere: vec4<f32>,
+    normal_cone: vec4<f32>,
+    parent_sphere: vec4<f32>,
+    errors_and_draw: vec4<u32>,
+};
+
+struct GpuClusterInstance {
+    model: mat4x4<f32>,
+    tint_flags: vec4<f32>,
+    mesh_info: vec4<u32>,
+};
+
+struct GpuClusterDrawDesc {
+    instance_index: u32,
+    cluster_index: u32,
+    base_vertex: i32,
+    draw_flags: u32,
+};
+
+struct GpuDrawIndexedIndirectArgs {
+    index_count: u32,
+    instance_count: u32,
+    first_index: u32,
+    base_vertex: i32,
+    first_instance: u32,
+};
+
+struct GpuVisibleClusterDraw {
+    instance_index: u32,
+    cluster_index: u32,
+    lod_level: u32,
+    first_index: u32,
+    index_count: u32,
+    base_vertex: i32,
+    draw_flags: u32,
+    reserved: u32,
+};
+
+struct GpuClusterCullUniforms {
+    view_proj: mat4x4<f32>,
+    camera_pos_near: vec4<f32>,
+    proj_viewport_err: vec4<f32>,
+    counts_flags: vec4<u32>,
+};
+
+struct GpuClusterCullStatsAtomic {
+    visible_draws: atomic<u32>,
+    culled_frustum: atomic<u32>,
+    culled_backface: atomic<u32>,
+    culled_lod: atomic<u32>,
+    lod0_drawn: atomic<u32>,
+    lod1_drawn: atomic<u32>,
+    lod2_plus_drawn: atomic<u32>,
+    total_tested: atomic<u32>,
+};
+
+struct GpuDrawIndirectArgsAtomic {
+    vertex_count: u32,
+    instance_count: atomic<u32>,
+    first_vertex: u32,
+    first_instance: u32,
+};
+
+struct GpuHiZCullUniforms {
+    hiz_view_proj: mat4x4<f32>,
+    hiz_size_mips_bias: vec4<f32>,
+    hiz_flags: vec4<u32>,
+};
+
+struct GpuHiZCullStatsAtomic {
+    culled_hiz: atomic<u32>,
+    tested_hiz: atomic<u32>,
+    skipped_conservative: atomic<u32>,
+    reserved: atomic<u32>,
+};
+
+@group(0) @binding(0) var<uniform> u_cull: GpuClusterCullUniforms;
+@group(0) @binding(1) var<storage, read> clusters: array<GpuClusterBounds>;
+@group(0) @binding(2) var<storage, read> instances: array<GpuClusterInstance>;
+@group(0) @binding(3) var<storage, read> draw_descs: array<GpuClusterDrawDesc>;
+@group(0) @binding(4) var<storage, read_write> indirect_draws: array<GpuDrawIndexedIndirectArgs>;
+@group(0) @binding(5) var<storage, read_write> visible_draws: array<GpuVisibleClusterDraw>;
+@group(0) @binding(6) var<storage, read_write> stats: GpuClusterCullStatsAtomic;
+@group(0) @binding(7) var<storage, read_write> single_draw_indirect: GpuDrawIndirectArgsAtomic;
+
+@group(1) @binding(0) var<uniform> u_hiz: GpuHiZCullUniforms;
+@group(1) @binding(1) var hiz_tex: texture_2d<f32>;
+@group(1) @binding(2) var<storage, read_write> hiz_stats: GpuHiZCullStatsAtomic;
+
+var<workgroup> wg_planes: array<vec4<f32>, 6>;
+
+fn normalize_plane(p: vec4<f32>) -> vec4<f32> {
+    let len = length(p.xyz);
+    return select(vec4<f32>(0.0, 1.0, 0.0, 0.0), p / len, len > 1e-8);
+}
+
+fn extract_frustum_planes(vp: mat4x4<f32>) -> array<vec4<f32>, 6> {
+    let r0 = vec4<f32>(vp[0].x, vp[1].x, vp[2].x, vp[3].x);
+    let r1 = vec4<f32>(vp[0].y, vp[1].y, vp[2].y, vp[3].y);
+    let r2 = vec4<f32>(vp[0].z, vp[1].z, vp[2].z, vp[3].z);
+    let r3 = vec4<f32>(vp[0].w, vp[1].w, vp[2].w, vp[3].w);
+    return array<vec4<f32>, 6>(
+        normalize_plane(r3 + r0),
+        normalize_plane(r3 - r0),
+        normalize_plane(r3 + r1),
+        normalize_plane(r3 - r1),
+        normalize_plane(r2),
+        normalize_plane(r3 - r2),
+    );
+}
+
+fn project_error_px(sphere_world: vec4<f32>, err_m: f32) -> f32 {
+    if (err_m <= 0.0) {
+        return 0.0;
+    }
+    if (err_m > 1.0e20) {
+        return 1.0e20;
+    }
+    let dist = max(
+        distance(u_cull.camera_pos_near.xyz, sphere_world.xyz) - sphere_world.w,
+        u_cull.camera_pos_near.w,
+    );
+    return (err_m * u_cull.proj_viewport_err.x) / dist;
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_cull_clusters(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(local_invocation_id) lid: vec3<u32>,
+) {
+    if (lid.x == 0u) {
+        wg_planes = extract_frustum_planes(u_cull.view_proj);
+    }
+    workgroupBarrier();
+
+    let idx = gid.x;
+    let total_descs = u_cull.counts_flags.x;
+    if (idx == 0u && total_descs > 0u) {
+        single_draw_indirect.vertex_count = SINGLE_DRAW_VERTEX_COUNT;
+        atomicStore(&stats.total_tested, total_descs);
+    }
+    if (idx >= total_descs) {
+        return;
+    }
+
+    let desc = draw_descs[idx];
+    let inst = instances[desc.instance_index];
+    let cluster = clusters[desc.cluster_index];
+    let cull_flags = u_cull.counts_flags.z;
+    let inst_flags = inst.mesh_info.w;
+
+    let c0 = inst.model[0].xyz;
+    let c1 = inst.model[1].xyz;
+    let c2 = inst.model[2].xyz;
+    let max_scale = max(max(length(c0), length(c1)), length(c2));
+    let world_center = (inst.model * vec4<f32>(cluster.bounds_sphere.xyz, 1.0)).xyz;
+    let world_radius = cluster.bounds_sphere.w * max_scale;
+
+    // 1. 6-plane frustum sphere intersection
+    if ((cull_flags & CULL_FLAG_FRUSTUM) != 0u) {
+        for (var p: u32 = 0u; p < 6u; p = p + 1u) {
+            let pl = wg_planes[p];
+            if (dot(pl.xyz, world_center) + pl.w < -world_radius) {
+                atomicAdd(&stats.culled_frustum, 1u);
+                return;
+            }
+        }
+    }
+
+    // 2. Conservative local-space backface normal-cone culling (exact even under non-uniform scale)
+    let cutoff = cluster.normal_cone.w;
+    if ((cull_flags & CULL_FLAG_BACKFACE) != 0u
+        && (inst_flags & INST_FLAG_DISABLE_BACKFACE) == 0u
+        && cutoff < 0.9995
+    ) {
+        let row0 = cross(c1, c2);
+        let row1 = cross(c2, c0);
+        let row2 = cross(c0, c1);
+        let det = dot(c0, row0);
+        if (det > 1e-8) {
+            let rel_eye = u_cull.camera_pos_near.xyz - inst.model[3].xyz;
+            let eye_local = vec3<f32>(
+                dot(row0, rel_eye),
+                dot(row1, rel_eye),
+                dot(row2, rel_eye),
+            ) / det;
+            let to_cluster = cluster.bounds_sphere.xyz - eye_local;
+            let dist_local = length(to_cluster);
+            let local_radius = cluster.bounds_sphere.w;
+            if (dist_local > local_radius) {
+                let dir_local = to_cluster / dist_local;
+                if (dot(dir_local, cluster.normal_cone.xyz) >= cutoff + (local_radius / dist_local)) {
+                    atomicAdd(&stats.culled_backface, 1u);
+                    return;
+                }
+            }
+        }
+    }
+
+    // 3. Watertight screen-space projected error LOD selection
+    let self_err_local = bitcast<f32>(cluster.errors_and_draw.x);
+    let parent_err_local = bitcast<f32>(cluster.errors_and_draw.y);
+    let packed_meta = cluster.errors_and_draw.w;
+    let index_count = packed_meta & 0xFFFFu;
+    let lod_level = (packed_meta >> 16u) & 0xFFu;
+
+    if ((cull_flags & CULL_FLAG_LOD) != 0u && (inst_flags & INST_FLAG_FORCE_LOD0) == 0u) {
+        let world_parent_center = (inst.model * vec4<f32>(cluster.parent_sphere.xyz, 1.0)).xyz;
+        let world_parent_sphere = vec4<f32>(world_parent_center, cluster.parent_sphere.w * max_scale);
+        let world_self_sphere = vec4<f32>(world_center, world_radius);
+
+        let self_err_px = project_error_px(world_self_sphere, self_err_local * max_scale);
+        let parent_err_px = project_error_px(world_parent_sphere, parent_err_local * max_scale);
+        let threshold_px = u_cull.proj_viewport_err.y;
+
+        if (!(self_err_px < threshold_px && parent_err_px >= threshold_px)) {
+            atomicAdd(&stats.culled_lod, 1u);
+            return;
+        }
+    } else if (lod_level != 0u) {
+        atomicAdd(&stats.culled_lod, 1u);
+        return;
+    }
+
+    // 3b. Conservative Hi-Z depth-max pyramid occlusion test (8-corner world AABB projection)
+    if ((cull_flags & CULL_FLAG_HIZ_OCCLUSION) != 0u && u_hiz.hiz_flags.x != 0u) {
+        atomicAdd(&hiz_stats.tested_hiz, 1u);
+        let bmin = world_center - vec3<f32>(world_radius);
+        let bmax = world_center + vec3<f32>(world_radius);
+        let near_w = max(u_cull.camera_pos_near.w, 1e-4);
+
+        var min_u: f32 = 1.0e9;
+        var max_u: f32 = -1.0e9;
+        var min_v: f32 = 1.0e9;
+        var max_v: f32 = -1.0e9;
+        var z_min: f32 = 1.0;
+        var crosses_near: bool = false;
+
+        for (var corner: u32 = 0u; corner < 8u; corner = corner + 1u) {
+            let cx = select(bmin.x, bmax.x, (corner & 1u) != 0u);
+            let cy = select(bmin.y, bmax.y, (corner & 2u) != 0u);
+            let cz = select(bmin.z, bmax.z, (corner & 4u) != 0u);
+            let clip = u_hiz.hiz_view_proj * vec4<f32>(cx, cy, cz, 1.0);
+            if (clip.w <= near_w) {
+                crosses_near = true;
+                break;
+            }
+            let inv_w = 1.0 / clip.w;
+            let u = (clip.x * inv_w) * 0.5 + 0.5;
+            let v = 0.5 - (clip.y * inv_w) * 0.5;
+            let ndc_z = clip.z * inv_w;
+            min_u = min(min_u, u);
+            max_u = max(max_u, u);
+            min_v = min(min_v, v);
+            max_v = max(max_v, v);
+            z_min = min(z_min, ndc_z);
+        }
+
+        if (crosses_near || max_u < 0.0 || min_u > 1.0 || max_v < 0.0 || min_v > 1.0 || z_min <= 0.0) {
+            atomicAdd(&hiz_stats.skipped_conservative, 1u);
+        } else {
+            let touches_edge = (min_u < 0.0 || max_u > 1.0 || min_v < 0.0 || max_v > 1.0);
+            if (u_hiz.hiz_flags.y != 0u && touches_edge) {
+                atomicAdd(&hiz_stats.skipped_conservative, 1u);
+            } else {
+                let u0 = clamp(min_u, 0.0, 1.0);
+                let u1 = clamp(max_u, 0.0, 1.0);
+                let v0 = clamp(min_v, 0.0, 1.0);
+                let v1 = clamp(max_v, 0.0, 1.0);
+
+                let hiz_w = u_hiz.hiz_size_mips_bias.x;
+                let hiz_h = u_hiz.hiz_size_mips_bias.y;
+                let max_mip_u = u32(max(u_hiz.hiz_size_mips_bias.z, 0.0));
+                let depth_bias = u_hiz.hiz_size_mips_bias.w;
+
+                let span_px = max((u1 - u0) * hiz_w, (v1 - v0) * hiz_h);
+                var mip = min(u32(ceil(log2(max(span_px, 1.0)))), max_mip_u);
+
+                var mip_w = max(u32(hiz_w) >> mip, 1u);
+                var mip_h = max(u32(hiz_h) >> mip, 1u);
+                var ix0 = clamp(i32(floor(u0 * f32(mip_w))), 0, i32(mip_w) - 1);
+                var ix1 = clamp(i32(floor(u1 * f32(mip_w))), 0, i32(mip_w) - 1);
+                var iy0 = clamp(i32(floor(v0 * f32(mip_h))), 0, i32(mip_h) - 1);
+                var iy1 = clamp(i32(floor(v1 * f32(mip_h))), 0, i32(mip_h) - 1);
+
+                if ((ix1 - ix0 > 1 || iy1 - iy0 > 1) && mip < max_mip_u) {
+                    mip = mip + 1u;
+                    mip_w = max(u32(hiz_w) >> mip, 1u);
+                    mip_h = max(u32(hiz_h) >> mip, 1u);
+                    ix0 = clamp(i32(floor(u0 * f32(mip_w))), 0, i32(mip_w) - 1);
+                    ix1 = clamp(i32(floor(u1 * f32(mip_w))), 0, i32(mip_w) - 1);
+                    iy0 = clamp(i32(floor(v0 * f32(mip_h))), 0, i32(mip_h) - 1);
+                    iy1 = clamp(i32(floor(v1 * f32(mip_h))), 0, i32(mip_h) - 1);
+                }
+
+                let d00 = textureLoad(hiz_tex, vec2<i32>(ix0, iy0), i32(mip)).x;
+                let d10 = textureLoad(hiz_tex, vec2<i32>(ix1, iy0), i32(mip)).x;
+                let d01 = textureLoad(hiz_tex, vec2<i32>(ix0, iy1), i32(mip)).x;
+                let d11 = textureLoad(hiz_tex, vec2<i32>(ix1, iy1), i32(mip)).x;
+                let hiz_max_z = max(max(d00, d10), max(d01, d11));
+
+                if (z_min > hiz_max_z + depth_bias) {
+                    atomicAdd(&hiz_stats.culled_hiz, 1u);
+                    return;
+                }
+            }
+        }
+    }
+
+    // 4. Compact surviving cluster atomically into indirect draw buffers
+    let slot = atomicAdd(&stats.visible_draws, 1u);
+    if (lod_level == 0u) {
+        atomicAdd(&stats.lod0_drawn, 1u);
+    } else if (lod_level == 1u) {
+        atomicAdd(&stats.lod1_drawn, 1u);
+    } else {
+        atomicAdd(&stats.lod2_plus_drawn, 1u);
+    }
+    atomicAdd(&single_draw_indirect.instance_count, 1u);
+
+    if (slot < u_cull.counts_flags.y) {
+        let first_index = cluster.errors_and_draw.z;
+        let out_first_instance = select(
+            inst.mesh_info.z,
+            0u,
+            (cull_flags & CULL_FLAG_ZERO_FIRST_INSTANCE) != 0u,
+        );
+        indirect_draws[slot] = GpuDrawIndexedIndirectArgs(
+            index_count,
+            1u,
+            first_index,
+            desc.base_vertex,
+            out_first_instance,
+        );
+        visible_draws[slot] = GpuVisibleClusterDraw(
+            desc.instance_index,
+            desc.cluster_index,
+            lod_level,
+            first_index,
+            index_count,
+            desc.base_vertex,
+            desc.draw_flags,
+            0u,
+        );
+    }
+}
+"#;
+
+// ============================================================================
+// 4. Hardware wgpu 30 Nanite Cluster Culler & Indirect Draw Driver
+// ============================================================================
+
+/// Per-frame camera & LOD parameters passed to [`NaniteClusterCullerGpu::encode_cull`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NaniteCullParams {
+    /// Combined camera `projection * view` matrix (6 frustum planes extracted on GPU).
+    pub view_proj: Mat4,
+    /// Camera `projection` matrix (used for exact `proj_m11` vertical screen error projection).
+    pub projection: Mat4,
+    /// Camera eye world position.
+    pub camera_pos: Vec3,
+    /// Camera near plane distance (`> 0`).
+    pub near_plane: f32,
+    /// Render target width in pixels.
+    pub viewport_width: u32,
+    /// Render target height in pixels.
+    pub viewport_height: u32,
+    /// Screen-space geometric error budget in pixels (default `1.0`).
+    pub pixel_error_threshold: f32,
+    /// Active cull bitflags (`DEFAULT_CULL_FLAGS`).
+    pub cull_flags: u32,
+}
+
+impl NaniteCullParams {
+    /// Construct culling parameters with `pixel_error_threshold = 1.0` and all culls enabled.
+    #[must_use]
+    pub const fn new(
+        view_proj: Mat4,
+        projection: Mat4,
+        camera_pos: Vec3,
+        near_plane: f32,
+        viewport_width: u32,
+        viewport_height: u32,
+    ) -> Self {
+        Self {
+            view_proj,
+            projection,
+            camera_pos,
+            near_plane,
+            viewport_width,
+            viewport_height,
+            pixel_error_threshold: DEFAULT_PIXEL_ERROR_THRESHOLD,
+            cull_flags: DEFAULT_CULL_FLAGS,
+        }
+    }
+
+    /// Pack into 112-byte [`GpuClusterCullUniforms`].
+    #[must_use]
+    pub fn to_uniforms(&self, total_draw_descs: u32, max_indirect_draws: u32) -> GpuClusterCullUniforms {
+        let vp_w = self.viewport_width.max(1) as f32;
+        let vp_h = self.viewport_height.max(1) as f32;
+        let proj_m11 = self.projection.y_axis.y.abs().max(1e-4);
+        let proj_scale = 0.5 * vp_h * proj_m11;
+        GpuClusterCullUniforms {
+            view_proj: self.view_proj.to_cols_array_2d(),
+            camera_pos_near: [
+                self.camera_pos.x,
+                self.camera_pos.y,
+                self.camera_pos.z,
+                self.near_plane.max(1e-4),
+            ],
+            proj_viewport_err: [
+                proj_scale,
+                self.pixel_error_threshold.max(1e-4),
+                vp_w,
+                vp_h,
+            ],
+            counts_flags: [total_draw_descs, max_indirect_draws, self.cull_flags, 0],
+        }
+    }
+}
+
+/// Combined scene geometry & cluster buffers produced from multiple [`ClusteredMesh`] assets.
+#[derive(Clone, Debug, Default)]
+pub struct CombinedClusterScene {
+    pub vertices: Vec<ClusterVertex>,
+    pub indices: Vec<u32>,
+    pub clusters: Vec<GpuClusterBounds>,
+    pub instances: Vec<GpuClusterInstance>,
+    pub draw_descs: Vec<GpuClusterDrawDesc>,
+}
+
+/// Pack multiple [`ClusteredMesh`] assets and world-space placements into flat GPU buffers.
+///
+/// Each placement is `(mesh_idx, model_matrix, tint_flags, instance_flags)`.
+#[must_use]
+pub fn pack_combined_cluster_scene(
+    meshes: &[&ClusteredMesh],
+    placements: &[(usize, Mat4, [f32; 4], u32)],
+) -> CombinedClusterScene {
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    let mut clusters = Vec::new();
+    let mut mesh_ranges: Vec<(u32, u32, i32)> = Vec::with_capacity(meshes.len());
+
+    for mesh in meshes {
+        let base_vertex = vertices.len() as i32;
+        let index_offset = indices.len() as u32;
+        let cluster_offset = clusters.len() as u32;
+
+        vertices.extend_from_slice(&mesh.vertices);
+        indices.extend_from_slice(&mesh.indices);
+        for mut c in mesh.gpu_clusters.iter().copied() {
+            c.errors_and_draw[2] = c.errors_and_draw[2].saturating_add(index_offset);
+            clusters.push(c);
+        }
+        mesh_ranges.push((cluster_offset, mesh.clusters.len() as u32, base_vertex));
+    }
+
+    let mut instances = Vec::with_capacity(placements.len());
+    let mut draw_descs = Vec::new();
+
+    for (inst_idx, &(mesh_idx, model, tint_flags, inst_flags)) in placements.iter().enumerate() {
+        let Some(&(cluster_offset, cluster_count, base_vertex)) = mesh_ranges.get(mesh_idx) else {
+            continue;
+        };
+        let gpu_inst_idx = instances.len() as u32;
+        instances.push(GpuClusterInstance::new(
+            model,
+            tint_flags,
+            cluster_offset,
+            cluster_count,
+            gpu_inst_idx,
+            inst_flags,
+        ));
+        for local_c in 0..cluster_count {
+            draw_descs.push(GpuClusterDrawDesc {
+                instance_index: gpu_inst_idx,
+                cluster_index: cluster_offset + local_c,
+                base_vertex,
+                draw_flags: inst_idx as u32,
+            });
+        }
+    }
+
+    CombinedClusterScene {
+        vertices,
+        indices,
+        clusters,
+        instances,
+        draw_descs,
+    }
+}
+
+/// Monotonic unique ID assigned to each allocated [`NaniteHiZPyramid`] backing texture.
+static NEXT_HIZ_PYRAMID_ID: AtomicU64 = AtomicU64::new(1);
+
+#[inline]
+const fn prev_pow2(v: u32) -> u32 {
+    if v <= 1 {
+        1
+    } else {
+        1u32 << (31 - v.leading_zeros())
+    }
+}
+
+/// Lightweight GPU Hi-Z max-depth mip pyramid (`R32Float`, standard `[0, 1]` near-to-far depth
+/// where `1.0` is far sky) built from a `Depth32Float` buffer via `cs_hiz_from_depth` and
+/// `cs_hiz_downsample` (`max(d00, d10, d01, d11)`).
+#[derive(Debug)]
+pub struct NaniteHiZPyramid {
+    id: u64,
+    width: u32,
+    height: u32,
+    mip_count: u32,
+    texture: wgpu::Texture,
+    full_view: wgpu::TextureView,
+    mip_views: Vec<wgpu::TextureView>,
+    from_depth_pipeline: wgpu::ComputePipeline,
+    downsample_pipeline: wgpu::ComputePipeline,
+    from_depth_bgl: wgpu::BindGroupLayout,
+    downsample_bgl: wgpu::BindGroupLayout,
+    downsample_bgs: Vec<wgpu::BindGroup>,
+}
+
+impl NaniteHiZPyramid {
+    /// Allocate a power-of-two `R32Float` max-depth mip pyramid covering a `Depth32Float` buffer
+    /// of size `(depth_width, depth_height)` and compile the Hi-Z downsample compute pipelines.
+    #[must_use]
+    pub fn new(device: &wgpu::Device, depth_width: u32, depth_height: u32) -> Self {
+        let from_depth_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("nanite_hiz_from_depth_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::R32Float,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                    },
+                    count: None,
+                },
+            ],
+        });
+
+        let downsample_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("nanite_hiz_downsample_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::R32Float,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                    },
+                    count: None,
+                },
+            ],
+        });
+
+        let from_depth_sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("nanite_hiz_from_depth_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(NANITE_HIZ_FROM_DEPTH_WGSL.into()),
+        });
+        let from_depth_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("nanite_hiz_from_depth_pl"),
+            bind_group_layouts: &[Some(&from_depth_bgl)],
+            immediate_size: 0,
+        });
+        let from_depth_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("cs_hiz_from_depth"),
+            layout: Some(&from_depth_pl),
+            module: &from_depth_sm,
+            entry_point: Some("cs_hiz_from_depth"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+
+        let downsample_sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("nanite_hiz_downsample_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(NANITE_HIZ_DOWNSAMPLE_WGSL.into()),
+        });
+        let downsample_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("nanite_hiz_downsample_pl"),
+            bind_group_layouts: &[Some(&downsample_bgl)],
+            immediate_size: 0,
+        });
+        let downsample_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("cs_hiz_downsample"),
+            layout: Some(&downsample_pl),
+            module: &downsample_sm,
+            entry_point: Some("cs_hiz_downsample"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+
+        let (id, width, height, mip_count, texture, full_view, mip_views, downsample_bgs) =
+            Self::allocate_pyramid_resources(device, &downsample_bgl, depth_width, depth_height);
+
+        Self {
+            id,
+            width,
+            height,
+            mip_count,
+            texture,
+            full_view,
+            mip_views,
+            from_depth_pipeline,
+            downsample_pipeline,
+            from_depth_bgl,
+            downsample_bgl,
+            downsample_bgs,
+        }
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn allocate_pyramid_resources(
+        device: &wgpu::Device,
+        downsample_bgl: &wgpu::BindGroupLayout,
+        depth_width: u32,
+        depth_height: u32,
+    ) -> (
+        u64,
+        u32,
+        u32,
+        u32,
+        wgpu::Texture,
+        wgpu::TextureView,
+        Vec<wgpu::TextureView>,
+        Vec<wgpu::BindGroup>,
+    ) {
+        let width = prev_pow2(depth_width.max(1));
+        let height = prev_pow2(depth_height.max(1));
+        let mip_count = 32 - width.max(height).leading_zeros();
+        let id = NEXT_HIZ_PYRAMID_ID.fetch_add(1, AtomicOrdering::Relaxed);
+
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("nanite_hiz_depth_pyramid"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: mip_count,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+
+        let full_view = texture.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("nanite_hiz_full_view"),
+            format: Some(wgpu::TextureFormat::R32Float),
+            dimension: Some(wgpu::TextureViewDimension::D2),
+            aspect: wgpu::TextureAspect::All,
+            base_mip_level: 0,
+            mip_level_count: Some(mip_count),
+            base_array_layer: 0,
+            array_layer_count: Some(1),
+            usage: Some(wgpu::TextureUsages::TEXTURE_BINDING),
+        });
+
+        let mut mip_views = Vec::with_capacity(mip_count as usize);
+        for mip in 0..mip_count {
+            mip_views.push(texture.create_view(&wgpu::TextureViewDescriptor {
+                label: Some(&format!("nanite_hiz_mip_{mip}")),
+                format: Some(wgpu::TextureFormat::R32Float),
+                dimension: Some(wgpu::TextureViewDimension::D2),
+                aspect: wgpu::TextureAspect::All,
+                base_mip_level: mip,
+                mip_level_count: Some(1),
+                base_array_layer: 0,
+                array_layer_count: Some(1),
+                usage: None,
+            }));
+        }
+
+        let mut downsample_bgs = Vec::with_capacity(mip_count.saturating_sub(1) as usize);
+        for mip in 1..mip_count as usize {
+            downsample_bgs.push(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(&format!("nanite_hiz_ds_bg_{mip}")),
+                layout: downsample_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&mip_views[mip - 1]),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&mip_views[mip]),
+                    },
+                ],
+            }));
+        }
+
+        (
+            id,
+            width,
+            height,
+            mip_count,
+            texture,
+            full_view,
+            mip_views,
+            downsample_bgs,
+        )
+    }
+
+    /// Reallocate the mip chain if `prev_pow2(depth_width/height)` differs from current dimensions.
+    /// Returns `true` when the underlying texture was recreated (callers caching bind groups must rebind).
+    pub fn resize_if_needed(
+        &mut self,
+        device: &wgpu::Device,
+        depth_width: u32,
+        depth_height: u32,
+    ) -> bool {
+        let target_w = prev_pow2(depth_width.max(1));
+        let target_h = prev_pow2(depth_height.max(1));
+        if target_w == self.width && target_h == self.height {
+            return false;
+        }
+        let (id, width, height, mip_count, texture, full_view, mip_views, downsample_bgs) =
+            Self::allocate_pyramid_resources(
+                device,
+                &self.downsample_bgl,
+                depth_width,
+                depth_height,
+            );
+        self.id = id;
+        self.width = width;
+        self.height = height;
+        self.mip_count = mip_count;
+        self.texture = texture;
+        self.full_view = full_view;
+        self.mip_views = mip_views;
+        self.downsample_bgs = downsample_bgs;
+        true
+    }
+
+    /// Encode `cs_hiz_from_depth` + full `cs_hiz_downsample` max-depth mip chain generation from a
+    /// `Depth32Float` depth texture view onto `encoder`.
+    pub fn encode_build(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        depth_view: &wgpu::TextureView,
+    ) {
+        let from_depth_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("nanite_hiz_from_depth_bg"),
+            layout: &self.from_depth_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(depth_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&self.mip_views[0]),
+                },
+            ],
+        });
+
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("nanite_hiz_mip0_from_depth"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.from_depth_pipeline);
+            pass.set_bind_group(0, &from_depth_bg, &[]);
+            pass.dispatch_workgroups(self.width.div_ceil(8), self.height.div_ceil(8), 1);
+        }
+
+        let mut mw = self.width;
+        let mut mh = self.height;
+        for (idx, bg) in self.downsample_bgs.iter().enumerate() {
+            mw = (mw / 2).max(1);
+            mh = (mh / 2).max(1);
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some(&format!("nanite_hiz_downsample_mip_{}", idx + 1)),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.downsample_pipeline);
+            pass.set_bind_group(0, bg, &[]);
+            pass.dispatch_workgroups(mw.div_ceil(8), mh.div_ceil(8), 1);
+        }
+    }
+
+    /// Unique generation ID incremented whenever the Hi-Z texture is allocated or resized.
+    #[inline]
+    #[must_use]
+    pub const fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// Mip-0 power-of-two width in texels.
+    #[inline]
+    #[must_use]
+    pub const fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// Mip-0 power-of-two height in texels.
+    #[inline]
+    #[must_use]
+    pub const fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// Number of mip levels in the Hi-Z pyramid (`>= 1`).
+    #[inline]
+    #[must_use]
+    pub const fn mip_count(&self) -> u32 {
+        self.mip_count
+    }
+
+    /// Full mip-chain `TextureView` (`R32Float`) bound to `cs_cull_clusters`.
+    #[inline]
+    #[must_use]
+    pub fn full_view(&self) -> &wgpu::TextureView {
+        &self.full_view
+    }
+
+    /// Underlying `R32Float` mipmapped texture.
+    #[inline]
+    #[must_use]
+    pub fn texture(&self) -> &wgpu::Texture {
+        &self.texture
+    }
+
+    /// Read back a single mip level as `Vec<f32>` (`width * height` values) for verification/debugging.
+    pub fn readback_mip(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        mip: u32,
+    ) -> Result<(u32, u32, Vec<f32>), NaniteClusterError> {
+        if mip >= self.mip_count {
+            return Err(NaniteClusterError::InvalidInput(format!(
+                "requested Hi-Z mip {mip} >= mip_count {}",
+                self.mip_count
+            )));
+        }
+        let mw = (self.width >> mip).max(1);
+        let mh = (self.height >> mip).max(1);
+        let row_bytes = (mw * 4).div_ceil(256) * 256;
+        let total_bytes = (row_bytes * mh) as u64;
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_hiz_mip_readback"),
+            size: total_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("nanite_hiz_mip_readback_enc"),
+        });
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.texture,
+                mip_level: mip,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row_bytes),
+                    rows_per_image: Some(mh),
+                },
+            },
+            wgpu::Extent3d {
+                width: mw,
+                height: mh,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit(Some(enc.finish()));
+
+        let raw = read_mapped_bytes(device, &staging, total_bytes as usize)?;
+        let mut out = Vec::with_capacity((mw * mh) as usize);
+        for y in 0..mh as usize {
+            let row = &raw[y * row_bytes as usize..y * row_bytes as usize + (mw as usize) * 4];
+            let floats: &[f32] = bytemuck::cast_slice(row);
+            out.extend_from_slice(floats);
+        }
+        Ok((mw, mh, out))
+    }
+}
+
+/// Reusable hardware `wgpu 30` GPU compute culler for Nanite meshlet cluster DAGs.
+#[derive(Debug)]
+pub struct NaniteClusterCullerGpu {
+    pipeline: wgpu::ComputePipeline,
+    bind_group: wgpu::BindGroup,
+    hiz_bgl: wgpu::BindGroupLayout,
+    default_hiz_bg: wgpu::BindGroup,
+    bound_hiz: Option<(u64, wgpu::BindGroup)>,
+    _dummy_hiz_tex: wgpu::Texture,
+    uniform_buffer: wgpu::Buffer,
+    hiz_uniform_buffer: wgpu::Buffer,
+    clusters_buffer: wgpu::Buffer,
+    instances_buffer: wgpu::Buffer,
+    draw_descs_buffer: wgpu::Buffer,
+    indirect_buffer: wgpu::Buffer,
+    visible_draws_buffer: wgpu::Buffer,
+    stats_buffer: wgpu::Buffer,
+    hiz_stats_buffer: wgpu::Buffer,
+    single_draw_indirect_buffer: wgpu::Buffer,
+    total_draw_descs: u32,
+    instance_capacity: u32,
+    max_indirect_draws: u32,
+    supports_indirect_first_instance: bool,
+    supports_multi_draw_indirect_count: bool,
+}
+
+impl NaniteClusterCullerGpu {
+    /// Allocate resident GPU buffers and compile `cs_cull_clusters` on `device`.
+    pub fn new(
+        device: &wgpu::Device,
+        clusters: &[GpuClusterBounds],
+        instances: &[GpuClusterInstance],
+        draw_descs: &[GpuClusterDrawDesc],
+    ) -> Result<Self, NaniteClusterError> {
+        let total_draw_descs = draw_descs.len() as u32;
+        let max_indirect_draws = total_draw_descs.max(1);
+        let instance_capacity = (instances.len() as u32).max(1);
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("nanite_cluster_cull_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(NANITE_CLUSTER_CULL_WGSL.into()),
+        });
+
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("nanite_cluster_cull_bgl"),
+            entries: &[
+                bgl_uniform(0),
+                bgl_storage(1, true),
+                bgl_storage(2, true),
+                bgl_storage(3, true),
+                bgl_storage(4, false),
+                bgl_storage(5, false),
+                bgl_storage(6, false),
+                bgl_storage(7, false),
+            ],
+        });
+
+        let hiz_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("nanite_cluster_cull_hiz_bgl"),
+            entries: &[
+                bgl_uniform(0),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                bgl_storage(2, false),
+            ],
+        });
+
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("nanite_cluster_cull_pl"),
+            bind_group_layouts: &[Some(&bgl), Some(&hiz_bgl)],
+            immediate_size: 0,
+        });
+
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("cs_cull_clusters"),
+            layout: Some(&pipeline_layout),
+            module: &shader,
+            entry_point: Some("cs_cull_clusters"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+
+        let init_uniform = GpuClusterCullUniforms::default();
+        let uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_cull_uniforms"),
+            contents: bytemuck::bytes_of(&init_uniform),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+
+        let init_hiz_uniform = GpuHiZCullUniforms::default();
+        let hiz_uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_cull_hiz_uniforms"),
+            contents: bytemuck::bytes_of(&init_hiz_uniform),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+
+        let dummy_hiz_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("nanite_dummy_hiz_1x1"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let dummy_hiz_view = dummy_hiz_tex.create_view(&Default::default());
+
+        let dummy_cluster = [GpuClusterBounds::default()];
+        let clusters_slice = if clusters.is_empty() {
+            &dummy_cluster[..]
+        } else {
+            clusters
+        };
+        let clusters_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_clusters"),
+            contents: bytemuck::cast_slice(clusters_slice),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+
+        let dummy_instance = [GpuClusterInstance::default()];
+        let instances_slice = if instances.is_empty() {
+            &dummy_instance[..]
+        } else {
+            instances
+        };
+        let instances_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_cluster_instances"),
+            contents: bytemuck::cast_slice(instances_slice),
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::VERTEX
+                | wgpu::BufferUsages::COPY_DST,
+        });
+
+        let dummy_desc = [GpuClusterDrawDesc::default()];
+        let descs_slice = if draw_descs.is_empty() {
+            &dummy_desc[..]
+        } else {
+            draw_descs
+        };
+        let draw_descs_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_cluster_draw_descs"),
+            contents: bytemuck::cast_slice(descs_slice),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+
+        let indirect_bytes =
+            (max_indirect_draws as u64) * (size_of::<GpuDrawIndexedIndirectArgs>() as u64);
+        let indirect_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_cluster_indirect_draws"),
+            size: indirect_bytes,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::INDIRECT
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+
+        let visible_bytes =
+            (max_indirect_draws as u64) * (size_of::<GpuVisibleClusterDraw>() as u64);
+        let visible_draws_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_cluster_visible_draws"),
+            size: visible_bytes,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+
+        let stats_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_cluster_cull_stats"),
+            size: size_of::<GpuClusterCullStats>() as u64,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::INDIRECT
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+
+        let hiz_stats_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_cluster_hiz_stats"),
+            size: size_of::<GpuHiZCullStats>() as u64,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+
+        let single_draw_indirect_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_cluster_single_draw_indirect"),
+            size: size_of::<GpuDrawIndirectArgs>() as u64,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::INDIRECT
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("nanite_cluster_cull_bg"),
+            layout: &bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: clusters_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: instances_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: draw_descs_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: indirect_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: visible_draws_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: stats_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: single_draw_indirect_buffer.as_entire_binding(),
+                },
+            ],
+        });
+
+        let default_hiz_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("nanite_cluster_default_hiz_bg"),
+            layout: &hiz_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: hiz_uniform_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&dummy_hiz_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: hiz_stats_buffer.as_entire_binding(),
+                },
+            ],
+        });
+
+        let features = device.features();
+        Ok(Self {
+            pipeline,
+            bind_group,
+            hiz_bgl,
+            default_hiz_bg,
+            bound_hiz: None,
+            _dummy_hiz_tex: dummy_hiz_tex,
+            uniform_buffer,
+            hiz_uniform_buffer,
+            clusters_buffer,
+            instances_buffer,
+            draw_descs_buffer,
+            indirect_buffer,
+            visible_draws_buffer,
+            stats_buffer,
+            hiz_stats_buffer,
+            single_draw_indirect_buffer,
+            total_draw_descs,
+            instance_capacity,
+            max_indirect_draws,
+            supports_indirect_first_instance: features
+                .contains(wgpu::Features::INDIRECT_FIRST_INSTANCE),
+            supports_multi_draw_indirect_count: features
+                .contains(wgpu::Features::MULTI_DRAW_INDIRECT_COUNT),
+        })
+    }
+
+    /// Construct a GPU culler directly from [`ClusteredMesh`] assets and world placements.
+    pub fn from_clustered_meshes(
+        device: &wgpu::Device,
+        meshes: &[&ClusteredMesh],
+        placements: &[(usize, Mat4, [f32; 4], u32)],
+    ) -> Result<(Self, CombinedClusterScene), NaniteClusterError> {
+        let scene = pack_combined_cluster_scene(meshes, placements);
+        let culler = Self::new(
+            device,
+            &scene.clusters,
+            &scene.instances,
+            &scene.draw_descs,
+        )?;
+        Ok((culler, scene))
+    }
+
+    /// Update instance transforms / flags in place without reallocating buffers or pipelines.
+    pub fn update_instances(
+        &self,
+        queue: &wgpu::Queue,
+        instances: &[GpuClusterInstance],
+    ) -> Result<(), NaniteClusterError> {
+        if instances.len() as u32 > self.instance_capacity {
+            return Err(NaniteClusterError::InvalidInput(format!(
+                "instance count {} exceeds culler capacity {}",
+                instances.len(),
+                self.instance_capacity
+            )));
+        }
+        if !instances.is_empty() {
+            queue.write_buffer(&self.instances_buffer, 0, bytemuck::cast_slice(instances));
+        }
+        Ok(())
+    }
+
+    /// Pre-bind a [`NaniteHiZPyramid`] to this culler so subsequent [`Self::encode_cull_bound_hiz`]
+    /// passes perform zero per-frame bind group allocations.
+    pub fn bind_hiz(&mut self, device: &wgpu::Device, hiz: &NaniteHiZPyramid) {
+        if let Some((bound_id, _)) = &self.bound_hiz
+            && *bound_id == hiz.id()
+        {
+            return;
+        }
+        let bg = self.create_hiz_bind_group(device, hiz);
+        self.bound_hiz = Some((hiz.id(), bg));
+    }
+
+    /// Detach any previously bound [`NaniteHiZPyramid`].
+    pub fn clear_hiz(&mut self) {
+        self.bound_hiz = None;
+    }
+
+    /// Return the currently bound [`NaniteHiZPyramid::id`], if any.
+    #[inline]
+    #[must_use]
+    pub fn bound_hiz_id(&self) -> Option<u64> {
+        self.bound_hiz.as_ref().map(|(id, _)| *id)
+    }
+
+    fn create_hiz_bind_group(
+        &self,
+        device: &wgpu::Device,
+        hiz: &NaniteHiZPyramid,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("nanite_cluster_hiz_bg"),
+            layout: &self.hiz_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.hiz_uniform_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(hiz.full_view()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.hiz_stats_buffer.as_entire_binding(),
+                },
+            ],
+        })
+    }
+
+    fn encode_cull_internal(
+        &self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        params: &NaniteCullParams,
+        hiz_bg: &wgpu::BindGroup,
+        hiz_uniforms: &GpuHiZCullUniforms,
+    ) {
+        let mut uniforms = params.to_uniforms(self.total_draw_descs, self.max_indirect_draws);
+        if hiz_uniforms.hiz_flags[0] != 0 {
+            uniforms.counts_flags[2] |= CULL_FLAG_HIZ_OCCLUSION;
+        } else {
+            uniforms.counts_flags[2] &= !CULL_FLAG_HIZ_OCCLUSION;
+        }
+        queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
+        queue.write_buffer(&self.hiz_uniform_buffer, 0, bytemuck::bytes_of(hiz_uniforms));
+
+        encoder.clear_buffer(&self.indirect_buffer, 0, None);
+        encoder.clear_buffer(&self.stats_buffer, 0, None);
+        encoder.clear_buffer(&self.hiz_stats_buffer, 0, None);
+        encoder.clear_buffer(&self.single_draw_indirect_buffer, 0, None);
+
+        if self.total_draw_descs == 0 {
+            return;
+        }
+
+        let workgroups = self.total_draw_descs.div_ceil(NANITE_CULL_WORKGROUP_SIZE);
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("nanite_cluster_cull_pass"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.set_bind_group(1, hiz_bg, &[]);
+        pass.dispatch_workgroups(workgroups, 1, 1);
+    }
+
+    /// Encode hardware buffer clears and the `cs_cull_clusters` compute pass onto `encoder`.
+    ///
+    /// Zeroes `indirect_buffer`, `stats_buffer`, and `single_draw_indirect_buffer` in hardware
+    /// via `clear_buffer` so trailing indirect slots safely carry `instance_count = 0`.
+    pub fn encode_cull(
+        &self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        params: &NaniteCullParams,
+    ) {
+        let disabled_hiz = GpuHiZCullUniforms::default();
+        self.encode_cull_internal(queue, encoder, params, &self.default_hiz_bg, &disabled_hiz);
+    }
+
+    /// Encode `cs_cull_clusters` with GPU Hi-Z depth-pyramid occlusion culling using a pre-bound
+    /// [`NaniteHiZPyramid`] (attached via [`Self::bind_hiz`]) with zero per-frame allocations.
+    ///
+    /// Falls back cleanly to standard culling (no Hi-Z rejection) if `hiz` is not currently bound.
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_cull_bound_hiz(
+        &self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        params: &NaniteCullParams,
+        hiz: &NaniteHiZPyramid,
+        hiz_view_proj: Option<Mat4>,
+        depth_bias: f32,
+        temporal: bool,
+    ) {
+        let Some((bound_id, hiz_bg)) = &self.bound_hiz else {
+            self.encode_cull(queue, encoder, params);
+            return;
+        };
+        if *bound_id != hiz.id() {
+            self.encode_cull(queue, encoder, params);
+            return;
+        }
+        let vp = hiz_view_proj.unwrap_or(params.view_proj);
+        let hiz_uniforms = GpuHiZCullUniforms {
+            hiz_view_proj: vp.to_cols_array_2d(),
+            hiz_size_mips_bias: [
+                hiz.width() as f32,
+                hiz.height() as f32,
+                hiz.mip_count().saturating_sub(1) as f32,
+                depth_bias.max(0.0),
+            ],
+            hiz_flags: [1, u32::from(temporal), 0, 0],
+        };
+        self.encode_cull_internal(queue, encoder, params, hiz_bg, &hiz_uniforms);
+    }
+
+    /// Encode `cs_cull_clusters` with GPU Hi-Z depth-pyramid occlusion culling against `hiz`.
+    ///
+    /// When `hiz_view_proj` is `None`, projects cluster AABBs with `params.view_proj` (same-frame
+    /// depth prepass). Pass `Some(prev_view_proj)` for temporal previous-frame Hi-Z reprojection.
+    pub fn encode_cull_with_hiz(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        params: &NaniteCullParams,
+        hiz: &NaniteHiZPyramid,
+        hiz_view_proj: Option<Mat4>,
+    ) {
+        let hiz_bg = self.create_hiz_bind_group(device, hiz);
+        let is_temporal = hiz_view_proj.is_some();
+        let vp = hiz_view_proj.unwrap_or(params.view_proj);
+        let bias = if is_temporal {
+            0.0015
+        } else {
+            DEFAULT_HIZ_DEPTH_BIAS
+        };
+        let hiz_uniforms = GpuHiZCullUniforms {
+            hiz_view_proj: vp.to_cols_array_2d(),
+            hiz_size_mips_bias: [
+                hiz.width() as f32,
+                hiz.height() as f32,
+                hiz.mip_count().saturating_sub(1) as f32,
+                bias,
+            ],
+            hiz_flags: [1, u32::from(is_temporal), 0, 0],
+        };
+        self.encode_cull_internal(queue, encoder, params, &hiz_bg, &hiz_uniforms);
+    }
+
+    /// Issue indirect draws onto an active render pass whose vertex/index buffers and pipeline
+    /// are already bound.
+    ///
+    /// Uses hardware `multi_draw_indexed_indirect_count` when enabled on the device, otherwise
+    /// dispatches `multi_draw_indexed_indirect` across `max_draw_slots()` (or `draw_count_override`),
+    /// where culled/unused slots have `instance_count == 0`.
+    pub fn encode_render_indirect_draws<'a>(
+        &'a self,
+        render_pass: &mut wgpu::RenderPass<'a>,
+        draw_count_override: Option<u32>,
+    ) {
+        if self.total_draw_descs == 0 {
+            return;
+        }
+        if self.supports_multi_draw_indirect_count {
+            render_pass.multi_draw_indexed_indirect_count(
+                &self.indirect_buffer,
+                0,
+                &self.stats_buffer,
+                0,
+                self.max_indirect_draws,
+            );
+        } else {
+            let count = draw_count_override
+                .unwrap_or(self.max_indirect_draws)
+                .min(self.max_indirect_draws);
+            if count > 0 {
+                render_pass.multi_draw_indexed_indirect(&self.indirect_buffer, 0, count);
+            }
+        }
+    }
+
+    /// Indirect draw arguments buffer (`GpuDrawIndexedIndirectArgs`, 20 bytes per slot).
+    #[inline]
+    #[must_use]
+    pub fn indirect_buffer(&self) -> &wgpu::Buffer {
+        &self.indirect_buffer
+    }
+
+    /// 32-byte atomic stats buffer (`visible_draws: u32` sits at byte offset `0`).
+    #[inline]
+    #[must_use]
+    pub fn draw_count_buffer(&self) -> &wgpu::Buffer {
+        &self.stats_buffer
+    }
+
+    /// Compacted [`GpuVisibleClusterDraw`] storage buffer (`32 B` per surviving cluster).
+    #[inline]
+    #[must_use]
+    pub fn visible_draws_buffer(&self) -> &wgpu::Buffer {
+        &self.visible_draws_buffer
+    }
+
+    /// 16-byte [`GpuDrawIndirectArgs`] buffer for 1-draw vertex-pulling pipelines.
+    #[inline]
+    #[must_use]
+    pub fn single_draw_indirect_buffer(&self) -> &wgpu::Buffer {
+        &self.single_draw_indirect_buffer
+    }
+
+    /// Resident [`GpuClusterBounds`] storage buffer.
+    #[inline]
+    #[must_use]
+    pub fn clusters_buffer(&self) -> &wgpu::Buffer {
+        &self.clusters_buffer
+    }
+
+    /// Resident [`GpuClusterInstance`] storage/vertex buffer.
+    #[inline]
+    #[must_use]
+    pub fn instances_buffer(&self) -> &wgpu::Buffer {
+        &self.instances_buffer
+    }
+
+    /// Resident `(instance, cluster)` [`GpuClusterDrawDesc`] storage buffer.
+    #[inline]
+    #[must_use]
+    pub fn draw_descs_buffer(&self) -> &wgpu::Buffer {
+        &self.draw_descs_buffer
+    }
+
+    /// Maximum indirect draw slots (`>= total_draw_descs`).
+    #[inline]
+    #[must_use]
+    pub const fn max_draw_slots(&self) -> u32 {
+        self.max_indirect_draws
+    }
+
+    /// Total `(instance, cluster)` descriptors tested per cull pass.
+    #[inline]
+    #[must_use]
+    pub const fn total_draw_descs(&self) -> u32 {
+        self.total_draw_descs
+    }
+
+    /// Whether the `wgpu::Device` enabled `Features::INDIRECT_FIRST_INSTANCE`.
+    #[inline]
+    #[must_use]
+    pub const fn supports_indirect_first_instance(&self) -> bool {
+        self.supports_indirect_first_instance
+    }
+
+    /// Read back GPU culling telemetry counters (`GpuClusterCullStats`).
+    pub fn stats_readback(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<GpuClusterCullStats, NaniteClusterError> {
+        let stats_size = size_of::<GpuClusterCullStats>() as u64;
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_stats_readback_staging"),
+            size: stats_size,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("nanite_stats_readback_copy"),
+        });
+        enc.copy_buffer_to_buffer(&self.stats_buffer, 0, &staging, 0, stats_size);
+        queue.submit(Some(enc.finish()));
+
+        let raw = read_mapped_bytes(device, &staging, stats_size as usize)?;
+        let stats: &GpuClusterCullStats = bytemuck::from_bytes(&raw[..stats_size as usize]);
+        Ok(*stats)
+    }
+
+    /// Read back GPU Hi-Z occlusion culling telemetry counters (`GpuHiZCullStats`).
+    pub fn hiz_stats_readback(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<GpuHiZCullStats, NaniteClusterError> {
+        let stats_size = size_of::<GpuHiZCullStats>() as u64;
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_hiz_stats_readback_staging"),
+            size: stats_size,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("nanite_hiz_stats_readback_copy"),
+        });
+        enc.copy_buffer_to_buffer(&self.hiz_stats_buffer, 0, &staging, 0, stats_size);
+        queue.submit(Some(enc.finish()));
+
+        let raw = read_mapped_bytes(device, &staging, stats_size as usize)?;
+        let stats: &GpuHiZCullStats = bytemuck::from_bytes(&raw[..stats_size as usize]);
+        Ok(*stats)
+    }
+
+    /// Read back culling stats alongside the exact compacted indirect draw arguments and
+    /// visible draw metadata written by `cs_cull_clusters`.
+    pub fn readback_indirect_draws(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<
+        (
+            GpuClusterCullStats,
+            Vec<GpuDrawIndexedIndirectArgs>,
+            Vec<GpuVisibleClusterDraw>,
+        ),
+        NaniteClusterError,
+    > {
+        let stats = self.stats_readback(device, queue)?;
+        let count = (stats.visible_draws as usize).min(self.max_indirect_draws as usize);
+        if count == 0 {
+            return Ok((stats, Vec::new(), Vec::new()));
+        }
+
+        let ind_bytes = (count * size_of::<GpuDrawIndexedIndirectArgs>()) as u64;
+        let vis_bytes = (count * size_of::<GpuVisibleClusterDraw>()) as u64;
+
+        let ind_staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_ind_readback_staging"),
+            size: ind_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let vis_staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_vis_readback_staging"),
+            size: vis_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("nanite_indirect_readback_copy"),
+        });
+        enc.copy_buffer_to_buffer(&self.indirect_buffer, 0, &ind_staging, 0, ind_bytes);
+        enc.copy_buffer_to_buffer(&self.visible_draws_buffer, 0, &vis_staging, 0, vis_bytes);
+        queue.submit(Some(enc.finish()));
+
+        let ind_raw = read_mapped_bytes(device, &ind_staging, ind_bytes as usize)?;
+        let vis_raw = read_mapped_bytes(device, &vis_staging, vis_bytes as usize)?;
+        let draws: Vec<GpuDrawIndexedIndirectArgs> = bytemuck::cast_slice(&ind_raw).to_vec();
+        let visibles: Vec<GpuVisibleClusterDraw> = bytemuck::cast_slice(&vis_raw).to_vec();
+        Ok((stats, draws, visibles))
+    }
+}
+
+fn bgl_uniform(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
+fn bgl_storage(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
+fn read_mapped_bytes(
+    device: &wgpu::Device,
+    buffer: &wgpu::Buffer,
+    byte_len: usize,
+) -> Result<Vec<u8>, NaniteClusterError> {
+    let slice = buffer.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |res| {
+        let _ = tx.send(res);
+    });
+    device.poll(wgpu::PollType::wait_indefinitely())?;
+    rx.recv()
+        .map_err(|_| NaniteClusterError::Execution("GPU readback channel closed".into()))?
+        .map_err(|e| NaniteClusterError::Execution(format!("GPU buffer map failed: {e}")))?;
+    let mapped = slice
+        .get_mapped_range()
+        .map_err(|e| NaniteClusterError::Execution(format!("GPU buffer map failed: {e}")))?;
+    let out = mapped[..byte_len.min(mapped.len())].to_vec();
+    drop(mapped);
+    buffer.unmap();
+    Ok(out)
+}
+
+// ============================================================================
+// 5. Unit & Live Apple Silicon Metal GPU Verification Suite
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Build a deterministic closed UV-sphere rock mesh with multi-octave boulder displacement.
+    /// `stacks = 100, slices = 103` -> `2 * 103 + 98 * 103 * 2 = 20,394` triangles (`> 20,000`!).
+    fn make_rock_mesh_20k(radius: f32) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>) {
+        let stacks: usize = 100;
+        let slices: usize = 103;
+        let mut positions = Vec::with_capacity((stacks + 1) * (slices + 1));
+        let mut normals = Vec::with_capacity((stacks + 1) * (slices + 1));
+        let mut uvs = Vec::with_capacity((stacks + 1) * (slices + 1));
+        let mut indices = Vec::with_capacity(stacks * slices * 6);
+
+        // Keep pole and seam positions exact so the closed sphere has 0 open boundaries.
+        let rock_radius = |dir: Vec3| -> f32 {
+            let n1 = (dir.x * 3.1 + dir.y * 2.3).sin() * (dir.z * 2.7).cos();
+            let n2 = (dir.y * 6.7 - dir.z * 5.3).sin() * 0.35;
+            radius * (1.0 + 0.14 * n1 + 0.05 * n2)
+        };
+
+        for iy in 0..=stacks {
+            let v = iy as f32 / stacks as f32;
+            let theta = v * std::f32::consts::PI;
+            let sin_t = theta.sin();
+            let cos_t = theta.cos();
+            for ix in 0..=slices {
+                let u = ix as f32 / slices as f32;
+                let phi = if ix == slices {
+                    0.0
+                } else {
+                    u * std::f32::consts::TAU
+                };
+                let dir = Vec3::new(sin_t * phi.cos(), cos_t, sin_t * phi.sin()).normalize();
+                let r = rock_radius(dir);
+                let p = dir * r;
+                positions.push(p.to_array());
+                normals.push(dir.to_array());
+                uvs.push([u, v]);
+            }
+        }
+
+        let stride = slices + 1;
+        for iy in 0..stacks {
+            for ix in 0..slices {
+                let a = (iy * stride + ix) as u32;
+                let b = (iy * stride + ix + 1) as u32;
+                let c = ((iy + 1) * stride + ix) as u32;
+                let d = ((iy + 1) * stride + ix + 1) as u32;
+                // Outward-facing CCW winding when viewed from outside (+normal).
+                if iy != 0 {
+                    indices.extend_from_slice(&[a, b, c]);
+                }
+                if iy != stacks - 1 {
+                    indices.extend_from_slice(&[b, d, c]);
+                }
+            }
+        }
+
+        // Smooth vertex normals computed from triangles
+        let mut accum_n = vec![Vec3::ZERO; positions.len()];
+        for tri in indices.chunks_exact(3) {
+            let p0 = Vec3::from_array(positions[tri[0] as usize]);
+            let p1 = Vec3::from_array(positions[tri[1] as usize]);
+            let p2 = Vec3::from_array(positions[tri[2] as usize]);
+            let fn_v = (p1 - p0).cross(p2 - p0);
+            accum_n[tri[0] as usize] += fn_v;
+            accum_n[tri[1] as usize] += fn_v;
+            accum_n[tri[2] as usize] += fn_v;
+        }
+        for (dst, n) in normals.iter_mut().zip(accum_n) {
+            *dst = n.normalize_or(Vec3::Y).to_array();
+        }
+
+        (positions, normals, uvs, indices)
+    }
+
+    fn look_at_rh_view(eye: Vec3, target: Vec3, up: Vec3) -> Mat4 {
+        let f = (target - eye).normalize();
+        let s = f.cross(up).normalize();
+        let u = s.cross(f);
+        Mat4::from_cols(
+            bevy_math::Vec4::new(s.x, u.x, -f.x, 0.0),
+            bevy_math::Vec4::new(s.y, u.y, -f.y, 0.0),
+            bevy_math::Vec4::new(s.z, u.z, -f.z, 0.0),
+            bevy_math::Vec4::new(-s.dot(eye), -u.dot(eye), f.dot(eye), 1.0),
+        )
+    }
+
+    fn perspective_rh_01(fov_y_deg: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
+        let f = 1.0 / (fov_y_deg.to_radians() * 0.5).tan();
+        let inv = 1.0 / (near - far);
+        Mat4::from_cols_array(&[
+            f / aspect,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            f,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            far * inv,
+            -1.0,
+            0.0,
+            0.0,
+            (near * far) * inv,
+            0.0,
+        ])
+    }
+
+    fn request_hardware_device(require_first_instance: bool) -> Option<(wgpu::Device, wgpu::Queue)> {
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        }))
+        .ok()?;
+
+        let mut features = wgpu::Features::empty();
+        if require_first_instance
+            && adapter
+                .features()
+                .contains(wgpu::Features::INDIRECT_FIRST_INSTANCE)
+        {
+            features |= wgpu::Features::INDIRECT_FIRST_INSTANCE;
+        }
+
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("nanite_cluster_gpu_test_device"),
+            required_features: features,
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+            trace: Default::default(),
+            experimental_features: Default::default(),
+        }))
+        .ok()
+    }
+
+    #[test]
+    fn gpu_struct_abi_sizes_and_alignment() {
+        assert_eq!(size_of::<GpuClusterBounds>(), 64);
+        assert_eq!(align_of::<GpuClusterBounds>(), 16);
+        assert_eq!(size_of::<GpuClusterInstance>(), 96);
+        assert_eq!(align_of::<GpuClusterInstance>(), 16);
+        assert_eq!(size_of::<GpuClusterDrawDesc>(), 16);
+        assert_eq!(size_of::<GpuDrawIndexedIndirectArgs>(), 20);
+        assert_eq!(size_of::<GpuDrawIndirectArgs>(), 16);
+        assert_eq!(size_of::<GpuVisibleClusterDraw>(), 32);
+        assert_eq!(size_of::<GpuClusterCullUniforms>(), 112);
+        assert_eq!(size_of::<GpuClusterCullStats>(), 32);
+        assert_eq!(size_of::<ClusterVertex>(), 32);
+
+        let b = GpuClusterBounds::new(
+            [1.0, 2.0, 3.0],
+            4.5,
+            [0.0, 1.0, 0.0],
+            0.25,
+            [1.1, 2.1, 3.1],
+            6.5,
+            0.03,
+            0.12,
+            1024,
+            384,
+            1,
+            0,
+        );
+        assert_eq!(b.first_index(), 1024);
+        assert_eq!(b.index_count(), 384);
+        assert_eq!(b.lod_level(), 1);
+        assert!((b.self_error() - 0.03).abs() < 1e-6);
+        assert!((b.parent_error() - 0.12).abs() < 1e-6);
+    }
+
+    #[test]
+    fn morton_clustering_preserves_100_percent_of_20k_rock_triangles() {
+        let (pos, nrm, uv, idx) = make_rock_mesh_20k(5.0);
+        let input_tris = idx.len() / 3;
+        assert!(input_tris > 20_000, "expected >20k tris, got {input_tris}");
+
+        let mesh = ClusterDagBuilder::build(&pos, &nrm, &uv, &idx);
+        assert_eq!(mesh.lod0_triangle_count() as usize, input_tris);
+        assert!(mesh.lod_count >= 2, "must build multi-level LOD DAG");
+        assert!(
+            mesh.lod_triangle_counts[1] < mesh.lod_triangle_counts[0] / 2,
+            "LOD1 must significantly simplify LOD0 ({} -> {})",
+            mesh.lod_triangle_counts[0],
+            mesh.lod_triangle_counts[1]
+        );
+
+        // Verify exact 1:1 triangle preservation in LOD0 (no dropped, no duplicated triangles).
+        let mut input_sorted: Vec<[u32; 3]> = idx
+            .chunks_exact(3)
+            .map(|c| {
+                let mut t = [c[0], c[1], c[2]];
+                t.sort_unstable();
+                t
+            })
+            .collect();
+        input_sorted.sort_unstable();
+
+        let mut lod0_tris = Vec::with_capacity(input_tris);
+        for c in mesh.lod0_clusters() {
+            assert_eq!(c.lod_level, 0);
+            assert!(c.index_count > 0 && c.index_count <= (MAX_MESHLET_TRIS * 3) as u32);
+            assert!(c.unique_vertex_count <= MAX_MESHLET_VERTS as u32);
+            let slice = &mesh.indices[c.first_index as usize..(c.first_index + c.index_count) as usize];
+            for tri in slice.chunks_exact(3) {
+                let mut t = [tri[0], tri[1], tri[2]];
+                t.sort_unstable();
+                lod0_tris.push(t);
+            }
+        }
+        assert_eq!(lod0_tris.len(), input_tris);
+        lod0_tris.sort_unstable();
+        assert_eq!(
+            lod0_tris, input_sorted,
+            "LOD0 Morton clusters must preserve 100% of input triangles"
+        );
+
+        // Verify all clusters across all LODs enclose their triangles tightly and have valid normal cones.
+        for c in &mesh.clusters {
+            assert!(c.bounds_radius.is_finite() && c.bounds_radius > 0.0);
+            let axis = Vec3::from_array(c.cone_axis);
+            assert!((axis.length() - 1.0).abs() < 1e-4);
+            assert!(c.cone_cutoff >= 0.0 && c.cone_cutoff <= 1.0);
+            let center = Vec3::from_array(c.bounds_center);
+            let slice = &mesh.indices[c.first_index as usize..(c.first_index + c.index_count) as usize];
+            for &vi in slice {
+                let p = Vec3::from_array(mesh.vertices[vi as usize].pos);
+                assert!(
+                    p.distance(center) <= c.bounds_radius + 1e-4,
+                    "vertex outside cluster sphere: dist={} radius={}",
+                    p.distance(center),
+                    c.bounds_radius
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn watertight_dag_cut_invariant_across_all_distances() {
+        let (pos, nrm, uv, idx) = make_rock_mesh_20k(5.0);
+        let mesh = ClusterDagBuilder::build(&pos, &nrm, &uv, &idx);
+
+        let proj = perspective_rh_01(60.0, 16.0 / 9.0, 0.2, 2000.0);
+        let proj_scale = 0.5 * 1080.0 * proj.y_axis.y.abs();
+        let threshold_px = 1.0_f32;
+        let near = 0.2_f32;
+
+        let project_err = |center: [f32; 3], radius: f32, err_m: f32, eye: Vec3| -> f32 {
+            if err_m <= 0.0 {
+                return 0.0;
+            }
+            if err_m > 1.0e20 {
+                return 1.0e20;
+            }
+            let dist = (eye.distance(Vec3::from_array(center)) - radius).max(near);
+            (err_m * proj_scale) / dist
+        };
+
+        let lod0_count = mesh.lod_cluster_counts[0] as usize;
+        for &dist in &[2.0_f32, 6.0, 15.0, 35.0, 80.0, 160.0, 320.0, 750.0, 1500.0] {
+            let eye = Vec3::new(0.0, 0.0, dist);
+            let mut active_flags = vec![false; mesh.clusters.len()];
+            for (i, c) in mesh.clusters.iter().enumerate() {
+                let self_px = project_err(c.bounds_center, c.bounds_radius, c.self_error, eye);
+                let parent_px = project_err(c.parent_center, c.parent_radius, c.parent_error, eye);
+                active_flags[i] = self_px < threshold_px && parent_px >= threshold_px;
+            }
+
+            // Every LOD0 leaf-to-root path must have EXACTLY ONE active cluster!
+            for leaf in 0..lod0_count {
+                let mut active_along_path = 0usize;
+                let mut cur = Some(leaf);
+                while let Some(cid) = cur {
+                    if active_flags[cid] {
+                        active_along_path += 1;
+                    }
+                    cur = mesh.clusters[cid].parent_cluster.map(|p| p as usize);
+                }
+                assert_eq!(
+                    active_along_path, 1,
+                    "watertight cut violated at dist={dist}m for leaf {leaf}: active_along_path={active_along_path}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn live_metal_wgsl_compiles_and_culls_behind_backface_and_lod() {
+        let Some((device, queue)) = request_hardware_device(true) else {
+            assert!(
+                !cfg!(target_os = "macos"),
+                "macOS Metal adapter must be available"
+            );
+            return;
+        };
+
+        let (pos, nrm, uv, idx) = make_rock_mesh_20k(5.0);
+        let mesh = ClusterDagBuilder::build(&pos, &nrm, &uv, &idx);
+        let total_mesh_clusters = mesh.total_clusters();
+
+        // Instance 0: directly in front of camera at z = -22m
+        // Instance 1: strictly behind camera at z = +25m
+        let placements = [
+            (0usize, Mat4::from_translation(Vec3::new(0.0, 0.0, -22.0)), [1.0; 4], 0u32),
+            (0usize, Mat4::from_translation(Vec3::new(0.0, 0.0, 25.0)), [1.0; 4], 0u32),
+        ];
+        let (culler, scene) =
+            NaniteClusterCullerGpu::from_clustered_meshes(&device, &[&mesh], &placements)
+                .expect("create NaniteClusterCullerGpu");
+
+        let eye = Vec3::new(0.0, 0.0, 0.0);
+        let view = look_at_rh_view(eye, Vec3::new(0.0, 0.0, -22.0), Vec3::Y);
+        let proj = perspective_rh_01(60.0, 16.0 / 9.0, 0.2, 500.0);
+        let params = NaniteCullParams::new(proj * view, proj, eye, 0.2, 1280, 720);
+
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("test_cull_enc"),
+        });
+        culler.encode_cull(&queue, &mut enc, &params);
+        queue.submit(Some(enc.finish()));
+        let (stats, draws, visibles) = culler
+            .readback_indirect_draws(&device, &queue)
+            .expect("readback indirect draws");
+        let val_err = pollster::block_on(scope.pop());
+        assert!(val_err.is_none(), "Metal validation error: {val_err:?}");
+
+        let expected_tested = (total_mesh_clusters * 2) as u32;
+        assert_eq!(stats.total_tested, expected_tested);
+        assert_eq!(
+            stats.visible_draws + stats.culled_frustum + stats.culled_backface + stats.culled_lod,
+            stats.total_tested
+        );
+        assert!(
+            stats.culled_frustum >= total_mesh_clusters as u32,
+            "behind-camera instance must be 100% frustum-culled ({} < {})",
+            stats.culled_frustum,
+            total_mesh_clusters
+        );
+        assert!(
+            stats.culled_backface > 0,
+            "closed rock must cull backfacing clusters via normal cone"
+        );
+        assert!(
+            stats.visible_draws > 0 && stats.visible_draws * 2 < stats.total_tested,
+            "expected >50% culled across scene, got visible={}/{}",
+            stats.visible_draws,
+            stats.total_tested
+        );
+
+        // Verify every indirect draw arg has valid index ranges and zero draws from behind-camera instance 1.
+        assert_eq!(draws.len(), stats.visible_draws as usize);
+        assert_eq!(visibles.len(), stats.visible_draws as usize);
+        for (draw, vis) in draws.iter().zip(&visibles) {
+            assert_eq!(draw.instance_count, 1);
+            assert!(draw.index_count > 0 && draw.index_count <= (MAX_MESHLET_TRIS * 3) as u32);
+            assert_eq!(draw.index_count % 3, 0);
+            assert!(
+                (draw.first_index as usize + draw.index_count as usize) <= scene.indices.len()
+            );
+            assert_eq!(vis.instance_index, 0, "behind-camera instance 1 leaked through!");
+            if culler.supports_indirect_first_instance() {
+                assert_eq!(draw.first_instance, 0);
+            }
+        }
+
+        // Now move Instance 0 far away (z = -360m) and verify LOD selection shifts to coarser LOD!
+        let far_instances = [
+            GpuClusterInstance::new(
+                Mat4::from_translation(Vec3::new(0.0, 0.0, -360.0)),
+                [1.0; 4],
+                0,
+                total_mesh_clusters as u32,
+                0,
+                0,
+            ),
+            GpuClusterInstance::new(
+                Mat4::from_translation(Vec3::new(0.0, 0.0, 25.0)),
+                [1.0; 4],
+                0,
+                total_mesh_clusters as u32,
+                1,
+                0,
+            ),
+        ];
+        culler
+            .update_instances(&queue, &far_instances)
+            .expect("update instances");
+
+        let mut enc2 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("test_cull_far_enc"),
+        });
+        culler.encode_cull(&queue, &mut enc2, &params);
+        queue.submit(Some(enc2.finish()));
+        let (far_stats, _, _) = culler
+            .readback_indirect_draws(&device, &queue)
+            .expect("readback far indirect draws");
+
+        assert!(far_stats.visible_draws > 0);
+        assert!(
+            far_stats.lod1_drawn + far_stats.lod2_plus_drawn > 0,
+            "distant rock at 360m must select coarser LOD1/LOD2 clusters (stats={far_stats:?})"
+        );
+        assert!(
+            far_stats.lod0_drawn < stats.lod0_drawn,
+            "distant rock must draw far fewer LOD0 clusters ({} vs {})",
+            far_stats.lod0_drawn,
+            stats.lod0_drawn
+        );
+    }
+
+    #[test]
+    fn live_metal_normal_cone_and_nonuniform_scale_culling_accuracy() {
+        let Some((device, queue)) = request_hardware_device(false) else {
+            assert!(
+                !cfg!(target_os = "macos"),
+                "macOS Metal adapter must be available"
+            );
+            return;
+        };
+
+        let (pos, nrm, uv, idx) = make_rock_mesh_20k(5.0);
+        let mesh = ClusterDagBuilder::build(&pos, &nrm, &uv, &idx);
+
+        // Single closed rock centered cleanly in frustum with non-uniform scale (2.2, 0.6, 1.4),
+        // LOD forced to LOD0 to measure pure normal-cone backface rejection ratio.
+        let model = Mat4::from_scale_rotation_translation(
+            Vec3::new(2.2, 0.6, 1.4),
+            bevy_math::Quat::from_rotation_y(0.55),
+            Vec3::new(0.0, 0.0, -30.0),
+        );
+        let placements = [(0usize, model, [1.0; 4], INSTANCE_FLAG_FORCE_LOD0)];
+        let (culler, _scene) =
+            NaniteClusterCullerGpu::from_clustered_meshes(&device, &[&mesh], &placements)
+                .expect("create culler");
+
+        let eye = Vec3::ZERO;
+        let view = look_at_rh_view(eye, Vec3::new(0.0, 0.0, -30.0), Vec3::Y);
+        let proj = perspective_rh_01(60.0, 16.0 / 9.0, 0.2, 500.0);
+        let params = NaniteCullParams::new(proj * view, proj, eye, 0.2, 1280, 720);
+
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("test_nonuniform_cull"),
+        });
+        culler.encode_cull(&queue, &mut enc, &params);
+        queue.submit(Some(enc.finish()));
+        let stats = culler
+            .stats_readback(&device, &queue)
+            .expect("readback stats");
+
+        let lod0_total = mesh.lod_cluster_counts[0];
+        let backface_ratio = stats.culled_backface as f32 / lod0_total as f32;
+        assert!(
+            backface_ratio > 0.25,
+            "closed rock normal-cone culling should reject >25% backfacing LOD0 clusters, got {:.1}% ({}/{})",
+            backface_ratio * 100.0,
+            stats.culled_backface,
+            lod0_total
+        );
+        assert!(
+            stats.visible_draws > 0 && stats.visible_draws < lod0_total,
+            "front-facing clusters must survive while back-facing clusters are culled"
+        );
+    }
+
+    #[test]
+    fn live_metal_render_pass_indirect_draw_renders_rock_pixels() {
+        let Some((device, queue)) = request_hardware_device(true) else {
+            assert!(
+                !cfg!(target_os = "macos"),
+                "macOS Metal adapter must be available"
+            );
+            return;
+        };
+
+        let (pos, nrm, uv, idx) = make_rock_mesh_20k(5.0);
+        let mesh = ClusterDagBuilder::build(&pos, &nrm, &uv, &idx);
+        let (vb, ib) = mesh.upload_geometry_buffers(&device, "test_rock");
+
+        let placements = [
+            (0usize, Mat4::from_translation(Vec3::new(-4.0, 0.0, -24.0)), [0.8, 0.7, 0.6, 1.0], 0u32),
+            (0usize, Mat4::from_translation(Vec3::new(5.0, 0.0, -28.0)), [0.6, 0.7, 0.8, 1.0], 0u32),
+            (0usize, Mat4::from_translation(Vec3::new(0.0, 0.0, 30.0)), [1.0, 1.0, 1.0, 1.0], 0u32),
+        ];
+        let (culler, _scene) =
+            NaniteClusterCullerGpu::from_clustered_meshes(&device, &[&mesh], &placements)
+                .expect("create culler");
+
+        let eye = Vec3::new(0.0, 1.5, 0.0);
+        let view = look_at_rh_view(eye, Vec3::new(0.0, 0.0, -25.0), Vec3::Y);
+        let proj = perspective_rh_01(60.0, 1.0, 0.2, 500.0);
+        let view_proj = proj * view;
+
+        let render_wgsl = r#"
+struct FrameU {
+    view_proj: mat4x4<f32>,
+};
+struct GpuClusterInstance {
+    model: mat4x4<f32>,
+    tint_flags: vec4<f32>,
+    mesh_info: vec4<u32>,
+};
+@group(0) @binding(0) var<uniform> u_frame: FrameU;
+@group(0) @binding(1) var<storage, read> instances: array<GpuClusterInstance>;
+
+struct VIn {
+    @location(0) pos: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @builtin(instance_index) inst_idx: u32,
+};
+struct VOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) nrm: vec3<f32>,
+    @location(1) tint: vec3<f32>,
+};
+@vertex
+fn vs_main(v: VIn) -> VOut {
+    let inst = instances[v.inst_idx];
+    let wp = (inst.model * vec4<f32>(v.pos, 1.0)).xyz;
+    let wn = normalize((inst.model * vec4<f32>(v.normal, 0.0)).xyz);
+    return VOut(u_frame.view_proj * vec4<f32>(wp, 1.0), wn, inst.tint_flags.rgb);
+}
+@fragment
+fn fs_main(in: VOut) -> @location(0) vec4<f32> {
+    let ndotl = max(dot(normalize(in.nrm), normalize(vec3<f32>(0.3, 0.8, 0.5))), 0.15);
+    return vec4<f32>(in.tint * ndotl, 1.0);
+}
+"#;
+
+        let (w, h) = (128u32, 128u32);
+        let color_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("nanite_test_color"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("nanite_test_depth"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+
+        let frame_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_test_frame_u"),
+            contents: bytemuck::bytes_of(&view_proj.to_cols_array_2d()),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("nanite_test_render_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("nanite_test_render_bg"),
+            layout: &bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: frame_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: culler.instances_buffer().as_entire_binding(),
+                },
+            ],
+        });
+        let sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("nanite_test_render_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(render_wgsl.into()),
+        });
+        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("nanite_test_render_pl"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
+        let pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("nanite_test_render_pipe"),
+            layout: Some(&pl),
+            vertex: wgpu::VertexState {
+                module: &sm,
+                entry_point: Some("vs_main"),
+                buffers: &[Some(ClusterVertex::LAYOUT)],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &sm,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: Some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let mut params = NaniteCullParams::new(view_proj, proj, eye, 0.2, w, h);
+        if !culler.supports_indirect_first_instance() {
+            params.cull_flags |= CULL_FLAG_ZERO_FIRST_INSTANCE;
+        }
+
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("nanite_test_render_enc"),
+        });
+        culler.encode_cull(&queue, &mut enc, &params);
+        {
+            let color_view = color_tex.create_view(&Default::default());
+            let depth_view = depth_tex.create_view(&Default::default());
+            let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("nanite_test_rp"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &color_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            rp.set_pipeline(&pipe);
+            rp.set_bind_group(0, &bg, &[]);
+            rp.set_vertex_buffer(0, vb.slice(..));
+            rp.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+            culler.encode_render_indirect_draws(&mut rp, None);
+        }
+
+        let row_bytes = (w * 4).div_ceil(256) * 256;
+        let img_staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_test_img_staging"),
+            size: (row_bytes * h) as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        enc.copy_texture_to_buffer(
+            color_tex.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &img_staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row_bytes),
+                    rows_per_image: Some(h),
+                },
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit(Some(enc.finish()));
+        let val_err = pollster::block_on(scope.pop());
+        assert!(
+            val_err.is_none(),
+            "Metal indirect render validation error: {val_err:?}"
+        );
+
+        let img_bytes = read_mapped_bytes(&device, &img_staging, (row_bytes * h) as usize)
+            .expect("read rendered image");
+        let mut lit_pixels = 0usize;
+        for y in 0..h as usize {
+            let row = &img_bytes[y * row_bytes as usize..y * row_bytes as usize + (w as usize) * 4];
+            for px in row.chunks_exact(4) {
+                if px[0] > 8 || px[1] > 8 || px[2] > 8 {
+                    lit_pixels += 1;
+                }
+            }
+        }
+        assert!(
+            lit_pixels > 500,
+            "expected >500 shaded rock pixels from GPU indirect draw pass, got {lit_pixels}"
+        );
+    }
+
+    /// Parse a real FluidFlux `.fpm` (`FPUE5MSH`) static mesh if present on disk.
+    fn try_load_real_fpm(rel_path: &str) -> Option<(Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>)> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(rel_path);
+        let bytes = std::fs::read(&path).ok()?;
+        if bytes.len() < 20 || &bytes[0..8] != b"FPUE5MSH" {
+            return None;
+        }
+        let u32_at = |off: usize| -> u32 {
+            u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap())
+        };
+        let f32_at = |off: usize| -> f32 {
+            f32::from_le_bytes(bytes[off..off + 4].try_into().unwrap())
+        };
+        let nv = u32_at(8) as usize;
+        let ni = u32_at(12) as usize;
+        let np = u32_at(16) as usize;
+        let v_off = 20 + np * 12;
+        let i_off = v_off + nv * 32;
+        if bytes.len() < i_off + ni * 4 {
+            return None;
+        }
+        let mut positions = Vec::with_capacity(nv);
+        let mut normals = Vec::with_capacity(nv);
+        let mut uvs = Vec::with_capacity(nv);
+        for k in 0..nv {
+            let base = v_off + k * 32;
+            positions.push([f32_at(base + 4) * 0.01, f32_at(base + 8) * 0.01, -f32_at(base) * 0.01]);
+            normals.push([f32_at(base + 16), f32_at(base + 20), -f32_at(base + 12)]);
+            uvs.push([f32_at(base + 24), f32_at(base + 28)]);
+        }
+        let mut indices = Vec::with_capacity(ni);
+        for k in 0..ni {
+            indices.push(u32_at(i_off + k * 4));
+        }
+        Some((positions, normals, uvs, indices))
+    }
+
+    #[test]
+    fn flat_shaded_unshared_mesh_builds_multi_level_lod_dag() {
+        let (pos, nrm, uv, idx) = make_rock_mesh_20k(4.0);
+        // Explode every triangle into unshared vertices (flat-shaded soup).
+        let mut flat_pos = Vec::with_capacity(idx.len());
+        let mut flat_nrm = Vec::with_capacity(idx.len());
+        let mut flat_uv = Vec::with_capacity(idx.len());
+        let mut flat_idx = Vec::with_capacity(idx.len());
+        for (i, &vi) in idx.iter().enumerate() {
+            flat_pos.push(pos[vi as usize]);
+            flat_nrm.push(nrm[vi as usize]);
+            flat_uv.push(uv[vi as usize]);
+            flat_idx.push(i as u32);
+        }
+        let mesh = ClusterDagBuilder::build(&flat_pos, &flat_nrm, &flat_uv, &flat_idx);
+        assert_eq!(mesh.lod0_triangle_count() as usize, idx.len() / 3);
+        assert!(
+            mesh.lod_count >= 2,
+            "flat-shaded unshared mesh must still produce LOD1+ via interior weld"
+        );
+        assert!(mesh.lod_triangle_counts[1] < mesh.lod0_triangle_count() / 2);
+    }
+
+    #[test]
+    fn live_metal_1_23m_triangle_fluidflux_cliff_scale_cull_and_indirect_render() {
+        let Some((device, queue)) = request_hardware_device(true) else {
+            assert!(
+                !cfg!(target_os = "macos"),
+                "macOS Metal adapter must be available"
+            );
+            return;
+        };
+
+        // Use real FluidFlux 132.fpm + 454.fpm if present on disk, otherwise 20.4k rock mesh.
+        let t_build = std::time::Instant::now();
+        let (pos, nrm, uv, idx, source_name) =
+            if let Some((p, n, u, i)) = try_load_real_fpm("port_mounts/port-archives/fluid-flux/scene/meshes/454.fpm") {
+                (p, n, u, i, "real 454.fpm cliff")
+            } else if let Some((p, n, u, i)) = try_load_real_fpm("port_mounts/port-archives/fluid-flux/scene/meshes/132.fpm") {
+                (p, n, u, i, "real 132.fpm GroundRevealRock001")
+            } else {
+                let (p, n, u, i) = make_rock_mesh_20k(5.0);
+                (p, n, u, i, "synthetic 20.4k rock")
+            };
+        let mesh = ClusterDagBuilder::build(&pos, &nrm, &uv, &idx);
+        let build_ms = t_build.elapsed().as_secs_f64() * 1_000.0;
+
+        let tris_per_inst = mesh.lod0_triangle_count() as usize;
+        // Scale instance count to hit ~1.23M LOD0 triangles (matching FluidFlux v2 Waterfall scene).
+        let inst_count = (1_235_058usize / tris_per_inst.max(1)).max(1);
+        let total_scene_tris = tris_per_inst * inst_count;
+
+        let mut placements = Vec::with_capacity(inst_count);
+        for i in 0..inst_count {
+            let angle = (i as f32) * 0.618_034 * std::f32::consts::TAU;
+            let ring = 18.0 + ((i % 7) as f32) * 28.0;
+            let x = angle.cos() * ring;
+            let z = angle.sin() * ring - 50.0;
+            let y = ((i % 5) as f32 - 2.0) * 3.0;
+            placements.push((
+                0usize,
+                Mat4::from_translation(Vec3::new(x, y, z)),
+                [0.85, 0.85, 0.84, 1.0],
+                0u32,
+            ));
+        }
+
+        let (culler, scene) =
+            NaniteClusterCullerGpu::from_clustered_meshes(&device, &[&mesh], &placements)
+                .expect("build 1.23M-tri GPU culler");
+        let (vb, ib) = mesh.upload_geometry_buffers(&device, "bench_rock");
+
+        let eye = Vec3::new(0.0, 12.0, 20.0);
+        let view = look_at_rh_view(eye, Vec3::new(0.0, 0.0, -60.0), Vec3::Y);
+        let proj = perspective_rh_01(60.0, 16.0 / 9.0, 0.25, 1000.0);
+        let view_proj = proj * view;
+        let mut params = NaniteCullParams::new(view_proj, proj, eye, 0.25, 1280, 720);
+        if !culler.supports_indirect_first_instance() {
+            params.cull_flags |= CULL_FLAG_ZERO_FIRST_INSTANCE;
+        }
+
+        // Single-draw vertex-pulling pipeline using `single_draw_indirect_buffer` (1 draw call!).
+        let pull_wgsl = r#"
+struct FrameU {
+    view_proj: mat4x4<f32>,
+};
+struct ClusterVertex {
+    pos: vec3<f32>,
+    nx: f32,
+    ny: f32,
+    nz: f32,
+    u: f32,
+    v: f32,
+};
+struct GpuClusterInstance {
+    model: mat4x4<f32>,
+    tint_flags: vec4<f32>,
+    mesh_info: vec4<u32>,
+};
+struct GpuVisibleClusterDraw {
+    instance_index: u32,
+    cluster_index: u32,
+    lod_level: u32,
+    first_index: u32,
+    index_count: u32,
+    base_vertex: i32,
+    draw_flags: u32,
+    reserved: u32,
+};
+@group(0) @binding(0) var<uniform> u_frame: FrameU;
+@group(0) @binding(1) var<storage, read> vertices: array<ClusterVertex>;
+@group(0) @binding(2) var<storage, read> indices: array<u32>;
+@group(0) @binding(3) var<storage, read> instances: array<GpuClusterInstance>;
+@group(0) @binding(4) var<storage, read> visible_draws: array<GpuVisibleClusterDraw>;
+
+struct VOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) wn: vec3<f32>,
+};
+@vertex
+fn vs_pull(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -> VOut {
+    let draw = visible_draws[iid];
+    if (vid >= draw.index_count) {
+        return VOut(vec4<f32>(0.0, 0.0, -2.0, 1.0), vec3<f32>(0.0, 1.0, 0.0));
+    }
+    let idx = indices[draw.first_index + vid];
+    let v = vertices[u32(i32(idx) + draw.base_vertex)];
+    let inst = instances[draw.instance_index];
+    let wp = (inst.model * vec4<f32>(v.pos, 1.0)).xyz;
+    let wn = normalize((inst.model * vec4<f32>(v.nx, v.ny, v.nz, 0.0)).xyz);
+    return VOut(u_frame.view_proj * vec4<f32>(wp, 1.0), wn);
+}
+@fragment
+fn fs_pull(in: VOut) -> @location(0) vec4<f32> {
+    let d = max(dot(normalize(in.wn), normalize(vec3<f32>(0.4, 0.8, 0.4))), 0.12);
+    return vec4<f32>(vec3<f32>(d), 1.0);
+}
+"#;
+
+        let (w, h) = (1280u32, 720u32);
+        let color_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("nanite_bench_color"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("nanite_bench_depth"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let frame_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_bench_frame"),
+            contents: bytemuck::bytes_of(&view_proj.to_cols_array_2d()),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("nanite_bench_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("nanite_bench_bg"),
+            layout: &bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: frame_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: vb.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: ib.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: culler.instances_buffer().as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: culler.visible_draws_buffer().as_entire_binding(),
+                },
+            ],
+        });
+        let sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("nanite_bench_pull_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(pull_wgsl.into()),
+        });
+        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("nanite_bench_pl"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
+        let pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("nanite_bench_pipe"),
+            layout: Some(&pl),
+            vertex: wgpu::VertexState {
+                module: &sm,
+                entry_point: Some("vs_pull"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &sm,
+                entry_point: Some("fs_pull"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: Some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let color_view = color_tex.create_view(&Default::default());
+        let depth_view = depth_tex.create_view(&Default::default());
+
+        // Warm up shader & measure steady-state GPU cull + 1-draw 1280x720 indirect render
+        let mut stats = GpuClusterCullStats::default();
+        let mut frame_ms_samples = Vec::new();
+        for iter in 0..4 {
+            let t0 = std::time::Instant::now();
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("nanite_bench_enc"),
+            });
+            culler.encode_cull(&queue, &mut enc, &params);
+            {
+                let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("nanite_bench_rp"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &color_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &depth_view,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(1.0),
+                            store: wgpu::StoreOp::Discard,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                rp.set_pipeline(&pipe);
+                rp.set_bind_group(0, &bg, &[]);
+                rp.draw_indirect(culler.single_draw_indirect_buffer(), 0);
+            }
+            queue.submit(Some(enc.finish()));
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            let dt = t0.elapsed().as_secs_f64() * 1_000.0;
+            if iter > 0 {
+                frame_ms_samples.push(dt);
+            }
+            if iter == 3 {
+                stats = culler
+                    .stats_readback(&device, &queue)
+                    .expect("bench stats readback");
+            }
+        }
+        let avg_ms = frame_ms_samples.iter().sum::<f64>() / frame_ms_samples.len() as f64;
+        println!(
+            "[Metal Nanite DAG Benchmark] source={source_name} tris/inst={tris_per_inst} insts={inst_count} total_tris={total_scene_tris} lods={:?} lod_tris={:?} dag_build={build_ms:.1}ms | visible_clusters={}/{} (frustum_culled={} backface_culled={} lod_culled={} lod0={} lod1={} lod2+={}) | cull+1draw_1280x720={avg_ms:.2}ms (scene_descs={})",
+            mesh.lod_cluster_counts,
+            mesh.lod_triangle_counts,
+            stats.visible_draws,
+            stats.total_tested,
+            stats.culled_frustum,
+            stats.culled_backface,
+            stats.culled_lod,
+            stats.lod0_drawn,
+            stats.lod1_drawn,
+            stats.lod2_plus_drawn,
+            scene.draw_descs.len()
+        );
+        assert!(mesh.lod_count >= 2);
+        assert!(stats.visible_draws > 0);
+        assert!(stats.visible_draws * 2 < stats.total_tested);
+    }
+
+    #[test]
+    fn live_metal_hiz_pyramid_and_occlusion_culling() {
+        let Some((device, queue)) = request_hardware_device(false) else {
+            assert!(
+                !cfg!(target_os = "macos"),
+                "macOS Metal adapter must be available"
+            );
+            return;
+        };
+
+        // 1. Build rock cluster DAG (20.4k tris) and place 3 instances:
+        //    - Instance 0: foreground visible rock in front of wall (z = -7m)
+        //    - Instance 1: fully occluded rock strictly behind foreground wall (z = -28m)
+        //    - Instance 2: unoccluded rock to the right of wall against open sky (x = +11m, z = -28m)
+        let (pos, nrm, uv, idx) = make_rock_mesh_20k(2.0);
+        let mesh = ClusterDagBuilder::build(&pos, &nrm, &uv, &idx);
+
+        let placements = [
+            (
+                0usize,
+                Mat4::from_scale_rotation_translation(
+                    Vec3::splat(0.75),
+                    bevy_math::Quat::IDENTITY,
+                    Vec3::new(-1.0, 0.0, -7.0),
+                ),
+                [1.0; 4],
+                0u32,
+            ),
+            (
+                0usize,
+                Mat4::from_translation(Vec3::new(-2.0, 0.0, -28.0)),
+                [1.0; 4],
+                0u32,
+            ),
+            (
+                0usize,
+                Mat4::from_translation(Vec3::new(11.0, 0.0, -28.0)),
+                [1.0; 4],
+                0u32,
+            ),
+        ];
+        let (mut culler, _scene) =
+            NaniteClusterCullerGpu::from_clustered_meshes(&device, &[&mesh], &placements)
+                .expect("create culler for Hi-Z test");
+
+        let (w, h) = (256u32, 256u32);
+        let eye = Vec3::ZERO;
+        let view = look_at_rh_view(eye, Vec3::new(0.0, 0.0, -28.0), Vec3::Y);
+        let proj = perspective_rh_01(60.0, 1.0, 0.2, 500.0);
+        let view_proj = proj * view;
+
+        // 2. Render an opaque foreground occluder wall at z = -12m spanning x in [-6.5, +4.0], y in [-6.0, +6.0]
+        //    so coarse Hi-Z mip texels covering instance 1 (x=-2, z=-28, r=2) stay strictly inside the wall
+        //    while instance 2 (x=+11, z=-28) remains completely unobstructed against sky!
+        let wall_verts: [[f32; 3]; 6] = [
+            [-6.5, -6.0, -12.0],
+            [4.0, -6.0, -12.0],
+            [4.0, 6.0, -12.0],
+            [-6.5, -6.0, -12.0],
+            [4.0, 6.0, -12.0],
+            [-6.5, 6.0, -12.0],
+        ];
+        let wall_vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("hiz_test_wall_vb"),
+            contents: bytemuck::cast_slice(&wall_verts),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let vp_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("hiz_test_vp"),
+            contents: bytemuck::bytes_of(&view_proj.to_cols_array_2d()),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let wall_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("hiz_wall_bgl"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let wall_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("hiz_wall_bg"),
+            layout: &wall_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: vp_buf.as_entire_binding(),
+            }],
+        });
+        let wall_wgsl = r#"
+@group(0) @binding(0) var<uniform> vp: mat4x4<f32>;
+@vertex
+fn vs_wall(@location(0) p: vec3<f32>) -> @builtin(position) vec4<f32> {
+    return vp * vec4<f32>(p, 1.0);
+}
+"#;
+        let wall_sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("hiz_wall_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(wall_wgsl.into()),
+        });
+        let wall_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("hiz_wall_pl"),
+            bind_group_layouts: &[Some(&wall_bgl)],
+            immediate_size: 0,
+        });
+        let wall_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("hiz_wall_pipe"),
+            layout: Some(&wall_pl),
+            vertex: wgpu::VertexState {
+                module: &wall_sm,
+                entry_point: Some("vs_wall"),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: 12,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &[wgpu::VertexAttribute {
+                        offset: 0,
+                        shader_location: 0,
+                        format: wgpu::VertexFormat::Float32x3,
+                    }],
+                })],
+                compilation_options: Default::default(),
+            },
+            fragment: None,
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("hiz_test_depth"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let depth_view = depth_tex.create_view(&Default::default());
+
+        let mut hiz = NaniteHiZPyramid::new(&device, w, h);
+        assert_eq!(hiz.width(), 256);
+        assert_eq!(hiz.height(), 256);
+        assert_eq!(hiz.mip_count(), 9);
+
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        {
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("hiz_render_wall_and_build"),
+            });
+            {
+                let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("hiz_wall_rp"),
+                    color_attachments: &[],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &depth_view,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(1.0),
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                rp.set_pipeline(&wall_pipe);
+                rp.set_bind_group(0, &wall_bg, &[]);
+                rp.set_vertex_buffer(0, wall_vb.slice(..));
+                rp.draw(0..6, 0..1);
+            }
+            hiz.encode_build(&device, &mut enc, &depth_view);
+            queue.submit(Some(enc.finish()));
+        }
+
+        // 3. Verify Hi-Z mip chain contents
+        let (m0_w, m0_h, m0) = hiz.readback_mip(&device, &queue, 0).expect("readback mip 0");
+        assert_eq!((m0_w, m0_h), (256, 256));
+        let center_z = m0[(128 * 256 + 112) as usize];
+        let corner_sky_z = m0[0];
+        assert!(
+            center_z > 0.97 && center_z < 0.99,
+            "wall at z=-12m should produce NDC depth ~0.9837 in mip 0, got {center_z}"
+        );
+        assert!(
+            (corner_sky_z - 1.0).abs() < 1e-5,
+            "uncovered sky corner in mip 0 must be 1.0, got {corner_sky_z}"
+        );
+        let (top_w, top_h, top_mip) = hiz
+            .readback_mip(&device, &queue, hiz.mip_count() - 1)
+            .expect("readback top mip");
+        assert_eq!((top_w, top_h), (1, 1));
+        assert!(
+            (top_mip[0] - 1.0).abs() < 1e-5,
+            "1x1 root max-depth mip must be 1.0 when any sky is visible, got {}",
+            top_mip[0]
+        );
+
+        // 4. Baseline cull WITHOUT Hi-Z: all 3 instances must be visible
+        let params = NaniteCullParams::new(view_proj, proj, eye, 0.2, w, h);
+        let mut enc_no_hiz = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("hiz_test_baseline_cull"),
+        });
+        culler.encode_cull(&queue, &mut enc_no_hiz, &params);
+        queue.submit(Some(enc_no_hiz.finish()));
+        let (base_stats, _, base_vis) = culler
+            .readback_indirect_draws(&device, &queue)
+            .expect("readback baseline");
+
+        let count_inst = |vis: &[GpuVisibleClusterDraw], id: u32| -> usize {
+            vis.iter().filter(|v| v.instance_index == id).count()
+        };
+        let base_inst0 = count_inst(&base_vis, 0);
+        let base_inst1 = count_inst(&base_vis, 1);
+        let base_inst2 = count_inst(&base_vis, 2);
+        assert!(base_inst0 > 0, "baseline foreground instance 0 must be visible");
+        assert!(base_inst1 > 0, "baseline behind-wall instance 1 must be visible before Hi-Z");
+        assert!(base_inst2 > 0, "baseline side instance 2 must be visible");
+
+        // 5. Cull WITH Hi-Z (`encode_cull_with_hiz`): instance 1 must be 100% culled while 0 & 2 pass!
+        let mut enc_hiz = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("hiz_test_occluded_cull"),
+        });
+        culler.encode_cull_with_hiz(&device, &queue, &mut enc_hiz, &params, &hiz, None);
+        queue.submit(Some(enc_hiz.finish()));
+        let (hiz_cull_stats, _, hiz_vis) = culler
+            .readback_indirect_draws(&device, &queue)
+            .expect("readback hiz draws");
+        let hiz_only_stats = culler
+            .hiz_stats_readback(&device, &queue)
+            .expect("readback hiz stats");
+
+        let hiz_inst0 = count_inst(&hiz_vis, 0);
+        let hiz_inst1 = count_inst(&hiz_vis, 1);
+        let hiz_inst2 = count_inst(&hiz_vis, 2);
+
+        assert_eq!(
+            hiz_inst0, base_inst0,
+            "foreground instance 0 in front of wall must have ZERO false Hi-Z culling ({hiz_inst0} vs {base_inst0})"
+        );
+        assert_eq!(
+            hiz_inst1, 0,
+            "instance 1 strictly behind foreground wall must be 100% culled by Hi-Z (got {hiz_inst1} survivors)"
+        );
+        assert_eq!(
+            hiz_inst2, base_inst2,
+            "unoccluded side instance 2 must survive Hi-Z untouched ({hiz_inst2} vs {base_inst2})"
+        );
+        assert_eq!(hiz_only_stats.culled_hiz as usize, base_inst1);
+        assert_eq!(
+            hiz_cull_stats.visible_draws
+                + hiz_cull_stats.culled_frustum
+                + hiz_cull_stats.culled_backface
+                + hiz_cull_stats.culled_lod
+                + hiz_only_stats.culled_hiz,
+            hiz_cull_stats.total_tested
+        );
+
+        // 6. Verify zero-allocation bound Hi-Z path (`bind_hiz` + `encode_cull_bound_hiz`) matches identically
+        culler.bind_hiz(&device, &hiz);
+        let mut enc_bound = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("hiz_test_bound_cull"),
+        });
+        culler.encode_cull_bound_hiz(
+            &queue,
+            &mut enc_bound,
+            &params,
+            &hiz,
+            None,
+            DEFAULT_HIZ_DEPTH_BIAS,
+            false,
+        );
+        queue.submit(Some(enc_bound.finish()));
+        let bound_stats = culler
+            .stats_readback(&device, &queue)
+            .expect("bound stats readback");
+        let bound_hiz_stats = culler
+            .hiz_stats_readback(&device, &queue)
+            .expect("bound hiz stats readback");
+        assert_eq!(bound_stats.visible_draws, hiz_cull_stats.visible_draws);
+        assert_eq!(bound_hiz_stats.culled_hiz, hiz_only_stats.culled_hiz);
+
+        // 7. Verify non-power-of-two 16:9 depth buffer resize & build (320x180 -> 256x128 pyramid)
+        let npot_depth = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("hiz_test_npot_depth"),
+            size: wgpu::Extent3d {
+                width: 320,
+                height: 180,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let npot_view = npot_depth.create_view(&Default::default());
+        assert!(hiz.resize_if_needed(&device, 320, 180));
+        assert_eq!((hiz.width(), hiz.height(), hiz.mip_count()), (256, 128, 9));
+        let mut enc_npot = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("hiz_test_npot_build"),
+        });
+        {
+            let _rp = enc_npot.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("hiz_npot_clear"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &npot_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+        }
+        hiz.encode_build(&device, &mut enc_npot, &npot_view);
+        queue.submit(Some(enc_npot.finish()));
+        let (_, _, npot_top) = hiz
+            .readback_mip(&device, &queue, hiz.mip_count() - 1)
+            .expect("readback npot root mip");
+        assert!((npot_top[0] - 1.0).abs() < 1e-5);
+
+        let val_err = pollster::block_on(scope.pop());
+        assert!(val_err.is_none(), "Metal Hi-Z validation error: {val_err:?}");
+
+        let hiz_cull_pct =
+            100.0 * (hiz_only_stats.culled_hiz as f64) / (hiz_only_stats.tested_hiz.max(1) as f64);
+        println!(
+            "[Metal Nanite Hi-Z Test] wall_z={center_z:.4} sky_root={:.4} | baseline_vis={} (inst0={base_inst0}, inst1={base_inst1}, inst2={base_inst2}) -> hiz_vis={} (inst0={hiz_inst0}, inst1={hiz_inst1}, inst2={hiz_inst2}) | hiz_culled={}/{} ({hiz_cull_pct:.1}% of post-LOD survivors, 100.0% of occluded wall-behind rock)",
+            top_mip[0],
+            base_stats.visible_draws,
+            hiz_cull_stats.visible_draws,
+            hiz_only_stats.culled_hiz,
+            hiz_only_stats.tested_hiz,
+        );
+    }
+}

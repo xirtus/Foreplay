@@ -686,7 +686,13 @@ impl WgpuRenderDevice {
             &wgpu::DeviceDescriptor {
                 label: Some("foreplay_render_device"),
                 required_features: wgpu::Features::empty(),
-                required_limits: wgpu::Limits::default(),
+                required_limits: wgpu::Limits {
+                    // The opt-in Coastal Temple path can use a single 32 KiB
+                    // compute pass on capable adapters. Preserve 16 KiB devices.
+                    max_compute_workgroup_storage_size: adapter.limits()
+                        .max_compute_workgroup_storage_size.min(32768),
+                    ..Default::default()
+                },
                 memory_hints: wgpu::MemoryHints::default(),
                 trace: wgpu::Trace::default(),
                 experimental_features: wgpu::ExperimentalFeatures::default(),

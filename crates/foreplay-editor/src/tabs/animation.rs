@@ -10,17 +10,18 @@
 //! - **Cubic Bezier F-Curve Editor**: Visual spline tangent graph for property animation.
 //! - **StateMachine Graph**: State node transitions driven by physics queries.
 
-use egui::{
-    epaint::CubicBezierShape, Align2, Color32, FontId, Pos2, Rect, RichText, ScrollArea, Sense,
-    Slider, Stroke, Ui, Vec2,
-};
-use foreplay_ir::{EditorCommand, IrValue};
 use crate::ForeplayEditorApp;
 use crate::theme::{
-    CHROMA_AMBER_AUDIO, CHROMA_CORAL_3D, CHROMA_CYAN_2D, CHROMA_MINT_UI,
-    CHROMA_VIOLET_ANIM, STUDIO_OBSIDIAN_ACCENT, STUDIO_OBSIDIAN_BORDER, STUDIO_OBSIDIAN_CANVAS,
-    STUDIO_OBSIDIAN_CARD, STUDIO_OBSIDIAN_TEXT_MUTED,
+    CHROMA_AMBER_AUDIO, CHROMA_CORAL_3D, CHROMA_CYAN_2D, CHROMA_MINT_UI, CHROMA_VIOLET_ANIM,
+    STUDIO_OBSIDIAN_ACCENT, STUDIO_OBSIDIAN_BORDER, STUDIO_OBSIDIAN_CANVAS, STUDIO_OBSIDIAN_CARD,
+    STUDIO_OBSIDIAN_TEXT_MUTED,
 };
+use crate::worldcraft::{icon, studio_tray::StudioTools};
+use egui::{
+    Align2, Color32, FontId, Pos2, Rect, RichText, ScrollArea, Sense, Slider, Stroke, Ui, Vec2,
+    epaint::CubicBezierShape,
+};
+use foreplay_ir::{EditorCommand, IrValue};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AnimationViewMode {
@@ -121,14 +122,22 @@ impl Default for AnimationDockState {
 }
 
 pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
+    let tools = StudioTools::for_app(app);
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Magnetic Director Timeline").strong().color(STUDIO_OBSIDIAN_ACCENT));
-        ui.selectable_value(&mut app.animation_state.view_mode, AnimationViewMode::Timeline, "⏱ FCP Magnetic Timeline");
-        ui.selectable_value(&mut app.animation_state.view_mode, AnimationViewMode::FCurveEditor, "📈 F-Curve Splines");
-        ui.selectable_value(&mut app.animation_state.view_mode, AnimationViewMode::StateMachine, "🕸 StateMachine Graph");
-
+        if !tools.in_drawer {
+            ui.label(RichText::new("Magnetic Director Timeline").strong().color(STUDIO_OBSIDIAN_ACCENT));
+        }
+        let mode = &mut app.animation_state.view_mode;
+        tools.select(ui, mode, AnimationViewMode::Timeline, icon("list-video"), "Timeline", "⏱ FCP Magnetic Timeline");
+        tools.select(ui, mode, AnimationViewMode::FCurveEditor, icon("spline"), "F-curves", "📈 F-Curve Splines");
+        tools.select(ui, mode, AnimationViewMode::StateMachine, icon("workflow"), "States", "🕸 StateMachine Graph");
         ui.separator();
-        ui.label(format!("Active: '{}'", app.animation_state.active_animation));
+        let name = &app.animation_state.active_animation;
+        if tools.in_drawer {
+            ui.add(egui::Label::new(name).truncate()).on_hover_text(name);
+        } else {
+            ui.label(format!("Active: '{name}'"));
+        }
     });
 
     ui.separator();
@@ -143,17 +152,26 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 fn show_magnetic_timeline(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     // Top Bar: Transport & Final Cut Skimmer Controls
     ui.horizontal(|ui| {
-        let play_text = if app.animation_state.is_playing { "⏸ Pause" } else { "▶ Play" };
-        if ui.button(play_text).clicked() {
+        let tools = StudioTools::for_app(app);
+        let (glyph, name, ide) = if app.animation_state.is_playing {
+            (icon("pause"), "Pause", "⏸ Pause")
+        } else {
+            (icon("play"), "Play", "▶ Play")
+        };
+        if tools.button(ui, glyph, name, ide).clicked() {
             app.animation_state.is_playing = !app.animation_state.is_playing;
         }
 
-        if ui.button("⏹ Stop").clicked() {
+        if tools.button(ui, icon("square"), "Stop", "⏹ Stop").clicked() {
             app.animation_state.is_playing = false;
             app.animation_state.playhead_secs = 0.0;
         }
 
-        ui.checkbox(&mut app.animation_state.is_looping, "🔁 Loop");
+        if !tools.in_drawer {
+            ui.checkbox(&mut app.animation_state.is_looping, "🔁 Loop");
+        } else if tools.toggle(ui, app.animation_state.is_looping, icon("repeat"), "Loop", "Loop").clicked() {
+            app.animation_state.is_looping = !app.animation_state.is_looping;
+        }
 
         // Optical Skimmer Toggle
         let skimmer_label = if app.animation_state.skimmer_enabled {
@@ -161,19 +179,23 @@ fn show_magnetic_timeline(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         } else {
             "⚪ Skimmer: OFF"
         };
-        if ui.selectable_label(app.animation_state.skimmer_enabled, skimmer_label).clicked() {
+        if tools.toggle(ui, app.animation_state.skimmer_enabled, icon("scan-line"), "Skim", skimmer_label).clicked() {
             app.animation_state.skimmer_enabled = !app.animation_state.skimmer_enabled;
         }
 
         ui.separator();
-        ui.label("Playhead:");
+        if tools.symbolic {
+            ui.label(icon("timer")).on_hover_text("Playhead");
+        } else {
+            ui.label("Playhead:");
+        }
         ui.add(
             Slider::new(&mut app.animation_state.playhead_secs, 0.0..=app.animation_state.duration_secs)
                 .step_by(0.01)
                 .suffix("s"),
         );
 
-        if ui.button("➕ Insert Keyframe").on_hover_text("Insert property keyframe at playhead").clicked()
+        if tools.button(ui, icon("diamond-plus"), "Keyframe", "➕ Insert Keyframe").on_hover_text("Insert property keyframe at playhead").clicked()
             && let Some(selected_id) = app.selected_node
         {
             let cmd = EditorCommand::SetProperty {
@@ -424,11 +446,13 @@ fn show_magnetic_timeline(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     });
 }
 
-fn show_f_curve_editor(_app: &mut ForeplayEditorApp, ui: &mut Ui) {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("Cubic Bezier F-Curve Spline Editor").strong().color(CHROMA_MINT_UI));
-        ui.colored_label(STUDIO_OBSIDIAN_TEXT_MUTED, "| Direct curve tangent tweaking for ultra-tactile game feel");
-    });
+fn show_f_curve_editor(app: &mut ForeplayEditorApp, ui: &mut Ui) {
+    if !StudioTools::for_app(app).in_drawer {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Cubic Bezier F-Curve Spline Editor").strong().color(CHROMA_MINT_UI));
+            ui.colored_label(STUDIO_OBSIDIAN_TEXT_MUTED, "| Direct curve tangent tweaking for ultra-tactile game feel");
+        });
+    }
 
     let (rect, _response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
     let painter = ui.painter_at(rect);
@@ -492,9 +516,14 @@ fn show_f_curve_editor(_app: &mut ForeplayEditorApp, ui: &mut Ui) {
     }
 }
 
-fn show_state_machine(_app: &mut ForeplayEditorApp, ui: &mut Ui) {
-    ui.label(RichText::new("AnimationTree StateMachine Graph").strong().color(STUDIO_OBSIDIAN_ACCENT));
-    ui.colored_label(STUDIO_OBSIDIAN_TEXT_MUTED, "Character transitions driven by Bevy ECS physics queries");
+fn show_state_machine(app: &mut ForeplayEditorApp, ui: &mut Ui) {
+    if !StudioTools::for_app(app).in_drawer {
+        ui.label(RichText::new("AnimationTree StateMachine Graph").strong().color(STUDIO_OBSIDIAN_ACCENT));
+        ui.colored_label(
+            STUDIO_OBSIDIAN_TEXT_MUTED,
+            "Character transitions driven by Bevy ECS physics queries",
+        );
+    }
 
     let (rect, _response) = ui.allocate_exact_size(ui.available_size(), Sense::click());
     let painter = ui.painter_at(rect);

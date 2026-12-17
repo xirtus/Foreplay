@@ -1,9 +1,12 @@
 //! Foreplay Atlas (`foreplay-atlas`) — Semantic layer modeled on `@3jse/atlas`.
 //! Compiles `IrScene` + declared contracts into human- and agent-legible meaning graphs.
 
+pub mod diegetic_mcp_director;
+pub mod foreplay_canvas;
 pub mod timetravel;
 pub mod visual_graph;
 
+pub use diegetic_mcp_director::*;
 pub use timetravel::{
     FeelSpecLiveChange, HistoricalFrameRecord, LeaseError, SignalPulse, SubtreeLease,
     SubtreeLeaseManager, TimeTravelAtlasRecorder, TimeTravelScrubView,

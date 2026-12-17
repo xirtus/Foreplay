@@ -6,6 +6,10 @@ rust-version.workspace = true
 license = "GPL-3.0-only"
 description = "Independent Carbon Adversarial Verifier: proptest state machines, parser fuzzing & differential invariant gates"
 
+[features]
+# Exercise the Vulkan backend via a portability driver on Apple hardware.
+vulkan-portability = ["wgpu/vulkan-portability"]
+
 [dependencies]
 foreplay-ir = { path = "../foreplay-ir" }
 foreplay-core = { path = "../foreplay-core" }
@@ -24,10 +28,23 @@ foreplay-player = { path = "../foreplay-player" }
 foreplay-script = { path = "../foreplay-script" }
 foreplay-polyamour = { path = "../foreplay-polyamour" }
 foreplay-threejs = { path = "../foreplay-threejs" }
+foreplay-abilities = { path = "../foreplay-abilities" }
+foreplay-ai = { path = "../foreplay-ai" }
+foreplay-assets = { path = "../foreplay-assets" }
+foreplay-rpg = { path = "../foreplay-rpg" }
+foreplay-fps = { path = "../foreplay-fps" }
+foreplay-sim = { path = "../foreplay-sim" }
 bevy_ecs = { workspace = true }
 bevy_math = { workspace = true }
 proptest = { workspace = true }
 serde_json = { workspace = true }
+flip-rs = { version = "0.1.2", default-features = false }
+
+[dev-dependencies]
+wgpu = { workspace = true }
+bytemuck = { workspace = true }
+image = { workspace = true }
+pollster = { workspace = true }
 
 [lints]
 workspace = true

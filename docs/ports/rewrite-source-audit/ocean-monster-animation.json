@@ -1,0 +1,41 @@
+{
+  "classes": {
+    "AnimSequence": 141,
+    "Skeleton": 5
+  },
+  "counts": {
+    "duration_us": 244749962,
+    "editor_without_compressed_stream": 141,
+    "hz_120": 1,
+    "hz_24": 140,
+    "inferred_rate": 141,
+    "property_fields": 1416,
+    "rate_duration_consistent": 141,
+    "raw_bone_tracks": 11814,
+    "reference_bones": 456,
+    "registry_matches": 141,
+    "rotation_changing": 9461,
+    "rotation_constant": 2353,
+    "rotation_keys": 370125,
+    "sampled_key_count": 6203,
+    "scale_empty": 11814,
+    "selected_exports": 146,
+    "sequences": 141,
+    "tagged_exports": 146,
+    "translation_changing": 1558,
+    "translation_constant": 10256,
+    "translation_keys": 78814,
+    "translation_mode_Animation": 456,
+    "with_duration": 141,
+    "with_sample_count": 141
+  },
+  "packages": 146,
+  "schema": "foreplay.ue_animation_contracts/1",
+  "scope": "Primary playback, graph, IK, skeleton and pose packages. Curve channels are measured separately. Counts describe stored fields and omit missing defaults. No performance timelines retained.",
+  "sha256": "0ca02a73e27696b6ae13d027a0f7bbe4c951b6c2fb0db16bec7cbbf643395fa4",
+  "skipped": {},
+  "tree_sha256": "87cbe90f55d87e5558b0366599ff1678842a9d666adad036fa444f09b77bf604",
+  "versions": {
+    "0": 146
+  }
+}

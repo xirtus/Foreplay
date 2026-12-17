@@ -1,0 +1,22 @@
+[foreplay_scene name="EmberGarden" format=1]
+
+[node id="1:1" name="Moon Orchard" type="Node3D" groups=["garden"]]
+reward_xp = 120
+reward_gold = 32
+
+[node id="2:1" name="Orchard Keeper" type="CharacterBody3D" parent="1:1" groups=["hero"]]
+model = "res://models/orchard-keeper.glb"
+position = Vec3(0.0, 0.0, 8.0)
+gas_health = 100
+gas_mana = 30
+
+[node id="3:1" name="Copper Wisp" type="CharacterBody3D" parent="1:1" groups=["enemies"]]
+position = Vec3(-1.0, 0.0, 2.0)
+gas_health = 90
+
+[node id="4:1" name="Iris Wisp" type="CharacterBody3D" parent="1:1" groups=["enemies"]]
+position = Vec3(1.5, 0.0, -7.5)
+gas_health = 105
+
+[node id="5:1" name="Moonwell" type="Area3D" parent="1:1" groups=["shrine"]]
+position = Vec3(0.0, 0.0, -15.0)

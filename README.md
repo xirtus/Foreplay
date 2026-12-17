@@ -93,6 +93,29 @@ Foreplay ships with **8 full-screen workspaces**, **7 bottom docks**, and **5 wo
 
 ---
 
+## REA Cloning Program — Unreal Canvas AI Map & Content Builder
+
+Epic's Unreal Engine 5.9 ships **Unreal Canvas** (experimental): a shared
+agentic workspace where humans and AI generate and refine images, video, 3D
+meshes, Gaussian splats and audio from prompts, reference media or a live UE
+scene, organised as canvases, cards, decks, graphs and agent conversations.
+The editor bridge sends viewport captures, render passes, live
+colour/depth/normal/object-mask streams, selected assets and spatial
+annotations, and editor tools (via Unreal MCP) can import/place generated
+content back into the level ([Epic overview](https://dev.epicgames.com/documentation/unreal-engine/unreal-canvas-overview-in-unreal-engine)).
+
+Foreplay's plan is to **REA (reverse-engineer-anything) that map/content
+building workflow and clone it natively into Foreplay** as an original
+Rust/egui/WebGPU **AI map and content-building workspace** — spec-first and
+clean-room, no Epic code or assets copied — built on `foreplay-editor`,
+`foreplay-harness` (MCP), `foreplay-atlas` (diegetic AI director),
+`foreplay-ai`, `foreplay-render`, `foreplay-ir`, `foreplay-export` and
+Foreplay's PCG/procedural map systems. This is our path to AI-driven map
+building inside our own engine, not a wrapper around Unreal. Full plan:
+[docs/ports/unreal-canvas/README.md](docs/ports/unreal-canvas/README.md).
+
+---
+
 ## Code Examples
 
 ### Write Gameplay in GDScript 2.0 (Godot 4 Compatible)

@@ -1,0 +1,25 @@
+{
+  "counts": {
+    "masked": 80,
+    "materials": 657,
+    "mesh_bytes": 931388472,
+    "meshes": 384,
+    "meshes_with_color_map": 117,
+    "resolved_slots": 1061,
+    "sections": 1073,
+    "slots": 1075,
+    "texture_bytes": 173550384,
+    "textures": 171,
+    "triangles": 8623777,
+    "vertices": 25871331,
+    "with_metallic": 156,
+    "with_normal": 198,
+    "with_roughness": 204,
+    "with_texture": 182,
+    "with_tint": 341,
+    "with_uv": 384
+  },
+  "private_indices_sha256": "3791087ede71d00a2e7d719a1708a72157c6f9dde9f9e6a055a751a55badc8ba",
+  "schema": "foreplay.mounted_hyper_surface/1",
+  "source_index_sha256": "aebe46e7cdadfd2f193a85ea16abab7afe77eb130ce529f8108982a5c82d6b25"
+}

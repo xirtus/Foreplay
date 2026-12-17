@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Foreplay · Worldcraft / Symbols</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="../studio-icons.js"></script>
+  <script defer src="glyphs.js"></script>
+  <script defer src="words.js"></script>
+  <script defer src="study.js"></script>
+</head>
+<body>
+  <main id="world" dir="ltr">
+    <div id="scene">
+      <svg id="wires" viewBox="0 0 1600 900" preserveAspectRatio="none" aria-hidden="true">
+        <defs>
+          <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto">
+            <path d="M0 0 6 3 0 6" fill="none" stroke="#a3f8e0" stroke-width="1.3"/>
+          </marker>
+        </defs>
+        <g id="bond">
+          <path class="shadow" d="M996 338 Q899 245 819 367"/>
+          <path class="connection" d="M996 338 Q899 245 819 367" marker-end="url(#arrow)"/>
+          <circle cx="996" cy="338" r="4" fill="#b1ffe8"/>
+        </g>
+        <g id="trajectory">
+          <path id="arc-under" class="shadow"/>
+          <path id="arc" class="connection"/>
+          <ellipse id="landing" rx="21" ry="6" fill="#a3f8e032" stroke="#b5f9ed" stroke-width="2"/>
+          <circle id="ball" r="7" fill="#fff"/>
+        </g>
+      </svg>
+      <button id="hero" class="hit" data-name="hero" aria-pressed="true"></button>
+      <button id="drone" class="hit" data-name="drone" aria-pressed="false"></button>
+    </div>
+  </main>
+  <nav id="objects" class="glass" data-name="objects">
+    <i data-icon="box" class="mark"></i><i class="divider"></i>
+    <button data-select="hero" data-name="hero"><i class="photo hero"></i><span class="caption"></span></button>
+    <button data-select="drone" data-name="drone"><i class="photo drone"></i><span class="caption"></span></button>
+  </nav>
+  <nav id="transport" class="glass" data-name="history">
+    <button id="undo" data-name="undo" data-icon="undo-2" disabled></button>
+    <button id="redo" data-name="redo" data-icon="redo-2" disabled></button>
+    <i class="divider"></i>
+    <button id="test" class="primary" data-name="test" data-icon="play"><span class="caption"></span></button>
+    <button id="reset" data-icon="rotate-ccw" data-name="reset"></button>
+  </nav>
+  <nav id="format" class="glass" data-name="appearance">
+    <button id="labels" data-name="labels" aria-pressed="false"><b dir="ltr">Aa</b><span class="caption"></span></button>
+    <i class="divider"></i>
+    <button id="locale" data-name="language" data-icon="languages" aria-haspopup="true" aria-expanded="false" aria-controls="languages"></button>
+    <button id="focus" data-name="focus" data-icon="maximize"></button>
+  </nav>
+  <aside id="languages" class="glass" hidden></aside>
+  <nav id="tools" class="glass" data-name="tools">
+    <button data-tool="select" data-icon="mouse-pointer-2" data-name="select"><span class="caption"></span></button>
+    <i class="divider"></i>
+    <button data-tool="jump" data-icon="jump" data-name="jump"><span class="caption"></span></button>
+    <button data-tool="follow" data-icon="link-2" data-name="follow"><span class="caption"></span></button>
+    <button data-tool="access" data-icon="key-round" data-name="access"><span class="caption"></span></button>
+  </nav>
+  <aside id="properties" class="glass" data-name="properties">
+    <header>
+      <i class="photo hero" id="portrait"></i>
+      <strong id="actor"></strong>
+      <button id="collapse" data-icon="minus" aria-expanded="true" aria-controls="controls" data-name="collapse"></button>
+    </header>
+    <div id="controls"></div>
+  </aside>
+  <aside id="testbench" class="glass" hidden data-name="test">
+    <div class="sim-top">
+      <i data-icon="ruler" id="sim-icon"></i>
+      <span id="sim-text"></span>
+      <output id="actual" dir="ltr"></output>
+      <button id="restart" data-icon="rotate-ccw" data-name="restart"></button>
+      <button id="end-test" data-icon="x" data-name="endTest"></button>
+    </div>
+    <div id="ruler" dir="ltr">
+      <i id="origin"></i>
+      <span id="ruler-line"><i id="destination"></i><i id="guide"></i><i id="marker"></i></span>
+      <input type="range" id="sample" min="0" max="16" step="0.1" value="10" data-name="sample">
+    </div>
+    <div id="trace" aria-live="polite"></div>
+  </aside>
+  <section id="rule" class="glass" data-name="rule"></section>
+  <output id="notice" role="status" hidden></output>
+  <div id="tip" role="tooltip" hidden></div>
+  <div id="announce" class="sr" aria-live="polite"></div>
+</body>
+</html>

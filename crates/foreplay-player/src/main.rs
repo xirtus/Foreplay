@@ -23,6 +23,8 @@ mod fernbank_hud;
 #[allow(dead_code)]
 mod fernbank_micro_realism;
 #[allow(dead_code)]
+mod fernbank_raingame;
+#[allow(dead_code)]
 mod fernbank_sports;
 #[allow(dead_code)]
 mod fernbank_vehicles;
@@ -108,6 +110,11 @@ fn main() {
         args.push("--showcase".into());
     }
 
+    if args.iter().any(|a| matches!(a.as_str(), "--atheneon" | "--raingame"))
+        && !args.iter().any(|a| a == "--fernbank")
+    {
+        args.push("--fernbank".into());
+    }
     if args.iter().any(|a| matches!(a.as_str(), "--hyper" | "--fernbank")) {
         let options=hyper_view::Options::parse(&args).unwrap_or_else(|e|{eprintln!("{e}");std::process::exit(2);});
         if let Some(i)=args.iter().position(|a|a=="--movie"){

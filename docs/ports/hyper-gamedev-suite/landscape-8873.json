@@ -1,0 +1,21 @@
+{
+  "bytes": 8136642,
+  "map": 8873,
+  "owner": 9931,
+  "schema": "foreplay.heightfield/1",
+  "sha256": "8f10048295b03be46ecadfe1cc6a9423173c6fb288f8a6c7a3b984498db51c57",
+  "source_sha256": "8ac664965c5903b4b88a26416406b39e1806bc42342b0ed8264d3a032fb3f9a3",
+  "summary": {
+    "component_count": 256,
+    "delta_images": 256,
+    "height": 2017,
+    "proxies": 64,
+    "proxies_sha256": "9e34a0356a413b106b7fa62313f8ec36a2903b0be4251173afe2d08fc910d47a",
+    "proxy_seams": 28287,
+    "range_checks": 256,
+    "samples": 4068289,
+    "seam_checks": 32448,
+    "textures": 256,
+    "width": 2017
+  }
+}

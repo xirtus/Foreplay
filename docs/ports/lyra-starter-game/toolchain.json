@@ -1,0 +1,78 @@
+{
+  "config_operations": {
+    "assign": 1181,
+    "clear": 12,
+    "remove": 73,
+    "unique": 790
+  },
+  "config_shapes": {
+    "bool": 183,
+    "cvar": 294,
+    "empty": 11,
+    "numeric": 185,
+    "other": 636,
+    "profile": 57,
+    "record": 501,
+    "restricted": 189
+  },
+  "file_kinds": {
+    "build_xml": 16,
+    "config": 56,
+    "csharp": 39,
+    "json": 6,
+    "launcher": 5,
+    "plugin": 21,
+    "project": 1
+  },
+  "houdini": {},
+  "key": "lyra-starter-game",
+  "metrics": {
+    "build_bool_switches": 1,
+    "build_gate_candidates": 8,
+    "declared_modules": 18,
+    "explicit_module_phases": 18,
+    "first_content_digest": 3,
+    "guarded_module_groups": 5,
+    "module_dependency_groups": 68,
+    "plugin_refs_false": 11,
+    "plugin_refs_true": 111,
+    "profile_edges_external": 0,
+    "profile_edges_local": 56,
+    "tuned_entries": 484,
+    "xml_dynamic_or_external": 14,
+    "xml_edges": 4,
+    "xml_nodes": 24
+  },
+  "outside_workflow_scope": {
+    "binary": 108,
+    "classes": 16,
+    "cpp": 354,
+    "header": 353,
+    "image": 19,
+    "localization": 114,
+    "metadata": 3,
+    "modules": 16,
+    "notes": 10,
+    "receipt": 1,
+    "table": 3
+  },
+  "private_sha256": "58c9cc084847747805cbb5090d3c31b2697b041c62f1dcb0735ed286465ac84b",
+  "python_calls": {},
+  "schema": "foreplay.ue_toolchain/1",
+  "scope": "Static declarations and selected numeric controls. Lexical markers can include inactive branches. No execution, config merge, code bodies or media.",
+  "selected": 144,
+  "source_index_sha256": "00a69d7f0762a0ed99a802b909d19c9ea4f1e66f2d9a6dbaea1ac850fabf12ab",
+  "stage_markers": {
+    "author": 1,
+    "automation": 29,
+    "build": 92,
+    "cook": 5,
+    "host": 8,
+    "localize": 4,
+    "math": 5,
+    "package": 22,
+    "publish": 2,
+    "read": 9,
+    "validate": 6
+  }
+}

@@ -8,15 +8,16 @@
 //! - FeelKnobs live tuning synchronized to `HarnessSession` / `EditorCommand::TuneFeelSpec`.
 //! - GDExtension Host & 60+ C-ABI function pointer inspector (`foreplay_gdext::supported_proc_names`).
 
-use std::collections::BTreeMap;
-use egui::{Align2, Color32, FontId, Pos2, RichText, ScrollArea, Sense, Stroke, Ui, Vec2};
-use foreplay_ir::EditorCommand;
 use crate::ForeplayEditorApp;
 use crate::tabs::console::LogLevel;
 use crate::theme::{
-    COLOR_ACCENT_BLUE, COLOR_BG_DARK, COLOR_BORDER,
-    COLOR_SUCCESS_GREEN, COLOR_TEXT_MUTED, COLOR_TEXT_NORMAL, COLOR_WARN_YELLOW,
+    COLOR_ACCENT_BLUE, COLOR_BG_DARK, COLOR_BORDER, COLOR_SUCCESS_GREEN, COLOR_TEXT_MUTED,
+    COLOR_TEXT_NORMAL, COLOR_WARN_YELLOW,
 };
+use crate::worldcraft::{icon, studio_tray::StudioTools};
+use egui::{Align2, Color32, FontId, Pos2, RichText, ScrollArea, Sense, Stroke, Ui, Vec2};
+use foreplay_ir::EditorCommand;
+use std::collections::BTreeMap;
 
 /// Active PIE execution mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -84,31 +85,32 @@ impl Default for DebuggerState {
 }
 
 pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
+    let tools = StudioTools::for_app(app);
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Debugger & Profiler").strong().color(COLOR_ACCENT_BLUE));
-        ui.separator();
-
-        ui.selectable_value(
-            &mut app.debugger_state.active_subtab,
-            DebuggerSubtab::Profiler,
-            "📊 Profiler",
-        );
-        ui.selectable_value(
-            &mut app.debugger_state.active_subtab,
-            DebuggerSubtab::RemotePieIpc,
-            "🛰 Remote PIE & IPC",
-        );
-        ui.selectable_value(
-            &mut app.debugger_state.active_subtab,
-            DebuggerSubtab::FeelKnobs,
-            "🎛 FeelKnobs Tuner",
-        );
-        ui.selectable_value(
-            &mut app.debugger_state.active_subtab,
-            DebuggerSubtab::GdExtensionHost,
-            "🔌 GDExtension Host",
-        );
-
+        if !tools.in_drawer {
+            ui.label(RichText::new("Debugger & Profiler").strong().color(COLOR_ACCENT_BLUE));
+            ui.separator();
+        }
+        if tools.in_drawer {
+            ui.spacing_mut().item_spacing.x = 1.0;
+        }
+        let tab = &mut app.debugger_state.active_subtab;
+        tools.select(ui, tab, DebuggerSubtab::Profiler, icon("activity"), "Profile", "📊 Profiler");
+        tools.select(ui, tab, DebuggerSubtab::RemotePieIpc, icon("monitor-dot"), "Playback", "🛰 Remote PIE & IPC");
+        tools.select(ui, tab, DebuggerSubtab::FeelKnobs, icon("sliders-horizontal"), "Tuning", "🎛 FeelKnobs Tuner");
+        tools.select(ui, tab, DebuggerSubtab::GdExtensionHost, icon("plug-zap"), "Plugins", "🔌 GDExtension Host");
+        if tools.in_drawer {
+            let mode = match app.debugger_state.pie_mode {
+                PieExecutionMode::InProcessRollback => "In process".to_owned(),
+                PieExecutionMode::IsolatedPlayerIpc => format!("TCP {}", app.debugger_state.tcp_port),
+            };
+            ui.colored_label(COLOR_SUCCESS_GREEN, format!("{:.0} FPS", app.fps))
+                .on_hover_text(format!("{:.1} FPS · {mode}", app.fps));
+            if tools.symbolic {
+                ui.colored_label(COLOR_ACCENT_BLUE, mode);
+            }
+            return;
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.colored_label(COLOR_SUCCESS_GREEN, format!("FPS: {:.1}", app.fps));
             ui.colored_label(COLOR_TEXT_MUTED, "|");
@@ -133,7 +135,7 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 fn show_profiler(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         // Left Column: Rolling Frame-Time Line Chart
-        ui.allocate_ui(Vec2::new(320.0, 160.0), |ui| {
+        ui.allocate_ui_with_layout(Vec2::new(320.0, 160.0), egui::Layout::top_down(egui::Align::Min), |ui| {
             ui.label(RichText::new("Frame Time History (ms)").strong());
 
             let (chart_rect, _resp) = ui.allocate_exact_size(Vec2::new(320.0, 120.0), Sense::hover());
@@ -172,7 +174,7 @@ fn show_profiler(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         ui.separator();
 
         // Right Column: Telemetry & Bevy ECS Monitor
-        ui.allocate_ui(Vec2::new(ui.available_width(), 160.0), |ui| {
+        ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 160.0), egui::Layout::top_down(egui::Align::Min), |ui| {
             ui.label(RichText::new("Telemetry & Live Monitor").strong());
 
             egui::Grid::new("debugger_telemetry_grid")
@@ -214,9 +216,10 @@ fn show_profiler(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 }
 
 fn show_remote_pie_ipc(app: &mut ForeplayEditorApp, ui: &mut Ui) {
+    let tools = StudioTools::for_app(app);
     ui.horizontal(|ui| {
         // Left Column: PIE Mode & Playback Controls
-        ui.allocate_ui(Vec2::new(320.0, 160.0), |ui| {
+        ui.allocate_ui_with_layout(Vec2::new(320.0, 160.0), egui::Layout::top_down(egui::Align::Min), |ui| {
             ui.label(RichText::new("PIE Execution Mode").strong());
             ui.radio_value(
                 &mut app.debugger_state.pie_mode,
@@ -233,21 +236,21 @@ fn show_remote_pie_ipc(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             ui.label(RichText::new("Playback & Stepping Controls").strong());
             ui.horizontal(|ui| {
                 if app.play_in_editor_paused {
-                    if ui.button(RichText::new("▶ Resume").color(COLOR_SUCCESS_GREEN)).clicked() {
+                    if tools.button(ui, icon("play"), "Resume", RichText::new("▶ Resume").color(COLOR_SUCCESS_GREEN)).clicked() {
                         app.play_in_editor_paused = false;
                         app.log(LogLevel::Info, "Debugger: Resumed play-in-editor execution");
                     }
-                } else if ui.button(RichText::new("⏸ Pause").color(COLOR_WARN_YELLOW)).clicked() {
+                } else if tools.button(ui, icon("pause"), "Pause", RichText::new("⏸ Pause").color(COLOR_WARN_YELLOW)).clicked() {
                     app.play_in_editor_paused = true;
                     app.log(LogLevel::Info, "Debugger: Paused play-in-editor execution at breakpoint");
                 }
 
-                if ui.button(RichText::new("⏭ Step Frame (F10)").color(COLOR_ACCENT_BLUE)).clicked() {
+                if tools.button(ui, icon("step-forward"), "Step frame", RichText::new("⏭ Step Frame (F10)").color(COLOR_ACCENT_BLUE)).clicked() {
                     let tick = app.session.verify_headless_ticks(1);
                     app.log(LogLevel::Info, format!("Debugger: Stepped 1 frame (Tick #{tick})"));
                 }
 
-                if ui.button("⏹ Stop").clicked() {
+                if tools.button(ui, icon("square"), "Stop", "⏹ Stop").clicked() {
                     app.pie_stop();
                     app.log(LogLevel::Info, "Debugger: Stopped Play-In-Editor");
                 }
@@ -266,11 +269,11 @@ fn show_remote_pie_ipc(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         ui.separator();
 
         // Right Column: Active Breakpoints Management
-        ui.allocate_ui(Vec2::new(ui.available_width(), 160.0), |ui| {
+        ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 160.0), egui::Layout::top_down(egui::Align::Min), |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(format!("Active Breakpoints ({})", app.debugger_state.breakpoints.len())).strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("⟲ Clear All").clicked() {
+                    if tools.button(ui, icon("trash-2"), "Clear breakpoints", "⟲ Clear All").clicked() {
                         app.debugger_state.breakpoints.clear();
                         app.log(LogLevel::Info, "Debugger: Cleared all breakpoints");
                     }
@@ -281,7 +284,7 @@ fn show_remote_pie_ipc(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                 ui.label("Add BP:");
                 ui.text_edit_singleline(&mut app.debugger_state.new_bp_file);
                 ui.add(egui::DragValue::new(&mut app.debugger_state.new_bp_line).range(1..=1000).prefix("Line "));
-                if ui.button("➕ Add").clicked() {
+                if tools.button(ui, icon("plus"), "Add breakpoint", "➕ Add").clicked() {
                     let entry = (app.debugger_state.new_bp_file.clone(), app.debugger_state.new_bp_line);
                     if !app.debugger_state.breakpoints.contains(&entry) {
                         app.debugger_state.breakpoints.push(entry.clone());
@@ -299,7 +302,7 @@ fn show_remote_pie_ipc(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                         ui.colored_label(Color32::from_rgb(230, 60, 60), "🔴");
                         ui.label(RichText::new(format!("{file}:{line}")).monospace());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("✖").clicked() {
+                            if tools.button(ui, icon("x"), "Remove", "✖").on_hover_text("Remove breakpoint").clicked() {
                                 to_remove = Some(i);
                             }
                         });
@@ -315,12 +318,13 @@ fn show_remote_pie_ipc(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 }
 
 fn show_feel_knobs(app: &mut ForeplayEditorApp, ui: &mut Ui) {
+    let tools = StudioTools::for_app(app);
     ui.horizontal(|ui| {
         ui.label(RichText::new("FeelKnobs Live Tuning").strong().color(COLOR_ACCENT_BLUE));
         ui.colored_label(COLOR_TEXT_MUTED, "| Synchronized to active scene via EditorCommand::TuneFeelSpec");
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("🔄 Reset Defaults").clicked() {
+            if tools.button(ui, icon("rotate-ccw"), "Reset defaults", "🔄 Reset Defaults").clicked() {
                 let defaults = [
                     ("skate_speed", 18.0),
                     ("ollie_pop_impulse", 6.8),

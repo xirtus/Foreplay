@@ -1,0 +1,201 @@
+[foreplay_scene name="HyperCombatArena" format=1]
+[feel_spec key="ai.crowd.neighbor_dist" value=8.0]
+[feel_spec key="ai.crowd.safety_margin" value=0.05]
+[feel_spec key="ai.crowd.time_horizon" value=2.0]
+[feel_spec key="ai.goap.max_depth" value=32.0]
+[feel_spec key="ai.goap.max_expansions" value=512.0]
+[feel_spec key="ai.tactics.max_melee_slots" value=2.0]
+[feel_spec key="ai.tactics.max_ranged_slots" value=3.0]
+[feel_spec key="ai.utility.inertia_bonus" value=0.08]
+[feel_spec key="ai.utility.switch_threshold" value=0.12]
+[feel_spec key="duel.atb_max_bars" value=2.0]
+[feel_spec key="duel.atb_passive_gain_per_tick" value=0.5]
+[feel_spec key="duel.deflect_window_ticks" value=8.0]
+[feel_spec key="duel.posture_max" value=100.0]
+[feel_spec key="duel.posture_recovery_per_tick" value=0.5]
+[feel_spec key="duel.riposte_window_ticks" value=60.0]
+[feel_spec key="duel.stance_punisher" value=0.0]
+[feel_spec key="gas.rollback_scrub_frame" value=0.0]
+[feel_spec key="hero.AttackPower" value=18.0]
+[feel_spec key="hero.DefensePower" value=10.0]
+[feel_spec key="hero.Health" value=120.0]
+[feel_spec key="hero.Mana" value=80.0]
+[feel_spec key="hero.MaxHealth" value=120.0]
+[feel_spec key="hero.MaxMana" value=80.0]
+[feel_spec key="hero.MoveSpeed" value=6.5]
+[feel_spec key="hero.Stamina" value=100.0]
+[feel_spec key="weapon.ads_blend_speed" value=10.0]
+[feel_spec key="weapon.breath_amplitude" value=0.008]
+[feel_spec key="weapon.optic_magnification" value=1.5]
+[feel_spec key="weapon.recoil_pitch_kick_deg" value=2.2]
+[feel_spec key="weapon.recoil_recovery_stiffness" value=95.0]
+[feel_spec key="weapon.sway_damping" value=20.0]
+[feel_spec key="weapon.sway_stiffness" value=140.0]
+[feel_spec key="world_director.max_promotions_per_tick" value=64.0]
+[feel_spec key="world_director.out_of_frustum_distance_scale" value=1.45]
+[feel_spec key="world_director.tier0_demote_radius" value=45.0]
+[feel_spec key="world_director.tier0_promote_radius" value=35.0]
+[feel_spec key="world_director.tier1_demote_radius" value=110.0]
+[feel_spec key="world_director.tier1_promote_radius" value=90.0]
+[feel_spec key="world_director.tier2_demote_radius" value=260.0]
+[feel_spec key="world_director.tier2_promote_radius" value=220.0]
+
+[node id="1:1" name="HyperCombatArena" type="Node3D" groups=["arena", "world"]]
+arena_radius_m = 36.0
+fixed_step_hz = 60.0
+position = Vec3(0.0, 0.0, 0.0)
+rollback_enabled = true
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+
+[node id="2:1" name="PlayerHero" type="CharacterBody3D" parent="1:1" groups=["players", "gas_combatant", "hero"]]
+combat_stance = "Operator"
+floor_stop_on_slope = true
+gas_abilities = ["ga_melee_sword_combo", "ga_skill_ground_pound", "ga_skill_jump_slam", "ga_roll_evade", "ga_item_health_potion"]
+gas_attack_power = 18.0
+gas_defense_power = 10.0
+gas_health = 120.0
+gas_mana = 80.0
+gas_max_health = 120.0
+gas_max_mana = 80.0
+gas_stamina = 100.0
+gas_tags = ["Faction.Hero", "Stance.Operator"]
+hero_rig = "andreas"
+max_slides = 4
+move_speed = 6.5
+position = Vec3(0.0, 1.0, 12.0)
+posture_max = 100.0
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+weapon_preset = "assault_rifle_holo"
+
+[node id="3:1" name="ArenaSpringArm" type="SpringArm3D" parent="2:1" groups=["cameras", "ztarget"]]
+desired_length = 6.0
+margin = 0.25
+min_length = 0.8
+position = Vec3(0.0, 1.6, 0.0)
+recovery_speed = 7.0
+z_target_enabled = true
+
+[node id="4:1" name="ArenaCamera3D" type="Camera3D" parent="3:1" groups=["cameras"]]
+current = true
+far = 2000.0
+fov = 72.0
+near = 0.05
+position = Vec3(0.0, 1.2, 6.0)
+rotation = Quat(-0.1, 0.0, 0.0, 0.995)
+
+[node id="5:1" name="GiantBoss" type="CharacterBody3D" parent="1:1" groups=["boss", "enemies", "gas_combatant"]]
+combat_slot_allocator = {"hold_ticks": 60, "max_melee_slots": 2, "max_ranged_slots": 3}
+faction = "Tartarus"
+gas_attack_power = 28.0
+gas_defense_power = 16.0
+gas_health = 2100.0
+gas_max_health = 2100.0
+position = Vec3(0.0, 1.0, -12.0)
+posture_max = 220.0
+rotation = Quat(0.0, 1.0, 0.0, 0.0)
+scale = Vec3(2.2, 2.2, 2.2)
+
+[node id="6:1" name="BossPartLeftLeg" type="Area3D" parent="5:1" groups=["boss_part", "ztarget_target"]]
+mend_delay_secs = 18.0
+part_hp = 450.0
+part_id = "left_leg"
+part_max_hp = 450.0
+position = Vec3(-1.1, 0.8, 0.0)
+stagger_on_break = true
+
+[node id="7:1" name="BossPartRightLeg" type="Area3D" parent="5:1" groups=["boss_part", "ztarget_target"]]
+mend_delay_secs = 18.0
+part_hp = 450.0
+part_id = "right_leg"
+part_max_hp = 450.0
+position = Vec3(1.1, 0.8, 0.0)
+stagger_on_break = true
+
+[node id="8:1" name="BossPartCoreTorso" type="Area3D" parent="5:1" groups=["boss_part", "ztarget_target"]]
+part_hp = 1200.0
+part_id = "core_torso"
+part_max_hp = 1200.0
+phase_two_hp_ratio = 0.5
+position = Vec3(0.0, 2.1, 0.0)
+weakpoint_mult = 1.5
+
+[node id="9:1" name="CrowdRaiderMelee1" type="CharacterBody3D" parent="1:1" groups=["ai_crowd", "combat_slot_melee", "enemies"]]
+ai_tier = "Tier0FullActive"
+combat_slot_kind = "Melee"
+combat_slot_priority = 1
+crowd_radius = 0.55
+gas_health = 90.0
+htn_root_task = "engage_melee_duel"
+orca_max_speed = 5.4
+position = Vec3(-6.0, 1.0, -4.0)
+
+[node id="10:1" name="CrowdRaiderMelee2" type="CharacterBody3D" parent="1:1" groups=["ai_crowd", "combat_slot_melee", "enemies"]]
+ai_tier = "Tier0FullActive"
+combat_slot_kind = "Melee"
+combat_slot_priority = 1
+crowd_radius = 0.55
+gas_health = 90.0
+htn_root_task = "flank_melee_slot"
+orca_max_speed = 5.4
+position = Vec3(6.0, 1.0, -4.0)
+
+[node id="11:1" name="CrowdArcherRanged1" type="CharacterBody3D" parent="1:1" groups=["ai_crowd", "combat_slot_ranged", "enemies"]]
+ai_tier = "Tier1ThrottledAnim"
+combat_slot_kind = "Ranged"
+combat_slot_priority = 2
+crowd_radius = 0.5
+gas_health = 70.0
+htn_root_task = "maintain_ranged_perimeter"
+orca_max_speed = 4.6
+position = Vec3(-12.0, 1.0, -10.0)
+
+[node id="12:1" name="CrowdSentinelRanged2" type="CharacterBody3D" parent="1:1" groups=["ai_crowd", "combat_slot_ranged", "enemies"]]
+ai_tier = "Tier1ThrottledAnim"
+combat_slot_kind = "Ranged"
+combat_slot_priority = 2
+crowd_radius = 0.5
+gas_health = 70.0
+htn_root_task = "suppress_and_strafe"
+orca_max_speed = 4.6
+position = Vec3(12.0, 1.0, -10.0)
+
+[node id="13:1" name="WorldDirector" type="Node" parent="1:1" groups=["ai_director", "world_director"]]
+frustum_fov_cos = 0.5736
+max_demotions_per_tick = 128
+max_promotions_per_tick = 64
+out_of_frustum_distance_scale = 1.45
+tier0_demote_radius = 45.0
+tier0_promote_radius = 35.0
+tier1_demote_radius = 110.0
+tier1_promote_radius = 90.0
+tier2_demote_radius = 260.0
+tier2_promote_radius = 220.0
+
+[node id="14:1" name="ArenaFloor" type="StaticBody3D" parent="1:1" groups=["arena_geometry", "geometry"]]
+color = Color(0.22, 0.24, 0.29, 1.0)
+position = Vec3(0.0, -0.25, 0.0)
+size = Vec3(72.0, 0.5, 72.0)
+
+[node id="15:1" name="ArenaKeyLight" type="DirectionalLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(1.0, 0.94, 0.86, 1.0)
+light_energy = 1.7
+position = Vec3(16.0, 24.0, 16.0)
+rotation = Quat(-0.35, 0.32, 0.12, 0.87)
+
+[node id="16:1" name="ArenaRimLight" type="OmniLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(0.45, 0.72, 1.0, 1.0)
+light_energy = 2.4
+omni_range = 32.0
+position = Vec3(-14.0, 8.0, -16.0)
+
+[connection signal="ability_activated" from="2:1" to="5:1" method="_on_hero_ability_hit"]
+
+[connection signal="body_entered" from="6:1" to="5:1" method="_on_boss_part_targeted"]
+
+[connection signal="body_entered" from="7:1" to="5:1" method="_on_boss_part_targeted"]
+
+[connection signal="body_entered" from="8:1" to="5:1" method="_on_boss_part_targeted"]
+
+[connection signal="ready" from="13:1" to="9:1" method="_on_world_director_bind"]

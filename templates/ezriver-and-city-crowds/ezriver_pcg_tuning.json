@@ -1,0 +1,99 @@
+{
+  "schema_version": "1.0.0",
+  "source_reference": "RiverGeneratorPCGBiome (EZRiver) clean-room parameter scaffold",
+  "procedural_river_config": {
+    "sample_step_m": 1.0,
+    "rapids_slope_threshold": 0.08,
+    "waterfall_slope_threshold": 0.35,
+    "rapids_min_flow_speed": 3.0,
+    "rapids_min_turbulence": 0.55,
+    "plunge_pool_radius_scale": 0.75,
+    "plunge_pool_mist_intensity": 1.0,
+    "crossing_max_depth_m": 0.9,
+    "crossing_max_width_m": 12.0,
+    "crossing_max_slope": 0.1,
+    "stepping_stones_max_depth_m": 0.45,
+    "min_crossing_spacing_m": 18.0,
+    "channel_profile_power": 2.0,
+    "bank_shoulder_width_m": 5.0,
+    "levee_height_m": 0.45,
+    "bank_terrace_steps": 2,
+    "bank_terrace_strength": 0.35
+  },
+  "terrain_carve_profiles": {
+    "meadow_u_channel": {
+      "channel_profile_power": 2.0,
+      "bank_shoulder_width_m": 5.0,
+      "levee_height_m": 0.45,
+      "bank_terrace_steps": 2,
+      "bank_terrace_strength": 0.35
+    },
+    "canyon_v_gorge": {
+      "channel_profile_power": 1.0,
+      "bank_shoulder_width_m": 7.5,
+      "levee_height_m": 0.2,
+      "bank_terrace_steps": 3,
+      "bank_terrace_strength": 0.65
+    },
+    "canal_flat_bed": {
+      "channel_profile_power": 3.5,
+      "bank_shoulder_width_m": 4.0,
+      "levee_height_m": 0.75,
+      "bank_terrace_steps": 1,
+      "bank_terrace_strength": 0.25
+    }
+  },
+  "water_classification_config": {
+    "deep_channel_min_depth": 1.0,
+    "rapids_min_speed": 3.0,
+    "rapids_min_turbulence": 0.55,
+    "wet_shore_width_m": 2.5,
+    "riparian_reeds_max_distance_m": 8.5,
+    "wetness_falloff_distance_m": 10.0,
+    "sample_step_m": 0.5,
+    "use_2d_xz_distance": true
+  },
+  "biome_river_preset": {
+    "id": "BiomeRiver",
+    "biome_coverage": 0.85,
+    "biome_density": 1.0,
+    "biome_season": 0.5,
+    "shore_distance_m": 8.5,
+    "quality_tier": "High",
+    "zone_scatter_rules": {
+      "DeepChannel": {
+        "assets": ["water_lily_clusters", "submerged_snag"],
+        "density_scale": 0.35,
+        "cull_distance_m": 120.0
+      },
+      "RapidsFoam": {
+        "assets": ["plunge_pool_mist_emitter", "whitewater_foam_ribbons", "running_water_audio"],
+        "density_scale": 0.8,
+        "cull_distance_m": 160.0
+      },
+      "WetShoreBoulders": {
+        "assets": ["wet_river_boulders", "driftwood_snags", "frog_audio_close"],
+        "density_scale": 1.0,
+        "cull_distance_m": 140.0
+      },
+      "RiparianReeds": {
+        "assets": ["reeds_core", "reeds_border", "box_elder_bushes", "mosquito_swarm_fx"],
+        "density_scale": 1.15,
+        "cull_distance_m": 180.0
+      },
+      "DryUpland": {
+        "assets": ["grass_patches", "box_elder_trees", "deciduous_wind_audio"],
+        "density_scale": 0.9,
+        "cull_distance_m": 260.0
+      }
+    },
+    "sample_river_course": [
+      { "pos": [0.0, 20.0, 0.0], "depth": 0.32, "flow_speed": 1.1, "river_half_width": 2.8, "audio_intensity": 0.3, "turbulence": 0.1 },
+      { "pos": [22.0, 19.6, 0.0], "depth": 1.8, "flow_speed": 2.2, "river_half_width": 5.5, "audio_intensity": 0.5, "turbulence": 0.3 },
+      { "pos": [34.0, 4.0, 0.0], "depth": 2.6, "flow_speed": 4.5, "river_half_width": 5.5, "audio_intensity": 1.0, "turbulence": 0.95 },
+      { "pos": [48.0, 1.0, 0.0], "depth": 2.4, "flow_speed": 3.6, "river_half_width": 7.5, "audio_intensity": 0.85, "turbulence": 0.75 },
+      { "pos": [72.0, 0.8, 0.0], "depth": 3.0, "flow_speed": 1.2, "river_half_width": 9.0, "audio_intensity": 0.35, "turbulence": 0.15 },
+      { "pos": [98.0, 0.4, 0.0], "depth": 0.65, "flow_speed": 1.2, "river_half_width": 4.2, "audio_intensity": 0.35, "turbulence": 0.15 }
+    ]
+  }
+}

@@ -1,10 +1,30 @@
 //! Foreplay AI Harness (`Observe -> Plan -> Act -> Verify`).
 //! Shared command session backing both the MCP Agent API and Editor Undo/Redo history.
 
+pub mod cmaes_feel_optimizer;
+pub mod feel_autotuner;
 pub mod gates;
+pub mod hyper;
+pub mod hyper_ai_bridge;
+pub mod playtest_dump;
+pub mod poly_mcp;
+pub mod prover_10kx;
 pub mod rpc;
 
+pub use cmaes_feel_optimizer::*;
+pub use feel_autotuner::{
+    FeelAutoTuneReceipt, FeelAutoTuner, FeelCandidateScore, FeelKnobSpec, FeelObjectiveTarget,
+};
 pub use gates::*;
+pub use poly_mcp::{
+    COMPACT_POLY_MCP_TOOLS, EvalResponse, ExportFormat, ExportResponse, InspectResponse,
+    PolyEvalOp, PolyMcpError, PolyMcpSession, TxAction, TxResponse,
+};
+pub use prover_10kx::{
+    ACTION_GUARD_HEAL, ACTION_HEAVY_ATTACK, ACTION_JUMP, ACTION_KNOB_PERTURB, ACTION_LIGHT_ATTACK,
+    ACTION_LOOT_CLAIM, ACTION_MOVE_STEP, ACTION_TRADE_GOLD, AdversarialProver10kX, ProverEvent,
+    ProverInvariantViolation, ProverSweepReport,
+};
 pub use rpc::HarnessRpcServer;
 
 use foreplay_atlas::AtlasTaskContext;

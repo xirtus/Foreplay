@@ -10,6 +10,9 @@
 //! - GDExtension host plugin lifecycle (`foreplay-gdext`)
 //! - Remote Play-In-Editor (PIE) TCP IPC debug server (`debug_ipc.rs`)
 
+pub(crate) mod static_box;
+use static_box::StaticBox;
+
 use crate::debug_ipc::{
     DebugCommand, DebugEvent, DebugIpcError, DebugIpcServer, DebugNodeSummary,
 };
@@ -186,23 +189,8 @@ impl PlayerRuntime {
                     1,
                     1,
                 );
-            } else if ir_node.class_name == "StaticBody3D" {
-                let pos = extract_vec3_prop(ir_node, "position").unwrap_or(Vec3::ZERO);
-                let cfg = RigidBodyConfig3D {
-                    body_type: BodyType::Fixed,
-                    position: pos,
-                    mass: 0.0,
-                    ..Default::default()
-                };
-                physics_space.add_rigid_body(*node_id, &cfg);
-                physics_space.add_collider(
-                    *node_id,
-                    ShapeConfig3D::Cuboid { half_extents: Vec3::new(10.0, 0.5, 10.0) },
-                    0.5,
-                    0.5,
-                    1,
-                    1,
-                );
+            } else if let Some(shape) = StaticBox::from_node(ir_node) {
+                shape.install(&mut physics_space, *node_id);
             }
 
             // 2. Attached GDScript instantiation
@@ -613,9 +601,15 @@ impl PlayerRuntime {
             let pos = extract_vec3_prop(node, "position").unwrap_or(Vec3::ZERO);
             let color = extract_color_prop(node).unwrap_or([0.8, 0.2, 0.2, 1.0]);
 
+            let model = if node.class_name == "StaticBody3D" {
+                let Some(shape) = StaticBox::from_node(node) else { continue };
+                shape.model()
+            } else {
+                Mat4::from_translation(pos)
+            };
             let item = HardwareDrawItem3D::new_cube(
                 1.0,
-                Mat4::from_translation(pos),
+                model,
                 color,
                 0.4,
                 0.0,

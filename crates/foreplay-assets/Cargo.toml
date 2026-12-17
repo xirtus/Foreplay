@@ -1,0 +1,18 @@
+[package]
+name = "foreplay-assets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "MPL-2.0 runtime asset loaders (.glb/.gltf rigged meshes & animations, .bvh Bandai/LAFAN1/Mixamo motion-matching mocap, OpenMW/Mudcrab load-order Mod-Overlay VFS, and JSONL 1,000-frame golden-trace codec for commercial & private rustgames titles)"
+
+[dependencies]
+foreplay-ir = { path = "../foreplay-ir" }
+bevy_math = { workspace = true }
+gltf = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

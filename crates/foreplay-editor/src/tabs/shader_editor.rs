@@ -6,16 +6,17 @@
 //! - Live WGSL compiler status label and syntax diagnostic preview powered by
 //!   `foreplay_render::shader::compile_gdshader_to_wgsl`.
 
-use egui::{
-    epaint::CubicBezierShape, Align2, Color32, FontId, Pos2, Rect, RichText, ScrollArea, Sense,
-    Stroke, TextEdit, Ui, Vec2,
-};
-use foreplay_render::shader::compile_gdshader_to_wgsl;
 use crate::ForeplayEditorApp;
 use crate::theme::{
     COLOR_ACCENT_BLUE, COLOR_BG_DARK, COLOR_ERROR_RED, COLOR_PANEL_BG, COLOR_SUCCESS_GREEN,
     COLOR_TEXT_MUTED, COLOR_WARN_YELLOW,
 };
+use crate::worldcraft::{icon, studio_tray::StudioTools};
+use egui::{
+    Align2, Color32, FontId, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, Vec2,
+    epaint::CubicBezierShape,
+};
+use foreplay_render::shader::compile_gdshader_to_wgsl;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ShaderViewMode {
@@ -57,16 +58,33 @@ void fragment() {
 }
 
 pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
+    let tools = StudioTools::for_app(app);
     // Dynamic compilation pass through foreplay-render compiler
     let compile_result = compile_gdshader_to_wgsl(&app.shader_editor_state.shader_code);
 
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Shader Editor").strong().color(COLOR_ACCENT_BLUE));
-        ui.selectable_value(&mut app.shader_editor_state.view_mode, ShaderViewMode::VisualShader, "🕸 Visual Shader");
-        ui.selectable_value(&mut app.shader_editor_state.view_mode, ShaderViewMode::GdShaderCode, "📜 .gdshader");
-        ui.selectable_value(&mut app.shader_editor_state.view_mode, ShaderViewMode::WgslCompiled, "⚡ Compiled WGSL");
+        if !tools.in_drawer {
+            ui.label(RichText::new("Shader Editor").strong().color(COLOR_ACCENT_BLUE));
+        }
+        let mode = &mut app.shader_editor_state.view_mode;
+        tools.select(ui, mode, ShaderViewMode::VisualShader, icon("network"), "Graph", "🕸 Visual Shader");
+        tools.select(ui, mode, ShaderViewMode::GdShaderCode, icon("file-code"), ".gdshader", "📜 .gdshader");
+        tools.select(ui, mode, ShaderViewMode::WgslCompiled, icon("braces"), "WGSL", "⚡ Compiled WGSL");
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if tools.in_drawer {
+                let (glyph, color, text) = match &compile_result {
+                    Ok(_) => (icon("circle-check"), COLOR_SUCCESS_GREEN, "WGSL compiled".to_owned()),
+                    Err(err) => (icon("circle-alert"), COLOR_ERROR_RED, format!("WGSL error: {err}")),
+                };
+                let caption = if tools.symbolic && compile_result.is_ok() {
+                    glyph.to_owned()
+                } else {
+                    format!("{glyph}  {text}")
+                };
+                ui.add(egui::Label::new(RichText::new(caption).color(color)).truncate()).on_hover_text(text);
+                return;
+            }
             match &compile_result {
                 Ok(_) => {
                     ui.colored_label(COLOR_SUCCESS_GREEN, "⚡ WGSL Compiler: Verified OK");
@@ -81,27 +99,36 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ui.separator();
 
     match app.shader_editor_state.view_mode {
-        ShaderViewMode::VisualShader => show_visual_shader(ui),
+        ShaderViewMode::VisualShader => show_visual_shader(ui, tools.in_drawer),
         ShaderViewMode::GdShaderCode => show_gdshader(app, ui),
         ShaderViewMode::WgslCompiled => show_wgsl(ui, &compile_result),
     }
 }
 
-fn show_visual_shader(ui: &mut Ui) {
+fn show_visual_shader(ui: &mut Ui, in_drawer: bool) {
     let (rect, _resp) = ui.allocate_exact_size(ui.available_size(), Sense::click());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, COLOR_BG_DARK);
 
+    // Keep all four graph nodes reachable above the dock at compact heights.
+    let compact = in_drawer && rect.height() < 176.0;
+    let offset = if compact { rect.height() * 0.25 } else { 60.0 };
+    let lower_offset = if compact { offset } else { 50.0 };
+    let card_h = if compact {
+        (rect.height() * 0.38).clamp(24.0, 50.0)
+    } else {
+        50.0
+    };
     let nodes = [
-        ("Input: TIME", Pos2::new(rect.min.x + 80.0, rect.center().y - 60.0), COLOR_WARN_YELLOW),
-        ("Math: Sin", Pos2::new(rect.min.x + 240.0, rect.center().y - 60.0), COLOR_ACCENT_BLUE),
-        ("Vector: UV * 2", Pos2::new(rect.min.x + 160.0, rect.center().y + 50.0), COLOR_SUCCESS_GREEN),
+        ("Input: TIME", Pos2::new(rect.min.x + 80.0, rect.center().y - offset), COLOR_WARN_YELLOW),
+        ("Math: Sin", Pos2::new(rect.min.x + 240.0, rect.center().y - offset), COLOR_ACCENT_BLUE),
+        ("Vector: UV * 2", Pos2::new(rect.min.x + 160.0, rect.center().y + lower_offset), COLOR_SUCCESS_GREEN),
         ("Output: Fragment", Pos2::new(rect.min.x + 440.0, rect.center().y), Color32::from_rgb(0xfc, 0x7f, 0x7f)),
     ];
 
     let mut rects = Vec::new();
     for (name, pos, color) in nodes {
-        let card = Rect::from_center_size(pos, Vec2::new(130.0, 50.0));
+        let card = Rect::from_center_size(pos, Vec2::new(130.0, card_h));
         rects.push(card);
         painter.rect_filled(card, 4.0, COLOR_PANEL_BG);
         painter.rect_stroke(card, 4.0, Stroke::new(1.5, color), egui::StrokeKind::Inside);

@@ -5,14 +5,15 @@
 //! - 270° swept rotary knobs for parametric EQ (Low, Mid, High) and Reverb wet mix
 //! - Vertical channel strips (`Master`, `Music`, `SFX`, `Voice`) with peak VU meters, volume faders, Mute/Solo.
 
-use egui::{Color32, RichText, ScrollArea, Slider, Stroke, Ui, Vec2};
 use crate::ForeplayEditorApp;
 use crate::theme::{
-    CHROMA_AMBER_AUDIO, CHROMA_CYAN_2D, CHROMA_MINT_UI, CHROMA_VIOLET_ANIM,
-    COLOR_BORDER, COLOR_ERROR_RED, COLOR_SUCCESS_GREEN, COLOR_TEXT_MUTED,
-    COLOR_TEXT_NORMAL, COLOR_WARN_YELLOW, STUDIO_OBSIDIAN_ACCENT,
+    CHROMA_AMBER_AUDIO, CHROMA_CYAN_2D, CHROMA_MINT_UI, CHROMA_VIOLET_ANIM, COLOR_BORDER,
+    COLOR_ERROR_RED, COLOR_SUCCESS_GREEN, COLOR_TEXT_MUTED, COLOR_TEXT_NORMAL, COLOR_WARN_YELLOW,
+    STUDIO_OBSIDIAN_ACCENT,
 };
 use crate::widgets::{eq_response_and_spectrum_canvas, rotary_arc_knob};
+use crate::worldcraft::{icon, studio_tray::StudioTools};
+use egui::{Color32, RichText, ScrollArea, Slider, Stroke, Ui, Vec2};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AudioBusStrip {
@@ -118,12 +119,21 @@ impl Default for AudioMixerState {
 }
 
 pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("Logic Pro Studio Audio Bus Mixer").strong().color(STUDIO_OBSIDIAN_ACCENT));
-        ui.colored_label(COLOR_TEXT_MUTED, "| ChromaGlow Channel EQ & 32-Band Spectrum Analyzer");
-    });
-
-    ui.separator();
+    let tools = StudioTools::for_app(app);
+    if !tools.in_drawer {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Logic Pro Studio Audio Bus Mixer")
+                    .strong()
+                    .color(STUDIO_OBSIDIAN_ACCENT),
+            );
+            ui.colored_label(
+                COLOR_TEXT_MUTED,
+                "| ChromaGlow Channel EQ & 32-Band Spectrum Analyzer",
+            );
+        });
+        ui.separator();
+    }
 
     // 1. Logic Pro Channel EQ & 32-band Spectrum Canvas Header
     let speed = if let Some(master) = app.audio_mixer_state.strips.first() {
@@ -147,8 +157,9 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 
     ui.group(|ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Master Channel EQ Response").strong().color(CHROMA_AMBER_AUDIO));
-            ui.colored_label(COLOR_TEXT_MUTED, "(Live 20Hz - 20kHz Transfer Function)");
+            let title = if tools.symbolic { icon("audio-waveform") } else { "Master Channel EQ Response" };
+            ui.label(RichText::new(title).strong().color(CHROMA_AMBER_AUDIO)).on_hover_text("Master EQ and spectrum");
+            ui.colored_label(COLOR_TEXT_MUTED, if tools.in_drawer { "20 Hz – 20 kHz" } else { "(Live 20Hz - 20kHz Transfer Function)" });
         });
         eq_response_and_spectrum_canvas(
             ui,
@@ -165,7 +176,7 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ScrollArea::horizontal().show(ui, |ui| {
         ui.horizontal(|ui| {
             for strip in &mut app.audio_mixer_state.strips {
-                render_channel_strip(ui, strip);
+                render_channel_strip(ui, strip, tools);
                 ui.separator();
             }
         });
@@ -174,7 +185,14 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ui.separator();
 
     // 3. SexLife Moan Adaptive Music DAW & Stem Manifest Tray
-    ui.collapsing("🎵 SexLife Moan DAW — Adaptive Skate Soundtrack Stems", |ui| {
+    let stems = if tools.symbolic {
+        icon("list-music")
+    } else if tools.in_drawer {
+        "Adaptive soundtrack stems"
+    } else {
+        "🎵 SexLife Moan DAW — Adaptive Skate Soundtrack Stems"
+    };
+    egui::CollapsingHeader::new(stems).id_salt("adaptive_audio_stems").show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
             let moan_link = foreplay_script::MoanProjectStemLink::default_skate_soundtrack();
             let feel_intensity = ((speed - 5.0) / 15.0).clamp(0.0, 1.0);
@@ -198,11 +216,12 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                 });
             }
         });
-    });
+    }).header_response.on_hover_text("Adaptive soundtrack stems");
 }
 
-fn render_channel_strip(ui: &mut Ui, strip: &mut AudioBusStrip) {
-    ui.allocate_ui(Vec2::new(170.0, 310.0), |ui| {
+fn render_channel_strip(ui: &mut Ui, strip: &mut AudioBusStrip, tools: StudioTools) {
+    let column = egui::Layout::top_down(egui::Align::Min);
+    ui.allocate_ui_with_layout(Vec2::new(170.0, 310.0), column, |ui| {
         ui.group(|ui| {
             ui.vertical_centered(|ui| {
                 ui.label(RichText::new(strip.name).strong().color(STUDIO_OBSIDIAN_ACCENT));
@@ -255,24 +274,35 @@ fn render_channel_strip(ui: &mut Ui, strip: &mut AudioBusStrip) {
 
             // Mute / Solo buttons
             ui.horizontal(|ui| {
-                let mute_btn = ui.selectable_label(strip.is_muted, "M");
+                let mute_btn = tools.toggle(ui, strip.is_muted, icon("volume-x"), "Mute", "M");
                 if mute_btn.clicked() {
                     strip.is_muted = !strip.is_muted;
                 }
 
-                let solo_btn = ui.selectable_label(strip.is_solo, "S");
+                let solo_btn = tools.toggle(ui, strip.is_solo, icon("headphones"), "Solo", "S");
                 if solo_btn.clicked() {
                     strip.is_solo = !strip.is_solo;
                 }
 
-                ui.colored_label(COLOR_TEXT_MUTED, format!("-> {}", strip.send_target));
+                if !tools.in_drawer {
+                    ui.colored_label(COLOR_TEXT_MUTED, format!("-> {}", strip.send_target));
+                }
             });
+            if tools.in_drawer {
+                ui.colored_label(COLOR_TEXT_MUTED, format!("{}  {}", icon("arrow-right"), strip.send_target))
+                    .on_hover_text("Send target");
+            }
 
             ui.separator();
 
             // Tactile FX Rack with Rotary Arc Knobs
-            ui.collapsing("🎛 Smart FX Rack", |ui| {
-                ui.checkbox(&mut strip.eq_enabled, "3-Band Parametric EQ");
+            let rack = if tools.symbolic { icon("sliders-horizontal") } else { "Smart FX Rack" };
+            egui::CollapsingHeader::new(rack).id_salt(("channel_fx", strip.name)).show(ui, |ui| {
+                if !tools.in_drawer {
+                    ui.checkbox(&mut strip.eq_enabled, "3-Band Parametric EQ");
+                } else if tools.toggle(ui, strip.eq_enabled, icon("audio-lines"), "3-band EQ", "3-Band Parametric EQ").clicked() {
+                    strip.eq_enabled = !strip.eq_enabled;
+                }
                 if strip.eq_enabled {
                     ui.horizontal_wrapped(|ui| {
                         rotary_arc_knob(ui, "Low", &mut strip.eq_low_db, -12.0, 12.0, CHROMA_CYAN_2D);
@@ -282,13 +312,17 @@ fn render_channel_strip(ui: &mut Ui, strip: &mut AudioBusStrip) {
                 }
 
                 ui.separator();
-                ui.checkbox(&mut strip.reverb_enabled, "Studio Reverb");
+                if !tools.in_drawer {
+                    ui.checkbox(&mut strip.reverb_enabled, "Studio Reverb");
+                } else if tools.toggle(ui, strip.reverb_enabled, icon("droplets"), "Reverb", "Studio Reverb").clicked() {
+                    strip.reverb_enabled = !strip.reverb_enabled;
+                }
                 if strip.reverb_enabled {
                     ui.horizontal(|ui| {
                         rotary_arc_knob(ui, "Wet", &mut strip.reverb_wet, 0.0, 1.0, CHROMA_MINT_UI);
                     });
                 }
-            });
+            }).header_response.on_hover_text("Channel effects rack");
         });
     });
 }

@@ -19,5 +19,8 @@ image = { workspace = true }
 thiserror = { workspace = true }
 serde = { workspace = true }
 
+[dev-dependencies]
+foreplay-core = { path = "../foreplay-core" }
+
 [lints]
 workspace = true

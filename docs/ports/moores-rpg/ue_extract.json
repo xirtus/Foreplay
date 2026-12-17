@@ -1,0 +1,269 @@
+{
+  "schema": "foreplay.ue_extract/0.1",
+  "project": {
+    "name": "MooreSRPGTemplate",
+    "uproject_file": "/Users/xmacbookm5/Documents/Unreal Projects/MooreSRPGTemplate/MooreSRPGTemplate.uproject",
+    "engine_association": "5.8",
+    "enabled_plugins": [
+      "Niagara",
+      "StaticMeshEditorModeling",
+      "DaySequence",
+      "CascadeToNiagaraConverter",
+      "NiagaraFluids",
+      "Water",
+      "WaterExtras",
+      "WaterAdvanced",
+      "CelestialVault",
+      "MetaHumanCharacter",
+      "PoseSearch"
+    ],
+    "modules": []
+  },
+  "configs": {
+    "gameplay_tags": [],
+    "input_actions": [
+      {
+        "action": "Jump",
+        "key": "Gamepad_FaceButton_Bottom"
+      },
+      {
+        "action": "Jump",
+        "key": "SpaceBar"
+      }
+    ],
+    "input_axes": [],
+    "physics": {
+      "bSubstepping": "False"
+    }
+  },
+  "cpp": {
+    "has_cpp": false,
+    "file_count": 0,
+    "classes": [],
+    "feel_spec_knobs": []
+  },
+  "content": {
+    "total_files": 7574,
+    "total_megabytes": 18727.54,
+    "dual_tier_estimate": {
+      "tier0_logic_data_mb": 538.83,
+      "tier1_heavy_media_mb": 18188.71
+    },
+    "by_category": {
+      "ai": {
+        "count": 122,
+        "megabytes": 7.72
+      },
+      "animation": {
+        "count": 1436,
+        "megabytes": 539.25
+      },
+      "audio": {
+        "count": 306,
+        "megabytes": 174.09
+      },
+      "blueprint": {
+        "count": 437,
+        "megabytes": 177.39
+      },
+      "data": {
+        "count": 10,
+        "megabytes": 0.06
+      },
+      "input": {
+        "count": 113,
+        "megabytes": 0.41
+      },
+      "level": {
+        "count": 13,
+        "megabytes": 284.82
+      },
+      "material": {
+        "count": 994,
+        "megabytes": 116.97
+      },
+      "other": {
+        "count": 306,
+        "megabytes": 579.14
+      },
+      "skeletal_mesh": {
+        "count": 407,
+        "megabytes": 1963.76
+      },
+      "static_mesh": {
+        "count": 823,
+        "megabytes": 276.73
+      },
+      "texture": {
+        "count": 2429,
+        "megabytes": 14456.43
+      },
+      "ui": {
+        "count": 104,
+        "megabytes": 68.43
+      },
+      "vfx": {
+        "count": 74,
+        "megabytes": 82.34
+      }
+    },
+    "top_dirs": {
+      "MRPGT": {
+        "count": 7574,
+        "megabytes": 18727.54
+      }
+    },
+    "logic_asset_sample": [
+      "MRPGT/ArtificialIntelligence/BehaviourTrees/BT_Humanoid_NPC.uasset",
+      "MRPGT/ArtificialIntelligence/BehaviourTrees/BT_NonHumanoid_NPC.uasset",
+      "MRPGT/ArtificialIntelligence/Blackboards/BB_Humanoid_NPC.uasset",
+      "MRPGT/ArtificialIntelligence/Blackboards/BB_NPC_Combatant.uasset",
+      "MRPGT/ArtificialIntelligence/Blackboards/BB_NPC_Follower.uasset",
+      "MRPGT/ArtificialIntelligence/Blackboards/BB_NonHumanoid.uasset",
+      "MRPGT/ArtificialIntelligence/Decorators/BTDecorator_RandomChance.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTDecorator_NotCloseEnoughYet.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_CheckAttacksOnSight.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_CheckDurationHadCurrentTarget.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_CheckIsAFollower.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_CheckIsExperiencingDialogueFear.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_CheckIsExperiencingMagicalFear.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_CheckIsFollowingPlayer.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_CheckIsHavingDialogue.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_CheckIsHealthLow.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_CheckIsMeleeAttacking.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_CheckIsPlayerWithinCustomRange.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_CheckIsSpellReady.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_CheckIsTargetTooClose.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_CheckIsTargetWithinCustomRange.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_CheckIsTargetWithinMeleeRange.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_CheckIsTargetWithinMissileRange.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_CheckIsTargetWithinShieldRange.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_CheckIsTargetWithinSpellRange.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_CheckRangedWeaponIsReadyToFire.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_CheckShouldFlee.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_CheckTargetActorDistance.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_CheckTargetActorStatus.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_CheckWeaponDrawn.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_ChooseSpell.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_DecideNextMove.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_FaceActor.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_FindPatrolPath.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_FindRandomPatrol.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_GetAttackMethod.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_GetBestSpellFiringLocation.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_GetCombatState.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_GetCurrentCombatType.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_GetDeltaSecondsSinceLastCircle.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_GetDeltaSecondsSinceLastRetreat.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_GetDeltaSecondsSinceLastStrafe.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_GetHasLineOfSight.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_GetIntelligence.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_GetIsCastingImmediateSpell.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_GetIsDead.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_GetIsHoldingBlock.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_GetIsHoldingParry.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_GetIsTargetFacingTowardsSelf.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_GetIsUsingShield.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_GetSpellMechanism.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_GetTargetActorsBehaviour.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_GetTargetsLocation.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_GetWaitTime.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_GetWantsToBeginDialogue.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_GoToLastKnownLocation.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_HasValidPatrolLocation.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_IsChargingSpell.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_IsCurrentSpellShortRange.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_RotateTowardsActor.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_SetAttackTarget.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_SetMaxWalkSpeed.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_SetMaxWalkSpeed1.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTService_SightCheckAggressive.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTTask_GetLocationBehindNPC.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTTask_LookAt.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTTask_SetWalkingSpeed.uasset",
+      "MRPGT/ArtificialIntelligence/Services/BTTask_StopMovement.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_AimRangedWeapon.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_BeginDialogue.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_Block.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_CeaseCastingImmediateSpell.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_CeaseChargingSpell.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_CeaseHoldingBlock.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_CeaseHoldingParry.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_ChargeSpell.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_ChasePlayer.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_CheckLineOfSight.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_ChooseBuffSelfSpell.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_ClearFocus.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_DrawWeapon.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_EnterCombatState.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_FindRandomPatrol.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_FireRangedWeapon.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_ForgetAllTargets.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_GetCirclingLocation.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_GetNextPatrolLocation.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_GetPlayerCharacter.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_GetPreferredCombatType.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_GetRandomFleeLocation.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_GetRandomRetreatLocation.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_GetRandomRetreatLocationByCone.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_GetSpellMaxRangeRetreatLocation.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_GetStartingLocation.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_GetStrafeLocation.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_GetTypeOfSpell.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_ImmediateSpellAttack.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_LeaveCombat.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_LoadRangedWeapon.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_LoseCurrentTarget.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_LoseCurrentTargetNH.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_MeleeAttackTarget.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_Parry.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_ReleaseSpell.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_ResetCircleTimer.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_ResetPitchOfRangedWeapon.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_ResetRetreatTimer.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_ResetStrafeTimer.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_ResumeFollowingPlayer.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_RotateTowardsActor.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_RotateTowardsLocation.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_SetBBBooleanValue.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_SetCombatState.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_SetFocus.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_SetInCombatNonhuman.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_SetPitchOfRangedWeapon.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_SetRandomLocation.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_SetRandomLocationImproved.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_SetShouldFaceActor.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_SetTargetAcquired.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_SheatheWeapon.uasset",
+      "MRPGT/ArtificialIntelligence/Tasks/BTTask_StopHandSpellEffects.uasset",
+      "MRPGT/Blueprints/ActorComponents/BP_CombatManager.uasset",
+      "MRPGT/Blueprints/ActorComponents/BP_EquipmentManager.uasset",
+      "MRPGT/Blueprints/BP_Forge.uasset",
+      "MRPGT/Blueprints/Chairs/BP_Bench.uasset",
+      "MRPGT/Blueprints/Chairs/BP_Chair.uasset",
+      "MRPGT/Blueprints/Characters/BP_Character.uasset",
+      "MRPGT/Blueprints/Characters/BP_Character_MH.uasset",
+      "MRPGT/Blueprints/Characters/BP_Horse.uasset",
+      "MRPGT/Blueprints/Characters/BP_HorseNoSaddle.uasset",
+      "MRPGT/Blueprints/Controllers/AIController_NPC_Combatant.uasset",
+      "MRPGT/Blueprints/Controllers/AIController_NPC_Follower.uasset",
+      "MRPGT/Blueprints/Controllers/AIController_NPC_Humanoid.uasset",
+      "MRPGT/Blueprints/Controllers/AIController_NPC_Nonhumanoid.uasset",
+      "MRPGT/Blueprints/Controllers/BP_InGamePlayerController.uasset",
+      "MRPGT/Blueprints/Controllers/BP_MainMenuPlayerController.uasset",
+      "MRPGT/Blueprints/DamageTypes/DT_Blunt.uasset",
+      "MRPGT/Blueprints/DamageTypes/DT_Cold.uasset",
+      "MRPGT/Blueprints/DamageTypes/DT_DefaultDamageType.uasset",
+      "MRPGT/Blueprints/DamageTypes/DT_Electrical.uasset",
+      "MRPGT/Blueprints/DamageTypes/DT_Healing.uasset",
+      "MRPGT/Blueprints/DamageTypes/DT_Heat.uasset",
+      "MRPGT/Blueprints/DamageTypes/DT_Piercing.uasset",
+      "MRPGT/Blueprints/DamageTypes/DT_Psychic.uasset",
+      "MRPGT/Blueprints/DamageTypes/DT_Slashing.uasset",
+      "MRPGT/Blueprints/DamageTypes/DT_Wind.uasset",
+      "MRPGT/Blueprints/DataTables/AllowedSlotTypesLookupDataTable.uasset",
+      "MRPGT/Blueprints/DataTables/AlternativeClothingMeshesDataTable.uasset",
+      "MRPGT/Blueprints/DataTables/CraftingComponentsDataTable.uasset"
+    ]
+  }
+}

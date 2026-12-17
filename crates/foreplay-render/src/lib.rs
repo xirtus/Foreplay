@@ -8,8 +8,11 @@ pub mod console_magic;
 pub mod continuum_vfx;
 pub mod cwbvh_batch_ray;
 pub mod destructible_meshlet;
+pub mod fluid_flip_gpu;
+pub mod fluid_flux_exact_gpu;
 pub mod fluid_flux_gpu;
 pub mod fluid_particles_gpu;
+pub mod fluid_ssfr_gpu;
 pub mod fluid_surface;
 pub mod flux_swarm;
 pub mod frame_pipeline_1000fps;
@@ -29,6 +32,7 @@ pub mod megalights_substrate;
 #[cfg(test)]
 mod material_test;
 pub mod meshlet;
+pub mod nanite_cluster_gpu;
 pub mod nanite_virtual_stream;
 pub mod neural_microframe;
 pub mod neural_wavelet_gi;
@@ -93,6 +97,14 @@ pub use console_magic::{
 pub use cwbvh_batch_ray::{
     AcousticProbeSnapshot, BatchRayDesc, BatchRayHit, BatchRayKind, BatchRayReceipt,
     CwbvhBatchRaycaster,
+};
+pub use fluid_flux_exact_gpu::{
+    eval_inverse_sdf_cpu, FluidFluxExactConfig, FluidFluxExactGpu, FluxCausticsGpu,
+    FluxExactModifier, FluxExactModifierKind, FluxInverseMaskGpu, FluxInverseVolumeKind,
+    FluxInverseVolumePrimitive, FluxNormalMapGpu, TensorParityReport, FLUID_FLUX_CAUSTICS_WGSL,
+    FLUID_FLUX_EXACT_WGSL, FLUID_FLUX_HEIGHT_WET_WGSL, FLUID_FLUX_INVERSE_MASK_WGSL,
+    FLUID_FLUX_NORMAL_MAP_WGSL, FLUX_INVERSE_EMPTY_DIST, MAX_EXACT_MODIFIERS,
+    MAX_INVERSE_VOLUMES, UE59_DRY_WALL_EPS,
 };
 pub use flux_swarm::{
     AnalyticForceField, FluxParticle32, FluxSwarmEngine, FluxSwarmStepReceipt,

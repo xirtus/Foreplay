@@ -54,6 +54,99 @@ use crate::wave2b_fuzzers::{
     verify_project_exporter_bundle_invariants_suite, verify_script_sandbox_termination_suite,
     verify_tscn_bidirectional_roundtrip_suite,
 };
+use crate::wave5_suites::{
+    verify_ai_utility_compensation_and_rvo_finite_velocities_suite,
+    verify_fps_ballistics_energy_monotonicity_and_rollback_suite,
+    verify_gas_rollback_and_dynamic_max_clamping_suite,
+    verify_nanite_dag_monotonic_error_and_visbuffer_bijection_suite,
+    verify_ntc_bitflip_rejection_and_workgroup_budget_suite,
+    verify_rpg_inventory_conservation_and_save_ledger_idempotency_suite,
+    verify_skate_flickit_fuzz_and_120hz_rollback_hash_equality_suite,
+    verify_water_shallow_grid_mass_conservation_and_non_negative_depth_suite,
+    verify_workspace_mpl_gpl_license_boundary_suite,
+    verify_world_director_hysteresis_and_spring_arm_non_negative_suite,
+};
+use crate::wave7_suites::{
+    verify_ai_flock_eyes_flow_zero_nan_suite, verify_bvh_mocap_hostile_fuzz_never_panics_suite,
+    verify_goap_regressive_astar_goal_satisfaction_suite,
+    verify_jrpg_ctb_timeline_and_elemental_affinities_suite,
+    verify_lyra_experience_dag_filo_and_camera_stack_bounds_suite,
+    verify_vehicle_gearbox_hysteresis_and_idm_safe_stopping_suite,
+};
+use crate::wave9_suites::{
+    verify_aerial_flight_and_tracked_tank_suite, verify_bullet_time_and_grab_tokens_suite,
+    verify_factory_brownout_and_spatial_grid_suite, verify_fluidflux_river_and_obstacles_suite,
+    verify_parkour_climb_grapple_swim_suite, verify_polymesh_plane_slicer_suite,
+    verify_weapon_attachments_cascade_and_rail_suite,
+};
+use crate::wave11_suites::{
+    verify_arena_kinetic_mouse_and_airstrafe_suite, verify_gear_upgrade_pity_and_perk_caps_suite,
+    verify_heroic_beam_and_meteor_aoe_suite, verify_mass_city_traffic_and_vat_suite,
+    verify_mover2_time_refund_and_rollback_suite, verify_pcg_biome_and_nanite_cycle_suite,
+    verify_statetree_smartobject_and_zonegraph_suite,
+};
+use crate::wave12_suites::{
+    verify_skate_hybrid_revert_decay_and_uber_flow_bounds_suite,
+    verify_sm64_quarter_steps_and_celeste_rollback_invariants_suite,
+    verify_soulslike_poise_dmc_airhang_and_mh_sharpness_bounce_suite,
+    verify_totk_chemistry_weld_and_1800_tick_recall_exactness_suite,
+};
+use crate::wave13_suites::{
+    verify_cyberware_capacity_os_exclusivity_and_sandevistan_dt_suite,
+    verify_factorio_o1_belt_fifo_conservation_and_kotor_coop_vote_suite,
+    verify_fixed_q47_16_deterministic_arithmetic_and_isqrt_suite,
+    verify_noir_detail_culler_hysteresis_and_fog_bounds_suite,
+    verify_nxrs_static_recomp_wx_guard_and_imuse_beat_quantize_suite,
+    verify_sable_kite_tether_recall_and_melee_knockback_monotonic_suite,
+};
+use crate::wave14_suites::{
+    verify_assets_bvh_hostile_fuzz_and_mixamo_24_bounds_suite,
+    verify_assets_glb_hostile_corruption_suite,
+    verify_assets_mod_overlay_vfs_delta_patch_and_tombstones_suite,
+    verify_assets_oracle_trace_jsonl_first_divergence_exactness_suite,
+    verify_fighter3d_guard_crush_sidestep_and_juggle_proration_suite,
+    verify_grandv_range_streamer_128kib_boot_and_pinned_lru_suite,
+    verify_player_fscn_hydration_bit_determinism_suite,
+    verify_tactical_hotswap_momentum_preservation_and_fatal_autoswap_suite,
+};
+use crate::wave15_suites::{
+    verify_bollo_quintic_inertializer_zero_overshoot_and_c2_decay_suite,
+    verify_clip_crafter_periodicity_and_showcase_hydration_suite,
+    verify_locomotion_feather_mask_sync_phase_and_look_clamps_suite,
+    verify_mannequin_6_dialect_retarget_identity_and_unit_quats_suite,
+    verify_wardrobe_garment_shell_and_spec_gloss_pbr_bounds_suite,
+};
+use crate::wave16_suites::{
+    verify_chaos_strain_destruction_mass_conservation_suite,
+    verify_coachwork_crush_yield_gate_and_monotonic_plastic_dent_suite,
+    verify_contextual_warp_hermite_sync_and_nleg_support_stability_suite,
+    verify_iris_smallest_three_quat_48_and_delta_bitpack_roundtrip_suite,
+    verify_metahuman_riglogic_psd_bounds_and_viseme_coarticulation_suite,
+    verify_storm_drainage_non_negative_film_and_metasound_modal_decay_suite,
+    verify_xpbd_lra_geodesic_tether_and_pendulum_web_energy_suite,
+};
+use crate::wave17_20_ue_suites::{
+    verify_acl_random_access_bounds_and_mutable_skin_cull_suite,
+    verify_chaos_flesh_inversion_recovery_voronoi_volume_and_niagara_div_suite,
+    verify_controlrig_pbik_lengths_rmf_spline_and_dqs_volume_suite,
+    verify_harmonix_songmap_bijection_and_repgraph_netprediction_suite,
+    verify_landmass_daysequence_24h_wrap_and_significance_hard_caps_suite,
+    verify_lumen_octahedral_vsm_selective_dirty_and_avboit_order_invariance_suite,
+    verify_megalights_wrs_and_substrate_energy_conservation_suite,
+    verify_nne_int8_gru_zero_alloc_and_ppo_masked_action_suite,
+    verify_targeting_autortfm_atomic_abort_and_fp_anticlip_suite,
+};
+use crate::wave21_25_moonshot_suites::{
+    verify_diegetic_mcp_5pill_cap_and_electric_dreams_fscn_hydration_suite,
+    verify_fpck_v2_64b_alignment_64kib_micro_and_200gb_residency_suite,
+    verify_gen2_holoprism_spectralswarm_vorton_divfree_and_holobrick_suite,
+    verify_impossible_port_200gb_to_2gb_budget_compliance_suite,
+    verify_pga_motor8_screw_geodesic_and_spherical_gaussian_lighting_suite,
+    verify_qem_monotonic_lod_error_and_cmaes_softlock_prover_suite,
+    verify_simd_4wide_soa_parity_and_multiverse_cow_page_sharing_suite,
+    verify_symbolic_kan_64b_n64_tmem_4kib_and_koopman_o1_time_suite,
+    verify_v2_visbuf_3dgs_radix_sort_and_foreplaysr_ycocg_bounds_suite,
+};
 use crate::scene_tree_fuzzer::{
     build_sample_tree_scene, verify_bijective_ecs_entities, verify_fscn_emission_stability,
     verify_hierarchy_relations, verify_rebuild_world_equivalence,
@@ -579,5 +672,94 @@ pub fn run_all_adversarial_suites() -> Vec<VerificationReceipt> {
         verify_sexlife_moan_and_splicy_edl_fuzz_suite(),
         verify_gpu_bvh_pathtracer_and_radiance_cascades_suite(),
         verify_player_live_polyamour_and_threejs_parametric_suite(),
+        // Wave 5D: Gameplay Subsystems, Water/NTC/Nanite & Workspace License-Boundary Suites
+        verify_gas_rollback_and_dynamic_max_clamping_suite(),
+        verify_ai_utility_compensation_and_rvo_finite_velocities_suite(),
+        verify_rpg_inventory_conservation_and_save_ledger_idempotency_suite(),
+        verify_fps_ballistics_energy_monotonicity_and_rollback_suite(),
+        verify_skate_flickit_fuzz_and_120hz_rollback_hash_equality_suite(),
+        verify_water_shallow_grid_mass_conservation_and_non_negative_depth_suite(),
+        verify_ntc_bitflip_rejection_and_workgroup_budget_suite(),
+        verify_nanite_dag_monotonic_error_and_visbuffer_bijection_suite(),
+        verify_world_director_hysteresis_and_spring_arm_non_negative_suite(),
+        verify_workspace_mpl_gpl_license_boundary_suite(),
+        // Wave 7: Lyra Experience, GOAP, Flock/Eyes/FlowLane, JRPG CTB, Vehicle/IDM & BVH Mocap Suites
+        verify_lyra_experience_dag_filo_and_camera_stack_bounds_suite(),
+        verify_goap_regressive_astar_goal_satisfaction_suite(),
+        verify_ai_flock_eyes_flow_zero_nan_suite(),
+        verify_jrpg_ctb_timeline_and_elemental_affinities_suite(),
+        verify_vehicle_gearbox_hysteresis_and_idm_safe_stopping_suite(),
+        verify_bvh_mocap_hostile_fuzz_never_panics_suite(),
+        // Wave 9: FluidFlux River/Obstacles, Parkour Grapple/Swim, Flight/Tank, PolyMesh Slicer, Bullet-Time/Grab, Attachments & Factory/Grid
+        verify_fluidflux_river_and_obstacles_suite(),
+        verify_parkour_climb_grapple_swim_suite(),
+        verify_aerial_flight_and_tracked_tank_suite(),
+        verify_polymesh_plane_slicer_suite(),
+        verify_bullet_time_and_grab_tokens_suite(),
+        verify_weapon_attachments_cascade_and_rail_suite(),
+        verify_factory_brownout_and_spatial_grid_suite(),
+        // Wave 11: MassCity Traffic/VAT, HeroicCombat, RPG Pity/Perks, Mover2 Refund/Rollback, StateTree SmartObjects/ZoneGraph, PCG Biome/Nanite & Arena Kinetic
+        verify_mass_city_traffic_and_vat_suite(),
+        verify_heroic_beam_and_meteor_aoe_suite(),
+        verify_gear_upgrade_pity_and_perk_caps_suite(),
+        verify_mover2_time_refund_and_rollback_suite(),
+        verify_statetree_smartobject_and_zonegraph_suite(),
+        verify_pcg_biome_and_nanite_cycle_suite(),
+        verify_arena_kinetic_mouse_and_airstrafe_suite(),
+        // Wave 12: Genre-Perfection Suites (Skate Hybrid, TotK Chemistry/Weld/Recall, Duel Poise/AirHang/Sharpness, SM64/Celeste Platformer)
+        verify_skate_hybrid_revert_decay_and_uber_flow_bounds_suite(),
+        verify_totk_chemistry_weld_and_1800_tick_recall_exactness_suite(),
+        verify_soulslike_poise_dmc_airhang_and_mh_sharpness_bounce_suite(),
+        verify_sm64_quarter_steps_and_celeste_rollback_invariants_suite(),
+        // Wave 13: Noir Atmosphere, Cyberware/Sandevistan, NXRS W^X & iMUSE, SABLE/KITE & Melee KB, Factorio Belt & KOTOR Vote, FixedQ47_16
+        verify_noir_detail_culler_hysteresis_and_fog_bounds_suite(),
+        verify_cyberware_capacity_os_exclusivity_and_sandevistan_dt_suite(),
+        verify_nxrs_static_recomp_wx_guard_and_imuse_beat_quantize_suite(),
+        verify_sable_kite_tether_recall_and_melee_knockback_monotonic_suite(),
+        verify_factorio_o1_belt_fifo_conservation_and_kotor_coop_vote_suite(),
+        verify_fixed_q47_16_deterministic_arithmetic_and_isqrt_suite(),
+        // Wave 14 (100-Suite Milestone): Assets (GLB/BVH/ModVFS/OracleTrace), Player Hydration, Fighter3D, Tactical Hotswap & Grand-V Range Streamer
+        verify_assets_glb_hostile_corruption_suite(),
+        verify_assets_bvh_hostile_fuzz_and_mixamo_24_bounds_suite(),
+        verify_assets_mod_overlay_vfs_delta_patch_and_tombstones_suite(),
+        verify_assets_oracle_trace_jsonl_first_divergence_exactness_suite(),
+        verify_player_fscn_hydration_bit_determinism_suite(),
+        verify_fighter3d_guard_crush_sidestep_and_juggle_proration_suite(),
+        verify_tactical_hotswap_momentum_preservation_and_fatal_autoswap_suite(),
+        verify_grandv_range_streamer_128kib_boot_and_pinned_lru_suite(),
+        // Wave 15 (105-Suite Milestone): Standard Mannequins, 6-Dialect OwnSkinRetargeter, Wardrobe/SpecGloss, Bollo Inertializer, Feather/Sync/LookAt & Clip Crafter
+        verify_mannequin_6_dialect_retarget_identity_and_unit_quats_suite(),
+        verify_wardrobe_garment_shell_and_spec_gloss_pbr_bounds_suite(),
+        verify_bollo_quintic_inertializer_zero_overshoot_and_c2_decay_suite(),
+        verify_locomotion_feather_mask_sync_phase_and_look_clamps_suite(),
+        verify_clip_crafter_periodicity_and_showcase_hydration_suite(),
+        // Wave 16 (112-Suite Milestone): RigLogic MetaHuman, Contextual Warp + N-Leg Locomotor, Chaos Destruction, Coachwork Crush, XPBD Cloth LRA, Pendulum Web, Storm Drainage, MetaSound Foley & Iris Quantized Netcode
+        verify_metahuman_riglogic_psd_bounds_and_viseme_coarticulation_suite(),
+        verify_contextual_warp_hermite_sync_and_nleg_support_stability_suite(),
+        verify_chaos_strain_destruction_mass_conservation_suite(),
+        verify_coachwork_crush_yield_gate_and_monotonic_plastic_dent_suite(),
+        verify_xpbd_lra_geodesic_tether_and_pendulum_web_energy_suite(),
+        verify_storm_drainage_non_negative_film_and_metasound_modal_decay_suite(),
+        verify_iris_smallest_three_quat_48_and_delta_bitpack_roundtrip_suite(),
+        // Waves 17-20 (121-Suite Milestone): MegaLights/Substrate, Lumen/VSM/Hair/AVBOIT, ControlRig PBIK/Spline/DQS, ACL/Mutable, ChaosFlesh/Voronoi/NiagaraFluids, Landmass/DaySequence/Significance, Targeting/AutoRTFM/FPScene, Harmonix/RepGraph/NetPrediction & NNE/LearningAgents
+        verify_megalights_wrs_and_substrate_energy_conservation_suite(),
+        verify_lumen_octahedral_vsm_selective_dirty_and_avboit_order_invariance_suite(),
+        verify_controlrig_pbik_lengths_rmf_spline_and_dqs_volume_suite(),
+        verify_acl_random_access_bounds_and_mutable_skin_cull_suite(),
+        verify_chaos_flesh_inversion_recovery_voronoi_volume_and_niagara_div_suite(),
+        verify_landmass_daysequence_24h_wrap_and_significance_hard_caps_suite(),
+        verify_targeting_autortfm_atomic_abort_and_fp_anticlip_suite(),
+        verify_harmonix_songmap_bijection_and_repgraph_netprediction_suite(),
+        verify_nne_int8_gru_zero_alloc_and_ppo_masked_action_suite(),
+        // Waves 21-25 (130-Suite Milestone): V2 VisBuffer/3DGS/ForeplaySR, SIMD SoA + Multiverse CoW/MCTS, QEM + Softlock Prover, .fpck-v2/64 KiB/200 GB Residency, Impossible Ports 200GB->2GB, Gen-2 Asymptotic Moonshots, Symbolic KAN/TMEM/Koopman, PGA Motor8/SG Lighting, Diegetic MCP + Electric Dreams .fscn
+        verify_v2_visbuf_3dgs_radix_sort_and_foreplaysr_ycocg_bounds_suite(),
+        verify_simd_4wide_soa_parity_and_multiverse_cow_page_sharing_suite(),
+        verify_qem_monotonic_lod_error_and_cmaes_softlock_prover_suite(),
+        verify_fpck_v2_64b_alignment_64kib_micro_and_200gb_residency_suite(),
+        verify_impossible_port_200gb_to_2gb_budget_compliance_suite(),
+        verify_gen2_holoprism_spectralswarm_vorton_divfree_and_holobrick_suite(),
+        verify_symbolic_kan_64b_n64_tmem_4kib_and_koopman_o1_time_suite(),
+        verify_pga_motor8_screw_geodesic_and_spherical_gaussian_lighting_suite(),
+        verify_diegetic_mcp_5pill_cap_and_electric_dreams_fscn_hydration_suite(),
     ]
 }

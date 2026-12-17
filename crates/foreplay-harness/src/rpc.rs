@@ -20,6 +20,15 @@ impl HarnessRpcServer {
 
     /// Handles a single JSON-RPC 2.0 request string and produces a deterministic JSON-RPC response string.
     pub fn handle_json(session: &mut HarnessSession, req_json: &str) -> String {
+        Self::dispatch_json(Some(session), req_json)
+    }
+
+    /// Restricted read-only MCP transport. No access to workspace or script methods.
+    pub fn handle_hyper_json(req_json: &str) -> String {
+        Self::dispatch_json(None, req_json)
+    }
+
+    fn dispatch_json(session: Option<&mut HarnessSession>, req_json: &str) -> String {
         let parsed: Result<Value, _> = serde_json::from_str(req_json);
         let req_val = match parsed {
             Ok(val) => val,
@@ -52,9 +61,25 @@ impl HarnessRpcServer {
             }
         };
 
+        let mcp = session.is_none()
+            || matches!(method, "initialize" | "tools/list" | "tools/call" | "ping")
+            || method.starts_with("notifications/");
+        if mcp && (req_val["jsonrpc"] != "2.0"
+            || !(id.is_number() || id.is_string() || id.is_null()))
+        {
+            return json!({"jsonrpc":"2.0","id":null,
+                "error":{"code":-32600,"message":"Invalid MCP request version or ID"}}).to_string();
+        }
+        if mcp && req_val.get("id").is_none() {
+            return String::new();
+        }
         let params = req_val.get("params").cloned().unwrap_or(Value::Null);
 
-        let response = match Self::dispatch_method(session, method, &params) {
+        let result = match session {
+            Some(session) => Self::dispatch_method(session, method, &params),
+            None => crate::hyper::mcp(method, &params, None),
+        };
+        let response = match result {
             Ok(result) => json!({
                 "jsonrpc": "2.0",
                 "id": id,
@@ -79,6 +104,9 @@ impl HarnessRpcServer {
         params: &Value,
     ) -> Result<Value, RpcError> {
         match method {
+            "initialize" | "tools/list" | "tools/call" | "ping" => {
+                crate::hyper::mcp(method, params, Some(&session.tree.active_scene))
+            }
             "foreplay/observe" => Self::handle_observe(session),
             "foreplay/insert_node" => Self::handle_insert_node(session, params),
             "foreplay/set_property" => Self::handle_set_property(session, params),

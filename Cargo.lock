@@ -1561,6 +1561,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "flip-rs"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9c9b6b63e1846015bbe3da269ecb374a427800ef66613d3e2241d7f51b211ce2"
+
+[[package]]
 name = "fnv"
 version = "1.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1641,6 +1647,39 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
+name = "foreplay-abilities"
+version = "1.1.0"
+dependencies = [
+ "bevy_ecs",
+ "foreplay-ir",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "foreplay-ai"
+version = "1.1.0"
+dependencies = [
+ "bevy_ecs",
+ "bevy_math",
+ "foreplay-ir",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "foreplay-assets"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "foreplay-ir",
+ "gltf",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "foreplay-atlas"
 version = "1.1.0"
 dependencies = [
@@ -1670,6 +1709,7 @@ dependencies = [
  "bevy_reflect",
  "cosmic-text",
  "foreplay-ir",
+ "libm",
  "serde",
  "thiserror 2.0.21",
 ]
@@ -1707,11 +1747,25 @@ dependencies = [
 name = "foreplay-export"
 version = "1.1.0"
 dependencies = [
+ "foreplay-core",
  "foreplay-ir",
  "foreplay-player",
+ "foreplay-porthost",
  "foreplay-threejs",
+ "image",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "foreplay-fps"
+version = "1.1.0"
+dependencies = [
+ "bevy_ecs",
+ "bevy_math",
+ "foreplay-ir",
+ "serde",
  "thiserror 2.0.21",
 ]
 
@@ -1749,6 +1803,7 @@ dependencies = [
  "foreplay-gdext",
  "foreplay-gdscript",
  "foreplay-ir",
+ "foreplay-net",
  "foreplay-physics",
  "foreplay-platform",
  "foreplay-player",
@@ -1776,6 +1831,7 @@ name = "foreplay-net"
 version = "1.1.0"
 dependencies = [
  "foreplay-ir",
+ "foreplay-platform",
 ]
 
 [[package]]
@@ -1806,8 +1862,15 @@ name = "foreplay-player"
 version = "1.1.0"
 dependencies = [
  "bevy_math",
+ "bytemuck",
+ "egui",
+ "egui-wgpu",
+ "foreplay-abilities",
+ "foreplay-ai",
+ "foreplay-assets",
  "foreplay-audio",
  "foreplay-core",
+ "foreplay-fps",
  "foreplay-gdext",
  "foreplay-gdscript",
  "foreplay-ir",
@@ -1816,7 +1879,11 @@ dependencies = [
  "foreplay-platform",
  "foreplay-polyamour",
  "foreplay-render",
+ "foreplay-rpg",
  "foreplay-script",
+ "foreplay-sim",
+ "gltf",
+ "image",
  "pollster",
  "serde",
  "serde_json",
@@ -1857,6 +1924,7 @@ dependencies = [
  "bytemuck",
  "egui",
  "egui-wgpu",
+ "foreplay-core",
  "foreplay-ir",
  "foreplay-platform",
  "image",
@@ -1867,11 +1935,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-rpg"
+version = "1.1.0"
+dependencies = [
+ "bevy_ecs",
+ "foreplay-abilities",
+ "foreplay-ir",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "foreplay-script"
 version = "1.1.0"
 dependencies = [
  "foreplay-ir",
  "libloading",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "foreplay-sim"
+version = "1.1.0"
+dependencies = [
+ "bevy_ecs",
+ "bevy_math",
+ "foreplay-abilities",
+ "foreplay-ir",
+ "foreplay-physics",
+ "foreplay-rpg",
+ "proptest",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -1898,10 +1994,16 @@ version = "1.1.0"
 dependencies = [
  "bevy_ecs",
  "bevy_math",
+ "bytemuck",
+ "flip-rs",
+ "foreplay-abilities",
+ "foreplay-ai",
+ "foreplay-assets",
  "foreplay-atlas",
  "foreplay-audio",
  "foreplay-core",
  "foreplay-export",
+ "foreplay-fps",
  "foreplay-gdext",
  "foreplay-gdscript",
  "foreplay-harness",
@@ -1913,10 +2015,15 @@ dependencies = [
  "foreplay-polyamour",
  "foreplay-porthost",
  "foreplay-render",
+ "foreplay-rpg",
  "foreplay-script",
+ "foreplay-sim",
  "foreplay-threejs",
+ "image",
+ "pollster",
  "proptest",
  "serde_json",
+ "wgpu",
 ]
 
 [[package]]

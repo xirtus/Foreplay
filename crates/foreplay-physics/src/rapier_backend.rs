@@ -392,6 +392,55 @@ impl RapierSpace3D {
         s
     }
 
+    /// Opt-in CCD stepping for fast spheres against translating kinematic colliders.
+    ///
+    /// Rapier 0.36's `target_collider_pose` (dynamics/ccd/sweeps.rs) holds a
+    /// kinematic target at its end pose during a sweep. A thin panel can then
+    /// overtake a resting contact before the next sweep. Limit its translation
+    /// to half the smallest sphere radius per solve, leaving margin for contact
+    /// slop. Returns the number of physics steps, including one for fixed scenes.
+    ///
+    /// Supply the smallest participating radius in world units, enable CCD on
+    /// each fast body and configure appropriate contact stiffness and speed
+    /// limits. This bounds target travel, not solver error or dynamic pairs.
+    /// Unsupported motion and budgets over 64 steps fail before advancing time.
+    pub fn step_with_kinematic_ccd(
+        &mut self,
+        dt_seconds: f32,
+        min_radius: f32,
+    ) -> Result<usize, &'static str> {
+        if !(dt_seconds.is_finite() && dt_seconds > 0.0 && min_radius.is_finite() && min_radius > 0.0) {
+            return Err("CCD timestep and radius must be positive and finite");
+        }
+        if self.integration_parameters.max_ccd_substeps == 0 {
+            return Err("CCD is disabled for this space");
+        }
+        let mut max_speed = 0.0_f32;
+        for (_, body) in self.bodies.iter() {
+            if !body.is_kinematic() {
+                continue;
+            }
+            if body.body_type() != r3d::RigidBodyType::KinematicVelocityBased
+                || body.angvel() != r3d::Vector::ZERO
+            {
+                return Err("CCD target must be velocity-based and non-rotating");
+            }
+            let speed = body.linvel().length();
+            if !speed.is_finite() {
+                return Err("non-finite kinematic target speed");
+            }
+            max_speed = max_speed.max(speed);
+        }
+        let steps = (max_speed * dt_seconds / min_radius * 2.0).ceil().max(1.0);
+        if steps > 64.0 || dt_seconds / steps == 0.0 {
+            return Err("kinematic CCD step budget exceeded");
+        }
+        for _ in 0..steps as usize {
+            self.step(dt_seconds / steps);
+        }
+        Ok(steps as usize)
+    }
+
     /// Step simulation forward by `dt_seconds`.
     pub fn step(&mut self, dt_seconds: f32) {
         if dt_seconds <= 0.0 || !dt_seconds.is_finite() {
