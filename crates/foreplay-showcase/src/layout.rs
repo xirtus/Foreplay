@@ -206,6 +206,8 @@ pub struct Layout {
     pub sea_stacks: Vec<(Vec3, f32, f32)>,
     /// Stone bridges where roads cross the river: (centre, yaw along road, span).
     pub bridges: Vec<(Vec3, f32, f32)>,
+    /// High-detail escarpment rock draped over the cliff band (see `cliff.rs`).
+    pub cliff: crate::cliff::Cliff,
 }
 
 // ----------------------------------------------------------------------------
@@ -437,6 +439,7 @@ impl Layout {
             surf_dir: Vec2::ZERO,
             sea_stacks: Vec::new(),
             bridges: Vec::new(),
+            cliff: Default::default(),
         };
         lay.carve_lake_falls_river();
         lay.build_town();
@@ -446,6 +449,7 @@ impl Layout {
         lay.build_tunnel_features();
         lay.place_landmarks();
         lay.paint_forest();
+        lay.cliff = crate::cliff::Cliff::build(&lay);
         lay
     }
 

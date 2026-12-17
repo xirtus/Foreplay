@@ -27,6 +27,154 @@ fn fs_sky(i: SkyOut) -> @location(0) vec4f {
     return vec4f(c, 1.0);
 }
 
+
+// ================================================================== photoscan rock
+// CC0 Poly Haven layers (see rocktex.rs): 0 rock_07 (re-tiled scan),
+// 1 sandstone_blocks_04, 2 forrest_ground_01. Data = GL normal xy, rough, AO.
+@group(0) @binding(10) var t_rock_alb: texture_2d_array<f32>;
+@group(0) @binding(11) var t_rock_dat: texture_2d_array<f32>;
+@group(0) @binding(12) var s_repeat: sampler;
+
+const ROCK_L0: f32 = 0.0742;   // mean luminance of each albedo layer (linear)
+const ROCK_L1: f32 = 0.413;
+const ROCK_L2: f32 = 0.252;
+
+struct Tri {
+    alb: vec3f,
+    dn: vec3f,     // world-space normal offset (add to the geometric normal)
+    rough: f32,
+    ao: f32,
+}
+
+fn tri_plane(layer: i32, uv: vec2f, du: vec2f, dv: vec2f, U: vec3f, V: vec3f, wgt: f32, o: ptr<function, Tri>) {
+    let a = textureSampleGrad(t_rock_alb, s_repeat, uv, layer, du, dv).rgb;
+    let d = textureSampleGrad(t_rock_dat, s_repeat, uv, layer, du, dv);
+    let t = d.xy * 2.0 - 1.0;
+    (*o).alb += a * wgt;
+    (*o).dn += (U * t.x + V * t.y) * wgt;
+    (*o).rough += d.z * wgt;
+    (*o).ao += d.w * wgt;
+}
+
+// Triplanar sample of one layer at `k` tiles per metre. w = plane weights,
+// sg = sign of the normal, gx/gy = screen derivatives of p (gradients are
+// explicit so planes with no weight can be skipped).
+fn tri_layer(layer: i32, p: vec3f, w: vec3f, sg: vec3f, k: f32, gx: vec3f, gy: vec3f) -> Tri {
+    var o: Tri;
+    o.alb = vec3f(0.0);
+    o.dn = vec3f(0.0);
+    o.rough = 0.0;
+    o.ao = 0.0;
+    if (w.x > 0.02) {
+        let U = vec3f(0.0, 0.0, -sg.x);
+        tri_plane(layer, vec2f(dot(p, U), -p.y) * k, vec2f(dot(gx, U), -gx.y) * k, vec2f(dot(gy, U), -gy.y) * k, U, vec3f(0.0, 1.0, 0.0), w.x, &o);
+    }
+    if (w.z > 0.02) {
+        let U = vec3f(sg.z, 0.0, 0.0);
+        tri_plane(layer, vec2f(dot(p, U), -p.y) * k + 0.37, vec2f(dot(gx, U), -gx.y) * k, vec2f(dot(gy, U), -gy.y) * k, U, vec3f(0.0, 1.0, 0.0), w.z, &o);
+    }
+    if (w.y > 0.02) {
+        let V = vec3f(0.0, 0.0, -sg.y);
+        tri_plane(layer, vec2f(p.x, -dot(p, V)) * k + 0.71, vec2f(gx.x, -dot(gx, V)) * k, vec2f(gy.x, -dot(gy, V)) * k, vec3f(1.0, 0.0, 0.0), V, w.y, &o);
+    }
+    let ws = max(w.x * step(0.02, w.x) + w.y * step(0.02, w.y) + w.z * step(0.02, w.z), 1e-4);
+    o.alb /= ws;
+    o.dn /= ws;
+    o.rough /= ws;
+    o.ao /= ws;
+    return o;
+}
+
+// Photoscan rock surface (FluidFlux "photoscan rock" path): dual-scale
+// triplanar albedo/normal, macro variation, sandstone strata, detail normal,
+// moss on up-facing ledges, wet darkening and cavity AO.
+// kind: 0 boulder / column, 1 escarpment, 2 sea stack, 3 terrain slope.
+fn rock_surface(p: vec3f, n: vec3f, base: vec3f, ao_in: f32, wet_in: f32, kind: f32, dist: f32, gx: vec3f, gy: vec3f) -> Surface {
+    var bw = pow(abs(n), vec3f(6.0));
+    bw /= (bw.x + bw.y + bw.z);
+    let sg = select(vec3f(-1.0), vec3f(1.0), n >= vec3f(0.0));
+    // macro: whole-tile scale (3.2 m) + broad scale (11 m) of the scan
+    let near = tri_layer(0, p, bw, sg, 1.0 / 3.2, gx, gy);
+    let broad = tri_layer(0, p + vec3f(31.0, 7.0, 13.0), bw, sg, 1.0 / 11.0, gx, gy);
+    let l_near = luminance(near.alb) / ROCK_L0;
+    let l_broad = luminance(broad.alb) / ROCK_L0;
+    // macro variation layer: cool grey granite <-> warm weathered stone
+    let mv = fbm3(p * 0.045, 3);
+    let mv2 = vnoise3(p * 0.21);
+    let warm = vec3f(0.27, 0.235, 0.19);
+    let cool = vec3f(0.18, 0.19, 0.19);
+    var c = mix(cool, warm, smoothstep(0.35, 0.7, mv)) * (base / vec3f(0.30, 0.295, 0.28));
+    // keep a little of the scan's own hue
+    let hue = normalize(near.alb + 1e-4) / normalize(vec3f(0.124, 0.063, 0.034));
+    c *= mix(vec3f(1.0), clamp(hue, vec3f(0.6), vec3f(1.6)), 0.12);
+    c *= clamp(pow(l_near, 1.6), 0.15, 3.0) * clamp(mix(1.0, l_broad, 0.55), 0.45, 1.7) * (0.75 + 0.5 * mv2);
+    var dn = near.dn * 0.9 + broad.dn * 0.5;
+    var rough = mix(0.78, near.rough, 0.6);
+    var ao = ao_in * mix(1.0, near.ao, 0.8);
+    // sandstone strata on steep faces (escarpment / stacks / terrain)
+    let vert = 1.0 - abs(n.y);
+    if (kind > 0.5) {
+        let band = smoothstep(0.45, 0.7, fbm3(vec3f(p.x * 0.02, p.y * 0.12, p.z * 0.02), 3)) * vert;
+        if (band > 0.02) {
+            let ss = tri_layer(1, p, bw, sg, 1.0 / 6.5, gx, gy);
+            let ls = luminance(ss.alb) / ROCK_L1;
+            let sc = mix(vec3f(ls), ss.alb / ROCK_L1, 0.15) * mix(cool, warm, 0.45);
+            c = mix(c, sc * clamp(l_broad, 0.7, 1.3), band * 0.65);
+            dn = mix(dn, ss.dn * 1.2, band * 0.6);
+        }
+    }
+    // detail normal (0.9 m tile), fades out with distance
+    let dfade = 1.0 - smoothstep(25.0, 90.0, dist);
+    if (dfade > 0.01) {
+        let det = tri_layer(0, p + vec3f(5.0, 3.0, 11.0), bw, sg, 1.0 / 0.9, gx, gy);
+        dn += det.dn * 0.6 * dfade;
+        c *= mix(1.0, clamp(luminance(det.alb) / ROCK_L0, 0.6, 1.5), 0.3 * dfade);
+    }
+    var nn = normalize(n + dn * 1.35);
+    // wetness: falls spray / seeps (baked), the sea line, streaks down the face
+    let sea = (1.0 - smoothstep(0.2, 1.6, p.y + (mv2 - 0.5) * 0.6)) * step(-0.5, p.y);
+    let streak = smoothstep(0.55, 0.9, vnoise(vec2f(p.x * 0.55 + p.z * 0.45, p.y * 0.035)) * (0.7 + 0.6 * vnoise(vec2f(p.x * 0.08 + p.z * 0.06, 3.0)))) * vert * step(0.5, kind);
+    let wet = clamp(max(max(wet_in, sea), streak * 0.55), 0.0, 1.0);
+    // moss and soil on up-facing ledges (forest-ground scan, tinted)
+    let mn = fbm3(p * 0.18, 3);
+    var moss_amt = 0.85;
+    if (kind > 2.5) { moss_amt = 0.5; }
+    var moss = smoothstep(0.35, 0.75, nn.y + (mn - 0.5) * 0.55) * smoothstep(0.15, 0.8, n.y + 0.35) * moss_amt;
+    // humid escarpment: moss and fern mats also creep over the steep faces
+    if (kind > 0.5 && kind < 2.5) {
+        let patchm = smoothstep(0.5, 0.72, fbm3(p * vec3f(0.07, 0.035, 0.07) + 9.0, 4) + (mn - 0.5) * 0.3);
+        moss = max(moss, patchm * smoothstep(-0.5, 0.2, n.y) * 0.8);
+    }
+    moss *= (1.0 - 0.6 * smoothstep(0.5, 1.0, wet_in)) * step(0.4, p.y);
+    if (moss > 0.01) {
+        let fg = tri_layer(2, p, bw, sg, 1.0 / 2.2, gx, gy);
+        let fl = luminance(fg.alb) / ROCK_L2;
+        var mc = mix(vec3f(0.055, 0.085, 0.025), vec3f(0.16, 0.18, 0.06), smoothstep(0.3, 0.75, mn)) * clamp(fl, 0.5, 1.6);
+        mc = mix(mc, fg.alb * 0.55, 0.25);
+        c = mix(c, mc, moss);
+        nn = normalize(mix(nn, normalize(n + fg.dn * 0.6), moss * 0.7));
+        rough = mix(rough, 0.95, moss);
+    }
+    // pale lichen crust on dry rock
+    let lich = smoothstep(0.68, 0.8, vnoise3(p * 0.9 + 3.0)) * smoothstep(0.55, 0.75, mv2) * (1.0 - wet) * (1.0 - moss);
+    c = mix(c, vec3f(0.42, 0.42, 0.34), lich * 0.35);
+    // wet rock: darker, glossier
+    c *= mix(1.0, 0.42, wet);
+    rough = mix(rough, 0.22, wet);
+    // overhang undersides and deep cavities
+    ao *= mix(1.0, 0.7, smoothstep(0.0, -0.7, n.y));
+    var s: Surface;
+    s.albedo = c;
+    s.n = nn;
+    s.rough = rough;
+    s.metal = 0.0;
+    s.ao = ao;
+    s.transl = 0.0;
+    s.emissive = vec3f(0.0);
+    s.spec = 0.5;
+    return s;
+}
+
 // ================================================================== terrain
 struct TOut {
     @builtin(position) pos: vec4f,
@@ -57,6 +205,8 @@ fn cobble(p: vec2f) -> vec3f {
 @fragment
 fn fs_terrain(i: TOut) -> @location(0) vec4f {
     let p = i.world;
+    let gx = dpdx(p);
+    let gy = dpdy(p);
     let xz = p.xz;
     var n = terrain_n(xz);
     let v = normalize(g.cam_pos.xyz - p);
@@ -88,13 +238,9 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
     grass *= 0.85 + 0.3 * micro;
     let forest = mix(vec3f(0.06, 0.06, 0.03), vec3f(0.10, 0.08, 0.04), micro);
     let dirt = mix(vec3f(0.30, 0.21, 0.13), vec3f(0.40, 0.31, 0.20), micro);
-    // basalt with horizontal strata and columns
+    // sea-floor rock tint
     let strata = sin(p.y * 2.2 + fbm2(xz * 0.05, 2) * 6.0) * 0.5 + 0.5;
-    let cols = voronoi(vec2f(p.x + p.z, p.y * 0.08) * 0.7);
-    var rock = mix(vec3f(0.11, 0.10, 0.09), vec3f(0.24, 0.21, 0.18), strata * 0.5 + micro * 0.4);
-    rock *= 0.75 + 0.5 * smoothstep(0.0, 0.08, cols.y);
-    let moss = vec3f(0.07, 0.11, 0.03) * (0.8 + 0.4 * micro);
-    let lichen = vec3f(0.30, 0.30, 0.22);
+    let rock = mix(vec3f(0.11, 0.10, 0.09), vec3f(0.24, 0.21, 0.18), strata * 0.5 + micro * 0.4);
 
     var albedo: vec3f;
     var rough = 0.92;
@@ -121,22 +267,13 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
         albedo = mix(albedo, sand_c, beach);
         albedo = mix(albedo, wet_sand, wet * beach);
         if (wet * beach > 0.3) { rough = 0.35; }
-        // cliff rock, mossy where facing up
-        var rk = rock;
-        rk = mix(rk, moss, smoothstep(0.55, 0.85, n.y + 0.2 * micro) * 0.8);
-        rk = mix(rk, lichen, smoothstep(0.75, 0.95, micro) * 0.25);
-        // ferns and moss hanging on ledges of the cliff face, thinning out
-        // where the rock is sheer and dry
-        let ledge = smoothstep(0.55, 0.8, fbm2(vec2f(p.x * 0.09 + p.z * 0.05, p.y * 0.22), 4));
-        let drip = smoothstep(0.5, 0.9, vnoise(vec2f(p.x * 0.6 + p.z * 0.3, p.y * 0.05)));
-        rk = mix(rk, mix(moss * 1.3, vec3f(0.10, 0.16, 0.05), micro), max(ledge, drip * 0.6) * 0.85);
-        // wet streaks below the falls / seeps
-        rk *= 1.0 - 0.35 * smoothstep(0.6, 0.9, vnoise(vec2f(p.x * 0.4, p.y * 0.02)));
-        albedo = mix(albedo, rk, rocky);
-        if (rocky > 0.5) {
-            // strong strata/column normals on cliffs
-            let cn = vec3f(sin(p.x * 1.3 + p.z * 0.7) * 0.25, 0.0, cos(p.z * 1.1 - p.x * 0.5) * 0.25);
-            nn = normalize(n + (dn * 2.0 + cn * (0.5 + 0.5 * cols.y)) * dfade + vec3f(0.0, (strata - 0.5) * 0.3, 0.0));
+        // cliff rock: the photoscan rock surface on rocky slopes
+        if (rocky > 0.02) {
+            let rs = rock_surface(p, n, vec3f(0.30, 0.295, 0.28), 1.0, 0.0, 3.0, dist, gx, gy);
+            albedo = mix(albedo, rs.albedo, rocky);
+            nn = normalize(mix(nn, rs.n, rocky));
+            rough = mix(rough, rs.rough, rocky);
+            ao = mix(ao, rs.ao, rocky);
         }
         // painted paths
         let path = clamp(m.b, 0.0, 1.0);
@@ -246,6 +383,9 @@ fn transform(i: VIn) -> VOut {
     o.normal = normalize(nmat * i.normal);
     o.uv = i.uv;
     o.color = vec4f(i.color.rgb * i.tint.rgb, i.color.a);
+    if (i.mat == 13u && i.tint.w > 50.0) {
+        o.color.a = i.tint.w;
+    }
     o.mat = i.mat;
     o.aux = i.aux;
     o.ao = i.ao;
@@ -304,6 +444,8 @@ fn bricks(uv: vec2f, size: vec2f, offset: f32) -> vec4f {
 @fragment
 fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     let p = i.world;
+    let gx = dpdx(p);
+    let gy = dpdy(p);
     let v = normalize(g.cam_pos.xyz - p);
     var n = normalize(i.normal);
     if (!ff && i.mat != 9u) { n = -n; }
@@ -469,17 +611,15 @@ fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
             s.emissive = i.color.rgb;
             s.rough = 0.3;
         }
-        case 13u: { // rock
-            let tri = fbm3(p * 0.35, 4);
-            let fine = vnoise3(p * 3.0);
-            var c = base * (0.7 + 0.6 * tri) * (0.85 + 0.3 * fine);
-            let mossy = smoothstep(0.55, 0.85, n.y + (tri - 0.5) * 0.5) * step(0.3, p.y);
-            c = mix(c, vec3f(0.07, 0.11, 0.03) * (0.8 + 0.4 * fine), mossy * 0.85);
-            // wet / barnacle band near sea level
-            c = mix(c, c * 0.45, smoothstep(1.2, 0.0, p.y) * step(-0.5, p.y));
-            s.albedo = c;
-            s.n = normalize(n + (vec3f(vnoise3(p * 1.7), vnoise3(p * 1.7 + 5.0), vnoise3(p * 1.7 + 9.0)) - 0.5) * 0.5);
-            s.rough = 0.85;
+        case 13u: { // rock (photoscan triplanar)
+            // colour alpha: < 2 = dryness baked by the generator; > 50 = an
+            // instance's water level + 100 (wet band at and below it)
+            var wet = 1.0 - clamp(i.color.a, 0.0, 1.0);
+            if (i.color.a > 50.0) {
+                let lvl = i.color.a - 100.0;
+                wet = 1.0 - smoothstep(lvl + 0.15, lvl + 1.3 + vnoise(p.xz * 2.0) * 0.4, p.y);
+            }
+            s = rock_surface(p, n, base, i.ao, wet, i.aux, dist, gx, gy);
         }
         case 14u: { // skin (fish, sharks, rays)
             let top = smoothstep(-0.3, 0.6, n.y);

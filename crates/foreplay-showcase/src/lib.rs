@@ -5,6 +5,7 @@
 //! streets radiating from its plaza, a timber harbour with radial piers,
 //! a basalt escarpment with triple falls, and an underwater glass tunnel ring.
 
+pub mod cliff;
 pub mod falls_fx;
 pub mod layout;
 pub mod mesh;
@@ -15,5 +16,6 @@ pub mod marine;
 pub mod town;
 pub mod vegetation;
 pub mod render;
+pub mod rocktex;
 pub mod scene;
 pub mod views;
