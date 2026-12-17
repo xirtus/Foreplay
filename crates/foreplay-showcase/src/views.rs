@@ -49,14 +49,22 @@ pub fn all(lay: &Layout) -> Vec<View> {
     let inward = Vec3::new(-(tp.x - lay.tunnel.center.x), 0.0, -(tp.z - lay.tunnel.center.y)).normalize();
     out.push(v("08_lagoon_glass", tp + tt * 13.0 - inward * 3.0 + Vec3::new(0.0, 6.5, 0.0), tp - tt * 14.0 + Vec3::new(0.0, -6.5, 0.0), 72.0, tp, 140.0));
     out.push(v("08b_lagoon_shore", tp + inward * 120.0 + Vec3::new(0.0, 22.0, 0.0), tp - inward * 20.0 + Vec3::new(0.0, -6.0, 0.0), 65.0, tp + inward * 60.0, 200.0));
-    // 9. inside the tunnel (concept 04)
-    let ti = lay.tunnel.point(2.5);
-    let tdir = lay.tunnel.tangent(2.5);
-    out.push(v("09_tunnel_inside", ti + Vec3::new(0.0, -0.6, 0.0), ti + tdir * 40.0 + Vec3::new(0.0, -0.4, 0.0), 75.0, ti, 120.0));
+    // 9. inside the tunnel (concept 04): walkway eye height, looking along the
+    // ring at the south-west dome junction ~60 m ahead
+    let t9 = crate::marine::VIEW_TUNNEL_T;
+    let ti = lay.tunnel.point(t9);
+    let dome9 = lay.tunnel.point(2.35);
+    let tdir = -lay.tunnel.tangent(t9);
+    let aim = (dome9 - ti).normalize() * 0.35 + tdir * 0.65;
+    out.push(v("09_tunnel_inside", ti + Vec3::new(0.0, -0.55, 0.0), ti + aim * 40.0 + Vec3::new(0.0, 0.9, 0.0), 78.0, ti, 120.0));
+    // 9b. closer to the junction: the tube opening into the dome
+    let tj = lay.tunnel.point(2.4003);
+    let tjd = -lay.tunnel.tangent(2.4003);
+    out.push(v("09b_tunnel_junction", tj + Vec3::new(0.0, -0.45, 0.0), tj + tjd * 40.0 + Vec3::new(0.0, 0.6, 0.0), 74.0, tj, 120.0));
     // 10. underwater outside view of a dome
     if let Some(d) = lay.tunnel.domes.first() {
         let dd = Vec3::new(d.x - lay.tunnel.center.x, 0.0, d.z - lay.tunnel.center.y).normalize();
-        out.push(v("10_dome_underwater", *d + dd * 34.0 + Vec3::new(0.0, 9.0, 0.0), *d + Vec3::new(0.0, 7.0, 0.0), 65.0, *d, 120.0));
+        out.push(v("10_dome_underwater", *d + dd * 34.0 + Vec3::new(0.0, 7.5, 0.0), *d + Vec3::new(0.0, 4.0, 0.0), 65.0, *d, 120.0));
     }
     // 11. east switchbacks from the air
     out.push(v("11_switchbacks", Vec3::new(640.0, 150.0, 140.0), Vec3::new(400.0, 25.0, -40.0), 50.0, Vec3::new(400.0, 25.0, -40.0), 240.0));
