@@ -285,9 +285,9 @@ fn grass_tone(xz: vec2f) -> vec3f {
     let m2 = fbm2(xz * 0.047 + 3.0, 3);
     let m3 = vnoise(xz * 0.19);
     let m4 = fbm2(xz * 0.13 + 11.0, 2);
-    let lush = vec3f(0.074, 0.104, 0.042);
-    let mid = vec3f(0.108, 0.124, 0.056);
-    let dry = vec3f(0.170, 0.152, 0.088);
+    let lush = vec3f(0.084, 0.128, 0.046);
+    let mid = vec3f(0.122, 0.148, 0.062);
+    let dry = vec3f(0.185, 0.168, 0.094);
     var c = mix(lush, mid, smoothstep(0.25, 0.75, m1));
     c = mix(c, dry, smoothstep(0.55, 0.85, m2) * 0.8);
     // clump-scale mottling: darker thick patches, paler thin ones
@@ -458,10 +458,11 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
         rough = mix(0.97, gm.rough, 0.3);
         spec = mix(0.25, 0.5, bb);
         if (wet * bb > 0.3) { rough = mix(rough, 0.3, wet); spec = 0.6; }
-        // canopy-like retro-reflection of grass / litter: bend the shading normal
-        // toward the viewer, which also kills the grazing Fresnel sheen
+        // a sward is a volume of blades, not a sheet: bend the shading normal
+        // toward the viewer and the sky (kills the grazing Fresnel sheen of a
+        // smooth surface; blades on a shaded bank still see the sky dome)
         let veg = (1.0 - bb * wet) * (1.0 - rocky);
-        nn = normalize(nn + v * 0.3 * veg);
+        nn = normalize(nn + normalize(v + vec3f(0.0, 1.0, 0.0)) * 0.3 * veg);
         // cliff rock: the photoscan rock surface on rocky slopes
         if (rocky > 0.02) {
             let rs = rock_surface(p, n, vec3f(0.30, 0.295, 0.28), 1.0, 0.0, 3.0, dist, gx, gy);
@@ -918,11 +919,12 @@ fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
             // leaf-scale normal flicker from the painted texture
             let fl = vec3f(t.g - t.r, t.r + t.g - 0.3, t.b - t.g) * 2.0 + (hash22(floor(p.xz * 4.0) + floor(p.y * 4.0)).xyx - 0.5) * 0.6;
             s.n = normalize(n + fl * 0.2);
-            s.rough = 0.72;
-            s.spec = 0.2;
+            // waxy but matte at canopy scale: a dark crown must not mirror the sky
+            s.rough = 0.8;
+            s.spec = 0.1;
             s.transl = 0.9;
             // crown self-occlusion: deep interior leaves get little skylight
-            s.ao = mix(0.18, 1.0, pow(clamp(i.ao, 0.0, 1.0), 1.4));
+            s.ao = mix(0.3, 1.0, pow(clamp(i.ao, 0.0, 1.0), 1.2));
             if (p.y < -0.3) { s.transl = 0.4; }
         }
         case 24u: { // camera-local groundcover (grass, plants, litter, pebbles)
@@ -1075,7 +1077,7 @@ fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
         let l = sun_dir();
         let fwd = pow(clamp(dot(-v, l), 0.0, 1.0), 4.0);
         let thru = clamp(-dot(s.n, l), 0.0, 1.0) * 0.35 + fwd * 0.9;
-        col += s.albedo * vec3f(1.05, 1.15, 0.45) * sun_radiance() * sh * thru * s.ao * 0.35;
+        col += s.albedo * vec3f(1.05, 1.15, 0.45) * sun_radiance() * sh * thru * s.ao * 0.5;
     }
     if (p.y < 0.0 && i.mat != 11u) {
         // underwater objects get caustics too

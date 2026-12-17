@@ -3244,6 +3244,7 @@ pub fn build(lay: &Layout) -> Content {
     }
 
     // camera-local groundcover: one identity instance each, placed on the GPU
+    // (GC_OFF=1 drops it, for A/B timing like FALLS_LEGACY)
     for (name, mesh) in groundcover_patches().into_iter().filter(|_| std::env::var("GC_OFF").is_err()) {
         sets.proto(name, mesh, false);
         sets.push(name, inst(Vec3::ZERO, 0.0, Vec3::ONE, Vec2::ZERO, [1.0; 3], 0.0));
