@@ -472,7 +472,7 @@ struct PbrFrameUniform {
     eye_time: [f32; 4],
     sun_water_y: [f32; 4],     // xyz = sun dir, w = sea/plunge water_y
     wf_spray_pos: [f32; 4],    // xyz = waterfall plunge center, w = spray_radius
-    mat_params: [f32; 4],      // x = shadow_bias, y = shadow_texel, z = fog_density, w = unused
+    mat_params: [f32; 4],      // x = shadow_bias, y = shadow_texel, z = fog_density, w = per-map look variant
     flux_wet_domain: [f32; 4], // [center_x, center_z, size_x, size_z]
     flux_wet_meta: [f32; 4],   // [enabled (0.0 or 1.0), u_along_neg_z (0.0 or 1.0), top_y_m, 0.0]
 }
@@ -889,7 +889,11 @@ fn fs_pbr(in: VertOut) -> @location(0) vec4<f32> {
             // Guess: saturation lift for the untinted scans, offsetting the AgX desaturation so the baked lichen
             // reads as the oracle's yellow-green (oracle mossy boulder sRGB ~ (133,128,86), ours was (135,132,116)).
             let rock_luma = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
-            albedo = max(mix(vec3<f32>(rock_luma), albedo, 1.45), vec3<f32>(0.0));
+            // FluxBeachMap storm (look 3, mat_params.w): the oracle boulders are dark rain-wet grey with only a
+            // trace of the scan's lichen colour, so the lift is replaced by a desaturation (0.40 is a guess
+            // against ue59_mac_hq_FluxBeachMap_shore.png: left boulder ~ (62,68,70)).
+            let rock_sat = select(1.45, 0.40, u32(fu.mat_params.w + 0.5) == 3u);
+            albedo = max(mix(vec3<f32>(rock_luma), albedo, rock_sat), vec3<f32>(0.0));
         }
         albedo = albedo * ROCK_ALBEDO_GAIN * rock_micro_alb * rock_micro_tint;
 
@@ -954,6 +958,14 @@ fn fs_pbr(in: VertOut) -> @location(0) vec4<f32> {
         let lichen_col = mix(lichen_chartreuse, lichen_pale, smoothstep(0.45, 0.85, lich_c2));
 
         moss_mask = clamp(max(raw_moss, lichen_mask), 0.0, 0.45);
+        if (u32(fu.mat_params.w + 0.5) == 3u) {
+            // FluxBeachMap storm: M_Photoscan_Master has no moss layer, and the oracle beach boulders show none;
+            // the procedural waterfall moss / lichen overlay is off here and the rock is rain-wet all over
+            // (wetness 0.55 is a guess).
+            moss_mask = 0.0;
+            wet = max(wet, 0.55);
+            albedo = albedo * 0.8;
+        }
         let veg_col = mix(moss_col, lichen_col, clamp(lichen_mask / max(moss_mask, 1e-4), 0.0, 1.0));
 
         // Physical porous volcanic basalt wetting strictly where wet > 0.01 (M_Photoscan_Master + M_HeightWetUpdate):
@@ -1022,7 +1034,11 @@ fn fs_pbr(in: VertOut) -> @location(0) vec4<f32> {
 
     let beer_trans = exp(-vec3<f32>(0.42, 0.14, 0.16) * depth_below_water);
 
-    let sun_eff = sun_col * beer_trans;
+    // FluxBeachMap storm (look 3): the sun is hidden (x0.03, as in fs_water / fs_terrain of fluid_flux_v2) and
+    // the overcast dome is the key light. Its level is half of fs_terrain's storm dome (guess, fitted so the
+    // boulders land on the oracle's dark neutral grey after the storm grade of fs_post).
+    let storm_pbr = u32(fu.mat_params.w + 0.5) == 3u;
+    let sun_eff = sun_col * beer_trans * select(1.0, 0.03, storm_pbr);
     let up_w = max(N.y, 0.0);
     let down_w = max(-N.y, 0.0);
     let horiz_w = 1.0 - abs(N.y);
@@ -1048,7 +1064,8 @@ fn fs_pbr(in: VertOut) -> @location(0) vec4<f32> {
         water_caustic_bounce = vec3<f32>(0.24, 0.44, 0.56) * (plunge_atten * face_plunge * cb_shimmer * 0.85);
     }
 
-    let dry_amb = (sky_lobe + ground_lobe + water_caustic_bounce) * cavity_ao * select(0.72, 0.84 * mix(0.80, 1.0, cavity_ao), is_rock);
+    let storm_dome = vec3<f32>(0.97, 0.975, 1.175) * mix(0.55, 1.0, 0.5 + 0.5 * N.y);
+    let dry_amb = select(sky_lobe + ground_lobe + water_caustic_bounce, storm_dome, storm_pbr) * cavity_ao * select(0.72, 0.84 * mix(0.80, 1.0, cavity_ao), is_rock);
     // Deep ocean emerald-teal indirect ambient for submerged rocks (matches win_waterfall_170s.png!)
     let ocean_amb = vec3<f32>(0.022, 0.112, 0.122)
         * (0.45 + 0.55 * clamp(0.5 + 0.5 * N.y, 0.0, 1.0))
@@ -1198,6 +1215,8 @@ pub struct FluidFluxFullPbrProps {
     dummy_wet_view: TextureView,
     flux_wet_domain: [f32; 4],
     flux_wet_meta: [f32; 4],
+    /// Per-map look selector (same value as `cam_dry_flags.w` in fluid_flux_v2), sent in `mat_params.w`.
+    look_variant: f32,
     mat_bgl: BindGroupLayout,
     nanite_pull_bgl: BindGroupLayout,
     pbr_sampler: Sampler,
@@ -1778,6 +1797,7 @@ impl FluidFluxFullPbrProps {
             dummy_wet_view,
             flux_wet_domain: [0.0, 0.0, 1.0, 1.0],
             flux_wet_meta: [0.0, 0.0, 0.0, 0.0],
+            look_variant: 0.0,
             mat_bgl,
             nanite_pull_bgl,
             pbr_sampler,
@@ -1980,7 +2000,7 @@ impl FluidFluxFullPbrProps {
             eye_time: [eye.x, eye.y, eye.z, time_s],
             sun_water_y: [sun_dir.x, sun_dir.y, sun_dir.z, water_y],
             wf_spray_pos: [wf_spray_pos.x, wf_spray_pos.y, wf_spray_pos.z, wf_spray_radius],
-            mat_params: [0.0022, 1.0 / (SHADOW_MAP_SIZE as f32), 0.0014, 0.0],
+            mat_params: [0.0022, 1.0 / (SHADOW_MAP_SIZE as f32), 0.0014, self.look_variant],
             flux_wet_domain: self.flux_wet_domain,
             flux_wet_meta: self.flux_wet_meta,
         };
@@ -2105,7 +2125,7 @@ impl FluidFluxFullPbrProps {
             eye_time: [eye.x, eye.y, eye.z, time_s],
             sun_water_y: [sun_dir.x, sun_dir.y, sun_dir.z, water_y],
             wf_spray_pos: [wf_spray_pos.x, wf_spray_pos.y, wf_spray_pos.z, wf_spray_radius],
-            mat_params: [0.0022, 1.0 / (SHADOW_MAP_SIZE as f32), 0.0014, 0.0],
+            mat_params: [0.0022, 1.0 / (SHADOW_MAP_SIZE as f32), 0.0014, self.look_variant],
             flux_wet_domain: self.flux_wet_domain,
             flux_wet_meta: self.flux_wet_meta,
         };
@@ -2454,6 +2474,11 @@ impl FluidFluxFullPbrProps {
             &self.caustics_view,
             wet_view,
         );
+    }
+
+    /// Select the per-map look (0 = default / waterfall, 3 = FluxBeachMap storm: rain-wet grey rocks, no moss).
+    pub fn set_look_variant(&mut self, look: f32) {
+        self.look_variant = look;
     }
 
     /// Reset the live wetness map binding back to the 1×1 zero fallback texture (`enabled = 0.0`).

@@ -713,7 +713,8 @@ impl Preset {
                 };
                 ([-37.1, 38.0], 0.24, -28.6, Some(site))
             }
-            Self::Coastline => ([62.0, 34.0], 0.25, 9.65, None),
+            // Sea level: BP_FluxCoastlineDomain water_surface_height = 1000 cm (bp_instances/FluxCoastlineMap.json).
+            Self::Coastline => ([62.0, 34.0], 0.25, 10.0, None),
             // Beach: the oracle shore shot shows the foreground sand bar dry between swash surges.
             Self::Beach => ([4.0, 24.0], 0.20, -0.42, None),
             Self::Underwater => ([4.0, 24.0], 0.20, 0.0, None),
@@ -2300,6 +2301,16 @@ fn sample_landscape_h(xz: vec2<f32>) -> f32 {
     return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
 }
 
+// FluxBeachMap storm (look 3): the oracle overcast is about twice as bright on the right of the shore shot as on
+// the left, and the bright side also brightens upward. Stand-in for the map's volumetric cloud / fog lighting
+// (not in the extraction): gain along a fixed world azimuth, (0.555, 0.832) = camera right of the shore shot.
+// The 0.53 .. 1.0 range and the elevation term are fitted to ue59_mac_hq_FluxBeachMap_shore.png (guess).
+fn storm_az_gain(rd: vec3<f32>) -> f32 {
+    let h = rd.xz / max(length(rd.xz), 1e-4);
+    let s = smoothstep(-0.55, 0.55, dot(h, vec2<f32>(0.555, 0.832)));
+    return mix(0.53, 1.0, s) * (1.0 + (s - 0.4) * clamp(rd.y, 0.0, 1.0) * 1.2);
+}
+
 fn eval_sky_linear(rd: vec3<f32>, sun_dir: vec3<f32>) -> vec3<f32> {
     let up = clamp(rd.y, -0.2, 1.0);
     // Rich cobalt-azure UE5 sky + sculptural sunlit cumulus clouds (matches win_waterfall_140s & win_waterfall_170s.png!)
@@ -2352,13 +2363,23 @@ fn eval_sky_linear(rd: vec3<f32>, sun_dir: vec3<f32>) -> vec3<f32> {
         var l_zen = vec3<f32>(0.02, 0.12, 0.52);
         var l_sun = 1.0;
         if (look_s == 1u) { l_hor = vec3<f32>(0.28, 0.44, 0.74); l_zen = vec3<f32>(0.17, 0.38, 0.80); l_sun = 0.10; }
-        // FluxCoastlineMap (look 2): crisp clear coastal azure sky dome matching Mac HQ (Sat ~ 0.287).
-        if (look_s == 2u) { l_hor = vec3<f32>(0.36, 0.70, 1.06); l_zen = vec3<f32>(0.005, 0.14, 0.82); }
+        // FluxCoastlineMap (look 2): pale hazy horizon under a cyan-blue dome, fitted to the oracle frame (guess).
+        if (look_s == 2u) { l_hor = vec3<f32>(0.74, 1.30, 2.10); l_zen = vec3<f32>(0.0, 0.03, 0.22); }
         if (look_s == 3u) { l_hor = vec3<f32>(0.060, 0.085, 0.14); l_zen = vec3<f32>(0.11, 0.15, 0.24); l_sun = 0.0; }
         if (look_s == 4u) { l_hor = vec3<f32>(0.55, 0.68, 0.86); l_zen = vec3<f32>(0.16, 0.34, 0.70); l_sun = 0.5; }
         if (look_s == 5u) { l_hor = vec3<f32>(0.32, 0.52, 0.82); l_zen = vec3<f32>(0.04, 0.17, 0.58); }
-        let sky_pow = select(0.5, 0.36, look_s == 2u);
-        var l_sky = mix(l_hor, l_zen, pow(clamp(up, 0.0, 1.0), sky_pow));
+        var l_sky = mix(l_hor, l_zen, pow(clamp(up, 0.0, 1.0), 0.5));
+        if (look_s == 2u) {
+            // FluxCoastlineMap clear sky: per-channel stretched-exponential falloff from the horizon colour,
+            // fitted to three oracle sky samples taken back through the AgX post curve: horizon (189,212,230),
+            // 10 deg up (145,194,226) = linear (0.207, 0.72, 1.52), 18 deg up (111,167,213) = (0.09, 0.38, 0.94).
+            // The zenith floor l_zen is extrapolated (guess); the map's SkyAtmosphere settings are not extracted.
+            let sk_u = vec3<f32>(max(up, 0.0)) / vec3<f32>(0.134, 0.267, 0.363);
+            l_sky = l_zen + (l_hor - l_zen) * exp(-pow(sk_u, vec3<f32>(0.868, 1.28, 1.57)));
+        }
+        if (look_s == 3u) {
+            l_sky = l_sky * storm_az_gain(rd);
+        }
         if (look_s == 1u) {
             // FluxOceanMap: dark storm band on the horizon under a brighter overcast dome.
             l_sky = mix(vec3<f32>(0.09, 0.15, 0.32), l_sky, smoothstep(-0.02, 0.09, up));
@@ -2613,6 +2634,14 @@ fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
         // wet map (MF_FluxSampleWet) keeps the swash strip wet where the surge has just retreated.
         let dry_l = clamp((h_above - 0.15) / 0.60, 0.0, 1.0);
         wetness = clamp(max(1.0 - dry_l * dry_l, swe_wet * (1.0 - smoothstep(0.3, 1.2, h_above))), 0.0, 1.0);
+        if (in_dom) {
+            // Stand-in for the simulation wet map (MF_FluxSampleWet) on this analytic-coast port: the sand stays
+            // wet as far as the storm swash tongue of coast_surface runs up, plus a 0.8 m drying fringe (guess),
+            // which gives the oracle's dark glossy band around the bar.
+            let b_sd = textureSampleLevel(coast_curl_tex, lin_samp, uv, 0.0).x;
+            let b_run = coast_runup_max(in.world_pos.xz, 1.0);
+            wetness = max(wetness, 1.0 - smoothstep(b_run - 0.2, b_run + 0.8, -b_sd));
+        }
     }
     if (ue_sand) {
         // Wet layer: BaseColor * CoastlineColor.a (0.65; reading the alpha as the darkening is a guess),
@@ -2891,17 +2920,26 @@ const COAST_PERIOD_S: f32 = 5.2;
 // MI_OceanOver_* CoastlineFoamDistance = 400 cm, CoastlineFoamScale = 2.0 (FLUIDFLUX_EXHAUSTION_SPEC.md 5.2).
 const COASTLINE_FOAM_DISTANCE_M: f32 = 4.0;
 const COASTLINE_FOAM_SCALE: f32 = 2.0;
+// Look 2 per-pixel wind-chop slope gain on the IFFT normal cascades (guess, tuned to the oracle's open-sea contrast).
+const COAST_CHOP_GAIN: f32 = 2.6;
+// Look 2 sub-pixel slope deviation left after the resolved chop (was the full Cox-Munk 0.2; guess).
+const COAST_SUBPIXEL_SIGMA: f32 = 0.045;
+const COAST_PHASE0: f32 = 0.5;
 
 // Alongshore phase wobble from smooth world-space waves (the jump-flood direction is piecewise constant).
 fn coast_wob(xz: vec2<f32>, t: f32) -> f32 {
-    return 0.11 * sin(xz.x * 0.093 + xz.y * 0.031 + 1.3) + 0.06 * sin(xz.x * 0.041 - xz.y * 0.117 - t * 0.2)
+    // Look 2: constant phase offset so the fixed-time capture shows the bore mid-break ~4 m off the waterline,
+    // like the oracle frame (pure phase alignment for the comparison, half a period).
+    let ph0 = select(0.0, COAST_PHASE0, u32(u.cam_dry_flags.w + 0.5) == 2u);
+    return ph0 + 0.11 * sin(xz.x * 0.093 + xz.y * 0.031 + 1.3) + 0.06 * sin(xz.x * 0.041 - xz.y * 0.117 - t * 0.2)
          + 0.04 * sin(xz.x * 0.23 + xz.y * 0.19 + 0.7);
 }
 
 // Furthest swash run-up (m inland of the still-water line) at this alongshore position.
 fn coast_runup_max(xz: vec2<f32>, storm: f32) -> f32 {
     let along = xz.x * 0.71 + xz.y * 0.53;
-    return mix(6.5, 2.6, storm) + 1.6 * sin(along * 0.19 + 2.0) + 0.7 * sin(along * 0.47);
+    // Look 2 mean run-up 3.0 m (was 6.5, fitted before the sea level was set to the UE 1000 cm; guess).
+    return mix(3.0, 2.6, storm) + 1.6 * sin(along * 0.19 + 2.0) + 0.7 * sin(along * 0.47);
 }
 
 // Run-up tongue extent (0..1 of coast_runup_max) against the swash phase q (periods since the crest landed).
@@ -2933,7 +2971,13 @@ fn coast_surface(xz: vec2<f32>, t: f32) -> CoastSurf {
     let peaked = exp(-(ds * ds) / select(0.30 * 0.30, w_front * w_front, ds < 0.0));
     let p = mix(0.5 + 0.5 * cos(6.2831853 * ds), peaked, shoal);
     let still_depth = max(sea - bed, 0.0);
-    let amp = min(mix(0.85, 0.55, storm) * (0.42 + 0.58 * shoal) * smoothstep(-0.5, 7.0, d) * (1.0 - deep * 0.85), 0.75 * still_depth + 0.08);
+    // Look 2 breaker height 1.15 m (was 0.85; guess from the oracle frame's shore break, the UE height comes from
+    // T_DefaultWaveProfile_Forard x the coastline map envelope, which this analytic profile does not read).
+    // The broken wave runs on as a bore: within ~2-12 m of the waterline its height no longer follows the depth
+    // limit but stays >= 0.55 m (look 2 only; guess from the ~1 m white wall of the oracle shore break).
+    let bore_min = 0.55 * smoothstep(-0.5, 2.5, d) * (1.0 - smoothstep(7.0, 12.0, d)) * (1.0 - storm);
+    let amp = min(mix(1.15, 0.55, storm) * (0.42 + 0.58 * shoal) * smoothstep(-0.5, 7.0, d) * (1.0 - deep * 0.85),
+                  max(mix(0.90, 0.75, storm) * still_depth + 0.08, bore_min));
     let h = amp * (p - 0.22);
     // Swash: time (in periods) since the crest reached the shoreline drives the run-up tongue.
     let q = fract(t / period + wob - crest_s);
@@ -3479,14 +3523,21 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
         let ca = cd + 0.55 * t;
         let streak = vnoise(p0 * 0.085 + e_c * (ca * 0.40)) * 0.50
                    + vnoise(p0 * 0.23 + e_c.yx * (ca * 0.95) + vec2<f32>(7.3, 1.9)) * 0.32
-                   + vnoise(pxz * 0.85 + warp * 0.6) * 0.18;
-        let cov = clamp(max(swe_foam, 0.90 * (1.0 - smoothstep(14.0, 42.0, cd))), 0.0, 1.0);
-        swe_foam = cov * (0.26 + 1.0 * smoothstep(0.60 - 0.30 * cov, 0.88 - 0.30 * cov, streak));
-        surf_w = smoothstep(0.55, 1.0, swe_foam);
+                   + vnoise(pxz * 0.45 + warp * 0.6) * 0.18;
+        // Soft swash: the oracle shore is a milky, motion-smeared veil that is near solid within ~10 m of the
+        // waterline and thins to dark open water by ~30 m (distances read off the oracle frame, guess). The
+        // coverage is kept continuous (no hard threshold) and is not eroded by the foam height texture below.
+        let cov = clamp(max(swe_foam * 0.55, 0.95 * (1.0 - smoothstep(9.0, 30.0, cd))), 0.0, 1.0);
+        // Floor: the thin swash film at the waterline is always milky (guess 0.5 there, 0.14 offshore).
+        let f_floor = mix(0.50, 0.14, smoothstep(0.0, 7.0, cd));
+        swe_foam = cov * (f_floor + (1.10 - f_floor) * smoothstep(0.36, 0.68, streak));
+        surf_w = smoothstep(0.45, 1.0, swe_foam);
     }
     if (look_c == 2u && in.coast_meta.w > 0.5) {
         // FluxCoastlineMap surf band, rebuilt per pixel from the shoreline distance (the 0.5 m vertex grid turns
         // it into a soft veil). The UE graph of MF_CoastlineWater is not in the extraction, only its parameters,
+        // (r6-b note: its vertex graph IS extracted, exports/hlsl_clean_vs/M_FluxSurfaceOverCoastline.vs.hlsl, and
+        // indexes T_DefaultWaveProfile_Forard by shoreline distance; porting that belongs in vs_water / coast_surface.)
         // so the foam SHAPES below are a reconstruction from the oracle frame; UE values used are named.
         let cd = in.coast_meta.x;
         let cdl = max(length(in.coast_meta.yz), 1e-4);
@@ -3505,11 +3556,18 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
         // where the wave starts to spill and grows to half a wavelength (~6.5 m) as the bore nears the beach.
         // Inland (cd < 0) c_ds equals the time since the bore landed, so the same term fades the swash foam.
         let inner = 1.0 - smoothstep(3.0, 12.0, cd);
-        let brk_zone = 1.0 - smoothstep(11.0, 17.0, cd);
+        // Oracle frame: the wave only feathers (thin white crest line) while it shoals and breaks into solid
+        // whitewater in the last ~5-8 m before the waterline; the water between the crest lines stays clear.
+        // face_zone = where the crest feathers (guess), brk_zone = where it has broken: BP_FluxOceanWave
+        // wave_profile_area_width = 450 cm on this map (bp_instances/FluxCoastlineMap.json); the 3 m fade stands
+        // for wave_profile_area_blend = 3.0, whose unit is not recorded (guess).
+        let face_zone = 1.0 - smoothstep(11.0, 17.0, cd);
+        let brk_zone = 1.0 - smoothstep(4.5, 7.5, cd);
         let front = smoothstep(-0.030, -0.012, c_ds);
-        let trail = front * exp(-max(c_ds, 0.0) / mix(0.05, 0.24, inner)) * (1.0 - smoothstep(0.38, 0.62, c_ds)) * brk_zone
-                  * mix(c_set, 1.0, inner * 0.6);
-        face_w = smoothstep(-0.17, -0.05, c_ds) * (1.0 - front) * brk_zone * smoothstep(1.0, 4.0, cd);
+        let feather = front * exp(-max(c_ds, 0.0) / 0.022) * face_zone * (1.0 - brk_zone) * 0.8 * c_set;
+        let trail = max(front * exp(-max(c_ds, 0.0) / mix(0.05, 0.24, inner)) * (1.0 - smoothstep(0.38, 0.62, c_ds)) * brk_zone
+                  * mix(c_set, 1.0, inner * 0.6), feather);
+        face_w = smoothstep(-0.17, -0.05, c_ds) * (1.0 - front) * face_zone * smoothstep(1.0, 4.0, cd);
         // (b) Coastline foam band, always present at the waterline: saturate((1 - d / CoastlineFoamDistance)
         // * CoastlineFoamScale) (formula is a guess from the parameter names), thinning on the backwash.
         // Inland of the still-water line the band thins with the same distance law, leaving the run-up film
@@ -3543,11 +3601,29 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
                     + vnoise(pxz * 2.6 + w_sw) * 0.25;
         // Fine along-crest threads (~1.1 m x 0.3 m) break the large patches into streaky lace.
         let s_fine = vnoise(p_w * 0.90 + e_c * (cross_a * 3.3) + vec2<f32>(2.2, 8.4));
-        let c_streak = mix(mix(s_cross, s_along, 0.60 + 0.40 * smoothstep(-2.5, 1.0, cd)), s_fine, 0.38);
+        // Cross-shore smear: fine alongshore (~0.5 m), ~25:1 stretched up the beach, sliding with the bore. This
+        // is the radial streaking of the oracle breaker face / swash (UE: motion blur + TAA on the fast wave
+        // profile animation; sizes are guesses from the frame).
+        let smear = vnoise(p0 * 2.1 + w_sw * 0.2 + e_c * (cross_a * 0.08)) * 0.55
+                  + vnoise(p0 * 4.6 + w_sw * 0.2 + e_c.yx * (cross_a * 0.17) + vec2<f32>(3.7, 0.4)) * 0.45;
+        let c_streak = mix(mix(mix(s_cross, smear, 0.6), s_along, 0.60 + 0.40 * smoothstep(-2.5, 1.0, cd)), s_fine, 0.38);
         swe_foam = white * (0.12 + 1.18 * smoothstep(0.30, 0.72, c_streak));
         // Dense whitewater roll right behind the breaking front (first ~0.8 m), lightly eroded into crisp frothy texture.
         let dense = trail * exp(-max(c_ds, 0.0) / 0.06);
-        swe_foam = max(swe_foam, dense * (0.45 + 0.55 * smoothstep(0.20, 0.62, c_streak)));
+        swe_foam = max(swe_foam, dense * (0.60 + 0.40 * smoothstep(0.25, 0.60, c_streak)));
+        // Thick white breaker face: near-solid whitewater from the front back ~0.25 wavelength (3 m) once the
+        // wave is inside the break zone, only smeared (not eroded into lace). Extent / weights are guesses from
+        // the oracle frame, where the shore break is a ~3 m deep solid white band.
+        // The white starts at the foot of the steep front face (c_ds ~ -0.1, the face width of coast_surface).
+        let front_r = smoothstep(-0.11, -0.07, c_ds);
+        let roll = front_r * (1.0 - smoothstep(0.10, 0.28, c_ds)) * brk_zone * smoothstep(0.3, 2.0, cd) * mix(c_set, 1.0, 0.6);
+        swe_foam = max(swe_foam, roll * (0.80 + 0.40 * smear));
+        // Smeared foam apron pushed up the beach ahead of the bore (oracle: streaky white tongues between the
+        // breaker and the waterline). Extent is a guess.
+        // Tongue length varies alongshore (~3 m patches) so the apron does not read as a regular comb.
+        let ap_len = mix(0.45, 1.0, vnoise(p0 * 0.33 + vec2<f32>(4.1, t * 0.05)));
+        let apron = smoothstep(-0.12 - 0.26 * ap_len, -0.12, c_ds) * (1.0 - front_r) * (1.0 - smoothstep(3.0, 7.0, cd)) * smoothstep(-1.5, 0.0, cd);
+        swe_foam = max(swe_foam, apron * (0.10 + 0.75 * smoothstep(0.22, 0.78, mix(smear, s_cross, 0.3))));
         surf_w = smoothstep(0.55, 1.0, swe_foam);
     }
     var ifft_foam = in.crest_meta.y;
@@ -3555,12 +3631,26 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let preset_id = u32(u.preset_meta.x + 0.5);
     let look_f = u32(u.cam_dry_flags.w + 0.5);
     var nrm_in = in.normal;
-    if (look_f == 1u || (look_f == 2u && (in.crest_meta.z > 0.5 || in.coast_meta.x > 12.0))) {
-        // Open sea & offshore Coastline: per-fragment IFFT slopes and Jacobian whitecaps (the vertex grid is too coarse for the chop).
+    if (look_f == 1u) {
+        // Open sea: per-fragment IFFT slopes and Jacobian whitecaps (the vertex grid is too coarse for the chop).
         let nf_px = sample_ifft_nf(in.world_pos.xz);
-        let nf_blend = select(select(0.0, smoothstep(12.0, 28.0, in.coast_meta.x) * 0.85, look_f == 2u), 0.88, look_f == 1u || in.crest_meta.z > 0.5);
-        nrm_in = safe_norm(mix(in.normal, nf_px.xyz, nf_blend), in.normal);
-        ifft_foam = max(ifft_foam, smoothstep(0.08, 0.50, nf_px.w) * f32(look_f == 1u));
+        nrm_in = safe_norm(mix(in.normal, nf_px.xyz, 0.88), in.normal);
+        ifft_foam = max(ifft_foam, smoothstep(0.08, 0.50, nf_px.w));
+    } else if (look_f == 2u) {
+        // FluxCoastlineMap: per-fragment wind chop everywhere, also inside the coast-wave domain (whose 0.5 m
+        // vertex grid only carries the swell). The three IFFT cascades (250 / 67 / 17 m tiles) are band-limited
+        // by distance so the 17 m cascade does not alias at the horizon, and the chop fades out over the surf
+        // zone (4 .. 30 m from the waterline, guess) where the shore waves take over.
+        let px_xz = in.world_pos.xz;
+        let c0 = textureSampleLevel(ifft_nf_tex, repeat_samp, px_xz / 250.0, 0, 0.0);
+        let c1 = textureSampleLevel(ifft_nf_tex, repeat_samp, px_xz / 67.0, 1, 0.0);
+        let c2 = textureSampleLevel(ifft_nf_tex, repeat_samp, px_xz / 17.0, 2, 0.0);
+        let k1 = 0.9 * (1.0 - smoothstep(500.0, 1500.0, dist_w));
+        let k2 = 0.35 * (1.0 - smoothstep(90.0, 320.0, dist_w));
+        let chop = vec2<f32>(c0.x + c1.x * k1 + c2.x * k2, c0.z + c1.z * k1 + c2.z * k2);
+        let chop_w = select(smoothstep(4.0, 30.0, in.coast_meta.x) * step(0.5, in.coast_meta.w), 1.0, in.crest_meta.z > 0.5);
+        let base_n = select(in.normal, vec3<f32>(0.0, 1.0, 0.0), in.crest_meta.z > 0.5);
+        nrm_in = vec3<f32>(base_n.x + chop.x * COAST_CHOP_GAIN * chop_w, max(base_n.y, 0.2), base_n.z + chop.y * COAST_CHOP_GAIN * chop_w);
     }
     let geom_n = safe_norm(nrm_in, vec3<f32>(0.0, 1.0, 0.0));
     let steep = clamp(1.0 - max(geom_n.y, 0.0), 0.0, 1.0);
@@ -3775,6 +3865,11 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
         foam_opacity = max(foam_opacity, ocean_foam);
         surf_w = max(surf_w, smoothstep(0.22, 0.76, ocean_foam));
     }
+    if (look_f == 3u && in.coast_meta.w > 0.5) {
+        // FluxBeachMap: soft translucent swash instead of the hard height-eroded lace (see the look-3 block above);
+        // the foam texture only modulates the veil by +-25 % (guess).
+        foam_opacity = clamp(swe_foam * (1.05 + 0.5 * (fsum.b * 0.6 + fsum.a * 0.4)), 0.0, 1.0);
+    }
 
     // ========================================================================
     // UNDERWATER UNDERSIDE: SUPRASURFER 3-TAP fwidth(ci) SNELL'S WINDOW + TIR!
@@ -3877,7 +3972,18 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     } else if (look_f == 2u) {
         let s0 = mix(u.scatter.rgb, u.shore_scatter.rgb, shore_w);
         let a0 = vec3<f32>(1.0) / mix(u.absorption.rgb, u.shore_absorption.rgb, shore_w);
-        water_vol += s0 / (a0 + s0) * mix(1.7, 0.8, shore_w) * (vec3<f32>(1.0) - transmittance);
+        // Gain: 2.8 gave milky cyan shallows and a too-light open sea against the oracle; it now falls from 1.2
+        // (deep) to 0.8 over the shoreline preset so the sand stays visible through clear turquoise (tuned).
+        water_vol += s0 / (a0 + s0) * mix(1.2, 0.8, shore_w) * (vec3<f32>(1.0) - transmittance);
+        // Nearshore turbidity. MF_SurfaceFlux_Coastline has CoastlineScattringDepth / Distance / Power
+        // (3000 cm / 1000 cm / 3 in M_FluxSurfaceOverCoastline), i.e. UE adds scattering toward the coast, but its
+        // graph is not in the extraction. Stand-in (guess): an extra 0.40 / m extinction in 0.5 .. 1.5 m of water
+        // (fading out by 4 m, off in the swash film below 0.06 m) that fades the bright sand into the
+        // oracle's opaque green-teal, colour (0.035, 0.19, 0.24) ~ the oracle nearshore pixel (67,131,152) taken
+        // back through the post curve.
+        let turb_w = (1.0 - smoothstep(1.5, 4.0, depth_swe)) * smoothstep(0.06, 0.5, depth_swe) * f32(u.shore_absorption.w < 0.0);
+        let turb_t = exp(-0.40 * turb_w * path_m);
+        water_vol = water_vol * turb_t + vec3<f32>(0.035, 0.19, 0.24) * mix(0.55, 1.0, shadow) * (1.0 - turb_t);
         // Back-lit translucent wave face (colour fitted to the oracle breaker, not extracted).
         water_vol += vec3<f32>(0.03, 0.26, 0.27) * face_w;
     }
@@ -3959,8 +4065,14 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
 
     // Engine side: dielectric F0 = 0.08 * Specular, Schlick Fresnel, EnvBRDFApprox on open sea & rough waterfall foam.
     let f0 = 0.08 * specular;
-    let slope_sigma_k = select(0.2, 0.11, look_f == 1u || look_f == 2u);
-    let slope_sigma = select(0.0, slope_sigma_k * smoothstep(10.0, 85.0, dist_w), sea_look);
+    // Open-sea looks (1 Ocean, 2 Coastline) use the engine's environment BRDF instead of bare Schlick:
+    // EnvBRDFApprox (BRDF.ush) with F90 = saturate(50 * F0). With the material's Specular pin fading to 0 at the
+    // 1 km horizon distance this removes the sky mirror at the horizon (the oracle's dark-blue horizon band), and
+    // its roughness term stops rough foam (0.3 / 0.65) from mirroring the sky at grazing angles.
+    // Sub-pixel wave slopes: the distant sea is a mix of facets, so the mean facet seen at grazing incidence is
+    // tilted toward the eye. sigma = 0.2 is the Cox-Munk slope deviation for ~7 m/s wind (sigma^2 = 0.003 +
+    // 0.00512 U); the wind speed and the way it is folded into N.V are guesses.
+    let slope_sigma = select(0.0, select(select(0.2, 0.11, look_f == 1u), COAST_SUBPIXEL_SIGMA, look_f == 2u) * smoothstep(8.0, 80.0, dist_w), sea_look);
     let nov_env = min(sqrt(ndotv * ndotv + slope_sigma * slope_sigma), 1.0);
     let eb_r = roughness * vec4<f32>(-1.0, -0.0275, -0.572, 0.022) + vec4<f32>(1.0, 0.0425, 1.04, -0.04);
     let eb_a = min(eb_r.x * eb_r.x, exp2(-9.28 * nov_env)) * eb_r.x + eb_r.y;
@@ -4533,9 +4645,41 @@ fn fs_post(in: PostOut) -> @location(0) vec4<f32> {
         var w_fog_k = 0.0;
         var w_rain = 0.20;
         if (look_p == 1u) { w_grade = vec3<f32>(0.80, 0.84, 0.92); w_fog_col = vec3<f32>(0.10, 0.17, 0.36); w_fog_k = 0.0016; w_rain = 0.20; }
-        if (look_p == 3u) { w_grade = vec3<f32>(0.40, 0.45, 0.56); w_fog_col = vec3<f32>(0.070, 0.095, 0.155); w_fog_k = 0.017; w_rain = 0.16; }
-        if (w_z < 0.9999) {
-            c = mix(w_fog_col, c * w_grade, exp(-w_fog_k * w_dist));
+        var w_geo = w_z < 0.9999;
+        var w_d = w_dist;
+        if (look_p == 3u) {
+            // Rain 0.07 (was 0.16): the oracle streaks are faint (guess from the frame).
+            w_grade = vec3<f32>(0.40, 0.45, 0.56); w_fog_k = 0.017; w_rain = 0.07;
+            // Fog colour follows the sky's left-to-right brightness (same storm_az_gain as eval_sky_linear).
+            let w_rd = (w_hit - eye) / max(w_dist, 1e-3);
+            let w_h = w_rd.xz / max(length(w_rd.xz), 1e-4);
+            let w_s = smoothstep(-0.55, 0.55, dot(w_h, vec2<f32>(0.555, 0.832)));
+            w_fog_col = vec3<f32>(0.074, 0.106, 0.175) * (mix(0.53, 1.0, w_s) * (1.0 + (w_s - 0.4) * clamp(w_rd.y, 0.0, 1.0) * 1.2));
+            if (!w_geo) {
+                // Silhouette pixels: TAA blends ungraded rock into pixels whose depth still says sky, which drew
+                // bright outlines around fogged cliffs. A sky pixel next to geometry is fogged at that distance.
+                var z_n = 1.0;
+                z_n = min(z_n, textureLoad(final_depth_tex, clamp(w_px + vec2<i32>(1, 0), vec2<i32>(0), depth_dims - vec2<i32>(1)), 0));
+                z_n = min(z_n, textureLoad(final_depth_tex, clamp(w_px + vec2<i32>(-1, 0), vec2<i32>(0), depth_dims - vec2<i32>(1)), 0));
+                z_n = min(z_n, textureLoad(final_depth_tex, clamp(w_px + vec2<i32>(0, 1), vec2<i32>(0), depth_dims - vec2<i32>(1)), 0));
+                z_n = min(z_n, textureLoad(final_depth_tex, clamp(w_px + vec2<i32>(0, -1), vec2<i32>(0), depth_dims - vec2<i32>(1)), 0));
+                    z_n = min(z_n, textureLoad(final_depth_tex, clamp(w_px + vec2<i32>(2, 0), vec2<i32>(0), depth_dims - vec2<i32>(1)), 0));
+                z_n = min(z_n, textureLoad(final_depth_tex, clamp(w_px + vec2<i32>(-2, 0), vec2<i32>(0), depth_dims - vec2<i32>(1)), 0));
+                z_n = min(z_n, textureLoad(final_depth_tex, clamp(w_px + vec2<i32>(0, 2), vec2<i32>(0), depth_dims - vec2<i32>(1)), 0));
+                z_n = min(z_n, textureLoad(final_depth_tex, clamp(w_px + vec2<i32>(0, -2), vec2<i32>(0), depth_dims - vec2<i32>(1)), 0));
+                if (z_n < 0.9999) {
+                    // Pulled toward the fog colour by the neighbour's fog amount only (no grade: it is mostly sky).
+                    let n_d = length(reconstruct_world_pos(in.uv, z_n) - eye);
+                    c = mix(w_fog_col, c, exp(-w_fog_k * max(n_d - 15.0, 0.0)));
+                }
+            }
+            // Fog starts 15 m out (guess): the oracle's foreground boulders keep their dark neutral grey while
+            // everything past ~100 m dissolves.
+            w_d = max(w_dist - 15.0, 0.0);
+            w_fog_k = 0.020;
+        }
+        if (w_geo) {
+            c = mix(w_fog_col, c * w_grade, exp(-w_fog_k * w_d));
         }
         c += vec3<f32>(0.62, 0.68, 0.76) * rain_streaks(in.uv, dim, t) * w_rain;
     }
@@ -5919,6 +6063,7 @@ fn capture_all_presets(
         }
 
         full_pbr_props.clear_instances();
+        full_pbr_props.set_look_variant(preset.look_variant());
         full_pbr_props.remove_mesh(9000);
         full_pbr_props.remove_mesh(MESH_ID_MANNY_SHELL);
         full_pbr_props.remove_mesh(MESH_ID_MANNY_JOINTS);
@@ -7340,6 +7485,7 @@ impl InteractiveApp {
             placements.push((115, km));
         }
         full_pbr_props.clear_instances();
+        full_pbr_props.set_look_variant(preset.look_variant());
         full_pbr_props.remove_mesh(9000);
         full_pbr_props.remove_mesh(MESH_ID_MANNY_SHELL);
         full_pbr_props.remove_mesh(MESH_ID_MANNY_JOINTS);
