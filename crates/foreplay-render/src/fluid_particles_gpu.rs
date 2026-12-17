@@ -1316,7 +1316,7 @@ fn spawn_particle_at_emitter_cpu(
     let (base_size, color_alpha) = match kind {
         FluidParticleKind::WaterfallMist => (
             (emitter.size_life_bias[0] * (1.15 + 1.15 * u2)).clamp(0.42, 1.25),
-            [0.93, 0.96, 1.0, 0.34],
+            [0.91, 0.94, 0.98, 0.25],
         ),
         FluidParticleKind::PlungeSpray => (
             (emitter.size_life_bias[0] * 0.68 * (0.75 + 0.65 * u2)).max(0.08),
@@ -1707,7 +1707,7 @@ fn respawn_particle(idx: u32, old_seed: u32) -> FluidParticle {
     var col = vec4<f32>(0.95, 0.98, 1.0, 0.36);
     if (kind == KIND_MIST) {
         size_m = clamp(em.size_life_bias.x * (1.15 + 1.15 * u2), 0.42, 1.25);
-        col = vec4<f32>(0.93, 0.96, 1.0, 0.34);
+        col = vec4<f32>(0.91, 0.94, 0.98, 0.25);
     } else if (kind == KIND_PLUNGE_SPRAY) {
         size_m = max(em.size_life_bias.x * 0.68 * (0.75 + 0.65 * u2), 0.08);
         col = vec4<f32>(0.95, 0.98, 1.0, 0.36);
@@ -1844,7 +1844,7 @@ fn spawn_swe_cell_particle(
                 flow_xz.y * 0.35 + down_dir.y * out_kick + sin(angle) * 0.85,
             ) + curl_kick * 1.3;
             size_m = 0.45 + 0.65 * u4;
-            col = vec4<f32>(0.93, 0.96, 1.0, 0.34);
+            col = vec4<f32>(0.91, 0.94, 0.98, 0.24);
             life_s = 1.0 + 0.8 * u5;
         }
     } else {
@@ -1865,7 +1865,7 @@ fn spawn_swe_cell_particle(
         } else {
             kind = KIND_MIST;
             size_m = 0.40 + 0.48 * u4;
-            col = vec4<f32>(0.93, 0.96, 1.0, 0.32);
+            col = vec4<f32>(0.91, 0.94, 0.98, 0.22);
             life_s = 0.95 + 0.75 * u5;
         }
     }
@@ -2308,7 +2308,7 @@ fn step_fluid_particle_cell(idx: u32, allow_swe: bool) -> bool {
                                 + lat_axis * ((h2 - 0.5) * 3.8);
                             vel.y = max(vel.y, 0.8 + 1.8 * h1);
                             size_m = 0.55 + 0.55 * h2;
-                            p.color_alpha = vec4<f32>(0.90, 0.93, 0.96, 0.36);
+                            p.color_alpha = vec4<f32>(0.91, 0.94, 0.98, 0.24);
                         } else {
                             kind = KIND_PLUNGE_SPRAY;
                             let cone_lat = (h1 - 0.5) * 6.2;
@@ -2365,8 +2365,8 @@ fn step_fluid_particle_cell(idx: u32, allow_swe: bool) -> bool {
                             vel.z = vel.z * 0.25 + radial_xz.y * radial_spd;
                             vel.y = 1.4 + 4.4 * mist_tier + min(impact_vy * 0.15, 2.2);
                             pos.y = water_y + 0.12 + 0.35 * mist_tier;
-                            size_m = clamp(0.55 + 0.50 * u_jit2, 0.45, target_mist_max);
-                            p.color_alpha = vec4<f32>(0.93, 0.96, 1.0, 0.36);
+                            size_m = clamp(0.60 + 0.52 * u_jit2, 0.46, target_mist_max);
+                            p.color_alpha = vec4<f32>(0.91, 0.94, 0.98, 0.24);
                             new_age = min(new_age, max_life_s * (0.20 + 0.25 * mist_tier));
                         } else {
                             // Rebound as frothy radial whitewater crown spray veils!
@@ -2412,11 +2412,12 @@ fn step_fluid_particle_cell(idx: u32, allow_swe: bool) -> bool {
                 let growth_r = max(mist_growth_rate, 0.42);
                 size_m = min(size_m + growth_r * dt, target_max_r);
                 let curve = mist_alpha_curve(final_age_norm);
-                let wisp_alpha = 0.26 + 0.12 * (1.0 - mist_tier);
+                // Softer plunge-mist density so lower rocks & whitewater pool stay visible through light vapor.
+                let wisp_alpha = 0.23 + 0.09 * (1.0 - mist_tier);
                 alpha = clamp(curve * wisp_alpha, 0.0, 0.45);
-                p.color_alpha.x = 0.93;
-                p.color_alpha.y = 0.96;
-                p.color_alpha.z = 1.0;
+                p.color_alpha.x = 0.91;
+                p.color_alpha.y = 0.94;
+                p.color_alpha.z = 0.98;
             } else if (kind == KIND_WATERFALL_STREAM) {
                 size_m = clamp(size_m + 0.04 * dt, 0.14, 0.42);
                 let fade_in = smoothstep(0.0, 0.05, final_age_norm);
@@ -3179,9 +3180,9 @@ fn fs_fluid_particle(in: FluidParticleVertexOut) -> @location(0) vec4<f32> {
             * sun_vis;
         let lit_rgb = in.color_alpha.rgb * base_color * (shadow_ambient * 0.65 + sun_radiance);
 
-        let circle_feather = smoothstep(0.50, 0.36, r);
+        let circle_feather = smoothstep(0.50, 0.32, r);
         let op = clamp(clamp(density, 0.0, 1.0) * in.color_alpha.a * 2.8 * circle_feather, 0.0, 1.0);
-        out_alpha = min(soft_depth_fade, op);
+        out_alpha = op * soft_depth_fade;
         premul_rgb = lit_rgb * out_alpha;
     } else if (kind == KIND_SURF_FOAM || kind == KIND_CREST_SPRAY) {
         // Mode 3: M_SplashFlipbook / Splash_0 + frothy aerated river rapids whitewater wisps.
