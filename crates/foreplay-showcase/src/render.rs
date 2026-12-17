@@ -127,6 +127,7 @@ pub struct Renderer {
     tunnel: [f32; 4],
     tunnel2: [f32; 4],
     domes: [[f32; 4]; 2],
+    falls_fx: Option<crate::falls_fx::FallsFx>,
 }
 
 fn shader_src(part: &str) -> String {
@@ -527,7 +528,19 @@ impl Renderer {
         let t = &lay.tunnel;
         let d0 = t.domes.first().copied().unwrap_or(Vec3::splat(1e6));
         let d1 = t.domes.get(1).copied().unwrap_or(Vec3::splat(1e6));
+        let falls_fx = if std::env::var("FALLS_LEGACY").is_ok() {
+            None
+        } else {
+            match crate::falls_fx::FallsFx::new(&device, &queue, lay, HDR) {
+                Ok(f) => Some(f),
+                Err(e) => {
+                    eprintln!("[render] FluidFlux falls unavailable ({e}); using curtain fallback");
+                    None
+                }
+            }
+        };
         Self {
+            falls_fx,
             height_view: height_tex.create_view(&Default::default()),
             masks_view: masks_tex.create_view(&Default::default()),
             atlas_view: atlas_tex.create_view(&Default::default()),
@@ -699,6 +712,12 @@ impl Renderer {
             inst_bufs.push((k, mk(&vis), vis.len() as u32, mk(&shadow), shadow.len() as u32));
         }
 
+        let falls_frame = self.falls_fx.as_ref().map(|fx| {
+            let t = std::time::Instant::now();
+            let ff = fx.prepare(&self.device, &self.queue, viewm, view.fov_deg, view.eye, view.time, iw, ih, near, &v_depth, (&self.shadow_view, &self.sampler_shadow, shadow_mat));
+            eprintln!("[render] falls fx prepare {:?}", t.elapsed());
+            (fx, ff)
+        });
         let bg_shadowpass = self.main_bg(&self.dummy_depth_view, &v_scene_c, &v_scene_d);
         let bg_main = self.main_bg(&self.shadow_view, &v_scene_c, &v_scene_d);
         let mut enc = self.device.create_command_encoder(&Default::default());
@@ -785,10 +804,12 @@ impl Renderer {
             rp.set_bind_group(0, &bg_main, &[]);
             rp.set_pipeline(&self.p_glass);
             draw1(&mut rp, &self.glass);
-            rp.set_pipeline(&self.p_falls);
-            draw1(&mut rp, &self.falls);
-            rp.set_pipeline(&self.p_mist);
-            draw1(&mut rp, &self.mist);
+            if self.falls_fx.is_none() {
+                rp.set_pipeline(&self.p_falls);
+                draw1(&mut rp, &self.falls);
+                rp.set_pipeline(&self.p_mist);
+                draw1(&mut rp, &self.mist);
+            }
         }
         copy_tex(&mut enc, &hdr, &scene_c, iw, ih);
         // ---- water
@@ -814,6 +835,38 @@ impl Renderer {
             rp.set_pipeline(&self.p_water);
             draw1(&mut rp, &sea_gpu);
             draw1(&mut rp, &self.inland_water);
+        }
+        // ---- FluidFlux falls: glassy nappe, droplet streaks, spray volume (after the
+        // water so the pool surface occludes what is under it and splashes sit on top)
+        if let Some((fx, ff)) = &falls_frame {
+            copy_tex(&mut enc, &hdr, &scene_c, iw, ih);
+            copy_tex(&mut enc, &depth, &scene_d, iw, ih);
+            fx.encode_nappe(ff, &self.device, &self.queue, &mut enc, &v_scene_c, &v_hdr);
+            {
+                let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("falls body + mist"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &v_hdr,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &v_depth,
+                        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                rp.set_bind_group(0, &bg_main, &[]);
+                rp.set_pipeline(&self.p_falls);
+                draw1(&mut rp, &self.falls);
+                if std::env::var("FALLS_NO_SPRAY").is_err() {
+                    rp.set_pipeline(&self.p_mist);
+                    draw1(&mut rp, &self.mist);
+                }
+            }
+            fx.encode_spray(ff, &self.device, &self.queue, &mut enc, &v_hdr);
         }
         // ---- medium -> hdr2
         let dummy_b = &v_b2;

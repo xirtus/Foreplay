@@ -182,7 +182,7 @@ fn build_inland_water(lay: &Layout) -> Mesh {
             let t = a as f32 / 64.0 * std::f32::consts::TAU;
             let p = Vec3::new(pc.x + t.cos() * pr * rr, POOL_LEVEL, pc.z + t.sin() * pr * rr - 6.0 * (1.0 - rr));
             let out = Vec2::new(t.cos(), t.sin());
-            let foam = (1.0 - ((p.z - (lip_z + 6.0)).abs() / 18.0).min(1.0)) * 0.9;
+            let foam = pool_churn(lay, p);
             cur.push(water_vertex(&mut m, p, water::POOL, out * 0.6 * rr, foam));
         }
         for a in 0..64 {
@@ -218,6 +218,21 @@ fn build_inland_water(lay: &Layout) -> Mesh {
         prev_row = Some((l, mid, r));
     }
     m
+}
+
+/// Churn amount (0..1) of the plunge pool at `p`: 1 in the boil under each of
+/// the three main falls (the curtains land ~7.5 m out from the lip), fading
+/// over ~30 m as the aerated water spreads and the bubbles rise out.
+fn pool_churn(lay: &Layout, p: Vec3) -> f32 {
+    let mut m = 0.0f32;
+    for f in &lay.falls {
+        let c = Vec2::new(f.lip.x, f.lip.z + 7.5);
+        let dx = ((p.x - c.x).abs() - f.width * 0.55).max(0.0);
+        let dz = (p.z - c.y) * if p.z < c.y { 2.0 } else { 1.0 };
+        let d = (dx * dx + dz * dz).sqrt();
+        m = m.max((-d / 15.0).exp() * 0.75 + (-d / 5.0).exp() * 0.25);
+    }
+    m.min(1.0)
 }
 
 /// Side ribbons: thin falls and seeps spilling over the escarpment away from
