@@ -202,7 +202,8 @@ impl Mesh {
         }
         for i in 0..segs {
             let a = base + i * 2;
-            self.quad_idx(a, a + 2, a + 3, a + 1);
+            // counter-clockwise seen from outside, matching the outward normals
+            self.quad_idx(a, a + 1, a + 3, a + 2);
         }
         if caps {
             for (y, r, up) in [(0.0, r0, -1.0f32), (height, r1, 1.0)] {

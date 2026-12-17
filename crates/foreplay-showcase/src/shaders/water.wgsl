@@ -366,7 +366,8 @@ fn fs_mist(i: MOut) -> @location(0) vec4f {
     // soft particles against the scene depth
     let suv = i.pos.xy * g.screen.zw;
     let sd = linear_depth(textureSampleLevel(t_scene_depth, s_clamp, suv, 0));
-    let md = distance(g.cam_pos.xyz, i.world);
+    // both along the camera axis (view-z), not ray distance vs view-z
+    let md = linear_depth(i.pos.z);
     a *= smoothstep(0.0, 3.0, sd - md);
     let v = normalize(g.cam_pos.xyz - i.world);
     let lit = sun_radiance() * 0.10 * (0.6 + 1.2 * hg(dot(-v, sun_dir()), 0.6)) + vec3f(0.55, 0.62, 0.72);
