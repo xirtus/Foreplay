@@ -1673,7 +1673,10 @@ fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
     let cliff_nrm = triplanar_sample(cliff_n_tex, in.world_pos, geom_N, 0.10).rgb * 2.0 - vec3<f32>(1.0);
     let grass_s = textureSample(grass_d_tex, pbr_samp, in.world_pos.xz * 0.22);
     let soil_base = vec3<f32>(0.10, 0.085, 0.062) * (0.85 + 0.30 * fbm2(in.world_pos.xz * 0.15));
-    let grass_alb = mix(soil_base, grass_s.rgb * vec3<f32>(0.42, 0.56, 0.24), clamp(grass_s.a * 1.15, 0.0, 1.0));
+    // Waterfall map (preset 0): the oracle ground is pale sand and grey rock with only dull, dry grass far from
+    // the river, so the grass tint is a muted olive there (guess from the capture); other maps keep the lush tint.
+    let grass_tint = select(vec3<f32>(0.42, 0.56, 0.24), vec3<f32>(0.40, 0.44, 0.26), u32(u.preset_meta.x + 0.5) == 0u);
+    let grass_alb = mix(soil_base, grass_s.rgb * grass_tint, clamp(grass_s.a * 1.15, 0.0, 1.0));
     let grass_nrm = textureSample(grass_n_tex, pbr_samp, in.world_pos.xz * 0.22).rgb * 2.0 - vec3<f32>(1.0);
     let sand_luma = textureSample(sand_d_tex, pbr_samp, in.world_pos.xz * 0.24).r;
     let sand_nac = textureSample(sand_n_tex, pbr_samp, in.world_pos.xz * 0.24);
@@ -1698,10 +1701,14 @@ fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
         // grass only as sparse patches away from the water.
         let flat_w = smoothstep(0.62, 0.88, geom_N.y);
         let bank_w = flat_w * (1.0 - smoothstep(0.0, 0.25, depth));
-        let grass_w = bank_w * smoothstep(2.0, 9.0, h_above) * smoothstep(0.58, 0.72, fbm2(in.world_pos.xz * 0.012)) * (1.0 - swe_wet);
+        // No green carpets on the flat ground beside the river (oracle cliff_lip): grass needs a much rarer noise
+        // band, is cut 70% inside the simulation domain, and blends in at half strength. Thresholds are guesses.
+        let river_band = select(0.0, 1.0, in_dom);
+        let grass_w = bank_w * smoothstep(2.0, 9.0, h_above) * smoothstep(0.68, 0.84, fbm2(in.world_pos.xz * 0.012))
+                    * (1.0 - swe_wet) * (1.0 - 0.7 * river_band);
         albedo = mix(cliff_alb * 0.65, sand_alb, bank_w * 0.80);
-        albedo = mix(albedo, grass_alb, grass_w * 0.85);
-        n_detail = mix(mix(cliff_nrm, sand_nrm, bank_w * 0.80), grass_nrm, grass_w * 0.80);
+        albedo = mix(albedo, grass_alb, grass_w * 0.50);
+        n_detail = mix(mix(cliff_nrm, sand_nrm, bank_w * 0.80), grass_nrm, grass_w * 0.50);
     } else if (preset_id == 3u) {
         let grass_w = smoothstep(0.62, 0.88, geom_N.y) * smoothstep(2.0, 9.0, h_above) * (1.0 - smoothstep(0.0, 0.25, depth));
         albedo = mix(cliff_alb * 0.65, grass_alb, grass_w * 0.85);
@@ -3092,21 +3099,27 @@ fn fs_post(in: PostOut) -> @location(0) vec4<f32> {
                 let dm = t_near + (f32(i) + dither_m) * step_m;
                 let pm = eye + rd * dm;
                 let h_m = pm.y - u.preset_meta.w;
-                let rel = (pm.xz - plunge_c.xz) / vec2<f32>(15.0, 7.5);
+                // Oracle (FluxWaterfallMap front shot): only light spray at the impact line; the white plunge pool
+                // and the lower rocks stay visible. Footprint, scale height and optical depth below are eyeballed
+                // guesses against that capture (UE has no fog volume here, the look is NS_FluxSplashArea sprites).
+                let rel = (pm.xz - plunge_c.xz) / vec2<f32>(11.0, 4.5);
                 let foot = exp(-dot(rel, rel) * 1.6);
-                let dens0 = foot * exp(-max(h_m, 0.0) / 2.6) * smoothstep(-0.6, 0.5, h_m);
+                let dens0 = foot * exp(-max(h_m, 0.0) / 1.3) * smoothstep(-0.6, 0.5, h_m);
                 if (dens0 > 0.01) {
                     let q = pm * 0.33 + vec3<f32>(0.0, -t_m * 0.22, t_m * 0.07);
                     let n_m = mist_noise3(q) * 0.65 + mist_noise3(q * 2.7 + vec3<f32>(7.1, -t_m * 0.3, 3.3)) * 0.35;
                     let dens = dens0 * smoothstep(0.28, 0.80, n_m + dens0 * 0.35);
                     let lit_m = post_shadow_at(pm);
                     let m_col = vec3<f32>(0.30, 0.38, 0.50) + vec3<f32>(1.10, 1.06, 0.98) * (phase_m * lit_m);
-                    let w_m = min(dens * step_m * 0.060, 1.0) * (1.0 - mist_op);
+                    let w_m = min(dens * step_m * 0.020, 1.0) * (1.0 - mist_op);
                     mist_acc += m_col * w_m;
                     mist_op = mist_op + w_m;
                 }
             }
-            mist_op = min(mist_op, 0.55);
+            // Cap (guess): thin veil, never an opaque bank. Scale the in-scatter with the cap so colour stays matched.
+            let mist_cap = min(mist_op, 0.16);
+            mist_acc = mist_acc * (mist_cap / max(mist_op, 1e-4));
+            mist_op = mist_cap;
             c = c * (1.0 - mist_op) + mist_acc;
         }
     }
@@ -4881,13 +4894,15 @@ fn capture_all_presets(
                 }
                 // Plunge-pool boil and rising mist apron.
                 for bx in [-5.8_f32, -2.0, 2.0, 5.8] {
+                    // Oracle: crisp droplet spray over a visible white pool, hardly any standing mist, so the boil is
+                    // mostly PlungeSpray droplets (mist fraction 0.12, a guess; was 0.34).
                     let mut boil = FluidParticleEmitter::plunge_pool_boil(
                         [imp[0] + bx, water_y + 0.40, imp[2] + 0.5],
                         3.5,
                         3.4,
-                        0.34,
+                        0.12,
                     );
-                    boil.size_life_bias = [0.54, 1.2, 2.3, 0.34];
+                    boil.size_life_bias = [0.54, 1.2, 2.3, 0.12];
                     emitters.push(boil);
                 }
             }
@@ -6270,8 +6285,9 @@ impl InteractiveApp {
         if let Some(site) = wf_site {
             let imp = site.plunge_pool_pos;
             for bx in [-5.8_f32, -2.0, 2.0, 5.8] {
-                let mut boil = FluidParticleEmitter::plunge_pool_boil([imp[0] + bx, water_y + 0.40, imp[2] + 0.5], 3.5, 3.4, 0.34);
-                boil.size_life_bias = [0.54, 1.2, 2.3, 0.34];
+                // Mist fraction 0.12 (guess, was 0.34): oracle shows droplet spray, not a mist bank.
+                let mut boil = FluidParticleEmitter::plunge_pool_boil([imp[0] + bx, water_y + 0.40, imp[2] + 0.5], 3.5, 3.4, 0.12);
+                boil.size_life_bias = [0.54, 1.2, 2.3, 0.12];
                 emitters.push(boil);
             }
         }
