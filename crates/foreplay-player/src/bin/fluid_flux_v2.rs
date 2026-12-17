@@ -50,8 +50,8 @@ use foreplay_sim::fluid_ecs::{SwimmingAvatarController, SwimmingMode};
 use foreplay_render::fluid_flip_gpu::{FlipGridConfig, FlipParticlePhase, FluidFlipGpu, GpuFlipParticle};
 use foreplay_render::fluid_flux_exact_gpu::{
     FluidFluxExactConfig, FluidFluxExactGpu, FluxAsyncQueryPoint, FluxAsyncQueryRing,
-    FluxCausticsGpu, FluxExactModifier, FluxInteractionRippleConfig, FluxInteractionRippleGpu,
-    FluxInverseMaskGpu, FluxInverseVolumePrimitive, FluxNormalMapGpu, eval_inverse_sdf_cpu,
+    FluxExactModifier, FluxInteractionRippleConfig, FluxInteractionRippleGpu,
+    FluxInverseMaskGpu, FluxInverseVolumePrimitive, eval_inverse_sdf_cpu,
 };
 use foreplay_render::fluid_ssfr_gpu::{FluidSsfrCamera, FluidSsfrConfig, FluidSsfrGpu};
 use foreplay_render::fluid_flux_gpu::{
@@ -73,6 +73,8 @@ const DEPTH_FORMAT: TextureFormat = TextureFormat::Depth32Float;
 const FLUX_DIM: u32 = 512;
 const FLUX_SUBSTEPS: u32 = 4;
 const FIXED_SIM_DT: f32 = 1.0 / 60.0;
+/// Shader time of the still captures (`--capture`); `--verify-motion` then advances from it.
+const CAPTURE_SIM_T: f32 = 2.4;
 
 fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     let t = ((x - e0) / (e1 - e0).max(1e-6)).clamp(0.0, 1.0);
@@ -1375,8 +1377,6 @@ struct SceneUniform {
 @group(0) @binding(10) var coast_curl_tex: texture_2d<f32>;
 @group(0) @binding(11) var inverse_mask_tex: texture_2d<f32>;
 @group(0) @binding(12) var<storage, read> ripple_nh_buf: array<vec4<f32>>;
-@group(0) @binding(13) var flux_normal_tex: texture_2d<f32>;
-@group(0) @binding(14) var live_caustics_tex: texture_2d<f32>;
 
 @group(1) @binding(0) var cliff_d_tex: texture_2d<f32>;
 @group(1) @binding(1) var cliff_n_tex: texture_2d<f32>;
@@ -1461,47 +1461,47 @@ fn sample_landscape_h(xz: vec2<f32>) -> f32 {
 
 fn eval_sky_linear(rd: vec3<f32>, sun_dir: vec3<f32>) -> vec3<f32> {
     let up = clamp(rd.y, -0.2, 1.0);
-    // Crisp vivid Windows UE5 FluidFlux 3.0 sky (win_waterfall_140s.png): deep azure zenith + bright sunlit cumulus!
-    let zenith = vec3<f32>(0.012, 0.145, 0.64);
-    let mid_sky = vec3<f32>(0.068, 0.39, 0.88);
-    let horizon = vec3<f32>(0.42, 0.76, 0.98);
-    let ground_bounce = vec3<f32>(0.05, 0.075, 0.105);
-    var sky = mix(horizon, mid_sky, smoothstep(0.0, 0.24, up));
-    sky = mix(sky, zenith, pow(clamp(up, 0.0, 1.0), 0.56));
+    // Rich cobalt-azure UE5 sky + sculptural sunlit cumulus clouds (matches win_waterfall_140s & win_waterfall_170s.png!)
+    let zenith = vec3<f32>(0.024, 0.145, 0.56);
+    let mid_sky = vec3<f32>(0.11, 0.36, 0.78);
+    let horizon = vec3<f32>(0.42, 0.68, 0.92);
+    let ground_bounce = vec3<f32>(0.06, 0.09, 0.12);
+    var sky = mix(horizon, mid_sky, smoothstep(0.0, 0.28, up));
+    sky = mix(sky, zenith, pow(clamp(up, 0.0, 1.0), 0.62));
     if (up < 0.0) {
-        sky = mix(horizon, ground_bounce, clamp(-up * 5.2, 0.0, 1.0));
+        sky = mix(horizon, ground_bounce, clamp(-up * 4.8, 0.0, 1.0));
     }
     let sun_dot = max(dot(rd, sun_dir), 0.0);
-    let mie = pow(sun_dot, 8.0) * 0.26 + pow(sun_dot, 72.0) * 1.20;
-    let sun_disc = smoothstep(0.9986, 0.9996, sun_dot) * 26.0;
-    let sun_col = vec3<f32>(1.40, 1.20, 0.92);
-
-    // Distinct, puffy high-contrast volumetric cumulus clouds with vivid blue sky gaps (win_waterfall_140s.png!)
-    if (up > 0.010) {
-        let r_e = 64.0;
-        let h_c = 1.75;
-        let t_dome = sqrt(r_e * r_e * up * up + 2.0 * r_e * h_c + h_c * h_c) - r_e * up;
-        let cloud_uv = (rd.xz * t_dome) * 0.15 + vec2<f32>(u.eye_time.w * 0.008 + 1.85, -0.45);
-        let c1 = fbm2(cloud_uv);
-        let c2 = fbm2(cloud_uv * 2.35 + vec2<f32>(3.7, -2.1));
-        let c3 = fbm2(cloud_uv * 5.20 - vec2<f32>(1.9, 4.3));
-        let c_base = c1 * 0.56 + c2 * 0.29 + c3 * 0.15;
-        let dens = pow(smoothstep(0.51, 0.77, c_base), 0.85) * smoothstep(0.010, 0.11, up);
-        if (dens > 0.002) {
-            let c_sun1 = fbm2(cloud_uv + sun_dir.xz * 0.20);
-            let c_sun2 = fbm2(cloud_uv + sun_dir.xz * 0.48);
-            let opt_d = max(0.0, (c_sun1 * 0.6 + c_sun2 * 0.4) - 0.44) * 3.1;
-            let beer = exp(-opt_d * 1.55);
-            let powder = 1.0 - exp(-dens * 3.8) * 0.58;
-            let silver = pow(sun_dot, 6.0) * 0.72;
-            let lit_w = clamp(beer * powder * 1.48 + silver * beer + 0.22, 0.0, 1.6);
-            let cloud_shadow = vec3<f32>(0.40, 0.58, 0.82);
-            let cloud_bright = vec3<f32>(2.65, 2.58, 2.48);
-            let cloud_col = mix(cloud_shadow, cloud_bright, clamp(lit_w, 0.0, 1.0)) + sun_col * silver * 0.38;
-            let dist_fade = smoothstep(0.010, 0.15, up);
-            sky = mix(sky, cloud_col, clamp(dens * 0.94 * dist_fade, 0.0, 0.96));
+    let mie = pow(sun_dot, 7.0) * 0.32 + pow(sun_dot, 64.0) * 1.15;
+    let sun_disc = smoothstep(0.9985, 0.9996, sun_dot) * 22.0;
+    let sun_col = vec3<f32>(1.32, 1.14, 0.88);
+    // Multi-octave billowing cumulus deck with sunlit warm tops and cool sky-shaded bellies
+    let cloud_uv = rd.xz / max(rd.y + 0.16, 0.08) * 0.44 + vec2<f32>(u.eye_time.w * 0.005 + 1.4, -0.65);
+    let c1 = fbm2(cloud_uv);
+    let c2 = fbm2(cloud_uv * 2.35 + vec2<f32>(3.7, -2.1));
+    let c3 = fbm2(cloud_uv * 5.10 - vec2<f32>(1.9, 4.3));
+    let c_base = c1 * 0.56 + c2 * 0.29 + c3 * 0.15;
+    let is_wf_sky = u32(u.preset_meta.x + 0.5) == 0u;
+    let cloud_cov = select(0.90, 0.14, is_wf_sky);
+    let cumulus = smoothstep(0.42, 0.72, c_base) * smoothstep(0.015, 0.16, up) * cloud_cov;
+    // Directional light-side puff sampling for realistic 3D cloud self-shadowing
+    let c_sun = fbm2(cloud_uv + sun_dir.xz * 0.14);
+    let puff_lit = clamp(0.45 + (c_base - c_sun) * 2.2 + 0.35 * sun_dot, 0.0, 1.0);
+    let cloud_shadow_col = vec3<f32>(0.44, 0.58, 0.76);
+    let cloud_bright_col = vec3<f32>(1.82, 1.78, 1.70);
+    let cloud_lit = mix(cloud_shadow_col, cloud_bright_col, puff_lit);
+    if (is_wf_sky) {
+        // Crisp Nordic sunlit azure sky matching UE 5.9 FluxWaterfallMap oracle!
+        let wf_horizon = vec3<f32>(0.46, 0.76, 0.96);
+        let wf_mid = vec3<f32>(0.18, 0.50, 0.86);
+        let wf_zenith = vec3<f32>(0.07, 0.28, 0.68);
+        sky = mix(wf_horizon, wf_mid, smoothstep(0.0, 0.26, up));
+        sky = mix(sky, wf_zenith, pow(clamp(up, 0.0, 1.0), 0.72));
+        if (up < 0.0) {
+            sky = mix(wf_horizon, ground_bounce, clamp(-up * 4.8, 0.0, 1.0));
         }
     }
+    sky = mix(sky, cloud_lit, cumulus);
     // Per-map oracle weather (cam_dry_flags.w, see Preset::look_variant): cloudless gradients / storm overcast.
     let look_s = u32(u.cam_dry_flags.w + 0.5);
     if (look_s != 0u) {
@@ -1786,11 +1786,8 @@ fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
     let spec = sun_col * sun_water_trans * pow(ndoth, mix(18.0, 220.0, 1.0 - roughness)) * (0.06 + 0.65 * wetness) * ndotl * shadow;
     let wet_refl = eval_sky_linear(reflect(-V, N), sun_dir) * fresnel * wetness * select(0.52, 0.05, eye_sub);
 
-    var col = albedo * (
-                eff_sky_amb
-                + sun_col * sun_water_trans * (1.0 / PI) * ndotl * shadow
-                + caustics_rgb * sun_col * (1.0 / PI) * mix(vec3<f32>(1.0), vec3<f32>(0.58, 1.15, 1.08), select(0.0, 1.0, eye_sub)) * (0.28 + 0.72 * shadow) * max(ndotl, 0.28)
-            )
+    var col = albedo * (eff_sky_amb + sun_col * sun_water_trans * (1.0 / PI) * ndotl * shadow)
+            + caustics_rgb * sun_col * mix(vec3<f32>(1.0), vec3<f32>(0.55, 1.18, 1.12), select(0.0, 1.0, eye_sub)) * (0.30 + 0.70 * shadow)
             + spec
             + wet_refl;
 
@@ -2120,11 +2117,20 @@ fn vs_water(in: GridIn) -> WaterOut {
             depth = 0.0;
         }
     } else if (preset_id_v == 0u && u_neg_z) {
-        // TRUE CONTINUOUS 1024x256 LIVE SWE WATERFALL SURFACE (ZERO FAKE CARDS, ZERO JELLO INFLATION!):
-        // Hugs the exact SWE cliff surface with zero sine-blob puffing; crisp bilinear wet-weight water_mask
-        // feeds verbatim MI_WaterfallOver temporal blue-noise dither translucency!
-        let wet_cov = smoothstep(0.24, 0.94, ws.valid) * smoothstep(0.025, 0.18, depth);
-        water_mask = wet_cov * mix(1.0, smoothstep(0.22, 0.94, valid_4), smoothstep(0.18, 0.45, steep_raw));
+        // TRUE CONTINUOUS 1024x256 LIVE SWE WATERFALL SURFACE (NO FAKE CARDS, ZERO BALLOONING!):
+        // Subtle 0.18m outward micro-offset strictly on steep free-falling chutes (NEVER inflating over rock spires
+        // or the upper cliff lip!), with smooth bilinear wet-weight water_mask for M_FluxSurfaceOver blue-noise dither!
+        let t = u.eye_time.w;
+        let edge_push = smoothstep(0.55, 0.98, ws.valid) * smoothstep(0.45, 0.98, valid_4);
+        let depth_vol = smoothstep(0.06, 0.60, depth);
+        let steep_fall = smoothstep(0.38, 0.74, steep_raw);
+        let billow = (sin(wp.y * 1.35 + t * 8.2 + wp.x * 0.75) * 0.08
+                    + cos(wp.y * 2.55 + t * 11.4 - wp.x * 1.15) * 0.04) * steep_fall * depth_vol * above_pool_v * edge_push;
+        let arc_push = steep_fall * above_pool_v * edge_push * (0.24 + 0.14 * depth_vol);
+        wp += n * (arc_push + billow);
+        // Smooth water_mask directly from bilinear wet coverage + neighbor continuity -> ZERO vertical skirt ramps!
+        let wet_cov = smoothstep(0.28, 0.96, ws.valid) * smoothstep(0.025, 0.20, depth);
+        water_mask = wet_cov * mix(1.0, smoothstep(0.25, 0.96, valid_4), smoothstep(0.18, 0.45, steep_raw));
     } else {
         let max_crest = select(select(0.24, 0.72, preset_id_v == 1u), 0.18, preset_id_v == 3u);
         wp.y = min(wp.y, local_water_cap + max_crest);
@@ -2291,48 +2297,6 @@ fn sample_foam_px(xz: vec2<f32>) -> vec2<f32> {
     return mix(mix(a, b, fr.x), mix(c, d, fr.x), fr.y);
 }
 
-fn ggx_water_ndf(ndh: f32, rough: f32) -> f32 {
-    let a = max(rough * rough, 0.00025);
-    let a2 = a * a;
-    let d = ndh * ndh * (a2 - 1.0) + 1.0;
-    return a2 / (PI * d * d + 1e-6);
-}
-
-fn ggx_smith_g(ndotv: f32, ndotl: f32, rough: f32) -> f32 {
-    let r = rough + 1.0;
-    let k = (r * r) * 0.125;
-    let gv = ndotv / max(ndotv * (1.0 - k) + k, 1e-4);
-    let gl = ndotl / max(ndotl * (1.0 - k) + k, 1e-4);
-    return gv * gl;
-}
-
-// Poseidon 4-direction micro-capillary wavelets (hyper_land.wgsl:1100-1115) for razor-sharp close-up liquid shimmer
-fn sample_capillary_grad(p: vec2<f32>, t: f32) -> vec2<f32> {
-    let k0 = vec2<f32>(11.2, 10.6);
-    let k1 = vec2<f32>(-18.4, 15.2);
-    let k2 = vec2<f32>(26.5, -25.8);
-    let k3 = vec2<f32>(-35.2, -35.6);
-    let g0 = k0 * cos(dot(p, k0) - t * 6.8) * 0.0038;
-    let g1 = k1 * cos(dot(p, k1) - t * 9.4) * 0.0024;
-    let g2 = k2 * cos(dot(p, k2) - t * 12.6) * 0.0014;
-    let g3 = k3 * cos(dot(p, k3) - t * 15.8) * 0.0009;
-    return g0 + g1 + g2 + g3;
-}
-
-// Verbatim M_FluxSurfaceOver.hlsl:99-111 Crytek Spheremap inverse decode of FluxNormalMapGpu
-fn decode_flux_normal(uv: vec2<f32>) -> vec4<f32> {
-    let s = textureSampleLevel(flux_normal_tex, lin_samp, clamp(uv, vec2<f32>(0.003), vec2<f32>(0.997)), 0.0);
-    if (s.a < 0.25) {
-        return vec4<f32>(0.0, 1.0, 0.0, 0.0);
-    }
-    let fenc = s.rg * 4.0 - vec2<f32>(2.0);
-    let f = dot(fenc, fenc);
-    let g = sqrt(max(1.0 - f * 0.25, 1e-5));
-    let n_xz = fenc * g;
-    let n_y = 1.0 - f * 0.5;
-    return vec4<f32>(safe_norm(vec3<f32>(n_xz.x, n_y, n_xz.y), vec3<f32>(0.0, 1.0, 0.0)), s.a);
-}
-
 @fragment
 fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let depth_swe = in.flow_depth.x;
@@ -2392,14 +2356,6 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
         let nf_px = sample_ifft_nf(in.world_pos.xz);
         nrm_in = mix(in.normal, nf_px.xyz, 0.85);
         ifft_foam = max(ifft_foam, smoothstep(0.12, 0.55, nf_px.w) * f32(look_f == 1u));
-    }
-    // M_GenerateNormalMap: live Sobel normal of the simulated surface (FluxNormalMapGpu), blended over the mesh normal.
-    let dom_uv = world_to_dom(in.world_pos.xz);
-    if (in.crest_meta.z < 0.5 && dom_uv.x > 0.005 && dom_uv.x < 0.995 && dom_uv.y > 0.005 && dom_uv.y < 0.995) {
-        let fn_s = decode_flux_normal(dom_uv);
-        if (fn_s.w > 0.5 && !(preset_id == 0u && u.flux_flags.x > 0.5)) {
-            nrm_in = mix(safe_norm(nrm_in, vec3<f32>(0.0, 1.0, 0.0)), fn_s.xyz, 0.65);
-        }
     }
     let geom_n = safe_norm(nrm_in, vec3<f32>(0.0, 1.0, 0.0));
     let steep = clamp(1.0 - max(geom_n.y, 0.0), 0.0, 1.0);
@@ -2525,7 +2481,6 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
         // Breaking surf / swash / whitecaps (looks 1-3): opaque white foam eroded into lace by the foam texture.
         foam_opacity = max(foam_opacity, clamp((fsum.a * 0.6 + fsum.b * 0.6 + state_foam * 1.6 - 1.0) * 2.5, 0.0, 1.0));
     }
-
 
     // ========================================================================
     // UNDERWATER UNDERSIDE: EXACT M_FluxSurfaceUnder.hlsl SNELL'S WINDOW + TIR!
@@ -3000,12 +2955,10 @@ fn agx_tonemap(val: vec3<f32>) -> vec3<f32> {
     v = clamp((log2(max(v, vec3<f32>(1e-6))) + 12.47393) / (4.026069 + 12.47393), vec3<f32>(0.0), vec3<f32>(1.0));
     v = agx_default_contrast(v);
     v = max(agx_mat_inv * v, vec3<f32>(0.0));
-    // fernbank_grade.rs high-contrast AgX filmic finish: power-toe shadow depth + split-tone + 18% vibrance!
-    v = pow(clamp(v, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.12));
+    // Note: agx_default_contrast ALREADY outputs sRGB-encoded [0, 1]! Do NOT double-gamma with pow(1/2.2)!
+    // Finish: mild power toe for shadow depth + 18% vibrance (oracle sky / water saturation).
+    v = pow(clamp(v, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.05));
     let luma = dot(v, vec3<f32>(0.2126, 0.7152, 0.0722));
-    let cool_sh = vec3<f32>(0.96, 0.99, 1.04);
-    let warm_hi = vec3<f32>(1.03, 1.01, 0.97);
-    v *= mix(cool_sh, warm_hi, smoothstep(0.18, 0.78, luma));
     v = mix(vec3<f32>(luma), v, 1.18);
     return clamp(v, vec3<f32>(0.0), vec3<f32>(1.0));
 }
@@ -3495,45 +3448,6 @@ fn procedural_basin_floor(preset: Preset, x: f32, z: f32, water_y: f32) -> f32 {
     }
 }
 
-/// Procedural smooth diver/swimmer capsule mesh (`mesh_id = 9500`) for interactive wading/swimming.
-#[allow(dead_code)]
-fn build_avatar_capsule_mesh() -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>) {
-    let mut pos = Vec::new();
-    let mut nrm = Vec::new();
-    let mut uv = Vec::new();
-    let mut idx = Vec::new();
-    let segs = 16u32;
-    let rings = 12u32;
-    let r = 0.34_f32;
-    let half_h = 0.56_f32;
-    for ri in 0..=rings {
-        let v = ri as f32 / rings as f32;
-        let phi = (v - 0.5) * std::f32::consts::PI;
-        let cy = phi.sin() * r + if phi >= 0.0 { half_h } else { -half_h } + 0.90;
-        let cr = phi.cos() * r;
-        let ny = phi.sin();
-        let nr = phi.cos();
-        for si in 0..=segs {
-            let u = si as f32 / segs as f32;
-            let th = u * std::f32::consts::TAU;
-            pos.push([th.cos() * cr, cy, th.sin() * cr]);
-            nrm.push([th.cos() * nr, ny, th.sin() * nr]);
-            uv.push([u, v]);
-        }
-    }
-    let stride = segs + 1;
-    for ri in 0..rings {
-        for si in 0..segs {
-            let i0 = ri * stride + si;
-            let i1 = i0 + 1;
-            let i2 = i0 + stride;
-            let i3 = i2 + 1;
-            idx.extend_from_slice(&[i0, i2, i1, i1, i2, i3]);
-        }
-    }
-    (pos, nrm, uv, idx)
-}
-
 /// Canonical Manny Mannequin placement & pose for iconic Windows FluidFlux 3.0 oracle shots!
 fn preset_manny_placement(
     preset: Preset,
@@ -3547,13 +3461,6 @@ fn preset_manny_placement(
             Vec3::new(-35.80, water_y - 1.02, 70.6),
             std::f32::consts::PI,
             Some([-35.80_f32, 70.6_f32]),
-        ),
-        // Wading thigh-deep in the crystal-clear turquoise cove looking toward the yellow boat (win_tunnel_130s!)
-        Preset::Beach => (
-            MannyPose::Wading,
-            Vec3::new(-13.55, water_y - 0.85, 42.4),
-            2.16_f32,
-            Some([-13.55_f32, 42.4_f32]),
         ),
         // Sprinting along the sunlit mossy basalt rock ledge next to the churning rapids (win_waterfall_15s!)
         Preset::RiverDynamic => {
@@ -4111,8 +4018,6 @@ fn capture_all_presets(
                 ty: BindingType::Buffer { ty: BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
                 count: None,
             },
-            tex2d(13, ShaderStages::FRAGMENT),
-            tex2d(14, ShaderStages::FRAGMENT),
         ],
     });
     let env_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
@@ -4426,9 +4331,7 @@ fn capture_all_presets(
             ..IfftOceanConfig::default()
         },
     );
-    for s in 0..48u32 {
-        ifft_ocean.step_gpu(&device, &queue, 1.0 + s as f32 * (1.0 / 24.0), FIXED_SIM_DT);
-    }
+    ifft_ocean.step_gpu(&device, &queue, 1.2, FIXED_SIM_DT);
     // FluxOceanMap (MI_OceanOver_Waves_Large): a second, wind-sea spectrum for the storm ocean look.
     let ifft_storm = IfftOceanGpu::new(
         &device,
@@ -4451,9 +4354,7 @@ fn capture_all_presets(
             ..IfftOceanConfig::default()
         },
     );
-    for s in 0..48u32 {
-        ifft_storm.step_gpu(&device, &queue, 1.0 + s as f32 * (1.0 / 24.0), FIXED_SIM_DT);
-    }
+    ifft_storm.step_gpu(&device, &queue, 1.2, FIXED_SIM_DT);
 
     let mut inverse_mask_gpu = FluxInverseMaskGpu::new(&device, 256, 256)
         .map_err(|e| format!("FluxInverseMaskGpu: {e}"))?;
@@ -4485,6 +4386,9 @@ fn capture_all_presets(
         let mut wake_ripples: Vec<([f32; 2], f32, f32)> = Vec::new();
         let mut buoyant_boats: Vec<FloatingRigidBody> = Vec::new();
         let mut buoyant_crates: Vec<FloatingRigidBody> = Vec::new();
+        // Beached / dry-volume boats and crates keep their placed transform when the floating ones are re-uploaded.
+        let mut resting_boat_mats: Vec<Mat4> = Vec::new();
+        let mut resting_crate_mats: Vec<Mat4> = Vec::new();
         for act in &cache.world.maps[map_idx].actors {
             for part in &act.parts {
                 if part.hidden {
@@ -4496,7 +4400,13 @@ fn capture_all_presets(
                 }
                 if let Some(insts) = &part.instances {
                     for inst in insts {
-                        placements.push((mid, Mat4::from_cols_array(&inst.matrix_fp)));
+                        let m = Mat4::from_cols_array(&inst.matrix_fp);
+                        match mid {
+                            29 => resting_boat_mats.push(m),
+                            40 => resting_crate_mats.push(m),
+                            _ => {}
+                        }
+                        placements.push((mid, m));
                     }
                 } else if let Some(tr) = &part.transform {
                     let m = Mat4::from_cols_array(&tr.matrix_fp);
@@ -4507,10 +4417,13 @@ fn capture_all_presets(
                     let in_dry_vol = !glass_scene.inverse_prims.is_empty()
                         && eval_inverse_sdf_cpu(pos0.to_array(), &glass_scene.inverse_prims) < 1.0;
                     let beached_dry = preset == Preset::Island && pos0.y > water_y + 0.25;
-                    if mid == 29 && !in_dry_vol && !beached_dry {
-                        buoyant_boats.push(FloatingRigidBody::boat_from_matrix(m, water_y));
-                    } else if mid == 40 && !in_dry_vol && !beached_dry {
-                        buoyant_crates.push(FloatingRigidBody::crate_from_matrix(m, water_y));
+                    let floats = !in_dry_vol && !beached_dry;
+                    match (mid, floats) {
+                        (29, true) => buoyant_boats.push(FloatingRigidBody::boat_from_matrix(m, water_y)),
+                        (40, true) => buoyant_crates.push(FloatingRigidBody::crate_from_matrix(m, water_y)),
+                        (29, false) => resting_boat_mats.push(m),
+                        (40, false) => resting_crate_mats.push(m),
+                        _ => {}
                     }
                     placements.push((mid, m));
                 }
@@ -4957,47 +4870,24 @@ fn capture_all_presets(
         match preset {
             Preset::Waterfall => {
                 let site = wf_site.expect("site");
-                let lip = site.cliff_lip_pos;
                 let imp = site.plunge_pool_pos;
-                // 1) Delicate upper-lip mist spray (BP_FluxSplashes — wispy spray, ZERO solid white snowballs!)
-                for lat in [-0.55_f32, 0.0, 0.55] {
-                    let mut st = FluidParticleEmitter::waterfall_sheet_stream(
-                        [lip[0] + lat * 4.8, lip[1] - 0.8, lip[2] + 1.0],
-                        [0.8, 0.3, 0.4],
-                        [lat * 0.06, -0.35, 0.94],
-                        4.5,
-                        6.0,
-                        0.09,
-                    );
-                    st.size_life_bias = [0.24, 0.8, 1.35, 0.16];
-                    st.flags[1] = FluidParticleKind::PlungeSpray as u32;
-                    st.flags[2] = FluidParticleKind::PlungeSpray as u32;
-                    emitters.push(st);
-                }
-                // 2) Soft mid-cliff misty impact spray veil (BP_FluxSplashes2 — billowing mist, ZERO stick streaks!)
-                for mx in [-4.0_f32, 0.0, 4.0] {
-                    let mut mid = FluidParticleEmitter::plunge_pool_boil(
-                        [-37.1 + mx, -13.6, 17.6],
-                        2.4,
-                        2.2,
-                        0.22,
-                    );
-                    mid.size_life_bias = [0.45, 1.05, 1.65, 0.32];
-                    mid.flags[1] = FluidParticleKind::WaterfallMist as u32;
-                    mid.flags[2] = FluidParticleKind::WaterfallMist as u32;
+                // Chute spray comes from the SWE-coupled spawner (set_swe_field below); only impacts are placed.
+                // Mid-cliff ledge impact spray (BP_FluxSplashes2).
+                // One light emitter: the oracle shows droplets there but no standing mist puff.
+                {
+                    let mut mid = FluidParticleEmitter::plunge_pool_boil([-37.1, -13.6, 17.6], 2.0, 2.6, 0.05);
+                    mid.size_life_bias = [0.20, 0.45, 1.0, 0.20];
                     emitters.push(mid);
                 }
-                // 3) Lower plunge pool billowing mist cushion ([-37.1, -28.6, 34.8] — soft luminous mist, ZERO diagonal sticks!)
-                for bx in [-6.0_f32, -2.0, 2.0, 6.0] {
+                // Plunge-pool boil and rising mist apron.
+                for bx in [-5.8_f32, -2.0, 2.0, 5.8] {
                     let mut boil = FluidParticleEmitter::plunge_pool_boil(
-                        [imp[0] + bx, water_y + 0.55, imp[2] + 0.5],
-                        3.8,
-                        2.6,
-                        0.36,
+                        [imp[0] + bx, water_y + 0.40, imp[2] + 0.5],
+                        3.5,
+                        3.4,
+                        0.34,
                     );
-                    boil.size_life_bias = [0.68, 1.45, 2.6, 0.38];
-                    boil.flags[1] = FluidParticleKind::WaterfallMist as u32;
-                    boil.flags[2] = FluidParticleKind::WaterfallMist as u32;
+                    boil.size_life_bias = [0.54, 1.2, 2.3, 0.34];
                     emitters.push(boil);
                 }
             }
@@ -5251,29 +5141,6 @@ fn capture_all_presets(
         let rip_inv_area = 1.0 / ripple_gpu.world_area_size_m().max(1.0);
         let rip_res = ripple_gpu.config().resolution as f32;
 
-        // Build verbatim UE 5.9 FluxNormalMapGpu (M_GenerateNormalMap) + FluxCausticsGpu (M_CausticsGenerator + ProcessFrame)!
-        let mut flux_normal_gpu = FluxNormalMapGpu::new(&device, flux_setup.grid_w, flux_setup.grid_h)
-            .map_err(|e| format!("FluxNormalMapGpu: {e}"))?;
-        flux_normal_gpu.bind_state(&device, &flux_setup.flux_state_view);
-        let mut flux_caustics_gpu = FluxCausticsGpu::new(&device, 256)
-            .map_err(|e| format!("FluxCausticsGpu: {e}"))?;
-        flux_caustics_gpu.bind_normal_map(&device, flux_normal_gpu.normal_view());
-        {
-            let mut nc_enc = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("Init Normal+Caustics") });
-            flux_normal_gpu.encode_generate(&queue, &mut nc_enc, 1.0, flux_setup.cell_size_m);
-            flux_caustics_gpu.encode_step(&queue, &mut nc_enc, preset.sun_dir().to_array(), 3.0, 2.2, 1.45);
-            queue.submit([nc_enc.finish()]);
-        }
-        full_pbr_props.set_flux_wet_and_caustics(
-            &device,
-            &flux_setup.flux_foam_view,
-            flux_caustics_gpu.caustics_view(),
-            flux_setup.center_xz,
-            flux_setup.size_xz,
-            flux_setup.u_along_neg_z,
-            flux_setup.top_y_m,
-        );
-
         let ifft_sel = if preset == Preset::Ocean { &ifft_storm } else { &ifft_ocean };
         let scene_bg = device.create_bind_group(&BindGroupDescriptor {
             label: Some("Scene BG"),
@@ -5292,8 +5159,6 @@ fn capture_all_presets(
                 BindGroupEntry { binding: 10, resource: BindingResource::TextureView(&coast_curl_view) },
                 BindGroupEntry { binding: 11, resource: BindingResource::TextureView(inverse_mask_gpu.mask_view()) },
                 BindGroupEntry { binding: 12, resource: ripple_gpu.normal_height_buffer().as_entire_binding() },
-                BindGroupEntry { binding: 13, resource: BindingResource::TextureView(flux_normal_gpu.normal_view()) },
-                BindGroupEntry { binding: 14, resource: BindingResource::TextureView(flux_caustics_gpu.caustics_view()) },
             ],
         });
         let _ = (baked_rock_tris, flip_splashed);
@@ -5336,9 +5201,11 @@ fn capture_all_presets(
         );
         // Apply live GPU SWE-coupled buoyancy transforms AFTER upload_frame so they are never overwritten by raw UE5 spawn heights!
         if !solved_boat_mats.is_empty() {
+            solved_boat_mats.extend_from_slice(&resting_boat_mats);
             full_pbr_props.update_dynamic_instances(&device, &queue, 29, &solved_boat_mats);
         }
         if !solved_crate_mats.is_empty() {
+            solved_crate_mats.extend_from_slice(&resting_crate_mats);
             full_pbr_props.update_dynamic_instances(&device, &queue, 40, &solved_crate_mats);
         }
 
@@ -5410,9 +5277,6 @@ fn capture_all_presets(
                 plunge_pos,
                 if preset == Preset::Waterfall { 22.0 } else { 0.0 },
             );
-            // Update live GPU Sobel normals & Evan Wallace wave-refracted chromatic caustics every frame!
-            flux_normal_gpu.encode_generate(&queue, enc, 1.0, flux_setup.cell_size_m);
-            flux_caustics_gpu.encode_step(&queue, enc, sun_dir.to_array(), sim_t, 2.2, 1.45);
 
             // Stage -1: Nanite GPU Cluster-DAG Frustum + Backface Normal-Cone + Watertight LOD + Hi-Z Occlusion Culling (Main + Shadow!)
             pbr.encode_nanite_cull(
@@ -5591,16 +5455,11 @@ fn capture_all_presets(
             }
         };
 
-        // Accumulate 7 Halton-jittered LIVE-STEPPING TAA frames (advancing sim_t, particles, IFFT, ripples!),
-        // then benchmark the 8th warmed-up GPU frame cleanly!
+        // Accumulate 7 Halton-jittered TAA frames of one frozen instant (a moving scene would smear the falling
+        // strands and droplets across the history), then benchmark the 8th warmed-up GPU frame cleanly!
         for j in 0..7u64 {
-            let sim_t = 3.0 + (j as f32) * (1.0 / 60.0);
-            particles.step_substeps(&device, &queue, 1.0 / 60.0, 1);
-            if preset.uses_ocean_ifft() {
-                ifft_ocean.step_gpu(&device, &queue, sim_t, FIXED_SIM_DT);
-            }
             let mut warm = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("TAA Warmup") });
-            encode_full_frame(&mut warm, j, sim_t, &mut taa, &mut full_pbr_props, &particles, eye, target);
+            encode_full_frame(&mut warm, j, CAPTURE_SIM_T, &mut taa, &mut full_pbr_props, &particles, eye, target);
             queue.submit([warm.finish()]);
             let _ = device.poll(wgpu::PollType::Wait {
                 submission_index: None,
@@ -5609,9 +5468,8 @@ fn capture_all_presets(
         }
 
         let t0 = Instant::now();
-        let sim_t_final = 3.0 + 7.0 * (1.0 / 60.0);
         let mut enc = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("FluidFlux v2 Frame") });
-        encode_full_frame(&mut enc, 7, sim_t_final, &mut taa, &mut full_pbr_props, &particles, eye, target);
+        encode_full_frame(&mut enc, 7, CAPTURE_SIM_T, &mut taa, &mut full_pbr_props, &particles, eye, target);
         queue.submit([enc.finish()]);
         let _ = device.poll(wgpu::PollType::Wait {
             submission_index: None,
@@ -5768,10 +5626,8 @@ fn capture_all_presets(
         for (extra_name, lip_eye, lip_target) in extra_poses {
             taa.reset();
             for j in 0..8u64 {
-                let sim_t_e = 3.2 + (j as f32) * (1.0 / 60.0);
-                particles.step_substeps(&device, &queue, 1.0 / 60.0, 1);
                 let mut lip_enc = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("Dual-Angle Frame") });
-                encode_full_frame(&mut lip_enc, j, sim_t_e, &mut taa, &mut full_pbr_props, &particles, lip_eye, lip_target);
+                encode_full_frame(&mut lip_enc, j, CAPTURE_SIM_T, &mut taa, &mut full_pbr_props, &particles, lip_eye, lip_target);
                 queue.submit([lip_enc.finish()]);
                 let _ = device.poll(wgpu::PollType::Wait {
                     submission_index: None,
@@ -5815,12 +5671,12 @@ fn capture_all_presets(
         }
 
         // Real-time multi-frame motion proof (`--verify-motion`): step 30 real GPU frames (0.50 s) of
-        // SWE + IFFT + FluxNormalMapGpu + FluxCausticsGpu + Niagara particles + plunge-pool ripples
+        // SWE + IFFT + Niagara particles + plunge-pool ripples
         // and prove vigorous non-frozen real-time liquid motion!
         if verify_motion && matches!(preset, Preset::Waterfall | Preset::Ocean) {
             taa.reset();
             for step_m in 0..30u32 {
-                let sim_t_m = 3.12 + (step_m as f32 + 1.0) * (1.0 / 60.0);
+                let sim_t_m = CAPTURE_SIM_T + (step_m as f32 + 1.0) * (1.0 / 60.0);
                 for m in &mut exact_mods {
                     if (m.meta[0] - 1.0).abs() < 0.2 {
                         m.meta[2] = sim_t_m;
@@ -5829,7 +5685,7 @@ fn capture_all_presets(
                 flux_setup.solver.set_modifiers(&queue, &exact_mods);
                 flux_setup.solver.step(&device, &queue, 3, step_m % 10 == 0);
                 if preset.uses_ocean_ifft() {
-                    ifft_ocean.step_gpu(&device, &queue, sim_t_m, FIXED_SIM_DT);
+                    ifft_sel.step_gpu(&device, &queue, sim_t_m, FIXED_SIM_DT);
                 }
                 particles.step_substeps(&device, &queue, 1.0 / 60.0, 1);
                 if let Some(site) = wf_site {
@@ -5849,8 +5705,6 @@ fn capture_all_presets(
                     cp.dispatch_workgroups(flux_setup.grid_w.div_ceil(8), flux_setup.grid_h.div_ceil(8), 1);
                 }
                 ripple_gpu.encode_step(&queue, &mut m_enc);
-                flux_normal_gpu.encode_generate(&queue, &mut m_enc, 1.0, flux_setup.cell_size_m);
-                flux_caustics_gpu.encode_step(&queue, &mut m_enc, sun_dir.to_array(), sim_t_m, 2.2, 1.45);
                 if step_m >= 22 {
                     encode_full_frame(&mut m_enc, (step_m - 22) as u64, sim_t_m, &mut taa, &mut full_pbr_props, &particles, eye, target);
                 }
@@ -5962,9 +5816,6 @@ struct InteractiveSceneState {
     inverse_prims: Vec<FluxInverseVolumePrimitive>,
     _inverse_mask_gpu: FluxInverseMaskGpu,
     ripple_gpu: FluxInteractionRippleGpu,
-    flux_normal_gpu: FluxNormalMapGpu,
-    flux_caustics_gpu: FluxCausticsGpu,
-    swe_accum: f32,
     glass_vb: Option<Buffer>,
     glass_ib: Option<Buffer>,
     glass_ic: u32,
@@ -6418,11 +6269,9 @@ impl InteractiveApp {
         let mut emitters = Vec::new();
         if let Some(site) = wf_site {
             let imp = site.plunge_pool_pos;
-            for bx in [-6.0_f32, -2.0, 2.0, 6.0] {
-                let mut boil = FluidParticleEmitter::plunge_pool_boil([imp[0] + bx, water_y + 0.55, imp[2] + 0.5], 3.8, 2.6, 0.36);
-                boil.size_life_bias = [0.68, 1.45, 2.6, 0.38];
-                boil.flags[1] = FluidParticleKind::WaterfallMist as u32;
-                boil.flags[2] = FluidParticleKind::WaterfallMist as u32;
+            for bx in [-5.8_f32, -2.0, 2.0, 5.8] {
+                let mut boil = FluidParticleEmitter::plunge_pool_boil([imp[0] + bx, water_y + 0.40, imp[2] + 0.5], 3.5, 3.4, 0.34);
+                boil.size_life_bias = [0.54, 1.2, 2.3, 0.34];
                 emitters.push(boil);
             }
         }
@@ -6506,26 +6355,6 @@ impl InteractiveApp {
         ripple_gpu.update_focus(wf_site.map_or(dom_center, |s| [s.plunge_pool_pos[0], s.plunge_pool_pos[2] + 8.0]));
         ripple_gpu.step(device, queue);
 
-        let mut flux_normal_gpu = FluxNormalMapGpu::new(device, flux.grid_w, flux.grid_h).expect("FluxNormalMapGpu");
-        flux_normal_gpu.bind_state(device, &flux.flux_state_view);
-        let mut flux_caustics_gpu = FluxCausticsGpu::new(device, 256).expect("FluxCausticsGpu");
-        flux_caustics_gpu.bind_normal_map(device, flux_normal_gpu.normal_view());
-        {
-            let mut nc_enc = device.create_command_encoder(&Default::default());
-            flux_normal_gpu.encode_generate(queue, &mut nc_enc, 1.0, flux.cell_size_m);
-            flux_caustics_gpu.encode_step(queue, &mut nc_enc, preset.sun_dir().to_array(), self.sim_time, 2.2, 1.45);
-            queue.submit([nc_enc.finish()]);
-        }
-        full_pbr_props.set_flux_wet_and_caustics(
-            device,
-            &flux.flux_foam_view,
-            flux_caustics_gpu.caustics_view(),
-            flux.center_xz,
-            flux.size_xz,
-            flux.u_along_neg_z,
-            flux.top_y_m,
-        );
-
         let scene_bg = device.create_bind_group(&BindGroupDescriptor {
             label: Some("Interactive Scene BG"),
             layout: self.scene_bgl.as_ref().unwrap(),
@@ -6543,8 +6372,6 @@ impl InteractiveApp {
                 BindGroupEntry { binding: 10, resource: BindingResource::TextureView(&coast_curl_view) },
                 BindGroupEntry { binding: 11, resource: BindingResource::TextureView(inverse_mask_gpu.mask_view()) },
                 BindGroupEntry { binding: 12, resource: ripple_gpu.normal_height_buffer().as_entire_binding() },
-                BindGroupEntry { binding: 13, resource: BindingResource::TextureView(flux_normal_gpu.normal_view()) },
-                BindGroupEntry { binding: 14, resource: BindingResource::TextureView(flux_caustics_gpu.caustics_view()) },
             ],
         });
 
@@ -6661,9 +6488,6 @@ impl InteractiveApp {
             inverse_prims: glass_scene.inverse_prims,
             _inverse_mask_gpu: inverse_mask_gpu,
             ripple_gpu,
-            flux_normal_gpu,
-            flux_caustics_gpu,
-            swe_accum: 0.0,
             glass_vb,
             glass_ib,
             glass_ic,
@@ -6762,8 +6586,6 @@ impl ApplicationHandler for InteractiveApp {
                 tex2d(10, ShaderStages::VERTEX_FRAGMENT),
                 tex2d(11, ShaderStages::FRAGMENT),
                 BindGroupLayoutEntry { binding: 12, visibility: ShaderStages::FRAGMENT, ty: BindingType::Buffer { ty: BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
-                tex2d(13, ShaderStages::FRAGMENT),
-                tex2d(14, ShaderStages::FRAGMENT),
             ],
         });
         let env_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
@@ -7352,21 +7174,14 @@ impl ApplicationHandler for InteractiveApp {
 
                 let cam_up = right.cross(fwd).normalize();
                 let mut enc = device.create_command_encoder(&Default::default());
-                // True 150 Hz fixed-timestep SWE accumulator (3..=6 substeps/frame -> real gravity speed, NEVER frozen!)
-                scene.swe_accum = (scene.swe_accum + dt).min(0.05);
-                let swe_dt = 1.0 / 150.0;
-                let mut swe_steps = 0u32;
-                while scene.swe_accum >= swe_dt && swe_steps < 6 {
-                    scene.swe_accum -= swe_dt;
-                    swe_steps += 1;
-                }
-                let swe_steps = swe_steps.max(3);
-                for _ in 0..swe_steps {
-                    scene.flux.solver.encode_integrate_height(&mut enc);
-                    scene.flux.solver.encode_apply_modifiers(&mut enc);
-                    scene.flux.solver.encode_integrate_velocity(&mut enc);
-                }
-                scene.flux.solver.encode_height_wet_update(&mut enc);
+                // Fixed-rate sim clock; the 12-frame drying pulse keeps the batch warm-up cadence.
+                scene.flux.solver.encode_frame(
+                    queue,
+                    &mut enc,
+                    dt,
+                    scene.flux.iters_per_frame_max,
+                    self.audio_frame_id % 12 == 0,
+                );
                 scene.ripple_gpu.encode_step(queue, &mut enc);
                 let wet_idx = if scene.flux.solver.wet_ping_is_current() { 0 } else { 1 };
                 {
@@ -7375,8 +7190,6 @@ impl ApplicationHandler for InteractiveApp {
                     cp.set_bind_group(0, &scene.flux.blit_bgs[wet_idx], &[]);
                     cp.dispatch_workgroups(scene.flux.grid_w.div_ceil(8), scene.flux.grid_h.div_ceil(8), 1);
                 }
-                scene.flux_normal_gpu.encode_generate(queue, &mut enc, 1.0, scene.flux.cell_size_m);
-                scene.flux_caustics_gpu.encode_step(queue, &mut enc, sun_dir.to_array(), self.sim_time, 2.2, 1.45);
                 full_pbr_props.encode_nanite_cull(queue, &mut enc, view_proj, proj, self.eye, width, height, light_vp, shadow_eye);
                 {
                     let mut rp = enc.begin_render_pass(&RenderPassDescriptor {

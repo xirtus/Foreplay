@@ -820,8 +820,8 @@ fn fs_pbr(in: VertOut) -> @location(0) vec4<f32> {
 
     // Deep sculptural basalt crevice contrast (matching Windows UE5 win_waterfall_15s/140s.png!)
     let normal_dev = clamp(1.0 - max(dot(N, geom_N), 0.0), 0.0, 1.0);
-    let up_occ = 0.36 + 0.64 * clamp(geom_N.y * 0.5 + 0.5, 0.0, 1.0);
-    let cavity_ao = clamp(up_occ * (1.0 - normal_dev * 0.62 - detail_crevice * 0.52), 0.11, 1.0);
+    let up_occ = 0.45 + 0.55 * clamp(geom_N.y * 0.5 + 0.5, 0.0, 1.0);
+    let cavity_ao = clamp(up_occ * (1.0 - normal_dev * 0.55 - detail_crevice * 0.45), 0.20, 1.0);
 
     // Photoscan rocks store color in RGB and roughness in Alpha (`_D_CC_R`); contrast-shaped basalt base
     var albedo = alb_s.rgb * in.tint_flags.rgb;
@@ -875,7 +875,7 @@ fn fs_pbr(in: VertOut) -> @location(0) vec4<f32> {
 
     if (is_rock) {
         // Sculpted high-contrast volcanic basalt + triplanar world-space mineral micro-variation
-        albedo = pow(max(albedo, vec3<f32>(0.002)), vec3<f32>(1.14))
+        albedo = pow(max(albedo, vec3<f32>(0.002)), vec3<f32>(0.98))
                * vec3<f32>(1.08, 1.06, 1.03)
                * rock_micro_alb
                * rock_micro_tint;
@@ -903,14 +903,14 @@ fn fs_pbr(in: VertOut) -> @location(0) vec4<f32> {
         let chute_suppress = (1.0 - steep_chute * 0.92) * mix(1.0, 0.28, smoothstep(0.45, 0.85, live_wet));
 
         // Sunlit golden-olive moss on upward basalt ledges (matches win_waterfall_140s.png!)
-        let up_ledge = smoothstep(0.36, 0.80, geom_N.y);
-        let rock_n_up = smoothstep(0.32, 0.82, N.y);
+        let up_ledge = smoothstep(0.52, 0.86, geom_N.y);
+        let rock_n_up = smoothstep(0.40, 0.85, N.y);
         // Moss only grows on rock the live HeightWet map reports dry (oracle: submerged river bed is bare grey rock).
         let above_water_moss = smoothstep(0.02, 0.62, h_above_w) * (1.0 - smoothstep(0.05, 0.45, live_wet));
         let raw_moss = clamp(
-            up_ledge * mix(0.45, 1.10, rock_n_up) * smoothstep(0.40, 0.72, moss_organic) * above_water_moss * chute_suppress * 0.86,
+            up_ledge * mix(0.45, 1.10, rock_n_up) * smoothstep(0.44, 0.76, moss_organic) * above_water_moss * chute_suppress * 0.66,
             0.0,
-            0.86,
+            0.66,
         );
 
         let moss_deep = vec3<f32>(0.048, 0.082, 0.018);
@@ -941,11 +941,10 @@ fn fs_pbr(in: VertOut) -> @location(0) vec4<f32> {
         // Physical porous volcanic basalt wetting strictly where wet > 0.01 (M_Photoscan_Master + M_HeightWetUpdate):
         // rich dark glossy wet stone right at the waterline and steep waterfall chutes (win_waterfall_15s/140s.png!)
         if (wet > 0.01) {
-            let bare_wet = wet * (1.0 - moss_mask * 0.65);
-            let wet_basalt_tint = mix(vec3<f32>(1.0), vec3<f32>(0.84, 0.91, 1.00), bare_wet * 0.42);
+            let bare_wet = wet * (1.0 - moss_mask * 0.55);
+            let wet_basalt_tint = mix(vec3<f32>(1.0), vec3<f32>(0.90, 0.95, 1.02), bare_wet * 0.32);
             albedo = albedo * mix(1.0, 0.62, bare_wet) * wet_basalt_tint;
         }
-        let _unused_foam_splash = live_foam_splash;
         albedo = mix(albedo, veg_col, moss_mask);
 
         if (wet > 0.01) {
@@ -997,7 +996,7 @@ fn fs_pbr(in: VertOut) -> @location(0) vec4<f32> {
     // Crisp warm-white directional sunlight + Lumen-grade multi-lobe hemisphere GI bounce
     // (sky zenith + atmospheric horizon + warm sunlit rock/ground bounce + plunge water-caustic sky bounce)
     // + Physical Beer-Lambert extinction underwater!
-    let sun_col = vec3<f32>(5.65, 5.25, 4.45);
+    let sun_col = vec3<f32>(5.15, 4.82, 4.14);
     let sky_zenith = vec3<f32>(0.34, 0.56, 0.92);
     let sky_horizon = vec3<f32>(0.42, 0.56, 0.74);
     let ground_bounce = vec3<f32>(0.28, 0.24, 0.18);
@@ -1030,7 +1029,7 @@ fn fs_pbr(in: VertOut) -> @location(0) vec4<f32> {
         water_caustic_bounce = vec3<f32>(0.24, 0.44, 0.56) * (plunge_atten * face_plunge * cb_shimmer * 0.85);
     }
 
-    let dry_amb = (sky_lobe + ground_lobe + water_caustic_bounce) * cavity_ao * select(0.44, 0.35 * mix(0.54, 1.0, cavity_ao), is_rock);
+    let dry_amb = (sky_lobe + ground_lobe + water_caustic_bounce) * cavity_ao * select(0.72, 0.66 * mix(0.80, 1.0, cavity_ao), is_rock);
     // Deep ocean emerald-teal indirect ambient for submerged rocks (matches win_waterfall_170s.png!)
     let ocean_amb = vec3<f32>(0.022, 0.112, 0.122)
         * (0.45 + 0.55 * clamp(0.5 + 0.5 * N.y, 0.0, 1.0))
@@ -1050,8 +1049,8 @@ fn fs_pbr(in: VertOut) -> @location(0) vec4<f32> {
     let spec = min((D * gv * gl * fresnel) / max(4.0 * ndotv * ndotl, 0.025), vec3<f32>(3.2)) * mix(0.65, 1.0, grazing_clamp);
     let kd = (vec3<f32>(1.0) - fresnel) * (1.0 - metallic);
 
-    let rock_crevice_pocket = select(1.0, mix(0.44, 1.08, cavity_ao * cavity_ao) * (1.0 - detail_crevice * 0.45), is_rock);
-    var color = (kd * albedo * (1.0 / PI) + spec) * sun_eff * ndotl * shadow * select(0.62 + 0.38 * cavity_ao, 0.38 + 0.62 * cavity_ao, is_rock) * rock_crevice_pocket + albedo * hemi_amb;
+    let rock_crevice_pocket = select(1.0, mix(0.80, 1.04, cavity_ao * cavity_ao) * (1.0 - detail_crevice * 0.25), is_rock);
+    var color = (kd * albedo * (1.0 / PI) + spec) * sun_eff * ndotl * shadow * select(0.62 + 0.38 * cavity_ao, 0.54 + 0.46 * cavity_ao, is_rock) * rock_crevice_pocket + albedo * hemi_amb;
 
     // Subtle Lumen sky-dome specular IBL on dry rough minerals & satin Manny armor plates
     if (under_w < 0.85) {
@@ -1098,9 +1097,7 @@ fn fs_pbr(in: VertOut) -> @location(0) vec4<f32> {
         let up_mask = smoothstep(0.28, 0.70, geom_N.y) * c_foam;
         let c_out = 1.0 - clamp(d_cm * 0.000909091, 0.0, 1.0);
         let d_fade = c_out * c_out * clamp((d_cm - 2.0) * 0.0333333, 0.0, 1.0) * up_mask;
-        // Fish (tint flag 3) take a fraction of the bed caustics.
-        let fish_scale = select(1.0, 0.22, in.tint_flags.w >= 2.5 && in.tint_flags.w < 3.5);
-        color += c_shaped * sun_col * (d_fade * (0.30 + 0.70 * shadow) * CAUSTICS_PROP_VISIBILITY * CAUSTICS_LIGHT_GAIN * fish_scale);
+        color += c_shaped * sun_col * (d_fade * (0.30 + 0.70 * shadow) * CAUSTICS_PROP_VISIBILITY * CAUSTICS_LIGHT_GAIN);
     }
 
     // Crisp glossy dark-wet clearcoat sky & sun reflection on wet basalt ledges + steep glistening cliffs
@@ -2404,42 +2401,6 @@ impl FluidFluxFullPbrProps {
         })
     }
 
-    /// Bind a live GPU-generated RGB chromatic caustics view (`FluxCausticsGpu`) alongside `wet_view`.
-    pub fn set_flux_wet_and_caustics(
-        &mut self,
-        device: &wgpu::Device,
-        wet_view: &wgpu::TextureView,
-        caustics_view: &wgpu::TextureView,
-        center_xz: [f32; 2],
-        size_xz: [f32; 2],
-        u_along_neg_z: bool,
-        top_y_m: f32,
-    ) {
-        self.flux_wet_domain = [
-            center_xz[0],
-            center_xz[1],
-            size_xz[0].max(1e-3),
-            size_xz[1].max(1e-3),
-        ];
-        self.flux_wet_meta = [
-            1.0,
-            if u_along_neg_z { 1.0 } else { 0.0 },
-            top_y_m,
-            0.0,
-        ];
-        self.frame_bg = Self::create_frame_bg(
-            device,
-            &self.frame_bgl,
-            &self.frame_buf,
-            &self.shadow_view,
-            &self.shadow_sampler,
-            &self.detail_rock_n_view,
-            &self.pbr_sampler,
-            caustics_view,
-            wet_view,
-        );
-    }
-
     /// Bind a live `FluidFluxExactGpu` `HeightWet` or `flux_foam_tex` (`Rgba16Float`, `.g` = wetness,
     /// `.r` = foam splash) onto all PBR cliff rocks, ledges, and boulders.
     pub fn set_flux_wet_texture(
@@ -2584,7 +2545,7 @@ mod tests {
         assert!(FULL_PBR_PROPS_WGSL.contains("sky_horizon"));
         assert!(FULL_PBR_PROPS_WGSL.contains("ground_bounce = vec3<f32>(0.28, 0.24, 0.18)"));
         assert!(FULL_PBR_PROPS_WGSL.contains("water_caustic_bounce"));
-        assert!(FULL_PBR_PROPS_WGSL.contains("detail_crevice * 0.52), 0.11, 1.0)"));
+        assert!(FULL_PBR_PROPS_WGSL.contains("detail_crevice * 0.45), 0.20, 1.0)"));
         assert!(!FULL_PBR_PROPS_WGSL.contains("detail_crevice * 0.54), 0.08, 1.0)"));
     }
 
