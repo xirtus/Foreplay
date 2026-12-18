@@ -23,7 +23,7 @@ use crate::mesh::{mat, InstancedSet};
 use crate::noise::{lerp, smoothstep};
 use bevy_math::{Quat, Vec2, Vec3};
 use foreplay_gameplay::waves::WaveSample;
-use foreplay_gameplay::{SeaState, Surface, SurfSet, SurfWaveParams, WaterSample, WorldQuery};
+use foreplay_gameplay::{ContactPatch, FieldState, Material, MaterialMix, SeaState, Surface, SurfSet, SurfWaveParams, SurfaceResponse, WaterSample, WorldQuery};
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::sync::{Arc, OnceLock};
 
@@ -400,6 +400,16 @@ fn build_statics(lay: &Layout) -> Statics {
         let hl = span * 0.5 + 6.0;
         let o = v2(c);
         decks.push(Deck { a: o - along * hl, b: o + along * hl, hw: BRIDGE_HW, y0: c.y, y1: c.y, surface: Surface::Cobble });
+        // collider-only approach ramps where the road meets the abutment below
+        // the deck: a wheel cannot mount a half-metre kerb at speed
+        for sgn in [-1.0f32, 1.0] {
+            let end = o + along * (sgn * hl);
+            let far = end + along * (sgn * 7.0);
+            let (ge, gf) = (lay.h(end.x, end.y), lay.h(far.x, far.y));
+            if c.y - ge > 0.08 && c.y - ge < 1.2 && gf < c.y {
+                decks.push(Deck { a: end, b: far, hw: BRIDGE_HW, y0: c.y, y1: gf + 0.02, surface: Surface::Asphalt });
+            }
+        }
         for sx in [-1.0f32, 1.0] {
             let e = side * (sx * (BRIDGE_HW + 0.2));
             let a = o + e - along * (hl - 1.5);
@@ -652,6 +662,94 @@ impl<'a> IslandWorld<'a> {
         best.map(|(_, l, f)| (l, f))
     }
 
+    /// River segment near `q` within `widen` x its half width:
+    /// (level, flow, distance / half width).
+    fn river_near(&self, q: Vec2, widen: f32) -> Option<(f32, Vec2, f32)> {
+        let mut best: Option<(f32, f32, Vec2)> = None;
+        for &i in self.st.river.cells.at(q) {
+            let (a, b, la, lb, wa, wb) = self.st.river.segs[i as usize];
+            let (c, t) = seg_closest(q, a, b);
+            let ratio = q.distance(c) / lerp(wa, wb, t).max(0.5);
+            if ratio <= widen && best.is_none_or(|bb| ratio < bb.0) {
+                best = Some((ratio, lerp(la, lb, t), (b - a).normalize_or(Vec2::X)));
+            }
+        }
+        best.map(|(r, l, d)| (l, d, r))
+    }
+
+    /// The ground state under a contact (`None` on decks and other legacy
+    /// floors): materials from the layout masks (roads, paving, dirt, forest,
+    /// beach, steep rock), wet sand towards the waterline (firm = the fast
+    /// line, dry soft sand above the berm), mud and gravel on river banks
+    /// and beds, rock on boulders, water depth and flow from the water bodies.
+    pub fn field_state(&self, p: Vec3, water: Option<WaterSample>) -> Option<FieldState> {
+        let q = v2(p);
+        let h = self.lay.h(p.x, p.z);
+        for &i in self.st.deck_cells.at(q) {
+            if self.st.decks[i as usize].floor(q).is_some_and(|f| f > h + 0.3 && (p.y - f).abs() < 0.4) {
+                return None;
+            }
+        }
+        if p.y > h + 0.25 {
+            // on a boulder (domed prop) or a walkable roof / wall top
+            let on_rock = PROPS.get().is_some_and(|pr| pr.cells.at(q).iter().any(|&i| {
+                let (c, rad, _, _, walk) = pr.items[i as usize];
+                walk && q.distance(c) <= rad
+            }));
+            return on_rock.then(|| FieldState { roughness: 0.8, ..FieldState::of(Material::Rock) });
+        }
+        let m = self.lay.masks(p.x, p.z);
+        let road = smoothstep(0.3, 0.7, m.road);
+        let paved = smoothstep(0.3, 0.7, m.paved) * (1.0 - road);
+        let rest = 1.0 - road - paved;
+        let sand = smoothstep(1.6, 0.9, h) * rest;
+        let rock = smoothstep(32.0, 44.0, self.lay.slope_deg(p.x, p.z)) * (rest - sand).max(0.0);
+        let rest2 = (rest - sand - rock).max(0.0);
+        let dirt = smoothstep(0.3, 0.7, m.dirt) * rest2;
+        let forest = smoothstep(0.3, 0.7, m.forest) * (rest2 - dirt).max(0.0);
+        let grass = (rest2 - dirt - forest).max(0.0);
+        let mut pairs = vec![
+            (Material::Asphalt, road),
+            (Material::Cobble, paved),
+            (Material::Sand, sand),
+            (Material::Rock, rock),
+            (Material::Soil, dirt * 0.7 + forest * 0.4),
+            (Material::Gravel, dirt * 0.3),
+            (Material::Leaves, forest * 0.4),
+            (Material::Roots, forest * 0.2),
+            (Material::Grass, grass),
+        ];
+        let mut st = FieldState::default();
+        // beach: wet, firm sand near the waterline, dry loose sand above
+        let wet_sand = smoothstep(1.2, 0.1, h);
+        st.moisture = sand * wet_sand;
+        st.compaction = lerp(0.6, lerp(0.25, 0.85, wet_sand), sand) * (1.0 - road - paved) + road + paved;
+        st.roughness = 0.1 + 0.5 * rock + 0.2 * forest;
+        // river banks: mud on the banks, gravel and rock in the bed
+        if road + paved < 0.5
+            && let Some((level, _, ratio)) = self.river_near(q, 1.7)
+            && h < level + 1.2
+        {
+            let bank = smoothstep(1.7, 1.0, ratio) * (1.0 - smoothstep(0.6, 0.95, ratio));
+            let bed = 1.0 - smoothstep(0.6, 1.0, ratio);
+            pairs.push((Material::Mud, bank * 2.0));
+            pairs.push((Material::Gravel, bed * 1.2));
+            pairs.push((Material::Rock, bed * 0.6));
+            st.moisture = st.moisture.max(smoothstep(1.7, 0.9, ratio) * 0.85);
+            st.soft_depth = 0.25 * bank;
+            st.compaction = lerp(st.compaction, 0.3, bank);
+        }
+        st.mix = MaterialMix::from_pairs(&pairs);
+        if let Some(w) = water
+            && w.height > p.y
+        {
+            st.water_depth = w.height - p.y;
+            st.water_flow = w.flow;
+            st.moisture = 1.0;
+        }
+        Some(st)
+    }
+
     fn lake_contains(&self, x: f32, z: f32) -> bool {
         // mirrors the shoreline of `carve_lake_falls_river` (layout.rs)
         let d = Vec2::new(x - self.lay.lake_center.x, z - self.lay.lake_center.z);
@@ -671,6 +769,15 @@ impl<'a> IslandWorld<'a> {
         s.flow *= k;
         s.add(st.surf.sample(x, z, t, depth))
     }
+}
+
+/// Rocks are domes, not flat discs: the top falls by 60 % of the rock's
+/// height towards the rim, so a tyre can roll up the face (xtricky domed
+/// rock props) while the lower part stays a wall for the hull.
+fn rock_dome(c: Vec2, rad: f32, bottom: f32, top: f32, q: Vec2) -> f32 {
+    let base = bottom + 0.5;
+    let d = (q.distance(c) / rad.max(1e-3)).min(1.0);
+    top - 0.6 * (top - base).max(0.0) * d * d
 }
 
 fn build_props(sets: &[InstancedSet]) -> Props {
@@ -754,8 +861,10 @@ impl WorldQuery for IslandWorld<'_> {
         }
         if let Some(props) = PROPS.get() {
             for &i in props.cells.at(q) {
-                let (c, rad, bottom, top, _) = props.items[i as usize];
-                if p.y >= top - 0.02 || p.y + 1.7 < bottom {
+                let (c, rad, bottom, top, walk) = props.items[i as usize];
+                // a rock's dome is a floor: only the part below the rim pushes
+                let lid = if walk { rock_dome(c, rad, bottom, top, q) } else { top };
+                if p.y >= lid - 0.02 || p.y + 1.7 < bottom {
                     continue;
                 }
                 let d = q + out - c;
@@ -791,9 +900,12 @@ impl WorldQuery for IslandWorld<'_> {
         }
         if let Some(props) = PROPS.get() {
             for &i in props.cells.at(q) {
-                let (c, rad, _, top, walk) = props.items[i as usize];
-                if walk && top <= lim && top > g && q.distance(c) <= rad {
-                    g = top;
+                let (c, rad, bottom, top, walk) = props.items[i as usize];
+                if walk && q.distance(c) <= rad {
+                    let f = rock_dome(c, rad, bottom, top, q);
+                    if f <= lim && f > g {
+                        g = f;
+                    }
                 }
             }
         }
@@ -817,6 +929,9 @@ impl WorldQuery for IslandWorld<'_> {
         }
         let m = self.lay.masks(x, z);
         let h = self.lay.h(x, z);
+        if self.river_at(q).is_some_and(|(level, _)| level - h > 0.25) {
+            return Surface::Shallows;
+        }
         if h < -0.3 {
             Surface::Shallows
         } else if h < 1.2 {
@@ -831,6 +946,16 @@ impl WorldQuery for IslandWorld<'_> {
             Surface::Rock
         } else {
             Surface::Grass
+        }
+    }
+
+    fn surface_response(&self, patch: &ContactPatch, t: f32) -> SurfaceResponse {
+        let p = patch.center;
+        let water = self.water_at(p, t);
+        let st = self.field_state(p, water);
+        match st {
+            Some(st) => SurfaceResponse::evaluate(&st, patch),
+            None => SurfaceResponse::from_legacy(self.surface(p.x, p.z), water, patch),
         }
     }
 

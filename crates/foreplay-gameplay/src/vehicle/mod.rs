@@ -21,13 +21,15 @@
 pub mod damage;
 pub mod mesh;
 pub mod spec;
+pub mod wreck;
 
-pub use damage::{Attach, Damage, Debris, GlassState, Pane, PartKind};
+pub use damage::{Attach, Damage, Debris, GlassState, Pane, PartKind, Penalties};
 pub use mesh::{PartId, PartMesh, RenderMaterial, RenderPart};
 pub use spec::{surface_grip, VehicleArchetype, VehicleSpec};
+pub use wreck::{Hinge, HINGED};
 
 use crate::math::{approach_exp, lerp, smoothstep, Digest, G};
-use crate::{Surface, WorldQuery, SIM_DT};
+use crate::{ContactPatch, Surface, SurfaceResponse, WorldQuery, SIM_DT};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use std::sync::Arc;
 
@@ -57,6 +59,8 @@ pub enum VehicleEvent {
     GearShift { gear: i8 },
     /// Sparks from a bare hub or the body scraping the ground.
     Scrape { pos: Vec3, intensity: f32 },
+    /// The engine fire reached the tank: fireball + blast at `pos`.
+    Exploded { pos: Vec3 },
 }
 
 /// One wheel's live state.
@@ -83,6 +87,20 @@ pub struct Wheel {
     /// 0..1 tyre smoke / skid mark intensity.
     pub skid: f32,
     pub attached: bool,
+    /// The ground's response under this tyre (last tick).
+    pub response: SurfaceResponse,
+    /// How far the tyre has sunk into soft ground (m).
+    pub sink: f32,
+    /// Probe points in the contact support set (multi-point patch).
+    pub contacts: u8,
+    /// Sidewall penetration into a solid (m, 0 = free).
+    pub sidewall: f32,
+    /// Friction-ellipse usage (1 = at the limit).
+    pub traction: f32,
+    /// Water over the contact (m).
+    pub water: f32,
+    /// The tyre rides an edge (kerb, rock step) rather than a surface.
+    pub edge: bool,
 }
 
 /// Chase camera pose.
@@ -174,6 +192,20 @@ pub struct Vehicle {
     smoke_sent: bool,
     fire_sent: bool,
     part_boxes: Option<Arc<[(Vec3, Vec3); 10]>>,
+    /// Fraction of the body height under water (0..1).
+    pub submerged: f32,
+    /// Water that has flooded the cabin (0..0.9): reduces buoyancy.
+    pub flood: f32,
+    /// Engine health, 1000 = new; smoke below 650, fire below 150, boom at 0.
+    pub engine_health: f32,
+    pub burning: bool,
+    /// Blown up: a burnt shell that no longer drives.
+    pub wrecked: bool,
+    /// Seconds since the explosion.
+    pub burn_t: f32,
+    /// Hood, trunk, doors, bumpers on their hinges (see [`HINGED`]).
+    pub hinges: [Hinge; 6],
+    prev_vel: Vec3,
 }
 
 /// Inverse world inertia applied to a vector.
@@ -228,6 +260,13 @@ impl Vehicle {
             slip_angle: 0.0,
             skid: 0.0,
             attached: true,
+            response: SurfaceResponse::default(),
+            sink: 0.0,
+            contacts: 0,
+            sidewall: 0.0,
+            traction: 0.0,
+            water: 0.0,
+            edge: false,
         });
         let (tyre, rim) = mesh::wheel_meshes(&spec);
         let damage = Damage::default();
@@ -263,6 +302,14 @@ impl Vehicle {
             smoke_sent: false,
             fire_sent: false,
             part_boxes: None,
+            submerged: 0.0,
+            flood: 0.0,
+            engine_health: wreck::ENGINE_MAX,
+            burning: false,
+            wrecked: false,
+            burn_t: 0.0,
+            hinges: [Hinge::default(); 6],
+            prev_vel: Vec3::ZERO,
         }
     }
 
@@ -344,7 +391,7 @@ impl Vehicle {
         self.time += dt;
         self.trauma = (self.trauma - dt * 1.15).max(0.0);
         let spec = self.spec;
-        let inp = if self.occupied {
+        let inp = if self.occupied && !self.wrecked {
             VehicleInput {
                 throttle: input.throttle.clamp(0.0, 1.0),
                 brake: input.brake.clamp(0.0, 1.0),
@@ -385,7 +432,10 @@ impl Vehicle {
         // ---- steering (speed-sensitive authority, smoothed)
         let speed = self.vel.length();
         let auth = 0.42 + 0.58 / (1.0 + (speed / 42.0).powi(2));
-        let steer_target = inp.steer * spec.max_steer_rad * auth;
+        // a bent front end pulls and wanders (damage penalties)
+        let dp = self.damage.penalties();
+        let wander = dp.steer_slop * (self.time * 2.3).sin() * (0.6 + 0.4 * (self.time * 5.1).sin()) * smoothstep(2.0, 12.0, speed);
+        let steer_target = inp.steer * spec.max_steer_rad * auth + if self.occupied { dp.steer_bias + wander } else { 0.0 };
         let cur = self.wheels[0].steer;
         let steer = cur + (steer_target - cur).clamp(-3.2 * dt, 3.2 * dt);
 
@@ -396,7 +446,7 @@ impl Vehicle {
             g if g >= 1 => spec.gear_ratios[(g - 1) as usize],
             _ => 0.0,
         };
-        let health = (1.0 - self.damage.front_peak * 0.58).clamp(0.32, 1.0);
+        let health = (1.0 - self.damage.front_peak * 0.58).clamp(0.32, 1.0) * if self.submerged > 0.6 { 0.0 } else { 1.0 };
         self.boosting = inp.boost && drive > 0.1 && self.boost_charge > 0.02;
         if self.boosting {
             self.boost_charge = (self.boost_charge - dt * 0.28).max(0.0);
@@ -421,7 +471,7 @@ impl Vehicle {
         let t_axle = t_engine * ratio * fd;
         let wheel_inertia = spec.wheel_inertia();
 
-        // ---- wheels: rays, springs, tyres
+        // ---- wheels: multi-point contact patches, springs, tyres
         let mut force = Vec3::new(0.0, -G * mass, 0.0);
         let mut torque = Vec3::ZERO;
         let mut comp = [0.0f32; 4];
@@ -429,11 +479,24 @@ impl Vehicle {
         let mut ray_hit = [false; 4];
         let r = spec.wheel_radius_m;
         let d_max = spec.suspension_rest_m + 0.06;
+        let static_n = mass * G * 0.25;
+        let tyre_area = spec.wheel_width_m * r * 0.65;
+        // adaptive patch LOD (xtricky tire-contact.js): 5x3 when crawling, 3x1 at speed
+        let (nu, nv) = if speed > 12.0 {
+            (3usize, 1usize)
+        } else if speed > 5.0 || !self.occupied {
+            (3, 3)
+        } else {
+            (5, 3)
+        };
+        let pen = self.damage.penalties();
         for i in 0..4 {
             let w = &mut self.wheels[i];
             w.steer = if i < 2 { steer } else { 0.0 };
+            w.sidewall = 0.0;
             if !w.attached {
                 w.contact = false;
+                w.contacts = 0;
                 continue;
             }
             let m_local = w.hub_rest + Vec3::Y * (spec.suspension_rest_m - sag);
@@ -441,35 +504,112 @@ impl Vehicle {
             let dir = -up;
             if dir.y > -0.3 {
                 w.contact = false;
+                w.contacts = 0;
                 w.hub = m + dir * d_max;
                 continue;
             }
-            let probe = m + dir * (d_max + r);
-            let g1 = world.ground_below(Vec3::new(probe.x, m.y + 0.05, probe.z));
-            let mut t = (m.y - g1) / -dir.y;
-            let p2 = m + dir * t.max(0.0);
-            let g2 = world.ground_below(Vec3::new(p2.x, m.y + 0.05, p2.z));
-            t = (m.y - g2) / -dir.y;
-            let reach = d_max + r;
-            if t > reach {
+            let (ss, cs) = w.steer.sin_cos();
+            let wf = self.rot * Vec3::new(-ss, 0.0, cs);
+            let wfh = Vec3::new(wf.x, 0.0, wf.z).normalize_or(Vec3::Z);
+            let wsh = Vec3::new(-wfh.z, 0.0, wfh.x);
+            let d_prev = (spec.suspension_rest_m - w.compression).clamp(0.0, d_max);
+            let centre = m + dir * (d_prev + r);
+            let hub_y = m.y + dir.y * d_prev;
+            // sample the ground under a curved footprint; each sample needs the
+            // hub at `g + r*sqrt(1-u^2)`; the highest demand carries the wheel
+            let mut samples = [(Vec3::ZERO, 0.0f32, 0.0f32); 15];
+            let mut ns = 0;
+            let mut best = f32::MAX;
+            for a in 0..nu {
+                let u = if nu == 1 { 0.0 } else { -0.8 + 1.6 * a as f32 / (nu - 1) as f32 };
+                for b in 0..nv {
+                    let sx = if nv == 1 { 0.0 } else { (b as f32 / (nv - 1) as f32 - 0.5) * spec.wheel_width_m * 0.8 };
+                    let q = centre + wfh * (u * r) + wsh * sx;
+                    let g = world.ground_below(Vec3::new(q.x, m.y + 0.05, q.z)) - w.sink;
+                    // ground above the hub is a wall for the tyre, not a floor
+                    if g > hub_y {
+                        continue;
+                    }
+                    let d = (m.y - g) / -dir.y - r * (1.0 - u * u).sqrt();
+                    samples[ns] = (Vec3::new(q.x, g, q.z), d, u);
+                    ns += 1;
+                    best = best.min(d);
+                }
+            }
+            if best > d_max || ns == 0 {
                 w.contact = false;
+                w.contacts = 0;
                 w.compression = 0.0;
                 w.hub = m + dir * d_max;
                 w.load = 0.0;
                 continue;
             }
+            // support set: every sample within 5.5 cm of the highest contact
+            let (mut cp, mut ua, mut nk, mut mid) = (Vec3::ZERO, 0.0f32, 0u8, false);
+            for &(p, d, u) in &samples[..ns] {
+                if d <= best + 0.055 {
+                    cp += p;
+                    ua += u;
+                    nk += 1;
+                    mid |= u.abs() < 0.05;
+                }
+            }
+            cp /= f32::from(nk);
+            ua /= f32::from(nk);
             ray_hit[i] = true;
-            let cp = m + dir * t;
-            let d = t - r;
-            let x = spec.suspension_rest_m - d; // compression from free length
+            let x = spec.suspension_rest_m - best; // compression from free length
             comp[i] = x;
             w.contact = true;
+            w.contacts = nk;
             w.contact_point = cp;
-            w.hub = m + dir * d.clamp(spec.suspension_rest_m - spec.suspension_travel_m - sag, d_max);
-            let on_terrain = (g2 - world.height(cp.x, cp.z)).abs() < 0.05;
-            w.normal = if on_terrain { world.normal(cp.x, cp.z) } else { Vec3::Y };
-            w.surface = world.surface(cp.x, cp.z);
+            let travel = spec.suspension_travel_m * pen.travel_scale[i];
+            w.hub = m + dir * best.clamp(spec.suspension_rest_m - travel - sag, d_max);
+            let on_terrain = (cp.y + w.sink - world.height(cp.x, cp.z)).abs() < 0.05;
+            // keep contact normals within ~45 deg of vertical: steeper means a
+            // wall the hull and sidewall handle, not a surface to drive on
+            let tame = |n: Vec3| if n.y < 0.7 { Vec3::Y } else { n };
+            // an edge: the support sits off-centre and the patch centre hangs free
+            w.edge = ua.abs() > 0.3 && !mid;
+            w.normal = if w.edge {
+                // the tyre rides an edge (rock step, kerb): push from the edge to the hub
+                let n = (w.hub - cp).normalize_or(Vec3::Y);
+                if n.y < 0.7 { (n + Vec3::Y * (0.7 - n.y) * 2.0).normalize() } else { n }
+            } else if on_terrain {
+                world.normal(cp.x, cp.z)
+            } else {
+                // decks, domed rocks: slope of the walkable surface
+                let e = 0.15;
+                let gb = |dx: f32, dz: f32| world.ground_below(Vec3::new(cp.x + dx, m.y + 0.05, cp.z + dz));
+                tame(Vec3::new(gb(-e, 0.0) - gb(e, 0.0), 2.0 * e, gb(0.0, -e) - gb(0.0, e)).normalize_or(Vec3::Y))
+            };
+            let patch = ContactPatch { center: cp, normal: w.normal, area_m2: tyre_area, load_n: w.load, velocity: self.vel, kind: crate::ContactKind::Tire };
+            w.response = world.surface_response(&patch, self.time);
+            w.surface = w.response.legacy;
+            w.water = w.response.water_depth_m;
+            // sinking lowers the contact (smoothed: soft ground yields over time)
+            w.sink += (w.response.sink_m - w.sink) * (4.0 * dt).min(1.0);
             contacts += 1;
+        }
+        // sidewalls: at crawl speed the tyre's side rubs rock faces and walls
+        if speed < 8.0 {
+            for i in 0..4 {
+                let w = self.wheels[i];
+                if !w.attached {
+                    continue;
+                }
+                let h = w.hub;
+                let push = world.push_out(Vec3::new(h.x, h.y - r * 0.3, h.z), r * 0.85);
+                let p = push.length();
+                if p <= 1e-4 {
+                    continue;
+                }
+                let n = Vec3::new(push.x, 0.0, push.y) / p;
+                let v_n = (self.vel + self.ang.cross(h - self.pos)).dot(n);
+                let f = (p * 75_000.0 - v_n * 1800.0).clamp(0.0, 2.0 * static_n);
+                force += n * f;
+                torque += (h - self.pos).cross(n * f);
+                self.wheels[i].sidewall = p;
+            }
         }
         // springs + dampers + anti-roll bars
         let k = spec.suspension_stiffness;
@@ -483,7 +623,8 @@ impl Vehicle {
             let x = comp[i];
             let xdot = (x - self.wheels[i].compression) / dt;
             let mut f = k * x + c * xdot.clamp(-6.0, 6.0);
-            let bump = x - spec.suspension_travel_m - sag;
+            // crushed corners lose travel: the bump stop comes early
+            let bump = x - spec.suspension_travel_m * pen.travel_scale[i] - sag;
             if bump > 0.0 {
                 f += k * 12.0 * bump + c * 2.0 * xdot.max(0.0);
             }
@@ -503,9 +644,12 @@ impl Vehicle {
             }
             let n_load = loads[i];
             let w = self.wheels[i];
+            let resp = w.response;
             let cp = w.contact_point;
             let rcp = cp - self.pos;
-            let fs = up * n_load;
+            // on an edge (kerb, rock step) the contact pushes along the edge
+            // normal: part lifts the wheel, part stops it
+            let fs = if w.edge { w.normal * (n_load / w.normal.dot(up).max(0.6)) } else { up * n_load };
             force += fs;
             torque += (self.rot * w.hub_rest).cross(fs);
             // tyre frame on the contact plane
@@ -520,8 +664,12 @@ impl Vehicle {
             if was_air {
                 landing_speed = landing_speed.max(-v_c.dot(n));
             }
-            let mu = spec.tire_grip * surface_grip(w.surface);
-            let f_max = mu * n_load;
+            // load sensitivity: (N / N_static)^-0.10
+            let ls = if n_load > 1.0 { (n_load / static_n).powf(-0.10).clamp(0.65, 1.2) } else { 1.0 };
+            let grip = spec.tire_grip * ls;
+            // shear-limited traction: soft ground tears before the rubber slips
+            let shear_lim = |mu: f32| resp.shear_strength_pa * tyre_area + 0.45 * mu * grip * n_load;
+            let lx_static = (resp.mu_static_long * grip * n_load).min(shear_lim(resp.mu_static_long));
             // drive + brake on the wheel spin
             let ww = &mut self.wheels[i];
             let front = i < 2;
@@ -536,7 +684,7 @@ impl Vehicle {
             let lock = inp.handbrake && !front;
             let mut t_brake = spec.brake_force_n * r * 0.25 * brake * if front { 1.2 } else { 0.8 };
             if !lock {
-                t_brake = t_brake.min(f_max * r * 1.05); // ABS
+                t_brake = t_brake.min(lx_static * r * 1.05); // ABS
             } else {
                 t_brake = t_brake.max(spec.brake_force_n * r * 0.4);
             }
@@ -546,43 +694,101 @@ impl Vehicle {
             } else {
                 ww.omega -= ww.omega.signum() * db;
             }
-            // rolling resistance
-            let roll = spec::surface_rolling(ww.surface) * n_load * r / wheel_inertia * dt;
+            // rolling resistance (sinking adds bulldozing)
+            let roll = resp.rolling * n_load * r / wheel_inertia * dt;
             ww.omega -= ww.omega.signum() * roll.min(ww.omega.abs());
-            // longitudinal friction constraint (effective wheel mass)
+            // static -> dynamic friction by slip speed, friction ellipse
             let m_w = wheel_inertia / (r * r);
             let slip_v = ww.omega * r - v_long;
-            let mut fx = (slip_v * m_w / dt).clamp(-f_max, f_max);
-            // lateral: Pacejka-capped constraint
+            let (mu_l, mu_y) = resp.mu_at(slip_v, v_lat);
+            let lx = (mu_l * grip * n_load).min(shear_lim(mu_l)).max(1.0);
+            let ly = (mu_y * grip * n_load).max(1.0);
+            let m_q = mass * 0.25;
+            let held = (t_brake > 1.0 || lock) && ww.omega == 0.0 && drive < 0.02 && v_long.abs() < 0.6;
+            let mut fx = if held {
+                // a braked, stopped wheel holds against gravity up to static friction
+                // (xtricky crawler brake hold; wet rock lets go)
+                (m_q * (-v_long / dt + G * f.y) - n_load * up.dot(f)).clamp(-lx_static, lx_static)
+            } else {
+                (slip_v * m_w / dt).clamp(-lx, lx)
+            };
+            // lateral: Pacejka-capped constraint (gravity-aware when crawling)
             let alpha = v_lat.atan2(v_long.abs().max(1.0));
             let grip_lat = if lock { spec.drift_grip_scale } else { 1.0 };
-            let shape = if v_c.length() < 2.0 { 1.0 } else { pacejka(alpha.abs()).max(0.05) };
-            let m_q = mass * 0.25;
-            let mut fy = (-v_lat * m_q / dt).clamp(-f_max * shape * grip_lat, f_max * shape * grip_lat);
+            let slow = v_c.length() < 2.0;
+            let shape = if slow { 1.0 } else { pacejka(alpha.abs()).max(0.05) };
+            let g_lat = if slow { G * side.y } else { 0.0 };
+            let mut fy = (m_q * (-v_lat / dt + g_lat)).clamp(-ly * shape * grip_lat, ly * shape * grip_lat);
             if lock {
                 // locked wheel: kinetic friction only along the slide
-                fx = fx.clamp(-f_max * 0.85, f_max * 0.85);
+                fx = fx.clamp(-lx * 0.85, lx * 0.85);
             }
-            let tot = (fx * fx + fy * fy).sqrt();
-            if tot > f_max && tot > 1e-3 {
-                fx *= f_max / tot;
-                fy *= f_max / tot;
+            let e = (fx / lx).powi(2) + (fy / ly).powi(2);
+            if e > 1.0 {
+                let k = 1.0 / e.sqrt();
+                fx *= k;
+                fy *= k;
             }
-            ww.omega -= fx * r / wheel_inertia * dt;
+            ww.traction = e.sqrt().min(1.5);
+            if held {
+                ww.omega = 0.0;
+            } else {
+                ww.omega -= fx * r / wheel_inertia * dt;
+            }
             if lock {
                 ww.omega = 0.0;
             }
             ww.slip_ratio = (slip_v / v_long.abs().max(1.0)).clamp(-1.0, 1.0);
             ww.slip_angle = alpha;
             ww.load = n_load;
-            let sliding = ((fx * fx + fy * fy).sqrt() / f_max.max(1.0) > 0.95) as u8 as f32;
+            let sliding = (e > 0.9) as u8 as f32;
             let slipping = (ww.slip_ratio.abs() - 0.15).max(0.0) * 2.0 + (alpha.abs() - 0.12).max(0.0) * 3.0;
             ww.skid = approach_exp(ww.skid, (slipping * sliding.max(0.3)).clamp(0.0, 1.0) * smoothstep(1.0, 4.0, v_c.length()), 10.0, dt);
-            let ft = f * fx + side * fy;
+            let mut ft = f * fx + side * fy;
+            // water / wet mud: viscous drag relative to the flow (the current pushes)
+            if resp.viscous_drag > 0.0 {
+                let flow = Vec3::new(resp.water_flow.x, 0.0, resp.water_flow.y);
+                let rel = v_c - flow;
+                let rel = rel - n * rel.dot(n);
+                let fd = -rel * resp.viscous_drag;
+                let cap = m_q * rel.length() / dt;
+                ft += fd.clamp_length_max(cap);
+            }
             // tyre forces act at a raised roll centre (keeps the car planted)
             let app = rcp + (self.pos - cp) * ROLL_CENTER;
             force += ft;
             torque += app.cross(ft);
+            // tyre buoyancy
+            if resp.water_depth_m > 0.0 {
+                let imm = (resp.water_depth_m / (2.0 * r)).min(1.0);
+                let rho = 1000.0 + 250.0 * resp.mix.get(crate::Material::Mud);
+                let fb = Vec3::Y * rho * G * std::f32::consts::PI * r * r * spec.wheel_width_m * imm;
+                force += fb;
+                torque += rcp.cross(fb);
+            }
+        }
+        // body in water: buoyancy (until it floods), drag relative to the current
+        self.submerged = 0.0;
+        if let Some(ws) = world.water_at(self.pos, self.time) {
+            let [hx, hy, hz] = spec.half_extents;
+            let body_h = 2.0 * hy + spec.cabin_height_m;
+            let bottom = self.pos.y - hy;
+            let frac = ((ws.height - bottom) / body_h).clamp(0.0, 1.0);
+            if frac > 0.0 {
+                self.submerged = frac;
+                let vol = 4.0 * hx * hz * (2.0 * hy + 0.6 * spec.cabin_height_m) * 0.7;
+                let fb = 1000.0 * G * vol * frac * (1.0 - self.flood);
+                force += Vec3::Y * fb;
+                // floats level-ish: righting moment from the wide hull
+                torque += up.cross(Vec3::Y) * fb * hx * 0.5;
+                let flow = Vec3::new(ws.flow.x, 0.0, ws.flow.y);
+                let rel = self.vel - flow;
+                force -= rel * (2500.0 + 600.0 * rel.length()) * frac;
+                self.ang *= 1.0 - (1.5 * frac * dt).min(0.5);
+                if frac > 0.35 {
+                    self.flood = (self.flood + dt / 30.0).min(0.9);
+                }
+            }
         }
         // free wheels spin down / keep visual spin
         for w in &mut self.wheels {
@@ -609,11 +815,6 @@ impl Vehicle {
             }
             self.airborne_time = 0.0;
         }
-        // parked: hold still (no creeping on slopes)
-        if contacts >= 3 && drive < 0.02 && (brake > 0.5 || inp.handbrake) && self.vel.length() < 0.25 {
-            self.vel *= 0.5;
-            self.ang *= 0.5;
-        }
         self.pos += self.vel * dt;
         let w = self.ang;
         self.rot = (Quat::from_scaled_axis(w * dt) * self.rot).normalize();
@@ -622,6 +823,10 @@ impl Vehicle {
         self.collide_terrain(world);
         self.collide_props(world);
         self.scrape_hubs(world);
+
+        // ---- engine, fire, hinged panels
+        self.step_engine(dt);
+        self.step_hinges(dt);
 
         // ---- debris
         for d in &mut self.debris {
@@ -810,6 +1015,7 @@ impl Vehicle {
         }
         let spec = self.spec;
         let out = self.damage.apply_impact(local, local_in, impulse, &spec);
+        self.engine_hit(local, impulse);
         self.events.push(VehicleEvent::Impact { point: p, normal: n, impulse });
         self.trauma = (self.trauma + (out.crush * 1.35).clamp(0.18, 1.0)).min(1.0);
         for pane in out.cracked {
@@ -932,6 +1138,7 @@ impl Vehicle {
             d.f(w.compression);
         }
         self.damage.digest(&mut d);
+        self.digest_wreck(&mut d);
         d.0
     }
 }

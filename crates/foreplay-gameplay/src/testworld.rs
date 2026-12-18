@@ -3,7 +3,7 @@
 //! raised decks (bridges), a flowing pool and an optional surf sea.
 
 use crate::waves::{SeaState, SurfSet};
-use crate::{Surface, WaterSample, WorldQuery};
+use crate::{ContactPatch, FieldState, Surface, SurfaceResponse, WaterSample, WorldQuery};
 use bevy_math::{Vec2, Vec3};
 
 /// Axis-aligned solid with a walkable top (house, wall, crate).
@@ -41,6 +41,9 @@ pub struct TestWorld {
     pub swell: Option<SeaState>,
     pub surf: Option<SurfSet>,
     pub surface: Surface,
+    /// Optional ground field: when set, contacts get the full
+    /// [`SurfaceResponse::evaluate`] of this state (water added from pools).
+    pub field: Option<fn(f32, f32) -> FieldState>,
 }
 
 fn flat0(_: f32, _: f32) -> f32 {
@@ -56,7 +59,7 @@ impl TestWorld {
 
     #[must_use]
     pub fn with_ground(ground: fn(f32, f32) -> f32) -> Self {
-        Self { ground, boxes: Vec::new(), decks: Vec::new(), pools: Vec::new(), sea: false, swell: None, surf: None, surface: Surface::Asphalt }
+        Self { ground, boxes: Vec::new(), decks: Vec::new(), pools: Vec::new(), sea: false, swell: None, surf: None, surface: Surface::Asphalt, field: None }
     }
 
     fn box_push(b: &SolidBox, p: Vec3, r: f32) -> Vec2 {
@@ -106,6 +109,20 @@ impl WorldQuery for TestWorld {
     }
     fn surface(&self, _x: f32, _z: f32) -> Surface {
         self.surface
+    }
+    fn surface_response(&self, patch: &ContactPatch, t: f32) -> SurfaceResponse {
+        let Some(f) = self.field else {
+            return SurfaceResponse::from_legacy(self.surface, self.water_at(patch.center, t), patch);
+        };
+        let mut st = f(patch.center.x, patch.center.z);
+        if let Some(w) = self.water_at(patch.center, t) {
+            if w.height > patch.center.y {
+                st.water_depth = st.water_depth.max(w.height - patch.center.y);
+                st.water_flow = w.flow;
+                st.moisture = 1.0;
+            }
+        }
+        SurfaceResponse::evaluate(&st, patch)
     }
     fn water(&self, x: f32, z: f32, t: f32) -> Option<WaterSample> {
         self.water_at(Vec3::new(x, f32::MAX, z), t)

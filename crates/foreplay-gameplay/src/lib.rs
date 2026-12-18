@@ -9,12 +9,14 @@ use bevy_math::{Quat, Vec2, Vec3};
 pub mod avatar;
 pub mod math;
 pub mod surf;
+pub mod surface;
 pub mod testworld;
 pub mod vehicle;
 pub mod waves;
 
 pub use avatar::{Avatar, AvatarEvent, AvatarInput, AvatarTuning};
 pub use surf::{SurfBoard, SurfInput, SurfState};
+pub use surface::{ContactKind, ContactPatch, FieldState, Material, MaterialMix, SurfaceResponse, SurfaceSound};
 pub use vehicle::{Vehicle, VehicleArchetype, VehicleEvent, VehicleInput};
 pub use waves::{SeaState, SurfSet, SurfWaveParams};
 
@@ -82,6 +84,13 @@ pub trait WorldQuery {
     /// [`WorldQuery::water`].
     fn water_at(&self, p: Vec3, t: f32) -> Option<WaterSample> {
         self.water(p.x, p.z, t)
+    }
+
+    /// The ground's full response under a contact patch at time `t` (grip,
+    /// sinking, water, FX). Defaults to [`SurfaceResponse::from_legacy`] of
+    /// [`WorldQuery::surface`], which keeps every world driving as before.
+    fn surface_response(&self, patch: &ContactPatch, t: f32) -> SurfaceResponse {
+        SurfaceResponse::from_legacy(self.surface(patch.center.x, patch.center.z), self.water_at(patch.center, t), patch)
     }
 
     /// Is the point inside solid matter (a prop, a building, or under the

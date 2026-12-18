@@ -17,13 +17,15 @@ use bevy_math::{Mat4, Vec2, Vec3};
 use super::causal::{CausalFields, ImpulseKind};
 use super::combat::weapons::WeaponKind;
 use super::combat::Combat;
+use super::drive::react::DriveReact;
 use super::drive::Garage;
+use super::smash::Smash;
 use super::hero::{Held, Hero};
 use super::rpg::{Rpg, Unlock};
 use super::skate::{SkateControls, SkateEvent, SkateSession};
 use super::world::skate_spot;
 use foreplay_gameplay::avatar::{Avatar, AvatarEvent, AvatarInput};
-use foreplay_gameplay::vehicle::{VehicleEvent, VehicleInput};
+use foreplay_gameplay::vehicle::VehicleInput;
 use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
 use std::sync::Arc;
 
@@ -36,6 +38,10 @@ pub const SPAWNS: [&str; 6] = ["plaza", "surf_beach", "harbor", "lookout", "fall
 /// above the lookout), `surf` (paddling past the break), `skate` (board out,
 /// rolling into the plaza skate spot).
 pub const ACTIVITY_SPAWNS: [&str; 4] = ["car", "skydive", "surf", "skate"];
+/// Driving showcases: `props_smash` (a gauntlet of street props ahead of a
+/// car), `explode` (a car with a burning engine beside the crash lineup),
+/// `beach` (an off-roader on the dry sand above the surf beach, facing the sea).
+pub const DRIVE_SPAWNS: [&str; 3] = ["props_smash", "explode", "beach"];
 
 /// Feet position and facing yaw (0 = -Z, positive turns toward +X) for a named spawn.
 pub fn spawn_point(lay: &Layout, name: &str) -> Option<(Vec3, f32)> {
@@ -295,8 +301,8 @@ pub struct IslandGame {
     wake_timer: f32,
     toast: Option<(String, f32)>,
     sim_t: f32,
-    dust_ready: f32,
-    part_dust_ready: f32,
+    /// Driving reactions: reactive props, tyre / engine / crash FX, explosions.
+    pub react: DriveReact,
 }
 
 impl IslandGame {
@@ -304,7 +310,7 @@ impl IslandGame {
     pub fn new(scene: Arc<Scene>, spawn: &str) -> Self {
         IslandWorld::register_props(&scene.content.instanced);
         let base = match spawn {
-            "car" | "lineup" | "crash" => "harbor",
+            "car" | "lineup" | "crash" | "props_smash" | "explode" | "beach" => "harbor",
             "skydive" => "lookout",
             "surf" => "surf_beach",
             "skate" => "plaza",
@@ -319,6 +325,8 @@ impl IslandGame {
         let combat = Combat::new(lay);
         let causal = CausalFields::new(lay);
         let mut avatar = avatar;
+        let parked: Vec<Vec3> = garage.cars.iter().map(|c| c.pos).collect();
+        let mut smash = Smash::for_island(lay, &world, &parked);
         match spawn {
             // beside the first parked car, facing its door
             "car" => {
@@ -338,6 +346,66 @@ impl IslandGame {
                     yaw = face.x.atan2(-face.z);
                     avatar.place(p, to_anim_yaw(yaw));
                 }
+            }
+            // beside the car with the longest clear road, a prop gauntlet ahead
+            "props_smash" => {
+                let clear = |c: &foreplay_gameplay::vehicle::Vehicle| {
+                    let f = c.rot * Vec3::Z;
+                    (1..80)
+                        .take_while(|&k| {
+                            let p = c.pos + f * k as f32;
+                            world.push_out(p, 1.0) == Vec2::ZERO && (world.height(p.x, p.z) - c.pos.y).abs() < 6.0 && lay.masks(p.x, p.z).road > 0.5
+                        })
+                        .count()
+                };
+                if let Some(c) = garage.cars.iter().max_by_key(|c| clear(c)) {
+                    smash.props.retain(|p| p.pos.distance(c.pos) > 90.0);
+                    smash.gauntlet(c.pos, c.forward(), &world);
+                    let d = c.exit_point();
+                    avatar.place(Vec3::new(d.x, world.height(d.x, d.z), d.z), 0.0);
+                    let f = c.forward();
+                    yaw = f.x.atan2(-f.z);
+                }
+            }
+            // the crash lineup with its first car's engine on fire
+            "explode" => {
+                if let Some(p) = garage.crash_course(lay, &world) {
+                    garage.cars[0].engine_health = 149.0;
+                    let t = garage.cars[0].pos;
+                    // close enough to feel it, far enough to live
+                    let q = t + (p - t).normalize_or(Vec3::X) * 13.0;
+                    let p = Vec3::new(q.x, world.height(q.x, q.z), q.z);
+                    avatar.place(p, 0.0);
+                    let d = t - p;
+                    yaw = d.x.atan2(-d.z);
+                }
+            }
+            // an off-roader on the dry sand above the surf beach, facing the sea:
+            // loose dry sand, the firm wet line, then the shallows
+            "beach" => {
+                let sea = Vec2::new(lay.surf_dir.x, lay.surf_dir.y).normalize_or(Vec2::Y);
+                let mut p = Vec2::new(lay.surf_beach.x, lay.surf_beach.z);
+                for _ in 0..160 {
+                    if lay.h(p.x, p.y) > 1.5 && !world.blocked(Vec3::new(p.x, lay.h(p.x, p.y), p.y), 2.5) {
+                        break;
+                    }
+                    p -= sea;
+                }
+                let pick = ["bronco", "land-cruiser", "toyota-4runner", "jeep-wrangler", "rock-crawler"].iter().find_map(|id| (0..garage.cars.len()).find(|&i| garage.model(i).is_some_and(|m| m.def.id == *id))).unwrap_or(0);
+                let start = Vec3::new(p.x, 0.0, p.y);
+                let yaw_car = sea.x.atan2(sea.y);
+                let spec = garage.cars[pick].spec;
+                let fresh = foreplay_gameplay::Vehicle::with_spec(garage.cars[pick].archetype, spec, start, yaw_car, &world);
+                let car = &mut garage.cars[pick];
+                car.pos = fresh.pos;
+                car.rot = fresh.rot;
+                car.vel = Vec3::ZERO;
+                for (w, fw) in car.wheels.iter_mut().zip(fresh.wheels) {
+                    w.hub = fw.hub;
+                }
+                let d = car.exit_point();
+                avatar.place(Vec3::new(d.x, world.height(d.x, d.z), d.z), 0.0);
+                yaw = sea.x.atan2(-sea.y);
             }
             // beside a car 30 m from the lineup, to ram it
             "crash" => {
@@ -376,6 +444,7 @@ impl IslandGame {
             }
             _ => {}
         }
+        let react = DriveReact::new(smash);
         let skate = (spawn == "skate").then(|| {
             avatar.enter_skate();
             let fwd = Vec3::new(avatar.yaw.sin(), 0.0, avatar.yaw.cos());
@@ -416,8 +485,7 @@ impl IslandGame {
             wake_timer: 0.0,
             toast: None,
             sim_t: 0.0,
-            dust_ready: 0.0,
-            part_dust_ready: 0.0,
+            react,
             scene,
         }
     }
@@ -517,29 +585,13 @@ impl IslandGame {
         } else {
             self.garage.step_120hz(None, &world);
         }
-        for i in 0..self.garage.cars.len() {
-            for e in self.garage.events(i).to_vec() {
-                match e {
-                    VehicleEvent::Impact { point, impulse, .. } if impulse > 3000.0 => {
-                        // one dust burst per crash, not one per contact tick
-                        if self.sim_t >= self.dust_ready {
-                            self.dust_ready = self.sim_t + 0.6;
-                            self.causal.impulse(point, (impulse / 12000.0).clamp(0.4, 1.5), ImpulseKind::CrashDust);
-                        }
-                        if Some(i) == self.driving {
-                            self.shake = (self.shake + impulse / 20000.0).min(1.0);
-                        }
-                    }
-                    VehicleEvent::PartDetached { pos, .. } | VehicleEvent::GlassShattered { pos, .. } => {
-                        // a crash sheds many parts in one tick: a few puffs, not a whiteout
-                        if self.sim_t >= self.part_dust_ready {
-                            self.part_dust_ready = self.sim_t + 0.25;
-                            self.causal.impulse(pos, 0.6, ImpulseKind::ImpactDust);
-                        }
-                    }
-                    _ => {}
-                }
-            }
+        let ro = self.react.step(&mut self.garage, &mut self.causal, &world, self.driving, self.anim.pos);
+        self.shake = (self.shake + ro.shake).min(1.0);
+        if ro.player_damage > 0.0 && self.driving.is_none() {
+            self.combat.damage_player(ro.player_damage);
+        }
+        if ro.exploded {
+            self.toast("BOOM");
         }
 
         // ---- skateboard: K drops the board under the feet / picks it up
@@ -660,7 +712,13 @@ impl IslandGame {
             let dir = f * cp + Vec3::Y * sp;
             let first = self.view_mode == ViewMode::First;
             let eye = if first { self.hero.head_pos() } else { anim.pos + Vec3::Y * 1.6 - dir * 3.5 };
+            self.combat.car_targets = DriveReact::car_targets(&self.garage, anim.pos);
             let ce = self.combat.step_120hz(&inp, &anim, eye, dir, first, &world, t);
+            for &(ci, p, d, dmg) in &ce.car_hits {
+                if let Some(car) = self.garage.cars.get_mut(ci) {
+                    car.bullet_hit(p, d, dmg);
+                }
+            }
             for (p, s, k) in &ce.causal {
                 self.causal.impulse(*p, *s, *k);
             }
@@ -744,8 +802,13 @@ impl IslandGame {
         if self.view_mode != ViewMode::Free && self.driving.is_none() {
             texts.extend(self.combat.hud(first));
         }
-        texts.extend(self.rpg.hud());
         let mut rects = Vec::new();
+        if let (Some(i), true) = (self.driving, self.view_mode != ViewMode::Free) {
+            let (t, r) = DriveReact::telemetry(&self.garage.cars[i]);
+            texts.extend(t);
+            rects.extend(r);
+        }
+        texts.extend(self.rpg.hud());
         if let Some(sk) = self.skate.as_ref().filter(|_| self.view_mode != ViewMode::Free) {
             if let Some((line, pts, state)) = sk.hud_line() {
                 let (col, tail) = match state {
@@ -935,6 +998,7 @@ impl Game for IslandGame {
                 draws.push(DynDraw { mesh: spot.mesh.clone(), model: Mat4::IDENTITY });
             }
         }
+        self.react.draws(eye, &mut draws);
         let (car_draws, car_tex) = self.garage.draws_all();
         draws.extend(car_draws);
         textured.extend(car_tex);
