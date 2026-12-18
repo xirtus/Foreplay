@@ -600,6 +600,9 @@ fn animate(i: VIn) -> vec3f {
 // by distance. Radii match vegetation::groundcover_patches.
 const GC_NEAR_R: f32 = 11.0;
 const GC_MID_R: f32 = 46.0;
+// with the per-blade ground foliage on (g.extent.w = 1, grass.wgsl) the far
+// ring starts where the blades fade out (grassfield::GRASS_FAR)
+const GC_BLADES_R: f32 = 66.0;
 
 fn gc_hide(root: vec2f) -> vec3f {
     return vec3f(root.x, -500.0, root.y);
@@ -624,7 +627,8 @@ fn groundcover(i: VIn) -> VOut {
     if (ring > 0.5 && ring < 1.5) {
         fade *= smoothstep(GC_NEAR_R * 0.7, GC_NEAR_R * 0.97, d);
     } else if (ring > 2.5) {
-        fade *= smoothstep(GC_MID_R * 0.7, GC_MID_R * 0.97, d);
+        let r_in = select(GC_MID_R, GC_BLADES_R, g.extent.w > 0.5);
+        fade *= smoothstep(r_in * 0.7, r_in * 0.97, d);
     }
     let h = terrain_mesh_h(root);
     let m = masks_at(root);
@@ -638,11 +642,19 @@ fn groundcover(i: VIn) -> VOut {
     let mac2 = fbm2(root * 0.07 + 3.0, 3);
     let beach = smoothstep(0.02, 0.3, (1.0 - smoothstep(1.4, 3.2, h + (mac2 - 0.5) * 0.8)) * (1.0 - smoothstep(0.25, 0.45, slope)) + (1.0 - smoothstep(1.0, 2.0, h)));
     let rocky = smoothstep(0.38, 0.58, slope);
-    let tall = smoothstep(0.5, 0.78, fbm2(root * 0.035 + 7.0, 3)) * (1.0 - smoothstep(0.1, 0.4, m.b));
+    var tall = smoothstep(0.5, 0.78, fbm2(root * 0.035 + 7.0, 3)) * (1.0 - smoothstep(0.1, 0.4, m.b));
     var cell = i.aux;
     var hscale = 1.0;
     var wscale = 1.0;
-    if (kind < 0.5) {
+    if (kind < 0.5 && g.extent.w > 0.5) {
+        // far cards follow the blades' cover field (same lawn / meadow / dune placement)
+        let cov = grass_cover(root);
+        dens = cov.x;
+        tall = cov.y;
+        hscale = mix(0.18, 0.7, tall) * (0.7 + 0.6 * hs.x) * 1.35;
+        if (h3 < tall * 0.8) { cell = 17.0; }
+        wscale = 0.8 + 0.4 * hs.y;
+    } else if (kind < 0.5) {
         dens *= (1.0 - smoothstep(0.1, 0.45, m.b)) * (1.0 - rocky) * (1.0 - beach) * mix(1.0, 0.35, smoothstep(0.3, 0.8, m.a));
         dens *= smoothstep(0.08, 0.3, vnoise(root * 0.21 + 3.0) + 0.2);
         hscale = mix(0.22, 0.62, tall) * (0.7 + 0.6 * hs.x) * select(1.0, 1.35, ring > 2.5);
@@ -663,7 +675,8 @@ fn groundcover(i: VIn) -> VOut {
         }
     } else if (kind < 2.5) {
         // fallen leaves under the canopy and along forest edges
-        dens *= (smoothstep(0.1, 0.6, m.a) * 1.2 + 0.12 * (1.0 - beach)) * (1.0 - smoothstep(0.3, 0.5, slope));
+        // (with the blades on: only under the canopy, not scattered over the lawns)
+        dens *= (smoothstep(0.1, 0.6, m.a) * 1.2 + 0.12 * (1.0 - beach) * (1.0 - g.extent.w)) * (1.0 - smoothstep(0.3, 0.5, slope));
         wscale = 0.8 + 0.5 * hs.x;
     } else {
         // pebbles on paths, shoulders, slopes and the upper beach

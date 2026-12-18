@@ -1012,7 +1012,7 @@ impl Game for IslandGame {
         self.causal.set_camera(eye);
         self.causal.step(dt.max(1.0 / 120.0), t, Vec3::new(2.6, 0.0, -2.2));
         let (hud, rects) = self.hud(t);
-        PlayFrame { view, draws, hud, rects, textured }
+        PlayFrame { view, draws, hud, rects, textured, trample: crate::grassfield::trample_spheres(self.driving.is_none().then_some(feet), self.garage.cars.iter().flat_map(|c| c.wheels.iter().filter(|w| w.contact).map(|w| w.contact_point))) }
     }
 
     fn overlays(&mut self) -> Vec<&mut dyn OverlayPass> {

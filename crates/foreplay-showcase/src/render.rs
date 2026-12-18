@@ -345,7 +345,25 @@ pub struct Renderer {
     pub live_ocean: bool,
     /// Stats of the last `render_play` call.
     pub last_play_stats: PlayStats,
+    /// Per-blade ground foliage (None with `GRASS_OFF`).
+    grass: Option<GrassPass>,
+    /// Trample spheres `(centre, radius)` bending the grass this frame
+    /// (`PlayFrame::trample`; captures leave it empty).
+    pub trample: Vec<(Vec3, f32)>,
 }
+
+/// Ground foliage: the engine's scatter system fed by the island's cover field.
+struct GrassPass {
+    gpu: foreplay_render::mst_ground_system::GroundFoliageScatterGpu,
+    field: crate::grassfield::GrassField,
+    stream: crate::grassfield::GrassStream,
+    pipeline: wgpu::RenderPipeline,
+    /// Resident instances per species after the last stream update.
+    resident: [u32; 4],
+}
+
+/// Wind for the ground foliage gust waves (m/s, xz): a steady onshore breeze.
+const GRASS_WIND: Vec3 = Vec3::new(4.6, 0.0, -3.4);
 
 fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
     let common = include_str!("shaders/common.wgsl");
@@ -361,7 +379,12 @@ fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
         crate::layout::LAKE_LEVEL - 1.0
     );
     let body = match part {
-        "scene" => include_str!("shaders/scene.wgsl"),
+        "scene" => {
+            // per-blade ground foliage: mst_ground_system bindings (groups 1, 2) and wind/trample math
+            let gf = foreplay_render::mst_ground_system::ground_foliage_bindings_wgsl(1, 2);
+            let motion = foreplay_render::mst_ground_system::GROUND_FOLIAGE_MOTION_WGSL;
+            return format!("{common}\n{cas}\n{}\n{gf}\n{motion}\n{}", include_str!("shaders/scene.wgsl"), include_str!("shaders/grass.wgsl"));
+        }
         "water" => include_str!("shaders/water.wgsl"),
         "textured" => include_str!("shaders/textured.wgsl"),
         _ => concat!(include_str!("shaders/post.wgsl"), "\n", include_str!("shaders/grade.wgsl")),
@@ -514,20 +537,23 @@ impl Renderer {
         let lay = &scene.layout;
         // ---- textures
         let hdims = (lay.height.nx as u32, lay.height.nz as u32);
+        // ground cover for the per-blade grass (and the terrain / far cards that blend with it)
+        let grass_field = (std::env::var("GRASS_OFF").is_err()).then(|| crate::grassfield::GrassField::build(lay, &scene.content.opaque));
+        let height_cover: Vec<[u32; 2]> = lay.height.data.iter().enumerate().map(|(k, h)| [h.to_bits(), grass_field.as_ref().map_or(0, |f| f.cover[k])]).collect();
         let height_tex = device.create_texture_with_data(
             &queue,
             &wgpu::TextureDescriptor {
-                label: Some("height"),
+                label: Some("height + ground cover"),
                 size: wgpu::Extent3d { width: hdims.0, height: hdims.1, depth_or_array_layers: 1 },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::R32Float,
+                format: wgpu::TextureFormat::Rg32Uint,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             },
             wgpu::util::TextureDataOrder::LayerMajor,
-            bytemuck::cast_slice(&lay.height.data),
+            bytemuck::cast_slice(&height_cover),
         );
         let mask_bytes: Vec<u8> = lay.masks.data.iter().flat_map(|m| m.map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8)).collect();
         let masks_tex = device.create_texture_with_data(
@@ -686,7 +712,7 @@ impl Renderer {
             label: Some("main bgl"),
             entries: &[
                 E { binding: 0, visibility: S::VERTEX_FRAGMENT, ty: B::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
-                tex(1, false),
+                E { binding: 1, visibility: S::VERTEX_FRAGMENT, ty: B::Texture { sample_type: wgpu::TextureSampleType::Uint, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
                 tex(2, true),
                 tex(3, true),
                 samp(4, wgpu::SamplerBindingType::Filtering),
@@ -813,6 +839,23 @@ impl Renderer {
         let p_tex = mk("textured", &pl_tex, &tex_mod, "vs_textured", Some("fs_textured"), &[Some(vlayout()), Some(ilayout())], Some(HDR), None, Some(depth_rev(true)));
         let p_tex_shadow = mk("textured shadow", &pl_tex, &tex_mod, "vs_textured_shadow", Some("fs_textured_shadow"), &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_shadow.clone()));
         let p_tex_blend = mk("textured blend", &pl_tex, &tex_mod, "vs_textured", Some("fs_textured_blend"), &[Some(vlayout()), Some(ilayout())], Some(HDR), Some(blend_alpha), Some(depth_rev(false)));
+        // per-blade ground foliage (mst_ground_system scatter, GPU cull + indirect draws)
+        let grass = grass_field.and_then(|field| {
+            use foreplay_render::mst_ground_system::{GroundFoliageScatterGpu, GroundFoliageSpecies as Sp, GroundFoliageVertex};
+            let mut gpu = match GroundFoliageScatterGpu::with_capacity(&device, crate::grassfield::CAPACITY) {
+                Ok(g) => g,
+                Err(e) => {
+                    eprintln!("[render] ground foliage unavailable ({e:?})");
+                    return None;
+                }
+            };
+            for (sp, m) in [(Sp::GrassPatch, crate::grassfield::grass_tuft()), (Sp::ForestFernDebris, crate::grassfield::fern()), (Sp::Wildflower, crate::grassfield::wildflower()), (Sp::PebbleCluster, crate::grassfield::pebbles())] {
+                gpu.upload_species_mesh_lods(&device, &queue, sp, &m.vertices, &m.indices, m.lods);
+            }
+            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("grass"), bind_group_layouts: &[Some(&bgl), Some(gpu.frame_bind_group_layout()), Some(gpu.species_bind_group_layout())], immediate_size: 0 });
+            let pipeline = mk("grass", &pl, &scene_mod, "vs_grass", Some("fs_grass"), &[Some(GroundFoliageVertex::LAYOUT)], Some(HDR), None, Some(depth_rev(true)));
+            Some(GrassPass { gpu, field, stream: crate::grassfield::GrassStream::new(), pipeline, resident: [0; 4] })
+        });
         let tiny = |label: &str, px: [u8; 4]| {
             device
                 .create_texture_with_data(
@@ -943,6 +986,8 @@ impl Renderer {
             p_tex_blend,
             live_ocean: true,
             last_play_stats: PlayStats::default(),
+            grass,
+            trample: Vec::new(),
             height_view: height_tex.create_view(&Default::default()),
             masks_view: masks_tex.create_view(&Default::default()),
             atlas_view: atlas_tex.create_view(&Default::default()),
@@ -1149,6 +1194,7 @@ impl Renderer {
         let iw = ((target.width as f32 * scale).round() as u32).max(16);
         let ih = ((target.height as f32 * scale).round() as u32).max(16);
         let draws = self.prepare_dyn(&frame.draws, &frame.textured);
+        self.trample.clone_from(&frame.trample);
         let mut enc = self.encode_frame(&frame.view, iw, ih, true, &frame.draws, &frame.textured, overlays, target.view, target.format);
         let hud = self.hud.get_or_insert_with(|| crate::play::hud::HudRenderer::new(&self.device, &self.queue));
         hud.encode(&self.device, &self.queue, &mut enc, target.view, target.format, target.width, target.height, &frame.rects, &frame.hud);
@@ -1421,6 +1467,40 @@ impl Renderer {
         let has_dyn = (!draws.is_empty() || !textured.is_empty()) && !self.dyn_cache.items.is_empty();
         let has_tex = !textured.is_empty() && has_dyn;
         let t_ocean = tp.elapsed();
+        // ---- ground foliage: stream the tiles around the eye (all at once for captures,
+        // a few per frame live) and re-upload the thinned instance lists when the eye moved
+        if let Some(gr) = self.grass.as_mut() {
+            let moved = gr.stream.center.is_none_or(|c| c.distance(view.eye) > 1.5);
+            let made = gr.stream.update(&gr.field, view.eye, if live { 6 } else { usize::MAX });
+            if moved || made > 0 || !live {
+                use foreplay_render::mst_ground_system::GroundFoliageSpecies as Sp;
+                for (k, sp) in [Sp::GrassPatch, Sp::ForestFernDebris, Sp::Wildflower, Sp::PebbleCluster].into_iter().enumerate() {
+                    gr.resident[k] = gr.gpu.update_species_instances(&self.queue, sp, &gr.stream.gathered[k]);
+                }
+                if std::env::var_os("GRASS_STATS").is_some() {
+                    // Pre-frustum upper bound: every resident instance drawn at its distance LOD.
+                    let mut tris = 0u64;
+                    for (k, sp) in [Sp::GrassPatch, Sp::ForestFernDebris, Sp::Wildflower, Sp::PebbleCluster].into_iter().enumerate() {
+                        let ic = gr.gpu.species_lod_index_counts(sp);
+                        for inst in &gr.stream.gathered[k] {
+                            let d = Vec3::new(inst.pos_scale[0], inst.pos_scale[1], inst.pos_scale[2]).distance(view.eye);
+                            let lod = crate::grassfield::GRASS_LODS.iter().position(|&r| d < r).unwrap_or(2);
+                            tris += u64::from(ic[lod] / 3);
+                        }
+                    }
+                    eprintln!("grass: tiles {} resident {:?} (grass/fern/flower/pebble) tris<= {} lod0 tris/inst {:?}",
+                        made, gr.resident, tris,
+                        [Sp::GrassPatch, Sp::ForestFernDebris, Sp::Wildflower, Sp::PebbleCluster].map(|s| gr.gpu.species_lod_index_counts(s).map(|c| c / 3)));
+                }
+            }
+            let mut spheres = [[0.0f32; 4]; foreplay_render::mst_ground_system::MAX_TRAMPLE_SPHERES];
+            let mut near: Vec<(Vec3, f32)> = self.trample.iter().copied().filter(|(c, r)| c.is_finite() && *r > 0.0 && c.distance(view.eye) < crate::grassfield::GRASS_FAR).collect();
+            near.sort_by(|a, b| a.0.distance_squared(view.eye).total_cmp(&b.0.distance_squared(view.eye)));
+            for (s, (c, r)) in spheres.iter_mut().zip(near.iter()) {
+                *s = [c.x, c.y, c.z, *r];
+            }
+            gr.gpu.set_trample_spheres(spheres);
+        }
         let this: &Self = self;
         let sea_gpu = match &sea_capture {
             Some(m) => m,
@@ -1470,7 +1550,7 @@ impl Renderer {
             tunnel2: [this.tunnel2[0], this.tunnel2[1], this.tunnel2[2], 2.0 * r / SHADOW_SIZE as f32],
             dome0: this.domes[0],
             dome1: this.domes[1],
-            extent: [EXT_X, EXT_Z, CELL, 0.0],
+            extent: [EXT_X, EXT_Z, CELL, if this.grass.is_some() { 1.0 } else { 0.0 }],
             grade: [1.2, 1.1, 0.5, 0.0],
             shadow_near: shadow_near.to_cols_array_2d(),
             // depth bias in NDC: ~2.5 texels of the near map, wide map as before
@@ -1541,6 +1621,12 @@ impl Renderer {
             (fx, ff)
         });
         let mut enc = this.device.create_command_encoder(&Default::default());
+        if let Some(gr) = &this.grass {
+            let fvp = Mat4::perspective_rh(view.fov_deg.to_radians(), aspect, near, 60_000.0) * viewm;
+            let fr = foreplay_render::pipeline::Frustum::from_view_projection(&fvp);
+            gr.gpu.update_frame_uniforms(&this.queue, vp, view.eye, GRASS_WIND, view.time, sun, [1.0, 0.93, 0.83], 0.3, false);
+            gr.gpu.encode_cull(&this.queue, &mut enc, &fr, view.eye, GRASS_WIND, view.time, crate::grassfield::GRASS_LODS);
+        }
         // ---- shadow
         {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1651,6 +1737,11 @@ impl Renderer {
                 if *n > 0 {
                     draw(&mut rp, &this.sets[*k].mesh, buf, *n);
                 }
+            }
+            if let Some(gr) = &this.grass {
+                rp.set_pipeline(&gr.pipeline);
+                gr.gpu.draw_with_host_pipeline(&mut rp, 1, 2);
+                rp.set_pipeline(&this.p_object);
             }
             let cos_cull = (cos_half.acos() + 0.05).min(3.1);
             let in_view = |it: &DynItem| {

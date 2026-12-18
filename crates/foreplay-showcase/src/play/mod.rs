@@ -126,6 +126,9 @@ pub struct PlayFrame {
     pub rects: Vec<HudRect>,
     /// Imported, texture-mapped models (Andreas Xirtus, townsfolk, cars, guns).
     pub textured: Vec<TexturedDraw>,
+    /// Grass trample spheres `(centre, radius)`: the hero's feet and the car
+    /// wheels touching the ground (`grassfield::trample_spheres`).
+    pub trample: Vec<(Vec3, f32)>,
 }
 
 /// An imported RGBA8 texture. The renderer keeps one GPU copy per `Arc`.
