@@ -14,7 +14,7 @@ pollster = { workspace = true }
 image = { workspace = true }
 gilrs = { workspace = true }
 foreplay-audio = { path = "../foreplay-audio" }
-foreplay-matsynth = { package = "matsynth", git = "https://github.com/xirtus/Matsynth", rev = "1bdd8d0be5843beee5f122fab9f919f7ecbfc50f" }
+foreplay-matsynth = { package = "matsynth", git = "https://github.com/xirtus/Matsynth", rev = "54b17dcacd2b4e3435caf99d6e567fe9ceab8e8f" }
 foreplay-core = { path = "../foreplay-core" }
 
 [[bin]]
