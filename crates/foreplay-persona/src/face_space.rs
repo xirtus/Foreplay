@@ -1025,7 +1025,7 @@ pub fn neck_cut_height(height_m: f32) -> f32 {
 /// shape plus [`crate::FaceSculpt`] sliders, skin melanin and iris colour.
 /// They are starting points with typical features, not rules: every slider
 /// stays free, and any face can wear any skin tone.
-pub const FACE_PRESETS: [&str; 16] = [
+pub const FACE_PRESETS: [&str; 22] = [
     "Woman, soft features",
     "Man, classic",
     "Woman, deep brown skin",
@@ -1042,6 +1042,12 @@ pub const FACE_PRESETS: [&str; 16] = [
     "Middle Eastern man",
     "Greek woman",
     "Latina woman",
+    "Classic beauty, fair",
+    "Classic beauty, brunette",
+    "German woman",
+    "German man",
+    "Classic leading man",
+    "Classic leading man, dark",
 ];
 
 /// A ready face: see [`FACE_PRESETS`] for the names (index wraps around).
@@ -1306,6 +1312,83 @@ pub fn face_preset(index: usize) -> FaceParams {
                 ],
             );
         }
+        16..=21 => {
+            // Original idealised faces: symmetric, lean, fine straight noses,
+            // high cheekbones, clean jaws. Built from our sliders, not from
+            // any real person.
+            let fine_nose: &[(&str, f32)] = &[("nose_bridge_width", -0.9), ("nose_tip_width", -0.8), ("nose_width", -0.5), ("nostril_flare", -0.3), ("nose_bridge", 0.5)];
+            match i {
+                16 => {
+                    woman(&mut p);
+                    p.head[0] = -2.3;
+                    p.head[1] = -1.4;
+                    p.head[12] = -1.0;
+                    p.melanin = 0.06;
+                    p.iris = IrisColour::Blue;
+                    p.age_years = 24.0;
+                    p.hair_colour = Vec3::new(0.36, 0.27, 0.13);
+                    sculpt(&mut p, fine_nose);
+                    sculpt(&mut p, &[("nose_tip_up", 0.35), ("cheekbone_height", 0.9), ("cheekbone_width", 0.3), ("cheek_fullness", -0.25), ("face_width", -0.5), ("jaw_width", -0.4), ("chin_width", -0.3), ("eye_size", 0.4), ("eye_tilt", 0.35), ("lip_fullness", 0.6), ("upper_lip_ratio", 0.2)]);
+                }
+                17 => {
+                    woman(&mut p);
+                    p.head[0] = -2.1;
+                    p.head[1] = -1.6;
+                    p.head[4] = -1.0;
+                    p.melanin = 0.18;
+                    p.iris = IrisColour::Green;
+                    p.age_years = 27.0;
+                    p.hair_colour = Vec3::new(0.035, 0.02, 0.012);
+                    sculpt(&mut p, fine_nose);
+                    sculpt(&mut p, &[("nose_tip_up", 0.15), ("cheekbone_height", 1.0), ("cheekbone_width", 0.3), ("cheek_fullness", -0.25), ("face_width", -0.4), ("jaw_angle", 0.3), ("jaw_width", -0.2), ("chin_projection", 0.3), ("eye_tilt", 0.4), ("brow_height", 0.2), ("lip_fullness", 0.8)]);
+                }
+                18 => {
+                    woman(&mut p);
+                    p.head[0] = -2.0;
+                    p.head[4] = -1.2;
+                    p.melanin = 0.07;
+                    p.iris = IrisColour::Blue;
+                    p.age_years = 29.0;
+                    p.hair_colour = Vec3::new(0.2, 0.13, 0.06);
+                    sculpt(&mut p, &[("nose_bridge_width", -0.6), ("nose_tip_width", -0.5), ("nose_bridge", 0.7), ("nose_length", 0.35), ("cheekbone_height", 0.7), ("cheekbone_width", 0.3), ("cheek_fullness", -0.25), ("chin_projection", 0.4), ("chin_length", 0.3), ("eye_depth", 0.4), ("brow_ridge", 0.2), ("forehead_height", 0.3), ("face_width", -0.2)]);
+                }
+                19 => {
+                    man(&mut p);
+                    p.head[0] = -0.4;
+                    p.head[1] = -0.6;
+                    p.head[4] = -1.4;
+                    p.melanin = 0.07;
+                    p.iris = IrisColour::Blue;
+                    p.age_years = 35.0;
+                    p.hair_colour = Vec3::new(0.18, 0.12, 0.06);
+                    sculpt(&mut p, &[("nose_bridge_width", -0.4), ("nose_tip_width", -0.4), ("nose_bridge", 0.8), ("nose_length", 0.4), ("jaw_angle", 0.9), ("jaw_width", 0.4), ("chin_projection", 0.6), ("chin_length", 0.4), ("brow_ridge", 0.8), ("eye_depth", 0.7), ("cheekbone_height", 0.6), ("cheek_fullness", -0.25), ("face_width", -0.3)]);
+                }
+                20 => {
+                    man(&mut p);
+                    p.head[0] = -0.6;
+                    p.head[1] = -1.2;
+                    p.head[12] = -0.8;
+                    p.melanin = 0.16;
+                    p.iris = IrisColour::Blue;
+                    p.age_years = 26.0;
+                    p.hair_colour = Vec3::new(0.05, 0.03, 0.017);
+                    sculpt(&mut p, fine_nose);
+                    sculpt(&mut p, &[("cheekbone_height", 1.0), ("cheekbone_width", 0.3), ("cheek_fullness", -0.25), ("face_width", -0.5), ("jaw_angle", 1.0), ("jaw_width", 0.3), ("chin_projection", 0.5), ("chin_width", 0.3), ("brow_ridge", 0.5), ("eye_depth", 0.5), ("lip_fullness", 0.4)]);
+                }
+                _ => {
+                    man(&mut p);
+                    p.head[0] = -0.6;
+                    p.head[1] = -1.0;
+                    p.head[4] = -1.0;
+                    p.melanin = 0.32;
+                    p.iris = IrisColour::Brown;
+                    p.age_years = 30.0;
+                    p.hair_colour = dark_hair;
+                    sculpt(&mut p, fine_nose);
+                    sculpt(&mut p, &[("cheekbone_height", 0.9), ("cheekbone_width", 0.3), ("cheek_fullness", -0.25), ("face_width", -0.4), ("jaw_angle", 0.9), ("chin_projection", 0.4), ("brow_ridge", 0.6), ("eye_depth", 0.6), ("eye_tilt", 0.2), ("lip_fullness", 0.5)]);
+                }
+            }
+        }
         _ => {
             woman(&mut p);
             p.melanin = 0.45;
@@ -1328,7 +1411,7 @@ pub fn face_preset(index: usize) -> FaceParams {
     p.seed = 11 + i as u32 * 101;
     // Each face from 4 on also gets its own small mix of the finer learned
     // head components, so no two share a skull.
-    if i >= 4 {
+    if (4..16).contains(&i) {
         for k in 3..12 {
             p.head[k] += (rand01(900 + i as u32, k as u32) - 0.5) * 1.6;
         }
