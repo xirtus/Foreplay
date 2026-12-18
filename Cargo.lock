@@ -3101,8 +3101,8 @@ dependencies = [
 
 [[package]]
 name = "neptune"
-version = "0.2.0"
-source = "git+https://github.com/xirtus/neptune?tag=v0.2.0#a07e710d28d1b9799d4422d7e10feec6a1861792"
+version = "0.4.0"
+source = "git+https://github.com/xirtus/neptune?tag=v0.4.0#97026a81c32f70c02868553580657fd1cdcb37dd"
 dependencies = [
  "bevy_math",
  "bytemuck",

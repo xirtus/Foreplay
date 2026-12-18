@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Zero-boilerplate Foreplay Engine plug-in for **Neptune (`v0.2.0`)**.
+//! Zero-boilerplate Foreplay Engine plug-in for **Neptune (`v0.4.0`)**.
 //!
-//! Drop AAA real-time water, waterfalls, infinite hexagonal CDLOD ocean, 42°/52° mist rainbows,
-//! 3D APIC/FLIP splashes, indirect SSFR, and 64-byte non-blocking hydrodynamic audio telemetry
+//! Drop AAA real-time water, waterfalls, Eikonal 3D curling shorebreak barrels, mirror-wet swash,
+//! surfboard/barrel-tube hydrodynamics, infinite hexagonal CDLOD ocean, 42°/52° mist rainbows,
+//! 3D APIC/FLIP splashes, indirect SSFR, and 64-byte non-blocking coastal/waterfall acoustic telemetry
 //! into **any** Foreplay project in 1–3 lines:
 //!
 //! ```ignore
@@ -26,8 +27,9 @@ use foreplay_ir::FeelSpecKnob;
 use serde::{Deserialize, Serialize};
 
 use neptune::{
-    NeptuneAcousticTelemetry, NeptuneCameraView, NeptunePreset, NeptuneRenderTargets, NeptuneWorld,
-    NeptuneWorldConfig,
+    CoastalWaterSample, NeptuneAcousticTelemetry, NeptuneCameraView, NeptunePreset,
+    NeptuneRenderTargets, NeptuneWorld, NeptuneWorldConfig, ShorebreakSwellCoupling,
+    TubeQueryResult,
 };
 
 use crate::{PerspectiveCamera3D, RenderHardwareError, WgpuRenderDevice};
@@ -56,6 +58,18 @@ impl From<NeptunePresetKind> for NeptunePreset {
     }
 }
 
+fn default_shorebreak_sss() -> f32 {
+    1.15
+}
+
+fn default_sand_churn_strength() -> f32 {
+    0.85
+}
+
+fn default_wave_line_period_s() -> f32 {
+    10.5
+}
+
 /// JSON-serializable plug-in configuration for instant Foreplay project bootstrap.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NeptunePluginConfig {
@@ -79,6 +93,15 @@ pub struct NeptunePluginConfig {
     pub glory_intensity: f32,
     /// 4-tap crepuscular mist sun-shaft intensity (`0.0..=2.0`, default `1.0`).
     pub sun_shaft_intensity: f32,
+    /// Backlit Jerlov 1C emerald-jade shorebreak barrel SSS intensity (`0.0..=2.5`, default `1.15`).
+    #[serde(default = "default_shorebreak_sss")]
+    pub shorebreak_sss: f32,
+    /// Shallow impact roller suspended sand-churn strength (`0.0..=1.5`, default `0.85`).
+    #[serde(default = "default_sand_churn_strength")]
+    pub sand_churn_strength: f32,
+    /// Dominant coastal shorebreak wave-line period in seconds (`4.0..=20.0`, default `10.5`).
+    #[serde(default = "default_wave_line_period_s")]
+    pub wave_line_period_s: f32,
 }
 
 impl NeptunePluginConfig {
@@ -96,6 +119,9 @@ impl NeptunePluginConfig {
             rainbow_intensity: 1.0,
             glory_intensity: 1.0,
             sun_shaft_intensity: 1.0,
+            shorebreak_sss: default_shorebreak_sss(),
+            sand_churn_strength: default_sand_churn_strength(),
+            wave_line_period_s: default_wave_line_period_s(),
         }
     }
 
@@ -126,6 +152,9 @@ impl NeptunePluginConfig {
         cfg.vapor_params.rainbow_intensity = self.rainbow_intensity.clamp(0.0, 2.0);
         cfg.vapor_params.glory_intensity = self.glory_intensity.clamp(0.0, 2.0);
         cfg.vapor_params.sun_shaft_intensity = self.sun_shaft_intensity.clamp(0.0, 2.0);
+        cfg.shorebreak_config.sss_strength = self.shorebreak_sss.clamp(0.0, 2.5);
+        cfg.shorebreak_config.sand_churn_strength = self.sand_churn_strength.clamp(0.0, 1.5);
+        cfg.shorebreak_config.wave_line_period_s = self.wave_line_period_s.clamp(4.0, 20.0);
         cfg
     }
 }
@@ -158,6 +187,16 @@ pub struct NeptuneAudioMix {
     pub impact_power_kw: f32,
     /// Active cliff-lip segment count.
     pub active_lip_count: u32,
+    /// Deep coastal swell sub-bass rumble gain in `[0.0, 1.0]` (`v0.3+` coastal acoustics).
+    pub swell_rumble_gain: f32,
+    /// Plunging shorebreak barrel lip-thunder impact gain in `[0.0, 1.0]`.
+    pub lip_thunder_gain: f32,
+    /// Aerated surf / whitewater foam hiss gain in `[0.0, 1.0]`.
+    pub whitewater_hiss_gain: f32,
+    /// Shallow beach swash run-up & pebble-recede percolation gain in `[0.0, 1.0]`.
+    pub swash_recede_gain: f32,
+    /// Normalized hollow barrel-tube acoustic enclosure in `[0.0, 1.0]` for underwater/tube LPF.
+    pub tube_enclosure_ratio: f32,
 }
 
 impl NeptuneAudioMix {
@@ -185,6 +224,11 @@ impl NeptuneAudioMix {
             discharge_m3s: t.total_discharge_q,
             impact_power_kw: power_kw,
             active_lip_count: t.active_lip_count,
+            swell_rumble_gain: t.swell_rumble().clamp(0.0, 1.0),
+            lip_thunder_gain: t.lip_thunder_impact().clamp(0.0, 1.0),
+            whitewater_hiss_gain: t.whitewater_hiss().clamp(0.0, 1.0),
+            swash_recede_gain: t.swash_pebble_recede().clamp(0.0, 1.0),
+            tube_enclosure_ratio: t.tube_enclosure().clamp(0.0, 1.0),
         }
     }
 }
@@ -340,6 +384,45 @@ impl NeptunePlugin {
         NeptuneAudioMix::from_telemetry(self.world.latest_acoustics(device))
     }
 
+    /// Foreplay / Oxide `WorldQuery::water` adapter: evaluate coastal water column state over
+    /// terrain/seabed elevation `bed_height_y` at `(world_x, world_z)`. Returns `None` when dry.
+    #[must_use]
+    pub fn sample_water_over_bed(
+        &self,
+        world_x: f32,
+        world_z: f32,
+        bed_height_y: f32,
+    ) -> Option<CoastalWaterSample> {
+        self.world
+            .sample_water_over_bed(world_x, world_z, bed_height_y)
+    }
+
+    /// Query analytical 3D shorebreak barrel tube geometry (floor/ceiling Y, lip thickness,
+    /// air-pocket cover, and oriented 3D normal) for surfing, swimming, or camera immersion.
+    #[must_use]
+    pub fn query_shorebreak_tube(&self, world_xz: [f32; 2], y: f32) -> Option<TubeQueryResult> {
+        self.world.query_shorebreak_tube(world_xz, y)
+    }
+
+    /// Inject a two-way surfboard/boat/swimmer rail carve wake and spray roostertail directly into
+    /// Neptune's GPU shorebreak & ocean impact ring.
+    pub fn inject_rider_carve(
+        &mut self,
+        world_xz: [f32; 2],
+        velocity_xz: [f32; 2],
+        rail_angle_rad: f32,
+        spray_intensity: f32,
+    ) -> Option<usize> {
+        self.world
+            .inject_rider_carve(world_xz, velocity_xz, rail_angle_rad, spray_intensity)
+    }
+
+    /// Re-couple the live 3-cascade IFFT ocean spectrum (`OceanConfig`) into coastal shorebreak
+    /// swell height, period, and offshore spindrift wind.
+    pub fn sync_shorebreak_to_ocean(&mut self) -> Option<ShorebreakSwellCoupling> {
+        self.world.sync_shorebreak_to_ocean()
+    }
+
     /// Exact live total GPU VRAM allocated by all active Neptune subsystems, in bytes.
     #[inline]
     #[must_use]
@@ -411,6 +494,30 @@ impl NeptunePlugin {
                 max: 3.0,
                 default_value: f64::from(self.config.plunge_couple_strength),
             },
+            FeelSpecKnob {
+                key: "neptune.shorebreak_sss".into(),
+                intent: "Backlit Jerlov 1C emerald-jade shorebreak barrel subsurface scattering".into(),
+                unit: "gain".into(),
+                min: 0.0,
+                max: 2.5,
+                default_value: f64::from(self.config.shorebreak_sss),
+            },
+            FeelSpecKnob {
+                key: "neptune.sand_churn_strength".into(),
+                intent: "Shallow shorebreak impact roller suspended sediment & sand churn".into(),
+                unit: "gain".into(),
+                min: 0.0,
+                max: 1.5,
+                default_value: f64::from(self.config.sand_churn_strength),
+            },
+            FeelSpecKnob {
+                key: "neptune.wave_line_period_s".into(),
+                intent: "Dominant coastal shorebreak swell wave-line period".into(),
+                unit: "s".into(),
+                min: 4.0,
+                max: 20.0,
+                default_value: f64::from(self.config.wave_line_period_s),
+            },
         ]
     }
 
@@ -452,6 +559,24 @@ impl NeptunePlugin {
             }
             "neptune.plunge_couple_strength" => {
                 self.config.plunge_couple_strength = value.clamp(0.0, 3.0);
+                true
+            }
+            "neptune.shorebreak_sss" => {
+                let v = value.clamp(0.0, 2.5);
+                self.config.shorebreak_sss = v;
+                self.world.shorebreak_config_mut().sss_strength = v;
+                true
+            }
+            "neptune.sand_churn_strength" => {
+                let v = value.clamp(0.0, 1.5);
+                self.config.sand_churn_strength = v;
+                self.world.shorebreak_config_mut().sand_churn_strength = v;
+                true
+            }
+            "neptune.wave_line_period_s" => {
+                let v = value.clamp(4.0, 20.0);
+                self.config.wave_line_period_s = v;
+                self.world.shorebreak_config_mut().wave_line_period_s = v;
                 true
             }
             _ => false,
@@ -507,12 +632,31 @@ mod tests {
         )
         .expect("1-line NeptunePlugin::attach_to_render_device failed");
 
-        // Verify live FeelSpecKnob export & mutation
+        // Verify live FeelSpecKnob export & mutation (including v0.4.0 shorebreak knobs)
         let knobs = plugin.feel_spec_knobs();
-        assert_eq!(knobs.len(), 5);
+        assert_eq!(knobs.len(), 8);
         assert!(plugin.apply_feel_knob("neptune.rainbow_intensity", 1.35));
         assert!(plugin.apply_feel_knob("neptune.hex_tiling_strength", 0.9));
+        assert!(plugin.apply_feel_knob("neptune.shorebreak_sss", 1.45));
+        assert!(plugin.apply_feel_knob("neptune.sand_churn_strength", 0.95));
+        assert!(plugin.apply_feel_knob("neptune.wave_line_period_s", 12.0));
         assert!(!plugin.apply_feel_knob("neptune.unknown_knob", 1.0));
+
+        // Verify v0.4.0 coastal swell coupling, WorldQuery::water bridge, barrel tube query & carve wake
+        let coupling = plugin
+            .sync_shorebreak_to_ocean()
+            .expect("FullConvergence should couple IFFT ocean swell to ShorebreakField");
+        assert!(coupling.peak_period_s > 0.0 && coupling.deep_wavelength_m > 0.0);
+        let water_col = plugin
+            .sample_water_over_bed(-18.0, 0.0, -3.5)
+            .expect("submerged ocean/shorebreak point should return CoastalWaterSample");
+        assert!(water_col.depth > 1.0 && water_col.surface_height.is_finite());
+        assert!(plugin.sample_water_over_bed(40.0, 0.0, 10.0).is_none());
+        let tube = plugin
+            .query_shorebreak_tube([-6.0, 0.0], 0.8)
+            .expect("FullConvergence should expose ShorebreakField tube query");
+        assert!(tube.floor_y.is_finite());
+        assert!(plugin.inject_rider_carve([-4.0, 2.0], [2.5, -4.0], 0.55, 0.9).is_some());
 
         let color_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("neptune_plugin_test_color"),
