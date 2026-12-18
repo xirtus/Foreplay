@@ -3745,6 +3745,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[allow(deprecated)] // the renderer builds its projection with this constructor
     fn reverse_z_remap_matches_standard_depth() {
         // reverse-Z infinite projection: ndc 1 at the near plane, -> 0 far away;
         // the remap must give 0 at near and -> 1 far, i.e. 1 - ndc

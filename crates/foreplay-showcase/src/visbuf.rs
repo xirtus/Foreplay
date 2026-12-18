@@ -59,6 +59,7 @@ pub struct BuildStats {
     pub build_ms: f32,
 }
 
+#[allow(missing_debug_implementations)]
 pub struct VisbufStatic {
     /// Static vertices as a storage buffer (also bound as the forward VB).
     vb: wgpu::Buffer,
@@ -514,4 +515,49 @@ pub fn densify(m: &Mesh, levels: u32) -> Mesh {
         out.indices = idx;
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn quad(m: &mut Mesh, mt: u32, x: f32) {
+        let v = |px: f32, pz: f32| Vertex { pos: [px, 0.0, pz], normal: [0.0, 1.0, 0.0], uv: [px, pz], color: [1.0; 4], mat: mt, aux: 0.0, wind: 0.0, ao: 1.0 };
+        // split vertices per triangle, like the generators emit
+        for t in [[v(x, 0.0), v(x + 1.0, 0.0), v(x + 1.0, 1.0)], [v(x, 0.0), v(x + 1.0, 1.0), v(x, 1.0)]] {
+            let b = m.vertices.len() as u32;
+            m.vertices.extend_from_slice(&t);
+            m.indices.extend_from_slice(&[b, b + 1, b + 2]);
+        }
+    }
+
+    #[test]
+    fn weld_merges_identical_vertices_only() {
+        let mut m = Mesh::new();
+        quad(&mut m, mat::PLASTER, 0.0);
+        quad(&mut m, mat::ROOF_TILE, 0.0);
+        let w = weld(&m);
+        assert_eq!(w.indices.len(), m.indices.len());
+        // 4 corners per material: the two materials never share a vertex
+        assert_eq!(w.vertices.len(), 8);
+        for (a, b) in m.indices.iter().zip(&w.indices) {
+            assert_eq!(bytemuck::bytes_of(&m.vertices[*a as usize]), bytemuck::bytes_of(&w.vertices[*b as usize]));
+        }
+    }
+
+    #[test]
+    fn densify_splits_only_dense_materials_4x_per_level() {
+        let mut m = Mesh::new();
+        quad(&mut m, mat::PLASTER, 0.0);
+        quad(&mut m, mat::ROOF_TILE, 2.0);
+        let d = densify(&weld(&m), 2);
+        assert_eq!(d.triangle_count(), 2 * 16 + 2);
+        // flat plaster keeps its plane and area
+        let area: f32 = d.indices.chunks_exact(3).filter(|t| d.vertices[t[0] as usize].mat == mat::PLASTER).map(|t| {
+            let p = |k: usize| Vec3::from(d.vertices[t[k] as usize].pos);
+            assert!(t.iter().all(|&i| d.vertices[i as usize].pos[1] == 0.0));
+            (p(1) - p(0)).cross(p(2) - p(0)).length() * 0.5
+        }).sum();
+        assert!((area - 1.0).abs() < 1e-5);
+    }
 }
