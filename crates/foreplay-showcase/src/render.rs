@@ -1457,6 +1457,7 @@ impl Renderer {
         let mut inst: Vec<InstanceRaw> = Vec::new();
         c.tex_groups.clear();
         let all = draws.iter().map(|d| (&d.mesh, d.model, None)).chain(textured.iter().enumerate().map(|(k, d)| (&d.mesh, d.model, Some(k))));
+        // textured draws carry their wetness in the instance's spare `tint.w`
         for (mesh, model, tex) in all {
             let d = DynDraw { mesh: mesh.clone(), model };
             if tex.is_some_and(|k| groups[k].is_none()) {
@@ -1493,7 +1494,7 @@ impl Renderer {
             let sc = d.model.x_axis.truncate().length().max(d.model.y_axis.truncate().length()).max(d.model.z_axis.truncate().length());
             c.items.push(DynItem { src, tex, pos: d.model.transform_point3(e.center), radius: e.radius * sc });
             c.tex_groups.push(tex.and_then(|k| groups[k].clone()));
-            inst.push(InstanceRaw::from_mat(d.model, [1.0; 3], 0.0));
+            inst.push(InstanceRaw::from_mat(d.model, [1.0; 3], tex.map_or(0.0, |k| textured[k].wet.clamp(0.0, 1.0))));
         }
         // evict: streamed one-offs after a frame, cached meshes after ~2 s unseen
         c.meshes.retain(|_, e| if e.gpu.is_some() { e.last + 240 > frame } else { e.last + 2 > frame });

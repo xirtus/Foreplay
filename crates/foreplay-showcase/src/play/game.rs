@@ -11,6 +11,7 @@ use super::world::IslandWorld;
 use super::{DynDraw, Game, HudRect, HudText, OverlayPass, PlayFrame, PlayInput};
 use crate::layout::Layout;
 use crate::mesh::{mat, Mesh, Paint};
+use crate::noise::smoothstep;
 use crate::render::View;
 use crate::scene::Scene;
 use bevy_math::{Mat4, Vec2, Vec3};
@@ -344,6 +345,9 @@ pub struct IslandGame {
     fov_scale: f32,
     shake: f32,
     shoulder_aim: bool,
+    /// How wet the hero is 0..1: soaked by the sea, a river or rain, dries
+    /// in the air over a minute or two (drives the textured `wet`).
+    hero_wet: f32,
     in_dialogue: bool,
     chase: Option<(Vec3, Vec3)>,
     last_frame_t: Option<f32>,
@@ -660,6 +664,7 @@ impl IslandGame {
             fov_scale: 1.0,
             shake: 0.0,
             shoulder_aim: false,
+            hero_wet: 0.0,
             in_dialogue: false,
             chase: None,
             last_frame_t: None,
@@ -897,6 +902,19 @@ impl IslandGame {
                         self.avatar.pos = Vec3::new(q.x, if self.avatar.grounded { g } else { q.y }, q.z);
                     }
                 }
+            }
+            // soaked by what the body is in; rain wets slowly; air dries
+            {
+                let a = &self.avatar;
+                let depth = world.water_at(a.pos + Vec3::Y * 0.3, t).map_or(0.0, |w| w.height - a.pos.y);
+                let in_water = match a.mode {
+                    AvatarMode::Swim | AvatarMode::Dive | AvatarMode::Wipeout => 1.0,
+                    AvatarMode::Paddle | AvatarMode::Surf => 0.85,
+                    _ => smoothstep(0.1, 1.3, depth),
+                };
+                let rain = self.alive.weather.env().rain;
+                let w = (self.hero_wet - DT / 100.0 * (1.0 - rain)).max(0.0) + rain * DT / 25.0;
+                self.hero_wet = w.max(in_water).min(1.0);
             }
             for e in self.avatar.events().to_vec() {
                 let p = self.avatar.pos;
@@ -1332,7 +1350,11 @@ impl Game for IslandGame {
         let mut textured = Vec::new();
         if !first {
             draws.extend(body);
-            textured.extend(self.hero.textured());
+            let wet = self.hero_wet;
+            textured.extend(self.hero.textured().into_iter().map(|mut d| {
+                d.wet = wet;
+                d
+            }));
             // the gun / blade stays holstered on the board, in the water and in the air suits
             let hands_busy = matches!(self.anim.mode, AvatarMode::Skate | AvatarMode::Grind | AvatarMode::Paddle | AvatarMode::Surf | AvatarMode::Wipeout | AvatarMode::Swim | AvatarMode::Dive | AvatarMode::Wingsuit | AvatarMode::Parachute | AvatarMode::Climb);
             if self.driving.is_none() && !hands_busy {
@@ -1441,6 +1463,12 @@ impl Game for IslandGame {
         textured.extend(self.rpg.textured());
         draws.extend(self.combat.draws(t));
         textured.extend(self.combat.take_textured());
+        // rain wets everything out in the open (people, cars) at least as
+        // much as the ground looks wet
+        let rain_wet = self.alive.weather.env().wet;
+        for d in &mut textured {
+            d.wet = d.wet.max(rain_wet);
+        }
         self.causal.set_camera(eye);
         self.causal.step(dt.max(1.0 / 120.0), t, Vec3::new(2.6, 0.0, -2.2));
         let (hud, rects) = self.hud(t);
