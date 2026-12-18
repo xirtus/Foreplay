@@ -288,6 +288,7 @@ pub struct IslandGame {
     wake_timer: f32,
     toast: Option<(String, f32)>,
     sim_t: f32,
+    dust_ready: f32,
 }
 
 impl IslandGame {
@@ -388,6 +389,7 @@ impl IslandGame {
             wake_timer: 0.0,
             toast: None,
             sim_t: 0.0,
+            dust_ready: 0.0,
             scene,
         }
     }
@@ -491,7 +493,11 @@ impl IslandGame {
             for e in self.garage.events(i).to_vec() {
                 match e {
                     VehicleEvent::Impact { point, impulse, .. } if impulse > 3000.0 => {
-                        self.causal.impulse(point, (impulse / 9000.0).min(3.0), ImpulseKind::CrashDust);
+                        // one dust burst per crash, not one per contact tick
+                        if self.sim_t >= self.dust_ready {
+                            self.dust_ready = self.sim_t + 0.6;
+                            self.causal.impulse(point, (impulse / 12000.0).clamp(0.4, 1.5), ImpulseKind::CrashDust);
+                        }
                         if Some(i) == self.driving {
                             self.shake = (self.shake + impulse / 20000.0).min(1.0);
                         }
@@ -625,7 +631,7 @@ impl IslandGame {
                 pos: Vec2::new(0.30, 0.965),
                 size_px: 13.0,
                 rgba: dim,
-                text: "E talk  F car  G wingsuit  B surf  1-4 weapons  Q melee  Tab bag  V view".into(),
+                text: "E talk  F car  G wingsuit  B surf  1-6 weapons  Q melee  Tab bag  V view".into(),
             },
         ];
         if let Some((msg, until)) = &self.toast {
