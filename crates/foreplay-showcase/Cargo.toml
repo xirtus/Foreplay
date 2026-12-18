@@ -14,6 +14,8 @@ pollster = { workspace = true }
 image = { workspace = true }
 foreplay-render = { path = "../foreplay-render" }
 foreplay-gameplay = { path = "../foreplay-gameplay" }
+foreplay-rpg = { path = "../foreplay-rpg" }
+foreplay-abilities = { path = "../foreplay-abilities" }
 
 [lints]
 workspace = true
