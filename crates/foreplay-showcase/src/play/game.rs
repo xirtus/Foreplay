@@ -295,7 +295,7 @@ impl IslandGame {
     pub fn new(scene: Arc<Scene>, spawn: &str) -> Self {
         IslandWorld::register_props(&scene.content.instanced);
         let base = match spawn {
-            "car" => "harbor",
+            "car" | "lineup" | "crash" => "harbor",
             "skydive" => "lookout",
             "surf" => "surf_beach",
             s => s,
@@ -304,7 +304,7 @@ impl IslandGame {
         let avatar = Avatar::new(pos, to_anim_yaw(yaw));
         let lay = &scene.layout;
         let world = IslandWorld::new(lay);
-        let garage = Garage::spawn_island(lay, &world);
+        let mut garage = Garage::spawn_island(lay, &world);
         let rpg = Rpg::new(lay);
         let combat = Combat::new(lay);
         let causal = CausalFields::new(lay);
@@ -320,6 +320,19 @@ impl IslandGame {
                 if let Some(c) = garage.cars.iter().max_by_key(|c| clear(c)) {
                     let d = c.exit_point();
                     avatar.place(Vec3::new(d.x, world.height(d.x, d.z), d.z), 0.0);
+                }
+            }
+            // every car side by side on the coast road, the hero facing them
+            "lineup" => {
+                if let Some((p, face)) = garage.line_up(lay, &world) {
+                    yaw = face.x.atan2(-face.z);
+                    avatar.place(p, to_anim_yaw(yaw));
+                }
+            }
+            // beside a car 30 m from the lineup, to ram it
+            "crash" => {
+                if let Some(p) = garage.crash_course(lay, &world) {
+                    avatar.place(p, 0.0);
                 }
             }
             // 220 m above the escarpment lookout, falling: press G for the wingsuit
@@ -578,7 +591,7 @@ impl IslandGame {
             self.shoulder_aim = false;
         }
         self.hero.set_held(match self.combat.weapon {
-            WeaponKind::Rifle | WeaponKind::Shotgun => Held::Rifle,
+            WeaponKind::Rifle | WeaponKind::Shotgun | WeaponKind::Sniper | WeaponKind::Coil => Held::Rifle,
             WeaponKind::Pistol => Held::Pistol,
             WeaponKind::Blade => Held::Machete,
         });
@@ -783,11 +796,14 @@ impl Game for IslandGame {
         let focus = if self.view_mode == ViewMode::Free { eye + look * 30.0 } else { feet };
         let view = View { name: "play".into(), eye, target, fov_deg: self.fov, time: t, shadow_center: Vec3::new(focus.x, focus.y.max(0.0), focus.z), shadow_radius, exposure: 0.78 };
 
-        draws.extend(self.garage.draws());
+        let (car_draws, car_tex) = self.garage.draws_all();
+        draws.extend(car_draws);
+        textured.extend(car_tex);
         self.rpg.set_camera(eye);
         draws.extend(self.rpg.draws(t));
         textured.extend(self.rpg.textured());
         draws.extend(self.combat.draws(t));
+        textured.extend(self.combat.take_textured());
         self.causal.set_camera(eye);
         self.causal.step(dt.max(1.0 / 120.0), t, Vec3::new(2.6, 0.0, -2.2));
         let (hud, rects) = self.hud(t);
