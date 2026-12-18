@@ -871,7 +871,11 @@ impl Vehicle {
             if frac > 0.0 {
                 self.submerged = frac;
                 let vol = 4.0 * hx * hz * (2.0 * hy + 0.6 * spec.cabin_height_m) * 0.7;
-                let fb = 1000.0 * G * vol * frac * (1.0 - self.flood);
+                // a wading-rated body-on-frame truck: below the sills only the
+                // frame, axles and tank displace water (open wheel wells, drained
+                // floor), so it keeps its weight on the tyres through a ford
+                let lift = if self.crawl.capable { 0.25 * frac.min(0.3) + (frac - 0.3).max(0.0) } else { frac };
+                let fb = 1000.0 * G * vol * lift * (1.0 - self.flood);
                 force += Vec3::Y * fb;
                 // floats level-ish: righting moment from the wide hull
                 torque += up.cross(Vec3::Y) * fb * hx * 0.5;

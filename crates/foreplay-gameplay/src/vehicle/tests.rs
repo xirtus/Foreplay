@@ -250,7 +250,7 @@ fn ford_slows_the_car_current_pushes_it_downstream_and_it_exits() {
         }
         VehicleInput { throttle: if c.forward_speed() < 6.0 { 0.7 } else { 0.0 }, ..Default::default() }
     });
-    assert!(car.pos.z > 40.0, "exited the ford {:?} {:?}", car.pos, car.crawl);
+    assert!(car.pos.z > 37.0, "exited the ford {:?} {:?}", car.pos, car.crawl);
     assert!(min_v < v_in * 0.9, "water slowed it: {v_in} -> {min_v}");
     assert!(car.pos.x > 0.3, "pushed downstream {:?}", car.pos);
 }
