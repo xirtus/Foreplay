@@ -303,6 +303,8 @@ pub struct IslandGame {
     sim_t: f32,
     /// Driving reactions: reactive props, tyre / engine / crash FX, explosions.
     pub react: DriveReact,
+    /// [alive] clock, weather, rain FX, sound, traffic, crowds, ground marks.
+    pub alive: super::weather_fx::Alive,
 }
 
 impl IslandGame {
@@ -486,8 +488,15 @@ impl IslandGame {
             toast: None,
             sim_t: 0.0,
             react,
+            alive: super::weather_fx::Alive::new(scene.clone()),
             scene,
         }
+    }
+
+    /// The previous tick's input ([`super::weather_fx::Alive::step`] runs
+    /// before the game stores the current one).
+    pub(crate) fn prev_input_for_alive(&self) -> PlayInput {
+        self.prev_input
     }
 
     pub fn layout(&self) -> &Layout {
@@ -714,6 +723,7 @@ impl IslandGame {
             let eye = if first { self.hero.head_pos() } else { anim.pos + Vec3::Y * 1.6 - dir * 3.5 };
             self.combat.car_targets = DriveReact::car_targets(&self.garage, anim.pos);
             let ce = self.combat.step_120hz(&inp, &anim, eye, dir, first, &world, t);
+            self.alive.on_combat(&ce, self.combat.weapon, anim.pos);
             for &(ci, p, d, dmg) in &ce.car_hits {
                 if let Some(car) = self.garage.cars.get_mut(ci) {
                     car.bullet_hit(p, d, dmg);
@@ -779,7 +789,7 @@ impl IslandGame {
         let mut texts = vec![
             HudText { pos: Vec2::new(0.025, 0.035), size_px: 26.0, rgba: white, text: mode },
             HudText { pos: Vec2::new(0.025, 0.085), size_px: 20.0, rgba: white, text: format!("{speed_kmh:.0} km/h") },
-            HudText { pos: Vec2::new(0.025, 0.125), size_px: 14.0, rgba: dim, text: format!("x {:.0}  y {:.1}  z {:.0}   {:02}:00", p.x, p.y, p.z, self.rpg.hour() as u32) },
+            HudText { pos: Vec2::new(0.025, 0.125), size_px: 14.0, rgba: dim, text: format!("x {:.0}  y {:.1}  z {:.0}   {}", p.x, p.y, p.z, self.alive.weather.label()) },
             HudText { pos: Vec2::new(0.025, 0.19), size_px: 14.0, rgba: dim, text: fps },
             HudText {
                 pos: Vec2::new(0.30, 0.965),
@@ -875,6 +885,7 @@ impl Game for IslandGame {
             self.step_play(input, t);
         }
         self.shake *= (-4.0 * DT).exp();
+        super::weather_fx::Alive::step(self, input, t);
         self.prev_input = *input;
     }
 
@@ -1012,15 +1023,18 @@ impl Game for IslandGame {
         self.causal.set_camera(eye);
         self.causal.step(dt.max(1.0 / 120.0), t, Vec3::new(2.6, 0.0, -2.2));
         let (hud, rects) = self.hud(t);
-        PlayFrame { view, draws, hud, rects, textured, trample: crate::grassfield::trample_spheres(self.driving.is_none().then_some(feet), self.garage.cars.iter().flat_map(|c| c.wheels.iter().filter(|w| w.contact).map(|w| w.contact_point))) }
+        let mut frame = PlayFrame { view, draws, hud, rects, textured, trample: crate::grassfield::trample_spheres(self.driving.is_none().then_some(feet), self.garage.cars.iter().flat_map(|c| c.wheels.iter().filter(|w| w.contact).map(|w| w.contact_point))), env: Default::default(), ground_stamps: Vec::new() };
+        super::weather_fx::Alive::frame(self, &mut frame, dt, t);
+        frame
     }
 
     fn overlays(&mut self) -> Vec<&mut dyn OverlayPass> {
-        vec![&mut self.causal]
+        vec![&mut self.causal, &mut self.alive.rain]
     }
 
     fn frame_stats(&mut self, fps: f32, frame_ms: f32, render_scale: f32) {
         self.stats = Some((fps, frame_ms, render_scale));
+        self.alive.live = true;
     }
 }
 
