@@ -2036,6 +2036,7 @@ dependencies = [
  "foreplay-persona",
  "foreplay-platform",
  "image",
+ "matsynth",
  "pollster",
  "serde",
  "thiserror 2.0.21",
@@ -3033,7 +3034,7 @@ dependencies = [
 [[package]]
 name = "matsynth"
 version = "0.1.0"
-source = "git+https://github.com/xirtus/Matsynth?rev=c78940fd5c66393eabd5c7a420be85875c32163f#c78940fd5c66393eabd5c7a420be85875c32163f"
+source = "git+https://github.com/xirtus/Matsynth?rev=e1e87cb#e1e87cbbf3addb7bfe26958c873ee538866864ef"
 dependencies = [
  "image",
 ]
