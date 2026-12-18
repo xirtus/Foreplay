@@ -363,6 +363,35 @@ fn cobble(p: vec2f) -> vec3f {
     return vec3f(stone, tint, (1.0 - v.x) * stone);
 }
 
+// Beach swash at sand elevation y (m above still water): x = water sheet
+// cover, y = recent wetting, z = foam (uprush front + lace at the run-up
+// mark). Each swash cycle (~9.5 s, phase drifting along the shore) rushes up
+// fast to its own maximum and drains back slowly.
+fn beach_swash(xz: vec2f, y: f32, t: f32) -> vec3f {
+    let n1 = vnoise(xz * 0.03 + vec2f(3.1, 1.7));
+    let n2 = vnoise(xz * 0.09 + vec2f(-t * 0.015, 2.0));
+    let ph = t * 0.105 + n1 * 1.1 + n2 * 0.3;
+    let c = fract(ph);
+    let k = floor(ph);
+    let rmax = 0.16 + 0.26 * vnoise(vec2f(k * 1.37, 0.5) + xz * 0.015);
+    var eta: f32;
+    if (c < 0.28) {
+        eta = rmax * sin(c / 0.28 * 1.5708);
+    } else {
+        eta = rmax * (1.0 - smoothstep(0.28, 0.9, c)) - 0.05 * smoothstep(0.6, 0.9, c);
+    }
+    let depth = eta - y;
+    let sheet = smoothstep(0.0, 0.02, depth);
+    let lace = smoothstep(0.42, 0.78, vnoise(xz * 3.3 + vec2f(k * 7.1, 0.0)) * 0.55 + vnoise(xz * 10.0 - vec2f(0.0, k * 3.3)) * 0.45);
+    let fe = (y - eta) / 0.012;
+    let front = exp(-fe * fe) * (1.0 - smoothstep(0.22, 0.36, c)) * (0.5 + 0.5 * lace);
+    let film = sheet * lace * 0.35 * (1.0 - smoothstep(0.25, 0.7, c));
+    let me = (y - rmax) / 0.008;
+    let mark = exp(-me * me) * smoothstep(0.25, 0.35, c) * (1.0 - smoothstep(0.5, 1.0, c)) * lace;
+    let wet = smoothstep(rmax + 0.015, rmax - 0.02, y) * mix(1.0, 0.55, smoothstep(0.35, 1.0, c));
+    return vec3f(sheet, max(wet, sheet), clamp(front + film + mark * 0.8, 0.0, 1.0));
+}
+
 @fragment
 fn fs_terrain(i: TOut) -> @location(0) vec4f {
     let p = i.world;
@@ -400,6 +429,7 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
     var spec = 0.5;
     var nn = normalize(n + dn);
     var ao = 1.0;
+    var sand_w = 0.0;
 
     if (p.y < 0.35) {
         // sea floor: sand with ripples, scattered weed/rock
@@ -410,6 +440,7 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
         albedo = mix(albedo, vec3f(0.12, 0.16, 0.06), weed * 0.7);
         albedo = mix(albedo, rock * 1.6, smoothstep(0.35, 0.7, slope));
         rough = 0.85;
+        sand_w = (1.0 - smoothstep(0.35, 0.7, slope)) * (1.0 - weed);
     } else {
         // land: textured lawn / forest litter / dirt / sand with macro tone,
         // height-blended transitions and detail normals that fade with distance
@@ -474,7 +505,8 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
             let sand_tex = sd.alb * (0.92 + 0.16 * macro2);
             let wet_sand_c = sand_tex * vec3f(0.45, 0.42, 0.38);
             bb = smoothstep(0.0, 1.0, clamp(beach + (sd.h - gm.h) * 0.6 * beach * (1.0 - beach) * 4.0, 0.0, 1.0));
-            albedo = mix(albedo, mix(sand_tex, wet_sand_c, wet), bb);
+            albedo = mix(albedo, mix(sand_tex, wet_sand_c, wet * 0.6), bb);
+            sand_w = bb;
             gm = gs_mix(gm, sd, bb);
         }
         nn = normalize(n + gm.dn * 0.9 * nscale);
@@ -518,6 +550,24 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
         ao *= 1.0 - 0.62 * m.a;
     }
 
+    // ---- swash on the sea beaches: thin uprush sheets with a foam front,
+    // backwash draining down, darker wet sand and a lace line left at the
+    // run-up mark (the sea mesh covers everything below the still waterline)
+    var sheet = 0.0;
+    if (sand_w > 0.05 && p.y > -0.1 && p.y < 0.8 && dist < 600.0) {
+        let sw = beach_swash(xz, p.y, g.cam_pos.w);
+        sheet = sw.x * sand_w;
+        let wet_d = max(sw.y, 1.0 - smoothstep(0.05, 0.42, p.y)) * sand_w;
+        albedo = mix(albedo, albedo * vec3f(0.50, 0.47, 0.43), wet_d);
+        rough = mix(rough, 0.35, wet_d);
+        spec = mix(spec, 0.6, wet_d);
+        // the sheet: a few cm of clear water over wet sand
+        albedo = mix(albedo, albedo * vec3f(0.80, 0.90, 0.90), sheet);
+        rough = mix(rough, 0.06, sheet);
+        nn = normalize(mix(nn, n, sheet * 0.8));
+        albedo = mix(albedo, vec3f(0.86, 0.88, 0.87), sw.z * sand_w);
+        rough = mix(rough, 0.9, sw.z * sand_w);
+    }
     var s: Surface;
     s.albedo = albedo;
     s.n = nn;
@@ -529,6 +579,12 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
     s.spec = spec;
     var sh = shadow_at(p, n) * cloud_shadow(p);
     var col = shade(s, p, v, sh);
+    if (sheet > 0.01) {
+        // sky in the swash sheet (Fresnel off a flat film)
+        let r = reflect(-v, vec3f(0.0, 1.0, 0.0));
+        let f = fresnel(max(v.y, 0.0), vec3f(0.02)).x;
+        col += sky_reflect(r) * f * sheet * 0.9;
+    }
 
     if (p.y < 0.35) {
         // caustics on the sea floor (light already attenuated by the water shader)
@@ -539,9 +595,11 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
         let c2 = caustic(xz * 2.3 * 1.07 + 0.7, g.cam_pos.w * 1.1) * fade;
         let c3 = caustic(xz * 0.7 + 4.0, g.cam_pos.w * 0.8);
         let net = c * 0.65 + c2 * 0.35;
-        col += albedo * sun_radiance() * sh * (net * vec3f(0.95, 1.0, 1.05) * 1.4 + c3 * 0.12) * max(n.y, 0.0) * exp(-0.04 * depth);
-        // sunlit sand: a little extra direct light the water column eats less of
-        col += albedo * sun_radiance() * sh * 0.08 * max(dot(nn, sun_dir()), 0.0) * fade;
+        // energy-conserving: the surface focuses the sun into bright lines and
+        // starves the cells between them (mean of `net` ~0.13), it adds no light
+        let m = (net / 0.13) * 0.85 + c3 * 0.15 / 0.13;
+        let direct = albedo * sun_radiance() * sh * max(dot(nn, sun_dir()), 0.0) / PI;
+        col += direct * (m - 1.0) * 0.65 * fade * exp(-0.04 * depth);
     }
     if (g.cam_pos.y > 0.0 || p.y > 0.0) {
         col = apply_fog(col, p);
