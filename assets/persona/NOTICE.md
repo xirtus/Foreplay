@@ -12,6 +12,14 @@ All code that reads and evaluates it (crates/foreplay-persona/src/shape_space.rs
 Foreplay's own, MPL-2.0. MetaHuman and other closed models are visual references only
 and are never fitted to or read.
 
+`mhr_lod0_body20.pssp` is the same for MHR's finest mesh (lod0). `*.psrig` files
+hold MHR's skeleton (joint names, parents, rest positions from its offsets and
+pre-rotations) and per-vertex skin weights, converted by
+`scripts/persona/mhr_to_psrig.py`. Persona adds its own toe joints and its own
+anatomy (crates/foreplay-persona/src/anatomy/, MPL-2.0): no anatomy atlas data
+(e.g. BodyParts3D) is used; bone, muscle, tendon and fat placement is written
+from standard anatomy proportions. Humanoit (MIT) was studied for approach only;
+none of its code or data is copied.
 `mhr_lod0_face.pssp` (built by `scripts/persona/fetch_mhr.sh lod0`, not committed) is the
 same conversion of MHR's finest mesh (lod0, 73,639 vertices) and additionally keeps
 MHR's head identity components (20-39), hand identity components (40-44) and the 72

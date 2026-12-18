@@ -10,6 +10,7 @@
 //! - Foreplay REA (Reverse-Engineer-Anything) clean-room MetaHuman ingestion
 //!   and symbolic/packed GPU-first efficiency.
 
+pub mod anatomy;
 pub mod anatomy_phenotype;
 pub mod base_body;
 pub mod body_mhr;
