@@ -755,7 +755,7 @@ impl Combat {
                 };
                 // the lingering puff (Gaussian splats): sand and plaster
                 // hang in the air, metal barely smokes
-                let s = (speed / 900.0).clamp(0.1, 1.0) * 0.35 * style.puff();
+                let s = (speed / 900.0).clamp(0.1, 1.0) * 0.22 * style.puff();
                 if s > 0.0 {
                     ev.causal.push((hit.point + hit.normal * 0.05, s, kind));
                 }
