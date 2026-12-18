@@ -69,6 +69,8 @@ pub struct ModelBody {
     wipes: u32,
     last_action: (u8, bool),
     slash_n: u32,
+    /// Per action clip: time of its strike (peak swing speed), cached.
+    strikes: Vec<(usize, f32)>,
     /// Idle clip shown instead of the procedural stance (townsfolk chatting).
     pub idle_clip: Option<usize>,
     idle_time: f32,
@@ -201,6 +203,7 @@ impl ModelBody {
             wipes: 0,
             last_action: (0, false),
             slash_n: 0,
+            strikes: Vec::new(),
             idle_clip: None,
             idle_time: 0.0,
             our_map,
@@ -268,6 +271,30 @@ impl ModelBody {
         let mut p = LocalPose::rest(&self.inst.asset.skel);
         c.sample(time, looped, &mut p);
         Some(p)
+    }
+
+    /// The strike of a blade clip: when the swinging arm and chest turn
+    /// fastest (mocap takes pad the swing with wind-up and settle).
+    fn strike_time(&mut self, k: usize) -> f32 {
+        if let Some(&(_, t)) = self.strikes.iter().find(|(c, _)| *c == k) {
+            return t;
+        }
+        let d = self.dur(Some(k));
+        let skel = &self.inst.asset.skel;
+        let bones: Vec<usize> = [Bone::Spine1, Bone::Spine2, Bone::RArm, Bone::RForeArm, Bone::RHand].iter().filter_map(|b| skel.bone(*b)).collect();
+        let n = ((d * 30.0) as usize).max(2);
+        let poses: Vec<LocalPose> = (0..=n).filter_map(|i| self.sample(Some(k), d * i as f32 / n as f32, false)).collect();
+        let speed: Vec<f32> = poses.windows(2).map(|w| bones.iter().map(|&j| w[0].rot[j].angle_between(w[1].rot[j])).sum::<f32>()).collect();
+        // smooth over ~0.2 s and take the peak
+        let best = (0..speed.len())
+            .max_by(|&a, &b| {
+                let win = |i: usize| speed[i.saturating_sub(3)..(i + 3).min(speed.len())].iter().sum::<f32>();
+                win(a).total_cmp(&win(b))
+            })
+            .unwrap_or(0);
+        let t = (best as f32 + 0.5) / n as f32 * d;
+        self.strikes.push((k, t));
+        t
     }
 
     fn dur(&self, clip: Option<usize>) -> f32 {
@@ -373,8 +400,14 @@ impl ModelBody {
                 p
             }
             Src::Action(k) => {
+                // play a window of the take around its strike, lined up with
+                // the move's active frames (~38% in), at about twice speed,
+                // not the whole padded take squeezed into the move
                 let d = self.dur(Some(k));
-                let mut p = self.sample(Some(k), a.action.clamp(0.0, 1.0) * d, false).unwrap_or_else(|| LocalPose::rest(&self.inst.asset.skel));
+                let strike = self.strike_time(k);
+                let window = d.min(0.8);
+                let time = (strike + (a.action.clamp(0.0, 1.0) - 0.38) * window).clamp(0.0, d);
+                let mut p = self.sample(Some(k), time, false).unwrap_or_else(|| LocalPose::rest(&self.inst.asset.skel));
                 if v > 1.0 && c.walk.is_some() {
                     // attacking on the move: legs keep walking
                     let mut legs = self.locomotion(sk, pose, v, dt);

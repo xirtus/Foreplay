@@ -150,20 +150,26 @@ impl SpringArm {
 
 /// Distance along `dir` from `o` to the terrain (0.25 m march, bisection refine).
 pub fn terrain_ray(w: &impl WorldQuery, o: Vec3, dir: Vec3, max: f32) -> Option<f32> {
-    // terrain, buildings, walls and props all stop the boom
-    let clear = |p: Vec3| if w.solid(p) { -1.0 } else { p.y - w.height(p.x, p.z) - 0.15 };
-    if clear(o) <= 0.0 {
+    // terrain, buildings, walls and props all stop the boom; away from the
+    // pivot the camera is a small sphere, so it never parks with its near
+    // plane inside a palm trunk, lamp post or wall corner
+    const CAM_R: f32 = 0.3;
+    let clear = |t: f32| {
+        let p = o + dir * t;
+        if w.solid(p) || t > 0.8 && w.blocked(p, CAM_R) { -1.0 } else { p.y - w.height(p.x, p.z) - 0.15 }
+    };
+    if clear(0.0) <= 0.0 {
         return Some(0.0);
     }
     let step = 0.25;
     let mut t = 0.0;
     while t < max {
         let t1 = (t + step).min(max);
-        if clear(o + dir * t1) <= 0.0 {
+        if clear(t1) <= 0.0 {
             let (mut a, mut b) = (t, t1);
             for _ in 0..8 {
                 let m = 0.5 * (a + b);
-                if clear(o + dir * m) <= 0.0 {
+                if clear(m) <= 0.0 {
                     b = m;
                 } else {
                     a = m;
@@ -945,7 +951,7 @@ impl IslandGame {
     /// An explosion at `c` throws every body near it.
     fn blast_bodies(&mut self, c: Vec3, world: &IslandWorld) {
         let _ = world;
-        let falloff = |d: f32| (1.0 / (1.0 + d * d / 20.0)) * if d < 16.0 { 1.0 } else { 0.0 };
+        let falloff = |d: f32| (1.0 / (1.0 + d * d / 40.0)) * if d < 22.0 { 1.0 } else { 0.0 };
         if self.driving.is_none() {
             let s = falloff(self.avatar.pos.distance(c));
             if s > 0.05 {
