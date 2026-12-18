@@ -1550,7 +1550,7 @@ fn build_house(sink: &mut HouseSink, lay: &Layout, plan: &TownPlan, l: &HLot) {
     let roof_c = jitter(&mut rng, roof_base, 0.14, 0.07);
     let rp = RoofPaints {
         tile: paint(mat::ROOF_TILE, roof_c),
-        cap: paint(mat::ROOF_TILE, mul3(roof_c, 0.85)),
+        cap: paint(mat::TERRACOTTA, [roof_c[0] * 0.78, roof_c[1] * 0.36, roof_c[2] * 0.2]),
         under: paint(mat::WOOD_PLANK, [0.5, 0.42, 0.34]),
         wall: wall_p,
     };
@@ -1988,7 +1988,7 @@ fn build_church(m: &mut Mesh, lay: &Layout) {
     let glass = paint(mat::GLASS_DARK, [0.9, 0.85, 0.8]);
     let rp = RoofPaints {
         tile: paint(mat::ROOF_TILE, [0.95, 0.88, 0.82]),
-        cap: paint(mat::ROOF_TILE, [0.8, 0.72, 0.66]),
+        cap: paint(mat::TERRACOTTA, [0.5, 0.2, 0.1]),
         under: paint(mat::WOOD_PLANK, [0.45, 0.38, 0.3]),
         wall: stone,
     };
@@ -2813,7 +2813,7 @@ fn build_wall(m: &mut Mesh, lay: &Layout, plan: &TownPlan) {
             lathe(m, base, &[(r, top - 0.7, 0.6), (r + 0.35, top - 0.35, 0.8), (r + 0.35, top + 1.1, 1.0), (r - 0.25, top + 1.1, 1.0), (r - 0.25, top, 0.8), (0.0, top, 0.7)], 28, 0.0, TAU, &stone, false);
             if rng.f() < 0.35 {
                 // conical tile roof
-                let rp = RoofPaints { tile: paint(mat::ROOF_TILE, [0.95, 0.88, 0.8]), cap: paint(mat::ROOF_TILE, [0.8, 0.7, 0.64]), under: stone_b, wall: stone };
+                let rp = RoofPaints { tile: paint(mat::ROOF_TILE, [0.95, 0.88, 0.8]), cap: paint(mat::TERRACOTTA, [0.5, 0.2, 0.1]), under: stone_b, wall: stone };
                 lathe(m, base, &[(r + 0.7, top + 1.0, 0.85), (0.0, top + 5.2, 1.0)], 28, 0.0, TAU, &rp.tile, false);
                 lathe(m, base, &[(0.0, top + 0.98, 0.4), (r + 0.7, top + 0.98, 0.5)], 28, 0.0, TAU, &rp.under, false);
             } else {
@@ -2856,7 +2856,7 @@ fn build_wall(m: &mut Mesh, lay: &Layout, plan: &TownPlan) {
             fbox(m, &tf, [-hx, yc + 0.35, -hz], [hx, top, hz], &stone, SIDES, 0.95, 1.0);
             fbox(m, &tf, [-hx - 0.3, top - 0.4, -hz - 0.3], [hx + 0.3, top, hz + 0.3], &stone_b, SIDES | NY, 0.7, 0.9);
             if rng.f() < 0.5 {
-                let rp = RoofPaints { tile: paint(mat::ROOF_TILE, [0.95, 0.88, 0.8]), cap: paint(mat::ROOF_TILE, [0.8, 0.7, 0.64]), under: stone_b, wall: stone };
+                let rp = RoofPaints { tile: paint(mat::ROOF_TILE, [0.95, 0.88, 0.8]), cap: paint(mat::TERRACOTTA, [0.5, 0.2, 0.1]), under: stone_b, wall: stone };
                 roof_pyramid(m, &tf, hx + 0.6, hz + 0.6, top, top + 3.6, &rp);
             } else {
                 // crenellated top

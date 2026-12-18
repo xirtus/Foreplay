@@ -1004,15 +1004,24 @@ fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
                 let cap = floor(u) % 2.0;
                 let prof = sin(fu * PI);
                 let shade_t = mix(0.55 + 0.45 * prof, 0.75 + 0.25 * prof, 1.0 - cap);
-                var c = vec3f(0.50, 0.17, 0.075) * (0.75 + 0.5 * h);
-                c = mix(c, vec3f(0.33, 0.25, 0.18), smoothstep(0.65, 0.95, hash12(id + 7.0)) * 0.6); // old greyed tiles
-                c = mix(c, vec3f(0.18, 0.2, 0.1), smoothstep(0.75, 0.9, fbm2(p.xz * 0.4, 3)) * 0.4); // lichen
-                s.albedo = c * base * 1.6 * shade_t;
+                // fired clay varies tile to tile (pale, orange, deep red-brown); weathered
+                // roofs are desaturated, sooty along the rows, with lichen and old greyed tiles
+                let h2 = hash12(id + 31.0);
+                var c = mix(vec3f(0.50, 0.19, 0.085), vec3f(0.56, 0.30, 0.17), h2) * (0.7 + 0.5 * h);
+                c = mix(c, vec3f(0.33, 0.25, 0.18), smoothstep(0.6, 0.95, hash12(id + 7.0)) * 0.65); // old greyed tiles
+                let age = fbm2(p.xz * 0.15 + 3.0, 3);
+                c = mix(c, vec3f(luminance(c)) * vec3f(1.1, 0.95, 0.85), 0.25 + 0.3 * age);
+                let lich = smoothstep(0.55, 0.85, fbm2(p.xz * 1.3 + id * 0.37, 4));
+                c = mix(c, vec3f(0.62, 0.6, 0.48), lich * 0.35 * age); // pale crust lichen
+                c = mix(c, vec3f(0.16, 0.17, 0.09), smoothstep(0.7, 0.9, fbm2(p.xz * 0.5, 3)) * 0.35); // moss
+                c *= 1.0 - 0.3 * (1.0 - smoothstep(0.0, 0.35, fv)) * age; // soot / dirt at the laps
+                s.albedo = c * base * 1.45 * shade_t;
                 // overlap shadow at the bottom of each row
                 s.ao *= 0.6 + 0.4 * smoothstep(0.0, 0.25, fv);
                 let tng = normalize(cross(n, vec3f(0.0, 1.0, 0.0)) + vec3f(1e-4));
                 s.n = normalize(n + tng * cos(fu * PI) * 0.6 * (1.0 - smoothstep(20.0, 120.0, dist)));
-                s.rough = 0.7;
+                s.rough = 0.86;
+                s.spec = 0.6;
             }
         }
         case 3u: { // dressed stone blocks

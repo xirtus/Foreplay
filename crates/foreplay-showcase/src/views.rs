@@ -125,6 +125,12 @@ fn town_closeups(lay: &Layout, out: &mut Vec<View>) {
         let tgt = at(h, -1.5, 0.0, 7.5);
         out.push(v("17_town_eaves", eye, tgt, 70.0, tgt, 60.0));
     }
+    if let Some(h) = houses.get(30) {
+        // 20. across the rooftops from a terrace height: ridge tiles, chimneys, terraces
+        let eye = at(h, 0.0, 1.0, 0.0) + Vec3::new(0.0, h.eave - lay.h(h.center.x, h.center.y) + 4.0, 0.0);
+        let tgt = Vec3::new(t.x, t.y + 8.0, t.z);
+        out.push(v("20_town_roofs", eye, tgt, 60.0, (eye + tgt) * 0.5, 90.0));
+    }
     // 18. an alley: a ring lane at eye height looking along it
     if let Some(ring) = lay.town.rings.first() {
         let n = ring.len();
