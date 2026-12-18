@@ -941,6 +941,12 @@ fn build_props(sets: &[InstancedSet]) -> Props {
         }
         for inst in &set.instances {
             let sxz = inst.scale.x.max(inst.scale.z);
+            // strongly stretched rocks are the ledge slabs (ford exit, crawl
+            // lips): their own flat-topped solids collide, a circle would wall
+            // the way off
+            if kind == 2 && sxz > 2.5 * inst.scale.x.min(inst.scale.z) {
+                continue;
+            }
             let c = Vec2::new(inst.pos.x, inst.pos.z);
             match kind {
                 1 => items.push((c, (trunk_r * sxz).clamp(0.12, 1.2), inst.pos.y + lo.y * inst.scale.y - 0.5, inst.pos.y + bark_top * inst.scale.y, false)),

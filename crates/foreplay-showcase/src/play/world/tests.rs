@@ -147,6 +147,9 @@ fn car_drives_across_a_real_island_bridge() {
 #[test]
 fn an_off_roader_fords_the_river_and_climbs_out() {
     let lay = lay();
+    // boulders (flank rocks, exit slabs) are props in game: register them so
+    // the test sees the same crossing whatever order tests run in
+    IslandWorld::register_props(&crate::scene::Scene::build().content.instanced);
     let w = IslandWorld::new(lay);
     let f = lay.ford.as_ref().expect("ford");
     // the bar is 0.3-0.6 m under the surface on the crossing line
@@ -174,6 +177,7 @@ fn an_off_roader_fords_the_river_and_climbs_out() {
 #[test]
 fn the_crawl_trail_ledges_are_climbable_in_low_range() {
     let lay = lay();
+    IslandWorld::register_props(&crate::scene::Scene::build().content.instanced);
     let w = IslandWorld::new(lay);
     let t = &lay.crawl_trail;
     let ledges: Vec<_> = lay.crawl_rocks.iter().filter_map(|r| r.ledge).collect();
