@@ -173,6 +173,7 @@ pub fn sphere_directions(n: usize) -> Vec<Vec3> {
 /// Per-vertex ambient occlusion from `dirs` sphere directions (cosine weighted),
 /// for vertices with `active[i]`; the others get 1. Runs on up to 4 threads.
 #[must_use]
+#[allow(clippy::too_many_arguments)]
 pub fn ambient_occlusion(
     pos: &[Vec3],
     nrm: &[Vec3],

@@ -457,8 +457,7 @@ fn regions_for(rest_cm: &[Vec3], eyes: &[EyeOpening; 2]) -> FaceRegions {
             * smoothstep(154.5, 156.0, p.y)
             * smoothstep(166.0, 164.5, p.y)
             * smoothstep(2.5, 5.0, p.z)
-                .max(0.0)
-                .min(1.0)
+                .clamp(0.0, 1.0)
                 .max(smoothstep(8.0, 5.0, p.z));
     }
     r
