@@ -89,6 +89,7 @@ pub fn all(lay: &Layout) -> Vec<View> {
         out.push(v("14_riverbank_boulders", e, Vec3::new(up.x, r.y + 0.5, up.z) + side * 3.0, 66.0, Vec3::new(r.x, r.y, r.z), 110.0));
     }
     town_closeups(lay, &mut out);
+    grass_views(lay, &mut out);
     out
 }
 
@@ -146,4 +147,111 @@ fn town_closeups(lay: &Layout, out: &mut Vec<View>) {
     let d = (Vec3::new(edge.x - t.x, 0.0, edge.z - t.z)).normalize_or_zero();
     let eye = t + d * (lay.town.plaza_radius * 0.35) + Vec3::new(0.0, 1.7, 0.0);
     out.push(v("19_town_plaza", eye, edge + d * 8.0 + Vec3::new(0.0, 4.0, 0.0), 72.0, edge, 90.0));
+}
+
+/// Ground foliage close-ups picked from the cover rules (`grassfield`): a
+/// meadow at 2 m, a lawn edge meeting a road, a forest edge and a hillside.
+fn grass_views(lay: &Layout, out: &mut Vec<View>) {
+    use crate::grassfield::cover_at;
+    use bevy_math::Vec2;
+    let sun = crate::render::sun_dir();
+    let sun2 = Vec2::new(sun.x, sun.z).normalize();
+    let ground = |p: Vec2| Vec3::new(p.x, lay.h(p.x, p.y), p.y);
+    // every spot within `r` of p passes `f` (8 probes + centre)
+    let around = |p: Vec2, r: f32, f: &dyn Fn(crate::grassfield::Cover, f32) -> bool| -> bool {
+        (0..9).all(|k| {
+            let q = if k == 8 { p } else { p + Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_4) * r };
+            f(cover_at(lay, q.x, q.y), lay.normal(q.x, q.y).y)
+        })
+    };
+    let mut best: [Option<(f32, Vec2, Vec2)>; 4] = [None; 4];
+    let mut consider = |slot: usize, score: f32, p: Vec2, dir: Vec2| {
+        if best[slot].is_none_or(|b| score > b.0) {
+            best[slot] = Some((score, p, dir));
+        }
+    };
+    let step = 6.0;
+    let mut z = -560.0;
+    while z < 560.0 {
+        let mut x = -660.0;
+        while x < 660.0 {
+            let p = Vec2::new(x, z);
+            let c = cover_at(lay, x, z);
+            let h = lay.h(x, z);
+            let ny = lay.normal(x, z).y;
+            // 0: tall meadow, flat-ish, flowers likely
+            if c.grass > 0.85 && c.tall > 0.75 && ny > 0.95 && h > 12.0 && around(p, 9.0, &|c, ny| c.grass > 0.6 && c.tall > 0.5 && ny > 0.9) && around(p, 30.0, &|c, _| c.grass > 0.5 && c.fern < 0.05) {
+                consider(0, c.tall + c.grass - c.dry * 0.5 + (p.x * 0.013).sin() * 0.01, p, sun2);
+            }
+            // 2: forest edge: grass meeting ferns and the canopy
+            if c.fern > 0.4 && c.grass > 0.25 && ny > 0.93 && around(p, 8.0, &|c, _| c.grass + c.fern > 0.3) {
+                let m = lay.masks(x, z);
+                // look from the open side toward the trees
+                let mut dir = Vec2::ZERO;
+                for k in 0..8 {
+                    let a = Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_4);
+                    dir += a * lay.masks(x + a.x * 10.0, z + a.y * 10.0).forest;
+                }
+                if dir.length() > 0.5 {
+                    consider(2, c.fern + c.grass - (m.forest - 0.35).abs(), p, dir.normalize());
+                }
+            }
+            // 3: open hillside: rising grassy slope seen from below
+            if c.grass > 0.7 && (0.86..0.96).contains(&ny) && h > 15.0 && around(p, 25.0, &|c, _| c.grass > 0.45) {
+                let n = lay.normal(x, z);
+                let downhill = Vec2::new(n.x, n.z).normalize_or_zero();
+                consider(3, c.grass + (1.0 - ny) * 4.0 + h * 0.002, p, -downhill);
+            }
+            x += step;
+        }
+        z += step;
+    }
+    // 1: lawn edge meeting a road: walk the asphalt roads, lawn 5 m to one side
+    for road in &lay.roads {
+        if !matches!(road.kind, crate::layout::RoadKind::Asphalt | crate::layout::RoadKind::Lane) {
+            continue;
+        }
+        for w in road.pts.windows(2) {
+            let a = Vec2::new(w[0].x, w[0].z);
+            let b = Vec2::new(w[1].x, w[1].z);
+            let along = (b - a).normalize_or_zero();
+            let side = along.perp();
+            for sgn in [-1.0f32, 1.0] {
+                let q = a + side * sgn * (road.width * 0.5 + 5.0);
+                let c = cover_at(lay, q.x, q.y);
+                if c.grass > 0.7 && c.tall < 0.5 && lay.normal(q.x, q.y).y > 0.95 && around(q, 2.5, &|c, _| c.grass > 0.5) {
+                    consider(1, c.grass - c.tall - c.dry * 0.3, q, along);
+                }
+            }
+        }
+    }
+    if let Some((_, p, dir)) = best[0] {
+        let e = ground(p) + Vec3::new(0.0, 1.05, 0.0);
+        let t = ground(p + dir * 2.4) + Vec3::new(0.0, 0.25, 0.0);
+        out.push(v("21_grass_meadow", e, t, 62.0, ground(p + dir * 2.0), 45.0));
+        let e = ground(p - dir * 14.0) + Vec3::new(0.0, 1.7, 0.0);
+        let t = ground(p + dir * 25.0) + Vec3::new(0.0, 0.0, 0.0);
+        out.push(v("21b_grass_meadow_eye", e, t, 66.0, ground(p + dir * 10.0), 70.0));
+    }
+    if let Some((_, q, along)) = best[1] {
+        // stand on the lawn, look along the road edge
+        let side = {
+            // which side of q is the road
+            let s = along.perp();
+            if lay.masks(q.x + s.x * 4.0, q.y + s.y * 4.0).road > lay.masks(q.x - s.x * 4.0, q.y - s.y * 4.0).road { s } else { -s }
+        };
+        let e = ground(q - side * 2.0 - along * 3.0) + Vec3::new(0.0, 1.6, 0.0);
+        let t = ground(q + side * 3.5 + along * 9.0) + Vec3::new(0.0, 0.2, 0.0);
+        out.push(v("22_grass_road_edge", e, t, 64.0, ground(q + along * 6.0), 50.0));
+    }
+    if let Some((_, p, dir)) = best[2] {
+        let e = ground(p - dir * 7.0) + Vec3::new(0.0, 1.6, 0.0);
+        let t = ground(p + dir * 9.0) + Vec3::new(0.0, 1.2, 0.0);
+        out.push(v("23_grass_forest_edge", e, t, 66.0, ground(p + dir * 2.0), 60.0));
+    }
+    if let Some((_, p, up)) = best[3] {
+        let e = ground(p - up * 45.0) + Vec3::new(0.0, 22.0, 0.0);
+        let t = ground(p + up * 20.0);
+        out.push(v("24_grass_hillside", e, t, 58.0, ground(p), 150.0));
+    }
 }
