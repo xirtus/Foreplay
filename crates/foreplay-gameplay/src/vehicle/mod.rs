@@ -21,10 +21,12 @@
 pub mod damage;
 pub mod mesh;
 pub mod spec;
+pub mod wreck;
 
 pub use damage::{Attach, Damage, Debris, GlassState, Pane, PartKind, Penalties};
 pub use mesh::{PartId, PartMesh, RenderMaterial, RenderPart};
 pub use spec::{surface_grip, VehicleArchetype, VehicleSpec};
+pub use wreck::{Hinge, HINGED};
 
 use crate::math::{approach_exp, lerp, smoothstep, Digest, G};
 use crate::{ContactPatch, Surface, SurfaceResponse, WorldQuery, SIM_DT};
@@ -57,6 +59,8 @@ pub enum VehicleEvent {
     GearShift { gear: i8 },
     /// Sparks from a bare hub or the body scraping the ground.
     Scrape { pos: Vec3, intensity: f32 },
+    /// The engine fire reached the tank: fireball + blast at `pos`.
+    Exploded { pos: Vec3 },
 }
 
 /// One wheel's live state.
@@ -190,6 +194,16 @@ pub struct Vehicle {
     pub submerged: f32,
     /// Water that has flooded the cabin (0..0.9): reduces buoyancy.
     pub flood: f32,
+    /// Engine health, 1000 = new; smoke below 650, fire below 150, boom at 0.
+    pub engine_health: f32,
+    pub burning: bool,
+    /// Blown up: a burnt shell that no longer drives.
+    pub wrecked: bool,
+    /// Seconds since the explosion.
+    pub burn_t: f32,
+    /// Hood, trunk, doors, bumpers on their hinges (see [`HINGED`]).
+    pub hinges: [Hinge; 6],
+    prev_vel: Vec3,
 }
 
 /// Inverse world inertia applied to a vector.
@@ -287,6 +301,12 @@ impl Vehicle {
             part_boxes: None,
             submerged: 0.0,
             flood: 0.0,
+            engine_health: wreck::ENGINE_MAX,
+            burning: false,
+            wrecked: false,
+            burn_t: 0.0,
+            hinges: [Hinge::default(); 6],
+            prev_vel: Vec3::ZERO,
         }
     }
 
@@ -368,7 +388,7 @@ impl Vehicle {
         self.time += dt;
         self.trauma = (self.trauma - dt * 1.15).max(0.0);
         let spec = self.spec;
-        let inp = if self.occupied {
+        let inp = if self.occupied && !self.wrecked {
             VehicleInput {
                 throttle: input.throttle.clamp(0.0, 1.0),
                 brake: input.brake.clamp(0.0, 1.0),
@@ -787,6 +807,10 @@ impl Vehicle {
         self.collide_props(world);
         self.scrape_hubs(world);
 
+        // ---- engine, fire, hinged panels
+        self.step_engine(dt);
+        self.step_hinges(dt);
+
         // ---- debris
         for d in &mut self.debris {
             d.body.step(world, dt);
@@ -974,6 +998,7 @@ impl Vehicle {
         }
         let spec = self.spec;
         let out = self.damage.apply_impact(local, local_in, impulse, &spec);
+        self.engine_hit(local, impulse);
         self.events.push(VehicleEvent::Impact { point: p, normal: n, impulse });
         self.trauma = (self.trauma + (out.crush * 1.35).clamp(0.18, 1.0)).min(1.0);
         for pane in out.cracked {
@@ -1096,6 +1121,7 @@ impl Vehicle {
             d.f(w.compression);
         }
         self.damage.digest(&mut d);
+        self.digest_wreck(&mut d);
         d.0
     }
 }

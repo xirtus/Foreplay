@@ -276,3 +276,61 @@ fn climbs_a_rock_step_at_crawl_throttle() {
     assert!(car.pos.z > 12.0 && car.wheels.iter().all(|w| w.contact_point.y > 0.15), "on the step {:?}", car.pos);
     assert!(car.up().y > 0.9);
 }
+
+// ---- engine fire, explosion, hinges, bullets
+
+#[test]
+fn burning_engine_explodes_into_a_wreck() {
+    let w = TestWorld::flat();
+    let mut car = new_car(&w, VehicleArchetype::VanguardMuscle);
+    car.engine_health = 140.0;
+    let ev = drive(&mut car, &w, 8.0, |_| VehicleInput::default());
+    assert!(car.wrecked && car.engine_health == 0.0);
+    assert!(ev.iter().any(|e| matches!(e, VehicleEvent::Exploded { .. })));
+    assert!(car.damage.detached(PartKind::Hood) && car.damage.detached(PartKind::DoorLeft));
+    assert!(car.debris.len() >= 6);
+    // a wreck does not drive
+    let p = car.pos;
+    drive(&mut car, &w, 4.0, |_| gas());
+    assert!(car.pos.distance(p) < 2.0 && car.vel.length() < 0.5);
+}
+
+#[test]
+fn bullets_into_the_engine_bay_set_it_smoking_then_burning() {
+    let w = TestWorld::flat();
+    let mut car = new_car(&w, VehicleArchetype::ApexGT);
+    let nose = car.pos + car.forward() * (car.spec.half_extents[2] - 0.2);
+    for _ in 0..12 {
+        car.bullet_hit(nose, -car.forward(), 25.0);
+    }
+    assert!(car.smoke_level() > 0.0 && !car.burning);
+    for _ in 0..12 {
+        car.bullet_hit(nose, -car.forward(), 25.0);
+    }
+    drive(&mut car, &w, 0.1, |_| VehicleInput::default());
+    assert!(car.burning, "health {}", car.engine_health);
+}
+
+#[test]
+fn bent_door_swings_open_under_braking() {
+    let w = TestWorld::flat();
+    let mut car = new_car(&w, VehicleArchetype::VanguardMuscle);
+    car.damage.parts[PartKind::DoorLeft.index()] = Attach::Bent;
+    drive(&mut car, &w, 4.0, |_| gas());
+    let mut max_a = 0.0f32;
+    drive(&mut car, &w, 2.0, |c| {
+        max_a = max_a.max(c.hinge(PartKind::DoorLeft).map_or(0.0, |h| h.angle));
+        VehicleInput { brake: 1.0, ..Default::default() }
+    });
+    assert!(max_a > 0.3, "door swing {max_a}");
+}
+
+#[test]
+fn blast_throws_and_crushes_a_nearby_car() {
+    let w = TestWorld::flat();
+    let mut car = new_car(&w, VehicleArchetype::ApexGT);
+    let z0 = car.damage.zones;
+    car.blast(car.pos + Vec3::new(3.0, -0.3, 0.0), 1.0);
+    assert!(car.vel.y > 2.0 && car.vel.x < -2.0, "{:?}", car.vel);
+    assert!(car.damage.zones != z0 && car.engine_health < 900.0);
+}
