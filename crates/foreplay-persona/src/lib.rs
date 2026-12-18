@@ -21,6 +21,7 @@ pub mod hair_groom;
 pub mod neptune_cloth_bridge;
 pub mod rea_ingest;
 pub mod rig_eval;
+pub mod shape_space;
 pub mod skin_optics;
 
 pub use anatomy_phenotype::{
@@ -31,6 +32,10 @@ pub use anatomy_phenotype::{
     StarSparsePoseCorrective,
 };
 pub use base_body::{BaseBodyOptions, BaseBodySex, PersonaBaseBody};
+pub use shape_space::{
+    preset_coefficients, PersonaShapeSpace, ShapeSpaceError, ShapeSpaceMesh, TapeMeasurements,
+    PRESET_COMPONENTS,
+};
 pub use body_mhr::{
     BodyMeasurements, ExtremityProfile, PersonaBodyParams, PersonaBodyPreset, PersonaBodySolver,
 };
