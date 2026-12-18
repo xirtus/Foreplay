@@ -18,6 +18,7 @@ pub mod game;
 pub mod hud;
 pub mod drive;
 pub mod hero;
+pub mod models;
 pub mod rpg;
 pub mod causal;
 pub mod combat;

@@ -21,6 +21,8 @@ foreplay-rpg = { path = "../foreplay-rpg" }
 foreplay-abilities = { path = "../foreplay-abilities" }
 foreplay-fps = { path = "../foreplay-fps" }
 foreplay-ai = { path = "../foreplay-ai" }
+foreplay-assets = { path = "../foreplay-assets" }
+gltf = { workspace = true }
 
 [lints]
 workspace = true

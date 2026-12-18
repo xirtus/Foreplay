@@ -1,0 +1,431 @@
+//! Imported-model body for [`super::Hero`]: Andreas Xirtus's Meshy model (or
+//! a townsperson) driven by baked clips, with the procedural animator's poses
+//! retargeted onto the Mixamo joints for modes no clip covers.
+//!
+//! Sources per frame (cross-faded on change):
+//! - walk / run / sprint: `Walking` + `Running`, phase-synced, speed-scaled,
+//!   blended with the procedural idle (or an idle clip) at low speed;
+//! - surf: `surf/paddle`, `surf/trim`, `surf/crouch`, `surf/tuck`, `surf/air`,
+//!   `surf/wipe1-3`; swim / dive: `surf/swim`, `surf/tread`;
+//! - blade attacks: `sword/slash1-3`, `sword/spin` timed by `AnimState::action`;
+//! - everything else (jump, climb, wingsuit, parachute, driving, crouch,
+//!   slide, dodge) and the shouldered-gun upper body: the procedural rig.
+
+use super::anim::Held;
+use super::rig::{self, Pose, Skeleton};
+use crate::play::models::clip::{ClipPlayer, LocalPose};
+use crate::play::models::skel::{normalise, Bone, Retarget, Skel, Trs};
+use crate::play::models::{procedural_local, procedural_skel, CharacterAsset, Instance};
+use crate::play::TexturedDraw;
+use bevy_math::{Mat4, Quat, Vec3};
+use foreplay_gameplay::{AnimState, AvatarMode};
+use std::sync::Arc;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Src {
+    Loco,
+    Clip(usize),
+    Action(usize),
+    Proc,
+}
+
+/// Clip indices looked up once.
+#[derive(Clone, Copy, Debug, Default)]
+struct Clips {
+    walk: Option<usize>,
+    run: Option<usize>,
+    paddle: Option<usize>,
+    trim: Option<usize>,
+    crouch: Option<usize>,
+    tuck: Option<usize>,
+    air: Option<usize>,
+    wipe: [Option<usize>; 3],
+    swim: Option<usize>,
+    tread: Option<usize>,
+    slash: [Option<usize>; 3],
+    spin: Option<usize>,
+    thrust: Option<usize>,
+}
+
+pub struct ModelBody {
+    pub inst: Instance,
+    proc_skel: Skel,
+    to_model: Retarget,
+    /// Character-space placement of the model's scene space (scale + sole on y = 0).
+    pub fit: Mat4,
+    pub scale: f32,
+    player: ClipPlayer,
+    src: Src,
+    clips: Clips,
+    phase: f32,
+    last_t: Option<f32>,
+    wipes: u32,
+    last_action: (u8, bool),
+    slash_n: u32,
+    /// Idle clip shown instead of the procedural stance (townsfolk chatting).
+    pub idle_clip: Option<usize>,
+    idle_time: f32,
+    /// Our joint -> (model bone, rotation taking our bind frame to the model's rest).
+    our_map: Vec<Option<(Bone, Quat)>>,
+    walk_speed: f32,
+    run_speed: f32,
+    scratch_g: Vec<Mat4>,
+    scratch_l: Vec<Trs>,
+    scratch_t: Vec<Trs>,
+    upper: Vec<bool>,
+    head: Vec<bool>,
+    arms: Vec<bool>,
+    pub draws: Vec<TexturedDraw>,
+    /// Surf clips stand sideways: (yaw, feet centre) that puts their stance
+    /// along the board (character +Z), and how much of it applies now.
+    surf_fix: (f32, Vec3),
+    surf_w: f32,
+    /// Extra character-space transform this frame (the surf stance fix).
+    place: Mat4,
+    lift: f32,
+}
+
+/// Character-space hips height while paddling (the procedural paddle
+/// placement puts the water line at y = 0.86).
+const PADDLE_HIPS: f32 = 1.06;
+
+impl std::fmt::Debug for ModelBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ModelBody").field("model", &self.inst.asset.model.name).field("src", &self.src).finish()
+    }
+}
+
+impl ModelBody {
+    /// `sk` is the procedural rig the animator poses; `height` the wanted
+    /// standing height (m).
+    pub fn new(asset: Arc<CharacterAsset>, sk: &Skeleton, height: f32) -> Self {
+        let proc_skel = procedural_skel(sk);
+        let to_model = Retarget::new(&proc_skel, &asset.skel);
+        let scale = height / asset.height.max(0.5);
+        let fit = Mat4::from_scale(Vec3::splat(scale)) * Mat4::from_translation(Vec3::new(0.0, -asset.floor, 0.0));
+        let c = |n: &str| asset.clip(n);
+        let clips = Clips {
+            walk: c("Walking"),
+            run: c("Running"),
+            paddle: c("surf/paddle"),
+            trim: c("surf/trim"),
+            crouch: c("surf/crouch"),
+            tuck: c("surf/tuck"),
+            air: c("surf/air"),
+            wipe: [c("surf/wipe1"), c("surf/wipe2"), c("surf/wipe3")],
+            swim: c("surf/swim"),
+            tread: c("surf/tread"),
+            slash: [c("sword/slash1"), c("sword/slash2"), c("sword/slash3")],
+            spin: c("sword/spin"),
+            thrust: c("sword/thrust"),
+        };
+        // our joints -> model bones with the bind-frame correction
+        let ms = &asset.skel;
+        let mut our_map = vec![None; rig::NJ];
+        for (j, slot) in our_map.iter_mut().enumerate() {
+            let mut k = j;
+            let b = loop {
+                if let Some(b) = crate::play::models::skel::bone_of(&normalise(rig::JOINT_NAMES[k])) {
+                    break Some(b);
+                }
+                if k == rig::ROOT {
+                    break None;
+                }
+                k = rig::PARENT[k];
+            };
+            let Some(b) = b else { continue };
+            let mut bb = b;
+            let corr = loop {
+                if let (Some(o), Some(m)) = (proc_skel.rest_dir(bb), ms.rest_dir(bb)) {
+                    break Quat::from_rotation_arc(o, m);
+                }
+                match bb.parent() {
+                    Some(p) => bb = p,
+                    None => break Quat::IDENTITY,
+                }
+            };
+            *slot = Some((b, if b == Bone::Hips { Quat::IDENTITY } else { corr }));
+        }
+        let upper = ms.bone_of.iter().map(|b| b.is_some_and(|b| b.upper())).collect();
+        let head = ms.bone_of.iter().map(|b| matches!(b, Some(Bone::Neck | Bone::Head))).collect();
+        let arms = ms
+            .bone_of
+            .iter()
+            .map(|b| matches!(b, Some(Bone::LShoulder | Bone::LArm | Bone::LForeArm | Bone::LHand | Bone::RShoulder | Bone::RArm | Bone::RForeArm | Bone::RHand)))
+            .collect();
+        let speed = |i: Option<usize>, dflt: f32| i.map(|i| asset.clips[i].stride_speed * scale).filter(|v| *v > 0.3).unwrap_or(dflt);
+        let walk_speed = speed(clips.walk, 1.4).clamp(0.9, 2.2);
+        let run_speed = speed(clips.run, 3.8).clamp(2.5, 6.0);
+        Self {
+            inst: Instance::new(asset),
+            proc_skel,
+            to_model,
+            fit,
+            scale,
+            player: ClipPlayer::default(),
+            src: Src::Proc,
+            clips,
+            phase: 0.0,
+            last_t: None,
+            wipes: 0,
+            last_action: (0, false),
+            slash_n: 0,
+            idle_clip: None,
+            idle_time: 0.0,
+            our_map,
+            walk_speed,
+            run_speed,
+            scratch_g: Vec::new(),
+            scratch_l: Vec::new(),
+            scratch_t: Vec::new(),
+            upper,
+            head,
+            arms,
+            draws: Vec::new(),
+            surf_fix: (0.0, Vec3::ZERO),
+            surf_w: 0.0,
+            place: Mat4::IDENTITY,
+            lift: 0.0,
+        }
+        .with_surf_fix()
+    }
+
+    /// Measure the trim clip's stance: feet axis -> board axis (+Z), the
+    /// foot the head looks towards leading, feet centred on the board.
+    fn with_surf_fix(mut self) -> Self {
+        let Some(p) = self.sample(self.clips.trim, 0.0, true) else { return self };
+        self.inst.pose(&p);
+        let pos = |b: Bone| self.inst.bone(b).map(|g| self.fit.transform_point3(g.w_axis.truncate()));
+        let (Some(l), Some(r)) = (pos(Bone::LToe).or(pos(Bone::LFoot)), pos(Bone::RToe).or(pos(Bone::RFoot))) else { return self };
+        let mut axis = Vec3::new(l.x - r.x, 0.0, l.z - r.z);
+        if axis.length() < 0.1 {
+            return self;
+        }
+        axis = axis.normalize();
+        let look = self.inst.bone_delta(Bone::Head).map(|q| q * Vec3::Z).unwrap_or(Vec3::Z);
+        if axis.dot(Vec3::new(look.x, 0.0, look.z)) < 0.0 {
+            axis = -axis;
+        }
+        // yaw taking `axis` onto +Z
+        let yaw = -axis.x.atan2(axis.z);
+        let mid = (l + r) * 0.5;
+        self.surf_fix = (yaw, Vec3::new(mid.x, 0.0, mid.z));
+        self
+    }
+
+    pub fn idle_clip_named(&self, name: &str) -> Option<usize> {
+        self.inst.asset.clip(name)
+    }
+
+    /// The procedural pose retargeted onto the model.
+    fn from_proc(&mut self, sk: &Skeleton, pose: &Pose) -> LocalPose {
+        procedural_local(sk, pose, &mut self.scratch_l);
+        self.to_model.apply(&self.proc_skel, &self.scratch_l, &self.inst.asset.skel, &mut self.scratch_t, &mut self.scratch_g);
+        LocalPose::from_trs(&self.inst.asset.skel, &self.scratch_t)
+    }
+
+    fn sample(&self, clip: Option<usize>, time: f32, looped: bool) -> Option<LocalPose> {
+        let c = self.inst.asset.clips.get(clip?)?;
+        let mut p = LocalPose::rest(&self.inst.asset.skel);
+        c.sample(time, looped, &mut p);
+        Some(p)
+    }
+
+    fn dur(&self, clip: Option<usize>) -> f32 {
+        clip.and_then(|c| self.inst.asset.clips.get(c)).map(|c| c.duration()).unwrap_or(1.0)
+    }
+
+    /// Pose the model for this frame and rebuild `draws`. `pose` is the
+    /// procedural animator's output for the same state, `model` its
+    /// character -> world matrix.
+    pub fn update(&mut self, sk: &Skeleton, pose: &Pose, a: &AnimState, held: Held, model: Mat4, t: f32, talking: bool, look: bool) {
+        let dt = self.last_t.map(|l| (t - l).clamp(0.0, 0.1)).unwrap_or(0.0);
+        self.last_t = Some(t);
+        let c = self.clips;
+        let v = a.speed.max(0.0);
+        let acting = a.action >= 0.0;
+        // new blade swing -> next slash in the combo
+        let started = acting && !self.last_action.1;
+        self.last_action = (a.action_id, acting);
+        if started && a.action_id == 1 {
+            self.slash_n += 1;
+        }
+        let blade = held == Held::Machete && acting && matches!(a.action_id, 1 | 2) && matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch);
+        let src = match a.mode {
+            _ if blade => {
+                let k = if a.action_id == 2 { c.spin.or(c.thrust) } else { c.slash[(self.slash_n as usize) % 3] };
+                k.map(Src::Action).unwrap_or(Src::Proc)
+            }
+            _ if acting && a.action_id == 3 => Src::Proc,
+            AvatarMode::Walk | AvatarMode::Sprint if c.walk.is_some() && !talking => Src::Loco,
+            AvatarMode::Paddle => c.paddle.map(Src::Clip).unwrap_or(Src::Proc),
+            AvatarMode::Surf => {
+                let k = if !a.grounded {
+                    c.air
+                } else if v > 9.0 {
+                    c.tuck.or(c.crouch)
+                } else if a.lean.x.abs() > 0.3 {
+                    c.crouch
+                } else {
+                    c.trim
+                };
+                k.or(c.trim).map(Src::Clip).unwrap_or(Src::Proc)
+            }
+            AvatarMode::Wipeout => {
+                if self.src_is_wipe() {
+                    self.src
+                } else {
+                    self.wipes += 1;
+                    c.wipe[(self.wipes as usize) % 3].or(c.wipe[0]).map(Src::Clip).unwrap_or(Src::Proc)
+                }
+            }
+            AvatarMode::Swim | AvatarMode::Dive => (if v > 0.5 || a.mode == AvatarMode::Dive { c.swim } else { c.tread }).map(Src::Clip).unwrap_or(Src::Proc),
+            _ => Src::Proc,
+        };
+        if src != self.src {
+            let fade = match (self.src, src) {
+                (_, Src::Action(_)) | (Src::Action(_), _) => 0.12,
+                (_, Src::Clip(_)) if a.mode == AvatarMode::Wipeout => 0.15,
+                _ => 0.25,
+            };
+            if let Src::Clip(k) = src {
+                let looped = a.mode != AvatarMode::Wipeout;
+                self.player.play(k, fade, looped);
+            } else {
+                self.player.clip = None;
+                self.player.crossfade(fade);
+            }
+            self.src = src;
+        }
+        let mut out = match src {
+            Src::Loco => self.locomotion(sk, pose, v, dt),
+            Src::Clip(_) => {
+                self.player.speed = match a.mode {
+                    AvatarMode::Paddle => (0.8 + 0.25 * v).min(1.6),
+                    AvatarMode::Swim => (0.7 + 0.3 * v).min(1.5),
+                    _ => 1.0,
+                };
+                let mut p = LocalPose::rest(&self.inst.asset.skel);
+                if !self.player.update(dt, &self.inst.asset.clips, &mut p) {
+                    p = self.from_proc(sk, pose);
+                } else if a.mode == AvatarMode::Paddle {
+                    // surf_anims' paddle is authored upright: its arm stroke
+                    // (local to the chest) goes on the procedural prone body
+                    let mut base = self.from_proc(sk, pose);
+                    let arms = self.arms.clone();
+                    base.overlay(&p, &arms, 1.0);
+                    p = base;
+                }
+                p
+            }
+            Src::Action(k) => {
+                let d = self.dur(Some(k));
+                let mut p = self.sample(Some(k), a.action.clamp(0.0, 1.0) * d, false).unwrap_or_else(|| LocalPose::rest(&self.inst.asset.skel));
+                if v > 1.0 && c.walk.is_some() {
+                    // attacking on the move: legs keep walking
+                    let mut legs = self.locomotion(sk, pose, v, dt);
+                    legs.overlay(&p, &self.upper, 1.0);
+                    p = legs;
+                }
+                p
+            }
+            Src::Proc => self.from_proc(sk, pose),
+        };
+        // shouldered guns: the procedural upper body (aim + IK grips) over any lower body
+        if matches!(held, Held::Rifle | Held::Pistol) && matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch | AvatarMode::Air | AvatarMode::Slide) && !matches!(src, Src::Proc) {
+            let p = self.from_proc(sk, pose);
+            let upper = self.upper.clone();
+            out.overlay(&p, &upper, 1.0);
+        }
+        // head turns towards a look-at target / talking: procedural neck + head
+        if (talking || look) && !matches!(src, Src::Proc) {
+            let p = self.from_proc(sk, pose);
+            let head = self.head.clone();
+            out.overlay(&p, &head, 1.0);
+        }
+        // surf clips: turn the sideways stance onto the board
+        let surf_clip = a.mode == AvatarMode::Surf && matches!(src, Src::Clip(_));
+        let k = if dt > 0.0 { 1.0 - (-dt / 0.15).exp() } else { 1.0 };
+        self.surf_w += ((if surf_clip { 1.0 } else { 0.0 }) - self.surf_w) * k;
+        let (yaw, mid) = self.surf_fix;
+        let q = Quat::from_rotation_y(yaw * self.surf_w);
+        // paddling: float the chest on the board, the deck just above the water line
+        let want = if a.mode == AvatarMode::Paddle { self.hips_fit().map(|h| (PADDLE_HIPS - h.y).clamp(-0.3, 0.4)).unwrap_or(0.0) } else { 0.0 };
+        self.lift += (want - self.lift) * k;
+        self.place = Mat4::from_rotation_translation(q, -(q * mid) * self.surf_w + Vec3::Y * self.lift);
+        let out = self.player.finish(dt, out);
+        self.inst.pose(&out);
+        self.draws.clear();
+        self.inst.draws(model * self.place * self.fit, &mut self.draws);
+    }
+
+    fn src_is_wipe(&self) -> bool {
+        matches!(self.src, Src::Clip(k) if self.clips.wipe.contains(&Some(k)))
+    }
+
+    /// Walking / Running blended by speed (phase-synced), idle at rest.
+    fn locomotion(&mut self, sk: &Skeleton, pose: &Pose, v: f32, dt: f32) -> LocalPose {
+        let c = self.clips;
+        let (dw, dr) = (self.dur(c.walk), self.dur(c.run));
+        let wr = if c.run.is_some() { smoothstep(self.walk_speed * 1.25, self.run_speed * 0.85, v) } else { 0.0 };
+        let rw = (v / self.walk_speed).clamp(0.55, 1.6);
+        let rr = (v / self.run_speed).clamp(0.6, 1.5);
+        let freq = (1.0 - wr) * rw / dw + wr * rr / dr;
+        let moving = smoothstep(0.08, 0.6, v);
+        self.phase = (self.phase + dt * freq * moving.max(0.05)).rem_euclid(1.0);
+        let mut p = self.sample(c.walk, self.phase * dw, true).unwrap_or_else(|| LocalPose::rest(&self.inst.asset.skel));
+        if wr > 0.0 {
+            if let Some(r) = self.sample(c.run, self.phase * dr, true) {
+                p.blend_to(&r, wr);
+            }
+        }
+        if moving < 1.0 {
+            self.idle_time += dt;
+            let idle = match self.idle_clip {
+                Some(k) => self.sample(Some(k), self.idle_time, true),
+                None => None,
+            };
+            let idle = idle.unwrap_or_else(|| self.from_proc(sk, pose));
+            let mut i = idle;
+            i.blend_to(&p, moving);
+            p = i;
+        } else {
+            self.idle_time = 0.0;
+        }
+        p
+    }
+
+    /// World transform of one of our rig's joints, expressed like the
+    /// procedural rig's (`rot * bind direction` = the current bone direction).
+    pub fn joint_world(&self, model: Mat4, j: usize) -> Option<(Vec3, Quat)> {
+        let (b, corr) = self.our_map.get(j).copied().flatten()?;
+        let g = self.inst.bone(b)?;
+        let d = self.inst.bone_delta(b)?;
+        let m = model * self.place * self.fit;
+        let (_, r, _) = (model * self.place).to_scale_rotation_translation();
+        Some((m.transform_point3(g.w_axis.truncate()), (r * d * corr).normalize()))
+    }
+
+    /// Eye point in world space.
+    pub fn head_pos(&self, model: Mat4) -> Option<Vec3> {
+        let g = self.inst.bone(Bone::Head)?;
+        let d = self.inst.bone_delta(Bone::Head)?;
+        let h = self.inst.asset.height;
+        let local = g.w_axis.truncate() + d * (Vec3::new(0.0, 0.075, 0.07) * h / 1.75);
+        Some((model * self.place * self.fit).transform_point3(local))
+    }
+
+    /// Scene-space hips position of the last pose (character units).
+    pub fn hips_char(&self) -> Option<Vec3> {
+        self.inst.bone(Bone::Hips).map(|g| (self.place * self.fit).transform_point3(g.w_axis.truncate()))
+    }
+
+    fn hips_fit(&self) -> Option<Vec3> {
+        self.inst.bone(Bone::Hips).map(|g| self.fit.transform_point3(g.w_axis.truncate()))
+    }
+}
+
+fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a).max(1e-5)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}

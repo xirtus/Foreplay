@@ -694,9 +694,14 @@ impl Game for IslandGame {
         // always hand combat the hero's grip so it never draws its stand-in weapon
         let (hp, hq) = self.hero.joint_world(super::hero::rig::R_HAND);
         let held = self.combat.weapon_socket_draw(Mat4::from_rotation_translation(hq, hp));
+        // imported models (Andreas, townsfolk) go to the textured pass
+        let mut textured = Vec::new();
         if !first {
             draws.extend(body);
-            if self.driving.is_none() {
+            textured.extend(self.hero.textured());
+            // the gun / blade stays holstered on the board, in the water and in the air suits
+            let hands_busy = matches!(self.anim.mode, AvatarMode::Paddle | AvatarMode::Surf | AvatarMode::Wipeout | AvatarMode::Swim | AvatarMode::Dive | AvatarMode::Wingsuit | AvatarMode::Parachute | AvatarMode::Climb);
+            if self.driving.is_none() && !hands_busy {
                 draws.extend(held);
             }
         }
@@ -779,12 +784,14 @@ impl Game for IslandGame {
         let view = View { name: "play".into(), eye, target, fov_deg: self.fov, time: t, shadow_center: Vec3::new(focus.x, focus.y.max(0.0), focus.z), shadow_radius, exposure: 0.78 };
 
         draws.extend(self.garage.draws());
+        self.rpg.set_camera(eye);
         draws.extend(self.rpg.draws(t));
+        textured.extend(self.rpg.textured());
         draws.extend(self.combat.draws(t));
         self.causal.set_camera(eye);
         self.causal.step(dt.max(1.0 / 120.0), t, Vec3::new(2.6, 0.0, -2.2));
         let (hud, rects) = self.hud(t);
-        PlayFrame { view, draws, hud, rects, textured: Vec::new() }
+        PlayFrame { view, draws, hud, rects, textured }
     }
 
     fn overlays(&mut self) -> Vec<&mut dyn OverlayPass> {

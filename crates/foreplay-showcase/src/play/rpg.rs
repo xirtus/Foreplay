@@ -84,8 +84,39 @@ struct Talking {
 /// Distance-based animation level of detail for a townsperson.
 struct Lod {
     draws: Vec<DynDraw>,
+    textured: Vec<crate::play::TexturedDraw>,
     at: (Vec3, f32),
 }
+
+/// A finished townsperson body from the loader thread.
+enum Built {
+    /// SupraSurfer Meshy model (see [`NPC_MODELS`]).
+    Model(Arc<crate::play::models::CharacterAsset>),
+    /// Procedural SDF stand-in (no local assets).
+    Sdf(Character),
+}
+
+/// Model file per roster entry (same order as `content::roster`): swimwear
+/// on the surf beach and harbour boardwalk, Hawaiian / casual / senior in town.
+pub const NPC_MODELS: [&str; 14] = [
+    "npcs/Rigged Woman in Swimsuit.glb",                          // eleni, surf shop / beach
+    "npcs/Rigged Man in Hawaiian Tank Top.glb",                   // stavros, harbour mechanic
+    "npcs/Casual Woman Rigged.glb",                               // kyra, cliff guide
+    "npcs/Athletic Man Rigged.glb",                               // nikos, diver (bare-chested, trunks)
+    "npcs/hawaiian_shirt_man_rigged.glb",                         // yannis, bartender
+    "npcs/Rigged Tropical Shirt Man.glb",                         // ilias, priest
+    "npcs/Meshy_AI_Beach_Mom_30k_Rigged_v2_20261217_animate.glb", // despina, baker
+    "npcs/Rigged Man in Swim Shorts.glb",                         // marco, fisherman (harbour boardwalk)
+    "npcs/SwimmerRigged.glb",                                     // sofia, painter (boardwalk)
+    "npcs/Rigged Senior Man.glb",                                 // lefteris, retired captain
+    "npcs/Rigged Man in Swim Trunks.glb",                         // thanos, lifeguard
+    "npcs/tropical_girl_rigged.glb",                              // anna, visitor
+    "npcs/Athletic Man Rigged.glb",                               // petros, dock worker (shares nikos's model)
+    "npcs/summer_girl_rigged.glb",                                // maria, fruit seller
+];
+
+/// Idle clips (retargeted surf_anims) townsfolk play while chatting.
+const CHAT_CLIPS: [&str; 4] = ["surf/wave", "surf/joyful", "surf/fistpump", "surf/dance"];
 
 pub struct Rpg {
     cfg: RpgConfig,
@@ -95,7 +126,11 @@ pub struct Rpg {
     heroes: Vec<Option<Hero>>,
     lods: Vec<Option<Lod>>,
     ground_n: Vec<Vec3>,
-    build_rx: Option<mpsc::Receiver<(usize, Character)>>,
+    build_rx: Option<mpsc::Receiver<(usize, Built)>>,
+    /// Imported-model draws of the last `draws` call.
+    textured: Vec<crate::play::TexturedDraw>,
+    /// Camera position for the animation LOD (defaults to the player).
+    cam: Option<Vec3>,
     nav: NavGraph,
     places: Places,
     catalog: ItemCatalog,
@@ -169,12 +204,27 @@ impl Rpg {
             let (tx, rx) = mpsc::channel();
             let presets: Vec<_> = defs.iter().map(|d| d.preset).collect();
             let order = Self::build_order(&npcs);
+            let models = crate::play::asset_root().is_some();
             std::thread::Builder::new()
                 .name("townsfolk-meshes".into())
                 .spawn(move || {
+                    // one load per file (two people may share a model)
+                    let mut loaded: BTreeMap<&str, Arc<crate::play::models::CharacterAsset>> = BTreeMap::new();
                     for i in order {
-                        let ch = Hero::build(&presets[i], detail);
-                        if tx.send((i, ch)).is_err() {
+                        let b = models
+                            .then(|| {
+                                let f = *NPC_MODELS.get(i)?;
+                                if let Some(a) = loaded.get(f) {
+                                    return Some(a.clone());
+                                }
+                                let a = crate::play::models::npc_asset(f)?;
+                                loaded.insert(f, a.clone());
+                                Some(a)
+                            })
+                            .flatten()
+                            .map(Built::Model)
+                            .unwrap_or_else(|| Built::Sdf(Hero::build(&presets[i], detail)));
+                        if tx.send((i, b)).is_err() {
                             break;
                         }
                     }
@@ -192,6 +242,8 @@ impl Rpg {
             lods: (0..n).map(|_| None).collect(),
             ground_n: vec![Vec3::Y; n],
             build_rx,
+            textured: Vec::new(),
+            cam: None,
             nav,
             places,
             catalog,
@@ -628,21 +680,45 @@ impl Rpg {
         let Some(rx) = &self.build_rx else {
             return;
         };
-        while let Ok((i, ch)) = rx.try_recv() {
-            let mut h = Hero::from_character(Arc::new(ch), self.defs[i].gait);
+        // headless captures (FP_WAIT_MODELS=1) wait for every body so shots are complete
+        let wait = std::env::var_os("FP_WAIT_MODELS").is_some();
+        loop {
+            let got = if wait && self.heroes.iter().any(|h| h.is_none()) { rx.recv().ok() } else { rx.try_recv().ok() };
+            let Some((i, b)) = got else { break };
+            let mut h = match b {
+                Built::Model(a) => {
+                    let pre = self.defs[i].preset;
+                    let mut h = Hero::from_model(a, pre.prop, self.defs[i].gait, pre.prop.height);
+                    h.set_idle_clip(None);
+                    h
+                }
+                Built::Sdf(ch) => Hero::from_character(Arc::new(ch), self.defs[i].gait),
+            };
             h.set_board_tier(0);
             self.heroes[i] = Some(h);
         }
     }
 
+    /// Camera position this frame (the animation LOD is measured from it).
+    pub fn set_camera(&mut self, eye: Vec3) {
+        self.cam = Some(eye);
+    }
+
+    /// Imported-model townsfolk drawn by the last [`Self::draws`] call.
+    pub fn textured(&self) -> Vec<crate::play::TexturedDraw> {
+        self.textured.clone()
+    }
+
     /// Townsfolk and pickups for this frame. People are skinned every frame
-    /// within 25 m, every third frame to 70 m, frozen (moved rigidly) beyond,
-    /// and hidden past 160 m.
+    /// within 30 m of the camera, every third frame to 80 m, frozen (moved
+    /// rigidly) beyond, and hidden past 160 m. Imported bodies land in
+    /// [`Self::textured`].
     pub fn draws(&mut self, t: f32) -> Vec<DynDraw> {
         self.poll_builds();
         let mut out = Vec::new();
+        self.textured.clear();
         let world_t = t;
-        let eye = self.player.pos;
+        let eye = self.cam.unwrap_or(self.player.pos);
         let talking_to = self.talking.as_ref().map(|tk| (tk.npc, tk.session.entry_finished));
         for i in 0..self.npcs.len() {
             let n = &self.npcs[i];
@@ -659,13 +735,21 @@ impl Rpg {
             let speaking = talking_to.is_some_and(|(k, fin)| k == i && !fin);
             hero.set_talk(if speaking { 0.85 } else { n.talk });
             hero.set_look_at(n.look_at);
-            let every = if d < 25.0 || talking_to.is_some_and(|(k, _)| k == i) { 1 } else if d < 70.0 { 3 } else { u64::MAX };
+            // imported bodies: chatting plays a retargeted surf_anims idle, a
+            // conversation with the player the procedural talk gestures
+            let with_player = talking_to.is_some_and(|(k, _)| k == i);
+            hero.set_talking(with_player);
+            let chat = n.activity() == content::Act::Chat && !with_player;
+            hero.set_idle_clip(chat.then_some(CHAT_CLIPS[i % CHAT_CLIPS.len()]));
+            let every = if d < 30.0 || with_player { 1 } else if d < 80.0 { 3 } else { u64::MAX };
             let a = n.anim_state();
             let fresh = self.lods[i].is_none() || (every != u64::MAX && (self.frame + i as u64) % every == 0) || every == 1;
             if fresh {
                 let ground = PlaneWorld { at: a.pos, n: self.ground_n[i] };
                 let draws = hero.pose(&a, &ground, world_t);
-                self.lods[i] = Some(Lod { draws: draws.clone(), at: (a.pos, a.yaw) });
+                let tex = hero.textured();
+                self.textured.extend(tex.iter().cloned());
+                self.lods[i] = Some(Lod { draws: draws.clone(), textured: tex, at: (a.pos, a.yaw) });
                 out.extend(draws);
             } else if let Some(l) = &self.lods[i] {
                 // move the cached pose rigidly to the current position
@@ -673,6 +757,7 @@ impl Rpg {
                 let new = Mat4::from_rotation_translation(Quat::from_rotation_y(a.yaw), a.pos);
                 let dm = new * old.inverse();
                 out.extend(l.draws.iter().map(|dd| DynDraw { mesh: dd.mesh.clone(), model: dm * dd.model }));
+                self.textured.extend(l.textured.iter().map(|td| crate::play::TexturedDraw { model: dm * td.model, ..td.clone() }));
             }
         }
         for p in &self.pickups {

@@ -9,7 +9,7 @@ mod ocean;
 
 use crate::layout::{CELL, EXT_X, EXT_Z};
 use crate::mesh::{Instance, Mesh, Vertex};
-use crate::play::{DynDraw, OverlayPass, PlayFrame};
+use crate::play::{DynDraw, OverlayPass, PlayFrame, TexturedDraw};
 use crate::scene::Scene;
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
@@ -217,6 +217,8 @@ enum DynSrc {
 
 struct DynItem {
     src: DynSrc,
+    /// Index into `PlayFrame.textured` for imported models (None = island material draw).
+    tex: Option<usize>,
     /// World-space bounds centre and radius.
     pos: Vec3,
     radius: f32,
@@ -243,6 +245,22 @@ struct DynCache {
     inst: Option<(wgpu::Buffer, u64)>,
     streamed_vertices: u32,
     uploads: u32,
+    /// Texture bind group of each textured item (by item order), this frame.
+    tex_groups: Vec<Option<Arc<wgpu::BindGroup>>>,
+}
+
+/// One imported texture on the GPU (keyed by `Arc` pointer).
+struct TexEntry {
+    _weak: Weak<image::RgbaImage>,
+    view: wgpu::TextureView,
+    last: u64,
+}
+
+/// GPU copies of `TexturedDraw` textures and their bind groups.
+#[derive(Default)]
+struct TexCache {
+    tex: HashMap<(usize, bool), TexEntry>,
+    groups: HashMap<[usize; 3], (Arc<wgpu::BindGroup>, u64)>,
 }
 
 pub struct Renderer {
@@ -303,6 +321,15 @@ pub struct Renderer {
     sea_cache: Option<([i32; 4], GpuMesh)>,
     dyn_cache: DynCache,
     hud: Option<crate::play::hud::HudRenderer>,
+    tex_bgl: wgpu::BindGroupLayout,
+    tex_cache: TexCache,
+    /// 1x1 defaults: flat normal, white metal-rough (factors apply as-is).
+    tex_flat_normal: wgpu::TextureView,
+    tex_white: wgpu::TextureView,
+    sampler_tex: wgpu::Sampler,
+    p_tex: wgpu::RenderPipeline,
+    p_tex_shadow: wgpu::RenderPipeline,
+    p_tex_blend: wgpu::RenderPipeline,
     /// Live play steps the ocean incrementally (`SeaOcean::advance_to`).
     /// Off = every frame re-warms deterministically for `View.time` (scripted
     /// captures). Captures through `render()` are always deterministic.
@@ -327,6 +354,7 @@ fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
     let body = match part {
         "scene" => include_str!("shaders/scene.wgsl"),
         "water" => include_str!("shaders/water.wgsl"),
+        "textured" => include_str!("shaders/textured.wgsl"),
         _ => concat!(include_str!("shaders/post.wgsl"), "\n", include_str!("shaders/grade.wgsl")),
     };
     format!("{common}\n{cas}\n{body}")
@@ -746,7 +774,7 @@ impl Renderer {
         let p_terrain = mk("terrain", &pl_main, &scene_mod, "vs_terrain", Some("fs_terrain"), &[Some(tlay.clone())], Some(HDR), None, Some(depth_rev(true)));
         let p_terrain_shadow = mk("terrain shadow", &pl_main, &scene_mod, "vs_terrain_shadow", None, &[Some(tlay)], None, None, Some(depth_shadow.clone()));
         let p_object = mk("object", &pl_main, &scene_mod, "vs_object", Some("fs_object"), &[Some(vlayout()), Some(ilayout())], Some(HDR), None, Some(depth_rev(true)));
-        let p_object_shadow = mk("object shadow", &pl_main, &scene_mod, "vs_object_shadow", Some("fs_object_shadow"), &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_shadow));
+        let p_object_shadow = mk("object shadow", &pl_main, &scene_mod, "vs_object_shadow", Some("fs_object_shadow"), &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_shadow.clone()));
         let p_water = mk("water", &pl_water, &water_mod, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
         let p_glass = mk("glass", &pl_main, &water_mod, "vs_glass", Some("fs_glass"), &[Some(vlayout())], Some(HDR), Some(blend_alpha), Some(depth_rev(false)));
         let p_medium = mk("medium", &pl_post, &post_mod, "vs_post", Some("fs_medium"), &[], Some(HDR), None, None);
@@ -755,6 +783,51 @@ impl Renderer {
         let p_blur_h = mk("blur h", &pl_post, &post_mod, "vs_post", Some("fs_blur_h"), &[], Some(HDR), None, None);
         let p_blur_v = mk("blur v", &pl_post, &post_mod, "vs_post", Some("fs_blur_v"), &[], Some(HDR), None, None);
         let p_final = mk("final", &pl_post, &post_mod, "vs_post", Some("fs_final"), &[], Some(OUT), None, None);
+        // imported textured models: group 1 = albedo, normal, metal-rough, sampler
+        let tex_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("textured bgl"),
+            entries: &[
+                E { binding: 0, visibility: S::FRAGMENT, ty: B::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
+                E { binding: 1, visibility: S::FRAGMENT, ty: B::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
+                E { binding: 2, visibility: S::FRAGMENT, ty: B::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
+                E { binding: 3, visibility: S::FRAGMENT, ty: B::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
+            ],
+        });
+        let tex_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("textured"), source: wgpu::ShaderSource::Wgsl(shader_src("textured", lay).into()) });
+        let pl_tex = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("textured"), bind_group_layouts: &[Some(&bgl), Some(&tex_bgl)], immediate_size: 0 });
+        let p_tex = mk("textured", &pl_tex, &tex_mod, "vs_textured", Some("fs_textured"), &[Some(vlayout()), Some(ilayout())], Some(HDR), None, Some(depth_rev(true)));
+        let p_tex_shadow = mk("textured shadow", &pl_tex, &tex_mod, "vs_textured_shadow", Some("fs_textured_shadow"), &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_shadow.clone()));
+        let p_tex_blend = mk("textured blend", &pl_tex, &tex_mod, "vs_textured", Some("fs_textured_blend"), &[Some(vlayout()), Some(ilayout())], Some(HDR), Some(blend_alpha), Some(depth_rev(false)));
+        let tiny = |label: &str, px: [u8; 4]| {
+            device
+                .create_texture_with_data(
+                    &queue,
+                    &wgpu::TextureDescriptor {
+                        label: Some(label),
+                        size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                        view_formats: &[],
+                    },
+                    wgpu::util::TextureDataOrder::LayerMajor,
+                    &px,
+                )
+                .create_view(&Default::default())
+        };
+        let tex_flat_normal = tiny("flat normal", [128, 128, 255, 255]);
+        let tex_white = tiny("white", [255, 255, 255, 255]);
+        let sampler_tex = device.create_sampler(&wgpu::SamplerDescriptor {
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 8,
+            ..Default::default()
+        });
 
         // ---- geometry
         let step = 2usize;
@@ -835,6 +908,14 @@ impl Renderer {
             sea_cache: None,
             dyn_cache: DynCache::default(),
             hud: None,
+            tex_bgl,
+            tex_cache: TexCache::default(),
+            tex_flat_normal,
+            tex_white,
+            sampler_tex,
+            p_tex,
+            p_tex_shadow,
+            p_tex_blend,
             live_ocean: true,
             last_play_stats: PlayStats::default(),
             height_view: height_tex.create_view(&Default::default()),
@@ -1005,7 +1086,7 @@ impl Renderer {
     /// centred exactly under the eye.
     pub fn render_to(&mut self, view: &View, out_view: &wgpu::TextureView, iw: u32, ih: u32, ow: u32, oh: u32) {
         let _ = (ow, oh);
-        let enc = self.encode_frame(view, iw, ih, false, &[], &mut [], out_view, OUT);
+        let enc = self.encode_frame(view, iw, ih, false, &[], &[], &mut [], out_view, OUT);
         self.queue.submit([enc.finish()]);
     }
 
@@ -1037,8 +1118,8 @@ impl Renderer {
         let scale = target.render_scale.clamp(0.25, 2.0);
         let iw = ((target.width as f32 * scale).round() as u32).max(16);
         let ih = ((target.height as f32 * scale).round() as u32).max(16);
-        let draws = self.prepare_dyn(&frame.draws);
-        let mut enc = self.encode_frame(&frame.view, iw, ih, true, &frame.draws, overlays, target.view, target.format);
+        let draws = self.prepare_dyn(&frame.draws, &frame.textured);
+        let mut enc = self.encode_frame(&frame.view, iw, ih, true, &frame.draws, &frame.textured, overlays, target.view, target.format);
         let hud = self.hud.get_or_insert_with(|| crate::play::hud::HudRenderer::new(&self.device, &self.queue));
         hud.encode(&self.device, &self.queue, &mut enc, target.view, target.format, target.width, target.height, &frame.rects, &frame.hud);
         self.queue.submit([enc.finish()]);
@@ -1060,7 +1141,9 @@ impl Renderer {
     /// by a `Weak` so the address can never be reused while cached); new
     /// `Arc`s are appended to one per-frame streaming vertex/index buffer.
     /// Returns the number of draws.
-    fn prepare_dyn(&mut self, draws: &[DynDraw]) -> u32 {
+    fn prepare_dyn(&mut self, draws: &[DynDraw], textured: &[TexturedDraw]) -> u32 {
+        let groups: Vec<Option<Arc<wgpu::BindGroup>>> = textured.iter().map(|d| self.tex_group(d)).collect();
+        self.tex_cache_evict();
         let c = &mut self.dyn_cache;
         c.frame += 1;
         let frame = c.frame;
@@ -1070,7 +1153,13 @@ impl Renderer {
         let mut sv: Vec<Vertex> = Vec::new();
         let mut si: Vec<u32> = Vec::new();
         let mut inst: Vec<InstanceRaw> = Vec::new();
-        for d in draws {
+        c.tex_groups.clear();
+        let all = draws.iter().map(|d| (&d.mesh, d.model, None)).chain(textured.iter().enumerate().map(|(k, d)| (&d.mesh, d.model, Some(k))));
+        for (mesh, model, tex) in all {
+            let d = DynDraw { mesh: mesh.clone(), model };
+            if tex.is_some_and(|k| groups[k].is_none()) {
+                continue;
+            }
             if d.mesh.indices.is_empty() || d.mesh.vertices.is_empty() || !d.model.is_finite() || d.model.determinant().abs() < 1e-12 {
                 continue;
             }
@@ -1100,7 +1189,8 @@ impl Renderer {
                 DynSrc::Stream { first, count: d.mesh.indices.len() as u32, base }
             };
             let sc = d.model.x_axis.truncate().length().max(d.model.y_axis.truncate().length()).max(d.model.z_axis.truncate().length());
-            c.items.push(DynItem { src, pos: d.model.transform_point3(e.center), radius: e.radius * sc });
+            c.items.push(DynItem { src, tex, pos: d.model.transform_point3(e.center), radius: e.radius * sc });
+            c.tex_groups.push(tex.and_then(|k| groups[k].clone()));
             inst.push(InstanceRaw::from_mat(d.model, [1.0; 3], 0.0));
         }
         // evict: streamed one-offs after a frame, cached meshes after ~2 s unseen
@@ -1133,25 +1223,120 @@ impl Renderer {
         }
         rp.set_vertex_buffer(1, inst.slice(..));
         for (k, it) in c.items.iter().enumerate() {
-            if !keep(it) {
+            if it.tex.is_some() || !keep(it) {
                 continue;
             }
-            let k = k as u32;
-            match it.src {
-                DynSrc::Cached(key) => {
-                    let Some(m) = c.meshes.get(&key).and_then(|e| e.gpu.as_ref()) else { continue };
-                    rp.set_vertex_buffer(0, m.vb.slice(..));
-                    rp.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
-                    rp.draw_indexed(0..m.count, 0, k..k + 1);
-                }
-                DynSrc::Stream { first, count, base } => {
-                    let (Some((vb, _)), Some((ib, _))) = (&c.stream_vb, &c.stream_ib) else { continue };
-                    rp.set_vertex_buffer(0, vb.slice(..));
-                    rp.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                    rp.draw_indexed(first..first + count, base, k..k + 1);
-                }
+            Self::draw_item(rp, c, k, it);
+        }
+    }
+
+    /// Draw the prepared textured models (`blend` selects the alpha-blended
+    /// or the alpha-tested ones) whose bounds pass `keep`. The pipeline must
+    /// be set; group 1 is bound per item.
+    fn draw_tex(&self, rp: &mut wgpu::RenderPass, textured: &[TexturedDraw], blend: Option<bool>, keep: impl Fn(&DynItem) -> bool) {
+        let c = &self.dyn_cache;
+        let Some((inst, _)) = &c.inst else { return };
+        rp.set_vertex_buffer(1, inst.slice(..));
+        for (k, it) in c.items.iter().enumerate() {
+            let Some(ti) = it.tex else { continue };
+            if blend.is_some_and(|b| textured.get(ti).is_none_or(|d| d.blend != b)) || !keep(it) {
+                continue;
+            }
+            let Some(bg) = &c.tex_groups[k] else { continue };
+            rp.set_bind_group(1, bg.as_ref(), &[]);
+            Self::draw_item(rp, c, k, it);
+        }
+    }
+
+    fn draw_item(rp: &mut wgpu::RenderPass, c: &DynCache, k: usize, it: &DynItem) {
+        let k = k as u32;
+        match it.src {
+            DynSrc::Cached(key) => {
+                let Some(m) = c.meshes.get(&key).and_then(|e| e.gpu.as_ref()) else { return };
+                rp.set_vertex_buffer(0, m.vb.slice(..));
+                rp.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
+                rp.draw_indexed(0..m.count, 0, k..k + 1);
+            }
+            DynSrc::Stream { first, count, base } => {
+                let (Some((vb, _)), Some((ib, _))) = (&c.stream_vb, &c.stream_ib) else { return };
+                rp.set_vertex_buffer(0, vb.slice(..));
+                rp.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                rp.draw_indexed(first..first + count, base, k..k + 1);
             }
         }
+    }
+
+    /// GPU view of an imported texture (uploaded once per `Arc`, full CPU mip chain).
+    fn tex_view(&mut self, t: &crate::play::Texture, srgb: bool) -> usize {
+        let key = Arc::as_ptr(t) as usize;
+        let frame = self.dyn_cache.frame + 1;
+        if let Some(e) = self.tex_cache.tex.get_mut(&(key, srgb)) {
+            e.last = frame;
+            return key;
+        }
+        let mips = tex_mips(t, srgb);
+        let mut bytes = Vec::new();
+        for m in &mips {
+            bytes.extend_from_slice(m.as_raw());
+        }
+        let tex = self.device.create_texture_with_data(
+            &self.queue,
+            &wgpu::TextureDescriptor {
+                label: Some("model texture"),
+                size: wgpu::Extent3d { width: t.width().max(1), height: t.height().max(1), depth_or_array_layers: 1 },
+                mip_level_count: mips.len() as u32,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: if srgb { wgpu::TextureFormat::Rgba8UnormSrgb } else { wgpu::TextureFormat::Rgba8Unorm },
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::MipMajor,
+            &bytes,
+        );
+        self.tex_cache.tex.insert((key, srgb), TexEntry { _weak: Arc::downgrade(t), view: tex.create_view(&Default::default()), last: frame });
+        key
+    }
+
+    /// Bind group for a textured draw's (albedo, normal, metal-rough).
+    fn tex_group(&mut self, d: &TexturedDraw) -> Option<Arc<wgpu::BindGroup>> {
+        if d.albedo.width() == 0 || d.albedo.height() == 0 {
+            return None;
+        }
+        let a = self.tex_view(&d.albedo, true);
+        let n = d.normal.as_ref().map(|t| self.tex_view(t, false)).unwrap_or(0);
+        let m = d.metal_rough.as_ref().map(|t| self.tex_view(t, false)).unwrap_or(0);
+        let frame = self.dyn_cache.frame + 1;
+        if let Some((g, last)) = self.tex_cache.groups.get_mut(&[a, n, m]) {
+            *last = frame;
+            return Some(g.clone());
+        }
+        let tc = &self.tex_cache;
+        let view = |k: usize, srgb: bool, dflt: &'_ wgpu::TextureView| -> wgpu::TextureView { tc.tex.get(&(k, srgb)).map(|e| e.view.clone()).unwrap_or_else(|| dflt.clone()) };
+        let va = view(a, true, &self.tex_white);
+        let vn = view(n, false, &self.tex_flat_normal);
+        let vm = view(m, false, &self.tex_white);
+        use wgpu::BindingResource as R;
+        let g = Arc::new(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("textured"),
+            layout: &self.tex_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: R::TextureView(&va) },
+                wgpu::BindGroupEntry { binding: 1, resource: R::TextureView(&vn) },
+                wgpu::BindGroupEntry { binding: 2, resource: R::TextureView(&vm) },
+                wgpu::BindGroupEntry { binding: 3, resource: R::Sampler(&self.sampler_tex) },
+            ],
+        }));
+        self.tex_cache.groups.insert([a, n, m], (g.clone(), frame));
+        Some(g)
+    }
+
+    /// Drop textures and bind groups unused for ~10 s (or whose image is gone).
+    fn tex_cache_evict(&mut self) {
+        let frame = self.dyn_cache.frame + 1;
+        let tc = &mut self.tex_cache;
+        tc.groups.retain(|_, (_, last)| *last + 1200 > frame);
+        tc.tex.retain(|_, e| e.last + 1200 > frame && e._weak.strong_count() > 0);
     }
 
     /// The live sea grid: rebuilt only when the eye leaves its snap cell
@@ -1179,6 +1364,7 @@ impl Renderer {
         ih: u32,
         live: bool,
         draws: &[DynDraw],
+        textured: &[TexturedDraw],
         overlays: &mut [&mut dyn OverlayPass],
         out_view: &wgpu::TextureView,
         out_format: wgpu::TextureFormat,
@@ -1202,7 +1388,8 @@ impl Renderer {
                 Some(upload_mesh(&self.device, &build_sea(view.eye), "sea"))
             }
         };
-        let has_dyn = !draws.is_empty() && !self.dyn_cache.items.is_empty();
+        let has_dyn = (!draws.is_empty() || !textured.is_empty()) && !self.dyn_cache.items.is_empty();
+        let has_tex = !textured.is_empty() && has_dyn;
         let t_ocean = tp.elapsed();
         let this: &Self = self;
         let sea_gpu = match &sea_capture {
@@ -1346,6 +1533,11 @@ impl Renderer {
                 let c = view.shadow_center;
                 this.draw_dyn(&mut rp, |it| Vec2::new(it.pos.x - c.x, it.pos.z - c.z).length() < r + it.radius);
             }
+            if has_tex {
+                let c = view.shadow_center;
+                rp.set_pipeline(&this.p_tex_shadow);
+                this.draw_tex(&mut rp, textured, Some(false), |it| Vec2::new(it.pos.x - c.x, it.pos.z - c.z).length() < r + it.radius);
+            }
         }
         // ---- near shadow cascade
         {
@@ -1372,12 +1564,17 @@ impl Renderer {
                 for (k, buf, n) in &near_bufs {
                     draw(&mut rp, &this.sets[*k].mesh, buf, *n);
                 }
+                let near_keep = |it: &DynItem| {
+                    let q = shadow_near.project_point3(it.pos);
+                    let m = 1.0 + it.radius / near_r;
+                    q.x.abs() < m && q.y.abs() < m
+                };
                 if has_dyn {
-                    this.draw_dyn(&mut rp, |it| {
-                        let q = shadow_near.project_point3(it.pos);
-                        let m = 1.0 + it.radius / near_r;
-                        q.x.abs() < m && q.y.abs() < m
-                    });
+                    this.draw_dyn(&mut rp, near_keep);
+                }
+                if has_tex {
+                    rp.set_pipeline(&this.p_tex_shadow);
+                    this.draw_tex(&mut rp, textured, Some(false), near_keep);
                 }
             }
         }
@@ -1414,13 +1611,18 @@ impl Renderer {
                     draw(&mut rp, &this.sets[*k].mesh, buf, *n);
                 }
             }
+            let cos_cull = (cos_half.acos() + 0.05).min(3.1);
+            let in_view = |it: &DynItem| {
+                let d = it.pos - view.eye;
+                let dist = d.length();
+                dist < it.radius * 2.0 + 2.0 || d.dot(fwd) / dist > (cos_cull + (it.radius / dist).min(1.0).asin()).min(3.1).cos()
+            };
             if has_dyn {
-                let cos_cull = (cos_half.acos() + 0.05).min(3.1);
-                this.draw_dyn(&mut rp, |it| {
-                    let d = it.pos - view.eye;
-                    let dist = d.length();
-                    dist < it.radius * 2.0 + 2.0 || d.dot(fwd) / dist > (cos_cull + (it.radius / dist).min(1.0).asin()).min(3.1).cos()
-                });
+                this.draw_dyn(&mut rp, in_view);
+            }
+            if has_tex {
+                rp.set_pipeline(&this.p_tex);
+                this.draw_tex(&mut rp, textured, Some(false), in_view);
             }
         }
         copy_tex(&mut enc, &t.hdr, &t.scene_c, iw, ih);
@@ -1446,6 +1648,10 @@ impl Renderer {
             rp.set_bind_group(0, &t.bg_main, &[]);
             rp.set_pipeline(&this.p_glass);
             draw1(&mut rp, &this.glass);
+            if has_tex && textured.iter().any(|d| d.blend) {
+                rp.set_pipeline(&this.p_tex_blend);
+                this.draw_tex(&mut rp, textured, Some(true), |_| true);
+            }
         }
         copy_tex(&mut enc, &t.hdr, &t.scene_c, iw, ih);
         {
@@ -1623,3 +1829,34 @@ fn build_sea(eye: Vec3) -> Mesh {
     m
 }
 
+
+/// Mip chain of an imported texture (2x2 box filter; sRGB albedo averaged in linear).
+fn tex_mips(img: &image::RgbaImage, srgb: bool) -> Vec<image::RgbaImage> {
+    let to_lin: Vec<f32> = (0..256).map(|v| if srgb { (v as f32 / 255.0).powf(2.2) } else { v as f32 / 255.0 }).collect();
+    let mut out = vec![img.clone()];
+    loop {
+        let cur = out.last().expect("mip");
+        let (w, h) = cur.dimensions();
+        if w <= 1 && h <= 1 {
+            break;
+        }
+        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+        let mut next = image::RgbaImage::new(nw, nh);
+        for y in 0..nh {
+            for x in 0..nw {
+                let mut acc = [0f32; 4];
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let p = cur.get_pixel((x * 2 + dx).min(w - 1), (y * 2 + dy).min(h - 1));
+                    for k in 0..3 {
+                        acc[k] += to_lin[p[k] as usize];
+                    }
+                    acc[3] += p[3] as f32 / 255.0;
+                }
+                let enc = |v: f32| ((if srgb { (v / 4.0).powf(1.0 / 2.2) } else { v / 4.0 }) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+                next.put_pixel(x, y, image::Rgba([enc(acc[0]), enc(acc[1]), enc(acc[2]), ((acc[3] / 4.0) * 255.0 + 0.5) as u8]));
+            }
+        }
+        out.push(next);
+    }
+    out
+}

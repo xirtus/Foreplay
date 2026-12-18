@@ -8,11 +8,25 @@
 //! wingsuit membranes, parachute, weapons) are separate draws.
 //!
 //! The same machinery dresses and animates the townsfolk (`play::rpg`).
+//!
+//! When the SupraSurfer models are present ([`crate::play::asset_root`]),
+//! the body is Andreas's own Meshy model instead ([`model::ModelBody`]):
+//! `characters/andreas_xirtus_mixamo_all.glb`. It won a side-by-side render
+//! against `characters/andreas-xirtus.glb` (see `examples/model_stills.rs`, `compare` mode):
+//! the Mixamo export is one coherent 31k-triangle scan with a baked 4K
+//! albedo + metal-rough (downscaled to 2K), Mixamo joint names so every
+//! clip retargets without guesswork, and its own Walking/Running; the other
+//! file pairs a photographic head with a 2.9k-vertex low-poly body, untextured
+//! eyes and no clips, and its seams and flat body read as a stand-in at
+//! third-person distance. The procedural rig still runs every frame: it
+//! places the model (water line, board, seat), supplies the poses no clip
+//! covers and answers `joint_world` in its own convention.
 
 pub mod anim;
 pub mod body;
 pub mod build;
 pub mod look;
+pub mod model;
 pub mod props;
 pub mod rig;
 pub mod sdf;
@@ -43,6 +57,10 @@ pub struct Hero {
     pose: Pose,
     mode: AvatarMode,
     aim_pitch: f32,
+    /// The imported body (None: the procedural one).
+    pub body_model: Option<model::ModelBody>,
+    board_model: Option<Arc<Mesh>>,
+    talking: bool,
 }
 
 impl std::fmt::Debug for Hero {
@@ -54,7 +72,22 @@ impl std::fmt::Debug for Hero {
 impl Hero {
     /// The player character at full detail.
     pub fn andreas() -> Self {
+        if let Some(asset) = crate::play::models::hero_asset() {
+            let pre = Preset::andreas();
+            return Self::from_model(asset, pre.prop, Gait::BRAWLER, pre.prop.height);
+        }
         Self::from_character(Arc::new(Self::build(&Preset::andreas(), Detail::Hero)), Gait::BRAWLER)
+    }
+
+    /// An imported model driven through the procedural rig of `prop`
+    /// (no SDF body is built), scaled to `height` metres.
+    pub fn from_model(asset: Arc<crate::play::models::CharacterAsset>, prop: rig::Proportions, walk: Gait, height: f32) -> Self {
+        let sk = rig::Skeleton::new(prop);
+        let body = model::ModelBody::new(asset, &sk, height);
+        let mut h = Self::from_character(Arc::new(Character { sk, mesh: Default::default() }), walk);
+        h.body_model = Some(body);
+        h.board_model = board_mesh();
+        h
     }
 
     /// Build a character mesh (expensive: do it once, share the `Arc`).
@@ -79,7 +112,27 @@ impl Hero {
             pose: Pose::default(),
             mode: AvatarMode::Walk,
             aim_pitch: 0.0,
+            body_model: None,
+            board_model: None,
+            talking: false,
         }
+    }
+
+    /// Imported-model draws of the last pose (empty with the procedural body).
+    pub fn textured(&self) -> Vec<crate::play::TexturedDraw> {
+        self.body_model.as_ref().map(|b| b.draws.clone()).unwrap_or_default()
+    }
+
+    /// Idle clip by name for the imported body (townsfolk chatting); `None` = procedural stance.
+    pub fn set_idle_clip(&mut self, name: Option<&str>) {
+        if let Some(b) = self.body_model.as_mut() {
+            b.idle_clip = name.and_then(|n| b.idle_clip_named(n));
+        }
+    }
+
+    /// In a conversation: the imported body uses the procedural talk gestures.
+    pub fn set_talking(&mut self, on: bool) {
+        self.talking = on;
     }
 
     /// Board tier shown when paddling / surfing (0 rental, 1 shortboard, 2 heirloom).
@@ -97,6 +150,7 @@ impl Hero {
     /// Speech intensity 0..1 (jaw + gestures).
     pub fn set_talk(&mut self, a: f32) {
         self.anim.talk = a.clamp(0.0, 1.0);
+        self.talking = a > 0.05;
     }
     /// World point the head turns towards.
     pub fn set_look_at(&mut self, p: Option<Vec3>) {
@@ -111,20 +165,34 @@ impl Hero {
         self.mode = anim.mode;
         self.aim_pitch = anim.aim_pitch;
         self.globals = Globals::solve(&self.ch.sk, &pose);
-        Arc::make_mut(&mut self.body);
-        let body = Arc::get_mut(&mut self.body).expect("unique after make_mut");
-        self.ch.skin_into(&self.globals, body);
-        let mut out = vec![DynDraw { mesh: self.body.clone(), model }];
+        let mut out = Vec::new();
+        if let Some(b) = self.body_model.as_mut() {
+            let look = self.anim.look_at.is_some();
+            b.update(&self.ch.sk, &pose, anim, self.anim.held, model, t, self.talking, look);
+        } else {
+            Arc::make_mut(&mut self.body);
+            let body = Arc::get_mut(&mut self.body).expect("unique after make_mut");
+            self.ch.skin_into(&self.globals, body);
+            out.push(DynDraw { mesh: self.body.clone(), model });
+        }
         self.props(anim, &mut out);
         out
     }
 
     fn props(&self, a: &AnimState, out: &mut Vec<DynDraw>) {
-        let board = self.boards[self.board_tier as usize].clone();
+        let (board, board_xf) = match &self.board_model {
+            // Andreas's board: longer for the rental, shorter for the shortboard
+            Some(m) => (m.clone(), Mat4::from_scale(Vec3::splat([1.12, 0.92, 1.0][self.board_tier as usize]))),
+            None => (self.boards[self.board_tier as usize].clone(), Mat4::IDENTITY),
+        };
         match a.mode {
-            AvatarMode::Surf => out.push(DynDraw { mesh: board, model: self.model * Mat4::from_translation(Vec3::new(0.0, 0.02, -0.05)) }),
+            AvatarMode::Surf => out.push(DynDraw { mesh: board, model: self.model * Mat4::from_translation(Vec3::new(0.0, 0.02, -0.05)) * board_xf }),
             AvatarMode::Paddle => {
-                out.push(DynDraw { mesh: board, model: self.model * Mat4::from_translation(Vec3::new(0.0, self.ch.sk.bind[rig::HIPS].y - 0.17, 0.42)) })
+                let hips_y = match self.body_model.as_ref().and_then(|b| b.hips_char()) {
+                    Some(h) => h.y - 0.13,
+                    None => self.ch.sk.bind[rig::HIPS].y - 0.17,
+                };
+                out.push(DynDraw { mesh: board, model: self.model * Mat4::from_translation(Vec3::new(0.0, hips_y, 0.42)) * board_xf })
             }
             AvatarMode::Wingsuit => {
                 let m = props::wingsuit_membranes(&self.globals, &self.ch.sk, 1.0);
@@ -160,12 +228,18 @@ impl Hero {
 
     /// World transform of a joint from the last pose.
     pub fn joint_world(&self, j: usize) -> (Vec3, Quat) {
+        if let Some(w) = self.body_model.as_ref().and_then(|b| b.joint_world(self.model, j)) {
+            return w;
+        }
         let (_, r, _) = self.model.to_scale_rotation_translation();
         (self.model.transform_point3(self.globals.pos[j]), r * self.globals.rot[j])
     }
 
     /// Eye point (between the eyes) in world space, for the first-person camera.
     pub fn head_pos(&self) -> Vec3 {
+        if let Some(p) = self.body_model.as_ref().and_then(|b| b.head_pos(self.model)) {
+            return p;
+        }
         let s = self.ch.sk.scale();
         let g = &self.globals;
         let local = g.pos[rig::HEAD] + g.rot[rig::HEAD] * (Vec3::new(0.0, 0.098, 0.075) * s);
@@ -181,4 +255,64 @@ impl Hero {
     pub fn globals(&self) -> &Globals {
         &self.globals
     }
+}
+
+/// `props/simple_surf_board.glb` as an island mesh: deck up at y = 0, nose
+/// towards +Z, fins (the blue "quilla" material) at the tail, ~2.1 m long.
+pub fn board_mesh() -> Option<Arc<Mesh>> {
+    static BOARD: std::sync::OnceLock<Option<Arc<Mesh>>> = std::sync::OnceLock::new();
+    BOARD
+        .get_or_init(|| {
+            let m = crate::play::models::import::load(&crate::play::models::asset("props/simple_surf_board.glb")?, crate::play::models::import::Opts { textures: false, ..Default::default() }).ok()?;
+            let mut mesh = m.merged_mesh_local(crate::mesh::mat::GLOSS_PAINT);
+            let (lo, hi) = mesh.bounds();
+            let ext = hi - lo;
+            // the long axis becomes +Z, the thinnest one +Y
+            let axes = [ext.x, ext.y, ext.z];
+            let long = (0..3).max_by(|a, b| axes[*a].total_cmp(&axes[*b])).unwrap_or(2);
+            let thin = (0..3).min_by(|a, b| axes[*a].total_cmp(&axes[*b])).unwrap_or(1);
+            let pick = |v: Vec3, k: usize| [v.x, v.y, v.z][k];
+            let c = (lo + hi) * 0.5;
+            let side = 3 - long - thin;
+            let fin_mat = m.materials.iter().position(|mt| mt.name.contains("quilla"));
+            let mut fin_c = Vec3::ZERO;
+            let mut nf = 0.0;
+            if let Some(fm) = fin_mat {
+                for p in m.parts.iter().filter(|p| p.material == fm) {
+                    for v in &p.mesh.vertices {
+                        fin_c += Vec3::from(v.pos);
+                        nf += 1.0;
+                    }
+                }
+            }
+            let fin_c = if nf > 0.0 { fin_c / nf } else { c };
+            // fins below the deck and at the tail (-Z)
+            let sy = if pick(fin_c, thin) > pick(c, thin) { -1.0 } else { 1.0 };
+            let sz = if pick(fin_c, long) > pick(c, long) { -1.0 } else { 1.0 };
+            let k = 2.1 / axes[long].max(1e-3);
+            let map = |v: Vec3| -> Vec3 {
+                let d = v - c;
+                Vec3::new(pick(d, side), pick(d, thin) * sy, pick(d, long) * sz) * k
+            };
+            let flip = (sy * sz) < 0.0;
+            for v in &mut mesh.vertices {
+                v.pos = map(Vec3::from(v.pos)).to_array();
+                let n = Vec3::from(v.normal);
+                v.normal = Vec3::new(pick(n, side), pick(n, thin) * sy, pick(n, long) * sz).normalize_or_zero().to_array();
+            }
+            // an odd number of axis flips/swaps mirrors the mesh: fix the winding
+            let perm_odd = !matches!((side, thin, long), (0, 1, 2) | (1, 2, 0) | (2, 0, 1));
+            if flip ^ perm_odd {
+                for t in mesh.indices.chunks_mut(3) {
+                    t.swap(1, 2);
+                }
+            }
+            // deck top at y = 0 (fins hang below)
+            let top = mesh.vertices.iter().filter(|v| v.pos[2].abs() < 0.3).map(|v| v.pos[1]).fold(f32::MIN, f32::max);
+            for v in &mut mesh.vertices {
+                v.pos[1] -= top;
+            }
+            Some(Arc::new(mesh))
+        })
+        .clone()
 }
