@@ -42,7 +42,7 @@ struct Globals {
 @group(0) @binding(8) var t_scene_depth: texture_depth_2d;
 @group(0) @binding(9) var s_clamp: sampler;
 // [alive] GroundDeformField: r height delta (m), g compaction, b wetness, a age (s)
-@group(0) @binding(17) var t_deform: texture_2d<f32>;
+@group(0) @binding(17) var<storage, read> b_deform: array<vec4f>; // [alive] 256x256 ground marks
 
 const PI: f32 = 3.14159265;
 
@@ -718,6 +718,20 @@ fn alive_ripples(xz: vec2f, t: f32) -> vec2f {
     return tilt;
 }
 
+// [alive] bilinear fetch from the ground-mark cells (uv 0..1 over the field)
+fn alive_deform_cell(i: i32, j: i32) -> vec4f {
+    let c = vec2i(clamp(i, 0, 255), clamp(j, 0, 255));
+    return b_deform[u32(c.y * 256 + c.x)];
+}
+fn alive_deform(uv: vec2f) -> vec4f {
+    let q = uv * 256.0 - 0.5;
+    let f = fract(q);
+    let i = vec2i(floor(q));
+    let a = mix(alive_deform_cell(i.x, i.y), alive_deform_cell(i.x + 1, i.y), f.x);
+    let b = mix(alive_deform_cell(i.x, i.y + 1), alive_deform_cell(i.x + 1, i.y + 1), f.x);
+    return mix(a, b, f.y);
+}
+
 // Wet surfaces (porous darkening, gloss, puddles with ripples on roads and
 // paving) and ground marks (footprints, tyre ruts, skid marks).
 fn alive_surface(s_in: Surface, p: vec3f) -> Surface {
@@ -728,18 +742,19 @@ fn alive_surface(s_in: Surface, p: vec3f) -> Surface {
     if (g.alive4.z > 0.0 && all(duv > vec2f(0.0)) && all(duv < vec2f(1.0)) && up > 0.5) {
         let ground = max(terrain_h(p.xz), -50.0);
         if (abs(p.y - ground) < 0.6 && length(p - g.cam_pos.xyz) < 30.0) {
-            let d = textureSampleLevel(t_deform, s_clamp, duv, 0.0);
+            let d = alive_deform(duv);
             let tx = 1.0 / 256.0;
-            let hx = textureSampleLevel(t_deform, s_clamp, duv + vec2f(tx, 0.0), 0.0).r - textureSampleLevel(t_deform, s_clamp, duv - vec2f(tx, 0.0), 0.0).r;
-            let hz = textureSampleLevel(t_deform, s_clamp, duv + vec2f(0.0, tx), 0.0).r - textureSampleLevel(t_deform, s_clamp, duv - vec2f(0.0, tx), 0.0).r;
+            let hx = alive_deform(duv + vec2f(tx, 0.0)).r - alive_deform(duv - vec2f(tx, 0.0)).r;
+            let hz = alive_deform(duv + vec2f(0.0, tx)).r - alive_deform(duv - vec2f(0.0, tx)).r;
             let cell = 1.0 / (256.0 * g.alive4.z);
             let slope = vec2f(hx, hz) / (2.0 * cell);
-            s.n = normalize(s.n + vec3f(-slope.x, 0.0, -slope.y) * 0.8);
-            let dent = smoothstep(0.0, 0.04, -d.r);
+            s.n = normalize(s.n + vec3f(-slope.x, 0.0, -slope.y) * 1.6);
+            let dent = smoothstep(0.0, 0.018, -d.r);
+            let berm = smoothstep(0.0, 0.012, d.r);
             let fresh = exp(-d.a / 120.0);
             // pressed sand / mud is darker and smoother; rubber on asphalt is near-black
             let comp = clamp(d.g, 0.0, 1.0) * fresh;
-            s.albedo *= mix(1.0, 0.72, dent * 0.8) * mix(1.0, 0.55, comp * (1.0 - dent) * 0.7);
+            s.albedo *= mix(1.0, 0.62, dent * 0.85) * mix(1.0, 0.55, comp * (1.0 - dent) * 0.7) * (1.0 + berm * 0.12);
             s.rough = mix(s.rough, s.rough * 0.8, dent);
             s.ao *= 1.0 - dent * 0.25;
         }

@@ -131,8 +131,10 @@ pub struct GroundStamp {
 }
 
 /// Side of the ground-mark window (m) and its recentring step.
-const DEFORM_SIZE: f32 = 40.0;
+const DEFORM_SIZE: f32 = 24.0;
 const DEFORM_SNAP: f32 = 4.0;
+/// Cells per side of the deform buffer (the field's own grid).
+const DEFORM_RES: usize = 256;
 
 /// Light points from every emissive (`mat::EMISSIVE`) vertex cluster of the
 /// static scene and the instanced props (street lamps, wall lanterns, the
@@ -517,8 +519,9 @@ pub struct Renderer {
     pub ground_stamps: Vec<GroundStamp>,
     alive_lamps: Vec<[f32; 4]>,
     deform: Option<foreplay_render::mst_ground_system::GroundDeformField>,
-    deform_view: wgpu::TextureView,
+    deform_buf: wgpu::Buffer,
     deform_t: Option<f32>,
+    deform_sent: f32,
 }
 
 /// Ground foliage: the engine's scatter system fed by the island's cover field.
@@ -897,8 +900,9 @@ impl Renderer {
                 tex_array(14),
                 tex_array(15),
                 tex_array(16),
-                // [alive] GroundDeformField (footprints, ruts, skid marks)
-                tex(17, true),
+                // [alive] GroundDeformField cells (footprints, ruts, skid marks) as a
+                // storage buffer: the fragment stage is at its 16 sampled-texture limit
+                E { binding: 17, visibility: S::FRAGMENT, ty: B::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
             ],
         });
         let post_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1164,9 +1168,10 @@ impl Renderer {
             env: Env::default(),
             ground_stamps: Vec::new(),
             alive_lamps: alive_lamp_lights(scene),
-            deform_view: deform.view().clone(),
+            deform_buf: device.create_buffer(&wgpu::BufferDescriptor { label: Some("alive deform cells"), size: (DEFORM_RES * DEFORM_RES * 16) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
             deform: Some(deform),
             deform_t: None,
+            deform_sent: f32::NEG_INFINITY,
             height_view: height_tex.create_view(&Default::default()),
             masks_view: masks_tex.create_view(&Default::default()),
             atlas_view: atlas_tex.create_view(&Default::default()),
@@ -1258,7 +1263,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 14, resource: R::TextureView(&self.ground_dat_view) },
                 wgpu::BindGroupEntry { binding: 15, resource: R::TextureView(&self.wall_alb_view) },
                 wgpu::BindGroupEntry { binding: 16, resource: R::TextureView(&self.wall_dat_view) },
-                wgpu::BindGroupEntry { binding: 17, resource: R::TextureView(&self.deform_view) },
+                wgpu::BindGroupEntry { binding: 17, resource: self.deform_buf.as_entire_binding() },
             ],
         })
     }
@@ -1693,7 +1698,8 @@ impl Renderer {
             match self.deform.as_mut() {
                 Some(d) => {
                     d.recenter_if_needed([view.eye.x, view.eye.z], DEFORM_SNAP);
-                    for st in &stamps {
+                    let (o, sz) = (d.origin_xz(), d.size_xz());
+                    for st in stamps.iter().filter(|st| st.pos.x > o[0] + 0.5 && st.pos.z > o[1] + 0.5 && st.pos.x < o[0] + sz[0] - 0.5 && st.pos.z < o[1] + sz[1] - 0.5) {
                         if st.depth > 0.0 {
                             d.stamp_footprint(st.pos.x, st.pos.z, st.radius, st.depth, st.vel.to_array(), st.soft);
                         } else {
@@ -1705,7 +1711,25 @@ impl Renderer {
                     if dt > 0.0 || !stamps.is_empty() {
                         d.step_recovery(dt, wet, 0.0);
                     }
-                    d.upload_if_dirty(&self.queue);
+                    // cell centres to the storage buffer, at most 12 times a second
+                    if d.is_dirty() && (view.time - self.deform_sent).abs() > 1.0 / 12.0 {
+                        self.deform_sent = view.time;
+                        let (o, sz) = (d.origin_xz(), d.size_xz());
+                        let n = DEFORM_RES;
+                        let mut cells: Vec<[f32; 4]> = Vec::with_capacity(n * n);
+                        for j in 0..n {
+                            for i in 0..n {
+                                let x = o[0] + (i as f32 + 0.5) / n as f32 * sz[0];
+                                let z = o[1] + (j as f32 + 0.5) / n as f32 * sz[1];
+                                cells.push(d.sample_cpu(x, z));
+                            }
+                        }
+                        self.queue.write_buffer(&self.deform_buf, 0, bytemuck::cast_slice(&cells));
+                        d.upload_if_dirty(&self.queue);
+                    }
+                    if std::env::var_os("FP_DEBUG_DEFORM").is_some() {
+                        eprintln!("[deform] t {:.2} stamps {} mass {:.4} bounds {:?} eye {:?}", view.time, stamps.len(), d.total_height_mass(), d.bounds_uniform(), view.eye);
+                    }
                     d.bounds_uniform()
                 }
                 None => [0.0, 0.0, 0.0, 0.0],

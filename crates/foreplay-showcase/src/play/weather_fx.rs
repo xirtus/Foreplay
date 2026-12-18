@@ -183,6 +183,12 @@ impl Alive {
         let env = a.weather.env();
         let anim = g.avatar.anim();
         let player = if g.driving.is_some() { None } else { Some(anim.pos) };
+        // the camera follows the player: between rendered frames (scripted
+        // captures render only now and then) stand in with the player's spot
+        let focus = g.driving.and_then(|i| g.garage.cars.get(i)).map_or(anim.pos, |c| c.pos);
+        if a.eye.distance(focus) > 20.0 {
+            a.eye = focus + Vec3::Y * 2.0;
+        }
 
         // ---- traffic and passers-by
         a.traffic.spawn(&mut g.garage, &world, anim.pos);
@@ -208,12 +214,19 @@ impl Alive {
                     let near_sea = lay.h(p.x, p.z) < 1.4;
                     let s = if world.water_at(p + Vec3::Y * 0.05, 0.0).is_some_and(|w| w.height > p.y + 0.03) { StepSurface::Water } else { step_surface(world.surface(p.x, p.z), wet_ground || near_sea) };
                     a.bus.publish(GameplayEvent::Footstep { entity_id: id, position: p.to_array(), surface: collider(s), speed_mps: speed, is_left_foot: left });
+                    // the print: heel and ball of the foot along the walking direction
+                    if soft(s) && p.distance(a.eye) < 30.0 {
+                        let fwd = Vec3::new(yaw.sin(), 0.0, yaw.cos());
+                        let deep = if s == StepSurface::WetSand || s == StepSurface::Dirt { 0.045 } else { 0.032 } * (speed / 3.0).clamp(0.8, 1.4);
+                        a.stamps.push(GroundStamp { pos: p - fwd * 0.07, radius: 0.085, depth: deep, vel: Vec2::ZERO, soft: s == StepSurface::WetSand });
+                        a.stamps.push(GroundStamp { pos: p + fwd * 0.09, radius: 0.095, depth: deep * 0.85, vel: Vec2::new(fwd.x, fwd.z) * speed, soft: s == StepSurface::WetSand });
+                    }
                 }
             }
         };
         let walking = matches!(anim.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch) && anim.grounded && g.driving.is_none() && g.skate.is_none();
         // the gait phase is the hero's own; derive one from distance walked
-        let stride = if anim.speed > 3.5 { 1.45 } else { 1.25 };
+        let stride = if anim.speed > 3.5 { 1.2 } else { 0.8 };
         let prev = a.gait;
         if walking {
             a.gait = (a.gait + anim.speed * DT / (2.0 * stride)).fract();
@@ -223,7 +236,7 @@ impl Alive {
         a.walker_gait.resize(ws.len(), 0.0);
         for (i, (p, yaw, sp)) in ws.into_iter().enumerate() {
             let prev = a.walker_gait[i];
-            a.walker_gait[i] = (prev + sp * DT / 2.5).fract();
+            a.walker_gait[i] = (prev + sp * DT / 1.5).fract();
             if p.distance(a.eye) < 40.0 {
                 footstep(a, 100 + i as u64, p, yaw, prev, a.walker_gait[i], sp);
             }
@@ -350,10 +363,6 @@ impl Alive {
                     let p = Vec3::from(position);
                     let s = from_collider(surface);
                     a.audio.mix.play(IslandSound::Footstep { pos: p, surface: s, speed: speed_mps });
-                    if soft(s) && p.distance(a.eye) < 30.0 {
-                        let deep = if s == StepSurface::WetSand || s == StepSurface::Dirt { 0.04 } else { 0.028 };
-                        a.stamps.push(GroundStamp { pos: p, radius: 0.13, depth: deep * (speed_mps / 3.0).clamp(0.7, 1.4), vel: Vec2::ZERO, soft: s == StepSurface::WetSand });
-                    }
                 }
                 GameplayEvent::Landing { position, surface, impact_speed_mps, .. } => {
                     let p = Vec3::from(position);
