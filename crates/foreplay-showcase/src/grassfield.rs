@@ -155,8 +155,8 @@ impl Occupancy {
                 lo_rel = lo_rel.min(r);
                 hi_rel = hi_rel.max(r);
             }
-            // ground level up to deck / porch height; buried foundations and roofs don't count
-            if lo_rel > 2.5 || hi_rel < -0.3 {
+            // ground level up to stilted-deck height; buried foundations and roofs don't count
+            if lo_rel > 4.2 || hi_rel < -0.3 {
                 continue;
             }
             let a = Vec2::new(p[0][0], p[0][2]);

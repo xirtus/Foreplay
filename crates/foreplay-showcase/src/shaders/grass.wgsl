@@ -238,15 +238,15 @@ fn fs_grass(i: GVOut) -> @location(0) vec4f {
         let var_b = 0.8 + 0.4 * i.misc.z;
         let hue = mix(vec3f(1.0), vec3f(1.14, 1.02, 0.74), pal * 0.55);
         var c = i.tone * var_b * hue;
-        c *= mix(0.5, 1.15, smoothstep(0.0, 0.9, t));
-        let straw = vec3f(0.30, 0.25, 0.12) * (0.8 + 0.4 * pal);
+        c *= mix(0.5 + 0.3 * dry, 1.15, smoothstep(0.0, 0.9, t));
+        let straw = vec3f(0.40, 0.34, 0.18) * (0.8 + 0.4 * pal);
         let dead = step(i.misc.z, 0.04 + 0.2 * dry);
         c = mix(c, straw, clamp(dry * smoothstep(0.4, 1.0, t) * 0.8 + dead * 0.75, 0.0, 1.0));
         // gust fronts: bent blades show their paler, glossier side
         c *= 1.0 + 0.25 * i.misc.x * t;
         s.albedo = c;
         s.n = normalize(mix(ng, up, mix(0.45, 0.85, smoothstep(4.0, 30.0, dist))));
-        s.ao = mix(0.28, 1.0, pow(t, 0.7)) * (1.0 - 0.25 * i.misc.y);
+        s.ao = mix(0.28 + 0.35 * dry, 1.0, pow(t, 0.7)) * (1.0 - 0.25 * i.misc.y);
         s.transl = 0.85;
         s.rough = mix(0.58, 0.9, smoothstep(4.0, 40.0, dist)) - 0.1 * i.misc.x;
         s.spec = 0.28;
