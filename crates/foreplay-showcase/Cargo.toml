@@ -13,6 +13,7 @@ bytemuck = { workspace = true }
 pollster = { workspace = true }
 image = { workspace = true }
 foreplay-render = { path = "../foreplay-render" }
+foreplay-gameplay = { path = "../foreplay-gameplay" }
 
 [lints]
 workspace = true

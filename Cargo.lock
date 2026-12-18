@@ -1770,6 +1770,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-gameplay"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+]
+
+[[package]]
 name = "foreplay-gdext"
 version = "1.1.0"
 dependencies = [
@@ -1963,6 +1970,7 @@ version = "1.1.0"
 dependencies = [
  "bevy_math",
  "bytemuck",
+ "foreplay-gameplay",
  "foreplay-render",
  "image",
  "pollster",

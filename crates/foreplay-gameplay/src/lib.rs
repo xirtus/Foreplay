@@ -1,0 +1,102 @@
+//! Renderer-free gameplay rigs that run on any terrain through [`WorldQuery`].
+//!
+//! Every rig steps at a fixed 120 Hz and reads the world only through the
+//! trait below, so a level adapts it once (the showcase island does this in
+//! `foreplay-showcase/src/play/world.rs`).
+
+use bevy_math::{Vec2, Vec3};
+
+/// What a surface underfoot / under a tyre is made of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Surface {
+    Asphalt,
+    Cobble,
+    Dirt,
+    Grass,
+    Sand,
+    Rock,
+    Shallows,
+}
+
+/// One sample of a water body at a point.
+#[derive(Clone, Copy, Debug)]
+pub struct WaterSample {
+    /// Surface height (m).
+    pub height: f32,
+    /// Upward unit normal.
+    pub normal: Vec3,
+    /// Horizontal surface velocity (m/s): orbital wave velocity, river flow.
+    pub flow: Vec2,
+    /// 0..1 breaking-crest amount (surfable whitewater, wipeouts).
+    pub breaking: f32,
+}
+
+/// Read-only world interface every rig uses.
+pub trait WorldQuery {
+    /// Ground height at x, z (m).
+    fn height(&self, x: f32, z: f32) -> f32;
+    /// Upward unit ground normal.
+    fn normal(&self, x: f32, z: f32) -> Vec3 {
+        let e = 0.5;
+        let dx = self.height(x + e, z) - self.height(x - e, z);
+        let dz = self.height(x, z + e) - self.height(x, z - e);
+        Vec3::new(-dx, 2.0 * e, -dz).normalize()
+    }
+    /// True if a vertical capsule of radius `r` at `p` (feet) hits a solid
+    /// prop (building, wall, sea stack, tunnel shell, tree trunk).
+    fn blocked(&self, p: Vec3, r: f32) -> bool;
+    /// Push-out of a circle at `p` from the nearest solid it overlaps
+    /// (horizontal, zero if free). Used by vehicles for impacts.
+    fn push_out(&self, p: Vec3, r: f32) -> Vec2;
+    /// Surface type at x, z.
+    fn surface(&self, x: f32, z: f32) -> Surface;
+    /// Water at x, z and time t, if any water body covers this point.
+    fn water(&self, x: f32, z: f32, t: f32) -> Option<WaterSample>;
+}
+
+/// What the player's body is doing (drives animation, camera and HUD).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum AvatarMode {
+    #[default]
+    Walk,
+    Sprint,
+    Crouch,
+    Slide,
+    Air,
+    Climb,
+    Wingsuit,
+    Parachute,
+    Swim,
+    Dive,
+    /// Lying on the board paddling.
+    Paddle,
+    /// Standing on the board riding a wave.
+    Surf,
+    Wipeout,
+    Driving,
+}
+
+/// Everything the character renderer needs from the simulation each frame.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AnimState {
+    pub mode: AvatarMode,
+    /// Feet position (m) and facing yaw (rad, 0 = +Z, positive turns towards +X).
+    pub pos: Vec3,
+    pub yaw: f32,
+    pub velocity: Vec3,
+    /// Horizontal speed (m/s).
+    pub speed: f32,
+    pub grounded: bool,
+    /// Body lean: x = roll (carve / bank), y = pitch (rad).
+    pub lean: Vec2,
+    /// Seconds in the current mode.
+    pub mode_time: f32,
+    /// Gait phase 0..1 (left foot down at 0).
+    pub gait_phase: f32,
+    /// Aim pitch (rad) for upper body / weapon.
+    pub aim_pitch: f32,
+    /// 0..1 progress of the current attack / action clip, negative = none.
+    pub action: f32,
+    /// Which action is playing (combat sets it: 1 light, 2 heavy, 3 dodge, 4 fire, 5 reload).
+    pub action_id: u8,
+}

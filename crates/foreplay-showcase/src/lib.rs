@@ -11,6 +11,7 @@ pub mod falls_fx;
 pub mod layout;
 pub mod mesh;
 pub mod noise;
+pub mod play;
 pub mod mapview;
 pub mod harbor;
 pub mod marine;
