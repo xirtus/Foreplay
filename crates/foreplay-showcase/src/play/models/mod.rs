@@ -59,14 +59,19 @@ pub struct AnimLib {
     pub andreas: Option<AnimSource>,
     pub surf: Option<AnimSource>,
     pub sword: Option<AnimSource>,
+    /// `anims/swim-techniques.glb`: 70 swim clips (strokes, treading, dives).
+    pub swim: Option<AnimSource>,
 }
+
+/// The swim-techniques clips the hero uses, baked as `swim/<name>`.
+pub const SWIM_CLIPS: [&str; 7] = ["CrawlForward", "BreaststrokeForward", "TreadWater01", "TreadWater03", "Dive01", "Resurface01", "BackstrokeForward"];
 
 /// Loaded once per process (animation data only, a few MB).
 pub fn anim_lib() -> Option<&'static AnimLib> {
     static LIB: OnceLock<Option<AnimLib>> = OnceLock::new();
     LIB.get_or_init(|| {
         crate::play::asset_root()?;
-        Some(AnimLib { andreas: AnimSource::load(HERO_FILE), surf: AnimSource::load("anims/surf_anims.glb"), sword: AnimSource::load("anims/sword.glb") })
+        Some(AnimLib { andreas: AnimSource::load(HERO_FILE), surf: AnimSource::load("anims/surf_anims.glb"), sword: AnimSource::load("anims/sword.glb"), swim: AnimSource::load("anims/swim-techniques.glb") })
     })
     .as_ref()
 }
@@ -298,6 +303,13 @@ pub fn bake_standard(a: &mut CharacterAsset, hero: bool) {
     if hero {
         if let Some(src) = lib.and_then(|l| l.sword.as_ref()) {
             a.add_all(src, "sword/");
+        }
+        if let Some(src) = lib.and_then(|l| l.swim.as_ref()) {
+            for n in SWIM_CLIPS {
+                if let Some(raw) = src.get(n) {
+                    a.add_clip(&format!("swim/{n}"), raw, &src.skel);
+                }
+            }
         }
     }
 }

@@ -26,6 +26,8 @@ pub mod causal;
 pub mod combat;
 pub mod world;
 pub mod smash;
+pub mod ragdoll;
+pub mod traverse;
 
 use crate::mesh::Mesh;
 use crate::render::View;

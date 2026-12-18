@@ -93,6 +93,24 @@ pub struct Enemy {
     patrol_t: f32,
     think: u32,
     rng: SplitMix64,
+    /// Raiders go limp through `play::ragdoll` when killed or run over.
+    pub ragdoll: Option<crate::play::ragdoll::Ragdoll>,
+    /// Hit flinch (torso pitch back, roll) and its rate: a damped spring.
+    pub flinch: Vec2,
+    flinch_v: Vec2,
+    /// Cover spot being used (raiders), and the peek cycle clock.
+    pub cover: Option<Vec3>,
+    cover_think: f32,
+    peek_t: f32,
+    /// Crouched behind cover this tick (lower hit spheres, posing).
+    pub ducked: bool,
+    since_hit: f32,
+}
+
+/// Bind skeleton the raider ragdolls are built on.
+pub fn raider_skeleton() -> &'static crate::play::hero::rig::Skeleton {
+    static SK: std::sync::OnceLock<crate::play::hero::rig::Skeleton> = std::sync::OnceLock::new();
+    SK.get_or_init(|| crate::play::hero::rig::Skeleton::new(crate::play::hero::rig::Proportions::andreas()))
 }
 
 /// What an enemy wants the combat layer to do this tick.
@@ -199,6 +217,14 @@ impl Enemy {
             patrol_t: rng.next_f32_unit() * 100.0,
             think: (seed % 15) as u32,
             rng,
+            ragdoll: None,
+            flinch: Vec2::ZERO,
+            flinch_v: Vec2::ZERO,
+            cover: None,
+            cover_think: 0.0,
+            peek_t: 0.0,
+            ducked: false,
+            since_hit: 10.0,
         }
     }
 
@@ -241,9 +267,9 @@ impl Enemy {
                 }
             }
             EnemyKind::Raider => {
-                let lean = f * self.stagger * 0.0;
+                let lean = f * self.stagger * 0.0 - Vec3::Y * if self.ducked { 0.55 } else { 0.0 };
                 out.push(HitSphere { id: base, center: self.pos + Vec3::Y * 1.66 + lean, radius: 0.14, zone: HitZone::Head, surface: SurfaceMaterial::Flesh });
-                out.push(HitSphere { id: base + 1, center: self.pos + Vec3::Y * 1.32, radius: 0.24, zone: HitZone::Torso, surface: SurfaceMaterial::Flesh });
+                out.push(HitSphere { id: base + 1, center: self.pos + Vec3::Y * 1.32 + lean, radius: 0.24, zone: HitZone::Torso, surface: SurfaceMaterial::Flesh });
                 out.push(HitSphere { id: base + 2, center: self.pos + Vec3::Y * 1.0, radius: 0.22, zone: HitZone::Torso, surface: SurfaceMaterial::Flesh });
                 for s in [-1.0f32, 1.0] {
                     out.push(HitSphere { id: base + 3 + (s > 0.0) as u64, center: self.pos + Vec3::Y * 0.5 + r * 0.11 * s, radius: 0.13, zone: HitZone::Limb, surface: SurfaceMaterial::Flesh });
@@ -259,6 +285,12 @@ impl Enemy {
         }
         self.duel.hp = (self.duel.hp - damage as f64).max(0.0);
         self.hit_flash = 0.12;
+        self.since_hit = 0.0;
+        // flinch away from the shot in the body frame
+        let f = self.forward();
+        let r = Vec3::new(f.z, 0.0, -f.x);
+        let k = (damage / 25.0).clamp(0.3, 2.0);
+        self.flinch_v += Vec2::new(dir.dot(f), dir.dot(r)) * 6.0 * k;
         self.alert = self.alert.max(6.0);
         let out = self.duel.poise.receive_poise_damage(poise as f64, 0);
         if out.stagger != PoiseStagger::None {
@@ -272,6 +304,11 @@ impl Enemy {
         if self.duel.hp <= 0.0 {
             self.life = Life::Dying(0.0);
             self.death_dir = Vec3::new(dir.x, 0.0, dir.z).normalize_or(-self.forward());
+            if self.kind == EnemyKind::Raider {
+                let mut rd = crate::play::ragdoll::Ragdoll::standing(raider_skeleton(), self.pos, self.yaw, self.vel.with_y(0.0));
+                rd.impulse(crate::play::ragdoll::pt::CHEST, dir.normalize_or(Vec3::Z) * (90.0 + damage * 2.0));
+                self.ragdoll = Some(rd);
+            }
             if self.kind == EnemyKind::Drone {
                 self.vel += Vec3::new(dir.x, 2.0, dir.z) * 2.0;
             }
@@ -280,13 +317,80 @@ impl Enemy {
         false
     }
 
+    /// Push the body physically (bullet zone, car, blast): goes into the
+    /// ragdoll if it is down, otherwise knocks it over when `knockdown`.
+    pub fn knock(&mut self, point: Vec3, impulse: Vec3, knockdown: bool) {
+        if self.kind != EnemyKind::Raider {
+            self.vel += impulse / 60.0;
+            return;
+        }
+        if knockdown && self.ragdoll.is_none() {
+            self.ragdoll = Some(crate::play::ragdoll::Ragdoll::standing(raider_skeleton(), self.pos, self.yaw, self.vel.with_y(0.0)));
+        }
+        if let Some(r) = self.ragdoll.as_mut() {
+            let zone = crate::play::ragdoll::Zone::classify(self.pos, self.yaw, point, 1.82);
+            r.hit(&crate::play::ragdoll::Hit { point, impulse, zone, knockdown: true });
+        } else {
+            self.vel += impulse.with_y(0.0) / 78.0;
+            self.flinch_v += Vec2::new(impulse.dot(self.forward()), 0.0) * 0.05;
+        }
+    }
+
+    /// Look for cover from `threat` within `radius`: a free spot where a
+    /// crouched body is hidden but a standing one can see (peek and shoot).
+    pub fn find_cover(&self, world: &dyn WorldQuery, threat: Vec3, radius: f32, time: f32) -> Option<Vec3> {
+        let mut best: Option<(f32, Vec3)> = None;
+        for ring in [4.0f32, 7.0, radius] {
+            for k in 0..12 {
+                let a = k as f32 / 12.0 * std::f32::consts::TAU + ring * 0.3;
+                let p = self.pos + Vec3::new(a.cos(), 0.0, a.sin()) * ring;
+                let g = world.height(p.x, p.z);
+                let p = Vec3::new(p.x, g, p.z);
+                if world.blocked(p, 0.35) || (g - self.pos.y).abs() > 1.5 || world.water(p.x, p.z, time).is_some_and(|w| w.height > g + 0.3) {
+                    continue;
+                }
+                // hidden crouched, exposed standing (the cover is a low wall, a car, a rock)
+                if line_of_sight(world, p + Vec3::Y * 0.85, threat, time) {
+                    continue;
+                }
+                let peek = line_of_sight(world, p + Vec3::Y * 1.6, threat, time);
+                let cost = p.distance(self.pos) + if peek { 0.0 } else { 6.0 };
+                if best.is_none_or(|(c, _)| cost < c) {
+                    best = Some((cost, p));
+                }
+            }
+            if best.is_some() {
+                break;
+            }
+        }
+        best.map(|(_, p)| p)
+    }
+
     /// One 120 Hz tick of perception, decision and motion.
     pub fn step(&mut self, idx: usize, world: &dyn WorldQuery, player: &PlayerView, slots: &mut CombatSlotAllocator, time: f32) -> Vec<EnemyAct> {
         let mut acts = Vec::new();
         self.hit_flash = (self.hit_flash - DT).max(0.0);
+        self.since_hit += DT;
+        // flinch spring (critically damped, ~0.3 s)
+        let w = 16.0;
+        let acc = -self.flinch * w * w - self.flinch_v * 2.0 * w;
+        self.flinch_v += acc * DT;
+        self.flinch += self.flinch_v * DT;
+        self.flinch = self.flinch.clamp_length_max(0.9);
         self.rotor_phase += DT * if self.alive() { 70.0 } else { 70.0 * (1.0 - self.dead_time / 1.5).max(0.0) };
         if let Life::Dying(t) = self.life {
             self.step_dead(world, t, time);
+            return acts;
+        }
+        if let Some(r) = self.ragdoll.as_mut() {
+            // knocked over alive (car, blast): lie there, then stand back up
+            r.step(world, time);
+            let p = r.rest_point(world);
+            self.pos = p;
+            if r.still > 0.6 && r.time > 1.5 {
+                self.ragdoll = None;
+                self.vel = Vec3::ZERO;
+            }
             return acts;
         }
         self.duel.step_tick();
@@ -360,6 +464,33 @@ impl Enemy {
             }
             Behaviour::Retreat => -flat * 3.6 + side * 1.2,
         };
+        // cover: under fire or hurt, a raider in a gunfight moves to cover,
+        // crouches, then peeks out to shoot
+        self.ducked = false;
+        if self.kind == EnemyKind::Raider && self.alert > 0.0 && matches!(self.behaviour, Behaviour::Shoot | Behaviour::Strafe | Behaviour::Retreat) {
+            let pressed = self.since_hit < 3.0 || self.duel.hp < self.duel.max_hp * 0.7;
+            self.cover_think -= DT;
+            if pressed && self.cover_think <= 0.0 {
+                self.cover_think = 1.5;
+                let still_good = self.cover.is_some_and(|c| !line_of_sight(world, c + Vec3::Y * 0.85, player.chest, time));
+                if !still_good {
+                    self.cover = self.find_cover(world, player.chest, 12.0, time);
+                }
+            }
+            if let Some(c) = self.cover {
+                let to_c = (c - self.pos).with_y(0.0);
+                if to_c.length() > 0.5 {
+                    want = to_c.normalize() * 4.4;
+                } else {
+                    want = Vec3::ZERO;
+                    self.peek_t += DT;
+                    // 1.8 s down, 1.3 s up
+                    self.ducked = self.peek_t.rem_euclid(3.1) < 1.8;
+                }
+            }
+        } else {
+            self.cover = None;
+        }
         if staggered || self.windup > 0 {
             want *= 0.15;
         }
@@ -380,7 +511,7 @@ impl Enemy {
         }
 
         // ---- weapons
-        let aiming = self.behaviour == Behaviour::Shoot || (self.behaviour == Behaviour::Strafe && dist < 30.0);
+        let aiming = (self.behaviour == Behaviour::Shoot || (self.behaviour == Behaviour::Strafe && dist < 30.0) || (self.cover.is_some() && dist < 60.0)) && !self.ducked;
         if aiming && sees && !staggered && self.windup == 0 {
             self.accuracy = (self.accuracy + DT * 0.35).min(1.0);
             self.burst += DT;
@@ -488,9 +619,16 @@ impl Enemy {
         self.dead_time = t;
         match self.kind {
             EnemyKind::Raider => {
-                self.vel *= 0.9;
-                self.pos += self.vel.with_y(0.0) * DT;
-                self.pos.y = world.height(self.pos.x, self.pos.z);
+                if let Some(r) = self.ragdoll.as_mut() {
+                    if r.still < 3.0 {
+                        r.step(world, time);
+                    }
+                    self.pos = r.rest_point(world);
+                } else {
+                    self.vel *= 0.9;
+                    self.pos += self.vel.with_y(0.0) * DT;
+                    self.pos.y = world.height(self.pos.x, self.pos.z);
+                }
             }
             EnemyKind::Drone => {
                 let g = world.height(self.pos.x, self.pos.z).max(world.water(self.pos.x, self.pos.z, time).map_or(f32::MIN, |w| w.height - 0.6));

@@ -16,8 +16,10 @@ use foreplay_fps::ballistics::{HitZone, SurfaceMaterial};
 use foreplay_gameplay::{Vehicle, VehicleEvent, WorldQuery, SIM_DT};
 
 /// What the reactions did this tick that the game must apply.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct ReactOut {
+    /// Explosion centres this tick (bodies nearby react physically).
+    pub blasts: Vec<Vec3>,
     /// Damage to the player on foot (explosions).
     pub player_damage: f32,
     /// Camera shake to add.
@@ -111,6 +113,7 @@ impl DriveReact {
         }
         for c in blasts {
             out.exploded = true;
+            out.blasts.push(c);
             causal.impulse(c + Vec3::Y * 0.6, 1.7, ImpulseKind::Explosion);
             for car in &mut garage.cars {
                 if car.pos.distance(c) > 0.5 {

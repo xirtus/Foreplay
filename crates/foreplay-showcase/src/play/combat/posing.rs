@@ -79,7 +79,38 @@ impl EnemyMeshes {
         }
     }
 
+    /// A limp raider from its ragdoll points (rigid parts between points).
+    fn raider_ragdoll(&self, r: &crate::play::ragdoll::Ragdoll, out: &mut Vec<DynDraw>) {
+        use crate::play::ragdoll::pt;
+        let p = r.points();
+        let seg = |from: Vec3, to: Vec3| Mat4::from_rotation_translation(Quat::from_rotation_arc(-Vec3::Y, (to - from).normalize_or(-Vec3::Y)), from);
+        let mid_sh = (p[pt::L_SH] + p[pt::R_SH]) * 0.5;
+        let pelvis = (p[pt::L_HIP] + p[pt::R_HIP]) * 0.5 + (p[pt::PELVIS] - (p[pt::L_HIP] + p[pt::R_HIP]) * 0.5) * 0.5;
+        let up = (mid_sh - pelvis).normalize_or(Vec3::Y);
+        let x = (p[pt::R_SH] - p[pt::L_SH] + p[pt::R_HIP] - p[pt::L_HIP]).reject_from(up).normalize_or(Vec3::X);
+        let z = x.cross(up);
+        let q = Quat::from_mat3(&bevy_math::Mat3::from_cols(x, up, z)).normalize();
+        // the torso part is authored with the shoulders 0.47 m above its origin
+        let span = (mid_sh - pelvis).length() / 0.47;
+        let torso = Mat4::from_rotation_translation(q, pelvis) * Mat4::from_scale(Vec3::new(1.0, span.clamp(0.8, 1.2), 1.0));
+        out.push(d(&self.torso, torso));
+        let neck = pelvis + up * 0.58;
+        let hq = Quat::from_rotation_arc(up, (p[pt::HEAD] + up * 0.06 - neck).normalize_or(up)) * q;
+        out.push(d(&self.head, Mat4::from_rotation_translation(hq, neck)));
+        for (a, b, m) in [(pt::L_SH, pt::L_EL, &self.upper_arm), (pt::L_EL, pt::L_HA, &self.forearm), (pt::R_SH, pt::R_EL, &self.upper_arm), (pt::R_EL, pt::R_HA, &self.forearm), (pt::L_HIP, pt::L_KN, &self.thigh), (pt::L_KN, pt::L_FT, &self.shin), (pt::R_HIP, pt::R_KN, &self.thigh), (pt::R_KN, pt::R_FT, &self.shin)] {
+            out.push(d(m, seg(p[a], p[b])));
+        }
+        // the rifle slips out of the hand and lies beside it
+        let along = (p[pt::R_HA] - p[pt::R_EL]).normalize_or(Vec3::Z);
+        let flat = Vec3::new(along.x, 0.0, along.z).normalize_or(Vec3::Z);
+        out.push(d(&self.rifle, Mat4::from_rotation_translation(Quat::from_rotation_arc(Vec3::Z, flat), p[pt::R_HA] + flat * 0.1)));
+    }
+
     fn raider(&self, e: &Enemy, out: &mut Vec<DynDraw>) {
+        if let Some(r) = &e.ragdoll {
+            self.raider_ragdoll(r, out);
+            return;
+        }
         let yaw_q = Quat::from_rotation_y(e.yaw);
         // death: topple about the feet away from the killing shot
         let (topple, sink) = match e.life {
@@ -96,8 +127,10 @@ impl EnemyMeshes {
         let ph = e.gait * std::f32::consts::TAU;
         let stagger = (e.stagger * 4.0).min(1.0);
         let bob = (ph * 2.0).cos().abs() * 0.04 * walk;
-        let hip = Vec3::new(0.0, 0.95 + bob, 0.0);
-        let torso_q = Quat::from_rotation_x(0.08 * walk - 0.35 * stagger) * Quat::from_rotation_y((ph).sin() * 0.12 * walk);
+        // ducked behind cover: knees bent, hips low, torso hunched
+        let duck = if e.ducked { 1.0 } else { 0.0 };
+        let hip = Vec3::new(0.0, 0.95 + bob - 0.36 * duck, 0.0);
+        let torso_q = Quat::from_rotation_x(0.08 * walk - 0.35 * stagger + 0.35 * duck - 0.6 * e.flinch.x) * Quat::from_rotation_z(0.5 * e.flinch.y) * Quat::from_rotation_y((ph).sin() * 0.12 * walk);
         let torso = root * Mat4::from_rotation_translation(torso_q, hip);
         out.push(d(&self.torso, torso));
         // the windup leans back, the swing whips forward
