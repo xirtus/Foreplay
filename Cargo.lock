@@ -1857,6 +1857,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-matsynth"
+version = "1.1.0"
+dependencies = [
+ "image",
+]
+
+[[package]]
 name = "foreplay-net"
 version = "1.1.0"
 dependencies = [

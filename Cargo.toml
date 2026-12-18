@@ -30,6 +30,7 @@ members = [
     "crates/foreplay-gameplay",
     "crates/foreplay-kit",
     "crates/foreplay-flora",
+    "crates/foreplay-matsynth",
 ]
 # Games made with `fpkit new` live in games/<name> as their own workspaces.
 exclude = ["games"]

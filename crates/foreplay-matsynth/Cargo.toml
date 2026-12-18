@@ -1,0 +1,16 @@
+[package]
+name = "foreplay-matsynth"
+description = "Matsynth: photoreal PBR materials grown by simulating how they form (bark, forest floor, rock), A/B-judged against photo scans"
+version.workspace = true
+edition.workspace = true
+license = "MPL-2.0"
+
+[dependencies]
+image = { workspace = true }
+
+[[bin]]
+name = "matsynth"
+path = "src/bin/matsynth.rs"
+
+[lints]
+workspace = true
