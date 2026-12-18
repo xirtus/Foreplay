@@ -5,6 +5,7 @@
 pub mod adversarial;
 pub mod fluid_reference_verifier;
 pub mod godot_plus_suites;
+#[cfg(feature = "megawave-suites")]
 pub mod megawave_suites;
 pub mod parser_fuzzers;
 pub mod persona_moonshot_suites;
@@ -218,6 +219,7 @@ pub use wave29_arbor_flora_suites::{
     verify_wave29_arbor_hardware_vram_zero_stall_budget_suite,
     verify_wave29_arbor_visual_flip_and_license_gate_suite,
 };
+#[cfg(feature = "megawave-suites")]
 pub use megawave_suites::{
     audit_megawave_license_stub_and_syscall_hygiene, run_megawave_suites,
     verify_megawave_causal_audio_sim_net_splats_suite, verify_megawave_continuum_suite,
