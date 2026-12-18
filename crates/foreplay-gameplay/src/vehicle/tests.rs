@@ -1,0 +1,180 @@
+use super::*;
+use crate::testworld::{Deck, SolidBox, TestWorld};
+
+fn drive(car: &mut Vehicle, w: &TestWorld, secs: f32, mut f: impl FnMut(&Vehicle) -> VehicleInput) -> Vec<VehicleEvent> {
+    let mut ev = Vec::new();
+    for _ in 0..(secs * 120.0) as usize {
+        let i = f(car);
+        car.step_120hz(&i, w);
+        ev.extend_from_slice(car.events());
+    }
+    ev
+}
+
+fn gas() -> VehicleInput {
+    VehicleInput { throttle: 1.0, ..Default::default() }
+}
+
+fn new_car(w: &TestWorld, a: VehicleArchetype) -> Vehicle {
+    let mut c = Vehicle::new(a, Vec3::ZERO, 0.0, w);
+    c.occupied = true;
+    c
+}
+
+#[test]
+fn settles_on_its_suspension() {
+    let w = TestWorld::flat();
+    for a in VehicleArchetype::ALL {
+        let mut car = new_car(&w, a);
+        let y0 = car.pos.y;
+        drive(&mut car, &w, 3.0, |_| VehicleInput::default());
+        assert!(car.vel.length() < 0.05, "{a:?} still moving {:?}", car.vel);
+        assert!((car.pos.y - y0).abs() < 0.12, "{a:?} ride height {} vs {}", car.pos.y, y0);
+        assert!(car.up().y > 0.999, "{a:?} level");
+        let sag = car.spec.mass_kg * G * 0.25 / car.spec.suspension_stiffness;
+        for wh in &car.wheels {
+            assert!(wh.contact && (wh.compression - sag).abs() < 0.03, "{a:?} compression {} sag {sag}", wh.compression);
+        }
+    }
+}
+
+#[test]
+fn accelerates_through_the_gears_and_brakes_straight() {
+    let w = TestWorld::flat();
+    let mut car = new_car(&w, VehicleArchetype::ApexGT);
+    let ev = drive(&mut car, &w, 9.0, |_| gas());
+    let v = car.forward_speed();
+    assert!(v > 30.0, "speed after 9 s {v}");
+    assert!(car.gear >= 3 || car.gear == 0, "gear {}", car.gear);
+    assert!(ev.iter().any(|e| matches!(e, VehicleEvent::GearShift { .. })));
+    // 100 -> 0 km/h-ish stop
+    while car.forward_speed() > 25.0 {
+        car.step_120hz(&VehicleInput::default(), &w);
+    }
+    let z0 = car.pos.z;
+    let x0 = car.pos.x;
+    drive(&mut car, &w, 5.0, |c| VehicleInput { brake: if c.forward_speed() > 0.3 { 1.0 } else { 0.0 }, ..Default::default() });
+    let dist = car.pos.z - z0;
+    assert!(car.forward_speed().abs() < 0.5);
+    assert!(dist > 18.0 && dist < 38.0, "braking distance from 25 m/s {dist}");
+    assert!((car.pos.x - x0).abs() < 0.5, "braked straight");
+}
+
+#[test]
+fn steers_right_and_handbrake_drifts() {
+    let w = TestWorld::flat();
+    let mut car = new_car(&w, VehicleArchetype::VanguardMuscle);
+    drive(&mut car, &w, 4.0, |c| VehicleInput { throttle: if c.forward_speed() < 15.0 { 1.0 } else { 0.2 }, ..Default::default() });
+    let yaw0 = car.yaw();
+    drive(&mut car, &w, 1.0, |_| VehicleInput { throttle: 0.3, steer: 1.0, ..Default::default() });
+    assert!(car.yaw() < yaw0 - 0.3, "turned right (yaw decreases): {yaw0} -> {}", car.yaw());
+    assert!(car.vel.x < -1.0, "heading towards -X {:?}", car.vel);
+    // handbrake turn at speed
+    drive(&mut car, &w, 3.0, |c| VehicleInput { throttle: if c.forward_speed() < 20.0 { 1.0 } else { 0.4 }, ..Default::default() });
+    let mut max_slip = 0.0f32;
+    let mut skid = 0.0f32;
+    drive(&mut car, &w, 1.2, |c| {
+        let v = c.vel;
+        let f = c.forward();
+        if v.length() > 3.0 {
+            max_slip = max_slip.max(f.angle_between(v));
+        }
+        skid = skid.max(c.wheels[2].skid);
+        VehicleInput { throttle: 0.5, steer: -1.0, handbrake: true, ..Default::default() }
+    });
+    assert!(max_slip > 0.25, "drift slip angle {max_slip}");
+    assert!(skid > 0.3, "tyre smoke {skid}");
+    assert!(car.up().y > 0.8, "stayed on its wheels");
+}
+
+#[test]
+fn climbs_a_slope_and_holds_parked_on_it() {
+    let w = TestWorld::with_ground(|_, z| 0.25 * z.max(0.0));
+    let mut car = new_car(&w, VehicleArchetype::Outlander4x4);
+    drive(&mut car, &w, 8.0, |_| gas());
+    assert!(car.pos.z > 40.0 && car.forward_speed() > 5.0, "{:?}", car.pos);
+    let p = car.pos;
+    car.occupied = false; // parked: handbrake + brake
+    drive(&mut car, &w, 4.0, |_| VehicleInput::default());
+    let p2 = car.pos;
+    drive(&mut car, &w, 3.0, |_| VehicleInput::default());
+    assert!(car.pos.distance(p2) < 0.1, "creeping {:?} -> {:?} (stopped from {p:?})", p2, car.pos);
+}
+
+#[test]
+fn crash_at_20_mps_crushes_detaches_hood_and_shatters_windshield() {
+    let mut w = TestWorld::flat();
+    w.boxes.push(SolidBox { min: Vec3::new(-10.0, 0.0, 30.0), max: Vec3::new(10.0, 6.0, 34.0) });
+    let mut car = new_car(&w, VehicleArchetype::ApexGT);
+    let ev = drive(&mut car, &w, 6.0, |c| VehicleInput { throttle: if c.forward_speed() < 20.0 && c.pos.z < 20.0 { 1.0 } else { 0.0 }, ..Default::default() });
+    let hit = ev.iter().find_map(|e| if let VehicleEvent::Impact { impulse, .. } = e { Some(*impulse) } else { None });
+    assert!(hit.is_some(), "no impact");
+    assert!(car.damage.detached(PartKind::Hood), "hood stayed on, zones {:?}", car.damage.zones);
+    assert!(car.damage.detached(PartKind::BumperFront));
+    assert_eq!(car.damage.glass[Pane::Windshield as usize], GlassState::Shattered);
+    assert!(ev.iter().any(|e| matches!(e, VehicleEvent::PartDetached { part: PartKind::Hood, .. })));
+    assert!(ev.iter().any(|e| matches!(e, VehicleEvent::GlassShattered { pane: Pane::Windshield, .. })));
+    assert!(car.pos.z < 30.0 - car.spec.half_extents[2] + 0.3, "went through the wall {:?}", car.pos);
+    assert!(car.forward_speed() < 3.0, "bounced off {}", car.forward_speed());
+    // the hood flew and came to rest on the ground
+    let hood = car.debris.iter().find(|d| d.body.part == PartKind::Hood).expect("hood debris");
+    assert!(hood.body.pos.y > -0.1 && hood.body.pos.y < 2.0, "hood at {:?}", hood.body.pos);
+    // body mesh is deformed and finite
+    let parts = car.render_parts();
+    assert!(parts.iter().all(|p| p.mesh.is_finite() && p.model.is_finite()));
+    assert!(parts.iter().any(|p| p.debris && p.id == PartId::Panel(PartKind::Hood)));
+    assert!(!parts.iter().any(|p| p.id == PartId::Glass(Pane::Windshield)));
+    let fresh = mesh::build_parts(&car.spec, &Damage::default());
+    let body_now = &parts.iter().find(|p| p.id == PartId::Body).unwrap().mesh;
+    let body_new = &fresh.iter().find(|p| p.0 == PartId::Body).unwrap().3;
+    assert!(body_now.bounds().1.z < body_new.bounds().1.z - 0.2, "nose crushed in {:?} vs {:?}, zones {:?}", body_now.bounds(), body_new.bounds(), car.damage.zones);
+}
+
+#[test]
+fn t_bone_at_20_mps_tears_off_a_door_and_breaks_side_glass() {
+    let w = TestWorld::flat();
+    let mut victim = Vehicle::new(VehicleArchetype::ApexGT, Vec3::new(0.0, 0.0, 30.0), std::f32::consts::FRAC_PI_2, &w);
+    let mut bullet = new_car(&w, VehicleArchetype::VanguardMuscle);
+    let mut ev_v = Vec::new();
+    for _ in 0..(6.0 * 120.0) as usize {
+        let sp = bullet.forward_speed();
+        bullet.step_120hz(&VehicleInput { throttle: if sp < 20.0 && bullet.pos.z < 22.0 { 1.0 } else { 0.0 }, ..Default::default() }, &w);
+        victim.step_120hz(&VehicleInput::default(), &w);
+        collide_cars(&mut bullet, &mut victim);
+        ev_v.extend_from_slice(victim.events());
+    }
+    // victim faces +X: its right side (-X local... facing +X, right is -Z) took the hit
+    let door = victim.damage.detached(PartKind::DoorRight) || victim.damage.detached(PartKind::DoorLeft);
+    assert!(door, "no door came off: zones {:?}", victim.damage.zones);
+    assert!(victim.damage.glass[Pane::Right as usize] != GlassState::Intact || victim.damage.glass[Pane::Left as usize] != GlassState::Intact);
+    assert!(victim.vel.length() > 0.0 || victim.pos.z > 30.5, "victim shoved");
+    assert!(bullet.damage.zones[1] > 0.2, "bullet front crushed {:?}", bullet.damage.zones);
+}
+
+#[test]
+fn drives_across_a_bridge_over_a_river() {
+    // a 6 m deep river channel crossed by a deck at y = 0
+    let mut w = TestWorld::with_ground(|_, z| if (20.0..40.0).contains(&z) { -6.0 } else { 0.0 });
+    w.decks.push(Deck { min: Vec2::new(-4.0, 18.0), max: Vec2::new(4.0, 42.0), y: 0.0 });
+    let mut car = new_car(&w, VehicleArchetype::ApexGT);
+    let mut min_y = f32::MAX;
+    drive(&mut car, &w, 8.0, |c| {
+        if (20.0..40.0).contains(&c.pos.z) {
+            min_y = min_y.min(c.pos.y);
+        }
+        VehicleInput { throttle: if c.forward_speed() < 12.0 { 1.0 } else { 0.0 }, steer: (c.pos.x * 0.5).clamp(-1.0, 1.0), ..Default::default() }
+    });
+    assert!(car.pos.z > 60.0, "crossed {:?}", car.pos);
+    assert!(min_y > 0.3, "stayed on the deck (min y {min_y})");
+}
+
+#[test]
+fn vehicle_is_deterministic() {
+    let go = || {
+        let w = TestWorld::with_ground(|x, z| 0.3 * (x * 0.05).sin() + 0.2 * (z * 0.07).cos());
+        let mut car = new_car(&w, VehicleArchetype::Outlander4x4);
+        drive(&mut car, &w, 6.0, |c| VehicleInput { throttle: 1.0, steer: (c.time * 0.8).sin(), handbrake: c.time > 4.0, ..Default::default() });
+        car.digest()
+    };
+    assert_eq!(go(), go());
+}

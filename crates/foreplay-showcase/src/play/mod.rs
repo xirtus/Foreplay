@@ -16,6 +16,7 @@
 pub mod app;
 pub mod game;
 pub mod hud;
+pub mod drive;
 pub mod world;
 
 use crate::mesh::Mesh;
