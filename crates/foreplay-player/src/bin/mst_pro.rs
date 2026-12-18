@@ -26,12 +26,20 @@ use std::time::Instant;
 use bevy_math::{Mat4, Quat, Vec2, Vec3, Vec4};
 use bytemuck::{Pod, Zeroable};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
+use foreplay_render::PerspectiveCamera3D;
+use foreplay_render::mst_ground_system::{
+    CausalNiagaraFieldGpu, GROUND_PBR_EVAL_WGSL, GroundDeformField, GroundFoliageScatterGpu,
+    GroundFoliageSpecies, GroundFoliageVertex, GroundPbrTextureSet, GroundPbrUniforms,
+    GroundScatterConfig, MAX_TRAMPLE_SPHERES, NaniteBatchingHelper, TorchEmitterAnchor,
+    generate_ground_scatter,
+};
 use foreplay_render::neptune::ocean::{
     IfftGridSize, IfftOceanConfig, IfftOceanGpu, solonenko_mobley_jerlov_1c_mu,
 };
 use foreplay_render::neptune::ocean_render::{
     InfiniteOceanCamera, InfiniteOceanConfig, InfiniteOceanRenderer,
 };
+use foreplay_render::pipeline::Frustum;
 use foreplay_sim::mst::building::PlacementQuery;
 use foreplay_sim::mst::farming::PlotSize;
 use foreplay_sim::mst::harvesting::{IsmInstanceKey, OreKind};
@@ -1851,7 +1859,7 @@ impl SceneArchive {
             }
         }
 
-        // Preload key extracted UE 5.9 buildable/survival meshes so live oxide-mst placements always use real .fpm art
+        // Preload key extracted UE 5.9 buildable/survival + AutoLandscape foliage/rock meshes
         for preload_name in [
             "SM_Wooden_Foundation",
             "SM_Wooden_Wall",
@@ -1862,6 +1870,11 @@ impl SceneArchive {
             "SM_Smelter",
             "SM_Workbench",
             "SM_Chest_Closed",
+            "SM_GrassPatch_B05",
+            "SM_GrassMedium_Debris",
+            "SM_Heather_Mesh_Clumps2",
+            "SM_SmallRocks_Cluster",
+            "SM_rock_moss_set_02_rock_moss_set_02_rock14_LandscapeGrass",
         ] {
             if let Some(&mid) = self.mesh_ids_by_name.get(preload_name) {
                 let _ = self.ensure_mesh_loaded(mid, None, Some(scene_dir));
@@ -3395,7 +3408,10 @@ impl MstProGame {
         }
 
         // Advance authoritative 60 Hz Oxide MST simulation + delta sync
-        self.server.tick_fixed();
+        // Keep Main Menu Cave preview healthy (never starve/dehydrate while inspecting the menu!)
+        if self.active_slot != MapSlot::MainMenuCave {
+            self.server.tick_fixed();
+        }
         self.sync_all_clients();
     }
 
@@ -4048,8 +4064,14 @@ struct MaterialUniforms {
 @group(0) @binding(1) var shadow_tex: texture_depth_2d;
 @group(0) @binding(2) var shadow_samp: sampler_comparison;
 @group(0) @binding(3) var<storage, read> local_lights: array<LocalLight>;
+@group(0) @binding(4) var<uniform> ground_u: GroundPbrUniforms;
+@group(0) @binding(5) var ground_albedo_arr: texture_2d_array<f32>;
+@group(0) @binding(6) var ground_norm_h_arr: texture_2d_array<f32>;
+@group(0) @binding(7) var ground_macro_tex: texture_2d<f32>;
+@group(0) @binding(8) var ground_deform_tex: texture_2d<f32>;
+@group(0) @binding(9) var ground_samp: sampler;
 
-@group(1) @binding(0) var<uniform> inst: InstUniform;
+@group(1) @binding(0) var<storage, read> instances: array<InstUniform>;
 
 @group(2) @binding(0) var albedo_tex: texture_2d<f32>;
 @group(2) @binding(1) var normal_tex: texture_2d<f32>;
@@ -4153,13 +4175,15 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4f {
 }
 
 @vertex
-fn vs_shadow(in: VertexIn) -> @builtin(position) vec4f {
+fn vs_shadow(in: VertexIn, @builtin(instance_index) inst_idx: u32) -> @builtin(position) vec4f {
+    let inst = instances[inst_idx];
     let wp = (inst.model * vec4f(in.pos, 1.0)).xyz;
     return u.light_view_proj * vec4f(wp, 1.0);
 }
 
 @vertex
-fn vs_world(in: VertexIn) -> VertexOut {
+fn vs_world(in: VertexIn, @builtin(instance_index) inst_idx: u32) -> VertexOut {
+    let inst = instances[inst_idx];
     let wp = (inst.model * vec4f(in.pos, 1.0)).xyz;
     let m3 = mat3x3f(inst.model[0].xyz, inst.model[1].xyz, inst.model[2].xyz);
     let det_sign = select(1.0, -1.0, determinant(m3) < 0.0);
@@ -4265,48 +4289,33 @@ fn fs_world(in: VertexOut, @builtin(front_facing) is_front: bool) -> @location(0
         N = safe_norm(T * nx + B * ny + N_geom * nz, N_geom);
     }
 
-    // Multi-layer triplanar PBR shading for `landscape_*.f32` terrain (sand, grass, rock, snow)
+    // Real 6-layer UE 5.9 AutoLandscape height-blended PBR + 8-step POM + GroundDeformField footprints/berms + wet cavern mode
     if (is_terrain) {
-        let P = in.world_pos;
-        let wy = u.sky_hor_water.w;
-        let detail = triplanar_fbm(P, N_geom, 0.35);
-        let macro_n = fbm2(P.xz * 0.045);
-        let slope = 1.0 - clamp(N_geom.y, 0.0, 1.0);
-
-        let sand_col = mix(vec3f(0.68, 0.59, 0.42), vec3f(0.48, 0.40, 0.28), detail);
-        let grass_col = mix(vec3f(0.11, 0.26, 0.09), vec3f(0.24, 0.38, 0.14), clamp(detail * 0.7 + macro_n * 0.5, 0.0, 1.0));
-        let strata = fbm2(vec2f(P.x + P.z, P.y * 2.8) * 0.24);
-        let rock_col = mix(vec3f(0.21, 0.21, 0.22), vec3f(0.42, 0.40, 0.38), strata);
-
-        let h_above_water = P.y - wy;
-        let sand_w = 1.0 - smoothstep(0.6, 2.8 + macro_n * 1.4, h_above_water);
-        let rock_w = smoothstep(0.22, 0.44, slope + (detail - 0.5) * 0.14);
-
-        var t_col = mix(grass_col, sand_col, sand_w);
-        t_col = mix(t_col, rock_col, rock_w);
-
-        // Wet shoreline darkening + specular sheen near water level
-        let wet_shore = 1.0 - smoothstep(-0.2, 0.85, h_above_water);
-        t_col *= mix(1.0, 0.62, wet_shore);
-
-        // Snow weather / high alpine ridge frosting (only outdoors above 48m, never inside caves!)
-        let is_snow = select(0.0, 1.0, u32(u.weather_meta.x + 0.5) == 4u);
-        let outdoors = select(1.0, 0.0, u.sky_zen_cave.w > 0.5);
-        let snow_w = clamp(
-            outdoors * (is_snow * smoothstep(0.45, 0.78, N_geom.y) + smoothstep(48.0, 58.0, P.y) * smoothstep(0.62, 0.88, N_geom.y)),
-            0.0,
-            1.0,
+        let gs = eval_ground_pbr(
+            in.world_pos,
+            N_geom,
+            u.eye_time.xyz,
+            ground_u,
+            ground_albedo_arr,
+            ground_norm_h_arr,
+            ground_macro_tex,
+            ground_deform_tex,
+            ground_samp,
         );
-        t_col = mix(t_col, vec3f(0.84, 0.89, 0.94), snow_w * 0.82);
-
-        // Triplanar micro-bump perturbation
-        let d_x = triplanar_fbm(P + vec3f(0.22, 0.0, 0.0), N_geom, 0.65) - detail;
-        let d_z = triplanar_fbm(P + vec3f(0.0, 0.0, 0.22), N_geom, 0.65) - detail;
-        N = safe_norm(N_geom + vec3f(-d_x, 0.0, -d_z) * 1.6, N_geom);
-        albedo = t_col;
-        rough = mix(mix(0.88, 0.68, rock_w), 0.22, wet_shore);
+        albedo = gs.albedo;
+        N = gs.normal;
+        rough = gs.roughness;
         metal = 0.02;
-        ao = mix(0.65, 1.0, detail);
+        ao = gs.ao;
+    } else if (!is_foliage && !is_unlit) {
+        // Subtle shoreline/cave-pool capillary wetness darkening on rocks & cliffs near water level
+        let wy = u.sky_hor_water.w;
+        let h_above = in.world_pos.y - wy;
+        let shore_wet = 1.0 - smoothstep(-0.25, 0.85, h_above);
+        if (shore_wet > 0.01) {
+            albedo *= mix(1.0, 0.58, shore_wet);
+            rough = mix(rough, min(rough, 0.24), shore_wet);
+        }
     }
 
     if (is_world_grid) {
@@ -4422,6 +4431,13 @@ fn fs_world(in: VertexOut, @builtin(front_facing) is_front: bool) -> @location(0
 const MST_CAVE_WATER_WGSL: &str = r#"
 const PI: f32 = 3.14159265359;
 
+struct LocalLight {
+    pos_rad: vec4f,
+    col_int: vec4f,
+    dir_spot: vec4f,
+    cone_falloff: vec4f,
+}
+
 struct CaveWaterUniforms {
     view_proj: mat4x4f,
     inv_view_proj: mat4x4f,
@@ -4439,6 +4455,7 @@ struct CaveWaterUniforms {
 @group(0) @binding(4) var refract_tex: texture_2d<f32>;
 @group(0) @binding(5) var refract_depth_tex: texture_depth_2d;
 @group(0) @binding(6) var screen_samp: sampler;
+@group(0) @binding(7) var<storage, read> local_lights: array<LocalLight>;
 
 struct WaterOut {
     @builtin(position) clip_pos: vec4f,
@@ -4446,62 +4463,174 @@ struct WaterOut {
     @location(1) uv: vec2f,
 }
 
+fn w_hash2(p: vec2f) -> vec2f {
+    let q = vec2f(dot(p, vec2f(127.1, 311.7)), dot(p, vec2f(269.5, 183.3)));
+    return fract(sin(q) * 43758.5453);
+}
+
+// Dual-layer animated Voronoi caustic network (Neptune crystal-clear seabed optics)
+fn neptune_caustic_layer(p: vec2f, t: f32) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    var md1 = 8.0;
+    var md2 = 8.0;
+    for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
+        for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
+            let g = vec2f(f32(dx), f32(dy));
+            let o = w_hash2(i + g);
+            let anim = 0.5 + 0.42 * sin(t * 1.45 + 6.2831 * o);
+            let r = g + anim - f;
+            let d = dot(r, r);
+            if (d < md1) {
+                md2 = md1;
+                md1 = d;
+            } else if (d < md2) {
+                md2 = d;
+            }
+        }
+    }
+    let edge = sqrt(md2) - sqrt(md1);
+    return pow(clamp(1.0 - smoothstep(0.0, 0.26, edge), 0.0, 1.0), 2.4);
+}
+
+fn eval_chromatic_caustics(bed_xz: vec2f, t: f32) -> vec3f {
+    let p0 = bed_xz * 0.72 + vec2f(t * 0.14, -t * 0.11);
+    let p1 = bed_xz * 1.18 + vec2f(-t * 0.19, t * 0.15);
+    let disp = vec2f(0.032, -0.024);
+    let r = neptune_caustic_layer(p0 + disp, t) * 0.65 + neptune_caustic_layer(p1 + disp, t * 1.1) * 0.55;
+    let g = neptune_caustic_layer(p0, t) * 0.65 + neptune_caustic_layer(p1, t * 1.1) * 0.55;
+    let b = neptune_caustic_layer(p0 - disp, t) * 0.65 + neptune_caustic_layer(p1 - disp, t * 1.1) * 0.55;
+    return vec3f(r, g, b);
+}
+
+// High-frequency Neptune capillary ripple gradient (gives poured-glass surface glint close up!)
+fn eval_capillary_slope(xz: vec2f, t: f32) -> vec2f {
+    let a1 = dot(xz, vec2f(2.4, 1.7)) - t * 2.6;
+    let a2 = dot(xz, vec2f(-1.9, 2.8)) + t * 2.2;
+    let a3 = dot(xz, vec2f(4.6, -3.7)) - t * 3.8;
+    let a4 = dot(xz, vec2f(-5.3, -4.1)) + t * 4.4;
+    let gx = cos(a1) * 0.022 - cos(a2) * 0.018 + cos(a3) * 0.014 - cos(a4) * 0.010;
+    let gz = cos(a1) * 0.016 + cos(a2) * 0.024 - cos(a3) * 0.012 - cos(a4) * 0.009;
+    return vec2f(gx, gz);
+}
+
 @vertex
 fn vs_cave_water(@location(0) grid_uv: vec2f) -> WaterOut {
     let half_ext = cw.water_bounds.z;
     let wx = cw.water_bounds.x + (grid_uv.x - 0.5) * 2.0 * half_ext;
     let wz = cw.water_bounds.y + (grid_uv.y - 0.5) * 2.0 * half_ext;
-    let patch_l = max(cw.screen_meta.w, 6.0);
+    let patch_l = max(abs(cw.screen_meta.w), 6.0);
+    let is_coastal = cw.screen_meta.w < 0.0;
     let disp = textureSampleLevel(ifft_disp_tex, ocean_samp, vec2f(wx, wz) / patch_l, 2, 0.0);
-    let wp = vec3f(wx + disp.x * 0.12, cw.water_bounds.w + disp.y * 0.10, wz + disp.z * 0.12);
+    let amp = select(0.08, 0.22, is_coastal);
+    let wp = vec3f(wx + disp.x * amp, cw.water_bounds.w + disp.y * amp, wz + disp.z * amp);
     return WaterOut(cw.view_proj * vec4f(wp, 1.0), wp, grid_uv);
 }
 
 @fragment
 fn fs_cave_water(in: WaterOut) -> @location(0) vec4f {
+    let is_coastal = cw.screen_meta.w < 0.0;
+    let t = cw.eye_time.w;
     let screen_uv = clamp(in.clip_pos.xy / max(cw.screen_meta.xy, vec2f(1.0)), vec2f(0.002), vec2f(0.998));
     let px = clamp(vec2i(in.clip_pos.xy), vec2i(0), max(vec2i(cw.screen_meta.xy) - vec2i(1), vec2i(0)));
     let scene_d = textureLoad(refract_depth_tex, px, 0);
+    // Pixel-exact occlusion against pre-ocean scene depth (rock/cliff/shore in front of water!)
+    if (in.clip_pos.z > scene_d) {
+        discard;
+    }
     let ndc = vec4f(screen_uv.x * 2.0 - 1.0, 1.0 - screen_uv.y * 2.0, scene_d, 1.0);
     let world_bed_h = cw.inv_view_proj * ndc;
     let bed_pos = world_bed_h.xyz / max(abs(world_bed_h.w), 1e-5);
     let depth_m = max(in.world_pos.y - bed_pos.y, 0.0);
-    if (depth_m <= 0.005) {
+    if (depth_m <= 0.004) {
+        discard;
+    }
+    // In outdoor coastal mode, smoothly hand off beyond 14m depth to Neptune InfiniteOceanRenderer
+    let deep_handoff = select(1.0, 1.0 - smoothstep(6.0, 14.5, depth_m), is_coastal);
+    if (deep_handoff <= 0.005) {
         discard;
     }
 
-    let patch_l = max(cw.screen_meta.w, 6.0);
-    let nf1 = textureSample(ifft_nf_tex, ocean_samp, in.world_pos.xz / patch_l, 2);
-    let nf0 = textureSample(ifft_nf_tex, ocean_samp, in.world_pos.xz / (patch_l * 2.7), 1);
-    let N = normalize(vec3f((nf1.x + nf0.x * 0.5) * 0.55, 1.0, (nf1.z + nf0.z * 0.5) * 0.55));
+    let patch_l = max(abs(cw.screen_meta.w), 6.0);
+    let nf2 = textureSample(ifft_nf_tex, ocean_samp, in.world_pos.xz / patch_l, 2);
+    let nf1 = textureSample(ifft_nf_tex, ocean_samp, in.world_pos.xz / (patch_l * 2.8), 1);
+    let cap = eval_capillary_slope(in.world_pos.xz, t);
+    let slope_scale = select(1.65, 2.15, is_coastal);
+    let N = normalize(vec3f(
+        (nf2.x + nf1.x * 0.55) * slope_scale + cap.x * 1.45,
+        1.0,
+        (nf2.z + nf1.z * 0.55) * slope_scale + cap.y * 1.45,
+    ));
     let V = normalize(cw.eye_time.xyz - in.world_pos);
     let L = normalize(cw.sun_dir_f0.xyz);
 
-    let refr_uv = clamp(screen_uv + N.xz * min(depth_m * 0.025, 0.03), vec2f(0.002), vec2f(0.998));
-    let behind = textureSampleLevel(refract_tex, screen_samp, refr_uv, 0.0).rgb;
+    // Dual-tap Snell refraction of real PBR rocky/sandy seabed (clamped to never leak dry above-water pixels!)
+    let refr_mag = min(depth_m * 0.026, 0.032);
+    let refr_uv = clamp(screen_uv + N.xz * refr_mag, vec2f(0.002), vec2f(0.998));
+    let refr_px = clamp(vec2i(refr_uv * cw.screen_meta.xy), vec2i(0), max(vec2i(cw.screen_meta.xy) - vec2i(1), vec2i(0)));
+    let refr_d = textureLoad(refract_depth_tex, refr_px, 0);
+    let safe_uv = select(screen_uv, refr_uv, refr_d >= in.clip_pos.z);
+    let behind = textureSampleLevel(refract_tex, screen_samp, safe_uv, 0.0).rgb;
 
-    // Beer-Lambert turquoise absorption & subsurface scatter
-    let sigma = vec3f(0.45, 0.14, 0.10);
+    // Animated chromatic RGB underwater caustics focused onto the refracted seabed!
+    let caustic_rgb = eval_chromatic_caustics(bed_pos.xz + N.xz * 0.40, t);
+    let caustic_depth = smoothstep(0.03, 0.28, depth_m) * exp(-depth_m * 0.22);
+    let caustic_boost = select(0.65, 1.85, is_coastal);
+    let lit_seabed = behind * (vec3f(1.0) + caustic_rgb * caustic_depth * caustic_boost * vec3f(0.92, 1.08, 1.24));
+
+    // Solonenko-Mobley Jerlov 1C Beer-Lambert crystal-clear turquoise absorption & backlit crest SSS
+    let sigma = select(vec3f(0.36, 0.11, 0.075), vec3f(0.42, 0.098, 0.062), is_coastal);
     let trans = exp(-sigma * depth_m);
-    let turq_scatter = vec3f(0.03, 0.28, 0.34) * (1.0 - trans) * cw.sun_rgb_sss.w;
-    let water_body = behind * trans + turq_scatter;
+    let deep_scatter = select(vec3f(0.014, 0.155, 0.215), vec3f(0.008, 0.195, 0.275), is_coastal);
+    let crest_sss = pow(clamp(dot(V, -L + N * 0.45), 0.0, 1.0), 3.0) * max(nf2.y, 0.0) * 0.55;
+    let water_body = lit_seabed * trans + (deep_scatter * cw.sun_rgb_sss.w + vec3f(0.03, 0.38, 0.36) * crest_sss) * (1.0 - trans);
 
-    // Schlick Fresnel + reflection + firelight/sun specular
+    // Physical Schlick Fresnel (IOR 1.333, F0 = 0.02) + rich cerulean sky/cavern reflection + crisp GGX sun glint
     let ndotv = max(dot(N, V), 0.01);
     let f0 = cw.sun_dir_f0.w;
     let fresnel = f0 + (1.0 - f0) * pow(clamp(1.0 - ndotv, 0.0, 1.0), 5.0);
-    let refl = vec3f(0.08, 0.14, 0.19) + vec3f(0.28, 0.14, 0.05) * (0.6 + 0.4 * sin(cw.eye_time.w * 6.5));
+    let R = reflect(-V, N);
+    let sky_up = clamp(R.y * 0.5 + 0.5, 0.0, 1.0);
+    let sky_refl = select(
+        mix(vec3f(0.04, 0.08, 0.12), vec3f(0.12, 0.24, 0.36), sky_up),
+        mix(vec3f(0.14, 0.34, 0.58), vec3f(0.05, 0.16, 0.42), sky_up),
+        is_coastal,
+    );
+
     let H = normalize(V + L);
-    let spec = pow(max(dot(N, H), 0.0), 96.0) * cw.sun_rgb_sss.rgb * 0.65;
+    let sun_spec = pow(max(dot(N, H), 0.0), 280.0) * cw.sun_rgb_sss.rgb * select(0.55, 1.95, is_coastal);
 
-    // Shore foam along shallow rock contact
-    let edge_rip = 0.55 + 0.45 * sin(in.world_pos.x * 2.1 + cw.eye_time.w * 2.0) * cos(in.world_pos.z * 1.9 - cw.eye_time.w * 1.7);
-    let foam_band = (1.0 - smoothstep(0.015, 0.13, depth_m)) * clamp(0.45 + 0.55 * nf1.w * edge_rip, 0.0, 1.0);
-    var col = mix(water_body, refl, clamp(fresnel, 0.0, 0.85)) + spec;
-    col = mix(col, vec3f(0.72, 0.82, 0.86), clamp(foam_band * 0.48, 0.0, 0.65));
+    // Real dancing campfire & torch specular glints from live scene local_lights!
+    var fire_glint = vec3f(0.0);
+    let nlights = u32(clamp(cw.screen_meta.z, 0.0, 32.0));
+    for (var li: u32 = 0u; li < nlights; li = li + 1u) {
+        let lt = local_lights[li];
+        let rad = max(lt.pos_rad.w, 1.0);
+        let lvec = lt.pos_rad.xyz - in.world_pos;
+        let d2 = dot(lvec, lvec);
+        if (d2 >= rad * rad) {
+            continue;
+        }
+        let d = sqrt(max(d2, 1e-5));
+        let ld = lvec / d;
+        let atten = pow(clamp(1.0 - d / rad, 0.0, 1.0), 1.5) / (1.0 + 0.06 * d2);
+        let lh = normalize(ld + V);
+        let flk = 1.0 + 0.16 * lt.cone_falloff.w * sin(t * 7.8 + f32(li) * 2.1);
+        let spec_sharp = pow(max(dot(N, lh), 0.0), 160.0) * 2.8 + pow(max(dot(N, lh), 0.0), 18.0) * 0.22;
+        fire_glint += lt.col_int.rgb * (lt.col_int.w * flk * atten * spec_sharp);
+    }
 
-    let edge_fade = smoothstep(0.008, 0.08, depth_m);
-    return vec4f(col, clamp(edge_fade * 0.96, 0.0, 1.0));
+    // Razor-thin lacy rock-contact & shoreline surf meniscus foam (never a solid white blanket!)
+    let foam_noise = 0.5 + 0.5 * sin(in.world_pos.x * 4.3 + t * 2.1) * cos(in.world_pos.z * 3.9 - t * 1.8);
+    let surf_line = pow(0.5 + 0.5 * sin(depth_m * 16.0 - t * 2.6 + foam_noise * 2.5), 3.0);
+    let foam_band = (1.0 - smoothstep(0.01, select(0.11, 0.16, is_coastal), depth_m))
+        * clamp(0.25 + 0.75 * foam_noise * surf_line, 0.0, 1.0);
+    var col = mix(water_body, sky_refl, clamp(fresnel * 0.72, 0.0, 0.74)) + sun_spec + fire_glint;
+    let foam_col = select(vec3f(0.76, 0.86, 0.90), vec3f(0.88, 0.95, 0.98), is_coastal);
+    col = mix(col, foam_col, clamp(foam_band * select(0.38, 0.42, is_coastal), 0.0, 0.52));
+
+    let edge_fade = smoothstep(0.004, 0.055, depth_m);
+    return vec4f(col, clamp(edge_fade * deep_handoff, 0.0, 1.0));
 }
 "#;
 
@@ -4630,15 +4759,27 @@ struct MstProRenderer {
 
     frame_buf: wgpu::Buffer,
     local_lights_buf: wgpu::Buffer,
+    ground_u_buf: wgpu::Buffer,
+    ground_pbr: GroundPbrTextureSet,
+    ground_deform: GroundDeformField,
     shadow_frame_bg: wgpu::BindGroup,
     frame_bg: wgpu::BindGroup,
 
     inst_bgl: wgpu::BindGroupLayout,
     inst_buf: wgpu::Buffer,
     inst_bg: wgpu::BindGroup,
-    inst_stride: usize,
     inst_cap: usize,
-    inst_staging: Vec<u8>,
+    inst_staging: Vec<InstUniform>,
+
+    // GPU Indirect Ground Foliage, 4D Gaussian Causal Field + Niagara, and Nanite Batching
+    ground_foliage: Option<GroundFoliageScatterGpu>,
+    foliage_built_slot: Option<MapSlot>,
+    causal_niagara: CausalNiagaraFieldGpu,
+    nanite_helper: NaniteBatchingHelper,
+    nanite_mega_meshes: HashSet<u32>,
+    last_player_foot_pos: Vec3,
+    last_mate_foot_pos: [Vec3; 3],
+    last_batch_count: usize,
 
     mat_bgl: wgpu::BindGroupLayout,
     mat_sampler: wgpu::Sampler,
@@ -4706,22 +4847,35 @@ impl MstProRenderer {
         surface_format: wgpu::TextureFormat,
         width: u32,
         height: u32,
+        scene_dir: Option<&Path>,
     ) -> Result<Self, String> {
         let width = width.max(1);
         let height = height.max(1);
 
+        let world_wgsl_full = format!("{GROUND_PBR_EVAL_WGSL}\n{MST_WORLD_WGSL}");
         let world_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("MST Pro World WGSL"),
-            source: wgpu::ShaderSource::Wgsl(MST_WORLD_WGSL.into()),
+            label: Some("MST Pro World + GroundPBR WGSL"),
+            source: wgpu::ShaderSource::Wgsl(world_wgsl_full.into()),
         });
         let cw_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("MST Pro Cave Water WGSL"),
+            label: Some("MST Pro Neptune Optical Water WGSL"),
             source: wgpu::ShaderSource::Wgsl(MST_CAVE_WATER_WGSL.into()),
         });
         let grade_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("MST Pro ACES Grade WGSL"),
             source: wgpu::ShaderSource::Wgsl(MST_ACES_GRADE_WGSL.into()),
         });
+
+        let ground_pbr = GroundPbrTextureSet::load_from_scene_dir(device, queue, scene_dir);
+        let ground_deform = GroundDeformField::new(device, queue, [-64.0, -64.0], [128.0, 128.0]);
+        let ground_u_init = GroundPbrUniforms::from_deform(&ground_deform, 0.6, 54.0, false, 0.15);
+        let ground_u_buf = device.create_buffer_init(&BufferInitDescriptor {
+            label: Some("MST Ground PBR Uniforms"),
+            contents: bytemuck::bytes_of(&ground_u_init),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let causal_niagara = CausalNiagaraFieldGpu::new(device, scene_dir, 4_096);
+        let nanite_helper = NaniteBatchingHelper::new();
 
         let shadow_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("MST Pro ShadowMap 2048"),
@@ -4801,6 +4955,62 @@ impl MstProRenderer {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: NonZeroU64::new(std::mem::size_of::<GroundPbrUniforms>() as u64),
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 8,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 9,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
         });
 
@@ -4844,26 +5054,48 @@ impl MstProRenderer {
                     binding: 3,
                     resource: local_lights_buf.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: ground_u_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(ground_pbr.albedo_array_view()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(ground_pbr.normal_height_array_view()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(ground_pbr.macro_mask_view()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(ground_deform.view()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: wgpu::BindingResource::Sampler(ground_pbr.sampler()),
+                },
             ],
         });
 
         let inst_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("MST Inst BGL"),
+            label: Some("MST Inst Storage BGL"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
                 visibility: wgpu::ShaderStages::VERTEX,
                 ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: true,
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
                     min_binding_size: NonZeroU64::new(std::mem::size_of::<InstUniform>() as u64),
                 },
                 count: None,
             }],
         });
-        let align = (device.limits().min_uniform_buffer_offset_alignment as usize).max(256);
-        let inst_stride = std::mem::size_of::<InstUniform>().div_ceil(align) * align;
-        let inst_cap = 512usize;
-        let (inst_buf, inst_bg) = create_dyn_inst_buf(device, &inst_bgl, inst_cap, inst_stride);
+        let inst_cap = 2048usize;
+        let (inst_buf, inst_bg) = create_inst_storage_buf(device, &inst_bgl, inst_cap);
 
         let tex_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
             binding,
@@ -5131,6 +5363,16 @@ impl MstProRenderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: NonZeroU64::new(std::mem::size_of::<LocalLightGpu>() as u64),
+                    },
+                    count: None,
+                },
             ],
         });
         let cw_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -5173,7 +5415,9 @@ impl MstProRenderer {
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
                 depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                // Exact occlusion against pre-ocean scene depth is tested in fs_cave_water via refract_depth_tex
+                // so coastal crystal-clear refraction & caustics cleanly overlay InfiniteOceanRenderer without z-clipping!
+                depth_compare: Some(wgpu::CompareFunction::Always),
                 stencil: Default::default(),
                 bias: Default::default(),
             }),
@@ -5217,6 +5461,7 @@ impl MstProRenderer {
             &refract_view,
             &refract_depth_view,
             &cave_water_samp,
+            &local_lights_buf,
         );
 
         let grade_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -5299,14 +5544,24 @@ impl MstProRenderer {
             grade_pipe,
             frame_buf,
             local_lights_buf,
+            ground_u_buf,
+            ground_pbr,
+            ground_deform,
             shadow_frame_bg,
             frame_bg,
             inst_bgl,
             inst_buf,
             inst_bg,
-            inst_stride,
             inst_cap,
-            inst_staging: Vec::new(),
+            inst_staging: Vec::with_capacity(2048),
+            ground_foliage: None,
+            foliage_built_slot: None,
+            causal_niagara,
+            nanite_helper,
+            nanite_mega_meshes: HashSet::new(),
+            last_player_foot_pos: Vec3::splat(f32::NAN),
+            last_mate_foot_pos: [Vec3::splat(f32::NAN); 3],
+            last_batch_count: 0,
             mat_bgl,
             mat_sampler,
             white_tex,
@@ -5371,6 +5626,7 @@ impl MstProRenderer {
             &refract_view,
             &refract_depth_view,
             &self.cave_water_samp,
+            &self.local_lights_buf,
         );
         self.hdr_tex = hdr_tex;
         self.hdr_view = hdr_view;
@@ -5391,6 +5647,8 @@ impl MstProRenderer {
         if self.uploaded_map_slot != Some(game.active_slot) {
             self.uploaded_map_slot = Some(game.active_slot);
             self.coastal_baked_slot = None;
+            self.foliage_built_slot = None;
+            self.last_player_foot_pos = Vec3::splat(f32::NAN);
         }
 
         let scene = game.current_scene();
@@ -5436,6 +5694,19 @@ impl MstProRenderer {
             {
                 let gpu = upload_mesh_to_gpu(device, parsed, *mid, &game.archive.materials);
                 self.mesh_gpu.insert(*mid, gpu);
+                let tri_count = parsed.indices.len() / 3;
+                if self.nanite_helper.is_mega_mesh(tri_count)
+                    && tri_count <= 90_000
+                    && self.nanite_mega_meshes.insert(*mid)
+                {
+                    let _ = self.nanite_helper.build_mega_mesh_dag(
+                        format!("mesh_{mid}"),
+                        &parsed.positions,
+                        &parsed.normals,
+                        &parsed.uvs,
+                        &parsed.indices,
+                    );
+                }
             }
             if let Some(m) = self.mesh_gpu.get(mid) {
                 for sub in &m.submeshes {
@@ -5536,6 +5807,84 @@ impl MstProRenderer {
                 );
                 self.mat_cache.insert(mat_id, gpu_mat);
             }
+        }
+
+        // Build GPU Indirect Ground Foliage & Pebble Scatter (`GroundFoliageScatterGpu`) per map
+        if self.foliage_built_slot != Some(game.active_slot) {
+            self.foliage_built_slot = Some(game.active_slot);
+            self.ground_foliage = None;
+            if let Some(ref lf) = scene.landscape {
+                let wy = scene.water_level_y.unwrap_or(-100.0);
+                let cfg = if scene.is_cave {
+                    GroundScatterConfig::cave_preset(
+                        [lf.x_min + 2.0, lf.z_min + 2.0],
+                        [lf.x_max - 2.0, lf.z_max - 2.0],
+                        wy,
+                        8_500,
+                    )
+                } else {
+                    GroundScatterConfig {
+                        bounds_min_xz: [lf.x_min.max(-170.0), lf.z_min.max(-140.0)],
+                        bounds_max_xz: [lf.x_max.min(180.0), lf.z_max.min(220.0)],
+                        water_level_y: wy,
+                        is_cave: false,
+                        target_count: 52_000,
+                        max_slope_cos: 0.70,
+                        ..GroundScatterConfig::default()
+                    }
+                };
+                let scatter = generate_ground_scatter(&cfg, |x, z| {
+                    let h = lf.sample_height(x, z);
+                    let hx = lf.sample_height(x + 0.6, z) - lf.sample_height(x - 0.6, z);
+                    let hz = lf.sample_height(x, z + 0.6) - lf.sample_height(x, z - 0.6);
+                    let n = Vec3::new(-hx, 1.2, -hz).normalize_or(Vec3::Y);
+                    (h, n)
+                });
+                if let Ok(mut gf) = GroundFoliageScatterGpu::new(device, &scatter) {
+                    // Upload solid 3D UE 5.9 `SM_SmallRocks_Cluster` for PebbleCluster (keep tapered 3D multi-blade
+                    // grass tufts, arched fern fronds & wildflowers for alpha-free crisp 3D blades!)
+                    let pebble_mesh = ["SM_SmallRocks_Cluster", "SM_rock_moss_set_02_rock_moss_set_02_rock14_LandscapeGrass"]
+                        .iter()
+                        .find_map(|nm| {
+                            game.archive
+                                .mesh_ids_by_name
+                                .get(*nm)
+                                .and_then(|id| game.archive.mesh_cache.get(id))
+                        });
+                    if let Some(parsed) = pebble_mesh
+                        && parsed.indices.len() >= 3
+                        && parsed.indices.len() <= 28_000
+                    {
+                        let min_y = parsed.aabb_min.y;
+                        let scale_norm = 0.45_f32;
+                        let verts: Vec<GroundFoliageVertex> = (0..parsed.positions.len())
+                            .map(|vi| {
+                                let p = parsed.positions[vi];
+                                let n = parsed.normals.get(vi).copied().unwrap_or([0.0, 1.0, 0.0]);
+                                let uv = parsed.uvs.get(vi).copied().unwrap_or([0.0, 0.0]);
+                                GroundFoliageVertex {
+                                    pos: [p[0] * scale_norm, (p[1] - min_y) * scale_norm, p[2] * scale_norm],
+                                    normal: n,
+                                    uv,
+                                }
+                            })
+                            .collect();
+                        gf.upload_species_mesh(device, queue, GroundFoliageSpecies::PebbleCluster, &verts, &parsed.indices);
+                    }
+                    self.ground_foliage = Some(gf);
+                }
+            }
+            // Anchor NS_2DGasTorch 4D Gaussian causal emitters to warm scene lights
+            let mut anchors: Vec<TorchEmitterAnchor> = scene
+                .lights
+                .iter()
+                .filter(|l| l.flicker > 0.25 || l.color[0] > l.color[2] * 1.4)
+                .map(|l| TorchEmitterAnchor::new(l.pos + Vec3::new(0.0, 0.25, 0.0), l.intensity.clamp(1.0, 8.0), 0.55))
+                .collect();
+            if scene.slot == MapSlot::MainMenuCave && anchors.is_empty() {
+                anchors.push(TorchEmitterAnchor::new(Vec3::new(21.15, -18.85, 0.50), 5.0, 0.55));
+            }
+            self.causal_niagara.set_torch_anchors(&anchors);
         }
 
         // Bake coastal shore foam texture from island terrain around water_level_y
@@ -5665,7 +6014,74 @@ impl MstProRenderer {
             WeatherKind::Snow => 4.0,
             WeatherKind::Fog => 5.0,
         };
-        let wetness = if weather_kind.causes_wetness() { 0.85 } else { 0.0 };
+        let wetness: f32 = if weather_kind.causes_wetness() { 0.85 } else { 0.0 };
+        let snow_rate = if weather_kind == WeatherKind::Snow && !scene.is_cave { 0.015 } else { 0.0 };
+
+        // Update Deformable Causal Ground Field (`GroundDeformField`) with live player & teammate footsteps
+        let player_feet = game.eye_pos - Vec3::new(0.0, 1.65, 0.0);
+        self.ground_deform.recenter_if_needed([player_feet.x, player_feet.z], 24.0);
+        if !self.last_player_foot_pos.is_finite()
+            || player_feet.distance_squared(self.last_player_foot_pos) > 0.65 * 0.65
+        {
+            let v_xz = if self.last_player_foot_pos.is_finite() {
+                [
+                    (player_feet.x - self.last_player_foot_pos.x) * 4.0,
+                    (player_feet.z - self.last_player_foot_pos.z) * 4.0,
+                ]
+            } else {
+                [0.0, 0.0]
+            };
+            self.ground_deform.stamp_footprint(
+                player_feet.x,
+                player_feet.z,
+                0.38,
+                0.085,
+                v_xz,
+                scene.is_cave || wetness > 0.3 || weather_kind == WeatherKind::Snow,
+            );
+            if self.last_player_foot_pos.is_finite() {
+                self.causal_niagara.emit_footstep_burst(
+                    player_feet + Vec3::new(0.0, 0.08, 0.0),
+                    Vec3::new(v_xz[0] * 0.2, 0.2, v_xz[1] * 0.2),
+                    weather_kind == WeatherKind::Snow && !scene.is_cave,
+                    scene.is_cave || wetness > 0.3,
+                );
+            }
+            self.last_player_foot_pos = player_feet;
+        }
+        if !scene.is_cave {
+            for (idx, mate) in game.teammates.iter().take(3).enumerate() {
+                let prev = self.last_mate_foot_pos[idx];
+                if !prev.is_finite() || mate.pos.distance_squared(prev) > 0.8 * 0.8 {
+                    let v_xz = if prev.is_finite() {
+                        [(mate.pos.x - prev.x) * 3.0, (mate.pos.z - prev.z) * 3.0]
+                    } else {
+                        [0.0, 0.0]
+                    };
+                    self.ground_deform.stamp_footprint(
+                        mate.pos.x,
+                        mate.pos.z,
+                        0.36,
+                        0.075,
+                        v_xz,
+                        wetness > 0.3 || weather_kind == WeatherKind::Snow,
+                    );
+                    self.last_mate_foot_pos[idx] = mate.pos;
+                }
+            }
+        }
+        self.ground_deform.step_recovery(FIXED_SIM_DT, wetness.max(if scene.is_cave { 0.45 } else { 0.12 }), snow_rate);
+        self.ground_deform.upload_if_dirty(queue);
+
+        let ground_u = GroundPbrUniforms::from_deform(
+            &self.ground_deform,
+            scene.water_level_y.unwrap_or(-100.0),
+            if weather_kind == WeatherKind::Snow { 6.0 } else { 54.0 },
+            scene.is_cave,
+            wetness.max(if scene.is_cave { 0.48 } else { 0.10 }),
+        );
+        queue.write_buffer(&self.ground_u_buf, 0, bytemuck::bytes_of(&ground_u));
+
         let frame_u = FrameUniforms {
             view_proj: view_proj.to_cols_array_2d(),
             inv_view_proj: view_proj.inverse().to_cols_array_2d(),
@@ -5952,21 +6368,82 @@ impl MstProRenderer {
             }
         }
 
+        // Sort & batch draws by (mesh_id, material_overrides) using NaniteBatchingHelper for hardware GPU instancing!
+        let draw_vec = std::mem::take(&mut self.draws);
+        let batch_plan = NaniteBatchingHelper::sort_and_batch_instances(draw_vec, |d| {
+            let mut h = 0xcbf2_9ce4_8422_2325_u64;
+            if let Some(ov) = &d.material_overrides {
+                for &id in ov.iter() {
+                    h ^= u64::from(id);
+                    h = h.wrapping_mul(0x0000_0100_0000_01B3);
+                }
+            }
+            (d.mesh_id, h)
+        });
+        self.draws = batch_plan.sorted_instances;
+        let inst_batches = batch_plan.batches;
+        self.last_batch_count = inst_batches.len();
+
         if self.draws.len() > self.inst_cap {
             self.inst_cap = self.draws.len().next_power_of_two();
-            let (buf, bg) = create_dyn_inst_buf(device, &self.inst_bgl, self.inst_cap, self.inst_stride);
+            let (buf, bg) = create_inst_storage_buf(device, &self.inst_bgl, self.inst_cap);
             self.inst_buf = buf;
             self.inst_bg = bg;
         }
         if !self.draws.is_empty() {
-            let total = self.draws.len() * self.inst_stride;
-            self.inst_staging.resize(total, 0);
-            for (i, d) in self.draws.iter().enumerate() {
-                let off = i * self.inst_stride;
-                let bytes = bytemuck::bytes_of(&d.uniform);
-                self.inst_staging[off..off + bytes.len()].copy_from_slice(bytes);
+            self.inst_staging.clear();
+            self.inst_staging.extend(self.draws.iter().map(|d| d.uniform));
+            queue.write_buffer(&self.inst_buf, 0, bytemuck::cast_slice(&self.inst_staging));
+        }
+
+        // Update GPU Indirect Ground Foliage trample spheres & wind uniforms
+        let wind_vec = match weather_kind {
+            WeatherKind::Storm => Vec3::new(11.5, 0.0, 5.5),
+            WeatherKind::Rain => Vec3::new(6.8, 0.0, 3.2),
+            _ => Vec3::new(3.4, 0.0, 1.8),
+        };
+        if let Some(ref mut gf) = self.ground_foliage {
+            let mut trample = [[0.0_f32; 4]; MAX_TRAMPLE_SPHERES];
+            trample[0] = [player_feet.x, player_feet.y, player_feet.z, 1.35];
+            if !scene.is_cave {
+                for (i, mate) in game.teammates.iter().take(3).enumerate() {
+                    trample[i + 1] = [mate.pos.x, mate.pos.y, mate.pos.z, 1.15];
+                }
             }
-            queue.write_buffer(&self.inst_buf, 0, &self.inst_staging[..total]);
+            gf.set_trample_spheres(trample);
+            gf.update_frame_uniforms(
+                queue,
+                view_proj,
+                game.eye_pos,
+                wind_vec,
+                game.sim_time_s,
+                sun_dir,
+                [sun_col[0] * 0.42, sun_col[1] * 0.42, sun_col[2] * 0.42],
+                if scene.is_cave { 0.34 } else { 0.42 },
+                scene.is_cave,
+            );
+        }
+
+        // Tick 4D Gaussian Causal Field + Niagara GPU emitters (torch smoke/embers, sunlit motes, footsteps)
+        {
+            let mut anchors: Vec<TorchEmitterAnchor> = active_lights
+                .iter()
+                .take(n_lights)
+                .filter(|l| l.flicker > 0.25 || l.color[0] > l.color[2] * 1.45)
+                .map(|l| TorchEmitterAnchor::new(l.pos + Vec3::new(0.0, 0.22, 0.0), l.intensity.clamp(1.2, 8.0), 0.5))
+                .collect();
+            if scene.slot == MapSlot::MainMenuCave && anchors.is_empty() {
+                anchors.push(TorchEmitterAnchor::new(Vec3::new(21.15, -18.85, 0.50), 5.0, 0.55));
+            }
+            self.causal_niagara.set_torch_anchors(&anchors);
+            self.causal_niagara.field_uniforms_mut().wind_dir_gust = [
+                wind_vec.x,
+                wind_vec.y,
+                wind_vec.z,
+                wind_vec.length() * 0.35,
+            ];
+            self.causal_niagara
+                .tick_emitters(FIXED_SIM_DT, game.eye_pos, scene.is_cave);
         }
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -5979,7 +6456,35 @@ impl MstProRenderer {
                 .encode_step(&mut encoder, queue, game.sim_time_s, FIXED_SIM_DT);
         }
 
-        // 1. Directional Shadow Map Pass (2048x2048 Depth32Float)
+        // 0b. GPU Compute Foliage Frustum/Distance/LOD Culling (`gpu_foliage_cull`)
+        if let Some(ref gf) = self.ground_foliage {
+            let frustum = Frustum::from_view_projection(&view_proj);
+            let lods = if scene.is_cave {
+                [18.0, 36.0, 55.0]
+            } else {
+                [42.0, 95.0, 145.0]
+            };
+            gf.encode_cull(queue, &mut encoder, &frustum, game.eye_pos, wind_vec, game.sim_time_s, lods);
+        }
+
+        // 0c. 4D Gaussian Causal Field Advection, EWA Projection & GPU Bitonic Sort (`gaussian_causal_splats`)
+        {
+            let mut cam3d = PerspectiveCamera3D::new(game.eye_pos, 62.0, aspect);
+            cam3d.near = 0.12;
+            cam3d.far = 1600.0;
+            cam3d.look_at(game.eye_pos + fwd, up);
+            self.causal_niagara.encode_gpu_step(
+                queue,
+                &mut encoder,
+                &cam3d,
+                self.width,
+                self.height,
+                FIXED_SIM_DT,
+                game.sim_time_s,
+            );
+        }
+
+        // 1. Directional Shadow Map Pass (2048x2048 Depth32Float, hardware GPU instanced!)
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("MST Shadow Pass"),
@@ -5996,24 +6501,27 @@ impl MstProRenderer {
             });
             pass.set_pipeline(&self.shadow_pipe);
             pass.set_bind_group(0, &self.shadow_frame_bg, &[]);
-            for (i, d) in self.draws.iter().enumerate() {
-                if !d.cast_shadow {
-                    continue;
-                }
-                let Some(mesh) = self.mesh_gpu.get(&d.mesh_id) else {
-                    continue;
-                };
-                let off = (i * self.inst_stride) as u32;
-                pass.set_bind_group(1, &self.inst_bg, &[off]);
-                pass.set_vertex_buffer(0, mesh.vb.slice(..));
-                pass.set_index_buffer(mesh.ib.slice(..), wgpu::IndexFormat::Uint32);
-                for sub in &mesh.submeshes {
-                    pass.draw_indexed(sub.index_start..sub.index_start + sub.index_count, 0, 0..1);
+            pass.set_bind_group(1, &self.inst_bg, &[]);
+            if !scene.is_cave {
+                for batch in &inst_batches {
+                    let first = batch.first_instance as usize;
+                    if !self.draws[first].cast_shadow {
+                        continue;
+                    }
+                    let Some(mesh) = self.mesh_gpu.get(&batch.key.mesh_id) else {
+                        continue;
+                    };
+                    pass.set_vertex_buffer(0, mesh.vb.slice(..));
+                    pass.set_index_buffer(mesh.ib.slice(..), wgpu::IndexFormat::Uint32);
+                    let range = batch.first_instance..(batch.first_instance + batch.instance_count);
+                    for sub in &mesh.submeshes {
+                        pass.draw_indexed(sub.index_start..sub.index_start + sub.index_count, 0, range.clone());
+                    }
                 }
             }
         }
 
-        // 2. HDR Sky + World PBR + Multi-Layer Triplanar Terrain Pass
+        // 2. HDR Sky + Hardware-Instanced World PBR + 6-Layer UE 5.9 AutoLandscape Terrain + GPU Indirect Ground Foliage Pass
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("MST HDR Scene Pass"),
@@ -6042,23 +6550,46 @@ impl MstProRenderer {
 
             pass.set_pipeline(&self.world_pipe);
             pass.set_bind_group(0, &self.frame_bg, &[]);
-            for (i, d) in self.draws.iter().enumerate() {
-                let Some(mesh) = self.mesh_gpu.get(&d.mesh_id) else {
+            pass.set_bind_group(1, &self.inst_bg, &[]);
+            for batch in &inst_batches {
+                let Some(mesh) = self.mesh_gpu.get(&batch.key.mesh_id) else {
                     continue;
                 };
-                let off = (i * self.inst_stride) as u32;
-                pass.set_bind_group(1, &self.inst_bg, &[off]);
+                let overrides = self.draws[batch.first_instance as usize].material_overrides.as_deref();
+                let range = batch.first_instance..(batch.first_instance + batch.instance_count);
                 pass.set_vertex_buffer(0, mesh.vb.slice(..));
                 pass.set_index_buffer(mesh.ib.slice(..), wgpu::IndexFormat::Uint32);
                 for sub in &mesh.submeshes {
-                    let mat = self.resolve_mat(sub, d.material_overrides.as_deref());
+                    let mat = self.resolve_mat(sub, overrides);
                     pass.set_bind_group(2, mat.bg.as_ref(), &[]);
-                    pass.draw_indexed(sub.index_start..sub.index_start + sub.index_count, 0, 0..1);
+                    pass.draw_indexed(sub.index_start..sub.index_start + sub.index_count, 0, range.clone());
                 }
+            }
+
+            // Draw GPU-culled indirect grass, wildflowers, forest debris & ground pebbles directly into HDR + Depth!
+            if let Some(ref gf) = self.ground_foliage {
+                gf.draw_into_hdr_pass(&mut pass);
             }
         }
 
-        // 3. Neptune v0.2.0 Real-Time Ocean / Cave Pool Water Pass
+        // Snapshot scene HDR color & depth for Neptune water refraction + depth-aware 4D Gaussian causal splats
+        let tex_size = wgpu::Extent3d {
+            width: self.width,
+            height: self.height,
+            depth_or_array_layers: 1,
+        };
+        encoder.copy_texture_to_texture(
+            self.hdr_tex.as_image_copy(),
+            self.refract_tex.as_image_copy(),
+            tex_size,
+        );
+        encoder.copy_texture_to_texture(
+            self.depth_tex.as_image_copy(),
+            self.refract_depth_tex.as_image_copy(),
+            tex_size,
+        );
+
+        // 3. Neptune v0.2.0 Real-Time Ocean + Crystal-Clear Coastal/Cave Optical Refraction & RGB Caustics
         if let Some(wy) = scene.water_level_y {
             if !scene.is_cave {
                 let mut ocfg = *self.ocean_renderer.config();
@@ -6087,70 +6618,70 @@ impl MstProRenderer {
                     &self.hdr_view,
                     Some(&self.depth_view),
                 );
-            } else {
-                let tex_size = wgpu::Extent3d {
-                    width: self.width,
-                    height: self.height,
-                    depth_or_array_layers: 1,
-                };
-                encoder.copy_texture_to_texture(
-                    self.hdr_tex.as_image_copy(),
-                    self.refract_tex.as_image_copy(),
-                    tex_size,
-                );
-                encoder.copy_texture_to_texture(
-                    self.depth_tex.as_image_copy(),
-                    self.refract_depth_tex.as_image_copy(),
-                    tex_size,
-                );
-                let center_xz = (scene.bounds_min + scene.bounds_max) * 0.5;
-                let half_ext = ((scene.bounds_max.x - scene.bounds_min.x)
+            }
+
+            // Crystal-clear Neptune refraction + chromatic underwater caustics + capillary sparkle + live firelight glints
+            // (renders full cave pool in caves AND overlays crystal-clear shallow/mid coastal bays < 13.5m on island!)
+            let (water_cx, water_cz, half_ext, mode_patch) = if scene.is_cave {
+                let c = (scene.bounds_min + scene.bounds_max) * 0.5;
+                let ext = ((scene.bounds_max.x - scene.bounds_min.x)
                     .max(scene.bounds_max.z - scene.bounds_min.z)
                     * 0.55)
                     .clamp(16.0, 90.0);
-                let cw_u = CaveWaterUniforms {
-                    view_proj: view_proj.to_cols_array_2d(),
-                    inv_view_proj: view_proj.inverse().to_cols_array_2d(),
-                    eye_time: [game.eye_pos.x, game.eye_pos.y, game.eye_pos.z, game.sim_time_s],
-                    water_bounds: [center_xz.x, center_xz.z, half_ext, wy],
-                    sun_dir_f0: [sun_dir.x, sun_dir.y, sun_dir.z, 0.02],
-                    sun_rgb_sss: [sun_col[0] + 0.6, sun_col[1] + 0.35, sun_col[2] + 0.15, 1.35],
-                    screen_meta: [
-                        self.width as f32,
-                        self.height as f32,
-                        n_lights as f32,
-                        self.ifft_ocean.config().cascades[2].patch_length_m,
-                    ],
-                };
-                queue.write_buffer(&self.cave_water_buf, 0, bytemuck::bytes_of(&cw_u));
-                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("MST Cave Water Pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &self.hdr_view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Load,
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &self.depth_view,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Load,
-                            store: wgpu::StoreOp::Store,
-                        }),
-                        stencil_ops: None,
+                (c.x, c.z, ext, self.ifft_ocean.config().cascades[2].patch_length_m.abs())
+            } else {
+                (game.eye_pos.x, game.eye_pos.z, 260.0, -self.ifft_ocean.config().cascades[2].patch_length_m.abs())
+            };
+            let cw_u = CaveWaterUniforms {
+                view_proj: view_proj.to_cols_array_2d(),
+                inv_view_proj: view_proj.inverse().to_cols_array_2d(),
+                eye_time: [game.eye_pos.x, game.eye_pos.y, game.eye_pos.z, game.sim_time_s],
+                water_bounds: [water_cx, water_cz, half_ext, wy + if scene.is_cave { 0.0 } else { 0.03 }],
+                sun_dir_f0: [sun_dir.x, sun_dir.y, sun_dir.z, 0.02],
+                sun_rgb_sss: [sun_col[0] + 0.4, sun_col[1] + 0.28, sun_col[2] + 0.14, 1.35],
+                screen_meta: [
+                    self.width as f32,
+                    self.height as f32,
+                    n_lights as f32,
+                    mode_patch,
+                ],
+            };
+            queue.write_buffer(&self.cave_water_buf, 0, bytemuck::bytes_of(&cw_u));
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("MST Neptune Optical Water Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.hdr_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
                     }),
-                    ..Default::default()
-                });
-                pass.set_pipeline(&self.cave_water_pipe);
-                pass.set_bind_group(0, &self.cave_water_bg, &[]);
-                pass.set_vertex_buffer(0, self.cave_water_vb.slice(..));
-                pass.set_index_buffer(self.cave_water_ib.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..(64 * 64 * 6) as u32, 0, 0..1);
-            }
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.cave_water_pipe);
+            pass.set_bind_group(0, &self.cave_water_bg, &[]);
+            pass.set_vertex_buffer(0, self.cave_water_vb.slice(..));
+            pass.set_index_buffer(self.cave_water_ib.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..(64 * 64 * 6) as u32, 0, 0..1);
         }
+
+        // 3b. Depth-Aware 4D Gaussian Causal Field Splats + Niagara Composite into HDR
+        self.causal_niagara.composite_into_hdr(
+            device,
+            &mut encoder,
+            &self.hdr_view,
+            &self.refract_depth_view,
+        );
 
         // 4. ACES Filmic Tone Mapping + Bloom + Weather Streaks -> Surface
         {
@@ -6480,28 +7011,23 @@ fn paint_mst_hud(ui: &egui::Ui, game: &MstProGame, view_proj: Mat4) {
 // 9. GPU Upload, Mipmaps, PNG Texture Decoding & Coastal Foam Baking
 // ============================================================================
 
-fn create_dyn_inst_buf(
+fn create_inst_storage_buf(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     cap: usize,
-    stride: usize,
 ) -> (wgpu::Buffer, wgpu::BindGroup) {
     let buf = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("MST Dyn Inst Buffer"),
-        size: (cap * stride) as u64,
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        label: Some("MST Inst Storage Buffer"),
+        size: (cap.max(1) * std::mem::size_of::<InstUniform>()) as u64,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
     let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("MST Dyn Inst BG"),
+        label: Some("MST Inst Storage BG"),
         layout,
         entries: &[wgpu::BindGroupEntry {
             binding: 0,
-            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                buffer: &buf,
-                offset: 0,
-                size: NonZeroU64::new(std::mem::size_of::<InstUniform>() as u64),
-            }),
+            resource: buf.as_entire_binding(),
         }],
     });
     (buf, bg)
@@ -6599,9 +7125,10 @@ fn create_cave_water_bg(
     refract_view: &wgpu::TextureView,
     refract_depth_view: &wgpu::TextureView,
     screen_samp: &wgpu::Sampler,
+    local_lights_buf: &wgpu::Buffer,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("MST Cave Water BG"),
+        label: Some("MST Neptune Water BG"),
         layout,
         entries: &[
             wgpu::BindGroupEntry { binding: 0, resource: uniform_buf.as_entire_binding() },
@@ -6611,6 +7138,7 @@ fn create_cave_water_bg(
             wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(refract_view) },
             wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(refract_depth_view) },
             wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(screen_samp) },
+            wgpu::BindGroupEntry { binding: 7, resource: local_lights_buf.as_entire_binding() },
         ],
     })
 }
@@ -6739,10 +7267,9 @@ fn bake_coastal_foam_texture(
             let depth = water_y - h;
             let (dy, foam) = if depth < -0.35 {
                 (-0.04_f32, 0.0_f32)
-            } else if depth < 1.15 {
-                let t = (1.0 - (depth / 1.15).clamp(0.0, 1.0)).powf(2.0);
-                let band = 0.35 + 0.65 * (depth * 6.5 + (x * 0.28 + z * 0.22).sin()).sin().abs();
-                (-0.02 * t, (t * band * 0.42).clamp(0.0, 0.45))
+            } else if depth < 0.35 {
+                let t = (1.0 - (depth / 0.35).clamp(0.0, 1.0)).powf(2.0);
+                (-0.015 * t, (t * 0.14).clamp(0.0, 0.16))
             } else {
                 (0.0, 0.0)
             };
@@ -7375,8 +7902,15 @@ fn run_headless_capture(capture_dir: &Path, explicit_scene_dir: Option<&Path>) -
 
     let format = wgpu::TextureFormat::Bgra8UnormSrgb;
     let (w, h) = (1280u32, 720u32);
-    let mut renderer = MstProRenderer::new(&device, &queue, format, w, h)?;
     let mut game = MstProGame::new(MapSlot::MainMenuCave, explicit_scene_dir)?;
+    let mut renderer = MstProRenderer::new(
+        &device,
+        &queue,
+        format,
+        w,
+        h,
+        game.archive.scene_dir.as_deref(),
+    )?;
 
     let offscreen = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("MST Offscreen Target"),
@@ -7408,11 +7942,14 @@ fn run_headless_capture(capture_dir: &Path, explicit_scene_dir: Option<&Path>) -
         let out_path = capture_dir.join(fname);
         save_offscreen_bgra_png(&device, &queue, &offscreen, w, h, &out_path)?;
         println!(
-            "[MST PRO CAPTURE] {} (map={}, meshes={}, mats={}, lights={}, delta={}B)",
+            "[MST PRO CAPTURE] {} (map={}, meshes={}, batches={}, foliage={}, splats={}, ground_pngs={}, lights={}, delta={}B)",
             out_path.display(),
             game.active_slot.ue_name(),
             renderer.mesh_gpu.len(),
-            renderer.mat_cache.len(),
+            renderer.last_batch_count,
+            renderer.ground_foliage.as_ref().map_or(0, GroundFoliageScatterGpu::total_instances),
+            renderer.causal_niagara.active_splat_count(),
+            renderer.ground_pbr.loaded_png_count(),
             game.current_scene().lights.len(),
             game.last_delta_bytes,
         );
@@ -7475,6 +8012,26 @@ fn run_headless_capture(capture_dir: &Path, explicit_scene_dir: Option<&Path>) -
     game.eye_pos = Vec3::new(shot_x, shot_y + 5.2, shot_z);
     game.set_look_at(game.eye_pos, Vec3::new(24.5, camp_y + 1.0, 116.0));
     render_and_save(&mut game, "04_mst_island_gameplay.png")?;
+
+    // 5. 05_cave_ground_water_closeup.png (downward close-up on cave floor PBR, pebbles, ferns & Neptune cave water!)
+    game.switch_to_map(MapSlot::MainMenuCave);
+    game.free_fly = true;
+    game.eye_pos = Vec3::new(15.2, -16.8, -1.8);
+    game.set_look_at(game.eye_pos, Vec3::new(19.5, -19.6, -3.2));
+    for _ in 0..10 {
+        game.step_frame(FIXED_SIM_DT, &mut dummy_input);
+    }
+    render_and_save(&mut game, "05_cave_ground_water_closeup.png")?;
+
+    // 6. 06_island_shore_neptune_closeup.png (close-up on island beach PBR, crystal-clear Neptune water + caustics + grass!)
+    game.switch_to_map(MapSlot::MstProIsland);
+    game.free_fly = true;
+    game.eye_pos = Vec3::new(-10.0, 5.2, 82.0);
+    game.set_look_at(game.eye_pos, Vec3::new(6.0, 0.5, 96.0));
+    for _ in 0..12 {
+        game.step_frame(FIXED_SIM_DT, &mut dummy_input);
+    }
+    render_and_save(&mut game, "06_island_shore_neptune_closeup.png")?;
 
     Ok(())
 }
@@ -7573,8 +8130,15 @@ impl ApplicationHandler for MstProApp {
         };
         surface.configure(&device, &config);
 
-        let renderer = MstProRenderer::new(&device, &queue, format, width, height)
-            .expect("MstProRenderer init");
+        let renderer = MstProRenderer::new(
+            &device,
+            &queue,
+            format,
+            width,
+            height,
+            self.game.archive.scene_dir.as_deref(),
+        )
+        .expect("MstProRenderer init");
 
         window.request_redraw();
         self.window = Some(window);

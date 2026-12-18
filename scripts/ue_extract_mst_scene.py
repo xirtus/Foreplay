@@ -181,6 +181,52 @@ ALLOWED_ROLES = frozenset({
 # Extend Blueprint CDO/SCS capture for MST interactive/harvestable actors.
 MST_CDO_MESH_FIELDS = ("Static Mesh", "Buildable Mesh", "Mesh", "DefaultMesh")
 
+# Real UE 5.9 AutoLandscape PBR ground texture targets (slot_key, canonical /Game/... asset, as_linear).
+LANDSCAPE_GROUND_TEXTURES: tuple[tuple[str, str, bool], ...] = (
+    ("sand_albedo", "/Game/Hyper/ResourcePack/Tileable_Materials/sand_02/textures/T_sand_02_diff", False),
+    ("sand_normal", "/Game/Hyper/ResourcePack/Tileable_Materials/sand_02/textures/T_sand_02_nor", True),
+    ("sand_disp", "/Game/Hyper/ResourcePack/Tileable_Materials/sand_02/textures/T_sand_02_disp", True),
+    ("forest_albedo", "/Game/Hyper/ResourcePack/Tileable_Materials/Landscape/forest_ground_04/textures/T_forest_ground_04_diff", False),
+    ("forest_normal", "/Game/Hyper/ResourcePack/Tileable_Materials/Landscape/forest_ground_04/textures/T_forest_ground_04_nor", True),
+    ("mud_albedo", "/Game/Hyper/ResourcePack/Tileable_Materials/Landscape/brown_mud_leaves_01/textures/T_brown_mud_leaves_01_diff", False),
+    ("mud_normal", "/Game/Hyper/ResourcePack/Tileable_Materials/Landscape/brown_mud_leaves_01/textures/T_brown_mud_leaves_01_nor", True),
+    ("path_albedo", "/Game/Hyper/ResourcePack/Tileable_Materials/Landscape/LeafyPath/Textures/T_LeafPathStones_D", False),
+    ("path_normal", "/Game/Hyper/ResourcePack/Tileable_Materials/Landscape/LeafyPath/Textures/T_LeafPathStones_N", True),
+    ("cliff_albedo", "/Game/Hyper/ResourcePack/Tileable_Materials/Landscape/RockWall/Textures/T_RockCliff_4K_Color", False),
+    ("cliff_normal", "/Game/Hyper/ResourcePack/Tileable_Materials/Landscape/RockWall/Textures/T_RockCliff_4K_Normal", True),
+    ("cliff_disp", "/Game/Hyper/ResourcePack/Tileable_Materials/Landscape/RockWall/Textures/T_RockCliff_4K_Displacement", True),
+    ("snow_albedo", "/Game/Hyper/ResourcePack/Tileable_Materials/Landscape/Snow/Textures/T_Snow_Color", False),
+    ("sandstone_albedo", "/Game/Hyper/ResourcePack/Tileable_Materials/Sandstone/Textures/T_Sandstone_Color", False),
+    ("grass_dirt_mask", "/Game/Hyper/ResourcePack/Environments/Textures/T_GrassVsDirst_Mask_4k_Blur_LargeOpenSpots", True),
+    ("macro_variation", "/Game/Hyper/ResourcePack/Tileable_Materials/Landscape/Grass/Textures/T_MacroVariation", True),
+)
+
+AUTOLANDSCAPE_MATERIAL_CHAIN: tuple[str, ...] = (
+    "/Game/Hyper/Environment_Building/AutoLandscape/BaseMaterial/Base/M_AutoLandscape_Base",
+    "/Game/Hyper/Environment_Building/AutoLandscape/BaseMaterial/Instance/MI_AutoLandscape_Island_Green",
+    "/Game/Hyper/Environment_Building/AutoLandscape/BaseMaterial/Instance/Configs/MI_AutoLandscape_Island_Island_BeachAndGrass",
+    "/Game/Hyper/Environment_Building/AutoLandscape/BaseMaterial/Instance/Configs/Edits/MI_AutoLandscape_Island_Green_Island_MSTPro",
+)
+
+GRASS_LAYER_ASSETS: tuple[tuple[str, str], ...] = (
+    ("GT_Dummy_01", "/Game/Hyper/Environment_Building/AutoLandscape/FoliageLayers/GT_Dummy_01"),
+    ("LG_GrassDebris_01", "/Game/Hyper/Environment_Building/AutoLandscape/FoliageLayers/LG_GrassDebris_01"),
+    ("LG_Rocks_01", "/Game/Hyper/Environment_Building/AutoLandscape/FoliageLayers/LG_Rocks_01"),
+    ("LG_Rocks_02", "/Game/Hyper/Environment_Building/AutoLandscape/FoliageLayers/LG_Rocks_02"),
+)
+
+EXTRA_GRASS_MESH_ASSETS: tuple[str, ...] = (
+    "/Game/Hyper/ResourcePack/Environments/Foliage/Grass/GrassPatch_B/SM_GrassPatch_B04",
+)
+
+NIAGARA_SYSTEM_ASSETS: tuple[tuple[str, str], ...] = (
+    ("NS_2DGasTorch", "/Game/Hyper/ResourcePack/Effects/Particles/2DGas/NS_2DGasTorch"),
+    ("NS_Echo_Footstep_Dust", "/Game/Hyper/Locomotion/Chars/Echo/EchoContent/Effects/Footsteps/Niagara/NS_Echo_Footstep_Dust"),
+    ("NS_Dusty", "/Game/Hyper/ResourcePack/Effects/Particles/Environment/NS_Dusty"),
+    ("NS_FishingSchool", "/Game/Hyper/Fishing/Blueprints/Fish/NS_FishingSchool"),
+    ("NS_Aurora", "/Game/Hyper/ResourcePack/Effects/Abilities/System/NS_Aurora"),
+)
+
 
 # ---------------------------------------------------------------------------
 # Codec & Oodle UCB Decompression
@@ -2025,6 +2071,881 @@ def expand_level_instances(
 
 
 # ---------------------------------------------------------------------------
+# Extras Stage: Landscape Ground PBR Textures, Grass Scatter Layers & Meshes,
+# and Real UE 5.9 Binary Niagara System Specs
+# ---------------------------------------------------------------------------
+
+def _png_dimensions(png_bytes: bytes) -> tuple[int, int]:
+    """Read (width, height) directly from a validated PNG IHDR chunk."""
+    require(len(png_bytes) >= 24 and png_bytes[:8] == b"\x89PNG\r\n\x1a\n", "invalid_png_sig")
+    w, h = struct.unpack_from(">II", png_bytes, 16)
+    require(0 < w <= MAX_PNG_DIM and 0 < h <= MAX_PNG_DIM, f"bad_png_dims:{w}x{h}")
+    return int(w), int(h)
+
+
+def _canonical_game_asset_path(store: PackageStore, pkg_key: str) -> str:
+    """Return case-preserving `/Game/...` package path from the on-disk `.uasset` path."""
+    p = store.resolve_path(pkg_key)
+    if p is not None and p.is_relative_to(store.content_root):
+        return "/Game/" + p.relative_to(store.content_root).with_suffix("").as_posix()
+    return pkg_key
+
+
+def _discover_grass_ground_textures(store: PackageStore) -> list[tuple[str, str, bool]]:
+    """Scan Grass/Textures and AutoLandscape material chain for any grass albedo/normal Texture2Ds."""
+    candidates: set[str] = set()
+    grass_dir = store.content_root / "Hyper/ResourcePack/Tileable_Materials/Landscape/Grass/Textures"
+    if grass_dir.is_dir():
+        for p in sorted(grass_dir.rglob("*.uasset")):
+            if not p.is_symlink():
+                pk = ("/game/" + p.relative_to(store.content_root).with_suffix("").as_posix()).casefold()
+                candidates.add(pk)
+
+    seen: set[str] = set()
+    q = [a.casefold() for a in AUTOLANDSCAPE_MATERIAL_CHAIN]
+    while q:
+        pk = q.pop(0)
+        if pk in seen or store.resolve_path(pk) is None:
+            continue
+        seen.add(pk)
+        lp = store.load(pk)
+        if lp.primary_class == "Texture2D":
+            stem = Path(lp.rel_path).stem.casefold()
+            if "grass" in stem and "mask" not in stem and "macrovariation" not in stem:
+                candidates.add(pk)
+            continue
+        if lp.primary_class in ("Material", "MaterialInstanceConstant", "MaterialFunction", "MaterialFunctionInstance"):
+            for imp in lp.imports:
+                if imp[1] == "Package":
+                    child = imp[3].casefold()
+                    if child.startswith("/game/") and child not in seen:
+                        q.append(child)
+
+    found: dict[str, tuple[str, bool]] = {}
+    for pk in sorted(candidates):
+        if store.resolve_path(pk) is None:
+            continue
+        lp = store.load(pk)
+        if lp.primary_class != "Texture2D":
+            continue
+        stem = Path(lp.rel_path).stem.casefold()
+        if "macrovariation" in stem or "mask" in stem:
+            continue
+        slot_kind = classify_tex_stem(Path(lp.rel_path).stem)
+        canon = _canonical_game_asset_path(store, pk)
+        if slot_kind == "albedo" and "grass_albedo" not in found:
+            found["grass_albedo"] = (canon, False)
+        elif slot_kind == "normal" and "grass_normal" not in found:
+            found["grass_normal"] = (canon, True)
+    return [(k, v[0], v[1]) for k, v in sorted(found.items())]
+
+
+def extract_landscape_materials(
+    store: PackageStore,
+    bulk_decoder: BulkDecoder,
+    scene_dir: Path,
+    resume: bool = False,
+) -> dict[str, dict]:
+    """Extract AutoLandscape PBR ground textures into `scene/textures/ground/` + `scene/landscape_materials.json`."""
+    ground_dir = scene_dir / "textures" / "ground"
+    ground_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+
+    targets: list[tuple[str, str, bool]] = list(LANDSCAPE_GROUND_TEXTURES)
+    existing_slots = {t[0] for t in targets}
+    for slot_key, src_asset, as_lin in _discover_grass_ground_textures(store):
+        if slot_key not in existing_slots:
+            targets.append((slot_key, src_asset, as_lin))
+            existing_slots.add(slot_key)
+
+    manifest_path = scene_dir / "landscape_materials.json"
+    prev_manifest: dict[str, dict] = {}
+    if resume and manifest_path.is_file():
+        try:
+            prev_manifest = json.loads(manifest_path.read_bytes())
+        except Exception:
+            prev_manifest = {}
+
+    print(f"Decoding {len(targets)} AutoLandscape PBR ground textures...", file=sys.stderr, flush=True)
+    todo: list[tuple[str, str, bool, LoadedPkg]] = []
+    out_manifest: dict[str, dict] = {}
+    expected_files: set[str] = set()
+
+    for slot_key, src_asset, as_lin in targets:
+        lp = store.load(src_asset)
+        canon_src = _canonical_game_asset_path(store, lp.pkg_name)
+        fname = f"{slot_key}.png"
+        rel = f"textures/ground/{fname}"
+        expected_files.add(fname)
+        out_p = scene_dir / rel
+        old = prev_manifest.get(slot_key, {})
+        if (
+            resume
+            and old.get("file") == rel
+            and old.get("source_asset") == canon_src
+            and out_p.is_file()
+            and not out_p.is_symlink()
+        ):
+            raw_png = out_p.read_bytes()
+            verify_png_bytes(raw_png, MAX_PNG_DIM)
+            w, h = _png_dimensions(raw_png)
+            out_manifest[slot_key] = {
+                "file": rel,
+                "width": w,
+                "height": h,
+                "source_asset": canon_src,
+            }
+            continue
+        todo.append((slot_key, canon_src, as_lin, lp))
+
+    if todo:
+        def _decode_ground_job(item: tuple[str, str, bool, LoadedPkg]) -> tuple[str, str, bytes]:
+            slot_key, canon_src, as_lin, lp = item
+            png_bytes = decode_texture2d_png(lp, bulk_decoder, as_lin)
+            return slot_key, canon_src, png_bytes
+
+        with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as pool:
+            for slot_key, canon_src, png_bytes in pool.map(_decode_ground_job, todo):
+                rel = f"textures/ground/{slot_key}.png"
+                publish(scene_dir / rel, png_bytes)
+                w, h = _png_dimensions(png_bytes)
+                out_manifest[slot_key] = {
+                    "file": rel,
+                    "width": w,
+                    "height": h,
+                    "source_asset": canon_src,
+                }
+                print(f"  Ground texture {slot_key}: {w}x{h} ({len(png_bytes)} bytes)", file=sys.stderr, flush=True)
+
+    for item in ground_dir.iterdir():
+        if not item.is_symlink() and item.is_file() and item.name not in expected_files:
+            item.unlink()
+
+    publish(
+        manifest_path,
+        json.dumps(out_manifest, sort_keys=True, indent=2, allow_nan=False).encode() + b"\n",
+    )
+    return out_manifest
+
+
+def _decode_per_platform_scalar(raw: bytes, abs_offset: int, size: int, is_float: bool) -> float | int:
+    """Decode UE5 FPerPlatformFloat / FPerPlatformInt / FPerQualityLevelFloat / FPerQualityLevelInt default value."""
+    require(size >= 8 and abs_offset + size <= len(raw), f"bad_per_platform_bounds:{abs_offset}:{size}")
+    if size >= 12:
+        fmt = "<IfI" if is_float else "<IiI"
+        _, default_val, _ = struct.unpack_from(fmt, raw, abs_offset)
+        return round(float(default_val), 6) if is_float else int(default_val)
+    fmt = "<Bf" if is_float else "<Bi"
+    _, default_val = struct.unpack_from(fmt, raw, abs_offset)
+    return round(float(default_val), 6) if is_float else int(default_val)
+
+
+def _read_static_mesh_mat_pkgs(store: PackageStore, lp: LoadedPkg) -> list[str]:
+    """Read ordered StaticMaterials package list from a StaticMesh `.uasset`."""
+    d = SurfaceDecoder(lp.pkg)
+    h = lp.header_bytes
+    d.header(h)
+    idx = next(j for j, e in enumerate(lp.pkg["exports"], 1) if object_class(lp.pkg, e[0]) == "StaticMesh")
+    s, a, b, _ = export_range(h, d, idx)
+    props = values({"properties": properties(d, Reader(lp.raw, s + a, s + b), point_data=True)})
+    mpkgs: list[str] = []
+    for mat in props.get("StaticMaterials", []):
+        mi = values(mat).get("MaterialInterface")
+        mpk = ipack(lp.imports, mi) if isinstance(mi, int) and mi < 0 else ""
+        if mpk and store.resolve_path(mpk) is not None:
+            mpkgs.append(mpk)
+        else:
+            mpkgs.append("")
+    return mpkgs
+
+
+def extract_grass_layers_and_meshes(
+    store: PackageStore,
+    bulk_decoder: BulkDecoder,
+    scene_dir: Path,
+    resume: bool = False,
+) -> dict:
+    """Extract all 4 AutoLandscape FoliageLayers, cook missing `.fpm` meshes, merge `mesh-index.json` & `materials.json`."""
+    mesh_index_path = scene_dir / "mesh-index.json"
+    materials_path = scene_dir / "materials.json"
+    tex_manifest_path = scene_dir / "texture-cache.json"
+    require(mesh_index_path.is_file() and materials_path.is_file(), "missing_base_scene_for_grass_merge")
+
+    mesh_index: dict[str, dict] = json.loads(mesh_index_path.read_bytes())
+    materials_json: dict = json.loads(materials_path.read_bytes())
+    meshes_mat_map: dict[str, list[str]] = dict(materials_json["meshes"])
+    materials_out: dict[str, dict] = dict(materials_json["materials"])
+    tex_cache: dict[str, dict] = json.loads(tex_manifest_path.read_bytes()) if tex_manifest_path.is_file() else {}
+
+    # Preserve all existing mesh IDs, material IDs, and texture IDs intact.
+    existing_pkg_to_mid: dict[str, int] = {rec["package"]: int(mid_str) for mid_str, rec in mesh_index.items()}
+    next_mid = max((int(k) for k in mesh_index), default=0) + 1
+
+    existing_mat_name_to_id: dict[str, int] = {}
+    max_mat_id = 0
+    for rec in mesh_index.values():
+        mids = rec.get("materials", [])
+        mnames = rec.get("material_names", [])
+        for mid_v in mids:
+            if isinstance(mid_v, int) and mid_v > max_mat_id:
+                max_mat_id = mid_v
+        for mn, mid_v in zip(mnames, mids):
+            if isinstance(mid_v, int) and mid_v > 0 and mn not in existing_mat_name_to_id:
+                existing_mat_name_to_id[mn] = mid_v
+    next_mat_id = max_mat_id + 1
+
+    # Index existing textures in texture-cache.json by (source_sha256, as_linear) for exact deduplication.
+    existing_tex_by_key: dict[tuple[str, bool], str] = {}
+    max_tex_id = 0
+    for rel, meta in tex_cache.items():
+        stem = Path(rel).stem
+        if stem.isdigit():
+            max_tex_id = max(max_tex_id, int(stem))
+        src_sha = meta.get("source_sha256")
+        if src_sha and (scene_dir / rel).is_file():
+            existing_tex_by_key[(src_sha, bool(meta.get("as_linear", False)))] = rel
+    textures_dir = scene_dir / "textures"
+    textures_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for p in textures_dir.iterdir():
+        if p.is_file() and p.stem.isdigit():
+            max_tex_id = max(max_tex_id, int(p.stem))
+    next_tex_id = max_tex_id + 1
+
+    # 1. Parse all 4 LandscapeGrassType `.uasset` binaries directly
+    parsed_layers: dict[str, dict] = {}
+    referenced_mesh_pkgs: set[str] = set()
+    referenced_override_mat_pkgs: set[str] = set()
+
+    for layer_name, layer_asset in GRASS_LAYER_ASSETS:
+        lp = store.load(layer_asset)
+        d = SurfaceDecoder(lp.pkg)
+        h = lp.header_bytes
+        d.header(h)
+        idx = next((j for j, e in enumerate(lp.pkg["exports"], 1) if object_class(lp.pkg, e[0]) == "LandscapeGrassType"), 0)
+        require(idx > 0, f"missing_grass_type_export:{layer_asset}")
+        es, ea, eb, _ = export_range(h, d, idx)
+        raw_props = properties(d, Reader(lp.raw, es + ea, es + eb), point_data=False)
+        top_vals = values({"properties": raw_props})
+
+        varieties_out: list[dict] = []
+        for v_idx, gv_raw in enumerate(top_vals.get("GrassVarieties", [])):
+            gv = values(gv_raw)
+            gm_ref = gv.get("GrassMesh")
+            mesh_pkg = ipack(lp.imports, gm_ref) if isinstance(gm_ref, int) and gm_ref < 0 else ""
+            require(bool(mesh_pkg) and store.resolve_path(mesh_pkg) is not None, f"missing_grass_mesh:{layer_name}:{v_idx}")
+            referenced_mesh_pkgs.add(mesh_pkg)
+
+            override_mats = [
+                ipack(lp.imports, m) for m in gv.get("OverrideMaterials", [])
+                if isinstance(m, int) and m < 0 and ipack(lp.imports, m)
+            ]
+            for omp in override_mats:
+                if store.resolve_path(omp) is not None:
+                    referenced_override_mat_pkgs.add(omp)
+
+            # Decode FPerPlatformFloat / FPerPlatformInt / FPerQualityLevel* fields
+            # (SurfaceDecoder decodes these into {"levels": [[None, default_val], ...]}).
+            pp_vals: dict[str, float | int] = {}
+            for prop in gv_raw.get("properties", []):
+                if prop.get("params"):
+                    sname = prop["params"][0][0]
+                    if sname in ("PerPlatformFloat", "PerQualityLevelFloat", "PerPlatformInt", "PerQualityLevelInt"):
+                        is_f = "Float" in sname
+                        val_obj = prop.get("value")
+                        if isinstance(val_obj, dict) and isinstance(val_obj.get("levels"), list) and val_obj["levels"]:
+                            default_v = next((lv[1] for lv in val_obj["levels"] if lv[0] is None), val_obj["levels"][0][1])
+                            pp_vals[prop["name"]] = round(float(default_v), 6) if is_f else int(default_v)
+                        elif prop.get("opaque"):
+                            pp_vals[prop["name"]] = _decode_per_platform_scalar(
+                                lp.raw, prop["offset"], prop["size"], is_float=is_f
+                            )
+
+            sx = values(gv.get("ScaleX", {}))
+            sy = values(gv.get("ScaleY", {}))
+            sz = values(gv.get("ScaleZ", {}))
+            sx_min, sx_max = round(float(sx.get("Min", 1.0)), 6), round(float(sx.get("Max", 1.0)), 6)
+            sy_min, sy_max = round(float(sy.get("Min", 1.0)), 6), round(float(sy.get("Max", 1.0)), 6)
+            sz_min, sz_max = round(float(sz.get("Min", 1.0)), 6), round(float(sz.get("Max", 1.0)), 6)
+            scaling_raw = str(gv.get("Scaling", "EGrassScaling::Uniform"))
+            scaling_mode = scaling_raw.split("::")[-1]
+            if scaling_mode == "Uniform":
+                min_scale = [sx_min, sx_min, sx_min]
+                max_scale = [sx_max, sx_max, sx_max]
+            elif scaling_mode == "LockXY":
+                min_scale = [sx_min, sx_min, sz_min]
+                max_scale = [sx_max, sx_max, sz_max]
+            else:
+                min_scale = [sx_min, sy_min, sz_min]
+                max_scale = [sx_max, sy_max, sz_max]
+
+            start_cull_cm = int(pp_vals.get("StartCullDistance", 0))
+            end_cull_cm = int(pp_vals.get("EndCullDistance", 10000))
+            density = float(pp_vals.get("GrassDensity", 0.0))
+            density_quality = float(pp_vals.get("GrassDensityQuality", density))
+
+            varieties_out.append({
+                "index": v_idx,
+                "mesh_pkg": mesh_pkg,
+                "source_mesh": _canonical_game_asset_path(store, mesh_pkg),
+                "override_mat_pkgs": override_mats,
+                "density": round(density, 6),
+                "density_quality": round(density_quality, 6),
+                "scaling": scaling_mode,
+                "min_scale": min_scale,
+                "max_scale": max_scale,
+                "scale_x_range": [sx_min, sx_max],
+                "scale_y_range": [sy_min, sy_max],
+                "scale_z_range": [sz_min, sz_max],
+                "start_cull_distance_cm": start_cull_cm,
+                "end_cull_distance_cm": end_cull_cm,
+                "start_cull_distance_m": round(start_cull_cm * 0.01, 4),
+                "end_cull_distance_m": round(end_cull_cm * 0.01, 4),
+                "use_grid": bool(gv.get("bUseGrid", True)),
+                "placement_jitter": round(float(gv.get("PlacementJitter", 1.0)), 6),
+                "random_rotation": bool(gv.get("RandomRotation", True)),
+                "align_to_surface": bool(gv.get("AlignToSurface", True)),
+                "cast_dynamic_shadow": bool(gv.get("bCastDynamicShadow", True)),
+            })
+
+        parsed_layers[layer_name] = {
+            "name": layer_name,
+            "source_asset": _canonical_game_asset_path(store, lp.pkg_name),
+            "varieties": varieties_out,
+        }
+
+    # Also include requested extra grass mesh (SM_GrassPatch_B04) if present in Content
+    extra_mesh_pkgs: list[str] = []
+    for asset in EXTRA_GRASS_MESH_ASSETS:
+        pk = asset.casefold()
+        if store.resolve_path(pk) is not None:
+            referenced_mesh_pkgs.add(pk)
+            extra_mesh_pkgs.append(pk)
+
+    # 2. Identify meshes to cook (assign new sequential IDs only for meshes not already in mesh-index.json)
+    new_mesh_pkgs = sorted(pk for pk in referenced_mesh_pkgs if pk not in existing_pkg_to_mid)
+    pkg_to_mid = dict(existing_pkg_to_mid)
+    for pk in new_mesh_pkgs:
+        pkg_to_mid[pk] = next_mid
+        next_mid += 1
+
+    # Gather materials referenced by new meshes + any grass override materials
+    mesh_mat_pkgs: dict[str, list[str]] = {}
+    needed_mat_pkgs: set[str] = set(referenced_override_mat_pkgs)
+    for pk in new_mesh_pkgs:
+        lp = store.load(pk)
+        mpkgs = _read_static_mesh_mat_pkgs(store, lp)
+        mesh_mat_pkgs[pk] = mpkgs
+        for mpk in mpkgs:
+            if mpk:
+                needed_mat_pkgs.add(mpk)
+
+    # Resolve materials for new meshes, reusing existing materials.json entries when stem matches
+    mat_pkg_to_name: dict[str, str] = {}
+    mat_pkg_to_id: dict[str, int] = {}
+    brand_new_mat_pkgs: set[str] = set()
+    for mpk in sorted(needed_mat_pkgs):
+        stem = Path(store.load(mpk).rel_path).stem
+        if stem in materials_out and stem in existing_mat_name_to_id:
+            mat_pkg_to_name[mpk] = stem
+            mat_pkg_to_id[mpk] = existing_mat_name_to_id[stem]
+        elif stem in materials_out:
+            mat_pkg_to_name[mpk] = stem
+            mat_pkg_to_id[mpk] = next_mat_id
+            next_mat_id += 1
+        else:
+            brand_new_mat_pkgs.add(mpk)
+            mat_pkg_to_id[mpk] = next_mat_id
+            next_mat_id += 1
+
+    if brand_new_mat_pkgs:
+        print(f"Resolving {len(brand_new_mat_pkgs)} new grass/foliage Materials...", file=sys.stderr, flush=True)
+        resolved_new_mats, used_new_tex = resolve_referenced_materials(
+            store, brand_new_mat_pkgs, {pk: mat_pkg_to_id[pk] for pk in brand_new_mat_pkgs}
+        )
+        tex_pkg_to_rel: dict[str, str] = {}
+        todo_new_tex: list[tuple[str, str, bool, LoadedPkg]] = []
+        for tpk in sorted(used_new_tex):
+            tlp = store.load(tpk)
+            roles = sorted(used_new_tex[tpk])
+            as_lin = bool(roles) and all(r in ("normal", "orm") for r in roles)
+            cache_key = (tlp.sha256_hex, as_lin)
+            if cache_key in existing_tex_by_key:
+                tex_pkg_to_rel[tpk] = existing_tex_by_key[cache_key]
+            else:
+                rel = f"textures/{next_tex_id}.png"
+                next_tex_id += 1
+                tex_pkg_to_rel[tpk] = rel
+                existing_tex_by_key[cache_key] = rel
+                todo_new_tex.append((tpk, rel, as_lin, tlp))
+
+        if todo_new_tex:
+            print(f"Decoding {len(todo_new_tex)} new grass/foliage PBR Texture2Ds...", file=sys.stderr, flush=True)
+            def _decode_extra_tex(item: tuple[str, str, bool, LoadedPkg]) -> tuple[str, str, bool, bytes, str]:
+                tpk, rel, as_lin, tlp = item
+                return tpk, rel, as_lin, decode_texture2d_png(tlp, bulk_decoder, as_lin), tlp.sha256_hex
+
+            with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as pool:
+                for tpk, rel, as_lin, png_bytes, src_sha in pool.map(_decode_extra_tex, todo_new_tex):
+                    publish(scene_dir / rel, png_bytes)
+                    tex_cache[rel] = {
+                        "source_sha256": src_sha,
+                        "sha256": hashlib.sha256(png_bytes).hexdigest(),
+                        "as_linear": as_lin,
+                    }
+            publish(tex_manifest_path, json.dumps(tex_cache, sort_keys=True).encode())
+
+        stem_counts = Counter(m["stem"] for m in resolved_new_mats.values())
+        for mpk, m in sorted(resolved_new_mats.items()):
+            mname = m["stem"] if (stem_counts[m["stem"]] == 1 and m["stem"] not in materials_out) else f"{m['stem']}@{m['id']}"
+            mat_pkg_to_name[mpk] = mname
+            materials_out[mname] = {
+                "albedo": tex_pkg_to_rel.get(m["albedo_pkg"]) if m["albedo_pkg"] else None,
+                "normal": tex_pkg_to_rel.get(m["normal_pkg"]) if m["normal_pkg"] else None,
+                "orm": tex_pkg_to_rel.get(m["orm_pkg"]) if m["orm_pkg"] else None,
+                "emissive": tex_pkg_to_rel.get(m["emissive_pkg"]) if m["emissive_pkg"] else None,
+                "base_color": m["base_color"],
+                "roughness": m["roughness"],
+                "metallic": m["metallic"],
+                "emissive_color": m["emissive_color"],
+                "two_sided": m["two_sided"],
+                "alpha_masked": m["alpha_masked"],
+            }
+
+    # 3. Cook new grass/rock StaticMeshes -> scene/meshes/<mid>.fpm
+    meshes_dir = scene_dir / "meshes"
+    meshes_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if new_mesh_pkgs:
+        print(f"Cooking {len(new_mesh_pkgs)} new AutoLandscape grass/rock StaticMeshes...", file=sys.stderr, flush=True)
+    for pk in new_mesh_pkgs:
+        mid = pkg_to_mid[pk]
+        lp = store.load(pk)
+        fpm_bytes, tris, verts, uv, mat_ids, mat_pkgs = cook_static_mesh_bytes(lp, bulk_decoder, mat_pkg_to_id)
+        sec = validate_mesh(fpm_bytes, {"vertices": verts, "triangles": tris, "materials": mat_ids})
+        points = memoryview(fpm_bytes)[20 + 12 * sec : 20 + 12 * sec + 32 * verts].cast("f")
+        ue_bounds = [[fn(points[axis::8]) for axis in range(3)] for fn in (min, max)]
+        del points
+        fpm_path = meshes_dir / f"{mid}.fpm"
+        publish(fpm_path, fpm_bytes)
+        mat_names = [mat_pkg_to_name.get(mpk, "WorldGridMaterial") if mpk else "WorldGridMaterial" for mpk in mat_pkgs]
+        meshes_mat_map[str(mid)] = mat_names
+        mesh_index[str(mid)] = {
+            "id": mid,
+            "name": Path(lp.rel_path).stem,
+            "file": f"meshes/{mid}.fpm",
+            "package": pk,
+            "path": lp.rel_path,
+            "source_sha256": lp.sha256_hex,
+            "sha256": hashlib.sha256(fpm_bytes).hexdigest(),
+            "vertices": verts,
+            "triangles": tris,
+            "sections": sec,
+            "uv": uv,
+            "materials": mat_ids,
+            "material_names": mat_names,
+            "bounds_ue_cm": ue_bounds,
+            "bounds_fp_m": fp_aabb_from_ue(ue_bounds),
+        }
+        print(f"  Cooked mesh {mid}: {Path(lp.rel_path).stem} ({verts} verts, {tris} tris)", file=sys.stderr, flush=True)
+
+    if new_mesh_pkgs or brand_new_mat_pkgs:
+        publish(
+            materials_path,
+            json.dumps({"meshes": meshes_mat_map, "materials": materials_out}, sort_keys=True, indent=2, allow_nan=False).encode() + b"\n",
+        )
+        publish(
+            mesh_index_path,
+            json.dumps(mesh_index, sort_keys=True, indent=2, allow_nan=False).encode() + b"\n",
+        )
+
+    # 4. Finalize grass_layers.json with exact mesh_id, mesh_name, mesh_file, material_names
+    layers_final: dict[str, dict] = {}
+    for layer_name, ldata in parsed_layers.items():
+        vars_clean: list[dict] = []
+        for v in ldata["varieties"]:
+            mpk = v.pop("mesh_pkg")
+            ov_pkgs = v.pop("override_mat_pkgs")
+            mid = pkg_to_mid[mpk]
+            mrec = mesh_index[str(mid)]
+            mat_names = list(mrec["material_names"])
+            if ov_pkgs:
+                for s_i, omp in enumerate(ov_pkgs):
+                    if omp and omp in mat_pkg_to_name and s_i < len(mat_names):
+                        mat_names[s_i] = mat_pkg_to_name[omp]
+            vars_clean.append({
+                "index": v["index"],
+                "mesh_id": mid,
+                "mesh_name": mrec["name"],
+                "mesh_file": mrec["file"],
+                "source_mesh": v["source_mesh"],
+                "material_names": mat_names,
+                "density": v["density"],
+                "density_quality": v["density_quality"],
+                "scaling": v["scaling"],
+                "min_scale": v["min_scale"],
+                "max_scale": v["max_scale"],
+                "scale_x_range": v["scale_x_range"],
+                "scale_y_range": v["scale_y_range"],
+                "scale_z_range": v["scale_z_range"],
+                "start_cull_distance_cm": v["start_cull_distance_cm"],
+                "end_cull_distance_cm": v["end_cull_distance_cm"],
+                "start_cull_distance_m": v["start_cull_distance_m"],
+                "end_cull_distance_m": v["end_cull_distance_m"],
+                "use_grid": v["use_grid"],
+                "placement_jitter": v["placement_jitter"],
+                "random_rotation": v["random_rotation"],
+                "align_to_surface": v["align_to_surface"],
+                "cast_dynamic_shadow": v["cast_dynamic_shadow"],
+            })
+        layers_final[layer_name] = {
+            "name": layer_name,
+            "source_asset": ldata["source_asset"],
+            "varieties": vars_clean,
+        }
+
+    extra_meshes_out: dict[str, dict] = {}
+    for pk in extra_mesh_pkgs:
+        mid = pkg_to_mid[pk]
+        mrec = mesh_index[str(mid)]
+        extra_meshes_out[mrec["name"]] = {
+            "mesh_id": mid,
+            "mesh_name": mrec["name"],
+            "mesh_file": mrec["file"],
+            "source_mesh": _canonical_game_asset_path(store, pk),
+            "material_names": list(mrec["material_names"]),
+        }
+
+    grass_out = {
+        "schema": "foreplay.mst_grass_layers/1",
+        "layers": layers_final,
+        "extra_meshes": extra_meshes_out,
+    }
+    publish(
+        scene_dir / "grass_layers.json",
+        json.dumps(grass_out, sort_keys=True, indent=2, allow_nan=False).encode() + b"\n",
+    )
+    return grass_out
+
+
+def _read_niagara_param_data_bytes(lp: LoadedPkg, pd_prop: dict) -> bytes:
+    """Read raw ParameterData bytes from a Niagara ParameterStore property (inline list or binary_array)."""
+    val = pd_prop.get("value")
+    if isinstance(val, list):
+        return bytes(val)
+    off = pd_prop["offset"]
+    sz = pd_prop["size"]
+    cnt = struct.unpack_from("<i", lp.raw, off)[0]
+    require(0 <= cnt <= sz - 4, f"bad_niagara_param_data:{cnt}:{sz}")
+    return lp.raw[off + 4 : off + 4 + cnt]
+
+
+def _decode_niagara_param_store(
+    lp: LoadedPkg,
+    d: SurfaceDecoder,
+    spo_prop: dict,
+    pdata_bytes: bytes,
+) -> list[tuple[str, str, object]]:
+    """Decode UE 5.9 FNiagaraParameterStore SortedParameterOffsets + ParameterData."""
+    off = spo_prop["offset"]
+    sz = spo_prop["size"]
+    r = Reader(lp.raw, off, off + sz)
+    cnt = r.i()
+    out: list[tuple[str, str, object]] = []
+    for _ in range(cnt):
+        sym = d.name(r)
+        tprops = values({"properties": d.properties(r)})
+        p_off = r.i()
+        type_idx = tprops.get("ClassStructOrEnum", 0)
+        type_name = lp.imports[-type_idx - 1][3] if isinstance(type_idx, int) and type_idx < 0 else str(type_idx)
+        val: object = None
+        if 0 <= p_off < len(pdata_bytes):
+            if type_name in ("NiagaraFloat", "Float", "float") and p_off + 4 <= len(pdata_bytes):
+                f = struct.unpack_from("<f", pdata_bytes, p_off)[0]
+                if math.isfinite(f):
+                    val = round(float(f), 6)
+            elif (type_name in ("NiagaraInt32", "Int32", "int32") or "Enum" in type_name or type_name.startswith("E")) and p_off + 4 <= len(pdata_bytes):
+                val = int(struct.unpack_from("<i", pdata_bytes, p_off)[0])
+            elif type_name in ("NiagaraBool", "Bool") and p_off + 4 <= len(pdata_bytes):
+                val = struct.unpack_from("<i", pdata_bytes, p_off)[0] != 0
+            elif type_name in ("Vector2f", "Vector2D", "FVector2f") and p_off + 8 <= len(pdata_bytes):
+                vec = struct.unpack_from("<2f", pdata_bytes, p_off)
+                if all(math.isfinite(x) for x in vec):
+                    val = [round(float(x), 6) for x in vec]
+            elif type_name in ("Vector3f", "Vector", "NiagaraPosition", "FVector3f") and p_off + 12 <= len(pdata_bytes):
+                vec = struct.unpack_from("<3f", pdata_bytes, p_off)
+                if all(math.isfinite(x) for x in vec):
+                    val = [round(float(x), 6) for x in vec]
+            elif type_name in ("Vector4f", "Vector4", "Quat4f", "Quat", "LinearColor") and p_off + 16 <= len(pdata_bytes):
+                vec = struct.unpack_from("<4f", pdata_bytes, p_off)
+                if all(math.isfinite(x) for x in vec):
+                    val = [round(float(x), 6) for x in vec]
+        if val is not None:
+            out.append((sym, type_name, val))
+    require(r.remaining() == 0, f"niagara_spo_tail:{r.remaining()}")
+    return out
+
+
+def _summarize_niagara_params(
+    params: dict[str, object],
+    user_params: dict[str, object],
+    color_curves: dict[str, dict],
+) -> dict:
+    """Build concise, strictly binary-extracted numeric summary from decoded Niagara parameters."""
+    def _first_match(suffixes: tuple[str, ...]) -> object | None:
+        for suf in suffixes:
+            s_low = suf.casefold()
+            for k, v in sorted(params.items()):
+                if k.casefold().endswith(s_low):
+                    return v
+        return None
+
+    def _all_matching_floats(suffixes: tuple[str, ...]) -> list[float]:
+        vals: list[float] = []
+        for k, v in sorted(params.items()):
+            kl = k.casefold()
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and any(kl.endswith(s.casefold()) for s in suffixes):
+                vals.append(float(v))
+        return vals
+
+    summary: dict[str, object] = {}
+
+    spawn_rates = _all_matching_floats((".spawnrate.spawnrate",))
+    if spawn_rates:
+        summary["spawn_rate"] = round(max(spawn_rates), 6)
+    elif "User.Density" in user_params and isinstance(user_params["User.Density"], (int, float)):
+        summary["spawn_rate"] = round(float(user_params["User.Density"]), 6)
+
+    # Instantaneous burst count (e.g. RandomRangeInt001 or User.FishCount)
+    burst_mins = _all_matching_floats((".randomrangeint001.minimum",))
+    burst_maxs = _all_matching_floats((".randomrangeint001.maximum",))
+    if burst_mins and burst_maxs:
+        summary["spawn_burst_range"] = [int(min(burst_mins)), int(max(burst_maxs))]
+    elif "User.FishCount" in user_params and isinstance(user_params["User.FishCount"], int):
+        summary["spawn_burst_count"] = int(user_params["User.FishCount"])
+
+    loop_durs = _all_matching_floats((".emitterstate.loop duration", ".systemstate.loop duration"))
+    if loop_durs:
+        summary["loop_duration_s"] = round(loop_durs[0], 6)
+
+    life_mins = _all_matching_floats((".lifetime min",))
+    life_maxs = _all_matching_floats((".lifetime max",))
+    life_single = _all_matching_floats((".initializeparticle.lifetime", ".initializeparticle001.lifetime"))
+    if life_mins and life_maxs:
+        summary["lifetime_min_s"] = round(min(life_mins), 6)
+        summary["lifetime_max_s"] = round(max(life_maxs), 6)
+    elif life_single:
+        summary["lifetime_min_s"] = round(min(life_single), 6)
+        summary["lifetime_max_s"] = round(max(life_single), 6)
+
+    drag_vals = _all_matching_floats((".drag.drag", ".aerodynamicdrag.aerodynamic rotational drag", ".windforce.air resistance"))
+    if drag_vals:
+        summary["drag"] = round(drag_vals[0], 6)
+    rot_drag_vals = _all_matching_floats((".drag.rotational drag", ".aerodynamicdrag.aerodynamic rotational drag"))
+    if rot_drag_vals:
+        summary["rotational_drag"] = round(rot_drag_vals[0], 6)
+
+    gravs = [
+        v for k, v in sorted(params.items())
+        if k.casefold().endswith(".gravityforce.gravity") and isinstance(v, list) and len(v) == 3
+    ]
+    if gravs:
+        # Prefer first non-zero gravity vector if multiple emitters exist
+        chosen_g = next((g for g in gravs if any(abs(c) > 1e-6 for c in g)), gravs[0])
+        summary["gravity_ue_cm_s2"] = chosen_g
+        summary["gravity_fp_m_s2"] = [round(c, 6) for c in ue_to_fp_point(chosen_g)]
+
+    dens_buoy = _first_match((".fluids_gas_manager.density bouyancy", ".grid2d_gas_buoyancy.densitybuoyancy"))
+    temp_buoy = _first_match((".fluids_gas_manager.temperature bouyancy", ".grid2d_gas_buoyancy.temperaturebuoyancy"))
+    if dens_buoy is not None:
+        summary["density_buoyancy"] = dens_buoy
+    if temp_buoy is not None:
+        summary["temperature_buoyancy"] = temp_buoy
+
+    wind_vec = _first_match((".windforce.wind speed", ".grid2d_windforce.winddirection"))
+    if wind_vec is not None:
+        summary["wind_velocity_ue"] = wind_vec
+    wind_scale = _first_match((".windforce.wind speed scale", ".grid2d_windforce.windspeed"))
+    if wind_scale is not None:
+        summary["wind_speed_scale"] = wind_scale
+    speed_lim = _first_match((".solveforcesandvelocity.speed limit",))
+    if speed_lim is not None:
+        summary["speed_limit_ue_cm_s"] = speed_lim
+    cone_axis = _first_match((".addvelocityincone.cone axis",))
+    if cone_axis is not None:
+        summary["velocity_cone_axis_ue"] = cone_axis
+    cone_angle = _first_match((".addvelocityincone.cone angle",))
+    if cone_angle is not None:
+        summary["velocity_cone_angle_deg"] = cone_angle
+    if "User.Speed" in user_params:
+        summary["user_speed"] = user_params["User.Speed"]
+
+    sz_mins = _all_matching_floats((".uniform sprite size min",))
+    sz_maxs = _all_matching_floats((".uniform sprite size max",))
+    if sz_mins and sz_maxs:
+        summary["sprite_size_min_cm"] = round(min(sz_mins), 6)
+        summary["sprite_size_max_cm"] = round(max(sz_maxs), 6)
+
+    ms_mins = _all_matching_floats((".mesh uniform scale min",))
+    ms_maxs = _all_matching_floats((".mesh uniform scale max",))
+    if ms_mins and ms_maxs:
+        summary["mesh_scale_min"] = round(min(ms_mins), 6)
+        summary["mesh_scale_max"] = round(max(ms_maxs), 6)
+    elif "User.Scale_Min" in user_params and "User.Scale_Max" in user_params:
+        summary["scale_min"] = user_params["User.Scale_Min"]
+        summary["scale_max"] = user_params["User.Scale_Max"]
+
+    colors = [
+        (k, v) for k, v in sorted(params.items())
+        if (k.casefold().endswith(".initializeparticle.color") or k.casefold().endswith(".initializeparticle001.color"))
+        and isinstance(v, list) and len(v) == 4
+    ]
+    if colors:
+        # Prefer first non-white color if multiple emitters exist
+        chosen_c = next((v for _, v in colors if v != [1.0, 1.0, 1.0, 1.0]), colors[0][1])
+        summary["color_rgba"] = chosen_c
+    if color_curves:
+        summary["color_curves"] = color_curves
+
+    return summary
+
+
+def extract_niagara_specs(store: PackageStore, scene_dir: Path) -> dict:
+    """Binary-extract real Niagara system parameters from all 5 target UE 5.9 `.uasset` files."""
+    print(f"Extracting {len(NIAGARA_SYSTEM_ASSETS)} UE 5.9 Niagara system specs...", file=sys.stderr, flush=True)
+    systems_out: dict[str, dict] = {}
+
+    for sys_name, sys_asset in NIAGARA_SYSTEM_ASSETS:
+        lp = store.load(sys_asset)
+        d = SurfaceDecoder(lp.pkg)
+        h = lp.header_bytes
+        d.header(h)
+
+        emitters: list[str] = []
+        renderers: list[dict] = []
+        all_params: dict[str, object] = {}
+        user_params: dict[str, object] = {}
+        color_curves: dict[str, dict] = {}
+
+        for j, exp in enumerate(lp.pkg["exports"], 1):
+            ec = object_class(lp.pkg, exp[0])
+            exp_name = exp[3]
+            if ec not in (
+                "NiagaraSystem",
+                "NiagaraEmitter",
+                "NiagaraScript",
+                "NiagaraDataInterfaceColorCurve",
+            ) and "RendererProperties" not in ec:
+                continue
+
+            es, ea, eb, _ = export_range(h, d, j)
+            raw_props = properties(d, Reader(lp.raw, es + ea, es + eb), point_data=True)
+            op = values({"properties": raw_props})
+
+            if ec == "NiagaraEmitter":
+                ename = str(op.get("UniqueEmitterName") or exp_name)
+                if ename not in emitters:
+                    emitters.append(ename)
+            elif "RendererProperties" in ec:
+                mat_pkg = ipack(lp.imports, op.get("Material")) if isinstance(op.get("Material"), int) else ""
+                mesh_pkgs = [
+                    ipack(lp.imports, values(m).get("Mesh"))
+                    for m in op.get("Meshes", [])
+                    if isinstance(values(m).get("Mesh"), int)
+                ]
+                kind = (
+                    "ribbon" if "Ribbon" in ec
+                    else "mesh" if "Mesh" in ec
+                    else "light" if "Light" in ec
+                    else "sprite"
+                )
+                renderers.append({
+                    "type": kind,
+                    "class": ec,
+                    "material": _canonical_game_asset_path(store, mat_pkg) if mat_pkg else None,
+                    "meshes": [_canonical_game_asset_path(store, mp) for mp in mesh_pkgs if mp],
+                })
+            elif ec == "NiagaraDataInterfaceColorCurve":
+                lut = op.get("ShaderLUT", [])
+                if isinstance(lut, list) and len(lut) >= 4:
+                    n = len(lut) // 4
+                    sample_indices = sorted({0, n // 4, n // 2, (3 * n) // 4, n - 1})
+                    samples = [
+                        [round(float(lut[si * 4 + c]), 6) for c in range(4)]
+                        for si in sample_indices
+                    ]
+                    if exp_name not in color_curves:
+                        color_curves[exp_name] = {
+                            "num_samples": n,
+                            "samples_rgba": samples,
+                        }
+            elif ec in ("NiagaraScript", "NiagaraSystem"):
+                for prop in raw_props:
+                    if prop["name"] in ("RapidIterationParameters", "ExposedParameters"):
+                        subs = prop.get("value", {}).get("properties", [])
+                        spo = next((s for s in subs if s["name"] == "SortedParameterOffsets"), None)
+                        pd = next((s for s in subs if s["name"] == "ParameterData"), None)
+                        if spo and pd:
+                            pb = _read_niagara_param_data_bytes(lp, pd)
+                            for sym, _tname, val in _decode_niagara_param_store(lp, d, spo, pb):
+                                all_params[sym] = val
+                                if sym.startswith("User."):
+                                    user_params[sym] = val
+
+        # Determine primary renderer hint (sprite / ribbon / mesh)
+        renderer_types = [r["type"] for r in renderers]
+        if "ribbon" in renderer_types:
+            renderer_hint = "ribbon"
+        elif "mesh" in renderer_types and "sprite" not in renderer_types:
+            renderer_hint = "mesh"
+        elif "sprite" in renderer_types:
+            renderer_hint = "sprite"
+        else:
+            renderer_hint = renderer_types[0] if renderer_types else "sprite"
+
+        summary = _summarize_niagara_params(all_params, user_params, color_curves)
+        systems_out[sys_name] = {
+            "name": sys_name,
+            "source_asset": _canonical_game_asset_path(store, lp.pkg_name),
+            "renderer_hint": renderer_hint,
+            "emitters": emitters,
+            "renderers": renderers,
+            "summary": summary,
+            "user_parameters": dict(sorted(user_params.items())),
+            "parameters": dict(sorted(all_params.items())),
+        }
+        print(
+            f"  Niagara {sys_name}: {len(all_params)} params, emitters={emitters}, hint={renderer_hint}",
+            file=sys.stderr,
+            flush=True,
+        )
+
+    out_doc = {
+        "schema": "foreplay.mst_niagara_specs/1",
+        "systems": systems_out,
+    }
+    publish(
+        scene_dir / "niagara_specs.json",
+        json.dumps(out_doc, sort_keys=True, indent=2, allow_nan=False).encode() + b"\n",
+    )
+    return out_doc
+
+
+def extract_extras(
+    store: PackageStore,
+    bulk_decoder: BulkDecoder,
+    scene_dir: Path,
+    resume: bool = False,
+) -> dict:
+    """Run all 3 extras stages: landscape PBR textures, grass layers/meshes, and Niagara specs."""
+    lm = extract_landscape_materials(store, bulk_decoder, scene_dir, resume=resume)
+    gl = extract_grass_layers_and_meshes(store, bulk_decoder, scene_dir, resume=resume)
+    ns = extract_niagara_specs(store, scene_dir)
+    return {
+        "landscape_materials": len(lm),
+        "grass_layers": len(gl["layers"]),
+        "niagara_systems": len(ns["systems"]),
+    }
+
+
+# ---------------------------------------------------------------------------
 # Offline Verifier & Main Extraction Pipeline
 # ---------------------------------------------------------------------------
 
@@ -2107,12 +3028,88 @@ def verify_scene(scene_dir: Path) -> dict:
             "has_landscape": mdata.get("landscape") is not None,
         }
 
-    return {
+    out_summary: dict = {
         "meshes": dict(mesh_stats),
         "materials": len(mat_defs),
         "textures_png": len(checked_pngs),
         "maps": map_summary,
     }
+
+    # Verify landscape_materials.json + textures/ground/*.png if present
+    lm_path = scene_dir / "landscape_materials.json"
+    if lm_path.is_file():
+        lm_json = json.loads(lm_path.read_bytes())
+        require(len(lm_json) >= len(LANDSCAPE_GROUND_TEXTURES), f"missing_ground_textures:{len(lm_json)}")
+        checked_ground: set[str] = set()
+        for slot_key, entry in lm_json.items():
+            rel = entry["file"]
+            require(rel.startswith("textures/ground/") and rel.endswith(".png"), f"bad_ground_rel:{slot_key}:{rel}")
+            gp = scene_dir / rel
+            require(gp.is_file() and not gp.is_symlink(), f"missing_ground_png:{slot_key}:{rel}")
+            raw_png = gp.read_bytes()
+            require(len(raw_png) > 0, f"empty_ground_png:{slot_key}")
+            verify_png_bytes(raw_png, MAX_PNG_DIM)
+            w, h = _png_dimensions(raw_png)
+            require(entry["width"] == w and entry["height"] == h, f"ground_dim_mismatch:{slot_key}")
+            require(str(entry.get("source_asset", "")).startswith("/Game/"), f"bad_ground_source:{slot_key}")
+            checked_ground.add(rel)
+        ground_dir = scene_dir / "textures" / "ground"
+        disk_ground = {f"textures/ground/{p.name}" for p in ground_dir.iterdir() if not p.name.startswith(".") and p.is_file()}
+        require(disk_ground == checked_ground, f"unreferenced_or_missing_ground_pngs:{len(disk_ground)}!={len(checked_ground)}")
+        out_summary["landscape_materials"] = {
+            "count": len(lm_json),
+            "slots": sorted(lm_json.keys()),
+        }
+
+    # Verify grass_layers.json if present
+    gl_path = scene_dir / "grass_layers.json"
+    if gl_path.is_file():
+        gl_json = json.loads(gl_path.read_bytes())
+        layers = gl_json.get("layers", {})
+        expected_layers = {name for name, _ in GRASS_LAYER_ASSETS}
+        require(set(layers.keys()) == expected_layers, f"missing_grass_layers:{set(layers.keys())}")
+        total_varieties = 0
+        for lname, ldata in layers.items():
+            vars_list = ldata.get("varieties", [])
+            require(len(vars_list) > 0, f"empty_grass_layer:{lname}")
+            for v in vars_list:
+                mid_str = str(v["mesh_id"])
+                require(mid_str in mesh_index, f"broken_grass_mesh_id:{lname}:{mid_str}")
+                require(mesh_index[mid_str]["file"] == v["mesh_file"], f"grass_mesh_file_mismatch:{lname}:{mid_str}")
+                for mn in v["material_names"]:
+                    require(mn in mat_defs, f"missing_grass_mat:{lname}:{mn}")
+                require(math.isfinite(v["density"]) and v["density"] > 0.0, f"bad_grass_density:{lname}")
+                require(len(v["min_scale"]) == 3 and len(v["max_scale"]) == 3, f"bad_grass_scale:{lname}")
+                total_varieties += 1
+        for em_name, em in gl_json.get("extra_meshes", {}).items():
+            mid_str = str(em["mesh_id"])
+            require(mid_str in mesh_index, f"broken_extra_grass_mesh:{em_name}:{mid_str}")
+        out_summary["grass_layers"] = {
+            "layers": len(layers),
+            "varieties": total_varieties,
+            "extra_meshes": len(gl_json.get("extra_meshes", {})),
+        }
+
+    # Verify niagara_specs.json if present
+    ns_path = scene_dir / "niagara_specs.json"
+    if ns_path.is_file():
+        ns_json = json.loads(ns_path.read_bytes())
+        systems = ns_json.get("systems", {})
+        expected_sys = {name for name, _ in NIAGARA_SYSTEM_ASSETS}
+        require(set(systems.keys()) == expected_sys, f"missing_niagara_systems:{set(systems.keys())}")
+        param_counts: dict[str, int] = {}
+        for sname, sdata in systems.items():
+            require(str(sdata.get("source_asset", "")).startswith("/Game/"), f"bad_niagara_source:{sname}")
+            require(sdata.get("renderer_hint") in ("sprite", "ribbon", "mesh", "light"), f"bad_niagara_hint:{sname}")
+            require(len(sdata.get("emitters", [])) > 0, f"empty_niagara_emitters:{sname}")
+            require(len(sdata.get("parameters", {})) > 0, f"empty_niagara_params:{sname}")
+            param_counts[sname] = len(sdata["parameters"])
+        out_summary["niagara_specs"] = {
+            "systems": len(systems),
+            "param_counts": param_counts,
+        }
+
+    return out_summary
 
 
 def main() -> None:
@@ -2122,14 +3119,24 @@ def main() -> None:
     parser.add_argument("--codec", type=Path, default=None, help="Optional foreplay-surface-codec binary.")
     parser.add_argument("--scene-dir", type=Path, default=SCENE_DIR, help="Output scene directory.")
     parser.add_argument("--resume", action="store_true", help="Reuse digest-matched cooked .fpm/.png files.")
-    parser.add_argument("--verify", action="store_true", help="Verify extracted scene outputs offline.")
+    parser.add_argument("--extras-only", action="store_true", help="Fast stage: extract only AutoLandscape ground textures, 4 grass layers/meshes, and 5 Niagara specs.")
+    parser.add_argument("--verify", action="store_true", help="Verify extracted scene outputs offline (or after --extras-only).")
     args = parser.parse_args()
 
     require(sys.byteorder == "little", "little_endian_required")
     scene_dir = args.scene_dir.resolve()
     require(scene_dir.is_relative_to(ARCHIVE.resolve()) and not scene_dir.is_symlink(), "unsafe_scene_dir")
 
-    if not args.verify:
+    if args.extras_only:
+        root = args.root.expanduser().resolve()
+        require(root.is_dir(), f"missing_ue_root:{root}")
+        codec = discover_codec(args.codec)
+        oodle = discover_oodle()
+        bulk_decoder = BulkDecoder(codec, oodle)
+        print("Indexing UE 5.9 MST Pro Content (extras-only)...", file=sys.stderr, flush=True)
+        store = PackageStore(root, args.engine_content)
+        extract_extras(store, bulk_decoder, scene_dir, resume=args.resume)
+    elif not args.verify:
         root = args.root.expanduser().resolve()
         require(root.is_dir(), f"missing_ue_root:{root}")
         codec = discover_codec(args.codec)
@@ -2541,6 +3548,9 @@ def main() -> None:
             scene_dir / "world.json",
             json.dumps(world_out, sort_keys=True, separators=(",", ":"), allow_nan=False).encode(),
         )
+
+        # 6. Run AutoLandscape ground textures, grass layers/meshes, and Niagara specs stage by default
+        extract_extras(store, bulk_decoder, scene_dir, resume=args.resume)
 
     summary = verify_scene(scene_dir)
     print(json.dumps(summary, sort_keys=True, indent=2))
