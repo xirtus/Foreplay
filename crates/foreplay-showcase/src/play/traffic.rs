@@ -287,7 +287,7 @@ impl Traffic {
 
     /// One 120 Hz tick: decide every driver's input for the next garage step.
     /// `player_car` is the car the player sits in; `walkers` people to brake for.
-    pub fn step(&mut self, dt: f32, garage: &mut Garage, _world: &dyn WorldQuery, player_car: Option<usize>, cam: Vec3, walkers: &[Vec3]) {
+    pub fn step(&mut self, dt: f32, garage: &mut Garage, world: &dyn WorldQuery, player_car: Option<usize>, cam: Vec3, walkers: &[Vec3]) {
         let cfg = self.cfg;
         let net = &self.net;
         let n_cars = garage.cars.len();
@@ -450,6 +450,20 @@ impl Traffic {
                     lead_v = 0.0;
                 }
             }
+            // static obstacles on the road ahead (props, fallen palms, boulders):
+            // probe the car's path every 2 m and treat the first block as a stop
+            {
+                let mut k = 3.0f32;
+                while k < 32.0 && k - 4.0 < gap {
+                    let q = pos + fwd * k;
+                    if world.blocked(Vec3::new(q.x, q.y + 0.5, q.z), 0.9) {
+                        gap = gap.min((k - 4.0).max(0.05));
+                        lead_v = 0.0;
+                        break;
+                    }
+                    k += 2.0;
+                }
+            }
             if let Some(sl) = stop_line {
                 if sl < gap {
                     gap = sl.max(0.05);
@@ -565,6 +579,9 @@ mod tests {
     #[test]
     fn traffic_drives_in_lane_and_does_not_collide() {
         let lay = test_layout();
+        // props are always registered in game (and by other tests, globally):
+        // register them here so the run is the same in any test order
+        IslandWorld::register_props(&crate::scene::Scene::build().content.instanced);
         let world = IslandWorld::new(lay);
         let mut garage = Garage::spawn_procedural(lay, &world);
         let parked = garage.cars.len();
