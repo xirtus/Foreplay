@@ -58,9 +58,79 @@ fn sq(x: f32) -> f32 { return x * x; }
 // Clear tropical (Jerlov I) sea optics, per metre: diffuse attenuation Kd
 // (downwelling to the bed), beam attenuation c (up the view path) and the
 // deep-water remote-sensing reflectance (sr^-1, folded with 1/pi).
-const SEA_KD = vec3f(0.21, 0.064, 0.030);
-const SEA_C = vec3f(0.24, 0.080, 0.048);
+// Red follows pure water (a(610 nm) ~ 0.27/m, Pope & Fry), so the sand in
+// half a metre of water already turns aqua rather than staying white.
+const SEA_KD = vec3f(0.36, 0.072, 0.032);
+const SEA_C = vec3f(0.34, 0.090, 0.052);
 const SEA_RRS = vec3f(0.0007, 0.0065, 0.0185);
+// Fresh water (per metre): the river carries fine silt and a little humic
+// stain (blue absorbed, green-brown cast); the lake is clearer and bluer.
+const RIVER_KD = vec3f(0.52, 0.17, 0.21);
+const RIVER_C = vec3f(0.62, 0.30, 0.34);
+const RIVER_RRS = vec3f(0.0030, 0.0060, 0.0038);
+const LAKE_KD = vec3f(0.42, 0.095, 0.075);
+const LAKE_C = vec3f(0.48, 0.17, 0.16);
+const LAKE_RRS = vec3f(0.0011, 0.0058, 0.0080);
+const WATER_IOR: f32 = 1.333;
+// upwelling radiance crossing the surface: (1 - F) / n^2 at near-normal exit
+const BED_EXIT: f32 = 0.98 / (1.333 * 1.333);
+
+// Where the view ray, bent by Snell's law at the surface, meets the bed
+// (the terrain heightfield): its screen position, the path length in the
+// water and the water depth over that point of the bed.
+struct BedHit {
+    uv: vec2f,
+    path: f32,
+    bed_depth: f32,
+    ok: bool,
+}
+
+fn refract_bed(p: vec3f, d: vec3f, n: vec3f, vdepth: f32, surf_z: f32, screen_uv: vec2f) -> BedHit {
+    var o = BedHit(vec2f(0.0), 0.0, vdepth, false);
+    var rd = refract(d, n, 1.0 / WATER_IOR);
+    if (dot(rd, rd) < 1e-4) { return o; }
+    rd = normalize(rd);
+    let down = max(-rd.y, 0.06);
+    var len = vdepth / down;
+    for (var k = 0; k < 3; k++) {
+        let q = p + rd * len;
+        len = clamp((p.y - terrain_h(q.xz)) / down, 0.0, 80.0);
+    }
+    let q = p + rd * len;
+    let c = g.view_proj * vec4f(q, 1.0);
+    if (c.w <= 0.05) { return o; }
+    var uv = vec2f(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5);
+    // the bent bed lies off screen (looking down at the frame's edge):
+    // shorten the shift to stay inside rather than snap back unbent
+    let du = uv - screen_uv;
+    var k = 1.0;
+    if (du.x > 0.0) { k = min(k, (0.998 - screen_uv.x) / du.x); }
+    if (du.x < 0.0) { k = min(k, (0.002 - screen_uv.x) / du.x); }
+    if (du.y > 0.0) { k = min(k, (0.998 - screen_uv.y) / du.y); }
+    if (du.y < 0.0) { k = min(k, (0.002 - screen_uv.y) / du.y); }
+    uv = screen_uv + du * clamp(k, 0.0, 1.0);
+    // something in front of the water at that pixel (a hull, a rock above
+    // the surface) hides the bent bed: no refraction there
+    let sd = textureSampleLevel(t_scene_depth, s_clamp, uv, 0);
+    if (sd > 0.0 && linear_depth(sd) < surf_z) { return o; }
+    o.uv = uv;
+    o.path = len;
+    o.bed_depth = max(p.y - terrain_h(q.xz), 0.0);
+    o.ok = true;
+    return o;
+}
+
+// Flow-map ripples (two phases half a cycle apart, triangle-blended) so the
+// pattern travels with the current without ever shearing or popping.
+fn flow_ripple_grad(xz: vec2f, t: f32, flow: vec2f, scale: f32, footprint: f32) -> vec2f {
+    let cyc = 1.6;
+    let f0 = fract(t / cyc);
+    let f1 = fract(t / cyc + 0.5);
+    let w = abs(2.0 * f0 - 1.0);
+    let g0 = ripple_grad(xz - flow * (f0 * cyc), t, vec2f(0.0), scale, footprint);
+    let g1 = ripple_grad(xz - flow * (f1 * cyc) + vec2f(17.3, 5.1), t, vec2f(0.0), scale, footprint);
+    return mix(g0, g1, w);
+}
 fn floor_depth_px(vd: f32) -> f32 { return min(vd, 12.0); }
 
 fn sea_still_depth(xz: vec2f) -> f32 {
@@ -552,7 +622,11 @@ fn shade_sea(i: WOut, gx: vec2f, gy: vec2f, from_below: bool) -> vec4f {
         return vec4f(uw, 1.0);
     }
 
-    // ---- refraction: Beer-Lambert through the water column, chromatic SS offset
+    // ---- refraction: Snell-bent ray to the bed, Beer-Lambert along it
+    var bed = BedHit(vec2f(0.0), 0.0, vdepth, false);
+    if (!obj && dist < 220.0 && vdepth > 0.01) {
+        bed = refract_bed(p, d, n, vdepth, surf_z, screen_uv);
+    }
     let depth_scale = smoothstep(0.02, 1.35, contact_depth);
     let dist_fade = 1.0 - smoothstep(26.0, 140.0, dist);
     let roff = (n.xz - vec2f(0.0)) * 0.026 * depth_scale * dist_fade * (0.35 + 0.65 * (1.0 - energy * 0.5));
@@ -569,7 +643,15 @@ fn shade_sea(i: WOut, gx: vec2f, gy: vec2f, from_below: bool) -> vec4f {
         dsp = vec2f(0.0);
     }
     if (rd <= 0.0) { floor_lin = surf_z + 400.0; }
-    let thick = clamp((floor_lin - surf_z) * dist / max(surf_z, 1e-3), 0.0, 400.0);
+    var thick = clamp((floor_lin - surf_z) * dist / max(surf_z, 1e-3), 0.0, 400.0);
+    if (bed.ok) {
+        // the real bent path: the bed appears raised and shifted toward the
+        // viewer, and the light travels the refracted length through it
+        let fade_b = 1.0 - smoothstep(150.0, 220.0, dist);
+        ruv = mix(ruv, bed.uv, fade_b);
+        thick = mix(thick, bed.path, fade_b);
+        dsp = n.xz * 0.0012 * depth_scale * dist_fade;
+    }
     // refraction blurs with the water path (forward scattering): a 5-tap
     // disc whose radius grows with the optical path behind the surface
     let blur = min(thick * 0.0016 + floor_depth_px(vdepth) * 0.0008, 0.012) * dist_fade;
@@ -592,12 +674,15 @@ fn shade_sea(i: WOut, gx: vec2f, gy: vec2f, from_below: bool) -> vec4f {
     // Jerlov type-I tropical water, Lee/Maritorena shallow-water model:
     // bottom radiance attenuated by Kd down and c up the view path, plus the
     // deep-water reflectance filling in what the column hides.
-    let floor_depth = min(vdepth, thick * max(v.y, 0.05) + 0.5);
+    let floor_depth = select(min(vdepth, thick * max(v.y, 0.05) + 0.5), bed.bed_depth, bed.ok);
     let T = exp(-SEA_C * thick - SEA_KD * floor_depth);
     let sun_e = sun_radiance() * max(sun_dir().y, 0.0) * 0.98 + vec3f(0.55, 0.70, 0.95);
     let deep_rad = SEA_RRS * sun_e * (0.8 + 0.2 * (1.0 - v.y));
     let inscatter = deep_rad * (1.0 - T);
-    let under = refr * T + inscatter;
+    // radiance leaving the water drops by t/n^2 (~0.54): the n^2 law and
+    // the Fresnel loss on the way up. Without it the bed under the surface
+    // reads as bright as dry sand and the shallows look pale and milky.
+    let under = refr * T * BED_EXIT + inscatter;
 
     // ---- backlit emerald SSS through crests and curling roller lips
     let key = sun_radiance() * 0.19;
@@ -666,7 +751,8 @@ fn shade_sea(i: WOut, gx: vec2f, gy: vec2f, from_below: bool) -> vec4f {
     // far away the lace is sub-pixel: use its mean so whitecaps stay soft patches
     let lace_f = mix(0.45, lace, mid);
     let crest_foam = smoothstep(0.10, 0.78, ifft_foam_raw * (0.78 + 0.55 * fbm_foam)) * smoothstep(0.55, 2.2, vdepth) * (0.42 + 0.58 * mid);
-    let roller_foam = smoothstep(0.25, 0.70, roller.curl * 1.08 + roller.crest * 0.30) * mix(0.8, lace, mid) * mix(1.0, patchy, 0.45);
+    // (far away a foam field keeps its mean coverage, ~40 %, not a solid sheet)
+    let roller_foam = smoothstep(0.25, 0.70, roller.curl * 1.08 + roller.crest * 0.30) * mix(0.45, lace, mid) * mix(1.0, patchy, 0.45);
     var shore_foam = 0.0;
     if (shore > 0.0) {
         let fp = xz - adv * 0.48 + swirl * 0.38;
@@ -689,7 +775,7 @@ fn shade_sea(i: WOut, gx: vec2f, gy: vec2f, from_below: bool) -> vec4f {
     let sdep = select(still_depth, smooth_depth(xz), still_depth < 5.0 && dist < 400.0);
     let zone = smoothstep(4.5, 1.2, sdep) * smoothstep(0.2, 0.8, vdepth);
     let bands = smoothstep(0.80, 0.98, sin(sqrt(max(sdep, 0.12)) * 3.25 + sdep * 0.32 - t * 1.48 + warp_phase * 1.4 + 2.2));
-    let spent = zone * bands * sw * (1.0 - setw) * mix(0.7, lace, mid) * mix(1.0, patchy, 0.5) * 0.7;
+    let spent = zone * bands * sw * (1.0 - setw) * mix(0.36, lace, mid) * mix(1.0, patchy, 0.6) * 0.7;
     // the set: whitewater on the breaking crest, a churning bore front after
     // the break and lace streaks decaying behind it
     let bore_front = sset.inside * exp(-sq((sset.phi + 0.15) / 0.32)) * smoothstep(0.15, 0.5, sset.h);
@@ -698,11 +784,29 @@ fn shade_sea(i: WOut, gx: vec2f, gy: vec2f, from_below: bool) -> vec4f {
     // cross-shore streaks: breakups that stay resolved far away
     let section = smoothstep(0.18, 0.82, vnoise(vec2f(sset.sl.y * 0.045, sset.id * 1.73)) * 0.7 + vnoise(vec2f(sset.sl.y * 0.16, sset.id * 2.9 + 4.0)) * 0.3);
     let streaks = smoothstep(0.3, 0.85, vnoise(vec2f(sset.sl.y * 0.55, sset.sl.x * 0.07 - t * 0.05)) * 0.65 + vnoise(vec2f(sset.sl.y * 1.6, sset.sl.x * 0.2)) * 0.35);
-    let set_foam = mix(0.3, 1.0, section) * clamp(smoothstep(0.12, 0.55, sset.breaking) * mix(0.75, lace, mid * 0.7) + bore_front * mix(0.7, lace * 1.2, mid * 0.6) + bore_trail * mix(0.3 * streaks, lace * 0.9, mid) * patchy, 0.0, 1.0);
+    // (unresolved far away: mean coverage from the streak field, so the
+    // breaking line stays torn into sections and streaks, not a solid strip)
+    let set_foam = mix(0.3, 1.0, section) * clamp(smoothstep(0.12, 0.55, sset.breaking) * mix(0.35 + 0.45 * streaks, lace, mid * 0.7) + bore_front * mix(0.3 + 0.5 * streaks, lace * 1.2, mid * 0.6) + bore_trail * mix(0.3 * streaks, lace * 0.9, mid) * patchy, 0.0, 0.92);
     let frothy = clamp(shore_foam + contact_foam + roller_foam * 0.92 + crest_foam * 0.78 + spent + set_foam, 0.0, 1.0);
+    // aerated water: the bubble plume under breaking and spent foam scatters
+    // light back up (bubble backscatter ~ sigma_b ~ several /m), so the water
+    // there turns milky turquoise and hides the bed, softer and wider than
+    // the surface foam itself; it fades as the bubbles rise out
+    let aer = clamp(roller.curl * 0.9 + roller.crest * 0.25 + sset.breaking * 0.8 + bore_front * 0.9 + bore_trail * 0.55
+        + zone * bands * sw * (1.0 - setw) * 0.5 + crest_foam * 0.5 + shore_foam * 0.35, 0.0, 1.0) * (0.75 + 0.25 * patchy);
+    let e_down = sun_radiance() * max(sun_dir().y, 0.0) * sun_sh + vec3f(0.55, 0.70, 0.95);
+    // single-scattering albedo of bubbly sea water ~0.9+: green-blue tint from
+    // the water between the bubbles
+    let aer_rad = e_down * vec3f(0.030, 0.066, 0.070);
+    col += (aer_rad - under) * (1.0 - F) * aer * smoothstep(0.03, 0.25, vdepth) * 0.85;
     let foam_d = smoothstep(0.26, 0.80, frothy);
     let foam_tint = mix(vec3f(0.70, 0.92, 0.91), vec3f(0.96, 0.99, 0.995), foam_d) * (0.90 + 0.12 * bubble);
-    let foam_col = foam_tint * (sun_radiance() * 0.11 * sun_sh * max(n.y, 0.5) + vec3f(0.55, 0.62, 0.72));
+    // foam is a lit volume: thick churned whitewater self-shadows to grey in
+    // its folds and under the bore, thin lace is bright; vary the irradiance
+    // with a thickness field so a far breaking line keeps its relief
+    let thick_f = clamp(vnoise(vec2f(sset.sl.y * 0.22, sset.sl.x * 0.35 + sset.id * 3.1)) * 0.6 + vnoise(xz * 0.35) * 0.4, 0.0, 1.0);
+    let relief = mix(1.0, 0.62 + 0.48 * thick_f, clamp(set_foam + roller_foam * 0.6, 0.0, 1.0));
+    let foam_col = foam_tint * relief * (sun_radiance() * 0.11 * sun_sh * max(n.y, 0.5) + vec3f(0.55, 0.62, 0.72));
     col = mix(col, foam_col, frothy);
     // plunge mist off the active breakers
     let mist = clamp(roller.curl * 0.65 + sset.breaking * 0.5, 0.0, 1.0) * patchy * (1.0 - smoothstep(35.0, 130.0, dist));
@@ -760,11 +864,51 @@ fn shade_inland(i: WOut) -> vec4f {
     let d_imp = select(60.0, i.foam, pool);
     let wf_impact_zone = 1.0 - smoothstep(2.2, 10.5, d_imp);
     let wf_boil_core = 1.0 - smoothstep(0.8, 5.8, d_imp);
-    let river_foam = select(i.foam, 0.0, pool);
+
+    let river = i.kind == 102u;
+    let lake = i.kind == 101u;
+    let d = -v;
+    let surf_z = linear_depth(i.pos.z);
+    // ---- what lies behind the surface: a rock, slab or piling close under
+    // (or through) it is where the current breaks into foam
+    let scene_d0 = textureSampleLevel(t_scene_depth, s_clamp, screen_uv, 0);
+    let hp = world_from_screen(screen_uv, max(scene_d0, 1e-7));
+    let obj = scene_d0 > 0.0 && hp.y > ground + 0.3 && linear_depth(scene_d0) > surf_z;
+    let contact_depth = select(vdepth, clamp(p.y - hp.y, 0.0, vdepth), obj);
+    // continuity: the same discharge runs faster over the shallows (the ford
+    // riffle) than through the ~2 m pools; flow comes from the river layout
+    let speed_k = select(1.0, clamp(1.9 / max(contact_depth, 0.3), 1.0, 3.2), river);
+    let flow = i.flow * speed_k;
+    let fspeed = length(flow);
 
     var rough_scale = mix(0.55, 2.4, wf_impact_zone);
-    if (i.kind == 101u) { rough_scale = 0.45; }
-    var n = water_normal(p.xz, i.swell_n, t, i.flow, rough_scale, dist, v.y);
+    if (lake) { rough_scale = 0.45; }
+    if (river) {
+        // faster water is rougher: standing waves and boils over the riffle
+        rough_scale = 0.5 + 0.55 * smoothstep(0.6, 3.5, fspeed);
+    }
+    let fade_n = 1.0 - smoothstep(15.0, 400.0, dist);
+    let footprint_n = dist * 1.6 * g.screen.w / max(abs(v.y), 0.12);
+    var gr = flow_ripple_grad(p.xz, t, flow, rough_scale, footprint_n) * (0.12 + 0.88 * fade_n);
+    if (river && fspeed > 0.4) {
+        // current-aligned boils and V-ripples: streaks stretched along the flow
+        let fd = flow / fspeed;
+        let fs = vec2f(fd.y, -fd.x);
+        let q = vec2f(dot(p.xz, fs) * 1.6, dot(p.xz, fd) * 0.45);
+        let cyc = 1.6;
+        let f0 = fract(t / cyc);
+        let f1 = fract(t / cyc + 0.5);
+        let w = abs(2.0 * f0 - 1.0);
+        let adv = fspeed * 0.45;
+        let s0 = fbm2(q - vec2f(0.0, adv * f0 * cyc), 3);
+        let s1 = fbm2(q - vec2f(0.0, adv * f1 * cyc) + vec2f(7.7, 3.1), 3);
+        let e = 0.2;
+        let s0x = fbm2(q + vec2f(e, 0.0) - vec2f(0.0, adv * f0 * cyc), 3);
+        let s1x = fbm2(q + vec2f(e, 0.0) - vec2f(0.0, adv * f1 * cyc) + vec2f(7.7, 3.1), 3);
+        let dx = mix(s0x - s0, s1x - s1, w) / e;
+        gr += fs * dx * 0.22 * smoothstep(0.4, 2.5, fspeed) * fade_n;
+    }
+    var n = normalize(i.swell_n + vec3f(-gr.x, 0.0, -gr.y) * (1.0 + (fbm2(p.xz * 0.02 + t * 0.01, 3) - 0.5) * 0.6));
     if (wf_boil_core > 0.01) {
         // boil domes heaving outward from the impacts
         let bq = p.xz * 0.9 + vec2f(sin(t * 0.7), t * 0.9);
@@ -776,42 +920,60 @@ fn shade_inland(i: WOut) -> vec4f {
     }
     n = normalize(mix(n, vec3f(0.0, 1.0, 0.0), smoothstep(250.0, 2500.0, dist) * 0.65));
 
-    // ---- depth-tested screen-space refraction (IOR 1.025 -> 1.01 over 50 m)
-    let refr_ior = mix(1.025, 1.01, clamp(dist / 50.0, 0.0, 1.0));
-    let refr_gain = (refr_ior - 1.0) * 40.0;
-    let off = n.xz * 0.028 * refr_gain * clamp(vdepth * 0.64, 0.0, 1.0) / max(dist * 0.05, 1.0);
-    var ruv = clamp(screen_uv + off, vec2f(0.002), vec2f(0.998));
-    var rd = textureSampleLevel(t_scene_depth, s_clamp, ruv, 0);
-    if (linear_depth(rd) < linear_depth(i.pos.z)) {
-        ruv = screen_uv;
-        rd = textureSampleLevel(t_scene_depth, s_clamp, screen_uv, 0);
+    // ---- refraction: Snell-bent ray to the bed (same model as the sea)
+    var bed = BedHit(vec2f(0.0), 0.0, vdepth, false);
+    if (!obj && dist < 160.0 && vdepth > 0.01) {
+        bed = refract_bed(p, d, n, vdepth, surf_z, screen_uv);
+    }
+    var ruv = screen_uv;
+    var rd = scene_d0;
+    if (bed.ok) {
+        ruv = bed.uv;
+        rd = textureSampleLevel(t_scene_depth, s_clamp, ruv, 0);
+    } else {
+        // objects and far water: a small normal-driven offset, depth-tested
+        let off = n.xz * 0.012 * clamp(contact_depth * 0.64, 0.0, 1.0) / max(dist * 0.05, 1.0);
+        let uv2 = clamp(screen_uv + off, vec2f(0.002), vec2f(0.998));
+        let rd2 = textureSampleLevel(t_scene_depth, s_clamp, uv2, 0);
+        if (linear_depth(rd2) >= surf_z) {
+            ruv = uv2;
+            rd = rd2;
+        }
     }
     var floor_lin = linear_depth(rd);
     if (rd <= 0.0) { floor_lin = dist + 400.0; }
-    let surf_z = linear_depth(i.pos.z);
-    let path_m = clamp((floor_lin - surf_z) * dist / max(surf_z, 1e-3), 0.0, 400.0);
+    let path_m = select(clamp((floor_lin - surf_z) * dist / max(surf_z, 1e-3), 0.0, 400.0), bed.path, bed.ok);
+    let bed_depth = select(min(contact_depth, path_m * max(v.y, 0.05) + 0.3), bed.bed_depth, bed.ok);
     let refr_bg = textureSampleLevel(t_scene, s_clamp, ruv, 0.0).rgb;
 
-    // ---- SingleLayerWater volume
+    // ---- the water column: Lee / Maritorena shallow-water optics with the
+    // fresh-water coefficients (the sea's model): bed radiance attenuated
+    // by Kd down and c up the bent path, deep reflectance filling in
     let sun_dir_v = sun_dir();
     let shadow = shadow_at(p, vec3f(0.0, 1.0, 0.0));
     let sun_col = sun_radiance() * 0.76;
     let sky_amb = vec3f(0.16, 0.24, 0.35);
-    let fa = fbm2(p.xz * 0.8 + i.flow * t * 0.6, 3);
-    let ac3 = ac3_foam(p.xz, i.flow * 0.8 + select(vec2f(0.0), normalize(p.xz - vec2f(0.0, p.z - 1.0)) * 0.0, pool), t);
+    let fa = fbm2(p.xz * 0.8 + flow * t * 0.6, 3);
+    let ac3 = ac3_foam(p.xz, flow * 0.8, t);
+    let kd = select(select(RIVER_KD, LAKE_KD, lake), mix(LAKE_KD, RIVER_KD, 0.4), pool);
+    let kc = select(select(RIVER_C, LAKE_C, lake), mix(LAKE_C, RIVER_C, 0.4), pool);
+    let rrs = select(select(RIVER_RRS, LAKE_RRS, lake), mix(LAKE_RRS, RIVER_RRS, 0.4), pool);
+    let T = exp(-kc * path_m - kd * bed_depth);
+    let e_sun = sun_radiance() * max(sun_dir_v.y, 0.0) * shadow + vec3f(0.55, 0.70, 0.95);
+    let deep_rad = rrs * e_sun * (0.8 + 0.2 * (1.0 - v.y));
+    var water_vol = refr_bg * T * BED_EXIT + deep_rad * (vec3f(1.0) - T);
+
+    // ---- whitewater where the current breaks: over and around rocks that
+    // reach (or nearly reach) the surface, across the fast shallow riffle,
+    // and the impact line at the foot of the falls
+    let wade = obj && contact_depth < 0.6;
+    let rock_env = select(0.0, (1.0 - smoothstep(0.02, 0.55, contact_depth)) * smoothstep(0.0, 0.02, contact_depth + 0.01), wade);
+    let riffle = select(0.0, smoothstep(1.4, 2.6, speed_k) * smoothstep(0.03, 0.25, vdepth), river);
+    let wake_lace = smoothstep(0.35, 0.8, ac3.x * 0.6 + fa * 0.5);
+    let rock_foam = clamp(rock_env * (0.55 + 0.45 * smoothstep(0.3, 1.5, fspeed)) * (0.45 + 0.55 * wake_lace), 0.0, 1.0);
+    let riffle_foam = riffle * smoothstep(0.45, 0.85, ac3.x * 0.55 + ac3.y * 0.25 + fa * 0.35) * 0.8;
+    let river_foam = max(select(i.foam, 0.0, pool), max(rock_foam, riffle_foam));
     let foam_in = clamp(river_foam + wf_impact_zone * 0.62, 0.0, 1.0);
-    let wave_scatter = clamp(pow(clamp(mix(1.0, abs(dot(n, v)), 0.5) - v.y, 0.0, 1.0), CHEAP_SCATTERING_POWER) * CHEAP_SCATTERING_SCALE, 0.0, 1.0);
-    let sigma_s = WF_SIGMA_S * (1.0 + wave_scatter + WF_FOAM_SCATTERING_SCALE * foam_in);
-    let sigma_a = vec3f(1.0) / (WF_ABSORB_M * (1.0 + wave_scatter));
-    let sigma_e = sigma_a + sigma_s;
-    let transmittance = exp(-sigma_e * path_m);
-    let phase_g = mix(PHASE_G_DEEP_SUN_LOW, PHASE_G_DEEP_SUN_HIGH, clamp(sun_dir_v.y, 0.0, 1.0));
-    let phase_den = 1.0 + phase_g * phase_g + 2.0 * phase_g * dot(v, sun_dir_v);
-    let phase_hg = (1.0 - phase_g * phase_g) / (4.0 * PI * phase_den * sqrt(max(phase_den, 1e-4)));
-    let in_scatter = sigma_s / max(sigma_e, vec3f(1e-5)) * (sun_col * phase_hg * shadow + sky_amb * 0.25);
-    var water_vol = in_scatter * (vec3f(1.0) - transmittance) + refr_bg * transmittance * WF_BEHIND;
-    // deep water column keeps its turquoise body (sky-lit multiple scattering)
-    water_vol += vec3f(0.006, 0.05, 0.06) * (vec3f(1.0) - transmittance) * (sun_col.g * 0.25 + 0.5);
 
     // ---- churning turquoise subsurface bubble mixing along the impact line
     let wf_pool_aer = wf_impact_zone;
