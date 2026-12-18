@@ -100,6 +100,10 @@ struct GpuSet {
     radius: f32,
     max_dist: f32,
     casts_shadow: bool,
+    /// Town dressing (PCG plants and props): per-view culling goes through the
+    /// engine's foliage culler (`gpu_foliage_cull`, CPU parity path): frustum
+    /// sphere test, distance and LOD tier. `Some(max_tier)`.
+    foliage: Option<(Vec<foreplay_render::gpu_foliage_cull::GpuFoliageInstance>, usize)>,
 }
 
 /// Sizes of internal render targets kept alive at once (dynamic resolution
@@ -305,6 +309,9 @@ pub struct Renderer {
     p_blur_v: wgpu::RenderPipeline,
     terrain: GpuMesh,
     statics: Vec<GpuMesh>,
+    /// Cluster bounds of `statics[0]` (town, harbour, props) for per-view
+    /// frustum + normal-cone culling in the main pass.
+    static_clusters: StaticClusters,
     glass: GpuMesh,
     inland_water: GpuMesh,
     sets: Vec<GpuSet>,
@@ -865,6 +872,7 @@ impl Renderer {
             count: ti.len() as u32,
         };
         let statics = vec![upload_mesh(&device, &scene.content.opaque, "opaque"), upload_mesh(&device, &scene.roads, "roads")];
+        let static_clusters = StaticClusters::build(&scene.content.opaque);
         let glass = upload_mesh(&device, &scene.content.glass, "glass");
         let inland_water = upload_mesh(&device, &scene.inland_water, "inland water");
         let mut sets = Vec::new();
@@ -884,7 +892,16 @@ impl Renderer {
             } else {
                 f32::MAX
             };
-            sets.push(GpuSet { mesh: upload_mesh(&device, &s.mesh, &s.name), instances: s.instances.clone(), radius, max_dist, casts_shadow: s.casts_shadow || !s.name.contains("grass") });
+            let foliage = s.name.starts_with("town_pcg_").then(|| {
+                let fi = s.instances.iter().enumerate().map(|(k, i)| {
+                    let mut f = foreplay_render::gpu_foliage_cull::GpuFoliageInstance::new(i.pos.to_array(), 1.0, radius * i.scale.max_element(), i.yaw, k as u32);
+                    f.bounds_wind[3] = i.phase;
+                    f
+                }).collect();
+                // small props (pots, weeds) stop at the mid tier (140 m), trees and climbers go to the far tier
+                (fi, if tris < 120 { 1 } else { 2 })
+            });
+            sets.push(GpuSet { mesh: upload_mesh(&device, &s.mesh, &s.name), instances: s.instances.clone(), radius, max_dist, casts_shadow: s.casts_shadow || !s.name.contains("grass"), foliage });
         }
         let identity_inst = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("identity instance"),
@@ -964,6 +981,7 @@ impl Renderer {
             p_blur_v,
             terrain,
             statics,
+            static_clusters,
             glass,
             inland_water,
             sets,
@@ -1469,16 +1487,24 @@ impl Renderer {
         let cos_half = ((view.fov_deg.to_radians() * 0.5).tan() * (1.0 + aspect * aspect).sqrt()).atan().cos();
         let mut inst_bufs: Vec<(usize, wgpu::Buffer, u32, wgpu::Buffer, u32)> = Vec::new();
         let mut near_bufs: Vec<(usize, wgpu::Buffer, u32)> = Vec::new();
+        let foliage_uniforms = {
+            let fvp = Mat4::perspective_rh(view.fov_deg.to_radians(), aspect, near, 60_000.0) * viewm;
+            let fr = foreplay_render::pipeline::Frustum::from_view_projection(&fvp);
+            foreplay_render::gpu_foliage_cull::GpuCullUniforms::from_frustum(&fr, view.eye, 0, Vec3::ZERO, view.time)
+        };
         for (k, s) in this.sets.iter().enumerate() {
             let mut vis: Vec<InstanceRaw> = Vec::new();
             let mut shadow: Vec<InstanceRaw> = Vec::new();
             let mut near: Vec<InstanceRaw> = Vec::new();
-            for inst in &s.instances {
+            for (ii, inst) in s.instances.iter().enumerate() {
                 let rad = s.radius * inst.scale.max_element();
                 let d = inst.pos - view.eye;
                 let dist = d.length();
                 let raw = InstanceRaw::from(inst);
-                let in_view = dist < s.max_dist + rad && (dist < rad * 2.0 + 2.0 || d.dot(fwd) / dist > (cos_half.acos() + (rad / dist).min(1.0).asin()).min(3.1).cos());
+                let in_view = match &s.foliage {
+                    Some((fi, max_tier)) => foreplay_render::gpu_foliage_cull::classify_foliage_instance_cpu(&fi[ii], &foliage_uniforms).is_some_and(|tier| tier <= *max_tier),
+                    None => dist < s.max_dist + rad && (dist < rad * 2.0 + 2.0 || d.dot(fwd) / dist > (cos_half.acos() + (rad / dist).min(1.0).asin()).min(3.1).cos()),
+                };
                 if in_view {
                     vis.push(raw);
                 }
@@ -1615,7 +1641,10 @@ impl Renderer {
             rp.set_index_buffer(this.terrain.ib.slice(..), wgpu::IndexFormat::Uint32);
             rp.draw_indexed(0..this.terrain.count, 0, 0..1);
             rp.set_pipeline(&this.p_object);
-            for m in &this.statics {
+            // merged static geometry: meshlet cluster culling (frustum + normal cone)
+            let frustum_vp = Mat4::perspective_rh(view.fov_deg.to_radians(), aspect, near, 60_000.0) * viewm;
+            this.static_clusters.draw(&mut rp, &this.statics[0], &this.identity_inst, &frustum_vp, view.eye);
+            for m in &this.statics[1..] {
                 draw(&mut rp, m, &this.identity_inst, 1);
             }
             for (k, buf, n, _, _) in &inst_bufs {
@@ -1762,6 +1791,108 @@ pub fn sun_dir() -> Vec3 {
     let az = 48f32.to_radians();
     let el = 38f32.to_radians();
     Vec3::new(az.sin() * el.cos(), el.sin(), az.cos() * el.cos()).normalize()
+}
+
+/// Static geometry split into the engine's meshlets (`foreplay_render::meshlet`,
+/// <= 64 vertices / 124 triangles, bounding sphere + normal cone), grouped
+/// into runs of consecutive meshlets (the ordered builder keeps the index
+/// buffer order, so every cluster is one contiguous index range). Each view
+/// culls the clusters with `cull_meshlets` and draws the surviving ranges,
+/// merging neighbours into one draw.
+struct StaticClusters {
+    bounds: Vec<foreplay_render::meshlet::Meshlet>,
+    ranges: Vec<(u32, u32)>,
+    enabled: bool,
+}
+
+impl StaticClusters {
+    const MAX_MESHLETS: usize = 24;
+    const MAX_RADIUS: f32 = 14.0;
+
+    fn build(m: &Mesh) -> Self {
+        use foreplay_render::meshlet::{build_meshlets_ordered, Meshlet};
+        let t0 = std::time::Instant::now();
+        let pos: Vec<[f32; 3]> = m.vertices.iter().map(|v| v.pos).collect();
+        let meshlets = build_meshlets_ordered(&pos, &m.indices);
+        let mut bounds = Vec::new();
+        let mut ranges = Vec::new();
+        let mut first = 0u32;
+        let mut i = 0;
+        while i < meshlets.len() {
+            // grow a run of consecutive, spatially close meshlets
+            let mut j = i + 1;
+            let (mut lo, mut hi) = (meshlets[i].center - Vec3::splat(meshlets[i].radius), meshlets[i].center + Vec3::splat(meshlets[i].radius));
+            while j < meshlets.len() && j - i < Self::MAX_MESHLETS {
+                let r = meshlets[j].radius;
+                let (l2, h2) = (lo.min(meshlets[j].center - Vec3::splat(r)), hi.max(meshlets[j].center + Vec3::splat(r)));
+                if (h2 - l2).length() * 0.5 > Self::MAX_RADIUS {
+                    break;
+                }
+                lo = l2;
+                hi = h2;
+                j += 1;
+            }
+            let run = &meshlets[i..j];
+            let c = (lo + hi) * 0.5;
+            let radius = run.iter().map(|q| q.center.distance(c) + q.radius).fold(0.0f32, f32::max);
+            let tris: usize = run.iter().map(|q| q.triangles.len()).sum();
+            // merged normal cone; two-sided materials (cards, cloth, glass) never cone-cull
+            let two_sided = run.iter().any(|q| q.vertices.iter().any(|&v| matches!(m.vertices[v as usize].mat, crate::mesh::mat::FOLIAGE | crate::mesh::mat::FABRIC | crate::mesh::mat::GLASS_DARK | crate::mesh::mat::GLASS_CLEAR)));
+            let axis = run.iter().fold(Vec3::ZERO, |a, q| a + q.axis * q.triangles.len() as f32).normalize_or_zero();
+            let mut cutoff = 0.0;
+            if !two_sided && axis != Vec3::ZERO && run.iter().all(|q| q.cutoff > 0.0) {
+                let half = run.iter().map(|q| axis.dot(q.axis).clamp(-1.0, 1.0).acos() + q.cutoff.clamp(-1.0, 1.0).acos()).fold(0.0f32, f32::max);
+                if half < std::f32::consts::FRAC_PI_2 - 0.02 {
+                    cutoff = half.cos();
+                }
+            }
+            let mut b = Meshlet::new();
+            b.center = c;
+            b.radius = radius;
+            b.axis = axis;
+            b.cutoff = cutoff;
+            bounds.push(b);
+            ranges.push((first, tris as u32 * 3));
+            first += tris as u32 * 3;
+            i = j;
+        }
+        debug_assert_eq!(first as usize, m.indices.len());
+        eprintln!("[render] static clusters: {} meshlets -> {} clusters ({:?})", meshlets.len(), bounds.len(), t0.elapsed());
+        Self { bounds, ranges, enabled: std::env::var("FP_NO_CLUSTER_CULL").is_err() && first as usize == m.indices.len() }
+    }
+
+    fn draw(&self, rp: &mut wgpu::RenderPass, m: &GpuMesh, inst: &wgpu::Buffer, vp: &Mat4, eye: Vec3) {
+        if !self.enabled || self.bounds.is_empty() {
+            draw(rp, m, inst, 1);
+            return;
+        }
+        let frustum = foreplay_render::pipeline::Frustum::from_view_projection(vp);
+        let vis = foreplay_render::meshlet::cull_meshlets(&self.bounds, &frustum, eye);
+        rp.set_vertex_buffer(0, m.vb.slice(..));
+        rp.set_vertex_buffer(1, inst.slice(..));
+        rp.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
+        let mut run: Option<(u32, u32)> = None;
+        let mut drawn = 0u64;
+        for k in vis {
+            let (f, n) = self.ranges[k];
+            run = match run {
+                Some((a, b)) if b == f => Some((a, f + n)),
+                Some((a, b)) => {
+                    rp.draw_indexed(a..b, 0, 0..1);
+                    drawn += (b - a) as u64;
+                    Some((f, f + n))
+                }
+                None => Some((f, f + n)),
+            };
+        }
+        if let Some((a, b)) = run {
+            rp.draw_indexed(a..b, 0, 0..1);
+            drawn += (b - a) as u64;
+        }
+        if std::env::var("FP_CLUSTER_STATS").is_ok() {
+            eprintln!("[render] static clusters drawn: {} / {} tris", drawn / 3, m.count / 3);
+        }
+    }
 }
 
 fn draw(rp: &mut wgpu::RenderPass, m: &GpuMesh, inst: &wgpu::Buffer, n: u32) {

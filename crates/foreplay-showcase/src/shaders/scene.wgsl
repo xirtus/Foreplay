@@ -943,7 +943,7 @@ fn dressed_stone(p: vec3f, n: vec3f, uv: vec2f, base: vec3f, aux: f32, ca: f32, 
         let piece = hash12(floor(p.xz * 1.3) + floor(p.y * 2.1));
         c = base * (t[0].rgb / 0.8) * (0.9 + 0.14 * piece) * (0.94 + 0.12 * fbm2(uv * 3.0, 3));
     }
-    let w = wall_weather(c, p, uv.x, hw.x, hw.y, hw.z, 0.75);
+    let w = wall_weather(c, p, uv.x, hw.x, hw.y, hw.z, 0.45);
     s.albedo = w.rgb;
     s.n = frame_n(fr, d, 1.0 * near);
     s.rough = clamp(d.z - w.a * 0.15, 0.35, 1.0);

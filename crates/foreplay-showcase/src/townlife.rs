@@ -14,7 +14,7 @@
 //! instanced draws.
 
 use crate::mesh::{mat, Instance, InstancedSet, Mesh, Paint, Rng};
-use crate::vegetation::{bark, broadleaf, card, cell, leaf_tint, olive, shrub, tube, tuft, Crown};
+use crate::vegetation::{bark, card, cell, leaf_tint, olive, shrub, tube, tuft, Crown};
 use bevy_math::{EulerRot, Mat4, Quat, Vec2, Vec3};
 use foreplay_core::{expand_nanite_assemblies, AssemblyExpansionConfig, AssemblyScatterPlacement, AssemblyTransform, NaniteAssemblyCatalog, NaniteAssemblyPart, NaniteAssemblyPrefab, PcgPoint};
 use std::f32::consts::{PI, TAU};
@@ -110,10 +110,10 @@ fn p(m: u32, rgb: [f32; 3]) -> Paint {
 fn pot(r_foot: f32, r_top: f32, h: f32) -> Mesh {
     let mut m = Mesh::new();
     let clay = p(mat::TERRACOTTA, [0.78, 0.40, 0.24]).ao(0.85);
-    m.cylinder(Mat4::IDENTITY, r_foot, r_top, h, 14, false, &clay);
-    m.cylinder(Mat4::from_translation(Vec3::Y * (h - 0.05 * h.max(0.4))), r_top + 0.012, r_top + 0.02, 0.06 * h.max(0.4) + 0.02, 14, false, &clay.ao(1.0));
+    m.cylinder(Mat4::IDENTITY, r_foot, r_top, h, 10, false, &clay);
+    m.cylinder(Mat4::from_translation(Vec3::Y * (h - 0.05 * h.max(0.4))), r_top + 0.012, r_top + 0.02, 0.06 * h.max(0.4) + 0.02, 10, false, &clay.ao(1.0));
     let soil = p(mat::CONCRETE, [0.20, 0.15, 0.11]).ao(0.5);
-    m.cylinder(Mat4::from_translation(Vec3::Y * (h * 0.9)), r_top - 0.01, r_top - 0.01, 0.01, 14, true, &soil);
+    m.cylinder(Mat4::from_translation(Vec3::Y * (h * 0.9)), r_top - 0.01, r_top - 0.01, 0.01, 10, true, &soil);
     m
 }
 
@@ -222,34 +222,35 @@ fn bougain_drape(seed: u64) -> Mesh {
     let wood = [0.33, 0.27, 0.2];
     let pts: Vec<Vec3> = (0..6).map(|i| {
         let t = i as f32 / 5.0;
-        Vec3::new(0.08 * (t * 7.0).sin(), t * 0.55, 0.08 + 0.03 * (t * 5.0).cos())
+        Vec3::new(0.025 * (t * 7.0).sin(), t * 0.55, 0.03 + 0.01 * (t * 5.0).cos())
     }).collect();
-    tube(&mut m, &pts, &[0.05, 0.045, 0.04, 0.035, 0.03, 0.025], 6, wood, bark::OLIVE, &[0.0; 6], &[0.5, 0.6, 0.7, 0.7, 0.7, 0.7], 0.3, seed as u32);
+    tube(&mut m, &pts, &[0.014, 0.012, 0.011, 0.01, 0.009, 0.008], 6, wood, bark::OLIVE, &[0.0; 6], &[0.5, 0.6, 0.7, 0.7, 0.7, 0.7], 0.3, seed as u32);
     for s in [-1.0f32, 1.0] {
         let lp: Vec<Vec3> = (0..5).map(|i| {
             let t = i as f32 / 4.0;
-            Vec3::new(s * t * 0.5, 0.5 + t * 0.45, 0.07)
+            Vec3::new(s * t * 0.3, 0.5 + t * 0.45, 0.03)
         }).collect();
-        tube(&mut m, &lp, &[0.025, 0.02, 0.016, 0.012, 0.01], 5, wood, bark::OLIVE, &[0.0, 0.05, 0.1, 0.15, 0.2], &[0.7; 5], 0.2, seed as u32 + 3);
+        tube(&mut m, &lp, &[0.008, 0.007, 0.006, 0.005, 0.004], 5, wood, bark::OLIVE, &[0.0, 0.05, 0.1, 0.15, 0.2], &[0.7; 5], 0.2, seed as u32 + 3);
     }
-    // canopy mat on the wall: the top 45 % of the height, 1.6 units wide
-    let crown = Crown { c: Vec3::new(0.0, 0.8, 0.25), r: Vec3::new(1.0, 0.35, 0.35) };
+    // canopy mat on the wall: the top 45 % of the height, ~0.9 units wide
+    // (uniform scale = the climber's height; z is metres / height too)
+    let crown = Crown { c: Vec3::new(0.0, 0.8, 0.08), r: Vec3::new(0.55, 0.3, 0.12) };
     for _ in 0..34 {
-        let x = rng.range(-0.85, 0.85);
-        let y = rng.range(0.6, 1.02) - 0.15 * (x * x);
-        let z = rng.range(0.06, 0.42);
+        let x = rng.range(-0.46, 0.46);
+        let y = rng.range(0.6, 1.02) - 0.4 * (x * x);
+        let z = rng.range(0.02, 0.12);
         let c = Vec3::new(x, y, z);
         let facing = (Vec3::new(rng.range(-0.4, 0.4), rng.range(-0.1, 0.5), 1.0)).normalize();
-        let sz = rng.range(0.32, 0.5);
+        let sz = rng.range(0.16, 0.26);
         card(&mut m, c, facing, Vec3::Y, sz, sz, cell::BOUGAINVILLEA, leaf_tint(&mut rng, 0.1), (0.3, 0.8), Some(&crown));
     }
     // hanging tresses
     for _ in 0..9 {
-        let x = rng.range(-0.8, 0.8);
+        let x = rng.range(-0.45, 0.45);
         let top = rng.range(0.62, 0.8);
-        let len = rng.range(0.25, 0.5);
-        let c = Vec3::new(x, top - len * 0.5, rng.range(0.15, 0.4));
-        card(&mut m, c, Vec3::new(rng.range(-0.3, 0.3), 0.0, 1.0).normalize(), Vec3::Y, rng.range(0.22, 0.3), len, cell::BOUGAINVILLEA, leaf_tint(&mut rng, 0.1), (0.4, 0.9), None);
+        let len = rng.range(0.15, 0.3);
+        let c = Vec3::new(x, top - len * 0.5, rng.range(0.05, 0.12));
+        card(&mut m, c, Vec3::new(rng.range(-0.3, 0.3), 0.0, 1.0).normalize(), Vec3::Y, rng.range(0.12, 0.16), len, cell::BOUGAINVILLEA, leaf_tint(&mut rng, 0.1), (0.4, 0.9), None);
     }
     m
 }
@@ -328,18 +329,28 @@ fn pergola_canopy(seed: u64) -> Mesh {
     m
 }
 
+/// Potted citrus: short trunk, dense rounded crown of glossy leaf cards, fruit.
 fn lemon_tree(seed: u64) -> Mesh {
-    let mut m = broadleaf(seed, 2.4, 0.9, cell::BROADLEAF_B);
-    let mut rng = Rng::new(seed ^ 0x1e30);
-    // fruit
-    let (lo, hi) = m.bounds();
-    let fruit = p(mat::GLOSS_PAINT, [0.85, 0.68, 0.08]);
-    let c = (lo + hi) * 0.5 + Vec3::Y * 0.1;
-    let r = (hi - lo) * 0.42;
-    for _ in 0..26 {
-        let d = Vec3::new(rng.range(-1.0, 1.0), rng.range(-0.6, 0.8), rng.range(-1.0, 1.0)).normalize();
-        let q = c + d * r * rng.range(0.75, 1.0);
-        m.cuboid(Mat4::from_scale_rotation_translation(Vec3::new(0.045, 0.06, 0.045), Quat::from_rotation_y(rng.f() * TAU), q), Vec3::ONE, &fruit);
+    let mut rng = Rng::new(seed);
+    let mut m = Mesh::new();
+    let wood = [0.36, 0.31, 0.25];
+    let pts = [Vec3::ZERO, Vec3::new(0.03, 0.4, 0.0), Vec3::new(-0.02, 0.8, 0.02), Vec3::new(0.0, 1.05, 0.0)];
+    tube(&mut m, &pts, &[0.05, 0.04, 0.035, 0.03], 6, wood, bark::SMOOTH, &[0.0, 0.0, 0.05, 0.1], &[0.5, 0.6, 0.6, 0.6], 0.1, seed as u32);
+    let crown = Crown { c: Vec3::new(0.0, 1.45, 0.0), r: Vec3::new(0.62, 0.55, 0.62) };
+    for k in 0..34 {
+        let y = 1.0 - 2.0 * (k as f32 + 0.5) / 34.0;
+        let rr = (1.0 - y * y).sqrt();
+        let a = k as f32 * 2.399_963;
+        let unit = Vec3::new(rr * a.cos(), y, rr * a.sin());
+        let c = crown.c + unit * crown.r * rng.range(0.6, 0.95);
+        let facing = (unit + Vec3::new(rng.range(-0.3, 0.3), 0.2, rng.range(-0.3, 0.3))).normalize();
+        card(&mut m, c, facing, (unit * 0.5 + Vec3::Y).normalize(), 0.5, 0.5, cell::BROADLEAF_B, leaf_tint(&mut rng, 0.1), (0.3, 0.7), Some(&crown));
+    }
+    let fruit = p(mat::GLOSS_PAINT, [0.85, 0.66, 0.06]);
+    for _ in 0..16 {
+        let d = Vec3::new(rng.range(-1.0, 1.0), rng.range(-0.7, 0.6), rng.range(-1.0, 1.0)).normalize();
+        let q = crown.c + d * crown.r * rng.range(0.85, 1.02);
+        m.cuboid(Mat4::from_scale_rotation_translation(Vec3::new(0.04, 0.055, 0.04), Quat::from_rotation_y(rng.f() * TAU), q), Vec3::ONE, &fruit);
     }
     m
 }
@@ -418,7 +429,6 @@ pub fn catalog() -> NaniteAssemblyCatalog {
             sub("r1", "pot_trailing", tr(0.95, 0.0, 0.25, 0.0, 1.0), 0.6, PI),
             sub("r2", "pot_lemon", tr(1.4, 0.0, 0.45, 0.0, 1.0), 0.3, PI),
             sub("r3", "pot_succulent", tr(0.72, 0.0, 0.45, 0.0, 1.0), 0.5, PI),
-            leaf("weeds", g::WEEDS, tr(-0.6, 0.0, 0.06, 0.0, 1.0), 0.0, 0.6, PI, j),
         ],
     ));
     c.register(prefab(
@@ -508,11 +518,11 @@ pub fn laundry_line(m: &mut Mesh, a: Vec3, b: Vec3, seed: u64) {
     let along = (b - a).normalize_or_zero();
     let side = along.cross(Vec3::Y).normalize_or(Vec3::X);
     let pt = |t: f32| a + (b - a) * t - Vec3::Y * sag * 4.0 * t * (1.0 - t);
-    let cord = p(mat::FABRIC, [0.75, 0.74, 0.7]);
+    let cord = p(mat::FABRIC, [0.32, 0.31, 0.29]);
     for i in 0..n {
         let (p0, p1) = (pt(i as f32 / n as f32), pt((i + 1) as f32 / n as f32));
-        let up = Vec3::Y * 0.006;
-        let s = side * 0.006;
+        let up = Vec3::Y * 0.009;
+        let s = side * 0.009;
         m.quad([p0 - up, p1 - up, p1 + up, p0 + up], [Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y], &cord);
         m.quad([p0 - s, p1 - s, p1 + s, p0 + s], [Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y], &cord);
     }
