@@ -23,6 +23,7 @@
 
 pub mod field;
 pub mod foot;
+pub mod hand;
 pub mod rig;
 pub mod tissue;
 
@@ -30,6 +31,7 @@ use bevy_math::{Affine3A, Mat3, Vec3};
 
 pub use field::{mesh_sdf, surface_nets, Fade, Grid, SkinField};
 pub use foot::{add_toe_joints, foot_tissues, FootFrame, FootJoints, Side, TissueParams};
+pub use hand::{HandAnatomy, HandFrame, HandJoints};
 pub use rig::{PersonaRig, RigError};
 pub use tissue::{PosedTissue, Shape, Tied, Tissue, TissueGroup, TissueKind};
 
@@ -219,6 +221,7 @@ impl FootAnatomy {
             k_digit: 0.0032 * sc,
             k_join: 0.0065 * sc,
             floor,
+            limit_digits: false,
         }
     }
 
@@ -429,49 +432,60 @@ impl FootAnatomy {
     /// Poses the skin: linear-blend first, then settles onto the posed tissue.
     #[must_use]
     pub fn pose_skin(&self, skin: &ExtremitySkin, world: &[Affine3A], posed_body: &[Vec3], faces: &[[u32; 3]], floor: Option<f32>, voxel: f32) -> Vec<Vec3> {
-        let mut v: Vec<Vec3> = skin
-            .positions
-            .iter()
-            .zip(skin.joints.iter().zip(&skin.weights))
-            .map(|(p, (js, ws))| {
-                let mut o = Vec3::ZERO;
-                for s in 0..4 {
-                    if ws[s] > 0.0 {
-                        o += world[js[s] as usize].transform_point3(*p) * ws[s];
-                    }
-                }
-                o
-            })
-            .collect();
         let field = self.field(world, posed_body, faces, floor, voxel);
-        let lbs = v.clone();
-        field.settle(&mut v, 10);
-        // Smooth the correction so neighbours move together (no flaps).
-        let mut adj: Vec<Vec<u32>> = vec![Vec::new(); v.len()];
-        for t in skin.indices.chunks_exact(3) {
-            for k in 0..3 {
-                let (a, b) = (t[k] as usize, t[(k + 1) % 3]);
-                if !adj[a].contains(&b) {
-                    adj[a].push(b);
-                    adj[b as usize].push(a as u32);
+        settle_skin(skin, world, &field)
+    }
+}
+
+/// Linear-blend skins `skin` by `world`, then settles it onto `field` with a
+/// smoothed correction (neighbours move together, no flaps).
+#[must_use]
+pub fn settle_skin(skin: &ExtremitySkin, world: &[Affine3A], field: &SkinField) -> Vec<Vec3> {
+    let mut v: Vec<Vec3> = skin
+        .positions
+        .iter()
+        .zip(skin.joints.iter().zip(&skin.weights))
+        .map(|(p, (js, ws))| {
+            let mut o = Vec3::ZERO;
+            for s in 0..4 {
+                if ws[s] > 0.0 {
+                    o += world[js[s] as usize].transform_point3(*p) * ws[s];
                 }
             }
-        }
-        let mut d: Vec<Vec3> = v.iter().zip(&lbs).map(|(a, b)| *a - *b).collect();
-        for _ in 0..4 {
-            d = (0..d.len())
-                .map(|i| {
-                    let n = adj[i].len().max(1) as f32;
-                    let avg = adj[i].iter().map(|&u| d[u as usize]).sum::<Vec3>() / n;
-                    d[i] * 0.5 + avg * 0.5
-                })
-                .collect();
-        }
-        let mut v: Vec<Vec3> = lbs.iter().zip(&d).map(|(a, b)| *a + *b).collect();
-        // One last short settle restores detail the smoothing softened.
-        field.settle(&mut v, 3);
-        v
+            o
+        })
+        .collect();
+    let lbs = v.clone();
+    field.settle(&mut v, 10);
+    let adj = adjacency(skin);
+    let mut d: Vec<Vec3> = v.iter().zip(&lbs).map(|(a, b)| *a - *b).collect();
+    for _ in 0..4 {
+        d = (0..d.len())
+            .map(|i| {
+                let n = adj[i].len().max(1) as f32;
+                let avg = adj[i].iter().map(|&u| d[u as usize]).sum::<Vec3>() / n;
+                d[i] * 0.5 + avg * 0.5
+            })
+            .collect();
     }
+    let mut v: Vec<Vec3> = lbs.iter().zip(&d).map(|(a, b)| *a + *b).collect();
+    // One last short settle restores detail the smoothing softened.
+    field.settle(&mut v, 3);
+    v
+}
+
+fn adjacency(skin: &ExtremitySkin) -> Vec<Vec<u32>> {
+    let mut adj: Vec<Vec<u32>> = vec![Vec::new(); skin.positions.len()];
+    for t in skin.indices.chunks_exact(3) {
+        for k in 0..3 {
+            let (a, b) = (t[k] as usize, t[(k + 1) % 3]);
+            if !adj[a].contains(&b) {
+                adj[a].push(b);
+                adj[b as usize].push(a as u32);
+            }
+        }
+    }
+    adj
 }
 
 /// Body and per-digit parts of a skin field at `p` (for skin weights).
@@ -484,16 +498,7 @@ fn field_parts(f: &SkinField, p: Vec3) -> (f32, [f32; 8]) {
 /// crease where a toe's weight meets the foot's).
 fn smooth_weights(skin: &mut ExtremitySkin, iterations: usize) {
     let n = skin.positions.len();
-    let mut adj: Vec<Vec<u32>> = vec![Vec::new(); n];
-    for t in skin.indices.chunks_exact(3) {
-        for k in 0..3 {
-            let (a, b) = (t[k] as usize, t[(k + 1) % 3]);
-            if !adj[a].contains(&b) {
-                adj[a].push(b);
-                adj[b as usize].push(a as u32);
-            }
-        }
-    }
+    let adj = adjacency(skin);
     for _ in 0..iterations {
         let mut next_j = skin.joints.clone();
         let mut next_w = skin.weights.clone();

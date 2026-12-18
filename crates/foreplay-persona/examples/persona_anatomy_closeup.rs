@@ -31,6 +31,7 @@ fn tissue_colour(k: TissueKind) -> Vec3 {
         TissueKind::Tendon => Vec3::new(0.92, 0.90, 0.84),
         TissueKind::Fat => Vec3::new(0.95, 0.78, 0.35),
         TissueKind::Nail => Vec3::new(0.95, 0.85, 0.80),
+        TissueKind::Vein => Vec3::new(0.25, 0.32, 0.70),
     }
 }
 

@@ -283,6 +283,9 @@ pub struct SkinField {
     pub k_join: f32,
     /// Floor height for contact (flattens pressed skin).
     pub floor: Option<f32>,
+    /// Digits are held under the learned surface too (hands: the learned
+    /// fingers carry the person's volume; feet: off, the toes are new).
+    pub limit_digits: bool,
 }
 
 fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
@@ -336,7 +339,11 @@ impl SkinField {
                 (_, TissueGroup::Digit(i)) => {
                     let slot = &mut digits[i as usize & 7];
                     if reach < slot.min(far) + self.k_digit {
-                        *slot = smin(*slot, t.skin_sdf(p), self.k_digit);
+                        let mut d = t.skin_sdf(p);
+                        if self.limit_digits {
+                            d = -smin(-d, -limit, self.k_limit);
+                        }
+                        *slot = smin(*slot, d, self.k_digit);
                     }
                 }
             }
