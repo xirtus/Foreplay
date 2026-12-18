@@ -226,6 +226,8 @@ pub struct Ford {
     pub centre: Vec3,
     /// Unit crossing direction (xz), west bank -> east bank.
     pub across: Vec2,
+    /// Unit flow direction (xz).
+    pub downstream: Vec2,
     /// Half width of the river here (m).
     pub river_half: f32,
     /// Half length of the shallow reach along the flow (m).
@@ -855,7 +857,7 @@ impl Layout {
         let lvl = c3.y;
         let half = self.river_width[i] * 0.5;
         let (reach, depth) = (9.0f32, 0.45f32);
-        let ramp_half = 3.4f32;
+        let ramp_half = 4.6f32;
         let grade = 0.17f32;
         self.edit(c - Vec2::splat(half + 40.0), c + Vec2::splat(half + 40.0), |old, p| {
             let d = p - c;
@@ -908,53 +910,91 @@ impl Layout {
             let p = ex(dx);
             let g = self.h(p.x, p.y);
             let yaw = across.x.atan2(across.y);
-            self.crawl_rocks.push(CrawlRock { pos: Vec3::new(p.x, g, p.y), yaw, scale: Vec3::new(3.0, top / 0.38, 1.25 + 0.2 * k as f32), slab: true, ledge: Some(top) });
+            let sz = 1.25 + 0.2 * k as f32;
+            // the face is `top` tall where the wheels meet it (the bank slopes up)
+            let near = p - across * (1.2 * sz * 0.82);
+            let rel = top - (g - self.h(near.x, near.y));
+            self.crawl_rocks.push(CrawlRock { pos: Vec3::new(p.x, g, p.y), yaw, scale: Vec3::new(3.6, top / 0.42, sz), slab: true, ledge: Some(rel) });
             // flank boulders mark the exit
             for side in [-1.0f32, 1.0] {
-                let q = p + along * side * (ramp_half + 1.4 + k as f32 * 0.4);
+                let q = p + along * side * (ramp_half + 2.6 + k as f32 * 0.4);
                 let gq = self.h(q.x, q.y);
                 self.crawl_rocks.push(CrawlRock { pos: Vec3::new(q.x, gq, q.y), yaw: dx * 1.7 + side, scale: Vec3::splat(1.3 + 0.3 * k as f32), slab: false, ledge: None });
             }
         }
-        self.ford = Some(Ford { centre, across, river_half: half, reach, depth, track });
+        self.ford = Some(Ford { centre, across, downstream: flow, river_half: half, reach, depth, track });
     }
 
     /// A short rock-crawl trail at the foot of the escarpment west of the
-    /// blast door: a dirt approach, three slab rock steps of rising height
-    /// (0.25 / 0.35 / 0.45 m), then a staggered garden of domed boulders that
+    /// blast door: a levelled dirt bench, three slab rock steps of rising
+    /// height (0.22 / 0.32 / 0.42 m faces), then a staggered garden of domed boulders that
     /// lift one wheel at a time, walled by big blocks on both sides.
     pub(crate) fn build_crawl_trail(&mut self) {
-        let start = Vec2::new(-70.0, cliff_z(-70.0) + 12.0);
-        let end = Vec2::new(-112.0, cliff_z(-112.0) + 12.0);
+        let (mut start, mut end) = (Vec2::new(-70.0, cliff_z(-70.0) + 12.0), Vec2::new(-112.0, cliff_z(-112.0) + 12.0));
+        // drive it uphill: the steps climb
+        if self.h(end.x, end.y) < self.h(start.x, start.y) {
+            std::mem::swap(&mut start, &mut end);
+        }
         let dir = (end - start).normalize_or(Vec2::NEG_X);
         let side = Vec2::new(-dir.y, dir.x);
-        let pts = polyline_resample(&[start - dir * 10.0, start, end], 2.0, false);
+        let o = start - dir * 10.0;
+        let total = o.distance(end);
+        // smoothed hillside profile along the trail (mean across it)
+        let prof: Vec<f32> = (0..=((total / 2.0) as usize + 1))
+            .map(|k| {
+                let p = o + dir * (k as f32 * 2.0);
+                (-2..=2).map(|j| self.h(p.x + side.x * j as f32, p.y + side.y * j as f32)).sum::<f32>() / 5.0
+            })
+            .collect();
+        let at_s = |sx: f32| {
+            let f = (sx / 2.0).clamp(0.0, (prof.len() - 1) as f32);
+            let i = (f as usize).min(prof.len() - 2);
+            lerp(prof[i], prof[i + 1], f - i as f32)
+        };
+        // rock steps (distance from `o`, face height): the bench is terraced,
+        // each step lifts everything beyond it
+        let steps = [(16.0f32, 0.22f32), (21.0, 0.32), (26.5, 0.42)];
+        let lift = |sx: f32| steps.iter().map(|&(f, hgt)| hgt * smoothstep(f, f + 1.4, sx)).sum::<f32>();
+        let bench = |sx: f32| at_s(sx) + lift(sx);
+        self.edit(o.min(end) - Vec2::splat(12.0), o.max(end) + Vec2::splat(12.0), |old, p| {
+            let sx = (p - o).dot(dir);
+            let lat = (p - o).dot(side).abs();
+            let k = (1.0 - smoothstep(4.0, 7.5, lat)) * smoothstep(-6.0, 0.0, sx) * (1.0 - smoothstep(total, total + 6.0, sx));
+            // beyond the trail end the terrace blends back into the hill
+            lerp(old, bench(sx.min(total)), k)
+        });
+        let pts = polyline_resample(&[o, start, end], 2.0, false);
         let trail: Vec<Vec3> = pts.iter().map(|p| Vec3::new(p.x, self.h(p.x, p.y), p.y)).collect();
         self.paint_path(&trail, 2.2, 1.5, 2, false);
         let yaw_across = dir.x.atan2(dir.y);
-        let at = |s: f32, o: f32| start + dir * s + side * o;
-        let mut rocks = Vec::new();
-        // slab steps
-        for (s, top) in [(6.0f32, 0.25f32), (11.0, 0.35), (16.5, 0.45)] {
-            rocks.push((at(s, 0.0), yaw_across, Vec3::new(3.2, top / 0.38, 1.4), true, Some(top)));
+        let at = |sx: f32, off: f32| o + dir * sx + side * off;
+        // the step lips: flat-topped solids from the face over the terrain ramp
+        // (sheer faces), slab rocks drawn over them
+        for &(f, _) in &steps {
+            let p = at(f + 0.75, 0.0);
+            let g = self.h(p.x, p.y);
+            let top = bench(f + 1.5);
+            let sc = Vec3::new(3.2, ((top - g) + 0.1).max(0.15) / 0.42 + 0.4, 0.78);
+            self.crawl_rocks.push(CrawlRock { pos: Vec3::new(p.x, g, p.y), yaw: yaw_across, scale: sc, slab: true, ledge: Some(top - g) });
         }
-        // staggered domes: alternate sides under one wheel track
-        for (k, s) in [22.0f32, 25.5, 29.0, 32.5, 36.0].into_iter().enumerate() {
-            let o = if k % 2 == 0 { 0.9 } else { -0.9 };
+        let mut rocks = Vec::new();
+        // staggered domes past the steps: alternate sides under one wheel track
+        for (k, sx) in [32.0f32, 35.5, 39.0, 42.5, 46.0].into_iter().enumerate() {
+            let off = if k % 2 == 0 { 0.9 } else { -0.9 };
             let sz = 0.85 + 0.12 * k as f32;
-            rocks.push((at(s, o), s * 0.7, Vec3::new(sz, sz * 0.72, sz), false, None));
+            rocks.push((at(sx, off), sx * 0.7, Vec3::new(sz, sz * 0.72, sz)));
         }
         // walls of big blocks
-        for k in 0..9 {
-            let s = 3.0 + k as f32 * 4.6;
-            for o in [-1.0f32, 1.0] {
-                let sz = 1.6 + ((k * 7 + if o > 0.0 { 3 } else { 0 }) % 5) as f32 * 0.35;
-                rocks.push((at(s + o * 1.2, o * (3.4 + sz * 0.9)), s + o, Vec3::new(sz, sz * 0.9, sz * 1.1), false, None));
+        for k in 0..10 {
+            let sx = 12.0 + k as f32 * 4.6;
+            for off in [-1.0f32, 1.0] {
+                let sz = 1.6 + ((k * 7 + if off > 0.0 { 3 } else { 0 }) % 5) as f32 * 0.35;
+                rocks.push((at(sx + off * 1.2, off * (3.6 + sz * 0.9)), sx + off, Vec3::new(sz, sz * 0.9, sz * 1.1)));
             }
         }
-        for (p, yaw, scale, slab, ledge) in rocks {
+        for (p, yaw, scale) in rocks {
             let g = self.h(p.x, p.y);
-            self.crawl_rocks.push(CrawlRock { pos: Vec3::new(p.x, g, p.y), yaw, scale, slab, ledge });
+            self.crawl_rocks.push(CrawlRock { pos: Vec3::new(p.x, g, p.y), yaw, scale, slab: false, ledge: None });
         }
         self.crawl_trail = trail;
     }

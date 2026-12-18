@@ -466,7 +466,8 @@ impl Vehicle {
             brake = 0.0;
         }
         if self.occupied && !self.wrecked {
-            (drive, brake) = self.crawl.govern(drive, brake, v_fwd.abs());
+            let slip = self.wheels.iter().filter(|w| w.contact).map(|w| w.slip_ratio.abs()).sum::<f32>() / 4.0;
+            (drive, brake) = self.crawl.govern(drive, brake, v_fwd.abs(), slip);
         }
         self.update_gearbox(v_fwd, drive);
 
@@ -848,7 +849,9 @@ impl Vehicle {
             // fording: keep the momentum (no automatic range change in water)
             let rough = if self.wheels.iter().any(|w| w.contact && w.response.water_depth_m > 0.1) { 0.0 } else { rough };
             let front_unloaded = (0..2).any(|i| self.wheels[i].attached && (!self.wheels[i].contact || self.wheels[i].load < static_n * 0.15));
-            self.crawl.update(dt, speed, rough, front_unloaded, self.occupied);
+            let spin = self.wheels.iter().filter(|w| w.contact).map(|w| w.slip_ratio.abs()).fold(0.0f32, f32::max);
+            let stuck = inp.throttle > 0.3 && speed < 0.8 && spin > 0.5;
+            self.crawl.update(dt, speed, rough, front_unloaded, self.occupied, stuck);
         }
         if let Some(w) = self.winch.as_mut() {
             let hook = self.pos + self.rot * Vec3::new(0.0, -spec.half_extents[1] * 0.3, spec.half_extents[2] + 0.1);
@@ -979,16 +982,28 @@ impl Vehicle {
         let [hx, hy, hz] = self.spec.half_extents;
         let yb = -hy * 0.78;
         let roof = hy * 0.9 + self.spec.cabin_height_m;
-        let mut v = Vec::with_capacity(28);
+        // off-roaders have approach / departure angles: the bumpers sit high
+        // behind sloped skid plates, so the hull's end points rise
+        let yb_end = if self.crawl.capable {
+            let overhang = (hz * 0.95 - self.spec.wheelbase_half_z).max(0.0);
+            yb + (overhang * 0.75).min(hy * 0.9)
+        } else {
+            yb
+        };
+        let mut v = Vec::with_capacity(30);
         for sx in [-1.0f32, 1.0] {
             for sz in [-1.0f32, 1.0] {
-                v.push(Vec3::new(sx * hx * 0.9, yb, sz * hz * 0.95));
+                v.push(Vec3::new(sx * hx * 0.9, yb_end, sz * hz * 0.95));
+                if self.crawl.capable {
+                    // the belly between the axles stays low (skid plates)
+                    v.push(Vec3::new(sx * hx * 0.9, yb, sz * self.spec.wheelbase_half_z));
+                }
                 v.push(Vec3::new(sx * hx * 0.68, roof, sz * hz * 0.25));
                 v.push(Vec3::new(sx * hx, hy * 0.6, sz * hz * 0.9));
             }
         }
-        v.push(Vec3::new(0.0, yb, hz));
-        v.push(Vec3::new(0.0, yb, -hz));
+        v.push(Vec3::new(0.0, yb_end, hz));
+        v.push(Vec3::new(0.0, yb_end, -hz));
         v
     }
 
@@ -1049,10 +1064,13 @@ impl Vehicle {
     fn collide_props(&mut self, world: &dyn WorldQuery) {
         let [hx, hy, hz] = self.spec.half_extents;
         let mut pts = Vec::with_capacity(20);
+        // off-roaders: bumpers sit high above the approach / departure angles
+        let end_low = if self.crawl.capable { (-hy * 0.35).max(hy * 0.1) } else { -hy * 0.35 };
         for y in [-hy * 0.35, hy * 0.4] {
+            let ye = if y < 0.0 { end_low } else { y };
             for k in [-1.0f32, -0.5, 0.0, 0.5, 1.0] {
-                pts.push(Vec3::new(k * hx, y, hz + 0.08));
-                pts.push(Vec3::new(k * hx, y, -hz - 0.08));
+                pts.push(Vec3::new(k * hx, ye, hz + 0.08));
+                pts.push(Vec3::new(k * hx, ye, -hz - 0.08));
             }
             for k in [-0.6f32, 0.0, 0.6] {
                 pts.push(Vec3::new(hx, y, k * hz));

@@ -677,7 +677,20 @@ impl<'a> IslandWorld<'a> {
                 best = Some((ratio, lerp(la, lb, t), (b - a) / len * speed));
             }
         }
-        best.map(|(_, l, f)| (l, f))
+        best.map(|(_, l, f)| (l, self.ford_flow(q, f)))
+    }
+
+    /// The ford's riffle spreads the river over the bar: a gentler current
+    /// (at most ~1.3 m/s) across the crossing reach.
+    fn ford_flow(&self, q: Vec2, flow: Vec2) -> Vec2 {
+        let Some(f) = &self.lay.ford else { return flow };
+        let l = f.local(q);
+        let k = 1.0 - smoothstep(f.reach, f.reach + 8.0, l.y.abs());
+        if k <= 0.0 || l.x.abs() > f.river_half + 2.0 {
+            return flow;
+        }
+        let v = flow.length();
+        flow * lerp(1.0, (1.3 / v.max(1e-3)).min(1.0), k)
     }
 
     /// River segment near `q` within `widen` x its half width:
@@ -757,8 +770,22 @@ impl<'a> IslandWorld<'a> {
             st.soft_depth = 0.25 * bank;
             st.compaction = lerp(st.compaction, 0.3, bank);
         }
-        // the ford: wheel ruts worn into the gravel bar and its ramps
+        // the ford: a firm gravel bar and gravel ramps with wheel ruts (no
+        // bank mud on the crossing line)
         if let Some(f) = &self.lay.ford {
+            let l = f.local(q);
+            let k = (1.0 - smoothstep(f.reach - 2.0, f.reach + 2.0, l.y.abs())) * (1.0 - smoothstep(f.river_half + 12.0, f.river_half + 16.0, l.x.abs()));
+            if k > 0.0 {
+                for (m, w) in &mut pairs {
+                    if *m == Material::Mud {
+                        *w *= 1.0 - k;
+                    }
+                }
+                pairs.push((Material::Gravel, 1.5 * k));
+                pairs.push((Material::Rock, 0.4 * k));
+                st.soft_depth *= 1.0 - k;
+                st.compaction = lerp(st.compaction, 0.85, k);
+            }
             st.rut_depth = st.rut_depth.max(f.rut(q));
         }
         st.mix = MaterialMix::from_pairs(&pairs);

@@ -96,9 +96,10 @@ impl Crawl {
     }
 
     /// Crawl governor: the pedal asks for a speed (0.25 .. 3 m/s), the
-    /// governor meters throttle to hold it and brakes against gravity when the
+    /// governor meters throttle to hold it, eases off when the driven wheels
+    /// spin (`slip` = mean |slip ratio|) and brakes against gravity when the
     /// car runs ahead (hill descent). Returns (drive, brake).
-    pub fn govern(&mut self, pedal: f32, brake: f32, speed: f32) -> (f32, f32) {
+    pub fn govern(&mut self, pedal: f32, brake: f32, speed: f32, slip: f32) -> (f32, f32) {
         if !self.low_range {
             self.governor = 0.0;
             return (pedal, brake);
@@ -106,7 +107,8 @@ impl Crawl {
         let target = if pedal > 0.02 { 0.25 + 2.8 * pedal } else { 0.0 };
         self.governor = target;
         let err = target - speed;
-        let drive = if target > 0.0 { (0.3 + err * 0.9).clamp(0.0, 1.0) } else { 0.0 };
+        let tc = (1.0 - (slip - 0.12).max(0.0) * 1.4).clamp(0.25, 1.0);
+        let drive = if target > 0.0 { (0.3 + err * 0.9).clamp(0.0, 1.0) * tc } else { 0.0 };
         let over = speed - target - 0.15;
         let hold = if over > 0.0 { (over * 1.5).clamp(0.0, 0.9) } else if target == 0.0 { 0.25 } else { 0.0 };
         (drive, brake.max(hold))
@@ -114,11 +116,14 @@ impl Crawl {
 
     /// Per tick bookkeeping: pressure, sway bars, lockers and auto range.
     /// `rough` is 0..1 (rock, mud, water, steep or an edge under a wheel).
-    pub fn update(&mut self, dt: f32, speed: f32, rough: f32, front_unloaded: bool, occupied: bool) {
+    /// `stuck` = the driver is on the throttle, the car is not moving and the
+    /// wheels spin: the terrain system drops into low range.
+    pub fn update(&mut self, dt: f32, speed: f32, rough: f32, front_unloaded: bool, occupied: bool, stuck: bool) {
         if !self.capable {
             return;
         }
         if self.auto && occupied {
+            let rough = if stuck { 1.0 } else { rough };
             self.need = if rough > 0.3 && speed < 6.0 { (self.need + dt).min(3.0) } else { (self.need - dt).max(-3.0) };
             if !self.low_range && self.need > 0.8 && speed < 4.0 {
                 self.low_range = true;
@@ -246,13 +251,13 @@ mod tests {
     fn governor_holds_walking_speed_and_brakes_downhill() {
         let mut c = Crawl::new(true);
         c.low_range = true;
-        let (d, b) = c.govern(0.5, 0.0, 0.2);
+        let (d, b) = c.govern(0.5, 0.0, 0.2, 0.0);
         assert!(d > 0.9 && b == 0.0);
-        let (d, b) = c.govern(0.5, 0.0, 1.65);
+        let (d, b) = c.govern(0.5, 0.0, 1.65, 0.0);
         assert!(d > 0.2 && d < 0.5 && b == 0.0, "{d} {b}");
-        let (d, b) = c.govern(0.2, 0.0, 3.0);
+        let (d, b) = c.govern(0.2, 0.0, 3.0, 0.0);
         assert!(d == 0.0 && b > 0.5, "{d} {b}");
-        let (_, b) = c.govern(0.0, 0.0, 0.0);
+        let (_, b) = c.govern(0.0, 0.0, 0.0, 0.0);
         assert!(b > 0.0, "idle hold");
     }
 
@@ -268,15 +273,15 @@ mod tests {
     fn auto_range_engages_on_rough_ground_and_airs_down() {
         let mut c = Crawl::new(true);
         for _ in 0..240 {
-            c.update(1.0 / 120.0, 1.0, 1.0, false, true);
+            c.update(1.0 / 120.0, 1.0, 1.0, false, true, false);
         }
         assert!(c.low_range && c.lockers[1] && c.sway < 0.2);
         for _ in 0..(120 * 10) {
-            c.update(1.0 / 120.0, 1.0, 1.0, false, true);
+            c.update(1.0 / 120.0, 1.0, 1.0, false, true, false);
         }
         assert!(c.pressure_bar < 1.1 && c.area_scale() > 2.0);
         for _ in 0..(120 * 6) {
-            c.update(1.0 / 120.0, 8.0, 0.0, false, true);
+            c.update(1.0 / 120.0, 8.0, 0.0, false, true, false);
         }
         assert!(!c.low_range);
     }
