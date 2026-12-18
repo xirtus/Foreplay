@@ -83,6 +83,13 @@ pub trait WorldQuery {
     fn water_at(&self, p: Vec3, t: f32) -> Option<WaterSample> {
         self.water(p.x, p.z, t)
     }
+
+    /// Is the point inside solid matter (a prop, a building, or under the
+    /// top-most walkable surface of its column)? Worlds with interiors under
+    /// the terrain (tunnels) override this so their rooms read as open air.
+    fn solid(&self, p: Vec3) -> bool {
+        self.blocked(p, 0.05) || self.ground_below(Vec3::new(p.x, p.y + 60.0, p.z)) > p.y + 0.02
+    }
 }
 
 /// What the player's body is doing (drives animation, camera and HUD).

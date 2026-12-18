@@ -2588,6 +2588,48 @@ pub fn house_counts(lay: &Layout) -> (usize, usize) {
     (plan.lots.len() - a, a)
 }
 
+/// Gameplay collision box of one planned town house.
+#[derive(Clone, Copy, Debug)]
+pub struct HouseFootprint {
+    pub center: Vec2,
+    /// Unit facing (street side) in xz; the house's depth runs along it.
+    pub fwd: Vec2,
+    pub half_w: f32,
+    pub half_d: f32,
+    /// Lowest ground under the footprint.
+    pub bottom: f32,
+    /// Top of the walls (the roof ridge rises roughly 2-3 m above).
+    pub eave: f32,
+}
+
+/// Footprints of every planned house (main lots and annexes) for the play
+/// world's collision. Heights follow `build_house`'s storey rules with the
+/// mean floor heights, so the eave is within ~0.5 m of the built one.
+pub fn house_footprints(lay: &Layout) -> Vec<HouseFootprint> {
+    let plan = plan_town(lay);
+    plan.lots
+        .iter()
+        .map(|l| {
+            let fr = Fr::new(Vec3::new(l.c.x, 0.0, l.c.y), l.fwd);
+            let (hw, hd) = (0.5 * l.w, 0.5 * l.d);
+            let mut gmin = f32::MAX;
+            let mut gmax = f32::MIN;
+            for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (0.0, 0.0), (0.0, 1.1)] {
+                let q = fr.p(sx * hw, 0.0, sz * hd);
+                let g = lay.h(q.x, q.z);
+                gmin = gmin.min(g);
+                gmax = gmax.max(g);
+            }
+            let y_f = if l.annex { lay.h(l.c.x, l.c.y) + 0.1 } else { gmax + 0.12 };
+            let shop = !l.annex && l.r < 60.0;
+            let gf_h = if shop { 3.55 } else { 3.1 };
+            let floors = l.floors.max(1);
+            let eave = y_f + gf_h + (floors - 1) as f32 * 3.02 + 0.35;
+            HouseFootprint { center: l.c, fwd: l.fwd, half_w: hw, half_d: hd, bottom: gmin - 0.4, eave }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

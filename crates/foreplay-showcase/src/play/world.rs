@@ -1,44 +1,825 @@
-//! `IslandWorld`: the island's [`Layout`] seen through `foreplay_gameplay::WorldQuery`.
-//! (Owned by the gameplay worker; this is the agreed starting point.)
+//! `IslandWorld`: the island's [`Layout`] seen through
+//! `foreplay_gameplay::WorldQuery` — terrain, every solid the player or a
+//! car can hit, the walkable decks, the glass tunnel's dry interior, and the
+//! water (river with flow, lake, pool, sea with swell and a breaking surf set).
+//!
+//! Static colliders (houses, church, town wall, harbour buildings, bridges,
+//! boardwalk and piers, lookout tower, spire, sea stacks, tunnel shell) are
+//! built once per process from the deterministic layout and shared, so
+//! `IslandWorld::new` stays cheap enough to call every frame. Trees, boulders
+//! and posts come from the scene's instanced sets through
+//! [`IslandWorld::register_props`] (also once per process).
+//!
+//! The sea here is a CPU wave model for gameplay. The renderer's sea is the
+//! GPU IFFT (`ocean.rs`, 8.5 m/s wind along 2.35 rad, 160 km fetch); the CPU
+//! swell uses the same wind inputs and the same (fully developed, Hs ~1.5 m)
+//! height, but its phases are its own, so a board rides CPU crests that do
+//! not line up with the rendered IFFT crests. The breaking surf set on the
+//! SW beach is CPU-only; [`surf_wave_params`] hands the renderer every number
+//! it needs to draw matching breakers.
 
-use crate::layout::{Layout, LAKE_LEVEL, POOL_LEVEL};
-use bevy_math::{Vec2, Vec3};
-use foreplay_gameplay::{Surface, WaterSample, WorldQuery};
+use crate::layout::{Layout, EXT_X, EXT_Z, LAKE_LEVEL, POOL_LEVEL};
+use crate::mesh::{mat, InstancedSet};
+use crate::noise::{lerp, smoothstep};
+use bevy_math::{Quat, Vec2, Vec3};
+use foreplay_gameplay::waves::WaveSample;
+use foreplay_gameplay::{SeaState, Surface, SurfSet, SurfWaveParams, WaterSample, WorldQuery};
+use std::f32::consts::{FRAC_PI_2, TAU};
+use std::sync::{Arc, OnceLock};
+
+// ---------------------------------------------------------------------------
+// shapes
+// ---------------------------------------------------------------------------
+
+fn v2(p: Vec3) -> Vec2 {
+    Vec2::new(p.x, p.z)
+}
+
+/// Closest point on segment ab to p, and its parameter.
+fn seg_closest(p: Vec2, a: Vec2, b: Vec2) -> (Vec2, f32) {
+    let ab = b - a;
+    let t = ((p - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
+    (a + ab * t, t)
+}
+
+#[derive(Clone, Debug)]
+enum Shape {
+    Circle { c: Vec2, r: f32 },
+    Capsule { a: Vec2, b: Vec2, r: f32 },
+    /// Convex polygon (either winding).
+    Poly { pts: Vec<Vec2> },
+}
+
+impl Shape {
+    fn bounds(&self) -> (Vec2, Vec2) {
+        match self {
+            Shape::Circle { c, r } => (*c - Vec2::splat(*r), *c + Vec2::splat(*r)),
+            Shape::Capsule { a, b, r } => (a.min(*b) - Vec2::splat(*r), a.max(*b) + Vec2::splat(*r)),
+            Shape::Poly { pts } => pts.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(lo, hi), p| (lo.min(*p), hi.max(*p))),
+        }
+    }
+
+    /// Signed distance (negative inside) and the outward direction at `p`.
+    fn sdf(&self, p: Vec2) -> (f32, Vec2) {
+        match self {
+            Shape::Circle { c, r } => {
+                let d = p - *c;
+                let l = d.length();
+                (l - r, if l > 1e-5 { d / l } else { Vec2::X })
+            }
+            Shape::Capsule { a, b, r } => {
+                let (q, _) = seg_closest(p, *a, *b);
+                let d = p - q;
+                let l = d.length();
+                let n = if l > 1e-5 {
+                    d / l
+                } else {
+                    let t = (*b - *a).normalize_or(Vec2::X);
+                    Vec2::new(-t.y, t.x)
+                };
+                (l - r, n)
+            }
+            Shape::Poly { pts } => {
+                let n = pts.len();
+                let mut sign = 0.0f32;
+                let mut inside = true;
+                let mut best = (f32::MAX, Vec2::X, Vec2::ZERO);
+                for i in 0..n {
+                    let (a, b) = (pts[i], pts[(i + 1) % n]);
+                    let c = (b - a).perp_dot(p - a);
+                    if c.abs() > 1e-6 {
+                        if sign == 0.0 {
+                            sign = c.signum();
+                        } else if c.signum() != sign {
+                            inside = false;
+                        }
+                    }
+                    let (q, _) = seg_closest(p, a, b);
+                    let d = p.distance(q);
+                    if d < best.0 {
+                        best = (d, (b - a).normalize_or(Vec2::X), q);
+                    }
+                }
+                if inside {
+                    // outward normal of the nearest edge
+                    let t = best.1;
+                    let mut nrm = Vec2::new(t.y, -t.x);
+                    let cen = pts.iter().copied().sum::<Vec2>() / n as f32;
+                    if nrm.dot(best.2 - cen) < 0.0 {
+                        nrm = -nrm;
+                    }
+                    (-best.0, nrm)
+                } else {
+                    (best.0, (p - best.2).normalize_or(Vec2::X))
+                }
+            }
+        }
+    }
+}
+
+/// A blocking volume: a prism between `bottom` and `top`.
+#[derive(Clone, Debug)]
+struct Solid {
+    shape: Shape,
+    bottom: f32,
+    top: f32,
+    /// Its top is a floor (roofs, wall walk, rocks).
+    walkable: bool,
+}
+
+/// A walkable non-blocking strip (deck, ramp, landing): floor rises
+/// linearly from `y0` at `a` to `y1` at `b`.
+#[derive(Clone, Debug)]
+struct Deck {
+    a: Vec2,
+    b: Vec2,
+    hw: f32,
+    y0: f32,
+    y1: f32,
+    surface: Surface,
+}
+
+impl Deck {
+    fn floor(&self, p: Vec2) -> Option<f32> {
+        let ab = self.b - self.a;
+        let len = ab.length().max(1e-4);
+        let t = ab / len;
+        let s = (p - self.a).dot(t);
+        let l = (p - self.a).perp_dot(t).abs();
+        if s < 0.0 || s > len || l > self.hw {
+            return None;
+        }
+        Some(lerp(self.y0, self.y1, s / len))
+    }
+    fn bounds(&self) -> (Vec2, Vec2) {
+        (self.a.min(self.b) - Vec2::splat(self.hw), self.a.max(self.b) + Vec2::splat(self.hw))
+    }
+}
+
+/// A dry enclosed room (glass tunnel, hub, domes, entrance ramp).
+#[derive(Clone, Debug)]
+enum Room {
+    /// Round tube: axis segment ab at `axis_y`, inner radius `r`, flat floor.
+    Tube { a: Vec2, b: Vec2, axis_y: f32, r: f32, floor: f32 },
+    /// Vertical cylinder room (hub, domes).
+    Drum { c: Vec2, r: f32, floor: f32, ceil: f32 },
+    /// Straight ramp corridor, floor from `y0` at a to `y1` at b.
+    Ramp { a: Vec2, b: Vec2, hw: f32, y0: f32, y1: f32, head: f32 },
+}
+
+impl Room {
+    /// Floor under `p` and lateral clearance for a body centred at `p`
+    /// (positive inside), with the inward direction; None when `p` is not
+    /// in this room's vertical range or is far outside it.
+    fn probe(&self, p: Vec3) -> Option<(f32, f32, Vec2)> {
+        let q = v2(p);
+        match self {
+            Room::Tube { a, b, axis_y, r, floor } => {
+                let (c, _) = seg_closest(q, *a, *b);
+                if p.y < floor - 0.7 || p.y > axis_y + r {
+                    return None;
+                }
+                let ymid = (p.y + 0.9).min(axis_y + r * 0.8);
+                let w = (r * r - (ymid - axis_y).powi(2)).max(0.0).sqrt();
+                let d = q - c;
+                let l = d.length();
+                Some((*floor, w - l, if l > 1e-5 { -d / l } else { Vec2::ZERO }))
+            }
+            Room::Drum { c, r, floor, ceil } => {
+                if p.y < floor - 0.7 || p.y > *ceil {
+                    return None;
+                }
+                let d = q - *c;
+                let l = d.length();
+                Some((*floor, r - l, if l > 1e-5 { -d / l } else { Vec2::ZERO }))
+            }
+            Room::Ramp { a, b, hw, y0, y1, head } => {
+                let ab = *b - *a;
+                let len = ab.length().max(1e-4);
+                let t = ab / len;
+                let s = (q - *a).dot(t);
+                if s < 0.0 || s > len {
+                    return None;
+                }
+                let f = lerp(*y0, *y1, s / len);
+                if p.y < f - 0.7 || p.y > f + head {
+                    return None;
+                }
+                let l = (q - *a).perp_dot(t);
+                let n = Vec2::new(-t.y, t.x); // perp_dot sign: l > 0 on this side
+                Some((f, hw - l.abs(), -n * l.signum()))
+            }
+        }
+    }
+    fn bounds(&self) -> (Vec2, Vec2) {
+        match self {
+            Room::Tube { a, b, r, .. } => (a.min(*b) - Vec2::splat(*r), a.max(*b) + Vec2::splat(*r)),
+            Room::Drum { c, r, .. } => (*c - Vec2::splat(*r), *c + Vec2::splat(*r)),
+            Room::Ramp { a, b, hw, .. } => (a.min(*b) - Vec2::splat(*hw), a.max(*b) + Vec2::splat(*hw)),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// uniform grid
+// ---------------------------------------------------------------------------
+
+const GRID_CELL: f32 = 8.0;
+/// Largest query radius the grid margin covers (car probes, avatar).
+const GRID_MARGIN: f32 = 1.5;
+
+#[derive(Clone, Debug)]
+struct Cells {
+    nx: usize,
+    nz: usize,
+    cells: Vec<Vec<u32>>,
+}
+
+impl Cells {
+    fn new() -> Self {
+        let nx = (2.0 * EXT_X / GRID_CELL).ceil() as usize + 1;
+        let nz = (2.0 * EXT_Z / GRID_CELL).ceil() as usize + 1;
+        Self { nx, nz, cells: vec![Vec::new(); nx * nz] }
+    }
+    fn ij(&self, p: Vec2) -> (usize, usize) {
+        let i = ((p.x + EXT_X) / GRID_CELL).floor().clamp(0.0, (self.nx - 1) as f32) as usize;
+        let j = ((p.y + EXT_Z) / GRID_CELL).floor().clamp(0.0, (self.nz - 1) as f32) as usize;
+        (i, j)
+    }
+    fn insert(&mut self, id: u32, lo: Vec2, hi: Vec2) {
+        let (i0, j0) = self.ij(lo - Vec2::splat(GRID_MARGIN));
+        let (i1, j1) = self.ij(hi + Vec2::splat(GRID_MARGIN));
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                self.cells[j * self.nx + i].push(id);
+            }
+        }
+    }
+    fn at(&self, p: Vec2) -> &[u32] {
+        let (i, j) = self.ij(p);
+        &self.cells[j * self.nx + i]
+    }
+}
+
+// ---------------------------------------------------------------------------
+// static island colliders (built once)
+// ---------------------------------------------------------------------------
+
+/// Ring angle of the tunnel's spur junction. Mirrors `HUB_T` (marine.rs).
+const HUB_T: f32 = 1.62;
+/// Hub drum radius. Mirrors `HUB_R` (marine.rs).
+const HUB_R: f32 = 7.5;
+/// Beach entrance pavilion. Mirrors `PAVILION` (marine.rs).
+const PAVILION: Vec2 = Vec2::new(36.0, 366.0);
+/// Wind of the GPU IFFT sea. Mirrors `config` (ocean.rs).
+const SEA_WIND_MPS: f32 = 8.5;
+const SEA_WIND_DIR: f32 = 2.35;
+/// Bridge deck half width and parapet height. Mirrors `bridge` (harbor.rs).
+const BRIDGE_HW: f32 = 4.0;
+
+struct River {
+    /// (a, b, level a, level b, half width a, half width b)
+    segs: Vec<(Vec2, Vec2, f32, f32, f32, f32)>,
+    cells: Cells,
+}
+
+struct Statics {
+    solids: Vec<Solid>,
+    solid_cells: Cells,
+    decks: Vec<Deck>,
+    deck_cells: Cells,
+    rooms: Vec<Room>,
+    room_cells: Cells,
+    river: River,
+    sea: SeaState,
+    surf: SurfSet,
+    /// Harbour bay sheltering: (centre, radius).
+    shelter: (Vec2, f32),
+}
+
+struct Props {
+    /// (centre, radius, bottom, top, walkable)
+    items: Vec<(Vec2, f32, f32, f32, bool)>,
+    cells: Cells,
+}
+
+static STATICS: OnceLock<Arc<Statics>> = OnceLock::new();
+static PROPS: OnceLock<Props> = OnceLock::new();
+
+/// Breaking surf set tuned to the island's SW surf beach: 10 s groundswell,
+/// 1.35 m offshore, shoaling to 1.5-2.5 m faces that break where the beach
+/// is ~2.5 m deep and peel along `surf_dir`'s shoulder. The renderer can
+/// draw breakers from these numbers (the GPU IFFT sea has no breakers).
+pub fn surf_wave_params(lay: &Layout) -> SurfWaveParams {
+    let beach = v2(lay.surf_beach);
+    let dir = lay.surf_dir.normalize_or(Vec2::new(0.0, 1.0));
+    // break where the still water is about H_b / gamma deep (H_b ~1.9 m)
+    let depth = |s: f32| {
+        let p = beach + dir * s;
+        -lay.h(p.x, p.y)
+    };
+    let mut break_s = 70.0;
+    let mut s = 200.0;
+    while s > 10.0 {
+        if depth(s) <= 2.45 {
+            break_s = s;
+            break;
+        }
+        s -= 1.0;
+    }
+    SurfWaveParams { beach, dir, break_s: break_s.clamp(25.0, 160.0), ..SurfWaveParams::default() }
+}
+
+fn build_statics(lay: &Layout) -> Statics {
+    let mut solids: Vec<Solid> = Vec::new();
+    let mut decks: Vec<Deck> = Vec::new();
+    let mut rooms: Vec<Room> = Vec::new();
+    let solid = |shape: Shape, bottom: f32, top: f32, walkable: bool| Solid { shape, bottom, top, walkable };
+
+    // --- town houses
+    for h in crate::town::house_footprints(lay) {
+        let x = Vec2::new(h.fwd.y, -h.fwd.x); // town frame: x = Y x z
+        let c = |sx: f32, sz: f32| h.center + x * (sx * h.half_w) + h.fwd * (sz * h.half_d);
+        let pts = vec![c(-1.0, -1.0), c(1.0, -1.0), c(1.0, 1.0), c(-1.0, 1.0)];
+        // flat collision roof halfway up the pitched roof
+        solids.push(solid(Shape::Poly { pts }, h.bottom, h.eave + 1.2, true));
+    }
+    // --- church (footprint of build_church in its frame)
+    {
+        let t = &lay.town;
+        let fwd = Vec2::new(t.church_yaw.sin(), t.church_yaw.cos());
+        let x = Vec2::new(fwd.y, -fwd.x);
+        let o = v2(t.church);
+        let c = |lx: f32, lz: f32| o + x * lx + fwd * lz;
+        let y0 = t.plaza.y;
+        solids.push(solid(Shape::Poly { pts: vec![c(-11.0, -14.0), c(11.0, -14.0), c(11.0, 12.0), c(-11.0, 12.0)] }, y0 - 2.0, y0 + 14.5, true));
+    }
+    // --- town wall: capsules along the wall line, gaps at the gates, walkable top
+    {
+        let t = &lay.town;
+        let p2 = v2(t.plaza);
+        let wall: Vec<Vec2> = t.wall.iter().map(|p| v2(*p)).collect();
+        let gates: Vec<Vec2> = t.gates.iter().map(|g| v2(*g)).collect();
+        let n = wall.len();
+        let top_at = |c: Vec2| {
+            let nrm = (c - p2).normalize_or(Vec2::X);
+            let gin = lay.h(c.x - nrm.x * 1.6, c.y - nrm.y * 1.6);
+            gin.max(lay.h(c.x, c.y)) + 8.5
+        };
+        for i in 0..n {
+            let (a, b) = (wall[i], wall[(i + 1) % n]);
+            let len = a.distance(b);
+            let steps = (len / 3.0).ceil().max(1.0) as usize;
+            for k in 0..steps {
+                let sa = a.lerp(b, k as f32 / steps as f32);
+                let sb = a.lerp(b, (k + 1) as f32 / steps as f32);
+                let mid = (sa + sb) * 0.5;
+                if gates.iter().any(|g| g.distance(mid) < 5.6) {
+                    continue;
+                }
+                let nrm = (mid - p2).normalize_or(Vec2::X);
+                let off = nrm * 0.5; // the wall batters outward
+                let bottom = lay.h(mid.x, mid.y).min(lay.h(mid.x + nrm.x * 3.0, mid.y + nrm.y * 3.0)) - 2.0;
+                solids.push(solid(Shape::Capsule { a: sa + off, b: sb + off, r: 1.15 }, bottom, top_at(mid), true));
+            }
+        }
+    }
+    // --- harbour buildings, decks
+    for (pts, bottom, top) in crate::harbor::building_volumes(lay) {
+        if pts.len() >= 3 {
+            solids.push(solid(Shape::Poly { pts }, bottom, top, true));
+        }
+    }
+    for (a, b, hw, y) in crate::harbor::deck_strips(lay) {
+        decks.push(Deck { a, b, hw, y0: y, y1: y, surface: Surface::Cobble });
+    }
+    // --- bridges: flat deck + parapets. Mirrors `bridge` (harbor.rs).
+    for &(c, yaw, span) in &lay.bridges {
+        let along = v2(Quat::from_rotation_y(yaw) * Vec3::Z);
+        let side = Vec2::new(along.y, -along.x);
+        let hl = span * 0.5 + 6.0;
+        let o = v2(c);
+        decks.push(Deck { a: o - along * hl, b: o + along * hl, hw: BRIDGE_HW, y0: c.y, y1: c.y, surface: Surface::Cobble });
+        for sx in [-1.0f32, 1.0] {
+            let e = side * (sx * (BRIDGE_HW + 0.2));
+            let a = o + e - along * (hl - 1.5);
+            let b = o + e + along * (hl - 1.5);
+            solids.push(solid(Shape::Capsule { a, b, r: 0.3 }, c.y - 1.0, c.y + 0.95, true));
+        }
+    }
+    // --- lookout tower: legs, zigzag stairs, platform. Mirrors `lookout` (harbor.rs).
+    {
+        let base = lay.lookout;
+        let (hb, ht, hc) = (3.6f32, 2.0f32, 18.0f32);
+        let q = Quat::from_rotation_y(0.35);
+        let (fx, fz) = (v2(q * Vec3::X), v2(q * Vec3::Z));
+        let o = v2(base);
+        let at = |x: f32, z: f32| o + fx * x + fz * z;
+        let mut gy = f32::MAX;
+        for (x, z) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            let p = at(x * hb, z * hb);
+            gy = gy.min(lay.h(p.x, p.y));
+        }
+        for (x, z) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            // legs lean in from hb to ht; collide on the lower two thirds
+            let s = lerp(hb, ht, 0.3);
+            solids.push(solid(Shape::Circle { c: at(x * s, z * s), r: 0.35 }, gy - 1.0, gy + hc, false));
+        }
+        let flights = 8;
+        let rise = (hc - 0.6) / flights as f32;
+        let run = 2.4;
+        for k in 0..flights {
+            let y0 = gy + 0.6 + k as f32 * rise;
+            let dirz = if k % 2 == 0 { 1.0 } else { -1.0 };
+            let x = if k % 2 == 0 { 0.45 } else { -0.45 };
+            let z0 = -dirz * run * 0.5;
+            let (a, b) = (at(x, z0), at(x, z0 + dirz * run));
+            if k == 0 {
+                // first flight reaches down to the ground
+                let ext = at(x, z0 - dirz * run * 0.3);
+                decks.push(Deck { a: ext, b, hw: 0.5, y0: gy, y1: y0 + rise, surface: Surface::Dirt });
+            } else {
+                decks.push(Deck { a, b, hw: 0.5, y0, y1: y0 + rise, surface: Surface::Dirt });
+            }
+            let zl = z0 + dirz * (run + 0.45);
+            decks.push(Deck { a: at(-0.95, zl), b: at(0.95, zl), hw: 0.45, y0: y0 + rise, y1: y0 + rise, surface: Surface::Dirt });
+        }
+        let pd = 2.7;
+        decks.push(Deck { a: at(0.0, -pd), b: at(0.0, pd), hw: pd, y0: gy + hc + 0.2, y1: gy + hc + 0.2, surface: Surface::Dirt });
+    }
+    // --- spire: three legs. Mirrors `spire` (harbor.rs).
+    {
+        let base = lay.spire;
+        let (h, rb) = (35.0f32, 2.4f32);
+        let mut gy = f32::MAX;
+        let legs: Vec<Vec2> = (0..3)
+            .map(|k| {
+                let a = FRAC_PI_2 + k as f32 / 3.0 * TAU;
+                Vec2::new(base.x + a.cos() * rb * 0.85, base.z + a.sin() * rb * 0.85)
+            })
+            .collect();
+        for l in &legs {
+            gy = gy.min(lay.h(l.x, l.y));
+        }
+        for l in legs {
+            solids.push(solid(Shape::Circle { c: l, r: 0.3 }, gy - 1.0, gy + h, false));
+        }
+    }
+    // --- sea stacks
+    for &(base, top, rad) in &lay.sea_stacks {
+        solids.push(solid(Shape::Circle { c: v2(base), r: rad }, base.y - 30.0, top, true));
+    }
+    // --- glass tunnel: shell solids + dry rooms. Mirrors `Site` (marine.rs).
+    {
+        let tn = &lay.tunnel;
+        let k = tn.radius / 3.4;
+        let floor = tn.y - 2.2 * k;
+        let r_in = tn.radius - 0.15;
+        let n = 120;
+        let ring: Vec<Vec2> = (0..n).map(|i| v2(tn.point(i as f32 / n as f32 * TAU))).collect();
+        let tube = |a: Vec2, b: Vec2, solids: &mut Vec<Solid>, rooms: &mut Vec<Room>| {
+            rooms.push(Room::Tube { a, b, axis_y: tn.y, r: r_in, floor });
+            solids.push(Solid { shape: Shape::Capsule { a, b, r: tn.radius + 0.12 }, bottom: tn.y - tn.radius - 0.8, top: tn.y + tn.radius * 0.92, walkable: true });
+        };
+        for i in 0..n {
+            tube(ring[i], ring[(i + 1) % n], &mut solids, &mut rooms);
+        }
+        let hub = v2(tn.point(HUB_T));
+        let dir = (PAVILION - hub).normalize();
+        let mut s = 20.0;
+        while s < 400.0 {
+            let q = hub + dir * s;
+            if lay.h(q.x, q.y) >= tn.y + 2.3 {
+                break;
+            }
+            s += 0.5;
+        }
+        let spur_b = hub + dir * s;
+        tube(hub, spur_b + dir * 1.0, &mut solids, &mut rooms);
+        rooms.push(Room::Drum { c: hub, r: HUB_R - 0.4, floor, ceil: tn.y + tn.radius + 1.0 });
+        solids.push(Solid { shape: Shape::Circle { c: hub, r: HUB_R + 0.3 }, bottom: floor - 1.0, top: tn.y + tn.radius + 1.2, walkable: true });
+        for d in &tn.domes {
+            let c = v2(*d);
+            rooms.push(Room::Drum { c, r: tn.dome_radius - 0.6, floor, ceil: floor + 6.0 });
+            solids.push(Solid { shape: Shape::Circle { c, r: tn.dome_radius + 0.3 }, bottom: floor - 1.0, top: floor + 6.5, walkable: true });
+        }
+        // entrance ramp from the beach pavilion down to the spur portal
+        let mut hmax = f32::MIN;
+        for i in 0..24 {
+            let a = i as f32 / 24.0 * TAU;
+            for r in [0.0f32, 4.0, 8.0] {
+                hmax = hmax.max(lay.h(PAVILION.x + a.cos() * r, PAVILION.y + a.sin() * r));
+            }
+        }
+        let yf = (hmax + 0.35).max(1.4);
+        rooms.push(Room::Ramp { a: spur_b - dir * 1.0, b: PAVILION, hw: 2.0, y0: floor, y1: yf, head: 3.6 });
+    }
+
+    // --- grids
+    let mut solid_cells = Cells::new();
+    for (i, s) in solids.iter().enumerate() {
+        let (lo, hi) = s.shape.bounds();
+        solid_cells.insert(i as u32, lo, hi);
+    }
+    let mut deck_cells = Cells::new();
+    for (i, d) in decks.iter().enumerate() {
+        let (lo, hi) = d.bounds();
+        deck_cells.insert(i as u32, lo, hi);
+    }
+    let mut room_cells = Cells::new();
+    for (i, r) in rooms.iter().enumerate() {
+        let (lo, hi) = r.bounds();
+        room_cells.insert(i as u32, lo, hi);
+    }
+
+    // --- river: polyline with level and width, flowing with increasing index
+    let mut river = River { segs: Vec::new(), cells: Cells::new() };
+    for i in 1..lay.river.len() {
+        let (a, b) = (lay.river[i - 1], lay.river[i]);
+        let (wa, wb) = (lay.river_width[i - 1] * 0.5, lay.river_width[i] * 0.5);
+        let id = river.segs.len() as u32;
+        river.segs.push((v2(a), v2(b), a.y, b.y, wa, wb));
+        river.cells.insert(id, v2(a).min(v2(b)) - Vec2::splat(wa.max(wb)), v2(a).max(v2(b)) + Vec2::splat(wa.max(wb)));
+    }
+
+    // --- sea
+    let sea = SeaState::new(SEA_WIND_MPS, SEA_WIND_DIR, 1.0);
+    let params = surf_wave_params(lay);
+    let surf = SurfSet::new(params, |s| {
+        let p = params.beach + params.dir * s;
+        -lay.h(p.x, p.y)
+    });
+    let shelter = (v2(lay.harbor.bay_center), 110.0);
+
+    Statics { solids, solid_cells, decks, deck_cells, rooms, room_cells, river, sea, surf, shelter }
+}
+
+// ---------------------------------------------------------------------------
+// the world
+// ---------------------------------------------------------------------------
 
 pub struct IslandWorld<'a> {
     pub lay: &'a Layout,
+    st: Arc<Statics>,
+}
+
+impl std::fmt::Debug for IslandWorld<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IslandWorld").field("solids", &self.st.solids.len()).field("decks", &self.st.decks.len()).finish()
+    }
 }
 
 impl<'a> IslandWorld<'a> {
+    /// Cheap after the first call: the static colliders are built once per
+    /// process (the layout is deterministic) and shared.
     pub fn new(lay: &'a Layout) -> Self {
-        Self { lay }
+        let st = STATICS.get_or_init(|| Arc::new(build_statics(lay))).clone();
+        Self { lay, st }
     }
+
+    /// Register trunk / rock / post colliders from the scene's instanced
+    /// sets (vegetation, lamps, pilings). Call once after building the scene
+    /// content; later calls are ignored. Trees collide on their trunk (bark
+    /// vertices near the ground), rocks on their full bounds with a walkable
+    /// top, and narrow tall props (lamps, bollards, pilings) as posts.
+    pub fn register_props(sets: &[InstancedSet]) {
+        PROPS.get_or_init(|| build_props(sets));
+    }
+
+    /// Number of static solids and decks (diagnostics).
+    pub fn collider_counts(&self) -> (usize, usize, usize) {
+        (self.st.solids.len(), self.st.decks.len(), PROPS.get().map_or(0, |p| p.items.len()))
+    }
+
+    /// The breaking surf set's parameters (see [`surf_wave_params`]).
+    pub fn surf_wave_params(&self) -> SurfWaveParams {
+        self.st.surf.params
+    }
+
+    /// The surf set itself (AI, cameras, renderer hooks).
+    pub fn surf_set(&self) -> &SurfSet {
+        &self.st.surf
+    }
+
+    /// Floor of the dry room containing `p` (tunnel, hub, domes, ramp).
+    fn room_floor(&self, p: Vec3) -> Option<f32> {
+        let mut best: Option<f32> = None;
+        for &i in self.st.room_cells.at(v2(p)) {
+            if let Some((f, clr, _)) = self.st.rooms[i as usize].probe(p) {
+                if clr > -0.05 && p.y >= f - 0.7 {
+                    best = Some(best.map_or(f, |b: f32| b.max(f)));
+                }
+            }
+        }
+        best
+    }
+
+    /// Keep a body inside the rooms it is in: the room with the most
+    /// clearance wins at junctions.
+    fn room_push(&self, p: Vec3, r: f32) -> Option<Vec2> {
+        let mut best: Option<(f32, Vec2)> = None;
+        for &i in self.st.room_cells.at(v2(p)) {
+            if let Some((_, clr, inward)) = self.st.rooms[i as usize].probe(p) {
+                if clr > -0.6 && best.is_none_or(|b| clr > b.0) {
+                    best = Some((clr, inward));
+                }
+            }
+        }
+        let (clr, inward) = best?;
+        Some(if clr < r { inward * (r - clr) } else { Vec2::ZERO })
+    }
+
+    fn river_at(&self, q: Vec2) -> Option<(f32, Vec2)> {
+        let mut best: Option<(f32, f32, Vec2)> = None; // (dist ratio, level, flow)
+        for &i in self.st.river.cells.at(q) {
+            let (a, b, la, lb, wa, wb) = self.st.river.segs[i as usize];
+            let (c, t) = seg_closest(q, a, b);
+            let hw = lerp(wa, wb, t);
+            let d = q.distance(c);
+            if d > hw {
+                continue;
+            }
+            let ratio = d / hw;
+            if best.is_none_or(|bb| ratio < bb.0) {
+                let len = a.distance(b).max(1e-3);
+                let grade = ((la - lb) / len).max(0.0);
+                // a mountain stream near the falls, a lazy river near the mouth;
+                // slower at the banks
+                let speed = (0.9 + 140.0 * grade).min(3.2) * (1.0 - ratio * ratio * 0.7);
+                best = Some((ratio, lerp(la, lb, t), (b - a) / len * speed));
+            }
+        }
+        best.map(|(_, l, f)| (l, f))
+    }
+
+    fn lake_contains(&self, x: f32, z: f32) -> bool {
+        // mirrors the shoreline of `carve_lake_falls_river` (layout.rs)
+        let d = Vec2::new(x - self.lay.lake_center.x, z - self.lay.lake_center.z);
+        let a = d.y.atan2(d.x);
+        let r = ((d.x / 82.0).powi(2) + (d.y / 50.0).powi(2)).sqrt() / (1.0 + 0.12 * (3.0 * a + 1.0).sin() + 0.07 * (5.0 * a + 2.0).cos());
+        r < 1.2
+    }
+
+    fn sea_sample(&self, x: f32, z: f32, t: f32, depth: f32) -> WaveSample {
+        let st = &self.st;
+        let mut s = st.sea.sample(x, z, t, depth);
+        // the harbour bay is sheltered by its moles
+        let (c, r) = st.shelter;
+        let k = lerp(0.3, 1.0, smoothstep(r * 0.6, r, Vec2::new(x, z).distance(c)));
+        s.height *= k;
+        s.grad *= k;
+        s.flow *= k;
+        s.add(st.surf.sample(x, z, t, depth))
+    }
+}
+
+fn build_props(sets: &[InstancedSet]) -> Props {
+    let mut items = Vec::new();
+    for set in sets {
+        let name = set.name.as_str();
+        if name.starts_with("tunnel") || name.contains("kelp") || name.contains("coral") || name.contains("fish") || name.contains("umbrella") || set.mesh.vertices.is_empty() {
+            continue;
+        }
+        let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+        let mut trunk_r = 0.0f32;
+        let mut bark_top = f32::MIN;
+        for v in &set.mesh.vertices {
+            let p = Vec3::from(v.pos);
+            lo = lo.min(p);
+            hi = hi.max(p);
+            if v.mat == mat::BARK {
+                bark_top = bark_top.max(p.y);
+                if p.y < 1.5 {
+                    trunk_r = trunk_r.max(Vec2::new(p.x, p.z).length());
+                }
+            }
+        }
+        let rocky = name.contains("boulder") || name.contains("basalt") || name.contains("rock") || name.contains("stone_");
+        let half_xz = (hi.x - lo.x).max(hi.z - lo.z) * 0.5;
+        let kind = if trunk_r > 0.0 && !rocky {
+            1 // tree trunk
+        } else if rocky {
+            2
+        } else if half_xz <= 0.35 && hi.y - lo.y > 1.2 {
+            3 // post
+        } else {
+            0
+        };
+        if kind == 0 {
+            continue;
+        }
+        for inst in &set.instances {
+            let sxz = inst.scale.x.max(inst.scale.z);
+            let c = Vec2::new(inst.pos.x, inst.pos.z);
+            match kind {
+                1 => items.push((c, (trunk_r * sxz).clamp(0.12, 1.2), inst.pos.y + lo.y * inst.scale.y - 0.5, inst.pos.y + bark_top * inst.scale.y, false)),
+                2 => items.push((c, (half_xz * 0.8 * sxz).max(0.3), inst.pos.y + lo.y * inst.scale.y - 0.5, inst.pos.y + hi.y * inst.scale.y * 0.9, true)),
+                _ => items.push((c, (half_xz * sxz).clamp(0.08, 0.5), inst.pos.y + lo.y * inst.scale.y - 0.5, inst.pos.y + hi.y * inst.scale.y, false)),
+            }
+        }
+    }
+    let mut cells = Cells::new();
+    for (i, it) in items.iter().enumerate() {
+        cells.insert(i as u32, it.0 - Vec2::splat(it.1), it.0 + Vec2::splat(it.1));
+    }
+    Props { items, cells }
 }
 
 impl WorldQuery for IslandWorld<'_> {
     fn height(&self, x: f32, z: f32) -> f32 {
         self.lay.h(x, z)
     }
+
     fn blocked(&self, p: Vec3, r: f32) -> bool {
         self.push_out(p, r) != Vec2::ZERO
     }
+
     fn push_out(&self, p: Vec3, r: f32) -> Vec2 {
+        let q = v2(p);
+        if let Some(push) = self.room_push(p, r) {
+            return push;
+        }
         let mut out = Vec2::ZERO;
-        for &(base, top, rad) in &self.lay.sea_stacks {
-            if p.y > top {
+        let st = &self.st;
+        for &i in st.solid_cells.at(q) {
+            let s = &st.solids[i as usize];
+            // feet below the top, head above the bottom
+            if p.y >= s.top - 0.02 || p.y + 1.7 < s.bottom {
                 continue;
             }
-            let d = Vec2::new(p.x - base.x, p.z - base.z);
-            let l = d.length();
-            if l < rad + r && l > 1e-4 {
-                out += d / l * (rad + r - l);
+            let (d, n) = s.shape.sdf(q + out);
+            if d < r {
+                out += n * (r - d);
+            }
+        }
+        if let Some(props) = PROPS.get() {
+            for &i in props.cells.at(q) {
+                let (c, rad, bottom, top, _) = props.items[i as usize];
+                if p.y >= top - 0.02 || p.y + 1.7 < bottom {
+                    continue;
+                }
+                let d = q + out - c;
+                let l = d.length();
+                if l < rad + r {
+                    out += if l > 1e-4 { d / l } else { Vec2::X } * (rad + r - l);
+                }
             }
         }
         out
     }
+
+    fn ground_below(&self, p: Vec3) -> f32 {
+        if let Some(f) = self.room_floor(p) {
+            return f;
+        }
+        let q = v2(p);
+        let st = &self.st;
+        let mut g = self.lay.h(p.x, p.z);
+        let lim = p.y + 0.05;
+        for &i in st.deck_cells.at(q) {
+            if let Some(f) = st.decks[i as usize].floor(q) {
+                if f <= lim && f > g {
+                    g = f;
+                }
+            }
+        }
+        for &i in st.solid_cells.at(q) {
+            let s = &st.solids[i as usize];
+            if s.walkable && s.top <= lim && s.top > g && s.shape.sdf(q).0 <= 0.0 {
+                g = s.top;
+            }
+        }
+        if let Some(props) = PROPS.get() {
+            for &i in props.cells.at(q) {
+                let (c, rad, _, top, walk) = props.items[i as usize];
+                if walk && top <= lim && top > g && q.distance(c) <= rad {
+                    g = top;
+                }
+            }
+        }
+        g
+    }
+
+    fn solid(&self, p: Vec3) -> bool {
+        if self.room_floor(p).is_some() {
+            return self.push_out(p, 0.05) != Vec2::ZERO;
+        }
+        self.blocked(p, 0.05) || self.ground_below(Vec3::new(p.x, p.y + 60.0, p.z)) > p.y + 0.02
+    }
+
     fn surface(&self, x: f32, z: f32) -> Surface {
+        let q = Vec2::new(x, z);
+        for &i in self.st.deck_cells.at(q) {
+            let d = &self.st.decks[i as usize];
+            if d.floor(q).is_some_and(|f| f > self.lay.h(x, z) + 0.3) {
+                return d.surface;
+            }
+        }
         let m = self.lay.masks(x, z);
-        if self.lay.h(x, z) < 1.2 {
+        let h = self.lay.h(x, z);
+        if h < -0.3 {
+            Surface::Shallows
+        } else if h < 1.2 {
             Surface::Sand
         } else if m.road > 0.5 {
             Surface::Asphalt
@@ -52,18 +833,44 @@ impl WorldQuery for IslandWorld<'_> {
             Surface::Grass
         }
     }
-    fn water(&self, x: f32, z: f32, _t: f32) -> Option<WaterSample> {
-        let flat = |h: f32| WaterSample { height: h, normal: Vec3::Y, flow: Vec2::ZERO, breaking: 0.0 };
+
+    fn water(&self, x: f32, z: f32, t: f32) -> Option<WaterSample> {
+        let flat = |h: f32, flow: Vec2| WaterSample { height: h, normal: Vec3::Y, flow, breaking: 0.0 };
         let g = self.lay.h(x, z);
+        let q = Vec2::new(x, z);
+        if let Some((level, flow)) = self.river_at(q) {
+            if g < level {
+                return Some(flat(level, flow));
+            }
+        }
+        if g < LAKE_LEVEL && self.lake_contains(x, z) {
+            return Some(flat(LAKE_LEVEL, Vec2::ZERO));
+        }
+        if q.distance(v2(self.lay.pool_center)) < self.lay.pool_radius && g < POOL_LEVEL {
+            return Some(flat(POOL_LEVEL, Vec2::ZERO));
+        }
         if g < 0.0 {
-            return Some(flat(0.0));
-        }
-        if Vec2::new(x - self.lay.lake_center.x, z - self.lay.lake_center.z).length() < 60.0 && g < LAKE_LEVEL {
-            return Some(flat(LAKE_LEVEL));
-        }
-        if Vec2::new(x - self.lay.pool_center.x, z - self.lay.pool_center.z).length() < self.lay.pool_radius && g < POOL_LEVEL {
-            return Some(flat(POOL_LEVEL));
+            let s = self.sea_sample(x, z, t, -g);
+            let normal = Vec3::new(-s.grad.x, 1.0, -s.grad.y).normalize();
+            return Some(WaterSample { height: s.height, normal, flow: s.flow, breaking: s.breaking });
         }
         None
     }
+
+    fn water_at(&self, p: Vec3, t: f32) -> Option<WaterSample> {
+        if self.room_floor(p).is_some() {
+            return None;
+        }
+        self.water(p.x, p.z, t)
+    }
 }
+
+/// The island layout shared by every play-mode test (built once).
+#[cfg(test)]
+pub(crate) fn test_layout() -> &'static Layout {
+    static L: OnceLock<Layout> = OnceLock::new();
+    L.get_or_init(Layout::new)
+}
+
+#[cfg(test)]
+mod tests;

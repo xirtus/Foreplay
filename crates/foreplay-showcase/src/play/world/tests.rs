@@ -1,0 +1,145 @@
+use super::*;
+use foreplay_gameplay::{Avatar, AvatarInput, Vehicle, VehicleArchetype, VehicleInput, SIM_DT};
+
+fn lay() -> &'static Layout {
+    test_layout()
+}
+
+#[test]
+fn houses_and_church_block_and_have_walkable_roofs() {
+    let lay = lay();
+    let w = IslandWorld::new(lay);
+    let (solids, decks, _) = w.collider_counts();
+    assert!(solids > 400 && decks > 20, "solids {solids} decks {decks}");
+    let houses = crate::town::house_footprints(lay);
+    assert!(houses.len() > 200);
+    let mut blocked = 0;
+    for h in houses.iter().take(60) {
+        let g = lay.h(h.center.x, h.center.y);
+        if w.blocked(Vec3::new(h.center.x, g, h.center.y), 0.3) {
+            blocked += 1;
+        }
+        let roof = w.ground_below(Vec3::new(h.center.x, h.eave + 5.0, h.center.y));
+        assert!((roof - (h.eave + 1.2)).abs() < 0.01, "roof {roof} eave {}", h.eave);
+    }
+    assert_eq!(blocked, 60);
+    let c = lay.town.church;
+    assert!(w.blocked(Vec3::new(c.x, lay.town.plaza.y, c.z), 0.3));
+}
+
+#[test]
+fn avatar_cannot_walk_through_a_house() {
+    let lay = lay();
+    let w = IslandWorld::new(lay);
+    let h = crate::town::house_footprints(lay).into_iter().find(|h| !h.fwd.is_nan() && h.half_w > 3.0).unwrap();
+    // start 6 m in front of the facade, walk straight at it
+    let start = h.center + h.fwd * (h.half_d + 6.0);
+    let g = w.ground_below(Vec3::new(start.x, 400.0, start.y));
+    let yaw = (-h.fwd.x).atan2(-h.fwd.y);
+    let mut a = Avatar::new(Vec3::new(start.x, g, start.y), yaw);
+    let inp = AvatarInput { mv: -h.fwd, ..Default::default() }; // world-space stick
+    for i in 0..(5.0 / SIM_DT) as usize {
+        a.step_120hz(&inp, &w, i as f32 * SIM_DT);
+    }
+    let into = (v2(a.pos) - h.center).dot(h.fwd);
+    assert!(into > h.half_d - 0.05 || a.pos.y > h.eave, "walked into the house: {into} vs {} at {:?}", h.half_d, a.pos);
+}
+
+#[test]
+fn bridges_have_decks_over_flowing_river_water() {
+    let lay = lay();
+    let w = IslandWorld::new(lay);
+    assert!(!lay.bridges.is_empty());
+    for &(c, _, _) in &lay.bridges {
+        let g = w.ground_below(Vec3::new(c.x, c.y + 1.0, c.z));
+        assert!((g - c.y).abs() < 0.01, "deck {g} vs {}", c.y);
+        // under the deck: the river bed, with water above it
+        let under = w.ground_below(Vec3::new(c.x, c.y - 1.5, c.z));
+        assert!(under < c.y - 1.5);
+    }
+    // the river flows downstream along its polyline
+    let i = lay.river.len() / 2;
+    let p = lay.river[i];
+    let ws = w.water(p.x, p.z, 0.0).expect("river water");
+    let down = v2(lay.river[i + 1] - lay.river[i - 1]).normalize();
+    assert!((ws.height - p.y).abs() < 0.3, "level {} vs {}", ws.height, p.y);
+    assert!(ws.flow.dot(down) > 0.5, "flow {:?}", ws.flow);
+    // lake and pool are still water at their levels
+    let lc = lay.lake_center;
+    assert_eq!(w.water(lc.x, lc.z, 0.0).map(|s| s.height), Some(LAKE_LEVEL));
+}
+
+#[test]
+fn sea_swells_and_the_surf_beach_breaks() {
+    let lay = lay();
+    let w = IslandWorld::new(lay);
+    let p = w.surf_wave_params();
+    assert!(p.break_s >= 25.0 && p.break_s <= 160.0, "break {}", p.break_s);
+    // face heights at the break line over one period
+    let at = p.beach + p.dir * (p.break_s + 3.0) + Vec2::new(-p.dir.y, p.dir.x) * p.peak;
+    let (mut lo, mut hi, mut brk) = (f32::MAX, f32::MIN, 0.0f32);
+    for k in 0..240 {
+        let s = w.water(at.x, at.y, k as f32 * 0.05).expect("sea at the break");
+        lo = lo.min(s.height);
+        hi = hi.max(s.height);
+        brk = brk.max(s.breaking);
+    }
+    assert!(hi - lo > 1.2 && hi - lo < 3.5, "face {}", hi - lo);
+    assert!(brk > 0.3, "never breaks ({brk})");
+}
+
+#[test]
+fn glass_tunnel_is_dry_inside_and_solid_outside() {
+    let lay = lay();
+    let w = IslandWorld::new(lay);
+    let tn = &lay.tunnel;
+    let floor = tn.y - 2.2 * tn.radius / 3.4;
+    let p = tn.point(0.3);
+    let inside = Vec3::new(p.x, floor, p.z);
+    assert!((w.ground_below(inside + Vec3::Y * 0.3) - floor).abs() < 1e-3);
+    assert!(w.water_at(inside + Vec3::Y * 0.9, 0.0).is_none());
+    assert!(!w.solid(inside + Vec3::Y * 1.0));
+    assert!(!w.blocked(inside, 0.33));
+    // walking into the glass is stopped
+    let side = v2(tn.point(0.3)) - tn.center;
+    let wall = inside + Vec3::new(side.x, 0.0, side.y).normalize() * 2.9;
+    assert!(w.blocked(wall, 0.33));
+    // a swimmer outside meets the tube and the sea
+    let out = Vec3::new(p.x, tn.y + tn.radius + 1.0, p.z);
+    assert!(w.water_at(out, 0.0).is_some());
+    assert!(w.ground_below(out) > tn.y + tn.radius * 0.9 - 0.01);
+}
+
+#[test]
+fn car_drives_across_a_real_island_bridge() {
+    let lay = lay();
+    let w = IslandWorld::new(lay);
+    let &(c, yaw, span) = lay.bridges.iter().max_by(|a, b| a.2.total_cmp(&b.2)).unwrap();
+    let along = v2(Quat::from_rotation_y(yaw) * Vec3::Z);
+    let hl = span * 0.5 + 6.0;
+    let o = v2(c);
+    let start = o - along * (hl + 12.0);
+    let mut car = Vehicle::new(VehicleArchetype::ApexGT, Vec3::new(start.x, 0.0, start.y), yaw, &w);
+    car.occupied = true; // a parked car holds its brakes
+    let mut min_mid = f32::MAX;
+    let mut passed = false;
+    for _ in 0..(14.0 / SIM_DT) as usize {
+        let q = v2(car.pos);
+        let s = (q - o).dot(along);
+        let lat = (q - o).perp_dot(along); // > 0 = left of the line
+        let head = (v2(car.forward()).perp_dot(along)).clamp(-1.0, 1.0);
+        let steer = (lat * 0.35 + head * 2.0).clamp(-1.0, 1.0);
+        let inp = VehicleInput { throttle: if car.forward_speed() < 11.0 { 0.8 } else { 0.0 }, steer, ..Default::default() };
+        car.step_120hz(&inp, &w);
+        if s.abs() < span * 0.5 {
+            min_mid = min_mid.min(car.pos.y);
+        }
+        if s > hl + 6.0 {
+            passed = true;
+            break;
+        }
+    }
+    assert!(passed, "did not cross: {:?}", car.pos);
+    assert!(min_mid > c.y + 0.2, "dropped off the deck: {min_mid} vs deck {}", c.y);
+    assert!(car.damage.impacts == 0 || car.damage.zones.iter().all(|z| *z < 0.1), "hit the parapet {:?}", car.damage.zones);
+}

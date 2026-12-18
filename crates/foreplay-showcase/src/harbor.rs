@@ -2998,6 +2998,66 @@ fn towel(b: &mut B, lay: &Layout, p: Vec2, yaw: f32, col: [f32; 3]) {
 // Tests
 // ============================================================================
 
+/// Gameplay collision volumes of the harbour buildings (houses, stilt
+/// houses, market halls, lighthouse, sheds, surf shack, blast door): each
+/// footprint polygon (xz, convex) with its foundation bottom and the highest
+/// built point inside it, read back from the built mesh. The lookout tower
+/// and the spire are left out (open frames the play world models itself).
+/// Builds the harbour content once, so call it at load time.
+pub fn building_volumes(lay: &Layout) -> Vec<(Vec<Vec2>, f32, f32)> {
+    let (c, st) = build_inner(lay);
+    // bucket opaque vertices on a 4 m grid for the top read-back
+    const CELL_M: f32 = 4.0;
+    let key = |x: f32, z: f32| ((x / CELL_M).floor() as i32, (z / CELL_M).floor() as i32);
+    let mut grid: std::collections::HashMap<(i32, i32), f32> = std::collections::HashMap::new();
+    for v in &c.opaque.vertices {
+        let e = grid.entry(key(v.pos[0], v.pos[2])).or_insert(f32::MIN);
+        *e = e.max(v.pos[1]);
+    }
+    let open_frames = [v2(lay.lookout), v2(lay.spire)];
+    st.foundations
+        .into_iter()
+        .filter(|(pts, _)| {
+            let c = pts.iter().copied().sum::<Vec2>() / pts.len().max(1) as f32;
+            open_frames.iter().all(|o| o.distance(c) > 9.0)
+        })
+        .map(|(pts, bottom)| {
+            let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+            for p in &pts {
+                lo = lo.min(*p);
+                hi = hi.max(*p);
+            }
+            let (a, b) = (key(lo.x, lo.y), key(hi.x, hi.y));
+            let mut top = bottom + 3.0;
+            for i in a.0..=b.0 {
+                for j in a.1..=b.1 {
+                    if let Some(y) = grid.get(&(i, j)) {
+                        top = top.max(*y);
+                    }
+                }
+            }
+            (pts, bottom, top)
+        })
+        .collect()
+}
+
+/// Walkable harbour decks for gameplay: `(a, b, half width, deck top y)`
+/// strips — the boardwalk centre line, then every pier (and pier head).
+pub fn deck_strips(lay: &Layout) -> Vec<(Vec2, Vec2, f32, f32)> {
+    let h = Harbour::new(lay);
+    let y = h.deck_y;
+    let mut out: Vec<(Vec2, Vec2, f32, f32)> = h.bw.windows(2).map(|w| (w[0], w[1], BW_HALF, y)).collect();
+    for (s, dir, z0, len, head) in &h.piers {
+        let head_d = 9.0;
+        let zd1 = if *head { len - head_d } else { *len };
+        out.push((*s + *dir * *z0, *s + *dir * zd1, PIER_HALF, y));
+        if *head {
+            out.push((*s + *dir * zd1, *s + *dir * *len, 4.2, y));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

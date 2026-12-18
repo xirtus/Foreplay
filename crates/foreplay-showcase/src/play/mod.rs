@@ -13,6 +13,7 @@
 //! Everything a frame needs is a [`PlayFrame`]: the renderer draws the
 //! static island plus `draws`, then `overlays`, then the HUD.
 
+pub mod drive;
 pub mod world;
 
 use crate::mesh::Mesh;

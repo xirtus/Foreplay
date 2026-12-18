@@ -47,7 +47,7 @@ fn surface_factors(s: Surface) -> (f32, f32) {
 impl Avatar {
     /// Is there solid matter (prop or terrain) at `p`?
     pub(crate) fn solid_at(world: &dyn WorldQuery, p: Vec3) -> bool {
-        world.blocked(p, 0.05) || world.ground_below(Vec3::new(p.x, p.y + 60.0, p.z)) > p.y + 0.02
+        world.solid(p)
     }
 
     /// Height above the ground under the feet.
