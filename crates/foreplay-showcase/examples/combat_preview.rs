@@ -406,7 +406,7 @@ fn main() {
     let h: u32 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(720);
     std::fs::create_dir_all(&out_dir).expect("mkdir");
     let scene = Scene::build();
-    let r = Renderer::new(&scene).expect("renderer");
+    let mut r = Renderer::new(&scene).expect("renderer");
     let comp = Compositor::new(&r.device, &scene);
     let lay: &Layout = &scene.layout;
     let world = IslandWorld::new(lay);

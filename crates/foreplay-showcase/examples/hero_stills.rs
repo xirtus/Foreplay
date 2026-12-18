@@ -109,7 +109,7 @@ fn main() {
     }
     eprintln!("[stills] posed {} shots", placed.len());
     let scene = Scene { atlas: foreplay_showcase::vegetation::foliage_atlas(), layout, content, roads: Mesh::new(), inland_water: Mesh::new() };
-    let r = Renderer::new(&scene).expect("renderer");
+    let mut r = Renderer::new(&scene).expect("renderer");
     for (name, at, head) in &placed {
         let fwd = Vec3::new(0.35f32.sin(), 0.0, 0.35f32.cos());
         let side = Vec3::new(fwd.z, 0.0, -fwd.x);

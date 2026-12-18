@@ -26,7 +26,7 @@ fn render(draws: &[DynDraw], views: &[View], dir: &std::path::Path) {
         c.opaque.append(&d.mesh, d.model);
     }
     let scene = Scene { atlas: foreplay_showcase::vegetation::foliage_atlas(), layout, content: c, roads: Mesh::new(), inland_water: Mesh::new() };
-    let r = Renderer::new(&scene).expect("renderer");
+    let mut r = Renderer::new(&scene).expect("renderer");
     for v in views {
         let img = r.render(v, 960, 640, 1.5);
         let p = dir.join(format!("{}.png", v.name));

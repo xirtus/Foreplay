@@ -1,4 +1,4 @@
-//! `IslandGame`: the starting playable island (skeleton the integrator grows).
+//! `IslandGame`: the playable island with every gameplay system wired in.
 //!
 //! An on-foot avatar driven by `foreplay_physics::expedition::Expedition`
 //! (walk / sprint / jump / vault / swim) over [`IslandWorld`], a third-person
@@ -14,8 +14,15 @@ use crate::mesh::{mat, Mesh, Paint};
 use crate::render::View;
 use crate::scene::Scene;
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
-use foreplay_gameplay::{AvatarMode, WorldQuery};
-use foreplay_physics::expedition::{Expedition, Input as ExpInput, Mode as ExpMode, MovementTuning, RADIUS};
+use super::causal::{CausalFields, ImpulseKind};
+use super::combat::weapons::WeaponKind;
+use super::combat::Combat;
+use super::drive::Garage;
+use super::hero::{Held, Hero};
+use super::rpg::{Rpg, Unlock};
+use foreplay_gameplay::avatar::{Avatar, AvatarEvent, AvatarInput};
+use foreplay_gameplay::vehicle::{VehicleEvent, VehicleInput};
+use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
 use std::sync::Arc;
 
 pub const DT: f32 = 1.0 / 120.0;
@@ -218,15 +225,45 @@ pub fn capsule_body() -> Mesh {
     m
 }
 
-/// The island skeleton game.
+/// Game-convention yaw (0 = -Z, + toward +X) to animation yaw (0 = +Z, + toward +X).
+pub fn to_anim_yaw(facing: f32) -> f32 {
+    wrap_pi(std::f32::consts::PI - facing)
+}
+
+fn mode_name(m: AvatarMode) -> &'static str {
+    match m {
+        AvatarMode::Walk => "ON FOOT",
+        AvatarMode::Sprint => "SPRINT",
+        AvatarMode::Crouch => "CROUCH",
+        AvatarMode::Slide => "SLIDE",
+        AvatarMode::Air => "AIRBORNE",
+        AvatarMode::Climb => "CLIMBING",
+        AvatarMode::Wingsuit => "WINGSUIT",
+        AvatarMode::Parachute => "PARACHUTE",
+        AvatarMode::Swim => "SWIMMING",
+        AvatarMode::Dive => "DIVING",
+        AvatarMode::Paddle => "PADDLING",
+        AvatarMode::Surf => "SURFING",
+        AvatarMode::Wipeout => "WIPEOUT",
+        AvatarMode::Driving => "DRIVING",
+    }
+}
+
+/// The playable island: every system wired together.
 pub struct IslandGame {
     scene: Arc<Scene>,
-    pub avatar: Expedition,
-    prev_pos: Vec3,
-    prev_facing: f32,
-    /// Body facing (rad, 0 = -Z, toward +X positive).
-    pub facing: f32,
-    /// Camera yaw / pitch (rad); the avatar moves relative to the camera yaw.
+    /// Body locomotion (on foot, wingsuit, swim, surf).
+    pub avatar: Avatar,
+    pub hero: Hero,
+    pub garage: Garage,
+    /// Car the player sits in.
+    pub driving: Option<usize>,
+    pub rpg: Rpg,
+    pub combat: Combat,
+    pub causal: CausalFields,
+    prev_anim: AnimState,
+    anim: AnimState,
+    /// Camera yaw / pitch (rad, game convention); movement is camera relative.
     pub cam_yaw: f32,
     pub cam_pitch: f32,
     pub view_mode: ViewMode,
@@ -235,26 +272,43 @@ pub struct IslandGame {
     arm: SpringArm,
     pivot: Option<Vec3>,
     fov: f32,
+    fov_scale: f32,
+    shake: f32,
+    shoulder_aim: bool,
+    in_dialogue: bool,
+    chase: Option<(Vec3, Vec3)>,
     last_frame_t: Option<f32>,
     prev_input: PlayInput,
-    body: Arc<Mesh>,
     stats: Option<(f32, f32, f32)>,
     pub ticks: u64,
-    sprinting: bool,
+    wake_timer: f32,
+    toast: Option<(String, f32)>,
+    sim_t: f32,
 }
 
 impl IslandGame {
     /// Start at a named spawn (see [`SPAWNS`]); unknown names fall back to the plaza.
     pub fn new(scene: Arc<Scene>, spawn: &str) -> Self {
+        IslandWorld::register_props(&scene.content.instanced);
         let (pos, yaw) = spawn_point(&scene.layout, spawn).or_else(|| spawn_point(&scene.layout, "plaza")).unwrap_or((Vec3::new(0.0, 30.0, 0.0), 0.0));
-        let mut avatar = Expedition::new(pos);
-        avatar.yaw = yaw;
+        let avatar = Avatar::new(pos, to_anim_yaw(yaw));
+        let lay = &scene.layout;
+        let world = IslandWorld::new(lay);
+        let garage = Garage::spawn_island(lay, &world);
+        let rpg = Rpg::new(lay);
+        let combat = Combat::new(lay);
+        let causal = CausalFields::new(lay);
+        let anim = avatar.anim();
         Self {
-            scene,
             avatar,
-            prev_pos: pos,
-            prev_facing: yaw,
-            facing: yaw,
+            hero: Hero::andreas(),
+            garage,
+            driving: None,
+            rpg,
+            combat,
+            causal,
+            prev_anim: anim,
+            anim,
             cam_yaw: yaw,
             cam_pitch: -0.18,
             view_mode: ViewMode::Third,
@@ -263,12 +317,19 @@ impl IslandGame {
             arm: SpringArm::default(),
             pivot: None,
             fov: 68.0,
+            fov_scale: 1.0,
+            shake: 0.0,
+            shoulder_aim: false,
+            in_dialogue: false,
+            chase: None,
             last_frame_t: None,
             prev_input: PlayInput::default(),
-            body: Arc::new(capsule_body()),
             stats: None,
             ticks: 0,
-            sprinting: false,
+            wake_timer: 0.0,
+            toast: None,
+            sim_t: 0.0,
+            scene,
         }
     }
 
@@ -278,12 +339,7 @@ impl IslandGame {
 
     /// What the body is doing, for the HUD and animation.
     pub fn avatar_mode(&self) -> AvatarMode {
-        match self.avatar.mode {
-            ExpMode::Swimming => AvatarMode::Swim,
-            ExpMode::Airborne | ExpMode::Vaulting => AvatarMode::Air,
-            _ if self.sprinting => AvatarMode::Sprint,
-            _ => AvatarMode::Walk,
-        }
+        if self.driving.is_some() { AvatarMode::Driving } else { self.anim.mode }
     }
 
     fn step_free(&mut self, input: &PlayInput) {
@@ -304,89 +360,238 @@ impl IslandGame {
         self.free_pos.y = self.free_pos.y.max(ground + 0.5);
     }
 
-    fn step_avatar(&mut self, input: &PlayInput, t: f32) {
-        let world = IslandWorld::new(&self.scene.layout);
-        let p = self.avatar.position;
-        let (f, r) = yaw_axes(self.cam_yaw);
-        let wish = (r * input.mv.x + f * input.mv.y).clamp_length_max(1.0);
-        let jump_edge = input.jump && !self.prev_input.jump;
-        // vault only toward a real obstacle; otherwise jump
-        let vault = jump_edge && {
-            let dir = wish.try_normalize().unwrap_or(yaw_axes(self.facing).0);
-            let ahead = p + dir * 0.85;
-            let rise = world.height(ahead.x, ahead.z) - p.y;
-            (0.45..2.4).contains(&rise) || world.blocked(ahead + Vec3::Y * 0.5, RADIUS)
-        };
-        self.avatar.yaw = self.facing;
-        let water = world.water(p.x, p.z, t).map(|w| w.height);
-        let exp_in = ExpInput {
-            movement: Vec3::new(wish.x, if input.jump { 1.0 } else if input.crouch { -1.0 } else { 0.0 }, wish.z),
-            look: Vec2::ZERO,
-            sprint: input.sprint,
-            jump: jump_edge && !vault,
-            hop: false,
-            vault,
-            toggle_mount: false,
-            toggle_view: false,
-            water,
-        };
-        let tuning = MovementTuning { walk: 4.2, sprint: 7.6, acceleration: 34.0 };
-        let rep = self.avatar.step_tuned(exp_in, tuning, |x, z| world.height(x, z), |q, rad| world.blocked(q, rad));
-        self.sprinting = rep.sprinting;
-        // turn the body toward travel (fast when moving, toward the camera in first person)
-        let v = Vec2::new(self.avatar.velocity.x, self.avatar.velocity.z);
-        let target = if self.view_mode == ViewMode::First {
-            Some(self.cam_yaw)
-        } else if v.length() > 0.4 {
-            Some(v.x.atan2(-v.y))
-        } else {
-            None
-        };
-        if let Some(tg) = target {
-            let d = wrap_pi(tg - self.facing);
-            let rate = if self.avatar.mode == ExpMode::Grounded { 11.0 } else { 4.0 };
-            self.facing = wrap_pi(self.facing + d.clamp(-rate * DT, rate * DT));
+    fn toast(&mut self, s: impl Into<String>) {
+        self.toast = Some((s.into(), self.sim_t + 3.5));
+    }
+
+    /// Seat hip point and yaw (animation convention) of car `i`.
+    fn seat(&self, i: usize) -> (Vec3, f32) {
+        let car = &self.garage.cars[i];
+        let fwd = car.rot * Vec3::Z;
+        let hip = car.seat_eye() - car.rot * Vec3::new(0.0, 0.72, 0.0);
+        (hip, fwd.x.atan2(fwd.z))
+    }
+
+    fn step_play(&mut self, input: &PlayInput, t: f32) {
+        let scene = self.scene.clone();
+        let world = IslandWorld::new(&scene.layout);
+        let vehicle_edge = input.vehicle && !self.prev_input.vehicle;
+        let lock_edge = input.melee && input.aim && !(self.prev_input.melee && self.prev_input.aim);
+
+        // ---- conversations, inventory, quests
+        let ev = self.rpg.step_120hz(input, &self.anim, &world, t);
+        self.in_dialogue = ev.in_dialogue;
+        for u in &ev.unlocks {
+            match u {
+                Unlock::WingsuitLicence => self.toast("Wingsuit licence granted: jump from the lookout and press G"),
+                Unlock::Car(i) => self.toast(format!("Car {} unlocked at the harbour", i + 1)),
+                Unlock::BoardTier(k) => self.toast(format!("New surfboard (tier {k}): press B in the surf")),
+            }
         }
+        for q in &ev.quests_completed {
+            self.toast(format!("Quest complete: {q}"));
+        }
+        self.hero.set_board_tier(self.rpg.board_tier().max(1));
+        let busy = ev.in_dialogue || ev.inventory_open;
+        let mut inp = *input;
+        if busy {
+            inp = PlayInput { look: input.look, ..PlayInput::default() };
+        }
+
+        // ---- vehicles
+        if vehicle_edge && !busy {
+            if let Some(i) = self.driving.take() {
+                let car = &self.garage.cars[i];
+                let (p, v) = (car.exit_point(), car.vel);
+                let fwd = car.rot * Vec3::Z;
+                self.avatar.exit_vehicle(Vec3::new(p.x, world.height(p.x, p.z).max(p.y - 1.0), p.z), fwd.x.atan2(fwd.z), v);
+                self.toast("On foot");
+            } else if let Some(i) = self.garage.nearest_enterable(self.anim.pos) {
+                self.driving = Some(i);
+                self.avatar.enter_vehicle();
+                self.toast("Driving: W/S throttle and brake, A/D steer, Space handbrake, Shift boost, F get out");
+            }
+        }
+        if let Some(i) = self.driving {
+            let vi = VehicleInput {
+                throttle: inp.mv.y.max(0.0),
+                brake: (-inp.mv.y).max(0.0),
+                steer: inp.mv.x,
+                handbrake: inp.jump,
+                boost: inp.sprint,
+            };
+            self.garage.step_120hz(Some((i, &vi)), &world);
+            if inp.reload && !self.prev_input.reload {
+                self.garage.cars[i].recover_upright(&world);
+            }
+            self.hero.set_steer(vi.steer);
+        } else {
+            self.garage.step_120hz(None, &world);
+        }
+        for i in 0..self.garage.cars.len() {
+            for e in self.garage.events(i).to_vec() {
+                match e {
+                    VehicleEvent::Impact { point, impulse, .. } if impulse > 1500.0 => {
+                        self.causal.impulse(point, (impulse / 4000.0).min(6.0), ImpulseKind::CrashDust);
+                        if Some(i) == self.driving {
+                            self.shake = (self.shake + impulse / 20000.0).min(1.0);
+                        }
+                    }
+                    VehicleEvent::PartDetached { pos, .. } | VehicleEvent::GlassShattered { pos, .. } => self.causal.impulse(pos, 1.0, ImpulseKind::ImpactDust),
+                    _ => {}
+                }
+            }
+        }
+
+        // ---- body
+        if let Some(i) = self.driving {
+            let (hip, yaw) = self.seat(i);
+            self.avatar.pos = hip;
+            self.avatar.yaw = yaw;
+        } else {
+            let (f, r) = yaw_axes(self.cam_yaw);
+            let wish = (r * inp.mv.x + f * inp.mv.y).clamp_length_max(1.0);
+            let ai = AvatarInput {
+                mv: Vec2::new(wish.x, wish.z),
+                jump: inp.jump,
+                sprint: inp.sprint,
+                crouch: inp.crouch,
+                wingsuit: inp.wingsuit,
+                surf: inp.surf,
+                pump: inp.jump,
+                aim_pitch: self.cam_pitch,
+            };
+            self.avatar.step_120hz(&ai, &world, t);
+            for e in self.avatar.events().to_vec() {
+                let p = self.avatar.pos;
+                match e {
+                    AvatarEvent::Splash { speed } => self.causal.impulse(p, (speed / 4.0).clamp(0.5, 5.0), ImpulseKind::Splash),
+                    AvatarEvent::HardLanding { speed } | AvatarEvent::Crashed { speed } => {
+                        self.causal.impulse(p, (speed / 6.0).clamp(0.5, 4.0), ImpulseKind::ImpactDust);
+                        self.shake = (self.shake + speed / 30.0).min(1.0);
+                    }
+                    AvatarEvent::Wipeout => self.causal.impulse(p, 2.0, ImpulseKind::Splash),
+                    _ => {}
+                }
+            }
+        }
+        let mut anim = self.avatar.anim();
+        if let Some(i) = self.driving {
+            let (hip, yaw) = self.seat(i);
+            anim.mode = AvatarMode::Driving;
+            anim.pos = hip;
+            anim.yaw = yaw;
+            anim.velocity = self.garage.cars[i].vel;
+        }
+        self.wake_timer -= DT;
+        if matches!(anim.mode, AvatarMode::Wingsuit) && self.wake_timer <= 0.0 {
+            self.wake_timer = 0.08;
+            self.causal.impulse(anim.pos + Vec3::Y, anim.velocity.length(), ImpulseKind::WingsuitWake);
+        }
+
+        // ---- combat (on foot only)
+        if self.driving.is_none() && !busy {
+            if lock_edge {
+                self.combat.toggle_lock_on();
+            }
+            let (f, _) = yaw_axes(self.cam_yaw);
+            let (sp, cp) = self.cam_pitch.sin_cos();
+            let dir = f * cp + Vec3::Y * sp;
+            let first = self.view_mode == ViewMode::First;
+            let eye = if first { self.hero.head_pos() } else { anim.pos + Vec3::Y * 1.6 - dir * 3.5 };
+            let ce = self.combat.step_120hz(&inp, &anim, eye, dir, first, &world, t);
+            for (p, s, k) in &ce.causal {
+                self.causal.impulse(*p, *s, *k);
+            }
+            if let Some((id, prog)) = ce.anim_action {
+                anim.action_id = id;
+                anim.action = prog;
+            }
+            if ce.root_motion.length_squared() > 0.0 {
+                let p = self.avatar.pos + ce.root_motion;
+                if !world.blocked(p, 0.3) {
+                    self.avatar.pos = Vec3::new(p.x, p.y.max(world.height(p.x, p.z)), p.z);
+                }
+            }
+            if let Some(y) = ce.face_yaw {
+                self.avatar.yaw = y;
+            }
+            self.cam_yaw = wrap_pi(self.cam_yaw + ce.look_kick.x);
+            self.cam_pitch = (self.cam_pitch + ce.look_kick.y).clamp(-1.25, 1.2);
+            self.fov_scale = ce.fov_scale;
+            self.shake = (self.shake + ce.camera_shake).min(1.0);
+            self.shoulder_aim = ce.shoulder_aim;
+            if ce.player_dead && !self.prev_input.interact && inp.interact {
+                self.combat.revive();
+            }
+            if ce.kills > 0 {
+                self.toast(format!("{} down", ce.kills));
+            }
+        } else {
+            self.fov_scale = 1.0;
+            self.shoulder_aim = false;
+        }
+        self.hero.set_held(match self.combat.weapon {
+            WeaponKind::Rifle | WeaponKind::Shotgun => Held::Rifle,
+            WeaponKind::Pistol => Held::Pistol,
+            WeaponKind::Blade => Held::Machete,
+        });
+        self.hero.set_look_at(self.combat.locked_target());
+        self.anim = anim;
     }
 
     fn hud(&self, frame_time: f32) -> (Vec<HudText>, Vec<HudRect>) {
         let white = [1.0, 1.0, 1.0, 0.95];
         let dim = [0.85, 0.9, 0.95, 0.75];
-        let v = self.avatar.velocity;
-        let speed = if self.view_mode == ViewMode::Free { (self.free_pos - self.prev_free_pos).length() / DT } else { Vec2::new(v.x, v.z).length() };
-        let mode = match self.view_mode {
-            ViewMode::Free => "FREE CAMERA",
-            _ => match self.avatar_mode() {
-                AvatarMode::Swim => "SWIMMING",
-                AvatarMode::Air => "AIRBORNE",
-                AvatarMode::Sprint => "SPRINT",
-                _ => "ON FOOT",
-            },
+        let first = self.view_mode == ViewMode::First;
+        let (speed_kmh, mode) = match (self.view_mode, self.driving) {
+            (ViewMode::Free, _) => ((self.free_pos - self.prev_free_pos).length() / DT * 3.6, "FREE CAMERA".to_string()),
+            (_, Some(i)) => {
+                let c = &self.garage.cars[i];
+                (c.speed_kmh(), format!("DRIVING  gear {}", c.gear))
+            }
+            _ => (self.anim.speed * 3.6, mode_name(self.anim.mode).to_string()),
         };
         let fps = match self.stats {
             Some((fps, ms, scale)) => format!("{fps:.0} fps  {ms:.1} ms  res {:.0}%", scale * 100.0),
             None => format!("scripted  t {frame_time:.2}s"),
         };
-        let p = if self.view_mode == ViewMode::Free { self.free_pos } else { self.avatar.position };
+        let p = if self.view_mode == ViewMode::Free { self.free_pos } else { self.anim.pos };
         let mut texts = vec![
-            HudText { pos: Vec2::new(0.025, 0.035), size_px: 26.0, rgba: white, text: mode.to_string() },
-            HudText { pos: Vec2::new(0.025, 0.085), size_px: 20.0, rgba: white, text: format!("{:.0} km/h", speed * 3.6) },
-            HudText { pos: Vec2::new(0.025, 0.125), size_px: 14.0, rgba: dim, text: format!("x {:.0}  y {:.1}  z {:.0}", p.x, p.y, p.z) },
-            HudText { pos: Vec2::new(0.025, 0.93), size_px: 14.0, rgba: dim, text: "WASD move  Shift sprint  Space jump  V view  Esc cursor".into() },
+            HudText { pos: Vec2::new(0.025, 0.035), size_px: 26.0, rgba: white, text: mode },
+            HudText { pos: Vec2::new(0.025, 0.085), size_px: 20.0, rgba: white, text: format!("{speed_kmh:.0} km/h") },
+            HudText { pos: Vec2::new(0.025, 0.125), size_px: 14.0, rgba: dim, text: format!("x {:.0}  y {:.1}  z {:.0}   {:02}:00", p.x, p.y, p.z, self.rpg.hour() as u32) },
+            HudText { pos: Vec2::new(0.025, 0.19), size_px: 14.0, rgba: dim, text: fps },
+            HudText {
+                pos: Vec2::new(0.025, 0.955),
+                size_px: 13.0,
+                rgba: dim,
+                text: "WASD move  Shift sprint  Space jump  Ctrl crouch  E talk  F car  G wingsuit  B surf  1-4 weapons  LMB fire  RMB aim  Q melee  Tab bag  V view".into(),
+            },
         ];
-        texts.push(HudText { pos: Vec2::new(0.025, 0.19), size_px: 14.0, rgba: dim, text: fps });
+        if let Some((msg, until)) = &self.toast {
+            if self.sim_t < *until {
+                texts.push(HudText { pos: Vec2::new(0.32, 0.16), size_px: 20.0, rgba: [1.0, 0.92, 0.7, 0.95], text: msg.clone() });
+            }
+        }
+        if self.driving.is_none() && !self.in_dialogue {
+            if let Some(i) = self.garage.nearest_enterable(self.anim.pos) {
+                let _ = i;
+                texts.push(HudText { pos: Vec2::new(0.46, 0.62), size_px: 18.0, rgba: white, text: "F  Drive".into() });
+            }
+        }
+        if self.view_mode != ViewMode::Free && self.driving.is_none() {
+            texts.extend(self.combat.hud(first));
+        }
+        texts.extend(self.rpg.hud());
         let mut rects = Vec::new();
         if self.view_mode != ViewMode::Free {
-            // stamina bar
-            let s = (self.avatar.stamina / 100.0).clamp(0.0, 1.0);
-            rects.push(HudRect { pos: Vec2::new(0.025, 0.165), size: Vec2::new(0.16, 0.012), rgba: [0.0, 0.0, 0.0, 0.45] });
-            rects.push(HudRect { pos: Vec2::new(0.027, 0.1675), size: Vec2::new(0.156 * s, 0.007), rgba: if s < 0.25 { [0.95, 0.35, 0.2, 0.9] } else { [0.35, 0.85, 0.95, 0.9] } });
-        }
-        if self.view_mode == ViewMode::First {
-            // crosshair: dark outline under a white cross (sizes in screen fractions at 16:9)
-            for (c, g) in [([0.0, 0.0, 0.0, 0.55], 0.0012), ([1.0, 1.0, 1.0, 0.9], 0.0)] {
-                rects.push(HudRect { pos: Vec2::new(0.5 - 0.0075 - g, 0.5 - 0.0018 - g * 1.78), size: Vec2::new(0.015 + 2.0 * g, 0.0036 + g * 3.56), rgba: c });
-                rects.push(HudRect { pos: Vec2::new(0.5 - 0.001 - g, 0.5 - 0.0134 - g * 1.78), size: Vec2::new(0.002 + 2.0 * g, 0.0268 + g * 3.56), rgba: c });
+            let v = self.combat.vitals();
+            for (k, (val, max, col)) in [(v.health, v.max_health, [0.9, 0.3, 0.3, 0.9]), (v.stamina, v.max_stamina, [0.35, 0.85, 0.95, 0.9])].into_iter().enumerate() {
+                let s = (val / max.max(1.0)).clamp(0.0, 1.0);
+                let y = 0.155 + k as f32 * 0.018;
+                rects.push(HudRect { pos: Vec2::new(0.025, y), size: Vec2::new(0.16, 0.012), rgba: [0.0, 0.0, 0.0, 0.45] });
+                rects.push(HudRect { pos: Vec2::new(0.027, y + 0.0025), size: Vec2::new(0.156 * s, 0.007), rgba: col });
             }
         }
         (texts, rects)
@@ -396,26 +601,27 @@ impl IslandGame {
 impl Game for IslandGame {
     fn step_120hz(&mut self, input: &PlayInput, t: f32) {
         self.ticks += 1;
+        self.sim_t = t;
         self.cam_yaw = wrap_pi(self.cam_yaw + input.look.x);
         self.cam_pitch = (self.cam_pitch + input.look.y).clamp(-1.25, 1.2);
         if input.toggle_view && !self.prev_input.toggle_view {
             self.view_mode = match self.view_mode {
                 ViewMode::Third => ViewMode::First,
                 ViewMode::First => {
-                    self.free_pos = self.avatar.position + Vec3::Y * 1.7;
+                    self.free_pos = self.anim.pos + Vec3::Y * 1.7;
                     self.prev_free_pos = self.free_pos;
                     ViewMode::Free
                 }
                 ViewMode::Free => ViewMode::Third,
             };
         }
-        self.prev_pos = self.avatar.position;
-        self.prev_facing = self.facing;
+        self.prev_anim = self.anim;
         if self.view_mode == ViewMode::Free {
             self.step_free(input);
         } else {
-            self.step_avatar(input, t);
+            self.step_play(input, t);
         }
+        self.shake *= (-4.0 * DT).exp();
         self.prev_input = *input;
     }
 
@@ -423,61 +629,120 @@ impl Game for IslandGame {
         let dt = self.last_frame_t.map(|l| (t - l).clamp(0.0, 0.25)).unwrap_or(0.0);
         self.last_frame_t = Some(t);
         let a = alpha.clamp(0.0, 1.0);
-        let feet = self.prev_pos.lerp(self.avatar.position, a);
-        let facing = self.prev_facing + wrap_pi(self.facing - self.prev_facing) * a;
-        let (fwd_flat, _) = yaw_axes(self.cam_yaw);
+        let mut anim = self.anim;
+        anim.pos = self.prev_anim.pos.lerp(self.anim.pos, a);
+        anim.yaw = self.prev_anim.yaw + wrap_pi(self.anim.yaw - self.prev_anim.yaw) * a;
+        let feet = anim.pos;
+        let (fwd_flat, right) = yaw_axes(self.cam_yaw);
         let (sp, cp) = self.cam_pitch.sin_cos();
         let look = fwd_flat * cp + Vec3::Y * sp;
-        let lay = &self.scene.layout;
+        let scene = self.scene.clone();
+        let lay = &scene.layout;
         let world = IslandWorld::new(lay);
-        let speed = Vec2::new(self.avatar.velocity.x, self.avatar.velocity.z).length();
-        let (eye, target, fov_goal) = match self.view_mode {
-            ViewMode::Free => {
-                let e = self.prev_free_pos.lerp(self.free_pos, a);
-                (e, e + look, 70.0)
+        let speed = anim.speed;
+
+        // body first: the 1P camera sits at the posed head
+        let mut draws = Vec::new();
+        let body = self.hero.pose(&anim, &world, t);
+        let first = self.view_mode == ViewMode::First && self.driving.is_none();
+        if !first {
+            draws.extend(body);
+            if self.driving.is_none() && self.combat.weapon != WeaponKind::Blade {
+                let (hp, hq) = self.hero.joint_world(super::hero::rig::R_HAND);
+                if let Some(d) = self.combat.weapon_socket_draw(Mat4::from_rotation_translation(hq, hp)) {
+                    draws.push(d);
+                }
             }
-            ViewMode::First => {
-                let e = feet + Vec3::Y * 1.64;
-                (e + look * 0.12, e + look, 74.0)
-            }
-            ViewMode::Third => {
-                // pivot over the right shoulder, vertically smoothed so steps and landings do not jolt
-                let (_, right) = yaw_axes(self.cam_yaw);
-                let goal = feet + Vec3::Y * 1.55 + right * 0.38;
-                let pv = match self.pivot {
-                    Some(p) => {
-                        let k = 1.0 - (-14.0 * dt).exp();
-                        let ky = 1.0 - (-7.0 * dt).exp();
-                        Vec3::new(p.x + (goal.x - p.x) * k.max(0.5), p.y + (goal.y - p.y) * ky, p.z + (goal.z - p.z) * k.max(0.5))
-                    }
-                    None => goal,
-                };
-                self.pivot = Some(pv);
-                let e = self.arm.resolve(pv, -look, dt, |o, d, m| terrain_ray(&world, o, d, m));
-                (e, pv + look * 2.0, if self.sprinting { 76.0 } else { 68.0 } + speed.min(10.0) * 0.3)
+        }
+
+        let (mut eye, mut target, fov_goal) = if let Some((e, tg, fov)) = self.rpg.camera_override() {
+            self.chase = None;
+            (e, tg, fov.to_degrees())
+        } else {
+            match (self.view_mode, self.driving) {
+                (ViewMode::Free, _) => {
+                    let e = self.prev_free_pos.lerp(self.free_pos, a);
+                    (e, e + look, 70.0)
+                }
+                (ViewMode::First, Some(i)) => {
+                    let car = &self.garage.cars[i];
+                    let e = car.seat_eye();
+                    (e, e + car.rot * Vec3::Z * 10.0 + Vec3::Y * sp * 5.0, 72.0)
+                }
+                (_, Some(i)) => {
+                    let c = self.garage.chase_camera(i);
+                    let k = if dt == 0.0 { 1.0 } else { 1.0 - (-10.0 * dt).exp() };
+                    let (e, tg) = match self.chase {
+                        Some((e0, t0)) => (e0.lerp(c.eye, k), t0.lerp(c.target, k)),
+                        None => (c.eye, c.target),
+                    };
+                    self.chase = Some((e, tg));
+                    self.shake = self.shake.max(c.trauma * 0.5);
+                    (e, tg, c.fov_deg)
+                }
+                (ViewMode::First, None) => {
+                    let e = self.hero.head_pos() + look * 0.1;
+                    (e, e + look, 74.0)
+                }
+                (ViewMode::Third, None) => {
+                    self.chase = None;
+                    let side = if self.shoulder_aim { 0.62 } else { 0.38 };
+                    let goal = feet + Vec3::Y * 1.55 + right * side;
+                    let pv = match self.pivot {
+                        Some(p) => {
+                            let k = 1.0 - (-14.0 * dt).exp();
+                            let ky = 1.0 - (-7.0 * dt).exp();
+                            Vec3::new(p.x + (goal.x - p.x) * k.max(0.5), p.y + (goal.y - p.y) * ky, p.z + (goal.z - p.z) * k.max(0.5))
+                        }
+                        None => goal,
+                    };
+                    self.pivot = Some(pv);
+                    self.arm.desired_length = match self.anim.mode {
+                        AvatarMode::Wingsuit | AvatarMode::Parachute => 7.5,
+                        AvatarMode::Surf | AvatarMode::Paddle => 5.5,
+                        _ if self.shoulder_aim => 2.2,
+                        _ => 4.2,
+                    };
+                    let e = self.arm.resolve(pv, -look, dt, |o, d, m| terrain_ray(&world, o, d, m));
+                    let fov = match self.anim.mode {
+                        AvatarMode::Wingsuit => 80.0 + speed.min(60.0) * 0.15,
+                        AvatarMode::Sprint => 76.0,
+                        _ => 68.0 + speed.min(10.0) * 0.3,
+                    };
+                    (e, pv + look * 2.0, fov)
+                }
             }
         };
-        self.fov += (fov_goal - self.fov) * (1.0 - (-5.0 * dt).exp());
+        let fov_goal = fov_goal * self.fov_scale;
+        self.fov += (fov_goal - self.fov) * (1.0 - (-8.0 * dt).exp());
         if dt == 0.0 {
             self.fov = fov_goal;
         }
-        let ground = lay.h(eye.x, eye.z).max(0.0);
-        let shadow_radius = (140.0 + (eye.y - ground).max(0.0) * 1.5).min(760.0);
+        if self.shake > 0.01 {
+            let s = self.shake * self.shake * 0.12;
+            let j = Vec3::new((t * 37.0).sin(), (t * 41.0 + 1.3).sin(), (t * 29.0 + 2.1).sin()) * s;
+            eye += j;
+            target += j * 0.5;
+        }
+        let ground = lay.h(eye.x, eye.z);
+        if self.view_mode != ViewMode::Free && eye.y < ground + 0.2 && self.rpg.camera_override().is_none() && self.driving.is_none() {
+            eye.y = ground + 0.2;
+        }
+        let shadow_radius = (140.0 + (eye.y - ground.max(0.0)).max(0.0) * 1.5).min(760.0);
         let focus = if self.view_mode == ViewMode::Free { eye + look * 30.0 } else { feet };
         let view = View { name: "play".into(), eye, target, fov_deg: self.fov, time: t, shadow_center: Vec3::new(focus.x, focus.y.max(0.0), focus.z), shadow_radius, exposure: 0.78 };
-        let mut draws = Vec::new();
-        if self.view_mode == ViewMode::Third || self.view_mode == ViewMode::Free {
-            // lean into acceleration a little so the capsule reads as moving
-            let lean = (speed / 8.0).min(1.0) * 0.12;
-            let model = Mat4::from_translation(feet) * Mat4::from_quat(Quat::from_rotation_y(-facing) * Quat::from_rotation_x(-lean));
-            draws.push(DynDraw { mesh: self.body.clone(), model });
-        }
+
+        draws.extend(self.garage.draws());
+        draws.extend(self.rpg.draws(t));
+        draws.extend(self.combat.draws(t));
+        self.causal.set_camera(eye);
+        self.causal.step(dt.max(1.0 / 120.0), t, Vec3::new(2.6, 0.0, -2.2));
         let (hud, rects) = self.hud(t);
         PlayFrame { view, draws, hud, rects }
     }
 
     fn overlays(&mut self) -> Vec<&mut dyn OverlayPass> {
-        Vec::new()
+        vec![&mut self.causal]
     }
 
     fn frame_stats(&mut self, fps: f32, frame_ms: f32, render_scale: f32) {
@@ -545,23 +810,23 @@ mod tests {
         let s = scene();
         let play = || {
             let mut g = IslandGame::new(s.clone(), "plaza");
-            let start = g.avatar.position;
+            let start = g.avatar.pos;
             let mut t = 0.0;
             run(&mut g, 1.5, PlayInput { mv: Vec2::new(0.0, 1.0), ..Default::default() }, &mut t);
-            let walked = (g.avatar.position - start) * Vec3::new(1.0, 0.0, 1.0);
+            let walked = (g.avatar.pos - start) * Vec3::new(1.0, 0.0, 1.0);
             run(&mut g, 1.0, PlayInput { mv: Vec2::new(0.0, 1.0), sprint: true, ..Default::default() }, &mut t);
-            let sprint_v = Vec2::new(g.avatar.velocity.x, g.avatar.velocity.z).length();
+            let sprint_v = Vec2::new(g.avatar.vel.x, g.avatar.vel.z).length();
             run(&mut g, 1.0 / 120.0, PlayInput { mv: Vec2::new(0.0, 1.0), jump: true, ..Default::default() }, &mut t);
             let mut peak: f32 = 0.0;
-            let ground = g.avatar.position.y;
+            let ground = g.avatar.pos.y;
             let mut airborne = false;
             for _ in 0..120 {
                 t += DT;
                 g.step_120hz(&PlayInput { mv: Vec2::new(0.0, 1.0), ..Default::default() }, t);
-                peak = peak.max(g.avatar.position.y - ground);
-                airborne |= g.avatar.mode == ExpMode::Airborne;
+                peak = peak.max(g.avatar.pos.y - ground);
+                airborne |= g.avatar_mode() == AvatarMode::Air;
             }
-            (walked.length(), sprint_v, peak, airborne, g.avatar.position, g.facing)
+            (walked.length(), sprint_v, peak, airborne, g.avatar.pos, g.avatar.yaw)
         };
         let a = play();
         assert!(a.0 > 3.0, "walked only {} m in 1.5 s", a.0);
@@ -587,7 +852,7 @@ mod tests {
         run(&mut g, 1.0, PlayInput { mv: Vec2::new(0.0, 1.0), ..Default::default() }, &mut t);
         assert!((g.free_pos - p0).length() > 10.0);
         let f = g.frame(0.5, t);
-        assert!(f.draws.len() == 1 && f.view.eye.is_finite());
+        assert!(!f.draws.is_empty() && f.view.eye.is_finite());
     }
 
     #[test]

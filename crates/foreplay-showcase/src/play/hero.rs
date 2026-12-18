@@ -20,7 +20,8 @@ pub mod skin;
 
 use crate::mesh::Mesh;
 use crate::play::DynDraw;
-use anim::{Animator, Gait, Held};
+use anim::{Animator, Gait};
+pub use anim::Held;
 use bevy_math::{Mat4, Quat, Vec3};
 use build::{build_character, Detail, Preset};
 use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
