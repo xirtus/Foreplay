@@ -111,6 +111,8 @@ struct B {
     pilings: Vec<Instance>,
     umbrellas: [Vec<Instance>; 3],
     st: Stats,
+    /// PCG scatter anchors for plants on porches and walls (townlife.rs).
+    life: Vec<crate::townlife::Anchor>,
 }
 
 impl B {
@@ -122,6 +124,7 @@ impl B {
             pilings: Vec::new(),
             umbrellas: [Vec::new(), Vec::new(), Vec::new()],
             st: Stats::default(),
+            life: Vec::new(),
         }
     }
 
@@ -429,6 +432,7 @@ fn build_inner(lay: &Layout) -> (Content, Stats) {
             casts_shadow: true,
         });
     }
+    c.instanced.extend(crate::townlife::populate(&b.life));
     let stats = std::mem::take(&mut b.st);
     c.opaque = b.m;
     c.glass = b.g;
@@ -951,6 +955,18 @@ fn house(b: &mut B, lay: &Layout, rng: &mut Rng, c: Vec2, yaw: f32, w: f32, d: f
         }
     }
     door(b, f.p(door_x, 0.0, hd), f.d(0.0, 0.0, 1.0), 0.95, 2.1, &st.door, &trim);
+    // potted plants by the door and the odd bougainvillea up the front
+    {
+        use crate::townlife::{Anchor, Kind};
+        let mut lr = Rng::new((c.x.to_bits() as u64) << 32 ^ c.y.to_bits() as u64 ^ 0x4A2B);
+        if porch_d > 0.0 && lr.f() < 0.65 {
+            b.life.push(Anchor::new(Kind::Doorstep, f.p(door_x, 0.0, hd + 0.05), f.d(0.0, 0.0, 1.0), Vec3::new(1.15, 1.0, 1.0), lr.next_u64()));
+        }
+        if lr.f() < 0.3 {
+            let x = if door_x > 0.0 { -hwid + 0.7 } else { hwid - 0.7 };
+            b.life.push(Anchor::new(Kind::Bougainvillea, f.p(x, 0.0, hd), f.d(0.0, 0.0, 1.0), Vec3::splat(lr.range(2.6, 3.6)), lr.next_u64()));
+        }
+    }
 
     // ---- windows on the four walls
     // walls in house frame: 0 front(+z), 1 back(-z), 2 right(+x), 3 left(-x)
@@ -3189,6 +3205,10 @@ mod tests {
             let mut tot = 0usize;
             for t in m.indices.chunks_exact(3) {
                 let [a, b, cc] = [t[0] as usize, t[1] as usize, t[2] as usize];
+                // foliage cards are two-sided with normals bent to the crown on purpose
+                if m.vertices[a].mat == mat::FOLIAGE {
+                    continue;
+                }
                 let pa = Vec3::from(m.vertices[a].pos);
                 let g = (Vec3::from(m.vertices[b].pos) - pa).cross(Vec3::from(m.vertices[cc].pos) - pa);
                 if g.length_squared() < 1e-10 {

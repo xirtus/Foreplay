@@ -534,21 +534,70 @@ pub fn laundry_line(m: &mut Mesh, a: Vec3, b: Vec3, seed: u64) {
     let dyes: [[f32; 3]; 9] = [[0.92, 0.92, 0.9], [0.9, 0.9, 0.88], [0.2, 0.3, 0.55], [0.75, 0.2, 0.18], [0.95, 0.85, 0.4], [0.35, 0.55, 0.4], [0.85, 0.55, 0.6], [0.3, 0.3, 0.32], [0.55, 0.7, 0.85]];
     let mut t = rng.range(0.06, 0.15);
     while t < 0.9 {
-        let w = rng.range(0.3, 0.8);
-        let h = rng.range(0.35, 0.95);
-        let t1 = (t + w / len).min(0.95);
+        // garment outline in (along, down) metres, hung from the cord at t
+        let kind = rng.next_u64() % 4;
+        let (w, shapes): (f32, Vec<Vec<[f32; 2]>>) = match kind {
+            0 => {
+                // towel / sheet
+                let w = rng.range(0.45, 0.9);
+                let h = rng.range(0.5, 1.0);
+                (w, vec![vec![[0.0, 0.0], [w, 0.0], [w, h], [0.0, h * rng.range(0.95, 1.05)]]])
+            }
+            1 => {
+                // T-shirt: body + sleeves
+                let w = rng.range(0.42, 0.55);
+                let h = rng.range(0.55, 0.7);
+                let sl = 0.16;
+                (w, vec![
+                    vec![[sl * 0.6, 0.0], [w - sl * 0.6, 0.0], [w - sl * 0.6, h], [sl * 0.6, h]],
+                    vec![[sl * 0.6, 0.0], [sl * 0.6, 0.22], [0.0, 0.26], [0.0, 0.08]],
+                    vec![[w - sl * 0.6, 0.0], [w, 0.08], [w, 0.26], [w - sl * 0.6, 0.22]],
+                ])
+            }
+            2 => {
+                // trousers: waistband and two legs
+                let w = rng.range(0.38, 0.46);
+                let h = rng.range(0.8, 1.0);
+                let g = 0.04;
+                (w, vec![
+                    vec![[0.0, 0.0], [w, 0.0], [w, 0.28], [0.0, 0.28]],
+                    vec![[0.0, 0.28], [0.5 * w - g, 0.28], [0.5 * w - g * 0.5, h], [0.02, h]],
+                    vec![[0.5 * w + g, 0.28], [w, 0.28], [w - 0.02, h], [0.5 * w + g * 0.5, h]],
+                ])
+            }
+            _ => {
+                // small items: socks / pillow case
+                let w = rng.range(0.14, 0.4);
+                let h = rng.range(0.25, 0.45);
+                (w, vec![vec![[0.0, 0.0], [w, 0.0], [w * 0.9, h], [w * 0.1, h]]])
+            }
+        };
+        let t1 = (t + w / len).min(0.96);
         let (p0, p1) = (pt(t), pt(t1));
+        let along_c = (p1 - p0).normalize_or(along);
         let c = *rng.pick(&dyes);
         let cloth = p(mat::FABRIC, c);
-        let flare = side * rng.range(-0.04, 0.04);
-        let v0 = m.vertex(p0, side, Vec2::new(0.0, 0.0), &cloth);
-        let v1 = m.vertex(p1, side, Vec2::new(w, 0.0), &cloth);
-        let mut lw = cloth;
-        lw.wind = 0.35;
-        lw.ao = 0.85;
-        let v2 = m.vertex(p1 - Vec3::Y * h + flare, side, Vec2::new(w, h), &lw);
-        let v3 = m.vertex(p0 - Vec3::Y * h * rng.range(0.9, 1.05) + flare, side, Vec2::new(0.0, h), &lw);
-        m.quad_idx(v0, v1, v2, v3);
+        let flare = side * rng.range(-0.05, 0.05);
+        let to_world = |q: [f32; 2]| {
+            let k = q[1] / 1.0;
+            p0 + along_c * q[0] - Vec3::Y * q[1] + flare * k
+        };
+        for poly in shapes {
+            let base = m.vertices.len() as u32;
+            for q in &poly {
+                let mut pp = cloth;
+                pp.wind = (q[1] * 0.5).min(0.4);
+                pp.ao = 1.0 - 0.15 * q[1];
+                m.vertex(to_world(*q), side, Vec2::new(q[0], q[1]), &pp);
+            }
+            for i in 1..poly.len() as u32 - 1 {
+                m.tri(base, base + i, base + i + 1);
+            }
+        }
+        // pegs
+        for x in [0.03, w - 0.03] {
+            m.cuboid(Mat4::from_translation(p0 + along_c * x), Vec3::new(0.008, 0.03, 0.008), &p(mat::WOOD_PLANK, [0.7, 0.6, 0.45]));
+        }
         t = t1 + rng.range(0.01, 0.12) / len.max(1.0) * 4.0;
     }
 }

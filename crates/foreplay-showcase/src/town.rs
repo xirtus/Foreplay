@@ -1053,6 +1053,8 @@ struct Op {
     shut: u8,
     flower: bool,
     awning: bool,
+    /// Round-headed (semicircular) opening: yb is the crown of the arch.
+    arch: bool,
 }
 
 struct Style {
@@ -1238,13 +1240,16 @@ fn build_house(sink: &mut HouseSink, lay: &Layout, plan: &TownPlan, l: &HLot) {
             if i == door_col {
                 let dw = rng.range(1.0, 1.3);
                 let dh = rng.range(2.25, 2.6).min(gf_h - 0.45);
-                ops.push(Op { xa: cx - dw * 0.5 + jit, xb: cx + dw * 0.5 + jit, ya: y_f, yb: y_f + dh, kind: OpKind::Door, shut: 0, flower: false, awning: false });
+                // a third of the doors are round-headed under a stone arch
+                let arch = (l.seed >> 9) % 100 < 34 && dh + 0.4 < gf_h - 0.3;
+                let top = if arch { y_f + dh + 0.4 } else { y_f + dh };
+                ops.push(Op { xa: cx - dw * 0.5 + jit, xb: cx + dw * 0.5 + jit, ya: y_f, yb: top, kind: OpKind::Door, shut: 0, flower: false, awning: false, arch });
             } else if shop {
                 let sw = ((span / ncol as f32) - 0.55).min(2.6).max(1.2);
-                ops.push(Op { xa: cx - sw * 0.5, xb: cx + sw * 0.5, ya: y_f + 0.12, yb: y_f + (gf_h - 0.6).min(2.7), kind: OpKind::Shop, shut: 0, flower: false, awning: rng.f() < 0.55 });
+                ops.push(Op { xa: cx - sw * 0.5, xb: cx + sw * 0.5, ya: y_f + 0.12, yb: y_f + (gf_h - 0.6).min(2.7), kind: OpKind::Shop, shut: 0, flower: false, awning: rng.f() < 0.55, arch: false });
             } else {
                 let w2 = ww * 0.9;
-                ops.push(Op { xa: cx - w2 * 0.5 + jit, xb: cx + w2 * 0.5 + jit, ya: y_f + 1.05, yb: y_f + 1.05 + wh * 0.85, kind: OpKind::Window, shut: if rng.f() < 0.5 { 2 } else { 0 }, flower: false, awning: false });
+                ops.push(Op { xa: cx - w2 * 0.5 + jit, xb: cx + w2 * 0.5 + jit, ya: y_f + 1.05, yb: y_f + 1.05 + wh * 0.85, kind: OpKind::Window, shut: if rng.f() < 0.5 { 2 } else { 0 }, flower: false, awning: false, arch: false });
             }
         }
         // upper floors
@@ -1259,13 +1264,13 @@ fn build_house(sink: &mut HouseSink, lay: &Layout, plan: &TownPlan, l: &HLot) {
                 let cx = cx + jit;
                 if fl == bal_floor && i == bal_col {
                     let fw = ww + 0.15;
-                    ops.push(Op { xa: cx - fw * 0.5, xb: cx + fw * 0.5, ya: y0 + 0.02, yb: y0 + 2.25, kind: OpKind::French, shut: 1, flower: false, awning: false });
+                    ops.push(Op { xa: cx - fw * 0.5, xb: cx + fw * 0.5, ya: y0 + 0.02, yb: y0 + 2.25, kind: OpKind::French, shut: 1, flower: false, awning: false, arch: false });
                     continue;
                 }
                 let h = if attic { wh * 0.7 } else { wh };
                 let sill = y0 + if attic { 0.95 } else { 0.85 };
                 let sm = shutter_mode(&mut rng);
-                ops.push(Op { xa: cx - ww * 0.5, xb: cx + ww * 0.5, ya: sill, yb: sill + h, kind: OpKind::Window, shut: sm, flower: sm == 1 && rng.f() < 0.22, awning: false });
+                ops.push(Op { xa: cx - ww * 0.5, xb: cx + ww * 0.5, ya: sill, yb: sill + h, kind: OpKind::Window, shut: sm, flower: sm == 1 && rng.f() < 0.22, awning: false, arch: false });
             }
         }
     }
@@ -1635,7 +1640,18 @@ fn opening(m: &mut Mesh, ff: &Fr, op: &Op, st: &Style, wall: &Paint, rng: &mut R
         OpKind::Shop => 0.3,
         OpKind::French => 0.22,
     };
-    reveal(m, ff, [xa, xb, ya, yb], r, wall, 0.5);
+    if op.arch {
+        // reveal jambs to the springing, the arch soffit, and wall over the corners
+        let rr = 0.5 * w;
+        let ys = yb - rr;
+        let cx = 0.5 * (xa + xb);
+        ff.quad(m, [[xa, ya, 0.0], [xa, ya, -r], [xa, ys, -r], [xa, ys, 0.0]], wall, [0.95, 0.5, 0.5, 0.95]);
+        ff.quad(m, [[xb, ya, -r], [xb, ya, 0.0], [xb, ys, 0.0], [xb, ys, -r]], wall, [0.5, 0.95, 0.95, 0.5]);
+        intrados(m, ff, cx, ys, rr, -r, 0.0, wall, 10, 0.55);
+        spandrel(m, ff, cx, ys, rr, rr, 0.0, true, wall, 10);
+    } else {
+        reveal(m, ff, [xa, xb, ya, yb], r, wall, 0.5);
+    }
     let ins = -r;
     match op.kind {
         OpKind::Window | OpKind::French => {
@@ -1688,6 +1704,45 @@ fn opening(m: &mut Mesh, ff: &Fr, op: &Op, st: &Style, wall: &Paint, rng: &mut R
             }
             if op.kind == OpKind::French {
                 balcony(m, ff, xa, xb, ya, st, rng, life);
+            }
+        }
+        OpKind::Door if op.arch => {
+            let rr = 0.5 * w;
+            let ys = yb - rr;
+            let cx = 0.5 * (xa + xb);
+            // leaves up to the springing, a half-round fanlight with radiating glazing bars
+            ff.quad(m, [[xa, ya, ins], [xb, ya, ins], [xb, ys, ins], [xa, ys, ins]], &st.door, [0.45, 0.45, 0.55, 0.55]);
+            for (a, b) in [(xa + 0.1, cx - 0.05), (cx + 0.05, xb - 0.1)] {
+                fbox(m, ff, [a, ya + 0.2, ins], [b, ya + 0.95, ins + 0.03], &st.door, PZ | PY | PX | NX, 0.5, 0.55);
+                fbox(m, ff, [a, ya + 1.1, ins], [b, ys - 0.15, ins + 0.03], &st.door, PZ | PY | PX | NX, 0.55, 0.6);
+            }
+            fan(m, ff, cx, ys, rr, 0.0, PI, ins, &st.glass, 10);
+            fbox(m, ff, [xa, ys - 0.03, ins], [xb, ys + 0.03, ins + 0.04], &st.frame, PZ | PY | NY, 0.5, 0.5);
+            for k in 1..4 {
+                let a = PI * k as f32 / 4.0;
+                let d = Vec2::new(a.cos(), a.sin());
+                let n = Vec2::new(-d.y, d.x) * 0.018;
+                let (p0, p1) = (Vec2::new(cx, ys), Vec2::new(cx, ys) + d * rr);
+                ff.quad(m, [[p0.x - n.x, p0.y - n.y, ins + 0.02], [p1.x - n.x, p1.y - n.y, ins + 0.02], [p1.x + n.x, p1.y + n.y, ins + 0.02], [p0.x + n.x, p0.y + n.y, ins + 0.02]], &st.metal, [0.6; 4]);
+            }
+            // dressed jambs, voussoir ring and keystone
+            let s = 0.2;
+            fbox(m, ff, [xa - s, ya, -0.01], [xa, ys, 0.045], &st.stone, PZ | NX, 0.7, 1.0);
+            fbox(m, ff, [xb, ya, -0.01], [xb + s, ys, 0.045], &st.stone, PZ | PX, 0.7, 1.0);
+            fbox(m, ff, [xa - s - 0.03, ys - 0.12, -0.01], [xa + 0.02, ys, 0.06], &st.stone, PZ | PY | NX, 0.9, 1.0);
+            fbox(m, ff, [xb - 0.02, ys - 0.12, -0.01], [xb + s + 0.03, ys, 0.06], &st.stone, PZ | PY | PX, 0.9, 1.0);
+            ring_moulding(m, ff, cx, ys, rr, rr + s, 0.0, PI, 0.045, 0.055, &st.stone, 9);
+            fbox(m, ff, [cx - 0.11, yb - 0.04, -0.01], [cx + 0.11, yb + s + 0.06, 0.075], &st.stone, PZ | PY | PX | NX, 0.9, 1.0);
+            let q = ff.p(cx, 0.0, 0.45);
+            let g = lay.h(q.x, q.z);
+            fbox(m, ff, [xa - 0.15, g.min(ya) - 0.35, -0.02], [xb + 0.15, ya, 0.4], &st.stone_dark, PZ | PY | PX | NX, 0.55, 0.85);
+            let ds = l.seed ^ (xa.to_bits() as u64) << 7;
+            if !l.annex && (ds % 100) < 58 {
+                let w2 = (xb - xa) * 0.5 + 0.2;
+                life.push(Anchor::new(Kind::Doorstep, ff.p(cx, g, 0.42), ff.z, Vec3::new(w2 / 0.75, 1.0, 1.0), ds));
+            }
+            if rng.f() < 0.22 && !l.annex {
+                lanterns.push(Instance::new(ff.p(xb + 0.55, ya + 2.55, 0.0), ff.z.x.atan2(ff.z.z), 1.0));
             }
         }
         OpKind::Door => {
@@ -2420,7 +2475,7 @@ fn plaza_sectors(lay: &Layout) -> (Vec<(f32, f32)>, Vec<f32>) {
     (free, cafes)
 }
 
-fn build_plaza(c: &mut Content, lay: &Layout) {
+fn build_plaza(c: &mut Content, lay: &Layout, life: &mut Vec<Anchor>) {
     let t = &lay.town;
     let pc = t.plaza;
     let y = pc.y;
@@ -2493,9 +2548,22 @@ fn build_plaza(c: &mut Content, lay: &Layout) {
                 let p = p2 + Vec2::new(a.cos(), a.sin()) * r;
                 cafe_table(m, Vec3::new(p.x, y, p.y), &mut rng);
             }
+            // lemon trees in big pots and geraniums framing the terrace
+            for s in [-1.0f32, 1.0] {
+                let a = mid + s * (width * 0.22).min(0.25) * 1.9;
+                let q = p2 + Vec2::new(a.cos(), a.sin()) * (t.plaza_radius - 1.4);
+                life.push(Anchor::new(Kind::BigPot, Vec3::new(q.x, y, q.y), Vec3::new(-a.cos(), 0.0, -a.sin()), Vec3::ONE, rng.next_u64()));
+            }
         } else {
             let p = p2 + dir * 11.5;
             bench(m, p, -dir);
+            // potted olive / lemon trees either side of the bench, at the rim
+            for s in [-1.0f32, 1.0] {
+                let a = mid + s * (width * 0.2).min(0.22);
+                let q = p2 + Vec2::new(a.cos(), a.sin()) * (t.plaza_radius - 1.2);
+                let kind = if rng.f() < 0.5 { Kind::BigPot } else { Kind::Terrace };
+                life.push(Anchor::new(kind, Vec3::new(q.x, y, q.y), Vec3::new(-a.cos(), 0.0, -a.sin()), Vec3::ONE, rng.next_u64()));
+            }
         }
         let la = mid + width * 0.32;
         let lp = p2 + Vec2::new(la.cos(), la.sin()) * (t.plaza_radius - 1.6);
@@ -2947,7 +3015,7 @@ pub fn build(lay: &Layout) -> Content {
         }
     }
     build_church(&mut c.opaque, lay);
-    build_plaza(&mut c, lay);
+    build_plaza(&mut c, lay, &mut life);
     build_wall(&mut c.opaque, lay, &plan);
     let lamps = street_lamps(lay, &plan);
     c.instanced.push(InstancedSet { name: "town_street_lamp".into(), mesh: lamp_proto(), instances: lamps, casts_shadow: true });
@@ -3080,7 +3148,8 @@ mod tests {
             println!("  {} : {} x {} tris", s.name, s.instances.len(), s.mesh.triangle_count());
         }
         assert!(h >= 250, "too few houses: {h}");
-        assert!(tot <= 700_000, "over budget: {tot}");
+        // instanced dressing (PCG plants and props) is frustum / distance culled per view
+        assert!(tot <= 1_100_000, "over budget: {tot}");
     }
 
     #[test]
