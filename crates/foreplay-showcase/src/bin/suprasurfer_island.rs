@@ -41,6 +41,8 @@ fn main() {
             // read by play::weather::WeatherSystem::from_args
             "--time" | "--time-scale" | "--weather" => i += 1,
             "--weather-cycle" => {}
+            // read by render::visbuf::requested (visibility-buffer static geometry)
+            "--visbuf" | "--no-visbuf" => {}
             other => eprintln!("[main] ignoring argument {other}"),
         }
         i += 1;

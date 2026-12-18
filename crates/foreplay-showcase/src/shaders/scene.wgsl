@@ -1028,9 +1028,15 @@ fn dressed_stone(p: vec3f, n: vec3f, uv: vec2f, base: vec3f, aux: f32, ca: f32, 
 
 @fragment
 fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
+    return object_shade(i, ff, dpdx(i.world), dpdy(i.world), dpdx(i.uv), dpdy(i.uv));
+}
+
+// The objects' material switch with explicit screen-space derivatives of the
+// world position and uv: the forward pass hands in dpdx/dpdy, the
+// visibility-buffer resolve (visbuf.wgsl) analytic ones from the triangle's
+// barycentrics, so both shade every static material identically.
+fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2f) -> vec4f {
     let p = i.world;
-    let gx = dpdx(p);
-    let gy = dpdy(p);
     let v = normalize(g.cam_pos.xyz - p);
     var n = normalize(i.normal);
     if (!ff && i.mat != 9u && i.mat != 24u) { n = -n; }
@@ -1046,8 +1052,6 @@ fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     s.transl = 0.0;
     s.emissive = vec3f(0.0);
     s.spec = 1.0;
-    let duvx = dpdx(uv);
-    let duvy = dpdy(uv);
     let micro = vnoise(uv * 6.0);
     var out_a = 1.0;
     switch i.mat {
@@ -1276,8 +1280,8 @@ fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
         case 10u: { // bark: CC0 bark_willow scan (groundtex layer 2) over the procedural styles
             var c = base;
             let buv = vec2f(uv.x * 2.0, uv.y / 1.3);
-            let bdu = dpdx(buv);
-            let bdv = dpdy(buv);
+            let bdu = duvx * vec2f(2.0, 1.0 / 1.3);
+            let bdv = duvy * vec2f(2.0, 1.0 / 1.3);
             let ba = textureSampleGrad(t_ground_alb, s_repeat, buv, 2, bdu, bdv).rgb;
             let bd = textureSampleGrad(t_ground_dat, s_repeat, buv, 2, bdu, bdv);
             let bmean = textureSampleLevel(t_ground_alb, s_repeat, vec2f(0.5), 2, 12.0).rgb;
@@ -1336,7 +1340,7 @@ fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
             s.albedo = mix(s.albedo, vec3f(0.05, 0.08, 0.04), smoothstep(0.15, -0.4, p.y) * 0.8);
         }
         case 16u: { // paving: the terrain's limestone flags, world-aligned
-            let pv = paving(p, dpdx(p), dpdy(p), length(g.cam_pos.xyz - p));
+            let pv = paving(p, gx, gy, length(g.cam_pos.xyz - p));
             s.albedo = pv.alb * base / vec3f(0.72, 0.70, 0.66);
             s.n = normalize(n + pv.dn * max(n.y, 0.0));
             s.rough = pv.rough;
