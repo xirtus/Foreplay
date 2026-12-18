@@ -6,6 +6,23 @@
 
 use bevy_math::{Vec2, Vec3};
 
+pub mod avatar;
+pub mod math;
+pub mod surf;
+pub mod testworld;
+pub mod vehicle;
+pub mod waves;
+
+pub use avatar::{Avatar, AvatarEvent, AvatarInput, AvatarTuning};
+pub use surf::{SurfBoard, SurfInput, SurfState};
+pub use vehicle::{Vehicle, VehicleArchetype, VehicleEvent, VehicleInput};
+pub use waves::{SeaState, SurfSet, SurfWaveParams};
+
+/// Fixed simulation rate shared by every rig (Hz).
+pub const SIM_HZ: f32 = 120.0;
+/// Fixed simulation step (s).
+pub const SIM_DT: f32 = 1.0 / SIM_HZ;
+
 /// What a surface underfoot / under a tyre is made of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Surface {
@@ -52,6 +69,20 @@ pub trait WorldQuery {
     fn surface(&self, x: f32, z: f32) -> Surface;
     /// Water at x, z and time t, if any water body covers this point.
     fn water(&self, x: f32, z: f32, t: f32) -> Option<WaterSample>;
+
+    /// Highest walkable surface at or below `p.y + 0.05` under `p` (multi-level
+    /// worlds: bridge decks over rivers, tunnel floors under the sea, roofs).
+    /// Added for the rigs; defaults to [`WorldQuery::height`].
+    fn ground_below(&self, p: Vec3) -> f32 {
+        self.height(p.x, p.z)
+    }
+
+    /// Water touching the point `p` (3D). Lets a world keep enclosed dry
+    /// spaces under a water surface (the glass tunnel). Defaults to
+    /// [`WorldQuery::water`].
+    fn water_at(&self, p: Vec3, t: f32) -> Option<WaterSample> {
+        self.water(p.x, p.z, t)
+    }
 }
 
 /// What the player's body is doing (drives animation, camera and HUD).
