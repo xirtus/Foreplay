@@ -1971,9 +1971,12 @@ dependencies = [
  "bevy_math",
  "bytemuck",
  "foreplay-gameplay",
+ "foreplay-physics",
  "foreplay-render",
  "image",
  "pollster",
+ "serde",
+ "serde_json",
  "wgpu",
  "winit",
 ]

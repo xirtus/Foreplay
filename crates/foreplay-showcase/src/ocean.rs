@@ -33,6 +33,9 @@ pub struct SeaOcean {
     pub bgl: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     params: wgpu::Buffer,
+    /// Solver clock of the live (incremental) path; `None` until the first
+    /// live step or after a deterministic `step_to`.
+    live_t: Option<f32>,
 }
 
 impl SeaOcean {
@@ -99,16 +102,54 @@ impl SeaOcean {
             contents: bytemuck::bytes_of(&u),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
-        Self { solver, bgl, sampler, params }
+        Self { solver, bgl, sampler, params, live_t: None }
     }
 
     /// Step the spectrum deterministically to `time` (foam history flushed first).
-    pub fn step_to(&self, device: &wgpu::Device, queue: &wgpu::Queue, time: f32) {
+    /// Used by captures: the result depends only on `time`. Resets the live clock.
+    pub fn step_to(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, time: f32) {
+        self.live_t = None;
         let t0 = time - STEP_DT * WARMUP_STEPS as f32;
         // dt this large decays any previous foam history to exactly zero
         self.solver.step_gpu(device, queue, t0, 1.0e4);
         for k in 1..=WARMUP_STEPS {
             self.solver.step_gpu(device, queue, t0 + STEP_DT * k as f32, STEP_DT);
+        }
+    }
+
+    /// Live play: advance the solver by `dt` seconds from its own clock (one
+    /// IFFT step, foam history carried over). The first call (or a call after
+    /// `step_to`) has no history yet, so it runs the deterministic warm-up at 0.
+    pub fn step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, dt: f32) {
+        match self.live_t {
+            None => {
+                self.step_to(device, queue, 0.0);
+                self.live_t = Some(0.0);
+            }
+            Some(t) => {
+                let dt = dt.clamp(0.0, 0.25);
+                let t = t + dt;
+                self.solver.step_gpu(device, queue, t, dt);
+                self.live_t = Some(t);
+            }
+        }
+    }
+
+    /// Live play: bring the solver to `time` incrementally. Jumps backwards or
+    /// by more than a second (pause, teleport in time) fall back to the
+    /// deterministic warm-up so foam never smears across a cut.
+    pub fn advance_to(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, time: f32) {
+        match self.live_t {
+            Some(t) if time >= t && time - t <= 1.0 => {
+                if time > t {
+                    self.solver.step_gpu(device, queue, time, time - t);
+                    self.live_t = Some(time);
+                }
+            }
+            _ => {
+                self.step_to(device, queue, time);
+                self.live_t = Some(time);
+            }
         }
     }
 

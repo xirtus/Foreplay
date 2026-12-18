@@ -9,7 +9,10 @@ mod ocean;
 
 use crate::layout::{CELL, EXT_X, EXT_Z};
 use crate::mesh::{Instance, Mesh, Vertex};
+use crate::play::{DynDraw, OverlayPass, PlayFrame};
 use crate::scene::Scene;
+use std::collections::HashMap;
+use std::sync::{Arc, Weak};
 use bevy_math::{Mat3, Mat4, Vec2, Vec3};
 use wgpu::util::DeviceExt;
 
@@ -99,6 +102,149 @@ struct GpuSet {
     casts_shadow: bool,
 }
 
+/// Sizes of internal render targets kept alive at once (dynamic resolution
+/// steps between a few sizes; captures use one).
+const TARGET_CACHE: usize = 3;
+/// Live play prepares the FluidFlux falls only within this distance (m) of the pool.
+const FALLS_LIVE_RADIUS: f32 = 420.0;
+
+/// Every per-size render target of a frame plus the bind groups that depend
+/// only on them, created once per internal size (see `Renderer::targets`).
+struct Targets {
+    iw: u32,
+    ih: u32,
+    hdr: wgpu::Texture,
+    depth: wgpu::Texture,
+    scene_c: wgpu::Texture,
+    opaque_d: wgpu::Texture,
+    scene_d: wgpu::Texture,
+    _hdr2: wgpu::Texture,
+    _bloom: [wgpu::Texture; 2],
+    v_hdr: wgpu::TextureView,
+    v_hdr2: wgpu::TextureView,
+    v_depth: wgpu::TextureView,
+    v_scene_c: wgpu::TextureView,
+    v_b1: wgpu::TextureView,
+    v_b2: wgpu::TextureView,
+    bg_shadowpass: wgpu::BindGroup,
+    bg_shadow_near: wgpu::BindGroup,
+    bg_main: wgpu::BindGroup,
+    bg_ao: wgpu::BindGroup,
+    bg_med: wgpu::BindGroup,
+    bg_br: wgpu::BindGroup,
+    bg_h: wgpu::BindGroup,
+    bg_v: wgpu::BindGroup,
+    bg_f: wgpu::BindGroup,
+}
+
+impl Targets {
+    fn new(r: &Renderer, iw: u32, ih: u32) -> Self {
+        let usage_rt = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
+        let hdr = r.tex2d("hdr", iw, ih, HDR, usage_rt);
+        let hdr2 = r.tex2d("hdr2", iw, ih, HDR, usage_rt);
+        let depth = r.tex2d("depth", iw, ih, DEPTH, usage_rt);
+        let scene_c = r.tex2d("scene copy", iw, ih, HDR, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
+        let scene_d = r.tex2d("scene depth copy", iw, ih, DEPTH, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::RENDER_ATTACHMENT);
+        let opaque_d = r.tex2d("opaque depth", iw, ih, DEPTH, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
+        let (bw, bh) = ((iw / 4).max(1), (ih / 4).max(1));
+        let bloom1 = r.tex2d("bloom1", bw, bh, HDR, usage_rt);
+        let bloom2 = r.tex2d("bloom2", bw, bh, HDR, usage_rt);
+        let v = |t: &wgpu::Texture| t.create_view(&Default::default());
+        let (v_hdr, v_hdr2, v_depth, v_scene_c, v_scene_d, v_opaque_d, v_b1, v_b2) = (v(&hdr), v(&hdr2), v(&depth), v(&scene_c), v(&scene_d), v(&opaque_d), v(&bloom1), v(&bloom2));
+        let dd = &r.dummy_depth_view;
+        Self {
+            bg_shadowpass: r.main_bg(&r.dummy_depth_array, &v_scene_c, &v_scene_d),
+            bg_shadow_near: r.main_bg_with(&r.globals_near, &r.dummy_depth_array, &v_scene_c, &v_scene_d),
+            bg_main: r.main_bg(&r.shadow_view, &v_scene_c, &v_scene_d),
+            bg_ao: r.post_bg(&v_hdr, &v_depth, &v_b2, &v_opaque_d),
+            bg_med: r.post_bg(&v_hdr2, &v_depth, &v_b2, dd),
+            bg_br: r.post_bg(&v_hdr, dd, &v_b2, dd),
+            bg_h: r.post_bg(&v_b1, dd, &v_hdr2, dd),
+            bg_v: r.post_bg(&v_b2, dd, &v_hdr2, dd),
+            bg_f: r.post_bg(&v_hdr, &v_depth, &v_b1, dd),
+            iw,
+            ih,
+            hdr,
+            depth,
+            scene_c,
+            opaque_d,
+            scene_d,
+            _hdr2: hdr2,
+            _bloom: [bloom1, bloom2],
+            v_hdr,
+            v_hdr2,
+            v_depth,
+            v_scene_c,
+            v_b1,
+            v_b2,
+        }
+    }
+}
+
+/// Where a play frame goes (see [`Renderer::render_play`]).
+#[derive(Debug)]
+pub struct PlayTarget<'a> {
+    /// Colour view to grade into; must be a non-sRGB format.
+    pub view: &'a wgpu::TextureView,
+    pub format: wgpu::TextureFormat,
+    pub width: u32,
+    pub height: u32,
+    /// Internal resolution scale (dynamic resolution): the scene renders at
+    /// `width * render_scale` and the grade upscales. 1.0 = native.
+    pub render_scale: f32,
+}
+
+/// What one play frame cost.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PlayStats {
+    /// Internal render size.
+    pub internal: (u32, u32),
+    /// Dynamic draws issued.
+    pub draws: u32,
+    /// Vertices streamed through the per-frame buffer (new `Arc`s).
+    pub streamed_vertices: u32,
+    /// Meshes uploaded to their own buffers this frame.
+    pub uploads: u32,
+    /// CPU time to encode and submit (ms).
+    pub cpu_ms: f32,
+}
+
+#[derive(Clone, Copy)]
+enum DynSrc {
+    Cached(usize),
+    Stream { first: u32, count: u32, base: i32 },
+}
+
+struct DynItem {
+    src: DynSrc,
+    /// World-space bounds centre and radius.
+    pos: Vec3,
+    radius: f32,
+}
+
+struct DynEntry {
+    /// Keeps the allocation (and so the pointer key) unique while cached.
+    _weak: Weak<Mesh>,
+    gpu: Option<GpuMesh>,
+    last: u64,
+    streak: u32,
+    center: Vec3,
+    radius: f32,
+}
+
+/// GPU side of `PlayFrame.draws`.
+#[derive(Default)]
+struct DynCache {
+    frame: u64,
+    meshes: HashMap<usize, DynEntry>,
+    items: Vec<DynItem>,
+    stream_vb: Option<(wgpu::Buffer, u64)>,
+    stream_ib: Option<(wgpu::Buffer, u64)>,
+    inst: Option<(wgpu::Buffer, u64)>,
+    streamed_vertices: u32,
+    uploads: u32,
+}
+
 pub struct Renderer {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
@@ -137,7 +283,6 @@ pub struct Renderer {
     p_bright: wgpu::RenderPipeline,
     p_blur_h: wgpu::RenderPipeline,
     p_blur_v: wgpu::RenderPipeline,
-    p_final: wgpu::RenderPipeline,
     terrain: GpuMesh,
     statics: Vec<GpuMesh>,
     glass: GpuMesh,
@@ -148,6 +293,22 @@ pub struct Renderer {
     tunnel2: [f32; 4],
     domes: [[f32; 4]; 2],
     falls_fx: Option<crate::falls_fx::FallsFx>,
+    pool_center: Vec3,
+    bg_ocean: wgpu::BindGroup,
+    post_mod: wgpu::ShaderModule,
+    pl_post: wgpu::PipelineLayout,
+    final_pipes: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
+    target_cache: Vec<Arc<Targets>>,
+    out_cache: Vec<(u32, u32, Arc<wgpu::Texture>)>,
+    sea_cache: Option<([i32; 4], GpuMesh)>,
+    dyn_cache: DynCache,
+    hud: Option<crate::play::hud::HudRenderer>,
+    /// Live play steps the ocean incrementally (`SeaOcean::advance_to`).
+    /// Off = every frame re-warms deterministically for `View.time` (scripted
+    /// captures). Captures through `render()` are always deterministic.
+    pub live_ocean: bool,
+    /// Stats of the last `render_play` call.
+    pub last_play_stats: PlayStats,
 }
 
 fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
@@ -292,17 +453,24 @@ impl Renderer {
         }))
         .map_err(|e| format!("adapter: {e:?}"))?;
         eprintln!("[render] adapter: {:?}", adapter.get_info().name);
+        let (device, queue) = Self::request_device(&adapter)?;
+        Ok(Self::with_device(device, queue, scene))
+    }
+
+    /// Open a device on `adapter` with the limits the island needs (large
+    /// buffers for the vegetation sets, big texture arrays). The window app
+    /// uses this with a surface-compatible adapter.
+    pub fn request_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue), String> {
         let mut limits = wgpu::Limits::default();
         let al = adapter.limits();
         limits.max_buffer_size = al.max_buffer_size;
         limits.max_texture_dimension_2d = al.max_texture_dimension_2d.min(16384);
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("showcase"),
             required_limits: limits,
             ..Default::default()
         }))
-        .map_err(|e| format!("device: {e:?}"))?;
-        Ok(Self::with_device(device, queue, scene))
+        .map_err(|e| format!("device: {e:?}"))
     }
 
     pub fn with_device(device: wgpu::Device, queue: wgpu::Queue, scene: &Scene) -> Self {
@@ -652,8 +820,23 @@ impl Renderer {
                 None
             }
         };
+        let bg_ocean = sea_ocean.bind_group(&device);
+        let mut final_pipes = HashMap::new();
+        final_pipes.insert(OUT, p_final);
         Self {
             falls_fx,
+            pool_center: lay.pool_center,
+            bg_ocean,
+            post_mod,
+            pl_post,
+            final_pipes,
+            target_cache: Vec::new(),
+            out_cache: Vec::new(),
+            sea_cache: None,
+            dyn_cache: DynCache::default(),
+            hud: None,
+            live_ocean: true,
+            last_play_stats: PlayStats::default(),
             height_view: height_tex.create_view(&Default::default()),
             masks_view: masks_tex.create_view(&Default::default()),
             atlas_view: atlas_tex.create_view(&Default::default()),
@@ -688,7 +871,6 @@ impl Renderer {
             p_bright,
             p_blur_h,
             p_blur_v,
-            p_final,
             terrain,
             statics,
             glass,
@@ -759,35 +941,275 @@ impl Renderer {
         })
     }
 
+    /// The internal-resolution targets for `iw` x `ih`: reused from the cache
+    /// (most recent first, at most [`TARGET_CACHE`] sizes) or created once.
+    fn targets(&mut self, iw: u32, ih: u32) -> Arc<Targets> {
+        if let Some(k) = self.target_cache.iter().position(|t| t.iw == iw && t.ih == ih) {
+            let t = self.target_cache.remove(k);
+            self.target_cache.insert(0, t.clone());
+            return t;
+        }
+        let t = Arc::new(Targets::new(self, iw, ih));
+        self.target_cache.insert(0, t.clone());
+        self.target_cache.truncate(TARGET_CACHE);
+        t
+    }
+
+    /// RGBA8 output texture for `render()`, cached by size.
+    fn out_texture(&mut self, w: u32, h: u32) -> Arc<wgpu::Texture> {
+        if let Some((_, _, t)) = self.out_cache.iter().find(|(ow, oh, _)| *ow == w && *oh == h) {
+            return t.clone();
+        }
+        let t = Arc::new(self.tex2d("out", w, h, OUT, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC));
+        self.out_cache.insert(0, (w, h, t.clone()));
+        self.out_cache.truncate(TARGET_CACHE);
+        t
+    }
+
+    /// The grade pipeline writing `format` (the RGBA8 capture one is built at start).
+    fn final_pipeline(&mut self, format: wgpu::TextureFormat) -> &wgpu::RenderPipeline {
+        assert!(!format.is_srgb(), "render targets must be a non-sRGB view: the grade writes sRGB-encoded values (configure the surface with the non-sRGB view format)");
+        if !self.final_pipes.contains_key(&format) {
+            let p = self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("final (target format)"),
+                layout: Some(&self.pl_post),
+                vertex: wgpu::VertexState { module: &self.post_mod, entry_point: Some("vs_post"), buffers: &[], compilation_options: Default::default() },
+                fragment: Some(wgpu::FragmentState {
+                    module: &self.post_mod,
+                    entry_point: Some("fs_final"),
+                    targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            });
+            self.final_pipes.insert(format, p);
+        }
+        &self.final_pipes[&format]
+    }
+
     /// Render a view to an RGBA8 image of `width` x `height` with `ss`x supersampling.
-    pub fn render(&self, view: &View, width: u32, height: u32, ss: f32) -> image::RgbaImage {
+    pub fn render(&mut self, view: &View, width: u32, height: u32, ss: f32) -> image::RgbaImage {
         let iw = ((width as f32) * ss).round() as u32;
         let ih = ((height as f32) * ss).round() as u32;
-        let out = self.tex2d("out", width, height, OUT, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC);
+        let out = self.out_texture(width, height);
         self.render_to(view, &out.create_view(&Default::default()), iw, ih, width, height);
         self.readback(&out, width, height)
     }
 
     /// Render into an output view (OUT format, `ow` x `oh`), internal resolution `iw` x `ih`.
-    pub fn render_to(&self, view: &View, out_view: &wgpu::TextureView, iw: u32, ih: u32, ow: u32, oh: u32) {
-        let usage_rt = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
-        let hdr = self.tex2d("hdr", iw, ih, HDR, usage_rt);
-        let hdr2 = self.tex2d("hdr2", iw, ih, HDR, usage_rt);
-        let depth = self.tex2d("depth", iw, ih, DEPTH, usage_rt);
-        let scene_c = self.tex2d("scene copy", iw, ih, HDR, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
-        let scene_d = self.tex2d("scene depth copy", iw, ih, DEPTH, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::RENDER_ATTACHMENT);
-        let opaque_d = self.tex2d("opaque depth", iw, ih, DEPTH, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
-        let v_opaque_d = opaque_d.create_view(&Default::default());
-        let (bw, bh) = ((iw / 4).max(1), (ih / 4).max(1));
-        let bloom1 = self.tex2d("bloom1", bw, bh, HDR, usage_rt);
-        let bloom2 = self.tex2d("bloom2", bw, bh, HDR, usage_rt);
-        let v_hdr = hdr.create_view(&Default::default());
-        let v_hdr2 = hdr2.create_view(&Default::default());
-        let v_depth = depth.create_view(&Default::default());
-        let v_scene_c = scene_c.create_view(&Default::default());
-        let v_scene_d = scene_d.create_view(&Default::default());
-        let v_b1 = bloom1.create_view(&Default::default());
-        let v_b2 = bloom2.create_view(&Default::default());
+    /// Deterministic: the ocean is re-warmed for `view.time` and the sea grid is
+    /// centred exactly under the eye.
+    pub fn render_to(&mut self, view: &View, out_view: &wgpu::TextureView, iw: u32, ih: u32, ow: u32, oh: u32) {
+        let _ = (ow, oh);
+        let enc = self.encode_frame(view, iw, ih, false, &[], &mut [], out_view, OUT);
+        self.queue.submit([enc.finish()]);
+    }
+
+    /// Advance the live sea by `dt` seconds on its own clock (for hosts that
+    /// do not tie the ocean to `View.time`; `render_play` with `live_ocean`
+    /// instead follows `View.time` incrementally).
+    pub fn step_ocean(&mut self, dt: f32) {
+        self.ocean.step(&self.device, &self.queue, dt);
+    }
+
+    /// Prepare a game's overlay passes once (call when play mode starts).
+    pub fn prepare_overlays(&self, overlays: &mut [&mut dyn OverlayPass]) {
+        for o in overlays.iter_mut() {
+            o.prepare(&self.device, &self.queue, HDR);
+        }
+    }
+
+    /// Render one play frame into `target`: the static island plus
+    /// `frame.draws` (lit and shadowed like static meshes), then each overlay
+    /// (after the transparent scene, before AO / medium / bloom / grade), the
+    /// grade (upscaling from `target.render_scale` internal resolution) and
+    /// finally the HUD (`frame.rects`, then `frame.hud` text) on top.
+    ///
+    /// `target.format` must be non-sRGB (the grade encodes sRGB itself).
+    /// With `self.live_ocean` the sea steps incrementally from the previous
+    /// frame; captures (and scripted play) leave it off for determinism.
+    pub fn render_play(&mut self, frame: &PlayFrame, overlays: &mut [&mut dyn OverlayPass], target: &PlayTarget) -> PlayStats {
+        let t0 = std::time::Instant::now();
+        let scale = target.render_scale.clamp(0.25, 2.0);
+        let iw = ((target.width as f32 * scale).round() as u32).max(16);
+        let ih = ((target.height as f32 * scale).round() as u32).max(16);
+        let draws = self.prepare_dyn(&frame.draws);
+        let mut enc = self.encode_frame(&frame.view, iw, ih, true, &frame.draws, overlays, target.view, target.format);
+        let hud = self.hud.get_or_insert_with(|| crate::play::hud::HudRenderer::new(&self.device, &self.queue));
+        hud.encode(&self.device, &self.queue, &mut enc, target.view, target.format, target.width, target.height, &frame.rects, &frame.hud);
+        self.queue.submit([enc.finish()]);
+        let stats = PlayStats { internal: (iw, ih), draws, streamed_vertices: self.dyn_cache.streamed_vertices, uploads: self.dyn_cache.uploads, cpu_ms: t0.elapsed().as_secs_f32() * 1000.0 };
+        self.last_play_stats = stats;
+        stats
+    }
+
+    /// Headless play frame: [`Self::render_play`] into an RGBA8 image.
+    pub fn render_play_image(&mut self, frame: &PlayFrame, overlays: &mut [&mut dyn OverlayPass], width: u32, height: u32, render_scale: f32) -> image::RgbaImage {
+        let out = self.out_texture(width, height);
+        let view = out.create_view(&Default::default());
+        self.render_play(frame, overlays, &PlayTarget { view: &view, format: OUT, width, height, render_scale });
+        self.readback(&out, width, height)
+    }
+
+    /// Resolve this frame's dynamic draws to GPU geometry: meshes kept for two
+    /// consecutive frames get their own buffers (keyed by `Arc` pointer, held
+    /// by a `Weak` so the address can never be reused while cached); new
+    /// `Arc`s are appended to one per-frame streaming vertex/index buffer.
+    /// Returns the number of draws.
+    fn prepare_dyn(&mut self, draws: &[DynDraw]) -> u32 {
+        let c = &mut self.dyn_cache;
+        c.frame += 1;
+        let frame = c.frame;
+        c.items.clear();
+        c.streamed_vertices = 0;
+        c.uploads = 0;
+        let mut sv: Vec<Vertex> = Vec::new();
+        let mut si: Vec<u32> = Vec::new();
+        let mut inst: Vec<InstanceRaw> = Vec::new();
+        for d in draws {
+            if d.mesh.indices.is_empty() || d.mesh.vertices.is_empty() || !d.model.is_finite() || d.model.determinant().abs() < 1e-12 {
+                continue;
+            }
+            let key = Arc::as_ptr(&d.mesh) as usize;
+            let e = c.meshes.entry(key).or_insert_with(|| {
+                let (lo, hi) = d.mesh.bounds();
+                DynEntry { _weak: Arc::downgrade(&d.mesh), gpu: None, last: 0, streak: 0, center: (lo + hi) * 0.5, radius: (hi - lo).length() * 0.5 }
+            });
+            if e.last + 1 == frame {
+                e.streak += 1;
+            } else if e.last != frame {
+                e.streak = 1;
+            }
+            e.last = frame;
+            if e.gpu.is_none() && e.streak >= 2 {
+                e.gpu = Some(upload_mesh(&self.device, &d.mesh, "dyn mesh"));
+                c.uploads += 1;
+            }
+            let src = if e.gpu.is_some() {
+                DynSrc::Cached(key)
+            } else {
+                let base = sv.len() as i32;
+                let first = si.len() as u32;
+                sv.extend_from_slice(&d.mesh.vertices);
+                si.extend_from_slice(&d.mesh.indices);
+                c.streamed_vertices += d.mesh.vertices.len() as u32;
+                DynSrc::Stream { first, count: d.mesh.indices.len() as u32, base }
+            };
+            let sc = d.model.x_axis.truncate().length().max(d.model.y_axis.truncate().length()).max(d.model.z_axis.truncate().length());
+            c.items.push(DynItem { src, pos: d.model.transform_point3(e.center), radius: e.radius * sc });
+            inst.push(InstanceRaw::from_mat(d.model, [1.0; 3], 0.0));
+        }
+        // evict: streamed one-offs after a frame, cached meshes after ~2 s unseen
+        c.meshes.retain(|_, e| if e.gpu.is_some() { e.last + 240 > frame } else { e.last + 2 > frame });
+        let dev = &self.device;
+        let q = &self.queue;
+        let grow = |slot: &mut Option<(wgpu::Buffer, u64)>, bytes: &[u8], usage: wgpu::BufferUsages, label: &str| {
+            if bytes.is_empty() {
+                return;
+            }
+            let need = bytes.len() as u64;
+            if slot.as_ref().is_none_or(|(_, cap)| *cap < need) {
+                let cap = need.next_power_of_two().max(65536);
+                *slot = Some((dev.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: cap, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }), cap));
+            }
+            q.write_buffer(&slot.as_ref().expect("dyn buffer").0, 0, bytes);
+        };
+        grow(&mut c.stream_vb, bytemuck::cast_slice(&sv), wgpu::BufferUsages::VERTEX, "dyn stream vb");
+        grow(&mut c.stream_ib, bytemuck::cast_slice(&si), wgpu::BufferUsages::INDEX, "dyn stream ib");
+        grow(&mut c.inst, bytemuck::cast_slice(&inst), wgpu::BufferUsages::VERTEX, "dyn instances");
+        c.items.len() as u32
+    }
+
+    /// Draw the prepared dynamic meshes whose bounds pass `keep`.
+    fn draw_dyn(&self, rp: &mut wgpu::RenderPass, keep: impl Fn(&DynItem) -> bool) {
+        let c = &self.dyn_cache;
+        let Some((inst, _)) = &c.inst else { return };
+        if c.items.is_empty() {
+            return;
+        }
+        rp.set_vertex_buffer(1, inst.slice(..));
+        for (k, it) in c.items.iter().enumerate() {
+            if !keep(it) {
+                continue;
+            }
+            let k = k as u32;
+            match it.src {
+                DynSrc::Cached(key) => {
+                    let Some(m) = c.meshes.get(&key).and_then(|e| e.gpu.as_ref()) else { continue };
+                    rp.set_vertex_buffer(0, m.vb.slice(..));
+                    rp.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
+                    rp.draw_indexed(0..m.count, 0, k..k + 1);
+                }
+                DynSrc::Stream { first, count, base } => {
+                    let (Some((vb, _)), Some((ib, _))) = (&c.stream_vb, &c.stream_ib) else { continue };
+                    rp.set_vertex_buffer(0, vb.slice(..));
+                    rp.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                    rp.draw_indexed(first..first + count, base, k..k + 1);
+                }
+            }
+        }
+    }
+
+    /// The live sea grid: rebuilt only when the eye leaves its snap cell
+    /// (2 m near the water, coarser higher up) so walking does not re-upload
+    /// the ~360k-vertex grid every frame.
+    fn live_sea(&mut self, eye: Vec3) {
+        let ay = eye.y.abs();
+        let g = if ay < 40.0 { 2.0 } else if ay < 200.0 { 8.0 } else { 32.0 };
+        let yb = (ay.max(1.0).log2() * 4.0).round() as i32;
+        let key = [(eye.x / g).round() as i32, (eye.z / g).round() as i32, yb, g as i32];
+        if self.sea_cache.as_ref().is_some_and(|(k, _)| *k == key) {
+            return;
+        }
+        let c = Vec3::new(key[0] as f32 * g, 2f32.powf(yb as f32 / 4.0), key[1] as f32 * g);
+        self.sea_cache = Some((key, upload_mesh(&self.device, &build_sea(c), "sea live")));
+    }
+
+    /// Encode one full frame (shadows, opaque + dynamic draws, glass, water,
+    /// falls, overlays, AO, medium, bloom, grade into `out_view`).
+    #[allow(clippy::too_many_arguments)]
+    fn encode_frame(
+        &mut self,
+        view: &View,
+        iw: u32,
+        ih: u32,
+        live: bool,
+        draws: &[DynDraw],
+        overlays: &mut [&mut dyn OverlayPass],
+        out_view: &wgpu::TextureView,
+        out_format: wgpu::TextureFormat,
+    ) -> wgpu::CommandEncoder {
+        let prof = live && std::env::var("PLAY_PROFILE").is_ok();
+        let tp = std::time::Instant::now();
+        let t = self.targets(iw, ih);
+        self.final_pipeline(out_format);
+        // ---- water (IFFT ocean stepped to the view time: warm-up for captures,
+        // incremental in live play)
+        let sea_capture = if live && self.live_ocean {
+            self.ocean.advance_to(&self.device, &self.queue, view.time);
+            self.live_sea(view.eye);
+            None
+        } else {
+            self.ocean.step_to(&self.device, &self.queue, view.time);
+            if live {
+                self.live_sea(view.eye);
+                None
+            } else {
+                Some(upload_mesh(&self.device, &build_sea(view.eye), "sea"))
+            }
+        };
+        let has_dyn = !draws.is_empty() && !self.dyn_cache.items.is_empty();
+        let t_ocean = tp.elapsed();
+        let this: &Self = self;
+        let sea_gpu = match &sea_capture {
+            Some(m) => m,
+            None => &this.sea_cache.as_ref().expect("live sea").1,
+        };
+        let final_pipe = &this.final_pipes[&out_format];
 
         // ---- camera
         let aspect = iw as f32 / ih as f32;
@@ -827,10 +1249,10 @@ impl Renderer {
             sun_color: [1.0, 0.93, 0.83, view.exposure * EXPOSURE_AGX],
             screen: [iw as f32, ih as f32, 1.0 / iw as f32, 1.0 / ih as f32],
             params: [near, 0.00006, 0.42, 1.0],
-            tunnel: self.tunnel,
-            tunnel2: [self.tunnel2[0], self.tunnel2[1], self.tunnel2[2], 2.0 * r / SHADOW_SIZE as f32],
-            dome0: self.domes[0],
-            dome1: self.domes[1],
+            tunnel: this.tunnel,
+            tunnel2: [this.tunnel2[0], this.tunnel2[1], this.tunnel2[2], 2.0 * r / SHADOW_SIZE as f32],
+            dome0: this.domes[0],
+            dome1: this.domes[1],
             extent: [EXT_X, EXT_Z, CELL, 0.0],
             grade: [1.2, 1.1, 0.5, 0.0],
             shadow_near: shadow_near.to_cols_array_2d(),
@@ -840,15 +1262,15 @@ impl Renderer {
             lens: [0.0012, 0.14, 0.006, 0.13],
             atmo: [0.00008, 0.000055, -0.03, 0.05],
         };
-        self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
+        this.queue.write_buffer(&this.globals, 0, bytemuck::bytes_of(&g));
         let g_near = Globals { shadow_mat: shadow_near.to_cols_array_2d(), ..g };
-        self.queue.write_buffer(&self.globals_near, 0, bytemuck::bytes_of(&g_near));
+        this.queue.write_buffer(&this.globals_near, 0, bytemuck::bytes_of(&g_near));
 
         // ---- per-view instance culling
         let cos_half = ((view.fov_deg.to_radians() * 0.5).tan() * (1.0 + aspect * aspect).sqrt()).atan().cos();
         let mut inst_bufs: Vec<(usize, wgpu::Buffer, u32, wgpu::Buffer, u32)> = Vec::new();
         let mut near_bufs: Vec<(usize, wgpu::Buffer, u32)> = Vec::new();
-        for (k, s) in self.sets.iter().enumerate() {
+        for (k, s) in this.sets.iter().enumerate() {
             let mut vis: Vec<InstanceRaw> = Vec::new();
             let mut shadow: Vec<InstanceRaw> = Vec::new();
             let mut near: Vec<InstanceRaw> = Vec::new();
@@ -874,7 +1296,7 @@ impl Renderer {
             }
             let mk = |v: &Vec<InstanceRaw>| {
                 let data: &[InstanceRaw] = if v.is_empty() { std::slice::from_ref(&IDENT) } else { v };
-                self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(data), usage: wgpu::BufferUsages::VERTEX })
+                this.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(data), usage: wgpu::BufferUsages::VERTEX })
             };
             inst_bufs.push((k, mk(&vis), vis.len() as u32, mk(&shadow), shadow.len() as u32));
             if !near.is_empty() {
@@ -882,41 +1304,47 @@ impl Renderer {
             }
         }
 
-        let falls_frame = self.falls_fx.as_ref().map(|fx| {
-            let t = std::time::Instant::now();
-            let ff = fx.prepare(&self.device, &self.queue, viewm, view.fov_deg, view.eye, view.time, iw, ih, near, &v_depth, (&self.shadow_layers[0], &self.sampler_shadow, shadow_mat));
-            eprintln!("[render] falls fx prepare {:?}", t.elapsed());
+        let t_cull = tp.elapsed();
+        // live play skips the (per-view warmed) FluidFlux falls when they are far away
+        let falls_near = !live || Vec2::new(view.eye.x - this.pool_center.x, view.eye.z - this.pool_center.z).length() < FALLS_LIVE_RADIUS;
+        let falls_frame = this.falls_fx.as_ref().filter(|_| falls_near).map(|fx| {
+            let t0 = std::time::Instant::now();
+            let ff = fx.prepare(&this.device, &this.queue, viewm, view.fov_deg, view.eye, view.time, iw, ih, near, &t.v_depth, (&this.shadow_layers[0], &this.sampler_shadow, shadow_mat));
+            if !live {
+                eprintln!("[render] falls fx prepare {:?}", t0.elapsed());
+            }
             (fx, ff)
         });
-        let bg_shadowpass = self.main_bg(&self.dummy_depth_array, &v_scene_c, &v_scene_d);
-        let bg_shadow_near = self.main_bg_with(&self.globals_near, &self.dummy_depth_array, &v_scene_c, &v_scene_d);
-        let bg_main = self.main_bg(&self.shadow_view, &v_scene_c, &v_scene_d);
-        let mut enc = self.device.create_command_encoder(&Default::default());
+        let mut enc = this.device.create_command_encoder(&Default::default());
         // ---- shadow
         {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadow"),
                 color_attachments: &[],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.shadow_layers[0],
+                    view: &this.shadow_layers[0],
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
                     stencil_ops: None,
                 }),
                 ..Default::default()
             });
-            rp.set_bind_group(0, &bg_shadowpass, &[]);
-            rp.set_pipeline(&self.p_terrain_shadow);
-            rp.set_vertex_buffer(0, self.terrain.vb.slice(..));
-            rp.set_index_buffer(self.terrain.ib.slice(..), wgpu::IndexFormat::Uint32);
-            rp.draw_indexed(0..self.terrain.count, 0, 0..1);
-            rp.set_pipeline(&self.p_object_shadow);
-            for m in &self.statics {
-                draw(&mut rp, m, &self.identity_inst, 1);
+            rp.set_bind_group(0, &t.bg_shadowpass, &[]);
+            rp.set_pipeline(&this.p_terrain_shadow);
+            rp.set_vertex_buffer(0, this.terrain.vb.slice(..));
+            rp.set_index_buffer(this.terrain.ib.slice(..), wgpu::IndexFormat::Uint32);
+            rp.draw_indexed(0..this.terrain.count, 0, 0..1);
+            rp.set_pipeline(&this.p_object_shadow);
+            for m in &this.statics {
+                draw(&mut rp, m, &this.identity_inst, 1);
             }
             for (k, _, _, buf, n) in &inst_bufs {
                 if *n > 0 {
-                    draw(&mut rp, &self.sets[*k].mesh, buf, *n);
+                    draw(&mut rp, &this.sets[*k].mesh, buf, *n);
                 }
+            }
+            if has_dyn {
+                let c = view.shadow_center;
+                this.draw_dyn(&mut rp, |it| Vec2::new(it.pos.x - c.x, it.pos.z - c.z).length() < r + it.radius);
             }
         }
         // ---- near shadow cascade
@@ -925,24 +1353,31 @@ impl Renderer {
                 label: Some("shadow near"),
                 color_attachments: &[],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.shadow_layers[1],
+                    view: &this.shadow_layers[1],
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
                     stencil_ops: None,
                 }),
                 ..Default::default()
             });
             if near_on {
-                rp.set_bind_group(0, &bg_shadow_near, &[]);
-                rp.set_pipeline(&self.p_terrain_shadow);
-                rp.set_vertex_buffer(0, self.terrain.vb.slice(..));
-                rp.set_index_buffer(self.terrain.ib.slice(..), wgpu::IndexFormat::Uint32);
-                rp.draw_indexed(0..self.terrain.count, 0, 0..1);
-                rp.set_pipeline(&self.p_object_shadow);
-                for m in &self.statics {
-                    draw(&mut rp, m, &self.identity_inst, 1);
+                rp.set_bind_group(0, &t.bg_shadow_near, &[]);
+                rp.set_pipeline(&this.p_terrain_shadow);
+                rp.set_vertex_buffer(0, this.terrain.vb.slice(..));
+                rp.set_index_buffer(this.terrain.ib.slice(..), wgpu::IndexFormat::Uint32);
+                rp.draw_indexed(0..this.terrain.count, 0, 0..1);
+                rp.set_pipeline(&this.p_object_shadow);
+                for m in &this.statics {
+                    draw(&mut rp, m, &this.identity_inst, 1);
                 }
                 for (k, buf, n) in &near_bufs {
-                    draw(&mut rp, &self.sets[*k].mesh, buf, *n);
+                    draw(&mut rp, &this.sets[*k].mesh, buf, *n);
+                }
+                if has_dyn {
+                    this.draw_dyn(&mut rp, |it| {
+                        let q = shadow_near.project_point3(it.pos);
+                        let m = 1.0 + it.radius / near_r;
+                        q.x.abs() < m && q.y.abs() < m
+                    });
                 }
             }
         }
@@ -951,114 +1386,117 @@ impl Renderer {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("opaque"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &v_hdr,
+                    view: &t.v_hdr,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &v_depth,
+                    view: &t.v_depth,
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }),
                     stencil_ops: None,
                 }),
                 ..Default::default()
             });
-            rp.set_bind_group(0, &bg_main, &[]);
-            rp.set_pipeline(&self.p_sky);
+            rp.set_bind_group(0, &t.bg_main, &[]);
+            rp.set_pipeline(&this.p_sky);
             rp.draw(0..3, 0..1);
-            rp.set_pipeline(&self.p_terrain);
-            rp.set_vertex_buffer(0, self.terrain.vb.slice(..));
-            rp.set_index_buffer(self.terrain.ib.slice(..), wgpu::IndexFormat::Uint32);
-            rp.draw_indexed(0..self.terrain.count, 0, 0..1);
-            rp.set_pipeline(&self.p_object);
-            for m in &self.statics {
-                draw(&mut rp, m, &self.identity_inst, 1);
+            rp.set_pipeline(&this.p_terrain);
+            rp.set_vertex_buffer(0, this.terrain.vb.slice(..));
+            rp.set_index_buffer(this.terrain.ib.slice(..), wgpu::IndexFormat::Uint32);
+            rp.draw_indexed(0..this.terrain.count, 0, 0..1);
+            rp.set_pipeline(&this.p_object);
+            for m in &this.statics {
+                draw(&mut rp, m, &this.identity_inst, 1);
             }
             for (k, buf, n, _, _) in &inst_bufs {
                 if *n > 0 {
-                    draw(&mut rp, &self.sets[*k].mesh, buf, *n);
+                    draw(&mut rp, &this.sets[*k].mesh, buf, *n);
                 }
             }
+            if has_dyn {
+                let cos_cull = (cos_half.acos() + 0.05).min(3.1);
+                this.draw_dyn(&mut rp, |it| {
+                    let d = it.pos - view.eye;
+                    let dist = d.length();
+                    dist < it.radius * 2.0 + 2.0 || d.dot(fwd) / dist > (cos_cull + (it.radius / dist).min(1.0).asin()).min(3.1).cos()
+                });
+            }
         }
-        copy_tex(&mut enc, &hdr, &scene_c, iw, ih);
-        copy_tex(&mut enc, &depth, &scene_d, iw, ih);
-        copy_tex(&mut enc, &depth, &opaque_d, iw, ih);
+        copy_tex(&mut enc, &t.hdr, &t.scene_c, iw, ih);
+        copy_tex(&mut enc, &t.depth, &t.scene_d, iw, ih);
+        copy_tex(&mut enc, &t.depth, &t.opaque_d, iw, ih);
         // ---- glass, falls, mist
         {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("transparent"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &v_hdr,
+                    view: &t.v_hdr,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &v_depth,
+                    view: &t.v_depth,
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
                     stencil_ops: None,
                 }),
                 ..Default::default()
             });
-            rp.set_bind_group(0, &bg_main, &[]);
-            rp.set_pipeline(&self.p_glass);
-            draw1(&mut rp, &self.glass);
+            rp.set_bind_group(0, &t.bg_main, &[]);
+            rp.set_pipeline(&this.p_glass);
+            draw1(&mut rp, &this.glass);
         }
-        copy_tex(&mut enc, &hdr, &scene_c, iw, ih);
-        // ---- water (IFFT ocean stepped deterministically to the view time)
-        self.ocean.step_to(&self.device, &self.queue, view.time);
-        let bg_ocean = self.ocean.bind_group(&self.device);
-        let sea = build_sea(view.eye);
-        let sea_gpu = upload_mesh(&self.device, &sea, "sea");
+        copy_tex(&mut enc, &t.hdr, &t.scene_c, iw, ih);
         {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("water"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &v_hdr,
+                    view: &t.v_hdr,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &v_depth,
+                    view: &t.v_depth,
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
                     stencil_ops: None,
                 }),
                 ..Default::default()
             });
-            rp.set_bind_group(0, &bg_main, &[]);
-            rp.set_bind_group(1, &bg_ocean, &[]);
-            rp.set_pipeline(&self.p_water);
-            draw1(&mut rp, &sea_gpu);
-            draw1(&mut rp, &self.inland_water);
+            rp.set_bind_group(0, &t.bg_main, &[]);
+            rp.set_bind_group(1, &this.bg_ocean, &[]);
+            rp.set_pipeline(&this.p_water);
+            draw1(&mut rp, sea_gpu);
+            draw1(&mut rp, &this.inland_water);
         }
         // ---- FluidFlux falls: glassy nappe, droplet streaks, spray volume (after the
         // water so the pool surface occludes what is under it and splashes sit on top)
         if let Some((fx, ff)) = &falls_frame {
-            copy_tex(&mut enc, &hdr, &scene_c, iw, ih);
-            copy_tex(&mut enc, &depth, &scene_d, iw, ih);
-            fx.encode_nappe(ff, &self.device, &self.queue, &mut enc, &v_scene_c, &v_hdr);
-            fx.encode_spray(ff, &self.device, &self.queue, &mut enc, &v_hdr);
+            copy_tex(&mut enc, &t.hdr, &t.scene_c, iw, ih);
+            copy_tex(&mut enc, &t.depth, &t.scene_d, iw, ih);
+            fx.encode_nappe(ff, &this.device, &this.queue, &mut enc, &t.v_scene_c, &t.v_hdr);
+            fx.encode_spray(ff, &this.device, &this.queue, &mut enc, &t.v_hdr);
+        }
+        // ---- play overlays (Gaussian causal fields, muzzle flashes): lit HDR + depth
+        for o in overlays.iter_mut() {
+            o.record(&this.device, &this.queue, &mut enc, &t.v_hdr, &t.v_depth, vp, view.eye, view.time);
         }
         // ---- Hyper GTAO/SSGI + contact shadows: hdr -> hdr2
-        let dummy_b = &v_b2;
-        let bg_ao = self.post_bg(&v_hdr, &v_depth, dummy_b, &v_opaque_d);
-        fullscreen(&mut enc, &v_hdr2, &self.p_ao, &bg_main, &bg_ao);
+        fullscreen(&mut enc, &t.v_hdr2, &this.p_ao, &t.bg_main, &t.bg_ao);
         // ---- underwater medium: hdr2 -> hdr
-        let bg_med = self.post_bg(&v_hdr2, &v_depth, dummy_b, &self.dummy_depth_view);
-        fullscreen(&mut enc, &v_hdr, &self.p_medium, &bg_main, &bg_med);
+        fullscreen(&mut enc, &t.v_hdr, &this.p_medium, &t.bg_main, &t.bg_med);
         // ---- bloom
-        let bg_br = self.post_bg(&v_hdr, &self.dummy_depth_view, dummy_b, &self.dummy_depth_view);
-        fullscreen(&mut enc, &v_b1, &self.p_bright, &bg_main, &bg_br);
-        let bg_h = self.post_bg(&v_b1, &self.dummy_depth_view, &v_hdr2, &self.dummy_depth_view);
-        fullscreen(&mut enc, &v_b2, &self.p_blur_h, &bg_main, &bg_h);
-        let bg_v = self.post_bg(&v_b2, &self.dummy_depth_view, &v_hdr2, &self.dummy_depth_view);
-        fullscreen(&mut enc, &v_b1, &self.p_blur_v, &bg_main, &bg_v);
+        fullscreen(&mut enc, &t.v_b1, &this.p_bright, &t.bg_main, &t.bg_br);
+        fullscreen(&mut enc, &t.v_b2, &this.p_blur_h, &t.bg_main, &t.bg_h);
+        fullscreen(&mut enc, &t.v_b1, &this.p_blur_v, &t.bg_main, &t.bg_v);
         // ---- Fernbank grade (AgX, CAS, aerial perspective, god rays, lens)
-        let bg_f = self.post_bg(&v_hdr, &v_depth, &v_b1, &self.dummy_depth_view);
-        let _ = (ow, oh);
-        fullscreen(&mut enc, out_view, &self.p_final, &bg_main, &bg_f);
-        self.queue.submit([enc.finish()]);
+        fullscreen(&mut enc, out_view, final_pipe, &t.bg_main, &t.bg_f);
+        drop(falls_frame);
+        if prof {
+            eprintln!("[play] encode: ocean+sea {:?}, culling {:?}, falls {}, total {:?}", t_ocean, t_cull - t_ocean, falls_near, tp.elapsed());
+        }
+        enc
     }
 
     fn readback(&self, tex: &wgpu::Texture, w: u32, h: u32) -> image::RgbaImage {

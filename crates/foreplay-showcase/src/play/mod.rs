@@ -13,6 +13,9 @@
 //! Everything a frame needs is a [`PlayFrame`]: the renderer draws the
 //! static island plus `draws`, then `overlays`, then the HUD.
 
+pub mod app;
+pub mod game;
+pub mod hud;
 pub mod world;
 
 use crate::mesh::Mesh;
@@ -72,6 +75,16 @@ pub struct HudText {
     pub text: String,
 }
 
+/// Screen-space filled rectangle (bars, crosshair, dialogue panels), drawn
+/// under the HUD text. `pos` is the top-left corner and `size` the extent, both
+/// in 0..1 of the screen; `rgba` is a display (sRGB) colour with alpha.
+#[derive(Clone, Copy, Debug)]
+pub struct HudRect {
+    pub pos: Vec2,
+    pub size: Vec2,
+    pub rgba: [f32; 4],
+}
+
 /// Extra GPU work recorded after the opaque scene and before post (Gaussian
 /// causal fields, muzzle flashes). Implemented by `causal.rs` etc.
 pub trait OverlayPass {
@@ -98,4 +111,29 @@ pub struct PlayFrame {
     pub view: View,
     pub draws: Vec<DynDraw>,
     pub hud: Vec<HudText>,
+    /// Filled HUD rectangles, drawn before `hud` text (added by the live worker).
+    pub rects: Vec<HudRect>,
+}
+
+/// A playable game driven by [`app`]: the window loop and the headless
+/// scripted runner both call `step_120hz` on a fixed 1/120 s clock and
+/// `frame` once per presented image.
+///
+/// Input booleans in [`PlayInput`] are *held* state for that tick; a game
+/// derives press edges by comparing with the previous tick's input. `look` is
+/// the mouse delta accumulated since the previous tick (zero on the extra
+/// ticks of a frame).
+pub trait Game {
+    /// Advance the simulation one 1/120 s tick; `t` is the game time at the
+    /// end of the tick (s).
+    fn step_120hz(&mut self, input: &PlayInput, t: f32);
+    /// Build the frame to draw. `alpha` in 0..1 is how far the wall clock is
+    /// past the last tick (interpolate transforms with it); `t` is game time.
+    fn frame(&mut self, alpha: f32, t: f32) -> PlayFrame;
+    /// The game's overlay passes. The app calls `OverlayPass::prepare` on them
+    /// once at start and `record` every frame, so return the same passes each time.
+    fn overlays(&mut self) -> Vec<&mut dyn OverlayPass>;
+    /// Measured presentation stats from the window loop (never called by the
+    /// deterministic scripted runner). Default: ignored.
+    fn frame_stats(&mut self, _fps: f32, _frame_ms: f32, _render_scale: f32) {}
 }
