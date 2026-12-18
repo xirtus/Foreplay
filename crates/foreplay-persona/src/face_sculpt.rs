@@ -1,0 +1,327 @@
+//! Face sculpt controls: named sliders for nose, eyes, brows, cheekbones,
+//! jaw, chin and lips, on top of the learned head shape.
+//!
+//! Each control is our own regional displacement with a smooth, compact
+//! falloff, placed on landmarks measured on the MHR mean head (centimetres,
+//! feet on y = 0). Vertices are matched through the mean, so a control moves
+//! the same part of any face the learned head components make, like a UV
+//! region. Sliders run -1 .. 1 (0 = as learned); a slider at 1 is a strong
+//! but still human change. Eyes, lashes and brows are built from the moved
+//! surface, so they follow.
+//!
+//! These are original controls: nothing here comes from MetaHuman or any
+//! other face rig's data.
+
+use bevy_math::Vec3;
+
+/// Height of the MHR mean body the landmarks were measured on (cm).
+pub const MEAN_HEIGHT_CM: f32 = 172.59;
+
+/// One slider per field, -1 .. 1, 0 = the learned face unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FaceSculpt {
+    /// Longer nose (tip lower and further out) vs shorter.
+    pub nose_length: f32,
+    /// Wider nose base and alae vs narrower.
+    pub nose_width: f32,
+    /// Higher nasal bridge (dorsum) vs flatter.
+    pub nose_bridge: f32,
+    /// Dorsal hump (Roman / aquiline nose) vs a scooped (concave) profile.
+    pub nose_hump: f32,
+    /// Tip turned up vs drooping.
+    pub nose_tip_up: f32,
+    /// Tip projects further from the face vs closer.
+    pub nose_projection: f32,
+    /// Nostrils flare out vs pinch in.
+    pub nostril_flare: f32,
+    /// Eyes set further apart vs closer.
+    pub eye_spacing: f32,
+    /// Larger eye openings vs smaller.
+    pub eye_size: f32,
+    /// Outer corners up (positive canthal tilt) vs down.
+    pub eye_tilt: f32,
+    /// Eyes set deeper vs more prominent.
+    pub eye_depth: f32,
+    /// Brows higher vs lower.
+    pub brow_height: f32,
+    /// Stronger brow ridge vs smoother.
+    pub brow_ridge: f32,
+    /// Cheekbones higher vs lower.
+    pub cheekbone_height: f32,
+    /// Wider, more prominent cheekbones vs flatter.
+    pub cheekbone_width: f32,
+    /// Fuller cheeks vs hollow.
+    pub cheek_fullness: f32,
+    /// Wider jaw at the angles vs narrower.
+    pub jaw_width: f32,
+    /// Sharper, lower jaw angle vs a soft, rounded one.
+    pub jaw_angle: f32,
+    /// Longer chin vs shorter.
+    pub chin_length: f32,
+    /// Chin projects forward vs recedes.
+    pub chin_projection: f32,
+    /// Broad, square chin vs narrow, pointed.
+    pub chin_width: f32,
+    /// Fuller lips vs thinner.
+    pub lip_fullness: f32,
+    /// Fuller upper lip relative to the lower vs the other way.
+    pub upper_lip_ratio: f32,
+    /// Wider mouth vs narrower.
+    pub mouth_width: f32,
+    /// Taller forehead vs shorter.
+    pub forehead_height: f32,
+}
+
+/// Every control's name, for menus and command lines (same order as the fields).
+pub const SCULPT_CONTROLS: [&str; 25] = [
+    "nose_length",
+    "nose_width",
+    "nose_bridge",
+    "nose_hump",
+    "nose_tip_up",
+    "nose_projection",
+    "nostril_flare",
+    "eye_spacing",
+    "eye_size",
+    "eye_tilt",
+    "eye_depth",
+    "brow_height",
+    "brow_ridge",
+    "cheekbone_height",
+    "cheekbone_width",
+    "cheek_fullness",
+    "jaw_width",
+    "jaw_angle",
+    "chin_length",
+    "chin_projection",
+    "chin_width",
+    "lip_fullness",
+    "upper_lip_ratio",
+    "mouth_width",
+    "forehead_height",
+];
+
+impl FaceSculpt {
+    fn slot(&mut self, name: &str) -> Option<&mut f32> {
+        Some(match name {
+            "nose_length" => &mut self.nose_length,
+            "nose_width" => &mut self.nose_width,
+            "nose_bridge" => &mut self.nose_bridge,
+            "nose_hump" => &mut self.nose_hump,
+            "nose_tip_up" => &mut self.nose_tip_up,
+            "nose_projection" => &mut self.nose_projection,
+            "nostril_flare" => &mut self.nostril_flare,
+            "eye_spacing" => &mut self.eye_spacing,
+            "eye_size" => &mut self.eye_size,
+            "eye_tilt" => &mut self.eye_tilt,
+            "eye_depth" => &mut self.eye_depth,
+            "brow_height" => &mut self.brow_height,
+            "brow_ridge" => &mut self.brow_ridge,
+            "cheekbone_height" => &mut self.cheekbone_height,
+            "cheekbone_width" => &mut self.cheekbone_width,
+            "cheek_fullness" => &mut self.cheek_fullness,
+            "jaw_width" => &mut self.jaw_width,
+            "jaw_angle" => &mut self.jaw_angle,
+            "chin_length" => &mut self.chin_length,
+            "chin_projection" => &mut self.chin_projection,
+            "chin_width" => &mut self.chin_width,
+            "lip_fullness" => &mut self.lip_fullness,
+            "upper_lip_ratio" => &mut self.upper_lip_ratio,
+            "mouth_width" => &mut self.mouth_width,
+            "forehead_height" => &mut self.forehead_height,
+            _ => return None,
+        })
+    }
+
+    /// Sets a control by name (clamped to -1.5 .. 1.5). Returns false for an unknown name.
+    pub fn set(&mut self, name: &str, value: f32) -> bool {
+        match self.slot(name) {
+            Some(s) => {
+                *s = value.clamp(-1.5, 1.5);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// A control's value by name.
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<f32> {
+        let mut c = *self;
+        c.slot(name).map(|v| *v)
+    }
+
+    /// True when every slider is 0.
+    #[must_use]
+    pub fn is_neutral(&self) -> bool {
+        SCULPT_CONTROLS.iter().all(|n| self.get(n) == Some(0.0))
+    }
+
+    /// Displacement in centimetres for a vertex at mean-mesh point `p` (cm).
+    #[must_use]
+    pub fn displacement_cm(&self, p: Vec3) -> Vec3 {
+        // Only the head moves; the neck and body stay put.
+        if p.y < 147.0 || p.z < -12.0 {
+            return Vec3::ZERO;
+        }
+        let s = p.x.signum();
+        let q = Vec3::new(p.x.abs(), p.y, p.z);
+        let mirror = |d: Vec3| Vec3::new(d.x * s, d.y, d.z);
+        let mut d = Vec3::ZERO;
+
+        // Nose.
+        let tip = bump(p, Vec3::new(0.0, 159.2, 15.2), Vec3::new(1.9, 1.7, 2.6));
+        let dorsum = bump(p, Vec3::new(0.0, 161.2, 14.4), Vec3::new(1.3, 2.4, 2.4));
+        let hump = bump(p, Vec3::new(0.0, 160.9, 14.7), Vec3::new(1.0, 1.5, 2.2));
+        let base = bump(p, Vec3::new(0.0, 158.8, 13.8), Vec3::new(2.8, 1.8, 3.0));
+        let ala = bump(q, Vec3::new(1.7, 158.7, 13.3), Vec3::new(1.1, 1.0, 1.6));
+        d += tip * Vec3::new(0.0, -0.6, 0.4) * self.nose_length
+            + dorsum * Vec3::new(0.0, -0.15, 0.08) * self.nose_length;
+        d += base * Vec3::new(0.5 * (p.x / 1.8).clamp(-1.0, 1.0), 0.0, 0.0) * self.nose_width;
+        d += dorsum * Vec3::new(0.0, 0.0, 0.6) * self.nose_bridge;
+        d += hump * Vec3::new(0.0, 0.0, 0.55) * self.nose_hump
+            + tip * Vec3::new(0.0, -0.18, -0.04) * self.nose_hump.max(0.0);
+        d += tip * Vec3::new(0.0, 0.5, -0.15) * self.nose_tip_up;
+        d += tip * Vec3::new(0.0, 0.0, 0.7) * self.nose_projection;
+        d += mirror(ala * Vec3::new(0.32, 0.0, -0.05)) * self.nostril_flare;
+
+        // Eyes (each side around its own centre; the eyeball is refitted to the moved lids).
+        let ec = Vec3::new(3.3, 162.2, 12.0);
+        let eye = bump(q, ec, Vec3::new(2.7, 1.9, 3.2));
+        let eye_core = bump(q, ec, Vec3::new(2.0, 1.35, 3.2));
+        d += mirror(eye * Vec3::new(0.45, 0.0, 0.0)) * self.eye_spacing;
+        d += mirror(eye_core * Vec3::new(q.x - ec.x, q.y - ec.y, 0.0) * 0.2) * self.eye_size;
+        let ang = 0.11 * self.eye_tilt;
+        let r = Vec3::new(q.x - ec.x, q.y - ec.y, 0.0);
+        let rot = Vec3::new(
+            r.x * ang.cos() - r.y * ang.sin(),
+            r.x * ang.sin() + r.y * ang.cos(),
+            0.0,
+        ) - r;
+        d += mirror(eye_core * rot);
+        d += eye * Vec3::new(0.0, 0.0, -0.3) * self.eye_depth;
+
+        // Brows.
+        let brow = bump(q, Vec3::new(3.4, 165.0, 12.6), Vec3::new(3.2, 1.35, 3.0));
+        d += brow * Vec3::new(0.0, 0.45, 0.0) * self.brow_height;
+        d += brow * Vec3::new(0.0, -0.05, 0.42) * self.brow_ridge;
+
+        // Cheeks.
+        let zyg = bump(q, Vec3::new(5.7, 160.6, 10.3), Vec3::new(2.2, 1.9, 3.2));
+        let cheek = bump(q, Vec3::new(4.3, 157.6, 11.6), Vec3::new(2.2, 2.0, 2.8));
+        d += zyg * Vec3::new(0.0, 0.5, 0.0) * self.cheekbone_height;
+        d += mirror(zyg * Vec3::new(0.55, 0.0, 0.3)) * self.cheekbone_width;
+        d += mirror(cheek * Vec3::new(0.18, 0.0, 0.35)) * self.cheek_fullness;
+
+        // Jaw and chin.
+        let gonion = bump(q, Vec3::new(5.7, 151.6, 3.8), Vec3::new(2.6, 3.0, 5.0));
+        let jawline = bump(q, Vec3::new(4.2, 151.4, 8.5), Vec3::new(2.4, 2.4, 4.2));
+        d += mirror(gonion * Vec3::new(0.62, 0.0, 0.0) + jawline * Vec3::new(0.3, 0.0, 0.0))
+            * self.jaw_width;
+        d += mirror(gonion * Vec3::new(0.18, -0.42, 0.0)) * self.jaw_angle;
+        let chin = bump(p, Vec3::new(0.0, 151.4, 12.6), Vec3::new(3.0, 2.4, 4.2));
+        d += chin * Vec3::new(0.0, -0.6, 0.1) * self.chin_length;
+        d += chin * Vec3::new(0.0, -0.05, 0.55) * self.chin_projection;
+        d += chin * Vec3::new(0.36 * (p.x / 2.0).clamp(-1.0, 1.0), 0.0, 0.0) * self.chin_width;
+
+        // Lips.
+        let upper = bump(p, Vec3::new(0.0, 156.2, 14.3), Vec3::new(2.7, 0.65, 1.6));
+        let lower = bump(p, Vec3::new(0.0, 155.25, 14.1), Vec3::new(2.5, 0.75, 1.6));
+        let (ku, kl) = (
+            1.0 + 0.5 * self.upper_lip_ratio,
+            1.0 - 0.5 * self.upper_lip_ratio,
+        );
+        let full = self.lip_fullness;
+        d += upper * Vec3::new(0.0, 0.13, 0.2) * (full * ku + 0.5 * self.upper_lip_ratio);
+        d += lower * Vec3::new(0.0, -0.15, 0.22) * (full * kl - 0.5 * self.upper_lip_ratio);
+        let mouth = bump(p, Vec3::new(0.0, 155.8, 13.4), Vec3::new(3.9, 1.8, 3.0));
+        d += mouth * Vec3::new(0.2 * p.x, 0.0, 0.0) * self.mouth_width;
+
+        // Forehead: the top of the head rises; the brows stay.
+        let fh = smooth01((p.y - 165.5) / 4.0);
+        d += Vec3::new(0.0, 0.6 * fh, 0.0) * self.forehead_height;
+        d
+    }
+
+    /// Moves `positions` (metres, from [`crate::FaceRig::evaluate`]) by the
+    /// controls. `mean_cm` is the shape space mean in centimetres; only the
+    /// first `mean_cm.len()` positions are touched.
+    pub fn apply(&self, mean_cm: &[Vec3], positions: &mut [Vec3], height_m: f32) {
+        if self.is_neutral() {
+            return;
+        }
+        let k = 0.01 * height_m * 100.0 / MEAN_HEIGHT_CM;
+        for (p, m) in positions.iter_mut().zip(mean_cm) {
+            let d = self.displacement_cm(*m);
+            if d != Vec3::ZERO {
+                *p += d * k;
+            }
+        }
+    }
+}
+
+/// Compact smooth bump: 1 at `c`, 0 outside the ellipsoid of radii `r`.
+fn bump(p: Vec3, c: Vec3, r: Vec3) -> f32 {
+    let q = ((p - c) / r).length_squared();
+    if q >= 1.0 {
+        0.0
+    } else {
+        let t = 1.0 - q;
+        t * t
+    }
+}
+
+fn smooth01(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn neutral_moves_nothing() {
+        let s = FaceSculpt::default();
+        assert!(s.is_neutral());
+        assert_eq!(s.displacement_cm(Vec3::new(0.0, 159.2, 15.2)), Vec3::ZERO);
+    }
+
+    #[test]
+    fn controls_are_local_and_symmetric() {
+        let mut s = FaceSculpt::default();
+        assert!(s.set("nose_hump", 1.0));
+        assert!(!s.set("nope", 1.0));
+        // The hump raises the mid dorsum and leaves the chin alone.
+        assert!(s.displacement_cm(Vec3::new(0.0, 161.1, 14.6)).z > 0.3);
+        assert_eq!(s.displacement_cm(Vec3::new(0.0, 151.4, 12.6)), Vec3::ZERO);
+        let mut s = FaceSculpt::default();
+        s.set("jaw_width", 1.0);
+        let l = s.displacement_cm(Vec3::new(5.7, 151.6, 3.8));
+        let r = s.displacement_cm(Vec3::new(-5.7, 151.6, 3.8));
+        assert!(l.x > 0.5 && (l.x + r.x).abs() < 1e-6 && (l.y - r.y).abs() < 1e-6);
+        // Every named control moves something.
+        for n in SCULPT_CONTROLS {
+            let mut s = FaceSculpt::default();
+            assert!(s.set(n, 1.0), "{n}");
+            let moved = [
+                Vec3::new(0.0, 159.2, 15.2),
+                Vec3::new(1.7, 158.7, 13.3),
+                Vec3::new(4.5, 162.2, 12.0),
+                Vec3::new(3.4, 165.0, 12.6),
+                Vec3::new(5.7, 160.6, 10.3),
+                Vec3::new(4.3, 157.6, 11.6),
+                Vec3::new(5.7, 151.6, 3.8),
+                Vec3::new(1.5, 151.4, 12.6),
+                Vec3::new(1.0, 156.2, 14.3),
+                Vec3::new(2.0, 155.8, 13.6),
+                Vec3::new(0.0, 170.0, 10.0),
+                Vec3::new(3.3, 163.4, 12.0),
+                Vec3::new(0.0, 161.2, 14.4),
+            ]
+            .iter()
+            .any(|&p| s.displacement_cm(p).length() > 0.05);
+            assert!(moved, "{n} moves nothing");
+        }
+    }
+}

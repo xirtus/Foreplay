@@ -25,6 +25,7 @@
 use bevy_math::{Vec2, Vec3};
 
 use crate::face_space::IrisColour;
+use crate::skin_shading::{chromophore_albedo, melanin_from_complexion};
 
 /// Region weights at a point (interpolated from [`crate::face_space::FaceRegions`]).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -307,46 +308,32 @@ pub fn detail_normal(
     (n - w1 * s1 - w2 * s2).normalize_or(n)
 }
 
-/// Linear skin albedo at rest point `p` (cm).
+/// Linear skin albedo at rest point `p` (cm), from melanin and blood
+/// ([`crate::skin_shading::chromophore_albedo`]) with regional flush.
 #[must_use]
 pub fn skin_albedo(p: Vec3, r: &RegionSample, look: &SkinLook) -> Vec3 {
     let m = look.melanin.clamp(0.0, 1.0);
-    // Melanin darkens and warms; fair skin keeps more of the dermis' pink.
-    let fair = Vec3::new(0.62, 0.42, 0.33);
-    let mid = Vec3::new(0.44, 0.27, 0.18);
-    let deep = Vec3::new(0.15, 0.085, 0.055);
-    let base = if m < 0.5 {
-        fair.lerp(mid, m / 0.5)
-    } else {
-        mid.lerp(deep, (m - 0.5) / 0.5)
-    };
-    // Blood: cheeks, nose tip, ears flush; stronger on fair skin.
-    let flush = (0.5 * r.cheeks + 0.45 * r.nose + 0.5 * r.ears + 0.15 * r.lids) * (1.0 - 0.6 * m);
-    let blood = Vec3::new(1.0, 0.72, 0.72);
-    let mut c = base * Vec3::ONE.lerp(blood, flush.min(1.0) * 0.55);
-    // Lids: thin skin shows the vessels below, a touch darker and cooler.
-    c *= Vec3::ONE.lerp(Vec3::new(0.86, 0.8, 0.86), r.lids * 0.6);
+    let mut mel = melanin_from_complexion(m) * (1.0 + 0.05 * fbm(p * 0.9, 3, look.seed ^ 0x77));
+    // Blood: cheeks, nose tip and ears flush; lids show vessels through thin skin.
+    let mut blood = 0.3 + 0.32 * r.cheeks + 0.28 * r.nose + 0.35 * r.ears + 0.12 * r.lids;
+    blood += 0.08 * fbm(p * 1.6 + Vec3::splat(3.0), 2, look.seed ^ 0x79);
+    mel += 0.04 * r.lids;
+    let mut c = chromophore_albedo(mel, blood);
+    c *= Vec3::ONE.lerp(Vec3::new(0.9, 0.86, 0.92), r.lids * 0.5);
     // Beard shadow (men), stubble under the skin.
     let stubble = r.beard * smoothstep(0.55, 1.0, look.sex_spectrum);
     if stubble > 0.0 {
         let dots = smoothstep(0.35, 0.1, worley(p / 0.045, look.seed ^ 0xbea7).0);
         c *= Vec3::ONE.lerp(Vec3::new(0.72, 0.74, 0.8), stubble * (0.55 + 0.45 * dots));
     }
-    // Lips: deeper and redder, a darker line at the vermilion border.
+    // Lips: thin epithelium over dense capillaries: much more blood, less melanin.
     if r.lips > 0.0 {
-        let lip = base.lerp(
-            Vec3::new(0.42, 0.13, 0.12) * (1.0 - 0.6 * m) + base * 0.35 * m,
-            0.85,
-        );
+        let lip = chromophore_albedo(mel * 0.85 + 0.15, 1.05) * Vec3::new(0.78, 0.62, 0.68);
         c = c.lerp(lip, r.lips);
     }
     // Pores and fine furrows read slightly darker.
-    let relief = skin_cavity(p, r, look);
-    c *= 1.0 - relief;
-    // Mottling and tiny pigment variation.
-    let mot = fbm(p * 0.9, 3, look.seed ^ 0x77) * 0.06 + fbm(p * 6.0, 2, look.seed ^ 0x78) * 0.035;
-    let red = fbm(p * 1.6 + Vec3::splat(3.0), 2, look.seed ^ 0x79) * 0.05 * (1.0 - m);
-    c * (1.0 + mot) * Vec3::new(1.0 + red, 1.0 - red * 0.5, 1.0 - red * 0.5)
+    c *= 1.0 - skin_cavity(p, r, look);
+    c * (1.0 + fbm(p * 6.0, 2, look.seed ^ 0x78) * 0.035)
 }
 
 /// How much a point sits in a pore (0..~0.15), used to darken albedo and specular.
