@@ -745,7 +745,14 @@ impl Rpg {
             let a = n.anim_state();
             let fresh = self.lods[i].is_none() || (every != u64::MAX && (self.frame + i as u64) % every == 0) || every == 1;
             if fresh {
-                let ground = PlaneWorld { at: a.pos, n: self.ground_n[i] };
+                // standing on a road: the plane through the drawn ribbon top
+                let mut at = a.pos;
+                if let Some(top) = crate::play::hero::ground::built_roads().and_then(|r| r.top(at.x, at.z)) {
+                    if top > at.y && top - at.y < 0.45 {
+                        at.y = top;
+                    }
+                }
+                let ground = PlaneWorld { at, n: self.ground_n[i] };
                 let draws = hero.pose(&a, &ground, world_t);
                 let tex = hero.textured();
                 self.textured.extend(tex.iter().cloned());

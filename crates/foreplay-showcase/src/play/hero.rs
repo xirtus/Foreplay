@@ -25,6 +25,7 @@
 pub mod anim;
 pub mod body;
 pub mod build;
+pub mod ground;
 pub mod look;
 pub mod model;
 pub mod props;

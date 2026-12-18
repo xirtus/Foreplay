@@ -896,7 +896,9 @@ impl Game for IslandGame {
 
         // body first: the 1P camera sits at the posed head
         let mut draws = Vec::new();
-        let body = self.hero.pose(&anim, &world, t);
+        // feet stand on what is drawn (road ribbons over the gameplay floor)
+        let feet_ground = super::hero::ground::FootGround { world: &world, roads: super::hero::ground::island_roads(lay) };
+        let body = self.hero.pose(&anim, &feet_ground, t);
         let first = self.view_mode == ViewMode::First && self.driving.is_none();
         // always hand combat the hero's grip so it never draws its stand-in weapon
         let (hp, hq) = self.hero.joint_world(super::hero::rig::R_HAND);
