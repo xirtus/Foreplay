@@ -250,7 +250,7 @@ fn ford_slows_the_car_current_pushes_it_downstream_and_it_exits() {
         }
         VehicleInput { throttle: if c.forward_speed() < 6.0 { 0.7 } else { 0.0 }, ..Default::default() }
     });
-    assert!(car.pos.z > 40.0, "exited the ford {:?}", car.pos);
+    assert!(car.pos.z > 40.0, "exited the ford {:?} {:?}", car.pos, car.crawl);
     assert!(min_v < v_in * 0.9, "water slowed it: {v_in} -> {min_v}");
     assert!(car.pos.x > 0.3, "pushed downstream {:?}", car.pos);
 }
@@ -333,4 +333,62 @@ fn blast_throws_and_crushes_a_nearby_car() {
     car.blast(car.pos + Vec3::new(3.0, -0.3, 0.0), 1.0);
     assert!(car.vel.y > 2.0 && car.vel.x < -2.0, "{:?}", car.vel);
     assert!(car.damage.zones != z0 && car.engine_health < 900.0);
+}
+
+// ---- crawler drivetrain
+
+#[test]
+fn low_range_governor_creeps_down_a_steep_slope() {
+    let mut w = TestWorld::with_ground(|_, z| -0.35 * z);
+    w.field = Some(|_, _| crate::FieldState::of(crate::Material::Rock));
+    let mut car = Vehicle::new(VehicleArchetype::Outlander4x4, Vec3::ZERO, 0.0, &w);
+    car.rot = bevy_math::Quat::from_rotation_x(0.35f32.atan());
+    car.occupied = true;
+    car.crawl.toggle_low();
+    let mut top = 0.0f32;
+    drive(&mut car, &w, 8.0, |c| {
+        top = top.max(c.vel.length());
+        VehicleInput { throttle: 0.15, ..Default::default() }
+    });
+    assert!(car.pos.z > 3.0, "crept down {:?}", car.pos);
+    assert!(top < 1.6, "governor held the descent: {top}");
+}
+
+#[test]
+fn locker_climbs_where_an_open_axle_spins_a_lifted_wheel() {
+    // left wheels on slick wet rock, right wheels on dry rock: the open
+    // axles only push as hard as the slick side allows
+    let run = |lock: bool| {
+        let mut w = TestWorld::with_ground(|_, z| 0.30 * z.max(0.0));
+        w.field = Some(|x, _| if x > 0.0 { crate::FieldState::of(crate::Material::Ice) } else { crate::FieldState::of(crate::Material::Rock) });
+        let mut car = new_car(&w, VehicleArchetype::Outlander4x4);
+        car.crawl.auto = false;
+        car.crawl.low_range = lock;
+        drive(&mut car, &w, 10.0, |_| VehicleInput { throttle: 0.8, ..Default::default() });
+        car.pos.z
+    };
+    let open = run(false);
+    let locked = run(true);
+    assert!(locked > open + 2.0, "locked {locked} vs open {open}");
+}
+
+#[test]
+fn winch_drags_a_car_towards_its_anchor() {
+    let mut w = TestWorld::flat();
+    w.boxes.push(SolidBox { min: Vec3::new(-0.3, -1.0, 18.0), max: Vec3::new(0.3, 4.0, 18.6) });
+    let mut car = new_car(&w, VehicleArchetype::Outlander4x4);
+    drive(&mut car, &w, 1.0, |_| VehicleInput::default());
+    assert!(car.toggle_winch(&w));
+    let z0 = car.pos.z;
+    drive(&mut car, &w, 12.0, |_| VehicleInput::default());
+    assert!(car.pos.z > z0 + 1.5, "winched {z0} -> {}", car.pos.z);
+}
+
+#[test]
+fn mud_coats_the_body() {
+    let mut w = TestWorld::flat();
+    w.field = Some(|_, _| crate::FieldState { soft_depth: 0.2, ..crate::FieldState::of(crate::Material::Mud).wet(0.9) });
+    let mut car = new_car(&w, VehicleArchetype::Outlander4x4);
+    drive(&mut car, &w, 10.0, |_| gas());
+    assert!(car.grime.mud > 0.2, "mud {}", car.grime.mud);
 }

@@ -18,11 +18,13 @@
 //!
 //! Car-local frame: +Z forward, +Y up, +X left. Steering +1 turns right.
 
+pub mod crawl;
 pub mod damage;
 pub mod mesh;
 pub mod spec;
 pub mod wreck;
 
+pub use crawl::{Crawl, Grime, Winch};
 pub use damage::{Attach, Damage, Debris, GlassState, Pane, PartKind, Penalties};
 pub use mesh::{PartId, PartMesh, RenderMaterial, RenderPart};
 pub use spec::{surface_grip, VehicleArchetype, VehicleSpec};
@@ -206,6 +208,12 @@ pub struct Vehicle {
     /// Hood, trunk, doors, bumpers on their hinges (see [`HINGED`]).
     pub hinges: [Hinge; 6],
     prev_vel: Vec3,
+    /// Transfer case, lockers, sway bars, tyre pressure (off-road family).
+    pub crawl: Crawl,
+    /// Winch line to an anchor, when rigged.
+    pub winch: Option<Winch>,
+    /// Mud coat on the body and wet tyres.
+    pub grime: Grime,
 }
 
 /// Inverse world inertia applied to a vector.
@@ -310,6 +318,9 @@ impl Vehicle {
             burn_t: 0.0,
             hinges: [Hinge::default(); 6],
             prev_vel: Vec3::ZERO,
+            crawl: Crawl::new(archetype == VehicleArchetype::Outlander4x4),
+            winch: None,
+            grime: Grime::default(),
         }
     }
 
@@ -374,6 +385,33 @@ impl Vehicle {
     }
 
     /// Put the car back on its wheels at its current spot (keeps the damage).
+    /// Winch hook on the front bumper (world).
+    #[must_use]
+    pub fn winch_hook(&self) -> Vec3 {
+        self.pos + self.rot * Vec3::new(0.0, -self.spec.half_extents[1] * 0.3, self.spec.half_extents[2] + 0.1)
+    }
+
+    /// Rig the winch to the first solid thing (trunk, boulder, post) within
+    /// 30 m ahead, or unrig it. Returns whether a line is now attached.
+    pub fn toggle_winch(&mut self, world: &dyn WorldQuery) -> bool {
+        if self.winch.take().is_some() || !self.crawl.capable {
+            return false;
+        }
+        let hook = self.winch_hook();
+        let f = self.forward();
+        let f = Vec3::new(f.x, 0.0, f.z).normalize_or(Vec3::Z);
+        for k in 0..60 {
+            let d = 2.0 + k as f32 * 0.5;
+            let p = hook + f * d;
+            let p = Vec3::new(p.x, world.height(p.x, p.z) + 0.6, p.z);
+            if world.blocked(p, 0.12) {
+                self.winch = Some(Winch::new(p, hook));
+                return true;
+            }
+        }
+        false
+    }
+
     pub fn recover_upright(&mut self, world: &dyn WorldQuery) {
         let yaw = self.yaw();
         let fresh = Self::with_spec(self.archetype, self.spec, self.pos, yaw, world);
@@ -427,6 +465,9 @@ impl Vehicle {
             drive = inp.brake;
             brake = 0.0;
         }
+        if self.occupied && !self.wrecked {
+            (drive, brake) = self.crawl.govern(drive, brake, v_fwd.abs());
+        }
         self.update_gearbox(v_fwd, drive);
 
         // ---- steering (speed-sensitive authority, smoothed)
@@ -445,7 +486,7 @@ impl Vehicle {
             -1 => -spec::REVERSE_RATIO,
             g if g >= 1 => spec.gear_ratios[(g - 1) as usize],
             _ => 0.0,
-        };
+        } * self.crawl.range();
         let health = (1.0 - self.damage.front_peak * 0.58).clamp(0.32, 1.0) * if self.submerged > 0.6 { 0.0 } else { 1.0 };
         self.boosting = inp.boost && drive > 0.1 && self.boost_charge > 0.02;
         if self.boosting {
@@ -480,7 +521,7 @@ impl Vehicle {
         let r = spec.wheel_radius_m;
         let d_max = spec.suspension_rest_m + 0.06;
         let static_n = mass * G * 0.25;
-        let tyre_area = spec.wheel_width_m * r * 0.65;
+        let tyre_area = spec.wheel_width_m * r * 0.65 * self.crawl.area_scale();
         // adaptive patch LOD (xtricky tire-contact.js): 5x3 when crawling, 3x1 at speed
         let (nu, nv) = if speed > 12.0 {
             (3usize, 1usize)
@@ -622,7 +663,7 @@ impl Vehicle {
             }
             let x = comp[i];
             let xdot = (x - self.wheels[i].compression) / dt;
-            let mut f = k * x + c * xdot.clamp(-6.0, 6.0);
+            let mut f = k * x + c * self.crawl.damping(xdot) * xdot.clamp(-6.0, 6.0);
             // crushed corners lose travel: the bump stop comes early
             let bump = x - spec.suspension_travel_m * pen.travel_scale[i] - sag;
             if bump > 0.0 {
@@ -630,13 +671,19 @@ impl Vehicle {
             }
             let pair = i ^ 1;
             if ray_hit[pair] {
-                f += 0.6 * k * (x - comp[pair]);
+                f += self.crawl.anti_roll() * k * (x - comp[pair]);
             }
             loads[i] = f.max(0.0);
             self.wheels[i].compression = x;
         }
         let was_air = self.airborne_time > 0.25;
         let mut landing_speed = 0.0f32;
+        // static traction torque per wheel (open-differential split)
+        let caps: [f32; 4] = std::array::from_fn(|i| {
+            if ray_hit[i] { self.wheels[i].response.mu_static_long * spec.tire_grip * loads[i] * r } else { 0.0 }
+        });
+        let dry_axle = [0usize, 2].map(|a| self.wheels[a].response.water_depth_m < 0.05 && self.wheels[a + 1].response.water_depth_m < 0.05);
+        let hard = |resp: &SurfaceResponse| resp.mix.get(crate::Material::Asphalt) + resp.mix.get(crate::Material::Cobble);
         for i in 0..4 {
             if !ray_hit[i] {
                 self.wheels[i].load = 0.0;
@@ -666,7 +713,9 @@ impl Vehicle {
             }
             // load sensitivity: (N / N_static)^-0.10
             let ls = if n_load > 1.0 { (n_load / static_n).powf(-0.10).clamp(0.65, 1.2) } else { 1.0 };
-            let grip = spec.tire_grip * ls;
+            // wet tyres stay slick on rock and ice after a ford; aired-down tyres conform
+            let slick = 1.0 - 0.3 * self.grime.tyre_wet[i] * (resp.mix.get(crate::Material::Rock) + resp.mix.get(crate::Material::Ice)).min(1.0);
+            let grip = spec.tire_grip * ls * slick * self.crawl.grip_scale(hard(&resp));
             // shear-limited traction: soft ground tears before the rubber slips
             let shear_lim = |mu: f32| resp.shear_strength_pa * tyre_area + 0.45 * mu * grip * n_load;
             let lx_static = (resp.mu_static_long * grip * n_load).min(shear_lim(resp.mu_static_long));
@@ -679,7 +728,10 @@ impl Vehicle {
             } else {
                 usize::from(self.damage.detached(PartKind::WheelRL)) + usize::from(self.damage.detached(PartKind::WheelRR))
             };
-            let t_drive = t_axle * share / (2 - n_axle).max(1) as f32;
+            let mut t_drive = t_axle * share / (2 - n_axle).max(1) as f32;
+            if self.crawl.capable && n_axle == 0 && !self.crawl.lockers[usize::from(!front)] && dry_axle[usize::from(!front)] {
+                t_drive = crawl::open_split(t_drive, caps[i], caps[i ^ 1], if self.crawl.low_range { 30.0 } else { 1500.0 });
+            }
             ww.omega += t_drive / wheel_inertia * dt;
             let lock = inp.handbrake && !front;
             let mut t_brake = spec.brake_force_n * r * 0.25 * brake * if front { 1.2 } else { 0.8 };
@@ -744,6 +796,9 @@ impl Vehicle {
             let sliding = (e > 0.9) as u8 as f32;
             let slipping = (ww.slip_ratio.abs() - 0.15).max(0.0) * 2.0 + (alpha.abs() - 0.12).max(0.0) * 3.0;
             ww.skid = approach_exp(ww.skid, (slipping * sliding.max(0.3)).clamp(0.0, 1.0) * smoothstep(1.0, 4.0, v_c.length()), 10.0, dt);
+            let mudness = (resp.mix.get(crate::Material::Mud) + 0.4 * resp.mix.get(crate::Material::Soil) + 0.2 * resp.mix.get(crate::Material::Gravel)).min(1.0);
+            let roll = ww.omega * r;
+            self.grime.wheel(i, dt, mudness, resp.moisture, resp.water_depth_m, slip_v, v_c.length(), roll);
             let mut ft = f * fx + side * fy;
             // water / wet mud: viscous drag relative to the flow (the current pushes)
             if resp.viscous_drag > 0.0 {
@@ -767,6 +822,42 @@ impl Vehicle {
                 torque += rcp.cross(fb);
             }
         }
+        // ---- crawler hardware: lockers tie an axle's wheels together; low
+        // range locks the transfer case (front and rear turn together)
+        for (axle, (a, b)) in [(0usize, 1usize), (2, 3)].into_iter().enumerate() {
+            if self.crawl.lockers[axle] && self.wheels[a].attached && self.wheels[b].attached {
+                let m = 0.5 * (self.wheels[a].omega + self.wheels[b].omega);
+                self.wheels[a].omega = m;
+                self.wheels[b].omega = m;
+            }
+        }
+        if self.crawl.low_range && self.wheels.iter().all(|w| w.attached) {
+            let f = 0.5 * (self.wheels[0].omega + self.wheels[1].omega);
+            let rr = 0.5 * (self.wheels[2].omega + self.wheels[3].omega);
+            let d = 0.5 * (rr - f);
+            for i in 0..4 {
+                self.wheels[i].omega += if i < 2 { d } else { -d };
+            }
+        }
+        {
+            let rough = self.wheels.iter().filter(|w| w.contact).map(|w| {
+                let m = w.response.mix.get(crate::Material::Rock) + w.response.mix.get(crate::Material::Mud) + w.response.mix.get(crate::Material::Sand) * 0.6;
+                let steep = smoothstep(0.93, 0.8, w.normal.y);
+                (m + steep + if w.edge { 1.0 } else { 0.0 }).min(1.0)
+            }).fold(0.0f32, f32::max);
+            // fording: keep the momentum (no automatic range change in water)
+            let rough = if self.wheels.iter().any(|w| w.contact && w.response.water_depth_m > 0.1) { 0.0 } else { rough };
+            let front_unloaded = (0..2).any(|i| self.wheels[i].attached && (!self.wheels[i].contact || self.wheels[i].load < static_n * 0.15));
+            self.crawl.update(dt, speed, rough, front_unloaded, self.occupied);
+        }
+        if let Some(w) = self.winch.as_mut() {
+            let hook = self.pos + self.rot * Vec3::new(0.0, -spec.half_extents[1] * 0.3, spec.half_extents[2] + 0.1);
+            w.reeling = self.occupied && inp.throttle < 0.05;
+            let f = w.force(hook, dt);
+            force += f;
+            torque += (hook - self.pos).cross(f);
+        }
+        self.grime.dry(dt);
         // body in water: buoyancy (until it floods), drag relative to the current
         self.submerged = 0.0;
         if let Some(ws) = world.water_at(self.pos, self.time) {
@@ -869,7 +960,8 @@ impl Vehicle {
         }
         let red = self.spec.redline_rpm;
         let fd = self.spec.final_drive();
-        let rpm_in = |g: i8| v_fwd.max(0.0) / self.spec.wheel_radius_m * self.spec.gear_ratios[(g - 1) as usize] * fd * 60.0 / std::f32::consts::TAU;
+        let range = self.crawl.range();
+        let rpm_in = |g: i8| v_fwd.max(0.0) / self.spec.wheel_radius_m * self.spec.gear_ratios[(g - 1) as usize] * range * fd * 60.0 / std::f32::consts::TAU;
         let g = self.gear;
         if g < 6 && rpm_in(g) > red * 0.92 && drive > 0.1 {
             self.target_gear = g + 1;
