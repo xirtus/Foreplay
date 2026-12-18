@@ -30,6 +30,9 @@ pub const DT: f32 = 1.0 / 120.0;
 /// Named spawn points: `plaza` (town plaza), `surf_beach`, `harbor`,
 /// `lookout`, `falls` (plunge-pool shore), `lake`.
 pub const SPAWNS: [&str; 6] = ["plaza", "surf_beach", "harbor", "lookout", "falls", "lake"];
+/// Spawns that start an activity: `car` (beside a car), `skydive` (falling
+/// above the lookout), `surf` (paddling past the break).
+pub const ACTIVITY_SPAWNS: [&str; 3] = ["car", "skydive", "surf"];
 
 /// Feet position and facing yaw (0 = -Z, positive turns toward +X) for a named spawn.
 pub fn spawn_point(lay: &Layout, name: &str) -> Option<(Vec3, f32)> {
@@ -133,7 +136,8 @@ impl SpringArm {
 
 /// Distance along `dir` from `o` to the terrain (0.25 m march, bisection refine).
 pub fn terrain_ray(w: &impl WorldQuery, o: Vec3, dir: Vec3, max: f32) -> Option<f32> {
-    let clear = |p: Vec3| p.y - w.height(p.x, p.z) - 0.15;
+    // terrain, buildings, walls and props all stop the boom
+    let clear = |p: Vec3| if w.solid(p) { -1.0 } else { p.y - w.height(p.x, p.z) - 0.15 };
     if clear(o) <= 0.0 {
         return Some(0.0);
     }
@@ -290,7 +294,13 @@ impl IslandGame {
     /// Start at a named spawn (see [`SPAWNS`]); unknown names fall back to the plaza.
     pub fn new(scene: Arc<Scene>, spawn: &str) -> Self {
         IslandWorld::register_props(&scene.content.instanced);
-        let (pos, yaw) = spawn_point(&scene.layout, spawn).or_else(|| spawn_point(&scene.layout, "plaza")).unwrap_or((Vec3::new(0.0, 30.0, 0.0), 0.0));
+        let base = match spawn {
+            "car" => "harbor",
+            "skydive" => "lookout",
+            "surf" => "surf_beach",
+            s => s,
+        };
+        let (pos, mut yaw) = spawn_point(&scene.layout, base).or_else(|| spawn_point(&scene.layout, "plaza")).unwrap_or((Vec3::new(0.0, 30.0, 0.0), 0.0));
         let avatar = Avatar::new(pos, to_anim_yaw(yaw));
         let lay = &scene.layout;
         let world = IslandWorld::new(lay);
@@ -298,6 +308,42 @@ impl IslandGame {
         let rpg = Rpg::new(lay);
         let combat = Combat::new(lay);
         let causal = CausalFields::new(lay);
+        let mut avatar = avatar;
+        match spawn {
+            // beside the first parked car, facing its door
+            "car" => {
+                // the car with the longest clear road ahead
+                let clear = |c: &foreplay_gameplay::vehicle::Vehicle| {
+                    let f = c.rot * Vec3::Z;
+                    (1..60).take_while(|&k| world.push_out(c.pos + f * k as f32, 1.0) == Vec2::ZERO).count()
+                };
+                if let Some(c) = garage.cars.iter().max_by_key(|c| clear(c)) {
+                    let d = c.exit_point();
+                    avatar.place(Vec3::new(d.x, world.height(d.x, d.z), d.z), 0.0);
+                }
+            }
+            // 220 m above the escarpment lookout, falling: press G for the wingsuit
+            "skydive" => {
+                let p = lay.lookout + Vec3::new(0.0, 220.0, 0.0);
+                avatar.exit_vehicle(p, avatar.yaw, Vec3::ZERO);
+            }
+            // on the board beyond the surf beach break
+            "surf" => {
+                let sea = Vec3::new(lay.surf_dir.x, 0.0, lay.surf_dir.y);
+                let mut p = lay.surf_beach;
+                for _ in 0..200 {
+                    if lay.h(p.x, p.z) < -2.5 {
+                        break;
+                    }
+                    p += sea;
+                }
+                avatar.place(Vec3::new(p.x, 0.0, p.z), (-sea.x).atan2(-sea.z));
+                avatar.start_paddling(&world, 0.0);
+                // camera behind the rider, looking at the beach
+                yaw = (-sea.x).atan2(sea.z);
+            }
+            _ => {}
+        }
         let anim = avatar.anim();
         Self {
             avatar,
@@ -431,8 +477,8 @@ impl IslandGame {
         for i in 0..self.garage.cars.len() {
             for e in self.garage.events(i).to_vec() {
                 match e {
-                    VehicleEvent::Impact { point, impulse, .. } if impulse > 1500.0 => {
-                        self.causal.impulse(point, (impulse / 4000.0).min(6.0), ImpulseKind::CrashDust);
+                    VehicleEvent::Impact { point, impulse, .. } if impulse > 3000.0 => {
+                        self.causal.impulse(point, (impulse / 9000.0).min(3.0), ImpulseKind::CrashDust);
                         if Some(i) == self.driving {
                             self.shake = (self.shake + impulse / 20000.0).min(1.0);
                         }
@@ -563,10 +609,10 @@ impl IslandGame {
             HudText { pos: Vec2::new(0.025, 0.125), size_px: 14.0, rgba: dim, text: format!("x {:.0}  y {:.1}  z {:.0}   {:02}:00", p.x, p.y, p.z, self.rpg.hour() as u32) },
             HudText { pos: Vec2::new(0.025, 0.19), size_px: 14.0, rgba: dim, text: fps },
             HudText {
-                pos: Vec2::new(0.025, 0.955),
+                pos: Vec2::new(0.30, 0.965),
                 size_px: 13.0,
                 rgba: dim,
-                text: "WASD move  Shift sprint  Space jump  Ctrl crouch  E talk  F car  G wingsuit  B surf  1-4 weapons  LMB fire  RMB aim  Q melee  Tab bag  V view".into(),
+                text: "E talk  F car  G wingsuit  B surf  1-4 weapons  Q melee  Tab bag  V view".into(),
             },
         ];
         if let Some((msg, until)) = &self.toast {
@@ -645,13 +691,13 @@ impl Game for IslandGame {
         let mut draws = Vec::new();
         let body = self.hero.pose(&anim, &world, t);
         let first = self.view_mode == ViewMode::First && self.driving.is_none();
+        // always hand combat the hero's grip so it never draws its stand-in weapon
+        let (hp, hq) = self.hero.joint_world(super::hero::rig::R_HAND);
+        let held = self.combat.weapon_socket_draw(Mat4::from_rotation_translation(hq, hp));
         if !first {
             draws.extend(body);
-            if self.driving.is_none() && self.combat.weapon != WeaponKind::Blade {
-                let (hp, hq) = self.hero.joint_world(super::hero::rig::R_HAND);
-                if let Some(d) = self.combat.weapon_socket_draw(Mat4::from_rotation_translation(hq, hp)) {
-                    draws.push(d);
-                }
+            if self.driving.is_none() {
+                draws.extend(held);
             }
         }
 
