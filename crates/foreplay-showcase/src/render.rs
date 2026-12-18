@@ -89,6 +89,9 @@ pub struct Env {
     pub wind: Vec2,
     /// Lightning flash 0..1.
     pub flash: f32,
+    /// Transient point lights (muzzle flashes): `[x, y, z, intensity]`,
+    /// intensity 0 = off. Lit through the lamp slots, by day too.
+    pub point_lights: [[f32; 4]; 2],
 }
 
 impl Default for Env {
@@ -112,6 +115,7 @@ impl Default for Env {
             rain: 0.0,
             wind: Vec2::new(GRASS_WIND.x, GRASS_WIND.z),
             flash: 0.0,
+            point_lights: [[0.0; 4]; 2],
         }
     }
 }
@@ -175,10 +179,16 @@ fn alive_lamp_lights(scene: &Scene) -> Vec<[f32; 4]> {
 }
 
 /// The `ALIVE_LAMPS` lamps nearest the camera (biased to those in front).
-fn alive_pick_lamps(all: &[[f32; 4]], eye: Vec3, fwd: Vec3, on: f32) -> ([[f32; 4]; ALIVE_LAMPS], usize) {
+fn alive_pick_lamps(all: &[[f32; 4]], eye: Vec3, fwd: Vec3, on: f32, transient: &[[f32; 4]]) -> ([[f32; 4]; ALIVE_LAMPS], usize) {
     let mut out = [[0.0; 4]; ALIVE_LAMPS];
+    // transient lights (muzzle flashes) take the first slots, day or night
+    let mut k = 0;
+    for l in transient.iter().filter(|l| l[3] > 0.0) {
+        out[k] = *l;
+        k += 1;
+    }
     if on <= 0.01 {
-        return (out, 0);
+        return (out, k);
     }
     let mut v: Vec<(f32, [f32; 4])> = all
         .iter()
@@ -189,8 +199,8 @@ fn alive_pick_lamps(all: &[[f32; 4]], eye: Vec3, fwd: Vec3, on: f32) -> ([[f32; 
         })
         .collect();
     v.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let n = v.len().min(ALIVE_LAMPS);
-    for (o, (_, l)) in out.iter_mut().zip(v.iter()) {
+    let n = (v.len() + k).min(ALIVE_LAMPS);
+    for (o, (_, l)) in out[k..].iter_mut().zip(v.iter()) {
         *o = [l[0], l[1], l[2], l[3] * on];
     }
     (out, n)
@@ -1800,7 +1810,7 @@ impl Renderer {
         let shadow_near = near_proj * near_view;
         // the near map only pays off when it is much finer than the wide one
         // and only when it lands near the ground (aerials keep the wide map)
-        let (lamps, lamp_n) = alive_pick_lamps(&this.alive_lamps, view.eye, fwd, env.night.max(env.flash * 0.0));
+        let (lamps, lamp_n) = alive_pick_lamps(&this.alive_lamps, view.eye, fwd, env.night.max(env.flash * 0.0), &env.point_lights);
         let near_on = near_r < r * 0.75 && near_center.y - view.shadow_center.y.max(0.0) < near_r * 0.8 && std::env::var("POST_NO_NEAR").is_err();
         let g = Globals {
             view_proj: vp.to_cols_array_2d(),
