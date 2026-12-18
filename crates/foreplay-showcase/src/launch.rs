@@ -9,7 +9,9 @@
 //! - scripted run that saves PNG shots (`--play-script FILE --capture DIR`),
 //! - still captures of the level's camera views (`--capture DIR` without `--play`).
 
-use crate::play::app::{bench, run_script, run_window, PlayScript, WindowConfig};
+use crate::play::app::{bench, run_script, PlayScript};
+#[cfg(not(target_os = "hermit"))]
+use crate::play::app::{run_window, WindowConfig};
 use crate::play::game::IslandGame;
 use crate::play::{Game, OverlayPass, PlayFrame, PlayInput};
 use crate::{render::Renderer, scene::Scene, views};
@@ -117,6 +119,17 @@ pub const LEVELS: &[&str] = &["fernbank-island"];
 /// Read `Game.fpproject`, apply command-line flags, and run. Plays in a window
 /// unless the flags ask for a scripted run or still captures.
 pub fn run_project(project: &Path, args: &[String]) -> Result<(), String> {
+    let (name, level, o) = project_options(project, args)?;
+    if o.capture.is_some() && o.script.is_none() && !args.iter().any(|a| a == "--play") {
+        return run(&LaunchOptions { play: false, ..o });
+    }
+    eprintln!("[launch] {} on {}", if name.is_empty() { "game" } else { &name }, level);
+    run(&o)
+}
+
+/// Read `Game.fpproject` and apply command-line flags on top: (game name,
+/// level, options). Shared by [`run_project`] and embedded hosts.
+pub fn project_options(project: &Path, args: &[String]) -> Result<(String, String, LaunchOptions), String> {
     let text = std::fs::read_to_string(project).map_err(|e| format!("{}: {e}", project.display()))?;
     let file: ProjectFile = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", project.display()))?;
     let l = file.launch;
@@ -133,22 +146,17 @@ pub fn run_project(project: &Path, args: &[String]) -> Result<(), String> {
     if let Some(b) = l.frame_budget_ms { o.budget_ms = Some(b); }
     if l.fixed_resolution == Some(true) { o.budget_ms = None; }
     o.plugins = file.plugins.clone();
-    let o = o.with_args(args);
-    if o.capture.is_some() && o.script.is_none() && !args.iter().any(|a| a == "--play") {
-        return run(&LaunchOptions { play: false, ..o });
-    }
-    eprintln!("[launch] {} on {}", if file.name.is_empty() { "game" } else { &file.name }, l.level.as_deref().unwrap_or(LEVELS[0]));
-    run(&o)
+    Ok((file.name, l.level.unwrap_or_else(|| LEVELS[0].to_string()), o.with_args(args)))
 }
 
-/// Run with explicit options.
 /// The island scene for playing: plants pulled out as interactive flora.
-fn play_scene() -> Scene {
+pub(crate) fn play_scene() -> Scene {
     let mut scene = Scene::build();
     crate::play::flora::extract(&mut scene);
     scene
 }
 
+/// Run with explicit options.
 pub fn run(o: &LaunchOptions) -> Result<(), String> {
     if let Some(path) = &o.script {
         let script = PlayScript::load(path)?;
@@ -176,6 +184,11 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
         return Ok(());
     }
 
+    #[cfg(target_os = "hermit")]
+    if o.play {
+        return Err("live play on SexOS runs inside the host program (foreplay_showcase::play::host::HostSession)".into());
+    }
+    #[cfg(not(target_os = "hermit"))]
     if o.play {
         let scene = Arc::new(play_scene());
         let game = island_game(scene.clone(), o);

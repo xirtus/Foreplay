@@ -5,7 +5,13 @@
 
 use crate::input_map::{GamepadAxisId, GamepadButtonId, InputEvent, InputServer, MouseButtonId};
 use crate::KeyCode;
+#[cfg(not(target_os = "hermit"))]
 use gilrs::{Axis, Button, EventType, Gilrs};
+/// SexOS (`hermit` std target) has no gilrs backend: pads arrive through the host
+/// (`inject_virtual_event`), so the hardware slot is an empty type.
+#[cfg(target_os = "hermit")]
+#[derive(Debug)]
+enum Gilrs {}
 
 /// Dual-motor force-feedback vibration request.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -56,7 +62,10 @@ impl GilrsGamepadBridge {
     /// Never panics or fails if OS gamepad subsystem is absent or unpermitted.
     #[must_use]
     pub fn try_new_or_virtual() -> Self {
+        #[cfg(not(target_os = "hermit"))]
         let gilrs = Gilrs::new().ok();
+        #[cfg(target_os = "hermit")]
+        let gilrs: Option<Gilrs> = None;
         Self {
             gilrs,
             virtual_events: Vec::new(),
@@ -119,6 +128,7 @@ impl GilrsGamepadBridge {
     /// Poll all pending gamepad events from hardware or virtual queue and feed into `InputServer`.
     pub fn poll_events(&mut self, server: &mut InputServer) {
         // 1. Drain hardware gilrs events if available
+        #[cfg(not(target_os = "hermit"))]
         if let Some(gilrs) = &mut self.gilrs {
             while let Some(event) = gilrs.next_event() {
                 let pad_id = usize::from(event.id) as u32;
@@ -179,6 +189,7 @@ impl GilrsGamepadBridge {
     }
 }
 
+#[cfg(not(target_os = "hermit"))]
 /// Map `gilrs::Button` to engine `GamepadButtonId`.
 #[must_use]
 pub fn map_gilrs_button(button: Button) -> GamepadButtonId {
@@ -206,6 +217,7 @@ pub fn map_gilrs_button(button: Button) -> GamepadButtonId {
     }
 }
 
+#[cfg(not(target_os = "hermit"))]
 /// Map `gilrs::Axis` to engine `GamepadAxisId`.
 #[must_use]
 pub fn map_gilrs_axis(axis: Axis) -> GamepadAxisId {
@@ -222,6 +234,7 @@ pub fn map_gilrs_axis(axis: Axis) -> GamepadAxisId {
     }
 }
 
+#[cfg(not(target_os = "hermit"))]
 /// Convert a `winit 0.30` keyboard `KeyCode` to engine `KeyCode`.
 #[must_use]
 pub fn from_winit_keycode(key: winit::keyboard::KeyCode) -> Option<KeyCode> {
@@ -282,6 +295,7 @@ pub fn from_winit_keycode(key: winit::keyboard::KeyCode) -> Option<KeyCode> {
     }
 }
 
+#[cfg(not(target_os = "hermit"))]
 /// Convert a `winit 0.30` `MouseButton` to engine `MouseButtonId`.
 #[must_use]
 pub fn from_winit_mouse_button(button: winit::event::MouseButton) -> MouseButtonId {

@@ -13,10 +13,15 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
+#[cfg(not(target_os = "hermit"))]
 use winit::application::ApplicationHandler;
+#[cfg(not(target_os = "hermit"))]
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent};
+#[cfg(not(target_os = "hermit"))]
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+#[cfg(not(target_os = "hermit"))]
 use winit::keyboard::{KeyCode, PhysicalKey};
+#[cfg(not(target_os = "hermit"))]
 use winit::window::{CursorGrabMode, Window, WindowAttributes, WindowId};
 
 /// Simulation rate (Hz) shared by the window and the scripted runner.
@@ -28,12 +33,50 @@ const MAX_TICKS_PER_FRAME: u32 = 24;
 
 // ------------------------------------------------------------------ input map
 
+/// A key the game reads, independent of the windowing library (winit on the
+/// desktop, the SexOS program's own key codes under [`super::host`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Key {
+    W, A, S, D, Up, Down, Left, Right,
+    Space, Shift, Ctrl, C, E, F, G, B, K, J, X, V, Q, R, Tab,
+    /// Number row 1..=9 (dialogue choices, weapon slots).
+    Digit(u8),
+}
+
+/// A mouse button the game reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mouse {
+    Left,
+    Right,
+}
+
+#[cfg(not(target_os = "hermit"))]
+impl Key {
+    /// The game key for a winit physical key (`None` = not bound).
+    pub fn from_winit(k: KeyCode) -> Option<Self> {
+        Some(match k {
+            KeyCode::KeyW => Key::W, KeyCode::KeyA => Key::A, KeyCode::KeyS => Key::S, KeyCode::KeyD => Key::D,
+            KeyCode::ArrowUp => Key::Up, KeyCode::ArrowDown => Key::Down, KeyCode::ArrowLeft => Key::Left, KeyCode::ArrowRight => Key::Right,
+            KeyCode::Space => Key::Space,
+            KeyCode::ShiftLeft | KeyCode::ShiftRight => Key::Shift,
+            KeyCode::ControlLeft | KeyCode::ControlRight => Key::Ctrl,
+            KeyCode::KeyC => Key::C, KeyCode::KeyE => Key::E, KeyCode::KeyF => Key::F, KeyCode::KeyG => Key::G,
+            KeyCode::KeyB => Key::B, KeyCode::KeyK => Key::K, KeyCode::KeyJ => Key::J, KeyCode::KeyX => Key::X,
+            KeyCode::KeyV => Key::V, KeyCode::KeyQ => Key::Q, KeyCode::KeyR => Key::R, KeyCode::Tab => Key::Tab,
+            KeyCode::Digit1 => Key::Digit(1), KeyCode::Digit2 => Key::Digit(2), KeyCode::Digit3 => Key::Digit(3),
+            KeyCode::Digit4 => Key::Digit(4), KeyCode::Digit5 => Key::Digit(5), KeyCode::Digit6 => Key::Digit(6),
+            KeyCode::Digit7 => Key::Digit(7), KeyCode::Digit8 => Key::Digit(8), KeyCode::Digit9 => Key::Digit(9),
+            _ => return None,
+        })
+    }
+}
+
 /// Raw device state between ticks: held keys plus presses latched since the
 /// last tick (a tap shorter than a tick still reaches the game once).
 #[derive(Debug, Default)]
 pub struct InputState {
-    held: HashSet<KeyCode>,
-    latched: HashSet<KeyCode>,
+    held: HashSet<Key>,
+    latched: HashSet<Key>,
     lmb: bool,
     rmb: bool,
     lmb_latch: bool,
@@ -48,7 +91,7 @@ impl InputState {
         Self { sensitivity: 0.0022, ..Default::default() }
     }
 
-    pub fn key(&mut self, k: KeyCode, down: bool) {
+    pub fn key(&mut self, k: Key, down: bool) {
         if down {
             self.held.insert(k);
             self.latched.insert(k);
@@ -57,17 +100,16 @@ impl InputState {
         }
     }
 
-    pub fn button(&mut self, b: MouseButton, down: bool) {
+    pub fn button(&mut self, b: Mouse, down: bool) {
         match b {
-            MouseButton::Left => {
+            Mouse::Left => {
                 self.lmb = down;
                 self.lmb_latch |= down;
             }
-            MouseButton::Right => {
+            Mouse::Right => {
                 self.rmb = down;
                 self.rmb_latch |= down;
             }
-            _ => {}
         }
     }
 
@@ -86,30 +128,29 @@ impl InputState {
 
     /// The input for the next tick; consumes latched presses and mouse motion.
     pub fn take_tick(&mut self) -> PlayInput {
-        let on = |k: KeyCode| self.held.contains(&k) || self.latched.contains(&k);
+        let on = |k: Key| self.held.contains(&k) || self.latched.contains(&k);
         let axis = |neg: bool, pos: bool| (pos as i32 - neg as i32) as f32;
-        let mv = Vec2::new(axis(on(KeyCode::KeyA) || on(KeyCode::ArrowLeft), on(KeyCode::KeyD) || on(KeyCode::ArrowRight)), axis(on(KeyCode::KeyS) || on(KeyCode::ArrowDown), on(KeyCode::KeyW) || on(KeyCode::ArrowUp)));
-        let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7, KeyCode::Digit8, KeyCode::Digit9];
-        let choice = digits.iter().position(|&k| on(k)).map(|i| i as u8 + 1).unwrap_or(0);
+        let mv = Vec2::new(axis(on(Key::A) || on(Key::Left), on(Key::D) || on(Key::Right)), axis(on(Key::S) || on(Key::Down), on(Key::W) || on(Key::Up)));
+        let choice = (1..=9u8).find(|&d| on(Key::Digit(d))).unwrap_or(0);
         let input = PlayInput {
             mv: mv.clamp_length_max(1.0),
             look: Vec2::new(self.mouse.x, -self.mouse.y) * self.sensitivity,
-            jump: on(KeyCode::Space),
-            sprint: on(KeyCode::ShiftLeft) || on(KeyCode::ShiftRight),
-            crouch: on(KeyCode::ControlLeft) || on(KeyCode::ControlRight) || on(KeyCode::KeyC),
-            interact: on(KeyCode::KeyE),
-            vehicle: on(KeyCode::KeyF),
-            wingsuit: on(KeyCode::KeyG),
-            surf: on(KeyCode::KeyB),
-            skate: on(KeyCode::KeyK),
-            jetpack: on(KeyCode::KeyJ),
-            dodge: on(KeyCode::KeyX),
-            toggle_view: on(KeyCode::KeyV),
+            jump: on(Key::Space),
+            sprint: on(Key::Shift),
+            crouch: on(Key::Ctrl) || on(Key::C),
+            interact: on(Key::E),
+            vehicle: on(Key::F),
+            wingsuit: on(Key::G),
+            surf: on(Key::B),
+            skate: on(Key::K),
+            jetpack: on(Key::J),
+            dodge: on(Key::X),
+            toggle_view: on(Key::V),
             fire: self.lmb || self.lmb_latch,
             aim: self.rmb || self.rmb_latch,
-            melee: on(KeyCode::KeyQ),
-            reload: on(KeyCode::KeyR),
-            inventory: on(KeyCode::Tab),
+            melee: on(Key::Q),
+            reload: on(Key::R),
+            inventory: on(Key::Tab),
             choice,
         };
         self.latched.clear();
@@ -185,6 +226,7 @@ impl Default for WindowConfig {
     }
 }
 
+#[cfg(not(target_os = "hermit"))]
 struct Gpu {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
@@ -194,6 +236,7 @@ struct Gpu {
     renderer: Renderer,
 }
 
+#[cfg(not(target_os = "hermit"))]
 struct LiveApp<G: Game> {
     scene: Arc<Scene>,
     game: G,
@@ -210,6 +253,7 @@ struct LiveApp<G: Game> {
     error: Option<String>,
 }
 
+#[cfg(not(target_os = "hermit"))]
 impl<G: Game> LiveApp<G> {
     fn grab(&mut self, on: bool) {
         let Some(g) = &self.gpu else { return };
@@ -275,6 +319,7 @@ impl<G: Game> LiveApp<G> {
     }
 }
 
+#[cfg(not(target_os = "hermit"))]
 impl<G: Game> ApplicationHandler for LiveApp<G> {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.gpu.is_some() {
@@ -357,7 +402,12 @@ impl<G: Game> ApplicationHandler for LiveApp<G> {
                     }
                     return;
                 }
-                self.input.button(button, state == ElementState::Pressed);
+                let b = match button {
+                    MouseButton::Left => Mouse::Left,
+                    MouseButton::Right => Mouse::Right,
+                    _ => return,
+                };
+                self.input.button(b, state == ElementState::Pressed);
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 let PhysicalKey::Code(code) = event.physical_key else { return };
@@ -373,7 +423,9 @@ impl<G: Game> ApplicationHandler for LiveApp<G> {
                     return;
                 }
                 if !event.repeat {
-                    self.input.key(code, down);
+                    if let Some(k) = Key::from_winit(code) {
+                        self.input.key(k, down);
+                    }
                 }
             }
             WindowEvent::RedrawRequested => self.redraw(),
@@ -404,6 +456,7 @@ pub fn pick_surface_format(formats: &[wgpu::TextureFormat]) -> Option<(wgpu::Tex
     Some((f, f.remove_srgb_suffix()))
 }
 
+#[cfg(not(target_os = "hermit"))]
 /// Open the play window and run `game` until the window closes or Esc is
 /// pressed twice (first Esc releases the cursor, a click re-captures it).
 pub fn run_window<G: Game + 'static>(scene: Arc<Scene>, game: G, cfg: WindowConfig) -> Result<(), String> {
@@ -697,9 +750,9 @@ mod tests {
     #[test]
     fn input_state_latches_taps() {
         let mut s = InputState::new();
-        s.key(KeyCode::Space, true);
-        s.key(KeyCode::Space, false);
-        s.key(KeyCode::KeyW, true);
+        s.key(Key::Space, true);
+        s.key(Key::Space, false);
+        s.key(Key::W, true);
         s.mouse_motion(10.0, -5.0);
         let a = s.take_tick();
         assert!(a.jump && a.mv.y == 1.0);

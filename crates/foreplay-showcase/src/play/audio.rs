@@ -91,6 +91,21 @@ impl GameAudio {
         d.push_frames(&self.block);
     }
 
+    /// Embedded hosts (SexOS, see [`super::host`]) that play the sound
+    /// themselves: take up to `out.len()` mixed stereo frames from the virtual
+    /// device queue that [`Self::pump`] keeps topped up. Returns frames written.
+    pub fn drain(&mut self, out: &mut [[f32; 2]]) -> usize {
+        match self.driver.as_ref() {
+            Some(d) if !d.is_hardware() => d.ring_buffer().pop_slice(out),
+            _ => 0,
+        }
+    }
+
+    /// Sample rate of the mix (Hz).
+    pub fn sample_rate(&self) -> u32 {
+        self.mix.sample_rate() as u32
+    }
+
     /// Write the captured mix now (also done on drop).
     pub fn flush_capture(&mut self) {
         if let Some((path, buf)) = self.capture.take() {
