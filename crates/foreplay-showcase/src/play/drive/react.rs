@@ -40,6 +40,8 @@ struct CarFx {
 #[derive(Debug)]
 pub struct DriveReact {
     pub smash: Smash,
+    /// Knockable roadside palms and street lamps.
+    pub flora: crate::play::flora::Flora,
     cars: Vec<CarFx>,
     time: f32,
     dust_ready: f32,
@@ -50,7 +52,7 @@ pub struct DriveReact {
 impl DriveReact {
     #[must_use]
     pub fn new(smash: Smash) -> Self {
-        Self { smash, cars: Vec::new(), time: 0.0, dust_ready: 0.0, part_dust_ready: 0.0, hit_ready: 0.0 }
+        Self { smash, flora: crate::play::flora::Flora::default(), cars: Vec::new(), time: 0.0, dust_ready: 0.0, part_dust_ready: 0.0, hit_ready: 0.0 }
     }
 
     /// One 120 Hz tick after the garage stepped.
@@ -69,6 +71,17 @@ impl DriveReact {
                 if garage.cars[i].pos.distance(h.pos) < 6.0 {
                     out.shake += (h.impulse / 9000.0).min(0.25);
                 }
+            }
+        }
+
+        // ---- palms that bend or snap, lamps that fold over
+        self.flora.step(&mut garage.cars, world, dt);
+        for h in self.flora.take_hits() {
+            causal.prop_hit(h.pos + Vec3::Y * 0.8, h.vel, (h.impulse / 4000.0).clamp(0.2, 0.9) * if h.broke { 1.0 } else { 0.5 }, h.fx);
+            if let Some(i) = driving
+                && garage.cars[i].pos.distance(h.pos) < 6.0
+            {
+                out.shake += if h.broke { 0.3 } else { 0.12 };
             }
         }
 
@@ -200,6 +213,7 @@ impl DriveReact {
     /// Prop draws (standing props merged, loose bodies and pieces).
     pub fn draws(&mut self, eye: Vec3, out: &mut Vec<DynDraw>) {
         self.smash.draws(eye, out);
+        self.flora.draws(eye, 160.0, out);
     }
 
     /// Compact per-wheel telemetry for the driven car.

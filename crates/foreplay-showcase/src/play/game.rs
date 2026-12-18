@@ -43,8 +43,10 @@ pub const ACTIVITY_SPAWNS: [&str; 4] = ["car", "skydive", "surf", "skate"];
 /// car), `explode` (a car with a burning engine beside the crash lineup),
 /// `beach` (an off-roader on the dry sand above the surf beach, facing the sea),
 /// `ford` (an off-roader on the track down to the river ford), `crawl` (an
-/// off-roader at the foot of the rock-crawl trail under the escarpment).
-pub const DRIVE_SPAWNS: [&str; 5] = ["props_smash", "explode", "beach", "ford", "crawl"];
+/// off-roader at the foot of the rock-crawl trail under the escarpment),
+/// `palms` / `lamps` (an off-roader lined up on a knockable roadside palm /
+/// street lamp).
+pub const DRIVE_SPAWNS: [&str; 7] = ["props_smash", "explode", "beach", "ford", "crawl", "palms", "lamps"];
 
 /// Feet position and facing yaw (0 = -Z, positive turns toward +X) for a named spawn.
 pub fn spawn_point(lay: &Layout, name: &str) -> Option<(Vec3, f32)> {
@@ -342,7 +344,7 @@ impl IslandGame {
     pub fn new(scene: Arc<Scene>, spawn: &str) -> Self {
         IslandWorld::register_props(&scene.content.instanced);
         let base = match spawn {
-            "car" | "lineup" | "crash" | "props_smash" | "explode" | "beach" | "ford" | "crawl" => "harbor",
+            "car" | "lineup" | "crash" | "props_smash" | "explode" | "beach" | "ford" | "crawl" | "palms" | "lamps" => "harbor",
             "skydive" => "lookout",
             "surf" => "surf_beach",
             "skate" => "plaza",
@@ -497,7 +499,46 @@ impl IslandGame {
             }
             _ => {}
         }
-        let react = DriveReact::new(smash);
+        let mut react = DriveReact::new(smash);
+        react.flora = super::flora::take();
+        // a car lined up on a roadside palm / street lamp, 20 m back
+        if spawn == "palms" || spawn == "lamps" {
+            let kind = if spawn == "palms" { super::flora::FloraKind::Palm } else { super::flora::FloraKind::Lamp };
+            let road_dir = |p: Vec3| {
+                lay.roads.iter().flat_map(|r| r.pts.windows(2)).min_by(|a, b| {
+                    let d = |w: &[Vec3]| Vec2::new(w[0].x - p.x, w[0].z - p.z).length();
+                    d(a).total_cmp(&d(b))
+                }).map(|w| (Vec2::new(w[1].x - w[0].x, w[1].z - w[0].z).normalize_or(Vec2::X), Vec2::new(w[0].x, w[0].z)))
+            };
+            // a target with a clear run-up: from the road when there is one
+            // (start on it, steer off into the trunk), else any open side
+            let clear_run = |start: Vec2, p: Vec3| {
+                let aim = (Vec2::new(p.x, p.z) - start).normalize_or(Vec2::X);
+                let len = Vec2::new(p.x, p.z).distance(start);
+                let ok = (3..(len as i32 - 2)).all(|k| {
+                    let q = start + aim * k as f32;
+                    world.push_out(Vec3::new(q.x, lay.h(q.x, q.y) + 0.5, q.y), 1.3) == Vec2::ZERO
+                }) && (lay.h(start.x, start.y) - p.y).abs() < 2.5;
+                ok.then_some((start, aim))
+            };
+            let target = react.flora.standing(kind).into_iter().find_map(|p| {
+                if let Some((d, on)) = road_dir(p)
+                    && on.distance(Vec2::new(p.x, p.z)) < 9.0
+                    && let Some(t) = clear_run(on - d * 22.0, p)
+                {
+                    return Some(t);
+                }
+                (0..8).find_map(|k| {
+                    let a = k as f32 * std::f32::consts::FRAC_PI_4;
+                    clear_run(Vec2::new(p.x, p.z) + Vec2::new(a.sin(), a.cos()) * 20.0, p)
+                })
+            });
+            if let Some((start, d)) = target {
+                let (door, y) = park_offroader(&mut garage, &world, start, d);
+                avatar.place(door, 0.0);
+                yaw = y;
+            }
+        }
         let skate = (spawn == "skate").then(|| {
             avatar.enter_skate();
             let fwd = Vec3::new(avatar.yaw.sin(), 0.0, avatar.yaw.cos());
@@ -635,7 +676,7 @@ impl IslandGame {
                 handbrake: inp.jump,
                 boost: inp.sprint,
             };
-            self.garage.step_120hz(Some((i, &vi)), &world);
+            self.garage.step_120hz(Some((i, &vi)), &world.without_flora());
             if inp.reload && !self.prev_input.reload {
                 self.garage.cars[i].recover_upright(&world);
             }
@@ -653,7 +694,7 @@ impl IslandGame {
             }
             self.hero.set_steer(vi.steer);
         } else {
-            self.garage.step_120hz(None, &world);
+            self.garage.step_120hz(None, &world.without_flora());
         }
         let ro = self.react.step(&mut self.garage, &mut self.causal, &world, self.driving, self.anim.pos);
         self.shake = (self.shake + ro.shake).min(1.0);

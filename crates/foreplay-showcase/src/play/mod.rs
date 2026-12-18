@@ -26,6 +26,7 @@ pub mod causal;
 pub mod combat;
 pub mod world;
 pub mod smash;
+pub mod flora;
 pub mod ragdoll;
 pub mod traverse;
 

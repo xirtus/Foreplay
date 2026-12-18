@@ -25,6 +25,7 @@ use bevy_math::{Quat, Vec2, Vec3};
 use foreplay_gameplay::waves::WaveSample;
 use foreplay_gameplay::{ContactPatch, FieldState, Material, MaterialMix, SeaState, Surface, SurfSet, SurfWaveParams, SurfaceResponse, WaterSample, WorldQuery};
 use std::f32::consts::{FRAC_PI_2, TAU};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 // ---------------------------------------------------------------------------
@@ -305,6 +306,15 @@ struct Props {
 
 static STATICS: OnceLock<Arc<Statics>> = OnceLock::new();
 static PROPS: OnceLock<Props> = OnceLock::new();
+
+/// Knockable flora colliders (see [`IslandWorld::register_flora`]).
+struct FloraCols {
+    items: Vec<(Vec2, f32, f32, f32)>,
+    standing: Vec<AtomicBool>,
+    cells: Cells,
+}
+
+static FLORA: OnceLock<FloraCols> = OnceLock::new();
 
 /// Breaking surf set tuned to the island's SW surf beach: 10 s groundswell,
 /// 1.35 m offshore, shoaling to 1.5-2.5 m faces that break where the beach
@@ -589,6 +599,9 @@ fn build_statics(lay: &Layout) -> Statics {
 pub struct IslandWorld<'a> {
     pub lay: &'a Layout,
     st: Arc<Statics>,
+    /// Knockable palms / lamps collide (off for cars: [`crate::play::flora`]
+    /// handles their strikes).
+    flora: bool,
 }
 
 impl std::fmt::Debug for IslandWorld<'_> {
@@ -602,7 +615,51 @@ impl<'a> IslandWorld<'a> {
     /// process (the layout is deterministic) and shared.
     pub fn new(lay: &'a Layout) -> Self {
         let st = STATICS.get_or_init(|| Arc::new(build_statics(lay))).clone();
-        Self { lay, st }
+        Self { lay, st, flora: true }
+    }
+
+    /// The same world without the knockable flora colliders (for cars,
+    /// which meet palms and lamps in [`crate::play::flora::Flora::step`]).
+    #[must_use]
+    pub fn without_flora(&self) -> Self {
+        Self { lay: self.lay, st: self.st.clone(), flora: false }
+    }
+
+    /// Register the knockable flora's trunk colliders: (centre, radius,
+    /// bottom, top). Call once; later calls are ignored.
+    pub fn register_flora(items: &[(Vec2, f32, f32, f32)]) {
+        FLORA.get_or_init(|| {
+            let mut cells = Cells::new();
+            for (i, it) in items.iter().enumerate() {
+                cells.insert(i as u32, it.0 - Vec2::splat(it.1), it.0 + Vec2::splat(it.1));
+            }
+            FloraCols { items: items.to_vec(), standing: items.iter().map(|_| AtomicBool::new(true)).collect(), cells }
+        });
+    }
+
+    /// A knocked palm or lamp stops colliding.
+    pub fn set_flora_standing(i: usize, standing: bool) {
+        if let Some(f) = FLORA.get()
+            && let Some(s) = f.standing.get(i)
+        {
+            s.store(standing, Ordering::Relaxed);
+        }
+    }
+
+    fn flora_push(&self, q: Vec2, p: Vec3, r: f32, mut out: Vec2) -> Vec2 {
+        let Some(f) = FLORA.get().filter(|_| self.flora) else { return out };
+        for &i in f.cells.at(q) {
+            let (c, rad, bottom, top) = f.items[i as usize];
+            if !f.standing[i as usize].load(Ordering::Relaxed) || p.y >= top || p.y + 1.7 < bottom {
+                continue;
+            }
+            let d = q + out - c;
+            let l = d.length();
+            if l < rad + r {
+                out += if l > 1e-4 { d / l } else { Vec2::X } * (rad + r - l);
+            }
+        }
+        out
     }
 
     /// Register trunk / rock / post colliders from the scene's instanced
@@ -941,7 +998,7 @@ impl WorldQuery for IslandWorld<'_> {
                 }
             }
         }
-        out
+        self.flora_push(q, p, r, out)
     }
 
     fn ground_below(&self, p: Vec3) -> f32 {
