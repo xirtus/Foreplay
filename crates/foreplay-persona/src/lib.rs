@@ -11,6 +11,7 @@
 //!   and symbolic/packed GPU-first efficiency.
 
 pub mod anatomy_phenotype;
+pub mod base_body;
 pub mod body_mhr;
 pub mod custom_mesh_conform;
 pub mod dna_codec;
@@ -23,11 +24,13 @@ pub mod rig_eval;
 pub mod skin_optics;
 
 pub use anatomy_phenotype::{
+    SoftTissueModel,
     ANATOMICAL_LANDMARK_COUNT, AgeLifecycleStage, AnatomicalBodySegmentDeformer,
     AnatomicalLandmark, AnatomicalLandmarkSet, AnatomicalPhenotypeParams, BodyBoneSegment,
     BoneSegmentSpec, SOMA_SHAPE_WEIGHT_COUNT, SomaUnifiedBodyAdapter, StarSparseCorrectiveRule,
     StarSparsePoseCorrective,
 };
+pub use base_body::{BaseBodyOptions, BaseBodySex, PersonaBaseBody};
 pub use body_mhr::{
     BodyMeasurements, ExtremityProfile, PersonaBodyParams, PersonaBodyPreset, PersonaBodySolver,
 };
@@ -53,7 +56,7 @@ pub use hair_groom::{
     ANY_HAIR_ABI_VERSION, DirichletDeflationResult, DirichletDermalReconstructor,
     FueShinglingPlant, GroomModifierKind, GroomNode, GroomNodeGraph, HairCardAtlas,
     HairCardQuad, HairCardTextureAtlas, HairCurveXpbdAttrs, HairGuideTube, HairLockCluster,
-    HairOpticsSheen, HairStrand, HairVolumeVoxelGrid, StrandToCardBaker,
+    HairOpticsSheen, HairStrand, HairVolumeVoxelGrid, StrandToCardBaker, densify_hero_strands,
     evaluate_hair_aging_tint, octahedral_decode_dir, octahedral_encode_dir,
 };
 pub use neptune_cloth_bridge::{

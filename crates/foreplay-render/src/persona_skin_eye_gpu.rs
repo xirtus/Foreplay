@@ -136,14 +136,17 @@ impl Default for PersonaEyeUniforms {
             pupil_dilation: 0.35,
             cornea_ior: CORNEA_IOR,
             tear_ior: TEAR_FILM_IOR,
-            limbus_darkening: 0.42,
+            limbus_darkening: 0.72,
             blink_left: 0.0,
             blink_right: 0.0,
             cornea_radius_mm: 7.8,
             iris_depth_mm: 3.1,
-            iris_color_rgb: [0.22, 0.44, 0.58],
-            iris_fiber_contrast: 0.65,
-            sclera_tint_rgb: [0.95, 0.92, 0.89],
+            // Warm hazel (linear RGB): the most common human iris family; pale
+            // saturated blue on a big white sclera reads as a stare.
+            iris_color_rgb: [0.16, 0.10, 0.045],
+            iris_fiber_contrast: 0.78,
+            // Living sclera is never paper white: slightly warm and darker.
+            sclera_tint_rgb: [0.84, 0.78, 0.73],
             tear_meniscus_height: 0.08,
         }
     }
@@ -993,7 +996,7 @@ impl ChebyshevKanFasciaModel {
 pub const PERSONA_EYE_WGSL: &str = r#"
 const EYE_PI: f32 = 3.14159265;
 const EYE_INV_PI: f32 = 0.31830989;
-const EYE_LIMBUS_R: f32 = 0.46;
+const EYE_LIMBUS_R: f32 = 0.49;
 
 struct PersonaEyeUniforms {
     view_proj: mat4x4<f32>,
@@ -1273,7 +1276,7 @@ fn fs_persona_eye(in: EyeVertexOut) -> @location(0) vec4<f32> {
     let capillary_mask = smoothstep(0.70, 0.95, sclera_noise)
         * smoothstep(EYE_LIMBUS_R + 0.02, 0.94, length(p_unit.xy));
     let canthus_warm = smoothstep(0.58, 0.96, abs(p_unit.x)) * 0.18;
-    let sclera_proc_base = clamp(u_eye.sclera_tint_rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * 0.82;
+    let sclera_proc_base = clamp(u_eye.sclera_tint_rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * 0.74;
     let sclera_proc = mix(
         sclera_proc_base,
         vec3<f32>(0.78, 0.24, 0.22),
@@ -1310,23 +1313,23 @@ fn fs_persona_eye(in: EyeVertexOut) -> @location(0) vec4<f32> {
     // Almond-arched upper/lower eyelids driven by eye-local p_unit.y + blink_left/right.
     let blink = clamp(in.eye_blink, 0.0, 1.0);
     let lid_arch = p_unit.x * p_unit.x * 0.24 * (1.0 - blink);
-    let upper_lid_y = mix(0.62, 0.02, blink) - lid_arch;
-    let lower_lid_y = mix(-0.54, -0.02, blink) + lid_arch * 0.65;
+    let upper_lid_y = mix(0.44, 0.02, blink) - lid_arch;
+    let lower_lid_y = mix(-0.47, -0.02, blink) + lid_arch * 0.65;
     let d_upper = upper_lid_y - p_unit.y;
     let d_lower = p_unit.y - lower_lid_y;
 
     // Light-elevation-aware upper-eyelid cast shadow + orbital socket AO gradient.
     let lid_cast_reach = mix(0.30, 0.56, clamp(light_local.y * 0.5 + 0.5, 0.0, 1.0));
-    let upper_cast_shadow = mix(0.24, 1.0, smoothstep(-0.04, lid_cast_reach, d_upper));
-    let upper_ao = mix(0.38, 1.0, smoothstep(-0.02, 0.34, d_upper));
-    let lower_ao = mix(0.66, 1.0, smoothstep(-0.02, 0.20, d_lower));
-    let corner_ao = mix(0.46, 1.0, 1.0 - smoothstep(0.48, 0.96, abs(p_unit.x)));
+    let upper_cast_shadow = mix(0.20, 1.0, smoothstep(-0.04, lid_cast_reach + 0.08, d_upper));
+    let upper_ao = mix(0.30, 1.0, smoothstep(-0.02, 0.42, d_upper));
+    let lower_ao = mix(0.60, 1.0, smoothstep(-0.02, 0.22, d_lower));
+    let corner_ao = mix(0.40, 1.0, 1.0 - smoothstep(0.42, 0.94, abs(p_unit.x)));
     let lid_open_mask = smoothstep(-0.025, 0.025, d_upper) * smoothstep(-0.025, 0.025, d_lower);
     let shadow_gain = upper_cast_shadow
         * upper_ao
         * lower_ao
         * corner_ao
-        * mix(0.14, 1.0, lid_open_mask)
+        * mix(0.22, 1.0, lid_open_mask)
         * (1.0 - 0.72 * blink);
     // Warm bounce hue inside the upper-eyelid shadow band prevents muddy gray occlusion.
     let shadow_tint = mix(vec3<f32>(0.88, 0.76, 0.72), vec3<f32>(1.0), upper_cast_shadow);
@@ -1352,12 +1355,12 @@ fn fs_persona_eye(in: EyeVertexOut) -> @location(0) vec4<f32> {
     let r_dot_l = dot(r_vec, light_dir);
     let sb_x = dot(r_vec, l_right) / max(r_dot_l, 0.15);
     let sb_y = dot(r_vec, l_up) / max(r_dot_l, 0.15);
-    let sb_dx = abs(sb_x) / 0.105;
-    let sb_dy = abs(sb_y) / 0.085;
+    let sb_dx = abs(sb_x) / 0.080;
+    let sb_dy = abs(sb_y) / 0.064;
     let sb_squircle = max(sb_dx, sb_dy) * 0.72 + length(vec2<f32>(sb_dx, sb_dy)) * 0.28;
     let softbox_mask = (1.0 - smoothstep(0.68, 1.0, sb_squircle)) * select(0.0, 1.0, r_dot_l > 0.25);
     let cornea_coat_weight = mix(0.24, 1.0, max(cornea_dome_blend, iris_outer_mask));
-    let spec_softbox = softbox_mask * fresnel_view * 52.0 * cornea_coat_weight;
+    let spec_softbox = softbox_mask * fresnel_view * 34.0 * cornea_coat_weight;
 
     // Subtle analytic studio sky/ground reflection across the glossy cornea dome.
     let r_local_y = dot(r_vec, r1);

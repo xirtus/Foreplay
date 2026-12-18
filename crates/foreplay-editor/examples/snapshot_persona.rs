@@ -29,7 +29,7 @@ use foreplay_persona::{
     MaleTextureUvRegions, PersonaBodyPreset, PersonaLodTier, PersonaSkinTextureGenerator,
     PersonaToolCommand, PhysiologicalSkinState, RAW_EXPRESSION_COUNT, SkinComplexionParams,
     SomaUnifiedBodyAdapter, StrandToCardBaker, apply_facs_expressions_procedural,
-    pack_skin_optics_vertices,
+    densify_hero_strands, pack_skin_optics_vertices,
 };
 use foreplay_render::{
     HairXpbdSimUniformsGpu, PersonaCharacterSubmesh, PersonaGpuFrameDispatch,
@@ -2411,6 +2411,39 @@ fn build_eliza_scalp_hair_and_bake(
             let h = ((s_idx as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56) as f32 / 255.0;
             let roll = (h - 0.5) * if has_part { 0.32 } else { 0.65 };
             s.root_normal = (radial * roll.cos() + side_axis * roll.sin()).normalize_or(radial);
+        }
+    }
+
+    // ~5x interpolated micro-strands: 1,060-1,192 groomed strands at 0.2-0.4 mm let
+    // scalp show at the crown and part line. Children follow their guide's groom
+    // and fan into the gaps, then go through the same skull collider.
+    const HERO_DENSIFY: usize = 5;
+    let mut groomed_strands =
+        densify_hero_strands(&groomed_strands, HERO_DENSIFY, 0.0035, seed_base ^ 0xD3A5_17F0);
+    for (i, s) in groomed_strands.iter_mut().enumerate() {
+        if i % HERO_DENSIFY == 0 {
+            continue;
+        }
+        let side_sign = groomed_sides
+            .get(i / HERO_DENSIFY)
+            .copied()
+            .unwrap_or(s.root_pos.x.signum());
+        let segs = s.control_points.len().max(1);
+        for (k, cp) in s.control_points.iter_mut().enumerate() {
+            let u = (k + 1) as f32 / segs as f32;
+            let skull_pad = if style == ElizaHairStyle::BlackCurls {
+                0.003 + 0.009 * (u * std::f32::consts::PI).sin()
+            } else {
+                0.002 + 0.0035 * (u * std::f32::consts::PI).sin()
+            };
+            *cp = project_eliza_hair_collider(
+                *cp,
+                cranium_center,
+                y_base_offset,
+                side_sign,
+                skull_pad,
+                style,
+            );
         }
     }
 
