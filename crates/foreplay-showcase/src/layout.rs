@@ -904,9 +904,10 @@ impl Layout {
             *cl = cl.max(k);
             m[2] = m[2].max(k * 0.3);
         });
-        // rock-step exit: two slab ledges across the track at the east ramp top
+        // rock-step exit: a slab ledge across the track at the east ramp top
+        // (the crawl trail holds the hard steps)
         let ex = |dx: f32| c + across * (half + dx);
-        for (k, (dx, top)) in [(6.5f32, 0.28f32), (10.0, 0.42)].into_iter().enumerate() {
+        for (k, (dx, top)) in [(7.0f32, 0.26f32)].into_iter().enumerate() {
             let p = ex(dx);
             let g = self.h(p.x, p.y);
             let yaw = across.x.atan2(across.y);

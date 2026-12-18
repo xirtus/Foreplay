@@ -452,8 +452,9 @@ impl IslandGame {
                 let at = if spawn == "ford" {
                     lay.ford.as_ref().map(|f| {
                         let c = Vec2::new(f.centre.x, f.centre.z);
-                        // drivers aim a little upstream: the current sets them down
-                        (c - f.across * (f.river_half + 14.0) - f.downstream * 1.5, (f.across - f.downstream * 0.12).normalize())
+                        // straight down the track onto the bar (the capped current
+                        // only sets the car down a few metres)
+                        (c - f.across * (f.river_half + 14.0), f.across)
                     })
                 } else {
                     (lay.crawl_trail.len() > 6).then(|| {

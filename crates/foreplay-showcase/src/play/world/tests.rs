@@ -181,7 +181,7 @@ fn the_crawl_trail_ledges_are_climbable_in_low_range() {
     let w = IslandWorld::new(lay);
     let t = &lay.crawl_trail;
     let ledges: Vec<_> = lay.crawl_rocks.iter().filter_map(|r| r.ledge).collect();
-    assert!(ledges.len() >= 5, "ledges {ledges:?}");
+    assert!(ledges.len() >= 4, "ledges {ledges:?}");
     let (a, b) = (t[0], t[t.len() - 1]);
     let dir = Vec2::new(b.x - a.x, b.z - a.z).normalize();
     let mut car = Vehicle::new(VehicleArchetype::Outlander4x4, a, dir.x.atan2(dir.y), &w);
@@ -203,4 +203,28 @@ fn the_crawl_trail_ledges_are_climbable_in_low_range() {
     assert!(gone > 30.0, "crawled {gone:.1} m\n{log}");
     assert!(top < 3.2, "governed speed {top}");
     assert!(car.up().y > 0.8);
+}
+
+#[test]
+fn a_crawler_in_low_range_walks_out_over_the_exit_slab() {
+    let lay = lay();
+    IslandWorld::register_props(&crate::scene::Scene::build().content.instanced);
+    let w = IslandWorld::new(lay);
+    let f = lay.ford.as_ref().expect("ford");
+    let start = Vec2::new(f.centre.x, f.centre.z) - f.across * (f.river_half + 14.0);
+    let mut car = Vehicle::new(VehicleArchetype::Outlander4x4, Vec3::new(start.x, 0.0, start.y), f.across.x.atan2(f.across.y), &w);
+    car.occupied = true;
+    let inp = VehicleInput { throttle: 0.55, ..Default::default() };
+    let mut min_up = 1.0f32;
+    for k in 0..(120 * 18) {
+        // the driver drops into 4L once in the water (the demo script does too)
+        if k == 120 * 4 {
+            car.crawl.toggle_low();
+        }
+        car.step_120hz(&inp, &w);
+        min_up = min_up.min(car.up().y);
+    }
+    let l = f.local(Vec2::new(car.pos.x, car.pos.z));
+    assert!(car.crawl.low_range && l.x > f.river_half + 10.0 && l.y.abs() < 4.0, "walked out: {l:?} {:?}", car.crawl);
+    assert!(min_up > 0.9, "stayed upright: {min_up}");
 }
