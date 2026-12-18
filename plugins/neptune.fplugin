@@ -1,0 +1,22 @@
+{
+  "id": "neptune",
+  "name": "Neptune (standalone crate)",
+  "category": "water",
+  "summary": "Standalone wgpu water engine: infinite CDLOD hex ocean, shallow water, multiphase waterfalls, ballistic particles and mist optics, APIC/FLIP with SSFR, water acoustics, NeptuneWorld presets.",
+  "status": "external",
+  "crate": "",
+  "paths": [],
+  "entry": [
+    "NeptuneWorld"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "water"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "https://github.com/xirtus/neptune",
+  "notes": "Mac: ~/Projects/deluxeSoftware/neptune. Plan: neptune-water moves onto this crate once it matches the in-engine look."
+}

@@ -2,6 +2,12 @@
 
 # Multi-Agent Operating Instructions (`AGENTS.md`)
 
+## 0. Making a new game? Start here
+- **Every new Rust game is a Foreplay game.** Do not start from an empty crate, Bevy, macroquad or a toy engine. Run `cargo run -p foreplay-kit --bin fpkit -- new "Game Name"` (template `sandbox`): the game starts with every system we built switched on (parkour, swimming, surf, wingsuit, jetpack, Skate v2, cars, combat, Voyager first person, town life, Neptune water, island renderer) and a generated `AGENTS.md` listing them. Guide: `docs/MAKING_A_GAME.md`.
+- **Find systems before writing them:** `cargo run -p foreplay-kit --bin fpkit -- plugins` and `docs/PLUGINS.md`. If a plugin lacks a feature, improve the plugin so every game gets it; never write a second, separate version.
+- **Keep the catalog alive:** when you add, move or rename a system, add or fix its `plugins/<id>.fplugin` (tag it `sandbox` if every game should have it), then `fpkit scan --write`. `fpkit scan` lists uncatalogued modules and new crates; catalogue the ones you touch.
+- **Share advances on the engine hub, issue #6:** claim big changes there first and post what landed (plugin id, PR, captures), so every project builds on the newest version of every system.
+
 Auto-loaded context for Gemini (Carbon / Hydrogen), Claude, and Codex threads working in `/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine` (moved there on 2026-12-15; it is no longer in `sexlife/Foreplay`).
 
 ## 1. Ground Rules

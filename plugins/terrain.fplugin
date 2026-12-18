@@ -1,0 +1,26 @@
+{
+  "id": "terrain",
+  "name": "Terrain generation",
+  "category": "world",
+  "summary": "Terrain graph: mountain synthesis, hydraulic, thermal and glacial erosion, aeolian dunes, cliffs, hydrology, roads with C2 splines and roadside dressing, GPU pool.",
+  "status": "mac-only",
+  "crate": "foreplay-terrain",
+  "paths": [
+    "crates/foreplay-terrain"
+  ],
+  "entry": [
+    "synthesize_mountain",
+    "RoadSpline",
+    "RoadRouteConfig"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "level"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

@@ -1,0 +1,22 @@
+{
+  "id": "threejs",
+  "name": "Three.js import (3JSE)",
+  "category": "tools",
+  "summary": "Three.js scene compiler and importer.",
+  "status": "shipping",
+  "crate": "foreplay-threejs",
+  "paths": [
+    "crates/foreplay-threejs"
+  ],
+  "entry": [],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "tools"
+  ],
+  "license": "GPL-3.0-only",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

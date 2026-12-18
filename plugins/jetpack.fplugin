@@ -1,0 +1,36 @@
+{
+  "id": "jetpack",
+  "name": "Jetpack",
+  "category": "gameplay",
+  "summary": "Backpack thruster from any on-foot or airborne mode: hover by default, full thrust on jump, sink on crouch, strafe and boost, fuel that refills on the ground, flame-out into a fall.",
+  "status": "shipping",
+  "crate": "foreplay-gameplay",
+  "paths": [
+    "crates/foreplay-gameplay/src/avatar/jetpack.rs"
+  ],
+  "entry": [
+    "Jetpack",
+    "JetpackTuning"
+  ],
+  "used_by": [
+    "crates/foreplay-showcase/src/play/game.rs"
+  ],
+  "controls": {
+    "J": "light / cut the jetpack",
+    "Space (jetpack)": "climb",
+    "Ctrl (jetpack)": "sink",
+    "Shift (jetpack)": "boost"
+  },
+  "depends": [
+    "avatar-locomotion"
+  ],
+  "tags": [
+    "sandbox",
+    "locomotion",
+    "flight"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": "No flame VFX or backpack mesh yet; the HUD shows fuel."
+}

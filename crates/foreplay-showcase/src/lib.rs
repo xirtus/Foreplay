@@ -8,6 +8,7 @@
 pub mod cascade;
 pub mod cliff;
 pub mod falls_fx;
+pub mod launch;
 pub mod layout;
 pub mod mesh;
 pub mod noise;

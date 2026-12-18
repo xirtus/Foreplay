@@ -1,0 +1,26 @@
+{
+  "id": "unified-sandbox",
+  "name": "Unified 3P / 1P / heroic flight session",
+  "category": "gameplay",
+  "summary": "Headless 120 Hz session that combines the Hyper third-person controller, Voyager FPS and heroic flight with lens/FOV rules.",
+  "status": "experimental",
+  "crate": "foreplay-fps",
+  "paths": [
+    "crates/foreplay-fps/src/unified_sandbox.rs"
+  ],
+  "entry": [
+    "UnifiedSandboxSession",
+    "SandboxInput"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "first-person",
+    "flight"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

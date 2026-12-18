@@ -314,6 +314,9 @@ fn mode_name(m: AvatarMode) -> &'static str {
         AvatarMode::Driving => "DRIVING",
         AvatarMode::Skate => "SKATING",
         AvatarMode::Grind => "GRINDING",
+        AvatarMode::Jetpack => "JETPACK",
+        AvatarMode::Roll => "ROLL",
+        AvatarMode::WallRun => "WALL RUN",
     }
 }
 
@@ -330,6 +333,8 @@ pub struct IslandGame {
     pub skate: Option<SkateSession>,
     pub rpg: Rpg,
     pub combat: Combat,
+    /// Weapons and enemies on (the `combat` plugin; projects can leave it out).
+    pub combat_enabled: bool,
     pub causal: CausalFields,
     prev_anim: AnimState,
     anim: AnimState,
@@ -650,6 +655,7 @@ impl IslandGame {
             skate,
             rpg,
             combat,
+            combat_enabled: true,
             causal,
             prev_anim: anim,
             anim,
@@ -886,6 +892,8 @@ impl IslandGame {
                 sprint: inp.sprint,
                 crouch: inp.crouch,
                 wingsuit: inp.wingsuit,
+                jetpack: inp.jetpack,
+                dodge: inp.dodge,
                 surf: inp.surf,
                 pump: inp.jump,
                 aim_pitch: self.cam_pitch,
@@ -942,7 +950,7 @@ impl IslandGame {
                             self.phys.hit(Hit { point: p + Vec3::Y * 0.2, impulse: v * 78.0 * 0.4, zone: super::ragdoll::Zone::LeftLeg, knockdown: true });
                         }
                     }
-                    AvatarEvent::LandingRoll => {
+                    AvatarEvent::LandingRoll { .. } => {
                         self.causal.impulse(p, 0.8, ImpulseKind::ImpactDust);
                         self.shake = (self.shake + 0.15).min(1.0);
                     }
@@ -969,7 +977,7 @@ impl IslandGame {
         }
 
         // ---- combat (on foot only)
-        if self.driving.is_none() && self.skate.is_none() && !busy {
+        if self.combat_enabled && self.driving.is_none() && self.skate.is_none() && !busy {
             if lock_edge {
                 self.combat.toggle_lock_on();
             }
@@ -1210,6 +1218,10 @@ impl IslandGame {
                 }
                 (c.speed_kmh(), m)
             }
+            _ if self.anim.mode == AvatarMode::Jetpack => {
+                let (fuel, _) = self.avatar.jetpack_gauge();
+                (self.avatar.vel.length() * 3.6, format!("JETPACK  fuel {:.0}%", fuel * 100.0))
+            }
             _ => (self.anim.speed * 3.6, mode_name(self.anim.mode).to_string()),
         };
         let fps = match self.stats {
@@ -1226,7 +1238,7 @@ impl IslandGame {
                 pos: Vec2::new(0.30, 0.965),
                 size_px: 13.0,
                 rgba: dim,
-                text: "E talk  F car  G wingsuit  B surf  K skate  1-6 weapons  Q melee  Tab bag  V view".into(),
+                text: "E talk  F car  G wingsuit  J jetpack  X roll  B surf  K skate  1-6 weapons  Q melee  Tab bag  V view".into(),
             },
         ];
         if let Some((msg, until)) = &self.toast {

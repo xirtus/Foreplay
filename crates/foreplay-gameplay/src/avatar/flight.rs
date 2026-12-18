@@ -275,7 +275,7 @@ impl Avatar {
                     self.yaw = v.x.atan2(v.y);
                 }
                 self.roll = Some((0.0, ROLL_TIME));
-                self.emit(AvatarEvent::LandingRoll);
+                self.emit(AvatarEvent::LandingRoll { speed: skid });
                 self.set_mode(AvatarMode::Walk);
             } else {
                 self.set_mode(AvatarMode::Walk);

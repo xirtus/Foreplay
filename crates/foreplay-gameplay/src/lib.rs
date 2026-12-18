@@ -14,7 +14,7 @@ pub mod testworld;
 pub mod vehicle;
 pub mod waves;
 
-pub use avatar::{Avatar, AvatarEvent, AvatarInput, AvatarTuning};
+pub use avatar::{Avatar, AvatarEvent, AvatarInput, AvatarTuning, Jetpack, JetpackTuning};
 pub use surf::{SurfBoard, SurfInput, SurfState};
 pub use surface::{ContactKind, ContactPatch, FieldState, Material, MaterialMix, SurfaceResponse, SurfaceSound};
 pub use vehicle::{Vehicle, VehicleArchetype, VehicleEvent, VehicleInput};
@@ -67,6 +67,18 @@ pub trait WorldQuery {
     /// Push-out of a circle at `p` from the nearest solid it overlaps
     /// (horizontal, zero if free). Used by vehicles for impacts.
     fn push_out(&self, p: Vec3, r: f32) -> Vec2;
+    /// [`WorldQuery::blocked`] for a body only `h` metres tall above `p`
+    /// (crouching, sliding, rolling under a low ceiling). Worlds that don't
+    /// know prop heights keep the default: the full standing capsule.
+    fn blocked_span(&self, p: Vec3, r: f32, h: f32) -> bool {
+        let _ = h;
+        self.blocked(p, r)
+    }
+    /// [`WorldQuery::push_out`] for a body `h` metres tall (see `blocked_span`).
+    fn push_out_span(&self, p: Vec3, r: f32, h: f32) -> Vec2 {
+        let _ = h;
+        self.push_out(p, r)
+    }
     /// Surface type at x, z.
     fn surface(&self, x: f32, z: f32) -> Surface;
     /// Water at x, z and time t, if any water body covers this point.
@@ -126,6 +138,12 @@ pub enum AvatarMode {
     Skate,
     /// Skateboard locked onto a rail or ledge.
     Grind,
+    /// Flying on the backpack thruster (hover, climb, strafe, boost).
+    Jetpack,
+    /// Dodge roll (Hyper) or landing roll (Voyager); `AnimState::action` is its progress.
+    Roll,
+    /// Running along a wall beside you (Voyager); jump kicks off it.
+    WallRun,
 }
 
 /// Skateboard pose for the renderer (`AvatarMode::Skate` / `Grind`, and the
@@ -181,7 +199,7 @@ pub struct AnimState {
     pub aim_pitch: f32,
     /// 0..1 progress of the current attack / action clip, negative = none.
     pub action: f32,
-    /// Which action is playing (combat sets it: 1 light, 2 heavy, 3 dodge, 4 fire, 5 reload).
+    /// Which action is playing (combat sets it: 1 light, 2 heavy, 3 dodge, 4 fire, 5 reload; the avatar sets 6 = forward roll).
     pub action_id: u8,
     /// The skateboard, when one is out.
     pub board: Option<BoardAnim>,

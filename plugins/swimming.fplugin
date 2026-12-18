@@ -1,0 +1,31 @@
+{
+  "id": "swimming",
+  "name": "Swimming and diving",
+  "category": "gameplay",
+  "summary": "Surface swim riding the waves with buoyancy, dive with breath, river currents, wading out.",
+  "status": "shipping",
+  "crate": "foreplay-gameplay",
+  "paths": [
+    "crates/foreplay-gameplay/src/avatar/water.rs"
+  ],
+  "entry": [],
+  "used_by": [
+    "crates/foreplay-showcase/src/play/game.rs"
+  ],
+  "controls": {
+    "Ctrl (in water)": "dive",
+    "Space (in water)": "surface"
+  },
+  "depends": [
+    "avatar-locomotion"
+  ],
+  "tags": [
+    "sandbox",
+    "locomotion",
+    "water"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

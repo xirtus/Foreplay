@@ -1,0 +1,27 @@
+{
+  "id": "surf-feel-lab",
+  "name": "Surf feel lab",
+  "category": "gameplay",
+  "summary": "Earlier surf model with balance meter, perfect-wave field and surf tricks (Gemini).",
+  "status": "mac-only",
+  "crate": "foreplay-physics",
+  "paths": [
+    "crates/foreplay-physics/src/surf.rs"
+  ],
+  "entry": [
+    "SurfFeelConfig",
+    "PerfectWaveField",
+    "BalanceMeter"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "water",
+    "board-sports"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": "Uncommitted on the Mac. Fold its trick list into `surf` when it lands."
+}

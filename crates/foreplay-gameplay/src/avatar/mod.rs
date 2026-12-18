@@ -1,11 +1,13 @@
 //! Third-person hero locomotion over any [`WorldQuery`].
 //!
-//! One rig, many modes, all at 120 Hz:
+//! One rig, many modes, all at 120 Hz (move sources and gaps: docs/LOCOMOTION_GAPS.md):
 //! - `ground.rs`: walk / sprint / crouch, sprint-slide, jump + coyote time +
 //!   double jump, vault, wall climb with stamina, mantle and ledge boost,
 //!   landing impacts. Mirrors `Expedition::simulate` / `Expedition::integrate`
 //!   (foreplay-physics/src/expedition.rs) and `FernbankLocomotionExt`
 //!   (foreplay-player/src/fernbank_locomotion.rs).
+//! - `moves.rs`: Hyper dodge roll and falling ledge catch (into the ledge hang), Voyager
+//!   wall run, landing roll and coil tuck, crouch headroom.
 //! - `flight.rs`: wingsuit (lift/drag polar, banked coordinated turns, flare,
 //!   land vs crash) and ram-air parachute. Mirrors `AerodynamicPolar`,
 //!   `WingsuitAerialController::step_wingsuit` / `step_parachute`
@@ -19,6 +21,8 @@
 
 mod flight;
 mod ground;
+mod jetpack;
+mod moves;
 mod water;
 
 use crate::math::{flat, wrap_pi, yaw_fwd2, Digest};
@@ -27,6 +31,7 @@ use crate::{AnimState, AvatarMode, WorldQuery, SIM_DT};
 use bevy_math::{Vec2, Vec3};
 
 pub use flight::Polar;
+pub use jetpack::{Jetpack, JetpackTuning};
 
 /// Player intent for one 120 Hz tick. Buttons are *held* states; the rig
 /// detects presses itself, so callers just forward the current keys.
@@ -44,6 +49,10 @@ pub struct AvatarInput {
     pub surf: bool,
     /// Pump the board (surf) — alternate presses in rhythm for speed.
     pub pump: bool,
+    /// Light / cut the jetpack (works on foot and in the air).
+    pub jetpack: bool,
+    /// Dodge roll on the ground (Hyper X); vaults a low ledge ahead instead.
+    pub dodge: bool,
     /// Camera pitch (rad) forwarded to the animation as the aim pitch.
     pub aim_pitch: f32,
 }
@@ -74,8 +83,16 @@ pub enum AvatarEvent {
     PopUp,
     Wipeout,
     CleanLanding,
-    /// Touched down from a glide / canopy and rolled out of it.
-    LandingRoll,
+    JetpackOn,
+    JetpackOff,
+    JetpackEmpty,
+    DodgeRoll,
+    /// Crouch tapped just before a big impact, or touched down from a glide /
+    /// canopy: rolled it off, no damage.
+    LandingRoll { speed: f32 },
+    LedgeCatch,
+    WallRunStart,
+    WallKick,
 }
 
 /// Feel numbers (defaults tuned for a 1.82 m hero).
@@ -174,6 +191,31 @@ pub(crate) struct Wing {
     pub flare: f32,
 }
 
+impl AvatarTuning {
+    /// Hyper's character-movement numbers (UE `CharMoveComp` defaults of the
+    /// Hyper source, converted cm -> m): jog 5.0 / sprint 7.0 / crouch 2.25 m/s,
+    /// 15 m/s² acceleration, `GravityScale` 1.75 (17.2 m/s²), 7.0 m/s jump,
+    /// `AirControl` 0.35 of the ground acceleration, 0.6 m step.
+    /// Our default (`Default`) keeps the snappier Expedition/Fernbank feel.
+    #[must_use]
+    pub fn hyper() -> Self {
+        Self {
+            radius: 0.35,
+            walk: 5.0,
+            sprint: 7.0,
+            crouch: 2.25,
+            accel: 15.0,
+            air_accel: 15.0 * 0.35,
+            gravity: 9.81 * 1.75,
+            jump_speed: 7.0,
+            step: 0.6,
+            swim: 3.0,
+            swim_sprint: 4.5,
+            ..Self::default()
+        }
+    }
+}
+
 /// The hero's body simulation.
 #[derive(Clone, Debug)]
 pub struct Avatar {
@@ -191,6 +233,8 @@ pub struct Avatar {
     pub grounded: bool,
     /// The board while paddling / surfing (kept on the leash after a wipeout).
     pub board: Option<SurfBoard>,
+    /// Backpack thruster (fuel, throttle, tuning).
+    pub jetpack: Jetpack,
     pub(crate) prev: AvatarInput,
     pub(crate) air_jumps: u8,
     pub(crate) coyote: f32,
@@ -212,6 +256,16 @@ pub struct Avatar {
     pub(crate) time: f32,
     pub(crate) events: Vec<AvatarEvent>,
     pub(crate) peak_y: f32,
+    pub(crate) roll_dir: Vec2,
+    pub(crate) roll_speed: f32,
+    pub(crate) roll_time: f32,
+    pub(crate) roll_steer: f32,
+    /// Seconds left in which a crouch tap turns the next landing into a roll.
+    pub(crate) roll_buffer: f32,
+    pub(crate) wall_cooldown: f32,
+    pub(crate) last_wall_n: Vec2,
+    /// Legs tucked in the air (coil jump).
+    pub(crate) tuck: bool,
 }
 
 impl Avatar {
@@ -231,6 +285,7 @@ impl Avatar {
             breath: tuning.breath_max,
             grounded: true,
             board: None,
+            jetpack: Jetpack::default(),
             prev: AvatarInput::default(),
             air_jumps: 1,
             coyote: 0.0,
@@ -251,6 +306,14 @@ impl Avatar {
             time: 0.0,
             events: Vec::new(),
             peak_y: pos.y,
+            roll_dir: Vec2::ZERO,
+            roll_speed: 0.0,
+            roll_time: 0.0,
+            roll_steer: 0.0,
+            roll_buffer: 0.0,
+            wall_cooldown: 0.0,
+            last_wall_n: Vec2::ZERO,
+            tuck: false,
         }
     }
 
@@ -351,18 +414,32 @@ impl Avatar {
             surf: inp.surf && !self.prev.surf,
             crouch: inp.crouch && !self.prev.crouch,
             pump: inp.pump && !self.prev.pump,
+            jetpack: inp.jetpack && !self.prev.jetpack,
+            dodge: inp.dodge && !self.prev.dodge,
         };
         self.jump_buffer = if pressed.jump { 0.12 } else { (self.jump_buffer - dt).max(0.0) };
         self.double_tap = (self.double_tap - dt).max(0.0);
         self.slide_cooldown = (self.slide_cooldown - dt).max(0.0);
+        self.wall_cooldown = (self.wall_cooldown - dt).max(0.0);
+        self.roll_buffer = if pressed.crouch { moves::ROLL_WINDOW } else { (self.roll_buffer - dt).max(0.0) };
         let before = self.pos;
 
+        let mut pressed = pressed;
+        if pressed.jetpack && self.mode != AvatarMode::Jetpack && self.can_light_jetpack() {
+            self.light_jetpack();
+            pressed.jetpack = false;
+        } else if self.mode != AvatarMode::Jetpack {
+            self.refuel_jetpack(dt);
+        }
         match self.mode {
             AvatarMode::Driving | AvatarMode::Skate | AvatarMode::Grind => {}
+            AvatarMode::Jetpack => self.step_jetpack(&inp, pressed, world, dt),
             AvatarMode::Wingsuit | AvatarMode::Parachute => self.step_flight(&inp, pressed, world, dt),
             AvatarMode::Swim | AvatarMode::Dive => self.step_swim(&inp, pressed, world, t, dt),
             AvatarMode::Paddle | AvatarMode::Surf => self.step_board(&inp, pressed, world, t, dt),
             AvatarMode::Wipeout => self.step_wipeout(&inp, world, t, dt),
+            AvatarMode::Roll => self.step_roll(&inp, world, t, dt),
+            AvatarMode::WallRun => self.step_wallrun(&inp, pressed, world, dt),
             _ => self.step_ground(&inp, pressed, world, t, dt),
         }
 
@@ -371,7 +448,7 @@ impl Avatar {
             self.pos = before;
             self.vel = Vec3::ZERO;
         }
-        if self.mode == AvatarMode::Air {
+        if matches!(self.mode, AvatarMode::Air | AvatarMode::Jetpack | AvatarMode::WallRun) {
             self.peak_y = self.peak_y.max(self.pos.y);
         }
         // gait phase advances with distance travelled (stride grows with speed)
@@ -407,10 +484,12 @@ impl Avatar {
             (Some(b), AvatarMode::Paddle | AvatarMode::Surf) => (b.rider_feet(), b.yaw, Vec2::new(b.roll, b.pitch)),
             _ => (self.pos, self.yaw, self.lean),
         };
-        let (action, action_id) = match (self.mantle, self.roll) {
-            (Some(m), _) => ((m.t / m.dur).clamp(0.0, 1.0), 0),
-            // forward landing roll (hero anim action 6)
-            (None, Some((t, d))) => ((t / d).clamp(0.0, 1.0), 6),
+        let (action, action_id) = match (self.mantle, self.roll, self.mode) {
+            (Some(m), _, _) => ((m.t / m.dur).clamp(0.0, 1.0), 0),
+            // forward landing roll out of a glide (hero anim action 6)
+            (None, Some((t, d)), _) => ((t / d).clamp(0.0, 1.0), 6),
+            // 6 = whole-body forward roll (combat uses 1-5)
+            (None, None, AvatarMode::Roll) => ((self.mode_time / self.roll_time.max(1e-3)).clamp(0.0, 1.0), 6),
             _ => (-1.0, 0),
         };
         AnimState {
@@ -484,6 +563,8 @@ pub(crate) struct Pressed {
     pub surf: bool,
     pub crouch: bool,
     pub pump: bool,
+    pub jetpack: bool,
+    pub dodge: bool,
 }
 
 #[cfg(test)]

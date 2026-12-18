@@ -28,7 +28,10 @@ members = [
     "crates/foreplay-verifier",
     "crates/foreplay-showcase",
     "crates/foreplay-gameplay",
+    "crates/foreplay-kit",
 ]
+# Games made with `fpkit new` live in games/<name> as their own workspaces.
+exclude = ["games"]
 
 [workspace.package]
 version = "1.1.0"

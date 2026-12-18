@@ -1,0 +1,22 @@
+{
+  "id": "verifier",
+  "name": "Verifier",
+  "category": "tools",
+  "summary": "Adversarial proptest state machines and fuzz suites over the engine.",
+  "status": "shipping",
+  "crate": "foreplay-verifier",
+  "paths": [
+    "crates/foreplay-verifier"
+  ],
+  "entry": [],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "tools"
+  ],
+  "license": "GPL-3.0-only",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

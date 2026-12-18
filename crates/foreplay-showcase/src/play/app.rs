@@ -102,6 +102,8 @@ impl InputState {
             wingsuit: on(KeyCode::KeyG),
             surf: on(KeyCode::KeyB),
             skate: on(KeyCode::KeyK),
+            jetpack: on(KeyCode::KeyJ),
+            dodge: on(KeyCode::KeyX),
             toggle_view: on(KeyCode::KeyV),
             fire: self.lmb || self.lmb_latch,
             aim: self.rmb || self.rmb_latch,
@@ -432,7 +434,7 @@ pub const DEFAULT_PRESS: f32 = 0.1;
 
 /// One timeline entry. Fields left out keep their previous value.
 /// Held state: `mv`, `look_rate`, `sprint`, `crouch`, `fire`, `aim`.
-/// Momentary: `jump`, `interact`, `vehicle`, `wingsuit`, `surf`, `skate`, `view`,
+/// Momentary: `jump`, `interact`, `vehicle`, `wingsuit`, `surf`, `skate`, `jetpack`, `dodge`, `view`,
 /// `melee`, `reload`, `inventory`, `choice` (pressed for `DEFAULT_PRESS` or
 /// the given seconds). `look` adds a one-tick delta (rad); `shot` saves a PNG
 /// once every tick up to `t` has run.
@@ -453,6 +455,8 @@ pub struct ScriptEvent {
     pub wingsuit: Option<Press>,
     pub surf: Option<Press>,
     pub skate: Option<Press>,
+    pub jetpack: Option<Press>,
+    pub dodge: Option<Press>,
     #[serde(alias = "toggle_view")]
     pub view: Option<Press>,
     pub melee: Option<Press>,
@@ -501,12 +505,12 @@ pub struct ScriptPlayer {
     held: PlayInput,
     look_rate: Vec2,
     /// Momentary buttons: release tick (exclusive) per button.
-    until: [u64; 11],
+    until: [u64; 13],
 }
 
 impl ScriptPlayer {
     pub fn new(script: &PlayScript) -> Self {
-        Self { events: script.events.clone(), next: 0, held: PlayInput::default(), look_rate: Vec2::ZERO, until: [0; 11] }
+        Self { events: script.events.clone(), next: 0, held: PlayInput::default(), look_rate: Vec2::ZERO, until: [0; 13] }
     }
 
     /// Input for tick `n` (1-based; the tick that runs from (n-1)/120 to n/120).
@@ -539,7 +543,7 @@ impl ScriptPlayer {
             if let Some(v) = e.aim {
                 self.held.aim = v;
             }
-            let presses = [e.jump, e.interact, e.vehicle, e.wingsuit, e.surf, e.view, e.melee, e.reload, e.inventory, e.choice.map(|c| Press::Flag(c > 0)), e.skate];
+            let presses = [e.jump, e.interact, e.vehicle, e.wingsuit, e.surf, e.view, e.melee, e.reload, e.inventory, e.choice.map(|c| Press::Flag(c > 0)), e.skate, e.jetpack, e.dodge];
             for (k, p) in presses.iter().enumerate() {
                 if let Some(p) = p {
                     let secs = match *p {
@@ -568,6 +572,8 @@ impl ScriptPlayer {
         input.inventory = on(8);
         input.choice = if on(9) { self.held.choice } else { 0 };
         input.skate = on(10);
+        input.jetpack = on(11);
+        input.dodge = on(12);
         let shots = self.events.iter().filter(|e| e.shot.is_some() && tick_at(e.t) == n).filter_map(|e| e.shot.clone()).collect();
         (input, shots)
     }

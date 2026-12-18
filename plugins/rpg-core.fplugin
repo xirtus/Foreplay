@@ -1,0 +1,27 @@
+{
+  "id": "rpg-core",
+  "name": "RPG core: items, crafting, quests, saves",
+  "category": "gameplay",
+  "summary": "Inventory and equipment, crafting, loot tables, quests, perks, settlements, turn combat and save games as plain Rust data.",
+  "status": "shipping",
+  "crate": "foreplay-rpg",
+  "paths": [
+    "crates/foreplay-rpg"
+  ],
+  "entry": [
+    "Inventory",
+    "QuestDef",
+    "QuestState"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "sandbox",
+    "rpg"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}
