@@ -46,10 +46,16 @@ pub fn grow_raw(name: &str, n: usize, seed: u64) -> Option<material::Material> {
     })
 }
 
-/// Fitted calibration shipped with the crate, if any.
+/// Fitted calibration shipped with the crate, if any (compiled in: under a kilobyte each).
 pub fn shipped_calib(name: &str) -> Option<calib::Calib> {
-    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fits").join(format!("{name}.calib"));
-    calib::Calib::from_text(&std::fs::read_to_string(p).ok()?)
+    let text = match name {
+        "forest_floor" => include_str!("../fits/forest_floor.calib"),
+        "bark" => include_str!("../fits/bark.calib"),
+        "rock_face" => include_str!("../fits/rock_face.calib"),
+        "mud_leaves" => include_str!("../fits/mud_leaves.calib"),
+        _ => return None,
+    };
+    calib::Calib::from_text(text)
 }
 
 /// Grow a material and apply its fitted calibration.
@@ -59,4 +65,29 @@ pub fn grow(name: &str, n: usize, seed: u64) -> Option<material::Material> {
         c.apply(&mut m);
     }
     Some(m)
+}
+
+/// The four surfaces Flora samples, in its texture-array order (forest ground, bark, rock face,
+/// leaf litter), each as (sRGB albedo with linear roughness in alpha, OpenGL normal) RGBA8.
+/// Drop-in for the Poly Haven scans; grown in parallel, ~1 s at 1024 on 4 cores.
+pub fn flora_layers(n: usize, seed: u64) -> Vec<(Vec<u8>, Vec<u8>)> {
+    let names = ["forest_floor", "bark", "rock_face", "mud_leaves"];
+    std::thread::scope(|s| {
+        let hs: Vec<_> = names.iter().map(|&nm| s.spawn(move || {
+            let m = grow(nm, n, seed).expect("known material");
+            let nor = m.normals();
+            let mut a = Vec::with_capacity(n * n * 4);
+            let mut b = Vec::with_capacity(n * n * 4);
+            for i in 0..n * n {
+                let c = m.albedo[i];
+                a.extend_from_slice(&[0, 1, 2].map(|k| (material::to_srgb(c[k]) * 255.0 + 0.5) as u8));
+                a.push((m.rough.d[i].clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
+                let v = nor[i];
+                b.extend_from_slice(&[0, 1, 2].map(|k| ((v[k] * 0.5 + 0.5) * 255.0 + 0.5) as u8));
+                b.push(255);
+            }
+            (a, b)
+        })).collect();
+        hs.into_iter().map(|h| h.join().expect("grow thread")).collect()
+    })
 }

@@ -295,7 +295,7 @@ pub fn grow(p: &RockParams, n: usize) -> Material {
         let base = h[i];
         let ri = r.ceil() as i32 + 1;
         // Angular chips: a polygon-ish outline from a few cosine lobes.
-        let lob = rng.range(0.0, 6.28);
+        let lob = rng.range(0.0, std::f32::consts::TAU);
         for dy in -ri..=ri {
             for dx in -ri..=ri {
                 let lx = (dx as f32 * ca - dy as f32 * sa) / r;
