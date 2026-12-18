@@ -1,7 +1,9 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
-# Fetch Meta's MHR lod1 assets (Apache-2.0), check the pinned sha256, and build
-# Persona's shape-space file. Output: assets/persona/mhr_lod1_body20.pssp
+# Fetch Meta's MHR assets (Apache-2.0), check the pinned sha256, and build
+# Persona's shape-space files and rig (skeleton + skin weights).
+# Output: assets/persona/mhr_lod1_body20.pssp; with --closeup also the finest
+# mesh for close-ups (anatomy layer): mhr_lod0_body20.pssp + mhr_lod0.psrig.
 set -eu
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 WORK=$(mktemp -d)
@@ -17,3 +19,10 @@ LOD=$(find "$WORK/x" -name 'lod1.npz' | head -1)
 RIG=$(find "$WORK/x" -name 'rig.npz' | head -1)
 mkdir -p "$ROOT/assets/persona"
 python3 -I "$ROOT/scripts/persona/mhr_to_pssp.py" "$LOD" "$RIG" "$ROOT/assets/persona/mhr_lod1_body20.pssp" 20
+python3 -I "$ROOT/scripts/persona/mhr_to_psrig.py" "$LOD" "$RIG" "$ROOT/assets/persona/mhr_lod1.psrig"
+if [ "${1:-}" = "--closeup" ]; then
+  fetch mhr-assets-v1-lod0.zip 9fb40c41bb2a629c670c2133bde36341546ee37a08ed0128ea2cbe3eb8fb9183
+  LOD0=$(find "$WORK/x" -name 'lod0.npz' | head -1)
+  python3 -I "$ROOT/scripts/persona/mhr_to_pssp.py" "$LOD0" "$RIG" "$ROOT/assets/persona/mhr_lod0_body20.pssp" 20
+  python3 -I "$ROOT/scripts/persona/mhr_to_psrig.py" "$LOD0" "$RIG" "$ROOT/assets/persona/mhr_lod0.psrig"
+fi
