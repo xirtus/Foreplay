@@ -47,7 +47,7 @@ cargo run -p foreplay-kit --bin fpkit -- scan --write    # and regenerate docs/P
 
 The scan checks that every plugin's files and entry types still exist (a rename shows up as an error), says when `mac-only` work has landed and can be promoted, and lists every big module or new crate that no plugin covers yet. Templates choose plugins by **tag** (`"tag:sandbox"`), so a new plugin tagged `sandbox` is in every game made after it, without editing the template.
 
-When you add, move or rename a system: add or fix its `.fplugin`, then `fpkit scan --write`. CI runs `fpkit scan --strict`.
+When you add, move or rename a system: add or fix its `.fplugin`, then `fpkit scan --write`. CI runs `fpkit scan --strict`. Claim big changes and post what landed on the engine hub, issue #6.
 
 ## 4. Templates
 
