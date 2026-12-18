@@ -662,40 +662,6 @@ impl<'a> IslandWorld<'a> {
         best.map(|(_, l, f)| (l, f))
     }
 
-    /// A river ford for the showcase: the reach whose centre-line water is
-    /// closest to 0.5 m deep (0.25..0.9 m) with drivable banks on both
-    /// sides. Returns (centre on the bed, unit direction across the river,
-    /// half width).
-    pub fn ford_site(&self) -> Option<(Vec3, Vec2, f32)> {
-        let mut best: Option<(f32, Vec3, Vec2, f32)> = None;
-        for &(a, b, la, lb, wa, wb) in &self.st.river.segs {
-            for k in 0..4 {
-                let t = (k as f32 + 0.5) / 4.0;
-                let c = a.lerp(b, t);
-                let level = lerp(la, lb, t);
-                let hw = lerp(wa, wb, t);
-                let g = self.lay.h(c.x, c.y);
-                let depth = level - g;
-                if !(0.25..0.9).contains(&depth) || hw > 9.0 {
-                    continue;
-                }
-                let across = (b - a).normalize_or(Vec2::X).perp();
-                let ok = [-1.0f32, 1.0].iter().all(|&sd| {
-                    (0..4).all(|j| {
-                        let p = c + across * sd * (hw + 2.0 + j as f32 * 3.0);
-                        let h = self.lay.h(p.x, p.y);
-                        h > level - 0.2 && h < level + 3.0 && self.lay.normal(p.x, p.y).y > 0.88 && !self.blocked(Vec3::new(p.x, h, p.y), 1.6)
-                    })
-                });
-                let score = (depth - 0.5).abs();
-                if ok && best.is_none_or(|bb| score < bb.0) {
-                    best = Some((score, Vec3::new(c.x, g, c.y), across, hw));
-                }
-            }
-        }
-        best.map(|(_, c, a, hw)| (c, a, hw))
-    }
-
     /// River segment near `q` within `widen` x its half width:
     /// (level, flow, distance / half width).
     fn river_near(&self, q: Vec2, widen: f32) -> Option<(f32, Vec2, f32)> {

@@ -111,8 +111,7 @@ impl DriveReact {
         }
         for c in blasts {
             out.exploded = true;
-            causal.impulse(c + Vec3::Y * 0.6, 2.2, ImpulseKind::Explosion);
-            causal.impulse(c, 1.5, ImpulseKind::CrashDust);
+            causal.impulse(c + Vec3::Y * 0.6, 1.7, ImpulseKind::Explosion);
             for car in &mut garage.cars {
                 if car.pos.distance(c) > 0.5 {
                     car.blast(c, 1.0);

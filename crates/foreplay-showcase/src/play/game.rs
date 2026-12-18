@@ -40,8 +40,8 @@ pub const SPAWNS: [&str; 6] = ["plaza", "surf_beach", "harbor", "lookout", "fall
 pub const ACTIVITY_SPAWNS: [&str; 4] = ["car", "skydive", "surf", "skate"];
 /// Driving showcases: `props_smash` (a gauntlet of street props ahead of a
 /// car), `explode` (a car with a burning engine beside the crash lineup),
-/// `ford` (an off-roader on the bank of the river ford).
-pub const DRIVE_SPAWNS: [&str; 3] = ["props_smash", "explode", "ford"];
+/// `beach` (an off-roader on the dry sand above the surf beach, facing the sea).
+pub const DRIVE_SPAWNS: [&str; 3] = ["props_smash", "explode", "beach"];
 
 /// Feet position and facing yaw (0 = -Z, positive turns toward +X) for a named spawn.
 pub fn spawn_point(lay: &Layout, name: &str) -> Option<(Vec3, f32)> {
@@ -310,7 +310,7 @@ impl IslandGame {
     pub fn new(scene: Arc<Scene>, spawn: &str) -> Self {
         IslandWorld::register_props(&scene.content.instanced);
         let base = match spawn {
-            "car" | "lineup" | "crash" | "props_smash" | "explode" | "ford" => "harbor",
+            "car" | "lineup" | "crash" | "props_smash" | "explode" | "beach" => "harbor",
             "skydive" => "lookout",
             "surf" => "surf_beach",
             "skate" => "plaza",
@@ -351,7 +351,12 @@ impl IslandGame {
             "props_smash" => {
                 let clear = |c: &foreplay_gameplay::vehicle::Vehicle| {
                     let f = c.rot * Vec3::Z;
-                    (1..80).take_while(|&k| world.push_out(c.pos + f * k as f32, 1.0) == Vec2::ZERO && (world.height(c.pos.x + f.x * k as f32, c.pos.z + f.z * k as f32) - c.pos.y).abs() < 6.0).count()
+                    (1..80)
+                        .take_while(|&k| {
+                            let p = c.pos + f * k as f32;
+                            world.push_out(p, 1.0) == Vec2::ZERO && (world.height(p.x, p.z) - c.pos.y).abs() < 6.0 && lay.masks(p.x, p.z).road > 0.5
+                        })
+                        .count()
                 };
                 if let Some(c) = garage.cars.iter().max_by_key(|c| clear(c)) {
                     smash.props.retain(|p| p.pos.distance(c.pos) > 90.0);
@@ -367,29 +372,40 @@ impl IslandGame {
                 if let Some(p) = garage.crash_course(lay, &world) {
                     garage.cars[0].engine_health = 149.0;
                     let t = garage.cars[0].pos;
+                    // close enough to feel it, far enough to live
+                    let q = t + (p - t).normalize_or(Vec3::X) * 13.0;
+                    let p = Vec3::new(q.x, world.height(q.x, q.z), q.z);
                     avatar.place(p, 0.0);
                     let d = t - p;
                     yaw = d.x.atan2(-d.z);
                 }
             }
-            // an off-roader on the bank of the river ford, facing across
-            "ford" => {
-                if let Some((c, across, hw)) = world.ford_site() {
-                    let pick = ["bronco", "land-cruiser", "toyota-4runner", "jeep-wrangler", "rock-crawler"].iter().find_map(|id| (0..garage.cars.len()).find(|&i| garage.model(i).is_some_and(|m| m.def.id == *id))).unwrap_or(0);
-                    let start = Vec3::new(c.x - across.x * (hw + 9.0), 0.0, c.z - across.y * (hw + 9.0));
-                    let yaw_car = across.x.atan2(across.y);
-                    let spec = garage.cars[pick].spec;
-                    let fresh = foreplay_gameplay::Vehicle::with_spec(garage.cars[pick].archetype, spec, start, yaw_car, &world);
-                    let car = &mut garage.cars[pick];
-                    car.pos = fresh.pos;
-                    car.rot = fresh.rot;
-                    for (w, fw) in car.wheels.iter_mut().zip(fresh.wheels) {
-                        w.hub = fw.hub;
+            // an off-roader on the dry sand above the surf beach, facing the sea:
+            // loose dry sand, the firm wet line, then the shallows
+            "beach" => {
+                let sea = Vec2::new(lay.surf_dir.x, lay.surf_dir.y).normalize_or(Vec2::Y);
+                let mut p = Vec2::new(lay.surf_beach.x, lay.surf_beach.z);
+                for _ in 0..160 {
+                    if lay.h(p.x, p.y) > 1.5 && !world.blocked(Vec3::new(p.x, lay.h(p.x, p.y), p.y), 2.5) {
+                        break;
                     }
-                    let d = car.exit_point();
-                    avatar.place(Vec3::new(d.x, world.height(d.x, d.z), d.z), 0.0);
-                    yaw = across.x.atan2(-across.y);
+                    p -= sea;
                 }
+                let pick = ["bronco", "land-cruiser", "toyota-4runner", "jeep-wrangler", "rock-crawler"].iter().find_map(|id| (0..garage.cars.len()).find(|&i| garage.model(i).is_some_and(|m| m.def.id == *id))).unwrap_or(0);
+                let start = Vec3::new(p.x, 0.0, p.y);
+                let yaw_car = sea.x.atan2(sea.y);
+                let spec = garage.cars[pick].spec;
+                let fresh = foreplay_gameplay::Vehicle::with_spec(garage.cars[pick].archetype, spec, start, yaw_car, &world);
+                let car = &mut garage.cars[pick];
+                car.pos = fresh.pos;
+                car.rot = fresh.rot;
+                car.vel = Vec3::ZERO;
+                for (w, fw) in car.wheels.iter_mut().zip(fresh.wheels) {
+                    w.hub = fw.hub;
+                }
+                let d = car.exit_point();
+                avatar.place(Vec3::new(d.x, world.height(d.x, d.z), d.z), 0.0);
+                yaw = sea.x.atan2(-sea.y);
             }
             // beside a car 30 m from the lineup, to ram it
             "crash" => {

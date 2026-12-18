@@ -417,10 +417,12 @@ impl CausalFields {
                     let a = (pos + rand_unit(&mut self.rng) * 0.6 * s, v, self.rng.next_range_f32(0.5, 1.1) * s.sqrt(), [g, g, g], 0.45, CausalMaterialKind::Smoke, 0.8, 1.2, self.rng.next_range_f32(5.0, 9.0), 3.5, 0.0, 0.2);
                     self.spawn(Group::Fx, a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11);
                 }
-                for _ in 0..(40.0 * s) as usize {
+                // ground dust ring: kept thin so the smoke column, not a beige
+                // wall, is what lingers
+                for _ in 0..(22.0 * s) as usize {
                     let a = self.rng.next_f32_unit() * std::f32::consts::TAU;
                     let v = Vec3::new(a.cos(), 0.15, a.sin()) * self.rng.next_range_f32(4.0, 9.0) * s;
-                    let a = (pos, v, self.rng.next_range_f32(0.3, 0.7), [0.5, 0.44, 0.35], 0.35, CausalMaterialKind::Snow, 0.6, 1.6, self.rng.next_range_f32(3.0, 6.0), 3.0, 0.0, 0.3);
+                    let a = (pos, v, self.rng.next_range_f32(0.3, 0.6), [0.5, 0.44, 0.35], 0.18, CausalMaterialKind::Snow, 0.6, 1.3, self.rng.next_range_f32(2.0, 4.0), 3.0, 0.0, 0.3);
                     self.spawn(Group::Fx, a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11);
                 }
                 self.shock(pos, 0.5, 40.0 * s, 2.5, 18.0, 1.4);
@@ -473,12 +475,14 @@ impl CausalFields {
         }
         let k = kick.length();
         if dust > 0.05 {
-            let n = (1.0 + dust * 2.5) as usize;
+            // One puff per call at most: sand at 24 Hz x 4 wheels already
+            // stacks up fast and whites out the chase camera.
+            let n = usize::from(self.rng.next_range_f32(0.0, 1.0) < 0.35 + 0.4 * dust.min(1.0));
             for _ in 0..n {
                 let v = kick * self.rng.next_range_f32(0.15, 0.45) + rand_unit(&mut self.rng) * 0.5 + Vec3::Y * self.rng.next_range_f32(0.3, 1.0);
                 let g = self.rng.next_range_f32(0.9, 1.1);
                 let rgb = [tint[0] * g * 1.15, tint[1] * g * 1.12, tint[2] * g * 1.08];
-                let a = (pos + Vec3::Y * 0.15, v, self.rng.next_range_f32(0.22, 0.42), rgb, 0.07 * dust.min(1.0) + 0.02, CausalMaterialKind::Snow, 0.7, 1.6, self.rng.next_range_f32(1.4, 2.8), 3.2, 0.0, 0.3);
+                let a = (pos + Vec3::Y * 0.15, v, self.rng.next_range_f32(0.22, 0.42), rgb, 0.035 * dust.min(1.0) + 0.01, CausalMaterialKind::Snow, 0.7, 1.6, self.rng.next_range_f32(1.4, 2.8), 3.2, 0.0, 0.3);
                 self.spawn(Group::Fx, a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11);
             }
         }
@@ -492,12 +496,12 @@ impl CausalFields {
             }
         }
         if splash > 0.05 && k > 0.4 {
-            let n = (2.0 + splash * 6.0) as usize;
+            let n = (1.0 + splash * 2.5) as usize;
             for _ in 0..n {
                 let fan = side * self.rng.next_range_f32(-1.0, 1.0) * (1.0 + k * 0.3);
                 let v = kick * self.rng.next_range_f32(0.2, 0.6) + fan + Vec3::Y * self.rng.next_range_f32(1.0, 2.5 + k * 0.3);
-                let w = self.rng.next_range_f32(0.82, 0.95);
-                let a = (pos + Vec3::Y * 0.1, v, self.rng.next_range_f32(0.06, 0.16), [w, w + 0.02, w + 0.04], 0.2 * splash.min(1.0) + 0.05, CausalMaterialKind::WaterMist, 0.4, 0.7, self.rng.next_range_f32(0.6, 1.3), 2.6, 0.0, 0.6);
+                let w = self.rng.next_range_f32(0.62, 0.8);
+                let a = (pos + Vec3::Y * 0.1, v, self.rng.next_range_f32(0.06, 0.14), [w, w + 0.04, w + 0.07], 0.09 * splash.min(1.0) + 0.03, CausalMaterialKind::WaterMist, 0.4, 0.7, self.rng.next_range_f32(0.6, 1.3), 2.6, 0.0, 0.6);
                 self.spawn(Group::Fx, a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11);
             }
         }
@@ -549,7 +553,7 @@ impl CausalFields {
                     let a = (pos + rand_unit(&mut self.rng) * 0.2, v, self.rng.next_range_f32(0.03, 0.07), [0.6 * t, 0.43 * t, 0.26 * t], 0.9, CausalMaterialKind::Debris, 0.1, 0.4, self.rng.next_range_f32(1.0, 2.0), 1.0, 0.0, 0.1);
                     self.spawn(Group::Fx, a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11);
                 }
-                self.impulse(pos, 0.35 * s, ImpulseKind::ImpactDust);
+                self.impulse(pos, 0.15 * s, ImpulseKind::ImpactDust);
             }
             SmashFx::Leaves => {
                 for _ in 0..(22.0 * s) as usize {
@@ -566,7 +570,7 @@ impl CausalFields {
                     self.spawn(Group::Fx, a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11);
                 }
             }
-            SmashFx::Dust => self.impulse(pos, 0.3 * s, ImpulseKind::ImpactDust),
+            SmashFx::Dust => self.impulse(pos, 0.12 * s, ImpulseKind::ImpactDust),
         }
     }
 
