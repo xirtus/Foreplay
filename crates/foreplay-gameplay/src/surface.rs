@@ -428,6 +428,8 @@ impl SurfaceResponse {
         let tint = tint.map(|c| c * dark);
         let loose_dry = loose * (1.0 - moist);
         let dom = st.mix.dominant();
+        // rubber on a sealed road keeps more of its grip sliding than on loose ground
+        let dyn_k = lerp(0.78, 0.92, st.mix.get(Material::Asphalt) + st.mix.get(Material::Cobble));
         let legacy = if water > 0.25 {
             Surface::Shallows
         } else {
@@ -444,9 +446,9 @@ impl SurfaceResponse {
             mix: st.mix,
             legacy,
             mu_static_long: mu,
-            mu_dyn_long: mu * 0.78,
+            mu_dyn_long: mu * dyn_k,
             mu_static_lat: lat,
-            mu_dyn_lat: lat * 0.76,
+            mu_dyn_lat: lat * (dyn_k - 0.02),
             rolling: rolling + 0.6 * sink,
             shear_strength_pa: 0.32 * strength,
             support_strength_pa: strength,

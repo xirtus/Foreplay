@@ -99,6 +99,8 @@ pub struct Wheel {
     pub traction: f32,
     /// Water over the contact (m).
     pub water: f32,
+    /// The tyre rides an edge (kerb, rock step) rather than a surface.
+    pub edge: bool,
 }
 
 /// Chase camera pose.
@@ -264,6 +266,7 @@ impl Vehicle {
             sidewall: 0.0,
             traction: 0.0,
             water: 0.0,
+            edge: false,
         });
         let (tyre, rim) = mesh::wheel_meshes(&spec);
         let damage = Damage::default();
@@ -511,6 +514,7 @@ impl Vehicle {
             let wsh = Vec3::new(-wfh.z, 0.0, wfh.x);
             let d_prev = (spec.suspension_rest_m - w.compression).clamp(0.0, d_max);
             let centre = m + dir * (d_prev + r);
+            let hub_y = m.y + dir.y * d_prev;
             // sample the ground under a curved footprint; each sample needs the
             // hub at `g + r*sqrt(1-u^2)`; the highest demand carries the wheel
             let mut samples = [(Vec3::ZERO, 0.0f32, 0.0f32); 15];
@@ -522,13 +526,17 @@ impl Vehicle {
                     let sx = if nv == 1 { 0.0 } else { (b as f32 / (nv - 1) as f32 - 0.5) * spec.wheel_width_m * 0.8 };
                     let q = centre + wfh * (u * r) + wsh * sx;
                     let g = world.ground_below(Vec3::new(q.x, m.y + 0.05, q.z)) - w.sink;
+                    // ground above the hub is a wall for the tyre, not a floor
+                    if g > hub_y {
+                        continue;
+                    }
                     let d = (m.y - g) / -dir.y - r * (1.0 - u * u).sqrt();
                     samples[ns] = (Vec3::new(q.x, g, q.z), d, u);
                     ns += 1;
                     best = best.min(d);
                 }
             }
-            if best > d_max {
+            if best > d_max || ns == 0 {
                 w.contact = false;
                 w.contacts = 0;
                 w.compression = 0.0;
@@ -537,12 +545,13 @@ impl Vehicle {
                 continue;
             }
             // support set: every sample within 5.5 cm of the highest contact
-            let (mut cp, mut ua, mut nk) = (Vec3::ZERO, 0.0f32, 0u8);
+            let (mut cp, mut ua, mut nk, mut mid) = (Vec3::ZERO, 0.0f32, 0u8, false);
             for &(p, d, u) in &samples[..ns] {
                 if d <= best + 0.055 {
                     cp += p;
                     ua += u;
                     nk += 1;
+                    mid |= u.abs() < 0.05;
                 }
             }
             cp /= f32::from(nk);
@@ -556,16 +565,22 @@ impl Vehicle {
             let travel = spec.suspension_travel_m * pen.travel_scale[i];
             w.hub = m + dir * best.clamp(spec.suspension_rest_m - travel - sag, d_max);
             let on_terrain = (cp.y + w.sink - world.height(cp.x, cp.z)).abs() < 0.05;
-            w.normal = if ua.abs() > 0.3 {
+            // keep contact normals within ~45 deg of vertical: steeper means a
+            // wall the hull and sidewall handle, not a surface to drive on
+            let tame = |n: Vec3| if n.y < 0.7 { Vec3::Y } else { n };
+            // an edge: the support sits off-centre and the patch centre hangs free
+            w.edge = ua.abs() > 0.3 && !mid;
+            w.normal = if w.edge {
                 // the tyre rides an edge (rock step, kerb): push from the edge to the hub
-                (w.hub - cp).normalize_or(Vec3::Y)
+                let n = (w.hub - cp).normalize_or(Vec3::Y);
+                if n.y < 0.7 { (n + Vec3::Y * (0.7 - n.y) * 2.0).normalize() } else { n }
             } else if on_terrain {
                 world.normal(cp.x, cp.z)
             } else {
                 // decks, domed rocks: slope of the walkable surface
-                let e = 0.2;
+                let e = 0.15;
                 let gb = |dx: f32, dz: f32| world.ground_below(Vec3::new(cp.x + dx, m.y + 0.05, cp.z + dz));
-                Vec3::new(gb(-e, 0.0) - gb(e, 0.0), 2.0 * e, gb(0.0, -e) - gb(0.0, e)).normalize_or(Vec3::Y)
+                tame(Vec3::new(gb(-e, 0.0) - gb(e, 0.0), 2.0 * e, gb(0.0, -e) - gb(0.0, e)).normalize_or(Vec3::Y))
             };
             let patch = ContactPatch { center: cp, normal: w.normal, area_m2: tyre_area, load_n: w.load, velocity: self.vel, kind: crate::ContactKind::Tire };
             w.response = world.surface_response(&patch, self.time);
@@ -632,7 +647,9 @@ impl Vehicle {
             let resp = w.response;
             let cp = w.contact_point;
             let rcp = cp - self.pos;
-            let fs = up * n_load;
+            // on an edge (kerb, rock step) the contact pushes along the edge
+            // normal: part lifts the wheel, part stops it
+            let fs = if w.edge { w.normal * (n_load / w.normal.dot(up).max(0.6)) } else { up * n_load };
             force += fs;
             torque += (self.rot * w.hub_rest).cross(fs);
             // tyre frame on the contact plane

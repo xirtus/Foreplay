@@ -25,6 +25,11 @@ pub mod models;
 pub mod posing;
 pub mod range;
 pub mod raycast;
+
+pub use weapons::HitSphere;
+
+/// First hit-sphere id of the cars (4 per car).
+pub const CAR_ID_BASE: u64 = 50_000;
 pub mod weapons;
 
 use crate::layout::Layout;
@@ -40,7 +45,7 @@ use foreplay_fps::heroic_combat::SplitMix64;
 use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
 use melee::{MeleeRig, MoveId, Press};
 use std::sync::Arc;
-use weapons::{camera_frame, Ballistics, Gun, HitSphere, ShotEvent, Shooter, WeaponKind, DT, ENEMY_ID_BASE, PLATE_ID_BASE};
+use weapons::{camera_frame, Ballistics, Gun, ShotEvent, Shooter, WeaponKind, DT, ENEMY_ID_BASE, PLATE_ID_BASE};
 
 /// What combat did this tick, for the game state machine to apply.
 #[derive(Clone, Debug, Default)]
@@ -55,6 +60,8 @@ pub struct CombatEvents {
     pub impulses: Vec<(Vec3, f32)>,
     /// The same impulses with the effect kind the causal fields should spawn.
     pub causal: Vec<(Vec3, f32, ImpulseKind)>,
+    /// Player rounds that hit a car: (car index, point, direction, damage).
+    pub car_hits: Vec<(usize, Vec3, Vec3, f32)>,
     /// `(action_id, progress 0..1)` to put in `AnimState` (1 light, 2 heavy, 3 dodge, 4 fire, 5 reload).
     pub anim_action: Option<(u8, f32)>,
     /// Recoil to add to the camera this tick (radians: x yaw right, y pitch up).
@@ -100,6 +107,9 @@ struct Buttons {
 }
 
 pub struct Combat {
+    /// Hit spheres of the cars this tick (set by the game before stepping;
+    /// ids from [`CAR_ID_BASE`], 4 per car).
+    pub car_targets: Vec<HitSphere>,
     guns: Vec<Gun>,
     blade_mesh: Arc<Mesh>,
     pub weapon: WeaponKind,
@@ -196,6 +206,7 @@ impl Combat {
         let mut player = DuelState::new(100.0, AtbGauge::default(), PostureState::new(100.0, 18, 90));
         player.poise = foreplay_abilities::duel::PoiseAndHyperarmor::new(40.0, 150, 0.8);
         Self {
+            car_targets: Vec::new(),
             guns: vec![Gun::new(WeaponKind::Rifle), Gun::new(WeaponKind::Pistol), Gun::new(WeaponKind::Shotgun), Gun::new(WeaponKind::Sniper), Gun::new(WeaponKind::Coil)],
             blade_mesh: Arc::new(meshes::blade()),
             weapon: WeaponKind::Rifle,
@@ -539,6 +550,7 @@ impl Combat {
             e.hit_spheres(i, &mut world_targets);
         }
         self.range.hit_spheres(t, &mut world_targets);
+        world_targets.extend(self.car_targets.iter().copied());
         let player_targets = self.player_spheres(mtick.invulnerable || in_vehicle);
         for se in self.ballistics.step(world, &world_targets, &player_targets, t) {
             self.shot_event(se, &mut ev);
@@ -644,6 +656,11 @@ impl Combat {
 
     fn shot_event(&mut self, se: ShotEvent, ev: &mut CombatEvents) {
         match se {
+            ShotEvent::Hit { shooter: Shooter::Player, target, point, dir, damage, .. } if target >= CAR_ID_BASE => {
+                ev.car_hits.push((((target - CAR_ID_BASE) / 4) as usize, point, dir, damage));
+                self.fx.body_hit(point, dir, true);
+                self.mark(Marker::Hit);
+            }
             ShotEvent::Hit { shooter: Shooter::Player, target, zone, point, dir, damage, surface } => {
                 if target >= PLATE_ID_BASE {
                     if self.range.hit(target, dir, damage * 0.08, self.time).is_some() {

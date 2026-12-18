@@ -25,6 +25,7 @@ pub mod skate;
 pub mod causal;
 pub mod combat;
 pub mod world;
+pub mod smash;
 
 use crate::mesh::Mesh;
 use crate::render::View;

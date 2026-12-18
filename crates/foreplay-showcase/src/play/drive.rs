@@ -15,6 +15,7 @@
 pub mod fit;
 pub mod glb;
 mod meshopt;
+pub mod react;
 pub mod skin;
 
 use super::{DynDraw, TexturedDraw};

@@ -16,8 +16,8 @@ use std::sync::Arc;
 /// Per-car cache of the deformed meshes.
 pub struct CarSkin {
     pub model: Arc<CarModel>,
-    /// Damage revision the cached body meshes were built for.
-    rev: Option<u32>,
+    /// Damage revision (and burnt state) the cached body meshes were built for.
+    rev: Option<(u32, bool)>,
     body: Vec<Arc<Mesh>>,
     wheels: [Vec<Arc<Mesh>>; 4],
     /// Per piece: the area-weighted vertex normals of the undeformed mesh.
@@ -88,6 +88,8 @@ impl CarSkin {
         let dmg = &car.damage;
         let spec = &car.spec;
         let fresh = dmg.revision == 0 && dmg.impacts == 0;
+        // a burnt-out shell: charred paint, soot-black trim, no gloss
+        let burnt = car.wrecked;
         self.body = self
             .model
             .pieces
@@ -105,17 +107,18 @@ impl CarSkin {
                 };
                 let (tint, crazed) = match pc.region {
                     Region::Glass(p) if dmg.glass[p as usize] == GlassState::Cracked => (Some([0.55, 0.57, 0.6, 1.35]), true),
+                    _ if burnt => (Some([0.075, 0.068, 0.062, 1.0]), false),
                     _ => (None, false),
                 };
                 Arc::new(to_mesh(pc, &pos, &nrm, tint, crazed))
             })
             .collect();
-        self.rev = Some(dmg.revision);
+        self.rev = Some((dmg.revision, burnt));
     }
 
     /// Everything to draw for `car` this frame: island meshes and textured meshes.
     pub fn draws(&mut self, car: &Vehicle, dyn_out: &mut Vec<DynDraw>, tex_out: &mut Vec<TexturedDraw>) {
-        if self.rev != Some(car.damage.revision) {
+        if self.rev != Some((car.damage.revision, car.wrecked)) {
             self.rebuild(car);
         }
         let model = self.model.clone();
@@ -146,7 +149,7 @@ impl CarSkin {
                 Region::Panel(pk) => match car.damage.parts[pk.index()] {
                     Attach::Detached => continue,
                     Attach::Intact => car_m,
-                    Attach::Bent => car_m * bent_offset(pk, model.part_boxes[pk.index()]),
+                    Attach::Bent => car_m * bent_offset(pk, model.part_boxes[pk.index()], car.hinge(pk).map_or(0.0, |h| h.angle)),
                 },
             };
             emit(pc, mesh, m);
@@ -184,18 +187,21 @@ impl CarSkin {
     }
 }
 
-/// A bent panel springs off its seam: the hood and trunk lift at the free
-/// edge, doors hang open a crack, bumpers sag.
-fn bent_offset(pk: PartKind, (c, h): (Vec3, Vec3)) -> Mat4 {
+/// A bent panel springs off its seam and hangs on its hinge: the hood and
+/// trunk lift at the free edge, doors swing open, bumpers sag; `swing` is
+/// the live hinge angle from the rig (0 = resting on the seam).
+fn bent_offset(pk: PartKind, (c, h): (Vec3, Vec3), swing: f32) -> Mat4 {
     let about = |pivot: Vec3, axis: Vec3, ang: f32| Mat4::from_translation(pivot) * Mat4::from_axis_angle(axis, ang) * Mat4::from_translation(-pivot);
     match pk {
         // hinged at the windscreen end, front edge pops up
-        PartKind::Hood => about(c - Vec3::Z * h.z, Vec3::X, -0.12),
-        PartKind::Trunk => about(c + Vec3::Z * h.z, Vec3::X, 0.12),
-        PartKind::DoorLeft => about(c + Vec3::Z * h.z, Vec3::Y, -0.1),
-        PartKind::DoorRight => about(c + Vec3::Z * h.z, Vec3::Y, 0.1),
-        PartKind::BumperFront => about(c - Vec3::new(0.0, 0.0, h.z), Vec3::X, 0.08) * Mat4::from_translation(Vec3::new(0.0, -0.03, 0.0)),
-        PartKind::BumperRear => about(c + Vec3::new(0.0, 0.0, h.z), Vec3::X, -0.08) * Mat4::from_translation(Vec3::new(0.0, -0.03, 0.0)),
+        PartKind::Hood => about(c - Vec3::Z * h.z, Vec3::X, -0.12 - swing),
+        PartKind::Trunk => about(c + Vec3::Z * h.z, Vec3::X, 0.12 + swing),
+        // front-hinged doors swing out about their leading edge
+        PartKind::DoorLeft => about(c + Vec3::Z * h.z + Vec3::X * h.x, Vec3::Y, -0.1 - swing),
+        PartKind::DoorRight => about(c + Vec3::Z * h.z - Vec3::X * h.x, Vec3::Y, 0.1 + swing),
+        // hanging by the left mount, the right end drops
+        PartKind::BumperFront => about(c + Vec3::X * h.x, Vec3::Z, 0.08 + swing) * Mat4::from_translation(Vec3::new(0.0, -0.03, 0.0)),
+        PartKind::BumperRear => about(c + Vec3::X * h.x, Vec3::Z, 0.08 + swing) * Mat4::from_translation(Vec3::new(0.0, -0.03, 0.0)),
         _ => Mat4::IDENTITY,
     }
 }
