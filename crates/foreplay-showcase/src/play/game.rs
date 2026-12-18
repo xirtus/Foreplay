@@ -278,6 +278,8 @@ pub struct IslandGame {
     pub skate: Option<SkateSession>,
     pub rpg: Rpg,
     pub combat: Combat,
+    /// Weapons and enemies on (the `combat` plugin; projects can leave it out).
+    pub combat_enabled: bool,
     pub causal: CausalFields,
     prev_anim: AnimState,
     anim: AnimState,
@@ -463,6 +465,7 @@ impl IslandGame {
             skate,
             rpg,
             combat,
+            combat_enabled: true,
             causal,
             prev_anim: anim,
             anim,
@@ -705,7 +708,7 @@ impl IslandGame {
         }
 
         // ---- combat (on foot only)
-        if self.driving.is_none() && self.skate.is_none() && !busy {
+        if self.combat_enabled && self.driving.is_none() && self.skate.is_none() && !busy {
             if lock_edge {
                 self.combat.toggle_lock_on();
             }

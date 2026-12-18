@@ -144,7 +144,7 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
         let (w, h) = (o.width.unwrap_or(960), o.height.unwrap_or(540));
         let scene = Arc::new(Scene::build());
         let mut r = Renderer::new(&scene).map_err(|e| format!("renderer: {e:?}"))?;
-        let mut game = PluginGate::new(IslandGame::new(scene.clone(), &o.spawn), o.plugins.as_deref());
+        let mut game = island_game(scene.clone(), o);
         let t = std::time::Instant::now();
         let shots = run_script(&mut r, &mut game, &script, &dir, w, h, o.render_scale)?;
         let n = shots.len().max(1) as f32;
@@ -166,7 +166,7 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
 
     if o.play {
         let scene = Arc::new(Scene::build());
-        let game = PluginGate::new(IslandGame::new(scene.clone(), &o.spawn), o.plugins.as_deref());
+        let game = island_game(scene.clone(), o);
         let cfg = WindowConfig { width: o.width.unwrap_or(1600), height: o.height.unwrap_or(900), render_scale: o.render_scale, budget_ms: o.budget_ms, ..Default::default() };
         return run_window(scene, game, cfg);
     }
@@ -191,18 +191,28 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
     Ok(())
 }
 
+/// The island game with the project's plugin choices applied.
+pub fn island_game(scene: Arc<Scene>, o: &LaunchOptions) -> PluginGate<IslandGame> {
+    let mut g = IslandGame::new(scene, &o.spawn);
+    let gate = PluginGate::new((), o.plugins.as_deref());
+    g.combat_enabled = gate.enabled("combat");
+    PluginGate { inner: g, on: gate.on }
+}
+
 /// Gameplay plugins whose player actions can be switched off per project.
 /// Each maps to the buttons that start that activity.
-pub const GATED_PLUGINS: &[&str] = &["wingsuit", "jetpack", "surf", "skate", "vehicles", "combat", "rpg", "first-person"];
+pub const GATED_PLUGINS: &[&str] = &["wingsuit", "jetpack", "surf", "skate", "vehicles", "combat", "rpg-town", "first-person"];
 
 /// Wraps a game and drops the buttons of plugins the project left out, so a
 /// project with `"plugins": [...]` only offers the activities it lists.
+/// `combat` is not gated here (its mouse buttons and R/Q also steer the board
+/// and right cars): [`island_game`] switches it off inside the game instead.
 pub struct PluginGate<G> {
     pub inner: G,
     on: [bool; 8],
 }
 
-impl<G: Game> PluginGate<G> {
+impl<G> PluginGate<G> {
     /// `plugins = None` keeps everything on.
     pub fn new(inner: G, plugins: Option<&[String]>) -> Self {
         let mut on = [true; 8];
@@ -220,25 +230,20 @@ impl<G: Game> PluginGate<G> {
         GATED_PLUGINS.iter().position(|g| *g == id).is_none_or(|i| self.on[i])
     }
 
+}
+
+impl<G: Game> PluginGate<G> {
     fn filter(&self, i: &PlayInput) -> PlayInput {
         let mut i = *i;
-        let [wing, jet, surf, skate, cars, combat, rpg, fp] = self.on;
+        let [wing, jet, surf, skate, cars, _combat, rpg, fp] = self.on;
         i.wingsuit &= wing;
         i.jetpack &= jet;
         i.surf &= surf;
         i.skate &= skate;
         i.vehicle &= cars;
-        if !combat {
-            i.fire = false;
-            i.aim = false;
-            i.melee = false;
-            i.reload = false;
-        }
-        if !rpg {
-            i.interact = false;
-            i.inventory = false;
-            i.choice = 0;
-        }
+        // number keys stay: they pick weapons as well as dialogue lines
+        i.interact &= rpg;
+        i.inventory &= rpg;
         i.toggle_view &= fp;
         i
     }
@@ -279,14 +284,28 @@ mod tests {
 
     #[test]
     fn left_out_plugins_lose_their_buttons() {
-        let list = vec!["skate".to_string(), "combat".to_string()];
+        let list = vec!["skate".to_string(), "rpg-town".to_string()];
         let mut g = PluginGate::new(Rec(Vec::new()), Some(&list));
-        let all = PlayInput { skate: true, jetpack: true, wingsuit: true, vehicle: true, fire: true, interact: true, jump: true, ..Default::default() };
+        let all = PlayInput { skate: true, jetpack: true, wingsuit: true, vehicle: true, fire: true, aim: true, melee: true, reload: true, interact: true, choice: 2, jump: true, ..Default::default() };
         g.step_120hz(&all, 0.0);
         let i = g.inner.0[0];
-        assert!(i.skate && i.fire && i.jump);
-        assert!(!i.jetpack && !i.wingsuit && !i.vehicle && !i.interact);
-        assert!(g.enabled("skate") && !g.enabled("jetpack") && g.enabled("neptune-water"));
+        assert!(i.skate && i.jump && i.interact);
+        assert!(!i.jetpack && !i.wingsuit && !i.vehicle);
+        // combat is switched off inside the game, so the shared buttons survive
+        assert!(i.fire && i.aim && i.melee && i.reload && i.choice == 2);
+        assert!(g.enabled("skate") && !g.enabled("jetpack") && !g.enabled("combat") && g.enabled("neptune-water"));
+        let list = vec!["skate".to_string()];
+        let mut g = PluginGate::new(Rec(Vec::new()), Some(&list));
+        g.step_120hz(&all, 0.0);
+        assert!(!g.inner.0[0].interact && !g.inner.0[0].inventory && g.inner.0[0].choice == 2);
+    }
+
+    #[test]
+    fn every_gated_id_is_a_catalog_plugin() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+        for id in GATED_PLUGINS {
+            assert!(dir.join(format!("{id}.fplugin")).is_file(), "plugins/{id}.fplugin missing: the gate would switch it off for every project");
+        }
     }
 
     #[test]
