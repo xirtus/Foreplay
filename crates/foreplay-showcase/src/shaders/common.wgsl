@@ -909,5 +909,8 @@ fn alive_window_glow(p: vec3f) -> vec3f {
     let h = hash13(cell);
     let lit = step(0.42, h);
     let tone = mix(vec3f(1.0, 0.66, 0.34), vec3f(1.0, 0.85, 0.62), hash13(cell + 3.3));
-    return tone * lit * (0.5 + 1.4 * hash13(cell + 9.1)) * n * 1.6;
+    // warm interior light behind curtains: varied, never brighter than a
+    // lamp-lit room seen from the street (night exposure is raised)
+    let curtain = 0.55 + 0.45 * vnoise(p.xy * 3.1 + p.zy * 2.3);
+    return tone * lit * (0.12 + 0.28 * hash13(cell + 9.1)) * curtain * n;
 }
