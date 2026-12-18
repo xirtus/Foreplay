@@ -91,6 +91,14 @@ fn main() {
     let (models, mut forest) = foreplay_flora::build_world(cfg);
     let (t, u, _) = forest.counts();
     eprintln!("[flora] world seed {}: {} trees, {} understory plants, grown in {:.1?}", args.seed, t, u, t0.elapsed());
+    {
+        let mut per = [0usize; foreplay_flora::species::ALL.len()];
+        for p in &forest.plants {
+            per[p.species as usize] += 1;
+        }
+        let list: Vec<String> = foreplay_flora::species::ALL.iter().zip(per).map(|(s, n)| format!("{} {}", s.name, n)).collect();
+        eprintln!("[flora] species: {}", list.join(", "));
+    }
     if args.years > 0.0 {
         let mut left = args.years;
         while left > 0.0 {

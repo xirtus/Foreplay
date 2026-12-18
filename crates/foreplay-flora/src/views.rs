@@ -25,7 +25,7 @@ impl Spot {
     }
 }
 
-pub const NAMES: [&str; 9] = ["floor", "glade", "canopy", "vista", "oak", "birch", "maple", "spruce", "macro"];
+pub const NAMES: [&str; 12] = ["floor", "glade", "canopy", "vista", "oak", "birch", "maple", "spruce", "fir", "douglas fir", "redwood", "macro"];
 
 /// A spot inside dense forest near the world centre.
 fn dense_spot(f: &Forest, want: f32) -> Vec3 {
@@ -53,7 +53,7 @@ fn tree_of(f: &Forest, name: &str, near: Vec3) -> Option<(Vec3, f32, f32)> {
             continue;
         }
         let s = f.scale_of(p);
-        if s < 0.85 {
+        if s < 0.6 {
             continue;
         }
         let d = p.pos.distance_squared(near);
@@ -111,6 +111,13 @@ pub fn spot(f: &Forest, name: &str) -> Option<Spot> {
             let (p, h, r) = tree_of(f, "beech", floor).or_else(|| tree_of(f, "maple", floor))?;
             let from = p + Vec3::new(r * 0.75, h * 0.42, r * 0.2);
             Spot::looking(from, p + Vec3::new(r * 0.2, h * 0.55, 0.0))
+        }
+        sp if species::ALL.iter().any(|s| s.name == sp && s.height.0 > 40.0) => {
+            // giants: stand near the trunk and look up it
+            let (p, h, _) = tree_of(f, sp, floor)?;
+            let mut from = p + Vec3::new(7.0, 0.0, 4.0);
+            from.y = t.height(from.x, from.z) + 1.7;
+            Spot::looking(from, p + Vec3::new(0.0, h * 0.55, 0.0))
         }
         sp => {
             let (p, h, r) = tree_of(f, sp, floor)?;

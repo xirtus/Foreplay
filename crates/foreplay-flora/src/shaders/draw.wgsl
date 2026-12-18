@@ -18,6 +18,62 @@
 @group(1) @binding(9) var imp_bark_a: texture_2d_array<f32>;
 @group(1) @binding(10) var imp_bark_b: texture_2d_array<f32>;
 @group(1) @binding(11) var lin: sampler;
+@group(1) @binding(12) var scans: texture_2d_array<f32>;
+@group(1) @binding(13) var tile: sampler;
+
+// ---------------------------------------------------------------------
+// Measured surfaces (CC0 photo scans, materials.rs). Layer pairs:
+// albedo+roughness, then OpenGL normal. 0 ground, 2 bark, 4 rock, 6 litter.
+// Triplanar projection after Threadline's weathered_stone.wgsl.
+struct Scan {
+    albedo: vec3<f32>,
+    rough: f32,
+    bump: vec3<f32>, // world-space normal offset
+    lum: f32,        // a height proxy for blending
+};
+
+fn scan_tri(layer: i32, p: vec3<f32>, n: vec3<f32>) -> Scan {
+    var s: Scan;
+    let dx = dpdx(p);
+    let dy = dpdy(p);
+    let b = n * n;
+    let w4 = b * b;
+    let w = w4 / max(dot(w4, vec3<f32>(1.0)), 1e-5);
+    var a = vec4<f32>(0.0);
+    var bump = vec3<f32>(0.0);
+    if (w.x > 0.002) {
+        a += w.x * textureSampleGrad(scans, tile, p.zy, layer, dx.zy, dy.zy);
+        let m = textureSampleGrad(scans, tile, p.zy, layer + 1, dx.zy, dy.zy);
+        bump += w.x * vec3<f32>(0.0, 0.5 - m.y, m.x - 0.5) * sign(n.x);
+    }
+    if (w.y > 0.002) {
+        a += w.y * textureSampleGrad(scans, tile, p.xz, layer, dx.xz, dy.xz);
+        let m = textureSampleGrad(scans, tile, p.xz, layer + 1, dx.xz, dy.xz);
+        bump += w.y * vec3<f32>(m.x - 0.5, 0.0, 0.5 - m.y);
+    }
+    if (w.z > 0.002) {
+        a += w.z * textureSampleGrad(scans, tile, p.xy, layer, dx.xy, dy.xy);
+        let m = textureSampleGrad(scans, tile, p.xy, layer + 1, dx.xy, dy.xy);
+        bump += w.z * vec3<f32>(m.x - 0.5, 0.5 - m.y, 0.0) * sign(n.z);
+    }
+    s.albedo = pow(a.rgb, vec3<f32>(2.2));
+    s.rough = a.a;
+    s.bump = bump * 2.0;
+    s.lum = dot(a.rgb, vec3<f32>(0.26, 0.63, 0.11));
+    return s;
+}
+
+// A scan mapped by the surface's own uv (bark: u around, v metres along).
+fn scan_uv(layer: i32, uv: vec2<f32>, t: vec3<f32>, bt: vec3<f32>) -> Scan {
+    var s: Scan;
+    let a = textureSample(scans, tile, uv, layer);
+    let m = textureSample(scans, tile, uv, layer + 1).xy - 0.5;
+    s.albedo = pow(a.rgb, vec3<f32>(2.2));
+    s.rough = a.a;
+    s.bump = (t * m.x - bt * m.y) * 2.0;
+    s.lum = dot(a.rgb, vec3<f32>(0.26, 0.63, 0.11));
+    return s;
+}
 
 @group(2) @binding(0) var shadow_tex: texture_depth_2d_array;
 @group(2) @binding(1) var shadow_cmp: sampler_comparison;
@@ -331,6 +387,13 @@ fn bark_pattern(p: u32, uv: vec2<f32>, h: f32) -> vec3<f32> {
             let crack = smoothstep(0.42, 0.5, abs(fract(c * 3.0) - 0.5) * 2.0);
             return vec3<f32>(0.7 + 0.4 * c - crack * 0.4, crack * 0.6, crack * 0.3);
         }
+        case 4u: { // fibrous (redwood): long soft ridges, stringy, deep red-brown
+            let w = vnoise(vec2<f32>(uv.x * 4.0, uv.y * 0.35)) * 1.2;
+            let ridge = abs(sin((uv.x * 24.0 + w) * PI));
+            let fib = vnoise(vec2<f32>(uv.x * 90.0, uv.y * 1.5));
+            let fur = smoothstep(0.1, 0.8, ridge) * (0.8 + 0.2 * fib);
+            return vec3<f32>(0.55 + 0.6 * fur, (fur - 0.5) * 1.6, 0.0);
+        }
         default: { // furrowed (oak, maple): vertical ridges that wander and split
             let w = vnoise(vec2<f32>(uv.x * 5.0, uv.y * 1.2)) * 1.6 + vnoise(vec2<f32>(uv.x * 11.0, uv.y * 3.0)) * 0.5;
             let ridge = abs(sin((uv.x * 13.0 + w) * PI));
@@ -346,13 +409,20 @@ fn fs_bark(in: BarkVary) -> MainOut {
     if (dither_out(in.clip, in.info.y)) {
         discard;
     }
-    let pat = bark_pattern(u32(in.info.x), in.uv, in.h_local);
+    let kind = u32(in.info.x);
+    let pat = bark_pattern(kind, in.uv, in.h_local);
     var n = normalize(in.normal);
     // bend the normal around the trunk by the relief
     let up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(n.y) > 0.9);
     let tang = normalize(cross(up, n));
-    n = normalize(n + tang * pat.y * 0.5);
-    var albedo = in.col_ao.rgb * pat.x;
+    let along = cross(n, tang);
+    // measured bark: the scan carries the fine relief and colour noise,
+    // the species pattern the large-scale character (ridges, plates, birch)
+    let bk = scan_uv(2, vec2<f32>(in.uv.x * 2.0, in.uv.y * 0.8), tang, along);
+    let scan_w = select(1.0, 0.35, kind == 2u || kind == 1u);
+    n = normalize(n + tang * pat.y * 0.35 + bk.bump * 1.2 * scan_w);
+    let detail = mix(vec3<f32>(1.0), bk.albedo / vec3<f32>(0.053, 0.034, 0.021), scan_w * 0.75);
+    var albedo = in.col_ao.rgb * pat.x * clamp(detail, vec3<f32>(0.25), vec3<f32>(2.2));
     // moss on the lower trunk, more where it is damp; logs get mossy as they rot
     let moss_amt = clamp((1.0 - in.h_local / 2.5) * 0.4 + in.info.z * 0.8 + wetness() * 0.15, 0.0, 1.0) * smoothstep(0.3, 0.7, vnoise(in.wp.xz * 3.0 + in.wp.y * 2.0));
     albedo = mix(albedo, vec3<f32>(0.10, 0.16, 0.04), moss_amt * select(0.6, 1.0, in.info.w > 1.5));
@@ -599,6 +669,203 @@ fn terrain_vertex(vi: u32) -> TerrVary {
     return o;
 }
 
+// ---------------------------------------------------------------------
+// Near ground: nothing is flat. A finer grid around the camera carries
+// hummocks, clods and banks on top of the 4 m heightfield, fading to zero
+// at its edge where it meets the coarse mesh exactly.
+const DETAIL_N: u32 = 192u;      // quads per side
+const DETAIL_HALF: f32 = 32.0;   // metres
+
+fn detail_center() -> vec2<f32> {
+    let cell = frame.terrain.z;
+    return floor(frame.cam_pos.xz / cell + 0.5) * cell;
+}
+
+// Height of the coarse mesh at a point, with its own triangle split.
+fn base_height(x: f32, z: f32) -> f32 {
+    let cell = frame.terrain.z;
+    let half = frame.terrain.x * 0.5;
+    let g = vec2<f32>(x + half, z + half) / cell;
+    let gi = vec2<i32>(floor(g));
+    let f = g - floor(g);
+    let h00 = terr_h(gi);
+    let h10 = terr_h(gi + vec2<i32>(1, 0));
+    let h01 = terr_h(gi + vec2<i32>(0, 1));
+    let h11 = terr_h(gi + vec2<i32>(1, 1));
+    if (f.x + f.y <= 1.0) {
+        return h00 + f.x * (h10 - h00) + f.y * (h01 - h00);
+    }
+    return h11 + (1.0 - f.x) * (h01 - h11) + (1.0 - f.y) * (h10 - h11);
+}
+
+// Relief above the coarse ground, >= 0 so the coarse mesh never covers it.
+fn relief(p: vec2<f32>) -> f32 {
+    let c = detail_center();
+    let e = max(abs(p.x - c.x), abs(p.y - c.y));
+    let fade = 1.0 - smoothstep(DETAIL_HALF * 0.7, DETAIL_HALF - 0.5, e);
+    // banks and hummocks, then root-like ridges, clods and crumbs
+    let big = fbm2(p * 0.16 + 3.7, 3) * 1.75;
+    let banks = smoothstep(0.4, 0.9, big) * 0.6;
+    let mid = vnoise(p * 0.75 + 11.0);
+    let rq = p * 0.45 + vec2<f32>(vnoise(p * 0.3) * 2.0, vnoise(p * 0.3 + 9.0) * 2.0);
+    let ridge = pow(1.0 - abs(vnoise(rq) * 2.0 - 1.0), 8.0) * 0.14;
+    let small = vnoise(p * 2.6 + 5.0);
+    let r = banks + mid * mid * 0.22 + ridge + small * 0.04;
+    return r * fade;
+}
+
+fn detail_vertex(vi: u32) -> TerrVary {
+    var o: TerrVary;
+    let quad = vi / 6u;
+    let k = vi % 6u;
+    var cu = array<vec2<u32>, 6>(vec2<u32>(0u, 0u), vec2<u32>(0u, 1u), vec2<u32>(1u, 0u), vec2<u32>(1u, 0u), vec2<u32>(0u, 1u), vec2<u32>(1u, 1u));
+    let g = vec2<u32>(quad % DETAIL_N, quad / DETAIL_N) + cu[k];
+    let step = DETAIL_HALF * 2.0 / f32(DETAIL_N);
+    let p = detail_center() - DETAIL_HALF + vec2<f32>(g) * step;
+    let h = base_height(p.x, p.y) + relief(p);
+    let e = 0.2;
+    let hx = base_height(p.x + e, p.y) + relief(p + vec2<f32>(e, 0.0)) - base_height(p.x - e, p.y) - relief(p - vec2<f32>(e, 0.0));
+    let hz = base_height(p.x, p.y + e) + relief(p + vec2<f32>(0.0, e)) - base_height(p.x, p.y - e) - relief(p - vec2<f32>(0.0, e));
+    o.normal = normalize(vec3<f32>(-hx, 2.0 * e, -hz));
+    // hollows: the coarse ring test plus dips between hummocks
+    var ring = 0.0;
+    for (var j = 0; j < 8; j++) {
+        let ang = f32(j) * 0.785;
+        ring += base_height(p.x + cos(ang) * 12.0, p.y + sin(ang) * 12.0);
+    }
+    o.hollow = ring / 8.0 - base_height(p.x, p.y) - relief(p) * 0.6;
+    o.wp = vec3<f32>(p.x, h, p.y);
+    o.clip = frame.view_proj * vec4<f32>(o.wp, 1.0);
+    return o;
+}
+
+@vertex
+fn vs_terrain_detail(@builtin(vertex_index) vi: u32) -> TerrVary {
+    return detail_vertex(vi);
+}
+
+@vertex
+fn vs_terrain_detail_shadow(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
+    return detail_vertex(vi).clip;
+}
+
+// ---------------------------------------------------------------------
+// Ground cover near the camera: grass tufts and ferns, stateless clumps on
+// a world-aligned grid over the detail ground (like Threadline's cover).
+const COVER_G: u32 = 128u;          // cells per side over the detail patch
+const COVER_VERTS: u32 = 84u;      // 7 cards x 2 segments x 6
+
+fn cover_vertex(vi: u32, ii: u32) -> LeafVary {
+    var o: LeafVary;
+    o.clip = degenerate();
+    let step = DETAIL_HALF * 2.0 / f32(COVER_G);
+    let ctr = detail_center();
+    let cell = vec2<f32>(f32(ii % COVER_G), f32(ii / COVER_G));
+    let key = floor((ctr - DETAIL_HALF) / step + 0.5) + cell;
+    let r = vec3<f32>(cell_hash(key, 1u), cell_hash(key, 2u), cell_hash(key, 3u));
+    let p = (key + 0.5 + (r.xy - 0.5) * 0.9) * step;
+    let dist = distance(p, frame.cam_pos.xz);
+    let fade = 1.0 - smoothstep(DETAIL_HALF * 0.55, DETAIL_HALF * 0.8, dist);
+    if (fade <= 0.0) {
+        return o;
+    }
+    let canopy = canopy_at(vec3<f32>(p.x, 0.0, p.y));
+    let patchy = fbm2(p * 0.09 + 2.0, 3) * 1.75;
+    let ph = frame.season.x;
+    let snow = frame.season.w;
+    // what grows here: ferns in shaded damp patches, grass in the open
+    let fern_p = smoothstep(0.45, 0.85, patchy + canopy * 0.35) * 0.85 * (1.0 - snow * 0.9);
+    let grass_p = (1.0 - smoothstep(0.25, 0.7, canopy)) * 0.95 + 0.12;
+    let pick = r.z;
+    var kind = 0u; // 0 none, 1 fern, 2 grass
+    if (pick < fern_p) {
+        kind = 1u;
+    } else if (cell_hash(key, 4u) < grass_p * (1.0 - snow * 0.7)) {
+        kind = 2u;
+    }
+    if (kind == 0u) {
+        return o;
+    }
+    // ferns: 7 fronds of 2 segments; grass: 14 single blades
+    let corner = vi % 6u;
+    var card = vi / 12u;
+    var seg = (vi / 6u) % 2u;
+    if (kind == 2u) {
+        card = vi / 6u;
+        seg = 0u;
+    }
+    let nc = select(14u, 7u, kind == 1u);
+    if (card >= nc) {
+        return o;
+    }
+    let h = base_height(p.x, p.y) + relief(p);
+    let cr = vec3<f32>(cell_hash(key, 10u + card), cell_hash(key, 40u + card), cell_hash(key, 70u + card));
+    let yaw = (f32(card) + cr.x * 0.7) / f32(nc) * 6.2832 + r.x * 6.2832;
+    let out_d = vec3<f32>(cos(yaw), 0.0, sin(yaw));
+    var cu = array<vec2<f32>, 6>(vec2<f32>(-1.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(-1.0, 1.0), vec2<f32>(1.0, 0.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0));
+    let c = cu[corner];
+    let tm = frame.cam_pos.w;
+    let sway = sin(tm * 1.7 + r.x * 30.0 + f32(card)) * frame.wind.z * 0.06;
+    var wp: vec3<f32>;
+    var dir: vec3<f32>;
+    var width: f32;
+    var shape: u32;
+    var col: vec3<f32>;
+    if (kind == 1u) {
+        // an arching frond: rises, then droops; two segments
+        let len = mix(0.7, 1.35, cr.y) * mix(0.7, 1.25, r.y) * fade;
+        let rise = mix(0.9, 1.25, cr.z);
+        let d0 = normalize(out_d * 0.55 + vec3<f32>(0.0, rise, 0.0));
+        let d1 = normalize(out_d + vec3<f32>(0.0, -0.25, 0.0));
+        let base = vec3<f32>(p.x, h - 0.03, p.y) + out_d * 0.04;
+        let mid = base + d0 * len * 0.5;
+        let v = (f32(seg) + c.y) * 0.5;
+        let a = select(base, mid, seg == 1u);
+        let dseg = select(d0, d1, seg == 1u);
+        dir = dseg;
+        wp = a + dseg * (len * 0.5 * c.y) + vec3<f32>(sway * v * v, 0.0, sway * 0.5 * v * v);
+        width = len * 0.26;
+        shape = 9u;
+        let green = mix(vec3<f32>(0.05, 0.11, 0.02), vec3<f32>(0.09, 0.15, 0.03), cr.y);
+        let bracken = mix(vec3<f32>(0.30, 0.14, 0.04), vec3<f32>(0.22, 0.12, 0.05), cr.z);
+        let autumn = smoothstep(0.6, 0.75, ph) * (1.0 - smoothstep(0.97, 1.0, ph));
+        col = mix(green, bracken, autumn);
+        o.uv = vec2<f32>(c.x, v);
+        o.col_ao = vec4<f32>(col, mix(0.35, 1.0, v));
+    } else {
+        // a grass blade leaning out of the tuft
+        let len = mix(0.18, 0.55, cr.y * cr.y) * mix(0.6, 1.2, r.y) * fade;
+        let lean = mix(0.15, 0.7, cr.z);
+        dir = normalize(out_d * lean + vec3<f32>(0.0, 1.0, 0.0));
+        let base = vec3<f32>(p.x, h - 0.02, p.y) + out_d * 0.03 * cr.z;
+        let v = c.y;
+        wp = base + dir * len * v + (out_d * 0.12 * v * v + vec3<f32>(sway, 0.0, sway * 0.5) * v * v) * len;
+        width = 0.022;
+        shape = 8u;
+        let summer = mix(vec3<f32>(0.06, 0.10, 0.02), vec3<f32>(0.11, 0.13, 0.035), cr.x);
+        let straw = mix(vec3<f32>(0.32, 0.27, 0.13), vec3<f32>(0.22, 0.19, 0.09), cr.x);
+        let autumn = smoothstep(0.55, 0.75, ph) * (1.0 - smoothstep(0.97, 1.0, ph)) + snow;
+        let spring = clamp(1.0 - ph / 0.16, 0.0, 1.0);
+        col = mix(summer, straw, clamp(autumn * mix(0.5, 1.0, cr.y), 0.0, 1.0));
+        col = mix(col, vec3<f32>(0.12, 0.17, 0.04), spring * 0.5);
+        o.uv = vec2<f32>(c.x, v);
+        o.col_ao = vec4<f32>(col, mix(0.3, 1.0, v));
+    }
+    let side = normalize(cross(dir, vec3<f32>(0.0, 1.0, 0.0)) + vec3<f32>(1e-4, 0.0, 0.0));
+    wp += side * (c.x * width * 0.5);
+    o.wp = wp;
+    o.clip = frame.view_proj * vec4<f32>(wp, 1.0);
+    o.normal = normalize(cross(side, dir) + vec3<f32>(0.0, 0.35, 0.0));
+    o.side = side;
+    o.info = vec4<f32>(f32(shape), 1.0, 1.0, 0.0);
+    return o;
+}
+
+@vertex
+fn vs_cover(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> LeafVary {
+    return cover_vertex(vi, ii);
+}
+
 fn ripples(p: vec2<f32>, t: f32) -> vec2<f32> {
     var g = vec2<f32>(0.0);
     let q = p * 3.0;
@@ -620,6 +887,20 @@ fn ripples(p: vec2<f32>, t: f32) -> vec2<f32> {
 
 @fragment
 fn fs_terrain(in: TerrVary) -> MainOut {
+    return terrain_shade(in);
+}
+
+@fragment
+fn fs_terrain_coarse(in: TerrVary) -> MainOut {
+    // the detail grid owns the ground near the camera
+    let d = abs(in.wp.xz - detail_center());
+    if (max(d.x, d.y) < DETAIL_HALF * 0.7) {
+        discard;
+    }
+    return terrain_shade(in);
+}
+
+fn terrain_shade(in: TerrVary) -> MainOut {
     var o: MainOut;
     let wp = in.wp;
     var n = normalize(in.normal);
@@ -630,35 +911,47 @@ fn fs_terrain(in: TerrVary) -> MainOut {
     let d1 = fbm2(wp.xz * 0.35, 4);
     let d2 = vnoise(wp.xz * 3.0);
     let d3 = vnoise(wp.xz * 11.0);
-    // forest floor: old leaf litter, needles, soil, moss
-    var floor_c = mix(vec3<f32>(0.075, 0.05, 0.03), vec3<f32>(0.16, 0.10, 0.05), d2 * 0.7 + d3 * 0.3);
-    let moss = smoothstep(0.55, 0.75, d1) * (0.3 + wetness() * 0.3);
-    floor_c = mix(floor_c, vec3<f32>(0.06, 0.10, 0.025), moss);
-    // fresh autumn leaves on the ground
-    let litter = frame.terrain.w * smoothstep(0.35, 0.65, d3 * 0.6 + d2 * 0.4 + canopy * 0.3);
+    // measured surfaces: forest soil, leaf litter, rock face
+    let soil = scan_tri(0, wp * 0.62 + vec3<f32>(0.0, 0.0, 0.31), n);
+    let mud = scan_tri(6, wp * 0.55 + vec3<f32>(0.4, 0.0, 0.0), n);
+    let rk = scan_tri(4, wp * 0.45, n);
+    // litter collects under the canopy and in hollows; height-blend by the
+    // scans themselves so the boundary follows leaves and clods, not a blur
+    let litter_w = clamp(canopy * 0.9 + in.hollow * 2.0 + (d1 - 0.5) * 0.6, 0.0, 1.0);
+    let lt = smoothstep(-0.08, 0.08, (litter_w - 0.5) + (mud.lum - soil.lum) * 0.8);
+    var floor_c = mix(soil.albedo * 0.42, mud.albedo, lt);
+    var bump = mix(soil.bump, mud.bump, lt);
+    var rough = mix(soil.rough, mud.rough, lt);
+    let moss = smoothstep(0.58, 0.78, d1 + (soil.lum - 0.3) * 0.6) * (0.3 + wetness() * 0.3) * (1.0 - lt);
+    floor_c = mix(floor_c, vec3<f32>(0.05, 0.085, 0.02) * (0.6 + soil.lum * 1.6), moss);
+    // fresh autumn leaves on top of the old litter
+    let litter = frame.terrain.w * smoothstep(0.35, 0.65, d3 * 0.6 + d2 * 0.4 + canopy * 0.3 + (mud.lum - 0.3));
     let lcol = mix(vec3<f32>(0.42, 0.16, 0.03), vec3<f32>(0.5, 0.36, 0.06), hash21(floor(wp.xz * 9.0)));
-    floor_c = mix(floor_c, lcol, litter * 0.8);
-    // meadow grass where the canopy opens, by season
+    floor_c = mix(floor_c, lcol * (0.6 + mud.lum * 1.5), litter * 0.8);
+    // meadow grass where the canopy opens, by season, over the soil scan
     let grass_summer = mix(vec3<f32>(0.045, 0.075, 0.018), vec3<f32>(0.09, 0.105, 0.03), d2 * 0.7 + d1 * 0.3);
     let grass_autumn = vec3<f32>(0.16, 0.13, 0.06);
     let autumn = smoothstep(0.45, 0.62, ph) * (1.0 - smoothstep(0.95, 1.0, ph));
-    let grass = mix(grass_summer, grass_autumn, autumn);
-    var albedo = mix(grass, floor_c, smoothstep(0.15, 0.55, canopy + (d1 - 0.5) * 0.3));
-    // rock on steep ground
-    let rock = smoothstep(0.32, 0.5, slope + (d1 - 0.5) * 0.2);
-    albedo = mix(albedo, vec3<f32>(0.24, 0.23, 0.21) * (0.7 + 0.5 * d2), rock);
+    let grass = mix(grass_summer, grass_autumn, autumn) * (0.55 + soil.lum * 1.6);
+    let open_w = smoothstep(0.15, 0.55, canopy + (d1 - 0.5) * 0.3 + (soil.lum - 0.3) * 0.4);
+    var albedo = mix(grass, floor_c, open_w);
+    // rock where the ground is steep
+    let rock = smoothstep(-0.06, 0.06, slope - 0.4 + (d1 - 0.5) * 0.2 + (rk.lum - 0.3) * 0.5);
+    let rmoss = smoothstep(0.55, 0.9, n.y + (rk.lum - 0.3)) * 0.6;
+    let rock_c = mix(rk.albedo, vec3<f32>(0.07, 0.10, 0.035) * (0.7 + rk.lum), rmoss);
+    albedo = mix(albedo, rock_c, rock);
+    bump = mix(bump, rk.bump * 1.3, rock);
+    rough = mix(rough, rk.rough, rock);
     // wet ground darkens
     let wet = wetness();
     albedo *= mix(1.0, 0.55, wet * (1.0 - rock * 0.4));
     // puddles in hollows
     let pud = frame.weather.z * smoothstep(0.02, 0.22, in.hollow + (d1 - 0.5) * 0.35) * (1.0 - rock) * (1.0 - frame.season.w);
     // snow
-    let snow = frame.season.w * smoothstep(0.55, 0.85, n.y + (d2 - 0.5) * 0.2) * (1.0 - canopy * 0.35);
-    // bump
-    let bump = vec3<f32>(vnoise(wp.xz * 5.0 + 1.3) - 0.5, 0.0, vnoise(wp.xz * 5.0 + 7.1) - 0.5) * 0.35 * (1.0 - pud) * (1.0 - snow);
-    n = normalize(n + bump);
-    var spec_amt = mix(0.02, 0.25, wet);
-    var rough = mix(0.8, 0.35, wet);
+    let snow = frame.season.w * smoothstep(0.55, 0.85, n.y + (d2 - 0.5) * 0.2 + (soil.lum - 0.3) * 0.5) * (1.0 - canopy * 0.35);
+    n = normalize(n + bump * (1.0 - pud) * (1.0 - snow * 0.8));
+    var spec_amt = mix(0.03, 0.25, wet);
+    rough = mix(clamp(rough, 0.45, 0.95), 0.3, wet);
     if (pud > 0.5) {
         let rp = ripples(wp.xz, frame.cam_pos.w) * frame.weather.x;
         n = normalize(vec3<f32>(rp.x * 0.15, 1.0, rp.y * 0.15));
