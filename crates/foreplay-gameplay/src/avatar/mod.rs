@@ -228,6 +228,10 @@ pub struct Avatar {
     pub health: f32,
     /// 0..1 sprint / climb stamina.
     pub stamina: f32,
+    /// Stamina regen and sprint drain come from outside (Oxide survival
+    /// vitals, `oxide_body.rs`); the rig then only spends its action costs
+    /// (jump, slide, climb, wall boost, hang).
+    pub stamina_external: bool,
     /// Seconds of air left underwater.
     pub breath: f32,
     pub grounded: bool,
@@ -282,6 +286,7 @@ impl Avatar {
             tuning,
             health: 100.0,
             stamina: 1.0,
+            stamina_external: false,
             breath: tuning.breath_max,
             grounded: true,
             board: None,
@@ -327,6 +332,14 @@ impl Avatar {
     #[must_use]
     pub fn peak_height(&self) -> f32 {
         self.peak_y
+    }
+
+    /// Continuous stamina change (sprint drain < 0, regen > 0), skipped when
+    /// an outside survival model owns the meter.
+    pub(crate) fn stamina_over_time(&mut self, rate: f32, dt: f32) {
+        if !self.stamina_external {
+            self.stamina = (self.stamina + rate * dt).clamp(0.0, 1.0);
+        }
     }
 
     pub(crate) fn set_mode(&mut self, m: AvatarMode) {

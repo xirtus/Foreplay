@@ -35,6 +35,7 @@ pub mod crowd;
 pub mod flora;
 pub mod ragdoll;
 pub mod traverse;
+pub mod survival;
 
 use crate::mesh::Mesh;
 use crate::render::View;

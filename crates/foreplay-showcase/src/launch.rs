@@ -208,6 +208,10 @@ pub fn island_game(scene: Arc<Scene>, o: &LaunchOptions) -> PluginGate<IslandGam
     let mut g = IslandGame::new(scene, &o.spawn);
     let gate = PluginGate::new((), o.plugins.as_deref());
     g.combat_enabled = gate.enabled("combat");
+    // Oxide survival vitals: on unless the project's plugin list leaves Oxide out
+    if o.plugins.as_deref().is_none_or(|l| l.iter().any(|p| p == "oxide-mst" || p == "hyper-survival")) {
+        g.enable_survival();
+    }
     PluginGate { inner: g, on: gate.on }
 }
 

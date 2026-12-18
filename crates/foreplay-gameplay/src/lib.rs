@@ -8,6 +8,10 @@ use bevy_math::{Quat, Vec2, Vec3};
 
 pub mod avatar;
 pub mod math;
+#[cfg(feature = "neptune")]
+pub mod neptune_water;
+#[cfg(feature = "oxide")]
+pub mod oxide_body;
 pub mod surf;
 pub mod surface;
 pub mod testworld;

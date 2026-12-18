@@ -3,21 +3,31 @@
   "name": "Oxide (standalone Hyper MST)",
   "category": "gameplay",
   "summary": "Standalone pure-Rust Hyper Multiplayer Survival framework: 331 items, 177 recipes, buildables, crops, fishing, status effects, authoritative multiplayer with replication.",
-  "status": "external",
-  "crate": "",
-  "paths": [],
-  "entry": [
-    "MstWorld"
+  "status": "shipping",
+  "crate": "foreplay-gameplay",
+  "paths": [
+    "crates/foreplay-gameplay/src/oxide_body.rs",
+    "crates/foreplay-showcase/src/play/survival.rs"
   ],
-  "used_by": [],
-  "controls": {},
+  "entry": [
+    "OxideBody",
+    "Survival"
+  ],
+  "used_by": [
+    "crates/foreplay-showcase/src/play/game.rs",
+    "crates/foreplay-showcase/src/launch.rs"
+  ],
+  "controls": {
+    "Ctrl or C in water": "kneel and drink"
+  },
   "depends": [],
   "tags": [
-    "survival",
-    "net"
+    "net",
+    "sandbox",
+    "survival"
   ],
   "license": "MPL-2.0",
   "docs": [],
   "repo": "https://github.com/xirtus/oxide",
-  "notes": "Lives in its own repo (Mac: ~/Projects/deluxeSoftware/oxide). foreplay-sim carries the integrated copy."
+  "notes": "Standalone repo xirtus/oxide, pinned in the workspace Cargo.toml (tag v0.1.0; bump together, issue #6). In every sandbox game Oxide's PlayerVitals drive the hero: sprint drain/regen, jump and action costs, food, water, energy, wet, status effects, MST fall damage (OxideBody), with combat HP and stamina mirrored (Survival). Leave `oxide-mst` out of a project's plugins to switch it off. Next: inventory, crafting and building from MstWorld."
 }

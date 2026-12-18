@@ -414,9 +414,9 @@ impl Avatar {
             self.vel.z += dv.y;
             self.last_accel = dv / dt;
             if sprinting {
-                self.stamina = (self.stamina - 0.11 * dt).max(0.0);
+                self.stamina_over_time(-0.11, dt);
             } else {
-                self.stamina = (self.stamina + STAMINA_REGEN * dt).min(1.0);
+                self.stamina_over_time(STAMINA_REGEN, dt);
             }
             let m = if crouching {
                 AvatarMode::Crouch

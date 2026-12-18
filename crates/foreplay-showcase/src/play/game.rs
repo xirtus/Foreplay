@@ -335,6 +335,8 @@ pub struct IslandGame {
     pub combat: Combat,
     /// Weapons and enemies on (the `combat` plugin; projects can leave it out).
     pub combat_enabled: bool,
+    /// Oxide survival vitals (plugin `oxide-mst`): food, water, stamina, health.
+    pub survival: Option<super::survival::Survival>,
     pub causal: CausalFields,
     prev_anim: AnimState,
     anim: AnimState,
@@ -439,6 +441,13 @@ impl IslandGame {
     }
 
     /// Start at a named spawn (see [`SPAWNS`]); unknown names fall back to the plaza.
+    /// Switch on the Oxide survival layer (plugin `oxide-mst`).
+    pub fn enable_survival(&mut self) {
+        if self.survival.is_none() {
+            self.survival = super::survival::Survival::new(&self.combat);
+        }
+    }
+
     pub fn new(scene: Arc<Scene>, spawn: &str) -> Self {
         IslandWorld::register_props(&scene.content.instanced);
         let base = match spawn {
@@ -656,6 +665,7 @@ impl IslandGame {
             rpg,
             combat,
             combat_enabled: true,
+            survival: None,
             causal,
             prev_anim: anim,
             anim,
@@ -899,7 +909,10 @@ impl IslandGame {
                 aim_pitch: self.cam_pitch,
             };
             let ai = self.traverse.pre_step(ai, &mut self.avatar, &world);
-            self.avatar.step_120hz(&ai, &world, t);
+            match &mut self.survival {
+                Some(s) => s.step(&mut self.avatar, &mut self.combat, &ai, &world, t),
+                None => self.avatar.step_120hz(&ai, &world, t),
+            }
             self.traverse.post_step(&mut self.avatar, &world, &ai);
             if self.phys_push != Vec3::ZERO {
                 // stagger steps: the body walks off the disturbance
@@ -1241,6 +1254,9 @@ impl IslandGame {
                 text: "E talk  F car  G wingsuit  J jetpack  X roll  B surf  K skate  1-6 weapons  Q melee  Tab bag  V view".into(),
             },
         ];
+        if let Some(s) = &self.survival {
+            texts.push(HudText { pos: Vec2::new(0.025, 0.225), size_px: 14.0, rgba: dim, text: s.hud_line() });
+        }
         if let Some((msg, until)) = &self.toast {
             if self.sim_t < *until {
                 texts.push(HudText { pos: Vec2::new(0.32, 0.16), size_px: 20.0, rgba: [1.0, 0.92, 0.7, 0.95], text: msg.clone() });
