@@ -256,13 +256,17 @@ fn cloud_fbm(p0: vec2f, oct: i32) -> f32 {
 fn cloud_shape(q: vec2f, oct: i32) -> vec2f {
     let base_fbm = cloud_fbm(q, oct);
     let cell = cloud_worley(q * 1.75 + vec2f(2.4, -1.8));
-    let wisp = cloud_worley(q * 4.1 - vec2f(7.1, 3.3));
+    var wisp = cloud_worley(q * 4.1 - vec2f(7.1, 3.3));
+    if (oct >= 4) {
+        // cauliflower billows on the edges of near clouds
+        wisp = wisp * 0.65 + cloud_worley(q * 9.7 + vec2f(1.3, 5.9)) * 0.35;
+    }
     return vec2f(clamp(mix(base_fbm, base_fbm * 0.68 + cell * 0.42, 0.58), 0.0, 1.0), wisp);
 }
 fn cloud_remap(sh: vec2f, threshold: f32) -> f32 {
     let raw = clamp((sh.x - threshold) / max(0.08, 1.0 - threshold), 0.0, 1.0);
-    let eroded = clamp(raw - (1.0 - sh.y) * 0.24 * (1.0 - raw), 0.0, 1.0);
-    return smoothstep(0.0, 0.85, eroded);
+    let eroded = clamp(raw - (1.0 - sh.y) * 0.3 * (1.0 - raw), 0.0, 1.0);
+    return smoothstep(0.0, 0.55, eroded);
 }
 fn cloud_threshold(coverage: f32) -> f32 {
     return mix(0.64, 0.22, coverage);
@@ -278,6 +282,51 @@ fn cloud_q(xz: vec2f) -> vec2f {
 fn cloud_cover() -> f32 {
     return clamp(g.params.z + g.atmo.z, 0.05, 0.96);
 }
+// Synoptic weather map (~9 km features, drifting with the wind): x = how
+// cloudy this part of the sky is (cumulus fields vs clear gaps), y = how tall
+// and large the cells grow there.
+fn cloud_weather(xz: vec2f) -> vec2f {
+    let w = (xz + vec2f(8.0, 3.0) * g.cam_pos.w) * 0.000105 + vec2f(1.7, 4.2);
+    let a = fbm2(w, 3) / 0.875;
+    let b = vnoise(w * 1.7 + vec2f(5.1, 2.3));
+    return vec2f(a, b);
+}
+// Local coverage: the global cover modulated by the weather map.
+fn cloud_cover_at(wm: vec2f) -> f32 {
+    return clamp(cloud_cover() + (wm.x - 0.45) * 1.25, 0.0, 0.95);
+}
+// Broad cumulus cells (~2 km). Sizes still vary: where the weather map
+// thins the cover only the peaks of the field poke through as small puffs,
+// where it thickens they merge into big clouds. (A position-dependent scale
+// here would shear the field into streaks.)
+fn cloud_q_scaled(xz: vec2f, wm: vec2f) -> vec2f {
+    return cloud_q(xz) * 0.64;
+}
+// Cirrus: thin wind-combed ice veils ~8 km up (2D, cheap).
+const CIRRUS_ALT: f32 = 8200.0;
+fn cirrus(ro: vec3f, dir: vec3f) -> vec4f {
+    if (dir.y <= 0.0) { return vec4f(0.0); }
+    let t = shell_t(ro, dir.y, CIRRUS_ALT);
+    let p = (ro + dir * t).xz + vec2f(14.0, 4.0) * g.cam_pos.w;
+    // combed along the upper wind: stretch the noise across it
+    let a = 0.5;
+    let rot = mat2x2f(cos(a), sin(a), -sin(a), cos(a));
+    let q = rot * p * 0.00011;
+    let streak = fbm2(vec2f(q.x * 0.6, q.y * 2.2) + vec2f(2.0, 9.0), 4) / 0.94;
+    let veil = fbm2(q * 0.45 + vec2f(7.3, 1.1), 3) / 0.875;
+    let fibre = vnoise(vec2f(q.x * 1.5, q.y * 7.0) + streak * 2.0);
+    var d = smoothstep(0.58, 0.86, streak * 0.7 + veil * 0.45) * (0.7 + 0.3 * fibre);
+    d *= smoothstep(0.45, 0.75, veil);
+    // edge-on veils near the horizon thin out (and would alias into rays)
+    let fade = exp(-t * 0.00002) * smoothstep(0.04, 0.3, dir.y);
+    let alpha = clamp(d * 0.2 * fade, 0.0, 0.25);
+    if (alpha < 0.002) { return vec4f(0.0); }
+    let cos_t = dot(dir, sun_dir());
+    let lit = g.sun_color.rgb * sun_warmth() * (1.1 + hg(cos_t, 0.8) * 0.8) + vec3f(0.35, 0.45, 0.6);
+    let haze = smoothstep(0.25, 0.02, dir.y) * 0.6;
+    let c = mix(lit, sky_base(dir), haze);
+    return vec4f(c * alpha, alpha);
+}
 
 // Cumulus layer: returns rgb premultiplied + alpha.
 fn clouds(ro: vec3f, dir: vec3f) -> vec4f {
@@ -288,8 +337,9 @@ fn clouds(ro: vec3f, dir: vec3f) -> vec4f {
     // distance to a spherical shell CLOUD_BASE above sea level (curves to the horizon)
     let t = sqrt(EARTH_R * EARTH_R * y * y + 2.0 * EARTH_R * h + h * h) - EARTH_R * y;
     let p = ro + dir * t;
-    let q = cloud_q(p.xz);
-    let cov = cloud_cover();
+    let wm = cloud_weather(p.xz);
+    let q = cloud_q_scaled(p.xz, wm);
+    let cov = cloud_cover_at(wm);
     // fewer octaves far away (they would only alias)
     let oct = select(4, 3, t > 25000.0);
     let dens = cloud_density_q(q, cov, oct);
@@ -328,17 +378,31 @@ fn shell_t(ro: vec3f, y: f32, alt: f32) -> f32 {
 // Directly visible sky: the same cumulus field marched through a 750 m slab
 // so the clouds get rounded, self-shadowed tops and darker flat bases (the
 // 2D layer above stays for reflections and fog, where it is cheaper).
-const CLOUD_TOP: f32 = 750.0;
+const CLOUD_TOP: f32 = 720.0;
 fn clouds_volume(ro: vec3f, dir: vec3f, jitter: f32) -> vec4f {
     if (dir.y < 0.0 || ro.y > CLOUD_BASE) { return vec4f(0.0); }
+    // looking steeply up, the slab march would extrude the 2D field into
+    // streaks: blend to the flat-based layer there (bases seen from below)
+    let steep = smoothstep(0.22, 0.42, dir.y);
+    if (steep >= 1.0) { return clouds(ro, dir); }
+    let vol = clouds_volume_march(ro, dir, jitter);
+    if (steep <= 0.0) { return vol; }
+    return mix(vol, clouds(ro, dir), steep);
+}
+fn clouds_volume_march(ro: vec3f, dir: vec3f, jitter: f32) -> vec4f {
     let y = dir.y;
     let t0 = shell_t(ro, y, CLOUD_BASE);
     if (t0 > 70000.0) { return clouds(ro, dir); }
-    let t1 = shell_t(ro, y, CLOUD_BASE + CLOUD_TOP);
+    let pm = ro + dir * t0;
+    let wm = cloud_weather(pm.xz);
+    // towering cells reach higher: the slab top follows the weather map
+    let top = CLOUD_TOP * mix(0.55, 1.45, wm.y * smoothstep(0.25, 0.75, wm.x));
+    let t1 = shell_t(ro, y, CLOUD_BASE + top);
     let s = sun_dir();
     let cos_t = dot(dir, s);
     let mu = max(cos_t, 0.0);
-    let cov = cloud_cover();
+    let cov = cloud_cover_at(wm);
+    if (cov < 0.03) { return vec4f(0.0); }
     let thr0 = cloud_threshold(cov);
     let key = g.sun_color.rgb * 1.85 * sun_warmth();
     let phase = mix(hg(cos_t, 0.72) * 0.48, hg(cos_t, -0.22) * 0.32, 0.32);
@@ -346,7 +410,7 @@ fn clouds_volume(ro: vec3f, dir: vec3f, jitter: f32) -> vec4f {
     let amb_top = mix(SKY_HAZE * 0.7, zenith + vec3f(0.30, 0.36, 0.42), 0.55) * 1.2;
     let amb_base = SKY_HAZE * vec3f(0.42, 0.45, 0.52);
     let sun_step = s.xz / max(s.y, 0.28);
-    let steps = 10;
+    let steps = 14;
     let dt = (t1 - t0) / f32(steps);
     var T = 1.0;
     var col = vec3f(0.0);
@@ -354,20 +418,23 @@ fn clouds_volume(ro: vec3f, dir: vec3f, jitter: f32) -> vec4f {
     for (var k = 0; k < steps; k++) {
         let hf = (f32(k) + jitter) / f32(steps);
         let p = ro + dir * (t0 + dt * (f32(k) + jitter));
-        let q = cloud_q(p.xz) + sun_step * hf * 0.05;
-        let sh = cloud_shape(q, oct);
+        // wind shear and a height-varying billow term, so the 2D shape field is
+        // not extruded into vertical walls (which streak when seen side-on)
+        let q = cloud_q_scaled(p.xz, wm) + sun_step * hf * 0.05 + vec2f(0.16, -0.09) * hf;
+        var sh = cloud_shape(q, oct);
+        sh.y = sh.y * (0.75 + 0.5 * vnoise3(vec3f(q * 6.5, hf * 3.2)));
         // the threshold rises with height: domed tops, slightly rounded base
-        let thr = thr0 + 0.34 * hf * hf + 0.10 * pow(1.0 - hf, 6.0);
+        let thr = thr0 + 0.52 * pow(hf, 1.5) + 0.10 * pow(1.0 - hf, 6.0) + (vnoise3(vec3f(q * 2.3, hf * 1.7 + 4.0)) - 0.5) * 0.08;
         let dens = cloud_remap(sh, thr);
         if (dens <= 0.001) { continue; }
         // optical depth toward the sun through the rest of the cloud
         let sh2 = cloud_shape(q + sun_step * 0.22, 3);
-        let od = cloud_remap(sh2, thr0 + 0.34 * min(hf + 0.25, 1.0) * min(hf + 0.25, 1.0)) * 1.4 + (1.0 - hf) * dens * 0.9;
+        let od = cloud_remap(sh2, thr0 + 0.52 * pow(min(hf + 0.25, 1.0), 1.5)) * 1.4 + (1.0 - hf) * dens * 0.9;
         let beer = exp(-od * 2.2);
         let powder = 1.0 - exp(-dens * 3.0) * 0.6;
         let silver = exp(-od * 1.1) * pow(mu, 6.0) * 0.9;
         let lit = key * (beer * powder * (0.8 + phase * 1.6) + silver) + mix(amb_base, amb_top, hf);
-        let sigma = dens * 0.0065;
+        let sigma = dens * 0.0105;
         let a = 1.0 - exp(-sigma * min(dt, 1200.0));
         col += T * a * lit;
         T *= 1.0 - a;
@@ -396,11 +463,14 @@ fn sky(dir: vec3f, with_sun: bool) -> vec3f {
         // the slab march resolves to fine, even grain instead of slices
         let clip = g.view_proj * vec4f(g.cam_pos.xyz + dir * 1000.0, 1.0);
         let px = (clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5) * g.screen.xy;
-        let jit = fract(52.9829189 * fract(dot(floor(px), vec2f(0.06711056, 0.00583715))));
+        // (white-noise jitter: the march resolves to fine grain, never hatching)
+        let jit = hash12(floor(px) + vec2f(fract(g.cam_pos.w * 7.13) * 97.0, 0.0));
         cl = clouds_volume(g.cam_pos.xyz, dir, jit);
     } else {
         cl = clouds(g.cam_pos.xyz, dir);
     }
+    let ci = cirrus(g.cam_pos.xyz, dir);
+    c = c * (1.0 - ci.a) + ci.rgb;
     c = c * (1.0 - cl.a) + cl.rgb;
     return c;
 }
@@ -506,8 +576,9 @@ fn shadow_at(p: vec3f, n: vec3f) -> f32 {
 fn cloud_shadow(p: vec3f) -> f32 {
     let s = sun_dir();
     let t = (CLOUD_BASE - p.y) / max(s.y, 0.05);
-    let q = cloud_q((p + s * t).xz);
-    let d = cloud_density_q(q, cloud_cover(), 3);
+    let xz = (p + s * t).xz;
+    let wm = cloud_weather(xz);
+    let d = cloud_density_q(cloud_q_scaled(xz, wm), cloud_cover_at(wm), 3);
     return 1.0 - 0.6 * d;
 }
 
