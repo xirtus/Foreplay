@@ -1928,8 +1928,10 @@ dependencies = [
  "foreplay-ir",
  "foreplay-platform",
  "image",
+ "neptune",
  "pollster",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "wgpu",
 ]
@@ -3046,6 +3048,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873"
 dependencies = [
  "jni-sys 0.3.1",
+]
+
+[[package]]
+name = "neptune"
+version = "0.2.0"
+source = "git+https://github.com/xirtus/neptune?tag=v0.2.0#a07e710d28d1b9799d4422d7e10feec6a1861792"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "pollster",
+ "serde",
+ "thiserror 2.0.21",
+ "wgpu",
 ]
 
 [[package]]

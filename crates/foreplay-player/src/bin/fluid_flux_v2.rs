@@ -1746,7 +1746,7 @@ fn filter_waterfall_crest_lips(
 
 /// Complete multiphase detached glassy nappe + 262k sparkling micro-droplet streak rig for `Preset::Waterfall`.
 struct WaterfallMultiphaseRig {
-    _lip_extractor: FluidLipExtractorGpu,
+    lip_extractor: FluidLipExtractorGpu,
     streaks: FluidWaterfallStreaksGpu,
     active_lips: Vec<GpuLipSegment>,
     flux_sum: f32,
@@ -1867,7 +1867,7 @@ impl WaterfallMultiphaseRig {
         );
 
         Some(Self {
-            _lip_extractor: lip_extractor,
+            lip_extractor,
             streaks,
             active_lips,
             flux_sum,
@@ -2361,7 +2361,10 @@ fn build_exact_flux_for_preset(
         }
 
         let mut solver = FluidFluxExactGpu::new(device, cfg, &ground_cm)
-            .expect("FluidFluxExactGpu 1024x256 Waterfall initialization");
+            .expect("FluidFluxExactGpu 1024x256 Waterfall initialization")
+            .with_domain_origin_xz([-39.07294921875 - 64.0, 115.16341796875 - 256.0])
+            .with_water_level_y(water_y)
+            .with_u_along_neg_z(true);
         solver.upload_height_state(queue, &init_rgba);
         solver.upload_velocity_state(queue, &init_rgba);
         solver.upload_wet_ping(queue, &init_wet);
@@ -7889,6 +7892,19 @@ fn capture_all_presets(
                     }
                 }
                 let mut m_enc = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("Motion Step") });
+                if let Some(ref rig) = wf_rig
+                    && !rig.active_lips.is_empty()
+                {
+                    flux_setup.solver.encode_lip_plunge_couple(
+                        &device,
+                        &queue,
+                        &mut m_enc,
+                        rig.lip_extractor.segments_buffer(),
+                        rig.active_lips.len() as u32,
+                        FIXED_SIM_DT,
+                        0.85,
+                    );
+                }
                 let wet_idx = if flux_setup.solver.wet_ping_is_current() { 0 } else { 1 };
                 {
                     let mut cp = m_enc.begin_compute_pass(&Default::default());
@@ -9246,6 +9262,19 @@ impl ApplicationHandler for InteractiveApp {
                     scene.flux.iters_per_frame_max,
                     self.audio_frame_id % 12 == 0,
                 );
+                if let Some(ref rig) = scene.wf_rig
+                    && !rig.active_lips.is_empty()
+                {
+                    scene.flux.solver.encode_lip_plunge_couple(
+                        device,
+                        queue,
+                        &mut enc,
+                        rig.lip_extractor.segments_buffer(),
+                        rig.active_lips.len() as u32,
+                        dt,
+                        0.85,
+                    );
+                }
                 scene.ripple_gpu.encode_step(queue, &mut enc);
                 let wet_idx = if scene.flux.solver.wet_ping_is_current() { 0 } else { 1 };
                 {

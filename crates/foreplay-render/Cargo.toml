@@ -11,6 +11,7 @@ foreplay-ir = { path = "../foreplay-ir" }
 foreplay-platform = { path = "../foreplay-platform" }
 bevy_math = { workspace = true }
 wgpu = { workspace = true }
+neptune = { workspace = true }
 egui = { workspace = true }
 egui-wgpu = { workspace = true }
 bytemuck = { workspace = true }
@@ -18,6 +19,7 @@ pollster = { workspace = true }
 image = { workspace = true }
 thiserror = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
 
 [dev-dependencies]
 foreplay-core = { path = "../foreplay-core" }
