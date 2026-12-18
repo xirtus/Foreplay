@@ -103,6 +103,86 @@ pub fn surfboard(tier: u8) -> Mesh {
     m
 }
 
+/// Our own street skateboard: 0.80 x 0.21 m popsicle deck with kicked nose
+/// and tail (dark grip on top, teal ply underneath with an orange stripe),
+/// two trucks and four urethane wheels. Origin at the deck centre, nose
+/// towards +Z, grip up (+Y); the wheels touch y = -0.10 (`DECK_RIDE_HEIGHT`).
+pub fn skateboard() -> Mesh {
+    let mut m = Mesh::new();
+    let grip = Paint::new(mat::FABRIC, [0.035, 0.035, 0.04]);
+    let ply = Paint::new(mat::GLOSS_PAINT, lin(0x1f8a8a).to_array());
+    let stripe = Paint::new(mat::GLOSS_PAINT, lin(0xf07a1e).to_array());
+    let edge = Paint::new(mat::WOOD_PLANK, [0.78, 0.62, 0.42]);
+    let metal = Paint::new(mat::METAL, [0.62, 0.63, 0.66]);
+    let wheel = Paint::new(mat::PLASTER, lin(0xf3ead2).to_array());
+    let (hl, hw, th) = (0.40f32, 0.105f32, 0.012f32);
+    // deck profile along z: flat between the bolts, kicked 0.06 m over the last 0.11 m
+    let nz = 24usize;
+    let nx = 8usize;
+    let kick = |z: f32| {
+        let e = (z.abs() - (hl - 0.11)).max(0.0) / 0.11;
+        0.055 * e * e
+    };
+    let half_w = |z: f32| {
+        let e = ((z.abs() - (hl - hw)) / hw).clamp(0.0, 1.0);
+        hw * (1.0 - e * e).max(0.0).sqrt().max(0.12)
+    };
+    for (top, paint, yoff, flip) in [(true, &grip, th * 0.5, false), (false, &ply, -th * 0.5, true)] {
+        let base = m.vertices.len() as u32;
+        for i in 0..=nz {
+            let z = -hl + 2.0 * hl * i as f32 / nz as f32;
+            let w = half_w(z);
+            for j in 0..=nx {
+                let x = -w + 2.0 * w * j as f32 / nx as f32;
+                let y = yoff + kick(z) - 0.004 * (1.0 - (x / hw).powi(2));
+                let n = if top { Vec3::Y } else { -Vec3::Y };
+                let p = if !top && (z.abs() < 0.035) { &stripe } else { paint };
+                m.vertex(Vec3::new(x, y, z), n, Vec2::new(x, z), p);
+            }
+        }
+        let row = nx as u32 + 1;
+        for i in 0..nz as u32 {
+            for j in 0..nx as u32 {
+                let a = base + i * row + j;
+                if flip {
+                    m.quad_idx(a, a + 1, a + row + 1, a + row);
+                } else {
+                    m.quad_idx(a, a + row, a + row + 1, a + 1);
+                }
+            }
+        }
+        let _ = top;
+    }
+    // rim (ply edge) around the outline
+    let ring: Vec<(f32, f32)> = (0..=nz).map(|i| -hl + 2.0 * hl * i as f32 / nz as f32).map(|z| (half_w(z), z)).collect();
+    for side in [-1.0f32, 1.0] {
+        for w in ring.windows(2) {
+            let (x0, z0) = (w[0].0 * side, w[0].1);
+            let (x1, z1) = (w[1].0 * side, w[1].1);
+            let p = [
+                Vec3::new(x0, -th * 0.5 + kick(z0), z0),
+                Vec3::new(x1, -th * 0.5 + kick(z1), z1),
+                Vec3::new(x1, th * 0.5 + kick(z1), z1),
+                Vec3::new(x0, th * 0.5 + kick(z0), z0),
+            ];
+            if side > 0.0 { m.quad_metric(p, &edge) } else { m.quad_metric([p[1], p[0], p[3], p[2]], &edge) }
+        }
+    }
+    // trucks + wheels
+    for z in [-0.215f32, 0.215] {
+        m.cuboid(Mat4::from_translation(Vec3::new(0.0, -th * 0.5 - 0.006, z)), Vec3::new(0.04, 0.006, 0.03), &metal);
+        m.cuboid(Mat4::from_translation(Vec3::new(0.0, -0.040, z)), Vec3::new(0.025, 0.022, 0.02), &metal);
+        // axle
+        m.cylinder(Mat4::from_translation(Vec3::new(-0.105, -0.073, z)) * Mat4::from_rotation_z(-std::f32::consts::FRAC_PI_2), 0.008, 0.008, 0.21, 6, false, &metal);
+        m.cuboid(Mat4::from_translation(Vec3::new(0.0, -0.067, z)), Vec3::new(0.065, 0.012, 0.014), &metal);
+        for x in [-1.0f32, 1.0] {
+            let xf = Mat4::from_translation(Vec3::new(x * 0.078 - 0.0165, -0.073, z)) * Mat4::from_rotation_z(-std::f32::consts::FRAC_PI_2);
+            m.cylinder(xf, 0.027, 0.027, 0.033, 12, true, &wheel);
+        }
+    }
+    m
+}
+
 /// Ram-air canopy (9 cells) with suspension lines converging on the risers,
 /// in character space (canopy ~5.6 m above the feet).
 pub fn parachute() -> Mesh {

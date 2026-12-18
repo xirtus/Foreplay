@@ -250,6 +250,21 @@ impl Avatar {
         self.set_mode(AvatarMode::Walk);
     }
 
+    /// Hand the body to a skateboard rig owned by the game (`Skate` / `Grind`
+    /// modes: this rig stands still and the game writes `pos` / `yaw` / `mode`).
+    pub fn enter_skate(&mut self) {
+        self.vel = Vec3::ZERO;
+        self.mantle = None;
+        self.board = None;
+        self.grounded = true;
+        self.set_mode(AvatarMode::Skate);
+    }
+
+    /// Mode change requested by an external rig (skateboard): `Skate` / `Grind`.
+    pub fn set_external_mode(&mut self, m: AvatarMode) {
+        self.set_mode(m);
+    }
+
     /// Hand control to a vehicle (the body is hidden / seated by the game).
     pub fn enter_vehicle(&mut self) {
         self.vel = Vec3::ZERO;
@@ -302,7 +317,7 @@ impl Avatar {
         let before = self.pos;
 
         match self.mode {
-            AvatarMode::Driving => {}
+            AvatarMode::Driving | AvatarMode::Skate | AvatarMode::Grind => {}
             AvatarMode::Wingsuit | AvatarMode::Parachute => self.step_flight(&inp, pressed, world, dt),
             AvatarMode::Swim | AvatarMode::Dive => self.step_swim(&inp, pressed, world, t, dt),
             AvatarMode::Paddle | AvatarMode::Surf => self.step_board(&inp, pressed, world, t, dt),
@@ -368,6 +383,7 @@ impl Avatar {
             aim_pitch: self.aim_pitch,
             action,
             action_id: 0,
+            board: None,
         }
     }
 

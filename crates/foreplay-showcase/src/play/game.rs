@@ -13,13 +13,15 @@ use crate::layout::Layout;
 use crate::mesh::{mat, Mesh, Paint};
 use crate::render::View;
 use crate::scene::Scene;
-use bevy_math::{Mat4, Quat, Vec2, Vec3};
+use bevy_math::{Mat4, Vec2, Vec3};
 use super::causal::{CausalFields, ImpulseKind};
 use super::combat::weapons::WeaponKind;
 use super::combat::Combat;
 use super::drive::Garage;
 use super::hero::{Held, Hero};
 use super::rpg::{Rpg, Unlock};
+use super::skate::{SkateControls, SkateEvent, SkateSession};
+use super::world::skate_spot;
 use foreplay_gameplay::avatar::{Avatar, AvatarEvent, AvatarInput};
 use foreplay_gameplay::vehicle::{VehicleEvent, VehicleInput};
 use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
@@ -31,8 +33,9 @@ pub const DT: f32 = 1.0 / 120.0;
 /// `lookout`, `falls` (plunge-pool shore), `lake`.
 pub const SPAWNS: [&str; 6] = ["plaza", "surf_beach", "harbor", "lookout", "falls", "lake"];
 /// Spawns that start an activity: `car` (beside a car), `skydive` (falling
-/// above the lookout), `surf` (paddling past the break).
-pub const ACTIVITY_SPAWNS: [&str; 3] = ["car", "skydive", "surf"];
+/// above the lookout), `surf` (paddling past the break), `skate` (board out,
+/// rolling into the plaza skate spot).
+pub const ACTIVITY_SPAWNS: [&str; 4] = ["car", "skydive", "surf", "skate"];
 
 /// Feet position and facing yaw (0 = -Z, positive turns toward +X) for a named spawn.
 pub fn spawn_point(lay: &Layout, name: &str) -> Option<(Vec3, f32)> {
@@ -250,6 +253,8 @@ fn mode_name(m: AvatarMode) -> &'static str {
         AvatarMode::Surf => "SURFING",
         AvatarMode::Wipeout => "WIPEOUT",
         AvatarMode::Driving => "DRIVING",
+        AvatarMode::Skate => "SKATING",
+        AvatarMode::Grind => "GRINDING",
     }
 }
 
@@ -262,6 +267,8 @@ pub struct IslandGame {
     pub garage: Garage,
     /// Car the player sits in.
     pub driving: Option<usize>,
+    /// The skateboard session while the board is out (K).
+    pub skate: Option<SkateSession>,
     pub rpg: Rpg,
     pub combat: Combat,
     pub causal: CausalFields,
@@ -299,6 +306,7 @@ impl IslandGame {
             "car" | "lineup" | "crash" => "harbor",
             "skydive" => "lookout",
             "surf" => "surf_beach",
+            "skate" => "plaza",
             s => s,
         };
         let (pos, mut yaw) = spawn_point(&scene.layout, base).or_else(|| spawn_point(&scene.layout, "plaza")).unwrap_or((Vec3::new(0.0, 30.0, 0.0), 0.0));
@@ -356,14 +364,32 @@ impl IslandGame {
                 // camera behind the rider, looking at the beach
                 yaw = (-sea.x).atan2(sea.z);
             }
+            // board out at the top of the plaza skate spot's run, rolling towards the kicker
+            "skate" => {
+                let spot = skate_spot(lay);
+                let p2 = Vec2::new(spot.center.x, spot.center.z) + spot.run * -10.5;
+                let p = Vec3::new(p2.x, world.height(p2.x, p2.y), p2.y);
+                let ayaw = spot.run.x.atan2(spot.run.y);
+                avatar.place(p, ayaw);
+                yaw = to_anim_yaw(ayaw);
+            }
             _ => {}
         }
-        let anim = avatar.anim();
+        let skate = (spawn == "skate").then(|| {
+            avatar.enter_skate();
+            let fwd = Vec3::new(avatar.yaw.sin(), 0.0, avatar.yaw.cos());
+            SkateSession::new(avatar.pos, avatar.yaw, fwd * 3.5, &skate_spot(lay))
+        });
+        let mut anim = avatar.anim();
+        if let Some(s) = &skate {
+            anim = s.anim(0.0);
+        }
         Self {
             avatar,
             hero: Hero::andreas(),
             garage,
             driving: None,
+            skate,
             rpg,
             combat,
             causal,
@@ -508,11 +534,70 @@ impl IslandGame {
             }
         }
 
+        // ---- skateboard: K drops the board under the feet / picks it up
+        let skate_edge = inp.skate && !self.prev_input.skate && !busy && self.driving.is_none();
+        if skate_edge {
+            if let Some(s) = self.skate.take() {
+                let f = s.feet();
+                let fwd = Vec3::new(s.rig.rider_yaw.sin(), 0.0, s.rig.rider_yaw.cos());
+                self.avatar.place(f, s.rig.rider_yaw);
+                self.avatar.vel = fwd * s.speed().min(4.0);
+                self.toast("Board picked up");
+            } else if matches!(self.avatar.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch) && self.avatar.grounded {
+                let spot = skate_spot(&scene.layout);
+                self.avatar.enter_skate();
+                self.skate = Some(SkateSession::new(self.avatar.pos, self.avatar.yaw, self.avatar.vel, &spot));
+                self.toast("Skating: W push  S brake  A/D carve  Space pop (+A kickflip, +D heelflip, +S shove-it)  Shift slide  Ctrl manual  RMB flick  K pick up");
+            }
+        }
+        if self.skate.is_some() && self.driving.is_none() {
+            let spot = skate_spot(&scene.layout);
+            let c = SkateControls {
+                mv: inp.mv,
+                pop: inp.jump,
+                powerslide: inp.sprint,
+                manual: inp.crouch,
+                revert: inp.melee,
+                mouse_stick: inp.aim,
+                look: input.look,
+            };
+            let mut splash = false;
+            if let Some(s) = self.skate.as_mut() {
+                s.step(&c, &world, &spot, t);
+                for e in s.events.clone() {
+                    match e {
+                        SkateEvent::Bailed => {
+                            self.causal.impulse(s.feet(), 1.2, ImpulseKind::ImpactDust);
+                            self.shake = (self.shake + 0.35).min(1.0);
+                        }
+                        SkateEvent::Landed(_) => {}
+                        SkateEvent::Splash => splash = true,
+                        _ => {}
+                    }
+                }
+                self.avatar.pos = s.feet();
+                self.avatar.yaw = s.rig.rider_yaw;
+                self.avatar.set_external_mode(s.mode());
+                // the chase camera swings in behind the board unless the mouse is flicking or looking
+                if !inp.aim && input.look.length_squared() < 1e-8 && s.speed() > 1.5 && !s.is_bailed() {
+                    let goal = to_anim_yaw(s.rig.rider_yaw);
+                    self.cam_yaw = wrap_pi(self.cam_yaw + wrap_pi(goal - self.cam_yaw) * (1.0 - (-2.2 * DT).exp()));
+                }
+            }
+            if splash {
+                let s = self.skate.take().expect("skating");
+                self.avatar.exit_vehicle(s.feet(), s.rig.rider_yaw, s.rig.rider_vel);
+                self.toast("Splash: the board is gone");
+            }
+        }
+
         // ---- body
         if let Some(i) = self.driving {
             let (hip, yaw) = self.seat(i);
             self.avatar.pos = hip;
             self.avatar.yaw = yaw;
+        } else if self.skate.is_some() {
+            // the skate session owns the body this tick
         } else {
             let (f, r) = yaw_axes(self.cam_yaw);
             let wish = (r * inp.mv.x + f * inp.mv.y).clamp_length_max(1.0);
@@ -541,6 +626,9 @@ impl IslandGame {
             }
         }
         let mut anim = self.avatar.anim();
+        if let Some(s) = self.skate.as_ref().filter(|_| self.driving.is_none()) {
+            anim = s.anim(self.cam_pitch);
+        }
         if let Some(i) = self.driving {
             let (hip, yaw) = self.seat(i);
             anim.mode = AvatarMode::Driving;
@@ -555,7 +643,7 @@ impl IslandGame {
         }
 
         // ---- combat (on foot only)
-        if self.driving.is_none() && !busy {
+        if self.driving.is_none() && self.skate.is_none() && !busy {
             if lock_edge {
                 self.combat.toggle_lock_on();
             }
@@ -631,7 +719,7 @@ impl IslandGame {
                 pos: Vec2::new(0.30, 0.965),
                 size_px: 13.0,
                 rgba: dim,
-                text: "E talk  F car  G wingsuit  B surf  1-6 weapons  Q melee  Tab bag  V view".into(),
+                text: "E talk  F car  G wingsuit  B surf  K skate  1-6 weapons  Q melee  Tab bag  V view".into(),
             },
         ];
         if let Some((msg, until)) = &self.toast {
@@ -650,6 +738,33 @@ impl IslandGame {
         }
         texts.extend(self.rpg.hud());
         let mut rects = Vec::new();
+        if let Some(sk) = self.skate.as_ref().filter(|_| self.view_mode != ViewMode::Free) {
+            if let Some((line, pts, state)) = sk.hud_line() {
+                let (col, tail) = match state {
+                    -1 => ([1.0, 0.42, 0.35, 0.95], "  BAILED".to_string()),
+                    1 => ([0.55, 1.0, 0.6, 0.95], format!("  +{pts}")),
+                    _ => ([1.0, 0.95, 0.55, 0.97], format!("  {pts}")),
+                };
+                let text = format!("{line}{tail}");
+                let w = text.len() as f32 * 0.0118;
+                rects.push(HudRect { pos: Vec2::new(0.5 - w * 0.5 - 0.012, 0.215), size: Vec2::new(w + 0.024, 0.052), rgba: [0.0, 0.0, 0.0, 0.42] });
+                texts.push(HudText { pos: Vec2::new(0.5 - w * 0.5, 0.225), size_px: 24.0, rgba: col, text });
+            }
+            // balance meter on rails and manuals
+            if matches!(sk.rig.state, foreplay_physics::skate_v2::SkateState::Grinding | foreplay_physics::skate_v2::SkateState::Manual | foreplay_physics::skate_v2::SkateState::NoseManual) && !sk.is_bailed() {
+                let b = sk.rig.balance_meter.clamp(-1.0, 1.0);
+                rects.push(HudRect { pos: Vec2::new(0.42, 0.30), size: Vec2::new(0.16, 0.012), rgba: [0.0, 0.0, 0.0, 0.5] });
+                rects.push(HudRect { pos: Vec2::new(0.4985, 0.297), size: Vec2::new(0.003, 0.018), rgba: [1.0, 1.0, 1.0, 0.6] });
+                let hot = b.abs() > 0.7;
+                rects.push(HudRect { pos: Vec2::new(0.5 + b * 0.078 - 0.004, 0.296), size: Vec2::new(0.008, 0.02), rgba: if hot { [1.0, 0.35, 0.25, 0.95] } else { [0.5, 1.0, 0.6, 0.95] } });
+            }
+            texts.push(HudText {
+                pos: Vec2::new(0.22, 0.935),
+                size_px: 13.0,
+                rgba: dim,
+                text: "W push  S brake  A/D carve  Space pop (+A kickflip  +D heelflip  +S shove-it)  Shift powerslide  Ctrl manual  Q revert  RMB flick  K board".into(),
+            });
+        }
         if self.view_mode != ViewMode::Free {
             let v = self.combat.vitals();
             for (k, (val, max, col)) in [(v.health, v.max_health, [0.9, 0.3, 0.3, 0.9]), (v.stamina, v.max_stamina, [0.35, 0.85, 0.95, 0.9])].into_iter().enumerate() {
@@ -667,8 +782,10 @@ impl Game for IslandGame {
     fn step_120hz(&mut self, input: &PlayInput, t: f32) {
         self.ticks += 1;
         self.sim_t = t;
-        self.cam_yaw = wrap_pi(self.cam_yaw + input.look.x);
-        self.cam_pitch = (self.cam_pitch + input.look.y).clamp(-1.25, 1.2);
+        if !(self.skate.is_some() && input.aim) {
+            self.cam_yaw = wrap_pi(self.cam_yaw + input.look.x);
+            self.cam_pitch = (self.cam_pitch + input.look.y).clamp(-1.25, 1.2);
+        }
         if input.toggle_view && !self.prev_input.toggle_view {
             self.view_mode = match self.view_mode {
                 ViewMode::Third => ViewMode::First,
@@ -719,7 +836,7 @@ impl Game for IslandGame {
             draws.extend(body);
             textured.extend(self.hero.textured());
             // the gun / blade stays holstered on the board, in the water and in the air suits
-            let hands_busy = matches!(self.anim.mode, AvatarMode::Paddle | AvatarMode::Surf | AvatarMode::Wipeout | AvatarMode::Swim | AvatarMode::Dive | AvatarMode::Wingsuit | AvatarMode::Parachute | AvatarMode::Climb);
+            let hands_busy = matches!(self.anim.mode, AvatarMode::Skate | AvatarMode::Grind | AvatarMode::Paddle | AvatarMode::Surf | AvatarMode::Wipeout | AvatarMode::Swim | AvatarMode::Dive | AvatarMode::Wingsuit | AvatarMode::Parachute | AvatarMode::Climb);
             if self.driving.is_none() && !hands_busy {
                 draws.extend(held);
             }
@@ -770,6 +887,7 @@ impl Game for IslandGame {
                     self.arm.desired_length = match self.anim.mode {
                         AvatarMode::Wingsuit | AvatarMode::Parachute => 7.5,
                         AvatarMode::Surf | AvatarMode::Paddle => 5.5,
+                        AvatarMode::Skate | AvatarMode::Grind => 4.4,
                         _ if self.shoulder_aim => 2.2,
                         _ => 4.2,
                     };
@@ -802,6 +920,13 @@ impl Game for IslandGame {
         let focus = if self.view_mode == ViewMode::Free { eye + look * 30.0 } else { feet };
         let view = View { name: "play".into(), eye, target, fov_deg: self.fov, time: t, shadow_center: Vec3::new(focus.x, focus.y.max(0.0), focus.z), shadow_radius, exposure: 0.78 };
 
+        // the plaza skate spot (our own geometry, drawn when near)
+        {
+            let spot = skate_spot(lay);
+            if spot.center.distance(eye) < 180.0 {
+                draws.push(DynDraw { mesh: spot.mesh.clone(), model: Mat4::IDENTITY });
+            }
+        }
         let (car_draws, car_tex) = self.garage.draws_all();
         draws.extend(car_draws);
         textured.extend(car_tex);
@@ -839,6 +964,59 @@ mod tests {
         for _ in 0..(secs * 120.0).round() as u32 {
             *t += DT;
             g.step_120hz(&input, *t);
+        }
+    }
+
+    #[test]
+    fn skate_spawn_rides_and_k_toggles_the_board() {
+        let s = scene();
+        let mut g = IslandGame::new(s.clone(), "skate");
+        assert_eq!(g.avatar_mode(), AvatarMode::Skate);
+        let start = g.avatar.pos;
+        let mut t = 0.0;
+        run(&mut g, 1.5, PlayInput { mv: Vec2::new(0.0, 1.0), ..Default::default() }, &mut t);
+        let sk = g.skate.as_ref().expect("board out");
+        assert!(sk.speed() > 4.0, "pushing: {}", sk.speed());
+        assert!((g.avatar.pos - start).length() > 5.0);
+        let f = g.frame(0.0, t);
+        assert!(f.draws.len() >= 2, "board + spot drawn");
+        // K: pick the board up, walk; K again: back on it
+        run(&mut g, 2.0, PlayInput::default(), &mut t);
+        run(&mut g, 0.1, PlayInput { skate: true, ..Default::default() }, &mut t);
+        run(&mut g, 0.5, PlayInput::default(), &mut t);
+        assert!(g.skate.is_none());
+        assert!(matches!(g.avatar_mode(), AvatarMode::Walk | AvatarMode::Air), "{:?}", g.avatar_mode());
+        run(&mut g, 0.1, PlayInput { skate: true, ..Default::default() }, &mut t);
+        assert!(g.skate.is_some(), "board dropped again");
+        assert_eq!(g.avatar_mode(), AvatarMode::Skate);
+    }
+
+    /// Dev aid: trace the skate capture script (`cargo test trace_skate_script -- --ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn trace_skate_script() {
+        let s = scene();
+        let mut g = IslandGame::new(s.clone(), "skate");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("play-scripts/skate.json");
+        let script = super::super::app::PlayScript::load(&path).expect("script");
+        let mut player = super::super::app::ScriptPlayer::new(&script);
+        for n in 1..=script.ticks() {
+            let (inp, shots) = player.tick(n);
+            g.step_120hz(&inp, n as f32 / 120.0);
+            let sk = g.skate.as_ref().expect("board");
+            if n % 6 == 0 || !shots.is_empty() {
+                println!(
+                    "t {:.2} {:?} {:?} v {:.1} board {:.2} feet {:.2} {:?} {:?}",
+                    n as f32 / 120.0,
+                    sk.rig.state,
+                    sk.rig.active_trick,
+                    sk.speed(),
+                    sk.rig.board.position.y,
+                    sk.feet(),
+                    shots,
+                    sk.hud_line().map(|h| h.0)
+                );
+            }
         }
     }
 

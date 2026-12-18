@@ -8,6 +8,7 @@
 //! - `rpg.rs`     town NPCs, dialogue, inventory, crafting, quests.
 //! - `combat.rs`  FPS weapons + third-person melee + targets.
 //! - `causal.rs`  Gaussian causal field pass (mist, wind, impacts).
+//! - `skate.rs`   skateboarding (skate_v2 rig over the island, trick lines).
 //! - `hud.rs`     text overlay.
 //!
 //! Everything a frame needs is a [`PlayFrame`]: the renderer draws the
@@ -20,6 +21,7 @@ pub mod drive;
 pub mod hero;
 pub mod models;
 pub mod rpg;
+pub mod skate;
 pub mod causal;
 pub mod combat;
 pub mod world;
@@ -47,6 +49,8 @@ pub struct PlayInput {
     pub wingsuit: bool,
     /// B: paddle out / pop up on a surfboard in the sea.
     pub surf: bool,
+    /// K: drop the skateboard and ride / pick it up.
+    pub skate: bool,
     /// V: first person / third person.
     pub toggle_view: bool,
     /// Left mouse.

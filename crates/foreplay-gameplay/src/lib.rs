@@ -4,7 +4,7 @@
 //! trait below, so a level adapts it once (the showcase island does this in
 //! `foreplay-showcase/src/play/world.rs`).
 
-use bevy_math::{Vec2, Vec3};
+use bevy_math::{Quat, Vec2, Vec3};
 
 pub mod avatar;
 pub mod math;
@@ -112,6 +112,43 @@ pub enum AvatarMode {
     Surf,
     Wipeout,
     Driving,
+    /// Riding a skateboard on the ground (rolling, pushing, manual,
+    /// powerslide, in the air off a pop). The board pose is in [`AnimState::board`].
+    Skate,
+    /// Skateboard locked onto a rail or ledge.
+    Grind,
+}
+
+/// Skateboard pose for the renderer (`AvatarMode::Skate` / `Grind`, and the
+/// board left lying after a bail).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoardAnim {
+    /// Deck centre (m, world).
+    pub pos: Vec3,
+    /// Deck orientation (nose along local +Z, grip tape up along +Y).
+    pub rot: Quat,
+    /// Knee crouch depth (m): 0 standing, ~0.3 deep load.
+    pub crouch: f32,
+    /// Push cycle phase 0..1 while the back foot pushes, negative when riding.
+    pub push: f32,
+    /// Trick in progress (0 none, see `play::skate::trick_id`).
+    pub trick_id: u8,
+    /// Feet on the deck (false while the board flips under them).
+    pub caught: bool,
+    /// Grind / manual balance -1..1.
+    pub balance: f32,
+    /// Board pitch (rad, nose up +): manuals.
+    pub pitch: f32,
+    /// 0..1 powerslide amount.
+    pub slide: f32,
+    /// Seconds since the rider bailed (tumble, lie, get up); negative when riding.
+    pub bail: f32,
+}
+
+impl Default for BoardAnim {
+    fn default() -> Self {
+        Self { pos: Vec3::ZERO, rot: Quat::IDENTITY, crouch: 0.0, push: -1.0, trick_id: 0, caught: true, balance: 0.0, pitch: 0.0, slide: 0.0, bail: -1.0 }
+    }
 }
 
 /// Everything the character renderer needs from the simulation each frame.
@@ -137,4 +174,6 @@ pub struct AnimState {
     pub action: f32,
     /// Which action is playing (combat sets it: 1 light, 2 heavy, 3 dodge, 4 fire, 5 reload).
     pub action_id: u8,
+    /// The skateboard, when one is out.
+    pub board: Option<BoardAnim>,
 }

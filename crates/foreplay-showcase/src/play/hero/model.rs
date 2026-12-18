@@ -80,6 +80,8 @@ pub struct ModelBody {
     /// along the board (character +Z), and how much of it applies now.
     surf_fix: (f32, Vec3),
     surf_w: f32,
+    /// Weight of the clip upper body while skating.
+    skate_w: f32,
     /// Extra character-space transform this frame (the surf stance fix).
     place: Mat4,
     lift: f32,
@@ -184,6 +186,7 @@ impl ModelBody {
             draws: Vec::new(),
             surf_fix: (0.0, Vec3::ZERO),
             surf_w: 0.0,
+            skate_w: 0.0,
             place: Mat4::IDENTITY,
             lift: 0.0,
         }
@@ -336,6 +339,25 @@ impl ModelBody {
             let p = self.from_proc(sk, pose);
             let upper = self.upper.clone();
             out.overlay(&p, &upper, 1.0);
+        }
+        // skateboarding: the procedural rig keeps the feet on the bolts and
+        // follows the board; cruising and grinding take the upper body (spine,
+        // arms, balance) from surf_anims' trim / crouch clips
+        if matches!(a.mode, AvatarMode::Skate | AvatarMode::Grind) {
+            if let Some(b) = a.board {
+                let calm = b.bail < 0.0 && b.push < 0.0 && (a.grounded || a.mode == AvatarMode::Grind) && !matches!(b.trick_id, 7 | 8);
+                let k = if dt > 0.0 { 1.0 - (-dt / 0.2).exp() } else { 1.0 };
+                self.skate_w += ((if calm { 1.0 } else { 0.0 }) - self.skate_w) * k;
+                let clip = if a.mode == AvatarMode::Grind || b.crouch > 0.1 { c.crouch.or(c.trim) } else { c.trim };
+                if self.skate_w > 0.01 {
+                    if let Some(p) = self.sample(clip, t, true) {
+                        let upper = self.upper.clone();
+                        out.overlay(&p, &upper, self.skate_w * 0.85);
+                    }
+                }
+            }
+        } else {
+            self.skate_w = 0.0;
         }
         // head turns towards a look-at target / talking: procedural neck + head
         if (talking || look) && !matches!(src, Src::Proc) {

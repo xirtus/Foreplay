@@ -50,6 +50,7 @@ pub struct Hero {
     body: Arc<Mesh>,
     boards: [Arc<Mesh>; 3],
     canopy: Arc<Mesh>,
+    skateboard: Arc<Mesh>,
     weapons: Vec<(Held, Arc<Mesh>)>,
     board_tier: u8,
     model: Mat4,
@@ -105,6 +106,7 @@ impl Hero {
             body: Arc::new(Mesh::new()),
             boards: [Arc::new(props::surfboard(0)), Arc::new(props::surfboard(1)), Arc::new(props::surfboard(2))],
             canopy: Arc::new(props::parachute()),
+            skateboard: Arc::new(props::skateboard()),
             weapons: [Held::Rifle, Held::Pistol, Held::Machete].into_iter().filter_map(|k| props::weapon(k).map(|m| (k, Arc::new(m)))).collect(),
             board_tier: 0,
             model: Mat4::IDENTITY,
@@ -193,6 +195,12 @@ impl Hero {
                     None => self.ch.sk.bind[rig::HIPS].y - 0.17,
                 };
                 out.push(DynDraw { mesh: board, model: self.model * Mat4::from_translation(Vec3::new(0.0, hips_y, 0.42)) * board_xf })
+            }
+            // the skateboard rides on the rig's own board pose (world space)
+            AvatarMode::Skate | AvatarMode::Grind => {
+                if let Some(b) = a.board {
+                    out.push(DynDraw { mesh: self.skateboard.clone(), model: Mat4::from_rotation_translation(b.rot, b.pos) });
+                }
             }
             AvatarMode::Wingsuit => {
                 let m = props::wingsuit_membranes(&self.globals, &self.ch.sk, 1.0);

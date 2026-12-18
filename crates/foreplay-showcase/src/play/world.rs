@@ -865,6 +865,202 @@ impl WorldQuery for IslandWorld<'_> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// skateboarding: grind rails, ledges and the plaza skate spot
+// ---------------------------------------------------------------------------
+
+/// A box ledge of the skate spot: footprint segment `a`-`b` (xz), half width,
+/// ground level and top height (m, world).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ledge {
+    pub a: Vec2,
+    pub b: Vec2,
+    pub hw: f32,
+    pub y0: f32,
+    pub top: f32,
+}
+
+impl Ledge {
+    /// Is the xz point over the ledge's footprint?
+    pub fn contains(&self, p: Vec2) -> bool {
+        let (q, _) = seg_closest(p, self.a, self.b);
+        q.distance(p) <= self.hw
+    }
+}
+
+/// Our own small street spot in the town plaza (the widest sector free of
+/// cafes and the church front): a waxed granite ledge, a flat bar and a
+/// kicker, plus every grind line on the island ([`grind_rails`]).
+#[derive(Clone, Debug)]
+pub struct SkateSpot {
+    /// Spot centre (ground) and the direction you roll through it (xz).
+    pub center: Vec3,
+    pub run: Vec2,
+    pub ledges: Vec<Ledge>,
+    /// Kickers / quarter ramps as curved transitions (the skate rig samples them).
+    pub kickers: Vec<foreplay_physics::skate_v2::CurvedTransition>,
+    /// Every grindable line on the island: bridge parapets, boardwalk
+    /// railings and benches, plaza benches and fountain rim, the spot's
+    /// ledge edges and bar.
+    pub rails: Vec<foreplay_physics::skate_v2::GrindRail>,
+    /// Which part of the island each rail belongs to (diagnostics, HUD).
+    pub rail_names: Vec<&'static str>,
+    /// Spot geometry in world space (drawn by the game every frame).
+    pub mesh: Arc<crate::mesh::Mesh>,
+}
+
+static SKATE: OnceLock<Arc<SkateSpot>> = OnceLock::new();
+
+impl SkateSpot {
+    /// Highest skate-spot top at or below `p.y + step` under `p` (ledge tops,
+    /// kicker surface), if any.
+    pub fn top_at(&self, p: Vec3, step: f32) -> Option<f32> {
+        let q = v2(p);
+        let mut best: Option<f32> = None;
+        for l in &self.ledges {
+            if l.contains(q) && l.top <= p.y + step {
+                best = Some(best.map_or(l.top, |b: f32| b.max(l.top)));
+            }
+        }
+        for k in &self.kickers {
+            if let Some(s) = k.sample(p) {
+                if s.height_y <= p.y + step {
+                    best = Some(best.map_or(s.height_y, |b: f32| b.max(s.height_y)));
+                }
+            }
+        }
+        best
+    }
+
+    /// A ledge or the kicker's back wall blocks a board at `p` (feet) moving
+    /// at deck height: the solid rises more than `step` above the feet.
+    pub fn blocks(&self, p: Vec3, step: f32) -> bool {
+        let q = v2(p);
+        self.ledges.iter().any(|l| l.contains(q) && l.top > p.y + step && l.y0 < p.y + 1.0)
+            || self.kickers.iter().any(|k| k.sample(p).is_some_and(|s| s.height_y > p.y + step) && p.y < k.origin.y + 0.2)
+    }
+}
+
+/// The island's skateboarding geometry (built once per process).
+pub fn skate_spot(lay: &Layout) -> Arc<SkateSpot> {
+    SKATE.get_or_init(|| Arc::new(build_skate_spot(lay))).clone()
+}
+
+/// Every grind rail on the island (see [`SkateSpot::rails`]).
+pub fn grind_rails(lay: &Layout) -> Vec<foreplay_physics::skate_v2::GrindRail> {
+    skate_spot(lay).rails.clone()
+}
+
+fn build_skate_spot(lay: &Layout) -> SkateSpot {
+    use crate::mesh::{Mesh, Paint};
+    use bevy_math::Mat4;
+    use foreplay_physics::skate_v2::{CurvedTransition, GrindRail};
+    let mut rails: Vec<GrindRail> = Vec::new();
+    let mut names: Vec<&'static str> = Vec::new();
+    // bridge parapets: the capsule tops (see build_statics)
+    for &(c, yaw, span) in &lay.bridges {
+        let along = Quat::from_rotation_y(yaw) * Vec3::Z;
+        let side = Vec3::new(along.z, 0.0, -along.x);
+        let hl = span * 0.5 + 6.0 - 1.5;
+        for sx in [-1.0f32, 1.0] {
+            let e = side * (sx * (BRIDGE_HW + 0.2));
+            let a = c + e - along * hl;
+            let b = c + e + along * hl;
+            rails.push(GrindRail::polyline(vec![Vec3::new(a.x, c.y + 0.95, a.z), Vec3::new(b.x, c.y + 0.95, b.z)], 0.3, 0.5));
+            names.push("bridge parapet");
+        }
+    }
+    for (pts, r) in crate::harbor::grind_lines(lay) {
+        names.push(if pts.len() == 2 && r > 0.1 { "boardwalk bench" } else { "boardwalk railing" });
+        rails.push(GrindRail::polyline(pts, r, 0.4));
+    }
+    for (pts, r) in crate::town::plaza_grind_lines(lay) {
+        names.push(if pts.len() > 2 { "fountain rim" } else { "plaza bench" });
+        rails.push(GrindRail::polyline(pts, r, 0.45));
+    }
+
+    // ---- the spot: widest free plaza sector, between the fountain and the benches
+    let pc = lay.town.plaza;
+    // the free sector farthest from the cafes (their umbrellas overhang the
+    // run-up), rolling away from the nearer cafe
+    let cafes = crate::town::plaza_cafe_angles(lay);
+    let ang = |a: f32, b: f32| ((a - b + std::f32::consts::PI).rem_euclid(TAU) - std::f32::consts::PI);
+    let cafe_gap = |m: f32| cafes.iter().map(|c| ang(m, *c).abs()).fold(f32::MAX, f32::min);
+    let (mid, _) = crate::town::plaza_free_sectors(lay).into_iter().max_by(|a, b| cafe_gap(a.0).total_cmp(&cafe_gap(b.0))).unwrap_or((0.0, 1.0));
+    let radial = Vec2::new(mid.cos(), mid.sin());
+    let mut tang = Vec2::new(-radial.y, radial.x);
+    // tang points towards increasing angle; start on the side away from the nearest cafe
+    if let Some(near) = cafes.iter().copied().min_by(|a, b| ang(mid, *a).abs().total_cmp(&ang(mid, *b).abs())) {
+        if ang(near, mid) < 0.0 {
+            // nearest cafe at a smaller angle: the run-up (-tang side) would sit under it
+            tang = -tang;
+        }
+    }
+    let o2 = v2(pc) + radial * 7.8;
+    let gy = lay.h(o2.x, o2.y).max(pc.y);
+    let at = |x: f32, z: f32| o2 + radial * x + tang * z;
+    let w3 = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
+    let granite = Paint::new(crate::mesh::mat::CONCRETE, [0.62, 0.62, 0.64]);
+    let coping = Paint::new(crate::mesh::mat::METAL, [0.55, 0.57, 0.6]);
+    let bar = Paint::new(crate::mesh::mat::GLOSS_PAINT, [0.85, 0.32, 0.12]);
+    let ply = Paint::new(crate::mesh::mat::WOOD_PAINT, [0.32, 0.52, 0.62]);
+    let mut m = Mesh::new();
+    let yaw = tang.x.atan2(tang.y); // local +Z onto the run direction
+    let frame = |x: f32, y: f32, z: f32| Mat4::from_translation(w3(at(x, z), gy + y)) * Mat4::from_rotation_y(yaw);
+    // ledge: 6.4 m long, 0.5 m wide, 0.42 m high, steel coping on both top edges
+    let (lx, lhw, lhl, lh) = (1.7f32, 0.25f32, 3.2f32, 0.42f32);
+    m.cuboid(frame(lx, lh * 0.5, 0.0), Vec3::new(lhw, lh * 0.5, lhl), &granite);
+    for e in [-1.0f32, 1.0] {
+        m.cuboid(frame(lx + e * (lhw - 0.02), lh + 0.004, 0.0), Vec3::new(0.025, 0.006, lhl), &coping);
+        let a = at(lx + e * (lhw - 0.03), -lhl + 0.05);
+        let b = at(lx + e * (lhw - 0.03), lhl - 0.05);
+        rails.push(GrindRail::polyline(vec![w3(a, gy + lh), w3(b, gy + lh)], 0.06, 0.38));
+        names.push("spot ledge");
+    }
+    let ledges = vec![Ledge { a: at(lx, -lhl), b: at(lx, lhl), hw: lhw, y0: gy, top: gy + lh }];
+    // flat bar: 6 m, 0.38 m up, round tube on two legs, in line after the kicker
+    let (bx, bz, bhl, bh) = (0.0f32, 6.0f32, 3.0f32, 0.38f32);
+    let ba = w3(at(bx, bz - bhl), gy + bh);
+    let bb = w3(at(bx, bz + bhl), gy + bh);
+    let along = (bb - ba).normalize();
+    m.cylinder(Mat4::from_translation(ba) * Mat4::from_quat(Quat::from_rotation_arc(Vec3::Y, along)), 0.03, 0.03, ba.distance(bb), 10, true, &bar);
+    for z in [bz - bhl + 0.4, bz + bhl - 0.4] {
+        m.cuboid(frame(bx, bh * 0.5, z), Vec3::new(0.025, bh * 0.5, 0.025), &bar);
+        m.cuboid(frame(bx, 0.01, z), Vec3::new(0.25, 0.01, 0.04), &bar);
+    }
+    rails.push(GrindRail::polyline(vec![ba, bb], 0.04, 0.32));
+    names.push("spot flat bar");
+    // kicker: plywood curve (r 2.6 m, 0.5 rad) facing along the run, 7 m before the bar
+    let (kx, kz) = (0.0f32, -7.0f32);
+    let run3 = Vec3::new(tang.x, 0.0, tang.y);
+    let kick = CurvedTransition { origin: w3(at(kx, kz), gy), run_dir: run3, radius: 2.6, half_width: 0.65, max_angle_rad: 0.5, is_spine_face: false };
+    {
+        let lat = Vec3::new(radial.x, 0.0, radial.y);
+        let n = 8;
+        let prof: Vec<(f32, f32)> = (0..=n).map(|k| {
+            let th = 0.5 * k as f32 / n as f32;
+            (2.6 * th.sin(), 2.6 * (1.0 - th.cos()))
+        }).collect();
+        let o = kick.origin;
+        for w in prof.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let p = |s: (f32, f32), l: f32| o + run3 * s.0 + Vec3::Y * (s.1 + 0.01) + lat * l;
+            m.quad_metric([p(a, 0.65), p(b, 0.65), p(b, -0.65), p(a, -0.65)], &ply);
+            for l in [-0.65f32, 0.65] {
+                let base = |s: (f32, f32)| o + run3 * s.0 + lat * l;
+                let q = [base(a), base(b), p(b, l), p(a, l)];
+                if l > 0.0 { m.quad_metric(q, &granite) } else { m.quad_metric([q[1], q[0], q[3], q[2]], &granite) }
+            }
+        }
+        let (ex, ey) = *prof.last().unwrap_or(&(1.2, 0.3));
+        let top = |l: f32| o + run3 * ex + Vec3::Y * (ey + 0.01) + lat * l;
+        let bot = |l: f32| o + run3 * ex + lat * l;
+        m.quad_metric([bot(0.65), bot(-0.65), top(-0.65), top(0.65)], &granite);
+        m.cylinder(Mat4::from_translation(top(-0.66)) * Mat4::from_quat(Quat::from_rotation_arc(Vec3::Y, lat)), 0.03, 0.03, 1.32, 8, true, &coping);
+    }
+    SkateSpot { center: w3(o2, gy), run: tang, ledges, kickers: vec![kick], rails, rail_names: names, mesh: Arc::new(m) }
+}
+
 /// The island layout shared by every play-mode test (built once).
 #[cfg(test)]
 pub(crate) fn test_layout() -> &'static Layout {

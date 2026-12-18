@@ -3043,6 +3043,69 @@ pub fn building_volumes(lay: &Layout) -> Vec<(Vec<Vec2>, f32, f32)> {
 
 /// Walkable harbour decks for gameplay: `(a, b, half width, deck top y)`
 /// strips — the boardwalk centre line, then every pier (and pier head).
+/// Grindable edges of the boardwalk for the skateboard
+/// (`play::world::grind_rails`): the top beam of every railing run (posts
+/// every 2.2 m, broken at piers and beach steps, exactly as `boardwalk`
+/// builds them) and the seat edge of each boardwalk bench. Each entry is a
+/// polyline (m, world) and a rail radius.
+pub fn grind_lines(lay: &Layout) -> Vec<(Vec<Vec3>, f32)> {
+    let h = Harbour::new(lay);
+    let y = h.deck_y;
+    let total = h.len();
+    let mut out = Vec::new();
+    let mut step_s: Vec<f32> = Vec::new();
+    for frac in [0.06f32, 0.2, 0.36, 0.5, 0.64, 0.8, 0.94] {
+        let s = frac * total;
+        let (p, _, nn) = h.at(s);
+        let q = p - nn * (BW_HALF + 2.5);
+        if lay.h(q.x, q.y) < y - 0.3 && !h.pier_near(p, 1.5) {
+            step_s.push(s);
+        }
+    }
+    for side in [-1.0f32, 1.0] {
+        let mut run: Vec<Vec3> = Vec::new();
+        let mut s = 0.3;
+        while s <= total - 0.2 {
+            let (p, _, nn) = h.at(s);
+            let q = p + nn * side * (BW_HALF - 0.08);
+            let gap = if side > 0.0 {
+                h.piers.iter().any(|(ps, _, _, _, _)| ps.distance(p) < PIER_HALF + 1.0)
+            } else {
+                step_s.iter().any(|ss| (ss - s).abs() < 1.9)
+            };
+            if gap {
+                if run.len() >= 2 {
+                    out.push((std::mem::take(&mut run), 0.06));
+                }
+                run.clear();
+                s += 0.5;
+                continue;
+            }
+            run.push(Vec3::new(q.x, y + 1.06, q.y));
+            s += 2.2;
+        }
+        if run.len() >= 2 {
+            out.push((run, 0.06));
+        }
+    }
+    // benches on the land edge (seat slats 0.48 m up, 1.8 m long)
+    let mut s = 6.0;
+    let mut k = 0;
+    while s < total - 3.0 {
+        let (p, _, nn) = h.at(s);
+        if !step_s.iter().any(|ss| (ss - s).abs() < 2.5) && k % 2 == 1 {
+            let bp = p - nn * (BW_HALF - 0.5);
+            let x = Vec2::new(nn.y, -nn.x);
+            let a = bp - x * 0.9;
+            let b = bp + x * 0.9;
+            out.push((vec![Vec3::new(a.x, y + 0.48, a.y), Vec3::new(b.x, y + 0.48, b.y)], 0.12));
+        }
+        s += 7.0;
+        k += 1;
+    }
+    out
+}
+
 pub fn deck_strips(lay: &Layout) -> Vec<(Vec2, Vec2, f32, f32)> {
     let h = Harbour::new(lay);
     let y = h.deck_y;

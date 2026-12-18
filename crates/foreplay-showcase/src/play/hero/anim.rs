@@ -690,6 +690,121 @@ pub fn wipeout(c: &Ctx) -> Pose {
     pose
 }
 
+// ------------------------------------------------------------ skateboard
+
+/// Board pose in character space: (deck centre, orientation, rider-frame yaw only).
+fn board_local(c: &Ctx) -> Option<(Vec3, Quat, foreplay_gameplay::BoardAnim)> {
+    let b = c.a.board?;
+    let inv = c.model.inverse();
+    let (_, mr, _) = c.model.to_scale_rotation_translation();
+    Some((inv.transform_point3(b.pos), (mr.inverse() * b.rot).normalize(), b))
+}
+
+/// Riding a skateboard (`AvatarMode::Skate` / `Grind`): our own stance
+/// generator. Sideways stance with the left foot over the front bolts
+/// (regular), knees loaded by the rig's crouch depth, a push cycle with the
+/// back foot, crouch-pop, feet lifting off a flipping deck and re-catching it,
+/// manual lean, powerslide lean-back, grind crouch with arms out, and the
+/// bail tumble / lie / get-up.
+pub fn skate(c: &Ctx) -> Pose {
+    let mut pose = Pose::default();
+    let sk = c.sk;
+    let s = sk.scale();
+    let Some((bp, bq, b)) = board_local(c) else { return surf(c) };
+    if b.bail >= 0.0 {
+        return skate_bail(c, b.bail);
+    }
+    let grind = c.a.mode == AvatarMode::Grind;
+    let air = !c.a.grounded;
+    let push = if b.push >= 0.0 && !air && !grind { b.push } else { -1.0 };
+    let pushing = push >= 0.0;
+    let crouch = b.crouch.clamp(0.0, 0.35) + if grind { 0.16 } else { 0.06 } + if air && b.caught { 0.12 } else { 0.0 };
+    let manual = (b.trick_id == 7 || b.trick_id == 8) && !air;
+    let nose = b.trick_id == 8;
+    let carve = c.a.lean.x.clamp(-1.0, 1.0);
+    let bal = if grind { b.balance.clamp(-1.0, 1.0) } else { 0.0 };
+    // push stroke: body squares up to the nose, front leg bends, back foot sweeps the ground
+    let pw = if pushing { smooth((push / 0.12).min((1.0 - push) / 0.15).min(1.0)) } else { 0.0 };
+    let hip_yaw = -FRAC_PI_2 + 0.3 + pw * 1.0 + b.slide * 0.6;
+    let man_shift = if manual { if nose { 0.09 } else { -0.10 } } else { 0.0 };
+    pose.hips = Vec3::new(b.slide * 0.08 * s, -crouch * 0.9 - 0.04 - pw * 0.06 - b.slide * 0.12, man_shift * s);
+    // powerslide: sit back against the sliding deck, hips turned with it
+    let slide_back = b.slide * 0.55;
+    pose.rot[HIPS] = ry(hip_yaw) * rz(bal * 0.25 + carve * 0.12) * rx(0.22 + crouch * 0.6 - slide_back + if manual { if nose { 0.2 } else { -0.18 } } else { 0.0 });
+    set_spine(&mut pose, 0.18 + crouch * 0.5 + pw * 0.15 - slide_back * 0.5, (1.0 - pw) * 0.5, bal * 0.35 + carve * 0.2);
+    pose.rot[NECK] = ry(0.35 * (1.0 - pw));
+    pose.rot[HEAD] = ry(0.25 * (1.0 - pw)) * rx(0.08);
+    // arms: relaxed when cruising, out wide on rails / manuals / in the air, swinging when pushing
+    let wide = if grind || manual { 1.0 } else if air { 0.7 } else { 0.15 + 0.75 * b.slide };
+    let sw = if pushing { (TAU * push).sin() } else { 0.0 };
+    set_arm(&mut pose, LEFT, 0.25 + 0.5 * wide - bal * 0.4 + sw * 0.4 * pw, 0.25 + 0.85 * wide + bal * 0.3, 0.0, 0.45 + 0.2 * (1.0 - wide));
+    set_arm(&mut pose, RIGHT, -0.1 + 0.2 * wide + bal * 0.4 - sw * 0.4 * pw, 0.25 + 0.8 * wide - bal * 0.3, 0.2, 0.5);
+    set_fingers(&mut pose, LEFT, 0.3, 0.2);
+    set_fingers(&mut pose, RIGHT, 0.3, 0.2);
+    // feet: front over the front bolts, back on the tail bolts (deck frame)
+    let deck_top = 0.008;
+    let fwd = bq * Vec3::Z;
+    let up = bq * Vec3::Y;
+    let front_bolt = bp + fwd * (0.19 * s) + up * deck_top;
+    let back_bolt = bp - fwd * (0.21 * s) + up * deck_top;
+    let pole = Vec3::new(-1.0, 0.0, 0.25);
+    let (mut fsole, mut bsole) = (front_bolt, back_bolt);
+    if air && !b.caught {
+        // board flips under the feet: tuck them up clear of the deck, over the rider frame
+        let lift = 0.24;
+        fsole = Vec3::new(bp.x, bp.y + lift, bp.z + 0.2 * s);
+        bsole = Vec3::new(bp.x, bp.y + lift - 0.03, bp.z - 0.2 * s);
+    } else if air {
+        // caught: knees pulled up, feet pressed on the deck
+        fsole = front_bolt;
+        bsole = back_bolt;
+    }
+    place_foot_yawed(sk, &mut pose, LEFT, fsole, -1.25 + pw * 1.0, pole);
+    if pushing {
+        // back (right) foot: off the deck, down beside it on the toe side,
+        // sweeping back along the ground, then back onto the tail
+        let ground_y = bp.y - 0.10;
+        let side_x = -0.16 * s;
+        let (z, y) = if push < 0.12 {
+            let k = smooth(push / 0.12);
+            (back_bolt.z * (1.0 - k) + 0.12 * s * k, back_bolt.y * (1.0 - k) + (ground_y + 0.03) * k + (k * PI).sin() * 0.05)
+        } else if push < 0.62 {
+            let k = (push - 0.12) / 0.5;
+            (0.12 * s - k * 0.62 * s, ground_y)
+        } else {
+            let k = smooth((push - 0.62) / 0.38);
+            (-0.5 * s * (1.0 - k) + back_bolt.z * k, ground_y * (1.0 - k) + back_bolt.y * k + (k * PI).sin() * 0.12)
+        };
+        let x = side_x * (1.0 - smooth((push - 0.75) / 0.25)) + back_bolt.x * smooth((push - 0.75) / 0.25);
+        place_foot(sk, &mut pose, RIGHT, Vec3::new(x, y, z), 0.2 * (push < 0.62) as u8 as f32, 0.0);
+    } else {
+        place_foot_yawed(sk, &mut pose, RIGHT, bsole, -1.5, pole);
+    }
+    pose
+}
+
+/// Bail: thrown down (0..0.55 s), lying (to 1.35 s), getting back up (to 1.9 s).
+fn skate_bail(c: &Ctx, t: f32) -> Pose {
+    let mut pose = Pose::default();
+    let sk = c.sk;
+    let hip_y = sk.bind[HIPS].y;
+    let fall = smooth(t / 0.55);
+    let up = smooth((t - 1.35) / 0.55);
+    let lie = fall * (1.0 - up);
+    let roll = (t * 9.0).min(PI * 1.2) * (1.0 - fall * 0.2);
+    pose.hips = Vec3::new(0.0, -(hip_y - 0.16) * lie - 0.25 * up * (1.0 - up) * 4.0 * 0.25, 0.0);
+    pose.rot[HIPS] = rx(-1.42 * lie) * rz(0.35 * lie * (roll * 0.5).sin());
+    set_spine(&mut pose, 0.35 * (1.0 - lie) + 0.2 * lie * (t * 3.0).sin().max(0.0), 0.1, 0.15 * lie);
+    for l in [LEFT, RIGHT] {
+        let flail = (1.0 - fall) * (t * 14.0 + l.side).sin();
+        set_arm(&mut pose, l, 0.6 * lie + 1.0 * flail + 0.5 * up, 0.5 + 0.4 * lie, 0.0, 0.5 + 0.4 * up);
+        set_leg(&mut pose, l, 0.25 * lie + 0.9 * up + 0.3 * flail, 0.12, 0.3 * lie + 1.4 * up, 0.2);
+        set_fingers(&mut pose, l, 0.4, 0.3);
+    }
+    pose.rot[HEAD] = rx(0.3 * lie);
+    pose
+}
+
 // ------------------------------------------------------------ driving
 
 /// Seated at the wheel; the model origin is the seat H-point.
@@ -887,6 +1002,7 @@ pub fn mode_pose(c: &Ctx, mode: AvatarMode) -> Pose {
         AvatarMode::Surf => surf(c),
         AvatarMode::Wipeout => wipeout(c),
         AvatarMode::Driving => driving(c),
+        AvatarMode::Skate | AvatarMode::Grind => skate(c),
     }
 }
 
@@ -895,6 +1011,8 @@ pub fn blend_time(from: AvatarMode, to: AvatarMode) -> f32 {
     use AvatarMode::*;
     match (from, to) {
         (_, Wipeout) => 0.12,
+        (Skate, Grind) | (Grind, Skate) => 0.1,
+        (Walk | Sprint | Crouch, Skate) | (Skate, Walk | Sprint | Crouch) => 0.3,
         (Air, Walk | Sprint | Crouch) => 0.12,
         (Walk | Sprint | Crouch, Air) => 0.18,
         (Driving, _) | (_, Driving) => 0.35,

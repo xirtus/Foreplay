@@ -2047,6 +2047,106 @@ fn arched_window(m: &mut Mesh, f: &Fr, cx: f32, ya: f32, ys: f32, r: f32, glass:
 // Plaza: fountain, benches, cafe
 // ============================================================================
 
+/// Grindable edges of the town plaza for the skateboard
+/// (`play::world::grind_rails`): the fountain's outer rim (a closed ring,
+/// 3.7 m radius, 0.84 m up) and the seat edge of every stone bench, placed
+/// exactly as [`build_plaza`] places them. Polylines (m, world) + radius.
+pub fn plaza_grind_lines(lay: &Layout) -> Vec<(Vec<Vec3>, f32)> {
+    let t = &lay.town;
+    let pc = t.plaza;
+    let y = pc.y;
+    let p2 = v2(pc);
+    let mut out = Vec::new();
+    let n = 40;
+    let ring: Vec<Vec3> = (0..=n).map(|k| {
+        let a = TAU * k as f32 / n as f32;
+        Vec3::new(pc.x + a.cos() * 3.66, y + 0.84, pc.z + a.sin() * 3.66)
+    }).collect();
+    out.push((ring, 0.12));
+    let mut angs: Vec<f32> = t
+        .radials
+        .iter()
+        .map(|r| {
+            let q = r.iter().find(|p| v2(**p).distance(p2) > t.plaza_radius + 1.0).copied().unwrap_or(r[0]);
+            let d = v2(q) - p2;
+            d.y.atan2(d.x)
+        })
+        .collect();
+    angs.sort_by(|a, b| a.total_cmp(b));
+    let ch = v2(t.church) - p2;
+    let ch_a = ch.y.atan2(ch.x);
+    let mut sectors: Vec<(f32, f32)> = Vec::new();
+    for i in 0..angs.len() {
+        let a0 = angs[i];
+        let mut a1 = angs[(i + 1) % angs.len()];
+        if a1 <= a0 {
+            a1 += TAU;
+        }
+        sectors.push((0.5 * (a0 + a1), a1 - a0));
+    }
+    let ang_dist = |a: f32, b: f32| ((a - b + PI).rem_euclid(TAU) - PI).abs();
+    let mut order: Vec<usize> = (0..sectors.len()).collect();
+    order.sort_by(|a, b| ang_dist(sectors[*b].0, ch_a).total_cmp(&ang_dist(sectors[*a].0, ch_a)));
+    for (si, (mid, _)) in sectors.iter().enumerate() {
+        if ang_dist(*mid, ch_a) < 0.45 || order.len() >= 2 && (si == order[0] || si == order[1]) {
+            continue;
+        }
+        let dir = Vec2::new(mid.cos(), mid.sin());
+        let f = Fr::new(Vec3::new(p2.x + dir.x * 11.5, 0.0, p2.y + dir.y * 11.5), -dir);
+        out.push((vec![f.p(-1.0, y + 0.5, 0.0), f.p(1.0, y + 0.5, 0.0)], 0.25));
+    }
+    out
+}
+
+/// Sectors of the plaza between its radial streets that hold neither a cafe
+/// nor the church front: (mid angle, angular width). The skate spot uses the
+/// widest one.
+pub fn plaza_free_sectors(lay: &Layout) -> Vec<(f32, f32)> {
+    plaza_sectors(lay).0
+}
+
+/// Mid angles of the two cafe sectors (tables with umbrellas near the rim).
+pub fn plaza_cafe_angles(lay: &Layout) -> Vec<f32> {
+    plaza_sectors(lay).1
+}
+
+fn plaza_sectors(lay: &Layout) -> (Vec<(f32, f32)>, Vec<f32>) {
+    let t = &lay.town;
+    let p2 = v2(t.plaza);
+    let mut angs: Vec<f32> = t
+        .radials
+        .iter()
+        .map(|r| {
+            let q = r.iter().find(|p| v2(**p).distance(p2) > t.plaza_radius + 1.0).copied().unwrap_or(r[0]);
+            let d = v2(q) - p2;
+            d.y.atan2(d.x)
+        })
+        .collect();
+    angs.sort_by(|a, b| a.total_cmp(b));
+    let ch = v2(t.church) - p2;
+    let ch_a = ch.y.atan2(ch.x);
+    let ang_dist = |a: f32, b: f32| ((a - b + PI).rem_euclid(TAU) - PI).abs();
+    let mut sectors: Vec<(f32, f32)> = Vec::new();
+    for i in 0..angs.len() {
+        let a0 = angs[i];
+        let mut a1 = angs[(i + 1) % angs.len()];
+        if a1 <= a0 {
+            a1 += TAU;
+        }
+        sectors.push((0.5 * (a0 + a1), a1 - a0));
+    }
+    let mut order: Vec<usize> = (0..sectors.len()).collect();
+    order.sort_by(|a, b| ang_dist(sectors[*b].0, ch_a).total_cmp(&ang_dist(sectors[*a].0, ch_a)));
+    let free = sectors
+        .iter()
+        .enumerate()
+        .filter(|(si, (mid, _))| ang_dist(*mid, ch_a) >= 0.45 && !(order.len() >= 2 && (*si == order[0] || *si == order[1])))
+        .map(|(_, s)| *s)
+        .collect();
+    let cafes = order.iter().take(2).map(|i| sectors[*i].0).collect();
+    (free, cafes)
+}
+
 fn build_plaza(c: &mut Content, lay: &Layout) {
     let t = &lay.town;
     let pc = t.plaza;
