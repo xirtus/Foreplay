@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Matsynth: materials grown from math</title>
+<meta name="claude:search" content="A technical report on Matsynth, a Rust material synthesizer in the Foreplay engine that grows bark, forest floor, rock and mud textures by simulating how they form, and compares each against a Poly Haven photo scan. It shows side-by-side scan versus synth images, score tables, the method step by step, and how to run and extend it. Also called procedural PBR materials, physically modelled textures, or a PMS for textures.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--card:light-dark(#f6f6f7,#1d1e21);--ink:light-dark(#111214,#ecedef);--mute:light-dark(#55585e,#a3a6ad);--line:light-dark(#cfd1d5,#2e3035);--acc:#ff4f00}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.6 Geist,system-ui,sans-serif;overflow-x:clip}
+pre,.scroll{overflow-x:auto}code{font-family:"Geist Mono",ui-monospace,monospace;font-size:14px;overflow-wrap:anywhere}
+html{scroll-padding-top:72px}
+main{max-width:1240px;margin:0 auto;padding:0 20px 80px}
+header{padding:40px 0 18px}
+h1{font-size:clamp(32px,5vw,50px);line-height:1.05;font-weight:600;margin:0 0 14px;letter-spacing:-.01em}
+h2{font-size:28px;line-height:1.15;font-weight:600;margin:56px 0 12px}
+h3{font-size:20px;margin:28px 0 8px;font-weight:600}
+p{max-width:70ch;margin:0 0 14px}
+.lead{font-size:19px;color:var(--mute);max-width:62ch}
+nav.scroll{display:flex;gap:18px;padding:12px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);white-space:nowrap;font-size:15px}
+nav a{color:var(--ink);text-decoration:none}nav a:hover{color:var(--acc)}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;background:var(--bg);z-index:5}}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;margin:22px 0 8px}
+.hero figure,.sheet figure{margin:0}
+.hero img,.sheet img,.bench img{width:100%;display:block;border-radius:6px}
+figcaption{font-size:14px;color:var(--mute);padding:6px 2px}
+.figs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:22px 0}
+.fig{background:var(--card);border-radius:8px;padding:14px 16px}
+.fig b{display:block;font-size:30px;line-height:1.1;font-weight:600}
+.fig b.acc{color:var(--acc)}
+.fig span{font-size:14px;color:var(--mute)}
+.steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:18px 0}
+.step{background:var(--card);border-top:3px solid var(--ink);padding:12px 14px;border-radius:0 0 6px 6px;font-size:15px}
+.step:nth-child(4){border-top-color:var(--acc)}
+.step b{display:block;font-size:16px;margin-bottom:4px}
+.mat{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:24px;align-items:start;margin:10px 0 30px}
+.mat ul{padding-left:20px;margin:6px 0 14px}.mat li{margin:4px 0}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:500;color:var(--mute)}
+.bars{margin:14px 0}
+.bar{display:grid;grid-template-columns:11em minmax(0,1fr) 6em;gap:10px;align-items:center;margin:6px 0;font-size:15px}
+.bar i{display:block;height:18px;background:var(--ink);border-radius:3px}
+.bar i.acc{background:var(--acc)}
+.bench{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+pre{background:var(--card);padding:14px 16px;border-radius:8px;font-size:14px;line-height:1.5;position:relative}
+button{font:inherit;font-size:14px;background:var(--ink);color:var(--bg);border:0;border-radius:6px;padding:10px 14px;min-height:44px;cursor:pointer}
+button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.copy{position:absolute;top:8px;right:8px;min-height:36px;padding:6px 10px}
+.flip{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0}
+.note{border-left:3px solid var(--acc);padding:4px 0 4px 14px;margin:16px 0;max-width:75ch}
+@media(max-width:900px){.figs{grid-template-columns:repeat(2,minmax(0,1fr))}.steps{grid-template-columns:minmax(0,1fr)}.mat{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.hero,.bench{grid-template-columns:minmax(0,1fr)}table{font-size:13px}.bar{grid-template-columns:7.5em minmax(0,1fr) 4.5em}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>Four photo scans replaced by 92 KB of Rust that grows them</h1>
+<p class="lead">Matsynth fakes Poly Haven scans the way PMS fakes instruments: it simulates how bark, forest floor, rock and mud form, bakes the same albedo, normal, roughness and height maps a scan ships, and is judged A/B against the scan. Round 1 holds up at forest viewing distance; up close, bark and grass still read as synthetic.</p>
+</header>
+<nav class="scroll" aria-label="Sections"><a href="#bench">Benchmark</a><a href="#idea">The method</a><a href="#materials">Materials</a><a href="#judge">The judge</a><a href="#run">Run it</a><a href="#extend">Add a material</a><a href="#next">What is left</a></nav>
+
+<div class="figs">
+<div class="fig"><b>11.0 MB</b><span>the four 1k scans (diff, normal, rough JPEGs)</span></div>
+<div class="fig"><b class="acc">92 KB</b><span>all Matsynth source + fitted curves, any resolution</span></div>
+<div class="fig"><b>2.8 s</b><span>to grow all four at 1024² on 4 CPU cores</span></div>
+<div class="fig"><b>2.1&ndash;3.6 dB</b><span>brightness-spectrum distance to the scans</span></div>
+</div>
+
+<section id="bench">
+<h2>In the forest, scans and synth are hard to tell apart</h2>
+<p>Flora's glade view, same frame, rendered once with the scans and once with <code>FLORA_MATERIALS=matsynth</code>. Ground, rock and bark are the only things that change. Press the button to flip the right image and try to spot which is which.</p>
+<div class="flip"><button id="flipbtn" type="button">Flip right image to scans</button><span id="fliplbl">Left: scans. Right: Matsynth.</span></div>
+<div class="hero">
+<figure><img src="bench_glade_scan.jpg" alt="Flora glade with Poly Haven scan materials"><figcaption>Poly Haven scans</figcaption></figure>
+<figure><img id="flipimg" src="bench_glade_synth.jpg" alt="Flora glade with Matsynth grown materials"><figcaption id="flipcap">Matsynth, grown at startup</figcaption></figure>
+</div>
+<p>Close to a trunk (Flora's floor view) the grown bark keeps the furrow rhythm and the colour of the willow scan, with narrower furrows and less bulge.</p>
+<div class="bench">
+<figure><img src="bench_floor_scan.jpg" alt="Flora floor view, scan bark"><figcaption>Scans</figcaption></figure>
+<figure><img src="bench_floor_synth.jpg" alt="Flora floor view, grown bark"><figcaption>Matsynth</figcaption></figure>
+</div>
+<p class="note">Andreas asked for a BMX (Threadline) scene as the real benchmark. Threadline's film renderer runs only on the Mac GPU and its code is on unpushed local branches, so these Flora views (the closest ground-level shots we can render in the cloud) stand in until that run.</p>
+</section>
+
+<section id="idea">
+<h2>The method: simulate the cause, judge against the photo</h2>
+<p>A photo scan stores the result of a process. Matsynth stores the process. Each material is a small physical simulation plus a few dozen numbers, and every change is accepted only if it brings the A/B scores and the lit side-by-side closer to the scan.</p>
+<div class="steps">
+<div class="step"><b>1. Name the process</b>What physically made this surface? Growth strain, deposition and rot, fracture and weathering.</div>
+<div class="step"><b>2. Simulate it</b>Grow a tileable height field and per-texel material state (age, wetness, which piece is on top).</div>
+<div class="step"><b>3. Bake the layers</b>Albedo, GL normal, roughness, height, named like the scan, so engines swap by path.</div>
+<div class="step"><b>4. A/B against the scan</b>Same light on both, plus numbers: spectra, slopes, colour, grain.</div>
+<div class="step"><b>5. Fit and iterate</b>Fit tone curves to the scan; change the sim, never paint the result.</div>
+</div>
+<p>Only tone is fitted to the scan: a 17-point brightness curve, a saturation and white-balance nudge, and a roughness curve, 37 numbers per material. Component colours (grass green, litter tan, mud red) were measured from each scan with k-means and typed into the presets. Shape, layout and relief all come from the simulation.</p>
+</section>
+
+<section id="materials">
+<h2>Materials: what each sim does and how close it is</h2>
+<p>Each sheet: top row lit by a low sun with each side's own normal and roughness maps, middle row albedo, bottom row normal map. Left is the Poly Haven scan, right is Matsynth. The bark scan is turned so its grain runs vertically, like a trunk's.</p>
+
+<div id="mats"></div>
+</section>
+
+<section id="judge">
+<h2>The judge: numbers that a material must move toward</h2>
+<p>The A/B tool (<code>matsynth ab</code>) loads the scan's diff, nor_gl and rough maps and the synth's, and reports:</p>
+<table class="stack">
+<thead><tr><th>Measure</th><th>What it catches</th></tr></thead>
+<tbody>
+<tr><td>Brightness bands (dB, one per octave)</td><td>Detail at the wrong scale: too busy, too smooth, missing mid-size features. A band-pass pyramid of the albedo brightness.</td></tr>
+<tr><td>Slope bands (dB)</td><td>The same for relief, from the normal map: are the bumps the right size?</td></tr>
+<tr><td>Mean tilt</td><td>Relief too strong or too flat overall.</td></tr>
+<tr><td>Mean colour, brightness spread</td><td>Wrong overall tone or contrast.</td></tr>
+<tr><td>Grain strength</td><td>Directionality (bark fibres, joint sets) from the structure tensor.</td></tr>
+<tr><td>Lit side-by-side</td><td>Everything the numbers miss. Both sides use their own normal and roughness under the same sun, so it compares shape, not baked lighting.</td></tr>
+</tbody></table>
+<p>Distances are RMS differences of the band curves (dB). Under about 2 dB the spectra are close; the eye check still decides.</p>
+</section>
+
+<section id="run">
+<h2>Run it</h2>
+<p>Crate <code>crates/foreplay-matsynth</code> (MPL-2.0, no dependencies besides <code>image</code>), branch <code>claude/project-thread-s5pkwy</code> on xirtus/Foreplay.</p>
+<pre><button class="copy" type="button">Copy</button><code># grow all four, written with Poly Haven names (bark_willow_diff_1k.png ...)
+cargo run --release -p foreplay-matsynth -- gen --out out/ --size 2048
+
+# A/B against scans in DIR (needs &lt;scan&gt;_{diff,nor_gl,rough}_1k.jpg), sheets + ab.md
+cargo run --release -p foreplay-matsynth -- ab --refs DIR --out ab/
+# ...and refit the tone curves into crates/foreplay-matsynth/fits/
+cargo run --release -p foreplay-matsynth -- ab --refs DIR --out ab/ --fit
+
+# Flora with grown materials instead of scans
+FLORA_MATERIALS=matsynth cargo run --release -p foreplay-flora --bin flora_forest -- --capture shots --views floor,glade --msaa 1</code></pre>
+<p>From Rust: <code>foreplay_matsynth::grow("bark", 1024, seed)</code> returns a <code>Material</code>; <code>flora_layers(n, seed)</code> returns Flora's four RGBA layer pairs.</p>
+</section>
+
+<section id="extend">
+<h2>Add a material or improve one</h2>
+<p>This is the loop any agent can repeat. Keep each step in the sim; a change that only paints the output is not allowed.</p>
+<table class="stack">
+<thead><tr><th>Step</th><th>Do this</th></tr></thead>
+<tbody>
+<tr><td>Pick a reference</td><td>A CC0 Poly Haven scan of the surface (1k diff, nor_gl, rough). Add an <code>Entry</code> to <code>MATERIALS</code> in <code>lib.rs</code>.</td></tr>
+<tr><td>Name the process</td><td>Write in the module doc what physically forms the surface and which parts of the look each step explains.</td></tr>
+<tr><td>Reuse an engine</td><td>Deposition (<code>ground.rs</code>: pieces stamped with a z-buffer, aging colours), fracture (<code>rock.rs</code>: joint tracing, blocks, weathering), growth splitting (<code>bark.rs</code>). New process, new module.</td></tr>
+<tr><td>Measure colours</td><td>k-means of the scan's albedo (6 clusters) gives each component's reflectance.</td></tr>
+<tr><td>Iterate</td><td>Run <code>ab --fit</code>, look at the lit row first, then the bands that disagree. Fix the biggest visible gap, rerun. About 1 s per run.</td></tr>
+<tr><td>Ship</td><td>Commit the preset and <code>fits/&lt;name&gt;.calib</code>; paste the new <code>ab.md</code> rows in the PR.</td></tr>
+</tbody></table>
+</section>
+
+<section id="next">
+<h2>What is left for round 2</h2>
+<div class="bars" id="gaps"></div>
+<ul>
+<li><b>Bark scales.</b> The willow scan's surface is torn, overlapping scales with deep shadow gaps. The sim's strips read as cleaner, more regular and plank-like. Next: let strips tear with ragged ends, overlap, and curl.</li>
+<li><b>Grass and litter.</b> Blades are too short and pale and the leaf fragments merge with straw. Next: longer, thinner, more saturated blades, and distinct leaf species.</li>
+<li><b>Rock joints.</b> Joints read as dark painted lines; the scan's are thin cracks with lighter rims. Next: open joints by erosion of the rims, not by a dark fill.</li>
+<li><b>Automatic structure fitting.</b> Today only tone is fitted. Next: a small search over each sim's 5 to 10 shape parameters that minimizes the band distances, the PMS-style fit Andreas suggested.</li>
+<li><b>Threadline benchmark.</b> Render the BMX scene with scans and with Matsynth on the Mac.</li>
+<li><b>GPU bake.</b> Port the sims to compute shaders so terrain tiles can be grown on demand at any resolution.</li>
+</ul>
+</section>
+</main>
+<script>
+{
+const mats=[
+{id:"bark",name:"Bark, grown from girth growth",scan:"bark_willow",ms:"1.3 s",
+how:["The trunk widens every year; dead outer bark cannot stretch, so the widest plates split first at their weakest point (a toughness field).","Splits run along the trunk following the wood fibres (a slow wave field), and stop where earlier splits already relieved the strain, or join them.","Old splits kept opening as the tree grew: they become the wide deep furrows, young ones stay narrow, which gives the interlaced pattern.","Between furrows the bark tears into fibre strips that curl at their lower ends; grit and fibres on top."],
+rows:[["Mean colour (sRGB)","66 53 42","66 54 44"],["Brightness spread","10.4","13.4"],["Mean tilt","26.7°","25.1°"],["Brightness spectrum distance","","3.22 dB"],["Slope spectrum distance","","3.75 dB"]]},
+{id:"forest_floor",name:"Forest floor, grown by deposition and decay",scan:"forrest_ground_01",ms:"0.6 s",
+how:["Soil crumbs settle into a self-affine bed; hollows stay damp and darker.","Leaves, straw and twigs fall onto it and drape over what is there (z-buffer stamping), so later pieces lie on earlier ones.","Older pieces darken, fragment and skeletonise as they rot (age drives colour and holes).","Grass grows up through the litter in tufts whose blades arch and dry at the tips; tufts cluster where parents spread."],
+rows:[["Mean colour (sRGB)","145 135 93","141 136 92"],["Brightness spread","18.0","18.8"],["Mean tilt","22.9°","29.6°"],["Brightness spectrum distance","","3.59 dB"],["Slope spectrum distance","","5.03 dB"]]},
+{id:"rock_face",name:"Rock face, grown from joints and weathering",scan:"rock_face_04",ms:"1.5 s",
+how:["Three joint families crack the face: the oldest run long and straight, later ones start between them and stop at T-junctions.","Rock between joints becomes blocks (flood fill); each block gets its own step and tilt and a fracture surface of facets with self-affine roughness (Hurst 0.8, as measured on real fractures).","Weathering rounds block edges, wears the face into knobs, and stains it where water runs along joints.","Spalled chips and grit collect in joints and hollows, in pockets."],
+rows:[["Mean colour (sRGB)","85 71 57","85 71 57"],["Brightness spread","19.0","23.3"],["Mean tilt","14.9°","17.6°"],["Brightness spectrum distance","","2.06 dB"],["Slope spectrum distance","","2.38 dB"]]},
+{id:"mud_leaves",name:"Mud and leaves, grown by colonisation",scan:"brown_mud_leaves_01",ms:"0.45 s",
+how:["Red-brown mud bed with crumbs and small stones; damp hollows are darker and glossier.","A few dead leaves and straw rot into it.","Clover-like rosettes of three leaflets colonise in patches that spread from parent plants (clumped density), with a few grass seedlings."],
+rows:[["Mean colour (sRGB)","101 84 51","99 85 49"],["Brightness spread","24.1","24.1"],["Mean tilt","23.2°","28.7°"],["Brightness spectrum distance","","1.41 dB"],["Slope spectrum distance","","8.71 dB"]]}
+];
+document.getElementById("mats").innerHTML=mats.map(m=>`<h3 id="m-${m.id}">${m.name}</h3><div class="mat"><figure class="sheet"><img src="ab_${m.id}.jpg" alt="${m.name}: scan left, synth right" loading="lazy"><figcaption>Left: ${m.scan} scan. Right: Matsynth, grown in ${m.ms}.</figcaption></figure><div><ul>${m.how.map(h=>`<li>${h}</li>`).join("")}</ul><table class="stack"><thead><tr><th>Measure</th><th>Scan</th><th>Synth</th></tr></thead><tbody>${m.rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div></div>`).join("");
+const gaps=[["Mud and leaves",1.41],["Rock face",2.06],["Bark",3.22],["Forest floor",3.59]];
+document.getElementById("gaps").innerHTML="<p>Brightness-spectrum distance to the scan, round 1 (lower is closer):</p>"+gaps.map(g=>`<div class="bar"><span>${g[0]}</span><i class="${g[1]>3?'acc':''}" style="width:${g[1]/4*100}%"></i><span>${g[1].toFixed(2)} dB</span></div>`).join("");
+const b=document.getElementById("flipbtn"),im=document.getElementById("flipimg"),cap=document.getElementById("flipcap"),lbl=document.getElementById("fliplbl");
+let synth=true;
+b.addEventListener("click",()=>{synth=!synth;im.src=synth?"bench_glade_synth.jpg":"bench_glade_scan.jpg";cap.textContent=synth?"Matsynth, grown at startup":"Poly Haven scans";b.textContent=synth?"Flip right image to scans":"Flip right image to Matsynth";lbl.textContent=synth?"Left: scans. Right: Matsynth.":"Both: scans.";});
+document.querySelectorAll(".copy").forEach(c=>c.addEventListener("click",async()=>{try{await navigator.clipboard.writeText(c.parentElement.querySelector("code").textContent);c.textContent="Copied"}catch(e){c.textContent="Select and copy"}}));
+}
+</script>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</body>
+</html>

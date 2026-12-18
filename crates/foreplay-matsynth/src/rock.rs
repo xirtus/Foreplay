@@ -233,7 +233,9 @@ pub fn grow(p: &RockParams, n: usize) -> Material {
                 // Spheroidal weathering: the face wears into rounded knobs.
                 let kn = worley(u * 22.0 + 0.4 * fbm(u, v, 8, 2, 0.5, seed32 ^ 0x4B), v * 22.0, 22, 22, 1.0, 1.0, 1.0, seed32 ^ 0x4B1);
                 let knobs = 0.009 * (1.0 - kn.f1.min(1.0)).powi(2) * (0.5 + ((kn.id >> 9) & 0xFF) as f32 / 255.0);
-                let tilt = 0.04 * ((bh(b, 6) - 0.5) * (u - 0.5) + (bh(b, 7) - 0.5) * (v - 0.5));
+                // Per-block tilt, written with periodic ramps so the tile still wraps.
+                let tau = std::f32::consts::TAU;
+                let tilt = 0.04 / tau * ((bh(b, 6) - 0.5) * (tau * u).sin() + (bh(b, 7) - 0.5) * (tau * v).sin());
                 let d = dist[i];
                 let rnd = p.round_d * (1.0 - smooth(0.0, p.round_r * scale, d)).powi(2);
                 let jd = if joint[i] > 0.0 { p.joint_d * (0.6 + 0.4 * bh(b, 3)) } else { 0.0 };

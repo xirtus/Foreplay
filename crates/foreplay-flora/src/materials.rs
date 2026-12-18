@@ -71,7 +71,15 @@ pub fn upload(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture {
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    let layers: Vec<(u32, Vec<Vec<u8>>)> = std::thread::scope(|s| {
+    // FLORA_MATERIALS=matsynth grows the same four surfaces from math (foreplay-matsynth)
+    // instead of decoding the scans: the A/B switch for the "PMS for textures" benchmark.
+    let synth = std::env::var("FLORA_MATERIALS").is_ok_and(|v| v == "matsynth");
+    let layers: Vec<(u32, Vec<Vec<u8>>)> = if synth {
+        let t = std::time::Instant::now();
+        let grown = foreplay_matsynth::flora_layers(SIZE as usize, 7);
+        eprintln!("[flora] matsynth grew 4 surfaces in {:.1?}", t.elapsed());
+        grown.into_iter().enumerate().flat_map(|(i, (a, n))| [(i as u32 * 2, mips(a, true)), (i as u32 * 2 + 1, mips(n, false))]).collect()
+    } else { std::thread::scope(|s| {
         let hs: Vec<_> = SURFACES
             .iter()
             .enumerate()
@@ -89,7 +97,7 @@ pub fn upload(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture {
             })
             .collect();
         hs.into_iter().map(|h| h.join().unwrap()).collect()
-    });
+    }) };
     for (layer, chain) in layers {
         for (m, data) in chain.iter().enumerate() {
             let s = (SIZE >> m).max(1);

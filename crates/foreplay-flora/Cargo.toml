@@ -14,6 +14,7 @@ pollster = { workspace = true }
 image = { workspace = true }
 gilrs = { workspace = true }
 foreplay-audio = { path = "../foreplay-audio" }
+foreplay-matsynth = { path = "../foreplay-matsynth" }
 
 [[bin]]
 name = "flora_forest"
