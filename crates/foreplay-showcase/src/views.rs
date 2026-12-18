@@ -88,5 +88,56 @@ pub fn all(lay: &Layout) -> Vec<View> {
         let e = Vec3::new(e.x, lay.h(e.x, e.z).max(r.y) + 2.4, e.z);
         out.push(v("14_riverbank_boulders", e, Vec3::new(up.x, r.y + 0.5, up.z) + side * 3.0, 66.0, Vec3::new(r.x, r.y, r.z), 110.0));
     }
+    town_closeups(lay, &mut out);
     out
+}
+
+/// Street-level town close-ups (facade at ~4 m, an alley, the plaza edge,
+/// a corner at the wall base) picked from the planned house footprints.
+fn town_closeups(lay: &Layout, out: &mut Vec<View>) {
+    let t = lay.town.plaza;
+    let mut houses = crate::town::house_footprints(lay);
+    houses.retain(|h| h.half_w > 2.6 && !h.fwd.is_nan());
+    houses.sort_by(|a, b| {
+        let da = (a.center - bevy_math::Vec2::new(t.x, t.z)).length();
+        let db = (b.center - bevy_math::Vec2::new(t.x, t.z)).length();
+        da.total_cmp(&db)
+    });
+    let at = |h: &crate::town::HouseFootprint, side: f32, out_m: f32, up: f32| {
+        let f = Vec3::new(h.fwd.x, 0.0, h.fwd.y);
+        let s = Vec3::new(-h.fwd.y, 0.0, h.fwd.x);
+        let p = Vec3::new(h.center.x, 0.0, h.center.y) + f * (h.half_d + out_m) + s * side;
+        Vec3::new(p.x, lay.h(p.x, p.z) + up, p.z)
+    };
+    if let Some(h) = houses.get(6) {
+        // 15. a facade from across the street, ~4.5 m away, slightly oblique
+        let eye = at(h, 2.5, 4.5, 1.7);
+        let tgt = at(h, -0.8, 0.0, 3.6);
+        out.push(v("15_town_facade", eye, tgt, 66.0, tgt, 60.0));
+        // 16. the wall base and door: the joint between plaster and paving
+        let eye = at(h, 1.8, 2.6, 1.5);
+        let tgt = at(h, -0.6, 0.0, 0.8);
+        out.push(v("16_town_wallbase", eye, tgt, 62.0, tgt, 50.0));
+    }
+    if let Some(h) = houses.get(14) {
+        // 17. looking up a facade to the eaves and roof overhang
+        let eye = at(h, 0.5, 3.2, 1.6);
+        let tgt = at(h, -1.5, 0.0, 7.5);
+        out.push(v("17_town_eaves", eye, tgt, 70.0, tgt, 60.0));
+    }
+    // 18. an alley: a ring lane at eye height looking along it
+    if let Some(ring) = lay.town.rings.first() {
+        let n = ring.len();
+        let e = ring[n / 5];
+        let tg = ring[n / 5 + 3.min(n - 1 - n / 5)];
+        let dir = (tg - e).normalize_or_zero();
+        let tgt = e + dir * 25.0 + Vec3::new(0.0, 3.5, 0.0);
+        out.push(v("18_town_alley", e + Vec3::new(0.0, 1.7, 0.0), tgt, 70.0, e + dir * 12.0, 80.0));
+    }
+    // 19. the plaza edge from inside the square, toward the houses
+    let r4 = &lay.town.radials[1];
+    let edge = r4[0];
+    let d = (Vec3::new(edge.x - t.x, 0.0, edge.z - t.z)).normalize_or_zero();
+    let eye = t + d * (lay.town.plaza_radius * 0.35) + Vec3::new(0.0, 1.7, 0.0);
+    out.push(v("19_town_plaza", eye, edge + d * 8.0 + Vec3::new(0.0, 4.0, 0.0), 72.0, edge, 90.0));
 }
