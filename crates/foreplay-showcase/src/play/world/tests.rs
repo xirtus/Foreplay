@@ -143,3 +143,64 @@ fn car_drives_across_a_real_island_bridge() {
     assert!(min_mid > c.y + 0.2, "dropped off the deck: {min_mid} vs deck {}", c.y);
     assert!(car.damage.impacts == 0 || car.damage.zones.iter().all(|z| *z < 0.1), "hit the parapet {:?}", car.damage.zones);
 }
+
+#[test]
+fn road_floor_is_the_drawn_ribbon() {
+    // every asphalt / lane centre point: the floor is the ribbon top, which
+    // used to float 0.2-0.35 m over the gameplay floor
+    let lay = lay();
+    let w = IslandWorld::new(lay);
+    let ribbons = crate::play::hero::ground::RoadIndex::new(lay);
+    let (mut n, mut lifted, mut worst) = (0, 0, 0.0f32);
+    for road in lay.roads.iter().filter(|r| matches!(r.kind, crate::layout::RoadKind::Asphalt | crate::layout::RoadKind::Lane)) {
+        for p in road.pts.iter() {
+            let Some(top) = ribbons.top(p.x, p.z) else { continue };
+            let terrain = lay.h(p.x, p.z);
+            if top - terrain > 0.45 || top < terrain {
+                continue;
+            }
+            n += 1;
+            let floor = w.ground_below(Vec3::new(p.x, terrain + 0.02, p.z));
+            let h = w.height(p.x, p.z);
+            let e = (floor - top).abs().max((h - top).abs());
+            worst = worst.max(e);
+            if top - terrain > 0.15 {
+                lifted += 1;
+            }
+        }
+    }
+    assert!(n > 200 && lifted > 20, "{n} road points, {lifted} with a deep carve");
+    assert!(worst < 0.03, "floor vs drawn road: worst {worst} m");
+    // the hero's foot-placement view agrees with the floor everywhere on the road
+    let fg = crate::play::hero::ground::FootGround { world: &w, roads: &ribbons };
+    let r = &lay.roads.iter().find(|r| matches!(r.kind, crate::layout::RoadKind::Asphalt)).expect("asphalt");
+    for p in r.pts.iter().take(40) {
+        assert!((fg.height(p.x, p.z) - w.height(p.x, p.z)).abs() < 1e-4);
+    }
+}
+
+#[test]
+fn a_car_rests_on_the_drawn_road() {
+    let lay = lay();
+    let w = IslandWorld::new(lay);
+    let ribbons = crate::play::hero::ground::RoadIndex::new(lay);
+    let road = lay.roads.iter().filter(|r| matches!(r.kind, crate::layout::RoadKind::Asphalt)).max_by_key(|r| r.pts.len()).expect("coast road");
+    // a flat stretch with a deep carve
+    let k = (1..road.pts.len() - 1)
+        .find(|&k| {
+            let p = road.pts[k];
+            let top = ribbons.top(p.x, p.z).unwrap_or(-1e9);
+            top - lay.h(p.x, p.z) > 0.18 && (road.pts[k + 1].y - road.pts[k - 1].y).abs() < 0.3 && !w.blocked(p, 2.0)
+        })
+        .expect("a carved stretch");
+    let (a, b) = (road.pts[k], road.pts[k + 1]);
+    let yaw = (b.x - a.x).atan2(b.z - a.z);
+    let mut car = Vehicle::new(VehicleArchetype::ApexGT, a, yaw, &w);
+    for _ in 0..360 {
+        car.step_120hz(&VehicleInput { brake: 1.0, handbrake: true, ..VehicleInput::default() }, &w);
+    }
+    for wh in car.wheels.iter().filter(|wh| wh.contact) {
+        let top = ribbons.top(wh.contact_point.x, wh.contact_point.z).expect("wheel on the ribbon");
+        assert!((wh.contact_point.y - top).abs() < 0.06, "wheel contact {} vs ribbon {top}", wh.contact_point.y);
+    }
+}
