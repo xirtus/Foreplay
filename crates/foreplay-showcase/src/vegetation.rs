@@ -1025,14 +1025,7 @@ fn paint_cell(idx: u32) -> Canvas {
             let pal = [rgb(36, 60, 36), rgb(48, 74, 40), rgb(60, 86, 44), rgb(74, 96, 46), rgb(90, 104, 50)];
             paint_canopy(&mut cv, &mut rng, 248.0, (44.0, 76.0), (0.42, 0.6), &pal, rgb(80, 66, 50), 0.85, 22.0);
         }
-        cell::IVY => {
-            // overlapping rosettes of small lobed leaves covering the cell (wall mats)
-            let pal = [rgb(30, 56, 24), rgb(40, 70, 28), rgb(52, 84, 32), rgb(64, 92, 36), rgb(84, 102, 40)];
-            for k in 0..9 {
-                let cc = Vec2::new(90.0 + 165.0 * (k % 3) as f32 + rng.range(-30.0, 30.0), 90.0 + 165.0 * (k / 3) as f32 + rng.range(-30.0, 30.0));
-                paint_cluster(&mut cv, &mut rng, cc, 120.0, 70, (26.0, 40.0), (0.75, 0.95), &pal, rgb(70, 56, 40), 1.2);
-            }
-        }
+        cell::IVY => paint_ivy_leaf(&mut cv),
         cell::HIBISCUS => {
             let pal = [rgb(34, 76, 30), rgb(46, 90, 34), rgb(28, 64, 26)];
             paint_cluster(&mut cv, &mut rng, c, 245.0, 300, (44.0, 64.0), (0.5, 0.7), &pal, rgb(84, 66, 46), 0.9);
@@ -1043,6 +1036,59 @@ fn paint_cell(idx: u32) -> Canvas {
     }
     cv.bleed();
     cv
+}
+
+/// One English-ivy leaf filling the cell (the 3D ivy in `townlife` maps each
+/// leaf instance onto it): five palmate lobes, the petiole joint at the
+/// bottom centre, pale primary veins, glossy dark green with a lighter rim.
+fn paint_ivy_leaf(cv: &mut Canvas) {
+    let c = Vec2::new(CPX as f32 * 0.5, CPX as f32 * 0.6);
+    let r0 = CPX as f32 * 0.43;
+    // lobes: (angle from "up", relative length)
+    let lobes = [(0.0f32, 1.0f32), (0.98, 0.74), (-0.98, 0.74), (1.95, 0.5), (-1.95, 0.5)];
+    let dark = rgb(28, 52, 22);
+    let mid = rgb(44, 74, 30);
+    let vein = rgb(150, 162, 110);
+    for y in 0..CPX {
+        for x in 0..CPX {
+            let q = Vec2::new(x as f32 + 0.5, y as f32 + 0.5) - c;
+            let d = q.length();
+            let th = q.x.atan2(-q.y);
+            let mut r = 0.0f32;
+            let mut near_vein = f32::MAX;
+            for (a, l) in lobes {
+                let da = th - a;
+                let k = da.cos().max(0.0).powf(6.0);
+                r = r.max(r0 * l * (0.38 + 0.62 * k));
+                // perpendicular distance to the vein ray of this lobe
+                let dir = Vec2::new(a.sin(), -a.cos());
+                let along = q.dot(dir);
+                if along > 0.0 && along < r0 * l * 0.92 {
+                    let w = 2.6 * (1.0 - along / (r0 * l));
+                    near_vein = near_vein.min((q - dir * along).length() / w.max(0.6));
+                }
+            }
+            r = r.max(r0 * 0.36);
+            let edge = r - d;
+            if edge <= -1.0 {
+                continue;
+            }
+            let k = y * CPX + x;
+            let a = (edge + 1.0).clamp(0.0, 1.0);
+            let t = (d / r).clamp(0.0, 1.0);
+            let mut col = [dark[0] + (mid[0] - dark[0]) * t, dark[1] + (mid[1] - dark[1]) * t, dark[2] + (mid[2] - dark[2]) * t];
+            let rim = 1.0 - (edge / 6.0).clamp(0.0, 1.0);
+            for i in 0..3 {
+                col[i] *= 1.0 + rim * 0.25;
+            }
+            let v = (1.0 - near_vein).clamp(0.0, 1.0);
+            for i in 0..3 {
+                col[i] = col[i] + (vein[i] - col[i]) * v * 0.7;
+            }
+            cv.rgb[k] = col;
+            cv.a[k] = a;
+        }
+    }
 }
 
 /// Foliage atlas: 2048x3072 RGBA (sRGB colour, alpha = coverage), 4x6 cells of 512 px.

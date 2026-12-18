@@ -479,10 +479,11 @@ pub fn catalog() -> NaniteAssemblyCatalog {
 
 /// Expand the anchors through the PCG assembly kitbasher into instanced sets
 /// (one per draw group).
-pub fn populate(anchors: &[Anchor]) -> Vec<InstancedSet> {
+pub fn populate(anchors: &[Anchor], opaque: &mut Mesh) -> Vec<InstancedSet> {
     let cat = catalog();
     let placements: Vec<AssemblyScatterPlacement> = anchors
         .iter()
+        .filter(|a| a.kind != Kind::Ivy)
         .map(|a| {
             let pt = PcgPoint { position: a.pos, rotation_yaw: a.yaw, scale: a.size, bounds_radius: a.size.max_element(), density: 1.0, steepness: 0.0, biome_tag: "town".into(), seed: a.seed };
             AssemblyScatterPlacement::from_pcg_point(pt, a.kind.id())
@@ -505,7 +506,153 @@ pub fn populate(anchors: &[Anchor]) -> Vec<InstancedSet> {
             .collect();
         sets.push(InstancedSet { name: format!("town_pcg_{}", PROTOS[*gid as usize]), mesh, instances, casts_shadow: shadow });
     }
+    // ivy grows as real stems on the wall with 3D leaf instances
+    let ivy: Vec<&Anchor> = anchors.iter().filter(|a| a.kind == Kind::Ivy).collect();
+    if !ivy.is_empty() {
+        let mut leaves: [Vec<Instance>; 2] = [Vec::new(), Vec::new()];
+        for a in ivy {
+            grow_ivy(a, opaque, &mut leaves);
+        }
+        for (k, inst) in leaves.into_iter().enumerate() {
+            if !inst.is_empty() {
+                sets.push(InstancedSet { name: format!("town_pcg_ivy_leaf_{k}"), mesh: ivy_leaf(k), instances: inst, casts_shadow: true });
+            }
+        }
+    }
     sets
+}
+
+/// One ivy leaf, unit size (scaled ~0.05 - 0.12 m by the instance): a short
+/// petiole from the stem (origin) out along +Z, then a blade cupped and
+/// folded along the midrib, tip toward +Y, mapped onto the atlas ivy leaf.
+fn ivy_leaf(variant: usize) -> Mesh {
+    let mut m = Mesh::new();
+    let (cup, fold, lift) = if variant == 0 { (0.16, 0.22, 0.32) } else { (0.08, 0.12, 0.42) };
+    let n = 4usize;
+    let base = m.vertices.len() as u32;
+    let tint = if variant == 0 { [1.0, 1.0, 1.0] } else { [1.08, 1.12, 0.95] };
+    for j in 0..n {
+        for i in 0..n {
+            let bx = i as f32 / (n - 1) as f32 - 0.5;
+            let by = j as f32 / (n - 1) as f32 - 0.5;
+            // the joint (atlas uv 0.5, 0.6) sits at local (0, 0, lift)
+            let z = lift - cup * (bx * bx + by * by) * 2.0 - fold * bx.abs() + 0.06 * by;
+            let p = Vec3::new(bx, by + 0.1, z);
+            let nn = Vec3::new(fold * bx.signum() * 0.8 + cup * bx * 2.0, cup * by * 2.0 - 0.06, 1.0).normalize();
+            let pa = Paint::new(mat::FOLIAGE, tint).aux(crate::vegetation::cell::IVY as f32).ao(0.85 + 0.15 * (by + 0.5)).wind(0.15);
+            m.vertex(p, nn, Vec2::new(bx + 0.5, 0.5 - by), &pa);
+        }
+    }
+    for j in 0..n as u32 - 1 {
+        for i in 0..n as u32 - 1 {
+            let a = base + j * n as u32 + i;
+            m.quad_idx(a, a + 1, a + 1 + n as u32, a + n as u32);
+        }
+    }
+    // petiole
+    let pts = [Vec3::ZERO, Vec3::new(0.0, -0.02, lift * 0.55), Vec3::new(0.0, 0.0, lift)];
+    tube(&mut m, &pts, &[0.022, 0.018, 0.015], 3, [0.30, 0.34, 0.16], bark::SMOOTH, &[0.0, 0.08, 0.15], &[0.7, 0.8, 0.85], 0.0, 1);
+    m
+}
+
+/// Grow one ivy plant up a wall from its anchor: a few rooted leaders that
+/// wander upward over the wall surface and branch sideways, woody and thick
+/// at the foot, thin and leafy at the tips. Stems go into `stems` (world
+/// space), leaves are instances that face out of the wall with random roll.
+fn grow_ivy(a: &Anchor, stems: &mut Mesh, leaves: &mut [Vec<Instance>; 2]) {
+    let mut rng = Rng::new(a.seed ^ 0x1_7EAF);
+    let height = a.size.y.max(1.0);
+    let half = a.size.x.max(0.4);
+    let out = Vec3::new(a.yaw.sin(), 0.0, a.yaw.cos());
+    let side = Vec3::Y.cross(out).normalize_or(Vec3::X);
+    let to_w = |p: Vec2, z: f32| a.pos + side * p.x + Vec3::Y * p.y + out * z;
+    // stems: (points, depth)
+    struct Stem {
+        pts: Vec<Vec2>,
+        depth: u32,
+    }
+    let mut todo: Vec<(Vec2, f32, f32, u32)> = Vec::new(); // start, angle (0 = up, + = toward +x), length, depth
+    let roots = 2 + (rng.next_u64() % 3) as usize;
+    for k in 0..roots {
+        let x = (k as f32 - (roots - 1) as f32 * 0.5) * 0.12 + rng.range(-0.05, 0.05);
+        todo.push((Vec2::new(x, 0.0), rng.range(-0.35, 0.35), height * rng.range(0.7, 1.05), 0));
+    }
+    let mut done: Vec<Stem> = Vec::new();
+    let step = 0.11;
+    while let Some((p0, mut ang, len, depth)) = todo.pop() {
+        if done.len() > 60 {
+            break;
+        }
+        let mut pts = vec![p0];
+        let mut p = p0;
+        let mut l = 0.0;
+        while l < len {
+            ang += rng.range(-0.28, 0.28);
+            // phototropism: drift back toward up, more strongly on leaders
+            ang *= if depth == 0 { 0.9 } else { 0.97 };
+            let w = 0.25 + half * (p.y / (height * 0.55)).min(1.0);
+            if p.x.abs() > w {
+                ang -= p.x.signum() * 0.35;
+            }
+            let d = Vec2::new(ang.sin(), ang.cos().max(-0.2));
+            p += d * step;
+            if p.y > height || p.y < 0.0 {
+                break;
+            }
+            pts.push(p);
+            l += step;
+            // branch sideways
+            if depth < 3 && rng.f() < 0.09 - depth as f32 * 0.02 && p.y > 0.3 {
+                let s = if rng.f() < 0.5 { -1.0 } else { 1.0 };
+                todo.push((p, ang + s * rng.range(0.6, 1.3), (len - l).min(height * 0.6) * rng.range(0.35, 0.8), depth + 1));
+            }
+        }
+        if pts.len() >= 2 {
+            done.push(Stem { pts, depth });
+        }
+    }
+    for st in &done {
+        let n = st.pts.len();
+        let r0 = match st.depth {
+            0 => 0.013,
+            1 => 0.007,
+            _ => 0.0045,
+        };
+        let radii: Vec<f32> = (0..n).map(|i| r0 * (1.0 - 0.75 * i as f32 / n as f32) + 0.0015).collect();
+        let w: Vec<Vec3> = st.pts.iter().zip(&radii).map(|(p, r)| to_w(*p, 0.008 + r)).collect();
+        let ao: Vec<f32> = st.pts.iter().map(|p| 0.55 + 0.35 * (p.y / height).min(1.0)).collect();
+        // the tube takes every other growth step (leaves still follow every step)
+        let keep: Vec<usize> = (0..n).filter(|i| i % 2 == 0 || *i == n - 1).collect();
+        let pick = |v: &[f32]| keep.iter().map(|i| v[*i]).collect::<Vec<f32>>();
+        let wk: Vec<Vec3> = keep.iter().map(|i| w[*i]).collect();
+        tube(stems, &wk, &pick(&radii), 3, [0.36, 0.30, 0.24], bark::SMOOTH, &vec![0.0; keep.len()], &pick(&ao), 0.15, a.seed as u32);
+        // leaves along the stem, alternate sides, bigger and denser low down
+        let mut acc = rng.range(0.0, 0.05);
+        let mut alt = 1.0f32;
+        for i in 1..n {
+            let seg = st.pts[i] - st.pts[i - 1];
+            let sl = seg.length();
+            let dir = seg / sl.max(1e-5);
+            let mut t = acc;
+            while t < sl {
+                let p = st.pts[i - 1] + dir * t;
+                let age = 1.0 - (p.y / height).min(1.0);
+                let perp = Vec2::new(-dir.y, dir.x) * alt * 0.018;
+                alt = -alt;
+                let q = to_w(p + perp, 0.012);
+                let sc = rng.range(0.055, 0.085) + 0.035 * age * rng.f();
+                // facing out of the wall, a little toward the sky, random roll
+                let mut inst = Instance::new(q, a.yaw + rng.range(-0.35, 0.35), sc);
+                inst.tilt = Vec2::new(rng.range(-0.55, 0.25), rng.range(-1.2, 1.2) + if rng.f() < 0.25 { std::f32::consts::PI * 0.8 } else { 0.0 });
+                let k = 0.82 + 0.3 * rng.f() - 0.12 * age;
+                inst.tint = [k * rng.range(0.95, 1.08), k, k * rng.range(0.9, 1.05)];
+                inst.phase = rng.f();
+                leaves[(rng.next_u64() % 2) as usize].push(inst);
+                t += rng.range(0.055, 0.1) * (0.8 + 0.4 * (1.0 - age));
+            }
+            acc = t - sl;
+        }
+    }
 }
 
 /// A laundry line strung between two walls across a lane: a sagging cord
@@ -614,7 +761,7 @@ mod tests {
                 anchors.push(Anchor::new(k, Vec3::new(i as f32 * 10.0, 50.0, j as f32 * 5.0), Vec3::Z, Vec3::ONE, (i * 100 + j) as u64));
             }
         }
-        let sets = populate(&anchors);
+        let sets = populate(&anchors, &mut Mesh::new());
         let total: usize = sets.iter().map(|s| s.instances.len()).sum();
         assert!(sets.len() >= 12, "draw groups {}", sets.len());
         assert!(total > 300, "instances {total}");
@@ -625,14 +772,14 @@ mod tests {
             }
         }
         // deterministic
-        let again = populate(&anchors);
+        let again = populate(&anchors, &mut Mesh::new());
         assert_eq!(again.iter().map(|s| s.instances.len()).sum::<usize>(), total);
     }
 
     #[test]
     fn yaw_round_trips_through_the_assembly_transform() {
         let a = Anchor::new(Kind::AcUnit, Vec3::new(1.0, 2.0, 3.0), Vec3::new(1.0, 0.0, 0.0), Vec3::ONE, 9);
-        let sets = populate(&[a]);
+        let sets = populate(&[a], &mut Mesh::new());
         let i = sets[0].instances[0];
         let fwd = i.matrix().transform_vector3(Vec3::Z);
         assert!((fwd - Vec3::X).length() < 1e-3, "{fwd:?}");

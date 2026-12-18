@@ -432,7 +432,8 @@ fn build_inner(lay: &Layout) -> (Content, Stats) {
             casts_shadow: true,
         });
     }
-    c.instanced.extend(crate::townlife::populate(&b.life));
+    let sets = crate::townlife::populate(&b.life, &mut b.m);
+    c.instanced.extend(sets);
     let stats = std::mem::take(&mut b.st);
     c.opaque = b.m;
     c.glass = b.g;

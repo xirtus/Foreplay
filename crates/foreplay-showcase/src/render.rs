@@ -1130,6 +1130,9 @@ impl Renderer {
             let tris = s.mesh.triangle_count();
             let max_dist = if s.name.contains("grass") || s.name.contains("seagrass") {
                 160.0
+            } else if s.name.ends_with("_near") {
+                // modelled detail (roof tiles) the shaders fade out by 42 m
+                44.0
             } else if tris < 40 {
                 250.0
             } else if s.name.contains("fish") || s.name.contains("reef") {
