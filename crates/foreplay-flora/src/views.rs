@@ -28,7 +28,7 @@ impl Spot {
     }
 }
 
-pub const NAMES: [&str; 12] = ["floor", "glade", "canopy", "vista", "oak", "birch", "maple", "spruce", "fir", "douglas fir", "redwood", "macro"];
+pub const NAMES: [&str; 13] = ["floor", "rocks", "glade", "canopy", "vista", "oak", "birch", "maple", "spruce", "fir", "douglas fir", "redwood", "macro"];
 
 /// A spot inside dense forest near the world centre.
 fn dense_spot(f: &Forest, want: f32) -> Vec3 {
@@ -112,6 +112,14 @@ pub fn spot(f: &Forest, name: &str) -> Option<Spot> {
         "floor" => {
             let p = clear_eye(f, floor) + Vec3::new(0.0, 1.7, 0.0);
             Spot { pos: p, yaw: 0.4, pitch: 0.08 }
+        }
+        "rocks" => {
+            // the biggest outcrop near the forest spot, seen from beside it
+            let r = f.rocks.iter().filter(|r| r.pos.distance(floor) < 500.0).max_by(|a, b| (a.radius * a.height).total_cmp(&(b.radius * b.height)))?;
+            let d = Vec3::new(0.8, 0.0, 0.6) * (r.radius * 2.6 + 2.0);
+            let from = r.pos + d;
+            let from = Vec3::new(from.x, t.height(from.x, from.z) + 1.7, from.z);
+            Spot::looking(from, r.pos + Vec3::new(0.0, r.height * 0.45, 0.0))
         }
         "glade" => {
             let g = dense_spot(f, 0.35);

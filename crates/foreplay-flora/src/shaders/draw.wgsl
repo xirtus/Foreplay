@@ -20,6 +20,8 @@
 @group(1) @binding(11) var lin: sampler;
 @group(1) @binding(12) var scans: texture_2d_array<f32>;
 @group(1) @binding(13) var tile: sampler;
+// rock archetype meshes (2 vec4 per vertex), then this frame's instances
+@group(1) @binding(14) var<storage, read> rock_data: array<vec4<f32>>;
 
 // ---------------------------------------------------------------------
 // Measured surfaces (CC0 photo scans, materials.rs). Layer pairs:
@@ -979,6 +981,109 @@ fn terrain_shade(in: TerrVary) -> MainOut {
 @vertex
 fn vs_terrain_shadow(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
     return terrain_vertex(vi).clip;
+}
+
+// =====================================================================
+// weathered rocks (foreplay_core::weathered_rock archetypes, instanced)
+
+const ROCK_HI: u32 = 17280u;   // rocks::HI_VERTS
+const ROCK_LO: u32 = 1080u;    // rocks::LO_VERTS
+const ROCK_INST: u32 = 293760u; // ROCK_INST_OFFSET / 16
+
+struct RockVary {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) wp: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) info: vec4<f32>, // mineral, deposition, tint, height01
+};
+
+fn rock_vertex(vi: u32, ii: u32) -> RockVary {
+    var o: RockVary;
+    let i0 = rock_data[ROCK_INST + ii * 2u];
+    let i1 = rock_data[ROCK_INST + ii * 2u + 1u];
+    let code = u32(i1.z);
+    let base = (code & 255u) * (ROCK_HI + ROCK_LO) + (code >> 8u) * ROCK_HI + vi;
+    let a = rock_data[base * 2u];
+    let b = rock_data[base * 2u + 1u];
+    let sc = vec3<f32>(i1.x, i1.y, i1.x);
+    let c = cos(i0.w);
+    let s = sin(i0.w);
+    let lp = a.xyz * sc;
+    let wp = i0.xyz + vec3<f32>(c * lp.x - s * lp.z, lp.y, s * lp.x + c * lp.z);
+    let nl = normalize(b.xyz / sc);
+    o.clip = frame.view_proj * vec4<f32>(wp, 1.0);
+    o.wp = wp;
+    o.normal = vec3<f32>(c * nl.x - s * nl.z, nl.y, s * nl.x + c * nl.z);
+    o.info = vec4<f32>(a.w, b.w, i1.w, a.y);
+    return o;
+}
+
+@vertex
+fn vs_rock(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> RockVary {
+    return rock_vertex(vi, ii);
+}
+
+@vertex
+fn vs_rock_shadow(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> @builtin(position) vec4<f32> {
+    return rock_vertex(vi, ii).clip;
+}
+
+@fragment
+fn fs_rock(in: RockVary) -> MainOut {
+    var o: MainOut;
+    let wp = in.wp;
+    var n = normalize(in.normal);
+    let mineral = in.info.x;
+    let dep = in.info.y;
+    let tint = in.info.z;
+    let canopy = canopy_at(wp);
+    let rk = scan_tri(4, wp * 0.55 + vec3<f32>(tint * 17.0, 0.0, tint * 5.0), n);
+    let fine = scan_tri(4, wp * 1.9 + vec3<f32>(3.1, tint * 9.0, 0.0), n);
+    // mineral channel: warm iron-stained to cool grey stone
+    let stone = mix(vec3<f32>(1.08, 0.98, 0.86), vec3<f32>(0.86, 0.92, 1.02), mineral) * (0.8 + 0.4 * tint);
+    // the scan is a warm sandstone; weathered forest stone is greyer
+    let raw = rk.albedo * (0.8 + fine.lum * 0.8);
+    var albedo = mix(vec3<f32>(dot(raw, vec3<f32>(0.3, 0.55, 0.15))), raw, 0.35) * stone * 0.9;
+    var bump = rk.bump * 1.4 + fine.bump * 0.6;
+    var rough = clamp(rk.rough, 0.5, 0.95);
+    // the deposition channel: moss and lichen settle on sheltered ledges,
+    // more under the canopy and where it is damp
+    let d1 = vnoise(wp.xz * 2.3 + wp.y * 1.7);
+    let moss_w = dep * (0.55 + canopy * 0.5 + wetness() * 0.2) + (d1 - 0.5) * 0.5 + (rk.lum - 0.3) * 0.6;
+    let moss = smoothstep(0.42, 0.6, moss_w);
+    let moss_c = mix(vec3<f32>(0.03, 0.055, 0.015), vec3<f32>(0.07, 0.085, 0.03), d1) * (0.5 + fine.lum * 1.1);
+    albedo = mix(albedo, moss_c, moss);
+    bump = mix(bump, fine.bump * 0.4, moss);
+    rough = mix(rough, 0.9, moss);
+    // pale lichen crusts on the bare open faces
+    let lichen = smoothstep(0.8, 0.95, vnoise(wp.xz * 11.0 + wp.y * 7.0 + 7.0) * 0.7 + fine.lum * 0.6) * (1.0 - moss) * (1.0 - canopy * 0.6);
+    albedo = mix(albedo, vec3<f32>(0.26, 0.28, 0.2), lichen * 0.45);
+    // autumn leaves caught on the ledges
+    let leaves = frame.terrain.w * smoothstep(0.55, 0.75, dep + vnoise(wp.xz * 8.0) * 0.4) * canopy;
+    let mud = scan_tri(6, wp * 0.55, n);
+    albedo = mix(albedo, mud.albedo * vec3<f32>(1.3, 0.9, 0.6), leaves);
+    // soil splash and contact darkening where the rock meets the ground
+    let foot = 1.0 - smoothstep(-0.05, 0.3, in.info.w);
+    albedo = mix(albedo, mud.albedo * 0.7, foot * 0.6);
+    let ao = mix(0.45, 1.0, smoothstep(-0.15, 0.4, in.info.w)) * (1.0 - canopy * 0.4);
+    let wet = wetness();
+    albedo *= mix(1.0, 0.5, wet * (1.0 - moss * 0.5));
+    let snow = frame.season.w * smoothstep(0.45, 0.8, n.y + dep * 0.4 + (d1 - 0.5) * 0.3);
+    albedo = mix(albedo, vec3<f32>(0.83, 0.86, 0.91), snow);
+    n = normalize(n + bump * (1.0 - snow * 0.8));
+    rough = mix(rough, 0.25, wet * (1.0 - moss));
+    let v = normalize(frame.cam_pos.xyz - wp);
+    let l = frame.sun_dir.xyz;
+    let sh = shadow_at(wp, n);
+    let diff = max(dot(n, l), 0.0);
+    let hv = normalize(v + l);
+    let spec = pow(max(dot(n, hv), 0.0), 2.0 / (rough * rough)) * mix(0.04, 0.35, wet);
+    let sun = frame.sun_col.rgb * frame.sun_dir.w;
+    var col = albedo * (sun * diff * sh + sky_ambient(n) * ao) + sun * spec * sh * diff;
+    col = apply_fog(col, wp);
+    o.hdr = vec4<f32>(col, 1.0);
+    o.aux = vec4<f32>(distance(wp, frame.cam_pos.xyz), 0.0, 0.0, 1.0);
+    return o;
 }
 
 // =====================================================================
