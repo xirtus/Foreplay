@@ -26,6 +26,7 @@ pub mod anim;
 pub mod body;
 pub mod build;
 pub mod ground;
+pub mod idle;
 pub mod look;
 pub mod model;
 pub mod props;
@@ -155,6 +156,11 @@ impl Hero {
         self.anim.talk = a.clamp(0.0, 1.0);
         self.talking = a > 0.05;
     }
+    /// The standing idle (stance, weight shift, glances, fidgets).
+    pub fn set_idle_style(&mut self, s: idle::IdleStyle) {
+        self.anim.idle = s;
+    }
+
     /// World point the head turns towards.
     pub fn set_look_at(&mut self, p: Option<Vec3>) {
         self.anim.look_at = p;

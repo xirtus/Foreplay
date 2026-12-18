@@ -695,6 +695,7 @@ impl Rpg {
                 Built::Sdf(ch) => Hero::from_character(Arc::new(ch), self.defs[i].gait),
             };
             h.set_board_tier(0);
+            h.set_idle_style(idle_style(self.defs[i].key, i as u32));
             self.heroes[i] = Some(h);
         }
     }
@@ -810,6 +811,28 @@ impl Rpg {
 
 /// Ground under one townsperson as a plane (their position and the slope
 /// sampled at the last step), so `draws` can run foot IK without the world.
+/// Each townsperson's standing idle: a stance that suits the role, knobs
+/// varied per person.
+fn idle_style(key: &str, seed: u32) -> crate::play::hero::idle::IdleStyle {
+    use crate::play::hero::idle::{IdleStyle, Stance};
+    let stance = match key {
+        "thanos" | "despina" => Stance::HandsOnHips,
+        "stavros" | "nikos" => Stance::ArmsCrossed,
+        "ilias" | "lefteris" => Stance::HandsBehind,
+        "eleni" | "kyra" | "sofia" => Stance::Contrapposto,
+        "yannis" | "marco" | "anna" => Stance::Relaxed,
+        _ => return IdleStyle::varied(seed),
+    };
+    let mut s = IdleStyle::townsfolk(stance, seed);
+    match key {
+        // the lifeguard scans the water, the lost visitor looks about
+        "thanos" | "anna" => s.look_around = 0.95,
+        "lefteris" => s.fidget = 0.15,
+        _ => {}
+    }
+    s
+}
+
 struct PlaneWorld {
     at: Vec3,
     n: Vec3,
