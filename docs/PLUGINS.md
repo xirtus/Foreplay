@@ -66,7 +66,7 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
-| **Matsynth materials** `matsynth` | experimental | PBR materials grown from math instead of photo scans: bark from girth growth, forest floor and leaf litter from deposition and decay, rock faces from joint fracture and weathering. Each material is a preset of a few dozen numbers fitted to a CC0 Poly Haven scan and baked at any resolution (albedo, normal, roughness, height). Use it for every natural surface instead of shipping scans. |  | `matsynth::grow`, `matsynth::presets::get`, `matsynth::flora_layers`, `matsynth::fit::fit` |
+| **Matsynth materials** `matsynth` | experimental (161 lines) | PBR materials grown from math instead of photo scans: bark from girth growth, forest floor and leaf litter from deposition and decay, rock faces from joint fracture and weathering. Each material is a preset of a few dozen numbers fitted to a CC0 Poly Haven scan and baked at any resolution (albedo, normal, roughness, height). Use it for every natural surface instead of shipping scans. Also bakes whole objects (sky visibility, bent normal, sun-time shadow maps, process-driven weathering) so static objects light like a path tracer without rays, and regrows ground patches from game events (tyre ruts, footprints, splashes, rain, drying). | `crates/foreplay-flora/src/materials.rs`<br>`crates/foreplay-flora/Cargo.toml` | `matsynth::grow`, `matsynth::presets::get`, `matsynth::flora_layers`, `matsynth::fit::fit`, `matsynth::events::Surface`, `matsynth::object::terms`, `matsynth::object::weather` |
 
 ## net
 
@@ -117,7 +117,7 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
-| **Flora forests** `flora` | experimental (4243 lines) | Half a million grown trees with real individual leaves: space-colonised broadleaves, whorled conifers, ferns and shrubs; GPU-driven culling with stochastic leaf LOD (no popping) and octahedral impostors; seasons, weather, wet leaves, puddles, snow, and a living forest where trees die, fall and regrow. | `crates/foreplay-flora/src/lib.rs`<br>`crates/foreplay-flora/src/grow.rs`<br>`crates/foreplay-flora/src/world.rs`<br>`crates/foreplay-flora/src/env.rs`<br>`crates/foreplay-flora/src/render.rs`<br>`crates/foreplay-flora/src/shaders/cull.wgsl`<br>`crates/foreplay-flora/src/shaders/draw.wgsl` | `FloraRenderer`, `Forest`, `trees_in`, `Env`, `grow_all` |
+| **Flora forests** `flora` | experimental (4468 lines) | Half a million grown trees with real individual leaves: space-colonised broadleaves, whorled conifers, ferns and shrubs; GPU-driven culling with stochastic leaf LOD (no popping) and octahedral impostors; seasons, weather, wet leaves, puddles, snow, and a living forest where trees die, fall and regrow. | `crates/foreplay-flora/src/lib.rs`<br>`crates/foreplay-flora/src/grow.rs`<br>`crates/foreplay-flora/src/world.rs`<br>`crates/foreplay-flora/src/env.rs`<br>`crates/foreplay-flora/src/render.rs`<br>`crates/foreplay-flora/src/shaders/cull.wgsl`<br>`crates/foreplay-flora/src/shaders/draw.wgsl` | `FloraRenderer`, `Forest`, `trees_in`, `Env`, `grow_all` |
 
 ## water
 
@@ -173,13 +173,19 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 
 ## Templates
 
-- **Foreplay Sandbox (everything on)** `sandbox`: A playable open-world sandbox with every Foreplay gameplay, character, water and render plugin tagged `sandbox` switched on: parkour, swimming, surfing, wingsuit, jetpack, Skate v2, cars, guns and blade, first person, town life, Neptune water, on Fernbank Island. Delete what your game does not need. (30 plugins on, 3 not in this checkout)
+- **Foreplay Sandbox (everything on)** `sandbox`: A playable open-world sandbox with every Foreplay gameplay, character, water and render plugin tagged `sandbox` switched on: parkour, swimming, surfing, wingsuit, jetpack, Skate v2, cars, guns and blade, first person, town life, Neptune water, on Fernbank Island. Delete what your game does not need. (31 plugins on, 2 not in this checkout)
 
 Data-only presets (no `template.fptemplate` yet, cannot be used with `fpkit new`): 2d-platformer, 3d-fighter, action-rpg, city-sample-vehicles, cleanroom-port, cliff-courier, coastal-materials, coastal-temple-island, dystopia-noir, electric-dreams-pcg, ember-garden, ezriver-and-city-crowds, fluid-flux-water, godot-migration, harbor-relay, hyper-rpg, hyper-wayfarer, jrpg-party, kotor-crpg, lantern-crossing, lyra-modular-shooter, moores-rpg, ocean-marine-ecosystem, saltworks-crossing, skate-sandbox, standard-heroes, suprasurfer-3jsurf, tartarus-and-xtricky, tekkajem-orbital-mecha, threejs-3jse, tide-mill, tidepark, ultimate-character, voyager-fps, windward-circuit.
 
 ## Scan
 
-- ERROR `matsynth`: lists no paths
+- note `matsynth`: entry `matsynth::grow` is not defined in its paths (renamed or moved?)
+- note `matsynth`: entry `matsynth::presets::get` is not defined in its paths (renamed or moved?)
+- note `matsynth`: entry `matsynth::flora_layers` is not defined in its paths (renamed or moved?)
+- note `matsynth`: entry `matsynth::fit::fit` is not defined in its paths (renamed or moved?)
+- note `matsynth`: entry `matsynth::events::Surface` is not defined in its paths (renamed or moved?)
+- note `matsynth`: entry `matsynth::object::terms` is not defined in its paths (renamed or moved?)
+- note `matsynth`: entry `matsynth::object::weather` is not defined in its paths (renamed or moved?)
 - note `neural-deform`: not in this checkout: crates/foreplay-physics/src/neural_deform.rs
 - note `persona-cloth`: not in this checkout: crates/foreplay-physics/src/persona_cloth.rs, crates/foreplay-physics/src/bspline_cloth.rs
 - note `persona`: not in this checkout: crates/foreplay-persona, crates/foreplay-render/src/persona_gpu.rs, crates/foreplay-editor/src/persona_studio.rs
