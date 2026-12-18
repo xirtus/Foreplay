@@ -17,7 +17,7 @@ use std::sync::Arc;
 pub struct CarSkin {
     pub model: Arc<CarModel>,
     /// Damage revision (and burnt state) the cached body meshes were built for.
-    rev: Option<(u32, bool)>,
+    rev: Option<(u32, bool, u8)>,
     body: Vec<Arc<Mesh>>,
     wheels: [Vec<Arc<Mesh>>; 4],
     /// Per piece: the area-weighted vertex normals of the undeformed mesh.
@@ -51,7 +51,29 @@ fn hash3(p: Vec3) -> Vec3 {
 }
 
 /// Convert a piece (positions / normals given) to an island mesh.
+/// Mud coat level quantised for mesh rebuilds (0 clean .. 10 caked, +16 wet).
+fn mud_key(car: &Vehicle) -> u8 {
+    let g = car.grime;
+    (g.mud * 10.0).round() as u8 + if g.wet > 0.5 { 16 } else { 0 }
+}
+
+/// Mud splashed up the body from the sills: caked low down and behind the
+/// wheels, spattered higher as the coat builds. `lo`/`hi` = body y range.
+fn mud_at(p: Vec3, level: f32, lo: f32, hi: f32) -> f32 {
+    if level <= 0.0 {
+        return 0.0;
+    }
+    let reach = lo + (hi - lo) * (0.25 + 0.45 * level);
+    let h = ((reach - p.y) / (reach - lo).max(0.05)).clamp(0.0, 1.0);
+    let spatter = hash3((p * 7.0).floor()).x * 0.5 + 0.5;
+    (h * h * (3.0 - 2.0 * h) * (0.55 + 0.45 * level) * (0.7 + 0.6 * spatter)).min(1.0) * level.sqrt()
+}
+
 fn to_mesh(pc: &Piece, pos: &[Vec3], nrm: &[Vec3], tint: Option<[f32; 4]>, crazed: bool) -> Mesh {
+    to_mesh_mud(pc, pos, nrm, tint, crazed, None)
+}
+
+fn to_mesh_mud(pc: &Piece, pos: &[Vec3], nrm: &[Vec3], tint: Option<[f32; 4]>, crazed: bool, mud: Option<(f32, bool, f32, f32)>) -> Mesh {
     let textured = pc.textured();
     let vertices = (0..pos.len())
         .map(|i| {
@@ -65,11 +87,24 @@ fn to_mesh(pc: &Piece, pos: &[Vec3], nrm: &[Vec3], tint: Option<[f32; 4]>, craze
             if let Some(t) = tint {
                 color = [color[0] * t[0], color[1] * t[1], color[2] * t[2], (color[3] * t[3]).min(1.0)];
             }
-            let (m, aux, wind) = if textured {
+            let (m, mut aux, mut wind) = if textured {
                 (mat::GLOSS_PAINT, pc.material.metallic, pc.material.roughness)
             } else {
                 (pc.mat, pc.aux, 0.0)
             };
+            if let Some((level, wet, lo, hi)) = mud {
+                let a = mud_at(pos[i], level, lo, hi);
+                if a > 0.0 {
+                    let c = if wet { [0.20, 0.155, 0.11] } else { [0.47, 0.40, 0.31] };
+                    for k in 0..3 {
+                        color[k] += (c[k] - color[k]) * a;
+                    }
+                    if textured {
+                        aux *= 1.0 - a;
+                        wind += (if wet { 0.35 } else { 0.95 } - wind) * a;
+                    }
+                }
+            }
             Vertex { pos: pos[i].to_array(), normal: n.to_array(), uv: pc.uvs[i], color, mat: m, aux, wind, ao: 1.0 }
         })
         .collect();
@@ -90,6 +125,9 @@ impl CarSkin {
         let fresh = dmg.revision == 0 && dmg.impacts == 0;
         // a burnt-out shell: charred paint, soot-black trim, no gloss
         let burnt = car.wrecked;
+        let mud_level = f32::from(mud_key(car) & 15) / 10.0;
+        let mud_wet = mud_key(car) >= 16;
+        let (lo, hi) = (-spec.half_extents[1] - 0.1, spec.half_extents[1] * 0.9 + spec.cabin_height_m);
         self.body = self
             .model
             .pieces
@@ -110,15 +148,16 @@ impl CarSkin {
                     _ if burnt => (Some([0.075, 0.068, 0.062, 1.0]), false),
                     _ => (None, false),
                 };
-                Arc::new(to_mesh(pc, &pos, &nrm, tint, crazed))
+                let mud = (!matches!(pc.region, Region::Glass(_)) && !burnt).then_some((mud_level, mud_wet, lo, hi));
+                Arc::new(to_mesh_mud(pc, &pos, &nrm, tint, crazed, mud))
             })
             .collect();
-        self.rev = Some((dmg.revision, burnt));
+        self.rev = Some((dmg.revision, burnt, mud_key(car)));
     }
 
     /// Everything to draw for `car` this frame: island meshes and textured meshes.
     pub fn draws(&mut self, car: &Vehicle, dyn_out: &mut Vec<DynDraw>, tex_out: &mut Vec<TexturedDraw>) {
-        if self.rev != Some((car.damage.revision, car.wrecked)) {
+        if self.rev != Some((car.damage.revision, car.wrecked, mud_key(car))) {
             self.rebuild(car);
         }
         let model = self.model.clone();

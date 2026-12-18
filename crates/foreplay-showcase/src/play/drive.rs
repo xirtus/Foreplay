@@ -564,6 +564,29 @@ impl Garage {
         if let Some(m) = self.shard_mesh() {
             out.push(DynDraw { mesh: Arc::new(m), model: bevy_math::Mat4::IDENTITY });
         }
+        // winch lines: a steel cable from the bumper to the anchor, sagging
+        // when slack
+        for car in &self.cars {
+            let Some(w) = &car.winch else { continue };
+            let (a, b) = (car.winch_hook(), w.anchor);
+            let slack = (w.len - a.distance(b)).max(0.0);
+            let sag = (0.02 + slack * 0.35).min(1.2) * (1.0 - (w.tension / 4000.0).min(1.0));
+            let mut m = Mesh::default();
+            let paint = crate::mesh::Paint::new(mat::METAL, [0.32, 0.33, 0.35]);
+            let n = 12;
+            let at = |k: usize| {
+                let u = k as f32 / n as f32;
+                a.lerp(b, u) - Vec3::Y * sag * 4.0 * u * (1.0 - u)
+            };
+            for k in 0..n {
+                let (p, q) = (at(k), at(k + 1));
+                let d = q - p;
+                let len = d.length().max(1e-3);
+                let rot = bevy_math::Quat::from_rotation_arc(Vec3::Z, d / len);
+                m.cuboid(bevy_math::Mat4::from_rotation_translation(rot, (p + q) * 0.5), Vec3::new(0.012, 0.012, len * 0.5), &paint);
+            }
+            out.push(DynDraw { mesh: Arc::new(m), model: bevy_math::Mat4::IDENTITY });
+        }
         (out, tex)
     }
 }

@@ -330,6 +330,22 @@ pub fn surf_wave_params(lay: &Layout) -> SurfWaveParams {
     SurfWaveParams { beach, dir, break_s: break_s.clamp(25.0, 160.0), ..SurfWaveParams::default() }
 }
 
+/// Walkable rock steps of the crawl trail and the ford exit: each slab
+/// rock with a `ledge` height becomes a flat-topped solid with a sheer face
+/// (the boulder mesh drawn over it supplies the look). Frame as the instance:
+/// `Quat::from_rotation_y(yaw)`, slab prototype ~1.4 x 1.2 m per unit scale.
+fn crawl_ledges(lay: &Layout, solids: &mut Vec<Solid>) {
+    for r in &lay.crawl_rocks {
+        let Some(top) = r.ledge else { continue };
+        let ex = Vec2::new(r.yaw.cos(), -r.yaw.sin());
+        let ez = Vec2::new(r.yaw.sin(), r.yaw.cos());
+        let (hx, hz) = (1.4 * r.scale.x * 0.82, 1.2 * r.scale.z * 0.82);
+        let c = Vec2::new(r.pos.x, r.pos.z);
+        let pts = vec![c - ex * hx - ez * hz, c + ex * hx - ez * hz, c + ex * hx + ez * hz, c - ex * hx + ez * hz];
+        solids.push(Solid { shape: Shape::Poly { pts }, bottom: r.pos.y - 1.0, top: r.pos.y + top, walkable: true });
+    }
+}
+
 fn build_statics(lay: &Layout) -> Statics {
     let mut solids: Vec<Solid> = Vec::new();
     let mut decks: Vec<Deck> = Vec::new();
@@ -344,6 +360,8 @@ fn build_statics(lay: &Layout) -> Statics {
         // flat collision roof halfway up the pitched roof
         solids.push(solid(Shape::Poly { pts }, h.bottom, h.eave + 1.2, true));
     }
+    // --- rock-crawl ledges and the ford's rock-step exit (flat tops, sheer faces)
+    crawl_ledges(lay, &mut solids);
     // --- church (footprint of build_church in its frame)
     {
         let t = &lay.town;
@@ -696,7 +714,7 @@ impl<'a> IslandWorld<'a> {
                 let (c, rad, _, _, walk) = pr.items[i as usize];
                 walk && q.distance(c) <= rad
             }));
-            return on_rock.then(|| FieldState { roughness: 0.8, ..FieldState::of(Material::Rock) });
+            return on_rock.then(|| FieldState { roughness: 0.8, ..FieldState::of(Material::Rock).wet(self.rock_wetness(q, p.y, h)) });
         }
         let m = self.lay.masks(p.x, p.z);
         let road = smoothstep(0.3, 0.7, m.road);
@@ -739,6 +757,10 @@ impl<'a> IslandWorld<'a> {
             st.soft_depth = 0.25 * bank;
             st.compaction = lerp(st.compaction, 0.3, bank);
         }
+        // the ford: wheel ruts worn into the gravel bar and its ramps
+        if let Some(f) = &self.lay.ford {
+            st.rut_depth = st.rut_depth.max(f.rut(q));
+        }
         st.mix = MaterialMix::from_pairs(&pairs);
         if let Some(w) = water
             && w.height > p.y
@@ -748,6 +770,24 @@ impl<'a> IslandWorld<'a> {
             st.moisture = 1.0;
         }
         Some(st)
+    }
+
+    /// Boulders by the river, the falls and the sea are wet (spray, splash,
+    /// algae): slick for tyres and boots. 0 dry .. 1 soaked.
+    fn rock_wetness(&self, q: Vec2, y: f32, ground: f32) -> f32 {
+        let mut w: f32 = 0.0;
+        if let Some((level, _, ratio)) = self.river_near(q, 2.6)
+            && y < level + 1.6
+        {
+            w = w.max(0.9 * smoothstep(2.6, 1.0, ratio));
+        }
+        if ground < 1.2 {
+            w = w.max(0.75 * smoothstep(1.2, 0.2, ground));
+        }
+        if self.lake_contains(q.x, q.y) && y < LAKE_LEVEL + 1.0 {
+            w = w.max(0.8);
+        }
+        w
     }
 
     fn lake_contains(&self, x: f32, z: f32) -> bool {

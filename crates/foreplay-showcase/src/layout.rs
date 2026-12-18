@@ -210,6 +210,63 @@ pub struct Layout {
     pub bridges: Vec<(Vec3, f32, f32)>,
     /// High-detail escarpment rock draped over the cliff band (see `cliff.rs`).
     pub cliff: crate::cliff::Cliff,
+    /// The shallow ford across the river (see [`Layout::carve_ford`]).
+    pub ford: Option<Ford>,
+    /// Rock-crawl trail at the cliff foot: centre line and its rocks
+    /// (domed boulders and slab ledges, also the ford's rock-step exit).
+    pub crawl_trail: Vec<Vec3>,
+    pub crawl_rocks: Vec<CrawlRock>,
+}
+
+/// A shallow river crossing: one reach where the bed rises to a gravel bar
+/// 0.3-0.6 m under the surface, with ramps cut through both banks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ford {
+    /// Centre of the crossing, y = water surface.
+    pub centre: Vec3,
+    /// Unit crossing direction (xz), west bank -> east bank.
+    pub across: Vec2,
+    /// Half width of the river here (m).
+    pub river_half: f32,
+    /// Half length of the shallow reach along the flow (m).
+    pub reach: f32,
+    /// Water depth over the bar at the crossing line (m).
+    pub depth: f32,
+    /// Track centre line (y on the ground) from the lane to beyond the exit.
+    pub track: Vec<Vec3>,
+}
+
+impl Ford {
+    /// Signed coordinates of `p` in the ford frame: (across, along).
+    #[must_use]
+    pub fn local(&self, p: Vec2) -> Vec2 {
+        let d = p - Vec2::new(self.centre.x, self.centre.z);
+        Vec2::new(d.dot(self.across), d.dot(Vec2::new(-self.across.y, self.across.x)))
+    }
+
+    /// Wheel ruts in the bar and the ramps: depth (m) at `p`, 0 off the track.
+    #[must_use]
+    pub fn rut(&self, p: Vec2) -> f32 {
+        let l = self.local(p);
+        if l.x.abs() > self.river_half + 18.0 || l.y.abs() > 2.6 {
+            return 0.0;
+        }
+        let groove = |c: f32| (1.0 - ((l.y - c).abs() / 0.32).min(1.0)).powi(2);
+        0.07 * (groove(-0.85) + groove(0.85))
+    }
+}
+
+/// One rock of the crawl trail / ford exit: placed on the ground at `pos`,
+/// `scale` of the boulder prototype, `slab` = flat ledge rock, `ledge` =
+/// height of a flat rock-step top above `pos.y` (a walkable solid with a
+/// vertical face), if it is one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CrawlRock {
+    pub pos: Vec3,
+    pub yaw: f32,
+    pub scale: Vec3,
+    pub slab: bool,
+    pub ledge: Option<f32>,
 }
 
 // ----------------------------------------------------------------------------
@@ -443,12 +500,17 @@ impl Layout {
             bridges: Vec::new(),
             cliff: Default::default(),
             cascade: Default::default(),
+            ford: None,
+            crawl_trail: Vec::new(),
+            crawl_rocks: Vec::new(),
         };
         lay.carve_lake_falls_river();
         lay.build_town();
         lay.build_harbor();
         lay.build_roads();
         lay.recarve_river();
+        lay.carve_ford();
+        lay.build_crawl_trail();
         lay.build_tunnel_features();
         lay.place_landmarks();
         lay.paint_forest();
@@ -767,6 +829,134 @@ impl Layout {
             let k = 1.0 - smoothstep(22.0, 30.0, p.distance(bd + Vec2::new(0.0, 10.0)));
             *cl = cl.max(k);
         });
+    }
+
+    /// Carve the ford: the river is ~2 m deep everywhere, so one reach gets
+    /// a gravel bar 0.3-0.6 m under the surface (deepest mid-stream, shallow
+    /// riffle at the edges), ramps cut through both banks at ~10 deg, a dirt
+    /// track from the west lane, wheel ruts and a rock-step exit on the east
+    /// bank. Runs after the roads and the river recarve.
+    pub(crate) fn carve_ford(&mut self) {
+        // the reach closest to z = 227 (a straight run with low banks)
+        let Some(i) = (0..self.river.len()).min_by(|&a, &b| (self.river[a].z - 227.0).abs().total_cmp(&(self.river[b].z - 227.0).abs())) else {
+            return;
+        };
+        let n = self.river.len();
+        let (a, b) = (self.river[i.saturating_sub(3)], self.river[(i + 3).min(n - 1)]);
+        let flow = Vec2::new(b.x - a.x, b.z - a.z).normalize_or(Vec2::Y);
+        // across points west -> east
+        let mut across = Vec2::new(flow.y, -flow.x);
+        if across.x < 0.0 {
+            across = -across;
+        }
+        let along = Vec2::new(-across.y, across.x);
+        let c3 = self.river[i];
+        let c = Vec2::new(c3.x, c3.z);
+        let lvl = c3.y;
+        let half = self.river_width[i] * 0.5;
+        let (reach, depth) = (9.0f32, 0.45f32);
+        let ramp_half = 3.4f32;
+        let grade = 0.17f32;
+        self.edit(c - Vec2::splat(half + 40.0), c + Vec2::splat(half + 40.0), |old, p| {
+            let d = p - c;
+            let (x, y) = (d.dot(across), d.dot(along));
+            // the bar: shallow riffle at the edges, 0.6 m in the thalweg
+            let bar = lvl - (0.3 + 0.3 * (1.0 - (x / half).powi(2)).max(0.0)) - 0.03 * (y * 0.9).sin();
+            let k_reach = 1.0 - smoothstep(reach, reach + 6.0, y.abs());
+            let mut h = if x.abs() < half + 1.0 { lerp(old, old.max(bar), k_reach) } else { old };
+            // ramps through the banks along the track
+            let k_ramp = 1.0 - smoothstep(ramp_half, ramp_half + 4.0, y.abs());
+            if k_ramp > 0.0 && x.abs() >= half - 1.0 {
+                let ramp = lvl - 0.3 + (x.abs() - half + 1.0) * grade;
+                if ramp < old {
+                    h = lerp(h, ramp, k_ramp);
+                }
+            }
+            h
+        });
+        // dirt track: from the nearest lane point down the west ramp, across
+        // and up the east bank
+        let centre = Vec3::new(c.x, lvl, c.y);
+        let east_end = c + across * (half + 32.0);
+        let west_top = c - across * (half + 16.0);
+        let lane = self
+            .roads
+            .iter()
+            .filter(|r| !matches!(r.kind, RoadKind::Asphalt) || r.width < 7.0)
+            .flat_map(|r| r.pts.iter())
+            .min_by(|p, q| Vec2::new(p.x, p.z).distance(west_top).total_cmp(&Vec2::new(q.x, q.z).distance(west_top)))
+            .map(|p| Vec2::new(p.x, p.z));
+        let mut ctrl = Vec::new();
+        if let Some(l) = lane.filter(|l| l.distance(west_top) < 120.0) {
+            ctrl.push(l);
+            ctrl.push(l.lerp(west_top, 0.5) + along * 4.0);
+        }
+        ctrl.extend([west_top, c, c + across * (half + 14.0), east_end]);
+        let pts = polyline_resample(&ctrl, 3.0, false);
+        let track: Vec<Vec3> = pts.iter().map(|p| Vec3::new(p.x, self.h(p.x, p.y), p.y)).collect();
+        self.paint_path(&track, 1.9, 1.6, 2, false);
+        // keep the crossing clear of trees and river boulders
+        self.paint(c - Vec2::splat(half + 30.0), c + Vec2::splat(half + 30.0), |m, cl, p| {
+            let d = p - c;
+            let k = (1.0 - smoothstep(reach + 2.0, reach + 6.0, d.dot(along).abs())) * (1.0 - smoothstep(half + 14.0, half + 20.0, d.dot(across).abs()));
+            *cl = cl.max(k);
+            m[2] = m[2].max(k * 0.3);
+        });
+        // rock-step exit: two slab ledges across the track at the east ramp top
+        let ex = |dx: f32| c + across * (half + dx);
+        for (k, (dx, top)) in [(6.5f32, 0.28f32), (10.0, 0.42)].into_iter().enumerate() {
+            let p = ex(dx);
+            let g = self.h(p.x, p.y);
+            let yaw = across.x.atan2(across.y);
+            self.crawl_rocks.push(CrawlRock { pos: Vec3::new(p.x, g, p.y), yaw, scale: Vec3::new(3.0, top / 0.38, 1.25 + 0.2 * k as f32), slab: true, ledge: Some(top) });
+            // flank boulders mark the exit
+            for side in [-1.0f32, 1.0] {
+                let q = p + along * side * (ramp_half + 1.4 + k as f32 * 0.4);
+                let gq = self.h(q.x, q.y);
+                self.crawl_rocks.push(CrawlRock { pos: Vec3::new(q.x, gq, q.y), yaw: dx * 1.7 + side, scale: Vec3::splat(1.3 + 0.3 * k as f32), slab: false, ledge: None });
+            }
+        }
+        self.ford = Some(Ford { centre, across, river_half: half, reach, depth, track });
+    }
+
+    /// A short rock-crawl trail at the foot of the escarpment west of the
+    /// blast door: a dirt approach, three slab rock steps of rising height
+    /// (0.25 / 0.35 / 0.45 m), then a staggered garden of domed boulders that
+    /// lift one wheel at a time, walled by big blocks on both sides.
+    pub(crate) fn build_crawl_trail(&mut self) {
+        let start = Vec2::new(-70.0, cliff_z(-70.0) + 12.0);
+        let end = Vec2::new(-112.0, cliff_z(-112.0) + 12.0);
+        let dir = (end - start).normalize_or(Vec2::NEG_X);
+        let side = Vec2::new(-dir.y, dir.x);
+        let pts = polyline_resample(&[start - dir * 10.0, start, end], 2.0, false);
+        let trail: Vec<Vec3> = pts.iter().map(|p| Vec3::new(p.x, self.h(p.x, p.y), p.y)).collect();
+        self.paint_path(&trail, 2.2, 1.5, 2, false);
+        let yaw_across = dir.x.atan2(dir.y);
+        let at = |s: f32, o: f32| start + dir * s + side * o;
+        let mut rocks = Vec::new();
+        // slab steps
+        for (s, top) in [(6.0f32, 0.25f32), (11.0, 0.35), (16.5, 0.45)] {
+            rocks.push((at(s, 0.0), yaw_across, Vec3::new(3.2, top / 0.38, 1.4), true, Some(top)));
+        }
+        // staggered domes: alternate sides under one wheel track
+        for (k, s) in [22.0f32, 25.5, 29.0, 32.5, 36.0].into_iter().enumerate() {
+            let o = if k % 2 == 0 { 0.9 } else { -0.9 };
+            let sz = 0.85 + 0.12 * k as f32;
+            rocks.push((at(s, o), s * 0.7, Vec3::new(sz, sz * 0.72, sz), false, None));
+        }
+        // walls of big blocks
+        for k in 0..9 {
+            let s = 3.0 + k as f32 * 4.6;
+            for o in [-1.0f32, 1.0] {
+                let sz = 1.6 + ((k * 7 + if o > 0.0 { 3 } else { 0 }) % 5) as f32 * 0.35;
+                rocks.push((at(s + o * 1.2, o * (3.4 + sz * 0.9)), s + o, Vec3::new(sz, sz * 0.9, sz * 1.1), false, None));
+            }
+        }
+        for (p, yaw, scale, slab, ledge) in rocks {
+            let g = self.h(p.x, p.y);
+            self.crawl_rocks.push(CrawlRock { pos: Vec3::new(p.x, g, p.y), yaw, scale, slab, ledge });
+        }
+        self.crawl_trail = trail;
     }
 
     fn build_town(&mut self) {
@@ -1302,3 +1492,4 @@ impl Default for Layout {
         Self::new()
     }
 }
+
