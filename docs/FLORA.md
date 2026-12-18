@@ -48,11 +48,22 @@ Press H in the window for the controls (WASD/gamepad flight, F to walk,
    of nearby species take the gaps.
 9. **Sound**: the shared foreplay-audio `IslandSoundscape` (birds, rain, wind,
    footsteps on leaf litter and snow, both new).
+10. **Ground realism** (from Codex's Threadline BMX forest). CC0 Poly Haven
+   scans (`materials.rs`, `templates/coastal-materials`) in one texture array:
+   triplanar soil, leaf litter and rock, scanned bark. A 64 m relief grid
+   follows the camera (banks, root ridges, clods) so nothing near is flat.
+   Fern and grass clumps are stateless (hashed per cell, no buffers).
+11. **Rocks** (`rocks.rs`). Eight unit archetypes from the shared
+   `foreplay_core::weathered_rock` (jointed blocks, tilted bedding, mineral and
+   deposition channels) at two detail levels, scattered as outcrop clusters on
+   slopes plus loose boulders, half buried. Moss, lichen, autumn leaves and
+   snow settle by the deposition channel. CPU picks the nearest ~4k each frame.
 
 ## For games
 
 - `Forest::trees_in(min, max) -> Vec<TrunkCollider>`: trunk cylinders for
   collision (bikes, cars, players).
+- `Forest::rocks_in(min, max) -> Vec<Rock>`: rock blocks for collision.
 - `Forest::height_of` / `Terrain::height` for ground.
 - `FloraRenderer` draws into its own targets today; hooking it into the
   shared foreplay-render frame graph is the next step.

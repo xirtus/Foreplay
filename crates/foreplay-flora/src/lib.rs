@@ -8,6 +8,7 @@ pub mod grow;
 pub mod materials;
 pub mod render;
 pub mod rng;
+pub mod rocks;
 pub mod species;
 pub mod world;
 pub mod viewer;
