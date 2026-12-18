@@ -6,6 +6,7 @@ pub mod fluid_flux_audio;
 pub mod hardware_io;
 pub mod harmonix_gameplay_volumes;
 pub mod imuse;
+pub mod island_soundscape;
 pub mod modal_graph;
 pub mod physical_metasound;
 pub mod procedural_synth;
@@ -34,6 +35,7 @@ pub use imuse::{
     ImuseDirector, ImuseError, ImuseEvent, MusicCue, MusicStem, MusicalPosition, StemMixRule,
     StemRole, StingerClip, StingerQuantize, TransitionQuantize,
 };
+pub use island_soundscape::{EngineTelemetry, IslandAmbience, IslandSound, IslandSoundscape, StepSurface};
 pub use physical_metasound::*;
 pub use procedural_synth::{SkateFoleySynth, SpatialPanner3D, SpectrumAnalyzer32};
 pub use spatial3d::{

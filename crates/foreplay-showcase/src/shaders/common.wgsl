@@ -20,6 +20,14 @@ struct Globals {
     post: vec4f,        // x GTAO strength, y contact shadow strength, z SSGI strength, w CAS sharpen
     lens: vec4f,        // x chromatic aberration, y vignette, z grain, w god-ray strength
     atmo: vec4f,        // x marine-layer density, y aerial density, z cloud coverage boost, w aerial grade
+    // ---- [alive] time of day / weather (render.rs `Env`; see the alive_* functions)
+    alive0: vec4f,      // x night 0..1, y sky scale, z ambient scale, w lightning flash
+    alive1: vec4f,      // xyz moon direction, w surface wetness
+    alive2: vec4f,      // rgb sky tint, w puddles
+    alive3: vec4f,      // xy wind (m/s, xz), z rain rate, w lamp count
+    alive4: vec4f,      // ground-mark field bounds: origin xz, 1/size xz
+    alive5: vec4f,      // x cloud light, y window glow, z emissive boost, w star brightness
+    lamps: array<vec4f, 24>, // xyz position, w strength (night street lamps / lanterns)
 }
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -33,6 +41,8 @@ struct Globals {
 @group(0) @binding(7) var t_scene: texture_2d<f32>;
 @group(0) @binding(8) var t_scene_depth: texture_depth_2d;
 @group(0) @binding(9) var s_clamp: sampler;
+// [alive] GroundDeformField: r height delta (m), g compaction, b wetness, a age (s)
+@group(0) @binding(17) var<storage, read> b_deform: array<vec4f>; // [alive] 256x256 ground marks
 
 const PI: f32 = 3.14159265;
 
@@ -221,7 +231,7 @@ fn sky_base(dir: vec3f) -> vec3f {
         let ground = mix(horizon * 0.80, vec3f(0.20, 0.34, 0.50), smoothstep(0.0, -0.25, dir.y));
         c = mix(c, ground, smoothstep(0.0, -0.06, dir.y));
     }
-    return c * 1.08;
+    return alive_sky(c * 1.08, dir);
 }
 
 fn cloud_mottle(p: vec2f) -> f32 {
@@ -470,8 +480,8 @@ fn sky(dir: vec3f, with_sun: bool) -> vec3f {
         cl = clouds(g.cam_pos.xyz, dir);
     }
     let ci = cirrus(g.cam_pos.xyz, dir);
-    c = c * (1.0 - ci.a) + ci.rgb;
-    c = c * (1.0 - cl.a) + cl.rgb;
+    c = c * (1.0 - ci.a) + ci.rgb * alive_cloud_light();
+    c = c * (1.0 - cl.a) + cl.rgb * alive_cloud_light();
     return c;
 }
 
@@ -532,7 +542,7 @@ fn fog_term(p: vec3f) -> FogTerm {
 
 fn apply_fog(col: vec3f, p: vec3f) -> vec3f {
     let f = fog_term(p);
-    return col * f.trans + f.inscatter;
+    return col * f.trans + f.inscatter * alive_fog_light();
 }
 
 // ---------------------------------------------------------------- shadows
@@ -619,7 +629,8 @@ fn interior_at(p: vec3f) -> f32 {
     return k * step(p.y, 0.0);
 }
 
-fn shade(s: Surface, p: vec3f, v: vec3f, shadow: f32) -> vec3f {
+fn shade(s_in: Surface, p: vec3f, v: vec3f, shadow: f32) -> vec3f {
+    let s = alive_surface(s_in, p);
     let l = sun_dir();
     let n = s.n;
     let nl = dot(n, l);
@@ -643,7 +654,7 @@ fn shade(s: Surface, p: vec3f, v: vec3f, shadow: f32) -> vec3f {
     // ambient: sky dome + ground bounce, AO
     let sky_up = vec3f(0.34, 0.45, 0.62) * 1.05;
     let ground = vec3f(0.22, 0.20, 0.15) * 0.55;
-    let amb = mix(ground, sky_up, n.y * 0.5 + 0.5);
+    let amb = mix(ground, sky_up, n.y * 0.5 + 0.5) * alive_ambient();
     // sun-side bounce light
     let bounce = sun_radiance() * 0.018 * clamp(dot(n, normalize(vec3f(-l.x, 0.2, -l.z))) * 0.5 + 0.5, 0.0, 1.0);
     col += s.albedo * (1.0 - s.metal) * (amb + bounce) * s.ao;
@@ -663,6 +674,7 @@ fn shade(s: Surface, p: vec3f, v: vec3f, shadow: f32) -> vec3f {
         let wenv = vec3f(0.10, 0.42, 0.50) * (0.8 + 1.4 * smoothstep(-0.2, 0.8, r.y)) + vec3f(1.2, 1.4, 1.4) * pow(max(r.y, 0.0), 24.0);
         col += wenv * mix(Fv, f0 + 0.15, s.metal) * (1.0 - s.rough * 0.7) * s.ao * inside * 1.8;
     }
+    col += alive_lamps(s, p, v);
     col += s.emissive;
     return col;
 }
@@ -699,4 +711,203 @@ fn world_from_screen(uv: vec2f, d: f32) -> vec3f {
     let ndc = vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
     let w = g.inv_view_proj * ndc;
     return w.xyz / w.w;
+}
+
+// ============================================================================
+// [alive] time of day, weather, wet surfaces, night lights, ground marks.
+// Parameters only (Globals.alive*): the sky, cloud and sea code above calls
+// these through one-line hooks and stays as it is.
+// ============================================================================
+
+fn alive_night() -> f32 { return g.alive0.x; }
+fn alive_ambient() -> f32 { return g.alive0.z + g.alive0.w * 1.6; }
+fn alive_cloud_light() -> vec3f { return g.alive2.rgb * (g.alive5.x + g.alive0.w * 2.5); }
+fn alive_fog_light() -> vec3f { return g.alive2.rgb * (g.alive0.y + g.alive0.w * 1.2); }
+
+// Star field on the direction sphere: sparse hashed points, twinkling.
+fn alive_stars(dir: vec3f) -> vec3f {
+    if (dir.y <= 0.0 || g.alive5.w <= 0.001) {
+        return vec3f(0.0);
+    }
+    let k = 220.0;
+    let q = dir * k;
+    let cell = floor(q);
+    let h = hash13(cell);
+    if (h < 0.985) {
+        return vec3f(0.0);
+    }
+    let jit = vec3f(hash13(cell + 7.1), hash13(cell + 13.7), hash13(cell + 29.3));
+    let d = length(q - (cell + 0.2 + jit * 0.6));
+    let core = exp(-d * d * 28.0);
+    let mag = pow((h - 0.985) / 0.015, 3.0);
+    let tw = 0.75 + 0.25 * sin(g.cam_pos.w * (3.0 + 9.0 * jit.x) + jit.y * 40.0);
+    let tint = mix(vec3f(0.75, 0.82, 1.0), vec3f(1.0, 0.88, 0.72), jit.z);
+    // milky band
+    let band = exp(-pow(dot(dir, normalize(vec3f(0.35, 0.25, -0.9))) / 0.22, 2.0));
+    return tint * core * mag * tw * 0.9 * smoothstep(0.0, 0.25, dir.y) * g.alive5.w + vec3f(0.006, 0.007, 0.010) * band * g.alive5.w;
+}
+
+// Night / overcast / storm sky from the clear-sky radiance: scale, tint,
+// stars and the moon.
+fn alive_sky(c: vec3f, dir: vec3f) -> vec3f {
+    var o = c * g.alive2.rgb * (g.alive0.y + g.alive0.w * 1.5);
+    let n = g.alive0.x;
+    if (n > 0.0) {
+        // deep blue night air glow
+        o += vec3f(0.0016, 0.0026, 0.0060) * n * (0.4 + 0.6 * smoothstep(0.5, 0.0, max(dir.y, 0.0)));
+        o += alive_stars(dir);
+        let m = g.alive1.xyz;
+        let mu = dot(dir, m);
+        if (m.y > -0.05) {
+            let disk = smoothstep(0.99985, 0.99992, mu);
+            let halo = pow(max(mu, 0.0), 180.0) * 0.012 + pow(max(mu, 0.0), 12.0) * 0.002;
+            o += (vec3f(0.95, 0.97, 1.0) * disk * 1.8 + vec3f(0.6, 0.7, 0.9) * halo) * n;
+        }
+    }
+    return o;
+}
+
+// Rain ripples: expanding rings in a jittered grid, returns a normal tilt (xz).
+fn alive_ripples(xz: vec2f, t: f32) -> vec2f {
+    var tilt = vec2f(0.0);
+    let q = xz * 2.2;
+    let base = floor(q);
+    for (var j = -1; j <= 1; j++) {
+        for (var i = -1; i <= 1; i++) {
+            let cell = base + vec2f(f32(i), f32(j));
+            let h = hash22(cell);
+            let ph = fract(t * (0.9 + h.x * 0.6) + h.y);
+            let c = cell + 0.15 + h * 0.7;
+            let d = q - c;
+            let r = length(d);
+            let ring = ph * 0.9;
+            let w = (r - ring) * 26.0;
+            let amp = (1.0 - ph) * (1.0 - ph) * exp(-w * w * 0.25) * step(r, 1.2);
+            tilt += d / max(r, 1e-3) * sin(w) * amp;
+        }
+    }
+    return tilt;
+}
+
+// [alive] bilinear fetch from the ground-mark cells (uv 0..1 over the field)
+fn alive_deform_cell(i: i32, j: i32) -> vec4f {
+    let c = vec2i(clamp(i, 0, 255), clamp(j, 0, 255));
+    return b_deform[u32(c.y * 256 + c.x)];
+}
+fn alive_deform(uv: vec2f) -> vec4f {
+    let q = uv * 256.0 - 0.5;
+    let f = fract(q);
+    let i = vec2i(floor(q));
+    let a = mix(alive_deform_cell(i.x, i.y), alive_deform_cell(i.x + 1, i.y), f.x);
+    let b = mix(alive_deform_cell(i.x, i.y + 1), alive_deform_cell(i.x + 1, i.y + 1), f.x);
+    return mix(a, b, f.y);
+}
+
+// Wet surfaces (porous darkening, gloss, puddles with ripples on roads and
+// paving) and ground marks (footprints, tyre ruts, skid marks).
+fn alive_surface(s_in: Surface, p: vec3f) -> Surface {
+    var s = s_in;
+    let up = s.n.y;
+    // ---- ground marks near the ground
+    let duv = (p.xz - g.alive4.xy) * g.alive4.zw;
+    if (g.alive4.z > 0.0 && all(duv > vec2f(0.0)) && all(duv < vec2f(1.0)) && up > 0.5) {
+        let ground = max(terrain_h(p.xz), -50.0);
+        if (abs(p.y - ground) < 0.6 && length(p - g.cam_pos.xyz) < 30.0) {
+            let d = alive_deform(duv);
+            let tx = 1.0 / 256.0;
+            let hx = alive_deform(duv + vec2f(tx, 0.0)).r - alive_deform(duv - vec2f(tx, 0.0)).r;
+            let hz = alive_deform(duv + vec2f(0.0, tx)).r - alive_deform(duv - vec2f(0.0, tx)).r;
+            let cell = 1.0 / (256.0 * g.alive4.z);
+            let slope = vec2f(hx, hz) / (2.0 * cell);
+            s.n = normalize(s.n + vec3f(-slope.x, 0.0, -slope.y) * 1.6);
+            let dent = smoothstep(0.0, 0.018, -d.r);
+            let berm = smoothstep(0.0, 0.012, d.r);
+            let fresh = exp(-d.a / 120.0);
+            // pressed sand / mud is darker and smoother; rubber on asphalt is near-black
+            let comp = clamp(d.g, 0.0, 1.0) * fresh;
+            s.albedo *= mix(1.0, 0.62, dent * 0.85) * mix(1.0, 0.55, comp * (1.0 - dent) * 0.7) * (1.0 + berm * 0.12);
+            s.rough = mix(s.rough, s.rough * 0.8, dent);
+            s.ao *= 1.0 - dent * 0.25;
+        }
+    }
+    // ---- rain
+    let wet = g.alive1.w;
+    if (wet <= 0.001 || p.y < -0.2 || interior_at(p) > 0.5) {
+        return s;
+    }
+    let sky_facing = smoothstep(-0.1, 0.8, up);
+    let w = wet * mix(0.35, 1.0, sky_facing) * (1.0 - s.metal * 0.5);
+    // porous darkening (water fills the pores), more gloss
+    s.albedo *= mix(1.0, 0.55, w * (1.0 - s.metal));
+    s.rough = mix(s.rough, max(s.rough * 0.32, 0.06), w);
+    s.spec = max(s.spec, mix(s.spec, 1.0, w));
+    // standing water on flat roads, paving and sand flats: mirror-smooth puddles with ripples
+    let pud = g.alive2.w;
+    if (pud > 0.01 && up > 0.92) {
+        let m = masks_at(p.xz);
+        let hard = clamp(max(m.x, m.y) + 0.35, 0.0, 1.0);
+        let n0 = fbm2(p.xz * 0.35, 3) * 0.7 + vnoise(p.xz * 2.1) * 0.3;
+        let cover = smoothstep(1.0 - pud * 0.75 * hard, 1.0 - pud * 0.75 * hard + 0.08, n0);
+        if (cover > 0.0) {
+            s.albedo *= mix(1.0, 0.45, cover);
+            s.rough = mix(s.rough, 0.02, cover);
+            s.spec = mix(s.spec, 1.25, cover);
+            var nn = mix(s.n, vec3f(0.0, 1.0, 0.0), cover);
+            if (g.alive3.z > 0.01) {
+                let rt = alive_ripples(p.xz, g.cam_pos.w) * 0.35 * g.alive3.z;
+                nn = nn + vec3f(rt.x, 0.0, rt.y) * cover;
+            }
+            s.n = normalize(nn);
+        }
+    }
+    return s;
+}
+
+// Street lamps and lanterns at night: warm inverse-square pools with a
+// smooth range cut, GGX highlights (wet roads streak them).
+fn alive_lamps(s: Surface, p: vec3f, v: vec3f) -> vec3f {
+    let count = i32(g.alive3.w);
+    if (count <= 0) {
+        return vec3f(0.0);
+    }
+    var acc = vec3f(0.0);
+    let warm = vec3f(1.0, 0.62, 0.30);
+    let a = max(s.rough * s.rough, 0.01);
+    let f0 = mix(vec3f(0.04 * s.spec), s.albedo, s.metal);
+    let nv = max(dot(s.n, v), 1e-3);
+    for (var i = 0; i < count; i++) {
+        let lp = g.lamps[i];
+        let d = lp.xyz - p;
+        let d2 = dot(d, d);
+        if (d2 > 400.0) {
+            continue;
+        }
+        let l = d / sqrt(max(d2, 1e-4));
+        let nl = dot(s.n, l);
+        let range = 1.0 - smoothstep(0.0, 400.0, d2);
+        let e = lp.w * 9.0 / (d2 + 0.6) * range * range;
+        if (nl > 0.0) {
+            let h = normalize(l + v);
+            let nh = max(dot(s.n, h), 0.0);
+            let F = fresnel(dot(h, v), f0);
+            let spec = d_ggx(nh, a) * v_smith(nv, nl, a) * F;
+            acc += (s.albedo * (1.0 - s.metal) / PI + spec) * warm * e * nl;
+        }
+        // a touch of wrap so lanterns light the ground under them softly
+        acc += s.albedo * warm * e * 0.03 * s.ao;
+    }
+    return acc;
+}
+
+// Lit windows at night: a warm, uneven fraction of panes.
+fn alive_window_glow(p: vec3f) -> vec3f {
+    let n = g.alive5.y;
+    if (n <= 0.0) {
+        return vec3f(0.0);
+    }
+    let cell = floor(p / vec3f(1.6, 1.4, 1.6));
+    let h = hash13(cell);
+    let lit = step(0.42, h);
+    let tone = mix(vec3f(1.0, 0.66, 0.34), vec3f(1.0, 0.85, 0.62), hash13(cell + 3.3));
+    return tone * lit * (0.5 + 1.4 * hash13(cell + 9.1)) * n * 1.6;
 }

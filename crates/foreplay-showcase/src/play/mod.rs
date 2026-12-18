@@ -26,6 +26,12 @@ pub mod causal;
 pub mod combat;
 pub mod world;
 pub mod smash;
+// [alive] time of day + weather, procedural audio, traffic, crowds
+pub mod weather;
+pub mod weather_fx;
+pub mod audio;
+pub mod traffic;
+pub mod crowd;
 
 use crate::mesh::Mesh;
 use crate::render::View;
@@ -129,6 +135,10 @@ pub struct PlayFrame {
     /// Grass trample spheres `(centre, radius)`: the hero's feet and the car
     /// wheels touching the ground (`grassfield::trample_spheres`).
     pub trample: Vec<(Vec3, f32)>,
+    /// Time of day and weather lighting (`weather.rs`; default = 09:00 clear).
+    pub env: crate::render::Env,
+    /// Footprints, tyre ruts and skid marks pressed in this frame.
+    pub ground_stamps: Vec<crate::render::GroundStamp>,
 }
 
 /// An imported RGBA8 texture. The renderer keeps one GPU copy per `Arc`.

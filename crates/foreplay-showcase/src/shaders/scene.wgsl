@@ -1183,6 +1183,7 @@ fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
             s.spec = 1.2;
             // faint interior
             s.emissive = vec3f(0.03, 0.025, 0.02) * hash12(floor(p.xz * 0.5));
+            s.emissive += alive_window_glow(p); // [alive] lit windows at night
         }
         case 8u: { // asphalt road
             let lat = uv.x;
@@ -1308,7 +1309,7 @@ fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
         }
         case 11u: { // emissive
             s.albedo = vec3f(0.1);
-            s.emissive = i.color.rgb;
+            s.emissive = i.color.rgb * g.alive5.z; // [alive] lamps brighter at night
             s.rough = 0.3;
         }
         case 13u: { // rock (photoscan triplanar)

@@ -287,6 +287,98 @@ struct Statics {
     room_cells: Cells,
     river: River,
     surf: SurfSet,
+    /// The drawn asphalt / lane ribbons (gameplay floor = visible road).
+    roads: RoadDecks,
+}
+
+// ---------------------------------------------------------------------------
+// road decks: the floor follows the drawn road surface
+// ---------------------------------------------------------------------------
+
+/// Height of the drawn ribbon over its centre-line points. Mirrors
+/// `scene::build_roads` (`c.y + 0.10`).
+pub const ROAD_RIBBON_LIFT: f32 = 0.10;
+/// Width of the ribbon's dropped shoulder strip as the wheels feel it. The
+/// drawn strip (`scene::build_roads`) is 0.6 m.
+pub const ROAD_SHOULDER: f32 = 0.6;
+/// A ribbon more than this above the terrain is not the road under the
+/// point (a road crossing over a deck or tunnel on a level above). Below
+/// it the ribbon is the road, embankments into a bridge included.
+const ROAD_MAX_LIFT: f32 = 1.6;
+/// The highest road edge a body steps or rolls up onto from below.
+const ROAD_STEP_UP: f32 = 0.45;
+
+/// Asphalt and lane ribbons as segments on the collision grid: the same
+/// surface `scene::build_roads` draws (flat across the carriageway at the
+/// centre-line height + [`ROAD_RIBBON_LIFT`], a 0.6 m shoulder strip that
+/// drops to 5 cm under the terrain), so wheels and feet ride the visible road
+/// instead of the carved terrain 0.20-0.35 m below it.
+struct RoadDecks {
+    /// (a, b, half width)
+    segs: Vec<(Vec3, Vec3, f32)>,
+    /// Open road ends at the segment's (start, end): the drawn ribbon is
+    /// cut square there, no round cap.
+    ends: Vec<(bool, bool)>,
+    cells: Cells,
+}
+
+impl RoadDecks {
+    fn build(lay: &Layout) -> Self {
+        let mut segs = Vec::new();
+        let mut ends = Vec::new();
+        let mut cells = Cells::new();
+        for road in &lay.roads {
+            if !matches!(road.kind, crate::layout::RoadKind::Asphalt | crate::layout::RoadKind::Lane) || road.pts.len() < 2 {
+                continue;
+            }
+            let n = road.pts.len();
+            let count = if road.closed { n } else { n - 1 };
+            let half = road.width * 0.5;
+            for k in 0..count {
+                let (a, b) = (road.pts[k], road.pts[(k + 1) % n]);
+                let id = segs.len() as u32;
+                segs.push((a, b, half));
+                ends.push((!road.closed && k == 0, !road.closed && k + 1 == count));
+                let m = Vec2::splat(half + ROAD_SHOULDER);
+                cells.insert(id, v2(a).min(v2(b)) - m, v2(a).max(v2(b)) + m);
+            }
+        }
+        Self { segs, ends, cells }
+    }
+
+    /// The drawn road surface at `q` over terrain height `h`, if a ribbon
+    /// (carriageway or shoulder strip) covers the point. Only surfaces in
+    /// `h ..= h + ROAD_MAX_LIFT` count (a bridge deck overhead is not the
+    /// road under the wheels); a carriageway wins over a neighbour's shoulder.
+    fn top(&self, q: Vec2, h: f32) -> Option<f32> {
+        let mut deck_best: Option<f32> = None;
+        let mut shoulder_best: Option<f32> = None;
+        for &i in self.cells.at(q) {
+            let (a, b, half) = self.segs[i as usize];
+            let (start, end) = self.ends[i as usize];
+            let ab = v2(b) - v2(a);
+            let raw = (q - v2(a)).dot(ab) / ab.length_squared().max(1e-6);
+            if (start && raw < 0.0) || (end && raw > 1.0) {
+                continue;
+            }
+            let (c, t) = seg_closest(q, v2(a), v2(b));
+            let d = c.distance(q);
+            if d > half + ROAD_SHOULDER {
+                continue;
+            }
+            let deck = a.y + (b.y - a.y) * t + ROAD_RIBBON_LIFT;
+            let (y, slot) = if d <= half {
+                (deck, &mut deck_best)
+            } else {
+                let s = (d - half) / ROAD_SHOULDER;
+                (lerp(deck, h.min(deck) - 0.05, s), &mut shoulder_best)
+            };
+            if y > h && y - h < ROAD_MAX_LIFT {
+                *slot = Some(slot.map_or(y, |o: f32| o.max(y)));
+            }
+        }
+        deck_best.or(shoulder_best)
+    }
 }
 
 struct Props {
@@ -551,7 +643,8 @@ fn build_statics(lay: &Layout) -> Statics {
         -lay.h(p.x, p.y)
     });
 
-    Statics { solids, solid_cells, decks, deck_cells, rooms, room_cells, river, surf }
+    let roads = RoadDecks::build(lay);
+    Statics { solids, solid_cells, decks, deck_cells, rooms, room_cells, river, surf, roads }
 }
 
 // ---------------------------------------------------------------------------
@@ -599,6 +692,14 @@ impl<'a> IslandWorld<'a> {
     /// The surf set itself (AI, cameras, renderer hooks).
     pub fn surf_set(&self) -> &SurfSet {
         &self.st.surf
+    }
+
+    /// The visible road surface at x, z (asphalt and lane ribbons, their
+    /// shoulder strips included), `None` off the roads or where the ribbon
+    /// is on another level.
+    pub fn road_top(&self, x: f32, z: f32) -> Option<f32> {
+        let h = self.lay.h(x, z);
+        self.st.roads.top(Vec2::new(x, z), h)
     }
 
     /// Floor of the dry room containing `p` (tunnel, hub, domes, ramp).
@@ -817,7 +918,8 @@ fn build_props(sets: &[InstancedSet]) -> Props {
 
 impl WorldQuery for IslandWorld<'_> {
     fn height(&self, x: f32, z: f32) -> f32 {
-        self.lay.h(x, z)
+        let h = self.lay.h(x, z);
+        self.road_top(x, z).map_or(h, |r| r.max(h))
     }
 
     fn blocked(&self, p: Vec3, r: f32) -> bool {
@@ -866,8 +968,14 @@ impl WorldQuery for IslandWorld<'_> {
         }
         let q = v2(p);
         let st = &self.st;
-        let mut g = self.lay.h(p.x, p.z);
         let lim = p.y + 0.05;
+        let mut g = self.lay.h(p.x, p.z);
+        // the drawn road ribbon (a 0.2-0.35 m deck over the carved terrain)
+        if let Some(r) = self.road_top(p.x, p.z) {
+            if r <= lim + ROAD_STEP_UP {
+                g = g.max(r);
+            }
+        }
         for &i in st.deck_cells.at(q) {
             if let Some(f) = st.decks[i as usize].floor(q) {
                 if f <= lim && f > g {

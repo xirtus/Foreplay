@@ -8,7 +8,7 @@
 pub mod ocean;
 
 use crate::layout::{CELL, EXT_X, EXT_Z};
-use crate::mesh::{Instance, Mesh, Vertex};
+use crate::mesh::{mat, Instance, Mesh, Vertex};
 use crate::play::{DynDraw, OverlayPass, PlayFrame, TexturedDraw};
 use crate::scene::Scene;
 use std::collections::HashMap;
@@ -38,6 +38,164 @@ pub struct View {
     pub exposure: f32,
 }
 
+// ============================================================================
+// [alive] time of day, weather, wet surfaces, night lights, ground marks.
+// Owned by the play/weather* worker. The sky / cloud / sea shading reads
+// these only as parameters (common.wgsl `alive_*` functions).
+// ============================================================================
+
+/// Lamps lit per frame (nearest the camera), see [`Env::night`].
+pub const ALIVE_LAMPS: usize = 24;
+
+/// Lighting environment of a frame: the key light (sun by day, moon by
+/// night), sky / ambient levels, cloud cover, wetness, rain, wind, lightning.
+/// [`Env::default`] is the island's fixed 09:00 clear morning (the look the
+/// static views were tuned for).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Env {
+    /// Unit vector toward the key light (sun, or the moon at night).
+    pub sun_dir: Vec3,
+    /// Key light intensity (5.2 = clear morning sun).
+    pub sun_intensity: f32,
+    /// Key light colour.
+    pub sun_color: Vec3,
+    /// Multiplies the view exposure (eye adaptation at night / in storms).
+    pub exposure: f32,
+    /// Sky radiance multiplier (1 by day, ~0.005 at night).
+    pub sky_scale: f32,
+    /// Sky / fog / cloud tint (grey under overcast and rain).
+    pub sky_tint: Vec3,
+    /// Ambient (sky dome + ground bounce) multiplier.
+    pub ambient: f32,
+    /// Light on the cloud deck (sunlit 1 .. dark storm / night).
+    pub cloud_light: f32,
+    /// 0 day .. 1 night: stars, lit windows, street lamps.
+    pub night: f32,
+    /// Unit vector toward the moon.
+    pub moon_dir: Vec3,
+    /// Cloud coverage (`params.z`, 0.42 = fair weather cumulus).
+    pub cloud_cover: f32,
+    /// Extra coverage (`atmo.z`).
+    pub cloud_boost: f32,
+    /// Fog / aerial density multiplier.
+    pub fog: f32,
+    /// Surface wetness 0..1 (darker porous ground, glossier everything).
+    pub wet: f32,
+    /// Standing water on roads and paving 0..1.
+    pub puddles: f32,
+    /// Rain rate 0..1 (puddle ripples).
+    pub rain: f32,
+    /// Wind (m/s, xz) for grass, palms and rain.
+    pub wind: Vec2,
+    /// Lightning flash 0..1.
+    pub flash: f32,
+}
+
+impl Default for Env {
+    fn default() -> Self {
+        Self {
+            sun_dir: sun_dir(),
+            sun_intensity: 5.2,
+            sun_color: Vec3::new(1.0, 0.93, 0.83),
+            exposure: 1.0,
+            sky_scale: 1.0,
+            sky_tint: Vec3::ONE,
+            ambient: 1.0,
+            cloud_light: 1.0,
+            night: 0.0,
+            moon_dir: Vec3::new(-0.4, 0.5, -0.77).normalize(),
+            cloud_cover: 0.42,
+            cloud_boost: -0.03,
+            fog: 1.0,
+            wet: 0.0,
+            puddles: 0.0,
+            rain: 0.0,
+            wind: Vec2::new(GRASS_WIND.x, GRASS_WIND.z),
+            flash: 0.0,
+        }
+    }
+}
+
+/// A mark pressed into the ground this frame (footprint, tyre rut, skid).
+/// Applied to the renderer's `GroundDeformField` (foreplay-render
+/// `mst_ground_system`) around the camera; marks relax and fade over time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GroundStamp {
+    pub pos: Vec3,
+    pub radius: f32,
+    /// Depth pressed in (m); 0 for a pure skid mark (compaction only).
+    pub depth: f32,
+    pub vel: Vec2,
+    /// Soft ground (wet sand, mud, snow) holds deeper, longer marks.
+    pub soft: bool,
+}
+
+/// Side of the ground-mark window (m) and its recentring step.
+const DEFORM_SIZE: f32 = 24.0;
+const DEFORM_SNAP: f32 = 4.0;
+/// Cells per side of the deform buffer (the field's own grid).
+const DEFORM_RES: usize = 256;
+
+/// Light points from every emissive (`mat::EMISSIVE`) vertex cluster of the
+/// static scene and the instanced props (street lamps, wall lanterns, the
+/// harbour lamp posts, the lighthouse): `[x, y, z, strength]`.
+fn alive_lamp_lights(scene: &Scene) -> Vec<[f32; 4]> {
+    use std::collections::BTreeMap;
+    let mut cells: BTreeMap<(i32, i32, i32), (Vec3, f32, f32)> = BTreeMap::new();
+    let mut add = |p: Vec3, c: [f32; 4]| {
+        let k = ((p.x / 2.0).floor() as i32, (p.y / 2.0).floor() as i32, (p.z / 2.0).floor() as i32);
+        let e = cells.entry(k).or_insert((Vec3::ZERO, 0.0, 0.0));
+        e.0 += p;
+        e.1 += 1.0;
+        e.2 += (c[0] + c[1] + c[2]) / 3.0;
+    };
+    for v in scene.content.opaque.vertices.iter().filter(|v| v.mat == mat::EMISSIVE) {
+        add(Vec3::from(v.pos), v.color);
+    }
+    for set in &scene.content.instanced {
+        let em: Vec<&Vertex> = set.mesh.vertices.iter().filter(|v| v.mat == mat::EMISSIVE).collect();
+        if em.is_empty() {
+            continue;
+        }
+        let c = em.iter().map(|v| Vec3::from(v.pos)).sum::<Vec3>() / em.len() as f32;
+        let col = em.iter().map(|v| v.color).fold([0.0; 4], |a, b| [a[0] + b[0], a[1] + b[1], a[2] + b[2], 0.0]).map(|x| x / em.len() as f32);
+        for inst in &set.instances {
+            add(inst.matrix().transform_point3(c), col);
+        }
+    }
+    cells
+        .values()
+        .filter(|(_, n, glow)| *n > 0.0 && glow / n > 0.5)
+        .map(|(sum, n, glow)| {
+            let p = *sum / *n;
+            // a lantern's warm pool: brighter heads light a wider circle
+            [p.x, p.y, p.z, (glow / n / 4.0).clamp(0.4, 2.0)]
+        })
+        .collect()
+}
+
+/// The `ALIVE_LAMPS` lamps nearest the camera (biased to those in front).
+fn alive_pick_lamps(all: &[[f32; 4]], eye: Vec3, fwd: Vec3, on: f32) -> ([[f32; 4]; ALIVE_LAMPS], usize) {
+    let mut out = [[0.0; 4]; ALIVE_LAMPS];
+    if on <= 0.01 {
+        return (out, 0);
+    }
+    let mut v: Vec<(f32, [f32; 4])> = all
+        .iter()
+        .filter_map(|l| {
+            let d = Vec3::new(l[0], l[1], l[2]) - eye;
+            let dist = d.length();
+            (dist < 140.0).then(|| (dist * if d.dot(fwd) < -8.0 { 2.5 } else { 1.0 }, *l))
+        })
+        .collect();
+    v.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let n = v.len().min(ALIVE_LAMPS);
+    for (o, (_, l)) in out.iter_mut().zip(v.iter()) {
+        *o = [l[0], l[1], l[2], l[3] * on];
+    }
+    (out, n)
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Globals {
@@ -60,6 +218,9 @@ struct Globals {
     post: [f32; 4],
     lens: [f32; 4],
     atmo: [f32; 4],
+    // ---- [alive] time of day / weather block (common.wgsl `Globals.alive*`)
+    alive: [[f32; 4]; 6],
+    lamps: [[f32; 4]; ALIVE_LAMPS],
 }
 
 #[repr(C)]
@@ -371,6 +532,17 @@ pub struct Renderer {
     /// Trample spheres `(centre, radius)` bending the grass this frame
     /// (`PlayFrame::trample`; captures leave it empty).
     pub trample: Vec<(Vec3, f32)>,
+    // ---- [alive]
+    /// Time of day and weather of the next frame (`PlayFrame::env`; static
+    /// captures keep the default 09:00 clear morning).
+    pub env: Env,
+    /// Ground marks to press in on the next frame (`PlayFrame::ground_stamps`).
+    pub ground_stamps: Vec<GroundStamp>,
+    alive_lamps: Vec<[f32; 4]>,
+    deform: Option<foreplay_render::mst_ground_system::GroundDeformField>,
+    deform_buf: wgpu::Buffer,
+    deform_t: Option<f32>,
+    deform_sent: f32,
 }
 
 /// Ground foliage: the engine's scatter system fed by the island's cover field.
@@ -755,6 +927,9 @@ impl Renderer {
                 tex_array(14),
                 tex_array(15),
                 tex_array(16),
+                // [alive] GroundDeformField cells (footprints, ruts, skid marks) as a
+                // storage buffer: the fragment stage is at its 16 sampled-texture limit
+                E { binding: 17, visibility: S::FRAGMENT, ty: B::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
             ],
         });
         let post_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -990,6 +1165,8 @@ impl Renderer {
             }
         };
         let bg_ocean = sea_ocean.bind_group(&device);
+        // [alive] footprints / tyre ruts around the camera
+        let deform = foreplay_render::mst_ground_system::GroundDeformField::new(&device, &queue, [-DEFORM_SIZE * 0.5, -DEFORM_SIZE * 0.5], [DEFORM_SIZE, DEFORM_SIZE]);
         let mut final_pipes = HashMap::new();
         final_pipes.insert(OUT, p_final);
         Self {
@@ -1016,6 +1193,13 @@ impl Renderer {
             last_play_stats: PlayStats::default(),
             grass,
             trample: Vec::new(),
+            env: Env::default(),
+            ground_stamps: Vec::new(),
+            alive_lamps: alive_lamp_lights(scene),
+            deform_buf: device.create_buffer(&wgpu::BufferDescriptor { label: Some("alive deform cells"), size: (DEFORM_RES * DEFORM_RES * 16) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
+            deform: Some(deform),
+            deform_t: None,
+            deform_sent: f32::NEG_INFINITY,
             height_view: height_tex.create_view(&Default::default()),
             masks_view: masks_tex.create_view(&Default::default()),
             atlas_view: atlas_tex.create_view(&Default::default()),
@@ -1108,6 +1292,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 14, resource: R::TextureView(&self.ground_dat_view) },
                 wgpu::BindGroupEntry { binding: 15, resource: R::TextureView(&self.wall_alb_view) },
                 wgpu::BindGroupEntry { binding: 16, resource: R::TextureView(&self.wall_dat_view) },
+                wgpu::BindGroupEntry { binding: 17, resource: self.deform_buf.as_entire_binding() },
             ],
         })
     }
@@ -1224,6 +1409,8 @@ impl Renderer {
         let ih = ((target.height as f32 * scale).round() as u32).max(16);
         let draws = self.prepare_dyn(&frame.draws, &frame.textured);
         self.trample.clone_from(&frame.trample);
+        self.env = frame.env;
+        self.ground_stamps.clone_from(&frame.ground_stamps);
         let mut enc = self.encode_frame(&frame.view, iw, ih, true, &frame.draws, &frame.textured, overlays, target.view, target.format);
         let hud = self.hud.get_or_insert_with(|| crate::play::hud::HudRenderer::new(&self.device, &self.queue));
         hud.encode(&self.device, &self.queue, &mut enc, target.view, target.format, target.width, target.height, &frame.rects, &frame.hud);
@@ -1530,6 +1717,53 @@ impl Renderer {
             }
             gr.gpu.set_trample_spheres(spheres);
         }
+        // [alive] ground marks: recentre on the camera, press this frame's
+        // stamps, relax / dry with the weather, upload
+        let alive_deform_bounds = {
+            let dt = self.deform_t.map_or(0.0, |t0| (view.time - t0).clamp(0.0, 0.5));
+            self.deform_t = Some(view.time);
+            let wet = self.env.puddles.max(self.env.wet * 0.5);
+            let stamps = std::mem::take(&mut self.ground_stamps);
+            match self.deform.as_mut() {
+                Some(d) => {
+                    d.recenter_if_needed([view.eye.x, view.eye.z], DEFORM_SNAP);
+                    let (o, sz) = (d.origin_xz(), d.size_xz());
+                    for st in stamps.iter().filter(|st| st.pos.x > o[0] + 0.5 && st.pos.z > o[1] + 0.5 && st.pos.x < o[0] + sz[0] - 0.5 && st.pos.z < o[1] + sz[1] - 0.5) {
+                        if st.depth > 0.0 {
+                            d.stamp_footprint(st.pos.x, st.pos.z, st.radius, st.depth, st.vel.to_array(), st.soft);
+                        } else {
+                            // skid mark: rubber laid down, no dent (a hair of depth
+                            // so the field registers compaction)
+                            d.stamp_footprint(st.pos.x, st.pos.z, st.radius, 0.002, st.vel.to_array(), true);
+                        }
+                    }
+                    if dt > 0.0 || !stamps.is_empty() {
+                        d.step_recovery(dt, wet, 0.0);
+                    }
+                    // cell centres to the storage buffer, at most 12 times a second
+                    if d.is_dirty() && (view.time - self.deform_sent).abs() > 1.0 / 12.0 {
+                        self.deform_sent = view.time;
+                        let (o, sz) = (d.origin_xz(), d.size_xz());
+                        let n = DEFORM_RES;
+                        let mut cells: Vec<[f32; 4]> = Vec::with_capacity(n * n);
+                        for j in 0..n {
+                            for i in 0..n {
+                                let x = o[0] + (i as f32 + 0.5) / n as f32 * sz[0];
+                                let z = o[1] + (j as f32 + 0.5) / n as f32 * sz[1];
+                                cells.push(d.sample_cpu(x, z));
+                            }
+                        }
+                        self.queue.write_buffer(&self.deform_buf, 0, bytemuck::cast_slice(&cells));
+                        d.upload_if_dirty(&self.queue);
+                    }
+                    if std::env::var_os("FP_DEBUG_DEFORM").is_some() {
+                        eprintln!("[deform] t {:.2} stamps {} mass {:.4} bounds {:?} eye {:?}", view.time, stamps.len(), d.total_height_mass(), d.bounds_uniform(), view.eye);
+                    }
+                    d.bounds_uniform()
+                }
+                None => [0.0, 0.0, 0.0, 0.0],
+            }
+        };
         let this: &Self = self;
         let sea_gpu = match &sea_capture {
             Some(m) => m,
@@ -1543,7 +1777,8 @@ impl Renderer {
         let proj = Mat4::perspective_infinite_reverse_rh(view.fov_deg.to_radians(), aspect, near);
         let viewm = Mat4::look_at_rh(view.eye, view.target, Vec3::Y);
         let vp = proj * viewm;
-        let sun = sun_dir();
+        let env = this.env;
+        let sun = env.sun_dir.normalize_or(sun_dir());
         let r = view.shadow_radius;
         let light_view = Mat4::look_at_rh(view.shadow_center + sun * r * 3.0, view.shadow_center, Vec3::Y);
         let light_proj = Mat4::orthographic_rh(-r, r, -r, r, 0.0, r * 6.0);
@@ -1565,16 +1800,17 @@ impl Renderer {
         let shadow_near = near_proj * near_view;
         // the near map only pays off when it is much finer than the wide one
         // and only when it lands near the ground (aerials keep the wide map)
+        let (lamps, lamp_n) = alive_pick_lamps(&this.alive_lamps, view.eye, fwd, env.night.max(env.flash * 0.0));
         let near_on = near_r < r * 0.75 && near_center.y - view.shadow_center.y.max(0.0) < near_r * 0.8 && std::env::var("POST_NO_NEAR").is_err();
         let g = Globals {
             view_proj: vp.to_cols_array_2d(),
             inv_view_proj: vp.inverse().to_cols_array_2d(),
             shadow_mat: shadow_mat.to_cols_array_2d(),
             cam_pos: view.eye.extend(view.time).to_array(),
-            sun_dir: sun.extend(5.2).to_array(),
-            sun_color: [1.0, 0.93, 0.83, view.exposure * EXPOSURE_AGX],
+            sun_dir: sun.extend(env.sun_intensity).to_array(),
+            sun_color: env.sun_color.extend(view.exposure * EXPOSURE_AGX * env.exposure).to_array(),
             screen: [iw as f32, ih as f32, 1.0 / iw as f32, 1.0 / ih as f32],
-            params: [near, 0.00006, 0.42, 1.0],
+            params: [near, 0.00006, env.cloud_cover, (env.wind.length() / GRASS_WIND.length()).clamp(0.3, 4.0)],
             tunnel: this.tunnel,
             tunnel2: [this.tunnel2[0], this.tunnel2[1], this.tunnel2[2], 2.0 * r / SHADOW_SIZE as f32],
             dome0: this.domes[0],
@@ -1586,7 +1822,16 @@ impl Renderer {
             cascade: [near_texel, near_texel * 2.5 / (near_back + near_r * 3.0), 0.0004, if near_on { 1.0 } else { 0.0 }],
             post: if std::env::var("POST_NO_AO").is_ok() { [0.0, 0.0, 0.0, 0.55] } else { [1.0, 1.0, 0.35, 0.55] },
             lens: [0.0012, 0.14, 0.006, 0.13],
-            atmo: [0.00008, 0.000055, -0.03, 0.05],
+            atmo: [0.00008 * env.fog, 0.000055 * env.fog, env.cloud_boost, 0.05],
+            alive: [
+                [env.night, env.sky_scale, env.ambient, env.flash],
+                env.moon_dir.normalize_or(Vec3::Y).extend(env.wet).to_array(),
+                env.sky_tint.extend(env.puddles).to_array(),
+                [env.wind.x, env.wind.y, env.rain, lamp_n as f32],
+                alive_deform_bounds,
+                [env.cloud_light, env.night, 1.0 + env.night * 0.8, env.night * (1.0 - env.cloud_cover.clamp(0.0, 1.0)).powf(0.7)],
+            ],
+            lamps,
         };
         this.queue.write_buffer(&this.globals, 0, bytemuck::bytes_of(&g));
         let g_near = Globals { shadow_mat: shadow_near.to_cols_array_2d(), ..g };
@@ -1656,8 +1901,10 @@ impl Renderer {
         if let Some(gr) = &this.grass {
             let fvp = Mat4::perspective_rh(view.fov_deg.to_radians(), aspect, near, 60_000.0) * viewm;
             let fr = foreplay_render::pipeline::Frustum::from_view_projection(&fvp);
-            gr.gpu.update_frame_uniforms(&this.queue, vp, view.eye, GRASS_WIND, view.time, sun, [1.0, 0.93, 0.83], 0.3, false);
-            gr.gpu.encode_cull(&this.queue, &mut enc, &fr, view.eye, GRASS_WIND, view.time, crate::grassfield::GRASS_LODS);
+            let wind = Vec3::new(env.wind.x, 0.0, env.wind.y);
+            let key = (env.sun_color * (env.sun_intensity / 5.2)).to_array();
+            gr.gpu.update_frame_uniforms(&this.queue, vp, view.eye, wind, view.time, sun, key, 0.3 * env.ambient, false);
+            gr.gpu.encode_cull(&this.queue, &mut enc, &fr, view.eye, wind, view.time, crate::grassfield::GRASS_LODS);
         }
         // ---- shadow
         {

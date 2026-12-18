@@ -38,6 +38,9 @@ fn main() {
             "--budget-ms" => { budget = Some(val(i).parse().expect("--budget-ms")); i += 1; }
             "--fixed-res" => budget = None,
             "--bench" => { bench_frames = val(i).parse().expect("--bench"); i += 1; }
+            // read by play::weather::WeatherSystem::from_args
+            "--time" | "--time-scale" | "--weather" => i += 1,
+            "--weather-cycle" => {}
             other => eprintln!("[main] ignoring argument {other}"),
         }
         i += 1;
