@@ -11,3 +11,11 @@ When a build ships this file, ship this notice and the Apache-2.0 licence text w
 All code that reads and evaluates it (crates/foreplay-persona/src/shape_space.rs) is
 Foreplay's own, MPL-2.0. MetaHuman and other closed models are visual references only
 and are never fitted to or read.
+
+## Detail mesh
+
+`makehuman_detail.psdm` (built locally by `scripts/persona/fetch_mhr.sh`, not committed)
+is MakeHuman's base mesh (`makehuman/data/3dobjs/base.obj`, body group), released
+by its copyright holders as CC0 in 2020 (github.com/makehumancommunity/makehuman),
+wrapped onto the MHR mean body with a binding computed by
+`scripts/persona/makehuman_detail.py`.

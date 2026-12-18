@@ -17,3 +17,8 @@ LOD=$(find "$WORK/x" -name 'lod1.npz' | head -1)
 RIG=$(find "$WORK/x" -name 'rig.npz' | head -1)
 mkdir -p "$ROOT/assets/persona"
 python3 -I "$ROOT/scripts/persona/mhr_to_pssp.py" "$LOD" "$RIG" "$ROOT/assets/persona/mhr_lod1_body20.pssp" 20
+# Detail mesh: MakeHuman's CC0 base mesh (real toes and fingers) wrapped onto
+# the mean body. Needs numpy + scipy.
+curl -fL --retry 3 -o "$WORK/base.obj" "https://raw.githubusercontent.com/makehumancommunity/makehuman/master/makehuman/data/3dobjs/base.obj"
+
+python3 -I "$ROOT/scripts/persona/makehuman_detail.py" "$WORK/base.obj" "$LOD" "$RIG" "$ROOT/assets/persona/makehuman_detail.psdm"

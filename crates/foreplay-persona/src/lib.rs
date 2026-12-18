@@ -14,6 +14,7 @@ pub mod anatomy_phenotype;
 pub mod base_body;
 pub mod body_mhr;
 pub mod custom_mesh_conform;
+pub mod detail_mesh;
 pub mod dna_codec;
 pub mod ecs_components;
 pub mod garment_cloth;
@@ -33,6 +34,7 @@ pub use anatomy_phenotype::{
     StarSparsePoseCorrective,
 };
 pub use base_body::{BaseBodyOptions, BaseBodySex, PersonaBaseBody};
+pub use detail_mesh::PersonaDetailMesh;
 pub use shape_layers::{age_weight, apply_age_posture, BodyRecipe, MIN_AGE_YEARS};
 pub use shape_space::{
     build_axis_value, preset_coefficients, PersonaShapeSpace, ShapeSpaceError, ShapeSpaceMesh,
