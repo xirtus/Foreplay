@@ -65,6 +65,13 @@ impl HostSession {
     /// `--fixed-res`, `--time`, `--weather` ...) plus `--project
     /// Game.fpproject`, whose launch block and plugin list apply first.
     pub fn new(args: &[String]) -> Result<Self, String> {
+        let mut s = Self::new_inner(args)?;
+        // weather flags from this list, not the host process's own arguments
+        s.game.inner.alive.weather = super::weather::WeatherSystem::from_arg_list(args);
+        Ok(s)
+    }
+
+    fn new_inner(args: &[String]) -> Result<Self, String> {
         let mut rest = Vec::new();
         let mut project = None;
         let mut i = 0;
@@ -89,6 +96,8 @@ impl HostSession {
         let scene = Arc::new(play_scene());
         let renderer = Renderer::new(&scene).map_err(|e| format!("renderer: {e:?}"))?;
         let mut game = island_game(scene.clone(), &opts);
+        // the host plays the sound: never open the machine's output device
+        game.inner.alive.audio.use_virtual();
         let mut renderer = renderer;
         renderer.live_ocean = true;
         renderer.prepare_overlays(&mut game.overlays());

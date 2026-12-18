@@ -56,6 +56,12 @@ impl GameAudio {
         self.driver = Some(d);
     }
 
+    /// Embedded hosts: queue sound on a virtual device for [`Self::drain`]
+    /// instead of opening the machine's output (the host owns the mixer).
+    pub fn use_virtual(&mut self) {
+        self.driver = Some(CpalAudioDriver::new_virtual(self.mix.sample_rate() as u32));
+    }
+
     pub fn is_live(&self) -> bool {
         self.driver.as_ref().is_some_and(CpalAudioDriver::is_hardware)
     }

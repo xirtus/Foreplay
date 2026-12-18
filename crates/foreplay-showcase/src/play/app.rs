@@ -38,7 +38,8 @@ const MAX_TICKS_PER_FRAME: u32 = 24;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Key {
     W, A, S, D, Up, Down, Left, Right,
-    Space, Shift, Ctrl, C, E, F, G, B, K, J, X, V, Q, R, Tab,
+    /// Left and right modifiers stay separate so releasing one keeps the other held.
+    Space, Shift, ShiftRight, Ctrl, CtrlRight, C, E, F, G, B, K, J, X, V, Q, R, Tab,
     /// Number row 1..=9 (dialogue choices, weapon slots).
     Digit(u8),
 }
@@ -58,8 +59,10 @@ impl Key {
             KeyCode::KeyW => Key::W, KeyCode::KeyA => Key::A, KeyCode::KeyS => Key::S, KeyCode::KeyD => Key::D,
             KeyCode::ArrowUp => Key::Up, KeyCode::ArrowDown => Key::Down, KeyCode::ArrowLeft => Key::Left, KeyCode::ArrowRight => Key::Right,
             KeyCode::Space => Key::Space,
-            KeyCode::ShiftLeft | KeyCode::ShiftRight => Key::Shift,
-            KeyCode::ControlLeft | KeyCode::ControlRight => Key::Ctrl,
+            KeyCode::ShiftLeft => Key::Shift,
+            KeyCode::ShiftRight => Key::ShiftRight,
+            KeyCode::ControlLeft => Key::Ctrl,
+            KeyCode::ControlRight => Key::CtrlRight,
             KeyCode::KeyC => Key::C, KeyCode::KeyE => Key::E, KeyCode::KeyF => Key::F, KeyCode::KeyG => Key::G,
             KeyCode::KeyB => Key::B, KeyCode::KeyK => Key::K, KeyCode::KeyJ => Key::J, KeyCode::KeyX => Key::X,
             KeyCode::KeyV => Key::V, KeyCode::KeyQ => Key::Q, KeyCode::KeyR => Key::R, KeyCode::Tab => Key::Tab,
@@ -136,8 +139,8 @@ impl InputState {
             mv: mv.clamp_length_max(1.0),
             look: Vec2::new(self.mouse.x, -self.mouse.y) * self.sensitivity,
             jump: on(Key::Space),
-            sprint: on(Key::Shift),
-            crouch: on(Key::Ctrl) || on(Key::C),
+            sprint: on(Key::Shift) || on(Key::ShiftRight),
+            crouch: on(Key::Ctrl) || on(Key::CtrlRight) || on(Key::C),
             interact: on(Key::E),
             vehicle: on(Key::F),
             wingsuit: on(Key::G),
@@ -759,6 +762,11 @@ mod tests {
         assert!(a.look.x > 0.0 && a.look.y > 0.0);
         let b = s.take_tick();
         assert!(!b.jump && b.mv.y == 1.0 && b.look == Vec2::ZERO);
+        // both Shifts held, one released: still sprinting
+        s.key(Key::Shift, true);
+        s.key(Key::ShiftRight, true);
+        s.key(Key::Shift, false);
+        assert!(s.take_tick().sprint);
     }
 
     #[test]
