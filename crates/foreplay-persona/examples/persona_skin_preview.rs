@@ -4,12 +4,10 @@
 
 //! Studio skin preview of Persona bodies on the CPU (no GPU needed).
 //!
-//! Shading, all our own: a melanin/hemoglobin skin albedo with regional
-//! tints (soles, heels, toe and finger tips, knees, knuckles), per-channel
-//! wrapped diffuse so the shadow terminator glows red like light scattered
-//! under skin, shadow-mapped softbox key + fill + rim, ambient occlusion
-//! from 64 depth maps, thin-part back-light translucency, a two-lobe GGX
-//! specular (skin + oil) on a micro-pore normal, ACES tone mapping.
+//! Shading comes from the shared `skin_shading` module (chromophore albedo,
+//! per-channel wrap, shadow maps, AO, two-lobe GGX, ACES). This example adds
+//! body framing, regional skin tints (soles, feet, hands, knees), toenails
+//! and fingernails, a pore bump and a studio floor.
 //!
 //! `cargo run --release -p foreplay-persona --example persona_skin_preview -- \
 //!     FILE.pssp OUT.ppm [full|feet|hands|torso] [preset 0..5] [W H] [DETAIL.psdm]`
@@ -18,7 +16,11 @@
 
 use std::io::Write as _;
 
-use bevy_math::{Mat3, Vec3};
+use bevy_math::Vec3;
+use foreplay_persona::skin_shading::{
+    aces, ambient_occlusion, chromophore_albedo, encode_srgb, shade_skin, studio_sky, DepthMap,
+    SkinLight, SkinPoint,
+};
 use foreplay_persona::{PersonaBodyPreset, PersonaDetailMesh, PersonaShapeSpace};
 
 // ---------- small math ----------
@@ -68,67 +70,57 @@ fn smooth01(x: f32) -> f32 {
     x * x * (3.0 - 2.0 * x)
 }
 
-// ---------- depth maps (shadows and AO) ----------
-
-struct DepthMap {
-    basis: Mat3, // rows: right, up, forward (toward light)
-    min: [f32; 2],
-    scale: f32,
-    res: usize,
-    depth: Vec<f32>, // depth along forward (bigger = nearer the light)
-}
-
-impl DepthMap {
-    fn build(pos: &[Vec3], tris: &[[u32; 3]], dir: Vec3, res: usize) -> Self {
-        let f = dir.normalize();
-        let up0 = if f.y.abs() > 0.9 { Vec3::X } else { Vec3::Y };
-        let r = up0.cross(f).normalize();
-        let u = f.cross(r);
-        let basis = Mat3::from_cols(r, u, f).transpose();
-        let proj: Vec<Vec3> = pos.iter().map(|p| basis * *p).collect();
-        let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
-        for p in &proj {
-            lo = [lo[0].min(p.x), lo[1].min(p.y)];
-            hi = [hi[0].max(p.x), hi[1].max(p.y)];
-        }
-        let ext = (hi[0] - lo[0]).max(hi[1] - lo[1]) * 1.02;
-        let min = [lo[0] - ext * 0.01, lo[1] - ext * 0.01];
-        let scale = res as f32 / ext;
-        let mut depth = vec![f32::MIN; res * res];
-        for t in tris {
-            let v = [proj[t[0] as usize], proj[t[1] as usize], proj[t[2] as usize]];
-            let s: Vec<(f32, f32, f32)> = v
-                .iter()
-                .map(|p| ((p.x - min[0]) * scale, (p.y - min[1]) * scale, p.z))
-                .collect();
-            raster(&s, res, res, |x, y, b| {
-                let z = b[0] * s[0].2 + b[1] * s[1].2 + b[2] * s[2].2;
-                let i = y * res + x;
-                if z > depth[i] {
-                    depth[i] = z;
-                }
-            });
-        }
-        Self { basis, min, scale, res, depth }
-    }
-
-    /// 1 = lit, 0 = in shadow; `taps` = PCF kernel half width.
-    fn visibility(&self, p: Vec3, bias: f32, taps: i32) -> f32 {
-        let q = self.basis * p;
-        let fx = (q.x - self.min[0]) * self.scale;
-        let fy = (q.y - self.min[1]) * self.scale;
-        let (mut lit, mut n) = (0.0, 0.0);
-        for dy in -taps..=taps {
-            for dx in -taps..=taps {
-                let x = (fx as i32 + dx).clamp(0, self.res as i32 - 1) as usize;
-                let y = (fy as i32 + dy).clamp(0, self.res as i32 - 1) as usize;
-                let d = self.depth[y * self.res + x];
-                lit += if q.z + bias >= d { 1.0 } else { 0.0 };
-                n += 1.0;
+/// One step of Loop subdivision (Loop 1987): new edge points 3/8-3/8-1/8-1/8,
+/// old points re-weighted by valence; boundary edges use midpoints.
+fn loop_subdivide(v: &[Vec3], f: &[[u32; 3]], reg: &[u8]) -> (Vec<Vec3>, Vec<[u32; 3]>, Vec<u8>) {
+    use std::collections::HashMap;
+    let mut edge_opp: HashMap<(u32, u32), Vec<u32>> = HashMap::new();
+    let mut nbr: Vec<Vec<u32>> = vec![Vec::new(); v.len()];
+    for t in f {
+        for k in 0..3 {
+            let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+            edge_opp.entry((a.min(b), a.max(b))).or_default().push(c);
+            if !nbr[a as usize].contains(&b) {
+                nbr[a as usize].push(b);
+            }
+            if !nbr[b as usize].contains(&a) {
+                nbr[b as usize].push(a);
             }
         }
-        lit / n
     }
+    let mut out: Vec<Vec3> = v
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let n = nbr[i].len() as f32;
+            if n < 3.0 {
+                return *p;
+            }
+            let beta = if n == 3.0 { 3.0 / 16.0 } else { 3.0 / (8.0 * n) };
+            *p * (1.0 - n * beta) + nbr[i].iter().map(|&j| v[j as usize]).sum::<Vec3>() * beta
+        })
+        .collect();
+    let mut out_reg = reg.to_vec();
+    let mut mid: HashMap<(u32, u32), u32> = HashMap::new();
+    for (&(a, b), opp) in &edge_opp {
+        let (pa, pb) = (v[a as usize], v[b as usize]);
+        let p = if opp.len() == 2 {
+            (pa + pb) * 0.375 + (v[opp[0] as usize] + v[opp[1] as usize]) * 0.125
+        } else {
+            (pa + pb) * 0.5
+        };
+        mid.insert((a, b), out.len() as u32);
+        out.push(p);
+        out_reg.push(reg[a as usize]);
+    }
+    let m = |a: u32, b: u32| mid[&(a.min(b), a.max(b))];
+    let mut nf = Vec::with_capacity(f.len() * 4);
+    for t in f {
+        let (a, b, c) = (t[0], t[1], t[2]);
+        let (ab, bc, ca) = (m(a, b), m(b, c), m(c, a));
+        nf.extend([[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]]);
+    }
+    (out, nf, out_reg)
 }
 
 fn raster(s: &[(f32, f32, f32)], w: usize, h: usize, mut f: impl FnMut(usize, usize, [f32; 3])) {
@@ -157,46 +149,6 @@ fn raster(s: &[(f32, f32, f32)], w: usize, h: usize, mut f: impl FnMut(usize, us
     }
 }
 
-// ---------- skin ----------
-
-/// Linear albedo from melanin (0..1) and blood (0..1): a two-chromophore
-/// fit, eumelanin absorbs strongly toward blue, hemoglobin in green.
-fn skin_albedo(melanin: f32, blood: f32) -> Vec3 {
-    let base = Vec3::new(0.95, 0.75, 0.66);
-    let mel = Vec3::new(0.9, 1.4, 2.0) * melanin;
-    let hb = Vec3::new(0.02, 0.55, 0.45) * blood;
-    Vec3::new(
-        base.x * (-(mel.x + hb.x)).exp(),
-        base.y * (-(mel.y + hb.y)).exp(),
-        base.z * (-(mel.z + hb.z)).exp(),
-    )
-}
-
-struct Light {
-    dir: Vec3, // toward the light
-    color: Vec3,
-    shadow: Option<DepthMap>,
-    soft: i32,
-}
-
-fn aces(x: Vec3) -> Vec3 {
-    let f = |v: f32| ((v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14)).clamp(0.0, 1.0);
-    Vec3::new(f(x.x), f(x.y), f(x.z))
-}
-
-fn ggx(n: Vec3, v: Vec3, l: Vec3, rough: f32, f0: f32) -> f32 {
-    let h = (v + l).normalize_or(n);
-    let nh = n.dot(h).max(0.0);
-    let nl = n.dot(l).max(0.0);
-    let nv = n.dot(v).max(1e-3);
-    let a2 = (rough * rough).powi(2);
-    let d = a2 / (std::f32::consts::PI * (nh * nh * (a2 - 1.0) + 1.0).powi(2));
-    let k = (rough + 1.0).powi(2) / 8.0;
-    let g = (nl / (nl * (1.0 - k) + k)) * (nv / (nv * (1.0 - k) + k));
-    let f = f0 + (1.0 - f0) * (1.0 - v.dot(h).max(0.0)).powi(5);
-    d * g * f / (4.0 * nv * nl.max(1e-3))
-}
-
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let space = PersonaShapeSpace::from_bytes(&std::fs::read(&args[1]).expect("read pssp")).expect("pssp");
@@ -211,9 +163,16 @@ fn main() {
         .get(7)
         .map(|f| PersonaDetailMesh::from_bytes(&std::fs::read(f).expect("read psdm")).expect("psdm"));
     let (pos, tris, regions) = match &detail {
-        Some(d) => (d.transfer(&space, &body), &d.faces, &d.regions),
-        None => (body, &space.faces, &space.regions),
+        Some(d) => (d.transfer(&space, &body), d.faces.clone(), d.regions.clone()),
+        None => (body, space.faces.clone(), space.regions.clone()),
     };
+    // Close-ups: one Loop subdivision so toes and fingers stay round.
+    let (pos, tris, regions) = if shot == "feet" || shot == "hands" {
+        loop_subdivide(&pos, &tris, &regions)
+    } else {
+        (pos, tris, regions)
+    };
+    let (tris, regions) = (&tris, &regions);
     let mut nrm = vec![Vec3::ZERO; pos.len()];
     for t in tris {
         let (a, b, c) = (pos[t[0] as usize], pos[t[1] as usize], pos[t[2] as usize]);
@@ -239,41 +198,49 @@ fn main() {
     all_tris.push([fb, fb + 3, fb + 2]);
 
     // Studio: large soft key from front-left-above, cool fill, warm rim from behind.
+    let centre = Vec3::new(0.0, height * 0.5, 0.0);
+    let half = height * 0.62;
     let mut lights = vec![
-        Light { dir: Vec3::new(-0.55, 0.75, 0.62).normalize(), color: Vec3::new(1.0, 0.96, 0.9) * 2.3, shadow: None, soft: 3 },
-        Light { dir: Vec3::new(0.8, 0.25, 0.45).normalize(), color: Vec3::new(0.75, 0.82, 1.0) * 0.55, shadow: None, soft: 4 },
-        Light { dir: Vec3::new(0.35, 0.55, -0.85).normalize(), color: Vec3::new(1.0, 0.9, 0.8) * 1.4, shadow: None, soft: 2 },
+        SkinLight { dir: Vec3::new(-0.55, 0.75, 0.62).normalize(), colour: Vec3::new(1.0, 0.96, 0.9) * 1.7, soft: 2, shadow: None },
+        SkinLight { dir: Vec3::new(0.8, 0.25, 0.45).normalize(), colour: Vec3::new(0.75, 0.82, 1.0) * 0.35, soft: 3, shadow: None },
+        SkinLight { dir: Vec3::new(0.35, 0.55, -0.85).normalize(), colour: Vec3::new(1.0, 0.9, 0.8) * 0.8, soft: 2, shadow: None },
     ];
     for l in &mut lights {
-        l.shadow = Some(DepthMap::build(&pos, tris, l.dir, 3072));
+        l.shadow = Some(DepthMap::build(&pos, tris, l.dir, centre, half, 4096));
     }
 
-    // Ambient occlusion: 64 directions on the sphere, cosine-weighted per vertex.
-    let dirs: Vec<Vec3> = (0..64)
-        .map(|i| {
-            let k = i as f32 + 0.5;
-            let y = 1.0 - 2.0 * k / 64.0;
-            let r = (1.0 - y * y).sqrt();
-            let phi = k * 2.399_963;
-            Vec3::new(r * phi.cos(), y, r * phi.sin())
-        })
-        .collect();
-    let mut ao = vec![0.0_f32; pos.len()];
-    let mut ao_w = vec![1e-6_f32; pos.len()];
-    for d in &dirs {
-        // Ground blocks everything below the horizon.
-        let map = DepthMap::build(&all_pos, &all_tris, *d, 768);
-        for (i, p) in pos.iter().enumerate() {
-            let c = nrm[i].dot(*d);
-            if c <= 0.0 {
-                continue;
-            }
-            ao[i] += c * map.visibility(*p + nrm[i] * 0.002, 0.004, 0);
-            ao_w[i] += c;
+    // Ambient occlusion with the floor in the scene.
+    let mut all_nrm = nrm.clone();
+    all_nrm.extend([Vec3::Y; 4]);
+    let mut active = vec![true; pos.len()];
+    active.extend([false; 4]);
+    let mut ao = ambient_occlusion(&all_pos, &all_nrm, &all_tris, centre, half, &active, 64, 768);
+    ao.truncate(pos.len());
+
+    // Toenails: the top of each toe's tip (forward-most skin in its own
+    // neighbourhood, facing up, off the floor).
+    let foot_idx: Vec<usize> = (0..pos.len()).filter(|&i| pos[i].y < 0.05 * height).collect();
+    let mut nail = vec![0.0_f32; pos.len()];
+    for &i in &foot_idx {
+        let (p, n) = (pos[i], nrm[i]);
+        if n.y < 0.25 || p.y < 0.006 || p.y > 0.035 {
+            continue;
         }
-    }
-    for (a, w) in ao.iter_mut().zip(&ao_w) {
-        *a = (*a / *w).clamp(0.0, 1.0);
+        let (mut near, mut ahead) = (0u32, 0u32);
+        for &j in &foot_idx {
+            let q = pos[j];
+            let dx = q.x - p.x;
+            if dx.abs() < 0.006 && (q.z - p.z).abs() < 0.03 {
+                near += 1;
+                if q.z > p.z + 0.004 {
+                    ahead += 1;
+                }
+            }
+        }
+        if near > 4 {
+            let tip = 1.0 - ahead as f32 / near as f32;
+            nail[i] = smooth01((tip - 0.80) / 0.1) * smooth01((n.y - 0.4) * 4.0);
+        }
     }
 
     // Regional skin tint.
@@ -281,55 +248,30 @@ fn main() {
         .iter()
         .zip(&nrm)
         .zip(regions)
-        .map(|((p, n), &reg)| {
+        .enumerate()
+        .map(|(i, ((p, n), &reg))| {
             let yt = p.y / height;
             let mut mel = 0.20 + 0.04 * (fbm(*p * 9.0, 3) - 0.5);
             let mut blood = 0.30 + 0.10 * (fbm(*p * 4.0 + Vec3::splat(7.0), 3) - 0.5);
             // Soles and palms: little melanin, more blood.
             let sole = smooth01((-n.y - 0.4) * 3.0) * smooth01((0.03 - p.y) * 60.0);
             mel -= 0.12 * sole;
-            blood += 0.22 * sole;
+            blood += 0.25 * sole;
             // Feet and hands run warmer (thin skin over bone and vessels).
             let foot = smooth01((0.09 - yt) * 25.0);
-            blood += 0.18 * foot;
+            blood += 0.25 * foot;
             if reg == 3 {
-                let hand = smooth01((0.50 - yt) * 12.0);
-                blood += 0.16 * hand;
+                blood += 0.2 * smooth01((0.50 - yt) * 12.0);
             }
-            // Knees, elbows: a little redder and darker.
+            // Knees: a little redder and darker.
             let knee = smooth01(1.0 - ((yt - 0.28) / 0.025).abs()) * smooth01(n.z * 2.0);
-            blood += 0.10 * knee;
+            blood += 0.12 * knee;
             mel += 0.03 * knee;
-            skin_albedo(mel.clamp(0.0, 1.0), blood.clamp(0.0, 1.0))
-        })
-        .collect();
-
-    // Per-vertex diffuse with per-channel wrap (red scatters furthest).
-    let wrap = Vec3::new(0.34, 0.17, 0.11);
-    let sky = Vec3::new(0.16, 0.17, 0.2);
-    let diffuse: Vec<Vec3> = (0..pos.len())
-        .map(|i| {
-            let (p, n) = (pos[i], nrm[i]);
-            let mut e = Vec3::ZERO;
-            for l in &lights {
-                let ndl = n.dot(l.dir);
-                let vis = l.shadow.as_ref().map_or(1.0, |m| m.visibility(p + n * 0.003, 0.006, l.soft));
-                // Shadow edges soften per channel too.
-                let vis3 = Vec3::new(vis.powf(0.6), vis.powf(0.9), vis);
-                let wr = Vec3::new(
-                    ((ndl + wrap.x) / (1.0 + wrap.x)).max(0.0),
-                    ((ndl + wrap.y) / (1.0 + wrap.y)).max(0.0),
-                    ((ndl + wrap.z) / (1.0 + wrap.z)).max(0.0),
-                );
-                e += l.color * wr * vis3;
-                // Translucency of thin parts lit from behind (toes, fingers, ears).
-                let thin = (1.0 - ao[i]).max(0.0) * 0.0 + 0.25;
-                let back = (-ndl).max(0.0) * vis * thin;
-                e += l.color * Vec3::new(0.30, 0.06, 0.02) * back;
-            }
-            let a = ao[i];
-            e += sky * Vec3::new(a.powf(0.7), a.powf(1.0), a.powf(1.2)) * 2.4;
-            albedo[i] * e
+            // Cuticle fold: a thin redder rim around the nail.
+            let rim = smooth01(1.0 - ((nail[i] - 0.3) / 0.2).abs());
+            blood += 0.35 * rim;
+            let skin = chromophore_albedo(mel.max(0.0), blood.clamp(0.0, 1.0));
+            skin.lerp(Vec3::new(0.84, 0.6, 0.58), smooth01((nail[i] - 0.45) / 0.3))
         })
         .collect();
 
@@ -372,7 +314,7 @@ fn main() {
             let c = if dir.y < -1e-4 {
                 let t = (floor_y - eye.y) / dir.y;
                 let p = eye + dir * t;
-                let lit = floor_shadow.visibility(p + Vec3::Y * 0.001, 0.004, 4);
+                let lit = floor_shadow.visibility(p + Vec3::Y * 0.001, 0.002, 4);
                 let falloff = (-(p.x * p.x + (p.z - 0.1) * (p.z - 0.1)) * 0.9).exp();
                 let grain = 0.85 + 0.3 * fbm(p * 40.0, 3);
                 // Contact darkening from AO toward the body.
@@ -405,10 +347,12 @@ fn main() {
             }
             zbuf[i] = z;
             let p = pos[idx[0]] * b[0] + pos[idx[1]] * b[1] + pos[idx[2]] * b[2];
-            let mut n = (nrm[idx[0]] * b[0] + nrm[idx[1]] * b[1] + nrm[idx[2]] * b[2]).normalize_or(Vec3::Y);
-            let dif = diffuse[idx[0]] * b[0] + diffuse[idx[1]] * b[1] + diffuse[idx[2]] * b[2];
+            let n = (nrm[idx[0]] * b[0] + nrm[idx[1]] * b[1] + nrm[idx[2]] * b[2]).normalize_or(Vec3::Y);
+            let alb = albedo[idx[0]] * b[0] + albedo[idx[1]] * b[1] + albedo[idx[2]] * b[2];
+            let nl = nail[idx[0]] * b[0] + nail[idx[1]] * b[1] + nail[idx[2]] * b[2];
             let a = ao[idx[0]] * b[0] + ao[idx[1]] * b[1] + ao[idx[2]] * b[2];
-            // Micro-pores and fine wrinkles: a bumped normal from 3D noise (mm scale).
+            // Micro-pores and fine wrinkles: a bumped normal from 3D noise (mm scale);
+            // nails are smooth.
             let e = 0.0004;
             let bump = |q: Vec3| 0.6 * fbm(q * 900.0, 2) + 0.4 * fbm(q * 260.0, 2);
             let g = Vec3::new(
@@ -417,20 +361,19 @@ fn main() {
                 bump(p + Vec3::Z * e) - bump(p - Vec3::Z * e),
             ) / (2.0 * e);
             let gt = g - n * g.dot(n);
-            n = (n - gt * 0.00035).normalize_or(n);
+            let nd = (n - gt * 0.00035 * (1.0 - nl)).normalize_or(n);
             let pore = bump(p);
-            let v = (eye - p).normalize();
-            let mut spec = Vec3::ZERO;
-            for l in &lights {
-                let vis = l.shadow.as_ref().map_or(1.0, |m| m.visibility(p + n * 0.003, 0.006, 1));
-                if n.dot(l.dir) <= 0.0 {
-                    continue;
-                }
-                let lobe = 0.55 * ggx(n, v, l.dir, 0.48, 0.028) + 0.45 * ggx(n, v, l.dir, 0.30, 0.028);
-                spec += l.color * lobe * n.dot(l.dir) * vis * (0.65 + 0.7 * pore);
-            }
-            let cavity = 0.82 + 0.18 * pore;
-            img[i] = dif * cavity + spec * a.powf(0.5) * 0.9;
+            let sp = SkinPoint {
+                p,
+                n,
+                nd,
+                albedo: alb * (0.9 + 0.1 * pore),
+                roughness: 0.46 - 0.32 * smooth01((nl - 0.45) / 0.3),
+                ao: a,
+                cavity: (0.5 - pore).max(0.0) * 0.2 * (1.0 - nl),
+                thin: 0.25 * smooth01((0.04 * height - p.y) / (0.02 * height)),
+            };
+            img[i] = shade_skin(&sp, (eye - p).normalize(), &lights, studio_sky);
         });
     }
 
@@ -447,9 +390,7 @@ fn main() {
                 }
             }
             let c = aces(acc / (ss * ss) as f32 * 1.1);
-            for ch in [c.x, c.y, c.z] {
-                bytes.push((ch.max(0.0).powf(1.0 / 2.2) * 255.0 + 0.5) as u8);
-            }
+            bytes.extend([encode_srgb(c.x), encode_srgb(c.y), encode_srgb(c.z)]);
         }
     }
     f.write_all(&bytes).expect("write");

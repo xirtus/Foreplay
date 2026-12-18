@@ -18,6 +18,7 @@ pub mod custom_mesh_conform;
 pub mod detail_mesh;
 pub mod dna_codec;
 pub mod face_detail;
+pub mod face_sculpt;
 pub mod face_space;
 pub mod ecs_components;
 pub mod garment_cloth;
@@ -28,6 +29,7 @@ pub mod rig_eval;
 pub mod shape_layers;
 pub mod shape_space;
 pub mod skin_optics;
+pub mod skin_shading;
 
 pub use anatomy_phenotype::{
     SoftTissueModel,
@@ -43,8 +45,9 @@ pub use shape_space::{
     build_axis_value, preset_coefficients, PersonaShapeSpace, ShapeBlockKind, ShapeSpaceError,
     ShapeSpaceMesh, ShapeTargets, SparseShapeBlock, TapeMeasurements, PRESET_COMPONENTS,
 };
+pub use face_sculpt::{FaceSculpt, SCULPT_CONTROLS};
 pub use face_space::{
-    face_preset, EyeGlobe, FaceParams, FaceRegions, FaceRig, FaceRigError, HairStrand, IrisColour,
+    face_preset, EyeGlobe, FACE_PRESETS, FaceParams, FaceRegions, FaceRig, FaceRigError, HairStrand as FaceHairStrand, IrisColour,
 };
 pub use body_mhr::{
     BodyMeasurements, ExtremityProfile, PersonaBodyParams, PersonaBodyPreset, PersonaBodySolver,
