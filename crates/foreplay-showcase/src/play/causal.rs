@@ -193,8 +193,6 @@ struct Surf {
     center: Vec3,
     /// Unit vector pointing out to sea.
     out: Vec3,
-    along: Vec3,
-    half_len: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -223,6 +221,8 @@ pub struct CausalFields {
     gpu: Option<gpu::SplatGpu>,
     scratch: Vec<(f32, SplatInstance)>,
     wake_cd: f32,
+    /// The rendered sea (its surf set throws the surf spray off the crests it draws).
+    sea: Option<&'static crate::render::ocean::SeaSurface>,
 }
 
 impl std::fmt::Debug for CausalFields {
@@ -262,17 +262,20 @@ impl CausalFields {
             Falls { foot: plunge, cascade_top: f.foot, lip: f.lip, width: f.width, out_dir }
         });
         let out = Vec3::new(lay.surf_dir.x, 0.0, lay.surf_dir.y).normalize_or(Vec3::X);
-        let surf = (lay.surf_beach != Vec3::ZERO).then(|| Surf { center: lay.surf_beach + out * 28.0, out, along: Vec3::new(-out.z, 0.0, out.x), half_len: 70.0 });
+        let surf = (lay.surf_beach != Vec3::ZERO).then(|| Surf { center: lay.surf_beach + out * 28.0, out });
         let lo = Vec2::new(-crate::layout::EXT_X, -crate::layout::EXT_Z);
         // mist and dust rest on whichever is higher: terrain or a water surface
         let world = crate::play::world::IslandWorld::new(lay);
         let ground = HeightLut::from_fn(lo, -lo, 4.0, |x, z| {
-            let w = foreplay_gameplay::WorldQuery::water(&world, x, z, 0.0).map_or(f32::MIN, |w| w.height);
-            lay.h(x, z).max(w).max(0.0)
+            // (the sea sits at ~0, which the clamp covers; only inland water needs the query)
+            let g = lay.h(x, z);
+            let w = if g >= 0.0 { foreplay_gameplay::WorldQuery::water(&world, x, z, 0.0).map_or(f32::MIN, |w| w.height) } else { f32::MIN };
+            g.max(w).max(0.0)
         });
         let mut f = Self::empty(ground, crate::render::sun_dir());
         f.falls = falls;
         f.surf = surf;
+        f.sea = Some(crate::render::ocean::sea_surface(lay));
         f.configure_fields();
         // warm up the ambient plumes so they exist on the first frame
         if let Some(fa) = falls {
@@ -308,6 +311,7 @@ impl CausalFields {
             gpu: None,
             scratch: Vec::new(),
             wake_cd: 0.0,
+            sea: None,
         }
     }
 
@@ -657,19 +661,37 @@ impl CausalFields {
         if let Some(s) = self.surf
             && s.center.distance(self.cam) < self.lod_radius
         {
-            // breaking sets roll in every ~9 s; spray follows the crest line
-            let set = (self.time / 9.0).fract();
-            let surge = (1.0 - (set - 0.2).abs() * 4.0).clamp(0.15, 1.0);
-            self.acc[1] += h * 240.0 * surge;
-            while self.acc[1] >= 1.0 {
-                self.acc[1] -= 1.0;
-                let along = self.rng.next_range_f32(-1.0, 1.0) * s.half_len;
-                let crest = s.out * (12.0 - set * 18.0 + self.rng.next_range_f32(-3.0, 3.0));
-                let pos = s.center + s.along * along + crest + Vec3::Y * self.rng.next_range_f32(0.3, 1.6);
-                let vel = -s.out * self.rng.next_range_f32(2.0, 5.0) + Vec3::Y * self.rng.next_range_f32(1.0, 3.5) + s.along * self.rng.next_range_f32(-1.0, 1.0);
-                let w = self.rng.next_range_f32(0.88, 0.97);
-                let a = (pos, vel, self.rng.next_range_f32(0.4, 1.0), [w, w + 0.01, w + 0.03], self.rng.next_range_f32(0.06, 0.13), CausalMaterialKind::WaterMist, 0.9, 0.7, self.rng.next_range_f32(2.0, 4.0), 2.5, 0.0, 0.65);
-                self.spawn(Group::Surf, a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11);
+            // spray leaves the crests the renderer draws: sample the surf set
+            // (ocean::SeaSurface) across the break zone and emit where it breaks
+            if let Some(sea) = self.sea {
+                let set = &sea.set;
+                let p = set.params;
+                let across = Vec2::new(-p.dir.y, p.dir.x);
+                self.acc[1] += h * 140.0;
+                let mut tries = 0;
+                while self.acc[1] >= 1.0 && tries < 160 {
+                    tries += 1;
+                    let l = p.peak + self.rng.next_range_f32(-0.8, 0.8) * p.half_extent;
+                    let bl = set.break_line(l);
+                    let so = bl + self.rng.next_range_f32(-30.0, 8.0);
+                    let w = p.beach + p.dir * so + across * l;
+                    let depth = -sea.ground(w);
+                    let smp = set.sample(w.x, w.y, self.time, depth);
+                    if smp.breaking < 0.12 || self.rng.next_f32_unit() > smp.breaking {
+                        continue;
+                    }
+                    self.acc[1] -= 1.0;
+                    let pos = Vec3::new(w.x, smp.height.max(0.0) + self.rng.next_range_f32(0.2, 1.3), w.y);
+                    let shore = -Vec3::new(p.dir.x, 0.0, p.dir.y);
+                    let side = Vec3::new(across.x, 0.0, across.y);
+                    let vel = shore * self.rng.next_range_f32(1.5, 4.5) + Vec3::Y * self.rng.next_range_f32(0.8, 3.0) + side * self.rng.next_range_f32(-0.8, 0.8);
+                    let wv = self.rng.next_range_f32(0.86, 0.95);
+                    let a = (pos, vel, self.rng.next_range_f32(0.4, 1.0), [wv, wv + 0.01, wv + 0.03], self.rng.next_range_f32(0.03, 0.075) * smp.breaking.sqrt(), CausalMaterialKind::WaterMist, 0.9, 0.7, self.rng.next_range_f32(1.4, 2.8), 2.2, 0.0, 0.6);
+                    self.spawn(Group::Surf, a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11);
+                }
+                // nothing breaking right now: don't bank spray for later
+                self.acc[1] = self.acc[1].min(1.0);
+                let _ = s;
             }
         }
     }
