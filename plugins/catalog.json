@@ -506,6 +506,7 @@
     "status": "experimental",
     "crate": "foreplay-flora",
     "paths": [
+      "crates/foreplay-flora/src/lib.rs",
       "crates/foreplay-flora/src/grow.rs",
       "crates/foreplay-flora/src/world.rs",
       "crates/foreplay-flora/src/env.rs",
@@ -516,7 +517,7 @@
     "entry": [
       "FloraRenderer",
       "Forest",
-      "Forest::trees_in",
+      "trees_in",
       "Env",
       "grow_all"
     ],
@@ -525,7 +526,7 @@
     ],
     "controls": {},
     "depends": [
-      "foreplay-audio"
+      "audio"
     ],
     "tags": [
       "sandbox",

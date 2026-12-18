@@ -95,7 +95,8 @@ fn main() {
         let mut left = args.years;
         while left > 0.0 {
             let step = left.min(1.0);
-            forest.step(step, 0.0);
+            // enough real time that trees dying this year finish falling
+            forest.step(step, 10.0);
             left -= step;
         }
         forest.step(0.0, 10.0);

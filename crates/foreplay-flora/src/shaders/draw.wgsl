@@ -167,6 +167,9 @@ fn vs_leaf(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     } else {
         o.col_ao = vec4<f32>(leaf_colour(a, t, tint), ao);
     }
+    // raw rank, also for impostor bakes: a baked texel keeps only its front
+    // leaf, and on the real mesh leaves behind it fill in when it drops, so
+    // the bake subset's low ranks stand in for the lowest rank along the ray
     o.info = vec4<f32>(f32((a.flags >> 8u) & 0xFFu), ff.x, aspect, rank);
     return o;
 }
@@ -496,9 +499,15 @@ fn imp_sample(in: ImpVary) -> ImpSample {
     return s;
 }
 
+struct ImpOut {
+    @location(0) hdr: vec4<f32>,
+    @location(1) aux: vec4<f32>,
+    @builtin(frag_depth) depth: f32,
+};
+
 @fragment
-fn fs_imp(in: ImpVary) -> MainOut {
-    var o: MainOut;
+fn fs_imp(in: ImpVary) -> ImpOut {
+    var o: ImpOut;
     // complement of the mesh's dither: drawn exactly where the mesh is not
     if (hash21(floor(in.clip.xy)) < 1.0 - in.info.y) {
         discard;
@@ -527,6 +536,9 @@ fn fs_imp(in: ImpVary) -> MainOut {
     c = apply_fog(c, wp);
     o.hdr = vec4<f32>(c, 1.0);
     o.aux = vec4<f32>(distance(wp, frame.cam_pos.xyz), 0.0, 0.0, 1.0);
+    // depth of the reconstructed surface, not the flat card
+    let pc = frame.view_proj * vec4<f32>(wp, 1.0);
+    o.depth = clamp(pc.z / pc.w, 0.0, 1.0);
     return o;
 }
 
