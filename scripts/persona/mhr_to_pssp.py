@@ -6,13 +6,14 @@ Usage: python3 -I mhr_to_pssp.py lod1.npz rig.npz out.pssp [body_components=20]
 
 Reads only plain arrays (allow_pickle=False); runs no MHR code.
 Layout (little endian), all lengths in elements:
-  b"PSSP" u32 version=1 u32 nv u32 nf u32 k u32 nuv
+  b"PSSP" u32 version=2 u32 nv u32 nf u32 k u32 nuv
   f32 base[nv*3]          mean body, metres, Y up, feet near y=0
   f32 vectors[k*nv*3]     body identity components (metres per unit coefficient)
   u32 faces[nf*3]
   f32 uv[nuv*2]
   u32 uv_faces[nf*3]
-  u8  tape_mask[nv]       1 = vertex counts for tape measures (not arm/hand)
+  u8  region[nv]          0 torso/legs, 1 left thigh core, 2 left upper-arm core,
+                          3 other arm/hand; tape measures use regions 0 and 1
 """
 import struct, sys
 import numpy as np
@@ -30,11 +31,16 @@ def main():
     names = [str(n) for n in R["joint_names"]]
     arm = np.array([any(s in n for s in ("uparm", "lowarm", "wrist", "pinky", "ring", "middle", "index", "thumb")) for n in names])
     w = (L["skin_weights"] * arm[L["skin_indices"]]).sum(1)
-    mask = (w < 0.2).astype("u1")
+    def core(prefix):
+        j = np.array([n == prefix or n.startswith(prefix + "_twist") for n in names])
+        return (L["skin_weights"] * j[L["skin_indices"]]).sum(1) > 0.6
+    region = np.where(w < 0.2, 0, 3).astype("u1")
+    region[core("l_upleg") & (w < 0.2)] = 1
+    region[core("l_uparm")] = 2
     nv, nf, nuv = base.shape[0], faces.shape[0], uv.shape[0]
     with open(out, "wb") as f:
-        f.write(b"PSSP" + struct.pack("<5I", 1, nv, nf, k, nuv))
-        for a in (base, vec, faces, uv, uvf, mask):
+        f.write(b"PSSP" + struct.pack("<5I", 2, nv, nf, k, nuv))
+        for a in (base, vec, faces, uv, uvf, region):
             f.write(np.ascontiguousarray(a).tobytes())
     print(f"wrote {out}: {nv} verts, {nf} tris, {k} body components")
 

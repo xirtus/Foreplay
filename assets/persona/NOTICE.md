@@ -5,7 +5,7 @@ holds the mean body, the first 20 body identity components, triangles and UVs of
 MHR (Momentum Human Rig) by Meta Platforms, Inc., converted to Persona's own file
 layout. MHR is licensed under the Apache License 2.0:
 https://github.com/facebookresearch/MHR (LICENSE). Changes: unit conversion to
-metres, components 20+ (head, hands, expressions) dropped, a tape-measure mask added.
+metres, components 20+ (head, hands, expressions) dropped, a per-vertex region tag (torso, thigh, upper arm, arm) added from the skin weights.
 
 When a build ships this file, ship this notice and the Apache-2.0 licence text with it.
 All code that reads and evaluates it (crates/foreplay-persona/src/shape_space.rs) is

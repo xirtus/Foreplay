@@ -26,6 +26,19 @@ use crate::anatomy_phenotype::AnatomicalPhenotypeParams;
 use crate::body_mhr::{BodyMeasurements, PersonaBodyPreset};
 use bevy_math::Vec3;
 
+/// Torso, legs, head: counts for tape measures.
+pub const REGION_TORSO: u8 = 0;
+/// Core of the left thigh (also counts for tape measures).
+pub const REGION_THIGH_CORE: u8 = 1;
+/// Core of the left upper arm.
+pub const REGION_UPPER_ARM_CORE: u8 = 2;
+/// Any other arm or hand vertex.
+pub const REGION_ARM: u8 = 3;
+
+fn is_tape(r: u8) -> bool {
+    r == REGION_TORSO || r == REGION_THIGH_CORE
+}
+
 /// Number of body identity components the presets were fitted with.
 pub const PRESET_COMPONENTS: usize = 20;
 
@@ -55,10 +68,70 @@ pub struct TapeMeasurements {
     pub chest_cm: f32,
     /// Natural waist (smallest girth in the waist band).
     pub waist_cm: f32,
+    /// Underbust (smallest girth just below the bust; bust minus underbust is cup size).
+    pub underbust_cm: f32,
     /// Hips (largest girth over the buttocks).
     pub hips_cm: f32,
+    /// Upper-arm girth (mid upper arm).
+    pub upper_arm_cm: f32,
+    /// Thigh girth (mid thigh).
+    pub thigh_cm: f32,
     /// Enclosed volume in litres (about kilograms at body density).
     pub volume_l: f32,
+}
+
+/// What a body should measure. Only `height_cm`, `mass_kg` and
+/// `sex_spectrum` are required; unset tapes follow the population.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShapeTargets {
+    /// Standing height.
+    pub height_cm: f32,
+    /// Body mass.
+    pub mass_kg: f32,
+    /// 0 female .. 1 male (as in [`AnatomicalPhenotypeParams`]).
+    pub sex_spectrum: f32,
+    /// Fat share of body mass, 0.03..0.6; sets body density (lean tissue is
+    /// denser), so a muscular and an obese body of equal mass differ in volume.
+    pub body_fat: f32,
+    /// Chest at the fullest point.
+    pub chest_cm: Option<f32>,
+    /// Underbust.
+    pub underbust_cm: Option<f32>,
+    /// Natural waist.
+    pub waist_cm: Option<f32>,
+    /// Hips.
+    pub hips_cm: Option<f32>,
+    /// Mid upper arm.
+    pub upper_arm_cm: Option<f32>,
+    /// Mid thigh.
+    pub thigh_cm: Option<f32>,
+}
+
+impl ShapeTargets {
+    /// Targets with only height, mass and sex set (25 % body fat).
+    #[must_use]
+    pub fn new(height_cm: f32, mass_kg: f32, sex_spectrum: f32) -> Self {
+        Self {
+            height_cm,
+            mass_kg,
+            sex_spectrum,
+            body_fat: 0.25,
+            chest_cm: None,
+            underbust_cm: None,
+            waist_cm: None,
+            hips_cm: None,
+            upper_arm_cm: None,
+            thigh_cm: None,
+        }
+    }
+
+    /// Whole-body density in kg/L from the two-compartment model
+    /// (fat 0.90, fat-free mass 1.10; Siri).
+    #[must_use]
+    pub fn density(&self) -> f32 {
+        let f = self.body_fat.clamp(0.02, 0.7);
+        1.0 / (f / 0.90 + (1.0 - f) / 1.10)
+    }
 }
 
 /// A learned linear body shape space.
@@ -74,8 +147,9 @@ pub struct PersonaShapeSpace {
     pub uvs: Vec<[f32; 2]>,
     /// Triangle indices into `uvs`, parallel to `faces`.
     pub uv_faces: Vec<[u32; 3]>,
-    /// `true` for vertices that count for tape measures (not arms or hands).
-    pub tape_mask: Vec<bool>,
+    /// Per-vertex region: [`REGION_TORSO`], [`REGION_THIGH_CORE`],
+    /// [`REGION_UPPER_ARM_CORE`] or [`REGION_ARM`].
+    pub regions: Vec<u8>,
     tape_faces: Vec<[u32; 3]>,
     mean_height_m: f32,
 }
@@ -143,21 +217,21 @@ impl PersonaShapeSpace {
         faces: Vec<[u32; 3]>,
         uvs: Vec<[f32; 2]>,
         uv_faces: Vec<[u32; 3]>,
-        tape_mask: Vec<bool>,
+        regions: Vec<u8>,
     ) -> Result<Self, ShapeSpaceError> {
         let nv = mean.len();
         let ok_faces = faces.iter().flatten().all(|&i| (i as usize) < nv);
         let ok_uv = uv_faces.is_empty()
             || (uv_faces.len() == faces.len()
                 && uv_faces.iter().flatten().all(|&i| (i as usize) < uvs.len()));
-        if !ok_faces || !ok_uv || tape_mask.len() != nv || components.iter().any(|c| c.len() != nv)
+        if !ok_faces || !ok_uv || regions.len() != nv || components.iter().any(|c| c.len() != nv)
         {
             return Err(ShapeSpaceError::BadIndex);
         }
         let tape_faces = faces
             .iter()
             .copied()
-            .filter(|f| f.iter().all(|&i| tape_mask[i as usize]))
+            .filter(|f| f.iter().all(|&i| is_tape(regions[i as usize])))
             .collect();
         let (lo, hi) = y_range(&mean);
         Ok(Self {
@@ -166,7 +240,7 @@ impl PersonaShapeSpace {
             faces,
             uvs,
             uv_faces,
-            tape_mask,
+            regions,
             tape_faces,
             mean_height_m: (hi - lo).max(1e-3),
         })
@@ -182,7 +256,7 @@ impl PersonaShapeSpace {
             return Err(ShapeSpaceError::BadMagic);
         }
         let version = r.u32()?;
-        if version != 1 {
+        if version != 1 && version != 2 {
             return Err(ShapeSpaceError::Version(version));
         }
         let nv = r.u32()? as usize;
@@ -197,8 +271,17 @@ impl PersonaShapeSpace {
         let faces = tris(&r.u32s(nf * 3)?);
         let uvs = r.f32s(nuv * 2)?.chunks_exact(2).map(|c| [c[0], c[1]]).collect();
         let uv_faces = tris(&r.u32s(nf * 3)?);
-        let tape_mask = r.take(nv)?.iter().map(|&b| b != 0).collect();
-        Self::from_parts(mean, components, faces, uvs, uv_faces, tape_mask)
+        let raw = r.take(nv)?;
+        // Version 1 stored a tape mask (1 = tape); version 2 stores regions.
+        let regions = raw
+            .iter()
+            .map(|&b| match (version, b) {
+                (1, 0) => REGION_ARM,
+                (1, _) => REGION_TORSO,
+                (_, b) => b.min(REGION_ARM),
+            })
+            .collect();
+        Self::from_parts(mean, components, faces, uvs, uv_faces, regions)
     }
 
     /// Height of the mean body in metres.
@@ -256,17 +339,19 @@ impl PersonaShapeSpace {
         TapeMeasurements {
             height_cm: h * 100.0,
             chest_cm: band(0.70, 0.76, true) * 100.0,
+            underbust_cm: band(0.655, 0.69, false) * 100.0,
             waist_cm: band(0.58, 0.66, false) * 100.0,
             hips_cm: band(0.47, 0.54, true) * 100.0,
+            upper_arm_cm: limb_girth(positions, &self.regions, REGION_UPPER_ARM_CORE) * 100.0,
+            thigh_cm: limb_girth(positions, &self.regions, REGION_THIGH_CORE) * 100.0,
             volume_l: mesh_volume(positions, &self.faces) * 1000.0,
         }
     }
 
     /// Fits component weights to tape measurements and body mass.
     ///
-    /// `sex_spectrum` follows [`AnatomicalPhenotypeParams`] (0 female, 1 male)
-    /// and only steers the build axis (component 1) where the tape leaves it
-    /// open. Uses the first `k` components (at most the number stored).
+    /// `sex_spectrum` follows [`AnatomicalPhenotypeParams`] (0 female, 1 male).
+    /// Uses the first `k` components (at most the number stored).
     #[must_use]
     pub fn fit(
         &self,
@@ -275,85 +360,57 @@ impl PersonaShapeSpace {
         sex_spectrum: f32,
         k: usize,
     ) -> Vec<f32> {
+        let t = ShapeTargets {
+            chest_cm: Some(target.chest_cm),
+            waist_cm: Some(target.waist_cm),
+            hips_cm: Some(target.hips_cm),
+            ..ShapeTargets::new(target.height_cm, mass_kg, sex_spectrum)
+        };
+        self.fit_targets(&t, k, 0.8)
+    }
+
+    /// Fits component weights to any set of [`ShapeTargets`].
+    ///
+    /// The build axis (component 1) is held at the value for `sex_spectrum`
+    /// so tape targets cannot turn a woman's body into a man's (a big bust
+    /// over a small underbust otherwise reads as a male chest to the data).
+    /// `regularize` pulls weights toward the population mean: 0.8 for typical
+    /// bodies, about 0.25 to reach the extremes the scans hold.
+    #[must_use]
+    pub fn fit_targets(&self, t: &ShapeTargets, k: usize, regularize: f32) -> Vec<f32> {
         let k = k.min(self.components.len());
         if k == 0 {
             return Vec::new();
         }
-        let s = (target.height_cm * 0.01) / self.mean_height_m;
-        // Shapes are fitted at the mean height; tape shrinks by s, volume by s^3.
-        let tgt = [
-            target.chest_cm / s,
-            target.waist_cm / s,
-            target.hips_cm / s,
-            mass_kg / 1.02 / (s * s * s),
-        ];
-        let sex_prior = 1.8 * (1.0 - 2.0 * sex_spectrum.clamp(0.0, 1.0));
+        let s = (t.height_cm * 0.01) / self.mean_height_m;
+        let sex_value = build_axis_value(t.sex_spectrum);
         let residuals = |c: &[f32]| -> Vec<f32> {
             let m = self.measure(&self.evaluate_unscaled(c));
-            let mut r = vec![
-                m.chest_cm - tgt[0],
-                m.waist_cm - tgt[1],
-                m.hips_cm - tgt[2],
-                (m.volume_l - tgt[3]) * 1.5,
+            let mut r = Vec::with_capacity(8 + k);
+            r.push((m.volume_l - t.mass_kg / t.density() / (s * s * s)) * 1.5);
+            let tapes = [
+                (t.chest_cm, m.chest_cm),
+                (t.underbust_cm, m.underbust_cm),
+                (t.waist_cm, m.waist_cm),
+                (t.hips_cm, m.hips_cm),
+                (t.upper_arm_cm, m.upper_arm_cm),
+                (t.thigh_cm, m.thigh_cm),
             ];
+            for (want, got) in tapes {
+                if let Some(w) = want {
+                    r.push(got - w / s);
+                }
+            }
             for (i, &ci) in c.iter().enumerate() {
-                r.push(if i == 1 { 1.2 * (ci - sex_prior) } else { 0.8 * ci });
+                r.push(if i == 1 { 6.0 * (ci - sex_value) } else { regularize * ci });
             }
             r
         };
         let mut x = vec![0.0_f32; k];
         if k > 1 {
-            x[1] = sex_prior;
+            x[1] = sex_value;
         }
-        let mut r = residuals(&x);
-        let mut cost: f32 = r.iter().map(|v| v * v).sum();
-        let mut lambda = 1e-2_f32;
-        let step = 0.05_f32;
-        for _ in 0..25 {
-            // Forward-difference Jacobian.
-            let mut jac = vec![vec![0.0_f32; k]; r.len()];
-            for j in 0..k {
-                let mut xp = x.clone();
-                xp[j] += step;
-                let rp = residuals(&xp);
-                for (row, (a, b)) in jac.iter_mut().zip(rp.iter().zip(&r)) {
-                    row[j] = (a - b) / step;
-                }
-            }
-            let mut improved = false;
-            for _ in 0..6 {
-                let mut a = vec![vec![0.0_f64; k]; k];
-                let mut g = vec![0.0_f64; k];
-                for (row, &ri) in jac.iter().zip(&r) {
-                    for p in 0..k {
-                        g[p] -= f64::from(row[p] * ri);
-                        for q in 0..k {
-                            a[p][q] += f64::from(row[p] * row[q]);
-                        }
-                    }
-                }
-                for (p, row) in a.iter_mut().enumerate() {
-                    row[p] *= 1.0 + f64::from(lambda);
-                }
-                let Some(dx) = solve(a, g) else { break };
-                let xn: Vec<f32> = x.iter().zip(&dx).map(|(a, d)| a + *d as f32).collect();
-                let rn = residuals(&xn);
-                let cn: f32 = rn.iter().map(|v| v * v).sum();
-                if cn < cost {
-                    x = xn;
-                    r = rn;
-                    let gain = cost - cn;
-                    cost = cn;
-                    lambda = (lambda * 0.3).max(1e-6);
-                    improved = gain > 1e-4 * cost.max(1.0);
-                    break;
-                }
-                lambda *= 10.0;
-            }
-            if !improved {
-                break;
-            }
-        }
+        levenberg_marquardt(&mut x, residuals);
         x
     }
 
@@ -437,6 +494,101 @@ pub fn preset_coefficients(preset: PersonaBodyPreset) -> [f32; PRESET_COMPONENTS
             0.121, 0.119, -0.030, -0.042, -0.081, -0.146, 0.022, 0.148, -0.019,
         ],
     }
+}
+
+/// Value of the female(+)/male(-) build axis (component 1) for a sex spectrum.
+#[must_use]
+pub fn build_axis_value(sex_spectrum: f32) -> f32 {
+    1.8 * (1.0 - 2.0 * sex_spectrum.clamp(0.0, 1.0))
+}
+
+fn levenberg_marquardt(x: &mut Vec<f32>, residuals: impl Fn(&[f32]) -> Vec<f32>) {
+    let k = x.len();
+    let mut r = residuals(x);
+    let mut cost: f32 = r.iter().map(|v| v * v).sum();
+    let mut lambda = 1e-2_f32;
+    let step = 0.05_f32;
+    for _ in 0..30 {
+        let mut jac = vec![vec![0.0_f32; k]; r.len()];
+        for j in 0..k {
+            let mut xp = x.clone();
+            xp[j] += step;
+            let rp = residuals(&xp);
+            for (row, (a, b)) in jac.iter_mut().zip(rp.iter().zip(&r)) {
+                row[j] = (a - b) / step;
+            }
+        }
+        let mut improved = false;
+        for _ in 0..6 {
+            let mut a = vec![vec![0.0_f64; k]; k];
+            let mut g = vec![0.0_f64; k];
+            for (row, &ri) in jac.iter().zip(&r) {
+                for p in 0..k {
+                    g[p] -= f64::from(row[p] * ri);
+                    for q in 0..k {
+                        a[p][q] += f64::from(row[p] * row[q]);
+                    }
+                }
+            }
+            for (p, row) in a.iter_mut().enumerate() {
+                row[p] *= 1.0 + f64::from(lambda);
+            }
+            let Some(dx) = solve(a, g) else { break };
+            let xn: Vec<f32> = x.iter().zip(&dx).map(|(a, d)| a + *d as f32).collect();
+            let rn = residuals(&xn);
+            let cn: f32 = rn.iter().map(|v| v * v).sum();
+            if cn < cost {
+                *x = xn;
+                r = rn;
+                let gain = cost - cn;
+                cost = cn;
+                lambda = (lambda * 0.3).max(1e-6);
+                improved = gain > 1e-4 * cost.max(1.0);
+                break;
+            }
+            lambda *= 10.0;
+        }
+        if !improved {
+            break;
+        }
+    }
+}
+
+/// Girth of a limb: mean distance of its core vertices from their main axis.
+fn limb_girth(v: &[Vec3], regions: &[u8], which: u8) -> f32 {
+    let pts: Vec<Vec3> = v
+        .iter()
+        .zip(regions)
+        .filter(|(_, r)| **r == which)
+        .map(|(p, _)| *p)
+        .collect();
+    if pts.len() < 8 {
+        return 0.0;
+    }
+    let c = pts.iter().copied().sum::<Vec3>() / pts.len() as f32;
+    let mut cov = bevy_math::Mat3::ZERO;
+    for p in &pts {
+        let d = *p - c;
+        cov += bevy_math::Mat3::from_cols(d * d.x, d * d.y, d * d.z);
+    }
+    let mut axis = Vec3::Y;
+    for _ in 0..32 {
+        axis = (cov * axis).normalize_or(Vec3::Y);
+    }
+    let ts: Vec<f32> = pts.iter().map(|p| (*p - c).dot(axis)).collect();
+    let (lo, hi) = ts.iter().fold((f32::MAX, f32::MIN), |(a, b), &t| (a.min(t), b.max(t)));
+    let mut sorted = ts.clone();
+    sorted.sort_by(f32::total_cmp);
+    let mid = sorted[sorted.len() / 2];
+    let (mut sum, mut n) = (0.0_f32, 0_u32);
+    for (p, t) in pts.iter().zip(&ts) {
+        if (t - mid).abs() < 0.15 * (hi - lo) {
+            let d = *p - c;
+            sum += (d - axis * d.dot(axis)).length();
+            n += 1;
+        }
+    }
+    if n == 0 { 0.0 } else { std::f32::consts::TAU * sum / n as f32 }
 }
 
 fn y_range(v: &[Vec3]) -> (f32, f32) {
@@ -596,7 +748,7 @@ mod tests {
             faces.push([bottom + 1, t + (i + 1) % seg, t + i]);
         }
         let nv = mean.len();
-        PersonaShapeSpace::from_parts(mean, vec![c0, c1], faces, Vec::new(), Vec::new(), vec![true; nv])
+        PersonaShapeSpace::from_parts(mean, vec![c0, c1], faces, Vec::new(), Vec::new(), vec![0; nv])
             .expect("tube is valid")
     }
 
@@ -617,7 +769,8 @@ mod tests {
     #[test]
     fn fit_recovers_waist_and_mass_on_the_tube() {
         let s = tube_space();
-        let truth = [1.5_f32, -2.0];
+        // Component 1 is the held build axis (0 at sex 0.5); recover component 0.
+        let truth = [1.5_f32, 0.0];
         let m = s.measure(&s.evaluate_unscaled(&truth));
         let target = BodyMeasurements {
             height_cm: 170.0,
@@ -644,8 +797,8 @@ mod tests {
     fn rejects_bad_files() {
         assert_eq!(PersonaShapeSpace::from_bytes(b"NOPE"), Err(ShapeSpaceError::BadMagic));
         let mut b = b"PSSP".to_vec();
-        b.extend(2_u32.to_le_bytes());
-        assert_eq!(PersonaShapeSpace::from_bytes(&b), Err(ShapeSpaceError::Version(2)));
+        b.extend(3_u32.to_le_bytes());
+        assert_eq!(PersonaShapeSpace::from_bytes(&b), Err(ShapeSpaceError::Version(3)));
         let mut b = b"PSSP".to_vec();
         for v in [1_u32, 10, 0, 0, 0] {
             b.extend(v.to_le_bytes());
