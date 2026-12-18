@@ -34,6 +34,9 @@ pub struct FaceSculpt {
     pub nose_projection: f32,
     /// Nostrils flare out vs pinch in.
     pub nostril_flare: f32,
+    /// Classical (statue) profile: the ridge runs in one straight line from
+    /// the brow to the tip, with the dip at the top filled in. No hump, no hook.
+    pub nose_classic: f32,
     /// Wider nasal bridge (dorsum) vs a thin, fine one.
     pub nose_bridge_width: f32,
     /// Broad, round tip vs a narrow, refined one.
@@ -79,7 +82,7 @@ pub struct FaceSculpt {
 }
 
 /// Every control's name, for menus and command lines (same order as the fields).
-pub const SCULPT_CONTROLS: [&str; 28] = [
+pub const SCULPT_CONTROLS: [&str; 29] = [
     "nose_length",
     "nose_width",
     "nose_bridge",
@@ -87,6 +90,7 @@ pub const SCULPT_CONTROLS: [&str; 28] = [
     "nose_tip_up",
     "nose_projection",
     "nostril_flare",
+    "nose_classic",
     "nose_bridge_width",
     "nose_tip_width",
     "eye_spacing",
@@ -120,6 +124,7 @@ impl FaceSculpt {
             "nose_tip_up" => &mut self.nose_tip_up,
             "nose_projection" => &mut self.nose_projection,
             "nostril_flare" => &mut self.nostril_flare,
+            "nose_classic" => &mut self.nose_classic,
             "nose_bridge_width" => &mut self.nose_bridge_width,
             "nose_tip_width" => &mut self.nose_tip_width,
             "eye_spacing" => &mut self.eye_spacing,
@@ -279,23 +284,41 @@ impl FaceSculpt {
         // Bridge: lifts the whole dorsum, less at the tip.
         let bridge = smooth01((t + 0.1) / 0.35) * smooth01((1.05 - t) / 0.35);
         d += n * (0.5 * bridge * ridge * mask * self.nose_bridge);
-        // Hump: one wide convex arc peaking at the bony-cartilage junction.
-        let ht = (t - 0.47) / 0.42;
+        // Hump: one wide convex arc over the upper two thirds of the ridge;
+        // it fades out before the tip, which it never moves.
+        let ht = (t - 0.42) / 0.5;
         let hump = if ht.abs() < 1.0 { 0.5 * (1.0 + (std::f32::consts::PI * ht).cos()) } else { 0.0 };
-        d += n * (0.42 * hump * ridge * mask * self.nose_hump);
-        // Tip rotation about the nasion (an aquiline hump droops the tip a little).
-        let ang = 0.17 * self.nose_tip_up - 0.06 * self.nose_hump.max(0.0);
-        let w = smooth01((tc - 0.15) / 0.8) * mask;
+        d += n * (0.38 * hump * ridge * mask * self.nose_hump);
+        // Tip rotation: the lobule turns about the nose base (subnasale), so the
+        // columella and nostrils turn with it and no hook or notch forms.
+        let ang = 0.16 * self.nose_tip_up;
+        let w = smooth01((t - 0.45) / 0.45) * mask;
         if ang != 0.0 && w > 0.0 {
-            let a = ang * w;
-            let (sn, cs) = a.sin_cos();
-            let rot = Vec3::new(r.x, r.y * cs + r.z * sn, -r.y * sn + r.z * cs);
-            d += rot - r;
+            let pivot = Vec3::new(0.0, 157.9, 13.9);
+            let rr = p - pivot;
+            let (sn, cs) = (ang * w).sin_cos();
+            let rot = Vec3::new(rr.x, rr.y * cs + rr.z * sn, -rr.y * sn + rr.z * cs);
+            d += rot - rr;
         }
         // Length along the ridge and projection away from the face.
         let ramp = smooth01(tc / 1.0);
-        d += u * (0.55 * ramp * mask * self.nose_length);
-        d += n * (0.6 * smooth01((tc - 0.3) / 0.7) * mask * self.nose_projection);
+        d += u * (0.35 * ramp * mask * self.nose_length);
+        d += n * (0.45 * smooth01((tc - 0.3) / 0.7) * mask * self.nose_projection);
+        // Classical profile: pull the mid-line ridge onto the straight line
+        // from the glabella to the tip (z as a function of y), filling the
+        // radix and flattening any hump; the side walls follow by the ridge falloff.
+        if self.nose_classic != 0.0 {
+            let (gy, gz) = (165.2, 13.35);
+            let (ty, tz) = (159.6, 15.45);
+            let f = ((gy - p.y) / (gy - ty)).clamp(0.0, 1.0);
+            let line_z = gz + (tz - gz) * f;
+            let along = smooth01((p.y - 159.3) / 0.6) * smooth01((164.0 - p.y) / 1.3);
+            let wx = 0.85 + 1.4 * smooth01((p.y - 161.0) / 2.5);
+            let wide = (-(p.x / wx).powi(2)).exp() * smooth01((p.z - (line_z - 2.2)) / 1.2);
+            let dz = (line_z - p.z).clamp(-0.25, 0.3);
+            d.z += dz * along * wide * self.nose_classic.clamp(0.0, 1.0)
+                * smooth01((p.z - (line_z - 1.6)) / 1.6);
+        }
         // Widths: squeeze toward (or spread from) the mid plane.
         let upper = smooth01((0.85 - t) / 0.35);
         let lower = smooth01((t - 0.55) / 0.35);
@@ -377,6 +400,7 @@ mod tests {
                 Vec3::new(2.0, 155.8, 13.6),
                 Vec3::new(0.0, 170.0, 10.0),
                 Vec3::new(0.5, 161.5, 14.0),
+                Vec3::new(0.0, 163.6, 13.2),
                 Vec3::new(0.8, 159.3, 14.8),
                 Vec3::new(3.3, 163.4, 12.0),
                 Vec3::new(0.0, 161.2, 14.4),

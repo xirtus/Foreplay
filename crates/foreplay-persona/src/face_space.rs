@@ -1109,10 +1109,9 @@ pub fn face_preset(index: usize) -> FaceParams {
             sculpt(
                 &mut p,
                 &[
-                    ("nose_hump", 0.75),
-                    ("nose_length", 0.45),
-                    ("nose_bridge", 0.6),
-                    ("nose_tip_up", -0.2),
+                    ("nose_classic", 1.0), ("nose_bridge_width", -0.6), ("nose_tip_width", -0.5),
+                    ("nose_length", 0.1),
+                    ("nose_bridge", 0.2),
                     ("chin_projection", 0.3),
                     ("brow_ridge", 0.2),
                     ("lip_fullness", 0.2),
@@ -1128,10 +1127,9 @@ pub fn face_preset(index: usize) -> FaceParams {
             sculpt(
                 &mut p,
                 &[
-                    ("nose_hump", 1.0),
-                    ("nose_length", 0.6),
-                    ("nose_bridge", 0.8),
-                    ("nose_tip_up", -0.3),
+                    ("nose_classic", 1.0), ("nose_bridge_width", -0.4), ("nose_tip_width", -0.4),
+                    ("nose_length", 0.2),
+                    ("nose_bridge", 0.3),
                     ("jaw_width", 0.6),
                     ("jaw_angle", 0.6),
                     ("chin_projection", 0.5),
@@ -1284,7 +1282,7 @@ pub fn face_preset(index: usize) -> FaceParams {
             sculpt(
                 &mut p,
                 &[
-                    ("nose_hump", 0.6),
+                    ("nose_classic", 0.6),
                     ("nose_length", 0.7),
                     ("nose_projection", 0.5),
                     ("nose_tip_up", -0.4),
@@ -1304,7 +1302,7 @@ pub fn face_preset(index: usize) -> FaceParams {
                 &mut p,
                 &[
                     ("nose_bridge", 0.9),
-                    ("nose_hump", -0.2),
+                    ("nose_classic", 1.0), ("nose_bridge_width", -0.5),
                     ("nose_length", 0.3),
                     ("chin_projection", 0.35),
                     ("lip_fullness", 0.5),
