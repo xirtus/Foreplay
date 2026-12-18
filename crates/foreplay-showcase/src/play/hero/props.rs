@@ -284,21 +284,30 @@ pub fn wingsuit_membranes(g: &Globals, sk: &Skeleton, open: f32) -> Mesh {
             }
         }
     };
-    for (side, uarm, farm, hand, thigh, foot) in [(1.0f32, L_UARM, L_FARM, L_HAND, L_THIGH, L_FOOT), (-1.0, R_UARM, R_FARM, R_HAND, R_THIGH, R_FOOT)] {
+    // Everything below is built from joint *positions* only: the imported
+    // model's bones carry their own local axes, so a rotation-based offset
+    // would point the membrane off into space on the drawn body.
+    let across = (g.pos[L_UARM] - g.pos[R_UARM]).normalize_or(Vec3::X); // to the left
+    let up_spine = (g.pos[SPINE] - g.pos[HIPS]).normalize_or(Vec3::Y);
+    for (side, uarm, farm, hand, thigh, shin, foot) in [(1.0f32, L_UARM, L_FARM, L_HAND, L_THIGH, L_SHIN, L_FOOT), (-1.0, R_UARM, R_FARM, R_HAND, R_THIGH, R_SHIN, R_FOOT)] {
+        // leading edge along the arm (armpit, elbow, wrist); trailing edge
+        // from the flank down to the thigh, so the wing bends with the elbow
         let sh = g.pos[uarm];
         let el = g.pos[farm];
         let wr = g.pos[hand];
-        let hip = g.pos[thigh] + (g.pos[foot] - g.pos[thigh]) * 0.35;
-        let waist = g.pos[SPINE] + g.rot[SPINE] * Vec3::new(side * 0.12 * s, 0.0, 0.0);
-        let _ = el;
-        sheet(&mut m, sh, wr, hip, waist, &wing);
+        let flank = g.pos[SPINE] + across * (side * 0.12 * s) + up_spine * 0.08 * s;
+        let hip = g.pos[thigh] + across * (side * 0.04 * s);
+        let thigh_pt = g.pos[thigh].lerp(g.pos[shin], 0.55) + across * (side * 0.05 * s);
+        let _ = foot;
+        sheet(&mut m, sh, el, hip, flank, &wing);
+        sheet(&mut m, el, wr, thigh_pt, hip, &wing);
     }
-    // tail wing between the legs
+    // tail wing between the legs: crotch to the knees, knees to the ankles
     let la = g.pos[L_FOOT];
     let ra = g.pos[R_FOOT];
     let lk = g.pos[L_SHIN];
     let rk = g.pos[R_SHIN];
-    let crotch = g.pos[HIPS] + g.rot[HIPS] * Vec3::new(0.0, -0.08 * s, 0.0);
+    let crotch = g.pos[HIPS] - up_spine * 0.08 * s;
     sheet(&mut m, lk, la, ra, rk, &dark);
     sheet(&mut m, crotch, lk, rk, crotch, &dark);
     m.recompute_normals();

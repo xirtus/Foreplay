@@ -288,8 +288,19 @@ struct Statics {
     room_cells: Cells,
     river: River,
     surf: SurfSet,
+    /// What each solid is made of (bullet impacts), parallel to `solids`.
+    solid_mats: Vec<SolidMat>,
     /// The drawn asphalt / lane ribbons (gameplay floor = visible road).
     roads: RoadDecks,
+}
+
+/// What a solid is made of, for bullet impacts (sparks, chips, splinters).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SolidMat {
+    Stone,
+    Plaster,
+    Wood,
+    Metal,
 }
 
 // ---------------------------------------------------------------------------
@@ -391,6 +402,50 @@ struct Props {
 static STATICS: OnceLock<Arc<Statics>> = OnceLock::new();
 static PROPS: OnceLock<Props> = OnceLock::new();
 
+/// What the solid touching `p` (within `r`) is made of: building and wall
+/// solids by their kind, rocks are stone, trunks and knockable flora wood,
+/// thin posts metal. `None` when nothing solid is there.
+pub fn solid_material_at(p: Vec3, r: f32) -> Option<SolidMat> {
+    let q = v2(p);
+    if let Some(st) = STATICS.get() {
+        for &i in st.solid_cells.at(q) {
+            let s = &st.solids[i as usize];
+            if p.y > s.top + r || p.y < s.bottom - r {
+                continue;
+            }
+            if s.shape.sdf(q).0 < r {
+                return Some(st.solid_mats.get(i as usize).copied().unwrap_or(SolidMat::Stone));
+            }
+        }
+    }
+    if let Some(props) = PROPS.get() {
+        for &i in props.cells.at(q) {
+            let (c, rad, bottom, top, walk) = props.items[i as usize];
+            if p.y > top + r || p.y < bottom - r || q.distance(c) > rad + r {
+                continue;
+            }
+            return Some(if walk {
+                SolidMat::Stone
+            } else if rad < 0.12 {
+                // thin poles and bollards
+                SolidMat::Metal
+            } else {
+                SolidMat::Wood
+            });
+        }
+    }
+    if let Some(f) = FLORA.get() {
+        for &i in f.cells.at(q) {
+            let (c, rad, bottom, top) = f.items[i as usize];
+            if f.standing[i as usize].load(Ordering::Relaxed) && p.y <= top + r && p.y >= bottom - r && q.distance(c) <= rad + r {
+                // street lamps are short and thin; palms are tall trunks
+                return Some(if top - bottom < 6.5 && rad < 0.25 { SolidMat::Metal } else { SolidMat::Wood });
+            }
+        }
+    }
+    None
+}
+
 /// Knockable flora colliders (see [`IslandWorld::register_flora`]).
 struct FloraCols {
     items: Vec<(Vec2, f32, f32, f32)>,
@@ -445,7 +500,9 @@ fn build_statics(lay: &Layout) -> Statics {
     let mut decks: Vec<Deck> = Vec::new();
     let mut rooms: Vec<Room> = Vec::new();
     let solid = |shape: Shape, bottom: f32, top: f32, walkable: bool| Solid { shape, bottom, top, walkable };
+    let mut mat_marks: Vec<(usize, SolidMat)> = Vec::new();
 
+    mat_marks.push((solids.len(), SolidMat::Plaster));
     // --- town houses
     for h in crate::town::house_footprints(lay) {
         let x = Vec2::new(h.fwd.y, -h.fwd.x); // town frame: x = Y x z
@@ -454,8 +511,10 @@ fn build_statics(lay: &Layout) -> Statics {
         // flat collision roof halfway up the pitched roof
         solids.push(solid(Shape::Poly { pts }, h.bottom, h.eave + 1.2, true));
     }
+    mat_marks.push((solids.len(), SolidMat::Stone));
     // --- rock-crawl ledges and the ford's rock-step exit (flat tops, sheer faces)
     crawl_ledges(lay, &mut solids);
+    mat_marks.push((solids.len(), SolidMat::Stone));
     // --- church (footprint of build_church in its frame)
     {
         let t = &lay.town;
@@ -466,6 +525,7 @@ fn build_statics(lay: &Layout) -> Statics {
         let y0 = t.plaza.y;
         solids.push(solid(Shape::Poly { pts: vec![c(-11.0, -14.0), c(11.0, -14.0), c(11.0, 12.0), c(-11.0, 12.0)] }, y0 - 2.0, y0 + 14.5, true));
     }
+    mat_marks.push((solids.len(), SolidMat::Stone));
     // --- town wall: capsules along the wall line, gaps at the gates, walkable top
     {
         let t = &lay.town;
@@ -496,6 +556,7 @@ fn build_statics(lay: &Layout) -> Statics {
             }
         }
     }
+    mat_marks.push((solids.len(), SolidMat::Plaster));
     // --- harbour buildings, decks
     for (pts, bottom, top) in crate::harbor::building_volumes(lay) {
         if pts.len() >= 3 {
@@ -505,6 +566,7 @@ fn build_statics(lay: &Layout) -> Statics {
     for (a, b, hw, y) in crate::harbor::deck_strips(lay) {
         decks.push(Deck { a, b, hw, y0: y, y1: y, surface: Surface::Cobble });
     }
+    mat_marks.push((solids.len(), SolidMat::Stone));
     // --- bridges: flat deck + parapets. Mirrors `bridge` (harbor.rs).
     for &(c, yaw, span) in &lay.bridges {
         let along = v2(Quat::from_rotation_y(yaw) * Vec3::Z);
@@ -529,6 +591,7 @@ fn build_statics(lay: &Layout) -> Statics {
             solids.push(solid(Shape::Capsule { a, b, r: 0.3 }, c.y - 1.0, c.y + 0.95, true));
         }
     }
+    mat_marks.push((solids.len(), SolidMat::Wood));
     // --- lookout tower: legs, zigzag stairs, platform. Mirrors `lookout` (harbor.rs).
     {
         let base = lay.lookout;
@@ -569,6 +632,7 @@ fn build_statics(lay: &Layout) -> Statics {
         let pd = 2.7;
         decks.push(Deck { a: at(0.0, -pd), b: at(0.0, pd), hw: pd, y0: gy + hc + 0.2, y1: gy + hc + 0.2, surface: Surface::Dirt });
     }
+    mat_marks.push((solids.len(), SolidMat::Metal));
     // --- spire: three legs. Mirrors `spire` (harbor.rs).
     {
         let base = lay.spire;
@@ -587,10 +651,12 @@ fn build_statics(lay: &Layout) -> Statics {
             solids.push(solid(Shape::Circle { c: l, r: 0.3 }, gy - 1.0, gy + h, false));
         }
     }
+    mat_marks.push((solids.len(), SolidMat::Stone));
     // --- sea stacks
     for &(base, top, rad) in &lay.sea_stacks {
         solids.push(solid(Shape::Circle { c: v2(base), r: rad }, base.y - 30.0, top, true));
     }
+    mat_marks.push((solids.len(), SolidMat::Metal));
     // --- glass tunnel: shell solids + dry rooms. Mirrors `Site` (marine.rs).
     {
         let tn = &lay.tunnel;
@@ -637,6 +703,11 @@ fn build_statics(lay: &Layout) -> Statics {
         rooms.push(Room::Ramp { a: spur_b - dir * 1.0, b: PAVILION, hw: 2.0, y0: floor, y1: yf, head: 3.6 });
     }
 
+    let mut solid_mats = Vec::with_capacity(solids.len());
+    for (k, &(from, m)) in mat_marks.iter().enumerate() {
+        let to = mat_marks.get(k + 1).map_or(solids.len(), |n| n.0);
+        solid_mats.extend(std::iter::repeat_n(m, to.saturating_sub(from)));
+    }
     // --- grids
     let mut solid_cells = Cells::new();
     for (i, s) in solids.iter().enumerate() {
@@ -672,7 +743,7 @@ fn build_statics(lay: &Layout) -> Statics {
     });
 
     let roads = RoadDecks::build(lay);
-    Statics { solids, solid_cells, decks, deck_cells, rooms, room_cells, river, surf, roads }
+    Statics { solids, solid_cells, decks, deck_cells, rooms, room_cells, river, surf, solid_mats, roads }
 }
 
 // ---------------------------------------------------------------------------

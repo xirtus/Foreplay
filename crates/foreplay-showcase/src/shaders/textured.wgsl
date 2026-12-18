@@ -40,6 +40,7 @@ struct TOut {
     @location(4) @interpolate(flat) mat: u32,
     @location(5) mr: vec2f,
     @location(6) ao: f32,
+    @location(7) wet: f32,
 }
 
 fn t_world(i: TIn) -> vec3f {
@@ -59,6 +60,7 @@ fn vs_textured(i: TIn) -> TOut {
     o.mat = i.mat;
     o.mr = vec2f(i.aux, i.wind);
     o.ao = i.ao;
+    o.wet = i.tint.w;
     return o;
 }
 
@@ -121,6 +123,19 @@ fn textured_color(i: TOut, ff: bool) -> vec4f {
         // fabric / skin: a touch of wrap (thin cloth, ears, fingers)
         s.transl = 0.12;
         s.spec = 0.6;
+    }
+    // wet (Lagarde's porous model): water fills the pores of rough
+    // dielectrics (cloth, hair, matte plastic) and darkens them by up to ~2x;
+    // a thin film on top makes everything glossier; metal and clear-coat
+    // only gain the film (beads and streaks of water)
+    let wet = clamp(i.wet, 0.0, 1.0);
+    if (wet > 0.0) {
+        let porous = (1.0 - s.metal) * smoothstep(0.25, 0.85, s.rough);
+        let soak = wet * porous;
+        s.albedo = s.albedo * mix(vec3f(1.0), s.albedo * 0.55 + vec3f(0.38), soak);
+        let film = wet * (0.55 + 0.45 * smoothstep(0.35, 0.75, vnoise(p.xz * 9.0 + p.yy * 4.0)));
+        s.rough = mix(s.rough, max(0.07, s.rough * 0.35), film);
+        s.spec = mix(s.spec, 1.0, film);
     }
     let sh = shadow_at(p, n) * cloud_shadow(p);
     var col = shade(s, p, v, sh);

@@ -11,6 +11,7 @@ use super::world::IslandWorld;
 use super::{DynDraw, Game, HudRect, HudText, OverlayPass, PlayFrame, PlayInput};
 use crate::layout::Layout;
 use crate::mesh::{mat, Mesh, Paint};
+use crate::noise::smoothstep;
 use crate::render::View;
 use crate::scene::Scene;
 use bevy_math::{Mat4, Vec2, Vec3};
@@ -182,6 +183,47 @@ pub fn terrain_ray(w: &impl WorldQuery, o: Vec3, dir: Vec3, max: f32) -> Option<
     None
 }
 
+/// First distance along `dir` from `o` (up to `max`) where a sphere of the
+/// camera's radius touches one of the capsules `(a, b, r)`.
+pub fn capsules_ray(caps: &[(Vec3, Vec3, f32)], o: Vec3, dir: Vec3, max: f32) -> Option<f32> {
+    const CAM_R: f32 = 0.3;
+    let dist = |p: Vec3, a: Vec3, b: Vec3| {
+        let ab = b - a;
+        let t = ((p - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
+        p.distance(a + ab * t)
+    };
+    let mut best: Option<f32> = None;
+    for &(a, b, r) in caps {
+        let hit = |t: f32| dist(o + dir * t, a, b) < r + CAM_R;
+        // the pivot itself inside (hero brushing a fallen trunk): ignore it,
+        // the boom only has to stop at the far side's entry
+        if hit(0.0) {
+            continue;
+        }
+        let lim = best.unwrap_or(max);
+        let step = 0.1;
+        let mut t = 0.0;
+        while t < lim {
+            let t1 = (t + step).min(lim);
+            if hit(t1) {
+                let (mut lo, mut hi) = (t, t1);
+                for _ in 0..6 {
+                    let m = 0.5 * (lo + hi);
+                    if hit(m) {
+                        hi = m;
+                    } else {
+                        lo = m;
+                    }
+                }
+                best = Some(lo);
+                break;
+            }
+            t = t1;
+        }
+    }
+    best
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ViewMode {
     Third,
@@ -303,6 +345,9 @@ pub struct IslandGame {
     fov_scale: f32,
     shake: f32,
     shoulder_aim: bool,
+    /// How wet the hero is 0..1: soaked by the sea, a river or rain, dries
+    /// in the air over a minute or two (drives the textured `wet`).
+    hero_wet: f32,
     in_dialogue: bool,
     chase: Option<(Vec3, Vec3)>,
     last_frame_t: Option<f32>,
@@ -348,6 +393,46 @@ fn park_offroader(garage: &mut Garage, world: &IslandWorld<'_>, p: Vec2, dir: Ve
 }
 
 impl IslandGame {
+    /// Moving obstacles near `at` as capsules `(a, b, radius)` for the camera
+    /// boom: felled palms and folded lamps, loose / standing street props and
+    /// every car but the one being driven.
+    fn camera_obstacles(&self, at: Vec3, range: f32) -> Vec<(Vec3, Vec3, f32)> {
+        let mut out = self.react.flora.knocked_capsules(at, range);
+        let near = |p: Vec3, r: f32| p.distance(at) < range + r;
+        for p in &self.react.smash.props {
+            let sp = p.class.spec();
+            if p.state == super::smash::PropState::Standing && near(p.pos, sp.height) {
+                out.push((p.pos + Vec3::Y * sp.radius.min(sp.height * 0.5), p.pos + Vec3::Y * (sp.height - sp.radius).max(sp.radius), sp.radius));
+            }
+        }
+        for b in &self.react.smash.bodies {
+            let h = b.half;
+            if !near(b.pos, h.max_element()) {
+                continue;
+            }
+            // capsule along the box's longest axis
+            let (axis, len, r) = if h.x >= h.y && h.x >= h.z {
+                (Vec3::X, h.x, h.y.max(h.z))
+            } else if h.y >= h.z {
+                (Vec3::Y, h.y, h.x.max(h.z))
+            } else {
+                (Vec3::Z, h.z, h.x.max(h.y))
+            };
+            let a = b.rot * (axis * (len - r).max(0.0));
+            out.push((b.pos - a, b.pos + a, r));
+        }
+        for (i, c) in self.garage.cars.iter().enumerate() {
+            if Some(i) == self.driving || !near(c.pos, 3.0) {
+                continue;
+            }
+            let [hx, hy, hz] = c.spec.half_extents;
+            let r = hx.min(hy * 1.2);
+            let f = c.rot * Vec3::Z * (hz - r).max(0.0);
+            out.push((c.pos - f, c.pos + f, r));
+        }
+        out
+    }
+
     /// Start at a named spawn (see [`SPAWNS`]); unknown names fall back to the plaza.
     pub fn new(scene: Arc<Scene>, spawn: &str) -> Self {
         IslandWorld::register_props(&scene.content.instanced);
@@ -579,6 +664,7 @@ impl IslandGame {
             fov_scale: 1.0,
             shake: 0.0,
             shoulder_aim: false,
+            hero_wet: 0.0,
             in_dialogue: false,
             chase: None,
             last_frame_t: None,
@@ -817,6 +903,19 @@ impl IslandGame {
                     }
                 }
             }
+            // soaked by what the body is in; rain wets slowly; air dries
+            {
+                let a = &self.avatar;
+                let depth = world.water_at(a.pos + Vec3::Y * 0.3, t).map_or(0.0, |w| w.height - a.pos.y);
+                let in_water = match a.mode {
+                    AvatarMode::Swim | AvatarMode::Dive | AvatarMode::Wipeout => 1.0,
+                    AvatarMode::Paddle | AvatarMode::Surf => 0.85,
+                    _ => smoothstep(0.1, 1.3, depth),
+                };
+                let rain = self.alive.weather.env().rain;
+                let w = (self.hero_wet - DT / 100.0 * (1.0 - rain)).max(0.0) + rain * DT / 25.0;
+                self.hero_wet = w.max(in_water).min(1.0);
+            }
             for e in self.avatar.events().to_vec() {
                 let p = self.avatar.pos;
                 match e {
@@ -830,10 +929,22 @@ impl IslandGame {
                             self.combat.damage_player(dmg);
                             self.toast(format!("Fall damage {dmg:.0}"));
                         }
-                        if landing_knocks_down(speed, self.avatar.tuning.gravity) || self.combat.vitals().health <= 0.0 {
+                        if matches!(e, AvatarEvent::Crashed { .. }) && speed > 9.0 {
+                            // flew into the ground / a wall: thrown on along the
+                            // flight path, tumbling from the chest (the avatar
+                            // kept 35 % of its velocity through the impact)
+                            let dir = (self.avatar.vel / 0.35).normalize_or(Vec3::Z);
+                            let throw = Vec3::new(dir.x, dir.y.max(0.0) + 0.25, dir.z).normalize_or(Vec3::Y);
+                            let j = (speed * 78.0 * 0.35).min(1800.0);
+                            self.phys.hit(Hit { point: p + Vec3::Y * 1.3, impulse: throw * j, zone: super::ragdoll::Zone::Chest, knockdown: true });
+                        } else if landing_knocks_down(speed, self.avatar.tuning.gravity) || self.combat.vitals().health <= 0.0 {
                             let v = self.avatar.vel + Vec3::new(0.0, -speed * 0.3, 0.0);
                             self.phys.hit(Hit { point: p + Vec3::Y * 0.2, impulse: v * 78.0 * 0.4, zone: super::ragdoll::Zone::LeftLeg, knockdown: true });
                         }
+                    }
+                    AvatarEvent::LandingRoll => {
+                        self.causal.impulse(p, 0.8, ImpulseKind::ImpactDust);
+                        self.shake = (self.shake + 0.15).min(1.0);
                     }
                     AvatarEvent::Wipeout => self.causal.impulse(p, 2.0, ImpulseKind::Splash),
                     _ => {}
@@ -1239,7 +1350,11 @@ impl Game for IslandGame {
         let mut textured = Vec::new();
         if !first {
             draws.extend(body);
-            textured.extend(self.hero.textured());
+            let wet = self.hero_wet;
+            textured.extend(self.hero.textured().into_iter().map(|mut d| {
+                d.wet = wet;
+                d
+            }));
             // the gun / blade stays holstered on the board, in the water and in the air suits
             let hands_busy = matches!(self.anim.mode, AvatarMode::Skate | AvatarMode::Grind | AvatarMode::Paddle | AvatarMode::Surf | AvatarMode::Wipeout | AvatarMode::Swim | AvatarMode::Dive | AvatarMode::Wingsuit | AvatarMode::Parachute | AvatarMode::Climb);
             if self.driving.is_none() && !hands_busy {
@@ -1296,7 +1411,14 @@ impl Game for IslandGame {
                         _ if self.shoulder_aim => 2.2,
                         _ => 4.2,
                     };
-                    let e = self.arm.resolve(pv, -look, dt, |o, d, m| terrain_ray(&world, o, d, m));
+                    // knocked palms and lamps, loose props and parked cars move:
+                    // the boom keeps clear of them as of the static world
+                    let obstacles = self.camera_obstacles(pv, self.arm.desired_length + 2.0);
+                    let e = self.arm.resolve(pv, -look, dt, |o, d, m| {
+                        let t = terrain_ray(&world, o, d, m);
+                        let u = capsules_ray(&obstacles, o, d, t.unwrap_or(m));
+                        u.or(t)
+                    });
                     let fov = match self.anim.mode {
                         AvatarMode::Wingsuit => 80.0 + speed.min(60.0) * 0.15,
                         AvatarMode::Sprint => 76.0,
@@ -1341,11 +1463,21 @@ impl Game for IslandGame {
         textured.extend(self.rpg.textured());
         draws.extend(self.combat.draws(t));
         textured.extend(self.combat.take_textured());
+        // rain wets everything out in the open (people, cars) at least as
+        // much as the ground looks wet
+        let rain_wet = self.alive.weather.env().wet;
+        for d in &mut textured {
+            d.wet = d.wet.max(rain_wet);
+        }
         self.causal.set_camera(eye);
         self.causal.step(dt.max(1.0 / 120.0), t, Vec3::new(2.6, 0.0, -2.2));
         let (hud, rects) = self.hud(t);
         let mut frame = PlayFrame { view, draws, hud, rects, textured, trample: crate::grassfield::trample_spheres(self.driving.is_none().then_some(feet), self.garage.cars.iter().flat_map(|c| c.wheels.iter().filter(|w| w.contact).map(|w| w.contact_point))), env: Default::default(), ground_stamps: Vec::new() };
         super::weather_fx::Alive::frame(self, &mut frame, dt, t);
+        // muzzle flashes light the scene for a frame or two
+        for (slot, l) in frame.env.point_lights.iter_mut().zip(self.combat.fx.lights()) {
+            *slot = l;
+        }
         frame
     }
 
@@ -1435,6 +1567,24 @@ mod tests {
         assert!((f - Vec3::NEG_Z).length() < 1e-6 && (r - Vec3::X).length() < 1e-6);
         let (f, _) = yaw_axes(std::f32::consts::FRAC_PI_2);
         assert!((f - Vec3::X).length() < 1e-6);
+    }
+
+    #[test]
+    fn camera_boom_stops_short_of_a_felled_palm() {
+        // a trunk lying across the boom 2.5 m behind the pivot
+        let caps = [(Vec3::new(-4.0, 0.3, 2.5), Vec3::new(4.0, 0.6, 2.5), 0.2)];
+        let t = capsules_ray(&caps, Vec3::new(0.0, 0.5, 0.0), Vec3::Z, 4.2).expect("hits the trunk");
+        assert!((t - 2.0).abs() < 0.12, "{t}");
+        // passing above it is free
+        assert!(capsules_ray(&caps, Vec3::new(0.0, 2.0, 0.0), Vec3::Z, 4.2).is_none());
+        // the arm pulls in to it, then recovers once it is gone
+        let mut a = SpringArm::default();
+        let e = a.resolve(Vec3::new(0.0, 0.5, 0.0), Vec3::Z, 1.0 / 60.0, |o, d, m| capsules_ray(&caps, o, d, m));
+        assert!(e.z < 2.0, "{e:?}");
+        for _ in 0..120 {
+            a.resolve(Vec3::new(0.0, 0.5, 0.0), Vec3::Z, 1.0 / 60.0, |_, _, _| None);
+        }
+        assert!(a.current_length > 4.0);
     }
 
     #[test]

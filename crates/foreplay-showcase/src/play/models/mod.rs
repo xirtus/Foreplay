@@ -180,7 +180,7 @@ impl Instance {
     pub fn draws(&self, model: Mat4, out: &mut Vec<TexturedDraw>) {
         for (k, part) in self.asset.model.parts.iter().enumerate() {
             let m = &self.asset.model.materials[part.material];
-            out.push(TexturedDraw { mesh: self.meshes[k].clone(), model, albedo: m.albedo.clone(), normal: m.normal.clone(), metal_rough: m.metal_rough.clone(), blend: m.blend });
+            out.push(TexturedDraw { mesh: self.meshes[k].clone(), model, albedo: m.albedo.clone(), normal: m.normal.clone(), metal_rough: m.metal_rough.clone(), blend: m.blend, wet: 0.0 });
         }
     }
 

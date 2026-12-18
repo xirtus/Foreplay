@@ -284,6 +284,24 @@ impl Flora {
     }
 
     /// Draws for everything within `range` of the eye.
+    /// Capsules `(base, tip, radius)` of the knocked trunks and folded lamps
+    /// within `range` of `near` (standing ones collide through the world).
+    /// The third-person camera keeps clear of them.
+    pub fn knocked_capsules(&self, near: Vec3, range: f32) -> Vec<(Vec3, Vec3, f32)> {
+        self.items
+            .iter()
+            .filter(|it| it.inst.pos.distance(near) < range + it.height)
+            .filter_map(|it| match it.state {
+                State::Standing => None,
+                State::Felled { axis, angle, .. } | State::Folded { axis, angle, .. } => {
+                    let base = it.inst.pos;
+                    let len = it.height.max(1.0);
+                    Some((base, base + Quat::from_axis_angle(axis, angle) * (Vec3::Y * len), it.radius))
+                }
+            })
+            .collect()
+    }
+
     pub fn draws(&self, eye: Vec3, range: f32, out: &mut Vec<DynDraw>) {
         for it in &self.items {
             if it.inst.pos.distance(eye) > range {

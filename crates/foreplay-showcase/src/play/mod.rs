@@ -164,6 +164,9 @@ pub struct TexturedDraw {
     pub metal_rough: Option<Texture>,
     /// Alpha-blended (glass, hair cards); otherwise alpha-tested at 0.5.
     pub blend: bool,
+    /// Surface wetness 0..1 (out of the sea, a ford, rain): darker porous
+    /// albedo and a glossy water film. Fades as the thing dries.
+    pub wet: f32,
 }
 
 /// Root of the local SupraSurfer / j3games model folder (not in git: the
