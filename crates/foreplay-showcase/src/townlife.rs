@@ -37,6 +37,8 @@ pub enum Kind {
     BigPot,
     /// Bougainvillea canopy over pergola rafters (size = rafter area x, -, z).
     PergolaTop,
+    /// Grapevine canopy over pergola rafters: lobed leaves and hanging bunches.
+    VineTop,
 }
 
 impl Kind {
@@ -53,6 +55,7 @@ impl Kind {
             Kind::Courtyard => "courtyard_tree",
             Kind::BigPot => "big_pot",
             Kind::PergolaTop => "pergola_canopy",
+            Kind::VineTop => "vine_canopy",
         }
     }
 }
@@ -96,10 +99,11 @@ mod g {
     pub const TRAILING: u32 = 14;
     pub const SUCCULENT: u32 = 15;
     pub const CANOPY: u32 = 16;
+    pub const VINE: u32 = 17;
 }
 
-const PROTOS: [&str; 17] = [
-    "pot_small", "pot_large", "geranium", "herb", "agave", "window_box", "box_flowers", "bougainvillea", "ivy", "wall_weeds", "grass_tuft", "ac_unit", "lemon_tree", "olive_tree", "trailing_geranium", "succulent", "pergola_canopy",
+const PROTOS: [&str; 18] = [
+    "pot_small", "pot_large", "geranium", "herb", "agave", "window_box", "box_flowers", "bougainvillea", "ivy", "wall_weeds", "grass_tuft", "ac_unit", "lemon_tree", "olive_tree", "trailing_geranium", "succulent", "pergola_canopy", "vine_canopy",
 ];
 
 fn p(m: u32, rgb: [f32; 3]) -> Paint {
@@ -329,6 +333,37 @@ fn pergola_canopy(seed: u64) -> Mesh {
     m
 }
 
+/// Grapevine over a pergola (1 x 1 m tile, origin at rafter top): a mat of
+/// lobed leaves, a few trailing tendrils and hanging bunches of grapes.
+fn vine_canopy(seed: u64) -> Mesh {
+    let mut rng = Rng::new(seed);
+    let mut m = Mesh::new();
+    let crown = Crown { c: Vec3::new(0.0, 0.0, 0.0), r: Vec3::new(0.6, 0.18, 0.6) };
+    for _ in 0..30 {
+        let c = Vec3::new(rng.range(-0.55, 0.55), rng.range(-0.02, 0.12), rng.range(-0.55, 0.55));
+        let facing = Vec3::new(rng.range(-0.5, 0.5), 1.0, rng.range(-0.5, 0.5)).normalize();
+        card(&mut m, c, facing, Vec3::new(rng.range(-1.0, 1.0), 0.0, 1.0), 0.3, 0.3, cell::IVY, leaf_tint(&mut rng, 0.12), (0.4, 0.8), Some(&crown));
+    }
+    for _ in 0..6 {
+        let c = Vec3::new(rng.range(-0.5, 0.5), -0.12, rng.range(-0.5, 0.5));
+        let f = Vec3::new(rng.range(-1.0, 1.0), 0.0, rng.range(-1.0, 1.0)).normalize_or(Vec3::X);
+        card(&mut m, c, f, Vec3::Y, 0.22, 0.26, cell::IVY, leaf_tint(&mut rng, 0.12), (0.5, 0.9), None);
+    }
+    // bunches: tapered clusters of berries
+    let grape = p(mat::GLOSS_PAINT, [0.20, 0.06, 0.16]);
+    for _ in 0..3 {
+        let top = Vec3::new(rng.range(-0.4, 0.4), -0.04, rng.range(-0.4, 0.4));
+        for k in 0..14 {
+            let t = k as f32 / 14.0;
+            let r = 0.045 * (1.0 - t * 0.7);
+            let a = k as f32 * 2.4;
+            let q = top + Vec3::new(a.cos() * r, -0.02 - t * 0.17, a.sin() * r);
+            m.cuboid(Mat4::from_translation(q), Vec3::splat(0.014), &grape);
+        }
+    }
+    m
+}
+
 /// Potted citrus: short trunk, dense rounded crown of glossy leaf cards, fruit.
 fn lemon_tree(seed: u64) -> Mesh {
     let mut rng = Rng::new(seed);
@@ -373,6 +408,7 @@ fn proto_mesh(k: u32) -> (Mesh, bool) {
         g::OLIVE => (olive(7110), true),
         g::TRAILING => (trailing(7111), true),
         g::CANOPY => (pergola_canopy(7113), true),
+        g::VINE => (vine_canopy(7114), true),
         _ => (succulent(7112), true),
     }
 }
@@ -473,6 +509,7 @@ pub fn catalog() -> NaniteAssemblyCatalog {
         ],
     ));
     c.register(prefab("pergola_canopy", 200.0, vec![leaf("c", g::CANOPY, tr(0.0, 0.0, 0.0, 0.0, 1.0), 0.0, 1.0, 0.0, [1.0, 1.0])]));
+    c.register(prefab("vine_canopy", 200.0, vec![leaf("c", g::VINE, tr(0.0, 0.0, 0.0, 0.0, 1.0), 0.0, 1.0, 0.0, [1.0, 1.0])]));
     c.register(prefab("big_pot", 220.0, vec![sub("t", "pot_lemon", tr(0.0, 0.0, 0.0, 0.0, 1.0), 1.0, PI)]));
     c
 }
@@ -640,7 +677,7 @@ fn grow_ivy(a: &Anchor, stems: &mut Mesh, leaves: &mut [Vec<Instance>; 2]) {
                 let perp = Vec2::new(-dir.y, dir.x) * alt * 0.018;
                 alt = -alt;
                 let q = to_w(p + perp, 0.012);
-                let sc = rng.range(0.055, 0.085) + 0.035 * age * rng.f();
+                let sc = rng.range(0.075, 0.115) + 0.05 * age * rng.f();
                 // facing out of the wall, a little toward the sky, random roll
                 let mut inst = Instance::new(q, a.yaw + rng.range(-0.35, 0.35), sc);
                 inst.tilt = Vec2::new(rng.range(-0.55, 0.25), rng.range(-1.2, 1.2) + if rng.f() < 0.25 { std::f32::consts::PI * 0.8 } else { 0.0 });
@@ -756,7 +793,7 @@ mod tests {
     #[test]
     fn assemblies_expand_into_instanced_sets() {
         let mut anchors = Vec::new();
-        for (i, k) in [Kind::WindowBox, Kind::Doorstep, Kind::Balcony, Kind::Bougainvillea, Kind::Ivy, Kind::WallWeeds, Kind::AcUnit, Kind::Terrace, Kind::Courtyard, Kind::BigPot, Kind::PergolaTop].into_iter().enumerate() {
+        for (i, k) in [Kind::WindowBox, Kind::Doorstep, Kind::Balcony, Kind::Bougainvillea, Kind::Ivy, Kind::WallWeeds, Kind::AcUnit, Kind::Terrace, Kind::Courtyard, Kind::BigPot, Kind::PergolaTop, Kind::VineTop].into_iter().enumerate() {
             for j in 0..20 {
                 anchors.push(Anchor::new(k, Vec3::new(i as f32 * 10.0, 50.0, j as f32 * 5.0), Vec3::Z, Vec3::ONE, (i * 100 + j) as u64));
             }

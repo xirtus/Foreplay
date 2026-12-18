@@ -944,9 +944,10 @@ fn wall_weather(c_in: vec3f, p: vec3f, u: f32, hgt: f32, below: f32, seed: f32, 
 // only appear near big patches (lost plaster spalls around its edges), and a
 // rare mid-size layer, so patches range from a palm to a whole wall corner.
 fn plaster_loss(uv: vec2f, seed: f32) -> f32 {
-    let w = vec2f(fbm2(uv * 0.35 + seed * 3.0, 2), fbm2(uv * 0.35 + seed * 5.0 + 7.1, 2)) - 0.5;
-    let st = mix(vec2f(0.45, 0.75), vec2f(0.8, 0.5), vnoise(uv * 0.09 + seed * 9.0));
-    let big = fbm2((uv + w * 1.6) * st + seed * 23.0, 4);
+    // mild domain warp: ragged, blobby patch outlines (a strong warp drew long fangs)
+    let w = vec2f(fbm2(uv * 0.7 + seed * 3.0, 2), fbm2(uv * 0.7 + seed * 5.0 + 7.1, 2)) - 0.5;
+    let st = mix(vec2f(0.55, 0.7), vec2f(0.75, 0.55), vnoise(uv * 0.09 + seed * 9.0));
+    let big = fbm2((uv + w * 0.65) * st + seed * 23.0, 4);
     let mid = fbm2(uv * vec2f(1.4, 1.9) + seed * 31.0, 3);
     let chips = fbm2(uv * vec2f(3.6, 4.4) + seed * 47.0, 2);
     let near_big = smoothstep(0.62, 0.84, big);
@@ -980,7 +981,9 @@ fn plaster_wall(p: vec3f, n: vec3f, uv: vec2f, base: vec3f, aux_in: f32, ca: f32
     let cl = fbm2(uv * 0.11 + vec2f(seed * 41.0, seed * 17.0), 3);
     let bias = (1.0 - smoothstep(0.15, 1.7, hgt)) * 0.20 + (1.0 - smoothstep(0.0, 0.9, below)) * 0.07 + decay + (cl - 0.5) * 0.42;
     let lm = plaster_loss(uv, seed);
-    let m = lm + bias - 0.86;
+    // limewashed (near-white) walls are renewed every year: only rare, small losses
+    let lime = smoothstep(0.86, 0.93, min(base.r, min(base.g, base.b)));
+    let m = lm + bias - 0.86 - lime * 0.24;
     var nn = frame_n(fr, pl[1], 0.9 * near);
     var a = ao * mix(1.0, pl[1].w, 0.7);
     var rough = pl[1].z;

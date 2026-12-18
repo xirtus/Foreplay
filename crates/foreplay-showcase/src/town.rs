@@ -423,7 +423,7 @@ fn cap_line(m: &mut Mesh, a: Vec3, b: Vec3, w: f32, h: f32, p: &Paint) {
         }
         for j in 0..segs as u32 {
             let q = base + j * 2;
-            m.quad_idx(q, q + 2, q + 3, q + 1);
+            m.quad_idx(q, q + 1, q + 3, q + 2);
         }
         // open lower end of the tile, so the courses read as separate tiles
         let mut end: Vec<Vec3> = (0..=segs).map(|j| {
@@ -3454,6 +3454,7 @@ pub struct DistrictLot {
 
 /// Built district houses: geometry, PCG dressing anchors and the collision
 /// footprints (corners, foundation bottom) for the play world.
+#[derive(Debug)]
 pub struct District {
     pub content: Content,
     pub life: Vec<Anchor>,

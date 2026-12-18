@@ -1046,9 +1046,9 @@ fn paint_ivy_leaf(cv: &mut Canvas) {
     let r0 = CPX as f32 * 0.43;
     // lobes: (angle from "up", relative length)
     let lobes = [(0.0f32, 1.0f32), (0.98, 0.74), (-0.98, 0.74), (1.95, 0.5), (-1.95, 0.5)];
-    let dark = rgb(28, 52, 22);
-    let mid = rgb(44, 74, 30);
-    let vein = rgb(150, 162, 110);
+    let dark = rgb(50, 82, 34);
+    let mid = rgb(76, 110, 46);
+    let vein = rgb(160, 172, 118);
     for y in 0..CPX {
         for x in 0..CPX {
             let q = Vec2::new(x as f32 + 0.5, y as f32 + 0.5) - c;
@@ -1909,31 +1909,39 @@ pub(crate) fn tuft(seed: u64, n: usize, w: f32, h: f32, lean: f32, cell_id: u32,
 }
 
 fn fern(seed: u64, fronds: usize, len: f32) -> Mesh {
+    // Each frond is a 3D blade: an arching rachis with the two halves of the
+    // pinnae folded up into a shallow V along it (keeled), edges drooping
+    // more toward the tip, so the frond reads with depth from any side.
     let mut rng = Rng::new(seed);
     let mut m = Mesh::new();
+    let segs = 6usize;
     for k in 0..fronds {
         let az = k as f32 * 2.399_963 + rng.range(-0.2, 0.2);
         let elev = rng.range(0.95, 1.3);
         let l = len * rng.range(0.75, 1.1);
-        let (sp, tans) = bent_spine(Vec3::Y * 0.05, horiz(az) * elev.cos() + Vec3::Y * elev.sin(), l, 4, rng.range(0.25, 0.35));
+        let (sp, tans) = bent_spine(Vec3::Y * 0.05, horiz(az) * elev.cos() + Vec3::Y * elev.sin(), l, segs, rng.range(0.25, 0.35) * 4.0 / segs as f32);
         let w = l * 0.38;
-        let mut le = vec![];
-        let mut re = vec![];
-        let mut ns = vec![];
+        let (mut le, mut mid, mut re, mut ns) = (vec![], vec![], vec![], vec![]);
+        let fold = rng.range(0.22, 0.38);
         for (i, (p, t)) in sp.iter().zip(tans.iter()).enumerate() {
-            let s = i as f32 / 4.0;
+            let s = i as f32 / segs as f32;
             let sd = t.cross(Vec3::Y).normalize_or(Vec3::X);
-            let ww = w * (0.35 + 0.65 * smoothstep(0.0, 0.3, s));
+            let ww = w * (0.35 + 0.65 * smoothstep(0.0, 0.3, s)) * (1.0 - 0.55 * s * s);
             let up = sd.cross(*t).normalize();
-            let droop = -up * ww * 0.15;
+            let up = if up.y < 0.0 { -up } else { up };
+            let droop = -up * ww * (fold + 0.25 * s);
             le.push(*p - sd * ww + droop);
             re.push(*p + sd * ww + droop);
-            ns.push(if up.y < 0.0 { -up } else { up });
+            mid.push(*p + up * ww * 0.04);
+            ns.push(up);
         }
-        let v: Vec<f32> = (0..5).map(|i| 1.0 - i as f32 / 4.0).collect();
-        let wd: Vec<f32> = (0..5).map(|i| i as f32 / 4.0).collect();
-        let ao: Vec<f32> = (0..5).map(|i| 0.45 + 0.55 * (i as f32 / 4.0).sqrt()).collect();
-        ribbon(&mut m, &le, &re, 0.0, 1.0, &v, &ns, &wd, &ao, leaf_tint(&mut rng, 0.1), cell::FERN);
+        let n = segs + 1;
+        let v: Vec<f32> = (0..n).map(|i| 1.0 - i as f32 / segs as f32).collect();
+        let wd: Vec<f32> = (0..n).map(|i| i as f32 / segs as f32).collect();
+        let ao: Vec<f32> = (0..n).map(|i| 0.45 + 0.55 * (i as f32 / segs as f32).sqrt()).collect();
+        let tint = leaf_tint(&mut rng, 0.1);
+        ribbon(&mut m, &le, &mid, 0.0, 0.5, &v, &ns, &wd, &ao, tint, cell::FERN);
+        ribbon(&mut m, &mid, &re, 0.5, 1.0, &v, &ns, &wd, &ao, tint, cell::FERN);
     }
     m
 }
