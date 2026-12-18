@@ -122,6 +122,13 @@ fn feet_stay_planted_on_flat_sloped_and_stepped_ground() {
     if crate::play::asset_root().is_none() || crate::play::models::hero_asset().is_none() {
         return;
     }
+    // the sole offset: the model's own ankle height over its sole vs the procedural rig's
+    let hero = Hero::andreas();
+    let b = hero.body_model.as_ref().unwrap();
+    let rig_ankle = hero.ch.sk.bind[crate::play::hero::rig::L_FOOT].y;
+    for f in b.grounding.feet.iter().flatten() {
+        eprintln!("[motion] sole: model ankle {:.3} m over its sole (bind, scaled), procedural rig ankle {:.3} m", f.ankle_height * b.scale, rig_ankle);
+    }
     let flat = Ground { slope: Vec2::ZERO, riser: 0.0 };
     let slope = Ground { slope: Vec2::new(0.12, 0.22), riser: 0.0 };
     let stairs = Ground { slope: Vec2::ZERO, riser: 0.17 };
