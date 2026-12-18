@@ -31,7 +31,7 @@ use foreplay_persona::skin_shading::{
     shade_eye, shade_skin, studio_sky,
 };
 use foreplay_persona::{
-    EyeGlobe, HairStrand, PersonaBodyPreset, PersonaShapeSpace, preset_coefficients,
+    EyeGlobe, FaceHairStrand as HairStrand, PersonaBodyPreset, PersonaShapeSpace, preset_coefficients,
 };
 
 #[derive(Clone, Copy)]

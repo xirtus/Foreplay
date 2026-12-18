@@ -47,7 +47,7 @@ pub use shape_space::{
 };
 pub use face_sculpt::{FaceSculpt, SCULPT_CONTROLS};
 pub use face_space::{
-    face_preset, EyeGlobe, FACE_PRESETS, FaceParams, FaceRegions, FaceRig, FaceRigError, HairStrand, IrisColour,
+    face_preset, EyeGlobe, FACE_PRESETS, FaceParams, FaceRegions, FaceRig, FaceRigError, HairStrand as FaceHairStrand, IrisColour,
 };
 pub use body_mhr::{
     BodyMeasurements, ExtremityProfile, PersonaBodyParams, PersonaBodyPreset, PersonaBodySolver,
