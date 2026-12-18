@@ -2584,10 +2584,28 @@ fn gc_patch(seed: u64, radius: f32, step: f32, mut emit: impl FnMut(&mut Mesh, &
     m
 }
 
+/// Whether the per-blade ground foliage (grassfield.rs, render.rs) is on;
+/// `GRASS_OFF=1` restores the card groundcover for A/B comparisons.
+pub fn blades_on() -> bool {
+    std::env::var("GRASS_OFF").is_err()
+}
+
 /// Near (dense), mid and far lawn rings (ring 0, 1, 3) plus the flora /
-/// litter / pebble patch (ring 2).
+/// litter / pebble patch (ring 2). With the per-blade ground foliage on
+/// only the far ring (past the blades) and the leaf litter stay.
 /// Radii must match `GC_*` in scene.wgsl.
-fn groundcover_patches() -> Vec<(&'static str, Mesh)> {
+fn groundcover_patches(blades: bool) -> Vec<(&'static str, Mesh)> {
+    if blades {
+        let litter = gc_patch(0x6C_0003, 24.0, 0.85, |m, rng, root, period| {
+            let r = rng.f();
+            if r > 0.3 && r < 0.85 {
+                let sz = rng.range(0.7, 1.2);
+                gc_flat(m, rng, root, 16.0 + gc::LITTER, period, sz, cell::LITTER);
+            }
+        });
+        let far = gc_patch(0x6C_0004, 110.0, 1.45, |m, rng, root, period| gc_upright(m, rng, root, gc::GRASS + 24.0, period, 2, 0.95, cell::LAWN));
+        return vec![("groundcover_grass_flora", litter), ("groundcover_grass_far", far)];
+    }
     let near = gc_patch(0x6C_0001, 11.0, 0.18, |m, rng, root, period| gc_upright(m, rng, root, gc::GRASS, period, 3, 0.4, cell::LAWN));
     let mid = gc_patch(0x6C_0002, 46.0, 0.62, |m, rng, root, period| gc_upright(m, rng, root, gc::GRASS + 8.0, period, 2, 0.75, cell::LAWN));
     let flora = gc_patch(0x6C_0003, 24.0, 0.85, |m, rng, root, period| {
@@ -2964,7 +2982,12 @@ pub fn build(lay: &Layout) -> Content {
             let sc = rng.range(0.7, 1.35);
             let y = p.y - 0.05;
             let name = if beach { rng.pick(&BEACH_GRASSES) } else { rng.pick(&GRASSES) };
-            sets.push(name, inst(Vec3::new(p.x, y, p.z), rng.f() * TAU, Vec3::new(sc, sc * rng.range(0.8, 1.25), sc), Vec2::new(rng.range(-0.1, 0.1), rng.range(-0.1, 0.1)), tint_var(&mut rng, 0.15, 0.1), rng.f() * TAU));
+            let i = inst(Vec3::new(p.x, y, p.z), rng.f() * TAU, Vec3::new(sc, sc * rng.range(0.8, 1.25), sc), Vec2::new(rng.range(-0.1, 0.1), rng.range(-0.1, 0.1)), tint_var(&mut rng, 0.15, 0.1), rng.f() * TAU);
+            // the per-blade ground foliage (grassfield.rs) replaces these cut-out
+            // tufts; the random stream is still drawn so the rest stays put
+            if !blades_on() {
+                sets.push(name, i);
+            }
         }
     }
 
@@ -3270,7 +3293,7 @@ pub fn build(lay: &Layout) -> Content {
 
     // camera-local groundcover: one identity instance each, placed on the GPU
     // (GC_OFF=1 drops it, for A/B timing)
-    for (name, mesh) in groundcover_patches().into_iter().filter(|_| std::env::var("GC_OFF").is_err()) {
+    for (name, mesh) in groundcover_patches(blades_on()).into_iter().filter(|_| std::env::var("GC_OFF").is_err()) {
         sets.proto(name, mesh, false);
         sets.push(name, inst(Vec3::ZERO, 0.0, Vec3::ONE, Vec2::ZERO, [1.0; 3], 0.0));
     }
