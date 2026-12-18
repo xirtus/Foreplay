@@ -1,0 +1,26 @@
+[package]
+name = "foreplay-flora"
+description = "Flora: seeded forests of real trees and leaves, GPU-driven LOD for half a million trees, seasons, weather and forest life"
+version.workspace = true
+edition.workspace = true
+license = "MPL-2.0"
+
+[dependencies]
+bevy_math = { workspace = true }
+wgpu = { workspace = true }
+winit = { workspace = true }
+bytemuck = { workspace = true }
+pollster = { workspace = true }
+image = { workspace = true }
+gilrs = { workspace = true }
+foreplay-audio = { path = "../foreplay-audio" }
+
+[[bin]]
+name = "flora_forest"
+path = "src/bin/flora_forest.rs"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+naga = { version = "30.0.2", features = ["wgsl-in"] }

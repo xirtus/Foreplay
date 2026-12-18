@@ -1,0 +1,68 @@
+# Flora: forests of half a million real trees
+
+`crates/foreplay-flora` (MPL-2.0) grows, simulates and draws whole forests from
+one seed. About 4,000 lines of Rust and WGSL make a 4 km world with 500,000
+trees and 350,000 understory plants, every tree with real individual leaves.
+
+Run it:
+
+    cargo run --release -p foreplay-flora --bin flora_forest
+    # stills, no window:
+    cargo run --release -p foreplay-flora --bin flora_forest -- \
+        --capture out --views floor,glade,canopy,vista,macro --season 0.66 --hour 16
+
+Press H in the window for the controls (WASD/gamepad flight, F to walk,
+1-4 seasons, R rain, N snow, T time of day, Y hold for a forest time-lapse).
+
+## How it works
+
+1. **Growing** (`grow.rs`). Broadleaves and shrubs grow by space colonisation
+   toward attraction points in a species crown shape; conifers grow whorls;
+   ferns grow frond rosettes. Pipe-model radii, twigs on every branch end,
+   then real leaves along the twigs. Leaf ambient occlusion comes from a
+   leaf-density voxel grid. 8 species x 3-4 variants = 30 archetypes, grown
+   in parallel at start-up (a few seconds). Oak has about 90,000 leaves.
+2. **Stochastic leaf LOD**. Every leaf gets a spatially stratified rank. A tree
+   drawn at fraction f keeps the leaves with rank < f and scales them by
+   1/sqrt(f), so total leaf area, colour and shadow stay the same at every
+   distance: no popping, no LOD meshes to author. Bark is sorted thick-first so
+   every LOD level is a prefix of one index buffer.
+3. **GPU-driven culling** (`cull.wgsl`). One compute pass per view (camera and
+   two shadow cascades) frustum-tests every plant and appends it into buckets
+   (archetype x 4 mesh levels + impostor) with indirect draw args. The CPU
+   issues the same fixed list of indirect draws every frame.
+4. **No transparency sorting**. Leaves are alpha-tested quads cut by an
+   analytic leaf shape in the shader (oval, lobed oak, palmate maple, birch,
+   spruce shoot, pine tuft, fern, hazel), with alpha-to-coverage under MSAA.
+5. **Impostors** past ~100 px: hemi-octahedral 8x8 views baked at start-up
+   from the real tree, with normal, depth, leaf rank and AO, so impostors
+   change with the season too. Mesh and impostor cross-fade by dither.
+6. **Light**. Sun/moon path from latitude and season, sky ambient, leaf
+   translucency (sun and sky), two shadow cascades, a canopy cover map beyond
+   them, wet specular and drop glints, ACES tone map.
+7. **Weather and seasons** (`env.rs`). Leaf share, autumn colour, leaf fall,
+   litter, snow cover, wetness that builds in rain and dries in sun, puddles
+   in hollows with ripples and screen-space reflections, wind gusts.
+8. **Living forest** (`world.rs`). Trees grow, age, die from age and shade,
+   fall (3 s in real time), lie as logs for ~22 years, then vanish; seedlings
+   of nearby species take the gaps.
+9. **Sound**: the shared foreplay-audio `IslandSoundscape` (birds, rain, wind,
+   footsteps on leaf litter and snow, both new).
+
+## For games
+
+- `Forest::trees_in(min, max) -> Vec<TrunkCollider>`: trunk cylinders for
+  collision (bikes, cars, players).
+- `Forest::height_of` / `Terrain::height` for ground.
+- `FloraRenderer` draws into its own targets today; hooking it into the
+  shared foreplay-render frame graph is the next step.
+
+## Known limits and next steps
+
+- No hardware ray tracing yet: puddles use screen-space reflections, shadows
+  are cascades. Next: a ray-traced leaf-voxel shadow/GI volume.
+- No Hi-Z occlusion culling yet (frustum only). Dense forest floors would gain
+  the most from it.
+- Impostors pick the nearest view (no blend between views).
+- Only tested headless on llvmpipe in the cloud; the window app has not yet
+  run on a real GPU.
