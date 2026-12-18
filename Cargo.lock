@@ -1971,6 +1971,8 @@ dependencies = [
  "bevy_math",
  "bytemuck",
  "foreplay-abilities",
+ "foreplay-ai",
+ "foreplay-fps",
  "foreplay-gameplay",
  "foreplay-physics",
  "foreplay-render",

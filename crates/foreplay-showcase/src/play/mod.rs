@@ -19,6 +19,8 @@ pub mod hud;
 pub mod drive;
 pub mod hero;
 pub mod rpg;
+pub mod causal;
+pub mod combat;
 pub mod world;
 
 use crate::mesh::Mesh;

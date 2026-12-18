@@ -19,6 +19,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 foreplay-rpg = { path = "../foreplay-rpg" }
 foreplay-abilities = { path = "../foreplay-abilities" }
+foreplay-fps = { path = "../foreplay-fps" }
+foreplay-ai = { path = "../foreplay-ai" }
 
 [lints]
 workspace = true
