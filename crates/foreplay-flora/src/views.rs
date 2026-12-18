@@ -4,7 +4,10 @@
 
 use crate::species;
 use crate::world::{Forest, Life};
-use bevy_math::Vec3;
+use bevy_math::{Vec2, Vec3};
+
+trait Xz { fn xz2(&self) -> Vec2; }
+impl Xz for Vec3 { fn xz2(&self) -> Vec2 { Vec2::new(self.x, self.z) } }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Spot {
@@ -39,6 +42,34 @@ fn dense_spot(f: &Forest, want: f32) -> Vec3 {
         let score = (d - want).abs() * 4.0 + slope * 3.0 + r / 3000.0;
         if score < best.0 {
             best = (score, Vec3::new(x, f.terrain.height(x, z), z));
+        }
+    }
+    best.1
+}
+
+/// The point near `at` whose eye height is clearest of low conifer boughs
+/// and trunks, so floor shots look between trees instead of into one.
+fn clear_eye(f: &Forest, at: Vec3) -> Vec3 {
+    let near: Vec<_> = f
+        .plants
+        .iter()
+        .filter(|p| p.life == Life::Growing && p.pos.xz2().distance(at.xz2()) < 40.0)
+        .map(|p| {
+            let s = f.scale_of(p);
+            let a = &f.archs[p.arch as usize];
+            let low = species::ALL[p.species as usize].crown_base * a.height * s < 2.4;
+            (p.pos.xz2(), if low { a.crown_radius * s + 0.6 } else { 0.8 * s.max(0.5) })
+        })
+        .collect();
+    let mut best = (f32::MAX, at);
+    for i in 0..300 {
+        let a = i as f32 * 2.399;
+        let r = (i as f32).sqrt() * 1.4;
+        let q = at.xz2() + Vec2::new(a.cos(), a.sin()) * r;
+        let block: f32 = near.iter().map(|(c, rad)| (rad - c.distance(q)).max(0.0)).sum();
+        let score = block * 10.0 + r * 0.02;
+        if score < best.0 {
+            best = (score, Vec3::new(q.x, f.terrain.height(q.x, q.y), q.y));
         }
     }
     best.1
@@ -79,7 +110,7 @@ pub fn spot(f: &Forest, name: &str) -> Option<Spot> {
             Spot::looking(from, Vec3::new(0.0, t.height(0.0, 0.0) + h * if name == "solo" { 0.5 } else { 0.62 }, 0.0))
         }
         "floor" => {
-            let p = floor + Vec3::new(0.0, 1.7, 0.0);
+            let p = clear_eye(f, floor) + Vec3::new(0.0, 1.7, 0.0);
             Spot { pos: p, yaw: 0.4, pitch: 0.08 }
         }
         "glade" => {
