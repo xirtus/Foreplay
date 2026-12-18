@@ -15,6 +15,8 @@ pub mod base_body;
 pub mod body_mhr;
 pub mod custom_mesh_conform;
 pub mod dna_codec;
+pub mod face_detail;
+pub mod face_space;
 pub mod ecs_components;
 pub mod garment_cloth;
 pub mod hair_groom;
@@ -35,8 +37,11 @@ pub use anatomy_phenotype::{
 pub use base_body::{BaseBodyOptions, BaseBodySex, PersonaBaseBody};
 pub use shape_layers::{age_weight, apply_age_posture, BodyRecipe, MIN_AGE_YEARS};
 pub use shape_space::{
-    build_axis_value, preset_coefficients, PersonaShapeSpace, ShapeSpaceError, ShapeSpaceMesh,
-    ShapeTargets, TapeMeasurements, PRESET_COMPONENTS,
+    build_axis_value, preset_coefficients, PersonaShapeSpace, ShapeBlockKind, ShapeSpaceError,
+    ShapeSpaceMesh, ShapeTargets, SparseShapeBlock, TapeMeasurements, PRESET_COMPONENTS,
+};
+pub use face_space::{
+    face_preset, EyeGlobe, FaceParams, FaceRegions, FaceRig, FaceRigError, HairStrand, IrisColour,
 };
 pub use body_mhr::{
     BodyMeasurements, ExtremityProfile, PersonaBodyParams, PersonaBodyPreset, PersonaBodySolver,

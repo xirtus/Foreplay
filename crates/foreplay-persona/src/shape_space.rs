@@ -150,8 +150,49 @@ pub struct PersonaShapeSpace {
     /// Per-vertex region: [`REGION_TORSO`], [`REGION_THIGH_CORE`],
     /// [`REGION_UPPER_ARM_CORE`] or [`REGION_ARM`].
     pub regions: Vec<u8>,
+    /// Sparse extra shape blocks (head identity, hands, facial expressions);
+    /// present in version 3 files made with `mhr_to_pssp.py --face`.
+    pub blocks: Vec<SparseShapeBlock>,
     tape_faces: Vec<[u32; 3]>,
     mean_height_m: f32,
+}
+
+/// What a [`SparseShapeBlock`] controls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShapeBlockKind {
+    /// Head and face identity (MHR identity components 20-39).
+    HeadIdentity,
+    /// Hand identity (MHR identity components 40-44).
+    HandIdentity,
+    /// Facial expression shapes (MHR 45-116).
+    Expression,
+}
+
+/// Shapes that move only some vertices (a face block touches ~a third of the mesh).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SparseShapeBlock {
+    /// What the block controls.
+    pub kind: ShapeBlockKind,
+    /// Vertices the block moves.
+    pub indices: Vec<u32>,
+    /// `shapes[s][j]` moves vertex `indices[j]`, metres per unit weight.
+    pub shapes: Vec<Vec<Vec3>>,
+}
+
+impl SparseShapeBlock {
+    /// Adds `sum(w_s * shape_s)` to `positions` (extra weights ignored).
+    pub fn apply(&self, positions: &mut [Vec3], weights: &[f32]) {
+        for (shape, &w) in self.shapes.iter().zip(weights) {
+            if w == 0.0 {
+                continue;
+            }
+            for (&i, d) in self.indices.iter().zip(shape) {
+                if let Some(p) = positions.get_mut(i as usize) {
+                    *p += *d * w;
+                }
+            }
+        }
+    }
 }
 
 /// A render-ready mesh, split on UV seams.
@@ -241,6 +282,7 @@ impl PersonaShapeSpace {
             uvs,
             uv_faces,
             regions,
+            blocks: Vec::new(),
             tape_faces,
             mean_height_m: (hi - lo).max(1e-3),
         })
@@ -256,7 +298,7 @@ impl PersonaShapeSpace {
             return Err(ShapeSpaceError::BadMagic);
         }
         let version = r.u32()?;
-        if version != 1 && version != 2 {
+        if !(1..=3).contains(&version) {
             return Err(ShapeSpaceError::Version(version));
         }
         let nv = r.u32()? as usize;
@@ -281,7 +323,69 @@ impl PersonaShapeSpace {
                 (_, b) => b.min(REGION_ARM),
             })
             .collect();
-        Self::from_parts(mean, components, faces, uvs, uv_faces, regions)
+        let mut space = Self::from_parts(mean, components, faces, uvs, uv_faces, regions)?;
+        if version >= 3 {
+            let nb = r.u32()?;
+            for _ in 0..nb {
+                let kind = match r.u32()? {
+                    1 => ShapeBlockKind::HeadIdentity,
+                    2 => ShapeBlockKind::HandIdentity,
+                    3 => ShapeBlockKind::Expression,
+                    _ => return Err(ShapeSpaceError::BadIndex),
+                };
+                let k = r.u32()? as usize;
+                let count = r.u32()? as usize;
+                let indices = r.u32s(count)?;
+                if indices.iter().any(|&i| i as usize >= nv) {
+                    return Err(ShapeSpaceError::BadIndex);
+                }
+                let mut shapes = Vec::with_capacity(k);
+                for _ in 0..k {
+                    shapes.push(vec3s(&r.f32s(count * 3)?));
+                }
+                space.blocks.push(SparseShapeBlock { kind, indices, shapes });
+            }
+        }
+        Ok(space)
+    }
+
+    /// The first block of `kind`, if the file has one.
+    #[must_use]
+    pub fn block(&self, kind: ShapeBlockKind) -> Option<&SparseShapeBlock> {
+        self.blocks.iter().find(|b| b.kind == kind)
+    }
+
+    /// Evaluates body, head identity and expression weights together at
+    /// `height_m` (feet on y = 0). Head and expression weights need a version 3 file.
+    #[must_use]
+    pub fn evaluate_with_face(
+        &self,
+        body: &[f32],
+        head: &[f32],
+        expression: &[f32],
+        height_m: f32,
+    ) -> Vec<Vec3> {
+        let mut v = self.mean.clone();
+        for (comp, &c) in self.components.iter().zip(body) {
+            if c != 0.0 {
+                for (o, d) in v.iter_mut().zip(comp) {
+                    *o += *d * c;
+                }
+            }
+        }
+        if let Some(b) = self.block(ShapeBlockKind::HeadIdentity) {
+            b.apply(&mut v, head);
+        }
+        if let Some(b) = self.block(ShapeBlockKind::Expression) {
+            b.apply(&mut v, expression);
+        }
+        ground(&mut v);
+        let (lo, hi) = y_range(&v);
+        let s = height_m / (hi - lo).max(1e-3);
+        for p in &mut v {
+            *p *= s;
+        }
+        v
     }
 
     /// Height of the mean body in metres.
@@ -794,11 +898,37 @@ mod tests {
     }
 
     #[test]
+    fn reads_face_blocks() {
+        // One triangle, no body components, one head block moving vertex 2.
+        let mut b = b"PSSP".to_vec();
+        for v in [3_u32, 3, 1, 0, 3] {
+            b.extend(v.to_le_bytes());
+        }
+        for f in [0.0_f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
+            b.extend(f.to_le_bytes());
+        }
+        b.extend([0_u32, 1, 2].iter().flat_map(|i| i.to_le_bytes()));
+        b.extend([0.0_f32; 6].iter().flat_map(|f| f.to_le_bytes()));
+        b.extend([0_u32, 1, 2].iter().flat_map(|i| i.to_le_bytes()));
+        b.extend([0_u8, 0, 0]);
+        for v in [1_u32, 1, 1, 1, 2] {
+            b.extend(v.to_le_bytes());
+        }
+        for f in [0.0_f32, 0.0, 0.5] {
+            b.extend(f.to_le_bytes());
+        }
+        let s = PersonaShapeSpace::from_bytes(&b).expect("v3 file");
+        assert!(s.block(ShapeBlockKind::HeadIdentity).is_some());
+        let v = s.evaluate_with_face(&[], &[2.0], &[], 1.0);
+        assert!((v[2].z - 1.0).abs() < 1e-5, "head block moved vertex 2: {:?}", v[2]);
+    }
+
+    #[test]
     fn rejects_bad_files() {
         assert_eq!(PersonaShapeSpace::from_bytes(b"NOPE"), Err(ShapeSpaceError::BadMagic));
         let mut b = b"PSSP".to_vec();
-        b.extend(3_u32.to_le_bytes());
-        assert_eq!(PersonaShapeSpace::from_bytes(&b), Err(ShapeSpaceError::Version(3)));
+        b.extend(4_u32.to_le_bytes());
+        assert_eq!(PersonaShapeSpace::from_bytes(&b), Err(ShapeSpaceError::Version(4)));
         let mut b = b"PSSP".to_vec();
         for v in [1_u32, 10, 0, 0, 0] {
             b.extend(v.to_le_bytes());
