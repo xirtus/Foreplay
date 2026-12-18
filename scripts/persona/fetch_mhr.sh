@@ -26,4 +26,8 @@ else
   fetch mhr-assets-v1-lod1.zip 2ce8cb91de90873ec80813a0c587344738496819ba3f09fefbc5393c40dc6e2e
   LOD=$(find "$WORK/x" -name 'lod1.npz' | head -1)
   python3 -I "$ROOT/scripts/persona/mhr_to_pssp.py" "$LOD" "$RIG" "$ROOT/assets/persona/mhr_lod1_body20.pssp" 20
+  # Detail mesh: MakeHuman's CC0 base mesh (real toes and fingers) wrapped onto
+  # the mean body. Needs numpy + scipy.
+  curl -fL --retry 3 -o "$WORK/base.obj" "https://raw.githubusercontent.com/makehumancommunity/makehuman/master/makehuman/data/3dobjs/base.obj"
+  python3 -I "$ROOT/scripts/persona/makehuman_detail.py" "$WORK/base.obj" "$LOD" "$RIG" "$ROOT/assets/persona/makehuman_detail.psdm"
 fi
