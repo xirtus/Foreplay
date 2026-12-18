@@ -20,6 +20,8 @@ const DOUBLE_JUMP_MAX_CURRENT_VY: f32 = 6.0;
 const DOUBLE_JUMP_MAX_HORIZ: f32 = 12.0;
 const SLIDE_MIN_ENTRY: f32 = 3.5;
 const SLIDE_BURST: f32 = 3.2;
+/// Deceleration through a landing roll (m/s^2).
+const ROLL_DECEL: f32 = 5.5;
 const SLIDE_MIN_TIME: f32 = 0.55;
 const LEDGE_BOOST_FORWARD: f32 = 2.6;
 const WALL_BOOST_UP: f32 = 4.2;
@@ -288,6 +290,15 @@ impl Avatar {
         self.air_jumps = 1;
         self.coyote = COYOTE;
         self.recover = (self.recover - dt).max(0.0);
+        // landing roll: no control until back on the feet, speed bleeds off
+        if let Some((t, d)) = self.roll.as_mut() {
+            *t += dt;
+            if *t >= *d {
+                self.roll = None;
+            } else {
+                self.recover = self.recover.max(dt * 1.5);
+            }
+        }
         let terrain_h = world.height(self.pos.x, self.pos.z);
         let on_terrain = (self.pos.y - terrain_h).abs() < 0.1;
         let n = if on_terrain { world.normal(self.pos.x, self.pos.z) } else { Vec3::Y };
@@ -364,7 +375,8 @@ impl Avatar {
                 let grade = -downhill.dot(dir) / n.y.max(0.2);
                 target *= (1.0 - 0.55 * grade.clamp(0.0, 1.0)) * (1.0 + 0.1 * (-grade).clamp(0.0, 1.0));
             }
-            let dv = (target - hv).clamp_length_max(tu.accel * af * dt);
+            let accel = if self.roll.is_some() { ROLL_DECEL } else { tu.accel * af };
+            let dv = (target - hv).clamp_length_max(accel * dt);
             self.vel.x += dv.x;
             self.vel.z += dv.y;
             self.last_accel = dv / dt;

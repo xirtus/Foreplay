@@ -198,6 +198,35 @@ fn parachute_pull_and_soft_landing() {
     assert!(a.health > 99.0, "health {}", a.health);
 }
 
+/// A canopy touchdown at running pace is taken with a roll and the jumper
+/// comes up on their feet.
+#[test]
+fn parachute_touchdown_rolls_onto_the_feet() {
+    let w = TestWorld::flat();
+    let mut a = Avatar::new(Vec3::new(0.0, 120.0, 0.0), 0.0);
+    a.mode = AvatarMode::Air;
+    a.grounded = false;
+    a.vel = Vec3::new(0.0, -5.0, 15.0);
+    let mut t = 0.0;
+    let mut events = Vec::new();
+    let mut max_action = 0.0f32;
+    run(&mut a, &w, 60.0, &mut t, |a, _| {
+        events.extend_from_slice(a.events());
+        let an = a.anim();
+        if an.action_id == 6 {
+            max_action = max_action.max(an.action);
+        }
+        match a.mode {
+            AvatarMode::Air => AvatarInput { wingsuit: true, ..Default::default() },
+            AvatarMode::Wingsuit => AvatarInput { wingsuit: a.mode_time > 3.0, ..Default::default() },
+            _ => AvatarInput::default(),
+        }
+    });
+    assert!(events.contains(&AvatarEvent::LandingRoll), "{events:?}");
+    assert!(max_action > 0.9, "the roll plays through: {max_action}");
+    assert!(a.roll.is_none() && matches!(a.mode, AvatarMode::Walk) && a.health > 99.0, "{:?} {}", a.mode, a.health);
+}
+
 #[test]
 fn swimmer_floats_with_head_out_and_rides_the_current() {
     let mut w = TestWorld::with_ground(|_, _| -4.0);
@@ -316,4 +345,38 @@ fn avatar_sim_is_deterministic() {
         a.digest()
     };
     assert_eq!(go(), go());
+}
+
+/// Glide in hands-off over flat ground: the pilot flares on their own near
+/// the ground, touches down and rolls out of it onto the feet.
+#[test]
+fn wingsuit_auto_flares_and_rolls_out_of_a_hands_off_landing() {
+    let w = TestWorld::flat();
+    let mut a = Avatar::new(Vec3::new(0.0, 80.0, 0.0), 0.0);
+    a.mode = AvatarMode::Air;
+    a.grounded = false;
+    a.vel = Vec3::new(0.0, -5.0, 15.0);
+    let mut t = 0.0;
+    let mut events = Vec::new();
+    let mut rolled_action = false;
+    let mut max_flare = 0.0f32;
+    let mut slid = false;
+    run(&mut a, &w, 30.0, &mut t, |a, _| {
+        events.extend_from_slice(a.events());
+        max_flare = max_flare.max(a.wing.flare);
+        let an = a.anim();
+        rolled_action |= an.action_id == 6 && an.action > 0.3;
+        slid |= a.mode == AvatarMode::Slide;
+        AvatarInput { wingsuit: a.mode == AvatarMode::Air, ..Default::default() }
+    });
+    eprintln!("{events:?}");
+    assert!(events.contains(&AvatarEvent::Flare), "{events:?}");
+    assert!(max_flare > 0.6);
+    assert!(!events.iter().any(|e| matches!(e, AvatarEvent::Crashed { .. })), "{events:?}");
+    // from a full-speed glide it is a belly skid; slower, a roll
+    assert!(events.contains(&AvatarEvent::LandingRoll) || slid, "{events:?}");
+    if events.contains(&AvatarEvent::LandingRoll) {
+        assert!(rolled_action);
+        assert!(matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint) && a.roll.is_none() && a.health > 99.0);
+    }
 }

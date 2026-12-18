@@ -323,7 +323,7 @@ impl ModelBody {
                 let k = if a.action_id == 2 { c.spin.or(c.thrust) } else { c.slash[(self.slash_n as usize) % 3] };
                 k.map(Src::Action).unwrap_or(Src::Proc)
             }
-            _ if acting && a.action_id == 3 => Src::Proc,
+            _ if acting && matches!(a.action_id, 3 | 6) => Src::Proc,
             AvatarMode::Walk | AvatarMode::Sprint if c.walk.is_some() && !talking => Src::Loco,
             AvatarMode::Paddle => c.paddle.map(Src::Clip).unwrap_or(Src::Proc),
             AvatarMode::Surf => {

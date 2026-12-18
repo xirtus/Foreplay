@@ -74,6 +74,8 @@ pub enum AvatarEvent {
     PopUp,
     Wipeout,
     CleanLanding,
+    /// Touched down from a glide / canopy and rolled out of it.
+    LandingRoll,
 }
 
 /// Feel numbers (defaults tuned for a 1.82 m hero).
@@ -197,6 +199,8 @@ pub struct Avatar {
     pub(crate) slide_dir: Vec2,
     pub(crate) slide_cooldown: f32,
     pub(crate) recover: f32,
+    /// Landing roll in progress: (elapsed, duration) seconds.
+    pub(crate) roll: Option<(f32, f32)>,
     pub(crate) wall_n: Vec2,
     pub(crate) mantle: Option<Mantle>,
     pub(crate) hang: Option<Hang>,
@@ -235,6 +239,7 @@ impl Avatar {
             slide_dir: Vec2::ZERO,
             slide_cooldown: 0.0,
             recover: 0.0,
+            roll: None,
             wall_n: Vec2::ZERO,
             mantle: None,
             hang: None,
@@ -262,6 +267,9 @@ impl Avatar {
     }
 
     pub(crate) fn set_mode(&mut self, m: AvatarMode) {
+        if !matches!(m, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch) {
+            self.roll = None;
+        }
         if self.mode != m {
             self.mode = m;
             self.mode_time = 0.0;
@@ -399,9 +407,11 @@ impl Avatar {
             (Some(b), AvatarMode::Paddle | AvatarMode::Surf) => (b.rider_feet(), b.yaw, Vec2::new(b.roll, b.pitch)),
             _ => (self.pos, self.yaw, self.lean),
         };
-        let action = match self.mantle {
-            Some(m) => (m.t / m.dur).clamp(0.0, 1.0),
-            None => -1.0,
+        let (action, action_id) = match (self.mantle, self.roll) {
+            (Some(m), _) => ((m.t / m.dur).clamp(0.0, 1.0), 0),
+            // forward landing roll (hero anim action 6)
+            (None, Some((t, d))) => ((t / d).clamp(0.0, 1.0), 6),
+            _ => (-1.0, 0),
         };
         AnimState {
             mode: self.mode,
@@ -415,7 +425,7 @@ impl Avatar {
             gait_phase: self.gait,
             aim_pitch: self.aim_pitch,
             action,
-            action_id: 0,
+            action_id,
             board: None,
         }
     }
