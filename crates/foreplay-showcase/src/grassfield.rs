@@ -661,12 +661,13 @@ pub fn grass_tuft() -> SpeciesMesh {
     SpeciesMesh { vertices: v, indices: ix, lods }
 }
 
-/// Fern: arching pinnate fronds (sawtooth width reads as leaflets).
+/// Fern: arching pinnate fronds: a thin rachis with paired leaflets that
+/// shorten toward the tip (LOD0), fewer and broader leaflets further out.
 pub fn fern() -> SpeciesMesh {
     let mut v = Vec::new();
     let mut ix = Vec::new();
     let mut lods = [(0u32, 0u32); 3];
-    for (lod, (n, segs, seed)) in [(7usize, 10usize, 21u64), (5, 4, 22), (3, 2, 23)].into_iter().enumerate() {
+    for (lod, (n, segs, seed)) in [(7usize, 12usize, 21u64), (5, 6, 22), (3, 3, 23)].into_iter().enumerate() {
         let first = ix.len() as u32;
         let mut r = Rng(seed);
         for f in 0..n {
@@ -675,21 +676,35 @@ pub fn fern() -> SpeciesMesh {
             let d3 = Vec3::new(dir.x, 0.0, dir.y);
             let side_dir = Vec3::new(-dir.y, 0.0, dir.x);
             let len = r.range(0.75, 1.0);
-            let rise = r.range(0.75, 1.15);
+            let rise = r.range(0.7, 1.05);
+            let id = (f * 2) as f32;
+            // arch: up then over
+            let at = |t: f32| d3 * len * t * 0.95 + Vec3::Y * (rise * len * (t * 2.2).min(1.0).sin() * (1.0 - t * t * 0.6));
             let mut prev: Option<(u32, u32)> = None;
             for s in 0..=segs {
                 let t = s as f32 / segs as f32;
-                // arch: up then over
-                let c = d3 * len * t * 0.95 + Vec3::Y * (rise * len * (t * 2.2).min(1.0).sin() * (1.0 - t * t * 0.55));
-                let tooth = if s % 2 == 0 { 1.0 } else { 0.45 };
-                let w = 0.11 * len * (1.0 - t).powf(0.7) * (0.35 + 0.65 * (t * 3.0).min(1.0)) * if segs > 4 { tooth } else { 0.8 };
-                let id = (f * 2) as f32;
+                let c = at(t);
+                let w = 0.006 * (1.0 - t * 0.7);
                 let a2 = push(&mut v, c, -side_dir * w, id, t);
                 let b2 = push(&mut v, c, side_dir * w, id + 1.0, t);
                 if let Some((pa, pb)) = prev {
                     ix.extend_from_slice(&[pa, pb, b2, pa, b2, a2]);
                 }
                 prev = Some((a2, b2));
+                // leaflet pair along this segment (none on the bare stipe)
+                if s + 1 <= segs && t > 0.18 {
+                    let t1 = (s as f32 + 1.0) / segs as f32;
+                    let c1 = at(t1);
+                    let leaf = len * (0.17 * (1.0 - t).powf(0.8) + 0.02) * if lod == 0 { 1.0 } else { 1.25 };
+                    let fwd = (c1 - c).normalize_or_zero();
+                    for sg in [-1.0f32, 1.0] {
+                        let tip = (c + c1) * 0.5 + (side_dir * sg * 0.85 + fwd * 0.35).normalize() * leaf - Vec3::Y * leaf * 0.25;
+                        let q0 = push(&mut v, c, Vec3::ZERO, id + 0.5, t);
+                        let q1 = push(&mut v, c1, Vec3::ZERO, id + 0.5, t1);
+                        let q2 = push(&mut v, tip, Vec3::ZERO, id + 0.5, (t + t1) * 0.5 + 0.08);
+                        ix.extend_from_slice(&[q0, q1, q2]);
+                    }
+                }
             }
         }
         lods[lod] = (first, ix.len() as u32 - first);
@@ -910,5 +925,31 @@ mod tests {
             assert!(v <= prev + 1e-6);
             prev = v;
         }
+    }
+}
+
+impl std::fmt::Debug for GrassField {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GrassField").field("nx", &self.nx).field("nz", &self.nz).finish()
+    }
+}
+
+impl std::fmt::Debug for GrassStream {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GrassStream")
+            .field("tiles", &self.tiles.len())
+            .field("gathered", &self.gathered.iter().map(Vec::len).collect::<Vec<_>>())
+            .field("center", &self.center)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for SpeciesMesh {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SpeciesMesh")
+            .field("vertices", &self.vertices.len())
+            .field("indices", &self.indices.len())
+            .field("lods", &self.lods)
+            .finish()
     }
 }

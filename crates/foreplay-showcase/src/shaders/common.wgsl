@@ -23,7 +23,8 @@ struct Globals {
 }
 
 @group(0) @binding(0) var<uniform> g: Globals;
-@group(0) @binding(1) var t_height: texture_2d<f32>;
+// r = terrain height (f32 bits), g = packed ground cover (grassfield::Cover::pack)
+@group(0) @binding(1) var t_height: texture_2d<u32>;
 @group(0) @binding(2) var t_masks: texture_2d<f32>;
 @group(0) @binding(3) var t_atlas: texture_2d<f32>;
 @group(0) @binding(4) var s_linear: sampler;
@@ -130,7 +131,19 @@ fn voronoi(p: vec2f) -> vec4f {
 // ---------------------------------------------------------------- terrain data
 fn height_texel(i: vec2i) -> f32 {
     let dims = vec2i(textureDimensions(t_height));
-    return textureLoad(t_height, clamp(i, vec2i(0), dims - 1), 0).r;
+    return bitcast<f32>(textureLoad(t_height, clamp(i, vec2i(0), dims - 1), 0).r);
+}
+fn cover_texel(i: vec2i) -> vec4f {
+    let dims = vec2i(textureDimensions(t_height));
+    let c = textureLoad(t_height, clamp(i, vec2i(0), dims - 1), 0).g;
+    return vec4f(f32(c & 255u), f32((c >> 8u) & 255u), f32((c >> 16u) & 255u), f32((c >> 24u) & 15u) * 17.0) / 255.0;
+}
+// Ground cover (grassfield.rs): x grass density, y lawn..meadow, z dryness, w ferns. Bilinear.
+fn grass_cover(xz: vec2f) -> vec4f {
+    let f = (xz + g.extent.xy) / g.extent.z;
+    let i = vec2i(floor(f));
+    let t = fract(f);
+    return mix(mix(cover_texel(i), cover_texel(i + vec2i(1, 0)), t.x), mix(cover_texel(i + vec2i(0, 1)), cover_texel(i + vec2i(1, 1)), t.x), t.y);
 }
 fn terrain_h(xz: vec2f) -> f32 {
     let f = (xz + g.extent.xy) / g.extent.z;
