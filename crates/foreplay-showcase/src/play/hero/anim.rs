@@ -78,7 +78,7 @@ impl Gait {
         counter_twist: 1.05,
         swagger: 0.07,
         arm_swing: 0.72,
-        elbow: 1.25,
+        elbow: 1.05,
         knee_lift: 0.74,
         crouch_m: 0.03,
         head_bob: 0.018,
@@ -114,7 +114,7 @@ impl Gait {
         arm_swing: 0.28,
         elbow: 0.95,
         knee_lift: 0.70,
-        crouch_m: 0.34,
+        crouch_m: 0.26,
         head_bob: 0.006,
     };
 
@@ -178,7 +178,7 @@ fn rz(a: f32) -> Quat {
 }
 
 /// Side-indexed joint sets.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Limb {
     pub side: f32,
     pub clav: usize,
@@ -264,6 +264,7 @@ pub fn set_spine(pose: &mut Pose, pitch: f32, yaw: f32, roll: f32) {
 }
 
 /// Everything the pose generators need for one evaluation.
+#[allow(missing_debug_implementations)] // holds `&dyn WorldQuery`
 pub struct Ctx<'a> {
     pub sk: &'a Skeleton,
     pub a: &'a AnimState,
@@ -333,7 +334,7 @@ pub fn locomotion(c: &Ctx, crouch: f32) -> Pose {
     let bounce = g.bounce_m * move_w * (bounce_walk * (1.0 - run_w) - bounce_walk * run_w);
     let idle_sway = (t * TAU / 5.3).sin() * 0.012 * (1.0 - move_w);
     let sway = (TAU * ph).sin() * 0.022 * move_w * (1.0 - 0.6 * run_w);
-    pose.hips = Vec3::new(sway + idle_sway, bounce - g.crouch_m * move_w - crouch * 0.30 - 0.012 * (1.0 - move_w), 0.0);
+    pose.hips = Vec3::new(sway + idle_sway, bounce - g.crouch_m * move_w - crouch * 0.05 - 0.012 * (1.0 - move_w), 0.0);
     let twist = g.hip_twist * (TAU * ph).sin() * move_w;
     let tilt = g.hip_sway * (TAU * ph).cos() * move_w;
     let lean_fwd = (g.torso_lean * move_w + c.a.lean.y * 0.6).clamp(-0.5, 0.9) + crouch * 0.25;
@@ -352,7 +353,7 @@ pub fn locomotion(c: &Ctx, crouch: f32) -> Pose {
     for l in [LEFT, RIGHT] {
         let dir = if l.side > 0.0 { -1.0 } else { 1.0 };
         let swing = dir * g.arm_swing * sw * move_w + 0.05 + crouch * 0.3;
-        let fwd_bias = (swing.max(0.0)) * 0.6;
+        let fwd_bias = (swing.max(0.0)) * 0.35;
         let abd = 0.11 + 0.05 * run_w + 0.04 * (1.0 - move_w);
         set_arm(&mut pose, l, swing, abd, 0.15, elbow + fwd_bias * (0.5 + run_w));
         set_wrist(&mut pose, l, 0.12, 0.0);
@@ -620,16 +621,18 @@ pub fn paddle(c: &Ctx) -> Pose {
     let v = c.a.speed;
     let mv = smooth(v / 1.0);
     pose.rot[HIPS] = rx(FRAC_PI_2 - 0.04);
-    set_spine(&mut pose, -0.45, 0.0, 0.0);
-    pose.rot[NECK] = rx(-0.35);
-    pose.rot[HEAD] = rx(-0.25);
+    // chest lifted just off the deck, eyes up the line of the wave
+    set_spine(&mut pose, -0.22, 0.0, 0.0);
+    pose.rot[NECK] = rx(-0.45);
+    pose.rot[HEAD] = rx(-0.30);
     for l in [LEFT, RIGHT] {
         let u = (ph + if l.side > 0.0 { 0.0 } else { 0.5 }).rem_euclid(1.0);
         let swing = PI * 0.85 - u * PI * 1.2;
         let arm_swing = swing * mv + (1.0 - mv) * 0.6;
         set_arm(&mut pose, l, arm_swing, 0.35 + 0.2 * (u > 0.55) as u8 as f32 * mv, 0.5, 0.25 + 0.6 * ((u - 0.55) / 0.45 * PI).sin().max(0.0) * mv);
         set_fingers(&mut pose, l, 0.1, 0.05);
-        set_leg(&mut pose, l, -0.05, 0.03, 0.55 + 0.15 * (c.t * 2.0 + l.side).sin(), 0.7);
+        // legs lie along the board, shins lifting a touch in rhythm
+        set_leg(&mut pose, l, -0.02, 0.04, 0.12 + 0.08 * (c.t * 2.0 + l.side).sin().max(0.0), 0.75);
     }
     pose
 }

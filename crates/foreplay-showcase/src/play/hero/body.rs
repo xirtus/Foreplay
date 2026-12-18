@@ -66,6 +66,7 @@ pub fn eye_center(side: f32, face: &Face) -> Vec3 {
 pub const EYE_R: f32 = 0.0119;
 
 /// The body field at the 1.82 m reference scale (all inputs in reference metres).
+#[derive(Debug)]
 pub struct BodyField {
     /// Bind joints at reference scale.
     pub j: [Vec3; rig::NJ],
@@ -226,7 +227,11 @@ impl BodyField {
             // nostrils
             d = ssub(d, ellipsoid_rot(q, Vec3::new(side * 0.0074 * nw, -0.0405 * nl, 0.1010), Vec3::new(0.0034, 0.0021, 0.0050), Quat::from_rotation_y(side * 0.4)), 0.002);
             // nasolabial fold
-            d = ssub(d, capsule(q, Vec3::new(side * 0.024, -0.036, 0.094), Vec3::new(side * 0.031, -0.068, 0.084), 0.0010 + 0.0010 * age), 0.004);
+            // (only with age: on young faces a thin groove reads as a scar)
+            let fold = (age - 0.2).max(0.0);
+            if fold > 0.0 {
+                d = ssub(d, capsule(q, Vec3::new(side * 0.024, -0.036, 0.094), Vec3::new(side * 0.030, -0.060, 0.086), 0.0008 + 0.0016 * fold), 0.006);
+            }
         }
         // mouth
         let lip = f.lip;

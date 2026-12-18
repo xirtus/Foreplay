@@ -44,6 +44,12 @@ pub struct Hero {
     aim_pitch: f32,
 }
 
+impl std::fmt::Debug for Hero {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Hero").field("triangles", &self.ch.triangle_count()).field("mode", &self.mode).field("board_tier", &self.board_tier).finish()
+    }
+}
+
 impl Hero {
     /// The player character at full detail.
     pub fn andreas() -> Self {
@@ -117,7 +123,7 @@ impl Hero {
         match a.mode {
             AvatarMode::Surf => out.push(DynDraw { mesh: board, model: self.model * Mat4::from_translation(Vec3::new(0.0, 0.02, -0.05)) }),
             AvatarMode::Paddle => {
-                out.push(DynDraw { mesh: board, model: self.model * Mat4::from_translation(Vec3::new(0.0, self.ch.sk.bind[rig::HIPS].y - 0.19, 0.25)) })
+                out.push(DynDraw { mesh: board, model: self.model * Mat4::from_translation(Vec3::new(0.0, self.ch.sk.bind[rig::HIPS].y - 0.17, 0.42)) })
             }
             AvatarMode::Wingsuit => {
                 let m = props::wingsuit_membranes(&self.globals, &self.ch.sk, 1.0);

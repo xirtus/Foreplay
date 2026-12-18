@@ -14,6 +14,7 @@
 //! static island plus `draws`, then `overlays`, then the HUD.
 
 pub mod hero;
+pub mod rpg;
 pub mod world;
 
 use crate::mesh::Mesh;

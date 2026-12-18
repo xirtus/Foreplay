@@ -466,7 +466,7 @@ pub fn hair_field(look: &Look, p: Vec3) -> f32 {
         Hair::Long | Hair::Bun | Hair::Curly => {
             let t_base = match look.hair {
                 Hair::Curly => 0.030,
-                Hair::Bun => 0.006,
+                Hair::Bun => 0.0105,
                 _ => 0.010,
             };
             let mut t = t_base * (0.3 + 0.7 * sstep(0.0, 0.02, above));
@@ -481,7 +481,7 @@ pub fn hair_field(look: &Look, p: Vec3) -> f32 {
                 d = smin(d, curtain - (fbm3(Vec3::new(q.x * 160.0, q.y * 30.0, q.z * 160.0), 3, 29) - 0.5) * 0.008, 0.02);
             }
             if look.hair == Hair::Bun {
-                d = smin(d, sphere(q, Vec3::new(0.0, 0.07, -0.10), 0.035) - (vnoise3(q * 220.0, 31) - 0.5) * 0.004, 0.012);
+                d = smin(d, sphere(q, Vec3::new(0.0, 0.075, -0.098), 0.040) - (vnoise3(q * 220.0, 31) - 0.5) * 0.004, 0.012);
             }
             d - (vnoise3(Vec3::new(q.x * 380.0, q.y * 160.0, q.z * 380.0), 37) - 0.5) * 0.0015
         }

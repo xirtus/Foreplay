@@ -194,7 +194,8 @@ pub fn build_character(pre: &Preset, detail: Detail) -> (Skeleton, CharacterMesh
     type F<'a> = Box<dyn Fn(Vec3) -> f32 + Sync + 'a>;
     let mut pieces: Vec<(Kind, F, Vec3, Vec3, f32, &str)> = Vec::new();
     let hb = (Vec3::new(-0.115, 1.49, -0.135), Vec3::new(0.115, 1.84, 0.152));
-    pieces.push((Kind::Skin, Box::new(|p| bf.body(p).max(head_r(p)).max(cov(p))), hb.0, hb.1, 0.0021, "head"));
+    // the head piece dips 3 mm under the neck cut so no seam opens between pieces
+    pieces.push((Kind::Skin, Box::new(|p| bf.body(p).max(head_r(p) - 0.003).max(cov(p))), hb.0 - Vec3::Y * 0.004, hb.1, 0.0021, "head"));
     for side in [1.0f32, -1.0] {
         let ha = if side > 0.0 { rig::L_HAND } else { rig::R_HAND };
         let wr = bf.j[ha];
@@ -233,7 +234,9 @@ pub fn build_character(pre: &Preset, detail: Detail) -> (Skeleton, CharacterMesh
         "body",
     ));
     if look.top != Top::None {
-        pieces.push((Kind::Top, Box::new(|p| top_field(&bf, &look, p)), Vec3::new(-0.62, 0.40, -0.21), Vec3::new(0.62, 1.58, 0.21), 0.0058, "top"));
+        // full-length garments (wetsuit legs) reach the ankles
+        let y0 = if look.top == Top::Wetsuit { 0.05 } else { 0.40 };
+        pieces.push((Kind::Top, Box::new(|p| top_field(&bf, &look, p)), Vec3::new(-0.62, y0, -0.21), Vec3::new(0.62, 1.58, 0.21), 0.0058, "top"));
     }
     if look.top == Top::Jacket {
         pieces.push((Kind::Top, Box::new(|p| collar_field(&look, p)), Vec3::new(-0.10, 1.44, -0.13), Vec3::new(0.10, 1.585, 0.09), 0.0024, "collar"));
