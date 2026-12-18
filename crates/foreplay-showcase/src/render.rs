@@ -6,6 +6,8 @@
 
 #[path = "ocean.rs"]
 pub mod ocean;
+#[path = "visbuf.rs"]
+pub mod visbuf;
 
 use crate::layout::{CELL, EXT_X, EXT_Z};
 use crate::mesh::{mat, Instance, Mesh, Vertex};
@@ -494,6 +496,8 @@ pub struct Renderer {
     /// Cluster bounds of `statics[0]` (town, harbour, props) for per-view
     /// frustum + normal-cone culling in the main pass.
     static_clusters: StaticClusters,
+    /// Nanite-style visibility-buffer path for `statics[0]` (`FP_VISBUF=1` / `--visbuf`).
+    visbuf: Option<visbuf::VisbufStatic>,
     glass: GpuMesh,
     inland_water: GpuMesh,
     sets: Vec<GpuSet>,
@@ -565,6 +569,10 @@ fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
     let src = |name: &str, builtin: &'static str| -> String {
         dir.as_ref().and_then(|d| std::fs::read_to_string(std::path::Path::new(d).join(name)).ok()).unwrap_or_else(|| builtin.to_string())
     };
+    if part == "visbuf_indexed" {
+        // fixed-function visibility-buffer raster: needs `enable primitive_index;` first
+        return format!("enable primitive_index;\n{}\n{}", shader_src("scene", lay), src("visbuf_indexed.wgsl", include_str!("shaders/visbuf_indexed.wgsl")));
+    }
     let common = src("common.wgsl", include_str!("shaders/common.wgsl"));
     // footprint of the tiered boulder cascade (its ledges shade as wet mossy rock)
     let c = &lay.cascade;
@@ -582,7 +590,12 @@ fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
             // per-blade ground foliage: mst_ground_system bindings (groups 1, 2) and wind/trample math
             let gf = foreplay_render::mst_ground_system::ground_foliage_bindings_wgsl(1, 2);
             let motion = foreplay_render::mst_ground_system::GROUND_FOLIAGE_MOTION_WGSL;
-            return format!("{common}\n{cas}\n{}\n{gf}\n{motion}\n{}", src("scene.wgsl", include_str!("shaders/scene.wgsl")), src("grass.wgsl", include_str!("shaders/grass.wgsl")));
+            return format!(
+                "{common}\n{cas}\n{}\n{gf}\n{motion}\n{}\n{}",
+                src("scene.wgsl", include_str!("shaders/scene.wgsl")),
+                src("grass.wgsl", include_str!("shaders/grass.wgsl")),
+                src("visbuf.wgsl", include_str!("shaders/visbuf.wgsl"))
+            );
         }
         "water" => src("water.wgsl", include_str!("shaders/water.wgsl")),
         "textured" => src("textured.wgsl", include_str!("shaders/textured.wgsl")),
@@ -723,10 +736,27 @@ impl Renderer {
         let mut limits = wgpu::Limits::default();
         let al = adapter.limits();
         limits.max_buffer_size = al.max_buffer_size;
+        // the visibility buffer pulls the whole static mesh from one storage buffer
+        limits.max_storage_buffer_binding_size = al.max_storage_buffer_binding_size;
+        if std::env::var("FP_VISBUF_DEBUG").is_ok() {
+            let f = adapter.features();
+            eprintln!(
+                "[visbuf] adapter: primitive_index {} multi_draw_indirect_count {} indirect_first_instance {}, storage buffers/stage {}, binding {} MiB",
+                f.contains(wgpu::Features::PRIMITIVE_INDEX),
+                f.contains(wgpu::Features::MULTI_DRAW_INDIRECT_COUNT),
+                f.contains(wgpu::Features::INDIRECT_FIRST_INSTANCE),
+                al.max_storage_buffers_per_shader_stage,
+                al.max_storage_buffer_binding_size >> 20
+            );
+        }
+        limits.max_storage_buffers_per_shader_stage = limits.max_storage_buffers_per_shader_stage.max(al.max_storage_buffers_per_shader_stage.min(visbuf::STORAGE_PER_STAGE));
         limits.max_texture_dimension_2d = al.max_texture_dimension_2d.min(16384);
+        // the indexed visibility-buffer raster (FP_VISBUF + FP_VISBUF_INDEXED=1)
+        let required_features = if visbuf::requested() && std::env::var("FP_VISBUF_INDEXED").is_ok_and(|v| v != "0") { adapter.features() & visbuf::INDEXED_FEATURES } else { wgpu::Features::empty() };
         pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("showcase"),
             required_limits: limits,
+            required_features,
             ..Default::default()
         }))
         .map_err(|e| format!("device: {e:?}"))
@@ -1116,8 +1146,23 @@ impl Renderer {
             ib: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("terrain ib"), contents: bytemuck::cast_slice(&ti), usage: wgpu::BufferUsages::INDEX }),
             count: ti.len() as u32,
         };
-        let statics = vec![upload_mesh(&device, &scene.content.opaque, "opaque"), upload_mesh(&device, &scene.roads, "roads")];
-        let static_clusters = StaticClusters::build(&scene.content.opaque);
+        // FP_DENSIFY=<levels>: stress geometry (rock / wall triangles split 4x per level)
+        let densified = std::env::var("FP_DENSIFY").ok().and_then(|s| s.parse::<u32>().ok()).filter(|&n| n > 0).map(|n| {
+            let t0 = std::time::Instant::now();
+            let d = visbuf::densify(&scene.content.opaque, n);
+            eprintln!("[render] FP_DENSIFY={n}: static opaque {} -> {} tris ({:?})", scene.content.opaque.triangle_count(), d.triangle_count(), t0.elapsed());
+            d
+        });
+        let opaque = densified.as_ref().unwrap_or(&scene.content.opaque);
+        let statics = vec![upload_mesh(&device, opaque, "opaque"), upload_mesh(&device, &scene.roads, "roads")];
+        let static_clusters = StaticClusters::build(opaque);
+        let visbuf = if visbuf::requested() {
+            let indexed = device.features().contains(visbuf::INDEXED_FEATURES).then(|| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("visbuf indexed"), source: wgpu::ShaderSource::Wgsl(shader_src("visbuf_indexed", lay).into()) }));
+            visbuf::VisbufStatic::new(&device, opaque, &bgl, &scene_mod, indexed.as_ref(), HDR, DEPTH)
+        } else {
+            None
+        };
+        drop(densified);
         let glass = upload_mesh(&device, &scene.content.glass, "glass");
         let inland_water = upload_mesh(&device, &scene.inland_water, "inland water");
         let mut sets = Vec::new();
@@ -1243,6 +1288,7 @@ impl Renderer {
             terrain,
             statics,
             static_clusters,
+            visbuf,
             glass,
             inland_water,
             sets,
@@ -1380,6 +1426,15 @@ impl Renderer {
         let _ = (ow, oh);
         let enc = self.encode_frame(view, iw, ih, false, &[], &[], &mut [], out_view, OUT);
         self.queue.submit([enc.finish()]);
+        if std::env::var("FP_CLUSTER_STATS").is_ok()
+            && let Some(vb) = &self.visbuf
+            && let Some((s, hz, tris)) = vb.report(&self.device, &self.queue)
+        {
+            eprintln!(
+                "[visbuf] {}: {} clusters drawn ({} tris) of {} tested; culled frustum {} cone {} lod {} hi-z {} (tested {}); LOD0/1/2+ {}/{}/{}",
+                view.name, s.visible_draws, tris, s.total_tested, s.culled_frustum, s.culled_backface, s.culled_lod, hz.culled_hiz, hz.tested_hiz, s.lod0_drawn, s.lod1_drawn, s.lod2_plus_drawn
+            );
+        }
     }
 
     /// Advance the live sea by `dt` seconds on its own clock (for hosts that
@@ -1668,6 +1723,9 @@ impl Renderer {
         let tp = std::time::Instant::now();
         let t = self.targets(iw, ih);
         self.final_pipeline(out_format);
+        if let Some(vb) = &mut self.visbuf {
+            vb.prepare(&self.device, iw, ih);
+        }
         // ---- water (IFFT ocean stepped to the view time: warm-up for captures,
         // incremental in live play)
         let sea_capture = if live && self.live_ocean {
@@ -1985,22 +2043,7 @@ impl Renderer {
             }
         }
         // ---- opaque
-        {
-            let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("opaque"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &t.v_hdr,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &t.v_depth,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }),
-                    stencil_ops: None,
-                }),
-                ..Default::default()
-            });
+        let sky_terrain = |rp: &mut wgpu::RenderPass| {
             rp.set_bind_group(0, &t.bg_main, &[]);
             rp.set_pipeline(&this.p_sky);
             rp.draw(0..3, 0..1);
@@ -2008,10 +2051,28 @@ impl Renderer {
             rp.set_vertex_buffer(0, this.terrain.vb.slice(..));
             rp.set_index_buffer(this.terrain.ib.slice(..), wgpu::IndexFormat::Uint32);
             rp.draw_indexed(0..this.terrain.count, 0, 0..1);
-            rp.set_pipeline(&this.p_object);
-            // merged static geometry: meshlet cluster culling (frustum + normal cone)
-            let frustum_vp = Mat4::perspective_rh(view.fov_deg.to_radians(), aspect, near, 60_000.0) * viewm;
-            this.static_clusters.draw(&mut rp, &this.statics[0], &this.identity_inst, &frustum_vp, view.eye);
+        };
+        if let Some(vbs) = &this.visbuf {
+            // visibility buffer: terrain first (its depth is the Hi-Z occluder),
+            // GPU cluster cull + DAG cut, one-draw id raster, then the resolve
+            sky_terrain(&mut opaque_pass(&mut enc, &t.v_hdr, &t.v_depth, true, "opaque sky+terrain"));
+            vbs.encode_cull(&this.device, &this.queue, &mut enc, &t.v_depth, vp, proj, view.eye, near, iw, ih);
+            vbs.encode_raster(&mut enc, &t.v_depth, &t.bg_main, iw, ih);
+        }
+        {
+            let mut rp = opaque_pass(&mut enc, &t.v_hdr, &t.v_depth, this.visbuf.is_none(), "opaque");
+            if let Some(vbs) = &this.visbuf {
+                vbs.draw_resolve(&mut rp, &t.bg_main, iw, ih);
+                rp.set_bind_group(0, &t.bg_main, &[]);
+                rp.set_pipeline(&this.p_object);
+                vbs.draw_forward_rest(&mut rp, &this.identity_inst);
+            } else {
+                sky_terrain(&mut rp);
+                rp.set_pipeline(&this.p_object);
+                // merged static geometry: meshlet cluster culling (frustum + normal cone)
+                let frustum_vp = Mat4::perspective_rh(view.fov_deg.to_radians(), aspect, near, 60_000.0) * viewm;
+                this.static_clusters.draw(&mut rp, &this.statics[0], &this.identity_inst, &frustum_vp, view.eye);
+            }
             for m in &this.statics[1..] {
                 draw(&mut rp, m, &this.identity_inst, 1);
             }
@@ -2113,10 +2174,78 @@ impl Renderer {
         // ---- Fernbank grade (AgX, CAS, aerial perspective, god rays, lens)
         fullscreen(&mut enc, out_view, final_pipe, &t.bg_main, &t.bg_f);
         drop(falls_frame);
+        if let Some(n) = std::env::var("FP_BENCH_STATIC").ok().and_then(|s| s.parse::<u32>().ok()).filter(|_| !live) {
+            let frustum_vp = Mat4::perspective_rh(view.fov_deg.to_radians(), aspect, near, 60_000.0) * viewm;
+            this.bench_statics(&t, vp, proj, &frustum_vp, view.eye, near, n);
+        }
         if prof {
             eprintln!("[play] encode: ocean+sea {:?}, culling {:?}, falls {}, total {:?}", t_ocean, t_cull - t_ocean, falls_near, tp.elapsed());
         }
         enc
+    }
+
+    /// `FP_BENCH_STATIC=<n>`: time the static-geometry part of the opaque pass
+    /// alone (sky + terrain baseline, forward cluster-culled statics, and the
+    /// visibility-buffer path when built), `n` submits each, waiting on the GPU.
+    #[allow(clippy::too_many_arguments)]
+    fn bench_statics(&self, t: &Targets, vp: Mat4, proj: Mat4, frustum_vp: &Mat4, eye: Vec3, near: f32, n: u32) {
+        let run = |mode: u32| -> f32 {
+            let t0 = std::time::Instant::now();
+            let mut enc = self.device.create_command_encoder(&Default::default());
+            if mode == 2
+                && let Some(vbs) = &self.visbuf
+            {
+                {
+                    let mut rp = opaque_pass(&mut enc, &t.v_hdr, &t.v_depth, true, "bench terrain");
+                    self.bench_sky_terrain(&mut rp, t);
+                }
+                vbs.encode_cull(&self.device, &self.queue, &mut enc, &t.v_depth, vp, proj, eye, near, t.iw, t.ih);
+                vbs.encode_raster(&mut enc, &t.v_depth, &t.bg_main, t.iw, t.ih);
+                let mut rp = opaque_pass(&mut enc, &t.v_hdr, &t.v_depth, false, "bench resolve");
+                vbs.draw_resolve(&mut rp, &t.bg_main, t.iw, t.ih);
+                rp.set_bind_group(0, &t.bg_main, &[]);
+                rp.set_pipeline(&self.p_object);
+                vbs.draw_forward_rest(&mut rp, &self.identity_inst);
+            } else {
+                let mut rp = opaque_pass(&mut enc, &t.v_hdr, &t.v_depth, true, "bench forward");
+                self.bench_sky_terrain(&mut rp, t);
+                if mode == 1 {
+                    rp.set_pipeline(&self.p_object);
+                    self.static_clusters.draw(&mut rp, &self.statics[0], &self.identity_inst, frustum_vp, eye);
+                }
+            }
+            self.queue.submit([enc.finish()]);
+            let _ = self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+            t0.elapsed().as_secs_f32() * 1000.0
+        };
+        // round-robin so load from other processes hits every mode alike; report the best
+        let modes = if self.visbuf.is_some() { 3 } else { 2 };
+        let mut best = [f32::MAX; 3];
+        for _ in 0..n.max(1) {
+            for (mode, b) in best.iter_mut().enumerate().take(modes) {
+                *b = b.min(run(mode as u32));
+            }
+        }
+        let (base, fwd, vis) = (best[0], best[1], if modes == 3 { best[2] } else { f32::NAN });
+        eprintln!(
+            "[bench] {}x{} statics {} tris: sky+terrain {:.1} ms | forward statics +{:.1} ms | visbuf statics +{:.1} ms",
+            t.iw,
+            t.ih,
+            self.statics[0].count / 3,
+            base,
+            fwd - base,
+            vis - base
+        );
+    }
+
+    fn bench_sky_terrain(&self, rp: &mut wgpu::RenderPass, t: &Targets) {
+        rp.set_bind_group(0, &t.bg_main, &[]);
+        rp.set_pipeline(&self.p_sky);
+        rp.draw(0..3, 0..1);
+        rp.set_pipeline(&self.p_terrain);
+        rp.set_vertex_buffer(0, self.terrain.vb.slice(..));
+        rp.set_index_buffer(self.terrain.ib.slice(..), wgpu::IndexFormat::Uint32);
+        rp.draw_indexed(0..self.terrain.count, 0, 0..1);
     }
 
     fn readback(&self, tex: &wgpu::Texture, w: u32, h: u32) -> image::RgbaImage {
@@ -2266,6 +2395,24 @@ impl StaticClusters {
             eprintln!("[render] static clusters drawn: {} / {} tris", drawn / 3, m.count / 3);
         }
     }
+}
+
+fn opaque_pass<'e>(enc: &'e mut wgpu::CommandEncoder, hdr: &wgpu::TextureView, dv: &wgpu::TextureView, clear: bool, label: &'static str) -> wgpu::RenderPass<'e> {
+    enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some(label),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: hdr,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations { load: if clear { wgpu::LoadOp::Clear(wgpu::Color::BLACK) } else { wgpu::LoadOp::Load }, store: wgpu::StoreOp::Store },
+        })],
+        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+            view: dv,
+            depth_ops: Some(wgpu::Operations { load: if clear { wgpu::LoadOp::Clear(0.0) } else { wgpu::LoadOp::Load }, store: wgpu::StoreOp::Store }),
+            stencil_ops: None,
+        }),
+        ..Default::default()
+    })
 }
 
 fn draw(rp: &mut wgpu::RenderPass, m: &GpuMesh, inst: &wgpu::Buffer, n: u32) {
