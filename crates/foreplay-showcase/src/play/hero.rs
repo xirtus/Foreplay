@@ -29,6 +29,7 @@ pub mod ground;
 pub mod idle;
 pub mod look;
 pub mod model;
+pub mod motion;
 pub mod props;
 pub mod rig;
 pub mod sdf;
@@ -168,7 +169,14 @@ impl Hero {
 
     /// Pose, skin and return the draws for this frame (body first, then props).
     pub fn pose(&mut self, anim: &AnimState, world: &dyn WorldQuery, t: f32) -> Vec<DynDraw> {
+        // imported bodies look with the engine's anatomical solver on the
+        // model itself; the procedural rig keeps its own look layer
+        let look_at = self.anim.look_at;
+        if self.body_model.is_some() {
+            self.anim.look_at = None;
+        }
         let (pose, model) = self.anim.evaluate(&self.ch.sk, anim, world, t);
+        self.anim.look_at = look_at;
         self.pose = pose;
         self.model = model;
         self.mode = anim.mode;
@@ -176,8 +184,8 @@ impl Hero {
         self.globals = Globals::solve(&self.ch.sk, &pose);
         let mut out = Vec::new();
         if let Some(b) = self.body_model.as_mut() {
-            let look = self.anim.look_at.is_some();
-            b.update(&self.ch.sk, &pose, anim, self.anim.held, model, t, self.talking, look);
+            let dip = self.anim.landing_dip();
+            b.update(&self.ch.sk, &pose, anim, self.anim.held, model, t, self.talking, look_at, world, dip);
         } else {
             Arc::make_mut(&mut self.body);
             let body = Arc::get_mut(&mut self.body).expect("unique after make_mut");

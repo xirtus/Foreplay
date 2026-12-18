@@ -18,7 +18,9 @@ use crate::play::models::skel::{normalise, Bone, Retarget, Skel, Trs};
 use crate::play::models::{procedural_local, procedural_skel, CharacterAsset, Instance};
 use crate::play::TexturedDraw;
 use bevy_math::{Mat4, Quat, Vec3};
-use foreplay_gameplay::{AnimState, AvatarMode};
+use super::motion::{gait_sync, Gaze, GroundIn, Grounding, Inertia};
+use foreplay_core::locomotion_crafter::FootPhaseSyncGroup;
+use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -85,6 +87,18 @@ pub struct ModelBody {
     /// Extra character-space transform this frame (the surf stance fix).
     place: Mat4,
     lift: f32,
+    /// Bollo inertialization of every source switch.
+    pub inertia: Inertia,
+    /// Anatomical look-at.
+    gaze: Gaze,
+    /// Foot planting on the ground under each foot.
+    pub grounding: Grounding,
+    /// Walk / run foot-phase sync group.
+    sync: Option<FootPhaseSyncGroup>,
+    /// Locomotion state: walking (clips) or standing (idle).
+    moving: bool,
+    /// Layer flags of the last frame (gun upper body, talking head).
+    layers: (bool, bool),
 }
 
 /// Character-space hips height while paddling (the procedural paddle
@@ -158,6 +172,8 @@ impl ModelBody {
         let speed = |i: Option<usize>, dflt: f32| i.map(|i| asset.clips[i].stride_speed * scale).filter(|v| *v > 0.3).unwrap_or(dflt);
         let walk_speed = speed(clips.walk, 1.4).clamp(0.9, 2.2);
         let run_speed = speed(clips.run, 3.8).clamp(2.5, 6.0);
+        let sync = clips.walk.map(|w| gait_sync(&asset, w, clips.run, walk_speed, run_speed));
+        let grounding = Grounding::new(&asset);
         Self {
             inst: Instance::new(asset),
             proc_skel,
@@ -189,6 +205,12 @@ impl ModelBody {
             skate_w: 0.0,
             place: Mat4::IDENTITY,
             lift: 0.0,
+            inertia: Inertia::default(),
+            gaze: Gaze::default(),
+            grounding,
+            sync,
+            moving: false,
+            layers: (false, false),
         }
         .with_surf_fix()
     }
@@ -241,7 +263,8 @@ impl ModelBody {
     /// Pose the model for this frame and rebuild `draws`. `pose` is the
     /// procedural animator's output for the same state, `model` its
     /// character -> world matrix.
-    pub fn update(&mut self, sk: &Skeleton, pose: &Pose, a: &AnimState, held: Held, model: Mat4, t: f32, talking: bool, look: bool) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn update(&mut self, sk: &Skeleton, pose: &Pose, a: &AnimState, held: Held, model: Mat4, t: f32, talking: bool, look_at: Option<Vec3>, world: &dyn WorldQuery, dip: f32) {
         let dt = self.last_t.map(|l| (t - l).clamp(0.0, 0.1)).unwrap_or(0.0);
         self.last_t = Some(t);
         let c = self.clips;
@@ -291,12 +314,17 @@ impl ModelBody {
                 (_, Src::Clip(_)) if a.mode == AvatarMode::Wipeout => 0.15,
                 _ => 0.25,
             };
+            // inertialized switch (no frozen-pose cross-fade)
+            self.player.clip = None;
             if let Src::Clip(k) = src {
-                let looped = a.mode != AvatarMode::Wipeout;
-                self.player.play(k, fade, looped);
-            } else {
-                self.player.clip = None;
-                self.player.crossfade(fade);
+                self.player.clip = Some(k);
+                self.player.time = 0.0;
+                self.player.looped = a.mode != AvatarMode::Wipeout;
+            }
+            self.inertia.trigger(fade);
+            if src == Src::Loco {
+                // re-enter locomotion from the state the speed implies
+                self.moving = v > 0.25;
             }
             self.src = src;
         }
@@ -335,7 +363,13 @@ impl ModelBody {
             Src::Proc => self.from_proc(sk, pose),
         };
         // shouldered guns: the procedural upper body (aim + IK grips) over any lower body
-        if matches!(held, Held::Rifle | Held::Pistol) && matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch | AvatarMode::Air | AvatarMode::Slide) && !matches!(src, Src::Proc) {
+        let gun = matches!(held, Held::Rifle | Held::Pistol) && matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch | AvatarMode::Air | AvatarMode::Slide) && !matches!(src, Src::Proc);
+        let talk_head = talking && !matches!(src, Src::Proc);
+        if (gun, talk_head) != self.layers {
+            self.inertia.trigger(0.2);
+            self.layers = (gun, talk_head);
+        }
+        if gun {
             let p = self.from_proc(sk, pose);
             let upper = self.upper.clone();
             out.overlay(&p, &upper, 1.0);
@@ -359,8 +393,8 @@ impl ModelBody {
         } else {
             self.skate_w = 0.0;
         }
-        // head turns towards a look-at target / talking: procedural neck + head
-        if (talking || look) && !matches!(src, Src::Proc) {
+        // talking over a clip: procedural neck + head (jaw, nods)
+        if talk_head {
             let p = self.from_proc(sk, pose);
             let head = self.head.clone();
             out.overlay(&p, &head, 1.0);
@@ -375,7 +409,22 @@ impl ModelBody {
         let want = if a.mode == AvatarMode::Paddle { self.hips_fit().map(|h| (PADDLE_HIPS - h.y).clamp(-0.3, 0.4)).unwrap_or(0.0) } else { 0.0 };
         self.lift += (want - self.lift) * k;
         self.place = Mat4::from_rotation_translation(q, -(q * mid) * self.surf_w + Vec3::Y * self.lift);
-        let out = self.player.finish(dt, out);
+        // ---- the engine stack: inertialize, look at, plant the feet
+        let mut out = out;
+        let skel = self.inst.asset.skel.clone();
+        self.inertia.apply(&skel, dt, &mut out);
+        let scene_to_world = model * self.place * self.fit;
+        let gaze_ok = !matches!(a.mode, AvatarMode::Wipeout | AvatarMode::Swim | AvatarMode::Dive | AvatarMode::Wingsuit | AvatarMode::Paddle);
+        self.gaze.apply(&skel, &mut out, scene_to_world, look_at.filter(|_| gaze_ok), dt);
+        let on_feet = matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch) && a.grounded && !matches!(src, Src::Clip(_));
+        let idle = match src {
+            Src::Loco => !self.moving,
+            Src::Proc => v < 0.12 && a.mode != AvatarMode::Crouch,
+            _ => v < 0.12,
+        };
+        let gi = GroundIn { world, scene_to_world, ref_y: a.pos.y, dt, active: on_feet, idle, dip: dip * 0.16 };
+        self.grounding.apply(&skel, &mut out, &gi);
+        self.player.last = Some(out.clone());
         self.inst.pose(&out);
         self.draws.clear();
         self.inst.draws(model * self.place * self.fit, &mut self.draws);
@@ -385,36 +434,68 @@ impl ModelBody {
         matches!(self.src, Src::Clip(k) if self.clips.wipe.contains(&Some(k)))
     }
 
-    /// Walking / Running blended by speed (phase-synced), idle at rest.
+    /// Standing idle, or Walking / Running blended by speed on one shared
+    /// foot phase (`FootPhaseSyncGroup`). Starting and stopping are
+    /// inertialized state switches; the feet are planted afterwards.
     fn locomotion(&mut self, sk: &Skeleton, pose: &Pose, v: f32, dt: f32) -> LocalPose {
         let c = self.clips;
-        let (dw, dr) = (self.dur(c.walk), self.dur(c.run));
-        let wr = if c.run.is_some() { smoothstep(self.walk_speed * 1.25, self.run_speed * 0.85, v) } else { 0.0 };
-        let rw = (v / self.walk_speed).clamp(0.55, 1.6);
-        let rr = (v / self.run_speed).clamp(0.6, 1.5);
-        let freq = (1.0 - wr) * rw / dw + wr * rr / dr;
-        let moving = smoothstep(0.08, 0.6, v);
-        self.phase = (self.phase + dt * freq * moving.max(0.05)).rem_euclid(1.0);
-        let mut p = self.sample(c.walk, self.phase * dw, true).unwrap_or_else(|| LocalPose::rest(&self.inst.asset.skel));
-        if wr > 0.0 {
-            if let Some(r) = self.sample(c.run, self.phase * dr, true) {
-                p.blend_to(&r, wr);
+        let was = self.moving;
+        self.moving = if was { v > 0.12 } else { v > 0.25 };
+        if self.moving != was {
+            self.inertia.trigger(if self.moving { 0.3 } else { 0.45 });
+            if self.moving {
+                if let Some(g) = self.sync.as_mut() {
+                    // first step: the left leg swinging through to its heel strike
+                    g.phase = 0.82;
+                }
             }
         }
-        if moving < 1.0 {
+        if !self.moving {
             self.idle_time += dt;
             let idle = match self.idle_clip {
                 Some(k) => self.sample(Some(k), self.idle_time, true),
                 None => None,
             };
-            let idle = idle.unwrap_or_else(|| self.from_proc(sk, pose));
-            let mut i = idle;
-            i.blend_to(&p, moving);
-            p = i;
-        } else {
-            self.idle_time = 0.0;
+            return idle.unwrap_or_else(|| self.from_proc(sk, pose));
+        }
+        self.idle_time = 0.0;
+        let (dw, dr) = (self.dur(c.walk), self.dur(c.run));
+        let wr = if c.run.is_some() { smoothstep(self.walk_speed * 1.25, self.run_speed * 0.85, v) } else { 0.0 };
+        // playback rates matching the stride to the ground speed
+        let rw = (v / self.walk_speed).clamp(0.45, 1.6);
+        let rr = (v / self.run_speed).clamp(0.6, 1.5);
+        let freq = (1.0 - wr) * rw / dw + wr * rr / dr;
+        let (tw, tr) = match self.sync.as_mut() {
+            Some(g) => {
+                if let Some(e) = g.entries.get_mut(0) {
+                    e.weight = 1.0 - wr;
+                }
+                if let Some(e) = g.entries.get_mut(1) {
+                    e.weight = wr;
+                }
+                g.playback_rate_scale = 1.0;
+                let f0 = g.effective_frequency_hz().max(1e-4);
+                g.playback_rate_scale = freq / f0;
+                g.advance(dt);
+                (g.clip_sample_time(0).unwrap_or(0.0), g.clip_sample_time(1).unwrap_or(0.0))
+            }
+            None => {
+                self.phase = (self.phase + dt * freq).rem_euclid(1.0);
+                (self.phase * dw, self.phase * dr)
+            }
+        };
+        let mut p = self.sample(c.walk, tw, true).unwrap_or_else(|| LocalPose::rest(&self.inst.asset.skel));
+        if wr > 0.0 {
+            if let Some(r) = self.sample(c.run, tr, true) {
+                p.blend_to(&r, wr);
+            }
         }
         p
+    }
+
+    /// Whether the locomotion state is walking / running (not standing).
+    pub fn moving(&self) -> bool {
+        self.moving
     }
 
     /// World transform of one of our rig's joints, expressed like the
