@@ -6,8 +6,20 @@
 //! module only spawns, steps (with car-to-car contacts), converts meshes
 //! (cached per part mesh, so a car costs nothing to redraw until it is
 //! dented) and hands out the chase camera.
+//!
+//! With the SupraSurfer models present ([`crate::play::asset_root`]) the
+//! island gets Andreas's own cars instead: [`fit`] fits the rig to each GLB,
+//! [`skin`] draws the imported body (crushed, panels detaching, glass
+//! cracking and shattering into [`GlassShard`]s) on the live rig.
 
-use super::DynDraw;
+pub mod fit;
+pub mod glb;
+mod meshopt;
+pub mod skin;
+
+use super::{DynDraw, TexturedDraw};
+use fit::CarModel;
+use skin::CarSkin;
 use crate::layout::{Layout, RoadKind};
 use crate::mesh::{mat, Mesh, Vertex};
 use bevy_math::{Vec2, Vec3};
@@ -70,7 +82,26 @@ pub struct Garage {
     /// Converted meshes, keyed by part mesh identity + material + colour.
     /// Holds the rig's `Arc` so a key's address cannot be reused.
     cache: Mutex<HashMap<CacheKey, (Arc<PartMesh>, Arc<Mesh>)>>,
+    /// Imported body per car (`None` = procedural rig body).
+    skins: Mutex<Vec<Option<CarSkin>>>,
+    /// Shattered glass tumbling on the ground.
+    pub shards: Vec<GlassShard>,
 }
+
+/// One piece of shattered glass.
+#[derive(Clone, Copy, Debug)]
+pub struct GlassShard {
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub axis: Vec3,
+    pub angle: f32,
+    pub spin: f32,
+    pub size: f32,
+    pub age: f32,
+}
+
+const SHARD_LIFE: f32 = 9.0;
+const MAX_SHARDS: usize = 400;
 
 impl std::fmt::Debug for Garage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -94,19 +125,157 @@ impl Garage {
     /// An empty garage (add cars with [`Garage::push`]).
     #[must_use]
     pub fn new() -> Self {
-        Self { cars: Vec::new(), liveries: Vec::new(), cache: Mutex::new(HashMap::new()) }
+        Self { cars: Vec::new(), liveries: Vec::new(), cache: Mutex::new(HashMap::new()), skins: Mutex::new(Vec::new()), shards: Vec::new() }
     }
 
     pub fn push(&mut self, car: Vehicle, livery: [f32; 4]) -> usize {
         self.cars.push(car);
         self.liveries.push(livery);
+        self.skins_mut().push(None);
         self.cars.len() - 1
+    }
+
+    fn skins_mut(&mut self) -> &mut Vec<Option<CarSkin>> {
+        self.skins.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Park an imported car: the rig fitted to `model` at `at`, facing `yaw`.
+    pub fn push_model(&mut self, model: Arc<CarModel>, at: Vec3, yaw: f32, world: &dyn WorldQuery) -> usize {
+        let mut car = Vehicle::with_spec(model.archetype, model.spec, at, yaw, world);
+        car.set_part_boxes(model.part_boxes);
+        let i = self.push(car, [1.0; 4]);
+        self.skins_mut()[i] = Some(CarSkin::new(model));
+        i
+    }
+
+    /// The imported model of car `i`, if it has one.
+    #[must_use]
+    pub fn model(&self, i: usize) -> Option<Arc<CarModel>> {
+        self.skins.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(i).and_then(|s| s.as_ref().map(|s| s.model.clone()))
+    }
+
+    /// Andreas's cars on the island's open roads: the coast road shoulder,
+    /// the harbour road, the beach lot by the surf beach, the lake lane and
+    /// the falls road; the rock crawler at the foot of the cliff trail. The
+    /// town ring is too tight for parked cars. `None` when a model is missing
+    /// or fails to fit (the caller falls back to the procedural cars).
+    #[must_use]
+    pub fn spawn_imported(lay: &Layout, world: &dyn WorldQuery, root: &std::path::Path) -> Option<Self> {
+        let mut models: Vec<Arc<CarModel>> = Vec::new();
+        for def in fit::CARS {
+            match fit::load_car(root, def) {
+                Ok(m) => models.push(m),
+                Err(e) => eprintln!("suprasurfer car {}: {e}", def.id),
+            }
+        }
+        if models.len() < 4 {
+            return None;
+        }
+        let mut g = Self::new();
+        let mut taken: Vec<Vec3> = Vec::new();
+        let free = |p: Vec3, half: f32, taken: &[Vec3]| {
+            let y = world.height(p.x, p.z);
+            !world.blocked(Vec3::new(p.x, y, p.z), 1.6)
+                && !world.blocked(Vec3::new(p.x, y, p.z) + Vec3::X * half, 1.2)
+                && !world.blocked(Vec3::new(p.x, y, p.z) - Vec3::X * half, 1.2)
+                && !world.blocked(Vec3::new(p.x, y, p.z) + Vec3::Z * half, 1.2)
+                && !world.blocked(Vec3::new(p.x, y, p.z) - Vec3::Z * half, 1.2)
+                && taken.iter().all(|q| q.distance(p) > 9.0)
+                && y > 0.6
+                && world.normal(p.x, p.z).y > 0.94
+                && [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z].iter().all(|d| (world.height(p.x + d.x * half, p.z + d.z * half) - y).abs() < 0.3 * half.max(1.0))
+        };
+        // try spots k = start, start + step, ... along `pts`
+        let place = |g: &mut Self, m: &Arc<CarModel>, pts: &[Vec3], start: usize, lane: f32, taken: &mut Vec<Vec3>| -> bool {
+            if pts.len() < 2 {
+                return false;
+            }
+            // on the road's edge, clear of the centre line
+            let lane = lane.min(m.spec.half_extents[0] + 0.4).max(lane - m.spec.half_extents[0] - 0.3);
+            for k in 0..pts.len() {
+                let (p, yaw) = spot_on(pts, start + k, lane);
+                if free(p, m.spec.half_extents[2], taken) {
+                    g.push_model(m.clone(), p, yaw, world);
+                    taken.push(p);
+                    return true;
+                }
+            }
+            false
+        };
+        let by_id = |id: &str| models.iter().find(|m| m.def.id == id).cloned();
+        let asphalt: Vec<&crate::layout::Road> = lay.roads.iter().filter(|r| matches!(r.kind, RoadKind::Asphalt)).collect();
+        let lanes: Vec<&crate::layout::Road> = lay.roads.iter().filter(|r| matches!(r.kind, RoadKind::Lane)).collect();
+        let nearest = |roads: &[&crate::layout::Road], target: Vec3| -> Option<(Vec<Vec3>, usize)> {
+            roads
+                .iter()
+                .flat_map(|r| r.pts.iter().enumerate().map(move |(k, p)| (*r, k, Vec2::new(p.x - target.x, p.z - target.z).length())))
+                .min_by(|a, b| a.2.total_cmp(&b.2))
+                .map(|(r, k, _)| (r.pts.clone(), k))
+        };
+        let mut placed: Vec<&str> = Vec::new();
+        // the rock crawler at the foot of the cliff trail (the cobbled stair-lane)
+        if let (Some(m), Some(trail)) = (by_id("rock-crawler"), lay.roads.iter().find(|r| matches!(r.kind, RoadKind::Dirt) && (r.width - 3.2).abs() < 0.01)) {
+            if let Some(end) = trail.pts.last() {
+                if let Some((pts, k)) = nearest(&asphalt, *end) {
+                    if place(&mut g, &m, &pts, k, 6.0, &mut taken) {
+                        placed.push("rock-crawler");
+                    }
+                }
+            }
+        }
+        // beach lot: the coast road nearest the surf beach
+        for (id, lane, skip) in [("vw-bus", 6.2, 0usize), ("jeep-wrangler", 6.0, 3)] {
+            if let (Some(m), Some((pts, k))) = (by_id(id), nearest(&asphalt, lay.surf_beach)) {
+                if place(&mut g, &m, &pts, k + skip, lane, &mut taken) {
+                    placed.push(id);
+                }
+            }
+        }
+        // harbour: the harbour road, from the plaza end
+        for (id, back) in [("crownvic", 2usize), ("custom-van", 6)] {
+            if let (Some(m), Some((pts, k))) = (by_id(id), nearest(&lanes, lay.harbor.plaza)) {
+                let start = k.saturating_sub(back);
+                if place(&mut g, &m, &pts, start, 4.6, &mut taken) {
+                    placed.push(id);
+                }
+            }
+        }
+        // lookout road: the lake lane towards the lookout trail
+        for (id, off) in [("land-cruiser", 0usize), ("toyota-4runner", 4)] {
+            if let (Some(m), Some((pts, k))) = (by_id(id), nearest(&lanes, lay.lookout)) {
+                if place(&mut g, &m, &pts, k + off, 4.6, &mut taken) {
+                    placed.push(id);
+                }
+            }
+        }
+        // the rest along the coast road shoulder, spread out
+        if let Some(ring) = asphalt.iter().max_by_key(|r| r.pts.len()) {
+            let rest: Vec<Arc<CarModel>> = models.iter().filter(|m| !placed.contains(&m.def.id)).cloned().collect();
+            let n = ring.pts.len();
+            let hp = lay.harbor.plaza;
+            let k0 = ring.pts.iter().enumerate().min_by(|a, b| a.1.distance(hp).total_cmp(&b.1.distance(hp))).map_or(0, |(k, _)| k);
+            for (j, m) in rest.iter().enumerate() {
+                // first one close to the harbour (the "car" spawn), then spread round the island
+                let start = k0 + j * n / rest.len().max(1);
+                place(&mut g, m, &ring.pts, start, 6.0, &mut taken);
+            }
+        }
+        (g.cars.len() >= 4).then_some(g)
     }
 
     /// Park four cars: two on the town ring road, one at the harbour, one
     /// on the coast road. Spots that a building or prop blocks are skipped.
     #[must_use]
     pub fn spawn_island(lay: &Layout, world: &dyn WorldQuery) -> Self {
+        if let Some(g) = crate::play::asset_root().and_then(|root| Self::spawn_imported(lay, world, &root)) {
+            return g;
+        }
+        Self::spawn_procedural(lay, world)
+    }
+
+    /// The four procedural rig cars (no model folder).
+    #[must_use]
+    pub fn spawn_procedural(lay: &Layout, world: &dyn WorldQuery) -> Self {
         let mut g = Self::new();
         let free = |p: Vec3, taken: &[Vec3]| !world.blocked(Vec3::new(p.x, world.height(p.x, p.z), p.z), 1.6) && taken.iter().all(|q| q.distance(p) > 12.0);
         let mut taken: Vec<Vec3> = Vec::new();
@@ -146,6 +315,84 @@ impl Garage {
             place(&mut g, &road.pts, road.pts.len() / 3, VehicleArchetype::ApexGT, 1.8, &mut taken);
         }
         g
+    }
+
+    /// Line every car up side by side across a straight, flat stretch of the
+    /// coast road (a showroom for captures). Returns where to stand to see
+    /// them (feet) and the direction to face.
+    pub fn line_up(&mut self, lay: &Layout, world: &dyn WorldQuery) -> Option<(Vec3, Vec3)> {
+        let ring = lay.roads.iter().filter(|r| matches!(r.kind, RoadKind::Asphalt)).max_by_key(|r| r.pts.len())?;
+        let pts = &ring.pts;
+        let n = pts.len();
+        let span = self.cars.len() as f32 * 3.6 + 8.0;
+        let steps = (span / 6.0).ceil() as usize + 1;
+        let straight = (0..n).filter_map(|k| {
+            let a = pts[k];
+            let b = pts[(k + steps) % n];
+            let d = Vec2::new(b.x - a.x, b.z - a.z);
+            let len: f32 = (0..steps).map(|j| pts[(k + j) % n].distance(pts[(k + j + 1) % n])).sum();
+            let flat = (0..steps).all(|j| (pts[(k + j) % n].y - a.y).abs() < 1.5);
+            let side = Vec2::new(-d.y, d.x).normalize_or_zero();
+            let clear = (0..=steps).all(|j| {
+                let p = pts[(k + j) % n];
+                (-6..=14).all(|o| !world.blocked(Vec3::new(p.x + side.x * o as f32, p.y, p.z + side.y * o as f32), 1.0))
+            });
+            (flat && clear && d.length() > len * 0.97 && a.y > 1.0).then_some((k, a.y))
+        });
+        let (k, _) = straight.min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let a = pts[k];
+        let b = pts[(k + steps) % n];
+        let f = Vec3::new(b.x - a.x, 0.0, b.z - a.z).normalize();
+        let side = Vec3::new(-f.z, 0.0, f.x);
+        let yaw = side.x.atan2(side.z);
+        let count = self.cars.len();
+        for i in 0..count {
+            let p = a + f * (4.0 + i as f32 * 3.6);
+            let fresh = Vehicle::with_spec(self.cars[i].archetype, self.cars[i].spec, p, yaw, world);
+            self.cars[i].pos = fresh.pos;
+            self.cars[i].rot = fresh.rot;
+            self.cars[i].vel = Vec3::ZERO;
+            self.cars[i].ang = Vec3::ZERO;
+            for (w, fw) in self.cars[i].wheels.iter_mut().zip(fresh.wheels) {
+                w.hub = fw.hub;
+            }
+        }
+        let stand = a + f * 2.0 + side * 7.0;
+        Some((Vec3::new(stand.x, world.height(stand.x, stand.z), stand.z), -side))
+    }
+
+    /// Capture set-up: the lineup, then one car (the Bronco if present)
+    /// moved 30 m back down the road, aimed at the side of the first car in
+    /// the row (the Crown Victoria if present). Returns where to stand to get in.
+    pub fn crash_course(&mut self, lay: &Layout, world: &dyn WorldQuery) -> Option<Vec3> {
+        let pick = |g: &Self, id: &str, not: Option<usize>| (0..g.cars.len()).find(|&i| Some(i) != not && g.model(i).is_some_and(|m| m.def.id == id));
+        let target = pick(self, "crownvic", None).unwrap_or(0);
+        if target != 0 {
+            self.swap_cars(0, target);
+        }
+        self.line_up(lay, world)?;
+        let driver = pick(self, "bronco", Some(0)).unwrap_or(1.min(self.cars.len() - 1));
+        let t = &self.cars[0];
+        let side = t.forward();
+        let f = Vec3::new(side.z, 0.0, -side.x);
+        let start = t.pos - f * 30.0 + side * 0.4;
+        let yaw = f.x.atan2(f.z);
+        let fresh = Vehicle::with_spec(self.cars[driver].archetype, self.cars[driver].spec, start, yaw, world);
+        let c = &mut self.cars[driver];
+        c.pos = fresh.pos;
+        c.rot = fresh.rot;
+        for (w, fw) in c.wheels.iter_mut().zip(fresh.wheels) {
+            w.hub = fw.hub;
+        }
+        let d = c.exit_point();
+        Some(Vec3::new(d.x, world.height(d.x, d.z), d.z))
+    }
+
+    /// Swap two cars (with their liveries and models).
+    pub fn swap_cars(&mut self, a: usize, b: usize) {
+        self.cars.swap(a, b);
+        self.liveries.swap(a, b);
+        self.skins_mut().swap(a, b);
     }
 
     /// The car whose door is within [`ENTER_RANGE`] of `pos`, nearest first.
@@ -189,6 +436,83 @@ impl Garage {
                 collide_cars(&mut lo[i], &mut hi[0]);
             }
         }
+        self.step_shards(world);
+    }
+
+    fn step_shards(&mut self, world: &dyn WorldQuery) {
+        let dt = foreplay_gameplay::SIM_DT;
+        let mut new = Vec::new();
+        for (ci, car) in self.cars.iter().enumerate() {
+            for e in car.events() {
+                if let VehicleEvent::GlassShattered { pane, .. } = e {
+                    let Some(m) = self.skins.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner).get(ci).and_then(|s| s.as_ref().map(|s| s.model.clone())) else { continue };
+                    // shards from the pane's own triangles
+                    let region = fit::Region::Glass(*pane);
+                    let pts: Vec<Vec3> = m.pieces.iter().filter(|p| p.region == region).flat_map(|p| p.positions.iter().copied()).collect();
+                    if pts.is_empty() {
+                        continue;
+                    }
+                    let n = 28;
+                    for s in 0..n {
+                        let lp = pts[(s * 7919 + ci * 31) % pts.len()];
+                        let wp = car.pos + car.rot * lp;
+                        let h = |k: u32| ((((s as u32).wrapping_mul(2_654_435_761) ^ k.wrapping_mul(40_503)) % 1000) as f32 / 1000.0) * 2.0 - 1.0;
+                        let out = (car.rot * Vec3::new(lp.x, 0.0, lp.z)).normalize_or(Vec3::Y);
+                        new.push(GlassShard {
+                            pos: wp,
+                            vel: car.vel * 0.6 + out * (1.5 + h(1).abs() * 2.0) + Vec3::new(h(2), 1.5 + h(3).abs() * 2.0, h(4)),
+                            axis: Vec3::new(h(5), h(6), h(7)).normalize_or(Vec3::X),
+                            angle: h(8) * 3.0,
+                            spin: h(9) * 14.0,
+                            size: 0.035 + h(10).abs() * 0.06,
+                            age: 0.0,
+                        });
+                    }
+                }
+            }
+        }
+        self.shards.extend(new);
+        if self.shards.len() > MAX_SHARDS {
+            let cut = self.shards.len() - MAX_SHARDS;
+            self.shards.drain(..cut);
+        }
+        for s in &mut self.shards {
+            s.age += dt;
+            let g = world.ground_below(s.pos + Vec3::Y * 0.3);
+            if s.pos.y > g + 0.01 || s.vel.y > 0.0 {
+                s.vel.y -= 9.81 * dt;
+                s.pos += s.vel * dt;
+                s.angle += s.spin * dt;
+                if s.pos.y < g + 0.01 {
+                    s.pos.y = g + 0.01;
+                    s.vel = Vec3::new(s.vel.x * 0.35, -s.vel.y * 0.2, s.vel.z * 0.35);
+                    s.spin *= 0.4;
+                }
+            }
+        }
+        self.shards.retain(|s| s.age < SHARD_LIFE);
+    }
+
+    /// One mesh with every glass shard (world space).
+    #[must_use]
+    pub fn shard_mesh(&self) -> Option<Mesh> {
+        if self.shards.is_empty() {
+            return None;
+        }
+        let mut m = Mesh::default();
+        for s in &self.shards {
+            let q = bevy_math::Quat::from_axis_angle(s.axis, s.angle);
+            let a = q * Vec3::new(s.size, 0.0, 0.0);
+            let b = q * Vec3::new(-s.size * 0.5, 0.0, s.size * 0.9);
+            let c = q * Vec3::new(-s.size * 0.4, 0.0, -s.size * 0.8);
+            let n = (q * Vec3::Y).to_array();
+            let base = m.vertices.len() as u32;
+            for p in [a, b, c] {
+                m.vertices.push(Vertex { pos: (s.pos + p).to_array(), normal: n, uv: [0.0; 2], color: [0.55, 0.62, 0.66, 0.6], mat: mat::GLASS_DARK, aux: 0.0, wind: 0.0, ao: 1.0 });
+            }
+            m.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 1]);
+        }
+        Some(m)
     }
 
     /// Events car `i` raised during the last step.
@@ -202,12 +526,25 @@ impl Garage {
         self.cars[i].chase_camera()
     }
 
-    /// Island meshes for every car part and debris piece.
+    /// Island meshes for every car part and debris piece (imported cars'
+    /// textured pieces are dropped: use [`Garage::draws_all`]).
     #[must_use]
     pub fn draws(&self) -> Vec<DynDraw> {
+        self.draws_all().0
+    }
+
+    /// Island meshes and textured meshes for every car, debris piece and shard.
+    #[must_use]
+    pub fn draws_all(&self) -> (Vec<DynDraw>, Vec<TexturedDraw>) {
         let mut cache = self.cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut skins = self.skins.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut out = Vec::new();
-        for (car, livery) in self.cars.iter().zip(&self.liveries) {
+        let mut tex = Vec::new();
+        for (i, (car, livery)) in self.cars.iter().zip(&self.liveries).enumerate() {
+            if let Some(Some(skin)) = skins.get_mut(i) {
+                skin.draws(car, &mut out, &mut tex);
+                continue;
+            }
             for part in car.render_parts() {
                 let color = if part.material == RenderMaterial::Paint { *livery } else { part.color };
                 let key = (Arc::as_ptr(&part.mesh) as usize, part.material as u8, color.map(f32::to_bits));
@@ -223,13 +560,58 @@ impl Garage {
         if cache.len() > 256 {
             cache.retain(|_, (pm, _)| Arc::strong_count(pm) > 1);
         }
-        out
+        if let Some(m) = self.shard_mesh() {
+            out.push(DynDraw { mesh: Arc::new(m), model: bevy_math::Mat4::IDENTITY });
+        }
+        (out, tex)
     }
 }
 
 impl Default for Garage {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod model_tests;
+
+#[cfg(test)]
+mod dump {
+    #[test]
+    #[ignore]
+    fn dump_models() {
+        let Some(root) = crate::play::asset_root() else { return };
+        for dir in [std::env::var("FP_DUMP_DIR").unwrap_or_else(|_| "weapons".into())] {
+            let mut files: Vec<_> = std::fs::read_dir(root.join(dir)).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "glb")).collect();
+            files.sort();
+            for f in files {
+                match super::glb::load_cached(&f) {
+                    Ok(m) => {
+                        let (lo, hi) = m.bounds();
+                        println!("== {} tris {} prims {} lo {lo:.3} hi {hi:.3}", f.display(), m.triangle_count(), m.prims.len());
+                        for n in m.nodes.iter().filter(|n| { let l = n.name.to_ascii_lowercase(); l.contains("wrist") || l.contains("hand_") || l.contains("trigger") || l.contains("camera") || l.contains("muzzle") || l.starts_with("root") || l.contains("armature") }) {
+                            println!("   node {} at {:.3}", n.name, n.world.transform_point3(bevy_math::Vec3::ZERO));
+                        }
+                        if let Ok(dir) = std::env::var("FP_DUMP_PTS") {
+                            let mut out = String::new();
+                            for (pi, p) in m.prims.iter().enumerate() {
+                                for v in p.positions.iter().step_by(3) {
+                                    out += &format!("{pi} {} {} {}\n", v.x, v.y, v.z);
+                                }
+                            }
+                            let _ = std::fs::write(format!("{dir}/{}.txt", f.file_stem().unwrap().to_string_lossy()), out);
+                        }
+                        for p in m.prims.iter().take(12) {
+                            let (mut a, mut b) = (bevy_math::Vec3::splat(1e9), bevy_math::Vec3::splat(-1e9));
+                            for v in &p.positions { a = a.min(*v); b = b.max(*v); }
+                            println!("   {:?} mat {} bc {:?} blend {} tex {} col {} paint {} n {} lo {a:.2} hi {b:.2}", &p.path[..p.path.len().min(3)], p.material.name, p.material.base_color, p.material.blend, p.material.albedo.is_some(), p.colors.is_some(), p.paint.is_some(), p.indices.len()/3);
+                        }
+                    }
+                    Err(e) => println!("!! {e}"),
+                }
+            }
+        }
     }
 }
 
@@ -243,7 +625,7 @@ mod tests {
     fn parks_four_distinct_cars_on_island_roads_that_settle() {
         let lay = test_layout();
         let w = IslandWorld::new(lay);
-        let mut g = Garage::spawn_island(lay, &w);
+        let mut g = Garage::spawn_procedural(lay, &w);
         assert_eq!(g.cars.len(), 4, "spawned {}", g.cars.len());
         for i in 0..4 {
             for j in i + 1..4 {
@@ -274,7 +656,7 @@ mod tests {
     fn enter_drive_and_ram_another_car() {
         let lay = test_layout();
         let w = IslandWorld::new(lay);
-        let mut g = Garage::spawn_island(lay, &w);
+        let mut g = Garage::spawn_procedural(lay, &w);
         let door = g.cars[0].exit_point();
         assert_eq!(g.nearest_enterable(door), Some(0));
         assert_eq!(g.nearest_enterable(door + Vec3::new(40.0, 0.0, 40.0)), None);

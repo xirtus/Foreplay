@@ -7,7 +7,9 @@
 //! animation action, and impulses for the Gaussian causal fields).
 //!
 //! Controls (all from [`PlayInput`]):
-//! - `choice` 1..4: carbine, sidearm, pump shotgun, blade.
+//! - `choice` 1..6: carbine, sidearm, pump shotgun, blade, marksman rifle,
+//!   coil gun (carbine, marksman rifle and coil gun are Andreas's models when
+//!   the SupraSurfer folder is present, see [`models`]).
 //! - Guns: `fire` shoots, `aim` aims down sights (over the shoulder in third
 //!   person), `reload`, `melee` = quick weapon bash.
 //! - Blade: `fire` light combo, `melee` heavy combo (light then heavy chains
@@ -19,6 +21,7 @@ pub mod enemies;
 pub mod fx;
 pub mod melee;
 pub mod meshes;
+pub mod models;
 pub mod posing;
 pub mod range;
 pub mod raycast;
@@ -27,7 +30,7 @@ pub mod weapons;
 use crate::layout::Layout;
 use crate::mesh::Mesh;
 use crate::play::causal::ImpulseKind;
-use crate::play::{DynDraw, HudText, PlayInput};
+use crate::play::{DynDraw, HudText, PlayInput, TexturedDraw};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use enemies::{Enemy, EnemyAct, EnemyKind, PlayerView};
 use foreplay_abilities::duel::{AtbGauge, DefendOutcome, DuelState, IncomingAttack, PoiseStagger, PostureState, ResourcePool};
@@ -136,6 +139,8 @@ pub struct Combat {
     obstruct: f32,
     fire_anim: f32,
     since_shot: f32,
+    /// Textured weapon draws of the last [`Combat::draws`] (imported models).
+    textured: Vec<TexturedDraw>,
 }
 
 impl std::fmt::Debug for Combat {
@@ -191,7 +196,7 @@ impl Combat {
         let mut player = DuelState::new(100.0, AtbGauge::default(), PostureState::new(100.0, 18, 90));
         player.poise = foreplay_abilities::duel::PoiseAndHyperarmor::new(40.0, 150, 0.8);
         Self {
-            guns: vec![Gun::new(WeaponKind::Rifle), Gun::new(WeaponKind::Pistol), Gun::new(WeaponKind::Shotgun)],
+            guns: vec![Gun::new(WeaponKind::Rifle), Gun::new(WeaponKind::Pistol), Gun::new(WeaponKind::Shotgun), Gun::new(WeaponKind::Sniper), Gun::new(WeaponKind::Coil)],
             blade_mesh: Arc::new(meshes::blade()),
             weapon: WeaponKind::Rifle,
             melee: MeleeRig::default(),
@@ -229,6 +234,7 @@ impl Combat {
             obstruct: 0.0,
             fire_anim: 0.0,
             since_shot: 10.0,
+            textured: Vec::new(),
         }
     }
 
@@ -594,7 +600,8 @@ impl Combat {
         let mxf = gw * Mat4::from_translation(gun.geo.muzzle);
         self.ballistics.fire(&ctl, Shooter::Player, origin, dir, muzzle, seq, spread, tracer);
         let flash = match kind {
-            WeaponKind::Shotgun => 1.6,
+            WeaponKind::Shotgun | WeaponKind::Sniper => 1.6,
+            WeaponKind::Coil => 0.7,
             WeaponKind::Pistol => 0.8,
             _ => 1.0,
         };
@@ -602,7 +609,7 @@ impl Combat {
         self.fx.eject(port, right, up, self.body.velocity, kind == WeaponKind::Shotgun);
         ev.causal.push((muzzle + dir * 0.3, if kind == WeaponKind::Shotgun { 0.6 } else { 0.25 }, ImpulseKind::GunSmoke));
         ev.camera_shake = ev.camera_shake.max(match kind {
-            WeaponKind::Shotgun => 0.35,
+            WeaponKind::Shotgun | WeaponKind::Sniper => 0.35,
             WeaponKind::Pistol => 0.08,
             _ => 0.1,
         });
@@ -793,15 +800,29 @@ impl Combat {
         self.hand_xform = Some(hand_xform);
         let mesh = match self.weapon {
             WeaponKind::Blade => self.blade_mesh.clone(),
-            _ => self.current_gun()?.mesh.clone(),
+            _ => {
+                let g = self.current_gun()?;
+                if g.model.is_some() {
+                    // drawn by `draws` from the imported model (textured)
+                    return None;
+                }
+                g.mesh.clone()
+            }
         };
         Some(DynDraw { mesh, model: hand_xform })
+    }
+
+    /// Textured draws (imported weapon models) produced by the last
+    /// [`Combat::draws`] call.
+    pub fn take_textured(&mut self) -> Vec<TexturedDraw> {
+        std::mem::take(&mut self.textured)
     }
 
     /// Everything combat draws this frame: hostiles, the range, effects and
     /// (in first person) the viewmodel with arms.
     pub fn draws(&mut self, t: f32) -> Vec<DynDraw> {
         let mut out = Vec::new();
+        self.textured.clear();
         for e in &self.enemies {
             if e.alive() || e.dead_time < 40.0 {
                 self.enemy_meshes.draws(e, &mut out);
@@ -812,7 +833,18 @@ impl Combat {
             out.push(DynDraw { mesh: self.plate_mesh.clone(), model: p.plate_xf(t) });
         }
         if self.first_person && self.player.hp > 0.0 && self.body.mode != AvatarMode::Driving {
-            self.viewmodel(&mut out);
+            let mut tex = Vec::new();
+            self.viewmodel(&mut out, &mut tex);
+            self.textured = tex;
+        } else if let (Some(h), Some(m)) = (self.hand_xform, self.current_gun().and_then(|g| g.model.clone())) {
+            // third person: Andreas's model in the hero's hand
+            if self.player.hp > 0.0 && self.body.mode != AvatarMode::Driving {
+                let mut tex = Vec::new();
+                for p in &m.tp {
+                    p.emit(h, &mut out, &mut tex);
+                }
+                self.textured = tex;
+            }
         } else if self.hand_xform.is_none() && self.player.hp > 0.0 && self.body.mode != AvatarMode::Driving {
             // no hero socket wired yet: draw the weapon at the stand-in hand
             let h = self.hand();
@@ -829,12 +861,19 @@ impl Combat {
         out
     }
 
-    fn viewmodel(&self, out: &mut Vec<DynDraw>) {
+    fn viewmodel(&self, out: &mut Vec<DynDraw>, tex: &mut Vec<TexturedDraw>) {
         let cam = camera_frame(self.eye, self.dir);
         let lower = Mat4::from_translation(Vec3::new(0.0, -0.25 * self.switch_anim, 0.0)) * Mat4::from_rotation_x(0.6 * self.switch_anim);
         if let Some(g) = self.current_gun() {
             let local = lower * g.viewmodel_local(self.obstruct);
-            out.push(DynDraw { mesh: g.mesh.clone(), model: cam * local });
+            match &g.model {
+                Some(m) => {
+                    for p in &m.fp {
+                        p.emit(cam * local, out, tex);
+                    }
+                }
+                None => out.push(DynDraw { mesh: g.mesh.clone(), model: cam * local }),
+            }
             let pose = g.pose;
             // arms from the two-bone IK (camera space), drawn as sleeve + glove
             for (arm, grip) in [(pose.primary_arm, Vec3::ZERO), (pose.support_arm, g.geo.support_grip)] {

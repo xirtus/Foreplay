@@ -173,6 +173,7 @@ pub struct Vehicle {
     tick: u32,
     smoke_sent: bool,
     fire_sent: bool,
+    part_boxes: Option<Arc<[(Vec3, Vec3); 10]>>,
 }
 
 /// Inverse world inertia applied to a vector.
@@ -198,7 +199,14 @@ impl Vehicle {
     /// facing `yaw` (0 = +Z, + towards +X).
     #[must_use]
     pub fn new(archetype: VehicleArchetype, at: Vec3, yaw: f32, world: &dyn WorldQuery) -> Self {
-        let spec = archetype.spec();
+        Self::with_spec(archetype, archetype.spec(), at, yaw, world)
+    }
+
+    /// A parked car with a custom spec (an imported model fitted to the rig:
+    /// its own extents, wheel positions, mass and tune). `archetype` only
+    /// names the handling family.
+    #[must_use]
+    pub fn with_spec(archetype: VehicleArchetype, spec: VehicleSpec, at: Vec3, yaw: f32, world: &dyn WorldQuery) -> Self {
         let hubs = mesh::wheel_hubs(&spec);
         let rot = Quat::from_rotation_y(yaw);
         let g = world.ground_below(at + Vec3::Y * 1.5);
@@ -254,6 +262,24 @@ impl Vehicle {
             tick: 0,
             smoke_sent: false,
             fire_sent: false,
+            part_boxes: None,
+        }
+    }
+
+    /// Override the debris boxes (car-local centre, half extents) of the
+    /// detachable parts, indexed by [`PartKind::index`] — for imported bodies
+    /// whose hood / doors / bumpers are cut from the model rather than the
+    /// procedural profile.
+    pub fn set_part_boxes(&mut self, boxes: [(Vec3, Vec3); 10]) {
+        self.part_boxes = Some(Arc::new(boxes));
+    }
+
+    /// Debris box (car-local centre, half extents) of a detachable part.
+    #[must_use]
+    pub fn part_box(&self, part: PartKind) -> (Vec3, Vec3) {
+        match &self.part_boxes {
+            Some(b) => b[part.index()],
+            None => mesh::part_box(part, &self.spec),
         }
     }
 
@@ -303,7 +329,7 @@ impl Vehicle {
     /// Put the car back on its wheels at its current spot (keeps the damage).
     pub fn recover_upright(&mut self, world: &dyn WorldQuery) {
         let yaw = self.yaw();
-        let fresh = Self::new(self.archetype, self.pos, yaw, world);
+        let fresh = Self::with_spec(self.archetype, self.spec, self.pos, yaw, world);
         self.pos = fresh.pos + Vec3::Y * 0.3;
         self.rot = fresh.rot;
         self.vel = Vec3::ZERO;
@@ -616,7 +642,9 @@ impl Vehicle {
         self.update_camera(world, dt);
         if !self.pos.is_finite() || !self.vel.is_finite() || !self.ang.is_finite() {
             let yaw = 0.0;
-            *self = Self::new(self.archetype, Vec3::ZERO, yaw, world);
+            let boxes = self.part_boxes.take();
+            *self = Self::with_spec(self.archetype, self.spec, Vec3::ZERO, yaw, world);
+            self.part_boxes = boxes;
         }
     }
 
@@ -799,7 +827,7 @@ impl Vehicle {
     /// Mirrors `spawn_debris_piece`: eject outward + up with spin.
     fn spawn_debris(&mut self, part: PartKind, n: Vec3, impulse: f32) {
         let spec = self.spec;
-        let (c, half) = mesh::part_box(part, &spec);
+        let (c, half) = self.part_box(part);
         let wp = self.pos + self.rot * c;
         let seed = self.tick.wrapping_mul(31).wrapping_add(part.index() as u32 * 997);
         let eject = (3.5 + impulse / 14_000.0).clamp(3.5, 12.0);

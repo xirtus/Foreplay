@@ -28,10 +28,15 @@ pub enum WeaponKind {
     Pistol,
     Shotgun,
     Blade,
+    /// Bolt-action marksman rifle (Andreas's `sniper_*_v2`).
+    Sniper,
+    /// Electromagnetic coil gun (Andreas's `coil_*_v2`).
+    Coil,
 }
 
 impl WeaponKind {
-    pub const ALL: [WeaponKind; 4] = [WeaponKind::Rifle, WeaponKind::Pistol, WeaponKind::Shotgun, WeaponKind::Blade];
+    /// Slot order (1..6).
+    pub const ALL: [WeaponKind; 6] = [WeaponKind::Rifle, WeaponKind::Pistol, WeaponKind::Shotgun, WeaponKind::Blade, WeaponKind::Sniper, WeaponKind::Coil];
     pub fn from_slot(slot: u8) -> Option<Self> {
         Self::ALL.get((slot as usize).checked_sub(1)?).copied()
     }
@@ -41,6 +46,8 @@ impl WeaponKind {
             WeaponKind::Pistol => "Sidearm",
             WeaponKind::Shotgun => "Pump shotgun",
             WeaponKind::Blade => "Blade",
+            WeaponKind::Sniper => "Marksman rifle",
+            WeaponKind::Coil => "Coil gun",
         }
     }
     pub fn is_gun(self) -> bool {
@@ -230,6 +237,9 @@ pub struct Gun {
     pub ctl: VoyagerWeaponController,
     pub geo: GunGeometry,
     pub mesh: Arc<Mesh>,
+    /// Andreas's model for this gun, when the SupraSurfer models are present
+    /// (`geo` then comes from it: the real muzzle, grip and sights).
+    pub model: Option<Arc<super::models::WeaponModel>>,
     pub arms: HyperFpsArmSolver,
     pub pose: HyperFpsPoseOutput,
     prev_recoil_deg: Vec2,
@@ -252,8 +262,12 @@ impl Gun {
         let (arch, reserve, (mesh, geo)) = match kind {
             WeaponKind::Rifle => (VoyagerWeaponArchetype::Carbine, 150, meshes::rifle()),
             WeaponKind::Pistol => (VoyagerWeaponArchetype::Sidearm, 75, meshes::pistol()),
+            WeaponKind::Sniper => (VoyagerWeaponArchetype::SniperRifle, 30, meshes::rifle()),
+            WeaponKind::Coil => (VoyagerWeaponArchetype::ElectricGun, 200, meshes::shotgun()),
             _ => (VoyagerWeaponArchetype::Shotgun, 32, meshes::shotgun()),
         };
+        let model = super::models::load(kind);
+        let geo = model.as_ref().map_or(geo, |m| m.geo);
         let mut ctl = VoyagerWeaponController::new(arch, reserve);
         // A handgun works semi-auto; rifle stays on full-auto by default.
         if kind == WeaponKind::Shotgun {
@@ -263,12 +277,14 @@ impl Gun {
         let ads_eye = match kind {
             WeaponKind::Rifle => 0.27,
             WeaponKind::Pistol => 0.42,
+            WeaponKind::Sniper => 0.2,
             _ => 0.3,
         };
         profile.sight_anchor_offset = Vec3::new(0.0, -geo.sight.y, ads_eye - geo.sight.z);
         profile.hip_offset = match kind {
             WeaponKind::Rifle => Vec3::new(0.12, -0.17, 0.3),
             WeaponKind::Pistol => Vec3::new(0.11, -0.15, 0.36),
+            WeaponKind::Sniper => Vec3::new(0.13, -0.18, 0.26),
             _ => Vec3::new(0.12, -0.18, 0.3),
         };
         profile.support_grip_offset = geo.support_grip;
@@ -277,13 +293,13 @@ impl Gun {
         if kind == WeaponKind::Pistol {
             profile.recoil_kick_angular_deg = Vec3::new(60.0, 4.0, -8.0);
             profile.recoil_kick_linear = Vec3::new(0.0, 0.12, -0.35);
-        } else if kind == WeaponKind::Shotgun {
+        } else if kind == WeaponKind::Shotgun || kind == WeaponKind::Sniper {
             profile.recoil_kick_angular_deg = Vec3::new(95.0, 10.0, -10.0);
             profile.recoil_kick_linear = Vec3::new(0.0, 0.1, -1.4);
         }
         let arms = HyperFpsArmSolver::new(profile);
         let pose = arms.sample_pose(&HyperFpsInputState::default());
-        Self { kind, ctl, geo, mesh: Arc::new(mesh), arms, pose, prev_recoil_deg: Vec2::ZERO, rounds_fired: 0 }
+        Self { kind, ctl, geo, mesh: Arc::new(mesh), model, arms, pose, prev_recoil_deg: Vec2::ZERO, rounds_fired: 0 }
     }
 
     /// Stance modifiers from the body state: moving / airborne / crouched.
@@ -307,7 +323,7 @@ impl Gun {
                     out.fired = Some((shot_sequence, spread_deg));
                     self.rounds_fired += 1;
                     let scale = match self.kind {
-                        WeaponKind::Shotgun => 1.6,
+                        WeaponKind::Shotgun | WeaponKind::Sniper => 1.6,
                         WeaponKind::Pistol => 0.8,
                         _ => 0.55,
                     };
