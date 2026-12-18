@@ -43,6 +43,25 @@ pub fn all(lay: &Layout) -> Vec<View> {
     let se = sb - Vec3::new(lay.surf_dir.x, 0.0, lay.surf_dir.y) * 18.0 + along * 60.0;
     let se = Vec3::new(se.x, lay.h(se.x, se.z).max(0.0) + 1.8, se.z);
     out.push(v("07_surf_beach", se, sb - along * 40.0 + Vec3::new(lay.surf_dir.x, 0.0, lay.surf_dir.y) * 40.0 + Vec3::new(0.0, 1.0, 0.0), 65.0, sb, 160.0));
+    // 7b. low at the waterline of the surf beach, looking out at the break
+    // 7c. along the break line from the shore, the sets peeling past
+    {
+        let sp = crate::play::world::surf_wave_params(lay);
+        let out_d = Vec3::new(sp.dir.x, 0.0, sp.dir.y);
+        let al = Vec3::new(-sp.dir.y, 0.0, sp.dir.x);
+        let mut wl = Vec3::new(sp.beach.x, 0.0, sp.beach.y);
+        for k in 0..80 {
+            let q = Vec3::new(sp.beach.x, 0.0, sp.beach.y) + out_d * (k as f32 * 0.5 - 10.0);
+            if lay.h(q.x, q.z) < 0.05 {
+                wl = q;
+                break;
+            }
+        }
+        let wl = wl + al * sp.peak;
+        out.push(v("07b_surf_waterline", wl - out_d * 2.0 + Vec3::new(0.0, lay.h(wl.x - out_d.x * 2.0, wl.z - out_d.z * 2.0).max(0.0) + 0.55, 0.0), wl + out_d * sp.break_s + al * 25.0 + Vec3::new(0.0, 1.2, 0.0), 62.0, wl + out_d * 20.0, 120.0));
+        let e = wl - out_d * 6.0 - al * 70.0;
+        out.push(v("07c_surf_set", Vec3::new(e.x, lay.h(e.x, e.z).max(0.0) + 3.5, e.z), wl + out_d * (sp.break_s * 0.8) + al * 40.0, 55.0, wl + out_d * 40.0, 160.0));
+    }
     // 8. clear lagoon over the tunnel (the glass-water shot)
     let tp = lay.tunnel.point(1.95);
     let tt = lay.tunnel.tangent(1.95);
