@@ -1766,9 +1766,9 @@ dependencies = [
  "bytemuck",
  "foreplay-audio",
  "foreplay-core",
- "foreplay-matsynth",
  "gilrs",
  "image",
+ "matsynth",
  "naga",
  "pollster",
  "wgpu",
@@ -1856,13 +1856,6 @@ version = "1.1.0"
 dependencies = [
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "foreplay-matsynth"
-version = "1.1.0"
-dependencies = [
- "image",
 ]
 
 [[package]]
@@ -2949,6 +2942,14 @@ checksum = "3f607c237553f086e7043417a51df26b2eb899d3caff94e6a67592ff992fedc7"
 dependencies = [
  "autocfg",
  "rawpointer",
+]
+
+[[package]]
+name = "matsynth"
+version = "0.1.0"
+source = "git+https://github.com/xirtus/Matsynth?branch=main#1bdd8d0be5843beee5f122fab9f919f7ecbfc50f"
+dependencies = [
+ "image",
 ]
 
 [[package]]
