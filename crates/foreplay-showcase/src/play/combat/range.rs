@@ -49,15 +49,20 @@ impl Plate {
 #[derive(Clone, Debug, Default)]
 pub struct Range {
     pub plates: Vec<Plate>,
-    /// Where to stand (the lookout platform).
+    /// Firing point, on the ground just outside the lookout tower.
     pub stand: Vec3,
     pub total_hits: u32,
     pub last_hit: Option<(usize, f32)>,
 }
 
+/// Firing point distance from the tower centre (its legs splay to ~5 m).
+pub const STAND_OFFSET: f32 = 8.0;
+
 impl Range {
-    /// Lay the range out from `stand` along the most open downhill bearing.
-    pub fn new(world: &dyn WorldQuery, stand: Vec3) -> Self {
+    /// Lay the range out from `anchor` (the lookout tower) along the most open
+    /// downhill bearing; the firing point sits just outside the tower's legs.
+    pub fn new(world: &dyn WorldQuery, anchor: Vec3) -> Self {
+        let stand = anchor;
         let mut best = (0.0f32, f32::MIN);
         for k in 0..24 {
             let a = k as f32 / 24.0 * std::f32::consts::TAU;
@@ -65,7 +70,7 @@ impl Range {
             // score: flat-ish lane that stays below eye height with no big bumps
             let mut score = 0.0;
             for s in [10.0f32, 25.0, 50.0, 100.0, 150.0] {
-                let p = Vec2::new(stand.x, stand.z) + d * s;
+                let p = Vec2::new(stand.x, stand.z) + d * (s + STAND_OFFSET);
                 let h = world.height(p.x, p.y);
                 let rel = h - stand.y;
                 score -= (rel + s * 0.08).abs() * 0.5 + if rel > 0.5 { 50.0 } else { 0.0 };
@@ -79,6 +84,8 @@ impl Range {
         }
         let a = best.0;
         let d = Vec3::new(a.sin(), 0.0, a.cos());
+        let p = anchor + d * STAND_OFFSET;
+        let stand = Vec3::new(p.x, world.height(p.x, p.z), p.z);
         let side = Vec3::new(d.z, 0.0, -d.x);
         let mut plates = Vec::new();
         for (i, s) in [10.0f32, 25.0, 50.0, 100.0, 150.0, 35.0].into_iter().enumerate() {

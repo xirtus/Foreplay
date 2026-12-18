@@ -135,7 +135,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
         }
     }
     // fade splats that touch the camera
-    alpha = alpha * clamp((dist - 0.35) / 1.2, 0.0, 1.0);
+    alpha = alpha * clamp((dist - 0.4) / 1.6, 0.0, 1.0);
     if (alpha < 0.002) {
         discard;
     }

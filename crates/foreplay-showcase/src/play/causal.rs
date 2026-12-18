@@ -179,7 +179,10 @@ impl HeightLut {
 /// A continuous ambient source.
 #[derive(Clone, Copy, Debug)]
 struct Falls {
+    /// Plunge point on the pool surface.
     foot: Vec3,
+    /// Where the curtain meets the cascade (layout's waterfall foot).
+    cascade_top: Vec3,
     lip: Vec3,
     width: f32,
     out_dir: Vec3,
@@ -242,12 +245,27 @@ impl CausalFields {
             let d = Vec3::new(f.foot.x - f.lip.x, 0.0, f.foot.z - f.lip.z);
             // the plunge throws mist away from the cliff (down the river)
             let out_dir = if d.length() > 0.5 { d.normalize() } else { Vec3::new(lay.pool_center.x - f.foot.x, 0.0, lay.pool_center.z - f.foot.z).normalize_or(Vec3::Z) };
-            Falls { foot: f.foot, lip: f.lip, width: f.width, out_dir }
+            // The curtain lands on the boulder cascade below `foot`; the plunge proper is
+            // where the terrain first drops to the pool surface along the outflow.
+            let mut plunge = f.foot;
+            for k in 0..160 {
+                let p = f.foot + out_dir * (k as f32 * 0.5);
+                if lay.h(p.x, p.z) <= f.foot.y + 0.5 {
+                    plunge = Vec3::new(p.x, f.foot.y, p.z);
+                    break;
+                }
+            }
+            Falls { foot: plunge, cascade_top: f.foot, lip: f.lip, width: f.width, out_dir }
         });
         let out = Vec3::new(lay.surf_dir.x, 0.0, lay.surf_dir.y).normalize_or(Vec3::X);
         let surf = (lay.surf_beach != Vec3::ZERO).then(|| Surf { center: lay.surf_beach + out * 28.0, out, along: Vec3::new(-out.z, 0.0, out.x), half_len: 70.0 });
         let lo = Vec2::new(-crate::layout::EXT_X, -crate::layout::EXT_Z);
-        let ground = HeightLut::from_fn(lo, -lo, 4.0, |x, z| lay.h(x, z).max(0.0));
+        // mist and dust rest on whichever is higher: terrain or a water surface
+        let world = crate::play::world::IslandWorld::new(lay);
+        let ground = HeightLut::from_fn(lo, -lo, 4.0, |x, z| {
+            let w = foreplay_gameplay::WorldQuery::water(&world, x, z, 0.0).map_or(f32::MIN, |w| w.height);
+            lay.h(x, z).max(w).max(0.0)
+        });
         let mut f = Self::empty(ground, crate::render::sun_dir());
         f.falls = falls;
         f.surf = surf;
@@ -300,8 +318,10 @@ impl CausalFields {
         if let Some(fa) = self.falls {
             let p = &mut self.pools[Group::Falls as usize];
             // plunge outflow below the spray ceiling + a rotor vortex in front of the curtain
-            let out = fa.out_dir * 4.5 + Vec3::Y * 0.9;
-            p.field.fluid_current_vel_level = [out.x, out.y, out.z, fa.foot.y + 9.0];
+            // the plunge jet spreads out over the pool surface: a low, mostly horizontal
+            // outflow under a ~4 m spray ceiling, so mist hugs the pool and drifts downstream
+            let out = fa.out_dir * 4.0 + Vec3::Y * 0.2;
+            p.field.fluid_current_vel_level = [out.x, out.y, out.z, fa.foot.y + 4.0];
             let vc = fa.foot + fa.out_dir * 7.0;
             p.field.wind_vortex_center_omega = [vc.x, vc.y, vc.z, 1.8];
         }
@@ -311,6 +331,12 @@ impl CausalFields {
             let v = -s.out * 3.0 + Vec3::Y * 0.4;
             p.field.fluid_current_vel_level = [v.x, v.y, v.z, 2.5];
         }
+    }
+
+    /// Where the camera is, for the ambient emitters' distance LOD. `record`
+    /// updates it every frame; call this to step the fields before the first draw.
+    pub fn set_camera(&mut self, cam: Vec3) {
+        self.cam = cam;
     }
 
     pub fn splat_count(&self) -> usize {
@@ -357,7 +383,7 @@ impl CausalFields {
                 for _ in 0..n {
                     let v = rand_unit(&mut self.rng) * 0.6 + Vec3::Y * 0.4;
                     let grey = self.rng.next_range_f32(0.55, 0.75);
-                    let a = (pos + rand_unit(&mut self.rng) * 0.05, v, self.rng.next_range_f32(0.05, 0.12), [grey, grey, grey * 0.97], 0.22, CausalMaterialKind::Smoke, 0.7, 1.4, self.rng.next_range_f32(1.2, 2.6), 6.0, 0.0, 0.35);
+                    let a = (pos + rand_unit(&mut self.rng) * 0.05, v, self.rng.next_range_f32(0.04, 0.09), [grey, grey, grey * 0.97], 0.1, CausalMaterialKind::Smoke, 0.7, 1.4, self.rng.next_range_f32(0.8, 1.8), 4.0, 0.0, 0.35);
                     self.spawn(Group::Fx, a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11);
                 }
             }
@@ -475,25 +501,30 @@ impl CausalFields {
         if let Some(fa) = self.falls
             && fa.foot.distance(self.cam) < self.lod_radius
         {
-            self.acc[0] += h * 420.0;
+            self.acc[0] += h * 360.0;
             let side = Vec3::new(-fa.out_dir.z, 0.0, fa.out_dir.x);
             let fall_h = (fa.lip.y - fa.foot.y).max(5.0);
             while self.acc[0] >= 1.0 {
                 self.acc[0] -= 1.0;
                 let lateral = self.rng.next_range_f32(-0.5, 0.5) * fa.width * 1.1;
                 let up = self.rng.next_f32_unit();
-                // most mist boils off the plunge; some is stripped off the curtain higher up
-                let (pos, vel, size, life) = if self.rng.next_f32_unit() < 0.8 {
-                    let p = fa.foot + side * lateral + fa.out_dir * self.rng.next_range_f32(0.0, 3.0) + Vec3::Y * up * 1.5;
-                    let v = fa.out_dir * self.rng.next_range_f32(2.0, 6.5) + Vec3::Y * self.rng.next_range_f32(0.8, 3.0) + side * self.rng.next_range_f32(-1.5, 1.5);
-                    (p, v, self.rng.next_range_f32(0.5, 1.3), self.rng.next_range_f32(3.5, 7.0))
+                // mist boils off the plunge and fans out over the pool; the rest is
+                // kicked off the cascade tiers between the curtain and the pool
+                let (pos, vel, size, life, opacity) = if self.rng.next_f32_unit() < 0.65 {
+                    let p = fa.foot + side * lateral + fa.out_dir * self.rng.next_range_f32(0.0, 3.0) + Vec3::Y * up * 1.2;
+                    let fan = self.rng.next_range_f32(-1.2, 1.2);
+                    let dir = fa.out_dir * fan.cos() + side * fan.sin();
+                    let v = dir * self.rng.next_range_f32(2.0, 7.0) + Vec3::Y * self.rng.next_range_f32(0.2, 1.2);
+                    (p, v, self.rng.next_range_f32(0.4, 1.1), self.rng.next_range_f32(3.0, 6.0), self.rng.next_range_f32(0.025, 0.07))
                 } else {
-                    let p = fa.foot + side * lateral + Vec3::Y * (fall_h * self.rng.next_range_f32(0.15, 0.6)) + fa.out_dir * 1.0;
-                    let v = fa.out_dir * self.rng.next_range_f32(0.5, 2.0) - Vec3::Y * 3.0;
-                    (p, v, self.rng.next_range_f32(0.3, 0.7), self.rng.next_range_f32(2.0, 3.5))
+                    let u = self.rng.next_f32_unit();
+                    let q = fa.cascade_top + (fa.foot - fa.cascade_top) * u + side * lateral;
+                    let p = Vec3::new(q.x, self.ground.h(q.x, q.z).max(q.y) + self.rng.next_range_f32(0.3, 0.02 * fall_h + 0.8), q.z);
+                    let v = fa.out_dir * self.rng.next_range_f32(0.8, 2.5) + Vec3::Y * self.rng.next_range_f32(0.0, 0.8);
+                    (p, v, self.rng.next_range_f32(0.3, 0.7), self.rng.next_range_f32(2.0, 3.5), self.rng.next_range_f32(0.05, 0.1))
                 };
-                let w = self.rng.next_range_f32(0.86, 0.95);
-                let a = (pos, vel, size, [w, w + 0.02, w + 0.04], self.rng.next_range_f32(0.07, 0.15), CausalMaterialKind::WaterMist, 0.85, 0.5, life, self.rng.next_range_f32(2.0, 3.5), 0.0, 0.7);
+                let w = self.rng.next_range_f32(0.74, 0.94);
+                let a = (pos, vel, size, [w, w + 0.02, w + 0.04], opacity, CausalMaterialKind::WaterMist, 0.85, 0.5, life, self.rng.next_range_f32(2.0, 3.5), 0.0, 0.7);
                 self.spawn(Group::Falls, a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11);
             }
         }
@@ -589,7 +620,7 @@ mod tests {
         assert!(n2 > 0, "smoke still alive after 1 s");
         let after: Vec3 = f.splats().map(|s| s.position()).sum::<Vec3>() / n2 as f32;
         let drift = after - before;
-        assert!(drift.x > 1.5, "drift downwind {drift:?}");
+        assert!(drift.x > 1.2, "drift downwind {drift:?}");
         assert!(drift.z.abs() < drift.x * 0.5);
         assert!(drift.y > 0.0, "smoke is buoyant");
         // the same smoke in still air barely moves sideways

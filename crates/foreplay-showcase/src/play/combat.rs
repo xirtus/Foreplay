@@ -600,7 +600,7 @@ impl Combat {
         };
         self.fx.muzzle_flash(mxf, flash);
         self.fx.eject(port, right, up, self.body.velocity, kind == WeaponKind::Shotgun);
-        ev.causal.push((muzzle + dir * 0.15, if kind == WeaponKind::Shotgun { 0.6 } else { 0.25 }, ImpulseKind::GunSmoke));
+        ev.causal.push((muzzle + dir * 0.3, if kind == WeaponKind::Shotgun { 0.6 } else { 0.25 }, ImpulseKind::GunSmoke));
         ev.camera_shake = ev.camera_shake.max(match kind {
             WeaponKind::Shotgun => 0.35,
             WeaponKind::Pistol => 0.08,

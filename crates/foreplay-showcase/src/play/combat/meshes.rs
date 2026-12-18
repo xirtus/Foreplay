@@ -250,6 +250,7 @@ pub fn rotor() -> Mesh {
 /// Raider body parts, each authored around its own joint so the AI animation
 /// can swing them. Returned in order: pelvis+torso, head, upper arm, forearm,
 /// thigh, shin.
+#[derive(Debug)]
 pub struct RaiderParts {
     pub torso: Mesh,
     pub head: Mesh,
