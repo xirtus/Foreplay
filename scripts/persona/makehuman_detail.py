@@ -11,8 +11,9 @@ Reads plain arrays only (allow_pickle=False); needs numpy and scipy.
 
 Steps: scale/centre MakeHuman onto the mean body, non-rigid ICP (per-vertex
 affine with edge stiffness, Amberg et al. 2007) with a falling stiffness;
-hands and feet follow loosely (the learned body has mitten feet and fused
-fingers, MakeHuman's detail must survive), the head follows the neck only.
+feet follow loosely (the learned body has mitten feet), fingers and head
+follow the wrist and neck only (its fingers are fused), so MakeHuman's
+detail survives.
 Binding: each detail vertex blends the displacement of its 12 nearest
 learned-body vertices with Gaussian weights.
 
@@ -67,8 +68,8 @@ def main():
     def wsum(keys):
         j = np.array([any(k in n for k in keys) for n in names])
         return (sw * j[si]).sum(1)
-    loose = (wsum(["wrist", "pinky", "ring", "middle", "index", "thumb"]) > 0.5) | (
-        wsum(["foot", "ball", "talocrural", "subtalar", "transversetarsal"]) > 0.5)
+    loose = wsum(["foot", "ball", "talocrural", "subtalar", "transversetarsal"]) > 0.5
+    fingers = wsum(["pinky", "ring", "middle", "index", "thumb"]) > 0.3
     head = wsum(["c_head", "c_jaw", "eye", "teeth", "tongue"]) > 0.5
     TN0 = vnormals(Tv, TF)
     TS = np.r_[Tv, Tv[TF].mean(1)]
@@ -76,6 +77,9 @@ def main():
     TN /= np.linalg.norm(TN, axis=1, keepdims=True)
     loose_s = np.r_[loose, loose[TF].any(1)]
     head_s = np.r_[head, head[TF].any(1)]
+    # Fingers are fused in the learned body: never pull MakeHuman's fingers onto them.
+    free = head | fingers
+    free_s = np.r_[free, free[TF].any(1)]
     tree = cKDTree(TS)
     n = len(S)
     E = np.unique(np.sort(np.r_[SF[:, [0, 1]], SF[:, [1, 2]], SF[:, [2, 0]]], axis=1), axis=0)
@@ -92,7 +96,7 @@ def main():
             w[np.einsum("ij,ij->i", vnormals(V, SF), TN[idx]) < 0.3] = 0
             w[d > 0.08] = 0
             w[loose_s[idx]] *= 0.12
-            w[head_s[idx]] = 0
+            w[free_s[idx]] = 0
             A = sp.vstack([alpha * MG, sp.diags(w) @ D]).tocsc()
             B = np.r_[np.zeros((MG.shape[0], 3)), w[:, None] * TS[idx]]
             X = splu((A.T @ A).tocsc()).solve(A.T @ B)
