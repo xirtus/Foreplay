@@ -1,0 +1,647 @@
+//! Gaussian causal fields on the island: waterfall mist at the main falls,
+//! wind-blown spray on the surf beach, and transient dust / smoke / spray /
+//! wake splats kicked up by gunfire, impacts, explosions, car crashes and the
+//! wingsuit.
+//!
+//! Simulation: `foreplay_render::gaussian_causal_splats` — every splat is a
+//! 64-byte `CausalGaussianSplat` advected by `advect_causal_splats_cpu` (the
+//! bit-for-bit CPU reference of the `cs_advect_causal_splats` WGSL kernel)
+//! under a `CausalFieldUniforms` field: wind + gusts, a vortex, a fluid
+//! current below a level, gravity/buoyancy per material and up to four radial
+//! shockwaves. Each region gets its own field (the falls have an outflow
+//! current and a rotor vortex, the surf has onshore spray wind, effects get
+//! the shockwaves), which is why the pool is split into groups.
+//!
+//! Rendering: [`CausalFields`] implements [`OverlayPass`]. The library's
+//! `CausalGaussianSplatPipeline::execute_frame` rasterizes into its own
+//! storage texture with no depth test and reads everything back, so it can't
+//! composite into a live frame; instead `causal/splat.wgsl` performs the same
+//! EWA projection (`J Sigma J^T + 0.3 I`) per instance in a raster pass that
+//! blends into our HDR target and respects the reverse-Z depth (near = 1,
+//! 0 = sky), with soft depth fades and sun forward-scattering.
+
+mod gpu;
+
+use crate::layout::Layout;
+use crate::play::OverlayPass;
+use bevy_math::{Mat3, Mat4, Quat, Vec2, Vec3};
+use foreplay_fps::heroic_combat::SplitMix64;
+use foreplay_render::gaussian_causal_splats::{advect_causal_splats_cpu, CausalFieldUniforms, CausalGaussianSplat, CausalMaterialKind, CausalShockwave, CausalSplatAnchor, MAX_CAUSAL_SHOCKWAVES};
+pub use gpu::SplatInstance;
+
+/// What kind of disturbance an impulse is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImpulseKind {
+    /// Fireball, smoke column, debris dust and a strong shockwave.
+    Explosion,
+    /// Bullet / blade / footfall impact: a puff of soil or stone dust.
+    ImpactDust,
+    /// Smoke from a muzzle.
+    GunSmoke,
+    /// Car crash / roll: a wide low dust cloud and a shockwave.
+    CrashDust,
+    /// Wingsuit (or any fast flyer) wake: vapour trail; `strength` = speed m/s.
+    WingsuitWake,
+    /// Something hit water: droplets and spray.
+    Splash,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Group {
+    Falls = 0,
+    Surf = 1,
+    Fx = 2,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Meta {
+    max_age: f32,
+    base_opacity: f32,
+    /// Scale multiplier reached at end of life.
+    grow: f32,
+    emissive: f32,
+    phase_g: f32,
+}
+
+#[derive(Debug, Default)]
+struct Pool {
+    splats: Vec<CausalGaussianSplat>,
+    anchors: Vec<CausalSplatAnchor>,
+    meta: Vec<Meta>,
+    field: CausalFieldUniforms,
+    cap: usize,
+}
+
+impl Pool {
+    fn with_cap(cap: usize) -> Self {
+        let mut field = CausalFieldUniforms {
+            fluid_current_vel_level: [0.0, 0.0, 0.0, -1.0e4],
+            wind_vortex_center_omega: [0.0, -1.0e4, 0.0, 0.0],
+            scale_clamp: [0.02, 6.0, 2.2, 0.0],
+            ..Default::default()
+        };
+        field.gravity_stretch[3] = 0.08;
+        Self { cap, field, ..Default::default() }
+    }
+
+    fn push(&mut self, s: CausalGaussianSplat, m: Meta) {
+        if self.splats.len() >= self.cap {
+            // recycle the splat furthest through its life
+            let mut worst = 0;
+            let mut worst_f = f32::MIN;
+            for (i, (sp, m)) in self.splats.iter().zip(&self.meta).enumerate() {
+                let f = sp.pos_age[3] / m.max_age.max(1e-3);
+                if f > worst_f {
+                    worst_f = f;
+                    worst = i;
+                }
+            }
+            self.splats.swap_remove(worst);
+            self.anchors.swap_remove(worst);
+            self.meta.swap_remove(worst);
+        }
+        self.splats.push(s);
+        self.anchors.push(CausalSplatAnchor::free());
+        self.meta.push(m);
+    }
+
+    fn step(&mut self, dt: f32, ground: &HeightLut) {
+        if self.splats.is_empty() {
+            return;
+        }
+        self.field.dt = dt;
+        self.field.splat_count = self.splats.len() as u32;
+        advect_causal_splats_cpu(&mut self.splats, &self.anchors, &self.field);
+        let mut i = 0;
+        while i < self.splats.len() {
+            let s = &mut self.splats[i];
+            let p = s.position();
+            if !p.is_finite() || s.age() >= self.meta[i].max_age {
+                self.splats.swap_remove(i);
+                self.anchors.swap_remove(i);
+                self.meta.swap_remove(i);
+                continue;
+            }
+            // settle on the ground instead of sinking through it
+            let g = ground.h(p.x, p.z) + s.scale().y * 0.3;
+            if p.y < g {
+                let v = s.velocity();
+                s.pos_age[1] = g;
+                s.vel_damping[0] = v.x * 0.6;
+                s.vel_damping[1] = v.y.abs() * 0.1;
+                s.vel_damping[2] = v.z * 0.6;
+            }
+            i += 1;
+        }
+    }
+}
+
+/// Coarse copy of the island heightfield (4 m cells) for splat ground contact.
+#[derive(Debug, Default)]
+struct HeightLut {
+    origin: Vec2,
+    cell: f32,
+    nx: usize,
+    nz: usize,
+    data: Vec<f32>,
+}
+
+impl HeightLut {
+    fn from_fn(lo: Vec2, hi: Vec2, cell: f32, f: impl Fn(f32, f32) -> f32) -> Self {
+        let nx = ((hi.x - lo.x) / cell).ceil() as usize + 1;
+        let nz = ((hi.y - lo.y) / cell).ceil() as usize + 1;
+        let mut data = Vec::with_capacity(nx * nz);
+        for j in 0..nz {
+            for i in 0..nx {
+                data.push(f(lo.x + i as f32 * cell, lo.y + j as f32 * cell));
+            }
+        }
+        Self { origin: lo, cell, nx, nz, data }
+    }
+    fn flat(h: f32) -> Self {
+        Self { origin: Vec2::ZERO, cell: 1.0, nx: 1, nz: 1, data: vec![h] }
+    }
+    fn h(&self, x: f32, z: f32) -> f32 {
+        if self.data.len() == 1 {
+            return self.data[0];
+        }
+        let fx = ((x - self.origin.x) / self.cell).clamp(0.0, (self.nx - 1) as f32 - 1e-3);
+        let fz = ((z - self.origin.y) / self.cell).clamp(0.0, (self.nz - 1) as f32 - 1e-3);
+        let (i, j) = (fx as usize, fz as usize);
+        let (tx, tz) = (fx - i as f32, fz - j as f32);
+        let at = |i: usize, j: usize| self.data[j * self.nx + i];
+        let a = at(i, j) + (at(i + 1, j) - at(i, j)) * tx;
+        let b = at(i, j + 1) + (at(i + 1, j + 1) - at(i, j + 1)) * tx;
+        a + (b - a) * tz
+    }
+}
+
+/// A continuous ambient source.
+#[derive(Clone, Copy, Debug)]
+struct Falls {
+    foot: Vec3,
+    lip: Vec3,
+    width: f32,
+    out_dir: Vec3,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Surf {
+    center: Vec3,
+    /// Unit vector pointing out to sea.
+    out: Vec3,
+    along: Vec3,
+    half_len: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Shock {
+    wave: CausalShockwave,
+    age: f32,
+    life: f32,
+}
+
+/// Gaussian causal fields for the whole island plus their GPU pass.
+pub struct CausalFields {
+    pools: [Pool; 3],
+    falls: Option<Falls>,
+    surf: Option<Surf>,
+    ground: HeightLut,
+    shocks: Vec<Shock>,
+    rng: SplitMix64,
+    /// Spawn accumulators per ambient emitter.
+    acc: [f32; 2],
+    cam: Vec3,
+    pub time: f32,
+    wind: Vec3,
+    /// Ambient emitters run when the camera is within this distance.
+    pub lod_radius: f32,
+    sun: Vec3,
+    gpu: Option<gpu::SplatGpu>,
+    scratch: Vec<(f32, SplatInstance)>,
+    wake_cd: f32,
+}
+
+impl std::fmt::Debug for CausalFields {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CausalFields").field("splats", &self.splat_count()).finish()
+    }
+}
+
+fn rand_unit(r: &mut SplitMix64) -> Vec3 {
+    let z = r.next_range_f32(-1.0, 1.0);
+    let a = r.next_f32_unit() * std::f32::consts::TAU;
+    let s = (1.0 - z * z).max(0.0).sqrt();
+    Vec3::new(s * a.cos(), z, s * a.sin())
+}
+
+impl CausalFields {
+    /// Fields for the island: mist plume at `layout.falls[0]`, spray on the surf beach.
+    pub fn new(lay: &Layout) -> Self {
+        let falls = lay.falls.first().map(|f| {
+            let d = Vec3::new(f.foot.x - f.lip.x, 0.0, f.foot.z - f.lip.z);
+            // the plunge throws mist away from the cliff (down the river)
+            let out_dir = if d.length() > 0.5 { d.normalize() } else { Vec3::new(lay.pool_center.x - f.foot.x, 0.0, lay.pool_center.z - f.foot.z).normalize_or(Vec3::Z) };
+            Falls { foot: f.foot, lip: f.lip, width: f.width, out_dir }
+        });
+        let out = Vec3::new(lay.surf_dir.x, 0.0, lay.surf_dir.y).normalize_or(Vec3::X);
+        let surf = (lay.surf_beach != Vec3::ZERO).then(|| Surf { center: lay.surf_beach + out * 28.0, out, along: Vec3::new(-out.z, 0.0, out.x), half_len: 70.0 });
+        let lo = Vec2::new(-crate::layout::EXT_X, -crate::layout::EXT_Z);
+        let ground = HeightLut::from_fn(lo, -lo, 4.0, |x, z| lay.h(x, z).max(0.0));
+        let mut f = Self::empty(ground, crate::render::sun_dir());
+        f.falls = falls;
+        f.surf = surf;
+        f.configure_fields();
+        // warm up the ambient plumes so they exist on the first frame
+        if let Some(fa) = falls {
+            f.cam = fa.foot;
+            for i in 0..180 {
+                f.step(1.0 / 30.0, i as f32 / 30.0, Vec3::new(2.0, 0.0, 1.0));
+            }
+        }
+        if let Some(s) = surf {
+            f.cam = s.center;
+            for i in 0..90 {
+                f.step(1.0 / 30.0, 6.0 + i as f32 / 30.0, Vec3::new(2.0, 0.0, 1.0));
+            }
+        }
+        f.time = 0.0;
+        f
+    }
+
+    fn empty(ground: HeightLut, sun: Vec3) -> Self {
+        Self {
+            pools: [Pool::with_cap(6000), Pool::with_cap(3000), Pool::with_cap(4000)],
+            falls: None,
+            surf: None,
+            ground,
+            shocks: Vec::new(),
+            rng: SplitMix64::new(0xCA05_A1F1),
+            acc: [0.0; 2],
+            cam: Vec3::ZERO,
+            time: 0.0,
+            wind: Vec3::ZERO,
+            lod_radius: 650.0,
+            sun,
+            gpu: None,
+            scratch: Vec::new(),
+            wake_cd: 0.0,
+        }
+    }
+
+    /// Fields with no ambient emitters over flat ground (tests, other levels).
+    pub fn bare(ground_height: f32) -> Self {
+        let mut f = Self::empty(HeightLut::flat(ground_height), Vec3::new(0.3, 0.8, 0.5).normalize());
+        f.configure_fields();
+        f
+    }
+
+    fn configure_fields(&mut self) {
+        if let Some(fa) = self.falls {
+            let p = &mut self.pools[Group::Falls as usize];
+            // plunge outflow below the spray ceiling + a rotor vortex in front of the curtain
+            let out = fa.out_dir * 4.5 + Vec3::Y * 0.9;
+            p.field.fluid_current_vel_level = [out.x, out.y, out.z, fa.foot.y + 9.0];
+            let vc = fa.foot + fa.out_dir * 7.0;
+            p.field.wind_vortex_center_omega = [vc.x, vc.y, vc.z, 1.8];
+        }
+        if let Some(s) = self.surf {
+            let p = &mut self.pools[Group::Surf as usize];
+            // spray is thrown landward by the breaking crests
+            let v = -s.out * 3.0 + Vec3::Y * 0.4;
+            p.field.fluid_current_vel_level = [v.x, v.y, v.z, 2.5];
+        }
+    }
+
+    pub fn splat_count(&self) -> usize {
+        self.pools.iter().map(|p| p.splats.len()).sum()
+    }
+
+    /// Iterate every live splat (position, velocity) — for tests and debug views.
+    pub fn splats(&self) -> impl Iterator<Item = &CausalGaussianSplat> {
+        self.pools.iter().flat_map(|p| p.splats.iter())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn(&mut self, g: Group, pos: Vec3, vel: Vec3, size: f32, rgb: [f32; 3], opacity: f32, mat: CausalMaterialKind, compliance: f32, damping: f32, life: f32, grow: f32, emissive: f32, phase_g: f32) {
+        let stretch = Vec3::new(1.0, self.rng.next_range_f32(0.6, 1.0), self.rng.next_range_f32(0.6, 1.0));
+        let rot = Quat::from_scaled_axis(rand_unit(&mut self.rng) * 3.0);
+        let s = CausalGaussianSplat::new(pos, vel, stretch * size, rot, rgb, opacity, mat, compliance, damping, 0.0);
+        self.pools[g as usize].push(s, Meta { max_age: life, base_opacity: opacity, grow, emissive, phase_g });
+    }
+
+    fn shock(&mut self, center: Vec3, radius: f32, strength: f32, width: f32, speed: f32, life: f32) {
+        if self.shocks.len() >= MAX_CAUSAL_SHOCKWAVES {
+            // replace the weakest remaining
+            if let Some(i) = (0..self.shocks.len()).min_by(|&a, &b| {
+                let ka = self.shocks[a].wave.impulse_falloff_speed_time[0] * (1.0 - self.shocks[a].age / self.shocks[a].life);
+                let kb = self.shocks[b].wave.impulse_falloff_speed_time[0] * (1.0 - self.shocks[b].age / self.shocks[b].life);
+                ka.total_cmp(&kb)
+            }) {
+                self.shocks.remove(i);
+            }
+        }
+        self.shocks.push(Shock { wave: CausalShockwave::new(center, radius, strength, width, speed, 0.0), age: 0.0, life });
+    }
+
+    /// Disturb the fields at `pos`: spawns splats for `kind` and, for strong
+    /// events, a radial shockwave that pushes every nearby splat (mist,
+    /// spray, smoke) outward.
+    pub fn impulse(&mut self, pos: Vec3, strength: f32, kind: ImpulseKind) {
+        if !pos.is_finite() || !strength.is_finite() || strength <= 0.0 {
+            return;
+        }
+        match kind {
+            ImpulseKind::GunSmoke => {
+                let n = (3.0 + strength * 8.0) as usize;
+                for _ in 0..n {
+                    let v = rand_unit(&mut self.rng) * 0.6 + Vec3::Y * 0.4;
+                    let grey = self.rng.next_range_f32(0.55, 0.75);
+                    let a = (pos + rand_unit(&mut self.rng) * 0.05, v, self.rng.next_range_f32(0.05, 0.12), [grey, grey, grey * 0.97], 0.22, CausalMaterialKind::Smoke, 0.7, 1.4, self.rng.next_range_f32(1.2, 2.6), 6.0, 0.0, 0.35);
+                    self.spawn(Group::Fx, a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11);
+                }
+            }
+            ImpulseKind::ImpactDust => {
+                let n = (4.0 + strength * 14.0) as usize;
+                let tint = self.rng.next_range_f32(0.9, 1.1);
+                for _ in 0..n {
+                    let v = (rand_unit(&mut self.rng) + Vec3::Y * 1.2).normalize() * self.rng.next_range_f32(0.8, 3.0) * (0.6 + strength);
+                    let a = (pos + Vec3::Y * 0.05, v, self.rng.next_range_f32(0.08, 0.2) * (0.7 + strength), [0.52 * tint, 0.45 * tint, 0.35 * tint], 0.3, CausalMaterialKind::Snow, 0.6, 2.2, self.rng.next_range_f32(1.4, 3.2), 4.0, 0.0, 0.3);
+                    self.spawn(Group::Fx, a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11);
+                }
+                if strength > 0.4 {
+                    self.shock(pos, 0.3, 6.0 * strength, 1.0, 6.0, 0.6);
+                }
+            }
+            ImpulseKind::Explosion => {
+                let s = strength.max(0.5);
+                // fireball (emissive, short) + black smoke column + debris dust ring
+                for _ in 0..(24.0 * s) as usize {
+                    let v = rand_unit(&mut self.rng) * self.rng.next_range_f32(2.0, 7.0) * s + Vec3::Y * 2.0;
+                    let a = (pos + rand_unit(&mut self.rng) * 0.4, v, self.rng.next_range_f32(0.4, 0.9) * s.sqrt(), [9.0, 3.6, 0.9], 0.55, CausalMaterialKind::Smoke, 0.9, 3.5, self.rng.next_range_f32(0.35, 0.7), 2.2, 1.0, 0.0);
+                    self.spawn(Group::Fx, a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11);
+                }
+                for _ in 0..(60.0 * s) as usize {
+                    let v = (rand_unit(&mut self.rng) * 0.8 + Vec3::Y * 1.4) * self.rng.next_range_f32(1.0, 4.0) * s;
+                    let g = self.rng.next_range_f32(0.08, 0.16);
+                    let a = (pos + rand_unit(&mut self.rng) * 0.6 * s, v, self.rng.next_range_f32(0.5, 1.1) * s.sqrt(), [g, g, g], 0.45, CausalMaterialKind::Smoke, 0.8, 1.2, self.rng.next_range_f32(5.0, 9.0), 3.5, 0.0, 0.2);
+                    self.spawn(Group::Fx, a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11);
+                }
+                for _ in 0..(40.0 * s) as usize {
+                    let a = self.rng.next_f32_unit() * std::f32::consts::TAU;
+                    let v = Vec3::new(a.cos(), 0.15, a.sin()) * self.rng.next_range_f32(4.0, 9.0) * s;
+                    let a = (pos, v, self.rng.next_range_f32(0.3, 0.7), [0.5, 0.44, 0.35], 0.35, CausalMaterialKind::Snow, 0.6, 1.6, self.rng.next_range_f32(3.0, 6.0), 3.0, 0.0, 0.3);
+                    self.spawn(Group::Fx, a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11);
+                }
+                self.shock(pos, 0.5, 40.0 * s, 2.5, 18.0, 1.4);
+            }
+            ImpulseKind::CrashDust => {
+                let s = strength.max(0.3);
+                for _ in 0..(50.0 * s) as usize {
+                    let a = self.rng.next_f32_unit() * std::f32::consts::TAU;
+                    let v = Vec3::new(a.cos(), self.rng.next_range_f32(0.1, 0.6), a.sin()) * self.rng.next_range_f32(1.5, 5.0) * s;
+                    let a = (pos + Vec3::new(a.cos(), 0.1, a.sin()) * 1.2, v, self.rng.next_range_f32(0.4, 0.9), [0.56, 0.5, 0.4], 0.35, CausalMaterialKind::Snow, 0.7, 1.4, self.rng.next_range_f32(3.0, 6.0), 3.5, 0.0, 0.3);
+                    self.spawn(Group::Fx, a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11);
+                }
+                self.shock(pos, 1.0, 14.0 * s, 2.0, 10.0, 1.0);
+            }
+            ImpulseKind::WingsuitWake => {
+                // `strength` is airspeed: faster = longer, denser wake; the
+                // shockwave lets the flyer punch holes through the falls mist.
+                let speed = strength;
+                for _ in 0..3 {
+                    let v = rand_unit(&mut self.rng) * 0.4;
+                    let a = (pos + rand_unit(&mut self.rng) * 0.3, v, 0.18, [0.95, 0.97, 1.0], 0.08 * (speed / 40.0).clamp(0.3, 1.5), CausalMaterialKind::WaterMist, 0.8, 0.8, 1.6, 4.0, 0.0, 0.6);
+                    self.spawn(Group::Fx, a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11);
+                }
+                self.wake_cd -= 1.0 / 60.0;
+                if self.wake_cd <= 0.0 {
+                    self.wake_cd = 0.25;
+                    self.shock(pos, 0.5, (speed * 0.4).min(24.0), 2.0, 4.0, 0.5);
+                }
+            }
+            ImpulseKind::Splash => {
+                let n = (6.0 + strength * 20.0) as usize;
+                for _ in 0..n {
+                    let v = (rand_unit(&mut self.rng) * 0.5 + Vec3::Y * 1.5).normalize() * self.rng.next_range_f32(1.5, 5.0) * (0.5 + strength);
+                    let a = (pos, v, self.rng.next_range_f32(0.05, 0.15), [0.85, 0.9, 0.93], 0.25, CausalMaterialKind::WaterMist, 0.4, 0.8, self.rng.next_range_f32(0.8, 1.6), 3.0, 0.0, 0.6);
+                    self.spawn(Group::Fx, a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11);
+                }
+            }
+        }
+    }
+
+    /// Advance every field by `dt` at time `t` with world wind (m/s).
+    pub fn step(&mut self, dt: f32, t: f32, wind: Vec3) {
+        if !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
+        // sub-step for stability of the stiff fluid coupling
+        let n = (dt / (1.0 / 60.0)).ceil().clamp(1.0, 4.0) as usize;
+        let h = dt / n as f32;
+        self.wind = wind;
+        for k in 0..n {
+            self.time = t - dt + h * (k + 1) as f32;
+            self.emit(h);
+            for s in &mut self.shocks {
+                s.age += h;
+                s.wave.impulse_falloff_speed_time[3] = s.age;
+            }
+            self.shocks.retain(|s| s.age < s.life);
+            let mut waves = [CausalShockwave::default(); MAX_CAUSAL_SHOCKWAVES];
+            for (i, s) in self.shocks.iter().enumerate() {
+                waves[i] = s.wave;
+                // fade the impulse over its life
+                waves[i].impulse_falloff_speed_time[0] *= 1.0 - s.age / s.life;
+            }
+            let gust = 0.35 + 0.15 * (self.time * 0.13).sin();
+            for (gi, p) in self.pools.iter_mut().enumerate() {
+                p.field.time = self.time;
+                let mut w = wind;
+                if gi == Group::Surf as usize {
+                    // sea breeze is stronger and steadier over the break
+                    w = wind * 1.3;
+                }
+                p.field.wind_dir_gust = [w.x, w.y, w.z, gust];
+                p.field.shockwaves = waves;
+                p.field.shockwave_count = self.shocks.len() as u32;
+                p.step(h, &self.ground);
+            }
+        }
+        self.time = t;
+    }
+
+    fn emit(&mut self, h: f32) {
+        if let Some(fa) = self.falls
+            && fa.foot.distance(self.cam) < self.lod_radius
+        {
+            self.acc[0] += h * 420.0;
+            let side = Vec3::new(-fa.out_dir.z, 0.0, fa.out_dir.x);
+            let fall_h = (fa.lip.y - fa.foot.y).max(5.0);
+            while self.acc[0] >= 1.0 {
+                self.acc[0] -= 1.0;
+                let lateral = self.rng.next_range_f32(-0.5, 0.5) * fa.width * 1.1;
+                let up = self.rng.next_f32_unit();
+                // most mist boils off the plunge; some is stripped off the curtain higher up
+                let (pos, vel, size, life) = if self.rng.next_f32_unit() < 0.8 {
+                    let p = fa.foot + side * lateral + fa.out_dir * self.rng.next_range_f32(0.0, 3.0) + Vec3::Y * up * 1.5;
+                    let v = fa.out_dir * self.rng.next_range_f32(2.0, 6.5) + Vec3::Y * self.rng.next_range_f32(0.8, 3.0) + side * self.rng.next_range_f32(-1.5, 1.5);
+                    (p, v, self.rng.next_range_f32(0.5, 1.3), self.rng.next_range_f32(3.5, 7.0))
+                } else {
+                    let p = fa.foot + side * lateral + Vec3::Y * (fall_h * self.rng.next_range_f32(0.15, 0.6)) + fa.out_dir * 1.0;
+                    let v = fa.out_dir * self.rng.next_range_f32(0.5, 2.0) - Vec3::Y * 3.0;
+                    (p, v, self.rng.next_range_f32(0.3, 0.7), self.rng.next_range_f32(2.0, 3.5))
+                };
+                let w = self.rng.next_range_f32(0.86, 0.95);
+                let a = (pos, vel, size, [w, w + 0.02, w + 0.04], self.rng.next_range_f32(0.07, 0.15), CausalMaterialKind::WaterMist, 0.85, 0.5, life, self.rng.next_range_f32(2.0, 3.5), 0.0, 0.7);
+                self.spawn(Group::Falls, a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11);
+            }
+        }
+        if let Some(s) = self.surf
+            && s.center.distance(self.cam) < self.lod_radius
+        {
+            // breaking sets roll in every ~9 s; spray follows the crest line
+            let set = (self.time / 9.0).fract();
+            let surge = (1.0 - (set - 0.2).abs() * 4.0).clamp(0.15, 1.0);
+            self.acc[1] += h * 240.0 * surge;
+            while self.acc[1] >= 1.0 {
+                self.acc[1] -= 1.0;
+                let along = self.rng.next_range_f32(-1.0, 1.0) * s.half_len;
+                let crest = s.out * (12.0 - set * 18.0 + self.rng.next_range_f32(-3.0, 3.0));
+                let pos = s.center + s.along * along + crest + Vec3::Y * self.rng.next_range_f32(0.3, 1.6);
+                let vel = -s.out * self.rng.next_range_f32(2.0, 5.0) + Vec3::Y * self.rng.next_range_f32(1.0, 3.5) + s.along * self.rng.next_range_f32(-1.0, 1.0);
+                let w = self.rng.next_range_f32(0.88, 0.97);
+                let a = (pos, vel, self.rng.next_range_f32(0.4, 1.0), [w, w + 0.01, w + 0.03], self.rng.next_range_f32(0.06, 0.13), CausalMaterialKind::WaterMist, 0.9, 0.7, self.rng.next_range_f32(2.0, 4.0), 2.5, 0.0, 0.65);
+                self.spawn(Group::Surf, a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11);
+            }
+        }
+    }
+
+    /// Back-to-front sorted GPU instances as seen from `cam`.
+    pub fn instances(&mut self, cam: Vec3, view_proj: Mat4) -> Vec<SplatInstance> {
+        self.scratch.clear();
+        for p in &self.pools {
+            for (s, m) in p.splats.iter().zip(&p.meta) {
+                let pos = s.position();
+                // frustum reject with a generous margin
+                let c = view_proj * pos.extend(1.0);
+                let r = s.scale().max_element() * m.grow * 3.0;
+                if c.w < -r || c.x.abs() > c.w + r * 2.0 + 2.0 || c.y.abs() > c.w + r * 2.0 + 2.0 {
+                    continue;
+                }
+                let k = (s.age() / m.max_age).clamp(0.0, 1.0);
+                let fade_in = (k / 0.08).min(1.0);
+                let fade_out = 1.0 - k * k;
+                let opacity = m.base_opacity * fade_in * fade_out;
+                if opacity < 0.003 {
+                    continue;
+                }
+                let grow = 1.0 + (m.grow - 1.0) * (1.0 - (1.0 - k) * (1.0 - k));
+                let sc = s.scale() * grow;
+                let rm = Mat3::from_quat(s.rotation());
+                let sig = rm * Mat3::from_diagonal(sc * sc) * rm.transpose();
+                let col = s.color_rgb();
+                let inst = SplatInstance {
+                    center_opacity: [pos.x, pos.y, pos.z, opacity],
+                    cov_a: [sig.x_axis.x, sig.y_axis.x, sig.z_axis.x, sig.y_axis.y],
+                    cov_b: [sig.z_axis.y, sig.z_axis.z, m.emissive, m.phase_g],
+                    color: [col[0], col[1], col[2], sc.max_element()],
+                };
+                self.scratch.push((pos.distance_squared(cam), inst));
+            }
+        }
+        self.scratch.sort_by(|a, b| b.0.total_cmp(&a.0));
+        self.scratch.iter().map(|x| x.1).collect()
+    }
+}
+
+impl OverlayPass for CausalFields {
+    fn prepare(&mut self, device: &wgpu::Device, _queue: &wgpu::Queue, hdr_format: wgpu::TextureFormat) {
+        self.gpu = Some(gpu::SplatGpu::new(device, hdr_format));
+    }
+
+    fn record(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, hdr: &wgpu::TextureView, depth: &wgpu::TextureView, view_proj: Mat4, cam_pos: Vec3, time: f32) {
+        self.cam = cam_pos;
+        let inst = self.instances(cam_pos, view_proj);
+        let sun = self.sun;
+        if let Some(g) = self.gpu.as_mut() {
+            g.record(device, queue, encoder, hdr, depth, view_proj, cam_pos, time, sun, &inst);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smoke_advects_downwind() {
+        let mut f = CausalFields::bare(0.0);
+        f.impulse(Vec3::new(0.0, 2.0, 0.0), 0.5, ImpulseKind::GunSmoke);
+        let n = f.splat_count();
+        assert!(n > 0);
+        let before: Vec3 = f.splats().map(|s| s.position()).sum::<Vec3>() / n as f32;
+        let wind = Vec3::new(6.0, 0.0, 0.0);
+        for i in 0..60 {
+            f.step(1.0 / 60.0, i as f32 / 60.0, wind);
+        }
+        let n2 = f.splat_count();
+        assert!(n2 > 0, "smoke still alive after 1 s");
+        let after: Vec3 = f.splats().map(|s| s.position()).sum::<Vec3>() / n2 as f32;
+        let drift = after - before;
+        assert!(drift.x > 1.5, "drift downwind {drift:?}");
+        assert!(drift.z.abs() < drift.x * 0.5);
+        assert!(drift.y > 0.0, "smoke is buoyant");
+        // the same smoke in still air barely moves sideways
+        let mut g = CausalFields::bare(0.0);
+        g.impulse(Vec3::new(0.0, 2.0, 0.0), 0.5, ImpulseKind::GunSmoke);
+        for i in 0..60 {
+            g.step(1.0 / 60.0, i as f32 / 60.0, Vec3::ZERO);
+        }
+        let still: Vec3 = g.splats().map(|s| s.position()).sum::<Vec3>() / g.splat_count() as f32;
+        assert!((still.x - before.x).abs() < drift.x * 0.3);
+    }
+
+    #[test]
+    fn explosion_shockwave_pushes_existing_splats_out() {
+        let mut f = CausalFields::bare(0.0);
+        // a ring of resting mist 4 m around the blast
+        for k in 0..16 {
+            let a = k as f32 / 16.0 * std::f32::consts::TAU;
+            f.spawn(Group::Fx, Vec3::new(a.cos() * 4.0, 1.5, a.sin() * 4.0), Vec3::ZERO, 0.3, [1.0; 3], 0.1, CausalMaterialKind::WaterMist, 1.0, 0.5, 10.0, 1.0, 0.0, 0.0);
+        }
+        let ring: Vec<Vec3> = f.splats().map(|s| s.position()).collect();
+        f.shock(Vec3::new(0.0, 1.5, 0.0), 0.5, 40.0, 2.5, 18.0, 1.4);
+        for i in 0..30 {
+            f.step(1.0 / 60.0, i as f32 / 60.0, Vec3::ZERO);
+        }
+        let moved: f32 = f.splats().take(16).zip(&ring).map(|(s, r)| Vec2::new(s.position().x, s.position().z).length() - Vec2::new(r.x, r.z).length()).sum::<f32>() / 16.0;
+        assert!(moved > 0.5, "mean outward push {moved}");
+    }
+
+    #[test]
+    fn splats_expire_and_rest_on_ground() {
+        let mut f = CausalFields::bare(1.0);
+        f.impulse(Vec3::new(0.0, 1.2, 0.0), 1.0, ImpulseKind::ImpactDust);
+        for i in 0..240 {
+            f.step(1.0 / 60.0, i as f32 / 60.0, Vec3::ZERO);
+            assert!(f.splats().all(|s| s.position().y >= 1.0 - 1e-3));
+        }
+        assert_eq!(f.splat_count(), 0, "dust settles and fades within 4 s");
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn instances_are_sorted_back_to_front() {
+        let mut f = CausalFields::bare(0.0);
+        for z in [5.0f32, 20.0, 10.0] {
+            f.spawn(Group::Fx, Vec3::new(0.0, 2.0, z), Vec3::ZERO, 0.4, [1.0; 3], 0.5, CausalMaterialKind::Smoke, 0.0, 1.0, 10.0, 1.0, 0.0, 0.0);
+        }
+        f.step(0.2, 0.2, Vec3::ZERO);
+        let vp = Mat4::perspective_infinite_reverse_rh(1.2, 1.5, 0.25) * Mat4::look_at_rh(Vec3::new(0.0, 2.0, -2.0), Vec3::new(0.0, 2.0, 10.0), Vec3::Y);
+        let inst = f.instances(Vec3::new(0.0, 2.0, -2.0), vp);
+        let zs: Vec<f32> = inst.iter().map(|i| i.center_opacity[2]).collect();
+        assert_eq!(zs.len(), 3);
+        assert!(zs[0] > zs[1] && zs[1] > zs[2], "{zs:?}");
+    }
+}

@@ -1,0 +1,1096 @@
+//! Combat on the island: first-person and over-the-shoulder shooting, the
+//! third-person blade, hostile drones and raiders, and the lookout target range.
+//!
+//! The integrator owns the hero body and the camera; combat reads them each
+//! 120 Hz tick and hands back what should happen to them ([`CombatEvents`]:
+//! damage, recoil, root motion for dodges and lunges, FOV for aiming, the
+//! animation action, and impulses for the Gaussian causal fields).
+//!
+//! Controls (all from [`PlayInput`]):
+//! - `choice` 1..4: carbine, sidearm, pump shotgun, blade.
+//! - Guns: `fire` shoots, `aim` aims down sights (over the shoulder in third
+//!   person), `reload`, `melee` = quick weapon bash.
+//! - Blade: `fire` light combo, `melee` heavy combo (light then heavy chains
+//!   into the finisher), `aim` held = guard (raise it just before a hit to
+//!   parry), `crouch` tap = dodge. Lock-on is automatic in front of you;
+//!   [`Combat::toggle_lock_on`] cycles / clears it.
+
+pub mod enemies;
+pub mod fx;
+pub mod melee;
+pub mod meshes;
+pub mod posing;
+pub mod range;
+pub mod raycast;
+pub mod weapons;
+
+use crate::layout::Layout;
+use crate::mesh::Mesh;
+use crate::play::causal::ImpulseKind;
+use crate::play::{DynDraw, HudText, PlayInput};
+use bevy_math::{Mat4, Quat, Vec2, Vec3};
+use enemies::{Enemy, EnemyAct, EnemyKind, PlayerView};
+use foreplay_abilities::duel::{AtbGauge, DefendOutcome, DuelState, IncomingAttack, PoiseStagger, PostureState, ResourcePool};
+use foreplay_ai::tactics::CombatSlotAllocator;
+use foreplay_fps::ballistics::{HitZone, SurfaceMaterial};
+use foreplay_fps::heroic_combat::SplitMix64;
+use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
+use melee::{MeleeRig, MoveId, Press};
+use std::sync::Arc;
+use weapons::{camera_frame, Ballistics, Gun, HitSphere, ShotEvent, Shooter, WeaponKind, DT, ENEMY_ID_BASE, PLATE_ID_BASE};
+
+/// What combat did this tick, for the game state machine to apply.
+#[derive(Clone, Debug, Default)]
+pub struct CombatEvents {
+    /// HP the player lost this tick.
+    pub player_damage: f32,
+    /// The player is dead (stays true until [`Combat::revive`]).
+    pub player_dead: bool,
+    /// Enemies killed this tick.
+    pub kills: u32,
+    /// Physical impulses (position, strength in N s-ish) for causal fields / props.
+    pub impulses: Vec<(Vec3, f32)>,
+    /// The same impulses with the effect kind the causal fields should spawn.
+    pub causal: Vec<(Vec3, f32, ImpulseKind)>,
+    /// `(action_id, progress 0..1)` to put in `AnimState` (1 light, 2 heavy, 3 dodge, 4 fire, 5 reload).
+    pub anim_action: Option<(u8, f32)>,
+    /// Recoil to add to the camera this tick (radians: x yaw right, y pitch up).
+    pub look_kick: Vec2,
+    /// Displacement to apply to the hero this tick (dodge, lunge, knock-back).
+    pub root_motion: Vec3,
+    /// Yaw the hero should face (lock-on / attacking toward the camera).
+    pub face_yaw: Option<f32>,
+    /// Multiply the camera FOV by this (aim-down-sights zoom), 1 = none.
+    pub fov_scale: f32,
+    /// Hit-stop: the game may slow the world to ~5 % for this long.
+    pub hit_stop_s: f32,
+    /// Camera shake amplitude 0..1 to add this tick.
+    pub camera_shake: f32,
+    /// The player wants the over-the-shoulder aim camera (3P aiming a gun).
+    pub shoulder_aim: bool,
+}
+
+/// Health / stamina shared with the rest of the game.
+#[derive(Clone, Copy, Debug)]
+pub struct Vitals {
+    pub health: f32,
+    pub max_health: f32,
+    pub stamina: f32,
+    pub max_stamina: f32,
+    pub posture: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Marker {
+    Hit,
+    Crit,
+    Kill,
+    Parry,
+}
+
+/// Previous-tick buttons for edge detection.
+#[derive(Clone, Copy, Debug, Default)]
+struct Buttons {
+    fire: bool,
+    melee: bool,
+    crouch: bool,
+}
+
+pub struct Combat {
+    guns: Vec<Gun>,
+    blade_mesh: Arc<Mesh>,
+    pub weapon: WeaponKind,
+    pub melee: MeleeRig,
+    pub ballistics: Ballistics,
+    pub enemies: Vec<Enemy>,
+    slots: CombatSlotAllocator,
+    pub range: range::Range,
+    pub fx: fx::Fx,
+    enemy_meshes: posing::EnemyMeshes,
+    post_mesh: Arc<Mesh>,
+    plate_mesh: Arc<Mesh>,
+    fp_forearm: Arc<Mesh>,
+    fp_glove: Arc<Mesh>,
+    pub player: DuelState,
+    pub stamina: ResourcePool,
+    rng: SplitMix64,
+    prev: Buttons,
+    guarding: bool,
+    lock: Option<usize>,
+    lock_suppressed: f32,
+    swing_hits: Vec<(u32, usize)>,
+    marker: Option<(Marker, f32)>,
+    damage_dirs: Vec<(Vec3, f32)>,
+    feed: Vec<(String, f32)>,
+    telegraph: f32,
+    dead_time: Option<f32>,
+    switch_anim: f32,
+    tracer_count: u32,
+    // last view for drawing
+    eye: Vec3,
+    dir: Vec3,
+    first_person: bool,
+    body: AnimState,
+    time: f32,
+    hand_xform: Option<Mat4>,
+    obstruct: f32,
+    fire_anim: f32,
+    since_shot: f32,
+}
+
+impl std::fmt::Debug for Combat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Combat").field("weapon", &self.weapon).field("enemies", &self.enemies.len()).field("hp", &self.player.hp).finish()
+    }
+}
+
+/// Where hostiles stand: (kind, position).
+pub fn spawn_points(lay: &Layout) -> Vec<(EnemyKind, Vec3)> {
+    let mut out = Vec::new();
+    let g = |x: f32, z: f32| Vec3::new(x, lay.h(x, z), z);
+    // two raiders guarding the bunker door
+    let f = Vec3::new(lay.bunker_yaw.sin(), 0.0, lay.bunker_yaw.cos());
+    let s = Vec3::new(f.z, 0.0, -f.x);
+    for k in [-1.0f32, 1.0] {
+        let p = lay.bunker_door + f * 7.0 + s * 3.0 * k;
+        out.push((EnemyKind::Raider, g(p.x, p.z)));
+    }
+    // drones patrolling the two biggest sea stacks
+    let mut stacks = lay.sea_stacks.clone();
+    stacks.sort_by(|a, b| b.1.total_cmp(&a.1));
+    for (base, top, rad) in stacks.iter().take(2) {
+        let p = *base + Vec3::new(rad + 6.0, 0.0, 0.0);
+        out.push((EnemyKind::Drone, Vec3::new(p.x, top.max(base.y + *top) + 4.0, p.z)));
+    }
+    // harbour: raiders on the boardwalk, a drone over the plaza
+    let bw = &lay.harbor.boardwalk;
+    if bw.len() >= 4 {
+        for i in [bw.len() / 3, 2 * bw.len() / 3] {
+            out.push((EnemyKind::Raider, g(bw[i].x, bw[i].z)));
+        }
+    }
+    let hp = lay.harbor.plaza;
+    out.push((EnemyKind::Drone, Vec3::new(hp.x, lay.h(hp.x, hp.z) + 9.0, hp.z)));
+    out
+}
+
+const HIP_FOV: f32 = 90.0;
+
+impl Combat {
+    /// Combat for the island: hostiles at the bunker, sea stacks and harbour,
+    /// and the target range below the lookout.
+    pub fn new(lay: &Layout) -> Self {
+        let world = crate::play::world::IslandWorld::new(lay);
+        let range = range::Range::new(&world, lay.lookout);
+        Self::with_spawns(&spawn_points(lay), range)
+    }
+
+    /// Combat with explicit spawns (tests, other levels).
+    pub fn with_spawns(spawns: &[(EnemyKind, Vec3)], range: range::Range) -> Self {
+        let enemies = spawns.iter().enumerate().map(|(i, &(k, p))| Enemy::new(k, p, 0x9e37_79b9 ^ (i as u64 * 7919))).collect();
+        let mut player = DuelState::new(100.0, AtbGauge::default(), PostureState::new(100.0, 18, 90));
+        player.poise = foreplay_abilities::duel::PoiseAndHyperarmor::new(40.0, 150, 0.8);
+        Self {
+            guns: vec![Gun::new(WeaponKind::Rifle), Gun::new(WeaponKind::Pistol), Gun::new(WeaponKind::Shotgun)],
+            blade_mesh: Arc::new(meshes::blade()),
+            weapon: WeaponKind::Rifle,
+            melee: MeleeRig::default(),
+            ballistics: Ballistics::default(),
+            enemies,
+            slots: CombatSlotAllocator::new(2, 3, 150, 90),
+            range,
+            fx: fx::Fx::default(),
+            enemy_meshes: posing::EnemyMeshes::default(),
+            post_mesh: Arc::new(meshes::range_post()),
+            plate_mesh: Arc::new(meshes::range_plate()),
+            fp_forearm: Arc::new(meshes::fp_forearm()),
+            fp_glove: Arc::new(meshes::fp_glove()),
+            player,
+            stamina: ResourcePool::new(100.0, 24.0, 9.0, 0.9),
+            rng: SplitMix64::new(0xC0FFEE),
+            prev: Buttons::default(),
+            guarding: false,
+            lock: None,
+            lock_suppressed: 0.0,
+            swing_hits: Vec::new(),
+            marker: None,
+            damage_dirs: Vec::new(),
+            feed: Vec::new(),
+            telegraph: 0.0,
+            dead_time: None,
+            switch_anim: 0.0,
+            tracer_count: 0,
+            eye: Vec3::ZERO,
+            dir: Vec3::Z,
+            first_person: true,
+            body: AnimState::default(),
+            time: 0.0,
+            hand_xform: None,
+            obstruct: 0.0,
+            fire_anim: 0.0,
+            since_shot: 10.0,
+        }
+    }
+
+    pub fn vitals(&self) -> Vitals {
+        Vitals { health: self.player.hp as f32, max_health: self.player.max_hp as f32, stamina: self.stamina.current as f32, max_stamina: self.stamina.max as f32, posture: (self.player.posture.current / self.player.posture.max) as f32 }
+    }
+
+    /// Spend stamina from other activities (climbing, swimming sprints). False if too tired.
+    pub fn spend_stamina(&mut self, amount: f32) -> bool {
+        self.stamina.consume(amount as f64).is_ok()
+    }
+
+    /// Damage from outside combat (falls, car crashes). Returns true if it killed.
+    pub fn damage_player(&mut self, amount: f32) -> bool {
+        self.player.hp = (self.player.hp - amount as f64).max(0.0);
+        self.player.hp <= 0.0
+    }
+
+    pub fn revive(&mut self) {
+        self.player.hp = self.player.max_hp;
+        self.player.posture.current = 0.0;
+        self.stamina.current = self.stamina.max;
+        self.dead_time = None;
+        self.melee = MeleeRig::default();
+    }
+
+    pub fn current_gun(&self) -> Option<&Gun> {
+        self.guns.iter().find(|g| g.kind == self.weapon)
+    }
+
+    /// Clear the current lock, or lock the next enemy if none.
+    pub fn toggle_lock_on(&mut self) {
+        if self.lock.is_some() {
+            self.lock = None;
+            self.lock_suppressed = 3.0;
+        } else {
+            self.lock_suppressed = 0.0;
+            self.lock = self.best_lock_target(30.0, -0.2);
+        }
+    }
+
+    pub fn locked_target(&self) -> Option<Vec3> {
+        self.lock.and_then(|i| self.enemies.get(i)).map(Enemy::center)
+    }
+
+    fn best_lock_target(&self, range: f32, min_dot: f32) -> Option<usize> {
+        let p = self.body.pos + Vec3::Y * 1.2;
+        let f = Vec3::new(self.dir.x, 0.0, self.dir.z).normalize_or(Vec3::Z);
+        self.enemies
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.alive())
+            .filter_map(|(i, e)| {
+                let d = e.center() - p;
+                let dist = d.length();
+                let dot = Vec3::new(d.x, 0.0, d.z).normalize_or_zero().dot(f);
+                (dist < range && dot > min_dot).then_some((i, dist * (2.0 - dot)))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
+    }
+
+    fn player_spheres(&self, invulnerable: bool) -> Vec<HitSphere> {
+        if invulnerable || self.player.hp <= 0.0 {
+            return Vec::new();
+        }
+        let p = self.body.pos;
+        let crouch = matches!(self.body.mode, AvatarMode::Crouch | AvatarMode::Slide);
+        let h = if crouch { 0.7 } else { 1.0 };
+        let id = weapons::PLAYER_ID;
+        vec![
+            HitSphere { id, center: p + Vec3::Y * 1.62 * h, radius: 0.13, zone: HitZone::Head, surface: SurfaceMaterial::Flesh },
+            HitSphere { id: id + 1, center: p + Vec3::Y * 1.25 * h, radius: 0.27, zone: HitZone::Torso, surface: SurfaceMaterial::Flesh },
+            HitSphere { id: id + 2, center: p + Vec3::Y * 0.75 * h, radius: 0.24, zone: HitZone::Limb, surface: SurfaceMaterial::Flesh },
+        ]
+    }
+
+    /// The firing hand in world space: the hero's socket if the renderer
+    /// told us, else a stand-in at the right shoulder pointing along the aim.
+    fn hand(&self) -> Mat4 {
+        if let Some(h) = self.hand_xform {
+            return h;
+        }
+        let yaw = self.body.yaw;
+        let f = Vec3::new(yaw.sin(), 0.0, yaw.cos());
+        let r = Vec3::new(f.z, 0.0, -f.x);
+        let p = self.body.pos + Vec3::Y * 1.35 + r * 0.2 + f * 0.35;
+        Mat4::from_rotation_translation(Quat::from_rotation_arc(Vec3::Z, self.dir.normalize_or(f)), p)
+    }
+
+    /// World transform of the held gun's grip, for muzzle and casing positions.
+    fn gun_world(&self, gun: &Gun) -> Mat4 {
+        if self.first_person {
+            camera_frame(self.eye, self.dir) * gun.viewmodel_local(self.obstruct)
+        } else {
+            self.hand()
+        }
+    }
+
+    /// Run one fixed 120 Hz combat tick.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_120hz(&mut self, input: &PlayInput, player: &AnimState, cam_eye: Vec3, cam_dir: Vec3, first_person: bool, world: &dyn WorldQuery, t: f32) -> CombatEvents {
+        let mut ev = CombatEvents { fov_scale: 1.0, ..Default::default() };
+        self.eye = cam_eye;
+        self.dir = cam_dir.normalize_or(Vec3::Z);
+        self.first_person = first_person;
+        self.body = *player;
+        self.time = t;
+        let pressed = |now: bool, before: bool| now && !before;
+        let fire_edge = pressed(input.fire, self.prev.fire);
+        let melee_edge = pressed(input.melee, self.prev.melee);
+        let crouch_edge = pressed(input.crouch, self.prev.crouch);
+        self.prev = Buttons { fire: input.fire, melee: input.melee, crouch: input.crouch };
+
+        // ---- death and revival
+        if self.player.hp <= 0.0 {
+            let dt = self.dead_time.get_or_insert(0.0);
+            *dt += DT;
+            ev.player_dead = true;
+        }
+        let alive = self.player.hp > 0.0;
+
+        // ---- weapon switching
+        if let Some(w) = WeaponKind::from_slot(input.choice)
+            && w != self.weapon
+            && !self.melee.busy()
+        {
+            self.weapon = w;
+            self.switch_anim = 1.0;
+            self.lock = None;
+        }
+        self.switch_anim = (self.switch_anim - DT * 3.5).max(0.0);
+
+        // ---- stamina + posture
+        self.stamina.set_sprint_requested(player.mode == AvatarMode::Sprint);
+        self.stamina.step(DT as f64);
+        self.player.step_tick();
+
+        let facing = Vec3::new(player.yaw.sin(), 0.0, player.yaw.cos());
+        let cam_flat = Vec3::new(self.dir.x, 0.0, self.dir.z).normalize_or(facing);
+        let cam_right = Vec3::new(cam_flat.z, 0.0, -cam_flat.x);
+        let move_world = (cam_right * input.mv.x + cam_flat * input.mv.y).clamp_length_max(1.0);
+        let in_vehicle = player.mode == AvatarMode::Driving;
+        let can_fight = alive && !in_vehicle && !matches!(player.mode, AvatarMode::Swim | AvatarMode::Dive | AvatarMode::Paddle | AvatarMode::Surf | AvatarMode::Wingsuit);
+
+        // ---- weapon obstruction (gun pulls back near walls)
+        let probe = raycast::raycast_world(world, cam_eye, self.dir, 0.9, t).map_or(0.9, |h| h.t);
+        let target_ob = if first_person { (1.0 - (probe - 0.35) / 0.55).clamp(0.0, 1.0) } else { 0.0 };
+        self.obstruct += (target_ob - self.obstruct) * (DT * 12.0).min(1.0);
+
+        // ---- melee (blade, or the quick bash with a gun)
+        let blade = self.weapon == WeaponKind::Blade;
+        let press = if !can_fight {
+            None
+        } else if blade {
+            if crouch_edge {
+                Some(Press::Dodge)
+            } else if melee_edge {
+                Some(Press::Heavy)
+            } else if fire_edge {
+                Some(Press::Light)
+            } else {
+                None
+            }
+        } else if melee_edge {
+            Some(Press::Light)
+        } else {
+            None
+        };
+        // guard
+        let want_guard = blade && input.aim && can_fight && !self.melee.busy();
+        if want_guard && !self.guarding {
+            self.player.posture.start_guard();
+        } else if !want_guard && self.guarding {
+            self.player.posture.release_guard();
+        }
+        self.guarding = want_guard;
+        // riposte: a posture-broken enemy in reach
+        let riposte_target = self.enemies.iter().position(|e| e.alive() && e.duel.posture.is_posture_broken() && e.center().distance(player.pos + Vec3::Y) < 3.0);
+        let mut melee_face = facing;
+        if let Some(i) = self.lock {
+            let d = self.enemies[i].center() - player.pos;
+            melee_face = Vec3::new(d.x, 0.0, d.z).normalize_or(facing);
+        } else if blade && press.is_some() {
+            melee_face = cam_flat;
+        }
+        let stamina = &mut self.stamina;
+        let mut spend = |c: f64| c <= 0.0 || stamina.consume(c).is_ok() || stamina.current > 1.0 && stamina.consume(stamina.current).is_ok();
+        let mtick = self.melee.tick(press, melee_face, move_world, riposte_target.is_some(), &mut spend);
+        ev.root_motion += mtick.root_motion;
+        if let Some(a) = mtick.anim {
+            ev.anim_action = Some(a);
+        }
+        if mtick.started.is_some() || self.melee.attacking().is_some() {
+            ev.face_yaw = Some(melee_face.x.atan2(melee_face.z));
+        }
+        if mtick.dodged {
+            ev.causal.push((player.pos, 0.6, ImpulseKind::ImpactDust));
+        }
+        if let Some(sw) = mtick.swing {
+            self.resolve_swing(sw, player.pos, melee_face, &mut ev, world);
+        }
+
+        // ---- lock-on (blade only; guns aim freely)
+        self.lock_suppressed = (self.lock_suppressed - DT).max(0.0);
+        if let Some(i) = self.lock {
+            let e = &self.enemies[i];
+            if !e.alive() || e.center().distance(player.pos) > 22.0 || !blade {
+                self.lock = None;
+            }
+        }
+        if blade && self.lock.is_none() && self.lock_suppressed == 0.0 && (input.aim || press.is_some()) {
+            self.lock = self.best_lock_target(12.0, 0.4);
+        }
+        if let Some(i) = self.lock
+            && ev.face_yaw.is_none()
+        {
+            let d = self.enemies[i].center() - player.pos;
+            ev.face_yaw = Some(d.x.atan2(d.z));
+        }
+
+        // ---- guns
+        self.since_shot += DT;
+        self.fire_anim = (self.fire_anim - DT * 8.0).max(0.0);
+        let mut noise = 0.0;
+        if let Some(gi) = self.guns.iter().position(|g| g.kind == self.weapon) {
+            let sprint = player.mode == AvatarMode::Sprint;
+            let crouch = matches!(player.mode, AvatarMode::Crouch | AvatarMode::Slide);
+            let stance = Gun::stance(player.speed, player.grounded, crouch, sprint);
+            let can_fire = can_fight && !self.melee.busy() && self.switch_anim < 0.3;
+            let local_vel = Vec3::new(player.velocity.dot(cam_right), player.velocity.y, player.velocity.dot(cam_flat));
+            let gt = self.guns[gi].tick(input.fire, input.aim && can_fight, input.reload, stance, local_vel, input.look, player.grounded, sprint, crouch, can_fire);
+            ev.look_kick += gt.look_kick;
+            let gun = &self.guns[gi];
+            ev.fov_scale = gun.ctl.current_fov_deg() / HIP_FOV;
+            ev.shoulder_aim = !first_person && input.aim && can_fight;
+            if let Some(p) = gun.reload_progress() {
+                ev.anim_action = ev.anim_action.or(Some((5, p)));
+            }
+            if let Some((seq, spread)) = gt.fired {
+                self.since_shot = 0.0;
+                self.fire_anim = 1.0;
+                noise = 90.0;
+                self.fire(gi, seq, spread, world, t, &mut ev);
+            }
+            if self.fire_anim > 0.0 {
+                ev.anim_action = ev.anim_action.or(Some((4, 1.0 - self.fire_anim)));
+            }
+            if !first_person && (input.aim || self.since_shot < 0.6) && can_fight {
+                ev.face_yaw = ev.face_yaw.or(Some(cam_flat.x.atan2(cam_flat.z)));
+            }
+        }
+
+        // ---- enemies
+        let pv = PlayerView { feet: player.pos, chest: player.pos + Vec3::Y * 1.3, vel: player.velocity, alive: alive && !in_vehicle, noise_radius: noise };
+        for i in 0..self.enemies.len() {
+            let acts = self.enemies[i].step(i, world, &pv, &mut self.slots, t);
+            for a in acts {
+                match a {
+                    EnemyAct::Fire { proj, muzzle } => {
+                        let f = proj.velocity.normalize_or(Vec3::Z);
+                        self.fx.muzzle_flash(Mat4::from_rotation_translation(Quat::from_rotation_arc(Vec3::Z, f), muzzle), 1.2);
+                        ev.causal.push((muzzle, 0.25, ImpulseKind::GunSmoke));
+                        self.ballistics.spawn(proj, Shooter::Enemy(i), true, muzzle);
+                    }
+                    EnemyAct::Telegraph => self.telegraph = 0.6,
+                    EnemyAct::Strike { from, facing, reach, damage } => {
+                        let chest = player.pos + Vec3::Y * 1.2;
+                        if alive && !mtick.invulnerable && melee::in_arc(from, facing, chest, reach, 70.0, 0.35) {
+                            self.enemy_strike(i, damage, from, &mut ev);
+                        }
+                    }
+                }
+            }
+            let e = &self.enemies[i];
+            if e.crashed(world) && e.dead_time > 0.0 && (e.dead_time - DT) < 0.05 + DT {
+                // fresh crash: fireball, debris, dust ring and a little blast damage
+                let p = e.pos;
+                ev.causal.push((p, 2.5, ImpulseKind::Explosion));
+                ev.impulses.push((p, 2500.0));
+                self.fx.burst(p, 40, 9.0);
+                ev.camera_shake = ev.camera_shake.max((1.0 - p.distance(player.pos) / 40.0).max(0.0));
+                let d = p.distance(player.pos + Vec3::Y);
+                if d < 5.0 && alive {
+                    let dmg = 30.0 * (1.0 - d / 5.0);
+                    self.player.hp = (self.player.hp - dmg as f64).max(0.0);
+                    ev.player_damage += dmg;
+                }
+            }
+        }
+        self.slots.step_tick();
+        // respawn the long dead when the player is away
+        for e in &mut self.enemies {
+            if e.dead_time > 45.0 && e.home.distance(player.pos) > 80.0 {
+                e.respawn();
+            }
+        }
+
+        // ---- projectiles
+        let mut world_targets = Vec::new();
+        for (i, e) in self.enemies.iter().enumerate() {
+            e.hit_spheres(i, &mut world_targets);
+        }
+        self.range.hit_spheres(t, &mut world_targets);
+        let player_targets = self.player_spheres(mtick.invulnerable || in_vehicle);
+        for se in self.ballistics.step(world, &world_targets, &player_targets, t) {
+            self.shot_event(se, &mut ev);
+        }
+        self.fx.tracers.clear();
+        for b in &self.ballistics.bullets {
+            if b.tracer {
+                self.fx.tracers.push((b.tail, b.visual_head()));
+            }
+        }
+
+        // ---- upkeep
+        self.fx.step(world);
+        self.range.step();
+        self.telegraph = (self.telegraph - DT).max(0.0);
+        if let Some((_, tm)) = &mut self.marker {
+            *tm -= DT;
+            if *tm <= 0.0 {
+                self.marker = None;
+            }
+        }
+        for d in &mut self.damage_dirs {
+            d.1 -= DT;
+        }
+        self.damage_dirs.retain(|d| d.1 > 0.0);
+        for f in &mut self.feed {
+            f.1 -= DT;
+        }
+        self.feed.retain(|f| f.1 > 0.0);
+        if self.player.hp <= 0.0 {
+            ev.player_dead = true;
+        }
+        for (p, s, _) in &ev.causal {
+            ev.impulses.push((*p, *s * 1000.0));
+        }
+        ev
+    }
+
+    fn fire(&mut self, gi: usize, seq: u32, spread: f32, world: &dyn WorldQuery, t: f32, ev: &mut CombatEvents) {
+        let gw = self.gun_world(&self.guns[gi]);
+        let gun = &self.guns[gi];
+        let muzzle = gw.transform_point3(gun.geo.muzzle);
+        let (origin, aim) = if self.first_person {
+            (self.eye, self.dir)
+        } else {
+            // converge on what the crosshair sees
+            let aim_pt = raycast::raycast_world(world, self.eye, self.dir, 600.0, t).map_or(self.eye + self.dir * 600.0, |h| h.point);
+            (muzzle, (aim_pt - muzzle).normalize_or(self.dir))
+        };
+        let single = gun.ctl.spec.pellets_per_shot <= 1;
+        let dir = if single { weapons::cone_sample(aim, spread, &mut self.rng) } else { aim };
+        self.tracer_count += 1;
+        let tracer = gun.kind != WeaponKind::Rifle || self.tracer_count.is_multiple_of(3);
+        let ctl = gun.ctl.clone();
+        let kind = gun.kind;
+        let port = gw.transform_point3(gun.geo.eject_port);
+        let right = gw.transform_vector3(Vec3::X).normalize_or(Vec3::X);
+        let up = gw.transform_vector3(Vec3::Y).normalize_or(Vec3::Y);
+        let mxf = gw * Mat4::from_translation(gun.geo.muzzle);
+        self.ballistics.fire(&ctl, Shooter::Player, origin, dir, muzzle, seq, spread, tracer);
+        let flash = match kind {
+            WeaponKind::Shotgun => 1.6,
+            WeaponKind::Pistol => 0.8,
+            _ => 1.0,
+        };
+        self.fx.muzzle_flash(mxf, flash);
+        self.fx.eject(port, right, up, self.body.velocity, kind == WeaponKind::Shotgun);
+        ev.causal.push((muzzle + dir * 0.15, if kind == WeaponKind::Shotgun { 0.6 } else { 0.25 }, ImpulseKind::GunSmoke));
+        ev.camera_shake = ev.camera_shake.max(match kind {
+            WeaponKind::Shotgun => 0.35,
+            WeaponKind::Pistol => 0.08,
+            _ => 0.1,
+        });
+    }
+
+    fn mark(&mut self, m: Marker) {
+        let rank = |m: Marker| match m {
+            Marker::Hit => 0,
+            Marker::Crit => 1,
+            Marker::Parry => 2,
+            Marker::Kill => 3,
+        };
+        if self.marker.is_none_or(|(o, _)| rank(m) >= rank(o)) {
+            self.marker = Some((m, if m == Marker::Kill { 0.45 } else { 0.22 }));
+        }
+    }
+
+    fn kill_feed(&mut self, e: usize, ev: &mut CombatEvents) {
+        ev.kills += 1;
+        let name = match self.enemies[e].kind {
+            EnemyKind::Drone => "Drone down",
+            EnemyKind::Raider => "Raider down",
+        };
+        self.feed.push((name.to_string(), 4.0));
+        if self.feed.len() > 4 {
+            self.feed.remove(0);
+        }
+        if self.lock == Some(e) {
+            self.lock = None;
+        }
+    }
+
+    fn shot_event(&mut self, se: ShotEvent, ev: &mut CombatEvents) {
+        match se {
+            ShotEvent::Hit { shooter: Shooter::Player, target, zone, point, dir, damage, surface } => {
+                if target >= PLATE_ID_BASE {
+                    if self.range.hit(target, dir, damage * 0.08, self.time).is_some() {
+                        self.fx.body_hit(point, dir, true);
+                        self.mark(Marker::Hit);
+                    }
+                    return;
+                }
+                let idx = ((target - ENEMY_ID_BASE) / 8) as usize;
+                let Some(e) = self.enemies.get_mut(idx) else { return };
+                let metal = e.kind == EnemyKind::Drone || surface == SurfaceMaterial::Metal;
+                let killed = e.take_hit(damage, damage * 0.7, dir);
+                self.fx.body_hit(point, dir, metal);
+                ev.impulses.push((point, damage * 4.0));
+                if killed {
+                    self.mark(Marker::Kill);
+                    self.kill_feed(idx, ev);
+                    if self.enemies[idx].kind == EnemyKind::Raider {
+                        ev.causal.push((point, 0.5, ImpulseKind::ImpactDust));
+                    }
+                } else if matches!(zone, HitZone::Head | HitZone::Vulnerable) {
+                    self.mark(Marker::Crit);
+                } else {
+                    self.mark(Marker::Hit);
+                }
+            }
+            ShotEvent::Hit { shooter: Shooter::Enemy(_), point, dir, damage, zone, .. } => {
+                let blocked = self.guarding && Vec3::new(dir.x, 0.0, dir.z).normalize_or_zero().dot(Vec3::new(self.body.yaw.sin(), 0.0, self.body.yaw.cos())) < -0.3;
+                let mult = if blocked { 0.2 } else { 1.0 } * if zone == HitZone::Head { 1.5 } else { 1.0 };
+                let dmg = damage * mult;
+                self.player.hp = (self.player.hp - dmg as f64).max(0.0);
+                if blocked {
+                    self.player.posture.apply_posture_damage(dmg as f64 * 1.5);
+                    self.fx.body_hit(point, dir, true);
+                } else {
+                    let st = self.player.poise.receive_poise_damage(dmg as f64 * 0.8, 0);
+                    if st.stagger == PoiseStagger::PoiseBreak {
+                        self.melee.stagger(st.stagger_ticks);
+                    }
+                }
+                ev.player_damage += dmg;
+                ev.camera_shake = ev.camera_shake.max(0.25);
+                self.damage_dirs.push((-dir, 1.2));
+            }
+            ShotEvent::Impact { hit, dir, ricochet, speed, .. } => {
+                self.fx.impact(&hit, dir, if ricochet { 0.7 } else { 1.0 });
+                let kind = match fx::impact_style(hit.kind) {
+                    fx::ImpactStyle::Splash => ImpulseKind::Splash,
+                    _ => ImpulseKind::ImpactDust,
+                };
+                let s = (speed / 900.0).clamp(0.1, 1.0) * 0.35;
+                ev.causal.push((hit.point, s, kind));
+            }
+        }
+    }
+
+    fn enemy_strike(&mut self, from: usize, damage: f32, at: Vec3, ev: &mut CombatEvents) {
+        let atk = IncomingAttack { hp_damage: damage as f64, posture_damage: 32.0, deflect_counter_posture: 55.0, block_posture_ratio: 0.6, block_chip_ratio: 0.12, block_atb_gain: 10.0 };
+        let outcome = self.player.resolve_incoming_attack(&atk, Some(&mut self.enemies[from].duel.posture));
+        let chest = self.body.pos + Vec3::Y * 1.3;
+        let dir = (chest - at - Vec3::Y * 1.3).normalize_or(Vec3::Z);
+        match outcome {
+            DefendOutcome::PerfectDeflect { .. } => {
+                self.mark(Marker::Parry);
+                self.fx.body_hit(chest + dir * -0.5, dir, true);
+                ev.hit_stop_s = ev.hit_stop_s.max(0.12);
+                self.enemies[from].stagger = 0.5;
+                ev.causal.push((chest, 0.3, ImpulseKind::ImpactDust));
+            }
+            DefendOutcome::LateBlock { hp_damage_taken, posture_broken, .. } => {
+                ev.player_damage += hp_damage_taken as f32;
+                ev.root_motion += dir * 0.25;
+                if posture_broken {
+                    self.melee.stagger(70);
+                    self.guarding = false;
+                }
+                self.fx.body_hit(chest - dir * 0.4, dir, true);
+                ev.camera_shake = ev.camera_shake.max(0.3);
+            }
+            DefendOutcome::DirectHit { hp_damage_taken, .. } => {
+                ev.player_damage += hp_damage_taken as f32;
+                ev.root_motion += dir * 0.45;
+                let st = self.player.poise.receive_poise_damage(45.0, 0);
+                if st.stagger != PoiseStagger::None {
+                    self.melee.stagger(st.stagger_ticks.max(20));
+                }
+                self.damage_dirs.push((-dir, 1.2));
+                ev.camera_shake = ev.camera_shake.max(0.5);
+                ev.hit_stop_s = ev.hit_stop_s.max(0.06);
+            }
+        }
+    }
+
+    fn resolve_swing(&mut self, sw: melee::SwingQuery, origin: Vec3, facing: Vec3, ev: &mut CombatEvents, _world: &dyn WorldQuery) {
+        self.swing_hits.retain(|(s, _)| *s == sw.serial);
+        let data = melee::move_data(sw.id);
+        for i in 0..self.enemies.len() {
+            if self.swing_hits.contains(&(sw.serial, i)) {
+                continue;
+            }
+            let e = &self.enemies[i];
+            if !e.alive() {
+                continue;
+            }
+            let radius = if e.kind == EnemyKind::Drone { 0.6 } else { 0.35 };
+            if !melee::in_arc(origin, facing, e.center(), sw.reach, sw.arc_deg, radius) {
+                continue;
+            }
+            self.swing_hits.push((sw.serial, i));
+            let hz = if e.kind == EnemyKind::Drone { 0.8 } else { 0.6 };
+            let hl = self.player.sharpness.evaluate_hit(data.spec.damage, data.motion_value, hz, true);
+            let dmg = (data.spec.damage * hl.damage_multiplier.max(0.6)) as f32;
+            let e = &mut self.enemies[i];
+            let point = e.center() - facing * radius;
+            let killed = if sw.id == MoveId::Riposte && e.duel.posture.is_posture_broken() {
+                // the riposte damage lands through the duel state; take_hit then reports the kill
+                let _ = e.duel.receive_riposte(data.spec.damage);
+                e.take_hit(0.0, data.poise_damage as f32, facing)
+            } else {
+                e.duel.posture.apply_posture_damage(data.posture_damage);
+                e.take_hit(dmg, data.poise_damage as f32, facing)
+            };
+            // knock back along the swing
+            e.vel += facing * data.spec.pushback_distance * 6.0;
+            self.melee.apply_hit_stop(hl.attacker_hitlag_ticks + data.spec.hitstop_frames as u32);
+            ev.hit_stop_s = ev.hit_stop_s.max((hl.defender_hitlag_ticks + data.spec.hitstop_frames as u32) as f32 * DT);
+            ev.camera_shake = ev.camera_shake.max(if sw.id.is_heavy() { 0.45 } else { 0.2 });
+            let metal = e.kind == EnemyKind::Drone;
+            self.fx.body_hit(point, facing, metal);
+            ev.causal.push((point, if sw.id.is_heavy() { 0.6 } else { 0.3 }, ImpulseKind::ImpactDust));
+            if killed {
+                self.mark(Marker::Kill);
+                self.kill_feed(i, ev);
+            } else {
+                self.mark(if sw.id.is_heavy() || sw.id == MoveId::Riposte { Marker::Crit } else { Marker::Hit });
+            }
+        }
+        // the blade rings the range plates too
+        for i in 0..self.range.plates.len() {
+            let c = self.range.plates[i].center(self.time);
+            if !self.swing_hits.contains(&(sw.serial, 10_000 + i)) && melee::in_arc(origin, facing, c, sw.reach, sw.arc_deg, 0.3) {
+                self.swing_hits.push((sw.serial, 10_000 + i));
+                self.range.hit(PLATE_ID_BASE + i as u64, facing, 3.0, self.time);
+                self.mark(Marker::Hit);
+            }
+        }
+    }
+
+    /// Tell combat where the hero's firing hand is this frame and get the
+    /// held weapon drawn there (third person). `hand_xform` maps the weapon
+    /// grip frame (origin in the palm, +Z along the barrel / blade, +Y up,
+    /// +X right) to world space.
+    pub fn weapon_socket_draw(&mut self, hand_xform: Mat4) -> Option<DynDraw> {
+        self.hand_xform = Some(hand_xform);
+        let mesh = match self.weapon {
+            WeaponKind::Blade => self.blade_mesh.clone(),
+            _ => self.current_gun()?.mesh.clone(),
+        };
+        Some(DynDraw { mesh, model: hand_xform })
+    }
+
+    /// Everything combat draws this frame: hostiles, the range, effects and
+    /// (in first person) the viewmodel with arms.
+    pub fn draws(&mut self, t: f32) -> Vec<DynDraw> {
+        let mut out = Vec::new();
+        for e in &self.enemies {
+            if e.alive() || e.dead_time < 40.0 {
+                self.enemy_meshes.draws(e, &mut out);
+            }
+        }
+        for p in &self.range.plates {
+            out.push(DynDraw { mesh: self.post_mesh.clone(), model: Mat4::from_rotation_translation(Quat::from_rotation_y(p.yaw), p.base + p.offset(t)) });
+            out.push(DynDraw { mesh: self.plate_mesh.clone(), model: p.plate_xf(t) });
+        }
+        if self.first_person && self.player.hp > 0.0 && self.body.mode != AvatarMode::Driving {
+            self.viewmodel(&mut out);
+        } else if self.hand_xform.is_none() && self.player.hp > 0.0 && self.body.mode != AvatarMode::Driving {
+            // no hero socket wired yet: draw the weapon at the stand-in hand
+            let h = self.hand();
+            let mesh = match self.weapon {
+                WeaponKind::Blade => self.blade_mesh.clone(),
+                _ => self.current_gun().map(|g| g.mesh.clone()).unwrap_or_else(|| self.blade_mesh.clone()),
+            };
+            out.push(DynDraw { mesh, model: h });
+        }
+        let batch = self.fx.batch(self.eye);
+        if !batch.indices.is_empty() {
+            out.push(DynDraw { mesh: Arc::new(batch), model: Mat4::IDENTITY });
+        }
+        out
+    }
+
+    fn viewmodel(&self, out: &mut Vec<DynDraw>) {
+        let cam = camera_frame(self.eye, self.dir);
+        let lower = Mat4::from_translation(Vec3::new(0.0, -0.25 * self.switch_anim, 0.0)) * Mat4::from_rotation_x(0.6 * self.switch_anim);
+        if let Some(g) = self.current_gun() {
+            let local = lower * g.viewmodel_local(self.obstruct);
+            out.push(DynDraw { mesh: g.mesh.clone(), model: cam * local });
+            let pose = g.pose;
+            // arms from the two-bone IK (camera space), drawn as sleeve + glove
+            for (arm, grip) in [(pose.primary_arm, Vec3::ZERO), (pose.support_arm, g.geo.support_grip)] {
+                let elbow = arm.elbow;
+                let wrist = local.transform_point3(grip);
+                for (a, b) in [(arm.shoulder, elbow), (elbow, wrist)] {
+                    let d = b - a;
+                    let len = d.length();
+                    if len > 1e-3 {
+                        let m = Mat4::from_scale_rotation_translation(Vec3::new(1.0, 1.0, len), Quat::from_rotation_arc(Vec3::Z, d / len), a);
+                        out.push(DynDraw { mesh: self.fp_forearm.clone(), model: cam * m });
+                    }
+                }
+                let rot = Quat::from_mat4(&local).normalize();
+                out.push(DynDraw { mesh: self.fp_glove.clone(), model: cam * Mat4::from_rotation_translation(rot, wrist - rot * Vec3::new(0.0, 0.0, 0.04)) });
+            }
+        } else {
+            // blade in first person: held low right, swings across the view
+            let (swing, k) = match self.melee.attacking() {
+                Some((id, tick)) => {
+                    let s = melee::move_data(id).spec;
+                    let total = (s.startup_frames + s.active_frames + s.recovery_frames) as f32 * 2.0;
+                    (Some(id), tick as f32 / total)
+                }
+                None => (None, 0.0),
+            };
+            let guard = if self.guarding { 1.0 } else { 0.0 };
+            let mut pos = Vec3::new(0.22 - 0.12 * guard, -0.22 + 0.1 * guard, 0.42);
+            let mut rot = Quat::from_rotation_x(-0.9 + 0.5 * guard) * Quat::from_rotation_z(-0.3 - 1.0 * guard);
+            if let Some(id) = swing {
+                let dir = if matches!(id, MoveId::Light2) { -1.0 } else { 1.0 };
+                let arc = (k * 1.4).min(1.0);
+                let a = (arc * std::f32::consts::PI).cos() * dir;
+                pos = Vec3::new(0.3 * a, -0.05 - 0.15 * arc, 0.5);
+                rot = Quat::from_rotation_y(-1.2 * a) * Quat::from_rotation_x(-0.2 - 0.9 * arc) * Quat::from_rotation_z(-1.4 * dir);
+            }
+            let m = lower * Mat4::from_rotation_translation(rot, pos);
+            out.push(DynDraw { mesh: self.blade_mesh.clone(), model: cam * m });
+            out.push(DynDraw { mesh: self.fp_glove.clone(), model: cam * m * Mat4::from_translation(Vec3::new(0.0, 0.0, -0.04)) });
+        }
+    }
+
+    /// HUD: crosshair, hit marker, ammo, health / stamina, lock-on, warnings.
+    pub fn hud(&self, first_person: bool) -> Vec<HudText> {
+        let mut h = Vec::new();
+        let white = [0.95, 0.95, 0.92, 0.9];
+        let txt = |pos: Vec2, size: f32, rgba: [f32; 4], s: String| HudText { pos, size_px: size, rgba, text: s };
+        let c = Vec2::new(0.5, 0.5);
+        if self.player.hp <= 0.0 {
+            h.push(txt(Vec2::new(0.5, 0.42), 48.0, [0.9, 0.15, 0.1, 1.0], "DOWN".into()));
+            return h;
+        }
+        // crosshair: four ticks spread by the gun's current cone
+        if let Some(g) = self.current_gun() {
+            let ads = g.ctl.ads_alpha;
+            if ads < 0.85 || !first_person {
+                let spread = g.ctl.current_spread_deg(&Gun::stance(self.body.speed, self.body.grounded, false, false));
+                let gap = 0.006 + spread * 0.0045;
+                let a = [1.0, 1.0, 1.0, 0.85 * (1.0 - ads)];
+                h.push(txt(c + Vec2::new(-gap, 0.0), 18.0, a, "-".into()));
+                h.push(txt(c + Vec2::new(gap, 0.0), 18.0, a, "-".into()));
+                h.push(txt(c + Vec2::new(0.0, -gap * 1.7), 18.0, a, "'".into()));
+                h.push(txt(c + Vec2::new(0.0, gap * 1.7), 18.0, a, ".".into()));
+                h.push(txt(c, 10.0, a, "·".into()));
+            }
+            let mag = g.ctl.total_loaded_rounds();
+            let cap = g.ctl.spec.magazine_capacity;
+            let low = mag * 4 <= cap;
+            let col = if low { [1.0, 0.45, 0.25, 0.95] } else { white };
+            h.push(txt(Vec2::new(0.9, 0.9), 34.0, col, format!("{mag}")));
+            h.push(txt(Vec2::new(0.945, 0.905), 18.0, white, format!("/ {}", g.ctl.reserve_ammo)));
+            h.push(txt(Vec2::new(0.9, 0.95), 15.0, white, format!("{}  {:?}", self.weapon.label(), g.ctl.fire_mode)));
+            if g.ctl.is_reloading() {
+                h.push(txt(Vec2::new(0.5, 0.6), 18.0, white, "RELOADING".into()));
+            } else if mag == 0 {
+                h.push(txt(Vec2::new(0.5, 0.6), 18.0, [1.0, 0.4, 0.2, 0.95], "RELOAD [R]".into()));
+            }
+        } else {
+            h.push(txt(Vec2::new(0.9, 0.95), 15.0, white, self.weapon.label().into()));
+            if !first_person {
+                h.push(txt(c, 10.0, [1.0, 1.0, 1.0, 0.5], "·".into()));
+            }
+            if self.guarding {
+                let p = self.player.posture.current / self.player.posture.max;
+                h.push(txt(Vec2::new(0.5, 0.62), 15.0, white, format!("GUARD {}", bar(1.0 - p as f32, 10))));
+            }
+        }
+        if let Some((m, _)) = self.marker {
+            let (s, col) = match m {
+                Marker::Hit => ("x", white),
+                Marker::Crit => ("X", [1.0, 0.85, 0.2, 1.0]),
+                Marker::Kill => ("X", [1.0, 0.2, 0.15, 1.0]),
+                Marker::Parry => ("PARRY", [0.5, 0.9, 1.0, 1.0]),
+            };
+            h.push(txt(if m == Marker::Parry { Vec2::new(0.5, 0.44) } else { c }, if m == Marker::Kill { 30.0 } else { 22.0 }, col, s.into()));
+        }
+        if self.telegraph > 0.0 {
+            h.push(txt(Vec2::new(0.5, 0.38), 30.0, [1.0, 0.3, 0.1, self.telegraph / 0.6], "!".into()));
+        }
+        if let Some(i) = self.lock {
+            let e = &self.enemies[i];
+            let d = e.center().distance(self.body.pos);
+            let post = e.duel.posture.current / e.duel.posture.max;
+            let name = if e.kind == EnemyKind::Drone { "Drone" } else { "Raider" };
+            h.push(txt(Vec2::new(0.5, 0.08), 16.0, white, format!("[ {name}  {d:.0} m ]  {}", bar((e.duel.hp / e.duel.max_hp) as f32, 12))));
+            if e.kind == EnemyKind::Raider {
+                let col = if e.duel.posture.is_posture_broken() { [1.0, 0.8, 0.2, 1.0] } else { white };
+                h.push(txt(Vec2::new(0.5, 0.115), 13.0, col, if e.duel.posture.is_posture_broken() { "OPEN - strike!".into() } else { format!("posture {}", bar(post as f32, 12)) }));
+            }
+        }
+        // health / stamina, bottom left
+        let v = self.vitals();
+        let hcol = if v.health < 30.0 { [1.0, 0.3, 0.2, 0.95] } else { white };
+        h.push(txt(Vec2::new(0.1, 0.9), 16.0, hcol, format!("HEALTH  {}  {:.0}", bar(v.health / v.max_health, 16), v.health)));
+        h.push(txt(Vec2::new(0.1, 0.94), 14.0, [0.8, 0.9, 0.7, 0.85], format!("STAMINA {}", bar(v.stamina / v.max_stamina, 16))));
+        // damage direction arrows
+        let f = Vec3::new(self.dir.x, 0.0, self.dir.z).normalize_or(Vec3::Z);
+        let r = Vec3::new(f.z, 0.0, -f.x);
+        for (d, tm) in &self.damage_dirs {
+            let a = Vec2::new(d.dot(r), d.dot(f)).normalize_or(Vec2::Y);
+            h.push(txt(c + Vec2::new(-a.x * 0.09, -a.y * 0.14), 26.0, [1.0, 0.15, 0.1, (tm / 1.2).min(1.0)], "◆".into()));
+        }
+        for (i, (s, tm)) in self.feed.iter().enumerate() {
+            h.push(txt(Vec2::new(0.88, 0.1 + i as f32 * 0.035), 15.0, [1.0, 0.9, 0.8, tm.min(1.0)], s.clone()));
+        }
+        // target range scoreboard when near the lookout
+        if self.body.pos.distance(self.range.stand) < 60.0 {
+            let mut s = format!("RANGE  hits {}  ", self.range.total_hits);
+            for p in &self.range.plates {
+                s.push_str(&format!("{:.0}m:{} ", p.distance, p.hits));
+            }
+            h.push(txt(Vec2::new(0.5, 0.03), 14.0, white, s));
+        }
+        h
+    }
+}
+
+fn bar(f: f32, n: usize) -> String {
+    let k = ((f.clamp(0.0, 1.0)) * n as f32).round() as usize;
+    format!("{}{}", "█".repeat(k), "░".repeat(n - k))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::raycast::test_world::FlatWorld;
+    use super::*;
+
+    fn body(pos: Vec3) -> AnimState {
+        AnimState { pos, grounded: true, ..Default::default() }
+    }
+
+    fn range_at(w: &FlatWorld, p: Vec3) -> range::Range {
+        range::Range::new(w, p)
+    }
+
+    #[test]
+    fn hit_registration_on_range_plate() {
+        let w = FlatWorld::new(0.0);
+        let mut c = Combat::with_spawns(&[], range_at(&w, Vec3::ZERO));
+        let plate = c.range.plates[0].clone();
+        let eye = Vec3::new(0.0, 1.6, 0.0);
+        let mut hits_before = 0;
+        // aim straight at the 10 m plate; ADS for the tight cone, single taps
+        for i in 0..240 {
+            let target = plate.center(i as f32 * DT);
+            let input = PlayInput { fire: i % 40 == 30, aim: true, ..Default::default() };
+            c.step_120hz(&input, &body(Vec3::ZERO), eye, (target - eye).normalize(), true, &w, i as f32 * DT);
+            hits_before = c.range.total_hits;
+        }
+        assert!(hits_before >= 4, "plate hits {hits_before}");
+        assert!(c.range.plates[0].hits >= 4);
+        assert!(c.range.plates[0].angle.abs() > 0.0 || c.range.plates[0].rate.abs() > 0.0);
+    }
+
+    #[test]
+    fn shooting_an_enemy_kills_it_and_reports() {
+        let w = FlatWorld::new(0.0);
+        let raider = Vec3::new(0.0, 0.0, 15.0);
+        let mut c = Combat::with_spawns(&[(EnemyKind::Raider, raider)], range::Range::default());
+        let eye = Vec3::new(0.0, 1.6, 0.0);
+        let mut kills = 0;
+        for i in 0..(120 * 6) {
+            let tgt = c.enemies[0].pos + Vec3::Y * 1.3;
+            let input = PlayInput { fire: true, aim: true, ..Default::default() };
+            let ev = c.step_120hz(&input, &body(Vec3::ZERO), eye, (tgt - eye).normalize(), true, &w, i as f32 * DT);
+            kills += ev.kills;
+            if kills > 0 {
+                break;
+            }
+        }
+        assert_eq!(kills, 1);
+        assert!(!c.enemies[0].alive());
+    }
+
+    #[test]
+    fn blade_combo_damages_and_kills_with_hit_stop() {
+        let w = FlatWorld::new(0.0);
+        let mut c = Combat::with_spawns(&[(EnemyKind::Raider, Vec3::new(0.0, 0.0, 1.8))], range::Range::default());
+        c.weapon = WeaponKind::Blade;
+        let hp0 = c.enemies[0].duel.hp;
+        let mut stops = 0.0;
+        let mut kills = 0;
+        let mut me = Vec3::ZERO;
+        for i in 0..(120 * 8) {
+            // mash light while pressing in: the player keeps ~1.5 m from the raider and faces it
+            let to = c.enemies[0].pos - me;
+            let flat = Vec3::new(to.x, 0.0, to.z);
+            if flat.length() > 1.6 {
+                me += flat.normalize() * (flat.length() - 1.5).min(5.0 * DT);
+            }
+            let dir = flat.normalize_or(Vec3::Z);
+            let mut b = body(me);
+            b.yaw = dir.x.atan2(dir.z);
+            let input = PlayInput { fire: i % 20 < 2, ..Default::default() };
+            let ev = c.step_120hz(&input, &b, me + Vec3::new(0.0, 1.7, 0.0) - dir * 3.0, dir, false, &w, i as f32 * DT);
+            stops += ev.hit_stop_s;
+            kills += ev.kills;
+            c.stamina.current = 100.0;
+            c.player.hp = c.player.max_hp;
+            if kills > 0 {
+                break;
+            }
+        }
+        assert!(c.enemies[0].duel.hp < hp0);
+        assert_eq!(kills, 1, "blade kills the raider");
+        assert!(stops > 0.0, "hit-stop reported");
+    }
+
+    #[test]
+    fn perfect_guard_parries_a_machete() {
+        let w = FlatWorld::new(0.0);
+        let mut c = Combat::with_spawns(&[(EnemyKind::Raider, Vec3::new(0.0, 0.0, 1.6))], range::Range::default());
+        c.weapon = WeaponKind::Blade;
+        c.enemies[0].yaw = std::f32::consts::PI;
+        c.enemies[0].alert = 8.0;
+        // wait for the telegraph, then raise guard 6 ticks before the blade lands
+        let mut parried = false;
+        let mut guard_at: Option<u32> = None;
+        for i in 0..(120 * 10) {
+            let windup = c.enemies[0].windup;
+            if windup == 6 && guard_at.is_none() {
+                guard_at = Some(i);
+            }
+            let input = PlayInput { aim: guard_at.is_some_and(|g| i >= g && i < g + 40), ..Default::default() };
+            let hp = c.player.hp;
+            c.step_120hz(&input, &AnimState { yaw: 0.0, ..body(Vec3::ZERO) }, Vec3::new(0.0, 1.7, -3.0), Vec3::Z, false, &w, i as f32 * DT);
+            if guard_at.is_some() && c.marker.is_some_and(|m| m.0 == Marker::Parry) {
+                parried = true;
+                assert_eq!(c.player.hp, hp, "no damage on a parry");
+                break;
+            }
+            if guard_at.is_some_and(|g| i > g + 60) {
+                guard_at = None;
+            }
+        }
+        assert!(parried);
+        assert!(c.enemies[0].duel.posture.current > 0.0, "parry hurts the attacker's posture");
+    }
+}
