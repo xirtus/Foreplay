@@ -6,8 +6,10 @@ pub mod tabs;
 pub mod theme;
 pub mod transport;
 pub mod bottom_panel;
+pub mod godot_gizmos;
 pub mod locomotion_studio;
 pub mod modals;
+pub mod persona_studio;
 pub mod scene_doc;
 pub mod toolkit_inspectors;
 pub mod widgets;
@@ -132,7 +134,13 @@ pub struct ForeplayEditorApp {
     pub render_device: Option<foreplay_render::WgpuRenderDevice>,
     pub zero_copy_viewport: Option<foreplay_render::ZeroCopyViewportBridge>,
     pub toolkit_panel: toolkit_inspectors::UniversalToolkitPanel,
+    pub persona_studio_panel: persona_studio::PersonaStudioPanel,
     pub worldcraft: worldcraft::WorldcraftState,
+    pub godot_gizmos: godot_gizmos::GodotGizmosState,
+    pub world_forge_state: crate::tabs::world_forge_dock::WorldForgeDockState,
+    pub mandala_graph_state: crate::tabs::mandala_graph::MandalaGraphState,
+    pub spreadsheet_state: crate::tabs::spreadsheet::GeometrySpreadsheetState,
+    pub causal_field_state: crate::tabs::causal_strip::CausalFieldDirectorState,
 }
 
 impl std::fmt::Debug for ForeplayEditorApp {
@@ -145,6 +153,7 @@ impl std::fmt::Debug for ForeplayEditorApp {
             .field("open_scenes_count", &self.open_scenes.len())
             .field("active_modal", &self.active_modal)
             .field("toolkit_panel", &self.toolkit_panel)
+            .field("persona_studio_panel", &self.persona_studio_panel)
             .finish()
     }
 }
@@ -152,8 +161,12 @@ impl std::fmt::Debug for ForeplayEditorApp {
 impl ForeplayEditorApp {
     /// Constructs a new editor app instance for the given project name.
     pub fn new(project_name: impl Into<String>) -> Self {
-        let name_str = project_name.into();
-        let scene = IrScene::new(name_str.clone());
+        Self::from_scene(IrScene::new(project_name), Some("res://scenes/main.fscn".into()))
+    }
+
+    /// Creates the initial editor session around a loaded scene document.
+    pub fn from_scene(scene: IrScene, file_path: Option<String>) -> Self {
+        let name_str = scene.name.clone();
         let session = HarnessSession::new(scene);
 
         let script_sample = r#"class_name SkaterController
@@ -176,7 +189,7 @@ func _physics_process(delta: float) -> void:
 "#
         .to_string();
 
-        let initial_doc = OpenSceneDoc::new(0, IrScene::new(name_str.clone()), Some("res://scenes/main.fscn".into()));
+        let initial_doc = OpenSceneDoc::new(0, IrScene::new(name_str.clone()), file_path);
         let hud_doc = OpenSceneDoc::starter_hud(1);
 
         let mut app = Self {
@@ -244,7 +257,13 @@ func _physics_process(delta: float) -> void:
             render_device: Some(foreplay_render::WgpuRenderDevice::new_or_fallback()),
             zero_copy_viewport: Some(foreplay_render::ZeroCopyViewportBridge::new()),
             toolkit_panel: toolkit_inspectors::UniversalToolkitPanel::new(),
+            persona_studio_panel: persona_studio::PersonaStudioPanel::new(name_str.clone()),
             worldcraft: worldcraft::WorldcraftState::default(),
+            godot_gizmos: godot_gizmos::GodotGizmosState::default(),
+            world_forge_state: Default::default(),
+            mandala_graph_state: Default::default(),
+            spreadsheet_state: Default::default(),
+            causal_field_state: Default::default(),
         };
 
         let summary = app.adapter_summary();
@@ -1473,7 +1492,15 @@ void fragment() {
     #[test]
     fn wave2b_godot_catalog_63_classes_and_node_dock_signals() {
         let catalog = foreplay_ir::builtin_node_catalog();
-        assert_eq!(catalog.len(), 63, "Canonical Godot catalog must have exactly 63 classes");
+        assert!(
+            catalog.len() >= 67,
+            "Canonical catalog must include 63 Godot classes + 4 Wave 28 classes, got {}",
+            catalog.len()
+        );
+        assert!(catalog.contains_key("ClothMesh3D"));
+        assert!(catalog.contains_key("BSplineCloth3D"));
+        assert!(catalog.contains_key("VellumFluid3D"));
+        assert!(catalog.contains_key("CharlieFabricMaterial"));
 
         // Verify key classes exist
         assert!(catalog.contains_key("Node"));

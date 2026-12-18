@@ -43,12 +43,14 @@ use std::f32::consts::PI;
 use bevy_math::{Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
+use crate::gpu_scratch::{GpuAllocMetrics, GpuBufferPool, Texture2DKey};
 use crate::meshlet::{build_meshlets, HiZPyramid};
 use crate::ntc::{
     evaluate_mlp, FntcMlpWeights, CH_AO, CH_DIFFUSE_B, CH_DIFFUSE_G, CH_DIFFUSE_R, CH_METALNESS,
     CH_NORMAL_X, CH_NORMAL_Y, CH_NORMAL_Z, CH_ROUGHNESS, FNTC_MLP_PACKED_U32_LEN, MLP_IN_DIM,
 };
 use crate::pipeline::Frustum;
+use crate::rays_house::RaysHouseSurface;
 use crate::{PerspectiveCamera3D, RenderHardwareError, WgpuRenderDevice};
 
 // ============================================================================
@@ -1040,6 +1042,240 @@ fn fs_visbuf_raster(in: VsOut) -> @location(0) vec2<u32> {
 }
 "#;
 
+/// Uniform buffer layout for `WGSL_VISBUF_TO_RAYSHOUSE_SURFACE`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+struct VisBufToRaysHouseUniforms {
+    view_proj: [[f32; 4]; 4],
+    prev_view_proj: [[f32; 4]; 4],
+    camera_pos_near: [f32; 4],
+    camera_fwd_far: [f32; 4],
+    /// `[width, height, vis_row_stride_texels, surface_flags_mask]`
+    viewport_params: [u32; 4],
+    /// `[has_prev_models, 0, 0, 0]`
+    bridge_flags: [u32; 4],
+}
+
+/// Zero-readback GPU compute bridge extracting canonical 64-byte [`RaysHouseSurface`]
+/// (`pos_depth`, `normal_roughness`, `albedo_metallic`, `motion_flags_id`) directly from
+/// the 64-bit `VisBuffer` on the GPU without CPU round-trips.
+pub const WGSL_VISBUF_TO_RAYSHOUSE_SURFACE: &str = r#"
+struct VisBufToRaysHouseUniforms {
+    view_proj: mat4x4<f32>,
+    prev_view_proj: mat4x4<f32>,
+    camera_pos_near: vec4<f32>,
+    camera_fwd_far: vec4<f32>,
+    viewport_params: vec4<u32>,
+    bridge_flags: vec4<u32>,
+};
+
+struct VisBufTexel {
+    depth_bits: u32,
+    payload: u32,
+};
+
+struct GpuVisBufVertex {
+    position: vec4<f32>,
+    normal: vec4<f32>,
+    uv_pad: vec4<f32>,
+};
+
+struct GpuMeshletCullDesc {
+    sphere: vec4<f32>,
+    cone: vec4<f32>,
+    bounds_min: vec4<f32>,
+    bounds_max: vec4<f32>,
+    draw_info: vec4<u32>,
+    meshlet_info: vec4<u32>,
+};
+
+struct GpuVisBufInstance {
+    model: mat4x4<f32>,
+    albedo_roughness: vec4<f32>,
+    emissive_metallic: vec4<f32>,
+    material_params: vec4<u32>,
+};
+
+struct RaysHouseSurface {
+    pos_depth: vec4<f32>,
+    normal_roughness: vec4<f32>,
+    albedo_metallic: vec4<f32>,
+    motion_flags_id: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u_bridge: VisBufToRaysHouseUniforms;
+@group(0) @binding(1) var<storage, read> visbuf_texels: array<VisBufTexel>;
+@group(0) @binding(2) var<storage, read> bridge_vertices: array<GpuVisBufVertex>;
+@group(0) @binding(3) var<storage, read> bridge_indices: array<u32>;
+@group(0) @binding(4) var<storage, read> bridge_meshlets: array<GpuMeshletCullDesc>;
+@group(0) @binding(5) var<storage, read> bridge_instances: array<GpuVisBufInstance>;
+@group(0) @binding(6) var<storage, read> prev_instance_models: array<mat4x4<f32>>;
+@group(0) @binding(7) var<storage, read_write> out_surfaces: array<RaysHouseSurface>;
+
+const VIS_CLEAR_DEPTH_BITS: u32 = 0x3F800000u;
+
+@compute @workgroup_size(8, 8, 1)
+fn cs_visbuf_to_rayshouse_surface(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let width = u_bridge.viewport_params.x;
+    let height = u_bridge.viewport_params.y;
+    let vis_stride = max(u_bridge.viewport_params.z, width);
+    if (gid.x >= width || gid.y >= height) {
+        return;
+    }
+
+    let out_idx = gid.y * width + gid.x;
+    let vis_idx = gid.y * vis_stride + gid.x;
+    let texel = visbuf_texels[vis_idx];
+
+    if (texel.depth_bits >= VIS_CLEAR_DEPTH_BITS) {
+        out_surfaces[out_idx] = RaysHouseSurface(
+            vec4<f32>(0.0, 0.0, 0.0, -1.0),
+            vec4<f32>(0.0, 1.0, 0.0, 1.0),
+            vec4<f32>(0.0, 0.0, 0.0, 0.0),
+            vec4<f32>(0.0, 0.0, 0.0, -1.0),
+        );
+        return;
+    }
+
+    let instance_id = (texel.payload >> 18u) & 0x3FFFu;
+    let meshlet_id = (texel.payload >> 6u) & 0x0FFFu;
+    let prim_id = texel.payload & 0x3Fu;
+
+    let meshlet_count = arrayLength(&bridge_meshlets);
+    let inst_count = arrayLength(&bridge_instances);
+    if (meshlet_id >= meshlet_count || instance_id >= inst_count) {
+        out_surfaces[out_idx] = RaysHouseSurface(
+            vec4<f32>(0.0, 0.0, 0.0, -1.0),
+            vec4<f32>(0.0, 1.0, 0.0, 1.0),
+            vec4<f32>(0.0, 0.0, 0.0, 0.0),
+            vec4<f32>(0.0, 0.0, 0.0, -1.0),
+        );
+        return;
+    }
+
+    let m = bridge_meshlets[meshlet_id];
+    let inst = bridge_instances[instance_id];
+    let tri_base = m.draw_info.y + prim_id * 3u;
+    let base_v = m.draw_info.z;
+
+    let i0 = base_v + bridge_indices[tri_base];
+    let i1 = base_v + bridge_indices[tri_base + 1u];
+    let i2 = base_v + bridge_indices[tri_base + 2u];
+
+    let v0 = bridge_vertices[i0];
+    let v1 = bridge_vertices[i1];
+    let v2 = bridge_vertices[i2];
+
+    let wp0 = (inst.model * vec4<f32>(v0.position.xyz, 1.0)).xyz;
+    let wp1 = (inst.model * vec4<f32>(v1.position.xyz, 1.0)).xyz;
+    let wp2 = (inst.model * vec4<f32>(v2.position.xyz, 1.0)).xyz;
+
+    let c0 = u_bridge.view_proj * vec4<f32>(wp0, 1.0);
+    let c1 = u_bridge.view_proj * vec4<f32>(wp1, 1.0);
+    let c2 = u_bridge.view_proj * vec4<f32>(wp2, 1.0);
+
+    let inv_w0 = 1.0 / select(1e-5, c0.w, abs(c0.w) > 1e-5);
+    let inv_w1 = 1.0 / select(1e-5, c1.w, abs(c1.w) > 1e-5);
+    let inv_w2 = 1.0 / select(1e-5, c2.w, abs(c2.w) > 1e-5);
+
+    let p0 = c0.xy * inv_w0;
+    let p1 = c1.xy * inv_w1;
+    let p2 = c2.xy * inv_w2;
+
+    let w_f = f32(width);
+    let h_f = f32(height);
+    let ndc_x = ((f32(gid.x) + 0.5) / w_f) * 2.0 - 1.0;
+    let ndc_y = 1.0 - ((f32(gid.y) + 0.5) / h_f) * 2.0;
+
+    let det = (p1.x - p0.x) * (p2.y - p0.y) - (p1.y - p0.y) * (p2.x - p0.x);
+    let inv_det = select(0.0, 1.0 / det, abs(det) > 1e-12);
+
+    var ls0 = ((p1.x - ndc_x) * (p2.y - ndc_y) - (p1.y - ndc_y) * (p2.x - ndc_x)) * inv_det;
+    var ls1 = ((p2.x - ndc_x) * (p0.y - ndc_y) - (p2.y - ndc_y) * (p0.x - ndc_x)) * inv_det;
+    var ls2 = 1.0 - ls0 - ls1;
+    if (abs(det) <= 1e-12) {
+        ls0 = 1.0 / 3.0;
+        ls1 = 1.0 / 3.0;
+        ls2 = 1.0 / 3.0;
+    }
+
+    let q = ls0 * inv_w0 + ls1 * inv_w1 + ls2 * inv_w2;
+    let w_interp = select(1.0, 1.0 / q, abs(q) > 1e-12);
+    let b0 = ls0 * inv_w0 * w_interp;
+    let b1 = ls1 * inv_w1 * w_interp;
+    let b2 = ls2 * inv_w2 * w_interp;
+
+    let world_pos = wp0 * b0 + wp1 * b1 + wp2 * b2;
+    let local_pos = v0.position.xyz * b0 + v1.position.xyz * b1 + v2.position.xyz * b2;
+    let fwd = normalize(u_bridge.camera_fwd_far.xyz);
+    let linear_depth = max(dot(world_pos - u_bridge.camera_pos_near.xyz, fwd), u_bridge.camera_pos_near.w);
+
+    let interp_n = normalize((inst.model * vec4<f32>(
+        v0.normal.xyz * b0 + v1.normal.xyz * b1 + v2.normal.xyz * b2, 0.0
+    )).xyz + vec3<f32>(0.0, 1e-6, 0.0));
+
+    let roughness = clamp(inst.albedo_roughness.a, 0.02, 1.0);
+    let albedo = clamp(inst.albedo_roughness.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    let metallic = clamp(inst.emissive_metallic.a, 0.0, 1.0);
+
+    var prev_model = inst.model;
+    if (u_bridge.bridge_flags.x != 0u && instance_id < arrayLength(&prev_instance_models)) {
+        prev_model = prev_instance_models[instance_id];
+    }
+    let prev_wp = (prev_model * vec4<f32>(local_pos, 1.0)).xyz;
+    let prev_clip = u_bridge.prev_view_proj * vec4<f32>(prev_wp, 1.0);
+    let prev_inv_w = 1.0 / select(1e-5, prev_clip.w, abs(prev_clip.w) > 1e-5);
+    let prev_ndc = prev_clip.xy * prev_inv_w;
+    let cur_px = vec2<f32>(f32(gid.x) + 0.5, f32(gid.y) + 0.5);
+    let prev_px = vec2<f32>(
+        (prev_ndc.x * 0.5 + 0.5) * w_f,
+        (1.0 - (prev_ndc.y * 0.5 + 0.5)) * h_f,
+    );
+    let motion_px = prev_px - cur_px;
+    let flags = f32(inst.material_params.y | u_bridge.viewport_params.w);
+
+    out_surfaces[out_idx] = RaysHouseSurface(
+        vec4<f32>(world_pos, linear_depth),
+        vec4<f32>(interp_n, roughness),
+        vec4<f32>(albedo, metallic),
+        vec4<f32>(motion_px, flags, f32(instance_id)),
+    );
+}
+"#;
+
+/// Borrowed GPU-resident handles produced by [`HardwareVisBufferDispatcher::render_visbuf_resident`]
+/// without CPU readback round-trips.
+#[derive(Debug)]
+pub struct VisBufferResidentFrame<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub vis_row_stride_texels: u32,
+    pub meshlet_count: u32,
+    pub vis_texture: &'a wgpu::Texture,
+    pub vis_view: &'a wgpu::TextureView,
+    pub depth_texture: &'a wgpu::Texture,
+    pub depth_view: &'a wgpu::TextureView,
+    pub visbuf_storage: &'a wgpu::Buffer,
+    pub hdr_buffer: &'a wgpu::Buffer,
+    pub rays_surface_buffer: Option<&'a wgpu::Buffer>,
+    pub indirect_header_buffer: &'a wgpu::Buffer,
+    pub indirect_draws_buffer: &'a wgpu::Buffer,
+    pub resolve_stats_buffer: &'a wgpu::Buffer,
+    pub meshlets_buffer: &'a wgpu::Buffer,
+    pub vertices_buffer: &'a wgpu::Buffer,
+    pub indices_buffer: &'a wgpu::Buffer,
+    pub instances_buffer: &'a wgpu::Buffer,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct VisBufResidentMeta {
+    width: u32,
+    height: u32,
+    vis_row_stride_texels: u32,
+    meshlet_count: u32,
+    has_rays_surfaces: bool,
+}
+
 /// Hardware `wgpu 30` Two-Phase Meshlet Culler + 64-Bit `VisBuffer` + Inline `.fntc` Material
 /// Resolve dispatcher, with deterministic CPU software parity fallback.
 #[derive(Debug)]
@@ -1047,9 +1283,14 @@ pub struct HardwareVisBufferDispatcher {
     cull_pipeline: Option<wgpu::ComputePipeline>,
     raster_pipeline: Option<wgpu::RenderPipeline>,
     resolve_pipeline: Option<wgpu::ComputePipeline>,
+    bridge_pipeline: Option<wgpu::ComputePipeline>,
     raster_bgl: Option<wgpu::BindGroupLayout>,
     cull_bgl: Option<wgpu::BindGroupLayout>,
     resolve_bgl: Option<wgpu::BindGroupLayout>,
+    bridge_bgl: Option<wgpu::BindGroupLayout>,
+    pool: GpuBufferPool,
+    resident_meta: Option<VisBufResidentMeta>,
+    fntc_generation: u64,
     fntc_weights: FntcMlpWeights,
     fntc_packed: Vec<u32>,
 }
@@ -1069,9 +1310,14 @@ impl HardwareVisBufferDispatcher {
             cull_pipeline: None,
             raster_pipeline: None,
             resolve_pipeline: None,
+            bridge_pipeline: None,
             raster_bgl: None,
             cull_bgl: None,
             resolve_bgl: None,
+            bridge_bgl: None,
+            pool: GpuBufferPool::new(),
+            resident_meta: None,
+            fntc_generation: 1,
             fntc_weights,
             fntc_packed,
         }
@@ -1081,12 +1327,51 @@ impl HardwareVisBufferDispatcher {
     pub fn set_fntc_weights(&mut self, weights: FntcMlpWeights) {
         self.fntc_packed = weights.pack_fp16_u32();
         self.fntc_weights = weights;
+        self.fntc_generation = self.fntc_generation.wrapping_add(1);
+    }
+
+    /// Cumulative GPU texture/buffer/bind-group allocation & reuse metrics for this dispatcher.
+    #[inline]
+    #[must_use]
+    pub const fn gpu_alloc_metrics(&self) -> GpuAllocMetrics {
+        self.pool.metrics()
+    }
+
+    /// Borrow GPU-resident handles from the most recent [`Self::render_visbuf_resident`] dispatch.
+    #[must_use]
+    pub fn resident_frame(&self) -> Option<VisBufferResidentFrame<'_>> {
+        let meta = self.resident_meta?;
+        let vis_tex = self.pool.texture("visbuf_rg32uint");
+        let depth_tex = self.pool.texture("visbuf_depth32f");
+        Some(VisBufferResidentFrame {
+            width: meta.width,
+            height: meta.height,
+            vis_row_stride_texels: meta.vis_row_stride_texels,
+            meshlet_count: meta.meshlet_count,
+            vis_texture: &vis_tex.texture,
+            vis_view: &vis_tex.view,
+            depth_texture: &depth_tex.texture,
+            depth_view: &depth_tex.view,
+            visbuf_storage: self.pool.buffer("visbuf_texels_storage"),
+            hdr_buffer: self.pool.buffer("visbuf_out_hdr"),
+            rays_surface_buffer: meta
+                .has_rays_surfaces
+                .then(|| self.pool.buffer("visbuf_rays_surfaces")),
+            indirect_header_buffer: self.pool.buffer("visbuf_indirect_header"),
+            indirect_draws_buffer: self.pool.buffer("visbuf_indirect_draws"),
+            resolve_stats_buffer: self.pool.buffer("visbuf_out_resolve_stats"),
+            meshlets_buffer: self.pool.buffer("visbuf_meshlets"),
+            vertices_buffer: self.pool.buffer("visbuf_vertices"),
+            indices_buffer: self.pool.buffer("visbuf_indices"),
+            instances_buffer: self.pool.buffer("visbuf_instances"),
+        })
     }
 
     fn ensure_gpu_pipelines(&mut self, device: &wgpu::Device) {
         if self.cull_pipeline.is_some()
             && self.raster_pipeline.is_some()
             && self.resolve_pipeline.is_some()
+            && self.bridge_pipeline.is_some()
         {
             return;
         }
@@ -1098,6 +1383,10 @@ impl HardwareVisBufferDispatcher {
         let raster_sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("gpu_visbuf_raster_wgsl"),
             source: wgpu::ShaderSource::Wgsl(GPU_VISBUF_RASTER_WGSL.into()),
+        });
+        let bridge_sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("wgsl_visbuf_to_rayshouse_surface"),
+            source: wgpu::ShaderSource::Wgsl(WGSL_VISBUF_TO_RAYSHOUSE_SURFACE.into()),
         });
 
         let cull_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1205,17 +1494,131 @@ impl HardwareVisBufferDispatcher {
             cache: None,
         });
 
+        let bridge_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("visbuf_rays_bridge_bgl"),
+            entries: &[
+                bgl_uniform(0, wgpu::ShaderStages::COMPUTE),
+                bgl_storage(1, wgpu::ShaderStages::COMPUTE, true),
+                bgl_storage(2, wgpu::ShaderStages::COMPUTE, true),
+                bgl_storage(3, wgpu::ShaderStages::COMPUTE, true),
+                bgl_storage(4, wgpu::ShaderStages::COMPUTE, true),
+                bgl_storage(5, wgpu::ShaderStages::COMPUTE, true),
+                bgl_storage(6, wgpu::ShaderStages::COMPUTE, true),
+                bgl_storage(7, wgpu::ShaderStages::COMPUTE, false),
+            ],
+        });
+        let bridge_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("visbuf_rays_bridge_layout"),
+            bind_group_layouts: &[Some(&bridge_bgl)],
+            immediate_size: 0,
+        });
+        let bridge_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("cs_visbuf_to_rayshouse_surface"),
+            layout: Some(&bridge_layout),
+            module: &bridge_sm,
+            entry_point: Some("cs_visbuf_to_rayshouse_surface"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+
         self.cull_bgl = Some(cull_bgl);
         self.cull_pipeline = Some(cull_pipeline);
         self.raster_bgl = Some(raster_bgl);
         self.raster_pipeline = Some(raster_pipeline);
         self.resolve_bgl = Some(resolve_bgl);
         self.resolve_pipeline = Some(resolve_pipeline);
+        self.bridge_bgl = Some(bridge_bgl);
+        self.bridge_pipeline = Some(bridge_pipeline);
+    }
+
+    /// Execute Pass 1 (GPU Hi-Z/cone/frustum cull) -> Single-Draw Indirect Hardware VisBuffer
+    /// Rasterizer -> Pass 2 (Zero-overdraw PBR + `.fntc` material resolve) on `wgpu::Device`
+    /// with optional CPU readback (`readback_output = false` keeps all results GPU-resident).
+    #[allow(clippy::too_many_arguments)]
+    pub fn execute_visbuf_frame_with_readback(
+        &mut self,
+        device_wrap: &WgpuRenderDevice,
+        width: u32,
+        height: u32,
+        camera: &PerspectiveCamera3D,
+        prev_hiz: &HiZPyramid,
+        meshlets: &[GpuMeshletCullDesc],
+        vertices: &[GpuVisBufVertex],
+        indices: &[u32],
+        instances: &[GpuVisBufInstance],
+        light_dir: Vec3,
+        light_color: [f32; 3],
+        light_energy: f32,
+        readback_output: bool,
+    ) -> Result<Option<GpuVisBufFrameOutput>, RenderHardwareError> {
+        let w = width.max(1);
+        let h = height.max(1);
+        if meshlets.is_empty() || vertices.is_empty() || indices.len() < 3 || instances.is_empty() {
+            if !readback_output {
+                return Ok(None);
+            }
+            let total = (w as usize) * (h as usize);
+            return Ok(Some(GpuVisBufFrameOutput {
+                width: w,
+                height: h,
+                cull_stats: GpuVisBufCullStats::default(),
+                resolve_stats: GpuVisBufResolveStats {
+                    background_pixels: total as u32,
+                    ..Default::default()
+                },
+                indirect_draws: Vec::new(),
+                dispatch_indirect: GpuDispatchIndirectArgs::default(),
+                visbuf_texels: vec![GpuVisBufferTexel::default(); total],
+                hdr_rgba: vec![[0.02, 0.03, 0.05, 1.0]; total],
+                overdraw_waste_ratio: 0.0,
+                used_hardware_gpu: device_wrap.is_hardware_accelerated(),
+            }));
+        }
+
+        if let (Some(device), Some(queue)) = (device_wrap.device(), device_wrap.queue()) {
+            let _ = self.render_visbuf_resident(
+                device,
+                queue,
+                w,
+                h,
+                camera,
+                prev_hiz,
+                meshlets,
+                vertices,
+                indices,
+                instances,
+                light_dir,
+                light_color,
+                light_energy,
+            )?;
+            if readback_output {
+                return self.readback_resident_frame(device, queue).map(Some);
+            }
+            return Ok(None);
+        }
+
+        if !readback_output {
+            return Ok(None);
+        }
+        Ok(Some(self.execute_cpu(
+            w,
+            h,
+            camera,
+            prev_hiz,
+            meshlets,
+            vertices,
+            indices,
+            instances,
+            light_dir,
+            light_color,
+            light_energy,
+        )))
     }
 
     /// Execute Pass 1 (GPU Hi-Z/cone/frustum cull) -> Single-Draw Indirect Hardware VisBuffer
     /// Rasterizer -> Pass 2 (Zero-overdraw PBR + `.fntc` material resolve) on `wgpu::Device`,
-    /// or fall back to deterministic CPU software execution when no GPU adapter is present.
+    /// returning CPU readback output (or deterministic CPU software execution when no GPU adapter
+    /// is present). For zero-readback frame loops, prefer [`Self::render_visbuf_resident`].
     #[allow(clippy::too_many_arguments)]
     pub fn execute_visbuf_frame(
         &mut self,
@@ -1232,33 +1635,11 @@ impl HardwareVisBufferDispatcher {
         light_color: [f32; 3],
         light_energy: f32,
     ) -> Result<GpuVisBufFrameOutput, RenderHardwareError> {
-        let w = width.max(1);
-        let h = height.max(1);
-        if meshlets.is_empty() || vertices.is_empty() || indices.len() < 3 || instances.is_empty() {
-            let total = (w as usize) * (h as usize);
-            return Ok(GpuVisBufFrameOutput {
-                width: w,
-                height: h,
-                cull_stats: GpuVisBufCullStats::default(),
-                resolve_stats: GpuVisBufResolveStats {
-                    background_pixels: total as u32,
-                    ..Default::default()
-                },
-                indirect_draws: Vec::new(),
-                dispatch_indirect: GpuDispatchIndirectArgs::default(),
-                visbuf_texels: vec![GpuVisBufferTexel::default(); total],
-                hdr_rgba: vec![[0.02, 0.03, 0.05, 1.0]; total],
-                overdraw_waste_ratio: 0.0,
-                used_hardware_gpu: device_wrap.is_hardware_accelerated(),
-            });
-        }
-
-        if let (Some(device), Some(queue)) = (device_wrap.device(), device_wrap.queue()) {
-            return self.execute_gpu(
-                device,
-                queue,
-                w,
-                h,
+        Ok(self
+            .execute_visbuf_frame_with_readback(
+                device_wrap,
+                width,
+                height,
                 camera,
                 prev_hiz,
                 meshlets,
@@ -1268,26 +1649,15 @@ impl HardwareVisBufferDispatcher {
                 light_dir,
                 light_color,
                 light_energy,
-            );
-        }
-
-        Ok(self.execute_cpu(
-            w,
-            h,
-            camera,
-            prev_hiz,
-            meshlets,
-            vertices,
-            indices,
-            instances,
-            light_dir,
-            light_color,
-            light_energy,
-        ))
+                true,
+            )?
+            .expect("readback_output=true always yields GpuVisBufFrameOutput"))
     }
 
+    /// Dispatch Cull + Hardware VisBuffer Raster + `.fntc`/PBR Resolve keeping ALL textures,
+    /// storage buffers, and bind groups GPU-resident with **zero** CPU readbacks.
     #[allow(clippy::too_many_arguments)]
-    fn execute_gpu(
+    pub fn render_visbuf_resident(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -1302,7 +1672,9 @@ impl HardwareVisBufferDispatcher {
         light_dir: Vec3,
         light_color: [f32; 3],
         light_energy: f32,
-    ) -> Result<GpuVisBufFrameOutput, RenderHardwareError> {
+    ) -> Result<VisBufferResidentFrame<'_>, RenderHardwareError> {
+        let width = width.max(1);
+        let height = height.max(1);
         self.ensure_gpu_pipelines(device);
 
         let mut active_cam = *camera;
@@ -1328,118 +1700,77 @@ impl HardwareVisBufferDispatcher {
             hiz_mip_descs: flat_hiz.descs,
         };
 
-        let cull_uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("visbuf_cull_uniforms"),
-            contents: bytemuck::bytes_of(&cull_uniforms),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let meshlet_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("visbuf_meshlets"),
-            contents: bytemuck::cast_slice(meshlets),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-        let hiz_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("visbuf_hiz_mips"),
-            contents: bytemuck::cast_slice(&flat_hiz.data),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
         let indirect_draws_bytes =
             (meshlets.len() * std::mem::size_of::<GpuIndirectDrawIndexedArgs>()) as u64;
-        let indirect_draws_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("visbuf_indirect_draws"),
-            size: indirect_draws_bytes.max(32),
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-        let surviving_ids_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("visbuf_surviving_ids"),
-            size: ((meshlets.len() * 4) as u64).max(16),
-            usage: wgpu::BufferUsages::STORAGE,
-            mapped_at_creation: false,
-        });
-        let init_header = GpuCullIndirectHeader::default();
-        let header_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("visbuf_indirect_header"),
-            contents: bytemuck::bytes_of(&init_header),
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::INDIRECT
-                | wgpu::BufferUsages::COPY_SRC,
-        });
+        let surviving_ids_bytes = ((meshlets.len() * 4) as u64).max(16);
 
-        let vertex_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("visbuf_vertices"),
-            contents: bytemuck::cast_slice(vertices),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-        let index_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("visbuf_indices"),
-            contents: bytemuck::cast_slice(indices),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-        let instance_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("visbuf_instances"),
-            contents: bytemuck::cast_slice(instances),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-        let fntc_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("visbuf_fntc_mlp"),
-            contents: bytemuck::cast_slice(&self.fntc_packed),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
+        self.pool.write_pod(device, queue, "visbuf_cull_uniforms", &cull_uniforms, wgpu::BufferUsages::UNIFORM);
+        self.pool.write_slice(device, queue, "visbuf_meshlets", meshlets, wgpu::BufferUsages::STORAGE);
+        self.pool.write_slice(device, queue, "visbuf_hiz_mips", &flat_hiz.data, wgpu::BufferUsages::STORAGE);
+        self.pool.ensure_storage(device, "visbuf_indirect_draws", indirect_draws_bytes.max(32), wgpu::BufferUsages::COPY_SRC);
+        self.pool.ensure_storage(device, "visbuf_surviving_ids", surviving_ids_bytes, wgpu::BufferUsages::empty());
+        self.pool.write_pod(
+            device,
+            queue,
+            "visbuf_indirect_header",
+            &GpuCullIndirectHeader::default(),
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_SRC,
+        );
 
-        // VisBuffer Rg32Uint color attachment + Depth32Float depth attachment
-        let vis_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("visbuf_rg32uint"),
-            size: wgpu::Extent3d {
+        self.pool.write_slice(device, queue, "visbuf_vertices", vertices, wgpu::BufferUsages::STORAGE);
+        self.pool.write_slice(device, queue, "visbuf_indices", indices, wgpu::BufferUsages::STORAGE);
+        self.pool.write_slice(device, queue, "visbuf_instances", instances, wgpu::BufferUsages::STORAGE);
+        self.pool.write_slice(device, queue, "visbuf_fntc_mlp", &self.fntc_packed, wgpu::BufferUsages::STORAGE);
+
+        self.pool.ensure_texture(
+            device,
+            "visbuf_rg32uint",
+            Texture2DKey {
                 width,
                 height,
-                depth_or_array_layers: 1,
+                layers: 1,
+                mip_levels: 1,
+                format: wgpu::TextureFormat::Rg32Uint,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::COPY_SRC
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_dim: wgpu::TextureViewDimension::D2,
+                per_layer_views: false,
             },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rg32Uint,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let vis_view = vis_tex.create_view(&wgpu::TextureViewDescriptor::default());
-
-        let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("visbuf_depth32f"),
-            size: wgpu::Extent3d {
+        );
+        self.pool.ensure_texture(
+            device,
+            "visbuf_depth32f",
+            Texture2DKey {
                 width,
                 height,
-                depth_or_array_layers: 1,
+                layers: 1,
+                mip_levels: 1,
+                format: wgpu::TextureFormat::Depth32Float,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_dim: wgpu::TextureViewDimension::D2,
+                per_layer_views: false,
             },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Depth32Float,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
-        let depth_view = depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        );
 
-        // Copy Rg32Uint texture to storage buffer with 256-byte row alignment
         let unpadded_row = width * 8;
         let padded_row = unpadded_row.div_ceil(256) * 256;
         let vis_row_stride_texels = padded_row / 8;
         let vis_buf_bytes = u64::from(padded_row) * u64::from(height);
-        let visbuf_storage = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("visbuf_texels_storage"),
-            size: vis_buf_bytes.max(64),
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::COPY_DST
-                | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
+        self.pool.ensure_storage(
+            device,
+            "visbuf_texels_storage",
+            vis_buf_bytes.max(64),
+            wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+        );
 
-        let raster_uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("visbuf_raster_uniforms"),
-            contents: bytemuck::cast_slice(&view_proj.to_cols_array()),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-
+        self.pool.write_slice(
+            device,
+            queue,
+            "visbuf_raster_uniforms",
+            &view_proj.to_cols_array(),
+            wgpu::BufferUsages::UNIFORM,
+        );
         let resolve_uniforms = GpuVisBufResolveUniforms {
             view_proj: view_proj.to_cols_array_2d(),
             camera_pos_exposure: [
@@ -1452,149 +1783,85 @@ impl HardwareVisBufferDispatcher {
             light_color_pad: [light_color[0], light_color[1], light_color[2], 1.0],
             viewport_params: [width, height, vis_row_stride_texels, 0],
         };
-        let resolve_uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("visbuf_resolve_uniforms"),
-            contents: bytemuck::bytes_of(&resolve_uniforms),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
+        self.pool.write_pod(device, queue, "visbuf_resolve_uniforms", &resolve_uniforms, wgpu::BufferUsages::UNIFORM);
 
         let total_pixels = (width as usize) * (height as usize);
         let hdr_bytes = (total_pixels * std::mem::size_of::<[f32; 4]>()) as u64;
-        let out_hdr_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("visbuf_out_hdr"),
-            size: hdr_bytes.max(16),
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-        let out_resolve_stats_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("visbuf_out_resolve_stats"),
-            contents: bytemuck::bytes_of(&GpuVisBufResolveStats::default()),
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-        });
-
-        let cull_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("visbuf_cull_bg"),
-            layout: self.cull_bgl.as_ref().expect("cull_bgl"),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: cull_uniform_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: meshlet_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: hiz_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: indirect_draws_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: surviving_ids_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: header_buf.as_entire_binding(),
-                },
-            ],
-        });
-
-        let raster_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("visbuf_raster_bg"),
-            layout: self.raster_bgl.as_ref().expect("raster_bgl"),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: raster_uniform_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: surviving_ids_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: meshlet_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: instance_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: vertex_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: index_buf.as_entire_binding(),
-                },
-            ],
-        });
-
-        let resolve_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("visbuf_resolve_bg"),
-            layout: self.resolve_bgl.as_ref().expect("resolve_bgl"),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 10,
-                    resource: resolve_uniform_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 11,
-                    resource: visbuf_storage.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 12,
-                    resource: vertex_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 13,
-                    resource: index_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 14,
-                    resource: meshlet_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 15,
-                    resource: instance_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 16,
-                    resource: fntc_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 17,
-                    resource: out_hdr_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 18,
-                    resource: out_resolve_stats_buf.as_entire_binding(),
-                },
-            ],
-        });
-
-        // Readback staging buffers
-        let staging_header = create_readback_buf(
+        self.pool.ensure_storage(device, "visbuf_out_hdr", hdr_bytes.max(16), wgpu::BufferUsages::COPY_SRC);
+        self.pool.write_pod(
             device,
-            "visbuf_staging_header",
-            std::mem::size_of::<GpuCullIndirectHeader>() as u64,
+            queue,
+            "visbuf_out_resolve_stats",
+            &GpuVisBufResolveStats::default(),
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         );
-        let staging_draws =
-            create_readback_buf(device, "visbuf_staging_draws", indirect_draws_bytes.max(32));
-        let staging_vis = create_readback_buf(device, "visbuf_staging_vis", vis_buf_bytes.max(64));
-        let staging_hdr = create_readback_buf(device, "visbuf_staging_hdr", hdr_bytes.max(16));
-        let staging_rstats = create_readback_buf(
+
+        let cull_bgl = self.cull_bgl.as_ref().expect("cull_bgl");
+        let _ = self.pool.ensure_buffer_bind_group(
             device,
-            "visbuf_staging_rstats",
-            std::mem::size_of::<GpuVisBufResolveStats>() as u64,
+            "visbuf_cull_bg",
+            cull_bgl,
+            &[
+                "visbuf_cull_uniforms",
+                "visbuf_meshlets",
+                "visbuf_hiz_mips",
+                "visbuf_indirect_draws",
+                "visbuf_surviving_ids",
+                "visbuf_indirect_header",
+            ],
         );
+
+        let raster_bgl = self.raster_bgl.as_ref().expect("raster_bgl");
+        let _ = self.pool.ensure_buffer_bind_group(
+            device,
+            "visbuf_raster_bg",
+            raster_bgl,
+            &[
+                "visbuf_raster_uniforms",
+                "visbuf_surviving_ids",
+                "visbuf_meshlets",
+                "visbuf_instances",
+                "visbuf_vertices",
+                "visbuf_indices",
+            ],
+        );
+
+        let resolve_bgl = self.resolve_bgl.as_ref().expect("resolve_bgl");
+        let resolve_gen = self.pool.generation_hash(
+            &[
+                "visbuf_resolve_uniforms",
+                "visbuf_texels_storage",
+                "visbuf_vertices",
+                "visbuf_indices",
+                "visbuf_meshlets",
+                "visbuf_instances",
+                "visbuf_fntc_mlp",
+                "visbuf_out_hdr",
+                "visbuf_out_resolve_stats",
+            ],
+            &[],
+            &[],
+        );
+        let _ = self.pool.ensure_bind_group_with("visbuf_resolve_bg", resolve_gen, |v| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("visbuf_resolve_bg"),
+                layout: resolve_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 10, resource: v.buf("visbuf_resolve_uniforms").as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 11, resource: v.buf("visbuf_texels_storage").as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 12, resource: v.buf("visbuf_vertices").as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 13, resource: v.buf("visbuf_indices").as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 14, resource: v.buf("visbuf_meshlets").as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 15, resource: v.buf("visbuf_instances").as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 16, resource: v.buf("visbuf_fntc_mlp").as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 17, resource: v.buf("visbuf_out_hdr").as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 18, resource: v.buf("visbuf_out_resolve_stats").as_entire_binding() },
+                ],
+            })
+        });
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("visbuf_full_frame_encoder"),
+            label: Some("visbuf_resident_encoder"),
         });
 
         // Pass 1: GPU-driven frustum + normal cone + Hi-Z culling
@@ -1604,7 +1871,7 @@ impl HardwareVisBufferDispatcher {
                 timestamp_writes: None,
             });
             pass.set_pipeline(self.cull_pipeline.as_ref().expect("cull_pipeline"));
-            pass.set_bind_group(0, &cull_bg, &[]);
+            pass.set_bind_group(0, self.pool.bind_group("visbuf_cull_bg"), &[]);
             pass.dispatch_workgroups((meshlets.len() as u32).div_ceil(64), 1, 1);
         }
 
@@ -1613,7 +1880,7 @@ impl HardwareVisBufferDispatcher {
             let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("pass1b_visbuf_raster"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &vis_view,
+                    view: &self.pool.texture("visbuf_rg32uint").view,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -1627,7 +1894,7 @@ impl HardwareVisBufferDispatcher {
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &depth_view,
+                    view: &self.pool.texture("visbuf_depth32f").view,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
                         store: wgpu::StoreOp::Store,
@@ -1639,20 +1906,20 @@ impl HardwareVisBufferDispatcher {
                 multiview_mask: None,
             });
             rpass.set_pipeline(self.raster_pipeline.as_ref().expect("raster_pipeline"));
-            rpass.set_bind_group(0, &raster_bg, &[]);
-            rpass.draw_indirect(&header_buf, 0);
+            rpass.set_bind_group(0, self.pool.bind_group("visbuf_raster_bg"), &[]);
+            rpass.draw_indirect(self.pool.buffer("visbuf_indirect_header"), 0);
         }
 
-        // Copy Rg32Uint VisBuffer into linear storage buffer for Pass 2 compute resolve
+        // Copy Rg32Uint VisBuffer into linear storage buffer for Pass 2 compute resolve & Rays House bridge
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
-                texture: &vis_tex,
+                texture: &self.pool.texture("visbuf_rg32uint").texture,
                 mip_level: 0,
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
             wgpu::TexelCopyBufferInfo {
-                buffer: &visbuf_storage,
+                buffer: self.pool.buffer("visbuf_texels_storage"),
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(padded_row),
@@ -1673,45 +1940,219 @@ impl HardwareVisBufferDispatcher {
                 timestamp_writes: None,
             });
             pass.set_pipeline(self.resolve_pipeline.as_ref().expect("resolve_pipeline"));
-            pass.set_bind_group(0, &resolve_bg, &[]);
+            pass.set_bind_group(0, self.pool.bind_group("visbuf_resolve_bg"), &[]);
             pass.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), 1);
         }
 
-        encoder.copy_buffer_to_buffer(
-            &header_buf,
-            0,
-            &staging_header,
-            0,
-            std::mem::size_of::<GpuCullIndirectHeader>() as u64,
-        );
-        encoder.copy_buffer_to_buffer(&indirect_draws_buf, 0, &staging_draws, 0, indirect_draws_bytes);
-        encoder.copy_buffer_to_buffer(&visbuf_storage, 0, &staging_vis, 0, vis_buf_bytes);
-        encoder.copy_buffer_to_buffer(&out_hdr_buf, 0, &staging_hdr, 0, hdr_bytes);
-        encoder.copy_buffer_to_buffer(
-            &out_resolve_stats_buf,
-            0,
-            &staging_rstats,
-            0,
-            std::mem::size_of::<GpuVisBufResolveStats>() as u64,
+        queue.submit(Some(encoder.finish()));
+
+        let had_rays = self.resident_meta.is_some_and(|m| m.has_rays_surfaces);
+        self.resident_meta = Some(VisBufResidentMeta {
+            width,
+            height,
+            vis_row_stride_texels,
+            meshlet_count: meshlets.len() as u32,
+            has_rays_surfaces: had_rays,
+        });
+        Ok(self.resident_frame().expect("resident_meta just populated"))
+    }
+
+    /// Execute [`WGSL_VISBUF_TO_RAYSHOUSE_SURFACE`] directly against the GPU-resident 64-bit
+    /// VisBuffer from [`Self::render_visbuf_resident`], emitting canonical 64-byte
+    /// [`RaysHouseSurface`] records (`pos_depth`, `normal_roughness`, `albedo_metallic`,
+    /// `motion_flags_id`) with **zero** CPU round-trips.
+    pub fn bridge_to_rayshouse_surfaces_resident(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        camera: &PerspectiveCamera3D,
+        prev_camera: Option<&PerspectiveCamera3D>,
+        prev_instance_models: Option<&[[[f32; 4]; 4]]>,
+        surface_flags_mask: u32,
+    ) -> Result<&wgpu::Buffer, RenderHardwareError> {
+        let meta = self.resident_meta.ok_or_else(|| {
+            RenderHardwareError::Execution(
+                "bridge_to_rayshouse_surfaces_resident called before render_visbuf_resident".into(),
+            )
+        })?;
+        self.ensure_gpu_pipelines(device);
+
+        let mut active_cam = *camera;
+        active_cam.aspect_ratio = (meta.width as f32) / (meta.height as f32);
+        let view_proj = active_cam.view_projection_matrix();
+
+        let mut prev_cam = *prev_camera.unwrap_or(camera);
+        prev_cam.aspect_ratio = (meta.width as f32) / (meta.height as f32);
+        let prev_view_proj = prev_cam.view_projection_matrix();
+
+        let has_prev_models = u32::from(prev_instance_models.is_some_and(|m| !m.is_empty()));
+        let fallback_model = [Mat4::IDENTITY.to_cols_array_2d()];
+        let prev_models_slice = prev_instance_models
+            .filter(|m| !m.is_empty())
+            .unwrap_or(&fallback_model);
+
+        let cam_fwd = (active_cam.rotation * Vec3::NEG_Z).normalize_or_zero();
+        let bridge_u = VisBufToRaysHouseUniforms {
+            view_proj: view_proj.to_cols_array_2d(),
+            prev_view_proj: prev_view_proj.to_cols_array_2d(),
+            camera_pos_near: [
+                active_cam.position.x,
+                active_cam.position.y,
+                active_cam.position.z,
+                active_cam.near,
+            ],
+            camera_fwd_far: [
+                cam_fwd.x,
+                cam_fwd.y,
+                cam_fwd.z,
+                active_cam.far,
+            ],
+            viewport_params: [
+                meta.width,
+                meta.height,
+                meta.vis_row_stride_texels,
+                surface_flags_mask,
+            ],
+            bridge_flags: [has_prev_models, 0, 0, 0],
+        };
+
+        let pixel_count = (meta.width as usize) * (meta.height as usize);
+        let surf_bytes = (pixel_count * std::mem::size_of::<RaysHouseSurface>()).max(64) as u64;
+        self.pool.write_pod(device, queue, "visbuf_bridge_u", &bridge_u, wgpu::BufferUsages::UNIFORM);
+        self.pool.write_slice(device, queue, "visbuf_prev_models", prev_models_slice, wgpu::BufferUsages::STORAGE);
+        self.pool.ensure_storage(device, "visbuf_rays_surfaces", surf_bytes, wgpu::BufferUsages::COPY_SRC);
+
+        let bridge_bgl = self.bridge_bgl.as_ref().expect("bridge_bgl");
+        let _ = self.pool.ensure_buffer_bind_group(
+            device,
+            "visbuf_bridge_bg",
+            bridge_bgl,
+            &[
+                "visbuf_bridge_u",
+                "visbuf_texels_storage",
+                "visbuf_vertices",
+                "visbuf_indices",
+                "visbuf_meshlets",
+                "visbuf_instances",
+                "visbuf_prev_models",
+                "visbuf_rays_surfaces",
+            ],
         );
 
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("visbuf_to_rayshouse_bridge_encoder"),
+        });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("cs_visbuf_to_rayshouse_surface"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(self.bridge_pipeline.as_ref().expect("bridge_pipeline"));
+            pass.set_bind_group(0, self.pool.bind_group("visbuf_bridge_bg"), &[]);
+            pass.dispatch_workgroups(meta.width.div_ceil(8), meta.height.div_ceil(8), 1);
+        }
+        queue.submit(Some(encoder.finish()));
+        if let Some(err) = pollster::block_on(scope.pop()) {
+            return Err(RenderHardwareError::Execution(format!(
+                "VisBuffer -> RaysHouseSurface bridge validation error: {err}"
+            )));
+        }
+
+        self.resident_meta = Some(VisBufResidentMeta {
+            has_rays_surfaces: true,
+            ..meta
+        });
+        Ok(self.pool.buffer("visbuf_rays_surfaces"))
+    }
+
+    /// Explicit opt-in synchronous CPU readback of the latest GPU-resident [`RaysHouseSurface`] buffer.
+    pub fn readback_rays_surfaces(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<Vec<RaysHouseSurface>, RenderHardwareError> {
+        let meta = self.resident_meta.filter(|m| m.has_rays_surfaces).ok_or_else(|| {
+            RenderHardwareError::Execution(
+                "readback_rays_surfaces called before bridge_to_rayshouse_surfaces_resident".into(),
+            )
+        })?;
+        let pixel_count = (meta.width as usize) * (meta.height as usize);
+        let byte_len = pixel_count * std::mem::size_of::<RaysHouseSurface>();
+        self.pool.ensure_readback(device, "visbuf_staging_rays_surfaces", byte_len as u64);
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("visbuf_readback_rays_surfaces"),
+        });
+        enc.copy_buffer_to_buffer(
+            self.pool.buffer("visbuf_rays_surfaces"),
+            0,
+            self.pool.buffer("visbuf_staging_rays_surfaces"),
+            0,
+            byte_len as u64,
+        );
+        queue.submit(Some(enc.finish()));
+        let raw = read_mapped_bytes(device, self.pool.buffer("visbuf_staging_rays_surfaces"), byte_len)?;
+        Ok(bytemuck::cast_slice(&raw).to_vec())
+    }
+
+    /// Explicit opt-in synchronous CPU readback of the latest GPU-resident VisBuffer frame
+    /// (intended for parity tests and captures, never per-frame hot loops).
+    pub fn readback_resident_frame(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<GpuVisBufFrameOutput, RenderHardwareError> {
+        let meta = self.resident_meta.ok_or_else(|| {
+            RenderHardwareError::Execution(
+                "readback_resident_frame called before render_visbuf_resident".into(),
+            )
+        })?;
+        let (width, height) = (meta.width, meta.height);
+        let total_pixels = (width as usize) * (height as usize);
+        let indirect_draws_bytes =
+            meta.meshlet_count as u64 * std::mem::size_of::<GpuIndirectDrawIndexedArgs>() as u64;
+        let vis_buf_bytes = u64::from(meta.vis_row_stride_texels * 8) * u64::from(height);
+        let hdr_bytes = (total_pixels * std::mem::size_of::<[f32; 4]>()) as u64;
+        let header_bytes = std::mem::size_of::<GpuCullIndirectHeader>() as u64;
+        let rstats_bytes = std::mem::size_of::<GpuVisBufResolveStats>() as u64;
+
+        let staging_header = create_readback_buf(device, "visbuf_staging_header", header_bytes);
+        let staging_draws = create_readback_buf(device, "visbuf_staging_draws", indirect_draws_bytes.max(32));
+        let staging_vis = create_readback_buf(device, "visbuf_staging_vis", vis_buf_bytes.max(64));
+        let staging_hdr = create_readback_buf(device, "visbuf_staging_hdr", hdr_bytes.max(16));
+        let staging_rstats = create_readback_buf(device, "visbuf_staging_rstats", rstats_bytes);
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("visbuf_opt_in_readback_encoder"),
+        });
+        encoder.copy_buffer_to_buffer(self.pool.buffer("visbuf_indirect_header"), 0, &staging_header, 0, header_bytes);
+        if indirect_draws_bytes > 0 {
+            encoder.copy_buffer_to_buffer(self.pool.buffer("visbuf_indirect_draws"), 0, &staging_draws, 0, indirect_draws_bytes);
+        }
+        encoder.copy_buffer_to_buffer(self.pool.buffer("visbuf_texels_storage"), 0, &staging_vis, 0, vis_buf_bytes);
+        encoder.copy_buffer_to_buffer(self.pool.buffer("visbuf_out_hdr"), 0, &staging_hdr, 0, hdr_bytes);
+        encoder.copy_buffer_to_buffer(self.pool.buffer("visbuf_out_resolve_stats"), 0, &staging_rstats, 0, rstats_bytes);
         queue.submit(Some(encoder.finish()));
 
         let header: GpuCullIndirectHeader = *bytemuck::from_bytes(&read_mapped_bytes(
             device,
             &staging_header,
-            std::mem::size_of::<GpuCullIndirectHeader>(),
+            header_bytes as usize,
         )?);
-        let draw_count = (header.stats.surviving_count as usize).min(meshlets.len());
-        let all_draws_raw = read_mapped_bytes(device, &staging_draws, indirect_draws_bytes as usize)?;
-        let all_draws: &[GpuIndirectDrawIndexedArgs] = bytemuck::cast_slice(&all_draws_raw);
-        let indirect_draws = all_draws[..draw_count].to_vec();
+        let draw_count = (header.stats.surviving_count as usize).min(meta.meshlet_count as usize);
+        let indirect_draws = if indirect_draws_bytes > 0 && draw_count > 0 {
+            let all_draws_raw = read_mapped_bytes(device, &staging_draws, indirect_draws_bytes as usize)?;
+            let all_draws: &[GpuIndirectDrawIndexedArgs] = bytemuck::cast_slice(&all_draws_raw);
+            all_draws[..draw_count].to_vec()
+        } else {
+            Vec::new()
+        };
 
         let raw_vis = read_mapped_bytes(device, &staging_vis, vis_buf_bytes as usize)?;
         let vis_padded: &[GpuVisBufferTexel] = bytemuck::cast_slice(&raw_vis);
         let mut visbuf_texels = Vec::with_capacity(total_pixels);
         for y in 0..(height as usize) {
-            let row_start = y * (vis_row_stride_texels as usize);
+            let row_start = y * (meta.vis_row_stride_texels as usize);
             visbuf_texels.extend_from_slice(&vis_padded[row_start..row_start + (width as usize)]);
         }
 
@@ -1721,7 +2162,7 @@ impl HardwareVisBufferDispatcher {
         let resolve_stats: GpuVisBufResolveStats = *bytemuck::from_bytes(&read_mapped_bytes(
             device,
             &staging_rstats,
-            std::mem::size_of::<GpuVisBufResolveStats>(),
+            rstats_bytes as usize,
         )?);
 
         Ok(GpuVisBufFrameOutput {
@@ -3537,6 +3978,42 @@ fn cs_foreplay_sr_rcas(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 "#;
 
+/// Borrowed GPU-resident handles produced by [`ForeplaySrUpscaler::upscale_resident`]
+/// without CPU readbacks.
+#[derive(Debug)]
+pub struct ForeplaySrResidentOutput<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub final_hdr_buf: &'a wgpu::Buffer,
+    pub history_hdr_buf: &'a wgpu::Buffer,
+    pub stats_buf: &'a wgpu::Buffer,
+    pub jitter_px: [f32; 2],
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ForeplaySrResidentMeta {
+    width: u32,
+    height: u32,
+    jitter_px: [f32; 2],
+    last_taau_key: &'static str,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct SrUniforms {
+    dims: [u32; 4],
+    params: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
+struct SrStats {
+    clamped_pixels: u32,
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
+}
+
 /// Portable vendor-free spatial-temporal super-resolution upscaler (`ForeplaySR`).
 #[derive(Debug)]
 pub struct ForeplaySrUpscaler {
@@ -3546,6 +4023,9 @@ pub struct ForeplaySrUpscaler {
     rcas_pipeline: Option<wgpu::ComputePipeline>,
     taau_bgl: Option<wgpu::BindGroupLayout>,
     rcas_bgl: Option<wgpu::BindGroupLayout>,
+    pool: GpuBufferPool,
+    has_gpu_history: bool,
+    resident_meta: Option<ForeplaySrResidentMeta>,
 }
 
 impl ForeplaySrUpscaler {
@@ -3560,6 +4040,9 @@ impl ForeplaySrUpscaler {
             rcas_pipeline: None,
             taau_bgl: None,
             rcas_bgl: None,
+            pool: GpuBufferPool::new(),
+            has_gpu_history: false,
+            resident_meta: None,
         }
     }
 
@@ -3575,6 +4058,28 @@ impl ForeplaySrUpscaler {
         &self.history
     }
 
+    /// Cumulative GPU buffer/bind-group allocation & reuse metrics for this upscaler.
+    #[inline]
+    #[must_use]
+    pub const fn gpu_alloc_metrics(&self) -> GpuAllocMetrics {
+        self.pool.metrics()
+    }
+
+    /// Borrow GPU-resident output & ping-pong history buffers from the most recent
+    /// [`Self::upscale_resident`] or [`Self::upscale_resident_buffers`] dispatch.
+    #[must_use]
+    pub fn resident_output(&self) -> Option<ForeplaySrResidentOutput<'_>> {
+        let meta = self.resident_meta?;
+        Some(ForeplaySrResidentOutput {
+            width: meta.width,
+            height: meta.height,
+            final_hdr_buf: self.pool.buffer("sr_final_out"),
+            history_hdr_buf: self.pool.buffer(meta.last_taau_key),
+            stats_buf: self.pool.buffer("sr_stats"),
+            jitter_px: meta.jitter_px,
+        })
+    }
+
     /// Return the Halton `(2, 3)` sub-pixel jitter offset to apply for the upcoming frame.
     #[must_use]
     pub fn next_jitter(&self) -> [f32; 2] {
@@ -3584,6 +4089,8 @@ impl ForeplaySrUpscaler {
     /// Reset temporal history (e.g., on camera cut).
     pub fn reset_history(&mut self) {
         self.history.reset();
+        self.has_gpu_history = false;
+        self.resident_meta = None;
     }
 
     fn ensure_gpu_pipelines(&mut self, device: &wgpu::Device) {
@@ -3664,7 +4171,27 @@ impl ForeplaySrUpscaler {
         Ok(self.upscale_cpu(lowres_hdr, motion_vectors_px))
     }
 
-    /// Execute `FOREPLAY_SR_WGSL` (`cs_foreplay_sr_taau` + `cs_foreplay_sr_rcas`) on `wgpu::Device`.
+    /// Execute `FOREPLAY_SR_WGSL` (`cs_foreplay_sr_taau` + `cs_foreplay_sr_rcas`) on `wgpu::Device`
+    /// with optional CPU readback (`readback_output = false` keeps all outputs & history GPU-resident).
+    pub fn upscale_gpu_with_readback(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        lowres_hdr: &[[f32; 4]],
+        motion_vectors_px: &[[f32; 2]],
+        readback_output: bool,
+    ) -> Result<Option<ForeplaySrOutput>, RenderHardwareError> {
+        let _ = self.upscale_resident(device, queue, lowres_hdr, motion_vectors_px)?;
+        if readback_output {
+            self.readback_resident_output(device, queue).map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Execute `FOREPLAY_SR_WGSL` (`cs_foreplay_sr_taau` + `cs_foreplay_sr_rcas`) on `wgpu::Device`
+    /// and perform explicit CPU readback (for parity tests and diagnostics). For zero-readback
+    /// frame loops, use [`Self::upscale_resident`] or [`Self::upscale_resident_buffers`].
     pub fn upscale_gpu(
         &mut self,
         device: &wgpu::Device,
@@ -3672,14 +4199,22 @@ impl ForeplaySrUpscaler {
         lowres_hdr: &[[f32; 4]],
         motion_vectors_px: &[[f32; 2]],
     ) -> Result<ForeplaySrOutput, RenderHardwareError> {
-        self.ensure_gpu_pipelines(device);
+        let _ = self.upscale_resident(device, queue, lowres_hdr, motion_vectors_px)?;
+        self.readback_resident_output(device, queue)
+    }
 
+    /// Upload `lowres_hdr` and `motion_vectors_px` into pooled GPU storage buffers and execute
+    /// `ForeplaySR` TAAU + RCAS with ping-pong GPU-resident history and **zero** CPU readbacks.
+    pub fn upscale_resident(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        lowres_hdr: &[[f32; 4]],
+        motion_vectors_px: &[[f32; 2]],
+    ) -> Result<ForeplaySrResidentOutput<'_>, RenderHardwareError> {
         let rw = self.config.render_width;
         let rh = self.config.render_height;
-        let ow = self.config.output_width;
-        let oh = self.config.output_height;
         let low_len = (rw as usize) * (rh as usize);
-        let out_len = (ow as usize) * (oh as usize);
 
         let mut padded_low = vec![[0.0_f32, 0.0, 0.0, 1.0]; low_len];
         let copy_low = lowres_hdr.len().min(low_len);
@@ -3689,22 +4224,39 @@ impl ForeplaySrUpscaler {
         let copy_mv = motion_vectors_px.len().min(low_len);
         padded_mv[..copy_mv].copy_from_slice(&motion_vectors_px[..copy_mv]);
 
-        let jitter = self.next_jitter();
+        self.pool.write_slice(device, queue, "sr_low_hdr", &padded_low, wgpu::BufferUsages::STORAGE);
+        self.pool.write_slice(device, queue, "sr_mv", &padded_mv, wgpu::BufferUsages::STORAGE);
+        self.upscale_resident_impl(device, queue, None)
+    }
 
-        #[repr(C)]
-        #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-        struct SrUniforms {
-            dims: [u32; 4],
-            params: [f32; 4],
-        }
-        #[repr(C)]
-        #[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
-        struct SrStats {
-            clamped_pixels: u32,
-            _pad0: u32,
-            _pad1: u32,
-            _pad2: u32,
-        }
+    /// Execute `ForeplaySR` TAAU + RCAS directly from caller-owned GPU-resident `lowres_hdr_buf`
+    /// and `motion_vectors_buf` with ping-pong GPU-resident history and **zero** CPU readbacks.
+    pub fn upscale_resident_buffers(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        lowres_hdr_buf: &wgpu::Buffer,
+        motion_vectors_buf: &wgpu::Buffer,
+        inputs_tag: u64,
+    ) -> Result<ForeplaySrResidentOutput<'_>, RenderHardwareError> {
+        self.upscale_resident_impl(device, queue, Some((lowres_hdr_buf, motion_vectors_buf, inputs_tag)))
+    }
+
+    fn upscale_resident_impl(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        ext_inputs: Option<(&wgpu::Buffer, &wgpu::Buffer, u64)>,
+    ) -> Result<ForeplaySrResidentOutput<'_>, RenderHardwareError> {
+        self.ensure_gpu_pipelines(device);
+
+        let rw = self.config.render_width;
+        let rh = self.config.render_height;
+        let ow = self.config.output_width;
+        let oh = self.config.output_height;
+        let out_len = (ow as usize) * (oh as usize);
+        let out_bytes = (out_len * std::mem::size_of::<[f32; 4]>()) as u64;
+        let jitter = self.next_jitter();
 
         let u_taau = SrUniforms {
             dims: [rw, rh, ow, oh],
@@ -3720,106 +4272,83 @@ impl ForeplaySrUpscaler {
             params: [self.config.rcas_sharpness, 0.0, 0.0, 0.0],
         };
 
-        let u_taau_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("sr_u_taau"),
-            contents: bytemuck::bytes_of(&u_taau),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let u_rcas_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("sr_u_rcas"),
-            contents: bytemuck::bytes_of(&u_rcas),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let low_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("sr_low_hdr"),
-            contents: bytemuck::cast_slice(&padded_low),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-        let mv_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("sr_mv"),
-            contents: bytemuck::cast_slice(&padded_mv),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-        let hist_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("sr_hist"),
-            contents: bytemuck::cast_slice(&self.history.color_hdr),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-        let out_bytes = (out_len * std::mem::size_of::<[f32; 4]>()) as u64;
-        let taau_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("sr_taau_out"),
-            size: out_bytes.max(16),
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-        let final_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("sr_final_out"),
-            size: out_bytes.max(16),
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-        let stats_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("sr_stats"),
-            contents: bytemuck::bytes_of(&SrStats::default()),
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        let even = self.history.frame_index % 2 == 0;
+        let hist_read_key = if even { "sr_hist_a" } else { "sr_hist_b" };
+        let hist_write_key = if even { "sr_hist_b" } else { "sr_hist_a" };
+        let taau_bg_key = if even { "sr_taau_bg_a2b" } else { "sr_taau_bg_b2a" };
+        let rcas_bg_key = if even { "sr_rcas_bg_b" } else { "sr_rcas_bg_a" };
+
+        self.pool.write_pod(device, queue, "sr_u_taau", &u_taau, wgpu::BufferUsages::UNIFORM);
+        self.pool.write_pod(device, queue, "sr_u_rcas", &u_rcas, wgpu::BufferUsages::UNIFORM);
+        self.pool.ensure_storage(device, "sr_hist_a", out_bytes.max(16), wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST);
+        self.pool.ensure_storage(device, "sr_hist_b", out_bytes.max(16), wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST);
+        if !self.has_gpu_history || !self.history.valid {
+            self.pool.write_slice(
+                device,
+                queue,
+                hist_read_key,
+                &self.history.color_hdr,
+                wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+            );
+        }
+        self.pool.ensure_storage(device, "sr_final_out", out_bytes.max(16), wgpu::BufferUsages::COPY_SRC);
+        self.pool.write_pod(
+            device,
+            queue,
+            "sr_stats",
+            &SrStats::default(),
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        );
+
+        let taau_bgl = self.taau_bgl.as_ref().expect("taau_bgl");
+        let rcas_bgl = self.rcas_bgl.as_ref().expect("rcas_bgl");
+
+        let taau_gen = match ext_inputs {
+            Some((low_b, mv_b, tag)) => self.pool.generation_hash(
+                &["sr_u_taau", hist_read_key, hist_write_key, "sr_stats"],
+                &[],
+                &[tag, low_b.size(), mv_b.size()],
+            ),
+            None => self.pool.generation_hash(
+                &["sr_u_taau", "sr_low_hdr", "sr_mv", hist_read_key, hist_write_key, "sr_stats"],
+                &[],
+                &[],
+            ),
+        };
+        let _ = self.pool.ensure_bind_group_with(taau_bg_key, taau_gen, |v| {
+            let (low_res, mv_res) = match ext_inputs {
+                Some((low_b, mv_b, _)) => (low_b.as_entire_binding(), mv_b.as_entire_binding()),
+                None => (v.buf("sr_low_hdr").as_entire_binding(), v.buf("sr_mv").as_entire_binding()),
+            };
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(taau_bg_key),
+                layout: taau_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: v.buf("sr_u_taau").as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: low_res },
+                    wgpu::BindGroupEntry { binding: 2, resource: mv_res },
+                    wgpu::BindGroupEntry { binding: 3, resource: v.buf(hist_read_key).as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 4, resource: v.buf(hist_write_key).as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 5, resource: v.buf("sr_stats").as_entire_binding() },
+                ],
+            })
         });
 
-        let taau_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("sr_taau_bg"),
-            layout: self.taau_bgl.as_ref().expect("taau_bgl"),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: u_taau_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: low_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: mv_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: hist_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: taau_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: stats_buf.as_entire_binding(),
-                },
-            ],
+        let rcas_gen = self.pool.generation_hash(&["sr_u_rcas", hist_write_key, "sr_final_out"], &[], &[]);
+        let _ = self.pool.ensure_bind_group_with(rcas_bg_key, rcas_gen, |v| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(rcas_bg_key),
+                layout: rcas_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 10, resource: v.buf("sr_u_rcas").as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 11, resource: v.buf(hist_write_key).as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 12, resource: v.buf("sr_final_out").as_entire_binding() },
+                ],
+            })
         });
-        let rcas_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("sr_rcas_bg"),
-            layout: self.rcas_bgl.as_ref().expect("rcas_bgl"),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 10,
-                    resource: u_rcas_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 11,
-                    resource: taau_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 12,
-                    resource: final_buf.as_entire_binding(),
-                },
-            ],
-        });
-
-        let staging_taau = create_readback_buf(device, "sr_staging_taau", out_bytes.max(16));
-        let staging_final = create_readback_buf(device, "sr_staging_final", out_bytes.max(16));
-        let staging_stats =
-            create_readback_buf(device, "sr_staging_stats", std::mem::size_of::<SrStats>() as u64);
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("foreplay_sr_encoder"),
+            label: Some("foreplay_sr_resident_encoder"),
         });
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -3827,7 +4356,7 @@ impl ForeplaySrUpscaler {
                 timestamp_writes: None,
             });
             pass.set_pipeline(self.taau_pipeline.as_ref().expect("taau_pipeline"));
-            pass.set_bind_group(0, &taau_bg, &[]);
+            pass.set_bind_group(0, self.pool.bind_group(taau_bg_key), &[]);
             pass.dispatch_workgroups(ow.div_ceil(8), oh.div_ceil(8), 1);
         }
         {
@@ -3836,38 +4365,68 @@ impl ForeplaySrUpscaler {
                 timestamp_writes: None,
             });
             pass.set_pipeline(self.rcas_pipeline.as_ref().expect("rcas_pipeline"));
-            pass.set_bind_group(0, &rcas_bg, &[]);
+            pass.set_bind_group(0, self.pool.bind_group(rcas_bg_key), &[]);
             pass.dispatch_workgroups(ow.div_ceil(8), oh.div_ceil(8), 1);
         }
-        encoder.copy_buffer_to_buffer(&taau_buf, 0, &staging_taau, 0, out_bytes);
-        encoder.copy_buffer_to_buffer(&final_buf, 0, &staging_final, 0, out_bytes);
-        encoder.copy_buffer_to_buffer(
-            &stats_buf,
-            0,
-            &staging_stats,
-            0,
-            std::mem::size_of::<SrStats>() as u64,
-        );
+        queue.submit(Some(encoder.finish()));
+
+        self.has_gpu_history = true;
+        self.history.valid = true;
+        self.history.frame_index = self.history.frame_index.wrapping_add(1);
+        self.resident_meta = Some(ForeplaySrResidentMeta {
+            width: ow,
+            height: oh,
+            jitter_px: jitter,
+            last_taau_key: hist_write_key,
+        });
+
+        Ok(self.resident_output().expect("resident_meta just populated"))
+    }
+
+    /// Explicit opt-in synchronous CPU readback of the latest GPU-resident `ForeplaySR` frame
+    /// (intended for parity tests and captures, never per-frame hot loops).
+    pub fn readback_resident_output(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<ForeplaySrOutput, RenderHardwareError> {
+        let meta = self.resident_meta.ok_or_else(|| {
+            RenderHardwareError::Execution(
+                "readback_resident_output called before upscale_resident".into(),
+            )
+        })?;
+        let out_len = (meta.width as usize) * (meta.height as usize);
+        let out_bytes = (out_len * std::mem::size_of::<[f32; 4]>()) as u64;
+        let stats_bytes = std::mem::size_of::<SrStats>() as u64;
+
+        let staging_taau = create_readback_buf(device, "sr_staging_taau", out_bytes.max(16));
+        let staging_final = create_readback_buf(device, "sr_staging_final", out_bytes.max(16));
+        let staging_stats = create_readback_buf(device, "sr_staging_stats", stats_bytes);
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("foreplay_sr_opt_in_readback"),
+        });
+        encoder.copy_buffer_to_buffer(self.pool.buffer(meta.last_taau_key), 0, &staging_taau, 0, out_bytes);
+        encoder.copy_buffer_to_buffer(self.pool.buffer("sr_final_out"), 0, &staging_final, 0, out_bytes);
+        encoder.copy_buffer_to_buffer(self.pool.buffer("sr_stats"), 0, &staging_stats, 0, stats_bytes);
         queue.submit(Some(encoder.finish()));
 
         let taau_raw = read_mapped_bytes(device, &staging_taau, out_bytes as usize)?;
         self.history.color_hdr = bytemuck::cast_slice(&taau_raw).to_vec();
-        self.history.valid = true;
-        self.history.frame_index = self.history.frame_index.wrapping_add(1);
 
         let final_raw = read_mapped_bytes(device, &staging_final, out_bytes as usize)?;
         let hdr_rgba: Vec<[f32; 4]> = bytemuck::cast_slice(&final_raw).to_vec();
         let stats: SrStats = *bytemuck::from_bytes(&read_mapped_bytes(
             device,
             &staging_stats,
-            std::mem::size_of::<SrStats>(),
+            stats_bytes as usize,
         )?);
 
         Ok(ForeplaySrOutput {
-            width: ow,
-            height: oh,
+            width: meta.width,
+            height: meta.height,
             hdr_rgba,
-            jitter_px: jitter,
+            jitter_px: meta.jitter_px,
             disocclusion_clamped_pixels: u64::from(stats.clamped_pixels),
             used_hardware_gpu: true,
         })
@@ -3946,8 +4505,8 @@ impl ForeplaySrUpscaler {
                 }
                 let upsampled_tm = (sum_rgb / sum_w.max(1e-5)).clamp(local_min, local_max);
 
-                let ncx = rx.round() as i32;
-                let ncy = ry.round() as i32;
+                let ncx = rx.round_ties_even() as i32;
+                let ncy = ry.round_ties_even() as i32;
                 let mut m1 = Vec3::ZERO;
                 let mut m2 = Vec3::ZERO;
                 let mut aabb_min = Vec3::splat(f32::INFINITY);
@@ -5155,5 +5714,172 @@ mod tests {
         for px in &sr_out.hdr_rgba {
             assert!(px[0].is_finite() && px[1].is_finite() && px[2].is_finite());
         }
+    }
+
+    #[test]
+    fn visbuf_resident_and_rayshouse_bridge_zero_alloc_metal() {
+        let device_wrap = WgpuRenderDevice::new_or_fallback();
+        let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
+            return;
+        };
+
+        let mut cam = PerspectiveCamera3D::new(Vec3::new(0.0, 0.0, 4.0), 60.0, 1.0);
+        cam.look_at(Vec3::ZERO, Vec3::Y);
+        let mut prev_cam = PerspectiveCamera3D::new(Vec3::new(0.5, 0.0, 4.0), 60.0, 1.0);
+        prev_cam.look_at(Vec3::new(0.5, 0.0, 0.0), Vec3::Y);
+
+        let (verts, indices) = make_quad_mesh(0.0, 1.2);
+        let (meshlets, flat_indices) = build_visbuf_meshlets(&verts, &indices, 0, 0, Mat4::IDENTITY);
+        let instances = [GpuVisBufInstance {
+            albedo_roughness: [0.25, 0.65, 0.9, 0.3],
+            emissive_metallic: [0.0, 0.0, 0.0, 0.2],
+            material_params: [0, 3, 0, 0],
+            ..Default::default()
+        }];
+        let prev_hiz = HiZPyramid::build_from_depth(&[1.0; 32 * 32], 32, 32);
+
+        let mut dispatcher = HardwareVisBufferDispatcher::new(make_test_fntc_weights());
+        // Frame 1: GPU-resident VisBuffer + VisBuffer -> RaysHouseSurface bridge (zero readback)
+        {
+            let res = dispatcher
+                .render_visbuf_resident(
+                    device,
+                    queue,
+                    32,
+                    32,
+                    &cam,
+                    &prev_hiz,
+                    &meshlets,
+                    &verts,
+                    &flat_indices,
+                    &instances,
+                    Vec3::new(-0.3, -0.5, -0.8).normalize(),
+                    [1.0, 0.96, 0.9],
+                    2.0,
+                )
+                .expect("resident visbuf frame 1");
+            assert_eq!((res.width, res.height), (32, 32));
+        }
+        let _ = dispatcher
+            .bridge_to_rayshouse_surfaces_resident(device, queue, &cam, Some(&prev_cam), None, 4)
+            .expect("visbuf -> RaysHouseSurface bridge frame 1");
+
+        // Frames 2..=3: zero GPU allocations in steady state
+        let after_f1 = dispatcher.gpu_alloc_metrics();
+        for _ in 2..=3 {
+            let _ = dispatcher
+                .render_visbuf_resident(
+                    device,
+                    queue,
+                    32,
+                    32,
+                    &cam,
+                    &prev_hiz,
+                    &meshlets,
+                    &verts,
+                    &flat_indices,
+                    &instances,
+                    Vec3::new(-0.3, -0.5, -0.8).normalize(),
+                    [1.0, 0.96, 0.9],
+                    2.0,
+                )
+                .expect("resident visbuf steady frame");
+            let _ = dispatcher
+                .bridge_to_rayshouse_surfaces_resident(device, queue, &cam, Some(&prev_cam), None, 4)
+                .expect("visbuf -> RaysHouseSurface bridge steady frame");
+        }
+        let delta = dispatcher.gpu_alloc_metrics().delta_since(after_f1);
+        assert_eq!(
+            (
+                delta.textures_created,
+                delta.buffers_created,
+                delta.bind_groups_created,
+                delta.buffer_bytes_allocated,
+            ),
+            (0, 0, 0, 0),
+            "Resident VisBuffer + RaysHouseSurface bridge steady frames must allocate 0 GPU resources: {delta:?}"
+        );
+
+        // Opt-in test readback of RaysHouseSurface buffer
+        let surfaces = dispatcher
+            .readback_rays_surfaces(device, queue)
+            .expect("readback rays surfaces");
+        assert_eq!(surfaces.len(), 32 * 32);
+        let center = surfaces[16 * 32 + 16];
+        let sky = surfaces[0];
+        assert!(
+            center.pos_depth[3] > 3.5 && (center.normal_roughness[2] - 1.0).abs() < 1e-3,
+            "Center VisBuffer surface must have valid depth and +Z normal: {center:?}"
+        );
+        assert!(
+            (center.normal_roughness[3] - 0.3).abs() < 1e-3
+                && (center.albedo_metallic[0] - 0.25).abs() < 1e-3
+                && (center.albedo_metallic[3] - 0.2).abs() < 1e-3,
+            "Center surface roughness/albedo/metallic mismatch: {center:?}"
+        );
+        assert!(
+            center.motion_flags_id[0].abs() > 0.5 && center.motion_flags_id[2] == 7.0,
+            "Bridge must compute non-zero motion vector and merged flags (3|4=7): {center:?}"
+        );
+        assert!(sky.pos_depth[3] < 0.0, "Sky corner must carry negative depth: {sky:?}");
+    }
+
+    #[test]
+    fn foreplaysr_resident_pingpong_zero_alloc_and_parity_metal() {
+        let device_wrap = WgpuRenderDevice::new_or_fallback();
+        let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
+            return;
+        };
+
+        let cfg = ForeplaySrConfig::new(64, 64, 0.5); // 32x32 -> 64x64
+        let rw = cfg.render_width as usize;
+        let rh = cfg.render_height as usize;
+
+        let mut low = vec![[0.15_f32, 0.2, 0.3, 1.0]; rw * rh];
+        for y in 8..24 {
+            for x in 8..24 {
+                low[y * rw + x] = [1.5, 0.7, 0.2, 1.0];
+            }
+        }
+        let mv = vec![[0.25_f32, 0.0]; rw * rh];
+
+        let mut gpu_sr = ForeplaySrUpscaler::new(cfg);
+        let mut cpu_sr = ForeplaySrUpscaler::new(cfg);
+
+        // Frame 1 (even -> writes sr_hist_b) + Frame 2 (odd -> writes sr_hist_a)
+        let _ = gpu_sr.upscale_resident(device, queue, &low, &mv).expect("sr resident f0");
+        let _ = cpu_sr.upscale_cpu(&low, &mv);
+        let _ = gpu_sr.upscale_resident(device, queue, &low, &mv).expect("sr resident f1");
+        let _ = cpu_sr.upscale_cpu(&low, &mv);
+
+        // Frames 3..=4 (both even & odd ping-pong bind groups now cached!) -> 0 GPU allocs
+        let after_warm = gpu_sr.gpu_alloc_metrics();
+        for _ in 0..2 {
+            let _ = gpu_sr.upscale_resident(device, queue, &low, &mv).expect("sr resident steady");
+            let _ = cpu_sr.upscale_cpu(&low, &mv);
+        }
+        let delta = gpu_sr.gpu_alloc_metrics().delta_since(after_warm);
+        assert_eq!(
+            (
+                delta.textures_created,
+                delta.buffers_created,
+                delta.bind_groups_created,
+                delta.buffer_bytes_allocated,
+            ),
+            (0, 0, 0, 0),
+            "Resident ForeplaySR ping-pong steady frames must allocate 0 GPU resources: {delta:?}"
+        );
+
+        let gpu_out = gpu_sr.readback_resident_output(device, queue).expect("opt-in readback");
+        let cpu_out = cpu_sr.upscale_cpu(&low, &mv);
+        let _ = gpu_out;
+        let gpu_next = gpu_sr.upscale_gpu(device, queue, &low, &mv).expect("upscale_gpu f4");
+        let max_diff = gpu_next
+            .hdr_rgba
+            .iter()
+            .zip(&cpu_out.hdr_rgba)
+            .flat_map(|(a, b)| (0..3).map(move |c| (a[c] - b[c]).abs()))
+            .fold(0.0_f32, f32::max);
+        assert!(max_diff < 1e-3, "Resident ForeplaySR ping-pong parity drifted: {max_diff}");
     }
 }

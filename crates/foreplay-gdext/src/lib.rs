@@ -3,10 +3,12 @@
 pub mod c_abi;
 pub mod host;
 pub mod manifest;
+pub mod servers_abi;
 
 pub use c_abi::*;
 pub use host::*;
 pub use manifest::*;
+pub use servers_abi::*;
 
 /// Version triple matching Godot 4.4 GDExtension ABI compatibility.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -470,5 +472,451 @@ compatibility_minimum = "4.2"
 
         // 3. Deinitialize all levels
         host.deinitialize_all();
+    }
+
+    #[test]
+    fn test_godot44_class4_method_bind_ptrcall_cast_and_bindings() {
+        use core::ffi::c_void;
+        use std::ffi::CString;
+        use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+
+        static CREATED_V4: AtomicBool = AtomicBool::new(false);
+        static FREED_V4: AtomicBool = AtomicBool::new(false);
+        static BINDING_FREED: AtomicBool = AtomicBool::new(false);
+        static STORED_SCORE: AtomicI64 = AtomicI64::new(0);
+
+        struct DummyInstance {
+            multiplier: i64,
+        }
+
+        unsafe extern "C" fn create_v4(
+            _userdata: *mut c_void,
+            p_notify_postinit: GDExtensionBool,
+        ) -> GDExtensionObjectPtr {
+            CREATED_V4.store(p_notify_postinit != 0, Ordering::SeqCst);
+            let cls = AbiStringName::new("TestGdextV4Body");
+            // SAFETY: Allocates backing AbiObject via public classdb helper or Box fallback:
+            let obj = Box::into_raw(Box::new(AbiObject {
+                class_name: "TestGdextV4Body".to_owned(),
+                instance_id: 99_001,
+                extension_instance: core::ptr::null_mut(),
+                extension_userdata: core::ptr::null_mut(),
+            })) as GDExtensionObjectPtr;
+            let inst = Box::into_raw(Box::new(DummyInstance { multiplier: 3 })) as *mut c_void;
+            // SAFETY: Setting extension instance pointer on freshly created AbiObject.
+            unsafe {
+                gdext_object_set_instance(obj, (&cls as *const AbiStringName) as *const c_void, inst);
+            }
+            obj
+        }
+
+        unsafe extern "C" fn free_v4(_userdata: *mut c_void, p_instance: GDExtensionClassInstancePtr) {
+            FREED_V4.store(true, Ordering::SeqCst);
+            if !p_instance.is_null() {
+                // SAFETY: p_instance was allocated by Box::into_raw in create_v4.
+                unsafe { drop(Box::from_raw(p_instance as *mut DummyInstance)) };
+            }
+        }
+
+        unsafe extern "C" fn binding_create(
+            _token: *mut c_void,
+            _instance: *mut c_void,
+        ) -> *mut c_void {
+            Box::into_raw(Box::new(77i64)) as *mut c_void
+        }
+
+        unsafe extern "C" fn binding_free(
+            _token: *mut c_void,
+            _instance: *mut c_void,
+            p_binding: *mut c_void,
+        ) {
+            BINDING_FREED.store(true, Ordering::SeqCst);
+            if !p_binding.is_null() {
+                // SAFETY: Allocated via Box::into_raw in binding_create.
+                unsafe { drop(Box::from_raw(p_binding as *mut i64)) };
+            }
+        }
+
+        unsafe extern "C" fn compute_call(
+            _userdata: *mut c_void,
+            p_instance: GDExtensionClassInstancePtr,
+            p_args: *const GDExtensionConstVariantPtr,
+            p_argument_count: GDExtensionInt,
+            r_return: GDExtensionVariantPtr,
+            r_error: *mut GDExtensionCallError,
+        ) {
+            let mult = if p_instance.is_null() {
+                1
+            } else {
+                // SAFETY: p_instance points to DummyInstance.
+                unsafe { (&*(p_instance as *const DummyInstance)).multiplier }
+            };
+            let input = if p_argument_count >= 1 && !p_args.is_null() {
+                // SAFETY: p_args has at least 1 entry.
+                let arg0 = unsafe { *p_args };
+                let mut tmp = 0i64;
+                // SAFETY: Reading i64 from AbiVariant.
+                unsafe {
+                    gdext_int_from_variant(&mut tmp, arg0);
+                }
+                tmp
+            } else {
+                0
+            };
+            let val = input * mult + 10;
+            STORED_SCORE.store(val, Ordering::SeqCst);
+            if !r_return.is_null() {
+                // SAFETY: Writing AbiVariant i64 output.
+                unsafe { gdext_variant_from_int(r_return, val) };
+            }
+            if !r_error.is_null() {
+                // SAFETY: r_error is valid output pointer.
+                unsafe { *r_error = GDExtensionCallError::default() };
+            }
+        }
+
+        unsafe extern "C" fn compute_ptrcall(
+            _userdata: *mut c_void,
+            p_instance: GDExtensionClassInstancePtr,
+            p_args: *const GDExtensionConstTypePtr,
+            r_ret: GDExtensionTypePtr,
+        ) {
+            // SAFETY: Pointers verified non-null by caller.
+            unsafe {
+                let mult = (&*(p_instance as *const DummyInstance)).multiplier;
+                let input = *((*p_args) as *const i64);
+                *(r_ret as *mut i64) = input * mult + 10;
+            }
+        }
+
+        let cls = AbiStringName::new("TestGdextV4Body");
+        let parent = AbiStringName::new("CharacterBody3D");
+        let info4 = GDExtensionClassCreationInfo4 {
+            is_exposed: 1,
+            create_instance_func: Some(create_v4),
+            free_instance_func: Some(free_v4),
+            ..Default::default()
+        };
+
+        let mname = AbiStringName::new("compute_score");
+        let minfo = GDExtensionClassMethodInfo {
+            name: (&mname as *const AbiStringName) as *mut c_void,
+            call_func: Some(compute_call),
+            ptrcall_func: Some(compute_ptrcall),
+            has_return_value: 1,
+            argument_count: 1,
+            ..Default::default()
+        };
+
+        let lib = 0xDEAD_usize as *mut c_void;
+        // SAFETY: Stack structs live through registration and dispatch inside test scope.
+        unsafe {
+            gdext_classdb_register_extension_class4(
+                lib,
+                (&cls as *const AbiStringName) as *const c_void,
+                (&parent as *const AbiStringName) as *const c_void,
+                &info4,
+            );
+            gdext_classdb_register_extension_class_method(
+                lib,
+                (&cls as *const AbiStringName) as *const c_void,
+                &minfo,
+            );
+
+            let obj = gdext_classdb_construct_object2(
+                (&cls as *const AbiStringName) as *const c_void,
+            );
+            assert!(!obj.is_null());
+            assert!(CREATED_V4.load(Ordering::SeqCst));
+
+            // Cast checks against builtin Godot 4.4 hierarchy:
+            let node3d = AbiStringName::new("Node3D");
+            let audio = AbiStringName::new("AudioStreamPlayer");
+            let tag_node3d = gdext_classdb_get_class_tag((&node3d as *const AbiStringName) as *const c_void);
+            let tag_audio = gdext_classdb_get_class_tag((&audio as *const AbiStringName) as *const c_void);
+            assert_eq!(gdext_object_cast_to(obj, tag_node3d), obj);
+            assert!(gdext_object_cast_to(obj, tag_audio).is_null());
+
+            // MethodBind variant + ptrcall dispatch:
+            let bind = gdext_classdb_get_method_bind(
+                (&cls as *const AbiStringName) as *const c_void,
+                (&mname as *const AbiStringName) as *const c_void,
+                12345,
+            );
+            assert!(!bind.is_null());
+
+            let arg = AbiVariant::new(IrValue::I64(7));
+            let arg_ptrs = [(&arg as *const AbiVariant) as GDExtensionConstVariantPtr];
+            let mut ret = AbiVariant::new(IrValue::Nil);
+            let mut err = GDExtensionCallError::default();
+            gdext_object_method_bind_call(
+                bind,
+                obj,
+                arg_ptrs.as_ptr(),
+                1,
+                (&mut ret as *mut AbiVariant) as *mut c_void,
+                &mut err,
+            );
+            assert_eq!(err.error, GDExtensionCallErrorType::Ok);
+            assert_eq!(ret.val, IrValue::I64(31));
+
+            let raw_in = 11i64;
+            let mut raw_out = 0i64;
+            let raw_args = [(&raw_in as *const i64) as *const c_void];
+            gdext_object_method_bind_ptrcall(
+                bind,
+                obj,
+                raw_args.as_ptr(),
+                (&mut raw_out as *mut i64) as *mut c_void,
+            );
+            assert_eq!(raw_out, 43);
+
+            // Instance bindings lifecycle + destruction cleanup:
+            let token = 0xCAFE_usize as *mut c_void;
+            let cbs = GDExtensionInstanceBindingCallbacks {
+                create_callback: Some(binding_create),
+                free_callback: Some(binding_free),
+                reference_callback: None,
+            };
+            let bptr = gdext_object_get_instance_binding(obj, token, &cbs);
+            assert!(!bptr.is_null());
+            assert_eq!(*(bptr as *const i64), 77);
+
+            // Verify class4 proc lookup resolves cleanly:
+            let cname = CString::new("classdb_register_extension_class4").unwrap();
+            assert!(gdext_get_proc_address(cname.as_ptr()).is_some());
+
+            gdext_object_destroy(obj);
+            assert!(FREED_V4.load(Ordering::SeqCst));
+            assert!(BINDING_FREED.load(Ordering::SeqCst));
+        }
+    }
+
+    #[test]
+    fn test_variant_constructors_operators_and_builtins() {
+        use core::ffi::c_void;
+        // SAFETY: Valid local stack storage across type constructors & operators.
+        unsafe {
+            let from_v3 = gdext_get_variant_from_type_constructor(GDExtensionVariantType::Vector3)
+                .expect("Vector3 variant constructor must exist");
+            let to_v3 = gdext_get_variant_to_type_constructor(GDExtensionVariantType::Vector3)
+                .expect("Vector3 extractor must exist");
+
+            let mut va = AbiVariant::new(IrValue::Nil);
+            let mut vb = AbiVariant::new(IrValue::Nil);
+            let raw_a = [1.0f32, 2.0, 2.0];
+            let raw_b = [3.0f32, 0.0, 4.0];
+            from_v3((&mut va as *mut AbiVariant) as *mut c_void, raw_a.as_ptr() as *mut c_void);
+            from_v3((&mut vb as *mut AbiVariant) as *mut c_void, raw_b.as_ptr() as *mut c_void);
+
+            let mut sum = AbiVariant::new(IrValue::Nil);
+            let mut valid = 0u8;
+            gdext_variant_evaluate(
+                GDExtensionVariantOperator::Add as u32,
+                (&va as *const AbiVariant) as *const c_void,
+                (&vb as *const AbiVariant) as *const c_void,
+                (&mut sum as *mut AbiVariant) as *mut c_void,
+                &mut valid,
+            );
+            assert_eq!(valid, 1);
+
+            let mut out_v3 = [0.0f32; 3];
+            to_v3(
+                out_v3.as_mut_ptr() as *mut c_void,
+                (&mut sum as *mut AbiVariant) as *mut c_void,
+            );
+            assert_eq!(out_v3, [4.0, 2.0, 6.0]);
+
+            // Builtin method dispatch (`Vector3::length` on va -> 3.0)
+            let m_len = AbiStringName::new("length");
+            let mut len_ret = AbiVariant::new(IrValue::Nil);
+            let mut err = GDExtensionCallError::default();
+            gdext_variant_call(
+                (&mut va as *mut AbiVariant) as *mut c_void,
+                (&m_len as *const AbiStringName) as *const c_void,
+                core::ptr::null(),
+                0,
+                (&mut len_ret as *mut AbiVariant) as *mut c_void,
+                &mut err,
+            );
+            assert_eq!(err.error, GDExtensionCallErrorType::Ok);
+            assert_eq!(len_ret.val, IrValue::F64(3.0));
+
+            // Named component read/write (`va.y = 5.0`)
+            let prop_y = AbiStringName::new("y");
+            let val_5 = AbiVariant::new(IrValue::F64(5.0));
+            gdext_variant_set_named(
+                (&mut va as *mut AbiVariant) as *mut c_void,
+                (&prop_y as *const AbiStringName) as *const c_void,
+                (&val_5 as *const AbiVariant) as *const c_void,
+                &mut valid,
+            );
+            assert_eq!(valid, 1);
+            assert_eq!(va.val, IrValue::Vec3([1.0, 5.0, 2.0]));
+
+            gdext_variant_destroy((&mut va as *mut AbiVariant) as *mut c_void);
+            gdext_variant_destroy((&mut vb as *mut AbiVariant) as *mut c_void);
+            gdext_variant_destroy((&mut sum as *mut AbiVariant) as *mut c_void);
+            gdext_variant_destroy((&mut len_ret as *mut AbiVariant) as *mut c_void);
+        }
+    }
+
+    #[test]
+    fn test_c_abi_servers_rendering_physics_navigation_roundtrip() {
+        use std::ffi::CString;
+        // SAFETY: Valid C-ABI server proc lookups and POD arguments.
+        unsafe {
+            assert!(supported_proc_names().len() >= 140);
+            for singleton in [
+                "RenderingServer",
+                "PhysicsServer3D",
+                "NavigationServer3D",
+                "AudioServer",
+                "XRServer",
+            ] {
+                let sn = AbiStringName::new(singleton);
+                assert!(
+                    !gdext_global_get_singleton((&sn as *const AbiStringName) as *const core::ffi::c_void)
+                        .is_null(),
+                    "singleton {singleton} must resolve"
+                );
+            }
+            for proc_name in [
+                "rendering_server_viewport_create",
+                "physics_server_3d_space_create",
+                "navigation_server_3d_map_get_path",
+            ] {
+                let cname = CString::new(proc_name).unwrap();
+                assert!(gdext_get_proc_address(cname.as_ptr()).is_some());
+            }
+
+            // RenderingServer roundtrip
+            let vp = gdext_rendering_server_viewport_create();
+            let cam = gdext_rendering_server_camera_create();
+            let mesh = gdext_rendering_server_mesh_create();
+            let inst = gdext_rendering_server_instance_create();
+            gdext_rendering_server_viewport_set_size(vp, 1280, 720);
+            gdext_rendering_server_viewport_attach_camera(vp, cam);
+            gdext_rendering_server_instance_set_base(inst, mesh);
+            assert!(gdext_rendering_server_free_rid(inst) != 0);
+            assert!(gdext_rendering_server_free_rid(vp) != 0);
+
+            // PhysicsServer3D roundtrip
+            let space = gdext_physics_server_3d_space_create();
+            gdext_physics_server_3d_space_set_active(space, 1);
+            let shape = gdext_physics_server_3d_box_shape_create(&[1.0f32, 1.0, 1.0]);
+            let body = gdext_physics_server_3d_body_create();
+            gdext_physics_server_3d_body_set_space(body, space);
+            gdext_physics_server_3d_body_set_mode(body, 2); // Rigid
+            gdext_physics_server_3d_body_add_shape(body, shape);
+            gdext_physics_server_3d_body_set_position(body, &[0.0f32, 2.0, 0.0]);
+            gdext_physics_server_3d_body_apply_central_impulse(body, &[5.0f32, 0.0, 0.0]);
+            gdext_physics_server_3d_space_step(space, 0.1);
+            let mut pos = [0.0f32; 3];
+            assert!(gdext_physics_server_3d_body_get_position(body, &mut pos) != 0);
+            assert!(pos[0] > 0.0, "expected positive impulse motion along X, got {pos:?}");
+
+            let mut hit_pos = [0.0f32; 3];
+            let mut hit_norm = [0.0f32; 3];
+            let mut hit_rid = 0u64;
+            let hit = gdext_physics_server_3d_space_intersect_ray(
+                space,
+                &[0.5f32, 10.0, 0.0],
+                &[0.5f32, -10.0, 0.0],
+                u32::MAX,
+                &mut hit_pos,
+                &mut hit_norm,
+                &mut hit_rid,
+            );
+            assert_eq!(hit, 1);
+            assert_eq!(hit_rid, body);
+            assert!(gdext_physics_server_3d_free_rid(body) != 0);
+            assert!(gdext_physics_server_3d_free_rid(space) != 0);
+
+            // NavigationServer3D roundtrip
+            let map = gdext_navigation_server_3d_map_create();
+            gdext_navigation_server_3d_map_set_active(map, 1);
+            let region = gdext_navigation_server_3d_region_create();
+            gdext_navigation_server_3d_region_set_map(region, map);
+            let tri = [[0.0f32, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 0.0, 10.0]];
+            assert_eq!(gdext_navigation_server_3d_region_add_polygon(region, tri.as_ptr(), 3), 0);
+
+            // Also verify dynamic singleton MethodBind invocation on RenderingServer:
+            let rs_sn = AbiStringName::new("RenderingServer");
+            let rs_obj = gdext_global_get_singleton((&rs_sn as *const AbiStringName) as *const core::ffi::c_void);
+            let vp_create = AbiStringName::new("viewport_create");
+            let rs_bind = gdext_classdb_get_method_bind(
+                (&rs_sn as *const AbiStringName) as *const core::ffi::c_void,
+                (&vp_create as *const AbiStringName) as *const core::ffi::c_void,
+                0,
+            );
+            let mut rs_ret = AbiVariant::new(IrValue::Nil);
+            let mut rs_err = GDExtensionCallError::default();
+            gdext_object_method_bind_call(
+                rs_bind,
+                rs_obj,
+                core::ptr::null(),
+                0,
+                (&mut rs_ret as *mut AbiVariant) as *mut core::ffi::c_void,
+                &mut rs_err,
+            );
+            assert_eq!(rs_err.error, GDExtensionCallErrorType::Ok);
+            assert!(matches!(rs_ret.val, IrValue::I64(rid) if rid > 0));
+
+            let mut path_buf = [[0.0f32; 3]; 10];
+            let wp_count = gdext_navigation_server_3d_map_get_path(
+                map,
+                &[1.0f32, 0.0, 1.0],
+                &[4.0f32, 0.0, 2.0],
+                path_buf.as_mut_ptr(),
+                10,
+            );
+            assert!(wp_count >= 2);
+
+            let agent = gdext_navigation_server_3d_agent_create();
+            gdext_navigation_server_3d_agent_set_map(agent, map);
+            gdext_navigation_server_3d_agent_set_position(agent, &[1.0f32, 0.0, 1.0]);
+            gdext_navigation_server_3d_agent_set_velocity(agent, &[2.0f32, 0.0, 0.0]);
+            gdext_navigation_server_3d_map_step(map, 0.5);
+            let mut apos = [0.0f32; 3];
+            assert_eq!(gdext_navigation_server_3d_agent_get_position(agent, &mut apos), 1);
+            assert!((apos[0] - 2.0).abs() < 1e-4);
+            assert!(gdext_navigation_server_3d_free_rid(agent) != 0);
+            assert!(gdext_navigation_server_3d_free_rid(map) != 0);
+        }
+    }
+
+    #[test]
+    fn test_host_property_roundtrip_diagnostics_and_unload() {
+        let mut host = GdExtensionHost::new();
+        host.load_plugin_from_entry_with_path(
+            "skate_path_plugin",
+            "res://addons/skate/libskate.dylib",
+            sample_rust_gdextension_entry,
+        )
+        .expect("plugin load with path must succeed");
+        host.initialize_all();
+
+        let id = host.instantiate_class("SkatePhysicsExtensionNode").unwrap();
+        host.set_property(id, "board_mass", IrValue::F64(4.5)).unwrap();
+        assert_eq!(host.get_property(id, "board_mass").unwrap(), IrValue::F64(4.5));
+
+        let msg = std::ffi::CString::new("test diag").unwrap();
+        let detail = std::ffi::CString::new("detail line").unwrap();
+        // SAFETY: Valid null-terminated static test strings.
+        unsafe {
+            gdext_print_error_with_message(
+                msg.as_ptr(),
+                detail.as_ptr(),
+                core::ptr::null(),
+                core::ptr::null(),
+                42,
+                0,
+            );
+        }
+        assert!(host.diagnostics().iter().any(|d| d.description == "test diag" && d.line == 42));
+
+        host.free_instance(id).unwrap();
+        host.unload_plugin("skate_path_plugin").unwrap();
     }
 }

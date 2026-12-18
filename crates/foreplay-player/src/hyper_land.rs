@@ -2,11 +2,11 @@
 //! Procedural material over the actual combined height field. GPU memory is
 //! two bytes per sample. No duplicated vertex streams between LODs.
 use crate::hyper_draw::climate::{Sky, WORDS};
-use bevy_math::{Mat4, Vec3};
+use bevy_math::{Mat4, Vec3, Vec4};
 use foreplay_player::hyper::ground::Heightfield;
 use foreplay_render::fluid_flux_gpu::{
     CoastalWaveForcing, FloodSource, FluidFluxGpu, FluidFluxGpuConfig, GpuFluxCell, GpuFluxImpulse,
-    WaterfallSpillway,
+    MAX_BATCHED_FLUX_IMPULSES, WaterfallSpillway,
 };
 use foreplay_render::ifft_ocean::{IfftCascadeParams, IfftGridSize, IfftOceanConfig, IfftOceanGpu};
 use foreplay_render::pbr_material_atlas::{ProceduralPbrAtlas, UploadedPbrAtlasTextures};
@@ -18,8 +18,48 @@ const LAND_FLOATS: usize = POOL_START + POOL_LIMIT * 16;
 const FLUX_GRID_DIM: u32 = 64;
 const FLUX_REST_DEPTH: f32 = 1.2;
 const FLUX_CELL_SIZE: f32 = 0.25;
+const FLUX_GRAVITY: f32 = 9.81;
 const FLUX_COAST_SPAN: f32 = 24.0;
 const MAX_QUEUED_IMPULSES: usize = 32;
+
+#[derive(Clone, Copy)]
+struct FrustumPlanes([Vec4; 6]);
+impl FrustumPlanes {
+    #[inline]
+    fn new(clip: Mat4) -> Self {
+        let [x, y, z, w] = [0, 1, 2, 3].map(|i| clip.row(i));
+        // WebGPU clip-space volume: -w <= x, y <= w and 0 <= z <= w.
+        Self([w + x, w - x, w + y, w - y, z, w - z])
+    }
+    #[inline]
+    fn intersects_aabb(&self, min: [f32; 3], max: [f32; 3]) -> bool {
+        for plane in &self.0 {
+            let px = if plane.x >= 0.0 { max[0] } else { min[0] };
+            let py = if plane.y >= 0.0 { max[1] } else { min[1] };
+            let pz = if plane.z >= 0.0 { max[2] } else { min[2] };
+            if plane.x * px + plane.y * py + plane.z * pz + plane.w < 0.0 {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+#[derive(Clone, Copy)]
+struct TileBound {
+    instance: u32,
+    center_x: f32,
+    center_z: f32,
+    min: [f32; 3],
+    max: [f32; 3],
+}
+
+#[derive(Clone, Copy)]
+struct TileCommand {
+    dist_sq: f32,
+    instance: u32,
+    vertices: u32,
+}
 
 #[derive(Clone, Copy, Debug)]
 enum QueuedFluxEvent {
@@ -107,19 +147,20 @@ struct FluxBlit {
     view: TextureView,
 }
 impl FluxBlit {
+    fn encode(&self, encoder: &mut CommandEncoder) {
+        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+            label: Some("FluidFlux blit pass"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.pipe);
+        pass.set_bind_group(0, &self.bgs[self.active_parity], &[]);
+        pass.dispatch_workgroups(FLUX_GRID_DIM.div_ceil(8), FLUX_GRID_DIM.div_ceil(8), 1);
+    }
     fn dispatch(&self, d: &Device, q: &Queue) {
         let mut encoder = d.create_command_encoder(&CommandEncoderDescriptor {
             label: Some("FluidFlux blit encoder"),
         });
-        {
-            let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
-                label: Some("FluidFlux blit pass"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&self.pipe);
-            pass.set_bind_group(0, &self.bgs[self.active_parity], &[]);
-            pass.dispatch_workgroups(FLUX_GRID_DIM.div_ceil(8), FLUX_GRID_DIM.div_ceil(8), 1);
-        }
+        self.encode(&mut encoder);
         q.submit(Some(encoder.finish()));
     }
 }
@@ -170,15 +211,25 @@ pub(crate) struct Land {
     last_flux_time: Option<f32>,
     pending_splash_speed: f32,
     queued_flux_events: Vec<QueuedFluxEvent>,
+    impulse_scratch: Vec<GpuFluxImpulse>,
     coastal_wave_forcing: Option<CoastalWaveForcing>,
-    pool_inverses: Vec<Mat4>,
+    pool_inverses: [Mat4; POOL_LIMIT],
+    pool_ys: [f32; POOL_LIMIT],
+    pool_bounds: [([f32; 3], [f32; 3]); POOL_LIMIT],
     uniform: Buffer,
     frame: [f32; LAND_FLOATS],
+    uploaded_frame: [f32; LAND_FLOATS],
+    uniform_uploaded: bool,
+    has_inv_clip: bool,
+    cached_cull_key: Option<([f32; 16], [f32; 3], bool)>,
     nx: u32,
     ny: u32,
-    commands: Vec<(u32, u32)>,
+    tile_bounds: Vec<TileBound>,
+    commands: Vec<TileCommand>,
     water: bool,
+    ocean_visible: bool,
     pools: u32,
+    visible_pool_mask: u8,
 }
 impl Land {
     fn coastal_ifft_config() -> IfftOceanConfig {
@@ -209,14 +260,13 @@ impl Land {
             usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        let layer_bytes = bytemuck::cast_slice(&rgba_f16);
-        let mut all_layers = Vec::with_capacity(layer_bytes.len() * 3);
-        for _ in 0..3 {
-            all_layers.extend_from_slice(layer_bytes);
+        let mut all_layers = [0u16; 12];
+        for chunk in all_layers.chunks_exact_mut(4) {
+            chunk.copy_from_slice(&rgba_f16);
         }
         q.write_texture(
             tex.as_image_copy(),
-            &all_layers,
+            bytemuck::cast_slice(&all_layers),
             TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(8),
@@ -537,7 +587,9 @@ impl Land {
         details: &BindGroupLayout,
     ) -> Result<Self, String> {
         let mut frame = [0.; LAND_FLOATS];
-        let mut pool_inverses = Vec::new();
+        let mut pool_inverses = [Mat4::IDENTITY; POOL_LIMIT];
+        let mut pool_ys = [0.0f32; POOL_LIMIT];
+        let mut pool_bounds = [([0.0f32; 3], [0.0f32; 3]); POOL_LIMIT];
         let mut count = 0u32;
         for (i, pool) in pools.enumerate() {
             let inv = pool.inverse();
@@ -546,7 +598,19 @@ impl Land {
             }
             let offset = POOL_START + i * 16;
             frame[offset..offset + 16].copy_from_slice(&pool.to_cols_array());
-            pool_inverses.push(inv);
+            pool_inverses[i] = inv;
+            pool_ys[i] = pool.w_axis.y;
+            let mut bmin = Vec3::splat(f32::INFINITY);
+            let mut bmax = Vec3::splat(f32::NEG_INFINITY);
+            for sx in [-1.0_f32, 1.0_f32] {
+                for sz in [-1.0_f32, 1.0_f32] {
+                    let corner = pool.transform_point3(Vec3::new(sx, 0.0, sz));
+                    bmin = bmin.min(corner);
+                    bmax = bmax.max(corner);
+                }
+            }
+            let pad = Vec3::new(0.05, 0.65, 0.05);
+            pool_bounds[i] = ((bmin - pad).to_array(), (bmax + pad).to_array());
             count += 1;
         }
         let guard = d.push_error_scope(ErrorFilter::Validation);
@@ -1002,6 +1066,39 @@ impl Land {
                 .to_array(),
         );
         frame[44..48].copy_from_slice(&[w as f32, h as f32, nx as f32, ocean.map_or(0., |o| o.1)]);
+        let mut tile_bounds = Vec::with_capacity((nx * ny) as usize);
+        for j in 0..ny {
+            let y0 = (j * 126) as usize;
+            let y1 = ((j + 1) * 126) as usize;
+            let min_x = origin.x + y0 as f32 * spacing.y - 0.05;
+            let max_x = origin.x + y1 as f32 * spacing.y + 0.05;
+            let center_x = origin.x + (j as f32 + 0.5) * 126.0 * spacing.y;
+            for i in 0..nx {
+                let x0 = (i * 126) as usize;
+                let x1 = ((i + 1) * 126) as usize;
+                let mut min_raw = u16::MAX;
+                let mut max_raw = u16::MIN;
+                for y in y0..=y1 {
+                    let row = &data[y * w as usize + x0..=y * w as usize + x1];
+                    for &sample in row {
+                        min_raw = min_raw.min(sample);
+                        max_raw = max_raw.max(sample);
+                    }
+                }
+                let min_y = origin.y + (min_raw as f32 - 32768.0) * spacing.z - 0.05;
+                let max_y = origin.y + (max_raw as f32 - 32768.0) * spacing.z + 0.05;
+                let min_z = origin.z - x1 as f32 * spacing.x - 0.05;
+                let max_z = origin.z - x0 as f32 * spacing.x + 0.05;
+                let center_z = origin.z - (i as f32 + 0.5) * 126.0 * spacing.x;
+                tile_bounds.push(TileBound {
+                    instance: i + j * nx,
+                    center_x,
+                    center_z,
+                    min: [min_x, min_y, min_z],
+                    max: [max_x, max_y, max_z],
+                });
+            }
+        }
         Ok(Self {
             sky,
             tiles,
@@ -1033,15 +1130,25 @@ impl Land {
             last_flux_time: None,
             pending_splash_speed: 0.0,
             queued_flux_events: Vec::with_capacity(MAX_QUEUED_IMPULSES),
+            impulse_scratch: Vec::with_capacity(MAX_QUEUED_IMPULSES * 2 + 2),
             coastal_wave_forcing: None,
             pool_inverses,
+            pool_ys,
+            pool_bounds,
             uniform,
             frame,
+            uploaded_frame: frame,
+            uniform_uploaded: false,
+            has_inv_clip: false,
+            cached_cull_key: None,
             nx,
             ny,
-            commands: vec![],
+            tile_bounds,
+            commands: Vec::with_capacity((nx * ny) as usize),
             water: ocean.is_some(),
+            ocean_visible: ocean.is_some(),
             pools: count,
+            visible_pool_mask: if count == 0 { 0 } else { (1u8 << count) - 1 },
         })
     }
     pub(crate) fn style(&mut self, golden: bool) {
@@ -1078,9 +1185,12 @@ impl Land {
 
     fn world_xz_to_flux_cell(&self, world_xz: [f32; 2]) -> (f32, f32) {
         let max_cell = FLUX_GRID_DIM as f32 - 1.0;
-        for inv in &self.pool_inverses {
-            let pool_y = inv.inverse().w_axis.y;
-            let local = inv.transform_point3(Vec3::new(world_xz[0], pool_y, world_xz[1]));
+        for i in 0..self.pools as usize {
+            let local = self.pool_inverses[i].transform_point3(Vec3::new(
+                world_xz[0],
+                self.pool_ys[i],
+                world_xz[1],
+            ));
             if local.x.abs() <= 1.05 && local.z.abs() <= 1.05 {
                 let u = (local.x * 0.5 + 0.5).clamp(0.03, 0.97);
                 let v = (local.z * 0.5 + 0.5).clamp(0.03, 0.97);
@@ -1229,6 +1339,93 @@ impl Land {
             self.coastal_wave_forcing = None;
         }
     }
+    fn upload_dirty_frame(&mut self, q: &Queue) {
+        if !self.uniform_uploaded {
+            q.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&self.frame));
+            self.uploaded_frame = self.frame;
+            self.uniform_uploaded = true;
+            return;
+        }
+        let cur: &[u32; LAND_FLOATS] = bytemuck::cast_ref(&self.frame);
+        let prev: &[u32; LAND_FLOATS] = bytemuck::cast_ref(&self.uploaded_frame);
+        let Some(first) = cur.iter().zip(prev).position(|(a, b)| a != b) else {
+            return;
+        };
+        let last = cur
+            .iter()
+            .zip(prev)
+            .rposition(|(a, b)| a != b)
+            .expect("non-empty diff")
+            + 1;
+        q.write_buffer(
+            &self.uniform,
+            (first * 4) as u64,
+            bytemuck::cast_slice(&self.frame[first..last]),
+        );
+        self.uploaded_frame[first..last].copy_from_slice(&self.frame[first..last]);
+    }
+    fn cull_and_schedule(&mut self, clip: Mat4, eye: Vec3) {
+        let clip_cols = clip.to_cols_array();
+        let golden = self.frame[51] > 0.5;
+        let cull_key = (clip_cols, eye.to_array(), golden);
+        if self.cached_cull_key.as_ref() == Some(&cull_key) {
+            return;
+        }
+        self.cached_cull_key = Some(cull_key);
+        let frustum = FrustumPlanes::new(clip);
+
+        if self.water {
+            let sea_y = self.frame[39];
+            let extent = if eye.y - sea_y > 28.0 {
+                self.frame[47].max(3450.0)
+            } else {
+                self.frame[47]
+            };
+            self.ocean_visible = frustum.intersects_aabb(
+                [-extent, sea_y - 8.0, -extent],
+                [extent, sea_y + 8.0, extent],
+            );
+        } else {
+            self.ocean_visible = false;
+        }
+
+        let mut pool_mask = 0u8;
+        if golden {
+            for i in 0..self.pools as usize {
+                let (bmin, bmax) = self.pool_bounds[i];
+                if frustum.intersects_aabb(bmin, bmax) {
+                    pool_mask |= 1u8 << i;
+                }
+            }
+        }
+        self.visible_pool_mask = pool_mask;
+
+        self.commands.clear();
+        for bound in &self.tile_bounds {
+            if !frustum.intersects_aabb(bound.min, bound.max) {
+                continue;
+            }
+            let dx = eye.x - bound.center_x;
+            let dz = eye.z - bound.center_z;
+            let dist_sq = dx * dx + dz * dz;
+            let dense = golden && dist_sq < 96.0 * 96.0;
+            let near = dist_sq < 169.0 * 169.0;
+            let (instance, vertices) = if dense {
+                (bound.instance + 131072, 126 * 126 * 6)
+            } else if near {
+                (bound.instance, 63 * 63 * 6)
+            } else {
+                (bound.instance + 65536, 21 * 21 * 6)
+            };
+            self.commands.push(TileCommand {
+                dist_sq,
+                instance,
+                vertices,
+            });
+        }
+        self.commands
+            .sort_unstable_by(|a, b| a.dist_sq.total_cmp(&b.dist_sq));
+    }
     pub(crate) fn prepare(
         &mut self,
         q: &Queue,
@@ -1238,58 +1435,57 @@ impl Land {
         t: f32,
         sky: Sky,
     ) {
-        self.frame[..16].copy_from_slice(&clip.to_cols_array());
-        self.frame[16..32].copy_from_slice(&clip.inverse().to_cols_array());
+        let clip_cols = clip.to_cols_array();
+        if !self.has_inv_clip || self.frame[..16] != clip_cols {
+            self.frame[..16].copy_from_slice(&clip_cols);
+            self.frame[16..32].copy_from_slice(&clip.inverse().to_cols_array());
+            self.has_inv_clip = true;
+        }
         self.frame[32..36].copy_from_slice(&eye.extend(t).to_array());
         sky.write(&mut self.frame[52..CLIMATE_END]);
         self.frame[48..51].copy_from_slice(&hero.to_array());
-        q.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&self.frame));
-        if self.water
-            && let Some(ifft) = &self.ifft_ocean
-        {
-            let dt = match self.last_ifft_time {
-                Some(prev) => (t - prev).clamp(0.0, 0.1),
-                None => 1.0 / 60.0,
-            };
-            self.last_ifft_time = Some(t);
-            ifft.step_gpu(&self.device, q, t, dt);
-        }
-        self.flush_and_step_fluid_flux(q, hero, t);
-        self.commands.clear();
-        for j in 0..self.ny {
-            for i in 0..self.nx {
-                let tile = i + j * self.nx;
-                let x = self.frame[36] + (j as f32 + 0.5) * 126. * self.frame[41];
-                let z = self.frame[38] - (i as f32 + 0.5) * 126. * self.frame[40];
-                let near = (eye.x - x).hypot(eye.z - z) < 169.;
-                let dense = self.frame[51] > 0.5 && (eye.x - x).hypot(eye.z - z) < 96.;
-                let id = if dense {
-                    tile + 131072
-                } else if near {
-                    tile
-                } else {
-                    tile + 65536
-                };
-                let vp = clip * Vec3::new(x, 0., z).extend(1.);
-                let r = 120.;
-                if vp.w < -r || vp.x.abs() > vp.w + 2. * r || vp.y.abs() > vp.w + 3. * r {
-                    continue;
+        self.upload_dirty_frame(q);
+
+        let step_ifft = if self.water && self.ifft_ocean.is_some() {
+            match self.last_ifft_time {
+                Some(prev) if prev == t => None,
+                Some(prev) => {
+                    self.last_ifft_time = Some(t);
+                    Some((t - prev).clamp(0.0, 0.1))
                 }
-                self.commands.push((
-                    id,
-                    if dense {
-                        126 * 126 * 6
-                    } else if near {
-                        63 * 63 * 6
-                    } else {
-                        21 * 21 * 6
-                    },
-                ));
+                None => {
+                    self.last_ifft_time = Some(t);
+                    Some(1.0 / 60.0)
+                }
             }
+        } else {
+            None
+        };
+        let has_flux = self.fluid_flux.is_some() && self.flux_blit.is_some();
+        let flux_idle = has_flux
+            && self.last_flux_time == Some(t)
+            && self.queued_flux_events.is_empty()
+            && self.pending_splash_speed <= 0.12
+            && self.coastal_wave_forcing.is_none();
+
+        if step_ifft.is_some() || (has_flux && !flux_idle) {
+            let mut encoder = self.device.create_command_encoder(&CommandEncoderDescriptor {
+                label: Some("hyper_land water simulation encoder"),
+            });
+            if let (Some(dt), Some(ifft)) = (step_ifft, &self.ifft_ocean) {
+                ifft.encode_step(&mut encoder, q, t, dt);
+            }
+            if has_flux && !flux_idle {
+                self.flush_and_step_fluid_flux_into(&mut encoder, q, hero, t);
+            }
+            q.submit(Some(encoder.finish()));
         }
+
+        self.cull_and_schedule(clip, eye);
     }
     pub(crate) fn has_water(&self) -> bool {
-        self.water || (self.pools > 0 && self.frame[51] > 0.5)
+        (self.water && self.ocean_visible)
+            || (self.pools > 0 && self.frame[51] > 0.5 && self.visible_pool_mask != 0)
     }
 
     fn rebuild_sea_bind_group(&mut self) {
@@ -1472,49 +1668,79 @@ impl Land {
         p.set_bind_group(0, &self.group, &[]);
         p.set_bind_group(1, details, &[]);
         p.draw(0..3, 0..1);
-        p.set_pipeline(&self.tiles);
-        p.set_bind_group(2, &self.ifft_bind_group, &[]);
-        p.set_bind_group(3, &self.pbr_atlas_bg, &[]);
-        for &(i, n) in &self.commands {
-            p.draw(0..n, i..i + 1)
+        if !self.commands.is_empty() {
+            p.set_pipeline(&self.tiles);
+            p.set_bind_group(2, &self.ifft_bind_group, &[]);
+            p.set_bind_group(3, &self.pbr_atlas_bg, &[]);
+            for cmd in &self.commands {
+                p.draw(0..cmd.vertices, cmd.instance..cmd.instance + 1);
+            }
         }
     }
 
-    pub(crate) fn draw_sea(&self, p: &mut RenderPass<'_>, details: &BindGroup) {
-        if !self.has_water() {
+    fn draw_sea_inner(&self, p: &mut RenderPass<'_>, details: &BindGroup, rebind_shared: bool) {
+        let draw_ocean = self.water && self.ocean_visible;
+        let draw_pools = self.pools > 0 && self.frame[51] > 0.5 && self.visible_pool_mask != 0;
+        if !draw_ocean && !draw_pools {
             return;
         }
         p.set_pipeline(&self.sea);
-        p.set_bind_group(0, &self.group, &[]);
-        p.set_bind_group(1, details, &[]);
-        p.set_bind_group(2, &self.ifft_bind_group, &[]);
-        if self.water {
+        if rebind_shared {
+            p.set_bind_group(0, &self.group, &[]);
+            p.set_bind_group(1, details, &[]);
+            p.set_bind_group(2, &self.ifft_bind_group, &[]);
+        } else if self.commands.is_empty() {
+            // Groups 0 and 1 were already bound by sky; group 2 was skipped when no terrain tiles drew.
+            p.set_bind_group(2, &self.ifft_bind_group, &[]);
+        }
+        if draw_ocean {
             if let Some(indices) = &self.ocean_grid
                 && self.frame[51] > 0.5
             {
                 p.set_index_buffer(indices.slice(..), IndexFormat::Uint16);
                 p.draw_indexed(0..COUNT, 0, 0..1);
             } else {
-                p.draw(0..6, 0..1)
+                p.draw(0..6, 0..1);
             }
         }
-        if self.pools > 0 && self.frame[51] > 0.5 {
+        if draw_pools {
             // The active swimming volume has no render mesh. Instance zero
             // stays reserved for the open sea, including in pool-only maps.
-            p.draw(0..40 * 40 * 6, 1..1 + self.pools);
+            let mut i = 0u32;
+            while i < self.pools {
+                if (self.visible_pool_mask & (1u8 << i)) == 0 {
+                    i += 1;
+                    continue;
+                }
+                let start = i;
+                while i < self.pools && (self.visible_pool_mask & (1u8 << i)) != 0 {
+                    i += 1;
+                }
+                p.draw(0..40 * 40 * 6, (1 + start)..(1 + i));
+            }
         }
+    }
+
+    pub(crate) fn draw_sea(&self, p: &mut RenderPass<'_>, details: &BindGroup) {
+        self.draw_sea_inner(p, details, true);
     }
 
     #[allow(dead_code)]
     pub(crate) fn draw(&self, p: &mut RenderPass<'_>, details: &BindGroup) {
         self.draw_opaque(p, details);
-        self.draw_sea(p, details);
+        self.draw_sea_inner(p, details, false);
     }
 
-    fn flush_and_step_fluid_flux(&mut self, q: &Queue, hero: Vec3, t: f32) {
+    fn flush_and_step_fluid_flux_into(
+        &mut self,
+        encoder: &mut CommandEncoder,
+        q: &Queue,
+        hero: Vec3,
+        t: f32,
+    ) -> bool {
         let Some((flux, blit)) = self.fluid_flux.as_mut().zip(self.flux_blit.as_mut()) else {
             self.queued_flux_events.clear();
-            return;
+            return false;
         };
         let dt = match self.last_flux_time {
             Some(prev) => (t - prev).clamp(0.0, 0.05),
@@ -1522,8 +1748,8 @@ impl Land {
         };
         self.last_flux_time = Some(t);
         let mut splash_cell: Option<(f32, f32)> = None;
-        for inv in &self.pool_inverses {
-            let local = inv.transform_point3(hero);
+        for i in 0..self.pools as usize {
+            let local = self.pool_inverses[i].transform_point3(hero);
             if local.x.abs() <= 1.05
                 && local.z.abs() <= 1.05
                 && local.y >= -2.4
@@ -1550,6 +1776,8 @@ impl Land {
                 ));
             }
         }
+
+        self.impulse_scratch.clear();
         if let Some((cx, cz)) = splash_cell
             && self.pending_splash_speed > 0.12
         {
@@ -1559,52 +1787,95 @@ impl Land {
             let radius_cells = 2.2 + 1.8 * s;
             let radial_velocity = 1.4 + 2.8 * s;
             let foam_boost = 0.22 + 0.45 * s;
-            flux.inject_impulse(
-                &self.device,
-                q,
-                GpuFluxImpulse::radial_splash(
-                    cx,
-                    cz,
-                    radius_cells,
-                    depth_delta,
-                    radial_velocity,
-                    foam_boost,
-                ),
-            );
+            self.impulse_scratch.push(GpuFluxImpulse::radial_splash(
+                cx,
+                cz,
+                radius_cells,
+                depth_delta,
+                radial_velocity,
+                foam_boost,
+            ));
         }
         let event_dt = dt.max(1.0 / 60.0);
         for event in self.queued_flux_events.drain(..) {
             match event {
                 QueuedFluxEvent::Impulse(impulse) => {
-                    flux.inject_impulse(&self.device, q, impulse);
+                    self.impulse_scratch.push(impulse);
                 }
                 QueuedFluxEvent::WaterfallPlunge {
                     source,
                     spillway,
                     discharge_m3_s,
                 } => {
-                    flux.inject_flood_surge(&self.device, q, &source, 0.0, event_dt);
-                    flux.inject_waterfall_spillway(
-                        &self.device,
-                        q,
-                        &spillway,
-                        discharge_m3_s,
-                        event_dt,
-                    );
+                    let surge_impulse = source.to_impulse(event_dt, FLUX_CELL_SIZE, 0.0);
+                    if surge_impulse.shape[3] > 0.0 || surge_impulse.motion[2] > 0.0 {
+                        self.impulse_scratch.push(surge_impulse);
+                    }
+                    if discharge_m3_s > 0.0 && event_dt > 0.0 {
+                        self.impulse_scratch.push(spillway.plunge_impulse(
+                            discharge_m3_s,
+                            event_dt,
+                            FLUX_CELL_SIZE,
+                            FLUX_GRAVITY,
+                        ));
+                    }
                 }
             }
         }
-        if let Some(forcing) = self.coastal_wave_forcing {
-            flux.apply_coastal_wave_forcing(&self.device, q, &forcing, t, event_dt);
+        if let Some(forcing) = self.coastal_wave_forcing
+            && event_dt > 0.0
+            && forcing.wave_height_m > 0.0
+        {
+            self.impulse_scratch.push(forcing.to_impulse(t, event_dt));
+        }
+
+        let mut encoded_any = false;
+        if !self.impulse_scratch.is_empty() {
+            encoded_any = true;
+            let mut chunks = self
+                .impulse_scratch
+                .chunks(MAX_BATCHED_FLUX_IMPULSES)
+                .peekable();
+            while let Some(chunk) = chunks.next() {
+                flux.encode_impulses(q, encoder, chunk);
+                if chunks.peek().is_some() {
+                    // Each `encode_impulses` writes `impulse_batch_buf`; submit before next write.
+                    let finished = std::mem::replace(
+                        encoder,
+                        self.device.create_command_encoder(&CommandEncoderDescriptor {
+                            label: Some("FluidFlux batch encoder"),
+                        }),
+                    );
+                    q.submit(Some(finished.finish()));
+                }
+            }
         }
         if dt > 0.0 {
+            encoded_any = true;
             let substeps = 2u32;
             let sub_dt = (dt * 0.5).clamp(0.002, 0.02);
-            flux.step_substeps(&self.device, q, sub_dt, substeps);
+            flux.upload_uniforms(q, sub_dt);
+            for _ in 0..substeps {
+                flux.encode_substep(encoder);
+            }
             blit.active_parity = (blit.active_parity + substeps as usize) & 1;
-            blit.dispatch(&self.device, q);
+            blit.encode(encoder);
         }
         self.pending_splash_speed *= 0.85;
+        encoded_any
+    }
+
+    fn flush_and_step_fluid_flux(&mut self, q: &Queue, hero: Vec3, t: f32) {
+        if self.fluid_flux.is_none() || self.flux_blit.is_none() {
+            self.queued_flux_events.clear();
+            return;
+        }
+        let mut encoder = self.device.create_command_encoder(&CommandEncoderDescriptor {
+            label: Some("FluidFlux frame encoder"),
+        });
+        if self.flush_and_step_fluid_flux_into(&mut encoder, q, hero, t) {
+            q.submit(Some(encoder.finish()));
+        }
     }
 }
 
@@ -2194,4 +2465,260 @@ fn hyper_land_fluid_flux_wake_plunge_and_shoaling_on_metal() {
     if let Some(err) = pollster::block_on(meniscus_guard.pop()) {
         panic!("Underwater meniscus band render failed Metal validation: {err}");
     }
+}
+
+#[cfg(test)]
+#[test]
+fn frustum_culling_dirty_uniform_and_pool_visibility_preserve_parity() {
+    let gpu = foreplay_render::WgpuRenderDevice::new_or_fallback();
+    let d = gpu
+        .device()
+        .expect("WgpuRenderDevice must expose a wgpu::Device on Apple Silicon");
+    let q = gpu
+        .queue()
+        .expect("WgpuRenderDevice must expose a wgpu::Queue");
+    let details = d.create_bind_group_layout(&BindGroupLayoutDescriptor {
+        label: Some("hyper_land_cull_test_details"),
+        entries: &[
+            BindGroupLayoutEntry {
+                binding: 0,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Texture {
+                    sample_type: TextureSampleType::Float { filterable: true },
+                    view_dimension: TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            BindGroupLayoutEntry {
+                binding: 1,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Texture {
+                    sample_type: TextureSampleType::Float { filterable: true },
+                    view_dimension: TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            BindGroupLayoutEntry {
+                binding: 2,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                count: None,
+            },
+        ],
+    });
+    let w = 253u32;
+    let h = 253u32;
+    let mut raw = Vec::with_capacity(64 + (w * h * 2) as usize);
+    raw.extend_from_slice(b"FPUE5LND");
+    for val in [0.0_f64, 0.0, 0.0, 100.0, 100.0, 12800.0] {
+        raw.extend_from_slice(&val.to_le_bytes());
+    }
+    raw.extend_from_slice(&w.to_le_bytes());
+    raw.extend_from_slice(&h.to_le_bytes());
+    for y in 0..h {
+        for x in 0..w {
+            let sample = 32768u16 + ((x + y) % 10) as u16;
+            raw.extend_from_slice(&sample.to_le_bytes());
+        }
+    }
+    let hf = Heightfield::parse(&raw).expect("synthetic 2x2 tile Heightfield must parse");
+    let pool_front = Mat4::from_scale_rotation_translation(
+        Vec3::new(8.0, 1.0, 8.0),
+        bevy_math::Quat::IDENTITY,
+        Vec3::new(40.0, 2.0, -40.0),
+    );
+    let pool_behind = Mat4::from_scale_rotation_translation(
+        Vec3::new(8.0, 1.0, 8.0),
+        bevy_math::Quat::IDENTITY,
+        Vec3::new(-40.0, 2.0, 200.0),
+    );
+    let mut land = Land::new(
+        d,
+        q,
+        TextureFormat::Rgba8UnormSrgb,
+        1,
+        Some(&hf),
+        Some((0.0, 1300.0)),
+        [pool_front, pool_behind].into_iter(),
+        &details,
+    )
+    .expect("Land::new with Heightfield and 2 pools must succeed");
+    assert_eq!(land.tile_bounds.len(), 4);
+    assert_eq!(land.visible_pool_mask, 0b11);
+    land.style(true);
+    let look_rh = |eye: Vec3, focus: Vec3, up_ref: Vec3| {
+        let back = (eye - focus).normalize();
+        let right = up_ref.cross(back).normalize();
+        let up = back.cross(right);
+        Mat4::from_cols(right.extend(0.), up.extend(0.), back.extend(0.), eye.extend(1.)).inverse()
+    };
+    let eye = Vec3::new(40.0, 12.0, 20.0);
+    let look_front = look_rh(eye, Vec3::new(40.0, 2.0, -40.0), Vec3::Y);
+    let clip_front =
+        bevy_math::proj::perspective(60.0_f32.to_radians(), 1.0, 0.065, 2250.0) * look_front;
+    land.frame[..16].copy_from_slice(&clip_front.to_cols_array());
+    land.frame[16..32].copy_from_slice(&clip_front.inverse().to_cols_array());
+    land.frame[32..36].copy_from_slice(&eye.extend(1.0).to_array());
+    land.upload_dirty_frame(q);
+    land.cull_and_schedule(clip_front, eye);
+    assert!(land.uniform_uploaded);
+    assert!(land.ocean_visible);
+    assert!(land.has_water());
+    assert_eq!(
+        land.visible_pool_mask, 0b01,
+        "only the front pool should survive frustum culling"
+    );
+    assert!(
+        !land.commands.is_empty(),
+        "visible terrain tiles must be scheduled"
+    );
+    for pair in land.commands.windows(2) {
+        assert!(pair[0].dist_sq <= pair[1].dist_sq);
+    }
+
+    // Re-running with identical camera/time should hit cached cull key cleanly and skip dirty upload.
+    let saved_cmds = land.commands.len();
+    land.upload_dirty_frame(q);
+    land.cull_and_schedule(clip_front, eye);
+    assert_eq!(land.commands.len(), saved_cmds);
+
+    // Exercise combined IFFT + batched FluidFlux encoding + single submit + draw paths on Metal.
+    let flux_guard = d.push_error_scope(ErrorFilter::Validation);
+    {
+        let mut encoder = d.create_command_encoder(&CommandEncoderDescriptor {
+            label: Some("combined_water_sim_test"),
+        });
+        if let Some(ifft) = &land.ifft_ocean {
+            ifft.encode_step(&mut encoder, q, 1.0, 1.0 / 60.0);
+        }
+        land.inject_player_wake([40.0, -40.0], 1.2, [2.0, 0.5], 1.5);
+        assert!(land.flush_and_step_fluid_flux_into(
+            &mut encoder,
+            q,
+            Vec3::new(40.0, 2.0, -40.0),
+            1.0,
+        ));
+        q.submit(Some(encoder.finish()));
+    }
+    let dummy_tex = d.create_texture(&TextureDescriptor {
+        label: Some("cull_test_details_tex"),
+        size: Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 2,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba8Unorm,
+        usage: TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let dummy_view = dummy_tex.create_view(&TextureViewDescriptor {
+        dimension: Some(TextureViewDimension::D2Array),
+        array_layer_count: Some(2),
+        ..Default::default()
+    });
+    let dummy_sampler = d.create_sampler(&SamplerDescriptor::default());
+    let details_bg = d.create_bind_group(&BindGroupDescriptor {
+        label: Some("cull_test_details_bg"),
+        layout: &details,
+        entries: &[
+            BindGroupEntry {
+                binding: 0,
+                resource: BindingResource::TextureView(&dummy_view),
+            },
+            BindGroupEntry {
+                binding: 1,
+                resource: BindingResource::TextureView(&dummy_view),
+            },
+            BindGroupEntry {
+                binding: 2,
+                resource: BindingResource::Sampler(&dummy_sampler),
+            },
+        ],
+    });
+    let color_view = d
+        .create_texture(&TextureDescriptor {
+            label: Some("cull_test_color"),
+            size: Extent3d {
+                width: 16,
+                height: 16,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8UnormSrgb,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+        .create_view(&Default::default());
+    let depth_view = d
+        .create_texture(&TextureDescriptor {
+            label: Some("cull_test_depth"),
+            size: Extent3d {
+                width: 16,
+                height: 16,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Depth32Float,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+        .create_view(&Default::default());
+    {
+        let mut encoder = d.create_command_encoder(&CommandEncoderDescriptor {
+            label: Some("cull_test_draw_combined"),
+        });
+        {
+            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                label: Some("cull_test_pass"),
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: &color_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: Operations {
+                        load: LoadOp::Clear(Color::BLACK),
+                        store: StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                    view: &depth_view,
+                    depth_ops: Some(Operations {
+                        load: LoadOp::Clear(1.0),
+                        store: StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            land.draw(&mut pass, &details_bg);
+        }
+        q.submit(Some(encoder.finish()));
+    }
+    let _ = d.poll(PollType::wait_indefinitely());
+    if let Some(err) = pollster::block_on(flux_guard.pop()) {
+        panic!("Combined water sim + culled draw failed Metal validation: {err}");
+    }
+
+    // Looking straight up at the sky above the terrain/water horizon culls tiles, ocean, and pools.
+    let eye_high = Vec3::new(40.0, 80.0, 20.0);
+    let look_sky = look_rh(eye_high, Vec3::new(40.0, 180.0, 20.0), Vec3::Z);
+    let clip_sky =
+        bevy_math::proj::perspective(45.0_f32.to_radians(), 1.0, 0.065, 2250.0) * look_sky;
+    land.frame[..16].copy_from_slice(&clip_sky.to_cols_array());
+    land.frame[16..32].copy_from_slice(&clip_sky.inverse().to_cols_array());
+    land.frame[32..36].copy_from_slice(&eye_high.extend(1.032).to_array());
+    land.upload_dirty_frame(q);
+    land.cull_and_schedule(clip_sky, eye_high);
+    assert!(land.commands.is_empty());
+    assert!(!land.ocean_visible);
+    assert_eq!(land.visible_pool_mask, 0);
+    assert!(!land.has_water());
 }

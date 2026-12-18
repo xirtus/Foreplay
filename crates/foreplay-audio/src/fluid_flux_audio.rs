@@ -11,8 +11,14 @@
 use std::path::{Path, PathBuf};
 
 use bevy_math::Vec3;
+use foreplay_core::causal_field::{
+    FIELD_CHUNK_X, FIELD_CHUNK_Y, FIELD_CHUNK_Z, FieldCellCoord, FieldChunk3D, ResponseCard,
+    ResponseEnv, ResponsePalette, WorldField, WorldFieldCell32,
+};
 
 use crate::codecs::{DecodedAudioAsset, decode_audio_bytes};
+use crate::modal_graph::AudioMaterialSurface;
+use crate::physical_metasound::{ModalResonatorBank, SurfaceMaterialModalPreset};
 use crate::spatial3d::{AttenuationModel, AudioListener3D, AudioStreamPlayer3D};
 use crate::timeline::SAMPLE_RATE;
 
@@ -116,12 +122,12 @@ impl FluidFluxAudioBank {
 
         for (idx, kind) in FluidFluxWavKind::ALL.iter().enumerate() {
             let path = dir.join(kind.filename());
-            if let Ok(bytes) = std::fs::read(&path) {
-                if let Ok(decoded) = decode_audio_bytes(&bytes, Some("wav")) {
-                    loaded_from_disk[idx] = true;
-                    clips.push(decoded.resample(sr));
-                    continue;
-                }
+            if let Ok(bytes) = std::fs::read(&path)
+                && let Ok(decoded) = decode_audio_bytes(&bytes, Some("wav"))
+            {
+                loaded_from_disk[idx] = true;
+                clips.push(decoded.resample(sr));
+                continue;
             }
             clips.push(synthesize_fallback_clip(*kind, sr));
         }
@@ -170,7 +176,7 @@ fn synthesize_fallback_clip(kind: FluidFluxWavKind, sample_rate: u32) -> Decoded
     };
     let n = ((sample_rate as f32) * duration_secs) as usize;
     let mut frames = Vec::with_capacity(n);
-    let mut seed: u64 = 0x9E37_79B9_7F4A_7C15 ^ ((kind as u64 + 1) * 0xBF58_476D_1CE4_E5B9);
+    let mut seed: u64 = 0x9E37_79B9_7F4A_7C15 ^ (kind as u64 + 1).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     let mut lp_l = 0.0_f32;
     let mut lp_r = 0.0_f32;
     let alpha = match kind {
@@ -219,6 +225,93 @@ pub struct FluidAudioCellSample {
     pub waterfall_factor: f32,
 }
 
+impl FluidAudioCellSample {
+    /// Construct a [`FluidAudioCellSample`] directly from a [`WorldFieldCell32`] at `world_pos`.
+    #[must_use]
+    pub fn from_causal_cell(world_pos: Vec3, cell: &WorldFieldCell32) -> Self {
+        let depth_m = cell.water_depth_m().max(0.0);
+        let [fx, fz] = cell.flow_xz();
+        let flow_speed_mps = if fx.is_finite() && fz.is_finite() {
+            (fx * fx + fz * fz).sqrt()
+        } else {
+            0.0
+        };
+        let liq = cell.liquid_fraction().clamp(0.0, 1.0);
+        let strain = cell.strain_or_damage().clamp(0.0, 100.0);
+        let foam_density = (liq * 0.45 + flow_speed_mps * 0.11 + strain * 0.04).clamp(0.0, 1.0);
+        let waterfall_factor =
+            ((flow_speed_mps - 4.0).max(0.0) * 0.16 + strain * 0.04).clamp(0.0, 1.0);
+        Self {
+            world_pos,
+            flow_speed_mps,
+            foam_density,
+            depth_m,
+            waterfall_factor,
+        }
+    }
+}
+
+struct GridAccumulator {
+    listener_pos: Vec3,
+    velocity_scale: f32,
+    close_radius: f32,
+    best_score: f32,
+    best_pos: Vec3,
+    best_speed: f32,
+    best_waterfall: f32,
+    close_energy: f32,
+    distant_energy: f32,
+    wet_count: f32,
+    sum_vel: f32,
+    sum_wf: f32,
+}
+
+impl GridAccumulator {
+    fn new(listener_pos: Vec3, velocity_scale: f32, close_radius: f32) -> Self {
+        Self {
+            listener_pos,
+            velocity_scale,
+            close_radius,
+            best_score: -1.0,
+            best_pos: listener_pos,
+            best_speed: 0.0,
+            best_waterfall: 0.0,
+            close_energy: 0.0,
+            distant_energy: 0.0,
+            wet_count: 0.0,
+            sum_vel: 0.0,
+            sum_wf: 0.0,
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, c: &FluidAudioCellSample) {
+        if c.depth_m <= 0.005 || !c.flow_speed_mps.is_finite() {
+            return;
+        }
+        self.wet_count += 1.0;
+        let dist = (c.world_pos - self.listener_pos).length();
+        let norm_vel = (c.flow_speed_mps * self.velocity_scale).clamp(0.0, 1.0);
+        let energy = (norm_vel + c.foam_density.clamp(0.0, 1.0) * 0.65).clamp(0.0, 1.5);
+        self.sum_vel += norm_vel;
+        self.sum_wf += c.waterfall_factor.clamp(0.0, 1.0);
+
+        if dist <= self.close_radius {
+            self.close_energy += energy;
+        } else {
+            self.distant_energy += energy;
+        }
+
+        let score = energy / (1.0 + dist * 0.08);
+        if score > self.best_score {
+            self.best_score = score;
+            self.best_pos = c.world_pos;
+            self.best_speed = norm_vel;
+            self.best_waterfall = c.waterfall_factor.clamp(0.0, 1.0);
+        }
+    }
+}
+
 /// One-shot splash voice inside [`FluidFluxSpatialAudio`].
 #[derive(Clone, Debug)]
 struct SplashVoice {
@@ -257,7 +350,8 @@ impl Default for FluidAudioConfig {
     }
 }
 
-/// Spatialized FluidFlux audio mixer driven by `10×10` grid readback + camera submersion.
+/// Spatialized FluidFlux audio mixer driven by `10×10` grid readback, live [`WorldField`]
+/// cells, [`ResponseCard`] splash excitation, and camera submersion.
 #[derive(Clone, Debug)]
 pub struct FluidFluxSpatialAudio {
     pub config: FluidAudioConfig,
@@ -276,6 +370,9 @@ pub struct FluidFluxSpatialAudio {
     splash_voices: [SplashVoice; 6],
     next_splash_idx: usize,
     next_splash_variant: usize,
+    causal_splash_bank: ModalResonatorBank,
+    causal_splash_player: AudioStreamPlayer3D,
+    causal_splash_gain: f32,
 }
 
 impl FluidFluxSpatialAudio {
@@ -302,6 +399,12 @@ impl FluidFluxSpatialAudio {
             }
         };
 
+        let mut causal_splash_player = AudioStreamPlayer3D::new();
+        causal_splash_player.unit_size = 3.5;
+        causal_splash_player.max_distance = 55.0;
+        causal_splash_player.attenuation_model = AttenuationModel::InverseDistance;
+        let sample_rate = bank.sample_rate as f32;
+
         Self {
             config,
             bank,
@@ -325,6 +428,12 @@ impl FluidFluxSpatialAudio {
             ],
             next_splash_idx: 0,
             next_splash_variant: 0,
+            causal_splash_bank: ModalResonatorBank::new(
+                sample_rate,
+                SurfaceMaterialModalPreset::CeramicTile,
+            ),
+            causal_splash_player,
+            causal_splash_gain: 0.0,
         }
     }
 
@@ -332,9 +441,15 @@ impl FluidFluxSpatialAudio {
     #[must_use]
     pub fn with_default_bank() -> Self {
         Self::new(
-            FluidFluxAudioBank::discover_default(SAMPLE_RATE as u32),
+            FluidFluxAudioBank::discover_default(SAMPLE_RATE),
             FluidAudioConfig::default(),
         )
+    }
+
+    /// Create a zero-WAV procedural [`FluidFluxSpatialAudio`] mixer (0 bytes of external `.wav`s).
+    #[must_use]
+    pub fn zero_wav(config: FluidAudioConfig) -> Self {
+        Self::new(FluidFluxAudioBank::procedural_fallback(SAMPLE_RATE), config)
     }
 
     /// Update listener pose and camera-to-water vertical distance (`< 0` = submerged).
@@ -357,72 +472,92 @@ impl FluidFluxSpatialAudio {
             return;
         }
 
-        let cell_count = (self.config.search_grid_divisions * self.config.search_grid_divisions).max(1) as f32;
         let close_radius = (self.config.search_grid_width_m * 0.25).max(1.0);
-
-        let mut best_score = -1.0_f32;
-        let mut best_pos = self.listener.position;
-        let mut best_speed = 0.0_f32;
-        let mut best_waterfall = 0.0_f32;
-        let mut close_energy = 0.0_f32;
-        let mut distant_energy = 0.0_f32;
-        let mut wet_count = 0.0_f32;
-        let mut sum_vel = 0.0_f32;
-        let mut sum_wf = 0.0_f32;
-
+        let mut acc = GridAccumulator::new(
+            self.listener.position,
+            self.config.velocity_scale,
+            close_radius,
+        );
         for c in cells {
-            if c.depth_m <= 0.005 || !c.flow_speed_mps.is_finite() {
-                continue;
-            }
-            wet_count += 1.0;
-            let dist = (c.world_pos - self.listener.position).length();
-            let norm_vel = (c.flow_speed_mps * self.config.velocity_scale).clamp(0.0, 1.0);
-            let energy = (norm_vel + c.foam_density.clamp(0.0, 1.0) * 0.65).clamp(0.0, 1.5);
-            sum_vel += norm_vel;
-            sum_wf += c.waterfall_factor.clamp(0.0, 1.0);
+            acc.push(c);
+        }
+        self.apply_grid_accumulator(&acc);
+    }
 
-            if dist <= close_radius {
-                close_energy += energy;
-            } else {
-                distant_energy += energy;
-            }
+    /// Sample live [`WorldField`] cells (`water_depth_m`, `flow_xz`, `liquid_fraction`,
+    /// `strain_or_damage`) within `search_radius_m` of the listener with **zero heap allocations**.
+    pub fn update_from_world_field(&mut self, field: &WorldField, search_radius_m: f32) {
+        let radius = search_radius_m.max(2.0);
+        let r_sq = radius * radius;
+        let close_radius = (self.config.search_grid_width_m * 0.25).max(1.0);
+        let mut acc = GridAccumulator::new(
+            self.listener.position,
+            self.config.velocity_scale,
+            close_radius,
+        );
 
-            let score = energy / (1.0 + dist * 0.08);
-            if score > best_score {
-                best_score = score;
-                best_pos = c.world_pos;
-                best_speed = norm_vel;
-                best_waterfall = c.waterfall_factor.clamp(0.0, 1.0);
+        for (&chunk_coord, chunk) in &field.chunks {
+            for (idx, cell) in chunk.cells.iter().enumerate() {
+                if !chunk.is_populated(idx) || cell.water_depth_m() <= 0.005 {
+                    continue;
+                }
+                let [lx, ly, lz] = FieldChunk3D::index_to_local(idx);
+                let coord = FieldCellCoord {
+                    x: chunk_coord.x * FIELD_CHUNK_X as i32 + lx as i32,
+                    y: chunk_coord.y * FIELD_CHUNK_Y as i32 + ly as i32,
+                    z: chunk_coord.z * FIELD_CHUNK_Z as i32 + lz as i32,
+                };
+                let world_pos = field.cell_center(coord);
+                if world_pos.distance_squared(self.listener.position) <= r_sq {
+                    let sample = FluidAudioCellSample::from_causal_cell(world_pos, cell);
+                    acc.push(&sample);
+                }
             }
         }
 
-        if wet_count <= 0.0 {
+        if let Some(lcell) = field.get_cell(field.world_to_cell(self.listener.position))
+            && lcell.water_depth_m() > 0.005
+        {
+            let cell_top_y =
+                field.cell_center(field.world_to_cell(self.listener.position)).y + lcell.water_depth_m();
+            self.surface_distance_m = self.listener.position.y - cell_top_y;
+        }
+
+        self.apply_grid_accumulator(&acc);
+    }
+
+    fn apply_grid_accumulator(&mut self, acc: &GridAccumulator) {
+        if acc.wet_count <= 0.0 {
             self.source_volume *= 1.0 - self.config.source_volume_change;
             self.ambient_volume *= 0.75;
             return;
         }
 
+        let cell_count =
+            (self.config.search_grid_divisions * self.config.search_grid_divisions).max(1) as f32;
+
         // Index == 0 peak source slewing (BP_FluxDataAudioComponent::UpdateSource)
-        let diff = (self.source_player.position - best_pos).length();
+        let diff = (self.source_player.position - acc.best_pos).length();
         if diff > self.config.teleport_snap_distance_m {
-            self.source_player.position = best_pos;
+            self.source_player.position = acc.best_pos;
         } else {
             let a = self.config.source_location_change.clamp(0.0, 1.0);
-            self.source_player.position = self.source_player.position.lerp(best_pos, a);
+            self.source_player.position = self.source_player.position.lerp(acc.best_pos, a);
         }
 
-        let target_vol = (best_speed * best_speed).clamp(0.0, 1.0);
+        let target_vol = (acc.best_speed * acc.best_speed).clamp(0.0, 1.0);
         let va = self.config.source_volume_change.clamp(0.0, 1.0);
         self.source_volume += (target_vol - self.source_volume) * va;
 
         // Ambient distant & close density accumulation
-        let close_samples = close_energy / cell_count;
-        let distant_samples = distant_energy / cell_count;
+        let close_samples = acc.close_energy / cell_count;
+        let distant_samples = acc.distant_energy / cell_count;
         self.ambient_volume = (20.0 * close_samples + 5.0 * distant_samples).clamp(0.0, 1.0);
-        let mean_vel = (sum_vel / wet_count).clamp(0.0, 1.0);
+        let mean_vel = (acc.sum_vel / acc.wet_count).clamp(0.0, 1.0);
         self.ambient_velocity += (mean_vel - self.ambient_velocity) * 0.25;
 
-        let mean_wf = ((sum_wf / wet_count) * 0.6 + best_waterfall * 0.4).clamp(0.0, 1.0);
+        let mean_wf =
+            ((acc.sum_wf / acc.wet_count) * 0.6 + acc.best_waterfall * 0.4).clamp(0.0, 1.0);
         self.waterfall_mix = mean_wf;
         self.river_mix = ((1.0 - mean_wf) * mean_vel).clamp(0.0, 1.0);
         self.ocean_mix = (1.0 - (self.waterfall_mix + self.river_mix).min(1.0)).max(0.0);
@@ -446,6 +581,74 @@ impl FluidFluxSpatialAudio {
         v.cursor = 0;
         v.gain = intensity.clamp(0.05, 1.5);
         v.player.position = world_pos;
+    }
+
+    /// Trigger a physically coupled splash excitation driven by a live [`WorldFieldCell32`]
+    /// (`water_depth_m`, `flow_xz`, `liquid_fraction`, `temperature_c`) and [`ResponseCard`],
+    /// combining spatialized splash audio with zero-WAV causal modal bubble/splash synthesis.
+    pub fn trigger_causal_splash(
+        &mut self,
+        world_pos: Vec3,
+        cell: &WorldFieldCell32,
+        card: &ResponseCard,
+        env: &ResponseEnv,
+        impact_speed_mps: f32,
+    ) {
+        let eval = card.evaluate(cell, env);
+        let depth_m = cell.water_depth_m().max(0.0);
+        let [fx, fz] = cell.flow_xz();
+        let flow_speed = if fx.is_finite() && fz.is_finite() {
+            (fx * fx + fz * fz).sqrt()
+        } else {
+            0.0
+        };
+        let liq = cell.liquid_fraction().clamp(0.0, 1.0);
+        if depth_m <= 0.002 && liq <= 0.08 {
+            return;
+        }
+
+        let depth_factor = (depth_m / 0.35 + liq * 0.35).clamp(0.15, 1.4);
+        let fluid_weight =
+            (eval.constitutive_weights[3] + 0.65 * eval.constitutive_weights[2]).clamp(0.15, 1.2);
+        let speed = impact_speed_mps.max(0.0);
+        let intensity = ((speed * 0.22 + flow_speed * 0.08) * depth_factor * fluid_weight)
+            .clamp(0.08, 1.5);
+
+        self.trigger_splash(world_pos, intensity);
+
+        let base_hz = (AudioMaterialSurface::WaterSplash.base_frequency_hz()
+            * (0.75 + 0.35 * eval.f0_scale)
+            / (1.0 + 0.35 * depth_m.min(2.0)))
+        .clamp(120.0, 1400.0);
+        let specs = AudioMaterialSurface::WaterSplash.modal_modes();
+        let strike_vel = (intensity / 1.5).clamp(0.1, 1.0);
+        self.causal_splash_bank.trigger_causal_impact(
+            base_hz,
+            &specs,
+            cell.compaction(),
+            cell.temperature_c(),
+            liq.max((depth_m * 1.5).clamp(0.0, 1.0)),
+            eval.wetness,
+            eval.q_damp,
+            0.30,
+            strike_vel,
+        );
+        self.causal_splash_player.position = world_pos;
+        self.causal_splash_gain = intensity * 0.85;
+    }
+
+    /// Convenience wrapper over [`Self::trigger_causal_splash`] resolving the cell's
+    /// [`ResponseCard`] from [`ResponsePalette`].
+    pub fn trigger_causal_splash_from_palette(
+        &mut self,
+        world_pos: Vec3,
+        cell: &WorldFieldCell32,
+        palette: &ResponsePalette,
+        env: &ResponseEnv,
+        impact_speed_mps: f32,
+    ) {
+        let card = palette.get(cell.response_palette_id());
+        self.trigger_causal_splash(world_pos, cell, card, env, impact_speed_mps);
     }
 
     /// Trigger the character swimming stroke cue (`Demo__Mannequin__Audio__SW_Slow.wav`).
@@ -550,6 +753,15 @@ impl FluidFluxSpatialAudio {
                 r += sf.right * v.gain;
             }
 
+            if !self.causal_splash_bank.is_silent(1e-6) {
+                let m = self.causal_splash_bank.process_sample();
+                let sf = self
+                    .causal_splash_player
+                    .process_spatial_frame(&self.listener, [m, m]);
+                l += sf.left * self.causal_splash_gain;
+                r += sf.right * self.causal_splash_gain;
+            }
+
             sample_out[0] = (l * master).tanh();
             sample_out[1] = (r * master).tanh();
         }
@@ -610,5 +822,80 @@ mod tests {
         mixer.set_listener(AudioListener3D::default(), -0.8);
         mixer.render_stereo(&mut pcm);
         assert!(pcm.iter().all(|f| f[0].is_finite() && f[1].is_finite()));
+    }
+
+    #[test]
+    fn causal_world_field_water_and_response_card_splash_zero_wav() {
+        use foreplay_core::causal_field::ResponseCardId;
+
+        let palette = ResponsePalette::curated_default();
+        let env = ResponseEnv::default();
+        let mut field = WorldField::new(2.0);
+
+        // Populate a flowing river channel to the right (+X) inside WorldField
+        for ix in 2..=6 {
+            for iz in -2..=2 {
+                let mut cell = WorldFieldCell32::with_card(ResponseCardId::SeaFoamWater, 14.0);
+                cell.set_water_depth_m(1.2);
+                cell.set_flow_xz(6.5, 1.2);
+                cell.set_strain_or_damage(4.0);
+                field.set_cell(FieldCellCoord { x: ix, y: 0, z: iz }, cell);
+            }
+        }
+
+        let mut mixer = FluidFluxSpatialAudio::zero_wav(FluidAudioConfig::default());
+        mixer.set_listener(
+            AudioListener3D {
+                position: Vec3::new(0.0, 2.0, 0.0),
+                ..AudioListener3D::default()
+            },
+            1.2,
+        );
+
+        for _ in 0..8 {
+            mixer.update_from_world_field(&field, 40.0);
+        }
+        assert!(
+            mixer.source_player.position.x > 4.0,
+            "WorldField flow source should track +X river: {:?}",
+            mixer.source_player.position
+        );
+        assert!(mixer.source_volume > 0.25);
+        assert!(mixer.ambient_volume > 0.1);
+        assert!(mixer.river_mix > 0.1);
+
+        // Trigger ResponseCard-coupled splash on water and slush cells
+        let water_cell = *field
+            .get_cell(FieldCellCoord { x: 3, y: 0, z: 0 })
+            .unwrap();
+        mixer.trigger_causal_splash_from_palette(
+            Vec3::new(4.0, 1.0, 0.0),
+            &water_cell,
+            &palette,
+            &env,
+            7.5,
+        );
+
+        let mut slush_cell = WorldFieldCell32::with_card(ResponseCardId::WetSlush, 1.5);
+        slush_cell.set_water_depth_m(0.08);
+        slush_cell.set_flow_xz(0.8, 0.2);
+        mixer.trigger_causal_splash_from_palette(
+            Vec3::new(-2.0, 0.5, -1.0),
+            &slush_cell,
+            &palette,
+            &env,
+            4.0,
+        );
+
+        let mut pcm = vec![[0.0_f32; 2]; 2048];
+        mixer.render_stereo(&mut pcm);
+        let max_abs = pcm.iter().flat_map(|f| f.iter()).fold(0.0_f32, |m, &x| {
+            assert!(x.is_finite() && (-1.0..=1.0).contains(&x));
+            m.max(x.abs())
+        });
+        assert!(
+            max_abs > 1e-3,
+            "zero-WAV causal FluidFlux mixer must render audible splash + river PCM: {max_abs}"
+        );
     }
 }

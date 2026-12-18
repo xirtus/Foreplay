@@ -1,16 +1,23 @@
+pub mod arbor_nanite_gpu;
 pub mod atmosphere;
 pub mod benchmark;
 pub mod bobbin_jit;
 pub mod canvas2d;
+pub mod canvas2d_gpu;
 pub mod celestial;
 pub mod cine_postprocess;
+pub mod clustered_decals;
+pub mod clustered_lighting;
 pub mod console_magic;
+pub mod continuum;
 pub mod continuum_vfx;
 pub mod cwbvh_batch_ray;
 pub mod destructible_meshlet;
+pub mod fabric_optics;
 pub mod fluid_flip_gpu;
 pub mod fluid_flux_exact_gpu;
 pub mod fluid_flux_gpu;
+pub mod fluid_houdini_upgrade;
 pub mod fluid_particles_gpu;
 pub mod fluid_ssfr_gpu;
 pub mod fluid_surface;
@@ -18,37 +25,67 @@ pub mod flux_swarm;
 pub mod frame_pipeline_1000fps;
 pub mod gaussian_causal_splats;
 pub mod gen2_moonshots;
+pub mod gi_probes;
 pub mod gpu_foliage_cull;
 pub mod gpu_gi_compute;
+pub mod gpu_grass_compute;
+pub mod gpu_particles_advanced;
 pub mod gpu_pathtracer;
+pub mod gpu_scratch;
 pub mod gpu_visbuf_3dgs_sr;
 pub mod hybrid_rt_gi;
 pub mod hybrid_visbuf_sdf;
 pub mod ifft_ocean;
 pub mod late_frame_warp;
+pub mod lightmapper_bake;
 pub mod lumen_vsm_hair_volumes;
 pub mod lumen_zero;
 pub mod megalights_substrate;
 #[cfg(test)]
 mod material_test;
 pub mod meshlet;
+pub mod multimesh_indirect;
+pub mod nanite_bvh_tile;
+pub mod nanite_breakthroughs;
+pub mod nanite_cluster_codec;
 pub mod nanite_cluster_gpu;
+pub mod nanite_compressed_visbuf;
+pub mod nanite_dag_heuristics;
+pub mod nanite_frame_graph;
+pub mod nanite_skinned_fastpath;
+pub mod nanite_sw_raster;
 pub mod nanite_virtual_stream;
+pub mod nanite_vsm_sparse_sdf;
+pub mod neural_cloth_gpu;
 pub mod neural_microframe;
 pub mod neural_wavelet_gi;
 pub mod noir_atmosphere;
 pub mod ntc;
+pub mod occlusion_cull;
 pub mod pbr_gi;
 pub mod pbr_material_atlas;
 pub mod perceptual;
+pub mod persona_crowd_anim_gpu;
+pub mod persona_frame_graph;
+pub mod persona_gpu;
+pub mod persona_hair_gpu;
+pub mod persona_skin_eye_gpu;
 pub mod pipeline;
+pub mod pipeline_cache;
+pub mod rays_house;
+pub mod screen_space_gi;
 pub mod sexos_gpu;
 pub mod shader;
+pub mod subsurface_taa;
 pub mod temple_dispatch;
 pub mod temple_gpu;
+pub mod tessera;
 pub mod textures;
+pub mod unified_pipeline;
+pub mod vellum_gpu;
 pub mod velo_cluster;
 pub mod visbuf_pipeline;
+pub mod volumetric_fog;
 pub mod vram_lean;
 pub mod water;
 pub mod wavefront_restir;
@@ -58,8 +95,10 @@ pub mod zero_copy_viewport;
 
 pub use benchmark::{run_10k_entity_render_benchmark, DrawCommand, RenderBenchmarkReceipt};
 pub use bobbin_jit::{
-    fnv1a_64, fold_wgsl_template, BobbinLiveSpecializer, Fnv1aBuildHasher, Fnv1aHasher,
-    ShaderSpecializationKey, SpecializedKernel, BOBBIN_SM86_ARCH, BOBBIN_SM86_MAGIC,
+    fnv1a_64, fold_wgsl_template, partial_evaluate_wgsl, BobbinLiveSpecializer,
+    BobbinMaterialKernelKind, Fnv1aBuildHasher, Fnv1aHasher, FutamuraMicroKernel,
+    FutamuraSpecializationKey, FutamuraTierFlags, ShaderSpecializationKey, SpecializedKernel,
+    BOBBIN_FUTAMURA_TEMPLATE_WGSL, BOBBIN_SM86_ARCH, BOBBIN_SM86_MAGIC,
 };
 pub use destructible_meshlet::{
     brick_mesh_id, triangles_from_indexed_mesh, DestructibleBrickInput, DestructibleWorldMutator,
@@ -75,6 +114,12 @@ pub use canvas2d::{
     CanvasBatch2D, CanvasBoneWeight2D, CanvasItem, CanvasItemBatcher2D, CanvasItemKind,
     CanvasModulate, CanvasPolygon2D, CanvasVertex2D, DirectionalLight2D, LightOccluder2D,
     OccluderCullMode, PointLight2D, Rect2D, SdfLightField2D,
+};
+pub use canvas2d_gpu::{
+    compute_exact_sdf_cpu, Canvas2DGpuConfig, Canvas2DGpuInput, Canvas2DGpuOutput,
+    Canvas2DGpuRenderer, Canvas2DSurfaceTexture, CanvasGroup2D, CanvasGroupBlendMode,
+    CANVAS2D_GEOMETRY_WGSL, CANVAS2D_GROUP_COMPOSITE_WGSL, CANVAS2D_JFA_SDF_WGSL,
+    CANVAS2D_LIGHT_RESOLVE_WGSL,
 };
 pub use celestial::{
     evaluate_sky_direction_color, evaluate_sky_palette, kelvin_to_linear_rgb, mie_phase_hg,
@@ -128,6 +173,9 @@ pub use gpu_gi_compute::{
 pub use gpu_pathtracer::{
     GpuBvhNode, GpuComputePathTracer, GpuPathCamera, GpuPathScene, GpuPathTraceOutput,
     GpuPathTriangle,
+};
+pub use gpu_scratch::{
+    ComputeBinding, ComputeEncoderHelper, GpuAllocMetrics, GpuBufferPool, GpuBufferSlot,
 };
 pub use gpu_visbuf_3dgs_sr::{
     build_visbuf_meshlets, composite_3dgs_over_visbuffer, composite_3dgs_over_visbuffer_gpu,
@@ -187,8 +235,45 @@ pub use pbr_material_atlas::{
     PBR_ATLAS_LAYER_COUNT,
 };
 pub use perceptual::{compute_psnr_rgba8, compute_ssim_rgba8};
+pub use persona_crowd_anim_gpu::{
+    validate_wgsl_on_device, CrowdAnimDispatchUniforms, CrowdAnimStepDesc, CrowdNpcStateGpu,
+    PersonaCrowdAnimGpuPipeline, CROWD_PGA_WORKGROUP_SIZE, PERSONA_CROWD_PGA_COMPUTE_WGSL,
+};
+pub use persona_frame_graph::{
+    PersonaFrameGraphConfig, PersonaFrameGraphPipeline, PersonaFrameGraphTelemetry,
+};
+pub use persona_gpu::{
+    PersonaCharacterSubmesh, PersonaDeformUniforms, PersonaGpuFrameDispatch, PersonaLineupEntry,
+    PersonaHairCardQuadGpu, PersonaHairUniforms, PersonaLodBudget, PersonaMeshInput,
+    PersonaSkinFrameUniforms, PersonaSkinningMode, PERSONA_DEFORM_COMPUTE_WGSL,
+    PERSONA_HAIR_CARD_WGSL, PERSONA_MESH_SSS_WGSL, PERSONA_SKIN_SSS_WGSL,
+};
+pub use persona_hair_gpu::{
+    HairCurveCwbvh8Upload, HairCurveSegGpu, HairParticleGpu, HairStrandMetaGpu,
+    HairVoxelPressureGpu, HairXpbdGpuUpload, HairXpbdSimUniformsGpu, HeroStrandSegmentGpu,
+    HeroStrandUniformsGpu, MarschnerHairUniformsGpu, PersonaHairGpuPipeline,
+    PersonaHeroStrandPass, PERSONA_HAIR_FTL_XPBD_WGSL, PERSONA_HAIR_MARSCHNER_WGSL,
+    PERSONA_HAIR_STRAND_3D_WGSL, evaluate_energy_conserving_marschner_dual_scatter,
+};
+pub use persona_skin_eye_gpu::{
+    eval_chebyshev_deg4_clenshaw, pack_tight_garment_contact_u32,
+    unpack_tight_garment_contact_u32, ChebyshevKanFasciaModel, PersonaEyeGpuPass,
+    PersonaEyeUniforms, PersonaEyeVertexGpu, PersonaEyeVertexLayout, PersonaFasciaVertexInGpu,
+    PersonaFasciaVertexOutGpu, PersonaKanFasciaUniforms, PersonaSkinMicroUniforms,
+    TightGarmentContactVertex, CORNEA_IOR, KAN_FASCIA_CHEBYSHEV_DEGREE,
+    KAN_FASCIA_CHEBYSHEV_TERMS, KAN_FASCIA_HIDDEN_DIM, KAN_FASCIA_INPUT_DIM,
+    KAN_FASCIA_OUTPUT_DIM, KAN_FASCIA_WEIGHT_BYTES, KAN_FASCIA_WEIGHT_SCALARS,
+    ML_DEFORMER_BASELINE_BYTES, PERSONA_EYE_WGSL, PERSONA_KAN_FASCIA_WGSL,
+    PERSONA_SKIN_MICRO_WGSL, TEAR_FILM_IOR,
+};
 pub use pipeline::{cull_aabbs_frustum, EmissionShape, Frustum, GpuParticles3DSim, Particle3D, Plane, ViewportDebugDraw};
 pub use shader::{compile_gdshader_to_wgsl, ShaderCompileError, ShaderType, ShaderUniform, UniformHint, UniformType, VisualShaderGraph, VisualShaderNode};
+pub use tessera::{
+    DecodedDgfBlock, DgfBlock128, DgfBlockPool, DielectricBoundaryResult, DielectricMedium,
+    NestedDielectricStack, TesseraClusterPipeline, TesseraFramePlan, TesseraWorkGraphOutput,
+    TesseraWorkGraphStage, DGF128_DEFAULT_GRID_EXP, DGF128_MAX_TRIS, DGF128_MAX_VERTS,
+    DGF128_VISBUF_DECODE_WGSL, MAX_DIELECTRIC_DEPTH, TESSERA_NESTED_DIELECTRIC_RESOLVE_WGSL,
+};
 pub use textures::{DecodedTexture, GpuTexture, MipFilter, TextureAssetLoader, TextureError};
 pub use velo_cluster::{
     VeloClusterBucketCapacities, VeloClusterConfig, VeloClusterEngine, VeloClusterFramePlan,
@@ -221,9 +306,39 @@ pub use weather_surface::{
     DeformableSurfaceField, SurfaceCouplingSample, SurfaceMaterialType, WeatherCondition,
     MAX_PUDDLE_DEPTH_M, MAX_RUT_DEPTH_M, MAX_SNOW_DEPTH_M,
 };
+pub use clustered_lighting::{
+    apply_exposure_and_tonemap_cpu, bin_lights_cpu, build_clustered_lights_and_shadow_plan,
+    compute_cluster_aabbs_cpu, compute_csm_cascades, compute_pssm_splits,
+    compute_single_cluster_aabb, compute_temporal_shadow_jitter, evaluate_light_attenuation,
+    f16_bits_to_f32, f32_to_f16_bits, halton_sequence, linear_to_srgb_channel,
+    octahedral_decode, octahedral_encode, sphere_intersects_aabb, spot_cone_intersects_aabb,
+    vogel_disk_sample, ClusterAabb, ClusterGridConfig, ClusteredLight3D, CpuClusterBinResult,
+    GpuClusterUniforms, GpuClusteredLight, GpuCsmCascade, GpuShadowEntry, GpuTonemapUniforms,
+    HdrExposureConfig, ShadowAtlasPlan, ShadowConfig, ShadowRenderJob, ShadowStabilizationMode,
+    TonemapOperator, CLUSTER_BINNING_COMPUTE_WGSL, CSM_CASCADE_COUNT, DEFAULT_CLUSTER_GRID_X,
+    DEFAULT_CLUSTER_GRID_Y, DEFAULT_CLUSTER_GRID_Z, DEFAULT_MAX_LIGHTS_PER_CLUSTER,
+    DEFAULT_SHADOW_MAP_RESOLUTION, MAX_CLUSTERED_LIGHTS, MAX_OMNI_SHADOW_CASTERS,
+    MAX_SPOT_SHADOW_CASTERS, TONEMAP_RESOLVE_WGSL,
+};
+pub use gi_probes::{
+    cube_face_uv_to_dir, dir_to_cube_face_uv, env_brdf_approx, evaluate_reflection_probes_cpu,
+    GiEnvironment, GpuGiUniforms, GpuIrradianceProbe, GpuLightmapSh9Probe, GpuReflectionProbe,
+    GpuSdfGiCascade, LightmapShVolume, PmremCubemap, ReflectionProbe, SdfClipmapCascade,
+    SdfClipmapConfig, SdfClipmapGi, SdfScenePrimitive, Sh9Coefficients, SkyEnvironmentDesc,
+    DEFAULT_PMREM_MIP_COUNT, DEFAULT_PMREM_RESOLUTION, MAX_REFLECTION_PROBES,
+    SDF_CLIPMAP_GI_UPDATE_WGSL, SDF_GI_MAX_CASCADES,
+};
+pub use unified_pipeline::{
+    compile_gdshader_for_wgpu_material, compile_gdshader_for_wgpu_material_with_options,
+    CompiledWgpuMaterialPipeline, GdShaderDrawItem3D, GdShaderMaterialParams, GdShaderSceneLight,
+    GdShaderSpatialSceneUniforms, GdShaderUniformValue, GdShaderVertex3D, UnifiedDrawExtras,
+    UnifiedMultiMeshDraw, UnifiedPipelineConfig, UnifiedReadbackMode, UnifiedRenderFrameInput,
+    UnifiedRenderFrameOutput, UnifiedSceneRenderer,
+};
 pub use wgpu_backend::{
-    ComputeParticle3D, HardwareBonePalette, HardwareDrawItem3D, HardwareFrameOutput,
-    HardwareLight3D, HardwareLightType, HardwareVertex3D, RenderHardwareError, WgpuFrameTelemetry,
+    ComputeParticle3D, HardwareBonePalette, HardwareCapabilities, HardwareDrawItem3D,
+    HardwareFrameOutput, HardwareHdrFrameOutput, HardwareLight3D, HardwareLightType,
+    HardwareSceneConfig, HardwareTier, HardwareVertex3D, RenderHardwareError, WgpuFrameTelemetry,
     WgpuRenderDevice,
 };
 pub use zero_copy_viewport::{SurfaceError, SurfaceSwapchainPresenter, ZeroCopyViewportBridge};

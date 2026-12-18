@@ -1581,16 +1581,136 @@ fn finalize_baked_meshlet(
 }
 
 // ============================================================================
-// 8x8 Octahedral Albedo + Normal + Depth Impostor Baker
+// 8x8 Octahedral Albedo + Normal + Depth + Roughness/Translucency Impostor Baker
 // ============================================================================
 
+/// Canonical Y-up axis enforced by the Foreplay 3-sample octahedral impostor ABI.
+pub const OCTAHEDRAL_ABI_UP_AXIS: [f32; 3] = [0.0, 1.0, 0.0];
+
+/// Canonical sample count for triangular barycentric octahedral blending.
+pub const OCTAHEDRAL_ABI_SAMPLE_COUNT: usize = 3;
+
+/// Alpha-masked RGBA8 texture used for foliage leaf/needle cards during impostor baking.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlphaMaskedCardTexture {
+    pub width: u32,
+    pub height: u32,
+    /// Packed RGBA8 texels (`width * height * 4`).
+    pub rgba8: Vec<u8>,
+}
+
+impl AlphaMaskedCardTexture {
+    /// Samples nearest texel at wrapped/clamped UV in `[0, 1]^2`.
+    #[must_use]
+    pub fn sample(&self, uv: [f32; 2]) -> [u8; 4] {
+        if self.width == 0
+            || self.height == 0
+            || self.rgba8.len() < (self.width * self.height * 4) as usize
+        {
+            return [255, 255, 255, 255];
+        }
+        let u = uv[0].rem_euclid(1.0);
+        let v = uv[1].rem_euclid(1.0);
+        let px = ((u * self.width as f32).floor() as u32).min(self.width - 1);
+        let py = ((v * self.height as f32).floor() as u32).min(self.height - 1);
+        let idx = ((py * self.width + px) * 4) as usize;
+        [
+            self.rgba8[idx],
+            self.rgba8[idx + 1],
+            self.rgba8[idx + 2],
+            self.rgba8[idx + 3],
+        ]
+    }
+}
+
+/// Explicit botanical surface bundle carrying geometry, per-vertex color/roughness/translucency,
+/// and alpha-masked leaf/needle card textures without forcing flat palette lookups or strided tris.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BotanicalSurfaceInput {
+    pub mesh: QemIndexedMesh,
+    pub vertex_colors_rgba: Vec<[u8; 4]>,
+    pub vertex_roughness: Vec<f32>,
+    pub vertex_translucency: Vec<f32>,
+    pub leaf_card_textures: BTreeMap<u16, AlphaMaskedCardTexture>,
+    pub alpha_mask_cutoff: f32,
+}
+
+/// Cooked multi-LOD and `<= 64v / <= 124t` meshlet bundle emitted by [`BotanicalSurfaceInput::to_lod_chain_and_meshlets`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct BotanicalSurfaceCooked {
+    pub indexed_mesh: QemIndexedMesh,
+    pub lod_chain: QemLodChain,
+    pub lod0_meshlets: Vec<BakedMeshletCluster>,
+}
+
+impl BotanicalSurfaceInput {
+    /// Converts this botanical surface into a [`QemIndexedMesh`], progressive [`QemLodChain`],
+    /// and hardware-bounded `<= 64v / <= 124t` [`BakedMeshletCluster`]s (never striding trees
+    /// down to 64 triangles).
+    #[must_use]
+    pub fn to_lod_chain_and_meshlets(
+        &self,
+        ratios: &[f32],
+        qem_config: &QemSimplifierConfig,
+    ) -> BotanicalSurfaceCooked {
+        let indexed_mesh = self.mesh.clone();
+        let lod_chain = build_qem_lod_chain(&indexed_mesh, ratios, qem_config);
+        let lod0_meshlets = lod_chain
+            .levels
+            .first()
+            .map(|l| l.meshlets.clone())
+            .unwrap_or_else(|| cluster_mesh_to_meshlets(&indexed_mesh));
+        BotanicalSurfaceCooked {
+            indexed_mesh,
+            lod_chain,
+            lod0_meshlets,
+        }
+    }
+
+    /// Builds an [`OctahedralBakeConfig`] populated with this surface's per-vertex colors,
+    /// roughness, translucency, and alpha-masked leaf/needle card textures.
+    #[must_use]
+    pub fn to_octahedral_bake_config(
+        &self,
+        grid_dim: u32,
+        tile_res: u32,
+        projection_mode: OctahedralProjectionMode,
+    ) -> OctahedralBakeConfig {
+        OctahedralBakeConfig {
+            grid_dim,
+            tile_res,
+            projection_mode,
+            material_palette: OctahedralBakeConfig::default().material_palette,
+            per_vertex_colors: self.vertex_colors_rgba.clone(),
+            per_vertex_roughness: self.vertex_roughness.clone(),
+            per_vertex_translucency: self.vertex_translucency.clone(),
+            alpha_mask_cutoff: self.alpha_mask_cutoff,
+            leaf_card_textures: self.leaf_card_textures.clone(),
+            default_roughness: 0.78,
+            default_translucency: 0.0,
+        }
+    }
+}
+
 /// Projection domain for octahedral impostor atlases.
+///
+/// Enforces the canonical **Y-up** (`[0, 1, 0]`) 3-sample octahedral ABI:
+/// - `FullSphere`: Cigolle et al. (2014) octahedron, `+Y` pole maps to `[0.5, 0.5]`.
+/// - `UpperHemisphere`: Brucks 45°-rotated hemi-octahedron for $y \ge 0$, `+Y` pole maps to `[0.5, 0.5]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum OctahedralProjectionMode {
     /// Bijective full-sphere mapping covering all directions $S^2$ (Cigolle et al., 2014).
     FullSphere,
     /// Upper-hemisphere mapping covering $y \ge 0$ (Brucks hemi-octahedron for props/trees/buildings).
     UpperHemisphere,
+}
+
+fn default_alpha_mask_cutoff() -> f32 {
+    0.5
+}
+
+fn default_roughness_val() -> f32 {
+    0.78
 }
 
 /// Configuration for [`bake_octahedral_impostor_sheet`].
@@ -1604,6 +1724,27 @@ pub struct OctahedralBakeConfig {
     pub projection_mode: OctahedralProjectionMode,
     /// Optional RGBA8 albedo palette indexed by `material_slot`.
     pub material_palette: Vec<[u8; 4]>,
+    /// Optional per-vertex RGBA8 colors (`len() == mesh.positions.len()`), interpolated via barycentrics.
+    #[serde(default)]
+    pub per_vertex_colors: Vec<[u8; 4]>,
+    /// Optional per-vertex surface roughness in `[0, 1]`.
+    #[serde(default)]
+    pub per_vertex_roughness: Vec<f32>,
+    /// Optional per-vertex backlit translucency in `[0, 1]`.
+    #[serde(default)]
+    pub per_vertex_translucency: Vec<f32>,
+    /// Alpha-mask cutout threshold in `[0, 1]` for leaf/needle card textures (default `0.5`).
+    #[serde(default = "default_alpha_mask_cutoff")]
+    pub alpha_mask_cutoff: f32,
+    /// Optional alpha-masked RGBA8 leaf/needle card textures keyed by `material_slot`.
+    #[serde(default)]
+    pub leaf_card_textures: BTreeMap<u16, AlphaMaskedCardTexture>,
+    /// Fallback roughness when `per_vertex_roughness` is empty.
+    #[serde(default = "default_roughness_val")]
+    pub default_roughness: f32,
+    /// Fallback translucency when `per_vertex_translucency` is empty.
+    #[serde(default)]
+    pub default_translucency: f32,
 }
 
 impl Default for OctahedralBakeConfig {
@@ -1618,6 +1759,13 @@ impl Default for OctahedralBakeConfig {
                 [140, 148, 162, 255],
                 [196, 98, 78, 255],
             ],
+            per_vertex_colors: Vec::new(),
+            per_vertex_roughness: Vec::new(),
+            per_vertex_translucency: Vec::new(),
+            alpha_mask_cutoff: 0.5,
+            leaf_card_textures: BTreeMap::new(),
+            default_roughness: 0.78,
+            default_translucency: 0.0,
         }
     }
 }
@@ -1644,9 +1792,14 @@ pub struct ImpostorTexelSample {
     pub world_normal: Vec3,
     /// Normalized orthographic ray depth in `[0.0, 1.0]` (`1.0` on miss).
     pub depth_normalized: f32,
+    /// Surface roughness in `[0.0, 1.0]`.
+    pub roughness: f32,
+    /// Backlit foliage translucency in `[0.0, 1.0]`.
+    pub translucency: f32,
 }
 
-/// Baked octahedral impostor G-buffer sheet (albedo RGBA, world normal XYZ, normalized depth).
+/// Baked octahedral impostor G-buffer sheet (albedo RGBA, world normal XYZ, normalized depth,
+/// roughness, and translucency) using the canonical Y-up 3-sample octahedral ABI.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BakedOctahedralImpostorSheet {
     /// Number of octahedral tiles per axis (`grid_dim × grid_dim`).
@@ -1673,6 +1826,10 @@ pub struct BakedOctahedralImpostorSheet {
     pub world_normals: Vec<[f32; 3]>,
     /// Normalized ray depths (`atlas_width * atlas_height`).
     pub depth_normalized: Vec<f32>,
+    /// Surface roughness (`atlas_width * atlas_height`).
+    pub roughness: Vec<f32>,
+    /// Backlit translucency (`atlas_width * atlas_height`).
+    pub translucency: Vec<f32>,
     /// Count of opaque hit texels in each tile (`grid_dim * grid_dim`).
     pub occupied_texels_per_tile: Vec<u32>,
 }
@@ -1815,6 +1972,8 @@ impl BakedOctahedralImpostorSheet {
         let gy = ty * self.tile_res + py;
         let idx = (gy * self.atlas_width + gx) as usize;
 
+        let texel_count = (self.atlas_width * self.atlas_height) as usize;
+        let _ = texel_count;
         ImpostorTexelSample {
             albedo_rgba: self.albedo_rgba.get(idx).copied().unwrap_or([0, 0, 0, 0]),
             world_normal: Vec3::from_array(
@@ -1824,16 +1983,21 @@ impl BakedOctahedralImpostorSheet {
                     .unwrap_or([0.0, 0.0, 0.0]),
             ),
             depth_normalized: self.depth_normalized.get(idx).copied().unwrap_or(1.0),
+            roughness: self.roughness.get(idx).copied().unwrap_or(0.78),
+            translucency: self.translucency.get(idx).copied().unwrap_or(0.0),
         }
     }
 
-    /// Blends albedo, world normal, and normalized depth across the 3 octahedral neighbor views.
+    /// Blends albedo, world normal, normalized depth, roughness, and translucency across the
+    /// 3 canonical Y-up octahedral neighbor views.
     #[must_use]
     pub fn sample_blended_texel(&self, view_dir: Vec3, billboard_uv: [f32; 2]) -> ImpostorTexelSample {
         let tri = self.sample_impostor_triplanar_octahedral(view_dir);
         let mut rgba = [0.0f32; 4];
         let mut n_acc = Vec3::ZERO;
         let mut d_acc = 0.0f32;
+        let mut r_acc = 0.0f32;
+        let mut t_acc = 0.0f32;
         let mut hit_w = 0.0f32;
 
         for i in 0..3 {
@@ -1848,6 +2012,8 @@ impl BakedOctahedralImpostorSheet {
             if s.albedo_rgba[3] > 0 {
                 n_acc += s.world_normal * w;
                 d_acc += s.depth_normalized * w;
+                r_acc += s.roughness * w;
+                t_acc += s.translucency * w;
                 hit_w += w;
             }
         }
@@ -1858,6 +2024,8 @@ impl BakedOctahedralImpostorSheet {
             Vec3::ZERO
         };
         let depth_normalized = if hit_w > 1e-5 { d_acc / hit_w } else { 1.0 };
+        let roughness = if hit_w > 1e-5 { r_acc / hit_w } else { 0.78 };
+        let translucency = if hit_w > 1e-5 { t_acc / hit_w } else { 0.0 };
 
         ImpostorTexelSample {
             albedo_rgba: [
@@ -1868,7 +2036,49 @@ impl BakedOctahedralImpostorSheet {
             ],
             world_normal,
             depth_normalized,
+            roughness,
+            translucency,
         }
+    }
+
+    /// Enforces the canonical Y-up 3-sample octahedral ABI invariants (`FullSphere` & `UpperHemisphere`).
+    pub fn verify_canonical_octahedral_abi(&self) -> Result<(), String> {
+        if self.grid_dim < 2 || self.tile_res < 4 {
+            return Err(format!(
+                "invalid octahedral grid/tile dimensions: {}x{}",
+                self.grid_dim, self.tile_res
+            ));
+        }
+        let expected_len = (self.atlas_width * self.atlas_height) as usize;
+        if self.albedo_rgba.len() != expected_len
+            || self.world_normals.len() != expected_len
+            || self.depth_normalized.len() != expected_len
+            || self.roughness.len() != expected_len
+            || self.translucency.len() != expected_len
+        {
+            return Err("octahedral G-buffer channel lengths do not match atlas_width * atlas_height".into());
+        }
+
+        // Canonical Y-up pole must map to center [0.5, 0.5] in both FullSphere and UpperHemisphere.
+        let y_up = Vec3::from_array(OCTAHEDRAL_ABI_UP_AXIS);
+        let uv_pole = Self::encode_octahedral_uv(y_up, self.projection_mode);
+        if (uv_pole[0] - 0.5).abs() > 1e-5 || (uv_pole[1] - 0.5).abs() > 1e-5 {
+            return Err(format!("Y-up pole ABI violation: got {uv_pole:?}, expected [0.5, 0.5]"));
+        }
+        let decoded = Self::decode_octahedral_uv(uv_pole, self.projection_mode);
+        if decoded.dot(y_up) < 0.999 {
+            return Err(format!("Y-up decode ABI violation: got {decoded:?}"));
+        }
+
+        let probe = self.sample_impostor_triplanar_octahedral(Vec3::new(0.3, 0.8, -0.5));
+        if probe.tiles.len() != OCTAHEDRAL_ABI_SAMPLE_COUNT {
+            return Err("octahedral sample count mismatch".into());
+        }
+        let w_sum: f32 = probe.weights.iter().sum();
+        if (w_sum - 1.0).abs() > 1e-4 {
+            return Err(format!("3-sample barycentric weights do not sum to 1.0: {w_sum}"));
+        }
+        Ok(())
     }
 
     /// Triangle reduction ratio (`source_triangle_count / 2`).
@@ -1879,7 +2089,10 @@ impl BakedOctahedralImpostorSheet {
 }
 
 /// Bakes a compact `grid_dim × grid_dim` octahedral impostor G-buffer atlas
-/// (`albedo_rgba`, `world_normals`, `depth_normalized`) for `mesh`.
+/// (`albedo_rgba`, `world_normals`, `depth_normalized`, `roughness`, `translucency`) for `mesh`.
+///
+/// Supports per-vertex colors, alpha-masked leaf/needle card textures (rays continue through
+/// masked transparent texels), and per-vertex roughness/translucency channels.
 #[must_use]
 pub fn bake_octahedral_impostor_sheet(
     mesh: &QemIndexedMesh,
@@ -1894,6 +2107,8 @@ pub fn bake_octahedral_impostor_sheet(
     let mut albedo_rgba = vec![[0u8; 4]; total_texels];
     let mut world_normals = vec![[0.0f32; 3]; total_texels];
     let mut depth_normalized = vec![1.0f32; total_texels];
+    let mut roughness = vec![config.default_roughness; total_texels];
+    let mut translucency = vec![config.default_translucency; total_texels];
     let mut occupied_texels_per_tile = vec![0u32; (grid_dim * grid_dim) as usize];
 
     let source_triangle_count = mesh.triangle_count();
@@ -1911,6 +2126,8 @@ pub fn bake_octahedral_impostor_sheet(
             albedo_rgba,
             world_normals,
             depth_normalized,
+            roughness,
+            translucency,
             occupied_texels_per_tile,
         };
     }
@@ -1932,6 +2149,10 @@ pub fn bake_octahedral_impostor_sheet(
     let denom = (grid_dim - 1) as f32;
     let ray_pullback = bounds_radius * 1.1;
     let max_ray_depth = bounds_radius * 2.2;
+    let has_vcolor = config.per_vertex_colors.len() == mesh.positions.len();
+    let has_vrough = config.per_vertex_roughness.len() == mesh.positions.len();
+    let has_vtrans = config.per_vertex_translucency.len() == mesh.positions.len();
+    let alpha_cut_u8 = (config.alpha_mask_cutoff.clamp(0.0, 1.0) * 255.0).round() as u8;
 
     for ty in 0..grid_dim {
         for tx in 0..grid_dim {
@@ -1962,20 +2183,84 @@ pub fn bake_octahedral_impostor_sheet(
                         + right * (u_local * bounds_radius)
                         + up * (v_local * bounds_radius);
 
-                    if let Some((t_hit, hit_n, mat)) = bvh.intersect(origin, forward, max_ray_depth)
-                    {
+                    if let Some((hit, tex_rgba)) = bvh.intersect_alpha_masked(
+                        origin,
+                        forward,
+                        max_ray_depth,
+                        &config.leaf_card_textures,
+                        alpha_cut_u8,
+                    ) {
                         let gx = tx * tile_res + px;
                         let gy = ty * tile_res + py;
                         let idx = (gy * atlas_width + gx) as usize;
-                        let color = if !config.material_palette.is_empty() {
+
+                        let base_rgba = if has_vcolor {
+                            let c0 = config.per_vertex_colors[hit.vert_indices[0] as usize];
+                            let c1 = config.per_vertex_colors[hit.vert_indices[1] as usize];
+                            let c2 = config.per_vertex_colors[hit.vert_indices[2] as usize];
+                            let [bw, bu, bv] = hit.bary;
+                            [
+                                (f32::from(c0[0]) * bw + f32::from(c1[0]) * bu + f32::from(c2[0]) * bv)
+                                    .round()
+                                    .clamp(0.0, 255.0) as u8,
+                                (f32::from(c0[1]) * bw + f32::from(c1[1]) * bu + f32::from(c2[1]) * bv)
+                                    .round()
+                                    .clamp(0.0, 255.0) as u8,
+                                (f32::from(c0[2]) * bw + f32::from(c1[2]) * bu + f32::from(c2[2]) * bv)
+                                    .round()
+                                    .clamp(0.0, 255.0) as u8,
+                                (f32::from(c0[3]) * bw + f32::from(c1[3]) * bu + f32::from(c2[3]) * bv)
+                                    .round()
+                                    .clamp(0.0, 255.0) as u8,
+                            ]
+                        } else if !config.material_palette.is_empty() {
                             config.material_palette
-                                [(mat as usize) % config.material_palette.len()]
+                                [(hit.mat as usize) % config.material_palette.len()]
                         } else {
                             [210, 210, 210, 255]
                         };
-                        albedo_rgba[idx] = [color[0], color[1], color[2], 255];
-                        world_normals[idx] = hit_n.to_array();
-                        depth_normalized[idx] = (t_hit / max_ray_depth).clamp(0.0, 1.0);
+
+                        let final_rgba = if let Some(tex) = tex_rgba {
+                            if has_vcolor {
+                                [
+                                    ((u16::from(base_rgba[0]) * u16::from(tex[0])) / 255) as u8,
+                                    ((u16::from(base_rgba[1]) * u16::from(tex[1])) / 255) as u8,
+                                    ((u16::from(base_rgba[2]) * u16::from(tex[2])) / 255) as u8,
+                                    tex[3].max(1),
+                                ]
+                            } else {
+                                [tex[0], tex[1], tex[2], tex[3].max(1)]
+                            }
+                        } else {
+                            [base_rgba[0], base_rgba[1], base_rgba[2], base_rgba[3].max(1)]
+                        };
+
+                        let r_val = if has_vrough {
+                            let [bw, bu, bv] = hit.bary;
+                            (config.per_vertex_roughness[hit.vert_indices[0] as usize] * bw
+                                + config.per_vertex_roughness[hit.vert_indices[1] as usize] * bu
+                                + config.per_vertex_roughness[hit.vert_indices[2] as usize] * bv)
+                                .clamp(0.0, 1.0)
+                        } else {
+                            config.default_roughness
+                        };
+                        let t_val = if has_vtrans {
+                            let [bw, bu, bv] = hit.bary;
+                            (config.per_vertex_translucency[hit.vert_indices[0] as usize] * bw
+                                + config.per_vertex_translucency[hit.vert_indices[1] as usize] * bu
+                                + config.per_vertex_translucency[hit.vert_indices[2] as usize] * bv)
+                                .clamp(0.0, 1.0)
+                        } else if tex_rgba.is_some() {
+                            0.35
+                        } else {
+                            config.default_translucency
+                        };
+
+                        albedo_rgba[idx] = final_rgba;
+                        world_normals[idx] = hit.normal.to_array();
+                        depth_normalized[idx] = (hit.t / max_ray_depth).clamp(0.0, 1.0);
+                        roughness[idx] = r_val;
+                        translucency[idx] = t_val;
                         tile_hits += 1;
                     }
                 }
@@ -1997,8 +2282,22 @@ pub fn bake_octahedral_impostor_sheet(
         albedo_rgba,
         world_normals,
         depth_normalized,
+        roughness,
+        translucency,
         occupied_texels_per_tile,
     }
+}
+
+/// Convenience helper that bakes an octahedral impostor sheet directly from [`BotanicalSurfaceInput`].
+#[must_use]
+pub fn bake_botanical_octahedral_impostor_sheet(
+    surface: &BotanicalSurfaceInput,
+    grid_dim: u32,
+    tile_res: u32,
+    projection_mode: OctahedralProjectionMode,
+) -> BakedOctahedralImpostorSheet {
+    let cfg = surface.to_octahedral_bake_config(grid_dim, tile_res, projection_mode);
+    bake_octahedral_impostor_sheet(&surface.mesh, &cfg)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -2009,10 +2308,24 @@ struct BvhTri {
     n0: Vec3,
     n1: Vec3,
     n2: Vec3,
+    uv0: [f32; 2],
+    uv1: [f32; 2],
+    uv2: [f32; 2],
+    vert_indices: [u32; 3],
     centroid: Vec3,
     min: Vec3,
     max: Vec3,
     mat: u16,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct BvhRayHit {
+    t: f32,
+    normal: Vec3,
+    mat: u16,
+    bary: [f32; 3],
+    vert_indices: [u32; 3],
+    uv: [f32; 2],
 }
 
 #[derive(Clone, Debug)]
@@ -2051,6 +2364,9 @@ impl ImpostorBvh {
             let n0 = mesh.normals.get(i0).copied().unwrap_or(f_norm);
             let n1 = mesh.normals.get(i1).copied().unwrap_or(f_norm);
             let n2 = mesh.normals.get(i2).copied().unwrap_or(f_norm);
+            let uv0 = mesh.uvs.get(i0).copied().unwrap_or([0.0, 0.0]);
+            let uv1 = mesh.uvs.get(i1).copied().unwrap_or([0.0, 0.0]);
+            let uv2 = mesh.uvs.get(i2).copied().unwrap_or([0.0, 0.0]);
             let mat = mesh.material_slots.get(t).copied().unwrap_or(0);
             tris.push(BvhTri {
                 p0,
@@ -2059,6 +2375,10 @@ impl ImpostorBvh {
                 n0,
                 n1,
                 n2,
+                uv0,
+                uv1,
+                uv2,
+                vert_indices: [i0 as u32, i1 as u32, i2 as u32],
                 centroid: (p0 + p1 + p2) / 3.0,
                 min: p0.min(p1).min(p2),
                 max: p0.max(p1).max(p2),
@@ -2141,7 +2461,14 @@ impl ImpostorBvh {
         node_idx
     }
 
-    fn intersect(&self, origin: Vec3, dir: Vec3, max_t: f32) -> Option<(f32, Vec3, u16)> {
+    fn intersect_alpha_masked(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        max_t: f32,
+        textures: &BTreeMap<u16, AlphaMaskedCardTexture>,
+        alpha_cutoff_u8: u8,
+    ) -> Option<(BvhRayHit, Option<[u8; 4]>)> {
         if self.nodes.is_empty() {
             return None;
         }
@@ -2154,7 +2481,7 @@ impl ImpostorBvh {
         let mut stack = [0usize; 64];
         let mut sp = 1usize;
         let mut closest_t = max_t;
-        let mut best: Option<(f32, Vec3, u16)> = None;
+        let mut best: Option<(BvhRayHit, Option<[u8; 4]>)> = None;
 
         while sp > 0 {
             sp -= 1;
@@ -2170,9 +2497,15 @@ impl ImpostorBvh {
                         continue;
                     }
                     for tri in &self.tris[start..(start + len)] {
-                        if let Some((t, n)) = ray_tri_hit(origin, dir, tri, closest_t) {
-                            closest_t = t;
-                            best = Some((t, n, tri.mat));
+                        if let Some(hit) = ray_tri_hit(origin, dir, tri, closest_t) {
+                            let tex_rgba = textures.get(&hit.mat).map(|tex| tex.sample(hit.uv));
+                            if let Some(rgba) = tex_rgba
+                                && rgba[3] < alpha_cutoff_u8
+                            {
+                                continue;
+                            }
+                            closest_t = hit.t;
+                            best = Some((hit, tex_rgba));
                         }
                     }
                 }
@@ -2222,7 +2555,7 @@ fn aabb_hit(origin: Vec3, inv_dir: Vec3, min: Vec3, max: Vec3, max_t: f32) -> bo
 }
 
 #[inline]
-fn ray_tri_hit(origin: Vec3, dir: Vec3, tri: &BvhTri, max_t: f32) -> Option<(f32, Vec3)> {
+fn ray_tri_hit(origin: Vec3, dir: Vec3, tri: &BvhTri, max_t: f32) -> Option<BvhRayHit> {
     let e1 = tri.p1 - tri.p0;
     let e2 = tri.p2 - tri.p0;
     let h = dir.cross(e2);
@@ -2248,7 +2581,18 @@ fn ray_tri_hit(origin: Vec3, dir: Vec3, tri: &BvhTri, max_t: f32) -> Option<(f32
         if n.dot(dir) > 0.0 {
             n = -n;
         }
-        Some((t, n))
+        let uv = [
+            tri.uv0[0] * w + tri.uv1[0] * u + tri.uv2[0] * v,
+            tri.uv0[1] * w + tri.uv1[1] * u + tri.uv2[1] * v,
+        ];
+        Some(BvhRayHit {
+            t,
+            normal: n,
+            mat: tri.mat,
+            bary: [w, u, v],
+            vert_indices: tri.vert_indices,
+            uv,
+        })
     } else {
         None
     }
@@ -2530,8 +2874,10 @@ mod tests {
             tile_res: 12,
             projection_mode: OctahedralProjectionMode::FullSphere,
             material_palette: vec![[180, 120, 90, 255]],
+            ..Default::default()
         };
         let sheet = bake_octahedral_impostor_sheet(&sphere, &cfg);
+        sheet.verify_canonical_octahedral_abi().expect("valid full-sphere ABI");
 
         assert_eq!(sheet.grid_dim, 8);
         assert_eq!(sheet.tile_res, 12);
@@ -2572,8 +2918,10 @@ mod tests {
             tile_res: 10,
             projection_mode: OctahedralProjectionMode::UpperHemisphere,
             material_palette: vec![[80, 160, 95, 255]],
+            ..Default::default()
         };
         let sheet = bake_octahedral_impostor_sheet(&torus, &cfg);
+        sheet.verify_canonical_octahedral_abi().expect("valid upper-hemisphere ABI");
         assert_eq!(sheet.occupied_texels_per_tile.len(), 64);
         let non_empty_tiles = sheet
             .occupied_texels_per_tile
@@ -2584,5 +2932,105 @@ mod tests {
         // Top-down center tile should capture hits on the torus ring and miss in center hole.
         let hole_sample = sheet.sample_tile_texel(4, 4, [0.5, 0.5]);
         assert!(hole_sample.depth_normalized >= 0.0 && hole_sample.depth_normalized <= 1.0);
+    }
+
+    #[test]
+    fn botanical_surface_alpha_masked_leaf_cards_vertex_colors_and_meshlets() {
+        // Two overlapping quads facing +Z: front quad has an alpha-cutout hole in center (alpha=0)
+        // exposing a red-tinted back quad behind it!
+        let mesh = QemIndexedMesh {
+            positions: vec![
+                // Front leaf card (z = +0.4, material 1)
+                Vec3::new(-1.0, -1.0, 0.4),
+                Vec3::new(1.0, -1.0, 0.4),
+                Vec3::new(1.0, 1.0, 0.4),
+                Vec3::new(-1.0, 1.0, 0.4),
+                // Back bark/leaf quad (z = -0.4, material 0)
+                Vec3::new(-1.0, -1.0, -0.4),
+                Vec3::new(1.0, -1.0, -0.4),
+                Vec3::new(1.0, 1.0, -0.4),
+                Vec3::new(-1.0, 1.0, -0.4),
+            ],
+            normals: vec![Vec3::Z; 8],
+            uvs: vec![
+                [0.0, 0.0],
+                [1.0, 0.0],
+                [1.0, 1.0],
+                [0.0, 1.0],
+                [0.0, 0.0],
+                [1.0, 0.0],
+                [1.0, 1.0],
+                [0.0, 1.0],
+            ],
+            indices: vec![0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7],
+            material_slots: vec![1, 1, 0, 0],
+        };
+
+        // 4x4 leaf card texture: outer border opaque green, center 2x2 transparent cutout.
+        let mut rgba8 = vec![0u8; 4 * 4 * 4];
+        for y in 0..4u32 {
+            for x in 0..4u32 {
+                let idx = ((y * 4 + x) * 4) as usize;
+                let is_hole = (x == 1 || x == 2) && (y == 1 || y == 2);
+                rgba8[idx] = 255;
+                rgba8[idx + 1] = 255;
+                rgba8[idx + 2] = 255;
+                rgba8[idx + 3] = if is_hole { 0 } else { 255 };
+            }
+        }
+        let mut leaf_card_textures = BTreeMap::new();
+        leaf_card_textures.insert(
+            1,
+            AlphaMaskedCardTexture {
+                width: 4,
+                height: 4,
+                rgba8,
+            },
+        );
+
+        let surface = BotanicalSurfaceInput {
+            mesh,
+            vertex_colors_rgba: vec![
+                [60, 200, 70, 255],
+                [60, 200, 70, 255],
+                [60, 200, 70, 255],
+                [60, 200, 70, 255],
+                [210, 80, 50, 255],
+                [210, 80, 50, 255],
+                [210, 80, 50, 255],
+                [210, 80, 50, 255],
+            ],
+            vertex_roughness: vec![0.45, 0.45, 0.45, 0.45, 0.9, 0.9, 0.9, 0.9],
+            vertex_translucency: vec![0.7, 0.7, 0.7, 0.7, 0.05, 0.05, 0.05, 0.05],
+            leaf_card_textures,
+            alpha_mask_cutoff: 0.5,
+        };
+
+        let cooked = surface.to_lod_chain_and_meshlets(&[1.0, 0.5], &QemSimplifierConfig::default());
+        assert!(!cooked.lod0_meshlets.is_empty());
+        for m in &cooked.lod0_meshlets {
+            assert!(m.vertices.len() <= QEM_MAX_MESHLET_VERTICES);
+            assert!(m.triangles.len() <= QEM_MAX_MESHLET_TRIANGLES);
+        }
+
+        let sheet = bake_botanical_octahedral_impostor_sheet(
+            &surface,
+            8,
+            16,
+            OctahedralProjectionMode::FullSphere,
+        );
+        sheet.verify_canonical_octahedral_abi().expect("valid botanical ABI");
+
+        // View straight down -Z from +Z: center of tile hits transparent hole in front card and sees back red quad!
+        let tri = sheet.sample_impostor_triplanar_octahedral(Vec3::Z);
+        let center = sheet.sample_tile_texel(tri.tiles[0][0], tri.tiles[0][1], [0.5, 0.5]);
+        assert!(center.albedo_rgba[0] > center.albedo_rgba[1], "center cutout should expose red back quad: {center:?}");
+        assert!(center.roughness > 0.75);
+        assert!(center.translucency < 0.2);
+
+        // Outer corner hits green front leaf card with high translucency.
+        let leaf_hit = sheet.sample_tile_texel(tri.tiles[0][0], tri.tiles[0][1], [0.28, 0.28]);
+        assert!(leaf_hit.albedo_rgba[1] > leaf_hit.albedo_rgba[0], "leaf border should sample green front card: {leaf_hit:?}");
+        assert!(leaf_hit.translucency > 0.5);
     }
 }

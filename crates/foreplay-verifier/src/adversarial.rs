@@ -147,6 +147,33 @@ use crate::wave21_25_moonshot_suites::{
     verify_symbolic_kan_64b_n64_tmem_4kib_and_koopman_o1_time_suite,
     verify_v2_visbuf_3dgs_radix_sort_and_foreplaysr_ycocg_bounds_suite,
 };
+use crate::wave27_hyper_advanced_suites::{
+    verify_exploration_radial_menu_codex_vn_and_music_hysteresis_suite,
+    verify_multiplayer_guild_bank_conservation_and_wave_budget_suite,
+    verify_npc_society_theft_reputation_and_companion_pack_suite,
+    verify_progression_skill_dag_respec_and_ability_costs_suite,
+    verify_security_acl_and_lockpick_alarm_suite,
+    verify_unified_advanced_sim_world_determinism_and_license_gate_suite,
+    verify_world_env_calendar_weather_region_suite,
+    verify_world_interaction_corpse_conservation_and_mount_carry_suite,
+};
+use crate::wave28_cloth_fluid_suites::{
+    verify_bspline_cloth_c1_compression_and_drape_suite,
+    verify_fabric_optics_uv_tsl_and_license_suite,
+    verify_garment_graph_coloring_cut_and_layering_suite,
+    verify_morton_vellum_multiphysics_and_surface_field_suite,
+    verify_neural_deform_fp16_fixed64_dat_and_sdf_suite,
+    verify_wave28_ir_catalog_and_efficiency_gates_suite,
+};
+use crate::megawave_suites::{
+    verify_megawave_causal_audio_sim_net_splats_suite, verify_megawave_continuum_suite,
+    verify_megawave_geodetail_sop_csg_suite, verify_megawave_license_and_hygiene_suite,
+    verify_megawave_sparse_sdf_and_rock_forge_suite,
+    verify_megawave_spz_fhda_micro64k_glassbox_suite,
+    verify_megawave_terrain3d_polycop_wavelet_suite,
+    verify_megawave_tessera_fntcv2_ttbtf_bobbin_suite,
+    verify_megawave_wrangle_egraph_naga_autodiff_suite,
+};
 use crate::scene_tree_fuzzer::{
     build_sample_tree_scene, verify_bijective_ecs_entities, verify_fscn_emission_stability,
     verify_hierarchy_relations, verify_rebuild_world_equivalence,
@@ -761,5 +788,31 @@ pub fn run_all_adversarial_suites() -> Vec<VerificationReceipt> {
         verify_symbolic_kan_64b_n64_tmem_4kib_and_koopman_o1_time_suite(),
         verify_pga_motor8_screw_geodesic_and_spherical_gaussian_lighting_suite(),
         verify_diegetic_mcp_5pill_cap_and_electric_dreams_fscn_hydration_suite(),
+        // Wave 27: Hyper Advanced 33-System Framework Suites
+        verify_security_acl_and_lockpick_alarm_suite(),
+        verify_world_env_calendar_weather_region_suite(),
+        verify_progression_skill_dag_respec_and_ability_costs_suite(),
+        verify_world_interaction_corpse_conservation_and_mount_carry_suite(),
+        verify_npc_society_theft_reputation_and_companion_pack_suite(),
+        verify_exploration_radial_menu_codex_vn_and_music_hysteresis_suite(),
+        verify_multiplayer_guild_bank_conservation_and_wave_budget_suite(),
+        verify_unified_advanced_sim_world_determinism_and_license_gate_suite(),
+        // Wave 28: Houdini-Vellum & Neural-Physics Fabric/Fluid Moonshots
+        verify_neural_deform_fp16_fixed64_dat_and_sdf_suite(),
+        verify_bspline_cloth_c1_compression_and_drape_suite(),
+        verify_garment_graph_coloring_cut_and_layering_suite(),
+        verify_morton_vellum_multiphysics_and_surface_field_suite(),
+        verify_fabric_optics_uv_tsl_and_license_suite(),
+        verify_wave28_ir_catalog_and_efficiency_gates_suite(),
+        // Wave 3E: Megawave Adversarial Verification Suites (Invariants 1-14)
+        verify_megawave_license_and_hygiene_suite(),
+        verify_megawave_geodetail_sop_csg_suite(),
+        verify_megawave_wrangle_egraph_naga_autodiff_suite(),
+        verify_megawave_sparse_sdf_and_rock_forge_suite(),
+        verify_megawave_terrain3d_polycop_wavelet_suite(),
+        verify_megawave_tessera_fntcv2_ttbtf_bobbin_suite(),
+        verify_megawave_continuum_suite(),
+        verify_megawave_causal_audio_sim_net_splats_suite(),
+        verify_megawave_spz_fhda_micro64k_glassbox_suite(),
     ]
 }

@@ -233,7 +233,10 @@ def main():
     cli.add_argument("--codec",type=Path)
     cli.add_argument("--verify",action="store_true")
     cli.add_argument("--partition",action="store_true",help="Cook the transfer destination on Map_Save_WorldPartition")
+    cli.add_argument("--map",type=int,help="Cook a single-landscape map ID (e.g. 8875 for LI_Save)")
+    cli.add_argument("--report",type=Path,help="Optional custom JSON receipt path")
     args=cli.parse_args()
+    check(not (args.partition and args.map is not None),"Pass either --partition or --map")
     report=REPORT.with_name("landscape.json")
     file=ARCHIVE/"scene/terrain.fpl"
     src=json.loads((ARCHIVE/"scene/world.json").read_bytes())
@@ -242,6 +245,12 @@ def main():
         level=8873
         report=REPORT.with_name("landscape-8873.json")
         file=ARCHIVE/"scene/terrain-8873.fpl"
+    elif args.map is not None:
+        level=args.map
+        report=ARCHIVE/f"scene/terrain-{level}.json"
+        file=ARCHIVE/f"scene/terrain-{level}.fpl"
+    if args.report is not None:
+        report=args.report
     entries=[a["owner"] for m in src["maps"] if m["id"]==level for a in m["actors"] if a["class"]=="Landscape"]
     check(len(entries)==1,"Ambiguous terrain")
     owner=entries[0]

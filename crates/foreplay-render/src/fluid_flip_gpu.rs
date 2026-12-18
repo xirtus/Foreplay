@@ -414,6 +414,7 @@ impl FlipGridConfig {
         }
     }
 
+    #[allow(clippy::wrong_self_convention)]
     fn to_uniforms(&self, dt: f32) -> GpuFlipUniforms {
         let [nx, ny, nz] = self.sanitized_dims();
         let [cnx, cny, cnz] = self.coarse_dims();
@@ -2862,6 +2863,7 @@ impl FluidFlipGpu {
 
     /// Resample SWE terrain + baked rock heights & `obstacle_mask` from [`GpuFluxCell`]s onto the
     /// narrow-band 3D FLIP `(nx, nz)` bed grid and upload to GPU.
+    #[allow(clippy::too_many_arguments)]
     pub fn sync_bed_from_flux_cells(
         &self,
         queue: &wgpu::Queue,

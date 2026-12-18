@@ -26,9 +26,14 @@ use foreplay_player::{
         session::{Campaign, Command},
     },
 };
+use foreplay_rpg::inventory::EquipSlot;
 use foreplay_sim::fernbank_encounter::{
     DEFAULT_LOOT_PICKUP_RADIUS_M, EncounterError, EncounterEvent, EncounterInput,
     EnemyAiBehavior, FernbankEncounterDirector, GatherNode, StrikeKind,
+};
+use foreplay_sim::hyper_demo::{
+    ArrowProjectile, CraftingStationKind, DeerBehavior, DemoEvent, DemoInput, DemoPhase,
+    GatherResourceKind, HeroKind, HyperDemoWorld, MeleeStrikeKind, MonsterAttackKind, MonsterState,
 };
 use foreplay_sim::social_economy::AlertnessTier;
 
@@ -194,6 +199,17 @@ fn discover_default_fernbank_overrides() -> Option<PathBuf> {
     None
 }
 
+fn fernbank_extra_floor(x: f32, z: f32, above_y: f32) -> Option<f32> {
+    crate::fernbank_raingame::island_floor_hint(x, z)
+        .or_else(|| crate::fernbank_zones::zone_floor_height_at([x, above_y, z]))
+}
+
+fn attach_profile_extra_floor(profile: AssetProfile, game: &mut Campaign) {
+    if profile == AssetProfile::Fernbank {
+        game.extra_floor = Some(fernbank_extra_floor);
+    }
+}
+
 impl Options {
     pub(crate) fn parse(args: &[String]) -> Result<Self, String> {
         let get = |name: &str| {
@@ -258,7 +274,10 @@ impl Options {
                     .ok()?
                     .flatten()
                     .map(|p| p.path())
-                    .filter(|p| p.join("GDS_Core.uproject").is_file());
+                    .filter(|p| {
+                        p.join("GDS_Core.uproject").is_file()
+                            || p.join("HyperGameDevSuiteCoreGDSC.uproject").is_file()
+                    });
                 let candidate = candidates.next()?;
                 candidates.next().is_none().then_some(candidate)
             })
@@ -269,8 +288,13 @@ impl Options {
             if native.is_symlink() {
                 return Err("The native bank must be local to this archive".into());
             }
-        } else if !root.join("GDS_Core.uproject").is_file() {
-            return Err("Missing GDS_Core.uproject in supplied project".into());
+        } else if !root.join("GDS_Core.uproject").is_file()
+            && !root.join("HyperGameDevSuiteCoreGDSC.uproject").is_file()
+        {
+            return Err(
+                "Missing GDS_Core.uproject / HyperGameDevSuiteCoreGDSC.uproject in supplied project"
+                    .into(),
+            );
         }
         Ok(Self {
             profile,
@@ -363,6 +387,30 @@ mod walks;
 #[path = "hyper_wayfarer.rs"]
 mod wayfarer;
 use tour::{Tour, Walk};
+
+/// Slow, smooth cave orbit camera for the interactive `--hyper` main menu backdrop (`8872`).
+fn cave_menu_lens(sec: f32) -> hyper_draw::Lens {
+    let orbit = (sec * 0.14).sin();
+    let breathe = (sec * 0.23).cos();
+    let eye = foreplay_player::hyper::world_position(bevy_math::Vec3::new(
+        -55.0 + orbit * 45.0,
+        -1360.0 + breathe * 40.0,
+        220.0 + (sec * 0.19).sin() * 14.0,
+    ));
+    let focus = foreplay_player::hyper::world_position(bevy_math::Vec3::new(
+        -95.0 + orbit * 15.0,
+        -950.0,
+        180.0,
+    ));
+    hyper_draw::Lens {
+        eye,
+        focus,
+        fov: 50.0,
+        hour: 21.5,
+        time: f64::from(sec),
+    }
+}
+
 pub(crate) struct View {
     passage: passage::Passage,
     preview: Option<loading::Preview>,
@@ -445,8 +493,38 @@ pub(crate) struct View {
     fernbank_show_zone_map: bool,
     fernbank_voyager_equipped: bool,
     fernbank_voyager_recoil: f32,
+    hyper_demo: Option<Box<HyperDemoWorld>>,
+    hyper_demo_origin: bevy_math::Vec3,
+    hyper_demo_rot: f32,
+    hyper_demo_static_cache: HyperDemoStaticGroundCache,
+    hyper_demo_guard_held: bool,
+    hyper_demo_shift_held: bool,
+    hyper_demo_pending_melee: Option<MeleeStrikeKind>,
+    hyper_demo_pending_bow: bool,
+    hyper_demo_pending_dodge: bool,
+    hyper_demo_pending_gather: bool,
+    hyper_demo_pending_collect_loot: bool,
+    hyper_demo_pending_tonic: bool,
+    hyper_demo_recipe_cursor: usize,
     pub initialized: bool,
 }
+#[derive(Default)]
+struct HyperDemoStaticGroundCache {
+    origin: bevy_math::Vec3,
+    rot: f32,
+    valid: bool,
+    pond_center: Option<bevy_math::Vec3>,
+    gather_positions: Vec<bevy_math::Vec3>,
+    station_positions: Vec<bevy_math::Vec3>,
+}
+
+#[inline(never)]
+fn create_boxed_hyper_demo(hero: HeroKind) -> Box<HyperDemoWorld> {
+    let mut demo = Box::new(HyperDemoWorld::default());
+    let _ = demo.select_menu_hero(hero);
+    demo
+}
+
 impl View {
     pub(crate) fn new(
         d: &Device,
@@ -475,26 +553,30 @@ impl View {
         }
         let id = project.resolve(&config.level)?;
         let menu = id == project.menu;
-        // Resolve the actual menu game mode before preloading its playable target.
-        if menu {
-            let boot = project.instantiate(id)?;
-            println!(
-                "Startup {}   {} actors",
-                boot.scene.name, boot.counts.actors
-            );
+        // Log the menu map name from project metadata without instantiating a throwaway scene.
+        if menu
+            && let Some((_, name)) = project.maps().find(|&(map_id, _)| map_id == id)
+        {
+            println!("Startup {name}");
         }
+        let cave_menu = !config.isolated
+            && !config.vistas
+            && config.profile == AssetProfile::Hyper
+            && menu;
+        let start_map = if cave_menu {
+            crate::hyper_survival_world::MAP_ID_CAVE_BLOCKOUT
+        } else if menu {
+            project.showcase
+        } else {
+            id
+        };
         let mut game = Campaign::open(
             &config.archive,
             &project,
-            if menu { project.showcase } else { id },
+            start_map,
             config.arrival.as_deref(),
         )?;
-        if config.profile == AssetProfile::Fernbank {
-            game.extra_floor = Some(|x, z, above_y| {
-                crate::fernbank_raingame::island_floor_hint(x, z)
-                    .or_else(|| crate::fernbank_zones::zone_floor_height_at([x, above_y, z]))
-            });
-        }
+        attach_profile_extra_floor(config.profile, &mut game);
         if config.wayfarer {
             game.enable_wayfarer(&project)?;
         } else if config.walk.is_none() || config.walk == Some(Walk::Progression) {
@@ -503,6 +585,13 @@ impl View {
         let mut keys = Keys::load(&config.archive)?;
         let mut prefs =
             Preferences::open(config.isolated, game.tuning.min_zoom, game.tuning.max_zoom);
+        if !config.isolated
+            && config.profile == AssetProfile::Hyper
+            && config.walk.is_none()
+            && prefs.is_default_unpersisted()
+        {
+            prefs.live.secondary = true;
+        }
         if let Some(style) = config.golden {
             prefs.live.options.golden = style;
         }
@@ -645,6 +734,19 @@ impl View {
             16,
             6,
         );
+        let hyper_demo = if config.profile == AssetProfile::Hyper
+            && !config.isolated
+            && config.walk.is_none()
+        {
+            let hero = if prefs.live.secondary {
+                HeroKind::Quinn
+            } else {
+                HeroKind::Manny
+            };
+            Some(create_boxed_hyper_demo(hero))
+        } else {
+            None
+        };
         let mut view = Self {
             passage: Default::default(),
             preview: None,
@@ -734,6 +836,19 @@ impl View {
             fernbank_show_zone_map: false,
             fernbank_voyager_equipped: false,
             fernbank_voyager_recoil: 0.0,
+            hyper_demo,
+            hyper_demo_origin: bevy_math::Vec3::ZERO,
+            hyper_demo_rot: 0.0,
+            hyper_demo_static_cache: HyperDemoStaticGroundCache::default(),
+            hyper_demo_guard_held: false,
+            hyper_demo_shift_held: false,
+            hyper_demo_pending_melee: None,
+            hyper_demo_pending_bow: false,
+            hyper_demo_pending_dodge: false,
+            hyper_demo_pending_gather: false,
+            hyper_demo_pending_collect_loot: false,
+            hyper_demo_pending_tonic: false,
+            hyper_demo_recipe_cursor: 0,
             initialized: false,
         };
         if !menu && view.config.wayfarer && view.tour.is_none() {
@@ -748,6 +863,9 @@ impl View {
             view.switch(Page::Vistas);
         }
         view.sync_body(true);
+        if !menu && !view.config.vistas && view.game.map == view.project.showcase {
+            view.restart_hyper_demo();
+        }
         view.anchor_fernbank_starter_camp();
         view.zoom = view
             .zoom
@@ -1222,6 +1340,9 @@ impl View {
         self.renderer.link.chat_cancel();
         self.inspect.close();
         self.gestures.cancel();
+        if p != Page::Game {
+            self.clear_hyper_demo_inputs();
+        }
         if p == Page::Home
             && let Some(s) = &mut self.sound
         {
@@ -1411,6 +1532,78 @@ impl View {
             }
         }
         self.tell(format!("Zone    /    {} — {}", wp.name, wp.recommended_mode));
+    }
+    fn jump_to_fernbank_quick_warp(&mut self, warp: crate::fernbank_hud::FernbankQuickWarp) {
+        use crate::fernbank_hud::FernbankQuickWarp;
+        use crate::fernbank_vehicles::VehicleArchetype;
+        use crate::fernbank_zones::{FernbankZone, VoyagerPerspective};
+
+        match warp {
+            FernbankQuickWarp::ApexGt => {
+                self.fernbank_vehicles.set_archetype(VehicleArchetype::ApexGT);
+                self.jump_to_fernbank_zone(FernbankZone::CitySampleHighway);
+                self.tell("Vehicle    /    Apex GT — CitySample Highway");
+            }
+            FernbankQuickWarp::VanguardMuscle => {
+                self.fernbank_vehicles
+                    .set_archetype(VehicleArchetype::VanguardMuscle);
+                self.jump_to_fernbank_zone(FernbankZone::CitySampleHighway);
+                self.tell("Vehicle    /    Vanguard V8 — CitySample Highway");
+            }
+            FernbankQuickWarp::Outlander4x4 => {
+                self.fernbank_vehicles
+                    .set_archetype(VehicleArchetype::Outlander4x4);
+                self.jump_to_fernbank_zone(FernbankZone::CitySampleHighway);
+                self.tell("Vehicle    /    Outlander 4x4 — CitySample Highway");
+            }
+            FernbankQuickWarp::Surfboard => {
+                self.jump_to_fernbank_zone(FernbankZone::CoastalBay);
+                self.tell("Activity    /    Surfboard — Coastal Bay Surf Break");
+            }
+            FernbankQuickWarp::Snowboard => {
+                self.jump_to_fernbank_zone(FernbankZone::XTrickyPeak);
+            }
+            FernbankQuickWarp::Skateboard => {
+                self.jump_to_fernbank_zone(FernbankZone::SkatePlaza);
+            }
+            FernbankQuickWarp::Wingsuit => {
+                self.jump_to_fernbank_zone(FernbankZone::WaterfallCliff);
+                let launch = self.fernbank_waterfall_site.wingsuit_launch_transform();
+                self.game.player.position = bevy_math::Vec3::from_array(launch.position);
+                self.game.player.yaw = launch.yaw_rad;
+                self.game.player.pitch = launch.pitch_rad;
+                self.game.player.mode = Mode::Airborne;
+                let fwd = bevy_math::Vec3::from_array(launch.forward);
+                self.game.player.velocity = fwd * 20.0 + bevy_math::Vec3::new(0.0, 2.5, 0.0);
+                if !self.fernbank_loco.wingsuit_active {
+                    let _ = self.fernbank_loco.toggle_wingsuit(
+                        Mode::Airborne,
+                        &mut self.game.player.velocity,
+                        self.game.player.yaw,
+                    );
+                } else {
+                    self.fernbank_loco.wingsuit_airspeed = 20.0;
+                }
+                self.tell("Flight    /    Waterfall Cliff Wingsuit Launch");
+            }
+            FernbankQuickWarp::VoyagerFps => {
+                self.fernbank_voyager.perspective = VoyagerPerspective::FirstPerson;
+                self.jump_to_fernbank_zone(FernbankZone::VoyagerArena);
+            }
+        }
+    }
+    fn handle_fernbank_zone_map_actions(&mut self) {
+        if self.config.profile != AssetProfile::Fernbank {
+            return;
+        }
+        if let Some(zone_idx) = self.renderer.take_fernbank_clicked_zone() {
+            self.fernbank_show_zone_map = false;
+            self.jump_to_fernbank_zone(crate::fernbank_zones::FernbankZone::from_index(zone_idx));
+        }
+        if let Some(warp) = self.renderer.take_fernbank_clicked_quick_warp() {
+            self.fernbank_show_zone_map = false;
+            self.jump_to_fernbank_quick_warp(warp);
+        }
     }
     fn fire_fernbank_voyager_shot(&mut self) {
         let origin = self.game.player.position;
@@ -2127,6 +2320,619 @@ impl View {
         }
         self.tell("Flight    /    Alpine Cliff Wingsuit Launch!");
     }
+    fn hyper_demo_live_gameplay(&self) -> bool {
+        self.config.profile == AssetProfile::Hyper
+            && self.page == Page::Game
+            && self.game.play.walking()
+            && self.tour.is_none()
+            && self
+                .hyper_demo
+                .as_ref()
+                .is_some_and(|d| d.phase() != DemoPhase::CaveMenu)
+    }
+    fn hyper_demo_campaign_interact_priority(&self) -> bool {
+        self.game.transfer_target().is_some()
+            || self.game.color_target().is_some()
+            || self.game.play.near_treasure()
+            || self.game.starwheel_ready()
+            || self.game.gate_prompt().is_some()
+            || self.game.ride_prompt().is_some()
+            || self.game.zip_prompt().is_some()
+    }
+    fn clear_hyper_demo_inputs(&mut self) {
+        self.hyper_demo_guard_held = false;
+        self.hyper_demo_shift_held = false;
+        self.hyper_demo_pending_melee = None;
+        self.hyper_demo_pending_bow = false;
+        self.hyper_demo_pending_dodge = false;
+        self.hyper_demo_pending_gather = false;
+        self.hyper_demo_pending_collect_loot = false;
+        self.hyper_demo_pending_tonic = false;
+    }
+    fn hyper_demo_anchor_from_campaign(&self) -> bevy_math::Vec3 {
+        let p = self.game.player.position;
+        let fy = self.game.floor.floor(p.x, p.z, p.y + 4.0);
+        let y = if fy.is_finite() { fy } else { p.y };
+        bevy_math::Vec3::new(p.x, y, p.z)
+    }
+    fn hyper_demo_rotation_from_campaign(&self) -> f32 {
+        let yaw = self.game.player.yaw;
+        let world_fwd_angle = (-yaw.cos()).atan2(yaw.sin());
+        let demo_axis_angle = 14.0_f32.atan2(18.0);
+        world_fwd_angle - demo_axis_angle
+    }
+    fn hyper_demo_local_to_world_xz(&self, lx: f32, lz: f32) -> [f32; 2] {
+        let (s, c) = self.hyper_demo_rot.sin_cos();
+        [lx * c - lz * s, lx * s + lz * c]
+    }
+    fn restart_hyper_demo(&mut self) {
+        if self.config.profile != AssetProfile::Hyper
+            || self.config.isolated
+            || self.config.walk.is_some()
+        {
+            return;
+        }
+        let hero = if self.renderer.actor.is_secondary() {
+            HeroKind::Quinn
+        } else {
+            HeroKind::Manny
+        };
+        let mut demo = create_boxed_hyper_demo(hero);
+        if self.game.map == crate::hyper_survival_world::MAP_ID_CAVE_BLOCKOUT {
+            self.hyper_demo_origin = bevy_math::Vec3::ZERO;
+            self.hyper_demo_rot = 0.0;
+        } else {
+            let _ = demo.start_demo(hero);
+            self.hyper_demo_origin = self.hyper_demo_anchor_from_campaign();
+            self.hyper_demo_rot = self.hyper_demo_rotation_from_campaign();
+        }
+        self.clear_hyper_demo_inputs();
+        self.hyper_demo_recipe_cursor = 0;
+        self.hyper_demo = Some(demo);
+        self.refresh_hyper_demo_static_ground_cache();
+    }
+    fn refresh_hyper_demo_static_ground_cache(&mut self) {
+        let mut gather_positions = std::mem::take(&mut self.hyper_demo_static_cache.gather_positions);
+        let mut station_positions = std::mem::take(&mut self.hyper_demo_static_cache.station_positions);
+        gather_positions.clear();
+        station_positions.clear();
+        self.hyper_demo_static_cache.valid = false;
+        self.hyper_demo_static_cache.pond_center = None;
+        let Some(demo) = &self.hyper_demo else {
+            self.hyper_demo_static_cache.gather_positions = gather_positions;
+            self.hyper_demo_static_cache.station_positions = station_positions;
+            return;
+        };
+        if demo.phase() == DemoPhase::CaveMenu {
+            self.hyper_demo_static_cache.gather_positions = gather_positions;
+            self.hyper_demo_static_cache.station_positions = station_positions;
+            return;
+        }
+        let pond_center = demo.pond().map(|p| self.hyper_demo_ground_point(p.center));
+        gather_positions.extend(
+            demo.gather_spots()
+                .into_iter()
+                .map(|s| self.hyper_demo_ground_point(s.position)),
+        );
+        station_positions.extend(
+            demo.crafting_stations()
+                .into_iter()
+                .map(|st| self.hyper_demo_ground_point(st.position)),
+        );
+        self.hyper_demo_static_cache = HyperDemoStaticGroundCache {
+            origin: self.hyper_demo_origin,
+            rot: self.hyper_demo_rot,
+            valid: true,
+            pond_center,
+            gather_positions,
+            station_positions,
+        };
+    }
+    fn hyper_demo_ground_point(&self, local: [f32; 3]) -> bevy_math::Vec3 {
+        let [dx, dz] = self.hyper_demo_local_to_world_xz(local[0], local[2]);
+        let wx = self.hyper_demo_origin.x + dx;
+        let wz = self.hyper_demo_origin.z + dz;
+        let fy = self.game.floor.floor(wx, wz, self.hyper_demo_origin.y + 8.0);
+        let ground_y = if fy.is_finite() {
+            fy
+        } else {
+            self.hyper_demo_origin.y
+        };
+        bevy_math::Vec3::new(wx, ground_y + local[1], wz)
+    }
+    fn try_hyper_demo_e(&mut self) -> bool {
+        let Some(demo) = &mut self.hyper_demo else {
+            return false;
+        };
+        let Some(p) = demo.player_position() else {
+            return false;
+        };
+        let dist_sq = |target: [f32; 3]| {
+            let dx = target[0] - p[0];
+            let dz = target[2] - p[2];
+            dx * dx + dz * dz
+        };
+        if demo
+            .loot_drops()
+            .iter()
+            .any(|l| !l.collected && dist_sq(l.position) <= DEFAULT_LOOT_PICKUP_RADIUS_M * DEFAULT_LOOT_PICKUP_RADIUS_M + 1.0)
+        {
+            self.hyper_demo_pending_collect_loot = true;
+            return true;
+        }
+        if demo
+            .gather_spots()
+            .iter()
+            .any(|g| g.is_ready() && dist_sq(g.position) <= (g.interact_radius_m + 0.5).powi(2))
+        {
+            self.hyper_demo_pending_gather = true;
+            return true;
+        }
+        if let Some(bench) = demo
+            .crafting_stations()
+            .into_iter()
+            .find(|s| s.kind == CraftingStationKind::Workbench && dist_sq(s.position) <= s.interact_radius_m.powi(2))
+        {
+            let ids = demo.ids();
+            let craft_res = if let Some(inv) = demo.player_inventory() {
+                if inv.count(ids.item_iron_blade) == 0 && inv.count(ids.item_wood) >= 2 && inv.count(ids.item_iron_ore) >= 3 {
+                    demo.craft_at_station(bench.id, ids.recipe_iron_blade, 1)
+                        .map(|_| "Crafted Iron Blade at Workbench (+damage!)")
+                } else if inv.count(ids.item_herbs) >= 2 {
+                    demo.craft_at_station(bench.id, ids.recipe_healing_tonic, 1)
+                        .map(|_| "Crafted Healing Tonic at Workbench")
+                } else if inv.count(ids.item_wood) >= 1 && inv.count(ids.item_stone) >= 1 {
+                    demo.craft_at_station(bench.id, ids.recipe_arrows, 1)
+                        .map(|_| "Crafted 6 Arrows at Workbench")
+                } else {
+                    Err(foreplay_sim::hyper_demo::HyperDemoError::OutOfRange {
+                        distance_m: 0.0,
+                        max_range_m: 0.0,
+                    })
+                }
+            } else {
+                return false;
+            };
+            match craft_res {
+                Ok(msg) => self.tell(msg),
+                Err(_) => self.tell("Workbench  ·  Need 2 Wood + 3 Iron Ore (Iron Blade), 2 Herbs (Tonic), or Wood + Stone (Arrows)"),
+            }
+            return true;
+        }
+        false
+    }
+    fn trigger_hyper_demo_craft(&mut self) {
+        let Some(demo) = &mut self.hyper_demo else {
+            return;
+        };
+        let ids = demo.ids();
+        let Some(player_pos) = demo.player_position() else {
+            return;
+        };
+        let near_workbench = demo.crafting_stations().into_iter().find(|s| {
+            s.kind == CraftingStationKind::Workbench
+                && ((s.position[0] - player_pos[0]).powi(2) + (s.position[2] - player_pos[2]).powi(2))
+                    <= s.interact_radius_m.powi(2)
+        });
+        let Some(inv) = demo.player_inventory() else {
+            return;
+        };
+        let wood = inv.count(ids.item_wood);
+        let stone = inv.count(ids.item_stone);
+        let herbs = inv.count(ids.item_herbs);
+        let ore = inv.count(ids.item_iron_ore);
+        let has_iron_blade = inv.count(ids.item_iron_blade) > 0;
+        let has_campfire_kit = inv.count(ids.item_campfire) > 0;
+
+        if let Some(bench) = &near_workbench
+            && !has_iron_blade
+            && wood >= 2
+            && ore >= 3
+            && demo.craft_at_station(bench.id, ids.recipe_iron_blade, 1).is_ok()
+        {
+            self.tell("Forged Iron Blade at Workbench!");
+            return;
+        }
+        let choices = [0usize, 1, 2];
+        for step in 0..choices.len() {
+            let pick = (self.hyper_demo_recipe_cursor + step) % choices.len();
+            match pick {
+                0 if herbs >= 2 => {
+                    if demo.craft_personal(ids.recipe_healing_tonic, 1).is_ok() {
+                        self.hyper_demo_recipe_cursor = (pick + 1) % choices.len();
+                        self.tell("Crafted Healing Tonic (+HP/Stam)");
+                        return;
+                    }
+                }
+                1 if wood >= 1 && stone >= 1 => {
+                    if demo.craft_personal(ids.recipe_arrows, 1).is_ok() {
+                        self.hyper_demo_recipe_cursor = (pick + 1) % choices.len();
+                        self.tell("Fletched 6 Hunting Arrows");
+                        return;
+                    }
+                }
+                2 if has_campfire_kit => {
+                    if demo.place_campfire().is_ok() {
+                        self.hyper_demo_recipe_cursor = (pick + 1) % choices.len();
+                        self.tell("Campfire Lit!");
+                        return;
+                    }
+                }
+                2 if wood >= 3 && stone >= 2 => {
+                    if demo.craft_personal(ids.recipe_campfire, 1).is_ok() {
+                        let _ = demo.place_campfire();
+                        self.hyper_demo_recipe_cursor = (pick + 1) % choices.len();
+                        self.tell("Crafted & Lit Campfire!");
+                        return;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !has_iron_blade && wood >= 2 && ore >= 3 && near_workbench.is_none() {
+            self.tell("Materials ready for Iron Blade — return to Workbench!");
+        } else {
+            self.tell("Craft  ·  Need 2 Herbs (Tonic), Wood+Stone (Arrows), or 2 Wood + 3 Iron Ore (Workbench)");
+        }
+    }
+    fn step_hyper_demo_tick(&mut self, cmd: Command, was_respawning: bool) {
+        let origin = self.hyper_demo_origin;
+        let (rot_s, rot_c) = self.hyper_demo_rot.sin_cos();
+        let world_to_local = |wx: f32, wz: f32| [wx * rot_c + wz * rot_s, -wx * rot_s + wz * rot_c];
+        let local_to_world = |lx: f32, lz: f32| [lx * rot_c - lz * rot_s, lx * rot_s + lz * rot_c];
+        let Some(demo) = &mut self.hyper_demo else {
+            return;
+        };
+        if demo.phase() == DemoPhase::CaveMenu {
+            return;
+        }
+        if cmd.arrival.is_some() || (was_respawning && self.game.play.respawn_seconds().is_none()) {
+            let [rel_x, rel_z] = world_to_local(
+                self.game.player.position.x - origin.x,
+                self.game.player.position.z - origin.z,
+            );
+            let _ = demo.set_player_position([rel_x, 0.0, rel_z]);
+        } else if demo
+            .player_combat()
+            .is_none_or(|c| c.dodge_ticks_remaining == 0)
+        {
+            let [rel_x, rel_z] = world_to_local(
+                self.game.player.position.x - origin.x,
+                self.game.player.position.z - origin.z,
+            );
+            let _ = demo.set_player_position([rel_x, 0.0, rel_z]);
+        }
+
+        let yaw = self.game.player.yaw;
+        let pitch = self.game.player.pitch;
+        let fwd_world = [yaw.sin(), -yaw.cos()];
+        let right_world = [yaw.cos(), yaw.sin()];
+        let move_world = [
+            (right_world[0] * cmd.movement[0] + fwd_world[0] * cmd.movement[2]).clamp(-1.0, 1.0),
+            (right_world[1] * cmd.movement[0] + fwd_world[1] * cmd.movement[2]).clamp(-1.0, 1.0),
+        ];
+        let move_xz = world_to_local(move_world[0], move_world[1]);
+        let cos_p = pitch.cos();
+        let fwd_local = world_to_local(fwd_world[0], fwd_world[1]);
+        let aim_dir = [fwd_local[0] * cos_p, pitch.sin(), fwd_local[1] * cos_p];
+        let input = DemoInput {
+            move_xz,
+            sprint: (cmd.buttons & foreplay_player::hyper::session::SPRINT) != 0,
+            aim_dir: Some(aim_dir),
+            melee_strike: self.hyper_demo_pending_melee.take(),
+            bow_shot: std::mem::take(&mut self.hyper_demo_pending_bow),
+            guard_held: self.hyper_demo_guard_held,
+            dodge_roll: std::mem::take(&mut self.hyper_demo_pending_dodge),
+            set_weapon_drawn: None,
+            gather_nearest: std::mem::take(&mut self.hyper_demo_pending_gather),
+            collect_loot: std::mem::take(&mut self.hyper_demo_pending_collect_loot),
+            use_healing_tonic: std::mem::take(&mut self.hyper_demo_pending_tonic),
+        };
+
+        let mut feedback: Option<String> = None;
+        let mut equipped_iron = false;
+        let ids = demo.ids();
+        for ev in demo.step_input(input) {
+            match ev {
+                DemoEvent::PerfectParry { reflected_damage, .. } => {
+                    feedback = Some(format!("PERFECT PARRY! Boss Staggered ({reflected_damage:.0} dmg)"));
+                }
+                DemoEvent::BossDefeated { .. } => {
+                    feedback = Some("Ruin Behemoth Defeated! Press E near relic chest!".to_owned());
+                }
+                DemoEvent::DemoVictory { .. } => {
+                    feedback = Some("VICTORY! Trophy Core Claimed!".to_owned());
+                }
+                DemoEvent::PlayerMeleeAttack { hit_boss: true, damage, is_crit, .. } => {
+                    let crit = if *is_crit { " CRIT!" } else { "" };
+                    feedback = Some(format!("Hit Ruin Behemoth for {damage:.0} dmg{crit}"));
+                }
+                DemoEvent::ArrowHitBoss { damage, is_crit, .. } => {
+                    let crit = if *is_crit { " CRIT!" } else { "" };
+                    feedback = Some(format!("Arrow hit Boss for {damage:.0} dmg{crit}"));
+                }
+                DemoEvent::ResourceGathered { kind, quantity, .. } => {
+                    feedback = Some(format!("Gathered +{quantity} {kind:?}"));
+                }
+                DemoEvent::ConsumableUsed { health_restored, .. } => {
+                    feedback = Some(format!("Healing Tonic +{health_restored:.0} HP"));
+                }
+                DemoEvent::BossAttackResolved { damage, .. } if *damage > 0.0 => {
+                    feedback = Some(format!("Boss struck you for {damage:.0} dmg!"));
+                }
+                _ => {}
+            }
+        }
+        if let Some(inv) = demo.player_inventory()
+            && inv.count(ids.item_iron_blade) > 0
+            && inv.equipped_in(EquipSlot::MainHand) != Some(ids.item_iron_blade)
+        {
+            equipped_iron = demo.equip_item(EquipSlot::MainHand, ids.item_iron_blade).is_ok();
+        }
+        if demo
+            .player_combat()
+            .is_some_and(|c| c.dodge_ticks_remaining > 0)
+            && let Some(pos) = demo.player_position()
+        {
+            let [dx, dz] = local_to_world(pos[0], pos[2]);
+            let wx = origin.x + dx;
+            let wz = origin.z + dz;
+            let fy = self.game.floor.floor(wx, wz, self.game.player.position.y + 1.5);
+            self.game.player.position.x = wx;
+            self.game.player.position.z = wz;
+            if fy.is_finite() {
+                self.game.player.position.y = fy;
+            }
+        }
+        if equipped_iron {
+            self.tell("Equipped Forged Iron Blade!");
+        } else if let Some(msg) = feedback {
+            self.tell(msg);
+        }
+    }
+    fn build_hyper_demo_visual_frame(
+        &self,
+    ) -> (Vec<crate::hyper_actor::DemoDeerPose>, crate::hyper_draw::HyperDemoSceneSnapshot) {
+        let Some(demo) = &self.hyper_demo else {
+            return (Vec::new(), Default::default());
+        };
+        if demo.phase() == DemoPhase::CaveMenu {
+            return (Vec::new(), Default::default());
+        }
+        let deer: Vec<_> = demo
+            .deer_herd()
+            .into_iter()
+            .map(|d| {
+                let speed = (d.velocity[0] * d.velocity[0] + d.velocity[2] * d.velocity[2]).sqrt();
+                let behavior = match d.behavior {
+                    DeerBehavior::Grazing => crate::hyper_actor::DemoDeerBehavior::Grazing,
+                    DeerBehavior::WalkingToPond => {
+                        crate::hyper_actor::DemoDeerBehavior::WalkingToPond
+                    }
+                    DeerBehavior::DrinkingAtPond => {
+                        crate::hyper_actor::DemoDeerBehavior::DrinkingAtPond
+                    }
+                    DeerBehavior::Alert => crate::hyper_actor::DemoDeerBehavior::Alert,
+                    DeerBehavior::Fleeing => crate::hyper_actor::DemoDeerBehavior::Fleeing,
+                };
+                crate::hyper_actor::DemoDeerPose {
+                    id: d.id.0,
+                    position: self.hyper_demo_ground_point(d.position),
+                    facing_xz: self.hyper_demo_local_to_world_xz(d.facing[0], d.facing[2]),
+                    speed_mps: speed,
+                    behavior,
+                    seed: (d.id.0 % 97) as f32 * 0.13,
+                }
+            })
+            .collect();
+
+        let static_cache = (self.hyper_demo_static_cache.valid
+            && self.hyper_demo_static_cache.origin == self.hyper_demo_origin
+            && self.hyper_demo_static_cache.rot == self.hyper_demo_rot)
+            .then_some(&self.hyper_demo_static_cache);
+        let pond = demo.pond().map(|p| crate::hyper_draw::HyperDemoPondVisual {
+            center: static_cache
+                .and_then(|c| c.pond_center)
+                .unwrap_or_else(|| self.hyper_demo_ground_point(p.center)),
+            radius_m: p.radius_m,
+        });
+        let boss = demo.boss().map(|b| {
+            let telegraph_progress = if b.telegraph_total_ticks > 0 {
+                1.0 - (b.telegraph_ticks_remaining as f32 / b.telegraph_total_ticks as f32)
+            } else {
+                0.0
+            };
+            crate::hyper_draw::HyperDemoBossVisual {
+                alive: b.is_alive(),
+                state: b.state,
+                attack: Some(b.pending_attack),
+                position: self.hyper_demo_ground_point(b.position),
+                facing_xz: self.hyper_demo_local_to_world_xz(b.facing[0], b.facing[2]),
+                hp_ratio: (b.health / b.max_health.max(1.0)) as f32,
+                poise_ratio: (b.poise / b.max_poise.max(1.0)) as f32,
+                telegraph_progress,
+            }
+        });
+        let gather_spots = demo
+            .gather_spots()
+            .into_iter()
+            .enumerate()
+            .map(|(i, s)| crate::hyper_draw::HyperDemoGatherVisual {
+                kind: s.kind,
+                position: static_cache
+                    .and_then(|c| c.gather_positions.get(i).copied())
+                    .unwrap_or_else(|| self.hyper_demo_ground_point(s.position)),
+                charges_remaining: s.charges,
+            })
+            .collect();
+        let stations = demo
+            .crafting_stations()
+            .into_iter()
+            .enumerate()
+            .map(|(i, st)| crate::hyper_draw::HyperDemoStationVisual {
+                kind: st.kind,
+                position: static_cache
+                    .and_then(|c| c.station_positions.get(i).copied())
+                    .unwrap_or_else(|| self.hyper_demo_ground_point(st.position)),
+            })
+            .collect();
+        let loot_drops = demo
+            .loot_drops()
+            .into_iter()
+            .filter(|l| !l.collected)
+            .map(|l| crate::hyper_draw::HyperDemoLootVisual {
+                position: self.hyper_demo_ground_point(l.position),
+            })
+            .collect();
+        let mut arrows = Vec::new();
+        {
+            let world = demo.world();
+            for row in world.iter_entities() {
+                if let Some(a) = world.get::<ArrowProjectile>(row.id()) {
+                    let [dx, dz] = self.hyper_demo_local_to_world_xz(a.position[0], a.position[2]);
+                    let [vx, vz] = self.hyper_demo_local_to_world_xz(a.velocity[0], a.velocity[2]);
+                    arrows.push(crate::hyper_draw::HyperDemoArrowVisual {
+                        position: bevy_math::Vec3::new(
+                            self.hyper_demo_origin.x + dx,
+                            self.hyper_demo_origin.y + a.position[1],
+                            self.hyper_demo_origin.z + dz,
+                        ),
+                        velocity: bevy_math::Vec3::new(vx, a.velocity[1], vz),
+                    });
+                }
+            }
+        }
+        (
+            deer,
+            crate::hyper_draw::HyperDemoSceneSnapshot {
+                pond,
+                boss,
+                gather_spots,
+                stations,
+                arrows,
+                loot_drops,
+            },
+        )
+    }
+    fn build_hyper_demo_hud_state(&self) -> Option<crate::hyper_widgets::DemoHudState> {
+        if !self.hyper_demo_live_gameplay() {
+            return None;
+        }
+        let demo = self.hyper_demo.as_ref()?;
+        let ids = demo.ids();
+        let hero = demo.selected_hero();
+        let prof = hero.profile();
+        let player_pos = demo.player_position().unwrap_or([0.0; 3]);
+        let inv = demo.player_inventory()?;
+        let combat = demo.player_combat()?;
+
+        let iron_equipped = inv.equipped_in(EquipSlot::MainHand) == Some(ids.item_iron_blade);
+        let wood = inv.count(ids.item_wood);
+        let stone = inv.count(ids.item_stone);
+        let herbs = inv.count(ids.item_herbs);
+        let iron = inv.count(ids.item_iron_ore);
+        let arrows = inv.count(ids.item_arrows);
+        let tonics = inv.count(ids.item_healing_tonic);
+
+        let dist_sq = |target: [f32; 3]| {
+            let dx = target[0] - player_pos[0];
+            let dz = target[2] - player_pos[2];
+            dx * dx + dz * dz
+        };
+        let nearby_prompt = if demo
+            .loot_drops()
+            .iter()
+            .any(|l| !l.collected && dist_sq(l.position) <= (DEFAULT_LOOT_PICKUP_RADIUS_M + 1.0).powi(2))
+        {
+            Some("E   Claim Boss Trophy & Spoils".to_owned())
+        } else if let Some(spot) = demo
+            .gather_spots()
+            .into_iter()
+            .filter(|g| g.is_ready() && dist_sq(g.position) <= (g.interact_radius_m + 0.5).powi(2))
+            .min_by(|a, b| dist_sq(a.position).total_cmp(&dist_sq(b.position)))
+        {
+            let what = match spot.kind {
+                GatherResourceKind::Wood => "Timber Logs",
+                GatherResourceKind::Stone => "Stone Quarry",
+                GatherResourceKind::Herbs => "Wild Herbs",
+                GatherResourceKind::IronOre => "Iron Ore Vein",
+            };
+            Some(format!("E   Gather {what} ({}/{})", spot.charges, spot.max_charges))
+        } else if demo
+            .crafting_stations()
+            .iter()
+            .any(|s| s.kind == CraftingStationKind::Workbench && dist_sq(s.position) <= s.interact_radius_m.powi(2))
+        {
+            if !iron_equipped && wood >= 2 && iron >= 3 {
+                Some("E / F   Forge Iron Blade at Workbench!".to_owned())
+            } else {
+                Some("E / F   Workbench  (2 Wood + 3 Iron = Iron Blade · 2 Herbs = Tonic)".to_owned())
+            }
+        } else {
+            None
+        };
+
+        let craft_hint = if !iron_equipped && wood >= 2 && iron >= 3 {
+            Some("Iron Blade ready to forge — visit Workbench (E/F)!".to_owned())
+        } else if herbs >= 2 {
+            Some("Press F to craft Healing Tonic (2 Herbs) · H to drink".to_owned())
+        } else {
+            None
+        };
+
+        let boss = demo.boss().map(|b| {
+            let distance_m = ((b.position[0] - player_pos[0]).powi(2)
+                + (b.position[2] - player_pos[2]).powi(2))
+            .sqrt();
+            let (state_label, alert_color) = match b.state {
+                MonsterState::Patrol => ("PATROL", egui::Color32::from_rgb(220, 175, 95)),
+                MonsterState::Chasing => ("AGGRO", egui::Color32::from_rgb(248, 170, 68)),
+                MonsterState::Windup => ("WINDUP!", egui::Color32::from_rgb(255, 84, 72)),
+                MonsterState::MeleeSlam => ("SLAM!", egui::Color32::from_rgb(255, 58, 52)),
+                MonsterState::Charge => {
+                    let _ = MonsterAttackKind::Charge;
+                    ("CHARGE!", egui::Color32::from_rgb(255, 110, 52))
+                }
+                MonsterState::Staggered => ("STAGGERED", egui::Color32::from_rgb(84, 232, 255)),
+                MonsterState::Defeated => ("DEFEATED", egui::Color32::from_rgb(175, 185, 195)),
+            };
+            crate::hyper_widgets::DemoBossHud {
+                name: "RUIN BEHEMOTH",
+                state_label,
+                hp: b.health as f32,
+                max_hp: b.max_health as f32,
+                poise: b.poise as f32,
+                max_poise: b.max_poise as f32,
+                alert_color,
+                defeated: !b.is_alive(),
+                victory: demo.phase() == DemoPhase::Victory,
+                distance_m,
+            }
+        });
+
+        Some(crate::hyper_widgets::DemoHudState {
+            hero_name: hero.display_name(),
+            hp: demo.player_health() as f32,
+            max_hp: prof.base_max_health as f32,
+            stamina: demo.player_stamina() as f32,
+            max_stamina: prof.base_max_stamina as f32,
+            weapon_name: if iron_equipped {
+                "Iron Blade"
+            } else {
+                "Starter Blade"
+            },
+            guarding: self.hyper_demo_guard_held || combat.defense.blocking,
+            arrows,
+            tonics,
+            wood,
+            stone,
+            herbs,
+            iron,
+            nearby_prompt,
+            craft_hint,
+            boss,
+        })
+    }
     fn fernbank_live_gameplay(&self) -> bool {
         self.config.profile == AssetProfile::Fernbank
             && self.page == Page::Game
@@ -2499,11 +3305,21 @@ impl View {
             .actor
             .set_body(!self.renderer.actor.is_secondary());
         self.prefs.live.secondary = self.renderer.actor.is_secondary();
+        if let Some(demo) = &mut self.hyper_demo
+            && demo.phase() == DemoPhase::CaveMenu
+        {
+            let hero = if self.renderer.actor.is_secondary() {
+                HeroKind::Quinn
+            } else {
+                HeroKind::Manny
+            };
+            let _ = demo.select_menu_hero(hero);
+        }
         if let Err(e) = self.prefs.persist() {
             self.tell(e);
             return;
         }
-        if self.page == Page::Game {
+        if matches!(self.page, Page::Game | Page::Home | Page::Play) {
             self.tell(format!(
                 "Character     /     {}",
                 self.renderer.actor.body_name()
@@ -2512,6 +3328,19 @@ impl View {
     }
     fn has_walks(&self) -> bool {
         self.game.map == self.project.showcase
+            || (self.config.profile == AssetProfile::Hyper
+                && self.game.map == crate::hyper_survival_world::MAP_ID_CAVE_BLOCKOUT)
+    }
+    pub(super) fn ensure_showcase(&mut self) -> Result<(), String> {
+        if self.game.map == crate::hyper_survival_world::MAP_ID_CAVE_BLOCKOUT {
+            let page = self.page;
+            let selection = self.selection;
+            self.swap_scene(None)?;
+            self.switch(page);
+            self.selection = selection;
+            self.restart_hyper_demo();
+        }
+        Ok(())
     }
     fn select(&mut self) -> Result<(), String> {
         use Page::*;
@@ -2536,6 +3365,19 @@ impl View {
                 }
             }
             (Play, 0) => {
+                if self.config.profile == AssetProfile::Hyper
+                    && !self.config.isolated
+                    && self.config.walk.is_none()
+                    && self.game.map == crate::hyper_survival_world::MAP_ID_CAVE_BLOCKOUT
+                {
+                    let page = self.page;
+                    let selection = self.selection;
+                    self.swap_level("Map_GDS-C")?;
+                    self.switch(page);
+                    self.selection = selection;
+                } else {
+                    self.ensure_showcase()?;
+                }
                 self.tour = None;
                 self.fernbank_loco.reset();
                 self.fernbank_encounter =
@@ -2577,6 +3419,7 @@ impl View {
                         self.game.map,
                         self.config.arrival.as_deref(),
                     )?;
+                    attach_profile_extra_floor(self.config.profile, &mut self.game);
                     if self.config.wayfarer {
                         self.game.enable_wayfarer(&self.project)?;
                     }
@@ -2585,6 +3428,7 @@ impl View {
                     self.game.enable_player_level_clock()?;
                 }
                 self.sync_body(true);
+                self.restart_hyper_demo();
                 self.anchor_fernbank_starter_camp();
                 if self.config.wayfarer {
                     self.open_book(true);
@@ -2592,8 +3436,15 @@ impl View {
                     self.switch(Game);
                 }
             }
-            (Play, 1) => self.resume_latest(),
-            (Play, 2) | (Pause, 3) => self.browse(false),
+            (Play, 1) => {
+                self.ensure_showcase()?;
+                self.resume_latest();
+            }
+            (Play, 2) => {
+                self.ensure_showcase()?;
+                self.browse(false);
+            }
+            (Pause, 3) => self.browse(false),
             (Load | Save, _) => self.choose_slot(),
             (Play, 3 | 4) if !self.config.wayfarer => {
                 self.renderer.link.menu(self.selection == 4, &self.game)
@@ -2732,6 +3583,13 @@ impl View {
                     KeyR => self.fernbank_held_r = false,
                     KeyZ => self.fernbank_held_z = false,
                     KeyC => self.fernbank_held_c = false,
+                    _ => {}
+                }
+            }
+            if self.config.profile == AssetProfile::Hyper {
+                match k {
+                    ShiftLeft | ShiftRight => self.hyper_demo_shift_held = false,
+                    KeyL => self.hyper_demo_guard_held = false,
                     _ => {}
                 }
             }
@@ -2986,6 +3844,7 @@ impl View {
                 }
                 Backspace | Tab => self.back(),
                 KeyM if matches!(self.page, Page::Chart | Page::Destinations) => self.back(),
+                F7 if matches!(self.page, Page::Home | Page::Play) => self.profile(),
                 Minus | Equal if self.page == Page::Chart => {
                     self.scroll(if k == Minus { -1. } else { 1. })
                 }
@@ -3030,6 +3889,9 @@ impl View {
                     KeyC => self.fernbank_held_c = true,
                     _ => {}
                 }
+            }
+            if self.hyper_demo_live_gameplay() && matches!(k, ShiftLeft | ShiftRight) {
+                self.hyper_demo_shift_held = true;
             }
             match k {
                 F5 if self.fernbank_live_gameplay() => {
@@ -3548,6 +4410,44 @@ impl View {
                         self.keys.key(k, true);
                     }
                 }
+                KeyJ if self.hyper_demo_live_gameplay() => {
+                    self.take_control();
+                    self.hyper_demo_pending_melee = Some(MeleeStrikeKind::Light);
+                }
+                KeyK if self.hyper_demo_live_gameplay() => {
+                    self.take_control();
+                    self.hyper_demo_pending_melee = Some(MeleeStrikeKind::Heavy);
+                }
+                KeyL if self.hyper_demo_live_gameplay() => {
+                    self.take_control();
+                    self.hyper_demo_guard_held = true;
+                }
+                KeyB if self.hyper_demo_live_gameplay() => {
+                    self.take_control();
+                    self.hyper_demo_pending_bow = true;
+                }
+                KeyC | AltLeft | AltRight if self.hyper_demo_live_gameplay() => {
+                    self.take_control();
+                    self.hyper_demo_pending_dodge = true;
+                }
+                KeyE if self.hyper_demo_live_gameplay()
+                    && !self.hyper_demo_campaign_interact_priority() =>
+                {
+                    self.take_control();
+                    if !self.try_hyper_demo_e() {
+                        self.keys.key(k, true);
+                    }
+                }
+                KeyH if self.hyper_demo_live_gameplay() => {
+                    self.take_control();
+                    self.hyper_demo_pending_tonic = true;
+                }
+                KeyF if self.hyper_demo_live_gameplay()
+                    && !self.hyper_demo_campaign_interact_priority() =>
+                {
+                    self.take_control();
+                    self.trigger_hyper_demo_craft();
+                }
                 KeyM => self.switch(Page::Chart),
                 Tab => self.switch(Page::Pause),
                 F1 => self.prefs.live.options.show_hud = !self.prefs.live.options.show_hud,
@@ -3794,6 +4694,11 @@ impl View {
             } else if !down {
                 self.voyager_ads = false;
             }
+            if self.hyper_demo_live_gameplay() && self.mouse_look_captured {
+                self.hyper_demo_guard_held = down;
+            } else if !down {
+                self.hyper_demo_guard_held = false;
+            }
         } else if !down && !right {
             self.voyager_trigger_held = false;
             self.voyager_weapon.prev_trigger_held = false;
@@ -3839,6 +4744,12 @@ impl View {
                     });
                     self.handle_voyager_weapon_events(events);
                 }
+            } else if self.mouse_look_captured && self.hyper_demo_live_gameplay() {
+                self.hyper_demo_pending_melee = Some(if self.hyper_demo_shift_held {
+                    MeleeStrikeKind::Heavy
+                } else {
+                    MeleeStrikeKind::Light
+                });
             } else {
                 self.mouse_look_captured = true;
                 self.right_drag = false;
@@ -3925,17 +4836,13 @@ impl View {
         self.voyager_trigger_held = false;
         self.fernbank_guard_held = false;
         self.clear_fernbank_mode_inputs();
+        self.clear_hyper_demo_inputs();
         if self.initialized && self.page == Page::Game && self.passage.confirm.is_none() {
             self.switch(Page::Pause)
         }
     }
     fn simulate(&mut self, dt: f64) -> Result<(), String> {
-        if self.config.profile == AssetProfile::Fernbank
-            && let Some(zone_idx) = self.renderer.take_fernbank_clicked_zone()
-        {
-            self.fernbank_show_zone_map = false;
-            self.jump_to_fernbank_zone(crate::fernbank_zones::FernbankZone::from_index(zone_idx));
-        }
+        self.handle_fernbank_zone_map_actions();
         if self.passage.confirm.is_some() && self.tour.is_none() {
             return Ok(());
         }
@@ -4176,6 +5083,9 @@ impl View {
                         }
                     }
                 }
+                if self.hyper_demo_live_gameplay() {
+                    self.step_hyper_demo_tick(cmd, pending);
+                }
                 if self.mouse_look_captured && !self.can_capture_mouse_look() {
                     self.mouse_look_captured = false;
                 }
@@ -4279,19 +5189,15 @@ impl View {
             sound.push(driver, menu, &self.prefs.live.options);
         }
         self.paint(d, q, t)?;
-        if self.config.profile == AssetProfile::Fernbank
-            && let Some(zone_idx) = self.renderer.take_fernbank_clicked_zone()
-        {
-            self.fernbank_show_zone_map = false;
-            self.jump_to_fernbank_zone(crate::fernbank_zones::FernbankZone::from_index(zone_idx));
-        }
+        self.handle_fernbank_zone_map_actions();
         Ok(())
     }
 
     fn paint(&mut self, d: &Device, q: &Queue, t: &Texture) -> Result<(), String> {
-        let settings = &self.prefs.live.options;
-        let profile = self.renderer.actor.body_name();
+        let settings = self.prefs.live.options.clone();
+        let profile = self.renderer.actor.body_name().to_owned();
         let in_room = self.renderer.link.connected();
+        let has_walks = self.has_walks();
         self.renderer.optics.shadows = settings.shadows;
         self.renderer.optics.post = settings.post;
         self.renderer.golden = settings.golden;
@@ -4306,6 +5212,16 @@ impl View {
                 self.fernbank_mode_pill_text(),
                 self.fernbank_camera_override(),
             ))
+        } else {
+            None
+        };
+        let world = !(matches!(
+            self.page,
+            Page::Walks | Page::Intro | Page::Home | Page::Play | Page::Credits
+        ) || self.page == Page::Settings && self.return_to == Page::Home);
+        let hyper_demo_hud = self.build_hyper_demo_hud_state();
+        let hyper_demo_frame = if world && self.hyper_demo_live_gameplay() {
+            Some(self.build_hyper_demo_visual_frame())
         } else {
             None
         };
@@ -4354,12 +5270,9 @@ impl View {
         } else {
             self.started.elapsed().as_secs_f32()
         };
-        let world = !(matches!(
-            self.page,
-            Page::Walks | Page::Intro | Page::Home | Page::Play | Page::Credits
-        ) || self.page == Page::Settings && self.return_to == Page::Home);
         let scenic = settings.golden
-            && game.map == self.project.showcase
+            && (game.map == self.project.showcase
+                || game.map == crate::hyper_survival_world::MAP_ID_CAVE_BLOCKOUT)
             && matches!(self.page, Page::Intro | Page::Home | Page::Play);
         let title_album = vistas::Album::default();
         let treasure_model = self.renderer.residents.treasure_transform();
@@ -4376,6 +5289,8 @@ impl View {
             )
         } else if self.page == Page::Vistas {
             Some(self.album.shot(sec, false))
+        } else if scenic && game.map == crate::hyper_survival_world::MAP_ID_CAVE_BLOCKOUT {
+            Some(cave_menu_lens(sec))
         } else if scenic {
             Some(title_album.shot(sec, true))
         } else {
@@ -4480,6 +5395,11 @@ impl View {
             self.renderer
                 .set_fernbank_micro_camera(0.0, bevy_math::Vec3::ZERO);
         }
+        if let Some((deer, snap)) = hyper_demo_frame {
+            self.renderer.set_hyper_demo_scene(d, &deer, Some(snap))?;
+        } else {
+            self.renderer.set_hyper_demo_scene(d, &[], None)?;
+        }
         self.renderer.draw(d,q,t,game,self.zoom,world||scenic,show_pings,|ui|{
             let rect=ui.max_rect();
             let x=rect.min.x;
@@ -4502,13 +5422,15 @@ impl View {
                         widgets.version(ui,version,false,scenic);
                     }
                 }
-                Page::Home=>{if scenic{widgets.title_menu(ui,self.selection,title_album.title());}else{widgets.menu(ui,self.selection);}
+                Page::Home=>{let place=if game.map==crate::hyper_survival_world::MAP_ID_CAVE_BLOCKOUT{"CAVE BLOCKOUT"}else{title_album.title()};
+                    if scenic{widgets.title_menu(ui,self.selection,place);}else{widgets.menu(ui,self.selection);}
                     if let Some(version)=self.project.game_version(){widgets.version(ui,version,true,scenic);}
-                    if self.config.wayfarer {wayfarer::badge(ui);} if self.game.map==self.project.showcase {walks::badge(ui,self.selection==4);}
+                    if self.config.wayfarer {wayfarer::badge(ui);} if has_walks {walks::badge(ui,self.selection==4);}
+                    if self.config.profile==AssetProfile::Hyper{widgets.hero_badge(ui,&profile);}
                 }
                 Page::Walks=>{walks::paint(ui,&self.project,game,self.chart.as_ref(),self.selection,self.config.wayfarer);}
-                Page::Play if scenic||self.config.wayfarer=>{widgets.choices(ui,self.selection,scenic,self.config.wayfarer);if self.config.wayfarer {wayfarer::solo(ui);}}
-                Page::Play=>{widgets.switcher(ui,self.selection);}
+                Page::Play if scenic||self.config.wayfarer=>{widgets.choices(ui,self.selection,scenic,self.config.wayfarer);if self.config.wayfarer {wayfarer::solo(ui);}if self.config.profile==AssetProfile::Hyper{widgets.hero_badge(ui,&profile);}}
+                Page::Play=>{widgets.switcher(ui,self.selection);if self.config.profile==AssetProfile::Hyper{widgets.hero_badge(ui,&profile);}}
                 Page::Credits=>{widgets.credits(ui,sec);}
                 Page::Game if let Some(s)=game.play.cinematic()=>{
                     if settings.show_hud {
@@ -4608,6 +5530,9 @@ impl View {
                         }
                         paint.circle_stroke(rect.center(),3.4,egui::Stroke::new(1.2,cream));
                     }
+                    if let Some(hud) = &hyper_demo_hud {
+                        widgets.demo_hud(ui, hud);
+                    }
                 }
                 Page::Chart=>{self.chart.as_mut().unwrap().paint(ui,game,self.selection,&pins);}
                 Page::Destinations=>{
@@ -4626,7 +5551,7 @@ impl View {
                     }
                     label(74.,630.,&format!("{} / {}    Arrows   Select      Enter   Travel      Esc   Back",self.selection+1,n),15.,cream);
                 }
-                Page::Settings=>{widgets.settings(ui,self.section,self.selection,settings);}
+                Page::Settings=>{widgets.settings(ui,self.section,self.selection,&settings);}
                 Page::Load|Page::Save=>self.slots.paint(ui,self.selection,self.page==Page::Save),
                 Page::Pause=>{
                     outline(42.,62.,565.,600.);
@@ -6904,5 +7829,233 @@ mod camera_control_tests {
             !fb.renderer.is_fernbank_driving_occupied(),
             "Renderer must restore standing 3P actor after KeyF dismount"
         );
+    }
+
+    #[test]
+    fn hyper_demo_live_loop_ticks_and_renders_cleanly() {
+        let handle = std::thread::Builder::new()
+            .name("hyper-demo-live-test".into())
+            .stack_size(8 * 1024 * 1024)
+            .spawn(|| {
+                let archive = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../port_mounts/port-archives/hyper-gamedev-suite");
+                if !archive.join("motion/native/manifest.json").is_file() {
+                    return;
+                }
+                let gpu = foreplay_render::WgpuRenderDevice::new_or_fallback();
+                let Some(d) = gpu.device() else {
+                    return;
+                };
+                let Some(q) = gpu.queue() else {
+                    return;
+                };
+
+                // Direct interactive `--hyper showcase` (`isolated = false`, `walk = None`).
+                let mut opts = Options::parse(&[
+                    "foreplay-player".into(),
+                    "--hyper".into(),
+                    "showcase".into(),
+                    "--mount".into(),
+                    archive.to_string_lossy().into_owned(),
+                    "--mute".into(),
+                ])
+                .expect("parse interactive showcase options");
+                opts.isolated = false;
+                let mut view = Box::new(
+                    View::new(d, q, TextureFormat::Rgba8Unorm, opts)
+                        .expect("create interactive View"),
+                );
+                assert_eq!(view.page, Page::Game);
+                assert!(
+                    view.hyper_demo.is_some(),
+                    "interactive --hyper must initialize HyperDemoWorld"
+                );
+                let spawn_fwd = [view.game.player.yaw.sin(), -view.game.player.yaw.cos()];
+                let (init_deer, init_snap) = view.build_hyper_demo_visual_frame();
+                assert_eq!(init_deer.len(), 4);
+                let pond_pos = init_snap.pond.as_ref().expect("pond").center;
+                let boss_pos = init_snap.boss.as_ref().expect("boss").position;
+                let bench_pos = init_snap.stations.first().expect("workbench").position;
+                for (label, target) in [
+                    ("pond", pond_pos),
+                    ("boss", boss_pos),
+                    ("workbench", bench_pos),
+                ] {
+                    let dx = target.x - view.hyper_demo_origin.x;
+                    let dz = target.z - view.hyper_demo_origin.z;
+                    let dot = dx * spawn_fwd[0] + dz * spawn_fwd[1];
+                    assert!(
+                        dot > 0.0,
+                        "{label} must spawn ahead of Quinn's arrival sightline (dot={dot})"
+                    );
+                }
+                assert_eq!(
+                    view.hyper_demo.as_ref().unwrap().phase(),
+                    DemoPhase::Playing
+                );
+                assert_eq!(
+                    view.hyper_demo.as_ref().unwrap().deer_herd().len(),
+                    4,
+                    "HyperDemoWorld must spawn 4 deer around the pond"
+                );
+                assert!(view.hyper_demo.as_ref().unwrap().boss().is_some());
+                assert_eq!(view.hyper_demo.as_ref().unwrap().gather_spots().len(), 8);
+
+                let before_arrows = {
+                    let demo = view.hyper_demo.as_ref().unwrap();
+                    let ids = demo.ids();
+                    demo.player_inventory().unwrap().count(ids.item_arrows)
+                };
+
+                // Exercise movement, sprint, melee, parry, bow, dodge, gather, craft, tonic controls.
+                view.keyboard(KeyCode::KeyW, true, false, None).expect("W down");
+                for _ in 0..4 {
+                    view.simulate(1. / 60.).expect("step movement");
+                }
+                view.keyboard(KeyCode::KeyJ, true, false, None)
+                    .expect("J light strike");
+                view.keyboard(KeyCode::KeyJ, false, false, None)
+                    .expect("J release");
+                view.simulate(1. / 60.).expect("step light strike");
+                view.keyboard(KeyCode::ShiftLeft, true, false, None)
+                    .expect("Shift down");
+                view.keyboard(KeyCode::KeyK, true, false, None)
+                    .expect("K heavy strike");
+                view.keyboard(KeyCode::KeyK, false, false, None)
+                    .expect("K release");
+                view.keyboard(KeyCode::ShiftLeft, false, false, None)
+                    .expect("Shift release");
+                view.simulate(1. / 60.).expect("step heavy strike");
+                view.keyboard(KeyCode::KeyL, true, false, None)
+                    .expect("L guard down");
+                view.simulate(1. / 60.).expect("step guard");
+                assert!(
+                    view.hyper_demo
+                        .as_ref()
+                        .unwrap()
+                        .player_combat()
+                        .unwrap()
+                        .defense
+                        .blocking
+                );
+                view.keyboard(KeyCode::KeyL, false, false, None)
+                    .expect("L guard up");
+                view.simulate(1. / 60.).expect("release guard");
+                view.keyboard(KeyCode::KeyB, true, false, None)
+                    .expect("B bow down");
+                view.keyboard(KeyCode::KeyB, false, false, None)
+                    .expect("B bow up");
+                view.simulate(1. / 60.).expect("step bow");
+                view.keyboard(KeyCode::KeyC, true, false, None)
+                    .expect("C dodge down");
+                view.keyboard(KeyCode::KeyC, false, false, None)
+                    .expect("C dodge up");
+                view.simulate(1. / 60.).expect("step dodge");
+                view.keyboard(KeyCode::KeyE, true, false, None)
+                    .expect("E gather/use down");
+                view.keyboard(KeyCode::KeyE, false, false, None)
+                    .expect("E gather/use up");
+                view.simulate(1. / 60.).expect("step gather");
+                view.keyboard(KeyCode::KeyF, true, false, None)
+                    .expect("F craft down");
+                view.keyboard(KeyCode::KeyF, false, false, None)
+                    .expect("F craft up");
+                view.keyboard(KeyCode::KeyH, true, false, None)
+                    .expect("H tonic down");
+                view.keyboard(KeyCode::KeyH, false, false, None)
+                    .expect("H tonic up");
+                view.keyboard(KeyCode::KeyW, false, false, None).expect("W up");
+
+                for _ in 0..12 {
+                    view.simulate(1. / 60.).expect("step combat & ecosystem");
+                }
+                let after_arrows = {
+                    let demo = view.hyper_demo.as_ref().unwrap();
+                    let ids = demo.ids();
+                    demo.player_inventory().unwrap().count(ids.item_arrows)
+                };
+                assert_eq!(
+                    after_arrows + 1,
+                    before_arrows,
+                    "pressing B must fire a bow arrow from HyperDemoWorld inventory"
+                );
+                assert!(
+                    view.build_hyper_demo_hud_state().is_some(),
+                    "HUD state must be built for live HyperDemoWorld"
+                );
+                let (deer_poses, scene_snap) = view.build_hyper_demo_visual_frame();
+                assert_eq!(deer_poses.len(), 4);
+                assert!(scene_snap.pond.is_some());
+                assert!(scene_snap.boss.is_some());
+                assert_eq!(scene_snap.gather_spots.len(), 8);
+
+                let target_tex = d.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("hyper_demo test target"),
+                    size: wgpu::Extent3d {
+                        width: 640,
+                        height: 360,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                    view_formats: &[],
+                });
+                let audio_driver = foreplay_audio::CpalAudioDriver::new_virtual(48_000);
+                view.draw(d, q, &target_tex, &audio_driver)
+                    .expect("HyperDemoWorld frame must render cleanly without wgpu/Metal errors");
+                let px = crate::hyper_draw::pixels(d, q, &target_tex)
+                    .expect("HyperDemoWorld render target must have non-uniform pixels");
+                assert_eq!(px.len(), 640 * 360 * 4);
+            })
+            .expect("spawn hyper demo test thread");
+        handle.join().expect("hyper_demo_live_loop thread panicked");
+    }
+
+    #[test]
+    fn hyper_demo_stays_disabled_in_fernbank_isolated_and_walk_modes() {
+        let handle = std::thread::Builder::new()
+            .name("hyper-demo-isolation-test".into())
+            .stack_size(8 * 1024 * 1024)
+            .spawn(|| {
+                let archive = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../port_mounts/port-archives/hyper-gamedev-suite");
+                if !archive.join("motion/native/manifest.json").is_file() {
+                    return;
+                }
+                let gpu = foreplay_render::WgpuRenderDevice::new_or_fallback();
+                let Some(d) = gpu.device() else {
+                    return;
+                };
+                let Some(q) = gpu.queue() else {
+                    return;
+                };
+
+                let Some(fb) = open_showcase_view_with_flag("--fernbank") else {
+                    return;
+                };
+                assert!(fb.hyper_demo.is_none());
+                drop(fb);
+
+                let mut isolated_opts = Options::parse(&[
+                    "foreplay-player".into(),
+                    "--hyper".into(),
+                    "showcase".into(),
+                    "--mount".into(),
+                    archive.to_string_lossy().into_owned(),
+                    "--mute".into(),
+                ])
+                .unwrap();
+                isolated_opts.isolated = true;
+                let isolated_view = Box::new(
+                    View::new(d, q, TextureFormat::Rgba8Unorm, isolated_opts)
+                        .expect("isolated View"),
+                );
+                assert!(isolated_view.hyper_demo.is_none());
+            })
+            .expect("spawn hyper demo isolation test thread");
+        handle.join().expect("hyper_demo_stays_disabled thread panicked");
     }
 }

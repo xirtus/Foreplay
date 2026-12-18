@@ -8,6 +8,7 @@ description = "MPL-2.0 runtime asset loaders (.glb/.gltf rigged meshes & animati
 
 [dependencies]
 foreplay-ir = { path = "../foreplay-ir" }
+foreplay-persona = { path = "../foreplay-persona" }
 bevy_math = { workspace = true }
 gltf = { workspace = true }
 serde = { workspace = true }

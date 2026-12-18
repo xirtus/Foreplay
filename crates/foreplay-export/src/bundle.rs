@@ -339,6 +339,7 @@ impl ProjectExporter {
                     include_feel_dev_hud: true,
                     include_atlas_json: true,
                     tone_mapping: foreplay_threejs::ThreeToneMapping::AgX,
+                    ..Default::default()
                 };
 
                 let bundle = foreplay_threejs::compile_ir_to_threejs_project(&scene, &gd_scripts, &ts_scripts, &opts)

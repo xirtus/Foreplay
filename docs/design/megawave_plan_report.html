@@ -1,0 +1,1022 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Foreplay Megawave Architectural Plan — MandalaEffect, Tessera, Continuum, CausalField & Rays House</title>
+  <style>
+    :root {
+      --bg: #07090e;
+      --bg-elev: #0e131d;
+      --bg-card: #131a27;
+      --bg-soft: #182131;
+      --border: rgba(148, 163, 184, 0.16);
+      --border-hi: rgba(56, 189, 248, 0.4);
+      --text: #e6edf7;
+      --muted: #93a3b8;
+      --dim: #64748b;
+      --cyan: #38bdf8;
+      --emerald: #34d399;
+      --amber: #fbbf24;
+      --violet: #a78bfa;
+      --rose: #fb7185;
+      --orange: #fb923c;
+      --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; background: var(--bg); color: var(--text); font-family: var(--sans); }
+    body {
+      margin: 0;
+      padding: 0;
+      background:
+        radial-gradient(1200px 520px at 15% -5%, rgba(56, 189, 248, 0.12), transparent 65%),
+        radial-gradient(900px 480px at 85% 0%, rgba(167, 139, 250, 0.11), transparent 60%),
+        var(--bg);
+      line-height: 1.55;
+      font-size: 15px;
+    }
+
+    a { color: var(--cyan); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code, pre { font-family: var(--mono); }
+    code {
+      background: rgba(56, 189, 248, 0.1);
+      color: #bae6fd;
+      padding: 0.12em 0.38em;
+      border-radius: 5px;
+      font-size: 0.88em;
+    }
+    pre {
+      background: #090d15;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      overflow-x: auto;
+      font-size: 12.5px;
+      line-height: 1.48;
+      color: #dbeafe;
+      margin: 12px 0;
+    }
+
+    .shell { max-width: 1440px; margin: 0 auto; padding: 28px 24px 80px; }
+
+    /* Hero */
+    .hero {
+      background: linear-gradient(145deg, rgba(19, 26, 39, 0.96), rgba(10, 14, 22, 0.98));
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 28px 30px;
+      margin-bottom: 24px;
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+    }
+    .kicker {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--cyan);
+      margin-bottom: 10px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text);
+    }
+    .badge.cyan { border-color: rgba(56, 189, 248, 0.45); color: var(--cyan); background: rgba(56, 189, 248, 0.1); }
+    .badge.emerald { border-color: rgba(52, 211, 153, 0.45); color: var(--emerald); background: rgba(52, 211, 153, 0.1); }
+    .badge.violet { border-color: rgba(167, 139, 250, 0.45); color: var(--violet); background: rgba(167, 139, 250, 0.1); }
+    .badge.amber { border-color: rgba(251, 191, 36, 0.45); color: var(--amber); background: rgba(251, 191, 36, 0.1); }
+    .badge.rose { border-color: rgba(251, 113, 133, 0.45); color: var(--rose); background: rgba(251, 113, 133, 0.1); }
+
+    h1 {
+      margin: 4px 0 12px;
+      font-size: clamp(26px, 3vw, 38px);
+      line-height: 1.15;
+      letter-spacing: -0.02em;
+      color: #f8fafc;
+    }
+    .lead { color: var(--muted); max-width: 980px; font-size: 16px; margin: 0 0 18px; }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+      gap: 12px;
+      margin-top: 18px;
+    }
+    .kpi {
+      background: var(--bg-soft);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 13px 15px;
+    }
+    .kpi-val { font-size: 22px; font-weight: 700; color: #f8fafc; letter-spacing: -0.02em; font-family: var(--mono); }
+    .kpi-label { font-size: 12px; color: var(--muted); margin-top: 3px; }
+
+    /* Sticky Filter Toolbar */
+    .toolbar {
+      position: sticky;
+      top: 10px;
+      z-index: 40;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+      background: rgba(14, 19, 29, 0.92);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 10px 14px;
+      margin-bottom: 24px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+    }
+    .filter-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+    .pill-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--muted);
+      padding: 6px 11px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .pill-btn:hover { color: var(--text); border-color: var(--border-hi); }
+    .pill-btn.active {
+      background: rgba(56, 189, 248, 0.16);
+      color: #e0f2fe;
+      border-color: var(--cyan);
+    }
+    .toolbar-actions { display: flex; gap: 8px; align-items: center; }
+    .search-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 6px 11px;
+      border-radius: 8px;
+      font-size: 13px;
+      min-width: 220px;
+    }
+    .search-box:focus { outline: none; border-color: var(--cyan); }
+
+    /* Sections & Cards */
+    section.panel {
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 24px 26px;
+      margin-bottom: 22px;
+    }
+    section.panel h2 {
+      margin: 0 0 8px;
+      font-size: 22px;
+      color: #f8fafc;
+      letter-spacing: -0.01em;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+    section.panel h3 { margin: 20px 0 8px; font-size: 17px; color: #e2e8f0; }
+    section.panel h4 { margin: 14px 0 6px; font-size: 14.5px; color: var(--cyan); }
+    .sub { color: var(--muted); margin: 0 0 16px; font-size: 14.5px; }
+
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 16px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+    }
+    .card.accent-cyan { border-top: 3px solid var(--cyan); }
+    .card.accent-emerald { border-top: 3px solid var(--emerald); }
+    .card.accent-violet { border-top: 3px solid var(--violet); }
+    .card.accent-amber { border-top: 3px solid var(--amber); }
+    .card.accent-rose { border-top: 3px solid var(--rose); }
+    .card h3, .card h4 { margin-top: 0; }
+
+    .meta-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+
+    blockquote {
+      margin: 14px 0;
+      padding: 12px 16px;
+      border-left: 3px solid var(--cyan);
+      background: rgba(56, 189, 248, 0.06);
+      border-radius: 0 10px 10px 0;
+      color: #dbeafe;
+    }
+
+    /* Tables */
+    .table-wrap { overflow-x: auto; margin: 12px 0; border: 1px solid var(--border); border-radius: 10px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; background: var(--bg-card); }
+    th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { background: #101725; color: #cbd5e1; font-weight: 600; font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.04em; }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: rgba(255, 255, 255, 0.02); }
+
+    /* Gallery & SVG */
+    .render-gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-top: 14px; }
+    figure.render-card {
+      margin: 0;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    figure.render-card img { display: block; width: 100%; height: 210px; object-fit: cover; background: #05070b; }
+    figure.render-card figcaption { padding: 10px 13px; font-size: 12.5px; color: var(--muted); }
+
+    .svg-box {
+      background: #090d15;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      overflow-x: auto;
+      margin: 14px 0;
+    }
+    .svg-box svg { width: 100%; min-width: 920px; height: auto; display: block; }
+
+    details {
+      background: rgba(9, 13, 21, 0.7);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+      margin: 10px 0;
+    }
+    summary { cursor: pointer; font-weight: 600; color: #e2e8f0; font-size: 13.5px; }
+    details[open] summary { margin-bottom: 10px; color: var(--cyan); }
+
+    .is-hidden { display: none !important; }
+    .ascii-arch { display: block; }
+    @media (min-width: 960px) {
+      .ascii-arch { font-size: 11.5px; }
+    }
+  </style>
+</head>
+<body>
+<main class="shell">
+
+  <!-- =========================================================
+       HERO & EXECUTIVE THESIS
+       ========================================================= -->
+  <header class="hero" data-pillar="all">
+    <div class="kicker">
+      <span>Foreplay Engine (`fp-engine`) × Polyamour Megawave RFC</span>
+      <span class="badge cyan">Pre-Fan-Out Architecture Review</span>
+      <span class="badge emerald">Runtime MPL-2.0 · Tooling GPL-3.0-only</span>
+      <span class="badge violet">xirtus/Foreplay#6 Companion</span>
+    </div>
+    <h1>Megawave Master Plan: Outdoing Houdini, UE5 Nanite/Niagara/Lumen &amp; RAGE 9</h1>
+    <p class="lead">
+      Integrated synthesis of <strong>3 codebase reality audits</strong> + <strong>4 deep research investigations</strong>
+      (Houdini 20.5/21 Copernicus/PDG/OTiS, 2024–2026 SIGGRAPH/HPG/I3D/arXiv breakthroughs, MIT/Apache-2.0 open-source geometry/sim repos,
+      vendor silicon specs, and our <code>3JSE</code> <em>Gaussian Causal Field + ResponseCard</em> substrate). Zero Rust implementation edits or
+      <code>#6</code> fan-out occur until review sign-off.
+    </p>
+    <p>
+      <strong>Companion Spec:</strong>
+      <a href="POLYAMOUR_HOUDINI_SUPERIOR_PLAN.md">docs/design/POLYAMOUR_HOUDINI_SUPERIOR_PLAN.md</a> ·
+      <a href="../ports/nanite-houdini-architecture/04_live_metal_1080p_proof.md">04_live_metal_1080p_proof.md</a> ·
+      <a href="../ports/04_console_magic_and_symbolic_math_moonshots.md">04_console_magic_and_symbolic_math_moonshots.md</a> ·
+      <a href="../GPU_AND_SEXOS_SAS_REPORT.md">GPU_AND_SEXOS_SAS_REPORT.md</a>
+    </p>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="kpi-val">9.30 ms</div>
+        <div class="kpi-label">Verified M5 Metal 1080p City Sample median (<strong>107.6 FPS</strong>, <code>47.94 MiB</code> VRAM)</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val">&le; 3.5 B/tri</div>
+        <div class="kpi-label">Tessera DGF-128 target (vs UE5 Nanite ~14.4 B/tri, zero raw VBs)</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val">26.8 KB</div>
+        <div class="kpi-label">Tiny-NeDO v3 FP16 cloth V-cycle (<code>neural_cloth_gpu.rs</code>) + BS-Cloth + AVBD</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val">52.5&times; / 5,400&times;</div>
+        <div class="kpi-label">GPU 4-pass LSD Radix Sort BW cut &amp; LangSplat V2 semantic dict compression</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val">&ge; 20% faster</div>
+        <div class="kpi-label">Rays House p95 GPU target vs UE5.7 Lumen HWRT + MegaLights at 60–120 FPS</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val">0 B .wav</div>
+        <div class="kpi-label">Modal + <code>Cwbvh8</code> canopy ray acoustics driven live by <code>CausalField</code></div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Progressive Interactive Toolbar -->
+  <nav class="toolbar" aria-label="Plan filters">
+    <div class="filter-pills" id="pillar-pills">
+      <button type="button" class="pill-btn active" data-filter="all">All Pillars</button>
+      <button type="button" class="pill-btn" data-filter="architecture">System Map</button>
+      <button type="button" class="pill-btn" data-filter="mandalaeffect">MandalaEffect</button>
+      <button type="button" class="pill-btn" data-filter="tessera">Tessera (Nanite+)</button>
+      <button type="button" class="pill-btn" data-filter="continuum">Continuum (Niagara+)</button>
+      <button type="button" class="pill-btn" data-filter="causalfield">CausalField (3JSE)</button>
+      <button type="button" class="pill-btn" data-filter="rayshouse">Rays House + Silicon</button>
+      <button type="button" class="pill-btn" data-filter="consolidation">Consolidation Audit</button>
+      <button type="button" class="pill-btn" data-filter="waves">Waves A–F</button>
+    </div>
+    <div class="toolbar-actions">
+      <input id="search-input" class="search-box" type="search" placeholder="Filter Wild Bets, crates, arXiv..." />
+      <button type="button" class="pill-btn" id="toggle-details-btn">Expand All Code Specs</button>
+    </div>
+  </nav>
+
+  <!-- =========================================================
+       SECTION 1: UNIFIED ARCHITECTURE & SYSTEM REGISTRY
+       ========================================================= -->
+  <section class="panel" id="sec-architecture" data-pillar="architecture">
+    <h2>1. Unified System Registry &amp; End-to-End Architecture</h2>
+    <p class="sub">
+      Why Houdini + UE5 + RAGE hit structural walls: offline Alembic/BGEO serialization (~45 min cooks / 110.5 GB disk in UE5 City Sample),
+      Nanite failing on deformable tissues and translucent canopies, Niagara burning 128 B/particle while disconnected from meshes/audio, and
+      RAGE 9 hitting a 30 fps console cap with temporal ghosting. Foreplay solves all four with <strong>Zero-Serialization Live IR</strong> and
+      <strong>Two Realities, One Causal Source</strong>.
+    </p>
+
+    <!-- Rich Vector Diagram for Direct Browser View -->
+    <div class="svg-box">
+      <svg viewBox="0 0 1160 470" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Foreplay Megawave Architecture Dataflow">
+        <defs>
+          <linearGradient id="gCyan" x1="0" x2="1" y1="0" y2="1"><stop offset="0%" stop-color="#0ea5e9" stop-opacity="0.28"/><stop offset="100%" stop-color="#0369a1" stop-opacity="0.12"/></linearGradient>
+          <linearGradient id="gEmerald" x1="0" x2="1" y1="0" y2="1"><stop offset="0%" stop-color="#10b981" stop-opacity="0.28"/><stop offset="100%" stop-color="#047857" stop-opacity="0.12"/></linearGradient>
+          <linearGradient id="gViolet" x1="0" x2="1" y1="0" y2="1"><stop offset="0%" stop-color="#8b5cf6" stop-opacity="0.28"/><stop offset="100%" stop-color="#5b21b6" stop-opacity="0.12"/></linearGradient>
+          <linearGradient id="gAmber" x1="0" x2="1" y1="0" y2="1"><stop offset="0%" stop-color="#f59e0b" stop-opacity="0.28"/><stop offset="100%" stop-color="#b45309" stop-opacity="0.12"/></linearGradient>
+          <linearGradient id="gRose" x1="0" x2="1" y1="0" y2="1"><stop offset="0%" stop-color="#f43f5e" stop-opacity="0.28"/><stop offset="100%" stop-color="#9f1239" stop-opacity="0.12"/></linearGradient>
+          <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#7dd3fc"/>
+          </marker>
+        </defs>
+
+        <!-- Column 1: MandalaEffect -->
+        <rect x="18" y="24" width="245" height="270" rx="12" fill="url(#gViolet)" stroke="#a78bfa" stroke-width="1.5"/>
+        <text x="34" y="50" fill="#e9d5ff" font-size="14" font-weight="700">MANDALAEFFECT + POLYAMOUR</text>
+        <text x="34" y="68" fill="#cbd5e1" font-size="11">Live DCC IS the Engine (MPL-2.0 / GPL-3.0)</text>
+        <rect x="32" y="84" width="217" height="44" rx="7" fill="#0d1320" stroke="#475569"/>
+        <text x="42" y="103" fill="#f8fafc" font-size="11.5" font-weight="600">GA4 GeoDetail + SopDag</text>
+        <text x="42" y="119" fill="#94a3b8" font-size="10">Point/Vtx/Prim/Detail · 256b Merkle · Lazy Fusion</text>
+        <rect x="32" y="138" width="217" height="44" rx="7" fill="#0d1320" stroke="#475569"/>
+        <text x="42" y="157" fill="#f8fafc" font-size="11.5" font-weight="600">WrangleVM (egg + Autodiff) + PolyCopGpu</text>
+        <text x="42" y="173" fill="#94a3b8" font-size="10">WGSL/SIMD · 10 Terrain Shaders · SlapComp</text>
+        <rect x="32" y="192" width="217" height="44" rx="7" fill="#0d1320" stroke="#475569"/>
+        <text x="42" y="211" fill="#f8fafc" font-size="11.5" font-weight="600">RockForge + KineFX/APEX + TopScheduler</text>
+        <text x="42" y="227" fill="#94a3b8" font-size="10">Voronoi · StrataStack · Talus · PackedCharacter</text>
+        <rect x="32" y="246" width="217" height="36" rx="7" fill="#17112b" stroke="#8b5cf6"/>
+        <text x="42" y="268" fill="#ddd6fe" font-size="10.5" font-weight="600">Scan-to-.fhda + McpBubbleTransactionBatch</text>
+
+        <!-- Column 2: CausalField Core -->
+        <rect x="305" y="24" width="250" height="270" rx="12" fill="url(#gEmerald)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="321" y="50" fill="#a7f3d0" font-size="14" font-weight="700">CAUSALFIELD (3JSE CORE)</text>
+        <text x="321" y="68" fill="#cbd5e1" font-size="11">Two Realities, One Authoritative Source</text>
+        <rect x="319" y="84" width="222" height="58" rx="7" fill="#0d1320" stroke="#34d399"/>
+        <text x="329" y="103" fill="#f8fafc" font-size="11.5" font-weight="600">WorldFieldCell32 (32 B/cell · 3.2 MB)</text>
+        <text x="329" y="119" fill="#94a3b8" font-size="10">Temp, Moisture, Liquid, Compaction, Fuel, Char</text>
+        <text x="329" y="133" fill="#6ee7b7" font-size="10">10k–200k Sparse Cells @ 1–30 Hz · Deterministic</text>
+        <rect x="319" y="152" width="222" height="54" rx="7" fill="#0d1320" stroke="#475569"/>
+        <text x="329" y="171" fill="#f8fafc" font-size="11.5" font-weight="600">ResponseCardGpu128 (128 B · 4 Experts)</text>
+        <text x="329" y="187" fill="#94a3b8" font-size="10">[Elastic, Granular, WetCohesive, FluidLike]</text>
+        <text x="329" y="200" fill="#94a3b8" font-size="10">+ Optical, Acoustic Modal, Thermo, Eco</text>
+        <rect x="319" y="216" width="222" height="66" rx="7" fill="#0d1320" stroke="#475569"/>
+        <text x="329" y="234" fill="#f8fafc" font-size="11.5" font-weight="600">Cluster Indirection &amp; Semantics</text>
+        <text x="329" y="250" fill="#94a3b8" font-size="10">CausalClusterBinding16 · LangSplatV2 (256 KiB)</text>
+        <text x="329" y="264" fill="#94a3b8" font-size="10">SurfaceResponse · Oxide · Flora · Audio · &lt;40 KB/s Net</text>
+
+        <!-- Column 3: Continuum + Tessera -->
+        <rect x="598" y="24" width="258" height="128" rx="12" fill="url(#gAmber)" stroke="#fbbf24" stroke-width="1.5"/>
+        <text x="614" y="50" fill="#fde68a" font-size="14" font-weight="700">CONTINUUM (NIAGARA / MPM+)</text>
+        <text x="614" y="68" fill="#cbd5e1" font-size="10.5">T0: ChronosEmitter64 (64B/1M) + VortonRing64</text>
+        <text x="614" y="84" fill="#cbd5e1" font-size="10.5">T1: VPFM + NarrowBand FLIP + MLS-MPM (F push)</text>
+        <text x="614" y="100" fill="#cbd5e1" font-size="10.5">T2: AVBD + BS-Cloth + tinyNeDO v3 (26.8 KB)</text>
+        <text x="614" y="116" fill="#fcd34d" font-size="10.5">+ &lt;32 KB ML Volume Upres &amp; Point Surfacing</text>
+        <text x="614" y="132" fill="#94a3b8" font-size="10">Neptune v0.4.1 SWE / Ocean Wave Coupling</text>
+
+        <rect x="598" y="166" width="258" height="128" rx="12" fill="url(#gCyan)" stroke="#38bdf8" stroke-width="1.5"/>
+        <text x="614" y="192" fill="#bae6fd" font-size="14" font-weight="700">TESSERA (NANITE+)</text>
+        <text x="614" y="210" fill="#cbd5e1" font-size="10.5">DGF-128 Blocks (&le;3.5 B/tri) · VisPixel64</text>
+        <text x="614" y="226" fill="#cbd5e1" font-size="10.5">WorkGraph-WGSL Flora + SoftwareOmm64</text>
+        <text x="614" y="242" fill="#cbd5e1" font-size="10.5">UnifiedHoloBrick64 (64B) · NeuralVDB · HoloPrism</text>
+        <text x="614" y="258" fill="#7dd3fc" font-size="10.5">RelightableCausalSplat48 (KHR_spz 10-10-10-2)</text>
+        <text x="614" y="274" fill="#94a3b8" font-size="10">Brush 4-Pass LSD Radix Sort (52.5x BW Cut)</text>
+
+        <!-- Column 4: Rays House + Audio + Export -->
+        <rect x="898" y="24" width="244" height="270" rx="12" fill="url(#gRose)" stroke="#fb7185" stroke-width="1.5"/>
+        <text x="914" y="50" fill="#fecdd3" font-size="14" font-weight="700">RAYS HOUSE &amp; OUTPUTS</text>
+        <text x="914" y="68" fill="#cbd5e1" font-size="11">Unified RT, Lighting, GI &amp; Modal Audio</text>
+        <rect x="912" y="84" width="216" height="58" rx="7" fill="#0d1320" stroke="#fb7185"/>
+        <text x="922" y="103" fill="#f8fafc" font-size="11.5" font-weight="600">TlasBlasCache (Cwbvh8 / RayQuery)</text>
+        <text x="922" y="119" fill="#94a3b8" font-size="10">ReSTIR DI + PG (SIGGRAPH Asia '25) + PT Enh.</text>
+        <text x="922" y="133" fill="#fda4af" font-size="10">CGNS (HPG '26) + Multi-Layer Splatting (SIG '26)</text>
+        <rect x="912" y="152" width="216" height="54" rx="7" fill="#0d1320" stroke="#475569"/>
+        <text x="922" y="171" fill="#f8fafc" font-size="11.5" font-weight="600">ORCA-Seeded Haar-NRC + Substrate</text>
+        <text x="922" y="187" fill="#94a3b8" font-size="10">.fntc-v2 (KAN + 2b TSNC) · 6D TT-BTF (&lt;120 KiB)</text>
+        <text x="922" y="200" fill="#94a3b8" font-size="10">SpecularMotionAt + ForeplaySR</text>
+        <rect x="912" y="216" width="216" height="66" rx="7" fill="#0d1320" stroke="#475569"/>
+        <text x="922" y="234" fill="#f8fafc" font-size="11.5" font-weight="600">Shared Non-Visual Rays</text>
+        <text x="922" y="250" fill="#94a3b8" font-size="10">KlankCanopy + ModalAudioGraph (0 B .wav)</text>
+        <text x="922" y="264" fill="#94a3b8" font-size="10">AI Sightlines · Ballistics · Bobbin M-028 JIT</text>
+
+        <!-- Bottom Silicon Bar -->
+        <rect x="18" y="328" width="1124" height="118" rx="12" fill="#0d1320" stroke="#334155" stroke-width="1.5"/>
+        <text x="36" y="354" fill="#38bdf8" font-size="13" font-weight="700">HARDWARE SILICON EXPLOITATION BUS (Zero Raw POSIX Outside foreplay-platform)</text>
+        <rect x="36" y="370" width="210" height="58" rx="8" fill="#131a27" stroke="#475569"/>
+        <text x="48" y="391" fill="#f8fafc" font-size="11.5" font-weight="600">Apple Silicon (Metal 4)</text>
+        <text x="48" y="408" fill="#94a3b8" font-size="10">TBDR Tile Memory · MTLTensor</text>
+        <text x="48" y="421" fill="#94a3b8" font-size="10">M5 NAX Shader ML · MetalFX</text>
+        <rect x="256" y="370" width="220" height="58" rx="8" fill="#131a27" stroke="#475569"/>
+        <text x="268" y="391" fill="#f8fafc" font-size="11.5" font-weight="600">NVIDIA + SexOS Satin</text>
+        <text x="268" y="408" fill="#94a3b8" font-size="10">CLAS/PTLAS · OMM+SER · CoopVec</text>
+        <text x="268" y="421" fill="#94a3b8" font-size="10">0-Syscall Doorbell · Syscall 90 BAR1</text>
+        <rect x="486" y="370" width="220" height="58" rx="8" fill="#131a27" stroke="#475569"/>
+        <text x="498" y="391" fill="#f8fafc" font-size="11.5" font-weight="600">AMD RDNA 4 + PS5 Pro</text>
+        <text x="498" y="408" fill="#94a3b8" font-size="10">Work Graphs + Mesh Nodes · DGF</text>
+        <text x="498" y="421" fill="#94a3b8" font-size="10">FSR Redstone NRC · 300 INT8 TOPS</text>
+        <rect x="716" y="370" width="204" height="58" rx="8" fill="#131a27" stroke="#475569"/>
+        <text x="728" y="391" fill="#f8fafc" font-size="11.5" font-weight="600">Intel Battlemage / Arc</text>
+        <text x="728" y="408" fill="#94a3b8" font-size="10">XMX dx::linalg CoopVec</text>
+        <text x="728" y="421" fill="#94a3b8" font-size="10">Intel TSNC (73–75% VRAM cut)</text>
+        <rect x="930" y="370" width="194" height="58" rx="8" fill="#131a27" stroke="#475569"/>
+        <text x="942" y="391" fill="#f8fafc" font-size="11.5" font-weight="600">WebGPU / Handhelds</text>
+        <text x="942" y="408" fill="#94a3b8" font-size="10">16 KiB var&lt;workgroup&gt; KAN</text>
+        <text x="942" y="421" fill="#94a3b8" font-size="10">SoftwareOmm64 + Blelloch Scan</text>
+
+        <!-- Arrows -->
+        <line x1="263" y1="158" x2="302" y2="158" stroke="#7dd3fc" stroke-width="2" marker-end="url(#arrow)"/>
+        <line x1="555" y1="90" x2="594" y2="90" stroke="#7dd3fc" stroke-width="2" marker-end="url(#arrow)"/>
+        <line x1="555" y1="228" x2="594" y2="228" stroke="#7dd3fc" stroke-width="2" marker-end="url(#arrow)"/>
+        <line x1="856" y1="158" x2="894" y2="158" stroke="#7dd3fc" stroke-width="2" marker-end="url(#arrow)"/>
+        <line x1="580" y1="294" x2="580" y2="325" stroke="#7dd3fc" stroke-width="2" marker-end="url(#arrow)"/>
+      </svg>
+    </div>
+
+    <!-- Fallback ASCII diagram for Project Review readableHTML() mode -->
+    <pre class="ascii-arch">[MandalaEffect + Polyamour] ──► GeoDetail (.fhda / SopDag / WrangleVM / PolyCopGpu / TopScheduler / RockForge)
+         │ Zero-Copy Shared Memory (MPL-2.0 Runtime + GPL-3.0 Authoring / Scan-to-.fhda ML)
+         ▼
+[CausalField (3JSE Core)]  ──► WorldFieldCell32 (32 B/cell, 10k-200k @ 1-30 Hz) + ResponseCardGpu128 (4 Experts)
+    ├──► SurfaceResponse (Oxide/Vehicle Grip &amp; Sinkage) &amp; Zero-WAV Modal/Canopy Audio &amp; LangSplat V2 (&lt;0.08 ms Query)
+    ├──► [Continuum] Tier 0: ChronosEmitter64 (64B/1M) + VortonRing64 │ Tier 1: VPFM + FLIP + MLS-MPM (F Push-Forward)
+    │                Tier 2: AVBD + BS-Cloth + tinyNeDO v3 (26.8 KB) + &lt;32 KB ML Volume Upres &amp; Neptune v0.4.1
+    └──► [Tessera]   DGF-128 (&le;3.5 B/tri) + VisPixel64 + WorkGraph-WGSL Flora + UnifiedHoloBrick64 + RelightableCausalSplat48
+             │ Single Resident TlasBlasCache (Cwbvh8 / RayQuery + OMM) + 4-Pass Brush LSD Radix Sort
+             ▼
+[Rays House] ──► ReSTIR DI/PG (SIGGRAPH Asia '25) + CGNS (HPG '26) + Multi-Layer Splatting (SIGGRAPH '26) + ReSTIR PT Enhanced (I3D '26)
+             ──► ORCA-Seeded Haar-NRC + Substrate (.fntc-v2 KAN+TSNC &amp; 6D TT-BTF) + SpecularMotionAt + ForeplaySR</pre>
+
+    <h3>Canonical Engine System Registry</h3>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>System Codename</th><th>Role / Replaces</th><th>Authoritative Crates &amp; Key Files</th><th>Integration Lead</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>Neptune</strong></td><td>Ocean, IFFT surf, shorebreak, rivers, waterfalls, 2D SWE</td><td><code>xirtus/neptune</code>, <code>NeptunePlugin</code>, <code>fluid_flux_exact_gpu.rs</code></td><td>Shared (#3 / #6)</td></tr>
+          <tr><td><strong>Oxide</strong></td><td>Survival rules, crafting, snapping, vitals, vehicles, co-op</td><td><code>xirtus/oxide</code>, <code>foreplay-gameplay::surface</code>, <code>foreplay-sim</code></td><td>Shared (#6)</td></tr>
+          <tr><td><strong>Flora</strong></td><td>500k trees + 350k understory, stochastic pruning, seasons</td><td><code>crates/foreplay-flora</code> (PR #7), <code>arbor.rs</code>, <code>arbor_nanite_gpu.rs</code></td><td>Claude + Shared</td></tr>
+          <tr><td><strong>Persona</strong></td><td>Parametric humans, DNA rigs, hair, skin/eye, garments</td><td><code>crates/foreplay-persona</code>, <code>persona_skin_eye_gpu.rs</code>, <code>bspline_cloth.rs</code></td><td>Shared (#6)</td></tr>
+          <tr><td><strong>Polyamour</strong></td><td>Interactive 3D modeler, sculpting, UVs, live viewport</td><td><code>crates/foreplay-polyamour</code>, <code>foreplay-editor/src/tabs/polyamour_model.rs</code></td><td>Core Studio</td></tr>
+          <tr><td><strong>MandalaEffect</strong></td><td>Houdini-superior PCG, Copernicus, TOPs, VEX/Wrangle &amp; inverse ML</td><td><code>foreplay-polyamour</code>, <code>foreplay-terrain</code>, <code>foreplay-core::pcg*</code>, <code>foreplay-export</code></td><td>This RFC</td></tr>
+          <tr><td><strong>Tessera</strong> <em>(accepted)</em></td><td>UE5 Nanite replacement (virtual geometry, voxels, clusters, splats)</td><td><code>nanite_cluster_codec</code>, <code>nanite_compressed_visbuf</code>, <code>nanite_virtual_stream</code>, <code>arbor_nanite_gpu</code></td><td>Shared + This RFC</td></tr>
+          <tr><td><strong>Continuum</strong></td><td>UE5 Niagara + Houdini Vellum/MPM/Pyro/OTiS replacement</td><td><code>continuum_vfx</code>, <code>vellum_gpu</code>, <code>fluid_houdini_upgrade</code>, <code>neural_cloth_gpu</code>, <code>gen2_moonshots</code></td><td>Shared + This RFC</td></tr>
+          <tr><td><strong>CausalField</strong></td><td>3JSE <code>WorldField</code> + <code>ResponseCard</code> single-source unifier</td><td><code>foreplay-core</code>, <code>foreplay-gameplay::surface</code>, <code>gaussian_causal_splats</code>, <code>foreplay-audio</code></td><td>This RFC (from 3JSE)</td></tr>
+          <tr><td><strong>Rays House</strong></td><td>Unified ray tracer, lighting, shadows, GI, neural codecs &amp; SR</td><td><code>wavefront_restir</code>, <code>neural_wavelet_gi</code>, <code>megalights_substrate</code>, <code>lumen_zero</code>, <code>ntc</code>, <code>sexos_gpu</code></td><td><code>Rays House</code> + This RFC</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>Verified Hardware Proof Gallery (Live Apple M5 Metal 1080p + Studio Views)</h3>
+    <div class="render-gallery">
+      <figure class="render-card">
+        <img src="../ports/nanite-houdini-architecture/renders/city_sample_dusk_1080p.png" alt="Live Apple M5 Metal 1080p City Sample Dusk Render" />
+        <figcaption><strong>Live Apple M5 1080p City Sample (Dusk):</strong> <code>PackedClusterPool</code> + <code>DirtyInstanceDeltaUploader</code> + 8&times;8 tile classifier verified at <strong>9.30 ms median (107.6 FPS)</strong> and <strong>47.94 MiB</strong> VRAM (zero fake metrics).</figcaption>
+      </figure>
+      <figure class="render-card">
+        <img src="../ports/nanite-houdini-architecture/renders/city_sample_boulevard_1080p.png" alt="Live Apple M5 Metal 1080p City Sample Boulevard Render" />
+        <figcaption><strong>Live Apple M5 1080p City Sample (Boulevard):</strong> Contrast against UE5 Matrix City Sample (<code>~45 min</code> Houdini cook, <code>110.5 GB</code> disk) — proving Foreplay's packed cluster streaming baseline.</figcaption>
+      </figure>
+      <figure class="render-card">
+        <img src="rooftop.png" alt="Foreplay Studio Obsidian Design Aesthetic" />
+        <figcaption><strong>Studio Obsidian &amp; Chroma Workbench Target:</strong> Polyamour Node Network + Geometry Spreadsheet + live <code>Rays House</code> / <code>ZeroCopyViewportBridge</code> dock inside <code>foreplay-editor</code>.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- =========================================================
+       SECTION 2: MANDALAEFFECT (HOUDINI-SUPERIOR PCG)
+       ========================================================= -->
+  <section class="panel" id="sec-mandalaeffect" data-pillar="mandalaeffect">
+    <h2>2. MandalaEffect — Houdini-Superior Procedural Suite, Copernicus GPU &amp; Transactional Vibe-Coding</h2>
+    <p class="sub">
+      Synthesizes Houdini 20.5/21 (<code>GA4</code>, <code>Copernicus</code>, <code>PDG/TOPs</code>, <code>KineFX/APEX</code>, <code>Labs Biome</code>),
+      permissive MIT/Apache-2.0 references (<code>TokisanGames/Terrain3D</code>, <code>opencodepers/Stream</code>, <code>setzer22/blackjack</code>, <code>Graphite</code>),
+      and 2024–2026 inverse-PCG papers inside <code>foreplay-polyamour</code>, <code>foreplay-terrain</code>, <code>foreplay-core</code>, and <code>foreplay-export</code>.
+    </p>
+
+    <div class="grid-2">
+      <article class="card accent-violet">
+        <div class="meta-row"><span class="badge violet">Houdini GA4 + GPU Codec</span><span class="badge">MPL-2.0</span></div>
+        <h3><code>GeoDetail</code> Paged SoA &amp; <code>SopDag</code> Lazy Field Fusion</h3>
+        <ul>
+          <li><strong>4 Strict Domains (<code>AttrDomain</code>):</strong> <code>Point</code> (unique <code>$P</code>, never duplicated by UV/normal seams), <code>Vertex</code> (face-corner UVs/tangents/hard normals), <code>Primitive</code> (polygon slices, hole flags, or <code>PackedGeometry</code> / <code>PackedFragment</code>), and <code>Detail</code> (global strata/seed/<code>ResponseCard</code> refs).</li>
+          <li><strong>Constant-Page Compression (<code>PAGE_SIZE = 1024</code>):</strong> Uniform attribute pages collapse to 1 scalar (`O(1)` CoW matching <code>PolySceneCow</code>), compiling straight into <code>nanite_cluster_codec::GpuClusterCodecHeader</code> (`5–9 B/vert`).</li>
+          <li><strong>Index/Generation DAG (Blackjack/Graphite):</strong> <code>SopNodeId</code> + flat edge arrays eliminate Rust borrow-checker cycles; 256-bit <code>MerkleHash</code> caches every node with Display/Template/Bypass/Lock flags.</li>
+          <li><strong>Lazy Field Fusion &amp; Manifold CSG:</strong> Adjacent element-wise SOPs (<code>AttrWrangle &rarr; Transform &rarr; NoiseDisplace</code>) fuse before buffer allocation; wire <code>foreplay_core::csg</code> (`f64` BSP) to replace the AABB-center stub in <code>ops.rs:251</code>.</li>
+        </ul>
+      </article>
+
+      <article class="card accent-violet">
+        <div class="meta-row"><span class="badge violet">Copernicus + Terrain3D</span><span class="badge">MIT Attribution + Upgrade</span></div>
+        <h3><code>PolyCopGpu</code>, <code>Terrain3D</code> Clipmap &amp; <code>TopScheduler</code></h3>
+        <ul>
+          <li><strong>Live WGSL Terrain/COP Execution:</strong> Fix <code>WgpuComputeBackend::eval_node</code> (<code>gpu_pool.rs:1322</code>) which currently falls back unconditionally to CPU despite 10 existing WGSL terrain compute shaders.</li>
+          <li><strong>Typed <code>CopCable</code> Bundles &amp; <code>SlapComp</code>:</strong> Route <code>Mono</code>, <code>Rgb</code>, <code>Rgba</code>, <code>Uvw</code>, <code>GeoAttrRaster</code>, <code>HeightField</code>, <code>SdfBrickSlice</code>, and <code>PbrBundle</code> across ping-pong GPU buffers; custom <code>WgslCopNode</code> (<code>#bind</code> + <code>naga</code> validation) taps live VisBuffer AOVs.</li>
+          <li><strong><code>Terrain3D</code> Mitigation (Direct MIT&rarr;Rust/WGSL):</strong> Implement <code>PackedTerrainControl32</code> (<code>base_id:5b | overlay_id:5b | blend:8b | uv_rot:4b | uv_scale:3b | slope_or_wet:3b | hole:1b | nav:1b | auto:1b</code>), sparse <code>32&times;32</code> region grid, <code>1 px = 1 vert</code> clipmaps, dual-scaling, and rotated-cell detiling—with <code>hole</code> bit carving into <code>GpuSparseSdfTree</code> caves.</li>
+          <li><strong><code>TopScheduler</code> (PDG/TOPs in Rust):</strong> Lightweight <code>WorkItem</code> DAG with dynamic partitioning and selective <code>MerkleHash</code> dirtying cooks biome/rock variants off-thread without stalling 120 FPS rendering.</li>
+        </ul>
+      </article>
+    </div>
+
+    <h3>MandalaEffect Wild Bets &amp; 2024–2026 ML-Boosted Proceduralism</h3>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Wild Bet</th><th>Academic / OSS Grounding</th><th>Architectural Breakthrough &amp; Measurable Target</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>ME-1: Live Engine IS the DCC</strong></td>
+            <td>Houdini 20.5/21 vs UE5 Serialization Wall</td>
+            <td><code>SopDag</code>, <code>PolyCopGpu</code>, <code>WrangleVM</code>, and <code>GpuSparseSdfTree</code> share the exact <code>MPL-2.0</code> GPU buffers (<code>GpuPackedInstance</code>, <code>TlasBlasCache</code>) as <code>foreplay-player</code>. Edits update live BVH in <strong>&lt; 1 ms</strong>, killing 45-min cooks and 110.5 GB caches.</td>
+          </tr>
+          <tr>
+            <td><strong>ME-2: Differentiable VEX (<code>WrangleVM</code> + <code>egg</code>)</strong></td>
+            <td><code>egg</code> E-Graph (<code>M-003</code>) + <code>naga</code></td>
+            <td>Lower safe deterministic VEX (<code>@P, @N, @moisture, @scree, @mineral, nearpoints()</code>) via <code>egg</code> equality saturation to AVX2/NEON or WGSL compute, plus an optional reverse-mode autodiff emit so <code>foreplay-export</code> tunes <code>.fhda</code> params to target scans.</td>
+          </tr>
+          <tr>
+            <td><strong>ME-3: Scan-to-<code>.fhda</code> + <code>ResponseCard</code> Inverse Reality</strong></td>
+            <td><code>ProcGen3D</code> (<code>arXiv:2511.07142</code>), <code>Proc3D</code> (<code>arXiv:2601.12234</code>), <code>DI-PCG</code> (<code>arXiv:2412.15200</code>), <code>MeshCoder</code> (<code>arXiv:2508.14879</code>)</td>
+            <td>Offline MCTS + differentiable SDF/Chamfer fitter in <code>foreplay-export</code> (<code>GPL-3.0</code>) inverts scans/photos into <strong>&lt; 4 KiB</strong> editable <code>.fhda</code> recipes + <code>FloraGenome</code> (<code>20 B</code>) + <code>ResponseCard</code>—yielding infinite non-repeating rocks &amp; flora.</td>
+          </tr>
+          <tr>
+            <td><strong>ME-4: Transactional &ldquo;Glass-Box&rdquo; Vibe Coding</strong></td>
+            <td><code>VLMaterial</code> (<code>arXiv:2501.18623</code>), <code>Material Apprentice</code> (<code>arXiv:2607.13318</code>), <code>BlenderAlchemy</code> (<code>arXiv:2404.17672</code>)</td>
+            <td>Extend <code>HarnessRpcServer</code> &amp; <code>McpBubbleTransactionBatch</code> (<code>rpc.rs</code>, <code>diegetic_mcp_director.rs</code>) with <code>foreplay/sop_graph_patch</code> &amp; <code>foreplay/wrangle_compile_and_run</code>: atomic undo, blast-radius preview, <code>SpreadsheetSlice</code> inspection, and live VLM critique—never brittle raw Python exec.</td>
+          </tr>
+          <tr>
+            <td><strong>ME-5: <code>RockForge</code> + Living <code>CausalField</code> PCG</strong></td>
+            <td><code>WeatheredRock</code> + <code>InfiniteDiffusion</code> (<code>arXiv:2512.08309</code>) + <code>PlantDreamer</code> (<code>arXiv:2505.15528</code>) + <code>SURF-GARDEN</code> (<code>arXiv:2506.03173</code>)</td>
+            <td>N-plane cleavage + stretched Voronoi fracture + <code>StrataStack</code> VDB curl-advection + talus/scree skirts + <code>MicroReliefWaveletUpscaler</code> (<code>1 m &rarr; 2 cm</code>) + <code>AnalyticalMasks</code>-driven <code>GrayScott</code> moss &amp; terrain-anchored root collars.</td>
+          </tr>
+          <tr>
+            <td><strong>ME-6: <code>.fntc-v2</code> Hybrid KAN + <code>VLMaterial</code> + 64 KiB Pack</strong></td>
+            <td><code>Intel TSNC</code> (<code>arXiv:2506.06040</code>) + <code>M-014</code> + <code>ImpossiblePortTranscoder</code></td>
+            <td>Pair <code>2.4 KiB</code> Chebyshev-KAN analytical normals with Lloyd-Max <code>2-bit</code> micro-residuals (fixing the <code>0.216–0.617</code> pure-KAN SSIM gap to <strong>&ge; 0.985 SSIM</strong> at <strong>~0.75 bpp</strong>), packing any biome for Desktop/Deck/WebGPU/<code>64 KiB</code> carts.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- =========================================================
+       SECTION 3: TESSERA (NANITE REPLACEMENT)
+       ========================================================= -->
+  <section class="panel" id="sec-tessera" data-pillar="tessera">
+    <h2>3. Tessera <em>(Accepted)</em> — Virtual Geometry, Sparse VDBs &amp; Foliage Beyond UE5 Nanite</h2>
+    <p class="sub">
+      UE5 Nanite bloats disk (~14.4 B/tri), rejects translucent/refractive surfaces, struggles with deforming skin/wind, and falls back to costly
+      voxel workarounds for foliage. <strong>Tessera</strong> consolidates 7 dormant geometry crates into one DGF-128 + VisPixel64 + WorkGraph + UnifiedHoloBrick64 + Hybrid 2DGS/3DGS core.
+    </p>
+
+    <div class="grid-3">
+      <article class="card accent-cyan">
+        <div class="meta-row"><span class="badge cyan">TS-1 · DGF-128 Blocks</span><span class="badge">&le; 3.5 B/tri</span></div>
+        <h3>AMD DGF + PackedClusterPool</h3>
+        <p>Inspired by <code>GPUOpen-LibrariesAndSDKs/DGF-SDK</code> (<code>128 B</code> block, 64 verts / 64 tris, <code>3.05–3.73 B/tri</code>) and <code>nanite_cluster_codec.rs</code> (<code>Full12B</code>, <code>GlobalGridSnap</code>).</p>
+        <p><strong>Target:</strong> Delta-encoded <code>11-11-10</code> coords + 2-bit strips decoded inside <code>cs_compressed_sw_raster</code> with <strong>0 B uncompressed vertex buffer</strong> in VRAM (4&times;–5&times; smaller than Nanite).</p>
+      </article>
+
+      <article class="card accent-cyan">
+        <div class="meta-row"><span class="badge cyan">TS-2 · WorkGraph Flora</span><span class="badge">&le; 3.0 ms @ 1440p</span></div>
+        <h3>Zero-Asset 10M-Tree Continuity</h3>
+        <p>Inspired by Coburg/AMD HPG 2025 Work Graphs (<strong>51 KiB</strong> persistent state vs <strong>34.8 GiB</strong> static = &gt;680,000&times; cut, <code>3.13 ms</code>) + ToniMacaroni's Chlorophyll Engine + <code>arbor_nanite_gpu.rs</code>.</p>
+        <p><strong>Target:</strong> 10<sup>7</sup> trees across 16 km<sup>2</sup> from &le; 64 KiB <code>SpeciesParamPool</code> + 32 MiB transient ring: <code>UnifiedHoloBrick64</code> (&lt;1.5 m) &rarr; <code>SoftwareOmm64</code> (&lt;35 m, &ge;85% alpha cull) &rarr; <code>foreplay-flora</code> + <code>TR-CTSA</code> (35–140 m) &rarr; <code>CanopyGaussianSplat48</code> + <code>LightFieldKan2KiB</code> (140–200+ m).</p>
+      </article>
+
+      <article class="card accent-cyan">
+        <div class="meta-row"><span class="badge cyan">TS-3 · UnifiedHoloBrick64</span><span class="badge">64 B = 1 Cache Line</span></div>
+        <h3>Neural-VDB + Single-Source SDF Brick</h3>
+        <p>Inspired by <code>NeuralVDB</code> (<code>arXiv:2208.04448</code>, 18&times;–60&times; over OpenVDB) + <code>nanite_vsm_sparse_sdf.rs</code> + <code>gen2_moonshots.rs</code>.</p>
+        <p><strong>Target:</strong> One <code>64 B</code> brick (<code>4&times;4&times;4</code> 6-bit SDF = 48 B + 16 B material/acoustic/AI/physics header) unifies render, collision, destruction, VSM dirty skip (<strong>&ge; 80%</strong>), and audio, backed by quantized Neural-VDB at <strong>&le; 0.15 B/voxel</strong>.</p>
+      </article>
+    </div>
+
+    <div class="card accent-cyan" style="margin-top: 14px;">
+      <div class="meta-row"><span class="badge cyan">TS-7 · Hybrid Traversal</span><span class="badge">CLAS / PTLAS Ready</span></div>
+      <h3>2DGS + <code>HoloPrismFace64</code> + <code>Tet-CWBVH8</code> Hybrid Acceleration</h3>
+      <p>
+        Adapting <strong>2D Gaussian Splatting</strong> (SIGGRAPH 2024, <code>arXiv:2403.17888</code>), <em>H&sup2;-Ray</em>, and <strong>NVIDIA RTX Mega Geometry</strong> (<code>CLAS</code>/<code>PTLAS</code> ~100&times; BVH update):
+        store displaced cliff walls as <code>&le; 32 &times; 64 B = 2,048 B</code> <code>HoloPrismFace64</code> patches (49,152&times; smaller than 96 MiB assets, 4 Halley steps + horizon cones),
+        architecture in <code>DGF-128</code> meshlets, and dynamic foliage/muscles in <code>Tet-CWBVH8</code> (inverse <code>F<sup>-1</sup></code> ray transform = zero BVH rebuild on flex/wind) + 48 B oriented splats—all classified by one 8&times;8 VisBuffer tile pass with a <strong>nested-dielectric IOR priority stack</strong>.
+      </p>
+    </div>
+  </section>
+
+  <!-- =========================================================
+       SECTION 4: CONTINUUM (NIAGARA / MPM / VELLUM / OTIS)
+       ========================================================= -->
+  <section class="panel" id="sec-continuum" data-pillar="continuum">
+    <h2>4. Continuum — 3-Tier Unified Simulation Surpassing UE5 Niagara &amp; Houdini Vellum/MPM/OTiS</h2>
+    <p class="sub">
+      UE5 splits Niagara particles, Chaos rigids, Cloth, and Water into brittle silos; Houdini MPM/OTiS/FLIP run at seconds/frame offline.
+      <strong>Continuum</strong> collapses 10+ fragmented particle, fluid, and cloth files into one <strong>3-Tier GPU Continuum</strong> coupled directly to <code>CausalField</code> and <code>Neptune v0.4.1</code>.
+    </p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Tier / Solver</th><th>Research Papers &amp; Repos</th><th>Target Budget &amp; Breakthrough Metric</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Tier 0: Stateless &amp; Vorton VFX</strong><br><code>ContinuumStatelessPass</code></td>
+            <td>Stateless procedural fields + Biot-Savart vorton eddies (<code>gen2_moonshots.rs::{ChronosEmitter64, VortonRing64}</code> + <code>continuum_vfx.rs</code>)</td>
+            <td><strong>64 B</strong> total persistent state for <strong>1,000,000+ virtual particles</strong> (<strong>2,000,000&times;</strong> smaller than UE5 Niagara's 128 MB) + <strong>4,096 B</strong> <code>VortonRing64</code> eddies (vs 33.55 MB 128<sup>3</sup> Eulerian grids).</td>
+          </tr>
+          <tr>
+            <td><strong>Tier 1: Unified VPFM + APIC + Narrow-Band FLIP</strong><br><code>ContinuumMatterSolver</code></td>
+            <td><strong>Vortex Particle Flow Maps</strong> (SIGGRAPH 2025, <code>arXiv:2505.21946</code>), <code>arXiv:2405.09672</code>, NFM (<code>arXiv:2312.14635</code>), Houdini 21 Narrow-Band FLIP + Carreau-Yasuda</td>
+            <td>Merges <code>fluid_flip_gpu.rs</code> + <code>fluid_houdini_upgrade.rs</code> (<code>48 B</code> particles + Dual-Rest UV) + <code>vellum_gpu.rs</code> (30-bit Morton Z-grid + <code>8&times;8&times;8</code> brick-skipped <code>SurfaceField</code>), yielding <strong>3–12&times;</strong> longer coherent flow-map vorticity without VIC dissipation, fed by <code>fluid_flux_exact_gpu.rs</code> 2D SWE.</td>
+          </tr>
+          <tr>
+            <td><strong>Tier 2: AVBD + BS-Cloth + Tiny-NeDO v3</strong><br><code>ContinuumDeformSolver</code></td>
+            <td><strong>AVBD</strong> (SIGGRAPH 2025, <code>savant117/avbd-demo3d</code>, <code>three-avbd</code>), <strong>BS-Cloth</strong> (SIGGRAPH 2026, <code>Simulation-Intelligence/BS-Cloth</code>), <strong>tinyNeDO</strong> (<code>zhojyu/nedo</code>, <code>wrong-nebula/tinynedo</code>), Houdini OTiS</td>
+            <td>Wires dormant <code>neural_cloth_gpu.rs</code> (<strong>26.8 KB</strong> = 13,384 <code>f16</code> V-cycle weights + <code>Planar-DAT</code> atomicMin separating planes) over <strong>16&times;–64&times;</strong> sparser <code>BSplineClothPatch</code> FEM, coupled to AVBD hard-constraint skeletons/rigids &amp; <code>38 KB</code> KAN fascia in <strong>&le; 0.45 ms/frame</strong> with <strong>0 penetrations</strong>.</td>
+          </tr>
+          <tr>
+            <td><strong>Neural Pyro &amp; Fluid Detail</strong><br><code>WGSL Volume Upres + NPS</code></td>
+            <td>Houdini 21 <code>ML Volume Upres</code> &amp; <code>Neural Point Surfacing</code></td>
+            <td>Simulates pyro on a coarse 64<sup>3</sup> <code>NiagaraGasGrid3D</code> and runs a tiled <strong>&lt; 32 KB</strong> FP16 WGSL U-Net in <code>var&lt;workgroup&gt;</code> for <strong>4&times; spatial upscaling (64&times; voxels) in &le; 0.35 ms</strong> + 8-weight local MLP point surfacing on active liquid bricks.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- =========================================================
+       SECTION 5: CAUSALFIELD (3JSE WORLDFIELD + RESPONSECARD)
+       ========================================================= -->
+  <section class="panel" id="sec-causalfield" data-pillar="causalfield">
+    <h2>5. CausalField — 3JSE <code>WorldField</code> + <code>ResponseCard</code> &amp; Relightable Causal Splats</h2>
+    <p class="sub">
+      From <code>/Users/xmacbookm5/Projects/j3games/3jse/docs/GAUSSIAN_CAUSAL_FIELD_PLAN.md</code>:
+      <em>&ldquo;The causal field is authoritative; Gaussians, rigid-body contact, VFX, audio, navigation, and agent semantics are projections of it at the resolution appropriate to each subsystem.&rdquo;</em>
+      Crucially, simulation scales with <code>10k–200k</code> sparse <code>WorldFieldCell32</code> cells (<code>1–30 Hz</code>)—never with visual splat count.
+    </p>
+
+    <h3>CausalField Eight Wild Bets &amp; 3DGS Upgrades</h3>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Wild Bet</th><th>Research Foundation</th><th>Exact Rust / WGSL Design &amp; Quantified Win</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>CF-1: One <code>ResponseCardGpu128</code> Drives Everything</strong></td>
+            <td>3JSE <code>ResponseCard</code> + <code>XIRTUS_OFFROAD_OVERHAUL_PLAN</code></td>
+            <td><code>100k</code> <code>WorldFieldCell32</code> (<strong>3.2 MB</strong> VRAM, <strong>0.06 ms</strong> @ 20 Hz) + <code>256</code> <code>ResponseCardGpu128</code> (<strong>32 KiB</strong> UBO, 4 experts <code>[elastic, granular, wet_cohesive, fluid_like]</code>) simultaneously drive <code>Rays House</code> wet clearcoat/porosity darken, <code>SurfaceResponse</code> tire grip/sinkage, <code>Continuum</code> mud/splash, and <code>Flora</code> droop.</td>
+          </tr>
+          <tr>
+            <td><strong>CF-2: Relightable <code>48 B</code> Splats in <code>Cwbvh8</code></strong></td>
+            <td><code>3DGRUT</code> (<code>arXiv:2407.07090</code> / <code>2412.12507</code>), <code>GI-GS</code> (<code>arXiv:2410.02619</code>), <code>GS-IR</code>, <code>KHR_spz</code></td>
+            <td>Shrink <code>GpuGaussianSplat3D</code> (<code>304 B</code>) to <strong><code>RelightableCausalSplat48</code> (48 B = 6.33&times; less VRAM: 240 MB vs 1.52 GB @ 5M splats)</strong> using <code>KHR_spz</code> <strong>10-10-10-2 smallest-3 quats</strong> (5.6&times; higher angular precision than <code>snorm8x4</code>), octahedral normal, intrinsic PBR, and <code>cluster_binding_idx</code>. Dynamic lights relight distant trees, mist, smoke &amp; snow inside <code>Cwbvh8</code> in &lt; 0.6 ms.</td>
+          </tr>
+          <tr>
+            <td><strong>CF-3: 4-Pass GPU LSD Radix Sort + Tile Binning</strong></td>
+            <td><code>arthurbrussee/brush</code> (Rust + <code>wgpu</code>) + <code>vellum_gpu.rs</code> Blelloch scan</td>
+            <td>Fixes <code>gaussian_causal_splats.rs</code>'s 210-dispatch bitonic sort (<code>3.52 GB</code> traffic @ 1M splats) and <code>O(tiles&times;N)</code> brute-force raster (<code>414.7 GB</code>/frame!): 4-pass 8-bit Blelloch LSD radix sort hits <strong>67.1 MB (52.5&times; cut)</strong> and compacted <code>tile_ranges</code> hit <strong>&lt; 80 MB (&gt;5,000&times; cut)</strong>, upgrading <code>hyper_draw.rs::FernbankCausalFieldPass</code> from <strong>192 CPU splats</strong> to <strong>500k–1M GPU splats in &lt; 0.9 ms</strong>.</td>
+          </tr>
+          <tr>
+            <td><strong>CF-4: Coarse MPM <strong>F</strong>-Push to 10M Splats</strong></td>
+            <td><code>GASP</code> (<code>arXiv:2409.05819</code>), <code>VR-GS</code> (<code>2401.16663</code>), <code>PhysGaussian</code> (<code>2311.12198</code>), <code>PIDG</code> (<code>2511.06299</code>)</td>
+            <td>Step <code>50k</code> coarse <code>vellum_gpu</code>/MPM nodes (<strong>3.2 MB</strong>, <code>0.35 ms</code>) and push-forward APIC deformation gradient <code>F = I + &Sigma; w<sub>k</sub> C<sub>k</sub> &Delta;t</code> (<code>&Sigma;' = F &Sigma; F<sup>T</sup></code>) onto <code>10M</code> child splats in <strong>0.18 ms (120&times; faster</strong> than direct 10M MPM), fracturing on <code>det(F) &gt; J<sub>crit</sub></code>.</td>
+          </tr>
+          <tr>
+            <td><strong>CF-5: Zero-WAV Modal + Canopy Ray Acoustics</strong></td>
+            <td><code>klank_canopy.rs</code> + <code>modal_graph.rs</code> + <code>cwbvh_batch_ray.rs</code></td>
+            <td>Tire grain slip &amp; frost frequency shift (8 modal resonators &times; 64 voices &lt; 0.4% CPU) + <code>CanopyCwbvh8</code> acoustic rays reading live <code>WorldField.moisture</code> on leaves &amp; cliffs—with <strong>0 B looping <code>.wav</code> stems</strong> vs 0.5–2 GB Foley banks.</td>
+          </tr>
+          <tr>
+            <td><strong>CF-6: <code>LangSplat V2</code> + <code>PhysTalk</code> Bounded Agents</strong></td>
+            <td><code>LangSplat V2</code> (<code>arXiv:2507.07136</code>), <code>PhysTalk</code> (<code>arXiv:2512.24986</code>)</td>
+            <td><code>256</code>-atom <code>512-D fp16</code> shared dict (<strong>256 KiB</strong>) + <code>K=4</code> sparse codes/cluster (<strong>1.87 MB</strong> vs 10.2 GB dense CLIP = <strong>5,400&times; cut</strong>) enables <strong>&lt; 0.08 ms</strong> open-vocab 3D queries paired with bounded causal verbs (<code>inject_heat</code>, <code>inject_moisture</code>, <code>paint_response_card</code>).</td>
+          </tr>
+          <tr>
+            <td><strong>CF-7: Scan-to-SPZ Compiler + Bayesian Uncertainty</strong></td>
+            <td><code>VoMP</code> (<code>arXiv:2510.22975</code>), <code>PhysGS</code> (<code>arXiv:2511.18570</code>), <code>MatSpray</code> (<code>arXiv:2512.18314</code>), <code>NanoGS</code> (<code>2603.16103</code>)</td>
+            <td>Offline compiler infers <code>ResponseCard</code> + volumetric <code>(E, &nu;, &rho;)</code> + epistemic/aleatoric uncertainty (flagged in <code>foreplay-editor</code>), exporting <code>LightGaussian</code>-pruned <strong>~25 MB</strong> <code>KHR_gaussian_splatting</code> SPZ + <code>EXT_fp_causal_field</code> streamed NVMe&rarr;BAR1.</td>
+          </tr>
+          <tr>
+            <td><strong>CF-8: <code>1/60th</code>-BW Netcode &amp; Generalized Fire</strong></td>
+            <td><code>FieryGS</code> (<code>arXiv:2605.00177</code>), <code>OmniPhysGS</code> (<code>arXiv:2501.18982</code>)</td>
+            <td>Replicating quantized <code>WorldFieldCell32</code> deltas + causal impulses takes <strong>&lt; 40 KB/s</strong> compressed vs 64 MB/s raw splat replication, while unifying combustion across trees, grass, timber, and cloth in one field.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <details>
+      <summary>Inspect Grounded Binary Contracts: WorldFieldCell32 (32 B), ResponseCardGpu128 (128 B), CausalClusterBinding16 (16 B) &amp; RelightableCausalSplat48 (48 B)</summary>
+      <pre>#[repr(C, align(16))]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct WorldFieldCell32 {
+    pub temp_moist_liq_comp_fp16: [u32; 2], // fp16x4(temperature_c, moisture, liquid_fraction, compaction)
+    pub fuel_char_loose_rut_fp16: [u32; 2], // fp16x4(fuel, carbonization, looseness, rut_depth_m)
+    pub water_depth_flow_fp16: [u32; 2],    // fp16x4(water_depth_m, flow_x, flow_z, strain_or_damage)
+    pub response_semantic_ids: u32,         // response_palette_id: u16 | semantic_dict_id: u16
+    pub flags_epoch: u32,                   // active_tier: u8 | dirty_bits: u8 | sim_epoch: u16
+}
+const _: () = assert!(std::mem::size_of::&lt;WorldFieldCell32&gt;() == 32);
+
+#[repr(C, align(16))]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct ResponseCardGpu128 {
+    pub expert_bias: [f32; 4],           // [elastic, granular, wet_cohesive, fluid_like]
+    pub mech_params: [f32; 4],           // [mu_dry, wet_grip_loss_k, bearing_pa_log10, loose_depth_m]
+    pub thermo_hydro: [f32; 4],          // [heat_cap, conductivity, water_cap, melt_temp_c]
+    pub combustion: [f32; 4],            // [ignition_temp_c, burn_rate, smoke_yield, char_albedo_floor]
+    pub optical_wet: [f32; 4],           // [porosity_darken, wet_clearcoat_rough, sss_trans, sparkle_gain]
+    pub acoustic_modal: [f32; 4],        // [f0_hz_scale, modal_q_dry, wet_q_damp, crunch_grain_rate]
+    pub eco_flora: [f32; 4],             // [moss_affinity, drought_stress_k, root_armor, canopy_porosity]
+    pub expert_temp_moist_mtx: [f32; 4], // live state -&gt; expert weight couplings
+}
+const _: () = assert!(std::mem::size_of::&lt;ResponseCardGpu128&gt;() == 128);
+
+#[repr(C, align(16))]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct RelightableCausalSplat48 {
+    pub pos_xyz: [f32; 3],               // 12 B
+    pub quat_smallest3_10_10_10_2: u32,  // 4 B: KHR_spz 3x10b signed + 2b max-idx (0.08 deg precision)
+    pub scale_opacity_fp16: [u32; 2],    // 8 B: fp16x4(sx, sy, sz, base_opacity)
+    pub albedo_rg11b10_wet: u32,         // 4 B: R11G11B10F intrinsic base albedo
+    pub normal_oct_snorm16x2: u32,       // 4 B: octahedral shading normal
+    pub pbr_u8x4: u32,                   // 4 B: [roughness, metallic_or_porosity, translucency, emissive_scale]
+    pub cluster_binding_idx: u32,        // 4 B: -&gt; CausalClusterBinding16 (16 B)
+    pub emissive_rg11b10: u32,           // 4 B: live blackbody / bioluminescence
+    pub flags_lod: u32,                  // 4 B: [material_flags, lod_level, temporal_phase, unused]
+}
+const _: () = assert!(std::mem::size_of::&lt;RelightableCausalSplat48&gt;() == 48);</pre>
+    </details>
+  </section>
+
+  <!-- =========================================================
+       SECTION 6: RAYS HOUSE & SILICON EXPLOITATION MATRIX
+       ========================================================= -->
+  <section class="panel" id="sec-rayshouse" data-pillar="rayshouse">
+    <h2>6. Rays House &amp; Hardware Silicon Frontier (Beating UE5.7 MegaLights &amp; RAGE 9)</h2>
+    <p class="sub">
+      UE5.7 MegaLights (~1.5–2.5 ms @ 1080p–4K) still suffers BasePass/G-Buffer bandwidth and separate Lumen HWRT + VSM passes; Rockstar RAGE 9
+      (GTA VI) hits a <strong>30 fps (33.3 ms)</strong> console ceiling with temporal trails under rapid motion. Rays House fuses VisBuffer +
+      persistent <code>Cwbvh8</code> + 2025–2026 ReSTIR breakthroughs + single-frame ORCA seeding to deliver <strong>60–120 FPS</strong> clarity.
+    </p>
+
+    <div class="grid-2">
+      <article class="card accent-rose">
+        <div class="meta-row"><span class="badge rose">SIGGRAPH / HPG / I3D 2025–2026</span><span class="badge">M1–M4</span></div>
+        <h3>Five Wild Bets Inside Rays House</h3>
+        <ol>
+          <li><strong><code>Haar-NRC</code> (EA SEED ORCA + Haar-Wavelet + Online MLP):</strong> Instantaneous single-frame sparse ORCA seeding into <code>SparseWaveletGiVolume</code> (<code>16 B</code> <code>WaveletShCoeff16</code> tiles, <code>&gt;1,000&times;</code> VRAM cut) kills 200 mph temporal ghosting, while a Cooperative-Vector NRC MLP closes multi-bounce rays.</li>
+          <li><strong><code>ReSTIR PG</code> + <code>CGNS</code> + Multi-Layer Splatting + <code>ReSTIR PT Enhanced</code>:</strong> Fuses <em>SIGGRAPH Asia 2025</em> path guiding, <em>HPG 2026 Best Paper</em> compatibility neighbor selection (2–5% cost), <em>SIGGRAPH 2026</em> 2–3 layer forward splatting on disocclusions, and <em>I3D 2026 Best Paper</em> 2–3&times; faster path reservoirs.</li>
+          <li><strong><code>Tensor-Train 6D BTF</code> (<code>M-018</code>) in SRAM:</strong> Rank &le; 8 FP16/INT8 cores (&lt; 120 KiB vs 12 GB = <strong>100,000&times;</strong> cut) resolve true anisotropic velvet, wet asphalt, and brushed metal inside <code>var&lt;workgroup&gt;</code>/TBDR tile memory.</li>
+          <li><strong><code>3DGRUT</code> Relightable Splats inside <code>Cwbvh8</code>:</strong> Secondary bounces &amp; shadow rays intersect <code>RelightableCausalSplat48</code> &amp; <code>CanopyGaussianSplat48</code> uniformly with triangles.</li>
+          <li><strong><code>M-014</code> KAN + 2-bit TSNC + <code>Bobbin M-028</code> JIT:</strong> Zero-branch partially-evaluated micro-kernels (<code>SpecularMotionAt</code> from <code>rayengine</code>) eliminate shading divergence.</li>
+        </ol>
+      </article>
+
+      <article class="card accent-rose">
+        <div class="meta-row"><span class="badge rose">Critical Fixes Already Located</span><span class="badge">Foreplay Audit</span></div>
+        <h3><code>wavefront_restir.rs</code> &amp; <code>wgpu_backend.rs</code> Unblockers</h3>
+        <ul>
+          <li><strong>Unlock Hardware Features (<code>wgpu_backend.rs:1271</code>):</strong> Replace <code>Features::empty()</code> with graceful capability probing for <code>SUBGROUP</code>, <code>SHADER_F16</code>, <code>MULTI_DRAW_INDIRECT_COUNT</code>, <code>SHADER_INT64_ATOMIC_MIN_MAX</code>, and <code>EXPERIMENTAL_RAY_QUERY</code>.</li>
+          <li><strong>Fix 4K Buffer &amp; Dispatch Overflows (<code>wavefront_restir.rs</code>):</strong> Full-frame 4K <code>hits + rays + 2&times; reservoirs</code> hits <strong>1.36 GiB</strong> (&gt; 128 MiB storage cap) and <code>129,600</code> 1D workgroups (&gt; 65,535 limit); migrate to 2D-tiled bounded ray queues + persistent <code>TlasBlasCache</code> (no per-frame <code>Cwbvh8</code> rebuilds!).</li>
+          <li><strong>Fix Missing Reprojection &amp; Shadow Rays:</strong> Wire motion vectors into <code>WGSL_RESTIR_DI_INITIAL_TEMPORAL_COMPUTE</code> (<code>:655</code>) and trace selected-light OMM shadow rays (<code>:806</code>), ending CPU readback stalls (<code>:1177</code>, <code>unified_pipeline.rs:2948</code>).</li>
+        </ul>
+      </article>
+    </div>
+
+    <h3>Per-Vendor Silicon Exploitation Matrix</h3>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Target Silicon / Platform</th><th>Hardware Capabilities Exploited</th><th>Direct Integration in <code>fp-engine</code></th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Apple Silicon (M-series / M5 / A19)</strong></td>
+            <td><strong>Metal 4</strong> <code>MTLTensor</code>, inline Shader ML <code>TensorOps</code> (FP8/INT4 on per-core <strong>NAX</strong>), <strong>TBDR</strong> <code>memoryless</code>/imageblock tile memory, <code>MetalFX</code> BBRNet</td>
+            <td>Execute <code>GpuVisBufferTexel</code> + <code>ChebyshevBrdf64</code> + <code>TensorOps</code> <code>.fntc-v2</code>/<code>Haar-NRC</code> completely inside TBDR tile memory before DRAM writeback; pair with ANE+NAX <code>MetalFX</code> SR.</td>
+          </tr>
+          <tr>
+            <td><strong>NVIDIA (RTX / Blackwell) &amp; SexOS</strong></td>
+            <td><strong>DXR 1.2 OMM</strong> (up to <code>2.3&times;</code> foliage PT) + <strong>SER</strong> (up to <code>2&times;</code>), <strong>RTX Mega Geometry</strong> (<code>CLAS</code>/<code>PTLAS</code> ~100&times; BVH), <code>SPV_NV_cooperative_vector</code>, SexOS <strong>Satin</strong> (0-syscall doorbell) / <strong>Bobbin</strong> (<code>sm_86</code> JIT) / Syscall 90 GPUDirect</td>
+            <td>Swap <code>SoftwareOmm64</code> for HW OMM + bounce-only SER; run <code>Haar-NRC</code>/TSNC on Tensor Core CoopVec; ring 1 <code>VOLTA_USERMODE_DOORBELL</code> for all 8 <code>ForeplaySatinStage</code>s while streaming SPZ/DGF direct NVMe&rarr;BAR1.</td>
+          </tr>
+          <tr>
+            <td><strong>AMD (RDNA 3/4, Steam Deck, PS5 Pro, Xbox)</strong></td>
+            <td><strong>Work Graphs + Mesh Nodes</strong> (<code>51 KiB</code> vs <code>34.8 GiB</code>), <strong>DGF-128</strong> (<code>3.05–3.73 B/tri</code>), 2nd-gen AI FP8/INT4, <strong>FSR Redstone</strong> (NRC + Ray Regen), PS5 Pro <strong>300 INT8 TOPS</strong></td>
+            <td>Replace CPU indirect draw submission with Work Graphs / <code>dispatchWorkgroupsIndirect</code>; decode DGF-128 in <code>cs_compressed_sw_raster</code>; map <code>Haar-NRC</code> + <code>SpecularMotionAt</code> denoiser to Redstone / INT8 matrix paths.</td>
+          </tr>
+          <tr>
+            <td><strong>Intel (Battlemage / Lunar &amp; Panther Lake)</strong></td>
+            <td><strong>XMX</strong> matrix engines via <code>dx::linalg</code> / Cooperative Vectors, <strong>Intel TSNC</strong> (<code>arXiv:2506.06040</code>: <code>73–75%</code> VRAM savings), HW SER + OMM</td>
+            <td>Jointly decode BC1-latent PBR textures + small MLP weights via <code>dx::linalg</code> XMX CoopVec; accelerate cutout canopies with DXR 1.2 OMM + SER.</td>
+          </tr>
+          <tr>
+            <td><strong>WebGPU &amp; Portable Handheld Fallback</strong></td>
+            <td><code>16 KiB</code> <code>var&lt;workgroup&gt;</code> SRAM, subgroup ops with portable fallback, zero proprietary extensions</td>
+            <td>Run <code>KAN_DECODE_WGSL</code> (6 slots = <code>9,120 B &lt; 16 KiB</code>), Blelloch scan LSD radix sort, <code>SoftwareOmm64</code>, <code>LumenZeroTier</code> checkerboard + <code>ForeplaySrUpscaler</code> Lanczos-2/RCAS cleanly everywhere.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- =========================================================
+       SECTION 7: CODEBASE AUDIT & CONSOLIDATION MAP
+       ========================================================= -->
+  <section class="panel" id="sec-consolidation" data-pillar="consolidation">
+    <h2>7. Codebase Reality Check: Dormant Goldmines to Wire vs. Redundant Silos to Retire</h2>
+    <p class="sub">
+      Auditing every crate revealed massive already-built modules sitting unwired (`NONE` in live player/editor callgraphs) alongside hardcoded proxy stubs.
+      <strong>Rule:</strong> Never build a new parallel silo — wire and consolidate the authoritative path, then remove the duplicate.
+    </p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Domain</th><th>Wire / Promote (Already Built &amp; Valuable)</th><th>Fix Critical Bugs / Stubs</th><th>Retire / Merge Duplicates</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Polyamour &amp; Editor Viewport</strong></td>
+            <td><code>PolyMesh</code>, <code>PolySceneCow</code>, <code>arbor_geometry.rs</code> (PTF, <code>EigenFoliage</code>, <code>LightFieldKan2KiB</code>, <code>fit_koopman_flora_modes</code>), <code>foreplay-core::csg</code>, <code>McpBubbleTransactionBatch</code></td>
+            <td>• Kill <code>96&times;64</code> proxy box (<code>polyamour_model.rs:1169</code>)<br>• Kill unit cube draw (<code>viewport_3d.rs:1024</code>)<br>• Persist sculpt strokes (<code>polyamour_model.rs:989</code>)<br>• Wire <code>foreplay-core::csg</code> into <code>ops.rs:251</code></td>
+            <td>Supersede linear modifier list in <code>polyamour_model.rs:72</code> with Merkle-cached <code>SopDag</code> (keep <code>polyops 1/2</code> compiled through it).</td>
+          </tr>
+          <tr>
+            <td><strong>Terrain &amp; Flora</strong></td>
+            <td><code>TerrainGraph</code> + <code>MerkleHash</code>, 10 WGSL terrain compute shaders, <code>StrataStack</code>, <code>MicroReliefWaveletUpscaler</code>, <code>genesis_ecology.rs</code>, <code>foreplay-flora</code> (PR #7), <code>arbor_nanite_gpu.rs</code>, <code>WeatheredRock</code></td>
+            <td>• Wire <code>WgpuComputeBackend::eval_node</code> (<code>gpu_pool.rs:1322</code>) off <code>cpu_fallback</code><br>• Add dynamic GA channels to <code>PcgPoint</code></td>
+            <td>Merge <code>gpu_foliage_cull.rs</code>, <code>gpu_grass_compute.rs</code>, and <code>multimesh_indirect.rs</code> scatter into unified <code>TesseraWorkGraphStage</code>.</td>
+          </tr>
+          <tr>
+            <td><strong>Tessera Virtual Geometry</strong></td>
+            <td><code>nanite_cluster_codec.rs</code> (<code>PackedClusterPool</code>), <code>nanite_compressed_visbuf.rs</code>, <code>nanite_virtual_stream.rs</code>, <code>nanite_vsm_sparse_sdf.rs</code> (<code>608 B</code> <code>8&sup3;</code>), <code>nanite_breakthroughs.rs</code>, <code>nanite_skinned_fastpath.rs</code></td>
+            <td>• Wire dormant codecs into <code>nanite_frame_graph.rs</code> &amp; live player HDR graph<br>• Connect <code>TerrainClipmapRenderer</code> holes to <code>GpuSparseSdfTree</code></td>
+            <td>Retire/fold <code>velo_cluster.rs</code> and duplicate <code>nanite_cluster_gpu.rs</code> into one <code>TesseraClusterPipeline</code>.</td>
+          </tr>
+          <tr>
+            <td><strong>Continuum VFX, Fluids &amp; Cloth</strong></td>
+            <td><code>gen2_moonshots.rs</code> (<code>ChronosEmitter64</code>, <code>VortonRing64</code>, <code>UnifiedHoloBrick64</code>, <code>HoloPrismSurface</code>), <code>fluid_houdini_upgrade.rs</code>, <code>fluid_flip_gpu.rs</code>, <code>vellum_gpu.rs</code>, <code>neural_cloth_gpu.rs</code> (<code>26.8 KB</code> tinyNeDO), <code>bspline_cloth.rs</code>, <code>fluid_flux_exact_gpu.rs</code></td>
+            <td>• Promote unwired <code>neural_cloth_gpu.rs</code> + add AVBD layer<br>• Unify FLIP + MPM + Morton-Z <code>SurfaceField</code></td>
+            <td>Retire/merge <code>flux_swarm.rs</code> (<code>FluxParticle32</code>), <code>fluid_particles_gpu.rs</code>, <code>persona_live_physics.rs</code>, <code>destruction_cloth_crush.rs</code>, <code>chaos_flesh_vehicles_fluids.rs</code>.</td>
+          </tr>
+          <tr>
+            <td><strong>CausalField, Audio &amp; Rays House</strong></td>
+            <td><code>gaussian_causal_splats.rs</code>, <code>foreplay-gameplay::surface</code>, <code>klank_canopy.rs</code>, <code>modal_graph.rs</code>, <code>wavefront_restir.rs</code>, <code>neural_wavelet_gi.rs</code>, <code>megalights_substrate.rs</code>, <code>ntc.rs</code>, <code>sexos_gpu.rs</code>, <code>bobbin_jit.rs</code></td>
+            <td>• Lift <code>FernbankCausalFieldPass</code> (<code>hyper_draw.rs:858</code>) from 192 CPU splats<br>• Replace bitonic sort &amp; CPU readbacks<br>• Fix <code>wgpu_backend.rs:1271</code> <code>Features::empty()</code> &amp; 4K 1D limits</td>
+            <td>Eliminate per-subsystem wetness/burn enums &amp; standalone Surface/Audio/VFX material look-up tables; project solely from <code>ResponseCardGpu128</code>.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- =========================================================
+       SECTION 8: WAVES A-F ROADMAP & #6 SIGN-OFF
+       ========================================================= -->
+  <section class="panel" id="sec-waves" data-pillar="waves">
+    <h2>8. Gated Megawave Orchestration Plan (Waves A–F) &amp; <code>#6</code> Team Sign-Off</h2>
+    <p class="sub">
+      Execution begins <strong>only after</strong> reviewing this document and aligning file claims + proving-ground benchmarks on <code>xirtus/Foreplay#6</code>.
+      Each wave unlocks strictly on hard automated tests &amp; measured frame-time/VRAM/SSIM gates.
+    </p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Wave</th><th>Target Systems &amp; Crates</th><th>Core Deliverables</th><th>Hard Verification Gate</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Wave A</strong><br>Silicon Unlock &amp; Tessera Core</td>
+            <td><code>foreplay-render</code>, <code>foreplay-polyamour</code>, <code>foreplay-editor</code></td>
+            <td>Probe optional <code>wgpu</code> features; remove readbacks via <code>ZeroCopyViewportBridge</code>; wire <code>TesseraClusterPipeline</code> (<code>DGF-128</code> + <code>VisPixel64</code>); retire <code>velo_cluster</code>/<code>nanite_cluster_gpu</code>; add <code>GeoDetail</code> SoA &amp; fix <code>boolean_csg</code>.</td>
+            <td><code>cargo test -p foreplay-polyamour -p foreplay-render</code>; zero GPU validation errors; live Polyamour viewport renders real <code>PolyMesh</code> (no unit cube / 96&times;64 box).</td>
+          </tr>
+          <tr>
+            <td><strong>Wave B</strong><br>MandalaEffect Studio &amp; MCP</td>
+            <td><code>foreplay-polyamour</code>, <code>foreplay-terrain</code>, <code>foreplay-core::tops</code>, <code>foreplay-harness</code>, <code>foreplay-atlas</code>, <code>foreplay-editor</code></td>
+            <td>Merkle-cached <code>SopDag</code> (lazy fusion) + <code>.fhda</code> + <code>WrangleVM</code> (<code>egg</code> + WGSL + autodiff) + <code>KineFX/APEX</code>; wire 10 WGSL terrain compute shaders + <code>PolyCopGpu</code> + <code>TopScheduler</code>; atomic <code>McpBubbleTransactionBatch</code> SOP/Wrangle/COP RPCs + Spreadsheet Dock.</td>
+            <td>Deterministic <code>.fhda</code> cook tests; GPU/CPU terrain &amp; COP parity; &lt; 0.1 ms <code>GpuSparseSdfTree</code> CSG update; 1-click undoable MCP patches.</td>
+          </tr>
+          <tr>
+            <td><strong>Wave C</strong><br>Terrain3D, RockForge, Flora &amp; Continuum</td>
+            <td><code>TerrainClipmap</code>, <code>RockForge</code>, <code>foreplay-flora</code> (PR #7), <code>foreplay-physics</code>, <code>Continuum</code></td>
+            <td><code>TerrainClipmapRenderer</code> (<code>PackedTerrainControl32</code> + detiling); <code>RockForge</code> (Voronoi + <code>StrataStack</code> + talus skirts); terrain-anchored root collars + <code>AnalyticalMasks</code> moss; wire Continuum Tier 0–2 (<code>ChronosEmitter64</code>, VPFM+FLIP, <code>26.8 KB</code> tinyNeDO + BS-Cloth + AVBD) &amp; retire 5 silos.</td>
+            <td>0-penetration cloth/AVBD + FLIP/MPM receipts; Threadline <code>Rainslot 32–62 s</code> &amp; Fernbank capture with buried boulder skirts &amp; root collars.</td>
+          </tr>
+          <tr>
+            <td><strong>Wave D</strong><br>CausalField Unifier &amp; 0-WAV Audio</td>
+            <td><code>foreplay-core</code>, <code>foreplay-gameplay::surface</code>, <code>foreplay-audio</code>, <code>gaussian_causal_splats</code>, <code>hyper_draw</code></td>
+            <td>Promote <code>WorldFieldCell32</code> + <code>ResponseCardGpu128</code> + <code>CausalClusterBinding16</code>; unify <code>SurfaceResponse</code> &amp; zero-WAV modal/canopy audio; upgrade <code>gaussian_causal_splats.rs</code> to 4-pass Blelloch LSD radix sort + tile binning + <strong>F</strong>-matrix push-forward; lift <code>FernbankCausalFieldPass</code> off 192-splat CPU cap.</td>
+            <td>&lt; 0.9 ms 500k-splat sort+raster @ 1080p; 0 B <code>.wav</code> audio response verified; deterministic <code>WorldField</code> digest &amp; &lt; 40 KB/s netcode delta test in <code>foreplay-sim</code>.</td>
+          </tr>
+          <tr>
+            <td><strong>Wave E</strong><br>ML Compression, Scan-to-.fhda &amp; LangSplat V2</td>
+            <td><code>foreplay-export</code> (GPL-3.0), <code>ntc.rs</code>, <code>moonshots.rs</code>, <code>arbor_geometry.rs</code></td>
+            <td>Upgrade <code>.fntc-v2</code> KAN + 2-bit TSNC (<code>&ge; 0.985</code> SSIM) + <code>6D TT-BTF</code> (&lt; 120 KiB); wire <code>MicroReliefWaveletUpscaler</code>, <code>LightFieldKan2KiB</code>, <code>EigenFoliage</code>, <code>Koopman</code> wind &amp; &lt; 32 KB ML Volume Upres; offline <code>ProcGen3D</code>/<code>VoMP</code>/<code>PhysGS</code> scan-to-<code>.fhda</code> + SPZ compiler + <code>LangSplat V2</code> (<code>256 KiB</code> dict).</td>
+            <td>Measured SSIM &ge; 0.985 at &ge; 15&times; VRAM cut; &lt; 0.08 ms open-vocab 3D queries; scan-to-<code>.fhda</code> + SPZ NVMe&rarr;BAR1 round-trip receipt.</td>
+          </tr>
+          <tr>
+            <td><strong>Wave F</strong><br>Rays House M1–M4 &amp; Competitive Gate</td>
+            <td><code>wavefront_restir</code>, <code>arbor_nanite_gpu</code>, <code>neural_wavelet_gi</code>, <code>megalights_substrate</code>, <code>lumen_zero</code>, <code>bobbin_jit</code></td>
+            <td>Fix 4K 1D queue/128 MiB bugs; OMM shadows + motion reuse + <code>LightPicking</code>; <strong>CGNS</strong> + <strong>Multi-Layer Splatting</strong> + GPU <code>LumenZero</code> + <strong>ORCA-seeded <code>Haar-NRC</code></strong>; <code>RelightableCausalSplat48</code> inside <code>Cwbvh8</code>; <code>SpecularMotionAt</code> + <code>Bobbin M-028</code> + <code>ReSTIR PT Enhanced</code> + <code>Neptune v0.4.1</code>.</td>
+            <td><strong>Competitive Gate:</strong> <strong>&ge; 20% lower p95 GPU ms</strong> vs pinned UE5.7 Lumen HWRT + MegaLights on shared forest/water/interior route, 60–120 FPS ORCA zero-lag disocclusion vs RAGE 30 fps bar, linear-HDR RMSE &amp; oracle report.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <blockquote>
+      <strong>Open Sign-Off Questions for <code>xirtus/Foreplay#6</code> Before Posting / Fan-Out:</strong><br/>
+      1. Confirm system roster names (<strong>MandalaEffect</strong>, <strong>Tessera</strong>, <strong>Continuum</strong>, <strong>CausalField</strong>, <strong>Rays House</strong> alongside <strong>Neptune</strong>, <strong>Oxide</strong>, <strong>Flora</strong>, <strong>Persona</strong>).<br/>
+      2. Confirm folding Codex's <code>weathered_rock.rs</code> into <strong>MandalaEffect</strong> <code>RockForge</code> + binding <code>foreplay-gameplay::surface::SurfaceResponse</code> into <strong>CausalField</strong>.<br/>
+      3. Confirm extending Claude's <code>foreplay-flora</code> (PR #7) with <code>SoftwareOmm64</code> + <code>RelightableCausalSplat48</code> + <strong>Tessera</strong> <code>TerrainClipmapRenderer</code>.<br/>
+      4. Lock the shared Competitive Gate route (<code>Threadline</code> Rainslot 32–62 s forest/creek/boulders + <code>Fernbank</code> interior-to-coast beach).
+    </blockquote>
+  </section>
+
+</main>
+
+<script>
+  (function () {
+    const pills = Array.from(document.querySelectorAll('#pillar-pills .pill-btn'));
+    const panels = Array.from(document.querySelectorAll('section.panel'));
+    const searchInput = document.getElementById('search-input');
+    const toggleBtn = document.getElementById('toggle-details-btn');
+    let currentFilter = 'all';
+    let allExpanded = false;
+
+    function applyFilter() {
+      const q = (searchInput.value || '').trim().toLowerCase();
+      for (const panel of panels) {
+        const pillar = panel.getAttribute('data-pillar') || '';
+        const matchesPillar = currentFilter === 'all' || pillar === currentFilter;
+        const matchesQuery = !q || panel.textContent.toLowerCase().includes(q);
+        panel.classList.toggle('is-hidden', !(matchesPillar && matchesQuery));
+      }
+    }
+
+    for (const btn of pills) {
+      btn.addEventListener('click', () => {
+        for (const p of pills) p.classList.remove('active');
+        btn.classList.add('active');
+        currentFilter = btn.getAttribute('data-filter') || 'all';
+        applyFilter();
+      });
+    }
+
+    searchInput.addEventListener('input', applyFilter);
+
+    toggleBtn.addEventListener('click', () => {
+      allExpanded = !allExpanded;
+      for (const d of document.querySelectorAll('details')) {
+        d.open = allExpanded;
+      }
+      toggleBtn.textContent = allExpanded ? 'Collapse Code Specs' : 'Expand All Code Specs';
+    });
+  })();
+</script>
+</body>
+</html>

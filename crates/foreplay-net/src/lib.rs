@@ -2,13 +2,26 @@
 //! lockstep netcode, zero-panic binary serialization, jitter buffer interpolation,
 //! and zero-port-forwarding invite relay + spatial interest filtering.
 
+pub mod causal_delta_sync;
+pub mod godot_multiplayer;
 pub mod harbor_match;
 pub mod iris_quantized;
 pub mod relay;
 pub mod repgraph_netprediction;
 pub mod shard_handoff;
 pub mod survival_server;
+pub mod udp_transport;
 
+pub use causal_delta_sync::*;
+
+pub use godot_multiplayer::{
+    MAX_RPC_ARGS, MAX_SYNC_PROPERTIES, MultiplayerError, MultiplayerSpawner,
+    MultiplayerSynchronizer, NetObjectId, PropertyQuantization, ReplicatedPropertyConfig,
+    ReplicationMode, RpcConfig, RpcDelivery, RpcMode, RpcObjectEntry, RpcPacket, RpcRouter,
+    RpcTransferMode, RpcValidator, SERVER_PEER_ID, SceneMultiplayer, SceneReplicationConfig,
+    SpawnLifecycleHook, SpawnableSceneEntry, SpawnedNetEntity, SpawnerEvent, SyncApplyReceipt,
+    SyncTransmission, TARGET_PEER_BROADCAST, VisibilityFilter,
+};
 pub use iris_quantized::*;
 pub use relay::{
     BitsetIndexIter, BitsetSpatialInterest, BitsetVisibilityDelta, ChunkCoord, INVITE_CODE_LEN,
@@ -19,6 +32,11 @@ pub use repgraph_netprediction::*;
 pub use survival_server::{
     SURVIVAL_FLAG_ENTERED, SURVIVAL_FLAG_PROJECTILE, SurvivalServerConfig, SurvivalTickReceipt,
     SurvivalTickServer,
+};
+pub use udp_transport::{
+    UdpConnectionStatus, UdpMultiplayerPeer, UdpPeerEvent, UdpPeerRole, UdpPeerStats,
+    UdpPollSummary, UdpReceivedPacket, UdpScenePollReport, UdpTransportConfig, UdpTransportError,
+    call_and_send_rpc,
 };
 
 use std::collections::{BTreeMap, VecDeque};

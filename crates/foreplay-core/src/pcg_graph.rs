@@ -15,6 +15,87 @@ use serde::{Deserialize, Serialize};
 
 use crate::pcg::{CatmullRomSpline3D, PcgScatterInstance};
 
+/// Dynamic GA-compatible per-point geological & CausalField attribute channels
+/// (`@moisture`, `@twi`, `@scree`, `@horizon_ao`, `@strata_hardness`, `@moss_weight`,
+/// `@response_card_id`, plus arbitrary dynamic `@attr` scalar slots).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PcgPointChannels {
+    /// `@moisture` in `[0.0, 1.0]`.
+    pub moisture: f32,
+    /// `@twi` Topographic Wetness Index.
+    pub twi: f32,
+    /// `@scree` talus/scree accumulation mask `[0.0, 1.0]`.
+    pub scree: f32,
+    /// `@horizon_ao` horizon ambient occlusion / sky visibility `[0.0, 1.0]`.
+    pub horizon_ao: f32,
+    /// `@strata_hardness` geological rock hardness `[0.0, 1.0]`.
+    pub strata_hardness: f32,
+    /// `@moss_weight` biological moss/lichen coverage `[0.0, 1.0]`.
+    pub moss_weight: f32,
+    /// `@response_card_id` CausalField `ResponseCardGpu128` palette index.
+    pub response_card_id: u16,
+    /// Dynamic GA-compatible `@attr` scalar map for custom channels (`@mineral`, `@crevice_ao`, etc.).
+    #[serde(default)]
+    pub dynamic_f32: BTreeMap<String, f32>,
+}
+
+impl Default for PcgPointChannels {
+    fn default() -> Self {
+        Self {
+            moisture: 0.0,
+            twi: 0.0,
+            scree: 0.0,
+            horizon_ao: 1.0,
+            strata_hardness: 0.5,
+            moss_weight: 0.0,
+            response_card_id: 0,
+            dynamic_f32: BTreeMap::new(),
+        }
+    }
+}
+
+impl PcgPointChannels {
+    #[inline]
+    fn strip_at(attr: &str) -> &str {
+        attr.strip_prefix('@').unwrap_or(attr)
+    }
+
+    /// Reads a canonical or dynamic GA scalar attribute (accepts `@name` or `name`).
+    #[must_use]
+    pub fn get(&self, attr: &str) -> Option<f32> {
+        let key = Self::strip_at(attr);
+        match key {
+            "moisture" => Some(self.moisture),
+            "twi" => Some(self.twi),
+            "scree" => Some(self.scree),
+            "horizon_ao" => Some(self.horizon_ao),
+            "strata_hardness" => Some(self.strata_hardness),
+            "moss_weight" => Some(self.moss_weight),
+            "response_card_id" => Some(f32::from(self.response_card_id)),
+            _ => self.dynamic_f32.get(key).copied(),
+        }
+    }
+
+    /// Writes a canonical or dynamic GA scalar attribute (accepts `@name` or `name`).
+    pub fn set(&mut self, attr: &str, value: f32) {
+        let key = Self::strip_at(attr);
+        match key {
+            "moisture" => self.moisture = value,
+            "twi" => self.twi = value,
+            "scree" => self.scree = value,
+            "horizon_ao" => self.horizon_ao = value,
+            "strata_hardness" => self.strata_hardness = value,
+            "moss_weight" => self.moss_weight = value,
+            "response_card_id" => {
+                self.response_card_id = value.round().clamp(0.0, f32::from(u16::MAX)) as u16;
+            }
+            _ => {
+                self.dynamic_f32.insert(key.to_owned(), value);
+            }
+        }
+    }
+}
+
 /// Single procedural point in a hierarchical PCG point cloud.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PcgPoint {
@@ -27,6 +108,10 @@ pub struct PcgPoint {
     pub steepness: f32,
     pub biome_tag: String,
     pub seed: u64,
+    /// GA-compatible attribute channels (`@moisture`, `@twi`, `@scree`, `@horizon_ao`,
+    /// `@strata_hardness`, `@moss_weight`, `@response_card_id`, and custom `@attr`s).
+    #[serde(default)]
+    pub channels: PcgPointChannels,
 }
 
 impl Default for PcgPoint {
@@ -40,11 +125,47 @@ impl Default for PcgPoint {
             steepness: 0.0,
             biome_tag: String::new(),
             seed: 0,
+            channels: PcgPointChannels::default(),
         }
     }
 }
 
 impl PcgPoint {
+    /// Creates a new [`PcgPoint`] at `position` with `seed` and default channels.
+    #[must_use]
+    pub fn new(position: Vec3, seed: u64) -> Self {
+        Self {
+            position,
+            seed,
+            ..Self::default()
+        }
+    }
+
+    /// Builder helper setting a GA channel (`@moisture`, `@twi`, etc.) on this point.
+    #[must_use]
+    pub fn with_channel(mut self, attr: &str, value: f32) -> Self {
+        self.channels.set(attr, value);
+        self
+    }
+
+    /// Builder helper setting `@response_card_id`.
+    #[must_use]
+    pub fn with_response_card_id(mut self, card_id: u16) -> Self {
+        self.channels.response_card_id = card_id;
+        self
+    }
+
+    /// Reads a GA channel value (returning `0.0` if unset).
+    #[must_use]
+    pub fn channel(&self, attr: &str) -> f32 {
+        self.channels.get(attr).unwrap_or(0.0)
+    }
+
+    /// Sets a GA channel value (`@moisture`, `@twi`, `@scree`, etc.).
+    pub fn set_channel(&mut self, attr: &str, value: f32) {
+        self.channels.set(attr, value);
+    }
+
     /// Converts this point into a [`PcgScatterInstance`] suitable for GPU instancing.
     #[must_use]
     pub fn to_scatter_instance(&self) -> PcgScatterInstance {
@@ -248,6 +369,7 @@ where
                 steepness,
                 biome_tag: config.biome_tag.clone(),
                 seed: p_seed,
+                channels: PcgPointChannels::default(),
             });
         }
     }
@@ -449,7 +571,7 @@ impl Default for SplineCorridorConfig {
 }
 
 #[inline]
-fn point_segment_distance(p: Vec3, a: Vec3, b: Vec3, use_2d_xz: bool) -> f32 {
+pub(crate) fn point_segment_dist_t(p: Vec3, a: Vec3, b: Vec3, use_2d_xz: bool) -> (f32, f32) {
     if use_2d_xz {
         let ax = a.x;
         let az = a.z;
@@ -461,9 +583,9 @@ fn point_segment_distance(p: Vec3, a: Vec3, b: Vec3, use_2d_xz: bool) -> f32 {
         } else {
             0.0
         };
-        let cx = ax + abx * t;
-        let cz = az + abz * t;
-        ((p.x - cx).powi(2) + (p.z - cz).powi(2)).sqrt()
+        let dx = p.x - (ax + abx * t);
+        let dz = p.z - (az + abz * t);
+        (t, dx * dx + dz * dz)
     } else {
         let ab = b - a;
         let len_sq = ab.length_squared();
@@ -472,7 +594,269 @@ fn point_segment_distance(p: Vec3, a: Vec3, b: Vec3, use_2d_xz: bool) -> f32 {
         } else {
             0.0
         };
-        p.distance(a + ab * t)
+        (t, p.distance_squared(a + ab * t))
+    }
+}
+
+#[cfg(test)]
+#[inline]
+fn point_segment_distance(p: Vec3, a: Vec3, b: Vec3, use_2d_xz: bool) -> f32 {
+    point_segment_dist_t(p, a, b, use_2d_xz).1.sqrt()
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SegmentChunkAabb {
+    min_x: f32,
+    max_x: f32,
+    min_z: f32,
+    max_z: f32,
+    start_seg: usize,
+    end_seg: usize,
+}
+
+impl SegmentChunkAabb {
+    #[inline]
+    fn dist_xz_sq(&self, p: Vec3) -> f32 {
+        let dx = if p.x < self.min_x {
+            self.min_x - p.x
+        } else if p.x > self.max_x {
+            p.x - self.max_x
+        } else {
+            0.0
+        };
+        let dz = if p.z < self.min_z {
+            self.min_z - p.z
+        } else if p.z > self.max_z {
+            p.z - self.max_z
+        } else {
+            0.0
+        };
+        dx * dx + dz * dz
+    }
+}
+
+/// 2D XZ uniform-grid spatial accelerator over polyline segments for $O(1)$ local queries
+/// and exact global nearest-segment queries.
+#[derive(Clone, Debug)]
+pub(crate) struct PolylineXzSpatialGrid {
+    segments: Vec<(Vec3, Vec3)>,
+    cell_size: f32,
+    inv_cell_size: f32,
+    cells: HashMap<(i32, i32), Vec<u32>>,
+    chunks: Vec<SegmentChunkAabb>,
+}
+
+impl PolylineXzSpatialGrid {
+    pub(crate) fn from_segments(segments: Vec<(Vec3, Vec3)>, min_cell_size: f32) -> Self {
+        if segments.is_empty() {
+            let cs = min_cell_size.max(1.0);
+            return Self {
+                segments,
+                cell_size: cs,
+                inv_cell_size: 1.0 / cs,
+                cells: HashMap::new(),
+                chunks: Vec::new(),
+            };
+        }
+
+        let mut total_xz_len = 0.0_f32;
+        for &(a, b) in &segments {
+            total_xz_len += ((b.x - a.x).powi(2) + (b.z - a.z).powi(2)).sqrt();
+        }
+        let avg_len = total_xz_len / segments.len() as f32;
+        let cell_size = min_cell_size.max(avg_len * 1.5).max(1.0);
+        let inv_cell_size = 1.0 / cell_size;
+
+        let mut cells: HashMap<(i32, i32), Vec<u32>> = HashMap::with_capacity(segments.len());
+        for (idx, &(a, b)) in segments.iter().enumerate() {
+            let cx0 = (a.x.min(b.x) * inv_cell_size).floor() as i32;
+            let cx1 = (a.x.max(b.x) * inv_cell_size).floor() as i32;
+            let cz0 = (a.z.min(b.z) * inv_cell_size).floor() as i32;
+            let cz1 = (a.z.max(b.z) * inv_cell_size).floor() as i32;
+            // Guard against degenerate giant segments overflowing cell counts.
+            if (cx1 - cx0) <= 64 && (cz1 - cz0) <= 64 {
+                for cx in cx0..=cx1 {
+                    for cz in cz0..=cz1 {
+                        cells.entry((cx, cz)).or_default().push(idx as u32);
+                    }
+                }
+            }
+        }
+
+        const CHUNK_SIZE: usize = 16;
+        let mut chunks = Vec::with_capacity(segments.len().div_ceil(CHUNK_SIZE));
+        let mut start = 0;
+        while start < segments.len() {
+            let end = (start + CHUNK_SIZE).min(segments.len());
+            let mut min_x = f32::INFINITY;
+            let mut max_x = f32::NEG_INFINITY;
+            let mut min_z = f32::INFINITY;
+            let mut max_z = f32::NEG_INFINITY;
+            for &(a, b) in &segments[start..end] {
+                min_x = min_x.min(a.x).min(b.x);
+                max_x = max_x.max(a.x).max(b.x);
+                min_z = min_z.min(a.z).min(b.z);
+                max_z = max_z.max(a.z).max(b.z);
+            }
+            chunks.push(SegmentChunkAabb {
+                min_x,
+                max_x,
+                min_z,
+                max_z,
+                start_seg: start,
+                end_seg: end,
+            });
+            start = end;
+        }
+
+        Self {
+            segments,
+            cell_size,
+            inv_cell_size,
+            cells,
+            chunks,
+        }
+    }
+
+    /// Exact minimum distance from `p` to the polyline if within `max_radius`, or `f32::INFINITY`
+    /// if outside `max_radius`.
+    pub(crate) fn min_distance_within(&self, p: Vec3, max_radius: f32, use_2d_xz: bool) -> f32 {
+        if self.segments.is_empty() {
+            return f32::INFINITY;
+        }
+        let r = max_radius.max(0.0);
+        let cx_lo = ((p.x - r) * self.inv_cell_size).floor() as i32;
+        let cx_hi = ((p.x + r) * self.inv_cell_size).floor() as i32;
+        let cz_lo = ((p.z - r) * self.inv_cell_size).floor() as i32;
+        let cz_hi = ((p.z + r) * self.inv_cell_size).floor() as i32;
+
+        let mut best_sq = f32::INFINITY;
+        if (cx_hi - cx_lo) <= 16 && (cz_hi - cz_lo) <= 16 {
+            for cx in cx_lo..=cx_hi {
+                for cz in cz_lo..=cz_hi {
+                    if let Some(bucket) = self.cells.get(&(cx, cz)) {
+                        for &seg_idx in bucket {
+                            let (a, b) = self.segments[seg_idx as usize];
+                            let d_sq = point_segment_dist_t(p, a, b, use_2d_xz).1;
+                            if d_sq < best_sq {
+                                best_sq = d_sq;
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            let r_sq = r * r;
+            for chunk in &self.chunks {
+                if chunk.dist_xz_sq(p) > r_sq {
+                    continue;
+                }
+                for &(a, b) in &self.segments[chunk.start_seg..chunk.end_seg] {
+                    let d_sq = point_segment_dist_t(p, a, b, use_2d_xz).1;
+                    if d_sq < best_sq {
+                        best_sq = d_sq;
+                    }
+                }
+            }
+        }
+
+        if best_sq <= r * r {
+            best_sq.sqrt()
+        } else {
+            f32::INFINITY
+        }
+    }
+
+    /// Exact global nearest segment `(seg_idx, t, dist_sq)` using $O(1)$ local grid ring
+    /// expansion with chunk-AABB branch-and-bound fallback for far-field points.
+    pub(crate) fn nearest_segment(&self, p: Vec3, use_2d_xz: bool) -> (usize, f32, f32) {
+        if self.segments.is_empty() {
+            return (0, 0.0, f32::INFINITY);
+        }
+        if self.segments.len() <= 24 {
+            let mut best_sq = f32::INFINITY;
+            let mut best_idx = 0_usize;
+            let mut best_t = 0.0_f32;
+            for (i, &(a, b)) in self.segments.iter().enumerate() {
+                let (t, d_sq) = point_segment_dist_t(p, a, b, use_2d_xz);
+                if d_sq < best_sq {
+                    best_sq = d_sq;
+                    best_idx = i;
+                    best_t = t;
+                }
+            }
+            return (best_idx, best_t, best_sq);
+        }
+
+        let qx = (p.x * self.inv_cell_size).floor() as i32;
+        let qz = (p.z * self.inv_cell_size).floor() as i32;
+        let mut best_sq = f32::INFINITY;
+        let mut best_idx = 0_usize;
+        let mut best_t = 0.0_f32;
+
+        // Expanding Chebyshev rings around (qx, qz) up to r=4 for O(1) near-channel hits.
+        for r in 0..=4_i32 {
+            for dx in -r..=r {
+                for dz in -r..=r {
+                    if r > 0 && dx.abs() < r && dz.abs() < r {
+                        continue;
+                    }
+                    if let Some(bucket) = self.cells.get(&(qx + dx, qz + dz)) {
+                        for &seg_idx in bucket {
+                            let (a, b) = self.segments[seg_idx as usize];
+                            let (t, d_sq) = point_segment_dist_t(p, a, b, use_2d_xz);
+                            if d_sq < best_sq {
+                                best_sq = d_sq;
+                                best_idx = seg_idx as usize;
+                                best_t = t;
+                            }
+                        }
+                    }
+                }
+            }
+
+            let left = (qx - r) as f32 * self.cell_size;
+            let right = (qx + r + 1) as f32 * self.cell_size;
+            let bottom = (qz - r) as f32 * self.cell_size;
+            let top = (qz + r + 1) as f32 * self.cell_size;
+            let min_outside = (p.x - left)
+                .min(right - p.x)
+                .min(p.z - bottom)
+                .min(top - p.z)
+                .max(0.0);
+            if best_sq <= min_outside * min_outside {
+                return (best_idx, best_t, best_sq);
+            }
+        }
+
+        // Far-field exact branch-and-bound over 16-segment chunks (seeded by closest chunk).
+        let mut chunk_order: Vec<(f32, usize)> = self
+            .chunks
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.dist_xz_sq(p), i))
+            .collect();
+        chunk_order.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        for (c_dist_sq, c_idx) in chunk_order {
+            if c_dist_sq > best_sq {
+                break;
+            }
+            let chunk = self.chunks[c_idx];
+            for (offset, &(a, b)) in self.segments[chunk.start_seg..chunk.end_seg]
+                .iter()
+                .enumerate()
+            {
+                let (t, d_sq) = point_segment_dist_t(p, a, b, use_2d_xz);
+                if d_sq < best_sq {
+                    best_sq = d_sq;
+                    best_idx = chunk.start_seg + offset;
+                    best_t = t;
+                }
+            }
+        }
+
+        (best_idx, best_t, best_sq)
     }
 }
 
@@ -522,6 +906,9 @@ pub fn carve_spline_corridor(
     min_bb -= pad;
     max_bb += pad;
 
+    let segments: Vec<(Vec3, Vec3)> = polyline.windows(2).map(|w| (w[0], w[1])).collect();
+    let grid = PolylineXzSpatialGrid::from_segments(segments, outer.max(1.0));
+
     let mut out = Vec::with_capacity(points.len());
     let scale_min = config.embankment_scale_min.clamp(0.1, 1.0);
 
@@ -536,14 +923,7 @@ pub fn carve_spline_corridor(
         };
 
         let dist = if in_aabb {
-            let mut min_d = f32::INFINITY;
-            for seg in polyline.windows(2) {
-                let d = point_segment_distance(pt.position, seg[0], seg[1], config.use_2d_xz_distance);
-                if d < min_d {
-                    min_d = d;
-                }
-            }
-            min_d
+            grid.min_distance_within(pt.position, outer, config.use_2d_xz_distance)
         } else {
             f32::INFINITY
         };
@@ -1387,6 +1767,7 @@ mod tests {
                     steepness: 0.0,
                     biome_tag: "Test".into(),
                     seed: (i * 100 + j) as u64,
+                    ..PcgPoint::default()
                 });
             }
         }
@@ -1497,6 +1878,39 @@ mod tests {
     }
 
     #[test]
+    fn polyline_spatial_grid_matches_brute_force_nearest_segment() {
+        let mut pts = Vec::new();
+        for i in 0..120 {
+            let t = i as f32 * 0.8;
+            pts.push(Vec3::new(t, (t * 0.1).sin() * 2.0, (t * 0.15).sin() * 14.0));
+        }
+        let segs: Vec<(Vec3, Vec3)> = pts.windows(2).map(|w| (w[0], w[1])).collect();
+        let grid = PolylineXzSpatialGrid::from_segments(segs.clone(), 4.0);
+
+        for ix in -2..14 {
+            for iz in -4..5 {
+                let q = Vec3::new(ix as f32 * 9.3, 1.5, iz as f32 * 7.1);
+                let (g_idx, g_t, g_d2) = grid.nearest_segment(q, true);
+                let mut bf_d2 = f32::INFINITY;
+                let mut bf_idx = 0_usize;
+                let mut bf_t = 0.0_f32;
+                for (i, &(a, b)) in segs.iter().enumerate() {
+                    let (t, d2) = point_segment_dist_t(q, a, b, true);
+                    if d2 < bf_d2 {
+                        bf_d2 = d2;
+                        bf_idx = i;
+                        bf_t = t;
+                    }
+                }
+                assert!((g_d2 - bf_d2).abs() < 1e-4, "dist mismatch at {q:?}: {g_d2} vs {bf_d2}");
+                if (g_idx, g_t) != (bf_idx, bf_t) {
+                    assert!((g_d2 - bf_d2).abs() < 1e-4);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn self_prune_3d_and_highest_density_priority_scales_cleanly() {
         // 2,500 mixed-scale points in 3D space with HighestDensityFirst priority.
         let mut pts = Vec::with_capacity(2_500);
@@ -1515,6 +1929,7 @@ mod tests {
                         steepness: 0.0,
                         biome_tag: "Cave".into(),
                         seed,
+                        ..PcgPoint::default()
                     });
                 }
             }
@@ -1537,5 +1952,32 @@ mod tests {
                 assert!(d + 1e-4 >= a.bounds_radius + b.bounds_radius);
             }
         }
+    }
+
+    #[test]
+    fn pcg_point_ga_channels_support_canonical_and_dynamic_attrs() {
+        let mut pt = PcgPoint::new(Vec3::new(4.0, 2.0, -3.0), 99)
+            .with_channel("@moisture", 0.72)
+            .with_channel("@twi", 6.4)
+            .with_channel("@scree", 0.35)
+            .with_channel("@horizon_ao", 0.48)
+            .with_channel("@strata_hardness", 0.88)
+            .with_channel("@moss_weight", 0.61)
+            .with_response_card_id(5)
+            .with_channel("@mineral", 0.91);
+
+        assert!((pt.channel("@moisture") - 0.72).abs() < 1e-6);
+        assert!((pt.channel("moisture") - 0.72).abs() < 1e-6);
+        assert!((pt.channel("@twi") - 6.4).abs() < 1e-6);
+        assert!((pt.channel("@scree") - 0.35).abs() < 1e-6);
+        assert!((pt.channel("@horizon_ao") - 0.48).abs() < 1e-6);
+        assert!((pt.channel("@strata_hardness") - 0.88).abs() < 1e-6);
+        assert!((pt.channel("@moss_weight") - 0.61).abs() < 1e-6);
+        assert_eq!(pt.channels.response_card_id, 5);
+        assert!((pt.channel("@response_card_id") - 5.0).abs() < 1e-6);
+        assert!((pt.channel("@mineral") - 0.91).abs() < 1e-6);
+
+        pt.set_channel("@moss_weight", 0.95);
+        assert!((pt.channels.moss_weight - 0.95).abs() < 1e-6);
     }
 }

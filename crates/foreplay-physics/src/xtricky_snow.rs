@@ -18,6 +18,10 @@
 //! `-Z` forward (downhill), `+X` right, `+Y` up.
 
 use bevy_math::{Vec2, Vec3};
+use foreplay_core::causal_field::{
+    ActiveTier, DIRTY_HYDRO, DIRTY_MECH, DIRTY_SEMANTIC, FieldCellCoord, ResponseCardGpu128,
+    ResponseCardId, ResponseEnv, ResponseEvaluation, WorldField, WorldFieldCell32,
+};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::{PI, TAU};
 
@@ -708,6 +712,148 @@ impl SnowpackField {
             fnv1a_f32(&mut h, cell.drift_bias);
         }
         h
+    }
+
+    /// Projects a [`SnowCell`] into a quantized `32 B` [`WorldFieldCell32`] encoding
+    /// compaction, moisture, melt liquid_fraction, carved rut_depth, and `PowderSnow`/`WetSlush`
+    /// palette selection.
+    #[must_use]
+    pub fn cell_to_world_field_cell(&self, cell: &SnowCell, reference_depth_m: f32) -> WorldFieldCell32 {
+        let liquid_fraction = if self.last_temp_c > 0.0 {
+            ((self.last_temp_c * 0.12).min(0.65) + cell.compaction * 0.25).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let moisture = (0.58 + 0.40 * liquid_fraction + 0.12 * cell.compaction).clamp(0.0, 1.0);
+        let rut_depth_m = (reference_depth_m - cell.snow_depth_m).max(0.0);
+        let card = if liquid_fraction >= 0.30 || self.last_temp_c > 0.5 {
+            ResponseCardId::WetSlush
+        } else {
+            ResponseCardId::PowderSnow
+        };
+        let mut wf = WorldFieldCell32::with_card(card, self.last_temp_c);
+        wf.set_compaction(cell.compaction);
+        wf.set_looseness((1.0 - cell.compaction).clamp(0.0, 1.0));
+        wf.set_moisture(moisture);
+        wf.set_liquid_fraction(liquid_fraction);
+        wf.set_rut_depth_m(rut_depth_m);
+        wf.set_active_tier(if liquid_fraction > 0.05 || rut_depth_m > 1.0e-3 {
+            ActiveTier::Hz30
+        } else {
+            ActiveTier::Hz15
+        });
+        wf.set_dirty_bits(DIRTY_HYDRO | DIRTY_MECH | DIRTY_SEMANTIC);
+        wf
+    }
+
+    /// Synchronizes all snowpack cells within `[min_world_xz, max_world_xz]` into [`WorldField`]
+    /// (`compaction`, `moisture`, `liquid_fraction`, `rut_depth_m`).
+    pub fn update_world_field_region(
+        &self,
+        field: &mut WorldField,
+        min_world_xz: Vec2,
+        max_world_xz: Vec2,
+        reference_depth_m: f32,
+    ) -> usize {
+        let lo = min_world_xz.min(max_world_xz);
+        let hi = min_world_xz.max(max_world_xz);
+        let mut updated = 0_usize;
+        for gz in 0..self.height {
+            for gx in 0..self.width {
+                let (wx, wz) = self.grid_to_world(gx, gz);
+                if wx < lo.x || wx > hi.x || wz < lo.y || wz > hi.y {
+                    continue;
+                }
+                let cell = &self.cells[gz * self.width + gx];
+                let coord: FieldCellCoord =
+                    field.world_to_cell(Vec3::new(wx, cell.base_elevation_m, wz));
+                let wf_cell = self.cell_to_world_field_cell(cell, reference_depth_m);
+                field.set_cell(coord, wf_cell);
+                updated += 1;
+            }
+        }
+        updated
+    }
+
+    /// Synchronizes the entire [`SnowpackField`] into [`WorldField`].
+    pub fn sync_to_world_field(&self, field: &mut WorldField, reference_depth_m: f32) -> usize {
+        let (x0, z0) = self.grid_to_world(0, 0);
+        let (x1, z1) = self.grid_to_world(self.width - 1, self.height - 1);
+        self.update_world_field_region(
+            field,
+            Vec2::new(x0, z0),
+            Vec2::new(x1, z1),
+            reference_depth_m,
+        )
+    }
+
+    /// Carves a trench at `(world_x, world_z)` and immediately propagates updated compaction,
+    /// moisture, liquid_fraction, and rut_depth into [`WorldField`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn carve_trench_into_world_field(
+        &mut self,
+        world_x: f32,
+        world_z: f32,
+        width_m: f32,
+        pressure: f32,
+        vel: Vec3,
+        field: &mut WorldField,
+        reference_depth_m: f32,
+    ) -> Option<SnowSprayPlume> {
+        let plume = self.carve_trench(world_x, world_z, width_m, pressure, vel);
+        let pad = width_m.max(self.cell_size_m) * 1.5;
+        self.update_world_field_region(
+            field,
+            Vec2::new(world_x - pad, world_z - pad),
+            Vec2::new(world_x + pad, world_z + pad),
+            reference_depth_m,
+        );
+        plume
+    }
+
+    /// Evaluates a CausalField [`ResponseCardGpu128`] at `(world_x, world_z)` using local snow
+    /// compaction/moisture/melt state.
+    #[must_use]
+    pub fn evaluate_response_at(
+        &self,
+        world_x: f32,
+        world_z: f32,
+        card: &ResponseCardGpu128,
+        env: &ResponseEnv,
+    ) -> ResponseEvaluation {
+        let sample = self.sample_snow(world_x, world_z);
+        let synth = SnowCell {
+            base_elevation_m: sample.surface_y - sample.snow_depth_m,
+            snow_depth_m: sample.snow_depth_m,
+            compaction: sample.compaction,
+            drift_bias: sample.drift_bias,
+        };
+        let wf = self.cell_to_world_field_cell(&synth, sample.snow_depth_m);
+        card.evaluate(&wf, env)
+    }
+
+    /// Pulls CausalField thermal/compaction evolution (e.g. `PhysTalkCommand::InjectHeat` or
+    /// `WorldField::step` melt/crust sweeps) back into [`SnowpackField`].
+    pub fn pull_from_world_field(&mut self, field: &WorldField) -> usize {
+        let mut pulled = 0_usize;
+        for gz in 0..self.height {
+            for gx in 0..self.width {
+                let (wx, wz) = self.grid_to_world(gx, gz);
+                let idx = gz * self.width + gx;
+                let base_y = self.cells[idx].base_elevation_m;
+                let coord = field.world_to_cell(Vec3::new(wx, base_y, wz));
+                if let Some(wf) = field.get_cell(coord) {
+                    self.cells[idx].compaction = wf.compaction().clamp(0.0, 1.0);
+                    let liq = wf.liquid_fraction();
+                    if liq > 0.25 && self.cells[idx].snow_depth_m > 0.0 {
+                        self.cells[idx].snow_depth_m =
+                            (self.cells[idx].snow_depth_m * (1.0 - liq * 0.15)).max(0.0);
+                    }
+                    pulled += 1;
+                }
+            }
+        }
+        pulled
     }
 }
 
@@ -1860,5 +2006,40 @@ mod tests {
         assert_eq!(spray_a, spray_b);
         assert_eq!(tricky_a, tricky_b);
         assert_eq!(clean_a, clean_b);
+    }
+
+    #[test]
+    fn snowpack_causal_field_sync_updates_compaction_moisture_liquid_and_rut_depth() {
+        use foreplay_core::causal_field::ResponsePalette;
+
+        let mut snow = SnowpackField::new(10, 10, 1.0, 0.8);
+        let mut field = WorldField::new(1.0);
+        let synced = snow.sync_to_world_field(&mut field, 0.8);
+        assert_eq!(synced, 100);
+
+        // Carve a trench at origin and warm weather slightly above freezing
+        snow.step_weather(1.0, 0.0, Vec2::ZERO, 2.0);
+        let plume = snow.carve_trench_into_world_field(
+            0.0,
+            0.0,
+            1.4,
+            1.2,
+            Vec3::new(0.0, 0.0, -14.0),
+            &mut field,
+            0.8,
+        );
+        assert!(plume.is_some());
+
+        let center_coord = field.world_to_cell(Vec3::ZERO);
+        let center_cell = field.get_cell(center_coord).expect("center causal cell");
+        assert!(center_cell.compaction() > 0.12, "carve should raise compaction");
+        assert!(center_cell.moisture() > 0.55);
+        assert!(center_cell.liquid_fraction() > 0.05);
+        assert!(center_cell.rut_depth_m() > 0.01, "carve should produce positive rut_depth_m");
+
+        let palette = ResponsePalette::curated_default();
+        let card = &palette.get(ResponseCardId::PowderSnow.as_u16()).gpu;
+        let eval = snow.evaluate_response_at(0.0, 0.0, card, &ResponseEnv::default());
+        assert!(eval.friction_mu.is_finite() && eval.sinkage_m > 0.0);
     }
 }

@@ -247,97 +247,77 @@ pub fn knife_bisect(mesh: &mut PolyMesh, plane_origin: Vec3, plane_normal: Vec3)
     mesh.faces = new_faces;
 }
 
-/// Evaluates constructive solid geometry (Union, Difference, Intersect) between two meshes.
+/// Converts a [`PolyMesh`] into a [`foreplay_core::csg::CsgMesh`] preserving per-triangle material slots.
+pub fn polymesh_to_csg_mesh(mesh: &PolyMesh) -> foreplay_core::csg::CsgMesh {
+    let tri = mesh.triangulate();
+    let positions: Vec<[f32; 3]> = tri.positions.iter().map(|p| [p.x, p.y, p.z]).collect();
+    let normals: Vec<[f32; 3]> = tri.normals.iter().map(|n| [n.x, n.y, n.z]).collect();
+    let tri_count = tri.indices.len() / 3;
+    let mut triangle_materials = Vec::with_capacity(tri_count);
+    for t in 0..tri_count {
+        let mat = tri
+            .material_slots
+            .get(t * 3)
+            .copied()
+            .unwrap_or(0) as u32;
+        triangle_materials.push(mat);
+    }
+    foreplay_core::csg::CsgMesh {
+        positions,
+        normals,
+        uvs: tri.uvs,
+        indices: tri.indices,
+        triangle_materials,
+    }
+}
+
+/// Converts a [`foreplay_core::csg::CsgMesh`] into a watertight [`PolyMesh`].
+pub fn csg_mesh_to_polymesh(csg: &foreplay_core::csg::CsgMesh) -> PolyMesh {
+    let mut out = PolyMesh::new();
+    for &p in &csg.positions {
+        out.add_vertex(Vec3::from_array(p));
+    }
+    for (ti, tri) in csg.indices.chunks_exact(3).enumerate() {
+        let i0 = tri[0] as usize;
+        let i1 = tri[1] as usize;
+        let i2 = tri[2] as usize;
+        let uv0 = csg.uvs.get(i0).copied().unwrap_or([0.0, 0.0]);
+        let uv1 = csg.uvs.get(i1).copied().unwrap_or([0.0, 0.0]);
+        let uv2 = csg.uvs.get(i2).copied().unwrap_or([0.0, 0.0]);
+        let mat = csg.triangle_materials.get(ti).copied().unwrap_or(0) as u16;
+        out.add_face(vec![tri[0], tri[1], tri[2]], vec![uv0, uv1, uv2], false, mat);
+    }
+    out
+}
+
+/// Evaluates constructive solid geometry (Union, Difference, Intersect) between two meshes
+/// using `foreplay_core::csg` double-precision BSP boolean operations, preserving normals
+/// and watertight 2-manifold topology.
 pub fn boolean_csg(a: &PolyMesh, b: &PolyMesh, op: BooleanOp) -> PolyMesh {
-    let (b_min, b_max) = b.bounding_box();
-    let (a_min, a_max) = a.bounding_box();
+    use foreplay_core::csg::{CsgBrush, CsgOperation, CsgPrimitive};
 
-    let inside_b = |p: Vec3| -> bool {
-        p.x >= b_min.x && p.x <= b_max.x && p.y >= b_min.y && p.y <= b_max.y && p.z >= b_min.z && p.z <= b_max.z
-    };
-    let inside_a = |p: Vec3| -> bool {
-        p.x >= a_min.x && p.x <= a_max.x && p.y >= a_min.y && p.y <= a_max.y && p.z >= a_min.z && p.z <= a_max.z
+    let csg_op = match op {
+        BooleanOp::Union => CsgOperation::Union,
+        BooleanOp::Difference => CsgOperation::Subtraction,
+        BooleanOp::Intersect => CsgOperation::Intersection,
     };
 
-    let mut result = PolyMesh::new();
+    let csg_a = polymesh_to_csg_mesh(a);
+    let csg_b = polymesh_to_csg_mesh(b);
 
-    // Map and insert vertices from A
-    let mut a_to_res: Vec<u32> = Vec::with_capacity(a.positions.len());
-    for &p in &a.positions {
-        a_to_res.push(result.add_vertex(p));
-    }
+    let brush_a = CsgBrush::from_primitive(
+        &CsgPrimitive::CustomMesh(csg_a),
+        bevy_math::Mat4::IDENTITY,
+        0,
+    );
+    let brush_b = CsgBrush::from_primitive(
+        &CsgPrimitive::CustomMesh(csg_b),
+        bevy_math::Mat4::IDENTITY,
+        1,
+    );
 
-    // Map and insert vertices from B
-    let mut b_to_res: Vec<u32> = Vec::with_capacity(b.positions.len());
-    for &p in &b.positions {
-        b_to_res.push(result.add_vertex(p));
-    }
-
-    // Filter faces based on boolean operation
-    match op {
-        BooleanOp::Union => {
-            // Keep faces of A outside B, and faces of B outside A
-            for face in &a.faces {
-                let center = a.compute_face_center(face);
-                if !inside_b(center) {
-                    let remapped_verts: Vec<u32> =
-                        face.verts.iter().map(|&v| a_to_res[v as usize]).collect();
-                    result.add_face(remapped_verts, face.uvs.clone(), face.smooth, face.material_slot);
-                }
-            }
-            for face in &b.faces {
-                let center = b.compute_face_center(face);
-                if !inside_a(center) {
-                    let remapped_verts: Vec<u32> =
-                        face.verts.iter().map(|&v| b_to_res[v as usize]).collect();
-                    result.add_face(remapped_verts, face.uvs.clone(), face.smooth, face.material_slot);
-                }
-            }
-        }
-        BooleanOp::Difference => {
-            // Keep faces of A outside B
-            for face in &a.faces {
-                let center = a.compute_face_center(face);
-                if !inside_b(center) {
-                    let remapped_verts: Vec<u32> =
-                        face.verts.iter().map(|&v| a_to_res[v as usize]).collect();
-                    result.add_face(remapped_verts, face.uvs.clone(), face.smooth, face.material_slot);
-                }
-            }
-            // Keep faces of B inside A, with inverted normal winding
-            for face in &b.faces {
-                let center = b.compute_face_center(face);
-                if inside_a(center) {
-                    let mut remapped_verts: Vec<u32> =
-                        face.verts.iter().map(|&v| b_to_res[v as usize]).collect();
-                    remapped_verts.reverse(); // Invert normal for subtraction
-                    result.add_face(remapped_verts, face.uvs.clone(), face.smooth, face.material_slot);
-                }
-            }
-        }
-        BooleanOp::Intersect => {
-            // Keep faces of A inside B, and faces of B inside A
-            for face in &a.faces {
-                let center = a.compute_face_center(face);
-                if inside_b(center) {
-                    let remapped_verts: Vec<u32> =
-                        face.verts.iter().map(|&v| a_to_res[v as usize]).collect();
-                    result.add_face(remapped_verts, face.uvs.clone(), face.smooth, face.material_slot);
-                }
-            }
-            for face in &b.faces {
-                let center = b.compute_face_center(face);
-                if inside_a(center) {
-                    let remapped_verts: Vec<u32> =
-                        face.verts.iter().map(|&v| b_to_res[v as usize]).collect();
-                    result.add_face(remapped_verts, face.uvs.clone(), face.smooth, face.material_slot);
-                }
-            }
-        }
-    }
-
-    result.weld_vertices(1e-4);
-    result
+    let result_csg = brush_a.boolean(&brush_b, csg_op).to_mesh();
+    csg_mesh_to_polymesh(&result_csg)
 }
 
 /// Recalculates face vertex windings so all normals consistently point outward from mesh centroid.

@@ -36,6 +36,10 @@ use wgpu::util::DeviceExt;
 
 use crate::wgpu_backend::RenderHardwareError;
 
+pub use crate::continuum::{
+    fluid_particle_to_continuum, ContinuumFluidBridge, ContinuumStatelessPass,
+};
+
 /// Default particle count simulated per dispatch (`24,576`).
 pub const DEFAULT_FLUID_PARTICLE_COUNT: u32 = 24_576;
 

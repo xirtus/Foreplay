@@ -10,7 +10,8 @@ fn context() -> Context {
 }
 
 fn frame(ctx: &Context, app: &mut ForeplayEditorApp, rect: Rect, events: Vec<Event>) {
-    let output = ctx.run_ui(
+    let output = crate::worldcraft::run_test_ui(
+        ctx,
         RawInput {
             screen_rect: Some(rect),
             events,

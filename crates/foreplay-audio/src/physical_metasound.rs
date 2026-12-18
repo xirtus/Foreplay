@@ -202,6 +202,8 @@ struct DampedModalMode {
     two_r_cos_w: f64,
     r_sq: f64,
     gain_a: f64,
+    freq_hz: f64,
+    q_factor: f64,
     y1: f64,
     y2: f64,
 }
@@ -210,13 +212,15 @@ impl DampedModalMode {
     fn configure(&mut self, freq_hz: f64, q: f64, amp: f64, sample_rate: f64) {
         let nyquist_cap = sample_rate * 0.45;
         let f = freq_hz.clamp(25.0, nyquist_cap);
-        let q = q.max(1.5);
+        let q = q.max(0.8);
         let w = TAU * f / sample_rate;
 
         // Cap decay time constant <= 0.30s so rings remain natural and reach silence cleanly.
         let tau = (q / (PI * f)).min(0.30);
-        let r = (-1.0 / (tau * sample_rate)).exp().clamp(0.5, 0.99993);
+        let r = (-1.0 / (tau * sample_rate)).exp().clamp(0.45, 0.99993);
 
+        self.freq_hz = f;
+        self.q_factor = q;
         self.two_r_cos_w = 2.0 * r * w.cos();
         self.r_sq = r * r;
         // Scale input gain by sin(w) so unit-impulse peak amplitude tracks `amp` uniformly across pitch.
@@ -336,16 +340,120 @@ impl ModalResonatorBank {
             // Higher-order modes receive noticeably brighter excitation on harder strikes.
             let mode_brightness = (0.18 + 0.82 * vel).powf(0.32 * (i as f64));
             let freq = base_hz * f64::from(spec.freq_ratio);
-            let q = f64::from(spec.quality_factor) * (0.75 + 0.25 * f64::from(self.size_scale).sqrt());
+            let q = (f64::from(spec.quality_factor) * (0.75 + 0.25 * f64::from(self.size_scale).sqrt())).max(1.5);
             let amp = f64::from(spec.amplitude) * mode_brightness;
             self.modes[i].configure(freq, q, amp, sr);
         }
     }
 
-    /// Advance the resonator bank by one sample and return a bounded float in `[-1.0, 1.0]`.
+    /// Reconfigure the 8 modal resonators continuously from CausalField physical state
+    /// without clearing existing resonator state or allocating heap memory:
+    /// - `f_n(comp, T) = f_{n,0} * (0.75 + 0.55 * comp) * (1.0 + 0.35 * frost)`
+    /// - `Q_n` damps smoothly as `liquid_fraction` and wetness rise.
+    #[allow(clippy::too_many_arguments)]
+    pub fn configure_causal_modes(
+        &mut self,
+        base_hz: f32,
+        specs: &[ModalModeSpec; MODAL_MODE_COUNT],
+        compaction: f32,
+        temperature_c: f32,
+        liquid_fraction: f32,
+        wetness: f32,
+        q_damp: f32,
+        brightness: f32,
+    ) {
+        let sr = f64::from(self.sample_rate);
+        let comp = sanitize_f32(compaction, 0.5).clamp(0.0, 1.0);
+        let temp = sanitize_f32(temperature_c, 15.0);
+        let frost = ((-temp) / 15.0).clamp(0.0, 1.0);
+        let liq = sanitize_f32(liquid_fraction, 0.0).clamp(0.0, 1.0);
+        let wet = sanitize_f32(wetness, 0.0).clamp(0.0, 1.0);
+        let qd = sanitize_f32(q_damp, 0.0).max(0.0);
+        let bright = sanitize_f32(brightness, 0.7).clamp(0.0, 1.0);
+
+        let f0 = f64::from(sanitize_f32(base_hz, 165.0).clamp(25.0, self.sample_rate * 0.40));
+        let freq_scale = f64::from(0.75 + 0.55 * comp) * f64::from(1.0 + 0.35 * frost);
+        let q_scale =
+            f64::from((1.0 + 0.30 * frost) / (1.0 + 3.2 * liq + 0.45 * wet + 0.12 * qd));
+
+        for (i, spec) in specs.iter().enumerate() {
+            let mode_brightness = (0.20 + 0.80 * f64::from(bright)).powf(0.32 * (i as f64));
+            let f_n0 = f0 * f64::from(spec.freq_ratio);
+            let freq = f_n0 * freq_scale;
+            let q = (f64::from(spec.quality_factor) * q_scale).clamp(0.8, 400.0);
+            let amp = f64::from(spec.amplitude) * mode_brightness;
+            self.modes[i].configure(freq, q, amp, sr);
+        }
+    }
+
+    /// Trigger an impact directly from CausalField surface parameters (zero `.wav` stems).
+    #[allow(clippy::too_many_arguments)]
+    pub fn trigger_causal_impact(
+        &mut self,
+        base_hz: f32,
+        specs: &[ModalModeSpec; MODAL_MODE_COUNT],
+        compaction: f32,
+        temperature_c: f32,
+        liquid_fraction: f32,
+        wetness: f32,
+        q_damp: f32,
+        hardness: f32,
+        strike_velocity: f32,
+    ) {
+        let vel = sanitize_f32(strike_velocity, 0.0).clamp(0.0, 1.0);
+        if vel <= 1e-5 {
+            return;
+        }
+        self.configure_causal_modes(
+            base_hz,
+            specs,
+            compaction,
+            temperature_c,
+            liquid_fraction,
+            wetness,
+            q_damp,
+            vel,
+        );
+
+        let liq = sanitize_f32(liquid_fraction, 0.0).clamp(0.0, 1.0);
+        let hard = sanitize_f32(hardness, 0.5).clamp(0.05, 1.0);
+        let eff_hardness = (hard * (1.0 - 0.55 * liq) * (0.35 + 0.65 * vel)).clamp(0.08, 1.0);
+        let pulse_ms = 3.2 - 3.08 * eff_hardness;
+        let pulse_samples =
+            ((pulse_ms * 0.001 * self.sample_rate).round() as usize).clamp(3, 256);
+
+        self.transient_total_samples = pulse_samples;
+        self.transient_samples_remaining = pulse_samples;
+        self.transient_amplitude =
+            f64::from(vel) * (std::f64::consts::FRAC_PI_2 / (pulse_samples as f64));
+        self.transient_grit = 0.18 * f64::from(eff_hardness * eff_hardness * vel);
+    }
+
+    /// Current configured center frequencies (Hz) across the 8 modal resonators.
+    #[must_use]
+    pub fn mode_frequencies_hz(&self) -> [f32; MODAL_MODE_COUNT] {
+        let mut out = [0.0_f32; MODAL_MODE_COUNT];
+        for (i, m) in self.modes.iter().enumerate() {
+            out[i] = m.freq_hz as f32;
+        }
+        out
+    }
+
+    /// Current configured quality factors ($Q_n$) across the 8 modal resonators.
+    #[must_use]
+    pub fn mode_quality_factors(&self) -> [f32; MODAL_MODE_COUNT] {
+        let mut out = [0.0_f32; MODAL_MODE_COUNT];
+        for (i, m) in self.modes.iter().enumerate() {
+            out[i] = m.q_factor as f32;
+        }
+        out
+    }
+
+    /// Advance the resonator bank by one sample, adding an external continuous excitation
+    /// (e.g. Poisson granular crunch impulses) and returning a bounded float in `[-1.0, 1.0]`.
     #[inline]
-    pub fn process_sample(&mut self) -> f32 {
-        let excitation = if self.transient_samples_remaining > 0 {
+    pub fn process_sample_with_excitation(&mut self, external_excitation: f32) -> f32 {
+        let internal = if self.transient_samples_remaining > 0 {
             let idx = self.transient_total_samples - self.transient_samples_remaining;
             self.transient_samples_remaining -= 1;
             let phase = ((idx as f64) + 0.5) / (self.transient_total_samples as f64);
@@ -355,6 +463,8 @@ impl ModalResonatorBank {
         } else {
             0.0
         };
+        let ext = f64::from(sanitize_f32(external_excitation, 0.0).clamp(-4.0, 4.0));
+        let excitation = internal + ext;
 
         let mut sum = 0.0;
         for mode in &mut self.modes {
@@ -362,6 +472,12 @@ impl ModalResonatorBank {
         }
         // Smooth saturation guaranteeing bounded finite output in [-1.0, 1.0].
         (sum.tanh() as f32).clamp(-1.0, 1.0)
+    }
+
+    /// Advance the resonator bank by one sample and return a bounded float in `[-1.0, 1.0]`.
+    #[inline]
+    pub fn process_sample(&mut self) -> f32 {
+        self.process_sample_with_excitation(0.0)
     }
 
     /// Fill `out` with synthesized mono samples in `[-1.0, 1.0]`. Zero heap allocations.

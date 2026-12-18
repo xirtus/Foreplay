@@ -1,12 +1,19 @@
 //! Fixed-rate (120 Hz) survival vitals meters, disabled-meter bitmask, state effects, pulses, and successors.
 
 use bevy_ecs::prelude::{Component, Entity, Local, Query, Res, ResMut, Resource, World};
+use bevy_math::Vec3;
+use foreplay_core::ForeplayTransform3D;
+use foreplay_core::causal_field::ResponseEnv;
 use serde::{Deserialize, Serialize};
 
 use crate::SimError;
+use crate::causal_ecs::{
+    CausalEnvResource, CausalWorldFieldResource, ResponsePaletteResource,
+};
 use crate::clock::{SimClock, SimRng};
 use crate::events::{SimEventQueue, SimOutcome, VitalsCmd};
 use crate::ids::{EffectId, MeterId, StableEntityIndex, StableSimId};
+use crate::world_env::RegionMembership;
 
 /// Static definition of a survival meter (e.g. Hunger, Thirst, Health, Stamina, Temperature).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -521,23 +528,35 @@ fn remove_effect_components(
     removed_a || removed_b
 }
 
-fn apply_crossings_components(
+struct VitalsEffectTarget<'a> {
     entity: StableSimId,
-    crossings: &[(EffectId, bool)],
     hz: u32,
-    schema: &SurvivalSchema,
-    effects: &mut ActiveStateEffects,
-    ages: &mut EffectTickAges,
-    outcomes: &mut SimEventQueue<SimOutcome>,
+    schema: &'a SurvivalSchema,
+    effects: &'a mut ActiveStateEffects,
+    ages: &'a mut EffectTickAges,
+    outcomes: &'a mut SimEventQueue<SimOutcome>,
+}
+
+fn apply_crossings_components(
+    target: &mut VitalsEffectTarget<'_>,
+    crossings: &[(EffectId, bool)],
     activated: &mut Vec<EffectId>,
 ) {
     for &(effect_id, add) in crossings {
         if add {
-            if activate_effect_components(entity, effect_id, hz, schema, effects, ages, outcomes) {
+            if activate_effect_components(
+                target.entity,
+                effect_id,
+                target.hz,
+                target.schema,
+                target.effects,
+                target.ages,
+                target.outcomes,
+            ) {
                 activated.push(effect_id);
             }
         } else {
-            remove_effect_components(effect_id, effects, ages);
+            remove_effect_components(effect_id, target.effects, target.ages);
         }
     }
 }
@@ -709,16 +728,15 @@ pub fn apply_meter_delta_in_world(
             .get::<EffectTickAges>(entity)
             .cloned()
             .unwrap_or_default();
-        apply_crossings_components(
-            stable_id,
-            &crossings,
+        let mut target = VitalsEffectTarget {
+            entity: stable_id,
             hz,
-            &schema,
-            &mut effects,
-            &mut ages,
-            &mut outcomes,
-            &mut activated,
-        );
+            schema: &schema,
+            effects: &mut effects,
+            ages: &mut ages,
+            outcomes: &mut outcomes,
+        };
+        apply_crossings_components(&mut target, &crossings, &mut activated);
         if let Some(mut comp) = world.get_mut::<ActiveStateEffects>(entity) {
             *comp = effects;
         }
@@ -791,16 +809,15 @@ pub fn apply_consumable_in_world(
                 activated.push(start_id);
             }
         }
-        apply_crossings_components(
-            stable_id,
-            &crossings,
+        let mut target = VitalsEffectTarget {
+            entity: stable_id,
             hz,
-            &schema,
-            &mut effects,
-            &mut ages,
-            &mut outcomes,
-            &mut activated,
-        );
+            schema: &schema,
+            effects: &mut effects,
+            ages: &mut ages,
+            outcomes: &mut outcomes,
+        };
+        apply_crossings_components(&mut target, &crossings, &mut activated);
         if let Some(mut comp) = world.get_mut::<ActiveStateEffects>(entity) {
             *comp = effects;
         }
@@ -992,16 +1009,15 @@ pub fn step_vitals_authoritative_in_world(
     }
 
     // 4. Apply meter threshold crossings.
-    apply_crossings_components(
-        stable_id,
-        &crossings,
+    let mut target = VitalsEffectTarget {
+        entity: stable_id,
         hz,
-        &schema,
-        &mut effects,
-        &mut ages,
-        &mut outcomes,
-        &mut activated,
-    );
+        schema: &schema,
+        effects: &mut effects,
+        ages: &mut ages,
+        outcomes: &mut outcomes,
+    };
+    apply_crossings_components(&mut target, &crossings, &mut activated);
 
     if let Some(mut comp) = world.get_mut::<SurvivalMeters>(entity) {
         *comp = meters;
@@ -1231,6 +1247,256 @@ pub fn step_survival_vitals(
     }
 }
 
+/// Configuration mapping [`crate::causal_ecs::CausalWorldFieldResource`] cell hazards
+/// (hypothermia, heatstroke, wetness chill, burn damage) onto [`SurvivalMeters`] and [`ActiveStateEffects`].
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CausalVitalsConfig {
+    /// Global enable toggle (entities with [`CausalVitalsExposure`] always update when true or individually tracked).
+    pub enabled: bool,
+    pub health_meter: Option<MeterId>,
+    pub body_temp_meter: Option<MeterId>,
+    pub wetness_meter: Option<MeterId>,
+    pub hypothermia_effect: Option<EffectId>,
+    pub heatstroke_effect: Option<EffectId>,
+    pub wet_chill_effect: Option<EffectId>,
+    pub burn_effect: Option<EffectId>,
+    pub hypothermia_temp_c: f32,
+    pub heatstroke_temp_c: f32,
+    pub burn_temp_c: f32,
+    pub wet_chill_threshold: f32,
+    pub wet_chill_max_temp_c: f32,
+    pub hypothermia_dps: f64,
+    pub heatstroke_dps: f64,
+    pub wet_chill_dps: f64,
+    pub burn_dps: f64,
+}
+
+impl Default for CausalVitalsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            health_meter: None,
+            body_temp_meter: None,
+            wetness_meter: None,
+            hypothermia_effect: None,
+            heatstroke_effect: None,
+            wet_chill_effect: None,
+            burn_effect: None,
+            hypothermia_temp_c: 2.0,
+            heatstroke_temp_c: 42.0,
+            burn_temp_c: 120.0,
+            wet_chill_threshold: 0.45,
+            wet_chill_max_temp_c: 16.0,
+            hypothermia_dps: 1.5,
+            heatstroke_dps: 1.2,
+            wet_chill_dps: 0.8,
+            burn_dps: 12.0,
+        }
+    }
+}
+
+/// Per-entity CausalField environmental exposure telemetry and optional world-position override.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CausalVitalsExposure {
+    pub position_override: Option<[f32; 3]>,
+    pub last_cell_temp_c: f32,
+    pub last_effective_temp_c: f32,
+    pub last_wetness: f32,
+    pub last_water_depth_m: f32,
+    pub last_emissive_intensity: f32,
+    pub hypothermia_active: bool,
+    pub heatstroke_active: bool,
+    pub wet_chill_active: bool,
+    pub burn_active: bool,
+    pub last_health_delta: f64,
+}
+
+impl CausalVitalsExposure {
+    /// Creates an exposure tracker pinned to `position`.
+    #[must_use]
+    pub const fn at(position: [f32; 3]) -> Self {
+        Self {
+            position_override: Some(position),
+            last_cell_temp_c: 18.0,
+            last_effective_temp_c: 18.0,
+            last_wetness: 0.0,
+            last_water_depth_m: 0.0,
+            last_emissive_intensity: 0.0,
+            hypothermia_active: false,
+            heatstroke_active: false,
+            wet_chill_active: false,
+            burn_active: false,
+            last_health_delta: 0.0,
+        }
+    }
+}
+
+/// `SimPhase::Vitals` system reading temperature, wetness, water depth, and combustion emissive
+/// directly from [`CausalWorldFieldResource`] at each entity's world coordinate to apply
+/// hypothermia, heatstroke, wetness chill, and burn damage/effects.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub fn step_causal_vitals_exposure_system(
+    clock: Res<SimClock>,
+    schema: Res<SurvivalSchema>,
+    config: Option<Res<CausalVitalsConfig>>,
+    world_field: Option<Res<CausalWorldFieldResource>>,
+    palette: Option<Res<ResponsePaletteResource>>,
+    causal_env: Option<Res<CausalEnvResource>>,
+    mut outcomes: ResMut<SimEventQueue<SimOutcome>>,
+    mut query: Query<(
+        &StableSimId,
+        &mut SurvivalMeters,
+        Option<&mut ActiveStateEffects>,
+        Option<&ForeplayTransform3D>,
+        Option<&RegionMembership>,
+        Option<&mut CausalVitalsExposure>,
+    )>,
+) {
+    let (Some(cfg), Some(wf)) = (config.as_deref(), world_field.as_deref()) else {
+        return;
+    };
+    let hz = clock.hz.max(1);
+    let inv_hz = 1.0 / f64::from(hz);
+    let env_val = causal_env
+        .as_deref()
+        .map_or_else(ResponseEnv::default, |e| e.0);
+    let default_pal = ResponsePaletteResource::default();
+    let pal = palette.as_deref().unwrap_or(&default_pal);
+
+    for (&stable_id, mut meters, mut effects_opt, xform_opt, region_opt, mut exposure_opt) in
+        &mut query
+    {
+        if !cfg.enabled && exposure_opt.is_none() {
+            continue;
+        }
+
+        let pos = if let Some(ref exp) = exposure_opt
+            && let Some(p) = exp.position_override
+        {
+            Vec3::from_array(p)
+        } else if let Some(xf) = xform_opt {
+            xf.translation
+        } else if let Some(reg) = region_opt {
+            reg.position
+        } else {
+            Vec3::ZERO
+        };
+
+        let coord = wf.0.world_to_cell(pos);
+        let (cell_temp_c, wetness, water_depth_m, emissive_intensity) =
+            if let Some(cell) = wf.0.get_cell(coord) {
+                let eval = pal
+                    .palette
+                    .get(cell.response_palette_id())
+                    .evaluate(cell, &env_val);
+                (
+                    cell.temperature_c(),
+                    eval.wetness,
+                    cell.water_depth_m(),
+                    eval.emissive_intensity,
+                )
+            } else {
+                (
+                    env_val.ambient_temp_c,
+                    (env_val.precip_rate * 0.65).clamp(0.0, 1.0),
+                    0.0,
+                    0.0,
+                )
+            };
+
+        let chill_penalty = if cell_temp_c < 20.0 {
+            wetness * 6.0 + (env_val.wind_speed_mps.max(0.0) * 0.15).min(6.0)
+        } else {
+            0.0
+        };
+        let effective_temp_c = cell_temp_c - chill_penalty;
+
+        let burn_active = cell_temp_c >= cfg.burn_temp_c || emissive_intensity > 0.15;
+        let heatstroke_active = !burn_active && cell_temp_c >= cfg.heatstroke_temp_c;
+        let hypothermia_active = effective_temp_c <= cfg.hypothermia_temp_c;
+        let wet_chill_active = (wetness >= cfg.wet_chill_threshold || water_depth_m > 0.15)
+            && cell_temp_c <= cfg.wet_chill_max_temp_c;
+
+        let mut total_dps = 0.0_f64;
+        if burn_active {
+            let excess = f64::from((cell_temp_c - cfg.burn_temp_c).max(0.0) / 150.0).min(3.0);
+            total_dps += cfg.burn_dps * (1.0 + excess);
+        }
+        if heatstroke_active {
+            let excess =
+                f64::from((cell_temp_c - cfg.heatstroke_temp_c) / 20.0).clamp(0.0, 2.0);
+            total_dps += cfg.heatstroke_dps * (1.0 + excess);
+        }
+        if hypothermia_active {
+            let deficit =
+                f64::from((cfg.hypothermia_temp_c - effective_temp_c) / 15.0).clamp(0.0, 2.5);
+            total_dps += cfg.hypothermia_dps * (1.0 + deficit);
+        }
+        if wet_chill_active {
+            total_dps += cfg.wet_chill_dps;
+        }
+
+        let health_delta = -(total_dps * inv_hz);
+        if total_dps > 0.0
+            && let Some(health_id) = cfg.health_meter
+            && !meters.is_disabled(health_id)
+        {
+            let _ = meters.apply_delta(stable_id, health_id, health_delta, &schema, &mut outcomes);
+        }
+
+        if let Some(temp_id) = cfg.body_temp_meter
+            && !meters.is_disabled(temp_id)
+            && let Some(cur) = meters.get(temp_id)
+        {
+            let target = f64::from(effective_temp_c);
+            let step = (target - cur) * 0.25 * inv_hz;
+            let _ = meters.apply_delta(stable_id, temp_id, step, &schema, &mut outcomes);
+        }
+
+        if let Some(wet_id) = cfg.wetness_meter
+            && !meters.is_disabled(wet_id)
+            && let Some(cur) = meters.get(wet_id)
+        {
+            let target = f64::from(wetness * 100.0);
+            let step = (target - cur) * 0.8 * inv_hz;
+            let _ = meters.apply_delta(stable_id, wet_id, step, &schema, &mut outcomes);
+        }
+
+        if let Some(ref mut effects) = effects_opt {
+            for (active, eff_opt) in [
+                (burn_active, cfg.burn_effect),
+                (heatstroke_active, cfg.heatstroke_effect),
+                (hypothermia_active, cfg.hypothermia_effect),
+                (wet_chill_active, cfg.wet_chill_effect),
+            ] {
+                if let Some(eff_id) = eff_opt {
+                    if active {
+                        if !effects.has_effect(eff_id) {
+                            let _ =
+                                effects.apply_effect(stable_id, eff_id, hz, &schema, &mut outcomes);
+                        }
+                    } else {
+                        effects.remove_effect(eff_id);
+                    }
+                }
+            }
+        }
+
+        if let Some(ref mut exp) = exposure_opt {
+            exp.last_cell_temp_c = cell_temp_c;
+            exp.last_effective_temp_c = effective_temp_c;
+            exp.last_wetness = wetness;
+            exp.last_water_depth_m = water_depth_m;
+            exp.last_emissive_intensity = emissive_intensity;
+            exp.hypothermia_active = hypothermia_active;
+            exp.heatstroke_active = heatstroke_active;
+            exp.wet_chill_active = wet_chill_active;
+            exp.burn_active = burn_active;
+            exp.last_health_delta = health_delta;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1353,5 +1619,147 @@ mod tests {
             .unwrap();
         assert!(!effects.has_effect(poison));
         assert!(effects.has_effect(recovery));
+    }
+
+    #[test]
+    fn causal_vitals_reads_hypothermia_heatstroke_wet_chill_and_burn_from_world_field() {
+        use foreplay_core::causal_field::{
+            ActiveTier, FieldCellCoord, PhysTalkCommand, ResponseCardId, WorldFieldCell32,
+        };
+
+        let mut world = SimWorld::new(SimConfig::default());
+        let (health, body_temp, wetness_m, hypo, heat, chill, burn) = {
+            let mut interner = world.world_mut().resource_mut::<crate::StringInterner>();
+            (
+                interner.intern_meter("health"),
+                interner.intern_meter("body_temp"),
+                interner.intern_meter("wetness"),
+                interner.intern_effect("hypothermia"),
+                interner.intern_effect("heatstroke"),
+                interner.intern_effect("wet_chill"),
+                interner.intern_effect("burn"),
+            )
+        };
+
+        {
+            let mut schema = world.world_mut().resource_mut::<SurvivalSchema>();
+            schema.register_meter(MeterDef {
+                id: health,
+                min: 0.0,
+                max: 100.0,
+                initial: 100.0,
+                rate_per_sec: 0.0,
+                low_threshold: Some(20.0),
+                high_threshold: None,
+            });
+            schema.register_meter(MeterDef {
+                id: body_temp,
+                min: -30.0,
+                max: 60.0,
+                initial: 37.0,
+                rate_per_sec: 0.0,
+                low_threshold: None,
+                high_threshold: None,
+            });
+            schema.register_meter(MeterDef {
+                id: wetness_m,
+                min: 0.0,
+                max: 100.0,
+                initial: 0.0,
+                rate_per_sec: 0.0,
+                low_threshold: None,
+                high_threshold: None,
+            });
+            for eff in [hypo, heat, chill, burn] {
+                schema.register_effect(StateEffectDef {
+                    id: eff,
+                    duration_secs: 5.0,
+                    pulse_interval_secs: None,
+                    pulse_meter: None,
+                    pulse_delta: 0.0,
+                    cancels: vec![],
+                    successor: None,
+                });
+            }
+        }
+
+        *world.world_mut().resource_mut::<CausalVitalsConfig>() = CausalVitalsConfig {
+            enabled: true,
+            health_meter: Some(health),
+            body_temp_meter: Some(body_temp),
+            wetness_meter: Some(wetness_m),
+            hypothermia_effect: Some(hypo),
+            heatstroke_effect: Some(heat),
+            wet_chill_effect: Some(chill),
+            burn_effect: Some(burn),
+            ..CausalVitalsConfig::default()
+        };
+
+        // Populate 4 distinct hazard zones in WorldField:
+        // Zone A (0,0,0): Arctic snow (-15 C) -> hypothermia
+        // Zone B (10,0,0): Desert sun (+52 C) -> heatstroke
+        // Zone C (20,0,0): Cold river/mud (+8 C, wet) -> wet chill
+        // Zone D (30,0,0): Burning timber (IgniteStimulus 420 C) -> burn damage
+        {
+            let mut wf = world.world_mut().resource_mut::<CausalWorldFieldResource>();
+            let mut snow = WorldFieldCell32::with_card(ResponseCardId::PowderSnow, -15.0);
+            snow.set_active_tier(ActiveTier::Dormant);
+            wf.0.set_cell(FieldCellCoord { x: 0, y: 0, z: 0 }, snow);
+
+            let mut hot = WorldFieldCell32::with_card(ResponseCardId::Granite, 52.0);
+            hot.set_active_tier(ActiveTier::Dormant);
+            wf.0.set_cell(FieldCellCoord { x: 10, y: 0, z: 0 }, hot);
+
+            let mut wet = WorldFieldCell32::with_card(ResponseCardId::MuddyLoam, 8.0);
+            wet.set_water_depth_m(0.35);
+            wet.set_active_tier(ActiveTier::Dormant);
+            wf.0.set_cell(FieldCellCoord { x: 20, y: 0, z: 0 }, wet);
+
+            let mut timber = WorldFieldCell32::with_card(ResponseCardId::DryTimber, 25.0);
+            timber.set_active_tier(ActiveTier::Hz30);
+            wf.0.set_cell(FieldCellCoord { x: 30, y: 0, z: 0 }, timber);
+        }
+        world.push_phys_talk_cmd(PhysTalkCommand::IgniteStimulus {
+            center: Vec3::new(30.5, 0.5, 0.5),
+            radius_m: 1.2,
+            temperature_c: 420.0,
+            fuel_boost: 0.1,
+        });
+
+        let schema_clone = world.world().resource::<SurvivalSchema>().clone();
+        let spawn_at = |w: &mut SimWorld, pos: [f32; 3]| {
+            w.spawn_sim_entity((
+                SurvivalMeters::from_schema(&schema_clone),
+                ActiveStateEffects::default(),
+                CausalVitalsExposure::at(pos),
+            ))
+        };
+
+        let a = spawn_at(&mut world, [0.5, 0.5, 0.5]);
+        let b = spawn_at(&mut world, [10.5, 0.5, 0.5]);
+        let c = spawn_at(&mut world, [20.5, 0.5, 0.5]);
+        let d = spawn_at(&mut world, [30.5, 0.5, 0.5]);
+
+        world.step_n(120);
+
+        let inspect = |id| {
+            let e = world.entity_of(id).unwrap();
+            let m = world.world().get::<SurvivalMeters>(e).unwrap();
+            let ef = world.world().get::<ActiveStateEffects>(e).unwrap();
+            let ex = world.world().get::<CausalVitalsExposure>(e).unwrap();
+            (m.get(health).unwrap(), m.get(wetness_m).unwrap(), ef, ex)
+        };
+
+        let (hp_a, _, ef_a, ex_a) = inspect(a);
+        assert!(ex_a.hypothermia_active && ef_a.has_effect(hypo) && hp_a < 99.0);
+
+        let (hp_b, _, ef_b, ex_b) = inspect(b);
+        assert!(ex_b.heatstroke_active && ef_b.has_effect(heat) && hp_b < 99.0);
+
+        let (hp_c, wet_c, ef_c, ex_c) = inspect(c);
+        assert!(ex_c.wet_chill_active && ef_c.has_effect(chill) && wet_c > 10.0 && hp_c < 99.5);
+
+        let (hp_d, _, ef_d, ex_d) = inspect(d);
+        assert!(ex_d.burn_active && ef_d.has_effect(burn) && hp_d < 70.0);
     }
 }

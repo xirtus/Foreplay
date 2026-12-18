@@ -8,7 +8,25 @@
 //! `TakeRecorder` live gameplay capture, and atomic 1-click-undoable AI MCP transactions over
 //! `foreplay_ir::{EditorCommand, IrNode, IrScene, IrValue, NodeId}`.
 
+use crate::cop_bridge::{
+    CopBlendMode, CopCableKind, CopMerkleHash, CopNodeId, CopNodeKind, MixBlendConfig,
+    PolyCopCache, PolyCopGpu, PolyCopGraph, SlopeBlurConfig, WorleyCellConfig, validate_wgsl_naga,
+};
+use bevy_math::{Vec2, Vec3};
+use foreplay_core::causal_field::{
+    LangSplatV2Dict, PhysTalkCommand, ResponseCardId, ResponseEnv, ResponsePalette,
+    SemanticSparseCode12, WorldField,
+};
+use foreplay_core::tops::{TopAttrValue, TopCookStats, TopNodeKind, TopScheduler};
 use foreplay_ir::{EditorCommand, IrError, IrNode, IrScene, IrValue, NodeId, SignalConnection};
+use foreplay_polyamour::geo_detail::{
+    AttrDomain, GeoDetail, SpreadsheetSlice, SpreadsheetTable,
+};
+use foreplay_polyamour::sop_dag::{
+    FhdaAsset, FhdaParamDef, FhdaParamType, FhdaParamValue, MerkleHash as SopMerkleHash, SopCache,
+    SopDag, SopNodeId, SopOp, SopPrimitiveKind,
+};
+use foreplay_polyamour::wrangle_vm::{CompiledWrangle, WrangleEvalContext, WrangleIr};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
@@ -51,6 +69,10 @@ pub enum SpatialSelectionContext {
     DestructibleProp,
     CombatTrigger,
     CameraOrCutscene,
+    FoliageOrArbor,
+    ProceduralSopGraph,
+    CopTextureGraph,
+    CausalFieldVolume,
 }
 
 /// Progressive disclosure tier separating core diegetic pills from deep expert drawers.
@@ -774,6 +796,84 @@ fn build_ue5_parity_tool_catalog() -> Vec<DiegeticCatalogEntry> {
             &[CharacterMannequin, EmptyGround],
             89,
         ),
+        // --- Arbor Foliage, Stand Ecology & Root Sculpting ---
+        catalog_entry(
+            "arbor_grow_graft",
+            "Grow/Graft",
+            "Arbor",
+            PrimaryPill,
+            "G",
+            "Grow new branching limbs or graft botanical DNA modules directly onto selected stands.",
+            &[FoliageOrArbor],
+            &[TerrainSlope, EmptyGround],
+            98,
+        ),
+        catalog_entry(
+            "arbor_shyness_prune",
+            "Shyness Prune",
+            "Arbor",
+            PrimaryPill,
+            "P",
+            "Solve crown shyness canopy gaps and prune competing shade branches cleanly.",
+            &[FoliageOrArbor],
+            &[TerrainSlope],
+            96,
+        ),
+        catalog_entry(
+            "arbor_sculpt_roots",
+            "Sculpt Roots (poly://)",
+            "Arbor",
+            PrimaryPill,
+            "R",
+            "Deform buttress roots and surface flares via parametric poly:// spline curves.",
+            &[FoliageOrArbor],
+            &[TerrainSlope],
+            94,
+        ),
+        catalog_entry(
+            "arbor_paint_wind_moisture",
+            "Paint Wind/Moisture",
+            "Arbor",
+            PrimaryPill,
+            "W",
+            "Brush Niagara LBM wind corridors and soil moisture gradients across forest sectors.",
+            &[FoliageOrArbor],
+            &[TerrainSlope, WaterBody],
+            92,
+        ),
+        catalog_entry(
+            "arbor_genesis_epoch",
+            "Genesis Epoch",
+            "Arbor",
+            PrimaryPill,
+            "T",
+            "Scrub stand succession across decades and pin disturbance/old-growth epochs.",
+            &[FoliageOrArbor],
+            &[EmptyGround],
+            90,
+        ),
+        catalog_entry(
+            "arbor_photo_to_dna",
+            "Photo to DNA",
+            "Arbor",
+            SecondaryDrawer,
+            "Shift+D",
+            "Extract botanical species genome from photo/viewport via SAM 2.1 + Depth Anything 3.",
+            &[],
+            &[FoliageOrArbor, EmptyGround],
+            78,
+        ),
+        catalog_entry(
+            "arbor_lbm_turbulence_probe",
+            "LBM Wind Probe",
+            "Arbor",
+            ExpertInspector,
+            "Alt+W",
+            "Inspect VectorVM curl turbulence registers and 3D Lattice-Boltzmann wind grid cells.",
+            &[],
+            &[FoliageOrArbor, LightOrSky],
+            66,
+        ),
         // --- Universal Inside-Out AI MCP Bubble ---
         catalog_entry(
             "ai_bubble_prompt",
@@ -793,8 +893,176 @@ fn build_ue5_parity_tool_catalog() -> Vec<DiegeticCatalogEntry> {
                 CombatTrigger,
                 CameraOrCutscene,
             ],
-            &[],
+            &[FoliageOrArbor],
             84,
+        ),
+        // --- MandalaEffect Procedural SOP, WrangleVM & .fhda Authoring ---
+        catalog_entry(
+            "sop_graph_patch",
+            "SOP Patch",
+            "Procedural",
+            PrimaryPill,
+            "Tab",
+            "Add, wire, bypass, or parameterize SopDag nodes with 256-bit Merkle cache & spreadsheet slice.",
+            &[ProceduralSopGraph],
+            &[DestructibleProp, TerrainSlope],
+            97,
+        ),
+        catalog_entry(
+            "wrangle_compile_run",
+            "Wrangle VM",
+            "Procedural",
+            PrimaryPill,
+            "W",
+            "Compile VEX-style wrangle through EGraph M-003, validate WGSL with naga, and inspect IR diff.",
+            &[ProceduralSopGraph],
+            &[DestructibleProp],
+            95,
+        ),
+        catalog_entry(
+            "fhda_instantiate_tune",
+            "FHDA Params",
+            "Procedural",
+            PrimaryPill,
+            "H",
+            "Instantiate or tune typed Proc3D-style .fhda asset schemas with instant undo.",
+            &[ProceduralSopGraph],
+            &[EmptyGround, TerrainSlope],
+            93,
+        ),
+        catalog_entry(
+            "fhda_invert_target",
+            "Invert Target",
+            "Procedural",
+            PrimaryPill,
+            "I",
+            "Schedule TopScheduler parameter wedges to invert .fhda inputs from a target geometry spec.",
+            &[ProceduralSopGraph],
+            &[CameraOrCutscene],
+            91,
+        ),
+        catalog_entry(
+            "sop_spreadsheet_slice",
+            "Geo Spreadsheet",
+            "Diagnostics",
+            PrimaryPill,
+            "S",
+            "Inspect live Point/Vertex/Primitive/Detail attribute columns and group masks.",
+            &[ProceduralSopGraph],
+            &[DestructibleProp],
+            89,
+        ),
+        // --- PolyCopGpu Texture, Mask & Process-Trace Grounding ---
+        catalog_entry(
+            "cop_graph_patch",
+            "COP Cable Edit",
+            "Materials",
+            PrimaryPill,
+            "C",
+            "Edit live PolyCopGpu mask, material, and heightfield cables with typed pin safety.",
+            &[CopTextureGraph],
+            &[TerrainSlope, WaterBody],
+            97,
+        ),
+        catalog_entry(
+            "cop_slapcomp_preview",
+            "SlapComp AOV",
+            "Materials",
+            PrimaryPill,
+            "V",
+            "Composite live VisBuffer depth/normal/object_id AOVs directly inside the COP material graph.",
+            &[CopTextureGraph],
+            &[LightOrSky],
+            94,
+        ),
+        catalog_entry(
+            "cop_wgsl_validate",
+            "Naga WGSL Check",
+            "Materials",
+            PrimaryPill,
+            "N",
+            "Validate custom COP/Wrangle WGSL compute kernels via naga at edit time.",
+            &[CopTextureGraph],
+            &[ProceduralSopGraph],
+            92,
+        ),
+        catalog_entry(
+            "process_trace_recipe",
+            "Apprentice Recipe",
+            "Assistant",
+            PrimaryPill,
+            "R",
+            "Retrieve a grounded multi-step Material Apprentice / BlenderAlchemy procedural recipe.",
+            &[CopTextureGraph, ProceduralSopGraph],
+            &[TerrainSlope, WaterBody],
+            90,
+        ),
+        catalog_entry(
+            "visual_critique_loop",
+            "VLM Critique Loop",
+            "Assistant",
+            PrimaryPill,
+            "K",
+            "Run VLM render + spreadsheet verification loop and auto-commit or rollback cleanly.",
+            &[CopTextureGraph, CausalFieldVolume],
+            &[LightOrSky],
+            88,
+        ),
+        // --- CausalField PhysTalk Verbs & LangSplat V2 Open-Vocab Queries ---
+        catalog_entry(
+            "phystalk_heat_ignite",
+            "Heat / Ignite",
+            "CausalField",
+            PrimaryPill,
+            "F",
+            "Apply bounded InjectHeat or IgniteStimulus causal verbs onto WorldField cells.",
+            &[CausalFieldVolume],
+            &[DestructibleProp],
+            97,
+        ),
+        catalog_entry(
+            "phystalk_moisture_rain",
+            "Inject Moisture",
+            "CausalField",
+            PrimaryPill,
+            "M",
+            "Inject bounded moisture & standing water depth into WorldField hydrology.",
+            &[CausalFieldVolume],
+            &[WaterBody, TerrainSlope],
+            95,
+        ),
+        catalog_entry(
+            "phystalk_carve_impulse",
+            "Carve / Impulse",
+            "CausalField",
+            PrimaryPill,
+            "T",
+            "Apply bounded CarveTrench or ApplyImpulse verbs to deform soil rutting and flow.",
+            &[CausalFieldVolume],
+            &[TerrainSlope],
+            93,
+        ),
+        catalog_entry(
+            "phystalk_response_card",
+            "Paint Card",
+            "CausalField",
+            PrimaryPill,
+            "P",
+            "Assign curated constitutive ResponseCardGpu128 profiles across world-space radii.",
+            &[CausalFieldVolume],
+            &[EmptyGround],
+            91,
+        ),
+        catalog_entry(
+            "langsplat_spatial_query",
+            "LangSplat Query",
+            "CausalField",
+            PrimaryPill,
+            "Q",
+            "Resolve open-vocab spatial queries ('dry pine needles downwind of campfire') via 256-atom K=4 codes.",
+            &[CausalFieldVolume],
+            &[EmptyGround, TerrainSlope],
+            90,
         ),
     ]
 }
@@ -1620,8 +1888,141 @@ fn point_to_segment_distance_3d(p: [f32; 3], a: [f32; 3], b: [f32; 3]) -> f32 {
 // 5. Inside-Out AI MCP Bubble Transaction Planner
 // -----------------------------------------------------------------------------
 
+/// Reference to either an existing node in a `SopDag` or one added earlier in the same patch.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
+pub enum SopPatchNodeRef {
+    Existing(SopNodeId),
+    Added(String),
+}
+
+/// Atomic procedural graph edit operation for `InsideOutBubbleIntent::SopGraphPatch`.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub enum SopPatchAction {
+    AddNode {
+        temp_key: String,
+        name: String,
+        op: SopOp,
+    },
+    Connect {
+        from_node: SopPatchNodeRef,
+        from_port: usize,
+        to_node: SopPatchNodeRef,
+        to_port: usize,
+    },
+    SetFlags {
+        target: SopPatchNodeRef,
+        display: Option<bool>,
+        template: Option<bool>,
+        bypass: Option<bool>,
+        lock: Option<bool>,
+    },
+    UpdateOp {
+        target: SopPatchNodeRef,
+        new_op: SopOp,
+    },
+    RemoveNode {
+        target: SopPatchNodeRef,
+    },
+}
+
+/// Reference to either an existing node in a `PolyCopGraph` or one added earlier in the patch.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
+pub enum CopPatchNodeRef {
+    Existing(CopNodeId),
+    Added(String),
+}
+
+/// Atomic live cable/operator edit for `InsideOutBubbleIntent::CopGraphPatch`.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub enum CopPatchAction {
+    AddNode {
+        temp_key: String,
+        name: String,
+        kind: CopNodeKind,
+    },
+    SetNodeKind {
+        target: CopPatchNodeRef,
+        kind: CopNodeKind,
+    },
+    Connect {
+        from: CopPatchNodeRef,
+        to: CopPatchNodeRef,
+        port: usize,
+    },
+    RemoveNode {
+        target: CopPatchNodeRef,
+    },
+}
+
+/// Mode for `InsideOutBubbleIntent::FhdaInstantiateOrTune`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub enum FhdaOperationMode {
+    Instantiate,
+    Tune,
+}
+
+/// Target geometry/material specification inverted via `TopScheduler` wedges.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct InverseTargetSpec {
+    pub target_point_count: Option<usize>,
+    pub target_prim_count: Option<usize>,
+    pub target_bounds_size: Option<[f32; 3]>,
+    pub target_material_hint: Option<String>,
+    pub wedge_param_key: String,
+    pub candidate_values: Vec<FhdaParamValue>,
+}
+
+/// Open-vocabulary `LangSplat V2` spatial query with optional downwind directional cone filter.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct SemanticSpatialQuery {
+    pub query_text: String,
+    pub downwind_of: Option<[f32; 3]>,
+    pub wind_dir_xz: [f32; 2],
+    pub max_distance_m: f32,
+    pub top_k: usize,
+}
+
+/// World-space 3D Gaussian / cluster entry indexed by `LangSplat V2` `K=4` sparse code.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct SemanticSplatCluster {
+    pub cluster_id: u32,
+    pub position: [f32; 3],
+    pub code: SemanticSparseCode12,
+    pub card_id: ResponseCardId,
+    pub label: String,
+}
+
+/// Ranked spatial target resolved by `LangSplat V2` open-vocabulary matching.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct ResolvedCausalTarget {
+    pub cluster_id: u32,
+    pub position: [f32; 3],
+    pub score: f32,
+    pub card_id: ResponseCardId,
+    pub label: String,
+}
+
+/// Parameter delta emitted by `foreplay/wrangle_compile_and_run`.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct WrangleParamDiff {
+    pub key: String,
+    pub old_value: Option<f32>,
+    pub new_value: f32,
+    pub delta: f32,
+}
+
+/// Summary of `wgpu::naga` WGSL parse + validation pass on compiled `WrangleVM` shaders.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct WrangleWgslValidation {
+    pub valid: bool,
+    pub entry_point: String,
+    pub function_count: usize,
+    pub global_variable_count: usize,
+}
+
 /// Structured natural-language intent parsed from the Inside-Out AI MCP Bubble.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[allow(clippy::large_enum_variant)]
 pub enum InsideOutBubbleIntent {
     ScatterProps {
         center: SurfaceHitSample,
@@ -1675,6 +2076,91 @@ pub enum InsideOutBubbleIntent {
         active_layer: WorldDataLayerVariant,
         all_layers: Vec<WorldDataLayerVariant>,
     },
+    /// `foreplay/sop_graph_patch`: add/rewire/parameterize `SopDag` nodes, toggle Display/Template/Bypass,
+    /// and inspect `SpreadsheetSlice` + 256-bit `MerkleHash` cache hit ratio.
+    SopGraphPatch {
+        target_scene_node: Option<NodeId>,
+        graph_name: String,
+        initial_dag: Option<SopDag>,
+        actions: Vec<SopPatchAction>,
+        spreadsheet_slice: Option<SpreadsheetSlice>,
+    },
+    /// `foreplay/wrangle_compile_and_run`: parse + `EGraph` `M-003` simplify + compile `WrangleVM`
+    /// + validate WGSL with `naga` (when enabled), emitting clean IR & parameter diff.
+    WrangleCompileAndRun {
+        target_scene_node: Option<NodeId>,
+        wrangle_name: String,
+        domain: AttrDomain,
+        source_code: String,
+        params: BTreeMap<String, f32>,
+        previous_params: BTreeMap<String, f32>,
+        time: f32,
+        seed: i32,
+        validate_wgsl_with_naga: bool,
+        preview_geo: Option<GeoDetail>,
+    },
+    /// `foreplay/cop_graph_patch`: `PolyCopGpu` live mask/material/heightfield cable edits.
+    CopGraphPatch {
+        target_scene_node: Option<NodeId>,
+        graph_name: String,
+        width: u32,
+        height: u32,
+        initial_graph: Option<PolyCopGraph>,
+        target_output_node: Option<CopPatchNodeRef>,
+        actions: Vec<CopPatchAction>,
+    },
+    /// `foreplay/fhda_instantiate` / `foreplay/fhda_tune`: typed `Proc3D`-style parameter schemas.
+    FhdaInstantiateOrTune {
+        target_scene_node: Option<NodeId>,
+        mode: FhdaOperationMode,
+        asset: FhdaAsset,
+        param_overrides: BTreeMap<String, FhdaParamValue>,
+        world_position: Option<[f32; 3]>,
+    },
+    /// `foreplay/fhda_invert_from_target`: schedule `TopScheduler` wedges / inverse compiler target.
+    FhdaInvertFromTarget {
+        target_scene_node: Option<NodeId>,
+        asset: FhdaAsset,
+        target_spec: InverseTargetSpec,
+        max_workers: usize,
+    },
+    /// Bounded `PhysTalkCommand` causal verbs over `WorldField` + optional `LangSplat V2` semantic query.
+    PhysTalkCausalIntervention {
+        target_scene_node: Option<NodeId>,
+        label: String,
+        semantic_query: Option<SemanticSpatialQuery>,
+        commands: Vec<PhysTalkCommand>,
+        step_after_apply_s: Option<f32>,
+    },
+}
+
+impl InsideOutBubbleIntent {
+    /// Returns the canonical MCP tool name for this bubble intent.
+    #[must_use]
+    pub const fn mcp_tool_name(&self) -> &'static str {
+        match self {
+            Self::ScatterProps { .. } => "foreplay/scatter_props",
+            Self::RestyleAtmosphere { .. } => "foreplay/restyle_atmosphere",
+            Self::SpawnEncounter { .. } => "foreplay/spawn_encounter",
+            Self::CarveSplinePath { .. } => "foreplay/carve_spline_path",
+            Self::TuneGameFeel { .. } => "foreplay/tune_game_feel",
+            Self::CaptureGameplayTake { .. } => "foreplay/capture_gameplay_take",
+            Self::ToggleDataLayer { .. } => "foreplay/toggle_data_layer",
+            Self::SopGraphPatch { .. } => "foreplay/sop_graph_patch",
+            Self::WrangleCompileAndRun { .. } => "foreplay/wrangle_compile_and_run",
+            Self::CopGraphPatch { .. } => "foreplay/cop_graph_patch",
+            Self::FhdaInstantiateOrTune {
+                mode: FhdaOperationMode::Instantiate,
+                ..
+            } => "foreplay/fhda_instantiate",
+            Self::FhdaInstantiateOrTune {
+                mode: FhdaOperationMode::Tune,
+                ..
+            } => "foreplay/fhda_tune",
+            Self::FhdaInvertFromTarget { .. } => "foreplay/fhda_invert_from_target",
+            Self::PhysTalkCausalIntervention { .. } => "foreplay/phystalk_causal_intervention",
+        }
+    }
 }
 
 /// Atomic, validated, 1-click-undoable scene mutation transaction generated by the AI MCP Bubble.
@@ -1877,6 +2363,133 @@ pub fn plan_inside_out_mcp_intent(
         } => {
             let mut set = WorldDataLayerSet::new();
             Ok(set.switch_exclusive_variant(scene, active_layer, all_layers))
+        }
+        InsideOutBubbleIntent::SopGraphPatch {
+            target_scene_node,
+            graph_name,
+            initial_dag,
+            actions,
+            spreadsheet_slice,
+        } => {
+            let mut cache = SopCache::new();
+            let receipt = plan_and_exec_sop_graph_patch(
+                scene,
+                *target_scene_node,
+                graph_name,
+                initial_dag.as_ref(),
+                actions,
+                spreadsheet_slice.as_ref(),
+                &mut cache,
+            )?;
+            Ok(receipt.batch)
+        }
+        InsideOutBubbleIntent::WrangleCompileAndRun {
+            target_scene_node,
+            wrangle_name,
+            domain,
+            source_code,
+            params,
+            previous_params,
+            time,
+            seed,
+            validate_wgsl_with_naga,
+            preview_geo,
+        } => {
+            let receipt = plan_and_exec_wrangle_compile_and_run(
+                scene,
+                *target_scene_node,
+                wrangle_name,
+                *domain,
+                source_code,
+                params,
+                previous_params,
+                *time,
+                *seed,
+                *validate_wgsl_with_naga,
+                preview_geo.as_ref(),
+            )?;
+            Ok(receipt.batch)
+        }
+        InsideOutBubbleIntent::CopGraphPatch {
+            target_scene_node,
+            graph_name,
+            width,
+            height,
+            initial_graph,
+            target_output_node,
+            actions,
+        } => {
+            let mut cache = PolyCopCache::new();
+            let receipt = plan_and_exec_cop_graph_patch(
+                scene,
+                *target_scene_node,
+                graph_name,
+                *width,
+                *height,
+                initial_graph.as_ref(),
+                target_output_node.as_ref(),
+                actions,
+                &mut cache,
+            )?;
+            Ok(receipt.batch)
+        }
+        InsideOutBubbleIntent::FhdaInstantiateOrTune {
+            target_scene_node,
+            mode,
+            asset,
+            param_overrides,
+            world_position,
+        } => {
+            let mut cache = SopCache::new();
+            let receipt = plan_and_exec_fhda_instantiate_or_tune(
+                scene,
+                *target_scene_node,
+                *mode,
+                asset,
+                param_overrides,
+                *world_position,
+                &mut cache,
+            )?;
+            Ok(receipt.batch)
+        }
+        InsideOutBubbleIntent::FhdaInvertFromTarget {
+            target_scene_node,
+            asset,
+            target_spec,
+            max_workers,
+        } => {
+            let mut cache = SopCache::new();
+            let receipt = plan_and_exec_fhda_invert_from_target(
+                scene,
+                *target_scene_node,
+                asset,
+                target_spec,
+                *max_workers,
+                &mut cache,
+            )?;
+            Ok(receipt.batch)
+        }
+        InsideOutBubbleIntent::PhysTalkCausalIntervention {
+            target_scene_node,
+            label,
+            semantic_query,
+            commands,
+            step_after_apply_s,
+        } => {
+            let (dict, clusters) = build_default_causal_semantic_dict();
+            let mut temp_field = WorldField::new(1.0);
+            let receipt = plan_and_exec_phystalk_intervention(
+                scene,
+                &mut temp_field,
+                &dict,
+                &clusters,
+                *target_scene_node,
+                label,
+                semantic_query.as_ref(),
+                commands,
+                *step_after_apply_s,
+            )?;
+            Ok(receipt.batch)
         }
     }
 }
@@ -2217,6 +2830,2129 @@ fn plan_carve_spline_path(
 }
 
 // -----------------------------------------------------------------------------
+// 6. Glass-Box Procedural & Causal Planners (MandalaEffect + CausalField)
+// -----------------------------------------------------------------------------
+
+/// Receipt returned by Glass-Box procedural & causal transactions with full telemetry.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct GlassBoxBubbleReceipt {
+    pub mcp_tool_name: String,
+    pub batch: McpBubbleTransactionBatch,
+    pub sop_dag_snapshot: Option<SopDag>,
+    pub sop_spreadsheet: Option<SpreadsheetTable>,
+    pub sop_cache_hit_ratio: Option<f32>,
+    pub sop_output_merkle_hash: Option<SopMerkleHash>,
+    pub wrangle_ir: Option<WrangleIr>,
+    pub wrangle_wgsl: Option<String>,
+    pub wrangle_validation: Option<WrangleWgslValidation>,
+    pub wrangle_param_diff: Vec<WrangleParamDiff>,
+    pub cop_graph_snapshot: Option<PolyCopGraph>,
+    pub cop_output_kind: Option<CopCableKind>,
+    pub cop_merkle_hash: Option<CopMerkleHash>,
+    pub cop_cache_hit_ratio: Option<f32>,
+    pub fhda_cooked_points: Option<usize>,
+    pub fhda_cooked_prims: Option<usize>,
+    pub fhda_output_hash: Option<SopMerkleHash>,
+    pub top_cook_stats: Option<TopCookStats>,
+    pub inverted_best_param: Option<(String, FhdaParamValue)>,
+    pub resolved_causal_targets: Vec<ResolvedCausalTarget>,
+    pub world_field_digest_before: Option<u64>,
+    pub world_field_digest_after: Option<u64>,
+}
+
+impl GlassBoxBubbleReceipt {
+    fn new(mcp_tool_name: impl Into<String>, batch: McpBubbleTransactionBatch) -> Self {
+        Self {
+            mcp_tool_name: mcp_tool_name.into(),
+            batch,
+            sop_dag_snapshot: None,
+            sop_spreadsheet: None,
+            sop_cache_hit_ratio: None,
+            sop_output_merkle_hash: None,
+            wrangle_ir: None,
+            wrangle_wgsl: None,
+            wrangle_validation: None,
+            wrangle_param_diff: Vec::new(),
+            cop_graph_snapshot: None,
+            cop_output_kind: None,
+            cop_merkle_hash: None,
+            cop_cache_hit_ratio: None,
+            fhda_cooked_points: None,
+            fhda_cooked_prims: None,
+            fhda_output_hash: None,
+            top_cook_stats: None,
+            inverted_best_param: None,
+            resolved_causal_targets: Vec::new(),
+            world_field_digest_before: None,
+            world_field_digest_after: None,
+        }
+    }
+}
+
+/// Validates a compiled `WrangleVM` WGSL shader using `foreplay_terrain::gpu_pool::validate_wgsl_naga`.
+pub fn validate_wrangle_wgsl_naga(
+    wgsl: &str,
+) -> Result<WrangleWgslValidation, DiegeticDirectorError> {
+    let summary = validate_wgsl_naga("wrangle_vm", wgsl)
+        .map_err(|err| DiegeticDirectorError::InvalidParameter(err.to_string()))?;
+    let entry_point = summary
+        .entry_points
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "cs_wrangle".into());
+    let function_count = wgsl.matches("fn ").count().max(1);
+    let global_variable_count = wgsl.matches("@group(").count();
+
+    Ok(WrangleWgslValidation {
+        valid: true,
+        entry_point,
+        function_count,
+        global_variable_count,
+    })
+}
+
+fn ensure_or_update_procedural_node(
+    scene: &IrScene,
+    target_scene_node: Option<NodeId>,
+    default_name: &str,
+    class_name: &str,
+    group_tag: &str,
+    props: Vec<(String, IrValue)>,
+) -> Result<(NodeId, Vec<EditorCommand>), DiegeticDirectorError> {
+    let mut commands = Vec::new();
+    let node_id = match target_scene_node {
+        Some(existing_id) => {
+            if !scene.nodes.contains_key(&existing_id) {
+                return Err(DiegeticDirectorError::NodeNotFound(existing_id));
+            }
+            existing_id
+        }
+        None => {
+            let new_id = allocate_next_node_id(scene, &BTreeSet::new());
+            commands.push(EditorCommand::InsertNode {
+                node: IrNode {
+                    id: new_id,
+                    name: default_name.into(),
+                    class_name: class_name.into(),
+                    parent: None,
+                    instance_scene: None,
+                    properties: BTreeMap::new(),
+                    groups: vec![group_tag.into()],
+                },
+            });
+            new_id
+        }
+    };
+
+    let existing_node = scene.nodes.get(&node_id);
+    for (key, new_val) in props {
+        let old_value = existing_node.and_then(|n| n.properties.get(&key)).cloned();
+        commands.push(EditorCommand::SetProperty {
+            node_id,
+            key,
+            old_value,
+            new_value: Some(new_val),
+        });
+    }
+
+    Ok((node_id, commands))
+}
+
+fn resolve_sop_ref(
+    ref_spec: &SopPatchNodeRef,
+    added: &BTreeMap<String, SopNodeId>,
+) -> Result<SopNodeId, DiegeticDirectorError> {
+    match ref_spec {
+        SopPatchNodeRef::Existing(id) => Ok(*id),
+        SopPatchNodeRef::Added(key) => added.get(key).copied().ok_or_else(|| {
+            DiegeticDirectorError::InvalidParameter(format!(
+                "unknown added SOP node reference '{key}'"
+            ))
+        }),
+    }
+}
+
+fn resolve_cop_ref(
+    ref_spec: &CopPatchNodeRef,
+    added: &BTreeMap<String, CopNodeId>,
+) -> Result<CopNodeId, DiegeticDirectorError> {
+    match ref_spec {
+        CopPatchNodeRef::Existing(id) => Ok(*id),
+        CopPatchNodeRef::Added(key) => added.get(key).copied().ok_or_else(|| {
+            DiegeticDirectorError::InvalidParameter(format!(
+                "unknown added COP node reference '{key}'"
+            ))
+        }),
+    }
+}
+
+fn plan_and_exec_sop_graph_patch(
+    scene: &IrScene,
+    target_scene_node: Option<NodeId>,
+    graph_name: &str,
+    initial_dag: Option<&SopDag>,
+    actions: &[SopPatchAction],
+    spreadsheet_slice: Option<&SpreadsheetSlice>,
+    cache: &mut SopCache,
+) -> Result<GlassBoxBubbleReceipt, DiegeticDirectorError> {
+    if actions.is_empty() && initial_dag.is_none() {
+        return Err(DiegeticDirectorError::InvalidParameter(
+            "SopGraphPatch requires at least one action or initial_dag".into(),
+        ));
+    }
+
+    let mut dag = initial_dag.cloned().unwrap_or_default();
+    let mut added: BTreeMap<String, SopNodeId> = BTreeMap::new();
+    let mut last_touched: Option<SopNodeId> = None;
+
+    for action in actions {
+        match action {
+            SopPatchAction::AddNode {
+                temp_key,
+                name,
+                op,
+            } => {
+                let sid = dag.add_node(name, op.clone());
+                added.insert(temp_key.clone(), sid);
+                last_touched = Some(sid);
+            }
+            SopPatchAction::Connect {
+                from_node,
+                from_port,
+                to_node,
+                to_port,
+            } => {
+                let from_sid = resolve_sop_ref(from_node, &added)?;
+                let to_sid = resolve_sop_ref(to_node, &added)?;
+                dag.connect(from_sid, *from_port, to_sid, *to_port)
+                    .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+                last_touched = Some(to_sid);
+            }
+            SopPatchAction::SetFlags {
+                target,
+                display,
+                template,
+                bypass,
+                lock,
+            } => {
+                let sid = resolve_sop_ref(target, &added)?;
+                if *display == Some(true) {
+                    dag.set_display_node(sid)
+                        .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+                } else if *display == Some(false)
+                    && let Some(node) = dag.get_node_mut(sid)
+                {
+                    node.flags.display = false;
+                }
+                if let Some(bypass_val) = bypass {
+                    dag.set_bypass(sid, *bypass_val)
+                        .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+                }
+                if let Some(lock_val) = lock {
+                    dag.set_lock(sid, *lock_val, None)
+                        .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+                }
+                if let Some(tpl_val) = template
+                    && let Some(node) = dag.get_node_mut(sid)
+                {
+                    node.flags.template = *tpl_val;
+                }
+                last_touched = Some(sid);
+            }
+            SopPatchAction::UpdateOp { target, new_op } => {
+                let sid = resolve_sop_ref(target, &added)?;
+                let node = dag.get_node_mut(sid).ok_or_else(|| {
+                    DiegeticDirectorError::InvalidParameter(format!("SOP node {sid:?} not found"))
+                })?;
+                node.op = new_op.clone();
+                last_touched = Some(sid);
+            }
+            SopPatchAction::RemoveNode { target } => {
+                let sid = resolve_sop_ref(target, &added)?;
+                dag.remove_node(sid)
+                    .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+            }
+        }
+    }
+
+    if dag.display_node().is_none()
+        && let Some(fallback_id) = last_touched
+        && dag.get_node(fallback_id).is_some()
+    {
+        dag.set_display_node(fallback_id)
+            .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+    }
+
+    let ctx = WrangleEvalContext::default();
+    let hits_before = cache.hits;
+    let misses_before = cache.misses;
+    let target_id = dag.display_node().ok_or_else(|| {
+        DiegeticDirectorError::InvalidParameter("SOP DAG has no display node".into())
+    })?;
+    let (geo, cook_report) = dag
+        .cook_node_with_report(target_id, cache, &[], &ctx)
+        .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+
+    let delta_hits = (cache.hits - hits_before) as f32;
+    let delta_misses = (cache.misses - misses_before) as f32;
+    let hit_ratio = if delta_hits + delta_misses > 0.0 {
+        delta_hits / (delta_hits + delta_misses)
+    } else {
+        0.0
+    };
+
+    let slice = spreadsheet_slice.cloned().unwrap_or(SpreadsheetSlice {
+        domain: AttrDomain::Point,
+        row_range: 0..16,
+        columns: Vec::new(),
+        group_filters: Vec::new(),
+    });
+    let table = geo.inspect_spreadsheet(&slice);
+    let dag_json = serde_json::to_string(&dag)
+        .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+    let hash_hex = cook_report
+        .output_hash
+        .map(|h| {
+            format!(
+                "{:016x}{:016x}{:016x}{:016x}",
+                h.0[0], h.0[1], h.0[2], h.0[3]
+            )
+        })
+        .unwrap_or_default();
+
+    let props = vec![
+        ("mcp_tool".into(), IrValue::String("foreplay/sop_graph_patch".into())),
+        ("sop_graph_name".into(), IrValue::String(graph_name.into())),
+        ("sop_dag_json".into(), IrValue::String(dag_json)),
+        ("sop_output_merkle_hash".into(), IrValue::String(hash_hex)),
+        ("sop_cache_hit_ratio".into(), IrValue::F64(f64::from(hit_ratio))),
+        ("sop_point_count".into(), IrValue::I64(geo.point_count as i64)),
+        ("sop_prim_count".into(), IrValue::I64(geo.prim_count as i64)),
+        (
+            "sop_spreadsheet_rows".into(),
+            IrValue::I64(table.rows.len() as i64),
+        ),
+    ];
+
+    let (_, commands) = ensure_or_update_procedural_node(
+        scene,
+        target_scene_node,
+        graph_name,
+        "SopProceduralMesh3D",
+        "mandala_sop",
+        props,
+    )?;
+
+    let batch = McpBubbleTransactionBatch::from_commands(
+        format!("SopGraphPatch:{graph_name}"),
+        commands,
+        format!(
+            "Patched SOP DAG '{graph_name}' ({} nodes, {} pts, {} prims, cache hit {:.0}%)",
+            dag.node_count(),
+            geo.point_count,
+            geo.prim_count,
+            hit_ratio * 100.0
+        ),
+    );
+
+    let mut receipt = GlassBoxBubbleReceipt::new("foreplay/sop_graph_patch", batch);
+    receipt.sop_dag_snapshot = Some(dag);
+    receipt.sop_spreadsheet = Some(table);
+    receipt.sop_cache_hit_ratio = Some(hit_ratio);
+    receipt.sop_output_merkle_hash = cook_report.output_hash;
+    Ok(receipt)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_and_exec_wrangle_compile_and_run(
+    scene: &IrScene,
+    target_scene_node: Option<NodeId>,
+    wrangle_name: &str,
+    domain: AttrDomain,
+    source_code: &str,
+    params: &BTreeMap<String, f32>,
+    previous_params: &BTreeMap<String, f32>,
+    time: f32,
+    seed: i32,
+    validate_wgsl_with_naga: bool,
+    preview_geo: Option<&GeoDetail>,
+) -> Result<GlassBoxBubbleReceipt, DiegeticDirectorError> {
+    if source_code.trim().is_empty() {
+        return Err(DiegeticDirectorError::InvalidParameter(
+            "wrangle source_code cannot be empty".into(),
+        ));
+    }
+
+    let compiled = CompiledWrangle::compile(source_code, domain)
+        .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+    let wgsl = compiled.to_wgsl();
+    let validation = if validate_wgsl_with_naga {
+        Some(validate_wrangle_wgsl_naga(&wgsl)?)
+    } else {
+        None
+    };
+
+    let mut geo = match preview_geo {
+        Some(g) => g.clone(),
+        None => {
+            let mut tmp = SopDag::new();
+            let c = tmp.add_node(
+                "preview_cube",
+                SopOp::PrimitiveGen {
+                    kind: SopPrimitiveKind::Cube,
+                    size: [2.0, 2.0, 2.0],
+                    segments: 2,
+                    rings: 2,
+                },
+            );
+            tmp.set_display_node(c)
+                .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+            let mut sc = SopCache::new();
+            let out = tmp
+                .cook(&mut sc, &[], &WrangleEvalContext::default())
+                .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+            (*out).clone()
+        }
+    };
+
+    let eval_ctx = WrangleEvalContext {
+        time,
+        params: params.clone(),
+        seed,
+    };
+    compiled
+        .execute(&mut geo, &eval_ctx)
+        .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+
+    let table = geo.inspect_spreadsheet(&SpreadsheetSlice {
+        domain,
+        row_range: 0..16,
+        columns: Vec::new(),
+        group_filters: Vec::new(),
+    });
+
+    let mut param_diff = Vec::new();
+    for (k, &new_v) in params {
+        let old_v = previous_params.get(k).copied();
+        let delta = new_v - old_v.unwrap_or(0.0);
+        if old_v.is_none_or(|ov| (ov - new_v).abs() > 1e-6) {
+            param_diff.push(WrangleParamDiff {
+                key: k.clone(),
+                old_value: old_v,
+                new_value: new_v,
+                delta,
+            });
+        }
+    }
+
+    let ir_json = serde_json::to_string(&compiled.ir)
+        .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+    let diff_json = serde_json::to_string(&param_diff)
+        .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+
+    let props = vec![
+        (
+            "mcp_tool".into(),
+            IrValue::String("foreplay/wrangle_compile_and_run".into()),
+        ),
+        ("wrangle_name".into(), IrValue::String(wrangle_name.into())),
+        ("wrangle_domain".into(), IrValue::String(format!("{domain:?}"))),
+        ("wrangle_source".into(), IrValue::String(source_code.into())),
+        ("wrangle_ir_json".into(), IrValue::String(ir_json)),
+        ("wrangle_wgsl".into(), IrValue::String(wgsl.clone())),
+        (
+            "wrangle_naga_valid".into(),
+            IrValue::Bool(validation.as_ref().is_some_and(|v| v.valid)),
+        ),
+        (
+            "wrangle_egraph_unions".into(),
+            IrValue::I64(compiled.ir.egraph_unions as i64),
+        ),
+        ("wrangle_param_diff".into(), IrValue::String(diff_json)),
+    ];
+
+    let (_, commands) = ensure_or_update_procedural_node(
+        scene,
+        target_scene_node,
+        wrangle_name,
+        "WrangleProceduralNode",
+        "mandala_wrangle",
+        props,
+    )?;
+
+    let batch = McpBubbleTransactionBatch::from_commands(
+        format!("WrangleCompileAndRun:{wrangle_name}"),
+        commands,
+        format!(
+            "Compiled WrangleVM '{wrangle_name}' ({} SSA instrs, {} EGraph unions, naga_valid={}, {} param diffs)",
+            compiled.ir.instrs.len(),
+            compiled.ir.egraph_unions,
+            validation.as_ref().is_some_and(|v| v.valid),
+            param_diff.len()
+        ),
+    );
+
+    let mut receipt = GlassBoxBubbleReceipt::new("foreplay/wrangle_compile_and_run", batch);
+    receipt.sop_spreadsheet = Some(table);
+    receipt.wrangle_ir = Some(compiled.ir);
+    receipt.wrangle_wgsl = Some(wgsl);
+    receipt.wrangle_validation = validation;
+    receipt.wrangle_param_diff = param_diff;
+    Ok(receipt)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_and_exec_cop_graph_patch(
+    scene: &IrScene,
+    target_scene_node: Option<NodeId>,
+    graph_name: &str,
+    width: u32,
+    height: u32,
+    initial_graph: Option<&PolyCopGraph>,
+    target_output_node: Option<&CopPatchNodeRef>,
+    actions: &[CopPatchAction],
+    cache: &mut PolyCopCache,
+) -> Result<GlassBoxBubbleReceipt, DiegeticDirectorError> {
+    let w = width.clamp(1, 2048);
+    let h = height.clamp(1, 2048);
+    let mut cop_graph = initial_graph
+        .cloned()
+        .unwrap_or_else(|| PolyCopGraph::new(w, h, Vec2::ZERO, 1.0));
+    let mut added: BTreeMap<String, CopNodeId> = BTreeMap::new();
+    let mut last_touched: Option<CopNodeId> = None;
+
+    for action in actions {
+        match action {
+            CopPatchAction::AddNode {
+                temp_key,
+                name,
+                kind,
+            } => {
+                let cid = cop_graph
+                    .add_node(name, kind.clone())
+                    .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+                added.insert(temp_key.clone(), cid);
+                last_touched = Some(cid);
+            }
+            CopPatchAction::SetNodeKind { target, kind } => {
+                let cid = resolve_cop_ref(target, &added)?;
+                cop_graph
+                    .set_node_kind(cid, kind.clone())
+                    .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+                last_touched = Some(cid);
+            }
+            CopPatchAction::Connect { from, to, port } => {
+                let from_cid = resolve_cop_ref(from, &added)?;
+                let to_cid = resolve_cop_ref(to, &added)?;
+                cop_graph
+                    .connect(from_cid, to_cid, *port)
+                    .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+                last_touched = Some(to_cid);
+            }
+            CopPatchAction::RemoveNode { target } => {
+                let cid = resolve_cop_ref(target, &added)?;
+                cop_graph
+                    .remove_node(cid)
+                    .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+            }
+        }
+    }
+
+    let eval_target = match target_output_node {
+        Some(t) => resolve_cop_ref(t, &added)?,
+        None => last_touched.ok_or_else(|| {
+            DiegeticDirectorError::InvalidParameter(
+                "CopGraphPatch requires a target_output_node or at least one added node".into(),
+            )
+        })?,
+    };
+
+    let mut gpu = PolyCopGpu::new_offline(cop_graph.width, cop_graph.height)
+        .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+    let report = gpu
+        .evaluate(&cop_graph, eval_target, cache)
+        .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+
+    let total_lookups = (report.cache_hits + report.cache_misses) as f32;
+    let cop_hit_ratio = if total_lookups > 0.0 {
+        report.cache_hits as f32 / total_lookups
+    } else {
+        0.0
+    };
+    let out_kind = report.output.kind();
+    let cop_json = serde_json::to_string(&cop_graph)
+        .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+
+    let hash_hex = report.target_hash.to_hex();
+    let props = vec![
+        ("mcp_tool".into(), IrValue::String("foreplay/cop_graph_patch".into())),
+        ("cop_graph_name".into(), IrValue::String(graph_name.into())),
+        ("cop_graph_json".into(), IrValue::String(cop_json)),
+        (
+            "cop_output_kind".into(),
+            IrValue::String(format!("{out_kind:?}")),
+        ),
+        (
+            "cop_merkle_hash".into(),
+            IrValue::String(hash_hex.clone()),
+        ),
+        (
+            "cop_cache_hit_ratio".into(),
+            IrValue::F64(f64::from(cop_hit_ratio)),
+        ),
+    ];
+
+    let (_, commands) = ensure_or_update_procedural_node(
+        scene,
+        target_scene_node,
+        graph_name,
+        "PolyCopTextureNode",
+        "mandala_cop",
+        props,
+    )?;
+
+    let batch = McpBubbleTransactionBatch::from_commands(
+        format!("CopGraphPatch:{graph_name}"),
+        commands,
+        format!(
+            "Patched PolyCopGraph '{graph_name}' ({}x{}, output={out_kind:?}, hash={})",
+            cop_graph.width,
+            cop_graph.height,
+            &hash_hex[..12]
+        ),
+    );
+
+    let mut receipt = GlassBoxBubbleReceipt::new("foreplay/cop_graph_patch", batch);
+    receipt.cop_graph_snapshot = Some(cop_graph);
+    receipt.cop_output_kind = Some(out_kind);
+    receipt.cop_merkle_hash = Some(report.target_hash);
+    receipt.cop_cache_hit_ratio = Some(cop_hit_ratio);
+    Ok(receipt)
+}
+
+fn validate_fhda_overrides(
+    asset: &FhdaAsset,
+    overrides: &BTreeMap<String, FhdaParamValue>,
+) -> Result<(), DiegeticDirectorError> {
+    let schema: BTreeMap<&str, &FhdaParamDef> =
+        asset.params.iter().map(|p| (p.key.as_str(), p)).collect();
+    for (key, val) in overrides {
+        let Some(pdef) = schema.get(key.as_str()) else {
+            return Err(DiegeticDirectorError::InvalidParameter(format!(
+                "unknown .fhda parameter '{key}' on asset '{}'",
+                asset.name
+            )));
+        };
+        match (pdef.kind, val) {
+            (FhdaParamType::Float, FhdaParamValue::Float(v)) => {
+                if !v.is_finite() {
+                    return Err(DiegeticDirectorError::InvalidParameter(format!(
+                        ".fhda float parameter '{key}' must be finite"
+                    )));
+                }
+            }
+            (FhdaParamType::Int, FhdaParamValue::Int(_))
+            | (FhdaParamType::Bool, FhdaParamValue::Bool(_))
+            | (FhdaParamType::String, FhdaParamValue::String(_))
+            | (FhdaParamType::Vec3, FhdaParamValue::Vec3(_)) => {}
+            _ => {
+                return Err(DiegeticDirectorError::InvalidParameter(format!(
+                    ".fhda parameter '{key}' type mismatch (expected {:?})",
+                    pdef.kind
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn plan_and_exec_fhda_instantiate_or_tune(
+    scene: &IrScene,
+    target_scene_node: Option<NodeId>,
+    mode: FhdaOperationMode,
+    asset: &FhdaAsset,
+    param_overrides: &BTreeMap<String, FhdaParamValue>,
+    world_position: Option<[f32; 3]>,
+    cache: &mut SopCache,
+) -> Result<GlassBoxBubbleReceipt, DiegeticDirectorError> {
+    validate_fhda_overrides(asset, param_overrides)?;
+    let effective_target = match mode {
+        FhdaOperationMode::Instantiate => None,
+        FhdaOperationMode::Tune => target_scene_node,
+    };
+
+    let (geo, cook_report) = asset
+        .cook(&[], param_overrides, cache)
+        .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+
+    let mcp_tool = match mode {
+        FhdaOperationMode::Instantiate => "foreplay/fhda_instantiate",
+        FhdaOperationMode::Tune => "foreplay/fhda_tune",
+    };
+
+    let schema_json = serde_json::to_string(&asset.params)
+        .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+    let overrides_json = serde_json::to_string(param_overrides)
+        .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+    let asset_json = asset
+        .to_json()
+        .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+    let hash_hex = cook_report
+        .output_hash
+        .map(|h| {
+            format!(
+                "{:016x}{:016x}{:016x}{:016x}",
+                h.0[0], h.0[1], h.0[2], h.0[3]
+            )
+        })
+        .unwrap_or_default();
+
+    let mut props = vec![
+        ("mcp_tool".into(), IrValue::String(mcp_tool.into())),
+        ("fhda_asset_name".into(), IrValue::String(asset.name.clone())),
+        (
+            "fhda_format_version".into(),
+            IrValue::I64(i64::from(asset.format_version)),
+        ),
+        ("fhda_params_schema".into(), IrValue::String(schema_json)),
+        ("fhda_param_values".into(), IrValue::String(overrides_json)),
+        ("fhda_asset_json".into(), IrValue::String(asset_json)),
+        (
+            "fhda_cooked_points".into(),
+            IrValue::I64(geo.point_count as i64),
+        ),
+        (
+            "fhda_cooked_prims".into(),
+            IrValue::I64(geo.prim_count as i64),
+        ),
+        ("fhda_output_hash".into(), IrValue::String(hash_hex)),
+    ];
+    if let Some(pos) = world_position {
+        props.push(("position".into(), IrValue::Vec3(pos)));
+    }
+
+    let (_, commands) = ensure_or_update_procedural_node(
+        scene,
+        effective_target,
+        &asset.name,
+        "FhdaProceduralInstance3D",
+        "mandala_fhda",
+        props,
+    )?;
+
+    let batch = McpBubbleTransactionBatch::from_commands(
+        format!("Fhda{mode:?}:{}", asset.name),
+        commands,
+        format!(
+            "{mode:?} .fhda '{}' ({} overrides -> {} pts, {} prims)",
+            asset.name,
+            param_overrides.len(),
+            geo.point_count,
+            geo.prim_count
+        ),
+    );
+
+    let mut receipt = GlassBoxBubbleReceipt::new(mcp_tool, batch);
+    receipt.sop_dag_snapshot = Some(asset.dag.clone());
+    receipt.fhda_cooked_points = Some(geo.point_count);
+    receipt.fhda_cooked_prims = Some(geo.prim_count);
+    receipt.fhda_output_hash = cook_report.output_hash;
+    Ok(receipt)
+}
+
+fn fhda_value_to_top_attr(val: &FhdaParamValue) -> TopAttrValue {
+    match val {
+        FhdaParamValue::Float(v) => TopAttrValue::Float(*v),
+        FhdaParamValue::Int(v) => TopAttrValue::Int(i64::from(*v)),
+        FhdaParamValue::Bool(v) => TopAttrValue::Bool(*v),
+        FhdaParamValue::String(s) => TopAttrValue::Str(s.clone()),
+        FhdaParamValue::Vec3(v) => TopAttrValue::Vec3(*v),
+    }
+}
+
+fn geo_bounds_size(geo: &GeoDetail) -> [f32; 3] {
+    if geo.point_count == 0 {
+        return [0.0, 0.0, 0.0];
+    }
+    let mut min_p = Vec3::splat(f32::INFINITY);
+    let mut max_p = Vec3::splat(f32::NEG_INFINITY);
+    for i in 0..geo.point_count {
+        let p = geo.point_position(i);
+        min_p = min_p.min(p);
+        max_p = max_p.max(p);
+    }
+    (max_p - min_p).to_array()
+}
+
+fn plan_and_exec_fhda_invert_from_target(
+    scene: &IrScene,
+    target_scene_node: Option<NodeId>,
+    asset: &FhdaAsset,
+    target_spec: &InverseTargetSpec,
+    max_workers: usize,
+    cache: &mut SopCache,
+) -> Result<GlassBoxBubbleReceipt, DiegeticDirectorError> {
+    if target_spec.candidate_values.is_empty() {
+        return Err(DiegeticDirectorError::InvalidParameter(
+            "InverseTargetSpec::candidate_values cannot be empty".into(),
+        ));
+    }
+
+    // 1. Schedule TopScheduler PDG graph: Wedge -> SopCook -> MlDistill
+    let mut sched = TopScheduler::new();
+    let top_values: Vec<TopAttrValue> = target_spec
+        .candidate_values
+        .iter()
+        .map(fhda_value_to_top_attr)
+        .collect();
+    let n_wedge = sched.add_node(
+        "inverse_wedge",
+        TopNodeKind::Wedge {
+            attribute: target_spec.wedge_param_key.clone(),
+            values: top_values,
+        },
+    );
+    let mut cook_params = BTreeMap::new();
+    if let Some(ref hint) = target_spec.target_material_hint {
+        cook_params.insert("material_hint".into(), TopAttrValue::Str(hint.clone()));
+    }
+    let n_cook = sched.add_node(
+        "sop_eval_candidates",
+        TopNodeKind::SopCook {
+            op_name: asset.name.clone(),
+            params: cook_params,
+        },
+    );
+    let n_distill = sched.add_node(
+        "inverse_distill",
+        TopNodeKind::MlDistill {
+            model_tag: format!("fhda_invert:{}", asset.name),
+            target_error: 0.05,
+        },
+    );
+    sched
+        .add_edge(n_wedge, n_cook)
+        .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+    sched
+        .add_edge(n_cook, n_distill)
+        .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+    let top_stats = sched
+        .cook_all(max_workers.clamp(1, 8))
+        .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+
+    // 2. Evaluate candidate parameter overrides against InverseTargetSpec
+    let mut best_idx = 0usize;
+    let mut best_err = f32::INFINITY;
+    let mut best_pts = 0usize;
+    let mut best_prims = 0usize;
+    let mut best_hash = None;
+
+    for (idx, cand) in target_spec.candidate_values.iter().enumerate() {
+        let mut ov = BTreeMap::new();
+        ov.insert(target_spec.wedge_param_key.clone(), cand.clone());
+        validate_fhda_overrides(asset, &ov)?;
+        let (geo, rep) = asset
+            .cook(&[], &ov, cache)
+            .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+
+        let mut err = 0.0_f32;
+        if let Some(tp) = target_spec.target_point_count {
+            err += ((geo.point_count as f32) - (tp as f32)).abs() / (tp.max(1) as f32);
+        }
+        if let Some(tpr) = target_spec.target_prim_count {
+            err += ((geo.prim_count as f32) - (tpr as f32)).abs() / (tpr.max(1) as f32);
+        }
+        if let Some(tb) = target_spec.target_bounds_size {
+            let b = geo_bounds_size(&geo);
+            err += (b[0] - tb[0]).abs() + (b[1] - tb[1]).abs() + (b[2] - tb[2]).abs();
+        }
+        if err < best_err {
+            best_err = err;
+            best_idx = idx;
+            best_pts = geo.point_count;
+            best_prims = geo.prim_count;
+            best_hash = rep.output_hash;
+        }
+    }
+
+    let best_val = target_spec.candidate_values[best_idx].clone();
+    let best_json = serde_json::to_string(&best_val)
+        .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+
+    let props = vec![
+        (
+            "mcp_tool".into(),
+            IrValue::String("foreplay/fhda_invert_from_target".into()),
+        ),
+        ("fhda_asset_name".into(), IrValue::String(asset.name.clone())),
+        (
+            "fhda_inverted_param_key".into(),
+            IrValue::String(target_spec.wedge_param_key.clone()),
+        ),
+        ("fhda_inverted_param_value".into(), IrValue::String(best_json)),
+        ("fhda_invert_error".into(), IrValue::F64(f64::from(best_err))),
+        (
+            "top_items_cooked".into(),
+            IrValue::I64(top_stats.items_cooked as i64),
+        ),
+        ("fhda_cooked_points".into(), IrValue::I64(best_pts as i64)),
+        ("fhda_cooked_prims".into(), IrValue::I64(best_prims as i64)),
+    ];
+
+    let (_, commands) = ensure_or_update_procedural_node(
+        scene,
+        target_scene_node,
+        &format!("{}_Inverted", asset.name),
+        "FhdaProceduralInstance3D",
+        "mandala_fhda",
+        props,
+    )?;
+
+    let batch = McpBubbleTransactionBatch::from_commands(
+        format!("FhdaInvert:{}", asset.name),
+        commands,
+        format!(
+            "Inverted .fhda '{}' parameter '{}'={best_val:?} (err={best_err:.4}, {} TOP items)",
+            asset.name, target_spec.wedge_param_key, top_stats.items_cooked
+        ),
+    );
+
+    let mut receipt = GlassBoxBubbleReceipt::new("foreplay/fhda_invert_from_target", batch);
+    receipt.fhda_cooked_points = Some(best_pts);
+    receipt.fhda_cooked_prims = Some(best_prims);
+    receipt.fhda_output_hash = best_hash;
+    receipt.top_cook_stats = Some(top_stats);
+    receipt.inverted_best_param = Some((target_spec.wedge_param_key.clone(), best_val));
+    Ok(receipt)
+}
+
+/// Builds a curated `LangSplat V2` `256`-atom semantic dictionary + sample clusters for causal queries.
+pub fn build_default_causal_semantic_dict() -> (LangSplatV2Dict, Vec<SemanticSplatCluster>) {
+    let dim = 32usize;
+    let mut dict = LangSplatV2Dict::new_deterministic(dim, 0xCA05_A1F1).expect("valid 32D dict");
+
+    let canonical_labels: &[(u8, &str, ResponseCardId, [f32; 3])] = &[
+        (0, "granite cliff rock", ResponseCardId::Granite, [-4.0, 1.0, -3.0]),
+        (
+            1,
+            "wet basalt shoreline clearcoat",
+            ResponseCardId::WetBasalt,
+            [0.0, 0.0, 5.0],
+        ),
+        (
+            2,
+            "dry pine needles forest floor",
+            ResponseCardId::DryPineNeedles,
+            [6.0, 0.0, 2.0],
+        ),
+        (3, "powder snow drift", ResponseCardId::PowderSnow, [-8.0, 2.0, 4.0]),
+        (4, "wet slush thaw", ResponseCardId::WetSlush, [-2.0, 0.5, 4.0]),
+        (5, "muddy loam shore", ResponseCardId::MuddyLoam, [2.0, 0.0, 6.0]),
+        (
+            6,
+            "dry timber campfire firewood",
+            ResponseCardId::DryTimber,
+            [0.0, 0.0, 0.0],
+        ),
+        (
+            7,
+            "charred wood burned clearing",
+            ResponseCardId::CharredWood,
+            [3.5, 0.0, 1.0],
+        ),
+        (
+            8,
+            "sea foam water shoreline",
+            ResponseCardId::SeaFoamWater,
+            [0.0, 0.0, 10.0],
+        ),
+    ];
+
+    let mut clusters = Vec::with_capacity(canonical_labels.len());
+    for &(atom_idx, label, card_id, pos) in canonical_labels {
+        let mut emb = vec![0.0_f32; dim];
+        emb[usize::from(atom_idx) * 3 % dim] = 1.0;
+        emb[(usize::from(atom_idx) * 3 + 1) % dim] = 0.7;
+        emb[(usize::from(atom_idx) * 3 + 2) % dim] = 0.4;
+        dict.set_atom(atom_idx, &emb, label);
+        let code = dict.encode_dense(&emb);
+        clusters.push(SemanticSplatCluster {
+            cluster_id: u32::from(atom_idx) + 1,
+            position: pos,
+            code,
+            card_id,
+            label: label.to_string(),
+        });
+    }
+
+    (dict, clusters)
+}
+
+/// Projects an open-vocabulary query string onto `LangSplatV2Dict` atom basis vectors.
+pub fn encode_open_vocab_query(dict: &LangSplatV2Dict, query_text: &str) -> Vec<f32> {
+    let lower = query_text.to_ascii_lowercase();
+    let tokens: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| t.len() >= 2)
+        .collect();
+
+    let mut accum = vec![0.0_f32; dict.dim];
+    let mut matched = false;
+    for (atom_idx, atom_label) in dict.atom_labels.iter().enumerate() {
+        let atom_lower = atom_label.to_ascii_lowercase();
+        let mut overlap = 0.0_f32;
+        for tok in &tokens {
+            if atom_lower.contains(tok) {
+                overlap += 1.0;
+            }
+        }
+        if overlap > 0.0 {
+            matched = true;
+            let mut one_hot = [0u8; 4];
+            one_hot[0] = atom_idx as u8;
+            let code = SemanticSparseCode12::from_pairs([
+                (one_hot[0], overlap),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+            ]);
+            let decoded = dict.decode_dense(&code);
+            for (dst, src) in accum.iter_mut().zip(decoded.iter()) {
+                *dst += *src;
+            }
+        }
+    }
+
+    if !matched {
+        // Deterministic trigram projection fallback when query uses unseen vocabulary.
+        for (i, b) in lower.as_bytes().iter().enumerate() {
+            let slot = (usize::from(*b).wrapping_mul(31) + i) % dict.dim;
+            accum[slot] += 1.0;
+        }
+    }
+
+    let norm_sq: f32 = accum.iter().map(|v| v * v).sum();
+    if norm_sq > 1e-8 {
+        let inv = 1.0 / norm_sq.sqrt();
+        for v in &mut accum {
+            *v *= inv;
+        }
+    }
+    accum
+}
+
+/// Resolves an open-vocabulary `LangSplat V2` spatial query (e.g. `"dry pine needles downwind of campfire"`)
+/// against 3D cluster `SemanticSparseCode12` entries, applying optional downwind & distance filters.
+pub fn resolve_langsplat_spatial_query(
+    dict: &LangSplatV2Dict,
+    explicit_query_embedding: Option<&[f32]>,
+    query: &SemanticSpatialQuery,
+    clusters: &[SemanticSplatCluster],
+) -> Vec<ResolvedCausalTarget> {
+    if clusters.is_empty() || query.top_k == 0 {
+        return Vec::new();
+    }
+    let query_vec = match explicit_query_embedding {
+        Some(emb) => emb.to_vec(),
+        None => encode_open_vocab_query(dict, &query.query_text),
+    };
+    let codes: Vec<SemanticSparseCode12> = clusters.iter().map(|c| c.code).collect();
+    let ranked = dict.query_top_k(&query_vec, &codes, clusters.len());
+
+    let wind_len =
+        (query.wind_dir_xz[0] * query.wind_dir_xz[0] + query.wind_dir_xz[1] * query.wind_dir_xz[1])
+            .sqrt();
+    let wind_unit = if wind_len > 1e-6 {
+        [query.wind_dir_xz[0] / wind_len, query.wind_dir_xz[1] / wind_len]
+    } else {
+        [1.0, 0.0]
+    };
+
+    let mut out = Vec::new();
+    for (idx, score) in ranked {
+        let cl = &clusters[idx];
+        if let Some(origin) = query.downwind_of {
+            let dx = cl.position[0] - origin[0];
+            let dy = cl.position[1] - origin[1];
+            let dz = cl.position[2] - origin[2];
+            let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+            if query.max_distance_m > 0.0 && dist > query.max_distance_m {
+                continue;
+            }
+            let downwind_proj = dx * wind_unit[0] + dz * wind_unit[1];
+            if downwind_proj <= 0.0 {
+                continue;
+            }
+        }
+        out.push(ResolvedCausalTarget {
+            cluster_id: cl.cluster_id,
+            position: cl.position,
+            score,
+            card_id: cl.card_id,
+            label: cl.label.clone(),
+        });
+        if out.len() >= query.top_k {
+            break;
+        }
+    }
+    out
+}
+
+fn validate_phystalk_command(cmd: &PhysTalkCommand) -> Result<(), DiegeticDirectorError> {
+    let valid = match *cmd {
+        PhysTalkCommand::InjectHeat {
+            center,
+            radius_m,
+            delta_temp_c,
+            max_temp_c,
+        } => {
+            center.is_finite()
+                && radius_m.is_finite()
+                && radius_m > 0.0
+                && delta_temp_c.is_finite()
+                && max_temp_c.is_finite()
+        }
+        PhysTalkCommand::InjectMoisture {
+            center,
+            radius_m,
+            delta_moisture,
+            delta_water_depth_m,
+        } => {
+            center.is_finite()
+                && radius_m.is_finite()
+                && radius_m > 0.0
+                && delta_moisture.is_finite()
+                && delta_water_depth_m.is_finite()
+        }
+        PhysTalkCommand::ApplyImpulse {
+            center,
+            radius_m,
+            impulse_dir,
+            magnitude,
+            rut_depth_m,
+        } => {
+            center.is_finite()
+                && radius_m.is_finite()
+                && radius_m > 0.0
+                && impulse_dir.is_finite()
+                && magnitude.is_finite()
+                && rut_depth_m.is_finite()
+        }
+        PhysTalkCommand::PaintResponseCard {
+            center, radius_m, ..
+        } => center.is_finite() && radius_m.is_finite() && radius_m > 0.0,
+        PhysTalkCommand::IgniteStimulus {
+            center,
+            radius_m,
+            temperature_c,
+            fuel_boost,
+        } => {
+            center.is_finite()
+                && radius_m.is_finite()
+                && radius_m > 0.0
+                && temperature_c.is_finite()
+                && fuel_boost.is_finite()
+        }
+        PhysTalkCommand::CarveTrench {
+            start,
+            end,
+            half_width_m,
+            depth_m,
+            looseness_boost,
+        } => {
+            start.is_finite()
+                && end.is_finite()
+                && half_width_m.is_finite()
+                && half_width_m > 0.0
+                && depth_m.is_finite()
+                && looseness_boost.is_finite()
+        }
+    };
+    if !valid {
+        return Err(DiegeticDirectorError::InvalidParameter(
+            "PhysTalkCommand contains non-finite numbers or non-positive radius".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_and_exec_phystalk_intervention(
+    scene: &IrScene,
+    world_field: &mut WorldField,
+    lang_dict: &LangSplatV2Dict,
+    clusters: &[SemanticSplatCluster],
+    target_scene_node: Option<NodeId>,
+    label: &str,
+    semantic_query: Option<&SemanticSpatialQuery>,
+    commands_in: &[PhysTalkCommand],
+    step_after_apply_s: Option<f32>,
+) -> Result<GlassBoxBubbleReceipt, DiegeticDirectorError> {
+    if commands_in.is_empty() && semantic_query.is_none() {
+        return Err(DiegeticDirectorError::InvalidParameter(
+            "PhysTalkCausalIntervention requires at least one command or semantic_query".into(),
+        ));
+    }
+    for cmd in commands_in {
+        validate_phystalk_command(cmd)?;
+    }
+
+    let resolved_targets = match semantic_query {
+        Some(q) => resolve_langsplat_spatial_query(lang_dict, None, q, clusters),
+        None => Vec::new(),
+    };
+
+    let digest_before = world_field.digest_fnv1a();
+    for cmd in commands_in {
+        world_field.apply_command(cmd);
+    }
+    if let Some(dt_s) = step_after_apply_s
+        && dt_s.is_finite()
+        && dt_s > 0.0
+    {
+        let palette = ResponsePalette::curated_default();
+        let env = ResponseEnv::default();
+        world_field.step(dt_s, &palette, &env);
+    }
+    let digest_after = world_field.digest_fnv1a();
+
+    let cmds_json = serde_json::to_string(commands_in)
+        .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+    let targets_json = serde_json::to_string(&resolved_targets)
+        .map_err(|e| DiegeticDirectorError::InvalidParameter(e.to_string()))?;
+
+    let props = vec![
+        (
+            "mcp_tool".into(),
+            IrValue::String("foreplay/phystalk_causal_intervention".into()),
+        ),
+        ("phystalk_label".into(), IrValue::String(label.into())),
+        ("phystalk_commands".into(), IrValue::String(cmds_json)),
+        ("langsplat_targets".into(), IrValue::String(targets_json)),
+        (
+            "world_field_digest_before".into(),
+            IrValue::I64(digest_before as i64),
+        ),
+        (
+            "world_field_digest_after".into(),
+            IrValue::I64(digest_after as i64),
+        ),
+    ];
+
+    let (_, ir_commands) = ensure_or_update_procedural_node(
+        scene,
+        target_scene_node,
+        label,
+        "CausalFieldVolume",
+        "causal_field",
+        props,
+    )?;
+
+    let batch = McpBubbleTransactionBatch::from_commands(
+        format!("PhysTalk:{label}"),
+        ir_commands,
+        format!(
+            "Applied {} PhysTalk verbs for '{label}' (resolved {} LangSplat targets, digest {:016x} -> {:016x})",
+            commands_in.len(),
+            resolved_targets.len(),
+            digest_before,
+            digest_after
+        ),
+    );
+
+    let mut receipt = GlassBoxBubbleReceipt::new("foreplay/phystalk_causal_intervention", batch);
+    receipt.resolved_causal_targets = resolved_targets;
+    receipt.world_field_digest_before = Some(digest_before);
+    receipt.world_field_digest_after = Some(digest_after);
+    Ok(receipt)
+}
+
+// -----------------------------------------------------------------------------
+// 7. Glass-Box Transactional Workspace & 1-Click Rollback Engine
+// -----------------------------------------------------------------------------
+
+/// Combined procedural (`SopDag`, `PolyCopGraph`, `FhdaAsset`) and causal (`WorldField`, `LangSplatV2Dict`)
+/// workspace mutated atomically by [`GlassBoxTransactionEngine`].
+#[derive(Clone, Debug)]
+pub struct GlassBoxWorkspaceState {
+    pub world_field: WorldField,
+    pub lang_dict: LangSplatV2Dict,
+    pub semantic_clusters: Vec<SemanticSplatCluster>,
+    pub sop_dags: BTreeMap<String, SopDag>,
+    pub cop_graphs: BTreeMap<String, PolyCopGraph>,
+    pub sop_cache: SopCache,
+    pub cop_cache: PolyCopCache,
+}
+
+impl Default for GlassBoxWorkspaceState {
+    fn default() -> Self {
+        let (lang_dict, semantic_clusters) = build_default_causal_semantic_dict();
+        Self {
+            world_field: WorldField::new(1.0),
+            lang_dict,
+            semantic_clusters,
+            sop_dags: BTreeMap::new(),
+            cop_graphs: BTreeMap::new(),
+            sop_cache: SopCache::new(),
+            cop_cache: PolyCopCache::new(),
+        }
+    }
+}
+
+/// Snapshot enabling 1-click atomic rollback of both `IrScene` and live procedural/causal substrates.
+#[derive(Clone, Debug)]
+pub struct GlassBoxRollbackRecord {
+    pub receipt: GlassBoxBubbleReceipt,
+    pub prior_world_field: WorldField,
+    pub prior_sop_dags: BTreeMap<String, SopDag>,
+    pub prior_cop_graphs: BTreeMap<String, PolyCopGraph>,
+}
+
+/// Transactional Glass-Box AI Vibe-Coding Engine executing [`InsideOutBubbleIntent`]s
+/// with full `SopCache`, `PolyCopCache`, `naga` validation, `TopScheduler`, `WorldField`,
+/// and 1-click rollback across both scene IR and live procedural/causal state.
+#[derive(Clone, Debug, Default)]
+pub struct GlassBoxTransactionEngine {
+    pub history: Vec<GlassBoxRollbackRecord>,
+}
+
+impl GlassBoxTransactionEngine {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Executes `intent` atomically against `scene` and `workspace`, pushing a 1-click rollback record.
+    pub fn execute_intent(
+        &mut self,
+        scene: &mut IrScene,
+        workspace: &mut GlassBoxWorkspaceState,
+        intent: &InsideOutBubbleIntent,
+    ) -> Result<GlassBoxBubbleReceipt, DiegeticDirectorError> {
+        let prior_world_field = workspace.world_field.clone();
+        let prior_sop_dags = workspace.sop_dags.clone();
+        let prior_cop_graphs = workspace.cop_graphs.clone();
+
+        let receipt = match intent {
+            InsideOutBubbleIntent::SopGraphPatch {
+                target_scene_node,
+                graph_name,
+                initial_dag,
+                actions,
+                spreadsheet_slice,
+            } => {
+                let base_dag = initial_dag
+                    .as_ref()
+                    .or_else(|| workspace.sop_dags.get(graph_name));
+                let r = plan_and_exec_sop_graph_patch(
+                    scene,
+                    *target_scene_node,
+                    graph_name,
+                    base_dag,
+                    actions,
+                    spreadsheet_slice.as_ref(),
+                    &mut workspace.sop_cache,
+                )?;
+                if let Some(ref snap) = r.sop_dag_snapshot {
+                    workspace.sop_dags.insert(graph_name.clone(), snap.clone());
+                }
+                r
+            }
+            InsideOutBubbleIntent::WrangleCompileAndRun {
+                target_scene_node,
+                wrangle_name,
+                domain,
+                source_code,
+                params,
+                previous_params,
+                time,
+                seed,
+                validate_wgsl_with_naga,
+                preview_geo,
+            } => plan_and_exec_wrangle_compile_and_run(
+                scene,
+                *target_scene_node,
+                wrangle_name,
+                *domain,
+                source_code,
+                params,
+                previous_params,
+                *time,
+                *seed,
+                *validate_wgsl_with_naga,
+                preview_geo.as_ref(),
+            )?,
+            InsideOutBubbleIntent::CopGraphPatch {
+                target_scene_node,
+                graph_name,
+                width,
+                height,
+                initial_graph,
+                target_output_node,
+                actions,
+            } => {
+                let base_graph = initial_graph
+                    .as_ref()
+                    .or_else(|| workspace.cop_graphs.get(graph_name));
+                let r = plan_and_exec_cop_graph_patch(
+                    scene,
+                    *target_scene_node,
+                    graph_name,
+                    *width,
+                    *height,
+                    base_graph,
+                    target_output_node.as_ref(),
+                    actions,
+                    &mut workspace.cop_cache,
+                )?;
+                if let Some(ref snap) = r.cop_graph_snapshot {
+                    workspace
+                        .cop_graphs
+                        .insert(graph_name.clone(), snap.clone());
+                }
+                r
+            }
+            InsideOutBubbleIntent::FhdaInstantiateOrTune {
+                target_scene_node,
+                mode,
+                asset,
+                param_overrides,
+                world_position,
+            } => {
+                let r = plan_and_exec_fhda_instantiate_or_tune(
+                    scene,
+                    *target_scene_node,
+                    *mode,
+                    asset,
+                    param_overrides,
+                    *world_position,
+                    &mut workspace.sop_cache,
+                )?;
+                if let Some(ref snap) = r.sop_dag_snapshot {
+                    workspace
+                        .sop_dags
+                        .insert(asset.name.clone(), snap.clone());
+                }
+                r
+            }
+            InsideOutBubbleIntent::FhdaInvertFromTarget {
+                target_scene_node,
+                asset,
+                target_spec,
+                max_workers,
+            } => plan_and_exec_fhda_invert_from_target(
+                scene,
+                *target_scene_node,
+                asset,
+                target_spec,
+                *max_workers,
+                &mut workspace.sop_cache,
+            )?,
+            InsideOutBubbleIntent::PhysTalkCausalIntervention {
+                target_scene_node,
+                label,
+                semantic_query,
+                commands,
+                step_after_apply_s,
+            } => plan_and_exec_phystalk_intervention(
+                scene,
+                &mut workspace.world_field,
+                &workspace.lang_dict,
+                &workspace.semantic_clusters,
+                *target_scene_node,
+                label,
+                semantic_query.as_ref(),
+                commands,
+                *step_after_apply_s,
+            )?,
+            other => {
+                let batch = plan_inside_out_mcp_intent(scene, other)?;
+                GlassBoxBubbleReceipt::new(other.mcp_tool_name(), batch)
+            }
+        };
+
+        if let Err(err) = receipt.batch.apply_all(scene) {
+            workspace.world_field = prior_world_field;
+            workspace.sop_dags = prior_sop_dags;
+            workspace.cop_graphs = prior_cop_graphs;
+            return Err(err.into());
+        }
+
+        self.history.push(GlassBoxRollbackRecord {
+            receipt: receipt.clone(),
+            prior_world_field,
+            prior_sop_dags,
+            prior_cop_graphs,
+        });
+
+        Ok(receipt)
+    }
+
+    /// Pops the latest transaction and atomically restores both `IrScene` and `GlassBoxWorkspaceState`.
+    pub fn rollback_last(
+        &mut self,
+        scene: &mut IrScene,
+        workspace: &mut GlassBoxWorkspaceState,
+    ) -> Result<Option<GlassBoxBubbleReceipt>, DiegeticDirectorError> {
+        let Some(rec) = self.history.pop() else {
+            return Ok(None);
+        };
+        rec.receipt.batch.undo_all(scene)?;
+        workspace.world_field = rec.prior_world_field;
+        workspace.sop_dags = rec.prior_sop_dags;
+        workspace.cop_graphs = rec.prior_cop_graphs;
+        Ok(Some(rec.receipt))
+    }
+}
+
+// -----------------------------------------------------------------------------
+// 8. Process-Trace Grounding (Material Apprentice + BlenderAlchemy Loop)
+// -----------------------------------------------------------------------------
+
+/// Single grounded step in a procedural/causal recipe (`Material Apprentice` `arXiv:2607.13318`).
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct ProcessTraceStep {
+    pub step_index: usize,
+    pub title: String,
+    pub mcp_tool: String,
+    pub rationale: String,
+    pub intent_template: InsideOutBubbleIntent,
+    pub expected_spreadsheet_assertions: Vec<String>,
+}
+
+/// Complete step-by-step procedural & causal recipe retrieved by AI co-pilots.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct ProcessTraceRecipe {
+    pub id: String,
+    pub title: String,
+    pub source_inspiration: String,
+    pub contexts: Vec<SpatialSelectionContext>,
+    pub tags: Vec<String>,
+    pub steps: Vec<ProcessTraceStep>,
+}
+
+/// Curated library of grounded process-trace idioms indexed by [`SpatialSelectionContext`].
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ProcessTraceLibrary {
+    pub recipes: Vec<ProcessTraceRecipe>,
+}
+
+impl ProcessTraceLibrary {
+    /// Builds the curated library (`VoronoiStrataBoulder`, `WetShoreBoulderMoss`,
+    /// `RainWetBasaltClearcoat`, `BurnedPineClearing`, `ColumnarBasaltInvert`).
+    #[must_use]
+    pub fn with_curated_recipes() -> Self {
+        use foreplay_core::rock_forge::RockArchetype;
+
+        let recipes = vec![
+            ProcessTraceRecipe {
+                id: "VoronoiStrataBoulder".into(),
+                title: "Voronoi Strata Boulder".into(),
+                source_inspiration: "Material Apprentice (arXiv:2607.13318) + RockForge SOP".into(),
+                contexts: vec![
+                    SpatialSelectionContext::ProceduralSopGraph,
+                    SpatialSelectionContext::TerrainSlope,
+                    SpatialSelectionContext::DestructibleProp,
+                ],
+                tags: vec!["boulder".into(), "voronoi".into(), "strata".into(), "rock".into()],
+                steps: vec![
+                    ProcessTraceStep {
+                        step_index: 0,
+                        title: "Generate sedimentary boulder + Voronoi shatter + AutoUV".into(),
+                        mcp_tool: "foreplay/sop_graph_patch".into(),
+                        rationale: "Start from RockForge geological attributes (@mineral, @crevice_ao) before fracturing.".into(),
+                        intent_template: InsideOutBubbleIntent::SopGraphPatch {
+                            target_scene_node: None,
+                            graph_name: "VoronoiStrataBoulder".into(),
+                            initial_dag: None,
+                            actions: vec![
+                                SopPatchAction::AddNode {
+                                    temp_key: "rock".into(),
+                                    name: "SedimentaryBoulder".into(),
+                                    op: SopOp::RockForgeSop {
+                                        archetype: RockArchetype::LayeredSandstone,
+                                        radius_m: 1.8,
+                                        height_m: 1.4,
+                                        subdivisions: 6,
+                                        seed: 101,
+                                        fractured: false,
+                                    },
+                                },
+                                SopPatchAction::AddNode {
+                                    temp_key: "frac".into(),
+                                    name: "VoronoiStrataSplit".into(),
+                                    op: SopOp::VoronoiFracture {
+                                        cell_count: 5,
+                                        seed: 202,
+                                        interior_material_id: 3,
+                                        explode_offset: 0.08,
+                                    },
+                                },
+                                SopPatchAction::AddNode {
+                                    temp_key: "uv".into(),
+                                    name: "PackUvAtlas".into(),
+                                    op: SopOp::AutoUv {
+                                        scale: 1.0,
+                                        padding: 0.04,
+                                    },
+                                },
+                                SopPatchAction::Connect {
+                                    from_node: SopPatchNodeRef::Added("rock".into()),
+                                    from_port: 0,
+                                    to_node: SopPatchNodeRef::Added("frac".into()),
+                                    to_port: 0,
+                                },
+                                SopPatchAction::Connect {
+                                    from_node: SopPatchNodeRef::Added("frac".into()),
+                                    from_port: 0,
+                                    to_node: SopPatchNodeRef::Added("uv".into()),
+                                    to_port: 0,
+                                },
+                                SopPatchAction::SetFlags {
+                                    target: SopPatchNodeRef::Added("uv".into()),
+                                    display: Some(true),
+                                    template: None,
+                                    bypass: None,
+                                    lock: None,
+                                },
+                            ],
+                            spreadsheet_slice: Some(SpreadsheetSlice {
+                                domain: AttrDomain::Point,
+                                row_range: 0..16,
+                                columns: vec!["P".into(), "mineral".into(), "moisture".into()],
+                                group_filters: Vec::new(),
+                            }),
+                        },
+                        expected_spreadsheet_assertions: vec![
+                            "point_count > 0".into(),
+                            "prim.fracture_piece_id populated".into(),
+                        ],
+                    },
+                    ProcessTraceStep {
+                        step_index: 1,
+                        title: "Weathered crevice moisture wrangle".into(),
+                        mcp_tool: "foreplay/wrangle_compile_and_run".into(),
+                        rationale: "Drive wetness into strata crevices via @crevice_ao and $moss_bias.".into(),
+                        intent_template: InsideOutBubbleIntent::WrangleCompileAndRun {
+                            target_scene_node: None,
+                            wrangle_name: "BoulderCreviceWeathering".into(),
+                            domain: AttrDomain::Point,
+                            source_code: "@moisture = clamp(@crevice_ao * $moss_bias + 0.15, 0.0, 1.0);".into(),
+                            params: BTreeMap::from([("moss_bias".into(), 0.85)]),
+                            previous_params: BTreeMap::from([("moss_bias".into(), 0.5)]),
+                            time: 0.0,
+                            seed: 1,
+                            validate_wgsl_with_naga: true,
+                            preview_geo: None,
+                        },
+                        expected_spreadsheet_assertions: vec!["point.moisture in [0.0, 1.0]".into()],
+                    },
+                ],
+            },
+            ProcessTraceRecipe {
+                id: "WetShoreBoulderMoss".into(),
+                title: "Wet Shore Boulder Moss".into(),
+                source_inspiration: "Material Apprentice + CausalField Shoreline Coupling".into(),
+                contexts: vec![
+                    SpatialSelectionContext::CopTextureGraph,
+                    SpatialSelectionContext::WaterBody,
+                    SpatialSelectionContext::ProceduralSopGraph,
+                ],
+                tags: vec!["shore".into(), "moss".into(), "boulder".into(), "wet".into()],
+                steps: vec![
+                    ProcessTraceStep {
+                        step_index: 0,
+                        title: "Synthesize shoreline moss mask via Worley + SlopeBlur".into(),
+                        mcp_tool: "foreplay/cop_graph_patch".into(),
+                        rationale: "Use Worley cell noise blurred by slope angle to accumulate damp moss.".into(),
+                        intent_template: InsideOutBubbleIntent::CopGraphPatch {
+                            target_scene_node: None,
+                            graph_name: "WetShoreMossMask".into(),
+                            width: 32,
+                            height: 32,
+                            initial_graph: None,
+                            target_output_node: Some(CopPatchNodeRef::Added("blur".into())),
+                            actions: vec![
+                                CopPatchAction::AddNode {
+                                    temp_key: "cells".into(),
+                                    name: "MossColonies".into(),
+                                    kind: CopNodeKind::WorleyCell(WorleyCellConfig::default()),
+                                },
+                                CopPatchAction::AddNode {
+                                    temp_key: "blur".into(),
+                                    name: "SlopeDampSpread".into(),
+                                    kind: CopNodeKind::SlopeBlur(SlopeBlurConfig::default()),
+                                },
+                                CopPatchAction::Connect {
+                                    from: CopPatchNodeRef::Added("cells".into()),
+                                    to: CopPatchNodeRef::Added("blur".into()),
+                                    port: 0,
+                                },
+                                CopPatchAction::Connect {
+                                    from: CopPatchNodeRef::Added("cells".into()),
+                                    to: CopPatchNodeRef::Added("blur".into()),
+                                    port: 1,
+                                },
+                            ],
+                        },
+                        expected_spreadsheet_assertions: vec!["cop_output_kind == Rgba".into()],
+                    },
+                    ProcessTraceStep {
+                        step_index: 1,
+                        title: "Paint WetBasalt response card and inject shoreline moisture".into(),
+                        mcp_tool: "foreplay/phystalk_causal_intervention".into(),
+                        rationale: "Synchronize shoreline porosity darkening and moss_affinity in WorldField.".into(),
+                        intent_template: InsideOutBubbleIntent::PhysTalkCausalIntervention {
+                            target_scene_node: None,
+                            label: "WetShoreMossField".into(),
+                            semantic_query: Some(SemanticSpatialQuery {
+                                query_text: "wet basalt shoreline".into(),
+                                downwind_of: None,
+                                wind_dir_xz: [1.0, 0.0],
+                                max_distance_m: 20.0,
+                                top_k: 2,
+                            }),
+                            commands: vec![
+                                PhysTalkCommand::PaintResponseCard {
+                                    center: Vec3::new(0.0, 0.0, 5.0),
+                                    radius_m: 3.0,
+                                    card_id: ResponseCardId::WetBasalt.as_u16(),
+                                    semantic_dict_id: ResponseCardId::WetBasalt.as_u16(),
+                                },
+                                PhysTalkCommand::InjectMoisture {
+                                    center: Vec3::new(0.0, 0.0, 5.0),
+                                    radius_m: 3.0,
+                                    delta_moisture: 0.45,
+                                    delta_water_depth_m: 0.05,
+                                },
+                            ],
+                            step_after_apply_s: Some(0.1),
+                        },
+                        expected_spreadsheet_assertions: vec!["world_field moisture > 0.7".into()],
+                    },
+                ],
+            },
+            ProcessTraceRecipe {
+                id: "RainWetBasaltClearcoat".into(),
+                title: "Rain-Wet Basalt Clearcoat".into(),
+                source_inspiration: "BlenderAlchemy (arXiv:2404.17672) OpenPBR Clearcoat Trace".into(),
+                contexts: vec![
+                    SpatialSelectionContext::CopTextureGraph,
+                    SpatialSelectionContext::LightOrSky,
+                    SpatialSelectionContext::CausalFieldVolume,
+                ],
+                tags: vec!["rain".into(), "basalt".into(), "clearcoat".into(), "wet".into()],
+                steps: vec![ProcessTraceStep {
+                    step_index: 0,
+                    title: "Blend rain puddle Worley mask into OpenPBR coat channel".into(),
+                    mcp_tool: "foreplay/cop_graph_patch".into(),
+                    rationale: "Combine cellular puddle ripples to drive low-roughness clearcoat film.".into(),
+                    intent_template: InsideOutBubbleIntent::CopGraphPatch {
+                        target_scene_node: None,
+                        graph_name: "RainWetBasaltClearcoat".into(),
+                        width: 32,
+                        height: 32,
+                        initial_graph: None,
+                        target_output_node: Some(CopPatchNodeRef::Added("mix".into())),
+                        actions: vec![
+                            CopPatchAction::AddNode {
+                                temp_key: "base".into(),
+                                name: "BasaltGrain".into(),
+                                kind: CopNodeKind::WorleyCell(WorleyCellConfig::default()),
+                            },
+                            CopPatchAction::AddNode {
+                                temp_key: "puddles".into(),
+                                name: "RainPuddleMask".into(),
+                                kind: CopNodeKind::WorleyCell(WorleyCellConfig {
+                                    seed: 77,
+                                    frequency: 2.5,
+                                    ..WorleyCellConfig::default()
+                                }),
+                            },
+                            CopPatchAction::AddNode {
+                                temp_key: "mix".into(),
+                                name: "ClearcoatFilmMix".into(),
+                                kind: CopNodeKind::MixBlend(MixBlendConfig {
+                                    mode: CopBlendMode::Overlay,
+                                    opacity: 0.75,
+                                    height_contrast: 1.4,
+                                }),
+                            },
+                            CopPatchAction::Connect {
+                                from: CopPatchNodeRef::Added("base".into()),
+                                to: CopPatchNodeRef::Added("mix".into()),
+                                port: 0,
+                            },
+                            CopPatchAction::Connect {
+                                from: CopPatchNodeRef::Added("puddles".into()),
+                                to: CopPatchNodeRef::Added("mix".into()),
+                                port: 1,
+                            },
+                        ],
+                    },
+                    expected_spreadsheet_assertions: vec!["cop_merkle_hash deterministic".into()],
+                }],
+            },
+            ProcessTraceRecipe {
+                id: "BurnedPineClearing".into(),
+                title: "Burned Pine Clearing".into(),
+                source_inspiration: "PhysTalk + LangSplat V2 Causal Combustion Trace".into(),
+                contexts: vec![
+                    SpatialSelectionContext::CausalFieldVolume,
+                    SpatialSelectionContext::TerrainSlope,
+                ],
+                tags: vec!["fire".into(), "pine".into(), "burned".into(), "clearing".into()],
+                steps: vec![ProcessTraceStep {
+                    step_index: 0,
+                    title: "Ignite dry pine needles downwind of campfire & carve firebreak".into(),
+                    mcp_tool: "foreplay/phystalk_causal_intervention".into(),
+                    rationale: "Resolve downwind fuel cells via LangSplat V2 before bounded ignition + trenching.".into(),
+                    intent_template: InsideOutBubbleIntent::PhysTalkCausalIntervention {
+                        target_scene_node: None,
+                        label: "BurnedPineClearing".into(),
+                        semantic_query: Some(SemanticSpatialQuery {
+                            query_text: "dry pine needles downwind of campfire".into(),
+                            downwind_of: Some([0.0, 0.0, 0.0]),
+                            wind_dir_xz: [1.0, 0.25],
+                            max_distance_m: 15.0,
+                            top_k: 3,
+                        }),
+                        commands: vec![
+                            PhysTalkCommand::PaintResponseCard {
+                                center: Vec3::new(6.0, 0.0, 2.0),
+                                radius_m: 3.0,
+                                card_id: ResponseCardId::DryPineNeedles.as_u16(),
+                                semantic_dict_id: ResponseCardId::DryPineNeedles.as_u16(),
+                            },
+                            PhysTalkCommand::IgniteStimulus {
+                                center: Vec3::new(6.0, 0.0, 2.0),
+                                radius_m: 2.5,
+                                temperature_c: 640.0,
+                                fuel_boost: 0.4,
+                            },
+                            PhysTalkCommand::CarveTrench {
+                                start: Vec3::new(9.5, 0.0, -2.0),
+                                end: Vec3::new(9.5, 0.0, 6.0),
+                                half_width_m: 1.0,
+                                depth_m: 0.35,
+                                looseness_boost: 0.5,
+                            },
+                        ],
+                        step_after_apply_s: Some(0.15),
+                    },
+                    expected_spreadsheet_assertions: vec![
+                        "carbonization > 0.0".into(),
+                        "trench rut_depth_m > 0.0".into(),
+                    ],
+                }],
+            },
+            ProcessTraceRecipe {
+                id: "ColumnarBasaltInvert".into(),
+                title: "Columnar Basalt Inverse Fit".into(),
+                source_inspiration: "Proc3D + TOPs Wedge Inverse Fitting".into(),
+                contexts: vec![
+                    SpatialSelectionContext::ProceduralSopGraph,
+                    SpatialSelectionContext::EmptyGround,
+                ],
+                tags: vec!["fhda".into(), "basalt".into(), "invert".into(), "top".into()],
+                steps: vec![ProcessTraceStep {
+                    step_index: 0,
+                    title: "Invert boulder radius from target bounds via TopScheduler wedges".into(),
+                    mcp_tool: "foreplay/fhda_invert_from_target".into(),
+                    rationale: "Run bounded TopScheduler parameter sweeps rather than blind trial-and-error.".into(),
+                    intent_template: {
+                        let mut dag = SopDag::new();
+                        let rock = dag.add_node(
+                            "basalt",
+                            SopOp::RockForgeSop {
+                                archetype: RockArchetype::ColumnarBasalt,
+                                radius_m: 1.0,
+                                height_m: 2.0,
+                                subdivisions: 6,
+                                seed: 42,
+                                fractured: false,
+                            },
+                        );
+                        let _ = dag.set_display_node(rock);
+                        let mut asset = FhdaAsset::new("ColumnarBasaltAsset", dag);
+                        asset.params.push(FhdaParamDef {
+                            key: "radius_m".into(),
+                            label: "Column Radius".into(),
+                            kind: FhdaParamType::Float,
+                            default: FhdaParamValue::Float(1.0),
+                            min: 0.5,
+                            max: 5.0,
+                            step: 0.25,
+                            semantic_hint: "Horizontal radius of basalt formation".into(),
+                            target_node: rock,
+                            target_field: "radius_m".into(),
+                        });
+                        InsideOutBubbleIntent::FhdaInvertFromTarget {
+                            target_scene_node: None,
+                            asset,
+                            target_spec: InverseTargetSpec {
+                                target_point_count: None,
+                                target_prim_count: None,
+                                target_bounds_size: Some([4.0, 2.0, 4.0]),
+                                target_material_hint: Some("WetBasalt".into()),
+                                wedge_param_key: "radius_m".into(),
+                                candidate_values: vec![
+                                    FhdaParamValue::Float(1.0),
+                                    FhdaParamValue::Float(2.0),
+                                    FhdaParamValue::Float(3.5),
+                                ],
+                            },
+                            max_workers: 2,
+                        }
+                    },
+                    expected_spreadsheet_assertions: vec!["inverted radius_m matches target bounds".into()],
+                }],
+            },
+        ];
+
+        Self { recipes }
+    }
+
+    /// Retrieves all recipes matching `context`.
+    #[must_use]
+    pub fn retrieve_for_context(
+        &self,
+        context: SpatialSelectionContext,
+    ) -> Vec<&ProcessTraceRecipe> {
+        self.recipes
+            .iter()
+            .filter(|r| r.contexts.contains(&context))
+            .collect()
+    }
+
+    /// Searches recipes by optional `context` and case-insensitive substring query across id, title, and tags.
+    #[must_use]
+    pub fn search(
+        &self,
+        context: Option<SpatialSelectionContext>,
+        query: &str,
+    ) -> Vec<&ProcessTraceRecipe> {
+        let q = query.trim().to_ascii_lowercase();
+        self.recipes
+            .iter()
+            .filter(|r| {
+                let ctx_ok = context.is_none_or(|c| r.contexts.contains(&c));
+                let q_ok = q.is_empty()
+                    || r.id.to_ascii_lowercase().contains(&q)
+                    || r.title.to_ascii_lowercase().contains(&q)
+                    || r.tags.iter().any(|t| t.to_ascii_lowercase().contains(&q));
+                ctx_ok && q_ok
+            })
+            .collect()
+    }
+
+    /// Executes every step in `recipe_id` through [`GlassBoxTransactionEngine`].
+    pub fn execute_recipe(
+        &self,
+        recipe_id: &str,
+        engine: &mut GlassBoxTransactionEngine,
+        scene: &mut IrScene,
+        workspace: &mut GlassBoxWorkspaceState,
+    ) -> Result<Vec<GlassBoxBubbleReceipt>, DiegeticDirectorError> {
+        let recipe = self
+            .recipes
+            .iter()
+            .find(|r| r.id == recipe_id)
+            .ok_or_else(|| {
+                DiegeticDirectorError::InvalidParameter(format!(
+                    "unknown ProcessTraceRecipe '{recipe_id}'"
+                ))
+            })?;
+        let mut receipts = Vec::with_capacity(recipe.steps.len());
+        for step in &recipe.steps {
+            let r = engine.execute_intent(scene, workspace, &step.intent_template)?;
+            receipts.push(r);
+        }
+        Ok(receipts)
+    }
+}
+
+/// State machine modeling `BlenderAlchemy`-style VLM render + spreadsheet critique -> commit or rollback.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub enum VisualCritiqueLoopState {
+    Idle,
+    Proposed {
+        iteration: u32,
+        max_iterations: u32,
+        recipe_id: Option<String>,
+        batch: McpBubbleTransactionBatch,
+        spreadsheet_summary: Option<String>,
+    },
+    Critiquing {
+        iteration: u32,
+        max_iterations: u32,
+        vlm_critique: String,
+        visual_score: f32,
+        target_score: f32,
+        spreadsheet_passed: bool,
+        batch: McpBubbleTransactionBatch,
+    },
+    Committed {
+        iteration: u32,
+        final_score: f32,
+        batch_label: String,
+    },
+    RolledBack {
+        iteration: u32,
+        reason: String,
+        last_score: f32,
+    },
+}
+
+/// Controller driving [`VisualCritiqueLoopState`] transitions with automatic rollback on budget exhaustion.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VisualCritiqueLoop {
+    pub state: VisualCritiqueLoopState,
+    pub target_score: f32,
+    pub max_iterations: u32,
+    pub critique_history: Vec<(u32, f32, bool, String)>,
+}
+
+impl Default for VisualCritiqueLoop {
+    fn default() -> Self {
+        Self::new(0.85, 3)
+    }
+}
+
+impl VisualCritiqueLoop {
+    pub fn new(target_score: f32, max_iterations: u32) -> Self {
+        Self {
+            state: VisualCritiqueLoopState::Idle,
+            target_score: target_score.clamp(0.0, 1.0),
+            max_iterations: max_iterations.max(1),
+            critique_history: Vec::new(),
+        }
+    }
+
+    /// Proposes an atomic `McpBubbleTransactionBatch` (applying it onto `scene` for VLM inspection).
+    pub fn propose(
+        &mut self,
+        scene: &mut IrScene,
+        batch: McpBubbleTransactionBatch,
+        recipe_id: Option<String>,
+        spreadsheet_summary: Option<String>,
+    ) -> Result<(), DiegeticDirectorError> {
+        let next_iter = match &self.state {
+            VisualCritiqueLoopState::Idle
+            | VisualCritiqueLoopState::Committed { .. }
+            | VisualCritiqueLoopState::RolledBack { .. } => 1,
+            VisualCritiqueLoopState::Proposed { iteration, .. }
+            | VisualCritiqueLoopState::Critiquing { iteration, .. } => iteration + 1,
+        };
+        batch.apply_all(scene)?;
+        self.state = VisualCritiqueLoopState::Proposed {
+            iteration: next_iter,
+            max_iterations: self.max_iterations,
+            recipe_id,
+            batch,
+            spreadsheet_summary,
+        };
+        Ok(())
+    }
+
+    /// Submits VLM render critique + spreadsheet pass flag; auto-commits if target met,
+    /// enters `Critiquing` if revisions remain, or auto-rolls back `scene` if budget exhausted.
+    pub fn submit_critique(
+        &mut self,
+        scene: &mut IrScene,
+        vlm_critique: impl Into<String>,
+        visual_score: f32,
+        spreadsheet_passed: bool,
+    ) -> Result<&VisualCritiqueLoopState, DiegeticDirectorError> {
+        let critique_text = vlm_critique.into();
+        let score = visual_score.clamp(0.0, 1.0);
+        let (iteration, max_iterations, batch) = match &self.state {
+            VisualCritiqueLoopState::Proposed {
+                iteration,
+                max_iterations,
+                batch,
+                ..
+            }
+            | VisualCritiqueLoopState::Critiquing {
+                iteration,
+                max_iterations,
+                batch,
+                ..
+            } => (*iteration, *max_iterations, batch.clone()),
+            _ => {
+                return Err(DiegeticDirectorError::InvalidParameter(
+                    "VisualCritiqueLoop requires Proposed or Critiquing state before submit_critique"
+                        .into(),
+                ));
+            }
+        };
+
+        self.critique_history
+            .push((iteration, score, spreadsheet_passed, critique_text.clone()));
+
+        if score >= self.target_score && spreadsheet_passed {
+            self.state = VisualCritiqueLoopState::Committed {
+                iteration,
+                final_score: score,
+                batch_label: batch.label,
+            };
+        } else if iteration >= max_iterations {
+            batch.undo_all(scene)?;
+            self.state = VisualCritiqueLoopState::RolledBack {
+                iteration,
+                reason: format!(
+                    "Exhausted {max_iterations} critique iterations (score={score:.2} < {:.2}, spreadsheet={spreadsheet_passed}): {critique_text}",
+                    self.target_score
+                ),
+                last_score: score,
+            };
+        } else {
+            self.state = VisualCritiqueLoopState::Critiquing {
+                iteration,
+                max_iterations,
+                vlm_critique: critique_text,
+                visual_score: score,
+                target_score: self.target_score,
+                spreadsheet_passed,
+                batch,
+            };
+        }
+
+        Ok(&self.state)
+    }
+
+    /// Explicitly rolls back the currently staged batch onto `scene`.
+    pub fn rollback_now(
+        &mut self,
+        scene: &mut IrScene,
+        reason: impl Into<String>,
+    ) -> Result<(), DiegeticDirectorError> {
+        let (iteration, last_score, batch) = match &self.state {
+            VisualCritiqueLoopState::Proposed {
+                iteration, batch, ..
+            } => (*iteration, 0.0, batch.clone()),
+            VisualCritiqueLoopState::Critiquing {
+                iteration,
+                visual_score,
+                batch,
+                ..
+            } => (*iteration, *visual_score, batch.clone()),
+            _ => {
+                return Err(DiegeticDirectorError::InvalidParameter(
+                    "no active proposal to roll back".into(),
+                ));
+            }
+        };
+        batch.undo_all(scene)?;
+        self.state = VisualCritiqueLoopState::RolledBack {
+            iteration,
+            reason: reason.into(),
+            last_score,
+        };
+        Ok(())
+    }
+}
+
+// -----------------------------------------------------------------------------
 // Deterministic Helpers (NodeId Allocation, Math, PRNG, Command Inspection)
 // -----------------------------------------------------------------------------
 
@@ -2475,6 +5211,7 @@ mod tests {
             SpatialSelectionContext::DestructibleProp,
             SpatialSelectionContext::CombatTrigger,
             SpatialSelectionContext::CameraOrCutscene,
+            SpatialSelectionContext::FoliageOrArbor,
         ];
 
         for ctx in contexts {
@@ -2496,6 +5233,32 @@ mod tests {
         let light_ids: Vec<&str> = light_pills.iter().map(|p| p.id.as_str()).collect();
         assert!(light_ids.contains(&"env_light_mixer_bubble"));
         assert!(light_ids.contains(&"pilot_actor_eyes"));
+    }
+
+    #[test]
+    fn foliage_or_arbor_surfaces_exact_five_primary_pills() {
+        let revealer = ProgressiveToolRevealer::default();
+        let pills = revealer.recommend_primary(SpatialSelectionContext::FoliageOrArbor);
+        assert_eq!(pills.len(), 5);
+        let labels: Vec<&str> = pills.iter().map(|p| p.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            vec![
+                "Grow/Graft",
+                "Shyness Prune",
+                "Sculpt Roots (poly://)",
+                "Paint Wind/Moisture",
+                "Genesis Epoch",
+            ]
+        );
+
+        let shelf = revealer.reveal_progressive(
+            SpatialSelectionContext::FoliageOrArbor,
+            ToolDisclosureDepth::ExpertInspector,
+        );
+        assert_eq!(shelf.primary_pills.len(), 5);
+        assert!(!shelf.secondary_drawer.is_empty());
+        assert!(!shelf.expert_inspector.is_empty());
     }
 
     #[test]
@@ -3040,5 +5803,426 @@ mod tests {
         }
 
         assert_eq!(scene, initial);
+    }
+
+    #[test]
+    fn progressive_revealer_surfaces_procedural_cop_and_causal_contexts_within_five_pills() {
+        let revealer = ProgressiveToolRevealer::default();
+        for ctx in [
+            SpatialSelectionContext::ProceduralSopGraph,
+            SpatialSelectionContext::CopTextureGraph,
+            SpatialSelectionContext::CausalFieldVolume,
+        ] {
+            let pills = revealer.recommend_primary(ctx);
+            assert_eq!(
+                pills.len(),
+                5,
+                "context {ctx:?} should surface exact 5 primary pills"
+            );
+            for pill in &pills {
+                assert_eq!(pill.depth, ToolDisclosureDepth::PrimaryPill);
+            }
+        }
+    }
+
+    #[test]
+    fn sop_graph_patch_exposes_spreadsheet_merkle_cache_hit_ratio_and_bit_exact_undo() {
+        let mut scene = IrScene::new("SopPatchScene");
+        let initial_scene = scene.clone();
+        let mut workspace = GlassBoxWorkspaceState::default();
+        let mut engine = GlassBoxTransactionEngine::new();
+
+        let intent1 = InsideOutBubbleIntent::SopGraphPatch {
+            target_scene_node: None,
+            graph_name: "CliffBoulderDag".into(),
+            initial_dag: None,
+            actions: vec![
+                SopPatchAction::AddNode {
+                    temp_key: "cube".into(),
+                    name: "BaseCube".into(),
+                    op: SopOp::PrimitiveGen {
+                        kind: SopPrimitiveKind::Cube,
+                        size: [2.0, 2.0, 2.0],
+                        segments: 2,
+                        rings: 2,
+                    },
+                },
+                SopPatchAction::AddNode {
+                    temp_key: "wrangle".into(),
+                    name: "ElevateAndWet".into(),
+                    op: SopOp::AttrWrangle {
+                        domain: AttrDomain::Point,
+                        code: "@P.y = @P.y + 1.0; @moisture = 0.8;".into(),
+                    },
+                },
+                SopPatchAction::Connect {
+                    from_node: SopPatchNodeRef::Added("cube".into()),
+                    from_port: 0,
+                    to_node: SopPatchNodeRef::Added("wrangle".into()),
+                    to_port: 0,
+                },
+                SopPatchAction::SetFlags {
+                    target: SopPatchNodeRef::Added("wrangle".into()),
+                    display: Some(true),
+                    template: Some(true),
+                    bypass: Some(false),
+                    lock: None,
+                },
+            ],
+            spreadsheet_slice: Some(SpreadsheetSlice {
+                domain: AttrDomain::Point,
+                row_range: 0..8,
+                columns: vec!["P".into(), "moisture".into()],
+                group_filters: Vec::new(),
+            }),
+        };
+
+        let receipt1 = engine
+            .execute_intent(&mut scene, &mut workspace, &intent1)
+            .unwrap();
+        assert_eq!(receipt1.mcp_tool_name, "foreplay/sop_graph_patch");
+        assert!(receipt1.sop_output_merkle_hash.is_some());
+        let table = receipt1.sop_spreadsheet.as_ref().unwrap();
+        assert_eq!(table.total_rows, 8);
+        assert!(table.column_names.contains(&"moisture".to_string()));
+
+        // Re-running with identical upstream graph + bypass toggle hits 256-bit Merkle cache!
+        let existing_dag = workspace.sop_dags.get("CliffBoulderDag").unwrap().clone();
+        let existing_disp = existing_dag.display_node().unwrap();
+        let intent2 = InsideOutBubbleIntent::SopGraphPatch {
+            target_scene_node: Some(receipt1.batch.blast_radius_node_ids[0]),
+            graph_name: "CliffBoulderDag".into(),
+            initial_dag: None,
+            actions: vec![SopPatchAction::SetFlags {
+                target: SopPatchNodeRef::Existing(existing_disp),
+                display: Some(true),
+                template: Some(true),
+                bypass: Some(false),
+                lock: None,
+            }],
+            spreadsheet_slice: None,
+        };
+        let receipt2 = engine
+            .execute_intent(&mut scene, &mut workspace, &intent2)
+            .unwrap();
+        assert!(
+            receipt2.sop_cache_hit_ratio.unwrap_or(0.0) > 0.0,
+            "second cook on identical MerkleHash must record cache hit ratio > 0"
+        );
+        assert_eq!(receipt1.sop_output_merkle_hash, receipt2.sop_output_merkle_hash);
+
+        engine.rollback_last(&mut scene, &mut workspace).unwrap();
+        engine.rollback_last(&mut scene, &mut workspace).unwrap();
+        assert_eq!(scene, initial_scene);
+        assert!(workspace.sop_dags.is_empty());
+    }
+
+    #[test]
+    fn wrangle_compile_and_run_simplifies_via_egraph_validates_naga_and_emits_param_diff() {
+        let mut scene = IrScene::new("WrangleScene");
+        let initial = scene.clone();
+        let mut workspace = GlassBoxWorkspaceState::default();
+        let mut engine = GlassBoxTransactionEngine::new();
+
+        let intent = InsideOutBubbleIntent::WrangleCompileAndRun {
+            target_scene_node: None,
+            wrangle_name: "RippleHeight".into(),
+            domain: AttrDomain::Point,
+            source_code: r#"
+                float zero_term = @P.x * 0.0;
+                @P.y = (@P.y * $scale + $bias) + zero_term;
+                @moisture = clamp(@P.y * 0.25 + 0.5, 0.0, 1.0);
+            "#
+            .into(),
+            params: BTreeMap::from([("scale".into(), 1.5), ("bias".into(), 0.4)]),
+            previous_params: BTreeMap::from([("scale".into(), 1.0), ("bias".into(), 0.4)]),
+            time: 0.25,
+            seed: 9,
+            validate_wgsl_with_naga: true,
+            preview_geo: None,
+        };
+
+        let receipt = engine
+            .execute_intent(&mut scene, &mut workspace, &intent)
+            .unwrap();
+        assert_eq!(receipt.mcp_tool_name, "foreplay/wrangle_compile_and_run");
+        assert!(receipt.wrangle_validation.as_ref().is_some_and(|v| v.valid));
+        assert!(receipt.wrangle_wgsl.as_ref().is_some_and(|w| w.contains("cs_wrangle")));
+        assert!(receipt.wrangle_ir.as_ref().is_some_and(|ir| ir.egraph_unions > 0));
+        assert_eq!(receipt.wrangle_param_diff.len(), 1);
+        assert_eq!(receipt.wrangle_param_diff[0].key, "scale");
+        assert!((receipt.wrangle_param_diff[0].delta - 0.5).abs() < 1e-5);
+
+        // Invalid syntax must return clean error without mutating scene
+        let bad_intent = InsideOutBubbleIntent::WrangleCompileAndRun {
+            target_scene_node: None,
+            wrangle_name: "BrokenWrangle".into(),
+            domain: AttrDomain::Point,
+            source_code: "@P.y = ;;;".into(),
+            params: BTreeMap::new(),
+            previous_params: BTreeMap::new(),
+            time: 0.0,
+            seed: 0,
+            validate_wgsl_with_naga: true,
+            preview_geo: None,
+        };
+        assert!(matches!(
+            plan_inside_out_mcp_intent(&scene, &bad_intent),
+            Err(DiegeticDirectorError::InvalidParameter(_))
+        ));
+
+        engine.rollback_last(&mut scene, &mut workspace).unwrap();
+        assert_eq!(scene, initial);
+    }
+
+    #[test]
+    fn cop_graph_patch_fhda_tune_and_top_scheduler_invert_roundtrip() {
+        use foreplay_core::rock_forge::RockArchetype;
+
+        let mut scene = IrScene::new("CopFhdaScene");
+        let initial = scene.clone();
+        let mut workspace = GlassBoxWorkspaceState::default();
+        let mut engine = GlassBoxTransactionEngine::new();
+
+        // 1. CopGraphPatch
+        let cop_intent = InsideOutBubbleIntent::CopGraphPatch {
+            target_scene_node: None,
+            graph_name: "BasaltWetMask".into(),
+            width: 16,
+            height: 16,
+            initial_graph: None,
+            target_output_node: Some(CopPatchNodeRef::Added("blur".into())),
+            actions: vec![
+                CopPatchAction::AddNode {
+                    temp_key: "cells".into(),
+                    name: "PuddleCells".into(),
+                    kind: CopNodeKind::WorleyCell(WorleyCellConfig::default()),
+                },
+                CopPatchAction::AddNode {
+                    temp_key: "blur".into(),
+                    name: "SlopeSpread".into(),
+                    kind: CopNodeKind::SlopeBlur(SlopeBlurConfig::default()),
+                },
+                CopPatchAction::Connect {
+                    from: CopPatchNodeRef::Added("cells".into()),
+                    to: CopPatchNodeRef::Added("blur".into()),
+                    port: 0,
+                },
+                CopPatchAction::Connect {
+                    from: CopPatchNodeRef::Added("cells".into()),
+                    to: CopPatchNodeRef::Added("blur".into()),
+                    port: 1,
+                },
+            ],
+        };
+        let cop_rec = engine
+            .execute_intent(&mut scene, &mut workspace, &cop_intent)
+            .unwrap();
+        assert_eq!(cop_rec.mcp_tool_name, "foreplay/cop_graph_patch");
+        assert_eq!(cop_rec.cop_output_kind, Some(CopCableKind::Rgba));
+        assert!(cop_rec.cop_merkle_hash.is_some());
+
+        // 2. FhdaInstantiateOrTune + FhdaInvertFromTarget
+        let mut dag = SopDag::new();
+        let rock = dag.add_node(
+            "basalt_rock",
+            SopOp::RockForgeSop {
+                archetype: RockArchetype::ColumnarBasalt,
+                radius_m: 1.0,
+                height_m: 2.0,
+                subdivisions: 6,
+                seed: 17,
+                fractured: false,
+            },
+        );
+        dag.set_display_node(rock).unwrap();
+        let mut asset = FhdaAsset::new("BasaltBoulder", dag);
+        asset.params.push(FhdaParamDef {
+            key: "radius_m".into(),
+            label: "Radius".into(),
+            kind: FhdaParamType::Float,
+            default: FhdaParamValue::Float(1.0),
+            min: 0.5,
+            max: 5.0,
+            step: 0.5,
+            semantic_hint: "Boulder horizontal radius".into(),
+            target_node: rock,
+            target_field: "radius_m".into(),
+        });
+
+        let fhda_inst = InsideOutBubbleIntent::FhdaInstantiateOrTune {
+            target_scene_node: None,
+            mode: FhdaOperationMode::Instantiate,
+            asset: asset.clone(),
+            param_overrides: BTreeMap::from([("radius_m".into(), FhdaParamValue::Float(1.5))]),
+            world_position: Some([2.0, 0.0, -3.0]),
+        };
+        let inst_rec = engine
+            .execute_intent(&mut scene, &mut workspace, &fhda_inst)
+            .unwrap();
+        assert_eq!(inst_rec.mcp_tool_name, "foreplay/fhda_instantiate");
+        assert!(inst_rec.fhda_cooked_points.unwrap_or(0) > 0);
+
+        let inv_intent = InsideOutBubbleIntent::FhdaInvertFromTarget {
+            target_scene_node: Some(inst_rec.batch.blast_radius_node_ids[0]),
+            asset,
+            target_spec: InverseTargetSpec {
+                target_point_count: None,
+                target_prim_count: None,
+                target_bounds_size: Some([4.0, 2.0, 4.0]),
+                target_material_hint: Some("WetBasalt".into()),
+                wedge_param_key: "radius_m".into(),
+                candidate_values: vec![
+                    FhdaParamValue::Float(1.0),
+                    FhdaParamValue::Float(2.0),
+                    FhdaParamValue::Float(3.5),
+                ],
+            },
+            max_workers: 2,
+        };
+        let inv_rec = engine
+            .execute_intent(&mut scene, &mut workspace, &inv_intent)
+            .unwrap();
+        assert_eq!(inv_rec.mcp_tool_name, "foreplay/fhda_invert_from_target");
+        assert!(inv_rec.top_cook_stats.as_ref().is_some_and(|s| s.items_cooked >= 3));
+        assert_eq!(
+            inv_rec.inverted_best_param,
+            Some(("radius_m".into(), FhdaParamValue::Float(2.0)))
+        );
+
+        while engine.rollback_last(&mut scene, &mut workspace).unwrap().is_some() {}
+        assert_eq!(scene, initial);
+    }
+
+    #[test]
+    fn phystalk_and_langsplat_v2_resolve_downwind_pine_needles_and_rollback_world_field() {
+        let mut scene = IrScene::new("CausalWorldScene");
+        let initial_scene = scene.clone();
+        let mut workspace = GlassBoxWorkspaceState::default();
+        let initial_digest = workspace.world_field.digest_fnv1a();
+        let mut engine = GlassBoxTransactionEngine::new();
+
+        let intent = InsideOutBubbleIntent::PhysTalkCausalIntervention {
+            target_scene_node: None,
+            label: "IgniteDownwindPineNeedles".into(),
+            semantic_query: Some(SemanticSpatialQuery {
+                query_text: "dry pine needles downwind of campfire".into(),
+                downwind_of: Some([0.0, 0.0, 0.0]),
+                wind_dir_xz: [1.0, 0.2],
+                max_distance_m: 15.0,
+                top_k: 2,
+            }),
+            commands: vec![
+                PhysTalkCommand::PaintResponseCard {
+                    center: Vec3::new(6.0, 0.0, 2.0),
+                    radius_m: 2.0,
+                    card_id: ResponseCardId::DryPineNeedles.as_u16(),
+                    semantic_dict_id: ResponseCardId::DryPineNeedles.as_u16(),
+                },
+                PhysTalkCommand::IgniteStimulus {
+                    center: Vec3::new(6.0, 0.0, 2.0),
+                    radius_m: 2.0,
+                    temperature_c: 620.0,
+                    fuel_boost: 0.3,
+                },
+                PhysTalkCommand::InjectHeat {
+                    center: Vec3::new(6.0, 0.0, 2.0),
+                    radius_m: 2.0,
+                    delta_temp_c: 80.0,
+                    max_temp_c: 900.0,
+                },
+            ],
+            step_after_apply_s: Some(0.1),
+        };
+
+        let rec = engine
+            .execute_intent(&mut scene, &mut workspace, &intent)
+            .unwrap();
+        assert_eq!(rec.mcp_tool_name, "foreplay/phystalk_causal_intervention");
+        assert!(
+            !rec.resolved_causal_targets.is_empty(),
+            "LangSplat V2 must resolve downwind targets"
+        );
+        assert_eq!(
+            rec.resolved_causal_targets[0].card_id,
+            ResponseCardId::DryPineNeedles
+        );
+        assert_ne!(workspace.world_field.digest_fnv1a(), initial_digest);
+
+        engine.rollback_last(&mut scene, &mut workspace).unwrap();
+        assert_eq!(scene, initial_scene);
+        assert_eq!(workspace.world_field.digest_fnv1a(), initial_digest);
+    }
+
+    #[test]
+    fn process_trace_library_and_visual_critique_loop_commit_and_auto_rollback() {
+        let lib = ProcessTraceLibrary::with_curated_recipes();
+        assert!(lib.recipes.len() >= 5);
+        let sop_recipes = lib.retrieve_for_context(SpatialSelectionContext::ProceduralSopGraph);
+        assert!(
+            sop_recipes
+                .iter()
+                .any(|r| r.id == "VoronoiStrataBoulder")
+        );
+        assert!(!lib.search(None, "Clearcoat").is_empty());
+
+        let mut scene = IrScene::new("ProcessTraceScene");
+        let mut workspace = GlassBoxWorkspaceState::default();
+        let mut engine = GlassBoxTransactionEngine::new();
+        let receipts = lib
+            .execute_recipe("VoronoiStrataBoulder", &mut engine, &mut scene, &mut workspace)
+            .unwrap();
+        assert_eq!(receipts.len(), 2);
+
+        // VisualCritiqueLoop: test commit on passing score & spreadsheet
+        let mut critique_loop = VisualCritiqueLoop::new(0.85, 2);
+        let prop_intent = InsideOutBubbleIntent::TuneGameFeel {
+            label: "MossWetness".into(),
+            feel_knobs: vec![("moss_roughness".into(), 0.35)],
+        };
+        let batch_ok = plan_inside_out_mcp_intent(&scene, &prop_intent).unwrap();
+        critique_loop
+            .propose(
+                &mut scene,
+                batch_ok,
+                Some("VoronoiStrataBoulder".into()),
+                Some("point.moisture in [0.15, 1.0]".into()),
+            )
+            .unwrap();
+        let st1 = critique_loop
+            .submit_critique(&mut scene, "Needs slightly stronger clearcoat contrast", 0.72, true)
+            .unwrap()
+            .clone();
+        assert!(matches!(st1, VisualCritiqueLoopState::Critiquing { .. }));
+
+        // Second iteration exceeds threshold -> Committed
+        let batch_v2 = plan_inside_out_mcp_intent(&scene, &prop_intent).unwrap();
+        critique_loop
+            .propose(&mut scene, batch_v2, Some("VoronoiStrataBoulder".into()), None)
+            .unwrap();
+        let st2 = critique_loop
+            .submit_critique(&mut scene, "Matches WetShoreBoulderMoss reference", 0.91, true)
+            .unwrap()
+            .clone();
+        assert!(matches!(st2, VisualCritiqueLoopState::Committed { .. }));
+
+        // Exhausting budget auto-rolls back scene bit-exact!
+        let mut fail_loop = VisualCritiqueLoop::new(0.9, 1);
+        let before_fail = scene.clone();
+        let bad_feel = InsideOutBubbleIntent::TuneGameFeel {
+            label: "OverblownSpec".into(),
+            feel_knobs: vec![("spec_boost".into(), 99.0)],
+        };
+        let bad_batch = plan_inside_out_mcp_intent(&scene, &bad_feel).unwrap();
+        fail_loop
+            .propose(&mut scene, bad_batch, None, None)
+            .unwrap();
+        assert_ne!(scene, before_fail);
+        let st_fail = fail_loop
+            .submit_critique(&mut scene, "Specular blown out", 0.35, false)
+            .unwrap()
+            .clone();
+        assert!(matches!(st_fail, VisualCritiqueLoopState::RolledBack { .. }));
+        assert_eq!(scene, before_fail);
     }
 }

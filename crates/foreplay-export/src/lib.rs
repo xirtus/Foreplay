@@ -6,7 +6,10 @@
 pub mod aot_gdscript;
 pub mod archive;
 pub mod bundle;
+pub mod causal_compiler;
 pub mod impossible_port_transcoder;
+pub mod khr_gaussian_spz;
+pub mod pck_archive;
 pub mod range_streamer;
 pub mod sexpkg_zero;
 pub mod universal_package;
@@ -18,7 +21,33 @@ pub use bundle::{
     ExportConfig, ExportError, ExportOutput, ExportTarget, ProjectExporter,
     verify_self_contained_export_binary, verify_self_contained_export_bytes,
 };
+pub use causal_compiler::{
+    BeamSearchConfig, CausalCompilerError, CausalOfflineCompiler, CapturedScan,
+    CompiledCausalScene, DepthScanInput, FhdaInverseResult, FloraDnaRecovery, FntcV2BakeResult,
+    FntcV2Baker, HeightScanInput, InverseRecipeFamily, PolyCopFitConfig, PolyCopFitResult,
+    PolyCopMaterialFitter, ScanPointSample, ScanToFhdaCompiler, SpatialMaterialCluster,
+    TensorTrainBtfDistiller, TtDistillConfig, TtDistillResult, VompClusterConfig,
+    VompMaterialEstimate, VompPhysGsEstimator, decode_fntc_v2_blob, encode_fntc_v2_blob,
+    FNTC_V2_SSIM_GATE, MAX_FHDA_RECIPE_BYTES,
+};
 pub use impossible_port_transcoder::*;
+pub use khr_gaussian_spz::{
+    ExtFpCausalFieldPayload, GaussianSplatSource, ImportedGaussianGlb, KhrGaussianGlbExporter,
+    KhrGaussianGlbReceipt, KhrSpzError, NanoGsLodLevel, NanoGsPruneConfig, NanoGsPruneReceipt,
+    SpzPositionEncoding, SpzQuantConfig, SpzScaleEncoding, WorldFieldChunkSidecar,
+    build_nanogs_lod_hierarchy, compute_splat_significance, decode_spz, encode_spz,
+    prune_and_simplify_nanogs, EXT_FP_CAUSAL_FIELD_MAGIC, GLB_MAGIC, GLB_VERSION, SPZ_MAGIC,
+    SPZ_VERSION, TARGET_MAX_BYTES_PER_5M_SPLATS,
+};
+pub use pck_archive::{
+    detect_embedded_pck_trailer, hex_encode, md5_digest, normalize_pck_path, sha256_digest,
+    ConfigFileError, ConfigVariant, EmbeddedTrailerMagic, ExportPresetRecord, GodotConfigFile,
+    MountedPackSummary, PackOverlayVfs, PckArchive, PckError, PckFileEntry, PckFormatVersion,
+    PckHeader, PckPackOptions, PckPacker, VfsIntegrityReport, GDPC_MAGIC, PACK_DIR_ENCRYPTED,
+    PACK_FILE_ENCRYPTED, PACK_FILE_REMOVAL, PACK_FILE_SPARSE_DIR, PACK_REL_FILEBASE,
+    PACK_SPARSE_BUNDLE, PCK_EMBEDDED_TRAILER_MAGIC_GDPC, PCK_EMBEDDED_TRAILER_MAGIC_PACK,
+    PCK_EMBEDDED_TRAILER_SIZE, PCK_V2_HEADER_SIZE, PCK_V3_HEADER_SIZE,
+};
 pub use range_streamer::{
     BOOT_CRITICAL_MAX_BYTES, BrowserCacheBackend, BrowserStreamCache, ByteRangeSlice,
     CacheInsertOutcome, CacheResidentEntry, ChunkedRangeManifest, CoalescedRangeRequest,

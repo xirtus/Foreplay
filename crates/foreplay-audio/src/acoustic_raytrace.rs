@@ -6,6 +6,9 @@
 //! a zero-allocation real-time one-pole low-pass occlusion filter plus a pre-allocated circular
 //! early-reflection / reverb delay line.
 
+use crate::klank_canopy::CanopyAcousticFieldReport;
+use bevy_math::Vec3;
+use foreplay_core::causal_field::{WorldField, WorldFieldCell32};
 use std::f32::consts::TAU;
 
 /// Acoustic environment measurements sampled from scene geometry.
@@ -48,6 +51,47 @@ impl AcousticEnvironmentSample {
             early_reflection_delay_ms: 12.0,
         }
     }
+
+    /// Derive an [`AcousticEnvironmentSample`] directly from a ray-traced
+    /// [`CanopyAcousticFieldReport`] (`klank_canopy`).
+    #[must_use]
+    pub fn from_canopy_report(report: &CanopyAcousticFieldReport) -> Self {
+        let hf_atten = (1.0 - report.band_transmission[2]).clamp(0.0, 1.0);
+        let air_atten = (1.0 - report.air_hf_attenuation).clamp(0.0, 1.0);
+        let occlusion_factor = (hf_atten * 0.72 + air_atten * 0.28).clamp(0.0, 0.96);
+        Self {
+            direct_occluded: report.band_transmission[1] < 0.45,
+            occlusion_factor,
+            mean_free_path_m: report.mean_free_path_m.clamp(1.0, 120.0),
+            open_sky_ratio: report.open_sky_ratio.clamp(0.0, 1.0),
+            estimated_rt60_secs: report.estimated_rt60_secs.clamp(0.05, 6.0),
+            early_reflection_delay_ms: report.wet_cliff_delay_ms.clamp(2.0, 320.0),
+        }
+    }
+
+    /// Modulate an existing [`AcousticEnvironmentSample`] by a live [`WorldFieldCell32`]
+    /// (`moisture`, `temperature`, `carbonization`) for fog/air HF damping, wet-wall
+    /// reflectivity, and fire-cleared openness.
+    #[must_use]
+    pub fn modulated_by_causal_cell(self, cell: &WorldFieldCell32) -> Self {
+        let moist = cell.moisture().clamp(0.0, 1.0);
+        let temp = cell.temperature_c().clamp(-40.0, 1200.0);
+        let char_f = cell.carbonization().clamp(0.0, 1.0);
+        let fog_factor = (moist * (1.0 + ((-temp + 15.0) / 35.0).clamp(0.0, 0.8))).clamp(0.0, 1.5);
+        let extra_hf_occ = (fog_factor * 0.22 + char_f * 0.06).clamp(0.0, 0.45);
+        let occ = (self.occlusion_factor + (1.0 - self.occlusion_factor) * extra_hf_occ).clamp(0.0, 1.0);
+        let rt60_scale = (1.0 - 0.38 * moist + 0.14 * char_f).clamp(0.35, 1.35);
+        // Speed-of-sound temperature correction relative to 20 C (343 m/s)
+        let c_ratio = 343.0 / (331.3 + 0.606 * temp.clamp(-40.0, 80.0)).clamp(300.0, 390.0);
+        Self {
+            direct_occluded: self.direct_occluded,
+            occlusion_factor: occ,
+            mean_free_path_m: self.mean_free_path_m,
+            open_sky_ratio: self.open_sky_ratio,
+            estimated_rt60_secs: (self.estimated_rt60_secs * rt60_scale).clamp(0.05, 6.0),
+            early_reflection_delay_ms: (self.early_reflection_delay_ms * c_ratio).clamp(0.5, 320.0),
+        }
+    }
 }
 
 /// Real-time DSP filter parameters derived from an [`AcousticEnvironmentSample`].
@@ -68,9 +112,22 @@ impl AcousticFilterParams {
         sample_rate: f32,
         max_delay_samples: usize,
     ) -> Self {
+        Self::from_causal_environment(env, None, sample_rate, max_delay_samples)
+    }
+
+    /// Derive bounded, BIBO-stable filter and reverb parameters coupled to an optional
+    /// live [`WorldFieldCell32`] (`moisture`, `temperature_c`, `carbonization`).
+    #[must_use]
+    pub fn from_causal_environment(
+        env: &AcousticEnvironmentSample,
+        air_cell: Option<&WorldFieldCell32>,
+        sample_rate: f32,
+        max_delay_samples: usize,
+    ) -> Self {
+        let effective_env = air_cell.map_or(*env, |c| env.modulated_by_causal_cell(c));
         let sr = sample_rate.max(8_000.0);
-        let raw_occ = env.occlusion_factor.clamp(0.0, 1.0);
-        let eff_occ = if env.direct_occluded {
+        let raw_occ = effective_env.occlusion_factor.clamp(0.0, 1.0);
+        let eff_occ = if effective_env.direct_occluded {
             raw_occ.max(0.25)
         } else {
             raw_occ
@@ -82,15 +139,16 @@ impl AcousticFilterParams {
 
         let direct_gain = (1.0 - 0.65 * eff_occ).clamp(0.1, 1.0);
 
-        let enclosure = 1.0 - env.open_sky_ratio.clamp(0.0, 1.0);
+        let enclosure = 1.0 - effective_env.open_sky_ratio.clamp(0.0, 1.0);
         let wet_reverb_gain = (0.02 + 0.43 * enclosure).clamp(0.0, 0.5);
 
         let max_delay = max_delay_samples.max(1);
-        let raw_delay = ((env.early_reflection_delay_ms.max(0.5) * 0.001) * sr).round() as usize;
+        let raw_delay =
+            ((effective_env.early_reflection_delay_ms.max(0.5) * 0.001) * sr).round() as usize;
         let early_delay_samples = raw_delay.clamp(1, max_delay);
 
         let delay_secs = (early_delay_samples as f32) / sr;
-        let rt60 = env.estimated_rt60_secs.clamp(0.05, 6.0);
+        let rt60 = effective_env.estimated_rt60_secs.clamp(0.05, 6.0);
         let raw_decay = 10.0_f32.powf(-3.0 * delay_secs / rt60);
         let feedback_decay = (raw_decay * enclosure).clamp(0.0, 0.92);
 
@@ -180,6 +238,19 @@ impl AcousticRaytraceMixer {
         AcousticFilterParams::from_environment(env, self.sample_rate, max_delay)
     }
 
+    /// Compute DSP parameters for `env` modulated by a live [`WorldField`] cell at `listener_pos`.
+    #[must_use]
+    pub fn compute_causal_filter_params(
+        &self,
+        env: &AcousticEnvironmentSample,
+        field: &WorldField,
+        listener_pos: Vec3,
+    ) -> AcousticFilterParams {
+        let max_delay = self.delay_line.len().saturating_sub(1).max(1);
+        let cell = field.get_cell(field.world_to_cell(listener_pos));
+        AcousticFilterParams::from_causal_environment(env, cell, self.sample_rate, max_delay)
+    }
+
     /// Process a mono audio block in-place with zero heap allocations.
     ///
     /// Applies one-pole low-pass occlusion filtering to the direct path and mixes in
@@ -190,9 +261,47 @@ impl AcousticRaytraceMixer {
         env: &AcousticEnvironmentSample,
     ) -> AcousticFilterParams {
         let params = self.compute_filter_params(env);
+        let bypass_lp = !env.direct_occluded && env.occlusion_factor <= 1e-4;
+        self.process_with_params(samples, params, bypass_lp);
+        params
+    }
+
+    /// Process a mono audio block in-place coupled to a [`WorldField`] air/fog cell at
+    /// `listener_pos` with zero heap allocations.
+    pub fn process_block_with_causal_field(
+        &mut self,
+        samples: &mut [f32],
+        env: &AcousticEnvironmentSample,
+        field: &WorldField,
+        listener_pos: Vec3,
+    ) -> AcousticFilterParams {
+        let cell = field.get_cell(field.world_to_cell(listener_pos));
+        let eff_env = cell.map_or(*env, |c| env.modulated_by_causal_cell(c));
+        let params = self.compute_filter_params(&eff_env);
+        let bypass_lp = !eff_env.direct_occluded && eff_env.occlusion_factor <= 1e-4;
+        self.process_with_params(samples, params, bypass_lp);
+        params
+    }
+
+    /// Process a mono audio block in-place using a ray-traced [`CanopyAcousticFieldReport`].
+    pub fn process_canopy_block_in_place(
+        &mut self,
+        samples: &mut [f32],
+        report: &CanopyAcousticFieldReport,
+    ) -> AcousticFilterParams {
+        let env = AcousticEnvironmentSample::from_canopy_report(report);
+        self.process_block_in_place(samples, &env)
+    }
+
+    fn process_with_params(
+        &mut self,
+        samples: &mut [f32],
+        params: AcousticFilterParams,
+        bypass_lp: bool,
+    ) {
         self.last_params = params;
 
-        let lp_alpha = if !env.direct_occluded && env.occlusion_factor <= 1e-4 {
+        let lp_alpha = if bypass_lp {
             1.0
         } else {
             (1.0 - (-TAU * params.lowpass_cutoff_hz / self.sample_rate).exp()).clamp(0.0001, 1.0)
@@ -205,7 +314,7 @@ impl AcousticRaytraceMixer {
         let feedback = params.feedback_decay;
 
         for sample in samples.iter_mut() {
-            let dry_in = *sample;
+            let dry_in = if sample.is_finite() { *sample } else { 0.0 };
 
             // One-pole low-pass occlusion filter on the direct signal path
             self.lp_state += lp_alpha * (dry_in - self.lp_state);
@@ -223,8 +332,6 @@ impl AcousticRaytraceMixer {
 
             *sample = direct + delayed * wet_gain;
         }
-
-        params
     }
 }
 
@@ -325,5 +432,85 @@ mod tests {
         mixer.process_block_in_place(&mut tail, &room);
         assert!(tail.iter().all(|s| s.is_finite()));
         assert!(rms(&tail[2048..]) < rms(&tail[..2048]));
+    }
+
+    #[test]
+    fn causal_world_field_fog_and_canopy_report_modulate_raytrace_mixer() {
+        use foreplay_core::causal_field::{FieldCellCoord, PhysTalkCommand, ResponseCardId};
+
+        let sample_rate = 48_000.0;
+        let mut mixer = AcousticRaytraceMixer::new(sample_rate);
+        let initial_ptr = mixer.delay_line.as_ptr();
+
+        let mut field = WorldField::new(1.0);
+        let listener_pos = Vec3::new(0.5, 0.5, 0.5);
+        let mut dry_cell = WorldFieldCell32::with_card(ResponseCardId::DryPineNeedles, 24.0);
+        dry_cell.set_moisture(0.05);
+        field.set_cell(FieldCellCoord { x: 0, y: 0, z: 0 }, dry_cell);
+
+        let base_env = AcousticEnvironmentSample {
+            direct_occluded: false,
+            occlusion_factor: 0.1,
+            mean_free_path_m: 14.0,
+            open_sky_ratio: 0.35,
+            estimated_rt60_secs: 0.65,
+            early_reflection_delay_ms: 18.0,
+        };
+
+        let mut dry_6k = generate_sine(6_000.0, sample_rate, 1024);
+        let dry_params =
+            mixer.process_block_with_causal_field(&mut dry_6k, &base_env, &field, listener_pos);
+        let dry_rms = rms(&dry_6k[256..]);
+
+        // Inject cold mist/moisture via PhysTalkCommand::InjectMoisture
+        field.apply_command(&PhysTalkCommand::InjectMoisture {
+            center: listener_pos,
+            radius_m: 3.0,
+            delta_moisture: 0.90,
+            delta_water_depth_m: 0.0,
+        });
+        field.apply_command(&PhysTalkCommand::InjectHeat {
+            center: listener_pos,
+            radius_m: 3.0,
+            delta_temp_c: -22.0,
+            max_temp_c: 5.0,
+        });
+
+        mixer.reset();
+        let mut foggy_6k = generate_sine(6_000.0, sample_rate, 1024);
+        let fog_params =
+            mixer.process_block_with_causal_field(&mut foggy_6k, &base_env, &field, listener_pos);
+        let fog_rms = rms(&foggy_6k[256..]);
+
+        assert!(
+            fog_params.lowpass_cutoff_hz < dry_params.lowpass_cutoff_hz,
+            "cold humid fog must lower HF cutoff: dry={}, fog={}",
+            dry_params.lowpass_cutoff_hz,
+            fog_params.lowpass_cutoff_hz
+        );
+        assert!(
+            fog_params.feedback_decay < dry_params.feedback_decay,
+            "humid fog must damp reverb decay: dry={}, fog={}",
+            dry_params.feedback_decay,
+            fog_params.feedback_decay
+        );
+        assert!(fog_rms < dry_rms);
+        assert!(foggy_6k.iter().all(|s| s.is_finite()));
+        assert_eq!(mixer.delay_line.as_ptr(), initial_ptr);
+
+        // Bridge CanopyAcousticFieldReport into AcousticRaytraceMixer
+        let report = CanopyAcousticFieldReport {
+            band_transmission: [0.85, 0.42, 0.18],
+            open_sky_ratio: 0.2,
+            estimated_rt60_secs: 0.52,
+            wet_cliff_delay_ms: 24.0,
+            air_hf_attenuation: 0.65,
+            mean_free_path_m: 11.0,
+            ..CanopyAcousticFieldReport::default()
+        };
+        let mut block = generate_sine(1_200.0, sample_rate, 512);
+        let canopy_params = mixer.process_canopy_block_in_place(&mut block, &report);
+        assert!(canopy_params.lowpass_cutoff_hz < 8_000.0);
+        assert!(block.iter().all(|s| s.is_finite()));
     }
 }

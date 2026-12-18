@@ -256,6 +256,7 @@ pub fn compile_threejs_bundle(app: &ForeplayEditorApp) -> Result<ThreeJsProjectB
         include_feel_dev_hud: app.threejs_state.devhud_overlay,
         include_atlas_json: app.threejs_state.atlas_manifest,
         tone_mapping: ThreeToneMapping::AgX,
+        ..Default::default()
     };
     compile_ir_to_threejs_project(
         &app.session.tree.active_scene,

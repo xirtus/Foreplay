@@ -4,7 +4,12 @@
 
 pub mod adversarial;
 pub mod fluid_reference_verifier;
+pub mod godot_plus_suites;
+pub mod megawave_suites;
 pub mod parser_fuzzers;
+pub mod persona_moonshot_suites;
+pub mod persona_suites;
+pub mod rays_house_gate;
 pub mod scene_tree_fuzzer;
 pub mod scorecard;
 pub mod subsystem_fuzzers;
@@ -25,12 +30,26 @@ pub mod wave16_suites;
 pub mod wave17_20_ue_suites;
 pub mod wave21_25_moonshot_suites;
 pub mod wave26_convergence_suites;
+pub mod wave27_hyper_advanced_suites;
+pub mod wave28_cloth_fluid_suites;
+pub mod wave29_arbor_flora_suites;
 pub mod zero_alloc_gate;
 
 pub use adversarial::run_all_adversarial_suites;
 pub use fluid_reference_verifier::{
     CpuFluidReferenceStepper, numerical_sphere_cap_volume,
     verify_fluid_cpu_reference_crosscheck_suite,
+};
+pub use godot_plus_suites::{
+    check_cyclic_dependency_graph_rejection, check_degenerate_triangles_resilience,
+    check_nan_inf_velocities_resilience, check_overlapping_fog_and_decals_stress,
+    check_pck_bitflip_tamper_fuzz, check_random_gdshader_fuzz,
+    check_tween_and_curve3d_monotonicity, run_all_godot_plus_suites,
+    verify_godot_plus_csg_nav_crowd_rapier_pipeline,
+    verify_godot_plus_multiplayer_audio_xr_pipeline,
+    verify_godot_plus_noise_curve_lightmap_gdshader_hdr_pipeline,
+    verify_godot_plus_resource_dag_mod_vfs_pck_config_pipeline,
+    verify_godot_plus_wave2_proptest_corpus_suites,
 };
 pub use subsystem_fuzzers::{
     verify_animation_state_machine_fuzzer_suite, verify_navigation_and_autotile_fuzzer_suite,
@@ -171,7 +190,59 @@ pub use wave21_25_moonshot_suites::{
     verify_symbolic_kan_64b_n64_tmem_4kib_and_koopman_o1_time_suite,
     verify_v2_visbuf_3dgs_radix_sort_and_foreplaysr_ycocg_bounds_suite,
 };
+pub use wave27_hyper_advanced_suites::{
+    run_wave27_hyper_advanced_suites,
+    verify_exploration_radial_menu_codex_vn_and_music_hysteresis_suite,
+    verify_multiplayer_guild_bank_conservation_and_wave_budget_suite,
+    verify_npc_society_theft_reputation_and_companion_pack_suite,
+    verify_progression_skill_dag_respec_and_ability_costs_suite,
+    verify_security_acl_and_lockpick_alarm_suite,
+    verify_unified_advanced_sim_world_determinism_and_license_gate_suite,
+    verify_world_env_calendar_weather_region_suite,
+    verify_world_interaction_corpse_conservation_and_mount_carry_suite,
+};
+pub use wave28_cloth_fluid_suites::{
+    run_wave28_cloth_fluid_suites,
+    verify_bspline_cloth_c1_compression_and_drape_suite,
+    verify_fabric_optics_uv_tsl_and_license_suite,
+    verify_garment_graph_coloring_cut_and_layering_suite,
+    verify_morton_vellum_multiphysics_and_surface_field_suite,
+    verify_neural_deform_fp16_fixed64_dat_and_sdf_suite,
+    verify_wave28_ir_catalog_and_efficiency_gates_suite,
+};
+pub use wave29_arbor_flora_suites::{
+    audit_wave29_mpl_gpl_lgpl_license_boundary,
+    run_wave29_arbor_flora_suites,
+    verify_wave29_arbor_biological_topological_invariants_suite,
+    verify_wave29_arbor_ecosystem_physics_audio_lease_suite,
+    verify_wave29_arbor_hardware_vram_zero_stall_budget_suite,
+    verify_wave29_arbor_visual_flip_and_license_gate_suite,
+};
+pub use megawave_suites::{
+    audit_megawave_license_stub_and_syscall_hygiene, run_megawave_suites,
+    verify_megawave_causal_audio_sim_net_splats_suite, verify_megawave_continuum_suite,
+    verify_megawave_geodetail_sop_csg_suite, verify_megawave_license_and_hygiene_suite,
+    verify_megawave_sparse_sdf_and_rock_forge_suite,
+    verify_megawave_spz_fhda_micro64k_glassbox_suite,
+    verify_megawave_terrain3d_polycop_wavelet_suite,
+    verify_megawave_tessera_fntcv2_ttbtf_bobbin_suite,
+    verify_megawave_wrangle_egraph_naga_autodiff_suite,
+};
 pub use scorecard::{ForeplayScorecard, ScorecardMetric};
+pub use persona_moonshot_suites::{
+    PersonaMoonshotReport, run_persona_moonshot_pipelines_verification,
+    verify_persona_moonshot_pipelines_suite,
+};
+pub use persona_suites::{
+    PersonaEndToEndReport, PersonaVerificationReport, verify_persona_100_hero_eval_budget,
+    verify_persona_end_to_end_pipeline,
+};
+pub use rays_house_gate::{
+    EarnYourKeepAbRow, LightSamplingVarianceAbReceipt, LinearHdrParityReceipt,
+    PreTonemapParityReport, RaysHouseCompetitiveGateReport, RaysHouseCompetitiveScorecard,
+    verify_pre_tonemap_linear_hdr_parity_gate, verify_rays_house_proptest_invariants,
+    verify_rays_house_supremacy_gate,
+};
 pub use zero_alloc_gate::{HotPathBudgetGate, HotPathGateReport};
 
 /// Summary receipt produced by an adversarial verification run.

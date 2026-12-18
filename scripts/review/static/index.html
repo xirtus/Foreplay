@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Foreplay · Project Review</title>
+  <link rel="stylesheet" href="/static/review.css">
+  <script type="module" src="/static/review.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="shell">
+    <aside class="sidebar">
+      <a href="#overview" class="brand" aria-label="Foreplay overview">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span><strong>Foreplay</strong><small>PROJECT REVIEW</small></span>
+      </a>
+      <nav id="navigation" aria-label="Review sections"></nav>
+      <div class="sidebar-footer">
+        <span class="signal" id="signal" data-state="loading"><i></i><b>Connecting</b></span>
+        <small id="last-scan">Reading the checkout</small>
+        <small id="branch"></small>
+      </div>
+    </aside>
+    <div class="workspace">
+      <header class="topbar">
+        <div id="breadcrumb" class="breadcrumb"><span>Workspace</span><strong>Overview</strong></div>
+        <form id="search-form" role="search">
+          <span id="search-icon"></span>
+          <input id="search" type="search" placeholder="Search the project…" aria-label="Search the project" autocomplete="off" maxlength="450">
+          <kbd aria-hidden="true">/</kbd>
+        </form>
+        <button id="refresh" class="refresh" type="button" aria-label="Check for updates"></button>
+      </header>
+      <main id="main" tabindex="-1"><div class="loading">Reading the project index…</div></main>
+    </div>
+  </div>
+  <dialog id="detail" aria-labelledby="detail-title">
+    <div class="detail-shell">
+      <div class="detail-top">
+        <div><div id="detail-meta" class="eyebrow"></div><h2 id="detail-title"></h2></div>
+        <form method="dialog"><button class="icon-button close-dialog" id="close-dialog" aria-label="Close preview"></button></form>
+      </div>
+      <div id="detail-body"></div>
+    </div>
+  </dialog>
+  <div id="notice" class="sr-only" aria-live="polite"></div>
+</body>
+</html>

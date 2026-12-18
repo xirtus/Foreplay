@@ -4,6 +4,9 @@
 
 Auto-loaded context for Gemini (Carbon / Hydrogen), Claude, and Codex threads working in `/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine` (moved there on 2026-12-15; it is no longer in `sexlife/Foreplay`).
 
+For a new Rust game, start with [the Foreplay game starter guide](docs/FOREPLAY_GAME_STARTER.md).
+Choose a verified template that fits the game and reuse its Foreplay systems.
+
 ## 1. Ground Rules
 - **Standalone app-suite repo:** fp-engine is part of the OS's app suite (`sexlife`), running natively on **Linux (Wayland/X11/Steam Deck), macOS, Windows, WebGPU**, AND **the OS's userspace** (`Silk` shell + the OS's `egui` backend) via `foreplay-platform`. Never put raw POSIX/Linux syscalls outside `foreplay-platform`.
 - **Single Source of Truth:** All four frontends (Editor `egui_dock` UI, Rust/TS/GDScript code, Visual Graph, MCP Agent API) read and write `foreplay-ir`. Never bypass `EditorCommand` when mutating scenes from `foreplay-editor`.

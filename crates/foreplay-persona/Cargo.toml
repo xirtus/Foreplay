@@ -1,0 +1,22 @@
+[package]
+name = "foreplay-persona"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Persona: lean, ECS-native MetaHuman + Humanoit replacement with DNA Gen2 v5, 808-PSD RigLogic, MHR body, strand hair/cards, 2B/vertex skin optics, 2D-to-3D garments, and REA ingestion"
+
+[dependencies]
+foreplay-core = { path = "../foreplay-core" }
+bevy_ecs = { workspace = true }
+bevy_math = { workspace = true }
+bytemuck = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+
+[lints]
+workspace = true

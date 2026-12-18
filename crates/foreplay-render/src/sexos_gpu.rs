@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! SexOS Single-Address-Space (SASOS) Native GPU & Capability Supremacy Layer for Foreplay.
 //!
 //! Brings SexOS's non-POSIX Rust GPU infrastructure (`crates/sex-satin`, `crates/sex-bobbin`,
@@ -24,10 +25,16 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
-use bevy_math::{Mat4, Vec3};
+use bevy_math::{Mat3, Mat4, Vec3};
 use foreplay_platform::{DoorbellSubmitReceipt, HostTarget, SatinDoorbellTransport};
 
+use crate::arbor_nanite_gpu::{
+    eval_software_omm_cpu, transform_ray_to_tet_rest, CanopyGaussianSplat48, SoftwareOmm64,
+    TetCageDeformed, TetCageRestBind,
+};
+use crate::gen2_moonshots::{HoloPrismFace64, UnifiedHoloBrick64};
 use crate::gpu_pathtracer::{GpuBvhNode, GpuPathTriangle};
+use crate::rays_house::{INSTANCE_FLAG_LEANS, INSTANCE_FLAG_MOVING_CASTER, INSTANCE_FLAG_NONE};
 
 // ============================================================================
 // 1. Compressed 8-Wide BVH (Ylitie et al. 2017 — exact 80-byte node layout)
@@ -147,6 +154,213 @@ pub struct Cwbvh8Node {
 
 const _: () = assert!(std::mem::size_of::<Cwbvh8Node>() == 80);
 
+/// 2-bit heterogeneous leaf tag packed into `Cwbvh8Node::meta[s]` for `Unified-BVH8`.
+///
+/// Encoding in `Cwbvh8Node::meta[s]` when slot `s` is a leaf (`(imask >> s) & 1 == 0`, `meta[s] != 0`):
+/// - Bit 7 == `0`: standard `00 = DgfTriangleOmm` leaf (`meta = (count << 5) | tri_offset`, `count in 1..=3`).
+/// - Bit 7 == `1`: heterogeneous leaf (`meta = 0x80 | ((tag as u8) << 5) | (hetero_offset & 0x1f)`):
+///   - `0b00`: `DgfTriangleOmm`
+///   - `0b01`: `GaussianSplat48` (`CanopyGaussianSplat48`)
+///   - `0b10`: `HoloPrismBrick` (`HoloPrismFace64` / `UnifiedHoloBrick64`)
+///   - `0b11`: `TetRestPoseFInv` (`TetCageRestBind` + `TetCageDeformed` analytic $F^{-1}$)
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum UnifiedLeafTag {
+    #[default]
+    DgfTriangleOmm = 0b00,
+    GaussianSplat48 = 0b01,
+    HoloPrismBrick = 0b10,
+    TetRestPoseFInv = 0b11,
+}
+
+impl UnifiedLeafTag {
+    #[inline]
+    #[must_use]
+    pub const fn from_bits(bits: u8) -> Self {
+        match bits & 0b11 {
+            0b00 => Self::DgfTriangleOmm,
+            0b01 => Self::GaussianSplat48,
+            0b10 => Self::HoloPrismBrick,
+            _ => Self::TetRestPoseFInv,
+        }
+    }
+
+    /// Decode the 2-bit leaf tag from a `Cwbvh8Node::meta[s]` byte.
+    #[inline]
+    #[must_use]
+    pub const fn from_meta_byte(meta: u8) -> Self {
+        if (meta & 0x80) == 0 {
+            Self::DgfTriangleOmm
+        } else {
+            Self::from_bits((meta >> 5) & 0b11)
+        }
+    }
+
+    /// Encode a heterogeneous leaf `meta[s]` byte (`bit 7 = 1`, `bits 6..5 = 2-bit tag`, `bits 4..0 = local_offset`).
+    #[inline]
+    #[must_use]
+    pub const fn encode_hetero_meta(self, local_offset: u8) -> u8 {
+        0x80 | (((self as u8) & 0b11) << 5) | (local_offset & 0x1f)
+    }
+
+    /// `true` if `meta[s]` carries the heterogeneous leaf bit (`bit 7 == 1`).
+    #[inline]
+    #[must_use]
+    pub const fn is_hetero_meta(meta: u8) -> bool {
+        (meta & 0x80) != 0
+    }
+}
+
+impl Cwbvh8Node {
+    /// Decode the 2-bit [`UnifiedLeafTag`] for child slot `s`, returning `None` if empty or inner.
+    #[inline]
+    #[must_use]
+    pub const fn leaf_tag(&self, slot: usize) -> Option<UnifiedLeafTag> {
+        if slot >= 8 || ((self.imask >> slot) & 1) != 0 || self.meta[slot] == 0 {
+            return None;
+        }
+        Some(UnifiedLeafTag::from_meta_byte(self.meta[slot]))
+    }
+}
+
+/// Implicit prism or 64-byte SDF brick stored inside `Unified-BVH8` leaves (`tag = 0b10`).
+#[derive(Clone, Copy, Debug)]
+pub enum UnifiedHoloPrimitive {
+    Prism {
+        face: HoloPrismFace64,
+        bounds: Aabb3,
+    },
+    Brick {
+        brick: UnifiedHoloBrick64,
+        origin: Vec3,
+    },
+}
+
+impl UnifiedHoloPrimitive {
+    #[must_use]
+    pub fn aabb(&self) -> Aabb3 {
+        match *self {
+            Self::Prism { bounds, .. } => bounds,
+            Self::Brick { brick, origin } => {
+                let sz = brick.brick_size_m().max(1e-4);
+                Aabb3 {
+                    min: origin,
+                    max: origin + Vec3::splat(sz),
+                }
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn intersect_ray(&self, origin: Vec3, dir: Vec3, max_t: f32) -> Option<f32> {
+        match *self {
+            Self::Prism { face, .. } => {
+                let hit = face.intersect_ray_nyquist(origin, dir, 0.01, 0)?;
+                if hit.distance > 1e-5 && hit.distance < max_t {
+                    Some(hit.distance)
+                } else {
+                    None
+                }
+            }
+            Self::Brick {
+                brick,
+                origin: brick_origin,
+            } => {
+                let hit = brick.sphere_trace_brick(origin - brick_origin, dir)?;
+                if hit.distance > 1e-5 && hit.distance < max_t {
+                    Some(hit.distance)
+                } else {
+                    None
+                }
+            }
+        }
+    }
+}
+
+/// Analytic $F^{-1}$ tetrahedral deformation cage stored inside `Unified-BVH8` leaves (`tag = 0b11`).
+#[derive(Clone, Debug)]
+pub struct UnifiedTetRestPrimitive {
+    pub rest: TetCageRestBind,
+    pub deformed: TetCageDeformed,
+    pub rest_tris: Vec<GpuPathTriangle>,
+}
+
+impl UnifiedTetRestPrimitive {
+    #[must_use]
+    pub fn deformed_aabb(&self) -> Aabb3 {
+        let mut out = Aabb3::EMPTY;
+        for v in self.deformed.v {
+            out = out.grow_point(Vec3::new(v[0], v[1], v[2]));
+        }
+        out
+    }
+
+    #[must_use]
+    pub fn intersect_ray(&self, origin: Vec3, dir: Vec3, max_t: f32) -> Option<(f32, usize, [f32; 3])> {
+        let (rest_o, rest_d) = transform_ray_to_tet_rest(origin, dir, &self.rest, &self.deformed)?;
+        let mut best_t = max_t;
+        let mut best_hit = None;
+        for (idx, tri) in self.rest_tris.iter().enumerate() {
+            if let Some((t, bary)) = intersect_triangle_mt_bary(rest_o, rest_d, tri, best_t) {
+                best_t = t;
+                best_hit = Some((t, idx, bary));
+            }
+        }
+        best_hit
+    }
+}
+
+/// Heterogeneous primitive input for [`Cwbvh8::build_heterogeneous`].
+#[derive(Clone, Debug)]
+pub enum UnifiedPrimitive {
+    DgfTriangle {
+        tri: GpuPathTriangle,
+        omm: SoftwareOmm64,
+    },
+    GaussianSplat(CanopyGaussianSplat48),
+    Holo(UnifiedHoloPrimitive),
+    TetRestCage(UnifiedTetRestPrimitive),
+}
+
+impl UnifiedPrimitive {
+    #[inline]
+    #[must_use]
+    pub fn tag(&self) -> UnifiedLeafTag {
+        match self {
+            Self::DgfTriangle { .. } => UnifiedLeafTag::DgfTriangleOmm,
+            Self::GaussianSplat(_) => UnifiedLeafTag::GaussianSplat48,
+            Self::Holo(_) => UnifiedLeafTag::HoloPrismBrick,
+            Self::TetRestCage(_) => UnifiedLeafTag::TetRestPoseFInv,
+        }
+    }
+
+    #[must_use]
+    pub fn aabb(&self) -> Aabb3 {
+        match self {
+            Self::DgfTriangle { tri, .. } => path_tri_aabb(tri),
+            Self::GaussianSplat(splat) => splat_3sigma_aabb(splat),
+            Self::Holo(holo) => holo.aabb(),
+            Self::TetRestCage(tet) => tet.deformed_aabb(),
+        }
+    }
+}
+
+/// Index into the typed payload array for a heterogeneous leaf slot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UnifiedHeteroRef {
+    pub tag: UnifiedLeafTag,
+    pub payload_index: u32,
+}
+
+/// Result of traversing a heterogeneous `Unified-BVH8`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UnifiedCwbvhHit {
+    pub t: f32,
+    pub tag: UnifiedLeafTag,
+    pub prim_index: usize,
+    pub bary: [f32; 3],
+}
+
 /// Build statistics comparing `Cwbvh8` against Foreplay's binary `GpuBvhNode`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Cwbvh8Stats {
@@ -180,6 +394,18 @@ pub struct CwbvhRefitReceipt {
 pub struct Cwbvh8 {
     pub nodes: Vec<Cwbvh8Node>,
     pub tris: Vec<GpuPathTriangle>,
+    /// Per-triangle 64-micro-triangle `SoftwareOmm64` bitmasks aligned 1:1 with `tris` (empty if all opaque).
+    pub omm_masks: Vec<SoftwareOmm64>,
+    /// Heterogeneous `01 = GaussianSplat48` leaf payloads.
+    pub splats: Vec<CanopyGaussianSplat48>,
+    /// Heterogeneous `10 = HoloPrism/HoloBrick` leaf payloads.
+    pub holo_primitives: Vec<UnifiedHoloPrimitive>,
+    /// Heterogeneous `11 = TetRestPoseFInv` leaf payloads.
+    pub tet_cages: Vec<UnifiedTetRestPrimitive>,
+    /// Per-node base index into `hetero_refs` (empty for pure-triangle `00` BVHs).
+    pub hetero_node_bases: Vec<u32>,
+    /// Leaf slot references for heterogeneous nodes (`01`/`10`/`11`).
+    pub hetero_refs: Vec<UnifiedHeteroRef>,
     pub bounds: Aabb3,
     pub stats: Cwbvh8Stats,
 }
@@ -200,6 +426,74 @@ fn path_tri_aabb(t: &GpuPathTriangle) -> Aabb3 {
         .grow_point(Vec3::new(t.p2[0], t.p2[1], t.p2[2]))
 }
 
+/// Tight 3-sigma world/local AABB enclosing an oriented anisotropic [`CanopyGaussianSplat48`].
+#[inline]
+fn splat_3sigma_aabb(splat: &CanopyGaussianSplat48) -> Aabb3 {
+    let center = splat.center();
+    let quat = splat.quat();
+    let (scale, _) = splat.scale_and_density();
+    let r = scale * 3.0;
+    let rot = Mat3::from_quat(quat);
+    let abs_ext = Vec3::new(
+        rot.x_axis.x.abs() * r.x + rot.y_axis.x.abs() * r.y + rot.z_axis.x.abs() * r.z,
+        rot.x_axis.y.abs() * r.x + rot.y_axis.y.abs() * r.y + rot.z_axis.y.abs() * r.z,
+        rot.x_axis.z.abs() * r.x + rot.y_axis.z.abs() * r.y + rot.z_axis.z.abs() * r.z,
+    );
+    Aabb3 {
+        min: center - abs_ext,
+        max: center + abs_ext,
+    }
+}
+
+/// Ray-ellipsoid intersection against a 3-sigma [`CanopyGaussianSplat48`] envelope with density cutoff.
+#[inline]
+fn intersect_gaussian_splat48(
+    origin: Vec3,
+    dir: Vec3,
+    splat: &CanopyGaussianSplat48,
+    max_t: f32,
+) -> Option<f32> {
+    let center = splat.center();
+    let inv_q = splat.quat().conjugate();
+    let (scale, density) = splat.scale_and_density();
+    if density <= 1e-3 {
+        return None;
+    }
+    let inv_scale = Vec3::new(1.0 / scale.x.max(1e-4), 1.0 / scale.y.max(1e-4), 1.0 / scale.z.max(1e-4));
+    let ro_local = (inv_q * (origin - center)) * inv_scale;
+    let rd_local = (inv_q * dir) * inv_scale;
+    let a = rd_local.length_squared();
+    if a <= 1e-12 {
+        return None;
+    }
+    let b = ro_local.dot(rd_local);
+    let t_closest = (-b / a).max(0.0);
+    let closest_p = ro_local + rd_local * t_closest;
+    let d2 = closest_p.length_squared();
+    // Accept when peak Gaussian opacity exp(-0.5 * d2) * density exceeds 0.05 (d2 <= 9.0)
+    let eff_alpha = density * (-0.5 * d2).exp();
+    if d2 > 9.0 || eff_alpha < 0.05 {
+        return None;
+    }
+    let radius_sq = (2.0 * (density / 0.05).ln()).clamp(0.25, 9.0);
+    let disc = b * b - a * (ro_local.length_squared() - radius_sq);
+    let t_hit = if disc >= 0.0 {
+        let t_enter = (-b - disc.sqrt()) / a;
+        if t_enter > 1e-5 {
+            t_enter
+        } else {
+            t_closest
+        }
+    } else {
+        t_closest
+    };
+    if t_hit > 1e-5 && t_hit < max_t {
+        Some(t_hit)
+    } else {
+        None
+    }
+}
+
 #[inline]
 fn quantize_exponent(extent: f32) -> (u8, f32) {
     if extent <= 1e-12 || !extent.is_finite() {
@@ -218,6 +512,13 @@ impl Cwbvh8 {
     /// Build an 80-byte-per-node `Cwbvh8` from Foreplay `GpuPathTriangle` geometry.
     #[must_use]
     pub fn build(triangles: &[GpuPathTriangle]) -> Self {
+        Self::build_with_omm(triangles, &[])
+    }
+
+    /// Build an 80-byte-per-node `Cwbvh8` with per-triangle [`SoftwareOmm64`] opacity micromaps
+    /// reordered in lockstep with `self.tris`.
+    #[must_use]
+    pub fn build_with_omm(triangles: &[GpuPathTriangle], omm_masks: &[SoftwareOmm64]) -> Self {
         if triangles.is_empty() {
             return Self::default();
         }
@@ -239,6 +540,11 @@ impl Cwbvh8 {
 
         let mut out_nodes = Vec::new();
         let mut out_tris = Vec::with_capacity(triangles.len());
+        let mut out_omm = if omm_masks.is_empty() {
+            Vec::new()
+        } else {
+            Vec::with_capacity(triangles.len())
+        };
         let mut max_depth = 0usize;
 
         out_nodes.push(Cwbvh8Node::default());
@@ -249,8 +555,10 @@ impl Cwbvh8 {
             &bvh2_nodes,
             &prim_indices,
             triangles,
+            omm_masks,
             &mut out_nodes,
             &mut out_tris,
+            &mut out_omm,
             &mut max_depth,
         );
 
@@ -274,13 +582,146 @@ impl Cwbvh8 {
             },
             nodes: out_nodes,
             tris: out_tris,
+            omm_masks: out_omm,
+            splats: Vec::new(),
+            holo_primitives: Vec::new(),
+            tet_cages: Vec::new(),
+            hetero_node_bases: Vec::new(),
+            hetero_refs: Vec::new(),
             bounds: root_bounds,
         }
     }
 
-    /// CPU reference traversal verifying quantization & topology parity with GPU kernels.
+    /// Build a heterogeneous `Unified-BVH8` storing `00=DgfTriangleOmm`, `01=GaussianSplat48`,
+    /// `10=HoloPrismBrick`, and `11=TetRestPoseFInv` in exact 80-byte [`Cwbvh8Node`]s.
+    #[must_use]
+    pub fn build_heterogeneous(primitives: &[UnifiedPrimitive]) -> Self {
+        if primitives.is_empty() {
+            return Self::default();
+        }
+        let all_tris = primitives
+            .iter()
+            .all(|p| matches!(p, UnifiedPrimitive::DgfTriangle { .. }));
+        if all_tris {
+            let mut tris = Vec::with_capacity(primitives.len());
+            let mut omms = Vec::with_capacity(primitives.len());
+            let mut has_non_opaque = false;
+            for p in primitives {
+                if let UnifiedPrimitive::DgfTriangle { tri, omm } = p {
+                    if *omm != SoftwareOmm64::all_opaque() {
+                        has_non_opaque = true;
+                    }
+                    tris.push(*tri);
+                    omms.push(*omm);
+                }
+            }
+            return if has_non_opaque {
+                Self::build_with_omm(&tris, &omms)
+            } else {
+                Self::build(&tris)
+            };
+        }
+
+        let mut prim_indices: Vec<usize> = (0..primitives.len()).collect();
+        let prim_aabbs: Vec<Aabb3> = primitives.iter().map(UnifiedPrimitive::aabb).collect();
+        let prim_centroids: Vec<Vec3> = prim_aabbs.iter().map(|b| b.centroid()).collect();
+
+        let mut bvh2_nodes = Vec::with_capacity(primitives.len() * 2);
+        let root_idx = build_bvh2_recursive_max_leaf(
+            &mut prim_indices,
+            0,
+            primitives.len(),
+            &prim_aabbs,
+            &prim_centroids,
+            &mut bvh2_nodes,
+            1,
+        );
+        let root_bounds = bvh2_nodes[root_idx].bounds;
+
+        let mut out_nodes = Vec::new();
+        let mut out_tris = Vec::new();
+        let mut out_omm = Vec::new();
+        let mut out_splats = Vec::new();
+        let mut out_holos = Vec::new();
+        let mut out_tets = Vec::new();
+        let mut out_hetero_bases = Vec::new();
+        let mut out_hetero_refs = Vec::new();
+        let mut max_depth = 0usize;
+
+        out_nodes.push(Cwbvh8Node::default());
+        out_hetero_bases.push(0);
+        collapse_to_cwbvh8_heterogeneous(
+            root_idx,
+            0,
+            1,
+            &bvh2_nodes,
+            &prim_indices,
+            primitives,
+            &mut out_nodes,
+            &mut out_tris,
+            &mut out_omm,
+            &mut out_splats,
+            &mut out_holos,
+            &mut out_tets,
+            &mut out_hetero_bases,
+            &mut out_hetero_refs,
+            &mut max_depth,
+        );
+
+        let bvh2_bytes = bvh2_nodes.len() * std::mem::size_of::<GpuBvhNode>();
+        let cwbvh_bytes = out_nodes.len() * std::mem::size_of::<Cwbvh8Node>();
+        let ratio = if cwbvh_bytes > 0 {
+            bvh2_bytes as f32 / cwbvh_bytes as f32
+        } else {
+            1.0
+        };
+
+        Self {
+            stats: Cwbvh8Stats {
+                tri_count: out_tris.len(),
+                bvh2_node_count: bvh2_nodes.len(),
+                cwbvh_node_count: out_nodes.len(),
+                bvh2_bytes,
+                cwbvh_bytes,
+                compression_ratio_vs_bvh2: ratio,
+                max_depth,
+            },
+            nodes: out_nodes,
+            tris: out_tris,
+            omm_masks: out_omm,
+            splats: out_splats,
+            holo_primitives: out_holos,
+            tet_cages: out_tets,
+            hetero_node_bases: out_hetero_bases,
+            hetero_refs: out_hetero_refs,
+            bounds: root_bounds,
+        }
+    }
+
+    /// `true` when this `Cwbvh8` contains heterogeneous `01`/`10`/`11` leaves.
+    #[inline]
+    #[must_use]
+    pub fn has_heterogeneous_leaves(&self) -> bool {
+        !self.hetero_refs.is_empty()
+    }
+
+    /// CPU reference traversal verifying quantization, `SoftwareOmm64` cutouts, and
+    /// heterogeneous leaf topology parity with GPU kernels.
     #[must_use]
     pub fn intersect_ray(&self, origin: Vec3, dir: Vec3, max_t: f32) -> Option<(f32, usize)> {
+        let hit = self.intersect_ray_heterogeneous(origin, dir, max_t)?;
+        Some((hit.t, hit.prim_index))
+    }
+
+    /// Full heterogeneous `Unified-BVH8` traversal returning the 2-bit [`UnifiedLeafTag`],
+    /// primitive index, distance, and barycentric coordinates (with `SoftwareOmm64` alpha testing).
+    #[must_use]
+    pub fn intersect_ray_heterogeneous(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        max_t: f32,
+    ) -> Option<UnifiedCwbvhHit> {
         if self.nodes.is_empty() {
             return None;
         }
@@ -291,7 +732,7 @@ impl Cwbvh8 {
         );
 
         let mut best_t = max_t;
-        let mut best_tri: Option<usize> = None;
+        let mut best_hit: Option<UnifiedCwbvhHit> = None;
         let mut stack = Vec::with_capacity(64);
         stack.push(0usize);
 
@@ -331,21 +772,107 @@ impl Cwbvh8 {
                     let child_idx = n.child_base_idx as usize + (meta & 0x1f) as usize;
                     stack.push(child_idx);
                 } else {
-                    let tri_offset = (meta & 0x1f) as usize;
-                    let tri_count = (meta >> 5) as usize;
-                    let start = n.tri_base_idx as usize + tri_offset;
-                    for ti in start..(start + tri_count).min(self.tris.len()) {
-                        if let Some(t) = intersect_triangle_mt(origin, dir, &self.tris[ti], best_t)
-                        {
-                            best_t = t;
-                            best_tri = Some(ti);
+                    let tag = UnifiedLeafTag::from_meta_byte(meta);
+                    let local_off = (meta & 0x1f) as usize;
+                    if !UnifiedLeafTag::is_hetero_meta(meta) {
+                        let tri_count = (meta >> 5) as usize;
+                        let start = n.tri_base_idx as usize + local_off;
+                        for ti in start..(start + tri_count).min(self.tris.len()) {
+                            if let Some((t, bary)) =
+                                intersect_triangle_mt_bary(origin, dir, &self.tris[ti], best_t)
+                            {
+                                if let Some(omm) = self.omm_masks.get(ti)
+                                    && !eval_software_omm_cpu(*omm, bary)
+                                {
+                                    continue;
+                                }
+                                best_t = t;
+                                best_hit = Some(UnifiedCwbvhHit {
+                                    t,
+                                    tag: UnifiedLeafTag::DgfTriangleOmm,
+                                    prim_index: ti,
+                                    bary,
+                                });
+                            }
+                        }
+                    } else {
+                        let hetero_base = self
+                            .hetero_node_bases
+                            .get(node_idx)
+                            .copied()
+                            .unwrap_or(n.tri_base_idx) as usize;
+                        let Some(href) = self.hetero_refs.get(hetero_base + local_off) else {
+                            continue;
+                        };
+                        let payload_idx = href.payload_index as usize;
+                        match tag {
+                            UnifiedLeafTag::DgfTriangleOmm => {
+                                if let Some(tri) = self.tris.get(payload_idx)
+                                    && let Some((t, bary)) =
+                                        intersect_triangle_mt_bary(origin, dir, tri, best_t)
+                                {
+                                    if let Some(omm) = self.omm_masks.get(payload_idx)
+                                        && !eval_software_omm_cpu(*omm, bary)
+                                    {
+                                        continue;
+                                    }
+                                    best_t = t;
+                                    best_hit = Some(UnifiedCwbvhHit {
+                                        t,
+                                        tag,
+                                        prim_index: payload_idx,
+                                        bary,
+                                    });
+                                }
+                            }
+                            UnifiedLeafTag::GaussianSplat48 => {
+                                if let Some(splat) = self.splats.get(payload_idx)
+                                    && let Some(t) =
+                                        intersect_gaussian_splat48(origin, dir, splat, best_t)
+                                {
+                                    best_t = t;
+                                    best_hit = Some(UnifiedCwbvhHit {
+                                        t,
+                                        tag,
+                                        prim_index: payload_idx,
+                                        bary: [1.0, 0.0, 0.0],
+                                    });
+                                }
+                            }
+                            UnifiedLeafTag::HoloPrismBrick => {
+                                if let Some(holo) = self.holo_primitives.get(payload_idx)
+                                    && let Some(t) = holo.intersect_ray(origin, dir, best_t)
+                                {
+                                    best_t = t;
+                                    best_hit = Some(UnifiedCwbvhHit {
+                                        t,
+                                        tag,
+                                        prim_index: payload_idx,
+                                        bary: [1.0, 0.0, 0.0],
+                                    });
+                                }
+                            }
+                            UnifiedLeafTag::TetRestPoseFInv => {
+                                if let Some(tet) = self.tet_cages.get(payload_idx)
+                                    && let Some((t, _sub_tri, bary)) =
+                                        tet.intersect_ray(origin, dir, best_t)
+                                {
+                                    best_t = t;
+                                    best_hit = Some(UnifiedCwbvhHit {
+                                        t,
+                                        tag,
+                                        prim_index: payload_idx,
+                                        bary,
+                                    });
+                                }
+                            }
                         }
                     }
                 }
             }
         }
 
-        best_tri.map(|idx| (best_t, idx))
+        best_hit
     }
 
     /// Update triangles in-place and recompute quantized child bounds bottom-up without
@@ -546,6 +1073,26 @@ fn build_bvh2_recursive(
     prim_centroids: &[Vec3],
     nodes: &mut Vec<TempBvh2>,
 ) -> usize {
+    build_bvh2_recursive_max_leaf(
+        prim_indices,
+        first,
+        count,
+        prim_aabbs,
+        prim_centroids,
+        nodes,
+        3,
+    )
+}
+
+fn build_bvh2_recursive_max_leaf(
+    prim_indices: &mut [usize],
+    first: usize,
+    count: usize,
+    prim_aabbs: &[Aabb3],
+    prim_centroids: &[Vec3],
+    nodes: &mut Vec<TempBvh2>,
+    max_leaf: usize,
+) -> usize {
     let mut bounds = Aabb3::EMPTY;
     let mut centroid_bounds = Aabb3::EMPTY;
     for &pi in &prim_indices[first..first + count] {
@@ -561,7 +1108,7 @@ fn build_bvh2_recursive(
         prim_count: count,
     });
 
-    if count <= 3 {
+    if count <= max_leaf.max(1) {
         return node_idx;
     }
 
@@ -576,14 +1123,23 @@ fn build_bvh2_recursive(
 
     if ext[axis] <= 1e-6 {
         let mid = count / 2;
-        let left = build_bvh2_recursive(prim_indices, first, mid, prim_aabbs, prim_centroids, nodes);
-        let right = build_bvh2_recursive(
+        let left = build_bvh2_recursive_max_leaf(
+            prim_indices,
+            first,
+            mid,
+            prim_aabbs,
+            prim_centroids,
+            nodes,
+            max_leaf,
+        );
+        let right = build_bvh2_recursive_max_leaf(
             prim_indices,
             first + mid,
             count - mid,
             prim_aabbs,
             prim_centroids,
             nodes,
+            max_leaf,
         );
         nodes[node_idx].children = Some((left, right));
         return node_idx;
@@ -603,14 +1159,23 @@ fn build_bvh2_recursive(
     }
     let mid = if i == 0 || i == count { count / 2 } else { i };
 
-    let left = build_bvh2_recursive(prim_indices, first, mid, prim_aabbs, prim_centroids, nodes);
-    let right = build_bvh2_recursive(
+    let left = build_bvh2_recursive_max_leaf(
+        prim_indices,
+        first,
+        mid,
+        prim_aabbs,
+        prim_centroids,
+        nodes,
+        max_leaf,
+    );
+    let right = build_bvh2_recursive_max_leaf(
         prim_indices,
         first + mid,
         count - mid,
         prim_aabbs,
         prim_centroids,
         nodes,
+        max_leaf,
     );
     nodes[node_idx].children = Some((left, right));
     node_idx
@@ -624,8 +1189,10 @@ fn collapse_to_cwbvh8(
     bvh2_nodes: &[TempBvh2],
     prim_indices: &[usize],
     triangles: &[GpuPathTriangle],
+    omm_masks: &[SoftwareOmm64],
     out_nodes: &mut Vec<Cwbvh8Node>,
     out_tris: &mut Vec<GpuPathTriangle>,
+    out_omm: &mut Vec<SoftwareOmm64>,
     max_depth: &mut usize,
 ) {
     *max_depth = (*max_depth).max(depth);
@@ -696,6 +1263,9 @@ fn collapse_to_cwbvh8(
             for k in 0..count {
                 let pi = prim_indices[child.first_prim + k];
                 out_tris.push(triangles[pi]);
+                if !omm_masks.is_empty() {
+                    out_omm.push(omm_masks.get(pi).copied().unwrap_or_else(SoftwareOmm64::all_opaque));
+                }
             }
             local_tri_offset += count;
         }
@@ -716,19 +1286,177 @@ fn collapse_to_cwbvh8(
             bvh2_nodes,
             prim_indices,
             triangles,
+            omm_masks,
             out_nodes,
             out_tris,
+            out_omm,
             max_depth,
         );
     }
 }
 
-fn intersect_triangle_mt(
+#[allow(clippy::too_many_arguments)]
+fn collapse_to_cwbvh8_heterogeneous(
+    bvh2_idx: usize,
+    out_idx: usize,
+    depth: usize,
+    bvh2_nodes: &[TempBvh2],
+    prim_indices: &[usize],
+    primitives: &[UnifiedPrimitive],
+    out_nodes: &mut Vec<Cwbvh8Node>,
+    out_tris: &mut Vec<GpuPathTriangle>,
+    out_omm: &mut Vec<SoftwareOmm64>,
+    out_splats: &mut Vec<CanopyGaussianSplat48>,
+    out_holos: &mut Vec<UnifiedHoloPrimitive>,
+    out_tets: &mut Vec<UnifiedTetRestPrimitive>,
+    out_hetero_bases: &mut Vec<u32>,
+    out_hetero_refs: &mut Vec<UnifiedHeteroRef>,
+    max_depth: &mut usize,
+) {
+    *max_depth = (*max_depth).max(depth);
+    let root = &bvh2_nodes[bvh2_idx];
+
+    let mut slots: Vec<usize> = match root.children {
+        Some((l, r)) => vec![l, r],
+        None => vec![bvh2_idx],
+    };
+
+    while slots.len() < 8 {
+        let mut best_pos = None;
+        let mut best_area = -1.0_f32;
+        for (pos, &child_id) in slots.iter().enumerate() {
+            if bvh2_nodes[child_id].children.is_some() {
+                let area = bvh2_nodes[child_id].bounds.surface_area();
+                if area > best_area {
+                    best_area = area;
+                    best_pos = Some(pos);
+                }
+            }
+        }
+        let Some(pos) = best_pos else { break };
+        let expand_id = slots.remove(pos);
+        if let Some((l, r)) = bvh2_nodes[expand_id].children {
+            slots.push(l);
+            slots.push(r);
+        }
+    }
+
+    let p = root.bounds.min;
+    let ext = root.bounds.extent();
+    let (ex, sx) = quantize_exponent(ext.x);
+    let (ey, sy) = quantize_exponent(ext.y);
+    let (ez, sz) = quantize_exponent(ext.z);
+
+    let mut inner_children = Vec::new();
+    let hetero_base = out_hetero_refs.len() as u32;
+    out_hetero_bases[out_idx] = hetero_base;
+
+    let mut node = Cwbvh8Node {
+        p: [p.x, p.y, p.z],
+        e: [ex, ey, ez],
+        imask: 0,
+        child_base_idx: 0,
+        tri_base_idx: out_tris.len() as u32,
+        ..Cwbvh8Node::default()
+    };
+
+    let mut local_tri_offset = 0usize;
+    let mut local_hetero_offset = 0u8;
+    for (s, &child_id) in slots.iter().enumerate() {
+        let child = &bvh2_nodes[child_id];
+        let b = child.bounds;
+
+        node.qlo_x[s] = ((b.min.x - p.x) / sx).floor().clamp(0.0, 255.0) as u8;
+        node.qlo_y[s] = ((b.min.y - p.y) / sy).floor().clamp(0.0, 255.0) as u8;
+        node.qlo_z[s] = ((b.min.z - p.z) / sz).floor().clamp(0.0, 255.0) as u8;
+        node.qhi_x[s] = ((b.max.x - p.x) / sx).ceil().clamp(0.0, 255.0) as u8;
+        node.qhi_y[s] = ((b.max.y - p.y) / sy).ceil().clamp(0.0, 255.0) as u8;
+        node.qhi_z[s] = ((b.max.z - p.z) / sz).ceil().clamp(0.0, 255.0) as u8;
+
+        if child.children.is_some() {
+            let inner_slot = inner_children.len() as u8;
+            node.imask |= 1u8 << s;
+            node.meta[s] = 0x20 | (inner_slot & 0x1f);
+            inner_children.push(child_id);
+        } else {
+            let pi = prim_indices[child.first_prim];
+            match &primitives[pi] {
+                UnifiedPrimitive::DgfTriangle { tri, omm } => {
+                    node.meta[s] = (1u8 << 5) | ((local_tri_offset as u8) & 0x1f);
+                    out_tris.push(*tri);
+                    out_omm.push(*omm);
+                    local_tri_offset += 1;
+                }
+                UnifiedPrimitive::GaussianSplat(splat) => {
+                    let payload_index = out_splats.len() as u32;
+                    out_splats.push(*splat);
+                    node.meta[s] = UnifiedLeafTag::GaussianSplat48.encode_hetero_meta(local_hetero_offset);
+                    out_hetero_refs.push(UnifiedHeteroRef {
+                        tag: UnifiedLeafTag::GaussianSplat48,
+                        payload_index,
+                    });
+                    local_hetero_offset += 1;
+                }
+                UnifiedPrimitive::Holo(holo) => {
+                    let payload_index = out_holos.len() as u32;
+                    out_holos.push(*holo);
+                    node.meta[s] = UnifiedLeafTag::HoloPrismBrick.encode_hetero_meta(local_hetero_offset);
+                    out_hetero_refs.push(UnifiedHeteroRef {
+                        tag: UnifiedLeafTag::HoloPrismBrick,
+                        payload_index,
+                    });
+                    local_hetero_offset += 1;
+                }
+                UnifiedPrimitive::TetRestCage(tet) => {
+                    let payload_index = out_tets.len() as u32;
+                    out_tets.push(tet.clone());
+                    node.meta[s] = UnifiedLeafTag::TetRestPoseFInv.encode_hetero_meta(local_hetero_offset);
+                    out_hetero_refs.push(UnifiedHeteroRef {
+                        tag: UnifiedLeafTag::TetRestPoseFInv,
+                        payload_index,
+                    });
+                    local_hetero_offset += 1;
+                }
+            }
+        }
+    }
+
+    let child_base = out_nodes.len() as u32;
+    node.child_base_idx = child_base;
+    for _ in 0..inner_children.len() {
+        out_nodes.push(Cwbvh8Node::default());
+        out_hetero_bases.push(0);
+    }
+    out_nodes[out_idx] = node;
+
+    for (offset, child_id) in inner_children.into_iter().enumerate() {
+        collapse_to_cwbvh8_heterogeneous(
+            child_id,
+            child_base as usize + offset,
+            depth + 1,
+            bvh2_nodes,
+            prim_indices,
+            primitives,
+            out_nodes,
+            out_tris,
+            out_omm,
+            out_splats,
+            out_holos,
+            out_tets,
+            out_hetero_bases,
+            out_hetero_refs,
+            max_depth,
+        );
+    }
+}
+
+#[inline]
+fn intersect_triangle_mt_bary(
     origin: Vec3,
     dir: Vec3,
     tri: &GpuPathTriangle,
     max_t: f32,
-) -> Option<f32> {
+) -> Option<(f32, [f32; 3])> {
     let v0 = Vec3::new(tri.p0[0], tri.p0[1], tri.p0[2]);
     let v1 = Vec3::new(tri.p1[0], tri.p1[1], tri.p1[2]);
     let v2 = Vec3::new(tri.p2[0], tri.p2[1], tri.p2[2]);
@@ -752,7 +1480,8 @@ fn intersect_triangle_mt(
     }
     let t = f * e2.dot(q);
     if t > 1e-5 && t < max_t {
-        Some(t)
+        let w = (1.0 - u - v).max(0.0);
+        Some((t, [w, u, v]))
     } else {
         None
     }
@@ -778,6 +1507,8 @@ pub struct TlasInstanceDesc {
     pub local_to_world: Mat4,
     pub world_to_local: Mat4,
     pub world_bounds: Aabb3,
+    /// `INSTANCE_FLAG_*` bitmask (`INSTANCE_FLAG_LEANS`, `INSTANCE_FLAG_MOVING_CASTER`, etc.).
+    pub flags: u32,
 }
 
 /// Telemetry emitted on every `TlasBlasCache::sync_instances` call.
@@ -788,18 +1519,153 @@ pub struct TlasSyncStats {
     pub instance_count: usize,
 }
 
+/// Monotonic acceleration-structure version tags distinguishing structural rebuilds/refits
+/// from pure rigid transform updates.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct StructureVersion(pub u64);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct TransformVersion(pub u64);
+
+/// Sentinel indicating a previous-frame light no longer exists in the current scene.
+pub const LIGHT_REMAP_INVALID: u32 = u32::MAX;
+
+/// Stable key identifying a light source across frames (`(instance_id, local_light_index)`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct LightInstanceKey {
+    pub instance_id: u32,
+    pub local_light_index: u32,
+}
+
+/// Frame-to-frame light-index remap table preserving `RestirReservoir` temporal history
+/// when lights reorder, spawn, or despawn across `StructureVersion` transitions.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LightRemap {
+    pub prev_to_curr: Vec<u32>,
+    pub curr_to_prev: Vec<u32>,
+    pub structure_version: u64,
+    pub transform_version: u64,
+    pub remapped_count: usize,
+    pub invalidated_count: usize,
+}
+
+impl LightRemap {
+    /// Build a deterministic O(N) prev<->curr light index remap table using [`LightInstanceKey`].
+    #[must_use]
+    pub fn build(
+        prev_keys: &[LightInstanceKey],
+        curr_keys: &[LightInstanceKey],
+        structure_version: u64,
+        transform_version: u64,
+    ) -> Self {
+        let mut curr_lookup: HashMap<LightInstanceKey, u32> = HashMap::with_capacity(curr_keys.len());
+        for (idx, &k) in curr_keys.iter().enumerate() {
+            curr_lookup.insert(k, idx as u32);
+        }
+
+        let mut prev_to_curr = vec![LIGHT_REMAP_INVALID; prev_keys.len()];
+        let mut curr_to_prev = vec![LIGHT_REMAP_INVALID; curr_keys.len()];
+        let mut remapped_count = 0usize;
+        let mut invalidated_count = 0usize;
+
+        for (p_idx, p_key) in prev_keys.iter().enumerate() {
+            if let Some(&c_idx) = curr_lookup.get(p_key) {
+                prev_to_curr[p_idx] = c_idx;
+                curr_to_prev[c_idx as usize] = p_idx as u32;
+                remapped_count += 1;
+            } else {
+                invalidated_count += 1;
+            }
+        }
+
+        Self {
+            prev_to_curr,
+            curr_to_prev,
+            structure_version,
+            transform_version,
+            remapped_count,
+            invalidated_count,
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn remap_prev_to_curr(&self, prev_idx: u32) -> Option<u32> {
+        let mapped = *self.prev_to_curr.get(prev_idx as usize)?;
+        if mapped == LIGHT_REMAP_INVALID {
+            None
+        } else {
+            Some(mapped)
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn remap_curr_to_prev(&self, curr_idx: u32) -> Option<u32> {
+        let mapped = *self.curr_to_prev.get(curr_idx as usize)?;
+        if mapped == LIGHT_REMAP_INVALID {
+            None
+        } else {
+            Some(mapped)
+        }
+    }
+}
+
 /// Persistent two-level acceleration cache: static/unchanged meshes keep their
 /// `Cwbvh8` BLAS across frames while moving entities only update TLAS transforms.
 #[derive(Clone, Debug, Default)]
 pub struct TlasBlasCache {
     blas_map: HashMap<u64, CachedBlas>,
     pub instances: Vec<TlasInstanceDesc>,
+    structure_version: u64,
+    transform_version: u64,
 }
 
 impl TlasBlasCache {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Current structural version (bumps on BLAS build/refit or instance membership/flag changes).
+    #[inline]
+    #[must_use]
+    pub const fn structure_version(&self) -> u64 {
+        self.structure_version
+    }
+
+    /// Typed [`StructureVersion`] tag.
+    #[inline]
+    #[must_use]
+    pub const fn structure_tag(&self) -> StructureVersion {
+        StructureVersion(self.structure_version)
+    }
+
+    /// Current transform version (bumps on instance transform updates without requiring BLAS rebuild).
+    #[inline]
+    #[must_use]
+    pub const fn transform_version(&self) -> u64 {
+        self.transform_version
+    }
+
+    /// Typed [`TransformVersion`] tag.
+    #[inline]
+    #[must_use]
+    pub const fn transform_tag(&self) -> TransformVersion {
+        TransformVersion(self.transform_version)
+    }
+
+    /// Borrow a cached BLAS by `mesh_id`.
+    #[inline]
+    #[must_use]
+    pub fn get_blas(&self, mesh_id: u64) -> Option<&CachedBlas> {
+        self.blas_map.get(&mesh_id)
+    }
+
+    /// Iterate over all cached `(mesh_id, CachedBlas)` entries.
+    #[inline]
+    pub fn iter_blas(&self) -> impl Iterator<Item = (&u64, &CachedBlas)> {
+        self.blas_map.iter()
     }
 
     /// Compute FNV-1a 64-bit hash of triangle positions for cache invalidation.
@@ -817,15 +1683,42 @@ impl TlasBlasCache {
         h
     }
 
+    /// Compute FNV-1a 64-bit hash of triangle positions + `SoftwareOmm64` bitmasks.
+    #[must_use]
+    pub fn hash_triangles_and_omm(tris: &[GpuPathTriangle], omm_masks: &[SoftwareOmm64]) -> u64 {
+        let mut h = Self::hash_triangles(tris);
+        for omm in omm_masks {
+            for w in omm.words {
+                h ^= w as u64;
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        h
+    }
+
     /// Register or update a mesh BLAS only when its `geometry_hash` changes.
     pub fn upsert_mesh(&mut self, mesh_id: u64, tris: &[GpuPathTriangle]) -> bool {
-        let hash = Self::hash_triangles(tris);
+        self.upsert_mesh_with_omm(mesh_id, tris, &[])
+    }
+
+    /// Register or update a mesh BLAS with `SoftwareOmm64` alpha cutouts when its hash changes.
+    pub fn upsert_mesh_with_omm(
+        &mut self,
+        mesh_id: u64,
+        tris: &[GpuPathTriangle],
+        omm_masks: &[SoftwareOmm64],
+    ) -> bool {
+        let hash = if omm_masks.is_empty() {
+            Self::hash_triangles(tris)
+        } else {
+            Self::hash_triangles_and_omm(tris, omm_masks)
+        };
         if let Some(existing) = self.blas_map.get(&mesh_id)
             && existing.geometry_hash == hash
         {
             return false;
         }
-        let cwbvh = Cwbvh8::build(tris);
+        let cwbvh = Cwbvh8::build_with_omm(tris, omm_masks);
         self.blas_map.insert(
             mesh_id,
             CachedBlas {
@@ -834,11 +1727,57 @@ impl TlasBlasCache {
                 cwbvh,
             },
         );
+        self.structure_version = self.structure_version.wrapping_add(1);
+        true
+    }
+
+    /// Register or update a heterogeneous `Unified-BVH8` mesh BLAS (`00`..`11` tagged leaves).
+    pub fn upsert_heterogeneous_mesh(
+        &mut self,
+        mesh_id: u64,
+        primitives: &[UnifiedPrimitive],
+    ) -> bool {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for p in primitives {
+            h ^= p.tag() as u64;
+            h = h.wrapping_mul(0x0100_0000_01b3);
+            let b = p.aabb();
+            for v in [b.min.to_array(), b.max.to_array()] {
+                for f in v {
+                    h ^= f.to_bits() as u64;
+                    h = h.wrapping_mul(0x0100_0000_01b3);
+                }
+            }
+        }
+        if let Some(existing) = self.blas_map.get(&mesh_id)
+            && existing.geometry_hash == h
+        {
+            return false;
+        }
+        let cwbvh = Cwbvh8::build_heterogeneous(primitives);
+        self.blas_map.insert(
+            mesh_id,
+            CachedBlas {
+                mesh_id,
+                geometry_hash: h,
+                cwbvh,
+            },
+        );
+        self.structure_version = self.structure_version.wrapping_add(1);
         true
     }
 
     /// Update per-frame TLAS instance transforms without touching unchanged BLASes.
     pub fn sync_instances(&mut self, transforms: &[(u32, u64, Mat4)]) -> TlasSyncStats {
+        let mut structure_changed = self.instances.len() != transforms.len();
+        if !structure_changed {
+            for (prev, &(id, mesh_id, _)) in self.instances.iter().zip(transforms.iter()) {
+                if prev.instance_id != id || prev.mesh_id != mesh_id || prev.flags != INSTANCE_FLAG_NONE {
+                    structure_changed = true;
+                    break;
+                }
+            }
+        }
         self.instances.clear();
         let mut reused = 0usize;
         for &(instance_id, mesh_id, local_to_world) in transforms {
@@ -851,9 +1790,14 @@ impl TlasBlasCache {
                     local_to_world,
                     world_to_local: local_to_world.inverse(),
                     world_bounds,
+                    flags: INSTANCE_FLAG_NONE,
                 });
             }
         }
+        if structure_changed {
+            self.structure_version = self.structure_version.wrapping_add(1);
+        }
+        self.transform_version = self.transform_version.wrapping_add(1);
         TlasSyncStats {
             blas_built: 0,
             blas_reused: reused,
@@ -861,9 +1805,98 @@ impl TlasBlasCache {
         }
     }
 
-    /// World-space ray query across TLAS instances into local-space `Cwbvh8` BLASes.
+    /// Update per-frame TLAS instance transforms with `INSTANCE_FLAG_*` bitmasks
+    /// (e.g., `INSTANCE_FLAG_LEANS` for wind-swaying foliage).
+    pub fn sync_instances_with_flags(
+        &mut self,
+        entries: &[(u32, u64, Mat4, u32)],
+    ) -> TlasSyncStats {
+        let mut structure_changed = self.instances.len() != entries.len();
+        if !structure_changed {
+            for (prev, &(id, mesh_id, _, flags)) in self.instances.iter().zip(entries.iter()) {
+                if prev.instance_id != id || prev.mesh_id != mesh_id || prev.flags != flags {
+                    structure_changed = true;
+                    break;
+                }
+            }
+        }
+        self.instances.clear();
+        let mut reused = 0usize;
+        for &(instance_id, mesh_id, local_to_world, flags) in entries {
+            if let Some(blas) = self.blas_map.get(&mesh_id) {
+                reused += 1;
+                let world_bounds = blas.cwbvh.bounds.transform(local_to_world);
+                self.instances.push(TlasInstanceDesc {
+                    instance_id,
+                    mesh_id,
+                    local_to_world,
+                    world_to_local: local_to_world.inverse(),
+                    world_bounds,
+                    flags,
+                });
+            }
+        }
+        if structure_changed {
+            self.structure_version = self.structure_version.wrapping_add(1);
+        }
+        self.transform_version = self.transform_version.wrapping_add(1);
+        TlasSyncStats {
+            blas_built: 0,
+            blas_reused: reused,
+            instance_count: self.instances.len(),
+        }
+    }
+
+    /// Returns `true` if `instance_id` has [`INSTANCE_FLAG_LEANS`] set (wind-swaying plant).
+    #[must_use]
+    pub fn instance_leans(&self, instance_id: u32) -> bool {
+        self.instances
+            .iter()
+            .any(|i| i.instance_id == instance_id && (i.flags & INSTANCE_FLAG_LEANS) != 0)
+    }
+
+    /// Returns `true` if a transform update on `instance_id` should invalidate temporal shadow
+    /// history. Wind-swaying plants tagged with [`INSTANCE_FLAG_LEANS`] never wipe shadow history.
+    #[must_use]
+    pub fn should_invalidate_shadow_history(&self, instance_id: u32, transform_changed: bool) -> bool {
+        if !transform_changed {
+            return false;
+        }
+        let Some(inst) = self.instances.iter().find(|i| i.instance_id == instance_id) else {
+            return false;
+        };
+        if (inst.flags & INSTANCE_FLAG_LEANS) != 0 {
+            return false;
+        }
+        (inst.flags & INSTANCE_FLAG_MOVING_CASTER) != 0 || inst.flags == INSTANCE_FLAG_NONE
+    }
+
+    /// Build a [`LightRemap`] table stamped with the cache's current `structure_version` and `transform_version`.
+    #[must_use]
+    pub fn build_light_remap(
+        &self,
+        prev_keys: &[LightInstanceKey],
+        curr_keys: &[LightInstanceKey],
+    ) -> LightRemap {
+        LightRemap::build(prev_keys, curr_keys, self.structure_version, self.transform_version)
+    }
+
+    /// World-space ray query across TLAS instances into local-space `Cwbvh8` BLASes
+    /// (with automatic `SoftwareOmm64` alpha-cutout and heterogeneous leaf support).
     #[must_use]
     pub fn intersect_world(&self, origin: Vec3, dir: Vec3, max_t: f32) -> Option<(f32, u32, usize)> {
+        let (t, inst_id, _tag, prim_idx) = self.intersect_world_heterogeneous(origin, dir, max_t)?;
+        Some((t, inst_id, prim_idx))
+    }
+
+    /// World-space ray query returning `(t, instance_id, UnifiedLeafTag, prim_index)`.
+    #[must_use]
+    pub fn intersect_world_heterogeneous(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        max_t: f32,
+    ) -> Option<(f32, u32, UnifiedLeafTag, usize)> {
         let inv_dir = Vec3::new(
             if dir.x.abs() > 1e-12 { 1.0 / dir.x } else { 1e12 },
             if dir.y.abs() > 1e-12 { 1.0 / dir.y } else { 1e12 },
@@ -881,9 +1914,12 @@ impl TlasBlasCache {
             };
             let local_origin = inst.world_to_local.transform_point3(origin);
             let local_dir = inst.world_to_local.transform_vector3(dir);
-            if let Some((t, tri_idx)) = blas.cwbvh.intersect_ray(local_origin, local_dir, best_t) {
-                best_t = t;
-                best_hit = Some((t, inst.instance_id, tri_idx));
+            if let Some(hit) = blas
+                .cwbvh
+                .intersect_ray_heterogeneous(local_origin, local_dir, best_t)
+            {
+                best_t = hit.t;
+                best_hit = Some((hit.t, inst.instance_id, hit.tag, hit.prim_index));
             }
         }
         best_hit
@@ -905,6 +1941,7 @@ impl TlasBlasCache {
                 inst.world_bounds = new_local_bounds.transform(inst.local_to_world);
             }
         }
+        self.structure_version = self.structure_version.wrapping_add(1);
         Some(receipt)
     }
 }
@@ -993,7 +2030,8 @@ impl SatinRootTable {
     }
 }
 
-/// Canonical 8-stage Foreplay GPU game-frame execution pipeline on SexOS Satin.
+/// Canonical Foreplay GPU game-frame execution stages on SexOS Satin (classic 8-stage +
+/// `Rays House` ReSTIR PT/PG, `Haar-NRC`, and `ForeplayDenoiser` INT8 T1 Tensor Core stages).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ForeplaySatinStage {
     MeshletCull,
@@ -1004,6 +2042,23 @@ pub enum ForeplaySatinStage {
     SvgfTemporal,
     SvgfATrous,
     AgxPresent,
+    LightTreeBuild,
+    DecoupledLightPick,
+    RtShadowAnyHit,
+    RestirPtBounce,
+    HaarNrcOnline,
+    ForeplayDenoiserInt8,
+}
+
+/// Hardware T1 Tensor Core / Ampere MMA mode selected by a Satin compute stage.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SatinTensorCoreOp {
+    #[default]
+    None,
+    /// `HMMA.16816.F16` (`16×8×16` FP16 matrix multiply-accumulate) for `HaarNrcOnline`.
+    Fp16Mma16x8x16,
+    /// `IMMA.16832.S8.S8` (`16×8×32` INT8 matrix multiply-accumulate) for `ForeplayDenoiserInt8`.
+    Int8Imma16x8x32,
 }
 
 impl ForeplaySatinStage {
@@ -1017,6 +2072,83 @@ impl ForeplaySatinStage {
         Self::SvgfATrous,
         Self::AgxPresent,
     ];
+
+    /// The 6 `Rays House` next-gen GPU ray-tracing / neural stages.
+    pub const RAYS_HOUSE_STAGES: [Self; 6] = [
+        Self::LightTreeBuild,
+        Self::DecoupledLightPick,
+        Self::RtShadowAnyHit,
+        Self::RestirPtBounce,
+        Self::HaarNrcOnline,
+        Self::ForeplayDenoiserInt8,
+    ];
+
+    /// Complete 10-stage `Rays House` Satin frame pipeline from `MeshletCull` to `AgxPresent`.
+    pub const RAYS_HOUSE_FRAME: [Self; 10] = [
+        Self::MeshletCull,
+        Self::LightTreeBuild,
+        Self::WavefrontRayGen,
+        Self::CwbvhIntersect,
+        Self::DecoupledLightPick,
+        Self::RtShadowAnyHit,
+        Self::RestirPtBounce,
+        Self::HaarNrcOnline,
+        Self::ForeplayDenoiserInt8,
+        Self::AgxPresent,
+    ];
+
+    #[inline]
+    #[must_use]
+    pub const fn tensor_core_op(self) -> SatinTensorCoreOp {
+        match self {
+            Self::HaarNrcOnline => SatinTensorCoreOp::Fp16Mma16x8x16,
+            Self::ForeplayDenoiserInt8 => SatinTensorCoreOp::Int8Imma16x8x32,
+            _ => SatinTensorCoreOp::None,
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn uses_t1_tensor_core(self) -> bool {
+        !matches!(self.tensor_core_op(), SatinTensorCoreOp::None)
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn is_rays_house_stage(self) -> bool {
+        matches!(
+            self,
+            Self::LightTreeBuild
+                | Self::DecoupledLightPick
+                | Self::RtShadowAnyHit
+                | Self::RestirPtBounce
+                | Self::HaarNrcOnline
+                | Self::ForeplayDenoiserInt8
+        )
+    }
+}
+
+/// Per-stage receipt extracted from an encoded [`SatinFrameBatch`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SatinStageReceipt {
+    pub stage: ForeplaySatinStage,
+    pub qmd_gpu_va: u64,
+    pub root_gpu_va: u64,
+    pub workgroups: [u32; 3],
+    pub tensor_core_op: SatinTensorCoreOp,
+}
+
+/// Zero-syscall receipt emitted by [`UsermodeSubmitRing::submit_batch_with_receipt`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UsermodeSubmitReceipt {
+    pub gpfifo_entry: u64,
+    pub gp_put: u32,
+    pub pushbuf_words: usize,
+    pub total_dispatches: usize,
+    pub tensor_core_dispatches: usize,
+    pub fence_value: u32,
+    pub doorbell_rings: u64,
+    pub syscalls_invoked: u64,
 }
 
 /// Single compute stage dispatch inside a zero-syscall Satin frame batch.
@@ -1123,6 +2255,66 @@ impl SatinFrameBatch {
             fence_value,
         }
     }
+
+    /// Encode the full 10-stage `Rays House` frame (`LightTreeBuild`, `DecoupledLightPick`,
+    /// `RtShadowAnyHit`, `RestirPtBounce`, `HaarNrcOnline`, `ForeplayDenoiserInt8`, etc.).
+    #[must_use]
+    pub fn build_rays_house_frame(
+        width: u32,
+        height: u32,
+        base_qmd_gpu_va: u64,
+        base_root_gpu_va: u64,
+        shared_buffers: &[(u64, u32)],
+        semaphore_gpu_va: u64,
+        fence_value: u32,
+    ) -> Self {
+        let wg_2d = [width.div_ceil(8).max(1), height.div_ceil(8).max(1), 1];
+        let wg_1d = [(width.max(1) * height.max(1)).div_ceil(64), 1, 1];
+        let dispatches = ForeplaySatinStage::RAYS_HOUSE_FRAME
+            .iter()
+            .enumerate()
+            .map(|(i, &stage)| {
+                let wg = match stage {
+                    ForeplaySatinStage::MeshletCull
+                    | ForeplaySatinStage::LightTreeBuild
+                    | ForeplaySatinStage::CwbvhIntersect
+                    | ForeplaySatinStage::RtShadowAnyHit => wg_1d,
+                    _ => wg_2d,
+                };
+                let tensor_mode = match stage.tensor_core_op() {
+                    SatinTensorCoreOp::None => 0u32,
+                    SatinTensorCoreOp::Fp16Mma16x8x16 => 1u32,
+                    SatinTensorCoreOp::Int8Imma16x8x32 => 2u32,
+                };
+                SatinStageDispatch {
+                    stage,
+                    qmd_gpu_va: base_qmd_gpu_va + (i as u64) * 0x100,
+                    root_gpu_va: base_root_gpu_va + (i as u64) * 0x400,
+                    root_table: SatinRootTable::encode(
+                        wg,
+                        &[width, height, i as u32, fence_value, tensor_mode],
+                        shared_buffers,
+                    ),
+                }
+            })
+            .collect();
+        Self::build(dispatches, semaphore_gpu_va, fence_value)
+    }
+
+    /// Return structured per-stage receipts including T1 Tensor Core modes.
+    #[must_use]
+    pub fn stage_receipts(&self) -> Vec<SatinStageReceipt> {
+        self.dispatches
+            .iter()
+            .map(|d| SatinStageReceipt {
+                stage: d.stage,
+                qmd_gpu_va: d.qmd_gpu_va,
+                root_gpu_va: d.root_gpu_va,
+                workgroups: d.root_table.workgroups,
+                tensor_core_op: d.stage.tensor_core_op(),
+            })
+            .collect()
+    }
 }
 
 /// User-mode GPFIFO submission ring mirroring SexOS's `sex_satin::ring`.
@@ -1161,6 +2353,30 @@ impl UsermodeSubmitRing {
         self.gp_put = ((self.gp_put as usize + 1) & mask) as u32;
         self.doorbell_rings += 1;
         entry
+    }
+
+    /// Submit a batched frame directly from user space and return a zero-syscall [`UsermodeSubmitReceipt`].
+    pub fn submit_batch_with_receipt(
+        &mut self,
+        pushbuf_gpu_va: u64,
+        batch: &SatinFrameBatch,
+    ) -> UsermodeSubmitReceipt {
+        let gpfifo_entry = self.submit_batch(pushbuf_gpu_va, batch);
+        let tensor_core_dispatches = batch
+            .dispatches
+            .iter()
+            .filter(|d| d.stage.uses_t1_tensor_core())
+            .count();
+        UsermodeSubmitReceipt {
+            gpfifo_entry,
+            gp_put: self.gp_put,
+            pushbuf_words: batch.pushbuf_words.len(),
+            total_dispatches: batch.dispatches.len(),
+            tensor_core_dispatches,
+            fence_value: batch.fence_value,
+            doorbell_rings: self.doorbell_rings,
+            syscalls_invoked: self.syscalls_invoked,
+        }
     }
 }
 
@@ -1703,5 +2919,191 @@ mod tests {
             .expect("world ray must hit refitted triangle at z=-3");
         assert_eq!(inst_after, 99);
         assert!((t_after - 3.0).abs() < 1e-3, "expected t=3.0, got {t_after}");
+    }
+
+    #[test]
+    fn unified_bvh8_2bit_leaf_tags_intersect_all_four_primitive_types() {
+        use bevy_math::Quat;
+
+        assert_eq!(std::mem::size_of::<Cwbvh8Node>(), 80);
+
+        // 00 = DGF Triangle + SoftwareOmm64 (hole in center, opaque rim)
+        let tri = GpuPathTriangle {
+            p0: [-1.0, -1.0, -2.0, 1.0],
+            p1: [1.0, -1.0, -2.0, 1.0],
+            p2: [0.0, 1.0, -2.0, 1.0],
+            ..GpuPathTriangle::default()
+        };
+        let omm = SoftwareOmm64::all_opaque();
+
+        // 01 = GaussianSplat48 at (4, 0, -3)
+        let splat = CanopyGaussianSplat48::new(
+            Vec3::new(4.0, 0.0, -3.0),
+            Quat::IDENTITY,
+            Vec3::splat(0.5),
+            0.9,
+            [[1.0, 0.8, 0.6], [0.0; 3], [0.0; 3], [0.0; 3]],
+        );
+
+        // 10 = UnifiedHoloBrick64 sphere SDF at origin (8..10, -1..1, -5..-3)
+        let brick = UnifiedHoloBrick64::from_sdf_fn(
+            250,
+            750,
+            [0.4, 0.7, 0.9],
+            0.4,
+            0.0,
+            24,
+            |p| p.distance(Vec3::splat(0.5)) - 0.35,
+        );
+        let holo = UnifiedHoloPrimitive::Brick {
+            brick,
+            origin: Vec3::new(8.0, -0.5, -4.0),
+        };
+
+        // 11 = TetRestPoseFInv cage at (12, 0, -5) sheared on +X
+        let rest = TetCageRestBind {
+            v: [
+                [11.0, -1.0, -6.0, 1.0],
+                [13.0, -1.0, -6.0, 1.0],
+                [11.0, 1.0, -6.0, 1.0],
+                [11.0, -1.0, -4.0, 1.0],
+            ],
+        };
+        let deformed = TetCageDeformed {
+            v: [
+                [11.5, -1.0, -6.0, 1.0],
+                [13.5, -1.0, -6.0, 1.0],
+                [11.5, 1.0, -6.0, 1.0],
+                [11.5, -1.0, -4.0, 1.0],
+            ],
+        };
+        let tet_tri = GpuPathTriangle {
+            p0: [11.2, -0.8, -5.0, 1.0],
+            p1: [12.8, -0.8, -5.0, 1.0],
+            p2: [12.0, 0.8, -5.0, 1.0],
+            ..GpuPathTriangle::default()
+        };
+        let tet = UnifiedTetRestPrimitive {
+            rest,
+            deformed,
+            rest_tris: vec![tet_tri],
+        };
+
+        let primitives = vec![
+            UnifiedPrimitive::DgfTriangle { tri, omm },
+            UnifiedPrimitive::GaussianSplat(splat),
+            UnifiedPrimitive::Holo(holo),
+            UnifiedPrimitive::TetRestCage(tet),
+        ];
+
+        let mut cache = TlasBlasCache::new();
+        assert!(cache.upsert_heterogeneous_mesh(55, &primitives));
+        cache.sync_instances(&[(700, 55, Mat4::IDENTITY)]);
+
+        // Verify 00 DgfTriangleOmm hit
+        let hit0 = cache
+            .intersect_world_heterogeneous(Vec3::new(0.0, 0.0, 1.0), Vec3::NEG_Z, 20.0)
+            .expect("must hit tag 00 triangle");
+        assert_eq!(hit0.2, UnifiedLeafTag::DgfTriangleOmm);
+        assert!((hit0.0 - 3.0).abs() < 1e-3);
+
+        // Verify 01 GaussianSplat48 hit
+        let hit1 = cache
+            .intersect_world_heterogeneous(Vec3::new(4.0, 0.0, 1.0), Vec3::NEG_Z, 20.0)
+            .expect("must hit tag 01 GaussianSplat48");
+        assert_eq!(hit1.2, UnifiedLeafTag::GaussianSplat48);
+
+        // Verify 10 HoloPrismBrick hit
+        let hit2 = cache
+            .intersect_world_heterogeneous(Vec3::new(8.5, 0.0, 1.0), Vec3::NEG_Z, 20.0)
+            .expect("must hit tag 10 HoloBrick");
+        assert_eq!(hit2.2, UnifiedLeafTag::HoloPrismBrick);
+
+        // Verify 11 TetRestPoseFInv hit (shifted by +0.5 in deformed space)
+        let hit3 = cache
+            .intersect_world_heterogeneous(Vec3::new(12.5, -0.2, 1.0), Vec3::NEG_Z, 20.0)
+            .expect("must hit tag 11 TetRestPoseFInv");
+        assert_eq!(hit3.2, UnifiedLeafTag::TetRestPoseFInv);
+        assert!((hit3.0 - 6.0).abs() < 1e-2);
+    }
+
+    #[test]
+    fn tlas_structure_vs_transform_version_leans_flag_and_light_remap() {
+        let tris = make_quad_tris(0.0);
+        let mut cache = TlasBlasCache::new();
+        assert!(cache.upsert_mesh(1, &tris));
+        let v_struct_after_blas = cache.structure_version();
+        assert!(v_struct_after_blas >= 1);
+
+        // Initial sync changes instance set => structure_version + transform_version both bump
+        cache.sync_instances_with_flags(&[
+            (10, 1, Mat4::IDENTITY, INSTANCE_FLAG_LEANS),
+            (20, 1, Mat4::from_translation(Vec3::new(3.0, 0.0, 0.0)), INSTANCE_FLAG_MOVING_CASTER),
+        ]);
+        let v_struct_1 = cache.structure_version();
+        let v_xform_1 = cache.transform_version();
+
+        // Rigid motion only (same instance IDs, mesh IDs, and flags) => ONLY transform_version bumps
+        cache.sync_instances_with_flags(&[
+            (10, 1, Mat4::from_translation(Vec3::new(0.05, 0.0, 0.0)), INSTANCE_FLAG_LEANS),
+            (20, 1, Mat4::from_translation(Vec3::new(4.0, 0.0, 0.0)), INSTANCE_FLAG_MOVING_CASTER),
+        ]);
+        assert_eq!(cache.structure_version(), v_struct_1);
+        assert_eq!(cache.transform_version(), v_xform_1 + 1);
+
+        // INSTANCE_FLAG_LEANS must NOT invalidate temporal shadow history under wind sway
+        assert!(cache.instance_leans(10));
+        assert!(!cache.should_invalidate_shadow_history(10, true));
+        assert!(cache.should_invalidate_shadow_history(20, true));
+
+        // LightRemap maps reordered lights across structure changes
+        let prev = [
+            LightInstanceKey { instance_id: 10, local_light_index: 0 },
+            LightInstanceKey { instance_id: 20, local_light_index: 0 },
+            LightInstanceKey { instance_id: 30, local_light_index: 0 },
+        ];
+        let curr = [
+            LightInstanceKey { instance_id: 20, local_light_index: 0 },
+            LightInstanceKey { instance_id: 10, local_light_index: 0 },
+        ];
+        let remap = cache.build_light_remap(&prev, &curr);
+        assert_eq!(remap.remapped_count, 2);
+        assert_eq!(remap.invalidated_count, 1);
+        assert_eq!(remap.remap_prev_to_curr(0), Some(1));
+        assert_eq!(remap.remap_prev_to_curr(1), Some(0));
+        assert_eq!(remap.remap_prev_to_curr(2), None);
+    }
+
+    #[test]
+    fn rays_house_satin_frame_batch_and_usermode_receipt_zero_syscalls() {
+        let batch = SatinFrameBatch::build_rays_house_frame(
+            1280,
+            720,
+            0x0010_0000,
+            0x0020_0000,
+            &[(0x0040_0000, 4 * 1024 * 1024)],
+            0x0080_0000,
+            512,
+        );
+        assert_eq!(batch.dispatches.len(), 10);
+        let receipts = batch.stage_receipts();
+        let tensor_stages: Vec<_> = receipts
+            .iter()
+            .filter(|r| r.tensor_core_op != SatinTensorCoreOp::None)
+            .collect();
+        assert_eq!(tensor_stages.len(), 2);
+        assert_eq!(tensor_stages[0].stage, ForeplaySatinStage::HaarNrcOnline);
+        assert_eq!(tensor_stages[0].tensor_core_op, SatinTensorCoreOp::Fp16Mma16x8x16);
+        assert_eq!(tensor_stages[1].stage, ForeplaySatinStage::ForeplayDenoiserInt8);
+        assert_eq!(tensor_stages[1].tensor_core_op, SatinTensorCoreOp::Int8Imma16x8x32);
+
+        let mut ring = UsermodeSubmitRing::new(64, 0xFACE);
+        let receipt = ring.submit_batch_with_receipt(0x0030_0000, &batch);
+        assert_eq!(receipt.syscalls_invoked, 0);
+        assert_eq!(receipt.doorbell_rings, 1);
+        assert_eq!(receipt.total_dispatches, 10);
+        assert_eq!(receipt.tensor_core_dispatches, 2);
+        assert_eq!(receipt.fence_value, 512);
+        assert_ne!(receipt.gpfifo_entry, 0);
     }
 }

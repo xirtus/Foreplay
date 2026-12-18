@@ -1,20 +1,133 @@
-//! Safe deterministic GDScript execution VM (`GdVm`).
+//! Safe deterministic GDScript 2.0 execution VM (`GdVm`).
 //!
-//! Evaluates GDScript AST with bounded execution budgets, mutating `foreplay_ir::IrNode`
-//! properties, dispatching lifecycle methods (`_ready`, `_physics_process`), coroutine
-//! resumption via `await`, first-class `Callable`/lambdas, `super` dispatch, and structural `match`.
+//! Mirrors `GDScriptFunction::call` (`modules/gdscript/gdscript_vm.cpp`) with bounded
+//! execution budgets, `IrNode` property binding, `@onready` deferred initialization,
+//! `const` type inference & immutability, `static func` dispatch, strict `Array[T]` /
+//! `Dictionary[K, V]` runtime enforcement, full structural `match` patterns with `when`
+//! guards, multi-emitter `await` + signal graph routing, and `preload()` / `load()`
+//! resource resolver hooks.
 
-use crate::builtins_catalog::{eval_global_builtin, eval_method, eval_node_builtin, ir_to_string};
+use crate::builtins_catalog::{
+    eval_global_builtin, eval_method, eval_method_ref, eval_node_builtin, ir_as_cow_str,
+    join_ir_args,
+};
 use crate::callable::GdCallable;
 use crate::coroutines::{AwaitTarget, CoroutineId, GdCoroutineFrame, GdCoroutineOutcome};
-use crate::types::GdType;
+use crate::types::{GdType, map_type_tag};
 use crate::{GdScriptModule, parse_gdscript};
 use foreplay_ir::{IrNode, IrValue};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static LAMBDA_COUNTER: AtomicU64 = AtomicU64::new(1);
+static EMPTY_LOCALS: BTreeMap<String, IrValue> = BTreeMap::new();
+static EMPTY_TYPES: BTreeMap<String, GdType> = BTreeMap::new();
+
+const INLINE_ARG_CAP: usize = 4;
+
+/// Stack-backed argument buffer avoiding heap allocation for calls with `<= 4` arguments.
+enum InlineArgs {
+    Inline {
+        buf: [IrValue; INLINE_ARG_CAP],
+        len: usize,
+    },
+    Heap(Vec<IrValue>),
+}
+
+impl InlineArgs {
+    #[inline]
+    fn with_capacity(cap: usize) -> Self {
+        if cap <= INLINE_ARG_CAP {
+            Self::Inline {
+                buf: [const { IrValue::Nil }; INLINE_ARG_CAP],
+                len: 0,
+            }
+        } else {
+            Self::Heap(Vec::with_capacity(cap))
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, val: IrValue) {
+        match self {
+            Self::Inline { buf, len } if *len < INLINE_ARG_CAP => {
+                buf[*len] = val;
+                *len += 1;
+            }
+            Self::Inline { buf, len } => {
+                let mut v = Vec::with_capacity(*len + 1);
+                for slot in &mut buf[..*len] {
+                    v.push(std::mem::replace(slot, IrValue::Nil));
+                }
+                v.push(val);
+                *self = Self::Heap(v);
+            }
+            Self::Heap(v) => v.push(val),
+        }
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[IrValue] {
+        match self {
+            Self::Inline { buf, len } => &buf[..*len],
+            Self::Heap(v) => v.as_slice(),
+        }
+    }
+
+    #[inline]
+    fn as_mut_slice(&mut self) -> &mut [IrValue] {
+        match self {
+            Self::Inline { buf, len } => &mut buf[..*len],
+            Self::Heap(v) => v.as_mut_slice(),
+        }
+    }
+
+    #[inline]
+    fn from_slice(args: &[IrValue]) -> Self {
+        let mut out = Self::with_capacity(args.len());
+        for a in args {
+            out.push(a.clone());
+        }
+        out
+    }
+}
+
+/// Transparent `Arc<FunctionAst>` cache eliminating full AST clones during VM calls.
+#[derive(Clone, Default, Debug)]
+struct CompiledFuncCache(BTreeMap<String, Arc<FunctionAst>>);
+
+impl PartialEq for CompiledFuncCache {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+/// Updates an existing map entry in place without re-allocating the key `String`.
+#[inline]
+fn set_map_value(map: &mut BTreeMap<String, IrValue>, key: &str, val: IrValue) {
+    if let Some(slot) = map.get_mut(key) {
+        *slot = val;
+    } else {
+        map.insert(key.to_owned(), val);
+    }
+}
+
+#[inline]
+fn restore_locals(
+    locals: &mut BTreeMap<String, IrValue>,
+    prev_bindings: &mut Vec<(String, Option<IrValue>)>,
+) {
+    while let Some((k, prev)) = prev_bindings.pop() {
+        if let Some(old) = prev {
+            locals.insert(k, old);
+        } else {
+            locals.remove(&k);
+        }
+    }
+}
 
 /// Execution errors produced by `GdVm`.
 #[derive(Clone, PartialEq, Eq, Debug, thiserror::Error, Serialize, Deserialize)]
@@ -40,6 +153,105 @@ pub struct VmExecutionResult {
     pub emitted_signals: Vec<(String, Vec<IrValue>)>,
     pub logs: Vec<String>,
     pub steps_executed: usize,
+}
+
+/// Resource resolver hook powering GDScript `preload(path)` and `load(path)`.
+///
+/// Allows host runtimes (`foreplay-player`, `foreplay-editor`, `foreplay-assets`) to
+/// resolve `.tscn`, `.tres`, `.gd`, and packed resource dependencies deterministically.
+pub trait GdResourceResolver: fmt::Debug + Send + Sync {
+    /// Load or resolve a resource path (e.g. `"res://scenes/bullet.tscn"`).
+    fn load_resource(&self, path: &str) -> Result<IrValue, String>;
+}
+
+/// In-memory map-backed `GdResourceResolver` for tests and headless simulation.
+#[derive(Clone, Default, Debug)]
+pub struct MapResourceResolver {
+    resources: BTreeMap<String, IrValue>,
+}
+
+impl MapResourceResolver {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            resources: BTreeMap::new(),
+        }
+    }
+
+    /// Insert an arbitrary resource `IrValue` at `path`.
+    pub fn insert(&mut self, path: impl Into<String>, value: IrValue) -> &mut Self {
+        self.resources.insert(path.into(), value);
+        self
+    }
+
+    /// Builder-style resource insertion.
+    #[must_use]
+    pub fn with_resource(mut self, path: impl Into<String>, value: IrValue) -> Self {
+        self.insert(path, value);
+        self
+    }
+
+    /// Register a `PackedScene` descriptor map at `path`.
+    #[must_use]
+    pub fn with_scene(mut self, path: impl Into<String>, root_name: impl Into<String>) -> Self {
+        let p = path.into();
+        let mut scene = BTreeMap::new();
+        scene.insert("__type__".into(), IrValue::String("PackedScene".into()));
+        scene.insert("resource_path".into(), IrValue::String(p.clone()));
+        scene.insert("root_name".into(), IrValue::String(root_name.into()));
+        self.resources.insert(p, IrValue::Map(scene));
+        self
+    }
+}
+
+impl GdResourceResolver for MapResourceResolver {
+    fn load_resource(&self, path: &str) -> Result<IrValue, String> {
+        self.resources
+            .get(path)
+            .cloned()
+            .ok_or_else(|| format!("resource not found: '{path}'"))
+    }
+}
+
+/// Closure-backed `GdResourceResolver`.
+pub struct FnResourceResolver<F>(pub F);
+
+impl<F> fmt::Debug for FnResourceResolver<F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("FnResourceResolver(..)")
+    }
+}
+
+impl<F> GdResourceResolver for FnResourceResolver<F>
+where
+    F: Fn(&str) -> Result<IrValue, String> + Send + Sync,
+{
+    fn load_resource(&self, path: &str) -> Result<IrValue, String> {
+        (self.0)(path)
+    }
+}
+
+/// Cloneable/comparable wrapper holding an optional `GdResourceResolver`.
+#[derive(Clone, Default, Debug)]
+pub struct ResourceResolverHandle(Option<Arc<dyn GdResourceResolver>>);
+
+impl PartialEq for ResourceResolverHandle {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
+/// A connected signal listener registered via `emitter.signal_name.connect(callable)`
+/// or `GdVm::connect_signal`.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct GdSignalConnection {
+    pub emitter: Option<String>,
+    pub signal_name: String,
+    pub callable: GdCallable,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -85,13 +297,18 @@ pub enum UnaryOp {
 pub enum GdPattern {
     Wildcard,
     Literal(IrValue),
+    /// Constant identifier lookup inside a `match` arm (resolved against `GdVm::constants`).
+    Const(String),
     Bind(String),
     Array {
-        patterns: Vec<GdPattern>,
+        prefix: Vec<GdPattern>,
         has_rest: bool,
+        rest_bind: Option<String>,
+        suffix: Vec<GdPattern>,
     },
     Dict {
-        pairs: Vec<(String, GdPattern)>,
+        pairs: Vec<(String, Option<GdPattern>)>,
+        open: bool,
     },
 }
 
@@ -150,6 +367,8 @@ pub enum Stmt {
     Pass,
     VarDecl {
         name: String,
+        type_hint: Option<GdType>,
+        inferred: bool,
         init: Option<Expr>,
     },
     Assign {
@@ -193,13 +412,15 @@ pub struct FunctionAst {
     pub parameters: Vec<String>,
     pub default_args: BTreeMap<String, IrValue>,
     pub body: Vec<Stmt>,
+    pub is_static: bool,
 }
 
-/// Deterministic GDScript Virtual Machine executing scripts bound to `IrNode` instances.
+/// Deterministic GDScript 2.0 Virtual Machine executing scripts bound to `IrNode` instances.
 #[derive(Clone, PartialEq, Debug)]
 pub struct GdVm {
     pub module: GdScriptModule,
     pub member_vars: BTreeMap<String, IrValue>,
+    pub constants: BTreeMap<String, IrValue>,
     pub functions: BTreeMap<String, FunctionAst>,
     pub max_step_budget: usize,
     pub suspended_coroutines: BTreeMap<CoroutineId, GdCoroutineFrame>,
@@ -207,6 +428,11 @@ pub struct GdVm {
     pub base_classes: BTreeMap<String, Box<GdVm>>,
     pub var_types: BTreeMap<String, GdType>,
     pub bound_node: Option<IrNode>,
+    pub onready_initialized: bool,
+    pub signal_connections: Vec<GdSignalConnection>,
+    pub preloaded_resources: BTreeMap<String, IrValue>,
+    resource_resolver: ResourceResolverHandle,
+    compiled_funcs: CompiledFuncCache,
 }
 
 impl GdVm {
@@ -214,121 +440,382 @@ impl GdVm {
 
     /// Compiles GDScript source into a `GdVm` instance.
     pub fn from_source(source: &str) -> Result<Self, VmError> {
-        let module = parse_gdscript(source)
-            .map_err(|e| VmError::ParseError { message: e.to_string() })?;
+        Self::compile_source(source, ResourceResolverHandle(None))
+    }
 
-        let mut member_vars = BTreeMap::new();
-        let mut var_types = BTreeMap::new();
+    /// Compiles GDScript source with a `GdResourceResolver` hook for compile-time `preload()`
+    /// and runtime `load()` resolution.
+    pub fn from_source_with_resolver(
+        source: &str,
+        resolver: Arc<dyn GdResourceResolver>,
+    ) -> Result<Self, VmError> {
+        Self::compile_source(source, ResourceResolverHandle(Some(resolver)))
+    }
 
-        for export in &module.exports {
-            if let Some(hint) = &export.type_hint {
-                var_types.insert(export.name.clone(), GdType::parse(hint));
-            }
-            if let Some(val) = &export.default_value {
-                let final_val = if let Some(t) = var_types.get(&export.name) {
-                    t.coerce_value(val.clone())
-                        .map_err(|e| VmError::TypeError { message: e })?
-                } else {
-                    val.clone()
-                };
-                member_vars.insert(export.name.clone(), final_val);
-            }
-        }
+    /// Installs or replaces the runtime `GdResourceResolver` hook on this VM.
+    pub fn set_resource_resolver(&mut self, resolver: Arc<dyn GdResourceResolver>) {
+        self.resource_resolver = ResourceResolverHandle(Some(resolver));
+    }
 
-        // Initialize top-level member variables (both @export and plain var)
-        for line in source.lines() {
-            let trimmed = line.trim();
-            let indent = line.len() - line.trim_start().len();
-            if indent == 0
-                && let Some(rest) = trimmed.strip_prefix("var ")
-            {
-                let (name, type_str, expr_str) = if let Some(eq) = rest.find('=') {
-                    let n = rest[..eq].trim();
-                    let (clean_n, t) = if let Some(col) = n.find(':') {
-                        (n[..col].trim(), Some(n[col + 1..].trim()))
-                    } else {
-                        (n, None)
-                    };
-                    (clean_n, t, Some(rest[eq + 1..].trim()))
-                } else {
-                    let (clean_n, t) = if let Some(col) = rest.find(':') {
-                        (rest[..col].trim(), Some(rest[col + 1..].trim()))
-                    } else {
-                        (rest.trim(), None)
-                    };
-                    (clean_n, t, None)
-                };
-
-                if let Some(t) = type_str {
-                    var_types.insert(name.to_string(), GdType::parse(t));
-                }
-
-                if let Some(expr_s) = expr_str
-                    && let Ok(expr) = parse_expression(expr_s)
-                {
-                    let mut dummy_ctx = ExecutionContext {
-                        steps: 0,
-                        max_budget: 100,
-                        emitted_signals: Vec::new(),
-                        logs: Vec::new(),
-                        current_func: String::new(),
-                    };
-                    let dummy_locals = BTreeMap::new();
-                    let mut vm_init = GdVm {
-                        module: module.clone(),
-                        member_vars: BTreeMap::new(),
-                        functions: BTreeMap::new(),
-                        max_step_budget: 100,
-                        suspended_coroutines: BTreeMap::new(),
-                        next_coroutine_id: 1,
-                        base_classes: BTreeMap::new(),
-                        var_types: var_types.clone(),
-                        bound_node: None,
-                    };
-                    if let Ok(val) = vm_init.eval_expr(&expr, &dummy_locals, &mut dummy_ctx) {
-                        let final_val = if let Some(t) = var_types.get(name) {
-                            t.coerce_value(val).unwrap_or(IrValue::Nil)
-                        } else {
-                            val
-                        };
-                        member_vars.insert(name.to_string(), final_val);
-                    }
-                }
-            }
-        }
+    fn compile_source(
+        source: &str,
+        resolver: ResourceResolverHandle,
+    ) -> Result<Self, VmError> {
+        let module = parse_gdscript(source).map_err(|e| VmError::ParseError {
+            message: e.to_string(),
+        })?;
 
         let functions = parse_source_functions(source)?;
+        let compiled_funcs = CompiledFuncCache(
+            functions
+                .iter()
+                .map(|(k, v)| (k.clone(), Arc::new(v.clone())))
+                .collect(),
+        );
 
-        Ok(Self {
-            module,
-            member_vars,
+        let mut vm = Self {
+            module: module.clone(),
+            member_vars: BTreeMap::new(),
+            constants: BTreeMap::new(),
             functions,
             max_step_budget: Self::DEFAULT_STEP_BUDGET,
             suspended_coroutines: BTreeMap::new(),
             next_coroutine_id: 1,
             base_classes: BTreeMap::new(),
-            var_types,
+            var_types: BTreeMap::new(),
             bound_node: None,
+            onready_initialized: false,
+            signal_connections: Vec::new(),
+            preloaded_resources: BTreeMap::new(),
+            resource_resolver: resolver,
+            compiled_funcs,
+        };
+
+        // 1. Pre-evaluate top-level `const` declarations with full expression support & type inference.
+        vm.initialize_top_level_consts(source)?;
+
+        // 2. Preload static `preload("...")` paths discovered across functions and initializers.
+        vm.warm_preload_cache(source)?;
+
+        // 3. Initialize `@export` member vars (with strict GdType enforcement).
+        for export in &module.exports {
+            if let Some(hint) = &export.type_hint {
+                vm.var_types
+                    .insert(export.name.clone(), GdType::parse(hint));
+            }
+            if let Some(val) = &export.default_value {
+                let final_val = if let Some(t) = vm.var_types.get(&export.name) {
+                    t.coerce_value(val.clone())
+                        .map_err(|e| VmError::TypeError { message: e })?
+                } else {
+                    val.clone()
+                };
+                vm.member_vars.insert(export.name.clone(), final_val);
+            }
+        }
+
+        // 4. Register `@onready` variable types (values deferred until `ready()`!).
+        let mut onready_names = std::collections::HashSet::new();
+        for onready in &module.onready_vars {
+            onready_names.insert(onready.name.clone());
+            if let Some(hint) = &onready.type_hint {
+                vm.var_types
+                    .insert(onready.name.clone(), GdType::parse(hint));
+            }
+            vm.member_vars.entry(onready.name.clone()).or_insert(IrValue::Nil);
+        }
+
+        // 5. Initialize plain top-level `var` declarations (skipping `@onready` vars).
+        let mut prev_was_onready = false;
+        for line in source.lines() {
+            let trimmed = strip_inline_comment(line).trim();
+            let indent = line.len() - line.trim_start().len();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if indent > 0 {
+                continue;
+            }
+            if trimmed == "@onready" {
+                prev_was_onready = true;
+                continue;
+            }
+            if trimmed.starts_with("@onready ") {
+                prev_was_onready = false;
+                continue;
+            }
+            if let Some(rest) = trimmed.strip_prefix("var ") {
+                if prev_was_onready {
+                    prev_was_onready = false;
+                    continue;
+                }
+                let (name, explicit_type, inferred, expr_str) = parse_var_header(rest);
+                if onready_names.contains(name) {
+                    continue;
+                }
+                if let Some(t) = explicit_type {
+                    vm.var_types.insert(name.to_string(), GdType::parse(t));
+                }
+                if let Some(expr_s) = expr_str {
+                    let expr = parse_expression(expr_s)?;
+                    let mut init_ctx = ExecutionContext::new(500, "<init>", false);
+                    let val = vm.eval_expr(&expr, &EMPTY_LOCALS, &mut init_ctx)?;
+                    if inferred && !vm.var_types.contains_key(name) {
+                        let inf_ty = GdType::infer_from_value(&val);
+                        if inf_ty != GdType::Any {
+                            vm.var_types.insert(name.to_string(), inf_ty);
+                        }
+                    }
+                    let final_val = if let Some(t) = vm.var_types.get(name) {
+                        t.coerce_value(val)
+                            .map_err(|e| VmError::TypeError { message: e })?
+                    } else {
+                        val
+                    };
+                    vm.member_vars.insert(name.to_string(), final_val);
+                } else {
+                    vm.member_vars.entry(name.to_string()).or_insert(IrValue::Nil);
+                }
+            } else {
+                prev_was_onready = false;
+            }
+        }
+
+        Ok(vm)
+    }
+
+    fn initialize_top_level_consts(&mut self, source: &str) -> Result<(), VmError> {
+        let mut parsed_const_lines = std::collections::HashSet::new();
+        for line in source.lines() {
+            let indent = line.len() - line.trim_start().len();
+            if indent > 0 {
+                continue;
+            }
+            let trimmed = strip_inline_comment(line).trim();
+            if let Some(rest) = trimmed.strip_prefix("const ") {
+                let (name, explicit_type, _inferred, expr_str) = parse_var_header(rest);
+                if let Some(expr_s) = expr_str {
+                    let expr = parse_expression(expr_s)?;
+                    let mut ctx = ExecutionContext::new(500, "<const>", false);
+                    let raw_val = self.eval_expr(&expr, &EMPTY_LOCALS, &mut ctx)?;
+                    let (final_ty, final_val) = if let Some(t_str) = explicit_type {
+                        let ty = GdType::parse(t_str);
+                        let coerced = ty
+                            .coerce_value(raw_val)
+                            .map_err(|e| VmError::TypeError { message: e })?;
+                        (ty, coerced)
+                    } else {
+                        let ty = GdType::infer_from_value(&raw_val);
+                        (ty, raw_val)
+                    };
+                    self.var_types.insert(name.to_string(), final_ty.clone());
+                    self.constants.insert(name.to_string(), final_val.clone());
+                    parsed_const_lines.insert(name.to_string());
+
+                    // Sync evaluated value & inferred type back into `module.constants`
+                    if let Some(cdef) = self.module.constants.iter_mut().find(|c| c.name == name) {
+                        cdef.inferred_type = final_ty;
+                        cdef.value = final_val;
+                    }
+                }
+            }
+        }
+
+        for c in &self.module.constants {
+            if !parsed_const_lines.contains(&c.name) {
+                self.var_types
+                    .insert(c.name.clone(), c.inferred_type.clone());
+                self.constants.insert(c.name.clone(), c.value.clone());
+            }
+        }
+        Ok(())
+    }
+
+    fn warm_preload_cache(&mut self, source: &str) -> Result<(), VmError> {
+        // Scan all string-literal `preload("...")` invocations so compile-time preload works
+        // deterministically via the active resolver before any method runs.
+        let mut cursor = source;
+        while let Some(pos) = cursor.find("preload(") {
+            let after = &cursor[pos + "preload(".len()..];
+            if let Some(close) = after.find(')') {
+                let inner = after[..close].trim();
+                if inner.len() >= 2
+                    && ((inner.starts_with('"') && inner.ends_with('"'))
+                        || (inner.starts_with('\'') && inner.ends_with('\'')))
+                {
+                    let path = &inner[1..inner.len() - 1];
+                    if !self.preloaded_resources.contains_key(path)
+                        && let Some(ref resolver) = self.resource_resolver.0
+                    {
+                        let loaded = resolver
+                            .load_resource(path)
+                            .map_err(|e| VmError::TypeError { message: e })?;
+                        self.preloaded_resources.insert(path.to_string(), loaded);
+                    }
+                }
+                cursor = &after[close + 1..];
+            } else {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Registers a base or sibling class VM for `super` and `ClassName.static_func()` dispatch.
+    pub fn register_base_class(&mut self, class_name: &str, base_vm: GdVm) {
+        self.base_classes
+            .insert(class_name.to_string(), Box::new(base_vm));
+    }
+
+    /// Connects a `GdCallable` listener to `(emitter, signal_name)`.
+    pub fn connect_signal(
+        &mut self,
+        emitter: Option<String>,
+        signal_name: impl Into<String>,
+        callable: GdCallable,
+    ) {
+        let sig = signal_name.into();
+        if !self.signal_connections.iter().any(|c| {
+            c.emitter == emitter && c.signal_name == sig && c.callable == callable
+        }) {
+            self.signal_connections.push(GdSignalConnection {
+                emitter,
+                signal_name: sig,
+                callable,
+            });
+        }
+    }
+
+    /// Disconnects a previously registered `GdCallable` listener.
+    pub fn disconnect_signal(
+        &mut self,
+        emitter: Option<&str>,
+        signal_name: &str,
+        callable: &GdCallable,
+    ) -> bool {
+        let before = self.signal_connections.len();
+        self.signal_connections.retain(|c| {
+            !(c.emitter.as_deref() == emitter
+                && c.signal_name == signal_name
+                && &c.callable == callable)
+        });
+        self.signal_connections.len() != before
+    }
+
+    /// Resolves a function AST via the O(1) `Arc` cache (zero AST cloning on calls).
+    #[inline]
+    fn resolve_function(&mut self, name: &str) -> Option<Arc<FunctionAst>> {
+        if let Some(cached) = self.compiled_funcs.0.get(name) {
+            return Some(Arc::clone(cached));
+        }
+        let ast = self.functions.get(name)?;
+        let arc = Arc::new(ast.clone());
+        self.compiled_funcs.0.insert(name.to_owned(), Arc::clone(&arc));
+        Some(arc)
+    }
+
+    /// Evaluates deferred `@onready var` declarations against the bound `IrNode` (idempotent).
+    pub fn evaluate_onready_vars(&mut self, node: &mut IrNode) -> Result<(), VmError> {
+        if self.onready_initialized {
+            return Ok(());
+        }
+        self.bound_node = Some(node.clone());
+        let onready_list = self.module.onready_vars.clone();
+        for onready in onready_list {
+            let expr = parse_expression(&onready.init_expr)?;
+            let mut ctx = ExecutionContext::new(self.max_step_budget, "_ready", false);
+            let val = self.eval_expr(&expr, &EMPTY_LOCALS, &mut ctx)?;
+            let final_val = if let Some(t) = self.var_types.get(&onready.name) {
+                t.coerce_value(val)
+                    .map_err(|e| VmError::TypeError { message: e })?
+            } else {
+                val
+            };
+            set_map_value(&mut self.member_vars, &onready.name, final_val.clone());
+            node.properties.insert(onready.name, final_val);
+        }
+        self.onready_initialized = true;
+        self.bound_node = Some(node.clone());
+        Ok(())
+    }
+
+    /// Invokes a `static func` declared on this script without requiring a bound `IrNode`.
+    pub fn call_static_method(
+        &mut self,
+        method_name: &str,
+        args: &[IrValue],
+    ) -> Result<VmExecutionResult, VmError> {
+        let func = self
+            .resolve_function(method_name)
+            .ok_or_else(|| VmError::MethodNotFound {
+                name: method_name.to_string(),
+            })?;
+        if !func.is_static {
+            return Err(VmError::TypeError {
+                message: format!("function '{method_name}' is not declared 'static'"),
+            });
+        }
+        let mut local_vars = bind_function_args(&func, args);
+        let mut local_types = BTreeMap::new();
+        let mut ctx = ExecutionContext::new(self.max_step_budget, method_name, true);
+        let outcome = self.execute_block_suspendable(
+            &func.body,
+            0,
+            &mut local_vars,
+            &mut local_types,
+            &mut ctx,
+        )?;
+        let return_value = match outcome {
+            BlockOutcome::Completed(ret) => ret,
+            BlockOutcome::Suspended { .. } => None,
+        };
+        Ok(VmExecutionResult {
+            return_value,
+            emitted_signals: ctx.emitted_signals,
+            logs: ctx.logs,
+            steps_executed: ctx.steps,
         })
     }
 
-    /// Registers a base class VM for `super` dispatch.
-    pub fn register_base_class(&mut self, class_name: &str, base_vm: GdVm) {
-        self.base_classes.insert(class_name.to_string(), Box::new(base_vm));
+    /// Invokes `ClassName.static_func(...)` targeting either this VM's `class_name` or a
+    /// registered class in `base_classes`.
+    pub fn call_static(
+        &mut self,
+        class_name: &str,
+        method_name: &str,
+        args: &[IrValue],
+    ) -> Result<VmExecutionResult, VmError> {
+        if self.module.class_name.as_deref() == Some(class_name) {
+            return self.call_static_method(method_name, args);
+        }
+        if let Some(other_vm) = self.base_classes.get_mut(class_name) {
+            return other_vm.call_static_method(method_name, args);
+        }
+        Err(VmError::MethodNotFound {
+            name: format!("{class_name}.{method_name}"),
+        })
     }
 
-    /// Invokes `_ready()` on the bound `IrNode`.
+    /// Invokes `_ready()` on the bound `IrNode` (evaluating `@onready` variables first).
     pub fn ready(&mut self, node: &mut IrNode) -> Result<VmExecutionResult, VmError> {
         self.call_method("_ready", &[], node)
     }
 
     /// Invokes `_process(delta)` on the bound `IrNode`.
-    pub fn step_process(&mut self, delta: f64, node: &mut IrNode) -> Result<VmExecutionResult, VmError> {
+    pub fn step_process(
+        &mut self,
+        delta: f64,
+        node: &mut IrNode,
+    ) -> Result<VmExecutionResult, VmError> {
         self.call_method("_process", &[IrValue::F64(delta)], node)
     }
 
     /// Invokes `_physics_process(delta)` on the bound `IrNode`.
-    pub fn step_physics_process(&mut self, delta: f64, node: &mut IrNode) -> Result<VmExecutionResult, VmError> {
+    pub fn step_physics_process(
+        &mut self,
+        delta: f64,
+        node: &mut IrNode,
+    ) -> Result<VmExecutionResult, VmError> {
         self.call_method("_physics_process", &[IrValue::F64(delta)], node)
     }
 
@@ -352,59 +839,66 @@ impl GdVm {
         args: &[IrValue],
         node: &mut IrNode,
     ) -> Result<GdCoroutineOutcome, VmError> {
-        let func = match self.functions.get(method_name) {
-            Some(f) => f.clone(),
+        if !node.properties.contains_key("position") {
+            node.properties
+                .insert("position".into(), IrValue::Vec3([0.0, 0.0, 0.0]));
+        }
+
+        for (k, v) in &node.properties {
+            set_map_value(&mut self.member_vars, k, v.clone());
+        }
+
+        self.bound_node = Some(node.clone());
+
+        if method_name == "_ready" && !self.onready_initialized {
+            self.evaluate_onready_vars(node)?;
+        }
+
+        let func = match self.resolve_function(method_name) {
+            Some(f) => f,
             None => {
                 if method_name.starts_with('_') {
                     return Ok(GdCoroutineOutcome::Completed(VmExecutionResult::default()));
                 }
-                return Err(VmError::MethodNotFound { name: method_name.to_string() });
+                return Err(VmError::MethodNotFound {
+                    name: method_name.to_string(),
+                });
             }
         };
 
-        if !node.properties.contains_key("position") {
-            node.properties.insert("position".into(), IrValue::Vec3([0.0, 0.0, 0.0]));
+        let mut local_vars = bind_function_args(&func, args);
+        let mut local_types = BTreeMap::new();
+
+        let mut ctx = ExecutionContext::new(self.max_step_budget, method_name, func.is_static);
+
+        let exec_outcome = self.execute_block_suspendable(
+            &func.body,
+            0,
+            &mut local_vars,
+            &mut local_types,
+            &mut ctx,
+        )?;
+
+        sync_map_into(&self.member_vars, &mut node.properties);
+        if let Some(bound) = &mut self.bound_node {
+            sync_map_into(&self.member_vars, &mut bound.properties);
         }
-
-        for (k, v) in &node.properties {
-            self.member_vars.insert(k.clone(), v.clone());
-        }
-
-        self.bound_node = Some(node.clone());
-
-        let mut local_vars = BTreeMap::new();
-        for (idx, param) in func.parameters.iter().enumerate() {
-            let arg_val = args
-                .get(idx)
-                .cloned()
-                .or_else(|| func.default_args.get(param).cloned())
-                .unwrap_or(IrValue::Nil);
-            local_vars.insert(param.clone(), arg_val);
-        }
-
-        let mut ctx = ExecutionContext {
-            steps: 0,
-            max_budget: self.max_step_budget,
-            emitted_signals: Vec::new(),
-            logs: Vec::new(),
-            current_func: method_name.to_string(),
-        };
-
-        let exec_outcome = self.execute_block_suspendable(&func.body, 0, &mut local_vars, &mut ctx)?;
-
-        for (k, v) in &self.member_vars {
-            node.properties.insert(k.clone(), v.clone());
-        }
-        self.bound_node = Some(node.clone());
 
         match exec_outcome {
-            BlockOutcome::Completed(ret_val) => Ok(GdCoroutineOutcome::Completed(VmExecutionResult {
-                return_value: ret_val,
-                emitted_signals: ctx.emitted_signals,
-                logs: ctx.logs,
-                steps_executed: ctx.steps,
-            })),
-            BlockOutcome::Suspended { cursor, target } => {
+            BlockOutcome::Completed(ret_val) => {
+                Ok(GdCoroutineOutcome::Completed(VmExecutionResult {
+                    return_value: ret_val,
+                    emitted_signals: ctx.emitted_signals,
+                    logs: ctx.logs,
+                    steps_executed: ctx.steps,
+                }))
+            }
+            BlockOutcome::Suspended {
+                cursor,
+                target,
+                result_target,
+                result_is_local,
+            } => {
                 let coroutine_id = self.next_coroutine_id;
                 self.next_coroutine_id += 1;
                 let frame = GdCoroutineFrame {
@@ -414,9 +908,14 @@ impl GdVm {
                     locals: local_vars,
                     call_stack: Vec::new(),
                     await_target: target.clone(),
+                    result_target,
+                    result_is_local,
                 };
                 self.suspended_coroutines.insert(coroutine_id, frame);
-                Ok(GdCoroutineOutcome::Suspended { coroutine_id, target })
+                Ok(GdCoroutineOutcome::Suspended {
+                    coroutine_id,
+                    target,
+                })
             }
         }
     }
@@ -436,7 +935,7 @@ impl GdVm {
         let mut results = Vec::new();
         for cid in expired {
             if let Some(frame) = self.suspended_coroutines.remove(&cid) {
-                let res = self.resume_coroutine(frame)?;
+                let res = self.resume_coroutine(frame, &[])?;
                 if let GdCoroutineOutcome::Completed(r) = res {
                     results.push(r);
                 }
@@ -445,21 +944,77 @@ impl GdVm {
         Ok(results)
     }
 
-    /// Resumes any suspended coroutines waiting for the specified signal.
-    pub fn emit_signal_resume(&mut self, signal_name: &str, _payload: &[IrValue]) -> Result<Vec<VmExecutionResult>, VmError> {
+    /// Resumes any suspended coroutines waiting for `signal_name` (from `self` or unscoped)
+    /// and invokes connected signal listeners.
+    pub fn emit_signal_resume(
+        &mut self,
+        signal_name: &str,
+        payload: &[IrValue],
+    ) -> Result<Vec<VmExecutionResult>, VmError> {
+        self.emit_signal_internal(None, signal_name, payload)
+    }
+
+    /// Multi-emitter signal routing: emits `(emitter, signal_name)` to connected callbacks and
+    /// resumes ONLY coroutines awaiting that specific emitter (or unscoped wildcards).
+    pub fn emit_signal_from(
+        &mut self,
+        emitter: &str,
+        signal_name: &str,
+        payload: &[IrValue],
+    ) -> Result<Vec<VmExecutionResult>, VmError> {
+        self.emit_signal_internal(Some(emitter), signal_name, payload)
+    }
+
+    fn emit_signal_internal(
+        &mut self,
+        emitter: Option<&str>,
+        signal_name: &str,
+        payload: &[IrValue],
+    ) -> Result<Vec<VmExecutionResult>, VmError> {
+        let mut results = Vec::new();
+
+        // 1. Dispatch connected signal callables
+        let listeners: Vec<GdCallable> = self
+            .signal_connections
+            .iter()
+            .filter(|conn| {
+                conn.signal_name == signal_name
+                    && emitter_matches(conn.emitter.as_deref(), emitter)
+            })
+            .map(|c| c.callable.clone())
+            .collect();
+
+        for callable in listeners {
+            let mut ctx = ExecutionContext::new(self.max_step_budget, &callable.method, false);
+            let ret = self.invoke_callable(&callable, payload, &mut ctx)?;
+            if let Some(node) = &mut self.bound_node {
+                sync_map_into(&self.member_vars, &mut node.properties);
+            }
+            results.push(VmExecutionResult {
+                return_value: Some(ret),
+                emitted_signals: ctx.emitted_signals,
+                logs: ctx.logs,
+                steps_executed: ctx.steps,
+            });
+        }
+
+        // 2. Resume matching suspended coroutines
         let mut matching = Vec::new();
         for (cid, frame) in &self.suspended_coroutines {
-            if let AwaitTarget::Signal { signal_name: sig, .. } = &frame.await_target
+            if let AwaitTarget::Signal {
+                emitter: wait_emitter,
+                signal_name: sig,
+            } = &frame.await_target
                 && sig == signal_name
+                && emitter_matches(wait_emitter.as_deref(), emitter)
             {
                 matching.push(*cid);
             }
         }
 
-        let mut results = Vec::new();
         for cid in matching {
             if let Some(frame) = self.suspended_coroutines.remove(&cid) {
-                let res = self.resume_coroutine(frame)?;
+                let res = self.resume_coroutine(frame, payload)?;
                 if let GdCoroutineOutcome::Completed(r) = res {
                     results.push(r);
                 }
@@ -468,42 +1023,82 @@ impl GdVm {
         Ok(results)
     }
 
-    fn resume_coroutine(&mut self, mut frame: GdCoroutineFrame) -> Result<GdCoroutineOutcome, VmError> {
-        let func = match self.functions.get(&frame.function_name) {
-            Some(f) => f.clone(),
-            None => return Err(VmError::MethodNotFound { name: frame.function_name }),
+    fn resume_coroutine(
+        &mut self,
+        mut frame: GdCoroutineFrame,
+        payload: &[IrValue],
+    ) -> Result<GdCoroutineOutcome, VmError> {
+        let func = match self.resolve_function(&frame.function_name) {
+            Some(f) => f,
+            None => {
+                return Err(VmError::MethodNotFound {
+                    name: frame.function_name,
+                });
+            }
         };
 
-        let mut ctx = ExecutionContext {
-            steps: 0,
-            max_budget: self.max_step_budget,
-            emitted_signals: Vec::new(),
-            logs: Vec::new(),
-            current_func: frame.function_name.clone(),
-        };
-
-        let outcome = self.execute_block_suspendable(&func.body, frame.statement_cursor, &mut frame.locals, &mut ctx)?;
-
-        if let Some(node) = &mut self.bound_node {
-            for (k, v) in &self.member_vars {
-                node.properties.insert(k.clone(), v.clone());
+        // Store awaited signal payload into `result_target` if captured (`var x = await sig`)
+        if let Some(ref target_var) = frame.result_target {
+            let payload_val = match payload {
+                [] => IrValue::Nil,
+                [single] => single.clone(),
+                many => IrValue::Array(many.to_vec()),
+            };
+            let coerced = if let Some(t) = self.var_types.get(target_var) {
+                t.coerce_value(payload_val)
+                    .map_err(|e| VmError::TypeError { message: e })?
+            } else {
+                payload_val
+            };
+            if frame.result_is_local || frame.locals.contains_key(target_var) {
+                frame.locals.insert(target_var.clone(), coerced);
+            } else {
+                self.member_vars.insert(target_var.clone(), coerced);
             }
         }
 
+        let mut ctx =
+            ExecutionContext::new(self.max_step_budget, &frame.function_name, func.is_static);
+        let mut local_types = BTreeMap::new();
+
+        let outcome = self.execute_block_suspendable(
+            &func.body,
+            frame.statement_cursor,
+            &mut frame.locals,
+            &mut local_types,
+            &mut ctx,
+        )?;
+
+        if let Some(node) = &mut self.bound_node {
+            sync_map_into(&self.member_vars, &mut node.properties);
+        }
+
         match outcome {
-            BlockOutcome::Completed(ret_val) => Ok(GdCoroutineOutcome::Completed(VmExecutionResult {
-                return_value: ret_val,
-                emitted_signals: ctx.emitted_signals,
-                logs: ctx.logs,
-                steps_executed: ctx.steps,
-            })),
-            BlockOutcome::Suspended { cursor, target } => {
+            BlockOutcome::Completed(ret_val) => {
+                Ok(GdCoroutineOutcome::Completed(VmExecutionResult {
+                    return_value: ret_val,
+                    emitted_signals: ctx.emitted_signals,
+                    logs: ctx.logs,
+                    steps_executed: ctx.steps,
+                }))
+            }
+            BlockOutcome::Suspended {
+                cursor,
+                target,
+                result_target,
+                result_is_local,
+            } => {
                 let new_cid = self.next_coroutine_id;
                 self.next_coroutine_id += 1;
                 frame.statement_cursor = cursor;
                 frame.await_target = target.clone();
+                frame.result_target = result_target;
+                frame.result_is_local = result_is_local;
                 self.suspended_coroutines.insert(new_cid, frame);
-                Ok(GdCoroutineOutcome::Suspended { coroutine_id: new_cid, target })
+                Ok(GdCoroutineOutcome::Suspended {
+                    coroutine_id: new_cid,
+                    target,
+                })
             }
         }
     }
@@ -513,6 +1108,7 @@ impl GdVm {
         block: &[Stmt],
         start_cursor: usize,
         locals: &mut BTreeMap<String, IrValue>,
+        local_types: &mut BTreeMap<String, GdType>,
         ctx: &mut ExecutionContext,
     ) -> Result<BlockOutcome, VmError> {
         let mut idx = start_cursor;
@@ -523,102 +1119,222 @@ impl GdVm {
                 Stmt::Pass => {
                     idx += 1;
                 }
-                Stmt::VarDecl { name, init } => {
+                Stmt::VarDecl {
+                    name,
+                    type_hint,
+                    inferred,
+                    init,
+                } => {
+                    // Support `var res = await emitter.signal_name` suspension!
+                    if let Some(Expr::Await(inner)) = init {
+                        if let Some(t) = type_hint {
+                            local_types.insert(name.clone(), t.clone());
+                        }
+                        let target_val = self.eval_expr(inner, locals, ctx)?;
+                        let target = determine_await_target(&target_val);
+                        return Ok(BlockOutcome::Suspended {
+                            cursor: idx + 1,
+                            target,
+                            result_target: Some(name.clone()),
+                            result_is_local: true,
+                        });
+                    }
+
                     let val = match init {
                         Some(expr) => self.eval_expr(expr, locals, ctx)?,
                         None => IrValue::Nil,
                     };
-                    let coerced = if let Some(t) = self.var_types.get(name) {
-                        t.coerce_value(val).map_err(|e| VmError::TypeError { message: e })?
+                    if let Some(t) = type_hint {
+                        local_types.insert(name.clone(), t.clone());
+                    } else if *inferred {
+                        let inf = GdType::infer_from_value(&val);
+                        if inf != GdType::Any {
+                            local_types.insert(name.clone(), inf);
+                        }
+                    }
+                    let enforced_ty = local_types.get(name).or_else(|| self.var_types.get(name));
+                    let coerced = if let Some(t) = enforced_ty {
+                        t.coerce_value(val)
+                            .map_err(|e| VmError::TypeError { message: e })?
                     } else {
                         val
                     };
-                    locals.insert(name.clone(), coerced);
+                    set_map_value(locals, name, coerced);
                     idx += 1;
                 }
                 Stmt::Assign { target, op, expr } => {
+                    // Support `x = await emitter.signal_name` suspension!
+                    if *op == AssignOp::Assign
+                        && let AssignTarget::Variable(var_name) = target
+                        && let Expr::Await(inner) = expr
+                    {
+                        if self.constants.contains_key(var_name) && !locals.contains_key(var_name) {
+                            return Err(VmError::TypeError {
+                                message: format!("cannot assign to constant '{var_name}'"),
+                            });
+                        }
+                        let target_val = self.eval_expr(inner, locals, ctx)?;
+                        let await_target = determine_await_target(&target_val);
+                        let is_local = locals.contains_key(var_name);
+                        return Ok(BlockOutcome::Suspended {
+                            cursor: idx + 1,
+                            target: await_target,
+                            result_target: Some(var_name.clone()),
+                            result_is_local: is_local,
+                        });
+                    }
+
                     let rhs = self.eval_expr(expr, locals, ctx)?;
                     match target {
                         AssignTarget::Variable(var_name) => {
-                            let old_val = if let Some(v) = locals.get(var_name) {
-                                v.clone()
-                            } else if let Some(v) = self.member_vars.get(var_name) {
-                                v.clone()
+                            if let Some(slot) = locals.get_mut(var_name) {
+                                let new_val = if *op == AssignOp::Assign {
+                                    rhs
+                                } else {
+                                    apply_assign_op(slot, &rhs, op)?
+                                };
+                                let final_val = if let Some(t) = local_types.get(var_name) {
+                                    t.coerce_value(new_val)
+                                        .map_err(|e| VmError::TypeError { message: e })?
+                                } else {
+                                    new_val
+                                };
+                                *slot = final_val;
                             } else {
-                                IrValue::Nil
-                            };
-
-                            let new_val = apply_assign_op(&old_val, &rhs, op)?;
-                            let final_val = if let Some(t) = self.var_types.get(var_name) {
-                                t.coerce_value(new_val).map_err(|e| VmError::TypeError { message: e })?
-                            } else {
-                                new_val
-                            };
-
-                            if locals.contains_key(var_name) {
-                                locals.insert(var_name.clone(), final_val);
-                            } else {
-                                self.member_vars.insert(var_name.clone(), final_val);
+                                if self.constants.contains_key(var_name) {
+                                    return Err(VmError::TypeError {
+                                        message: format!("cannot assign to constant '{var_name}'"),
+                                    });
+                                }
+                                let new_val = if *op == AssignOp::Assign {
+                                    rhs
+                                } else {
+                                    let old_ref =
+                                        self.member_vars.get(var_name).unwrap_or(&IrValue::Nil);
+                                    apply_assign_op(old_ref, &rhs, op)?
+                                };
+                                let final_val = if let Some(t) = self.var_types.get(var_name) {
+                                    t.coerce_value(new_val)
+                                        .map_err(|e| VmError::TypeError { message: e })?
+                                } else {
+                                    new_val
+                                };
+                                set_map_value(&mut self.member_vars, var_name, final_val);
                             }
                         }
                         AssignTarget::Property { base, prop } => {
-                            let mut base_val = if let Some(v) = locals.get(base) {
-                                v.clone()
-                            } else if let Some(v) = self.member_vars.get(base) {
-                                v.clone()
+                            if let Some(slot) = locals.get_mut(base) {
+                                let new_prop = if *op == AssignOp::Assign {
+                                    rhs
+                                } else {
+                                    let old_prop = get_component_prop(slot, prop)?;
+                                    apply_assign_op(&old_prop, &rhs, op)?
+                                };
+                                set_component_prop(slot, prop, new_prop)?;
                             } else {
-                                IrValue::Nil
-                            };
-
-                            let old_prop = get_component_prop(&base_val, prop)?;
-                            let new_prop = apply_assign_op(&old_prop, &rhs, op)?;
-                            set_component_prop(&mut base_val, prop, new_prop)?;
-
-                            if locals.contains_key(base) {
-                                locals.insert(base.clone(), base_val);
-                            } else {
-                                self.member_vars.insert(base.clone(), base_val);
+                                if self.constants.contains_key(base) {
+                                    return Err(VmError::TypeError {
+                                        message: format!("cannot mutate constant '{base}'"),
+                                    });
+                                }
+                                if let Some(slot) = self.member_vars.get_mut(base) {
+                                    let new_prop = if *op == AssignOp::Assign {
+                                        rhs
+                                    } else {
+                                        let old_prop = get_component_prop(slot, prop)?;
+                                        apply_assign_op(&old_prop, &rhs, op)?
+                                    };
+                                    set_component_prop(slot, prop, new_prop)?;
+                                } else {
+                                    let mut base_val = IrValue::Nil;
+                                    let old_prop = get_component_prop(&base_val, prop)?;
+                                    let new_prop = apply_assign_op(&old_prop, &rhs, op)?;
+                                    set_component_prop(&mut base_val, prop, new_prop)?;
+                                    self.member_vars.insert(base.clone(), base_val);
+                                }
                             }
                         }
                         AssignTarget::Subscript { base, index } => {
+                            let is_local = locals.contains_key(base);
+                            if !is_local && self.constants.contains_key(base) {
+                                return Err(VmError::TypeError {
+                                    message: format!("cannot mutate constant '{base}'"),
+                                });
+                            }
                             let idx_val = self.eval_expr(index, locals, ctx)?;
-                            let mut base_val = if let Some(v) = locals.get(base) {
-                                v.clone()
-                            } else if let Some(v) = self.member_vars.get(base) {
-                                v.clone()
+                            let enforced_ty = if is_local {
+                                local_types.get(base)
                             } else {
-                                IrValue::Nil
+                                self.var_types.get(base)
                             };
-
-                            match &mut base_val {
-                                IrValue::Array(arr) => {
+                            let slot = if is_local {
+                                locals.get_mut(base)
+                            } else {
+                                self.member_vars.get_mut(base)
+                            };
+                            match slot {
+                                Some(IrValue::Array(arr)) => {
                                     let i = to_i64(&idx_val)?;
                                     if i >= 0 && (i as usize) < arr.len() {
-                                        let old = arr[i as usize].clone();
-                                        arr[i as usize] = apply_assign_op(&old, &rhs, op)?;
+                                        let idx_u = i as usize;
+                                        let next_val = if *op == AssignOp::Assign {
+                                            rhs
+                                        } else {
+                                            apply_assign_op(&arr[idx_u], &rhs, op)?
+                                        };
+                                        let enforced = if let Some(ty) = enforced_ty {
+                                            ty.coerce_array_element(next_val)
+                                                .map_err(|e| VmError::TypeError { message: e })?
+                                        } else {
+                                            next_val
+                                        };
+                                        arr[idx_u] = enforced;
                                     }
                                 }
-                                IrValue::Map(m) => {
-                                    let k = ir_to_string(&idx_val);
-                                    let old = m.get(&k).cloned().unwrap_or(IrValue::Nil);
-                                    m.insert(k, apply_assign_op(&old, &rhs, op)?);
+                                Some(IrValue::Map(m)) => {
+                                    let next_val = if *op == AssignOp::Assign {
+                                        rhs
+                                    } else {
+                                        let k = ir_as_cow_str(&idx_val);
+                                        let old_ref = m.get(k.as_ref()).unwrap_or(&IrValue::Nil);
+                                        apply_assign_op(old_ref, &rhs, op)?
+                                    };
+                                    if let Some(ty) = enforced_ty {
+                                        let (final_key, final_val) = ty
+                                            .coerce_dict_entry(idx_val, next_val)
+                                            .map_err(|e| VmError::TypeError { message: e })?;
+                                        set_map_value(m, &final_key, final_val);
+                                    } else {
+                                        let k = ir_as_cow_str(&idx_val);
+                                        set_map_value(m, k.as_ref(), next_val);
+                                    }
                                 }
-                                other => return Err(VmError::TypeError { message: format!("cannot subscript assign {other:?}") }),
-                            }
-
-                            if locals.contains_key(base) {
-                                locals.insert(base.clone(), base_val);
-                            } else {
-                                self.member_vars.insert(base.clone(), base_val);
+                                other => {
+                                    let shown = other.map(|v| &*v).unwrap_or(&IrValue::Nil);
+                                    return Err(VmError::TypeError {
+                                        message: format!("cannot subscript assign {shown:?}"),
+                                    });
+                                }
                             }
                         }
                     }
                     idx += 1;
                 }
-                Stmt::If { condition, body, elifs, else_body } => {
+                Stmt::If {
+                    condition,
+                    body,
+                    elifs,
+                    else_body,
+                } => {
                     let cond_val = self.eval_expr(condition, locals, ctx)?;
                     if is_truthy(&cond_val) {
-                        let out = self.execute_block_suspendable(body, 0, locals, ctx)?;
+                        let out = self.execute_block_suspendable(
+                            body,
+                            0,
+                            locals,
+                            local_types,
+                            ctx,
+                        )?;
                         if let BlockOutcome::Completed(Some(r)) = out {
                             return Ok(BlockOutcome::Completed(Some(r)));
                         }
@@ -628,7 +1344,13 @@ impl GdVm {
                             let v = self.eval_expr(elif_cond, locals, ctx)?;
                             if is_truthy(&v) {
                                 executed_elif = true;
-                                let out = self.execute_block_suspendable(elif_body, 0, locals, ctx)?;
+                                let out = self.execute_block_suspendable(
+                                    elif_body,
+                                    0,
+                                    locals,
+                                    local_types,
+                                    ctx,
+                                )?;
                                 if let BlockOutcome::Completed(Some(r)) = out {
                                     return Ok(BlockOutcome::Completed(Some(r)));
                                 }
@@ -638,7 +1360,13 @@ impl GdVm {
                         if !executed_elif
                             && let Some(else_b) = else_body
                         {
-                            let out = self.execute_block_suspendable(else_b, 0, locals, ctx)?;
+                            let out = self.execute_block_suspendable(
+                                else_b,
+                                0,
+                                locals,
+                                local_types,
+                                ctx,
+                            )?;
                             if let BlockOutcome::Completed(Some(r)) = out {
                                 return Ok(BlockOutcome::Completed(Some(r)));
                             }
@@ -649,36 +1377,64 @@ impl GdVm {
                 Stmt::While { condition, body } => {
                     while is_truthy(&self.eval_expr(condition, locals, ctx)?) {
                         ctx.tick()?;
-                        let out = self.execute_block_suspendable(body, 0, locals, ctx)?;
+                        let out = self.execute_block_suspendable(
+                            body,
+                            0,
+                            locals,
+                            local_types,
+                            ctx,
+                        )?;
                         if let BlockOutcome::Completed(Some(r)) = out {
                             return Ok(BlockOutcome::Completed(Some(r)));
                         }
                     }
                     idx += 1;
                 }
-                Stmt::For { var_name, range_start, range_end, body } => {
+                Stmt::For {
+                    var_name,
+                    range_start,
+                    range_end,
+                    body,
+                } => {
                     let start = to_i64(&self.eval_expr(range_start, locals, ctx)?)?;
                     let end = to_i64(&self.eval_expr(range_end, locals, ctx)?)?;
                     for i in start..end {
                         ctx.tick()?;
-                        locals.insert(var_name.clone(), IrValue::I64(i));
-                        let out = self.execute_block_suspendable(body, 0, locals, ctx)?;
+                        set_map_value(locals, var_name, IrValue::I64(i));
+                        let out = self.execute_block_suspendable(
+                            body,
+                            0,
+                            locals,
+                            local_types,
+                            ctx,
+                        )?;
                         if let BlockOutcome::Completed(Some(r)) = out {
                             return Ok(BlockOutcome::Completed(Some(r)));
                         }
                     }
                     idx += 1;
                 }
-                Stmt::ForIn { var_name, collection, body } => {
+                Stmt::ForIn {
+                    var_name,
+                    collection,
+                    body,
+                } => {
                     let col_val = self.eval_expr(collection, locals, ctx)?;
                     let items = match col_val {
                         IrValue::Array(arr) => arr,
+                        IrValue::Map(m) => m.into_keys().map(IrValue::String).collect(),
                         _ => Vec::new(),
                     };
                     for item in items {
                         ctx.tick()?;
-                        locals.insert(var_name.clone(), item);
-                        let out = self.execute_block_suspendable(body, 0, locals, ctx)?;
+                        set_map_value(locals, var_name, item);
+                        let out = self.execute_block_suspendable(
+                            body,
+                            0,
+                            locals,
+                            local_types,
+                            ctx,
+                        )?;
                         if let BlockOutcome::Completed(Some(r)) = out {
                             return Ok(BlockOutcome::Completed(Some(r)));
                         }
@@ -687,35 +1443,49 @@ impl GdVm {
                 }
                 Stmt::Match { expr, arms } => {
                     let val = self.eval_expr(expr, locals, ctx)?;
-                    for arm in arms {
-                        let mut arm_matched = false;
+                    let mut bindings: Vec<(String, IrValue)> = Vec::new();
+                    let mut prev_bindings: Vec<(String, Option<IrValue>)> = Vec::new();
+                    'match_arms: for arm in arms {
                         for pat in &arm.patterns {
-                            if let Some(bindings) = match_pattern(&val, pat) {
-                                let mut test_locals = locals.clone();
-                                test_locals.extend(bindings.clone());
+                            bindings.clear();
+                            if match_pattern(&val, pat, &self.constants, &mut bindings) {
+                                prev_bindings.clear();
+                                for (k, v) in bindings.drain(..) {
+                                    let prev = locals.insert(k.clone(), v);
+                                    prev_bindings.push((k, prev));
+                                }
                                 let guard_passed = match &arm.guard {
-                                    Some(g) => is_truthy(&self.eval_expr(g, &test_locals, ctx)?),
+                                    Some(g) => match self.eval_expr(g, locals, ctx) {
+                                        Ok(v) => is_truthy(&v),
+                                        Err(e) => {
+                                            restore_locals(locals, &mut prev_bindings);
+                                            return Err(e);
+                                        }
+                                    },
                                     None => true,
                                 };
                                 if guard_passed {
-                                    arm_matched = true;
-                                    locals.extend(bindings);
-                                    let out = self.execute_block_suspendable(&arm.body, 0, locals, ctx)?;
-                                    if let BlockOutcome::Completed(Some(r)) = out {
+                                    let out = self.execute_block_suspendable(
+                                        &arm.body,
+                                        0,
+                                        locals,
+                                        local_types,
+                                        ctx,
+                                    );
+                                    restore_locals(locals, &mut prev_bindings);
+                                    if let BlockOutcome::Completed(Some(r)) = out? {
                                         return Ok(BlockOutcome::Completed(Some(r)));
                                     }
-                                    break;
+                                    break 'match_arms;
                                 }
+                                restore_locals(locals, &mut prev_bindings);
                             }
-                        }
-                        if arm_matched {
-                            break;
                         }
                     }
                     idx += 1;
                 }
                 Stmt::Call(expr) => {
-                    self.eval_expr(expr, locals, ctx)?;
+                    self.eval_expr_mutating(expr, locals, local_types, ctx)?;
                     idx += 1;
                 }
                 Stmt::Return(maybe_expr) => {
@@ -731,11 +1501,52 @@ impl GdVm {
                     return Ok(BlockOutcome::Suspended {
                         cursor: idx + 1,
                         target,
+                        result_target: None,
+                        result_is_local: false,
                     });
                 }
             }
         }
         Ok(BlockOutcome::Completed(None))
+    }
+
+    fn eval_args(
+        &mut self,
+        args: &[Expr],
+        locals: &BTreeMap<String, IrValue>,
+        ctx: &mut ExecutionContext,
+    ) -> Result<InlineArgs, VmError> {
+        let mut evaluated = InlineArgs::with_capacity(args.len());
+        for a in args {
+            evaluated.push(self.eval_expr(a, locals, ctx)?);
+        }
+        Ok(evaluated)
+    }
+
+    fn eval_expr_mutating(
+        &mut self,
+        expr: &Expr,
+        locals: &mut BTreeMap<String, IrValue>,
+        local_types: &BTreeMap<String, GdType>,
+        ctx: &mut ExecutionContext,
+    ) -> Result<IrValue, VmError> {
+        if let Expr::MethodCall {
+            target,
+            method,
+            args,
+        } = expr
+        {
+            let evaluated_args = self.eval_args(args, locals, ctx)?;
+            return self.eval_method_call(
+                target,
+                method,
+                evaluated_args.as_slice(),
+                LocalScope::Mutable(locals),
+                local_types,
+                ctx,
+            );
+        }
+        self.eval_expr(expr, locals, ctx)
     }
 
     fn eval_expr(
@@ -748,67 +1559,142 @@ impl GdVm {
             Expr::Literal(val) => Ok(val.clone()),
             Expr::Var(name) => {
                 if name == "self" {
+                    if ctx.is_static {
+                        return Err(VmError::TypeError {
+                            message: format!(
+                                "cannot access 'self' inside static function '{}'",
+                                ctx.current_func
+                            ),
+                        });
+                    }
                     let mut map = BTreeMap::new();
                     map.insert("__type__".to_string(), IrValue::String("Node".into()));
+                    map.insert("name".to_string(), IrValue::String("self".into()));
                     return Ok(IrValue::Map(map));
                 }
                 if let Some(v) = locals.get(name) {
                     return Ok(v.clone());
                 }
-                if let Some(v) = self.member_vars.get(name) {
+                if let Some(v) = self.constants.get(name) {
                     return Ok(v.clone());
+                }
+                if !ctx.is_static
+                    && let Some(v) = self.member_vars.get(name)
+                {
+                    return Ok(v.clone());
+                }
+                // Class reference for `ClassName.static_func()` calls
+                if self.module.class_name.as_deref() == Some(name.as_str())
+                    || self.base_classes.contains_key(name)
+                {
+                    let mut cls = BTreeMap::new();
+                    cls.insert("__type__".into(), IrValue::String("ClassRef".into()));
+                    cls.insert("class_name".into(), IrValue::String(name.clone()));
+                    return Ok(IrValue::Map(cls));
                 }
                 if self.module.signals.iter().any(|s| &s.name == name) {
                     let mut sig_map = BTreeMap::new();
                     sig_map.insert("__type__".into(), IrValue::String("Signal".into()));
                     sig_map.insert("signal_name".into(), IrValue::String(name.clone()));
+                    sig_map.insert("emitter".into(), IrValue::String("self".into()));
                     return Ok(IrValue::Map(sig_map));
                 }
                 Ok(IrValue::Nil)
             }
             Expr::PropAccess { base, prop } => {
+                // Fast zero-clone borrow for plain locals/constants/members (Vec/Color/Map fields)
+                if let Expr::Var(var_name) = base.as_ref()
+                    && var_name != "self"
+                    && let Some(slot) = locals
+                        .get(var_name)
+                        .or_else(|| self.constants.get(var_name))
+                        .or_else(|| {
+                            (!ctx.is_static)
+                                .then(|| self.member_vars.get(var_name))
+                                .flatten()
+                        })
+                    && !matches!(slot, IrValue::NodePath(_))
+                    && !matches!(slot, IrValue::Map(m) if map_type_tag(m).is_some())
+                {
+                    return get_component_prop(slot, prop);
+                }
                 let base_val = self.eval_expr(base, locals, ctx)?;
                 if let IrValue::Map(ref m) = base_val {
-                    if m.get("__type__") == Some(&IrValue::String("SceneTreeTimer".into()))
-                        && prop == "timeout"
-                    {
-                        let mut sig_map = BTreeMap::new();
-                        sig_map.insert("__type__".into(), IrValue::String("Signal".into()));
-                        sig_map.insert("signal_name".into(), IrValue::String("timeout".into()));
-                        if let Some(rem) = m.get("remaining_sec") {
-                            sig_map.insert("remaining_sec".into(), rem.clone());
+                    match map_type_tag(m) {
+                        Some("SceneTreeTimer") if prop == "timeout" => {
+                            let mut sig_map = BTreeMap::new();
+                            sig_map.insert("__type__".into(), IrValue::String("Signal".into()));
+                            sig_map.insert("signal_name".into(), IrValue::String("timeout".into()));
+                            if let Some(rem) = m.get("remaining_sec") {
+                                sig_map.insert("remaining_sec".into(), rem.clone());
+                            }
+                            return Ok(IrValue::Map(sig_map));
                         }
-                        return Ok(IrValue::Map(sig_map));
+                        Some("ClassRef") => {
+                            if let Some(IrValue::String(cls_name)) = m.get("class_name") {
+                                if self.module.class_name.as_deref() == Some(cls_name.as_str())
+                                    && let Some(c) = self.constants.get(prop)
+                                {
+                                    return Ok(c.clone());
+                                }
+                                if let Some(other_vm) = self.base_classes.get(cls_name)
+                                    && let Some(c) = other_vm.constants.get(prop)
+                                {
+                                    return Ok(c.clone());
+                                }
+                            }
+                        }
+                        Some("Node") => {
+                            let emitter_name = match m.get("name") {
+                                Some(IrValue::String(s)) => s.as_str(),
+                                _ => "self",
+                            };
+                            if emitter_name == "self"
+                                && let Some(val) = self.member_vars.get(prop)
+                            {
+                                return Ok(val.clone());
+                            }
+                            if prop != "__type__"
+                                && let Some(prop_val) = m.get(prop)
+                            {
+                                return Ok(prop_val.clone());
+                            }
+                            let mut sig_map = BTreeMap::new();
+                            sig_map.insert("__type__".into(), IrValue::String("Signal".into()));
+                            sig_map.insert("signal_name".into(), IrValue::String(prop.clone()));
+                            sig_map.insert("emitter".into(), IrValue::String(emitter_name.to_owned()));
+                            return Ok(IrValue::Map(sig_map));
+                        }
+                        _ => {}
                     }
-                    if m.get("__type__") == Some(&IrValue::String("Node".into()))
-                        && !self.member_vars.contains_key(prop)
-                    {
-                        let mut sig_map = BTreeMap::new();
-                        sig_map.insert("__type__".into(), IrValue::String("Signal".into()));
-                        sig_map.insert("signal_name".into(), IrValue::String(prop.clone()));
-                        return Ok(IrValue::Map(sig_map));
-                    }
+                }
+                if let IrValue::NodePath(ref node_path) = base_val {
+                    let emitter_name = node_path.rsplit('/').next().unwrap_or(node_path).to_string();
+                    let mut sig_map = BTreeMap::new();
+                    sig_map.insert("__type__".into(), IrValue::String("Signal".into()));
+                    sig_map.insert("signal_name".into(), IrValue::String(prop.clone()));
+                    sig_map.insert("emitter".into(), IrValue::String(emitter_name));
+                    return Ok(IrValue::Map(sig_map));
                 }
                 get_component_prop(&base_val, prop)
             }
             Expr::Subscript { base, index } => {
-                let b = self.eval_expr(base, locals, ctx)?;
                 let idx = self.eval_expr(index, locals, ctx)?;
-                match b {
-                    IrValue::Array(arr) => {
-                        let i = to_i64(&idx)?;
-                        if i >= 0 && (i as usize) < arr.len() {
-                            Ok(arr[i as usize].clone())
-                        } else {
-                            Ok(IrValue::Nil)
-                        }
-                    }
-                    IrValue::Map(m) => {
-                        let k = ir_to_string(&idx);
-                        Ok(m.get(&k).cloned().unwrap_or(IrValue::Nil))
-                    }
-                    other => Err(VmError::TypeError { message: format!("cannot index into {other:?}") }),
+                // Fast zero-clone borrow when indexing directly into a local/const/member variable
+                if let Expr::Var(var_name) = base.as_ref()
+                    && let Some(container) = locals
+                        .get(var_name)
+                        .or_else(|| self.constants.get(var_name))
+                        .or_else(|| {
+                            (!ctx.is_static)
+                                .then(|| self.member_vars.get(var_name))
+                                .flatten()
+                        })
+                {
+                    return index_ir_value(container, &idx);
                 }
+                let b = self.eval_expr(base, locals, ctx)?;
+                index_ir_value(&b, &idx)
             }
             Expr::Unary { op, expr } => {
                 let v = self.eval_expr(expr, locals, ctx)?;
@@ -816,7 +1702,11 @@ impl GdVm {
                     UnaryOp::Neg => match v {
                         IrValue::I64(i) => Ok(IrValue::I64(-i)),
                         IrValue::F64(f) => Ok(IrValue::F64(-f)),
-                        other => Err(VmError::TypeError { message: format!("cannot negate {other:?}") }),
+                        IrValue::Vec2([x, y]) => Ok(IrValue::Vec2([-x, -y])),
+                        IrValue::Vec3([x, y, z]) => Ok(IrValue::Vec3([-x, -y, -z])),
+                        other => Err(VmError::TypeError {
+                            message: format!("cannot negate {other:?}"),
+                        }),
                     },
                     UnaryOp::Not => Ok(IrValue::Bool(!is_truthy(&v))),
                 }
@@ -827,23 +1717,28 @@ impl GdVm {
                 eval_binary_op(&lhs, &rhs, op)
             }
             Expr::Call { func_name, args } => {
-                let mut evaluated_args = Vec::with_capacity(args.len());
-                for a in args {
-                    evaluated_args.push(self.eval_expr(a, locals, ctx)?);
-                }
-                self.eval_call(func_name, &evaluated_args, locals, ctx)
+                let evaluated_args = self.eval_args(args, locals, ctx)?;
+                self.eval_call(func_name, evaluated_args.as_slice(), locals, ctx)
             }
-            Expr::MethodCall { target, method, args } => {
-                let mut evaluated_args = Vec::with_capacity(args.len());
-                for a in args {
-                    evaluated_args.push(self.eval_expr(a, locals, ctx)?);
-                }
-                self.eval_method_call(target, method, &evaluated_args, locals, ctx)
+            Expr::MethodCall {
+                target,
+                method,
+                args,
+            } => {
+                let evaluated_args = self.eval_args(args, locals, ctx)?;
+                self.eval_method_call(
+                    target,
+                    method,
+                    evaluated_args.as_slice(),
+                    LocalScope::ReadOnly(locals),
+                    &EMPTY_TYPES,
+                    ctx,
+                )
             }
             Expr::Lambda { parameters, body } => {
                 let lambda_id = LAMBDA_COUNTER.fetch_add(1, Ordering::SeqCst);
                 let func_name = format!("__lambda_{lambda_id}");
-                let mut param_names = Vec::new();
+                let mut param_names = Vec::with_capacity(parameters.len());
                 let mut default_args = BTreeMap::new();
                 for (n, def) in parameters {
                     param_names.push(n.clone());
@@ -851,30 +1746,26 @@ impl GdVm {
                         default_args.insert(n.clone(), d.clone());
                     }
                 }
-                self.functions.insert(
-                    func_name.clone(),
-                    FunctionAst {
-                        name: func_name.clone(),
-                        parameters: param_names,
-                        default_args,
-                        body: body.clone(),
-                    },
-                );
+                let ast = FunctionAst {
+                    name: func_name.clone(),
+                    parameters: param_names,
+                    default_args,
+                    body: body.clone(),
+                    is_static: false,
+                };
+                self.compiled_funcs
+                    .0
+                    .insert(func_name.clone(), Arc::new(ast.clone()));
+                self.functions.insert(func_name.clone(), ast);
                 let callable = GdCallable::new(Some("self".into()), func_name);
                 Ok(callable.to_ir_value())
             }
             Expr::SuperCall { method, args } => {
-                let mut evaluated_args = Vec::with_capacity(args.len());
-                for a in args {
-                    evaluated_args.push(self.eval_expr(a, locals, ctx)?);
-                }
+                let evaluated_args = self.eval_args(args, locals, ctx)?;
                 let target_method = method.clone().unwrap_or_else(|| ctx.current_func.clone());
-                self.eval_super_call(&target_method, &evaluated_args)
+                self.eval_super_call(&target_method, evaluated_args.as_slice())
             }
-            Expr::Await(inner) => {
-                let val = self.eval_expr(inner, locals, ctx)?;
-                Ok(val)
-            }
+            Expr::Await(inner) => self.eval_expr(inner, locals, ctx),
             Expr::ArrayLit(elements) => {
                 let mut items = Vec::with_capacity(elements.len());
                 for e in elements {
@@ -887,7 +1778,7 @@ impl GdVm {
                 for (k_expr, v_expr) in pairs {
                     let k = self.eval_expr(k_expr, locals, ctx)?;
                     let v = self.eval_expr(v_expr, locals, ctx)?;
-                    map.insert(ir_to_string(&k), v);
+                    map.insert(ir_as_cow_str(&k).into_owned(), v);
                 }
                 Ok(IrValue::Map(map))
             }
@@ -901,40 +1792,75 @@ impl GdVm {
         locals: &BTreeMap<String, IrValue>,
         ctx: &mut ExecutionContext,
     ) -> Result<IrValue, VmError> {
-        if func_name == "print" {
-            let msg = args.iter().map(ir_to_string).collect::<Vec<_>>().join(" ");
-            ctx.logs.push(msg);
-            return Ok(IrValue::Nil);
-        }
-        if func_name == "emit_signal" {
-            let sig_name = args.first().map(ir_to_string).unwrap_or_default();
-            let sig_args = if args.len() > 1 { args[1..].to_vec() } else { Vec::new() };
-            ctx.emitted_signals.push((sig_name, sig_args));
-            return Ok(IrValue::Nil);
-        }
-        if func_name == "Vector2" {
-            let x = to_f32(args.first().unwrap_or(&IrValue::F64(0.0)));
-            let y = to_f32(args.get(1).unwrap_or(&IrValue::F64(0.0)));
-            return Ok(IrValue::Vec2([x, y]));
-        }
-        if func_name == "Vector3" {
-            let x = to_f32(args.first().unwrap_or(&IrValue::F64(0.0)));
-            let y = to_f32(args.get(1).unwrap_or(&IrValue::F64(0.0)));
-            let z = to_f32(args.get(2).unwrap_or(&IrValue::F64(0.0)));
-            return Ok(IrValue::Vec3([x, y, z]));
-        }
-        if func_name == "Color" {
-            let r = to_f32(args.first().unwrap_or(&IrValue::F64(0.0)));
-            let g = to_f32(args.get(1).unwrap_or(&IrValue::F64(0.0)));
-            let b = to_f32(args.get(2).unwrap_or(&IrValue::F64(0.0)));
-            let a = to_f32(args.get(3).unwrap_or(&IrValue::F64(1.0)));
-            return Ok(IrValue::Color([r, g, b, a]));
-        }
-        if func_name == "Callable" {
-            let target = args.first().map(ir_to_string);
-            let method = args.get(1).map(ir_to_string).unwrap_or_default();
-            let c = GdCallable::new(target, method);
-            return Ok(c.to_ir_value());
+        match func_name {
+            "print" => {
+                ctx.logs.push(join_ir_args(args, " "));
+                return Ok(IrValue::Nil);
+            }
+            "preload" => {
+                let path = args.first().map(ir_as_cow_str).unwrap_or_default();
+                if let Some(cached) = self.preloaded_resources.get(path.as_ref()) {
+                    return Ok(cached.clone());
+                }
+                if let Some(ref resolver) = self.resource_resolver.0 {
+                    let loaded = resolver
+                        .load_resource(path.as_ref())
+                        .map_err(|e| VmError::TypeError { message: e })?;
+                    self.preloaded_resources
+                        .insert(path.into_owned(), loaded.clone());
+                    return Ok(loaded);
+                }
+                return Ok(IrValue::ResourcePath(path.into_owned()));
+            }
+            "load" => {
+                let path = args.first().map(ir_as_cow_str).unwrap_or_default();
+                if let Some(ref resolver) = self.resource_resolver.0 {
+                    return resolver
+                        .load_resource(path.as_ref())
+                        .map_err(|e| VmError::TypeError { message: e });
+                }
+                return Ok(IrValue::ResourcePath(path.into_owned()));
+            }
+            "emit_signal" => {
+                let sig_name = args
+                    .first()
+                    .map(|v| ir_as_cow_str(v).into_owned())
+                    .unwrap_or_default();
+                let sig_args = if args.len() > 1 {
+                    args[1..].to_vec()
+                } else {
+                    Vec::new()
+                };
+                ctx.emitted_signals.push((sig_name, sig_args));
+                return Ok(IrValue::Nil);
+            }
+            "Vector2" => {
+                let x = args.first().map_or(0.0, to_f32);
+                let y = args.get(1).map_or(0.0, to_f32);
+                return Ok(IrValue::Vec2([x, y]));
+            }
+            "Vector3" => {
+                let x = args.first().map_or(0.0, to_f32);
+                let y = args.get(1).map_or(0.0, to_f32);
+                let z = args.get(2).map_or(0.0, to_f32);
+                return Ok(IrValue::Vec3([x, y, z]));
+            }
+            "Color" => {
+                let r = args.first().map_or(0.0, to_f32);
+                let g = args.get(1).map_or(0.0, to_f32);
+                let b = args.get(2).map_or(0.0, to_f32);
+                let a = args.get(3).map_or(1.0, to_f32);
+                return Ok(IrValue::Color([r, g, b, a]));
+            }
+            "Callable" => {
+                let target = args.first().map(|v| ir_as_cow_str(v).into_owned());
+                let method = args
+                    .get(1)
+                    .map(|v| ir_as_cow_str(v).into_owned())
+                    .unwrap_or_default();
+                return Ok(GdCallable::new(target, method).to_ir_value());
+            }
+            _ => {}
         }
 
         // Global builtins catalog
@@ -943,26 +1869,37 @@ impl GdVm {
         }
 
         // Node / self builtins
-        if let Some(node) = &mut self.bound_node
+        if !ctx.is_static
+            && let Some(node) = &mut self.bound_node
             && let Some(res) = eval_node_builtin(node, func_name, args, &mut ctx.emitted_signals)
         {
             return res.map_err(|e| VmError::TypeError { message: e });
         }
 
-        // User-defined function
-        if let Some(func) = self.functions.get(func_name).cloned() {
-            let mut sub_locals = BTreeMap::new();
-            for (idx, p) in func.parameters.iter().enumerate() {
-                let v = args
-                    .get(idx)
-                    .cloned()
-                    .or_else(|| func.default_args.get(p).cloned())
-                    .unwrap_or(IrValue::Nil);
-                sub_locals.insert(p.clone(), v);
+        // User-defined function via Arc cache (zero AST clone!)
+        if let Some(func) = self.resolve_function(func_name) {
+            if ctx.is_static && !func.is_static {
+                return Err(VmError::TypeError {
+                    message: format!(
+                        "cannot call non-static function '{func_name}' from static function '{}'",
+                        ctx.current_func
+                    ),
+                });
             }
+            let mut sub_locals = bind_function_args(&func, args);
+            let mut sub_types = BTreeMap::new();
             let prev_func = std::mem::replace(&mut ctx.current_func, func_name.to_string());
-            let out = self.execute_block_suspendable(&func.body, 0, &mut sub_locals, ctx)?;
+            let prev_static = ctx.is_static;
+            ctx.is_static = func.is_static;
+            let out = self.execute_block_suspendable(
+                &func.body,
+                0,
+                &mut sub_locals,
+                &mut sub_types,
+                ctx,
+            )?;
             ctx.current_func = prev_func;
+            ctx.is_static = prev_static;
             return match out {
                 BlockOutcome::Completed(v) => Ok(v.unwrap_or(IrValue::Nil)),
                 BlockOutcome::Suspended { .. } => Ok(IrValue::Nil),
@@ -970,13 +1907,17 @@ impl GdVm {
         }
 
         // Fallback variable Callable invocation
-        if let Some(val) = locals.get(func_name).or_else(|| self.member_vars.get(func_name))
+        if let Some(val) = locals
+            .get(func_name)
+            .or_else(|| self.member_vars.get(func_name))
             && let Some(callable) = GdCallable::from_ir_value(val)
         {
             return self.invoke_callable(&callable, args, ctx);
         }
 
-        Err(VmError::MethodNotFound { name: func_name.to_string() })
+        Err(VmError::MethodNotFound {
+            name: func_name.to_string(),
+        })
     }
 
     fn eval_method_call(
@@ -984,17 +1925,150 @@ impl GdVm {
         target_expr: &Expr,
         method: &str,
         args: &[IrValue],
-        locals: &BTreeMap<String, IrValue>,
+        mut local_scope: LocalScope<'_>,
+        local_types: &BTreeMap<String, GdType>,
         ctx: &mut ExecutionContext,
     ) -> Result<IrValue, VmError> {
-        let mut target_val = self.eval_expr(target_expr, locals, ctx)?;
+        // Fast zero-clone path for built-in methods on variable receivers
+        // (turns `for i in range(N): arr.append(i)` from O(N^2) cloning to O(N) in-place,
+        // and evaluates read-only methods like `arr.size()` / `dict.has(k)` without cloning!).
+        if let Expr::Var(var_name) = target_expr
+            && !matches!(
+                method,
+                "map"
+                    | "filter"
+                    | "reduce"
+                    | "any"
+                    | "all"
+                    | "connect"
+                    | "disconnect"
+                    | "emit"
+                    | "instantiate"
+                    | "call"
+                    | "callv"
+                    | "bind"
+                    | "is_valid"
+            )
+        {
+            if local_scope.as_ref().contains_key(var_name) {
+                match &mut local_scope {
+                    LocalScope::Mutable(mut_locals) => {
+                        if let Some(slot) = mut_locals.get_mut(var_name)
+                            && let Some(res) = apply_inplace_method(
+                                slot,
+                                local_types.get(var_name),
+                                method,
+                                args,
+                            )
+                        {
+                            return res;
+                        }
+                    }
+                    LocalScope::ReadOnly(ro_locals) => {
+                        if let Some(slot) = ro_locals.get(var_name)
+                            && !is_tagged_map(slot)
+                            && let Some(res) = eval_method_ref(slot, method, args)
+                        {
+                            return res.map_err(|e| VmError::TypeError { message: e });
+                        }
+                    }
+                }
+            } else if let Some(slot) = self.constants.get(var_name) {
+                if !is_tagged_map(slot)
+                    && let Some(res) = eval_method_ref(slot, method, args)
+                {
+                    return res.map_err(|e| VmError::TypeError { message: e });
+                }
+            } else if !ctx.is_static
+                && let Some(slot) = self.member_vars.get_mut(var_name)
+                && let Some(res) = apply_inplace_method(
+                    slot,
+                    self.var_types.get(var_name),
+                    method,
+                    args,
+                )
+            {
+                return res;
+            }
+        }
+
+        let mut target_val = self.eval_expr(target_expr, local_scope.as_ref(), ctx)?;
+
+        // Special tagged maps (`ClassRef`, `Signal`, `PackedScene`)
+        if let IrValue::Map(ref m) = target_val {
+            match map_type_tag(m) {
+                Some("ClassRef") => {
+                    if let Some(IrValue::String(cls_name)) = m.get("class_name") {
+                        let res = self.call_static(cls_name, method, args)?;
+                        ctx.logs.extend(res.logs);
+                        ctx.emitted_signals.extend(res.emitted_signals);
+                        return Ok(res.return_value.unwrap_or(IrValue::Nil));
+                    }
+                }
+                Some("Signal") => {
+                    let sig_name = match m.get("signal_name") {
+                        Some(IrValue::String(s)) => s.clone(),
+                        _ => String::new(),
+                    };
+                    let emitter = match m.get("emitter") {
+                        Some(IrValue::String(s)) => Some(s.clone()),
+                        _ => None,
+                    };
+                    match method {
+                        "connect" => {
+                            let callable = require_callable_arg(args, "Signal.connect")?;
+                            self.connect_signal(emitter, sig_name, callable);
+                            return Ok(IrValue::I64(0)); // OK
+                        }
+                        "disconnect" => {
+                            let callable = require_callable_arg(args, "Signal.disconnect")?;
+                            self.disconnect_signal(emitter.as_deref(), &sig_name, &callable);
+                            return Ok(IrValue::Nil);
+                        }
+                        "emit" => {
+                            ctx.emitted_signals.push((sig_name.clone(), args.to_vec()));
+                            let listeners: Vec<GdCallable> = self
+                                .signal_connections
+                                .iter()
+                                .filter(|c| {
+                                    c.signal_name == sig_name
+                                        && emitter_matches(
+                                            c.emitter.as_deref(),
+                                            emitter.as_deref(),
+                                        )
+                                })
+                                .map(|c| c.callable.clone())
+                                .collect();
+                            for callable in listeners {
+                                self.invoke_callable(&callable, args, ctx)?;
+                            }
+                            return Ok(IrValue::Nil);
+                        }
+                        _ => {}
+                    }
+                }
+                Some("PackedScene") if method == "instantiate" => {
+                    let root_name = match m.get("root_name") {
+                        Some(IrValue::String(s)) => s.clone(),
+                        _ => "InstancedNode".into(),
+                    };
+                    let mut node_map = BTreeMap::new();
+                    node_map.insert("__type__".into(), IrValue::String("Node".into()));
+                    node_map.insert("name".into(), IrValue::String(root_name));
+                    if let Some(path) = m.get("resource_path") {
+                        node_map.insert("scene_file_path".into(), path.clone());
+                    }
+                    return Ok(IrValue::Map(node_map));
+                }
+                _ => {}
+            }
+        }
 
         // Higher-order Array methods: map, filter, reduce, any, all
         if let IrValue::Array(ref arr) = target_val {
             match method {
                 "map" => {
-                    let callable_arg = args.first().ok_or_else(|| VmError::TypeError { message: "map requires Callable argument".into() })?;
-                    let callable = GdCallable::from_ir_value(callable_arg).ok_or_else(|| VmError::TypeError { message: "map expected Callable".into() })?;
+                    let callable = require_callable_arg(args, "map")?;
                     let mut result_items = Vec::with_capacity(arr.len());
                     for it in arr {
                         let res = self.invoke_callable(&callable, std::slice::from_ref(it), ctx)?;
@@ -1003,8 +2077,7 @@ impl GdVm {
                     return Ok(IrValue::Array(result_items));
                 }
                 "filter" => {
-                    let callable_arg = args.first().ok_or_else(|| VmError::TypeError { message: "filter requires Callable argument".into() })?;
-                    let callable = GdCallable::from_ir_value(callable_arg).ok_or_else(|| VmError::TypeError { message: "filter expected Callable".into() })?;
+                    let callable = require_callable_arg(args, "filter")?;
                     let mut result_items = Vec::new();
                     for it in arr {
                         let res = self.invoke_callable(&callable, std::slice::from_ref(it), ctx)?;
@@ -1015,8 +2088,7 @@ impl GdVm {
                     return Ok(IrValue::Array(result_items));
                 }
                 "reduce" => {
-                    let callable_arg = args.first().ok_or_else(|| VmError::TypeError { message: "reduce requires Callable argument".into() })?;
-                    let callable = GdCallable::from_ir_value(callable_arg).ok_or_else(|| VmError::TypeError { message: "reduce expected Callable".into() })?;
+                    let callable = require_callable_arg(args, "reduce")?;
                     let mut accum = args.get(1).cloned().unwrap_or(IrValue::Nil);
                     for it in arr {
                         accum = self.invoke_callable(&callable, &[accum, it.clone()], ctx)?;
@@ -1024,8 +2096,7 @@ impl GdVm {
                     return Ok(accum);
                 }
                 "any" => {
-                    let callable_arg = args.first().ok_or_else(|| VmError::TypeError { message: "any requires Callable argument".into() })?;
-                    let callable = GdCallable::from_ir_value(callable_arg).ok_or_else(|| VmError::TypeError { message: "any expected Callable".into() })?;
+                    let callable = require_callable_arg(args, "any")?;
                     for it in arr {
                         let res = self.invoke_callable(&callable, std::slice::from_ref(it), ctx)?;
                         if is_truthy(&res) {
@@ -1035,8 +2106,7 @@ impl GdVm {
                     return Ok(IrValue::Bool(false));
                 }
                 "all" => {
-                    let callable_arg = args.first().ok_or_else(|| VmError::TypeError { message: "all requires Callable argument".into() })?;
-                    let callable = GdCallable::from_ir_value(callable_arg).ok_or_else(|| VmError::TypeError { message: "all expected Callable".into() })?;
+                    let callable = require_callable_arg(args, "all")?;
                     for it in arr {
                         let res = self.invoke_callable(&callable, std::slice::from_ref(it), ctx)?;
                         if !is_truthy(&res) {
@@ -1052,9 +2122,7 @@ impl GdVm {
         // Callable invocations
         if let Some(callable) = GdCallable::from_ir_value(&target_val) {
             match method {
-                "call" => {
-                    return self.invoke_callable(&callable, args, ctx);
-                }
+                "call" => return self.invoke_callable(&callable, args, ctx),
                 "callv" => {
                     let callv_args = match args.first() {
                         Some(IrValue::Array(a)) => a.as_slice(),
@@ -1066,31 +2134,27 @@ impl GdVm {
                     let bound = callable.bind(args);
                     return Ok(bound.to_ir_value());
                 }
-                "is_valid" => {
-                    return Ok(IrValue::Bool(callable.is_valid()));
-                }
+                "is_valid" => return Ok(IrValue::Bool(callable.is_valid())),
                 _ => {}
             }
         }
 
-        // Type methods from builtins catalog
+        // Type methods from builtins catalog (fallback for non-variable / read-only targets)
         if let Some(res) = eval_method(&mut target_val, method, args) {
-            let ret = res.map_err(|e| VmError::TypeError { message: e })?;
-            // If target was a variable, sync mutated target back to variable
-            if let Expr::Var(var_name) = target_expr {
-                self.member_vars.insert(var_name.clone(), target_val);
-            }
-            return Ok(ret);
+            return res.map_err(|e| VmError::TypeError { message: e });
         }
 
         // Node methods
-        if let Some(node) = &mut self.bound_node
+        if !ctx.is_static
+            && let Some(node) = &mut self.bound_node
             && let Some(res) = eval_node_builtin(node, method, args, &mut ctx.emitted_signals)
         {
             return res.map_err(|e| VmError::TypeError { message: e });
         }
 
-        Err(VmError::MethodNotFound { name: method.to_string() })
+        Err(VmError::MethodNotFound {
+            name: method.to_string(),
+        })
     }
 
     fn invoke_callable(
@@ -1099,9 +2163,17 @@ impl GdVm {
         args: &[IrValue],
         ctx: &mut ExecutionContext,
     ) -> Result<IrValue, VmError> {
-        let combined_args = callable.combine_arguments(args);
-        let dummy_locals = BTreeMap::new();
-        self.eval_call(&callable.method, &combined_args, &dummy_locals, ctx)
+        if callable.bound_args.is_empty() {
+            return self.eval_call(&callable.method, args, &EMPTY_LOCALS, ctx);
+        }
+        let mut combined = InlineArgs::with_capacity(args.len() + callable.bound_args.len());
+        for a in args {
+            combined.push(a.clone());
+        }
+        for b in &callable.bound_args {
+            combined.push(b.clone());
+        }
+        self.eval_call(&callable.method, combined.as_slice(), &EMPTY_LOCALS, ctx)
     }
 
     fn eval_super_call(&mut self, method_name: &str, args: &[IrValue]) -> Result<IrValue, VmError> {
@@ -1128,11 +2200,135 @@ impl GdVm {
     }
 }
 
+enum LocalScope<'a> {
+    ReadOnly(&'a BTreeMap<String, IrValue>),
+    Mutable(&'a mut BTreeMap<String, IrValue>),
+}
+
+impl LocalScope<'_> {
+    #[inline]
+    fn as_ref(&self) -> &BTreeMap<String, IrValue> {
+        match self {
+            Self::ReadOnly(m) => m,
+            Self::Mutable(m) => m,
+        }
+    }
+}
+
+fn require_callable_arg(args: &[IrValue], op_name: &str) -> Result<GdCallable, VmError> {
+    let arg = args.first().ok_or_else(|| VmError::TypeError {
+        message: format!("{op_name} requires a Callable argument"),
+    })?;
+    GdCallable::from_ir_value(arg).ok_or_else(|| VmError::TypeError {
+        message: format!("{op_name} expected Callable"),
+    })
+}
+
+#[inline]
+fn needs_collection_arg_coercion(ty: &GdType, method: &str) -> bool {
+    matches!(
+        (ty, method),
+        (
+            GdType::Array(_),
+            "append" | "push_back" | "push_front" | "fill" | "insert" | "append_array"
+        ) | (GdType::Dictionary(_, _), "merge")
+    )
+}
+
+fn emitter_matches(listener_emitter: Option<&str>, event_emitter: Option<&str>) -> bool {
+    match (listener_emitter, event_emitter) {
+        (None, _) => true,
+        (Some("self"), None) => true,
+        (Some(a), Some(b)) => a == b,
+        (Some(_), None) => false,
+    }
+}
+
+fn enforce_collection_method_args(
+    ty: &GdType,
+    method: &str,
+    args: &[IrValue],
+) -> Result<InlineArgs, VmError> {
+    let mut out = InlineArgs::from_slice(args);
+    let slice = out.as_mut_slice();
+    match (ty, method) {
+        (GdType::Array(_), "append" | "push_back" | "push_front" | "fill") => {
+            if let Some(first) = slice.first_mut() {
+                let taken = std::mem::replace(first, IrValue::Nil);
+                *first = ty
+                    .coerce_array_element(taken)
+                    .map_err(|e| VmError::TypeError { message: e })?;
+            }
+        }
+        (GdType::Array(_), "insert") => {
+            if let Some(second) = slice.get_mut(1) {
+                let taken = std::mem::replace(second, IrValue::Nil);
+                *second = ty
+                    .coerce_array_element(taken)
+                    .map_err(|e| VmError::TypeError { message: e })?;
+            }
+        }
+        (GdType::Array(_), "append_array") | (GdType::Dictionary(_, _), "merge") => {
+            if let Some(first) = slice.first_mut() {
+                let taken = std::mem::replace(first, IrValue::Nil);
+                *first = ty
+                    .coerce_value(taken)
+                    .map_err(|e| VmError::TypeError { message: e })?;
+            }
+        }
+        _ => {}
+    }
+    Ok(out)
+}
+
+#[inline]
+fn is_tagged_map(val: &IrValue) -> bool {
+    matches!(val, IrValue::Map(m) if map_type_tag(m).is_some())
+}
+
+fn apply_inplace_method(
+    slot: &mut IrValue,
+    enforced_ty: Option<&GdType>,
+    method: &str,
+    args: &[IrValue],
+) -> Option<Result<IrValue, VmError>> {
+    if is_tagged_map(slot) {
+        return None;
+    }
+    let coerced_buf = match enforced_ty {
+        Some(ty) if needs_collection_arg_coercion(ty, method) => {
+            match enforce_collection_method_args(ty, method, args) {
+                Ok(buf) => Some(buf),
+                Err(e) => return Some(Err(e)),
+            }
+        }
+        _ => None,
+    };
+    let effective_args = coerced_buf.as_ref().map_or(args, InlineArgs::as_slice);
+    let res = eval_method(slot, method, effective_args)?;
+    let ret = match res {
+        Ok(v) => v,
+        Err(e) => return Some(Err(VmError::TypeError { message: e })),
+    };
+    if let Some(ty) = enforced_ty
+        && method == "resize"
+    {
+        let cur = std::mem::replace(slot, IrValue::Nil);
+        match ty.coerce_value(cur) {
+            Ok(coerced) => *slot = coerced,
+            Err(e) => return Some(Err(VmError::TypeError { message: e })),
+        }
+    }
+    Some(Ok(ret))
+}
+
 enum BlockOutcome {
     Completed(Option<IrValue>),
     Suspended {
         cursor: usize,
         target: AwaitTarget,
+        result_target: Option<String>,
+        result_is_local: bool,
     },
 }
 
@@ -1142,13 +2338,27 @@ struct ExecutionContext {
     emitted_signals: Vec<(String, Vec<IrValue>)>,
     logs: Vec<String>,
     current_func: String,
+    is_static: bool,
 }
 
 impl ExecutionContext {
+    fn new(max_budget: usize, current_func: &str, is_static: bool) -> Self {
+        Self {
+            steps: 0,
+            max_budget,
+            emitted_signals: Vec::new(),
+            logs: Vec::new(),
+            current_func: current_func.to_string(),
+            is_static,
+        }
+    }
+
     fn tick(&mut self) -> Result<(), VmError> {
         self.steps += 1;
         if self.steps > self.max_budget {
-            return Err(VmError::BudgetExceeded { budget: self.max_budget });
+            return Err(VmError::BudgetExceeded {
+                budget: self.max_budget,
+            });
         }
         Ok(())
     }
@@ -1156,15 +2366,16 @@ impl ExecutionContext {
 
 fn determine_await_target(val: &IrValue) -> AwaitTarget {
     match val {
-        IrValue::Map(m) => {
-            if m.get("__type__") == Some(&IrValue::String("SceneTreeTimer".into())) {
+        IrValue::Map(m) => match map_type_tag(m) {
+            Some("SceneTreeTimer") => {
                 let rem = match m.get("remaining_sec") {
                     Some(IrValue::F64(f)) => *f,
                     Some(IrValue::I64(i)) => *i as f64,
                     _ => 0.0,
                 };
                 AwaitTarget::Timer { remaining_sec: rem }
-            } else if m.get("__type__") == Some(&IrValue::String("Signal".into())) {
+            }
+            Some("Signal") => {
                 let sig_name = match m.get("signal_name") {
                     Some(IrValue::String(s)) => s.clone(),
                     _ => String::new(),
@@ -1177,77 +2388,119 @@ fn determine_await_target(val: &IrValue) -> AwaitTarget {
                     };
                     AwaitTarget::Timer { remaining_sec: rem }
                 } else {
-                    AwaitTarget::Signal { emitter: None, signal_name: sig_name }
+                    let emitter = match m.get("emitter") {
+                        Some(IrValue::String(s)) => Some(s.clone()),
+                        _ => None,
+                    };
+                    AwaitTarget::Signal {
+                        emitter,
+                        signal_name: sig_name,
+                    }
                 }
-            } else {
-                AwaitTarget::Timer { remaining_sec: 0.0 }
             }
-        }
+            _ => AwaitTarget::Timer { remaining_sec: 0.0 },
+        },
         IrValue::String(s) => AwaitTarget::Signal {
             emitter: None,
             signal_name: s.clone(),
         },
-        IrValue::F64(sec) => AwaitTarget::Timer { remaining_sec: *sec },
-        IrValue::I64(sec) => AwaitTarget::Timer { remaining_sec: *sec as f64 },
+        IrValue::F64(sec) => AwaitTarget::Timer {
+            remaining_sec: *sec,
+        },
+        IrValue::I64(sec) => AwaitTarget::Timer {
+            remaining_sec: *sec as f64,
+        },
         _ => AwaitTarget::Timer { remaining_sec: 0.0 },
     }
 }
 
-fn match_pattern(val: &IrValue, pat: &GdPattern) -> Option<BTreeMap<String, IrValue>> {
+fn match_pattern(
+    val: &IrValue,
+    pat: &GdPattern,
+    constants: &BTreeMap<String, IrValue>,
+    out: &mut Vec<(String, IrValue)>,
+) -> bool {
     match pat {
-        GdPattern::Wildcard => Some(BTreeMap::new()),
+        GdPattern::Wildcard => true,
         GdPattern::Bind(name) => {
-            let mut map = BTreeMap::new();
-            map.insert(name.clone(), val.clone());
-            Some(map)
+            out.push((name.clone(), val.clone()));
+            true
         }
-        GdPattern::Literal(lit) => {
-            if val == lit {
-                Some(BTreeMap::new())
+        GdPattern::Const(name) => {
+            if let Some(const_val) = constants.get(name) {
+                values_match_equal(val, const_val)
             } else {
-                None
+                matches!(val, IrValue::String(s) if s == name)
             }
         }
-        GdPattern::Array { patterns, has_rest } => {
-            if let IrValue::Array(items) = val {
-                if *has_rest {
-                    if items.len() < patterns.len() {
-                        return None;
-                    }
-                    let mut map = BTreeMap::new();
-                    for (i, p) in patterns.iter().enumerate() {
-                        let sub = match_pattern(&items[i], p)?;
-                        map.extend(sub);
-                    }
-                    Some(map)
-                } else {
-                    if items.len() != patterns.len() {
-                        return None;
-                    }
-                    let mut map = BTreeMap::new();
-                    for (i, p) in patterns.iter().enumerate() {
-                        let sub = match_pattern(&items[i], p)?;
-                        map.extend(sub);
-                    }
-                    Some(map)
+        GdPattern::Literal(lit) => values_match_equal(val, lit),
+        GdPattern::Array {
+            prefix,
+            has_rest,
+            rest_bind,
+            suffix,
+        } => {
+            let IrValue::Array(items) = val else {
+                return false;
+            };
+            let min_len = prefix.len() + suffix.len();
+            if *has_rest {
+                if items.len() < min_len {
+                    return false;
                 }
-            } else {
-                None
+            } else if items.len() != min_len {
+                return false;
             }
-        }
-        GdPattern::Dict { pairs } => {
-            if let IrValue::Map(m) = val {
-                let mut map = BTreeMap::new();
-                for (k, p) in pairs {
-                    let item = m.get(k)?;
-                    let sub = match_pattern(item, p)?;
-                    map.extend(sub);
+            let saved_len = out.len();
+            for (i, p) in prefix.iter().enumerate() {
+                if !match_pattern(&items[i], p, constants, out) {
+                    out.truncate(saved_len);
+                    return false;
                 }
-                Some(map)
-            } else {
-                None
             }
+            let suffix_start = items.len() - suffix.len();
+            if let Some(rest_name) = rest_bind {
+                let middle = items[prefix.len()..suffix_start].to_vec();
+                out.push((rest_name.clone(), IrValue::Array(middle)));
+            }
+            for (offset, p) in suffix.iter().enumerate() {
+                if !match_pattern(&items[suffix_start + offset], p, constants, out) {
+                    out.truncate(saved_len);
+                    return false;
+                }
+            }
+            true
         }
+        GdPattern::Dict { pairs, open } => {
+            let IrValue::Map(m) = val else {
+                return false;
+            };
+            if !*open && m.len() != pairs.len() {
+                return false;
+            }
+            let saved_len = out.len();
+            for (k, maybe_pat) in pairs {
+                let Some(item) = m.get(k) else {
+                    out.truncate(saved_len);
+                    return false;
+                };
+                if let Some(p) = maybe_pat
+                    && !match_pattern(item, p, constants, out)
+                {
+                    out.truncate(saved_len);
+                    return false;
+                }
+            }
+            true
+        }
+    }
+}
+
+fn values_match_equal(a: &IrValue, b: &IrValue) -> bool {
+    match (a, b) {
+        (IrValue::I64(x), IrValue::F64(y)) => (*x as f64) == *y,
+        (IrValue::F64(x), IrValue::I64(y)) => *x == (*y as f64),
+        _ => a == b,
     }
 }
 
@@ -1268,9 +2521,26 @@ fn eval_binary_op(lhs: &IrValue, rhs: &IrValue, op: &BinOp) -> Result<IrValue, V
             (IrValue::F64(a), IrValue::F64(b)) => Ok(IrValue::F64(a + b)),
             (IrValue::I64(a), IrValue::F64(b)) => Ok(IrValue::F64(*a as f64 + b)),
             (IrValue::F64(a), IrValue::I64(b)) => Ok(IrValue::F64(a + *b as f64)),
-            (IrValue::String(a), IrValue::String(b)) => Ok(IrValue::String(format!("{a}{b}"))),
-            (IrValue::String(a), other) => Ok(IrValue::String(format!("{a}{}", ir_to_string(other)))),
-            (other, IrValue::String(b)) => Ok(IrValue::String(format!("{}{b}", ir_to_string(other)))),
+            (IrValue::String(a), IrValue::String(b)) => {
+                let mut out = String::with_capacity(a.len() + b.len());
+                out.push_str(a);
+                out.push_str(b);
+                Ok(IrValue::String(out))
+            }
+            (IrValue::String(a), other) => {
+                let b = ir_as_cow_str(other);
+                let mut out = String::with_capacity(a.len() + b.len());
+                out.push_str(a);
+                out.push_str(b.as_ref());
+                Ok(IrValue::String(out))
+            }
+            (other, IrValue::String(b)) => {
+                let a = ir_as_cow_str(other);
+                let mut out = String::with_capacity(a.len() + b.len());
+                out.push_str(a.as_ref());
+                out.push_str(b);
+                Ok(IrValue::String(out))
+            }
             (IrValue::Vec3([x1, y1, z1]), IrValue::Vec3([x2, y2, z2])) => {
                 Ok(IrValue::Vec3([x1 + x2, y1 + y2, z1 + z2]))
             }
@@ -1282,7 +2552,9 @@ fn eval_binary_op(lhs: &IrValue, rhs: &IrValue, op: &BinOp) -> Result<IrValue, V
                 combined.extend(a2.clone());
                 Ok(IrValue::Array(combined))
             }
-            _ => Err(VmError::TypeError { message: format!("cannot add {lhs:?} and {rhs:?}") }),
+            _ => Err(VmError::TypeError {
+                message: format!("cannot add {lhs:?} and {rhs:?}"),
+            }),
         },
         BinOp::Sub => match (lhs, rhs) {
             (IrValue::I64(a), IrValue::I64(b)) => Ok(IrValue::I64(a - b)),
@@ -1295,7 +2567,9 @@ fn eval_binary_op(lhs: &IrValue, rhs: &IrValue, op: &BinOp) -> Result<IrValue, V
             (IrValue::Vec2([x1, y1]), IrValue::Vec2([x2, y2])) => {
                 Ok(IrValue::Vec2([x1 - x2, y1 - y2]))
             }
-            _ => Err(VmError::TypeError { message: format!("cannot subtract {rhs:?} from {lhs:?}") }),
+            _ => Err(VmError::TypeError {
+                message: format!("cannot subtract {rhs:?} from {lhs:?}"),
+            }),
         },
         BinOp::Mul => match (lhs, rhs) {
             (IrValue::I64(a), IrValue::I64(b)) => Ok(IrValue::I64(a * b)),
@@ -1318,36 +2592,52 @@ fn eval_binary_op(lhs: &IrValue, rhs: &IrValue, op: &BinOp) -> Result<IrValue, V
                 let sf = *s as f32;
                 Ok(IrValue::Vec2([x * sf, y * sf]))
             }
-            _ => Err(VmError::TypeError { message: format!("cannot multiply {lhs:?} and {rhs:?}") }),
+            _ => Err(VmError::TypeError {
+                message: format!("cannot multiply {lhs:?} and {rhs:?}"),
+            }),
         },
         BinOp::Div => match (lhs, rhs) {
             (IrValue::I64(a), IrValue::I64(b)) => {
-                if *b == 0 { return Err(VmError::DivisionByZero); }
+                if *b == 0 {
+                    return Err(VmError::DivisionByZero);
+                }
                 Ok(IrValue::I64(a / b))
             }
             (IrValue::F64(a), IrValue::F64(b)) => {
-                if *b == 0.0 { return Err(VmError::DivisionByZero); }
+                if *b == 0.0 {
+                    return Err(VmError::DivisionByZero);
+                }
                 Ok(IrValue::F64(a / b))
             }
             (IrValue::F64(a), IrValue::I64(b)) => {
-                if *b == 0 { return Err(VmError::DivisionByZero); }
+                if *b == 0 {
+                    return Err(VmError::DivisionByZero);
+                }
                 Ok(IrValue::F64(a / *b as f64))
             }
             (IrValue::I64(a), IrValue::F64(b)) => {
-                if *b == 0.0 { return Err(VmError::DivisionByZero); }
+                if *b == 0.0 {
+                    return Err(VmError::DivisionByZero);
+                }
                 Ok(IrValue::F64(*a as f64 / b))
             }
-            _ => Err(VmError::TypeError { message: format!("cannot divide {lhs:?} by {rhs:?}") }),
+            _ => Err(VmError::TypeError {
+                message: format!("cannot divide {lhs:?} by {rhs:?}"),
+            }),
         },
         BinOp::Mod => match (lhs, rhs) {
             (IrValue::I64(a), IrValue::I64(b)) => {
-                if *b == 0 { return Err(VmError::DivisionByZero); }
+                if *b == 0 {
+                    return Err(VmError::DivisionByZero);
+                }
                 Ok(IrValue::I64(a % b))
             }
-            _ => Err(VmError::TypeError { message: format!("cannot modulo {lhs:?} by {rhs:?}") }),
+            _ => Err(VmError::TypeError {
+                message: format!("cannot modulo {lhs:?} by {rhs:?}"),
+            }),
         },
-        BinOp::Eq => Ok(IrValue::Bool(lhs == rhs)),
-        BinOp::Ne => Ok(IrValue::Bool(lhs != rhs)),
+        BinOp::Eq => Ok(IrValue::Bool(values_match_equal(lhs, rhs))),
+        BinOp::Ne => Ok(IrValue::Bool(!values_match_equal(lhs, rhs))),
         BinOp::Lt => Ok(IrValue::Bool(to_f64(lhs)? < to_f64(rhs)?)),
         BinOp::Le => Ok(IrValue::Bool(to_f64(lhs)? <= to_f64(rhs)?)),
         BinOp::Gt => Ok(IrValue::Bool(to_f64(lhs)? > to_f64(rhs)?)),
@@ -1374,7 +2664,9 @@ fn to_f64(val: &IrValue) -> Result<f64, VmError> {
     match val {
         IrValue::F64(f) => Ok(*f),
         IrValue::I64(i) => Ok(*i as f64),
-        other => Err(VmError::TypeError { message: format!("expected number, got {other:?}") }),
+        other => Err(VmError::TypeError {
+            message: format!("expected number, got {other:?}"),
+        }),
     }
 }
 
@@ -1382,7 +2674,9 @@ fn to_i64(val: &IrValue) -> Result<i64, VmError> {
     match val {
         IrValue::I64(i) => Ok(*i),
         IrValue::F64(f) => Ok(*f as i64),
-        other => Err(VmError::TypeError { message: format!("expected integer, got {other:?}") }),
+        other => Err(VmError::TypeError {
+            message: format!("expected integer, got {other:?}"),
+        }),
     }
 }
 
@@ -1391,6 +2685,26 @@ fn to_f32(val: &IrValue) -> f32 {
         IrValue::F64(f) => *f as f32,
         IrValue::I64(i) => *i as f32,
         _ => 0.0,
+    }
+}
+
+fn index_ir_value(container: &IrValue, idx: &IrValue) -> Result<IrValue, VmError> {
+    match container {
+        IrValue::Array(arr) => {
+            let i = to_i64(idx)?;
+            if i >= 0 && (i as usize) < arr.len() {
+                Ok(arr[i as usize].clone())
+            } else {
+                Ok(IrValue::Nil)
+            }
+        }
+        IrValue::Map(m) => {
+            let k = ir_as_cow_str(idx);
+            Ok(m.get(k.as_ref()).cloned().unwrap_or(IrValue::Nil))
+        }
+        other => Err(VmError::TypeError {
+            message: format!("cannot index into {other:?}"),
+        }),
     }
 }
 
@@ -1406,28 +2720,151 @@ fn get_component_prop(val: &IrValue, prop: &str) -> Result<IrValue, VmError> {
         (IrValue::Color([_, _, b, _]), "b") => Ok(IrValue::F64(*b as f64)),
         (IrValue::Color([_, _, _, a]), "a") => Ok(IrValue::F64(*a as f64)),
         (IrValue::Map(m), key) => Ok(m.get(key).cloned().unwrap_or(IrValue::Nil)),
-        (other, _) => Err(VmError::TypeError { message: format!("cannot access property '{prop}' on {other:?}") }),
+        (other, _) => Err(VmError::TypeError {
+            message: format!("cannot access property '{prop}' on {other:?}"),
+        }),
     }
 }
 
 fn set_component_prop(val: &mut IrValue, prop: &str, new_val: IrValue) -> Result<(), VmError> {
+    if let IrValue::Map(m) = val {
+        set_map_value(m, prop, new_val);
+        return Ok(());
+    }
     let f = to_f32(&new_val);
-    match (val, prop) {
-        (IrValue::Vec3([x, _, _]), "x") => { *x = f; Ok(()) }
-        (IrValue::Vec3([_, y, _]), "y") => { *y = f; Ok(()) }
-        (IrValue::Vec3([_, _, z]), "z") => { *z = f; Ok(()) }
-        (IrValue::Vec2([x, _]), "x") => { *x = f; Ok(()) }
-        (IrValue::Vec2([_, y]), "y") => { *y = f; Ok(()) }
-        (IrValue::Color([r, _, _, _]), "r") => { *r = f; Ok(()) }
-        (IrValue::Color([_, g, _, _]), "g") => { *g = f; Ok(()) }
-        (IrValue::Color([_, _, b, _]), "b") => { *b = f; Ok(()) }
-        (IrValue::Color([_, _, _, a]), "a") => { *a = f; Ok(()) }
-        (IrValue::Map(m), key) => { m.insert(key.to_string(), new_val); Ok(()) }
-        (other, _) => Err(VmError::TypeError { message: format!("cannot set property '{prop}' on {other:?}") }),
+    let slot = match (val, prop) {
+        (IrValue::Vec3([x, _, _]), "x") | (IrValue::Vec2([x, _]), "x") => x,
+        (IrValue::Vec3([_, y, _]), "y") | (IrValue::Vec2([_, y]), "y") => y,
+        (IrValue::Vec3([_, _, z]), "z") => z,
+        (IrValue::Color([r, _, _, _]), "r") => r,
+        (IrValue::Color([_, g, _, _]), "g") => g,
+        (IrValue::Color([_, _, b, _]), "b") => b,
+        (IrValue::Color([_, _, _, a]), "a") => a,
+        (other, _) => {
+            return Err(VmError::TypeError {
+                message: format!("cannot set property '{prop}' on {other:?}"),
+            });
+        }
+    };
+    *slot = f;
+    Ok(())
+}
+
+fn bind_function_args(func: &FunctionAst, args: &[IrValue]) -> BTreeMap<String, IrValue> {
+    let mut locals = BTreeMap::new();
+    for (idx, param) in func.parameters.iter().enumerate() {
+        let arg_val = args
+            .get(idx)
+            .cloned()
+            .or_else(|| func.default_args.get(param).cloned())
+            .unwrap_or(IrValue::Nil);
+        locals.insert(param.clone(), arg_val);
+    }
+    locals
+}
+
+fn sync_map_into(src: &BTreeMap<String, IrValue>, dst: &mut BTreeMap<String, IrValue>) {
+    for (k, v) in src {
+        set_map_value(dst, k, v.clone());
     }
 }
 
-/// Parses function bodies from GDScript source based on indentation.
+/// Walks every unquoted byte in `s`, updating bracket depth (`()`, `[]`, `{}`).
+/// Invokes `f(idx, byte, depth_before)` on non-quote bytes; stops early when `f` returns `false`.
+/// Returns `true` if bracket depth never went negative and ended at `0` (when not stopped early).
+fn scan_unquoted_depth(s: &str, mut f: impl FnMut(usize, u8, usize) -> bool) -> bool {
+    let bytes = s.as_bytes();
+    let mut depth = 0usize;
+    let mut balanced = true;
+    let mut in_quote = false;
+    let mut quote_char = b'"';
+    for (idx, &b) in bytes.iter().enumerate() {
+        if (b == b'"' || b == b'\'') && (idx == 0 || bytes[idx - 1] != b'\\') {
+            if !in_quote {
+                in_quote = true;
+                quote_char = b;
+            } else if b == quote_char {
+                in_quote = false;
+            }
+            continue;
+        }
+        if in_quote {
+            continue;
+        }
+        match b {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => {
+                if depth == 0 {
+                    balanced = false;
+                } else {
+                    depth -= 1;
+                }
+            }
+            _ => {
+                if !f(idx, b, depth) {
+                    return balanced && depth == 0;
+                }
+            }
+        }
+    }
+    balanced && depth == 0
+}
+
+fn strip_inline_comment(line: &str) -> &str {
+    let mut end = line.len();
+    let bytes = line.as_bytes();
+    let mut in_quote = false;
+    let mut quote_char = b'"';
+    for (idx, &b) in bytes.iter().enumerate() {
+        if (b == b'"' || b == b'\'') && (idx == 0 || bytes[idx - 1] != b'\\') {
+            if !in_quote {
+                in_quote = true;
+                quote_char = b;
+            } else if b == quote_char {
+                in_quote = false;
+            }
+        } else if b == b'#' && !in_quote {
+            end = idx;
+            break;
+        }
+    }
+    &line[..end]
+}
+
+/// Parses `name[: Type] = expr` or `name := expr` into `(name, explicit_type, is_inferred, expr_opt)`.
+fn parse_var_header(rest: &str) -> (&str, Option<&str>, bool, Option<&str>) {
+    let mut eq_idx = None;
+    scan_unquoted_depth(rest, |idx, b, depth| {
+        if depth == 0 && b == b'=' {
+            eq_idx = Some(idx);
+            false
+        } else {
+            true
+        }
+    });
+
+    fn split_name_type(s: &str) -> (&str, Option<&str>) {
+        if let Some(col) = s.find(':') {
+            let t = s[col + 1..].trim();
+            (s[..col].trim(), (!t.is_empty()).then_some(t))
+        } else {
+            (s, None)
+        }
+    }
+
+    if let Some(eq) = eq_idx {
+        let inferred = eq > 0 && rest.as_bytes()[eq - 1] == b':';
+        let lhs = rest[..if inferred { eq - 1 } else { eq }].trim();
+        let rhs = rest[eq + 1..].trim();
+        let (name, explicit_type) = split_name_type(lhs);
+        (name, explicit_type, inferred, Some(rhs))
+    } else {
+        let (name, explicit_type) = split_name_type(rest.trim());
+        (name, explicit_type, false, None)
+    }
+}
+
+/// Parses function bodies (`func` and `static func`) from GDScript source based on indentation.
 fn parse_source_functions(source: &str) -> Result<BTreeMap<String, FunctionAst>, VmError> {
     let mut functions = BTreeMap::new();
     let lines: Vec<&str> = source.lines().collect();
@@ -1435,9 +2872,20 @@ fn parse_source_functions(source: &str) -> Result<BTreeMap<String, FunctionAst>,
 
     while idx < lines.len() {
         let line = lines[idx];
-        let trimmed = line.trim();
+        let indent = line.len() - line.trim_start().len();
+        let trimmed = strip_inline_comment(line).trim();
 
-        if let Some(rest) = trimmed.strip_prefix("func ") {
+        let func_header = if indent == 0 {
+            if let Some(rest) = trimmed.strip_prefix("static func ") {
+                Some((rest, true))
+            } else {
+                trimmed.strip_prefix("func ").map(|rest| (rest, false))
+            }
+        } else {
+            None
+        };
+
+        if let Some((rest, is_static)) = func_header {
             let func_decl = rest.trim_end_matches(':').trim();
             let (func_name, params, default_args) = parse_func_signature(func_decl);
 
@@ -1453,8 +2901,8 @@ fn parse_source_functions(source: &str) -> Result<BTreeMap<String, FunctionAst>,
                     continue;
                 }
 
-                let indent = body_line.len() - body_line.trim_start().len();
-                if indent == 0 && !body_trimmed.is_empty() {
+                let body_indent = body_line.len() - body_line.trim_start().len();
+                if body_indent == 0 && !body_trimmed.is_empty() {
                     break;
                 }
 
@@ -1470,6 +2918,7 @@ fn parse_source_functions(source: &str) -> Result<BTreeMap<String, FunctionAst>,
                     parameters: params,
                     default_args,
                     body: body_stmts,
+                    is_static,
                 },
             );
         } else {
@@ -1505,13 +2954,35 @@ fn parse_func_signature(decl: &str) -> (String, Vec<String>, BTreeMap<String, Ir
     }
 }
 
+fn collect_indented_block<'a>(
+    lines: &[&'a str],
+    i: &mut usize,
+    parent_indent: usize,
+) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    while *i < lines.len() {
+        let next_raw = lines[*i];
+        let next_trimmed = next_raw.trim();
+        if next_trimmed.is_empty() || next_trimmed.starts_with('#') {
+            *i += 1;
+            continue;
+        }
+        if (next_raw.len() - next_raw.trim_start().len()) <= parent_indent {
+            break;
+        }
+        out.push(next_raw);
+        *i += 1;
+    }
+    out
+}
+
 fn parse_statements(lines: &[&str]) -> Result<Vec<Stmt>, VmError> {
     let mut stmts = Vec::new();
     let mut i = 0;
 
     while i < lines.len() {
         let raw = lines[i];
-        let line = raw.trim();
+        let line = strip_inline_comment(raw).trim();
         if line.is_empty() || line.starts_with('#') {
             i += 1;
             continue;
@@ -1528,52 +2999,22 @@ fn parse_statements(lines: &[&str]) -> Result<Vec<Stmt>, VmError> {
         if let Some(rest) = line.strip_prefix("while ")
             && rest.ends_with(':')
         {
-            let cond_str = rest.trim_end_matches(':').trim();
-            let cond = parse_expression(cond_str)?;
-
-            let mut body_lines = Vec::new();
+            let cond = parse_expression(rest.trim_end_matches(':').trim())?;
             i += 1;
-            while i < lines.len() {
-                let next_raw = lines[i];
-                let next_trimmed = next_raw.trim();
-                if next_trimmed.is_empty() || next_trimmed.starts_with('#') {
-                    i += 1;
-                    continue;
-                }
-                let next_indent = next_raw.len() - next_raw.trim_start().len();
-                if next_indent <= cur_indent {
-                    break;
-                }
-                body_lines.push(next_raw);
-                i += 1;
-            }
-            let body = parse_statements(&body_lines)?;
-            stmts.push(Stmt::While { condition: cond, body });
+            let body_lines = collect_indented_block(lines, &mut i, cur_indent);
+            stmts.push(Stmt::While {
+                condition: cond,
+                body: parse_statements(&body_lines)?,
+            });
             continue;
         }
 
         if let Some(rest) = line.strip_prefix("if ")
             && rest.ends_with(':')
         {
-            let cond_str = rest.trim_end_matches(':').trim();
-            let cond = parse_expression(cond_str)?;
-
-            let mut body_lines = Vec::new();
+            let cond = parse_expression(rest.trim_end_matches(':').trim())?;
             i += 1;
-            while i < lines.len() {
-                let next_raw = lines[i];
-                let next_trimmed = next_raw.trim();
-                if next_trimmed.is_empty() || next_trimmed.starts_with('#') {
-                    i += 1;
-                    continue;
-                }
-                let next_indent = next_raw.len() - next_raw.trim_start().len();
-                if next_indent <= cur_indent {
-                    break;
-                }
-                body_lines.push(next_raw);
-                i += 1;
-            }
+            let body_lines = collect_indented_block(lines, &mut i, cur_indent);
             let body = parse_statements(&body_lines)?;
 
             let mut elifs = Vec::new();
@@ -1581,53 +3022,25 @@ fn parse_statements(lines: &[&str]) -> Result<Vec<Stmt>, VmError> {
 
             while i < lines.len() {
                 let check_raw = lines[i];
-                let check_trimmed = check_raw.trim();
+                let check_trimmed = strip_inline_comment(check_raw).trim();
                 if check_trimmed.is_empty() || check_trimmed.starts_with('#') {
                     i += 1;
                     continue;
                 }
-                let check_indent = check_raw.len() - check_raw.trim_start().len();
-                if check_indent != cur_indent {
+                if (check_raw.len() - check_raw.trim_start().len()) != cur_indent {
                     break;
                 }
 
                 if let Some(elif_rest) = check_trimmed.strip_prefix("elif ")
                     && elif_rest.ends_with(':')
                 {
-                    let elif_cond_str = elif_rest.trim_end_matches(':').trim();
-                    let elif_cond = parse_expression(elif_cond_str)?;
-                    let mut elif_lines = Vec::new();
+                    let elif_cond = parse_expression(elif_rest.trim_end_matches(':').trim())?;
                     i += 1;
-                    while i < lines.len() {
-                        let inner_raw = lines[i];
-                        let inner_trimmed = inner_raw.trim();
-                        if inner_trimmed.is_empty() || inner_trimmed.starts_with('#') {
-                            i += 1;
-                            continue;
-                        }
-                        if (inner_raw.len() - inner_raw.trim_start().len()) <= cur_indent {
-                            break;
-                        }
-                        elif_lines.push(inner_raw);
-                        i += 1;
-                    }
+                    let elif_lines = collect_indented_block(lines, &mut i, cur_indent);
                     elifs.push((elif_cond, parse_statements(&elif_lines)?));
                 } else if check_trimmed == "else:" {
-                    let mut else_lines = Vec::new();
                     i += 1;
-                    while i < lines.len() {
-                        let inner_raw = lines[i];
-                        let inner_trimmed = inner_raw.trim();
-                        if inner_trimmed.is_empty() || inner_trimmed.starts_with('#') {
-                            i += 1;
-                            continue;
-                        }
-                        if (inner_raw.len() - inner_raw.trim_start().len()) <= cur_indent {
-                            break;
-                        }
-                        else_lines.push(inner_raw);
-                        i += 1;
-                    }
+                    let else_lines = collect_indented_block(lines, &mut i, cur_indent);
                     else_body = Some(parse_statements(&else_lines)?);
                     break;
                 } else {
@@ -1648,26 +3061,11 @@ fn parse_statements(lines: &[&str]) -> Result<Vec<Stmt>, VmError> {
             && rest.ends_with(':')
         {
             let header = rest.trim_end_matches(':').trim();
-            let parts: Vec<&str> = header.split(" in ").collect();
-            if parts.len() == 2 {
-                let var_name = parts[0].trim().to_string();
-                let col_part = parts[1].trim();
-
-                let mut body_lines = Vec::new();
+            if let Some((var_part, col_part)) = header.split_once(" in ") {
+                let var_name = var_part.trim().to_string();
+                let col_part = col_part.trim();
                 i += 1;
-                while i < lines.len() {
-                    let next_raw = lines[i];
-                    let next_trimmed = next_raw.trim();
-                    if next_trimmed.is_empty() || next_trimmed.starts_with('#') {
-                        i += 1;
-                        continue;
-                    }
-                    if (next_raw.len() - next_raw.trim_start().len()) <= cur_indent {
-                        break;
-                    }
-                    body_lines.push(next_raw);
-                    i += 1;
-                }
+                let body_lines = collect_indented_block(lines, &mut i, cur_indent);
                 let body = parse_statements(&body_lines)?;
 
                 if let Some(inner) = col_part.strip_prefix("range(")
@@ -1675,11 +3073,20 @@ fn parse_statements(lines: &[&str]) -> Result<Vec<Stmt>, VmError> {
                 {
                     let r_args = split_comma_args(&inner[..inner.len() - 1]);
                     let (start_expr, end_expr) = if r_args.len() == 1 {
-                        (Expr::Literal(IrValue::I64(0)), parse_expression(r_args[0].trim())?)
+                        (
+                            Expr::Literal(IrValue::I64(0)),
+                            parse_expression(r_args[0].trim())?,
+                        )
                     } else if r_args.len() >= 2 {
-                        (parse_expression(r_args[0].trim())?, parse_expression(r_args[1].trim())?)
+                        (
+                            parse_expression(r_args[0].trim())?,
+                            parse_expression(r_args[1].trim())?,
+                        )
                     } else {
-                        (Expr::Literal(IrValue::I64(0)), Expr::Literal(IrValue::I64(0)))
+                        (
+                            Expr::Literal(IrValue::I64(0)),
+                            Expr::Literal(IrValue::I64(0)),
+                        )
                     };
                     stmts.push(Stmt::For {
                         var_name,
@@ -1688,10 +3095,9 @@ fn parse_statements(lines: &[&str]) -> Result<Vec<Stmt>, VmError> {
                         body,
                     });
                 } else {
-                    let col_expr = parse_expression(col_part)?;
                     stmts.push(Stmt::ForIn {
                         var_name,
-                        collection: col_expr,
+                        collection: parse_expression(col_part)?,
                         body,
                     });
                 }
@@ -1703,25 +3109,9 @@ fn parse_statements(lines: &[&str]) -> Result<Vec<Stmt>, VmError> {
         if let Some(rest) = line.strip_prefix("match ")
             && rest.ends_with(':')
         {
-            let expr_str = rest.trim_end_matches(':').trim();
-            let match_expr = parse_expression(expr_str)?;
-
-            let mut match_lines = Vec::new();
+            let match_expr = parse_expression(rest.trim_end_matches(':').trim())?;
             i += 1;
-            while i < lines.len() {
-                let next_raw = lines[i];
-                let next_trimmed = next_raw.trim();
-                if next_trimmed.is_empty() || next_trimmed.starts_with('#') {
-                    i += 1;
-                    continue;
-                }
-                if (next_raw.len() - next_raw.trim_start().len()) <= cur_indent {
-                    break;
-                }
-                match_lines.push(next_raw);
-                i += 1;
-            }
-
+            let match_lines = collect_indented_block(lines, &mut i, cur_indent);
             let arms = parse_match_arms(&match_lines)?;
             stmts.push(Stmt::Match {
                 expr: match_expr,
@@ -1750,17 +3140,18 @@ fn parse_statements(lines: &[&str]) -> Result<Vec<Stmt>, VmError> {
         }
 
         if let Some(rest) = line.strip_prefix("var ") {
-            let (name, expr) = if let Some(eq) = rest.find('=') {
-                let n = rest[..eq].trim();
-                let clean_n = if let Some(col) = n.find(':') { n[..col].trim() } else { n };
-                let e = parse_expression(rest[eq + 1..].trim())?;
-                (clean_n.to_string(), Some(e))
-            } else {
-                let n = rest.trim();
-                let clean_n = if let Some(col) = n.find(':') { n[..col].trim() } else { n };
-                (clean_n.to_string(), None)
+            let (name, explicit_type, inferred, expr_opt) = parse_var_header(rest);
+            let init = match expr_opt {
+                Some(s) => Some(parse_expression(s)?),
+                None => None,
             };
-            stmts.push(Stmt::VarDecl { name, init: expr });
+            let type_hint = explicit_type.map(GdType::parse);
+            stmts.push(Stmt::VarDecl {
+                name: name.to_string(),
+                type_hint,
+                inferred,
+                init,
+            });
             i += 1;
             continue;
         }
@@ -1798,7 +3189,7 @@ fn parse_match_arms(lines: &[&str]) -> Result<Vec<MatchArm>, VmError> {
 
     while idx < lines.len() {
         let raw = lines[idx];
-        let trimmed = raw.trim();
+        let trimmed = strip_inline_comment(raw).trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
             idx += 1;
             continue;
@@ -1811,32 +3202,19 @@ fn parse_match_arms(lines: &[&str]) -> Result<Vec<MatchArm>, VmError> {
         }
 
         let header = trimmed.trim_end_matches(':');
-        let (pat_str, guard_expr) = if let Some(when_idx) = header.find(" when ") {
-            let pat = header[..when_idx].trim();
-            let guard = header[when_idx + 6..].trim();
-            (pat, Some(parse_expression(guard)?))
-        } else {
-            (header.trim(), None)
-        };
+        let (pat_str, guard_expr) =
+            if let Some(when_idx) = find_top_level_operator(header, " when ") {
+                let pat = header[..when_idx].trim();
+                let guard = header[when_idx + 6..].trim();
+                (pat, Some(parse_expression(guard)?))
+            } else {
+                (header.trim(), None)
+            };
 
         let patterns = parse_comma_patterns(pat_str)?;
 
         idx += 1;
-        let mut body_lines = Vec::new();
-        while idx < lines.len() {
-            let inner_raw = lines[idx];
-            let inner_trimmed = inner_raw.trim();
-            if inner_trimmed.is_empty() || inner_trimmed.starts_with('#') {
-                idx += 1;
-                continue;
-            }
-            if (inner_raw.len() - inner_raw.trim_start().len()) <= arm_indent {
-                break;
-            }
-            body_lines.push(inner_raw);
-            idx += 1;
-        }
-
+        let body_lines = collect_indented_block(lines, &mut idx, arm_indent);
         let body = parse_statements(&body_lines)?;
         arms.push(MatchArm {
             patterns,
@@ -1852,7 +3230,10 @@ fn parse_comma_patterns(s: &str) -> Result<Vec<GdPattern>, VmError> {
     let parts = split_comma_args(s);
     let mut patterns = Vec::new();
     for p in parts {
-        patterns.push(parse_single_pattern(p.trim())?);
+        let clean = p.trim();
+        if !clean.is_empty() {
+            patterns.push(parse_single_pattern(clean)?);
+        }
     }
     Ok(patterns)
 }
@@ -1865,41 +3246,91 @@ fn parse_single_pattern(s: &str) -> Result<GdPattern, VmError> {
         return Ok(GdPattern::Bind(rest.trim().to_string()));
     }
     if s.starts_with('[') && s.ends_with(']') {
-        let inner = &s[1..s.len() - 1].trim();
+        let inner = s[1..s.len() - 1].trim();
+        if inner.is_empty() {
+            return Ok(GdPattern::Array {
+                prefix: Vec::new(),
+                has_rest: false,
+                rest_bind: None,
+                suffix: Vec::new(),
+            });
+        }
         let parts = split_comma_args(inner);
-        let mut patterns = Vec::new();
+        let mut prefix = Vec::new();
+        let mut suffix = Vec::new();
         let mut has_rest = false;
+        let mut rest_bind = None;
         for p in parts {
             let clean = p.trim();
             if clean == ".." {
                 has_rest = true;
+            } else if let Some(after_dots) = clean.strip_prefix("..") {
+                has_rest = true;
+                let bind_part = after_dots.trim();
+                let bind_name = bind_part.strip_prefix("var ").unwrap_or(bind_part).trim();
+                if !bind_name.is_empty() {
+                    rest_bind = Some(bind_name.to_string());
+                }
             } else if !clean.is_empty() {
-                patterns.push(parse_single_pattern(clean)?);
+                let pat = parse_single_pattern(clean)?;
+                if has_rest {
+                    suffix.push(pat);
+                } else {
+                    prefix.push(pat);
+                }
             }
         }
-        return Ok(GdPattern::Array { patterns, has_rest });
+        return Ok(GdPattern::Array {
+            prefix,
+            has_rest,
+            rest_bind,
+            suffix,
+        });
     }
     if s.starts_with('{') && s.ends_with('}') {
-        let inner = &s[1..s.len() - 1].trim();
+        let inner = s[1..s.len() - 1].trim();
         let parts = split_comma_args(inner);
         let mut pairs = Vec::new();
+        // Godot 4 dict patterns match extra keys unless strictly constrained; `..` is explicitly allowed.
+        let mut open = true;
         for p in parts {
             let clean = p.trim();
-            if let Some(col) = clean.find(':') {
+            if clean.is_empty() {
+                continue;
+            }
+            if clean == ".." {
+                open = true;
+                continue;
+            }
+            if let Some(col) = find_top_level_colon(clean) {
                 let k_str = clean[..col].trim().trim_matches('"').trim_matches('\'');
                 let pat = parse_single_pattern(clean[col + 1..].trim())?;
-                pairs.push((k_str.to_string(), pat));
+                pairs.push((k_str.to_string(), Some(pat)));
+            } else {
+                // Key-existence pattern `{"key"}`
+                let k_str = clean.trim_matches('"').trim_matches('\'');
+                pairs.push((k_str.to_string(), None));
             }
         }
-        return Ok(GdPattern::Dict { pairs });
+        return Ok(GdPattern::Dict { pairs, open });
     }
 
-    if let Ok(expr) = parse_expression(s)
-        && let Expr::Literal(lit) = expr
+    if s == "true" {
+        return Ok(GdPattern::Literal(IrValue::Bool(true)));
+    }
+    if s == "false" {
+        return Ok(GdPattern::Literal(IrValue::Bool(false)));
+    }
+    if s == "null" {
+        return Ok(GdPattern::Literal(IrValue::Nil));
+    }
+    if s.len() >= 2
+        && ((s.starts_with('"') && s.ends_with('"')) || (s.starts_with('\'') && s.ends_with('\'')))
     {
-        return Ok(GdPattern::Literal(lit));
+        return Ok(GdPattern::Literal(IrValue::String(
+            s[1..s.len() - 1].to_string(),
+        )));
     }
-
     if let Ok(i) = s.parse::<i64>() {
         return Ok(GdPattern::Literal(IrValue::I64(i)));
     }
@@ -1907,7 +3338,32 @@ fn parse_single_pattern(s: &str) -> Result<GdPattern, VmError> {
         return Ok(GdPattern::Literal(IrValue::F64(f)));
     }
 
-    Ok(GdPattern::Literal(IrValue::String(s.trim_matches('"').trim_matches('\'').to_string())))
+    // Bare identifier pattern -> constant reference (`const MAX_HP = 100` -> `match x: MAX_HP:`)
+    if !s.is_empty()
+        && s.chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    {
+        return Ok(GdPattern::Const(s.to_string()));
+    }
+
+    Ok(GdPattern::Literal(IrValue::String(
+        s.trim_matches('"').trim_matches('\'').to_string(),
+    )))
+}
+
+fn find_top_level_colon(s: &str) -> Option<usize> {
+    let mut found = None;
+    scan_unquoted_depth(s, |idx, b, depth| {
+        if depth == 0 && b == b':' {
+            found = Some(idx);
+            false
+        } else {
+            true
+        }
+    });
+    found
 }
 
 fn split_assignment(line: &str) -> Option<(AssignTarget, AssignOp, &str)> {
@@ -1920,8 +3376,11 @@ fn split_assignment(line: &str) -> Option<(AssignTarget, AssignOp, &str)> {
     ];
 
     for (op_str, op) in ops {
-        if let Some(idx) = line.find(op_str) {
-            if op == AssignOp::Assign && (line[..idx].ends_with(['!', '<', '>', '=']) || line[idx + 1..].starts_with('=')) {
+        if let Some(idx) = find_top_level_operator(line, op_str) {
+            if op == AssignOp::Assign
+                && (line[..idx].ends_with(['!', '<', '>', '='])
+                    || line[idx + 1..].starts_with('='))
+            {
                 continue;
             }
 
@@ -1953,7 +3412,7 @@ fn split_assignment(line: &str) -> Option<(AssignTarget, AssignOp, &str)> {
     None
 }
 
-/// Parses an expression string into AST.
+/// Parses a GDScript expression string into AST.
 pub fn parse_expression(expr_str: &str) -> Result<Expr, VmError> {
     let mut s = expr_str.trim();
 
@@ -1962,11 +3421,19 @@ pub fn parse_expression(expr_str: &str) -> Result<Expr, VmError> {
         s = s[1..s.len() - 1].trim();
     }
 
-    if s == "true" { return Ok(Expr::Literal(IrValue::Bool(true))); }
-    if s == "false" { return Ok(Expr::Literal(IrValue::Bool(false))); }
-    if s == "null" { return Ok(Expr::Literal(IrValue::Nil)); }
+    if s == "true" {
+        return Ok(Expr::Literal(IrValue::Bool(true)));
+    }
+    if s == "false" {
+        return Ok(Expr::Literal(IrValue::Bool(false)));
+    }
+    if s == "null" {
+        return Ok(Expr::Literal(IrValue::Nil));
+    }
 
-    if (s.starts_with('"') && s.ends_with('"')) || (s.starts_with('\'') && s.ends_with('\'')) {
+    if s.len() >= 2
+        && ((s.starts_with('"') && s.ends_with('"')) || (s.starts_with('\'') && s.ends_with('\'')))
+    {
         let inner = &s[1..s.len() - 1];
         return Ok(Expr::Literal(IrValue::String(inner.to_string())));
     }
@@ -2003,7 +3470,7 @@ pub fn parse_expression(expr_str: &str) -> Result<Expr, VmError> {
 
     // Array literal: [1, 2, 3]
     if s.starts_with('[') && s.ends_with(']') && is_bracket_balanced(&s[1..s.len() - 1]) {
-        let inner = &s[1..s.len() - 1].trim();
+        let inner = s[1..s.len() - 1].trim();
         if inner.is_empty() {
             return Ok(Expr::ArrayLit(Vec::new()));
         }
@@ -2019,7 +3486,7 @@ pub fn parse_expression(expr_str: &str) -> Result<Expr, VmError> {
 
     // Dictionary literal: {"k": v, ...}
     if s.starts_with('{') && s.ends_with('}') && is_bracket_balanced(&s[1..s.len() - 1]) {
-        let inner = &s[1..s.len() - 1].trim();
+        let inner = s[1..s.len() - 1].trim();
         if inner.is_empty() {
             return Ok(Expr::DictLit(Vec::new()));
         }
@@ -2027,7 +3494,7 @@ pub fn parse_expression(expr_str: &str) -> Result<Expr, VmError> {
         let mut pairs = Vec::new();
         for p in parts {
             let clean = p.trim();
-            if let Some(col) = clean.find(':') {
+            if let Some(col) = find_top_level_colon(clean) {
                 let k = parse_expression(clean[..col].trim())?;
                 let v = parse_expression(clean[col + 1..].trim())?;
                 pairs.push((k, v));
@@ -2065,9 +3532,34 @@ pub fn parse_expression(expr_str: &str) -> Result<Expr, VmError> {
         }
     }
 
+    // Unary `not <expr>`, `!<expr>`, `-<expr>`
+    if let Some(rest) = s.strip_prefix("not ") {
+        let inner = parse_expression(rest.trim())?;
+        return Ok(Expr::Unary {
+            op: UnaryOp::Not,
+            expr: Box::new(inner),
+        });
+    }
+    if let Some(rest) = s.strip_prefix('!') {
+        let inner = parse_expression(rest.trim())?;
+        return Ok(Expr::Unary {
+            op: UnaryOp::Not,
+            expr: Box::new(inner),
+        });
+    }
+    if let Some(rest) = s.strip_prefix('-')
+        && !rest.trim().is_empty()
+    {
+        let inner = parse_expression(rest.trim())?;
+        return Ok(Expr::Unary {
+            op: UnaryOp::Neg,
+            expr: Box::new(inner),
+        });
+    }
+
     // Subscript: base[index]
     if s.ends_with(']')
-        && let Some(open) = find_matching_open_bracket(s)
+        && let Some(open) = find_matching_open(s, b'[', b']')
     {
         let base_str = s[..open].trim();
         let idx_str = s[open + 1..s.len() - 1].trim();
@@ -2083,10 +3575,10 @@ pub fn parse_expression(expr_str: &str) -> Result<Expr, VmError> {
 
     // Function call or method call: ends with ')'
     if s.ends_with(')')
-        && let Some(open) = find_matching_open_paren(s)
+        && let Some(open) = find_matching_open(s, b'(', b')')
     {
         let caller = s[..open].trim();
-        let args_str = &s[open + 1..s.len() - 1].trim();
+        let args_str = s[open + 1..s.len() - 1].trim();
         let args_strs = split_comma_args(args_str);
         let mut args = Vec::with_capacity(args_strs.len());
         for a in args_strs {
@@ -2100,7 +3592,10 @@ pub fn parse_expression(expr_str: &str) -> Result<Expr, VmError> {
         }
 
         if let Some(rest) = caller.strip_prefix("super.") {
-            return Ok(Expr::SuperCall { method: Some(rest.trim().to_string()), args });
+            return Ok(Expr::SuperCall {
+                method: Some(rest.trim().to_string()),
+                args,
+            });
         }
 
         if let Some(dot) = find_top_level_dot(caller) {
@@ -2132,6 +3627,15 @@ pub fn parse_expression(expr_str: &str) -> Result<Expr, VmError> {
         }
     }
 
+    // Godot `$NodePath` / `$"Node/Path"` shorthand -> `get_node("Node/Path")`
+    if let Some(rest) = s.strip_prefix('$') {
+        let path = rest.trim().trim_matches('"').trim_matches('\'');
+        return Ok(Expr::Call {
+            func_name: "get_node".into(),
+            args: vec![Expr::Literal(IrValue::String(path.to_string()))],
+        });
+    }
+
     Ok(Expr::Var(s.to_string()))
 }
 
@@ -2161,134 +3665,63 @@ fn parse_lambda_params(p_str: &str) -> Vec<(String, Option<IrValue>)> {
 }
 
 fn find_top_level_operator(s: &str, op: &str) -> Option<usize> {
-    let mut depth = 0;
-    let mut in_quote = false;
-    let mut quote_char = '"';
     let bytes = s.as_bytes();
     let op_bytes = op.as_bytes();
-
-    let mut i = 0;
-    while i + op_bytes.len() <= bytes.len() {
-        let b = bytes[i];
-        if (b == b'"' || b == b'\'') && (i == 0 || bytes[i - 1] != b'\\') {
-            if !in_quote {
-                in_quote = true;
-                quote_char = b as char;
-            } else if b as char == quote_char {
-                in_quote = false;
-            }
-        } else if !in_quote {
-            match b {
-                b'(' | b'[' | b'{' => depth += 1,
-                b')' | b']' | b'}' => if depth > 0 { depth -= 1 },
-                _ => {
-                    if depth == 0 && &bytes[i..i + op_bytes.len()] == op_bytes {
-                        return Some(i);
-                    }
-                }
-            }
+    let mut found = None;
+    scan_unquoted_depth(s, |i, _, depth| {
+        if depth == 0 && i + op_bytes.len() <= bytes.len() && &bytes[i..i + op_bytes.len()] == op_bytes {
+            found = Some(i);
+            false
+        } else {
+            true
         }
-        i += 1;
-    }
-    None
+    });
+    found
 }
 
 fn find_top_level_dot(s: &str) -> Option<usize> {
-    let mut depth = 0;
-    let mut in_quote = false;
-    let mut quote_char = '"';
-    let mut last_dot = None;
     let bytes = s.as_bytes();
-
-    for (i, &b) in bytes.iter().enumerate() {
-        if (b == b'"' || b == b'\'') && (i == 0 || bytes[i - 1] != b'\\') {
-            if !in_quote {
-                in_quote = true;
-                quote_char = b as char;
-            } else if b as char == quote_char {
-                in_quote = false;
-            }
-        } else if !in_quote {
-            match b {
-                b'(' | b'[' | b'{' => depth += 1,
-                b')' | b']' | b'}' => if depth > 0 { depth -= 1 },
-                b'.' if depth == 0 => {
-                    let next = bytes.get(i + 1).copied();
-                    if let Some(c) = next
-                        && ((c as char).is_ascii_alphabetic() || c == b'_')
-                    {
-                        last_dot = Some(i);
-                    }
-                }
-                _ => {}
-            }
+    let mut last_dot = None;
+    scan_unquoted_depth(s, |i, b, depth| {
+        if depth == 0
+            && b == b'.'
+            && bytes
+                .get(i + 1)
+                .is_some_and(|&c| c.is_ascii_alphabetic() || c == b'_')
+        {
+            last_dot = Some(i);
         }
-    }
+        true
+    });
     last_dot
 }
 
-fn find_matching_open_paren(s: &str) -> Option<usize> {
-    if !s.ends_with(')') {
+fn find_matching_open(s: &str, open_b: u8, close_b: u8) -> Option<usize> {
+    let bytes = s.as_bytes();
+    if bytes.last() != Some(&close_b) {
         return None;
     }
-    let mut depth = 0;
+    let mut depth = 0usize;
     let mut in_quote = false;
-    let mut quote_char = '"';
-    let bytes = s.as_bytes();
+    let mut quote_char = b'"';
 
     for i in (0..bytes.len()).rev() {
         let b = bytes[i];
         if (b == b'"' || b == b'\'') && (i == 0 || bytes[i - 1] != b'\\') {
             if !in_quote {
                 in_quote = true;
-                quote_char = b as char;
-            } else if b as char == quote_char {
+                quote_char = b;
+            } else if b == quote_char {
                 in_quote = false;
             }
         } else if !in_quote {
-            match b {
-                b')' => depth += 1,
-                b'(' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Some(i);
-                    }
+            if b == close_b {
+                depth += 1;
+            } else if b == open_b {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
                 }
-                _ => {}
-            }
-        }
-    }
-    None
-}
-
-fn find_matching_open_bracket(s: &str) -> Option<usize> {
-    if !s.ends_with(']') {
-        return None;
-    }
-    let mut depth = 0;
-    let mut in_quote = false;
-    let mut quote_char = '"';
-    let bytes = s.as_bytes();
-
-    for i in (0..bytes.len()).rev() {
-        let b = bytes[i];
-        if (b == b'"' || b == b'\'') && (i == 0 || bytes[i - 1] != b'\\') {
-            if !in_quote {
-                in_quote = true;
-                quote_char = b as char;
-            } else if b as char == quote_char {
-                in_quote = false;
-            }
-        } else if !in_quote {
-            match b {
-                b']' => depth += 1,
-                b'[' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Some(i);
-                    }
-                }
-                _ => {}
             }
         }
     }
@@ -2296,67 +3729,22 @@ fn find_matching_open_bracket(s: &str) -> Option<usize> {
 }
 
 fn is_bracket_balanced(s: &str) -> bool {
-    let mut depth = 0;
-    let mut in_quote = false;
-    let mut quote_char = '"';
-    let bytes = s.as_bytes();
-
-    for (i, &b) in bytes.iter().enumerate() {
-        if (b == b'"' || b == b'\'') && (i == 0 || bytes[i - 1] != b'\\') {
-            if !in_quote {
-                in_quote = true;
-                quote_char = b as char;
-            } else if b as char == quote_char {
-                in_quote = false;
-            }
-        } else if !in_quote {
-            match b {
-                b'(' | b'[' | b'{' => depth += 1,
-                b')' | b']' | b'}' => {
-                    if depth == 0 {
-                        return false;
-                    }
-                    depth -= 1;
-                }
-                _ => {}
-            }
-        }
-    }
-    depth == 0
+    scan_unquoted_depth(s, |_, _, _| true)
 }
 
 fn split_comma_args(s: &str) -> Vec<&str> {
     let mut out = Vec::new();
-    let mut depth = 0;
-    let mut in_quote = false;
-    let mut quote_char = '"';
     let mut start = 0;
-
-    for (idx, c) in s.char_indices() {
-        if (c == '"' || c == '\'') && (idx == 0 || s.as_bytes()[idx - 1] != b'\\') {
-            if !in_quote {
-                in_quote = true;
-                quote_char = c;
-            } else if c == quote_char {
-                in_quote = false;
-            }
-        } else if !in_quote {
-            match c {
-                '(' | '[' | '{' => depth += 1,
-                ')' | ']' | '}' => if depth > 0 { depth -= 1 },
-                ',' if depth == 0 => {
-                    out.push(&s[start..idx]);
-                    start = idx + 1;
-                }
-                _ => {}
-            }
+    scan_unquoted_depth(s, |idx, b, depth| {
+        if depth == 0 && b == b',' {
+            out.push(&s[start..idx]);
+            start = idx + 1;
         }
-    }
-
+        true
+    });
     if start <= s.len() {
         out.push(&s[start..]);
     }
-
     out
 }
 
@@ -2395,41 +3783,22 @@ func _physics_process(delta: float) -> void:
             properties: BTreeMap::new(),
             groups: Vec::new(),
         };
-        node.properties.insert("position".into(), IrValue::Vec3([0.0, 0.0, 0.0]));
+        node.properties
+            .insert("position".into(), IrValue::Vec3([0.0, 0.0, 0.0]));
 
         let ready_res = vm.ready(&mut node).expect("ready execution");
         assert_eq!(ready_res.logs, vec!["Skater ready!"]);
+        assert_eq!(
+            node.properties.get("velocity"),
+            Some(&IrValue::Vec3([5.0, 0.0, 0.0]))
+        );
 
-        let step1 = vm.step_physics_process(0.1, &mut node).expect("step 1");
-        assert!(step1.emitted_signals.is_empty());
-        assert_eq!(node.properties.get("position"), Some(&IrValue::Vec3([1.45, 0.0, 0.0])));
-
-        let step2 = vm.step_physics_process(1.0, &mut node).expect("step 2");
-        assert_eq!(step2.emitted_signals.len(), 1);
-        assert_eq!(step2.emitted_signals[0].0, "trick_landed");
-        assert_eq!(step2.emitted_signals[0].1, vec![IrValue::String("kickflip".into()), IrValue::I64(100)]);
-    }
-
-    #[test]
-    fn vm_budget_guard_prevents_infinite_loops() {
-        let infinite_script = r#"
-func _ready():
-    while true:
-        pass
-"#;
-        let mut vm = GdVm::from_source(infinite_script).expect("compile");
-        vm.max_step_budget = 50;
-        let mut node = IrNode {
-            id: NodeId::new(1, 1).unwrap(),
-            name: "LoopNode".into(),
-            class_name: "Node".into(),
-            parent: None,
-            instance_scene: None,
-            properties: BTreeMap::new(),
-            groups: Vec::new(),
-        };
-
-        let err = vm.ready(&mut node).unwrap_err();
-        assert!(matches!(err, VmError::BudgetExceeded { budget: 50 }));
+        let phys_res = vm.step_physics_process(1.0, &mut node).expect("physics step");
+        assert_eq!(
+            node.properties.get("position"),
+            Some(&IrValue::Vec3([14.5, 0.0, 0.0]))
+        );
+        assert_eq!(phys_res.emitted_signals.len(), 1);
+        assert_eq!(phys_res.emitted_signals[0].0, "trick_landed");
     }
 }

@@ -113,6 +113,12 @@ pub struct ViewportLensFlags {
     pub nav_flow_lanes: bool,
     pub audio_radii: bool,
     pub world_partition_grid: bool,
+    /// Visualize Arbor LOD0 / LOD1 / LOD2 / 3DGS canopy splat transitions.
+    pub foliage_lods: bool,
+    /// Visualize 3-tier LBM wind velocity curls and Koopman flora sway vectors.
+    pub wind_vectors: bool,
+    /// Visualize Software-OMM 64-microtriangle & quad overdraw heat.
+    pub overdraw: bool,
 }
 
 impl Default for ViewportLensFlags {
@@ -124,6 +130,9 @@ impl Default for ViewportLensFlags {
             nav_flow_lanes: true,
             audio_radii: false,
             world_partition_grid: false,
+            foliage_lods: false,
+            wind_vectors: false,
+            overdraw: false,
         }
     }
 }
@@ -534,6 +543,8 @@ pub struct WorldcraftState {
     pub scalability: ScalabilityPreset,
     pub target_platform: TargetPlatformPreview,
     pub world_settings_open: bool,
+    pub terrain_graph_open: bool,
+    pub terrain_graph: crate::worldcraft::terrain_graph_panel::TerrainGraphPanelState,
     pub world_gravity: f32,
     pub world_kill_z: f32,
     pub world_game_mode: String,
@@ -590,6 +601,8 @@ impl Default for WorldcraftState {
             scalability: ScalabilityPreset::PathTraced,
             target_platform: TargetPlatformPreview::DesktopNative,
             world_settings_open: false,
+            terrain_graph_open: false,
+            terrain_graph: crate::worldcraft::terrain_graph_panel::TerrainGraphPanelState::default(),
             world_gravity: -9.81,
             world_kill_z: -100.0,
             world_game_mode: "OpenWorldSandbox".to_string(),

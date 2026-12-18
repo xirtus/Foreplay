@@ -17,6 +17,7 @@ foreplay-platform = { path = "../foreplay-platform" }
 foreplay-atlas = { path = "../foreplay-atlas" }
 foreplay-porthost = { path = "../foreplay-porthost" }
 foreplay-polyamour = { path = "../foreplay-polyamour" }
+foreplay-persona = { path = "../foreplay-persona" }
 foreplay-gdscript = { path = "../foreplay-gdscript" }
 foreplay-gdext = { path = "../foreplay-gdext" }
 foreplay-script = { path = "../foreplay-script" }
