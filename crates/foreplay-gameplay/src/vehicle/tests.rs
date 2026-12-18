@@ -178,3 +178,101 @@ fn vehicle_is_deterministic() {
     };
     assert_eq!(go(), go());
 }
+
+// ---- surface response, contact patch, water, damage coupling (xtricky port)
+
+fn slope_world(field: fn(f32, f32) -> crate::FieldState) -> TestWorld {
+    let mut w = TestWorld::with_ground(|_, z| 0.48 * z);
+    w.field = Some(field);
+    w
+}
+
+fn parked_drift(w: &TestWorld) -> f32 {
+    let mut car = Vehicle::new(VehicleArchetype::Outlander4x4, Vec3::new(0.0, 0.0, 10.0), 0.0, w);
+    car.rot = bevy_math::Quat::from_rotation_x(-0.48f32.atan());
+    car.occupied = false;
+    drive(&mut car, w, 3.0, |_| VehicleInput::default());
+    let p = car.pos;
+    drive(&mut car, w, 3.0, |_| VehicleInput::default());
+    car.pos.distance(p)
+}
+
+#[test]
+fn dry_rock_holds_a_steep_slope_and_saturated_rock_slides() {
+    let dry = parked_drift(&slope_world(|_, _| crate::FieldState::of(crate::Material::Rock)));
+    let wet = parked_drift(&slope_world(|_, _| crate::FieldState::of(crate::Material::Rock).wet(1.0)));
+    assert!(dry < 0.05, "dry rock creep {dry}");
+    assert!(wet > 3.0, "saturated rock slide {wet}");
+}
+
+#[test]
+fn stationary_car_carries_its_weight_on_multi_point_patches() {
+    let w = TestWorld::flat();
+    let mut car = new_car(&w, VehicleArchetype::Outlander4x4);
+    drive(&mut car, &w, 2.0, |_| VehicleInput::default());
+    for wh in &car.wheels {
+        assert!(wh.contacts >= 3, "support points {}", wh.contacts);
+    }
+    let total: f32 = car.wheels.iter().map(|w| w.load).sum();
+    assert!((total / (car.spec.mass_kg * G) - 1.0).abs() < 0.05, "load {total}");
+}
+
+#[test]
+fn mud_costs_speed_and_sinks_the_tyres() {
+    let run = |field: fn(f32, f32) -> crate::FieldState| {
+        let mut w = TestWorld::flat();
+        w.field = Some(field);
+        let mut car = new_car(&w, VehicleArchetype::Outlander4x4);
+        drive(&mut car, &w, 6.0, |_| gas());
+        (car.forward_speed(), car.wheels[2].sink)
+    };
+    let (v_soil, _) = run(|_, _| crate::FieldState::of(crate::Material::Soil));
+    let (v_mud, sink) = run(|_, _| crate::FieldState { soft_depth: 0.3, ..crate::FieldState::of(crate::Material::Mud).wet(0.85) });
+    assert!(v_mud < v_soil * 0.85, "mud {v_mud} vs soil {v_soil}");
+    assert!(v_mud > 1.0, "still moves in mud {v_mud}");
+    assert!(sink > 0.05, "tyre sink {sink}");
+}
+
+#[test]
+fn ford_slows_the_car_current_pushes_it_downstream_and_it_exits() {
+    use crate::testworld::Pool;
+    // a 0.5 m deep ford between z 20..32 flowing towards +x at 1.5 m/s
+    let mut w = TestWorld::with_ground(|_, z| if (20.0..32.0).contains(&z) { -0.5 } else { 0.0 });
+    w.pools.push(Pool { min: Vec2::new(-50.0, 20.0), max: Vec2::new(50.0, 32.0), level: 0.0, flow: Vec2::new(1.5, 0.0) });
+    let mut car = new_car(&w, VehicleArchetype::Outlander4x4);
+    let mut v_in = 0.0f32;
+    let mut min_v = f32::MAX;
+    drive(&mut car, &w, 14.0, |c| {
+        if c.pos.z < 18.0 {
+            v_in = c.forward_speed();
+        } else if c.pos.z < 30.0 {
+            min_v = min_v.min(c.forward_speed());
+        }
+        VehicleInput { throttle: if c.forward_speed() < 6.0 { 0.7 } else { 0.0 }, ..Default::default() }
+    });
+    assert!(car.pos.z > 40.0, "exited the ford {:?}", car.pos);
+    assert!(min_v < v_in * 0.9, "water slowed it: {v_in} -> {min_v}");
+    assert!(car.pos.x > 0.3, "pushed downstream {:?}", car.pos);
+}
+
+#[test]
+fn crushed_front_left_corner_loses_travel_and_pulls_left() {
+    let w = TestWorld::flat();
+    let mut car = new_car(&w, VehicleArchetype::VanguardMuscle);
+    let p = car.spec.half_extents;
+    car.damage.apply_impact(Vec3::new(p[0] * 0.9, 0.0, p[2]), Vec3::new(-0.5, 0.0, -1.0), 30_000.0, &car.spec);
+    let pen = car.damage.penalties();
+    assert!(pen.travel_scale[0] < 0.95 && pen.travel_scale[3] > 0.99, "{pen:?}");
+    assert!(pen.steer_bias < -0.01, "{pen:?}");
+    assert_eq!(Damage::default().penalties().travel_scale, [1.0; 4]);
+}
+
+#[test]
+fn climbs_a_rock_step_at_crawl_throttle() {
+    let mut w = TestWorld::flat();
+    w.boxes.push(SolidBox { min: Vec3::new(-5.0, -1.0, 8.0), max: Vec3::new(5.0, 0.22, 30.0) });
+    let mut car = new_car(&w, VehicleArchetype::Outlander4x4);
+    drive(&mut car, &w, 10.0, |c| VehicleInput { throttle: if c.forward_speed() < 1.5 { 0.6 } else { 0.0 }, ..Default::default() });
+    assert!(car.pos.z > 12.0 && car.wheels.iter().all(|w| w.contact_point.y > 0.15), "on the step {:?}", car.pos);
+    assert!(car.up().y > 0.9);
+}

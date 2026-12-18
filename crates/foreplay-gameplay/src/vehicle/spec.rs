@@ -217,27 +217,11 @@ impl VehicleSpec {
 /// Tyre friction multiplier per surface (dry asphalt = 1).
 #[must_use]
 pub fn surface_grip(s: Surface) -> f32 {
-    match s {
-        Surface::Asphalt => 1.0,
-        Surface::Cobble => 0.88,
-        Surface::Rock => 0.85,
-        Surface::Dirt => 0.72,
-        Surface::Grass => 0.62,
-        Surface::Sand => 0.55,
-        Surface::Shallows => 0.45,
-    }
+    crate::surface::legacy_grip(s)
 }
 
 /// Rolling resistance coefficient per surface.
 #[must_use]
 pub fn surface_rolling(s: Surface) -> f32 {
-    match s {
-        Surface::Asphalt => 0.013,
-        Surface::Cobble => 0.02,
-        Surface::Rock => 0.025,
-        Surface::Dirt => 0.04,
-        Surface::Grass => 0.06,
-        Surface::Sand => 0.14,
-        Surface::Shallows => 0.18,
-    }
+    crate::surface::legacy_rolling(s)
 }

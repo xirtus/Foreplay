@@ -187,10 +187,40 @@ pub struct ImpactOutcome {
     pub crush: f32,
 }
 
+/// Mechanical cost of the damage (xtricky `vehicle-damage.js`): crushed
+/// corners lose suspension travel, a bent front pulls and wanders.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Penalties {
+    /// Per wheel (FL, FR, RL, RR) fraction of suspension travel left.
+    pub travel_scale: [f32; 4],
+    /// Steady steering pull (rad, + = right).
+    pub steer_bias: f32,
+    /// Steering wander amplitude (rad).
+    pub steer_slop: f32,
+}
+
 impl Damage {
     #[must_use]
     pub fn detached(&self, p: PartKind) -> bool {
         self.parts[p.index()] == Attach::Detached
+    }
+
+    /// Corner strain (FL, FR, RL, RR) from the crush zones.
+    #[must_use]
+    pub fn corner_strain(&self) -> [f32; 4] {
+        let z = &self.zones;
+        [z[0].max(0.5 * z[7]).max(0.4 * z[1]), z[2].max(0.5 * z[3]).max(0.4 * z[1]), z[6].max(0.5 * z[7]).max(0.4 * z[5]), z[4].max(0.5 * z[3]).max(0.4 * z[5])]
+    }
+
+    /// Mirrors the strain -> penalty map of `vehicle-damage.js`:
+    /// `travelScale = 1 - 0.5*strain`, `steerBias = (fr - fl)*0.18`,
+    /// `steerSlop = (fl + fr)*0.08`.
+    #[must_use]
+    pub fn penalties(&self) -> Penalties {
+        let c = self.corner_strain();
+        // light scuffs (under 0.08) cost nothing
+        let s = c.map(|x| ((x - 0.08) / 0.92).clamp(0.0, 1.0));
+        Penalties { travel_scale: s.map(|x| 1.0 - 0.5 * x), steer_bias: (s[1] - s[0]) * 0.18, steer_slop: (s[0] + s[1]) * 0.08 }
     }
 
     #[must_use]
