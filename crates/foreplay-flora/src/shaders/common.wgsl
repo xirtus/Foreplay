@@ -22,6 +22,7 @@ struct Frame {
     screen: vec4<f32>,       // w, h, 1/w, 1/h
     terrain: vec4<f32>,      // size, samples per side, cell, litter
     shadow_dir: vec4<f32>,   // direction a shadow / bake view looks from (toward viewer)
+    relief: vec4<f32>,       // parallax depth in uv units: ground, bark, rock, litter (0 = flat)
 };
 
 struct Arch {

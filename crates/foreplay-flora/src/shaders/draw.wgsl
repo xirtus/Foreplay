@@ -32,6 +32,7 @@ struct Scan {
     rough: f32,
     bump: vec3<f32>, // world-space normal offset
     lum: f32,        // a height proxy for blending
+    shadow: f32,     // relief self-shadow toward the sun (1 = lit)
 };
 
 fn scan_tri(layer: i32, p: vec3<f32>, n: vec3<f32>) -> Scan {
@@ -62,18 +63,231 @@ fn scan_tri(layer: i32, p: vec3<f32>, n: vec3<f32>) -> Scan {
     s.rough = a.a;
     s.bump = bump * 2.0;
     s.lum = dot(a.rgb, vec3<f32>(0.26, 0.63, 0.11));
+    s.shadow = 1.0;
     return s;
 }
 
-// A scan mapped by the surface's own uv (bark: u around, v metres along).
-fn scan_uv(layer: i32, uv: vec2<f32>, t: vec3<f32>, bt: vec3<f32>) -> Scan {
+// ---------------------------------------------------------------------
+// Relief: parallax occlusion mapping on grown materials. The normal layer's
+// alpha is height (1 = top, the geometric surface); frame.relief holds each
+// material's real height range in uv units (metres of relief / metres of
+// tile), so the ray dives by true depth at any mapping scale. Linear march,
+// binary-search refinement, then a soft self-shadow march toward the sun.
+// Steps fade with distance and the effect is off past RELIEF_FAR.
+const RELIEF_NEAR: f32 = 2.5;
+const RELIEF_FAR: f32 = 7.0;
+const RELIEF_MAX_STEPS: i32 = 24;
+
+struct Pom {
+    uv: vec2<f32>,
+    shadow: f32,
+};
+
+// 0..1 relief strength at a point: full near, none past RELIEF_FAR.
+fn relief_fade(wp: vec3<f32>) -> f32 {
+    return 1.0 - smoothstep(RELIEF_NEAR, RELIEF_FAR, distance(wp, frame.cam_pos.xyz));
+}
+
+fn relief_depth(nlayer: i32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> f32 {
+    return 1.0 - textureSampleGrad(scans, tile, uv, nlayer, dx, dy).a;
+}
+
+// nlayer: the normal layer. view: uv shift as the ray goes from the top to
+// full depth. sun: uv shift per full depth climbing toward the sun (zero
+// vector = no shadow march). steps: linear steps (0 = off).
+fn pom(nlayer: i32, uv0: vec2<f32>, view: vec2<f32>, sun: vec2<f32>, steps: i32, dx: vec2<f32>, dy: vec2<f32>) -> Pom {
+    var o: Pom;
+    o.uv = uv0;
+    o.shadow = 1.0;
+    if (steps <= 0) {
+        return o;
+    }
+    let dz = 1.0 / f32(steps);
+    var lo = 0.0;
+    var hi = 0.0;
+    var hit = false;
+    for (var i = 1; i <= RELIEF_MAX_STEPS; i++) {
+        if (i > steps) {
+            break;
+        }
+        let d = f32(i) * dz;
+        if (d >= relief_depth(nlayer, uv0 + view * d, dx, dy)) {
+            lo = d - dz;
+            hi = d;
+            hit = true;
+            break;
+        }
+    }
+    if (!hit) {
+        lo = 1.0;
+        hi = 1.0;
+    }
+    // the surface sits between lo (above) and hi (below): halve five times
+    for (var j = 0; j < 5; j++) {
+        let m = (lo + hi) * 0.5;
+        if (m >= relief_depth(nlayer, uv0 + view * m, dx, dy)) {
+            hi = m;
+        } else {
+            lo = m;
+        }
+    }
+    let dh = (lo + hi) * 0.5;
+    o.uv = uv0 + view * dh;
+    // self-shadow: climb from the hit toward the sun; anything above the ray
+    // occludes, softer the further along it is
+    if (dot(sun, sun) > 0.0 && dh > 0.004) {
+        var occ = 0.0;
+        let n = 8;
+        for (var k = 1; k <= n; k++) {
+            let t = dh * f32(k) / f32(n);
+            let ray = dh - t;
+            let surf = relief_depth(nlayer, o.uv + sun * t, dx, dy);
+            occ = max(occ, (ray - surf) * (1.0 - f32(k - 1) / f32(n)));
+        }
+        o.shadow = 1.0 - clamp(occ * 10.0, 0.0, 1.0);
+    }
+    return o;
+}
+
+fn pom_steps(vn: f32, fade: f32) -> i32 {
+    // more steps at grazing angles, fewer with distance
+    return i32(ceil(mix(6.0, f32(RELIEF_MAX_STEPS), 1.0 - vn) * fade));
+}
+
+// Triplanar plane: the plane's uv axes are world axes, so a world shift maps
+// to uv one to one (times the mapping scale, which cancels against depth).
+// The relief sits along the true surface normal: vt/lt are the view / sun
+// shifts along the surface (per unit depth) projected onto the plane's
+// (u, v); vn/ln their components along the surface normal. Using the plane
+// axis instead blows the shift up on faces the plane sees edge-on.
+fn pom_plane(nlayer: i32, uv: vec2<f32>, vt: vec2<f32>, vn_raw: f32, lt: vec2<f32>, ln: f32, depth: f32, fade: f32, dx: vec2<f32>, dy: vec2<f32>) -> Pom {
+    if (depth <= 0.0 || fade <= 0.0) {
+        var o: Pom;
+        o.uv = uv;
+        o.shadow = 1.0;
+        return o;
+    }
+    let vn = max(vn_raw, 0.3);
+    var sun = vec2<f32>(0.0);
+    if (ln > 0.05) {
+        sun = lt / ln * depth;
+    }
+    return pom(nlayer, uv, -vt / vn * depth, sun, pom_steps(vn, fade), dx, dy);
+}
+
+// scan_tri with relief at world point wp (p is its scaled texture-space
+// position): `depth_uv` is frame.relief for this surface.
+fn scan_tri_relief(layer: i32, p: vec3<f32>, wp: vec3<f32>, n: vec3<f32>, depth_uv: f32) -> Scan {
+    // derivatives first: they need uniform control flow
+    let dx = dpdx(p);
+    let dy = dpdy(p);
+    let fade = relief_fade(wp);
     var s: Scan;
-    let a = textureSample(scans, tile, uv, layer);
-    let m = textureSample(scans, tile, uv, layer + 1).xy - 0.5;
+    let depth = depth_uv * fade;
+    let v0 = normalize(frame.cam_pos.xyz - wp);
+    let l0 = frame.sun_dir.xyz;
+    let vn = dot(v0, n);
+    let ln = dot(l0, n);
+    let v = v0 - n * vn; // tangential parts, along the surface
+    let l = l0 - n * ln;
+    let b = n * n;
+    let w4 = b * b;
+    let w = w4 / max(dot(w4, vec3<f32>(1.0)), 1e-5);
+    var a = vec4<f32>(0.0);
+    var bump = vec3<f32>(0.0);
+    var shadow = 0.0;
+    let sg = sign(n);
+    if (w.x > 0.002) {
+        var uv = p.zy;
+        var sh = 1.0;
+        if (w.x > 0.2) {
+            let r = pom_plane(layer + 1, uv, v.zy, vn, l.zy, ln, depth, fade, dx.zy, dy.zy);
+            uv = r.uv;
+            sh = r.shadow;
+        }
+        a += w.x * textureSampleGrad(scans, tile, uv, layer, dx.zy, dy.zy);
+        let m = textureSampleGrad(scans, tile, uv, layer + 1, dx.zy, dy.zy);
+        bump += w.x * vec3<f32>(0.0, 0.5 - m.y, m.x - 0.5) * sg.x;
+        shadow += w.x * sh;
+    }
+    if (w.y > 0.002) {
+        var uv = p.xz;
+        var sh = 1.0;
+        if (w.y > 0.2) {
+            let r = pom_plane(layer + 1, uv, v.xz, vn, l.xz, ln, depth, fade, dx.xz, dy.xz);
+            uv = r.uv;
+            sh = r.shadow;
+        }
+        a += w.y * textureSampleGrad(scans, tile, uv, layer, dx.xz, dy.xz);
+        let m = textureSampleGrad(scans, tile, uv, layer + 1, dx.xz, dy.xz);
+        bump += w.y * vec3<f32>(m.x - 0.5, 0.0, 0.5 - m.y);
+        shadow += w.y * sh;
+    }
+    if (w.z > 0.002) {
+        var uv = p.xy;
+        var sh = 1.0;
+        if (w.z > 0.2) {
+            let r = pom_plane(layer + 1, uv, v.xy, vn, l.xy, ln, depth, fade, dx.xy, dy.xy);
+            uv = r.uv;
+            sh = r.shadow;
+        }
+        a += w.z * textureSampleGrad(scans, tile, uv, layer, dx.xy, dy.xy);
+        let m = textureSampleGrad(scans, tile, uv, layer + 1, dx.xy, dy.xy);
+        bump += w.z * vec3<f32>(m.x - 0.5, 0.5 - m.y, 0.0) * sg.z;
+        shadow += w.z * sh;
+    }
+    s.albedo = pow(a.rgb, vec3<f32>(2.2));
+    s.rough = a.a;
+    s.bump = bump * 2.0;
+    s.lum = dot(a.rgb, vec3<f32>(0.26, 0.63, 0.11));
+    s.shadow = shadow / max(w.x + w.y + w.z, 1e-5);
+    return s;
+}
+
+// A scan mapped by the surface's own uv (bark: u around, v along), with relief. The uv -> world
+// mapping comes from screen derivatives (cotangent frame), so any stretch of
+// the mapping is handled; relief depth in metres is depth_uv times the mean
+// metres per uv unit.
+fn scan_uv_relief(layer: i32, uv: vec2<f32>, wp: vec3<f32>, n: vec3<f32>, t: vec3<f32>, bt: vec3<f32>, depth_uv: f32) -> Scan {
+    let dx = dpdx(uv);
+    let dy = dpdy(uv);
+    let p1 = dpdx(wp);
+    let p2 = dpdy(wp);
+    let fade = relief_fade(wp);
+    var st = uv;
+    var shadow = 1.0;
+    let cr = cross(p1, p2);
+    let area = length(cr);
+    if (depth_uv > 0.0 && fade > 0.0 && area > 1e-12) {
+        let nf = cr / area;
+        // world-space gradients of u and v along the surface
+        let gu = (cross(p2, nf) * dx.x + cross(nf, p1) * dy.x) / area;
+        let gv = (cross(p2, nf) * dx.y + cross(nf, p1) * dy.y) / area;
+        let m_per_uv = inverseSqrt(max(length(gu) * length(gv), 1e-8));
+        let depth_m = depth_uv * fade * m_per_uv;
+        let v = normalize(frame.cam_pos.xyz - wp);
+        let vn = max(dot(v, n), 0.3);
+        let vt = v - n * dot(v, n);
+        let view = -vec2<f32>(dot(gu, vt), dot(gv, vt)) / vn * depth_m;
+        let l = frame.sun_dir.xyz;
+        let ln = dot(l, n);
+        var sun = vec2<f32>(0.0);
+        if (ln > 0.05) {
+            let lt = l - n * ln;
+            sun = vec2<f32>(dot(gu, lt), dot(gv, lt)) / ln * depth_m;
+        }
+        let r = pom(layer + 1, uv, view, sun, pom_steps(vn, fade), dx, dy);
+        st = r.uv;
+        shadow = r.shadow;
+    }
+    var s: Scan;
+    let a = textureSampleGrad(scans, tile, st, layer, dx, dy);
+    let m = textureSampleGrad(scans, tile, st, layer + 1, dx, dy).xy - 0.5;
     s.albedo = pow(a.rgb, vec3<f32>(2.2));
     s.rough = a.a;
     s.bump = (t * m.x - bt * m.y) * 2.0;
     s.lum = dot(a.rgb, vec3<f32>(0.26, 0.63, 0.11));
+    s.shadow = shadow;
     return s;
 }
 
@@ -420,7 +634,7 @@ fn fs_bark(in: BarkVary) -> MainOut {
     let along = cross(n, tang);
     // measured bark: the scan carries the fine relief and colour noise,
     // the species pattern the large-scale character (ridges, plates, birch)
-    let bk = scan_uv(2, vec2<f32>(in.uv.x * 2.0, in.uv.y * 0.8), tang, along);
+    let bk = scan_uv_relief(2, vec2<f32>(in.uv.x * 2.0, in.uv.y * 0.8), in.wp, n, tang, along, frame.relief.y);
     let scan_w = select(1.0, 0.35, kind == 2u || kind == 1u);
     n = normalize(n + tang * pat.y * 0.35 + bk.bump * 1.2 * scan_w);
     let detail = mix(vec3<f32>(1.0), bk.albedo / vec3<f32>(0.053, 0.034, 0.021), scan_w * 0.75);
@@ -434,7 +648,8 @@ fn fs_bark(in: BarkVary) -> MainOut {
     albedo = mix(albedo, vec3<f32>(0.85, 0.88, 0.92), snow);
     let v = normalize(frame.cam_pos.xyz - in.wp);
     let l = frame.sun_dir.xyz;
-    let sh = shadow_at(in.wp, n);
+    // relief self-shadow fades under moss and snow, which fill the cracks
+    let sh = shadow_at(in.wp, n) * mix(1.0, bk.shadow, scan_w * (1.0 - snow) * (1.0 - moss_amt));
     let diff = max(dot(n, l), 0.0);
     let hv = normalize(v + l);
     let spec = pow(max(dot(n, hv), 0.0), mix(8.0, 60.0, wet)) * mix(0.02, 0.3, wet);
@@ -914,9 +1129,10 @@ fn terrain_shade(in: TerrVary) -> MainOut {
     let d2 = vnoise(wp.xz * 3.0);
     let d3 = vnoise(wp.xz * 11.0);
     // measured surfaces: forest soil, leaf litter, rock face
-    let soil = scan_tri(0, wp * 0.62 + vec3<f32>(0.0, 0.0, 0.31), n);
-    let mud = scan_tri(6, wp * 0.55 + vec3<f32>(0.4, 0.0, 0.0), n);
-    let rk = scan_tri(4, wp * 0.45, n);
+    let soil = scan_tri_relief(0, wp * 0.62 + vec3<f32>(0.0, 0.0, 0.31), wp, n, frame.relief.x);
+    let mud = scan_tri_relief(6, wp * 0.55 + vec3<f32>(0.4, 0.0, 0.0), wp, n, frame.relief.w);
+    // rock only shows on steep ground: skip its relief march on the flat
+    let rk = scan_tri_relief(4, wp * 0.45, wp, n, select(0.0, frame.relief.z, slope > 0.25));
     // litter collects under the canopy and in hollows; height-blend by the
     // scans themselves so the boundary follows leaves and clods, not a blur
     let litter_w = clamp(canopy * 0.9 + in.hollow * 2.0 + (d1 - 0.5) * 0.6, 0.0, 1.0);
@@ -924,6 +1140,7 @@ fn terrain_shade(in: TerrVary) -> MainOut {
     var floor_c = mix(soil.albedo * 0.42, mud.albedo, lt);
     var bump = mix(soil.bump, mud.bump, lt);
     var rough = mix(soil.rough, mud.rough, lt);
+    var rsh = mix(soil.shadow, mud.shadow, lt);
     let moss = smoothstep(0.58, 0.78, d1 + (soil.lum - 0.3) * 0.6) * (0.3 + wetness() * 0.3) * (1.0 - lt);
     floor_c = mix(floor_c, vec3<f32>(0.05, 0.085, 0.02) * (0.6 + soil.lum * 1.6), moss);
     // fresh autumn leaves on top of the old litter
@@ -944,6 +1161,7 @@ fn terrain_shade(in: TerrVary) -> MainOut {
     albedo = mix(albedo, rock_c, rock);
     bump = mix(bump, rk.bump * 1.3, rock);
     rough = mix(rough, rk.rough, rock);
+    rsh = mix(rsh, rk.shadow, rock);
     // wet ground darkens
     let wet = wetness();
     albedo *= mix(1.0, 0.55, wet * (1.0 - rock * 0.4));
@@ -964,7 +1182,8 @@ fn terrain_shade(in: TerrVary) -> MainOut {
     albedo = mix(albedo, vec3<f32>(0.82, 0.85, 0.9), snow);
     let v = normalize(frame.cam_pos.xyz - wp);
     let l = frame.sun_dir.xyz;
-    let sh = shadow_at(wp, n);
+    // relief self-shadow, filled in by puddles, snow and grass
+    let sh = shadow_at(wp, n) * mix(1.0, rsh, (1.0 - pud) * (1.0 - snow) * open_w);
     let diff = max(dot(n, l), 0.0);
     let hv = normalize(v + l);
     let spec = pow(max(dot(n, hv), 0.0), 2.0 / (rough * rough)) * spec_amt;
@@ -1037,7 +1256,7 @@ fn fs_rock(in: RockVary) -> MainOut {
     let dep = in.info.y;
     let tint = in.info.z;
     let canopy = canopy_at(wp);
-    let rk = scan_tri(4, wp * 0.55 + vec3<f32>(tint * 17.0, 0.0, tint * 5.0), n);
+    let rk = scan_tri_relief(4, wp * 0.55 + vec3<f32>(tint * 17.0, 0.0, tint * 5.0), wp, n, frame.relief.z);
     let fine = scan_tri(4, wp * 1.9 + vec3<f32>(3.1, tint * 9.0, 0.0), n);
     // mineral channel: warm iron-stained to cool grey stone
     let stone = mix(vec3<f32>(1.08, 0.98, 0.86), vec3<f32>(0.86, 0.92, 1.02), mineral) * (0.8 + 0.4 * tint);
@@ -1074,7 +1293,7 @@ fn fs_rock(in: RockVary) -> MainOut {
     rough = mix(rough, 0.25, wet * (1.0 - moss));
     let v = normalize(frame.cam_pos.xyz - wp);
     let l = frame.sun_dir.xyz;
-    let sh = shadow_at(wp, n);
+    let sh = shadow_at(wp, n) * mix(1.0, rk.shadow, (1.0 - moss) * (1.0 - snow));
     let diff = max(dot(n, l), 0.0);
     let hv = normalize(v + l);
     let spec = pow(max(dot(n, hv), 0.0), 2.0 / (rough * rough)) * mix(0.04, 0.35, wet);
