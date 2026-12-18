@@ -71,7 +71,7 @@ pub fn upload(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture {
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    // FLORA_MATERIALS=matsynth grows the same four surfaces from math (foreplay-matsynth)
+    // FLORA_MATERIALS=matsynth grows the same four surfaces from math (github.com/xirtus/Matsynth)
     // instead of decoding the scans: the A/B switch for the "PMS for textures" benchmark.
     let synth = std::env::var("FLORA_MATERIALS").is_ok_and(|v| v == "matsynth");
     let layers: Vec<(u32, Vec<Vec<u8>>)> = if synth {
