@@ -32,6 +32,9 @@ pub mod weather_fx;
 pub mod audio;
 pub mod traffic;
 pub mod crowd;
+pub mod flora;
+pub mod ragdoll;
+pub mod traverse;
 
 use crate::mesh::Mesh;
 use crate::render::View;

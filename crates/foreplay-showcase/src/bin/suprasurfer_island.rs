@@ -49,7 +49,9 @@ fn main() {
     if let Some(path) = script {
         let script = PlayScript::load(&path).unwrap_or_else(|e| panic!("{e}"));
         let dir = dir.unwrap_or_else(|| PathBuf::from("captures/play"));
-        let scene = Arc::new(Scene::build());
+        let mut scene = Scene::build();
+        foreplay_showcase::play::flora::extract(&mut scene);
+        let scene = Arc::new(scene);
         let mut r = Renderer::new(&scene).expect("renderer");
         let mut game = IslandGame::new(scene.clone(), &spawn);
         let t = std::time::Instant::now();
@@ -72,7 +74,9 @@ fn main() {
     }
 
     if play {
-        let scene = Arc::new(Scene::build());
+        let mut scene = Scene::build();
+        foreplay_showcase::play::flora::extract(&mut scene);
+        let scene = Arc::new(scene);
         let game = IslandGame::new(scene.clone(), &spawn);
         let cfg = WindowConfig { width: w.unwrap_or(1600), height: h.unwrap_or(900), render_scale: scale, budget_ms: budget, ..Default::default() };
         if let Err(e) = run_window(scene, game, cfg) {

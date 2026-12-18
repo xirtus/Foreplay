@@ -1,0 +1,1 @@
+[{"t":0.3,"vehicle":true},{"t":0.9,"shot":"lamp_a"},{"t":1.0,"mv":[0,0.6]},{"t":2.6,"shot":"lamp_b"},{"t":3.0,"shot":"lamp_c"},{"t":3.4,"shot":"lamp_d"},{"t":3.9,"mv":[0,0.0]},{"t":4.0,"shot":"lamp_e"},{"t":4.8,"shot":"lamp_f"},{"t":6.0,"shot":"lamp_g"}]

@@ -3093,6 +3093,13 @@ pub fn build(lay: &Layout) -> Content {
             let m = lay.masks(p.x, p.y);
             m.road <= 0.2 && m.paved <= 0.2 && m.dirt <= 0.2
         };
+        // authored rocks: the crawl trail and the ford's rock-step exit
+        for r in &lay.crawl_rocks {
+            let name = if r.slab { "boulder_flat" } else { "boulder_round" };
+            let sink = if r.slab { 0.0 } else { r.scale.y * 0.25 };
+            sets.push(name, inst(r.pos - Vec3::Y * sink, r.yaw, r.scale, Vec2::ZERO, [0.97, 0.95, 0.92], 0.0));
+            rocks.add(Vec2::new(r.pos.x, r.pos.z), r.scale.x.max(r.scale.z) * 1.2);
+        }
         // power-law sizes: many small stones, few big blocks
         let pl = |rng: &mut Rng, lo: f32, hi: f32| lo + (hi - lo) * rng.f().powf(2.3);
         // a rock plus a few smaller satellites around it

@@ -65,6 +65,8 @@ pub struct Hero {
     pub body_model: Option<model::ModelBody>,
     board_model: Option<Arc<Mesh>>,
     talking: bool,
+    /// Hand / foot targets for this frame (traversal edges), consumed by the next pose.
+    pub limb_ik: Option<crate::play::traverse::LimbIk>,
 }
 
 impl std::fmt::Debug for Hero {
@@ -120,6 +122,7 @@ impl Hero {
             body_model: None,
             board_model: None,
             talking: false,
+            limb_ik: None,
         }
     }
 
@@ -169,14 +172,61 @@ impl Hero {
 
     /// Pose, skin and return the draws for this frame (body first, then props).
     pub fn pose(&mut self, anim: &AnimState, world: &dyn WorldQuery, t: f32) -> Vec<DynDraw> {
+        self.pose_with(anim, world, t, None)
+    }
+
+    /// [`Self::pose`] with the physical reaction layer ([`crate::play::ragdoll`]):
+    /// flinches add onto the animation, ragdolls and get-ups replace it (the
+    /// imported body then takes the procedural pose through its retarget and
+    /// inertializes the switch).
+    pub fn pose_with(&mut self, anim: &AnimState, world: &dyn WorldQuery, t: f32, phys: Option<&mut crate::play::ragdoll::Physique>) -> Vec<DynDraw> {
         // imported bodies look with the engine's anatomical solver on the
         // model itself; the procedural rig keeps its own look layer
         let look_at = self.anim.look_at;
         if self.body_model.is_some() {
             self.anim.look_at = None;
         }
-        let (pose, model) = self.anim.evaluate(&self.ch.sk, anim, world, t);
+        let (mut pose, mut model) = self.anim.evaluate(&self.ch.sk, anim, world, t);
         self.anim.look_at = look_at;
+        let mut body_anim = *anim;
+        let mut upper = 0.0;
+        if let Some(ph) = phys {
+            if let Some(l) = ph.layer(&self.ch.sk, &pose, model) {
+                pose = l.pose;
+                upper = l.upper;
+                if let Some(m) = l.model {
+                    model = m;
+                    // the imported body takes the procedural pose, feet free
+                    body_anim.mode = AvatarMode::Air;
+                    body_anim.grounded = false;
+                    body_anim.action = -1.0;
+                    body_anim.speed = 0.0;
+                }
+            }
+            if let (Some(d), Some(b)) = (ph.blend_request.take(), self.body_model.as_mut()) {
+                b.inertia.trigger(d);
+            }
+        }
+        if let Some(ik) = self.limb_ik.take().filter(|ik| ik.weight > 0.01) {
+            let inv = model.inverse();
+            let base = pose;
+            let fwd = Vec3::Z;
+            for (k, l) in [anim::LEFT, anim::RIGHT].into_iter().enumerate() {
+                if let Some(h) = ik.hands[k] {
+                    rig::two_bone_ik(&self.ch.sk, &mut pose, l.uarm, l.farm, l.hand, inv.transform_point3(h), Vec3::new(l.side * 0.6, -0.4, -1.0));
+                }
+                if let Some(f) = ik.feet[k] {
+                    rig::two_bone_ik(&self.ch.sk, &mut pose, l.thigh, l.shin, l.foot, inv.transform_point3(f), fwd);
+                }
+            }
+            pose = base.blend(&pose, ik.weight);
+            if ik.procedural && ik.weight > 0.3 && !matches!(body_anim.mode, AvatarMode::Climb) {
+                body_anim.mode = AvatarMode::Air;
+                body_anim.grounded = false;
+                body_anim.action = -1.0;
+            }
+        }
+        let anim = &body_anim;
         self.pose = pose;
         self.model = model;
         self.mode = anim.mode;
@@ -185,6 +235,7 @@ impl Hero {
         let mut out = Vec::new();
         if let Some(b) = self.body_model.as_mut() {
             let dip = self.anim.landing_dip();
+            b.proc_upper = upper;
             b.update(&self.ch.sk, &pose, anim, self.anim.held, model, t, self.talking, look_at, world, dip);
         } else {
             Arc::make_mut(&mut self.body);
@@ -218,7 +269,10 @@ impl Hero {
                 }
             }
             AvatarMode::Wingsuit => {
-                let m = props::wingsuit_membranes(&self.globals, &self.ch.sk, 1.0);
+                // the membranes span the drawn body: the imported model's
+                // joints when it is there, else the procedural rig's
+                let g = self.drawn_globals();
+                let m = props::wingsuit_membranes(&g, &self.ch.sk, 1.0);
                 out.push(DynDraw { mesh: Arc::new(m), model: self.model });
             }
             AvatarMode::Parachute => {
@@ -247,6 +301,25 @@ impl Hero {
                 out.push(DynDraw { mesh: mesh.clone(), model: Mat4::from_rotation_translation(rot, grip) });
             }
         }
+    }
+
+    /// Character-space joints of the body as drawn: the imported model's
+    /// bones mapped onto our rig (wingsuit membranes, attachments), else the
+    /// procedural globals.
+    pub fn drawn_globals(&self) -> Globals {
+        let mut g = self.globals;
+        if let Some(b) = self.body_model.as_ref() {
+            let inv = self.model.inverse();
+            let (_, mr, _) = self.model.to_scale_rotation_translation();
+            let mri = mr.inverse();
+            for j in 0..rig::NJ {
+                if let Some((p, q)) = b.joint_world(self.model, j) {
+                    g.pos[j] = inv.transform_point3(p);
+                    g.rot[j] = (mri * q).normalize();
+                }
+            }
+        }
+        g
     }
 
     /// World transform of a joint from the last pose.

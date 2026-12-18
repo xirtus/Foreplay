@@ -23,6 +23,7 @@ use bevy_math::{Quat, Vec2, Vec3};
 use foreplay_gameplay::waves::WaveSample;
 use foreplay_gameplay::{ContactPatch, FieldState, Material, MaterialMix, Surface, SurfSet, SurfWaveParams, SurfaceResponse, WaterSample, WorldQuery};
 use std::f32::consts::{FRAC_PI_2, TAU};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 // ---------------------------------------------------------------------------
@@ -390,6 +391,15 @@ struct Props {
 static STATICS: OnceLock<Arc<Statics>> = OnceLock::new();
 static PROPS: OnceLock<Props> = OnceLock::new();
 
+/// Knockable flora colliders (see [`IslandWorld::register_flora`]).
+struct FloraCols {
+    items: Vec<(Vec2, f32, f32, f32)>,
+    standing: Vec<AtomicBool>,
+    cells: Cells,
+}
+
+static FLORA: OnceLock<FloraCols> = OnceLock::new();
+
 /// Breaking surf set tuned to the island's SW surf beach: 10 s groundswell,
 /// 1.35 m offshore, shoaling to 1.5-2.5 m faces that break where the beach
 /// is ~2.5 m deep and peel along `surf_dir`'s shoulder. The renderer can
@@ -414,6 +424,22 @@ pub fn surf_wave_params(lay: &Layout) -> SurfWaveParams {
     SurfWaveParams { beach, dir, break_s: break_s.clamp(25.0, 160.0), ..SurfWaveParams::default() }
 }
 
+/// Walkable rock steps of the crawl trail and the ford exit: each slab
+/// rock with a `ledge` height becomes a flat-topped solid with a sheer face
+/// (the boulder mesh drawn over it supplies the look). Frame as the instance:
+/// `Quat::from_rotation_y(yaw)`, slab prototype ~1.4 x 1.2 m per unit scale.
+fn crawl_ledges(lay: &Layout, solids: &mut Vec<Solid>) {
+    for r in &lay.crawl_rocks {
+        let Some(top) = r.ledge else { continue };
+        let ex = Vec2::new(r.yaw.cos(), -r.yaw.sin());
+        let ez = Vec2::new(r.yaw.sin(), r.yaw.cos());
+        let (hx, hz) = (1.4 * r.scale.x * 0.82, 1.2 * r.scale.z * 0.82);
+        let c = Vec2::new(r.pos.x, r.pos.z);
+        let pts = vec![c - ex * hx - ez * hz, c + ex * hx - ez * hz, c + ex * hx + ez * hz, c - ex * hx + ez * hz];
+        solids.push(Solid { shape: Shape::Poly { pts }, bottom: r.pos.y - 1.0, top: r.pos.y + top, walkable: true });
+    }
+}
+
 fn build_statics(lay: &Layout) -> Statics {
     let mut solids: Vec<Solid> = Vec::new();
     let mut decks: Vec<Deck> = Vec::new();
@@ -428,6 +454,8 @@ fn build_statics(lay: &Layout) -> Statics {
         // flat collision roof halfway up the pitched roof
         solids.push(solid(Shape::Poly { pts }, h.bottom, h.eave + 1.2, true));
     }
+    // --- rock-crawl ledges and the ford's rock-step exit (flat tops, sheer faces)
+    crawl_ledges(lay, &mut solids);
     // --- church (footprint of build_church in its frame)
     {
         let t = &lay.town;
@@ -654,6 +682,9 @@ fn build_statics(lay: &Layout) -> Statics {
 pub struct IslandWorld<'a> {
     pub lay: &'a Layout,
     st: Arc<Statics>,
+    /// Knockable palms / lamps collide (off for cars: [`crate::play::flora`]
+    /// handles their strikes).
+    flora: bool,
 }
 
 impl std::fmt::Debug for IslandWorld<'_> {
@@ -667,7 +698,51 @@ impl<'a> IslandWorld<'a> {
     /// process (the layout is deterministic) and shared.
     pub fn new(lay: &'a Layout) -> Self {
         let st = STATICS.get_or_init(|| Arc::new(build_statics(lay))).clone();
-        Self { lay, st }
+        Self { lay, st, flora: true }
+    }
+
+    /// The same world without the knockable flora colliders (for cars,
+    /// which meet palms and lamps in [`crate::play::flora::Flora::step`]).
+    #[must_use]
+    pub fn without_flora(&self) -> Self {
+        Self { lay: self.lay, st: self.st.clone(), flora: false }
+    }
+
+    /// Register the knockable flora's trunk colliders: (centre, radius,
+    /// bottom, top). Call once; later calls are ignored.
+    pub fn register_flora(items: &[(Vec2, f32, f32, f32)]) {
+        FLORA.get_or_init(|| {
+            let mut cells = Cells::new();
+            for (i, it) in items.iter().enumerate() {
+                cells.insert(i as u32, it.0 - Vec2::splat(it.1), it.0 + Vec2::splat(it.1));
+            }
+            FloraCols { items: items.to_vec(), standing: items.iter().map(|_| AtomicBool::new(true)).collect(), cells }
+        });
+    }
+
+    /// A knocked palm or lamp stops colliding.
+    pub fn set_flora_standing(i: usize, standing: bool) {
+        if let Some(f) = FLORA.get()
+            && let Some(s) = f.standing.get(i)
+        {
+            s.store(standing, Ordering::Relaxed);
+        }
+    }
+
+    fn flora_push(&self, q: Vec2, p: Vec3, r: f32, mut out: Vec2) -> Vec2 {
+        let Some(f) = FLORA.get().filter(|_| self.flora) else { return out };
+        for &i in f.cells.at(q) {
+            let (c, rad, bottom, top) = f.items[i as usize];
+            if !f.standing[i as usize].load(Ordering::Relaxed) || p.y >= top || p.y + 1.7 < bottom {
+                continue;
+            }
+            let d = q + out - c;
+            let l = d.length();
+            if l < rad + r {
+                out += if l > 1e-4 { d / l } else { Vec2::X } * (rad + r - l);
+            }
+        }
+        out
     }
 
     /// Register trunk / rock / post colliders from the scene's instanced
@@ -750,7 +825,20 @@ impl<'a> IslandWorld<'a> {
                 best = Some((ratio, lerp(la, lb, t), (b - a) / len * speed));
             }
         }
-        best.map(|(_, l, f)| (l, f))
+        best.map(|(_, l, f)| (l, self.ford_flow(q, f)))
+    }
+
+    /// The ford's riffle spreads the river over the bar: a gentler current
+    /// (at most ~1.3 m/s) across the crossing reach.
+    fn ford_flow(&self, q: Vec2, flow: Vec2) -> Vec2 {
+        let Some(f) = &self.lay.ford else { return flow };
+        let l = f.local(q);
+        let k = 1.0 - smoothstep(f.reach, f.reach + 8.0, l.y.abs());
+        if k <= 0.0 || l.x.abs() > f.river_half + 2.0 {
+            return flow;
+        }
+        let v = flow.length();
+        flow * lerp(1.0, (1.3 / v.max(1e-3)).min(1.0), k)
     }
 
     /// River segment near `q` within `widen` x its half width:
@@ -787,7 +875,7 @@ impl<'a> IslandWorld<'a> {
                 let (c, rad, _, _, walk) = pr.items[i as usize];
                 walk && q.distance(c) <= rad
             }));
-            return on_rock.then(|| FieldState { roughness: 0.8, ..FieldState::of(Material::Rock) });
+            return on_rock.then(|| FieldState { roughness: 0.8, ..FieldState::of(Material::Rock).wet(self.rock_wetness(q, p.y, h)) });
         }
         let m = self.lay.masks(p.x, p.z);
         let road = smoothstep(0.3, 0.7, m.road);
@@ -830,6 +918,24 @@ impl<'a> IslandWorld<'a> {
             st.soft_depth = 0.25 * bank;
             st.compaction = lerp(st.compaction, 0.3, bank);
         }
+        // the ford: a firm gravel bar and gravel ramps with wheel ruts (no
+        // bank mud on the crossing line)
+        if let Some(f) = &self.lay.ford {
+            let l = f.local(q);
+            let k = (1.0 - smoothstep(f.reach - 2.0, f.reach + 2.0, l.y.abs())) * (1.0 - smoothstep(f.river_half + 12.0, f.river_half + 16.0, l.x.abs()));
+            if k > 0.0 {
+                for (m, w) in &mut pairs {
+                    if *m == Material::Mud {
+                        *w *= 1.0 - k;
+                    }
+                }
+                pairs.push((Material::Gravel, 1.5 * k));
+                pairs.push((Material::Rock, 0.4 * k));
+                st.soft_depth *= 1.0 - k;
+                st.compaction = lerp(st.compaction, 0.85, k);
+            }
+            st.rut_depth = st.rut_depth.max(f.rut(q));
+        }
         st.mix = MaterialMix::from_pairs(&pairs);
         if let Some(w) = water
             && w.height > p.y
@@ -839,6 +945,24 @@ impl<'a> IslandWorld<'a> {
             st.moisture = 1.0;
         }
         Some(st)
+    }
+
+    /// Boulders by the river, the falls and the sea are wet (spray, splash,
+    /// algae): slick for tyres and boots. 0 dry .. 1 soaked.
+    fn rock_wetness(&self, q: Vec2, y: f32, ground: f32) -> f32 {
+        let mut w: f32 = 0.0;
+        if let Some((level, _, ratio)) = self.river_near(q, 2.6)
+            && y < level + 1.6
+        {
+            w = w.max(0.9 * smoothstep(2.6, 1.0, ratio));
+        }
+        if ground < 1.2 {
+            w = w.max(0.75 * smoothstep(1.2, 0.2, ground));
+        }
+        if self.lake_contains(q.x, q.y) && y < LAKE_LEVEL + 1.0 {
+            w = w.max(0.8);
+        }
+        w
     }
 
     fn lake_contains(&self, x: f32, z: f32) -> bool {
@@ -901,6 +1025,12 @@ fn build_props(sets: &[InstancedSet]) -> Props {
         }
         for inst in &set.instances {
             let sxz = inst.scale.x.max(inst.scale.z);
+            // strongly stretched rocks are the ledge slabs (ford exit, crawl
+            // lips): their own flat-topped solids collide, a circle would wall
+            // the way off
+            if kind == 2 && sxz > 2.5 * inst.scale.x.min(inst.scale.z) {
+                continue;
+            }
             let c = Vec2::new(inst.pos.x, inst.pos.z);
             match kind {
                 1 => items.push((c, (trunk_r * sxz).clamp(0.12, 1.2), inst.pos.y + lo.y * inst.scale.y - 0.5, inst.pos.y + bark_top * inst.scale.y, false)),
@@ -959,7 +1089,7 @@ impl WorldQuery for IslandWorld<'_> {
                 }
             }
         }
-        out
+        self.flora_push(q, p, r, out)
     }
 
     fn ground_below(&self, p: Vec3) -> f32 {

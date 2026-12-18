@@ -20,6 +20,7 @@ use super::combat::Combat;
 use super::drive::react::DriveReact;
 use super::drive::Garage;
 use super::smash::Smash;
+use super::ragdoll::{fall_damage, landing_knocks_down, Hit, Physique};
 use super::hero::{Held, Hero};
 use super::rpg::{Rpg, Unlock};
 use super::skate::{SkateControls, SkateEvent, SkateSession};
@@ -40,8 +41,12 @@ pub const SPAWNS: [&str; 6] = ["plaza", "surf_beach", "harbor", "lookout", "fall
 pub const ACTIVITY_SPAWNS: [&str; 4] = ["car", "skydive", "surf", "skate"];
 /// Driving showcases: `props_smash` (a gauntlet of street props ahead of a
 /// car), `explode` (a car with a burning engine beside the crash lineup),
-/// `beach` (an off-roader on the dry sand above the surf beach, facing the sea).
-pub const DRIVE_SPAWNS: [&str; 3] = ["props_smash", "explode", "beach"];
+/// `beach` (an off-roader on the dry sand above the surf beach, facing the sea),
+/// `ford` (an off-roader on the track down to the river ford), `crawl` (an
+/// off-roader at the foot of the rock-crawl trail under the escarpment),
+/// `palms` / `lamps` (an off-roader lined up on a knockable roadside palm /
+/// street lamp).
+pub const DRIVE_SPAWNS: [&str; 7] = ["props_smash", "explode", "beach", "ford", "crawl", "palms", "lamps"];
 
 /// Feet position and facing yaw (0 = -Z, positive turns toward +X) for a named spawn.
 pub fn spawn_point(lay: &Layout, name: &str) -> Option<(Vec3, f32)> {
@@ -145,20 +150,26 @@ impl SpringArm {
 
 /// Distance along `dir` from `o` to the terrain (0.25 m march, bisection refine).
 pub fn terrain_ray(w: &impl WorldQuery, o: Vec3, dir: Vec3, max: f32) -> Option<f32> {
-    // terrain, buildings, walls and props all stop the boom
-    let clear = |p: Vec3| if w.solid(p) { -1.0 } else { p.y - w.height(p.x, p.z) - 0.15 };
-    if clear(o) <= 0.0 {
+    // terrain, buildings, walls and props all stop the boom; away from the
+    // pivot the camera is a small sphere, so it never parks with its near
+    // plane inside a palm trunk, lamp post or wall corner
+    const CAM_R: f32 = 0.3;
+    let clear = |t: f32| {
+        let p = o + dir * t;
+        if w.solid(p) || t > 0.8 && w.blocked(p, CAM_R) { -1.0 } else { p.y - w.height(p.x, p.z) - 0.15 }
+    };
+    if clear(0.0) <= 0.0 {
         return Some(0.0);
     }
     let step = 0.25;
     let mut t = 0.0;
     while t < max {
         let t1 = (t + step).min(max);
-        if clear(o + dir * t1) <= 0.0 {
+        if clear(t1) <= 0.0 {
             let (mut a, mut b) = (t, t1);
             for _ in 0..8 {
                 let m = 0.5 * (a + b);
-                if clear(o + dir * m) <= 0.0 {
+                if clear(m) <= 0.0 {
                     b = m;
                 } else {
                     a = m;
@@ -305,6 +316,35 @@ pub struct IslandGame {
     pub react: DriveReact,
     /// [alive] clock, weather, rain FX, sound, traffic, crowds, ground marks.
     pub alive: super::weather_fx::Alive,
+    /// The hero's physical reactions (flinch, stumble, ragdoll, get-up).
+    pub phys: Physique,
+    /// Per-body cooldown after a car strike: hero, townsfolk, then hostiles.
+    strike_cool: Vec<f32>,
+    /// Traversal state (ledge hang, ladders, warped mantles).
+    pub traverse: super::traverse::Traverse,
+    phys_control: f32,
+    phys_push: Vec3,
+}
+
+/// Move the first off-road car to `p` facing `dir` (xz), settled on its
+/// wheels; returns the driver's door point and the camera yaw behind it.
+fn park_offroader(garage: &mut Garage, world: &IslandWorld<'_>, p: Vec2, dir: Vec2) -> (Vec3, f32) {
+    let pick = ["bronco", "land-cruiser", "toyota-4runner", "jeep-wrangler", "rock-crawler"]
+        .iter()
+        .find_map(|id| (0..garage.cars.len()).find(|&i| garage.model(i).is_some_and(|m| m.def.id == *id)))
+        .or_else(|| (0..garage.cars.len()).find(|&i| garage.cars[i].crawl.capable))
+        .unwrap_or(0);
+    let fresh = foreplay_gameplay::Vehicle::with_spec(garage.cars[pick].archetype, garage.cars[pick].spec, Vec3::new(p.x, 0.0, p.y), dir.x.atan2(dir.y), world);
+    let car = &mut garage.cars[pick];
+    car.pos = fresh.pos;
+    car.rot = fresh.rot;
+    car.vel = Vec3::ZERO;
+    car.ang = Vec3::ZERO;
+    for (w, fw) in car.wheels.iter_mut().zip(fresh.wheels) {
+        w.hub = fw.hub;
+    }
+    let d = car.exit_point();
+    (Vec3::new(d.x, world.height(d.x, d.z), d.z), dir.x.atan2(-dir.y))
 }
 
 impl IslandGame {
@@ -312,7 +352,7 @@ impl IslandGame {
     pub fn new(scene: Arc<Scene>, spawn: &str) -> Self {
         IslandWorld::register_props(&scene.content.instanced);
         let base = match spawn {
-            "car" | "lineup" | "crash" | "props_smash" | "explode" | "beach" => "harbor",
+            "car" | "lineup" | "crash" | "props_smash" | "explode" | "beach" | "ford" | "crawl" | "palms" | "lamps" => "harbor",
             "skydive" => "lookout",
             "surf" => "surf_beach",
             "skate" => "plaza",
@@ -409,6 +449,28 @@ impl IslandGame {
                 avatar.place(Vec3::new(d.x, world.height(d.x, d.z), d.z), 0.0);
                 yaw = sea.x.atan2(-sea.y);
             }
+            // an off-roader on the dirt track above the ford / below the crawl trail
+            "ford" | "crawl" => {
+                let at = if spawn == "ford" {
+                    lay.ford.as_ref().map(|f| {
+                        let c = Vec2::new(f.centre.x, f.centre.z);
+                        // straight down the track onto the bar (the capped current
+                        // only sets the car down a few metres)
+                        (c - f.across * (f.river_half + 14.0), f.across)
+                    })
+                } else {
+                    (lay.crawl_trail.len() > 6).then(|| {
+                        let a = lay.crawl_trail[0];
+                        let b = lay.crawl_trail[5];
+                        (Vec2::new(a.x, a.z), Vec2::new(b.x - a.x, b.z - a.z).normalize_or(Vec2::X))
+                    })
+                };
+                if let Some((p, dir)) = at {
+                    let (d, y) = park_offroader(&mut garage, &world, p, dir);
+                    avatar.place(d, 0.0);
+                    yaw = y;
+                }
+            }
             // beside a car 30 m from the lineup, to ram it
             "crash" => {
                 if let Some(p) = garage.crash_course(lay, &world) {
@@ -446,7 +508,46 @@ impl IslandGame {
             }
             _ => {}
         }
-        let react = DriveReact::new(smash);
+        let mut react = DriveReact::new(smash);
+        react.flora = super::flora::take();
+        // a car lined up on a roadside palm / street lamp, 20 m back
+        if spawn == "palms" || spawn == "lamps" {
+            let kind = if spawn == "palms" { super::flora::FloraKind::Palm } else { super::flora::FloraKind::Lamp };
+            let road_dir = |p: Vec3| {
+                lay.roads.iter().flat_map(|r| r.pts.windows(2)).min_by(|a, b| {
+                    let d = |w: &[Vec3]| Vec2::new(w[0].x - p.x, w[0].z - p.z).length();
+                    d(a).total_cmp(&d(b))
+                }).map(|w| (Vec2::new(w[1].x - w[0].x, w[1].z - w[0].z).normalize_or(Vec2::X), Vec2::new(w[0].x, w[0].z)))
+            };
+            // a target with a clear run-up: from the road when there is one
+            // (start on it, steer off into the trunk), else any open side
+            let clear_run = |start: Vec2, p: Vec3| {
+                let aim = (Vec2::new(p.x, p.z) - start).normalize_or(Vec2::X);
+                let len = Vec2::new(p.x, p.z).distance(start);
+                let ok = (3..(len as i32 - 2)).all(|k| {
+                    let q = start + aim * k as f32;
+                    world.push_out(Vec3::new(q.x, lay.h(q.x, q.y) + 0.5, q.y), 1.3) == Vec2::ZERO
+                }) && (lay.h(start.x, start.y) - p.y).abs() < 2.5;
+                ok.then_some((start, aim))
+            };
+            let target = react.flora.standing(kind).into_iter().find_map(|p| {
+                if let Some((d, on)) = road_dir(p)
+                    && on.distance(Vec2::new(p.x, p.z)) < 9.0
+                    && let Some(t) = clear_run(on - d * 22.0, p)
+                {
+                    return Some(t);
+                }
+                (0..8).find_map(|k| {
+                    let a = k as f32 * std::f32::consts::FRAC_PI_4;
+                    clear_run(Vec2::new(p.x, p.z) + Vec2::new(a.sin(), a.cos()) * 20.0, p)
+                })
+            });
+            if let Some((start, d)) = target {
+                let (door, y) = park_offroader(&mut garage, &world, start, d);
+                avatar.place(door, 0.0);
+                yaw = y;
+            }
+        }
         let skate = (spawn == "skate").then(|| {
             avatar.enter_skate();
             let fwd = Vec3::new(avatar.yaw.sin(), 0.0, avatar.yaw.cos());
@@ -489,6 +590,11 @@ impl IslandGame {
             sim_t: 0.0,
             react,
             alive: super::weather_fx::Alive::new(scene.clone()),
+            phys: Physique::new(1.82),
+            strike_cool: Vec::new(),
+            traverse: super::traverse::Traverse::default(),
+            phys_control: 1.0,
+            phys_push: Vec3::ZERO,
             scene,
         }
     }
@@ -586,13 +692,25 @@ impl IslandGame {
                 handbrake: inp.jump,
                 boost: inp.sprint,
             };
-            self.garage.step_120hz(Some((i, &vi)), &world);
+            self.garage.step_120hz(Some((i, &vi)), &world.without_flora());
             if inp.reload && !self.prev_input.reload {
                 self.garage.cars[i].recover_upright(&world);
             }
+            // Ctrl: transfer case high / low range; Q: rig or drop the winch
+            if inp.crouch && !self.prev_input.crouch && self.garage.cars[i].crawl.capable {
+                let c = &mut self.garage.cars[i];
+                c.crawl.toggle_low();
+                let msg = if c.crawl.low_range { "4L: crawl governor, lockers, sway bars off, airing down" } else { "4H" };
+                self.toast(msg);
+            }
+            if inp.melee && !self.prev_input.melee && self.garage.cars[i].crawl.capable {
+                let had = self.garage.cars[i].winch.is_some();
+                let on = self.garage.cars[i].toggle_winch(&world);
+                self.toast(if on { "Winch rigged: lift off the throttle to reel in" } else if had { "Winch stowed" } else { "Nothing to winch to ahead" });
+            }
             self.hero.set_steer(vi.steer);
         } else {
-            self.garage.step_120hz(None, &world);
+            self.garage.step_120hz(None, &world.without_flora());
         }
         let ro = self.react.step(&mut self.garage, &mut self.causal, &world, self.driving, self.anim.pos);
         self.shake = (self.shake + ro.shake).min(1.0);
@@ -602,6 +720,10 @@ impl IslandGame {
         if ro.exploded {
             self.toast("BOOM");
         }
+        for &c in &ro.blasts {
+            self.blast_bodies(c, &world);
+        }
+        self.car_strikes(&world);
 
         // ---- skateboard: K drops the board under the feet / picks it up
         let skate_edge = inp.skate && !self.prev_input.skate && !busy && self.driving.is_none();
@@ -667,9 +789,11 @@ impl IslandGame {
             self.avatar.yaw = yaw;
         } else if self.skate.is_some() {
             // the skate session owns the body this tick
+        } else if self.step_physique(&world, t) {
+            // down or getting up: the reaction layer owns the body this tick
         } else {
             let (f, r) = yaw_axes(self.cam_yaw);
-            let wish = (r * inp.mv.x + f * inp.mv.y).clamp_length_max(1.0);
+            let wish = (r * inp.mv.x + f * inp.mv.y).clamp_length_max(1.0) * self.phys_control;
             let ai = AvatarInput {
                 mv: Vec2::new(wish.x, wish.z),
                 jump: inp.jump,
@@ -680,7 +804,19 @@ impl IslandGame {
                 pump: inp.jump,
                 aim_pitch: self.cam_pitch,
             };
+            let ai = self.traverse.pre_step(ai, &mut self.avatar, &world);
             self.avatar.step_120hz(&ai, &world, t);
+            self.traverse.post_step(&mut self.avatar, &world, &ai);
+            if self.phys_push != Vec3::ZERO {
+                // stagger steps: the body walks off the disturbance
+                let q = self.avatar.pos + self.phys_push * DT;
+                if !world.blocked(q + Vec3::Y * 0.3, 0.3) {
+                    let g = world.ground_below(q + Vec3::Y * 0.5);
+                    if (g - self.avatar.pos.y).abs() < 0.5 {
+                        self.avatar.pos = Vec3::new(q.x, if self.avatar.grounded { g } else { q.y }, q.z);
+                    }
+                }
+            }
             for e in self.avatar.events().to_vec() {
                 let p = self.avatar.pos;
                 match e {
@@ -688,6 +824,16 @@ impl IslandGame {
                     AvatarEvent::HardLanding { speed } | AvatarEvent::Crashed { speed } => {
                         self.causal.impulse(p, (speed / 6.0).clamp(0.5, 4.0), ImpulseKind::ImpactDust);
                         self.shake = (self.shake + speed / 30.0).min(1.0);
+                        // fall damage by drop height; a long drop goes limp on landing
+                        let dmg = fall_damage(speed, self.avatar.tuning.gravity);
+                        if dmg > 0.0 {
+                            self.combat.damage_player(dmg);
+                            self.toast(format!("Fall damage {dmg:.0}"));
+                        }
+                        if landing_knocks_down(speed, self.avatar.tuning.gravity) || self.combat.vitals().health <= 0.0 {
+                            let v = self.avatar.vel + Vec3::new(0.0, -speed * 0.3, 0.0);
+                            self.phys.hit(Hit { point: p + Vec3::Y * 0.2, impulse: v * 78.0 * 0.4, zone: super::ragdoll::Zone::LeftLeg, knockdown: true });
+                        }
                     }
                     AvatarEvent::Wipeout => self.causal.impulse(p, 2.0, ImpulseKind::Splash),
                     _ => {}
@@ -724,6 +870,13 @@ impl IslandGame {
             self.combat.car_targets = DriveReact::car_targets(&self.garage, anim.pos);
             let ce = self.combat.step_120hz(&inp, &anim, eye, dir, first, &world, t);
             self.alive.on_combat(&ce, self.combat.weapon, anim.pos);
+            let dead_now = ce.player_dead && !self.phys.is_down();
+            for &(p, d, dmg) in &ce.player_hits {
+                self.phys.hit(Hit::bullet(self.avatar.pos, self.avatar.yaw, p, d, dmg, dead_now));
+            }
+            if dead_now && ce.player_hits.is_empty() {
+                self.phys.collapse(self.avatar.vel);
+            }
             for &(ci, p, d, dmg) in &ce.car_hits {
                 if let Some(car) = self.garage.cars.get_mut(ci) {
                     car.bullet_hit(p, d, dmg);
@@ -769,6 +922,154 @@ impl IslandGame {
         self.anim = anim;
     }
 
+    /// Step the hero's reaction layer. Returns true while the body is down
+    /// (ragdoll or get-up): the locomotion rig is frozen under it.
+    fn step_physique(&mut self, world: &IslandWorld, t: f32) -> bool {
+        self.phys_control = 1.0;
+        self.phys_push = Vec3::ZERO;
+        if !self.phys.active() {
+            return false;
+        }
+        let sk = self.hero.ch.sk.clone();
+        let g = self.hero.drawn_globals();
+        let m = self.hero.model();
+        let dead = self.combat.vitals().health <= 0.0;
+        let o = self.phys.step(self.avatar.pos, self.avatar.vel, self.avatar.yaw, world, t, Some((&sk, &g, m)), dead);
+        for (p, v) in o.thuds.iter().flatten() {
+            self.causal.impulse(*p, (v / 6.0).clamp(0.3, 1.5), ImpulseKind::ImpactDust);
+        }
+        if o.fell {
+            self.shake = (self.shake + 0.4).min(1.0);
+        }
+        if o.down {
+            if let Some((p, y)) = o.feet {
+                self.avatar.pos = p;
+                self.avatar.yaw = y;
+            }
+            self.avatar.vel = Vec3::ZERO;
+            return true;
+        }
+        if o.stood_up {
+            if let Some((p, y)) = o.feet {
+                self.avatar.place(p, y);
+            }
+        }
+        self.phys_control = o.control;
+        self.phys_push = o.push;
+        false
+    }
+
+    /// An explosion at `c` throws every body near it.
+    fn blast_bodies(&mut self, c: Vec3, world: &IslandWorld) {
+        let _ = world;
+        let falloff = |d: f32| (1.0 / (1.0 + d * d / 40.0)) * if d < 22.0 { 1.0 } else { 0.0 };
+        if self.driving.is_none() {
+            let s = falloff(self.avatar.pos.distance(c));
+            if s > 0.05 {
+                self.phys.hit(Hit::blast(self.avatar.pos, c, s));
+            }
+        }
+        for i in 0..self.rpg.npc_count() {
+            let p = self.rpg.npc_state(i).pos;
+            let s = falloff(p.distance(c));
+            if s > 0.05 {
+                self.rpg.phys[i].hit(Hit::blast(p, c, s));
+            }
+        }
+        for e in &mut self.combat.enemies {
+            let s = falloff(e.pos.distance(c));
+            if s > 0.05 {
+                let h = Hit::blast(e.pos, c, s);
+                e.knock(h.point, h.impulse, h.knockdown);
+                if s > 0.5 {
+                    e.take_hit(120.0 * s, 80.0, h.impulse.normalize_or(Vec3::Y));
+                }
+            }
+        }
+    }
+
+    /// Cars hitting people: the hero on foot, townsfolk and raiders. The body
+    /// reacts by zone and speed (stumble, or thrown into a ragdoll), takes
+    /// damage, and the car loses the momentum it gave away.
+    fn car_strikes(&mut self, world: &IslandWorld) {
+        let _ = world;
+        let n_npc = self.rpg.npc_count();
+        let n = 1 + n_npc + self.combat.enemies.len();
+        self.strike_cool.resize(n, 0.0);
+        for c in &mut self.strike_cool {
+            *c = (*c - DT).max(0.0);
+        }
+        for ci in 0..self.garage.cars.len() {
+            let (pos, rot, vel, he, mass) = {
+                let c = &self.garage.cars[ci];
+                (c.pos, c.rot, c.vel, c.spec.half_extents, c.spec.mass_kg)
+            };
+            if vel.length() < 2.5 {
+                continue;
+            }
+            let inv = rot.inverse();
+            // (body index, feet, velocity, yaw)
+            let mut bodies: Vec<(usize, Vec3, Vec3, f32)> = Vec::new();
+            if self.driving != Some(ci) && self.driving.is_none() && self.skate.is_none() {
+                bodies.push((0, self.avatar.pos, self.avatar.vel, self.avatar.yaw));
+            }
+            for i in 0..n_npc {
+                let s = self.rpg.npc_state(i);
+                if !s.indoors {
+                    bodies.push((1 + i, s.pos, Vec3::ZERO, s.yaw));
+                }
+            }
+            for (i, e) in self.combat.enemies.iter().enumerate() {
+                if e.kind == super::combat::enemies::EnemyKind::Raider && e.alive() {
+                    bodies.push((1 + n_npc + i, e.pos, e.vel, e.yaw));
+                }
+            }
+            for (k, feet, bvel, yaw) in bodies {
+                if self.strike_cool[k] > 0.0 {
+                    continue;
+                }
+                let b = feet + Vec3::Y * 0.9;
+                let l = inv * (b - pos);
+                if l.x.abs() > he[0] + 0.3 || l.z.abs() > he[2] + 0.3 || l.y < -he[1] - 1.3 || l.y > he[1] + 0.9 {
+                    continue;
+                }
+                let rel = vel - bvel;
+                // only when the car is moving into the body
+                if rel.dot(b - pos) < 0.0 && l.z.abs() < he[2] - 0.2 && l.x.abs() < he[0] - 0.2 {
+                    continue;
+                }
+                let speed = rel.length();
+                if speed < 2.5 {
+                    continue;
+                }
+                self.strike_cool[k] = 0.6;
+                let bumper = pos + rot * Vec3::new(l.x.clamp(-he[0], he[0]), (-he[1] + 0.35).max(l.y.min(he[1])), l.z.clamp(-he[2], he[2]));
+                let contact = Vec3::new(b.x, bumper.y.clamp(feet.y + 0.3, feet.y + 1.4), b.z);
+                let hit = Hit::vehicle(feet, yaw, contact, rel, mass);
+                let dmg = ((speed - 2.0) * (speed - 2.0) * 0.45).min(400.0);
+                {
+                    let car = &mut self.garage.cars[ci];
+                    car.vel -= rel * (78.0 / mass) * 0.9;
+                }
+                if self.driving == Some(ci) {
+                    self.shake = (self.shake + (speed / 40.0).min(0.3)).min(1.0);
+                }
+                self.causal.impulse(contact, (speed / 8.0).clamp(0.3, 1.5), ImpulseKind::ImpactDust);
+                if k == 0 {
+                    self.phys.hit(hit);
+                    self.combat.damage_player(dmg);
+                    self.toast(format!("Hit by a car at {:.0} km/h", speed * 3.6));
+                } else if k <= n_npc {
+                    self.rpg.phys[k - 1].hit(hit);
+                } else {
+                    let e = &mut self.combat.enemies[k - 1 - n_npc];
+                    e.knock(hit.point, hit.impulse, hit.knockdown);
+                    e.take_hit(dmg, 100.0, rel.normalize_or(Vec3::Z));
+                }
+            }
+        }
+    }
+
     fn hud(&self, frame_time: f32) -> (Vec<HudText>, Vec<HudRect>) {
         let white = [1.0, 1.0, 1.0, 0.95];
         let dim = [0.85, 0.9, 0.95, 0.75];
@@ -777,7 +1078,26 @@ impl IslandGame {
             (ViewMode::Free, _) => ((self.free_pos - self.prev_free_pos).length() / DT * 3.6, "FREE CAMERA".to_string()),
             (_, Some(i)) => {
                 let c = &self.garage.cars[i];
-                (c.speed_kmh(), format!("DRIVING  gear {}", c.gear))
+                let mut m = format!("DRIVING  gear {}", c.gear);
+                if c.crawl.capable {
+                    let cr = &c.crawl;
+                    if cr.low_range {
+                        m += "  4L";
+                    }
+                    if cr.lockers[0] || cr.lockers[1] {
+                        m += &format!("  lock {}{}", if cr.lockers[0] { "F" } else { "" }, if cr.lockers[1] { "R" } else { "" });
+                    }
+                    if cr.pressure_bar < 2.1 {
+                        m += &format!("  {:.1} bar", cr.pressure_bar);
+                    }
+                    if let Some(w) = &c.winch {
+                        m += &format!("  winch {:.0} kN", w.tension / 1000.0);
+                    }
+                }
+                if c.grime.mud > 0.15 {
+                    m += "  muddy";
+                }
+                (c.speed_kmh(), m)
             }
             _ => (self.anim.speed * 3.6, mode_name(self.anim.mode).to_string()),
         };
@@ -909,7 +1229,8 @@ impl Game for IslandGame {
         let mut draws = Vec::new();
         // feet stand on what is drawn (road ribbons over the gameplay floor)
         let feet_ground = super::hero::ground::FootGround { world: &world, roads: super::hero::ground::island_roads(lay) };
-        let body = self.hero.pose(&anim, &feet_ground, t);
+        self.hero.limb_ik = if self.driving.is_none() && self.skate.is_none() && !self.phys.is_down() { self.traverse.limbs(&self.avatar, dt) } else { None };
+        let body = if self.phys.active() && self.driving.is_none() { self.hero.pose_with(&anim, &feet_ground, t, Some(&mut self.phys)) } else { self.hero.pose(&anim, &feet_ground, t) };
         let first = self.view_mode == ViewMode::First && self.driving.is_none();
         // always hand combat the hero's grip so it never draws its stand-in weapon
         let (hp, hq) = self.hero.joint_world(super::hero::rig::R_HAND);

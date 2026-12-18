@@ -204,3 +204,88 @@ fn a_car_rests_on_the_drawn_road() {
         assert!((wh.contact_point.y - top).abs() < 0.06, "wheel contact {} vs ribbon {top}", wh.contact_point.y);
     }
 }
+
+#[test]
+fn an_off_roader_fords_the_river_and_climbs_out() {
+    let lay = lay();
+    // boulders (flank rocks, exit slabs) are props in game: register them so
+    // the test sees the same crossing whatever order tests run in
+    IslandWorld::register_props(&crate::scene::Scene::build().content.instanced);
+    let w = IslandWorld::new(lay);
+    let f = lay.ford.as_ref().expect("ford");
+    // the bar is 0.3-0.6 m under the surface on the crossing line
+    for k in -8..=8 {
+        let p = Vec2::new(f.centre.x, f.centre.z) + f.across * (k as f32);
+        let d = f.centre.y - lay.h(p.x, p.y);
+        assert!((0.25..0.65).contains(&d), "depth {d} at {k}");
+    }
+    let start = Vec2::new(f.centre.x, f.centre.z) - f.across * (f.river_half + 14.0);
+    let mut car = Vehicle::new(VehicleArchetype::Outlander4x4, Vec3::new(start.x, 0.0, start.y), f.across.x.atan2(f.across.y), &w);
+    car.occupied = true;
+    let inp = VehicleInput { throttle: 0.55, ..Default::default() };
+    let mut log = String::new();
+    for k in 0..(120 * 24) {
+        car.step_120hz(&inp, &w);
+        if k % 120 == 0 {
+            let l = f.local(Vec2::new(car.pos.x, car.pos.z));
+            log += &format!("t{} across {:.1} along {:.1} v {:.2} low {} slip {:?} contact {:?} load {:?}\n", k / 120, l.x, l.y, car.forward_speed(), car.crawl.low_range, car.wheels.map(|w| (w.slip_ratio * 100.0).round() / 100.0), car.wheels.map(|w| w.contact), car.wheels.map(|w| w.load.round()));
+        }
+    }
+    let l = f.local(Vec2::new(car.pos.x, car.pos.z));
+    assert!(l.x > f.river_half + 6.0 && l.y.abs() < 6.0, "crossed: {l:?}\n{log}");
+}
+
+#[test]
+fn the_crawl_trail_ledges_are_climbable_in_low_range() {
+    let lay = lay();
+    IslandWorld::register_props(&crate::scene::Scene::build().content.instanced);
+    let w = IslandWorld::new(lay);
+    let t = &lay.crawl_trail;
+    let ledges: Vec<_> = lay.crawl_rocks.iter().filter_map(|r| r.ledge).collect();
+    assert!(ledges.len() >= 4, "ledges {ledges:?}");
+    let (a, b) = (t[0], t[t.len() - 1]);
+    let dir = Vec2::new(b.x - a.x, b.z - a.z).normalize();
+    let mut car = Vehicle::new(VehicleArchetype::Outlander4x4, a, dir.x.atan2(dir.y), &w);
+    car.occupied = true;
+    car.crawl.toggle_low();
+    let inp = VehicleInput { throttle: 0.4, ..Default::default() };
+    let mut top = 0.0f32;
+    let mut log = String::new();
+    for k in 0..(120 * 30) {
+        car.step_120hz(&inp, &w);
+        top = top.max(car.vel.length());
+        if k % 120 == 0 {
+            let g = Vec2::new(car.pos.x - a.x, car.pos.z - a.z).dot(dir);
+            log += &format!("t{} at {g:.1} v {:.2} slip {:?} load {:?} edge {:?} n {:?} side {:?} ev {:?}\n", k / 120, car.forward_speed(), car.wheels.map(|w| (w.slip_ratio * 100.0).round() / 100.0), car.wheels.map(|w| w.load.round()), car.wheels.map(|w| w.edge), car.wheels.map(|w| (w.normal * 100.0).round() / 100.0), car.wheels.map(|w| (w.sidewall * 100.0).round() / 100.0), car.events());
+        }
+    }
+    let gone = Vec2::new(car.pos.x - a.x, car.pos.z - a.z).dot(dir);
+    // past the three slab steps (16, 21 and 26.5 m from the approach start)
+    assert!(gone > 30.0, "crawled {gone:.1} m\n{log}");
+    assert!(top < 3.2, "governed speed {top}");
+    assert!(car.up().y > 0.8);
+}
+
+#[test]
+fn a_crawler_in_low_range_walks_out_over_the_exit_slab() {
+    let lay = lay();
+    IslandWorld::register_props(&crate::scene::Scene::build().content.instanced);
+    let w = IslandWorld::new(lay);
+    let f = lay.ford.as_ref().expect("ford");
+    let start = Vec2::new(f.centre.x, f.centre.z) - f.across * (f.river_half + 14.0);
+    let mut car = Vehicle::new(VehicleArchetype::Outlander4x4, Vec3::new(start.x, 0.0, start.y), f.across.x.atan2(f.across.y), &w);
+    car.occupied = true;
+    let inp = VehicleInput { throttle: 0.55, ..Default::default() };
+    let mut min_up = 1.0f32;
+    for k in 0..(120 * 18) {
+        // the driver drops into 4L once in the water (the demo script does too)
+        if k == 120 * 4 {
+            car.crawl.toggle_low();
+        }
+        car.step_120hz(&inp, &w);
+        min_up = min_up.min(car.up().y);
+    }
+    let l = f.local(Vec2::new(car.pos.x, car.pos.z));
+    assert!(car.crawl.low_range && l.x > f.river_half + 10.0 && l.y.abs() < 4.0, "walked out: {l:?} {:?}", car.crawl);
+    assert!(min_up > 0.9, "stayed upright: {min_up}");
+}

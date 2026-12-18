@@ -44,6 +44,11 @@ struct Clips {
     wipe: [Option<usize>; 3],
     swim: Option<usize>,
     tread: Option<usize>,
+    /// swim-techniques strokes: front crawl (fast), breaststroke (cruise and
+    /// underwater), treading water.
+    crawl: Option<usize>,
+    breast: Option<usize>,
+    tread2: Option<usize>,
     slash: [Option<usize>; 3],
     spin: Option<usize>,
     thrust: Option<usize>,
@@ -64,6 +69,8 @@ pub struct ModelBody {
     wipes: u32,
     last_action: (u8, bool),
     slash_n: u32,
+    /// Per action clip: time of its strike (peak swing speed), cached.
+    strikes: Vec<(usize, f32)>,
     /// Idle clip shown instead of the procedural stance (townsfolk chatting).
     pub idle_clip: Option<usize>,
     idle_time: f32,
@@ -99,11 +106,16 @@ pub struct ModelBody {
     moving: bool,
     /// Layer flags of the last frame (gun upper body, talking head).
     layers: (bool, bool),
+    /// Weight of the procedural upper body over a clip this frame (hit
+    /// flinches from `play::ragdoll`).
+    pub proc_upper: f32,
 }
 
 /// Character-space hips height while paddling (the procedural paddle
 /// placement puts the water line at y = 0.86).
 const PADDLE_HIPS: f32 = 1.06;
+/// Character-space hips height for the swim strokes (just under the water line).
+const SWIM_HIPS: f32 = 0.88;
 
 impl std::fmt::Debug for ModelBody {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -131,6 +143,9 @@ impl ModelBody {
             wipe: [c("surf/wipe1"), c("surf/wipe2"), c("surf/wipe3")],
             swim: c("surf/swim"),
             tread: c("surf/tread"),
+            crawl: c("swim/CrawlForward"),
+            breast: c("swim/BreaststrokeForward"),
+            tread2: c("swim/TreadWater01"),
             slash: [c("sword/slash1"), c("sword/slash2"), c("sword/slash3")],
             spin: c("sword/spin"),
             thrust: c("sword/thrust"),
@@ -188,6 +203,7 @@ impl ModelBody {
             wipes: 0,
             last_action: (0, false),
             slash_n: 0,
+            strikes: Vec::new(),
             idle_clip: None,
             idle_time: 0.0,
             our_map,
@@ -211,6 +227,7 @@ impl ModelBody {
             sync,
             moving: false,
             layers: (false, false),
+            proc_upper: 0.0,
         }
         .with_surf_fix()
     }
@@ -254,6 +271,30 @@ impl ModelBody {
         let mut p = LocalPose::rest(&self.inst.asset.skel);
         c.sample(time, looped, &mut p);
         Some(p)
+    }
+
+    /// The strike of a blade clip: when the swinging arm and chest turn
+    /// fastest (mocap takes pad the swing with wind-up and settle).
+    fn strike_time(&mut self, k: usize) -> f32 {
+        if let Some(&(_, t)) = self.strikes.iter().find(|(c, _)| *c == k) {
+            return t;
+        }
+        let d = self.dur(Some(k));
+        let skel = &self.inst.asset.skel;
+        let bones: Vec<usize> = [Bone::Spine1, Bone::Spine2, Bone::RArm, Bone::RForeArm, Bone::RHand].iter().filter_map(|b| skel.bone(*b)).collect();
+        let n = ((d * 30.0) as usize).max(2);
+        let poses: Vec<LocalPose> = (0..=n).filter_map(|i| self.sample(Some(k), d * i as f32 / n as f32, false)).collect();
+        let speed: Vec<f32> = poses.windows(2).map(|w| bones.iter().map(|&j| w[0].rot[j].angle_between(w[1].rot[j])).sum::<f32>()).collect();
+        // smooth over ~0.2 s and take the peak
+        let best = (0..speed.len())
+            .max_by(|&a, &b| {
+                let win = |i: usize| speed[i.saturating_sub(3)..(i + 3).min(speed.len())].iter().sum::<f32>();
+                win(a).total_cmp(&win(b))
+            })
+            .unwrap_or(0);
+        let t = (best as f32 + 0.5) / n as f32 * d;
+        self.strikes.push((k, t));
+        t
     }
 
     fn dur(&self, clip: Option<usize>) -> f32 {
@@ -305,7 +346,16 @@ impl ModelBody {
                     c.wipe[(self.wipes as usize) % 3].or(c.wipe[0]).map(Src::Clip).unwrap_or(Src::Proc)
                 }
             }
-            AvatarMode::Swim | AvatarMode::Dive => (if v > 0.5 || a.mode == AvatarMode::Dive { c.swim } else { c.tread }).map(Src::Clip).unwrap_or(Src::Proc),
+            AvatarMode::Swim => (if v > 1.9 {
+                c.crawl.or(c.swim)
+            } else if v > 0.5 {
+                c.breast.or(c.swim)
+            } else {
+                c.tread2.or(c.tread)
+            })
+            .map(Src::Clip)
+            .unwrap_or(Src::Proc),
+            AvatarMode::Dive => (if v > 0.3 { c.breast.or(c.swim) } else { c.tread2.or(c.tread) }).map(Src::Clip).unwrap_or(Src::Proc),
             _ => Src::Proc,
         };
         if src != self.src {
@@ -333,7 +383,7 @@ impl ModelBody {
             Src::Clip(_) => {
                 self.player.speed = match a.mode {
                     AvatarMode::Paddle => (0.8 + 0.25 * v).min(1.6),
-                    AvatarMode::Swim => (0.7 + 0.3 * v).min(1.5),
+                    AvatarMode::Swim | AvatarMode::Dive => (0.7 + 0.3 * v).min(1.5),
                     _ => 1.0,
                 };
                 let mut p = LocalPose::rest(&self.inst.asset.skel);
@@ -350,8 +400,14 @@ impl ModelBody {
                 p
             }
             Src::Action(k) => {
+                // play a window of the take around its strike, lined up with
+                // the move's active frames (~38% in), at about twice speed,
+                // not the whole padded take squeezed into the move
                 let d = self.dur(Some(k));
-                let mut p = self.sample(Some(k), a.action.clamp(0.0, 1.0) * d, false).unwrap_or_else(|| LocalPose::rest(&self.inst.asset.skel));
+                let strike = self.strike_time(k);
+                let window = d.min(0.8);
+                let time = (strike + (a.action.clamp(0.0, 1.0) - 0.38) * window).clamp(0.0, d);
+                let mut p = self.sample(Some(k), time, false).unwrap_or_else(|| LocalPose::rest(&self.inst.asset.skel));
                 if v > 1.0 && c.walk.is_some() {
                     // attacking on the move: legs keep walking
                     let mut legs = self.locomotion(sk, pose, v, dt);
@@ -373,6 +429,11 @@ impl ModelBody {
             let p = self.from_proc(sk, pose);
             let upper = self.upper.clone();
             out.overlay(&p, &upper, 1.0);
+        } else if self.proc_upper > 0.01 && !matches!(src, Src::Proc) {
+            // hit flinch: the reacting procedural upper body over the clip
+            let p = self.from_proc(sk, pose);
+            let upper = self.upper.clone();
+            out.overlay(&p, &upper, self.proc_upper.min(1.0));
         }
         // skateboarding: the procedural rig keeps the feet on the bolts and
         // follows the board; cruising and grinding take the upper body (spine,
@@ -406,7 +467,16 @@ impl ModelBody {
         let (yaw, mid) = self.surf_fix;
         let q = Quat::from_rotation_y(yaw * self.surf_w);
         // paddling: float the chest on the board, the deck just above the water line
-        let want = if a.mode == AvatarMode::Paddle { self.hips_fit().map(|h| (PADDLE_HIPS - h.y).clamp(-0.3, 0.4)).unwrap_or(0.0) } else { 0.0 };
+        let swim_clip = a.mode == AvatarMode::Swim && matches!(src, Src::Clip(k) if [c.crawl, c.breast, c.tread2].contains(&Some(k)));
+        let want = if a.mode == AvatarMode::Paddle {
+            self.hips_fit().map(|h| (PADDLE_HIPS - h.y).clamp(-0.3, 0.4)).unwrap_or(0.0)
+        } else if swim_clip {
+            // the strokes are authored about a standing hips height: float the
+            // hips at the water line the procedural placement puts at y = 0.95
+            self.hips_fit().map(|h| (SWIM_HIPS - h.y).clamp(-0.8, 0.8)).unwrap_or(0.0)
+        } else {
+            0.0
+        };
         self.lift += (want - self.lift) * k;
         self.place = Mat4::from_rotation_translation(q, -(q * mid) * self.surf_w + Vec3::Y * self.lift);
         // ---- the engine stack: inertialize, look at, plant the feet

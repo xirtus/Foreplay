@@ -10,7 +10,7 @@
 //! slide with 3.2 m/s burst, 2.6 m/s ledge boost, climb stamina 0.14 per wall
 //! boost and 0.35/s regen, double-tap-to-wingsuit window).
 
-use super::{Avatar, AvatarEvent, AvatarInput, Mantle, Pressed};
+use super::{Avatar, AvatarEvent, AvatarInput, Hang, Mantle, Pressed};
 use crate::math::{flat, smoothstep, xz, G};
 use crate::{AvatarMode, Surface, WorldQuery};
 use bevy_math::{Vec2, Vec3};
@@ -31,6 +31,14 @@ const VAULT_MAX: f32 = 1.35;
 const HARD_LANDING: f32 = 13.0;
 const CRASH_LANDING: f32 = 22.0;
 const TERMINAL: f32 = 55.0;
+/// Feet-to-hands height when hanging at full reach (1.82 m body).
+const HANG_REACH: f32 = 2.12;
+
+/// C2 quintic smoothstep `6u^5 - 15u^4 + 10u^3`.
+fn quintic(u: f32) -> f32 {
+    let t = u.clamp(0.0, 1.0);
+    t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+}
 
 /// Surface grip/speed factors (speed multiplier, acceleration multiplier).
 fn surface_factors(s: Surface) -> (f32, f32) {
@@ -170,8 +178,22 @@ impl Avatar {
         }
     }
 
-    pub(crate) fn start_mantle(&mut self, to: Vec3, dur: f32, exit_speed: f32) {
-        self.mantle = Some(Mantle { from: self.pos, to, t: 0.0, dur, exit_speed });
+    pub(crate) fn start_mantle(&mut self, world: &dyn WorldQuery, to: Vec3, dur: f32, exit_speed: f32) {
+        // the edge: march from the feet toward the landing until the top is reached
+        let from = self.pos;
+        let d = xz(to) - xz(from);
+        let n = ((d.length() / 0.04).ceil() as usize).clamp(1, 64);
+        let mut edge = to;
+        for k in 0..=n {
+            let q = xz(from) + d * (k as f32 / n as f32);
+            if world.ground_below(Vec3::new(q.x, to.y + 0.08, q.y)) >= to.y - 0.06 {
+                edge = Vec3::new(q.x, to.y, q.y);
+                break;
+            }
+        }
+        let vault = to.y - from.y < 1.2 && exit_speed > 2.4;
+        self.hang = None;
+        self.mantle = Some(Mantle { from, to, t: 0.0, dur, exit_speed, edge, vault });
         self.vel = Vec3::ZERO;
         self.grounded = false;
     }
@@ -180,9 +202,12 @@ impl Avatar {
         let Some(mut m) = self.mantle else { return };
         m.t += dt;
         let u = (m.t / m.dur).clamp(0.0, 1.0);
-        // rise first (hands on the ledge), then roll over the top
-        let up = smoothstep(0.0, 0.6, u);
-        let over = smoothstep(0.25, 1.0, u);
+        // rise first (hands on the ledge), then roll over the top; C2 quintic
+        // windows (mirrors `quintic_smoothstep`, foreplay-core/src/motion_warping.rs)
+        // so the feet land exactly on `to` with zero velocity and acceleration jumps
+        let (rise_end, over_start) = if m.vault { (0.45, 0.1) } else { (0.6, 0.25) };
+        let up = quintic(((u) / rise_end).clamp(0.0, 1.0));
+        let over = quintic(((u - over_start) / (1.0 - over_start)).clamp(0.0, 1.0));
         let prev = self.pos;
         self.pos = Vec3::new(
             m.from.x + (m.to.x - m.from.x) * over,
@@ -190,6 +215,10 @@ impl Avatar {
             m.from.z + (m.to.z - m.from.z) * over,
         );
         self.vel = (self.pos - prev) / dt.max(1e-4);
+        if m.vault {
+            // vaults clear the top: a little hop over the obstacle mid-move
+            self.pos.y += (u * std::f32::consts::PI).sin() * 0.18;
+        }
         if u >= 1.0 {
             self.mantle = None;
             self.pos.y = world.ground_below(self.pos + Vec3::Y * 0.1);
@@ -235,7 +264,11 @@ impl Avatar {
             return;
         }
         if self.mode == AvatarMode::Climb {
-            self.step_climb(inp, pr, world, dt);
+            if self.hang.is_some() {
+                self.step_hang(inp, pr, world, dt);
+            } else {
+                self.step_climb(inp, pr, world, dt);
+            }
             return;
         }
         let tu = self.tuning;
@@ -372,7 +405,7 @@ impl Avatar {
             if let Some(top) = self.ledge_ahead(world, dir, 0.4) {
                 let to = Vec3::new(self.pos.x + dir.x * (tu.radius + 0.55), top, self.pos.z + dir.y * (tu.radius + 0.55));
                 self.turn_towards(dir, 100.0, 1.0);
-                self.start_mantle(to, 0.36, hs.max(2.0));
+                self.start_mantle(world, to, 0.36, hs.max(2.0));
                 self.emit(AvatarEvent::Vaulted);
                 return;
             }
@@ -400,7 +433,7 @@ impl Avatar {
                     if top - self.pos.y < 1.15 {
                         let to = Vec3::new(self.pos.x + dir.x * (tu.radius + 0.6), top, self.pos.z + dir.y * (tu.radius + 0.6));
                         self.turn_towards(dir, 100.0, 1.0);
-                        self.start_mantle(to, 0.3, hs);
+                        self.start_mantle(world, to, 0.3, hs);
                         self.emit(AvatarEvent::Vaulted);
                         return;
                     }
@@ -479,6 +512,14 @@ impl Avatar {
             }
         }
 
+        // catch a ledge on the way down: hands reach the top of a wall in front
+        if self.vel.y < 1.0 && !inp.crouch && self.stamina > 0.05 {
+            let dir = inp.mv.try_normalize().unwrap_or(self.fwd2());
+            if let Some((edge_y, n)) = self.ledge_in_reach(world, dir) {
+                self.begin_hang(edge_y, n);
+                return;
+            }
+        }
         // air control keeps momentum, steers towards the stick
         if inp.mv.length_squared() > 0.01 {
             let hv = xz(self.vel);
@@ -570,7 +611,7 @@ impl Avatar {
             let top = world.ground_below(Vec3::new(p.x, self.pos.y + 1.9, p.y));
             let to = Vec3::new(p.x, top, p.y);
             if top > self.pos.y && !world.blocked(to + Vec3::Y * 0.1, tu.radius * 0.8) {
-                self.start_mantle(to, 0.45, LEDGE_BOOST_FORWARD);
+                self.start_mantle(world, to, 0.45, LEDGE_BOOST_FORWARD);
                 self.emit(AvatarEvent::LedgeMantle);
                 return;
             }
@@ -584,6 +625,96 @@ impl Avatar {
         self.pos.z += push.y;
         self.yaw = into.x.atan2(into.y);
         let _ = flat(self.vel);
+    }
+
+    /// A ledge top within hand reach above a wall straight ahead:
+    /// (top height, outward normal).
+    fn ledge_in_reach(&self, world: &dyn WorldQuery, dir: Vec2) -> Option<(f32, Vec2)> {
+        let k = self.tuning.height / 1.82;
+        let r = self.tuning.radius;
+        let p = xz(self.pos) + dir * (r + 0.22);
+        // a wall at the chest
+        if !Self::solid_at(world, Vec3::new(p.x, self.pos.y + 1.2 * k, p.y)) {
+            return None;
+        }
+        let q = xz(self.pos) + dir * (r + 0.35);
+        let top = world.ground_below(Vec3::new(q.x, self.pos.y + HANG_REACH * k + 0.25, q.y));
+        let hands = self.pos.y + HANG_REACH * k;
+        if top < hands - 0.35 || top > hands + 0.2 || top < self.pos.y + 1.4 * k {
+            return None;
+        }
+        // room above the edge and nothing between the hands and the top
+        let above = Vec3::new(q.x, top + 0.15, q.y);
+        if Self::solid_at(world, above) || Self::solid_at(world, Vec3::new(xz(self.pos).x, top + 0.1, xz(self.pos).y)) {
+            return None;
+        }
+        Some((top, -dir))
+    }
+
+    fn begin_hang(&mut self, edge_y: f32, wall_n: Vec2) {
+        self.hang = Some(Hang { edge_y, wall_n });
+        self.wall_n = wall_n;
+        self.vel = Vec3::ZERO;
+        self.grounded = false;
+        self.pos.y = edge_y - HANG_REACH * self.tuning.height / 1.82;
+        self.yaw = (-wall_n).x.atan2(-wall_n.y);
+        self.emit(AvatarEvent::LedgeGrab);
+        self.set_mode(AvatarMode::Climb);
+    }
+
+    /// Hanging: shimmy along the edge, pull up (jump / push in), jump away,
+    /// or drop (crouch / out of stamina).
+    fn step_hang(&mut self, inp: &AvatarInput, pr: Pressed, world: &dyn WorldQuery, dt: f32) {
+        let Some(h) = self.hang else { return };
+        let tu = self.tuning;
+        let k = tu.height / 1.82;
+        let into = -h.wall_n;
+        let tangent = Vec2::new(-into.y, into.x);
+        self.stamina = (self.stamina - 0.025 * dt).max(0.0);
+        if pr.crouch || self.stamina <= 0.0 {
+            self.hang = None;
+            self.vel = Vec3::new(h.wall_n.x, 0.0, h.wall_n.y) * 0.6;
+            self.set_mode(AvatarMode::Air);
+            return;
+        }
+        if pr.jump {
+            if inp.mv.dot(h.wall_n) > 0.5 {
+                // leap off backwards
+                self.hang = None;
+                self.vel = Vec3::new(h.wall_n.x * 4.0, 5.2, h.wall_n.y * 4.0);
+                self.yaw = h.wall_n.x.atan2(h.wall_n.y);
+                self.peak_y = self.pos.y;
+                self.emit(AvatarEvent::Jumped);
+                self.set_mode(AvatarMode::Air);
+                return;
+            }
+            // pull up onto the top
+            let p = xz(self.pos) + into * (tu.radius + 0.55);
+            let to = Vec3::new(p.x, h.edge_y, p.y);
+            if !world.blocked(to + Vec3::Y * 0.1, tu.radius * 0.8) {
+                self.start_mantle(world, to, 0.7, 1.2);
+                self.emit(AvatarEvent::LedgeMantle);
+                return;
+            }
+        }
+        // shimmy: only while the edge continues at the same height
+        let side = inp.mv.dot(tangent);
+        if side.abs() > 0.2 {
+            let step = tangent * side.signum() * 1.1 * dt;
+            let q = xz(self.pos) + step;
+            let probe = q + into * (tu.radius + 0.35);
+            let top = world.ground_below(Vec3::new(probe.x, h.edge_y + 0.3, probe.y));
+            let wall = Self::solid_at(world, Vec3::new(q.x + into.x * (tu.radius + 0.22), self.pos.y + 1.2 * k, q.y + into.y * (tu.radius + 0.22)));
+            if (top - h.edge_y).abs() < 0.25 && wall && !world.blocked(Vec3::new(q.x, self.pos.y + 0.3, q.y), tu.radius * 0.9) {
+                self.pos.x = q.x;
+                self.pos.z = q.y;
+                self.hang = Some(Hang { edge_y: top, ..h });
+                self.pos.y = top - HANG_REACH * k;
+            }
+            self.gait = (self.gait + dt * 1.2).fract();
+        }
+        self.vel = Vec3::ZERO;
+        self.yaw = into.x.atan2(into.y);
     }
 
     pub(crate) fn step_wipeout(&mut self, inp: &AvatarInput, world: &dyn WorldQuery, t: f32, dt: f32) {
