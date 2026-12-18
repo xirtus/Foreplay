@@ -1,0 +1,40 @@
+{
+  "id": "avatar-locomotion",
+  "name": "Hero locomotion and parkour",
+  "category": "gameplay",
+  "summary": "One 120 Hz body rig over any WorldQuery: walk, sprint, crouch, sprint-slide, jump with coyote time, double jump, vault, wall climb with stamina, mantle, ledge boost, landing impacts.",
+  "status": "shipping",
+  "crate": "foreplay-gameplay",
+  "paths": [
+    "crates/foreplay-gameplay/src/avatar/mod.rs",
+    "crates/foreplay-gameplay/src/avatar/ground.rs",
+    "crates/foreplay-gameplay/src/lib.rs",
+    "crates/foreplay-gameplay/src/math.rs"
+  ],
+  "entry": [
+    "Avatar",
+    "AvatarInput",
+    "AvatarTuning",
+    "WorldQuery",
+    "AnimState"
+  ],
+  "used_by": [
+    "crates/foreplay-showcase/src/play/game.rs"
+  ],
+  "controls": {
+    "W A S D": "move",
+    "Space": "jump / double jump / vault",
+    "Shift": "sprint",
+    "Ctrl or C": "crouch, slide, let go of a wall"
+  },
+  "depends": [],
+  "tags": [
+    "sandbox",
+    "core",
+    "locomotion"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": "Every activity plugin hands the body back to this rig. A level implements WorldQuery (ground, solids, water, surface type) and gets all of it."
+}

@@ -261,6 +261,7 @@ fn mode_name(m: AvatarMode) -> &'static str {
         AvatarMode::Driving => "DRIVING",
         AvatarMode::Skate => "SKATING",
         AvatarMode::Grind => "GRINDING",
+        AvatarMode::Jetpack => "JETPACK",
     }
 }
 
@@ -667,6 +668,7 @@ impl IslandGame {
                 sprint: inp.sprint,
                 crouch: inp.crouch,
                 wingsuit: inp.wingsuit,
+                jetpack: inp.jetpack,
                 surf: inp.surf,
                 pump: inp.jump,
                 aim_pitch: self.cam_pitch,
@@ -769,6 +771,10 @@ impl IslandGame {
                 let c = &self.garage.cars[i];
                 (c.speed_kmh(), format!("DRIVING  gear {}", c.gear))
             }
+            _ if self.anim.mode == AvatarMode::Jetpack => {
+                let (fuel, _) = self.avatar.jetpack_gauge();
+                (self.avatar.vel.length() * 3.6, format!("JETPACK  fuel {:.0}%", fuel * 100.0))
+            }
             _ => (self.anim.speed * 3.6, mode_name(self.anim.mode).to_string()),
         };
         let fps = match self.stats {
@@ -785,7 +791,7 @@ impl IslandGame {
                 pos: Vec2::new(0.30, 0.965),
                 size_px: 13.0,
                 rgba: dim,
-                text: "E talk  F car  G wingsuit  B surf  K skate  1-6 weapons  Q melee  Tab bag  V view".into(),
+                text: "E talk  F car  G wingsuit  J jetpack  B surf  K skate  1-6 weapons  Q melee  Tab bag  V view".into(),
             },
         ];
         if let Some((msg, until)) = &self.toast {

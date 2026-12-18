@@ -1,0 +1,305 @@
+//! One entry point for games made from the Foreplay sandbox template.
+//!
+//! A game crate made with `fpkit new` calls [`run_project`] with its
+//! `Game.fpproject` file. The same code backs the `suprasurfer_island`
+//! binary, so the template and the showcase never drift apart.
+//!
+//! Modes, picked by [`LaunchOptions`]:
+//! - play in a window (default),
+//! - scripted run that saves PNG shots (`--play-script FILE --capture DIR`),
+//! - still captures of the level's camera views (`--capture DIR` without `--play`).
+
+use crate::play::app::{bench, run_script, run_window, PlayScript, WindowConfig};
+use crate::play::game::IslandGame;
+use crate::play::{Game, OverlayPass, PlayFrame, PlayInput};
+use crate::{render::Renderer, scene::Scene, views};
+use serde::Deserialize;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// What to run. Every field has a sensible default.
+#[derive(Clone, Debug)]
+pub struct LaunchOptions {
+    pub play: bool,
+    pub script: Option<PathBuf>,
+    pub capture: Option<PathBuf>,
+    pub views: Vec<String>,
+    pub spawn: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub supersample: f32,
+    pub render_scale: f32,
+    /// Frame budget for dynamic resolution; `None` = fixed resolution.
+    pub budget_ms: Option<f32>,
+    pub bench_frames: u32,
+    /// Gameplay plugins switched on (`None` = all of them).
+    pub plugins: Option<Vec<String>>,
+}
+
+impl Default for LaunchOptions {
+    fn default() -> Self {
+        Self {
+            play: false,
+            script: None,
+            capture: None,
+            views: Vec::new(),
+            spawn: "plaza".into(),
+            width: None,
+            height: None,
+            supersample: 1.5,
+            render_scale: 1.0,
+            budget_ms: Some(1000.0 / 60.0),
+            bench_frames: 0,
+            plugins: None,
+        }
+    }
+}
+
+impl LaunchOptions {
+    /// Apply command-line flags on top of `self` (unknown flags are reported and skipped).
+    #[must_use]
+    pub fn with_args(mut self, args: &[String]) -> Self {
+        let mut i = 0;
+        let val = |i: usize| -> String { args.get(i + 1).cloned().unwrap_or_else(|| panic!("{} needs a value", args[i])) };
+        while i < args.len() {
+            match args[i].as_str() {
+                "--capture" => { self.capture = Some(PathBuf::from(val(i))); i += 1; }
+                "--views" => { self.views = val(i).split(',').map(str::to_string).collect(); i += 1; }
+                "--width" => { self.width = Some(val(i).parse().expect("--width")); i += 1; }
+                "--height" => { self.height = Some(val(i).parse().expect("--height")); i += 1; }
+                "--ss" => { self.supersample = val(i).parse().expect("--ss"); i += 1; }
+                "--play" => self.play = true,
+                "--still" => self.play = false,
+                "--play-script" => { self.script = Some(PathBuf::from(val(i))); i += 1; }
+                "--spawn" => { self.spawn = val(i); i += 1; }
+                "--scale" => { self.render_scale = val(i).parse().expect("--scale"); i += 1; }
+                "--budget-ms" => { self.budget_ms = Some(val(i).parse().expect("--budget-ms")); i += 1; }
+                "--fixed-res" => self.budget_ms = None,
+                "--bench" => { self.bench_frames = val(i).parse().expect("--bench"); i += 1; }
+                other => eprintln!("[launch] ignoring argument {other}"),
+            }
+            i += 1;
+        }
+        self
+    }
+}
+
+/// The `launch` block of a `Game.fpproject` file (see `templates/sandbox`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct ProjectLaunch {
+    pub level: Option<String>,
+    pub spawn: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub render_scale: Option<f32>,
+    pub frame_budget_ms: Option<f32>,
+    pub fixed_resolution: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+struct ProjectFile {
+    name: String,
+    launch: ProjectLaunch,
+    /// Plugin ids resolved by `fpkit new` (see `plugins/*.fplugin`).
+    plugins: Option<Vec<String>>,
+}
+
+/// Levels this runtime can host today. New levels register here.
+pub const LEVELS: &[&str] = &["fernbank-island"];
+
+/// Read `Game.fpproject`, apply command-line flags, and run. Plays in a window
+/// unless the flags ask for a scripted run or still captures.
+pub fn run_project(project: &Path, args: &[String]) -> Result<(), String> {
+    let text = std::fs::read_to_string(project).map_err(|e| format!("{}: {e}", project.display()))?;
+    let file: ProjectFile = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", project.display()))?;
+    let l = file.launch;
+    if let Some(level) = &l.level {
+        if !LEVELS.contains(&level.as_str()) {
+            return Err(format!("{}: level \"{level}\" is not one of {LEVELS:?}", project.display()));
+        }
+    }
+    let mut o = LaunchOptions { play: true, ..Default::default() };
+    if let Some(s) = l.spawn { o.spawn = s; }
+    o.width = l.width;
+    o.height = l.height;
+    if let Some(s) = l.render_scale { o.render_scale = s; }
+    if let Some(b) = l.frame_budget_ms { o.budget_ms = Some(b); }
+    if l.fixed_resolution == Some(true) { o.budget_ms = None; }
+    o.plugins = file.plugins.clone();
+    let o = o.with_args(args);
+    if o.capture.is_some() && o.script.is_none() && !args.iter().any(|a| a == "--play") {
+        return run(&LaunchOptions { play: false, ..o });
+    }
+    eprintln!("[launch] {} on {}", if file.name.is_empty() { "game" } else { &file.name }, l.level.as_deref().unwrap_or(LEVELS[0]));
+    run(&o)
+}
+
+/// Run with explicit options.
+pub fn run(o: &LaunchOptions) -> Result<(), String> {
+    if let Some(path) = &o.script {
+        let script = PlayScript::load(path)?;
+        let dir = o.capture.clone().unwrap_or_else(|| PathBuf::from("captures/play"));
+        let (w, h) = (o.width.unwrap_or(960), o.height.unwrap_or(540));
+        let scene = Arc::new(Scene::build());
+        let mut r = Renderer::new(&scene).map_err(|e| format!("renderer: {e:?}"))?;
+        let mut game = PluginGate::new(IslandGame::new(scene.clone(), &o.spawn), o.plugins.as_deref());
+        let t = std::time::Instant::now();
+        let shots = run_script(&mut r, &mut game, &script, &dir, w, h, o.render_scale)?;
+        let n = shots.len().max(1) as f32;
+        eprintln!("[launch] {} shots in {:?}, mean frame {:.0} ms", shots.len(), t.elapsed(), shots.iter().map(|s| s.frame_ms).sum::<f32>() / n);
+        if o.bench_frames > 0 {
+            let t_end = script.ticks() as f32 / 120.0;
+            let ms = bench(&mut r, &mut game, t_end, o.bench_frames, w, h, o.render_scale);
+            let med = |mut v: Vec<f32>| {
+                v.sort_by(f32::total_cmp);
+                v[v.len() / 2]
+            };
+            eprintln!(
+                "[launch] live bench {} frames @ {w}x{h} scale {}: first {:.0} ms, median {:.0} ms (CPU encode median {:.1} ms)",
+                ms.len(), o.render_scale, ms[0].0, med(ms.iter().map(|m| m.0).collect()), med(ms.iter().map(|m| m.1).collect())
+            );
+        }
+        return Ok(());
+    }
+
+    if o.play {
+        let scene = Arc::new(Scene::build());
+        let game = PluginGate::new(IslandGame::new(scene.clone(), &o.spawn), o.plugins.as_deref());
+        let cfg = WindowConfig { width: o.width.unwrap_or(1600), height: o.height.unwrap_or(900), render_scale: o.render_scale, budget_ms: o.budget_ms, ..Default::default() };
+        return run_window(scene, game, cfg);
+    }
+
+    let (w, h) = (o.width.unwrap_or(1920), o.height.unwrap_or(1080));
+    let dir = o.capture.clone().unwrap_or_else(|| PathBuf::from("captures"));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let scene = Scene::build();
+    let t = std::time::Instant::now();
+    let mut r = Renderer::new(&scene).map_err(|e| format!("renderer: {e:?}"))?;
+    eprintln!("[launch] renderer ready {:?}", t.elapsed());
+    for view in views::all(&scene.layout) {
+        if !o.views.is_empty() && !o.views.iter().any(|f| view.name.contains(f.as_str())) {
+            continue;
+        }
+        let t = std::time::Instant::now();
+        let img = r.render(&view, w, h, o.supersample);
+        let path = dir.join(format!("{}.png", view.name));
+        img.save(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        eprintln!("[launch] {} in {:?}", path.display(), t.elapsed());
+    }
+    Ok(())
+}
+
+/// Gameplay plugins whose player actions can be switched off per project.
+/// Each maps to the buttons that start that activity.
+pub const GATED_PLUGINS: &[&str] = &["wingsuit", "jetpack", "surf", "skate", "vehicles", "combat", "rpg", "first-person"];
+
+/// Wraps a game and drops the buttons of plugins the project left out, so a
+/// project with `"plugins": [...]` only offers the activities it lists.
+pub struct PluginGate<G> {
+    pub inner: G,
+    on: [bool; 8],
+}
+
+impl<G: Game> PluginGate<G> {
+    /// `plugins = None` keeps everything on.
+    pub fn new(inner: G, plugins: Option<&[String]>) -> Self {
+        let mut on = [true; 8];
+        if let Some(list) = plugins {
+            for (i, id) in GATED_PLUGINS.iter().enumerate() {
+                on[i] = list.iter().any(|p| p == id);
+            }
+        }
+        Self { inner, on }
+    }
+
+    /// True if the plugin is on (ids outside [`GATED_PLUGINS`] are always on).
+    #[must_use]
+    pub fn enabled(&self, id: &str) -> bool {
+        GATED_PLUGINS.iter().position(|g| *g == id).is_none_or(|i| self.on[i])
+    }
+
+    fn filter(&self, i: &PlayInput) -> PlayInput {
+        let mut i = *i;
+        let [wing, jet, surf, skate, cars, combat, rpg, fp] = self.on;
+        i.wingsuit &= wing;
+        i.jetpack &= jet;
+        i.surf &= surf;
+        i.skate &= skate;
+        i.vehicle &= cars;
+        if !combat {
+            i.fire = false;
+            i.aim = false;
+            i.melee = false;
+            i.reload = false;
+        }
+        if !rpg {
+            i.interact = false;
+            i.inventory = false;
+            i.choice = 0;
+        }
+        i.toggle_view &= fp;
+        i
+    }
+}
+
+impl<G: Game> Game for PluginGate<G> {
+    fn step_120hz(&mut self, input: &PlayInput, t: f32) {
+        let i = self.filter(input);
+        self.inner.step_120hz(&i, t);
+    }
+    fn frame(&mut self, alpha: f32, t: f32) -> PlayFrame {
+        self.inner.frame(alpha, t)
+    }
+    fn overlays(&mut self) -> Vec<&mut dyn OverlayPass> {
+        self.inner.overlays()
+    }
+    fn frame_stats(&mut self, fps: f32, frame_ms: f32, render_scale: f32) {
+        self.inner.frame_stats(fps, frame_ms, render_scale);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Rec(Vec<PlayInput>);
+    impl Game for Rec {
+        fn step_120hz(&mut self, input: &PlayInput, _t: f32) {
+            self.0.push(*input);
+        }
+        fn frame(&mut self, _alpha: f32, _t: f32) -> PlayFrame {
+            unreachable!()
+        }
+        fn overlays(&mut self) -> Vec<&mut dyn OverlayPass> {
+            Vec::new()
+        }
+    }
+
+    #[test]
+    fn left_out_plugins_lose_their_buttons() {
+        let list = vec!["skate".to_string(), "combat".to_string()];
+        let mut g = PluginGate::new(Rec(Vec::new()), Some(&list));
+        let all = PlayInput { skate: true, jetpack: true, wingsuit: true, vehicle: true, fire: true, interact: true, jump: true, ..Default::default() };
+        g.step_120hz(&all, 0.0);
+        let i = g.inner.0[0];
+        assert!(i.skate && i.fire && i.jump);
+        assert!(!i.jetpack && !i.wingsuit && !i.vehicle && !i.interact);
+        assert!(g.enabled("skate") && !g.enabled("jetpack") && g.enabled("neptune-water"));
+    }
+
+    #[test]
+    fn no_list_keeps_everything() {
+        let mut g = PluginGate::new(Rec(Vec::new()), None);
+        g.step_120hz(&PlayInput { jetpack: true, vehicle: true, ..Default::default() }, 0.0);
+        assert!(g.inner.0[0].jetpack && g.inner.0[0].vehicle);
+    }
+
+    #[test]
+    fn project_file_parses() {
+        let f: ProjectFile = serde_json::from_str(r#"{"name":"x","launch":{"spawn":"harbor","fixed_resolution":true},"plugins":["skate"]}"#).unwrap();
+        assert_eq!(f.launch.spawn.as_deref(), Some("harbor"));
+        assert_eq!(f.plugins.unwrap(), vec!["skate".to_string()]);
+    }
+}

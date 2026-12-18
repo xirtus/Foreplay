@@ -317,3 +317,61 @@ fn avatar_sim_is_deterministic() {
     };
     assert_eq!(go(), go());
 }
+
+#[test]
+fn jetpack_lights_hovers_climbs_and_lands() {
+    let w = TestWorld::flat();
+    let mut a = Avatar::new(Vec3::ZERO, 0.0);
+    let mut t = 0.0;
+    // tap J then hold jump: climb
+    run(&mut a, &w, 0.05, &mut t, |_, _| AvatarInput { jetpack: true, ..Default::default() });
+    assert_eq!(a.mode, AvatarMode::Jetpack);
+    run(&mut a, &w, 2.0, &mut t, |_, _| AvatarInput { jump: true, ..Default::default() });
+    assert!(a.pos.y > 8.0, "climbed {:?}", a.pos);
+    // hands off: hover holds height within a metre over 2 s
+    run(&mut a, &w, 1.0, &mut t, |_, _| AvatarInput::default());
+    let y0 = a.pos.y;
+    run(&mut a, &w, 2.0, &mut t, |_, _| AvatarInput::default());
+    assert!((a.pos.y - y0).abs() < 1.0, "hover drift {} -> {}", y0, a.pos.y);
+    // strafe forward with boost: cruise speed is capped by drag
+    run(&mut a, &w, 3.0, &mut t, |_, _| AvatarInput { mv: Vec2::Y, sprint: true, ..Default::default() });
+    let sp = flat(a.vel).length();
+    assert!(sp > 12.0 && sp < 32.0, "boost cruise {sp}");
+    // crouch: sink and touch down softly, back on foot
+    run(&mut a, &w, 12.0, &mut t, |a, _| AvatarInput { crouch: a.mode == AvatarMode::Jetpack, ..Default::default() });
+    assert!(a.grounded && a.mode != AvatarMode::Jetpack, "landed {:?} {:?}", a.mode, a.pos);
+    assert!(a.pos.y.abs() < 0.05);
+}
+
+#[test]
+fn jetpack_flames_out_and_refuels_on_the_ground() {
+    let w = TestWorld::flat();
+    let mut a = Avatar::new(Vec3::ZERO, 0.0);
+    let mut t = 0.0;
+    run(&mut a, &w, 0.05, &mut t, |_, _| AvatarInput { jetpack: true, ..Default::default() });
+    let mut empty = false;
+    for _ in 0..(20 * 120) {
+        a.step_120hz(&AvatarInput { jump: true, ..Default::default() }, &w, t);
+        t += SIM_DT;
+        empty |= a.events().contains(&AvatarEvent::JetpackEmpty);
+        if empty { break; }
+    }
+    assert!(empty, "never ran dry, fuel {}", a.jetpack.fuel);
+    assert_eq!(a.mode, AvatarMode::Air);
+    // fall, land, wait: tank refills
+    run(&mut a, &w, 20.0, &mut t, |_, _| AvatarInput::default());
+    assert!(a.grounded);
+    assert!(a.jetpack.fuel > 0.99, "fuel {}", a.jetpack.fuel);
+}
+
+#[test]
+fn jetpack_press_again_cuts_the_engine() {
+    let w = TestWorld::flat();
+    let mut a = Avatar::new(Vec3::ZERO, 0.0);
+    let mut t = 0.0;
+    run(&mut a, &w, 0.05, &mut t, |_, _| AvatarInput { jetpack: true, ..Default::default() });
+    run(&mut a, &w, 1.5, &mut t, |_, _| AvatarInput { jump: true, ..Default::default() });
+    run(&mut a, &w, 0.05, &mut t, |_, _| AvatarInput::default());
+    run(&mut a, &w, 0.05, &mut t, |_, _| AvatarInput { jetpack: true, ..Default::default() });
+    assert_eq!(a.mode, AvatarMode::Air);
+}

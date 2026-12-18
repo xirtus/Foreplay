@@ -1,0 +1,23 @@
+{
+  "id": "oxide-mst",
+  "name": "Oxide (standalone Hyper MST)",
+  "category": "gameplay",
+  "summary": "Standalone pure-Rust Hyper Multiplayer Survival framework: 331 items, 177 recipes, buildables, crops, fishing, status effects, authoritative multiplayer with replication.",
+  "status": "external",
+  "crate": "",
+  "paths": [],
+  "entry": [
+    "MstWorld"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "survival",
+    "net"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "https://github.com/xirtus/oxide",
+  "notes": "Lives in its own repo (Mac: ~/Projects/deluxeSoftware/oxide). foreplay-sim carries the integrated copy."
+}

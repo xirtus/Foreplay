@@ -1,0 +1,22 @@
+{
+  "id": "export",
+  "name": "Export and packaging",
+  "category": "tools",
+  "summary": "Game packaging and export targets.",
+  "status": "shipping",
+  "crate": "foreplay-export",
+  "paths": [
+    "crates/foreplay-export"
+  ],
+  "entry": [],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "tools"
+  ],
+  "license": "GPL-3.0-only",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

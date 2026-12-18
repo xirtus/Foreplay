@@ -14,7 +14,7 @@ pub mod testworld;
 pub mod vehicle;
 pub mod waves;
 
-pub use avatar::{Avatar, AvatarEvent, AvatarInput, AvatarTuning};
+pub use avatar::{Avatar, AvatarEvent, AvatarInput, AvatarTuning, Jetpack, JetpackTuning};
 pub use surf::{SurfBoard, SurfInput, SurfState};
 pub use surface::{ContactKind, ContactPatch, FieldState, Material, MaterialMix, SurfaceResponse, SurfaceSound};
 pub use vehicle::{Vehicle, VehicleArchetype, VehicleEvent, VehicleInput};
@@ -126,6 +126,8 @@ pub enum AvatarMode {
     Skate,
     /// Skateboard locked onto a rail or ledge.
     Grind,
+    /// Flying on the backpack thruster (hover, climb, strafe, boost).
+    Jetpack,
 }
 
 /// Skateboard pose for the renderer (`AvatarMode::Skate` / `Grind`, and the

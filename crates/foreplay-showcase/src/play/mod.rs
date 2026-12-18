@@ -52,6 +52,8 @@ pub struct PlayInput {
     pub surf: bool,
     /// K: drop the skateboard and ride / pick it up.
     pub skate: bool,
+    /// J: light / cut the jetpack.
+    pub jetpack: bool,
     /// V: first person / third person.
     pub toggle_view: bool,
     /// Left mouse.

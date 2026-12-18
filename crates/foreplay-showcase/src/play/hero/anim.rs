@@ -992,7 +992,7 @@ pub fn mode_pose(c: &Ctx, mode: AvatarMode) -> Pose {
         AvatarMode::Walk | AvatarMode::Sprint => locomotion(c, 0.0),
         AvatarMode::Crouch => locomotion(c, 1.0),
         AvatarMode::Slide => slide(c),
-        AvatarMode::Air => air(c),
+        AvatarMode::Air | AvatarMode::Jetpack => air(c),
         AvatarMode::Climb => climb(c),
         AvatarMode::Wingsuit => wingsuit(c),
         AvatarMode::Parachute => parachute(c),

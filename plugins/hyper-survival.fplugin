@@ -1,0 +1,29 @@
+{
+  "id": "hyper-survival",
+  "name": "Hyper survival sim (Oxide in Foreplay)",
+  "category": "gameplay",
+  "summary": "Headless bevy_ecs survival world: inventory, crafting, building snap, vitals, modifiers, living world, large battles, social economy; the Hyper Multiplayer Survival rules rebuilt schema-first.",
+  "status": "shipping",
+  "crate": "foreplay-sim",
+  "paths": [
+    "crates/foreplay-sim"
+  ],
+  "entry": [
+    "SimWorld",
+    "SimConfig"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "survival"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "docs/ports/hyper-mst",
+    "docs/ports/hyper-gamedev-suite/HYPER_SPEC.md",
+    "templates/mst-multiplayer-survival"
+  ],
+  "repo": "",
+  "notes": "Not wired into the island yet; next step is a survival layer in the sandbox template."
+}

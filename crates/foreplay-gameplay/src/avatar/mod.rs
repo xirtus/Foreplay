@@ -19,6 +19,7 @@
 
 mod flight;
 mod ground;
+mod jetpack;
 mod water;
 
 use crate::math::{flat, wrap_pi, yaw_fwd2, Digest};
@@ -27,6 +28,7 @@ use crate::{AnimState, AvatarMode, WorldQuery, SIM_DT};
 use bevy_math::{Vec2, Vec3};
 
 pub use flight::Polar;
+pub use jetpack::{Jetpack, JetpackTuning};
 
 /// Player intent for one 120 Hz tick. Buttons are *held* states; the rig
 /// detects presses itself, so callers just forward the current keys.
@@ -44,6 +46,8 @@ pub struct AvatarInput {
     pub surf: bool,
     /// Pump the board (surf) — alternate presses in rhythm for speed.
     pub pump: bool,
+    /// Light / cut the jetpack (works on foot and in the air).
+    pub jetpack: bool,
     /// Camera pitch (rad) forwarded to the animation as the aim pitch.
     pub aim_pitch: f32,
 }
@@ -72,6 +76,9 @@ pub enum AvatarEvent {
     PopUp,
     Wipeout,
     CleanLanding,
+    JetpackOn,
+    JetpackOff,
+    JetpackEmpty,
 }
 
 /// Feel numbers (defaults tuned for a 1.82 m hero).
@@ -159,6 +166,8 @@ pub struct Avatar {
     pub grounded: bool,
     /// The board while paddling / surfing (kept on the leash after a wipeout).
     pub board: Option<SurfBoard>,
+    /// Backpack thruster (fuel, throttle, tuning).
+    pub jetpack: Jetpack,
     pub(crate) prev: AvatarInput,
     pub(crate) air_jumps: u8,
     pub(crate) coyote: f32,
@@ -196,6 +205,7 @@ impl Avatar {
             breath: tuning.breath_max,
             grounded: true,
             board: None,
+            jetpack: Jetpack::default(),
             prev: AvatarInput::default(),
             air_jumps: 1,
             coyote: 0.0,
@@ -310,14 +320,23 @@ impl Avatar {
             surf: inp.surf && !self.prev.surf,
             crouch: inp.crouch && !self.prev.crouch,
             pump: inp.pump && !self.prev.pump,
+            jetpack: inp.jetpack && !self.prev.jetpack,
         };
         self.jump_buffer = if pressed.jump { 0.12 } else { (self.jump_buffer - dt).max(0.0) };
         self.double_tap = (self.double_tap - dt).max(0.0);
         self.slide_cooldown = (self.slide_cooldown - dt).max(0.0);
         let before = self.pos;
 
+        let mut pressed = pressed;
+        if pressed.jetpack && self.mode != AvatarMode::Jetpack && self.can_light_jetpack() {
+            self.light_jetpack();
+            pressed.jetpack = false;
+        } else if self.mode != AvatarMode::Jetpack {
+            self.refuel_jetpack(dt);
+        }
         match self.mode {
             AvatarMode::Driving | AvatarMode::Skate | AvatarMode::Grind => {}
+            AvatarMode::Jetpack => self.step_jetpack(&inp, pressed, world, dt),
             AvatarMode::Wingsuit | AvatarMode::Parachute => self.step_flight(&inp, pressed, world, dt),
             AvatarMode::Swim | AvatarMode::Dive => self.step_swim(&inp, pressed, world, t, dt),
             AvatarMode::Paddle | AvatarMode::Surf => self.step_board(&inp, pressed, world, t, dt),
@@ -330,7 +349,7 @@ impl Avatar {
             self.pos = before;
             self.vel = Vec3::ZERO;
         }
-        if self.mode == AvatarMode::Air {
+        if matches!(self.mode, AvatarMode::Air | AvatarMode::Jetpack) {
             self.peak_y = self.peak_y.max(self.pos.y);
         }
         // gait phase advances with distance travelled (stride grows with speed)
@@ -418,6 +437,7 @@ pub(crate) struct Pressed {
     pub surf: bool,
     pub crouch: bool,
     pub pump: bool,
+    pub jetpack: bool,
 }
 
 #[cfg(test)]

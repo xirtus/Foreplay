@@ -18,3 +18,4 @@ release-secret.txt
 *.big
 *.wad
 /assets-local/
+/games/
