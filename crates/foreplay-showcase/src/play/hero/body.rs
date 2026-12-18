@@ -228,7 +228,7 @@ impl BodyField {
             d = ssub(d, ellipsoid_rot(q, Vec3::new(side * 0.0074 * nw, -0.0405 * nl, 0.1010), Vec3::new(0.0034, 0.0021, 0.0050), Quat::from_rotation_y(side * 0.4)), 0.002);
             // nasolabial fold
             // (only with age: on young faces a thin groove reads as a scar)
-            let fold = (age - 0.2).max(0.0);
+            let fold = (age - 0.45).max(0.0);
             if fold > 0.0 {
                 d = ssub(d, capsule(q, Vec3::new(side * 0.024, -0.036, 0.094), Vec3::new(side * 0.030, -0.060, 0.086), 0.0008 + 0.0016 * fold), 0.006);
             }
@@ -245,8 +245,10 @@ impl BodyField {
         let ml = {
             let x = q.x;
             let yl = -0.0620 + 0.0015 * (x / 0.024).powi(2);
-            let slab = (q.y - yl).abs() - 0.0007;
-            let ext = x.abs() - 0.0245;
+            // the groove tapers shut at the corners instead of ending in a pit
+            let taper = (1.0 - (x / 0.0245).powi(2)).max(0.0).sqrt();
+            let slab = (q.y - yl).abs() - 0.0007 * taper;
+            let ext = x.abs() - 0.0235;
             let dep = 0.083 - q.z;
             slab.max(ext).max(dep)
         };

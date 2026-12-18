@@ -287,7 +287,8 @@ pub fn build_character(pre: &Preset, detail: Detail) -> (Skeleton, CharacterMesh
                 mat: m,
                 aux,
                 wind: 0.0,
-                ao: (0.25 + 0.75 * ao).clamp(0.0, 1.0),
+                // faces are lit softly: deep AO turns small creases into dark streaks
+                ao: if *name == "head" { 0.58 + 0.42 * ao } else { 0.25 + 0.75 * ao }.clamp(0.0, 1.0),
             };
             (v, inf)
         });
