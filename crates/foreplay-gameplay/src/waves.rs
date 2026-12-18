@@ -14,9 +14,8 @@
 //!   crests makes each wave break first at the peak and then peel along the
 //!   shoulder at roughly the phase speed.
 //!
-//! The renderer's sea is a GPU IFFT; these CPU waves drive gameplay only.
-//! [`SurfWaveParams`] exposes every number so the renderer can add matching
-//! breakers (see `IslandWorld::surf_wave_params` in the showcase).
+//! The island renderer draws the surf set itself from [`SurfSet::tables`]
+//! (same phase, height and skew), so a board rides the breaker it shows.
 
 use crate::math::{lerp, smoothstep, G};
 use bevy_math::Vec2;
@@ -239,6 +238,15 @@ impl SurfSet {
         let f = (s / self.ds).clamp(0.0, (tab.len() - 1) as f32);
         let i = (f.floor() as usize).min(tab.len() - 2);
         lerp(tab[i], tab[i + 1], f - i as f32)
+    }
+
+    /// The set's lookup tables, for renderers that draw the same waves (the
+    /// island's sea shader evaluates [`Self::sample`] on the GPU from these):
+    /// (table step `ds` in m, angular frequency, cumulative phase per cell,
+    /// Green's-law shoaling height per cell).
+    #[must_use]
+    pub fn tables(&self) -> (f32, f32, &[f32], &[f32]) {
+        (self.ds, self.omega, &self.phase, &self.hshoal)
     }
 
     /// Phase speed (m/s) at offshore distance `s`.

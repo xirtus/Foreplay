@@ -5,7 +5,7 @@
 #![allow(deprecated)]
 
 #[path = "ocean.rs"]
-mod ocean;
+pub mod ocean;
 
 use crate::layout::{CELL, EXT_X, EXT_Z};
 use crate::mesh::{Instance, Mesh, Vertex};
@@ -104,6 +104,25 @@ struct GpuSet {
     /// engine's foliage culler (`gpu_foliage_cull`, CPU parity path): frustum
     /// sphere test, distance and LOD tier. `Some(max_tier)`.
     foliage: Option<(Vec<foreplay_render::gpu_foliage_cull::GpuFoliageInstance>, usize)>,
+    /// Boats and buoys ride the sea: hull half length / half beam (m).
+    float: Option<Vec2>,
+}
+
+/// A floating hull's pose on the rendered sea (`ocean::SeaSurface`): heave
+/// from the mean of five hull points, pitch and roll from bow-stern and
+/// port-starboard differences (the hull's own averaging low-passes chop).
+fn float_on_sea(sea: &ocean::SeaSurface, inst: &Instance, half: Vec2, t: f32) -> Instance {
+    let fwd = Vec2::new(inst.yaw.sin(), inst.yaw.cos());
+    let side = Vec2::new(fwd.y, -fwd.x);
+    let c = Vec2::new(inst.pos.x, inst.pos.z);
+    let h = |q: Vec2| sea.height_fast(q.x, q.y, t);
+    let (hc, hb, hs) = (h(c), h(c + fwd * half.x), h(c - fwd * half.x));
+    let (hp, hn) = (h(c + side * half.y), h(c - side * half.y));
+    let mut out = *inst;
+    out.pos.y = inst.pos.y + hc * 0.4 + (hb + hs + hp + hn) * 0.15;
+    out.tilt.x = inst.tilt.x - ((hb - hs) / (2.0 * half.x)).atan();
+    out.tilt.y = inst.tilt.y + ((hp - hn) / (2.0 * half.y)).atan();
+    out
 }
 
 /// Sizes of internal render targets kept alive at once (dynamic resolution
@@ -301,6 +320,8 @@ pub struct Renderer {
     p_object_shadow: wgpu::RenderPipeline,
     p_water: wgpu::RenderPipeline,
     ocean: ocean::SeaOcean,
+    /// CPU mirror of the sea surface (boats, buoys).
+    sea: &'static ocean::SeaSurface,
     p_glass: wgpu::RenderPipeline,
     p_medium: wgpu::RenderPipeline,
     p_ao: wgpu::RenderPipeline,
@@ -366,7 +387,13 @@ struct GrassPass {
 const GRASS_WIND: Vec3 = Vec3::new(4.6, 0.0, -3.4);
 
 fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
-    let common = include_str!("shaders/common.wgsl");
+    // FP_SHADER_DIR=<dir> reads the .wgsl sources at run time (shader iteration
+    // without a rebuild); otherwise the built-in copies are used
+    let dir = std::env::var("FP_SHADER_DIR").ok();
+    let src = |name: &str, builtin: &'static str| -> String {
+        dir.as_ref().and_then(|d| std::fs::read_to_string(std::path::Path::new(d).join(name)).ok()).unwrap_or_else(|| builtin.to_string())
+    };
+    let common = src("common.wgsl", include_str!("shaders/common.wgsl"));
     // footprint of the tiered boulder cascade (its ledges shade as wet mossy rock)
     let c = &lay.cascade;
     let cas = format!(
@@ -383,11 +410,11 @@ fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
             // per-blade ground foliage: mst_ground_system bindings (groups 1, 2) and wind/trample math
             let gf = foreplay_render::mst_ground_system::ground_foliage_bindings_wgsl(1, 2);
             let motion = foreplay_render::mst_ground_system::GROUND_FOLIAGE_MOTION_WGSL;
-            return format!("{common}\n{cas}\n{}\n{gf}\n{motion}\n{}", include_str!("shaders/scene.wgsl"), include_str!("shaders/grass.wgsl"));
+            return format!("{common}\n{cas}\n{}\n{gf}\n{motion}\n{}", src("scene.wgsl", include_str!("shaders/scene.wgsl")), src("grass.wgsl", include_str!("shaders/grass.wgsl")));
         }
-        "water" => include_str!("shaders/water.wgsl"),
-        "textured" => include_str!("shaders/textured.wgsl"),
-        _ => concat!(include_str!("shaders/post.wgsl"), "\n", include_str!("shaders/grade.wgsl")),
+        "water" => src("water.wgsl", include_str!("shaders/water.wgsl")),
+        "textured" => src("textured.wgsl", include_str!("shaders/textured.wgsl")),
+        _ => format!("{}\n{}", src("post.wgsl", include_str!("shaders/post.wgsl")), src("grade.wgsl", include_str!("shaders/grade.wgsl"))),
     };
     format!("{common}\n{cas}\n{body}")
 }
@@ -944,7 +971,8 @@ impl Renderer {
                 // small props (pots, weeds) stop at the mid tier (140 m), trees and climbers go to the far tier
                 (fi, if tris < 120 { 1 } else { 2 })
             });
-            sets.push(GpuSet { mesh: upload_mesh(&device, &s.mesh, &s.name), instances: s.instances.clone(), radius, max_dist, casts_shadow: s.casts_shadow || !s.name.contains("grass"), foliage });
+            let float = (s.name.starts_with("boat_") || s.name.starts_with("buoy_")).then(|| Vec2::new((hi.z - lo.z).max(0.6) * 0.4, (hi.x - lo.x).max(0.6) * 0.4));
+            sets.push(GpuSet { mesh: upload_mesh(&device, &s.mesh, &s.name), instances: s.instances.clone(), radius, max_dist, casts_shadow: s.casts_shadow || !s.name.contains("grass"), foliage, float });
         }
         let identity_inst = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("identity instance"),
@@ -1018,6 +1046,7 @@ impl Renderer {
             p_object_shadow,
             p_water,
             ocean: sea_ocean,
+            sea: ocean::sea_surface(lay),
             p_glass,
             p_medium,
             p_ao,
@@ -1580,7 +1609,10 @@ impl Renderer {
                 let rad = s.radius * inst.scale.max_element();
                 let d = inst.pos - view.eye;
                 let dist = d.length();
-                let raw = InstanceRaw::from(inst);
+                let raw = match s.float {
+                    Some(half) if dist < 2500.0 => InstanceRaw::from(&float_on_sea(this.sea, inst, half, view.time)),
+                    _ => InstanceRaw::from(inst),
+                };
                 let in_view = match &s.foliage {
                     Some((fi, max_tier)) => foreplay_render::gpu_foliage_cull::classify_foliage_instance_cpu(&fi[ii], &foliage_uniforms).is_some_and(|tier| tier <= *max_tier),
                     None => dist < s.max_dist + rad && (dist < rad * 2.0 + 2.0 || d.dot(fwd) / dist > (cos_half.acos() + (rad / dist).min(1.0).asin()).min(3.1).cos()),

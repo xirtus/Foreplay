@@ -10,20 +10,18 @@
 //! and posts come from the scene's instanced sets through
 //! [`IslandWorld::register_props`] (also once per process).
 //!
-//! The sea here is a CPU wave model for gameplay. The renderer's sea is the
-//! GPU IFFT (`ocean.rs`, 8.5 m/s wind along 2.35 rad, 160 km fetch); the CPU
-//! swell uses the same wind inputs and the same (fully developed, Hs ~1.5 m)
-//! height, but its phases are its own, so a board rides CPU crests that do
-//! not line up with the rendered IFFT crests. The breaking surf set on the
-//! SW beach is CPU-only; [`surf_wave_params`] hands the renderer every number
-//! it needs to draw matching breakers.
+//! The sea is the rendered one: `ocean::SeaSurface` mirrors the sea vertex
+//! shader on the CPU (the same GPU IFFT spectrum summed as cosines, the same
+//! reef / harbour masks and shoaling rollers), and the breaking surf set on
+//! the SW beach ([`surf_wave_params`]) is drawn by the shader from the same
+//! `SurfSet` tables, so boards, swimmers and boats ride the crests on screen.
 
 use crate::layout::{Layout, EXT_X, EXT_Z, LAKE_LEVEL, POOL_LEVEL};
 use crate::mesh::{mat, InstancedSet};
 use crate::noise::{lerp, smoothstep};
 use bevy_math::{Quat, Vec2, Vec3};
 use foreplay_gameplay::waves::WaveSample;
-use foreplay_gameplay::{ContactPatch, FieldState, Material, MaterialMix, SeaState, Surface, SurfSet, SurfWaveParams, SurfaceResponse, WaterSample, WorldQuery};
+use foreplay_gameplay::{ContactPatch, FieldState, Material, MaterialMix, Surface, SurfSet, SurfWaveParams, SurfaceResponse, WaterSample, WorldQuery};
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::sync::{Arc, OnceLock};
 
@@ -271,9 +269,6 @@ const HUB_T: f32 = 1.62;
 const HUB_R: f32 = 7.5;
 /// Beach entrance pavilion. Mirrors `PAVILION` (marine.rs).
 const PAVILION: Vec2 = Vec2::new(36.0, 366.0);
-/// Wind of the GPU IFFT sea. Mirrors `config` (ocean.rs).
-const SEA_WIND_MPS: f32 = 8.5;
-const SEA_WIND_DIR: f32 = 2.35;
 /// Bridge deck half width and parapet height. Mirrors `bridge` (harbor.rs).
 const BRIDGE_HW: f32 = 4.0;
 
@@ -291,10 +286,7 @@ struct Statics {
     rooms: Vec<Room>,
     room_cells: Cells,
     river: River,
-    sea: SeaState,
     surf: SurfSet,
-    /// Harbour bay sheltering: (centre, radius).
-    shelter: (Vec2, f32),
 }
 
 struct Props {
@@ -309,7 +301,7 @@ static PROPS: OnceLock<Props> = OnceLock::new();
 /// Breaking surf set tuned to the island's SW surf beach: 10 s groundswell,
 /// 1.35 m offshore, shoaling to 1.5-2.5 m faces that break where the beach
 /// is ~2.5 m deep and peel along `surf_dir`'s shoulder. The renderer can
-/// draw breakers from these numbers (the GPU IFFT sea has no breakers).
+/// draw breakers from these numbers (`ocean.rs` uploads the set's tables).
 pub fn surf_wave_params(lay: &Layout) -> SurfWaveParams {
     let beach = v2(lay.surf_beach);
     let dir = lay.surf_dir.normalize_or(Vec2::new(0.0, 1.0));
@@ -553,15 +545,13 @@ fn build_statics(lay: &Layout) -> Statics {
     }
 
     // --- sea
-    let sea = SeaState::new(SEA_WIND_MPS, SEA_WIND_DIR, 1.0);
     let params = surf_wave_params(lay);
     let surf = SurfSet::new(params, |s| {
         let p = params.beach + params.dir * s;
         -lay.h(p.x, p.y)
     });
-    let shelter = (v2(lay.harbor.bay_center), 110.0);
 
-    Statics { solids, solid_cells, decks, deck_cells, rooms, room_cells, river, sea, surf, shelter }
+    Statics { solids, solid_cells, decks, deck_cells, rooms, room_cells, river, surf }
 }
 
 // ---------------------------------------------------------------------------
@@ -758,16 +748,9 @@ impl<'a> IslandWorld<'a> {
         r < 1.2
     }
 
-    fn sea_sample(&self, x: f32, z: f32, t: f32, depth: f32) -> WaveSample {
-        let st = &self.st;
-        let mut s = st.sea.sample(x, z, t, depth);
-        // the harbour bay is sheltered by its moles
-        let (c, r) = st.shelter;
-        let k = lerp(0.3, 1.0, smoothstep(r * 0.6, r, Vec2::new(x, z).distance(c)));
-        s.height *= k;
-        s.grad *= k;
-        s.flow *= k;
-        s.add(st.surf.sample(x, z, t, depth))
+    fn sea_sample(&self, x: f32, z: f32, t: f32, _depth: f32) -> WaveSample {
+        // the rendered sea (IFFT swell + rollers + surf set), mirrored on the CPU
+        crate::render::ocean::sea_surface(self.lay).sample(x, z, t)
     }
 }
 
