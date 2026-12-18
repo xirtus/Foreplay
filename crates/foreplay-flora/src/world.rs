@@ -287,6 +287,10 @@ impl Forest {
             (0.5 + m * 0.5) * (1.0 - alt * 0.7) * 0.7,
             alt * alt * 2.4 + m * alt,
             alt * (1.0 - m) * 1.6 + (1.0 - m) * 0.25,
+            // fir, douglas fir, redwood (in groves, low and wet)
+            alt * m * 1.8 + alt * alt * 0.6,
+            (1.0 - (alt - 0.45).abs() * 1.6).max(0.0) * (0.6 + m * 0.6) * (0.5 + patch),
+            (1.0 - alt * 0.8) * (0.3 + m) * 2.0 * smooth01((patch - 0.42) * 5.0),
         ];
         let total: f32 = w.iter().sum();
         let mut t = r * total;
@@ -581,4 +585,9 @@ impl Forest {
         }
         (t, u, logs)
     }
+}
+
+fn smooth01(x: f32) -> f32 {
+    let t = x.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }

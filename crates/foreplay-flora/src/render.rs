@@ -31,6 +31,12 @@ const SHADOW_SIZE: u32 = 2048;
 const FRAME_STRIDE: u64 = 768;
 const DRAW_STRIDE: u64 = 256;
 
+/// Quads per side of the near-ground detail grid (draw.wgsl DETAIL_N).
+const DETAIL_N: u32 = 192;
+/// Ground-cover clumps per side and vertices per clump (draw.wgsl).
+const COVER_G: u32 = 128;
+const COVER_VERTS: u32 = 84;
+
 /// Uniform block shared by every Flora shader (matches `common.wgsl`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -137,10 +143,14 @@ struct Pipes {
     terrain: wgpu::RenderPipeline,
     sky: wgpu::RenderPipeline,
     particles: wgpu::RenderPipeline,
+    cover: wgpu::RenderPipeline,
+    cover_shadow: wgpu::RenderPipeline,
     leaf_shadow: wgpu::RenderPipeline,
     bark_shadow: wgpu::RenderPipeline,
     imp_shadow: wgpu::RenderPipeline,
     terrain_shadow: wgpu::RenderPipeline,
+    terrain_detail: wgpu::RenderPipeline,
+    terrain_detail_shadow: wgpu::RenderPipeline,
     leaf_bake: wgpu::RenderPipeline,
     bark_bake: wgpu::RenderPipeline,
     cull: wgpu::ComputePipeline,
@@ -424,6 +434,8 @@ impl FloraRenderer {
                 tex_entry(9, f, d2a),
                 tex_entry(10, f, d2a),
                 wgpu::BindGroupLayoutEntry { binding: 11, visibility: vf, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
+                tex_entry(12, f, d2a),
+                wgpu::BindGroupLayoutEntry { binding: 13, visibility: vf, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
             ],
         });
         let bgl2 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -457,6 +469,18 @@ impl FloraRenderer {
             ],
         });
 
+        let scans = crate::materials::upload(&device, &queue);
+        let scans_view = scans.create_view(&wgpu::TextureViewDescriptor { dimension: Some(d2a), ..Default::default() });
+        let tile = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("flora scans"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 8,
+            ..Default::default()
+        });
         let height_view = height_tex.create_view(&Default::default());
         let canopy_view = canopy.create_view(&Default::default());
         let mk_bg1 = |iv: [&wgpu::TextureView; 4]| device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -475,6 +499,8 @@ impl FloraRenderer {
                 wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(iv[2]) },
                 wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(iv[3]) },
                 wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::Sampler(&lin) },
+                wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(&scans_view) },
+                wgpu::BindGroupEntry { binding: 13, resource: wgpu::BindingResource::Sampler(&tile) },
             ],
         });
         let imp_views = [arr(&imps[0]), arr(&imps[1]), arr(&imps[2]), arr(&imps[3])];
@@ -578,7 +604,8 @@ impl FloraRenderer {
             leaf: mk("leaf", "vs_leaf", Some("fs_leaf"), Kind::Main, None, true, false),
             bark: mk("bark", "vs_bark", Some("fs_bark"), Kind::Main, back, false, false),
             imp: mk("impostor", "vs_imp", Some("fs_imp"), Kind::Main, None, false, false),
-            terrain: mk("terrain", "vs_terrain", Some("fs_terrain"), Kind::Main, None, false, false),
+            terrain: mk("terrain", "vs_terrain", Some("fs_terrain_coarse"), Kind::Main, None, false, false),
+            terrain_detail: mk("terrain detail", "vs_terrain_detail", Some("fs_terrain"), Kind::Main, None, false, false),
             sky: {
                 device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some("sky"),
@@ -598,10 +625,13 @@ impl FloraRenderer {
                 })
             },
             particles: mk("particles", "vs_particle", Some("fs_particle"), Kind::Main, None, false, true),
+            cover: mk("cover", "vs_cover", Some("fs_leaf"), Kind::Main, None, true, false),
+            cover_shadow: mk("cover shadow", "vs_cover", Some("fs_leaf_shadow"), Kind::Shadow, None, false, false),
             leaf_shadow: mk("leaf shadow", "vs_leaf", Some("fs_leaf_shadow"), Kind::Shadow, None, false, false),
             bark_shadow: mk("bark shadow", "vs_bark", None, Kind::Shadow, None, false, false),
             imp_shadow: mk("imp shadow", "vs_imp", Some("fs_imp_shadow"), Kind::Shadow, None, false, false),
             terrain_shadow: mk("terrain shadow", "vs_terrain_shadow", None, Kind::Shadow, None, false, false),
+            terrain_detail_shadow: mk("terrain detail shadow", "vs_terrain_detail_shadow", None, Kind::Shadow, None, false, false),
             leaf_bake: mk("leaf bake", "vs_leaf", Some("fs_leaf_bake"), Kind::Bake, None, false, false),
             bark_bake: mk("bark bake", "vs_bark", Some("fs_bark_bake"), Kind::Bake, back, false, false),
             cull: device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("cull"), layout: Some(&cull_layout), module: &cull_m, entry_point: Some("cull"), compilation_options: Default::default(), cache: None }),
@@ -946,6 +976,13 @@ impl FloraRenderer {
                 rp.set_bind_group(3, &self.bg3, &[0]);
                 rp.set_pipeline(&self.pipes.terrain_shadow);
                 rp.draw(0..(self.terrain_n - 1) * (self.terrain_n - 1) * 6, 0..1);
+                rp.set_pipeline(&self.pipes.terrain_detail_shadow);
+                rp.draw(0..DETAIL_N * DETAIL_N * 6, 0..1);
+            }
+            if c == 0 && show.trees {
+                rp.set_bind_group(3, &self.bg3, &[0]);
+                rp.set_pipeline(&self.pipes.cover_shadow);
+                rp.draw(0..COVER_VERTS, 0..COVER_G * COVER_G);
             }
         }
         // ---- main
@@ -978,6 +1015,12 @@ impl FloraRenderer {
             rp.set_bind_group(3, &self.bg3, &[0]);
             rp.set_pipeline(&self.pipes.terrain);
             rp.draw(0..(self.terrain_n - 1) * (self.terrain_n - 1) * 6, 0..1);
+            rp.set_pipeline(&self.pipes.terrain_detail);
+            rp.draw(0..DETAIL_N * DETAIL_N * 6, 0..1);
+            if show.trees {
+                rp.set_pipeline(&self.pipes.cover);
+                rp.draw(0..COVER_VERTS, 0..COVER_G * COVER_G);
+            }
             rp.set_pipeline(&self.pipes.sky);
             rp.draw(0..3, 0..1);
             // weather particles

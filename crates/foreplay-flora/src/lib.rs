@@ -5,6 +5,7 @@
 //! - [`species`], [`grow`]: growth recipes and the tree grower.
 pub mod env;
 pub mod grow;
+pub mod materials;
 pub mod render;
 pub mod rng;
 pub mod species;

@@ -96,6 +96,16 @@ fn oct_decode(p: u32) -> vec3<f32> {
 fn hash11(p: f32) -> f32 {
     return fract(sin(p * 127.1) * 43758.5453);
 }
+// PCG hash of an integer cell: no lattice patterns, unlike the fract hash.
+fn pcg(v: u32) -> u32 {
+    let st = v * 747796405u + 2891336453u;
+    let w = ((st >> ((st >> 28u) + 4u)) ^ st) * 277803737u;
+    return (w >> 22u) ^ w;
+}
+fn cell_hash(c: vec2<f32>, salt: u32) -> f32 {
+    let i = vec2<i32>(c);
+    return f32(pcg(pcg(u32(i.x) ^ (salt * 0x9E3779B9u)) ^ u32(i.y)) >> 8u) / 16777216.0;
+}
 fn hash21(p: vec2<f32>) -> f32 {
     var q = fract(p * vec2<f32>(123.34, 456.21));
     q += dot(q, q + 45.32);
@@ -268,6 +278,19 @@ fn leaf_sdf(shape: u32, uv: vec2<f32>, aspect: f32) -> f32 {
             let k = fract(v * 9.0 - u * 1.1);
             let leaflet = abs(k - 0.5) - 0.34 * (1.0 - u * 0.6);
             return min(leaflet * 0.5, u - 0.04);
+        }
+        case 8u: { // grass blade: long, tapering to a point
+            let w = 0.9 * pow(1.0 - v, 0.8) * smoothstep(0.0, 0.03, v + 0.02);
+            return u - w;
+        }
+        case 9u: { // whole fern frond: lance-shaped, pinnae along a rachis
+            let env = pow(sin(PI * pow(v, 0.75)), 0.7) * (1.0 - 0.35 * v);
+            if (u > env) {
+                return u - env;
+            }
+            let k = fract(v * 20.0 - u * 0.9);
+            let leaflet = abs(k - 0.5) - 0.40 * (1.0 - 0.5 * u / max(env, 0.05));
+            return min(leaflet * 0.35, u - 0.025);
         }
         default: { // hazel: round, toothed
             let w = pow(sin(PI * pow(v, 0.8)), 0.55) * (1.0 - 0.25 * v * v) * (1.0 + 0.04 * sin(v * 60.0));
