@@ -21,6 +21,7 @@ pub mod vegetation;
 pub mod render;
 pub mod rocktex;
 pub mod groundtex;
+pub mod grassfield;
 pub mod walltex;
 pub mod townlife;
 pub mod scene;

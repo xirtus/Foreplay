@@ -110,7 +110,11 @@ fn vs(@builtin(vertex_index) vi: u32, inst: Inst) -> VOut {
     let cos_t = dot(to_c / max(dist, 1e-4), u.sun_dir.xyz);
     let phase = hg4pi(cos_t, inst.cov_b.w);
     let sun_h = clamp(u.sun_dir.y * 4.0, 0.0, 1.0);
-    o.light = u.ambient.rgb + u.sun_rad.rgb * (0.35 + 0.65 * phase) * sun_h * 0.55;
+    // a thin droplet cloud: normalised HG single scattering toward the sun,
+    // a diffuse multiple-scattering floor, capped so a backlit puff glows
+    // silver instead of out-shining the sun-lit sand (hg4pi / 4 pi, x 4 pi / 3)
+    let single = min(phase / 3.0, 2.2);
+    o.light = u.ambient.rgb * 0.9 + u.sun_rad.rgb * (0.24 + 0.76 * single) * sun_h * 0.42;
     return o;
 }
 

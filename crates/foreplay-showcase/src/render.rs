@@ -5,10 +5,10 @@
 #![allow(deprecated)]
 
 #[path = "ocean.rs"]
-mod ocean;
+pub mod ocean;
 
 use crate::layout::{CELL, EXT_X, EXT_Z};
-use crate::mesh::{Instance, Mesh, Vertex};
+use crate::mesh::{mat, Instance, Mesh, Vertex};
 use crate::play::{DynDraw, OverlayPass, PlayFrame, TexturedDraw};
 use crate::scene::Scene;
 use std::collections::HashMap;
@@ -38,6 +38,164 @@ pub struct View {
     pub exposure: f32,
 }
 
+// ============================================================================
+// [alive] time of day, weather, wet surfaces, night lights, ground marks.
+// Owned by the play/weather* worker. The sky / cloud / sea shading reads
+// these only as parameters (common.wgsl `alive_*` functions).
+// ============================================================================
+
+/// Lamps lit per frame (nearest the camera), see [`Env::night`].
+pub const ALIVE_LAMPS: usize = 24;
+
+/// Lighting environment of a frame: the key light (sun by day, moon by
+/// night), sky / ambient levels, cloud cover, wetness, rain, wind, lightning.
+/// [`Env::default`] is the island's fixed 09:00 clear morning (the look the
+/// static views were tuned for).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Env {
+    /// Unit vector toward the key light (sun, or the moon at night).
+    pub sun_dir: Vec3,
+    /// Key light intensity (5.2 = clear morning sun).
+    pub sun_intensity: f32,
+    /// Key light colour.
+    pub sun_color: Vec3,
+    /// Multiplies the view exposure (eye adaptation at night / in storms).
+    pub exposure: f32,
+    /// Sky radiance multiplier (1 by day, ~0.005 at night).
+    pub sky_scale: f32,
+    /// Sky / fog / cloud tint (grey under overcast and rain).
+    pub sky_tint: Vec3,
+    /// Ambient (sky dome + ground bounce) multiplier.
+    pub ambient: f32,
+    /// Light on the cloud deck (sunlit 1 .. dark storm / night).
+    pub cloud_light: f32,
+    /// 0 day .. 1 night: stars, lit windows, street lamps.
+    pub night: f32,
+    /// Unit vector toward the moon.
+    pub moon_dir: Vec3,
+    /// Cloud coverage (`params.z`, 0.42 = fair weather cumulus).
+    pub cloud_cover: f32,
+    /// Extra coverage (`atmo.z`).
+    pub cloud_boost: f32,
+    /// Fog / aerial density multiplier.
+    pub fog: f32,
+    /// Surface wetness 0..1 (darker porous ground, glossier everything).
+    pub wet: f32,
+    /// Standing water on roads and paving 0..1.
+    pub puddles: f32,
+    /// Rain rate 0..1 (puddle ripples).
+    pub rain: f32,
+    /// Wind (m/s, xz) for grass, palms and rain.
+    pub wind: Vec2,
+    /// Lightning flash 0..1.
+    pub flash: f32,
+}
+
+impl Default for Env {
+    fn default() -> Self {
+        Self {
+            sun_dir: sun_dir(),
+            sun_intensity: 5.2,
+            sun_color: Vec3::new(1.0, 0.93, 0.83),
+            exposure: 1.0,
+            sky_scale: 1.0,
+            sky_tint: Vec3::ONE,
+            ambient: 1.0,
+            cloud_light: 1.0,
+            night: 0.0,
+            moon_dir: Vec3::new(-0.4, 0.5, -0.77).normalize(),
+            cloud_cover: 0.42,
+            cloud_boost: -0.03,
+            fog: 1.0,
+            wet: 0.0,
+            puddles: 0.0,
+            rain: 0.0,
+            wind: Vec2::new(GRASS_WIND.x, GRASS_WIND.z),
+            flash: 0.0,
+        }
+    }
+}
+
+/// A mark pressed into the ground this frame (footprint, tyre rut, skid).
+/// Applied to the renderer's `GroundDeformField` (foreplay-render
+/// `mst_ground_system`) around the camera; marks relax and fade over time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GroundStamp {
+    pub pos: Vec3,
+    pub radius: f32,
+    /// Depth pressed in (m); 0 for a pure skid mark (compaction only).
+    pub depth: f32,
+    pub vel: Vec2,
+    /// Soft ground (wet sand, mud, snow) holds deeper, longer marks.
+    pub soft: bool,
+}
+
+/// Side of the ground-mark window (m) and its recentring step.
+const DEFORM_SIZE: f32 = 24.0;
+const DEFORM_SNAP: f32 = 4.0;
+/// Cells per side of the deform buffer (the field's own grid).
+const DEFORM_RES: usize = 256;
+
+/// Light points from every emissive (`mat::EMISSIVE`) vertex cluster of the
+/// static scene and the instanced props (street lamps, wall lanterns, the
+/// harbour lamp posts, the lighthouse): `[x, y, z, strength]`.
+fn alive_lamp_lights(scene: &Scene) -> Vec<[f32; 4]> {
+    use std::collections::BTreeMap;
+    let mut cells: BTreeMap<(i32, i32, i32), (Vec3, f32, f32)> = BTreeMap::new();
+    let mut add = |p: Vec3, c: [f32; 4]| {
+        let k = ((p.x / 2.0).floor() as i32, (p.y / 2.0).floor() as i32, (p.z / 2.0).floor() as i32);
+        let e = cells.entry(k).or_insert((Vec3::ZERO, 0.0, 0.0));
+        e.0 += p;
+        e.1 += 1.0;
+        e.2 += (c[0] + c[1] + c[2]) / 3.0;
+    };
+    for v in scene.content.opaque.vertices.iter().filter(|v| v.mat == mat::EMISSIVE) {
+        add(Vec3::from(v.pos), v.color);
+    }
+    for set in &scene.content.instanced {
+        let em: Vec<&Vertex> = set.mesh.vertices.iter().filter(|v| v.mat == mat::EMISSIVE).collect();
+        if em.is_empty() {
+            continue;
+        }
+        let c = em.iter().map(|v| Vec3::from(v.pos)).sum::<Vec3>() / em.len() as f32;
+        let col = em.iter().map(|v| v.color).fold([0.0; 4], |a, b| [a[0] + b[0], a[1] + b[1], a[2] + b[2], 0.0]).map(|x| x / em.len() as f32);
+        for inst in &set.instances {
+            add(inst.matrix().transform_point3(c), col);
+        }
+    }
+    cells
+        .values()
+        .filter(|(_, n, glow)| *n > 0.0 && glow / n > 0.5)
+        .map(|(sum, n, glow)| {
+            let p = *sum / *n;
+            // a lantern's warm pool: brighter heads light a wider circle
+            [p.x, p.y, p.z, (glow / n / 4.0).clamp(0.4, 2.0)]
+        })
+        .collect()
+}
+
+/// The `ALIVE_LAMPS` lamps nearest the camera (biased to those in front).
+fn alive_pick_lamps(all: &[[f32; 4]], eye: Vec3, fwd: Vec3, on: f32) -> ([[f32; 4]; ALIVE_LAMPS], usize) {
+    let mut out = [[0.0; 4]; ALIVE_LAMPS];
+    if on <= 0.01 {
+        return (out, 0);
+    }
+    let mut v: Vec<(f32, [f32; 4])> = all
+        .iter()
+        .filter_map(|l| {
+            let d = Vec3::new(l[0], l[1], l[2]) - eye;
+            let dist = d.length();
+            (dist < 140.0).then(|| (dist * if d.dot(fwd) < -8.0 { 2.5 } else { 1.0 }, *l))
+        })
+        .collect();
+    v.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let n = v.len().min(ALIVE_LAMPS);
+    for (o, (_, l)) in out.iter_mut().zip(v.iter()) {
+        *o = [l[0], l[1], l[2], l[3] * on];
+    }
+    (out, n)
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Globals {
@@ -60,6 +218,9 @@ struct Globals {
     post: [f32; 4],
     lens: [f32; 4],
     atmo: [f32; 4],
+    // ---- [alive] time of day / weather block (common.wgsl `Globals.alive*`)
+    alive: [[f32; 4]; 6],
+    lamps: [[f32; 4]; ALIVE_LAMPS],
 }
 
 #[repr(C)]
@@ -104,6 +265,25 @@ struct GpuSet {
     /// engine's foliage culler (`gpu_foliage_cull`, CPU parity path): frustum
     /// sphere test, distance and LOD tier. `Some(max_tier)`.
     foliage: Option<(Vec<foreplay_render::gpu_foliage_cull::GpuFoliageInstance>, usize)>,
+    /// Boats and buoys ride the sea: hull half length / half beam (m).
+    float: Option<Vec2>,
+}
+
+/// A floating hull's pose on the rendered sea (`ocean::SeaSurface`): heave
+/// from the mean of five hull points, pitch and roll from bow-stern and
+/// port-starboard differences (the hull's own averaging low-passes chop).
+fn float_on_sea(sea: &ocean::SeaSurface, inst: &Instance, half: Vec2, t: f32) -> Instance {
+    let fwd = Vec2::new(inst.yaw.sin(), inst.yaw.cos());
+    let side = Vec2::new(fwd.y, -fwd.x);
+    let c = Vec2::new(inst.pos.x, inst.pos.z);
+    let h = |q: Vec2| sea.height_fast(q.x, q.y, t);
+    let (hc, hb, hs) = (h(c), h(c + fwd * half.x), h(c - fwd * half.x));
+    let (hp, hn) = (h(c + side * half.y), h(c - side * half.y));
+    let mut out = *inst;
+    out.pos.y = inst.pos.y + hc * 0.4 + (hb + hs + hp + hn) * 0.15;
+    out.tilt.x = inst.tilt.x - ((hb - hs) / (2.0 * half.x)).atan();
+    out.tilt.y = inst.tilt.y + ((hp - hn) / (2.0 * half.y)).atan();
+    out
 }
 
 /// Sizes of internal render targets kept alive at once (dynamic resolution
@@ -301,6 +481,8 @@ pub struct Renderer {
     p_object_shadow: wgpu::RenderPipeline,
     p_water: wgpu::RenderPipeline,
     ocean: ocean::SeaOcean,
+    /// CPU mirror of the sea surface (boats, buoys).
+    sea: &'static ocean::SeaSurface,
     p_glass: wgpu::RenderPipeline,
     p_medium: wgpu::RenderPipeline,
     p_ao: wgpu::RenderPipeline,
@@ -345,10 +527,45 @@ pub struct Renderer {
     pub live_ocean: bool,
     /// Stats of the last `render_play` call.
     pub last_play_stats: PlayStats,
+    /// Per-blade ground foliage (None with `GRASS_OFF`).
+    grass: Option<GrassPass>,
+    /// Trample spheres `(centre, radius)` bending the grass this frame
+    /// (`PlayFrame::trample`; captures leave it empty).
+    pub trample: Vec<(Vec3, f32)>,
+    // ---- [alive]
+    /// Time of day and weather of the next frame (`PlayFrame::env`; static
+    /// captures keep the default 09:00 clear morning).
+    pub env: Env,
+    /// Ground marks to press in on the next frame (`PlayFrame::ground_stamps`).
+    pub ground_stamps: Vec<GroundStamp>,
+    alive_lamps: Vec<[f32; 4]>,
+    deform: Option<foreplay_render::mst_ground_system::GroundDeformField>,
+    deform_buf: wgpu::Buffer,
+    deform_t: Option<f32>,
+    deform_sent: f32,
 }
 
+/// Ground foliage: the engine's scatter system fed by the island's cover field.
+struct GrassPass {
+    gpu: foreplay_render::mst_ground_system::GroundFoliageScatterGpu,
+    field: crate::grassfield::GrassField,
+    stream: crate::grassfield::GrassStream,
+    pipeline: wgpu::RenderPipeline,
+    /// Resident instances per species after the last stream update.
+    resident: [u32; 4],
+}
+
+/// Wind for the ground foliage gust waves (m/s, xz): a steady onshore breeze.
+const GRASS_WIND: Vec3 = Vec3::new(4.6, 0.0, -3.4);
+
 fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
-    let common = include_str!("shaders/common.wgsl");
+    // FP_SHADER_DIR=<dir> reads the .wgsl sources at run time (shader iteration
+    // without a rebuild); otherwise the built-in copies are used
+    let dir = std::env::var("FP_SHADER_DIR").ok();
+    let src = |name: &str, builtin: &'static str| -> String {
+        dir.as_ref().and_then(|d| std::fs::read_to_string(std::path::Path::new(d).join(name)).ok()).unwrap_or_else(|| builtin.to_string())
+    };
+    let common = src("common.wgsl", include_str!("shaders/common.wgsl"));
     // footprint of the tiered boulder cascade (its ledges shade as wet mossy rock)
     let c = &lay.cascade;
     let cas = format!(
@@ -361,10 +578,15 @@ fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
         crate::layout::LAKE_LEVEL - 1.0
     );
     let body = match part {
-        "scene" => include_str!("shaders/scene.wgsl"),
-        "water" => include_str!("shaders/water.wgsl"),
-        "textured" => include_str!("shaders/textured.wgsl"),
-        _ => concat!(include_str!("shaders/post.wgsl"), "\n", include_str!("shaders/grade.wgsl")),
+        "scene" => {
+            // per-blade ground foliage: mst_ground_system bindings (groups 1, 2) and wind/trample math
+            let gf = foreplay_render::mst_ground_system::ground_foliage_bindings_wgsl(1, 2);
+            let motion = foreplay_render::mst_ground_system::GROUND_FOLIAGE_MOTION_WGSL;
+            return format!("{common}\n{cas}\n{}\n{gf}\n{motion}\n{}", src("scene.wgsl", include_str!("shaders/scene.wgsl")), src("grass.wgsl", include_str!("shaders/grass.wgsl")));
+        }
+        "water" => src("water.wgsl", include_str!("shaders/water.wgsl")),
+        "textured" => src("textured.wgsl", include_str!("shaders/textured.wgsl")),
+        _ => format!("{}\n{}", src("post.wgsl", include_str!("shaders/post.wgsl")), src("grade.wgsl", include_str!("shaders/grade.wgsl"))),
     };
     format!("{common}\n{cas}\n{body}")
 }
@@ -514,20 +736,23 @@ impl Renderer {
         let lay = &scene.layout;
         // ---- textures
         let hdims = (lay.height.nx as u32, lay.height.nz as u32);
+        // ground cover for the per-blade grass (and the terrain / far cards that blend with it)
+        let grass_field = (std::env::var("GRASS_OFF").is_err()).then(|| crate::grassfield::GrassField::build(lay, &scene.content.opaque));
+        let height_cover: Vec<[u32; 2]> = lay.height.data.iter().enumerate().map(|(k, h)| [h.to_bits(), grass_field.as_ref().map_or(0, |f| f.cover[k])]).collect();
         let height_tex = device.create_texture_with_data(
             &queue,
             &wgpu::TextureDescriptor {
-                label: Some("height"),
+                label: Some("height + ground cover"),
                 size: wgpu::Extent3d { width: hdims.0, height: hdims.1, depth_or_array_layers: 1 },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::R32Float,
+                format: wgpu::TextureFormat::Rg32Uint,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             },
             wgpu::util::TextureDataOrder::LayerMajor,
-            bytemuck::cast_slice(&lay.height.data),
+            bytemuck::cast_slice(&height_cover),
         );
         let mask_bytes: Vec<u8> = lay.masks.data.iter().flat_map(|m| m.map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8)).collect();
         let masks_tex = device.create_texture_with_data(
@@ -686,7 +911,7 @@ impl Renderer {
             label: Some("main bgl"),
             entries: &[
                 E { binding: 0, visibility: S::VERTEX_FRAGMENT, ty: B::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
-                tex(1, false),
+                E { binding: 1, visibility: S::VERTEX_FRAGMENT, ty: B::Texture { sample_type: wgpu::TextureSampleType::Uint, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
                 tex(2, true),
                 tex(3, true),
                 samp(4, wgpu::SamplerBindingType::Filtering),
@@ -702,6 +927,9 @@ impl Renderer {
                 tex_array(14),
                 tex_array(15),
                 tex_array(16),
+                // [alive] GroundDeformField cells (footprints, ruts, skid marks) as a
+                // storage buffer: the fragment stage is at its 16 sampled-texture limit
+                E { binding: 17, visibility: S::FRAGMENT, ty: B::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
             ],
         });
         let post_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -813,6 +1041,23 @@ impl Renderer {
         let p_tex = mk("textured", &pl_tex, &tex_mod, "vs_textured", Some("fs_textured"), &[Some(vlayout()), Some(ilayout())], Some(HDR), None, Some(depth_rev(true)));
         let p_tex_shadow = mk("textured shadow", &pl_tex, &tex_mod, "vs_textured_shadow", Some("fs_textured_shadow"), &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_shadow.clone()));
         let p_tex_blend = mk("textured blend", &pl_tex, &tex_mod, "vs_textured", Some("fs_textured_blend"), &[Some(vlayout()), Some(ilayout())], Some(HDR), Some(blend_alpha), Some(depth_rev(false)));
+        // per-blade ground foliage (mst_ground_system scatter, GPU cull + indirect draws)
+        let grass = grass_field.and_then(|field| {
+            use foreplay_render::mst_ground_system::{GroundFoliageScatterGpu, GroundFoliageSpecies as Sp, GroundFoliageVertex};
+            let mut gpu = match GroundFoliageScatterGpu::with_capacity(&device, crate::grassfield::CAPACITY) {
+                Ok(g) => g,
+                Err(e) => {
+                    eprintln!("[render] ground foliage unavailable ({e:?})");
+                    return None;
+                }
+            };
+            for (sp, m) in [(Sp::GrassPatch, crate::grassfield::grass_tuft()), (Sp::ForestFernDebris, crate::grassfield::fern()), (Sp::Wildflower, crate::grassfield::wildflower()), (Sp::PebbleCluster, crate::grassfield::pebbles())] {
+                gpu.upload_species_mesh_lods(&device, &queue, sp, &m.vertices, &m.indices, m.lods);
+            }
+            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("grass"), bind_group_layouts: &[Some(&bgl), Some(gpu.frame_bind_group_layout()), Some(gpu.species_bind_group_layout())], immediate_size: 0 });
+            let pipeline = mk("grass", &pl, &scene_mod, "vs_grass", Some("fs_grass"), &[Some(GroundFoliageVertex::LAYOUT)], Some(HDR), None, Some(depth_rev(true)));
+            Some(GrassPass { gpu, field, stream: crate::grassfield::GrassStream::new(), pipeline, resident: [0; 4] })
+        });
         let tiny = |label: &str, px: [u8; 4]| {
             device
                 .create_texture_with_data(
@@ -901,7 +1146,8 @@ impl Renderer {
                 // small props (pots, weeds) stop at the mid tier (140 m), trees and climbers go to the far tier
                 (fi, if tris < 120 { 1 } else { 2 })
             });
-            sets.push(GpuSet { mesh: upload_mesh(&device, &s.mesh, &s.name), instances: s.instances.clone(), radius, max_dist, casts_shadow: s.casts_shadow || !s.name.contains("grass"), foliage });
+            let float = (s.name.starts_with("boat_") || s.name.starts_with("buoy_")).then(|| Vec2::new((hi.z - lo.z).max(0.6) * 0.4, (hi.x - lo.x).max(0.6) * 0.4));
+            sets.push(GpuSet { mesh: upload_mesh(&device, &s.mesh, &s.name), instances: s.instances.clone(), radius, max_dist, casts_shadow: s.casts_shadow || !s.name.contains("grass"), foliage, float });
         }
         let identity_inst = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("identity instance"),
@@ -919,6 +1165,8 @@ impl Renderer {
             }
         };
         let bg_ocean = sea_ocean.bind_group(&device);
+        // [alive] footprints / tyre ruts around the camera
+        let deform = foreplay_render::mst_ground_system::GroundDeformField::new(&device, &queue, [-DEFORM_SIZE * 0.5, -DEFORM_SIZE * 0.5], [DEFORM_SIZE, DEFORM_SIZE]);
         let mut final_pipes = HashMap::new();
         final_pipes.insert(OUT, p_final);
         Self {
@@ -943,6 +1191,15 @@ impl Renderer {
             p_tex_blend,
             live_ocean: true,
             last_play_stats: PlayStats::default(),
+            grass,
+            trample: Vec::new(),
+            env: Env::default(),
+            ground_stamps: Vec::new(),
+            alive_lamps: alive_lamp_lights(scene),
+            deform_buf: device.create_buffer(&wgpu::BufferDescriptor { label: Some("alive deform cells"), size: (DEFORM_RES * DEFORM_RES * 16) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
+            deform: Some(deform),
+            deform_t: None,
+            deform_sent: f32::NEG_INFINITY,
             height_view: height_tex.create_view(&Default::default()),
             masks_view: masks_tex.create_view(&Default::default()),
             atlas_view: atlas_tex.create_view(&Default::default()),
@@ -973,6 +1230,7 @@ impl Renderer {
             p_object_shadow,
             p_water,
             ocean: sea_ocean,
+            sea: ocean::sea_surface(lay),
             p_glass,
             p_medium,
             p_ao,
@@ -1034,6 +1292,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 14, resource: R::TextureView(&self.ground_dat_view) },
                 wgpu::BindGroupEntry { binding: 15, resource: R::TextureView(&self.wall_alb_view) },
                 wgpu::BindGroupEntry { binding: 16, resource: R::TextureView(&self.wall_dat_view) },
+                wgpu::BindGroupEntry { binding: 17, resource: self.deform_buf.as_entire_binding() },
             ],
         })
     }
@@ -1149,6 +1408,9 @@ impl Renderer {
         let iw = ((target.width as f32 * scale).round() as u32).max(16);
         let ih = ((target.height as f32 * scale).round() as u32).max(16);
         let draws = self.prepare_dyn(&frame.draws, &frame.textured);
+        self.trample.clone_from(&frame.trample);
+        self.env = frame.env;
+        self.ground_stamps.clone_from(&frame.ground_stamps);
         let mut enc = self.encode_frame(&frame.view, iw, ih, true, &frame.draws, &frame.textured, overlays, target.view, target.format);
         let hud = self.hud.get_or_insert_with(|| crate::play::hud::HudRenderer::new(&self.device, &self.queue));
         hud.encode(&self.device, &self.queue, &mut enc, target.view, target.format, target.width, target.height, &frame.rects, &frame.hud);
@@ -1421,6 +1683,87 @@ impl Renderer {
         let has_dyn = (!draws.is_empty() || !textured.is_empty()) && !self.dyn_cache.items.is_empty();
         let has_tex = !textured.is_empty() && has_dyn;
         let t_ocean = tp.elapsed();
+        // ---- ground foliage: stream the tiles around the eye (all at once for captures,
+        // a few per frame live) and re-upload the thinned instance lists when the eye moved
+        if let Some(gr) = self.grass.as_mut() {
+            let moved = gr.stream.center.is_none_or(|c| c.distance(view.eye) > 1.5);
+            let made = gr.stream.update(&gr.field, view.eye, if live { 6 } else { usize::MAX });
+            if moved || made > 0 || !live {
+                use foreplay_render::mst_ground_system::GroundFoliageSpecies as Sp;
+                for (k, sp) in [Sp::GrassPatch, Sp::ForestFernDebris, Sp::Wildflower, Sp::PebbleCluster].into_iter().enumerate() {
+                    gr.resident[k] = gr.gpu.update_species_instances(&self.queue, sp, &gr.stream.gathered[k]);
+                }
+                if std::env::var_os("GRASS_STATS").is_some() {
+                    // Pre-frustum upper bound: every resident instance drawn at its distance LOD.
+                    let mut tris = 0u64;
+                    for (k, sp) in [Sp::GrassPatch, Sp::ForestFernDebris, Sp::Wildflower, Sp::PebbleCluster].into_iter().enumerate() {
+                        let ic = gr.gpu.species_lod_index_counts(sp);
+                        for inst in &gr.stream.gathered[k] {
+                            let d = Vec3::new(inst.pos_scale[0], inst.pos_scale[1], inst.pos_scale[2]).distance(view.eye);
+                            let lod = crate::grassfield::GRASS_LODS.iter().position(|&r| d < r).unwrap_or(2);
+                            tris += u64::from(ic[lod] / 3);
+                        }
+                    }
+                    eprintln!("grass: tiles {} resident {:?} (grass/fern/flower/pebble) tris<= {} lod0 tris/inst {:?}",
+                        made, gr.resident, tris,
+                        [Sp::GrassPatch, Sp::ForestFernDebris, Sp::Wildflower, Sp::PebbleCluster].map(|s| gr.gpu.species_lod_index_counts(s).map(|c| c / 3)));
+                }
+            }
+            let mut spheres = [[0.0f32; 4]; foreplay_render::mst_ground_system::MAX_TRAMPLE_SPHERES];
+            let mut near: Vec<(Vec3, f32)> = self.trample.iter().copied().filter(|(c, r)| c.is_finite() && *r > 0.0 && c.distance(view.eye) < crate::grassfield::GRASS_FAR).collect();
+            near.sort_by(|a, b| a.0.distance_squared(view.eye).total_cmp(&b.0.distance_squared(view.eye)));
+            for (s, (c, r)) in spheres.iter_mut().zip(near.iter()) {
+                *s = [c.x, c.y, c.z, *r];
+            }
+            gr.gpu.set_trample_spheres(spheres);
+        }
+        // [alive] ground marks: recentre on the camera, press this frame's
+        // stamps, relax / dry with the weather, upload
+        let alive_deform_bounds = {
+            let dt = self.deform_t.map_or(0.0, |t0| (view.time - t0).clamp(0.0, 0.5));
+            self.deform_t = Some(view.time);
+            let wet = self.env.puddles.max(self.env.wet * 0.5);
+            let stamps = std::mem::take(&mut self.ground_stamps);
+            match self.deform.as_mut() {
+                Some(d) => {
+                    d.recenter_if_needed([view.eye.x, view.eye.z], DEFORM_SNAP);
+                    let (o, sz) = (d.origin_xz(), d.size_xz());
+                    for st in stamps.iter().filter(|st| st.pos.x > o[0] + 0.5 && st.pos.z > o[1] + 0.5 && st.pos.x < o[0] + sz[0] - 0.5 && st.pos.z < o[1] + sz[1] - 0.5) {
+                        if st.depth > 0.0 {
+                            d.stamp_footprint(st.pos.x, st.pos.z, st.radius, st.depth, st.vel.to_array(), st.soft);
+                        } else {
+                            // skid mark: rubber laid down, no dent (a hair of depth
+                            // so the field registers compaction)
+                            d.stamp_footprint(st.pos.x, st.pos.z, st.radius, 0.002, st.vel.to_array(), true);
+                        }
+                    }
+                    if dt > 0.0 || !stamps.is_empty() {
+                        d.step_recovery(dt, wet, 0.0);
+                    }
+                    // cell centres to the storage buffer, at most 12 times a second
+                    if d.is_dirty() && (view.time - self.deform_sent).abs() > 1.0 / 12.0 {
+                        self.deform_sent = view.time;
+                        let (o, sz) = (d.origin_xz(), d.size_xz());
+                        let n = DEFORM_RES;
+                        let mut cells: Vec<[f32; 4]> = Vec::with_capacity(n * n);
+                        for j in 0..n {
+                            for i in 0..n {
+                                let x = o[0] + (i as f32 + 0.5) / n as f32 * sz[0];
+                                let z = o[1] + (j as f32 + 0.5) / n as f32 * sz[1];
+                                cells.push(d.sample_cpu(x, z));
+                            }
+                        }
+                        self.queue.write_buffer(&self.deform_buf, 0, bytemuck::cast_slice(&cells));
+                        d.upload_if_dirty(&self.queue);
+                    }
+                    if std::env::var_os("FP_DEBUG_DEFORM").is_some() {
+                        eprintln!("[deform] t {:.2} stamps {} mass {:.4} bounds {:?} eye {:?}", view.time, stamps.len(), d.total_height_mass(), d.bounds_uniform(), view.eye);
+                    }
+                    d.bounds_uniform()
+                }
+                None => [0.0, 0.0, 0.0, 0.0],
+            }
+        };
         let this: &Self = self;
         let sea_gpu = match &sea_capture {
             Some(m) => m,
@@ -1434,7 +1777,8 @@ impl Renderer {
         let proj = Mat4::perspective_infinite_reverse_rh(view.fov_deg.to_radians(), aspect, near);
         let viewm = Mat4::look_at_rh(view.eye, view.target, Vec3::Y);
         let vp = proj * viewm;
-        let sun = sun_dir();
+        let env = this.env;
+        let sun = env.sun_dir.normalize_or(sun_dir());
         let r = view.shadow_radius;
         let light_view = Mat4::look_at_rh(view.shadow_center + sun * r * 3.0, view.shadow_center, Vec3::Y);
         let light_proj = Mat4::orthographic_rh(-r, r, -r, r, 0.0, r * 6.0);
@@ -1456,28 +1800,38 @@ impl Renderer {
         let shadow_near = near_proj * near_view;
         // the near map only pays off when it is much finer than the wide one
         // and only when it lands near the ground (aerials keep the wide map)
+        let (lamps, lamp_n) = alive_pick_lamps(&this.alive_lamps, view.eye, fwd, env.night.max(env.flash * 0.0));
         let near_on = near_r < r * 0.75 && near_center.y - view.shadow_center.y.max(0.0) < near_r * 0.8 && std::env::var("POST_NO_NEAR").is_err();
         let g = Globals {
             view_proj: vp.to_cols_array_2d(),
             inv_view_proj: vp.inverse().to_cols_array_2d(),
             shadow_mat: shadow_mat.to_cols_array_2d(),
             cam_pos: view.eye.extend(view.time).to_array(),
-            sun_dir: sun.extend(5.2).to_array(),
-            sun_color: [1.0, 0.93, 0.83, view.exposure * EXPOSURE_AGX],
+            sun_dir: sun.extend(env.sun_intensity).to_array(),
+            sun_color: env.sun_color.extend(view.exposure * EXPOSURE_AGX * env.exposure).to_array(),
             screen: [iw as f32, ih as f32, 1.0 / iw as f32, 1.0 / ih as f32],
-            params: [near, 0.00006, 0.42, 1.0],
+            params: [near, 0.00006, env.cloud_cover, (env.wind.length() / GRASS_WIND.length()).clamp(0.3, 4.0)],
             tunnel: this.tunnel,
             tunnel2: [this.tunnel2[0], this.tunnel2[1], this.tunnel2[2], 2.0 * r / SHADOW_SIZE as f32],
             dome0: this.domes[0],
             dome1: this.domes[1],
-            extent: [EXT_X, EXT_Z, CELL, 0.0],
+            extent: [EXT_X, EXT_Z, CELL, if this.grass.is_some() { 1.0 } else { 0.0 }],
             grade: [1.2, 1.1, 0.5, 0.0],
             shadow_near: shadow_near.to_cols_array_2d(),
             // depth bias in NDC: ~2.5 texels of the near map, wide map as before
             cascade: [near_texel, near_texel * 2.5 / (near_back + near_r * 3.0), 0.0004, if near_on { 1.0 } else { 0.0 }],
             post: if std::env::var("POST_NO_AO").is_ok() { [0.0, 0.0, 0.0, 0.55] } else { [1.0, 1.0, 0.35, 0.55] },
             lens: [0.0012, 0.14, 0.006, 0.13],
-            atmo: [0.00008, 0.000055, -0.03, 0.05],
+            atmo: [0.00008 * env.fog, 0.000055 * env.fog, env.cloud_boost, 0.05],
+            alive: [
+                [env.night, env.sky_scale, env.ambient, env.flash],
+                env.moon_dir.normalize_or(Vec3::Y).extend(env.wet).to_array(),
+                env.sky_tint.extend(env.puddles).to_array(),
+                [env.wind.x, env.wind.y, env.rain, lamp_n as f32],
+                alive_deform_bounds,
+                [env.cloud_light, env.night, 1.0 + env.night * 0.8, env.night * (1.0 - env.cloud_cover.clamp(0.0, 1.0)).powf(0.7)],
+            ],
+            lamps,
         };
         this.queue.write_buffer(&this.globals, 0, bytemuck::bytes_of(&g));
         let g_near = Globals { shadow_mat: shadow_near.to_cols_array_2d(), ..g };
@@ -1500,7 +1854,10 @@ impl Renderer {
                 let rad = s.radius * inst.scale.max_element();
                 let d = inst.pos - view.eye;
                 let dist = d.length();
-                let raw = InstanceRaw::from(inst);
+                let raw = match s.float {
+                    Some(half) if dist < 2500.0 => InstanceRaw::from(&float_on_sea(this.sea, inst, half, view.time)),
+                    _ => InstanceRaw::from(inst),
+                };
                 let in_view = match &s.foliage {
                     Some((fi, max_tier)) => foreplay_render::gpu_foliage_cull::classify_foliage_instance_cpu(&fi[ii], &foliage_uniforms).is_some_and(|tier| tier <= *max_tier),
                     None => dist < s.max_dist + rad && (dist < rad * 2.0 + 2.0 || d.dot(fwd) / dist > (cos_half.acos() + (rad / dist).min(1.0).asin()).min(3.1).cos()),
@@ -1541,6 +1898,14 @@ impl Renderer {
             (fx, ff)
         });
         let mut enc = this.device.create_command_encoder(&Default::default());
+        if let Some(gr) = &this.grass {
+            let fvp = Mat4::perspective_rh(view.fov_deg.to_radians(), aspect, near, 60_000.0) * viewm;
+            let fr = foreplay_render::pipeline::Frustum::from_view_projection(&fvp);
+            let wind = Vec3::new(env.wind.x, 0.0, env.wind.y);
+            let key = (env.sun_color * (env.sun_intensity / 5.2)).to_array();
+            gr.gpu.update_frame_uniforms(&this.queue, vp, view.eye, wind, view.time, sun, key, 0.3 * env.ambient, false);
+            gr.gpu.encode_cull(&this.queue, &mut enc, &fr, view.eye, wind, view.time, crate::grassfield::GRASS_LODS);
+        }
         // ---- shadow
         {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1651,6 +2016,11 @@ impl Renderer {
                 if *n > 0 {
                     draw(&mut rp, &this.sets[*k].mesh, buf, *n);
                 }
+            }
+            if let Some(gr) = &this.grass {
+                rp.set_pipeline(&gr.pipeline);
+                gr.gpu.draw_with_host_pipeline(&mut rp, 1, 2);
+                rp.set_pipeline(&this.p_object);
             }
             let cos_cull = (cos_half.acos() + 0.05).min(3.1);
             let in_view = |it: &DynItem| {

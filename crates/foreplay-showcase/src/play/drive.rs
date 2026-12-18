@@ -87,6 +87,9 @@ pub struct Garage {
     skins: Mutex<Vec<Option<CarSkin>>>,
     /// Shattered glass tumbling on the ground.
     pub shards: Vec<GlassShard>,
+    /// AI drivers' inputs by car index (`traffic.rs`); the other cars the
+    /// player is not in stay parked.
+    pub autopilot: HashMap<usize, VehicleInput>,
 }
 
 /// One piece of shattered glass.
@@ -126,7 +129,7 @@ impl Garage {
     /// An empty garage (add cars with [`Garage::push`]).
     #[must_use]
     pub fn new() -> Self {
-        Self { cars: Vec::new(), liveries: Vec::new(), cache: Mutex::new(HashMap::new()), skins: Mutex::new(Vec::new()), shards: Vec::new() }
+        Self { cars: Vec::new(), liveries: Vec::new(), cache: Mutex::new(HashMap::new()), skins: Mutex::new(Vec::new()), shards: Vec::new(), autopilot: HashMap::new() }
     }
 
     pub fn push(&mut self, car: Vehicle, livery: [f32; 4]) -> usize {
@@ -185,6 +188,8 @@ impl Garage {
                 && y > 0.6
                 && world.normal(p.x, p.z).y > 0.94
                 && [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z].iter().all(|d| (world.height(p.x + d.x * half, p.z + d.z * half) - y).abs() < 0.3 * half.max(1.0))
+                // not straddling a raised road edge (the floor follows the drawn ribbon)
+                && [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z].iter().all(|d| (world.height(p.x + d.x * 1.2, p.z + d.z * 1.2) - y).abs() < 0.12)
         };
         // try spots k = start, start + step, ... along `pts`
         let place = |g: &mut Self, m: &Arc<CarModel>, pts: &[Vec3], start: usize, lane: f32, taken: &mut Vec<Vec3>| -> bool {
@@ -402,7 +407,8 @@ impl Garage {
         self.cars
             .iter()
             .enumerate()
-            .filter(|(_, c)| !c.occupied)
+            // traffic cars can be taken over (the AI lets go)
+            .filter(|(i, c)| !c.occupied || self.autopilot.contains_key(i))
             .map(|(i, c)| {
                 let door = c.exit_point();
                 let d = Vec2::new(door.x - pos.x, door.z - pos.z).length().min(Vec2::new(c.pos.x - pos.x, c.pos.z - pos.z).length() - 1.0);
@@ -424,8 +430,10 @@ impl Garage {
                     inp
                 }
                 _ => {
-                    car.occupied = false;
-                    &idle
+                    // an AI driver sits in autopilot cars (the rig ignores input otherwise)
+                    let ai = self.autopilot.get(&i);
+                    car.occupied = ai.is_some();
+                    ai.unwrap_or(&idle)
                 }
             };
             car.step_120hz(inp, world);
@@ -562,6 +570,29 @@ impl Garage {
             cache.retain(|_, (pm, _)| Arc::strong_count(pm) > 1);
         }
         if let Some(m) = self.shard_mesh() {
+            out.push(DynDraw { mesh: Arc::new(m), model: bevy_math::Mat4::IDENTITY });
+        }
+        // winch lines: a steel cable from the bumper to the anchor, sagging
+        // when slack
+        for car in &self.cars {
+            let Some(w) = &car.winch else { continue };
+            let (a, b) = (car.winch_hook(), w.anchor);
+            let slack = (w.len - a.distance(b)).max(0.0);
+            let sag = (0.02 + slack * 0.35).min(1.2) * (1.0 - (w.tension / 4000.0).min(1.0));
+            let mut m = Mesh::default();
+            let paint = crate::mesh::Paint::new(mat::METAL, [0.32, 0.33, 0.35]);
+            let n = 12;
+            let at = |k: usize| {
+                let u = k as f32 / n as f32;
+                a.lerp(b, u) - Vec3::Y * sag * 4.0 * u * (1.0 - u)
+            };
+            for k in 0..n {
+                let (p, q) = (at(k), at(k + 1));
+                let d = q - p;
+                let len = d.length().max(1e-3);
+                let rot = bevy_math::Quat::from_rotation_arc(Vec3::Z, d / len);
+                m.cuboid(bevy_math::Mat4::from_rotation_translation(rot, (p + q) * 0.5), Vec3::new(0.012, 0.012, len * 0.5), &paint);
+            }
             out.push(DynDraw { mesh: Arc::new(m), model: bevy_math::Mat4::IDENTITY });
         }
         (out, tex)

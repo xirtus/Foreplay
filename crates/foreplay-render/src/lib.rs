@@ -35,6 +35,7 @@ pub mod megalights_substrate;
 #[cfg(test)]
 mod material_test;
 pub mod meshlet;
+pub mod mst_ground_system;
 pub mod nanite_cluster_gpu;
 pub mod nanite_virtual_stream;
 pub mod neural_microframe;

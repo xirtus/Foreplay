@@ -41,5 +41,5 @@
     "docs/LOCOMOTION_GAPS.md"
   ],
   "repo": "",
-  "notes": "Every activity plugin hands the body back to this rig. A level implements WorldQuery (ground, solids, water, surface type; blocked_span for crawl spaces) and gets all of it. Sources: Hyper first (roll/catch/slide/traversal numbers), then Voyager fp_parkour (wall run, landing roll, coil), then the Jem/Tekkaman three.js game (ledge hang). Gap table: docs/LOCOMOTION_GAPS.md."
+  "notes": "Every activity plugin hands the body back to this rig. A level implements WorldQuery (ground, solids, water, surface type; blocked_span for crawl spaces) and gets all of it. Sources: Hyper first (roll/catch/slide/traversal numbers), then Voyager fp_parkour (wall run, landing roll, coil), plus the island thread's ledge hang and Traversal IK targets. Gap table: docs/LOCOMOTION_GAPS.md."
 }

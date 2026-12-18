@@ -134,7 +134,7 @@ impl Avatar {
                 let top = world.ground_below(Vec3::new(p.x, ws.height + 1.3, p.y));
                 if top > ws.height - 0.3 && top < ws.height + 1.3 && !world.blocked(Vec3::new(p.x, top + 0.1, p.y), tu.radius * 0.8) {
                     self.turn_towards(dir, 100.0, 1.0);
-                    self.start_mantle(Vec3::new(p.x, top, p.y), 0.6, 1.0);
+                    self.start_mantle(world, Vec3::new(p.x, top, p.y), 0.6, 1.0);
                     self.set_mode(AvatarMode::Walk);
                     self.emit(AvatarEvent::LedgeMantle);
                 }

@@ -124,6 +124,8 @@ pub struct Rpg {
     dialogues: Vec<Dialogue>,
     npcs: Vec<NpcState>,
     heroes: Vec<Option<Hero>>,
+    /// Physical reactions per townsperson (cars, blasts): `play::ragdoll`.
+    pub phys: Vec<crate::play::ragdoll::Physique>,
     lods: Vec<Option<Lod>>,
     ground_n: Vec<Vec3>,
     build_rx: Option<mpsc::Receiver<(usize, Built)>>,
@@ -239,6 +241,7 @@ impl Rpg {
             dialogues,
             npcs,
             heroes: (0..n).map(|_| None).collect(),
+            phys: (0..n).map(|_| crate::play::ragdoll::Physique::default()).collect(),
             lods: (0..n).map(|_| None).collect(),
             ground_n: vec![Vec3::Y; n],
             build_rx,
@@ -482,7 +485,25 @@ impl Rpg {
         // townsfolk
         let talking_to = self.talking.as_ref().map(|t| t.npc);
         for (i, n) in self.npcs.iter_mut().enumerate() {
+            let posed = self.heroes[i].as_ref().map(|h| (h.ch.sk.clone(), h.drawn_globals(), h.model()));
+            let fwd = Vec3::new(n.yaw.sin(), 0.0, n.yaw.cos());
+            let o = self.phys[i].step(n.pos, fwd * n.speed, n.yaw, world, t, posed.as_ref().map(|(s, g, m)| (s, g, *m)), false);
+            if o.down || o.stood_up {
+                // knocked over: the routine waits until they are back up
+                if let Some((p, y)) = o.feet {
+                    n.pos = p;
+                    n.yaw = y;
+                }
+                n.speed = 0.0;
+                continue;
+            }
             n.step(DT, self.hour, t, player, talking_to == Some(i), &self.places, &self.nav, world);
+            if o.push != Vec3::ZERO {
+                let q = n.pos + o.push * DT;
+                if !world.blocked(q, 0.3) {
+                    n.pos = q;
+                }
+            }
         }
         for i in 0..self.npcs.len() {
             let (a, b) = self.npcs.split_at_mut(i + 1);
@@ -695,6 +716,7 @@ impl Rpg {
                 Built::Sdf(ch) => Hero::from_character(Arc::new(ch), self.defs[i].gait),
             };
             h.set_board_tier(0);
+            h.set_idle_style(idle_style(self.defs[i].key, i as u32));
             self.heroes[i] = Some(h);
         }
     }
@@ -743,10 +765,17 @@ impl Rpg {
             hero.set_idle_clip(chat.then_some(CHAT_CLIPS[i % CHAT_CLIPS.len()]));
             let every = if d < 30.0 || with_player { 1 } else if d < 80.0 { 3 } else { u64::MAX };
             let a = n.anim_state();
-            let fresh = self.lods[i].is_none() || (every != u64::MAX && (self.frame + i as u64) % every == 0) || every == 1;
+            let fresh = self.lods[i].is_none() || (every != u64::MAX && (self.frame + i as u64) % every == 0) || every == 1 || (self.phys[i].active() && d < 80.0);
             if fresh {
-                let ground = PlaneWorld { at: a.pos, n: self.ground_n[i] };
-                let draws = hero.pose(&a, &ground, world_t);
+                // standing on a road: the plane through the drawn ribbon top
+                let mut at = a.pos;
+                if let Some(top) = crate::play::hero::ground::built_roads().and_then(|r| r.top(at.x, at.z)) {
+                    if top > at.y && top - at.y < 0.45 {
+                        at.y = top;
+                    }
+                }
+                let ground = PlaneWorld { at, n: self.ground_n[i] };
+                let draws = if self.phys[i].active() { hero.pose_with(&a, &ground, world_t, Some(&mut self.phys[i])) } else { hero.pose(&a, &ground, world_t) };
                 let tex = hero.textured();
                 self.textured.extend(tex.iter().cloned());
                 self.lods[i] = Some(Lod { draws: draws.clone(), textured: tex, at: (a.pos, a.yaw) });
@@ -803,6 +832,28 @@ impl Rpg {
 
 /// Ground under one townsperson as a plane (their position and the slope
 /// sampled at the last step), so `draws` can run foot IK without the world.
+/// Each townsperson's standing idle: a stance that suits the role, knobs
+/// varied per person.
+fn idle_style(key: &str, seed: u32) -> crate::play::hero::idle::IdleStyle {
+    use crate::play::hero::idle::{IdleStyle, Stance};
+    let stance = match key {
+        "thanos" | "despina" => Stance::HandsOnHips,
+        "stavros" | "nikos" => Stance::ArmsCrossed,
+        "ilias" | "lefteris" => Stance::HandsBehind,
+        "eleni" | "kyra" | "sofia" => Stance::Contrapposto,
+        "yannis" | "marco" | "anna" => Stance::Relaxed,
+        _ => return IdleStyle::varied(seed),
+    };
+    let mut s = IdleStyle::townsfolk(stance, seed);
+    match key {
+        // the lifeguard scans the water, the lost visitor looks about
+        "thanos" | "anna" => s.look_around = 0.95,
+        "lefteris" => s.fidget = 0.15,
+        _ => {}
+    }
+    s
+}
+
 struct PlaneWorld {
     at: Vec3,
     n: Vec3,
@@ -828,3 +879,4 @@ impl WorldQuery for PlaneWorld {
 
 #[cfg(test)]
 mod tests;
+

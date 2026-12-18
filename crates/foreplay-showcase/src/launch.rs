@@ -76,6 +76,9 @@ impl LaunchOptions {
                 "--budget-ms" => { self.budget_ms = Some(val(i).parse().expect("--budget-ms")); i += 1; }
                 "--fixed-res" => self.budget_ms = None,
                 "--bench" => { self.bench_frames = val(i).parse().expect("--bench"); i += 1; }
+                // read by play::weather::WeatherSystem::from_args
+                "--time" | "--time-scale" | "--weather" => i += 1,
+                "--weather-cycle" => {}
                 other => eprintln!("[launch] ignoring argument {other}"),
             }
             i += 1;
@@ -137,12 +140,19 @@ pub fn run_project(project: &Path, args: &[String]) -> Result<(), String> {
 }
 
 /// Run with explicit options.
+/// The island scene for playing: plants pulled out as interactive flora.
+fn play_scene() -> Scene {
+    let mut scene = Scene::build();
+    crate::play::flora::extract(&mut scene);
+    scene
+}
+
 pub fn run(o: &LaunchOptions) -> Result<(), String> {
     if let Some(path) = &o.script {
         let script = PlayScript::load(path)?;
         let dir = o.capture.clone().unwrap_or_else(|| PathBuf::from("captures/play"));
         let (w, h) = (o.width.unwrap_or(960), o.height.unwrap_or(540));
-        let scene = Arc::new(Scene::build());
+        let scene = Arc::new(play_scene());
         let mut r = Renderer::new(&scene).map_err(|e| format!("renderer: {e:?}"))?;
         let mut game = island_game(scene.clone(), o);
         let t = std::time::Instant::now();
@@ -165,7 +175,7 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
     }
 
     if o.play {
-        let scene = Arc::new(Scene::build());
+        let scene = Arc::new(play_scene());
         let game = island_game(scene.clone(), o);
         let cfg = WindowConfig { width: o.width.unwrap_or(1600), height: o.height.unwrap_or(900), render_scale: o.render_scale, budget_ms: o.budget_ms, ..Default::default() };
         return run_window(scene, game, cfg);

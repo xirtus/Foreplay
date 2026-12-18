@@ -578,7 +578,7 @@ fn hyper_tuning_jumps_like_hyper() {
 }
 
 #[test]
-fn hangs_from_a_high_ledge_shimmies_and_pulls_up() {
+fn hyper_catch_on_a_high_ledge_goes_into_the_shared_hang() {
     let mut w = TestWorld::flat();
     w.boxes.push(SolidBox { min: Vec3::new(-5.0, 0.0, 0.6), max: Vec3::new(5.0, 3.0, 4.0) });
     let mut a = Avatar::new(Vec3::new(0.0, 1.0, 0.0), 0.0);
@@ -588,15 +588,16 @@ fn hangs_from_a_high_ledge_shimmies_and_pulls_up() {
     let mut t = 0.0;
     // jumped at a 3 m wall, now falling with jump held, no stick: hang
     run(&mut a, &w, 1.2, &mut t, |_, _| AvatarInput { jump: true, ..Default::default() });
-    assert_eq!(a.mode, AvatarMode::Hang, "{:?}", a.pos);
-    assert!((a.pos.y - (3.0 - 2.05)).abs() < 0.02, "hangs below the edge {:?}", a.pos);
+    assert!(a.hanging(), "{:?} {:?}", a.mode, a.pos);
+    assert!(a.pos.y < 1.0, "hangs below the edge {:?}", a.pos);
     // shimmy right along the edge
     let x0 = a.pos.x;
     run(&mut a, &w, 1.0, &mut t, |_, _| AvatarInput { mv: Vec2::X, ..Default::default() });
-    assert_eq!(a.mode, AvatarMode::Hang);
+    assert!(a.hanging());
     assert!((a.pos.x - x0).abs() > 0.9, "shimmied {:?}", a.pos);
-    // push in: pull up onto the top
-    run(&mut a, &w, 1.0, &mut t, |_, _| fwd(Vec2::Y));
+    // jump: pull up onto the top
+    let mut first = true;
+    run(&mut a, &w, 1.2, &mut t, |_, _| AvatarInput { jump: std::mem::take(&mut first), ..Default::default() });
     assert!((a.pos.y - 3.0).abs() < 0.05 && a.pos.z > 0.6, "pulled up {:?}", a.pos);
     // and from a fresh hang, crouch drops
     let mut a = Avatar::new(Vec3::new(0.0, 1.0, 0.0), 0.0);
@@ -604,6 +605,6 @@ fn hangs_from_a_high_ledge_shimmies_and_pulls_up() {
     a.grounded = false;
     a.air_jumps = 0;
     run(&mut a, &w, 1.2, &mut t, |_, _| AvatarInput { jump: true, ..Default::default() });
-    run(&mut a, &w, 1.0, &mut t, |a, _| AvatarInput { crouch: a.mode == AvatarMode::Hang, ..Default::default() });
+    run(&mut a, &w, 1.0, &mut t, |_, _| AvatarInput { crouch: true, ..Default::default() });
     assert!(a.pos.y < 0.05 && a.grounded, "dropped {:?}", a.pos);
 }

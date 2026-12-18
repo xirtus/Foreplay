@@ -78,6 +78,9 @@ pub struct CombatEvents {
     pub camera_shake: f32,
     /// The player wants the over-the-shoulder aim camera (3P aiming a gun).
     pub shoulder_aim: bool,
+    /// Hits on the player's body this tick: (point, direction, damage) for
+    /// the physical reaction layer (`play::ragdoll`).
+    pub player_hits: Vec<(Vec3, Vec3, f32)>,
 }
 
 /// Health / stamina shared with the rest of the game.
@@ -704,6 +707,9 @@ impl Combat {
                 ev.player_damage += dmg;
                 ev.camera_shake = ev.camera_shake.max(0.25);
                 self.damage_dirs.push((-dir, 1.2));
+                if !blocked {
+                    ev.player_hits.push((point, dir, dmg));
+                }
             }
             ShotEvent::Impact { hit, dir, ricochet, speed, .. } => {
                 self.fx.impact(&hit, dir, if ricochet { 0.7 } else { 1.0 });
@@ -742,6 +748,7 @@ impl Combat {
             }
             DefendOutcome::DirectHit { hp_damage_taken, .. } => {
                 ev.player_damage += hp_damage_taken as f32;
+                ev.player_hits.push((chest - dir * 0.2, dir, hp_damage_taken as f32 * 2.0));
                 ev.root_motion += dir * 0.45;
                 let st = self.player.poise.receive_poise_damage(45.0, 0);
                 if st.stagger != PoiseStagger::None {

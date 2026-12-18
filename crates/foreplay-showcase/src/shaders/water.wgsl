@@ -35,10 +35,18 @@ struct WOut {
 @group(1) @binding(0) var t_ocean_disp: texture_2d_array<f32>;
 @group(1) @binding(1) var t_ocean_nf: texture_2d_array<f32>;
 @group(1) @binding(2) var s_ocean: sampler;
+const SET_VEC4: u32 = 112u;
 struct OceanParams {
     surf: vec4f,    // surf beach x, z; seaward dir x, z
     harbor: vec4f,  // harbour bay x, z; calm radius
     cfg: vec4f,     // x amplitude, y wind 0..1, z lagoon calm
+    // the surf beach's breaking set (foreplay_gameplay::SurfSet, ocean.rs)
+    set0: vec4f,    // beach x, z; seaward dir x, z
+    set1: vec4f,    // omega, h0, gamma, peak
+    set2: vec4f,    // break_s, tan(peel), half extent, fade_s
+    set3: vec4f,    // table step ds, table length
+    set_phase: array<vec4f, SET_VEC4>,
+    set_hshoal: array<vec4f, SET_VEC4>,
 }
 @group(1) @binding(3) var<uniform> ocean: OceanParams;
 
@@ -46,6 +54,14 @@ const OCEAN_TILE = vec3f(250.0, 67.0, 17.0);
 const OCEAN_TEXELS: f32 = 128.0;
 
 fn sq(x: f32) -> f32 { return x * x; }
+
+// Clear tropical (Jerlov I) sea optics, per metre: diffuse attenuation Kd
+// (downwelling to the bed), beam attenuation c (up the view path) and the
+// deep-water remote-sensing reflectance (sr^-1, folded with 1/pi).
+const SEA_KD = vec3f(0.21, 0.064, 0.030);
+const SEA_C = vec3f(0.24, 0.080, 0.048);
+const SEA_RRS = vec3f(0.0007, 0.0065, 0.0185);
+fn floor_depth_px(vd: f32) -> f32 { return min(vd, 12.0); }
 
 fn sea_still_depth(xz: vec2f) -> f32 {
     return max(-terrain_h(xz), 0.0);
@@ -79,6 +95,108 @@ fn ocean_disp(xz: vec2f, cell: f32) -> vec4f {
     let d1 = textureSampleLevel(t_ocean_disp, s_ocean, xz / OCEAN_TILE.y, 1, l.y);
     let d2 = textureSampleLevel(t_ocean_disp, s_ocean, xz / OCEAN_TILE.z, 2, l.z);
     return d0 + d1 * 0.85 * (1.0 - smoothstep(4.0, 6.0, l.y)) + d2 * 0.55 * (1.0 - smoothstep(3.0, 5.0, l.z));
+}
+
+// ---- the surf beach's breaking set: foreplay_gameplay::SurfSet::sample, line
+// for line, from the tables ocean.rs uploads. Gameplay (boards, swimmers)
+// rides exactly these crests (ocean::SeaSurface on the CPU).
+fn set_tab(use_phase: bool, s: f32) -> f32 {
+    let n = ocean.set3.y;
+    let f = clamp(s / ocean.set3.x, 0.0, n - 1.0);
+    let fi = min(floor(f), n - 2.0);
+    let i = u32(fi);
+    let j = i + 1u;
+    let a = select(ocean.set_hshoal[i / 4u][i % 4u], ocean.set_phase[i / 4u][i % 4u], use_phase);
+    let b = select(ocean.set_hshoal[j / 4u][j % 4u], ocean.set_phase[j / 4u][j % 4u], use_phase);
+    return mix(a, b, f - fi);
+}
+fn set_wavenumber(omega: f32, depth: f32) -> f32 {
+    let d = max(depth, 0.05);
+    var k = max(omega * omega / 9.81, omega / sqrt(9.81 * d));
+    for (var it = 0; it < 8; it++) {
+        let th = tanh(k * d);
+        let f = 9.81 * k * th - omega * omega;
+        let df = 9.81 * th + 9.81 * k * d * (1.0 - th * th);
+        k = max(k - f / df, 1e-4);
+    }
+    return k;
+}
+fn set_local(xz: vec2f) -> vec2f {
+    let p = xz - ocean.set0.xy;
+    let d = ocean.set0.zw;
+    return vec2f(dot(p, d), dot(p, vec2f(-d.y, d.x)));
+}
+// lateral x offshore fade of the set (the procedural rollers give way to it)
+fn set_weight(xz: vec2f) -> f32 {
+    let sl = set_local(xz);
+    let he = ocean.set2.z;
+    let fs = ocean.set2.w;
+    if (sl.x < -5.0 || sl.x > fs || abs(sl.y) > he) { return 0.0; }
+    let lat = 1.0 - smoothstep(he * 0.6, he, abs(sl.y));
+    return (1.0 - smoothstep(fs * 0.7, fs, sl.x)) * lat;
+}
+struct SetSample {
+    height: f32,
+    grad: vec2f,
+    breaking: f32,
+    // phase in (-pi, pi]: 0 crest, < 0 front face; inside: 0 unbroken .. 1 broken bore
+    phi: f32,
+    inside: f32,
+    h: f32,
+    // which wave of the train (integer), and set coordinates (offshore, along)
+    id: f32,
+    sl: vec2f,
+}
+fn surf_set(xz: vec2f, t: f32, depth: f32) -> SetSample {
+    var o = SetSample(0.0, vec2f(0.0), 0.0, 0.0, 0.0, 0.0, 0.0, vec2f(0.0));
+    let sl = set_local(xz);
+    let s = sl.x;
+    let l = sl.y;
+    let he = ocean.set2.z;
+    let fs = ocean.set2.w;
+    if (depth <= 0.02 || s < -5.0 || s > fs || abs(l) > he) { return o; }
+    let omega = ocean.set1.x;
+    let lat = 1.0 - smoothstep(he * 0.6, he, abs(l));
+    let fade = (1.0 - smoothstep(fs * 0.7, fs, s)) * lat;
+    let d = max(depth, 0.05);
+    let sc = max(s, 0.0);
+    let k = set_wavenumber(omega, d);
+    let theta = set_tab(true, sc) + omega * t;
+    let x = theta + PI;
+    let phi = x - 6.2831853 * floor(x / 6.2831853) - PI;
+    let h_shoal = set_tab(false, sc);
+    let bl = max(ocean.set2.x - abs(l - ocean.set1.w) * ocean.set2.y, 8.0);
+    let inside = smoothstep(bl + 6.0, bl - 6.0, s);
+    let h_lim = ocean.set1.z * d;
+    let h_unbroken = min(h_shoal, h_lim * 1.05);
+    let h_bore = min(0.55 * d, h_shoal);
+    let h = mix(h_unbroken, h_bore, inside) * fade;
+    let ratio = min(h_shoal / d, 1.2);
+    let st = clamp(smoothstep(0.25, 0.75, ratio) * 0.7 + (1.0 - smoothstep(0.0, 25.0, abs(s - bl))) * 0.3, 0.0, 1.0);
+    let skew = 0.62 * st;
+    let pk = 1.0 + 1.2 * st;
+    let wf = PI * (1.0 - skew);
+    let wb = PI * (1.0 + skew);
+    var u: f32;
+    var du: f32;
+    if (phi < 0.0) { u = -phi / wf; du = -1.0 / wf; } else { u = phi / wb; du = 1.0 / wb; }
+    u = min(u, 1.0);
+    let base = 0.5 * (1.0 + cos(PI * u));
+    let dbase = -0.5 * PI * sin(PI * u) * du;
+    let f = pow(max(base, 0.0), pk);
+    let df = pk * pow(max(base, 1e-5), pk - 1.0) * dbase;
+    let mean = mix(0.5, 0.33, (pk - 1.0) / 1.2);
+    o.height = h * (f - mean);
+    o.grad = ocean.set0.zw * (h * df * k);
+    let near_break = smoothstep(bl + 10.0, bl - 2.0, s);
+    let crest = exp(-sq(phi + 0.35) / 0.5);
+    o.breaking = clamp(near_break * crest * smoothstep(0.4, 0.9, max(ratio, inside)), 0.0, 1.0) * fade;
+    o.phi = phi;
+    o.inside = inside * fade;
+    o.h = h;
+    o.id = floor(x / 6.2831853);
+    o.sl = sl;
+    return o;
 }
 
 // Hyper shoaling_roller_eval (hyper_land.wgsl): asymmetric cnoidal rollers
@@ -165,11 +283,17 @@ fn vs_water(i: WIn) -> WOut {
         h *= min(1.0, 2.2 / max(length(h), 1e-4));
         p = vec3f(p.x + h.x, d.y, p.z + h.y);
         // shoaling rollers lift the water only where it is deep enough
-        let sw = surf_weight(i.pos.xz) * (1.0 - smoothstep(160.0, 320.0, range));
+        // (ocean::SeaSurface mirrors all of this on the CPU for gameplay)
+        let setw = set_weight(i.pos.xz);
+        let sw = surf_weight(i.pos.xz) * (1.0 - setw) * (1.0 - smoothstep(160.0, 320.0, range));
         if (sw > 0.01 && depth > 0.12 && depth < 6.5) {
             let r = shoaling_roller(i.pos.xz, smooth_depth(i.pos.xz), t, ocean.cfg.y, surf_gain(i.pos.xz));
             let lift_env = smoothstep(0.7, 1.6, depth) * sw;
             p += vec3f(r.disp.x * 0.5, r.disp.y, r.disp.z * 0.5) * lift_env;
+        }
+        // the surf beach's breaking set (the waves the board rides)
+        if (setw > 0.0) {
+            p.y += surf_set(i.pos.xz, t, depth).height;
         }
         // a camera hovering just above the sea is never swallowed by a crest
         if (g.cam_pos.y > 0.0) {
@@ -274,7 +398,11 @@ fn ssr_lite(p: vec3f, r: vec3f, n: vec3f, screen_uv: vec2f, range: f32) -> vec4f
     // the scene copy holds no water: only accept hits on things above the sea
     let hp = world_from_screen(suv, max(sd, 1e-7));
     let hit = select(0.0, 1.0, sd > 0.0) * smoothstep(-0.3, 0.4, hp.y) * smoothstep(0.0, 2.0, linear_depth(sd) - 0.5);
-    let w = ex * ey * above * fade * hit * 0.8;
+    // the scene there must actually lie near the reflected ray's end (one-tap
+    // SSR otherwise picks up whatever is on screen there, e.g. beach sand)
+    let ray_d = c.w;
+    let hit_ok = 1.0 - smoothstep(0.3, 0.6, abs(linear_depth(max(sd, 1e-7)) - ray_d) / max(ray_d, 1.0));
+    let w = ex * ey * above * fade * hit * hit_ok * 0.8;
     return vec4f(textureSampleLevel(t_scene, s_clamp, suv, 0.0).rgb, w);
 }
 
@@ -348,7 +476,13 @@ fn shade_sea(i: WOut, gx: vec2f, gy: vec2f, from_below: bool) -> vec4f {
     var shore_dir = vec2f(0.0, 1.0);
     var swash_slope = vec2f(0.0);
     var roller = Roller(vec3f(0.0), vec2f(0.0), 0.0, 0.0);
-    let roller_band = still_depth > 0.12 && still_depth < 6.5 && dist < 320.0;
+    // the surf beach's breaking set (shared with gameplay); rollers give way to it
+    let setw = set_weight(xz);
+    var sset = SetSample(0.0, vec2f(0.0), 0.0, 0.0, 0.0, 0.0, 0.0, vec2f(0.0));
+    if (setw > 0.0 && dist < 1500.0) {
+        sset = surf_set(xz, t, still_depth);
+    }
+    let roller_band = still_depth > 0.12 && still_depth < 6.5 && dist < 320.0 && setw < 0.99;
     if (shore > 0.001 || roller_band) {
         let dg = depth_grad(xz, 0.7);
         shore_dir = dg * inverseSqrt(max(dot(dg, dg), 1e-4));
@@ -360,7 +494,7 @@ fn shade_sea(i: WOut, gx: vec2f, gy: vec2f, from_below: bool) -> vec4f {
         }
         if (roller_band) {
             roller = shoaling_roller(xz, smooth_depth(xz), t, wind, surf_gain(xz));
-            let fade = (1.0 - smoothstep(160.0, 320.0, dist)) * sw;
+            let fade = (1.0 - smoothstep(160.0, 320.0, dist)) * sw * (1.0 - setw);
             roller.slope *= fade;
             roller.crest *= fade;
             roller.curl *= fade;
@@ -408,7 +542,7 @@ fn shade_sea(i: WOut, gx: vec2f, gy: vec2f, from_below: bool) -> vec4f {
 
     // roller slopes are analytic and unfiltered: keep them to where they resolve
     let roller_n = roller.slope * 0.45 * (1.0 - smoothstep(0.25, 1.6, footprint));
-    let gradient = ifft_slope + roller_n + swash_slope + shallow_cap + rip + contact_grad;
+    let gradient = ifft_slope + roller_n + sset.grad + swash_slope + shallow_cap + rip + contact_grad;
     let n_raw = normalize(vec3f(-gradient.x, 1.0, -gradient.y));
     var n = normalize(vec3f(n_raw.x, max(n_raw.y, 0.35), n_raw.z));
 
@@ -436,15 +570,33 @@ fn shade_sea(i: WOut, gx: vec2f, gy: vec2f, from_below: bool) -> vec4f {
     }
     if (rd <= 0.0) { floor_lin = surf_z + 400.0; }
     let thick = clamp((floor_lin - surf_z) * dist / max(surf_z, 1e-3), 0.0, 400.0);
-    let refr = vec3f(
+    // refraction blurs with the water path (forward scattering): a 5-tap
+    // disc whose radius grows with the optical path behind the surface
+    let blur = min(thick * 0.0016 + floor_depth_px(vdepth) * 0.0008, 0.012) * dist_fade;
+    let c0 = clamp(ruv, vec2f(0.002), vec2f(0.998));
+    var refr = vec3f(
         textureSampleLevel(t_scene, s_clamp, clamp(ruv - dsp, vec2f(0.002), vec2f(0.998)), 0.0).r,
-        textureSampleLevel(t_scene, s_clamp, ruv, 0.0).g,
+        textureSampleLevel(t_scene, s_clamp, c0, 0.0).g,
         textureSampleLevel(t_scene, s_clamp, clamp(ruv + dsp, vec2f(0.002), vec2f(0.998)), 0.0).b
     );
+    if (blur > 0.0008) {
+        let asp = vec2f(g.screen.y * g.screen.z, 1.0);
+        var acc = refr * 2.0;
+        for (var k = 0; k < 4; k++) {
+            let a = f32(k) * 1.5708 + 0.785 + hash12(i.pos.xy) * 1.2;
+            let o = vec2f(cos(a), sin(a)) * asp * blur;
+            acc += textureSampleLevel(t_scene, s_clamp, clamp(c0 + o, vec2f(0.002), vec2f(0.998)), 0.0).rgb;
+        }
+        refr = acc / 6.0;
+    }
+    // Jerlov type-I tropical water, Lee/Maritorena shallow-water model:
+    // bottom radiance attenuated by Kd down and c up the view path, plus the
+    // deep-water reflectance filling in what the column hides.
     let floor_depth = min(vdepth, thick * max(v.y, 0.05) + 0.5);
-    let T = exp(-SEA_SIGMA * (thick + floor_depth * 0.85));
-    let sun_in = sun_radiance() * max(sun_dir().y, 0.1);
-    let inscatter = SEA_SCATTER * (sun_in * 0.09 + vec3f(0.30, 0.42, 0.55) * 0.55) * (1.0 - exp(-SEA_SIGMA * thick * 0.9 - 0.02));
+    let T = exp(-SEA_C * thick - SEA_KD * floor_depth);
+    let sun_e = sun_radiance() * max(sun_dir().y, 0.0) * 0.98 + vec3f(0.55, 0.70, 0.95);
+    let deep_rad = SEA_RRS * sun_e * (0.8 + 0.2 * (1.0 - v.y));
+    let inscatter = deep_rad * (1.0 - T);
     let under = refr * T + inscatter;
 
     // ---- backlit emerald SSS through crests and curling roller lips
@@ -457,13 +609,16 @@ fn shade_sea(i: WOut, gx: vec2f, gy: vec2f, from_below: bool) -> vec4f {
     let side_on = sq(1.0 - abs(v.y));
     let crest_h = clamp((p.y - 0.25) * 1.2 + crest_jac * 0.58, 0.0, 1.2) * shoal_px * side_on;
     let sun_up = max(sun_dir().y + 0.18, 0.05);
-    let sss_col = mix(vec3f(0.015, 0.48, 0.44), vec3f(0.08, 0.78, 0.68), smoothstep(0.0, 3.0, contact_depth)) * key;
+    // light through a thin crest: the sun filtered by ~1-2 m of water (teal-green)
+    let sss_col = mix(vec3f(0.03, 0.40, 0.36), vec3f(0.06, 0.52, 0.50), smoothstep(0.0, 3.0, contact_depth)) * key;
     let sss_mask = crest_h * (0.28 + 0.72 * back_sun) * (1.0 - F * 0.62) * sun_up;
-    let lip_glow = clamp(roller.crest * 0.96 + roller.curl * 0.80, 0.0, 1.42) * (0.34 + 0.66 * back_sun) * (1.0 - F * 0.44) * sun_up;
-    let emerald = mix(vec3f(0.012, 0.72, 0.62), vec3f(0.16, 0.95, 0.76), clamp(roller.curl * 1.2, 0.0, 1.0)) * key;
+    // the set's steepening face before and while it breaks
+    let set_face = (1.0 - sset.inside) * smoothstep(-1.7, -0.5, sset.phi) * (1.0 - smoothstep(-0.25, 0.25, sset.phi)) * smoothstep(0.5, 1.4, sset.h);
+    let lip_glow = clamp(roller.crest * 0.96 + roller.curl * 0.80 + set_face * 0.9 + sset.breaking * 0.6, 0.0, 1.42) * (0.34 + 0.66 * back_sun) * (1.0 - F * 0.44) * sun_up;
+    let emerald = mix(vec3f(0.03, 0.50, 0.42), vec3f(0.14, 0.66, 0.52), clamp(roller.curl * 1.2 + sset.breaking, 0.0, 1.0)) * key;
     let ridge_sss = ridge_crest * (0.45 + 0.55 * back_sun) * (1.0 - F * 0.52) * sun_up;
     let ridge_col = mix(vec3f(0.08, 0.62, 0.48), vec3f(0.24, 0.74, 0.48), 1.0 - smoothstep(0.06, 0.55, vdepth)) * key;
-    let sss = sss_col * sss_mask * 0.30 + emerald * lip_glow * 0.55 + ridge_col * ridge_sss * 0.45;
+    let sss = (sss_col * sss_mask * 0.30 + emerald * lip_glow * 0.55 + ridge_col * ridge_sss * 0.35) * 0.7;
 
     // ---- reflection: sky + SSR-lite, dual-lobe GGX sun glitter
     let r = reflect(d, n);
@@ -474,7 +629,9 @@ fn shade_sea(i: WOut, gx: vec2f, gy: vec2f, from_below: bool) -> vec4f {
     let ndoth = max(dot(n, hv), 0.0);
     let ndotl = max(dot(n, sun_dir()), 0.0);
     // slope variance lost to filtering widens the lobe (Toksvig-style)
-    let lost = (1.0 - lod2) * 0.025 + (1.0 - lod1) * 0.035 + (1.0 - lod0) * 0.05;
+    // (far away the unresolved slopes widen it into a glitter path, never
+    // smooth crescent highlights on the long swell)
+    let lost = (1.0 - lod2) * 0.05 + (1.0 - lod1) * 0.07 + (1.0 - lod0) * 0.09 + smoothstep(0.05, 0.6, footprint) * 0.06;
     let rough_sparkle = 0.016 + lost + 0.02 * (1.0 - cap_vis);
     let rough_sheen = 0.14 + 0.07 * wind;
     let f_spec = 0.02 + 0.98 * pow(1.0 - max(dot(hv, v), 0.0), 5.0);
@@ -532,14 +689,23 @@ fn shade_sea(i: WOut, gx: vec2f, gy: vec2f, from_below: bool) -> vec4f {
     let sdep = select(still_depth, smooth_depth(xz), still_depth < 5.0 && dist < 400.0);
     let zone = smoothstep(4.5, 1.2, sdep) * smoothstep(0.2, 0.8, vdepth);
     let bands = smoothstep(0.80, 0.98, sin(sqrt(max(sdep, 0.12)) * 3.25 + sdep * 0.32 - t * 1.48 + warp_phase * 1.4 + 2.2));
-    let spent = zone * bands * sw * mix(0.7, lace, mid) * mix(1.0, patchy, 0.5) * 0.7;
-    let frothy = clamp(shore_foam + contact_foam + roller_foam * 0.92 + crest_foam * 0.78 + spent, 0.0, 1.0);
+    let spent = zone * bands * sw * (1.0 - setw) * mix(0.7, lace, mid) * mix(1.0, patchy, 0.5) * 0.7;
+    // the set: whitewater on the breaking crest, a churning bore front after
+    // the break and lace streaks decaying behind it
+    let bore_front = sset.inside * exp(-sq((sset.phi + 0.15) / 0.32)) * smoothstep(0.15, 0.5, sset.h);
+    let bore_trail = sset.inside * select(0.0, exp(-sset.phi * 1.7), sset.phi > -0.15) * smoothstep(0.15, 0.5, sset.h);
+    // each wave breaks in sections (peaks and shoulders) and its bore leaves
+    // cross-shore streaks: breakups that stay resolved far away
+    let section = smoothstep(0.18, 0.82, vnoise(vec2f(sset.sl.y * 0.045, sset.id * 1.73)) * 0.7 + vnoise(vec2f(sset.sl.y * 0.16, sset.id * 2.9 + 4.0)) * 0.3);
+    let streaks = smoothstep(0.3, 0.85, vnoise(vec2f(sset.sl.y * 0.55, sset.sl.x * 0.07 - t * 0.05)) * 0.65 + vnoise(vec2f(sset.sl.y * 1.6, sset.sl.x * 0.2)) * 0.35);
+    let set_foam = mix(0.3, 1.0, section) * clamp(smoothstep(0.12, 0.55, sset.breaking) * mix(0.75, lace, mid * 0.7) + bore_front * mix(0.7, lace * 1.2, mid * 0.6) + bore_trail * mix(0.3 * streaks, lace * 0.9, mid) * patchy, 0.0, 1.0);
+    let frothy = clamp(shore_foam + contact_foam + roller_foam * 0.92 + crest_foam * 0.78 + spent + set_foam, 0.0, 1.0);
     let foam_d = smoothstep(0.26, 0.80, frothy);
     let foam_tint = mix(vec3f(0.70, 0.92, 0.91), vec3f(0.96, 0.99, 0.995), foam_d) * (0.90 + 0.12 * bubble);
     let foam_col = foam_tint * (sun_radiance() * 0.11 * sun_sh * max(n.y, 0.5) + vec3f(0.55, 0.62, 0.72));
     col = mix(col, foam_col, frothy);
     // plunge mist off the active breakers
-    let mist = clamp(roller.curl * 0.65, 0.0, 1.0) * patchy * (1.0 - smoothstep(35.0, 130.0, dist));
+    let mist = clamp(roller.curl * 0.65 + sset.breaking * 0.5, 0.0, 1.0) * patchy * (1.0 - smoothstep(35.0, 130.0, dist));
     col = mix(col, vec3f(0.88, 0.96, 0.97) * (key * 0.6 + vec3f(0.5)), mist * 0.15);
     // feathered waterline: melt onto wet sand and pilings (no hard seam)
     let edge = clamp(max(smoothstep(0.0, 0.12, contact_depth), max(shore_foam, contact_foam) * 0.85 * smoothstep(0.0, 0.025, contact_depth)), 0.0, 1.0);

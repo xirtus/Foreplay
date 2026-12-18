@@ -7,9 +7,8 @@
 //! - **Falling ledge catch** (Hyper `motion/catch.json`: reach 0.75, lift 0.5,
 //!   half-height 0.86): hold jump while descending next to a ledge whose top
 //!   the hands can reach, and the hero catches it and mantles up.
-//! - **Ledge hang** (Jem/Tekkaman three.js game, `abilities/ledge.js`): a
-//!   high edge is caught at full arm's length; shimmy along it, jump or push
-//!   in to pull up, crouch or pull away to drop. Low edges mantle in one move.
+//!   A high edge goes into the shared ledge hang (`ground.rs::begin_hang`:
+//!   shimmy, pull up, leap off, drop); low edges mantle in one move.
 //! - **Landing roll** (Voyager `FpParkourController::resolve_landing`,
 //!   foreplay-fps/src/fp_parkour.rs: 8.5 m/s threshold, 0.28 s crouch buffer,
 //!   0.48 s roll): tap crouch just before a big impact to roll it off with no
@@ -40,12 +39,8 @@ const CATCH_REACH: f32 = 0.75;
 const CATCH_LIFT: f32 = 0.5;
 const CATCH_HALF: f32 = 0.86;
 
-/// Ledge hang (Jem/Tekkaman `ledge.js`): edges higher than this above the
-/// feet are hung from; hands-to-feet drop while hanging; shimmy speed.
+/// Edges higher than this above the feet are hung from instead of mantled.
 const HANG_MIN: f32 = 1.45;
-const HANG_DROP: f32 = 2.05;
-const HANG_SHIMMY: f32 = 1.2;
-const HANG_STAMINA: f32 = 0.03;
 
 /// Voyager landing roll.
 pub(crate) const ROLL_IMPACT: f32 = 8.5;
@@ -91,7 +86,7 @@ impl Avatar {
                 let to = Vec3::new(self.pos.x + dir.x * (r + 0.6), top, self.pos.z + dir.y * (r + 0.6));
                 self.turn_towards(dir, 100.0, 1.0);
                 let hs = xz(self.vel).length();
-                self.start_mantle(to, 0.32, hs.max(2.5));
+                self.start_mantle(world, to, 0.32, hs.max(2.5));
                 self.emit(AvatarEvent::Vaulted);
                 return true;
             }
@@ -181,79 +176,24 @@ impl Avatar {
             self.turn_towards(dir, 100.0, 1.0);
             self.emit(AvatarEvent::LedgeCatch);
             if top - self.pos.y > HANG_MIN && inp.mv.dot(dir) <= 0.5 {
-                // high edge and not pushing in: hang from it
-                self.wall_n = -dir;
-                self.hang_top = top;
-                self.vel = Vec3::ZERO;
-                self.pos.y = top - HANG_DROP;
-                self.grounded = false;
-                self.set_mode(AvatarMode::Hang);
+                // high edge and not pushing in: hang from it (shared ledge hang),
+                // body pulled in against the face first
+                let chest = top - 0.6;
+                let mut d = tu.radius;
+                while d < CATCH_REACH + tu.radius && !Self::solid_at(world, Vec3::new(self.pos.x + dir.x * d, chest, self.pos.z + dir.y * d)) {
+                    d += 0.02;
+                }
+                let pull = (d - tu.radius - 0.12).max(0.0);
+                self.pos.x += dir.x * pull;
+                self.pos.z += dir.y * pull;
+                self.begin_hang(top, -dir);
                 return true;
             }
             let dur = 0.35 + 0.18 * (top - self.pos.y);
-            self.start_mantle(to, dur, 1.5);
+            self.start_mantle(world, to, dur, 1.5);
             return true;
         }
         false
-    }
-
-    /// The ledge top in front of the hands at the current spot, if it is still
-    /// there and level with the one we hang from.
-    fn hang_edge(&self, world: &dyn WorldQuery) -> Option<f32> {
-        let into = -self.wall_n;
-        let p = xz(self.pos) + into * (self.tuning.radius + 0.35);
-        let top = world.ground_below(Vec3::new(p.x, self.hang_top + 0.35, p.y));
-        let solid = Self::solid_at(world, Vec3::new(p.x, top - 0.15, p.y));
-        ((top - self.hang_top).abs() < 0.3 && solid).then_some(top)
-    }
-
-    /// One tick hanging from a ledge.
-    pub(crate) fn step_hang(&mut self, inp: &AvatarInput, pr: Pressed, world: &dyn WorldQuery, dt: f32) {
-        let into = -self.wall_n;
-        let tangent = Vec2::new(-into.y, into.x);
-        let push_in = inp.mv.dot(into);
-        if pr.crouch || push_in < -0.6 || self.stamina <= 0.0 {
-            self.vel = Vec3::new(self.wall_n.x, 0.0, self.wall_n.y) * 0.8;
-            self.air_jumps = 0;
-            self.set_mode(AvatarMode::Air);
-            return;
-        }
-        if pr.jump || (push_in > 0.6 && self.mode_time > 0.25) {
-            let p = xz(self.pos) + into * (self.tuning.radius + 0.55);
-            let to = Vec3::new(p.x, self.hang_top, p.y);
-            if !world.blocked(to + Vec3::Y * 0.1, self.tuning.radius * 0.8) {
-                self.start_mantle(to, 0.55, 1.5);
-                self.emit(AvatarEvent::LedgeMantle);
-                // the on-foot step runs the mantle (and the climb pose fits it)
-                self.set_mode(AvatarMode::Climb);
-                return;
-            }
-        }
-        self.stamina = (self.stamina - HANG_STAMINA * dt).max(0.0);
-        let side = inp.mv.dot(tangent);
-        self.vel = Vec3::ZERO;
-        if side.abs() > 0.2 {
-            let before = self.pos;
-            let step = tangent * side.signum() * HANG_SHIMMY * dt;
-            let _ = self.move_xz(world, step, 0.0);
-            match self.hang_edge(world) {
-                Some(top) => {
-                    self.hang_top = top;
-                    let d = (self.pos - before) / dt.max(1e-4);
-                    self.vel = Vec3::new(d.x, 0.0, d.z);
-                }
-                None => self.pos = before,
-            }
-        }
-        if self.hang_edge(world).is_none() {
-            self.set_mode(AvatarMode::Air);
-            return;
-        }
-        self.pos.y = self.hang_top - HANG_DROP;
-        self.yaw = into.x.atan2(into.y);
-        let push = world.push_out(self.pos + Vec3::Y * 0.9, self.tuning.radius);
-        self.pos.x += push.x;
-        self.pos.z += push.y;
     }
 
     /// Voyager: attach to a wall beside you at running speed.

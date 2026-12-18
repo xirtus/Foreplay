@@ -287,13 +287,16 @@ pub struct Ctx<'a> {
     /// Seconds since landing (for the landing dip), large if not landing.
     pub since_land: f32,
     pub land_impact: f32,
+    /// Standing idle of this character.
+    pub idle: super::idle::IdleStyle,
 }
 
 impl Ctx<'_> {
     /// Ground height (character space y) under a character-space xz point.
     pub fn ground_local(&self, p: Vec3) -> f32 {
         let w = self.model.transform_point3(Vec3::new(p.x, 0.0, p.z));
-        self.world.height(w.x, w.z) - self.a.pos.y
+        // the walkable floor reachable from the feet (decks, stairs, road tops)
+        self.world.ground_below(Vec3::new(w.x, self.a.pos.y + 0.5, w.z)) - self.a.pos.y
     }
 }
 
@@ -390,7 +393,13 @@ pub fn locomotion(c: &Ctx, crouch: f32) -> Pose {
         let (tgt, pitch, _gy) = targets[k];
         place_foot(sk, &mut pose, *l, tgt, pitch, 0.0);
     }
-    breathe(&mut pose, t, 1.0 - 0.7 * move_w);
+    breathe(&mut pose, t, 0.3 * move_w);
+    // standing still: the character's own idle (breathing, weight shift,
+    // glances, fidgets), blended out as the gait comes in
+    if crouch <= 0.0 && move_w < 1.0 {
+        let idle = super::idle::idle_pose(c);
+        return if move_w <= 0.0 { idle } else { idle.blend(&pose, smooth(move_w)) };
+    }
     pose
 }
 
@@ -967,21 +976,48 @@ pub fn upper_layer(c: &Ctx, base: &mut Pose) {
     }
 }
 
-/// Talk gestures + jaw.
+/// Talk gestures + jaw: phrases of open-palm gestures with beats on the
+/// stressed syllables, alternating hands, head nods and a little chest turn.
 pub fn talk_layer(c: &Ctx, pose: &mut Pose) {
     if c.talk <= 0.0 {
         return;
     }
     let t = c.t;
+    let k = c.talk;
     let syll = ((t * 11.0).sin() * 0.5 + 0.5) * ((t * 3.7).sin() * 0.5 + 0.5);
-    pose.rot[JAW] = rx(0.16 * syll * c.talk);
-    let g = ((t * 1.3).sin() * 0.5 + 0.5) * c.talk;
-    // emphatic hand and head
-    let r = RIGHT;
-    let base_e = 1.1 * g;
-    pose.rot[r.farm] = Quat::from_axis_angle(r.side * palm_dir(r.side), 0.3 + base_e) ;
-    pose.rot[r.uarm] = rx(-0.35 * g) * pose.rot[r.uarm];
-    pose.rot[HEAD] = rx(0.05 * (t * 2.1).sin() * c.talk) * ry(0.08 * (t * 0.9).sin() * c.talk) * pose.rot[HEAD];
+    pose.rot[JAW] = rx(0.16 * syll * k);
+    // a gesture phrase every ~2.4 s: which hands and how big
+    let slot = 2.4;
+    let n = (t / slot).floor();
+    let u = t / slot - n;
+    let h = |x: f32| super::idle::hash(n * 1.7 + x);
+    let env = smooth(u / 0.25) * smooth((1.0 - u) / 0.3);
+    let size = 0.5 + 0.5 * h(1.0);
+    let both = h(2.0) < 0.35;
+    let lead_right = h(3.0) < 0.6;
+    let beat = (t * 5.2).sin().max(0.0).powi(3);
+    for l in [LEFT, RIGHT] {
+        let lead = (l.side < 0.0) == lead_right;
+        let g = if lead || both { env * size * k } else { env * 0.25 * k };
+        if g <= 1e-3 {
+            continue;
+        }
+        // forearm up, palm turning up and out, beats on the wrist
+        let elbow = 0.35 + 1.05 * g + 0.12 * beat * g;
+        let swing = 0.12 + 0.45 * g;
+        let abd = 0.12 + 0.18 * g;
+        let mut p = *pose;
+        set_arm(&mut p, l, swing, abd, -0.55 * g, elbow);
+        set_wrist(&mut p, l, -0.25 * g + 0.15 * beat * g, 0.15 * g);
+        set_fingers(&mut p, l, 0.18, 0.15);
+        let w = smooth(g / 0.35);
+        for j in [l.uarm, l.farm, l.hand, l.f1, l.f2, l.thumb] {
+            pose.rot[j] = slerp_short(pose.rot[j], p.rot[j], w);
+        }
+    }
+    let turn = if lead_right { -0.06 } else { 0.06 } * env * k;
+    pose.rot[CHEST] = ry(turn) * pose.rot[CHEST];
+    pose.rot[HEAD] = rx(0.06 * (t * 2.1).sin() * k + 0.04 * beat * k) * ry(0.08 * (t * 0.9).sin() * k - turn) * pose.rot[HEAD];
 }
 
 /// Head (and neck) turn towards a world point.
@@ -1021,7 +1057,7 @@ pub fn mode_pose(c: &Ctx, mode: AvatarMode) -> Pose {
         AvatarMode::Crouch => locomotion(c, 1.0),
         AvatarMode::Slide => slide(c),
         AvatarMode::Air | AvatarMode::Jetpack => air(c),
-        AvatarMode::Climb | AvatarMode::Hang => climb(c),
+        AvatarMode::Climb => climb(c),
         AvatarMode::Wingsuit => wingsuit(c),
         AvatarMode::Parachute => parachute(c),
         AvatarMode::Swim => swim(c),
@@ -1073,6 +1109,8 @@ pub struct Animator {
     pub steer: f32,
     pub talk: f32,
     pub look_at: Option<Vec3>,
+    /// Standing idle (stance, breathing, weight shift, glances, fidgets).
+    pub idle: super::idle::IdleStyle,
     started: bool,
 }
 
@@ -1097,6 +1135,7 @@ impl Animator {
             steer: 0.0,
             talk: 0.0,
             look_at: None,
+            idle: super::idle::IdleStyle::HERO,
             started: false,
         }
     }
@@ -1187,6 +1226,7 @@ impl Animator {
             look_at: self.look_at,
             since_land: self.since_land,
             land_impact: self.land_impact,
+            idle: self.idle,
         };
         let mut pose = mode_pose(&c, a.mode);
         if matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch) {
@@ -1209,6 +1249,15 @@ impl Animator {
 
     pub fn mode(&self) -> AvatarMode {
         self.mode
+    }
+
+    /// Landing dip 0..1 (knees absorbing a touchdown).
+    pub fn landing_dip(&self) -> f32 {
+        if self.since_land > 0.5 {
+            return 0.0;
+        }
+        let k = self.since_land / 0.5;
+        (k * PI).sin() * (1.0 - k) * 2.0 * self.land_impact
     }
 }
 

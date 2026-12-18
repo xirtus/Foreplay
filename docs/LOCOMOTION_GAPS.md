@@ -15,7 +15,7 @@ Status: **has** = was already in the rig, **added 12-18** = added in PR #5, **op
 | Slide | Hyper sliding.json: gate 3.8 m/s, 0.2 s boost, exit 2.0, cost 5, release only with headroom | had a 3.5 m/s instant burst; now Hyper gate, timed boost, stamina cost, headroom exit, added 12-18. Hyper's per-grade speed/brake curves: open (our slope gravity + friction stands in) |
 | Dodge roll | Hyper roll.json + `A_Mover_DodgeRoll`: 3.17 m in 0.8667 s, input > 0.1 else facing, steer 0.1 s, stops on obstruction, vault has priority | added 12-18 (X key, 3.17 m ± 0.25 test, stops at walls, vaults low ledges) |
 | Falling ledge catch | Hyper catch.json: reach 0.75, lift 0.5, half 0.86, hold jump while descending | added 12-18 |
-| Ledge hang + shimmy + pull-up / drop | Jem/Tekkaman `abilities/ledge.js` (Hyper catches straight into the ascent) | added 12-18 (edges > 1.45 m above the feet are hung from) |
+| Ledge hang + shimmy + pull-up / leap off / drop | island thread `ground.rs::begin_hang` / `step_hang` (+ `Avatar::traversal()` for hand IK); same move as Jem/Tekkaman `abilities/ledge.js` | has (one copy; the Hyper catch hands edges > 1.45 m above the feet to it) |
 | Vault / auto-vault | Hyper traversal, Expedition | has |
 | Wall climb, wall boost, ledge mantle | Fernbank `try_wall_climb_step`, `try_ledge_boost` | has |
 | Wall run + wall kick | Voyager `fp_parkour` (5.2 m/s, 1.45 s, gravity 0.28, kick 6.5 out / 7.2 up, 0.35 s same-wall cooldown) | added 12-18 |
@@ -24,7 +24,7 @@ Status: **has** = was already in the rig, **added 12-18** = added in PR #5, **op
 | Hard landing / crash | Expedition, Voyager stun | has (13 / 22 m/s) |
 | Swim, dive, breath, vertical up/down | Hyper swim 3.0 / 4.5 m/s, buoyancy 1.3 | has (jump up / crouch down) |
 | Jetpack | Hyper AC_Jetpack: 2.0 m/s vertical, 15 s thruster | has (thrust + hover model, our divergence); tank now 15 s at full thrust |
-| Ragdoll + get-up | Hyper ragdoll | partial: Wipeout tumble then crouch get-up; a real ragdoll is open |
+| Ragdoll + get-up | Hyper ragdoll | showcase combat has physical hit reactions, ragdoll and get-up (island thread); the avatar's own fall Wipeout is still a tumble |
 | Steed (horse) | Hyper | open |
 | Distance matching, orientation warping | Hyper animation | open (showcase animator has phase sync + foot IK only) |
 | Skate bail | Skate v2 | lives in the `skate` plugin; nothing extra needed on foot |
