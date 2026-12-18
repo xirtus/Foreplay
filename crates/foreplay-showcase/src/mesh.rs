@@ -11,6 +11,8 @@ use bevy_math::{Mat4, Quat, Vec2, Vec3};
 /// unless the material says otherwise.
 pub mod mat {
     /// Lime plaster / stucco walls (uv: u along wall, v up). colour = paint tint.
+    /// Optional weathering inputs: see `wall_paint` (aux = ground y +
+    /// 1000, colour alpha = eave y); without them only streaks and bleaching.
     pub const PLASTER: u32 = 1;
     /// Terracotta barrel tiles (uv: u along eave, v up the slope).
     pub const ROOF_TILE: u32 = 2;
@@ -51,6 +53,28 @@ pub mod mat {
     pub const COPPER: u32 = 20;
     /// Concrete (bunker, tunnel floor slabs, pier footings).
     pub const CONCRETE: u32 = 21;
+    /// Limestone ashlar wall (CC0 sandstone_blocks_04 scan, 1.8 m tile). Same
+    /// weathering inputs as PLASTER: aux = ground y + 1000, colour alpha = eave y.
+    pub const ASHLAR: u32 = 22;
+    /// Dressed limestone trims without joints (door / window surrounds, sills,
+    /// quoins, corbels, steps). Optional aux / alpha as for PLASTER.
+    pub const DRESSED_STONE: u32 = 23;
+    // 24 is the camera-local groundcover (scene.wgsl), not used by generators.
+    /// Louvred shutter / door leaf in painted wood (uv: u across, v up, metres).
+    pub const LOUVRE: u32 = 25;
+    /// Fired terracotta (pots, planters, chimney pots). colour = clay tone.
+    pub const TERRACOTTA: u32 = 26;
+    /// Wrought iron (balcony railings, brackets) painted, rusting. colour = paint.
+    pub const IRON: u32 = 27;
+}
+
+/// PLASTER / ASHLAR / DRESSED_STONE weathering inputs: ground level under the
+/// wall (rising damp, splash grime) and the eave level (drip streaks).
+pub fn wall_paint(p: Paint, ground_y: f32, eave_y: f32) -> Paint {
+    let mut q = p;
+    q.aux = ground_y + 1000.0;
+    q.color[3] = eave_y;
+    q
 }
 
 /// One GPU vertex. Keep in sync with the vertex layout in `render.rs`.

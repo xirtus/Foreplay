@@ -797,6 +797,164 @@ fn bricks(uv: vec2f, size: vec2f, offset: f32) -> vec4f {
     return vec4f(id, fract(q));
 }
 
+// ---------------------------------------------------------------- town walls
+// walltex.rs: 0 lime plaster, 1 rubble masonry, 2 brick (2 m tiles, row 0 at
+// the top of the wall). Same packing as the land layers.
+@group(0) @binding(15) var t_wall_alb: texture_2d_array<f32>;
+@group(0) @binding(16) var t_wall_dat: texture_2d_array<f32>;
+const WALL_TILE: f32 = 2.0;
+
+// Cotangent frame from screen derivatives (columns: dp/du, dp/dv, n).
+fn uv_frame(n: vec3f, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2f) -> mat3x3f {
+    let p2 = cross(gy, n);
+    let p1 = cross(n, gx);
+    let t = p2 * duvx.x + p1 * duvy.x;
+    let b = p2 * duvx.y + p1 * duvy.y;
+    let im = inverseSqrt(max(max(dot(t, t), dot(b, b)), 1e-12));
+    return mat3x3f(t * im, b * im, n);
+}
+
+fn frame_n(f: mat3x3f, d: vec4f, k: f32) -> vec3f {
+    let t = d.xy * 2.0 - 1.0;
+    return normalize(f[2] + (f[0] * t.x + f[1] * t.y) * k);
+}
+
+// uv in metres, v up the wall.
+fn wall_fetch(layer: i32, uv: vec2f, tile: f32, duvx: vec2f, duvy: vec2f) -> array<vec4f, 2> {
+    let q = vec2f(uv.x, -uv.y) / tile;
+    let dx = vec2f(duvx.x, -duvx.y) / tile;
+    let dy = vec2f(duvy.x, -duvy.y) / tile;
+    return array<vec4f, 2>(textureSampleGrad(t_wall_alb, s_repeat, q, layer, dx, dy), textureSampleGrad(t_wall_dat, s_repeat, q, layer, dx, dy));
+}
+
+// Height above the street (aux = ground y + 1000 when the generator knows it)
+// and depth below the eave (colour alpha = eave y).
+fn wall_heights(p: vec3f, aux: f32, ca: f32) -> vec3f {
+    if (aux > 500.0) {
+        let yg = aux - 1000.0;
+        let ye = select(p.y + 4.0, ca, ca > yg + 0.5);
+        return vec3f(p.y - yg, ye - p.y, hash12(vec2f(floor(yg * 7.31), floor(ye * 5.17))));
+    }
+    return vec3f(3.0, 3.0, hash12(floor(p.xz * 0.11)));
+}
+
+// Weathering shared by every masonry surface: rising damp with a salt tide
+// line, rain splash and moss at the foot, grime streaks dripping from the
+// eaves and sills, sun bleaching. Returns albedo and wetness.
+fn wall_weather(c_in: vec3f, p: vec3f, u: f32, hgt: f32, below: f32, seed: f32, porous: f32) -> vec4f {
+    var c = c_in;
+    // sun bleaching / patchy lime-wash renewals
+    let bl = fbm2(vec2f(u * 0.22, p.y * 0.18) + seed * 17.0, 3);
+    c = mix(c, vec3f(luminance(c)) * vec3f(1.04, 1.03, 1.0), smoothstep(0.45, 0.75, bl) * 0.3 * porous);
+    // rising damp: irregular band, darker and cooler, with a pale salt line on top
+    let dh = 0.45 + 0.75 * fbm2(vec2f(u * 0.7, seed * 9.0), 3) + 0.35 * seed;
+    let damp = (1.0 - smoothstep(dh - 0.3, dh + 0.04, hgt)) * porous;
+    c *= mix(vec3f(1.0), vec3f(0.60, 0.61, 0.58), damp);
+    let salt = exp(-pow((hgt - dh - 0.04) / 0.045, 2.0)) * porous * (0.5 + 0.5 * vnoise(vec2f(u * 6.0, seed)));
+    c = mix(c, vec3f(0.86, 0.85, 0.80), salt * 0.35);
+    // splash-back grime and algae right at the foot
+    let foot = 1.0 - smoothstep(0.02, 0.38 + 0.15 * vnoise(vec2f(u * 3.0, 1.0)), hgt);
+    c = mix(c, c * vec3f(0.46, 0.44, 0.38), foot * 0.75);
+    let moss = foot * smoothstep(0.45, 0.75, fbm2(vec2f(u * 2.5, p.y * 3.0) + seed * 5.0, 3));
+    c = mix(c, vec3f(0.10, 0.13, 0.05), moss * 0.55);
+    // streaks: from the eave down, and faint rain runs everywhere
+    let st = fbm2(vec2f(u * 5.0 + seed * 31.0, p.y * 0.28), 3);
+    let st2 = vnoise(vec2f(u * 17.0 + seed * 13.0, p.y * 0.6));
+    let eave = (1.0 - smoothstep(0.0, 1.2 + 2.2 * st, below)) * smoothstep(0.42, 0.7, st);
+    let runs = smoothstep(0.62, 0.85, st) * smoothstep(0.4, 0.8, st2) * 0.45;
+    c *= mix(vec3f(1.0), vec3f(0.56, 0.54, 0.50), clamp(eave * 0.85 + runs * porous, 0.0, 0.9));
+    return vec4f(c, damp + foot * 0.5);
+}
+
+// Weathered lime plaster with patches fallen off (rubble or brick behind).
+fn plaster_wall(p: vec3f, n: vec3f, uv: vec2f, base: vec3f, aux: f32, ca: f32, ao: f32, dist: f32, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2f) -> Surface {
+    var s: Surface;
+    let hw = wall_heights(p, aux, ca);
+    let hgt = hw.x;
+    let below = hw.y;
+    let seed = hw.z;
+    let fr = uv_frame(n, gx, gy, duvx, duvy);
+    let near = 1.0 - smoothstep(30.0, 90.0, dist);
+    let pl = wall_fetch(0, uv + seed * 7.3, WALL_TILE, duvx, duvy);
+    // paint: tint x plaster texture, with repaint blotches
+    let blot = fbm2(uv * vec2f(0.35, 0.5) + seed * 11.0, 3);
+    var c = base * (pl[0].rgb / 0.80) * (0.92 + 0.16 * blot);
+    // loss of plaster: more at the foot, under the eaves and on old houses
+    let decay = 0.06 + 0.16 * seed;
+    let bias = (1.0 - smoothstep(0.15, 1.7, hgt)) * 0.20 + (1.0 - smoothstep(0.0, 0.9, below)) * 0.07 + decay;
+    let lm = fbm2(uv * vec2f(0.62, 0.9) + seed * 23.0, 4) + (vnoise(uv * 7.0) - 0.5) * 0.07 + (vnoise(uv * 23.0) - 0.5) * 0.025;
+    let m = lm + bias - 0.86;
+    var nn = frame_n(fr, pl[1], 0.9 * near);
+    var a = ao * mix(1.0, pl[1].w, 0.7);
+    var rough = pl[1].z;
+    if (m > -0.03) {
+        let brick = fract(seed * 7.7) < 0.3;
+        let ml = select(1, 2, brick);
+        let ms = wall_fetch(ml, uv + vec2f(seed * 3.1, 0.0), WALL_TILE, duvx, duvy);
+        let loss = smoothstep(0.0, 0.012, m);
+        // finite-difference slope of the loss field for the broken plaster edge
+        let e = 0.03;
+        let mx = fbm2((uv + vec2f(e, 0.0)) * vec2f(0.62, 0.9) + seed * 23.0, 4) - lm;
+        let my = fbm2((uv + vec2f(0.0, e)) * vec2f(0.62, 0.9) + seed * 23.0, 4) - lm;
+        let rim = (1.0 - smoothstep(0.0, 0.03, abs(m - 0.006)));
+        let grad = (fr[0] * mx + fr[1] * my) / e;
+        let mc = ms[0].rgb * mix(vec3f(1.0), base / max(luminance(base), 0.05) * 0.85, 0.25);
+        c = mix(c, mc, loss);
+        // the plaster edge stands proud: its lip catches light, the recess is shaded
+        c = mix(c, c * 1.12 + 0.03, rim * (1.0 - loss) * 0.6);
+        let inner = smoothstep(0.0, 0.05, m);
+        a *= mix(1.0, mix(0.45, 1.0, inner) * mix(1.0, ms[1].w, 0.8), loss);
+        nn = normalize(mix(nn, frame_n(fr, ms[1], 1.2 * near), loss) - grad * rim * 0.06 * near);
+        rough = mix(rough, ms[1].z, loss);
+    }
+    let w = wall_weather(c, p, uv.x, hgt, below, seed, 1.0);
+    s.albedo = w.rgb;
+    s.n = nn;
+    s.rough = clamp(rough - w.a * 0.15, 0.3, 1.0);
+    s.metal = 0.0;
+    s.ao = a;
+    s.transl = 0.0;
+    s.emissive = vec3f(0.0);
+    s.spec = 0.7;
+    return s;
+}
+
+// Dressed limestone: ashlar walls (CC0 sandstone_blocks_04 scan, rock layer 1)
+// or plain dressed trims (aux2 < 0.5: no joints, chisel texture).
+fn dressed_stone(p: vec3f, n: vec3f, uv: vec2f, base: vec3f, aux: f32, ca: f32, ao: f32, dist: f32, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2f, ashlar: bool) -> Surface {
+    var s: Surface;
+    let hw = wall_heights(p, aux, ca);
+    let fr = uv_frame(n, gx, gy, duvx, duvy);
+    let near = 1.0 - smoothstep(30.0, 90.0, dist);
+    var c: vec3f;
+    var d: vec4f;
+    if (ashlar) {
+        let q = vec2f(uv.x, -uv.y) / 1.8 + hw.z * 3.7;
+        let dx = vec2f(duvx.x, -duvx.y) / 1.8;
+        let dy = vec2f(duvy.x, -duvy.y) / 1.8;
+        let al = textureSampleGrad(t_rock_alb, s_repeat, q, 1, dx, dy).rgb;
+        d = textureSampleGrad(t_rock_dat, s_repeat, q, 1, dx, dy);
+        let mean = vec3f(0.56, 0.43, 0.28);
+        let lr = luminance(al) / luminance(mean);
+        c = base * mix(vec3f(lr), al / mean, 0.3) * 0.95;
+    } else {
+        let t = wall_fetch(0, uv * 1.7 + hw.z * 5.0, WALL_TILE, duvx * 1.7, duvy * 1.7);
+        d = t[1];
+        let piece = hash12(floor(p.xz * 1.3) + floor(p.y * 2.1));
+        c = base * (t[0].rgb / 0.8) * (0.9 + 0.14 * piece) * (0.94 + 0.12 * fbm2(uv * 3.0, 3));
+    }
+    let w = wall_weather(c, p, uv.x, hw.x, hw.y, hw.z, 0.75);
+    s.albedo = w.rgb;
+    s.n = frame_n(fr, d, 1.0 * near);
+    s.rough = clamp(d.z - w.a * 0.15, 0.35, 1.0);
+    s.metal = 0.0;
+    s.ao = ao * mix(1.0, d.w, 0.8);
+    s.transl = 0.0;
+    s.emissive = vec3f(0.0);
+    s.spec = 0.7;
+    return s;
+}
+
 @fragment
 fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     let p = i.world;
@@ -817,17 +975,13 @@ fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     s.transl = 0.0;
     s.emissive = vec3f(0.0);
     s.spec = 1.0;
+    let duvx = dpdx(uv);
+    let duvy = dpdy(uv);
     let micro = vnoise(uv * 6.0);
     var out_a = 1.0;
     switch i.mat {
-        case 1u: { // plaster
-            let grain = fbm2(uv * 3.0 + p.xz * 0.1, 4);
-            let stain = smoothstep(0.55, 0.85, fbm2(vec2f(uv.x * 0.6, uv.y * 0.25) + p.xz * 0.05, 4));
-            s.albedo = base * (0.88 + 0.22 * grain) * (1.0 - 0.25 * stain);
-            // patches of exposed stone
-            let patch_m = smoothstep(0.72, 0.78, fbm2(uv * 0.8 + p.x * 0.3, 3));
-            s.albedo = mix(s.albedo, vec3f(0.42, 0.38, 0.32) * (0.8 + 0.4 * micro), patch_m * 0.8);
-            s.rough = 0.92;
+        case 1u: { // weathered lime plaster (walltex layers 0-2)
+            s = plaster_wall(p, n, uv, base, i.aux, i.color.a, i.ao, dist, gx, gy, duvx, duvy);
         }
         case 2u: { // roof tiles / shingles
             if (i.aux > 0.5) {
@@ -1129,6 +1283,42 @@ fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
             s.albedo = mix(copper, verd, smoothstep(0.3, 0.7, pat));
             s.metal = mix(1.0, 0.0, smoothstep(0.2, 0.6, pat));
             s.rough = mix(0.35, 0.75, pat);
+        }
+        case 22u: { // limestone ashlar wall
+            s = dressed_stone(p, n, uv, base, i.aux, i.color.a, i.ao, dist, gx, gy, duvx, duvy, true);
+        }
+        case 23u: { // dressed stone trims (surrounds, sills, quoins, corbels, steps)
+            s = dressed_stone(p, n, uv, base, i.aux, i.color.a, i.ao, dist, gx, gy, duvx, duvy, false);
+        }
+        case 25u: { // louvred shutter: angled slats in faded, chipped paint
+            let pitch = 0.062;
+            let f = fract(uv.y / pitch);
+            let fr = uv_frame(n, gx, gy, duvx, duvy);
+            let near = 1.0 - smoothstep(10.0, 40.0, dist);
+            // slat profile: lit top lip, face tilting down-out, dark gap beneath
+            let face = smoothstep(0.0, 0.18, f);
+            s.n = normalize(n - fr[1] * mix(0.9, 0.35, face) * near * 0.8);
+            let fade = smoothstep(0.35, 0.8, fbm2(uv * vec2f(1.5, 0.6) + base.rg * 9.0, 3));
+            var c = mix(base, vec3f(luminance(base)) * 1.25 + 0.05, fade * 0.45);
+            let chip = smoothstep(0.74, 0.8, fbm2(uv * vec2f(9.0, 4.0) + base.gb * 5.0, 3));
+            c = mix(c, vec3f(0.36, 0.29, 0.21), chip * 0.8);
+            s.albedo = c * mix(0.35, 1.0, face) * (0.92 + 0.12 * vnoise(vec2f(uv.x * 40.0, uv.y * 2.0)));
+            s.ao = i.ao * mix(0.45, 1.0, face);
+            s.rough = 0.62 + chip * 0.3;
+        }
+        case 26u: { // terracotta (pots, planters): fired clay, lime bloom, moss at the foot
+            let c0 = base * (0.85 + 0.25 * fbm2(uv * 4.0 + p.xz, 3)) * (0.9 + 0.1 * vnoise(uv * 40.0));
+            let bloom = smoothstep(0.55, 0.8, fbm2(uv * vec2f(2.0, 5.0) + p.xz * 3.0, 3));
+            var c = mix(c0, vec3f(0.78, 0.74, 0.66), bloom * 0.45);
+            c = mix(c, vec3f(0.12, 0.14, 0.06), smoothstep(0.6, 0.85, fbm2(uv * 6.0 + 3.0, 3)) * 0.35);
+            s.albedo = c;
+            s.rough = 0.92;
+        }
+        case 27u: { // wrought iron: matt black paint over rust
+            let r = smoothstep(0.5, 0.8, fbm2(uv * 6.0 + p.xz * 2.0 + p.y, 3));
+            s.albedo = mix(base, vec3f(0.22, 0.09, 0.04), r * 0.8);
+            s.metal = 0.35 * (1.0 - r);
+            s.rough = 0.55 + 0.35 * r;
         }
         case 21u: { // concrete
             let c = fbm2(uv * 2.0, 4);

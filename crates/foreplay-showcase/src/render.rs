@@ -276,6 +276,8 @@ pub struct Renderer {
     rock_dat_view: wgpu::TextureView,
     ground_alb_view: wgpu::TextureView,
     ground_dat_view: wgpu::TextureView,
+    wall_alb_view: wgpu::TextureView,
+    wall_dat_view: wgpu::TextureView,
     sampler_repeat: wgpu::Sampler,
     /// Both cascades as a depth array (layer 0 wide, layer 1 near).
     shadow_view: wgpu::TextureView,
@@ -591,6 +593,10 @@ impl Renderer {
         let ground = crate::groundtex::build();
         let ground_alb_tex = rock_array(&ground.albedo, true, "ground albedo");
         let ground_dat_tex = rock_array(&ground.data, false, "ground data");
+        // house walls: lime plaster, rubble and brick under it (walltex.rs)
+        let wall = crate::walltex::build();
+        let wall_alb_tex = rock_array(&wall.albedo, true, "wall albedo");
+        let wall_dat_tex = rock_array(&wall.data, false, "wall data");
         let array_view = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
         let sampler_repeat = device.create_sampler(&wgpu::SamplerDescriptor {
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -687,6 +693,8 @@ impl Renderer {
                 samp(12, wgpu::SamplerBindingType::Filtering),
                 tex_array(13),
                 tex_array(14),
+                tex_array(15),
+                tex_array(16),
             ],
         });
         let post_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -925,6 +933,8 @@ impl Renderer {
             rock_dat_view: array_view(&rock_dat_tex),
             ground_alb_view: array_view(&ground_alb_tex),
             ground_dat_view: array_view(&ground_dat_tex),
+            wall_alb_view: array_view(&wall_alb_tex),
+            wall_dat_view: array_view(&wall_dat_tex),
             sampler_repeat,
             shadow_view: shadow_tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() }),
             shadow_layers: [0, 1].map(|l| {
@@ -1004,6 +1014,8 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 12, resource: R::Sampler(&self.sampler_repeat) },
                 wgpu::BindGroupEntry { binding: 13, resource: R::TextureView(&self.ground_alb_view) },
                 wgpu::BindGroupEntry { binding: 14, resource: R::TextureView(&self.ground_dat_view) },
+                wgpu::BindGroupEntry { binding: 15, resource: R::TextureView(&self.wall_alb_view) },
+                wgpu::BindGroupEntry { binding: 16, resource: R::TextureView(&self.wall_dat_view) },
             ],
         })
     }

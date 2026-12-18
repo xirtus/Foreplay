@@ -11,7 +11,8 @@
 //! lanterns are instanced.
 
 use crate::layout::Layout;
-use crate::mesh::{mat, Content, Instance, InstancedSet, Mesh, Paint, Rng};
+use crate::mesh::{mat, wall_paint, Content, Instance, InstancedSet, Mesh, Paint, Rng};
+use crate::townlife::{Anchor, Kind};
 use bevy_math::{Vec2, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -1031,6 +1032,8 @@ struct Style {
 struct HouseSink<'a> {
     m: &'a mut Mesh,
     lanterns: &'a mut Vec<Instance>,
+    /// PCG scatter anchors for plants and props (townlife.rs).
+    life: &'a mut Vec<Anchor>,
 }
 
 /// Exposure of a lot's sides: [left (-x), right (+x), back (-z)].
@@ -1072,7 +1075,7 @@ fn make_style(rng: &mut Rng, annex_of: Option<&Style>) -> Style {
         }
         p
     } else if is_stone {
-        { let c = *rng.pick(&STONES); paint(mat::STONE_BLOCK, jitter(rng, c, 0.06, 0.03)) }
+        { let c = *rng.pick(&STONES); paint(mat::ASHLAR, jitter(rng, c, 0.06, 0.03)) }
     } else {
         let c = PLASTERS[pick_weighted(rng, &PLASTER_W)];
         paint(mat::PLASTER, jitter(rng, c, 0.05, 0.03))
@@ -1080,18 +1083,18 @@ fn make_style(rng: &mut Rng, annex_of: Option<&Style>) -> Style {
     let sc0 = *rng.pick(&STONES);
     let stone_c = jitter(rng, sc0, 0.05, 0.02);
     let sh = *rng.pick(&SHUTTERS);
-    let shutter = paint(mat::WOOD_PAINT, jitter(rng, sh, 0.12, 0.08));
+    let shutter = paint(mat::LOUVRE, jitter(rng, sh, 0.12, 0.08));
     let door_c = if rng.f() < 0.5 { jitter(rng, sh, 0.1, 0.05) } else { jitter(rng, [0.24, 0.13, 0.06], 0.25, 0.1) };
     let frame_c = if rng.f() < 0.6 { jitter(rng, [0.86, 0.84, 0.78], 0.05, 0.02) } else { jitter(rng, sh, 0.1, 0.05) };
     Style {
         wall,
-        stone: paint(mat::STONE_BLOCK, stone_c),
-        stone_dark: paint(mat::STONE_BLOCK, mul3(stone_c, 0.78)),
+        stone: paint(mat::DRESSED_STONE, stone_c),
+        stone_dark: paint(mat::DRESSED_STONE, mul3(stone_c, 0.78)),
         shutter,
         door: paint(mat::WOOD_PAINT, door_c),
         frame: paint(mat::WOOD_PAINT, frame_c),
         glass: paint(mat::GLASS_DARK, jitter(rng, [1.0, 1.0, 1.0], 0.1, 0.03)),
-        metal: paint(mat::METAL, [0.07, 0.07, 0.07]),
+        metal: paint(mat::IRON, [0.035, 0.035, 0.033]),
         surrounds: is_stone || rng.f() < 0.38,
         quoins: !is_stone && rng.f() < 0.3,
         plinth: rng.f() < 0.75,
@@ -1105,8 +1108,7 @@ fn build_house(sink: &mut HouseSink, lay: &Layout, plan: &TownPlan, l: &HLot) {
     let fr = Fr::new(Vec3::new(l.c.x, 0.0, l.c.y), l.fwd);
     let (hw, hd) = (0.5 * l.w, 0.5 * l.d);
     let expo = exposure(plan, l);
-    let st = make_style(&mut rng, None);
-    let wall_p = st.wall;
+    let mut st = make_style(&mut rng, None);
 
     // ground
     let mut gmin = f32::MAX;
@@ -1150,6 +1152,11 @@ fn build_house(sink: &mut HouseSink, lay: &Layout, plan: &TownPlan, l: &HLot) {
     let terrace = roof_kind == RoofKind::Terrace;
     let ytop = floor_y(floors) + rng.range(0.1, 0.6);
     let ywall = if terrace { ytop + 0.95 } else { ytop };
+    // weathering inputs: street level (rising damp, splash) and eave (drip streaks)
+    st.wall = wall_paint(st.wall, y_f, ywall);
+    st.stone = wall_paint(st.stone, y_f, ywall);
+    st.stone_dark = wall_paint(st.stone_dark, y_f, ywall);
+    let wall_p = st.wall;
 
     let tall = floors >= 3;
     let g_ao = if tall { 0.55 } else { 0.66 };
@@ -1227,7 +1234,7 @@ fn build_house(sink: &mut HouseSink, lay: &Layout, plan: &TownPlan, l: &HLot) {
     let holes: Vec<[f32; 4]> = ops.iter().map(|o| [o.xa, o.xb, o.ya, o.yb]).collect();
     facade(m, &ff, -hw, hw, y_base, ywall, &holes, &wall_p, &aof);
     for op in &ops {
-        opening(m, &ff, op, &st, &wall_p, &mut rng, lay, l, sink.lanterns);
+        opening(m, &ff, op, &st, &wall_p, &mut rng, lay, l, sink.lanterns, sink.life);
     }
     // back
     let fb = fr.sub(0.0, 0.0, -hd, PI);
@@ -1266,6 +1273,116 @@ fn build_house(sink: &mut HouseSink, lay: &Layout, plan: &TownPlan, l: &HLot) {
                     let w = rng.range(0.65, 0.9);
                     let y0 = floor_y(fl);
                     applied_window(m, &fs, cx - w * 0.5, cx + w * 0.5, y0 + 1.0, y0 + 1.0 + rng.range(1.0, 1.35), &st, &mut rng);
+                }
+            }
+        }
+    }
+
+    // ---------------- nature and street life: PCG anchors (townlife.rs)
+    {
+        let life = &mut *sink.life;
+        let mut lr = Rng::new(l.seed ^ 0x11FE_5EED);
+        let gnd = |f: &Fr, x: f32| {
+            let q = f.p(x, 0.0, 0.12);
+            lay.h(q.x, q.z)
+        };
+        let doors: Vec<(f32, f32)> = ops.iter().filter(|o| matches!(o.kind, OpKind::Door | OpKind::Shop)).map(|o| (o.xa - 0.35, o.xb + 0.35)).collect();
+        // weeds, grass and the odd succulent in the joint between wall foot and paving
+        let mut walls: Vec<(Fr, f32, bool)> = vec![(ff, hw, true)];
+        for (k, sx) in [(0usize, -1.0f32), (1, 1.0)] {
+            if expo[k] {
+                walls.push((fr.sub(sx * hw, 0.0, 0.0, sx * FRAC_PI_2), hd, false));
+            }
+        }
+        for (f, half, front) in &walls {
+            let mut x = -half + 0.2;
+            while x < half - 0.15 {
+                if lr.f() < 0.4 && !(*front && doors.iter().any(|(a, b)| x > *a && x < *b)) {
+                    let g = gnd(f, x);
+                    if g > y_base + 0.05 {
+                        life.push(Anchor::new(Kind::WallWeeds, f.p(x, g - 0.02, 0.0), f.z, Vec3::ONE, lr.next_u64()));
+                    }
+                }
+                x += lr.range(0.45, 1.1);
+            }
+        }
+        // bougainvillea trained up the front, often beside the door
+        if !l.annex && lr.f() < 0.26 {
+            let x = match ops.iter().find(|o| o.kind == OpKind::Door) {
+                Some(d) if lr.f() < 0.7 => {
+                    if lr.f() < 0.5 { d.xa - 0.55 } else { d.xb + 0.55 }
+                }
+                _ => lr.range(-hw + 0.6, hw - 0.6),
+            };
+            let x = x.clamp(-hw + 0.4, hw - 0.4);
+            let h = (ywall - y_f - 0.3).min(lr.range(3.4, 6.2)).max(2.4);
+            life.push(Anchor::new(Kind::Bougainvillea, ff.p(x, gnd(&ff, x) - 0.05, 0.0), ff.z, Vec3::new(h * 0.52, h, 1.0), lr.next_u64()));
+        }
+        // ivy up a side wall or a front corner
+        if lr.f() < 0.24 {
+            // climbs from a corner where no door or window is in the way
+            let (f, half, front) = if walls.len() > 1 && lr.f() < 0.7 { (walls[1].0, walls[1].1, false) } else { (ff, hw, true) };
+            let x = if lr.f() < 0.5 { -half + 0.45 } else { half - 0.45 };
+            let blocked = front && ops.iter().any(|o| o.xa - 0.9 < x && o.xb + 0.9 > x);
+            if !blocked {
+                let h = lr.range(2.2, (ywall - y_f).clamp(2.4, 7.5));
+                life.push(Anchor::new(Kind::Ivy, f.p(x, gnd(&f, x) - 0.05, 0.0), f.z, Vec3::new((h * 0.4).min(1.6), h, 1.0), lr.next_u64()));
+            }
+        }
+        // AC units on side and back walls (and the odd one on the front)
+        if floors >= 2 && lr.f() < 0.42 {
+            let side_wall = walls.iter().skip(1).next().map(|w| (w.0, w.1));
+            let (f, half) = match side_wall {
+                Some(w) => w,
+                None if expo[2] => (fr.sub(0.0, 0.0, -hd, PI), hw),
+                None => (ff, hw),
+            };
+            let x = lr.range(-half + 0.7, half - 0.7);
+            let fl = 1 + (lr.next_u64() % (floors as u64 - 1).max(1)) as u32;
+            let y = floor_y(fl) + if lr.f() < 0.5 { 0.25 } else { 2.0 };
+            life.push(Anchor::new(Kind::AcUnit, f.p(x, y, 0.0), f.z, Vec3::ONE, lr.next_u64()));
+        }
+        // a big potted lemon or olive at the door of grander houses
+        if !l.annex && l.w > 6.5 && lr.f() < 0.25 {
+            if let Some(d) = ops.iter().find(|o| o.kind == OpKind::Door) {
+                let x = if lr.f() < 0.5 { d.xa - 0.75 } else { d.xb + 0.75 };
+                if x.abs() < hw - 0.4 {
+                    life.push(Anchor::new(Kind::BigPot, ff.p(x, gnd(&ff, x), 0.45), ff.z, Vec3::ONE, lr.next_u64()));
+                }
+            }
+        }
+        // laundry strung across the lane to the house opposite
+        if !l.annex && floors >= 2 && lr.f() < 0.4 {
+            let fwd3 = Vec3::new(l.fwd.x, 0.0, l.fwd.y);
+            let x = lr.range(-hw + 0.6, hw - 0.6);
+            let base = ff.p(x, 0.0, 0.0);
+            let mut d = 1.0;
+            let mut hit = None;
+            while d < 8.5 {
+                let q = base + fwd3 * d;
+                let v = plan.grid.get(Vec2::new(q.x, q.z));
+                if v >= G_LOT0 && v != l.id {
+                    hit = Some((d, v));
+                    break;
+                }
+                if v == G_BLOCK {
+                    break;
+                }
+                d += 0.25;
+            }
+            if let Some((d, v)) = hit {
+                let other = plan.lots.iter().find(|o| o.id == v);
+                let g_far = {
+                    let q = base + fwd3 * d;
+                    lay.h(q.x, q.z)
+                };
+                let street = gnd(&ff, x).max(g_far);
+                let y = (floor_y(1) + 2.25 + lr.range(-0.15, 0.25)).max(street + 4.7);
+                let other_top = other.map(|o| g_far + 3.0 + o.floors.saturating_sub(1) as f32 * 2.9).unwrap_or(0.0);
+                if d > 2.6 && y < ywall - 0.4 && y < other_top {
+                    let a = ff.p(x, y, 0.03);
+                    let b = base + fwd3 * (d - 0.12) + Vec3::Y * (y + lr.range(-0.25, 0.25));
+                    crate::townlife::laundry_line(m, a, b, lr.next_u64());
                 }
             }
         }
@@ -1356,7 +1473,7 @@ fn build_house(sink: &mut HouseSink, lay: &Layout, plan: &TownPlan, l: &HLot) {
         }
         RoofKind::Terrace => {
             ridge_y = ytop;
-            terrace_roof(m, &fr, hw, hd, ytop, ywall, &st, &mut rng, &rp);
+            terrace_roof(m, &fr, hw, hd, ytop, ywall, &st, &mut rng, &rp, sink.life);
         }
     }
 
@@ -1379,7 +1496,7 @@ fn build_house(sink: &mut HouseSink, lay: &Layout, plan: &TownPlan, l: &HLot) {
 
 /// One front opening: reveals, glazing, shutters, sill, surround, flower box, step, awning.
 #[allow(clippy::too_many_arguments)]
-fn opening(m: &mut Mesh, ff: &Fr, op: &Op, st: &Style, wall: &Paint, rng: &mut Rng, lay: &Layout, l: &HLot, lanterns: &mut Vec<Instance>) {
+fn opening(m: &mut Mesh, ff: &Fr, op: &Op, st: &Style, wall: &Paint, rng: &mut Rng, lay: &Layout, l: &HLot, lanterns: &mut Vec<Instance>, life: &mut Vec<Anchor>) {
     let (xa, xb, ya, yb) = (op.xa, op.xb, op.ya, op.yb);
     let w = xb - xa;
     let r = match op.kind {
@@ -1440,15 +1557,12 @@ fn opening(m: &mut Mesh, ff: &Fr, op: &Op, st: &Style, wall: &Paint, rng: &mut R
                 fbox(m, ff, [xa - 0.1, yb, -0.01], [xb + 0.1, yb + 0.16, 0.025], &st.stone, PZ | PY, 1.0, 1.0);
             }
             if op.flower {
-                let pot = paint(mat::ROOF_TILE, [0.85, 0.55, 0.4]);
-                fbox(m, ff, [xa + 0.02, ya, 0.07], [xb - 0.02, ya + 0.17, 0.27], &pot, PZ | PX | NX, 0.8, 1.0);
-                let green = paint(mat::FABRIC, jitter(rng, [0.13, 0.28, 0.08], 0.2, 0.1));
-                let bloom = *rng.pick(&[[0.85, 0.12, 0.25], [0.9, 0.25, 0.55], [0.95, 0.85, 0.85], [0.6, 0.15, 0.6], [0.95, 0.35, 0.1]]);
-                fbox(m, ff, [xa - 0.02, ya + 0.17, 0.05], [xb + 0.02, ya + 0.36, 0.3], &green, PZ | PX | NX, 0.7, 0.9);
-                fbox(m, ff, [xa - 0.02, ya + 0.36, 0.05], [xb + 0.02, ya + 0.42, 0.3], &paint(mat::FABRIC, bloom), PY | PZ, 1.0, 1.0);
+                // geraniums in a terracotta trough on the sill (PCG window_box assembly)
+                let seed = (xa.to_bits() as u64) << 20 ^ ya.to_bits() as u64 ^ l.seed;
+                life.push(Anchor::new(Kind::WindowBox, ff.p(0.5 * (xa + xb), ya, 0.0), ff.z, Vec3::new(w + 0.05, 1.0, 1.0), seed));
             }
             if op.kind == OpKind::French {
-                balcony(m, ff, xa, xb, ya, st, rng);
+                balcony(m, ff, xa, xb, ya, st, rng, life);
             }
         }
         OpKind::Door => {
@@ -1474,6 +1588,12 @@ fn opening(m: &mut Mesh, ff: &Fr, op: &Op, st: &Style, wall: &Paint, rng: &mut R
             let q = ff.p(0.5 * (xa + xb), 0.0, 0.45);
             let g = lay.h(q.x, q.z);
             fbox(m, ff, [xa - 0.15, g.min(ya) - 0.35, -0.02], [xb + 0.15, ya, 0.4], &st.stone_dark, PZ | PY | PX | NX, 0.55, 0.85);
+            // pots on the door step / either side of the door
+            let ds = l.seed ^ (xa.to_bits() as u64) << 7;
+            if !l.annex && (ds % 100) < 58 {
+                let w2 = (xb - xa) * 0.5 + 0.2;
+                life.push(Anchor::new(Kind::Doorstep, ff.p(0.5 * (xa + xb), g, 0.42), ff.z, Vec3::new(w2 / 0.75, 1.0, 1.0), ds));
+            }
             // wall lantern next to some doors
             if rng.f() < 0.22 && !l.annex {
                 let p = ff.p(xb + 0.55, ya + 2.55, 0.0);
@@ -1512,7 +1632,7 @@ fn opening(m: &mut Mesh, ff: &Fr, op: &Op, st: &Style, wall: &Paint, rng: &mut R
     }
 }
 
-fn balcony(m: &mut Mesh, ff: &Fr, xa: f32, xb: f32, y: f32, st: &Style, rng: &mut Rng) {
+fn balcony(m: &mut Mesh, ff: &Fr, xa: f32, xb: f32, y: f32, st: &Style, rng: &mut Rng, life: &mut Vec<Anchor>) {
     let (a, b) = (xa - 0.45, xb + 0.45);
     let dz = rng.range(0.7, 0.95);
     fbox(m, ff, [a, y - 0.16, 0.0], [b, y, dz], &st.stone, PZ | PY | NY | PX | NX, 0.75, 1.0);
@@ -1540,11 +1660,9 @@ fn balcony(m: &mut Mesh, ff: &Fr, xa: f32, xb: f32, y: f32, st: &Style, rng: &mu
             }
         }
     }
-    // pot plant on the balcony
-    if rng.f() < 0.6 {
-        let x = if rng.f() < 0.5 { a + 0.3 } else { b - 0.3 };
-        fbox(m, ff, [x - 0.15, y, 0.25], [x + 0.15, y + 0.3, 0.5], &paint(mat::ROOF_TILE, [0.85, 0.55, 0.4]), SIDES, 0.8, 1.0);
-        fbox(m, ff, [x - 0.22, y + 0.3, 0.2], [x + 0.22, y + 0.65, 0.56], &paint(mat::FABRIC, jitter(rng, [0.14, 0.3, 0.08], 0.2, 0.1)), NOBOT, 0.8, 1.0);
+    // pots on the balcony slab (PCG balcony_pots assembly)
+    if rng.f() < 0.8 {
+        life.push(Anchor::new(Kind::Balcony, ff.p(0.5 * (a + b), y, 0.0), ff.z, Vec3::new(((b - a) / 1.8).clamp(0.7, 1.3), 1.0, (dz / 0.85).min(1.0)), rng.next_u64()));
     }
 }
 
@@ -1575,7 +1693,7 @@ fn applied_door(m: &mut Mesh, ff: &Fr, cx: f32, w: f32, y0: f32, h: f32, st: &St
 }
 
 #[allow(clippy::too_many_arguments)]
-fn terrace_roof(m: &mut Mesh, fr: &Fr, hw: f32, hd: f32, ytop: f32, ywall: f32, st: &Style, rng: &mut Rng, rp: &RoofPaints) {
+fn terrace_roof(m: &mut Mesh, fr: &Fr, hw: f32, hd: f32, ytop: f32, ywall: f32, st: &Style, rng: &mut Rng, rp: &RoofPaints, life: &mut Vec<Anchor>) {
     let th = 0.22;
     let floor = paint(mat::STONE_BLOCK, mul3(st.stone.color[..3].try_into().unwrap_or([0.85; 3]), 0.95));
     fr.quad(m, [[-hw + th, ytop, hd - th], [hw - th, ytop, hd - th], [hw - th, ytop, -hd + th], [-hw + th, ytop, -hd + th]], &floor, [0.75, 0.75, 0.75, 0.75]);
@@ -1628,21 +1746,16 @@ fn terrace_roof(m: &mut Mesh, fr: &Fr, hw: f32, hd: f32, ytop: f32, ywall: f32, 
             let x = x0 + (x1 - x0) * i as f32 / n as f32;
             fbox(m, fr, [x - 0.04, yt + 0.16, z0 - 0.3], [x + 0.04, yt + 0.26, z1 + 0.3], &wood, PY | PX | NX | NY, 1.0, 1.0);
         }
-        // vine
-        let green = paint(mat::FABRIC, jitter(rng, [0.12, 0.26, 0.07], 0.2, 0.1));
-        fr.quad(m, [[x0, yt + 0.27, z1], [x0 + (x1 - x0) * rng.range(0.4, 0.9), yt + 0.27, z1], [x0 + (x1 - x0) * 0.5, yt + 0.27, z0], [x0, yt + 0.27, z0]], &green, [1.0; 4]);
+        // bougainvillea over the pergola: canopy on the rafters + the climber at a post
+        life.push(Anchor::new(Kind::PergolaTop, fr.p(0.5 * (x0 + x1), yt + 0.27, 0.5 * (z0 + z1)), fr.z, Vec3::new((x1 - x0) * rng.range(0.6, 1.0), 1.0, z1 - z0), rng.next_u64()));
+        life.push(Anchor::new(Kind::Bougainvillea, fr.p(x0 + 0.1, ytop, z1 - 0.1), fr.x * -1.0, Vec3::new(1.0, yt - ytop, 1.0), rng.next_u64()));
     }
-    // potted plants
-    let pot = paint(mat::ROOF_TILE, [0.85, 0.56, 0.42]);
-    let n = (rng.next_u64() % 4) as usize;
-    for _ in 0..n {
-        let x = rng.range(-hw + 0.6, hw - 0.6);
-        let z = if rng.f() < 0.5 { hd - 0.6 } else { rng.range(-hd + 0.6, hd - 0.6) };
-        let c = fr.p(x, ytop, z);
-        let r = rng.range(0.18, 0.3);
-        lathe(m, c, &[(r * 0.75, 0.0, 0.6), (r, r * 1.5, 1.0), (r * 0.9, r * 1.5, 1.0)], 7, 0.0, TAU, &pot, false);
-        let g = paint(mat::FABRIC, jitter(rng, [0.13, 0.3, 0.08], 0.25, 0.1));
-        lathe(m, c, &[(r * 0.9, r * 1.4, 0.8), (r * 1.3, r * 2.4, 1.0), (r * 0.6, r * 3.6, 1.0), (0.0, r * 3.9, 1.0)], 7, 0.0, TAU, &g, true);
+    // roof garden: lemon tree, agave, geraniums in pots (PCG terrace_garden)
+    let n = 1 + (rng.next_u64() % 2) as usize;
+    for k in 0..n {
+        let x = if k == 0 { -hw + th + 1.0 } else { hw - th - 1.2 };
+        let z = rng.range(-hd + th + 1.0, hd - th - 1.0);
+        life.push(Anchor::new(Kind::Terrace, fr.p(x, ytop, z), fr.z, Vec3::ONE, rng.next_u64()));
     }
 }
 
@@ -2666,8 +2779,9 @@ pub fn build(lay: &Layout) -> Content {
     let plan = plan_town(lay);
     let mut c = Content::default();
     let mut lanterns = Vec::new();
+    let mut life = Vec::new();
     {
-        let mut sink = HouseSink { m: &mut c.opaque, lanterns: &mut lanterns };
+        let mut sink = HouseSink { m: &mut c.opaque, lanterns: &mut lanterns, life: &mut life };
         for l in &plan.lots {
             build_house(&mut sink, lay, &plan, l);
         }
@@ -2678,7 +2792,54 @@ pub fn build(lay: &Layout) -> Content {
     let lamps = street_lamps(lay, &plan);
     c.instanced.push(InstancedSet { name: "town_street_lamp".into(), mesh: lamp_proto(), instances: lamps, casts_shadow: true });
     c.instanced.push(InstancedSet { name: "town_wall_lantern".into(), mesh: wall_lantern_proto(), instances: lanterns, casts_shadow: false });
+    courtyards(lay, &plan, &mut life);
+    c.instanced.extend(crate::townlife::populate(&life));
     c
+}
+
+/// Olive trees in the larger open spots between houses (courtyards, little
+/// squares off the lanes): free occupancy cells away from streets and walls.
+fn courtyards(lay: &Layout, plan: &TownPlan, life: &mut Vec<Anchor>) {
+    let g = &plan.grid;
+    let p2 = Vec2::new(lay.town.plaza.x, lay.town.plaza.z);
+    let mut taken: Vec<Vec2> = Vec::new();
+    let step = 3;
+    for j in (0..g.n).step_by(step) {
+        for i in (0..g.n).step_by(step) {
+            let c = g.center(i, j);
+            let r = c.distance(p2);
+            if r < lay.town.plaza_radius + 4.0 || r > lay.town.radius - WALL_MARGIN - 2.0 {
+                continue;
+            }
+            // a 4.5 m clear disc of free cells, near (but not on) a house
+            let mut clear = true;
+            let mut near_house = false;
+            for (dx, dy) in [(0.0, 0.0), (2.2, 0.0), (-2.2, 0.0), (0.0, 2.2), (0.0, -2.2), (1.6, 1.6), (-1.6, 1.6), (1.6, -1.6), (-1.6, -1.6)] {
+                if g.get(c + Vec2::new(dx, dy)) != G_FREE {
+                    clear = false;
+                    break;
+                }
+            }
+            if !clear {
+                continue;
+            }
+            for (dx, dy) in [(4.0, 0.0), (-4.0, 0.0), (0.0, 4.0), (0.0, -4.0)] {
+                if g.get(c + Vec2::new(dx, dy)) >= G_LOT0 {
+                    near_house = true;
+                }
+            }
+            if !near_house || taken.iter().any(|t| t.distance(c) < 9.0) {
+                continue;
+            }
+            let h = (((c.x * 12.9898 + c.y * 78.233).sin() * 43758.547).fract()).abs();
+            if h > 0.55 {
+                continue;
+            }
+            taken.push(c);
+            let y = lay.h(c.x, c.y);
+            life.push(Anchor::new(Kind::Courtyard, Vec3::new(c.x, y - 0.05, c.y), Vec3::new(h - 0.5, 0.0, 1.0), Vec3::ONE, (h * 1e6) as u64));
+        }
+    }
 }
 
 /// Number of planned houses (main lots, annexes) — for diagnostics.
@@ -2976,7 +3137,8 @@ mod tests {
             let plan = plan_town(l);
             let mut cc = Content::default();
             let mut lan = Vec::new();
-            let mut sink = HouseSink { m: &mut cc.opaque, lanterns: &mut lan };
+            let mut life = Vec::new();
+            let mut sink = HouseSink { m: &mut cc.opaque, lanterns: &mut lan, life: &mut life };
             for lt in plan.lots.iter().filter(|lt| lt.r > 55.0 && lt.r < 70.0).take(12) {
                 build_house(&mut sink, l, &plan, lt);
             }

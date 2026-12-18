@@ -13,6 +13,7 @@ bytemuck = { workspace = true }
 pollster = { workspace = true }
 image = { workspace = true }
 foreplay-render = { path = "../foreplay-render" }
+foreplay-core = { path = "../foreplay-core" }
 foreplay-gameplay = { path = "../foreplay-gameplay" }
 foreplay-physics = { path = "../foreplay-physics" }
 serde = { workspace = true }

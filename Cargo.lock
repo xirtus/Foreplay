@@ -1973,6 +1973,7 @@ dependencies = [
  "foreplay-abilities",
  "foreplay-ai",
  "foreplay-assets",
+ "foreplay-core",
  "foreplay-fps",
  "foreplay-gameplay",
  "foreplay-physics",

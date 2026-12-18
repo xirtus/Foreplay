@@ -37,7 +37,7 @@
 //! | 20 | fallen leaf litter, painted top-down (flat card) |
 //! | 21 | pebbles and grit, painted top-down (flat card) |
 //! | 22 | tropical broadleaf B: larger, darker glossy leaves |
-//! | 23 | spare (empty) |
+//! | 23 | climbing ivy / creeper mat: small lobed leaves over the whole cell |
 
 use crate::layout::{Layout, EXT_X, EXT_Z, LAKE_LEVEL};
 use crate::mesh::{mat, Content, Instance, InstancedSet, Mesh, Paint, Rng, Vertex};
@@ -80,6 +80,7 @@ pub mod cell {
     pub const LITTER: u32 = 20;
     pub const PEBBLES: u32 = 21;
     pub const BROADLEAF_B: u32 = 22;
+    pub const IVY: u32 = 23;
 }
 
 #[inline]
@@ -1024,6 +1025,14 @@ fn paint_cell(idx: u32) -> Canvas {
             let pal = [rgb(36, 60, 36), rgb(48, 74, 40), rgb(60, 86, 44), rgb(74, 96, 46), rgb(90, 104, 50)];
             paint_canopy(&mut cv, &mut rng, 248.0, (44.0, 76.0), (0.42, 0.6), &pal, rgb(80, 66, 50), 0.85, 22.0);
         }
+        cell::IVY => {
+            // overlapping rosettes of small lobed leaves covering the cell (wall mats)
+            let pal = [rgb(30, 56, 24), rgb(40, 70, 28), rgb(52, 84, 32), rgb(64, 92, 36), rgb(84, 102, 40)];
+            for k in 0..9 {
+                let cc = Vec2::new(90.0 + 165.0 * (k % 3) as f32 + rng.range(-30.0, 30.0), 90.0 + 165.0 * (k / 3) as f32 + rng.range(-30.0, 30.0));
+                paint_cluster(&mut cv, &mut rng, cc, 120.0, 70, (26.0, 40.0), (0.75, 0.95), &pal, rgb(70, 56, 40), 1.2);
+            }
+        }
         cell::HIBISCUS => {
             let pal = [rgb(34, 76, 30), rgb(46, 90, 34), rgb(28, 64, 26)];
             paint_cluster(&mut cv, &mut rng, c, 245.0, 300, (44.0, 64.0), (0.5, 0.7), &pal, rgb(84, 66, 46), 0.9);
@@ -1074,7 +1083,7 @@ pub fn foliage_atlas() -> image::RgbaImage {
 // ============================================================================
 
 /// Bark styles passed in `aux` for mat::BARK (shader hint).
-mod bark {
+pub(crate) mod bark {
     /// Generic furrowed bark (broadleaf).
     pub const FURROWED: f32 = 0.0;
     /// Palm: horizontal leaf-scar rings every ~0.12 m along v.
@@ -1087,7 +1096,7 @@ mod bark {
     pub const SMOOTH: f32 = 4.0;
 }
 
-fn horiz(a: f32) -> Vec3 {
+pub(crate) fn horiz(a: f32) -> Vec3 {
     Vec3::new(a.cos(), 0.0, a.sin())
 }
 
@@ -1114,7 +1123,7 @@ fn vtx(m: &mut Mesh, pos: Vec3, n: Vec3, uv: Vec2, col: [f32; 3], mat_id: u32, a
 /// A branch / trunk tube along `pts` (parallel transport frames). `lobes`
 /// adds irregular radial bumps (buttresses, gnarls).
 #[allow(clippy::too_many_arguments)]
-fn tube(m: &mut Mesh, pts: &[Vec3], radii: &[f32], sides: u32, col: [f32; 3], style: f32, wind: &[f32], ao: &[f32], lobes: f32, seed: u32) {
+pub(crate) fn tube(m: &mut Mesh, pts: &[Vec3], radii: &[f32], sides: u32, col: [f32; 3], style: f32, wind: &[f32], ao: &[f32], lobes: f32, seed: u32) {
     let n = pts.len();
     if n < 2 {
         return;
@@ -1176,9 +1185,9 @@ fn ribbon(m: &mut Mesh, l: &[Vec3], r: &[Vec3], ul: f32, ur: f32, v: &[f32], n: 
 
 /// Crown description used to bend card normals outward and bake AO.
 #[derive(Clone, Copy)]
-struct Crown {
-    c: Vec3,
-    r: Vec3,
+pub(crate) struct Crown {
+    pub(crate) c: Vec3,
+    pub(crate) r: Vec3,
 }
 
 impl Crown {
@@ -1200,7 +1209,7 @@ impl Crown {
 
 /// A flat card centred at `c` facing `facing`; its v axis (base -> tip) follows `up_hint`.
 #[allow(clippy::too_many_arguments)]
-fn card(m: &mut Mesh, c: Vec3, facing: Vec3, up_hint: Vec3, w: f32, h: f32, cell_id: u32, tint: [f32; 3], wind: (f32, f32), crown: Option<&Crown>) {
+pub(crate) fn card(m: &mut Mesh, c: Vec3, facing: Vec3, up_hint: Vec3, w: f32, h: f32, cell_id: u32, tint: [f32; 3], wind: (f32, f32), crown: Option<&Crown>) {
     let f = facing.normalize_or(Vec3::Z);
     let mut up = up_hint - f * f.dot(up_hint);
     if up.length_squared() < 1e-4 {
@@ -1222,7 +1231,7 @@ fn card(m: &mut Mesh, c: Vec3, facing: Vec3, up_hint: Vec3, w: f32, h: f32, cell
     m.quad_idx(base, base + 1, base + 2, base + 3);
 }
 
-fn leaf_tint(rng: &mut Rng, v: f32) -> [f32; 3] {
+pub(crate) fn leaf_tint(rng: &mut Rng, v: f32) -> [f32; 3] {
     let k = 1.0 + rng.range(-v, v);
     let h = rng.range(-0.06, 0.06);
     [k * (1.0 + h), k, k * (1.0 - h)]
@@ -1323,7 +1332,7 @@ fn geosphere(freq: usize) -> (Vec<Vec3>, Vec<[u32; 3]>) {
     (verts, tris)
 }
 
-fn small_sphere(m: &mut Mesh, c: Vec3, r: f32, col: [f32; 3], style: f32, ao: f32, wind: f32) {
+pub(crate) fn small_sphere(m: &mut Mesh, c: Vec3, r: f32, col: [f32; 3], style: f32, ao: f32, wind: f32) {
     let (v, f) = icosahedron();
     let base = m.vertices.len() as u32;
     for p in &v {
@@ -1661,7 +1670,7 @@ fn branch_system(m: &mut Mesh, rng: &mut Rng, base: Vec3, limbs: usize, limb_len
     ends
 }
 
-fn olive(seed: u64) -> Mesh {
+pub(crate) fn olive(seed: u64) -> Mesh {
     let mut rng = Rng::new(seed);
     let mut m = Mesh::new();
     let ht = rng.range(1.4, 2.1);
@@ -1753,7 +1762,7 @@ fn grow_branch(m: &mut Mesh, rng: &mut Rng, p0: Vec3, d0: Vec3, len: f32, r: f32
 /// Tropical / Mediterranean broadleaf tree grown from a branching rule
 /// (trunk, scaffold limbs, forks down to twigs) with leaf clusters on the
 /// twig tips. `spread` > 1 makes a flat-topped spreading tree.
-fn broadleaf(seed: u64, h: f32, spread: f32, cell_id: u32) -> Mesh {
+pub(crate) fn broadleaf(seed: u64, h: f32, spread: f32, cell_id: u32) -> Mesh {
     let mut rng = Rng::new(seed);
     let mut m = Mesh::new();
     let hf = h * rng.range(0.30, 0.40);
@@ -1808,7 +1817,7 @@ fn broadleaf(seed: u64, h: f32, spread: f32, cell_id: u32) -> Mesh {
 }
 
 /// Round shrub of cards on a dome (with a few stems).
-fn shrub(seed: u64, radius: f32, height: f32, cell_id: u32, cards: usize) -> Mesh {
+pub(crate) fn shrub(seed: u64, radius: f32, height: f32, cell_id: u32, cards: usize) -> Mesh {
     let mut rng = Rng::new(seed);
     let mut m = Mesh::new();
     let crown = Crown { c: Vec3::new(0.0, height * 0.4, 0.0), r: Vec3::new(radius, height * 0.6, radius) };
@@ -1833,7 +1842,7 @@ fn shrub(seed: u64, radius: f32, height: f32, cell_id: u32, cards: usize) -> Mes
 }
 
 /// Crossed upright cards (grass tufts, beach grass, seagrass, big leaf plants), 2 segments each.
-fn tuft(seed: u64, n: usize, w: f32, h: f32, lean: f32, cell_id: u32, ao0: f32) -> Mesh {
+pub(crate) fn tuft(seed: u64, n: usize, w: f32, h: f32, lean: f32, cell_id: u32, ao0: f32) -> Mesh {
     let mut rng = Rng::new(seed);
     let mut m = Mesh::new();
     let a0 = rng.f() * PI;
