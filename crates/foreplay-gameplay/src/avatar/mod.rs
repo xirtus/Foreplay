@@ -60,6 +60,8 @@ pub enum AvatarEvent {
     Vaulted,
     ClimbStart,
     LedgeMantle,
+    /// Caught a ledge by the hands.
+    LedgeGrab,
     WallBoost,
     WingsuitOpen,
     ParachuteOpen,
@@ -129,6 +131,34 @@ pub(crate) struct Mantle {
     pub dur: f32,
     /// Horizontal speed to keep after the move (vault) / ledge boost.
     pub exit_speed: f32,
+    /// Where the hands go: the obstacle's top edge nearest the start.
+    pub edge: Vec3,
+    /// A vault (low, at speed: hands plant and the legs swing over) rather
+    /// than a mantle (pull up onto the top).
+    pub vault: bool,
+}
+
+/// Hanging from a ledge by the hands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Hang {
+    /// Height of the ledge top (the hands).
+    pub edge_y: f32,
+    /// Outward wall normal (xz).
+    pub wall_n: Vec2,
+}
+
+/// What a traversal move is doing, for hand / foot placement on edges.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Traversal {
+    None,
+    /// Vaulting or mantling: start feet, landing feet, the edge the hands
+    /// plant on, progress 0..1, vault or mantle.
+    Mantle { from: Vec3, to: Vec3, edge: Vec3, progress: f32, vault: bool },
+    /// Hanging from a ledge: the edge point straight ahead of the chest and
+    /// the outward wall normal.
+    Hang { edge: Vec3, wall_n: Vec2 },
+    /// Free climbing a wall (hands and feet on the face).
+    Climb { wall_n: Vec2 },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -169,6 +199,7 @@ pub struct Avatar {
     pub(crate) recover: f32,
     pub(crate) wall_n: Vec2,
     pub(crate) mantle: Option<Mantle>,
+    pub(crate) hang: Option<Hang>,
     pub(crate) wing: Wing,
     pub(crate) gait: f32,
     pub(crate) lean: Vec2,
@@ -206,6 +237,7 @@ impl Avatar {
             recover: 0.0,
             wall_n: Vec2::ZERO,
             mantle: None,
+            hang: None,
             wing: Wing::default(),
             gait: 0.0,
             lean: Vec2::ZERO,
@@ -246,6 +278,7 @@ impl Avatar {
         self.yaw = yaw;
         self.vel = Vec3::ZERO;
         self.mantle = None;
+        self.hang = None;
         self.board = None;
         self.set_mode(AvatarMode::Walk);
     }
@@ -385,6 +418,29 @@ impl Avatar {
             action_id: 0,
             board: None,
         }
+    }
+
+    /// The traversal move in progress (hand / foot targets for the pose).
+    #[must_use]
+    pub fn traversal(&self) -> Traversal {
+        if let Some(m) = self.mantle {
+            return Traversal::Mantle { from: m.from, to: m.to, edge: m.edge, progress: (m.t / m.dur).clamp(0.0, 1.0), vault: m.vault };
+        }
+        if self.mode == AvatarMode::Climb {
+            if let Some(h) = self.hang {
+                let into = -h.wall_n;
+                let p = self.pos + Vec3::new(into.x, 0.0, into.y) * (self.tuning.radius + 0.08);
+                return Traversal::Hang { edge: Vec3::new(p.x, h.edge_y, p.z), wall_n: h.wall_n };
+            }
+            return Traversal::Climb { wall_n: self.wall_n };
+        }
+        Traversal::None
+    }
+
+    /// Hanging from a ledge.
+    #[must_use]
+    pub fn hanging(&self) -> bool {
+        self.mode == AvatarMode::Climb && self.hang.is_some()
     }
 
     /// Wingsuit glide ratio (L/D) of the last tick, 0 when not flying.
