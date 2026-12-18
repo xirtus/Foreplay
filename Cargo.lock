@@ -2947,7 +2947,7 @@ dependencies = [
 [[package]]
 name = "matsynth"
 version = "0.1.0"
-source = "git+https://github.com/xirtus/Matsynth?branch=main#1bdd8d0be5843beee5f122fab9f919f7ecbfc50f"
+source = "git+https://github.com/xirtus/Matsynth?rev=1bdd8d0be5843beee5f122fab9f919f7ecbfc50f#1bdd8d0be5843beee5f122fab9f919f7ecbfc50f"
 dependencies = [
  "image",
 ]
