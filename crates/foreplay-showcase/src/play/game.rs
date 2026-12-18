@@ -296,6 +296,7 @@ pub struct IslandGame {
     toast: Option<(String, f32)>,
     sim_t: f32,
     dust_ready: f32,
+    part_dust_ready: f32,
 }
 
 impl IslandGame {
@@ -416,6 +417,7 @@ impl IslandGame {
             toast: None,
             sim_t: 0.0,
             dust_ready: 0.0,
+            part_dust_ready: 0.0,
             scene,
         }
     }
@@ -528,7 +530,13 @@ impl IslandGame {
                             self.shake = (self.shake + impulse / 20000.0).min(1.0);
                         }
                     }
-                    VehicleEvent::PartDetached { pos, .. } | VehicleEvent::GlassShattered { pos, .. } => self.causal.impulse(pos, 1.0, ImpulseKind::ImpactDust),
+                    VehicleEvent::PartDetached { pos, .. } | VehicleEvent::GlassShattered { pos, .. } => {
+                        // a crash sheds many parts in one tick: a few puffs, not a whiteout
+                        if self.sim_t >= self.part_dust_ready {
+                            self.part_dust_ready = self.sim_t + 0.25;
+                            self.causal.impulse(pos, 0.6, ImpulseKind::ImpactDust);
+                        }
+                    }
                     _ => {}
                 }
             }

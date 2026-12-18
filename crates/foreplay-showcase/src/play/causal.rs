@@ -392,7 +392,7 @@ impl CausalFields {
                 let tint = self.rng.next_range_f32(0.9, 1.1);
                 for _ in 0..n {
                     let v = (rand_unit(&mut self.rng) + Vec3::Y * 1.2).normalize() * self.rng.next_range_f32(0.8, 3.0) * (0.6 + strength);
-                    let a = (pos + Vec3::Y * 0.05, v, self.rng.next_range_f32(0.08, 0.2) * (0.7 + strength), [0.52 * tint, 0.45 * tint, 0.35 * tint], 0.3, CausalMaterialKind::Snow, 0.6, 2.2, self.rng.next_range_f32(1.4, 3.2), 4.0, 0.0, 0.3);
+                    let a = (pos + Vec3::Y * 0.05, v, self.rng.next_range_f32(0.08, 0.2) * (0.7 + strength), [0.52 * tint, 0.45 * tint, 0.35 * tint], 0.2, CausalMaterialKind::Snow, 0.6, 2.2, self.rng.next_range_f32(1.4, 3.2), 4.0, 0.0, 0.3);
                     self.spawn(Group::Fx, a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11);
                 }
                 if strength > 0.4 {
@@ -423,10 +423,10 @@ impl CausalFields {
             }
             ImpulseKind::CrashDust => {
                 let s = strength.max(0.3);
-                for _ in 0..(50.0 * s) as usize {
+                for _ in 0..(26.0 * s) as usize {
                     let a = self.rng.next_f32_unit() * std::f32::consts::TAU;
                     let v = Vec3::new(a.cos(), self.rng.next_range_f32(0.1, 0.6), a.sin()) * self.rng.next_range_f32(1.5, 5.0) * s;
-                    let a = (pos + Vec3::new(a.cos(), 0.1, a.sin()) * 1.2, v, self.rng.next_range_f32(0.4, 0.9), [0.56, 0.5, 0.4], 0.35, CausalMaterialKind::Snow, 0.7, 1.4, self.rng.next_range_f32(3.0, 6.0), 3.5, 0.0, 0.3);
+                    let a = (pos + Vec3::new(a.cos(), 0.1, a.sin()) * 1.2, v, self.rng.next_range_f32(0.35, 0.7), [0.56, 0.5, 0.4], 0.16, CausalMaterialKind::Snow, 0.7, 1.4, self.rng.next_range_f32(2.0, 4.0), 2.2, 0.0, 0.3);
                     self.spawn(Group::Fx, a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11);
                 }
                 self.shock(pos, 1.0, 14.0 * s, 2.0, 10.0, 1.0);

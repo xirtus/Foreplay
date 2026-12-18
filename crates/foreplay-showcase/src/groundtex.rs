@@ -11,6 +11,10 @@
 //!   upsampled, plus painted grains: quartz, dark mineral specks and shell
 //!   grit, so it reads at the scale of a footprint.
 //! * Layer 2, bark: `bark_willow` (diffuse, GL normal, roughness).
+//! * Layer 3, paving: worn Dalmatian limestone flags in running-bond rows
+//!   (one tile = 4.8 m): slabs 0.35-1 m with thin sand joints, rounded and
+//!   chipped arrises, per-slab tilt and tone, fossil pitting, foot-polished
+//!   tops (low roughness) and grime toward the joints.
 //!
 //! Same packing as `rocktex`: albedo sRGB rgb (a = 1); data rg = GL normal xy
 //! (0..1), b = roughness, a = AO / relative height.
@@ -20,7 +24,7 @@ use foreplay_render::pbr_material_atlas::{PbrAtlasLayer, ProceduralPbrAtlas};
 use image::{Rgba, RgbaImage};
 
 pub const SIZE: u32 = 1024;
-pub const LAYERS: u32 = 3;
+pub const LAYERS: u32 = 4;
 
 #[derive(Debug)]
 pub struct GroundTextures {
@@ -327,6 +331,151 @@ fn paint_sand(atlas: &ProceduralPbrAtlas) -> (RgbaImage, RgbaImage) {
     cv.pack(6.0, move |k| 0.86 + 0.1 * (hgt[k] * 3.0).fract(), 3.0)
 }
 
+/// Worn limestone flagstones, one tile = [`PAVING_TILE`] metres (wrapping).
+pub const PAVING_TILE: f32 = 4.8;
+
+fn paint_paving() -> (RgbaImage, RgbaImage) {
+    let n = SIZE as usize;
+    let mpp = PAVING_TILE / n as f32; // metres per pixel
+    let mut rng = Rng::new(0x9a_71_0e);
+    // rows: heights 0.30..0.55 m scaled to fill the tile exactly
+    let mut rows: Vec<f32> = Vec::new();
+    let mut tot = 0.0;
+    while tot < PAVING_TILE - 0.3 {
+        let h = rng.range(0.30, 0.55);
+        rows.push(h);
+        tot += h;
+    }
+    let k = PAVING_TILE / tot;
+    for r in &mut rows {
+        *r *= k;
+    }
+    struct Slab {
+        x0: f32,
+        w: f32,
+        tone: [f32; 3],
+        tilt: [f32; 2],
+        polish: f32,
+        seed: u32,
+        round: f32,
+        sink: f32,
+    }
+    let palette = [lin([214, 206, 190]), lin([206, 201, 192]), lin([218, 208, 188]), lin([200, 194, 182]), lin([222, 215, 202])];
+    let mut row_y = Vec::new();
+    let mut row_slabs: Vec<Vec<Slab>> = Vec::new();
+    let mut y = 0.0;
+    for (ri, &rh) in rows.iter().enumerate() {
+        row_y.push((y, rh));
+        y += rh;
+        let mut ws = Vec::new();
+        let mut t = 0.0;
+        while t < PAVING_TILE - 0.35 {
+            let w = rng.range(0.38, 1.0);
+            ws.push(w);
+            t += w;
+        }
+        let kk = PAVING_TILE / t;
+        let phase = rng.f() * PAVING_TILE;
+        let mut x = phase;
+        let mut slabs = Vec::new();
+        for (si, w) in ws.iter().enumerate() {
+            let base = *rng.pick(&palette);
+            let tone = jitter(base, &mut rng, 0.045, 0.012);
+            slabs.push(Slab {
+                x0: x,
+                w: w * kk,
+                tone,
+                tilt: [rng.range(-1.0, 1.0) * 0.004, rng.range(-1.0, 1.0) * 0.004],
+                polish: rng.range(0.0, 1.0),
+                seed: (ri * 131 + si * 7919) as u32 + 17,
+                round: rng.range(0.006, 0.02),
+                sink: rng.range(-0.003, 0.003),
+            });
+            x += w * kk;
+        }
+        row_slabs.push(slabs);
+    }
+    let joint = lin([92, 84, 70]);
+    let moss = lin([70, 82, 40]);
+    let mut col = vec![[0.0f32; 3]; n * n];
+    let mut hgt = vec![0.0f32; n * n];
+    let mut rough = vec![0.9f32; n * n];
+    for py in 0..n {
+        let wy = (py as f32 + 0.5) * mpp;
+        let ri = row_y.iter().position(|&(y0, h)| wy >= y0 && wy < y0 + h).unwrap_or(rows.len() - 1);
+        let (y0, rh) = row_y[ri];
+        for px in 0..n {
+            let wx = (px as f32 + 0.5) * mpp;
+            let (u, v) = (wx / PAVING_TILE, wy / PAVING_TILE);
+            // which slab: slabs start at x0 (may exceed the tile; wrap)
+            let slabs = &row_slabs[ri];
+            let mut sl = &slabs[0];
+            let mut lx = 0.0;
+            for s in slabs {
+                let d = (wx - s.x0).rem_euclid(PAVING_TILE);
+                if d < s.w {
+                    sl = s;
+                    lx = d;
+                    break;
+                }
+            }
+            let ly = wy - y0;
+            // ragged arris: the edge wanders a few mm, corners chip
+            let wob = (pnoise(u, v, 160, sl.seed) - 0.5) * 0.006 + (pnoise(u, v, 640, sl.seed + 3) - 0.5) * 0.002;
+            let ex = lx.min(sl.w - lx);
+            let ey = ly.min(rh - ly);
+            let cr = sl.round * 1.6;
+            let dcorner = if ex < cr && ey < cr { cr - ((cr - ex).powi(2) + (cr - ey).powi(2)).sqrt() } else { ex.min(ey) };
+            let chip = (pnoise(u, v, 90, sl.seed + 9) - 0.72).max(0.0) * 0.05;
+            let d = dcorner + wob - chip;
+            let jw = 0.004;
+            let stone = smooth(jw, jw + 0.0025, d);
+            // profile: rounded arris then flat worn top with tilt + gentle dishing
+            let edge = (1.0 - (-((d - jw).max(0.0)) / sl.round).exp()).clamp(0.0, 1.0);
+            let cx = lx / sl.w - 0.5;
+            let cy = ly / rh - 0.5;
+            let dish = -(0.25 - cx * cx - cy * cy).max(0.0) * 0.006;
+            let grain = (pnoise(u, v, 420, sl.seed + 5) - 0.5) * 0.0012 + (pnoise(u, v, 900, sl.seed + 6) - 0.5) * 0.0006;
+            // fossil pitting: sparse small pits
+            let pit_n = pnoise(u, v, 700, sl.seed + 11);
+            let pit = if pit_n > 0.86 { (pit_n - 0.86) * 0.03 } else { 0.0 };
+            let top = 0.012 * edge + sl.tilt[0] * cx + sl.tilt[1] * cy + dish + grain - pit + sl.sink;
+            // joint: packed sand a few mm below the arris
+            let sand = (pnoise(u, v, 512, 77) - 0.5) * 0.002;
+            let jh = -0.004 + sand;
+            let k = py * n + px;
+            hgt[k] = jh + (top - jh) * stone;
+            // colour: slab tone, cloudy mottling, darker veins, grime at the arris
+            let mott = pnoise(u, v, 24, sl.seed + 1) * 0.6 + pnoise(u, v, 70, sl.seed + 2) * 0.4;
+            let vein = ((pnoise(u, v, 40, sl.seed + 4) * 18.0).sin().abs()).powf(0.15);
+            let grime = 1.0 - 0.32 * (1.0 - edge).powf(1.5) - pit * 9.0;
+            let speck = if pnoise(u, v, 1000, sl.seed + 8) > 0.9 { 0.82 } else { 1.0 };
+            let f = (0.86 + 0.24 * mott) * (0.9 + 0.1 * vein) * grime * speck;
+            let sc = [sl.tone[0] * f, sl.tone[1] * f, sl.tone[2] * f * 0.98];
+            let mz = (pnoise(u, v, 128, 401) - 0.62).max(0.0) * 3.5;
+            let jc = [
+                joint[0] * (0.8 + 0.4 * sand * 200.0) * (1.0 - mz) + moss[0] * mz,
+                joint[1] * (0.8 + 0.4 * sand * 200.0) * (1.0 - mz) + moss[1] * mz,
+                joint[2] * (0.8 + 0.4 * sand * 200.0) * (1.0 - mz) + moss[2] * mz,
+            ];
+            for ch in 0..3 {
+                col[k][ch] = jc[ch] + (sc[ch] - jc[ch]) * stone;
+            }
+            // foot polish: smooth worn tops, rougher arrises and pits, matte joints
+            let tr = 0.34 + 0.22 * sl.polish + 0.12 * (1.0 - edge) + pit * 8.0 + (pnoise(u, v, 60, sl.seed + 12) - 0.5) * 0.12;
+            rough[k] = 0.95 + (tr - 0.95) * stone;
+        }
+    }
+    let cv = Canvas { n, col, hgt };
+    // height is in metres; one px = mpp metres, so slope = dh / (2 mpp)
+    cv.pack(1.0 / (2.0 * mpp), move |k| rough[k], 60.0)
+}
+
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 fn load(bytes: &[u8]) -> RgbaImage {
     let img = image::load_from_memory(bytes).expect("decode bark").to_rgba8();
     if img.width() != SIZE || img.height() != SIZE {
@@ -364,11 +513,13 @@ pub fn build() -> GroundTextures {
         let a = &atlas;
         let h1 = s.spawn(move || paint_lawn(a));
         let h2 = s.spawn(move || paint_sand(a));
+        let h3 = s.spawn(paint_paving);
         let b = bark();
-        (h1.join().expect("lawn"), (h2.join().expect("sand"), b))
+        (h1.join().expect("lawn"), (h2.join().expect("sand"), (b, h3.join().expect("paving"))))
     });
+    let (bark, paving) = bark;
     eprintln!("[groundtex] built in {:?}", t.elapsed());
-    GroundTextures { albedo: vec![lawn.0, sand.0, bark.0], data: vec![lawn.1, sand.1, bark.1] }
+    GroundTextures { albedo: vec![lawn.0, sand.0, bark.0, paving.0], data: vec![lawn.1, sand.1, bark.1, paving.1] }
 }
 
 #[cfg(test)]

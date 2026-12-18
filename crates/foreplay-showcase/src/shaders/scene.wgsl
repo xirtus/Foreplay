@@ -177,7 +177,8 @@ fn rock_surface(p: vec3f, n: vec3f, base: vec3f, ao_in: f32, wet_in: f32, kind: 
 
 
 // ================================================================== land textures
-// groundtex.rs: 0 painted lawn (1.6 m tile), 1 sand (1.2 m), 2 bark_willow.
+// groundtex.rs: 0 painted lawn (1.6 m tile), 1 sand (1.2 m), 2 bark_willow,
+// 3 limestone paving (4.8 m, axis-aligned rows).
 // Data = GL normal xy, rough, AO / relative height (same packing as rock).
 @group(0) @binding(13) var t_ground_alb: texture_2d_array<f32>;
 @group(0) @binding(14) var t_ground_dat: texture_2d_array<f32>;
@@ -276,6 +277,26 @@ fn land_layer(src: i32, layer: i32, p: vec3f, n: vec3f, tile: f32, gx: vec3f, gy
     let nf = vnoise(xz * 0.23 + seed * 7.0) * 0.65 + vnoise(xz * 0.061 + seed * 3.0) * 0.35;
     let w = smoothstep(-0.12, 0.12, nf - 0.5 + (b.h - a.h) * 0.35);
     return gs_mix(a, b, w);
+}
+
+// Limestone paving (groundtex layer 3) in world xz, rows along +x. Albedo is
+// broken up at street scale (sun-bleached / damp / grimy patches) so the 4.8 m
+// repeat never reads; normals fade with distance like the other land layers.
+fn paving(p: vec3f, gx: vec3f, gy: vec3f, dist: f32) -> GS {
+    let uv = p.xz / 4.8;
+    let a = textureSampleGrad(t_ground_alb, s_repeat, uv, 3, gx.xz / 4.8, gy.xz / 4.8);
+    let d = textureSampleGrad(t_ground_dat, s_repeat, uv, 3, gx.xz / 4.8, gy.xz / 4.8);
+    let t = d.xy * 2.0 - 1.0;
+    var o: GS;
+    let big = fbm2(p.xz * 0.045 + 21.0, 3);
+    let mid = vnoise(p.xz * 0.31 + 4.0);
+    let bleach = mix(vec3f(0.86, 0.85, 0.83), vec3f(1.1, 1.08, 1.04), smoothstep(0.3, 0.75, big));
+    let damp = 1.0 - 0.18 * smoothstep(0.62, 0.85, mid);
+    o.alb = a.rgb * bleach * damp;
+    o.dn = vec3f(t.x, 0.0, -t.y) * (1.0 - smoothstep(25.0, 90.0, dist));
+    o.rough = clamp(d.z + 0.1 * (1.0 - damp) - 0.05 * smoothstep(0.4, 0.8, big), 0.2, 1.0);
+    o.h = d.w;
+    return o;
 }
 
 // Macro grass tone (linear albedo) shared by the terrain and the blades so
@@ -479,15 +500,19 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
         albedo = mix(albedo, dirt_c * vec3f(1.15, 1.05, 0.95), path);
         // road shoulders (gravel)
         albedo = mix(albedo, vec3f(0.22, 0.2, 0.18) * (0.8 + 0.4 * micro) * (0.7 + 0.6 * gm.h), clamp(m.r, 0.0, 1.0));
-        // cobbles
-        if (m.g > 0.01) {
-            let cb = cobble(xz);
-            let stone = mix(vec3f(0.42, 0.37, 0.30), vec3f(0.62, 0.56, 0.47), cb.y) * (0.85 + 0.3 * micro);
-            let c = mix(vec3f(0.16, 0.14, 0.11), stone, cb.x);
-            albedo = mix(albedo, c, m.g);
-            nn = normalize(mix(nn, n, m.g));
-            ao = mix(ao, 0.75 + 0.25 * cb.x, m.g);
-            rough = mix(rough, 0.7, m.g);
+        // paving: worn limestone flags (groundtex layer 3); steep ground
+        // stays earth and grass, the edge frays into packed dirt
+        let pav = clamp(m.g, 0.0, 1.0) * (1.0 - smoothstep(0.07, 0.15, slope));
+        if (pav > 0.01) {
+            let pv = paving(p, gx, gy, dist);
+            // frayed edge: slabs give out into dirt where the mask thins
+            let fray = smoothstep(0.0, 1.0, clamp((pav - 0.5) * 3.0 + (pv.h - 0.6) * 2.0 + (vnoise(xz * 0.9) - 0.5) * 0.8 + 0.5, 0.0, 1.0));
+            let w = select(fray, pav, pav > 0.97);
+            albedo = mix(mix(albedo, dirt_c * 0.9, clamp(pav * 1.5, 0.0, 1.0)), pv.alb, w);
+            nn = normalize(mix(nn, normalize(n + pv.dn * nscale), w));
+            ao = mix(ao, mix(1.0, pv.h, 0.85 * nscale + 0.15), w);
+            rough = mix(rough, pv.rough, w);
+            spec = mix(spec, 0.5, w);
         }
         // darken under forest canopy
         ao *= 1.0 - 0.62 * m.a;
@@ -1075,11 +1100,12 @@ fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
             s.spec = 1.0;
             s.albedo = mix(s.albedo, vec3f(0.05, 0.08, 0.04), smoothstep(0.15, -0.4, p.y) * 0.8);
         }
-        case 16u: { // cobble
-            let cb = cobble(uv);
-            let stone = mix(vec3f(0.42, 0.37, 0.30), vec3f(0.62, 0.56, 0.47), cb.y);
-            s.albedo = mix(vec3f(0.16, 0.14, 0.11), stone, cb.x) * base;
-            s.rough = 0.75;
+        case 16u: { // paving: the terrain's limestone flags, world-aligned
+            let pv = paving(p, dpdx(p), dpdy(p), length(g.cam_pos.xyz - p));
+            s.albedo = pv.alb * base / vec3f(0.72, 0.70, 0.66);
+            s.n = normalize(n + pv.dn * max(n.y, 0.0));
+            s.rough = pv.rough;
+            s.ao = pv.h;
         }
         case 17u: { // fabric
             let weave = (sin(uv.x * 600.0) * sin(uv.y * 600.0)) * 0.05;
