@@ -17,6 +17,8 @@ foreplay-gameplay = { path = "../foreplay-gameplay" }
 foreplay-physics = { path = "../foreplay-physics" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+foreplay-rpg = { path = "../foreplay-rpg" }
+foreplay-abilities = { path = "../foreplay-abilities" }
 
 [lints]
 workspace = true
