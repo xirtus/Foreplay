@@ -62,9 +62,9 @@ impl TestWorld {
         Self { ground, boxes: Vec::new(), decks: Vec::new(), pools: Vec::new(), sea: false, swell: None, surf: None, surface: Surface::Asphalt, field: None }
     }
 
-    fn box_push(b: &SolidBox, p: Vec3, r: f32) -> Vec2 {
+    fn box_push(b: &SolidBox, p: Vec3, r: f32, h: f32) -> Vec2 {
         // feet below the top and head above the bottom
-        if p.y >= b.max.y - 0.02 || p.y + 1.7 < b.min.y {
+        if p.y >= b.max.y - 0.02 || p.y + h < b.min.y {
             return Vec2::ZERO;
         }
         let q = Vec2::new(p.x.clamp(b.min.x, b.max.x), p.z.clamp(b.min.z, b.max.z));
@@ -94,8 +94,10 @@ impl TestWorld {
 }
 
 impl WorldQuery for TestWorld {
+    /// Terrain only (props are found through `ground_below` / `blocked`),
+    /// like the island: a box edge must not read as a 70° terrain slope.
     fn height(&self, x: f32, z: f32) -> f32 {
-        self.ground_below(Vec3::new(x, f32::MAX, z))
+        (self.ground)(x, z)
     }
     fn blocked(&self, p: Vec3, r: f32) -> bool {
         self.push_out(p, r) != Vec2::ZERO
@@ -103,7 +105,17 @@ impl WorldQuery for TestWorld {
     fn push_out(&self, p: Vec3, r: f32) -> Vec2 {
         let mut out = Vec2::ZERO;
         for b in &self.boxes {
-            out += Self::box_push(b, p, r);
+            out += Self::box_push(b, p, r, 1.7);
+        }
+        out
+    }
+    fn blocked_span(&self, p: Vec3, r: f32, h: f32) -> bool {
+        self.push_out_span(p, r, h) != Vec2::ZERO
+    }
+    fn push_out_span(&self, p: Vec3, r: f32, h: f32) -> Vec2 {
+        let mut out = Vec2::ZERO;
+        for b in &self.boxes {
+            out += Self::box_push(b, p, r, h);
         }
         out
     }

@@ -185,12 +185,13 @@
     "id": "avatar-locomotion",
     "name": "Hero locomotion and parkour",
     "category": "gameplay",
-    "summary": "One 120 Hz body rig over any WorldQuery: walk, sprint, crouch, sprint-slide, jump with coyote time, double jump, vault, wall climb with stamina, mantle, ledge boost, landing impacts.",
+    "summary": "One 120 Hz body rig over any WorldQuery: walk, sprint, crouch with headroom, Hyper slide (3.8 m/s gate, 0.2 s boost, stamina), jump with coyote time and stamina cost, double jump, vault, Hyper dodge roll, Hyper falling ledge catch, ledge hang with shimmy, Voyager wall run + wall kick, Voyager landing roll, coil tuck, wall climb, mantle, landing impacts; AvatarTuning::hyper() preset.",
     "status": "shipping",
     "crate": "foreplay-gameplay",
     "paths": [
       "crates/foreplay-gameplay/src/avatar/mod.rs",
       "crates/foreplay-gameplay/src/avatar/ground.rs",
+      "crates/foreplay-gameplay/src/avatar/moves.rs",
       "crates/foreplay-gameplay/src/lib.rs",
       "crates/foreplay-gameplay/src/math.rs"
     ],
@@ -205,10 +206,11 @@
       "crates/foreplay-showcase/src/play/game.rs"
     ],
     "controls": {
-      "Ctrl or C": "crouch, slide, let go of a wall",
-      "Shift": "sprint",
-      "Space": "jump / double jump / vault",
-      "W A S D": "move"
+      "Ctrl or C": "crouch, slide, tuck legs in the air, tap just before a big landing to roll it off, drop from a ledge",
+      "Shift": "sprint (run at a wall beside you to wall-run)",
+      "Space": "jump / double jump / vault; hold while falling to catch a ledge; jump off a wall run",
+      "W A S D": "move (shimmy while hanging)",
+      "X": "dodge roll (vaults a low ledge ahead instead)"
     },
     "depends": [],
     "tags": [
@@ -217,9 +219,12 @@
       "locomotion"
     ],
     "license": "MPL-2.0",
-    "docs": [],
+    "docs": [
+      "docs/ports/hyper-gamedev-suite/locomotion.md",
+      "docs/LOCOMOTION_GAPS.md"
+    ],
     "repo": "",
-    "notes": "Every activity plugin hands the body back to this rig. A level implements WorldQuery (ground, solids, water, surface type) and gets all of it."
+    "notes": "Every activity plugin hands the body back to this rig. A level implements WorldQuery (ground, solids, water, surface type; blocked_span for crawl spaces) and gets all of it. Sources: Hyper first (roll/catch/slide/traversal numbers), then Voyager fp_parkour (wall run, landing roll, coil), then the Jem/Tekkaman three.js game (ledge hang). Gap table: docs/LOCOMOTION_GAPS.md."
   },
   {
     "id": "causal-fields",

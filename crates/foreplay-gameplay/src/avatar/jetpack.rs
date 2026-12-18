@@ -30,7 +30,7 @@ pub struct JetpackTuning {
     pub boost: f32,
     /// Quadratic drag coefficient per metre (a = k·v²).
     pub drag: f32,
-    /// Seconds of fuel at full thrust.
+    /// Seconds of fuel at full thrust (Hyper `AC_Jetpack` Thruster_Time_Max = 15 s).
     pub burn_time: f32,
     /// Seconds to refill from empty while standing on the ground.
     pub refill_time: f32,
@@ -40,7 +40,7 @@ pub struct JetpackTuning {
 
 impl Default for JetpackTuning {
     fn default() -> Self {
-        Self { max_lift: 2.1 * G, strafe: 11.0, boost: 1.8, drag: 0.045, burn_time: 12.0, refill_time: 6.0, min_light: 0.12 }
+        Self { max_lift: 2.1 * G, strafe: 11.0, boost: 1.8, drag: 0.045, burn_time: 15.0, refill_time: 6.0, min_light: 0.12 }
     }
 }
 

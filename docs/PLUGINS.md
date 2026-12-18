@@ -22,7 +22,7 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
-| **Hero character and animation** `hero-character` | shipping (6721 lines) | The playable hero: our own models (Andreas Xirtus) with CPU skinning, procedural gait and mode poses for every activity, props (board, wingsuit membranes, weapons), plus NPC model loading. | `crates/foreplay-showcase/src/play/hero.rs`<br>`crates/foreplay-showcase/src/play/hero`<br>`crates/foreplay-showcase/src/play/models` | `Hero`, `CharacterAsset`, `AnimLib` |
+| **Hero character and animation** `hero-character` | shipping (6751 lines) | The playable hero: our own models (Andreas Xirtus) with CPU skinning, procedural gait and mode poses for every activity, props (board, wingsuit membranes, weapons), plus NPC model loading. | `crates/foreplay-showcase/src/play/hero.rs`<br>`crates/foreplay-showcase/src/play/hero`<br>`crates/foreplay-showcase/src/play/models` | `Hero`, `CharacterAsset`, `AnimLib` |
 | **Motion library (locomotion blending, IK, facial)** `motion-library` | experimental (10885 lines) | Quaternion TRS locomotion blending with inertialization, phase sync, warping, look-at and foot-plant IK, procedural clip crafting; PBIK, spline IK and spring dynamics; FACS facial solver, contextual multi-actor animation, N-legged locomotor. | `crates/foreplay-core/src/locomotion_crafter.rs`<br>`crates/foreplay-core/src/controlrig_deformer.rs`<br>`crates/foreplay-core/src/metahuman_contextual.rs` | `HumanoidRigMap`, `PbikEffector`, `FacsControl` |
 | **Neural deformation** `neural-deform` | mac-only | Learned corrective deformation (tiny network weights, cluster hierarchy, fixed-point gradients) for muscles and cloth. | `crates/foreplay-physics/src/neural_deform.rs` | `TinyNedoV3Weights` |
 | **Persona digital humans** `persona` | mac-only | Our MetaHuman alternative: parametric body (MHR), DNA rig codec, rig evaluation, strand hair with card baking, separable SSS skin and eye optics, 2D-pattern garments draped on the body, GPU skinning and crowd animation, Persona Studio in the editor. | `crates/foreplay-persona`<br>`crates/foreplay-render/src/persona_gpu.rs`<br>`crates/foreplay-editor/src/persona_studio.rs` | `PersonaBodySolver`, `PersonaBodyParams`, `DnaReader`, `GarmentDrapeSolver` |
@@ -32,14 +32,14 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
 | **Engine core (IR, core, platform, assets)** `engine-core` | shipping (27579 lines) | Scene IR, ECS core types and transforms, platform layer (Linux, macOS, Windows, WebGPU, SexOS), asset loading (glTF, BVH, mannequins). | `crates/foreplay-ir`<br>`crates/foreplay-core/src/lib.rs`<br>`crates/foreplay-platform`<br>`crates/foreplay-assets` | `ForeplayTransform3D`, `HostTarget` |
-| **Play runtime (window, input, HUD, game loop)** `play-runtime` | shipping (2998 lines) | The game loop every sandbox game runs on: winit window, keyboard/mouse/pad mapping, fixed 120 Hz ticks, dynamic resolution, scripted headless runs with screenshots, HUD, the island game state machine that owns every activity, and the project launcher. | `crates/foreplay-showcase/src/play/app.rs`<br>`crates/foreplay-showcase/src/play/game.rs`<br>`crates/foreplay-showcase/src/play/hud.rs`<br>`crates/foreplay-showcase/src/play/mod.rs`<br>`crates/foreplay-showcase/src/launch.rs` | `Game`, `PlayInput`, `PlayFrame`, `IslandGame`, `run_project`, `PluginGate` |
+| **Play runtime (window, input, HUD, game loop)** `play-runtime` | shipping (3007 lines) | The game loop every sandbox game runs on: winit window, keyboard/mouse/pad mapping, fixed 120 Hz ticks, dynamic resolution, scripted headless runs with screenshots, HUD, the island game state machine that owns every activity, and the project launcher. | `crates/foreplay-showcase/src/play/app.rs`<br>`crates/foreplay-showcase/src/play/game.rs`<br>`crates/foreplay-showcase/src/play/hud.rs`<br>`crates/foreplay-showcase/src/play/mod.rs`<br>`crates/foreplay-showcase/src/launch.rs` | `Game`, `PlayInput`, `PlayFrame`, `IslandGame`, `run_project`, `PluginGate` |
 
 ## gameplay
 
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
 | **Abilities and attributes** `abilities` | shipping (11409 lines) | Gameplay tags, attribute sets, abilities, cyberware, duels and 3D fighter moves (a GAS-style system without the bloat). | `crates/foreplay-abilities` | `GameplayTagContainer`, `AttributeSet` |
-| **Hero locomotion and parkour** `avatar-locomotion` | shipping (1389 lines) | One 120 Hz body rig over any WorldQuery: walk, sprint, crouch, sprint-slide, jump with coyote time, double jump, vault, wall climb with stamina, mantle, ledge boost, landing impacts. | `crates/foreplay-gameplay/src/avatar/mod.rs`<br>`crates/foreplay-gameplay/src/avatar/ground.rs`<br>`crates/foreplay-gameplay/src/lib.rs`<br>`crates/foreplay-gameplay/src/math.rs` | `Avatar`, `AvatarInput`, `AvatarTuning`, `WorldQuery`, `AnimState` |
+| **Hero locomotion and parkour** `avatar-locomotion` | shipping (1857 lines) | One 120 Hz body rig over any WorldQuery: walk, sprint, crouch with headroom, Hyper slide (3.8 m/s gate, 0.2 s boost, stamina), jump with coyote time and stamina cost, double jump, vault, Hyper dodge roll, Hyper falling ledge catch, ledge hang with shimmy, Voyager wall run + wall kick, Voyager landing roll, coil tuck, wall climb, mantle, landing impacts; AvatarTuning::hyper() preset. | `crates/foreplay-gameplay/src/avatar/mod.rs`<br>`crates/foreplay-gameplay/src/avatar/ground.rs`<br>`crates/foreplay-gameplay/src/avatar/moves.rs`<br>`crates/foreplay-gameplay/src/lib.rs`<br>`crates/foreplay-gameplay/src/math.rs` | `Avatar`, `AvatarInput`, `AvatarTuning`, `WorldQuery`, `AnimState` |
 | **Combat: guns, blade, enemies** `combat` | experimental (4273 lines) | First-person and over-the-shoulder shooting, weapon models, recoil, hit FX, a third-person blade with combos, and enemies that patrol, take cover and fight. | `crates/foreplay-showcase/src/play/combat.rs`<br>`crates/foreplay-showcase/src/play/combat` | `Combat`, `Vitals`, `CombatEvents` |
 | **Fernbank vehicles (source of `vehicles`)** `fernbank-vehicles-legacy` | experimental (3431 lines) | CitySample-style driving and demolition world mode in foreplay-player; the `vehicles` plugin was ported from it. | `crates/foreplay-player/src/fernbank_vehicles.rs` | `VehicleArchetypeSpec` |
 | **Voyager first person** `first-person` | shipping (3160 lines) | True first-person view with the body visible, wide-angle hipfire lens, ADS optics and the Hyper FPS arm rig; V swaps first and third person anywhere. | `crates/foreplay-fps/src/first_person_scene.rs`<br>`crates/foreplay-fps/src/hyper_fps_rig.rs`<br>`crates/foreplay-fps/src/unified_controller.rs` | `FirstPersonRenderConfig`, `HyperFpsMotionProfile`, `UnifiedPlayerController` |
@@ -128,10 +128,11 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 
 | Key | Action | Plugin |
 |---|---|---|
-| Ctrl or C | crouch, slide, let go of a wall | `avatar-locomotion` |
-| Shift | sprint | `avatar-locomotion` |
-| Space | jump / double jump / vault | `avatar-locomotion` |
-| W A S D | move | `avatar-locomotion` |
+| Ctrl or C | crouch, slide, tuck legs in the air, tap just before a big landing to roll it off, drop from a ledge | `avatar-locomotion` |
+| Shift | sprint (run at a wall beside you to wall-run) | `avatar-locomotion` |
+| Space | jump / double jump / vault; hold while falling to catch a ledge; jump off a wall run | `avatar-locomotion` |
+| W A S D | move (shimmy while hanging) | `avatar-locomotion` |
+| X | dodge roll (vaults a low ledge ahead instead) | `avatar-locomotion` |
 | 1-6 | weapons | `combat` |
 | Left mouse | fire | `combat` |
 | Q | melee | `combat` |
@@ -296,6 +297,7 @@ Modules of 400+ lines and crates that no plugin covers. Each is either a system 
 - `crates/foreplay-player/src/hyper_inspect.rs` (630 lines)
 - `crates/foreplay-player/src/showcase_view.rs` (616 lines)
 - `crates/foreplay-player/src/showcase_beacons.rs` (611 lines)
+- `crates/foreplay-gameplay/src/avatar` (609 lines)
 - `crates/foreplay-core/src/city_lanes.rs` (604 lines)
 - `crates/foreplay-core/src/pcg.rs` (604 lines)
 - `crates/foreplay-core/src/control_points.rs` (600 lines)

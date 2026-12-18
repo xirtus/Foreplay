@@ -54,6 +54,8 @@ pub struct PlayInput {
     pub skate: bool,
     /// J: light / cut the jetpack.
     pub jetpack: bool,
+    /// X: dodge roll (vaults a low ledge ahead instead).
+    pub dodge: bool,
     /// V: first person / third person.
     pub toggle_view: bool,
     /// Left mouse.

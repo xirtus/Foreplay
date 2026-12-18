@@ -10,6 +10,7 @@
 //! slide with 3.2 m/s burst, 2.6 m/s ledge boost, climb stamina 0.14 per wall
 //! boost and 0.35/s regen, double-tap-to-wingsuit window).
 
+use super::moves::{COIL_CLEARANCE, CROUCH_HEIGHT, LANDING_ROLL_TIME, ROLL_IMPACT};
 use super::{Avatar, AvatarEvent, AvatarInput, Mantle, Pressed};
 use crate::math::{flat, smoothstep, xz, G};
 use crate::{AvatarMode, Surface, WorldQuery};
@@ -18,8 +19,15 @@ use bevy_math::{Vec2, Vec3};
 const DOUBLE_JUMP_FORWARD_BOOST: f32 = 2.4;
 const DOUBLE_JUMP_MAX_CURRENT_VY: f32 = 6.0;
 const DOUBLE_JUMP_MAX_HORIZ: f32 = 12.0;
-const SLIDE_MIN_ENTRY: f32 = 3.5;
-const SLIDE_BURST: f32 = 3.2;
+/// Hyper sliding.json: planar speed gate to start a slide, exit speed, a
+/// 0.2 s boost (spread over time, not a velocity pop) and a one-off stamina cost.
+const SLIDE_MIN_ENTRY: f32 = 3.8;
+const SLIDE_EXIT: f32 = 2.0;
+const SLIDE_BOOST_TIME: f32 = 0.2;
+const SLIDE_BOOST_ACCEL: f32 = 16.0;
+const SLIDE_COST: f32 = 0.05;
+/// Hyper JumpStaminaCosts = 10 of 100.
+const JUMP_COST: f32 = 0.10;
 const SLIDE_MIN_TIME: f32 = 0.55;
 const LEDGE_BOOST_FORWARD: f32 = 2.6;
 const WALL_BOOST_UP: f32 = 4.2;
@@ -66,12 +74,15 @@ impl Avatar {
         let n = ((len / 0.1).ceil() as usize).clamp(1, 32);
         let sub = d / n as f32;
         let cos_max = self.tuning.max_slope_deg.to_radians().cos();
+        // low body (crouch, slide, roll) fits under ceilings a standing one can't
+        let low = matches!(self.mode, AvatarMode::Crouch | AvatarMode::Slide | AvatarMode::Roll);
+        let span = (CROUCH_HEIGHT - step.max(0.05)).max(0.3);
         let mut wall = None;
         for _ in 0..n {
             let mut target = xz(self.pos) + sub;
             // props: push the body circle out, sliding along the wall
             let body = Vec3::new(target.x, self.pos.y + step.max(0.05), target.y);
-            let push = world.push_out(body, r);
+            let push = if low { world.push_out_span(body, r, span) } else { world.push_out(body, r) };
             if push != Vec2::ZERO {
                 target += push;
                 let wn = push.normalize_or_zero();
@@ -97,7 +108,8 @@ impl Avatar {
                         return false;
                     }
                 }
-                !world.blocked(Vec3::new(q.x, me.pos.y + step.max(0.05), q.y), r * 0.98)
+                let body = Vec3::new(q.x, me.pos.y + step.max(0.05), q.y);
+                if low { !world.blocked_span(body, r * 0.98, span) } else { !world.blocked(body, r * 0.98) }
             };
             if free(target, self) {
                 self.pos.x = target.x;
@@ -155,7 +167,7 @@ impl Avatar {
     }
 
     /// Obstacle in front: (top height or None if too tall/none, wall normal).
-    fn ledge_ahead(&self, world: &dyn WorldQuery, dir: Vec2, reach: f32) -> Option<f32> {
+    pub(crate) fn ledge_ahead(&self, world: &dyn WorldQuery, dir: Vec2, reach: f32) -> Option<f32> {
         let probe = xz(self.pos) + dir * (self.tuning.radius + reach);
         let knee = Vec3::new(probe.x, self.pos.y + self.tuning.step + 0.05, probe.y);
         if !Self::solid_at(world, knee) {
@@ -202,12 +214,23 @@ impl Avatar {
         }
     }
 
-    fn land(&mut self, floor: f32) {
+    pub(crate) fn land(&mut self, floor: f32) {
         let impact = (-self.vel.y).max(0.0);
         self.pos.y = floor;
         self.vel.y = 0.0;
         self.grounded = true;
         self.air_jumps = 1;
+        self.tuck = false;
+        // Voyager timed roll: crouch tapped just before a big impact rolls it off
+        if impact >= ROLL_IMPACT && self.roll_buffer > 0.0 && impact < CRASH_LANDING * 1.3 {
+            self.roll_buffer = 0.0;
+            let hv = xz(self.vel);
+            let dir = hv.try_normalize().unwrap_or(self.fwd2());
+            let sp = hv.length().clamp(3.5, self.tuning.sprint + 1.5);
+            self.emit(AvatarEvent::LandingRoll { speed: impact });
+            self.start_roll(dir, sp, LANDING_ROLL_TIME, false);
+            return;
+        }
         if impact >= CRASH_LANDING {
             self.health -= (impact - HARD_LANDING) * 6.0;
             self.vel *= 0.3;
@@ -273,17 +296,22 @@ impl Avatar {
         let hs = hv.length();
         let downhill = Vec2::new(n.x, n.z);
 
+        // --- dodge roll (Hyper X)
+        if pr.dodge && self.recover <= 0.0 && self.mode != AvatarMode::Slide && self.try_dodge(inp, world) {
+            return;
+        }
+        let stand_room = self.headroom(world);
+
         // --- slide (sprint + crouch) and forced slide on steep ground
         if self.mode != AvatarMode::Slide
             && pr.crouch
             && hs >= SLIDE_MIN_ENTRY
+            && self.stamina >= SLIDE_COST
             && self.slide_cooldown <= 0.0
             && self.recover <= 0.0
         {
             self.slide_dir = hv / hs;
-            let b = self.slide_dir * (hs + SLIDE_BURST);
-            self.vel.x = b.x;
-            self.vel.z = b.y;
+            self.stamina -= SLIDE_COST;
             self.slide_cooldown = 0.9;
             self.emit(AvatarEvent::SlideStart);
             self.set_mode(AvatarMode::Slide);
@@ -296,6 +324,9 @@ impl Avatar {
             let mu = if steep { 0.15 } else { 0.42 };
             let mut v = xz(self.vel);
             v += downhill * G * 1.0 * dt;
+            if self.mode_time < SLIDE_BOOST_TIME && !steep {
+                v += self.slide_dir * SLIDE_BOOST_ACCEL * dt;
+            }
             let sp = v.length();
             if sp > 1e-3 {
                 let fr = (mu * G * n.y * dt).min(sp);
@@ -308,13 +339,15 @@ impl Avatar {
             if v.length_squared() > 0.04 {
                 self.turn_towards(v, 6.0, dt);
             }
-            let done = !steep && (v.length() < 2.0 || (!inp.crouch && self.mode_time > SLIDE_MIN_TIME));
+            // Hyper: ends below the exit speed, or on release once there is room to stand
+            let done = !steep && (v.length() < SLIDE_EXIT || (!inp.crouch && self.mode_time > SLIDE_MIN_TIME && stand_room));
             if done {
-                self.set_mode(if inp.crouch { AvatarMode::Crouch } else { AvatarMode::Walk });
+                self.set_mode(if inp.crouch || !stand_room { AvatarMode::Crouch } else { AvatarMode::Walk });
             }
         } else {
             // --- walk / sprint / crouch
-            let crouching = inp.crouch && !inp.sprint;
+            // stay down under a low ceiling (Hyper crouch capsule 1.2 m)
+            let crouching = (inp.crouch && !inp.sprint) || !stand_room;
             let sprinting = inp.sprint && !crouching && self.stamina > 0.02 && inp.mv.length_squared() > 0.04;
             let base = if self.recover > 0.0 {
                 0.0
@@ -381,6 +414,7 @@ impl Avatar {
                 return;
             }
             self.vel.y = tu.jump_speed;
+            self.stamina = (self.stamina - JUMP_COST).max(0.0);
             self.grounded = false;
             self.coyote = 0.0;
             self.peak_y = self.pos.y;
@@ -469,6 +503,14 @@ impl Avatar {
             self.open_wingsuit();
             return;
         }
+        // Hyper falling ledge catch: hold jump on the way down next to an edge
+        if self.try_ledge_catch(inp, world) {
+            return;
+        }
+        // Voyager wall run at speed along a wall beside you
+        if self.try_wallrun(world) {
+            return;
+        }
         // grab a wall while holding jump
         if inp.jump && self.vel.y < 2.5 && self.stamina > 0.1 {
             if let Some(dir) = inp.mv.try_normalize() {
@@ -492,9 +534,12 @@ impl Avatar {
         let g = if self.vel.y > 0.0 && !inp.jump { tu.gravity * 1.8 } else { tu.gravity };
         self.vel.y = (self.vel.y - g * dt).max(-TERMINAL);
 
+        // Voyager coil jump: crouch in the air tucks the legs over an edge
+        self.tuck = inp.crouch && self.vel.y > -4.0;
+        let lift = if self.tuck { 0.12 + COIL_CLEARANCE } else { 0.12 };
         let d = xz(self.vel) * dt;
-        let _ = self.move_xz(world, d, 0.12);
-        let floor_before = world.ground_below(self.pos + Vec3::Y * 0.12);
+        let _ = self.move_xz(world, d, lift);
+        let floor_before = world.ground_below(self.pos + Vec3::Y * lift);
         self.pos.y += self.vel.y * dt;
         if self.pos.y <= floor_before && self.vel.y <= 0.0 {
             self.land(floor_before);

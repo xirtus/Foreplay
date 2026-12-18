@@ -468,6 +468,34 @@ pub fn slide(c: &Ctx) -> Pose {
     pose
 }
 
+// ------------------------------------------------------------ roll / wall run
+
+/// Forward shoulder roll (dodge roll and landing roll): `AnimState::action`
+/// is the progress, the hips somersault once while the body tucks.
+pub fn roll(c: &Ctx) -> Pose {
+    let mut pose = locomotion(c, 1.0);
+    let act = c.a.action.clamp(0.0, 1.0);
+    let r = smooth(act);
+    let tuck = (act * PI).sin();
+    pose.rot[HIPS] = rx(r * TAU) * pose.rot[HIPS];
+    pose.hips.y -= 0.5 * tuck * c.sk.scale();
+    set_spine(&mut pose, 0.8 * tuck, 0.0, 0.0);
+    pose.rot[HEAD] = rx(0.5 * tuck);
+    for l in [LEFT, RIGHT] {
+        set_leg(&mut pose, l, 1.7 * tuck, 0.1, 2.1 * tuck, 0.3);
+        set_arm(&mut pose, l, 1.1 * tuck, 0.35, 0.0, 1.6 * tuck);
+        set_fingers(&mut pose, l, 0.5, 0.4);
+    }
+    pose
+}
+
+/// Running along a wall: sprint cycle, body tilted away from the wall.
+pub fn wallrun(c: &Ctx) -> Pose {
+    let mut pose = locomotion(c, 0.0);
+    pose.rot[HIPS] = rz(-c.a.lean.x * 0.9) * pose.rot[HIPS];
+    pose
+}
+
 // ------------------------------------------------------------ climb
 
 pub fn climb(c: &Ctx) -> Pose {
@@ -993,7 +1021,7 @@ pub fn mode_pose(c: &Ctx, mode: AvatarMode) -> Pose {
         AvatarMode::Crouch => locomotion(c, 1.0),
         AvatarMode::Slide => slide(c),
         AvatarMode::Air | AvatarMode::Jetpack => air(c),
-        AvatarMode::Climb => climb(c),
+        AvatarMode::Climb | AvatarMode::Hang => climb(c),
         AvatarMode::Wingsuit => wingsuit(c),
         AvatarMode::Parachute => parachute(c),
         AvatarMode::Swim => swim(c),
@@ -1003,6 +1031,8 @@ pub fn mode_pose(c: &Ctx, mode: AvatarMode) -> Pose {
         AvatarMode::Wipeout => wipeout(c),
         AvatarMode::Driving => driving(c),
         AvatarMode::Skate | AvatarMode::Grind => skate(c),
+        AvatarMode::Roll => roll(c),
+        AvatarMode::WallRun => wallrun(c),
     }
 }
 

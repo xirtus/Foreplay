@@ -262,6 +262,9 @@ fn mode_name(m: AvatarMode) -> &'static str {
         AvatarMode::Skate => "SKATING",
         AvatarMode::Grind => "GRINDING",
         AvatarMode::Jetpack => "JETPACK",
+        AvatarMode::Roll => "ROLL",
+        AvatarMode::WallRun => "WALL RUN",
+        AvatarMode::Hang => "HANGING",
     }
 }
 
@@ -672,6 +675,7 @@ impl IslandGame {
                 crouch: inp.crouch,
                 wingsuit: inp.wingsuit,
                 jetpack: inp.jetpack,
+                dodge: inp.dodge,
                 surf: inp.surf,
                 pump: inp.jump,
                 aim_pitch: self.cam_pitch,
@@ -794,7 +798,7 @@ impl IslandGame {
                 pos: Vec2::new(0.30, 0.965),
                 size_px: 13.0,
                 rgba: dim,
-                text: "E talk  F car  G wingsuit  J jetpack  B surf  K skate  1-6 weapons  Q melee  Tab bag  V view".into(),
+                text: "E talk  F car  G wingsuit  J jetpack  X roll  B surf  K skate  1-6 weapons  Q melee  Tab bag  V view".into(),
             },
         ];
         if let Some((msg, until)) = &self.toast {
