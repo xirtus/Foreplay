@@ -17,3 +17,4 @@ release-secret.txt
 *.viv
 *.big
 *.wad
+/assets-local/

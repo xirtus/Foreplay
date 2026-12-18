@@ -118,6 +118,42 @@ pub struct PlayFrame {
     pub hud: Vec<HudText>,
     /// Filled HUD rectangles, drawn before `hud` text (added by the live worker).
     pub rects: Vec<HudRect>,
+    /// Imported, texture-mapped models (Andreas Xirtus, townsfolk, cars, guns).
+    pub textured: Vec<TexturedDraw>,
+}
+
+/// An imported RGBA8 texture. The renderer keeps one GPU copy per `Arc`.
+pub type Texture = Arc<image::RgbaImage>;
+
+/// A mesh from an imported model drawn with its own textures (glTF PBR
+/// metallic-roughness). Vertices use [`crate::mesh::Vertex`]: `uv` samples the
+/// textures, `color` multiplies the albedo (glTF base colour factor), `mat`
+/// should be [`crate::mesh::mat::FABRIC`] / `GLOSS_PAINT` / `GLASS`-like ids for
+/// the lighting model fallback, `aux` = metallic factor, `wind` = roughness factor.
+#[derive(Clone)]
+pub struct TexturedDraw {
+    pub mesh: Arc<crate::mesh::Mesh>,
+    pub model: Mat4,
+    /// sRGB base colour (+ alpha).
+    pub albedo: Texture,
+    /// Tangent-space normal map (linear), if any.
+    pub normal: Option<Texture>,
+    /// glTF metallic-roughness map (G = roughness, B = metallic), if any.
+    pub metal_rough: Option<Texture>,
+    /// Alpha-blended (glass, hair cards); otherwise alpha-tested at 0.5.
+    pub blend: bool,
+}
+
+/// Root of the local SupraSurfer / j3games model folder (not in git: the
+/// models are large and some carry third-party licences, see
+/// `crates/foreplay-showcase/assets-manifest.md`). `FP_SUPRASURFER_ASSETS`
+/// overrides; otherwise `<repo>/assets-local/suprasurfer`. `None` when absent:
+/// the game then falls back to its procedural stand-ins.
+pub fn asset_root() -> Option<std::path::PathBuf> {
+    let p = std::env::var_os("FP_SUPRASURFER_ASSETS")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets-local/suprasurfer"));
+    p.is_dir().then_some(p)
 }
 
 /// A playable game driven by [`app`]: the window loop and the headless

@@ -784,7 +784,7 @@ impl Game for IslandGame {
         self.causal.set_camera(eye);
         self.causal.step(dt.max(1.0 / 120.0), t, Vec3::new(2.6, 0.0, -2.2));
         let (hud, rects) = self.hud(t);
-        PlayFrame { view, draws, hud, rects }
+        PlayFrame { view, draws, hud, rects, textured: Vec::new() }
     }
 
     fn overlays(&mut self) -> Vec<&mut dyn OverlayPass> {
