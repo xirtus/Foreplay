@@ -95,3 +95,32 @@ impl PhotoMaterials {
         t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2), ..Default::default() })
     }
 }
+
+static CURRENT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// The build the frame host was last created for ([`crate::app::frame::Frame::new`]
+/// sets it from `Quality::build`). Systems whose live change is only the WGSL
+/// text (shared `WaterShared` grew, same bindings) pick their shader with
+/// [`uw_wgsl!`](crate::uw_wgsl) when they are built. Process-wide: keep live
+/// and src frames in separate test binaries.
+pub fn current() -> Build {
+    if CURRENT.load(std::sync::atomic::Ordering::Relaxed) == 1 { Build::Live } else { Build::Src }
+}
+
+/// Sets [`current`].
+pub fn set_current(build: Build) {
+    CURRENT.store(build.is_live() as u8, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// `uw_wgsl!("name.wgsl")`: `shaders/live/name.wgsl` when [`current`] is
+/// `Live`, else `shaders/name.wgsl` (both embedded).
+#[macro_export]
+macro_rules! uw_wgsl {
+    ($name:literal) => {
+        if $crate::build::current().is_live() {
+            include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/shaders/live/", $name))
+        } else {
+            include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/shaders/", $name))
+        }
+    };
+}

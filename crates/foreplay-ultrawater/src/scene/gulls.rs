@@ -688,7 +688,7 @@ impl Gulls {
         let mesh = gull_mesh();
         let bytes = mesh.vertices.len() + mesh.corners.len() * 2 + 2 * frame_length * 4;
         assert!(bytes <= BUDGET, "Gull mesh exceeds its GPU budget at {bytes} bytes");
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("uw-gull-flight"), source: wgpu::ShaderSource::Wgsl(GULL_WGSL.into()) });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("uw-gull-flight"), source: wgpu::ShaderSource::Wgsl(crate::uw_wgsl!("gull.wgsl").into()) /* uw4-live */ });
         let uniform = |binding, visibility| wgpu::BindGroupLayoutEntry {
             binding,
             visibility,

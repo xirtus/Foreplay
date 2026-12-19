@@ -382,6 +382,7 @@ impl Frame {
         height: u32,
         build_scenes: impl FnOnce(&mut SceneContext<'_>) -> Vec<Box<dyn OpaqueScene>>,
     ) -> Self {
+        crate::build::set_current(quality.build); // uw4-live: systems pick their live WGSL (uw_wgsl!)
         let samplers = Samplers::new(device);
         let hero_rock = island_height::hero_rock();
         let shared_buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -401,7 +402,7 @@ impl Frame {
         let photo_sky = photo.as_ref().map(|p| p.upload_sky(device, queue));
         let sky = SkySystem::with_photo(device, queue, &mut mipgen, &shared_buf, &samplers, quality.msaa, !quality.mobile, photo_sky.as_ref());
         let tex = bake_water_textures(device, queue, &mut mipgen, 512);
-        let ocean = OceanSim::new(device, queue, &mut mipgen, OceanParams::default());
+        let ocean = OceanSim::new(device, queue, &mut mipgen, if quality.build.is_live() { OceanParams { capillary_fade: 0.009, ..OceanParams::default() } } else { OceanParams::default() }) /* uw4-live: photo stage 'sea' */;
         let caustics = WaveCaustics::new(device, queue, &ocean, &mut mipgen, &samplers.lin_rep);
         let shadows = ShadowMaps::new(device, queue, if quality.mobile { 2048 } else { 4096 }, 1024);
 
@@ -850,6 +851,14 @@ impl Frame {
         sp.wave_damp[1] = v.chop_damp;
         sp.optics[3] = v.mist;
         sp.shore_wave[0] = v.shore_amplitude;
+        // uw4-live: the live selectView raises the Beach walk swash (amplitude .88, steepness 1.13).
+        if self.quality.build.is_live() {
+            let beach = v.parent == "Beach walk";
+            if beach {
+                sp.shore_wave[0] = 0.88;
+            }
+            sp.shore_wave[3] = if beach { 1.13 } else { 1.0 };
+        }
         self.set_sun(v.sun.0, v.sun.1, v.sun.2);
         // views[name]()
         self.pose = v.pose;
