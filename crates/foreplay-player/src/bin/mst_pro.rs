@@ -34,7 +34,8 @@ use foreplay_render::mst_ground_system::{
     generate_ground_scatter,
 };
 use foreplay_render::neptune::ocean::{
-    IfftGridSize, IfftOceanConfig, IfftOceanGpu, solonenko_mobley_jerlov_1c_mu,
+    IfftGridSize, IfftOceanConfig, IfftOceanGpu, WHITECAP_SHARPNESS,
+    solonenko_mobley_jerlov_1c_mu,
 };
 use foreplay_render::neptune::ocean_render::{
     InfiniteOceanCamera, InfiniteOceanConfig, InfiniteOceanRenderer,
@@ -4749,6 +4750,61 @@ struct DrawItem {
     cast_shadow: bool,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct MstOceanWeather {
+    wind_speed_mps: f32,
+    choppiness: f32,
+    foam_strength: f32,
+    whitecap_threshold: f32,
+}
+
+impl MstOceanWeather {
+    // Measured with Neptune's Monahan calibration at the 128-point grid and 65 km fetch below.
+    // Applying the fitted threshold keeps the calibration's GPU readbacks out of the frame loop.
+    fn for_weather(weather: WeatherKind) -> Self {
+        match weather {
+            WeatherKind::Storm => Self {
+                wind_speed_mps: 17.5,
+                choppiness: 1.25,
+                foam_strength: 1.6,
+                whitecap_threshold: 0.7921876,
+            },
+            WeatherKind::Rain => Self {
+                wind_speed_mps: 13.5,
+                choppiness: 1.05,
+                foam_strength: 1.15,
+                whitecap_threshold: 0.85625005,
+            },
+            WeatherKind::Snow => Self {
+                wind_speed_mps: 11.0,
+                choppiness: 0.90,
+                foam_strength: 1.15,
+                whitecap_threshold: 0.8734375,
+            },
+            WeatherKind::Clear | WeatherKind::Cloudy | WeatherKind::Fog => Self {
+                wind_speed_mps: 10.5,
+                choppiness: 0.90,
+                foam_strength: 1.15,
+                whitecap_threshold: 0.8625,
+            },
+        }
+    }
+
+    fn spectrum(self, whitecaps_enabled: bool) -> IfftOceanConfig {
+        let mut config = IfftOceanConfig {
+            grid_size: IfftGridSize::Size128,
+            wind_speed_mps: self.wind_speed_mps,
+            fetch_km: 65.0,
+            choppiness: self.choppiness,
+            ..Default::default()
+        };
+        if whitecaps_enabled {
+            config.foam_threshold = self.whitecap_threshold;
+        }
+        config
+    }
+}
+
 struct MstProRenderer {
     surface_format: wgpu::TextureFormat,
     width: u32,
@@ -4814,7 +4870,8 @@ struct MstProRenderer {
     // Neptune v0.2.0 GPU Ocean + Cave Pool Water
     ifft_ocean: IfftOceanGpu,
     ocean_renderer: InfiniteOceanRenderer,
-    ocean_weather_cache: WeatherKind,
+    ocean_weather: MstOceanWeather,
+    ocean_whitecaps_enabled: bool,
     _coastal_tex: Option<wgpu::Texture>,
     coastal_baked_slot: Option<MapSlot>,
     cave_water_bgl: wgpu::BindGroupLayout,
@@ -5278,15 +5335,14 @@ impl MstProRenderer {
         let (hdr_tex, hdr_view, depth_tex, depth_view, refract_tex, refract_view, refract_depth_tex, refract_depth_view) =
             create_scene_targets(device, width, height);
 
-        // Neptune v0.2.0 IfftOceanGpu + InfiniteOceanRenderer
-        let ocean_cfg_fft = IfftOceanConfig {
-            grid_size: IfftGridSize::Size128,
-            wind_speed_mps: 10.5,
-            fetch_km: 65.0,
-            choppiness: 0.90,
-            ..Default::default()
-        };
-        let ifft_ocean = IfftOceanGpu::new(device, queue, ocean_cfg_fft);
+        let ocean_weather = MstOceanWeather::for_weather(WeatherKind::Clear);
+        // FP_WHITECAPS=0 keeps the stock Neptune foam threshold and injection gain.
+        let ocean_whitecaps_enabled = !std::env::var("FP_WHITECAPS").is_ok_and(|value| value == "0");
+        let mut ifft_ocean =
+            IfftOceanGpu::new(device, queue, ocean_weather.spectrum(ocean_whitecaps_enabled));
+        if ocean_whitecaps_enabled {
+            ifft_ocean.set_foam_sharpness(WHITECAP_SHARPNESS);
+        }
         let ocean_render_cfg = InfiniteOceanConfig {
             color_format: HDR_FORMAT,
             depth_format: Some(DEPTH_FORMAT),
@@ -5297,7 +5353,7 @@ impl MstProRenderer {
             jerlov_absorption: solonenko_mobley_jerlov_1c_mu(),
             deep_scatter_color: [0.012, 0.115, 0.165],
             sss_strength: 1.25,
-            foam_strength: 1.15,
+            foam_strength: ocean_weather.foam_strength,
             ..Default::default()
         };
         let ocean_renderer = InfiniteOceanRenderer::new(device, ocean_render_cfg)
@@ -5594,7 +5650,8 @@ impl MstProRenderer {
             grade_bg,
             ifft_ocean,
             ocean_renderer,
-            ocean_weather_cache: WeatherKind::Clear,
+            ocean_weather,
+            ocean_whitecaps_enabled,
             _coastal_tex: None,
             coastal_baked_slot: None,
             cave_water_bgl,
@@ -6001,20 +6058,14 @@ impl MstProRenderer {
 
         // Update ocean spectrum when weather toggles
         let weather_kind = game.server.world.weather().weather;
-        if weather_kind != self.ocean_weather_cache {
-            self.ocean_weather_cache = weather_kind;
-            let (wind, chop) = match weather_kind {
-                WeatherKind::Storm => (17.5, 1.25),
-                WeatherKind::Rain => (13.5, 1.05),
-                WeatherKind::Snow => (11.0, 0.90),
-                _ => (10.5, 0.90),
-            };
-            let cfg = IfftOceanConfig {
-                wind_speed_mps: wind,
-                choppiness: chop,
-                ..*self.ifft_ocean.config()
-            };
-            self.ifft_ocean.rebuild_h0_spectrum(device, queue, cfg);
+        let ocean_weather = MstOceanWeather::for_weather(weather_kind);
+        if ocean_weather != self.ocean_weather {
+            self.ocean_weather = ocean_weather;
+            self.ifft_ocean.rebuild_h0_spectrum(
+                device,
+                queue,
+                ocean_weather.spectrum(self.ocean_whitecaps_enabled),
+            );
         }
 
         let (fwd, _, up) = game.camera_basis();
@@ -6674,7 +6725,7 @@ impl MstProRenderer {
                 ocfg.sun_color = sun_col;
                 ocfg.sky_zenith = sky_zen;
                 ocfg.sky_horizon = sky_hor;
-                ocfg.foam_strength = if weather_kind == WeatherKind::Storm { 1.6 } else { 1.15 };
+                ocfg.foam_strength = ocean_weather.foam_strength;
                 self.ocean_renderer.set_config(ocfg);
 
                 let ocean_cam = InfiniteOceanCamera::from_view_proj(
@@ -8008,9 +8059,23 @@ fn run_headless_capture(capture_dir: &Path, explicit_scene_dir: Option<&Path>) -
     });
     let view = offscreen.create_view(&Default::default());
     let mut dummy_input = InputState::default();
+    let mut ocean_warmed = false;
 
     let mut render_and_save = |game: &mut MstProGame, fname: &str| -> Result<(), String> {
         let guard = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let scene = game.current_scene();
+        if !ocean_warmed && !scene.is_cave && scene.water_level_y.is_some() {
+            // The still capture has no preceding gameplay frames to accumulate foam history.
+            for frame in (1..=360).rev() {
+                renderer.ifft_ocean.step_gpu(
+                    &device,
+                    &queue,
+                    game.sim_time_s - frame as f32 * FIXED_SIM_DT,
+                    FIXED_SIM_DT,
+                );
+            }
+            ocean_warmed = true;
+        }
         renderer.render_frame(&device, &queue, &view, game, 1.0, Vec::new());
         let _ = device.poll(wgpu::PollType::Wait {
             submission_index: None,
@@ -8112,6 +8177,18 @@ fn run_headless_capture(capture_dir: &Path, explicit_scene_dir: Option<&Path>) -
         game.step_frame(FIXED_SIM_DT, &mut dummy_input);
     }
     render_and_save(&mut game, "06_island_shore_neptune_closeup.png")?;
+
+    // The coastal frame includes shallow-water foam. Frame deep water separately for whitecaps.
+    if let Some(sea_level) = game.current_scene().water_level_y {
+        let scene = game.current_scene();
+        let offshore_x = scene.bounds_min.x - 24.0;
+        let offshore_z = (scene.bounds_min.z + scene.bounds_max.z) * 0.5;
+        game.eye_pos = Vec3::new(offshore_x, sea_level + 7.5, offshore_z);
+        let horizon = game.eye_pos + Vec3::new(-120.0, -8.0, 25.0);
+        game.set_look_at(game.eye_pos, horizon);
+        game.hud_visible = false;
+        render_and_save(&mut game, "07_open_ocean_whitecaps.png")?;
+    }
 
     Ok(())
 }
@@ -8511,6 +8588,49 @@ fn main() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn neptune_weather_presets_track_measured_whitecap_coverage() {
+        use foreplay_render::neptune::ocean::monahan_whitecap_fraction;
+
+        let instance = wgpu::Instance::default();
+        let Ok(adapter) =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+        else {
+            return;
+        };
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+                .expect("Neptune test GPU");
+        for weather in [
+            WeatherKind::Clear,
+            WeatherKind::Snow,
+            WeatherKind::Rain,
+            WeatherKind::Storm,
+        ] {
+            let sea = MstOceanWeather::for_weather(weather);
+            let mut ocean = IfftOceanGpu::new(&device, &queue, sea.spectrum(true));
+            ocean.set_foam_sharpness(WHITECAP_SHARPNESS);
+            let mut total = 0.0;
+            let mut sample_count = 0;
+            for frame in 0..720 {
+                ocean.step_gpu(&device, &queue, frame as f32 * FIXED_SIM_DT, FIXED_SIM_DT);
+                if frame >= 240 && (frame + 1) % 80 == 0 {
+                    total += ocean
+                        .measure_whitecap_coverage(&device, &queue, sea.foam_strength)
+                        .expect("Neptune whitecap readback");
+                    sample_count += 1;
+                }
+            }
+            let coverage = total / sample_count as f32;
+            let target = monahan_whitecap_fraction(sea.wind_speed_mps);
+            println!("{weather:?}: coverage {coverage:.4}, Monahan target {target:.4}");
+            assert!(
+                (coverage - target).abs() < target * 0.25,
+                "{weather:?}: coverage {coverage:.4}, Monahan target {target:.4}"
+            );
+        }
+    }
 
     #[test]
     fn fpm_full_fidelity_converts_ue_cm_zup_to_foreplay_m_yup() {
