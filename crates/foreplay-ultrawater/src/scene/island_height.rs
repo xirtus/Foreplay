@@ -100,8 +100,16 @@ fn sq(x: f64) -> f64 {
     x * x
 }
 
-/// `islandHeight(x, z)`: height above sea level in metres.
+/// `islandHeight(x, z)`: height above sea level in metres. uw5-rocks: the
+/// build the frame host was created for ([`crate::build::current`]) picks
+/// the src surface or the live one ([`island_height_live`]).
 pub fn island_height(x: f64, z: f64) -> f64 {
+    if crate::build::current().is_live() { island_height_live(x, z) } else { unweathered_height(x, z) }
+}
+
+/// The src `islandHeight(x, z)` (the live build renames it
+/// `unweatheredHeight`).
+pub fn unweathered_height(x: f64, z: f64) -> f64 {
     let d = coastline(x, z);
     let detail = value_noise(x * 0.071, z * 0.071, 9);
     if d < 0.0 {
@@ -147,4 +155,81 @@ pub fn hero_rock() -> (f64, f64) {
         r += 1.0;
     }
     (a.cos() * r, a.sin() * r)
+}
+
+// ---- uw5-rocks: the live build's islandHeight (native/realism/rocks.mjs
+// `islandHeight` -> `continentalHeight`, scripts/island/cave-scene.mjs `inletHeight`).
+
+/// Live `islandHeight(x, z)`: `inletHeight(z - 186, -104 - x, continentalHeight(x, z))`.
+pub fn island_height_live(x: f64, z: f64) -> f64 {
+    inlet_height(z - 186.0, -104.0 - x, continental_height(x, z))
+}
+
+/// native/realism/rocks.mjs `islandHeight` (live name `continentalHeight`):
+/// a rotated stencil wears down exposed ridgelines above 22 m.
+pub fn continental_height(x: f64, z: f64) -> f64 {
+    let h = unweathered_height(x, z);
+    if h <= 22.0 {
+        return h;
+    }
+    let exposure = smooth(22.0, 42.0, h) * smooth(0.0, 30.0, jmax(x.abs() - 92.0, 72.0 - z));
+    if exposure <= 0.0 {
+        return h;
+    }
+    let fracture = value_noise(0.031 * x, 0.042 * z, 292);
+    let u = 3.25 + 0.92 * fracture;
+    let v = 1.12 - 0.44 * fracture;
+    let crest = 0.25 * (unweathered_height(x + u, z + v) + unweathered_height(x - u, z - v) + unweathered_height(x - v, z + u) + unweathered_height(x + v, z - u));
+    let delta = crest - h;
+    let wear = 0.68 - 0.34 * smooth(-1.0, 2.0, delta);
+    h + exposure * wear * delta / (1.0 + 0.012 * delta * delta).sqrt()
+}
+
+/// scripts/island/cave-scene.mjs `inletHeight(across, depth, h)`: the tidal-cave
+/// inlet cut into the western headland (channel, ledges, submerged sill).
+pub fn inlet_height(across: f64, depth: f64, h: f64) -> f64 {
+    use super::js_math::{cos, sin};
+    if depth < -76.0 || depth > 77.0 || across.abs() > 63.0 {
+        return h;
+    }
+    let s = smooth;
+    let offset = across + 1.06 * sin(0.28 * depth + 0.09 * across);
+    let flank = offset.abs();
+    let behind = depth + 0.14 * across;
+    let spur = s(-21.0, 23.0, across);
+    let sweep = 4.6 * sin(0.13 * across) + 2.4 * sin(0.35 * across + 0.7);
+    let shelf = s(-74.0 + sweep, -20.0, depth) * (1.0 - s(19.0, 49.0, flank)) * (1.0 - s(-0.72, -0.05, h));
+    let apron = s(-29.0, -18.0, depth);
+    let coast = (apron + (1.0 - apron) * shelf) * (1.0 - s(48.0, 77.0, depth)) * (1.0 - s(42.0, 63.0, flank));
+    let pitch = 0.21 * depth + 0.38 * across;
+    let joint = 1.08 * sin(pitch) + 0.74 * sin(0.68 * depth - 0.31 * across);
+    let cleft = sin(0.37 * depth - 0.181 * across + 0.5 * joint).abs();
+    let bed = sin(0.74 * depth + 0.29 * across + 0.59 * joint);
+    let folded = 1.48 * joint + 0.94 * bed + 0.66 * sin(0.75 * across + 0.54 * depth) - 1.46 * (1.0 - s(0.1, 0.75, cleft));
+    let crest = s(5.0, 48.0, depth - 0.12 * across);
+    let roll = 2.4 * sin(0.128 * across + 0.19 * depth) + 1.33 * cos(0.27 * across - 0.08 * depth);
+    let high = 12.94 + 14.3 * spur + 3.7 * s(25.0, 39.0, across) + (12.2 - 12.9 * spur) * crest + 0.34 * folded + 0.49 * roll;
+    let shoulder = 1.0 - s(29.0, 48.0, flank + 2.8 * joint) * (1.0 - crest) * (0.33 + 0.49 * (1.0 - spur));
+    let toe = -5.4 - 6.34 * spur + 1.36 * sin(0.29 * across) + 1.14 * joint + 4.7 * s(38.0, 51.0, flank);
+    let notch = s(9.0, 14.0, across) * (1.0 - s(17.5, 23.0, across));
+    let limit = jmax(toe, -11.83 + 3.18 * notch);
+    let front = s(limit, jmax(limit + 7.4, toe + 14.5 - 6.2 * spur), depth);
+    let waterbed = -3.73 + (0.036 + 0.224 * s(-22.0, -9.0, depth)) * joint;
+    let recede = s(39.0, 50.0, across) * (1.0 - s(-1.0, 31.0, depth));
+    let terrace = high * shoulder * (1.0 - 0.94 * recede);
+    let seam = front * (1.0 - front) * 4.0;
+    let cliff = waterbed + front * (terrace - waterbed) + 0.6 * seam * folded;
+    let natural = h + coast * (jmax(h * crest + (1.0 - crest) * waterbed, cliff) - h);
+    let back = s(40.0, 50.0, behind);
+    let alcove = s(18.0, 28.0, depth) * (1.0 - s(41.0, 46.0, depth)) * s(2.0, 10.0, -across);
+    let recess = 1.0 - s(1.0, 8.0, depth);
+    let banks = s(12.64 - 3.08 * recess + 6.6 * alcove, 20.28 - 2.5 * recess + 7.2 * alcove, flank);
+    let channel = s(-29.0, -9.0, depth) * (1.0 - banks) * (1.0 - back);
+    natural + channel * (jmin(natural, -3.87 + 0.17 * joint) - natural)
+}
+
+/// JS `Math.min` of two numbers (NaN-propagating).
+#[inline]
+fn jmin(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() { f64::NAN } else { a.min(b) }
 }

@@ -66,6 +66,8 @@ pub const TERRAIN_WGSL: &str = include_str!("../../shaders/terrain.wgsl");
 /// uw5-canopy: the live build's `TERRAIN_WGSL` (`tools/live/extract-live.mjs`):
 /// photo bark and leaf plates, crown and spray coverage, grove cross-fades.
 pub const TERRAIN_WGSL_LIVE: &str = include_str!("../../shaders/live/terrain.wgsl");
+/// uw5-rocks: the live build's TERRAIN_WGSL (`shaders/live/terrain.wgsl`, `tools/live/extract-live.mjs`).
+pub const LIVE_TERRAIN_WGSL: &str = include_str!("../../shaders/live/terrain.wgsl");
 /// `SHADOW_DEPTH_WGSL`.
 pub const SHADOW_DEPTH_WGSL: &str = include_str!("../../shaders/terrain_shadow_depth.wgsl");
 /// `MAX_FLOATER_INSTANCES`.
@@ -772,6 +774,8 @@ struct Bg0Sources {
 
 /// `class TerrainSystem`.
 pub struct TerrainSystem {
+    /// uw5-rocks: the upstream build this terrain reproduces (valley crags).
+    pub build: crate::build::Build,
     pub caustic_strength: f64,
     /// `ter.heightAt` (shared with the floaters).
     pub height: std::sync::Arc<geometry::TerrainHeight>,
@@ -866,6 +870,8 @@ pub struct CoastCpu {
     pub rock_maps: rocks::RockMaps,
     /// uw5-canopy (live): the packed coast contact strip (`groveContact` + `packRootShade`).
     pub grove_contact: Option<Vec<f32>>,
+    /// uw5-rocks: live `scenery.nearContacts` (contact.mjs `bakeContactStrip([pebbles, wrack], heightAt)`).
+    pub near_contacts: Option<Vec<f32>>,
 }
 
 impl CoastCpu {
@@ -902,12 +908,12 @@ impl CoastCpu {
             crate::scene::groves_live::headland_groves(&mut groves, &height_at, -104.0, 186.0, &roof);
         }
 
-        let rock_mesh = rocks::build_rock_geometry(19, false, false);
+        let rock_mesh = rocks::build_rock_geometry_for(19, false, false, build); // uw5-rocks
         let rock_positions = rock_mesh.positions.clone();
         let base_levels = rocks::build_rock_levels(&rock_mesh);
         let levels = base_levels.levels.clone();
         // Surf rock and the main Beach walk boulder share the refined cut.
-        let high = rocks::build_foreground_rock();
+        let high = rocks::build_foreground_rock_for(build); // uw5-rocks
         let is_high: Vec<bool> = spots.iter().enumerate().map(|(i, s)| s.hero || i == scattered + 1).collect();
         let high_lods = rocks::build_rock_levels(&high);
         let base_n = rock_mesh.positions.len() / 3;
@@ -1021,6 +1027,8 @@ impl CoastCpu {
         // uw5-canopy: `fallLeaves` after the wrack, `groves.fallen` for the root shade.
         let litter = if build.is_live() { crate::scene::groves_live::fall_leaves(&groves, &height_at) } else { None };
         groves.fallen = litter.as_ref().map(|l| l.shade.clone());
+        // uw5-rocks: live `nearContacts: inland ? null : bakeContactStrip([pebbles, wrack], heightAt)`.
+        let near_contacts = build.is_live().then(|| crate::scene::contact::bake_contact_strip(&[(&pebbles.positions, &pebbles.indices), (&wrack.positions, &wrack.indices)], &height_at));
         let input = SceneryInput {
             groves: &groves,
             reef: Some(reef),
@@ -1081,6 +1089,7 @@ impl CoastCpu {
             rock_mesh,
             high,
             ter,
+            near_contacts, // uw5-rocks
         }
     }
 }
@@ -1092,7 +1101,7 @@ impl TerrainSystem {
         let build = if inp.sand_array.is_some() { inp.build } else { crate::build::Build::Src };
         let live = build.is_live();
         let cpu = CoastCpu::build_for(inp.shore.extent(), build);
-        let CoastCpu { grove_contact, ter, ter_vertices, coast: ci, levels, rock_backend, rock_vertices, rock_pool, spots, model_data, floater_base_slot, rock_patches, rocks_aabb, world_aabb, above_aabb, rock_field: rock_field_data, groves, scenery, shore_rocks, rock_maps: rm, rock_mesh, .. } = cpu;
+        let CoastCpu { grove_contact, ter, ter_vertices, coast: ci, levels, rock_backend, rock_vertices, rock_pool, spots, model_data, floater_base_slot, rock_patches, rocks_aabb, world_aabb, above_aabb, rock_field: rock_field_data, groves, scenery, shore_rocks, rock_maps: rm, rock_mesh, near_contacts, .. } = cpu;
         let ter_vb = buffer_init(device, queue, "uw-terrain-vb", bytemuck::cast_slice(&ter_vertices), wgpu::BufferUsages::VERTEX);
         let ter_ib = buffer_init(device, queue, "uw-terrain-ib", bytemuck::cast_slice(&ci.packed), wgpu::BufferUsages::INDEX);
         let ter_index_count = ter.indices.len() as u32;
@@ -1107,6 +1116,14 @@ impl TerrainSystem {
         match &grove_contact {
             Some(mask) => upload_contact_mask(queue, &boundary_tex, mask, false), // uw5-canopy
             None => upload_grove_contact(queue, &boundary_tex, &groves, false),
+        }
+        if let Some(near) = &near_contacts {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &boundary_tex, mip_level: 0, origin: wgpu::Origin3d { x: 0, y: 0, z: 6 }, aspect: wgpu::TextureAspect::All },
+                bytemuck::cast_slice(&crate::water::shore_map::f32_to_f16_array(near)),
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256 * 8), rows_per_image: Some(256) },
+                wgpu::Extent3d { width: 256, height: 256, depth_or_array_layers: crate::scene::contact::CONTACT_LAYERS },
+            );
         }
         inp.shore.rock_field = Some(rock_field_view.clone());
         let model_buf = buffer_init(device, queue, "uw-terrain-models", bytemuck::cast_slice(&model_data), wgpu::BufferUsages::STORAGE);
@@ -1130,6 +1147,10 @@ impl TerrainSystem {
         let rock_idx_view = rock_idx_tex.create_view(&Default::default());
         let rock_data_buf = buffer_init(device, queue, "uw-rock-data", bytemuck::cast_slice(&rm.data), wgpu::BufferUsages::STORAGE);
 
+        // uw5-rocks: the live build draws the coast and valley with the live
+        // TERRAIN_WGSL (realism rocks/materials/contact, photo plates); it
+        // needs the 24-layer photo sand array (`tools/live/materials.mjs`).
+        let live_shader = inp.build.is_live() && inp.sand_array.is_some();
         // Pipelines & bind groups.
         use wgpu::ShaderStages as S;
         use wgpu::TextureViewDimension as D;
@@ -1258,6 +1279,7 @@ impl TerrainSystem {
             .collect();
 
         let mut sys = TerrainSystem {
+            build: inp.build, // uw5-rocks
             caustic_strength: 1.0,
             height: std::sync::Arc::new(ter.height),
             ter_vb,
@@ -1604,7 +1626,7 @@ impl TerrainSystem {
     }
 
     fn build_valley_scene(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> ValleyScene {
-        let ValleyCpu { valley: t, groves, scenery, rocks, patches, models, .. } = ValleyCpu::build(&self.rock_positions);
+        let ValleyCpu { valley: t, groves, scenery, rocks, patches, models, .. } = ValleyCpu::build_for(&self.rock_positions, self.build); // uw5-rocks
         upload_grove_contact(queue, &self.boundary_tex, &groves, true);
         let scenery = scenery.upload(device, queue, true);
         let gpu_models = buffer_init(device, queue, "uw-valley-models", bytemuck::cast_slice(&models), wgpu::BufferUsages::STORAGE);
@@ -2074,11 +2096,16 @@ pub struct ValleyCpu {
 impl ValleyCpu {
     /// `rock_positions`: the shared rock mesh (`this.rockPositions`).
     pub fn build(rock_positions: &[f32]) -> Self {
+        Self::build_for(rock_positions, crate::build::Build::Src)
+    }
+
+    /// uw5-rocks: either upstream build (`Live`: the realism/outcrop crags and their visibility bake).
+    pub fn build_for(rock_positions: &[f32], build: crate::build::Build) -> Self {
         let mut t = valley::build_valley();
         let height_at = |x: f64, z: f64| t.height.height_at(x, z);
         let mut groves = build_river_groves(&height_at, &valley::river_center, &valley::river_half_width);
-        let mut crags = crags::build_crags(&height_at);
-        valley_visibility::apply_valley_visibility(&mut t.colors, &mut crags.colors);
+        let mut crags = crags::build_crags_for(&height_at, build); // uw5-rocks
+        valley_visibility::apply_valley_visibility_for(&mut t.colors, &mut crags.colors, build);
         groves.scrub.extend(crags.anchors.iter().map(|a| Plant { x: a.x, y: a.y, z: a.z, yaw: a.yaw, size: a.size, height: a.height, bracken: None, forest: false, upland: false, canopy: false }));
         let height_at = |x: f64, z: f64| t.height.height_at(x, z);
         let mut rand = js::Lcg(983);
