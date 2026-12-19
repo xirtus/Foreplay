@@ -5,7 +5,7 @@ use foreplay_ir::rock_recipe::{
     RockFormation, RockOutput, RockRecipe, RockSilhouette, RockWeatheringKind,
 };
 
-use super::silhouette::SilhouettePart;
+use super::silhouette::{SilhouettePart, silhouette_parts};
 use super::*;
 
 /// Compile local object geometry with stable piece IDs and assembly offsets.
@@ -81,7 +81,10 @@ pub(super) fn project_silhouette_part(
     field.body_frame = part.frame;
     field.part = Some(part);
     let sdf = RockForgeSdf::new(&config, Some(&field), false);
-    RockForgeGenerator::project(&sdf, &grid.0, &grid.1, None, Vec3::ZERO)
+    // Match the projection grid to the part's aspect ratio so thin beds receive
+    // comparable surface coverage across their caps and sides.
+    let rays: Vec<_> = grid.0.iter().map(|&ray| part.projection_ray(ray)).collect();
+    RockForgeGenerator::project(&sdf, &rays, &grid.1, None, Vec3::ZERO)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -126,6 +129,7 @@ pub fn cook_rock_lods(
     if uses_facets(recipe) {
         return Ok(levels);
     }
+    let projection_parts = uses_silhouette(recipe).then(|| silhouette_parts(recipe));
 
     for &subdivisions in lower_subdivisions {
         if subdivisions >= levels[0].subdivisions {
@@ -142,11 +146,20 @@ pub fn cook_rock_lods(
             if fine.cell_index != coarse.cell_index || fine.world_offset != coarse.world_offset {
                 return Err(RockError::NonRadialSurface);
             }
-            error = error.max(radial_difference(&fine.mesh, &coarse.mesh, subdivisions));
+            let part = projection_parts
+                .as_ref()
+                .map(|parts| parts[fine.cell_index]);
+            error = error.max(radial_difference(
+                &fine.mesh,
+                &coarse.mesh,
+                subdivisions,
+                part,
+            ));
             error = error.max(radial_difference(
                 &coarse.mesh,
                 &fine.mesh,
                 reference.subdivisions,
+                part,
             ));
         }
         if error <= max_sampled_radial_error_m {
@@ -160,7 +173,12 @@ pub fn cook_rock_lods(
     Ok(levels)
 }
 
-fn radial_difference(source: &RockForgeMesh, target: &RockForgeMesh, subdivisions: u8) -> f32 {
+fn radial_difference(
+    source: &RockForgeMesh,
+    target: &RockForgeMesh,
+    subdivisions: u8,
+    part: Option<SilhouettePart>,
+) -> f32 {
     let side = usize::from(subdivisions);
     source
         .vertices
@@ -168,14 +186,15 @@ fn radial_difference(source: &RockForgeMesh, target: &RockForgeMesh, subdivision
         .map(|vertex| {
             let radius = vertex.position.length();
             let direction = vertex.position / radius;
+            let grid_ray = part.map_or(direction, |part| part.projection_lookup(direction));
             let (face, (_, u, v), alignment) = CUBE_PROJECTION_AXES
                 .into_iter()
                 .enumerate()
-                .map(|(index, axes)| (index, axes, direction.dot(axes.0)))
+                .map(|(index, axes)| (index, axes, grid_ray.dot(axes.0)))
                 .max_by(|a, b| a.2.total_cmp(&b.2))
                 .expect("cube projection has six faces");
 
-            let grid = ((Vec2::new(direction.dot(u), direction.dot(v)) / alignment) * 0.5
+            let grid = ((Vec2::new(grid_ray.dot(u), grid_ray.dot(v)) / alignment) * 0.5
                 + Vec2::splat(0.5))
                 * side as f32;
             let ix = (grid.x as usize).min(side - 1);
@@ -801,6 +820,33 @@ mod tests {
                 _ => {}
             }
         }
+    }
+
+    #[test]
+    fn rock_forge_thin_beds_distribute_cap_triangles_across_the_full_width() {
+        let recipe = RockRecipe::silhouette_preset(RockSilhouette::LayeredStack, 42);
+        let parts = silhouette_parts(&recipe);
+        let pieces = cook_rock_recipe(&recipe).unwrap();
+        let indices_per_face = 6 * usize::from(recipe.subdivisions).pow(2);
+        let cap_face = CUBE_PROJECTION_AXES
+            .iter()
+            .position(|(normal, _, _)| *normal == Vec3::Y)
+            .unwrap();
+        let face = cap_face * indices_per_face;
+        let cap_x = pieces[0].mesh.indices[face..face + indices_per_face]
+            .iter()
+            .map(|&index| {
+                parts[0]
+                    .projection_lookup(pieces[0].mesh.vertices[index as usize].position)
+                    .x
+            });
+        let (min, max) = cap_x.fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), x| {
+            (lo.min(x), hi.max(x))
+        });
+        assert!(
+            max - min > 1.0,
+            "only {min:.2} to {max:.2} of the bed width was sampled"
+        );
     }
 
     #[test]

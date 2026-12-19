@@ -26,6 +26,14 @@ pub(super) struct SilhouettePart {
 }
 
 impl SilhouettePart {
+    pub(super) fn projection_ray(self, unit_ray: Vec3) -> Vec3 {
+        (self.frame * (unit_ray * self.half_extent)).normalize()
+    }
+
+    pub(super) fn projection_lookup(self, point: Vec3) -> Vec3 {
+        (self.frame.conjugate() * point) / self.half_extent
+    }
+
     pub(super) fn roundness(self) -> f32 {
         match self.body {
             PartBody::Bed => 0.12,
@@ -236,7 +244,7 @@ impl OutcropLayout {
     }
 }
 
-pub(super) fn cook_silhouette(recipe: &RockRecipe) -> Result<Vec<FracturedRockPiece>, RockError> {
+pub(super) fn silhouette_parts(recipe: &RockRecipe) -> Vec<SilhouettePart> {
     use PartBody as Body;
     use RockSilhouette as Shape;
 
@@ -294,17 +302,15 @@ pub(super) fn cook_silhouette(recipe: &RockRecipe) -> Result<Vec<FracturedRockPi
                 );
             }
         }
-        Shape::Natural => {
-            return Err(RockError::InvalidRecipe(
-                "the natural form uses the geological recipe cook".into(),
-            ));
-        }
+        Shape::Natural => {}
     }
+    layout.parts
+}
 
+pub(super) fn cook_silhouette(recipe: &RockRecipe) -> Result<Vec<FracturedRockPiece>, RockError> {
     let grid = RockForgeGenerator::projection_grid(recipe.subdivisions);
     let seed = recipe.shape_seed.unwrap_or(recipe.seed);
-    layout
-        .parts
+    silhouette_parts(recipe)
         .into_iter()
         .map(|part| {
             let mut member = recipe.clone();
