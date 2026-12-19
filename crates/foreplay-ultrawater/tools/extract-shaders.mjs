@@ -84,3 +84,18 @@ const terrain = await load('src/scene/terrain.js');
 write('terrain.wgsl', 'src/scene/terrain.js TERRAIN_WGSL', terrain.TERRAIN_WGSL);
 write('terrain_shadow_depth.wgsl', 'src/scene/terrain.js SHADOW_DEPTH_WGSL', terrain.SHADOW_DEPTH_WGSL);
 // ---- uw2-terrain end
+// ---- uw2-props begin
+const groves = await load('src/scene/groves.js');
+write('grove_ao.wgsl', 'src/scene/groves.js GROVE_AO_WGSL', groves.GROVE_AO_WGSL);
+const pebbles = await load('src/scene/pebbles.js');
+write('pebble_ao.wgsl', 'src/scene/pebbles.js PEBBLE_AO_WGSL', pebbles.PEBBLE_AO_WGSL);
+const shoal = await load('src/scene/shoal.js');
+write('shoal.wgsl', 'src/scene/shoal.js SHOAL_WGSL', shoal.SHOAL_WGSL);
+// The live build's gulls (scripts/island/gulls.mjs, injected into main.js by the
+// web stage 'gulls'): gullShader(LIT_WATER_WGSL, gullWingWGSL, gullLightWGSL, gullCount).
+const gulls = await load('scripts/island/gulls.mjs');
+const gullWing = await load('scripts/island/gull-wing.mjs');
+const gullLight = await load('scripts/island/gull-light.mjs');
+const gullFlight = await load('scripts/island/gull-flight.mjs');
+write('gull.wgsl', 'scripts/island/gulls.mjs gullShader()', gulls.gullShader(water.LIT_WATER_WGSL, gullWing.gullWingWGSL, gullLight.gullLightWGSL, gullFlight.gullCount));
+// ---- uw2-props end
