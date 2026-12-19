@@ -203,10 +203,14 @@ pub fn pack_shared_uniforms(f: &mut SharedSlab, i: &SharedInputs<'_>) -> bool {
     f[217] = i.frame_mod64; f[218] = if i.near_surface { 1.0 } else { 0.0 }; f[219] = if i.reflection_active { 1.0 } else { 0.0 };
 
     let mut has_impacts = false;
+    let mut impact_end = 0.0; // uw5-surf: live `hasImpacts = i + 1` (the WGSL loops to it)
     for (k, e) in i.impacts.iter().enumerate() {
         let age = e.map_or(1e9, |e| i.impact_time - e.t);
         let amp = if age < 30.0 { e.map_or(0.0, |e| e.amp) } else { 0.0 };
-        if amp > 0.0 { has_impacts = true; }
+        if amp > 0.0 {
+            has_impacts = true;
+            impact_end = (k + 1) as f32;
+        }
         let base = 220 + k * 4;
         f[base] = e.map_or(0.0, |e| e.x);
         f[base + 1] = e.map_or(0.0, |e| e.z);
@@ -214,7 +218,7 @@ pub fn pack_shared_uniforms(f: &mut SharedSlab, i: &SharedInputs<'_>) -> bool {
         f[base + 3] = amp;
         f[252 + k] = e.map_or(1.0, |e| e.size);
     }
-    f[203] = if i.inland { -1.0 } else if has_impacts { 1.0 } else { 0.0 };
+    f[203] = if i.inland { -1.0 } else if has_impacts { if crate::build::current().is_live() { impact_end } else { 1.0 } } else { 0.0 };
     has_impacts
 }
 
@@ -284,6 +288,8 @@ pub struct JetWake {
     pub track: Trail,
     pub nozzle: Trail,
     pub attitude: Trail,
+    /// uw5-surf: live `this.water` (sea y, slope along, slope across, pressure).
+    pub water: Trail,
     pub active: bool,
     pub spraying: bool,
     pub last_motion: f64,
@@ -305,6 +311,7 @@ impl JetWake {
             track: Trail::new(TRACK_SEGMENTS),
             nozzle: Trail::new(SPRAY_HZ),
             attitude: Trail::new(SPRAY_HZ),
+            water: Trail::new(SPRAY_HZ), // uw5-surf
             active: false,
             spraying: false,
             last_motion: f64::NEG_INFINITY,
@@ -329,6 +336,15 @@ impl JetWake {
     /// `update(time, pos, matrix, speed, contact, throttle)`. `matrix` is the
     /// hull's column-major world matrix (Float32Array upstream).
     pub fn update(&mut self, time: f64, pos: [f64; 3], matrix: &Mat4, speed: f64, contact: f64, throttle: f64) {
+        self.update_hull(time, pos, matrix, speed, contact, throttle, None);
+    }
+
+    /// uw5-surf: live `update(time, pos, matrix, speed, contact, throttle, hull)`
+    /// (photo `wake`): with a hull, fits the water plane under the paired hull
+    /// stations (`hull.desc.samples`, `hull.water`, `hull.vel[1]`) and boosts
+    /// the spray pressure on a closing face. `None` is the src update.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_hull(&mut self, time: f64, pos: [f64; 3], matrix: &Mat4, speed: f64, contact: f64, throttle: f64, hull: Option<HullWater<'_>>) {
         let m = matrix.map(f64::from);
         let len = m[8].hypot(m[10]);
         let moving = speed > 1.0;
@@ -345,6 +361,31 @@ impl JetWake {
         let nx = x + 0.018 * m[4] - 1.675 * m[8];
         let nz = z + 0.018 * m[6] - 1.675 * m[10];
         let ny = pos[1] + 0.018 * m[5] - 1.675 * m[9];
+
+        // Fit on paired hull stations, centred around the saddle. Use local
+        // slopes, not world XZ slopes, because samples turn with the rider.
+        let (mut sea_y, mut along, mut across, mut pressure) = (pos[1], 0.0, 0.0, spray_power);
+        if let Some(h) = hull {
+            let (mut zz, mut xx, mut rise) = (0.0, 0.0, 0.0);
+            sea_y = 0.0;
+            for (i, p) in h.samples.iter().enumerate() {
+                let (sx, sz, y) = (p[0], p[2], h.water[4 * i] as f64);
+                sea_y += y;
+                along += sz * y;
+                across += sx * y;
+                zz += sz * sz;
+                xx += sx * sx;
+                rise += h.water[4 * i + 2] as f64;
+            }
+            let n = h.samples.len() as f64;
+            sea_y /= n;
+            along = (-0.81f64).max(0.81f64.min(along / zz));
+            across = (-0.88f64).max(0.88f64.min(across / xx));
+            // Incidence relative to the approaching face and the hull's heave.
+            // Coasting still drives spray along the chines after a throttle cut.
+            let closing = 0.63 * along * speed + 0.37 * rise / n - h.vel_y;
+            pressure = power * (1.0 + 0.51 * 0f64.max(1f64.min(closing * 0.31)));
+        }
         let dt = time - self.time;
         let l = self.track.latest;
         let ds = (x - l[0] as f64).hypot(z - l[1] as f64);
@@ -361,6 +402,7 @@ impl JetWake {
             let hz = SPRAY_HZ as f64;
             self.nozzle.seed(nx, nz, ny, if running { spray_power } else { 0.0 }, fx * speed / hz, fz * speed / hz);
             self.attitude.seed(fx, fz, m[9], m[1], 0.0, 0.0);
+            self.water.seed(sea_y, along, across, if running { pressure } else { 0.0 }, 0.0, 0.0);
         } else {
             // Stored points do not rotate with the hull at idle. Fade only their
             // strength (length above one), leaving position and direction intact.
@@ -384,9 +426,10 @@ impl JetWake {
             let hz = SPRAY_HZ as f64;
             self.nozzle.advance(dt * hz, nx, nz, ny, spray_power);
             self.attitude.advance(dt * hz, fx, fz, m[9], m[1]);
+            self.water.advance(dt * hz, sea_y, along, across, pressure);
         }
         if moving { self.last_motion = time; }
-        if spray_power > 0.03 { self.last_spray = time; }
+        if spray_power.max(pressure) > 0.03 { self.last_spray = time; }
         self.spraying = time - self.last_spray < 1.0;
         self.active = true;
         self.time = time;
@@ -409,6 +452,29 @@ impl JetWake {
         self.nozzle.write(out, nozzle);
         self.attitude.write(out, nozzle + self.nozzle.knots.len());
     }
+
+    /// uw5-surf: the live `pack` tail, `this.water.write(...)` into
+    /// `jetWater` (the [`LIVE_WATER_FLOATS`] floats after the src slab, byte
+    /// offset [`WATER_SHARED_BYTES`]). Like `pack`, inactive wakes leave it stale.
+    pub fn pack_water(&self, out: &mut [f32; LIVE_WATER_FLOATS]) {
+        if self.active {
+            self.water.write(out, 0);
+        }
+    }
+}
+
+/// uw5-surf: `jetWater: array<vec4f, SPRAY_HZ + 1>` of the live `WaterShared`.
+pub const LIVE_WATER_FLOATS: usize = 4 * (SPRAY_HZ + 1);
+
+/// uw5-surf: the live `hull` argument of `JetWake.update` (`pilot.body`).
+#[derive(Clone, Copy)]
+pub struct HullWater<'a> {
+    /// `hull.desc.samples` (hull-local probe positions).
+    pub samples: &'a [[f64; 3]],
+    /// `hull.water`: per probe (height, velX, velY, velZ).
+    pub water: &'a [f32],
+    /// `hull.vel[1]`.
+    pub vel_y: f64,
 }
 
 #[cfg(test)]

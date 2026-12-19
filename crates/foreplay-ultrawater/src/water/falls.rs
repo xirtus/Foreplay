@@ -70,7 +70,7 @@ impl Falls {
         ]);
         // The river updates its group 1 when the opaque targets resize; reuse it.
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("Falls"), bind_group_layouts: &[Some(&bgl), Some(&river.layouts[1])], immediate_size: 0 });
-        let module = bind::module(device, "Falls", FALLS_WGSL);
+        let module = bind::module(device, "Falls", crate::uw_wgsl!("falls.wgsl")); // uw5-surf: live text (only `jetWater` added to WaterShared)
         let blend = wgpu::BlendState {
             color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
