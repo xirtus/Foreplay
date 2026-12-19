@@ -394,6 +394,7 @@ pub struct Frame {
     /// `absorptionBase` (preset absorption before clarity) and `w.clarity`.
     pub absorption_base: [f32; 3],
     pub clarity: f32,
+    neptune_clarity: bool,
     pub view: ViewSetup,
     /// The camera pose (`controls`); the frame derives `CameraState` from it.
     pub pose: Pose,
@@ -654,6 +655,7 @@ impl Frame {
             exposure: 1.0,
             absorption_base: SurfaceParams::default().absorption,
             clarity: 1.0,
+            neptune_clarity: false,
             view,
             pose,
             camera,
@@ -874,9 +876,26 @@ impl Frame {
     /// `applyPreset()` + `setWater()` (main.js) for a `WATER_PRESETS` name.
     pub fn apply_preset(&mut self, name: &str) {
         let Some(p) = views::water_preset(name) else { return };
+        self.surface_params.foam_tint = p.foam;
+        self.apply_preset_optics(p);
+    }
+
+    /// Opt in to clearer coastal optics on the native Triton surface.
+    pub fn enable_neptune_clarity(&mut self) {
+        self.neptune_clarity = true;
+        if !self.view.inland && let Some(preset) = views::water_preset(self.view.preset) {
+            self.apply_preset_optics(preset);
+        }
+    }
+
+    fn apply_preset_optics(&mut self, p: views::WaterPreset) {
+        let p = if self.neptune_clarity && !self.view.inland {
+            super::neptune_clarity::coastal_preset(p)
+        } else {
+            p
+        };
         self.absorption_base = p.absorption;
         let sp = &mut self.surface_params;
-        sp.foam_tint = p.foam;
         self.underwater.params.scattering = p.turbidity;
         // setWater: scatter goes through the GUI's 8-bit sRGB hex colour.
         sp.scatter_color = views::scatter_round_trip(p.scatter);
