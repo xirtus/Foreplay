@@ -10,24 +10,21 @@
 //! Water the level already has (pools, a hand-made river) wins where it
 //! exists, so wrapping never takes water away.
 
-use crate::surface::{ContactPatch, SurfaceResponse};
-use crate::{Surface, WaterSample, WorldQuery};
+use crate::water::{WaterProvider, WaterWorld};
+use crate::{WaterSample, WorldQuery};
 use bevy_math::{Vec2, Vec3};
 pub use neptune::surface::{sample_water_over_bed, CoastalWaterSample, OceanCascade6, SampleFluidSurface, UnifiedFluidWorld};
 
-/// A level with Neptune water added.
-#[derive(Debug)]
-pub struct NeptuneWater<'a, W: ?Sized, S: ?Sized> {
-    pub world: &'a W,
-    pub water: &'a S,
+/// A level with Neptune water added through the shared water adapter.
+pub type NeptuneWater<'a, W, S> = WaterWorld<'a, W, S>;
+
+impl<S: SampleFluidSurface + ?Sized> WaterProvider for S {
+    fn sample(&self, x: f32, z: f32, time: f32, bed: f32) -> Option<WaterSample> {
+        sample_water_over_bed(self, x, z, time, bed).as_ref().map(to_water_sample)
+    }
 }
 
-impl<'a, W: WorldQuery + ?Sized, S: SampleFluidSurface + ?Sized> NeptuneWater<'a, W, S> {
-    #[must_use]
-    pub fn new(world: &'a W, water: &'a S) -> Self {
-        Self { world, water }
-    }
-
+impl<W: WorldQuery + ?Sized, S: SampleFluidSurface + ?Sized> WaterWorld<'_, W, S> {
     /// Neptune's own column sample over the level's terrain at (x, z).
     #[must_use]
     pub fn neptune_sample(&self, x: f32, z: f32, t: f32) -> Option<CoastalWaterSample> {
@@ -44,56 +41,6 @@ pub fn to_water_sample(s: &CoastalWaterSample) -> WaterSample {
         normal: n.try_normalize().unwrap_or(Vec3::Y),
         flow: Vec2::new(s.flow_velocity[0], s.flow_velocity[2]),
         breaking: s.breaking_intensity.clamp(0.0, 1.0),
-    }
-}
-
-impl<W: WorldQuery + ?Sized, S: SampleFluidSurface + ?Sized> WorldQuery for NeptuneWater<'_, W, S> {
-    fn height(&self, x: f32, z: f32) -> f32 {
-        self.world.height(x, z)
-    }
-    fn normal(&self, x: f32, z: f32) -> Vec3 {
-        self.world.normal(x, z)
-    }
-    fn blocked(&self, p: Vec3, r: f32) -> bool {
-        self.world.blocked(p, r)
-    }
-    fn push_out(&self, p: Vec3, r: f32) -> Vec2 {
-        self.world.push_out(p, r)
-    }
-    fn blocked_span(&self, p: Vec3, r: f32, h: f32) -> bool {
-        self.world.blocked_span(p, r, h)
-    }
-    fn push_out_span(&self, p: Vec3, r: f32, h: f32) -> Vec2 {
-        self.world.push_out_span(p, r, h)
-    }
-    fn surface(&self, x: f32, z: f32) -> Surface {
-        self.world.surface(x, z)
-    }
-    fn water(&self, x: f32, z: f32, t: f32) -> Option<WaterSample> {
-        self.world.water(x, z, t).or_else(|| self.neptune_sample(x, z, t).map(|s| to_water_sample(&s)))
-    }
-    fn ground_below(&self, p: Vec3) -> f32 {
-        self.world.ground_below(p)
-    }
-    fn water_at(&self, p: Vec3, t: f32) -> Option<WaterSample> {
-        self.world.water_at(p, t).or_else(|| {
-            // dry spaces under the terrain (tunnels) stay dry
-            if p.y < self.world.height(p.x, p.z) - 0.5 {
-                return None;
-            }
-            self.neptune_sample(p.x, p.z, t).map(|s| to_water_sample(&s))
-        })
-    }
-    fn surface_response(&self, patch: &ContactPatch, t: f32) -> SurfaceResponse {
-        if self.world.water_at(patch.center, t).is_none() {
-            if let Some(w) = self.water_at(patch.center, t) {
-                return SurfaceResponse::from_legacy(self.surface(patch.center.x, patch.center.z), Some(w), patch);
-            }
-        }
-        self.world.surface_response(patch, t)
-    }
-    fn solid(&self, p: Vec3) -> bool {
-        self.world.solid(p)
     }
 }
 

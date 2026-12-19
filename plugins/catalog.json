@@ -1848,6 +1848,38 @@
     "notes": ""
   },
   {
+    "id": "water-provider",
+    "name": "Water provider composition",
+    "category": "water",
+    "summary": "Compose a level with an analytic or Neptune water sampler through the same gameplay world queries.",
+    "status": "experimental",
+    "crate": "foreplay-gameplay",
+    "paths": [
+      "crates/foreplay-gameplay/src/water.rs",
+      "crates/foreplay-gameplay/src/water/analytic_ocean.rs"
+    ],
+    "entry": [
+      "WaterProvider",
+      "WaterWorld",
+      "AnalyticOcean"
+    ],
+    "used_by": [
+      "crates/foreplay-gameplay/src/neptune_water.rs",
+      "crates/foreplay-gameplay/tests/water_providers.rs"
+    ],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "water"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/design/foreplay-project-capabilities.md"
+    ],
+    "repo": "",
+    "notes": "Headless simulation adapter. Provider selection from a project and renderer binding are future integration points."
+  },
+  {
     "id": "wingsuit",
     "name": "Wingsuit and parachute",
     "category": "gameplay",

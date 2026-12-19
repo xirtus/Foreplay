@@ -16,6 +16,7 @@ pub mod surf;
 pub mod surface;
 pub mod testworld;
 pub mod vehicle;
+pub mod water;
 pub mod waves;
 
 pub use avatar::{Avatar, AvatarEvent, AvatarInput, AvatarTuning, Jetpack, JetpackTuning};

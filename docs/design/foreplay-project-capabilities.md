@@ -88,6 +88,25 @@ Expose prepare, initialize and teardown at the composition boundary and make
 the owner of every saved or replicated field explicit. Introduce new plugin
 contracts where a real consumer needs interchangeability.
 
+### How this maps to Gemini's proposal
+
+| Proposal | Foreplay implementation |
+| --- | --- |
+| Contract, provider, game and editor layers | Keep this dependency direction. Put the first water contract beside `WorldQuery` and `WaterSample` in `foreplay-gameplay`. Use separate provider modules and move providers to their own packages where dependency isolation or independent release cadence calls for it. The runner is the composition layer that can import both. |
+| Mechanics Atlas | Keep stable mechanic IDs with an owner, behavior checks and observed receipts. Extend the existing `fpkit project diff` for these alongside the plugin inventory. Record the result for each named behavior. |
+| Dormant overrides | Keep provider-specific tuning under its provider ID and schema version in project data. Run explicit migrations when swapping and preserve unmapped values. Switching back should recover the original tuning. |
+| Shared parameter schema and headless checks | Derive editor controls and validation from typed parameter definitions. Add a provider-independent gameplay check before adding a new shared schema or test crate. |
+| Prelinked swaps, WGSL reload and downloadable providers | Use a new play session for stateful swaps first. Reload compatible WGSL with pipeline validation. Rebuild and test new native code against pinned sources. Consider a sandboxed component interface for suitable portable logic. |
+| HTML Lenses and agent commands | Publish schema and throttled telemetry. Route typed changes through `EditorCommand` and the existing harness/MCP entry point. Keep transport separate from runtime behavior. |
+| Import rules | Verify Cargo dependency edges from the package graph when providers split into crates. Targeted syntax checks can enforce boundaries inside shared crates. |
+
+Keep buoyancy integration in the physics or avatar mechanic. The water
+provider supplies optional bounded samples with surface height, normal,
+flow and breaking-crest strength. That lets swimming, boats and surf use
+the same data while retaining their existing input and physics models.
+The active simulation provider is pinned per session. Ray tracing and
+materials have their own interfaces and device-dependent fallback policy.
+
 ### Studio system inspector
 
 Selecting an ocean in a scene opens its system bindings. The inspector shows
@@ -158,6 +177,16 @@ simulation digest. On a simulation change, test deterministic repeats of
 each provider and gameplay transitions across the migration.
 
 ## Water pilot
+
+The headless Rust pilot composes the existing `SeaState` swell and Neptune's
+`OceanCascade6` through `WaterProvider` and `WaterWorld`. The avatar consumes
+the existing `WorldQuery` interface. The public-API test checks the same
+headless route with both providers, including deterministic repeated traces,
+swimming, a dry shore, clearance below the terrain, and an authored pool.
+
+```sh
+cargo test --locked -p foreplay-gameplay --features neptune --test water_providers
+```
 
 Use the checked-in coastal scene as a portable fixture, then exercise one
 existing gameplay route. In the Studio checkout the headless player currently
