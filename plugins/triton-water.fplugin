@@ -1,0 +1,35 @@
+{
+  "id": "triton-water",
+  "name": "Triton water (Ultra Water island in Rust)",
+  "category": "water",
+  "summary": "Faithful Rust port of Gelatin's Ultra Water island plus an Ultra tier: FFT ocean, shore swash and coastal foam memory, plunging breaker curls, lip spray, jet ski wake, river and falls, rainforest island, reef, playable jet ski.",
+  "status": "experimental",
+  "crate": "foreplay-ultrawater",
+  "paths": [
+    "crates/foreplay-ultrawater/src/app/frame.rs",
+    "crates/foreplay-ultrawater/src/app/island.rs",
+    "crates/foreplay-ultrawater/src/water/ocean_surface.rs",
+    "crates/foreplay-ultrawater/src/water/shore_map.rs",
+    "crates/foreplay-ultrawater/src/ultra/mod.rs"
+  ],
+  "entry": [
+    "Frame",
+    "IslandScene",
+    "Quality"
+  ],
+  "used_by": [
+    "crates/foreplay-ultrawater/src/bin/ultra_water.rs"
+  ],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "water"
+  ],
+  "license": "MIT",
+  "docs": [
+    "crates/foreplay-ultrawater/README.md",
+    "crates/foreplay-ultrawater/docs/TRITON_TO_NEPTUNE.md"
+  ],
+  "repo": "https://github.com/IanCadle/gelatin-ultra-water-native",
+  "notes": "Name: Triton (Andreas 2026-12-19). Reference bench for Neptune: Neptune takes the winning pieces (see TRITON_TO_NEPTUNE.md)."
+}
