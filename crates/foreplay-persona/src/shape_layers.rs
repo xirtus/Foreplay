@@ -44,6 +44,50 @@ pub struct BodyRecipe {
 }
 
 impl BodyRecipe {
+    /// Classical statue ideal, male: the proportions of Greek and Renaissance
+    /// marble heroes (tall, broad shoulders over a narrow waist, low body
+    /// fat, defined but not bulky). About 183 cm, 82 kg, 10 % fat.
+    #[must_use]
+    pub fn statuesque_male() -> Self {
+        let mut t = ShapeTargets::new(183.0, 86.0, 0.97);
+        t.body_fat = 0.10;
+        t.chest_cm = Some(114.0);
+        t.waist_cm = Some(80.0);
+        t.hips_cm = Some(97.0);
+        t.upper_arm_cm = Some(37.0);
+        t.thigh_cm = Some(58.0);
+        Self { regularize: 0.3, ..Self::new(t, 27.0) }
+    }
+
+    /// Classical statue ideal, female: graceful, soft-athletic marble goddess
+    /// (long legs, small high bust, clear waist, full hips). About 172 cm,
+    /// 61 kg, 22 % fat.
+    #[must_use]
+    pub fn statuesque_female() -> Self {
+        let mut t = ShapeTargets::new(172.0, 61.0, 0.03);
+        t.body_fat = 0.22;
+        t.chest_cm = Some(90.0);
+        t.underbust_cm = Some(74.0);
+        t.waist_cm = Some(67.0);
+        t.hips_cm = Some(97.0);
+        t.thigh_cm = Some(55.0);
+        Self { breast_add_l: 0.15, breast_sag: 0.1, regularize: 0.45, ..Self::new(t, 26.0) }
+    }
+
+    /// Statuesque athletic female (the "Amazon" of classical sculpture):
+    /// taller and stronger, still lean. About 178 cm, 68 kg, 18 % fat.
+    #[must_use]
+    pub fn statuesque_athletic_female() -> Self {
+        let mut t = ShapeTargets::new(178.0, 68.0, 0.04);
+        t.body_fat = 0.18;
+        t.chest_cm = Some(94.0);
+        t.waist_cm = Some(69.0);
+        t.hips_cm = Some(99.0);
+        t.upper_arm_cm = Some(29.0);
+        t.thigh_cm = Some(58.0);
+        Self { breast_add_l: 0.12, breast_sag: 0.1, regularize: 0.4, ..Self::new(t, 27.0) }
+    }
+
     /// A recipe with typical regularisation and no layers.
     #[must_use]
     pub fn new(targets: ShapeTargets, age_years: f32) -> Self {
