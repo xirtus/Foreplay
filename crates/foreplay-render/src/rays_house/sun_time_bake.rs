@@ -163,6 +163,506 @@ impl StaticSunBake {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Live renderer tier: a sparse world grid of baked cells the GPU can look up per pixel.
+
+/// Empty-slot marker in [`StaticSunCellGpu::key`]`[3]`.
+pub const STATIC_SUN_EMPTY: u32 = 0xFFFF_FFFF;
+/// Linear-probe limit (CPU insert and GPU lookup use the same bound).
+pub const STATIC_SUN_MAX_PROBE: u32 = 32;
+
+/// One baked cell as the GPU reads it (128 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct StaticSunCellGpu {
+    /// `[ix, iy, iz, normal_bin]` (cell coords as `i32` bits); `[3] == STATIC_SUN_EMPTY` = empty.
+    pub key: [u32; 4],
+    /// Baked sample point (world) in `xyz`.
+    pub rep_point: [f32; 4],
+    /// Sun-time rows `[on, off, gap_on, gap_off]` per season.
+    pub rows: [[f32; 4]; SunPath::SEASONS],
+    /// `[sky_vis, bent.x, bent.y, bent.z]`.
+    pub sky_bent: [f32; 4],
+}
+
+/// Dominant-axis normal bin (`axis * 2 + negative`), so the two faces of a thin wall bake apart.
+#[must_use]
+pub fn normal_bin(n: Vec3) -> u32 {
+    let a = n.abs();
+    let (axis, c) = if a.x >= a.y && a.x >= a.z {
+        (0, n.x)
+    } else if a.y >= a.z {
+        (1, n.y)
+    } else {
+        (2, n.z)
+    };
+    axis * 2 + u32::from(c < 0.0)
+}
+
+/// Hash shared by the CPU insert and the WGSL lookup.
+#[must_use]
+pub fn static_sun_hash(k: [i32; 3], bin: u32) -> u32 {
+    let mut h = (k[0] as u32).wrapping_mul(73_856_093)
+        ^ (k[1] as u32).wrapping_mul(19_349_663)
+        ^ (k[2] as u32).wrapping_mul(83_492_791)
+        ^ bin.wrapping_mul(2_654_435_761);
+    // murmur3 finaliser: spreads structured keys across the low (masked) bits.
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x85eb_ca6b);
+    h ^= h >> 13;
+    h = h.wrapping_mul(0xc2b2_ae35);
+    h ^ (h >> 16)
+}
+
+/// Sparse grid of baked static-sun cells for [`super::pipeline::RayPipeline`].
+///
+/// Each occupied cell (cell coords + normal bin) holds one baked sample on the static surface
+/// nearest the cell centre. The renderer blends the 8 surrounding cells' sun visibility
+/// (trilinear, renormalised over cells that exist and lie on the pixel's surface plane), so
+/// shadows are soft at the cell scale. Pick `cell_m` for the far field (0.25-1 m).
+#[derive(Clone, Debug)]
+pub struct StaticSunGrid {
+    /// Cell edge (metres).
+    pub cell_m: f32,
+    /// Site latitude (degrees).
+    pub lat_deg: f32,
+    /// Open-addressed table, power-of-two length.
+    pub table: Vec<StaticSunCellGpu>,
+    /// Occupied cells.
+    pub cells: usize,
+    /// Rays spent once at bake time.
+    pub bake_rays: u64,
+}
+
+/// World-space triangles of draw items (their `model_matrix` applied) for baking.
+#[must_use]
+pub fn triangles_from_draw_items(items: &[crate::wgpu_backend::HardwareDrawItem3D]) -> Vec<GpuPathTriangle> {
+    let mut out = Vec::new();
+    for it in items {
+        let m = it.model_matrix;
+        let nm = m.inverse().transpose();
+        for tri in it.indices.chunks_exact(3) {
+            let (Some(a), Some(b), Some(c)) = (
+                it.vertices.get(tri[0] as usize),
+                it.vertices.get(tri[1] as usize),
+                it.vertices.get(tri[2] as usize),
+            ) else {
+                continue;
+            };
+            let p = |v: &crate::wgpu_backend::HardwareVertex3D| {
+                let w = m.transform_point3(Vec3::from_array(v.position));
+                [w.x, w.y, w.z, 1.0]
+            };
+            let n = |v: &crate::wgpu_backend::HardwareVertex3D| {
+                let w = nm.transform_vector3(Vec3::from_array(v.normal)).normalize_or_zero();
+                [w.x, w.y, w.z, 0.0]
+            };
+            out.push(GpuPathTriangle {
+                p0: p(a),
+                p1: p(b),
+                p2: p(c),
+                n0: n(a),
+                n1: n(b),
+                n2: n(c),
+                albedo: it.albedo_color,
+                ..Default::default()
+            });
+        }
+    }
+    out
+}
+
+impl StaticSunGrid {
+    /// Bake the grid over `static_tris` (they are both receivers and occluders).
+    #[must_use]
+    pub fn bake(static_tris: &[GpuPathTriangle], cell_m: f32, params: StaticSunBakeParams) -> Self {
+        use std::collections::HashMap;
+        let cell_m = cell_m.max(1e-3);
+        let inv = 1.0 / cell_m;
+        // Per key: (distance to cell centre, point, face normal).
+        let mut best: HashMap<([i32; 3], u32), (f32, Vec3, Vec3)> = HashMap::new();
+        for t in static_tris {
+            let a = Vec3::new(t.p0[0], t.p0[1], t.p0[2]);
+            let b = Vec3::new(t.p1[0], t.p1[1], t.p1[2]);
+            let c = Vec3::new(t.p2[0], t.p2[1], t.p2[2]);
+            let cr = (b - a).cross(c - a);
+            let area = 0.5 * cr.length();
+            if area <= 1e-10 {
+                continue;
+            }
+            let n = cr / (2.0 * area);
+            let bin = normal_bin(n);
+            // ~16 samples per cell face so every touched cell gets one close to its centre.
+            let count = ((area * inv * inv * 16.0).ceil() as u32).clamp(3, 1 << 16);
+            for k in 0..count {
+                let (mut u, mut v) = hammersley(k, count, 0.0, 0.0);
+                if u + v > 1.0 {
+                    u = 1.0 - u;
+                    v = 1.0 - v;
+                }
+                let p = a + (b - a) * u + (c - a) * v;
+                let g = p * inv;
+                let key = [g.x.floor() as i32, g.y.floor() as i32, g.z.floor() as i32];
+                let centre = (Vec3::new(key[0] as f32, key[1] as f32, key[2] as f32) + 0.5) * cell_m;
+                let d = (p - centre).length_squared();
+                let e = best.entry((key, bin)).or_insert((f32::MAX, p, n));
+                if d < e.0 {
+                    *e = (d, p, n);
+                }
+            }
+        }
+        let mut keys: Vec<_> = best.into_iter().collect();
+        keys.sort_by_key(|(k, _)| *k);
+        let samples: Vec<(Vec3, Vec3)> = keys.iter().map(|(_, (_, p, n))| (*p, *n)).collect();
+        let baked = bake_static_sun(static_tris, &samples, params);
+
+        let cap = (keys.len() * 2).next_power_of_two().max(64);
+        let mask = (cap - 1) as u32;
+        let empty = StaticSunCellGpu { key: [0, 0, 0, STATIC_SUN_EMPTY], ..Default::default() };
+        let mut table = vec![empty; cap];
+        for (i, ((k, bin), _)) in keys.iter().enumerate() {
+            let mut slot = static_sun_hash(*k, *bin) & mask;
+            let mut placed = false;
+            for _ in 0..STATIC_SUN_MAX_PROBE {
+                if table[slot as usize].key[3] == STATIC_SUN_EMPTY {
+                    let mut rows = [[0.0; 4]; SunPath::SEASONS];
+                    for (r, row) in rows.iter_mut().enumerate() {
+                        row.copy_from_slice(&baked.sun_times[i][4 * r..4 * r + 4]);
+                    }
+                    let p = baked.points[i];
+                    let bn = baked.bent[i];
+                    table[slot as usize] = StaticSunCellGpu {
+                        key: [k[0] as u32, k[1] as u32, k[2] as u32, *bin],
+                        rep_point: [p.x, p.y, p.z, 0.0],
+                        rows,
+                        sky_bent: [baked.sky_vis[i], bn.x, bn.y, bn.z],
+                    };
+                    placed = true;
+                    break;
+                }
+                slot = (slot + 1) & mask;
+            }
+            assert!(placed, "static sun table probe overflow");
+        }
+        Self { cell_m, lat_deg: params.lat_deg, table, cells: keys.len(), bake_rays: baked.bake_rays }
+    }
+
+    /// Direction to the sun (unit) at declination `dec`, hour angle `hour`.
+    #[must_use]
+    pub fn sun_dir(&self, dec: f32, hour: f32) -> Vec3 {
+        from_ms(SunPath::new(self.lat_deg).dir(dec, hour))
+    }
+
+    /// GPU table bytes.
+    #[must_use]
+    pub fn gpu_bytes(&self) -> usize {
+        self.table.len() * std::mem::size_of::<StaticSunCellGpu>()
+    }
+
+    fn find(&self, k: [i32; 3], bin: u32) -> Option<&StaticSunCellGpu> {
+        let mask = (self.table.len() - 1) as u32;
+        let mut slot = static_sun_hash(k, bin) & mask;
+        for _ in 0..STATIC_SUN_MAX_PROBE {
+            let c = &self.table[slot as usize];
+            if c.key[3] == STATIC_SUN_EMPTY {
+                return None;
+            }
+            if c.key == [k[0] as u32, k[1] as u32, k[2] as u32, bin] {
+                return Some(c);
+            }
+            slot = (slot + 1) & mask;
+        }
+        None
+    }
+
+    /// CPU mirror of the GPU lookup: blended sun visibility at a surface point, or `None` where
+    /// no baked cell covers it (the renderer then traces a shadow ray).
+    #[must_use]
+    pub fn visibility(&self, p: Vec3, n: Vec3, dec: f32, hour: f32) -> Option<f32> {
+        let n = n.normalize_or_zero();
+        let bin = normal_bin(n);
+        let g = p / self.cell_m - Vec3::splat(0.5);
+        let base = g.floor();
+        let f = g - base;
+        let (mut acc, mut wsum) = (0.0f32, 0.0f32);
+        for c in 0..8u32 {
+            let o = [c & 1, (c >> 1) & 1, (c >> 2) & 1];
+            let k = [base.x as i32 + o[0] as i32, base.y as i32 + o[1] as i32, base.z as i32 + o[2] as i32];
+            let Some(cell) = self.find(k, bin) else { continue };
+            let rp = Vec3::new(cell.rep_point[0], cell.rep_point[1], cell.rep_point[2]);
+            if (p - rp).dot(n).abs() > 0.75 * self.cell_m {
+                continue;
+            }
+            let w = [f.x, f.y, f.z]
+                .iter()
+                .zip(o)
+                .map(|(&fa, oa)| if oa == 1 { fa } else { 1.0 - fa })
+                .product::<f32>();
+            let mut t: SunTimes = [0.0; 4 * SunPath::SEASONS];
+            for (r, row) in cell.rows.iter().enumerate() {
+                t[4 * r..4 * r + 4].copy_from_slice(row);
+            }
+            acc += w * SunPath::lookup(&t, dec, hour);
+            wsum += w;
+        }
+        (wsum >= 0.05).then(|| acc / wsum)
+    }
+}
+
+/// WGSL pre-pass: writes baked sun visibility for eligible pixels into `denoiser_in` for M1 to
+/// use instead of a shadow ray (`diffuse.xyz` = sun dir, `diffuse.w` = visibility,
+/// `specular.w = -2` marker). Moving-caster receivers and pixels nearer than `far_dist` are
+/// left alone (they keep exact rays).
+pub(crate) const WGSL_STATIC_SUN_PREPASS: &str = r#"
+struct SunU {
+    dims: vec4<u32>,     // tw, th, table_mask, 0
+    p0: vec4<f32>,       // cell_m, inv_cell, far_dist, dec
+    p1: vec4<f32>,       // hour, cam.xyz
+    sun: vec4<f32>,      // dir to sun.xyz
+};
+struct RaysHouseSurface {
+    pos_depth: vec4<f32>,
+    normal_roughness: vec4<f32>,
+    albedo_metallic: vec4<f32>,
+    motion_flags_id: vec4<f32>,
+};
+struct SunCell {
+    key: vec4<u32>,
+    rep: vec4<f32>,
+    rows: array<vec4<f32>, 5>,
+    sky_bent: vec4<f32>,
+};
+struct DenoiserPixelInput {
+    diffuse_rgb_refl_dist: vec4<f32>,
+    specular_rgb_reactive: vec4<f32>,
+    emissive_pad: vec4<f32>,
+};
+@group(0) @binding(0) var<uniform> su: SunU;
+@group(0) @binding(1) var<storage, read> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(2) var<storage, read> cells: array<SunCell>;
+@group(0) @binding(3) var<storage, read_write> denoiser_in: array<DenoiserPixelInput>;
+
+const SOFT: f32 = 0.012;
+const DEC0: f32 = -0.408407;
+const DSTEP: f32 = 0.204204;
+
+fn win(h: f32, a: f32, b: f32) -> f32 {
+    return clamp((h - a) / (2.0 * SOFT) + 0.5, 0.0, 1.0) * clamp((b - h) / (2.0 * SOFT) + 0.5, 0.0, 1.0);
+}
+fn eval_row(r: vec4<f32>, h: f32) -> f32 {
+    if (r.x <= r.y) {
+        var g = 0.0;
+        if (r.z <= r.w) { g = win(h, r.z, r.w); }
+        return win(h, r.x, r.y) * (1.0 - g);
+    }
+    return 0.0;
+}
+fn lookup(ci: u32, dec: f32, h: f32) -> f32 {
+    let f = clamp((dec - DEC0) / DSTEP, 0.0, 4.0);
+    let s0 = min(u32(f), 3u);
+    let w = f - f32(s0);
+    let r0 = cells[ci].rows[s0];
+    let r1 = cells[ci].rows[s0 + 1u];
+    let same = ((r0.x <= r0.y) == (r1.x <= r1.y)) && ((r0.z <= r0.w) == (r1.z <= r1.w));
+    if (same && r0.x <= r0.y) { return eval_row(mix(r0, r1, w), h); }
+    return eval_row(r0, h) * (1.0 - w) + eval_row(r1, h) * w;
+}
+fn hash_key(k: vec3<i32>, bin: u32) -> u32 {
+    var h = (bitcast<u32>(k.x) * 73856093u) ^ (bitcast<u32>(k.y) * 19349663u)
+        ^ (bitcast<u32>(k.z) * 83492791u) ^ (bin * 2654435761u);
+    h = h ^ (h >> 16u);
+    h = h * 0x85ebca6bu;
+    h = h ^ (h >> 13u);
+    h = h * 0xc2b2ae35u;
+    return h ^ (h >> 16u);
+}
+fn find_cell(k: vec3<i32>, bin: u32) -> i32 {
+    let mask = su.dims.z;
+    var slot = hash_key(k, bin) & mask;
+    let want = vec4<u32>(bitcast<vec3<u32>>(k), bin);
+    for (var i = 0u; i < 32u; i = i + 1u) {
+        let c = cells[slot].key;
+        if (c.w == 0xFFFFFFFFu) { return -1; }
+        if (all(c == want)) { return i32(slot); }
+        slot = (slot + 1u) & mask;
+    }
+    return -1;
+}
+fn normal_bin(n: vec3<f32>) -> u32 {
+    let a = abs(n);
+    if (a.x >= a.y && a.x >= a.z) { return select(0u, 1u, n.x < 0.0); }
+    if (a.y >= a.z) { return 2u + select(0u, 1u, n.y < 0.0); }
+    return 4u + select(0u, 1u, n.z < 0.0);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let tw = su.dims.x;
+    if (gid.x >= tw || gid.y >= su.dims.y) { return; }
+    let tidx = gid.y * tw + gid.x;
+    let surf = trace_surf[tidx];
+    var d = denoiser_in[tidx];
+    d.specular_rgb_reactive.w = 0.0;
+    var ok = surf.pos_depth.w >= 0.0;
+    let flags = bitcast<u32>(surf.motion_flags_id.z);
+    ok = ok && (flags & 2u) == 0u;
+    let p = surf.pos_depth.xyz;
+    ok = ok && distance(p, su.p1.yzw) >= su.p0.z;
+    if (ok) {
+        let n = normalize(surf.normal_roughness.xyz);
+        let bin = normal_bin(n);
+        let g = p * su.p0.y - vec3<f32>(0.5);
+        let b = floor(g);
+        let f = g - b;
+        var acc = 0.0;
+        var wsum = 0.0;
+        for (var c = 0u; c < 8u; c = c + 1u) {
+            let o = vec3<u32>(c & 1u, (c >> 1u) & 1u, (c >> 2u) & 1u);
+            let k = vec3<i32>(b) + vec3<i32>(o);
+            let s = find_cell(k, bin);
+            if (s < 0) { continue; }
+            if (abs(dot(p - cells[u32(s)].rep.xyz, n)) > 0.75 * su.p0.x) { continue; }
+            let wv = select(vec3<f32>(1.0) - f, f, o == vec3<u32>(1u));
+            let w = wv.x * wv.y * wv.z;
+            acc = acc + w * lookup(u32(s), su.p0.w, su.p1.x);
+            wsum = wsum + w;
+        }
+        if (wsum >= 0.05) {
+            d.diffuse_rgb_refl_dist = vec4<f32>(su.sun.xyz, acc / wsum);
+            d.specular_rgb_reactive.w = -2.0;
+        }
+    }
+    denoiser_in[tidx] = d;
+}
+"#;
+
+// ---------------------------------------------------------------------------------------------
+// GPU side of the tier, owned by `RayPipeline`.
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
+struct StaticSunUniforms {
+    dims: [u32; 4],
+    p0: [f32; 4],
+    p1: [f32; 4],
+    sun: [f32; 4],
+}
+
+/// Live static-sun tier state inside the ray pipeline.
+#[derive(Debug, Default)]
+pub(crate) struct StaticSunTier {
+    grid: Option<StaticSunGrid>,
+    dec: f32,
+    hour: f32,
+    far_dist: f32,
+    table_dirty: bool,
+    gpu: Option<(wgpu::BindGroupLayout, wgpu::ComputePipeline)>,
+}
+
+impl StaticSunTier {
+    pub(crate) fn set(&mut self, grid: StaticSunGrid, dec: f32, hour: f32, far_dist: f32) {
+        self.grid = Some(grid);
+        self.dec = dec;
+        self.hour = hour;
+        self.far_dist = far_dist.max(0.0);
+        self.table_dirty = true;
+    }
+
+    pub(crate) fn set_time(&mut self, dec: f32, hour: f32) {
+        self.dec = dec;
+        self.hour = hour;
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.grid = None;
+    }
+
+    pub(crate) fn is_active(&self) -> bool {
+        self.grid.is_some()
+    }
+
+    /// Unit direction to the sun for the current time, if a grid is attached.
+    pub(crate) fn sun_dir(&self) -> Option<Vec3> {
+        self.grid.as_ref().map(|g| g.sun_dir(self.dec, self.hour))
+    }
+
+    pub(crate) fn vram_bytes(&self) -> u64 {
+        self.grid.as_ref().map_or(0, |g| g.gpu_bytes() as u64)
+    }
+
+    /// Upload the table (when changed) and this frame's uniforms; build the bind group.
+    /// Call after `rh_trace_surf` and `rh_denoiser_in` exist.
+    pub(crate) fn prepare_frame(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        pool: &mut crate::gpu_scratch::GpuBufferPool,
+        tw: u32,
+        th: u32,
+        cam_pos: Vec3,
+    ) {
+        use crate::gpu_scratch::{create_compute_bgl, ComputeBinding as CB};
+        let Some(grid) = &self.grid else { return };
+        if self.gpu.is_none() {
+            let bgl = create_compute_bgl(
+                device,
+                "rh_sun_bgl",
+                &[CB::Uniform, CB::StorageRo, CB::StorageRo, CB::StorageRw],
+            );
+            let sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("rh_static_sun_prepass"),
+                source: wgpu::ShaderSource::Wgsl(WGSL_STATIC_SUN_PREPASS.into()),
+            });
+            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("rh_static_sun_prepass"),
+                bind_group_layouts: &[Some(&bgl)],
+                immediate_size: 0,
+            });
+            let pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("rh_static_sun_prepass"),
+                layout: Some(&pl),
+                module: &sm,
+                entry_point: Some("main"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+            self.gpu = Some((bgl, pipe));
+        }
+        if self.table_dirty {
+            pool.write_slice(device, queue, "rh_sun_table", &grid.table, wgpu::BufferUsages::STORAGE);
+            self.table_dirty = false;
+        }
+        let s = grid.sun_dir(self.dec, self.hour);
+        let u = StaticSunUniforms {
+            dims: [tw, th, (grid.table.len() - 1) as u32, 0],
+            p0: [grid.cell_m, 1.0 / grid.cell_m, self.far_dist, self.dec],
+            p1: [self.hour, cam_pos.x, cam_pos.y, cam_pos.z],
+            sun: [s.x, s.y, s.z, 0.0],
+        };
+        pool.write_pod(device, queue, "rh_sun_u", &u, wgpu::BufferUsages::UNIFORM);
+        let (bgl, _) = self.gpu.as_ref().expect("sun gpu");
+        let _ = pool.ensure_buffer_bind_group(
+            device,
+            "bg_rh_sun",
+            bgl,
+            &["rh_sun_u", "rh_trace_surf", "rh_sun_table", "rh_denoiser_in"],
+        );
+    }
+
+    /// Encode the pre-pass (right before M1).
+    pub(crate) fn encode(&self, enc: &mut wgpu::CommandEncoder, pool: &crate::gpu_scratch::GpuBufferPool, tw: u32, th: u32) {
+        let (Some(_), Some((_, pipe))) = (&self.grid, &self.gpu) else { return };
+        let (wx, wy) = super::backend::compute_image_dispatch_dims(tw, th);
+        let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("rh_static_sun_prepass"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(pipe);
+        pass.set_bind_group(0, pool.bind_group("bg_rh_sun"), &[]);
+        pass.dispatch_workgroups(wx, wy, 1);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -326,5 +826,137 @@ mod tests {
         assert!(total > 20_000, "too few decided samples: {total}");
         assert!(agreement >= 0.985, "sun-time bake disagrees with GPU shadow rays: {agreement}");
         assert!(occluded_sky > 50, "sky visibility should see the pillar, wall and canopy");
+    }
+
+    fn sun_scene() -> Vec<crate::wgpu_backend::HardwareDrawItem3D> {
+        use crate::wgpu_backend::HardwareDrawItem3D;
+        vec![
+            HardwareDrawItem3D::new_cube(
+                1.0,
+                Mat4::from_translation(Vec3::new(0.0, -0.1, 0.0)) * Mat4::from_scale(Vec3::new(8.0, 0.2, 8.0)),
+                [0.8, 0.8, 0.8, 1.0],
+                0.8,
+                0.0,
+            ),
+            HardwareDrawItem3D::new_cube(
+                1.0,
+                Mat4::from_translation(Vec3::new(0.0, 1.0, 0.0)) * Mat4::from_scale(Vec3::new(0.6, 2.0, 0.6)),
+                [0.5, 0.5, 0.55, 1.0],
+                0.7,
+                0.0,
+            ),
+        ]
+    }
+
+    const SUN_DEC: f32 = 0.2;
+    const SUN_HOUR: f32 = -0.9;
+
+    /// The sparse grid (what the GPU reads) agrees with exact per-point sun-time bakes.
+    #[test]
+    fn static_sun_grid_lookup_matches_exact_bake_on_floor() {
+        let tris = triangles_from_draw_items(&sun_scene());
+        let grid = StaticSunGrid::bake(&tris, 0.25, StaticSunBakeParams { sky_rays: 8, ..Default::default() });
+        assert!(grid.cells > 500, "cells {}", grid.cells);
+        let mut pts = Vec::new();
+        for k in 0..400u32 {
+            let (u, v) = hammersley(k, 400, 0.31, 0.17);
+            pts.push((Vec3::new(-3.5 + 7.0 * u, 0.0, -3.5 + 7.0 * v), Vec3::Y));
+        }
+        let exact = bake_static_sun(&tris, &pts, StaticSunBakeParams { sky_rays: 1, ..Default::default() });
+        let (mut agree, mut n, mut shadowed) = (0, 0, 0);
+        for (i, (p, nrm)) in pts.iter().enumerate() {
+            let e = exact.sun_visibility(i, SUN_DEC, SUN_HOUR);
+            let g = grid.visibility(*p, *nrm, SUN_DEC, SUN_HOUR).expect("floor covered");
+            n += 1;
+            shadowed += usize::from(e < 0.5);
+            agree += usize::from((e < 0.5) == (g < 0.5));
+        }
+        let rate = agree as f32 / n as f32;
+        eprintln!(
+            "static sun grid: {} cells, {} KiB, bake rays {}, agreement {:.2}% ({} shadowed of {n})",
+            grid.cells,
+            grid.gpu_bytes() / 1024,
+            grid.bake_rays,
+            rate * 100.0,
+            shadowed
+        );
+        assert!(shadowed > 5, "pillar shadow must reach sample points");
+        assert!(rate >= 0.95, "grid vs exact agreement {rate}");
+    }
+
+    /// Live renderer: M1 with the baked sun (zero sun rays on static receivers) matches M1 with
+    /// shadow rays; with `far_dist` beyond the scene it is the ray image exactly.
+    #[test]
+    fn static_sun_grid_in_live_m1_matches_shadow_rays() {
+        use crate::unified_pipeline::{UnifiedPipelineConfig, UnifiedRayConfig, UnifiedSceneRenderer};
+        use crate::clustered_lighting::ClusteredLight3D;
+        use crate::unified_pipeline::UnifiedRenderFrameInput;
+        use crate::PerspectiveCamera3D;
+        let device = WgpuRenderDevice::new_or_fallback();
+        if !device.is_hardware_accelerated() {
+            return;
+        }
+        let items = sun_scene();
+        let tris = triangles_from_draw_items(&items);
+        let t0 = std::time::Instant::now();
+        let grid = StaticSunGrid::bake(&tris, 0.2, StaticSunBakeParams { sky_rays: 8, ..Default::default() });
+        let bake_ms = t0.elapsed().as_secs_f64() * 1e3;
+        let sun = grid.sun_dir(SUN_DEC, SUN_HOUR);
+        assert!(sun.y > 0.3);
+
+        let mut cam = PerspectiveCamera3D::new(Vec3::new(0.0, 8.0, 6.0), 55.0, 1.0);
+        cam.look_at(Vec3::new(-1.0, 0.0, 0.0), Vec3::Y);
+        let (w, h) = (96u32, 96u32);
+        let render = |mode: Option<f32>| {
+            let mut renderer = UnifiedSceneRenderer::new(Some(&device));
+            if let Some(far) = mode {
+                renderer.ray_pipeline_mut().set_static_sun_grid(grid.clone(), SUN_DEC, SUN_HOUR, far);
+            }
+            let mut input = UnifiedRenderFrameInput::new(w, h, cam);
+            input.draw_items = items.clone();
+            input.lights = vec![ClusteredLight3D::directional((-sun).to_array(), [1.0, 0.97, 0.9], 4.0, false)];
+            let mut cfg = UnifiedPipelineConfig::default();
+            cfg.enable_occlusion_culling = false;
+            cfg.enable_decals = false;
+            cfg.enable_ssgi = false;
+            cfg.enable_ssr = false;
+            cfg.enable_sss = false;
+            cfg.enable_volumetric_fog = false;
+            cfg.enable_taa = false;
+            cfg.scene.gi.ambient_energy = 0.02;
+            cfg.rays = UnifiedRayConfig { enable_rt_shadows: true, ..Default::default() };
+            input.config = cfg;
+            renderer.capture_frame_with_blocking_readback(Some(&device), &input).expect("render").hdr_rgba32f
+        };
+        let rays = render(None);
+        let baked = render(Some(0.0));
+        let near_only = render(Some(1e6));
+        let luma = |img: &[f32], i: usize| 0.2126 * img[4 * i] + 0.7152 * img[4 * i + 1] + 0.0722 * img[4 * i + 2];
+        let px = (w * h) as usize;
+        let (mut sum_d, mut sum_r, mut flips, mut lit, mut dark, mut max_near) = (0.0f64, 0.0f64, 0usize, 0usize, 0usize, 0.0f32);
+        let mean = (0..px).map(|i| luma(&rays, i)).sum::<f32>() / px as f32;
+        for i in 0..px {
+            let (r, b) = (luma(&rays, i), luma(&baked, i));
+            sum_d += f64::from((r - b).abs());
+            sum_r += f64::from(r);
+            let (rl, bl) = (r > 0.5 * mean, b > 0.5 * mean);
+            flips += usize::from(rl != bl);
+            lit += usize::from(rl);
+            dark += usize::from(!rl && r > 0.0);
+            max_near = max_near.max((r - luma(&near_only, i)).abs());
+        }
+        let rel = sum_d / sum_r.max(1e-9);
+        let flip_rate = flips as f32 / px as f32;
+        eprintln!(
+            "live static sun: bake {bake_ms:.0} ms ({} cells, {} KiB), mean |rays-baked|/mean {rel:.4}, lit/dark flips {:.2}% (lit {lit}, dark {dark}), far-only max diff {max_near:.2e}",
+            grid.cells,
+            grid.gpu_bytes() / 1024,
+            flip_rate * 100.0
+        );
+        assert!(dark > 50 && lit > 50, "scene must show both sun and pillar shadow");
+        assert!(rel > 0.0, "the baked path must actually replace sun rays");
+        assert!(rel < 0.06, "baked vs rays relative difference {rel}");
+        assert!(flip_rate < 0.03, "lit/shadow flips {flip_rate}");
+        assert!(max_near < 1e-4, "far_dist beyond scene must leave the ray image unchanged ({max_near})");
     }
 }

@@ -766,6 +766,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         denoiser_in[tidx] = DenoiserPixelInput(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
         return;
     }
+    // Static-sun tier (flag 256): the sun pre-pass left baked visibility for this pixel.
+    let sun_pre = denoiser_in[tidx];
+    let sun_baked = (u.flags_and_bvh.x & 256u) != 0u && sun_pre.specular_rgb_reactive.w < -1.5;
 
     let fx = min((gid.x * fw) / max(tw, 1u), fw - 1u);
     let fy = min((gid.y * fh) / max(th, 1u), fh - 1u);
@@ -787,12 +790,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let le = eval_light_sample(lights[li], pos);
         let ndotl = dot(n, le.dir);
         if (ndotl > 0.0 && luma_rgb(le.rad) > 1e-6) {
-            let shadow_ro = pos + n * bias;
-            let shadow_tmax = max(le.dist - bias * 2.0, bias);
-            if (!trace_shadow_occluded(shadow_ro, le.dir, bias, shadow_tmax)) {
+            var vis = 1.0;
+            let is_sun = u32(round(lights[li].dir_kind.w)) == 1u
+                && dot(le.dir, sun_pre.diffuse_rgb_refl_dist.xyz) > 0.9995;
+            if (sun_baked && is_sun) {
+                vis = sun_pre.diffuse_rgb_refl_dist.w;
+            } else {
+                let shadow_ro = pos + n * bias;
+                let shadow_tmax = max(le.dist - bias * 2.0, bias);
+                if (trace_shadow_occluded(shadow_ro, le.dir, bias, shadow_tmax)) { vis = 0.0; }
+            }
+            if (vis > 0.0) {
                 let brdf = eval_split_ggx_brdf(n, v, le.dir, albedo, roughness, metallic);
-                diff_acc = diff_acc + brdf.diffuse * le.rad;
-                spec_acc = spec_acc + brdf.specular * le.rad;
+                diff_acc = diff_acc + brdf.diffuse * le.rad * vis;
+                spec_acc = spec_acc + brdf.specular * le.rad * vis;
             }
         }
     }
@@ -2677,6 +2688,7 @@ pub struct RayPipeline {
     denoiser_static_uploaded: bool,
     sr_upscaler: Option<ForeplaySrUpscaler>,
     causal_matsynth: CausalMatsynthPipeline,
+    static_sun: super::sun_time_bake::StaticSunTier,
     combustion_light_ids: Vec<(LightId, RaysHouseLight)>,
     last_combustion_light_count: u32,
     relight_splats: Vec<RelightableCausalSplat48>,
@@ -2744,6 +2756,7 @@ impl RayPipeline {
             denoiser_static_uploaded: false,
             sr_upscaler: None,
             causal_matsynth: CausalMatsynthPipeline::new(),
+            static_sun: super::sun_time_bake::StaticSunTier::default(),
             combustion_light_ids: Vec::new(),
             last_combustion_light_count: 0,
             relight_splats: Vec::new(),
@@ -2840,6 +2853,38 @@ impl RayPipeline {
     }
 
     /// Detach any active Causal Matsynth scene.
+    /// Attach a baked [`super::sun_time_bake::StaticSunGrid`]: static receivers at least
+    /// `far_dist` metres from the camera take the sun's shadow from the bake (zero rays) in
+    /// the M1 shadow pass; nearer pixels, moving-caster receivers and every other light keep
+    /// exact shadow rays. `dec`/`hour` are the sun's declination and hour angle (radians); the
+    /// scene's directional light must point along `-grid.sun_dir(dec, hour)` to use the bake.
+    /// Trade-off: moving casters do not shadow baked receivers.
+    pub fn set_static_sun_grid(
+        &mut self,
+        grid: super::sun_time_bake::StaticSunGrid,
+        dec: f32,
+        hour: f32,
+        far_dist: f32,
+    ) {
+        self.static_sun.set(grid, dec, hour, far_dist);
+    }
+
+    /// Move the sun along its path (no re-bake).
+    pub fn set_static_sun_time(&mut self, dec: f32, hour: f32) {
+        self.static_sun.set_time(dec, hour);
+    }
+
+    /// Unit direction to the sun for the attached grid's current time.
+    #[must_use]
+    pub fn static_sun_dir(&self) -> Option<Vec3> {
+        self.static_sun.sun_dir()
+    }
+
+    /// Drop the static-sun bake (back to shadow rays everywhere).
+    pub fn clear_static_sun_grid(&mut self) {
+        self.static_sun.clear();
+    }
+
     pub fn clear_causal_matsynth_scene(&mut self) {
         self.causal_matsynth.clear_scene();
     }
@@ -3441,6 +3486,7 @@ impl RayPipeline {
         // 4. Write per-frame uniforms
         let amb_c = input.config.scene.gi.ambient_color;
         let amb_e = input.config.scene.gi.ambient_energy;
+        let sun_bake_on = self.static_sun.is_active() && ray_cfg.enable_rt_shadows && !ray_cfg.enable_restir_di;
         let flags_mask = u32::from(ray_cfg.enable_rt_shadows)
             | (u32::from(ray_cfg.enable_restir_di) << 1)
             | (u32::from(ray_cfg.enable_rt_gi_bounce) << 2)
@@ -3448,7 +3494,8 @@ impl RayPipeline {
             | (u32::from(ray_cfg.enable_foreplay_sr) << 4)
             | (u32::from(ray_cfg.enable_haar_nrc) << 5)
             | (u32::from(ray_cfg.enable_restir_pg) << 6)
-            | (u32::from(!input.occluders.is_empty()) << 7);
+            | (u32::from(!input.occluders.is_empty()) << 7)
+            | (u32::from(sun_bake_on) << 8);
 
         let pipe_u = RayPipelineUniforms {
             dims: [w, h, tw, th],
@@ -3639,6 +3686,9 @@ impl RayPipeline {
             cm_sun_dir,
             self.ray_frame_index,
         );
+        if sun_bake_on {
+            self.static_sun.prepare_frame(device, queue, &mut self.pool, tw, th, active_cam.position);
+        }
 
         let has_relight_splats = self.relight_splat_count > 0 && self.relight_splat_bvh_node_count > 0;
         if has_relight_splats {
@@ -3781,6 +3831,9 @@ impl RayPipeline {
                 pass.set_bind_group(0, self.pool.bind_group(bg_spat_key), &[]);
                 pass.dispatch_workgroups(wg_x, wg_y, 1);
             } else if ray_cfg.enable_rt_shadows {
+                if sun_bake_on {
+                    self.static_sun.encode(&mut enc, &self.pool, tw, th);
+                }
                 let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
                     label: Some("rh_m1_rt_shadows_pass"),
                     timestamp_writes: None,
@@ -4120,7 +4173,8 @@ impl RayPipeline {
             + live_sr_bytes
             + live_rc_cs_bytes
             + splat_vram_bytes
-            + self.causal_matsynth.vram_bytes(&self.pool);
+            + self.causal_matsynth.vram_bytes(&self.pool)
+            + self.static_sun.vram_bytes();
 
         Ok(RayPipelineStepOutput {
             rt_shadow_pass_ms,
