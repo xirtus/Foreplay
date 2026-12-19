@@ -84,8 +84,18 @@ impl Supersample {
 
     /// Average the supersampled composite into `dst` (output size).
     pub fn resolve(&self, enc: &mut wgpu::CommandEncoder, dst: &wgpu::TextureView) {
+        self.resolve_with_timestamp(enc, dst, None);
+    }
+
+    pub(crate) fn resolve_with_timestamp(
+        &self,
+        enc: &mut wgpu::CommandEncoder,
+        dst: &wgpu::TextureView,
+        timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
+    ) {
         let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("uw4-supersample"),
+            timestamp_writes,
             color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: dst, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })],
             ..Default::default()
         });

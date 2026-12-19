@@ -55,8 +55,7 @@ fn wait(device: &wgpu::Device) -> Result<(), String> {
 
 /// Execute one view at 60 Hz after initializing its camera and water settings.
 /// Each measured frame drains the queue, so latency is for one offscreen frame
-/// in flight. GPU timestamps, when exposed, span the commands in that frame's
-/// encoder. The final PNG pixels are read after all timing samples.
+/// in flight. GPU timestamps, when exposed, span the first compute through the final render pass. The final PNG pixels are read after all timing samples.
 pub fn profile_view(
     frame: &mut Frame,
     name: &str,

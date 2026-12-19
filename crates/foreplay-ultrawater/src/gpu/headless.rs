@@ -8,7 +8,6 @@ pub fn device() -> Result<(wgpu::Device, wgpu::Queue, wgpu::AdapterInfo), String
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DeviceOptions {
     pub ray_queries: bool,
-    pub frame_timestamps: bool,
 }
 
 pub fn device_with_options(
@@ -48,9 +47,6 @@ pub fn request_device_with_options(
     let available = adapter.features();
     let mut features =
         available & (wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::TIMESTAMP_QUERY);
-    if options.frame_timestamps {
-        features |= available & wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
-    }
     let experimental_features = if options.ray_queries {
         if !available.contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) {
             return Err(format!(

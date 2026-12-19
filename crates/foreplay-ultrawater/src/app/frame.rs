@@ -1099,10 +1099,12 @@ impl Frame {
         self.post.params.droplets = self.waterline.droplets as f32;
 
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("uw-frame") });
-        if let Some((queries, first)) = timestamps {
-            mark_frame_time(&self.device, &mut enc, queries, first);
-        }
-        self.encode_pre_shadow(&mut enc, &cam);
+        self.encode_pre_shadow(&mut enc, &cam, timestamps);
+        let end_timestamp = timestamps.map(|(queries, first)| wgpu::RenderPassTimestampWrites {
+            query_set: queries,
+            beginning_of_pass_write_index: None,
+            end_of_pass_write_index: Some(first + 1),
+        });
         if let Some(w) = &mut self.whitecaps {
             w.encode_copy(&mut enc, &self.ocean); // uw4-beyond
         }
@@ -1110,14 +1112,11 @@ impl Frame {
         // uw4-beyond: composite into the supersampled target, then average down.
         match self.supersample.take() {
             Some(ss) => {
-                self.encode_scene_passes(&mut enc, &cam, ss.target_view());
-                ss.resolve(&mut enc, swap_view);
+                self.encode_scene_passes(&mut enc, &cam, ss.target_view(), None);
+                ss.resolve_with_timestamp(&mut enc, swap_view, end_timestamp);
                 self.supersample = Some(ss);
             }
-            None => self.encode_scene_passes(&mut enc, &cam, swap_view),
-        }
-        if let Some((queries, first)) = timestamps {
-            mark_frame_time(&self.device, &mut enc, queries, first + 1);
+            None => self.encode_scene_passes(&mut enc, &cam, swap_view, end_timestamp),
         }
         self.queue.submit([enc.finish()]);
         if let Some(w) = &mut self.whitecaps {
@@ -1164,8 +1163,20 @@ impl Frame {
     }
 
     /// 1. `uw_pre_shadow`: fused ocean FFT + mips, coastal memory.
-    fn encode_pre_shadow(&mut self, enc: &mut wgpu::CommandEncoder, cam: &CameraState) {
-        let mut cp = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("uw_pre_shadow"), timestamp_writes: None });
+    fn encode_pre_shadow(
+        &mut self,
+        enc: &mut wgpu::CommandEncoder,
+        cam: &CameraState,
+        timestamps: Option<(&wgpu::QuerySet, u32)>,
+    ) {
+        let mut cp = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("uw_pre_shadow"),
+            timestamp_writes: timestamps.map(|(queries, first)| wgpu::ComputePassTimestampWrites {
+                query_set: queries,
+                beginning_of_pass_write_index: Some(first),
+                end_of_pass_write_index: None,
+            }),
+        });
         self.ocean.encode(&mut cp, self.frame_dt as f32);
         if !self.view.inland {
             let cc = CoastalCamera { eye: cam.eye, view_proj_reversed_z: cam.view_proj_reversed_z };
@@ -1296,7 +1307,13 @@ impl Frame {
     }
 
     /// 3-6: Gelatin's opaque / depth resolve / transparent / post passes.
-    fn encode_scene_passes(&mut self, enc: &mut wgpu::CommandEncoder, cam: &CameraState, swap_view: &wgpu::TextureView) {
+    fn encode_scene_passes(
+        &mut self,
+        enc: &mut wgpu::CommandEncoder,
+        cam: &CameraState,
+        swap_view: &wgpu::TextureView,
+        end_timestamp: Option<wgpu::RenderPassTimestampWrites<'_>>,
+    ) {
         let t = self.targets.as_ref().expect("sync_target_sizes");
         let msaa = t.msaa;
         let size = wgpu::Extent3d { width: t.width, height: t.height, depth_or_array_layers: 1 };
@@ -1400,30 +1417,10 @@ impl Frame {
         let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("uw_post_comp"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: swap_view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })],
+            timestamp_writes: end_timestamp,
             ..Default::default()
         });
         self.post.draw_composite(&mut p);
-    }
-}
-
-fn mark_frame_time(
-    device: &wgpu::Device,
-    encoder: &mut wgpu::CommandEncoder,
-    queries: &wgpu::QuerySet,
-    index: u32,
-) {
-    if device.features().contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS) {
-        encoder.write_timestamp(queries, index);
-    } else {
-        // Metal can expose pass-boundary timestamps without encoder timestamps.
-        let _pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("water benchmark timestamp"),
-            timestamp_writes: Some(wgpu::ComputePassTimestampWrites {
-                query_set: queries,
-                beginning_of_pass_write_index: Some(index),
-                end_of_pass_write_index: None,
-            }),
-        });
     }
 }
 
