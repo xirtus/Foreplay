@@ -52,14 +52,14 @@ struct RayInputs {
     blas: wgpu::Blas,
 }
 
-struct RayScene {
-    tlas: wgpu::Tlas,
-    palette: Vec<[f32; 4]>,
-    triangles: u64,
+pub(crate) struct RayScene {
+    pub(crate) tlas: wgpu::Tlas,
+    pub(crate) palette: Vec<[f32; 4]>,
+    pub(crate) triangles: u64,
 }
 
 impl RayScene {
-    fn build<'a>(
+    pub(crate) fn build<'a>(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         meshes: impl Iterator<Item = RayMesh<'a>>,

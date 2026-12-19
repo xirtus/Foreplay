@@ -175,6 +175,44 @@ pub struct SurfacePipelines {
     pub crossing: wgpu::RenderPipeline,
 }
 
+struct RaySurface {
+    regular: SurfacePipelines,
+    no_wake: SurfacePipelines,
+    group: wgpu::BindGroup,
+}
+
+fn surface_source(live: bool) -> &'static str {
+    if live { include_str!("../../shaders/live/ocean_surface.wgsl") } else { OCEAN_SURFACE_WGSL }
+}
+
+fn ray_surface_source(live: bool) -> Result<String, String> {
+    let (shadow, traced_shadow, reflect, traced_reflect) = if live {
+        (
+            "let coastShadow = sampleSunShadowOnly(i.worldPos);",
+            "let coastShadow = triton_rt_sun(i.worldPos,sunDir,sampleSunShadowOnly(i.worldPos),dist,sh.y,depthBelow);",
+            "refl = mix(body,incoming,skyView);",
+            "incoming = triton_rt_reflect(i.worldPos,R,cone,dist,sh.y,depthBelow,incoming,planar.a,ambient,sunDir,sunColor);
+    refl = mix(body,incoming,skyView);",
+        )
+    } else {
+        (
+            "let shadow = sampleCombinedShadow(i.worldPos);",
+            "let shadow = triton_rt_sun(i.worldPos,sunDir,sampleCombinedShadow(i.worldPos),dist,sh.y,depthBelow);",
+            "refl = mix(body, refl, skyView);",
+            "refl = triton_rt_reflect(i.worldPos,R,alpha,dist,sh.y,depthBelow,refl,planar.a,ambient,sunDir,sunColor);
+  refl = mix(body, refl, skyView);",
+        )
+    };
+    let source = surface_source(live);
+    if source.matches(shadow).count() != 1 || source.matches(reflect).count() != 1 {
+        return Err("missing or ambiguous native ocean ray-query hooks".into());
+    }
+    let patched = source.replacen(shadow, traced_shadow, 1).replacen(reflect, traced_reflect, 1);
+    Ok(format!("enable wgpu_ray_query;
+{patched}
+{}", include_str!("../../shaders/triton_rt.wgsl")))
+}
+
 /// `OceanSurface`.
 pub struct OceanSurface {
     device: wgpu::Device,
@@ -192,7 +230,9 @@ pub struct OceanSurface {
     /// `params.debug` (0 = off). Debug views need the pipelines with debug compiled in.
     pub debug: f32,
     grids: [GpuGrid; 2],
+    bgl0: wgpu::BindGroupLayout,
     bgl1: wgpu::BindGroupLayout,
+    ray_surface: Option<RaySurface>,
     pub pipelines: SurfacePipelines,
     pub no_wake_pipelines: SurfacePipelines,
     bg0: [wgpu::BindGroup; 2],
@@ -214,6 +254,61 @@ fn tex(dim: wgpu::TextureViewDimension) -> wgpu::BindingType {
 }
 fn depth_tex() -> wgpu::BindingType {
     wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }
+}
+
+fn make_surface_pipelines(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+    live: bool,
+) -> (SurfacePipelines, SurfacePipelines) {
+        let make_surface = |cull: Option<wgpu::Face>, no_wake_or_debug: f64| {
+            let face_mode = match cull {
+                Some(wgpu::Face::Back) => -1.0,
+                Some(wgpu::Face::Front) => 1.0,
+                None => 0.0,
+            };
+            let vs_constants = [("SKIP_WAKE", no_wake_or_debug)];
+            let fs_constants = [("FACE_MODE", face_mode), ("SKIP_WAKE", no_wake_or_debug), ("SKIP_DEBUG", if live { 1.0 } else { no_wake_or_debug })]; // uw4-live: makeSurface(cull, noWake, skipDebug = 1)
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("uw-ocean-surface"),
+                layout: Some(layout),
+                vertex: wgpu::VertexState {
+                    module,
+                    entry_point: Some("vs_ocean"),
+                    compilation_options: wgpu::PipelineCompilationOptions { constants: &vs_constants, ..Default::default() },
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: 8,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &[wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x2, offset: 0, shader_location: 0 }],
+                    })],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module,
+                    entry_point: Some("fs_ocean"),
+                    compilation_options: wgpu::PipelineCompilationOptions { constants: &fs_constants, ..Default::default() },
+                    targets: &[Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba16Float, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                }),
+                primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, cull_mode: cull, ..Default::default() },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: wgpu::MultisampleState { count: 1, ..Default::default() },
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        // Remove hidden folds before executing the fragment shader. During
+        // crossings both sides are visible and Snell's window needs the back.
+        let pipelines = SurfacePipelines { pipeline: make_surface(Some(wgpu::Face::Back), 0.0), underside: make_surface(Some(wgpu::Face::Front), 0.0), crossing: make_surface(None, 0.0) };
+        // Build all variants at startup, never on a dive or a wake cut.
+        let no_wake_pipelines = SurfacePipelines { pipeline: make_surface(Some(wgpu::Face::Back), 1.0), underside: make_surface(Some(wgpu::Face::Front), 1.0), crossing: make_surface(None, 1.0) };
+
+    (pipelines, no_wake_pipelines)
 }
 
 impl OceanSurface {
@@ -283,53 +378,9 @@ impl OceanSurface {
             entries: &[entry(0, S::FRAGMENT, tex(D::D2)), entry(1, S::FRAGMENT, depth_tex()), entry(2, S::FRAGMENT, tex(D::D2)), entry(3, S::FRAGMENT, depth_tex())][..if live { 4 } else { 3 }],
         });
 
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("uw-ocean-surface"), source: wgpu::ShaderSource::Wgsl(if live { include_str!("../../shaders/live/ocean_surface.wgsl") } else { OCEAN_SURFACE_WGSL }.into()) });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("uw-ocean-surface"), source: wgpu::ShaderSource::Wgsl(surface_source(live).into()) });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("uw-ocean-surface"), bind_group_layouts: &[Some(&bgl0), Some(&bgl1)], immediate_size: 0 });
-        let make_surface = |cull: Option<wgpu::Face>, no_wake_or_debug: f64| {
-            let face_mode = match cull {
-                Some(wgpu::Face::Back) => -1.0,
-                Some(wgpu::Face::Front) => 1.0,
-                None => 0.0,
-            };
-            let vs_constants = [("SKIP_WAKE", no_wake_or_debug)];
-            let fs_constants = [("FACE_MODE", face_mode), ("SKIP_WAKE", no_wake_or_debug), ("SKIP_DEBUG", if live { 1.0 } else { no_wake_or_debug })]; // uw4-live: makeSurface(cull, noWake, skipDebug = 1)
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("uw-ocean-surface"),
-                layout: Some(&layout),
-                vertex: wgpu::VertexState {
-                    module: &module,
-                    entry_point: Some("vs_ocean"),
-                    compilation_options: wgpu::PipelineCompilationOptions { constants: &vs_constants, ..Default::default() },
-                    buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: 8,
-                        step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &[wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x2, offset: 0, shader_location: 0 }],
-                    })],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &module,
-                    entry_point: Some("fs_ocean"),
-                    compilation_options: wgpu::PipelineCompilationOptions { constants: &fs_constants, ..Default::default() },
-                    targets: &[Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba16Float, blend: None, write_mask: wgpu::ColorWrites::ALL })],
-                }),
-                primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, cull_mode: cull, ..Default::default() },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(true),
-                    depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: wgpu::MultisampleState { count: 1, ..Default::default() },
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        // Remove hidden folds before executing the fragment shader. During
-        // crossings both sides are visible and Snell's window needs the back.
-        let pipelines = SurfacePipelines { pipeline: make_surface(Some(wgpu::Face::Back), 0.0), underside: make_surface(Some(wgpu::Face::Front), 0.0), crossing: make_surface(None, 0.0) };
-        // Build all variants at startup, never on a dive or a wake cut.
-        let no_wake_pipelines = SurfacePipelines { pipeline: make_surface(Some(wgpu::Face::Back), 1.0), underside: make_surface(Some(wgpu::Face::Front), 1.0), crossing: make_surface(None, 1.0) };
+        let (pipelines, no_wake_pipelines) = make_surface_pipelines(device, &layout, &module, live);
 
         let t = textures;
         let bg0 = [0usize, 1].map(|p| {
@@ -360,7 +411,51 @@ impl OceanSurface {
         });
 
         let curl = live.then(|| Curl::new(device, &bgl0, &bgl1, &module, None));
-        Self { device: device.clone(), angular, coarse: 0, near_water: false, no_wake: false, cam_side: -1.0, debug: 0.0, grids, bgl1, pipelines, no_wake_pipelines, bg0, bg1: None, live, refl_depth: None, curl }
+        Self { device: device.clone(), angular, coarse: 0, near_water: false, no_wake: false, cam_side: -1.0, debug: 0.0, grids, bgl0, bgl1, ray_surface: None, pipelines, no_wake_pipelines, bg0, bg1: None, live, refl_depth: None, curl }
+    }
+
+    pub(crate) fn enable_ray_tracing(&mut self, scene: &crate::app::neptune_ocean::RayScene) -> Result<(), String> {
+        use wgpu::util::DeviceExt;
+
+        let source = ray_surface_source(self.live)?;
+        let device = &self.device;
+        let ray_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Triton ocean ray scene layout"),
+            entries: &[
+                entry(0, wgpu::ShaderStages::FRAGMENT, wgpu::BindingType::AccelerationStructure { vertex_return: false }),
+                entry(1, wgpu::ShaderStages::FRAGMENT, wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                }),
+            ],
+        });
+        let colors = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Triton ocean ray albedos"),
+            contents: bytemuck::cast_slice(&scene.palette),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Triton ocean ray scene"),
+            layout: &ray_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::AccelerationStructure(&scene.tlas) },
+                wgpu::BindGroupEntry { binding: 1, resource: colors.as_entire_binding() },
+            ],
+        });
+        // Group 2 belongs to Live's curl sheet. Keep its existing shader/pipelines unchanged.
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Triton ocean ray surface"),
+            bind_group_layouts: &[Some(&self.bgl0), Some(&self.bgl1), None, Some(&ray_layout)],
+            immediate_size: 0,
+        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Triton ocean ray surface"),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+        let (regular, no_wake) = make_surface_pipelines(device, &layout, &module, self.live);
+        self.ray_surface = Some(RaySurface { regular, no_wake, group });
+        Ok(())
     }
 
     /// `getGridParams(camY)`: grid scale and angular cell size; also updates the
@@ -405,10 +500,19 @@ impl OceanSurface {
         }
         let grid = &self.grids[self.coarse];
         let side = self.cam_side;
-        let p = if self.no_wake && self.debug == 0.0 { &self.no_wake_pipelines } else { &self.pipelines };
+        let skip_wake = self.no_wake && self.debug == 0.0;
+        let p = match (&self.ray_surface, skip_wake) {
+            (Some(ray), true) => &ray.no_wake,
+            (Some(ray), false) => &ray.regular,
+            (None, true) => &self.no_wake_pipelines,
+            (None, false) => &self.pipelines,
+        };
         pass.set_pipeline(if side < -0.5 { &p.pipeline } else if side > 0.5 { &p.underside } else { &p.crossing });
         pass.set_bind_group(0, &self.bg0[ocean_parity], &[]);
         pass.set_bind_group(1, &self.bg1.as_ref().expect("bg1").0, &[]);
+        if let Some(ray) = &self.ray_surface {
+            pass.set_bind_group(3, &ray.group, &[]);
+        }
         pass.set_vertex_buffer(0, grid.vb.slice(..));
         pass.set_index_buffer(grid.ib.slice(..), wgpu::IndexFormat::Uint32);
 

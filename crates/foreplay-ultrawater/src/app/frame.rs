@@ -74,6 +74,8 @@ pub struct Quality {
     pub mobile: bool,
     /// uw4-live: which upstream build to reproduce (`Src` by default).
     pub build: crate::build::Build,
+    /// Use the built-in foam textures for Live coast when the local photo package is absent.
+    pub procedural_live_coast: bool,
     /// uw4-beyond: the native-only Ultra tier (`None` on every upstream tier).
     pub ultra: Option<crate::ultra::Ultra>,
 }
@@ -81,15 +83,15 @@ pub struct Quality {
 impl Quality {
     /// Desktop: `{ resolution: 1.0, msaa: 4, reflections: true, reflectionScale: 0.5 }`.
     pub fn desktop() -> Self {
-        Self { resolution: 1.0, msaa: 4, reflections: true, reflection_scale: 0.5, auto_resolution: false, mobile: false, ultra: None, build: crate::build::Build::Src }
+        Self { resolution: 1.0, msaa: 4, reflections: true, reflection_scale: 0.5, auto_resolution: false, mobile: false, ultra: None, procedural_live_coast: false, build: crate::build::Build::Src }
     }
     /// Mobile: `{ resolution: 0.6, msaa: 1, reflections: true, reflectionScale: 0.35, autoResolution: true }`.
     pub fn mobile() -> Self {
-        Self { resolution: 0.6, msaa: 1, reflections: true, reflection_scale: 0.35, auto_resolution: true, mobile: true, ultra: None, build: crate::build::Build::Src }
+        Self { resolution: 0.6, msaa: 1, reflections: true, reflection_scale: 0.35, auto_resolution: true, mobile: true, ultra: None, procedural_live_coast: false, build: crate::build::Build::Src }
     }
     /// `?speed`: `{ resolution: 1, msaa: 1, reflections: true, reflectionScale: .33 }`.
     pub fn speed() -> Self {
-        Self { resolution: 1.0, msaa: 1, reflections: true, reflection_scale: 0.33, auto_resolution: false, mobile: false, ultra: None, build: crate::build::Build::Src }
+        Self { resolution: 1.0, msaa: 1, reflections: true, reflection_scale: 0.33, auto_resolution: false, mobile: false, ultra: None, procedural_live_coast: false, build: crate::build::Build::Src }
     }
     /// uw4-beyond: desktop plus [`crate::ultra::Ultra::standard`] (not upstream).
     pub fn ultra() -> Self {
@@ -338,6 +340,7 @@ pub struct Frame {
     pub coast_memory: CoastalMemory,
     pub wake: JetWake,
     pub surface: OceanSurface,
+    procedural_live_coast: bool,
     /// `surface.params`.
     pub surface_params: SurfaceParams,
     pub reflection: PlanarReflection,
@@ -440,6 +443,11 @@ impl Frame {
         // uw4-live: photo layers in the sand array, `photoFoam`, `tex.bubbles`.
         let tex = crate::water::bake_textures::bake_water_textures_for(device, queue, &mut mipgen, 512, photo.as_ref().map(|p| p.layers()));
         let photo_foam = photo.as_ref().map(|p| p.upload_foam(device, queue, &mut mipgen));
+        let procedural_live_coast = quality.build.is_live() && quality.procedural_live_coast && photo.is_none();
+        // The native foam bake carries coverage, film height and two slopes.
+        // Reuse those channels in Live's two material samplers without a photo package.
+        let coast_foam = photo_foam.as_ref().zip(tex.bubbles.as_ref())
+            .or_else(|| procedural_live_coast.then_some((&tex.foam, &tex.foam)));
         let ocean = OceanSim::new(device, queue, &mut mipgen, if quality.build.is_live() { OceanParams { capillary_fade: 0.009, ..OceanParams::default() } } else { OceanParams::default() }) /* uw4-live: photo stage 'sea' */;
         let caustics = WaveCaustics::new(device, queue, &ocean, &mut mipgen, &samplers.lin_rep);
         let shadows = match quality.ultra {
@@ -497,7 +505,7 @@ impl Frame {
                 float_shadow_depth: &shadows.float_depth_view,
             },
             &samplers,
-            photo_foam.as_ref().zip(tex.bubbles.as_ref()), // uw4-live
+            coast_foam,
             quality.ultra.map_or(crate::water::ocean_surface::ANGULAR, |u| u.ocean_angular), // uw4-beyond
         );
         // uw5-surf: live curlTiles(shore).
@@ -553,7 +561,7 @@ impl Frame {
             &spray_rocks,
             quality.ultra.map_or(150_000, |u| u.spray_emitters), // uw4-beyond
             // uw5-surf: live Spray (shore.foamPhoto, shore.spraySun = shadows.sunDepthView, samplers.cmp).
-            photo_foam.as_ref().filter(|_| surface.live).map(|f| crate::water::spray::SprayLive { foam_photo: f, sun_depth: &shadows.sun_depth_view, cmp: &samplers.cmp }),
+            coast_foam.map(|(f, _)| crate::water::spray::SprayLive { foam_photo: f, sun_depth: &shadows.sun_depth_view, cmp: &samplers.cmp }),
         );
         if let Some(sheet) = surface.breaker_sheet() {
             spray.set_sheet(sheet); // uw5-surf: this.sheet = shore.breakerSheet
@@ -614,6 +622,7 @@ impl Frame {
             coast_memory,
             wake: JetWake::new(),
             surface,
+            procedural_live_coast,
             surface_params,
             reflection,
             underwater,
@@ -903,6 +912,26 @@ impl Frame {
         for k in 0..3 {
             sp.absorption[k] = (self.absorption_base[k] as f64 * inv_c) as f32;
         }
+    }
+
+    /// Whether the Live coastal surface is using the built-in foam material fallback.
+    pub fn uses_procedural_live_coast(&self) -> bool {
+        self.procedural_live_coast
+    }
+
+    /// Keep the native Triton wave/foam/wake path and trace static coast optics on its surface.
+    pub fn enable_triton_rt(&mut self) -> Result<u64, String> {
+        if !self.device.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) {
+            return Err("Triton ray tracing was requested, but EXPERIMENTAL_RAY_QUERY is unavailable".into());
+        }
+        let ray_scene = crate::app::neptune_ocean::RayScene::build(
+            &self.device,
+            &self.queue,
+            self.scenes.iter().flat_map(|scene| scene.neptune_ray_meshes()),
+        )?;
+        self.surface.enable_ray_tracing(&ray_scene)?;
+        self.neptune_ocean = None;
+        Ok(ray_scene.triangles)
     }
 
     /// Switch the coastal surface to Neptune, with explicit optional ray-query shadows/reflections.
