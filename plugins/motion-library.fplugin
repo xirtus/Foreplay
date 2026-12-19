@@ -1,0 +1,29 @@
+{
+  "id": "motion-library",
+  "name": "Motion library (locomotion blending, IK, facial)",
+  "category": "character",
+  "summary": "Quaternion TRS locomotion blending with inertialization, phase sync, warping, look-at and foot-plant IK, procedural clip crafting; PBIK, spline IK and spring dynamics; FACS facial solver, contextual multi-actor animation, N-legged locomotor.",
+  "status": "experimental",
+  "crate": "foreplay-core",
+  "paths": [
+    "crates/foreplay-core/src/locomotion_crafter.rs",
+    "crates/foreplay-core/src/controlrig_deformer.rs",
+    "crates/foreplay-core/src/metahuman_contextual.rs"
+  ],
+  "entry": [
+    "HumanoidRigMap",
+    "PbikEffector",
+    "FacsControl"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "sandbox",
+    "character"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": "Not yet driving the sandbox hero (hero/anim.rs is procedural). Persona + this library are the planned replacement."
+}

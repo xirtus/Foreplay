@@ -1,0 +1,9 @@
+{
+  "id": "sandbox",
+  "name": "Foreplay Sandbox (everything on)",
+  "summary": "A playable open-world sandbox with every Foreplay gameplay, character, water and render plugin tagged `sandbox` switched on: parkour, swimming, surfing, wingsuit, jetpack, Skate v2, cars, guns and blade, first person, town life, Neptune water, on Fernbank Island. Delete what your game does not need.",
+  "plugins": ["tag:sandbox"],
+  "files": "files",
+  "level": "fernbank-island",
+  "spawn": "plaza"
+}

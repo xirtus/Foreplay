@@ -1,0 +1,29 @@
+{
+  "id": "hyper-port",
+  "name": "Hyper port (Track H, source-faithful)",
+  "category": "gameplay",
+  "summary": "The source-faithful Rust port of the Hyper game-dev suite: session, navigation, survival, construction, narrative, widgets. Behaviour parity only; keep its assets separate from Fernbank.",
+  "status": "experimental",
+  "crate": "foreplay-player",
+  "paths": [
+    "crates/foreplay-player/src/hyper",
+    "crates/foreplay-player/src/hyper_play",
+    "crates/foreplay-player/src/hyper.rs",
+    "crates/foreplay-player/src/hyper_play.rs"
+  ],
+  "entry": [
+    "PlayState"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "hyper"
+  ],
+  "license": "GPL-3.0-only",
+  "docs": [
+    "docs/ports/hyper-gamedev-suite"
+  ],
+  "repo": "",
+  "notes": "Track H rules in AGENTS.md: never mix Fernbank assets in, never count Fernbank checks as Hyper parity."
+}

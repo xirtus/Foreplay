@@ -1,0 +1,34 @@
+{
+  "id": "play-runtime",
+  "name": "Play runtime (window, input, HUD, game loop)",
+  "category": "core",
+  "summary": "The game loop every sandbox game runs on: winit window, keyboard/mouse/pad mapping, fixed 120 Hz ticks, dynamic resolution, scripted headless runs with screenshots, HUD, the island game state machine that owns every activity, and the project launcher.",
+  "status": "shipping",
+  "crate": "foreplay-showcase",
+  "paths": [
+    "crates/foreplay-showcase/src/play/app.rs",
+    "crates/foreplay-showcase/src/play/game.rs",
+    "crates/foreplay-showcase/src/play/hud.rs",
+    "crates/foreplay-showcase/src/play/mod.rs",
+    "crates/foreplay-showcase/src/launch.rs"
+  ],
+  "entry": [
+    "Game",
+    "PlayInput",
+    "PlayFrame",
+    "IslandGame",
+    "run_project",
+    "PluginGate"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "sandbox",
+    "core"
+  ],
+  "license": "GPL-3.0-only",
+  "docs": [],
+  "repo": "",
+  "notes": "Next: split the island out of IslandGame so a template can bring its own level (WorldQuery + Scene)."
+}

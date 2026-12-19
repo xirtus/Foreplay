@@ -1,0 +1,25 @@
+{
+  "id": "soft-bodies",
+  "name": "Flesh, soft bodies and fluid destruction",
+  "category": "physics",
+  "summary": "Tetrahedral flesh soft bodies, modular vehicles, Voronoi/planar cuts and fluid emitters.",
+  "status": "experimental",
+  "crate": "foreplay-physics",
+  "paths": [
+    "crates/foreplay-physics/src/chaos_flesh_vehicles_fluids.rs"
+  ],
+  "entry": [
+    "ChaosFleshTetMesh"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "destruction",
+    "character"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

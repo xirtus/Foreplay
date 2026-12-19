@@ -11,7 +11,7 @@ foreplay-ir = { path = "../foreplay-ir" }
 foreplay-platform = { path = "../foreplay-platform" }
 bevy_math = { workspace = true }
 wgpu = { workspace = true }
-neptune = { workspace = true }
+neptune = { workspace = true, features = ["full"] }
 egui = { workspace = true }
 egui-wgpu = { workspace = true }
 bytemuck = { workspace = true }

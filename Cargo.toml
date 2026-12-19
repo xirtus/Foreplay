@@ -26,7 +26,12 @@ members = [
     "crates/foreplay-player",
     "crates/foreplay-editor",
     "crates/foreplay-verifier",
+    "crates/foreplay-showcase",
+    "crates/foreplay-gameplay",
+    "crates/foreplay-kit",
 ]
+# Games made with `fpkit new` live in games/<name> as their own workspaces.
+exclude = ["games"]
 
 [workspace.package]
 version = "1.1.0"
@@ -41,6 +46,11 @@ bevy_ecs = { version = "0.20.1", default-features = false, features = ["std", "b
 bevy_reflect = { version = "0.20.1", default-features = false, features = ["std"] }
 bevy_math = { version = "0.20.1", default-features = false, features = ["std", "alloc"] }
 
+# Our standalone engines (pin the same tag/rev everywhere; bump together, see issue #6)
+# neptune v0.4.2 = v0.4.1 + ray-traced ocean (PR 1, main commit 29948133)
+neptune = { git = "https://github.com/xirtus/neptune", tag = "v0.4.2", default-features = false }
+oxide-mst = { git = "https://github.com/xirtus/oxide", tag = "v0.1.0" }
+
 # Serialization & Errors
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -48,8 +58,6 @@ thiserror = "2.0"
 
 # Hardware GPU, Windowing & Textures (Metal / Vulkan / DX12 / WebGPU)
 wgpu = "30.0.2"
-neptune = { git = "https://github.com/xirtus/neptune", tag = "v0.2.0" }
-oxide-mst = { git = "https://github.com/xirtus/oxide", tag = "v0.1.0" }
 egui-wgpu = "0.36.2"
 winit = "0.30.13"
 bytemuck = { version = "1.25.2", features = ["derive"] }

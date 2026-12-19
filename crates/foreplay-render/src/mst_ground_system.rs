@@ -11,8 +11,8 @@
 //! 2. **[`GroundPbrTextureSet`]**: 6-layer `512×512` `Texture2DArray` (`Rgba8UnormSrgb` albedo
 //!    with full mipmaps + `Rgba8Unorm` normal/height with renormalized mipmaps) plus a `512×512`
 //!    macro mask texture (`R = GrassVsDirtMask`, `G = MacroVariation`, `B = micro_pebble_noise`),
-//!    loaded from `scene/landscape_materials.json` with high-frequency tileable procedural
-//!    micro-detail fallback, plus [`GROUND_PBR_EVAL_WGSL`] (height-blended 6-layer PBR, POM
+//!    built from high-frequency tileable procedural micro-detail (this port never reads
+//!    external texture manifests), plus [`GROUND_PBR_EVAL_WGSL`] (height-blended 6-layer PBR, POM
 //!    within 25 m, footprints/berms, and `is_cave` wet cavern mode).
 //! 3. **[`GroundFoliageScatterGpu`]**: Deterministic blue-noise/hashed Poisson scatter across up
 //!    to 4 ground species (grass patches, forest ferns/debris, wildflowers, pebble clusters),
@@ -21,7 +21,7 @@
 //!    hot-swap support, and `draw_indexed_indirect` HDR rendering.
 //! 4. **[`CausalNiagaraFieldGpu`]**: Directly reuses [`crate::gaussian_causal_splats`]
 //!    (`CAUSAL_GAUSSIAN_SPLATS_WGSL`, `CausalGaussianSplat`, `CausalFieldUniforms`,
-//!    `CausalGaussianSplatPipeline`) with `scene/niagara_specs.json` loading and exact MST defaults
+//!    `CausalGaussianSplatPipeline`) with built-in emitter defaults
 //!    for `NS_2DGasTorch`, `NS_Dusty`, `NS_Echo_Footstep_Dust`, and harvest/impact bursts, plus a
 //!    depth-aware [`CausalNiagaraFieldGpu::composite_into_hdr`] pass respecting `Depth32Float`.
 //! 5. **[`NaniteBatchingHelper`]**: Thin wrapper around [`crate::nanite_cluster_gpu::ClusterDagBuilder`]
@@ -30,12 +30,10 @@
 
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use bytemuck::{Pod, Zeroable};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use wgpu::util::DeviceExt;
 
 use crate::gaussian_causal_splats::{
@@ -1006,45 +1004,13 @@ pub struct GroundPbrTextureSet {
 }
 
 impl GroundPbrTextureSet {
-    /// Load from `<scene_dir>/landscape_materials.json` (if `scene_dir` is `Some` and the JSON
-    /// exists), falling back cleanly per missing channel/layer to high-frequency tileable
-    /// procedural micro-detail textures (never flat solid colors).
-    #[must_use]
-    pub fn load_from_scene_dir(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        scene_dir: Option<&Path>,
-    ) -> Self {
-        let json_path = scene_dir.map(|d| d.join("landscape_materials.json"));
-        let manifest = json_path
-            .as_deref()
-            .and_then(|p| std::fs::read(p).ok())
-            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-        Self::build_from_manifest(device, queue, scene_dir, manifest.as_ref())
-    }
-
-    /// Load explicitly from a `landscape_materials.json` path.
-    #[must_use]
-    pub fn load_from_json(device: &wgpu::Device, queue: &wgpu::Queue, json_path: &Path) -> Self {
-        let base_dir = json_path.parent();
-        let manifest = std::fs::read(json_path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-        Self::build_from_manifest(device, queue, base_dir, manifest.as_ref())
-    }
-
     /// Build immediately from high-frequency tileable procedural micro-detail layers (no disk I/O).
     #[must_use]
     pub fn procedural_default(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
-        Self::build_from_manifest(device, queue, None, None)
+        Self::build_procedural(device, queue)
     }
 
-    fn build_from_manifest(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        base_dir: Option<&Path>,
-        manifest: Option<&Value>,
-    ) -> Self {
+    fn build_procedural(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let size = GROUND_PBR_TEX_SIZE;
         let mips = GROUND_PBR_MIP_LEVELS;
 
@@ -1117,50 +1083,15 @@ impl GroundPbrTextureSet {
             ..Default::default()
         });
 
-        let layer_keys: [(&[&str], &[&str], &[&str]); 6] = [
-            (
-                &["sand_albedo", "coastal_sand_albedo"],
-                &["sand_normal", "coastal_sand_normal"],
-                &["sand_disp", "sand_displacement", "sand_height"],
-            ),
-            (
-                &["forest_albedo", "grass_albedo", "meadow_albedo"],
-                &["forest_normal", "grass_normal", "meadow_normal"],
-                &["forest_disp", "grass_disp", "grass_height"],
-            ),
-            (
-                &["mud_albedo", "leaves_albedo", "dirt_albedo"],
-                &["mud_normal", "leaves_normal", "dirt_normal"],
-                &["mud_disp", "mud_height"],
-            ),
-            (
-                &["path_albedo", "stone_path_albedo", "cobble_albedo"],
-                &["path_normal", "stone_path_normal", "cobble_normal"],
-                &["path_disp", "path_height"],
-            ),
-            (
-                &["cliff_albedo", "rock_albedo", "cave_rock_albedo"],
-                &["cliff_normal", "rock_normal", "cave_rock_normal"],
-                &["cliff_disp", "cliff_displacement", "rock_disp", "cliff_height"],
-            ),
-            (
-                &["snow_albedo", "sandstone_albedo", "gravel_albedo", "pebble_albedo"],
-                &["snow_normal", "sandstone_normal", "gravel_normal"],
-                &["snow_disp", "sandstone_disp", "gravel_disp"],
-            ),
-        ];
 
         let mut loaded_png_layers = [false; 6];
         let mut loaded_png_count = 0usize;
         let mut layer_luma_stddev = [0.0_f32; 6];
 
-        for (layer_idx, (alb_keys, norm_keys, disp_keys)) in layer_keys.iter().enumerate() {
-            let png_alb = manifest
-                .and_then(|v| resolve_manifest_image(v, base_dir, alb_keys, size));
-            let png_norm = manifest
-                .and_then(|v| resolve_manifest_image(v, base_dir, norm_keys, size));
-            let png_disp = manifest
-                .and_then(|v| resolve_manifest_image(v, base_dir, disp_keys, size));
+        for layer_idx in 0..GROUND_PBR_LAYER_COUNT as usize {
+            let png_alb: Option<Vec<u8>> = None;
+            let png_norm: Option<Vec<u8>> = None;
+            let png_disp: Option<Vec<u8>> = None;
 
             if png_alb.is_some() {
                 loaded_png_layers[layer_idx] = true;
@@ -1209,30 +1140,9 @@ impl GroundPbrTextureSet {
         }
 
         // Macro mask texture: R = GrassVsDirtMask, G = MacroVariation, B = micro_pebble_noise, A = 1.0
-        let macro_r = manifest.and_then(|v| {
-            resolve_manifest_image(
-                v,
-                base_dir,
-                &["grass_vs_dirt_mask", "GrassVsDirtMask", "grass_dirt_mask"],
-                size,
-            )
-        });
-        let macro_g = manifest.and_then(|v| {
-            resolve_manifest_image(
-                v,
-                base_dir,
-                &["macro_variation", "MacroVariation", "macro_mask"],
-                size,
-            )
-        });
-        let macro_b = manifest.and_then(|v| {
-            resolve_manifest_image(
-                v,
-                base_dir,
-                &["micro_pebble_noise", "pebble_noise", "detail_noise"],
-                size,
-            )
-        });
+        let macro_r: Option<Vec<u8>> = None;
+        let macro_g: Option<Vec<u8>> = None;
+        let macro_b: Option<Vec<u8>> = None;
         loaded_png_count += usize::from(macro_r.is_some())
             + usize::from(macro_g.is_some())
             + usize::from(macro_b.is_some());
@@ -1315,7 +1225,7 @@ impl GroundPbrTextureSet {
         self.loaded_png_layers
     }
 
-    /// Total number of individual PNG maps decoded from `landscape_materials.json`.
+    /// Always 0 in this port: every layer is procedural.
     #[inline]
     #[must_use]
     pub fn loaded_png_count(&self) -> usize {
@@ -1335,76 +1245,6 @@ enum MipKind {
     SrgbAlbedo,
     NormalHeight,
     Linear,
-}
-
-fn find_manifest_path(manifest: &Value, keys: &[&str]) -> Option<String> {
-    let containers = [
-        Some(manifest),
-        manifest.get("textures"),
-        manifest.get("materials"),
-        manifest.get("maps"),
-        manifest.get("masks"),
-    ];
-    for container in containers.into_iter().flatten() {
-        if let Some(obj) = container.as_object() {
-            for &key in keys {
-                if let Some(s) = obj.get(key).and_then(|v| v.as_str()) {
-                    if !s.is_empty() {
-                        return Some(s.to_string());
-                    }
-                }
-                // Also support nested `{ "sand_albedo": { "path": "..." } }`
-                if let Some(s) = obj
-                    .get(key)
-                    .and_then(|v| v.get("path").or_else(|| v.get("file")))
-                    .and_then(|v| v.as_str())
-                {
-                    if !s.is_empty() {
-                        return Some(s.to_string());
-                    }
-                }
-            }
-        }
-    }
-    None
-}
-
-fn resolve_manifest_image(
-    manifest: &Value,
-    base_dir: Option<&Path>,
-    keys: &[&str],
-    target_size: u32,
-) -> Option<Vec<u8>> {
-    let rel = find_manifest_path(manifest, keys)?;
-    let candidate = PathBuf::from(&rel);
-    let full_path = if candidate.is_absolute() {
-        candidate
-    } else if let Some(dir) = base_dir {
-        let joined = dir.join(&candidate);
-        if joined.is_file() {
-            joined
-        } else {
-            dir.join("textures").join(&candidate)
-        }
-    } else {
-        candidate
-    };
-    if !full_path.is_file() {
-        return None;
-    }
-    let img = image::open(&full_path).ok()?;
-    let rgba = img.to_rgba8();
-    if rgba.width() == target_size && rgba.height() == target_size {
-        Some(rgba.into_raw())
-    } else {
-        let resized = image::imageops::resize(
-            &rgba,
-            target_size,
-            target_size,
-            image::imageops::FilterType::Triangle,
-        );
-        Some(resized.into_raw())
-    }
 }
 
 fn compute_rgba_luma_stddev(rgba: &[u8]) -> f32 {
@@ -1792,8 +1632,8 @@ fn upload_rgba8_layer_with_mips(
 /// Number of supported ground scatter species.
 pub const GROUND_FOLIAGE_SPECIES_COUNT: usize = 4;
 
-/// Maximum simultaneous radial player/teammate trample spheres bending grass underfoot.
-pub const MAX_TRAMPLE_SPHERES: usize = 4;
+/// Maximum simultaneous radial trample spheres bending grass (hero feet, vehicle wheels).
+pub const MAX_TRAMPLE_SPHERES: usize = 8;
 
 /// Semantic ground scatter species slots for [`GroundFoliageScatterGpu`].
 #[repr(u32)]
@@ -1856,7 +1696,8 @@ impl GroundFoliageVertex {
         },
     ];
 
-    const LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+    /// Vertex buffer layout (locations 0 = pos, 1 = normal, 2 = uv).
+    pub const LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<Self>() as u64,
         step_mode: wgpu::VertexStepMode::Vertex,
         attributes: &Self::ATTRIBS,
@@ -2098,7 +1939,126 @@ where
     out
 }
 
-/// CPU reference radial trample bend offset matching [`GROUND_FOLIAGE_RENDER_WGSL`] 1:1.
+/// Terrain and per-species density of one candidate site for [`generate_ground_scatter_masked`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GroundScatterSite {
+    /// Ground height `Y` in meters.
+    pub height: f32,
+    /// Surface normal (informational; hosts may tilt instances with it).
+    pub normal: Vec3,
+    /// Density of each species `[Grass, FernDebris, Wildflower, Pebble]` as a fraction of the
+    /// config's full stratified density (`target_count` over the bounds). The sum should stay
+    /// `<= 1`; the remainder is bare ground.
+    pub density: [f32; GROUND_FOLIAGE_SPECIES_COUNT],
+    /// Extra uniform scale for instances placed here (tall meadow vs short lawn, ...).
+    pub scale: f32,
+    /// Host bits stored in `species_flags[2]` (bit 0 is reserved for the cave flag).
+    pub flags: u32,
+}
+
+/// Mask-driven variant of [`generate_ground_scatter`]: the same R2-jittered stratified grid,
+/// hashed Poisson sub-cell offsets, meadow clumping and per-species scale/wind ranges, but
+/// the species mix and the keep probability come from a per-site `sampler` (land masks,
+/// biomes) instead of fixed weights and water/slope limits. `sampler` returning `None`
+/// (or zero density) leaves the site bare. `config.target_count` is the number of
+/// stratified cells (the density at `density == 1`); `species_weights`, `water_level_y` and
+/// `max_slope_cos` are unused.
+#[must_use]
+pub fn generate_ground_scatter_masked<F>(config: &GroundScatterConfig, mut sampler: F) -> GroundScatterSet
+where
+    F: FnMut(f32, f32) -> Option<GroundScatterSite>,
+{
+    let mut out = GroundScatterSet::default();
+    if config.target_count == 0 {
+        return out;
+    }
+    let min_x = config.bounds_min_xz[0].min(config.bounds_max_xz[0]);
+    let max_x = config.bounds_min_xz[0].max(config.bounds_max_xz[0]);
+    let min_z = config.bounds_min_xz[1].min(config.bounds_max_xz[1]);
+    let max_z = config.bounds_min_xz[1].max(config.bounds_max_xz[1]);
+    let span_x = (max_x - min_x).max(0.1);
+    let span_z = (max_z - min_z).max(0.1);
+    let aspect = (span_x / span_z) as f64;
+    let nx = (((config.target_count as f64) * aspect).sqrt().ceil() as usize).max(1);
+    let nz = (config.target_count.div_ceil(nx)).max(1);
+    let cell_x = span_x / (nx as f32);
+    let cell_z = span_z / (nz as f32);
+    const G2_X: f64 = 0.754_877_666_246_692_7;
+    const G2_Y: f64 = 0.569_840_290_998_053_2;
+    let mut ordinal = 0u64;
+    for cz in 0..nz {
+        for cx in 0..nx {
+            ordinal = ordinal.wrapping_add(1);
+            let cell_hash = splitmix64(
+                config.seed ^ (cx as u64).wrapping_mul(0x9E37_79B9) ^ (cz as u64).wrapping_mul(0x85EB_CA6B),
+            );
+            let r2_x = ((ordinal as f64) * G2_X).fract() as f32;
+            let r2_y = ((ordinal as f64) * G2_Y).fract() as f32;
+            let hx = hash_u64_to_f32(cell_hash ^ 0x1111);
+            let hz = hash_u64_to_f32(cell_hash ^ 0x2222);
+            let jx = 0.12 + 0.76 * (0.65 * r2_x + 0.35 * hx);
+            let jz = 0.12 + 0.76 * (0.65 * r2_y + 0.35 * hz);
+            let wx = min_x + ((cx as f32) + jx) * cell_x;
+            let wz = min_z + ((cz as f32) + jz) * cell_z;
+
+            let Some(site) = sampler(wx, wz) else { continue };
+            let total: f32 = site.density.iter().map(|d| d.max(0.0)).sum();
+            if total <= 1e-5 {
+                continue;
+            }
+            // species roll against the local (absolute) density CDF; the rest is bare ground
+            let sp_roll = hash_u64_to_f32(cell_hash ^ 0x3333) * total.max(1.0);
+            let mut acc = 0.0;
+            let mut picked = None;
+            for (k, d) in site.density.iter().enumerate() {
+                acc += d.max(0.0);
+                if sp_roll < acc {
+                    picked = Some(GroundFoliageSpecies::ALL[k]);
+                    break;
+                }
+            }
+            let Some(species) = picked else { continue };
+
+            let patch = tileable_value_noise(
+                (wx * 0.025).rem_euclid(1.0),
+                (wz * 0.025).rem_euclid(1.0),
+                16,
+                (config.seed as u32) ^ 0xCAFE,
+            );
+            let keep_prob = match species {
+                GroundFoliageSpecies::Wildflower => 0.35 + 0.65 * smoothstep01((patch - 0.35) * 2.2),
+                GroundFoliageSpecies::ForestFernDebris => 0.55 + 0.45 * patch,
+                _ => 0.78 + 0.22 * patch,
+            };
+            if hash_u64_to_f32(cell_hash ^ 0x4444) > keep_prob {
+                continue;
+            }
+            let scale_u = hash_u64_to_f32(cell_hash ^ 0x5555);
+            let yaw = hash_u64_to_f32(cell_hash ^ 0x6666) * TAU;
+            let wind_phase = hash_u64_to_f32(cell_hash ^ 0x7777) * TAU;
+            let (scale, bound_r, wind_flex) = match species {
+                GroundFoliageSpecies::GrassPatch => (lerp_f32(0.75, 1.45, scale_u), 0.65, 1.0),
+                GroundFoliageSpecies::ForestFernDebris => (lerp_f32(0.80, 1.55, scale_u), 0.90, 0.72),
+                GroundFoliageSpecies::Wildflower => (lerp_f32(0.65, 1.25, scale_u), 0.50, 1.15),
+                GroundFoliageSpecies::PebbleCluster => (lerp_f32(0.60, 1.65, scale_u), 0.45, 0.0),
+            };
+            let scale = scale * site.scale.max(0.0);
+            out.per_species[species.index()].push(GpuFoliageInstance {
+                pos_scale: [wx, site.height, wz, scale],
+                bounds_wind: [bound_r * scale.max(1.0), yaw, wind_flex, wind_phase],
+                species_flags: [
+                    species as u32,
+                    ((cell_hash >> 12) & 0xFF) as u32,
+                    (site.flags & !1) | u32::from(config.is_cave),
+                    (cell_hash & 0xFFFF_FFFF) as u32,
+                ],
+            });
+        }
+    }
+    out
+}
+
+/// CPU reference radial trample bend offset matching [`ground_foliage_render_wgsl`] 1:1.
 ///
 /// Up to 4 player/teammate spheres `[x, y, z, radius]` smoothly push grass blades radially outward
 /// and slightly downward underfoot while keeping roots (`height_factor == 0`) strictly pinned.
@@ -2172,23 +2132,23 @@ struct GroundFoliageFrameUniforms {
     trample_spheres: [[f32; 4]; MAX_TRAMPLE_SPHERES],
 }
 
-const _: () = assert!(std::mem::size_of::<GroundFoliageFrameUniforms>() == 192);
+const _: () = assert!(std::mem::size_of::<GroundFoliageFrameUniforms>() == 256);
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 struct SpeciesLodDrawUniforms {
     lod_base_offset: u32,
     species_id: u32,
-    _pad0: u32,
+    lod_index: u32,
     _pad1: u32,
     inv_mesh_height_tint: [f32; 4],
 }
 
 const _: () = assert!(std::mem::size_of::<SpeciesLodDrawUniforms>() == 32);
 
-/// WGSL instanced GPU-indirect ground foliage shader with real-time wind gust waves,
-/// 4 radial player/teammate trample bend spheres, backlit blade translucency, and cave mode.
-pub const GROUND_FOLIAGE_RENDER_WGSL: &str = r#"
+/// WGSL struct declarations shared by every ground foliage shader (instance,
+/// per-frame and per-species/LOD uniforms).
+pub const GROUND_FOLIAGE_TYPES_WGSL: &str = r#"
 struct GpuFoliageInstance {
     pos_scale: vec4<f32>,
     bounds_wind: vec4<f32>,
@@ -2201,39 +2161,39 @@ struct FrameUniforms {
     wind_vec_strength: vec4<f32>,
     sun_dir_is_cave: vec4<f32>,
     sun_color_ambient: vec4<f32>,
-    trample_spheres: array<vec4<f32>, 4>,
+    trample_spheres: array<vec4<f32>, 8>,
 };
 
 struct SpeciesDrawUniforms {
     lod_base_offset: u32,
     species_id: u32,
-    _pad0: u32,
+    lod_index: u32,
     _pad1: u32,
     inv_mesh_height_tint: vec4<f32>,
 };
 
-@group(0) @binding(0) var<uniform> u_frame: FrameUniforms;
-@group(1) @binding(0) var<uniform> u_species: SpeciesDrawUniforms;
-@group(1) @binding(1) var<storage, read> instances: array<GpuFoliageInstance>;
-@group(1) @binding(2) var<storage, read> visible_indices: array<u32>;
+"#;
 
-struct VsIn {
-    @location(0) pos: vec3<f32>,
-    @location(1) normal: vec3<f32>,
-    @location(2) uv: vec2<f32>,
-    @builtin(instance_index) instance_idx: u32,
-};
+/// WGSL bindings of [`GroundFoliageScatterGpu`] for a pipeline that places the frame
+/// group at `frame_group` and the species/LOD group at `species_group` (types included).
+/// Use with [`GroundFoliageScatterGpu::frame_bind_group_layout`] and
+/// [`GroundFoliageScatterGpu::species_bind_group_layout`] in a host renderer.
+#[must_use]
+pub fn ground_foliage_bindings_wgsl(frame_group: u32, species_group: u32) -> String {
+    let b = r#"
+@group({FRAME}) @binding(0) var<uniform> u_frame: FrameUniforms;
+@group({SPECIES}) @binding(0) var<uniform> u_species: SpeciesDrawUniforms;
+@group({SPECIES}) @binding(1) var<storage, read> instances: array<GpuFoliageInstance>;
+@group({SPECIES}) @binding(2) var<storage, read> visible_indices: array<u32>;
 
-struct VsOut {
-    @builtin(position) clip_pos: vec4<f32>,
-    @location(0) world_pos: vec3<f32>,
-    @location(1) world_normal: vec3<f32>,
-    @location(2) uv: vec2<f32>,
-    @location(3) tip_factor: f32,
-    @location(4) color_var: f32,
-    @location(5) species_id: f32,
-};
+"#;
+    let b = b.replace("{FRAME}", &frame_group.to_string()).replace("{SPECIES}", &species_group.to_string());
+    format!("{GROUND_FOLIAGE_TYPES_WGSL}\n{b}")
+}
 
+/// WGSL wind gust wave + radial trample bend functions (`eval_wind_gust`,
+/// `eval_trample`); they read `u_frame` from [`ground_foliage_bindings_wgsl`].
+pub const GROUND_FOLIAGE_MOTION_WGSL: &str = r#"
 fn eval_wind_gust(world_pos: vec3<f32>, height_factor: f32, wind_vec: vec3<f32>, time: f32, phase: f32) -> vec3<f32> {
     let h = clamp(height_factor, 0.0, 1.0);
     if (h <= 0.0) {
@@ -2271,7 +2231,7 @@ fn eval_trample(world_root: vec3<f32>, height_factor: f32, wind_flex: f32) -> ve
         return vec3<f32>(0.0);
     }
     var total = vec3<f32>(0.0);
-    for (var i: u32 = 0u; i < 4u; i = i + 1u) {
+    for (var i: u32 = 0u; i < 8u; i = i + 1u) {
         let sp = u_frame.trample_spheres[i];
         let radius = sp.w;
         if (radius <= 1e-4) {
@@ -2294,6 +2254,26 @@ fn eval_trample(world_root: vec3<f32>, height_factor: f32, wind_flex: f32) -> ve
     }
     return total;
 }
+
+"#;
+
+const GROUND_FOLIAGE_SHADING_WGSL: &str = r#"
+struct VsIn {
+    @location(0) pos: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @builtin(instance_index) instance_idx: u32,
+};
+
+struct VsOut {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) world_pos: vec3<f32>,
+    @location(1) world_normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) tip_factor: f32,
+    @location(4) color_var: f32,
+    @location(5) species_id: f32,
+};
 
 @vertex
 fn vs_ground_foliage(v: VsIn) -> VsOut {
@@ -2390,6 +2370,13 @@ fn fs_ground_foliage(in: VsOut) -> @location(0) vec4<f32> {
 }
 "#;
 
+/// Full WGSL of the built-in instanced GPU-indirect ground foliage shader with real-time
+/// wind gust waves, radial trample bend spheres, backlit blade translucency, and cave mode.
+#[must_use]
+pub fn ground_foliage_render_wgsl() -> String {
+    format!("{}\n{GROUND_FOLIAGE_MOTION_WGSL}\n{GROUND_FOLIAGE_SHADING_WGSL}", ground_foliage_bindings_wgsl(0, 1))
+}
+
 #[derive(Debug)]
 struct SpeciesGpuBatch {
     culler: GpuFoliageCuller,
@@ -2408,6 +2395,7 @@ struct SpeciesGpuBatch {
 /// [`crate::gpu_foliage_cull::GpuFoliageCuller`].
 #[derive(Debug)]
 pub struct GroundFoliageScatterGpu {
+    frame_bgl: wgpu::BindGroupLayout,
     species_bgl: wgpu::BindGroupLayout,
     render_pipeline: wgpu::RenderPipeline,
     frame_uniform_buf: wgpu::Buffer,
@@ -2429,7 +2417,7 @@ impl GroundFoliageScatterGpu {
     ) -> Result<Self, RenderHardwareError> {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("mst_ground_foliage_render_wgsl"),
-            source: wgpu::ShaderSource::Wgsl(GROUND_FOLIAGE_RENDER_WGSL.into()),
+            source: wgpu::ShaderSource::Wgsl(ground_foliage_render_wgsl().into()),
         });
 
         let frame_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -2611,6 +2599,7 @@ impl GroundFoliageScatterGpu {
         }
 
         Ok(Self {
+            frame_bgl,
             species_bgl,
             render_pipeline,
             frame_uniform_buf,
@@ -2621,7 +2610,7 @@ impl GroundFoliageScatterGpu {
         })
     }
 
-    /// Replace a species' mesh with real extracted `.fpm` geometry (vertex + index buffers).
+    /// Replace a species' mesh with custom geometry (vertex + index buffers), drawn whole at every LOD.
     pub fn upload_species_mesh(
         &mut self,
         device: &wgpu::Device,
@@ -2630,9 +2619,29 @@ impl GroundFoliageScatterGpu {
         vertices: &[GroundFoliageVertex],
         indices: &[u32],
     ) {
+        let all = (0, indices.len() as u32);
+        self.upload_species_mesh_lods(device, queue, species, vertices, indices, [all; FOLIAGE_LOD_COUNT]);
+    }
+
+    /// Replace a species' mesh with custom geometry whose LOD tiers are index ranges
+    /// `(first_index, index_count)` of one shared index buffer (e.g. full per-blade tufts
+    /// near the camera, a few coarse blades in the far tier).
+    pub fn upload_species_mesh_lods(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        species: GroundFoliageSpecies,
+        vertices: &[GroundFoliageVertex],
+        indices: &[u32],
+        lod_ranges: [(u32, u32); FOLIAGE_LOD_COUNT],
+    ) {
         if vertices.is_empty() || indices.len() < 3 {
             return;
         }
+        let lod_ranges = lod_ranges.map(|(first, count)| {
+            let first = first.min(indices.len() as u32);
+            (first, count.min(indices.len() as u32 - first))
+        });
         let Some(batch) = self.batches[species.index()].as_mut() else {
             return;
         };
@@ -2651,15 +2660,15 @@ impl GroundFoliageScatterGpu {
         batch.index_count = index_count;
         batch.inv_mesh_height = inv_h;
         batch.lod_templates = [
-            GpuDrawIndexedIndirect::template(index_count, 0, 0, 0),
-            GpuDrawIndexedIndirect::template(index_count, 0, 0, 0),
-            GpuDrawIndexedIndirect::template(index_count, 0, 0, 0),
+            GpuDrawIndexedIndirect::template(lod_ranges[0].1, lod_ranges[0].0, 0, 0),
+            GpuDrawIndexedIndirect::template(lod_ranges[1].1, lod_ranges[1].0, 0, 0),
+            GpuDrawIndexedIndirect::template(lod_ranges[2].1, lod_ranges[2].0, 0, 0),
         ];
         for lod in 0..FOLIAGE_LOD_COUNT {
             let u = SpeciesLodDrawUniforms {
                 lod_base_offset: (lod as u32) * batch.lod_stride,
                 species_id: species as u32,
-                _pad0: 0,
+                lod_index: lod as u32,
                 _pad1: 0,
                 inv_mesh_height_tint: [inv_h, 1.0, 1.0, 1.0],
             };
@@ -2668,9 +2677,93 @@ impl GroundFoliageScatterGpu {
         let _ = &self.species_bgl;
     }
 
-    /// Update up to 4 radial player/teammate trample bend spheres `[x, y, z, radius]`.
+    /// Update up to [`MAX_TRAMPLE_SPHERES`] radial trample bend spheres `[x, y, z, radius]`.
     pub fn set_trample_spheres(&mut self, spheres: [[f32; 4]; MAX_TRAMPLE_SPHERES]) {
         self.trample_spheres = spheres;
+    }
+
+    /// Allocate empty per-species instance storage for camera-local streaming
+    /// (see [`Self::update_species_instances`]); a zero capacity leaves the species off.
+    pub fn with_capacity(
+        device: &wgpu::Device,
+        capacities: [u32; GROUND_FOLIAGE_SPECIES_COUNT],
+    ) -> Result<Self, RenderHardwareError> {
+        let mut placeholder = GroundScatterSet::default();
+        for (list, &cap) in placeholder.per_species.iter_mut().zip(capacities.iter()) {
+            list.resize(cap as usize, GpuFoliageInstance::zeroed());
+        }
+        let mut out = Self::new(device, &placeholder)?;
+        for batch in out.batches.iter_mut().flatten() {
+            batch.instance_count = 0;
+        }
+        out.total_instances = 0;
+        Ok(out)
+    }
+
+    /// Replace a species' resident instances (camera-local streaming). Instances beyond the
+    /// species' capacity are dropped; returns how many are resident.
+    pub fn update_species_instances(
+        &mut self,
+        queue: &wgpu::Queue,
+        species: GroundFoliageSpecies,
+        instances: &[GpuFoliageInstance],
+    ) -> u32 {
+        let Some(batch) = self.batches[species.index()].as_mut() else {
+            return 0;
+        };
+        let n = batch.culler.write_instances(queue, instances);
+        batch.instance_count = n;
+        self.total_instances = self.batches.iter().flatten().map(|b| b.instance_count).sum();
+        n
+    }
+
+    /// Resident instance capacity of each species (0 = species off).
+    #[must_use]
+    pub fn species_capacities(&self) -> [u32; GROUND_FOLIAGE_SPECIES_COUNT] {
+        [0, 1, 2, 3].map(|k| self.batches[k].as_ref().map_or(0, |b| b.culler.instance_capacity()))
+    }
+
+    /// Index count of each LOD tier of a species' mesh (0 when the species is off).
+    #[must_use]
+    pub fn species_lod_index_counts(&self, species: GroundFoliageSpecies) -> [u32; FOLIAGE_LOD_COUNT] {
+        self.batches[species.index()].as_ref().map_or([0; FOLIAGE_LOD_COUNT], |b| b.lod_templates.map(|t| t.index_count))
+    }
+
+    /// Layout of the per-frame group (binding 0: frame uniforms with wind and trample spheres),
+    /// for host renderers that draw the scatter with their own pipeline.
+    #[must_use]
+    pub fn frame_bind_group_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.frame_bgl
+    }
+
+    /// Layout of the per-species/LOD group (binding 0: species/LOD uniforms, 1: instances,
+    /// 2: LOD-partitioned visible indices).
+    #[must_use]
+    pub fn species_bind_group_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.species_bgl
+    }
+
+    /// Issue the indirect draws of every species and LOD with a host pipeline that is
+    /// already set and whose layout places [`Self::frame_bind_group_layout`] at
+    /// `frame_group` and [`Self::species_bind_group_layout`] at `species_group`
+    /// (vertex buffer 0 = [`GroundFoliageVertex::LAYOUT`]). Call after [`Self::encode_cull`].
+    pub fn draw_with_host_pipeline(&self, render_pass: &mut wgpu::RenderPass<'_>, frame_group: u32, species_group: u32) {
+        render_pass.set_bind_group(frame_group, &self.frame_bind_group, &[]);
+        let indirect_stride = std::mem::size_of::<GpuDrawIndexedIndirect>() as u64;
+        for batch in self.batches.iter().flatten() {
+            if batch.instance_count == 0 {
+                continue;
+            }
+            render_pass.set_vertex_buffer(0, batch.vb.slice(..));
+            render_pass.set_index_buffer(batch.ib.slice(..), wgpu::IndexFormat::Uint32);
+            for lod in 0..FOLIAGE_LOD_COUNT {
+                if batch.lod_templates[lod].index_count == 0 {
+                    continue;
+                }
+                render_pass.set_bind_group(species_group, &batch.lod_bind_groups[lod], &[]);
+                render_pass.draw_indexed_indirect(batch.culler.indirect_buffer(), (lod as u64) * indirect_stride);
+            }
+        }
     }
 
     /// Total GPU-resident foliage instances across all active species.
@@ -2795,7 +2888,7 @@ fn build_species_lod_bind_groups(
         let u = SpeciesLodDrawUniforms {
             lod_base_offset: (lod as u32) * lod_stride,
             species_id: species as u32,
-            _pad0: 0,
+            lod_index: lod as u32,
             _pad1: 0,
             inv_mesh_height_tint: [inv_mesh_height, 1.0, 1.0, 1.0],
         };
@@ -3019,7 +3112,7 @@ pub const MAX_NIAGARA_SPLAT_CAPACITY: usize = 16_384;
 const NIAGARA_SORT_STEP_STRIDE: usize = 256;
 
 /// Anchor for a campfire / torch emitter (`NS_2DGasTorch`).
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TorchEmitterAnchor {
     pub position: Vec3,
     pub intensity: f32,
@@ -3038,7 +3131,7 @@ impl TorchEmitterAnchor {
 }
 
 /// Niagara emitter tuning loaded from `scene/niagara_specs.json` (with exact MST defaults).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct MstNiagaraSpecs {
     /// `NS_2DGasTorch`: smoke puffs emitted per second per campfire/torch.
     pub torch_smoke_rate: f32,
@@ -3103,79 +3196,10 @@ impl Default for MstNiagaraSpecs {
 }
 
 impl MstNiagaraSpecs {
-    /// Load from `<scene_dir>/niagara_specs.json`, falling back seamlessly to exact MST defaults.
+    /// Built-in emitter tuning (no file I/O).
     #[must_use]
-    pub fn load_from_scene_dir(scene_dir: Option<&Path>) -> Self {
-        let Some(dir) = scene_dir else {
-            return Self::default();
-        };
-        let path = dir.join("niagara_specs.json");
-        let Ok(bytes) = std::fs::read(path) else {
-            return Self::default();
-        };
-        Self::parse_json_bytes(&bytes)
-    }
-
-    /// Parse Niagara specs flexibly from JSON bytes (supports direct struct or UE-style keyed map).
-    #[must_use]
-    pub fn parse_json_bytes(bytes: &[u8]) -> Self {
-        if let Ok(direct) = serde_json::from_slice::<Self>(bytes) {
-            return direct;
-        }
-        let Ok(val) = serde_json::from_slice::<Value>(bytes) else {
-            return Self::default();
-        };
-        let mut specs = Self::default();
-
-        // Check keyed systems: NS_2DGasTorch, NS_Dusty, NS_Echo_Footstep_Dust
-        let find_sys = |name: &str| -> Option<&Value> {
-            val.get(name)
-                .or_else(|| val.get("systems").and_then(|s| s.get(name)))
-                .or_else(|| {
-                    val.get("systems").and_then(|s| s.as_array()).and_then(|arr| {
-                        arr.iter().find(|item| {
-                            item.get("name")
-                                .and_then(|n| n.as_str())
-                                .is_some_and(|n| n.eq_ignore_ascii_case(name))
-                        })
-                    })
-                })
-        };
-
-        if let Some(torch) = find_sys("NS_2DGasTorch") {
-            if let Some(v) = torch.get("spawn_rate").or_else(|| torch.get("smoke_rate")).and_then(|v| v.as_f64()) {
-                specs.torch_smoke_rate = (v as f32).clamp(1.0, 200.0);
-            }
-            if let Some(v) = torch.get("ember_rate").and_then(|v| v.as_f64()) {
-                specs.torch_ember_rate = (v as f32).clamp(0.0, 200.0);
-            }
-            if let Some(v) = torch.get("lifetime").and_then(|v| v.as_f64()) {
-                specs.torch_smoke_lifetime = (v as f32).clamp(0.2, 12.0);
-            }
-            if let Some(v) = torch.get("rise_speed").and_then(|v| v.as_f64()) {
-                specs.torch_rise_speed = (v as f32).clamp(0.1, 10.0);
-            }
-        }
-        if let Some(dusty) = find_sys("NS_Dusty") {
-            if let Some(v) = dusty.get("max_particles").or_else(|| dusty.get("target_motes")).and_then(|v| v.as_u64()) {
-                specs.dusty_target_motes = (v as usize).clamp(32, 4_096);
-            }
-            if let Some(v) = dusty.get("volume_radius").and_then(|v| v.as_f64()) {
-                specs.dusty_volume_radius_m = (v as f32).clamp(4.0, 80.0);
-            }
-            if let Some(v) = dusty.get("lifetime").and_then(|v| v.as_f64()) {
-                specs.dusty_lifetime = (v as f32).clamp(0.5, 20.0);
-            }
-        }
-        if let Some(step) = find_sys("NS_Echo_Footstep_Dust") {
-            if let Some(v) = step.get("burst_count").and_then(|v| v.as_u64()) {
-                specs.footstep_burst_count = (v as usize).clamp(2, 128);
-            }
-            if let Some(v) = step.get("lifetime").and_then(|v| v.as_f64()) {
-                specs.footstep_lifetime = (v as f32).clamp(0.15, 5.0);
-            }
-        }
-        specs
+    pub fn load_from_scene_dir(_scene_dir: Option<&Path>) -> Self {
+        Self::default()
     }
 }
 
@@ -4704,7 +4728,7 @@ mod tests {
             return;
         };
 
-        let tex_set = GroundPbrTextureSet::load_from_scene_dir(device, queue, None);
+        let tex_set = GroundPbrTextureSet::procedural_default(device, queue);
         assert_eq!(tex_set.albedo_array_texture().size().width, GROUND_PBR_TEX_SIZE);
         assert_eq!(tex_set.albedo_array_texture().size().height, GROUND_PBR_TEX_SIZE);
         assert_eq!(
@@ -4996,12 +5020,8 @@ fn fs_ground_smoke(in: VsOut) -> @location(0) vec4<f32> {{
         }
 
         // Verify radial trample parting math
-        let spheres = [
-            [0.0, 1.5, 0.0, 1.5],
-            [0.0; 4],
-            [0.0; 4],
-            [0.0; 4],
-        ];
+        let mut spheres = [[0.0; 4]; MAX_TRAMPLE_SPHERES];
+        spheres[0] = [0.0, 1.5, 0.0, 1.5];
         let root_pinned = eval_trample_bend_offset(Vec3::new(0.5, 1.5, 0.0), 0.0, 1.0, &spheres);
         assert_eq!(root_pinned, Vec3::ZERO, "blade root must stay strictly pinned");
 
@@ -5437,55 +5457,5 @@ fn fs_ground_smoke(in: VsOut) -> @location(0) vec4<f32> {{
             covered += batch.instance_count;
         }
         assert_eq!(covered, 1_031);
-    }
-
-    #[test]
-    fn json_loaders_decode_landscape_pngs_and_niagara_specs() {
-        // 1. Verify MstNiagaraSpecs parses UE-style keyed JSON
-        let niagara_json = br#"{
-            "NS_2DGasTorch": { "smoke_rate": 42.0, "ember_rate": 24.0, "lifetime": 3.5, "rise_speed": 2.0 },
-            "NS_Dusty": { "max_particles": 512, "volume_radius": 24.0, "lifetime": 8.0 },
-            "NS_Echo_Footstep_Dust": { "burst_count": 20, "lifetime": 1.1 }
-        }"#;
-        let specs = MstNiagaraSpecs::parse_json_bytes(niagara_json);
-        assert!((specs.torch_smoke_rate - 42.0).abs() < 1e-4);
-        assert!((specs.torch_ember_rate - 24.0).abs() < 1e-4);
-        assert_eq!(specs.dusty_target_motes, 512);
-        assert_eq!(specs.footstep_burst_count, 20);
-
-        // 2. Verify GroundPbrTextureSet::load_from_json decodes a real PNG + resizes cleanly to 512x512
-        let dev_wrap = WgpuRenderDevice::new_or_fallback();
-        let Some((device, queue)) = dev_wrap.device().zip(dev_wrap.queue()) else {
-            assert!(!cfg!(target_os = "macos"), "macOS Metal adapter required");
-            return;
-        };
-
-        let tmp_dir = std::env::temp_dir().join(format!(
-            "mst_ground_system_test_{}",
-            std::process::id()
-        ));
-        let _ = std::fs::create_dir_all(&tmp_dir);
-        let png_path = tmp_dir.join("sand_albedo.png");
-        let mut img = image::RgbaImage::new(64, 64);
-        for (x, y, px) in img.enumerate_pixels_mut() {
-            let v = (((x * 7 + y * 13) % 90) + 120) as u8;
-            *px = image::Rgba([v, v.saturating_sub(15), v.saturating_sub(45), 255]);
-        }
-        img.save(&png_path).expect("saving temp sand png must succeed");
-
-        let manifest_path = tmp_dir.join("landscape_materials.json");
-        std::fs::write(
-            &manifest_path,
-            r#"{ "sand_albedo": "sand_albedo.png" }"#,
-        )
-        .expect("writing temp landscape_materials.json must succeed");
-
-        let loaded = GroundPbrTextureSet::load_from_json(device, queue, &manifest_path);
-        assert!(loaded.loaded_png_layers()[0], "Layer 0 sand_albedo PNG must be loaded");
-        assert!(!loaded.loaded_png_layers()[1], "Missing Layer 1 must fall back to procedural");
-        assert_eq!(loaded.loaded_png_count(), 1);
-        assert!(loaded.layer_luma_stddev()[0] > 0.02);
-
-        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }

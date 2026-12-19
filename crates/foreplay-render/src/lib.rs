@@ -13,6 +13,7 @@ pub use neptune::acoustics as fluid_acoustics;
 pub use neptune::flip as fluid_flip_gpu;
 pub use neptune::lip_extractor as fluid_lip_extractor;
 pub use neptune::ocean as ifft_ocean;
+pub mod ifft_ocean_cpu;
 pub use neptune::ocean_render;
 pub use neptune::particles as fluid_particles_gpu;
 pub use neptune::ssfr as fluid_ssfr_gpu;

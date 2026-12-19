@@ -1,0 +1,1 @@
+[{"t":0.2,"shot":"start"},{"t":0.3,"mv":[0,1]},{"t":1.5,"sprint":true},{"t":2.5,"shot":"run"},{"t":2.6,"mv":[0,0],"sprint":false},{"t":2.8,"jetpack":true},{"t":3.0,"jump":1.5},{"t":4.6,"shot":"jetpack"},{"t":4.8,"crouch":true},{"t":8.0,"crouch":false},{"t":8.2,"view":true},{"t":8.6,"shot":"first_person"}]
