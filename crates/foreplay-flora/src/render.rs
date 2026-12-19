@@ -65,6 +65,9 @@ pub struct FrameU {
     pub screen: [f32; 4],
     pub terrain: [f32; 4],
     pub shadow_dir: [f32; 4],
+    /// Parallax relief depth per surface (ground, bark, rock, litter) in
+    /// texture-uv units; 0 = flat (scans, or FLORA_RELIEF=0).
+    pub relief: [f32; 4],
 }
 
 #[repr(C)]
@@ -188,6 +191,7 @@ pub struct FloraRenderer {
     views: Vec<ViewGpu>,
     trees: wgpu::Buffer,
     tree_cap: usize,
+    relief: crate::materials::Relief,
     args_template: wgpu::Buffer,
     archs: Vec<ArchU>,
     n_buckets: usize,
@@ -480,7 +484,7 @@ impl FloraRenderer {
             ],
         });
 
-        let scans = crate::materials::upload(&device, &queue);
+        let (scans, relief) = crate::materials::upload(&device, &queue);
         // rock archetype meshes, then room for this frame's instances
         let rock_verts = crate::rocks::archetype_vertices(forest.cfg.seed);
         debug_assert_eq!(rock_verts.len() as u64 * 32, ROCK_INST_OFFSET);
@@ -685,6 +689,7 @@ impl FloraRenderer {
             views,
             trees,
             tree_cap,
+            relief,
             args_template,
             archs,
             n_buckets,
@@ -766,6 +771,7 @@ impl FloraRenderer {
             screen: [1.0; 4],
             terrain: [self.terrain_size, self.terrain_n as f32, self.terrain_size / (self.terrain_n - 1) as f32, light.litter],
             shadow_dir: [0.0, 1.0, 0.0, 0.0],
+            relief: self.relief,
         }
     }
 

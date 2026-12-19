@@ -53,6 +53,11 @@ Press H in the window for the controls (WASD/gamepad flight, F to walk,
    triplanar soil, leaf litter and rock, scanned bark. A 64 m relief grid
    follows the camera (banks, root ridges, clods) so nothing near is flat.
    Fern and grass clumps are stateless (hashed per cell, no buffers).
+   With `FLORA_MATERIALS=matsynth` the grown materials carry height (normal
+   layer alpha) and ground, bark and rock get parallax occlusion mapping with
+   binary-search refinement and sun self-shadowing, at true depth (metres of
+   relief over metres of tile), fading out by 7 m. `FLORA_RELIEF=0` turns it
+   off for A/B. Close-up views `ground` and `rockface` show it.
 11. **Rocks** (`rocks.rs`). Eight unit archetypes from the shared
    `foreplay_core::weathered_rock` (jointed blocks, tilted bedding, mineral and
    deposition channels) at two detail levels, scattered as outcrop clusters on

@@ -121,6 +121,19 @@ pub fn spot(f: &Forest, name: &str) -> Option<Spot> {
             let from = Vec3::new(from.x, t.height(from.x, from.z) + 1.7, from.z);
             Spot::looking(from, r.pos + Vec3::new(0.0, r.height * 0.45, 0.0))
         }
+        // close-ups for material relief (parallax) checks: open ground at
+        // the glade looking down, and the big outcrop's face from 2 m
+        "ground" => {
+            let g = dense_spot(f, 0.35);
+            Spot { pos: g + Vec3::new(0.0, 1.2, 0.0), yaw: 2.2, pitch: -0.75 }
+        }
+        "rockface" => {
+            let r = f.rocks.iter().filter(|r| r.pos.distance(floor) < 500.0).max_by(|a, b| (a.radius * a.height).total_cmp(&(b.radius * b.height)))?;
+            let d = Vec3::new(0.8, 0.0, 0.6) * (r.radius * 0.75 + 1.5);
+            let from = r.pos + d;
+            let from = Vec3::new(from.x, t.height(from.x, from.z) + 1.4, from.z);
+            Spot::looking(from, r.pos + Vec3::new(0.0, r.height * 0.3, 0.0))
+        }
         "glade" => {
             let g = dense_spot(f, 0.35);
             Spot { pos: g + Vec3::new(0.0, 1.7, 0.0), yaw: 2.2, pitch: 0.05 }
