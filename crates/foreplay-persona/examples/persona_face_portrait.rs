@@ -526,6 +526,10 @@ fn main() {
             "lids" => params.lid_rest = v.parse().unwrap_or(params.lid_rest),
             "melanin" => params.melanin = v.parse().unwrap_or(params.melanin),
             "sex" => params.sex_spectrum = v.parse().unwrap_or(params.sex_spectrum),
+            "brow_raise" => params.brow_raise = v.parse().unwrap_or(0.0),
+            "frown" => params.frown = v.parse().unwrap_or(0.0),
+            "squint" => params.squint = v.parse().unwrap_or(0.0),
+            "freckles" => params.freckles = v.parse().unwrap_or(0.0),
             "sculpt" => {
                 for kv in v.split(',') {
                     if let Some((a, b)) = kv.split_once('=')
@@ -771,6 +775,13 @@ fn main() {
         sex_spectrum: params.sex_spectrum,
         melanin: params.melanin,
         seed: params.seed,
+        freckles: params.freckles,
+        wrinkles: foreplay_persona::face_detail::Wrinkles {
+            smile: params.smile,
+            brow_raise: params.brow_raise,
+            frown: params.frown,
+            squint: params.squint,
+        },
     };
     let lm = FaceLandmarks::default();
     let mut img = vec![Vec3::ZERO; gw * gh];

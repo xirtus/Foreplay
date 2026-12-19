@@ -41,6 +41,14 @@ pub const HEAD_COMPONENTS: usize = 20;
 pub const EXPR_BLINK_LEFT: usize = 14;
 /// Expression shape index that closes the right lids.
 pub const EXPR_BLINK_RIGHT: usize = 15;
+/// Inner brow raiser, left/right (MHR expression 67/68).
+pub const EXPR_BROW_RAISE: [usize; 2] = [22, 23];
+/// Outer brow raiser, left/right (MHR 111/112).
+pub const EXPR_BROW_RAISE_OUTER: [usize; 2] = [66, 67];
+/// Brow lowerer (frown), left/right (MHR 45/46).
+pub const EXPR_FROWN: [usize; 2] = [0, 1];
+/// Cheek raiser / squint, left/right (MHR 73/74).
+pub const EXPR_CHEEK_RAISE: [usize; 2] = [28, 29];
 /// Expression shape indices that pull the left / right mouth corner up and
 /// out (zygomaticus major, the smile muscle; MHR shapes 77 and 78).
 pub const EXPR_SMILE: [usize; 2] = [32, 33];
@@ -96,6 +104,14 @@ pub struct FaceParams {
     pub sculpt: crate::face_sculpt::FaceSculpt,
     /// Scalp hair cut (colour comes from `hair_colour`).
     pub hair: crate::scalp_hair::HairStyle,
+    /// Raised brows, 0 .. 1.
+    pub brow_raise: f32,
+    /// Frown (brows down and together), 0 .. 1.
+    pub frown: f32,
+    /// Squint (cheeks up, lids narrowed), 0 .. 1; a smile adds some.
+    pub squint: f32,
+    /// Freckle density, 0 .. 1.
+    pub freckles: f32,
 }
 
 impl Default for FaceParams {
@@ -112,6 +128,10 @@ impl Default for FaceParams {
             seed: 7,
             sculpt: crate::face_sculpt::FaceSculpt::default(),
             hair: crate::scalp_hair::HairStyle::Short,
+            brow_raise: 0.0,
+            frown: 0.0,
+            squint: 0.0,
+            freckles: 0.0,
         }
     }
 }
@@ -533,6 +553,19 @@ impl FaceRig {
         }
         for i in EXPR_SMILE_SOFT {
             expr[i] = sm * 0.4;
+        }
+        for i in EXPR_BROW_RAISE {
+            expr[i] = params.brow_raise.clamp(0.0, 1.0);
+        }
+        for i in EXPR_BROW_RAISE_OUTER {
+            expr[i] = params.brow_raise.clamp(0.0, 1.0);
+        }
+        for i in EXPR_FROWN {
+            expr[i] = params.frown.clamp(0.0, 1.0);
+        }
+        // A real (Duchenne) smile raises the cheeks too.
+        for i in EXPR_CHEEK_RAISE {
+            expr[i] = (params.squint + 0.5 * sm).clamp(0.0, 1.0);
         }
         expr[EXPR_BLINK_LEFT] = params.lid_rest.clamp(0.0, 1.0);
         expr[EXPR_BLINK_RIGHT] = params.lid_rest.clamp(0.0, 1.0);
@@ -1413,6 +1446,12 @@ pub fn face_preset(index: usize) -> FaceParams {
             );
         }
     }
+    p.freckles = match i {
+        6 => 0.55,
+        16 => 0.3,
+        3 | 7 => 0.25,
+        _ => 0.0,
+    };
     {
         use crate::scalp_hair::HairStyle as H;
         match i {

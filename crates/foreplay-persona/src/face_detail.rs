@@ -48,8 +48,22 @@ pub struct RegionSample {
     pub face: f32,
 }
 
+/// Expression drive for dynamic wrinkles (0 .. 1 each). Lines appear with
+/// the expression at any age and deepen with age.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Wrinkles {
+    /// Smile: crow's feet, nasolabial fold, bunching under the eyes.
+    pub smile: f32,
+    /// Raised brows: horizontal forehead lines.
+    pub brow_raise: f32,
+    /// Frown (brows pulled together and down): vertical lines between the brows.
+    pub frown: f32,
+    /// Squint (cheeks raised, lids narrowed): crow's feet and under-eye lines.
+    pub squint: f32,
+}
+
 /// Look parameters for the skin.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct SkinLook {
     /// Age in years.
     pub age_years: f32,
@@ -59,6 +73,10 @@ pub struct SkinLook {
     pub melanin: f32,
     /// Noise seed.
     pub seed: u32,
+    /// Freckle density 0 .. 1 (sun-exposed areas: nose, cheeks, forehead).
+    pub freckles: f32,
+    /// Expression wrinkles.
+    pub wrinkles: Wrinkles,
 }
 
 fn hash3(x: i32, y: i32, z: i32, seed: u32) -> u32 {
@@ -243,44 +261,90 @@ pub fn skin_height(p: Vec3, r: &RegionSample, look: &SkinLook, lm: &FaceLandmark
         h += fbm(p * 18.0, 2, look.seed ^ 22) * 0.006 * r.lips;
     }
 
-    // Age lines.
-    if age > 0.05 {
-        // Forehead: horizontal, broken lines.
-        if r.forehead > 0.01 {
-            let y = p.y + fbm(Vec3::new(p.x * 0.35, 0.0, 0.0), 2, look.seed ^ 31) * 0.35;
-            let t = (y - 165.0) / 0.95;
-            let line = smoothstep(0.82, 1.0, 1.0 - (2.0 * (t - t.round())).abs());
-            let broken = smoothstep(
-                -0.2,
-                0.4,
-                fbm(Vec3::new(p.x * 0.9, t.round(), 0.0), 2, look.seed ^ 32),
-            );
-            h -= line * broken * r.forehead * 0.09 * age;
-        }
-        // Crow's feet radiating from each outer corner.
+    // Age and expression lines (face skin only).
+    if face <= 0.0 {
+        return h;
+    }
+    let h_before_lines = h;
+    let wr = look.wrinkles;
+    let raise = wr.brow_raise.clamp(0.0, 1.0);
+    let smile = wr.smile.clamp(0.0, 1.0);
+    let squint = wr.squint.clamp(0.0, 1.0).max(0.6 * smile);
+    let frown = wr.frown.clamp(0.0, 1.0);
+    // Forehead: horizontal, broken lines (static with age, deep when the brows rise).
+    let fh_depth = 0.09 * age + raise * (0.05 + 0.1 * age);
+    if r.forehead > 0.01 && fh_depth > 0.002 {
+        let y = p.y + fbm(Vec3::new(p.x * 0.35, 0.0, 0.0), 2, look.seed ^ 31) * 0.35;
+        let t = (y - 165.0) / 0.95;
+        let line = smoothstep(
+            0.82 - 0.12 * raise,
+            1.0,
+            1.0 - (2.0 * (t - t.round())).abs(),
+        );
+        let broken = smoothstep(
+            -0.2 - 0.5 * raise,
+            0.4,
+            fbm(Vec3::new(p.x * 0.9, t.round(), 0.0), 2, look.seed ^ 32),
+        );
+        h -= line * broken * r.forehead * fh_depth;
+    }
+    // Between the brows: one or two vertical lines when frowning (the "11").
+    let gl_depth = frown * (0.06 + 0.08 * age) + 0.025 * age;
+    if gl_depth > 0.002 && p.z > 11.0 && p.y > 163.4 && p.y < 167.0 && p.x.abs() < 1.6 {
+        let x = p.x.abs() + fbm(Vec3::new(0.0, p.y * 0.8, 0.0), 2, look.seed ^ 35) * 0.08;
+        let line =
+            smoothstep(0.16, 0.0, (x - 0.55).abs()) + 0.5 * smoothstep(0.12, 0.0, (x - 0.95).abs());
+        let span = smoothstep(163.4, 164.2, p.y) * smoothstep(167.0, 165.6, p.y);
+        h -= line * span * gl_depth;
+    }
+    // Crow's feet radiating from each outer corner.
+    let cf_depth = 0.07 * age + squint * (0.04 + 0.08 * age);
+    if cf_depth > 0.002 {
         for c in lm.outer_canthus {
             let d = Vec2::new(p.x - c.x, p.y - c.y);
             let dist = d.length();
-            if dist < 2.2 && (p.x - c.x) * c.x.signum() > -0.2 {
+            if dist < 2.4 && (p.x - c.x) * c.x.signum() > -0.2 {
                 let ang = d.y.atan2(d.x * c.x.signum());
                 let t = ang / 0.16 + fbm(p * 1.5, 2, look.seed ^ 41) * 0.8;
-                let line = smoothstep(0.75, 1.0, 1.0 - (2.0 * (t - t.round())).abs());
-                let fall = smoothstep(2.2, 0.6, dist) * smoothstep(0.15, 0.5, dist);
-                h -= line * fall * 0.07 * age;
+                let line = smoothstep(
+                    0.75 - 0.1 * squint,
+                    1.0,
+                    1.0 - (2.0 * (t - t.round())).abs(),
+                );
+                let fall = smoothstep(2.2 + 0.2 * squint, 0.6, dist) * smoothstep(0.15, 0.5, dist);
+                h -= line * fall * cf_depth;
             }
         }
-        // Fine lines under the eyes.
+    }
+    // Fine lines under the eyes; with a squint the lower lid skin bunches.
+    let ue_depth = 0.045 * age + squint * (0.03 + 0.05 * age);
+    if ue_depth > 0.002 {
         for c in lm.eye_centre {
             let dy = c.y - 0.75 - p.y;
             let dx = (p.x - c.x).abs();
             if dy > -0.3 && dy < 1.0 && dx < 1.5 {
                 let t = (dy + 0.1 * (dx * 1.7).powi(2)) / 0.22;
                 let line = smoothstep(0.8, 1.0, 1.0 - (2.0 * (t - t.round())).abs());
-                h -= line * smoothstep(1.5, 0.6, dx) * smoothstep(1.0, 0.2, dy) * 0.045 * age;
+                h -= line * smoothstep(1.5, 0.6, dx) * smoothstep(1.0, 0.2, dy) * ue_depth;
             }
         }
     }
-    h
+    // Nasolabial fold: a groove from the nose wing to past the mouth corner,
+    // with the cheek mound above it. Smiling deepens it; age sets it in.
+    let nl_depth = smile * 0.16 + 0.06 * age;
+    if nl_depth > 0.002 && p.z > 9.5 && p.y > 153.8 && p.y < 159.6 {
+        let ax = p.x.abs();
+        // The fold line: x as a function of y (cm), curving outward downward.
+        let u = ((159.2 - p.y) / 4.6).clamp(0.0, 1.0);
+        let line_x = 1.95 + 0.9 * u + 0.35 * u * u;
+        let d = ax - line_x;
+        let span = smoothstep(159.6, 158.9, p.y) * smoothstep(154.4, 155.8, p.y);
+        let groove = (-(d / 0.11).powi(2)).exp();
+        let mound = (-((d - 0.35) / 0.3).powi(2)).exp();
+        h -= groove * span * nl_depth;
+        h += mound * span * nl_depth * 0.35;
+    }
+    h_before_lines + (h - h_before_lines) * face.min(1.0)
 }
 
 /// Gradient-based detail normal: perturbs `n` with the relief around rest point `p`.
@@ -318,6 +382,41 @@ pub fn skin_albedo(p: Vec3, r: &RegionSample, look: &SkinLook) -> Vec3 {
     let mut blood = 0.3 + 0.32 * r.cheeks + 0.28 * r.nose + 0.35 * r.ears + 0.12 * r.lids;
     blood += 0.08 * fbm(p * 1.6 + Vec3::splat(3.0), 2, look.seed ^ 0x79);
     mel += 0.04 * r.lids;
+    // Uneven redness: broad blotches over the cheeks, nose and chin.
+    blood +=
+        0.1 * smoothstep(
+            0.1,
+            0.6,
+            fbm(p * 0.45 + Vec3::splat(9.0), 3, look.seed ^ 0x7a),
+        ) * (r.cheeks + r.nose + 0.4)
+            * r.face;
+    // Freckles: small melanin spots, densest on the nose bridge and cheeks.
+    if look.freckles > 0.0 && r.face > 0.0 {
+        // Sun-exposed mask: nose bridge and upper cheeks, thinning outwards, with
+        // clustered patches so they never read as an even print.
+        let sun = (1.2 * r.nose + r.cheeks + 0.25 * r.forehead)
+            * r.face
+            * (1.0 - r.lips)
+            * (1.0 - r.lids);
+        let cluster = smoothstep(
+            -0.15,
+            0.45,
+            fbm(p * 0.6 + Vec3::splat(5.0), 2, look.seed ^ 0xf3ed),
+        );
+        let zone = (sun * (0.35 + 0.65 * cluster)).min(1.2);
+        let (d, id) = worley(p / 0.15, look.seed ^ 0xf3ec);
+        let keep = smoothstep(1.0 - look.freckles * zone * 0.75, 1.0, id);
+        let size = 0.18 + 0.22 * (id * 17.0).fract();
+        let spot = smoothstep(size, size * 0.3, d) * keep;
+        mel += spot * (0.4 + 0.5 * (id * 7.0).fract());
+    }
+    // A few moles.
+    {
+        let (d, id) = worley(p / 1.7, look.seed ^ 0x301e);
+        if id > 0.93 && r.lips < 0.1 && r.lids < 0.3 {
+            mel += smoothstep(0.07, 0.03, d) * 1.4;
+        }
+    }
     let mut c = chromophore_albedo(mel, blood);
     c *= Vec3::ONE.lerp(Vec3::new(0.9, 0.86, 0.92), r.lids * 0.5);
     // Beard shadow (men), stubble under the skin.
@@ -350,6 +449,33 @@ pub fn skin_cavity(p: Vec3, r: &RegionSample, look: &SkinLook) -> f32 {
     let (d, id) = worley(p / cell, look.seed ^ 0x9071);
     let rad = 0.18 + 0.16 * id + 0.1 * r.nose;
     smoothstep(rad, rad * 0.25, d) * 0.12 * amt.min(1.5)
+}
+
+/// Vertical axis of the head atlas projection, z in cm on the MHR mean.
+pub const HEAD_ATLAS_AXIS_Z: f32 = 2.0;
+/// Half the angle the head atlas covers around that axis (radians, ~115°):
+/// the face, the ears and the sides of the scalp. The back of the head
+/// (under the hair) stays on the body texture.
+pub const HEAD_ATLAS_HALF_ANGLE: f32 = 2.0;
+/// Front weighting of the head atlas: texel density at the face centre is
+/// `(1 + k) / 2` times the average.
+pub const HEAD_ATLAS_FRONT_WEIGHT: f32 = 1.5;
+/// Height range of the head atlas, cm on the MHR mean (neck to crown).
+pub const HEAD_ATLAS_Y: [f32; 2] = [147.0, 174.0];
+
+/// Head atlas texture coordinate for rest point `p` (cm), or `None` when the
+/// point lies outside the atlas. A cylindrical projection around a vertical
+/// axis through the skull, warped toward the front, so a 4K head atlas gives
+/// ~0.035 x 0.066 mm texels on the face (the MHR body UVs give ~0.25 mm). The GPU computes the same
+/// coordinate from each vertex's rest position; `v` grows upward.
+#[must_use]
+pub fn head_atlas_uv(p: Vec3) -> Option<[f32; 2]> {
+    // Warped so the face gets 1.25x the average texel density (0.4x at the cut).
+    let a = p.x.atan2(p.z - HEAD_ATLAS_AXIS_Z) / HEAD_ATLAS_HALF_ANGLE;
+    let k = HEAD_ATLAS_FRONT_WEIGHT;
+    let u = 0.5 + 0.5 * a * (1.0 + k) / (1.0 + k * a.abs());
+    let v = (p.y - HEAD_ATLAS_Y[0]) / (HEAD_ATLAS_Y[1] - HEAD_ATLAS_Y[0]);
+    ((0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v)).then_some([u, v])
 }
 
 /// Specular roughness 0..1 at rest point `p`.
@@ -427,7 +553,21 @@ mod tests {
             sex_spectrum: 0.5,
             melanin: 0.3,
             seed: 1,
+            ..SkinLook::default()
         }
+    }
+
+    #[test]
+    fn head_atlas_puts_the_face_in_the_middle() {
+        let [u, v] = head_atlas_uv(Vec3::new(0.0, 159.3, 15.5)).expect("nose tip");
+        assert!((u - 0.5).abs() < 1e-4 && v > 0.3 && v < 0.7, "{u} {v}");
+        let [ul, _] = head_atlas_uv(Vec3::new(-3.3, 162.2, 12.0)).expect("eye");
+        let [ur, _] = head_atlas_uv(Vec3::new(3.3, 162.2, 12.0)).expect("eye");
+        assert!((ul + ur - 1.0).abs() < 1e-4 && ur > ul);
+        // The face (eyes) gets a good share of the width; the back is outside.
+        assert!(ur - ul > 0.2, "eye spacing {}", ur - ul);
+        assert!(head_atlas_uv(Vec3::new(0.0, 160.0, -8.0)).is_none());
+        assert!(head_atlas_uv(Vec3::new(0.0, 140.0, 10.0)).is_none());
     }
 
     #[test]
