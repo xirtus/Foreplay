@@ -505,8 +505,8 @@ pub fn iris_colour(rho: f32, theta: f32, iris: IrisColour, seed: u32) -> Vec3 {
             Vec3::new(0.04, 0.06, 0.035),
         ),
         IrisColour::Blue => (
-            Vec3::new(0.22, 0.32, 0.42),
-            Vec3::new(0.3, 0.33, 0.33),
+            Vec3::new(0.1, 0.17, 0.26),
+            Vec3::new(0.2, 0.19, 0.15),
             Vec3::new(0.05, 0.08, 0.12),
         ),
     };

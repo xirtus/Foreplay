@@ -673,8 +673,9 @@ impl FaceRig {
         for i in EXPR_LOWER_LIP_DOWN {
             expr[i] = 0.7 * lp;
         }
-        // Smiling eyes: the lower lids rise and the eyes narrow a little.
-        let lids = (params.lid_rest + 0.22 * sm).clamp(0.0, 1.0);
+        // Smiling eyes narrow only a touch: upper lids over the iris read as
+        // sleepy or sinister (Andreas 12-19); the cheek raise lifts the lower lids.
+        let lids = (params.lid_rest + 0.06 * sm).clamp(0.0, 1.0);
         expr[EXPR_BLINK_LEFT] = lids;
         expr[EXPR_BLINK_RIGHT] = lids;
         let mut pos = space.evaluate_with_face(body, &params.head, &expr, height_m);
@@ -1323,7 +1324,7 @@ pub fn face_preset(index: usize) -> FaceParams {
         6 => {
             woman(&mut p);
             p.melanin = 0.04;
-            p.iris = IrisColour::Blue;
+            p.iris = IrisColour::Green;
             p.age_years = 27.0;
             p.hair_colour = Vec3::new(0.32, 0.24, 0.12);
             sculpt(
@@ -1620,7 +1621,7 @@ pub fn face_preset(index: usize) -> FaceParams {
                     p.head[1] = -1.2;
                     p.head[12] = -0.8;
                     p.melanin = 0.16;
-                    p.iris = IrisColour::Blue;
+                    p.iris = IrisColour::Hazel;
                     p.age_years = 26.0;
                     p.hair_colour = Vec3::new(0.05, 0.03, 0.017);
                     sculpt(&mut p, fine_nose);

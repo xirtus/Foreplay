@@ -497,8 +497,8 @@ fn iris_colour(rho: f32, theta: f32, iris: u32, seed: u32) -> vec3<f32> {
         inner = vec3<f32>(0.3, 0.22, 0.06);
         dark = vec3<f32>(0.04, 0.06, 0.035);
     } else if (iris == 3u) {
-        stroma = vec3<f32>(0.22, 0.32, 0.42);
-        inner = vec3<f32>(0.3, 0.33, 0.33);
+        stroma = vec3<f32>(0.1, 0.17, 0.26);
+        inner = vec3<f32>(0.2, 0.19, 0.15);
         dark = vec3<f32>(0.05, 0.08, 0.12);
     }
     let ang = theta / TAU;

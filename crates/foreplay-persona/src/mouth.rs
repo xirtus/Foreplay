@@ -60,7 +60,7 @@ pub const STOMION_CM: Vec3 = Vec3::new(0.0, 155.73, 13.6);
 
 /// Overall tooth size: slightly above the textbook means, which read small
 /// in a smile next to full lips. GUESS, judged by eye.
-const TOOTH_SCALE: f32 = 1.0;
+const TOOTH_SCALE: f32 = 0.92;
 
 struct ToothSpec {
     /// Mesiodistal width, cm.
@@ -253,6 +253,11 @@ impl Builder {
             // A touch wider than the arch slot so neighbours touch (no dark
             // gaps against the dark mouth behind).
             a *= 1.06;
+            // Front silhouette: narrower at the neck, rounded incisal corners,
+            // so crowns read as teeth, not blocks (Andreas 12-19: "caveman").
+            let neck = 0.88 + 0.12 * smooth01(v / 0.5);
+            let corner = if spec.form == 0 { 1.0 - 0.15 * smooth01((v - 0.72) / 0.28).powi(2) } else { 1.0 };
+            a *= neck * corner;
             // Upper incisor crowns tip forward toward the edge.
             let lean = match (upper, spec.form) {
                 (true, 0) => 0.14,
@@ -263,9 +268,8 @@ impl Builder {
             for k in 0..RING {
                 let phi = k as f32 / RING as f32 * std::f32::consts::TAU;
                 let (c, s) = (phi.cos(), phi.sin());
-                // Squarish superellipse cross-section (exponent 3).
-                // Squarer toward the edge: incisor corners read crisp.
-                let e = 2.0 / (3.0 + 1.5 * v);
+                // Softly squarish superellipse cross-section.
+                let e = 2.0 / (2.8 + 0.8 * v);
                 let px = a * c.signum() * c.abs().powf(e);
                 let pz = b * s.signum() * s.abs().powf(e);
                 let p = Vec3::new(c3.x, y, c3.z) + t3 * px + n3 * (pz + lean);
@@ -612,4 +616,10 @@ mod tests {
         }
         assert!((fit.angle + 0.2).abs() < 1e-4);
     }
+}
+
+/// Smoothstep over 0..1 with clamping.
+fn smooth01(x: f32) -> f32 {
+    let t = x.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
