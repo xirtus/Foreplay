@@ -494,9 +494,16 @@ pub fn bake_wave_paths(raw: &[f32], size: usize, layers: usize) -> Vec<f32> {
 /// first layers; layer 5 is left for the grove contacts (`uploadGroveContact`,
 /// not ported here). Returns the texture and its `2d-array` view (`shore.rockField`).
 pub fn upload_rock_boundaries(device: &wgpu::Device, queue: &wgpu::Queue, paths: &[f32], size: u32) -> (wgpu::Texture, wgpu::TextureView) {
+    upload_rock_boundaries_layers(device, queue, paths, size, 6)
+}
+
+/// uw5-canopy: the same with `array_layers` layers (the live build allocates
+/// 16: layers 6..16 hold the near pebble/wrack contact strip that the live
+/// `TERRAIN_WGSL` `closeContact` samples; left zero until that bake is ported).
+pub fn upload_rock_boundaries_layers(device: &wgpu::Device, queue: &wgpu::Queue, paths: &[f32], size: u32, array_layers: u32) -> (wgpu::Texture, wgpu::TextureView) {
     let tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("uw-rock-boundaries"),
-        size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 6 },
+        size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: array_layers },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,

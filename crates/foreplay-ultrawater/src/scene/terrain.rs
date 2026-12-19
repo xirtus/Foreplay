@@ -28,6 +28,7 @@
 // Faithful translation of the JS loops and NaN-sensitive comparisons.
 #![allow(clippy::manual_clamp, clippy::needless_range_loop, clippy::collapsible_if, clippy::neg_cmp_op_on_partial_ord, clippy::approx_constant, clippy::too_many_arguments)]
 
+pub mod canopy; // uw5-canopy
 pub mod coast;
 pub mod crags;
 pub mod derivatives;
@@ -52,7 +53,7 @@ use crate::water::rock_field::{self, bake_rock_field, bake_wave_paths, RockField
 use crate::water::shore_map::{f32_to_f16_array, ShoreMap};
 use coast::{coast_indices, terrain_vertices, CoastTile};
 use crate::scene::floater_meshes::{get_floater_template, FloaterKind, FLOATER_KINDS};
-use crate::scene::groves::{build_groves, build_river_groves, grove_contact, settle_groves, Groves, Plant};
+use crate::scene::groves::{build_river_groves, grove_contact, settle_groves, Groves, Plant};
 use crate::scene::intertidal::{build_intertidal, RockMeshRef};
 use crate::scene::jet_ski_finish::mark_jet_ski_fabric;
 use crate::scene::pebbles::{build_pebbles, Tile, TiledMesh};
@@ -62,6 +63,9 @@ use rocks::{build_rock_maps, compose_trs, near_depth, rock_eye_range, rock_level
 
 /// `TERRAIN_WGSL` (exact upstream text, `tools/extract-shaders.mjs`).
 pub const TERRAIN_WGSL: &str = include_str!("../../shaders/terrain.wgsl");
+/// uw5-canopy: the live build's `TERRAIN_WGSL` (`tools/live/extract-live.mjs`):
+/// photo bark and leaf plates, crown and spray coverage, grove cross-fades.
+pub const TERRAIN_WGSL_LIVE: &str = include_str!("../../shaders/live/terrain.wgsl");
 /// `SHADOW_DEPTH_WGSL`.
 pub const SHADOW_DEPTH_WGSL: &str = include_str!("../../shaders/terrain_shadow_depth.wgsl");
 /// `MAX_FLOATER_INSTANCES`.
@@ -126,6 +130,14 @@ pub struct PlantGroup {
     pub bounds: [f64; 6],
     pub limit: f64,
     pub track_depth: Option<f64>,
+    /// uw5-canopy (live): `template.closeLeaves`, `template.leafRange` and
+    /// `rootBounds` (centre, radius) for `groveBands`; `single` is the leaf
+    /// litter (`template === proxy`).
+    pub close: Option<SceneRange>,
+    pub leaf_range: bool,
+    pub center: [f64; 3],
+    pub radius: f64,
+    pub single: bool,
 }
 
 /// `uploadScenery(...)` result.
@@ -196,6 +208,45 @@ fn draw_grove_run(pass: &mut wgpu::RenderPass<'_>, planes: Option<&[f32; 24]>, b
     }
     if end > first && range.count > 0 {
         pass.draw_indexed(range.first_index..range.first_index + range.count, range.base_vertex, first as u32..end as u32);
+    }
+}
+
+/// uw5-canopy: the live `drawGroveRun(pass, planes, b, range, first, count, flags)`:
+/// trims invisible ends, splits long runs at culled gaps worth 6000
+/// indices, and carries the band flags in the first instance (`<< 20`).
+fn draw_grove_run_live(pass: &mut wgpu::RenderPass<'_>, planes: Option<&[f32; 24]>, boxes: Option<&[f32]>, range: Option<SceneRange>, mut first: usize, count: usize, flags: u32) {
+    let Some(range) = range else { return };
+    let mut end = first + count;
+    let draw = |pass: &mut wgpu::RenderPass<'_>, n: usize, at: usize| {
+        if n > 0 && range.count > 0 {
+            let base = at as u32 + (flags << 20);
+            pass.draw_indexed(range.first_index..range.first_index + range.count, range.base_vertex, base..base + n as u32);
+        }
+    };
+    if let (Some(planes), Some(b)) = (planes, boxes) {
+        while first < end && !plant_visible(planes, b, first) {
+            first += 1;
+        }
+        while first < end && !plant_visible(planes, b, end - 1) {
+            end -= 1;
+        }
+        if (end - first) * range.count as usize > 6000 {
+            let mut gap = 0usize;
+            for i in first + 1..end {
+                if !plant_visible(planes, b, i) {
+                    gap += 1;
+                    continue;
+                }
+                if gap * range.count as usize >= 6000 {
+                    draw(pass, i - gap - first, first);
+                    first = i;
+                }
+                gap = 0;
+            }
+        }
+    }
+    if end > first {
+        draw(pass, end - first, first);
     }
 }
 
@@ -270,11 +321,16 @@ pub struct SceneryInput<'a> {
     pub wrack: Option<TiledMesh>,
     pub colonies: Option<TiledMesh>,
     pub crags: Option<(&'a Mesh, Vec<Tile>)>,
+    /// uw5-canopy (live): `fallLeaves(groves, heightAt)`.
+    pub litter: Option<crate::scene::groves_live::Litter>,
 }
 
 /// `uploadScenery(device, heightAt, groves, models, slot, inland, rockField, crags, colonies)`
 /// (the meshes are built by the caller).
 pub fn pack_scenery(input: SceneryInput, models: &mut [f32], mut slot: usize, inland: bool) -> PackedScenery {
+    if input.groves.canopy.is_some() {
+        return pack_scenery_live(input, models, slot, inland); // uw5-canopy
+    }
     let g = input.groves;
     let mut vertices: Vec<f32> = Vec::new();
     let mut indices: Vec<u32> = Vec::new();
@@ -320,7 +376,7 @@ pub fn pack_scenery(input: SceneryInput, models: &mut [f32], mut slot: usize, in
                 b[2] = js::min(b[2], p.z - r);
                 b[5] = js::max(b[5], p.z + r);
             }
-            groups.push(PlantGroup { template, proxy, first, count: patch.len(), bounds: b, limit, track_depth: None });
+            groups.push(PlantGroup { template, proxy, first, count: patch.len(), bounds: b, limit, track_depth: None, close: None, leaf_range: false, center: [0.0; 3], radius: 0.0, single: false });
         }
     };
     let close = pack(&g.close, &mut vertices, &mut indices);
@@ -411,9 +467,186 @@ impl PackedScenery {
     }
 }
 
+/// uw5-canopy: the live `uploadScenery` packing. Each template packs its
+/// `closeLeaves` right after itself; leaf and bark vertices are packed for
+/// the photo plates (`packLeaves`, `barkUV`); the cloud forest, upland
+/// brush, coastal trees and leaf litter get their own clumps.
+fn pack_scenery_live(input: SceneryInput, models: &mut [f32], mut slot: usize, inland: bool) -> PackedScenery {
+    use crate::scene::groves::PlantMesh;
+    let g = input.groves;
+    let canopy_tpl = g.canopy.as_ref().expect("live templates");
+    let mut vertices: Vec<f32> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+    fn pack_raw(mesh: &dyn MeshParts, vertices: &mut Vec<f32>, indices: &mut Vec<u32>) -> SceneRange {
+        let (positions, normals, colors, mesh_indices) = mesh.parts();
+        let base_vertex = vertices.len() / 9;
+        vertices.extend(coast::interleave_pnca(positions, normals, (!colors.is_empty()).then_some(colors)));
+        let range = SceneRange { count: mesh_indices.len() as u32, first_index: indices.len() as u32, base_vertex: base_vertex as i32 };
+        indices.extend_from_slice(mesh_indices);
+        range
+    }
+    /// `pack(mesh)` for a plant template: (range, closeLeaves range).
+    fn pack_plant(mesh: &PlantMesh, vertices: &mut Vec<f32>, indices: &mut Vec<u32>) -> (SceneRange, Option<SceneRange>) {
+        let base = vertices.len() / 9;
+        let range = pack_raw(mesh, vertices, indices);
+        canopy::pack_leaves(mesh, vertices, base);
+        canopy::pack_bark(mesh, vertices, base);
+        let close = mesh.close_leaves.as_deref().map(|c| pack_plant(c, vertices, indices).0);
+        (range, close)
+    }
+    let mut groups: Vec<PlantGroup> = Vec::new();
+    let mut grove_boxes = if inland { None } else { Some(vec![0.0f32; models.len() / 16 * 6]) };
+    #[allow(clippy::too_many_arguments)]
+    fn place(
+        groups: &mut Vec<PlantGroup>, instances: &[Plant], template: (SceneRange, Option<SceneRange>), leaf_range: bool, proxy: Option<SceneRange>, mut cell: f64, radius: f64, height: f64,
+        limit: f64, vertices: &[f32], indices: &[u32], models: &mut [f32], slot: &mut usize, boxes: &mut Option<Vec<f32>>,
+    ) {
+        let (tpl, close) = template;
+        if close.is_some() {
+            cell = cell.min(12.0);
+        }
+        let envelope = boxes.as_ref().map(|_| {
+            let mut b = grove_envelope(vertices, indices, tpl, proxy);
+            if let Some(c) = close {
+                let e = grove_envelope(vertices, indices, c, None);
+                for d in 0..3 {
+                    b[d] = js::min(b[d], e[d]);
+                    b[d + 3] = js::max(b[d + 3], e[d + 3]);
+                }
+            }
+            b
+        });
+        let mut keys: Vec<i64> = Vec::new();
+        let mut patches: HashMap<i64, Vec<Plant>> = HashMap::new();
+        for p in instances {
+            let key = (p.x / cell).floor() as i64 + 128 * (p.z / cell).floor() as i64;
+            patches.entry(key).or_insert_with(|| {
+                keys.push(key);
+                Vec::new()
+            });
+            patches.get_mut(&key).unwrap().push(*p);
+        }
+        for key in keys {
+            let patch = &patches[&key];
+            let mut b = [f64::INFINITY, f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+            let first = *slot;
+            for p in patch {
+                let r = p.size * radius + 0.35;
+                compose_trs([p.x, p.y, p.z], [0.0, p.yaw, 0.0], [p.size, p.height, p.size], models, *slot * 16);
+                *slot += 1;
+                if let (Some(bx), Some(env)) = (boxes.as_mut(), envelope.as_ref()) {
+                    store_grove_box(bx, models, *slot - 1, env);
+                    if p.forest {
+                        let j = (*slot - 1) * 6;
+                        for d in 0..3 {
+                            b[d] = js::min(b[d], bx[j + d] as f64);
+                            b[d + 3] = js::max(b[d + 3], bx[j + d + 3] as f64);
+                        }
+                        continue;
+                    }
+                }
+                b[0] = js::min(b[0], p.x - r);
+                b[3] = js::max(b[3], p.x + r);
+                b[1] = js::min(b[1], p.y - p.height);
+                b[4] = js::max(b[4], p.y + p.height * height);
+                b[2] = js::min(b[2], p.z - r);
+                b[5] = js::max(b[5], p.z + r);
+            }
+            let (center, radius) = canopy::root_bounds(patch);
+            groups.push(PlantGroup { template: tpl, proxy, first, count: patch.len(), bounds: b, limit, track_depth: None, close, leaf_range, center, radius, single: false });
+        }
+    }
+    macro_rules! place {
+        ($inst:expr, $tpl:expr, $leaf:expr, $proxy:expr, $cell:expr, $radius:expr, $height:expr, $limit:expr) => {{
+            let tpl = $tpl;
+            let proxy = $proxy;
+            place(&mut groups, $inst, tpl, $leaf, proxy, $cell, $radius, $height, $limit, &vertices, &indices, models, &mut slot, &mut grove_boxes);
+        }};
+    }
+    let inf = f64::INFINITY;
+    place!(&g.palms, pack_plant(&g.close, &mut vertices, &mut indices), false, Some(pack_plant(&g.distant, &mut vertices, &mut indices).0), 32.0, 8.0, 16.0, inf);
+    let ferns: Vec<Plant> = g.scrub.iter().filter(|p| p.bracken != Some(true) && !p.upland && !p.canopy && !p.forest).copied().collect();
+    place!(&ferns, pack_plant(&g.thicket, &mut vertices, &mut indices), false, Some(pack_plant(&g.low_thicket, &mut vertices, &mut indices).0), 64.0, 3.0, 4.0, inf);
+    let bracken: Vec<Plant> = g.scrub.iter().filter(|p| p.bracken == Some(true) && !p.upland).copied().collect();
+    place!(&bracken, pack_plant(&g.bracken, &mut vertices, &mut indices), false, Some(pack_plant(&g.low_bracken, &mut vertices, &mut indices).0), 64.0, 3.0, 4.0, inf);
+    // settleGroves bins scrub southward: the beach-side trees draw first.
+    let trees: Vec<Plant> = g.scrub.iter().rev().filter(|p| p.forest).copied().collect();
+    place!(&trees, pack_plant(&canopy_tpl.forest, &mut vertices, &mut indices), true, Some(pack_plant(&canopy_tpl.low_forest, &mut vertices, &mut indices).0), 12.0, 3.0, 4.0, inf);
+    let upland: Vec<Plant> = g.scrub.iter().filter(|p| p.upland).copied().collect();
+    place!(&upland, pack_plant(&canopy_tpl.brush, &mut vertices, &mut indices), false, Some(pack_plant(&canopy_tpl.low_brush, &mut vertices, &mut indices).0), 48.0, 3.0, 4.0, inf);
+    let coastal: Vec<Plant> = g.scrub.iter().filter(|p| p.canopy).copied().collect();
+    place!(&coastal, pack_plant(&canopy_tpl.canopy, &mut vertices, &mut indices), false, Some(pack_plant(&canopy_tpl.low_canopy, &mut vertices, &mut indices).0), 32.0, 3.0, 4.0, inf);
+    place!(&g.grass, pack_plant(&g.marram, &mut vertices, &mut indices), false, None, 16.0, 0.65, 1.0, 80.0);
+    if let Some(litter) = &input.litter {
+        let (template, _) = pack_plant(&litter.mesh, &mut vertices, &mut indices);
+        if let Some(bx) = grove_boxes.as_mut() {
+            for d in 0..6 {
+                bx[d] = litter.bounds[d] as f32;
+            }
+        }
+        groups.push(PlantGroup {
+            template,
+            proxy: Some(template),
+            first: 0,
+            count: 1,
+            bounds: litter.bounds,
+            limit: inf,
+            track_depth: None,
+            close: None,
+            leaf_range: false,
+            center: [0.0; 3],
+            radius: 0.0,
+            single: true,
+        });
+    }
+
+    let reef = input.reef.as_ref().map(|m| pack_raw(m, &mut vertices, &mut indices));
+    let reef_garden = input.reef_garden.as_ref().map(|m| pack_raw(m, &mut vertices, &mut indices));
+    let pier = input.pier.as_ref().map(|m| pack_raw(m, &mut vertices, &mut indices));
+    let pier_proxy = input.pier_proxy.as_ref().map(|m| pack_raw(m, &mut vertices, &mut indices));
+    let mut pebbles = TiledRange { range: pack_raw(&input.pebbles, &mut vertices, &mut indices), tiles: input.pebbles.tiles.clone() };
+    for mesh in [input.wrack.as_ref(), input.colonies.as_ref()].into_iter().flatten() {
+        let block = pack_raw(mesh, &mut vertices, &mut indices);
+        for i in block.first_index..block.first_index + block.count {
+            indices[i as usize] = (indices[i as usize] as i64 + block.base_vertex as i64 - pebbles.range.base_vertex as i64) as u32;
+        }
+        for tile in &mesh.tiles {
+            pebbles.tiles.push(Tile { first_index: pebbles.range.count + tile.first_index, ..tile.clone() });
+        }
+        pebbles.range.count += block.count;
+    }
+    let crags = input.crags.map(|(m, tiles)| TiledRange { range: pack_raw(m, &mut vertices, &mut indices), tiles });
+    PackedScenery {
+        groups,
+        grove_boxes,
+        reef,
+        reef_garden,
+        pier,
+        pier_proxy,
+        pebbles,
+        crags,
+        reef_bounds: [-25.0, -10.0, 214.0, 25.0, 0.0, 265.0],
+        pier_bounds: [8.0, -5.0, 121.0, 25.0, 6.0, 168.0],
+        vertices,
+        indices,
+    }
+}
+
 /// `uploadGroveContact(device, texture, groves, inland)`: layer 5, rows 0..128 (coast) or 128..256 (inland).
 fn upload_grove_contact(queue: &wgpu::Queue, texture: &wgpu::Texture, groves: &Groves, inland: bool) {
-    let data = f32_to_f16_array(&grove_contact(groves, inland));
+    upload_contact_mask(queue, texture, &grove_contact(groves, inland), inland);
+}
+
+/// uw5-canopy: the live `uploadGroveContact` mask (`groveContact` then, on
+/// the coast, `packRootShade`).
+pub fn live_grove_contact(groves: &Groves, height_at: crate::scene::groves::HeightAt) -> Vec<f32> {
+    let mut mask = crate::scene::groves::grove_contact_for(groves, false, crate::build::Build::Live);
+    canopy::pack_root_shade(&mut mask, groves, height_at);
+    mask
+}
+
+fn upload_contact_mask(queue: &wgpu::Queue, texture: &wgpu::Texture, mask: &[f32], inland: bool) {
+    let data = f32_to_f16_array(mask);
     queue.write_texture(
         wgpu::TexelCopyTextureInfo { texture, mip_level: 0, origin: wgpu::Origin3d { x: 0, y: if inland { 128 } else { 0 }, z: 5 }, aspect: wgpu::TextureAspect::All },
         bytemuck::cast_slice(&data),
@@ -514,6 +747,10 @@ pub struct TerrainInputs<'a> {
     pub shingle: &'a wgpu::TextureView,
     /// uw4-live: which upstream build's scenery to make.
     pub build: crate::build::Build,
+    /// uw5-canopy: the live 24-layer sand/photo array (`tex.sand` of the live
+    /// build). The live terrain (canopy, `TERRAIN_WGSL`) needs it; without it
+    /// the terrain falls back to the src build.
+    pub sand_array: Option<&'a wgpu::TextureView>,
 }
 
 /// Everything `mkBg0` needs again later (reflection and strand bind groups).
@@ -594,6 +831,9 @@ pub struct TerrainSystem {
     pub track_bounds: Option<[f64; 4]>,
     pub inland: bool,
     pub valley: Option<ValleyScene>,
+    /// uw5-canopy: live terrain (canopy draws, grove bands) and `ridgeEye`.
+    live: bool,
+    ridge_eye: Option<[f64; 3]>,
 }
 
 /// Everything `new TerrainSystem` computes on the CPU before uploading
@@ -624,6 +864,8 @@ pub struct CoastCpu {
     pub scenery: PackedScenery,
     pub shore_rocks: Vec<ShoreRock>,
     pub rock_maps: rocks::RockMaps,
+    /// uw5-canopy (live): the packed coast contact strip (`groveContact` + `packRootShade`).
+    pub grove_contact: Option<Vec<f32>>,
 }
 
 impl CoastCpu {
@@ -636,7 +878,7 @@ impl CoastCpu {
     pub fn build_for(shore_extent: f64, build: crate::build::Build) -> Self {
         // Inshore cell spacing is 1.875 m. Outer shelf cells widen with depth.
         let ter = geometry::build_terrain(320);
-        let ter_interleaved = terrain_vertices(&ter);
+        let mut ter_interleaved = terrain_vertices(&ter);
         let ci = coast_indices(&ter.positions, &ter.indices, &ter.tiles);
                         let mut world_aabb = ter.aabb;
         let mut above_aabb = ter.above_aabb;
@@ -654,7 +896,11 @@ impl CoastCpu {
         let piles = pier::cove_piles();
         // covePiles.concat(coveRocks)
         let footprints: Vec<[f64; 3]> = piles.iter().map(|&(x, z, r)| [x, z, r]).chain(cove_rocks().iter().map(|r| [r.x, r.z, r.r])).collect();
-        let mut groves = build_groves(&height_at, &footprints);
+        let mut groves = crate::scene::groves::build_groves_for(&height_at, &footprints, build); // uw5-canopy
+        if build.is_live() {
+            let roof = crate::scene::groves_live::headland_roof();
+            crate::scene::groves_live::headland_groves(&mut groves, &height_at, -104.0, 186.0, &roof);
+        }
 
         let rock_mesh = rocks::build_rock_geometry(19, false, false);
         let rock_positions = rock_mesh.positions.clone();
@@ -759,7 +1005,10 @@ impl CoastCpu {
         let raw = bake_rock_field(&RockFieldInput { base: base_mesh, meshes: Some(&per_spot), models: &model_data, spot_count: spots.len(), hero_rock: (hx, hz), size: 256 });
         let mut rock_field_data = bake_wave_paths(&raw, 256, 5);
         let spot_meshes: Vec<&[f32]> = is_high.iter().map(|&h| if h { &high.positions[..] } else { &rock_mesh.positions[..] }).collect();
-        settle_groves(&mut groves, &height_at, &rock_positions, &model_data[16..plant_slot * 16], false, Some(&spot_meshes));
+        crate::scene::groves::settle_groves_for(&mut groves, &height_at, &rock_positions, &model_data[16..plant_slot * 16], false, Some(&spot_meshes), build); // uw5-canopy
+        if build.is_live() {
+            canopy::forest_contact(&ter.positions, &mut ter_interleaved, &groves.scrub); // uw5-canopy
+        }
         let colonies = build_intertidal(RockMeshRef { positions: &high.positions, indices: &high.indices }, &model_data, &[scattered + 1, scattered + 2]);
         // uploadScenery: reef (+ visibility), pier, proxy, then pebbles and wrack
         // shade the rock field in place before it is uploaded.
@@ -769,6 +1018,9 @@ impl CoastCpu {
         let pier_proxy = pier::build_pier(&height_at, true);
         let pebbles = build_pebbles(&height_at, false, Some(&mut rock_field_data));
         let wrack = build_wrack(&height_at, Some(&mut rock_field_data));
+        // uw5-canopy: `fallLeaves` after the wrack, `groves.fallen` for the root shade.
+        let litter = if build.is_live() { crate::scene::groves_live::fall_leaves(&groves, &height_at) } else { None };
+        groves.fallen = litter.as_ref().map(|l| l.shade.clone());
         let input = SceneryInput {
             groves: &groves,
             reef: Some(reef),
@@ -779,8 +1031,10 @@ impl CoastCpu {
             wrack: Some(wrack),
             colonies: Some(colonies),
             crags: None,
+            litter,
         };
         let scenery = pack_scenery(input, &mut model_data, plant_slot, false);
+        let grove_contact = build.is_live().then(|| live_grove_contact(&groves, &height_at));
         let mut bounds: Vec<[f64; 6]> = vec![rocks_aabb, scenery.pier_bounds];
         bounds.extend(scenery.groups.iter().map(|g| g.bounds));
         bounds.extend(scenery.pebbles.tiles.iter().map(|t| t.bounds));
@@ -823,6 +1077,7 @@ impl CoastCpu {
             scenery,
             shore_rocks,
             rock_maps,
+            grove_contact,
             rock_mesh,
             high,
             ter,
@@ -833,8 +1088,11 @@ impl CoastCpu {
 impl TerrainSystem {
     /// `new TerrainSystem(device, sharedBuf, shore, sky, caustics, shadows, samplers, msaa, sand, strata, shingle)`.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, inp: TerrainInputs<'_>) -> Self {
-        let cpu = CoastCpu::build_for(inp.shore.extent(), inp.build);
-        let CoastCpu { ter, ter_vertices, coast: ci, levels, rock_backend, rock_vertices, rock_pool, spots, model_data, floater_base_slot, rock_patches, rocks_aabb, world_aabb, above_aabb, rock_field: rock_field_data, groves, scenery, shore_rocks, rock_maps: rm, rock_mesh, .. } = cpu;
+        // uw5-canopy: the live terrain needs the photo sand array.
+        let build = if inp.sand_array.is_some() { inp.build } else { crate::build::Build::Src };
+        let live = build.is_live();
+        let cpu = CoastCpu::build_for(inp.shore.extent(), build);
+        let CoastCpu { grove_contact, ter, ter_vertices, coast: ci, levels, rock_backend, rock_vertices, rock_pool, spots, model_data, floater_base_slot, rock_patches, rocks_aabb, world_aabb, above_aabb, rock_field: rock_field_data, groves, scenery, shore_rocks, rock_maps: rm, rock_mesh, .. } = cpu;
         let ter_vb = buffer_init(device, queue, "uw-terrain-vb", bytemuck::cast_slice(&ter_vertices), wgpu::BufferUsages::VERTEX);
         let ter_ib = buffer_init(device, queue, "uw-terrain-ib", bytemuck::cast_slice(&ci.packed), wgpu::BufferUsages::INDEX);
         let ter_index_count = ter.indices.len() as u32;
@@ -845,8 +1103,11 @@ impl TerrainSystem {
         let rock_count = spots.len();
         let rock_positions = rock_mesh.positions;
         let scenery = scenery.upload(device, queue, false);
-        let (boundary_tex, rock_field_view) = rock_field::upload_rock_boundaries(device, queue, &rock_field_data, 256);
-        upload_grove_contact(queue, &boundary_tex, &groves, false);
+        let (boundary_tex, rock_field_view) = rock_field::upload_rock_boundaries_layers(device, queue, &rock_field_data, 256, if live { 16 } else { 6 }); // uw5-canopy
+        match &grove_contact {
+            Some(mask) => upload_contact_mask(queue, &boundary_tex, mask, false), // uw5-canopy
+            None => upload_grove_contact(queue, &boundary_tex, &groves, false),
+        }
         inp.shore.rock_field = Some(rock_field_view.clone());
         let model_buf = buffer_init(device, queue, "uw-terrain-models", bytemuck::cast_slice(&model_data), wgpu::BufferUsages::STORAGE);
         // Rock swash shelter maps.
@@ -902,7 +1163,7 @@ impl TerrainSystem {
                 bind::tex(15, f, D::Cube),
                 bind::tex(16, f, D::Cube),
                 bind::tex(17, f, D::D2Array),
-                bind::tex(18, f, D::D2),
+                bind::tex(18, f, if live { D::D2Array } else { D::D2 }), // uw5-canopy
                 bind::tex(19, f, D::D2Array),
                 bind::tex(20, f, D::D2),
                 bind::tex(21, f, D::D2),
@@ -910,7 +1171,7 @@ impl TerrainSystem {
         );
         let bgl1 = bind::layout(device, "uw-terrain-bgl1", &[bind::uniform(0, vf), bind::storage(1, S::VERTEX, true)]);
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("uw-terrain"), bind_group_layouts: &[Some(&bgl0), Some(&bgl1)], immediate_size: 0 });
-        let module = bind::module(device, "uw-terrain", TERRAIN_WGSL);
+        let module = bind::module(device, "uw-terrain", if live { TERRAIN_WGSL_LIVE } else { TERRAIN_WGSL }); // uw5-canopy
         let main_cam_buf = buffer_init(device, queue, "uw-terrain-main-cam", &[0u8; 144], wgpu::BufferUsages::UNIFORM);
         let sources = Bg0Sources {
             shared: inp.shared_buf.clone(),
@@ -922,7 +1183,7 @@ impl TerrainSystem {
             sky: [inp.sky_cube.clone(), inp.sky_irr_cube.clone(), inp.sky_pref_cube.clone()],
             shadows: [inp.sun_depth.clone(), inp.float_depth.clone()],
             history: inp.shore.history.clone(),
-            sand: inp.sand.clone(),
+            sand: inp.sand_array.filter(|_| live).unwrap_or(inp.sand).clone(), // uw5-canopy
             rock_field: rock_field_view,
             strata: inp.strata.clone(),
             shingle: inp.shingle.clone(),
@@ -1055,6 +1316,8 @@ impl TerrainSystem {
             track_bounds: None,
             inland: false,
             valley: None,
+            live,
+            ridge_eye: None,
         };
         let msaa = inp.msaa;
         sys.get_pipeline(device, msaa, false, 255, false);
@@ -1068,6 +1331,15 @@ impl TerrainSystem {
         for mode in [0, 1, 4, 5, 7] {
             sys.get_pipeline(device, msaa, false, mode, false);
             sys.get_pipeline(device, 1, false, mode, false);
+        }
+        if live {
+            // uw5-canopy: crowns (10), sprays (9) and grove transitions (11).
+            for mode in [9, 10, 11] {
+                for coast in [true, false] {
+                    sys.get_pipeline(device, msaa, true, mode, coast);
+                    sys.get_pipeline(device, 1, true, mode, coast);
+                }
+            }
         }
         sys
     }
@@ -1084,7 +1356,17 @@ impl TerrainSystem {
         self.pipes
             .entry(key)
             .or_insert_with(|| {
-                let constants = [("SURFACE", mode as f64), ("COAST_MAIN", if coast_main { 1.0 } else { 0.0 })];
+                // uw5-canopy: modes 9/10/11 are grove draws (SURFACE 3) with their own fragment entry.
+                let surface = if (9..=11).contains(&mode) { 3 } else { mode };
+                let constants = [("SURFACE", surface as f64), ("COAST_MAIN", if coast_main { 1.0 } else { 0.0 })];
+                let entry = match mode {
+                    11 => "fs_grove_transition",
+                    10 if msaa > 1 => "fs_crown",
+                    10 => "fs_crown_single",
+                    9 if msaa > 1 => "fs_sprays",
+                    9 => "fs_sprays_single",
+                    _ => "fs_terrain",
+                };
                 let buffers = [Some(wgpu::VertexBufferLayout {
                     array_stride: 36,
                     step_mode: wgpu::VertexStepMode::Vertex,
@@ -1105,7 +1387,7 @@ impl TerrainSystem {
                     },
                     fragment: Some(wgpu::FragmentState {
                         module: &self.module,
-                        entry_point: Some("fs_terrain"),
+                        entry_point: Some(entry),
                         compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() },
                         targets: &[Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba16Float, blend: None, write_mask: wgpu::ColorWrites::ALL })],
                     }),
@@ -1122,7 +1404,7 @@ impl TerrainSystem {
                         stencil: Default::default(),
                         bias: Default::default(),
                     }),
-                    multisample: wgpu::MultisampleState { count: msaa, ..Default::default() },
+                    multisample: wgpu::MultisampleState { count: msaa, alpha_to_coverage_enabled: msaa > 1 && (mode == 9 || mode == 10), ..Default::default() },
                     multiview_mask: None,
                     cache: None,
                 })
@@ -1447,6 +1729,9 @@ impl TerrainSystem {
             }
         }
         let boxes = scene.grove_boxes.as_deref();
+        if self.live && valley.is_none() {
+            self.draw_groves_live(pass, scene, planes, plant_planes.as_ref(), boxes, msaa, reflection, shadow); // uw5-canopy
+        } else {
         let mut last: Option<SceneRange> = None;
         let (mut start, mut count) = (0usize, 0usize);
         for patch in &scene.groups {
@@ -1471,6 +1756,7 @@ impl TerrainSystem {
         }
         if let Some(l) = last {
             draw_grove_run(pass, plant_planes.as_ref(), boxes, l, start, count);
+        }
         }
         if shadow {
             pass.set_bind_group(1, &self.sh_ter_bg1, &[]);
@@ -1510,6 +1796,65 @@ impl TerrainSystem {
                 pass.draw_indexed(r.first_index..r.first_index + r.count, r.base_vertex, 0..1);
             }
         }
+    }
+
+    /// uw5-canopy: the grove loop of the live `_drawScenery`. `groveBands`
+    /// picks the close-leaf, template and proxy cuts per clump; overlapping
+    /// bands cross-fade by screen-space dither (`groveMask`, flags in the
+    /// instance index above bit 20) with the crown, spray and transition
+    /// pipelines (modes 10, 9, 11). Shadow and mirror draw the proxies only.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_groves_live(&self, pass: &mut wgpu::RenderPass<'_>, scene: &Scenery, planes: Option<&[f32; 24]>, plant_planes: Option<&[f32; 24]>, boxes: Option<&[f32]>, msaa: u32, reflection: bool, shadow: bool) {
+        let eye = if reflection || shadow { None } else { self.ridge_eye };
+        let coast_main = !reflection;
+        let mut current = 3u32;
+        let mut flags = 0u32;
+        let mut last: Option<SceneRange> = None;
+        let (mut start, mut count) = (0usize, 0usize);
+        for patch in &scene.groups {
+            if !visible(planes, &patch.bounds) {
+                continue;
+            }
+            let band = canopy::BandPatch {
+                center: patch.center,
+                radius: patch.radius,
+                leaf_range: patch.leaf_range,
+                close_leaves: patch.close.is_some(),
+                proxy: patch.proxy.is_some(),
+                single: patch.single,
+            };
+            let mask = if reflection || shadow { if patch.proxy.is_some() { 4 } else { 0 } } else { canopy::grove_bands(eye, &band) };
+            let mut bit = 1u32;
+            while bit <= 4 {
+                if mask & bit != 0 {
+                    let range = match bit {
+                        1 => patch.close,
+                        2 => Some(patch.template),
+                        _ => patch.proxy,
+                    };
+                    let tag = if mask == bit {
+                        0
+                    } else {
+                        (if bit == 4 { 3 } else { bit }) | (if patch.close.is_some() { 4 } else { 0 }) | (if patch.leaf_range { 8 } else { 0 }) | (if patch.proxy.is_some() { 16 } else { 32 })
+                    };
+                    if range != last || tag != flags || start + count != patch.first {
+                        draw_grove_run_live(pass, plant_planes, boxes, last, start, count, flags);
+                        let next = if patch.leaf_range { if bit == 1 { 9 } else { 10 } } else if tag != 0 { 11 } else { 3 };
+                        if !shadow && next != current {
+                            pass.set_pipeline(self.pipe(msaa, true, next, coast_main));
+                            current = next;
+                        }
+                        start = patch.first;
+                        count = 0;
+                        last = range;
+                        flags = tag;
+                    }
+                    count += patch.count;
+                }
+                bit *= 2;
+            }
+        }
+        draw_grove_run_live(pass, plant_planes, boxes, last, start, count, flags);
     }
 
     /// `_drawProps(renderPass, msaa, bg0, planes)`: one draw per floater kind.
@@ -1572,7 +1917,9 @@ impl TerrainSystem {
             (Some(_), Some((_, bg))) => bg.clone(),
             _ => self.main_bg0.clone(),
         };
+        self.ridge_eye = eye; // uw5-canopy
         self.draw_culled_static(pass, msaa, &bg0, view_proj, false, height, false, eye);
+        self.ridge_eye = None;
     }
 
     /// `drawReflection(renderPass, reflCamBuf, reflViewProj = null, height = 540, seaClip = false, eye = null)`.
@@ -1732,7 +2079,7 @@ impl ValleyCpu {
         let mut groves = build_river_groves(&height_at, &valley::river_center, &valley::river_half_width);
         let mut crags = crags::build_crags(&height_at);
         valley_visibility::apply_valley_visibility(&mut t.colors, &mut crags.colors);
-        groves.scrub.extend(crags.anchors.iter().map(|a| Plant { x: a.x, y: a.y, z: a.z, yaw: a.yaw, size: a.size, height: a.height, bracken: None }));
+        groves.scrub.extend(crags.anchors.iter().map(|a| Plant { x: a.x, y: a.y, z: a.z, yaw: a.yaw, size: a.size, height: a.height, bracken: None, forest: false, upland: false, canopy: false }));
         let height_at = |x: f64, z: f64| t.height.height_at(x, z);
         let mut rand = js::Lcg(983);
         struct Spot {
@@ -1861,6 +2208,7 @@ impl ValleyCpu {
             wrack: None,
             colonies: None,
             crags: Some((&crag_mesh, crag_tiles)),
+            litter: None,
         };
         let scenery = pack_scenery(input, &mut models, offset, true);
         ValleyCpu { valley: t, crags, groves, scenery, rocks: rocks_out, patches, models }

@@ -35,6 +35,11 @@ pub struct Plant {
     /// Scrub only: `true` draws the second foliage template (`bracken`/sea grape).
     /// `None` is the JS `undefined`.
     pub bracken: Option<bool>,
+    /// uw5-canopy (live build): `p.forest` (cloud-forest tree), `p.upland`
+    /// (upland brush), `p.canopy` (coastal tree). Always false for src.
+    pub forest: bool,
+    pub upland: bool,
+    pub canopy: bool,
 }
 
 /// `plant().mesh()`: an indexed template.
@@ -44,6 +49,15 @@ pub struct PlantMesh {
     pub normals: Vec<f32>,
     pub colors: Vec<f32>,
     pub indices: Vec<u32>,
+    /// uw5-canopy (live): `leafUV` as pushed by `point` (vertex, t, side, seed).
+    pub leaf_uv: Vec<f64>,
+    /// uw5-canopy (live): the palm stem's `barkUV` (u, v per stem vertex).
+    pub bark_uv: Vec<f32>,
+    /// uw5-canopy (live): `closeLeaves`, the near cut drawn inside 13 m (22 m for the forest).
+    pub close_leaves: Option<Box<PlantMesh>>,
+    /// uw5-canopy (live): `ribs` / `roots` of a close cut (`fitLeaves`).
+    pub ribs: Vec<u32>,
+    pub roots: Vec<u32>,
 }
 
 /// Result of [`build_groves`] / [`build_river_groves`] (and input of
@@ -60,6 +74,10 @@ pub struct Groves {
     pub marram: PlantMesh,
     pub bracken: PlantMesh,
     pub low_bracken: PlantMesh,
+    /// uw5-canopy: the live build's cloud forest, upland brush and coastal trees.
+    pub canopy: Option<super::groves_live::CanopyTemplates>,
+    /// uw5-canopy: `groves.fallen`, the leaf-litter contact list `uploadScenery` stores.
+    pub fallen: Option<Vec<f64>>,
 }
 
 const DUNE: [f64; 4] = [-50.8, 112.0, 25.4, 16.0];
@@ -71,8 +89,16 @@ pub const GROVE_AO_WGSL: &str = include_str!("../../shaders/grove_ao.wgsl");
 /// `groveContact({ palms, scrub, grass }, inland)`: the 256x128 RGBA contact
 /// shade strips sampled by `groveAO` (four strips, one per channel).
 pub fn grove_contact(groves: &Groves, inland: bool) -> Vec<f32> {
+    grove_contact_for(groves, inland, crate::build::Build::Src)
+}
+
+/// uw5-canopy: `groveContact` of either build (live: 19 m dune strip, wider
+/// scrub and darker grass contacts).
+pub fn grove_contact_for(groves: &Groves, inland: bool, build: crate::build::Build) -> Vec<f32> {
+    let live = build.is_live();
     let mut mask = vec![0.0f32; 256 * 128 * 4];
-    let [west, north, w, h] = if inland { BANK } else { DUNE };
+    let dune = if live { [DUNE[0], DUNE[1], DUNE[2], 19.0] } else { DUNE };
+    let [west, north, w, h] = if inland { BANK } else { dune };
     let width = if inland { w } else { 4.0 * w };
     let depth = if inland { 4.0 * h } else { h };
     let dx = w / 254.0;
@@ -119,7 +145,8 @@ pub fn grove_contact(groves: &Groves, inland: bool) -> Vec<f32> {
         if inland && p.y > 5.0 {
             continue;
         }
-        shade(p.x, p.z, (if inland { 0.99 } else { 1.4 }) * p.size, if inland { 0.55 } else { 0.27 });
+        let (r, k) = if live { (1.24, 0.36) } else { (1.4, 0.27) }; // uw5-canopy
+        shade(p.x, p.z, (if inland { 0.99 } else { r }) * p.size, if inland { 0.55 } else { k });
         if !inland {
             for i in 0..3 {
                 let angle = 2.4 * i as f64 - p.yaw;
@@ -128,7 +155,11 @@ pub fn grove_contact(groves: &Groves, inland: bool) -> Vec<f32> {
         }
     }
     for p in &groves.grass {
-        shade(p.x, p.z, 0.18 + 0.25 * p.size, 0.54);
+        if live {
+            shade(p.x, p.z, 0.18 + 0.22 * p.size, 0.82);
+        } else {
+            shade(p.x, p.z, 0.18 + 0.25 * p.size, 0.54);
+        }
     }
     mask
 }
@@ -179,6 +210,21 @@ pub fn settle_groves(
     inland: bool,
     meshes: Option<&[&[f32]]>,
 ) {
+    settle_groves_for(groves, height_at, positions, models, inland, meshes, crate::build::Build::Src)
+}
+
+/// uw5-canopy: `settleGrovesSteps` of either build. `Live` keeps moved palms
+/// out of the river (`riverRoom`), runs `fitLeaves` and bins by 12 m cells.
+pub fn settle_groves_for(
+    groves: &mut Groves,
+    height_at: HeightAt,
+    positions: &[f32],
+    models: &[f32],
+    inland: bool,
+    meshes: Option<&[&[f32]]>,
+    build: crate::build::Build,
+) {
+    let live = build.is_live();
     let clear = rock_clearance(positions, models, meshes);
     let fits = |p: &Plant| {
         let dx = 2.15 * p.size * cos(p.yaw);
@@ -215,6 +261,9 @@ pub fn settle_groves(
                 continue;
             }
             let moved = Plant { x, y, z, ..p };
+            if live && !inland && !super::groves_live::river_room(&moved, false) {
+                continue; // uw5-canopy
+            }
             if !fits(&moved) || !palm_soil(height_at, x, z, p.size, p.height, p.yaw) {
                 continue;
             }
@@ -242,24 +291,28 @@ pub fn settle_groves(
                 d.partial_cmp(&0.0).unwrap_or(std::cmp::Ordering::Equal)
             }
         };
+        if live {
+            super::groves_live::fit_leaves(groves, height_at); // uw5-canopy
+        }
         groves.palms.sort_by(by_cell(32.0));
-        groves.scrub.sort_by(by_cell(64.0));
-        groves.grass.sort_by(by_cell(16.0));
+        groves.scrub.sort_by(by_cell(if live { 12.0 } else { 64.0 }));
+        groves.grass.sort_by(by_cell(if live { 12.0 } else { 16.0 }));
     }
 }
 
 /// `plant()`: the shared template builder.
 #[derive(Default)]
-struct Geo {
+pub(crate) struct Geo {
     positions: Vec<f32>,
     normals: Vec<f32>,
     colors: Vec<f32>,
     indices: Vec<u32>,
+    leaf_uv: Vec<f64>, // uw5-canopy
 }
 
 impl Geo {
     #[allow(clippy::too_many_arguments)]
-    fn point(&mut self, x: f64, y: f64, z: f64, nx: f64, ny: f64, nz: f64, color: [f64; 3], light: f64) -> u32 {
+    pub(crate) fn point(&mut self, x: f64, y: f64, z: f64, nx: f64, ny: f64, nz: f64, color: [f64; 3], light: f64) -> u32 {
         let i = (self.positions.len() / 3) as u32;
         self.positions.extend([x as f32, y as f32, z as f32]);
         let length = hypot3(nx, ny, nz);
@@ -267,14 +320,21 @@ impl Geo {
         self.colors.extend([(color[0] * light) as f32, (color[1] * light) as f32, (color[2] * light) as f32]);
         i
     }
-    fn quad(&mut self, a: u32, b: u32, c: u32, d: u32) {
+    /// uw5-canopy: live `point(..., t, side, seed)`, which also records `leafUV`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn leaf(&mut self, x: f64, y: f64, z: f64, nx: f64, ny: f64, nz: f64, color: [f64; 3], light: f64, t: f64, side: f64, seed: f64) -> u32 {
+        let i = self.point(x, y, z, nx, ny, nz, color, light);
+        self.leaf_uv.extend([i as f64, t, side, seed]);
+        i
+    }
+    pub(crate) fn quad(&mut self, a: u32, b: u32, c: u32, d: u32) {
         self.indices.extend([a, b, c, c, d, a]);
     }
-    fn cap(&mut self, a: u32, b: u32, c: u32) {
+    pub(crate) fn cap(&mut self, a: u32, b: u32, c: u32) {
         self.indices.extend([a, b, c]);
     }
-    fn mesh(self) -> PlantMesh {
-        PlantMesh { positions: self.positions, normals: self.normals, colors: self.colors, indices: self.indices }
+    pub(crate) fn mesh(self) -> PlantMesh {
+        PlantMesh { positions: self.positions, normals: self.normals, colors: self.colors, indices: self.indices, leaf_uv: self.leaf_uv, ..Default::default() }
     }
 }
 
@@ -685,7 +745,7 @@ fn windward_groves(height_at: HeightAt, palms: &mut Vec<Plant>, scrub: &mut Vec<
             return;
         }
         let yaw = random.next() * 6.28;
-        scrub.push(Plant { x, z, y: y - 0.18 * height, yaw, size, height, bracken: Some(bracken) });
+        scrub.push(Plant { x, z, y: y - 0.18 * height, yaw, size, height, bracken: Some(bracken), forest: false, upland: false, canopy: false });
     };
     let mut z = -115.0;
     while z < 157.0 {
@@ -728,7 +788,7 @@ fn windward_groves(height_at: HeightAt, palms: &mut Vec<Plant>, scrub: &mut Vec<
                         let yaw = range!(0.0, 6.28);
                         let size = range!(0.91, 1.68);
                         let height = range!(0.61, 1.53);
-                        grass.push(Plant { x: u, y, z: v, yaw, size, height, bracken: None });
+                        grass.push(Plant { x: u, y, z: v, yaw, size, height, bracken: None, forest: false, upland: false, canopy: false });
                     }
                 }
             }
@@ -746,7 +806,7 @@ fn windward_groves(height_at: HeightAt, palms: &mut Vec<Plant>, scrub: &mut Vec<
             let size = range!(0.55, 1.02);
             let height = size * range!(0.86, 1.27);
             let yaw = range!(-1.19, 1.28);
-            palms.push(Plant { x, y, z, size, height, yaw, bracken: None });
+            palms.push(Plant { x, y, z, size, height, yaw, bracken: None, forest: false, upland: false, canopy: false });
         }
     }
     for p in palms.iter() {
@@ -767,6 +827,14 @@ fn windward_groves(height_at: HeightAt, palms: &mut Vec<Plant>, scrub: &mut Vec<
 /// plus all templates. `rocks` are circular `{x, z, r}` keep-outs
 /// (`covePiles.concat(coveRocks)` upstream).
 pub fn build_groves(height_at: HeightAt, rocks: &[[f64; 3]]) -> Groves {
+    build_groves_for(height_at, rocks, crate::build::Build::Src)
+}
+
+/// uw5-canopy: `buildGroves` of either build. `Live` inserts `coastalLayers`
+/// and `coloniseRim` after `windwardGroves`, `riverRoom` and `growForest`
+/// after the scrub sink, and returns the live templates.
+pub fn build_groves_for(height_at: HeightAt, rocks: &[[f64; 3]], build: crate::build::Build) -> Groves {
+    let live = build.is_live();
     let mut random = Lcg::new(867);
     let mut palms: Vec<Plant> = Vec::new();
     let mut scrub: Vec<Plant> = Vec::new();
@@ -785,7 +853,7 @@ pub fn build_groves(height_at: HeightAt, rocks: &[[f64; 3]]) -> Groves {
         let yaw = -atan2(height_at(x, z - 4.0) - height_at(x, z + 4.0), height_at(x - 4.0, z) - height_at(x + 4.0, z))
             + (random.next() - 0.5) * 2.4;
         let height = scale * (0.77 + random.next() * 0.48);
-        palms.push(Plant { x, y, z, yaw, size: scale, height, bracken: None });
+        palms.push(Plant { x, y, z, yaw, size: scale, height, bracken: None, forest: false, upland: false, canopy: false });
         for _ in 0..3 {
             let u = x + random.next() * 6.0 - 3.0;
             let v = z + random.next() * 6.0 - 3.0;
@@ -794,7 +862,7 @@ pub fn build_groves(height_at: HeightAt, rocks: &[[f64; 3]]) -> Groves {
                 let yaw = random.next() * 6.28;
                 let size = 0.44 + random.next() * 0.77;
                 let height = 0.38 + random.next() * 0.66;
-                scrub.push(Plant { x: u, y: h, z: v, yaw, size, height, bracken: None });
+                scrub.push(Plant { x: u, y: h, z: v, yaw, size, height, bracken: None, forest: false, upland: false, canopy: false });
             }
         }
     };
@@ -843,7 +911,7 @@ pub fn build_groves(height_at: HeightAt, rocks: &[[f64; 3]]) -> Groves {
             let size = span * (0.7 + 0.53 * seedling.next()) * (1.0 - jf * 0.038);
             let height = size * (0.67 + seedling.next() * 0.51);
             let yaw = seedling.next() * 6.28;
-            scrub.push(Plant { x, z, y: h - height * 0.19, yaw, size, height, bracken: None });
+            scrub.push(Plant { x, z, y: h - height * 0.19, yaw, size, height, bracken: None, forest: false, upland: false, canopy: false });
         }
     };
     for _ in 0..250 {
@@ -872,7 +940,7 @@ pub fn build_groves(height_at: HeightAt, rocks: &[[f64; 3]]) -> Groves {
         }
         let yaw = random.next() * 6.28;
         let height = size * (0.8 + random.next() * 0.72);
-        scrub.push(Plant { x, y: y - 0.5, z, yaw, size, height, bracken: None });
+        scrub.push(Plant { x, y: y - 0.5, z, yaw, size, height, bracken: None, forest: false, upland: false, canopy: false });
     }
     for _ in 0..56 {
         let cx = random.next() * 116.0 - 58.0;
@@ -887,7 +955,7 @@ pub fn build_groves(height_at: HeightAt, rocks: &[[f64; 3]]) -> Groves {
             let yaw = random.next() * 6.28;
             let size = 0.78 + random.next();
             let height = 0.5 + random.next();
-            grass.push(Plant { x, y, z, yaw, size, height, bracken: None });
+            grass.push(Plant { x, y, z, yaw, size, height, bracken: None, forest: false, upland: false, canopy: false });
         }
     }
     let shoulders = [
@@ -909,11 +977,14 @@ pub fn build_groves(height_at: HeightAt, rocks: &[[f64; 3]]) -> Groves {
             if y > 2.3 && y < 17.0 && clear(x, z) {
                 let yaw = random.next() * 6.28;
                 let height = size * (0.68 + random.next() * 0.72);
-                scrub.push(Plant { x, y: y - 0.38, z, yaw, size, height, bracken: None });
+                scrub.push(Plant { x, y: y - 0.38, z, yaw, size, height, bracken: None, forest: false, upland: false, canopy: false });
             }
         }
     }
     windward_groves(height_at, &mut palms, &mut scrub, &mut grass);
+    if live {
+        super::groves_live::after_windward(height_at, &clear, &mut palms, &mut scrub, &mut grass); // uw5-canopy
+    }
     let mut kept = 0;
     for k in 0..scrub.len() {
         let mut s = scrub[k];
@@ -940,6 +1011,30 @@ pub fn build_groves(height_at: HeightAt, rocks: &[[f64; 3]]) -> Groves {
         kept += 1;
     }
     scrub.truncate(kept);
+    if live {
+        // uw5-canopy: live templates and placement.
+        super::groves_live::after_sink(height_at, &mut palms, &mut scrub, &mut grass);
+        use super::groves_live as gl;
+        let dune = gl::marram();
+        root_grass(&mut grass, &dune, height_at);
+        let palms = palms.into_iter().filter(|p| palm_soil(height_at, p.x, p.z, p.size, p.height, p.yaw)).collect();
+        let mut close = gl::palm(true, false);
+        close.close_leaves = Some(Box::new(gl::palm(true, true)));
+        return Groves {
+            palms,
+            scrub,
+            grass,
+            close,
+            distant: gl::palm(false, false),
+            thicket: gl::thicket(true),
+            low_thicket: gl::thicket(false),
+            marram: dune,
+            bracken: gl::sea_grape(true),
+            low_bracken: gl::sea_grape(false),
+            canopy: Some(gl::CanopyTemplates::build()),
+            fallen: None,
+        };
+    }
     let dune = marram();
     root_grass(&mut grass, &dune, height_at);
     let palms = palms.into_iter().filter(|p| palm_soil(height_at, p.x, p.z, p.size, p.height, p.yaw)).collect();
@@ -954,6 +1049,8 @@ pub fn build_groves(height_at: HeightAt, rocks: &[[f64; 3]]) -> Groves {
         marram: dune,
         bracken: sea_grape(true),
         low_bracken: sea_grape(false),
+        canopy: None,
+        fallen: None,
     }
 }
 
@@ -1151,7 +1248,7 @@ pub fn build_river_groves(height_at: HeightAt, river_center: &dyn Fn(f64) -> f64
         let soil = if narrow { 0.71 + 0.24 * value_noise(x * 1.92, z - y, 721) } else { 1.0 };
         let width = 1.32f64.min(size) * soil;
         let rise = 1.38f64.min(height) * soil * if narrow { 0.81 } else { 1.0 };
-        scrub.push(Plant { x, y, z, yaw, size: width, height: rise, bracken: Some(bracken) });
+        scrub.push(Plant { x, y, z, yaw, size: width, height: rise, bracken: Some(bracken), forest: false, upland: false, canopy: false });
     };
     // `canopy(x, z, size, yaw)`; the height draw happens inside.
     let canopy = |random: &mut Lcg, palms: &mut Vec<Plant>, x: f64, z: f64, size: f64, yaw: f64| {
@@ -1163,7 +1260,7 @@ pub fn build_river_groves(height_at: HeightAt, river_center: &dyn Fn(f64) -> f64
         if !palm_soil(height_at, x, z, size, height, yaw) {
             return;
         }
-        palms.push(Plant { x, y, z, yaw, size, height, bracken: None });
+        palms.push(Plant { x, y, z, yaw, size, height, bracken: None, forest: false, upland: false, canopy: false });
     };
     let cliff_at = |x: f64, target: f64| -> Option<f64> {
         let (mut back, mut front) = (-2.0f64, 10.0f64);
@@ -1204,7 +1301,7 @@ pub fn build_river_groves(height_at: HeightAt, river_center: &dyn Fn(f64) -> f64
                         let floor = y.min(height_at(x - r, v)).min(height_at(x + r, v)).min(height_at(x, v - r)).min(height_at(x, v + r));
                         if floor > 0.0 {
                             let yaw = range!(0.0, 6.28);
-                            grass.push(Plant { x, y: floor, z: v, yaw, size, height, bracken: None });
+                            grass.push(Plant { x, y: floor, z: v, yaw, size, height, bracken: None, forest: false, upland: false, canopy: false });
                         }
                     }
                 }
@@ -1318,7 +1415,7 @@ pub fn build_river_groves(height_at: HeightAt, river_center: &dyn Fn(f64) -> f64
                     let size = range!(0.34, 0.98) * if slope > 1.4 { 0.68 } else { 1.0 };
                     let yaw = atan2(dx, dz) + range!(-0.92, 0.92);
                     let height = size * range!(0.65, 1.31);
-                    scrub.push(Plant { x, y, z, size, yaw, height, bracken: Some(fern_species(x, y, z)) });
+                    scrub.push(Plant { x, y, z, size, yaw, height, bracken: Some(fern_species(x, y, z)), forest: false, upland: false, canopy: false });
                 }
                 if !(c.grade > 0.35 || wet < -0.08 || s > 94.0) {
                     for _ in 0..2 {
@@ -1330,7 +1427,7 @@ pub fn build_river_groves(height_at: HeightAt, river_center: &dyn Fn(f64) -> f64
                         let yaw = range!(0.0, 6.28);
                         let size = range!(0.48, 0.87);
                         let height = range!(0.54, 1.16);
-                        grass.push(Plant { x, y, z, yaw, size, height, bracken: None });
+                        grass.push(Plant { x, y, z, yaw, size, height, bracken: None, forest: false, upland: false, canopy: false });
                     }
                 }
             }
@@ -1390,5 +1487,7 @@ pub fn build_river_groves(height_at: HeightAt, river_center: &dyn Fn(f64) -> f64
         bracken: bracken(true),
         low_bracken: bracken(false),
         marram: sedge,
+        canopy: None,
+        fallen: None,
     }
 }

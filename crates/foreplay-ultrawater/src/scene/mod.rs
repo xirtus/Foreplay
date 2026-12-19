@@ -8,6 +8,7 @@ pub mod terrain;
 // ---- uw2-props begin
 pub mod js_math;
 pub mod groves;
+pub mod groves_live; // uw5-canopy
 pub mod pebbles;
 pub mod wrack;
 pub mod intertidal;
