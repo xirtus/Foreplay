@@ -21,6 +21,7 @@
 //! Lean bodies pull the learned surface in further, so tendons, bone edges
 //! and muscle bellies show; heavier bodies cover them with more fat.
 
+pub mod definition;
 pub mod field;
 pub mod foot;
 pub mod hand;
@@ -29,6 +30,7 @@ pub mod tissue;
 
 use bevy_math::{Affine3A, Mat3, Vec3};
 
+pub use definition::{definition_muscles, sculpt_definition, DefinitionMuscle, DefinitionParams};
 pub use field::{mesh_sdf, surface_nets, Fade, Grid, SkinField};
 pub use foot::{add_toe_joints, foot_tissues, FootFrame, FootJoints, Side, TissueParams};
 pub use hand::{HandAnatomy, HandFrame, HandJoints};
