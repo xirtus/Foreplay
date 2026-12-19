@@ -4,6 +4,7 @@
 pub mod benchmark;
 pub mod frame;
 pub mod island;
+pub mod jet_ski_replay;
 mod neptune_clarity;
 pub(crate) mod neptune_depth;
 pub mod neptune_ocean;

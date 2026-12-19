@@ -2,6 +2,7 @@
 //! navigation.js's logic into `JetPilot.steer`; the chase camera is
 //! `trackPose` + `followOrbit`. No window: keys are simulated per frame.
 use foreplay_ultrawater::app::frame::{Frame, Quality};
+use foreplay_ultrawater::app::jet_ski_replay::JetSkiReplay;
 use foreplay_ultrawater::scene::floaters::Floaters;
 use foreplay_ultrawater::scene::island_height::island_height;
 use foreplay_ultrawater::scene::navigation::{NavKey, Navigation, PilotSlot};
@@ -9,6 +10,20 @@ use foreplay_ultrawater::scene::routes::{follow_orbit, track_pose, FollowOrbit, 
 
 fn dist_xz(a: [f64; 3], b: [f64; 3]) -> f64 {
     (a[0] - b[0]).hypot(a[2] - b[2])
+}
+
+fn ride_target(frame: &Frame) -> wgpu::TextureView {
+    let (width, height) = frame.output_size();
+    frame.device().create_texture(&wgpu::TextureDescriptor {
+        label: Some("ride-target"),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: frame.swap_format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    }).create_view(&Default::default())
 }
 
 /// CPU only: navigation -> pilot -> floaters.step -> trackPose -> followOrbit.
@@ -64,17 +79,7 @@ fn frame_ride_toggle_and_chase() {
     device.on_uncaptured_error(std::sync::Arc::new(|e| panic!("wgpu: {e}")));
     let (w, h) = (160, 90);
     let mut frame = Frame::new(&device, &queue, Quality { msaa: 1, ..Quality::desktop() }, wgpu::TextureFormat::Rgba8Unorm, w, h, |_| Vec::new());
-    let target = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("ride-target"),
-        size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
-    });
-    let view = target.create_view(&Default::default());
+    let view = ride_target(&frame);
     assert!(frame.select_view("Open ocean", false));
     assert!(!frame.riding());
     frame.toggle_ride();
@@ -100,4 +105,49 @@ fn frame_ride_toggle_and_chase() {
     frame.toggle_ride();
     assert!(frame.riding());
     frame.render_frame(1.0 / 60.0, &view);
+}
+
+#[test]
+fn scripted_jet_ski_replay_repeats_manual_turns_and_wet_wake() {
+    let Ok((device, queue, info)) = foreplay_ultrawater::gpu::headless::device() else {
+        eprintln!("no GPU adapter, skipping");
+        return;
+    };
+    eprintln!("jet-ski replay adapter: {} {:?}", info.name, info.backend);
+    device.on_uncaptured_error(std::sync::Arc::new(|error| panic!("wgpu: {error}")));
+    let mut frame = Frame::new(
+        &device,
+        &queue,
+        Quality::speed(),
+        wgpu::TextureFormat::Rgba8Unorm,
+        160,
+        90,
+        |_| Vec::new(),
+    );
+    let target = ride_target(&frame);
+    let mut run = || {
+        assert!(frame.select_view("Jet ski chase", false));
+        let mut replay = JetSkiReplay::begin(&frame).expect("fresh ride");
+        frame.render_frame(0.0, &target);
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        for _ in 0..180 {
+            replay.before_step(&mut frame);
+            frame.render_frame(1.0 / 60.0, &target);
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            replay.after_step(&frame).expect("manual step");
+        }
+        let stats = replay.finish(&mut frame).expect("replay coverage");
+        assert_eq!(frame.pilot_body().expect("pilot").0.keys, 0);
+        assert!(frame.riding(), "the chase camera stays on the ski after input release");
+        stats
+    };
+    let a = run();
+    let b = run();
+    eprintln!("scripted jet ski: {a:?}; repeated: {b:?}");
+    assert_eq!(a.steps, 180);
+    assert_eq!(a.start_position_m, b.start_position_m);
+    assert!(dist_xz(a.end_position_m, b.end_position_m) < 1e-7);
+    assert!((a.end_position_m[1] - b.end_position_m[1]).abs() < 0.005);
+    assert!((a.hull_water_range_m - b.hull_water_range_m).abs() < 0.005);
+    assert!(a.wet_wake_steps.abs_diff(b.wet_wake_steps) <= 1);
 }
