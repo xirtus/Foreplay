@@ -124,3 +124,36 @@ macro_rules! uw_wgsl {
         }
     };
 }
+
+impl PhotoMaterials {
+    /// `upload('photo-foam', 1024, 1024, 11)` with its mips (`shore.foamPhoto`).
+    pub fn upload_foam(&self, device: &wgpu::Device, queue: &wgpu::Queue, mipgen: &mut crate::gpu::mipgen::MipGenerator) -> wgpu::TextureView {
+        let fmt = wgpu::TextureFormat::Rgba8Unorm;
+        let size = wgpu::Extent3d { width: 1024, height: 1024, depth_or_array_layers: 1 };
+        let t = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("photo-foam"),
+            size,
+            mip_level_count: 11,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: fmt,
+            usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+            view_formats: &[],
+        });
+        let o = 32 + (self.width * self.height * 4) as usize;
+        queue.write_texture(t.as_image_copy(), &self.bytes[o..o + 4194304], wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4096), rows_per_image: Some(1024) }, size);
+        let plan = mipgen.prepare_pow2(&t, 1024, 1024, 11, 1, fmt);
+        let mut enc = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            crate::gpu::mipgen::MipGenerator::encode(&mut pass, &plan);
+        }
+        queue.submit([enc.finish()]);
+        t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2), ..Default::default() })
+    }
+
+    /// `globalThis.__photoLayers`: 21 layers of 512² rgba8 for the sand array.
+    pub fn layers(&self) -> &[u8] {
+        &self.bytes[32 + (self.width * self.height * 4) as usize + 4194304..]
+    }
+}

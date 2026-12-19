@@ -48,7 +48,7 @@ use crate::water::marine_snow::MarineSnow;
 use crate::water::spray::{Spray, SprayInputs, SprayRock};
 use crate::water::water_query::{ShoreViews as QueryShoreViews, WaterQuery};
 use crate::scene::sky::SkySystem;
-use crate::water::bake_textures::{bake_water_textures, WaterTextures};
+use crate::water::bake_textures::WaterTextures;
 use crate::water::coastal_memory::{CoastalCamera, CoastalMemory, Footprint};
 use crate::water::ocean_sim::{OceanParams, OceanSim, CASCADE_LENGTHS};
 use crate::water::ocean_surface::{OceanSurface, SurfaceTextures};
@@ -401,7 +401,9 @@ impl Frame {
         }
         let photo_sky = photo.as_ref().map(|p| p.upload_sky(device, queue));
         let sky = SkySystem::with_photo(device, queue, &mut mipgen, &shared_buf, &samplers, quality.msaa, !quality.mobile, photo_sky.as_ref());
-        let tex = bake_water_textures(device, queue, &mut mipgen, 512);
+        // uw4-live: photo layers in the sand array, `photoFoam`, `tex.bubbles`.
+        let tex = crate::water::bake_textures::bake_water_textures_for(device, queue, &mut mipgen, 512, photo.as_ref().map(|p| p.layers()));
+        let photo_foam = photo.as_ref().map(|p| p.upload_foam(device, queue, &mut mipgen));
         let ocean = OceanSim::new(device, queue, &mut mipgen, if quality.build.is_live() { OceanParams { capillary_fade: 0.009, ..OceanParams::default() } } else { OceanParams::default() }) /* uw4-live: photo stage 'sea' */;
         let caustics = WaveCaustics::new(device, queue, &ocean, &mut mipgen, &samplers.lin_rep);
         let shadows = ShadowMaps::new(device, queue, if quality.mobile { 2048 } else { 4096 }, 1024);
@@ -439,7 +441,7 @@ impl Frame {
         let footprints: Vec<Footprint> = scenes.iter().flat_map(|s| s.shore_rocks()).collect();
         let coast_memory = CoastalMemory::new(device, queue, &shared_buf, &shore, &samplers.lin_clamp, &island_height::island_height, &footprints);
         let rock_field = shore.rock_field.as_ref().expect("rock field");
-        let surface = OceanSurface::new(
+        let surface = OceanSurface::with_photo(
             device,
             queue,
             &shared_buf,
@@ -456,6 +458,7 @@ impl Frame {
                 float_shadow_depth: &shadows.float_depth_view,
             },
             &samplers,
+            photo_foam.as_ref().zip(tex.bubbles.as_ref()), // uw4-live
         );
         // surface.params.rock = [heroRock.x, heroRock.z, 8.5, 0];
         let surface_params = SurfaceParams { rock: [hero_rock.0 as f32, hero_rock.1 as f32, 8.5, 0.0], ..Default::default() };
@@ -1184,6 +1187,7 @@ impl Frame {
                 // TODO(river): river.draw(...) and falls.draw(pass) (RiverSurface.js, Falls.js).
             } else {
                 // underFlags.w gates sampling. Keep the previous binding through dive and frustum transitions.
+                self.surface.refl_depth = self.reflection.depth_view.clone(); // uw4-live: reflection.depthView
                 self.surface.draw(&mut p, self.ocean.parity(), &t.opaque_color_view, &t.resolved_depth_view, self.reflection.color_view(), Some(cam.forward), cam.fov_y, cam.aspect);
                 let eye = cam.eye.map(|v| v as f32);
                 self.spray.draw(&mut p, &t.resolved_depth_view, self.ocean.parity(), Some(eye), Some(&cam.view_proj_reversed_z), self.frame_has_impacts, self.wake.spraying);
