@@ -13,6 +13,8 @@ bytemuck = { workspace = true }
 pollster = { workspace = true }
 image = { workspace = true }
 winit = { workspace = true }
+# fdlibm-derived pow/sin/cos (the same algorithms V8 uses for Math.*), for bit-identical procedural meshes.
+libm = "0.2.16"
 
 [lints]
 workspace = true
