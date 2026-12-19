@@ -234,6 +234,10 @@ pub trait OpaqueScene {
     fn draw_main(&mut self, pass: &mut wgpu::RenderPass<'_>, ctx: &MainDraw<'_>) {}
     /// After the ocean surface, spray and marine snow in the 1x transparent pass.
     fn draw_transparent(&mut self, pass: &mut wgpu::RenderPass<'_>, ctx: &TransparentDraw<'_>) {}
+    /// World-space opaque triangles available to Neptune's static ray scene.
+    fn neptune_ray_meshes(&self) -> Vec<crate::app::neptune_ocean::RayMesh<'_>> {
+        Vec::new()
+    }
     // uw4-river: the `valley` that `terrain.setInland(true)` returns, for
     // `new RiverSurface(..., valley)` (heightAt, rocks, headwaters).
     fn river_valley(&self) -> Option<RiverValley<'_>> {
@@ -328,6 +332,7 @@ pub struct Frame {
     pub sky: SkySystem,
     pub tex: WaterTextures,
     pub ocean: OceanSim,
+    neptune_ocean: Option<crate::app::neptune_ocean::NeptuneOcean>,
     pub shadows: ShadowMaps,
     pub shore: ShoreMap,
     pub coast_memory: CoastalMemory,
@@ -601,6 +606,7 @@ impl Frame {
             sky,
             tex,
             ocean,
+            neptune_ocean: None,
             shadows,
             shore,
             coast_memory,
@@ -878,6 +884,23 @@ impl Frame {
         }
     }
 
+    /// Switch the coastal surface to Neptune, with explicit optional ray-query shadows/reflections.
+    pub fn enable_neptune_ocean(&mut self, ray_traced: bool) -> Result<(), String> {
+        let ocean = crate::app::neptune_ocean::NeptuneOcean::new(&self.device, &self.queue, &self.scenes, ray_traced)?;
+        self.neptune_ocean = Some(ocean);
+        Ok(())
+    }
+
+    /// Actual Neptune render path, if enabled.
+    pub fn neptune_ocean_status(&self) -> Option<crate::app::neptune_ocean::NeptuneOceanStatus> {
+        self.neptune_ocean.as_ref().map(|ocean| ocean.status())
+    }
+
+    /// Neptune resource sizes. Driver overhead and acceleration structures are outside these counters.
+    pub fn neptune_ocean_allocations(&self) -> Option<crate::app::neptune_ocean::NeptuneOceanAllocations> {
+        self.neptune_ocean.as_ref().map(|ocean| ocean.allocations())
+    }
+
     /// `selectView(name)`. Returns false for an unknown view.
     pub fn select_view(&mut self, name: &str, tour_cut: bool) -> bool {
         let Some(v) = views::select_view(name, self.width as f64, self.height as f64, &island_height::island_height, self.hero_rock) else { return false };
@@ -895,6 +918,9 @@ impl Frame {
         self.wake.clear();
         self.coast_memory.reset();
         self.ocean.reset();
+        if let Some(ocean) = &mut self.neptune_ocean {
+            ocean.reset();
+        }
         self.post.reset();
         self.underwater.frame_mod64 = 0;
         self.waterline = Waterline { submerged: v.submerged, droplets: 0.0 };
@@ -1314,6 +1340,9 @@ impl Frame {
         } else {
             enc.copy_texture_to_texture(t.hdr.as_image_copy(), t.opaque_color.as_image_copy(), size);
         }
+        if !self.view.inland && let Some(ocean) = &mut self.neptune_ocean {
+            ocean.draw(&self.device, &self.queue, enc, t, cam, &self.sky, self.ocean.params, self.elapsed, self.frame_dt);
+        }
         // The transparent pass writes depth: 1x copy rt.od -> rt.td (MSAA), or rt.d itself (1x).
         let trans_depth = if msaa > 1 {
             enc.copy_texture_to_texture(t.resolved_depth.as_image_copy(), t.trans_depth.as_image_copy(), size);
@@ -1341,9 +1370,11 @@ impl Frame {
                     }
                 }
             } else {
-                // underFlags.w gates sampling. Keep the previous binding through dive and frustum transitions.
-                self.surface.refl_depth = self.reflection.depth_view.clone(); // uw4-live: reflection.depthView
-                self.surface.draw(&mut p, self.ocean.parity(), &t.opaque_color_view, &t.resolved_depth_view, self.reflection.color_view(), Some(cam.forward), cam.fov_y, cam.aspect);
+                if self.neptune_ocean.is_none() {
+                    // underFlags.w gates sampling. Keep the previous binding through dive and frustum transitions.
+                    self.surface.refl_depth = self.reflection.depth_view.clone(); // uw4-live: reflection.depthView
+                    self.surface.draw(&mut p, self.ocean.parity(), &t.opaque_color_view, &t.resolved_depth_view, self.reflection.color_view(), Some(cam.forward), cam.fov_y, cam.aspect);
+                }
                 let eye = cam.eye.map(|v| v as f32);
                 self.spray.draw(&mut p, &t.resolved_depth_view, self.ocean.parity(), Some(eye), Some(&cam.view_proj_reversed_z), self.frame_has_impacts, self.wake.spraying);
                 self.snow.draw(&mut p);

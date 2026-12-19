@@ -107,6 +107,11 @@ impl crate::scene::floaters::HeightField for std::sync::Arc<TerrainHeight> {
 }
 
 impl TerrainHeight {
+    pub(crate) fn ray_geometry(&self) -> (&[f32], &[u32]) {
+        (&self.positions, &self.indices)
+    }
+
+
     /// `lower(axis, v)`: last grid line at or below `v`.
     fn lower(&self, axis: &[f32], v: f64) -> usize {
         let (mut lo, mut hi) = (0usize, self.segments);
