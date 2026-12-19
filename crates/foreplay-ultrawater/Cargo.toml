@@ -13,6 +13,8 @@ bytemuck = { workspace = true }
 pollster = { workspace = true }
 image = { workspace = true }
 winit = { workspace = true }
+# fdlibm-derived maths: matches V8 Math.atan2/exp/atan exactly and sin/cos/pow far more often than the platform libm.
+libm = "0.2.16"
 
 [lints]
 workspace = true

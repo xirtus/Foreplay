@@ -70,3 +70,11 @@ write('water_shadow_sampling.wgsl', 'src/water/waterWgsl.js SHADOW_SAMPLING_WGSL
 const surface = await load('src/water/OceanSurface.js');
 write('ocean_surface.wgsl', 'src/water/OceanSurface.js OCEAN_SURFACE_WGSL', surface.OCEAN_SURFACE_WGSL);
 // ---- uw-surface end
+// ---- uw2-props begin
+const groves = await load('src/scene/groves.js');
+write('grove_ao.wgsl', 'src/scene/groves.js GROVE_AO_WGSL', groves.GROVE_AO_WGSL);
+const pebbles = await load('src/scene/pebbles.js');
+write('pebble_ao.wgsl', 'src/scene/pebbles.js PEBBLE_AO_WGSL', pebbles.PEBBLE_AO_WGSL);
+const shoal = await load('src/scene/shoal.js');
+write('shoal.wgsl', 'src/scene/shoal.js SHOAL_WGSL', shoal.SHOAL_WGSL);
+// ---- uw2-props end
