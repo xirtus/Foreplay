@@ -31,5 +31,5 @@
     "docs/design/sisko-combat.md"
   ],
   "repo": "",
-  "notes": ""
+  "notes": "Foreplay consumes the projectile and rewind solver from Sisko Core. Weapon controls and view integration live in Foreplay."
 }

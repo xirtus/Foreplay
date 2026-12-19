@@ -11,6 +11,7 @@ foreplay-ir = { path = "../foreplay-ir" }
 bevy_ecs = { workspace = true }
 bevy_math = { workspace = true }
 serde = { workspace = true }
+sisko-core = { git = "https://github.com/xirtus/sisko.git", rev = "8a31ead46aae55685357b1c3754d027ca76272cf" }
 thiserror = { workspace = true }
 
 [lints]

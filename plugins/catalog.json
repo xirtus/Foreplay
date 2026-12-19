@@ -1656,7 +1656,7 @@
       "docs/design/sisko-combat.md"
     ],
     "repo": "",
-    "notes": ""
+    "notes": "Foreplay consumes the projectile and rewind solver from Sisko Core. Weapon controls and view integration live in Foreplay."
   },
   {
     "id": "terrain",
@@ -1936,5 +1936,25 @@
     "docs": [],
     "repo": "",
     "notes": ""
+  },
+  {
+    "id": "xverse",
+    "name": "Xverse world authoring",
+    "category": "tools",
+    "summary": "Optional external world authoring and export project for Foreplay game teams.",
+    "status": "external",
+    "crate": "",
+    "paths": [],
+    "entry": [],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "world-authoring"
+    ],
+    "license": "GPL-3.0",
+    "docs": [],
+    "repo": "https://github.com/xirtus/xverse",
+    "notes": "This selection records an authoring tool in the project map. Use the Xverse repository to author and export content. A Foreplay import adapter for the complete Xverse world format is planned."
   }
 ]

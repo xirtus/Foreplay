@@ -86,10 +86,39 @@ fn physical_path(path: &Path) -> std::io::Result<PathBuf> {
 
 /// Make a game. `dest` must not exist or be empty.
 pub fn new_game(c: &Catalog, template: &str, name: &str, dest: &Path) -> Result<NewGame, String> {
+    new_game_with(c, template, name, dest, &[])
+}
+
+/// Scaffold a game from a template and additional system selections.
+pub fn new_game_with(
+    c: &Catalog,
+    template: &str,
+    name: &str,
+    dest: &Path,
+    additions: &[String],
+) -> Result<NewGame, String> {
     let t = c.template(template).ok_or_else(|| {
         format!("no template \"{template}\" (have: {})", c.templates.iter().map(|t| t.id.as_str()).collect::<Vec<_>>().join(", "))
     })?;
-    let (plugins, missing) = c.resolve(&t.plugins)?;
+    let mut selectors = t.plugins.clone();
+    for system in additions {
+        let name = system.as_str();
+        let ids: &[&str] = match name {
+            "sisko" => &["combat", "first-person"],
+            "neptune" => &["neptune-water"],
+            "oxide" => &["oxide-mst"],
+            "gaussian" => &["causal-fields"],
+            _ => std::slice::from_ref(&name),
+        };
+        for id in ids {
+            let plugin = c.plugin(id).ok_or_else(|| format!("unknown system \"{id}\""))?;
+            if plugin.status != Status::External && !c.present(plugin) {
+                return Err(format!("system \"{id}\" is absent from this checkout"));
+            }
+            selectors.push(plugin.id.clone());
+        }
+    }
+    let (plugins, missing) = c.resolve(&selectors)?;
     let dest = absolute(dest);
     if dest.exists() && std::fs::read_dir(&dest).map_err(|e| e.to_string())?.next().is_some() {
         return Err(format!("{} already exists and is not empty", dest.display()));

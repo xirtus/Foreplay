@@ -1,33 +1,12 @@
 //! Hitmarker feedback events and bit-exact rollback snapshot/restore state.
 
-use bevy_math::Vec3;
 use serde::{Deserialize, Serialize};
 
-use crate::ballistics::{HitZone, Projectile, SurfaceMaterial};
+use crate::ballistics::Projectile;
 use crate::locomotion::TacticalLocomotion;
 use crate::weapon::{PerspectiveRig, ProceduralWeaponRig};
 
-/// Hitmarker / combat feedback category.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum HitFeedbackKind {
-    Normal,
-    Critical,
-    Kill,
-    Ricochet,
-}
-
-/// Typed combat feedback event emitted by ballistic hits and rewind raycasts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct HitFeedbackEvent {
-    pub tick: u64,
-    pub kind: HitFeedbackKind,
-    pub target_id: Option<u64>,
-    pub hit_zone: Option<HitZone>,
-    pub surface: SurfaceMaterial,
-    pub damage: f32,
-    #[serde(with = "crate::serde_vec3")]
-    pub world_point: Vec3,
-}
+pub use sisko_core::feedback::{HitFeedbackEvent, HitFeedbackKind};
 
 /// Bit-exact rollback snapshot for an FPS/TPS agent and its active projectiles.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

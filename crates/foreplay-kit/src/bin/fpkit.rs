@@ -7,7 +7,7 @@
 //!                                                      list uncatalogued systems,
 //!                                                      --write regenerates docs/PLUGINS.md
 //!                                                      and plugins/catalog.json
-//!   fpkit new NAME [--template sandbox] [--dir DIR]    make a game (default games/NAME)
+//!   fpkit new NAME [--template sandbox] [--with IDS] [--dir DIR]
 //!   fpkit project diff OLD NEW [--deny-removed] [--json]  compare declared plugins
 //!
 //! Run from anywhere inside the engine checkout:
@@ -25,6 +25,26 @@ fn main() {
 
 fn flag(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned())
+}
+
+fn additional_systems(args: &[String]) -> Result<Vec<String>, String> {
+    let mut systems = Vec::new();
+    for (index, flag) in args.iter().enumerate() {
+        if flag != "--with" {
+            continue;
+        }
+        let value = args
+            .get(index + 1)
+            .filter(|value| !value.starts_with('-'))
+            .ok_or("--with requires a comma-separated list of system IDs")?;
+        for id in value.split(',').map(str::trim) {
+            if id.is_empty() {
+                return Err("--with contains an empty system ID".into());
+            }
+            systems.push(id.to_owned());
+        }
+    }
+    Ok(systems)
 }
 
 fn run(args: &[String]) -> Result<(), String> {
@@ -114,7 +134,7 @@ fn run(args: &[String]) -> Result<(), String> {
             let name = args.get(1).filter(|a| !a.starts_with("--")).ok_or("new needs a game name: fpkit new my-game")?;
             let template = flag(args, "--template").unwrap_or_else(|| "sandbox".into());
             let dir = flag(args, "--dir").map(PathBuf::from).unwrap_or_else(|| root.join("games").join(scaffold::crate_name(name)));
-            let g = scaffold::new_game(&c, &template, name, &dir)?;
+            let g = scaffold::new_game_with(&c, &template, name, &dir, &additional_systems(args)?)?;
             println!("made {} from template \"{template}\" with {} plugins:", g.dir.display(), g.plugins.len());
             println!("  {}", g.plugins.join(", "));
             if !g.missing.is_empty() {
@@ -124,7 +144,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         _ => {
             println!(
-                "fpkit: Foreplay plugins and templates\n\n  plugins [--category C] [--tag T] [--json]\n  show ID\n  templates\n  scan [--write] [--strict] [--all]\n  new NAME [--template sandbox] [--dir DIR]\n  project diff OLD NEW [--deny-removed] [--json]"
+                "fpkit: Foreplay plugins and templates\n\n  plugins [--category C] [--tag T] [--json]\n  show ID\n  templates\n  scan [--write] [--strict] [--all]\n  new NAME [--template sandbox] [--with IDS] [--dir DIR]\n  project diff OLD NEW [--deny-removed] [--json]"
             );
         }
     }

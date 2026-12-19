@@ -9,7 +9,7 @@ avatar, first- and third-person perspectives, and Foreplay's MPL-2.0
 
 | Repository | What agents should find there |
 | --- | --- |
-| [Sisko](https://github.com/xirtus/sisko) | Canonical home for the GPL game, its playable project, tuning, scenes, assets and combat routes. Start with the local template below while the repository is empty. |
+| [Sisko](https://github.com/xirtus/sisko) | Home of the MPL projectile and rewind runtime and its GPL headless demo. The Foreplay checkout provides the playable Sisko Combat template. |
 | [Foreplay](https://github.com/xirtus/Foreplay) | Reusable Rust interfaces, runner, avatar and skating systems. The weapons entry is `foreplay_fps::tactical_weapons`. |
 | [Oxide](https://github.com/xirtus/oxide) | The shared survival, inventory, crafting and persistence implementation. |
 | [Neptune](https://github.com/xirtus/neptune) | The water solver and associated water-rendering implementation. |

@@ -1,0 +1,11 @@
+{
+  "id": "xverse",
+  "name": "Xverse world authoring",
+  "category": "tools",
+  "summary": "Optional external world authoring and export project for Foreplay game teams.",
+  "status": "external",
+  "tags": ["world-authoring"],
+  "license": "GPL-3.0",
+  "repo": "https://github.com/xirtus/xverse",
+  "notes": "This selection records an authoring tool in the project map. Use the Xverse repository to author and export content. A Foreplay import adapter for the complete Xverse world format is planned."
+}

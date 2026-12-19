@@ -75,6 +75,21 @@ When you add, move or rename a system: add or fix its `.fplugin`, then `fpkit sc
 The playable templates are `sandbox` and [Sisko Combat](design/sisko-combat.md).
 `fpkit templates` lists their selections and the data-only presets.
 
+Add familiar systems when creating a game. `--with` accepts comma-separated
+IDs and may be repeated.
+
+```sh
+cargo run --locked -p foreplay-kit --bin fpkit -- new "Harbor Game" \
+  --template sisko-combat --with neptune,sisko,oxide,xverse,gaussian
+```
+
+`sisko` selects combat and first-person integration, `neptune` selects the
+engine water integration, and `oxide` selects the survival module.
+`gaussian` selects Gaussian causal fields. `xverse` adds the external
+authoring tool to the project map. Full Xverse world import needs an adapter.
+The built game's system map shows the resolved declarations. Runtime
+activation still depends on the selected game runner and level.
+
 ### Inspect what the game built
 
 Run `cargo run --release -- --system-map` in a newly generated sandbox project.

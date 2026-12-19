@@ -1821,6 +1821,7 @@ dependencies = [
  "bevy_math",
  "foreplay-ir",
  "serde",
+ "sisko-core",
  "thiserror 2.0.21",
 ]
 
@@ -4567,6 +4568,15 @@ name = "siphasher"
 version = "1.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
+
+[[package]]
+name = "sisko-core"
+version = "0.1.0"
+source = "git+https://github.com/xirtus/sisko.git?rev=8a31ead46aae55685357b1c3754d027ca76272cf#8a31ead46aae55685357b1c3754d027ca76272cf"
+dependencies = [
+ "bevy_math",
+ "serde",
+]
 
 [[package]]
 name = "skrifa"
