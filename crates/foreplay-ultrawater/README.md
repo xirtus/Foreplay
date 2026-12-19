@@ -53,10 +53,41 @@ Shore fixtures: `ULTRA_WATER_SRC=<abs path> node tools/rec/shore.mjs tests/fixtu
 | `src/scene/waterVisibility.js` | `scene::water_visibility` | receiver / reflection culling unit test |
 | main.js wiring of the island (`TerrainSystem`, `createShoal`, `WaterVisibility`, gulls) | `app::island::IslandScene` (default in `bin/ultra_water`) | `tests/island.rs`: chase, beach, underwater and river views on lavapipe (query readback, pilot, not black); `tests/ride.rs`: J / WASD / Esc ride, chase camera via `trackPose` + `followOrbit`. Captures of all 15 views: `ultra_water --capture DIR --views ... --frames 120` (~1 s/frame at 1280x720 MSAA 4 on lavapipe). Not ported: RiverSurface / Falls (inland views have no river water), gull pipeline prewarm on the boot frame |
 
+## Live build (`Build::Live`, worker uw4-live)
+
+The page at gelatin.dev is not the GitHub `src/`: `scripts/photo-web.mjs` pushes
+every `src/**/*.js` through 8 `native/realism` stages, 16 `native/photo` stages
+and the 45 `scripts/island-web.mjs` stages (32 modules change, +330 KB of JS,
+most of the WGSL). The port reproduces both: `Quality::build` / `SceneContext::build`
+(`Build::Src` by default, so every parity test above keeps its meaning; the
+`ultra_water` binary defaults to `--build live`).
+
+| Tool | What it does |
+| --- | --- |
+| `tools/live/transform.mjs OUT [--tree T]` | runs the exact stage pipeline (`loadStages` + `islandWeb`) on upstream `src/`; `--tree` assembles a loadable transformed checkout |
+| `tools/live/extract-live.mjs` | runs `tools/extract-shaders.mjs` on that tree into `shaders/live/` (only files that differ, plus `squid.wgsl`) |
+| `tools/live/materials.mjs` | writes the photo material package (`native/photo/bake.mjs compileMaterials()`, 32 MB) to `data/live/materials.bin` (git-ignored; `ULTRA_WATER_MATERIALS` overrides). Without it the live sky and ocean fall back to src |
+| `tools/live/fixtures.mjs` | parity fixtures in `tests/fixtures/uw4-live` |
+
+All need `ULTRA_WATER_SRC=<abs upstream checkout>`.
+
+| Live change | Rust | Proof |
+| --- | --- | --- |
+| `reef-fish`, `fish-light`: 18-station fish with rayed fins and corneas, reef species (blue tang, yellow snapper, butterflyfish) by lane, surging orbit, shadowed shoal (`createShoal(..., shadows)`) | `scene::shoal_live`, `Shoal::with_build` | `tests/live.rs`: fish mesh, `sampleShoal` bit-identical |
+| `reef-squid`: one squid over the reef (`buildSquid`, `squidPose`, `SQUID_WGSL`) | `scene::shoal_live`, drawn by `Shoal` | squid mesh bit-identical, poses 1e-6 |
+| `reef-garden`, `reef-rock`: `extendReef()` brain/scroll/star/elkhorn/whip corals, broken limestone and basalt shelves, coralline patches, chips, plate and tube colonies (`reef.garden`) | `scene::reef::build_reef_for` (`reef_garden.rs`), drawn after the reef | garden positions/normals/colours + indices bit-identical |
+| photo `vista`/`staging`, `high-cloud`: sky bake with the photo cloud plate (binding 7), coast cumulus banks | `SkySystem::with_photo`, `PhotoMaterials::upload_sky` | renders; `daylight` is 0 on every release view |
+| photo `atlas`: 24-layer sand array (21 photo plates, mineral bed, bubbles), `photoFoam` with mips | `bake_water_textures_for`, `PhotoMaterials::upload_foam` | live `foam_bake.wgsl` on lavapipe |
+| ocean surface stages (`speed`, `froth`, `mirror`, `curl`, `breakers`, `foam-detail`, `face-foam`, `wave-light`, photo `waves`/`optics`/`foam`/`sea`/`shore`/`wake`...) | `OceanSurface::with_photo` (live WGSL, `foamPhoto`, `foamBubbles`, `reflectedDepth`), `PlanarReflection.live` (stored depth, oblique Z row) | `tests/live_gpu.rs` |
+| WGSL-only changes (bigger `WaterShared` with `jetWater`): ocean init/FFT (`capillaryFade` .009), coastal memory, water query, marine snow, underwater lens/shafts, post UW/composite, gulls | `uw_wgsl!` + `build::current()` | `tests/live_gpu.rs` |
+| `selectView`: Beach walk swash amplitude .88, steepness 1.13 | `Frame::select_view` | |
+
+Not ported yet (live): `rainforest`/`canopy`/`leaf-light`/`grove-blend`/photo `bark`/`leaves`/realism `foliage` (broadleaf cloud forest, understorey, leaf litter: groves.js +23 KB, terrain.js +116 KB and the 153 KB live `TERRAIN_WGSL` with the photo plates), realism `rocks`/`contact`/`materials` and the tidal cave (`islandHeight` inlet, `cave-*`), plunging-breaker curl sheets (`cs_curl`/`vs_curl`), live Spray/JetWake, river/falls (uw4-river).
+
 ## Run
 
 ```sh
-cargo run --release -p foreplay-ultrawater --bin ultra_water -- --capture out --views "Open ocean,Golden hour" --frames 120
+cargo run --release -p foreplay-ultrawater --bin ultra_water -- --capture out --views "Open ocean,Golden hour" --frames 120   # --build src|live (default live)
 cargo run --release -p foreplay-ultrawater --bin ultra_water                 # window: WASD/Space/E/Q, Shift, drag to look, N/P views, T tour
                                                                              # J ride a jet ski (W/S throttle, A/D steer), Esc/J leave; --sea: no island
 ```
