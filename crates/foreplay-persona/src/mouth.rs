@@ -284,7 +284,7 @@ impl Builder {
             cap += self.m.rest_cm[i as usize];
         }
         cap /= last.len() as f32;
-        let tip = self.vert(cap - Vec3::Y * dir * 0.03, jaw, 0.0);
+        let tip = self.vert(cap - Vec3::Y * dir * 0.01, jaw, 0.0);
         for k in 0..RING {
             self.tri([last[k], tip, last[(k + 1) % RING]], MouthMaterial::Enamel);
         }

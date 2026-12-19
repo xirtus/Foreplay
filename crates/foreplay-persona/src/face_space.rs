@@ -639,12 +639,16 @@ impl FaceRig {
         height_m: f32,
     ) -> Vec<Vec3> {
         let mut expr = vec![0.0_f32; 72];
+        // Smile mix, judged by eye on open smiles: MHR's full smile shape
+        // alone pulls the corners into a grimace and its cheek raise bunches
+        // the cheeks into dark folds; a blend leaning on the soft smile
+        // reads as a natural, relaxed smile.
         let sm = params.smile.clamp(0.0, 1.0);
         for i in EXPR_SMILE {
-            expr[i] = sm;
+            expr[i] = sm * 0.6;
         }
         for i in EXPR_SMILE_SOFT {
-            expr[i] = sm * 0.4;
+            expr[i] = sm * 0.7;
         }
         for i in EXPR_BROW_RAISE {
             expr[i] = params.brow_raise.clamp(0.0, 1.0);
@@ -655,9 +659,9 @@ impl FaceRig {
         for i in EXPR_FROWN {
             expr[i] = params.frown.clamp(0.0, 1.0);
         }
-        // A real (Duchenne) smile raises the cheeks too.
+        // A real (Duchenne) smile raises the cheeks a little too.
         for i in EXPR_CHEEK_RAISE {
-            expr[i] = (params.squint + 0.5 * sm).clamp(0.0, 1.0);
+            expr[i] = (params.squint + 0.1 * sm).clamp(0.0, 1.0);
         }
         expr[EXPR_JAW_OPEN] = params.jaw_open.clamp(0.0, 1.0);
         // The smile already lifts the upper lip; raising it further on top
