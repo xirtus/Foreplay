@@ -1,6 +1,7 @@
 //! Matched offscreen replay. Timing excludes setup, warmup and image readback.
 
 use super::frame::{Frame, capture_pixels, capture_target};
+use super::jet_ski_replay::{JetSkiReplay, JetSkiReplayStats};
 use serde::Serialize;
 use std::time::{Duration, Instant};
 
@@ -40,6 +41,8 @@ pub struct ViewTiming {
     pub encode_ms: TimingMs,
     pub latency_ms: TimingMs,
     pub gpu_ms: Option<TimingMs>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jet_ski_replay: Option<JetSkiReplayStats>,
 }
 
 fn ms(duration: Duration) -> f64 {
@@ -62,6 +65,26 @@ pub fn profile_view(
     warmup: u32,
     frames: u32,
 ) -> Result<(Vec<u8>, ViewTiming), String> {
+    profile_replay(frame, name, warmup, frames, false)
+}
+
+/// Use the same capture host with fixed keyboard input and a query result
+/// available between every pair of simulated ride steps.
+pub fn profile_jet_ski(
+    frame: &mut Frame,
+    warmup: u32,
+    frames: u32,
+) -> Result<(Vec<u8>, ViewTiming), String> {
+    profile_replay(frame, "Jet ski chase", warmup, frames, true)
+}
+
+fn profile_replay(
+    frame: &mut Frame,
+    name: &str,
+    warmup: u32,
+    frames: u32,
+    ride: bool,
+) -> Result<(Vec<u8>, ViewTiming), String> {
     if warmup == 0 || !(1..=wgpu::QUERY_SET_MAX_QUERIES / 2).contains(&frames) {
         return Err(format!(
             "benchmark needs at least 1 warmup frame and 1..={} samples",
@@ -71,6 +94,7 @@ pub fn profile_view(
     if !frame.select_view(name, false) {
         return Err(format!("unknown view {name:?}"));
     }
+    let mut jet_ski = ride.then(|| JetSkiReplay::begin(frame)).transpose()?;
     let tex = capture_target(frame);
     let view = tex.create_view(&Default::default());
     let device = frame.device().clone();
@@ -86,19 +110,35 @@ pub fn profile_view(
             })
         });
     frame.render_frame(0.0, &view);
+    if jet_ski.is_some() {
+        wait(&device)?;
+    }
     for _ in 1..warmup {
+        if let Some(replay) = &mut jet_ski {
+            replay.before_step(frame);
+        }
         frame.render_frame(STEP, &view);
+        if let Some(replay) = &mut jet_ski {
+            wait(&device)?;
+            replay.after_step(frame)?;
+        }
     }
     wait(&device)?;
 
     let mut encodes = Vec::with_capacity(frames as usize);
     let mut latencies = Vec::with_capacity(frames as usize);
     for i in 0..frames {
+        if let Some(replay) = &mut jet_ski {
+            replay.before_step(frame);
+        }
         let start = Instant::now();
         frame.render_frame_with_timestamps(STEP, &view, timestamps.as_ref().map(|qs| (qs, i * 2)));
         encodes.push(ms(start.elapsed()));
         wait(&device)?;
         latencies.push(ms(start.elapsed()));
+        if let Some(replay) = &mut jet_ski {
+            replay.after_step(frame)?;
+        }
     }
 
     let gpu_ms = timestamps
@@ -113,6 +153,7 @@ pub fn profile_view(
         encode_ms: TimingMs::from_samples(encodes),
         latency_ms: TimingMs::from_samples(latencies),
         gpu_ms,
+        jet_ski_replay: jet_ski.map(|replay| replay.finish(frame)).transpose()?,
     };
     Ok((capture_pixels(frame, &tex), results))
 }

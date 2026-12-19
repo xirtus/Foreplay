@@ -14,12 +14,14 @@ import struct
 import subprocess
 
 
-OCEAN_MODES = [("triton", "triton"), ("neptune", "triton"), ("neptune-rt", "triton")]
+TRITON_RT = ("triton-rt", "neptune")
+OCEAN_MODES = [("triton", "triton"), ("neptune", "triton"), ("neptune-rt", "triton"), TRITON_RT]
 CASES = {
     "ocean": ("Open ocean", OCEAN_MODES),
     "breakers": ("Breakers", OCEAN_MODES),
     "pier": ("Pier dive", OCEAN_MODES),
-    "falls": ("Waterfall", [("triton", "triton"), ("triton", "neptune")]),
+    "falls": ("Waterfall", [("triton", "triton"), ("triton", "neptune"), TRITON_RT]),
+    "ride": ("Jet ski chase", [("triton", "triton"), TRITON_RT]),
 }
 MIB = 1024**2
 
@@ -30,7 +32,7 @@ def parse_args():
     parser.add_argument("--out", type=Path, required=True, help="empty/new results directory")
     parser.add_argument("--workdir", type=Path, default=Path.cwd(), help="benchmark repository")
     parser.add_argument("--case", choices=CASES, action="append", help="repeat to select cases; default ocean and falls")
-    parser.add_argument("--variant", choices=("triton", "neptune", "neptune-rt"), action="append", help="repeat to select modes")
+    parser.add_argument("--variant", choices=("triton", "triton-rt", "neptune", "neptune-rt"), action="append", help="repeat to select modes")
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--width", type=int, default=960)
     parser.add_argument("--height", type=int, default=540)
@@ -55,10 +57,10 @@ def write_json(path, value):
 
 
 def label_for(case, ocean, falls):
-    return falls if case == "falls" else ocean
+    return falls if case == "falls" and ocean == "triton" else ocean
 
 
-def run_one(args, root, case, view, repeat, ocean, falls):
+def run_one(args, root, case, view, repeat, ocean, falls, match_live_coast):
     label = label_for(case, ocean, falls)
     folder = root / "runs" / case / f"{repeat:02d}-{label}"
     folder.mkdir(parents=True)
@@ -74,6 +76,10 @@ def run_one(args, root, case, view, repeat, ocean, falls):
         "--warmup", str(args.warmup), "--frames", str(args.frames),
         "--bench-json", str(bench),
     ]
+    if match_live_coast:
+        cmd.append("--live-coast")
+    if case == "ride":
+        cmd.append("--jet-ski-replay")
     env_overrides = {
         "WGPU_BACKEND": "metal",
         # Force the same optional-material fallback even if the user's environment has the pack.
@@ -141,10 +147,11 @@ def run_matrix(args, root):
             configurations = [pair for pair in configurations if label_for(case, *pair) in args.variant]
         if not configurations:
             raise RuntimeError(f"no selected variants are valid for {case}")
+        match_live_coast = any(ocean == "triton-rt" for ocean, _ in configurations)
         for repeat in range(1, args.repeats + 1):
             order = configurations if repeat % 2 else reversed(configurations)
             for ocean, falls in order:
-                record = run_one(args, root, case, view, repeat, ocean, falls)
+                record = run_one(args, root, case, view, repeat, ocean, falls, match_live_coast)
                 manifest["runs"].append(record)
                 write_json(manifest_path, manifest)
     return manifest
@@ -157,8 +164,11 @@ def view_metrics(root, run, settings):
     for key, value in expected.items():
         if data.get(key) != value:
             raise RuntimeError(f"{run['bench_json']} expected {key}={value!r}, found {data.get(key)!r}")
-    if data["ocean"] == "neptune-rt" and not data.get("neptune_rt_triangles"):
-        raise RuntimeError(f"{run['bench_json']} did not confirm a populated ray scene")
+    for mode, triangles in (("neptune-rt", "neptune_rt_triangles"), ("triton-rt", "triton_rt_triangles")):
+        if data["ocean"] == mode and not data.get(triangles):
+            raise RuntimeError(f"{run['bench_json']} did not confirm a populated {mode} ray scene")
+    if data["ocean"] == "triton-rt" and not data.get("live_coast_waves"):
+        raise RuntimeError(f"{run['bench_json']} did not confirm Live coastal waves")
     views = data["views"]
     if isinstance(views, dict):
         view = views[run["view"]]
@@ -172,6 +182,8 @@ def view_metrics(root, run, settings):
     final_time = (settings["warmup_frames"] + samples - 1) / 60
     if view.get("samples") != samples or not math.isclose(view.get("final_time_s", -1), final_time, abs_tol=1e-6):
         raise RuntimeError(f"unmatched samples or simulation time in {run['bench_json']}")
+    if run["case"] == "ride" and not view.get("jet_ski_replay"):
+        raise RuntimeError(f"{run['bench_json']} did not report the scripted ride telemetry")
     return data, view
 
 
@@ -219,6 +231,10 @@ def summarize(root, manifest):
             "peak_rss_bytes": {"median": median(rss_values), "min": min(rss_values), "max": max(rss_values)},
             "representative_capture": runs[0]["capture_png"],
             "neptune_rt_triangles": profiles[0].get("neptune_rt_triangles"),
+            "triton_rt_triangles": profiles[0].get("triton_rt_triangles"),
+            "jet_ski_replay": samples[0].get("jet_ski_replay"),
+            "live_coast_waves": profiles[0].get("live_coast_waves"),
+            "procedural_live_coast": profiles[0].get("procedural_live_coast"),
             "gpu_allocated_bytes": profiles[0].get("gpu_allocated_bytes"),
             "gpu_reserved_bytes": profiles[0].get("gpu_reserved_bytes"),
             "neptune_ocean_bytes": profiles[0].get("neptune_ocean_bytes"),
@@ -295,9 +311,10 @@ def write_report(root, manifest, summary):
     for case in dict.fromkeys(row["case"] for row in summary["variants"]):
         rows = [row for row in summary["variants"] if row["case"] == case]
         lines += ["", f"## {rows[0]['view']}", ""]
-        rt = next((row["neptune_rt_triangles"] for row in rows if row["neptune_rt_triangles"]), None)
-        if rt:
-            lines += [f"Neptune RT used a static ray scene with {rt:,} opaque triangles.", ""]
+        for name, count in (("Neptune RT", "neptune_rt_triangles"), ("Triton RT", "triton_rt_triangles")):
+            rt = next((row[count] for row in rows if row[count]), None)
+            if rt:
+                lines += [f"{name} used a static ray scene with {rt:,} opaque triangles.", ""]
         sheet = generate_sheet(root, case, rows)
         if sheet:
             labels = ", ".join(row["variant"] for row in rows)

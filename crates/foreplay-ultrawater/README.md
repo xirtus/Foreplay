@@ -161,9 +161,25 @@ island terrain and pier. The waterfall selector swaps Triton's curtain and
 spray for Neptune's falling ribbons, streaks and GPU-simulated impact particles
 on the same sill. The river and pool use the same surface in both modes.
 
-`--ocean triton|neptune|neptune-rt` and `--falls triton|neptune` work in the
-window and in headless captures. Both default to Triton. Ray tracing requires
-an adapter with wgpu ray queries and opaque scene geometry.
+`--ocean triton|triton-rt|neptune|neptune-rt` and `--falls triton|neptune`
+work in the window and in headless captures. The default remains Triton.
+Ray tracing requires an adapter with wgpu ray queries and opaque scene geometry.
+
+Use `--ocean triton-rt` for the shared look. Triton's coastal wave travel,
+curling breakers, foam, swash, jet-ski buoyancy and wake supply the surface.
+Local hardware rays augment the surface reflections and shadows. The mode
+defaults to Neptune's coastal clarity and waterfall, with separate
+`--clarity triton|neptune` and `--falls triton|neptune` switches.
+
+```sh
+target/release/ultra_water --ocean triton-rt --view "Jet ski chase"
+target/release/ultra_water --ocean triton-rt --capture captures/hybrid-ride \
+  --jet-ski-replay --bench-json captures/hybrid-ride/timing.json
+```
+
+In the window, press J to toggle the ride, use W/S for throttle and reverse,
+and A/D to steer. The capture replay sends those same keys, waits for the
+native water query between steps, and reports ride and wake telemetry.
 
 Build once, then run a fresh process for each side of a matched capture:
 

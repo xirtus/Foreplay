@@ -15,9 +15,10 @@
 //! The whole island (`IslandScene`) is drawn by default; `--sea` draws the open
 //! sea alone. `--quality ultra` turns on the native-only Ultra tier
 //! (`foreplay_ultrawater::ultra`; desktop is the faithful default).
-use foreplay_ultrawater::app::benchmark::{ViewTiming, profile_view};
+use foreplay_ultrawater::app::benchmark::{ViewTiming, profile_jet_ski, profile_view};
 use foreplay_ultrawater::app::frame::{capture_view, Frame, OpaqueScene, Quality, SceneContext};
 use foreplay_ultrawater::app::island::IslandScene;
+use foreplay_ultrawater::app::jet_ski_replay::MIN_JET_SKI_REPLAY_STEPS;
 use foreplay_ultrawater::app::neptune_ocean::NeptuneOceanStatus;
 use foreplay_ultrawater::scene::navigation::NavKey;
 use foreplay_ultrawater::app::views::{self, Pose};
@@ -36,6 +37,7 @@ use winit::window::{Window, WindowId};
 #[serde(rename_all = "kebab-case")]
 enum OceanChoice {
     Triton,
+    TritonRt,
     Neptune,
     NeptuneRt,
 }
@@ -47,6 +49,19 @@ enum FallsChoice {
     Neptune,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum ClarityChoice {
+    Triton,
+    Neptune,
+}
+
+#[derive(Default)]
+struct RayCounts {
+    triton: Option<u64>,
+    neptune: Option<u64>,
+}
+
 #[derive(Debug, Serialize)]
 struct BenchmarkRun<'a> {
     adapter: &'a str,
@@ -55,6 +70,10 @@ struct BenchmarkRun<'a> {
     build: &'static str,
     ocean: OceanChoice,
     falls: FallsChoice,
+    clarity: ClarityChoice,
+    jet_ski_replay: bool,
+    live_coast_waves: bool,
+    procedural_live_coast: bool,
     width: u32,
     height: u32,
     render_width: u32,
@@ -64,6 +83,7 @@ struct BenchmarkRun<'a> {
     gpu_allocated_bytes: Option<u64>,
     gpu_reserved_bytes: Option<u64>,
     neptune_rt_triangles: Option<u64>,
+    triton_rt_triangles: Option<u64>,
     neptune_ocean_bytes: Option<OceanResourceBytes>,
     neptune_falls_simulation_bytes: Option<usize>,
     views: Vec<ViewTiming>,
@@ -82,6 +102,9 @@ struct Args {
     warmup: u32,
     ocean: OceanChoice,
     falls: FallsChoice,
+    clarity: ClarityChoice,
+    jet_ski_replay: bool,
+    live_coast: bool,
     views: Vec<String>,
     width: u32,
     height: u32,
@@ -100,32 +123,38 @@ struct Args {
 impl Args {
     fn device_options(&self) -> DeviceOptions {
         DeviceOptions {
-            ray_queries: self.ocean == OceanChoice::NeptuneRt,
+            ray_queries: matches!(self.ocean, OceanChoice::TritonRt | OceanChoice::NeptuneRt),
         }
     }
 
-    fn configure_water(&self, frame: &mut Frame) -> Result<Option<u64>, String> {
-        let rt_triangles = match self.ocean {
-            OceanChoice::Triton => None,
-            OceanChoice::Neptune => {
-                frame.enable_neptune_ocean(false)?;
-                None
+    fn configure_water(&self, frame: &mut Frame) -> Result<RayCounts, String> {
+        let mut rays = RayCounts::default();
+        match self.ocean {
+            OceanChoice::Triton => {}
+            OceanChoice::TritonRt => {
+                let triangles = frame.enable_triton_rt()?;
+                eprintln!("Triton ocean ray queries: {triangles} static triangles");
+                rays.triton = Some(triangles);
             }
+            OceanChoice::Neptune => frame.enable_neptune_ocean(false)?,
             OceanChoice::NeptuneRt => {
                 frame.enable_neptune_ocean(true)?;
                 match frame.neptune_ocean_status() {
                     Some(NeptuneOceanStatus::RayTraced { triangles }) if triangles > 0 => {
                         eprintln!("Neptune ocean ray queries: {triangles} static triangles");
-                        Some(triangles)
+                        rays.neptune = Some(triangles);
                     }
                     _ => return Err("no ray-traced Neptune geometry was bound".into()),
                 }
             }
-        };
+        }
         if self.falls == FallsChoice::Neptune {
             frame.enable_neptune_falls()?;
         }
-        Ok(rt_triangles)
+        if self.clarity == ClarityChoice::Neptune {
+            frame.enable_neptune_clarity();
+        }
+        Ok(rays)
     }
 
     fn quality(&self) -> Quality {
@@ -136,7 +165,11 @@ impl Args {
             "speed" => Quality::speed(),
             other => panic!("unknown --quality {other} (desktop, ultra, mobile, speed)"),
         };
-        let mut q = Quality { msaa: self.msaa.unwrap_or(q.msaa), ..q };
+        let mut q = Quality {
+            msaa: self.msaa.unwrap_or(q.msaa),
+            procedural_live_coast: self.live_coast || self.ocean == OceanChoice::TritonRt,
+            ..q
+        };
         if !self.ultra.is_empty() {
             let mut u = q.ultra.unwrap_or_else(foreplay_ultrawater::ultra::Ultra::standard);
             for (k, v) in &self.ultra {
@@ -166,7 +199,12 @@ fn scenes(sea: bool) -> impl FnOnce(&mut SceneContext<'_>) -> Vec<Box<dyn Opaque
 fn parse() -> Args {
     let mut a = Args {
         capture: None, bench_json: None, warmup: 45,
-        ocean: OceanChoice::Triton, falls: FallsChoice::Triton, views: vec!["Open ocean".into()], width: 1280, height: 720, frames: 120, msaa: None, sea: false, quality: "desktop".into(), ultra: Vec::new(), build: Build::Live };
+        ocean: OceanChoice::Triton, falls: FallsChoice::Triton,
+        clarity: ClarityChoice::Triton, jet_ski_replay: false, live_coast: false,
+        views: Vec::new(), width: 1280, height: 720, frames: 120, msaa: None, sea: false, quality: "desktop".into(), ultra: Vec::new(), build: Build::Live };
+    let mut frames = None;
+    let mut falls = None;
+    let mut clarity = None;
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         let mut v = || it.next().unwrap_or_else(|| panic!("{k} needs a value"));
@@ -175,20 +213,28 @@ fn parse() -> Args {
             "--views" | "--view" => a.views = v().split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
             "--width" => a.width = v().parse().expect("--width"),
             "--height" => a.height = v().parse().expect("--height"),
-            "--frames" => a.frames = v().parse().expect("--frames"),
+            "--frames" => frames = Some(v().parse().expect("--frames")),
+            "--jet-ski-replay" => a.jet_ski_replay = true,
+            "--live-coast" => a.live_coast = true,
             "--warmup" => a.warmup = v().parse().expect("--warmup"),
             "--bench-json" => a.bench_json = Some(v()),
             "--ocean" => a.ocean = match v().as_str() {
                 "triton" => OceanChoice::Triton,
+                "triton-rt" => OceanChoice::TritonRt,
                 "neptune" => OceanChoice::Neptune,
                 "neptune-rt" => OceanChoice::NeptuneRt,
-                _ => panic!("--ocean expects triton, neptune or neptune-rt"),
+                _ => panic!("--ocean expects triton, triton-rt, neptune or neptune-rt"),
             },
-            "--falls" => a.falls = match v().as_str() {
+            "--falls" => falls = Some(match v().as_str() {
                 "triton" => FallsChoice::Triton,
                 "neptune" => FallsChoice::Neptune,
                 _ => panic!("--falls expects triton or neptune"),
-            },
+            }),
+            "--clarity" => clarity = Some(match v().as_str() {
+                "triton" => ClarityChoice::Triton,
+                "neptune" => ClarityChoice::Neptune,
+                _ => panic!("--clarity expects triton or neptune"),
+            }),
             "--msaa" => a.msaa = Some(v().parse().expect("--msaa")),
             "--quality" => a.quality = v(),
             "--ultra" => {
@@ -199,12 +245,25 @@ fn parse() -> Args {
             "--build" => a.build = Build::parse(&v()).expect("--build live|src"),
             "--help" | "-h" => {
                 println!("ultra_water [--capture DIR --views \"A,B\" --width W --height H --frames N] [--view NAME] [--msaa 1|4] [--quality desktop|ultra|mobile|speed] [--sea] [--build live|src]");
-                println!("  [--ocean triton|neptune|neptune-rt] [--falls triton|neptune]");
-                println!("  Capture profiling: [--bench-json FILE --warmup N --frames N]");
+                println!("  [--ocean triton|triton-rt|neptune|neptune-rt] [--falls triton|neptune] [--clarity triton|neptune]");
+                println!("  triton-rt defaults to Neptune clarity, Neptune falls and Live coastal waves.");
+                println!("  --live-coast uses the same coast material fallback for a raster comparison.");
+                println!("  Capture profiling: [--bench-json FILE --warmup N --frames N] [--jet-ski-replay]");
                 std::process::exit(0);
             }
             _ => panic!("unknown argument {k}"),
         }
+    }
+    let hybrid = a.ocean == OceanChoice::TritonRt;
+    a.falls = falls.unwrap_or(if hybrid { FallsChoice::Neptune } else { FallsChoice::Triton });
+    a.clarity = clarity.unwrap_or(if hybrid { ClarityChoice::Neptune } else { ClarityChoice::Triton });
+    a.frames = frames.unwrap_or(if a.jet_ski_replay { 180 } else { 120 });
+    if a.views.is_empty() {
+        a.views.push(if a.jet_ski_replay { "Jet ski chase" } else { "Open ocean" }.into());
+    }
+    let replay_total = if a.bench_json.is_some() { a.frames.saturating_add(a.warmup) } else { a.frames };
+    if a.jet_ski_replay && (a.capture.is_none() || a.views != ["Jet ski chase"] || a.sea || replay_total <= MIN_JET_SKI_REPLAY_STEPS) {
+        panic!("--jet-ski-replay needs --capture, the Jet ski chase island view and at least {} total frames", MIN_JET_SKI_REPLAY_STEPS + 1);
     }
     if a.bench_json.is_some() && (a.capture.is_none() || a.views.len() != 1) {
         panic!("--bench-json needs --capture and exactly one view");
@@ -250,13 +309,21 @@ fn capture(args: &Args, dir: &str) {
     let quality = Quality { build: args.build, ..args.quality() };
     let t0 = std::time::Instant::now();
     let mut frame = Frame::new(&device, &queue, quality, wgpu::TextureFormat::Rgba8Unorm, args.width, args.height, scenes(args.sea));
-    let neptune_rt_triangles = args.configure_water(&mut frame).expect("water backend");
+    let ray_counts = args.configure_water(&mut frame).expect("water backend");
     eprintln!("setup {:.1} s", t0.elapsed().as_secs_f64());
     std::fs::create_dir_all(dir).expect("capture dir");
     let mut timings = Vec::new();
     for v in &args.views {
         let t = std::time::Instant::now();
-        let px = if args.bench_json.is_some() {
+        let px = if args.jet_ski_replay {
+            let (warmup, measured) = if args.bench_json.is_some() { (args.warmup, args.frames) } else { (1, args.frames - 1) };
+            let (pixels, timing) = profile_jet_ski(&mut frame, warmup, measured).expect("scripted jet ski replay");
+            if let Some(replay) = &timing.jet_ski_replay {
+                eprintln!("Jet ski replay: {}", serde_json::to_string(replay).expect("replay telemetry"));
+            }
+            timings.push(timing);
+            pixels
+        } else if args.bench_json.is_some() {
             let (pixels, timing) = profile_view(&mut frame, v, args.warmup, args.frames).expect("profile replay");
             eprintln!("{v}: {:.3} ms median drained latency across {} measured frames", timing.latency_ms.median, timing.samples);
             timings.push(timing);
@@ -282,6 +349,10 @@ fn capture(args: &Args, dir: &str) {
             build: if args.build.is_live() { "live" } else { "src" },
             ocean: args.ocean,
             falls: args.falls,
+            clarity: args.clarity,
+            jet_ski_replay: args.jet_ski_replay,
+            live_coast_waves: frame.surface.live && frame.surface.curl.is_some(),
+            procedural_live_coast: frame.uses_procedural_live_coast(),
             width: args.width,
             height: args.height,
             render_width: targets.width,
@@ -290,7 +361,8 @@ fn capture(args: &Args, dir: &str) {
             warmup_frames: args.warmup,
             gpu_allocated_bytes: allocator.as_ref().map(|report| report.total_allocated_bytes),
             gpu_reserved_bytes: allocator.as_ref().map(|report| report.total_reserved_bytes),
-            neptune_rt_triangles,
+            neptune_rt_triangles: ray_counts.neptune,
+            triton_rt_triangles: ray_counts.triton,
             neptune_ocean_bytes: frame.neptune_ocean_allocations().map(|bytes| OceanResourceBytes {
                 solver: bytes.solver_bytes,
                 renderer: bytes.renderer_bytes,
