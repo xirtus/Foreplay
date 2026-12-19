@@ -58,6 +58,10 @@ pub struct MouthRig {
 /// Lip contact point on the MHR mean (cm).
 pub const STOMION_CM: Vec3 = Vec3::new(0.0, 155.73, 13.6);
 
+/// Overall tooth size: slightly above the textbook means, which read small
+/// in a smile next to full lips. GUESS, judged by eye.
+const TOOTH_SCALE: f32 = 1.05;
+
 struct ToothSpec {
     /// Mesiodistal width, cm.
     width: f32,
@@ -228,25 +232,27 @@ impl Builder {
         for r in 0..=ROWS {
             // v = 0 at the gum line (cervix), 1 at the incisal edge / cusp tips.
             let v = r as f32 / ROWS as f32;
-            let y = edge_y + dir * spec.height * (1.0 - v);
-            let bulge = 0.84 + 0.16 * (std::f32::consts::PI * (0.25 + 0.6 * v)).sin();
+            let y = edge_y + dir * (spec.height * TOOTH_SCALE) * (1.0 - v);
+            let bulge = 0.93 + 0.07 * (std::f32::consts::PI * (0.25 + 0.6 * v)).sin();
             let (mut a, b) = match spec.form {
                 // Incisors: a blade, thin toward the edge.
                 0 => (
-                    0.5 * spec.width * bulge,
+                    0.5 * (spec.width * TOOTH_SCALE) * bulge,
                     0.5 * spec.depth * (1.0 - 0.8 * v.powf(1.4)) + 0.025,
                 ),
                 // Canine: tapers to a point.
                 1 => (
-                    0.5 * spec.width * bulge * (1.0 - 0.55 * v * v),
+                    0.5 * (spec.width * TOOTH_SCALE) * bulge * (1.0 - 0.55 * v * v),
                     0.5 * spec.depth * (1.0 - 0.6 * v.powf(1.6)) + 0.03,
                 ),
                 _ => (
-                    0.5 * spec.width * bulge,
+                    0.5 * (spec.width * TOOTH_SCALE) * bulge,
                     0.5 * spec.depth * (1.0 - 0.25 * v * v),
                 ),
             };
-            a *= 0.97;
+            // A touch wider than the arch slot so neighbours touch (no dark
+            // gaps against the dark mouth behind).
+            a *= 1.06;
             // Upper incisor crowns tip forward toward the edge.
             let lean = match (upper, spec.form) {
                 (true, 0) => 0.14,
@@ -258,8 +264,10 @@ impl Builder {
                 let phi = k as f32 / RING as f32 * std::f32::consts::TAU;
                 let (c, s) = (phi.cos(), phi.sin());
                 // Squarish superellipse cross-section (exponent 3).
-                let px = a * c.signum() * c.abs().powf(2.0 / 3.0);
-                let pz = b * s.signum() * s.abs().powf(2.0 / 3.0);
+                // Squarer toward the edge: incisor corners read crisp.
+                let e = 2.0 / (3.0 + 1.5 * v);
+                let px = a * c.signum() * c.abs().powf(e);
+                let pz = b * s.signum() * s.abs().powf(e);
                 let p = Vec3::new(c3.x, y, c3.z) + t3 * px + n3 * (pz + lean);
                 ring.push(self.vert(p, jaw, 1.0 - v));
             }
@@ -288,8 +296,8 @@ impl Builder {
         let mut centres = Vec::new();
         let mut s = 0.0;
         for spec in specs {
-            centres.push(s + spec.width * 0.5);
-            s += spec.width;
+            centres.push(s + (spec.width * TOOTH_SCALE) * 0.5);
+            s += spec.width * TOOTH_SCALE;
         }
         for side in [1.0_f32, -1.0] {
             for (k, spec) in specs.iter().enumerate() {
@@ -315,9 +323,9 @@ impl Builder {
                 .min_by(|a, b| (a.1 - sa).abs().total_cmp(&(b.1 - sa).abs()))
                 .map_or(0, |(j, _)| j);
             let spec = &specs[kk];
-            let off = ((sa - centres[kk]) / (spec.width * 0.5)).clamp(-1.0, 1.0);
+            let off = ((sa - centres[kk]) / ((spec.width * TOOTH_SCALE) * 0.5)).clamp(-1.0, 1.0);
             let papilla = off.abs().powi(3);
-            let cerv = edges[kk] + dir * spec.height;
+            let cerv = edges[kk] + dir * (spec.height * TOOTH_SCALE);
             let n3 = {
                 let n = Vec3::new(tan.y * side, 0.0, -tan.x);
                 let out = Vec3::new(c.x * side, 0.0, c.y - 9.0);
@@ -330,8 +338,10 @@ impl Builder {
             let pts = [
                 base - n3 * (b + 0.04) + Vec3::Y * (cerv - dir * 0.15 * papilla + dir * 0.05),
                 base + n3 * (b + 0.035) + Vec3::Y * (cerv - dir * 0.28 * papilla - dir * 0.02),
-                base + n3 * (b + 0.12) + Vec3::Y * (cerv + dir * 0.45),
-                base + n3 * (b + 0.45) + Vec3::Y * (cerv + dir * 0.95),
+                base + n3 * (b + 0.1) + Vec3::Y * (cerv + dir * 0.4),
+                // Kept shallow: a deeper fold pokes through the upper lip
+                // when the lip is raised over it.
+                base + n3 * (b + 0.18) + Vec3::Y * (cerv + dir * 0.7),
             ];
             for (r, p) in pts.into_iter().enumerate() {
                 let id = self.vert(p, jaw, 1.0);

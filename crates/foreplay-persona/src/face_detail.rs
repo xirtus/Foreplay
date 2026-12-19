@@ -331,7 +331,7 @@ pub fn skin_height(p: Vec3, r: &RegionSample, look: &SkinLook, lm: &FaceLandmark
     }
     // Nasolabial fold: a groove from the nose wing to past the mouth corner,
     // with the cheek mound above it. Smiling deepens it; age sets it in.
-    let nl_depth = smile * 0.16 + 0.06 * age;
+    let nl_depth = smile * 0.08 + 0.06 * age;
     if nl_depth > 0.002 && p.z > 9.5 && p.y > 153.8 && p.y < 159.6 {
         let ax = p.x.abs();
         // The fold line: x as a function of y (cm), curving outward downward.

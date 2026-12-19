@@ -611,20 +611,15 @@ fn main() {
         let face_n = head.len();
         let mean_cm: Vec<Vec3> = sp.mean.iter().map(|p| *p * 100.0).collect();
         let mouth = MouthRig::new(&mean_cm).pose(&mean_cm, &head);
+        let faces = r.visible_faces(&head);
         let (pos, t) = match (&detail, &lod1) {
             (Some(d), Some(l1)) => {
                 let b = d.transfer(l1, &l1.evaluate(&body, height));
-                let (p, f, _) = attach_head(
-                    &head,
-                    &r.skin_faces,
-                    &b,
-                    &d.faces,
-                    neck_cut_height(height),
-                    0.012,
-                );
+                let (p, f, _) =
+                    attach_head(&head, &faces, &b, &d.faces, neck_cut_height(height), 0.012);
                 (p, f)
             }
-            _ => (head, r.skin_faces.clone()),
+            _ => (head, faces),
         };
         tris = t;
         let nrm = vertex_normals(&pos, &tris);

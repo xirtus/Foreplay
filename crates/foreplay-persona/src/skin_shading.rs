@@ -450,6 +450,68 @@ pub fn shade_eye(
     iris: IrisColour,
     seed: u32,
 ) -> Vec3 {
+    shade_eye_with(
+        eye,
+        p,
+        v,
+        &eye_lid_distances(eye, p),
+        lights,
+        sky,
+        iris,
+        seed,
+    )
+}
+
+/// Distances (metres) from a point on the eyeball to the lid margins and
+/// the eye corners; the GPU gets them per vertex instead of walking the
+/// margin polylines per pixel.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EyeLidDistances {
+    /// To the upper lid margin.
+    pub upper: f32,
+    /// To the lower lid margin.
+    pub lower: f32,
+    /// To the inner corner (caruncle side).
+    pub inner: f32,
+    /// To the outer corner.
+    pub outer: f32,
+}
+
+/// Measures [`EyeLidDistances`] for `p`.
+#[must_use]
+pub fn eye_lid_distances(eye: &EyeGlobe, p: Vec3) -> EyeLidDistances {
+    let ax = Vec3::Y.cross(eye.gaze).normalize_or(Vec3::X);
+    let ends = [eye.upper_margin.first(), eye.upper_margin.last()];
+    let (mut inner, mut outer) = (f32::MAX, f32::MAX);
+    for e in ends.into_iter().flatten() {
+        let dist = (p - *e).length();
+        if (*e - eye.centre).dot(ax) * eye.side < 0.0 {
+            inner = inner.min(dist);
+        } else {
+            outer = outer.min(dist);
+        }
+    }
+    EyeLidDistances {
+        upper: poly_dist(p, &eye.upper_margin),
+        lower: poly_dist(p, &eye.lower_margin),
+        inner,
+        outer,
+    }
+}
+
+/// [`shade_eye`] with the lid distances given (mirrors the WGSL `shade_eye`).
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn shade_eye_with(
+    eye: &EyeGlobe,
+    p: Vec3,
+    v: Vec3,
+    lids: &EyeLidDistances,
+    lights: &[SkinLight],
+    sky: impl Fn(Vec3) -> Vec3,
+    iris: IrisColour,
+    seed: u32,
+) -> Vec3 {
     let q = p - eye.centre;
     let d = q.normalize_or(Vec3::Z);
     let g = eye.gaze;
@@ -463,8 +525,7 @@ pub fn shade_eye(
     let rho_m = lateral.length();
     // Cornea: radius 7.8 mm meeting the globe at the limbus.
     let rc = 0.0078 * (eye.radius / 0.0119);
-    let du = poly_dist(p, &eye.upper_margin);
-    let dl = poly_dist(p, &eye.lower_margin);
+    let (du, dl) = (lids.upper, lids.lower);
     let lid = (0.18 + 0.82 * (du / 0.0032).clamp(0.0, 1.0).powf(0.8))
         * (0.55 + 0.45 * (dl / 0.0012).clamp(0.0, 1.0));
     let on_cornea = ang < iris_ang * 1.04;
@@ -504,16 +565,7 @@ pub fn shade_eye(
     };
     // Inner corner: the pink, wet caruncle; both corners sit deeper in the
     // socket and get less light.
-    let ends = [eye.upper_margin.first(), eye.upper_margin.last()];
-    let (mut inner, mut outer) = (f32::MAX, f32::MAX);
-    for e in ends.into_iter().flatten() {
-        let dist = (p - *e).length();
-        if (*e - eye.centre).dot(ax) * eye.side < 0.0 {
-            inner = inner.min(dist);
-        } else {
-            outer = outer.min(dist);
-        }
-    }
+    let (inner, outer) = (lids.inner, lids.outer);
     let caruncle = 1.0 - (inner / 0.003).clamp(0.0, 1.0);
     let albedo = albedo.lerp(
         Vec3::new(0.55, 0.26, 0.24),
@@ -583,14 +635,14 @@ pub fn shade_mouth(
         M::Enamel => {
             // Ivory body; the thin incisal edge lets the dark mouth show
             // through as a grey-blue band; faint vertical perikymata.
-            let body = Vec3::new(0.58, 0.53, 0.42) * (1.0 + 0.04 * grain);
-            let clear = Vec3::new(0.3, 0.32, 0.36);
-            let t = 1.0 - ((edge - 0.03) / 0.16).clamp(0.0, 1.0);
+            let body = Vec3::new(0.68, 0.64, 0.55) * (1.0 + 0.03 * grain);
+            let clear = Vec3::new(0.42, 0.44, 0.48);
+            let t = 1.0 - ((edge - 0.02) / 0.08).clamp(0.0, 1.0);
             // Necks are yellower (dentine shows through thinner enamel).
-            let neck = ((edge - 0.75) / 0.25).clamp(0.0, 1.0);
+            let neck = ((edge - 0.8) / 0.2).clamp(0.0, 1.0);
             let c = body
-                .lerp(Vec3::new(0.55, 0.45, 0.3), neck * 0.5)
-                .lerp(clear, t * t * 0.7);
+                .lerp(Vec3::new(0.62, 0.55, 0.42), neck * 0.35)
+                .lerp(clear, t * t * 0.5);
             (c, 0.16, 0.15)
         }
         M::Gum => (

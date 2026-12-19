@@ -239,8 +239,15 @@ pub struct FaceRig {
     pub eyes: [EyeOpening; 2],
     /// Region weights per vertex.
     pub regions: FaceRegions,
-    /// Source mesh triangles with the eye-closing triangles removed.
+    /// Source mesh triangles with the eye-closing triangles removed (the
+    /// lip seam is kept; see [`FaceRig::visible_faces`]).
     pub skin_faces: Vec<[u32; 3]>,
+    /// The welded lip seam: triangles and their longest rest edge (cm).
+    seam: Vec<([u32; 3], f32)>,
+    /// Two skull vertices (temples) for the posed scale, and their rest
+    /// distance in cm.
+    scale_ref: [u32; 2],
+    scale_span: f32,
     brow_roots: [Vec<BrowRoot>; 2],
 }
 
@@ -568,9 +575,33 @@ impl FaceRig {
         let rest_cm: Vec<Vec3> = space.mean.iter().map(|p| *p * 100.0).collect();
         let left = find_opening(&rest_cm, &space.faces, 1.0).ok_or(FaceRigError::NoEyes)?;
         let right = find_opening(&rest_cm, &space.faces, -1.0).ok_or(FaceRigError::NoEyes)?;
-        let mut hidden: std::collections::HashSet<[u32; 3]> =
+        let hidden: std::collections::HashSet<[u32; 3]> =
             left.faces.iter().chain(&right.faces).copied().collect();
-        hidden.extend(mouth_seam(space, &rest_cm));
+        let longest = |t: &[u32; 3]| {
+            (0..3)
+                .map(|k| (rest_cm[t[k] as usize] - rest_cm[t[(k + 1) % 3] as usize]).length())
+                .fold(0.0_f32, f32::max)
+        };
+        let seam = mouth_seam(space, &rest_cm)
+            .into_iter()
+            .map(|t| (t, longest(&t)))
+            .collect();
+        let nearest = |q: Vec3| {
+            (0..rest_cm.len())
+                .min_by(|&a, &b| {
+                    (rest_cm[a] - q)
+                        .length_squared()
+                        .total_cmp(&(rest_cm[b] - q).length_squared())
+                })
+                .unwrap_or(0) as u32
+        };
+        let scale_ref = [
+            nearest(Vec3::new(6.5, 163.0, 6.0)),
+            nearest(Vec3::new(-6.5, 163.0, 6.0)),
+        ];
+        let scale_span = (rest_cm[scale_ref[0] as usize] - rest_cm[scale_ref[1] as usize])
+            .length()
+            .max(1.0);
         let skin_faces = space
             .faces
             .iter()
@@ -591,6 +622,9 @@ impl FaceRig {
             eyes,
             regions,
             skin_faces,
+            seam,
+            scale_ref,
+            scale_span,
             brow_roots,
         })
     }
@@ -626,20 +660,55 @@ impl FaceRig {
             expr[i] = (params.squint + 0.5 * sm).clamp(0.0, 1.0);
         }
         expr[EXPR_JAW_OPEN] = params.jaw_open.clamp(0.0, 1.0);
+        // The smile already lifts the upper lip; raising it further on top
+        // folds the skin under the nose into a hard crease.
+        let lp = params.lips_part.clamp(0.0, 1.0);
         for i in EXPR_UPPER_LIP_RAISE {
-            expr[i] = params.lips_part.clamp(0.0, 1.0);
+            expr[i] = 0.8 * lp * (1.0 - 0.8 * sm);
         }
         for i in EXPR_LOWER_LIP_DOWN {
-            expr[i] = 0.6 * params.lips_part.clamp(0.0, 1.0);
+            expr[i] = 0.7 * lp;
         }
-        expr[EXPR_BLINK_LEFT] = params.lid_rest.clamp(0.0, 1.0);
-        expr[EXPR_BLINK_RIGHT] = params.lid_rest.clamp(0.0, 1.0);
+        // Smiling eyes: the lower lids rise and the eyes narrow a little.
+        let lids = (params.lid_rest + 0.22 * sm).clamp(0.0, 1.0);
+        expr[EXPR_BLINK_LEFT] = lids;
+        expr[EXPR_BLINK_RIGHT] = lids;
         let mut pos = space.evaluate_with_face(body, &params.head, &expr, height_m);
         if !params.sculpt.is_neutral() {
             let mean_cm: Vec<Vec3> = space.mean.iter().map(|p| *p * 100.0).collect();
             params.sculpt.apply(&mean_cm, &mut pos, height_m);
         }
         pos
+    }
+
+    /// Skin triangles for evaluated `positions`: the lip seam opens only
+    /// where the lips have actually parted (its triangles stretched past
+    /// 2.5x), so closed lip corners stay closed.
+    #[must_use]
+    pub fn visible_faces(&self, positions: &[Vec3]) -> Vec<[u32; 3]> {
+        let [a, b] = self.scale_ref.map(|i| i as usize);
+        let Some((pa, pb)) = positions.get(a).zip(positions.get(b)) else {
+            return self.skin_faces.clone();
+        };
+        // Metres per rest cm, from the two temples.
+        let s = (*pa - *pb).length() / self.scale_span;
+        let open: std::collections::HashSet<[u32; 3]> = self
+            .seam
+            .iter()
+            .filter(|(t, rest)| {
+                (0..3).any(|k| {
+                    let d =
+                        (positions[t[k] as usize] - positions[t[(k + 1) % 3] as usize]).length();
+                    d > 2.5 * rest * s
+                })
+            })
+            .map(|(t, _)| *t)
+            .collect();
+        self.skin_faces
+            .iter()
+            .copied()
+            .filter(|t| !open.contains(t))
+            .collect()
     }
 
     /// Builds both eyeballs for evaluated positions. `look_at` is the point the eyes converge on.
@@ -969,7 +1038,7 @@ fn build_globe(open: &EyeOpening, positions: &[Vec3], look_at: Vec3) -> EyeGlobe
         radius,
         gaze,
         iris_radius: 0.0059 * (radius / 0.0119),
-        pupil_radius: 0.0019 * (radius / 0.0119),
+        pupil_radius: 0.0023 * (radius / 0.0119),
         positions: pos,
         indices: idx,
         upper_margin: open.upper.iter().map(|&i| positions[i as usize]).collect(),
