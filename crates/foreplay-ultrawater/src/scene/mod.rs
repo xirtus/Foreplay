@@ -11,4 +11,7 @@ pub mod rock_clearance;
 pub mod groves;
 pub mod pebbles;
 pub mod wrack;
+pub mod intertidal;
+pub mod reef;
+pub mod reef_visibility;
 // ---- uw2-props end

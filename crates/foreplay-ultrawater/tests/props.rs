@@ -194,3 +194,30 @@ fn pebbles_and_wrack_match_upstream() {
     check_tiled("wrack", &w);
     check_big("wrack.field", &field);
 }
+
+#[test]
+fn intertidal_matches_upstream() {
+    use foreplay_ultrawater::scene::intertidal::{build_intertidal, RockMeshRef};
+    let shore = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/shore");
+    let read = |n: &str| std::fs::read(shore.join(n)).unwrap();
+    let positions: Vec<f32> = read("rock.positions.f32").chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
+    let indices: Vec<u32> = read("rock.indices.u32").chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
+    let models: Vec<f32> = read("rock.models.f32").chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
+    let t = build_intertidal(RockMeshRef { positions: &positions, indices: &indices }, &models, &[1, 7]);
+    check_tiled("intertidal", &t);
+}
+
+#[test]
+fn reef_matches_upstream() {
+    use foreplay_ultrawater::scene::{reef, reef_visibility};
+    for (name, fine) in [("reef", true), ("reef.coarse", false)] {
+        let r = reef::build_reef(&island_height, fine);
+        check_mesh(name, &r.positions, &r.normals, &r.colors, &r.indices);
+    }
+    let n: usize = m("reefvis.out.len").parse::<usize>().unwrap() / 3;
+    let mut colors: Vec<f32> = (0..n * 3)
+        .map(|i| ((if i % 7 == 0 { -1.0 } else { 1.0 }) * (0.1 + 0.8 * ((i as f64 * 0.618034) % 1.0))) as f32)
+        .collect();
+    reef_visibility::apply_reef_visibility(&mut colors);
+    assert!(check_big("reefvis.out", &colors), "reef visibility must be bit-identical");
+}
