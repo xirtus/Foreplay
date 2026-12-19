@@ -76,11 +76,14 @@ unchanged). `--ultra "ss=2,angular=768,whitecaps=1,refl=0.5,shadow=4096,float=20
 overrides single knobs for A/B runs. A/B captures: `round4/beyond-<view>-{desktop,ultra}.png`,
 sheet `round4/beyond-ab-sheet.png`.
 
+Per-frame cost, mean of two 30-frame runs on lavapipe (4 shared cores): desktop
+660 ms Breakers / 190 ms Open ocean, full Ultra 1390 / 555 ms (2.1x / 2.9x).
+
 | Upgrade | What improves physically | Cost on lavapipe (1280x720) |
 | --- | --- | --- |
-| Ocean grid 768 angular steps (upstream 384) | Vertex spacing 0.8 % of range instead of 1.6 %: the vertex `lod` drops one mip, so the 85 m / 12 m cascades' short crests and their choppy (Gerstner) asymmetry are real geometry; upstream fades breaker pitch / orbit compression with `k * cell`, so steep breaker faces survive twice as far out | COSTS_ANGULAR |
-| 2x2 supersampling, gamma-correct resolve | Integrates sun glitter, foam lace and crest normals over the pixel like a sensor (MSAA only covers the opaque pass); halves the pixel footprint that gates upstream's centimetre ripples and foam cells | COSTS_SS |
-| Wind-calibrated whitecaps | Deep-water foam bias follows Monahan & O'Muircheartaigh (1980) `W = 3.84e-6 U^3.41` (0.69 % at 9 m/s, Beaufort 5) from an async readback of the Jacobian memory every 30 frames, instead of upstream's fixed bias (~0.1 %); decaying patches trail each breaking crest | COSTS_WC |
+| Ocean grid 768 angular steps (upstream 384) | Vertex spacing 0.8 % of range instead of 1.6 %: the vertex `lod` drops one mip, so the 85 m / 12 m cascades' short crests and their choppy (Gerstner) asymmetry are real geometry; upstream fades breaker pitch / orbit compression with `k * cell`, so steep breaker faces survive twice as far out | +60 ms Breakers, +80 ms Open ocean (4x vertices) |
+| 2x2 supersampling, gamma-correct resolve | Integrates sun glitter, foam lace and crest normals over the pixel like a sensor (MSAA only covers the opaque pass); halves the pixel footprint that gates upstream's centimetre ripples and foam cells | +580 ms Breakers, +270 ms Open ocean (4x pixels) |
+| Wind-calibrated whitecaps | Deep-water foam bias follows Monahan & O'Muircheartaigh (1980) `W = 3.84e-6 U^3.41` (0.69 % at 9 m/s, Beaufort 5) from an async readback of the Jacobian memory every 30 frames, instead of upstream's fixed bias (~0.1 %); decaying patches trail each breaking crest | within noise (1.5 MB async readback + 64k-sample sort every 30 frames) |
 
 Measured and not shipped (no visible change on the water in the six A/B views):
 full-size planar reflection (`refl=1`), 8192 / 2048 shadow maps (crisper palm
