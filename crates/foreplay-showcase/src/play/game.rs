@@ -744,7 +744,7 @@ impl IslandGame {
             let stern = craft.pos - forward * 1.2;
             let right = Vec3::Y.cross(forward);
             if let Some(water) = world.water_at(stern, t) {
-                self.causal.watercraft_wake(stern.with_y(water.height), forward, right, craft.speed);
+                self.causal.watercraft_wake(stern.with_y(water.height), forward, right, craft.speed, craft.wake_pressure);
             }
         }
     }

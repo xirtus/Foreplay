@@ -17,6 +17,7 @@ pub(super) struct Watercraft {
     pub speed: f32,
     pub mounted: bool,
     pub wake_timer: f32,
+    pub wake_pressure: f32,
     up: Vec3,
     bank: f32,
     hull: Arc<Mesh>,
@@ -31,6 +32,7 @@ impl Watercraft {
             speed: 0.0,
             mounted: true,
             wake_timer: 0.0,
+            wake_pressure: 0.0,
             up: Vec3::Y,
             bank: 0.0,
             hull: Arc::new(hull()),
@@ -94,19 +96,23 @@ impl Watercraft {
         let current = Vec3::new(water.flow.x, 0.0, water.flow.y);
         let requested = self.pos + (forward * self.speed + current) * dt;
         let mut target_water = water;
+        let mut bow_rise = 0.0;
         let before = self.pos;
 
-        if let Some(sample) = hull_clearance(world, requested, forward, t) {
+        if let Some((sample, slope)) = hull_support(world, requested, forward, t) {
             self.pos.x = requested.x;
             self.pos.z = requested.z;
             self.yaw = yaw;
             target_water = sample;
+            bow_rise = slope;
         } else {
             // Lose momentum at a bank. Allow the hull to turn in place freely
             // if the new orientation fits, so the driver can steer back out.
             self.speed *= (-8.0 * dt).exp();
-            if hull_clearance(world, self.pos, forward, t).is_some() {
+            if let Some((sample, slope)) = hull_support(world, self.pos, forward, t) {
                 self.yaw = yaw;
+                target_water = sample;
+                bow_rise = slope;
             }
         }
 
@@ -120,6 +126,8 @@ impl Watercraft {
         let bank = -turn * 0.25 * (self.speed.abs() / 6.0).min(1.0);
         self.bank += (bank - self.bank) * heave;
         self.vel = (self.pos - before) / dt;
+        let compression = (bow_rise * self.speed.signum()).max(0.0) * self.speed.abs();
+        self.wake_pressure = (0.7 * target_water.breaking + compression * 0.32).clamp(0.0, 1.0);
     }
 
     pub fn draw(&self) -> DynDraw {
@@ -130,24 +138,33 @@ impl Watercraft {
     }
 }
 
-fn hull_clearance(world: &dyn WorldQuery, pos: Vec3, forward: Vec3, t: f32) -> Option<WaterSample> {
+fn hull_support(
+    world: &dyn WorldQuery,
+    pos: Vec3,
+    forward: Vec3,
+    t: f32,
+) -> Option<(WaterSample, f32)> {
     let right = Vec3::Y.cross(forward);
-    let surface = world.water_at(pos, t)?;
-    for offset in [
-        Vec3::ZERO,
-        forward * HALF_LENGTH,
-        -forward * HALF_LENGTH,
-        right * HALF_BEAM,
-        -right * HALF_BEAM,
-    ] {
-        let point = pos + offset;
+    let sample = |offset| {
+        let point: Vec3 = pos + offset;
         let water = world.water_at(point, t)?;
         let hull_base = point.with_y(water.height - DRAFT);
-        if world.ground_below(hull_base) > hull_base.y || world.blocked_span(hull_base, 0.28, 1.9) {
-            return None;
-        }
-    }
-    Some(surface)
+        let clear = world.ground_below(hull_base) <= hull_base.y
+            && !world.blocked_span(hull_base, 0.28, 1.9);
+        clear.then_some(water)
+    };
+    let mut centre = sample(Vec3::ZERO)?;
+    let bow = sample(forward * HALF_LENGTH)?;
+    let stern = sample(-forward * HALF_LENGTH)?;
+    let port = sample(-right * HALF_BEAM)?;
+    let starboard = sample(right * HALF_BEAM)?;
+    let pitch = (bow.height - stern.height) / (2.0 * HALF_LENGTH);
+    let roll = (starboard.height - port.height) / (2.0 * HALF_BEAM);
+    centre.height =
+        (2.0 * centre.height + bow.height + stern.height + port.height + starboard.height) / 6.0;
+    centre.normal = (Vec3::Y - forward * pitch - right * roll).normalize();
+    centre.breaking = centre.breaking.max(bow.breaking).max(stern.breaking);
+    Some((centre, pitch))
 }
 
 fn hull() -> Mesh {

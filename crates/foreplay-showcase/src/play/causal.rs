@@ -512,10 +512,10 @@ impl CausalFields {
     }
 
     /// Prop wash and the two spreading shoulders of a watercraft wake.
-    pub(super) fn watercraft_wake(&mut self, stern: Vec3, forward: Vec3, right: Vec3, speed: f32) {
+    pub(super) fn watercraft_wake(&mut self, stern: Vec3, forward: Vec3, right: Vec3, speed: f32, pressure: f32) {
         let thrust = (speed.abs() / 12.0).clamp(0.0, 1.0);
         let aft = -forward * speed.signum();
-        self.tyre_contact(stern, aft * (1.5 + thrust * 5.0), right, 0.0, 0.0, thrust, [0.0; 3]);
+        self.tyre_contact(stern, aft * (1.5 + thrust * 5.0), right, 0.0, 0.0, thrust * (1.0 + 0.6 * pressure), [0.0; 3]);
         for side in [-1.0, 1.0] {
             let outward = right * side;
             self.spawn(
