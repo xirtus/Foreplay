@@ -26,6 +26,8 @@ The ported code stays MIT. Keep `LICENSE-ULTRA-WATER`, `LICENSE-GELATIN` and
 | Upstream | Rust | Proof |
 | --- | --- | --- |
 | `src/engine/mipgen.js` | `gpu::mipgen` | used by the ocean test |
+| `src/scene/atmosphere.js` | `scene::atmosphere` | CPU transmittance/coefficients equal the JS (1e-9); LUTs feed the sky test |
+| `src/scene/sky.js` | `scene::sky` | sun dir/colour/uniforms equal the JS; `tests/sky.rs` bakes noon, golden hour and the banded tour sky (bit-identical to a live bake) |
 | `src/water/OceanSim.js` | `water::ocean_sim` | height std per cascade within 5% of the live demo (3.27/0.38/0.053 m vs 3.29/0.40/0.053 m) |
 
 ## Run

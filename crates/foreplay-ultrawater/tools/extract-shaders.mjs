@@ -20,3 +20,15 @@ const mip = await load('src/engine/mipgen.js');
 write('mip_pow2_f16.wgsl', 'src/engine/mipgen.js', mip.MIP_POW2_F16_WGSL);
 write('mip_pow2_u8.wgsl', 'src/engine/mipgen.js', mip.MIP_POW2_U8_WGSL);
 write('mip_npot_f16.wgsl', 'src/engine/mipgen.js', mip.MIP_NPOT_F16_WGSL);
+// ---- uw-sky begin
+const atmo = await load('src/scene/atmosphere.js');
+write('atmo_trans.wgsl', 'src/scene/atmosphere.js', atmo.ATMO_TRANS_WGSL);
+write('atmo_ms.wgsl', 'src/scene/atmosphere.js', atmo.ATMO_MS_WGSL);
+write('atmo_skyview.wgsl', 'src/scene/atmosphere.js', atmo.ATMO_SKYVIEW_WGSL);
+const sky = await load('src/scene/sky.js');
+write('sky_cloud_noise.wgsl', 'src/scene/sky.js', sky.CLOUD_NOISE_WGSL);
+write('sky_cube_bake.wgsl', 'src/scene/sky.js', sky.SKY_CUBE_BAKE_WGSL);
+write('sky_irr_bake.wgsl', 'src/scene/sky.js', sky.SKY_IRR_BAKE_WGSL);
+write('sky_pref_bake.wgsl', 'src/scene/sky.js', sky.SKY_PREF_BAKE_WGSL);
+write('sky_bg.wgsl', 'src/scene/sky.js', sky.SKY_BG_WGSL);
+// ---- uw-sky end

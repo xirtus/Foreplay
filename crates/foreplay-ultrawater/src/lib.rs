@@ -10,8 +10,11 @@
 //! Module map (JS -> Rust):
 //! - `src/engine/mipgen.js` -> [`gpu::mipgen`]
 //! - `src/water/OceanSim.js` -> [`water::ocean_sim`]
+//! - `src/scene/atmosphere.js` -> [`scene::atmosphere`]
+//! - `src/scene/sky.js` -> [`scene::sky`]
 
 #![allow(missing_debug_implementations)]
 
 pub mod gpu;
+pub mod scene;
 pub mod water;
