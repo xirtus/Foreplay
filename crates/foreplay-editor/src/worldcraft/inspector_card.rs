@@ -360,6 +360,11 @@ fn focus_camera_on_node(app: &mut ForeplayEditorApp, node: &IrNode) {
 // =========================================================================
 
 fn render_quick_tab(app: &mut ForeplayEditorApp, ui: &mut Ui, node_id: NodeId, node: &IrNode) {
+    if crate::tabs::rock_forge::is_rock(node) {
+        crate::tabs::rock_forge::show_inspector(app, ui, node);
+        return;
+    }
+
     // 1. Equipped Capability Chips
     let symbolic = app.worldcraft.symbolic;
     section_heading(ui, symbolic, icon("blocks"), "Capabilities");

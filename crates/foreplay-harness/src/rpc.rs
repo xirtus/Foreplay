@@ -127,6 +127,20 @@ impl HarnessRpcServer {
             "tools/list" => Self::handle_mcp_tools_list(session, params),
             "tools/call" => Self::handle_mcp_tools_call(session, params),
             "foreplay/observe" => Self::handle_observe(session),
+            "foreplay/road_list"
+            | "foreplay/road_create"
+            | "foreplay/road_update"
+            | "foreplay/road_remove"
+            | "foreplay/road_evolve"
+            | "foreplay/road_crossing_create"
+            | "foreplay/road_crossing_probe"
+            | "foreplay/road_cook" => crate::road_tools::dispatch(session, method, params),
+            "foreplay/terrain_preview" | "foreplay/terrain_commit" => {
+                crate::terrain_recipe_tools::dispatch(session, method, params)
+            }
+            "foreplay/rockforge_preview" | "foreplay/rockforge_commit" => {
+                crate::rockforge_tools::dispatch(session, method, params)
+            }
             "foreplay/insert_node" => Self::handle_insert_node(session, params),
             "foreplay/set_property" => Self::handle_set_property(session, params),
             "foreplay/remove_node" => Self::handle_remove_node(session, params),
@@ -1227,6 +1241,9 @@ impl HarnessRpcServer {
         let mut list = crate::hyper::mcp("tools/list", params, Some(&session.tree.active_scene))?;
         if let Some(arr) = list.get_mut("tools").and_then(Value::as_array_mut) {
             arr.extend(crate::poly_mcp::mandala_mcp_tool_schemas());
+            arr.extend(crate::road_tools::schemas());
+            arr.extend(crate::terrain_recipe_tools::schemas());
+            arr.extend(crate::rockforge_tools::schemas());
             if let Value::Array(godot_tools) = crate::godot_mcp_tools::godot_mcp_tool_schemas() {
                 arr.extend(godot_tools);
             }

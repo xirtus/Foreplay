@@ -1666,7 +1666,10 @@ fn node_pins_for_kind(kind: &VisualGraphNodeKind) -> Vec<VisualPinDescriptor> {
                 pin_desc("geo_out_0", Output, GeoDetail),
             ];
             match op {
-                SopOp::InputPort { .. } | SopOp::PrimitiveGen { .. } | SopOp::RockForgeSop { .. } => {}
+                SopOp::InputPort { .. }
+                | SopOp::PrimitiveGen { .. }
+                | SopOp::RockForgeSop { .. }
+                | SopOp::RockRecipeSop { .. } => {}
                 SopOp::Merge => {
                     for idx in 0..4 {
                         pins.push(pin_desc(format!("geo_in_{idx}"), Input, GeoDetail));
@@ -1767,6 +1770,7 @@ fn sop_op_label(op: &SopOp) -> &'static str {
         SopOp::ConvertVdb { .. } => "ConvertVdb",
         SopOp::VoronoiFracture { .. } => "VoronoiFracture",
         SopOp::RockForgeSop { .. } => "RockForgeSop",
+        SopOp::RockRecipeSop { .. } => "RockRecipeSop",
         SopOp::AttrWrangle { .. } => "AttrWrangle",
         SopOp::AttrTransfer { .. } => "AttrTransfer",
         SopOp::PolyReduceAttr { .. } => "PolyReduceAttr",

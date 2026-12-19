@@ -23,6 +23,7 @@ foreplay-gdext = { path = "../foreplay-gdext" }
 foreplay-script = { path = "../foreplay-script" }
 foreplay-export = { path = "../foreplay-export" }
 foreplay-player = { path = "../foreplay-player" }
+foreplay-terrain = { path = "../foreplay-terrain" }
 foreplay-threejs = { path = "../foreplay-threejs" }
 bevy_math = { workspace = true }
 serde = { workspace = true }

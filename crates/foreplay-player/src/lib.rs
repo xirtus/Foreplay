@@ -20,6 +20,8 @@ pub mod oxide_mst;
 pub mod persona_runtime;
 pub mod polyamour_runtime;
 pub mod runtime;
+pub mod road_neptune;
+pub mod rock_water;
 pub mod showcase;
 pub mod sim_bridge;
 pub mod unified_godot_runtime;

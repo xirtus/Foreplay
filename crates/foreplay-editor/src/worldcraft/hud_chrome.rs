@@ -401,6 +401,13 @@ fn render_mode_context_controls(app: &mut ForeplayEditorApp, ui: &mut Ui, viewpo
             {
                 spawn_spline_node(app);
             }
+            if Control::new(icon("route"), "Draw road", "Draw or edit a terrain road")
+                .accent(accent, app.road_tool.is_open())
+                .show(ui, symbolic)
+                .clicked()
+            {
+                super::road_tool::begin(app);
+            }
         }
         WorldcraftMode::MaterialsShaders => {
             for (idx, (name, hex, color)) in SURFACE_SWATCHES.iter().enumerate() {

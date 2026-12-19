@@ -2819,8 +2819,8 @@ impl RayPipeline {
         self.causal_matsynth.set_scene(scene);
     }
 
-    /// Attach a controlled Gaussian relief comparison for one tile in the scene. Standard
-    /// geometry still supplies visibility and macro depth while the opt-in relief supplies shading.
+    /// Attach Gaussian relief for one tile. Macro geometry supplies visibility and ray tracing.
+    /// The unified renderer publishes accepted 1:1 intersections to its resolved scene depth.
     pub fn set_causal_matsynth_gaussian_scene(
         &mut self,
         scene: CausalMatsynthScene,
@@ -2828,6 +2828,17 @@ impl RayPipeline {
         max_lobes: usize,
     ) -> bool {
         self.causal_matsynth.set_gaussian_scene(scene, tile_index, max_lobes)
+    }
+
+    /// Compare a rock's fitted Gaussian relief with its MatSynth source before using it.
+    pub fn set_rock_matsynth_relief_scene(
+        &mut self,
+        scene: CausalMatsynthScene,
+        tile_index: u32,
+        max_lobes: usize,
+        max_rms_error_m: f32,
+    ) -> Option<super::causal_matsynth::rock_material::RockReliefFit> {
+        self.causal_matsynth.set_rock_relief_scene(scene, tile_index, max_lobes, max_rms_error_m)
     }
 
     /// Convenience helper to attach Causal Matsynth tiles, cells, and deformation deltas.
@@ -2924,7 +2935,7 @@ impl RayPipeline {
 
     /// Read accepted Gaussian intersections from the last frame in trace-resolution order.
     /// Each pixel is `[coarse_ray_distance_m, corrected_ray_distance_m, local_height_m, hit]`.
-    /// The comparison is diagnostic, leaving the shared macro-geometry depth intact.
+    /// The unified renderer also uses these intersections to resolve its shared scene depth.
     pub fn readback_causal_gaussian_depths(
         &mut self,
         device: &wgpu::Device,
@@ -2955,6 +2966,14 @@ impl RayPipeline {
         drop(range);
         readback.unmap();
         Ok(out)
+    }
+
+    pub(crate) fn causal_gaussian_depth_samples(
+        &self,
+        dimensions: [u32; 2],
+    ) -> Option<&wgpu::Buffer> {
+        (dimensions == self.causal_matsynth.gaussian_debug_dimensions())
+            .then(|| self.pool.buffer("cm_gaussian_depth"))
     }
 
     /// Cumulative GPU texture/buffer/bind-group metrics across `RayPipeline` & `ForeplaySR`.

@@ -43,6 +43,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::mem::size_of;
@@ -85,11 +86,12 @@ use foreplay_flora::splat::RelightableFloraSplat48;
 use foreplay_gameplay::surface::{
     ContactKind, ContactPatch, SurfaceResponse, apply_contact_to_world_field_with_palette,
 };
-use foreplay_ir::{IrNode, IrScene, IrValue};
+use foreplay_ir::{EditorCommand, IrNode, IrScene, IrValue, NodeId};
 use foreplay_net::causal_delta_sync::{
     CausalClientReplicator, CausalNetReplicator, CausalReceiveOutcome, CausalSyncConfig,
-    DEFAULT_MAX_BYTES_PER_SEC, ReplicationCameraView,
+    DEFAULT_MAX_BYTES_PER_SEC,
 };
+use foreplay_net::iris_quantized::ReplicationCameraView;
 use foreplay_physics::avbd::{
     AvbdConfig, AvbdDistanceConstraint, AvbdNode, AvbdRigidAttachConstraint, AvbdRigidBody,
     AvbdStiffness, AvbdWorld,
@@ -97,10 +99,11 @@ use foreplay_physics::avbd::{
 use foreplay_physics::bspline_cloth::BSplineClothPatch;
 use foreplay_physics::neural_deform::{TinyNedoDeformSolver, TinyNedoV3Weights};
 use foreplay_polyamour::geo_detail::{
-    AttrColumn, AttrDomain, AttrInterpRule, AttrPage, AttrType, GeoDetail, PAGE_SIZE, PagedColumn,
+    AttrColumn, AttrDomain, AttrInterpRule, AttrType, GeoDetail, PAGE_SIZE, PagedColumn,
 };
-use foreplay_polyamour::mesh::{HalfEdgeMesh, primitive_cube};
+use foreplay_polyamour::mesh::HalfEdgeMesh;
 use foreplay_polyamour::ops::{BooleanOp, boolean_csg};
+use foreplay_polyamour::primitives::primitive_cube;
 use foreplay_polyamour::sop_dag::{
     FhdaAsset, MerkleHash, SopCache, SopDag, SopError, SopOp, SopPrimitiveKind,
 };
@@ -113,14 +116,13 @@ use foreplay_render::bobbin_jit::{
     BOBBIN_FUTAMURA_TEMPLATE_WGSL, BobbinLiveSpecializer, BobbinMaterialKernelKind,
     FutamuraSpecializationKey, FutamuraTierFlags, ShaderSpecializationKey,
 };
-use foreplay_render::sexos_gpu::ForeplaySatinStage;
 use foreplay_render::continuum::{
     ContinuumWorld, ML_VOLUME_UPRES_WGSL, ML_VOLUME_UPRES_WORKGROUP_BUDGET_BYTES,
     ML_VOLUME_UPRES_WORKGROUP_BYTES, MlVolumeUpresConfig, MlVolumeUpresGpu, MlVolumeUpresWeights,
     NPS_SURFACE_FIELD_WGSL, VPFM_ADVECT_WGSL, VpfmAdvectUniforms, VpfmParticle96,
     ml_volume_upres_cpu, step_vpfm_particles_cpu,
 };
-use foreplay_render::fluid_flip_gpu::ViscosityPreset;
+use foreplay_render::fluid_houdini_upgrade::ViscosityPreset;
 use foreplay_render::gaussian_causal_splats::{
     CAUSAL_GAUSSIAN_SPLATS_WGSL, CausalMaterialKind, RelightableCausalSplat48,
     RelightableCausalSplatPipeline, SPLATS_LSD_RADIX_WGSL, SPLATS_RELIGHT_WGSL,
@@ -130,13 +132,13 @@ use foreplay_render::gaussian_causal_splats::{
 };
 use foreplay_render::gen2_moonshots::{ChronosEmitter64, VortonFluidField, VortonRing64};
 use foreplay_render::nanite_vsm_sparse_sdf::{
-    GpuSdfLeafBrick8 as RenderSdfLeafBrick8, GpuSparseSdfTree as RenderSparseSdfTree,
-    NANITE_SPARSE_SDF_WGSL, SparseSdfCarveKind, GpuSparseSdfCarveUniforms, carve_sparse_sdf_cpu,
-    quantize_sdf_snorm8,
+    GpuSparseSdfCarveUniforms, GpuSparseSdfTree as RenderSparseSdfTree, NANITE_SPARSE_SDF_WGSL,
+    SparseSdfCarveKind, carve_sparse_sdf_cpu, quantize_sdf_snorm8,
 };
 use foreplay_render::ntc::{
     FNTC_V2_HYBRID_DECODE_WGSL, TT_BTF_6D_RESOLVE_WGSL, TT_BTF_MAX_BYTES, TensorTrainBtf6D,
 };
+use foreplay_render::sexos_gpu::ForeplaySatinStage;
 use foreplay_render::tessera::{
     DGF128_VISBUF_DECODE_WGSL, DgfBlock128, DgfBlockPool, DielectricMedium, NestedDielectricStack,
     TESSERA_NESTED_DIELECTRIC_RESOLVE_WGSL,
@@ -166,8 +168,12 @@ fn validate_wgsl_naga_caps(
     wgsl: &str,
     caps: Capabilities,
 ) -> Result<Vec<String>, String> {
-    let module = naga_wgsl::parse_str(wgsl)
-        .map_err(|e| format!("Naga parse failed for '{label}':\n{}", e.emit_to_string(wgsl)))?;
+    let module = naga_wgsl::parse_str(wgsl).map_err(|e| {
+        format!(
+            "Naga parse failed for '{label}':\n{}",
+            e.emit_to_string(wgsl)
+        )
+    })?;
     Validator::new(ValidationFlags::all(), caps)
         .validate(&module)
         .map_err(|e| {
@@ -297,6 +303,15 @@ fn strip_comments_and_strings(src: &str) -> String {
     out
 }
 
+fn contains_identifier_prefix(source: &str, prefix: &str) -> bool {
+    source.match_indices(prefix).any(|(index, _)| {
+        source[..index]
+            .chars()
+            .next_back()
+            .is_none_or(|ch| ch.is_ascii() && !ch.is_ascii_alphanumeric() && ch != '_')
+    })
+}
+
 /// Truncates `src` before the first `#[cfg(test)]` module so production code is audited
 /// independently of unit test helpers (e.g. test-only `std::os::unix::fs::symlink`).
 fn production_slice(src: &str) -> &str {
@@ -325,7 +340,10 @@ fn parse_crate_manifest(cargo_toml: &Path) -> Result<CrateManifestInfo, String> 
             continue;
         }
         if line.starts_with('[') && line.ends_with(']') {
-            section = line.trim_matches(|c| c == '[' || c == ']').trim().to_string();
+            section = line
+                .trim_matches(|c| c == '[' || c == ']')
+                .trim()
+                .to_string();
             continue;
         }
         if let Some((k_raw, v_raw)) = line.split_once('=') {
@@ -488,7 +506,10 @@ pub fn audit_megawave_license_stub_and_syscall_hygiene() -> Result<usize, String
 
     let mut all_scan_paths: Vec<PathBuf> = megawave_files.iter().map(|p| root.join(p)).collect();
     collect_rust_files(&root.join("crates/foreplay-flora/src"), &mut all_scan_paths)?;
-    collect_rust_files(&root.join("crates/foreplay-gameplay/src"), &mut all_scan_paths)?;
+    collect_rust_files(
+        &root.join("crates/foreplay-gameplay/src"),
+        &mut all_scan_paths,
+    )?;
 
     let forbidden_stubs = ["todo!(", "unimplemented!("];
     let forbidden_syscalls = ["libc::", "nix::", "syscall(", "std::os::unix::"];
@@ -508,7 +529,7 @@ pub fn audit_megawave_license_stub_and_syscall_hygiene() -> Result<usize, String
             }
         }
         for pat in forbidden_syscalls {
-            if cleaned.contains(pat) {
+            if contains_identifier_prefix(&cleaned, pat) {
                 return Err(format!(
                     "unauthorized POSIX/libc call `{pat}` outside foreplay-platform in {}",
                     path.display()
@@ -535,7 +556,7 @@ pub fn audit_megawave_license_stub_and_syscall_hygiene() -> Result<usize, String
             let prod = production_slice(&raw);
             let cleaned = strip_comments_and_strings(prod);
             for pat in ["libc::", "nix::"] {
-                if cleaned.contains(pat) {
+                if contains_identifier_prefix(&cleaned, pat) {
                     return Err(format!(
                         "unauthorized `{pat}` outside foreplay-platform in {}",
                         f.display()
@@ -578,7 +599,7 @@ fn check_geodetail_and_sop_dag_case(
 ) -> Result<(), String> {
     // 1. GeoDetail CoW constant-page collapse (`PAGE_SIZE = 1024`) + AttrInterpRule coverage.
     let n_pts = num_points.max(PAGE_SIZE + 64);
-    let mut col = PagedColumn::new(n_pts, 42.0_f32);
+    let col = PagedColumn::new(n_pts, 42.0_f32);
     if col.page_count() != n_pts.div_ceil(PAGE_SIZE) {
         return Err("PagedColumn page_count mismatch".into());
     }
@@ -624,7 +645,13 @@ fn check_geodetail_and_sop_dag_case(
     let p0 = geo.add_point(Vec3::new(offset[0], offset[1], offset[2]));
     let p1 = geo.add_point(Vec3::new(offset[0] + 1.0, offset[1], offset[2]));
     let p2 = geo.add_point(Vec3::new(offset[0], offset[1] + 1.0, offset[2]));
-    let _prim = geo.add_polygon(&[p0, p1, p2], &[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]], None, 0, true);
+    let _prim = geo.add_polygon(
+        &[p0, p1, p2],
+        &[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
+        None,
+        0,
+        true,
+    );
     if geo.point_count != 3 || geo.prim_count != 1 {
         return Err("GeoDetail point/prim counts incorrect".into());
     }
@@ -748,15 +775,17 @@ pub fn verify_megawave_geodetail_sop_csg_suite() -> VerificationReceipt {
         [-1.2_f32..1.2, -1.2_f32..1.2, -1.2_f32..1.2],
         0_u8..3,
     );
-    let mut cases_executed = 0usize;
+    let cases_executed = Cell::new(0);
     let res = runner.run(&strat, |(pts, off, shift, op)| {
-        cases_executed += 1;
-        check_geodetail_and_sop_dag_case(pts, off, shift, op)
-            .map_err(|e| TestCaseError::fail(e))
+        cases_executed.set(cases_executed.get() + 1);
+        check_geodetail_and_sop_dag_case(pts, off, shift, op).map_err(TestCaseError::fail)
     });
+    if let Err(error) = &res {
+        eprintln!("Megawave GeoDetail/SOP/CSG property failed: {error}");
+    }
     VerificationReceipt {
         suite_name: "megawave_geodetail_sop_dag_csg_manifold".into(),
-        cases_executed,
+        cases_executed: cases_executed.get(),
         invariants_held: res.is_ok(),
     }
 }
@@ -774,8 +803,18 @@ fn check_wrangle_vm_case(
     bias: f32,
 ) -> Result<(), String> {
     let mut geo_opt = GeoDetail::new();
-    geo_opt.ensure_attr(AttrDomain::Point, "moisture", AttrType::F32, AttrInterpRule::Lerp);
-    geo_opt.ensure_attr(AttrDomain::Point, "N", AttrType::Vec3, AttrInterpRule::RecomputeNormal);
+    geo_opt.ensure_attr(
+        AttrDomain::Point,
+        "moisture",
+        AttrType::F32,
+        AttrInterpRule::Lerp,
+    );
+    geo_opt.ensure_attr(
+        AttrDomain::Point,
+        "N",
+        AttrType::Vec3,
+        AttrInterpRule::RecomputeNormal,
+    );
     let pt = geo_opt.add_point(Vec3::new(px, py, pz));
     if let Some(AttrColumn::F32(c)) = geo_opt.point_attrs.get_mut("moisture") {
         c.set(pt as usize, moisture);
@@ -787,14 +826,14 @@ fn check_wrangle_vm_case(
 
     // Equivalent expressions with algebraic & trig identities (`sin^2 + cos^2 = 1`, `x * 1 + 0 = x`)
     let src_opt = r#"
-        float gain = chf("k");
-        float offset = chf("bias");
+        float gain = $k;
+        float offset = $bias;
         float unit_trig = sin(@P.x) * sin(@P.x) + cos(@P.x) * cos(@P.x);
         @P.y = (@P.y * 1.0 + 0.0) * unit_trig + gain * (@moisture + 0.5) + offset * 0.25 + @N.y * 0.5;
     "#;
     let src_raw = r#"
-        float gain = chf("k");
-        float offset = chf("bias");
+        float gain = $k;
+        float offset = $bias;
         @P.y = @P.y + gain * (@moisture + 0.5) + offset * 0.25 + @N.y * 0.5;
     "#;
 
@@ -836,8 +875,8 @@ fn check_wrangle_vm_case(
 
     // Reverse-mode VJP gradients must match central finite differences.
     let src_diff = r#"
-        float gain = chf("k");
-        float offset = chf("bias");
+        float gain = $k;
+        float offset = $bias;
         @P.y = @P.y + gain * gain * (@moisture + 1.0) + sin(offset) * 0.5 + @P.x * gain;
     "#;
     let diff_compiled = CompiledWrangle::compile(src_diff, AttrDomain::Point)
@@ -887,14 +926,14 @@ pub fn verify_megawave_wrangle_egraph_naga_autodiff_suite() -> VerificationRecei
         -2.5_f32..2.5,
         -2.0_f32..2.0,
     );
-    let mut cases_executed = 0usize;
+    let cases_executed = Cell::new(0);
     let res = runner.run(&strat, |(px, py, pz, moist, k, bias)| {
-        cases_executed += 1;
+        cases_executed.set(cases_executed.get() + 1);
         check_wrangle_vm_case(px, py, pz, moist, k, bias).map_err(TestCaseError::fail)
     });
     VerificationReceipt {
         suite_name: "megawave_wrangle_egraph_naga_autodiff".into(),
-        cases_executed,
+        cases_executed: cases_executed.get(),
         invariants_held: res.is_ok(),
     }
 }
@@ -956,12 +995,16 @@ fn check_sparse_sdf_and_rock_forge_case(seed: u64, carve_r: f32, slope: f32) -> 
     let _ = tree.carve_sphere_in_brick(first_brick, Vec3::ZERO, carve_r);
     let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
     if elapsed_ms > 25.0 {
-        return Err(format!("single-brick CSG carve too slow: {elapsed_ms:.3} ms"));
+        return Err(format!(
+            "single-brick CSG carve too slow: {elapsed_ms:.3} ms"
+        ));
     }
 
     // Also test render-side RenderSparseSdfTree + carve_sparse_sdf_cpu + both WGSL shaders with Naga.
     let mut r_tree = RenderSparseSdfTree::new([-2.0, -2.0, -2.0], [2, 2, 2], 0.25, 0.75);
-    let b_idx = r_tree.allocate_brick([0, 0, 0], -64).map_err(|e| format!("{e}"))?;
+    let b_idx = r_tree
+        .allocate_brick(0, 0, 0, -0.25)
+        .ok_or("failed to allocate render SDF brick")?;
     let brick = &mut r_tree.leaf_bricks[b_idx as usize];
     for z in 0..8 {
         for y in 0..8 {
@@ -970,16 +1013,12 @@ fn check_sparse_sdf_and_rock_forge_case(seed: u64, carve_r: f32, slope: f32) -> 
             }
         }
     }
-    let uniforms = GpuSparseSdfCarveUniforms {
-        center_and_radius: [-1.0, -1.0, -1.0, carve_r],
-        box_half_extents_and_band: [0.5, 0.5, 0.5, 0.75],
-        carve_params: [
-            r_tree.leaf_bricks.len() as u32,
-            SparseSdfCarveKind::SubtractSphere as u32,
-            0,
-            0,
-        ],
-    };
+    let uniforms = GpuSparseSdfCarveUniforms::sphere(
+        &r_tree,
+        SparseSdfCarveKind::SubtractSphere,
+        [-1.0, -1.0, -1.0],
+        carve_r,
+    );
     let stats = carve_sparse_sdf_cpu(&mut r_tree, &uniforms);
     if stats.bricks_tested == 0 {
         return Err("carve_sparse_sdf_cpu tested 0 bricks".into());
@@ -997,7 +1036,8 @@ fn check_sparse_sdf_and_rock_forge_case(seed: u64, carve_r: f32, slope: f32) -> 
 
     // RockForge strata & hierarchical cascade (Boulder -> Talus -> Scree -> RiverPebble + HeightDelta).
     let cfg = RockForgeConfig::preset(RockArchetype::LayeredSandstone, 1.5, 1.2, seed);
-    let forged = RockForgeGenerator::build(&cfg).map_err(|e| format!("RockForge build failed: {e}"))?;
+    let forged =
+        RockForgeGenerator::build(&cfg).map_err(|e| format!("RockForge build failed: {e}"))?;
     let pieces = RockForgeGenerator::fracture_voronoi_pieces(&cfg)
         .map_err(|e| format!("RockForge fracture failed: {e}"))?;
     if forged.vertices.is_empty() || pieces.is_empty() {
@@ -1038,7 +1078,10 @@ fn check_sparse_sdf_and_rock_forge_case(seed: u64, carve_r: f32, slope: f32) -> 
         }
     });
 
-    let has_boulder = cascade.rocks.iter().any(|r| r.tier == RockCascadeTier::Boulder);
+    let has_boulder = cascade
+        .rocks
+        .iter()
+        .any(|r| r.tier == RockCascadeTier::Boulder);
     let has_pebble = cascade
         .rocks
         .iter()
@@ -1064,7 +1107,14 @@ fn check_sparse_sdf_and_rock_forge_case(seed: u64, carve_r: f32, slope: f32) -> 
         }
     }
     let mut heights = vec![5.0_f32; 32 * 32];
-    apply_height_deltas_to_grid(&mut heights, 32, 32, [-16.0, -16.0], 1.0, &cascade.height_deltas);
+    apply_height_deltas_to_grid(
+        &mut heights,
+        32,
+        32,
+        [-16.0, -16.0],
+        1.0,
+        &cascade.height_deltas,
+    );
     if !heights.iter().all(|h| h.is_finite()) {
         return Err("apply_height_deltas_to_grid produced non-finite terrain height".into());
     }
@@ -1074,13 +1124,13 @@ fn check_sparse_sdf_and_rock_forge_case(seed: u64, carve_r: f32, slope: f32) -> 
 
 pub fn verify_megawave_sparse_sdf_and_rock_forge_suite() -> VerificationReceipt {
     let mut invariants_held = true;
-    let mut cases_executed = 0usize;
+    let cases_executed = Cell::new(0);
 
     for (label, wgsl) in [
         ("HDDA_RAYMARCH_WGSL", HDDA_RAYMARCH_WGSL),
         ("NANITE_SPARSE_SDF_WGSL", NANITE_SPARSE_SDF_WGSL),
     ] {
-        cases_executed += 1;
+        cases_executed.set(cases_executed.get() + 1);
         if let Err(e) = validate_wgsl_naga(label, wgsl) {
             eprintln!("Megawave Suite 4 WGSL failure: {e}");
             invariants_held = false;
@@ -1090,16 +1140,17 @@ pub fn verify_megawave_sparse_sdf_and_rock_forge_suite() -> VerificationReceipt 
     let mut runner = TestRunner::new(ProptestConfig::with_cases(16));
     let strat = (1_u64..10_000, 0.2_f32..1.5, 0.45_f32..1.1);
     let res = runner.run(&strat, |(seed, carve_r, slope)| {
-        cases_executed += 1;
+        cases_executed.set(cases_executed.get() + 1);
         check_sparse_sdf_and_rock_forge_case(seed, carve_r, slope).map_err(TestCaseError::fail)
     });
-    if res.is_err() {
+    if let Err(error) = res {
+        eprintln!("Megawave Suite 4 RockForge/SDF property failed: {error}");
         invariants_held = false;
     }
 
     VerificationReceipt {
         suite_name: "megawave_sparse_sdf_576b_and_rock_forge".into(),
-        cases_executed,
+        cases_executed: cases_executed.get(),
         invariants_held,
     }
 }
@@ -1109,7 +1160,7 @@ pub fn verify_megawave_sparse_sdf_and_rock_forge_suite() -> VerificationReceipt 
 // ============================================================================
 
 pub fn verify_megawave_terrain3d_polycop_wavelet_suite() -> VerificationReceipt {
-    let mut cases_executed = 0usize;
+    let cases_executed = Cell::new(0);
     let mut invariants_held = true;
 
     // 1. PackedTerrainControl32 bitfield bijection (5|5|8|4|3|3|1|1|1|1 = 32 bits).
@@ -1128,8 +1179,19 @@ pub fn verify_megawave_terrain3d_polycop_wavelet_suite() -> VerificationReceipt 
     );
     let res = runner.run(
         &strat,
-        |(base_id, overlay_id, blend, uv_rot, uv_scale, slope_or_wet, hole, nav, auto_shader, reserved)| {
-            cases_executed += 1;
+        |(
+            base_id,
+            overlay_id,
+            blend,
+            uv_rot,
+            uv_scale,
+            slope_or_wet,
+            hole,
+            nav,
+            auto_shader,
+            reserved,
+        )| {
+            cases_executed.set(cases_executed.get() + 1);
             let unpacked = UnpackedTerrainControl {
                 base_id,
                 overlay_id,
@@ -1163,37 +1225,34 @@ pub fn verify_megawave_terrain3d_polycop_wavelet_suite() -> VerificationReceipt 
     }
 
     // 2. SparseRegionGrid cave hole sync with RenderSparseSdfTree.
-    cases_executed += 1;
+    cases_executed.set(cases_executed.get() + 1);
     match SparseRegionGrid::new(16, 1.0) {
         Ok(mut grid) => {
-            let hf = HeightField::constant(16, 16, [0.0, 0.0], 1.0, 2.0);
+            let hf = HeightField::from_data(16, 16, Vec2::ZERO, 1.0, vec![2.0; 16 * 16])
+                .expect("valid fixed terrain fixture");
             if let Err(e) = grid.insert_region_from_heightfield([0, 0], &hf, None) {
                 eprintln!("Megawave Suite 5 insert_region failed: {e}");
                 invariants_held = false;
             } else {
                 let mut sdf = RenderSparseSdfTree::new([0.0, 0.0, 0.0], [2, 2, 2], 1.0, 3.0);
-                if let Ok(b) = sdf.allocate_brick([0, 0, 0], -64) {
-                    let brick = &mut sdf.leaf_bricks[b as usize];
-                    // Carve a cave portal around (4, 2, 4) with positive SDF air (> 0.1m)
-                    for z in 3..=5 {
-                        for x in 3..=5 {
-                            brick.set_voxel_i8(x, 2, z, quantize_sdf_snorm8(1.5, 3.0));
-                        }
-                    }
-                    let carved = grid.carve_cave_portal_from_sdf_tree(&sdf, 0.1);
-                    if carved == 0 {
-                        eprintln!("Megawave Suite 5 carve_cave_portal_from_sdf_tree carved 0 texels");
-                        invariants_held = false;
-                    }
-                    if grid.sample_height_with_holes(Vec2::new(4.0, 4.0)).is_some() {
-                        eprintln!("Megawave Suite 5 expected None at cave portal hole");
-                        invariants_held = false;
-                    }
-                    if grid.sample_height_with_holes(Vec2::new(12.0, 12.0)).is_none() {
-                        eprintln!("Megawave Suite 5 expected valid height outside cave portal");
-                        invariants_held = false;
-                    }
-                } else {
+                let portal = Vec3::new(4.0, 2.0, 4.0);
+                // Bake the opening and its surrounding solid so the control sample exercises
+                // intact rock in a neighboring tile.
+                sdf.populate_from_analytical_sdf(|p| 1.5 - p.distance(portal));
+                let carved = grid.carve_cave_portal_from_sdf_tree(&sdf, 0.1);
+                if carved == 0 {
+                    eprintln!("Megawave Suite 5 carve_cave_portal_from_sdf_tree carved 0 texels");
+                    invariants_held = false;
+                }
+                if grid.sample_height_with_holes(Vec2::new(4.0, 4.0)).is_some() {
+                    eprintln!("Megawave Suite 5 expected None at cave portal hole");
+                    invariants_held = false;
+                }
+                if grid
+                    .sample_height_with_holes(Vec2::new(12.0, 12.0))
+                    .is_none()
+                {
+                    eprintln!("Megawave Suite 5 expected valid height outside cave portal");
                     invariants_held = false;
                 }
             }
@@ -1205,7 +1264,7 @@ pub fn verify_megawave_terrain3d_polycop_wavelet_suite() -> VerificationReceipt 
     }
 
     // 3. PolyCopGpu offline Naga validation + Terrain/Wavelet WGSL Naga validation + < 64 KiB weights.
-    cases_executed += 1;
+    cases_executed.set(cases_executed.get() + 1);
     if let Err(e) = PolyCopGpu::new_offline(32, 32) {
         eprintln!("Megawave Suite 5 PolyCopGpu::new_offline Naga validation failed: {e}");
         invariants_held = false;
@@ -1215,14 +1274,14 @@ pub fn verify_megawave_terrain3d_polycop_wavelet_suite() -> VerificationReceipt 
         ("TERRAIN_CLIPMAP_PBR_WGSL", TERRAIN_CLIPMAP_PBR_WGSL),
         ("MICRO_RELIEF_UPSAMPLE_WGSL", MICRO_RELIEF_UPSAMPLE_WGSL),
     ] {
-        cases_executed += 1;
+        cases_executed.set(cases_executed.get() + 1);
         if let Err(e) = validate_wgsl_naga(label, wgsl) {
             eprintln!("Megawave Suite 5 WGSL failure: {e}");
             invariants_held = false;
         }
     }
 
-    cases_executed += 1;
+    cases_executed.set(cases_executed.get() + 1);
     let upscaler = MicroReliefWaveletUpscaler::new(42);
     let weight_bytes = upscaler.weights.len() * size_of::<f32>();
     if weight_bytes >= 65_536 || upscaler.weights.is_empty() {
@@ -1240,7 +1299,7 @@ pub fn verify_megawave_terrain3d_polycop_wavelet_suite() -> VerificationReceipt 
 
     VerificationReceipt {
         suite_name: "megawave_terrain3d_polycop_wavelet".into(),
-        cases_executed,
+        cases_executed: cases_executed.get(),
         invariants_held,
     }
 }
@@ -1275,11 +1334,11 @@ fn build_dense_grid_mesh(nx: u32, nz: u32, step_m: f32) -> (Vec<[f32; 3]>, Vec<[
 }
 
 pub fn verify_megawave_tessera_fntcv2_ttbtf_bobbin_suite() -> VerificationReceipt {
-    let mut cases_executed = 0usize;
+    let cases_executed = Cell::new(0);
     let mut invariants_held = true;
 
     // 1. DgfBlock128 exact 128 B size, <= 3.5 B/tri, decode round-trip, NestedDielectricStack, & Naga WGSL.
-    cases_executed += 1;
+    cases_executed.set(cases_executed.get() + 1);
     if size_of::<DgfBlock128>() != 128 {
         eprintln!("DgfBlock128 size != 128 B: {}", size_of::<DgfBlock128>());
         invariants_held = false;
@@ -1312,30 +1371,33 @@ pub fn verify_megawave_tessera_fntcv2_ttbtf_bobbin_suite() -> VerificationReceip
     }
 
     // NestedDielectricStack IOR boundary check.
-    cases_executed += 1;
+    cases_executed.set(cases_executed.get() + 1);
     let mut stack = NestedDielectricStack::new();
-    let glass = DielectricMedium::new(1, 1.52, [0.02; 3], 1);
-    let water = DielectricMedium::new(2, 1.333, [0.05; 3], 2);
+    let glass = DielectricMedium {
+        absorption_rgb: [0.02; 3],
+        ..DielectricMedium::glass(1, 1)
+    };
+    let water = DielectricMedium {
+        absorption_rgb: [0.05; 3],
+        ..DielectricMedium::water(2, 2)
+    };
     let res_enter = stack.step_boundary(glass, true, 0.8, 0.1);
     let res_inner = stack.step_boundary(water, true, 0.7, 0.1);
-    if !res_enter.fresnel.is_finite()
-        || !res_inner.fresnel.is_finite()
-        || res_enter.eta_t <= 1.0
-    {
+    if !res_enter.fresnel.is_finite() || !res_inner.fresnel.is_finite() || res_enter.eta_t <= 1.0 {
         eprintln!("NestedDielectricStack produced invalid boundary result");
         invariants_held = false;
     }
 
     // 2. .fntc-v2 (SSIM >= 0.985, >= 15x compression vs BC7 PBR13) + round-trip.
-    cases_executed += 1;
+    cases_executed.set(cases_executed.get() + 1);
     let (w, h) = (128_u32, 128_u32);
     let mut rgba8 = Vec::with_capacity((w * h * 4) as usize);
     for y in 0..h {
         for x in 0..w {
             let u = x as f32 / w as f32;
             let v = y as f32 / h as f32;
-            let wave = (u * std::f32::consts::TAU * 2.0).sin()
-                * (v * std::f32::consts::TAU * 2.0).cos();
+            let wave =
+                (u * std::f32::consts::TAU * 2.0).sin() * (v * std::f32::consts::TAU * 2.0).cos();
             let r = ((0.55 + 0.25 * wave) * 255.0).clamp(0.0, 255.0) as u8;
             let g = ((0.45 + 0.20 * (u - 0.5)) * 255.0).clamp(0.0, 255.0) as u8;
             let b = ((0.35 + 0.20 * (v - 0.5)) * 255.0).clamp(0.0, 255.0) as u8;
@@ -1364,13 +1426,10 @@ pub fn verify_megawave_tessera_fntcv2_ttbtf_bobbin_suite() -> VerificationReceip
     }
 
     // 3. TensorTrainBtf6D < 120 KiB + finite evaluation.
-    cases_executed += 1;
+    cases_executed.set(cases_executed.get() + 1);
     let btf = TensorTrainBtf6D::procedural_woven_fabric_preset(8);
     if btf.vram_bytes() >= TT_BTF_MAX_BYTES {
-        eprintln!(
-            "TensorTrainBtf6D exceeded 120 KiB: {} B",
-            btf.vram_bytes()
-        );
+        eprintln!("TensorTrainBtf6D exceeded 120 KiB: {} B", btf.vram_bytes());
         invariants_held = false;
     }
     let rgb = btf.evaluate_cpu(0.37, 0.61, [0.1, -0.2], [0.0, 0.1]);
@@ -1381,11 +1440,8 @@ pub fn verify_megawave_tessera_fntcv2_ttbtf_bobbin_suite() -> VerificationReceip
 
     // 4. Bobbin M-028 Futamura Partial Eval across all 5 kernel kinds + Naga WGSL validation.
     let mut specializer = BobbinLiveSpecializer::new();
-    let base_key = ShaderSpecializationKey::for_rays_house(
-        ForeplaySatinStage::ClusteredForwardPlus,
-        8,
-        0x1F,
-    );
+    let base_key =
+        ShaderSpecializationKey::for_rays_house(ForeplaySatinStage::ClusteredForwardPlus, 8, 0x1F);
     let kinds = [
         BobbinMaterialKernelKind::Kan,
         BobbinMaterialKernelKind::FntcV2,
@@ -1394,7 +1450,7 @@ pub fn verify_megawave_tessera_fntcv2_ttbtf_bobbin_suite() -> VerificationReceip
         BobbinMaterialKernelKind::RestirLight,
     ];
     for kind in kinds {
-        cases_executed += 1;
+        cases_executed.set(cases_executed.get() + 1);
         let fkey = FutamuraSpecializationKey {
             base: base_key,
             material_kind: kind,
@@ -1410,7 +1466,8 @@ pub fn verify_megawave_tessera_fntcv2_ttbtf_bobbin_suite() -> VerificationReceip
                 use_tbdr_tile: true,
             },
         };
-        let (micro, hit1) = specializer.specialize_futamura_or_get(fkey, BOBBIN_FUTAMURA_TEMPLATE_WGSL);
+        let (micro, hit1) =
+            specializer.specialize_futamura_or_get(fkey, BOBBIN_FUTAMURA_TEMPLATE_WGSL);
         let wgsl = micro.specialized_wgsl.clone();
         let dead = micro.dead_branches_eliminated;
         let (_, hit2) = specializer.specialize_futamura_or_get(fkey, BOBBIN_FUTAMURA_TEMPLATE_WGSL);
@@ -1434,8 +1491,16 @@ pub fn verify_megawave_tessera_fntcv2_ttbtf_bobbin_suite() -> VerificationReceip
         ("FNTC_V2_HYBRID_DECODE_WGSL", FNTC_V2_HYBRID_DECODE_WGSL),
         ("TT_BTF_6D_RESOLVE_WGSL", TT_BTF_6D_RESOLVE_WGSL),
     ] {
-        cases_executed += 1;
-        if let Err(e) = validate_wgsl_naga(label, wgsl) {
+        cases_executed.set(cases_executed.get() + 1);
+        let capabilities = if matches!(
+            label,
+            "FNTC_V2_HYBRID_DECODE_WGSL" | "TT_BTF_6D_RESOLVE_WGSL"
+        ) {
+            Capabilities::SHADER_FLOAT16_IN_FLOAT32
+        } else {
+            Capabilities::empty()
+        };
+        if let Err(e) = validate_wgsl_naga_caps(label, wgsl, capabilities) {
             eprintln!("Megawave Suite 6 WGSL failure: {e}");
             invariants_held = false;
         }
@@ -1443,7 +1508,7 @@ pub fn verify_megawave_tessera_fntcv2_ttbtf_bobbin_suite() -> VerificationReceip
 
     VerificationReceipt {
         suite_name: "megawave_tessera_fntcv2_ttbtf_bobbin".into(),
-        cases_executed,
+        cases_executed: cases_executed.get(),
         invariants_held,
     }
 }
@@ -1535,7 +1600,7 @@ fn check_avbd_stiffness_and_coulomb_case(
 }
 
 pub fn verify_megawave_continuum_suite() -> VerificationReceipt {
-    let mut cases_executed = 0usize;
+    let cases_executed = Cell::new(0);
     let mut invariants_held = true;
 
     // 1. AVBD 10,000:1 stiffness & Coulomb friction proptest.
@@ -1543,7 +1608,7 @@ pub fn verify_megawave_continuum_suite() -> VerificationReceipt {
     let avbd_res = runner.run(
         &(80.0_f32..250.0, 0.7_f32..1.1, 14.0_f32..24.0),
         |(soft_k, mu, tilt)| {
-            cases_executed += 1;
+            cases_executed.set(cases_executed.get() + 1);
             check_avbd_stiffness_and_coulomb_case(soft_k, mu, tilt).map_err(TestCaseError::fail)
         },
     );
@@ -1567,7 +1632,7 @@ pub fn verify_megawave_continuum_suite() -> VerificationReceipt {
     deformed.control_points[18] += Vec3::new(-0.03, 0.08, 0.06);
 
     let cloth_res = cloth_runner.run(&(0.02_f32..0.98, 0.02_f32..0.98), |(u, v)| {
-        cases_executed += 1;
+        cases_executed.set(cases_executed.get() + 1);
         let uv = Vec2::new(u, v);
         let extraction = deformed.extract_control_cage_and_upsample_weights(&[uv]);
         let mut out_pos = [Vec3::ZERO];
@@ -1583,7 +1648,7 @@ pub fn verify_megawave_continuum_suite() -> VerificationReceipt {
     }
 
     // 3. ChronosEmitter64 (64 B, time-reversibility) & VortonRing64 (64 B, div-free).
-    cases_executed += 1;
+    cases_executed.set(cases_executed.get() + 1);
     if size_of::<ChronosEmitter64>() != 64 || size_of::<VortonRing64>() != 64 {
         eprintln!("ChronosEmitter64 or VortonRing64 != 64 B");
         invariants_held = false;
@@ -1600,7 +1665,7 @@ pub fn verify_megawave_continuum_suite() -> VerificationReceipt {
     }
 
     // 4. VPFM + ML_VOLUME_UPRES_WGSL (< 32 KB workgroup) + NPS_SURFACE_FIELD_WGSL Naga + tinyNeDO v3 26.8 KB.
-    cases_executed += 1;
+    cases_executed.set(cases_executed.get() + 1);
     if ML_VOLUME_UPRES_WORKGROUP_BYTES >= ML_VOLUME_UPRES_WORKGROUP_BUDGET_BYTES {
         eprintln!(
             "ML_VOLUME_UPRES_WORKGROUP_BYTES {} >= 32 KiB",
@@ -1613,18 +1678,26 @@ pub fn verify_megawave_continuum_suite() -> VerificationReceipt {
         ("ML_VOLUME_UPRES_WGSL", ML_VOLUME_UPRES_WGSL),
         ("NPS_SURFACE_FIELD_WGSL", NPS_SURFACE_FIELD_WGSL),
     ] {
-        cases_executed += 1;
-        if let Err(e) = validate_wgsl_naga(label, wgsl) {
+        cases_executed.set(cases_executed.get() + 1);
+        let capabilities = if label == "ML_VOLUME_UPRES_WGSL" {
+            Capabilities::SHADER_FLOAT16_IN_FLOAT32
+        } else {
+            Capabilities::empty()
+        };
+        if let Err(e) = validate_wgsl_naga_caps(label, wgsl, capabilities) {
             eprintln!("Megawave Suite 7 WGSL failure: {e}");
             invariants_held = false;
         }
     }
 
-    cases_executed += 1;
+    cases_executed.set(cases_executed.get() + 1);
     let weights = TinyNedoV3Weights::trained_v3();
     let f16_bytes = weights.to_f16_bytes();
     if f16_bytes.len() != 26_768 || TinyNedoV3Weights::from_f16_bytes(&f16_bytes).is_err() {
-        eprintln!("tinyNeDO v3 weights != 26,768 B or failed decode: {}", f16_bytes.len());
+        eprintln!(
+            "tinyNeDO v3 weights != 26,768 B or failed decode: {}",
+            f16_bytes.len()
+        );
         invariants_held = false;
     }
     let nedo_verts = vec![
@@ -1633,7 +1706,8 @@ pub fn verify_megawave_continuum_suite() -> VerificationReceipt {
         Vec3::new(0.0, 1.0, 0.0),
         Vec3::new(1.0, 1.0, 0.0),
     ];
-    let mut nedo_solver = TinyNedoDeformSolver::new(nedo_verts, &[[0, 1], [1, 3], [0, 2], [2, 3]], weights);
+    let mut nedo_solver =
+        TinyNedoDeformSolver::new(nedo_verts, &[[0, 1], [1, 3], [0, 2], [2, 3]], weights);
     let _rep = nedo_solver.step(1.0 / 60.0, 4);
     if !nedo_solver.pos_curr.iter().all(|p| p.is_finite()) {
         eprintln!("TinyNedoDeformSolver produced non-finite positions");
@@ -1641,8 +1715,12 @@ pub fn verify_megawave_continuum_suite() -> VerificationReceipt {
     }
 
     // 5. CPU VPFM & ML Upres + Live GPU execution when wgpu adapter is available.
-    cases_executed += 1;
-    let mut vpfm_p = vec![VpfmParticle96::new(Vec3::new(0.5, 1.0, 0.5), Vec3::X, Vec3::Y)];
+    cases_executed.set(cases_executed.get() + 1);
+    let mut vpfm_p = vec![VpfmParticle96::new(
+        Vec3::new(0.5, 1.0, 0.5),
+        Vec3::X,
+        Vec3::Y,
+    )];
     let vpfm_u = VpfmAdvectUniforms::default();
     step_vpfm_particles_cpu(&mut vpfm_p, &vpfm_u);
     if !vpfm_p[0].position().is_finite() {
@@ -1655,16 +1733,16 @@ pub fn verify_megawave_continuum_suite() -> VerificationReceipt {
     };
     let lo_grid = vec![[0.25_f32, 0.1, 0.0, 0.5]; 64];
     let up_weights = MlVolumeUpresWeights::default();
-    let cpu_hi = ml_volume_upres_cpu(&lo_grid, &up_cfg, &up_weights);
+    let cpu_hi = ml_volume_upres_cpu(&lo_grid, &up_weights, &up_cfg);
     if cpu_hi.len() != 4096 || !cpu_hi.iter().all(|v| v[0].is_finite()) {
         invariants_held = false;
     }
 
     let dev_wrap = WgpuRenderDevice::new_or_fallback();
     if let Some((device, queue)) = dev_wrap.device().zip(dev_wrap.queue()) {
-        cases_executed += 1;
+        cases_executed.set(cases_executed.get() + 1);
         let up_gpu = MlVolumeUpresGpu::new(device);
-        match up_gpu.upscale_gpu(device, queue, &lo_grid, &up_cfg, &up_weights) {
+        match up_gpu.upscale_gpu(device, queue, &lo_grid, &up_weights, &up_cfg) {
             Ok(gpu_hi) => {
                 let max_err = cpu_hi
                     .iter()
@@ -1682,7 +1760,10 @@ pub fn verify_megawave_continuum_suite() -> VerificationReceipt {
             }
         }
         if let Ok(mut cw) = ContinuumWorld::new(Some(&dev_wrap), ViscosityPreset::Water) {
-            if cw.step(Some(&dev_wrap), 1.0 / 60.0, [0.0, 0.0, 0.0]).is_err() {
+            if cw
+                .step(Some(&dev_wrap), 1.0 / 60.0, [0.0, 0.0, 0.0])
+                .is_err()
+            {
                 invariants_held = false;
             }
         } else {
@@ -1692,7 +1773,7 @@ pub fn verify_megawave_continuum_suite() -> VerificationReceipt {
 
     VerificationReceipt {
         suite_name: "megawave_continuum_avbd_bscloth_vpfm_nedo".into(),
-        cases_executed,
+        cases_executed: cases_executed.get(),
         invariants_held,
     }
 }
@@ -1702,7 +1783,7 @@ pub fn verify_megawave_continuum_suite() -> VerificationReceipt {
 // ============================================================================
 
 pub fn verify_megawave_causal_audio_sim_net_splats_suite() -> VerificationReceipt {
-    let mut cases_executed = 0usize;
+    let cases_executed = Cell::new(0);
     let mut invariants_held = true;
 
     // 1. WorldFieldCell32 (32 B) round-trip + SurfaceResponse invariants + RelightableFloraSplat48 size.
@@ -1726,7 +1807,7 @@ pub fn verify_megawave_causal_audio_sim_net_splats_suite() -> VerificationReceip
             0.0_f32..2.0,
         ),
         |(temp_c, moist, liq, comp, loose, water_d)| {
-            cases_executed += 1;
+            cases_executed.set(cases_executed.get() + 1);
             let unpacked = WorldFieldCellUnpacked {
                 temperature_c: temp_c,
                 moisture: moist,
@@ -1744,7 +1825,7 @@ pub fn verify_megawave_causal_audio_sim_net_splats_suite() -> VerificationReceip
 
             let patch = ContactPatch {
                 kind: ContactKind::Tire,
-                position: Vec3::new(0.5, 0.0, 0.5),
+                center: Vec3::new(0.5, 0.0, 0.5),
                 normal: Vec3::Y,
                 velocity: Vec3::new(4.0, 0.0, 0.0),
                 load_n: 3500.0,
@@ -1758,7 +1839,8 @@ pub fn verify_megawave_causal_audio_sim_net_splats_suite() -> VerificationReceip
             let mut wf = WorldField::new(1.0);
             let coord = FieldCellCoord { x: 0, y: 0, z: 0 };
             wf.set_cell(coord, packed);
-            let fb = apply_contact_to_world_field_with_palette(&mut wf, coord, &patch, &palette, 0.02);
+            let fb =
+                apply_contact_to_world_field_with_palette(&mut wf, coord, &patch, &palette, 0.02);
             prop_assert!(fb.applied);
             Ok(())
         },
@@ -1769,81 +1851,87 @@ pub fn verify_megawave_causal_audio_sim_net_splats_suite() -> VerificationReceip
 
     // 2. CausalNetReplicator < 40 KB/s @ 20 Hz + out-of-order/drop bit-exact digest recovery.
     let mut net_runner = TestRunner::new(ProptestConfig::with_cases(12));
-    let net_res = net_runner.run(&(any::<bool>(), 1_u32..5, -20.0_f32..180.0), |(drop_t2, heat_steps, delta_t)| {
-        cases_executed += 1;
-        let mut server = WorldField::new(1.0);
-        for x in 0..4 {
-            for z in 0..4 {
-                let mut c = WorldFieldCell32::with_card(ResponseCardId::DryTimber, 22.0);
-                c.set_active_tier(ActiveTier::Hz30);
-                server.set_cell(FieldCellCoord { x, y: 0, z }, c);
+    let net_res = net_runner.run(
+        &(any::<bool>(), 1_u32..5, -20.0_f32..180.0),
+        |(drop_t2, heat_steps, delta_t)| {
+            cases_executed.set(cases_executed.get() + 1);
+            let mut server = WorldField::new(1.0);
+            for x in 0..4 {
+                for z in 0..4 {
+                    let mut c = WorldFieldCell32::with_card(ResponseCardId::DryTimber, 22.0);
+                    c.set_active_tier(ActiveTier::Hz30);
+                    server.set_cell(FieldCellCoord { x, y: 0, z }, c);
+                }
             }
-        }
-        let mut rep = CausalNetReplicator::new(CausalSyncConfig::default());
-        let view = ReplicationCameraView {
-            position: [2.0, 0.0, 2.0],
-            forward: [0.0, 0.0, 1.0],
-        };
-        rep.register_client(1, view, Some(64.0)).unwrap();
-        let mut client = CausalClientReplicator::from_empty(1.0);
+            let mut rep = CausalNetReplicator::new(CausalSyncConfig::default());
+            let view = ReplicationCameraView {
+                position: [2.0, 0.0, 2.0],
+                forward: [0.0, 0.0, 1.0],
+            };
+            rep.register_client(1, view, Some(64.0)).unwrap();
+            let mut client = CausalClientReplicator::from_empty(1.0);
 
-        let w1 = rep.replicate_tick_for_client(1, &server, 1).unwrap();
-        let _ = client.receive_compressed_frame(&w1.wire_bytes).unwrap();
-        let (t1, e1) = client.ack_tuple();
-        rep.acknowledge_client_epoch(1, t1, e1).unwrap();
-        rep.end_tick();
+            let w1 = rep.replicate_tick_for_client(1, &server, 1).unwrap();
+            let _ = client.receive_compressed_frame(&w1.wire_bytes).unwrap();
+            let (t1, e1) = client.ack_tuple();
+            rep.acknowledge_client_epoch(1, t1, e1).unwrap();
+            rep.end_tick();
 
-        // Tick 2 (optionally dropped)
-        server.apply_command(&PhysTalkCommand::InjectHeat {
-            center: Vec3::new(1.5, 0.0, 1.5),
-            radius_m: 2.5,
-            delta_temp_c: delta_t.abs(),
-            max_temp_c: 450.0,
-        });
-        let w2 = rep.replicate_tick_for_client(1, &server, 2).unwrap();
-        rep.end_tick();
-        if !drop_t2 {
-            let _ = client.receive_compressed_frame(&w2.wire_bytes).unwrap();
-            let (t2, e2) = client.ack_tuple();
-            rep.acknowledge_client_epoch(1, t2, e2).unwrap();
-        }
+            // Tick 2 (optionally dropped)
+            server.apply_command(&PhysTalkCommand::InjectHeat {
+                center: Vec3::new(1.5, 0.0, 1.5),
+                radius_m: 2.5,
+                delta_temp_c: delta_t.abs(),
+                max_temp_c: 450.0,
+            });
+            let w2 = rep.replicate_tick_for_client(1, &server, 2).unwrap();
+            rep.end_tick();
+            if !drop_t2 {
+                let _ = client.receive_compressed_frame(&w2.wire_bytes).unwrap();
+                let (t2, e2) = client.ack_tuple();
+                rep.acknowledge_client_epoch(1, t2, e2).unwrap();
+            }
 
-        // Tick 3 leaps cleanly from last ACKed baseline
-        for _ in 0..heat_steps {
+            // Tick 3 leaps cleanly from last ACKed baseline
+            for _ in 0..heat_steps {
+                server.step(1.0 / 20.0, &palette, &env);
+            }
+            let w3 = rep.replicate_tick_for_client(1, &server, 3).unwrap();
+            rep.end_tick();
+            let _ = client.receive_compressed_frame(&w3.wire_bytes).unwrap();
+            let (t3, e3) = client.ack_tuple();
+            rep.acknowledge_client_epoch(1, t3, e3).unwrap();
+
+            // Tick 4 and Tick 5 delivered out of order (5 then 4)
             server.step(1.0 / 20.0, &palette, &env);
-        }
-        let w3 = rep.replicate_tick_for_client(1, &server, 3).unwrap();
-        rep.end_tick();
-        let _ = client.receive_compressed_frame(&w3.wire_bytes).unwrap();
-        let (t3, e3) = client.ack_tuple();
-        rep.acknowledge_client_epoch(1, t3, e3).unwrap();
+            let w4 = rep.replicate_tick_for_client(1, &server, 4).unwrap();
+            rep.acknowledge_client_epoch(1, 4, w4.target_epoch).unwrap();
+            rep.end_tick();
 
-        // Tick 4 and Tick 5 delivered out of order (5 then 4)
-        server.step(1.0 / 20.0, &palette, &env);
-        let w4 = rep.replicate_tick_for_client(1, &server, 4).unwrap();
-        rep.acknowledge_client_epoch(1, 4, w4.target_epoch).unwrap();
-        rep.end_tick();
+            server.step(1.0 / 20.0, &palette, &env);
+            let w5 = rep.replicate_tick_for_client(1, &server, 5).unwrap();
+            rep.end_tick();
 
-        server.step(1.0 / 20.0, &palette, &env);
-        let w5 = rep.replicate_tick_for_client(1, &server, 5).unwrap();
-        rep.end_tick();
+            let o5 = client.receive_compressed_frame(&w5.wire_bytes).unwrap();
+            prop_assert!(
+                matches!(o5, CausalReceiveOutcome::BufferedOutOfOrder { .. }),
+                "expected out-of-order frame to buffer: {o5:?}"
+            );
+            let _o4 = client.receive_compressed_frame(&w4.wire_bytes).unwrap();
 
-        let o5 = client.receive_compressed_frame(&w5.wire_bytes).unwrap();
-        prop_assert!(matches!(o5, CausalReceiveOutcome::BufferedOutOfOrder { .. }));
-        let _o4 = client.receive_compressed_frame(&w4.wire_bytes).unwrap();
-
-        let server_digest = rep.server_aoi_digest(1, &server).unwrap();
-        prop_assert_eq!(client.digest_fnv1a(), server_digest);
-        let bps = rep.stats().estimated_bytes_per_sec(20.0);
-        prop_assert!(bps <= DEFAULT_MAX_BYTES_PER_SEC as f64, "bps {bps} > 40000");
-        Ok(())
-    });
+            let server_digest = rep.server_aoi_digest(1, &server).unwrap();
+            prop_assert_eq!(client.digest_fnv1a(), server_digest);
+            let bps = rep.stats().estimated_bytes_per_sec(20.0);
+            prop_assert!(bps <= DEFAULT_MAX_BYTES_PER_SEC as f64, "bps {bps} > 40000");
+            Ok(())
+        },
+    );
     if net_res.is_err() {
         invariants_held = false;
     }
 
     // 3. Zero-WAV 48 kHz audio rendering (FluidFluxSpatialAudio, ModalAudioGraph, KlankCanopySynth).
-    cases_executed += 1;
+    cases_executed.set(cases_executed.get() + 1);
     let mut mixer = FluidFluxSpatialAudio::zero_wav(FluidAudioConfig::default());
     let mut wf_audio = WorldField::new(2.0);
     let mut river_cell = WorldFieldCell32::with_card(ResponseCardId::SeaFoamWater, 12.0);
@@ -1852,7 +1940,13 @@ pub fn verify_megawave_causal_audio_sim_net_splats_suite() -> VerificationReceip
     wf_audio.set_cell(FieldCellCoord { x: 2, y: 0, z: 0 }, river_cell);
     mixer.set_listener(AudioListener3D::default(), 1.0);
     mixer.update_from_world_field(&wf_audio, 30.0);
-    mixer.trigger_causal_splash_from_palette(Vec3::new(4.0, 0.5, 0.0), &river_cell, &palette, &env, 6.0);
+    mixer.trigger_causal_splash_from_palette(
+        Vec3::new(4.0, 0.5, 0.0),
+        &river_cell,
+        &palette,
+        &env,
+        6.0,
+    );
     let mut stereo = vec![[0.0_f32; 2]; 1024];
     mixer.render_stereo(&mut stereo);
     if !stereo
@@ -1865,11 +1959,7 @@ pub fn verify_megawave_causal_audio_sim_net_splats_suite() -> VerificationReceip
     }
 
     if let Ok(mut modal_graph) = ModalAudioGraph::default_collision_graph(48_000.0, 512) {
-        let _params = AudioMaterialSurface::causal_params_from_cell(
-            &river_cell,
-            &palette,
-            &env,
-        );
+        let _params = AudioMaterialSurface::causal_params_from_cell(&river_cell, &palette, &env);
         let card = palette.get(river_cell.response_palette_id());
         modal_graph.dispatch_causal_contact(
             &river_cell,
@@ -1901,22 +1991,26 @@ pub fn verify_megawave_causal_audio_sim_net_splats_suite() -> VerificationReceip
     let report = trace_canopy_rays_causal(&bvh, &wf_audio, Vec3::ZERO, Vec3::X, 32, 20.0);
     let mut klank = KlankCanopySynth::new(48_000.0, 42);
     let mut klank_out = vec![[0.0_f32; 2]; 256];
-    klank.render_stereo_block(
-        &CanopyWindDrive::default(),
-        &report,
-        &mut klank_out,
-    );
-    if !klank_out.iter().flat_map(|f| f.iter()).all(|s| s.is_finite()) {
+    klank.render_stereo_block(&CanopyWindDrive::default(), &report, &mut klank_out);
+    if !klank_out
+        .iter()
+        .flat_map(|f| f.iter())
+        .all(|s| s.is_finite())
+    {
         invariants_held = false;
     }
 
     // 4. foreplay-sim CausalEcsWorld determinism + >= 10,000 ticks/sec throughput gate.
-    cases_executed += 1;
+    cases_executed.set(cases_executed.get() + 1);
     let mut ecs_a = CausalEcsWorld::new(120);
     let mut ecs_b = CausalEcsWorld::new(120);
     let c0 = WorldFieldCell32::with_card(ResponseCardId::DryTimber, 25.0);
-    ecs_a.world_field_mut().set_cell(FieldCellCoord { x: 0, y: 0, z: 0 }, c0);
-    ecs_b.world_field_mut().set_cell(FieldCellCoord { x: 0, y: 0, z: 0 }, c0);
+    ecs_a
+        .world_field_mut()
+        .set_cell(FieldCellCoord { x: 0, y: 0, z: 0 }, c0);
+    ecs_b
+        .world_field_mut()
+        .set_cell(FieldCellCoord { x: 0, y: 0, z: 0 }, c0);
     let t0 = Instant::now();
     ecs_a.step_ticks(1_000);
     let secs = t0.elapsed().as_secs_f64().max(1e-9);
@@ -1932,7 +2026,7 @@ pub fn verify_megawave_causal_audio_sim_net_splats_suite() -> VerificationReceip
     let q_res = q_runner.run(
         &(-1.0_f32..1.0, -1.0_f32..1.0, -1.0_f32..1.0, 0.1_f32..3.0),
         |(ax, ay, az, ang)| {
-            cases_executed += 1;
+            cases_executed.set(cases_executed.get() + 1);
             let axis = Vec3::new(ax, ay, az).normalize_or(Vec3::Y);
             let q = Quat::from_axis_angle(axis, ang).normalize();
             let packed = pack_quat_spz_10_10_10_2(q);
@@ -1950,7 +2044,7 @@ pub fn verify_megawave_causal_audio_sim_net_splats_suite() -> VerificationReceip
         ("SPLATS_LSD_RADIX_WGSL", SPLATS_LSD_RADIX_WGSL),
         ("SPLATS_RELIGHT_WGSL", SPLATS_RELIGHT_WGSL),
     ] {
-        cases_executed += 1;
+        cases_executed.set(cases_executed.get() + 1);
         if let Err(e) =
             validate_wgsl_naga_caps(label, wgsl, Capabilities::SHADER_FLOAT16_IN_FLOAT32)
         {
@@ -1961,7 +2055,7 @@ pub fn verify_megawave_causal_audio_sim_net_splats_suite() -> VerificationReceip
 
     let dev_wrap = WgpuRenderDevice::new_or_fallback();
     if let Some((device, queue)) = dev_wrap.device().zip(dev_wrap.queue()) {
-        cases_executed += 1;
+        cases_executed.set(cases_executed.get() + 1);
         const SPLAT_N: usize = 128;
         let cards = palette.gpu_cards();
         let hot_cell = WorldFieldCell32::with_card(ResponseCardId::CharredWood, 520.0);
@@ -1975,7 +2069,11 @@ pub fn verify_megawave_causal_audio_sim_net_splats_suite() -> VerificationReceip
         for i in 0..SPLAT_N {
             let angle = i as f32 * 0.25;
             splats.push(RelightableCausalSplat48::new(
-                Vec3::new(angle.cos() * 0.8, 1.0 + (i as f32) * 0.005, -4.0 - angle.sin() * 0.8),
+                Vec3::new(
+                    angle.cos() * 0.8,
+                    1.0 + (i as f32) * 0.005,
+                    -4.0 - angle.sin() * 0.8,
+                ),
                 Quat::IDENTITY,
                 Vec3::splat(0.15),
                 0.85,
@@ -1989,7 +2087,7 @@ pub fn verify_megawave_causal_audio_sim_net_splats_suite() -> VerificationReceip
                 [0.0; 3],
                 1,
                 0,
-                CausalMaterialKind::Granite,
+                CausalMaterialKind::Debris,
             ));
             bindings.push(CausalClusterBinding16::new(
                 0,
@@ -2004,13 +2102,25 @@ pub fn verify_megawave_causal_audio_sim_net_splats_suite() -> VerificationReceip
         let mut cam = PerspectiveCamera3D::new(Vec3::new(0.0, 1.2, 1.0), 60.0, 64.0 / 48.0);
         cam.look_at(Vec3::new(0.0, 1.0, -4.0), Vec3::Y);
         let rel_u = SplatRelightUniforms {
-            camera_pos_count: [cam.position.x, cam.position.y, cam.position.z, SPLAT_N as f32],
+            camera_pos_count: [
+                cam.position.x,
+                cam.position.y,
+                cam.position.z,
+                SPLAT_N as f32,
+            ],
             ..Default::default()
         };
         let mut cpu_live = splats.clone();
-        advect_relightable_splats_with_clusters_cpu(&splats, &mut cpu_live, &bindings, &deltas, &cards);
+        advect_relightable_splats_with_clusters_cpu(
+            &splats,
+            &mut cpu_live,
+            &bindings,
+            &deltas,
+            &cards,
+        );
         let cam_u = SplatCameraUniforms::from_camera(&cam, 64, 48, SPLAT_N as u32);
-        let cpu_proj = project_relightable_splats_cpu(&cpu_live, &bindings, &deltas, &cards, &cam_u, &rel_u);
+        let cpu_proj =
+            project_relightable_splats_cpu(&cpu_live, &bindings, &deltas, &cards, &cam_u, &rel_u);
         let cpu_hdr = bin_and_raster_causal_splats_cpu(&cpu_proj, &cam_u, None);
         let cpu_energy: f64 = cpu_hdr
             .iter()
@@ -2019,17 +2129,7 @@ pub fn verify_megawave_causal_audio_sim_net_splats_suite() -> VerificationReceip
 
         let pipe = RelightableCausalSplatPipeline::new(device);
         match pipe.execute_frame(
-            device,
-            queue,
-            &splats,
-            &bindings,
-            &deltas,
-            &cards,
-            &rel_u,
-            &cam,
-            64,
-            48,
-            None,
+            device, queue, &splats, &bindings, &deltas, &cards, &rel_u, &cam, 64, 48, None,
         ) {
             Ok(gpu_out) => {
                 let rel_diff = (gpu_out.total_hdr_energy - cpu_energy).abs() / cpu_energy.max(1e-6);
@@ -2050,7 +2150,7 @@ pub fn verify_megawave_causal_audio_sim_net_splats_suite() -> VerificationReceip
 
     VerificationReceipt {
         suite_name: "megawave_causal_audio_sim_net_splats".into(),
-        cases_executed,
+        cases_executed: cases_executed.get(),
         invariants_held,
     }
 }
@@ -2060,11 +2160,11 @@ pub fn verify_megawave_causal_audio_sim_net_splats_suite() -> VerificationReceip
 // ============================================================================
 
 pub fn verify_megawave_spz_fhda_micro64k_glassbox_suite() -> VerificationReceipt {
-    let mut cases_executed = 0usize;
+    let cases_executed = Cell::new(0);
     let mut invariants_held = true;
 
     // 1. KHR_gaussian_splatting SPZ + EXT_fp_causal_field GLB export/import round-trip.
-    cases_executed += 1;
+    cases_executed.set(cases_executed.get() + 1);
     let mut wf = WorldField::new(1.0);
     wf.set_cell(
         FieldCellCoord { x: 1, y: 0, z: 2 },
@@ -2082,8 +2182,13 @@ pub fn verify_megawave_spz_fhda_micro64k_glassbox_suite() -> VerificationReceipt
         Vec3::ZERO,
         0,
     )];
-    let cf_payload =
-        ExtFpCausalFieldPayload::from_world_field(&wf, palette.gpu_cards().to_vec(), dict, codes, bindings);
+    let cf_payload = ExtFpCausalFieldPayload::from_world_field(
+        &wf,
+        palette.gpu_cards().to_vec(),
+        dict,
+        codes,
+        bindings,
+    );
 
     let splats: Vec<GaussianSplatSource> = (0..64)
         .map(|i| {
@@ -2092,7 +2197,8 @@ pub fn verify_megawave_spz_fhda_micro64k_glassbox_suite() -> VerificationReceipt
                 position: [t.cos(), 0.5 + t * 0.05, t.sin()],
                 scale: [0.08, 0.08, 0.08],
                 rotation_xyzw: [0.0, 0.0, 0.0, 1.0],
-                color_rgb: [0.4, 0.6, 0.8],
+                sh_dc_rgb: [0.4, 0.6, 0.8],
+                cluster_id: 0,
                 opacity: 0.9,
             }
         })
@@ -2105,7 +2211,11 @@ pub fn verify_megawave_spz_fhda_micro64k_glassbox_suite() -> VerificationReceipt
     match KhrGaussianGlbExporter::import_glb(&glb_bytes) {
         Ok(imported) => {
             if imported.splats.len() != receipt.exported_splat_count
-                || imported.causal_field.to_world_field().populated_cell_count() != 1
+                || imported
+                    .causal_field
+                    .to_world_field()
+                    .populated_cell_count()
+                    != 1
             {
                 eprintln!("KHR_gaussian_splatting SPZ / EXT_fp_causal_field round-trip mismatch");
                 invariants_held = false;
@@ -2118,7 +2228,7 @@ pub fn verify_megawave_spz_fhda_micro64k_glassbox_suite() -> VerificationReceipt
     }
 
     // 2. ScanToFhdaCompiler (< 4 KiB .fhda JSON asset).
-    cases_executed += 1;
+    cases_executed.set(cases_executed.get() + 1);
     let mut scan_pts = Vec::with_capacity(64);
     for i in 0..64 {
         let a = i as f32 * (std::f32::consts::TAU / 64.0);
@@ -2138,7 +2248,10 @@ pub fn verify_megawave_spz_fhda_micro64k_glassbox_suite() -> VerificationReceipt
         match compiler.compile(&scan) {
             Ok(res) => {
                 if res.fhda_bytes > MAX_FHDA_RECIPE_BYTES || res.fhda_bytes >= 4096 {
-                    eprintln!("ScanToFhdaCompiler .fhda exceeded 4 KiB: {} B", res.fhda_bytes);
+                    eprintln!(
+                        "ScanToFhdaCompiler .fhda exceeded 4 KiB: {} B",
+                        res.fhda_bytes
+                    );
                     invariants_held = false;
                 }
                 if FhdaAsset::from_json(&res.fhda_json).is_err() {
@@ -2156,7 +2269,7 @@ pub fn verify_megawave_spz_fhda_micro64k_glassbox_suite() -> VerificationReceipt
     }
 
     // 3. MicroDemo_64KiB (<= 65,536 B cartridge, 0 texture/WAV bytes).
-    cases_executed += 1;
+    cases_executed.set(cases_executed.get() + 1);
     let manifest = SourceAaaManifest::sample_200gb_aaa_open_world();
     let bundle_in = CausalExportBundleInput::default();
     match ImpossiblePortTranscoder::transcode_manifest_with_causal_bundle(
@@ -2178,11 +2291,23 @@ pub fn verify_megawave_spz_fhda_micro64k_glassbox_suite() -> VerificationReceipt
     }
 
     // 4. GlassBoxTransactionEngine 1-click atomic rollback across IrScene + GlassBoxWorkspaceState.
-    cases_executed += 1;
-    let mut scene = IrScene::new();
-    let root_id = scene.add_node(IrNode::new("Root", "Node3D"));
-    let _ = scene.set_property(root_id, "label", IrValue::String("Initial".into()));
-    let mut ws = GlassBoxWorkspaceState::new(1.0);
+    cases_executed.set(cases_executed.get() + 1);
+    let mut scene = IrScene::new("megawave glassbox");
+    let root_id = NodeId::new(1, 1).expect("valid fixture node id");
+    EditorCommand::InsertNode {
+        node: IrNode {
+            id: root_id,
+            name: "Root".into(),
+            class_name: "Node3D".into(),
+            parent: None,
+            instance_scene: None,
+            properties: BTreeMap::from([("label".into(), IrValue::String("Initial".into()))]),
+            groups: Vec::new(),
+        },
+    }
+    .apply(&mut scene)
+    .expect("valid fixture root");
+    let mut ws = GlassBoxWorkspaceState::default();
     let orig_scene = scene.clone();
     let orig_wf = ws.world_field.clone();
 
@@ -2191,24 +2316,32 @@ pub fn verify_megawave_spz_fhda_micro64k_glassbox_suite() -> VerificationReceipt
         target_scene_node: Some(root_id),
         graph_name: "hero_rock".into(),
         initial_dag: None,
-        actions: vec![SopPatchAction::AddNode {
-            name: "base_cube".into(),
-            op: SopOp::PrimitiveGen {
-                kind: SopPrimitiveKind::Cube,
-                size: [1.0, 1.0, 1.0],
-                segments: 1,
-                rings: 1,
+        actions: vec![
+            SopPatchAction::AddNode {
+                temp_key: "cube".into(),
+                name: "base_cube".into(),
+                op: SopOp::PrimitiveGen {
+                    kind: SopPrimitiveKind::Cube,
+                    size: [1.0, 1.0, 1.0],
+                    segments: 1,
+                    rings: 1,
+                },
             },
-            wire_from: None,
-            set_display: true,
-        }],
+            SopPatchAction::SetFlags {
+                target: SopPatchNodeRef::Added("cube".into()),
+                display: Some(true),
+                template: None,
+                bypass: None,
+                lock: None,
+            },
+        ],
         spreadsheet_slice: None,
     };
     let wrangle_intent = InsideOutBubbleIntent::WrangleCompileAndRun {
         target_scene_node: Some(root_id),
         wrangle_name: "uplift".into(),
         domain: AttrDomain::Point,
-        source_code: "@P.y = @P.y + chf(\"h\");".into(),
+        source_code: "@P.y = @P.y + $h;".into(),
         params: BTreeMap::from([("h".into(), 1.5)]),
         previous_params: BTreeMap::new(),
         time: 0.0,
@@ -2216,10 +2349,11 @@ pub fn verify_megawave_spz_fhda_micro64k_glassbox_suite() -> VerificationReceipt
         validate_wgsl_with_naga: true,
         preview_geo: None,
     };
-    if engine.execute_intent(&mut scene, &mut ws, &sop_intent).is_err()
-        || engine.execute_intent(&mut scene, &mut ws, &wrangle_intent).is_err()
-    {
-        eprintln!("GlassBoxTransactionEngine::execute_intent failed");
+    let result = engine
+        .execute_intent(&mut scene, &mut ws, &sop_intent)
+        .and_then(|_| engine.execute_intent(&mut scene, &mut ws, &wrangle_intent));
+    if let Err(error) = result {
+        eprintln!("GlassBoxTransactionEngine::execute_intent failed: {error:?}");
         invariants_held = false;
     } else {
         if !ws.sop_dags.contains_key("hero_rock") {
@@ -2234,12 +2368,9 @@ pub fn verify_megawave_spz_fhda_micro64k_glassbox_suite() -> VerificationReceipt
         }
     }
 
-    // Verify SopPatchNodeRef symbol linkage stays clean even when unused in a single branch.
-    let _ref_check = SopPatchNodeRef::ByName("base_cube".into());
-
     VerificationReceipt {
         suite_name: "megawave_spz_fhda_micro64k_glassbox".into(),
-        cases_executed,
+        cases_executed: cases_executed.get(),
         invariants_held,
     }
 }
@@ -2269,21 +2400,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn megawave_hygiene_uses_full_identifier_boundaries() {
+        assert!(contains_identifier_prefix("use nix::sys::socket;", "nix::"));
+        assert!(contains_identifier_prefix(
+            "::nix::unistd::getpid()",
+            "nix::"
+        ));
+        assert!(contains_identifier_prefix(
+            "unsafe { libc::ioctl(fd) }",
+            "libc::"
+        ));
+        assert!(!contains_identifier_prefix(
+            "use std::os::unix::fs::OpenOptionsExt;",
+            "nix::"
+        ));
+        assert!(!contains_identifier_prefix(
+            "use imported_libc::ffi;",
+            "libc::"
+        ));
+        assert!(!contains_identifier_prefix("some_syscall(fd)", "syscall("));
+    }
+
+    #[test]
     fn megawave_all_nine_suites_pass_100_percent() {
         let receipts = run_megawave_suites();
         assert_eq!(receipts.len(), 9);
-        for r in receipts {
-            assert!(
-                r.invariants_held,
-                "Megawave suite '{}' failed adversarial invariants!",
-                r.suite_name
-            );
-            assert!(
-                r.cases_executed > 0,
-                "Megawave suite '{}' executed 0 cases!",
-                r.suite_name
-            );
-        }
+        let failed: Vec<_> = receipts
+            .iter()
+            .filter(|receipt| !receipt.invariants_held || receipt.cases_executed == 0)
+            .map(|receipt| receipt.suite_name.as_str())
+            .collect();
+        assert!(
+            failed.is_empty(),
+            "Megawave invariant failures: {}",
+            failed.join(", ")
+        );
+    }
+
+    #[test]
+    fn megawave_rockforge_and_sparse_sdf() {
+        let receipt = verify_megawave_sparse_sdf_and_rock_forge_suite();
+        assert!(receipt.invariants_held);
+        assert!(receipt.cases_executed >= 18);
     }
 
     proptest! {

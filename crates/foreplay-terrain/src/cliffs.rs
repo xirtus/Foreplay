@@ -730,11 +730,20 @@ pub fn extract_cliff_skirts(
     overhang_mask: Option<&MaskField>,
     cfg: &CliffSkirtConfig,
 ) -> Vec<CliffSkirtMesh> {
+    extract_cliff_skirts_with_hardness(height, overhang_mask, cfg, &|p| strata.sample_hardness(p))
+}
+
+pub(crate) fn extract_cliff_skirts_with_hardness(
+    height: &HeightField,
+    overhang_mask: Option<&MaskField>,
+    cfg: &CliffSkirtConfig,
+    hardness: &impl Fn(Vec3) -> f32,
+) -> Vec<CliffSkirtMesh> {
     let tiles = detect_steep_tiles(height, overhang_mask, cfg);
     tiles
         .into_iter()
         .filter_map(|coord| {
-            extract_cliff_skirt_for_tile(height, strata, overhang_mask, coord, cfg)
+            extract_cliff_skirt_with_hardness(height, overhang_mask, coord, cfg, hardness)
         })
         .collect()
 }
@@ -748,6 +757,18 @@ pub fn extract_cliff_skirt_for_tile(
     overhang_mask: Option<&MaskField>,
     tile_coord: [u32; 2],
     cfg: &CliffSkirtConfig,
+) -> Option<CliffSkirtMesh> {
+    extract_cliff_skirt_with_hardness(height, overhang_mask, tile_coord, cfg, &|p| {
+        strata.sample_hardness(p)
+    })
+}
+
+fn extract_cliff_skirt_with_hardness(
+    height: &HeightField,
+    overhang_mask: Option<&MaskField>,
+    tile_coord: [u32; 2],
+    cfg: &CliffSkirtConfig,
+    hardness: &impl Fn(Vec3) -> f32,
 ) -> Option<CliffSkirtMesh> {
     if height.width < 2 || height.height < 2 {
         return None;
@@ -803,7 +824,7 @@ pub fn extract_cliff_skirt_for_tile(
 
     let sdf = CliffSkirtSdf {
         height,
-        strata,
+        hardness,
         overhang_mask: if mask_ok { overhang_mask } else { None },
         tile_min_xz: min_xz,
         tile_max_xz: max_xz,
@@ -915,9 +936,9 @@ pub fn extract_cliff_skirt_for_tile(
     Some(mesh)
 }
 
-struct CliffSkirtSdf<'a> {
+struct CliffSkirtSdf<'a, F> {
     height: &'a HeightField,
-    strata: &'a StrataStack,
+    hardness: &'a F,
     overhang_mask: Option<&'a MaskField>,
     tile_min_xz: Vec2,
     tile_max_xz: Vec2,
@@ -930,7 +951,7 @@ struct CliffSkirtSdf<'a> {
     seed32: u32,
 }
 
-impl SdfField for CliffSkirtSdf<'_> {
+impl<F: Fn(Vec3) -> f32> SdfField for CliffSkirtSdf<'_, F> {
     fn sample(&self, pos: Vec3) -> f32 {
         let xz = Vec2::new(pos.x, pos.z);
         let h_base = self.height.sample_bilinear(xz);
@@ -963,7 +984,7 @@ impl SdfField for CliffSkirtSdf<'_> {
         }
 
         // 1. Differential strata ledges: hard caprock pushes outward (<0 solid), soft shale recesses (>0 air).
-        let hardness = self.strata.sample_hardness(pos);
+        let hardness = (self.hardness)(pos);
         let ledge_bias = (hardness - 0.55) * 2.0; // negative in shale, positive in caprock
         d -= ledge_bias * self.strata_ledge_m * active;
 

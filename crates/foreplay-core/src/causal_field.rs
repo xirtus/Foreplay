@@ -20,7 +20,7 @@
 //!   semantic dictionary + `K = 4` sparse cluster codes (`12 B/cluster`).
 //! - [`PhysTalkCommand`]: bounded causal intervention verbs on [`WorldField`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bevy_math::{Mat3, Quat, Vec3};
 use bytemuck::{Pod, Zeroable};
@@ -1510,31 +1510,65 @@ impl WorldField {
     /// thermodynamics, moisture diffusion/evaporation, snow/slush/crust phase sweep,
     /// and unified combustion (`fuel -> carbonization + exothermic heat`).
     pub fn step(&mut self, dt_s: f32, palette: &ResponsePalette, env: &ResponseEnv) {
+        self.step_scope(dt_s, palette, env, None);
+    }
+
+    /// Advance the shared field clock once and update only the caller's prevalidated owner cells.
+    /// Diffusion also stays inside the owner set. An empty selection leaves the clock unchanged.
+    /// Use once per field tick in place of [`Self::step`].
+    pub fn step_owned_surface(
+        &mut self,
+        dt_s: f32,
+        palette: &ResponsePalette,
+        env: &ResponseEnv,
+        cells: &BTreeSet<FieldCellCoord>,
+    ) {
+        if !cells.is_empty() && dt_s.is_finite() && dt_s > 0.0 {
+            self.step_scope(dt_s, palette, env, Some(cells));
+        }
+    }
+
+    fn step_scope(
+        &mut self,
+        dt_s: f32,
+        palette: &ResponsePalette,
+        env: &ResponseEnv,
+        owned: Option<&BTreeSet<FieldCellCoord>>,
+    ) {
         let dt = dt_s.clamp(1e-4, 0.25);
         self.tick_count = self.tick_count.wrapping_add(1);
         self.epoch = self.epoch.wrapping_add(1);
 
         // Snapshot active cell coordinates & temperatures/moistures for deterministic neighbor diffusion.
         let mut active_coords: Vec<(FieldCellCoord, WorldFieldCell32)> = Vec::new();
-        for (&chunk_coord, chunk) in &self.chunks {
-            for (idx, &cell) in chunk.cells.iter().enumerate() {
-                if !chunk.is_populated(idx) {
-                    continue;
+        let tick = self.tick_count;
+        let is_due = |cell: WorldFieldCell32| {
+            cell.active_tier()
+                .tick_interval_at_30hz()
+                .is_some_and(|interval| tick.is_multiple_of(interval))
+        };
+        if let Some(owned) = owned {
+            for &coord in owned {
+                if let Some(&cell) = self.get_cell(coord)
+                    && is_due(cell)
+                {
+                    active_coords.push((coord, cell));
                 }
-                let tier = cell.active_tier();
-                let Some(interval) = tier.tick_interval_at_30hz() else {
-                    continue;
-                };
-                if !self.tick_count.is_multiple_of(interval) {
-                    continue;
+            }
+        } else {
+            for (&chunk_coord, chunk) in &self.chunks {
+                for (idx, &cell) in chunk.cells.iter().enumerate() {
+                    if !chunk.is_populated(idx) || !is_due(cell) {
+                        continue;
+                    }
+                    let [lx, ly, lz] = FieldChunk3D::index_to_local(idx);
+                    let coord = FieldCellCoord {
+                        x: chunk_coord.x * FIELD_CHUNK_X as i32 + lx as i32,
+                        y: chunk_coord.y * FIELD_CHUNK_Y as i32 + ly as i32,
+                        z: chunk_coord.z * FIELD_CHUNK_Z as i32 + lz as i32,
+                    };
+                    active_coords.push((coord, cell));
                 }
-                let [lx, ly, lz] = FieldChunk3D::index_to_local(idx);
-                let coord = FieldCellCoord {
-                    x: chunk_coord.x * FIELD_CHUNK_X as i32 + lx as i32,
-                    y: chunk_coord.y * FIELD_CHUNK_Y as i32 + ly as i32,
-                    z: chunk_coord.z * FIELD_CHUNK_Z as i32 + lz as i32,
-                };
-                active_coords.push((coord, cell));
             }
         }
 
@@ -1571,7 +1605,9 @@ impl WorldField {
                     y: coord.y + dy,
                     z: coord.z + dz,
                 };
-                if let Some(nb) = self.get_cell(nc) {
+                if owned.is_none_or(|cells| cells.contains(&nc))
+                    && let Some(nb) = self.get_cell(nc)
+                {
                     temp_sum += nb.temperature_c();
                     moist_sum += nb.moisture();
                     n_count += 1.0;
@@ -2649,6 +2685,56 @@ mod tests {
         client.apply_delta(&decoded).unwrap();
         assert_eq!(client.digest_fnv1a(), server.digest_fnv1a());
         assert!(client.apply_delta(&decoded).is_err());
+    }
+
+    #[test]
+    fn owner_scoped_weather_uses_only_same_surface_diffusion_and_replicates() {
+        let mut snow = WorldFieldCell32::with_card(ResponseCardId::PowderSnow, -3.0);
+        snow.set_active_tier(ActiveTier::Hz30);
+        let mut bank = WorldFieldCell32::with_card(ResponseCardId::WetBasalt, 41.0);
+        bank.set_moisture(0.84);
+        bank.set_active_tier(ActiveTier::Hz30);
+        let road = FieldCellCoord::default();
+        let road_next = FieldCellCoord { z: 1, ..road };
+        let upper = FieldCellCoord { y: 1, ..road };
+        let beside = FieldCellCoord { x: -1, ..road };
+        let palette = ResponsePalette::curated_default();
+        let env = ResponseEnv {
+            ambient_temp_c: 28.0,
+            ..ResponseEnv::default()
+        };
+        let cells = BTreeSet::from([road, road_next]);
+        let mut isolated = WorldField::new(0.125);
+        isolated.set_cell(road, snow);
+        isolated.set_cell(road_next, snow);
+        let mut scoped = isolated.clone();
+        scoped.set_cell(upper, bank);
+        scoped.set_cell(beside, bank);
+        let before = scoped.clone();
+
+        scoped.step_owned_surface(1.0 / 30.0, &palette, &env, &BTreeSet::new());
+        assert_eq!(
+            (scoped.epoch, scoped.tick_count),
+            (before.epoch, before.tick_count)
+        );
+        scoped.step_owned_surface(1.0 / 30.0, &palette, &env, &cells);
+        isolated.step(1.0 / 30.0, &palette, &env);
+        assert_eq!(
+            (scoped.epoch, scoped.tick_count),
+            (isolated.epoch, isolated.tick_count)
+        );
+        for coord in cells {
+            assert_eq!(scoped.get_cell(coord), isolated.get_cell(coord));
+            assert!(scoped.get_cell(coord).unwrap().temperature_c() > snow.temperature_c());
+        }
+        assert_eq!(scoped.get_cell(upper), Some(&bank));
+        assert_eq!(scoped.get_cell(beside), Some(&bank));
+        let mut replica = before;
+        let packet = scoped.extract_diff_packet(&replica);
+        assert_eq!(packet.diffs.len(), 2);
+        let decoded = WorldFieldCompactDiffPacket::decode_bytes(&packet.encode_bytes()).unwrap();
+        replica.apply_compact_diff(&decoded).unwrap();
+        assert_eq!(scoped.digest_fnv1a(), replica.digest_fnv1a());
     }
 
     #[test]

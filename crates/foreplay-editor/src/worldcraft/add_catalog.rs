@@ -1016,6 +1016,9 @@ fn catalog_toolbar(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 /// Renders the visual asset catalog without changing what a click spawns in either mode.
 pub fn render_add_catalog(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     catalog_toolbar(app, ui);
+    if !app.worldcraft.catalog_show_files && ui.button("Add rock").clicked() {
+        crate::tabs::rock_forge::insert_rock(app);
+    }
     ui.add_space(6.0);
 
     // --- `Files` Sub-Tab: Raw Disk FileSystem Parity Inside Borderless Dark-Glass Drawer ---

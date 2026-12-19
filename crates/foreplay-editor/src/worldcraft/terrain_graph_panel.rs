@@ -14,6 +14,7 @@ use egui::{
     Ui, Vec2,
 };
 use foreplay_terrain::graph::{ColorizePreset, default_ridged_noise};
+use foreplay_terrain::roads::corridor::{RoadCorridorStyle, RoadEdge, RoadMaterial};
 use foreplay_terrain::{
     AeolianDunesConfig, Cliff27DConfig, ColorizeConfig, CombineConfig, CombineOp,
     CpuParallelBackend, EvalReport, GlaciationConfig, GpuComputePool, GraphCache,
@@ -162,6 +163,7 @@ impl TerrainGraphPanelState {
             fill_angle_deg: 32.0,
             noise_fray: 1.35,
             seed: 707,
+            corridor_style: None,
         }));
         let river_id = graph.add_node(TerrainNodeKind::SRiver(SRiverConfig {
             waypoints: vec![
@@ -1129,6 +1131,52 @@ fn draw_road_params(ui: &mut Ui, cfg: &mut RoadNetworkConfig) {
         " m",
         CHROMA_GOLD_POLYAMOUR,
     );
+    let presets = [
+        ("Dirt trail", RoadCorridorStyle::FOREST_TRAIL),
+        ("Gravel road", RoadCorridorStyle::LOGGING_ROAD),
+        ("Cobblestone", RoadCorridorStyle::COBBLE_LANE),
+        ("Weathered concrete", RoadCorridorStyle::WEATHERED_CONCRETE),
+        ("Asphalt", RoadCorridorStyle::ASPHALT_ROAD),
+    ];
+    let selected = cfg.corridor_style.map(|style| style.material);
+    let label = presets.iter().find(|(_, style)| Some(style.material) == selected)
+        .map_or("Custom grading", |(label, _)| *label);
+    egui::ComboBox::from_label("Road preset").selected_text(label).show_ui(ui, |ui| {
+        if ui.selectable_label(selected.is_none(), "Custom grading").clicked() {
+            cfg.corridor_style = None;
+        }
+        for (label, style) in presets {
+            if ui.selectable_label(selected == Some(style.material), label).clicked() {
+                cfg.corridor_style = Some(style);
+                cfg.road_half_width_m = if style.material == RoadMaterial::Dirt { 1.0 } else { 2.65 };
+            }
+        }
+    });
+    if let Some(style) = &mut cfg.corridor_style {
+        ui.horizontal_wrapped(|ui| {
+            for (label, side) in ["Negative spline side", "Positive spline side"].into_iter().zip(&mut style.edges) {
+                let edges = [
+                    ("Soft verge", RoadEdge::SoftVerge),
+                    ("Raised bank", RoadEdge::RaisedBank),
+                    ("Angled ditch", RoadEdge::AngledDitch),
+                    ("Raised divider", RoadEdge::Divider),
+                ];
+                let current = edges.iter().find(|(_, edge)| *edge == *side).map_or("", |(label, _)| *label);
+                egui::ComboBox::from_label(label).selected_text(current).show_ui(ui, |ui| {
+                    for (label, edge) in edges {
+                        ui.selectable_value(side, edge, label);
+                    }
+                });
+            }
+        });
+        scrub_f32(
+            ui, "Shoulder width", &mut style.shoulder_m, 0.0..=6.0, 0.75, " m", CHROMA_GOLD_POLYAMOUR,
+        );
+        scrub_f32(
+            ui, "Terrain transition", &mut style.transition_m, 1.0..=12.0, 5.5, " m", CHROMA_MINT_UI,
+        );
+        return;
+    }
     scrub_f32(
         ui,
         "Shoulder Width",

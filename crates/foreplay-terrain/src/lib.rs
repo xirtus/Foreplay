@@ -33,11 +33,15 @@ pub mod glaciation;
 pub mod gpu_pool;
 pub mod graph;
 pub mod hydrology;
+pub mod interchange;
+pub mod local_edit;
 pub mod moonshots;
 pub mod noise;
 pub mod poly_cop;
 pub mod roads;
 pub mod roadside;
+pub mod rockforge;
+pub mod terrain_recipe;
 pub mod vector;
 
 pub use clipmap::{

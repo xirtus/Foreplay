@@ -285,17 +285,28 @@ pub fn compile_ir_to_threejs_project(
         );
     }
 
+    let polyamour_assets = crate::parametric_polyamour::extract_polyamour_assets_from_scene(scene);
+    let baked_by_id: BTreeMap<_, _> = polyamour_assets.iter().map(|asset| (asset.node_id, asset)).collect();
+    for node in scene.nodes.values().filter(|node| {
+        node.class_name == foreplay_ir::rock_recipe::ROCK_RECIPE_CLASS
+            || node.properties.contains_key("rock_archetype")
+    }) {
+        if !baked_by_id.contains_key(&node.id) {
+            let reason = foreplay_ir::rock_recipe::RockRecipeBinding::from_node(node)
+                .err().unwrap_or_else(|| "no preview mesh was produced".into());
+            return Err(ThreeJsError::CompilationError(format!("RockForge '{}': {reason}", node.name)));
+        }
+    }
     // 8. src/scene.ts
     files.insert(
         "src/scene.ts".into(),
-        generate_scene_ts(scene, backend, &tsl_materials),
+        generate_scene_ts(scene, backend, &tsl_materials, &baked_by_id),
     );
 
     // 9. src/main.ts
     files.insert("src/main.ts".into(), generate_main_ts(opts, emit_tsl));
 
     // 10. src/polyamour_runtime.ts
-    let polyamour_assets = crate::parametric_polyamour::extract_polyamour_assets_from_scene(scene);
     files.insert(
         "src/polyamour_runtime.ts".into(),
         crate::parametric_polyamour::generate_polyamour_runtime_ts(&polyamour_assets),
@@ -907,6 +918,7 @@ fn generate_scene_ts(
     scene: &IrScene,
     backend: ThreeJsRenderBackend,
     tsl_materials: &[TslMaterialSpec],
+    baked: &BTreeMap<NodeId, &crate::parametric_polyamour::ThreeJsParametricPolyamourAsset>,
 ) -> String {
     let tsl_by_id: BTreeMap<u32, &TslMaterialSpec> =
         tsl_materials.iter().map(|s| (s.node_id, s)).collect();
@@ -958,8 +970,8 @@ fn generate_scene_ts(
 
         ts.push_str(&format!("    // Node [{}: {} ({})]\n", id_idx, node.name, node.class_name));
 
-        if let Some(asset) = crate::parametric_polyamour::ThreeJsParametricPolyamourAsset::from_node(node) {
-            let asset_code = crate::parametric_polyamour::generate_node_scene_ts(&asset);
+        if let Some(asset) = baked.get(&node.id) {
+            let asset_code = crate::parametric_polyamour::generate_node_scene_ts(asset);
             ts.push_str(&asset_code);
         } else {
             match node.class_name.as_str() {
@@ -1134,7 +1146,9 @@ fn generate_scene_ts(
         let (px, py, pz) = extract_vec3_prop(&node.properties, "position", (0.0, 0.0, 0.0));
         ts.push_str(&format!("    {node_var}.position.set({px}, {py}, {pz});\n"));
 
-        if let Some(IrValue::Quat(q)) = node.properties.get("quaternion") {
+        if let Some(IrValue::Quat(q)) = node.properties.get("quaternion").or_else(|| {
+            node.properties.get("rotation").filter(|value| matches!(value, IrValue::Quat(_)))
+        }) {
             ts.push_str(&format!("    {node_var}.quaternion.set({}, {}, {}, {});\n", q[0], q[1], q[2], q[3]));
         } else if let Some(IrValue::Vec3(r)) = node.properties.get("rotation") {
             ts.push_str(&format!("    {node_var}.rotation.set({}, {}, {});\n", r[0], r[1], r[2]));

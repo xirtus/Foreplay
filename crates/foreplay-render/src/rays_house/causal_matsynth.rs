@@ -36,6 +36,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod rock_material;
+
 use std::f32::consts::PI;
 
 use bevy_math::Vec3;
@@ -1319,13 +1321,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let o_uvw = inv_basis * (hit_ro_rest - tile.world_origin_size.xyz);
     let d_uvw = inv_basis * hit_rd_rest;
     let gaussian_hit = gaussian_intersect(ti, o_uvw, d_uvw);
-    let uses_gaussian = gaussian_hit.w > 0.5;
+    let coarse_distance = length(world_p - ro);
+    let metric_distance = gaussian_hit.z / max(length(hit_f_inv * rd), 1e-6);
+    // Limit the local relief to a material-scale displacement of an already visible,
+    // similarly oriented opaque surface. Instance tags use Rays House's GLASS_OR_WATER bit.
+    let base_normal_world = safe_normalize(transpose(hit_f_inv) * n0, n0);
+    let uses_gaussian = gaussian_hit.w > 0.5
+        && abs(metric_distance - coarse_distance) <= 0.075
+        && (bitcast<u32>(surf.motion_flags_id.z) & 8u) == 0u
+        && dot(surf.normal_roughness.xyz, base_normal_world) >= 0.5;
 
     if (uses_gaussian) {
         uv_eval = gaussian_hit.xy;
         jet = gaussian_jet(uv_eval);
-        let metric_distance = gaussian_hit.z / max(length(hit_f_inv * rd), 1e-6);
-        write_gaussian_debug(tidx, vec4<f32>(length(world_p - ro), metric_distance, jet.h, 1.0));
+        write_gaussian_debug(tidx, vec4<f32>(coarse_distance, metric_distance, jet.h, 1.0));
     } else if ((flags & TILE_FLAG_HOLOPRISM_RELIEF) != 0u) {
         let h_env = max(bitcast<f32>(tile.holoprism_words[2].y) * 4.0, 0.01);
         var t_enter = 0.0;
@@ -2020,6 +2029,24 @@ impl CausalMatsynthPipeline {
         self.set_scene(scene);
         self.gaussian_tile = Some(gaussian.with_scene_tile_index(tile_index));
         true
+    }
+
+    /// Attach an optional rock relief approximation while retaining the source tile as fallback.
+    pub fn set_rock_relief_scene(
+        &mut self,
+        scene: CausalMatsynthScene,
+        tile_index: u32,
+        max_lobes: usize,
+        max_rms_error_m: f32,
+    ) -> Option<rock_material::RockReliefFit> {
+        let fit = scene.tiles.get(tile_index as usize)
+            .and_then(|tile| rock_material::fit_rock_relief(tile, max_lobes));
+        self.set_scene(scene);
+        let (relief, receipt) = fit?;
+        if max_rms_error_m.is_finite() && receipt.rms_error_m <= max_rms_error_m {
+            self.gaussian_tile = relief.pack_gpu().map(|gpu| gpu.with_scene_tile_index(tile_index));
+        }
+        Some(receipt)
     }
 
     /// Update only [`WorldFieldCell32`] and [`ClusterProjectionDelta`] buffers on the next frame.

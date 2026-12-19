@@ -12,6 +12,9 @@ pub mod playtest_dump;
 pub mod poly_mcp;
 pub mod prover_10kx;
 pub mod rpc;
+mod road_tools;
+mod rockforge_tools;
+mod terrain_recipe_tools;
 
 pub use cmaes_feel_optimizer::*;
 pub use feel_autotuner::{
@@ -92,6 +95,7 @@ pub struct HarnessSession {
     redo_stack: Vec<EditorCommand>,
     undo_journal: Vec<SessionUndoKind>,
     redo_journal: Vec<SessionRedoEntry>,
+    next_road_index: u32,
 }
 
 impl HarnessSession {
@@ -109,6 +113,7 @@ impl HarnessSession {
             redo_stack: Vec::new(),
             undo_journal: Vec::new(),
             redo_journal: Vec::new(),
+            next_road_index: 1,
         }
     }
 

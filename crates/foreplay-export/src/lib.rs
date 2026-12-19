@@ -11,6 +11,7 @@ pub mod impossible_port_transcoder;
 pub mod khr_gaussian_spz;
 pub mod pck_archive;
 pub mod range_streamer;
+pub mod rockforge;
 pub mod sexpkg_zero;
 pub mod universal_package;
 pub mod wasm_webgpu;

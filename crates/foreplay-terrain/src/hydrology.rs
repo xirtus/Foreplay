@@ -347,51 +347,50 @@ pub fn compute_flow_accumulation(field: &HeightField) -> Vec<f32> {
         hb.total_cmp(&ha).then_with(|| a.cmp(&b))
     });
 
-    const OFFSETS: [(isize, isize); 8] = [
-        (-1, 0),
-        (1, 0),
-        (0, -1),
-        (0, 1),
-        (-1, -1),
-        (1, -1),
-        (-1, 1),
-        (1, 1),
-    ];
-
-    let inv_cell = 1.0 / field.cell_size.max(1e-5);
-    let inv_diag = inv_cell * std::f32::consts::FRAC_1_SQRT_2;
-
     for idx in order {
-        let x = idx % w;
-        let z = idx / w;
-        let hc = field.data[idx];
-        if !hc.is_finite() {
-            continue;
-        }
-        let mut best_slope = 0.0_f32;
-        let mut best_nbr = usize::MAX;
-        for (k, &(dx, dz)) in OFFSETS.iter().enumerate() {
-            let nx = x as isize + dx;
-            let nz = z as isize + dz;
-            if nx < 0 || nz < 0 || nx >= w as isize || nz >= h as isize {
-                continue;
-            }
-            let n_idx = nz as usize * w + nx as usize;
-            let hn = field.data[n_idx];
-            if !hn.is_finite() || hn >= hc {
-                continue;
-            }
-            let slope = (hc - hn) * if k < 4 { inv_cell } else { inv_diag };
-            if slope > best_slope {
-                best_slope = slope;
-                best_nbr = n_idx;
-            }
-        }
-        if best_nbr != usize::MAX {
-            area[best_nbr] += area[idx];
+        if let Some(receiver) = d8_receiver(field, idx) {
+            area[receiver] += area[idx];
         }
     }
     area
+}
+
+pub(crate) const D8_OFFSETS: [(isize, isize); 8] = [
+    (-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1),
+];
+
+/// Select the steepest strictly downhill neighbor. Ties retain the fixed D8 traversal order.
+pub(crate) fn d8_receiver(field: &HeightField, index: usize) -> Option<usize> {
+    let width = field.width as usize;
+    let height = field.height as usize;
+    let (x, z) = (index % width, index / width);
+    let elevation = field.data[index];
+    if !elevation.is_finite() {
+        return None;
+    }
+    let inv_cell = 1.0 / field.cell_size.max(1e-5);
+    let inv_diag = inv_cell * std::f32::consts::FRAC_1_SQRT_2;
+    let mut best_slope = 0.0_f32;
+    let mut receiver = None;
+    for (direction, (dx, dz)) in D8_OFFSETS.into_iter().enumerate() {
+        let (Some(nx), Some(nz)) = (x.checked_add_signed(dx), z.checked_add_signed(dz)) else {
+            continue;
+        };
+        if nx >= width || nz >= height {
+            continue;
+        }
+        let neighbor = nz * width + nx;
+        let neighbor_elevation = field.data[neighbor];
+        if !neighbor_elevation.is_finite() || neighbor_elevation >= elevation {
+            continue;
+        }
+        let slope = (elevation - neighbor_elevation) * if direction < 4 { inv_cell } else { inv_diag };
+        if slope > best_slope {
+            best_slope = slope;
+            receiver = Some(neighbor);
+        }
+    }
+    receiver
 }
 
 /// Resample a 2D polyline uniformly at approximate arc-length `spacing` (preserving endpoints).

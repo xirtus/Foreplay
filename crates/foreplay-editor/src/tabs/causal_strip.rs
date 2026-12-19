@@ -18,7 +18,7 @@ use foreplay_atlas::diegetic_mcp_director::{
     resolve_langsplat_spatial_query,
 };
 use foreplay_core::causal_field::{
-    ActiveTier, DIRTY_ALL, FieldCellCoord, LangSplatV2Dict, PhysTalkCommand, ResponseCardId,
+    ActiveTier, DIRTY_ALL, FIELD_CHUNK_CELLS, FieldCellCoord, FieldChunk3D, LangSplatV2Dict, PhysTalkCommand, ResponseCardId,
     ResponseEnv, ResponseEvaluation, ResponsePalette, WorldField, WorldFieldCell32,
     WorldFieldCellUnpacked,
 };
@@ -32,12 +32,50 @@ use crate::theme::{
     CHROMA_MAGENTA_AI, CHROMA_MINT_UI, STUDIO_OBSIDIAN_CARD, STUDIO_OBSIDIAN_TEXT_MUTED,
 };
 
-/// Serializable snapshot of painted `WorldField` cells stored in `IrNode` properties
-/// so Undo/Redo (`EditorCommand::SetProperty` / `Batch`) restores exact causal cell state.
+/// Legacy region snapshot entry accepted when opening an older scene.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CausalFieldSnapshotEntry {
     pub coord: [i32; 3],
     pub unpacked: WorldFieldCellUnpacked,
+}
+
+#[derive(Serialize, Deserialize)]
+struct CausalFieldSnapshot {
+    cell_size_m: f32,
+    epoch: u16,
+    tick_count: u64,
+    chunks: Vec<FieldChunk3D>,
+}
+
+impl CausalFieldSnapshot {
+    fn into_field(self) -> Option<WorldField> {
+        if !self.cell_size_m.is_finite() || self.cell_size_m <= 0.0
+            || self.chunks.iter().any(|chunk| chunk.cells.len() != FIELD_CHUNK_CELLS)
+        {
+            return None;
+        }
+        let count = self.chunks.len();
+        let chunks: BTreeMap<_, _> = self.chunks.into_iter().map(|chunk| (chunk.coord, chunk)).collect();
+        (chunks.len() == count).then_some(WorldField {
+            cell_size_m: self.cell_size_m,
+            epoch: self.epoch,
+            tick_count: self.tick_count,
+            chunks,
+        })
+    }
+}
+
+fn seed_world_field(clusters: &[SemanticSplatCluster]) -> WorldField {
+    let mut field = WorldField::new(1.0);
+    for cluster in clusters {
+        let coord = field.world_to_cell(Vec3::from_array(cluster.position));
+        field.set_cell(coord, WorldFieldCell32::with_card(cluster.card_id, 18.0));
+    }
+    field.set_cell(
+        FieldCellCoord { x: 0, y: 0, z: 0 },
+        WorldFieldCell32::with_card(ResponseCardId::DryTimber, 20.0),
+    );
+    field
 }
 
 /// Persistent editor state for the live `CausalField` & `PhysTalk` Director Strip.
@@ -70,19 +108,11 @@ pub struct CausalFieldDirectorState {
 
 impl Default for CausalFieldDirectorState {
     fn default() -> Self {
-        let mut world_field = WorldField::new(1.0);
         let palette = ResponsePalette::curated_default();
         let (lang_dict, semantic_clusters) = build_default_causal_semantic_dict();
-
-        // Seed initial cells matching canonical LangSplat clusters so live inspection works immediately.
-        for cl in &semantic_clusters {
-            let coord = world_field.world_to_cell(Vec3::from_array(cl.position));
-            let cell = WorldFieldCell32::with_card(cl.card_id, 18.0);
-            world_field.set_cell(coord, cell);
-        }
+        let world_field = seed_world_field(&semantic_clusters);
         let origin_coord = FieldCellCoord { x: 0, y: 0, z: 0 };
-        let origin_cell = WorldFieldCell32::with_card(ResponseCardId::DryTimber, 20.0);
-        world_field.set_cell(origin_coord, origin_cell);
+        let origin_cell = world_field.get_cell(origin_coord).expect("field origin is seeded");
         let u = origin_cell.unpack_all();
         let digest = world_field.digest_fnv1a();
 
@@ -141,25 +171,14 @@ impl CausalFieldDirectorState {
         }
     }
 
-    /// Serializes populated cells around the active region for Undo/Redo property tracking.
+    /// Serializes the packed, sparse field so command history restores its exact state.
     fn encode_snapshot_json(&self) -> String {
-        let mut entries = Vec::new();
-        for dx in -4..=4 {
-            for dz in -4..=4 {
-                let c = FieldCellCoord {
-                    x: self.selected_coord.x + dx,
-                    y: self.selected_coord.y,
-                    z: self.selected_coord.z + dz,
-                };
-                if let Some(cell) = self.world_field.get_cell(c) {
-                    entries.push(CausalFieldSnapshotEntry {
-                        coord: [c.x, c.y, c.z],
-                        unpacked: cell.unpack_all(),
-                    });
-                }
-            }
-        }
-        serde_json::to_string(&entries).unwrap_or_else(|_| "[]".into())
+        serde_json::to_string(&CausalFieldSnapshot {
+            cell_size_m: self.world_field.cell_size_m,
+            epoch: self.world_field.epoch,
+            tick_count: self.world_field.tick_count,
+            chunks: self.world_field.chunks.values().cloned().collect(),
+        }).expect("packed world field serializes to JSON")
     }
 }
 
@@ -179,29 +198,38 @@ pub fn sync_causal_field_from_scene(app: &mut ForeplayEditorApp) {
         });
 
     let Some(node) = causal_node else {
+        if app.causal_field_state.last_causal_node_id.take().is_some() {
+            app.causal_field_state.world_field = seed_world_field(&app.causal_field_state.semantic_clusters);
+            app.causal_field_state.last_synced_digest_prop = None;
+        }
         return;
     };
     let digest_prop = match node.properties.get("world_field_digest_after") {
         Some(IrValue::I64(d)) => Some(*d),
         _ => None,
     };
-    if digest_prop == app.causal_field_state.last_synced_digest_prop {
+    if Some(node.id) == app.causal_field_state.last_causal_node_id
+        && digest_prop == app.causal_field_state.last_synced_digest_prop
+    {
         return;
     }
 
-    if let Some(IrValue::String(json)) = node.properties.get("causal_cells_snapshot_json")
-        && let Ok(entries) = serde_json::from_str::<Vec<CausalFieldSnapshotEntry>>(json)
-    {
-        for entry in entries {
-            let coord = FieldCellCoord {
-                x: entry.coord[0],
-                y: entry.coord[1],
-                z: entry.coord[2],
-            };
-            app.causal_field_state
-                .world_field
-                .set_cell(coord, WorldFieldCell32::from_unpacked(&entry.unpacked));
-        }
+    let field = match node.properties.get("causal_cells_snapshot_json") {
+        Some(IrValue::String(json)) => serde_json::from_str::<CausalFieldSnapshot>(json)
+            .ok().and_then(CausalFieldSnapshot::into_field)
+            .or_else(|| {
+                let entries = serde_json::from_str::<Vec<CausalFieldSnapshotEntry>>(json).ok()?;
+                let mut field = seed_world_field(&app.causal_field_state.semantic_clusters);
+                for entry in entries {
+                    let [x, y, z] = entry.coord;
+                    field.set_cell(FieldCellCoord { x, y, z }, WorldFieldCell32::from_unpacked(&entry.unpacked));
+                }
+                Some(field)
+            }),
+        _ => Some(seed_world_field(&app.causal_field_state.semantic_clusters)),
+    };
+    if let Some(field) = field {
+        app.causal_field_state.world_field = field;
         app.causal_field_state.last_synced_digest_prop = digest_prop;
         app.causal_field_state.last_causal_node_id = Some(node.id);
     }
@@ -296,7 +324,6 @@ pub fn paint_world_field_cell(
 
     sync_causal_field_from_scene(app);
 
-    let prev_snapshot_json = app.causal_field_state.encode_snapshot_json();
     let digest_before = app.causal_field_state.world_field.digest_fnv1a();
 
     let mut unpacked = app
@@ -349,16 +376,7 @@ pub fn paint_world_field_cell(
         ),
     ];
 
-    let (node_id, mut commands) = ensure_causal_volume_node_commands(app, props);
-    // Ensure old_value on causal_cells_snapshot_json preserves prior field state if newly inserted
-    if let Some(EditorCommand::SetProperty {
-        old_value, ..
-    }) = commands.iter_mut().find(|c| {
-        matches!(c, EditorCommand::SetProperty { key, .. } if key == "causal_cells_snapshot_json")
-    }) && old_value.is_none()
-    {
-        *old_value = Some(IrValue::String(prev_snapshot_json));
-    }
+    let (node_id, commands) = ensure_causal_volume_node_commands(app, props);
 
     app.execute_command(EditorCommand::Batch {
         label: format!("PaintCausalCell({},{},{})", coord.x, coord.y, coord.z),
@@ -393,7 +411,6 @@ pub fn dispatch_phystalk_intervention(
 ) -> Result<Vec<ResolvedCausalTarget>, String> {
     sync_causal_field_from_scene(app);
 
-    let prev_snapshot_json = app.causal_field_state.encode_snapshot_json();
     let digest_before = app.causal_field_state.world_field.digest_fnv1a();
 
     let resolved = match semantic_query.as_ref() {
@@ -451,8 +468,7 @@ pub fn dispatch_phystalk_intervention(
         .active_scene
         .nodes
         .get(&causal_node_id)
-        .and_then(|n| n.properties.get("causal_cells_snapshot_json").cloned())
-        .or_else(|| Some(IrValue::String(prev_snapshot_json)));
+        .and_then(|n| n.properties.get("causal_cells_snapshot_json").cloned());
 
     let old_digest_prop = app
         .session
@@ -775,11 +791,11 @@ mod tests {
         app.populate_starter_scene();
 
         let digest_initial = app.causal_field_state.world_field.digest_fnv1a();
-        let coord = FieldCellCoord::new(2, 0, -1);
+        let coord = FieldCellCoord { x: 2, y: 0, z: -1 };
         let painted = paint_world_field_cell(
             &mut app,
             coord,
-            ResponseCardId::PineLitter,
+            ResponseCardId::DryPineNeedles,
             180.0,
             0.08,
             0.02,
@@ -790,6 +806,7 @@ mod tests {
         .expect("paint WorldFieldCell32");
         assert!(painted.fuel() > 0.7);
         assert!(painted.temperature_c() > 100.0);
+        let painted_digest = app.causal_field_state.world_field.digest_fnv1a();
 
         let causal_node_id = app
             .causal_field_state
@@ -834,8 +851,10 @@ mod tests {
         assert!(!resolved.is_empty());
 
         // Undo restores WorldField snapshot cleanly
-        assert!(app.undo());
-        assert!(app.undo());
+        app.undo();
+        sync_causal_field_from_scene(&mut app);
+        assert_eq!(app.causal_field_state.world_field.digest_fnv1a(), painted_digest);
+        app.undo();
         sync_causal_field_from_scene(&mut app);
         assert_eq!(
             app.causal_field_state.world_field.digest_fnv1a(),

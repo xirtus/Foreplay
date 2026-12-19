@@ -25,6 +25,7 @@ use foreplay_atlas::diegetic_mcp_director::{
     validate_wrangle_wgsl_naga,
 };
 use foreplay_core::rock_forge::RockArchetype;
+use foreplay_ir::rock_recipe::{RockFormation, RockOutput, RockRecipe};
 use foreplay_ir::{IrValue, NodeId};
 use foreplay_polyamour::geo_detail::{AttrDomain, GeoDetail, SpreadsheetSlice};
 use foreplay_polyamour::sop_dag::{
@@ -156,13 +157,11 @@ impl SopPresetTemplate {
             ),
             Self::RockForgeBasalt => (
                 "rock_forge_sop",
-                SopOp::RockForgeSop {
-                    archetype: RockArchetype::ColumnarBasalt,
-                    radius_m: 1.4,
-                    height_m: 2.2,
-                    subdivisions: 6,
-                    seed: 42,
-                    fractured: false,
+                SopOp::RockRecipeSop {
+                    recipe: RockRecipe {
+                        subdivisions: 6,
+                        ..RockRecipe::preset(RockFormation::ColumnarBasalt, 2.8, 2.2, 42)
+                    },
                 },
             ),
             Self::VoronoiFracture => (
@@ -1443,7 +1442,55 @@ fn render_sop_network_tab(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                 let _ = toggle_sop_flag(app, sel_id, SopFlagKind::Lock);
             }
         });
+        draw_rock_sop_controls(app, ui, &node.op, sel_id);
     }
+}
+
+fn draw_rock_sop_controls(app: &mut ForeplayEditorApp, ui: &mut Ui, op: &SopOp, id: SopNodeId) {
+    let base = match op {
+        SopOp::RockRecipeSop { recipe } => recipe.clone(),
+        SopOp::RockForgeSop { archetype, radius_m, height_m, subdivisions, seed, fractured } => {
+            let formation = match archetype {
+                RockArchetype::ColumnarBasalt => RockFormation::ColumnarBasalt,
+                RockArchetype::SlateSlabs => RockFormation::SlateSlabs,
+                RockArchetype::BlockyGranite => RockFormation::BlockyGranite,
+                RockArchetype::LayeredSandstone => RockFormation::LayeredSandstone,
+                RockArchetype::RiverCobble => RockFormation::RiverCobble,
+            };
+            RockRecipe {
+                subdivisions: (*subdivisions).clamp(4, 32) & !1,
+                output: if *fractured { RockOutput::FractureKit } else { RockOutput::SingleStone },
+                ..RockRecipe::preset(formation, radius_m * 2.0, *height_m, *seed)
+            }
+        }
+        _ => return,
+    };
+    ui.collapsing("RockForge recipe", |ui| {
+        let scene = app.open_scenes[app.active_scene_index].id;
+        let key = ui.id().with(("rock_recipe", scene, id));
+        let mut draft = ui.ctx().data_mut(|data| {
+            data.get_temp::<(RockRecipe, RockRecipe)>(key)
+                .filter(|(original, _)| original == &base)
+                .map_or_else(|| base.clone(), |(_, draft)| draft)
+        });
+        super::rock_forge::recipe_controls(ui, &mut draft, false);
+        let validation = draft.validate();
+        if let Err(error) = &validation {
+            ui.colored_label(crate::theme::COLOR_ERROR_RED, error);
+        }
+        let apply = ui.add_enabled(draft != base && validation.is_ok(), egui::Button::new("Apply recipe")).clicked();
+        if apply {
+            let action = SopPatchAction::UpdateOp {
+                target: SopPatchNodeRef::Existing(id),
+                new_op: SopOp::RockRecipeSop { recipe: draft.clone() },
+            };
+            match dispatch_sop_patch(app, vec![action]) {
+                Ok(_) => return,
+                Err(error) => app.log(LogLevel::Warn, error),
+            }
+        }
+        ui.ctx().data_mut(|data| data.insert_temp(key, (base, draft)));
+    });
 }
 
 fn render_polycop_network_tab(app: &mut ForeplayEditorApp, ui: &mut Ui) {
@@ -1860,7 +1907,6 @@ fn render_fhda_knobs_tab(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use foreplay_polyamour::sop_dag::SopPinEdge;
 
     #[test]
     fn sop_dag_flags_and_merkle_hash_mutate_via_editor_command_with_undo_redo() {
@@ -1915,7 +1961,7 @@ mod tests {
                 .flags
                 .lock
         );
-        assert!(app.undo());
+        app.undo();
         sync_mandala_from_scene(&mut app);
         assert!(
             !app.mandala_graph_state
@@ -1926,12 +1972,9 @@ mod tests {
                 .lock,
             "Undo must clear Lock flag via IrScene rollback"
         );
-        let _ = SopPinEdge {
-            from_node: bypass_target,
-            from_output: 0,
-            to_node: bypass_target,
-            to_input: 0,
-        };
+        app.redo();
+        sync_mandala_from_scene(&mut app);
+        assert!(app.mandala_graph_state.sop_dag.get_node(bypass_target).unwrap().flags.lock);
     }
 
     #[test]
@@ -1950,7 +1993,7 @@ mod tests {
         let mut app = ForeplayEditorApp::new("MandalaCopTest");
         app.populate_starter_scene();
         let hash = dispatch_cop_patch(&mut app, Vec::new(), None).expect("COP eval patch");
-        assert_ne!(hash, CopMerkleHash::from_bytes(&[]));
+        assert_eq!(app.mandala_graph_state.last_cop_hash, Some(hash));
         assert!(!app.mandala_graph_state.last_cop_preview_rgba.is_empty());
         let cop_node = app
             .mandala_graph_state
@@ -1962,11 +2005,12 @@ mod tests {
                 .active_scene
                 .nodes
                 .get(&cop_node)
-                .and_then(|n| n.properties.get("poly_cop_graph_json"))
+                .and_then(|n| n.properties.get("cop_graph_json"))
                 .is_some()
         );
-        assert!(app.undo());
+        app.undo();
         sync_mandala_from_scene(&mut app);
+        assert!(!app.session.tree.active_scene.nodes.contains_key(&cop_node));
     }
 
     #[test]

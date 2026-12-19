@@ -10,7 +10,10 @@
 //!   array count/offset, wave/displace strength, and `getPointAt(t)` rail grinding).
 
 use bevy_math::Vec3;
+use foreplay_ir::rock_finish::RockMaterialProfile;
+use foreplay_ir::rock_recipe::RockRecipeBinding;
 use foreplay_ir::{IrNode, IrScene, IrValue, NodeId};
+use foreplay_polyamour::rock_authoring::{ROCK_MASKS, RockPreviewMesh, assemble_rock_geometry};
 use foreplay_polyamour::{
     PolyMesh, PolyModifier, PolyamourSemanticAttributes, ShapeKeySet,
     compile_polyamour_game_bundle, evaluate_modifier_stack, parse_polyops_v2,
@@ -50,6 +53,15 @@ pub struct BakedPolyamourAsset {
     pub roughness: f32,
     /// Whether any grind rail splines form closed loops.
     pub spline_closed_flags: Vec<bool>,
+    pub rock: Option<BakedRockAttributes>,
+}
+
+/// Rock material and named geometry masks exported alongside portable geometry.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BakedRockAttributes {
+    pub material: RockMaterialProfile,
+    pub material_id: String,
+    pub masks: Vec<[f32; ROCK_MASKS.len()]>,
 }
 
 /// A scene node carrying Polyamour 3D modeling metadata and its baked Three.js representation.
@@ -64,6 +76,41 @@ pub struct ThreeJsParametricPolyamourAsset {
 impl ThreeJsParametricPolyamourAsset {
     /// Inspects an `IrNode` and extracts a `ThreeJsParametricPolyamourAsset` if Polyamour metadata is present.
     pub fn from_node(node: &IrNode) -> Option<Self> {
+        if let Ok(binding) = RockRecipeBinding::from_node(node) {
+            let pieces = foreplay_terrain::rockforge::cook_rock_asset_preview(&binding.recipe).ok()?;
+            let rock = RockPreviewMesh::from_cooked_geometry(&assemble_rock_geometry(&pieces));
+            let tri = rock.triangles;
+            if tri.indices.is_empty() {
+                return None;
+            }
+            let material = RockMaterialProfile::from_recipe(&binding.recipe);
+            return Some(Self {
+                node_id: node.id,
+                node_name: node.name.clone(),
+                primitive: "RockForge".into(),
+                baked: BakedPolyamourAsset {
+                    positions: tri.positions.iter().flat_map(|p| p.to_array()).collect(),
+                    normals: tri.normals.iter().flat_map(|n| n.to_array()).collect(),
+                    uvs: tri.uvs.into_iter().flatten().collect(),
+                    uv2: Vec::new(),
+                    indices: tri.indices,
+                    morph_targets: BTreeMap::new(),
+                    grind_rail_splines: Vec::new(),
+                    convex_hull_points: Vec::new(),
+                    walkable_nav_faces: Vec::new(),
+                    color_hex: extract_color_hex(&node.properties),
+                    metalness: 0.0,
+                    roughness: material.roughness,
+                    spline_closed_flags: Vec::new(),
+                    rock: Some(BakedRockAttributes {
+                        material,
+                        material_id: binding.recipe.material_id,
+                        masks: rock.masks,
+                    }),
+                },
+            });
+        }
+
         let has_primitive = node.properties.contains_key("polyamour_primitive");
         let has_ops = node.properties.contains_key("polyamour_ops")
             || node.properties.contains_key("polyops")
@@ -231,6 +278,7 @@ impl ThreeJsParametricPolyamourAsset {
             metalness,
             roughness,
             spline_closed_flags,
+            rock: None,
         };
 
         Some(Self {
@@ -528,8 +576,10 @@ pub fn generate_node_scene_ts(asset: &ThreeJsParametricPolyamourAsset) -> String
         \x20   geom_{id_idx}.setAttribute('position', new THREE.BufferAttribute(pos_{id_idx}, 3));\n\
         \x20   geom_{id_idx}.setAttribute('normal', new THREE.BufferAttribute(norm_{id_idx}, 3));\n\
         \x20   geom_{id_idx}.setAttribute('uv', new THREE.BufferAttribute(uv_{id_idx}, 2));\n\
-        \x20   geom_{id_idx}.setAttribute('uv2', new THREE.BufferAttribute(uv2_{id_idx}, 2));\n\
-        \x20   geom_{id_idx}.setAttribute('uv1', new THREE.BufferAttribute(uv2_{id_idx}, 2));\n\
+        \x20   if (uv2_{id_idx}.length > 0) {{\n\
+        \x20       geom_{id_idx}.setAttribute('uv2', new THREE.BufferAttribute(uv2_{id_idx}, 2));\n\
+        \x20       geom_{id_idx}.setAttribute('uv1', new THREE.BufferAttribute(uv2_{id_idx}, 2));\n\
+        \x20   }}\n\
         \x20   geom_{id_idx}.setIndex(new THREE.BufferAttribute(idx_{id_idx}, 1));\n"
     ));
 
@@ -547,19 +597,27 @@ pub fn generate_node_scene_ts(asset: &ThreeJsParametricPolyamourAsset) -> String
         ts.push_str("    ];\n");
     }
 
-    // Material and Mesh
+    if let Some(rock) = &b.rock {
+        write_rock_material(&mut ts, id_idx, rock);
+    } else {
+        ts.push_str(&format!(
+            "    const mat_{id_idx} = new THREE.MeshStandardMaterial({{ color: {}, metalness: {}, roughness: {} }});\n",
+            b.color_hex, b.metalness, b.roughness
+        ));
+    }
     ts.push_str(&format!(
-        "    const mat_{id_idx} = new THREE.MeshStandardMaterial({{\n\
-        \x20       color: {},\n\
-        \x20       metalness: {},\n\
-        \x20       roughness: {},\n\
-        \x20   }});\n\
-        \x20   const {node_var} = new THREE.Mesh(geom_{id_idx}, mat_{id_idx});\n\
+        "    const {node_var} = new THREE.Mesh(geom_{id_idx}, mat_{id_idx});\n\
         \x20   {node_var}.castShadow = true;\n\
         \x20   {node_var}.receiveShadow = true;\n\
-        \x20   {node_var}.userData.polyamourAsset = true;\n",
-        b.color_hex, b.metalness, b.roughness
+        \x20   {node_var}.userData.polyamourAsset = true;\n"
     ));
+    if let Some(rock) = &b.rock {
+        let material = serde_json::to_string(&rock.material).expect("serializable rock material");
+        let material_id = serde_json::to_string(&rock.material_id).expect("serializable material ID");
+        ts.push_str(&format!(
+            "    {node_var}.userData.rockForgeMaterial = {{ id: {material_id}, profile: {material} }};\n"
+        ));
+    }
 
     // Morph target dictionary & influences
     if !b.morph_targets.is_empty() {
@@ -600,6 +658,33 @@ pub fn generate_node_scene_ts(asset: &ThreeJsParametricPolyamourAsset) -> String
     }
 
     ts
+}
+
+fn write_rock_material(ts: &mut String, id: u32, rock: &BakedRockAttributes) {
+    let material = &rock.material;
+    let [r, g, b] = material.base_color;
+    let [ar, ag, ab] = material.attenuation_color;
+    let ior = material.ior.min(2.333);
+    ts.push_str(&format!(
+        "    const mat_{id} = new THREE.MeshPhysicalMaterial({{\n\
+        \x20       color: new THREE.Color().setRGB({r}, {g}, {b}),\n\
+        \x20       metalness: 0, roughness: {}, transmission: {}, ior: {ior},\n\
+        \x20       thickness: {}, attenuationDistance: {}, dispersion: {},\n\
+        \x20       attenuationColor: new THREE.Color().setRGB({ar}, {ag}, {ab}),\n\
+        \x20   }});\n",
+        material.roughness,
+        material.transmission,
+        material.thickness_m,
+        material.attenuation_distance_m,
+        material.dispersion
+    ));
+    for (index, mask) in ROCK_MASKS.iter().enumerate() {
+        let data = rock.masks.iter().map(|values| values[index]).collect::<Vec<_>>();
+        let values = format_float_array(&data);
+        ts.push_str(&format!(
+            "    geom_{id}.setAttribute('rock_{mask}', new THREE.BufferAttribute(new Float32Array({values}), 1));\n"
+        ));
+    }
 }
 
 // ----------------- Helpers -----------------
@@ -950,6 +1035,30 @@ fn format_uint_array(uints: &[u32]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rock_forge_scene_export_preserves_recipe_geometry_and_diamond_parameters() {
+        use foreplay_ir::rock_recipe::{RockFormation, RockOutput, RockRecipe};
+        let id = NodeId::new(1, 1).unwrap();
+        let binding = RockRecipeBinding {
+            recipe: RockRecipe {
+                output: RockOutput::CutGem,
+                ..RockRecipe::preset(RockFormation::Diamond, 0.40, 0.26, 833)
+            },
+        };
+        let foreplay_ir::EditorCommand::InsertNode { node } = binding.insert_command(id, "Diamond".into()).unwrap()
+        else { panic!("expected a node insertion") };
+        let mut scene = IrScene::new("RockForge web fixture");
+        scene.nodes.insert(id, node);
+        let reopened = IrScene::from_fscn_str(&scene.to_fscn_string()).unwrap();
+        let asset = ThreeJsParametricPolyamourAsset::from_node(&reopened.nodes[&id]).unwrap();
+        assert_eq!(asset.baked.rock.as_ref().unwrap().material.ior, 2.417);
+        let generated = generate_node_scene_ts(&asset);
+        assert!(generated.contains("new THREE.MeshPhysicalMaterial"));
+        assert!(generated.contains("ior: 2.333"));
+        assert!(generated.contains("setAttribute('rock_erosion'"));
+        assert!(generated.contains("\"ior\":2.417"));
+    }
 
     #[test]
     fn test_polyamour_asset_extraction_from_primitive() {
