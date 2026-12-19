@@ -27,6 +27,9 @@ pub enum TissueKind {
     Fat,
     /// Nail plate (drawn on top of the skin).
     Nail,
+    /// Superficial vein (back of the hand, top of the foot); shows on lean,
+    /// warm or muscular bodies.
+    Vein,
 }
 
 /// Which part of the extremity a shape belongs to. Shapes of the same group
@@ -278,7 +281,9 @@ impl PosedTissue {
                 let outline = Vec3::new(du.max(0.0), dv.max(0.0), 0.0).length() + du.max(dv).min(0.0) - corner;
                 let round = thickness * 0.45;
                 let q2 = Vec3::new((d_r + round).max(0.0), (outline + round).max(0.0), 0.0);
-                q2.length() + (d_r + round).max(outline + round).min(0.0) - round
+                let plate = q2.length() + (d_r + round).max(outline + round).min(0.0) - round;
+                // Only the top of the arch: the cylinder's far side is no nail.
+                plate.max(-(w + curve))
             }
         }
     }
