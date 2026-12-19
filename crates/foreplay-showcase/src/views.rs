@@ -37,6 +37,11 @@ pub fn all(lay: &Layout) -> Vec<View> {
     let b = lay.harbor.bay_center;
     let hp = lay.harbor.plaza;
     out.push(v("06_harbor", b + (b - hp).normalize() * 120.0 + Vec3::new(30.0, 55.0, 0.0), (b + hp) * 0.5, 55.0, (b + hp) * 0.5, 200.0));
+    // 6b. low over the bay, tilted down at the water: the piers and town sit above the frame, so
+    // only a traced reflection (FP_RT) can show them in the water; screen-space has nothing to copy
+    let out_b = (b - hp).normalize();
+    let near_w = b + (hp - b) * 0.35;
+    out.push(v("06b_harbor_water", b + out_b * 18.0 + Vec3::new(0.0, 3.0, 0.0), Vec3::new(near_w.x, -6.0, near_w.z), 60.0, near_w, 160.0));
     // 7. surf beach at sand level
     let sb = lay.surf_beach;
     let along = Vec3::new(-lay.surf_dir.y, 0.0, lay.surf_dir.x);
