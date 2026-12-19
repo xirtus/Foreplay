@@ -1367,7 +1367,7 @@ pub fn verify_iris_smallest_three_quat_48_and_delta_bitpack_roundtrip_suite() ->
 
     for i in 0..24usize {
         cases_executed += 1;
-        let axis = axis_from_seed((i as u32 + 1) * 0x9E37_79B9);
+        let axis = axis_from_seed((i as u32 + 1).wrapping_mul(0x9E37_79B9));
         let q = Quat::from_axis_angle(axis, (i as f32) * 0.27 - 1.5).to_array();
         let bits: Vec<(u8, u32)> = (1..=32u8)
             .map(|w| (w, 0xDEAD_BEEF_u32.wrapping_mul(u32::from(w) + i as u32)))

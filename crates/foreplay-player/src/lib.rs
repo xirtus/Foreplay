@@ -1,9 +1,11 @@
 //! Standalone native Foreplay Game Engine runtime player library & IPC debug server.
 
+pub mod arbor_showcase;
 pub mod asset_profile;
 pub mod debug_ipc;
 pub mod embedded_pack;
 pub mod fernbank_brand;
+pub mod fernbank_cloth_vellum;
 pub mod fernbank_locomotion;
 pub mod fernbank_world_fx;
 pub mod fluid_flux_mannequin;
@@ -12,10 +14,15 @@ pub mod fpck_v2_micro;
 pub mod hydration;
 pub mod hyper;
 pub mod hyper_play;
+pub mod megawave_runtime;
+pub mod nanite_metropolis_runtime;
+pub mod oxide_mst;
+pub mod persona_runtime;
 pub mod polyamour_runtime;
 pub mod runtime;
 pub mod showcase;
 pub mod sim_bridge;
+pub mod unified_godot_runtime;
 pub mod zero_parse_boot;
 pub mod zero_parse_pack;
 
@@ -35,11 +42,17 @@ pub use hydration::{
     HydratedCombatant, HydratedGameSession, HydrationError, SessionTelemetryReceipt,
     FIXED_DT_120HZ, FIXED_STEP_HZ,
 };
+pub use megawave_runtime::{MegawaveCausalEvent, MegawaveTickReceipt, MegawaveWorldRuntime};
 pub use polyamour_runtime::{
     hot_rebuild_node_collider, pack_node_id, parse_parametric_modifiers, unpack_node_id,
     LivePolyamourNodeState, LivePolyamourStats, PolyamourRuntimeError,
 };
 pub use runtime::{PlayerRuntime, PlayerTickSummary};
+pub use unified_godot_runtime::{
+    CsgLevelBakeReceipt, PckOverlaySummary, UnifiedCharacterSlot, UnifiedEngineRuntime,
+    UnifiedGdShaderSlot, UnifiedReplicatedBinding, UnifiedRuntimeConfig, UnifiedRuntimeError,
+    UnifiedScratchCapacities, UnifiedTickReceipt,
+};
 pub use zero_parse_boot::{
     BootMountStrategy, UniversalBootReceipt, UniversalImageLoader, PORTABLE_WGSL_SLAB_ID_OFFSET,
 };

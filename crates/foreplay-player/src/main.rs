@@ -56,6 +56,7 @@ mod hyper_survival_world;
 mod hyper_view;
 mod hyper_widgets;
 mod local_apps;
+mod oxide_mst_view;
 mod presentation;
 mod showcase_audio;
 mod showcase_beacons;
@@ -114,6 +115,27 @@ fn main() {
         && !args.iter().any(|a| a == "--fernbank")
     {
         args.push("--fernbank".into());
+    }
+    if let Some(index) = args.iter().position(|arg| arg == "--oxide-host") {
+        let result = (|| {
+            let address = args.get(index + 1).ok_or("pass a socket address to --oxide-host")?
+                .parse().map_err(|_| "invalid Oxide host socket address")?;
+            let save_path = oxide_path_arg(&args, "--oxide-save")?;
+            oxide_mst_view::host_lan(address, save_path)
+        })();
+        if let Err(error) = result {
+            eprintln!("{error}");
+            std::process::exit(2);
+        }
+        return;
+    }
+    if args.iter().any(|a| matches!(a.as_str(), "--oxide" | "--mst" | "--oxide-join")) {
+        if let Err(error) = oxide_join_args(&args) {
+            eprintln!("{error}");
+            std::process::exit(2);
+        }
+        run_windowed(IrScene::new("OxideFramework"), None, &args, None);
+        return;
     }
     if args.iter().any(|a| matches!(a.as_str(), "--hyper" | "--fernbank")) {
         let options=hyper_view::Options::parse(&args).unwrap_or_else(|e|{eprintln!("{e}");std::process::exit(2);});
@@ -547,6 +569,39 @@ fn run_self_test() {
     assert_eq!(post_sync_ang, pre_sync_ang, "Dynamic player angular velocity preserved with zero momentum loss");
     println!("      Verified: Mid-gameplay poly:// live-link MeshDeltaSync hot-rebuilt collider & splines with zero player momentum loss");
 
+    println!("[7/7] Verifying MegawaveWorldRuntime (WorldField + Continuum + Tessera + Clipmap + Flora + Zero-WAV Audio)...");
+    let mut megawave = foreplay_player::MegawaveWorldRuntime::new(
+        Some(&runtime.render_device),
+        0x4D45_4741,
+        Vec3::new(0.0, 2.0, 0.0),
+    )
+    .expect("MegawaveWorldRuntime initializes");
+    megawave.enqueue_event(foreplay_player::MegawaveCausalEvent::Rain {
+        center: Vec3::new(0.0, 2.0, 0.0),
+        radius_m: 3.0,
+        intensity: 0.85,
+    });
+    megawave.enqueue_event(foreplay_player::MegawaveCausalEvent::TireRut {
+        center: Vec3::new(-2.0, 2.0, 0.0),
+        velocity: Vec3::new(8.0, 0.0, 1.5),
+        load_n: 4200.0,
+        area_m2: 0.045,
+    });
+    let cam = foreplay_render::PerspectiveCamera3D::new(Vec3::new(0.0, 4.0, 6.0), 60.0, 16.0 / 9.0);
+    let mw_receipt = megawave
+        .step(Some(&runtime.render_device), 1.0 / 60.0, &[], &cam)
+        .expect("MegawaveWorldRuntime step succeeds");
+    assert!(mw_receipt.tessera_dgf_blocks >= 1 && mw_receipt.relightable_splat_count >= 1);
+    println!(
+        "      Verified: MegawaveWorldRuntime tick={} cells={} dgf_blocks={} splats={} modal_rms={:.4} canopy_rms={:.4}",
+        mw_receipt.tick,
+        mw_receipt.populated_cells,
+        mw_receipt.tessera_dgf_blocks,
+        mw_receipt.relightable_splat_count,
+        mw_receipt.modal_audio_rms,
+        mw_receipt.canopy_audio_rms,
+    );
+
     println!("============================================================");
     println!(" ALL SELF-TESTS PASSED (100% GREEN) — EXITING CODE 0       ");
     println!("============================================================");
@@ -572,6 +627,10 @@ struct PlayerApp {
     temple: Option<temple_view::TempleView>,
     mounted:Option<hyper_view::Options>,
     hyper:Option<hyper_view::View>,
+    oxide_mode: bool,
+    oxide_island: bool,
+    oxide_join: Option<OxideJoin>,
+    oxide: Option<oxide_mst_view::OxideMstView>,
     trial: Option<(Game, bool, bool)>,
     showcase: Option<showcase_view::ShowcaseView>,
     max_frames: Option<u64>,
@@ -587,7 +646,11 @@ impl PlayerApp {
         let want = self
             .hyper
             .as_ref()
-            .is_some_and(hyper_view::View::wants_cursor_capture);
+            .is_some_and(hyper_view::View::wants_cursor_capture)
+            || self
+                .oxide
+                .as_ref()
+                .is_some_and(oxide_mst_view::OxideMstView::wants_cursor_capture);
         if want == self.cursor_captured {
             return;
         }
@@ -601,6 +664,8 @@ impl PlayerApp {
                     window.set_cursor_visible(false);
                     self.cursor_captured = true;
                 } else if let Some(view) = &mut self.hyper {
+                    view.release_cursor_capture();
+                } else if let Some(view) = &mut self.oxide {
                     view.release_cursor_capture();
                 }
             } else {
@@ -623,7 +688,9 @@ impl ApplicationHandler for PlayerApp {
                 .filter(|session| session.temple_walk.is_some());
             let (title, width, height) = if let Some(options) = &self.mounted {
                 (options.profile.window_title(), 1280., 720.)
-            }else if self.trial.is_some() {
+            } else if self.oxide_mode {
+                (oxide_mst_view::OXIDE_WINDOW_TITLE, 1280.0, 720.0)
+            } else if self.trial.is_some() {
                 ("Coastal Trials  •  Foreplay", 1280.0, 720.0)
             } else if temple.is_some() {
                 ("Coastal Temple Island  •  Foreplay", 1152.0, 648.0)
@@ -664,6 +731,40 @@ impl ApplicationHandler for PlayerApp {
                             Err(e)=>{self.failure=Some(e);event_loop.exit();return;}
                         }
                     }
+                    if self.oxide_mode {
+                        let Some(queue) = runtime.render_device.queue() else {
+                            self.failure = Some("Missing GPU queue".into());
+                            event_loop.exit();
+                            return;
+                        };
+                        match oxide_mst_view::OxideMstView::new(
+                            device,
+                            queue,
+                            presenter.format(),
+                            size.width,
+                            size.height,
+                            self.muted,
+                            self.oxide_island,
+                        ) {
+                            Ok(mut view) => {
+                                if let Some(join) = &self.oxide_join
+                                    && let Err(error) = view.connect_lan(
+                                        join.address, join.name.clone(), join.profile.as_deref(),
+                                    )
+                                {
+                                    self.failure = Some(error);
+                                    event_loop.exit();
+                                    return;
+                                }
+                                self.oxide = Some(view);
+                            }
+                            Err(e) => {
+                                self.failure = Some(e);
+                                event_loop.exit();
+                                return;
+                            }
+                        }
+                    }
                     if let Some(session) = temple {
                         match temple_view::TempleView::new(device, presenter.format(), session, self.muted) {
                             Ok(view) => self.temple = Some(view),
@@ -690,7 +791,7 @@ impl ApplicationHandler for PlayerApp {
                         }
                     }
                     self.presenter = Some(presenter);
-                } else if self.mounted.is_some() || temple.is_some() || self.trial.is_some() || self.max_frames.is_some() {
+                } else if self.mounted.is_some() || self.oxide_mode || temple.is_some() || self.trial.is_some() || self.max_frames.is_some() {
                     self.failure = Some("No hardware surface for windowed playback".into());
                     event_loop.exit();
                     return;
@@ -725,11 +826,17 @@ impl ApplicationHandler for PlayerApp {
         _device_id: DeviceId,
         event: DeviceEvent,
     ) {
-        if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event
-            && let Some(view) = &mut self.hyper
-            && view.wants_cursor_capture()
-        {
-            view.mouse_motion([dx as f32, dy as f32]);
+        if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
+            if let Some(view) = &mut self.hyper
+                && view.wants_cursor_capture()
+            {
+                view.mouse_motion([dx as f32, dy as f32]);
+            }
+            if let Some(view) = &mut self.oxide
+                && view.wants_cursor_capture()
+            {
+                view.mouse_motion([dx as f32, dy as f32]);
+            }
         }
     }
 
@@ -740,10 +847,13 @@ impl ApplicationHandler for PlayerApp {
                     view.release_cursor_capture();
                     view.closing();
                 }
+                if let Some(view) = &mut self.oxide {
+                    view.release_cursor_capture();
+                }
                 self.sync_cursor_capture();
                 event_loop.exit();
             }
-            WindowEvent::KeyboardInput { event, .. } if !event.repeat || self.hyper.is_some() => {
+            WindowEvent::KeyboardInput { event, .. } if !event.repeat || self.hyper.is_some() || self.oxide.is_some() => {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     if let Some(view)=&mut self.hyper{
                         if let Err(e)=view.keyboard(code,event.state.is_pressed(),event.repeat,event.text.as_deref()){
@@ -752,6 +862,13 @@ impl ApplicationHandler for PlayerApp {
                         let quit = view.quit;
                         self.sync_cursor_capture();
                         if quit{event_loop.exit();}
+                    } else if let Some(view) = &mut self.oxide {
+                        view.keyboard(code, event.state.is_pressed(), event.repeat);
+                        let quit = view.quit;
+                        self.sync_cursor_capture();
+                        if quit {
+                            event_loop.exit();
+                        }
                     }else if code == KeyCode::Escape && event.state.is_pressed() {
                         event_loop.exit();
                     } else if let Some(view) = &mut self.showcase {
@@ -769,6 +886,9 @@ impl ApplicationHandler for PlayerApp {
             }
             WindowEvent::CursorMoved{position,..}=>{
                 if let (Some(v),Some(w))=(&mut self.hyper,&self.window){let s=w.inner_size();v.cursor([position.x as f32,position.y as f32],[s.width,s.height]);}
+                if let Some(v) = &mut self.oxide {
+                    v.cursor([position.x as f32, position.y as f32]);
+                }
             }
             WindowEvent::MouseInput{state,button,..}=>{
                 use winit::event::MouseButton;
@@ -778,13 +898,26 @@ impl ApplicationHandler for PlayerApp {
                     self.sync_cursor_capture();
                     if quit{event_loop.exit();}
                 }
+                if let Some(v) = &mut self.oxide && matches!(button, MouseButton::Left | MouseButton::Right) {
+                    v.click(button == MouseButton::Right, state.is_pressed());
+                    let quit = v.quit;
+                    self.sync_cursor_capture();
+                    if quit {
+                        event_loop.exit();
+                    }
+                }
             }
             WindowEvent::MouseWheel{delta,..}=>{
                 use winit::event::MouseScrollDelta::*;
-                if let Some(v)=&mut self.hyper{v.scroll(match delta{LineDelta(_,y)=>y,PixelDelta(p)=>p.y as f32/32.});}
+                let dy = match delta{LineDelta(_,y)=>y,PixelDelta(p)=>p.y as f32/32.};
+                if let Some(v)=&mut self.hyper{v.scroll(dy);}
+                if let Some(v)=&mut self.oxide{v.scroll(dy);}
             }
             WindowEvent::Focused(false) => {
                 if let Some(v)=&mut self.hyper{v.focus_lost();}
+                if let Some(v) = &mut self.oxide {
+                    v.focus_lost();
+                }
                 self.sync_cursor_capture();
                 if let Some(view) = &mut self.showcase {
                     view.focus_lost();
@@ -809,7 +942,7 @@ impl ApplicationHandler for PlayerApp {
                     return;
                 }
                 if let Some(runtime) = self.runtime.as_mut() {
-                    if self.hyper.is_some() || self.temple.is_some() || self.showcase.is_some() {
+                    if self.hyper.is_some() || self.oxide.is_some() || self.temple.is_some() || self.showcase.is_some() {
                         runtime.poll_debug_ipc();
                         runtime.poll_polyamour_live_link();
                     } else {
@@ -849,9 +982,23 @@ impl ApplicationHandler for PlayerApp {
                         if let Some(v)=&mut self.hyper && let Err(e)=v.draw(device,queue,&frame.texture,&runtime.audio_driver){
                             self.failure=Some(e);event_loop.exit();return;
                         }
+                        let mut oxide_quit = false;
+                        if let Some(v) = &mut self.oxide {
+                            let scale = self.window.as_ref().map_or(1.0, |w| w.scale_factor() as f32);
+                            if let Err(e) = v.draw(device, queue, &frame.texture, scale) {
+                                self.failure = Some(e);
+                                event_loop.exit();
+                                return;
+                            }
+                            oxide_quit = v.quit;
+                        }
                         presenter.present(queue, frame);
                         self.retry.presented();
                         self.presented += 1;
+                        if oxide_quit {
+                            event_loop.exit();
+                            return;
+                        }
                         if self.max_frames.is_some_and(|n| self.presented >= n) {
                             println!("Presented {} frames", self.presented);
                             event_loop.exit();
@@ -901,6 +1048,10 @@ fn run_windowed(scene: IrScene, debug_ipc_addr: Option<&str>, args: &[String], g
         presenter: None,
         temple: None,
         hyper: None,
+        oxide_mode: args.iter().any(|s| matches!(s.as_str(), "--oxide" | "--mst" | "--oxide-join")),
+        oxide_island: args.iter().any(|s| matches!(s.as_str(), "--island" | "--oxide-join")),
+        oxide_join: oxide_join_args(args).expect("validated Oxide LAN arguments"),
+        oxide: None,
         mounted: args
             .iter()
             .any(|s| matches!(s.as_str(), "--hyper" | "--fernbank"))
@@ -927,6 +1078,37 @@ fn run_windowed(scene: IrScene, debug_ipc_addr: Option<&str>, args: &[String], g
     }
 }
 
+struct OxideJoin {
+    address: std::net::SocketAddr,
+    name: String,
+    profile: Option<std::path::PathBuf>,
+}
+
+fn oxide_path_arg(args: &[String], flag: &str) -> Result<Option<std::path::PathBuf>, String> {
+    args.iter().position(|arg| arg == flag).map(|index| {
+        args.get(index + 1).filter(|arg| !arg.is_empty() && !arg.starts_with("--"))
+            .map(std::path::PathBuf::from)
+            .ok_or_else(|| format!("pass a file path to {flag}"))
+    }).transpose()
+}
+
+fn oxide_join_args(args: &[String]) -> Result<Option<OxideJoin>, String> {
+    let Some(join_index) = args.iter().position(|arg| arg == "--oxide-join") else {
+        return Ok(None);
+    };
+    let address = args.get(join_index + 1)
+        .ok_or("pass a socket address to --oxide-join")?
+        .parse().map_err(|_| "invalid Oxide join socket address")?;
+    let name = match args.iter().position(|arg| arg == "--oxide-name") {
+        Some(index) => args.get(index + 1).ok_or("pass a name to --oxide-name")?.trim().to_owned(),
+        None => "Traveler".to_owned(),
+    };
+    if name.is_empty() || name.len() > 32 || name.chars().any(char::is_control) {
+        return Err("Oxide traveler names must contain 1–32 bytes and no control characters".to_owned());
+    }
+    Ok(Some(OxideJoin { address, name, profile: oxide_path_arg(args, "--oxide-traveler")? }))
+}
+
 fn create_default_demo_scene() -> IrScene {
     let mut scene = IrScene::new("DemoScene");
     let root_id = NodeId {
@@ -939,9 +1121,19 @@ fn create_default_demo_scene() -> IrScene {
     scene
 }
 
+fn main_scene_path(path: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    if path.extension().is_none_or(|extension| extension != "foreplay") {
+        return Ok(path.to_owned());
+    }
+    let config = std::fs::read_to_string(path)
+        .map_err(|error| format!("Could not read project {}: {error}", path.display()))?;
+    foreplay_ir::ProjectSettingsIr::from_toml_str(&config)?.main_scene_path(path)
+}
+
 fn load_scene_from_path(path: &str) -> Result<IrScene, String> {
-    let content = std::fs::read_to_string(path)
-        .map_err(|e| format!("failed to read scene at {path}: {e}"))?;
+    let scene = main_scene_path(std::path::Path::new(path))?;
+    let content = std::fs::read_to_string(&scene)
+        .map_err(|error| format!("Could not read scene {}: {error}", scene.display()))?;
     IrScene::from_fscn_str(&content).map_err(|e| format!("parse error: {e:?}"))
 }
 
@@ -974,8 +1166,9 @@ fn parse_run_fscn_headless_args(args: &[String]) -> Option<(String, u32)> {
 }
 
 fn run_fscn_headless_file(path: &str, ticks: u32) -> Result<SessionTelemetryReceipt, String> {
+    let scene = main_scene_path(std::path::Path::new(path))?;
     let mut session =
-        HydratedGameSession::from_fscn_path(path).map_err(|e| format!("{e}"))?;
+        HydratedGameSession::from_fscn_path(scene).map_err(|e| format!("{e}"))?;
     Ok(session.run_headless_ticks(ticks))
 }
 

@@ -1823,6 +1823,509 @@ impl VehicleCrushBody {
 // Unit Tests
 // ============================================================================
 
+
+// ============================================================================
+// 2. Vehicle Soft-Body Coachwork Crush & Latch Detachment (RainGame Upgrade)
+// ============================================================================
+
+/// Eight perimeter crush zones around a vehicle's chassis.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd, Debug, Serialize, Deserialize)]
+pub enum CrushZone {
+    FrontLeft = 0,
+    FrontCenter = 1,
+    FrontRight = 2,
+    SideLeft = 3,
+    SideRight = 4,
+    RearLeft = 5,
+    RearCenter = 6,
+    RearRight = 7,
+}
+
+impl CrushZone {
+    /// Canonical slice of all 8 perimeter crush zones.
+    pub const ALL: [Self; 8] = [
+        Self::FrontLeft,
+        Self::FrontCenter,
+        Self::FrontRight,
+        Self::SideLeft,
+        Self::SideRight,
+        Self::RearLeft,
+        Self::RearCenter,
+        Self::RearRight,
+    ];
+
+    /// Array index in `0..8`.
+    #[must_use]
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+
+    /// Outward local unit normal of this crush zone (`-Z` forward, `+X` right, `+Y` up).
+    #[must_use]
+    pub fn outward_normal(self) -> Vec3 {
+        match self {
+            Self::FrontLeft => Vec3::new(-0.5, 0.1, -0.86).normalize(),
+            Self::FrontCenter => Vec3::new(0.0, 0.1, -1.0).normalize(),
+            Self::FrontRight => Vec3::new(0.5, 0.1, -0.86).normalize(),
+            Self::SideLeft => Vec3::NEG_X,
+            Self::SideRight => Vec3::X,
+            Self::RearLeft => Vec3::new(-0.5, 0.1, 0.86).normalize(),
+            Self::RearCenter => Vec3::new(0.0, 0.1, 1.0).normalize(),
+            Self::RearRight => Vec3::new(0.5, 0.1, 0.86).normalize(),
+        }
+    }
+
+    /// Neighboring crush zones receiving spillover strain during plastic collapse.
+    #[must_use]
+    pub const fn adjacent_zones(self) -> &'static [Self] {
+        match self {
+            Self::FrontLeft => &[Self::FrontCenter, Self::SideLeft],
+            Self::FrontCenter => &[Self::FrontLeft, Self::FrontRight],
+            Self::FrontRight => &[Self::FrontCenter, Self::SideRight],
+            Self::SideLeft => &[Self::FrontLeft, Self::RearLeft],
+            Self::SideRight => &[Self::FrontRight, Self::RearRight],
+            Self::RearLeft => &[Self::RearCenter, Self::SideLeft],
+            Self::RearCenter => &[Self::RearLeft, Self::RearRight],
+            Self::RearRight => &[Self::RearCenter, Self::SideRight],
+        }
+    }
+}
+
+/// Hinged or bolted exterior body panels that progressively unlatch and detach.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd, Debug, Serialize, Deserialize)]
+pub enum CoachworkPanel {
+    Hood = 0,
+    Trunk = 1,
+    BumperFront = 2,
+    BumperRear = 3,
+    DoorLeft = 4,
+    DoorRight = 5,
+}
+
+impl CoachworkPanel {
+    /// Canonical slice of all 6 hinged/detachable coachwork panels.
+    pub const ALL: [Self; 6] = [
+        Self::Hood,
+        Self::Trunk,
+        Self::BumperFront,
+        Self::BumperRear,
+        Self::DoorLeft,
+        Self::DoorRight,
+    ];
+
+    /// Array index in `0..6`.
+    #[must_use]
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+
+    /// Zone-to-panel coupling weights driving latch fatigue.
+    #[must_use]
+    const fn coupling_weights(self) -> &'static [(CrushZone, f32)] {
+        match self {
+            Self::Hood => &[
+                (CrushZone::FrontCenter, 0.85),
+                (CrushZone::FrontLeft, 0.35),
+                (CrushZone::FrontRight, 0.35),
+            ],
+            Self::Trunk => &[
+                (CrushZone::RearCenter, 0.85),
+                (CrushZone::RearLeft, 0.35),
+                (CrushZone::RearRight, 0.35),
+            ],
+            Self::BumperFront => &[
+                (CrushZone::FrontCenter, 0.80),
+                (CrushZone::FrontLeft, 0.45),
+                (CrushZone::FrontRight, 0.45),
+            ],
+            Self::BumperRear => &[
+                (CrushZone::RearCenter, 0.80),
+                (CrushZone::RearLeft, 0.45),
+                (CrushZone::RearRight, 0.45),
+            ],
+            Self::DoorLeft => &[
+                (CrushZone::SideLeft, 0.95),
+                (CrushZone::FrontLeft, 0.20),
+                (CrushZone::RearLeft, 0.20),
+            ],
+            Self::DoorRight => &[
+                (CrushZone::SideRight, 0.95),
+                (CrushZone::FrontRight, 0.20),
+                (CrushZone::RearRight, 0.20),
+            ],
+        }
+    }
+
+    /// Local outward eject direction when the panel tears free.
+    #[must_use]
+    fn eject_direction(self) -> Vec3 {
+        match self {
+            Self::Hood => Vec3::new(0.0, 0.85, -0.52).normalize(),
+            Self::Trunk => Vec3::new(0.0, 0.82, 0.57).normalize(),
+            Self::BumperFront => Vec3::new(0.0, 0.25, -0.97).normalize(),
+            Self::BumperRear => Vec3::new(0.0, 0.25, 0.97).normalize(),
+            Self::DoorLeft => Vec3::new(-0.92, 0.38, 0.0).normalize(),
+            Self::DoorRight => Vec3::new(0.92, 0.38, 0.0).normalize(),
+        }
+    }
+}
+
+/// Progressive latch state of a [`CoachworkPanel`].
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub enum PanelLatchState {
+    /// Panel latch is intact and flush with the body.
+    Latched,
+    /// Primary latch failed; panel swings on its hinge under vehicle acceleration and wind.
+    Flapping {
+        hinge_angle_rad: f32,
+        hinge_angular_vel: f32,
+    },
+    /// Hinge sheared off; panel detached as physical debris with an initial eject velocity.
+    Detached {
+        eject_velocity: Vec3,
+        eject_angular_vel: Vec3,
+    },
+}
+
+/// Per-zone elasto-plastic crush deformation state.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct CrushZoneState {
+    pub zone: CrushZone,
+    /// Transient elastic spring compression (`m`) that rebounds back to `0.0`.
+    pub elastic_deflection_m: f32,
+    /// Permanent plastic inward crush depth (`m`) in `[0.0, max_crush_m]`.
+    pub plastic_dent_m: f32,
+    /// Normalized plastic crush ratio (`0.0..=1.0`).
+    pub normalized_crush: f32,
+    /// Cumulative plastic energy absorbed by this zone (`J`).
+    pub absorbed_energy_j: f32,
+}
+
+/// Runtime state of a single [`CoachworkPanel`].
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct CoachworkPanelState {
+    pub panel: CoachworkPanel,
+    /// Remaining latch health (`1.0` = pristine, `0.0` = detached).
+    pub latch_integrity: f32,
+    /// Current latch/hinge state.
+    pub latch_state: PanelLatchState,
+}
+
+/// Tuning parameters for [`CoachworkCrushRig`].
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct CoachworkCrushConfig {
+    /// Maximum inward plastic crush depth per zone (`m`).
+    pub max_crush_m: f32,
+    /// Minimum impact energy (`J`) required to exceed elastic yield and leave permanent dent.
+    pub elastic_yield_energy_j: f32,
+    /// Plastic crush energy per meter of permanent inward deflection (`J/m`).
+    pub crush_stiffness_j_per_m: f32,
+    /// Fraction of plastic energy spilled into each adjacent zone (`0.0..1.0`).
+    pub neighbor_spillover: f32,
+    /// Latch integrity below which a panel enters `Flapping`.
+    pub flapping_threshold: f32,
+    /// Energy scale (`J`) representing full latch shear (`1.0` integrity loss).
+    pub latch_shear_energy_j: f32,
+}
+
+impl Default for CoachworkCrushConfig {
+    fn default() -> Self {
+        Self {
+            max_crush_m: 0.68,
+            elastic_yield_energy_j: 2_500.0,
+            crush_stiffness_j_per_m: 38_000.0,
+            neighbor_spillover: 0.30,
+            flapping_threshold: 0.55,
+            latch_shear_energy_j: 32_000.0,
+        }
+    }
+}
+
+/// Result returned by [`CoachworkCrushRig::apply_impact`].
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct CoachworkImpactOutcome {
+    pub hit_zone: CrushZone,
+    pub exceeded_elastic_yield: bool,
+    pub kinetic_energy_absorbed_j: f32,
+    pub plastic_dent_delta_m: f32,
+    pub newly_flapping_panels: Vec<CoachworkPanel>,
+    pub newly_detached_panels: Vec<CoachworkPanel>,
+}
+
+/// Soft-body vehicle coachwork crush & panel latch rig (`raingame/crush.js` + `bumpers.js` upgrade).
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct CoachworkCrushRig {
+    pub config: CoachworkCrushConfig,
+    zones: [CrushZoneState; 8],
+    panels: [CoachworkPanelState; 6],
+    /// Radiator cooling efficiency (`1.0` = intact, `0.0` = punctured/stalled).
+    pub radiator_integrity: f32,
+    /// Front axle / steering alignment health (`1.0` = straight, `0.0` = sheared).
+    pub front_axle_integrity: f32,
+    /// Rear axle health (`1.0` = straight, `0.0` = sheared).
+    pub rear_axle_integrity: f32,
+    /// Monotonically increasing total kinetic energy absorbed by body deformation (`J`).
+    pub total_absorbed_energy_j: f32,
+}
+
+impl Default for CoachworkCrushRig {
+    fn default() -> Self {
+        Self::new(CoachworkCrushConfig::default())
+    }
+}
+
+impl CoachworkCrushRig {
+    /// Construct a pristine [`CoachworkCrushRig`] with zero crush and all latches intact.
+    #[must_use]
+    pub fn new(config: CoachworkCrushConfig) -> Self {
+        let zones = CrushZone::ALL.map(|zone| CrushZoneState {
+            zone,
+            elastic_deflection_m: 0.0,
+            plastic_dent_m: 0.0,
+            normalized_crush: 0.0,
+            absorbed_energy_j: 0.0,
+        });
+        let panels = CoachworkPanel::ALL.map(|panel| CoachworkPanelState {
+            panel,
+            latch_integrity: 1.0,
+            latch_state: PanelLatchState::Latched,
+        });
+        Self {
+            config,
+            zones,
+            panels,
+            radiator_integrity: 1.0,
+            front_axle_integrity: 1.0,
+            rear_axle_integrity: 1.0,
+            total_absorbed_energy_j: 0.0,
+        }
+    }
+
+    /// Read-only state of a specific [`CrushZone`].
+    #[must_use]
+    pub const fn zone(&self, zone: CrushZone) -> &CrushZoneState {
+        &self.zones[zone.index()]
+    }
+
+    /// Read-only slice of all 8 crush zones.
+    #[must_use]
+    pub const fn zones(&self) -> &[CrushZoneState; 8] {
+        &self.zones
+    }
+
+    /// Read-only state of a specific [`CoachworkPanel`].
+    #[must_use]
+    pub const fn panel(&self, panel: CoachworkPanel) -> &CoachworkPanelState {
+        &self.panels[panel.index()]
+    }
+
+    /// Read-only slice of all 6 panels.
+    #[must_use]
+    pub const fn panels(&self) -> &[CoachworkPanelState; 6] {
+        &self.panels
+    }
+
+    /// Restore the vehicle body, latches, radiator, and axles back to factory state.
+    pub fn repair(&mut self) {
+        *self = Self::new(self.config);
+    }
+
+    /// Resolve a collision impact of `impact_energy_j` Joules at `zone`.
+    ///
+    /// - Sub-yield impacts (`impact_energy_j <= elastic_yield_energy_j`) create only transient
+    ///   `elastic_deflection_m` that rebounds to `0.0` with **zero** permanent `plastic_dent_m`.
+    /// - Super-yield impacts convert excess energy into permanent plastic dent, spill strain into
+    ///   adjacent zones, degrade radiator/axles, and progress panel latches (`Latched` ->
+    ///   `Flapping` -> `Detached`).
+    pub fn apply_impact(
+        &mut self,
+        zone: CrushZone,
+        impact_energy_j: f32,
+        impact_impulse_dir: Vec3,
+    ) -> CoachworkImpactOutcome {
+        if !impact_energy_j.is_finite() || impact_energy_j <= 0.0 {
+            return CoachworkImpactOutcome {
+                hit_zone: zone,
+                exceeded_elastic_yield: false,
+                kinetic_energy_absorbed_j: 0.0,
+                plastic_dent_delta_m: 0.0,
+                newly_flapping_panels: Vec::new(),
+                newly_detached_panels: Vec::new(),
+            };
+        }
+
+        let elastic_cap = self.config.elastic_yield_energy_j.max(0.0);
+        let elastic_ratio = (impact_energy_j / elastic_cap.max(1.0)).min(1.0);
+        self.zones[zone.index()].elastic_deflection_m =
+            (self.zones[zone.index()].elastic_deflection_m + 0.05 * elastic_ratio).min(0.14);
+
+        if impact_energy_j <= elastic_cap {
+            return CoachworkImpactOutcome {
+                hit_zone: zone,
+                exceeded_elastic_yield: false,
+                kinetic_energy_absorbed_j: 0.0,
+                plastic_dent_delta_m: 0.0,
+                newly_flapping_panels: Vec::new(),
+                newly_detached_panels: Vec::new(),
+            };
+        }
+
+        let plastic_energy = impact_energy_j - elastic_cap;
+        let neighbors = zone.adjacent_zones();
+        let spillover = self.config.neighbor_spillover.clamp(0.0, 0.49);
+        let primary_share = 1.0 - spillover;
+        let per_neighbor_share = if neighbors.is_empty() {
+            0.0
+        } else {
+            spillover / (neighbors.len() as f32)
+        };
+
+        let mut absorbed_this_hit = 0.0_f32;
+        let primary_before = self.zones[zone.index()].plastic_dent_m;
+        absorbed_this_hit += self.deform_zone(zone, plastic_energy * primary_share);
+        let primary_delta = self.zones[zone.index()].plastic_dent_m - primary_before;
+
+        for &adj in neighbors {
+            absorbed_this_hit += self.deform_zone(adj, plastic_energy * per_neighbor_share);
+        }
+
+        self.total_absorbed_energy_j += absorbed_this_hit;
+        self.update_mechanical_wear();
+
+        let (newly_flapping_panels, newly_detached_panels) =
+            self.update_panel_latches(zone, plastic_energy, impact_impulse_dir);
+
+        CoachworkImpactOutcome {
+            hit_zone: zone,
+            exceeded_elastic_yield: true,
+            kinetic_energy_absorbed_j: absorbed_this_hit,
+            plastic_dent_delta_m: primary_delta,
+            newly_flapping_panels,
+            newly_detached_panels,
+        }
+    }
+
+    /// Advance transient elastic rebound and flapping panel hinge dynamics over `dt_seconds`.
+    pub fn step(&mut self, dt_seconds: f32, vehicle_forward_speed_mps: f32) {
+        if dt_seconds <= 0.0 || !dt_seconds.is_finite() {
+            return;
+        }
+        let decay = (-9.0 * dt_seconds).exp();
+        for z in &mut self.zones {
+            z.elastic_deflection_m *= decay;
+            if z.elastic_deflection_m < 1e-5 {
+                z.elastic_deflection_m = 0.0;
+            }
+        }
+
+        let air_torque = (vehicle_forward_speed_mps.abs() * 0.18).min(8.0);
+        for p in &mut self.panels {
+            if let PanelLatchState::Flapping {
+                hinge_angle_rad,
+                hinge_angular_vel,
+            } = &mut p.latch_state
+            {
+                // Spring back toward semi-open rest angle + aerodynamic flutter.
+                let target_angle = 0.22 + (air_torque * 0.06);
+                let accel = (target_angle - *hinge_angle_rad) * 85.0 - *hinge_angular_vel * 5.5;
+                *hinge_angular_vel += accel * dt_seconds;
+                *hinge_angle_rad = (*hinge_angle_rad + *hinge_angular_vel * dt_seconds).clamp(0.0, 1.35);
+            }
+        }
+    }
+
+    fn deform_zone(&mut self, zone: CrushZone, allocated_energy_j: f32) -> f32 {
+        let max_crush = self.config.max_crush_m.max(1e-4);
+        let stiffness = self.config.crush_stiffness_j_per_m.max(1.0);
+        let state = &mut self.zones[zone.index()];
+        let headroom = (max_crush - state.plastic_dent_m).max(0.0);
+        let raw_dent = allocated_energy_j / stiffness;
+        let delta_dent = raw_dent.min(headroom);
+        state.plastic_dent_m += delta_dent;
+        state.normalized_crush = (state.plastic_dent_m / max_crush).clamp(0.0, 1.0);
+        // Even once outer skin bottoms out at max_crush, structural frame absorbs the impact.
+        state.absorbed_energy_j += allocated_energy_j;
+        state.elastic_deflection_m = (state.elastic_deflection_m + delta_dent * 0.25).min(0.18);
+        allocated_energy_j
+    }
+
+    fn update_mechanical_wear(&mut self) {
+        let fl = self.zones[CrushZone::FrontLeft.index()].normalized_crush;
+        let fc = self.zones[CrushZone::FrontCenter.index()].normalized_crush;
+        let fr = self.zones[CrushZone::FrontRight.index()].normalized_crush;
+        let rl = self.zones[CrushZone::RearLeft.index()].normalized_crush;
+        let rc = self.zones[CrushZone::RearCenter.index()].normalized_crush;
+        let rr = self.zones[CrushZone::RearRight.index()].normalized_crush;
+
+        let new_rad = (1.0 - (0.85 * fc + 0.35 * (fl + fr) * 0.5)).clamp(0.0, 1.0);
+        let new_front_axle = (1.0 - (0.75 * fl.max(fr) + 0.35 * fc)).clamp(0.0, 1.0);
+        let new_rear_axle = (1.0 - (0.75 * rl.max(rr) + 0.35 * rc)).clamp(0.0, 1.0);
+
+        self.radiator_integrity = self.radiator_integrity.min(new_rad);
+        self.front_axle_integrity = self.front_axle_integrity.min(new_front_axle);
+        self.rear_axle_integrity = self.rear_axle_integrity.min(new_rear_axle);
+    }
+
+    fn update_panel_latches(
+        &mut self,
+        hit_zone: CrushZone,
+        plastic_energy_j: f32,
+        impact_impulse_dir: Vec3,
+    ) -> (Vec<CoachworkPanel>, Vec<CoachworkPanel>) {
+        let mut newly_flapping = Vec::new();
+        let mut newly_detached = Vec::new();
+        let shear_scale = self.config.latch_shear_energy_j.max(1.0);
+        let dir = impact_impulse_dir.normalize_or_zero();
+
+        for panel_state in &mut self.panels {
+            if matches!(panel_state.latch_state, PanelLatchState::Detached { .. }) {
+                continue;
+            }
+            let panel = panel_state.panel;
+            let mut hit_weight = 0.0_f32;
+            let mut max_zone_crush = 0.0_f32;
+            for &(coupled_zone, w) in panel.coupling_weights() {
+                let z_crush = self.zones[coupled_zone.index()].normalized_crush;
+                max_zone_crush = max_zone_crush.max(z_crush * w);
+                if coupled_zone == hit_zone
+                    || hit_zone.adjacent_zones().contains(&coupled_zone)
+                {
+                    let proximity = if coupled_zone == hit_zone { 1.0 } else { 0.45 };
+                    hit_weight += w * proximity;
+                }
+            }
+            if hit_weight <= 0.0 {
+                continue;
+            }
+
+            let energy_loss = (plastic_energy_j / shear_scale) * hit_weight;
+            let crush_floor = (1.0 - max_zone_crush * 1.15).clamp(0.0, 1.0);
+            panel_state.latch_integrity =
+                (panel_state.latch_integrity - energy_loss).min(crush_floor).clamp(0.0, 1.0);
+
+            if panel_state.latch_integrity <= 0.0 {
+                let eject_speed = (4.0 + (plastic_energy_j / 6_000.0).sqrt() * 2.5).min(24.0);
+                let eject_dir = (panel.eject_direction() - dir * 0.45).normalize_or_zero();
+                panel_state.latch_state = PanelLatchState::Detached {
+                    eject_velocity: eject_dir * eject_speed,
+                    eject_angular_vel: Vec3::new(3.5, 2.1, -4.0),
+                };
+                newly_detached.push(panel);
+            } else if panel_state.latch_integrity <= self.config.flapping_threshold
+                && matches!(panel_state.latch_state, PanelLatchState::Latched)
+            {
+                panel_state.latch_state = PanelLatchState::Flapping {
+                    hinge_angle_rad: 0.28,
+                    hinge_angular_vel: 3.2,
+                };
+                newly_flapping.push(panel);
+            }
+        }
+
+        (newly_flapping, newly_detached)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2111,4 +2614,90 @@ mod tests {
         assert_eq!(bld_digest_a, bld_digest_b);
         assert_eq!(car_digest_a, car_digest_b);
     }
+
+    #[test]
+    fn coachwork_sub_yield_elastic_hit_leaves_zero_plastic_dent() {
+        let mut rig = CoachworkCrushRig::default();
+        let out = rig.apply_impact(CrushZone::FrontCenter, 1_800.0, Vec3::Z);
+        assert!(!out.exceeded_elastic_yield);
+        assert_eq!(out.plastic_dent_delta_m, 0.0);
+        assert_eq!(rig.zone(CrushZone::FrontCenter).plastic_dent_m, 0.0);
+        assert!(rig.zone(CrushZone::FrontCenter).elastic_deflection_m > 0.0);
+
+        // After rebound steps, transient elastic compression decays back to 0.
+        for _ in 0..120 {
+            rig.step(1.0 / 60.0, 0.0);
+        }
+        assert_eq!(rig.zone(CrushZone::FrontCenter).elastic_deflection_m, 0.0);
+        assert_eq!(rig.radiator_integrity, 1.0);
+    }
+
+    #[test]
+    fn coachwork_high_energy_frontal_crash_spills_absorbs_energy_and_detaches_panels() {
+        let mut rig = CoachworkCrushRig::default();
+
+        // First moderate frontal crash dents FrontCenter, spills to FrontLeft/FrontRight, and starts flapping.
+        let hit1 = rig.apply_impact(CrushZone::FrontCenter, 26_000.0, Vec3::Z);
+        assert!(hit1.exceeded_elastic_yield);
+        assert!(hit1.plastic_dent_delta_m > 0.0);
+        assert!(rig.zone(CrushZone::FrontLeft).plastic_dent_m > 0.0);
+        assert!(rig.zone(CrushZone::FrontRight).plastic_dent_m > 0.0);
+        assert!(rig.zone(CrushZone::RearCenter).plastic_dent_m == 0.0);
+        let absorbed_1 = rig.total_absorbed_energy_j;
+        assert!(absorbed_1 > 0.0);
+        assert!(matches!(
+            rig.panel(CoachworkPanel::Hood).latch_state,
+            PanelLatchState::Flapping { .. } | PanelLatchState::Detached { .. }
+        ));
+
+        // Second severe frontal crash absorbs monotonically more energy and detaches BumperFront & Hood.
+        let hit2 = rig.apply_impact(CrushZone::FrontCenter, 65_000.0, Vec3::Z);
+        assert!(rig.total_absorbed_energy_j > absorbed_1);
+        assert!(hit2.kinetic_energy_absorbed_j > hit1.kinetic_energy_absorbed_j);
+        assert!(matches!(
+            rig.panel(CoachworkPanel::BumperFront).latch_state,
+            PanelLatchState::Detached { .. }
+        ));
+        assert!(matches!(
+            rig.panel(CoachworkPanel::Hood).latch_state,
+            PanelLatchState::Detached { .. }
+        ));
+        assert!(rig.radiator_integrity < 0.5);
+        assert!(rig.front_axle_integrity < 0.7);
+    }
+
+    #[test]
+    fn coachwork_repair_restores_all_zones_and_latches() {
+        let mut rig = CoachworkCrushRig::default();
+        rig.apply_impact(CrushZone::SideLeft, 60_000.0, Vec3::X);
+        assert!(rig.zone(CrushZone::SideLeft).plastic_dent_m > 0.0);
+        rig.repair();
+        assert_eq!(rig.zone(CrushZone::SideLeft).plastic_dent_m, 0.0);
+        assert_eq!(rig.total_absorbed_energy_j, 0.0);
+        assert!(matches!(
+            rig.panel(CoachworkPanel::DoorLeft).latch_state,
+            PanelLatchState::Latched
+        ));
+    }
+
+
+    #[test]
+    fn coachwork_plastic_dent_caps_at_max_crush_while_absorbing_energy() {
+        let mut rig = CoachworkCrushRig::default();
+        let huge = rig.apply_impact(CrushZone::RearCenter, 500_000.0, Vec3::NEG_Z);
+        assert!(huge.exceeded_elastic_yield);
+        assert!(
+            (rig.zone(CrushZone::RearCenter).plastic_dent_m - rig.config.max_crush_m).abs() < 1e-5
+        );
+        assert!((rig.zone(CrushZone::RearCenter).normalized_crush - 1.0).abs() < 1e-5);
+        assert!(matches!(
+            rig.panel(CoachworkPanel::BumperRear).latch_state,
+            PanelLatchState::Detached { .. }
+        ));
+        assert!(matches!(
+            rig.panel(CoachworkPanel::Trunk).latch_state,
+            PanelLatchState::Detached { .. }
+        ));
+    }
+
 }

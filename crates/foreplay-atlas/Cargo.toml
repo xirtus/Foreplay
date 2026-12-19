@@ -8,7 +8,12 @@ description = "3JSE-style Atlas semantic meaning graph compiler, FeelSpec resolv
 
 [dependencies]
 foreplay-ir = { path = "../foreplay-ir" }
+foreplay-core = { path = "../foreplay-core" }
+foreplay-polyamour = { path = "../foreplay-polyamour" }
+foreplay-terrain = { path = "../foreplay-terrain" }
+bevy_math = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [lints]

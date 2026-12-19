@@ -25,6 +25,10 @@ use wgpu::util::DeviceExt;
 use crate::weather_surface::WeatherCondition;
 use crate::wgpu_backend::{RenderHardwareError, WgpuRenderDevice};
 
+mod gaussian_air;
+
+pub use gaussian_air::{GaussianAirForcing, GaussianAirOptics, GaussianAirTransport};
+
 /// Maximum stateless precipitation particle instances rendered in a single GPU draw call.
 pub const MAX_STATELESS_PRECIP_PARTICLES: u32 = 100_000;
 

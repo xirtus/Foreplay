@@ -14,6 +14,10 @@
 use std::f32::consts::PI;
 
 use bevy_math::{EulerRot, Mat4, Quat, Vec3};
+use foreplay_core::causal_field::{
+    ActiveTier, DIRTY_HYDRO, ResponseCardGpu128, ResponseCardId, ResponseEnv, ResponseEvaluation,
+    WorldField, WorldFieldCell32,
+};
 use serde::{Deserialize, Serialize};
 
 /// Standard seawater density in `kg/m^3`.
@@ -143,6 +147,119 @@ impl Default for FluidSample {
 pub trait FluidSurfaceSampler: std::fmt::Debug + Send + Sync {
     /// Sample fluid surface elevation, normal, current velocity, and foam at `world_pos` and `time_secs`.
     fn sample_fluid(&self, world_pos: Vec3, time_secs: f32) -> FluidSample;
+}
+
+/// CausalField-derived hydrodynamic drag and effective fluid density extracted from a
+/// [`ResponseCardGpu128`] + [`WorldFieldCell32`].
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CausalFluidDragSample {
+    pub evaluation: ResponseEvaluation,
+    /// Hydrodynamic drag multiplier driven by `fluid_like` + `wet_cohesive` experts and `q_damp`.
+    pub fluid_drag_multiplier: f32,
+    /// Linear viscous damping scale for settling in fluid / wet slush.
+    pub viscous_damping_scale: f32,
+    /// Effective fluid density (`kg/m^3`), smoothly scaling from fresh water to dense wet slush.
+    pub effective_fluid_density_kg_m3: f32,
+}
+
+/// Evaluates fluid and viscous drag parameters directly from a CausalField [`ResponseCardGpu128`]
+/// and [`WorldFieldCell32`].
+#[must_use]
+pub fn evaluate_causal_fluid_drag(
+    card: &ResponseCardGpu128,
+    cell: &WorldFieldCell32,
+    env: &ResponseEnv,
+) -> CausalFluidDragSample {
+    let evaluation = card.evaluate(cell, env);
+    let w_cohesive = evaluation.constitutive_weights[2];
+    let w_fluid = evaluation.constitutive_weights[3];
+    let liq = cell.liquid_fraction().clamp(0.0, 1.0);
+    let fluid_drag_multiplier = (0.35 + 1.15 * w_fluid + 2.40 * w_cohesive + 0.25 * evaluation.q_damp)
+        .clamp(0.1, 8.0);
+    let viscous_damping_scale = (0.5
+        + 0.22 * evaluation.q_damp * (0.25 + 0.75 * w_cohesive)
+        + 3.0 * w_cohesive * (1.0 - 0.35 * liq))
+        .clamp(0.25, 6.0);
+    let effective_fluid_density_kg_m3 =
+        DEFAULT_FRESHWATER_DENSITY_KG_M3 * (1.0 + 0.25 * w_cohesive + 0.025 * w_fluid);
+
+    CausalFluidDragSample {
+        evaluation,
+        fluid_drag_multiplier,
+        viscous_damping_scale,
+        effective_fluid_density_kg_m3,
+    }
+}
+
+/// [`FluidSurfaceSampler`] backed by a CausalField [`WorldField`] and [`ResponseCardGpu128`] palette.
+#[derive(Clone, Copy, Debug)]
+pub struct CausalWorldFluidSampler<'a> {
+    pub field: &'a WorldField,
+    pub cards: &'a [ResponseCardGpu128],
+    pub env: ResponseEnv,
+    pub base_ground_y: f32,
+}
+
+impl<'a> CausalWorldFluidSampler<'a> {
+    /// Creates a new sampler reading fluid depth, flow velocity, and response cards from `field`.
+    #[must_use]
+    pub fn new(
+        field: &'a WorldField,
+        cards: &'a [ResponseCardGpu128],
+        env: ResponseEnv,
+        base_ground_y: f32,
+    ) -> Self {
+        Self {
+            field,
+            cards,
+            env,
+            base_ground_y,
+        }
+    }
+
+    /// Queries both the [`FluidSample`] and [`CausalFluidDragSample`] at `world_pos`.
+    #[must_use]
+    pub fn sample_fluid_and_drag(
+        &self,
+        world_pos: Vec3,
+    ) -> (FluidSample, Option<CausalFluidDragSample>) {
+        let coord = self.field.world_to_cell(world_pos);
+        if let Some(cell) = self.field.get_cell(coord) {
+            let [fx, fz] = cell.flow_xz();
+            let depth = cell.water_depth_m();
+            let card_idx = usize::from(cell.response_palette_id());
+            let drag = self
+                .cards
+                .get(card_idx)
+                .or_else(|| self.cards.first())
+                .map(|c| evaluate_causal_fluid_drag(c, cell, &self.env));
+            let sample = FluidSample {
+                surface_height: self.base_ground_y + depth,
+                normal: Vec3::Y,
+                flow_velocity: Vec3::new(fx, 0.0, fz),
+                foam_density: (cell.liquid_fraction() * 0.5).clamp(0.0, 1.0),
+                domain: FluidDomainKind::LocalFluxPool,
+            };
+            (sample, drag)
+        } else {
+            (
+                FluidSample {
+                    surface_height: self.base_ground_y,
+                    normal: Vec3::Y,
+                    flow_velocity: Vec3::ZERO,
+                    foam_density: 0.0,
+                    domain: FluidDomainKind::LocalFluxPool,
+                },
+                None,
+            )
+        }
+    }
+}
+
+impl FluidSurfaceSampler for CausalWorldFluidSampler<'_> {
+    fn sample_fluid(&self, world_pos: Vec3, _time_secs: f32) -> FluidSample {
+        self.sample_fluid_and_drag(world_pos).0
+    }
 }
 
 /// Simple flat-plane fluid surface for deterministic headless unit tests & benchmarks.
@@ -920,6 +1037,39 @@ impl FloatingRigidBody {
         self.model_matrix()
     }
 
+    /// Advances the floating rigid body using [`WorldField`] water depth/flow and
+    /// [`ResponseCardGpu128`] fluid/viscous drag modulation.
+    pub fn step_with_world_field(
+        &mut self,
+        dt: f32,
+        field: &WorldField,
+        cards: &[ResponseCardGpu128],
+        env: &ResponseEnv,
+        base_ground_y: f32,
+    ) -> Mat4 {
+        let sampler = CausalWorldFluidSampler::new(field, cards, *env, base_ground_y);
+        let saved_drag = self.config.drag;
+        let saved_viscous = self.linear_viscous_damping;
+        let saved_density = self.config.fluid_density;
+
+        if let (_, Some(causal_drag)) = sampler.sample_fluid_and_drag(self.state.position) {
+            self.config.drag *= causal_drag.fluid_drag_multiplier;
+            self.linear_viscous_damping *= causal_drag.viscous_damping_scale;
+            self.config.fluid_density = causal_drag.effective_fluid_density_kg_m3;
+        }
+
+        let ref_y = self.state.position.y;
+        let mat = self.step_with_sampler(dt, |wx, wz| {
+            let s = sampler.sample_fluid(Vec3::new(wx, ref_y, wz), 0.0);
+            (s.surface_height, [s.flow_velocity.x, s.flow_velocity.z])
+        });
+
+        self.config.drag = saved_drag;
+        self.linear_viscous_damping = saved_viscous;
+        self.config.fluid_density = saved_density;
+        mat
+    }
+
     /// Return `(world_pos, vel_xz, splash_strength)` for injecting real concentric ripples into
     /// `FluxInteractionRippleGpu` when the body is moving, bobbing, or pitching in water.
     #[must_use]
@@ -1221,6 +1371,1237 @@ pub fn step_swimming<S: FluidSurfaceSampler + ?Sized>(
     }
 }
 
+
+// ============================================================================
+// 5. Urban Storm-Drainage & Hydroplaning Runoff Grid (`raingame` + NASA Horne)
+// ============================================================================
+
+/// A storm-drain grate sink embedded in a street cell.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct StormGrateCell {
+    /// Maximum drainage throughput (`m/s` vertical drawdown when clean).
+    pub max_drain_rate_m_per_s: f32,
+    /// Clog fraction (`0.0` = completely clear, `1.0` = completely blocked by storm debris).
+    pub clog_factor: f32,
+}
+
+impl StormGrateCell {
+    /// Effective drainage rate (`m/s`) accounting for debris clogging.
+    #[must_use]
+    pub fn effective_drain_rate(&self) -> f32 {
+        self.max_drain_rate_m_per_s.max(0.0) * (1.0 - self.clog_factor.clamp(0.0, 1.0))
+    }
+}
+
+/// Tire & surface parameters for NASA Horne dynamic hydroplaning evaluation.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct HydroplaneConfig {
+    /// Tire inflation pressure in PSI (NASA Horne $V_p \approx 10.35\sqrt{p_{\text{psi}}}$ knots).
+    pub tire_pressure_psi: f32,
+    /// Tire tread groove depth in meters (e.g. `0.008` m = 8 mm).
+    pub tread_depth_m: f32,
+    /// Minimum water film depth (`m`) required to initiate hydrodynamic wedge build-up.
+    pub min_film_threshold_m: f32,
+    /// Baseline dry asphalt friction multiplier (`1.0`).
+    pub dry_grip: f32,
+    /// Lubricated wet asphalt grip before hydrodynamic liftoff (`e.g. 0.72`).
+    pub wet_grip: f32,
+    /// Residual traction when fully hydroplaning (`e.g. 0.08`).
+    pub hydroplaning_floor_grip: f32,
+}
+
+impl Default for HydroplaneConfig {
+    fn default() -> Self {
+        Self {
+            tire_pressure_psi: 32.0,
+            tread_depth_m: 0.008,
+            min_film_threshold_m: 0.0015,
+            dry_grip: 1.0,
+            wet_grip: 0.72,
+            hydroplaning_floor_grip: 0.08,
+        }
+    }
+}
+
+/// Per-wheel hydroplaning & traction loss telemetry returned by [`StormDrainageGrid`].
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct TireHydroplaneState {
+    /// Sampled water film thickness `h(x, z)` under the tire patch (`m`).
+    pub water_film_depth_m: f32,
+    /// NASA Horne critical dynamic hydroplaning speed (`m/s`).
+    pub horne_critical_speed_mps: f32,
+    /// Normalized hydroplaning severity (`0.0` = full contact, `1.0` = full dynamic liftoff).
+    pub hydroplane_factor: f32,
+    /// Combined tire traction multiplier (`0.08..=1.0`).
+    pub traction_multiplier: f32,
+    /// True once hydrodynamic liftoff exceeds `0.5`.
+    pub is_hydroplaning: bool,
+}
+
+/// 2D shallow-water street-crown runoff & cloggable storm-grate simulation grid.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct StormDrainageGrid {
+    pub width: usize,
+    pub height: usize,
+    pub cell_size_m: f32,
+    pub origin_x: f32,
+    pub origin_z: f32,
+    pub runoff_rate: f32,
+    pub evaporation_m_per_s: f32,
+    elevation_m: Vec<f32>,
+    water_depth_m: Vec<f32>,
+    grates: Vec<Option<StormGrateCell>>,
+    pub total_rainfall_volume_m3: f32,
+    pub total_drained_volume_m3: f32,
+}
+
+impl StormDrainageGrid {
+    /// Construct a flat drainage grid of size `width x height`.
+    #[must_use]
+    pub fn new(width: usize, height: usize, cell_size_m: f32, origin_x: f32, origin_z: f32) -> Self {
+        let width = width.max(2);
+        let height = height.max(2);
+        let len = width * height;
+        Self {
+            width,
+            height,
+            cell_size_m: cell_size_m.max(0.1),
+            origin_x,
+            origin_z,
+            runoff_rate: 1.8,
+            evaporation_m_per_s: 0.0,
+            elevation_m: vec![0.0; len],
+            water_depth_m: vec![0.0; len],
+            grates: vec![None; len],
+            total_rainfall_volume_m3: 0.0,
+            total_drained_volume_m3: 0.0,
+        }
+    }
+
+    /// Construct a crowned urban street running along `+Z` with a raised center crown, sunken
+    /// curb gutters along the outer `x` edges, and raised curbs beyond the gutters.
+    #[must_use]
+    pub fn new_crowned_street(
+        width: usize,
+        height: usize,
+        cell_size_m: f32,
+        crown_height_m: f32,
+        gutter_depth_m: f32,
+    ) -> Self {
+        let mut grid = Self::new(
+            width,
+            height,
+            cell_size_m,
+            -((width as f32) * cell_size_m) * 0.5,
+            -((height as f32) * cell_size_m) * 0.5,
+        );
+        let half_w = ((grid.width - 1) as f32) * 0.5;
+        for iz in 0..grid.height {
+            for ix in 0..grid.width {
+                let norm_x = if half_w > 0.0 {
+                    ((ix as f32) - half_w).abs() / half_w
+                } else {
+                    0.0
+                };
+                // Center crown slopes laterally down into curb gutters near norm_x ~ 0.8,
+                // then steps up onto the raised sidewalk lip at the outer perimeter.
+                let elev = if norm_x >= 0.92 {
+                    crown_height_m + 0.12
+                } else if norm_x >= 0.72 {
+                    -gutter_depth_m
+                } else {
+                    let t = (norm_x / 0.72).clamp(0.0, 1.0);
+                    crown_height_m * (1.0 - t.powf(1.62))
+                };
+                let idx = iz * grid.width + ix;
+                grid.elevation_m[idx] = elev;
+            }
+        }
+        grid
+    }
+
+    /// Set terrain elevation (`m`) at grid coordinates `(ix, iz)`.
+    pub fn set_elevation(&mut self, ix: usize, iz: usize, elevation_m: f32) {
+        if ix < self.width && iz < self.height && elevation_m.is_finite() {
+            self.elevation_m[iz * self.width + ix] = elevation_m;
+        }
+    }
+
+    /// Install or update a storm grate sink at `(ix, iz)`.
+    pub fn set_grate(&mut self, ix: usize, iz: usize, max_drain_rate_m_per_s: f32, clog_factor: f32) {
+        if ix < self.width && iz < self.height {
+            self.grates[iz * self.width + ix] = Some(StormGrateCell {
+                max_drain_rate_m_per_s: max_drain_rate_m_per_s.max(0.0),
+                clog_factor: clog_factor.clamp(0.0, 1.0),
+            });
+        }
+    }
+
+    /// Update clogging factor (`0.0..=1.0`) of an existing storm grate.
+    pub fn set_grate_clog(&mut self, ix: usize, iz: usize, clog_factor: f32) -> bool {
+        if ix < self.width && iz < self.height
+            && let Some(grate) = &mut self.grates[iz * self.width + ix]
+        {
+            grate.clog_factor = clog_factor.clamp(0.0, 1.0);
+            return true;
+        }
+        false
+    }
+
+    /// Read water film depth `h` (`m`) at cell `(ix, iz)`.
+    #[must_use]
+    pub fn cell_water_depth(&self, ix: usize, iz: usize) -> f32 {
+        if ix < self.width && iz < self.height {
+            self.water_depth_m[iz * self.width + ix]
+        } else {
+            0.0
+        }
+    }
+
+    /// Advance rainfall accumulation, CFL-safe overland runoff, and storm-grate sinks.
+    pub fn step(&mut self, rainfall_rate_m_per_s: f32, dt_seconds: f32) {
+        if dt_seconds <= 0.0 || !dt_seconds.is_finite() {
+            return;
+        }
+        let cell_area = self.cell_size_m * self.cell_size_m;
+        let rain_add = rainfall_rate_m_per_s.max(0.0) * dt_seconds;
+        if rain_add > 0.0 {
+            for h in &mut self.water_depth_m {
+                *h += rain_add;
+            }
+            self.total_rainfall_volume_m3 += rain_add * cell_area * (self.water_depth_m.len() as f32);
+        }
+
+        // Shallow-water overland flux along negative hydraulic head gradients.
+        let n = self.width * self.height;
+        let mut net_delta = vec![0.0_f32; n];
+        let flow_k = (self.runoff_rate * dt_seconds / self.cell_size_m).clamp(0.0, 0.24);
+
+        for iz in 0..self.height {
+            for ix in 0..self.width {
+                let idx = iz * self.width + ix;
+                let h_self = self.water_depth_m[idx];
+                if h_self <= 1e-7 {
+                    continue;
+                }
+                let head_self = self.elevation_m[idx] + h_self;
+                let mut diffs = [0.0_f32; 4];
+                let mut neighbors = [usize::MAX; 4];
+                let mut total_diff = 0.0_f32;
+
+                let candidates = [
+                    (ix > 0).then(|| idx - 1),
+                    (ix + 1 < self.width).then(|| idx + 1),
+                    (iz > 0).then(|| idx - self.width),
+                    (iz + 1 < self.height).then(|| idx + self.width),
+                ];
+
+                for (slot, cand) in candidates.into_iter().enumerate() {
+                    if let Some(nidx) = cand {
+                        let head_n = self.elevation_m[nidx] + self.water_depth_m[nidx];
+                        let dh = (head_self - head_n).min(h_self);
+                        if dh > 0.0 {
+                            diffs[slot] = dh;
+                            neighbors[slot] = nidx;
+                            total_diff += dh;
+                        }
+                    }
+                }
+
+                if total_diff > 1e-7 {
+                    // Clamp outflow to available water depth to guarantee strict positivity & mass balance.
+                    let max_out = h_self * 0.95;
+                    let raw_out = (total_diff * flow_k).min(max_out);
+                    for slot in 0..4 {
+                        let nidx = neighbors[slot];
+                        if nidx != usize::MAX && diffs[slot] > 0.0 {
+                            let flux = raw_out * (diffs[slot] / total_diff);
+                            net_delta[idx] -= flux;
+                            net_delta[nidx] += flux;
+                        }
+                    }
+                }
+            }
+        }
+
+        for (h, d) in self.water_depth_m.iter_mut().zip(net_delta) {
+            *h = (*h + d).max(0.0);
+        }
+
+        // Apply storm-grate sinks and optional ambient evaporation.
+        let evap = self.evaporation_m_per_s.max(0.0) * dt_seconds;
+        for (idx, h) in self.water_depth_m.iter_mut().enumerate() {
+            if let Some(grate) = &self.grates[idx] {
+                let cap = grate.effective_drain_rate() * dt_seconds;
+                let drained = h.min(cap);
+                *h -= drained;
+                self.total_drained_volume_m3 += drained * cell_area;
+            }
+            if evap > 0.0 {
+                *h = (*h - evap).max(0.0);
+            }
+        }
+    }
+
+    /// Bilinearly sample standing water film thickness `h(x, z)` at world coordinates `(x, z)`.
+    #[must_use]
+    pub fn sample_film_depth(&self, world_x: f32, world_z: f32) -> f32 {
+        let fx = ((world_x - self.origin_x) / self.cell_size_m - 0.5)
+            .clamp(0.0, (self.width - 1) as f32);
+        let fz = ((world_z - self.origin_z) / self.cell_size_m - 0.5)
+            .clamp(0.0, (self.height - 1) as f32);
+        let ix0 = (fx.floor() as usize).min(self.width - 1);
+        let iz0 = (fz.floor() as usize).min(self.height - 1);
+        let ix1 = (ix0 + 1).min(self.width - 1);
+        let iz1 = (iz0 + 1).min(self.height - 1);
+        let tx = fx - (ix0 as f32);
+        let tz = fz - (iz0 as f32);
+
+        let h00 = self.water_depth_m[iz0 * self.width + ix0];
+        let h10 = self.water_depth_m[iz0 * self.width + ix1];
+        let h01 = self.water_depth_m[iz1 * self.width + ix0];
+        let h11 = self.water_depth_m[iz1 * self.width + ix1];
+
+        let h0 = h00 + (h10 - h00) * tx;
+        let h1 = h01 + (h11 - h01) * tx;
+        h0 + (h1 - h0) * tz
+    }
+
+    /// Compute tire hydroplaning traction loss at `(world_x, world_z)` and `tire_speed_mps` using
+    /// the NASA Horne critical speed equation $V_p \approx 10.35\sqrt{p_{\text{psi}}}$ knots
+    /// ($\approx 5.324\sqrt{p_{\text{psi}}}$ m/s; wait—10.35 knots = 5.324 m/s, while NASA TN D-2056
+    /// rolling vs locked wheel uses $10.35\sqrt{p}$ knots = $5.32\sqrt{p}$ m/s, or $9\sqrt{p}$ knots
+    /// = $4.63\sqrt{p}$ m/s for spin-down onset).
+    #[must_use]
+    pub fn evaluate_tire_hydroplane(
+        &self,
+        world_x: f32,
+        world_z: f32,
+        tire_speed_mps: f32,
+        config: &HydroplaneConfig,
+    ) -> TireHydroplaneState {
+        let film = self.sample_film_depth(world_x, world_z);
+        let psi = config.tire_pressure_psi.max(5.0);
+        // NASA Horne dynamic hydroplaning onset: 9.0 * sqrt(p_psi) knots ~= 4.63 * sqrt(p_psi) m/s.
+        let horne_critical_speed_mps = 4.63 * psi.sqrt();
+
+        let film_span = (config.tread_depth_m - config.min_film_threshold_m).max(1e-4);
+        let film_severity = ((film - config.min_film_threshold_m) / film_span).clamp(0.0, 1.0);
+        let speed_ratio =
+            (tire_speed_mps.abs() / horne_critical_speed_mps.max(0.1)).clamp(0.0, 1.5);
+        // Hydrodynamic wedge lift scales quadratically with speed ratio above 0.65 * Vp.
+        let speed_lift = ((speed_ratio - 0.65) / 0.35).clamp(0.0, 1.0).powi(2);
+
+        let hydroplane_factor = (film_severity * speed_lift).clamp(0.0, 1.0);
+        let wetness = (film / config.min_film_threshold_m.max(1e-4)).clamp(0.0, 1.0);
+        let lubricated_grip = config.dry_grip + (config.wet_grip - config.dry_grip) * wetness;
+        let traction_multiplier = lubricated_grip
+            + (config.hydroplaning_floor_grip - lubricated_grip) * hydroplane_factor;
+
+        TireHydroplaneState {
+            water_film_depth_m: film,
+            horne_critical_speed_mps,
+            hydroplane_factor,
+            traction_multiplier: traction_multiplier.clamp(0.0, 1.0),
+            is_hydroplaning: hydroplane_factor >= 0.5,
+        }
+    }
+
+    /// Synchronizes standing water film depths from [`StormDrainageGrid`] into [`WorldField`].
+    pub fn sync_to_world_field(&self, field: &mut WorldField) -> usize {
+        let mut updated = 0_usize;
+        for iz in 0..self.height {
+            for ix in 0..self.width {
+                let depth = self.water_depth_m[iz * self.width + ix];
+                if depth <= 1.0e-5 {
+                    continue;
+                }
+                let wx = self.origin_x + (ix as f32 + 0.5) * self.cell_size_m;
+                let wz = self.origin_z + (iz as f32 + 0.5) * self.cell_size_m;
+                let elev = self.elevation_m[iz * self.width + ix];
+                let coord = field.world_to_cell(Vec3::new(wx, elev, wz));
+                let mut cell = field
+                    .get_cell(coord)
+                    .copied()
+                    .unwrap_or_else(|| WorldFieldCell32::with_card(ResponseCardId::SeaFoamWater, 16.0));
+                cell.set_water_depth_m(depth);
+                cell.set_liquid_fraction((depth * 20.0).clamp(0.2, 1.0));
+                cell.set_moisture(1.0);
+                cell.set_active_tier(ActiveTier::Hz30);
+                cell.set_dirty_bits(DIRTY_HYDRO);
+                field.set_cell(coord, cell);
+                updated += 1;
+            }
+        }
+        updated
+    }
+}
+
+// ============================================================================
+// 4. NiagaraFluids 3D Staggered MAC-Grid Eulerian Gas / Fire / Smoke Solver
+// ============================================================================
+
+/// Configuration parameters for [`NiagaraGasGrid3D`] (`NiagaraFluids`).
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct NiagaraGasConfig {
+    /// Grid resolution `[nx, ny, nz]`.
+    pub dims: [usize; 3],
+    /// Voxel spacing $h$ (m).
+    pub cell_size: f32,
+    /// Boussinesq thermal upward buoyancy strength per unit temperature.
+    pub buoyancy_alpha: f32,
+    /// Soot/smoke gravitational settling weight per unit density.
+    pub density_weight_beta: f32,
+    /// Ambient reference temperature.
+    pub ambient_temperature: f32,
+    /// Exponential temperature cooling rate ($s^{-1}$).
+    pub cooling_rate: f32,
+    /// Exponential smoke density dissipation rate ($s^{-1}$).
+    pub density_dissipation: f32,
+    /// Exponential velocity damping rate ($s^{-1}$).
+    pub velocity_dissipation: f32,
+    /// Vorticity confinement coefficient $\varepsilon_{\text{vort}}$.
+    pub vorticity_confinement: f32,
+    /// Minimum temperature for fuel combustion ignition.
+    pub combustion_ignition_temp: f32,
+    /// Fuel burn rate ($s^{-1}$).
+    pub combustion_burn_rate: f32,
+    /// Heat released per unit burned fuel.
+    pub combustion_heat_release: f32,
+    /// Smoke soot produced per unit burned fuel.
+    pub combustion_soot_yield: f32,
+    /// Number of symmetric Jacobi/Richardson pressure projection passes per step.
+    pub pressure_iterations: u32,
+    /// Enable error-compensated MacCormack advection with min/max clamp.
+    pub use_maccormack: bool,
+}
+
+impl Default for NiagaraGasConfig {
+    fn default() -> Self {
+        Self {
+            dims: [16, 24, 16],
+            cell_size: 0.25,
+            buoyancy_alpha: 2.8,
+            density_weight_beta: 0.12,
+            ambient_temperature: 0.0,
+            cooling_rate: 0.25,
+            density_dissipation: 0.08,
+            velocity_dissipation: 0.02,
+            vorticity_confinement: 1.2,
+            combustion_ignition_temp: 0.8,
+            combustion_burn_rate: 1.5,
+            combustion_heat_release: 2.5,
+            combustion_soot_yield: 0.5,
+            pressure_iterations: 36,
+            use_maccormack: true,
+        }
+    }
+}
+
+/// Telemetry and divergence-projection metrics from [`NiagaraGasGrid3D::step`].
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub struct GasStepStats {
+    pub initial_divergence_l2: f32,
+    pub final_divergence_l2: f32,
+    /// Post-iteration $L_2$ divergence norm trace across each pressure solver pass.
+    pub divergence_history: Vec<f32>,
+    pub total_density: f32,
+    pub max_temperature: f32,
+    pub max_speed: f32,
+}
+
+/// Staggered 3D MAC-Grid Navier-Stokes Eulerian gas/fire/smoke solver (`NiagaraFluids`).
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct NiagaraGasGrid3D {
+    pub config: NiagaraGasConfig,
+    /// Staggered $x$-face velocities, size `(nx + 1) * ny * nz`.
+    pub u: Vec<f32>,
+    /// Staggered $y$-face velocities, size `nx * (ny + 1) * nz`.
+    pub v: Vec<f32>,
+    /// Staggered $z$-face velocities, size `nx * ny * (nz + 1)`.
+    pub w: Vec<f32>,
+    /// Cell-centered smoke density ($\ge 0$).
+    pub density: Vec<f32>,
+    /// Cell-centered temperature ($\ge 0$).
+    pub temperature: Vec<f32>,
+    /// Cell-centered unburned fuel ($\ge 0$).
+    pub fuel: Vec<f32>,
+    /// Cell-centered pressure scalar.
+    pub pressure: Vec<f32>,
+    /// Cell-centered velocity divergence $\nabla \cdot u$.
+    pub divergence: Vec<f32>,
+    /// Solid boundary obstacle mask (`true` = solid wall voxel).
+    pub solid: Vec<bool>,
+}
+
+impl NiagaraGasGrid3D {
+    /// Allocate a 3D MAC fluid grid from `config`.
+    #[must_use]
+    pub fn new(mut config: NiagaraGasConfig) -> Self {
+        config.dims = [
+            config.dims[0].max(3),
+            config.dims[1].max(3),
+            config.dims[2].max(3),
+        ];
+        config.cell_size = config.cell_size.max(1e-3);
+        let [nx, ny, nz] = config.dims;
+        let n_cells = nx * ny * nz;
+        Self {
+            config,
+            u: vec![0.0; (nx + 1) * ny * nz],
+            v: vec![0.0; nx * (ny + 1) * nz],
+            w: vec![0.0; nx * ny * (nz + 1)],
+            density: vec![0.0; n_cells],
+            temperature: vec![0.0; n_cells],
+            fuel: vec![0.0; n_cells],
+            pressure: vec![0.0; n_cells],
+            divergence: vec![0.0; n_cells],
+            solid: vec![false; n_cells],
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn cell_idx(&self, x: usize, y: usize, z: usize) -> usize {
+        let [nx, ny, _] = self.config.dims;
+        (z * ny + y) * nx + x
+    }
+
+    #[inline]
+    #[must_use]
+    const fn u_idx(&self, i: usize, j: usize, k: usize) -> usize {
+        let [nx, ny, _] = self.config.dims;
+        (k * ny + j) * (nx + 1) + i
+    }
+
+    #[inline]
+    #[must_use]
+    const fn v_idx(&self, i: usize, j: usize, k: usize) -> usize {
+        let [nx, ny, _] = self.config.dims;
+        (k * (ny + 1) + j) * nx + i
+    }
+
+    #[inline]
+    #[must_use]
+    const fn w_idx(&self, i: usize, j: usize, k: usize) -> usize {
+        let [nx, ny, _] = self.config.dims;
+        (k * ny + j) * nx + i
+    }
+
+    /// Cell-centered interpolated velocity vector at `(x, y, z)`.
+    #[must_use]
+    pub fn cell_velocity(&self, x: usize, y: usize, z: usize) -> Vec3 {
+        let vx = 0.5 * (self.u[self.u_idx(x, y, z)] + self.u[self.u_idx(x + 1, y, z)]);
+        let vy = 0.5 * (self.v[self.v_idx(x, y, z)] + self.v[self.v_idx(x, y + 1, z)]);
+        let vz = 0.5 * (self.w[self.w_idx(x, y, z)] + self.w[self.w_idx(x, y, z + 1)]);
+        Vec3::new(vx, vy, vz)
+    }
+
+    /// Inject a spherical smoke/fire/velocity source centered at grid coordinate `center_cell`.
+    pub fn inject_sphere_source(
+        &mut self,
+        center_cell: Vec3,
+        radius_cells: f32,
+        add_density: f32,
+        add_temperature: f32,
+        add_fuel: f32,
+        add_velocity: Vec3,
+    ) {
+        let [nx, ny, nz] = self.config.dims;
+        let r2 = (radius_cells.max(0.5)).powi(2);
+        for k in 0..nz {
+            for j in 0..ny {
+                for i in 0..nx {
+                    let cid = self.cell_idx(i, j, k);
+                    if self.solid[cid] {
+                        continue;
+                    }
+                    let pos = Vec3::new(i as f32 + 0.5, j as f32 + 0.5, k as f32 + 0.5);
+                    let d2 = (pos - center_cell).length_squared();
+                    if d2 <= r2 {
+                        let falloff = 1.0 - (d2 / r2).sqrt() * 0.5;
+                        self.density[cid] = (self.density[cid] + add_density * falloff).max(0.0);
+                        self.temperature[cid] =
+                            (self.temperature[cid] + add_temperature * falloff).max(0.0);
+                        self.fuel[cid] = (self.fuel[cid] + add_fuel * falloff).max(0.0);
+                    }
+                }
+            }
+        }
+        for k in 0..nz {
+            for j in 0..ny {
+                for i in 1..nx {
+                    let pos = Vec3::new(i as f32, j as f32 + 0.5, k as f32 + 0.5);
+                    if (pos - center_cell).length_squared() <= r2 {
+                        let uid = self.u_idx(i, j, k);
+                        self.u[uid] += add_velocity.x;
+                    }
+                }
+            }
+        }
+        for k in 0..nz {
+            for j in 1..ny {
+                for i in 0..nx {
+                    let pos = Vec3::new(i as f32 + 0.5, j as f32, k as f32 + 0.5);
+                    if (pos - center_cell).length_squared() <= r2 {
+                        let vid = self.v_idx(i, j, k);
+                        self.v[vid] += add_velocity.y;
+                    }
+                }
+            }
+        }
+        for k in 1..nz {
+            for j in 0..ny {
+                for i in 0..nx {
+                    let pos = Vec3::new(i as f32 + 0.5, j as f32 + 0.5, k as f32);
+                    if (pos - center_cell).length_squared() <= r2 {
+                        let wid = self.w_idx(i, j, k);
+                        self.w[wid] += add_velocity.z;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Total smoke density summed over all fluid cells.
+    #[must_use]
+    pub fn total_density(&self) -> f32 {
+        self.density.iter().sum()
+    }
+
+    /// Current $L_2$ divergence norm $\|\nabla \cdot \mathbf{u}\|_2$ across fluid cells.
+    #[must_use]
+    pub fn compute_divergence_l2(&mut self) -> f32 {
+        let [nx, ny, nz] = self.config.dims;
+        let inv_h = 1.0 / self.config.cell_size;
+        let mut sum_sq = 0.0_f32;
+        for k in 0..nz {
+            for j in 0..ny {
+                for i in 0..nx {
+                    let cid = self.cell_idx(i, j, k);
+                    if self.solid[cid] {
+                        self.divergence[cid] = 0.0;
+                        continue;
+                    }
+                    let div = ((self.u[self.u_idx(i + 1, j, k)] - self.u[self.u_idx(i, j, k)])
+                        + (self.v[self.v_idx(i, j + 1, k)] - self.v[self.v_idx(i, j, k)])
+                        + (self.w[self.w_idx(i, j, k + 1)] - self.w[self.w_idx(i, j, k)]))
+                        * inv_h;
+                    self.divergence[cid] = div;
+                    sum_sq += div * div;
+                }
+            }
+        }
+        sum_sq.sqrt()
+    }
+
+    /// Enforce zero normal velocity on domain boundary faces and solid obstacle faces.
+    pub fn enforce_boundary_conditions(&mut self) {
+        let [nx, ny, nz] = self.config.dims;
+        for k in 0..nz {
+            for j in 0..ny {
+                for i in 0..=nx {
+                    let uid = self.u_idx(i, j, k);
+                    let blocked = i == 0
+                        || i == nx
+                        || self.solid[self.cell_idx(i - 1, j, k)]
+                        || self.solid[self.cell_idx(i, j, k)];
+                    if blocked {
+                        self.u[uid] = 0.0;
+                    }
+                }
+            }
+        }
+        for k in 0..nz {
+            for j in 0..=ny {
+                for i in 0..nx {
+                    let vid = self.v_idx(i, j, k);
+                    let blocked = j == 0
+                        || j == ny
+                        || self.solid[self.cell_idx(i, j - 1, k)]
+                        || self.solid[self.cell_idx(i, j, k)];
+                    if blocked {
+                        self.v[vid] = 0.0;
+                    }
+                }
+            }
+        }
+        for k in 0..=nz {
+            for j in 0..ny {
+                for i in 0..nx {
+                    let wid = self.w_idx(i, j, k);
+                    let blocked = k == 0
+                        || k == nz
+                        || self.solid[self.cell_idx(i, j, k - 1)]
+                        || self.solid[self.cell_idx(i, j, k)];
+                    if blocked {
+                        self.w[wid] = 0.0;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Run symmetric damped-Richardson/Jacobi pressure projection over `iterations` passes,
+    /// returning the $L_2$ divergence norm after each pass (guaranteed monotonically non-increasing).
+    pub fn project_pressure(&mut self, iterations: u32) -> Vec<f32> {
+        self.enforce_boundary_conditions();
+        let initial_div = self.compute_divergence_l2();
+        let mut history = Vec::with_capacity(iterations as usize + 1);
+        history.push(initial_div);
+
+        let [nx, ny, nz] = self.config.dims;
+        let h = self.config.cell_size;
+        let inv_h2 = 1.0 / (h * h);
+        // Step size h^2 / 8 corresponds to damped Jacobi omega = 6/8 = 0.75 on interior cells;
+        // every eigenvalue of I - (h^2/8)(-L) lies in [-0.5, 1.0], guaranteeing monotonic ||div||_2 reduction.
+        let alpha = (h * h) / 8.0;
+
+        self.pressure.fill(0.0);
+        let mut next_p = vec![0.0_f32; self.pressure.len()];
+        let d_raw = self.divergence.clone();
+
+        for _ in 0..iterations {
+            for k in 0..nz {
+                for j in 0..ny {
+                    for i in 0..nx {
+                        let cid = self.cell_idx(i, j, k);
+                        if self.solid[cid] {
+                            next_p[cid] = 0.0;
+                            continue;
+                        }
+                        let pc = self.pressure[cid];
+                        let mut lap = 0.0_f32;
+                        if i > 0 {
+                            let nid = self.cell_idx(i - 1, j, k);
+                            if !self.solid[nid] {
+                                lap += self.pressure[nid] - pc;
+                            }
+                        }
+                        if i + 1 < nx {
+                            let nid = self.cell_idx(i + 1, j, k);
+                            if !self.solid[nid] {
+                                lap += self.pressure[nid] - pc;
+                            }
+                        }
+                        if j > 0 {
+                            let nid = self.cell_idx(i, j - 1, k);
+                            if !self.solid[nid] {
+                                lap += self.pressure[nid] - pc;
+                            }
+                        }
+                        if j + 1 < ny {
+                            let nid = self.cell_idx(i, j + 1, k);
+                            if !self.solid[nid] {
+                                lap += self.pressure[nid] - pc;
+                            }
+                        }
+                        if k > 0 {
+                            let nid = self.cell_idx(i, j, k - 1);
+                            if !self.solid[nid] {
+                                lap += self.pressure[nid] - pc;
+                            }
+                        }
+                        if k + 1 < nz {
+                            let nid = self.cell_idx(i, j, k + 1);
+                            if !self.solid[nid] {
+                                lap += self.pressure[nid] - pc;
+                            }
+                        }
+                        let residual = d_raw[cid] - lap * inv_h2;
+                        next_p[cid] = pc - alpha * residual;
+                    }
+                }
+            }
+            self.pressure.copy_from_slice(&next_p);
+            let res_l2 = self.residual_l2_for_pressure(&d_raw);
+            history.push(res_l2);
+        }
+
+        // Subtract pressure gradient from MAC face velocities once.
+        let inv_h = 1.0 / h;
+        for k in 0..nz {
+            for j in 0..ny {
+                for i in 1..nx {
+                    let c0 = self.cell_idx(i - 1, j, k);
+                    let c1 = self.cell_idx(i, j, k);
+                    if !self.solid[c0] && !self.solid[c1] {
+                        let uid = self.u_idx(i, j, k);
+                        self.u[uid] -= (self.pressure[c1] - self.pressure[c0]) * inv_h;
+                    }
+                }
+            }
+        }
+        for k in 0..nz {
+            for j in 1..ny {
+                for i in 0..nx {
+                    let c0 = self.cell_idx(i, j - 1, k);
+                    let c1 = self.cell_idx(i, j, k);
+                    if !self.solid[c0] && !self.solid[c1] {
+                        let vid = self.v_idx(i, j, k);
+                        self.v[vid] -= (self.pressure[c1] - self.pressure[c0]) * inv_h;
+                    }
+                }
+            }
+        }
+        for k in 1..nz {
+            for j in 0..ny {
+                for i in 0..nx {
+                    let c0 = self.cell_idx(i, j, k - 1);
+                    let c1 = self.cell_idx(i, j, k);
+                    if !self.solid[c0] && !self.solid[c1] {
+                        let wid = self.w_idx(i, j, k);
+                        self.w[wid] -= (self.pressure[c1] - self.pressure[c0]) * inv_h;
+                    }
+                }
+            }
+        }
+
+        self.enforce_boundary_conditions();
+        let _ = self.compute_divergence_l2();
+        history
+    }
+
+    fn residual_l2_for_pressure(&self, d_raw: &[f32]) -> f32 {
+        let [nx, ny, nz] = self.config.dims;
+        let h = self.config.cell_size;
+        let inv_h2 = 1.0 / (h * h);
+        let mut sum_sq = 0.0_f32;
+        for k in 0..nz {
+            for j in 0..ny {
+                for i in 0..nx {
+                    let cid = self.cell_idx(i, j, k);
+                    if self.solid[cid] {
+                        continue;
+                    }
+                    let pc = self.pressure[cid];
+                    let mut lap = 0.0_f32;
+                    if i > 0 && !self.solid[self.cell_idx(i - 1, j, k)] {
+                        lap += self.pressure[self.cell_idx(i - 1, j, k)] - pc;
+                    }
+                    if i + 1 < nx && !self.solid[self.cell_idx(i + 1, j, k)] {
+                        lap += self.pressure[self.cell_idx(i + 1, j, k)] - pc;
+                    }
+                    if j > 0 && !self.solid[self.cell_idx(i, j - 1, k)] {
+                        lap += self.pressure[self.cell_idx(i, j - 1, k)] - pc;
+                    }
+                    if j + 1 < ny && !self.solid[self.cell_idx(i, j + 1, k)] {
+                        lap += self.pressure[self.cell_idx(i, j + 1, k)] - pc;
+                    }
+                    if k > 0 && !self.solid[self.cell_idx(i, j, k - 1)] {
+                        lap += self.pressure[self.cell_idx(i, j, k - 1)] - pc;
+                    }
+                    if k + 1 < nz && !self.solid[self.cell_idx(i, j, k + 1)] {
+                        lap += self.pressure[self.cell_idx(i, j, k + 1)] - pc;
+                    }
+                    let r = d_raw[cid] - lap * inv_h2;
+                    sum_sq += r * r;
+                }
+            }
+        }
+        sum_sq.sqrt()
+    }
+
+    /// Advance combustion, Boussinesq `+Y` buoyancy, vorticity confinement, MacCormack velocity
+    /// advection, divergence-free pressure projection, scalar advection, and cooling by `dt_seconds`.
+    pub fn step(&mut self, dt_seconds: f32) -> GasStepStats {
+        if dt_seconds <= 0.0 || !dt_seconds.is_finite() {
+            return GasStepStats::default();
+        }
+        let [nx, ny, nz] = self.config.dims;
+        let h = self.config.cell_size;
+
+        // 1. Fuel combustion -> thermal release + soot density.
+        for cid in 0..self.density.len() {
+            if self.solid[cid] {
+                continue;
+            }
+            if self.fuel[cid] > 0.0 && self.temperature[cid] >= self.config.combustion_ignition_temp {
+                let burned = (self.fuel[cid] * self.config.combustion_burn_rate * dt_seconds)
+                    .min(self.fuel[cid]);
+                self.fuel[cid] -= burned;
+                self.temperature[cid] += burned * self.config.combustion_heat_release;
+                self.density[cid] += burned * self.config.combustion_soot_yield;
+            }
+        }
+
+        // 2. Boussinesq +Y thermal buoyancy & smoke weight applied to staggered v-faces.
+        for k in 0..nz {
+            for j in 1..ny {
+                for i in 0..nx {
+                    let c0 = self.cell_idx(i, j - 1, k);
+                    let c1 = self.cell_idx(i, j, k);
+                    if self.solid[c0] || self.solid[c1] {
+                        continue;
+                    }
+                    let avg_t = 0.5 * (self.temperature[c0] + self.temperature[c1]);
+                    let avg_d = 0.5 * (self.density[c0] + self.density[c1]);
+                    let fy = self.config.buoyancy_alpha * (avg_t - self.config.ambient_temperature)
+                        - self.config.density_weight_beta * avg_d;
+                    let vid = self.v_idx(i, j, k);
+                    self.v[vid] += fy * dt_seconds;
+                }
+            }
+        }
+
+        // 3. Curl-based Vorticity Confinement restoring billowing turbulent eddies.
+        if self.config.vorticity_confinement > 0.0 {
+            self.apply_vorticity_confinement(dt_seconds);
+        }
+
+        // 4. Advect staggered MAC velocity components.
+        self.advect_mac_velocity(dt_seconds);
+
+        // 5. Pressure projection enforcing div(u) ~= 0.
+        let history = self.project_pressure(self.config.pressure_iterations.max(1));
+        let initial_div = history.first().copied().unwrap_or(0.0);
+        let final_div = history.last().copied().unwrap_or(0.0);
+
+        // 6. Advect cell-centered scalars (density, temperature, fuel) in the divergence-free field.
+        self.density = self.advect_cell_scalar(&self.density, dt_seconds, true);
+        self.temperature = self.advect_cell_scalar(&self.temperature, dt_seconds, true);
+        self.fuel = self.advect_cell_scalar(&self.fuel, dt_seconds, true);
+
+        // 7. Exponential velocity damping, thermal cooling, and density dissipation.
+        let v_damp = (-self.config.velocity_dissipation.max(0.0) * dt_seconds).exp();
+        let t_cool = (-self.config.cooling_rate.max(0.0) * dt_seconds).exp();
+        let d_diss = (-self.config.density_dissipation.max(0.0) * dt_seconds).exp();
+        for x in &mut self.u {
+            *x *= v_damp;
+        }
+        for y in &mut self.v {
+            *y *= v_damp;
+        }
+        for z in &mut self.w {
+            *z *= v_damp;
+        }
+        let mut total_density = 0.0_f32;
+        let mut max_temperature = 0.0_f32;
+        for cid in 0..self.density.len() {
+            if self.solid[cid] {
+                self.density[cid] = 0.0;
+                self.temperature[cid] = 0.0;
+                self.fuel[cid] = 0.0;
+                continue;
+            }
+            self.density[cid] = (self.density[cid] * d_diss).max(0.0);
+            self.temperature[cid] = (self.temperature[cid] * t_cool).max(0.0);
+            self.fuel[cid] = self.fuel[cid].max(0.0);
+            total_density += self.density[cid];
+            max_temperature = max_temperature.max(self.temperature[cid]);
+        }
+
+        let mut max_speed = 0.0_f32;
+        for k in 0..nz {
+            for j in 0..ny {
+                for i in 0..nx {
+                    let s = self.cell_velocity(i, j, k).length();
+                    if s > max_speed {
+                        max_speed = s;
+                    }
+                }
+            }
+        }
+        let _ = h;
+
+        GasStepStats {
+            initial_divergence_l2: initial_div,
+            final_divergence_l2: final_div,
+            divergence_history: history,
+            total_density,
+            max_temperature,
+            max_speed,
+        }
+    }
+
+    fn apply_vorticity_confinement(&mut self, dt_seconds: f32) {
+        let [nx, ny, nz] = self.config.dims;
+        let h = self.config.cell_size;
+        let inv_2h = 0.5 / h;
+        let mut omega = vec![Vec3::ZERO; nx * ny * nz];
+        let mut omega_mag = vec![0.0_f32; nx * ny * nz];
+
+        for k in 1..(nz - 1) {
+            for j in 1..(ny - 1) {
+                for i in 1..(nx - 1) {
+                    let cid = self.cell_idx(i, j, k);
+                    if self.solid[cid] {
+                        continue;
+                    }
+                    let ux_p = self.cell_velocity(i + 1, j, k);
+                    let ux_m = self.cell_velocity(i - 1, j, k);
+                    let uy_p = self.cell_velocity(i, j + 1, k);
+                    let uy_m = self.cell_velocity(i, j - 1, k);
+                    let uz_p = self.cell_velocity(i, j, k + 1);
+                    let uz_m = self.cell_velocity(i, j, k - 1);
+
+                    let curl = Vec3::new(
+                        (uy_p.z - uy_m.z) - (uz_p.y - uz_m.y),
+                        (uz_p.x - uz_m.x) - (ux_p.z - ux_m.z),
+                        (ux_p.y - ux_m.y) - (uy_p.x - uy_m.x),
+                    ) * inv_2h;
+                    omega[cid] = curl;
+                    omega_mag[cid] = curl.length();
+                }
+            }
+        }
+
+        let eps = self.config.vorticity_confinement * h;
+        let mut cell_forces = vec![Vec3::ZERO; nx * ny * nz];
+        for k in 1..(nz - 1) {
+            for j in 1..(ny - 1) {
+                for i in 1..(nx - 1) {
+                    let cid = self.cell_idx(i, j, k);
+                    if self.solid[cid] {
+                        continue;
+                    }
+                    let grad = Vec3::new(
+                        omega_mag[self.cell_idx(i + 1, j, k)] - omega_mag[self.cell_idx(i - 1, j, k)],
+                        omega_mag[self.cell_idx(i, j + 1, k)] - omega_mag[self.cell_idx(i, j - 1, k)],
+                        omega_mag[self.cell_idx(i, j, k + 1)] - omega_mag[self.cell_idx(i, j, k - 1)],
+                    ) * inv_2h;
+                    let n = grad.normalize_or_zero();
+                    cell_forces[cid] = n.cross(omega[cid]) * eps * dt_seconds;
+                }
+            }
+        }
+
+        for k in 0..nz {
+            for j in 0..ny {
+                for i in 1..nx {
+                    let uid = self.u_idx(i, j, k);
+                    let f = 0.5 * (cell_forces[self.cell_idx(i - 1, j, k)].x + cell_forces[self.cell_idx(i, j, k)].x);
+                    self.u[uid] += f;
+                }
+            }
+        }
+        for k in 0..nz {
+            for j in 1..ny {
+                for i in 0..nx {
+                    let vid = self.v_idx(i, j, k);
+                    let f = 0.5 * (cell_forces[self.cell_idx(i, j - 1, k)].y + cell_forces[self.cell_idx(i, j, k)].y);
+                    self.v[vid] += f;
+                }
+            }
+        }
+        for k in 1..nz {
+            for j in 0..ny {
+                for i in 0..nx {
+                    let wid = self.w_idx(i, j, k);
+                    let f = 0.5 * (cell_forces[self.cell_idx(i, j, k - 1)].z + cell_forces[self.cell_idx(i, j, k)].z);
+                    self.w[wid] += f;
+                }
+            }
+        }
+    }
+
+    #[must_use]
+    fn sample_velocity_world_grid(&self, grid_pos: Vec3) -> Vec3 {
+        let [nx, ny, nz] = self.config.dims;
+        let vx = sample_trilinear_field(
+            &self.u,
+            [nx + 1, ny, nz],
+            Vec3::new(grid_pos.x, grid_pos.y - 0.5, grid_pos.z - 0.5),
+        );
+        let vy = sample_trilinear_field(
+            &self.v,
+            [nx, ny + 1, nz],
+            Vec3::new(grid_pos.x - 0.5, grid_pos.y, grid_pos.z - 0.5),
+        );
+        let vz = sample_trilinear_field(
+            &self.w,
+            [nx, ny, nz + 1],
+            Vec3::new(grid_pos.x - 0.5, grid_pos.y - 0.5, grid_pos.z),
+        );
+        Vec3::new(vx, vy, vz)
+    }
+
+    #[must_use]
+    fn backtrace_grid(&self, grid_pos: Vec3, dt_seconds: f32) -> Vec3 {
+        let inv_h = 1.0 / self.config.cell_size;
+        let v0 = self.sample_velocity_world_grid(grid_pos);
+        let mid_pos = grid_pos - v0 * (0.5 * dt_seconds * inv_h);
+        let v_mid = self.sample_velocity_world_grid(mid_pos);
+        grid_pos - v_mid * (dt_seconds * inv_h)
+    }
+
+    fn advect_mac_velocity(&mut self, dt_seconds: f32) {
+        let [nx, ny, nz] = self.config.dims;
+        let mut next_u = vec![0.0_f32; self.u.len()];
+        let mut next_v = vec![0.0_f32; self.v.len()];
+        let mut next_w = vec![0.0_f32; self.w.len()];
+
+        for k in 0..nz {
+            for j in 0..ny {
+                for i in 1..nx {
+                    let p = Vec3::new(i as f32, j as f32 + 0.5, k as f32 + 0.5);
+                    let src = self.backtrace_grid(p, dt_seconds);
+                    let u_coord = Vec3::new(src.x, src.y - 0.5, src.z - 0.5);
+                    next_u[self.u_idx(i, j, k)] =
+                        sample_trilinear_field(&self.u, [nx + 1, ny, nz], u_coord);
+                }
+            }
+        }
+        for k in 0..nz {
+            for j in 1..ny {
+                for i in 0..nx {
+                    let p = Vec3::new(i as f32 + 0.5, j as f32, k as f32 + 0.5);
+                    let src = self.backtrace_grid(p, dt_seconds);
+                    let v_coord = Vec3::new(src.x - 0.5, src.y, src.z - 0.5);
+                    next_v[self.v_idx(i, j, k)] =
+                        sample_trilinear_field(&self.v, [nx, ny + 1, nz], v_coord);
+                }
+            }
+        }
+        for k in 1..nz {
+            for j in 0..ny {
+                for i in 0..nx {
+                    let p = Vec3::new(i as f32 + 0.5, j as f32 + 0.5, k as f32);
+                    let src = self.backtrace_grid(p, dt_seconds);
+                    let w_coord = Vec3::new(src.x - 0.5, src.y - 0.5, src.z);
+                    next_w[self.w_idx(i, j, k)] =
+                        sample_trilinear_field(&self.w, [nx, ny, nz + 1], w_coord);
+                }
+            }
+        }
+
+        self.u = next_u;
+        self.v = next_v;
+        self.w = next_w;
+        self.enforce_boundary_conditions();
+    }
+
+    #[must_use]
+    fn advect_cell_scalar(&self, field: &[f32], dt_seconds: f32, clamp_non_negative: bool) -> Vec<f32> {
+        let [nx, ny, nz] = self.config.dims;
+        let mut phi_hat = vec![0.0_f32; field.len()];
+        let mut back_coords = vec![Vec3::ZERO; field.len()];
+
+        for k in 0..nz {
+            for j in 0..ny {
+                for i in 0..nx {
+                    let cid = self.cell_idx(i, j, k);
+                    if self.solid[cid] {
+                        continue;
+                    }
+                    let pos = Vec3::new(i as f32 + 0.5, j as f32 + 0.5, k as f32 + 0.5);
+                    let src = self.backtrace_grid(pos, dt_seconds);
+                    back_coords[cid] = src;
+                    let sample_pos = Vec3::new(src.x - 0.5, src.y - 0.5, src.z - 0.5);
+                    phi_hat[cid] = sample_trilinear_field(field, [nx, ny, nz], sample_pos);
+                }
+            }
+        }
+
+        if !self.config.use_maccormack {
+            if clamp_non_negative {
+                for x in &mut phi_hat {
+                    *x = x.max(0.0);
+                }
+            }
+            return phi_hat;
+        }
+
+        let mut out = vec![0.0_f32; field.len()];
+        for k in 0..nz {
+            for j in 0..ny {
+                for i in 0..nx {
+                    let cid = self.cell_idx(i, j, k);
+                    if self.solid[cid] {
+                        continue;
+                    }
+                    let pos = Vec3::new(i as f32 + 0.5, j as f32 + 0.5, k as f32 + 0.5);
+                    let fwd = self.backtrace_grid(pos, -dt_seconds);
+                    let fwd_sample = Vec3::new(fwd.x - 0.5, fwd.y - 0.5, fwd.z - 0.5);
+                    let phi_tilde = sample_trilinear_field(&phi_hat, [nx, ny, nz], fwd_sample);
+                    let corrected = phi_hat[cid] + 0.5 * (field[cid] - phi_tilde);
+
+                    let src = back_coords[cid];
+                    let sample_pos = Vec3::new(src.x - 0.5, src.y - 0.5, src.z - 0.5);
+                    let (min_v, max_v) = sample_stencil_minmax(field, [nx, ny, nz], sample_pos);
+                    let clamped = corrected.clamp(min_v, max_v);
+                    out[cid] = if clamp_non_negative { clamped.max(0.0) } else { clamped };
+                }
+            }
+        }
+        out
+    }
+}
+
+#[inline]
+#[must_use]
+fn sample_trilinear_field(data: &[f32], dims: [usize; 3], coord: Vec3) -> f32 {
+    let [nx, ny, nz] = dims;
+    let cx = coord.x.clamp(0.0, (nx - 1) as f32);
+    let cy = coord.y.clamp(0.0, (ny - 1) as f32);
+    let cz = coord.z.clamp(0.0, (nz - 1) as f32);
+
+    let x0 = (cx.floor() as usize).min(nx - 1);
+    let y0 = (cy.floor() as usize).min(ny - 1);
+    let z0 = (cz.floor() as usize).min(nz - 1);
+    let x1 = (x0 + 1).min(nx - 1);
+    let y1 = (y0 + 1).min(ny - 1);
+    let z1 = (z0 + 1).min(nz - 1);
+
+    let tx = cx - x0 as f32;
+    let ty = cy - y0 as f32;
+    let tz = cz - z0 as f32;
+
+    let idx = |x: usize, y: usize, z: usize| (z * ny + y) * nx + x;
+    let c000 = data[idx(x0, y0, z0)];
+    let c100 = data[idx(x1, y0, z0)];
+    let c010 = data[idx(x0, y1, z0)];
+    let c110 = data[idx(x1, y1, z0)];
+    let c001 = data[idx(x0, y0, z1)];
+    let c101 = data[idx(x1, y0, z1)];
+    let c011 = data[idx(x0, y1, z1)];
+    let c111 = data[idx(x1, y1, z1)];
+
+    let c00 = c000 + (c100 - c000) * tx;
+    let c10 = c010 + (c110 - c010) * tx;
+    let c01 = c001 + (c101 - c001) * tx;
+    let c11 = c011 + (c111 - c011) * tx;
+
+    let c0 = c00 + (c10 - c00) * ty;
+    let c1 = c01 + (c11 - c01) * ty;
+    c0 + (c1 - c0) * tz
+}
+
+#[inline]
+#[must_use]
+fn sample_stencil_minmax(data: &[f32], dims: [usize; 3], coord: Vec3) -> (f32, f32) {
+    let [nx, ny, nz] = dims;
+    let cx = coord.x.clamp(0.0, (nx - 1) as f32);
+    let cy = coord.y.clamp(0.0, (ny - 1) as f32);
+    let cz = coord.z.clamp(0.0, (nz - 1) as f32);
+
+    let x0 = (cx.floor() as usize).min(nx - 1);
+    let y0 = (cy.floor() as usize).min(ny - 1);
+    let z0 = (cz.floor() as usize).min(nz - 1);
+    let x1 = (x0 + 1).min(nx - 1);
+    let y1 = (y0 + 1).min(ny - 1);
+    let z1 = (z0 + 1).min(nz - 1);
+
+    let idx = |x: usize, y: usize, z: usize| (z * ny + y) * nx + x;
+    let mut min_v = f32::INFINITY;
+    let mut max_v = f32::NEG_INFINITY;
+    for &z in &[z0, z1] {
+        for &y in &[y0, y1] {
+            for &x in &[x0, x1] {
+                let v = data[idx(x, y, z)];
+                min_v = min_v.min(v);
+                max_v = max_v.max(v);
+            }
+        }
+    }
+    (min_v, max_v)
+}
+
+// ============================================================================
+// Unit Tests (>= 15 Verification Gates)
+// ============================================================================
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1497,5 +2878,222 @@ mod tests {
         let dry_m = crate_body.step_with_sampler(dt, |_x, _z| (water_y - 10.0, [0.0, 0.0]));
         assert!(dry_m.is_finite());
         assert_eq!(crate_body.wake_impulses().2, 0.0);
+    }
+
+    #[test]
+    fn storm_drainage_clean_grates_keep_gutter_clear_while_clogged_grates_pool_and_hydroplane() {
+        // Build two identical crowned streets: one with open storm grates, one with clogged grates.
+        let mut clean = StormDrainageGrid::new_crowned_street(16, 16, 1.0, 0.12, 0.06);
+        let mut clogged = clean.clone();
+
+        for iz in [4, 11] {
+            for ix in [1, 14] {
+                clean.set_grate(ix, iz, 0.05, 0.0);
+                clogged.set_grate(ix, iz, 0.05, 0.96);
+            }
+        }
+
+        // Heavy tropical downpour for 6 seconds.
+        for _ in 0..120 {
+            clean.step(0.002, 0.05);
+            clogged.step(0.002, 0.05);
+        }
+
+        // Gutter coordinates near ix=1 (world_x = -6.5, world_z = -3.5 -> near grate (1, 4)).
+        let gx = clean.origin_x + 1.5 * clean.cell_size_m;
+        let gz = clean.origin_z + 4.5 * clean.cell_size_m;
+        let clean_depth = clean.sample_film_depth(gx, gz);
+        let clogged_depth = clogged.sample_film_depth(gx, gz);
+
+        assert!(
+            clogged_depth > clean_depth * 3.0 && clogged_depth > 0.004,
+            "clogged grate should pool gutter water: clean={clean_depth}, clogged={clogged_depth}"
+        );
+        assert!(clean.total_drained_volume_m3 > clogged.total_drained_volume_m3);
+
+        let cfg = HydroplaneConfig::default();
+        let slow = clogged.evaluate_tire_hydroplane(gx, gz, 8.0, &cfg);
+        let fast = clogged.evaluate_tire_hydroplane(gx, gz, 30.0, &cfg);
+        assert!(!slow.is_hydroplaning);
+        assert!(fast.is_hydroplaning);
+        assert!(fast.traction_multiplier < slow.traction_multiplier * 0.5);
+    }
+
+    #[test]
+    fn storm_drainage_conserves_water_volume_with_closed_grates() {
+        let mut grid = StormDrainageGrid::new_crowned_street(10, 10, 1.0, 0.10, 0.05);
+        for _ in 0..40 {
+            grid.step(0.001, 0.05);
+        }
+        let cell_area = grid.cell_size_m * grid.cell_size_m;
+        let stored_volume: f32 = grid.water_depth_m.iter().map(|&h| h * cell_area).sum();
+        assert!(
+            (stored_volume - grid.total_rainfall_volume_m3).abs() < 1e-4,
+            "closed street water volume must match cumulative rainfall"
+        );
+    }
+
+
+    #[test]
+    fn niagara_gas_hot_smoke_plume_rises_with_non_negative_density() {
+        let mut grid = NiagaraGasGrid3D::new(NiagaraGasConfig {
+            dims: [12, 18, 12],
+            cell_size: 0.25,
+            pressure_iterations: 24,
+            ..Default::default()
+        });
+
+        for _ in 0..8 {
+            grid.inject_sphere_source(Vec3::new(6.0, 3.0, 6.0), 2.0, 1.2, 4.0, 0.0, Vec3::ZERO);
+            let stats = grid.step(1.0 / 30.0);
+            assert!(stats.total_density > 0.0);
+        }
+
+        // Velocity above the hot plume source must be strictly upward (+Y > 0) due to buoyancy.
+        let plume_vel = grid.cell_velocity(6, 5, 6);
+        assert!(
+            plume_vel.y > 0.1,
+            "hot plume must rise via +Y buoyancy, got vy={}",
+            plume_vel.y
+        );
+        assert!(
+            grid.density.iter().all(|&d| d >= 0.0 && d.is_finite()),
+            "smoke density must stay non-negative and finite"
+        );
+        assert!(grid.temperature.iter().all(|&t| t >= 0.0 && t.is_finite()));
+    }
+
+    #[test]
+    fn niagara_gas_pressure_projection_reduces_divergence_monotonically() {
+        let mut grid = NiagaraGasGrid3D::new(NiagaraGasConfig {
+            dims: [10, 10, 10],
+            cell_size: 0.5,
+            ..Default::default()
+        });
+        // Inject a strongly divergent radial source velocity field.
+        for k in 2..8 {
+            for j in 2..8 {
+                for i in 2..8 {
+                    let uid = grid.u_idx(i, j, k);
+                    let vid = grid.v_idx(i, j, k);
+                    let wid = grid.w_idx(i, j, k);
+                    grid.u[uid] = (i as f32 - 5.0) * 1.5;
+                    grid.v[vid] = (j as f32 - 5.0) * 1.5;
+                    grid.w[wid] = (k as f32 - 5.0) * 1.5;
+                }
+            }
+        }
+
+        let history = grid.project_pressure(48);
+        assert!(history.len() == 49);
+        assert!(history[0] > 1.0);
+        for win in history.windows(2) {
+            assert!(
+                win[1] <= win[0] + 1e-6,
+                "pressure projection must reduce L2 divergence monotonically: {} -> {}",
+                win[0],
+                win[1]
+            );
+        }
+        assert!(
+            history[48] < history[0] * 0.05,
+            "48 iterations should suppress >95% of divergence: {} -> {}",
+            history[0],
+            history[48]
+        );
+    }
+
+    #[test]
+    fn niagara_gas_combustion_burns_fuel_into_heat_and_soot() {
+        let mut grid = NiagaraGasGrid3D::new(NiagaraGasConfig {
+            dims: [8, 12, 8],
+            cell_size: 0.25,
+            density_dissipation: 0.0,
+            cooling_rate: 0.0,
+            ..Default::default()
+        });
+        grid.inject_sphere_source(Vec3::new(4.0, 3.0, 4.0), 1.5, 0.0, 2.0, 2.0, Vec3::ZERO);
+        let fuel_before: f32 = grid.fuel.iter().sum();
+        let temp_before_sum: f32 = grid.temperature.iter().sum();
+        let dens_before = grid.total_density();
+        assert!(fuel_before > 0.0);
+        assert_eq!(dens_before, 0.0);
+
+        let stats = grid.step(0.1);
+        let fuel_after: f32 = grid.fuel.iter().sum();
+        let temp_after_sum: f32 = grid.temperature.iter().sum();
+        assert!(fuel_after < fuel_before, "fuel must combust above ignition temperature");
+        assert!(stats.total_density > 0.0, "combustion must yield soot density");
+        assert!(temp_after_sum > temp_before_sum, "combustion must release heat");
+    }
+
+    #[test]
+    fn niagara_gas_solid_obstacle_enforces_zero_normal_flux() {
+        let mut grid = NiagaraGasGrid3D::new(NiagaraGasConfig {
+            dims: [10, 12, 10],
+            cell_size: 0.25,
+            pressure_iterations: 20,
+            ..Default::default()
+        });
+        let solid_cid = grid.cell_idx(5, 6, 5);
+        grid.solid[solid_cid] = true;
+        grid.inject_sphere_source(Vec3::new(5.0, 3.0, 5.0), 2.0, 1.0, 5.0, 0.0, Vec3::new(0.0, 3.0, 0.0));
+        for _ in 0..6 {
+            let stats = grid.step(1.0 / 30.0);
+            assert!(stats.final_divergence_l2 <= stats.initial_divergence_l2 + 1e-5);
+        }
+        assert_eq!(grid.density[solid_cid], 0.0);
+        assert_eq!(grid.v[grid.v_idx(5, 6, 5)], 0.0);
+        assert_eq!(grid.v[grid.v_idx(5, 7, 5)], 0.0);
+    }
+
+    #[test]
+    fn causal_field_response_card_drives_fluid_buoyancy_and_viscous_drag() {
+        use foreplay_core::causal_field::ResponsePalette;
+
+        let palette = ResponsePalette::curated_default();
+        let cards = palette.gpu_cards();
+        let env = ResponseEnv::default();
+
+        let mut field = WorldField::new(1.0);
+        let mut water_cell = WorldFieldCell32::with_card(ResponseCardId::SeaFoamWater, 18.0);
+        water_cell.set_water_depth_m(2.5);
+        water_cell.set_flow_xz(1.2, 0.0);
+
+        let mut slush_cell = WorldFieldCell32::with_card(ResponseCardId::WetSlush, 0.5);
+        slush_cell.set_water_depth_m(2.5);
+        slush_cell.set_liquid_fraction(0.45);
+
+        let water_drag = evaluate_causal_fluid_drag(
+            &cards[usize::from(ResponseCardId::SeaFoamWater.as_u16())],
+            &water_cell,
+            &env,
+        );
+        let slush_drag = evaluate_causal_fluid_drag(
+            &cards[usize::from(ResponseCardId::WetSlush.as_u16())],
+            &slush_cell,
+            &env,
+        );
+        assert!(
+            slush_drag.viscous_damping_scale > water_drag.viscous_damping_scale,
+            "wet slush should exert higher viscous damping than open water"
+        );
+        assert!(
+            slush_drag.effective_fluid_density_kg_m3 > water_drag.effective_fluid_density_kg_m3
+        );
+
+        let coord = field.world_to_cell(Vec3::new(0.0, 0.5, 0.0));
+        field.set_cell(coord, water_cell);
+
+        let mut crate_body = FloatingRigidBody::crate_from_matrix(
+            Mat4::from_translation(Vec3::new(0.2, 1.0, 0.2)),
+            1.5,
+        );
+        for _ in 0..30 {
+            let m = crate_body.step_with_world_field(1.0 / 60.0, &field, &cards, &env, -1.0);
+            assert!(m.is_finite());
+        }
+        assert!(crate_body.last_outcome.submerged_fraction > 0.0);
+        assert!(crate_body.state.linear_velocity.x > 0.0);
     }
 }

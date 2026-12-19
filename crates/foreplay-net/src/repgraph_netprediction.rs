@@ -13,6 +13,9 @@
 
 use std::collections::{HashMap, HashSet};
 
+use bevy_math::{Quat, Vec3};
+use foreplay_core::causal_field::FieldChunkCoord;
+
 #[inline]
 fn sanitize_f32(val: f32, fallback: f32) -> f32 {
     if val.is_finite() {
@@ -606,6 +609,77 @@ impl ReplicationGraphGrid2D {
         self.last_gather_stats = stats;
         result
     }
+
+    /// Registers a [`FieldChunkCoord`] as a `SpatialDormant` causal-field actor at `chunk_center`.
+    ///
+    /// Returns the deterministic actor ID (`>= 2^63`) or `None` if coordinates exceed encodable bounds.
+    pub fn register_causal_chunk(
+        &mut self,
+        coord: FieldChunkCoord,
+        chunk_center: [f32; 3],
+    ) -> Option<u64> {
+        let actor_id = causal_chunk_actor_id(coord)?;
+        self.add_actor(actor_id, chunk_center, RepActorRoutingClass::SpatialDormant);
+        Some(actor_id)
+    }
+
+    /// Wakes a registered `SpatialDormant` causal chunk for replication on the current frame.
+    pub fn flush_causal_chunk(&mut self, coord: FieldChunkCoord) -> bool {
+        let Some(actor_id) = causal_chunk_actor_id(coord) else {
+            return false;
+        };
+        self.flush_dormancy(actor_id)
+    }
+
+    /// Gathers dirty/flushed causal chunks relevant to `client_id` within `cull_radius_m`.
+    pub fn gather_relevant_causal_chunks_for_client(
+        &mut self,
+        client_id: u64,
+        view_pos: [f32; 3],
+        cull_radius_m: f32,
+    ) -> Vec<FieldChunkCoord> {
+        self.gather_relevant_actors_for_client(client_id, view_pos, cull_radius_m)
+            .into_iter()
+            .filter_map(decode_causal_chunk_actor_id)
+            .collect()
+    }
+}
+
+/// Bit flag reserving the upper half of `u64` actor IDs for [`FieldChunkCoord`] actors.
+const CAUSAL_CHUNK_ACTOR_TAG: u64 = 1u64 << 63;
+
+/// Encodes a [`FieldChunkCoord`] into a deterministic `u64` actor ID (`>= 2^63`) for [`ReplicationGraphGrid2D`].
+#[must_use]
+pub const fn causal_chunk_actor_id(coord: FieldChunkCoord) -> Option<u64> {
+    if coord.x < -1_048_576
+        || coord.x > 1_048_575
+        || coord.y < -524_288
+        || coord.y > 524_287
+        || coord.z < -1_048_576
+        || coord.z > 1_048_575
+    {
+        return None;
+    }
+    let ux = ((coord.x + 1_048_576) as u64) & 0x1F_FFFF;
+    let uy = ((coord.y + 524_288) as u64) & 0xF_FFFF;
+    let uz = ((coord.z + 1_048_576) as u64) & 0x1F_FFFF;
+    Some(CAUSAL_CHUNK_ACTOR_TAG | ux | (uy << 21) | (uz << 41))
+}
+
+/// Decodes a `u64` actor ID produced by [`causal_chunk_actor_id`] back into its [`FieldChunkCoord`].
+#[must_use]
+pub const fn decode_causal_chunk_actor_id(actor_id: u64) -> Option<FieldChunkCoord> {
+    if (actor_id & CAUSAL_CHUNK_ACTOR_TAG) == 0 || ((actor_id >> 62) & 1) != 0 {
+        return None;
+    }
+    let ux = (actor_id & 0x1F_FFFF) as i32;
+    let uy = ((actor_id >> 21) & 0xF_FFFF) as i32;
+    let uz = ((actor_id >> 41) & 0x1F_FFFF) as i32;
+    Some(FieldChunkCoord {
+        x: ux - 1_048_576,
+        y: uy - 524_288,
+        z: uz - 1_048_576,
+    })
 }
 
 /// Fixed-tick ring buffer entry storing predicted state `S` produced by applying `I` at `tick`.
@@ -625,6 +699,31 @@ pub struct NetworkPredictionConfig {
     pub visual_smoothing_decay_rate: f32,
     /// Position error threshold (meters) above which corrections snap immediately (e.g. teleports).
     pub snap_teleport_threshold_m: f32,
+}
+
+/// An optional covariance ellipse for render offsets after authoritative replay.
+#[derive(Clone, Copy, Debug)]
+pub struct GaussianVisualEnvelope {
+    orientation: Quat,
+    radii_m: Vec3,
+}
+
+impl GaussianVisualEnvelope {
+    #[must_use]
+    pub fn new(orientation: Quat, sigma_m: Vec3, standard_deviations: f32) -> Option<Self> {
+        let radii_m = sigma_m * standard_deviations;
+        if !orientation.is_finite()
+            || !orientation.is_normalized()
+            || !radii_m.is_finite()
+            || radii_m.min_element() <= 0.0
+            || sigma_m.min_element() <= 0.0
+            || !standard_deviations.is_finite()
+            || standard_deviations <= 0.0
+        {
+            return None;
+        }
+        Some(Self { orientation, radii_m })
+    }
 }
 
 impl Default for NetworkPredictionConfig {
@@ -889,6 +988,16 @@ impl<S: Clone, I: Clone> NetworkPredictionBuffer<S, I> {
         }
     }
 
+    /// Bound presentation lag by an oriented uncertainty ellipsoid. Call after
+    /// server reconciliation and before sampling the rendered position. The ring
+    /// buffer, replay decisions and original teleport rule retain their state.
+    pub fn clamp_visual_smoothing_to(&mut self, envelope: GaussianVisualEnvelope) {
+        let offset = Vec3::from_array(sanitize_pos(self.visual_smoothing_offset));
+        let local = envelope.orientation.conjugate() * offset;
+        let radius = (local.as_dvec3() / envelope.radii_m.as_dvec3()).length();
+        self.visual_smoothing_offset = (offset.as_dvec3() / radius.max(1.0)).as_vec3().to_array();
+    }
+
     /// Compute rendered world position (`latest_state_pos + visual_smoothing_offset`) without camera pop.
     #[must_use]
     pub fn smoothed_render_position(&self, extract_pos: impl Fn(&S) -> [f32; 3]) -> Option<[f32; 3]> {
@@ -904,6 +1013,28 @@ impl<S: Clone, I: Clone> NetworkPredictionBuffer<S, I> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gaussian_presentation_envelope_preserves_exact_prediction_and_teleports() {
+        let mut buffer = NetworkPredictionBuffer::<[f32; 3], ()>::new(8, NetworkPredictionConfig::default());
+        buffer.record_predicted_tick(1, [1.0, 0.0, 1.0], ());
+        buffer.reconcile_with_server(1, [0.0; 3], |a, b| a == b, |_, _, _| {}, |pos| *pos);
+        let mut forward = buffer.clone();
+        let mut sideways = buffer.clone();
+        forward.visual_smoothing_offset = [0.0, 0.0, 1.0];
+        sideways.visual_smoothing_offset = [1.0, 0.0, 0.0];
+        let envelope = GaussianVisualEnvelope::new(Quat::IDENTITY, Vec3::new(0.15, 0.2, 1.0), 2.0).unwrap();
+        forward.clamp_visual_smoothing_to(envelope);
+        sideways.clamp_visual_smoothing_to(envelope);
+        assert_eq!(forward.smoothed_render_position(|pos| *pos), Some([0.0, 0.0, 1.0]));
+        assert_eq!(sideways.smoothed_render_position(|pos| *pos), Some([0.3, 0.0, 0.0]));
+        assert_eq!(forward.latest_state(), sideways.latest_state());
+        assert_eq!(sideways.latest_state(), Some(&[0.0; 3]));
+
+        sideways.reconcile_with_server(1, [80.0, 0.0, 0.0], |a, b| a == b, |_, _, _| {}, |pos| *pos);
+        sideways.clamp_visual_smoothing_to(envelope);
+        assert_eq!(sideways.smoothed_render_position(|pos| *pos), Some([80.0, 0.0, 0.0]));
+    }
 
     #[derive(Clone, Copy, PartialEq, Debug)]
     struct TestPlayerState {
@@ -1309,5 +1440,30 @@ mod tests {
         assert!(graph.reset_dormancy_to_sleep(20));
         assert_eq!(graph.dormancy_state(20), Some(RepDormancyState::DormantAll));
         graph.unregister_client(1);
+    }
+
+    #[test]
+    fn repgraph_causal_chunk_actor_roundtrip_and_dormant_flush() {
+        let mut graph = ReplicationGraphGrid2D::new(32.0);
+        let near = FieldChunkCoord { x: 0, y: 0, z: 0 };
+        let far = FieldChunkCoord { x: -42, y: 3, z: 19 };
+
+        let near_id = graph.register_causal_chunk(near, [4.0, 2.0, 4.0]).unwrap();
+        let far_id = graph.register_causal_chunk(far, [-336.0, 12.0, 152.0]).unwrap();
+        assert_eq!(decode_causal_chunk_actor_id(near_id), Some(near));
+        assert_eq!(decode_causal_chunk_actor_id(far_id), Some(far));
+        assert_eq!(decode_causal_chunk_actor_id(42), None);
+
+        // Dormant until flushed
+        assert!(
+            graph
+                .gather_relevant_causal_chunks_for_client(1, [0.0, 0.0, 0.0], 40.0)
+                .is_empty()
+        );
+
+        assert!(graph.flush_causal_chunk(near));
+        assert!(graph.flush_causal_chunk(far));
+        let gathered = graph.gather_relevant_causal_chunks_for_client(1, [0.0, 0.0, 0.0], 40.0);
+        assert_eq!(gathered, vec![near]);
     }
 }

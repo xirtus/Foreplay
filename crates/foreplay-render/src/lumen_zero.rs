@@ -18,9 +18,14 @@
 use std::time::Instant;
 
 use bevy_math::Vec3;
+use bytemuck::{Pod, Zeroable};
+use wgpu::util::DeviceExt;
 
+use crate::hybrid_rt_gi::GpuGiProbe;
+use crate::rays_house::RaysHouseSurface;
 use crate::sexos_gpu::TlasBlasCache;
 use crate::wavefront_restir::RestirReservoir;
+use crate::{RenderHardwareError, WgpuRenderDevice};
 
 /// Default maximum distance (meters) for the near-field checkerboard CWBVH8 tier.
 pub const LUMEN_ZERO_DEFAULT_NEAR_MAX_M: f32 = 8.0;
@@ -422,6 +427,766 @@ impl LumenZeroGiEngine {
             elapsed_us: start.elapsed().as_micros() as u64,
         }
     }
+
+    /// Evaluate one hybrid GI frame directly over canonical [`RaysHouseSurface`] G-buffer records
+    /// with zero steady-state heap allocations (de-siloed adapter for `Rays House`).
+    #[must_use]
+    pub fn evaluate_rays_house_frame(
+        &mut self,
+        cache: &TlasBlasCache,
+        surfaces: &[RaysHouseSurface],
+    ) -> LumenZeroFrameReceipt {
+        let start = Instant::now();
+        let w = self.config.width as usize;
+        let h = self.config.height as usize;
+        let total_pixels = (w * h).min(surfaces.len());
+
+        let frame_index = self.frame_index;
+        let phase = (frame_index % 4) as u8;
+        let active_offset = Self::checkerboard_phase(frame_index);
+        let sun_dir = self.config.normalized_sun_dir();
+
+        let mut near_pixels = 0usize;
+        let mut mid_pixels = 0usize;
+        let mut far_pixels = 0usize;
+        let mut rays_traced = 0usize;
+
+        for idx in 0..total_pixels {
+            let surf = &surfaces[idx];
+            let x = (idx % w) as u32;
+            let y = (idx / w) as u32;
+            let depth = surf.pos_depth[3];
+            let pos = Vec3::new(surf.pos_depth[0], surf.pos_depth[1], surf.pos_depth[2]);
+            let raw_n = Vec3::new(
+                surf.normal_roughness[0],
+                surf.normal_roughness[1],
+                surf.normal_roughness[2],
+            )
+            .normalize_or_zero();
+            let normal = if raw_n.length_squared() > 1e-6 {
+                raw_n
+            } else {
+                Vec3::Y
+            };
+
+            // Sky / miss pixels (`depth < 0.0`) evaluate analytic far sky bounce with 0 rays
+            if depth < 0.0 || !depth.is_finite() {
+                far_pixels += 1;
+                self.curr_reservoirs[idx] = RestirReservoir::empty();
+                let far_rgb = evaluate_far_sky_bounce(&self.config, normal);
+                self.irradiance[idx] = sanitize_positive_rgb(far_rgb);
+                self.history_valid[idx] = true;
+                continue;
+            }
+
+            match self.config.classify_depth(depth) {
+                LumenZeroTier::NearCheckerboardCwbvh => {
+                    near_pixels += 1;
+                    let is_active = (x & 1, y & 1) == active_offset;
+                    if is_active {
+                        rays_traced += 1;
+                        self.checkerboard_coverage[idx] |= 1u8 << phase;
+
+                        let seed = pcg_hash(
+                            (idx as u32)
+                                ^ (frame_index as u32)
+                                    .wrapping_mul(1_664_525)
+                                    .wrapping_add(1_013_904_223),
+                        );
+                        let u1 = hash_to_unit_f32(seed);
+                        let seed2 = pcg_hash(seed);
+                        let u2 = hash_to_unit_f32(seed2);
+                        let ray_dir = cosine_hemisphere_direction(normal, u1, u2);
+                        let ray_origin = pos + normal * 1e-3;
+
+                        let hit = cache.intersect_world(ray_origin, ray_dir, self.config.near_max_m);
+                        let (sample_rgb, light_id) = match hit {
+                            Some((hit_t, instance_id, _tri_idx)) => {
+                                let ao = (hit_t / self.config.near_max_m.max(1e-3)).clamp(0.12, 1.0);
+                                let sky_ambient = evaluate_far_sky_bounce(&self.config, normal);
+                                let bounce = [
+                                    (self.config.ground_albedo[0] * self.config.sun_color[0] * 0.35
+                                        + sky_ambient[0] * 0.65)
+                                        * ao,
+                                    (self.config.ground_albedo[1] * self.config.sun_color[1] * 0.35
+                                        + sky_ambient[1] * 0.65)
+                                        * ao,
+                                    (self.config.ground_albedo[2] * self.config.sun_color[2] * 0.35
+                                        + sky_ambient[2] * 0.65)
+                                        * ao,
+                                ];
+                                (bounce, instance_id.saturating_add(1))
+                            }
+                            None => {
+                                let sky_dir_rgb = evaluate_far_sky_bounce(&self.config, ray_dir);
+                                let sun_vis = normal.dot(sun_dir).max(0.0);
+                                let unoccluded = [
+                                    sky_dir_rgb[0] + self.config.sun_color[0] * sun_vis * 0.45,
+                                    sky_dir_rgb[1] + self.config.sun_color[1] * sun_vis * 0.45,
+                                    sky_dir_rgb[2] + self.config.sun_color[2] * sun_vis * 0.45,
+                                ];
+                                (unoccluded, 0u32)
+                            }
+                        };
+
+                        let sample_luma = rgb_luminance(sample_rgb).max(1e-4);
+                        let mut res = RestirReservoir::empty();
+                        let seed3 = pcg_hash(seed2);
+                        res.update(light_id, sample_luma, sample_luma, hash_to_unit_f32(seed3));
+
+                        if frame_index > 0 {
+                            let prev_res = self.prev_reservoirs[idx];
+                            let seed4 = pcg_hash(seed3);
+                            res.merge(
+                                &prev_res,
+                                sample_luma,
+                                hash_to_unit_f32(seed4),
+                                LUMEN_ZERO_MAX_TEMPORAL_M,
+                            );
+                        }
+                        res.finalize();
+                        res.sample_luma = (res.target_pdf * res.weight).clamp(1e-4, 16.0);
+                        self.curr_reservoirs[idx] = res;
+
+                        let albedo_mod = [
+                            surf.albedo_metallic[0].clamp(0.05, 1.0),
+                            surf.albedo_metallic[1].clamp(0.05, 1.0),
+                            surf.albedo_metallic[2].clamp(0.05, 1.0),
+                        ];
+                        let modulated = [
+                            sample_rgb[0] * (0.25 + 0.75 * albedo_mod[0]),
+                            sample_rgb[1] * (0.25 + 0.75 * albedo_mod[1]),
+                            sample_rgb[2] * (0.25 + 0.75 * albedo_mod[2]),
+                        ];
+
+                        let resolved = if self.history_valid[idx] {
+                            let prev = self.history[idx];
+                            let blend = 0.35_f32;
+                            [
+                                prev[0] * (1.0 - blend) + modulated[0] * blend,
+                                prev[1] * (1.0 - blend) + modulated[1] * blend,
+                                prev[2] * (1.0 - blend) + modulated[2] * blend,
+                            ]
+                        } else {
+                            modulated
+                        };
+                        self.irradiance[idx] = sanitize_positive_rgb(resolved);
+                        self.history_valid[idx] = true;
+                    } else {
+                        self.curr_reservoirs[idx] = self.prev_reservoirs[idx];
+                        let reused = if self.history_valid[idx] {
+                            self.history[idx]
+                        } else {
+                            evaluate_mid_cascade(&self.config, pos, normal, depth)
+                        };
+                        self.irradiance[idx] = sanitize_positive_rgb(reused);
+                    }
+                }
+                LumenZeroTier::MidRadianceCascade => {
+                    mid_pixels += 1;
+                    self.curr_reservoirs[idx] = RestirReservoir::empty();
+                    let cascade_rgb = evaluate_mid_cascade(&self.config, pos, normal, depth);
+                    self.irradiance[idx] = sanitize_positive_rgb(cascade_rgb);
+                    self.history_valid[idx] = true;
+                }
+                LumenZeroTier::FarAnalyticSkyBounce => {
+                    far_pixels += 1;
+                    self.curr_reservoirs[idx] = RestirReservoir::empty();
+                    let far_rgb = evaluate_far_sky_bounce(&self.config, normal);
+                    self.irradiance[idx] = sanitize_positive_rgb(far_rgb);
+                    self.history_valid[idx] = true;
+                }
+            }
+        }
+
+        self.history[..total_pixels].copy_from_slice(&self.irradiance[..total_pixels]);
+        std::mem::swap(&mut self.prev_reservoirs, &mut self.curr_reservoirs);
+        self.frame_index = self.frame_index.wrapping_add(1);
+
+        let full_pt_rays_equivalent = total_pixels;
+        let ray_reduction_factor = full_pt_rays_equivalent as f32 / rays_traced.max(1) as f32;
+
+        LumenZeroFrameReceipt {
+            frame_index,
+            total_pixels,
+            near_pixels,
+            mid_pixels,
+            far_pixels,
+            rays_traced,
+            full_pt_rays_equivalent,
+            ray_reduction_factor,
+            elapsed_us: start.elapsed().as_micros() as u64,
+        }
+    }
+}
+
+// ============================================================================
+// Composable GPU-Resident `RadianceCascadeTier` (`RaysHouseSurface` Compatible)
+// ============================================================================
+
+/// GPU uniform block for [`WGSL_RADIANCE_CASCADE_TIER_COMPUTE`] (80 bytes, 16-byte aligned).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct GpuRadianceCascadeUniforms {
+    /// `xyz` = normalized sun direction, `w` = `near_max_m`.
+    pub sun_dir_and_near_m: [f32; 4],
+    /// `xyz` = sun RGB color, `w` = `mid_max_m`.
+    pub sun_color_and_mid_m: [f32; 4],
+    /// `xyz` = sky zenith RGB, `w` = frame phase (`0..3`).
+    pub sky_zenith_and_phase: [f32; 4],
+    /// `xyz` = ground albedo RGB, `w` = `0.0`.
+    pub ground_albedo_and_pad: [f32; 4],
+    /// `[width, height, probe_count, 0]`.
+    pub dims_and_counts: [u32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<GpuRadianceCascadeUniforms>() == 80);
+
+/// Composable WGSL compute pass consuming canonical 64-byte [`RaysHouseSurface`] +
+/// 64-byte [`GpuGiProbe`] records and writing distance-stratified Radiance Cascade
+/// + SH Sky Bounce irradiance (`@workgroup_size(8, 8, 1)`).
+pub const WGSL_RADIANCE_CASCADE_TIER_COMPUTE: &str = r#"
+struct RadianceCascadeUniforms {
+    sun_dir_and_near_m: vec4<f32>,
+    sun_color_and_mid_m: vec4<f32>,
+    sky_zenith_and_phase: vec4<f32>,
+    ground_albedo_and_pad: vec4<f32>,
+    dims_and_counts: vec4<u32>,
+};
+
+// Exact 64-byte mirror of foreplay_render::rays_house::RaysHouseSurface
+struct RaysHouseSurface {
+    pos_depth: vec4<f32>,
+    normal_roughness: vec4<f32>,
+    albedo_metallic: vec4<f32>,
+    motion_flags_id: vec4<f32>,
+};
+
+// Exact 64-byte mirror of foreplay_render::hybrid_rt_gi::GpuGiProbe
+struct GpuGiProbe {
+    position_and_radius: vec4<f32>,
+    sky_radiance_and_cascade: vec4<f32>,
+    bounce_radiance_and_validity: vec4<f32>,
+    dominant_dir_and_energy: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u: RadianceCascadeUniforms;
+@group(0) @binding(1) var<storage, read> surfaces: array<RaysHouseSurface>;
+@group(0) @binding(2) var<storage, read> probes: array<GpuGiProbe>;
+@group(0) @binding(3) var<storage, read_write> out_cascade_gi: array<vec4<f32>>;
+
+fn sanitize_pos(rgb: vec3<f32>) -> vec3<f32> {
+    return max(rgb, vec3<f32>(1e-4));
+}
+
+fn eval_far_sky(n: vec3<f32>) -> vec3<f32> {
+    let sun_dir = u.sun_dir_and_near_m.xyz;
+    let sun_col = u.sun_color_and_mid_m.xyz;
+    let sky_zenith = u.sky_zenith_and_phase.xyz;
+    let ground_albedo = u.ground_albedo_and_pad.xyz;
+
+    let up_factor = clamp(0.5 * n.y + 0.5, 0.0, 1.0);
+    let horizon_factor = clamp(1.0 - abs(n.y), 0.0, 1.0);
+    let sun_term = max(dot(n, sun_dir), 0.0) * 0.35 + 0.05;
+
+    let horizon_rgb = sky_zenith * 0.55 + sun_col * 0.15;
+    let ground_rgb = ground_albedo * (vec3<f32>(0.45) + sun_col * 0.2);
+
+    let rgb = ground_rgb * (1.0 - up_factor)
+        + sky_zenith * up_factor
+        + horizon_rgb * horizon_factor * 0.25
+        + sun_col * sun_term;
+    return sanitize_pos(rgb);
+}
+
+fn eval_mid_cascade_wgsl(world_pos: vec3<f32>, n: vec3<f32>, depth_m: f32) -> vec3<f32> {
+    let near_max = u.sun_dir_and_near_m.w;
+    let mid_max = u.sun_color_and_mid_m.w;
+    let span = max(mid_max - near_max, 1e-3);
+    let cascade_t = clamp((depth_m - near_max) / span, 0.0, 1.0);
+    let cell_scale = 0.125 * (1.0 - 0.5 * cascade_t);
+    let spatial_mod = 0.92 + 0.04 * sin(world_pos.x * cell_scale) + 0.04 * cos(world_pos.z * cell_scale);
+
+    let sky_w = clamp(0.5 * n.y + 0.5, 0.0, 1.0);
+    let ground_w = 1.0 - sky_w;
+    let sun_lobe = clamp(0.5 * dot(n, u.sun_dir_and_near_m.xyz) + 0.5, 0.0, 1.0);
+    let sun_bounce = sun_lobe * sun_lobe * (0.28 - 0.08 * cascade_t);
+
+    let base = (u.sky_zenith_and_phase.xyz * sky_w
+        + u.ground_albedo_and_pad.xyz * ground_w * 0.75
+        + u.sun_color_and_mid_m.xyz * sun_bounce) * spatial_mod;
+    return sanitize_pos(base);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn cs_radiance_cascade_tier(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let width = u.dims_and_counts.x;
+    let height = u.dims_and_counts.y;
+    if (gid.x >= width || gid.y >= height) {
+        return;
+    }
+
+    let idx = gid.y * width + gid.x;
+    let surf = surfaces[idx];
+    let depth = surf.pos_depth.w;
+    let world_pos = surf.pos_depth.xyz;
+    let raw_n = surf.normal_roughness.xyz;
+    let n_len_sq = dot(raw_n, raw_n);
+    let n = select(vec3<f32>(0.0, 1.0, 0.0), raw_n * inverseSqrt(n_len_sq), n_len_sq > 1e-6);
+
+    if (depth < 0.0) {
+        out_cascade_gi[idx] = vec4<f32>(eval_far_sky(n), 0.0);
+        return;
+    }
+
+    let near_max = u.sun_dir_and_near_m.w;
+    let mid_max = u.sun_color_and_mid_m.w;
+    if (depth > mid_max) {
+        out_cascade_gi[idx] = vec4<f32>(eval_far_sky(n), 3.0);
+        return;
+    }
+
+    var base_irrad = eval_mid_cascade_wgsl(world_pos, n, depth);
+    let probe_count = u.dims_and_counts.z;
+    if (probe_count > 0u) {
+        var accum = vec3<f32>(0.0);
+        var w_sum = 0.0;
+        for (var i: u32 = 0u; i < probe_count; i = i + 1u) {
+            let probe = probes[i];
+            let radius = max(probe.position_and_radius.w, 0.1);
+            let dist = length(probe.position_and_radius.xyz - world_pos);
+            if (dist >= radius) {
+                continue;
+            }
+            let u_d = 1.0 - (dist / radius);
+            let prio = 1.0 / (1.0 + probe.sky_radiance_and_cascade.w * 0.65);
+            let w = (u_d * u_d) * prio * probe.bounce_radiance_and_validity.w;
+            let dom_align = clamp(dot(n, probe.dominant_dir_and_energy.xyz) * 0.5 + 0.5, 0.15, 1.0);
+            let probe_rad = probe.sky_radiance_and_cascade.xyz * (0.35 + 0.65 * clamp(n.y * 0.5 + 0.5, 0.0, 1.0))
+                + probe.bounce_radiance_and_validity.xyz * mix(0.6, dom_align, probe.dominant_dir_and_energy.w);
+            accum = accum + probe_rad * w;
+            w_sum = w_sum + w;
+        }
+        if (w_sum > 1e-5) {
+            let cov = clamp(w_sum, 0.0, 1.0);
+            base_irrad = mix(base_irrad, sanitize_pos(accum / w_sum), cov);
+        }
+    }
+
+    let tier_tag = select(2.0, 1.0, depth <= near_max);
+    out_cascade_gi[idx] = vec4<f32>(base_irrad, tier_tag);
+}
+"#;
+
+/// Composable, zero-alloc GPU-resident `RadianceCascadeTier` building block consuming
+/// shared [`RaysHouseSurface`] buffers directly for Wave 2's unified `RayPipeline`.
+#[derive(Debug)]
+pub struct RadianceCascadeTier {
+    pipeline: wgpu::ComputePipeline,
+    bgl: wgpu::BindGroupLayout,
+    uniform_buf: wgpu::Buffer,
+    surface_buf: wgpu::Buffer,
+    probe_buf: wgpu::Buffer,
+    out_gi_buf: wgpu::Buffer,
+    readback_buf: wgpu::Buffer,
+    resident_bind_group: wgpu::BindGroup,
+    pixel_capacity: usize,
+    probe_capacity: usize,
+    pub buffer_allocations_total: u64,
+}
+
+impl RadianceCascadeTier {
+    /// Allocate the persistent `RadianceCascadeTier` compute pipeline and resident buffers.
+    pub fn new(device: &wgpu::Device, width: u32, height: u32, max_probes: usize) -> Self {
+        let pixel_cap = (width.max(1) as usize * height.max(1) as usize).max(64);
+        let probe_cap = max_probes.max(16);
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("radiance_cascade_tier_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(WGSL_RADIANCE_CASCADE_TIER_COMPUTE.into()),
+        });
+        let bgl_entry = |binding: u32, ty: wgpu::BufferBindingType| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("radiance_cascade_tier_bgl"),
+            entries: &[
+                bgl_entry(0, wgpu::BufferBindingType::Uniform),
+                bgl_entry(1, wgpu::BufferBindingType::Storage { read_only: true }),
+                bgl_entry(2, wgpu::BufferBindingType::Storage { read_only: true }),
+                bgl_entry(3, wgpu::BufferBindingType::Storage { read_only: false }),
+            ],
+        });
+        let pipe_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("radiance_cascade_tier_layout"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("cs_radiance_cascade_tier"),
+            layout: Some(&pipe_layout),
+            module: &shader,
+            entry_point: Some("cs_radiance_cascade_tier"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+
+        let uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("radiance_cascade_uniforms"),
+            contents: bytemuck::bytes_of(&GpuRadianceCascadeUniforms::default()),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let surface_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("radiance_cascade_surfaces"),
+            size: (pixel_cap * std::mem::size_of::<RaysHouseSurface>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let probe_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("radiance_cascade_probes"),
+            size: (probe_cap * std::mem::size_of::<GpuGiProbe>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let out_gi_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("radiance_cascade_out_gi"),
+            size: (pixel_cap * std::mem::size_of::<[f32; 4]>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let readback_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("radiance_cascade_readback"),
+            size: (pixel_cap * std::mem::size_of::<[f32; 4]>()) as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let resident_bind_group =
+            Self::build_bg(device, &bgl, &uniform_buf, &surface_buf, &probe_buf, &out_gi_buf);
+
+        Self {
+            pipeline,
+            bgl,
+            uniform_buf,
+            surface_buf,
+            probe_buf,
+            out_gi_buf,
+            readback_buf,
+            resident_bind_group,
+            pixel_capacity: pixel_cap,
+            probe_capacity: probe_cap,
+            buffer_allocations_total: 5,
+        }
+    }
+
+    fn build_bg(
+        device: &wgpu::Device,
+        bgl: &wgpu::BindGroupLayout,
+        uniform_buf: &wgpu::Buffer,
+        surface_buf: &wgpu::Buffer,
+        probe_buf: &wgpu::Buffer,
+        out_gi_buf: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("radiance_cascade_tier_bg"),
+            layout: bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: uniform_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: surface_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: probe_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: out_gi_buf.as_entire_binding() },
+            ],
+        })
+    }
+
+    /// Output storage buffer containing `array<vec4<f32>>` (`rgb` irradiance, `w` tier tag).
+    #[inline]
+    #[must_use]
+    pub const fn output_buffer(&self) -> &wgpu::Buffer {
+        &self.out_gi_buf
+    }
+
+    /// Build a reusable bind group pointing at an external `RaysHouseSurface` buffer owned by
+    /// Wave 2's unified `RayPipeline` (call once at pipeline init / resize, 0 allocs per frame).
+    #[must_use]
+    pub fn create_external_surface_bind_group(
+        &self,
+        device: &wgpu::Device,
+        external_surface_buf: &wgpu::Buffer,
+        external_probe_buf: Option<&wgpu::Buffer>,
+    ) -> wgpu::BindGroup {
+        let p_buf = external_probe_buf.unwrap_or(&self.probe_buf);
+        Self::build_bg(
+            device,
+            &self.bgl,
+            &self.uniform_buf,
+            external_surface_buf,
+            p_buf,
+            &self.out_gi_buf,
+        )
+    }
+
+    /// Encode the Radiance Cascade Tier compute pass directly into `encoder` using a pre-bound
+    /// external `RaysHouseSurface` bind group (**0 allocations**, **0 readbacks**).
+    pub fn encode_bound_pass(
+        &self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        bind_group: &wgpu::BindGroup,
+        config: &LumenZeroConfig,
+        frame_index: u64,
+        probe_count: u32,
+    ) {
+        let sun = config.normalized_sun_dir();
+        let uniforms = GpuRadianceCascadeUniforms {
+            sun_dir_and_near_m: [sun.x, sun.y, sun.z, config.near_max_m],
+            sun_color_and_mid_m: [
+                config.sun_color[0],
+                config.sun_color[1],
+                config.sun_color[2],
+                config.mid_max_m,
+            ],
+            sky_zenith_and_phase: [
+                config.sky_zenith[0],
+                config.sky_zenith[1],
+                config.sky_zenith[2],
+                (frame_index % 4) as f32,
+            ],
+            ground_albedo_and_pad: [
+                config.ground_albedo[0],
+                config.ground_albedo[1],
+                config.ground_albedo[2],
+                0.0,
+            ],
+            dims_and_counts: [config.width.max(1), config.height.max(1), probe_count, 0],
+        };
+        queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
+
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("cs_radiance_cascade_tier_pass"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, bind_group, &[]);
+        pass.dispatch_workgroups(config.width.max(1).div_ceil(8), config.height.max(1).div_ceil(8), 1);
+    }
+
+    /// Ensure resident capacity fits `(surfaces, probes)` and encode the compute pass.
+    pub fn encode_resident(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        surfaces: &[RaysHouseSurface],
+        probes: &[GpuGiProbe],
+        config: &LumenZeroConfig,
+        frame_index: u64,
+    ) {
+        let needed_px = (config.width.max(1) as usize * config.height.max(1) as usize).max(surfaces.len());
+        let mut bg_dirty = false;
+        if needed_px > self.pixel_capacity {
+            self.pixel_capacity = needed_px.next_power_of_two();
+            self.surface_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("radiance_cascade_surfaces"),
+                size: (self.pixel_capacity * std::mem::size_of::<RaysHouseSurface>()) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.out_gi_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("radiance_cascade_out_gi"),
+                size: (self.pixel_capacity * std::mem::size_of::<[f32; 4]>()) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            self.readback_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("radiance_cascade_readback"),
+                size: (self.pixel_capacity * std::mem::size_of::<[f32; 4]>()) as u64,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.buffer_allocations_total += 3;
+            bg_dirty = true;
+        }
+        if probes.len() > self.probe_capacity {
+            self.probe_capacity = probes.len().next_power_of_two();
+            self.probe_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("radiance_cascade_probes"),
+                size: (self.probe_capacity * std::mem::size_of::<GpuGiProbe>()) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.buffer_allocations_total += 1;
+            bg_dirty = true;
+        }
+        if bg_dirty {
+            self.resident_bind_group = Self::build_bg(
+                device,
+                &self.bgl,
+                &self.uniform_buf,
+                &self.surface_buf,
+                &self.probe_buf,
+                &self.out_gi_buf,
+            );
+        }
+
+        if !surfaces.is_empty() {
+            queue.write_buffer(&self.surface_buf, 0, bytemuck::cast_slice(surfaces));
+        }
+        if !probes.is_empty() {
+            queue.write_buffer(&self.probe_buf, 0, bytemuck::cast_slice(probes));
+        }
+        self.encode_bound_pass(
+            queue,
+            encoder,
+            &self.resident_bind_group,
+            config,
+            frame_index,
+            probes.len() as u32,
+        );
+    }
+
+    /// Execute on `WgpuRenderDevice` and read back `[r, g, b, tier_tag]` for CPU/GPU parity tests.
+    pub fn evaluate_surfaces_gpu(
+        &mut self,
+        gpu: &WgpuRenderDevice,
+        surfaces: &[RaysHouseSurface],
+        probes: &[GpuGiProbe],
+        config: &LumenZeroConfig,
+        frame_index: u64,
+    ) -> Result<Vec<[f32; 4]>, RenderHardwareError> {
+        let Some((device, queue)) = gpu.device().zip(gpu.queue()) else {
+            return Err(RenderHardwareError::Execution(
+                "wgpu device/queue unavailable".into(),
+            ));
+        };
+        let count = (config.width.max(1) as usize * config.height.max(1) as usize).min(surfaces.len());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("radiance_cascade_tier_encoder"),
+        });
+        self.encode_resident(device, queue, &mut encoder, surfaces, probes, config, frame_index);
+        let byte_len = count * std::mem::size_of::<[f32; 4]>();
+        if byte_len > 0 {
+            encoder.copy_buffer_to_buffer(&self.out_gi_buf, 0, &self.readback_buf, 0, byte_len as u64);
+        }
+        queue.submit(Some(encoder.finish()));
+
+        if byte_len == 0 {
+            return Ok(Vec::new());
+        }
+        let slice = self.readback_buf.slice(..byte_len as u64);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        device.poll(wgpu::PollType::wait_indefinitely())?;
+        rx.recv()
+            .map_err(|_| RenderHardwareError::Execution("GPU readback channel closed".into()))??;
+        let mapped = slice
+            .get_mapped_range()
+            .map_err(|e| RenderHardwareError::Execution(format!("GPU buffer map failed: {e}")))?;
+        let out: Vec<[f32; 4]> = bytemuck::cast_slice(&mapped[..byte_len]).to_vec();
+        drop(mapped);
+        self.readback_buf.unmap();
+        Ok(out)
+    }
+}
+
+/// CPU parity evaluator matching [`WGSL_RADIANCE_CASCADE_TIER_COMPUTE`] bit-for-bit.
+#[must_use]
+pub fn evaluate_radiance_cascade_tier_cpu(
+    surfaces: &[RaysHouseSurface],
+    probes: &[GpuGiProbe],
+    config: &LumenZeroConfig,
+) -> Vec<[f32; 4]> {
+    let total = (config.width.max(1) as usize * config.height.max(1) as usize).min(surfaces.len());
+    let mut out = Vec::with_capacity(total);
+    for surf in &surfaces[..total] {
+        let depth = surf.pos_depth[3];
+        let world_pos = Vec3::new(surf.pos_depth[0], surf.pos_depth[1], surf.pos_depth[2]);
+        let raw_n = Vec3::new(
+            surf.normal_roughness[0],
+            surf.normal_roughness[1],
+            surf.normal_roughness[2],
+        );
+        let n = if raw_n.length_squared() > 1e-6 {
+            raw_n.normalize()
+        } else {
+            Vec3::Y
+        };
+        if depth < 0.0 {
+            let sky = evaluate_far_sky_bounce(config, n);
+            out.push([sky[0], sky[1], sky[2], 0.0]);
+            continue;
+        }
+        if depth > config.mid_max_m {
+            let sky = evaluate_far_sky_bounce(config, n);
+            out.push([sky[0], sky[1], sky[2], 3.0]);
+            continue;
+        }
+        let mut base = evaluate_mid_cascade(config, world_pos, n, depth);
+        if !probes.is_empty() {
+            let mut accum = Vec3::ZERO;
+            let mut w_sum = 0.0_f32;
+            for probe in probes {
+                let radius = probe.position_and_radius[3].max(0.1);
+                let ppos = Vec3::new(
+                    probe.position_and_radius[0],
+                    probe.position_and_radius[1],
+                    probe.position_and_radius[2],
+                );
+                let dist = (ppos - world_pos).length();
+                if dist >= radius {
+                    continue;
+                }
+                let u_d = 1.0 - (dist / radius);
+                let prio = 1.0 / (1.0 + probe.sky_radiance_and_cascade[3] * 0.65);
+                let w = (u_d * u_d) * prio * probe.bounce_radiance_and_validity[3];
+                let dom_dir = Vec3::new(
+                    probe.dominant_dir_and_energy[0],
+                    probe.dominant_dir_and_energy[1],
+                    probe.dominant_dir_and_energy[2],
+                );
+                let dom_align = (n.dot(dom_dir) * 0.5 + 0.5).clamp(0.15, 1.0);
+                let sky_hemi = (n.y * 0.5 + 0.5).clamp(0.0, 1.0);
+                let sky_r = Vec3::new(
+                    probe.sky_radiance_and_cascade[0],
+                    probe.sky_radiance_and_cascade[1],
+                    probe.sky_radiance_and_cascade[2],
+                );
+                let bounce_r = Vec3::new(
+                    probe.bounce_radiance_and_validity[0],
+                    probe.bounce_radiance_and_validity[1],
+                    probe.bounce_radiance_and_validity[2],
+                );
+                let dir_mix = 0.6 + (dom_align - 0.6) * probe.dominant_dir_and_energy[3];
+                let pr = sky_r * (0.35 + 0.65 * sky_hemi) + bounce_r * dir_mix;
+                accum += pr * w;
+                w_sum += w;
+            }
+            if w_sum > 1e-5 {
+                let cov = w_sum.clamp(0.0, 1.0);
+                let avg = sanitize_positive_rgb([
+                    accum.x / w_sum,
+                    accum.y / w_sum,
+                    accum.z / w_sum,
+                ]);
+                base = [
+                    base[0] + (avg[0] - base[0]) * cov,
+                    base[1] + (avg[1] - base[1]) * cov,
+                    base[2] + (avg[2] - base[2]) * cov,
+                ];
+            }
+        }
+        let tier_tag = if depth <= config.near_max_m { 1.0 } else { 2.0 };
+        out.push([base[0], base[1], base[2], tier_tag]);
+    }
+    out
 }
 
 /// O(1) smooth angular radiance cascade interpolation for `MidRadianceCascade` (`8..120 m`).
@@ -723,5 +1488,81 @@ mod tests {
         assert_eq!(receipt.far_pixels, 0);
         assert_eq!(receipt.rays_traced, total / 4);
         assert!((receipt.ray_reduction_factor - 4.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn radiance_cascade_tier_rays_house_surface_gpu_cpu_parity_zero_alloc() {
+        let width = 16u32;
+        let height = 16u32;
+        let config = LumenZeroConfig {
+            width,
+            height,
+            ..LumenZeroConfig::default()
+        };
+        let total = (width * height) as usize;
+        let mut surfaces = Vec::with_capacity(total);
+        for y in 0..height {
+            for x in 0..width {
+                let depth = if y < 4 {
+                    3.0
+                } else if y < 10 {
+                    32.0
+                } else if y < 14 {
+                    180.0
+                } else {
+                    -1.0 // sky
+                };
+                surfaces.push(RaysHouseSurface {
+                    pos_depth: [x as f32 * 0.5, 0.0, y as f32 * 0.5, depth],
+                    normal_roughness: [0.0, 1.0, 0.0, 0.5],
+                    albedo_metallic: [0.7, 0.65, 0.6, 0.0],
+                    motion_flags_id: [0.0, 0.0, 0.0, 1.0],
+                });
+            }
+        }
+        let probes = vec![GpuGiProbe::new(
+            Vec3::new(2.0, 1.0, 2.0),
+            6.0,
+            0,
+            Vec3::new(0.25, 0.4, 0.7),
+            Vec3::new(0.45, 0.3, 0.2),
+            Vec3::Y,
+            0.6,
+        )];
+
+        let cpu = evaluate_radiance_cascade_tier_cpu(&surfaces, &probes, &config);
+        let gpu = WgpuRenderDevice::new_or_fallback();
+        let mut tier = RadianceCascadeTier::new(gpu.device().expect("wgpu device"), width, height, 16);
+        let allocs_init = tier.buffer_allocations_total;
+
+        let gpu_out_1 = tier
+            .evaluate_surfaces_gpu(&gpu, &surfaces, &probes, &config, 0)
+            .expect("RadianceCascadeTier GPU pass 1 must succeed");
+        assert_eq!(tier.buffer_allocations_total, allocs_init);
+
+        let gpu_out_2 = tier
+            .evaluate_surfaces_gpu(&gpu, &surfaces, &probes, &config, 1)
+            .expect("RadianceCascadeTier GPU pass 2 must succeed");
+        assert_eq!(tier.buffer_allocations_total, allocs_init);
+
+        assert_eq!(gpu_out_1.len(), cpu.len());
+        assert_eq!(gpu_out_2.len(), cpu.len());
+        for i in 0..cpu.len() {
+            for ch in 0..4 {
+                assert!(
+                    (gpu_out_1[i][ch] - cpu[i][ch]).abs() < 1e-4,
+                    "pixel {i} ch {ch} mismatch: gpu={} cpu={}",
+                    gpu_out_1[i][ch],
+                    cpu[i][ch]
+                );
+            }
+        }
+
+        // Also verify LumenZeroGiEngine::evaluate_rays_house_frame consumes RaysHouseSurface directly
+        let mut engine = LumenZeroGiEngine::new(config);
+        let cache = make_occluder_cache();
+        let receipt = engine.evaluate_rays_house_frame(&cache, &surfaces);
+        assert_eq!(receipt.total_pixels, total);
+        assert!(receipt.ray_reduction_factor >= 4.0);
     }
 }

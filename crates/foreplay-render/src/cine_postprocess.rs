@@ -20,6 +20,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::pbr_gi::agx_tonemap_srgb;
 
+mod gaussian_glare;
+
+pub use gaussian_glare::{GaussianGlarePass, GaussianGlareProfile, GaussianGlareReceipt};
+
 /// Edge dimension of [`ColorGradeLut3D`] (`16 × 16 × 16 = 4,096` RGB entries).
 pub const COLOR_GRADE_LUT_SIZE: usize = 16;
 
@@ -388,6 +392,7 @@ pub struct FilmPostReceipt {
 #[derive(Clone, Debug, Default)]
 pub struct UnifiedFilmPostPass {
     output_rgba8: Vec<u8>,
+    gaussian_glare: GaussianGlarePass,
 }
 
 impl UnifiedFilmPostPass {
@@ -397,6 +402,7 @@ impl UnifiedFilmPostPass {
         let bytes = (width as usize).saturating_mul(height as usize).saturating_mul(4);
         Self {
             output_rgba8: vec![0u8; bytes],
+            gaussian_glare: GaussianGlarePass::default(),
         }
     }
 
@@ -425,16 +431,57 @@ impl UnifiedFilmPostPass {
         config: &FilmPostConfig,
         lut: &ColorGradeLut3D,
     ) -> FilmPostReceipt {
+        Self::execute_film(&mut self.output_rgba8, hdr_rgb, depths_m, width, height, frame_index, config, lut)
+    }
+
+    /// Project Gaussian glare from the resolved HDR sensor image before the usual film pass.
+    /// The opt-in mode uses optical redistribution in place of the film pass's decorative bloom.
+    #[allow(clippy::too_many_arguments)]
+    pub fn execute_with_gaussian_glare(
+        &mut self,
+        hdr_rgb: &[[f32; 3]],
+        depths_m: &[f32],
+        width: u32,
+        height: u32,
+        frame_index: u64,
+        config: &FilmPostConfig,
+        lut: &ColorGradeLut3D,
+        profile: &GaussianGlareProfile,
+    ) -> Option<(FilmPostReceipt, GaussianGlareReceipt)> {
+        let pixels = (width as usize).checked_mul(height as usize)?;
+        if depths_m.len() < pixels {
+            return None;
+        }
+        let optical = self.gaussian_glare.project(hdr_rgb, width, height, profile)?;
+        let film_config = FilmPostConfig { bloom_intensity: 0.0, ..*config };
+        let film = Self::execute_film(
+            &mut self.output_rgba8, self.gaussian_glare.output_hdr(), depths_m, width, height,
+            frame_index, &film_config, lut,
+        );
+        Some((film, optical))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn execute_film(
+        output_rgba8: &mut Vec<u8>,
+        hdr_rgb: &[[f32; 3]],
+        depths_m: &[f32],
+        width: u32,
+        height: u32,
+        frame_index: u64,
+        config: &FilmPostConfig,
+        lut: &ColorGradeLut3D,
+    ) -> FilmPostReceipt {
         let w = width as usize;
         let h = height as usize;
         let pixel_count = w.saturating_mul(h);
         let required_bytes = pixel_count.saturating_mul(4);
 
-        let prev_cap = self.output_rgba8.capacity();
-        if self.output_rgba8.len() != required_bytes {
-            self.output_rgba8.resize(required_bytes, 0);
+        let prev_cap = output_rgba8.capacity();
+        if output_rgba8.len() != required_bytes {
+            output_rgba8.resize(required_bytes, 0);
         }
-        let reallocated_output = self.output_rgba8.capacity() != prev_cap;
+        let reallocated_output = output_rgba8.capacity() != prev_cap;
 
         if pixel_count == 0 || hdr_rgb.len() < pixel_count || depths_m.len() < pixel_count {
             return FilmPostReceipt {
@@ -620,10 +667,10 @@ impl UnifiedFilmPostPass {
 
                 // 6. Write RGBA8 directly into reusable output buffer
                 let base = idx * 4;
-                self.output_rgba8[base] = (out_r * 255.0).round() as u8;
-                self.output_rgba8[base + 1] = (out_g * 255.0).round() as u8;
-                self.output_rgba8[base + 2] = (out_b * 255.0).round() as u8;
-                self.output_rgba8[base + 3] = 255;
+                output_rgba8[base] = (out_r * 255.0).round() as u8;
+                output_rgba8[base + 1] = (out_g * 255.0).round() as u8;
+                output_rgba8[base + 2] = (out_b * 255.0).round() as u8;
+                output_rgba8[base + 3] = 255;
             }
         }
 

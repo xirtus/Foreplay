@@ -1,0 +1,2530 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Zero-Uncompressed-VRAM Compressed Compute SW Rasterizer & Deferred PBR / Sky / MegaLights
+//! Visibility Buffer Resolve (`MPL-2.0`, zero `unsafe`, zero `todo!()`).
+//!
+//! Fuses [`crate::nanite_cluster_codec`] (`PackedClusterPool`: `12 B/vert` `11-11-10` or
+//! `16 B/vert` `16-16-16` quantized vertices + `3 B/tri` 8-bit local indices) directly into:
+//!
+//! 1. **Zero-Uncompressed-VRAM Compressed Compute SW Rasterizer (`cs_compressed_sw_raster`):**
+//!    - Pulls triangle indices (`3 B/tri`) and quantized positions (`4 B/vert` or `6 B/vert`)
+//!      directly from `PackedClusterPool` GPU buffers with **zero 48-byte `GpuVisBufVertex`
+//!      buffer allocated in VRAM**.
+//!    - Supports Houdini GA-inspired constant-page attribute overrides (`const_attr_mask`:
+//!      [`CONST_NORMAL_BIT`], [`CONST_MATERIAL_BIT`]) in [`GpuCompressedClusterWorkItem`].
+//!    - Executes the portable 256× subpixel top-left integer edge rasterizer + 32-bit `atomicMax`
+//!      reverse-Z + 2-pass `atomicStore` payload write (with hardware fallback queue for large
+//!      or near-plane triangles).
+//!
+//! 2. **Compressed-In-VRAM Deferred PBR + Atmospheric Sky + MegaLights + ACES Tonemap Resolve
+//!    (`cs_compressed_visbuf_shade`):**
+//!    - Reads the 32-bit reverse-Z + packed payload `(instance_id[14] | meshlet_id[12] | prim_id[6])`.
+//!    - Unpacks the winning triangle's 3 vertices directly from `PackedClusterPool` (quantized
+//!      positions, octahedral normals, tiled UVs), computes analytic perspective-correct
+//!      barycentrics, and shades:
+//!      - Rayleigh/Mie atmospheric sky gradient + sun disk for background (`depth == 0u`).
+//!      - Cook-Torrance GGX PBR sun + sky-hemisphere ambient + aerial perspective haze.
+//!      - Material-ID-driven procedural shading (skyscraper glass curtain-wall with lit dusk
+//!        window grids, wet asphalt with lane markings, concrete sidewalks, botanical bark,
+//!        botanical foliage with backlit subsurface scattering, waterfront ripples).
+//!      - Dynamic MegaLights point/streetlight loop ([`GpuCityLight`], up to [`MAX_CITY_LIGHTS`]).
+//!      - ACES filmic tonemapping + sRGB gamma into a packed `RGBA8` `u32` framebuffer.
+
+use std::mem::{align_of, size_of};
+
+use bevy_math::{Mat4, Vec3};
+use bytemuck::{Pod, Zeroable};
+use wgpu::util::DeviceExt;
+
+use crate::arbor_nanite_gpu::SoftwareOmm64;
+use crate::gpu_visbuf_3dgs_sr::{GpuVisBufInstance, VISBUF_CLEAR_PAYLOAD};
+use crate::nanite_cluster_codec::{
+    PackedClusterPool, QuantizedClusterHeader, CLUSTER_FLAG_COMPACT_ATTRS_8B,
+    CLUSTER_FLAG_GLOBAL_GRID_SNAP, CLUSTER_FLAG_HAS_NORMAL, CLUSTER_FLAG_HAS_UV,
+    CLUSTER_FLAG_POS_16_16_16,
+};
+use crate::nanite_sw_raster::{
+    GpuHwIndirectArgs, GpuSwDeformParams, GpuSwHwRoutingCounters, GpuSwRoutingHeader,
+    SwRasterConfig, SW_RASTER_MAX_CLUSTER_TRIS, SW_RASTER_WORKGROUP_SIZE,
+};
+use crate::{RenderHardwareError, WgpuRenderDevice};
+
+// ============================================================================
+// Constants & Material / Attribute Override IDs
+// ============================================================================
+
+/// Houdini GA-inspired constant-page flag: override per-vertex normals with
+/// `GpuCompressedClusterWorkItem::const_normal_oct`.
+pub const CONST_NORMAL_BIT: u32 = 1 << 0;
+
+/// Houdini GA-inspired constant-page flag: override `GpuVisBufInstance::material_params[1]` with
+/// `GpuCompressedClusterWorkItem::const_material_id`.
+pub const CONST_MATERIAL_BIT: u32 = 1 << 1;
+
+/// Constant-page flag enabling per-cluster [`SoftwareOmm64`] 64-micro-triangle opacity pre-rejection
+/// packed inside `GpuCompressedClusterWorkItem::_pad0` and `_pad1`.
+pub const CONST_SOFTWARE_OMM_BIT: u32 = 1 << 2;
+
+/// Maximum dynamic point / street lights evaluated in the MegaLights resolve loop.
+pub const MAX_CITY_LIGHTS: usize = 64;
+
+/// Maximum compressed cluster work items addressable by 12-bit `meshlet_id` when supporting
+/// up to `128` triangles per cluster (`2048 * 2 = 4096`).
+pub const MAX_COMPRESSED_WORK_ITEMS: usize = 2048;
+
+/// Built-in default PBR material (uses `GpuVisBufInstance` albedo/roughness/emissive/metallic).
+pub const MAT_DEFAULT: u32 = 0;
+/// Skyscraper curtain-wall glass with lit interior dusk window grids.
+pub const MAT_SKYSCRAPER_GLASS: u32 = 1;
+/// Wet asphalt road surface with procedural lane markings and puddle specular variation.
+pub const MAT_WET_ASPHALT: u32 = 2;
+/// Concrete sidewalk slabs with expansion-joint seams.
+pub const MAT_CONCRETE_SIDEWALK: u32 = 3;
+/// Botanical tree trunk / branch bark.
+pub const MAT_BOTANICAL_BARK: u32 = 4;
+/// Botanical foliage with backlit subsurface scattering.
+pub const MAT_BOTANICAL_FOLIAGE: u32 = 5;
+/// Waterfront surface with procedural ripple normals and Fresnel sky reflection.
+pub const MAT_WATERFRONT: u32 = 6;
+
+/// WebGPU maximum workgroups per dispatch X dimension.
+const MAX_DISPATCH_DIM_X: u32 = 65_535;
+
+/// Shade pass 2D compute workgroup dimension (`8 × 8 = 64` threads).
+const SHADE_WORKGROUP_DIM: u32 = 8;
+
+// ============================================================================
+// GPU-Shared ABI Structs (Strictly Aligned & Verified)
+// ============================================================================
+
+/// 32-byte per-cluster work item fed directly to `cs_compressed_sw_raster` and
+/// `cs_compressed_visbuf_shade` (`align(16)`).
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct GpuCompressedClusterWorkItem {
+    /// Index into `GpuVisBufInstance` array (encoded in top 14 bits of VisBuffer payload).
+    pub instance_id: u32,
+    /// Cluster index into `PackedClusterPool::headers`.
+    pub cluster_id: u32,
+    /// Houdini GA-inspired constant-page attribute override bitmask
+    /// (`CONST_NORMAL_BIT | CONST_MATERIAL_BIT`).
+    pub const_attr_mask: u32,
+    /// Constant octahedral `snorm16x2` normal applied when [`CONST_NORMAL_BIT`] is set.
+    pub const_normal_oct: u32,
+    /// Constant material ID applied when [`CONST_MATERIAL_BIT`] is set.
+    pub const_material_id: u32,
+    /// Optional cluster flags (reserved for LOD/visibility flags).
+    pub cluster_flags: u32,
+    /// Alignment padding.
+    pub _pad0: u32,
+    /// Alignment padding.
+    pub _pad1: u32,
+}
+
+impl GpuCompressedClusterWorkItem {
+    /// Create a standard compressed cluster work item with no constant-page overrides.
+    #[inline]
+    #[must_use]
+    pub const fn new(instance_id: u32, cluster_id: u32) -> Self {
+        Self {
+            instance_id,
+            cluster_id,
+            const_attr_mask: 0,
+            const_normal_oct: 0,
+            const_material_id: 0,
+            cluster_flags: 0,
+            _pad0: 0,
+            _pad1: 0,
+        }
+    }
+
+    /// Enable constant-page normal override using an octahedral `snorm16x2` encoded normal.
+    #[inline]
+    #[must_use]
+    pub const fn with_const_normal(mut self, normal_oct_snorm16x2: u32) -> Self {
+        self.const_attr_mask |= CONST_NORMAL_BIT;
+        self.const_normal_oct = normal_oct_snorm16x2;
+        self
+    }
+
+    /// Enable constant-page material ID override.
+    #[inline]
+    #[must_use]
+    pub const fn with_const_material(mut self, material_id: u32) -> Self {
+        self.const_attr_mask |= CONST_MATERIAL_BIT;
+        self.const_material_id = material_id;
+        self
+    }
+
+    /// Enable 64-micro-triangle `Software-OMM` bitmask pre-rejection inside compressed SW rasterization.
+    #[inline]
+    #[must_use]
+    pub const fn with_software_omm(mut self, omm: SoftwareOmm64) -> Self {
+        self.const_attr_mask |= CONST_SOFTWARE_OMM_BIT;
+        self._pad0 = omm.words[0];
+        self._pad1 = omm.words[1];
+        self
+    }
+}
+
+/// 32-byte dynamic point / streetlight entry for the MegaLights resolve loop (`align(16)`).
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct GpuCityLight {
+    /// `xyz` = world-space position (meters), `w` = effective attenuation radius (meters).
+    pub pos_radius: [f32; 4],
+    /// `xyz` = linear RGB color, `w` = luminous intensity.
+    pub color_intensity: [f32; 4],
+}
+
+impl GpuCityLight {
+    /// Construct a dynamic point / streetlight for MegaLights shading.
+    #[inline]
+    #[must_use]
+    pub const fn new(position: [f32; 3], radius: f32, color: [f32; 3], intensity: f32) -> Self {
+        Self {
+            pos_radius: [position[0], position[1], position[2], radius],
+            color_intensity: [color[0], color[1], color[2], intensity],
+        }
+    }
+}
+
+/// 128-byte uniform block bound to `cs_clear`, `cs_compressed_sw_raster`, and
+/// `cs_finalize_hw_args`.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+struct GpuCompressedRasterUniforms {
+    view_proj: [[f32; 4]; 4],
+    viewport_params: [f32; 4],
+    counts_flags: [u32; 4],
+    deform: GpuSwDeformParams,
+}
+
+/// 224-byte uniform block bound to `cs_compressed_visbuf_shade`.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+struct GpuCompressedShadeUniforms {
+    view_proj: [[f32; 4]; 4],
+    inv_view_proj: [[f32; 4]; 4],
+    camera_pos_exposure: [f32; 4],
+    sun_dir_intensity: [f32; 4],
+    sun_color_haze: [f32; 4],
+    sky_zenith_time: [f32; 4],
+    sky_horizon_fog: [f32; 4],
+    viewport_light_counts: [u32; 4],
+}
+
+/// Fixed-capacity uniform block carrying up to [`MAX_CITY_LIGHTS`] (`64`) MegaLights (`2048 B`).
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+struct GpuCityLightUniformBlock {
+    lights: [GpuCityLight; MAX_CITY_LIGHTS],
+}
+
+impl Default for GpuCityLightUniformBlock {
+    fn default() -> Self {
+        Self {
+            lights: [GpuCityLight::default(); MAX_CITY_LIGHTS],
+        }
+    }
+}
+
+const _: () = assert!(size_of::<GpuCompressedClusterWorkItem>() == 32);
+const _: () = assert!(align_of::<GpuCompressedClusterWorkItem>() == 16);
+const _: () = assert!(size_of::<GpuCityLight>() == 32);
+const _: () = assert!(align_of::<GpuCityLight>() == 16);
+const _: () = assert!(size_of::<GpuCompressedRasterUniforms>() == 128);
+const _: () = assert!(size_of::<GpuCompressedShadeUniforms>() == 224);
+const _: () = assert!(size_of::<GpuCityLightUniformBlock>() == 2048);
+
+// ============================================================================
+// Configuration, VRAM Accounting & Frame Output
+// ============================================================================
+
+/// Shading, atmosphere, and MegaLights configuration for `cs_compressed_visbuf_shade`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CompressedVisBufShadeConfig {
+    /// Camera world-space position.
+    pub camera_pos: Vec3,
+    /// Post-process exposure multiplier applied before ACES filmic tonemapping.
+    pub exposure: f32,
+    /// Normalized direction *toward* the sun.
+    pub sun_dir: Vec3,
+    /// Linear RGB sun radiance color.
+    pub sun_color: Vec3,
+    /// Sun intensity multiplier.
+    pub sun_intensity: f32,
+    /// Exponential aerial perspective haze density (`1 / meters`).
+    pub haze_density: f32,
+    /// Linear RGB zenith sky color.
+    pub sky_zenith: Vec3,
+    /// Linear RGB horizon sky color.
+    pub sky_horizon: Vec3,
+    /// Elapsed time in seconds (drives waterfront ripples and subtle city animation).
+    pub time_sec: f32,
+}
+
+impl Default for CompressedVisBufShadeConfig {
+    fn default() -> Self {
+        Self {
+            camera_pos: Vec3::new(0.0, 4.0, 12.0),
+            exposure: 1.15,
+            sun_dir: Vec3::new(0.45, 0.32, -0.83).normalize(),
+            sun_color: Vec3::new(1.0, 0.82, 0.62),
+            sun_intensity: 4.5,
+            haze_density: 0.0045,
+            sky_zenith: Vec3::new(0.08, 0.22, 0.56),
+            sky_horizon: Vec3::new(0.68, 0.48, 0.36),
+            time_sec: 0.0,
+        }
+    }
+}
+
+/// Exact VRAM geometry accounting proving zero uncompressed `48 B` vertex buffer allocation.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CompressedVisBufVramStats {
+    /// Always `0` — no 48-byte `GpuVisBufVertex` buffer is allocated in VRAM.
+    pub uncompressed_vertex_buffer_bytes: usize,
+    /// Actual GPU geometry bytes uploaded (`headers + packed_vertex_words + packed_index_words`).
+    pub compressed_geometry_bytes: usize,
+    /// Equivalent uncompressed geometry bytes (`verts * 48 + tris * 12`).
+    pub equivalent_uncompressed_bytes: usize,
+    /// Overall VRAM compression ratio (`equivalent_uncompressed_bytes / compressed_geometry_bytes`).
+    pub compression_ratio: f64,
+}
+
+/// Complete output from [`HardwareCompressedVisBufPipeline::execute`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct CompressedVisBufFrameOutput {
+    /// Viewport width in pixels.
+    pub width: u32,
+    /// Viewport height in pixels.
+    pub height: u32,
+    /// Final ACES-tonemapped sRGB `RGBA8` pixels packed as `R | (G << 8) | (B << 16) | (A << 24)`.
+    pub rgba8: Vec<u32>,
+    /// Portable 32-bit reverse-Z depth buffer (`0u` = background sky; larger `u32` = closer).
+    pub depth_bits: Vec<u32>,
+    /// Packed 32-bit VisBuffer payloads (`instance_id[14] | meshlet_id[12] | prim_id[6]`).
+    pub payloads: Vec<u32>,
+    /// Atomic SW/HW routing & rasterization telemetry counters.
+    pub routing_counters: GpuSwHwRoutingCounters,
+    /// Sorted list of work-item indices routed to the hardware rasterizer queue.
+    pub hw_cluster_queue: Vec<u32>,
+    /// Hardware `DrawIndirectArgs` ready for vertex-pulling HW fallback.
+    pub hw_indirect_args: GpuHwIndirectArgs,
+    /// Exact compressed vs uncompressed VRAM accounting.
+    pub vram_stats: CompressedVisBufVramStats,
+    /// Always `true` when executed on live `wgpu::Device` hardware.
+    pub used_hardware_gpu: bool,
+}
+
+impl CompressedVisBufFrameOutput {
+    /// Unpack pixel `(x, y)` as `[R, G, B, A]` `u8` channels.
+    #[inline]
+    #[must_use]
+    pub fn pixel_rgba(&self, x: u32, y: u32) -> [u8; 4] {
+        let idx = (y as usize) * (self.width as usize) + (x as usize);
+        let p = self.rgba8[idx];
+        [
+            (p & 0xFF) as u8,
+            ((p >> 8) & 0xFF) as u8,
+            ((p >> 16) & 0xFF) as u8,
+            ((p >> 24) & 0xFF) as u8,
+        ]
+    }
+
+    /// Count covered geometry pixels (`depth_bits != 0`).
+    #[must_use]
+    pub fn covered_pixel_count(&self) -> usize {
+        self.depth_bits.iter().filter(|&&d| d != 0).count()
+    }
+
+    /// Count background sky pixels (`depth_bits == 0`).
+    #[must_use]
+    pub fn sky_pixel_count(&self) -> usize {
+        self.depth_bits.iter().filter(|&&d| d == 0).count()
+    }
+
+    /// Convert packed `u32` `RGBA8` framebuffer into contiguous `[R, G, B, A, ...]` bytes.
+    #[must_use]
+    pub fn to_rgba8_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(self.rgba8.len() * 4);
+        for &p in &self.rgba8 {
+            bytes.push((p & 0xFF) as u8);
+            bytes.push(((p >> 8) & 0xFF) as u8);
+            bytes.push(((p >> 16) & 0xFF) as u8);
+            bytes.push(((p >> 24) & 0xFF) as u8);
+        }
+        bytes
+    }
+}
+
+// ============================================================================
+// WGSL Shaders (Zero-Uncompressed-VRAM Rasterizer & Deferred PBR/Sky/MegaLights Resolve)
+// ============================================================================
+
+/// Portable WGSL compute module for `cs_clear`, `cs_compressed_sw_raster`, and
+/// `cs_finalize_hw_args`.
+///
+/// Uses exactly 8 storage buffers + 1 uniform buffer (portable across all WebGPU / Metal /
+/// Vulkan / DX12 adapters) and zero uncompressed vertex buffers.
+pub const COMPRESSED_SW_RASTER_WGSL: &str = r#"
+const SUBPIXEL_SCALE: i32 = 256;
+const SUBPIXEL_HALF: i32 = 128;
+const SUBPIXEL_SCALE_F: f32 = 256.0;
+const SUBPIXEL_HALF_F: f32 = 128.0;
+const VISBUF_CLEAR_PAYLOAD: u32 = 0xFFFFFFFFu;
+
+const CLUSTER_FLAG_POS_16_16_16: u32 = 1u << 0u;
+const CLUSTER_FLAG_GLOBAL_GRID_SNAP: u32 = 1u << 4u;
+const CONST_SOFTWARE_OMM_BIT: u32 = 1u << 2u;
+
+struct GpuSwDeformParams {
+    wind_dir_amp: vec4<f32>,
+    time_freq_phase: vec4<f32>,
+};
+
+struct GpuCompressedRasterUniforms {
+    view_proj: mat4x4<f32>,
+    viewport_params: vec4<f32>,
+    counts_flags: vec4<u32>,
+    deform: GpuSwDeformParams,
+};
+
+struct GpuCompressedClusterWorkItem {
+    instance_id: u32,
+    cluster_id: u32,
+    const_attr_mask: u32,
+    const_normal_oct: u32,
+    const_material_id: u32,
+    cluster_flags: u32,
+    _pad0: u32,
+    _pad1: u32,
+};
+
+struct QuantizedClusterHeader {
+    aabb_min_uv_min_x: vec4<f32>,
+    aabb_extent_uv_min_y: vec4<f32>,
+    uv_extent_grid: vec4<f32>,
+    stream_info: vec4<u32>,
+};
+
+struct GpuVisBufInstance {
+    model: mat4x4<f32>,
+    albedo_roughness: vec4<f32>,
+    emissive_metallic: vec4<f32>,
+    material_params: vec4<u32>,
+};
+
+struct GpuCompressedRoutingBuffer {
+    hw_vertex_count: u32,
+    hw_instance_count: atomic<u32>,
+    hw_first_vertex: u32,
+    hw_first_instance: u32,
+    sw_clusters_count: atomic<u32>,
+    hw_clusters_count: atomic<u32>,
+    sw_triangles_count: atomic<u32>,
+    hw_triangles_count: atomic<u32>,
+    sw_pixels_written: atomic<u32>,
+    culled_triangles_count: atomic<u32>,
+    contested_pixels_count: atomic<u32>,
+    hw_queue_overflow_count: atomic<u32>,
+    hw_cluster_queue: array<u32>,
+};
+
+struct TriSetup {
+    mode: u32,
+    v0: vec2<i32>,
+    v1: vec2<i32>,
+    v2: vec2<i32>,
+    area: i32,
+    start_x: i32,
+    start_y: i32,
+    end_x: i32,
+    end_y: i32,
+    z0: f32,
+    z1: f32,
+    z2: f32,
+    payload: u32,
+    omm_enabled: u32,
+    omm_mask_lo: u32,
+    omm_mask_hi: u32,
+    inv_area: f32,
+};
+
+@group(0) @binding(0) var<uniform> uniforms: GpuCompressedRasterUniforms;
+@group(0) @binding(1) var<storage, read> work_items: array<GpuCompressedClusterWorkItem>;
+@group(0) @binding(2) var<storage, read> cluster_headers: array<QuantizedClusterHeader>;
+@group(0) @binding(3) var<storage, read> packed_vertex_words: array<u32>;
+@group(0) @binding(4) var<storage, read> packed_index_words: array<u32>;
+@group(0) @binding(5) var<storage, read> instances: array<GpuVisBufInstance>;
+@group(0) @binding(6) var<storage, read_write> screen_depth_atomic: array<atomic<u32>>;
+@group(0) @binding(7) var<storage, read_write> screen_payload_atomic: array<atomic<u32>>;
+@group(0) @binding(8) var<storage, read_write> routing_buf: GpuCompressedRoutingBuffer;
+
+var<workgroup> wg_hw_cluster_flag: atomic<u32>;
+
+fn pack_visbuf_payload_wgsl(instance_id: u32, meshlet_slot: u32, prim_id: u32) -> u32 {
+    return ((instance_id & 0x3FFFu) << 18u)
+        | ((meshlet_slot & 0x0FFFu) << 6u)
+        | (prim_id & 0x3Fu);
+}
+
+fn edge_fn_f32(a: vec2<f32>, b: vec2<f32>, c: vec2<f32>) -> f32 {
+    return (b.y - a.y) * (c.x - a.x) - (b.x - a.x) * (c.y - a.y);
+}
+
+fn edge_fn_i32(a: vec2<i32>, b: vec2<i32>, c: vec2<i32>) -> i32 {
+    return (b.y - a.y) * (c.x - a.x) - (b.x - a.x) * (c.y - a.y);
+}
+
+fn unpack_index_byte(index_word_offset: u32, byte_idx: u32) -> u32 {
+    let word = packed_index_words[index_word_offset + (byte_idx >> 2u)];
+    let shift = (byte_idx & 3u) * 8u;
+    return (word >> shift) & 0xFFu;
+}
+
+fn unpack_cluster_triangle_indices(header: QuantizedClusterHeader, tri_idx: u32) -> vec3<u32> {
+    let base_word = header.stream_info.y;
+    let b0 = tri_idx * 3u;
+    let i0 = unpack_index_byte(base_word, b0);
+    let i1 = unpack_index_byte(base_word, b0 + 1u);
+    let i2 = unpack_index_byte(base_word, b0 + 2u);
+    return vec3<u32>(i0, i1, i2);
+}
+
+fn unpack_cluster_position(header: QuantizedClusterHeader, local_vert_idx: u32) -> vec3<f32> {
+    let flags = header.stream_info.w & 0xFFFFu;
+    let stride = (header.stream_info.w >> 16u) & 0xFFFFu;
+    let base = header.stream_info.x + local_vert_idx * stride;
+
+    let aabb_min = header.aabb_min_uv_min_x.xyz;
+    let aabb_extent = header.aabb_extent_uv_min_y.xyz;
+    let grid_step = header.uv_extent_grid.z;
+    let use_grid = (flags & CLUSTER_FLAG_GLOBAL_GRID_SNAP) != 0u;
+    let use_16 = (flags & CLUSTER_FLAG_POS_16_16_16) != 0u;
+
+    if (use_16) {
+        let w0 = packed_vertex_words[base];
+        let w1 = packed_vertex_words[base + 1u];
+        let q = vec3<f32>(
+            f32(w0 & 0xFFFFu),
+            f32((w0 >> 16u) & 0xFFFFu),
+            f32(w1 & 0xFFFFu),
+        );
+        if (use_grid) {
+            return (aabb_min + q) * grid_step;
+        }
+        return aabb_min + (q * (1.0 / 65535.0)) * aabb_extent;
+    }
+
+    let w0 = packed_vertex_words[base];
+    let q = vec3<f32>(
+        f32(w0 & 0x7FFu),
+        f32((w0 >> 11u) & 0x7FFu),
+        f32((w0 >> 22u) & 0x3FFu),
+    );
+    if (use_grid) {
+        return (aabb_min + q) * grid_step;
+    }
+    return aabb_min + (q * vec3<f32>(1.0 / 2047.0, 1.0 / 2047.0, 1.0 / 1023.0)) * aabb_extent;
+}
+
+fn bary_to_microtri_index(bary: vec3<f32>) -> u32 {
+    let u = clamp(bary.y, 0.0, 1.0);
+    let v = clamp(bary.z, 0.0, 1.0);
+    let su = u * 8.0;
+    let sv = v * 8.0;
+    let iv = min(u32(floor(sv)), 7u);
+    let max_iu = 7u - iv;
+    let iu = min(u32(floor(su)), max_iu);
+    let fu = su - f32(iu);
+    let fv = sv - f32(iv);
+    let upper = select(0u, 1u, (fu + fv > 1.0) && (iu + iv < 7u));
+    let row_start = iv * (16u - iv);
+    return min(row_start + 2u * iu + upper, 63u);
+}
+
+fn eval_software_omm(mask_lo_hi: vec2<u32>, bary: vec3<f32>) -> u32 {
+    let idx = bary_to_microtri_index(bary);
+    let word = select(mask_lo_hi.x, mask_lo_hi.y, idx >= 32u);
+    return (word >> (idx & 31u)) & 1u;
+}
+
+fn eval_tree_wind_offset_wgsl(
+    local_pos: vec3<f32>,
+    branch_pivot: vec3<f32>,
+    stiffness: f32,
+    phase_offset: f32,
+    leaf_flutter: f32,
+) -> vec3<f32> {
+    let amp = uniforms.deform.wind_dir_amp.w;
+    if (uniforms.deform.time_freq_phase.w <= 0.5 || abs(amp) < 1e-6) {
+        return local_pos;
+    }
+    let dir_raw = uniforms.deform.wind_dir_amp.xyz;
+    let dir_len2 = dot(dir_raw, dir_raw);
+    if (dir_len2 < 1e-12) {
+        return local_pos;
+    }
+    let dir = dir_raw / sqrt(dir_len2);
+    let lever = length(local_pos - branch_pivot);
+    let flexibility = clamp(1.0 - stiffness, 0.0, 1.0);
+    let t_freq = uniforms.deform.time_freq_phase.x * uniforms.deform.time_freq_phase.y;
+    let primary_wave = sin(t_freq + phase_offset);
+    let primary = dir * (amp * flexibility * (0.25 + 0.18 * lever) * primary_wave);
+
+    let side_raw = cross(dir, vec3<f32>(0.0, 1.0, 0.0));
+    let side_len2 = dot(side_raw, side_raw);
+    let side = select(vec3<f32>(0.0), side_raw / sqrt(max(side_len2, 1e-12)), side_len2 > 1e-12);
+    let flutter_wave = sin(t_freq * 4.3 + phase_offset * 2.7);
+    let flutter = (side * 0.7 + vec3<f32>(0.0, 0.3, 0.0)) * (amp * 0.22 * leaf_flutter * flutter_wave);
+    return local_pos + primary + flutter;
+}
+
+fn eval_deform_pos(local_pos: vec3<f32>, cluster_flags: u32) -> vec3<f32> {
+    let amp = uniforms.deform.wind_dir_amp.w;
+    if (uniforms.deform.time_freq_phase.w <= 0.5 || abs(amp) < 1e-6) {
+        return local_pos;
+    }
+    let pivot_y = uniforms.deform.time_freq_phase.z;
+    let pivot = vec3<f32>(0.0, pivot_y, 0.0);
+    let phase_offset = local_pos.x * 1.7 + local_pos.z * 1.3;
+    var stiffness = clamp(1.0 - max(local_pos.y - pivot_y, 0.0) * 0.15, 0.0, 1.0);
+    var leaf_flutter = clamp(max(local_pos.y - pivot_y, 0.0) * 0.05, 0.0, 1.0);
+    if ((cluster_flags & 0x80000000u) != 0u) {
+        let order = (cluster_flags >> 16u) & 3u;
+        let order_scale = f32(order) * 0.15;
+        stiffness = clamp(f32((cluster_flags >> 8u) & 0xFFu) / 255.0 - order_scale * 0.1, 0.0, 1.0);
+        leaf_flutter = f32(cluster_flags & 0xFFu) / 255.0;
+    }
+    return eval_tree_wind_offset_wgsl(local_pos, pivot, stiffness, phase_offset, leaf_flutter);
+}
+
+fn setup_compressed_triangle(
+    work_item_idx: u32,
+    item: GpuCompressedClusterWorkItem,
+    header: QuantizedClusterHeader,
+    tri_local: u32,
+    mvp: mat4x4<f32>,
+) -> TriSetup {
+    var out_tri: TriSetup;
+    out_tri.mode = 0u;
+    out_tri.v0 = vec2<i32>(0, 0);
+    out_tri.v1 = vec2<i32>(0, 0);
+    out_tri.v2 = vec2<i32>(0, 0);
+    out_tri.area = 0;
+    out_tri.start_x = 0;
+    out_tri.start_y = 0;
+    out_tri.end_x = -1;
+    out_tri.end_y = -1;
+    out_tri.z0 = 0.0;
+    out_tri.z1 = 0.0;
+    out_tri.z2 = 0.0;
+    out_tri.omm_enabled = select(0u, 1u, (item.const_attr_mask & CONST_SOFTWARE_OMM_BIT) != 0u);
+    out_tri.omm_mask_lo = item._pad0;
+    out_tri.omm_mask_hi = item._pad1;
+    out_tri.inv_area = 0.0;
+
+    if (out_tri.omm_enabled != 0u && item._pad0 == 0u && item._pad1 == 0u) {
+        return out_tri;
+    }
+
+    let meshlet_slot = (work_item_idx << 1u) | (tri_local >> 6u);
+    let sub_prim = tri_local & 63u;
+    out_tri.payload = pack_visbuf_payload_wgsl(item.instance_id, meshlet_slot, sub_prim);
+
+    let tri_idx = unpack_cluster_triangle_indices(header, tri_local);
+    let lp0 = eval_deform_pos(unpack_cluster_position(header, tri_idx.x), item.cluster_flags);
+    let lp1 = eval_deform_pos(unpack_cluster_position(header, tri_idx.y), item.cluster_flags);
+    let lp2 = eval_deform_pos(unpack_cluster_position(header, tri_idx.z), item.cluster_flags);
+
+    let p0 = mvp * vec4<f32>(lp0, 1.0);
+    let p1 = mvp * vec4<f32>(lp1, 1.0);
+    let p2 = mvp * vec4<f32>(lp2, 1.0);
+
+    let near_eps = uniforms.viewport_params.w;
+    let b0 = p0.w <= near_eps;
+    let b1 = p1.w <= near_eps;
+    let b2 = p2.w <= near_eps;
+
+    if (b0 && b1 && b2) {
+        return out_tri;
+    }
+    if (b0 || b1 || b2) {
+        out_tri.mode = 2u;
+        return out_tri;
+    }
+
+    let n0 = p0.z < 0.0;
+    let n1 = p1.z < 0.0;
+    let n2 = p2.z < 0.0;
+    if (n0 && n1 && n2) {
+        return out_tri;
+    }
+    if (n0 || n1 || n2) {
+        out_tri.mode = 2u;
+        return out_tri;
+    }
+
+    let ndc0 = p0.xyz / p0.w;
+    let ndc1 = p1.xyz / p1.w;
+    let ndc2 = p2.xyz / p2.w;
+
+    if (ndc0.z > 1.0 && ndc1.z > 1.0 && ndc2.z > 1.0) {
+        return out_tri;
+    }
+
+    let w_f = uniforms.viewport_params.x;
+    let h_f = uniforms.viewport_params.y;
+
+    let s0 = vec2<f32>((ndc0.x * 0.5 + 0.5) * w_f, (0.5 - ndc0.y * 0.5) * h_f);
+    let s1 = vec2<f32>((ndc1.x * 0.5 + 0.5) * w_f, (0.5 - ndc1.y * 0.5) * h_f);
+    let s2 = vec2<f32>((ndc2.x * 0.5 + 0.5) * w_f, (0.5 - ndc2.y * 0.5) * h_f);
+
+    if (edge_fn_f32(s0, s1, s2) <= 0.0) {
+        return out_tri;
+    }
+
+    let s_min = min(s0, min(s1, s2));
+    let s_max = max(s0, max(s1, s2));
+
+    if (s_max.x < 0.0 || s_min.x >= w_f || s_max.y < 0.0 || s_min.y >= h_f) {
+        return out_tri;
+    }
+
+    let extent = max(s_max.x - s_min.x, s_max.y - s_min.y);
+    if (extent > uniforms.viewport_params.z) {
+        out_tri.mode = 2u;
+        return out_tri;
+    }
+
+    let f0 = floor(s0 * SUBPIXEL_SCALE_F + 0.5);
+    let f1 = floor(s1 * SUBPIXEL_SCALE_F + 0.5);
+    let f2 = floor(s2 * SUBPIXEL_SCALE_F + 0.5);
+
+    let v0 = vec2<i32>(i32(f0.x), i32(f0.y));
+    let v1 = vec2<i32>(i32(f1.x), i32(f1.y));
+    let v2 = vec2<i32>(i32(f2.x), i32(f2.y));
+    let area = edge_fn_i32(v0, v1, v2);
+    if (area <= 0) {
+        return out_tri;
+    }
+
+    let min_f = min(f0, min(f1, f2));
+    let max_f = max(f0, max(f1, f2));
+
+    let first_x = max(0, i32(ceil((min_f.x - SUBPIXEL_HALF_F) / SUBPIXEL_SCALE_F)));
+    let first_y = max(0, i32(ceil((min_f.y - SUBPIXEL_HALF_F) / SUBPIXEL_SCALE_F)));
+    let last_x = min(i32(w_f) - 1, i32(floor((max_f.x - SUBPIXEL_HALF_F) / SUBPIXEL_SCALE_F)));
+    let last_y = min(i32(h_f) - 1, i32(floor((max_f.y - SUBPIXEL_HALF_F) / SUBPIXEL_SCALE_F)));
+
+    if (first_x > last_x || first_y > last_y) {
+        return out_tri;
+    }
+
+    let inv_area = 1.0 / f32(area);
+    out_tri.mode = 1u;
+    out_tri.v0 = v0;
+    out_tri.v1 = v1;
+    out_tri.v2 = v2;
+    out_tri.area = area;
+    out_tri.start_x = first_x;
+    out_tri.start_y = first_y;
+    out_tri.end_x = last_x;
+    out_tri.end_y = last_y;
+    out_tri.z0 = (1.0 - ndc0.z) * inv_area;
+    out_tri.z1 = (1.0 - ndc1.z) * inv_area;
+    out_tri.z2 = (1.0 - ndc2.z) * inv_area;
+    out_tri.inv_area = inv_area;
+    return out_tri;
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_clear(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let w = u32(uniforms.viewport_params.x);
+    let h = u32(uniforms.viewport_params.y);
+    let total = w * h;
+    let idx = gid.x;
+    if (idx < total) {
+        atomicStore(&screen_depth_atomic[idx], 0u);
+        atomicStore(&screen_payload_atomic[idx], VISBUF_CLEAR_PAYLOAD);
+    }
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_compressed_sw_raster(
+    @builtin(workgroup_id) wg_id: vec3<u32>,
+    @builtin(local_invocation_id) lid_vec: vec3<u32>,
+) {
+    let lid = lid_vec.x;
+    let dispatch_x = max(uniforms.counts_flags.w, 1u);
+    let work_item_idx = wg_id.y * dispatch_x + wg_id.x;
+    let work_item_count = uniforms.counts_flags.x;
+    let valid_cluster = work_item_idx < work_item_count;
+
+    if (lid == 0u) {
+        atomicStore(&wg_hw_cluster_flag, 0u);
+    }
+    workgroupBarrier();
+
+    var setups: array<TriSetup, 2>;
+    var tri_active: array<bool, 2>;
+    tri_active[0] = false;
+    tri_active[1] = false;
+
+    var clamped_tris: u32 = 0u;
+    if (valid_cluster) {
+        let item = work_items[work_item_idx];
+        let header = cluster_headers[item.cluster_id];
+        let inst = instances[item.instance_id];
+        let mvp = uniforms.view_proj * inst.model;
+        let hdr_tris = (header.stream_info.z >> 16u) & 0xFFFFu;
+        clamped_tris = min(hdr_tris, uniforms.counts_flags.z);
+
+        for (var p: u32 = 0u; p < 2u; p = p + 1u) {
+            let tri_local = lid + p * 64u;
+            if (tri_local < clamped_tris) {
+                tri_active[p] = true;
+                let st = setup_compressed_triangle(work_item_idx, item, header, tri_local, mvp);
+                setups[p] = st;
+                if (st.mode == 2u) {
+                    atomicStore(&wg_hw_cluster_flag, 1u);
+                }
+            }
+        }
+    }
+
+    workgroupBarrier();
+
+    let is_hw = atomicLoad(&wg_hw_cluster_flag) != 0u;
+
+    if (valid_cluster && lid == 0u) {
+        if (is_hw) {
+            let slot = atomicAdd(&routing_buf.hw_clusters_count, 1u);
+            atomicAdd(&routing_buf.hw_triangles_count, clamped_tris);
+            if (slot < uniforms.counts_flags.y) {
+                routing_buf.hw_cluster_queue[slot] = work_item_idx;
+            } else {
+                atomicAdd(&routing_buf.hw_queue_overflow_count, 1u);
+            }
+        } else {
+            atomicAdd(&routing_buf.sw_clusters_count, 1u);
+            atomicAdd(&routing_buf.sw_triangles_count, clamped_tris);
+        }
+    }
+
+    let w_u = u32(uniforms.viewport_params.x);
+
+    for (var pass_idx: u32 = 0u; pass_idx < 2u; pass_idx = pass_idx + 1u) {
+        var do_sw = valid_cluster && !is_hw && tri_active[pass_idx] && (setups[pass_idx].mode == 1u);
+        if (valid_cluster && !is_hw && tri_active[pass_idx] && setups[pass_idx].mode == 0u) {
+            atomicAdd(&routing_buf.culled_triangles_count, 1u);
+        }
+
+        let st = setups[pass_idx];
+        var cur_start_x = st.start_x;
+        var cur_start_y = st.start_y;
+        var cur_end_x = st.end_x;
+        var cur_end_y = st.end_y;
+
+        var written_min = vec2<i32>(65536, 65536);
+        var written_max = vec2<i32>(-1, -1);
+
+        let step_x_w0 = (st.v2.y - st.v1.y) * SUBPIXEL_SCALE;
+        let step_y_w0 = (st.v1.x - st.v2.x) * SUBPIXEL_SCALE;
+        let step_x_w1 = (st.v0.y - st.v2.y) * SUBPIXEL_SCALE;
+        let step_y_w1 = (st.v2.x - st.v0.x) * SUBPIXEL_SCALE;
+        let step_x_w2 = (st.v1.y - st.v0.y) * SUBPIXEL_SCALE;
+        let step_y_w2 = (st.v0.x - st.v1.x) * SUBPIXEL_SCALE;
+
+        let min0 = select(1, 0, (step_x_w0 > 0) || (step_x_w0 == 0 && step_y_w0 > 0));
+        let min1 = select(1, 0, (step_x_w1 > 0) || (step_x_w1 == 0 && step_y_w1 > 0));
+        let min2 = select(1, 0, (step_x_w2 > 0) || (step_x_w2 == 0 && step_y_w2 > 0));
+
+        for (var phase: u32 = 0u; phase < 2u; phase = phase + 1u) {
+            if (do_sw) {
+                let p_start = vec2<i32>(cur_start_x, cur_start_y) * SUBPIXEL_SCALE
+                    + vec2<i32>(SUBPIXEL_HALF, SUBPIXEL_HALF);
+                var row_w0 = edge_fn_i32(st.v1, st.v2, p_start);
+                var row_w1 = edge_fn_i32(st.v2, st.v0, p_start);
+                var row_w2 = edge_fn_i32(st.v0, st.v1, p_start);
+
+                for (var y: i32 = cur_start_y; y <= cur_end_y; y = y + 1) {
+                    var w0 = row_w0;
+                    var w1 = row_w1;
+                    var w2 = row_w2;
+
+                    for (var x: i32 = cur_start_x; x <= cur_end_x; x = x + 1) {
+                        if (w0 >= min0 && w1 >= min1 && w2 >= min2) {
+                            var omm_pass = true;
+                            if (st.omm_enabled != 0u) {
+                                let bary = vec3<f32>(f32(w0), f32(w1), f32(w2)) * st.inv_area;
+                                omm_pass = eval_software_omm(vec2<u32>(st.omm_mask_lo, st.omm_mask_hi), bary) != 0u;
+                            }
+                            if (omm_pass) {
+                                let z = f32(w0) * st.z0 + f32(w1) * st.z1 + f32(w2) * st.z2;
+                                if (z > 0.0 && z <= 1.0) {
+                                    let depth_u32 = bitcast<u32>(z);
+                                    let pixel_idx = u32(y) * w_u + u32(x);
+                                    let prev = atomicMax(&screen_depth_atomic[pixel_idx], depth_u32);
+
+                                    if (phase == 0u) {
+                                        if (prev == 0u) {
+                                            atomicStore(&screen_payload_atomic[pixel_idx], st.payload);
+                                            atomicAdd(&routing_buf.sw_pixels_written, 1u);
+                                        } else if (prev < depth_u32) {
+                                            written_min = min(written_min, vec2<i32>(x, y));
+                                            written_max = max(written_max, vec2<i32>(x, y));
+                                            atomicAdd(&routing_buf.sw_pixels_written, 1u);
+                                            atomicAdd(&routing_buf.contested_pixels_count, 1u);
+                                        }
+                                    } else if (prev == depth_u32) {
+                                        atomicStore(&screen_payload_atomic[pixel_idx], st.payload);
+                                    }
+                                }
+                            }
+                        }
+
+                        w0 = w0 + step_x_w0;
+                        w1 = w1 + step_x_w1;
+                        w2 = w2 + step_x_w2;
+                    }
+
+                    row_w0 = row_w0 + step_y_w0;
+                    row_w1 = row_w1 + step_y_w1;
+                    row_w2 = row_w2 + step_y_w2;
+                }
+            }
+
+            workgroupBarrier();
+
+            do_sw = do_sw && (written_max.x >= 0);
+            cur_start_x = written_min.x;
+            cur_start_y = written_min.y;
+            cur_end_x = written_max.x;
+            cur_end_y = written_max.y;
+        }
+    }
+}
+
+@compute @workgroup_size(1, 1, 1)
+fn cs_finalize_hw_args() {
+    let hw_cnt = atomicLoad(&routing_buf.hw_clusters_count);
+    let cap = uniforms.counts_flags.y;
+    routing_buf.hw_vertex_count = uniforms.counts_flags.z * 3u;
+    atomicStore(&routing_buf.hw_instance_count, min(hw_cnt, cap));
+    routing_buf.hw_first_vertex = 0u;
+    routing_buf.hw_first_instance = 0u;
+}
+"#;
+
+/// Portable WGSL compute module for `cs_compressed_visbuf_shade`:
+/// compressed-in-VRAM vertex unpacking, perspective-correct barycentrics, Rayleigh/Mie sky,
+/// Cook-Torrance GGX PBR, material-ID procedural shaders, 64-light MegaLights loop,
+/// aerial perspective haze, and ACES filmic tonemap to packed `RGBA8`.
+pub const COMPRESSED_VISBUF_SHADE_WGSL: &str = r#"
+const PI: f32 = 3.14159265359;
+const CLUSTER_FLAG_POS_16_16_16: u32 = 1u << 0u;
+const CLUSTER_FLAG_HAS_NORMAL: u32 = 1u << 1u;
+const CLUSTER_FLAG_HAS_UV: u32 = 1u << 2u;
+const CLUSTER_FLAG_COMPACT_ATTRS_8B: u32 = 1u << 3u;
+const CLUSTER_FLAG_GLOBAL_GRID_SNAP: u32 = 1u << 4u;
+
+const CONST_NORMAL_BIT: u32 = 1u << 0u;
+const CONST_MATERIAL_BIT: u32 = 1u << 1u;
+
+const MAT_SKYSCRAPER_GLASS: u32 = 1u;
+const MAT_WET_ASPHALT: u32 = 2u;
+const MAT_CONCRETE_SIDEWALK: u32 = 3u;
+const MAT_BOTANICAL_BARK: u32 = 4u;
+const MAT_BOTANICAL_FOLIAGE: u32 = 5u;
+const MAT_WATERFRONT: u32 = 6u;
+
+struct GpuCompressedShadeUniforms {
+    view_proj: mat4x4<f32>,
+    inv_view_proj: mat4x4<f32>,
+    camera_pos_exposure: vec4<f32>,
+    sun_dir_intensity: vec4<f32>,
+    sun_color_haze: vec4<f32>,
+    sky_zenith_time: vec4<f32>,
+    sky_horizon_fog: vec4<f32>,
+    viewport_light_counts: vec4<u32>,
+};
+
+struct GpuCityLight {
+    pos_radius: vec4<f32>,
+    color_intensity: vec4<f32>,
+};
+
+struct GpuCityLightUniformBlock {
+    lights: array<GpuCityLight, 64>,
+};
+
+struct GpuCompressedClusterWorkItem {
+    instance_id: u32,
+    cluster_id: u32,
+    const_attr_mask: u32,
+    const_normal_oct: u32,
+    const_material_id: u32,
+    cluster_flags: u32,
+    _pad0: u32,
+    _pad1: u32,
+};
+
+struct QuantizedClusterHeader {
+    aabb_min_uv_min_x: vec4<f32>,
+    aabb_extent_uv_min_y: vec4<f32>,
+    uv_extent_grid: vec4<f32>,
+    stream_info: vec4<u32>,
+};
+
+struct GpuVisBufInstance {
+    model: mat4x4<f32>,
+    albedo_roughness: vec4<f32>,
+    emissive_metallic: vec4<f32>,
+    material_params: vec4<u32>,
+};
+
+struct UnpackedVert {
+    position: vec3<f32>,
+    normal: vec3<f32>,
+    uv: vec2<f32>,
+};
+
+struct SurfaceParams {
+    albedo: vec3<f32>,
+    roughness: f32,
+    metallic: f32,
+    emissive: vec3<f32>,
+    normal: vec3<f32>,
+    sss_strength: f32,
+};
+
+@group(0) @binding(0) var<uniform> shade_cfg: GpuCompressedShadeUniforms;
+@group(0) @binding(1) var<uniform> city_lights: GpuCityLightUniformBlock;
+@group(0) @binding(2) var<storage, read> work_items: array<GpuCompressedClusterWorkItem>;
+@group(0) @binding(3) var<storage, read> cluster_headers: array<QuantizedClusterHeader>;
+@group(0) @binding(4) var<storage, read> packed_vertex_words: array<u32>;
+@group(0) @binding(5) var<storage, read> packed_index_words: array<u32>;
+@group(0) @binding(6) var<storage, read> instances: array<GpuVisBufInstance>;
+@group(0) @binding(7) var<storage, read> screen_depth_ro: array<u32>;
+@group(0) @binding(8) var<storage, read> screen_payload_ro: array<u32>;
+@group(0) @binding(9) var<storage, read_write> output_rgba8: array<u32>;
+
+fn decode_octahedral_coords(f: vec2<f32>) -> vec3<f32> {
+    var n = vec3<f32>(f.x, f.y, 1.0 - abs(f.x) - abs(f.y));
+    let t = max(-n.z, 0.0);
+    n.x += select(t, -t, n.x >= 0.0);
+    n.y += select(t, -t, n.y >= 0.0);
+    let len = length(n);
+    return select(vec3<f32>(0.0, 0.0, 1.0), n / len, len > 0.0);
+}
+
+fn decode_octahedral_normal(packed: u32) -> vec3<f32> {
+    let sx = bitcast<i32>(packed << 16u) >> 16u;
+    let sy = bitcast<i32>(packed) >> 16u;
+    let f = clamp(vec2<f32>(f32(sx), f32(sy)) * (1.0 / 32767.0), vec2<f32>(-1.0), vec2<f32>(1.0));
+    return decode_octahedral_coords(f);
+}
+
+fn decode_octahedral_normal_8b(packed_16: u32) -> vec3<f32> {
+    let sx = bitcast<i32>(packed_16 << 24u) >> 24u;
+    let sy = bitcast<i32>(packed_16 << 16u) >> 24u;
+    let f = clamp(vec2<f32>(f32(sx), f32(sy)) * (1.0 / 127.0), vec2<f32>(-1.0), vec2<f32>(1.0));
+    return decode_octahedral_coords(f);
+}
+
+fn decode_uv_unorm16x2(packed: u32, uv_min: vec2<f32>, uv_extent: vec2<f32>) -> vec2<f32> {
+    let qu = f32(packed & 0xFFFFu) * (1.0 / 65535.0);
+    let qv = f32((packed >> 16u) & 0xFFFFu) * (1.0 / 65535.0);
+    return uv_min + vec2<f32>(qu, qv) * uv_extent;
+}
+
+fn decode_uv_unorm8x2(packed_16: u32, uv_min: vec2<f32>, uv_extent: vec2<f32>) -> vec2<f32> {
+    let qu = f32(packed_16 & 0xFFu) * (1.0 / 255.0);
+    let qv = f32((packed_16 >> 8u) & 0xFFu) * (1.0 / 255.0);
+    return uv_min + vec2<f32>(qu, qv) * uv_extent;
+}
+
+fn unpack_index_byte(index_word_offset: u32, byte_idx: u32) -> u32 {
+    let word = packed_index_words[index_word_offset + (byte_idx >> 2u)];
+    let shift = (byte_idx & 3u) * 8u;
+    return (word >> shift) & 0xFFu;
+}
+
+fn unpack_cluster_triangle_indices(header: QuantizedClusterHeader, tri_idx: u32) -> vec3<u32> {
+    let base_word = header.stream_info.y;
+    let b0 = tri_idx * 3u;
+    return vec3<u32>(
+        unpack_index_byte(base_word, b0),
+        unpack_index_byte(base_word, b0 + 1u),
+        unpack_index_byte(base_word, b0 + 2u),
+    );
+}
+
+fn unpack_cluster_vertex(header: QuantizedClusterHeader, local_vert_idx: u32) -> UnpackedVert {
+    let flags = header.stream_info.w & 0xFFFFu;
+    let stride = (header.stream_info.w >> 16u) & 0xFFFFu;
+    let base = header.stream_info.x + local_vert_idx * stride;
+
+    let aabb_min = header.aabb_min_uv_min_x.xyz;
+    let aabb_extent = header.aabb_extent_uv_min_y.xyz;
+    let uv_min = vec2<f32>(header.aabb_min_uv_min_x.w, header.aabb_extent_uv_min_y.w);
+    let uv_extent = header.uv_extent_grid.xy;
+    let grid_step = header.uv_extent_grid.z;
+
+    let use_grid = (flags & CLUSTER_FLAG_GLOBAL_GRID_SNAP) != 0u;
+    let use_16 = (flags & CLUSTER_FLAG_POS_16_16_16) != 0u;
+
+    var pos: vec3<f32>;
+    var attr_word_offset: u32;
+
+    if (use_16) {
+        let w0 = packed_vertex_words[base];
+        let w1 = packed_vertex_words[base + 1u];
+        let q = vec3<f32>(
+            f32(w0 & 0xFFFFu),
+            f32((w0 >> 16u) & 0xFFFFu),
+            f32(w1 & 0xFFFFu),
+        );
+        if (use_grid) {
+            pos = (aabb_min + q) * grid_step;
+        } else {
+            pos = aabb_min + (q * (1.0 / 65535.0)) * aabb_extent;
+        }
+        attr_word_offset = base + 2u;
+    } else {
+        let w0 = packed_vertex_words[base];
+        let q = vec3<f32>(
+            f32(w0 & 0x7FFu),
+            f32((w0 >> 11u) & 0x7FFu),
+            f32((w0 >> 22u) & 0x3FFu),
+        );
+        if (use_grid) {
+            pos = (aabb_min + q) * grid_step;
+        } else {
+            pos = aabb_min + (q * vec3<f32>(1.0 / 2047.0, 1.0 / 2047.0, 1.0 / 1023.0)) * aabb_extent;
+        }
+        attr_word_offset = base + 1u;
+    }
+
+    let has_normal = (flags & CLUSTER_FLAG_HAS_NORMAL) != 0u;
+    let has_uv = (flags & CLUSTER_FLAG_HAS_UV) != 0u;
+    let compact_8b = (flags & CLUSTER_FLAG_COMPACT_ATTRS_8B) != 0u;
+
+    var normal = vec3<f32>(0.0, 0.0, 1.0);
+    var uv = vec2<f32>(0.0, 0.0);
+
+    if (compact_8b) {
+        let packed_attr = packed_vertex_words[attr_word_offset];
+        normal = decode_octahedral_normal_8b(packed_attr & 0xFFFFu);
+        uv = decode_uv_unorm8x2((packed_attr >> 16u) & 0xFFFFu, uv_min, uv_extent);
+    } else {
+        if (has_normal) {
+            normal = decode_octahedral_normal(packed_vertex_words[attr_word_offset]);
+        }
+        if (has_uv) {
+            let uv_word_idx = attr_word_offset + select(0u, 1u, has_normal);
+            uv = decode_uv_unorm16x2(packed_vertex_words[uv_word_idx], uv_min, uv_extent);
+        }
+    }
+
+    var out_v: UnpackedVert;
+    out_v.position = pos;
+    out_v.normal = normal;
+    out_v.uv = uv;
+    return out_v;
+}
+
+fn edge_fn_f32(a: vec2<f32>, b: vec2<f32>, c: vec2<f32>) -> f32 {
+    return (b.y - a.y) * (c.x - a.x) - (b.x - a.x) * (c.y - a.y);
+}
+
+fn hash21(p: vec2<f32>) -> f32 {
+    let h = dot(p, vec2<f32>(127.1, 311.7));
+    return fract(sin(h) * 43758.5453123);
+}
+
+// Rayleigh + Mie Henyey-Greenstein sky dome + sun disk.
+fn eval_sky_radiance(ray_dir: vec3<f32>) -> vec3<f32> {
+    let sun_dir = normalize(shade_cfg.sun_dir_intensity.xyz);
+    let sun_color = shade_cfg.sun_color_haze.xyz;
+    let zenith = shade_cfg.sky_zenith_time.xyz;
+    let horizon = shade_cfg.sky_horizon_fog.xyz;
+
+    let up_t = clamp(ray_dir.y, 0.0, 1.0);
+    let rayleigh_t = pow(up_t, 0.55);
+    var sky = mix(horizon, zenith, rayleigh_t);
+
+    let cos_theta = clamp(dot(ray_dir, sun_dir), -1.0, 1.0);
+    let rayleigh_phase = 0.75 * (1.0 + cos_theta * cos_theta);
+    sky = sky * (0.78 + 0.22 * rayleigh_phase);
+
+    // Henyey-Greenstein Mie forward scatter halo (g = 0.78).
+    let g = 0.78;
+    let g2 = g * g;
+    let denom = max(1.0 + g2 - 2.0 * g * cos_theta, 0.001);
+    let mie = (1.0 - g2) / (4.0 * PI * pow(denom, 1.5));
+    sky = sky + sun_color * mie * 0.42;
+
+    // Crisp solar disk.
+    let sun_disk = smoothstep(0.9985, 0.9996, cos_theta);
+    sky = sky + sun_color * shade_cfg.sun_dir_intensity.w * sun_disk * 3.5;
+
+    // Ground hemisphere reflection tint below horizon.
+    if (ray_dir.y < 0.0) {
+        let ground_t = clamp(-ray_dir.y * 3.0, 0.0, 1.0);
+        sky = mix(horizon * 0.65, vec3<f32>(0.04, 0.05, 0.07), ground_t);
+    }
+
+    return max(sky, vec3<f32>(0.0));
+}
+
+// Cook-Torrance GGX PBR microfacet BRDF.
+fn eval_ggx_brdf(
+    n: vec3<f32>,
+    v: vec3<f32>,
+    l: vec3<f32>,
+    albedo: vec3<f32>,
+    roughness: f32,
+    metallic: f32,
+) -> vec3<f32> {
+    let n_dot_l = max(dot(n, l), 0.0);
+    let n_dot_v = max(dot(n, v), 0.001);
+    if (n_dot_l <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+
+    let h = normalize(v + l);
+    let n_dot_h = max(dot(n, h), 0.0);
+    let h_dot_v = max(dot(h, v), 0.0);
+
+    let r = clamp(roughness, 0.045, 1.0);
+    let a = r * r;
+    let a2 = a * a;
+
+    // GGX Normal Distribution Function.
+    let d_denom = (n_dot_h * n_dot_h) * (a2 - 1.0) + 1.0;
+    let ndf = a2 / max(PI * d_denom * d_denom, 1e-5);
+
+    // Smith-Schlick GGX Geometry term.
+    let k = ((r + 1.0) * (r + 1.0)) * 0.125;
+    let g_v = n_dot_v / (n_dot_v * (1.0 - k) + k);
+    let g_l = n_dot_l / (n_dot_l * (1.0 - k) + k);
+    let geom = g_v * g_l;
+
+    // Schlick Fresnel.
+    let f0 = mix(vec3<f32>(0.04), albedo, metallic);
+    let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(clamp(1.0 - h_dot_v, 0.0, 1.0), 5.0);
+
+    let spec = (ndf * geom * fresnel) / max(4.0 * n_dot_v * n_dot_l, 0.001);
+    let kd = (vec3<f32>(1.0) - fresnel) * (1.0 - metallic);
+    let diff = kd * albedo * (1.0 / PI);
+    return (diff + spec) * n_dot_l;
+}
+
+fn eval_material_surface(
+    mat_id: u32,
+    inst: GpuVisBufInstance,
+    world_pos: vec3<f32>,
+    world_n: vec3<f32>,
+    uv: vec2<f32>,
+) -> SurfaceParams {
+    var surf: SurfaceParams;
+    surf.albedo = inst.albedo_roughness.xyz;
+    surf.roughness = clamp(inst.albedo_roughness.w, 0.05, 1.0);
+    surf.metallic = clamp(inst.emissive_metallic.w, 0.0, 1.0);
+    surf.emissive = inst.emissive_metallic.xyz;
+    surf.normal = world_n;
+    surf.sss_strength = 0.0;
+
+    if (mat_id == MAT_SKYSCRAPER_GLASS) {
+        let grid_uv = uv * vec2<f32>(8.0, 14.0);
+        let cell_id = floor(grid_uv);
+        let cell_f = fract(grid_uv);
+        let mullion = step(0.08, cell_f.x) * step(cell_f.x, 0.92)
+            * step(0.10, cell_f.y) * step(cell_f.y, 0.90);
+        let lit_hash = hash21(cell_id + vec2<f32>(floor(world_pos.x * 0.25), floor(world_pos.z * 0.25)));
+        let is_lit = select(0.0, 1.0, lit_hash > 0.42) * mullion;
+        let warm_tint = mix(vec3<f32>(1.0, 0.72, 0.34), vec3<f32>(0.68, 0.86, 1.0), fract(lit_hash * 13.7));
+        surf.albedo = mix(vec3<f32>(0.10, 0.12, 0.15), vec3<f32>(0.08, 0.14, 0.22), mullion);
+        surf.roughness = mix(0.42, 0.08, mullion);
+        surf.metallic = mix(0.75, 0.15, mullion);
+        surf.emissive = surf.emissive + warm_tint * is_lit * 1.45;
+    } else if (mat_id == MAT_WET_ASPHALT) {
+        let lane_u = fract(uv.x);
+        let dash = step(0.30, fract(uv.y * 4.0));
+        let center_stripe = (1.0 - smoothstep(0.015, 0.03, abs(lane_u - 0.5))) * dash;
+        let edge_stripe = (1.0 - smoothstep(0.015, 0.025, abs(lane_u - 0.08)))
+            + (1.0 - smoothstep(0.015, 0.025, abs(lane_u - 0.92)));
+        let puddle = smoothstep(0.35, 0.75, 0.5 + 0.5 * sin(world_pos.x * 0.65) * cos(world_pos.z * 0.55));
+        let asphalt_col = mix(vec3<f32>(0.055, 0.058, 0.064), vec3<f32>(0.032, 0.035, 0.040), puddle);
+        surf.albedo = mix(asphalt_col, vec3<f32>(0.85, 0.76, 0.35), clamp(center_stripe, 0.0, 1.0));
+        surf.albedo = mix(surf.albedo, vec3<f32>(0.82, 0.84, 0.86), clamp(edge_stripe, 0.0, 1.0));
+        surf.roughness = mix(0.48, 0.09, puddle);
+        surf.metallic = 0.02;
+    } else if (mat_id == MAT_CONCRETE_SIDEWALK) {
+        let slab = fract(uv * vec2<f32>(4.0, 4.0));
+        let seam = 1.0 - step(0.03, slab.x) * step(0.03, slab.y);
+        let grain = 0.92 + 0.16 * hash21(floor(uv * 64.0));
+        surf.albedo = mix(vec3<f32>(0.42, 0.41, 0.39) * grain, vec3<f32>(0.16, 0.16, 0.15), seam);
+        surf.roughness = 0.84;
+        surf.metallic = 0.0;
+    } else if (mat_id == MAT_BOTANICAL_BARK) {
+        let furrow = 0.5 + 0.5 * sin(uv.x * 48.0 + sin(uv.y * 12.0) * 1.5);
+        surf.albedo = mix(vec3<f32>(0.11, 0.07, 0.045), vec3<f32>(0.24, 0.16, 0.10), furrow);
+        surf.roughness = 0.88;
+        surf.metallic = 0.0;
+    } else if (mat_id == MAT_BOTANICAL_FOLIAGE) {
+        let vein = 0.5 + 0.5 * sin(uv.x * 22.0 + uv.y * 18.0);
+        surf.albedo = mix(vec3<f32>(0.09, 0.24, 0.07), vec3<f32>(0.19, 0.42, 0.11), vein);
+        surf.roughness = 0.52;
+        surf.metallic = 0.0;
+        surf.sss_strength = 0.65;
+    } else if (mat_id == MAT_WATERFRONT) {
+        let t = shade_cfg.sky_zenith_time.w;
+        let wx = sin(world_pos.x * 2.4 + t * 1.7) * cos(world_pos.z * 1.9 - t * 1.3);
+        let wz = cos(world_pos.x * 1.7 - t * 1.1) * sin(world_pos.z * 2.8 + t * 1.9);
+        surf.normal = normalize(world_n + vec3<f32>(wx * 0.09, 0.0, wz * 0.09));
+        surf.albedo = vec3<f32>(0.02, 0.07, 0.11);
+        surf.roughness = 0.06;
+        surf.metallic = 0.04;
+    }
+
+    return surf;
+}
+
+fn aces_filmic(x: vec3<f32>) -> vec3<f32> {
+    let a = 2.51;
+    let b = 0.03;
+    let c = 2.43;
+    let d = 0.59;
+    let e = 0.14;
+    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn linear_to_srgb_ch(c: f32) -> f32 {
+    let cl = clamp(c, 0.0, 1.0);
+    if (cl <= 0.0031308) {
+        return cl * 12.92;
+    }
+    return 1.055 * pow(cl, 1.0 / 2.4) - 0.055;
+}
+
+fn pack_rgba8(rgb_linear: vec3<f32>) -> u32 {
+    let exposed = max(rgb_linear, vec3<f32>(0.0)) * shade_cfg.camera_pos_exposure.w;
+    let mapped = aces_filmic(exposed);
+    let r = u32(clamp(round(linear_to_srgb_ch(mapped.x) * 255.0), 0.0, 255.0));
+    let g = u32(clamp(round(linear_to_srgb_ch(mapped.y) * 255.0), 0.0, 255.0));
+    let b = u32(clamp(round(linear_to_srgb_ch(mapped.z) * 255.0), 0.0, 255.0));
+    return r | (g << 8u) | (b << 16u) | (255u << 24u);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn cs_compressed_visbuf_shade(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let width = shade_cfg.viewport_light_counts.x;
+    let height = shade_cfg.viewport_light_counts.y;
+    if (gid.x >= width || gid.y >= height) {
+        return;
+    }
+
+    let pixel_idx = gid.y * width + gid.x;
+    let depth_u32 = screen_depth_ro[pixel_idx];
+    let w_f = f32(width);
+    let h_f = f32(height);
+    let px = f32(gid.x) + 0.5;
+    let py = f32(gid.y) + 0.5;
+
+    // Reconstruct world-space view ray for sky / aerial perspective.
+    let ndc_x = (px / w_f) * 2.0 - 1.0;
+    let ndc_y = 1.0 - (py / h_f) * 2.0;
+    let far_clip = shade_cfg.inv_view_proj * vec4<f32>(ndc_x, ndc_y, 1.0, 1.0);
+    let far_world = far_clip.xyz / max(abs(far_clip.w), 1e-6) * sign(far_clip.w);
+    let cam_pos = shade_cfg.camera_pos_exposure.xyz;
+    let ray_dir = normalize(far_world - cam_pos);
+
+    if (depth_u32 == 0u) {
+        let sky_rad = eval_sky_radiance(ray_dir);
+        output_rgba8[pixel_idx] = pack_rgba8(sky_rad);
+        return;
+    }
+
+    let payload = screen_payload_ro[pixel_idx];
+    let instance_id = (payload >> 18u) & 0x3FFFu;
+    let meshlet_slot = (payload >> 6u) & 0x0FFFu;
+    let prim_id = payload & 0x3Fu;
+    let work_item_idx = meshlet_slot >> 1u;
+    let tri_idx = ((meshlet_slot & 1u) << 6u) | prim_id;
+
+    let item = work_items[work_item_idx];
+    let header = cluster_headers[item.cluster_id];
+    let inst = instances[instance_id];
+
+    let tri = unpack_cluster_triangle_indices(header, tri_idx);
+    var v0 = unpack_cluster_vertex(header, tri.x);
+    var v1 = unpack_cluster_vertex(header, tri.y);
+    var v2 = unpack_cluster_vertex(header, tri.z);
+
+    // Houdini GA-inspired constant-page normal override.
+    if ((item.const_attr_mask & CONST_NORMAL_BIT) != 0u) {
+        let cn = decode_octahedral_normal(item.const_normal_oct);
+        v0.normal = cn;
+        v1.normal = cn;
+        v2.normal = cn;
+    }
+
+    let wp0 = (inst.model * vec4<f32>(v0.position, 1.0)).xyz;
+    let wp1 = (inst.model * vec4<f32>(v1.position, 1.0)).xyz;
+    let wp2 = (inst.model * vec4<f32>(v2.position, 1.0)).xyz;
+
+    let cp0 = shade_cfg.view_proj * vec4<f32>(wp0, 1.0);
+    let cp1 = shade_cfg.view_proj * vec4<f32>(wp1, 1.0);
+    let cp2 = shade_cfg.view_proj * vec4<f32>(wp2, 1.0);
+
+    let ndc0 = cp0.xyz / max(cp0.w, 1e-6);
+    let ndc1 = cp1.xyz / max(cp1.w, 1e-6);
+    let ndc2 = cp2.xyz / max(cp2.w, 1e-6);
+
+    let s0 = vec2<f32>((ndc0.x * 0.5 + 0.5) * w_f, (0.5 - ndc0.y * 0.5) * h_f);
+    let s1 = vec2<f32>((ndc1.x * 0.5 + 0.5) * w_f, (0.5 - ndc1.y * 0.5) * h_f);
+    let s2 = vec2<f32>((ndc2.x * 0.5 + 0.5) * w_f, (0.5 - ndc2.y * 0.5) * h_f);
+
+    let p_screen = vec2<f32>(px, py);
+    let w0 = max(edge_fn_f32(s1, s2, p_screen), 0.0);
+    let w1 = max(edge_fn_f32(s2, s0, p_screen), 0.0);
+    let w2 = max(edge_fn_f32(s0, s1, p_screen), 0.0);
+
+    let pw0 = w0 / max(cp0.w, 1e-6);
+    let pw1 = w1 / max(cp1.w, 1e-6);
+    let pw2 = w2 / max(cp2.w, 1e-6);
+    let pw_sum = max(pw0 + pw1 + pw2, 1e-12);
+    let bc = vec3<f32>(pw0, pw1, pw2) / pw_sum;
+
+    let world_pos = wp0 * bc.x + wp1 * bc.y + wp2 * bc.z;
+    let local_n = normalize(v0.normal * bc.x + v1.normal * bc.y + v2.normal * bc.z);
+    let world_n_raw = (inst.model * vec4<f32>(local_n, 0.0)).xyz;
+    let world_n = normalize(select(vec3<f32>(0.0, 1.0, 0.0), world_n_raw, length(world_n_raw) > 1e-5));
+    let uv = v0.uv * bc.x + v1.uv * bc.y + v2.uv * bc.z;
+
+    let mat_id = select(
+        inst.material_params.y,
+        item.const_material_id,
+        (item.const_attr_mask & CONST_MATERIAL_BIT) != 0u,
+    );
+
+    let surf = eval_material_surface(mat_id, inst, world_pos, world_n, uv);
+    let view_vec = cam_pos - world_pos;
+    let view_dist = length(view_vec);
+    let v_dir = view_vec / max(view_dist, 1e-5);
+    let sun_dir = normalize(shade_cfg.sun_dir_intensity.xyz);
+    let sun_rad = shade_cfg.sun_color_haze.xyz * shade_cfg.sun_dir_intensity.w;
+
+    // 1. Direct Sun Cook-Torrance GGX PBR.
+    var color = eval_ggx_brdf(surf.normal, v_dir, sun_dir, surf.albedo, surf.roughness, surf.metallic) * sun_rad;
+
+    // Backlit subsurface scattering for botanical foliage.
+    if (surf.sss_strength > 0.0) {
+        let back_dir = normalize(-sun_dir + surf.normal * 0.35);
+        let sss_term = pow(clamp(dot(v_dir, back_dir), 0.0, 1.0), 3.0);
+        color = color + surf.albedo * sun_rad * sss_term * surf.sss_strength * 0.85;
+    }
+
+    // 2. Sky-hemisphere ambient + specular Fresnel reflection.
+    let hemi_t = surf.normal.y * 0.5 + 0.5;
+    let ground_ambient = vec3<f32>(0.05, 0.05, 0.06);
+    let sky_ambient = mix(shade_cfg.sky_horizon_fog.xyz * 0.45, shade_cfg.sky_zenith_time.xyz * 0.65, hemi_t);
+    let ambient_irrad = mix(ground_ambient, sky_ambient, hemi_t);
+    color = color + surf.albedo * (1.0 - surf.metallic) * ambient_irrad * 0.55;
+
+    let refl_dir = reflect(-v_dir, surf.normal);
+    let refl_sky = eval_sky_radiance(refl_dir);
+    let f0 = mix(vec3<f32>(0.04), surf.albedo, surf.metallic);
+    let fresnel_v = f0 + (vec3<f32>(1.0) - f0) * pow(clamp(1.0 - max(dot(surf.normal, v_dir), 0.0), 0.0, 1.0), 5.0);
+    color = color + refl_sky * fresnel_v * (1.0 - surf.roughness * 0.85) * 0.45;
+
+    // 3. Dynamic MegaLights point / streetlight loop (up to 64 active lights).
+    let light_count = min(shade_cfg.viewport_light_counts.z, 64u);
+    for (var li: u32 = 0u; li < light_count; li = li + 1u) {
+        let light = city_lights.lights[li];
+        let to_light = light.pos_radius.xyz - world_pos;
+        let dist_sq = dot(to_light, to_light);
+        let radius = max(light.pos_radius.w, 0.001);
+        let radius_sq = radius * radius;
+        if (dist_sq < radius_sq) {
+            let dist = sqrt(max(dist_sq, 1e-6));
+            let l_dir = to_light / dist;
+            let ratio = dist / radius;
+            let r2 = ratio * ratio;
+            let win = clamp(1.0 - r2 * r2, 0.0, 1.0);
+            let atten = (win * win) / (dist_sq + 1.0);
+            let light_rad = light.color_intensity.xyz * light.color_intensity.w * atten;
+            color = color + eval_ggx_brdf(surf.normal, v_dir, l_dir, surf.albedo, surf.roughness, surf.metallic) * light_rad;
+        }
+    }
+
+    // 4. Emissive contribution (dusk skyscraper windows, neon accents).
+    color = color + surf.emissive;
+
+    // 5. Aerial perspective atmospheric haze.
+    let haze_density = max(shade_cfg.sun_color_haze.w, 0.0);
+    let haze_factor = 1.0 - exp(-view_dist * haze_density);
+    let haze_col = mix(shade_cfg.sky_horizon_fog.xyz, shade_cfg.sun_color_haze.xyz * 0.8, 0.25);
+    color = mix(color, haze_col, clamp(haze_factor, 0.0, 0.85));
+
+    output_rgba8[pixel_idx] = pack_rgba8(color);
+}
+"#;
+
+// ============================================================================
+// Live Hardware `wgpu 30` Zero-Uncompressed-VRAM Pipeline
+// ============================================================================
+
+/// Compiled `wgpu 30` compute pipeline fusing `PackedClusterPool` directly into SW rasterization
+/// and deferred PBR/Sky/MegaLights VisBuffer resolve with zero uncompressed vertex buffers in VRAM.
+#[derive(Debug)]
+pub struct HardwareCompressedVisBufPipeline {
+    raster_bgl: wgpu::BindGroupLayout,
+    shade_bgl: wgpu::BindGroupLayout,
+    clear_pipeline: wgpu::ComputePipeline,
+    raster_pipeline: wgpu::ComputePipeline,
+    finalize_hw_args_pipeline: wgpu::ComputePipeline,
+    shade_pipeline: wgpu::ComputePipeline,
+}
+
+impl HardwareCompressedVisBufPipeline {
+    /// Compile all four compute pipelines (`cs_clear`, `cs_compressed_sw_raster`,
+    /// `cs_finalize_hw_args`, `cs_compressed_visbuf_shade`) on a live `wgpu::Device`.
+    #[must_use]
+    pub fn new(device: &wgpu::Device) -> Self {
+        let raster_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("nanite_compressed_sw_raster_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(COMPRESSED_SW_RASTER_WGSL.into()),
+        });
+        let shade_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("nanite_compressed_visbuf_shade_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(COMPRESSED_VISBUF_SHADE_WGSL.into()),
+        });
+
+        let uniform_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let storage_ro = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: true },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let storage_rw = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: false },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+
+        let raster_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("nanite_compressed_raster_bgl"),
+            entries: &[
+                uniform_entry(0),
+                storage_ro(1),
+                storage_ro(2),
+                storage_ro(3),
+                storage_ro(4),
+                storage_ro(5),
+                storage_rw(6),
+                storage_rw(7),
+                storage_rw(8),
+            ],
+        });
+
+        let shade_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("nanite_compressed_shade_bgl"),
+            entries: &[
+                uniform_entry(0),
+                uniform_entry(1),
+                storage_ro(2),
+                storage_ro(3),
+                storage_ro(4),
+                storage_ro(5),
+                storage_ro(6),
+                storage_ro(7),
+                storage_ro(8),
+                storage_rw(9),
+            ],
+        });
+
+        let raster_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("nanite_compressed_raster_pl"),
+            bind_group_layouts: &[Some(&raster_bgl)],
+            immediate_size: 0,
+        });
+        let shade_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("nanite_compressed_shade_pl"),
+            bind_group_layouts: &[Some(&shade_bgl)],
+            immediate_size: 0,
+        });
+
+        let make_cp = |label: &str,
+                       layout: &wgpu::PipelineLayout,
+                       module: &wgpu::ShaderModule,
+                       entry: &str| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(label),
+                layout: Some(layout),
+                module,
+                entry_point: Some(entry),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                cache: None,
+            })
+        };
+
+        Self {
+            raster_bgl,
+            shade_bgl,
+            clear_pipeline: make_cp(
+                "nanite_compressed_clear",
+                &raster_pl,
+                &raster_shader,
+                "cs_clear",
+            ),
+            raster_pipeline: make_cp(
+                "nanite_compressed_sw_raster",
+                &raster_pl,
+                &raster_shader,
+                "cs_compressed_sw_raster",
+            ),
+            finalize_hw_args_pipeline: make_cp(
+                "nanite_compressed_finalize_hw_args",
+                &raster_pl,
+                &raster_shader,
+                "cs_finalize_hw_args",
+            ),
+            shade_pipeline: make_cp(
+                "nanite_compressed_visbuf_shade",
+                &shade_pl,
+                &shade_shader,
+                "cs_compressed_visbuf_shade",
+            ),
+        }
+    }
+
+    /// Execute `cs_clear` → `cs_compressed_sw_raster` → `cs_finalize_hw_args` →
+    /// `cs_compressed_visbuf_shade` on a live `wgpu::Device` with **zero uncompressed vertex
+    /// buffer allocated in VRAM**.
+    #[allow(clippy::too_many_arguments)]
+    pub fn execute(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        width: u32,
+        height: u32,
+        view_proj: Mat4,
+        raster_config: &SwRasterConfig,
+        shade_config: &CompressedVisBufShadeConfig,
+        pool: &PackedClusterPool,
+        work_items: &[GpuCompressedClusterWorkItem],
+        instances: &[GpuVisBufInstance],
+        city_lights: &[GpuCityLight],
+    ) -> Result<CompressedVisBufFrameOutput, RenderHardwareError> {
+        if width == 0 || height == 0 {
+            return Err(RenderHardwareError::InvalidDimensions(width, height));
+        }
+        if work_items.len() > MAX_COMPRESSED_WORK_ITEMS {
+            return Err(RenderHardwareError::Execution(format!(
+                "work_items len {} exceeds MAX_COMPRESSED_WORK_ITEMS ({MAX_COMPRESSED_WORK_ITEMS})",
+                work_items.len()
+            )));
+        }
+
+        let total_pixels = (width as usize) * (height as usize);
+        let work_item_count = work_items.len() as u32;
+        let hw_capacity = work_item_count.max(1);
+        let dispatch_x = work_item_count.clamp(1, MAX_DISPATCH_DIM_X);
+        let dispatch_y = if work_item_count == 0 {
+            0
+        } else {
+            work_item_count.div_ceil(dispatch_x)
+        };
+
+        let raster_uniforms = GpuCompressedRasterUniforms {
+            view_proj: view_proj.to_cols_array_2d(),
+            viewport_params: [
+                width as f32,
+                height as f32,
+                raster_config.clamped_max_extent_px(),
+                raster_config.near_eps,
+            ],
+            counts_flags: [
+                work_item_count,
+                hw_capacity,
+                raster_config
+                    .clamped_max_cluster_tris()
+                    .min(SW_RASTER_MAX_CLUSTER_TRIS),
+                dispatch_x,
+            ],
+            deform: raster_config.deform,
+        };
+
+        let inv_view_proj = view_proj.inverse();
+        let active_lights = city_lights.len().min(MAX_CITY_LIGHTS);
+        let shade_uniforms = GpuCompressedShadeUniforms {
+            view_proj: view_proj.to_cols_array_2d(),
+            inv_view_proj: inv_view_proj.to_cols_array_2d(),
+            camera_pos_exposure: [
+                shade_config.camera_pos.x,
+                shade_config.camera_pos.y,
+                shade_config.camera_pos.z,
+                shade_config.exposure,
+            ],
+            sun_dir_intensity: [
+                shade_config.sun_dir.x,
+                shade_config.sun_dir.y,
+                shade_config.sun_dir.z,
+                shade_config.sun_intensity,
+            ],
+            sun_color_haze: [
+                shade_config.sun_color.x,
+                shade_config.sun_color.y,
+                shade_config.sun_color.z,
+                shade_config.haze_density,
+            ],
+            sky_zenith_time: [
+                shade_config.sky_zenith.x,
+                shade_config.sky_zenith.y,
+                shade_config.sky_zenith.z,
+                shade_config.time_sec,
+            ],
+            sky_horizon_fog: [
+                shade_config.sky_horizon.x,
+                shade_config.sky_horizon.y,
+                shade_config.sky_horizon.z,
+                0.0,
+            ],
+            viewport_light_counts: [width, height, active_lights as u32, 0],
+        };
+
+        let mut light_block = GpuCityLightUniformBlock::default();
+        light_block.lights[..active_lights].copy_from_slice(&city_lights[..active_lights]);
+
+        // Ensure non-empty dummy slices for WebGPU binding validation when inputs are empty.
+        let dummy_item = [GpuCompressedClusterWorkItem::default()];
+        let dummy_hdr = [QuantizedClusterHeader::default()];
+        let dummy_words = [0u32; 4];
+        let dummy_inst = [GpuVisBufInstance::default()];
+
+        let items_slice = if work_items.is_empty() {
+            &dummy_item[..]
+        } else {
+            work_items
+        };
+        let hdrs_slice = if pool.headers.is_empty() {
+            &dummy_hdr[..]
+        } else {
+            &pool.headers[..]
+        };
+        let vwords_slice = if pool.vertex_words.is_empty() {
+            &dummy_words[..]
+        } else {
+            &pool.vertex_words[..]
+        };
+        let iwords_slice = if pool.index_words.is_empty() {
+            &dummy_words[..]
+        } else {
+            &pool.index_words[..]
+        };
+        let insts_slice = if instances.is_empty() {
+            &dummy_inst[..]
+        } else {
+            instances
+        };
+
+        // Upload ONLY compressed `PackedClusterPool` buffers — ZERO 48 B `GpuVisBufVertex` buffer!
+        let raster_uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_compressed_raster_uniforms"),
+            contents: bytemuck::bytes_of(&raster_uniforms),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let shade_uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_compressed_shade_uniforms"),
+            contents: bytemuck::bytes_of(&shade_uniforms),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let lights_uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_compressed_city_lights"),
+            contents: bytemuck::bytes_of(&light_block),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let items_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_compressed_work_items"),
+            contents: bytemuck::cast_slice(items_slice),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let headers_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_compressed_cluster_headers"),
+            contents: bytemuck::cast_slice(hdrs_slice),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let packed_verts_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_compressed_vertex_words"),
+            contents: bytemuck::cast_slice(vwords_slice),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let packed_idxs_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_compressed_index_words"),
+            contents: bytemuck::cast_slice(iwords_slice),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let insts_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_compressed_instances"),
+            contents: bytemuck::cast_slice(insts_slice),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+
+        let pixel_bytes = (total_pixels * size_of::<u32>()) as u64;
+        let depth_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_compressed_depth_atomic"),
+            size: pixel_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let payload_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_compressed_payload_atomic"),
+            size: pixel_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let rgba8_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_compressed_rgba8_output"),
+            size: pixel_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+
+        let routing_header_bytes = size_of::<GpuSwRoutingHeader>();
+        let routing_total_bytes =
+            (routing_header_bytes + (hw_capacity as usize) * size_of::<u32>()) as u64;
+        let routing_init = vec![0u8; routing_total_bytes as usize];
+        let routing_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_compressed_routing_and_hw_queue"),
+            contents: &routing_init,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::INDIRECT
+                | wgpu::BufferUsages::COPY_SRC,
+        });
+
+        let raster_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("nanite_compressed_raster_bg"),
+            layout: &self.raster_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: raster_uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: items_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: headers_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: packed_verts_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: packed_idxs_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: insts_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: depth_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: payload_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: routing_buf.as_entire_binding(),
+                },
+            ],
+        });
+
+        let shade_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("nanite_compressed_shade_bg"),
+            layout: &self.shade_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: shade_uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: lights_uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: items_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: headers_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: packed_verts_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: packed_idxs_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: insts_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: depth_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: payload_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: rgba8_buf.as_entire_binding(),
+                },
+            ],
+        });
+
+        let staging_rgba8 = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_compressed_staging_rgba8"),
+            size: pixel_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let staging_depth = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_compressed_staging_depth"),
+            size: pixel_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let staging_payload = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_compressed_staging_payload"),
+            size: pixel_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let staging_routing = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_compressed_staging_routing"),
+            size: routing_total_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("nanite_compressed_visbuf_encoder"),
+        });
+
+        // Pass 1: Clear depth + payload buffers.
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("nanite_compressed_clear_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.clear_pipeline);
+            pass.set_bind_group(0, &raster_bg, &[]);
+            let clear_groups = (total_pixels as u32).div_ceil(SW_RASTER_WORKGROUP_SIZE);
+            pass.dispatch_workgroups(clear_groups, 1, 1);
+        }
+
+        // Pass 2: Zero-uncompressed-VRAM compressed SW rasterization.
+        if work_item_count > 0 {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("nanite_compressed_sw_raster_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.raster_pipeline);
+            pass.set_bind_group(0, &raster_bg, &[]);
+            pass.dispatch_workgroups(dispatch_x, dispatch_y, 1);
+        }
+
+        // Pass 3: Finalize HW fallback indirect draw args.
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("nanite_compressed_finalize_hw_args_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.finalize_hw_args_pipeline);
+            pass.set_bind_group(0, &raster_bg, &[]);
+            pass.dispatch_workgroups(1, 1, 1);
+        }
+
+        // Pass 4: Compressed-in-VRAM Deferred PBR + Sky + MegaLights + ACES Tonemap resolve.
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("nanite_compressed_visbuf_shade_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.shade_pipeline);
+            pass.set_bind_group(0, &shade_bg, &[]);
+            pass.dispatch_workgroups(
+                width.div_ceil(SHADE_WORKGROUP_DIM),
+                height.div_ceil(SHADE_WORKGROUP_DIM),
+                1,
+            );
+        }
+
+        encoder.copy_buffer_to_buffer(&rgba8_buf, 0, &staging_rgba8, 0, pixel_bytes);
+        encoder.copy_buffer_to_buffer(&depth_buf, 0, &staging_depth, 0, pixel_bytes);
+        encoder.copy_buffer_to_buffer(&payload_buf, 0, &staging_payload, 0, pixel_bytes);
+        encoder.copy_buffer_to_buffer(&routing_buf, 0, &staging_routing, 0, routing_total_bytes);
+
+        queue.submit(Some(encoder.finish()));
+
+        let rgba8_raw = read_staging_bytes(device, &staging_rgba8)?;
+        let depth_raw = read_staging_bytes(device, &staging_depth)?;
+        let payload_raw = read_staging_bytes(device, &staging_payload)?;
+        let routing_raw = read_staging_bytes(device, &staging_routing)?;
+
+        let rgba8: Vec<u32> = bytemuck::cast_slice(&rgba8_raw).to_vec();
+        let depth_bits: Vec<u32> = bytemuck::cast_slice(&depth_raw).to_vec();
+        let payloads: Vec<u32> = bytemuck::cast_slice(&payload_raw).to_vec();
+        let header: GpuSwRoutingHeader = *bytemuck::from_bytes(&routing_raw[..routing_header_bytes]);
+        let hw_all: &[u32] = bytemuck::cast_slice(&routing_raw[routing_header_bytes..]);
+        let hw_len = (header.hw_indirect_args.instance_count as usize).min(hw_all.len());
+        let mut hw_cluster_queue = hw_all[..hw_len].to_vec();
+        hw_cluster_queue.sort_unstable();
+
+        let codec_stats = pool.compression_stats();
+        let vram_stats = CompressedVisBufVramStats {
+            uncompressed_vertex_buffer_bytes: 0,
+            compressed_geometry_bytes: codec_stats.packed_total_bytes(),
+            equivalent_uncompressed_bytes: codec_stats.uncompressed_total_bytes(),
+            compression_ratio: codec_stats.compression_ratio(),
+        };
+
+        Ok(CompressedVisBufFrameOutput {
+            width,
+            height,
+            rgba8,
+            depth_bits,
+            payloads,
+            routing_counters: header.counters,
+            hw_cluster_queue,
+            hw_indirect_args: header.hw_indirect_args,
+            vram_stats,
+            used_hardware_gpu: true,
+        })
+    }
+
+    /// Execute on a [`WgpuRenderDevice`] wrapper, returning an error if no hardware GPU is available.
+    #[allow(clippy::too_many_arguments)]
+    pub fn execute_on_device(
+        device_wrap: &WgpuRenderDevice,
+        width: u32,
+        height: u32,
+        view_proj: Mat4,
+        raster_config: &SwRasterConfig,
+        shade_config: &CompressedVisBufShadeConfig,
+        pool: &PackedClusterPool,
+        work_items: &[GpuCompressedClusterWorkItem],
+        instances: &[GpuVisBufInstance],
+        city_lights: &[GpuCityLight],
+    ) -> Result<CompressedVisBufFrameOutput, RenderHardwareError> {
+        let (Some(device), Some(queue)) = (device_wrap.device(), device_wrap.queue()) else {
+            return Err(RenderHardwareError::Execution(
+                "no live wgpu hardware device available".into(),
+            ));
+        };
+        let pipeline = Self::new(device);
+        pipeline.execute(
+            device,
+            queue,
+            width,
+            height,
+            view_proj,
+            raster_config,
+            shade_config,
+            pool,
+            work_items,
+            instances,
+            city_lights,
+        )
+    }
+}
+
+fn read_staging_bytes(
+    device: &wgpu::Device,
+    buffer: &wgpu::Buffer,
+) -> Result<Vec<u8>, RenderHardwareError> {
+    let slice = buffer.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |res| {
+        let _ = tx.send(res);
+    });
+    device.poll(wgpu::PollType::wait_indefinitely())?;
+    rx.recv()
+        .map_err(|e| RenderHardwareError::Execution(format!("buffer map channel closed: {e}")))??;
+    let data = slice
+        .get_mapped_range()
+        .map_err(|e| RenderHardwareError::Execution(format!("buffer map range failed: {e}")))?
+        .to_vec();
+    buffer.unmap();
+    Ok(data)
+}
+
+// Re-export the codec flag constants used by callers inspecting headers alongside this module.
+#[allow(dead_code)]
+const _CODEC_FLAG_PARITY: [u32; 5] = [
+    CLUSTER_FLAG_POS_16_16_16,
+    CLUSTER_FLAG_HAS_NORMAL,
+    CLUSTER_FLAG_HAS_UV,
+    CLUSTER_FLAG_COMPACT_ATTRS_8B,
+    CLUSTER_FLAG_GLOBAL_GRID_SNAP,
+];
+#[allow(dead_code)]
+const _CLEAR_PAYLOAD_PARITY: u32 = VISBUF_CLEAR_PAYLOAD;
+
+// ============================================================================
+// Live Apple Metal `wgpu 30` Tests
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gpu_visbuf_3dgs_sr::GpuVisBufVertex;
+    use crate::nanite_cluster_codec::{
+        encode_octahedral_normal, ClusterEncodeOptions, ClusterVertexProfile,
+    };
+
+    /// Build a subdivided quad patch (up to `nx * ny * 2 <= 128` triangles) with CCW front-facing
+    /// winding toward `+Z` (or `+Y` when `horizontal == true`).
+    fn build_patch_cluster(
+        pool: &mut PackedClusterPool,
+        nx: usize,
+        ny: usize,
+        width: f32,
+        height: f32,
+        horizontal: bool,
+        profile: ClusterVertexProfile,
+    ) -> usize {
+        let mut verts = Vec::with_capacity((nx + 1) * (ny + 1));
+        for j in 0..=ny {
+            let v = (j as f32) / (ny as f32);
+            for i in 0..=nx {
+                let u = (i as f32) / (nx as f32);
+                let x = (u - 0.5) * width;
+                let y_or_z = (v - 0.5) * height;
+                let (pos, normal) = if horizontal {
+                    ([x, 0.0, -y_or_z], [0.0, 1.0, 0.0])
+                } else {
+                    ([x, y_or_z, 0.0], [0.0, 0.0, 1.0])
+                };
+                verts.push(GpuVisBufVertex::new(pos, normal, [u, v]));
+            }
+        }
+        let mut tris = Vec::with_capacity(nx * ny * 2);
+        let stride = nx + 1;
+        for j in 0..ny {
+            for i in 0..nx {
+                let i00 = (j * stride + i) as u8;
+                let i10 = (j * stride + i + 1) as u8;
+                let i01 = ((j + 1) * stride + i) as u8;
+                let i11 = ((j + 1) * stride + i + 1) as u8;
+                // CCW winding when viewed from +Z (vertical) or +Y (horizontal).
+                tris.push([i00, i10, i11]);
+                tris.push([i00, i11, i01]);
+            }
+        }
+        pool.push_cluster(
+            &verts,
+            &tris,
+            ClusterEncodeOptions {
+                profile,
+                global_grid_snap: None,
+            },
+        )
+        .expect("cluster must pack cleanly")
+    }
+
+    #[test]
+    fn compressed_visbuf_wgsl_validates_on_metal() {
+        let gpu = WgpuRenderDevice::new_or_fallback();
+        let Some(device) = gpu.device() else {
+            eprintln!("skipping Metal WGSL validation: no hardware wgpu adapter available");
+            return;
+        };
+
+        // Compiling all four compute pipelines validates both WGSL modules end-to-end on Metal.
+        let _pipeline = HardwareCompressedVisBufPipeline::new(device);
+    }
+
+    #[test]
+    fn compressed_visbuf_raster_and_shade_live_metal_zero_uncompressed_vram() {
+        let gpu = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (gpu.device(), gpu.queue()) else {
+            eprintln!("skipping live Metal test: no hardware wgpu adapter available");
+            return;
+        };
+
+        // Pack 6 rich 8x8 (= 128-triangle, 81-vertex) multi-material clusters at 12 B/vert + 3 B/tri.
+        // Each cluster has 81*48 + 128*12 = 5424 B uncompressed vs 64 + 81*12 + 384 = 1420 B packed
+        // (~3.82x compression including headers, > 3.8x!).
+        let mut pool = PackedClusterPool::new();
+        let c_skyscraper =
+            build_patch_cluster(&mut pool, 8, 8, 3.6, 5.2, false, ClusterVertexProfile::Full12B);
+        let c_asphalt =
+            build_patch_cluster(&mut pool, 8, 8, 9.0, 9.0, true, ClusterVertexProfile::Full12B);
+        let c_sidewalk =
+            build_patch_cluster(&mut pool, 8, 8, 3.2, 4.5, true, ClusterVertexProfile::Full12B);
+        let c_bark =
+            build_patch_cluster(&mut pool, 8, 8, 1.4, 3.4, false, ClusterVertexProfile::Full12B);
+        let c_foliage =
+            build_patch_cluster(&mut pool, 8, 8, 2.8, 2.6, false, ClusterVertexProfile::Full12B);
+        let c_water =
+            build_patch_cluster(&mut pool, 8, 8, 6.0, 5.0, true, ClusterVertexProfile::Full12B);
+
+        let stats = pool.compression_stats();
+        assert!(
+            stats.compression_ratio() >= 3.8,
+            "expected >= 3.8x compression ratio, got {:.3}x (uncompressed={} B, packed={} B)",
+            stats.compression_ratio(),
+            stats.uncompressed_total_bytes(),
+            stats.packed_total_bytes()
+        );
+        assert!(
+            stats.packed_total_bytes() * 3 < stats.uncompressed_total_bytes(),
+            "compressed_bytes * 3 ({}) must be < uncompressed_bytes ({})",
+            stats.packed_total_bytes() * 3,
+            stats.uncompressed_total_bytes()
+        );
+
+        let instances = vec![
+            GpuVisBufInstance {
+                model: Mat4::from_translation(Vec3::new(-2.4, 2.6, -2.0)).to_cols_array_2d(),
+                albedo_roughness: [0.2, 0.25, 0.35, 0.12],
+                emissive_metallic: [0.0, 0.0, 0.0, 0.3],
+                material_params: [0, MAT_SKYSCRAPER_GLASS, 0, 0],
+            },
+            GpuVisBufInstance {
+                model: Mat4::from_translation(Vec3::new(0.0, 0.0, 0.0)).to_cols_array_2d(),
+                albedo_roughness: [0.08, 0.08, 0.09, 0.25],
+                emissive_metallic: [0.0, 0.0, 0.0, 0.0],
+                material_params: [0, MAT_WET_ASPHALT, 0, 0],
+            },
+            GpuVisBufInstance {
+                model: Mat4::from_translation(Vec3::new(-4.5, 0.05, 0.5)).to_cols_array_2d(),
+                albedo_roughness: [0.45, 0.44, 0.42, 0.85],
+                emissive_metallic: [0.0, 0.0, 0.0, 0.0],
+                material_params: [0, MAT_DEFAULT, 0, 0], // overridden via CONST_MATERIAL_BIT
+            },
+            GpuVisBufInstance {
+                model: Mat4::from_translation(Vec3::new(2.2, 1.7, -1.5)).to_cols_array_2d(),
+                albedo_roughness: [0.2, 0.14, 0.09, 0.88],
+                emissive_metallic: [0.0, 0.0, 0.0, 0.0],
+                material_params: [0, MAT_BOTANICAL_BARK, 0, 0],
+            },
+            GpuVisBufInstance {
+                model: Mat4::from_translation(Vec3::new(2.3, 3.3, -1.2)).to_cols_array_2d(),
+                albedo_roughness: [0.15, 0.38, 0.10, 0.50],
+                emissive_metallic: [0.0, 0.0, 0.0, 0.0],
+                material_params: [0, MAT_BOTANICAL_FOLIAGE, 0, 0],
+            },
+            GpuVisBufInstance {
+                model: Mat4::from_translation(Vec3::new(4.2, -0.05, 0.2)).to_cols_array_2d(),
+                albedo_roughness: [0.03, 0.09, 0.14, 0.06],
+                emissive_metallic: [0.0, 0.0, 0.0, 0.04],
+                material_params: [0, MAT_WATERFRONT, 0, 0],
+            },
+        ];
+
+        // Exercise Houdini GA constant-page overrides on the sidewalk cluster.
+        let const_up_oct = encode_octahedral_normal([0.0, 1.0, 0.0]);
+        let work_items = vec![
+            GpuCompressedClusterWorkItem::new(0, c_skyscraper as u32),
+            GpuCompressedClusterWorkItem::new(1, c_asphalt as u32),
+            GpuCompressedClusterWorkItem::new(2, c_sidewalk as u32)
+                .with_const_normal(const_up_oct)
+                .with_const_material(MAT_CONCRETE_SIDEWALK),
+            GpuCompressedClusterWorkItem::new(3, c_bark as u32),
+            GpuCompressedClusterWorkItem::new(4, c_foliage as u32),
+            GpuCompressedClusterWorkItem::new(5, c_water as u32),
+        ];
+
+        let width = 160u32;
+        let height = 120u32;
+        let eye = Vec3::new(0.0, 3.2, 10.5);
+        let look_target = Vec3::new(0.0, 1.8, -1.0);
+        let forward = (look_target - eye).normalize();
+        let right = forward.cross(Vec3::Y).normalize();
+        let up = right.cross(forward);
+        let view = Mat4::from_cols(
+            bevy_math::Vec4::new(right.x, up.x, -forward.x, 0.0),
+            bevy_math::Vec4::new(right.y, up.y, -forward.y, 0.0),
+            bevy_math::Vec4::new(right.z, up.z, -forward.z, 0.0),
+            bevy_math::Vec4::new(-right.dot(eye), -up.dot(eye), forward.dot(eye), 1.0),
+        );
+        let fov_y = 52.0_f32.to_radians();
+        let aspect = width as f32 / height as f32;
+        let near = 0.2_f32;
+        let far = 200.0_f32;
+        let f = 1.0 / (fov_y * 0.5).tan();
+        let proj = Mat4::from_cols(
+            bevy_math::Vec4::new(f / aspect, 0.0, 0.0, 0.0),
+            bevy_math::Vec4::new(0.0, f, 0.0, 0.0),
+            bevy_math::Vec4::new(0.0, 0.0, far / (near - far), -1.0),
+            bevy_math::Vec4::new(0.0, 0.0, (far * near) / (near - far), 0.0),
+        );
+        let view_proj = proj * view;
+
+        let raster_cfg = SwRasterConfig {
+            max_sw_raster_extent_px: 100.0,
+            ..SwRasterConfig::default()
+        };
+        let shade_cfg = CompressedVisBufShadeConfig {
+            camera_pos: eye,
+            exposure: 1.2,
+            sun_dir: Vec3::new(0.35, 0.28, -0.89).normalize(),
+            sun_color: Vec3::new(1.0, 0.78, 0.55),
+            sun_intensity: 4.0,
+            haze_density: 0.004,
+            sky_zenith: Vec3::new(0.07, 0.20, 0.52),
+            sky_horizon: Vec3::new(0.72, 0.45, 0.30),
+            time_sec: 1.5,
+        };
+
+        let pipeline = HardwareCompressedVisBufPipeline::new(device);
+
+        // Pass A: Without MegaLights.
+        let out_no_lights = pipeline
+            .execute(
+                device,
+                queue,
+                width,
+                height,
+                view_proj,
+                &raster_cfg,
+                &shade_cfg,
+                &pool,
+                &work_items,
+                &instances,
+                &[],
+            )
+            .expect("live Metal compressed visbuf execution without lights must succeed");
+
+        // Pass B: With vibrant city streetlights / MegaLights illuminating the wet asphalt & facades.
+        let city_lights = vec![
+            GpuCityLight::new([-0.5, 1.4, 0.8], 8.5, [1.0, 0.55, 0.15], 28.0),
+            GpuCityLight::new([2.0, 2.2, 0.2], 7.5, [0.25, 0.75, 1.0], 24.0),
+            GpuCityLight::new([-2.2, 2.8, -0.8], 7.0, [1.0, 0.30, 0.75], 22.0),
+        ];
+        let out_with_lights = pipeline
+            .execute(
+                device,
+                queue,
+                width,
+                height,
+                view_proj,
+                &raster_cfg,
+                &shade_cfg,
+                &pool,
+                &work_items,
+                &instances,
+                &city_lights,
+            )
+            .expect("live Metal compressed visbuf execution with MegaLights must succeed");
+
+        // 1. Zero uncompressed vertex buffer allocated in VRAM + exact >3x savings.
+        assert!(out_with_lights.used_hardware_gpu);
+        assert_eq!(out_with_lights.vram_stats.uncompressed_vertex_buffer_bytes, 0);
+        assert!(
+            out_with_lights.vram_stats.compressed_geometry_bytes * 3
+                < out_with_lights.vram_stats.equivalent_uncompressed_bytes
+        );
+        assert!(out_with_lights.vram_stats.compression_ratio >= 3.8);
+
+        // 2. Verify SW rasterized geometry + sky both present and non-zero shaded.
+        let covered = out_with_lights.covered_pixel_count();
+        let sky = out_with_lights.sky_pixel_count();
+        assert!(
+            covered > 1_500,
+            "expected substantial SW-rasterized geometry coverage, got {covered} pixels (hw_clusters={})",
+            out_with_lights.routing_counters.hw_clusters_count
+        );
+        assert!(sky > 1_500, "expected visible atmospheric sky dome, got {sky} pixels");
+        assert_eq!(
+            out_with_lights.routing_counters.sw_clusters_count, 6,
+            "all 6 subdivided clusters should stay on the SW compute path"
+        );
+
+        let mut non_black_geom = 0usize;
+        let mut non_black_sky = 0usize;
+        let mut geom_luma_no_lights = 0u64;
+        let mut geom_luma_with_lights = 0u64;
+
+        for idx in 0..(width as usize * height as usize) {
+            let p_lit = out_with_lights.rgba8[idx];
+            let p_unlit = out_no_lights.rgba8[idx];
+            let r = (p_lit & 0xFF) as u64;
+            let g = ((p_lit >> 8) & 0xFF) as u64;
+            let b = ((p_lit >> 16) & 0xFF) as u64;
+            let luma_lit = r + g + b;
+
+            if out_with_lights.depth_bits[idx] != 0 {
+                if luma_lit > 12 {
+                    non_black_geom += 1;
+                }
+                let ru = (p_unlit & 0xFF) as u64;
+                let gu = ((p_unlit >> 8) & 0xFF) as u64;
+                let bu = ((p_unlit >> 16) & 0xFF) as u64;
+                geom_luma_no_lights += ru + gu + bu;
+                geom_luma_with_lights += luma_lit;
+            } else if luma_lit > 20 {
+                non_black_sky += 1;
+            }
+        }
+
+        assert!(
+            non_black_geom > covered / 2,
+            "expected >50% of geometry pixels to be visibly shaded, got {non_black_geom}/{covered}"
+        );
+        assert!(
+            non_black_sky > sky / 2,
+            "expected >50% of sky pixels to have Rayleigh/Mie radiance, got {non_black_sky}/{sky}"
+        );
+        assert!(
+            geom_luma_with_lights > geom_luma_no_lights + 5_000,
+            "expected MegaLights to measurably brighten shaded geometry (no_lights={geom_luma_no_lights}, with_lights={geom_luma_with_lights})"
+        );
+
+        println!(
+            "[Zero-Uncompressed-VRAM VisBuf Metal] {}x{} | covered={} px | sky={} px | \
+             compressed={} B vs uncompressed={} B ({:.2}x) | MegaLights delta=+{} luma",
+            width,
+            height,
+            covered,
+            sky,
+            out_with_lights.vram_stats.compressed_geometry_bytes,
+            out_with_lights.vram_stats.equivalent_uncompressed_bytes,
+            out_with_lights.vram_stats.compression_ratio,
+            geom_luma_with_lights - geom_luma_no_lights,
+        );
+    }
+
+    #[test]
+    fn compressed_visbuf_software_omm_pre_rejection_reduces_covered_pixels() {
+        let gpu = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (gpu.device(), gpu.queue()) else {
+            return;
+        };
+
+        let mut pool = PackedClusterPool::new();
+        let c_patch = build_patch_cluster(&mut pool, 4, 4, 4.0, 4.0, false, ClusterVertexProfile::Full12B);
+        let instances = vec![GpuVisBufInstance {
+            model: Mat4::IDENTITY.to_cols_array_2d(),
+            albedo_roughness: [0.2, 0.6, 0.15, 0.5],
+            emissive_metallic: [0.0, 0.0, 0.0, 0.0],
+            material_params: [0, MAT_BOTANICAL_FOLIAGE, 0, 0],
+        }];
+
+        let width = 64u32;
+        let height = 64u32;
+        let eye = Vec3::new(0.0, 0.0, 8.0);
+        let mut cam = crate::PerspectiveCamera3D::new(eye, 50.0, 1.0);
+        cam.near = 0.2;
+        cam.far = 100.0;
+        cam.look_at(Vec3::ZERO, Vec3::Y);
+        let view_proj = cam.view_projection_matrix();
+        let raster_cfg = SwRasterConfig {
+            max_sw_raster_extent_px: 100.0,
+            ..SwRasterConfig::default()
+        };
+        let shade_cfg = CompressedVisBufShadeConfig {
+            camera_pos: eye,
+            ..CompressedVisBufShadeConfig::default()
+        };
+        let pipeline = HardwareCompressedVisBufPipeline::new(device);
+
+        let full_out = pipeline
+            .execute(
+                device,
+                queue,
+                width,
+                height,
+                view_proj,
+                &raster_cfg,
+                &shade_cfg,
+                &pool,
+                &[GpuCompressedClusterWorkItem::new(0, c_patch as u32)
+                    .with_software_omm(SoftwareOmm64::all_opaque())],
+                &instances,
+                &[],
+            )
+            .expect("full opaque SoftwareOmm64 execute");
+
+        // Half-masked OMM (every odd micro-triangle transparent)
+        let half_omm = SoftwareOmm64::from_u64(0x5555_5555_5555_5555);
+        let half_out = pipeline
+            .execute(
+                device,
+                queue,
+                width,
+                height,
+                view_proj,
+                &raster_cfg,
+                &shade_cfg,
+                &pool,
+                &[GpuCompressedClusterWorkItem::new(0, c_patch as u32)
+                    .with_software_omm(half_omm)],
+                &instances,
+                &[],
+            )
+            .expect("half masked SoftwareOmm64 execute");
+
+        let empty_out = pipeline
+            .execute(
+                device,
+                queue,
+                width,
+                height,
+                view_proj,
+                &raster_cfg,
+                &shade_cfg,
+                &pool,
+                &[GpuCompressedClusterWorkItem::new(0, c_patch as u32)
+                    .with_software_omm(SoftwareOmm64::all_transparent())],
+                &instances,
+                &[],
+            )
+            .expect("all transparent SoftwareOmm64 execute");
+
+        assert!(full_out.covered_pixel_count() > 200);
+        assert!(
+            half_out.covered_pixel_count() < full_out.covered_pixel_count(),
+            "SoftwareOmm64 must pre-reject transparent micro-triangles: full={}, half={}",
+            full_out.covered_pixel_count(),
+            half_out.covered_pixel_count()
+        );
+        assert_eq!(empty_out.covered_pixel_count(), 0);
+    }
+}

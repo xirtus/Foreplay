@@ -10,6 +10,9 @@ use foreplay_ir::FeelSpecKnob;
 use serde::{Deserialize, Serialize};
 
 use crate::blackboard::EntityId;
+
+mod gaussian_search;
+pub use gaussian_search::{GaussianSearchConfig, SearchHypothesis, SearchWaypoint};
 use crate::eyes::{EyeDetectionResult, EyeTargetObservation, EyesAcuityConfig, evaluate_target_visibility};
 use crate::serde_math;
 

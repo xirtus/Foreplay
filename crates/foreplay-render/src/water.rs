@@ -26,6 +26,12 @@ use bytemuck::{Pod, Zeroable};
 use foreplay_ir::FeelSpecKnob;
 use serde::{Deserialize, Serialize};
 
+mod gaussian_caustics;
+
+pub use gaussian_caustics::{
+    GaussianCausticHit, GaussianCausticReceipt, GaussianCausticReceiver, GaussianCausticSample,
+};
+
 /// Number of directional wave cascades in [`OceanWaveField`].
 pub const NUM_WATER_CASCADES: usize = 3;
 

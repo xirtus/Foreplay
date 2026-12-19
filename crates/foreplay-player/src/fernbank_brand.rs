@@ -228,6 +228,30 @@ fn replace_case_insensitive(
     out
 }
 
+/// Ordered replacement rules for [`sanitize_oxide_sign`].
+/// Longest / most specific phrases come first.
+const OXIDE_SIGN_RULES: &[(&str, &str, bool)] = &[
+    // (needle_lowercase, replacement, require_word_boundary)
+    ("hyper gamedev suite core", "OXIDE GAME FRAMEWORK", false),
+    ("hyper gamedev suite", "Oxide Game Framework", false),
+    ("unreal engine 5", "Oxide Engine", false),
+    ("unreal engine", "Oxide Engine", false),
+    ("hyper", "Oxide", true),
+];
+
+/// Replaces Hyper / Unreal Engine branding in 3D world sign text with
+/// Oxide (`Oxide Game Framework` / `Oxide Engine` / `Oxide`) equivalents.
+///
+/// Safe for compound words containing `"hyper"` as a prefix (such as `"HYPERBORNE"`).
+#[must_use]
+pub fn sanitize_oxide_sign(text: &str) -> String {
+    let mut current = text.to_owned();
+    for &(needle, replacement, word_boundary) in OXIDE_SIGN_RULES {
+        current = replace_case_insensitive(&current, needle, replacement, word_boundary);
+    }
+    current
+}
+
 /// Strips or replaces any player-visible source branding (`"Unreal Engine"`,
 /// `"UE5"`, `"UE 5"`, `"Hyper GameDev Suite"`, `"Hyper"`, standalone `"UE"`)
 /// with clean Foreplay/Fernbank equivalents.
@@ -394,5 +418,31 @@ mod tests {
         assert_eq!(reduced.modal_fade_ms, 0);
         assert_eq!(reduced.toast_slide_ms, 0);
         assert_eq!(reduced.gallery.selected_lift_px, 0.0);
+    }
+
+    #[test]
+    fn sanitize_oxide_sign_replaces_hyper_and_unreal_branding() {
+        assert_eq!(
+            sanitize_oxide_sign("HYPER GAMEDEV SUITE CORE"),
+            "OXIDE GAME FRAMEWORK"
+        );
+        assert_eq!(
+            sanitize_oxide_sign("Hyper GameDev Suite"),
+            "Oxide Game Framework"
+        );
+        assert_eq!(
+            sanitize_oxide_sign("Powered by Unreal Engine 5"),
+            "Powered by Oxide Engine"
+        );
+        assert_eq!(
+            sanitize_oxide_sign("Built on Unreal Engine"),
+            "Built on Oxide Engine"
+        );
+        assert_eq!(
+            sanitize_oxide_sign("Hyper PSO Precaching"),
+            "Oxide PSO Precaching"
+        );
+        // Standalone word boundary keeps compound words intact.
+        assert_eq!(sanitize_oxide_sign("HYPERBORNE CREST"), "HYPERBORNE CREST");
     }
 }

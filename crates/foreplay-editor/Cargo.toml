@@ -23,6 +23,8 @@ foreplay-porthost = { path = "../foreplay-porthost" }
 foreplay-export = { path = "../foreplay-export" }
 foreplay-player = { path = "../foreplay-player" }
 foreplay-polyamour = { path = "../foreplay-polyamour" }
+foreplay-persona = { path = "../foreplay-persona" }
+foreplay-terrain = { path = "../foreplay-terrain" }
 foreplay-threejs = { path = "../foreplay-threejs" }
 egui = { workspace = true }
 eframe = { workspace = true }
@@ -30,6 +32,11 @@ egui_dock = { workspace = true }
 bevy_math = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+foreplay-assets = { path = "../foreplay-assets" }
+gltf = { workspace = true }
+image = { workspace = true }
 
 [lints]
 workspace = true

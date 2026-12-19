@@ -1,19 +1,39 @@
 //! Foreplay Atlas (`foreplay-atlas`) — Semantic layer modeled on `@3jse/atlas`.
 //! Compiles `IrScene` + declared contracts into human- and agent-legible meaning graphs.
 
+pub mod arbor_canvas;
+pub mod cop_bridge;
 pub mod diegetic_mcp_director;
 pub mod foreplay_canvas;
 pub mod timetravel;
 pub mod visual_graph;
 
+pub use arbor_canvas::{
+    ArborLeaseError, ArborSectorLeaseCoordinator, PhotoToDnaRecipe, SpatialRegionLease,
+    SpatialSectorBounds, build_photo_to_dna_recipe, compile_arbor_canvas_to_commands,
+    compile_arbor_canvas_to_commands_in_scene, route_photo_to_dna_recipe,
+};
+pub use cop_bridge::{
+    ChannelPackConfig, CopBlendMode, CopCable, CopCableKind, CopEvalReport, CopInputConfig,
+    CopMerkleHash, CopNode, CopNodeId, CopNodeKind, CopRaster, CurlWarpConfig, CurvatureWearConfig,
+    GeoAttrPixel, GpuExecutionMode, HeightToNormalConfig, MixBlendConfig, OpenPbrSurfaceBundle,
+    PbrAssembleConfig, PolyCopCache, PolyCopGpu, PolyCopGraph, SdfBrickSliceData, SlapCompConfig,
+    SlapCompMode, SlapCompState, SlopeBlurConfig, SlopeBlurMode, StrataRampConfig, StrataRampStop,
+    TerrainError, WgslCopNodeConfig, WgslReflectionSummary, WorleyCellConfig, WorleyMode,
+    build_geo_attr_cable, compile_wgsl_cop_source, eval_cop_node_cpu, extract_live_cop_nodes,
+    validate_cop_wgsl_naga, validate_wgsl_naga,
+};
 pub use diegetic_mcp_director::*;
 pub use timetravel::{
     FeelSpecLiveChange, HistoricalFrameRecord, LeaseError, SignalPulse, SubtreeLease,
     SubtreeLeaseManager, TimeTravelAtlasRecorder, TimeTravelScrubView,
 };
 pub use visual_graph::{
-    MathOperator, VisualGraph, VisualGraphConnection, VisualGraphExecutionReport, VisualGraphNode,
-    VisualGraphNodeKind, VisualGraphTrigger,
+    ArborReactiveEvent, CopGraphConversionResult, MathOperator, NiagaraCompilationOutput,
+    NiagaraModuleStage, SopDagConversionResult, VectorVmBytecode, VectorVmInstruction,
+    VectorVmOpcode, VisualGraph, VisualGraphBridgeError, VisualGraphConnection,
+    VisualGraphExecutionReport, VisualGraphNode, VisualGraphNodeKind, VisualGraphTrigger,
+    VisualPinDescriptor, VisualPinDirection, VisualPinType,
 };
 
 use foreplay_ir::{FeelSpecKnob, IrScene, NodeId};

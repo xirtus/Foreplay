@@ -179,3 +179,332 @@ Use that index to enumerate the remaining asset groups.
 - Keep the source identity and the Fernbank replacement identity both visible;
   this is the audit trail for the reverse-engineering pass.
 - Update `PLAN.md` §12 item statuses in the same change.
+
+## Oxide Starter Cavern and Timber Camp art (2026-12-18)
+
+| Replacement | Source slots and fit | Produced by |
+| --- | --- | --- |
+| **Split slate** | The Starter Cavern chamber, ledges, rubble pile, and individual cave and camp bank rocks. Uses the live route and fixture clearance for the chamber and placement envelopes for individual rocks. | Original Surface Nets field, layered boulder geometry, and seeded 256² albedo, normal and ORM maps. [Rock generator](../../../crates/foreplay-player/src/oxide_mst_view/rock.rs) |
+| **Cabin and workshop** | Timber Camp foundations, walls, roof, stairs, railings, workbenches, garden boxes, and timber storage inside the two gameplay areas. Uses the existing piece anchors. | Original timber and panel geometry, with procedural cedar and garden textures. [Timber kit](../../../crates/foreplay-player/src/oxide_mst_view/timber.rs) |
+| **Woodland** | Camp pines and broadleaves at the existing tree placements and scales. | Deterministic botanical branch and canopy meshes with original bark and leaf-spray textures and alpha-tested canopy shadows. [Woodland](../../../crates/foreplay-player/src/oxide_mst_view/woodland.rs) |
+| **Neptune shore** | Timber Camp shoreline at the existing island water level. | Neptune v0.2.0 wave and absorption data in a depth-aware native player pass. [Water pass](../../../crates/foreplay-player/src/oxide_mst_view/water.rs) |
+
+The player generates the meshes and textures at runtime. The existing archive
+continues to supply the heightfield, collision, and the remaining assets,
+including the long curved coastal bank. The swap uses a separate render-only
+map with original instance transforms and stable gameplay metadata.
+[Scene bindings](../../../crates/foreplay-player/src/oxide_mst_view/scene_art.rs)
+
+**Local verifier receipt, 2026-12-18.** Ran
+`OXIDE_MST_CAPTURE_DIR=/tmp/oxide-mst-second-swap CARGO_INCREMENTAL=0 cargo test --offline -p foreplay-player --bin foreplay-player oxide_mst -- --nocapture`
+on Apple Metal. Seven tests passed, including cavern clearance, render-only
+geometry, unchanged instance transforms, and the cave, cabin and shoreline
+captures. The optional local-rig test passed separately. The new cavern
+visual mesh measured 41.1 × 10.4 × 45.3 m (X, Y, Z) against the loaded
+source mesh's 50.7 × 23.2 × 68.0 m, with the same gameplay collision.
+
+## Oxide island character mounts (2026-12-18)
+
+Local reuse of the SupraSurfer Meshy exports was authorized for this demo.
+Redistribution rights remain unverified. The GLBs stay outside git. The
+[island loader](../../../crates/foreplay-player/src/oxide_mst_view/character.rs)
+uses `OXIDE_CHARACTER_DIR`, then `port_mounts/oxide/characters/`, then the
+development directory `$HOME/Projects/suprasurfer/meshy/`. It reads embedded
+albedo, weights and inverse binds directly. Oxide uses the locally mounted
+Hyper rewrite's relaxed idle, walk, run, sprint, takeoff, fall and land
+sequences. It aligns the limbs' reference poses before applying the
+source's rotations. Controller speed drives the gait clock, and controller
+contact drives the jump and landing blends. When these clips are missing,
+walk and run use the local Fernbank motion mount or procedural poses.
+`OXIDE_MOTION_DIR` can point at an alternate Fernbank motion mount.
+
+| Island slot | Local GLB | SHA-256 |
+| --- | --- | --- |
+| Echo → Casual | `Casual Woman Rigged.glb` | `88ee4560a39d1079d96e27e696dd746c6788e7628d646ecea68e2e5baf009d1b` |
+| Quinn → Athletic | `Athletic Man Rigged.glb` | `3798cb583f03aaada45c6c0b0938c22015a68ee9e9b5260b6ef389b847a61747` |
+| Andreas → floral shirt | `Meshy_AI_Andreas_Xirtus_Rigged_20261111_animated_mixamo_All_animation.glb` | `2c10ff514d2f6989292f077b035824252e6b937888c960c7cb29740225593bfd` |
+| Khaimera → optional giant | `Hawaiian Shirt Man Rig.glb` | `d093dea7cf3aadd8879dec322d7689f099a63b11c877fb87d94409198f46c082` |
+
+Andreas is the default playable traveler. The rig can be mounted with
+`OXIDE_ANDREAS_GLB` or as `andreas-floral.glb` in the character mount. The
+development checkout also locates the named export under `$HOME/Projects`.
+LAN pose snapshots identify the look separately from the player's survival
+identity. Both clients sample the same pose roles on the selected rig.
+
+The selected traveler keeps the same skin across the island. Giant eligibility
+uses the original spawn home in Starter Cavern or Timber Camp. The current
+Khaimera spawn at (8, 16, −28) is outside both areas, so this optional skin
+is dormant. The loader leaves the existing enemies, collision and menu intact.
+
+**Local verifier receipt, 2026-12-18.** The rebuilt player test binary
+`target/debug/deps/foreplay_player-2e8c82b55b13a573 mounted_characters_deform --ignored --nocapture`
+passed (1 test, 294 filtered out). It decoded all three GLBs, checked limb
+movement and tested the lower foot joint against its reference height over
+32 running poses per rig. This covers CPU pose generation. Remote poses,
+equipment sockets and in-game visual contact on slopes remain unverified.
+To repeat after a rebuild, run
+`cargo test --offline -p foreplay-player --bin foreplay-player mounted_characters_deform -- --ignored --nocapture`.
+
+## Oxide LAN and traversal receipt (2026-12-18)
+
+- The Starter Cavern Surface Nets shell now uses open fractures and uneven
+  ceiling blocks. Its largest ledges are staggered chipped wedges. The measured
+  render bounds are 41.4 × 11.4 × 45.2 m (X, Y, Z).
+- The SupraSurfer travelers use the Fernbank gait clips with blended walk and
+  run, and controller-driven takeoff, fall and landing poses. Local motion has
+  acceleration, buffered jump and a short grace period at ledges.
+- The Oxide MST v0.1.0 host runs inventory, harvesting, supplies, plots and
+  workbench queues on the existing scene anchors. Two independent UDP peers
+  each received both players in their native `MstClient` mirrors. The host
+  delivered four crafted planks only to the requester, the shared chest seed
+  stack transferred once, and planting consumed one seed. The test drove
+  walk and sprint in the first client and drew the same jump from both views.
+  The first traveler rose 1.38 m and landed on the mounted collider.
+- `OXIDE_MST_CAPTURE_DIR=/tmp/oxide-mst-lan-verified CARGO_INCREMENTAL=0 cargo test --offline -p foreplay-player --bin foreplay-player oxide_mst -- --include-ignored --nocapture`
+  passed all nine tests. The player was subsequently rebuilt after the pause
+  networking fix, and its normal `--oxide-host` entry point bound on loopback.
+  [LAN commands and reference provenance](oxide-mst-asset-swap-report.md)
+
+## Timber Camp woodland materials
+
+The imported MST pine twig cache uses `textures/109.png` with alpha fixed at
+255 across the sheet. Both twig material variants have alpha masking disabled.
+The earlier Rust comparison therefore showed a different foliage presentation
+from the Unreal material. The Oxide art uses original, masked needle sprays
+with four seeded atlas variants, deeper layered branch pads, bark relief and
+normal mapping, and restrained sunlight transmission. The fuller crowns take
+their cue from Fernbank Island's Dryad-derived conifers. The replacement
+extends across the bank and ridge visible from camp. [Woodland generator](../../../crates/foreplay-player/src/oxide_mst_view/woodland.rs)
+
+**Local verifier receipt, 2026-12-18.**
+`OXIDE_MST_CAPTURE_DIR=/tmp/oxide-hyper-gaits CARGO_INCREMENTAL=0 cargo test --offline -p foreplay-player --bin foreplay-player oxide_mst -- --include-ignored --nocapture`
+passed 11 tests. The pose check sampled the relaxed idle through its full
+cycle, checked gait seams on the mounted rigs, and covered takeoff, fall,
+and landing. Two loopback clients saw the same 1.38 m jump. Metal captures
+show Andreas at the cabin and the updated forest across the inlet.
+
+## Timber Camp environment polish
+
+- The cabin, porch and workshop use an original 512² cedar material. Periodic
+  grain, warped knots, checking, chalked wood and weathered roof shakes have
+  separate color, tangent-space normals and roughness or occlusion channels.
+  Board grain follows the long axis of each piece. Original chamfers and
+  staggered joints give the siding and railings their edge detail. The forge and
+  smelter reuse the procedural slate with new blackened iron fittings.
+  [Timber kit](../../../crates/foreplay-player/src/oxide_mst_view/timber.rs)
+- Timber Camp uses the shared biome patch sampler with a local heightfield,
+  a reserved cabin footprint and a clear approach. Original grass, rush and
+  fern geometry lives in one render-only mesh. The terrain material adds
+  irregular moss and a damp transition along the waterline.
+  [Understory](../../../crates/foreplay-player/src/oxide_mst_view/groundcover.rs)
+  [Electric Dreams design evidence](../electric-dreams-env/biome.md)
+- Neptune uses the existing opaque depth snapshot for short bank reflections
+  and refraction, with shallow caustics and scattered foam along the waterline.
+  [Neptune pass](../../../crates/foreplay-player/src/oxide_mst_view/water.rs)
+  [Fluid Flux water reference](https://imaginaryblend.com/2021/09/26/fluid-flux/)
+- The long coastal-cliff instance near Timber Camp uses a new eroded
+  sandstone surface fitted to its surveyed footprint and elevations. The
+  oversized moss-rock instances use separately fitted outcrops and
+  metre-scale texture sampling. The beach uses original mineral-grain color
+  and normal maps, with subdued
+  dry-to-damp roughness and an unaltered gameplay collider.
+  [Shoreline art](../../../crates/foreplay-player/src/oxide_mst_view/shoreline.rs)
+
+**Local verifier receipt, 2026-12-18.** The native build passed. The
+Oxide player and library test filters passed 12 and 24 tests respectively,
+including Metal captures at the camp and waterline, native item icons,
+and the two-client crafting and jump scenario. The source archive receipts
+and remaining player coverage are in the [MST coverage audit](oxide-mst-coverage.md).
+
+## Oxide construction and fishing replacements (2026-12-18)
+
+- The wheel uses the original cedar build kit and its procedural albedo, normal
+  and roughness maps. The dock informs its sun-faded palette, uneven courses,
+  staggered offcuts and chamfered edges. It fits the footprint and socket anchors from the MST rows
+  for foundation, wall, doorway, ceiling, ramp, roof, workbench and campfire
+  (mesh IDs 163, 168, 169, 162, 167, 166, 117 and 108). Generator SHA-256
+  `2c7ec782c2a59947f57b583e16552615533f26cda0a3e004518fad7562f6722a`.
+  [Timber kit](../../../crates/foreplay-player/src/oxide_mst_view/timber.rs)
+- The held rod, line, float and catch geometry are generated by Oxide. The
+  reference roles are `SM_Fishing_Rod`, the bobber and the fish-item display.
+  Both clients use the same catch metadata from the host. Generator SHA-256
+  `a06aaf8d699ebd0d6514eadea6ce58210558bf769c83fe15061aa3f3e702546c`.
+  [Fishing art](../../../crates/foreplay-player/src/oxide_mst_view/activity_art.rs)
+- The authored level and collision fixtures still come from the mounted
+  scene archive. The [Multiplayer showcase](oxide-mst-coverage.md#two-client-showcase)
+  records the client commands and the capture gate.
+
+The dock-inspired kit passed the timber fit and determinism check and the full
+14-test Oxide scene gate on Apple Metal. Both LAN clients rendered the same
+foundation and snapped wall and received the same Silver Sardine catch event.
+The angler's pack alone received the fish and the campfire converted it to
+cooked fish during the same session.
+
+## Oxide hosted giant
+
+- The island giant uses the existing owned Hawaiian donor from
+  `suprasurfer/meshy/Hawaiian Shirt Man Rig.glb`. Source SHA-256
+  `d093dea7cf3aadd8879dec322d7689f099a63b11c877fb87d94409198f46c082`.
+  Oxide mounts this actor by its encounter archetype.
+- The character renderer retargets the mounted fist strike, front hit reaction,
+  and rightward fall onto the Hawaiian, Andreas, Casual and Athletic rigs.
+  The existing locomotion remains the base pose. The host supplies strike,
+  hit and fall phase to the giant and shared action cues to the travelers.
+  The mounted rig regression checks authored motion and stable ground contact.
+  [Character rig and retargeting](../../../crates/foreplay-player/src/oxide_mst_view/character.rs)
+
+## Oxide cavern and crafting camp environment revision (2026-12-18)
+
+- Starter Cavern uses a revised procedural Surface Nets shell and fractured
+  wedge kit. Its slate and dry scree maps are generated by Rust using the
+  existing seeded surface functions. The island collision still uses the
+  mounted scene. The standalone rock verifier passed the six landmark
+  clearance probes, the finite mesh and material-section checks, and the
+  texture-channel checks. The mesh probe counted 75,652 visual triangles
+  and zero collision triangles in the replacement shell.
+- Timber Camp reuses the engine's botanical generator and deterministic biome
+  scatter. The revision adds differentiated pine crowns, original irregular
+  bark relief, shoreline shelf shapes, matte mineral sand and groundcover
+  masks from the existing tree, farm and workshop placements. The
+  `oxide_mst_headless_metal_renders_cave_menu_and_island` gate passed and
+  captured the integrated result at the original camera poses.
+- Four view-only shorebirds reuse the Fernbank two-joint flap timing and
+  have original faceted bodies and individually shaped flight feathers. A
+  standalone verifier observed 912 finite staged vertices, deterministic
+  output at a fixed time, wing and flight motion between samples, and
+  zero staged vertices at Giant's Clearing.
+  [Shorebird mesh and animation](../../../crates/foreplay-player/src/oxide_mst_view/ambient_wildlife.rs)
+- The [environment art brief](oxide-mst-environment-art.md) contains the
+  scene scale, shot list, render verification and the Fernbank wildlife audit.
+
+## Oxide Hunting Blade
+
+- Original Oxide-authored geometry and materials stage a beveled steel blade,
+  brass guard and wrapped grip at the posed right hand of each traveler. The
+  held model has no extracted asset dependency. The authoritative entitlement
+  uses the pinned Oxide catalog row `Basic_Iron_Dagger`. The two-client
+  Metal capture verified the held model during Forester's strike, and the
+  host-restart test verified the blade is retained.
+  [Held blade mesh](../../../crates/foreplay-player/src/oxide_mst_view/blade_art.rs)
+  [Two-client showcase](oxide-mst-coverage.md#two-client-showcase)
+
+## Oxide rock and water refinement
+
+- The second cave pass uses a denser procedural slate shell and an original
+  matte stone material for imported tunnel sections whose packed masks
+  appeared as emissive color. The geometry probe counted 97,156 render
+  triangles and verified the six existing clearance landmarks.
+- Shoreline relief, sandstone textures, and pine crown shading are generated
+  in Rust. The Neptune pass uses analytic ripples and depth-based optics on
+  the island basin. The [environment review criteria](oxide-mst-environment-art.md)
+  record the intended crystal, skylight, and terrain improvements.
+
+## Oxide cavern gravel and quartz
+
+- One original render-only dressing mesh adds 3,199 embedded pebbles and 51
+  faceted quartz crystals to the Starter Cavern. The drifts follow the
+  generated shell's local floor height and leave the mounted collision and
+  interaction locations intact. Quartz uses three authored cyan accent lights
+  in the island's art map.
+- Rust generates 512² scree albedo, height-derived normals, and cavity and
+  roughness channels. Gravel and quartz use original seeded material maps.
+  The standalone generator gate passed 13 checks, measured 90,490 additional
+  render triangles in two material sections, and verified zero collision
+  triangles, finite normalized normals, and geometry close to the floor.
+  [Cavern detailing](../../../crates/foreplay-player/src/oxide_mst_view/rock_detail.rs)
+
+## Oxide cavern and woodland surface pass
+
+- Original slate now uses continuous plate transitions across the cavern vault
+  and 512² maps with metre-scaled relief normals, fracture occlusion, and dry
+  and damp roughness variation. Warped angular scree mixes soil, chips, and
+  irregular pebble forms. The scoped cave gate passed 13 checks. It measured
+  93,776 shell triangles and 92,618 dressing triangles for 3,275 embedded
+  pebbles and 51 quartz crystals. All six gallery landmarks cleared and the
+  generated meshes carried zero collision triangles.
+  [Slate shell](../../../crates/foreplay-player/src/oxide_mst_view/rock.rs)
+  [Gravel and quartz](../../../crates/foreplay-player/src/oxide_mst_view/rock_detail.rs)
+- The original woodland uses the existing botanical trunk-flare generator
+  with 512² seeded bark color and normal maps. A new generated litter material
+  shades terrain-aligned leaf shapes that gather under the trees and thin
+  along the cabin trail. Two scoped forest checks passed. On the mounted
+  Timber Camp heightfield, the litter used 7,536 upward-facing triangles for
+  1,256 leaf shapes in one additional material section, with sampled vertices
+  within 5.2 cm of the terrain.
+  [Woodland](../../../crates/foreplay-player/src/oxide_mst_view/woodland.rs)
+  [Cabin groundcover](../../../crates/foreplay-player/src/oxide_mst_view/groundcover.rs)
+
+## Oxide waterfall and inlet surface pass
+
+- Four rocks at the waterfall use original procedural sandstone surfaces
+  fitted to the placed footprints. Each visual mesh uses its instance scale
+  for surface density. The 512² color, relief normal, and roughness maps are
+  generated in Rust. The installed collision and placements still govern
+  traversal.
+  [Shoreline surfaces](../../../crates/foreplay-player/src/oxide_mst_view/shoreline.rs)
+- The eight authored chute profiles use Neptune's released renderer. Crest,
+  fall and impact positions follow the island bed and plunge apron. Neptune
+  integrates depth-aware mist from bounded original impact emitters.
+  [Waterfall profiles](../../../crates/foreplay-player/src/oxide_mst_view/waterfall.rs)
+- Two ambient shoals assemble from original fish silhouettes and tail motion.
+  The same Neptune bathymetry sample used for swimming and fishing limits
+  the shoals to submerged space.
+  [Ambient wildlife](../../../crates/foreplay-player/src/oxide_mst_view/ambient_wildlife.rs)
+
+## Oxide Threadline and Flora trial
+
+- Timber Camp uses Threadline's CC0 forest-ground and mud-and-leaf scans at
+  world scale. A slope and trail-distance blend separates the worn tread
+  from the leaf-covered shoulders. The mounted heightfield supplies both
+  the terrain mesh and ground contact.
+- Trail shoulders carry seven small render-only stones from Threadline's
+  `WeatheredRock` generator at `4ec4a74`. Its mineral and deposition
+  weights drive the two-scale rock scan and moss, with the scan also used
+  on Timber Camp's large outcrops. The brown falls rocks retain their
+  existing meshes and materials.
+- Oxide uses Flora's growth recipes, seeded branches and ranked leaf
+  placements from `1532db3`. The placed forest fits the installed tree
+  footprint and uses the shared scanned bark and Oxide's cutout materials.
+  Oxide draws these meshes through its existing renderer. Flora's native
+  culling, impostors, and seasonal renderer can be evaluated independently.
+  [Tree adapter](../../../crates/foreplay-player/src/oxide_mst_view/woodland.rs) ·
+  [Threadline surfaces](../../../crates/foreplay-player/src/oxide_mst_view/threadline_art.rs) ·
+  [Scan provenance](../../../templates/coastal-materials/attribution.json)
+- The final Metal capture used the same player station, heading and FOV for
+  each first- and third-person pair. All 35 Oxide tests and the three Flora
+  growth and shader tests passed.
+
+## Oxide Matsynth surfaces
+
+- The initial Threadline trial used Matsynth's fitted `forest_floor`, `bark`,
+  `rock_face`, and `mud_leaves` presets from `c94dc05`. Each map set
+  bakes at 1024² with seed 7 and is cached for the player process. Oxide
+  uses the generated albedo, OpenGL normals, and roughness through its
+  existing surface projections and Timber Camp blend.
+- Poly Haven CC0 scans supply the A/B fitting references. The cascade
+  rocks use the approved brown procedural sandstone treatment.
+  [Matsynth adapter](../../../crates/foreplay-player/src/oxide_mst_view/threadline_art.rs) ·
+  [Reference provenance](../../../templates/coastal-materials/attribution.json)
+- The Matsynth determinism and tiling test and the Oxide Metal scene test
+  passed. Native Timber Camp captures compare the scan and Matsynth builds
+  at the same first- and third-person camera stations.
+- The local rock preview uses fewer, shorter and shallower joints to
+  open up the Timber Camp rock faces. The lit material and matched
+  first-person renders show the reduced crack density. Matsynth's
+  deterministic tiling test and the Oxide Metal scene test passed.
+  [Fracture feedback on Foreplay issue #6](https://github.com/xirtus/Foreplay/issues/6#issuecomment-7853623154)
+- Oxide and the verifier now share the standalone Matsynth pin
+  `c78940f` for the V-shaped joint trial. The older full-fracture and
+  sparse previews are available as 1K albedo, OpenGL normal, roughness,
+  and height maps under `port_mounts/oxide-matsynth/`. Each bake has
+  its seed and SHA-256 manifest.
+- Set `OXIDE_ROCK_MATERIAL_DIR` to `port_mounts/oxide-matsynth/rock-face-fractured`
+  or `port_mounts/oxide-matsynth/rock-face-sparse` to select a saved bake.
+  Use `templates/coastal-materials` for the Poly Haven scan shown on the
+  left of the original review. This option applies to the Timber Camp
+  rock material. [Matsynth PR 1](https://github.com/xirtus/Matsynth/pull/1)
+- The native Oxide Metal scene gate passed with the PR pin and with both
+  the archived full-fracture override and the Poly Haven JPG override.
+  The first- and third-person A/B captures use one build with only the rock
+  maps changed. The scan still shows broader mineral patches and fewer
+  closed fracture loops on the Timber Camp outcrop.

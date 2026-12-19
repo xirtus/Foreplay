@@ -35,9 +35,14 @@ use foreplay_polyamour::{
     apply_mesh_delta, compile_polyamour_game_bundle, evaluate_modifier_stack, LiveLinkError,
     PolyLinkMessage, PolyMesh, PolyamourLiveLinkServer,
 };
+use foreplay_render::unified_pipeline::{
+    UnifiedDrawExtras, UnifiedPipelineConfig, UnifiedRayConfig, UnifiedRenderFrameInput,
+    UnifiedRenderFrameOutput,
+};
 use foreplay_render::{
-    HardwareDrawItem3D, HardwareFrameOutput, HardwareLight3D, HardwareLightType,
-    PerspectiveCamera3D, RenderHardwareError, WgpuRenderDevice,
+    ClusteredLight3D, HardwareDrawItem3D, HardwareFrameOutput, HardwareLight3D,
+    HardwareLightType, HardwareVertex3D, PerspectiveCamera3D, RenderHardwareError,
+    WgpuRenderDevice,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
@@ -91,6 +96,7 @@ pub struct PlayerRuntime {
     pub gamepad_bridge: GilrsGamepadBridge,
     pub gdext_host: GdExtensionHost,
     pub live_polyamour_meshes: BTreeMap<NodeId, LivePolyamourNodeState>,
+    pub ray_config: UnifiedRayConfig,
 
     node_scripts: BTreeMap<u64, NodeScriptBinding>,
     feel_knobs: BTreeMap<String, f64>,
@@ -117,6 +123,7 @@ impl std::fmt::Debug for PlayerRuntime {
             .field("debug_server_active", &self.debug_server.is_some())
             .field("polyamour_server_active", &self.polyamour_server.is_some())
             .field("live_polyamour_meshes_count", &self.live_polyamour_meshes.len())
+            .field("ray_config", &self.ray_config)
             .finish()
     }
 }
@@ -254,6 +261,7 @@ impl PlayerRuntime {
             active_breakpoints: BTreeSet::new(),
             debug_server: None,
             live_polyamour_meshes: BTreeMap::new(),
+            ray_config: UnifiedRayConfig::default(),
             polyamour_server: None,
             tick_count: 0,
             paused: false,
@@ -648,6 +656,166 @@ impl PlayerRuntime {
         )
     }
 
+    /// Updates the active Rays House configuration used by [`Self::render_offscreen_unified_hdr`].
+    pub fn set_ray_config(&mut self, cfg: UnifiedRayConfig) {
+        self.ray_config = cfg;
+    }
+
+    /// Returns the active Rays House configuration.
+    #[must_use]
+    pub const fn ray_config(&self) -> &UnifiedRayConfig {
+        &self.ray_config
+    }
+
+    /// Renders the loaded scene offscreen through `WgpuRenderDevice::render_scene_unified_hdr`,
+    /// returning pre-tonemap linear HDR (`hdr_rgba32f`), tonemapped `rgba8`, depth, and Rays House telemetry.
+    pub fn render_offscreen_unified_hdr(
+        &mut self,
+        width: u32,
+        height: u32,
+    ) -> Result<UnifiedRenderFrameOutput, RenderHardwareError> {
+        let w = width.max(1);
+        let h = height.max(1);
+        let aspect = (w as f32) / (h as f32);
+
+        let mut cam = PerspectiveCamera3D::new(Vec3::new(0.0, 5.0, 10.0), 60.0, aspect);
+        cam.look_at(Vec3::ZERO, Vec3::Y);
+
+        for node in self.scene_tree.active_scene.nodes.values() {
+            if node.class_name == "Camera3D" {
+                let eye = extract_vec3_prop(node, "position").unwrap_or(cam.position);
+                let target = extract_vec3_prop(node, "target").unwrap_or(Vec3::ZERO);
+                let fov = extract_f32_prop(node, "fov").unwrap_or(60.0).clamp(15.0, 120.0);
+                cam = PerspectiveCamera3D::new(eye, fov, aspect);
+                cam.look_at(target, Vec3::Y);
+                break;
+            }
+        }
+
+        let mut draw_items = Vec::new();
+        let mut draw_extras = Vec::new();
+        let mut lights = Vec::new();
+
+        for node in self.scene_tree.active_scene.nodes.values() {
+            match node.class_name.as_str() {
+                "Camera3D" => continue,
+                "DirectionalLight3D" => {
+                    let dir = extract_vec3_prop(node, "direction")
+                        .unwrap_or_else(|| Vec3::new(-0.5, -1.0, -0.5));
+                    let col = extract_rgb_prop(node, "light_color").unwrap_or([1.0, 0.95, 0.9]);
+                    let energy = extract_f32_prop(node, "light_energy").unwrap_or(2.0);
+                    let shadow = extract_bool_prop(node, "shadow_enabled").unwrap_or(true);
+                    lights.push(ClusteredLight3D::directional(dir.to_array(), col, energy, shadow));
+                    continue;
+                }
+                "OmniLight3D" => {
+                    let pos = extract_vec3_prop(node, "position").unwrap_or(Vec3::new(0.0, 3.0, 0.0));
+                    let col = extract_rgb_prop(node, "light_color").unwrap_or([1.0, 0.95, 0.9]);
+                    let energy = extract_f32_prop(node, "light_energy").unwrap_or(4.0);
+                    let range = extract_f32_prop(node, "omni_range").unwrap_or(16.0);
+                    let shadow = extract_bool_prop(node, "shadow_enabled").unwrap_or(true);
+                    lights.push(ClusteredLight3D::point(pos.to_array(), col, energy, range, shadow));
+                    continue;
+                }
+                "SpotLight3D" => {
+                    let pos = extract_vec3_prop(node, "position").unwrap_or(Vec3::new(0.0, 4.0, 0.0));
+                    let dir = extract_vec3_prop(node, "direction").unwrap_or(Vec3::NEG_Y);
+                    let col = extract_rgb_prop(node, "light_color").unwrap_or([1.0, 0.95, 0.9]);
+                    let energy = extract_f32_prop(node, "light_energy").unwrap_or(6.0);
+                    let range = extract_f32_prop(node, "spot_range").unwrap_or(20.0);
+                    let outer = extract_f32_prop(node, "spot_angle")
+                        .unwrap_or(35.0)
+                        .to_radians();
+                    let shadow = extract_bool_prop(node, "shadow_enabled").unwrap_or(true);
+                    lights.push(ClusteredLight3D::spot(
+                        pos.to_array(),
+                        dir.to_array(),
+                        col,
+                        energy,
+                        range,
+                        outer * 0.65,
+                        outer,
+                        shadow,
+                    ));
+                    continue;
+                }
+                _ => {}
+            }
+
+            let pos = extract_vec3_prop(node, "position").unwrap_or(Vec3::ZERO);
+            let scale = extract_vec3_prop(node, "scale")
+                .or_else(|| extract_vec3_prop(node, "size"))
+                .unwrap_or(Vec3::ONE);
+            let color = extract_color_prop(node).unwrap_or([0.8, 0.2, 0.2, 1.0]);
+            let roughness = extract_f32_prop(node, "roughness").unwrap_or(0.4).clamp(0.02, 1.0);
+            let metallic = extract_f32_prop(node, "metallic").unwrap_or(0.0).clamp(0.0, 1.0);
+            let emission = extract_rgb_prop(node, "emission").unwrap_or([0.0, 0.0, 0.0]);
+            let cast_shadows = extract_bool_prop(node, "cast_shadows").unwrap_or(true);
+
+            let model = if node.class_name == "StaticBody3D" {
+                let Some(shape) = StaticBox::from_node(node) else { continue };
+                shape.model()
+            } else {
+                Mat4::from_translation(pos) * Mat4::from_scale(scale)
+            };
+
+            let mut item = if let Some((vertices, indices)) = extract_mesh_triangles(node, color) {
+                HardwareDrawItem3D {
+                    vertices,
+                    indices,
+                    model_matrix: Mat4::from_translation(pos) * Mat4::from_scale(scale),
+                    albedo_color: color,
+                    roughness,
+                    metallic,
+                    emission,
+                    skin_palette_index: None,
+                    cast_shadows,
+                }
+            } else {
+                let mut cube = HardwareDrawItem3D::new_cube(1.0, model, color, roughness, metallic);
+                cube.emission = emission;
+                cube.cast_shadows = cast_shadows;
+                cube
+            };
+            if emission.iter().any(|&v| v > 0.0) {
+                item.emission = emission;
+            }
+            draw_items.push(item);
+            draw_extras.push(UnifiedDrawExtras::default());
+        }
+
+        if draw_items.is_empty() {
+            draw_items.push(HardwareDrawItem3D::new_cube(
+                1.5,
+                Mat4::IDENTITY,
+                [0.2, 0.7, 0.9, 1.0],
+                0.3,
+                0.1,
+            ));
+            draw_extras.push(UnifiedDrawExtras::default());
+        }
+
+        if lights.is_empty() {
+            lights.push(ClusteredLight3D::directional(
+                [-0.5, -1.0, -0.5],
+                [1.0, 0.95, 0.9],
+                2.0,
+                true,
+            ));
+        }
+
+        let mut input = UnifiedRenderFrameInput::new(w, h, cam);
+        input.draw_items = draw_items;
+        input.draw_item_extras = draw_extras;
+        input.lights = lights;
+        input.config = UnifiedPipelineConfig::default();
+        input.config.rays = self.ray_config.clone();
+        input.config.frame_index = self.tick_count as u32;
+        input.config.time_seconds = (self.tick_count as f32) / 60.0;
+
+        self.render_device.render_scene_unified_hdr(&input)
+    }
+
     /// Returns a structured snapshot of the scene tree for the PIE inspector.
     pub fn scene_tree_snapshot(&self) -> (String, usize, Vec<DebugNodeSummary>) {
         let scene_name = self.scene_tree.active_scene.name.clone();
@@ -973,6 +1141,77 @@ fn extract_color_prop(node: &IrNode) -> Option<[f32; 4]> {
     }
 }
 
+fn extract_rgb_prop(node: &IrNode, prop: &str) -> Option<[f32; 3]> {
+    match node.properties.get(prop) {
+        Some(IrValue::Color([r, g, b, _])) => Some([*r, *g, *b]),
+        Some(IrValue::Vec3([r, g, b])) => Some([*r, *g, *b]),
+        _ => None,
+    }
+}
+
+fn extract_f32_prop(node: &IrNode, prop: &str) -> Option<f32> {
+    match node.properties.get(prop) {
+        Some(IrValue::F64(v)) => Some(*v as f32),
+        Some(IrValue::I64(v)) => Some(*v as f32),
+        _ => None,
+    }
+}
+
+fn extract_bool_prop(node: &IrNode, prop: &str) -> Option<bool> {
+    match node.properties.get(prop) {
+        Some(IrValue::Bool(v)) => Some(*v),
+        _ => None,
+    }
+}
+
+fn extract_mesh_triangles(
+    node: &IrNode,
+    color: [f32; 4],
+) -> Option<(Vec<HardwareVertex3D>, Vec<u32>)> {
+    let IrValue::Array(vals) = node.properties.get("mesh_positions")? else {
+        return None;
+    };
+    let coords: Vec<f32> = vals
+        .iter()
+        .filter_map(|v| match v {
+            IrValue::F64(x) => Some(*x as f32),
+            IrValue::I64(x) => Some(*x as f32),
+            _ => None,
+        })
+        .collect();
+    let tri_count = coords.len() / 9;
+    if tri_count == 0 {
+        return None;
+    }
+    let mut vertices = Vec::with_capacity(tri_count * 3);
+    let mut indices = Vec::with_capacity(tri_count * 3);
+    for t in 0..tri_count {
+        let base = t * 9;
+        let p0 = Vec3::new(coords[base], coords[base + 1], coords[base + 2]);
+        let p1 = Vec3::new(coords[base + 3], coords[base + 4], coords[base + 5]);
+        let p2 = Vec3::new(coords[base + 6], coords[base + 7], coords[base + 8]);
+        let n = (p1 - p0).cross(p2 - p0).normalize_or_zero();
+        let n_arr = if n.length_squared() > 1e-6 {
+            n.to_array()
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+        let v_start = vertices.len() as u32;
+        for p in [p0, p1, p2] {
+            vertices.push(HardwareVertex3D {
+                position: p.to_array(),
+                normal: n_arr,
+                uv: [0.0, 0.0],
+                color,
+                joints: [0; 4],
+                weights: [1.0, 0.0, 0.0, 0.0],
+            });
+        }
+        indices.extend_from_slice(&[v_start, v_start + 1, v_start + 2]);
+    }
+    Some((vertices, indices))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1154,5 +1393,88 @@ mod tests {
         runtime.poll_debug_ipc_timeout(std::time::Duration::from_millis(500));
         let reply = client.read_event().expect("read reply");
         assert!(matches!(reply, DebugEvent::Ack { .. }));
+    }
+
+    #[test]
+    fn offscreen_unified_hdr_with_rays_house_backends() {
+        use foreplay_render::rays_house::RayBackendKind;
+
+        let mut scene = IrScene::new("UnifiedHdrScene");
+        let floor_id = NodeId {
+            generation: NonZeroU32::new(1).unwrap(),
+            index: 0,
+        };
+        let mut floor = create_ir_node(floor_id, "Floor", "MeshInstance3D");
+        floor.properties.insert("position".into(), IrValue::Vec3([0.0, -0.5, 0.0]));
+        floor.properties.insert("scale".into(), IrValue::Vec3([10.0, 1.0, 10.0]));
+        floor.properties.insert("albedo_color".into(), IrValue::Color([0.8, 0.8, 0.8, 1.0]));
+        floor.properties.insert("cast_shadows".into(), IrValue::Bool(false));
+        scene.nodes.insert(floor_id, floor);
+
+        let cube_id = NodeId {
+            generation: NonZeroU32::new(1).unwrap(),
+            index: 1,
+        };
+        let mut cube = create_ir_node(cube_id, "BlockerCube", "MeshInstance3D");
+        cube.properties.insert("position".into(), IrValue::Vec3([0.0, 1.2, 0.0]));
+        cube.properties.insert("albedo_color".into(), IrValue::Color([0.9, 0.25, 0.2, 1.0]));
+        scene.nodes.insert(cube_id, cube);
+
+        let sun_id = NodeId {
+            generation: NonZeroU32::new(1).unwrap(),
+            index: 2,
+        };
+        let mut sun = create_ir_node(sun_id, "Sun", "DirectionalLight3D");
+        sun.properties.insert("direction".into(), IrValue::Vec3([-0.3, -1.0, -0.2]));
+        sun.properties.insert("light_energy".into(), IrValue::F64(4.0));
+        scene.nodes.insert(sun_id, sun);
+
+        let cam_id = NodeId {
+            generation: NonZeroU32::new(1).unwrap(),
+            index: 3,
+        };
+        let mut cam = create_ir_node(cam_id, "Camera", "Camera3D");
+        cam.properties.insert("position".into(), IrValue::Vec3([0.0, 3.0, 6.0]));
+        cam.properties.insert("target".into(), IrValue::Vec3([0.0, 0.5, 0.0]));
+        scene.nodes.insert(cam_id, cam);
+
+        let mut runtime = PlayerRuntime::new(scene);
+        assert!(!runtime.ray_config().any_enabled());
+
+        // Legacy RGBA path remains backward compatible
+        let legacy = runtime.render_rgba(64, 64).expect("legacy render_rgba");
+        assert_eq!(legacy.rgba8.len(), 64 * 64 * 4);
+
+        for backend in [
+            RayBackendKind::ComputeCwbvh8,
+            RayBackendKind::WgpuRayQuery,
+            RayBackendKind::ComputeCwbvh8,
+        ] {
+            runtime.set_ray_config(UnifiedRayConfig {
+                enable_rt_shadows: true,
+                enable_restir_di: true,
+                enable_rt_gi_bounce: true,
+                enable_foreplay_denoiser: true,
+                enable_foreplay_sr: false,
+                backend,
+                trace_resolution_scale: 0.5,
+                enable_haar_nrc: false,
+                enable_restir_pg: false,
+                enable_dgf_clusters: false,
+            });
+            let out = runtime
+                .render_offscreen_unified_hdr(64, 64)
+                .expect("unified HDR render succeeds");
+            assert_eq!(out.width, 64);
+            assert_eq!(out.height, 64);
+            assert_eq!(out.rgba8.len(), 64 * 64 * 4);
+            assert_eq!(out.hdr_rgba32f.len(), 64 * 64 * 4);
+            assert!(out.hdr_rgba32f.iter().all(|v| v.is_finite()));
+            if runtime.render_device.is_hardware_accelerated() {
+                assert!(out.used_hardware_gpu);
+                assert!(out.rt_backend_used.is_some());
+                assert!(out.rt_vram_bytes > 0);
+            }
+        }
     }
 }

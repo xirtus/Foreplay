@@ -33,7 +33,7 @@ mod support;
 mod treasure;
 #[path = "hyper_wardrobe.rs"]
 mod wardrobe;
-pub(crate) use residents::Residents;
+pub(crate) use residents::{DemoDeerBehavior, DemoDeerPose, Residents};
 use wardrobe::Wardrobe;
 
 const MAX: usize = 256;
@@ -1209,9 +1209,14 @@ impl<R> HyperActor<R> {
             bind_group_layouts: &[Some(&globals), Some(&paint)],
             immediate_size: 0,
         });
+        let shadow_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(&globals)],
+            immediate_size: 0,
+        });
         let build = |shadow: bool| {
             device.create_render_pipeline(&RenderPipelineDescriptor{
-            label:Some("Mounted skinned actor"),layout:Some(&layout),
+            label:Some("Mounted skinned actor"),layout:Some(if shadow { &shadow_layout } else { &layout }),
             vertex:VertexState{module:&shader,entry_point:Some("skin"),compilation_options:Default::default(),buffers:&[Some(VertexBufferLayout{
                 array_stride:80,step_mode:VertexStepMode::Vertex,attributes:&vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Uint32x4,4=>Uint32x4,5=>Uint32x4]})]},
             fragment:(!shadow).then_some(FragmentState{module:&shader,entry_point:Some("fs"),targets:&[Some(format.into())],compilation_options:PipelineCompilationOptions{constants:&[("srgb",if format.is_srgb(){1.}else{0.})],..Default::default()}}),
@@ -1256,9 +1261,15 @@ impl<R> HyperActor<R> {
         pass.set_bind_group(0, frame, &[]);
         pass.set_vertex_buffer(0, self.vertices.slice(..));
         pass.set_index_buffer(self.indices.slice(..), IndexFormat::Uint32);
-        for (id, range) in &self.parts[..count] {
-            pass.set_bind_group(1, self.surface.get(*id), &[]);
-            pass.draw_indexed(range.clone(), 0, 0..1);
+        if shadow {
+            for (_, range) in &self.parts[..count] {
+                pass.draw_indexed(range.clone(), 0, 0..1);
+            }
+        } else {
+            for (id, range) in &self.parts[..count] {
+                pass.set_bind_group(1, self.surface.get(*id), &[]);
+                pass.draw_indexed(range.clone(), 0, 0..1);
+            }
         }
     }
 }
@@ -1512,4 +1523,148 @@ fn mounted_directional_and_airborne_sequence() -> Result<(), String> {
         assert!(out.iter().all(|f| f.is_finite()));
     }
     Ok(())
+}
+
+#[test]
+fn caster_shadow_layout_validates_without_group1() {
+    let gpu = foreplay_render::WgpuRenderDevice::new_or_fallback();
+    let Some(device) = gpu.device() else {
+        return;
+    };
+    let Some(queue) = gpu.queue() else {
+        return;
+    };
+    let guard = device.push_error_scope(ErrorFilter::Validation);
+    let uniform = |binding| BindGroupLayoutEntry {
+        binding,
+        visibility: ShaderStages::VERTEX_FRAGMENT,
+        ty: BindingType::Buffer {
+            ty: BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    };
+    let globals = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+        label: None,
+        entries: &[uniform(0), uniform(1)],
+    });
+    let shadow_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+        label: None,
+        bind_group_layouts: &[Some(&globals)],
+        immediate_size: 0,
+    });
+    let shader = device.create_shader_module(ShaderModuleDescriptor {
+        label: None,
+        source: ShaderSource::Wgsl(SHADER.into()),
+    });
+    let caster = device.create_render_pipeline(&RenderPipelineDescriptor {
+        label: Some("Actor shadow layout test"),
+        layout: Some(&shadow_layout),
+        vertex: VertexState {
+            module: &shader,
+            entry_point: Some("skin"),
+            compilation_options: Default::default(),
+            buffers: &[Some(VertexBufferLayout {
+                array_stride: 80,
+                step_mode: VertexStepMode::Vertex,
+                attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Uint32x4,4=>Uint32x4,5=>Uint32x4],
+            })],
+        },
+        fragment: None,
+        primitive: PrimitiveState::default(),
+        depth_stencil: Some(DepthStencilState {
+            format: TextureFormat::Depth32Float,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: DepthBiasState {
+                constant: 1,
+                slope_scale: 1.35,
+                clamp: 0.,
+            },
+        }),
+        multisample: MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+    let camera = device.create_buffer_init(&util::BufferInitDescriptor {
+        label: None,
+        contents: &[0; 96],
+        usage: BufferUsages::UNIFORM,
+    });
+    let palette = device.create_buffer_init(&util::BufferInitDescriptor {
+        label: None,
+        contents: &[0; 64 * MAX],
+        usage: BufferUsages::UNIFORM,
+    });
+    let frame = device.create_bind_group(&BindGroupDescriptor {
+        label: None,
+        layout: &globals,
+        entries: &[
+            BindGroupEntry {
+                binding: 0,
+                resource: camera.as_entire_binding(),
+            },
+            BindGroupEntry {
+                binding: 1,
+                resource: palette.as_entire_binding(),
+            },
+        ],
+    });
+    let vertices = device.create_buffer_init(&util::BufferInitDescriptor {
+        label: None,
+        contents: &[0; 80 * 3],
+        usage: BufferUsages::VERTEX,
+    });
+    let indices = device.create_buffer_init(&util::BufferInitDescriptor {
+        label: None,
+        contents: bytemuck::cast_slice(&[0u32, 1, 2]),
+        usage: BufferUsages::INDEX,
+    });
+    let depth = device
+        .create_texture(&TextureDescriptor {
+            label: None,
+            size: Extent3d {
+                width: 16,
+                height: 16,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Depth32Float,
+            usage: TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        })
+        .create_view(&Default::default());
+    let mut enc = device.create_command_encoder(&Default::default());
+    {
+        let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+            color_attachments: &[],
+            depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                view: &depth,
+                depth_ops: Some(Operations {
+                    load: LoadOp::Clear(1.),
+                    store: StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        pass.set_pipeline(&caster);
+        pass.set_bind_group(0, &frame, &[]);
+        pass.set_vertex_buffer(0, vertices.slice(..));
+        pass.set_index_buffer(indices.slice(..), IndexFormat::Uint32);
+        pass.draw_indexed(0..3, 0, 0..1);
+    }
+    queue.submit([enc.finish()]);
+    let _ = device.poll(PollType::Wait {
+        submission_index: None,
+        timeout: Some(std::time::Duration::from_secs(5)),
+    });
+    assert!(
+        pollster::block_on(guard.pop()).is_none(),
+        "actor shadow caster without group 1 must pass wgpu validation cleanly"
+    );
 }

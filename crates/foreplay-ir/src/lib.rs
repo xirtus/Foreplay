@@ -5,6 +5,7 @@
 //! borrow-safe data model.
 
 pub mod catalog;
+pub mod curves_noise;
 pub mod fscn;
 pub mod project;
 
@@ -16,6 +17,13 @@ use std::num::NonZeroU32;
 
 pub use catalog::{
     builtin_node_catalog, get_node_class, is_subclass_of, NodeCategory, NodeClassSpec, SignalSpec,
+};
+pub use curves_noise::{
+    CellularDistanceFunction, CellularReturnType, Curve, Curve2D, Curve2DSample, Curve3D,
+    Curve3DSample, CurvePoint, CurvePoint2D, CurvePoint3D, DomainWarpFractalType, DomainWarpType,
+    FastNoiseLite, FractalType, Gradient1D, Gradient2D, Gradient2DFill, Gradient2DRepeat,
+    GradientColorSpace, GradientInterpolationMode, GradientStop, NoiseTextureGenerator, NoiseType,
+    PathFollow2D, PathFollow3D, PathFollow3DRotationMode, TangentMode,
 };
 pub use fscn::FscnParseError;
 pub use project::{InputBinding, InputMapIr, ProjectSettingsIr};

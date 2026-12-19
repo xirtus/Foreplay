@@ -7,11 +7,14 @@
 
 use bevy_math::Vec2;
 use foreplay_render::atmosphere::{AtmosphereState, WeatherPreset};
+use foreplay_render::fabric_optics::FabricWeavePreset;
 use foreplay_render::fluid_surface::{
     FluidSurfaceSample, LocalFluxBasin, OceanCascade6, RiverFlowSegment, SampleFluidSurface,
     UnifiedFluidWorld,
 };
 use foreplay_render::water::ShallowWaterGrid;
+
+use crate::fernbank_cloth_vellum::FernbankClothAndVellumFx;
 
 /// Canonical 6-preset Fernbank weather cycle mapped from Hyper's F4 weather index.
 pub const FERNBANK_WEATHER_CYCLE: [WeatherPreset; 6] = [
@@ -96,6 +99,9 @@ pub struct FernbankWorldFx {
     pub atmosphere: AtmosphereState,
     /// Unified 6-cascade ocean + village river + showcase FluxFluid pool world.
     pub fluid: UnifiedFluidWorld,
+    /// Convergence neural cloth, `6x6 -> 24x24` B-spline banner, zero-VRAM weave optics, and
+    /// two-way Vellum splash basin coupled to live wind and PBR wetness.
+    pub cloth_vellum: FernbankClothAndVellumFx,
     /// Snapshot of `atmosphere` captured when the active weather transition began.
     source_atmosphere: AtmosphereState,
     /// Duration of each weather preset cross-fade in seconds.
@@ -114,12 +120,15 @@ impl FernbankWorldFx {
     #[must_use]
     pub fn new(initial_preset: WeatherPreset) -> Self {
         let atmosphere = AtmosphereState::from_preset(initial_preset);
+        let mut cloth_vellum = FernbankClothAndVellumFx::new(FabricWeavePreset::LinenCrossHatch);
+        cloth_vellum.sync_wetness(atmosphere.surface_pbr.wetness);
         let mut fx = Self {
             current_preset: initial_preset,
             target_preset: initial_preset,
             blend_t: 1.0,
             atmosphere,
             fluid: build_fernbank_fluid_world(),
+            cloth_vellum,
             source_atmosphere: atmosphere,
             blend_duration_secs: DEFAULT_WEATHER_BLEND_SECS,
         };
@@ -188,6 +197,10 @@ impl FernbankWorldFx {
         for basin in &mut self.fluid.flux_basins {
             basin.grid.step(dt);
         }
+
+        let wind = self.atmosphere.clouds.wind_velocity_mps;
+        let wetness = self.pbr_wetness();
+        self.cloth_vellum.step_120hz(dt, wind, wetness);
     }
 
     /// Evaluate linear RGB `(horizon_rgb, zenith_rgb)` derived from the live Hillaire spherical
@@ -451,5 +464,63 @@ mod tests {
         let run_a = run_scenario();
         let run_b = run_scenario();
         assert_eq!(run_a, run_b);
+    }
+
+    #[test]
+    fn rainstorm_darkens_cloth_vellum_albedo_deterministically() {
+        fn run_weather_cloth_trace() -> ([f32; 3], [f32; 3], [f32; 3], f32, f32) {
+            let mut fx = FernbankWorldFx::new(WeatherPreset::GoldenHour);
+            for _ in 0..30 {
+                fx.step_120hz(DT_120HZ);
+            }
+            let golden_albedo = fx.cloth_vellum.effective_diffuse_albedo();
+            let golden_scale = fx.cloth_vellum.snapshot().wet_albedo_scale;
+
+            let mut clear_fx = FernbankWorldFx::new(WeatherPreset::Clear);
+            for _ in 0..30 {
+                clear_fx.step_120hz(DT_120HZ);
+            }
+            let clear_albedo = clear_fx.cloth_vellum.effective_diffuse_albedo();
+
+            fx.set_weather_preset(WeatherPreset::RainStorm);
+            for _ in 0..540 {
+                fx.step_120hz(DT_120HZ);
+            }
+            let storm_snap = fx.cloth_vellum.snapshot();
+            assert!(storm_snap.finite);
+            assert_eq!(storm_snap.external_weave_texture_bytes, 0);
+
+            (
+                golden_albedo,
+                clear_albedo,
+                storm_snap.effective_diffuse_albedo,
+                golden_scale,
+                storm_snap.wet_albedo_scale,
+            )
+        }
+
+        let run_a = run_weather_cloth_trace();
+        let run_b = run_weather_cloth_trace();
+        assert_eq!(run_a, run_b);
+
+        let (golden_albedo, clear_albedo, storm_albedo, golden_scale, storm_scale) = run_a;
+        for ch in 0..3 {
+            assert!(
+                storm_albedo[ch] < golden_albedo[ch],
+                "RainStorm channel {ch} should be darker than GoldenHour: {} vs {}",
+                storm_albedo[ch],
+                golden_albedo[ch]
+            );
+            assert!(
+                storm_albedo[ch] < clear_albedo[ch],
+                "RainStorm channel {ch} should be darker than Clear: {} vs {}",
+                storm_albedo[ch],
+                clear_albedo[ch]
+            );
+        }
+        assert!(
+            storm_scale < golden_scale,
+            "RainStorm wet_albedo_scale ({storm_scale}) should be strictly lower than GoldenHour ({golden_scale})"
+        );
     }
 }

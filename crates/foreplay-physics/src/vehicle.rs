@@ -2493,6 +2493,613 @@ impl TwoWheelDirtbikeRig {
     }
 }
 
+
+// ============================================================================
+// 2. ChaosModularVehicle Aerofoils, Thrusters & Differential Drivetrain
+// ============================================================================
+
+/// Classification of an aerodynamic control/downforce surface (`Chaos::EAerofoil`).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub enum AerofoilKind {
+    /// Fixed wing or rear downforce spoiler.
+    FixedSpoiler,
+    /// Roll-controlling main wing (aileron response).
+    Wing,
+    /// Pitch-controlling horizontal stabilizer.
+    Elevator,
+    /// Yaw-controlling vertical fin.
+    Rudder,
+}
+
+/// Aerodynamic lifting/spoiler surface attached at a local chassis lever arm.
+///
+/// Mirrors UE 5.9 `Chaos::FAerofoilSettings` / `FAerofoilSimModule`.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct AerofoilSurface {
+    /// Aerofoil surface role.
+    pub kind: AerofoilKind,
+    /// Local attachment offset from vehicle center of mass (m).
+    pub local_offset: Vec3,
+    /// Local normal/lift axis (e.g. `Vec3::Y` for wing/spoiler, `Vec3::X` or `Vec3::Z` for rudder).
+    pub force_axis: Vec3,
+    /// Planform surface area ($m^2$).
+    pub area_m2: f32,
+    /// Aerofoil camber bias (degrees).
+    pub camber_deg: f32,
+    /// Static pitch mounting angle (degrees; negative for downforce spoilers).
+    pub pitch_offset_deg: f32,
+    /// Maximum active control surface deflection (degrees).
+    pub max_control_angle_deg: f32,
+    /// Stall angle of attack $\alpha_{\text{stall}}$ (degrees, typically ~`16.0`).
+    pub stall_angle_deg: f32,
+    /// Scalar multiplier on computed lift coefficient $C_L$.
+    pub lift_multiplier: f32,
+    /// Scalar multiplier on computed drag coefficient $C_D$.
+    pub drag_multiplier: f32,
+    /// Medium density ($kg/m^3$, sea-level air = `1.225`).
+    pub air_density: f32,
+}
+
+impl AerofoilSurface {
+    /// Construct a high-downforce rear spoiler surface at `local_offset` with negative pitch angle.
+    #[must_use]
+    pub fn spoiler(local_offset: Vec3, area_m2: f32, negative_pitch_deg: f32) -> Self {
+        Self {
+            kind: AerofoilKind::FixedSpoiler,
+            local_offset,
+            force_axis: Vec3::Y,
+            area_m2: area_m2.max(0.01),
+            camber_deg: 0.0,
+            pitch_offset_deg: -negative_pitch_deg.abs(),
+            max_control_angle_deg: 10.0,
+            stall_angle_deg: 18.0,
+            lift_multiplier: 1.0,
+            drag_multiplier: 1.0,
+            air_density: 1.225,
+        }
+    }
+
+    /// Construct an aerodynamic wing/elevator/rudder surface.
+    #[must_use]
+    pub fn wing(kind: AerofoilKind, local_offset: Vec3, force_axis: Vec3, area_m2: f32) -> Self {
+        Self {
+            kind,
+            local_offset,
+            force_axis: force_axis.normalize_or(Vec3::Y),
+            area_m2: area_m2.max(0.01),
+            camber_deg: 2.5,
+            pitch_offset_deg: 0.0,
+            max_control_angle_deg: 15.0,
+            stall_angle_deg: 16.0,
+            lift_multiplier: 1.0,
+            drag_multiplier: 1.0,
+            air_density: 1.225,
+        }
+    }
+
+    /// Evaluate UE 5.9 `FAerofoilSimModule::CalcLiftCoefficient` with smooth post-stall dropoff.
+    #[must_use]
+    pub fn lift_coefficient(&self, angle_of_attack_deg: f32, control_angle_deg: f32) -> f32 {
+        let stall = self.stall_angle_deg.max(1.0);
+        let total = angle_of_attack_deg + self.pitch_offset_deg + self.camber_deg + control_angle_deg;
+        if total.abs() > stall * 2.0 {
+            return 0.0;
+        }
+        let peak = 2.0_f32;
+        ((total * std::f32::consts::FRAC_PI_2) / stall).sin() * peak * self.lift_multiplier
+    }
+
+    /// Evaluate UE 5.9 `FAerofoilSimModule::CalcDragCoefficient` (parasitic + induced drag).
+    #[must_use]
+    pub fn drag_coefficient(&self, angle_of_attack_deg: f32, control_angle_deg: f32) -> f32 {
+        let mut aoa = angle_of_attack_deg + self.pitch_offset_deg;
+        if aoa > 90.0 {
+            aoa = 180.0 - aoa;
+        } else if aoa < -90.0 {
+            aoa = -180.0 - aoa;
+        }
+        let stall = self.stall_angle_deg.max(1.0);
+        let total_ctrl = self.camber_deg + control_angle_deg;
+        let ratio = (aoa + total_ctrl) / (stall + total_ctrl.abs());
+        (0.05 + ratio * ratio) * self.drag_multiplier
+    }
+}
+
+/// Result of evaluating an [`AerofoilSurface`] in world space.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct AerofoilWrench {
+    /// Net world-space aerodynamic force (N).
+    pub force_world: Vec3,
+    /// Net world-space torque about vehicle COM (N·m).
+    pub torque_world: Vec3,
+    /// Computed angle of attack $\alpha$ (degrees).
+    pub angle_of_attack_deg: f32,
+    /// Lift coefficient $C_L(\alpha)$.
+    pub lift_coefficient: f32,
+    /// Drag coefficient $C_D(\alpha)$.
+    pub drag_coefficient: f32,
+    /// Dynamic air pressure $q = \frac{1}{2}\rho v^2$ (Pa).
+    pub dynamic_pressure_pa: f32,
+}
+
+/// Evaluate world-space aerodynamic force and lever-arm torque for an [`AerofoilSurface`].
+///
+/// Mirrors UE 5.9 `FAerofoilSimModule::GetForce` + `UChaosVehicleSimulation::ApplyAerofoilForces`.
+#[must_use]
+pub fn compute_aerofoil_wrench(
+    surface: &AerofoilSurface,
+    body_orientation: Quat,
+    body_velocity: Vec3,
+    angular_velocity: Vec3,
+    control_input: f32,
+) -> AerofoilWrench {
+    let world_offset = body_orientation * surface.local_offset;
+    let point_vel_world = body_velocity + angular_velocity.cross(world_offset);
+    let local_vel = body_orientation.inverse() * point_vel_world;
+    let speed_sq = local_vel.length_squared();
+
+    if speed_sq <= 1e-6 {
+        return AerofoilWrench {
+            force_world: Vec3::ZERO,
+            torque_world: Vec3::ZERO,
+            angle_of_attack_deg: 0.0,
+            lift_coefficient: 0.0,
+            drag_coefficient: 0.0,
+            dynamic_pressure_pa: 0.0,
+        };
+    }
+
+    let airflow_normal = -local_vel / speed_sq.sqrt();
+    let force_axis = surface.force_axis.normalize_or(Vec3::Y);
+    let dot_up = force_axis.dot(airflow_normal).clamp(-1.0, 1.0);
+    let aoa_deg = dot_up.asin().to_degrees();
+    let ctrl_deg = control_input.clamp(-1.0, 1.0) * surface.max_control_angle_deg;
+
+    let q = 0.5 * surface.air_density.max(0.0) * speed_sq;
+    let cl = surface.lift_coefficient(aoa_deg, ctrl_deg);
+    let cd = surface.drag_coefficient(aoa_deg, ctrl_deg);
+
+    let common = surface.area_m2.max(0.0) * q;
+    let local_force = force_axis * (common * cl) + airflow_normal * (common * cd);
+    let force_world = body_orientation * local_force;
+    let torque_world = world_offset.cross(force_world);
+
+    AerofoilWrench {
+        force_world,
+        torque_world,
+        angle_of_attack_deg: aoa_deg,
+        lift_coefficient: cl,
+        drag_coefficient: cd,
+        dynamic_pressure_pa: q,
+    }
+}
+
+/// Vectorable rocket/jet/VTOL thruster module (`Chaos::FThrusterSimModule`).
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct ModularThruster {
+    /// Local attachment point relative to COM (m).
+    pub local_offset: Vec3,
+    /// Nominal thrust direction in vehicle local space.
+    pub force_axis: Vec3,
+    /// Gimbal pivot axis in vehicle local space.
+    pub steering_axis: Vec3,
+    /// Maximum continuous thrust force (N).
+    pub max_thrust_force: f32,
+    /// Maximum gimbal deflection angle (degrees).
+    pub max_steering_angle_deg: f32,
+    /// Extra multiplier added when boost is active (`1.0 + boost * boost_multiplier`).
+    pub boost_multiplier: f32,
+    /// Soft speed taper cap (m/s); `0.0` disables speed limiting.
+    pub max_speed: f32,
+    /// Whether vectoring/gimbal steering is enabled.
+    pub steering_enabled: bool,
+}
+
+impl ModularThruster {
+    /// Evaluate world-space `(force, torque)` produced by this thruster.
+    #[must_use]
+    pub fn evaluate_wrench(
+        &self,
+        body_orientation: Quat,
+        body_velocity: Vec3,
+        throttle: f32,
+        boost: f32,
+        steering_input: f32,
+    ) -> (Vec3, Vec3) {
+        let throttle = throttle.clamp(-1.0, 1.0);
+        let boost = boost.clamp(0.0, 1.0);
+        let steer_rad = if self.steering_enabled {
+            (steering_input.clamp(-1.0, 1.0) * self.max_steering_angle_deg).to_radians()
+        } else {
+            0.0
+        };
+        let gimbal = Quat::from_axis_angle(self.steering_axis.normalize_or(Vec3::Y), steer_rad);
+        let dir_local = gimbal * self.force_axis.normalize_or(Vec3::X);
+
+        let speed_scale = if self.max_speed > 1e-3 {
+            let speed = body_velocity.length();
+            (1.0 - (speed / self.max_speed).clamp(0.0, 1.0)).max(0.0)
+        } else {
+            1.0
+        };
+
+        let mag = self.max_thrust_force * throttle * (1.0 + boost * self.boost_multiplier) * speed_scale;
+        let force_world = body_orientation * (dir_local * mag);
+        let torque_world = (body_orientation * self.local_offset).cross(force_world);
+        (force_world, torque_world)
+    }
+}
+
+/// Differential torque-routing behavior across an axle (`#043`).
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub enum DifferentialSplitMode {
+    /// Standard open differential: always divides axle torque 50/50 regardless of wheel slip.
+    Open,
+    /// Solid locked spool: transfers torque strictly proportional to wheel traction capacity.
+    LockedSpool,
+    /// Helical/Torsen limited-slip differential routing up to `bias_ratio`:1 toward high-traction wheel.
+    LimitedSlipTorsen { bias_ratio: f32 },
+}
+
+impl DifferentialSplitMode {
+    /// Split `axle_torque` into `(left_torque, right_torque)` conserving `left + right == axle_torque`.
+    #[must_use]
+    pub fn split_axle_torque(
+        &self,
+        axle_torque: f32,
+        left_traction: f32,
+        right_traction: f32,
+    ) -> (f32, f32) {
+        let tl = left_traction.max(0.0);
+        let tr = right_traction.max(0.0);
+        match *self {
+            Self::Open => (0.5 * axle_torque, 0.5 * axle_torque),
+            Self::LockedSpool => {
+                let sum = tl + tr;
+                if sum <= 1e-6 {
+                    (0.5 * axle_torque, 0.5 * axle_torque)
+                } else {
+                    (axle_torque * (tl / sum), axle_torque * (tr / sum))
+                }
+            }
+            Self::LimitedSlipTorsen { bias_ratio } => {
+                let bias = bias_ratio.max(1.0);
+                if (tl - tr).abs() <= 1e-6 || (tl + tr) <= 1e-6 {
+                    return (0.5 * axle_torque, 0.5 * axle_torque);
+                }
+                if tl > tr {
+                    let ratio = (tl / tr.max(1e-4)).min(bias);
+                    let f_l = ratio / (1.0 + ratio);
+                    (axle_torque * f_l, axle_torque * (1.0 - f_l))
+                } else {
+                    let ratio = (tr / tl.max(1e-4)).min(bias);
+                    let f_r = ratio / (1.0 + ratio);
+                    (axle_torque * (1.0 - f_r), axle_torque * f_r)
+                }
+            }
+        }
+    }
+}
+
+/// Normalized engine torque-vs-RPM curve point (`FVehicleEngineConfig::TorqueCurve`).
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct TorqueCurvePoint {
+    pub rpm: f32,
+    pub normalized_torque: f32,
+}
+
+/// Piecewise-linear engine torque curve and transmission ratios.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct TorqueCurveDrivetrain {
+    pub curve: Vec<TorqueCurvePoint>,
+    pub max_torque_nm: f32,
+    pub idle_rpm: f32,
+    pub max_rpm: f32,
+    pub gear_ratios: Vec<f32>,
+    pub final_drive_ratio: f32,
+    /// `0.0` = FWD, `0.5` = 50/50 AWD, `1.0` = RWD.
+    pub front_rear_split: f32,
+    pub front_diff: DifferentialSplitMode,
+    pub rear_diff: DifferentialSplitMode,
+}
+
+impl Default for TorqueCurveDrivetrain {
+    fn default() -> Self {
+        Self {
+            curve: vec![
+                TorqueCurvePoint { rpm: 1000.0, normalized_torque: 0.65 },
+                TorqueCurvePoint { rpm: 3500.0, normalized_torque: 0.95 },
+                TorqueCurvePoint { rpm: 5500.0, normalized_torque: 1.0 },
+                TorqueCurvePoint { rpm: 7000.0, normalized_torque: 0.72 },
+            ],
+            max_torque_nm: 450.0,
+            idle_rpm: 1000.0,
+            max_rpm: 7000.0,
+            gear_ratios: vec![3.2, 2.1, 1.45, 1.08, 0.85],
+            final_drive_ratio: 3.7,
+            front_rear_split: 0.6,
+            front_diff: DifferentialSplitMode::Open,
+            rear_diff: DifferentialSplitMode::LimitedSlipTorsen { bias_ratio: 3.5 },
+        }
+    }
+}
+
+impl TorqueCurveDrivetrain {
+    /// Sample engine torque (N·m) at `rpm` and `throttle` $\in [0, 1]$.
+    #[must_use]
+    pub fn sample_engine_torque(&self, rpm: f32, throttle: f32) -> f32 {
+        let throttle = throttle.clamp(0.0, 1.0);
+        if self.curve.is_empty() || throttle <= 0.0 {
+            return 0.0;
+        }
+        let clamped_rpm = rpm.clamp(self.idle_rpm, self.max_rpm);
+        let norm = if clamped_rpm <= self.curve[0].rpm {
+            self.curve[0].normalized_torque
+        } else if clamped_rpm >= self.curve[self.curve.len() - 1].rpm {
+            self.curve[self.curve.len() - 1].normalized_torque
+        } else {
+            let mut val = self.curve[0].normalized_torque;
+            for win in self.curve.windows(2) {
+                let a = win[0];
+                let b = win[1];
+                if clamped_rpm >= a.rpm && clamped_rpm <= b.rpm {
+                    let span = (b.rpm - a.rpm).max(1e-3);
+                    let t = (clamped_rpm - a.rpm) / span;
+                    val = a.normalized_torque + t * (b.normalized_torque - a.normalized_torque);
+                    break;
+                }
+            }
+            val
+        };
+        throttle * self.max_torque_nm * norm.clamp(0.0, 2.0)
+    }
+
+    /// Distribute engine torque through gearbox, center split, and front/rear differentials
+    /// to `[front_left, front_right, rear_left, rear_right]`.
+    #[must_use]
+    pub fn distribute_wheel_torques(
+        &self,
+        gear_index_1based: usize,
+        engine_rpm: f32,
+        throttle: f32,
+        tractions: [f32; 4],
+    ) -> [f32; 4] {
+        let ratio = if gear_index_1based == 0 {
+            0.0
+        } else {
+            self.gear_ratios
+                .get(gear_index_1based - 1)
+                .copied()
+                .unwrap_or(1.0)
+                * self.final_drive_ratio
+        };
+        let total_drive = self.sample_engine_torque(engine_rpm, throttle) * ratio;
+        let rear_frac = self.front_rear_split.clamp(0.0, 1.0);
+        let front_frac = 1.0 - rear_frac;
+        let (fl, fr) = self
+            .front_diff
+            .split_axle_torque(total_drive * front_frac, tractions[0], tractions[1]);
+        let (rl, rr) = self
+            .rear_diff
+            .split_axle_torque(total_drive * rear_frac, tractions[2], tractions[3]);
+        [fl, fr, rl, rr]
+    }
+}
+
+/// Airborne arcade torque & target-up attitude stabilization (`Chaos::FTorqueControlConfig` +
+/// `FTargetRotationControlConfig`).
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct ArcadeTorqueControl {
+    pub enabled: bool,
+    pub roll_torque_scaling: f32,
+    pub pitch_torque_scaling: f32,
+    pub yaw_torque_scaling: f32,
+    pub rotation_damping: f32,
+    pub auto_level_stiffness: f32,
+    pub auto_level_damping: f32,
+    pub max_auto_level_torque: f32,
+}
+
+impl Default for ArcadeTorqueControl {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            roll_torque_scaling: 2500.0,
+            pitch_torque_scaling: 2500.0,
+            yaw_torque_scaling: 1800.0,
+            rotation_damping: 350.0,
+            auto_level_stiffness: 1800.0,
+            auto_level_damping: 300.0,
+            max_auto_level_torque: 4500.0,
+        }
+    }
+}
+
+impl ArcadeTorqueControl {
+    /// Compute world-space stabilization + pilot roll/pitch/yaw torque (N·m).
+    #[must_use]
+    pub fn compute_torque(
+        &self,
+        orientation: Quat,
+        angular_velocity: Vec3,
+        roll_input: f32,
+        pitch_input: f32,
+        yaw_input: f32,
+    ) -> Vec3 {
+        if !self.enabled {
+            return Vec3::ZERO;
+        }
+        // Foreplay vehicle local basis: +X = right, +Y = up, -Z = forward (consistent with Quat identity)
+        let local_right = orientation * Vec3::X;
+        let local_up = orientation * Vec3::Y;
+        let local_forward = orientation * Vec3::NEG_Z;
+
+        let mut torque = local_forward * (roll_input.clamp(-1.0, 1.0) * self.roll_torque_scaling)
+            + local_right * (pitch_input.clamp(-1.0, 1.0) * self.pitch_torque_scaling)
+            + local_up * (yaw_input.clamp(-1.0, 1.0) * self.yaw_torque_scaling)
+            - angular_velocity * self.rotation_damping;
+
+        if self.auto_level_stiffness > 0.0 {
+            let align = Quat::from_rotation_arc(local_up.normalize_or(Vec3::Y), Vec3::Y);
+            let (axis, angle) = align.to_axis_angle();
+            if angle.is_finite() && angle > 1e-5 {
+                let rate = angular_velocity.dot(axis);
+                let mag = (angle * self.auto_level_stiffness - rate * self.auto_level_damping)
+                    .clamp(-self.max_auto_level_torque, self.max_auto_level_torque);
+                torque += axis * mag;
+            }
+        }
+        torque
+    }
+}
+
+/// Control inputs to [`ModularVehicleDynamics::step`].
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub struct ModularVehicleInput {
+    pub throttle: f32,
+    pub boost: f32,
+    pub steering: f32,
+    pub roll: f32,
+    pub pitch: f32,
+    pub yaw: f32,
+    pub gear_1based: usize,
+    pub engine_rpm: f32,
+    pub airborne: bool,
+    pub wheel_tractions: [f32; 4],
+}
+
+/// Telemetry returned from [`ModularVehicleDynamics::step`].
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub struct ModularVehicleStepOutput {
+    pub net_aero_force: Vec3,
+    pub net_aero_torque: Vec3,
+    pub net_thruster_force: Vec3,
+    pub net_thruster_torque: Vec3,
+    pub arcade_torque: Vec3,
+    pub wheel_torques: [f32; 4],
+}
+
+/// Composable modular vehicle physics body (`ChaosModularVehicle` + `ChaosVehiclesPlugin`).
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct ModularVehicleDynamics {
+    pub mass_kg: f32,
+    pub inertia_diag: Vec3,
+    pub position: Vec3,
+    pub orientation: Quat,
+    pub linear_velocity: Vec3,
+    pub angular_velocity: Vec3,
+    pub gravity: Vec3,
+    pub aerofoils: Vec<AerofoilSurface>,
+    pub thrusters: Vec<ModularThruster>,
+    pub drivetrain: TorqueCurveDrivetrain,
+    pub arcade_control: ArcadeTorqueControl,
+}
+
+impl ModularVehicleDynamics {
+    /// Construct a default modular vehicle chassis at `position`.
+    #[must_use]
+    pub fn new(mass_kg: f32, inertia_diag: Vec3, position: Vec3) -> Self {
+        Self {
+            mass_kg: mass_kg.max(1.0),
+            inertia_diag: inertia_diag.max(Vec3::splat(10.0)),
+            position,
+            orientation: Quat::IDENTITY,
+            linear_velocity: Vec3::ZERO,
+            angular_velocity: Vec3::ZERO,
+            gravity: Vec3::new(0.0, -9.81, 0.0),
+            aerofoils: Vec::new(),
+            thrusters: Vec::new(),
+            drivetrain: TorqueCurveDrivetrain::default(),
+            arcade_control: ArcadeTorqueControl::default(),
+        }
+    }
+
+    /// Step aerodynamic surfaces, gimbaled thrusters, drivetrain torque splits, and airborne
+    /// stabilization forward by `dt_seconds`.
+    pub fn step(&mut self, dt_seconds: f32, input: &ModularVehicleInput) -> ModularVehicleStepOutput {
+        if dt_seconds <= 0.0 || !dt_seconds.is_finite() {
+            return ModularVehicleStepOutput::default();
+        }
+
+        let mut net_aero_force = Vec3::ZERO;
+        let mut net_aero_torque = Vec3::ZERO;
+        for foil in &self.aerofoils {
+            let ctrl = match foil.kind {
+                AerofoilKind::FixedSpoiler => 0.0,
+                AerofoilKind::Wing => input.roll,
+                AerofoilKind::Elevator => input.pitch,
+                AerofoilKind::Rudder => input.yaw,
+            };
+            let wrench = compute_aerofoil_wrench(
+                foil,
+                self.orientation,
+                self.linear_velocity,
+                self.angular_velocity,
+                ctrl,
+            );
+            net_aero_force += wrench.force_world;
+            net_aero_torque += wrench.torque_world;
+        }
+
+        let mut net_thruster_force = Vec3::ZERO;
+        let mut net_thruster_torque = Vec3::ZERO;
+        for thruster in &self.thrusters {
+            let (f, t) = thruster.evaluate_wrench(
+                self.orientation,
+                self.linear_velocity,
+                input.throttle,
+                input.boost,
+                input.steering,
+            );
+            net_thruster_force += f;
+            net_thruster_torque += t;
+        }
+
+        let arcade_torque = if input.airborne {
+            self.arcade_control.compute_torque(
+                self.orientation,
+                self.angular_velocity,
+                input.roll,
+                input.pitch,
+                input.yaw,
+            )
+        } else {
+            Vec3::ZERO
+        };
+
+        let wheel_torques = self.drivetrain.distribute_wheel_torques(
+            input.gear_1based,
+            input.engine_rpm,
+            input.throttle,
+            input.wheel_tractions,
+        );
+
+        let total_force = self.gravity * self.mass_kg + net_aero_force + net_thruster_force;
+        let total_torque = net_aero_torque + net_thruster_torque + arcade_torque;
+
+        self.linear_velocity += (total_force / self.mass_kg) * dt_seconds;
+        self.position += self.linear_velocity * dt_seconds;
+
+        let local_torque = self.orientation.inverse() * total_torque;
+        let local_alpha = local_torque / self.inertia_diag;
+        self.angular_velocity += (self.orientation * local_alpha) * dt_seconds;
+        let omega_len = self.angular_velocity.length();
+        if omega_len > 1e-6 {
+            let dq = Quat::from_axis_angle(self.angular_velocity / omega_len, omega_len * dt_seconds);
+            self.orientation = (dq * self.orientation).normalize();
+        }
+
+        ModularVehicleStepOutput {
+            net_aero_force,
+            net_aero_torque,
+            net_thruster_force,
+            net_thruster_torque,
+            arcade_torque,
+            wheel_torques,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2979,5 +3586,104 @@ mod tests {
             bike.step(dt, DirtbikeInput { throttle: 0.9, steer: -0.5, ..Default::default() }, &world);
         }
         assert_eq!(bike.state_hash(), h1);
+    }
+
+    #[test]
+    fn aerofoil_negative_pitch_spoiler_downforce_scales_with_v_squared() {
+        let spoiler = AerofoilSurface::spoiler(Vec3::new(0.0, 0.8, 2.0), 1.5, 12.0);
+        let v_slow = Vec3::new(0.0, 0.0, -20.0); // Moving forward (-Z) at 20 m/s
+        let v_fast = Vec3::new(0.0, 0.0, -40.0); // Double speed -> 4x downforce
+
+        let w_slow = compute_aerofoil_wrench(&spoiler, Quat::IDENTITY, v_slow, Vec3::ZERO, 0.0);
+        let w_fast = compute_aerofoil_wrench(&spoiler, Quat::IDENTITY, v_fast, Vec3::ZERO, 0.0);
+
+        assert!(w_slow.force_world.y < -100.0, "spoiler must generate downward -Y force");
+        assert!(w_fast.force_world.y < w_slow.force_world.y * 3.9);
+        let ratio = w_fast.force_world.y / w_slow.force_world.y;
+        assert!((ratio - 4.0).abs() < 1e-3, "downforce must scale as v^2, ratio={ratio}");
+        // Rear spoiler at +Z pushing down (-Y) induces positive X pitch-up torque on front nose.
+        assert!(w_fast.torque_world.x.abs() > 1.0);
+    }
+
+    #[test]
+    fn aerofoil_wing_stalls_gracefully_above_stall_angle() {
+        let wing = AerofoilSurface::wing(AerofoilKind::Wing, Vec3::ZERO, Vec3::Y, 10.0);
+        let cl_pre_stall = wing.lift_coefficient(15.5, 0.0);
+        let cl_peak_stall = wing.lift_coefficient(16.0 - wing.camber_deg, 0.0);
+        let cl_post_stall = wing.lift_coefficient(28.0, 0.0);
+        let cl_deep_stall = wing.lift_coefficient(40.0, 0.0);
+        let cd_pre = wing.drag_coefficient(10.0, 0.0);
+        let cd_post = wing.drag_coefficient(28.0, 0.0);
+
+        assert!(cl_pre_stall > 0.5);
+        assert!(cl_post_stall < cl_peak_stall, "post-stall lift must drop off");
+        assert_eq!(cl_deep_stall, 0.0);
+        assert!(cd_post > cd_pre, "induced drag must increase at high AoA");
+    }
+
+    #[test]
+    fn differential_torsen_lsd_routes_torque_to_high_traction_wheel() {
+        let open = DifferentialSplitMode::Open;
+        let locked = DifferentialSplitMode::LockedSpool;
+        let torsen = DifferentialSplitMode::LimitedSlipTorsen { bias_ratio: 4.0 };
+
+        let (ol, or) = open.split_axle_torque(1000.0, 1.0, 0.1);
+        assert!((ol - 500.0).abs() < 1e-4 && (or - 500.0).abs() < 1e-4);
+
+        let (tl, tr) = torsen.split_axle_torque(1000.0, 1.0, 0.1);
+        assert!(
+            (tl - 800.0).abs() < 1e-3 && (tr - 200.0).abs() < 1e-3,
+            "4:1 Torsen must route 80% torque to gripping wheel, got ({tl}, {tr})"
+        );
+        assert!(tl > ol && (tl + tr - 1000.0).abs() < 1e-4);
+
+        let (ll, lr) = locked.split_axle_torque(1000.0, 0.9, 0.1);
+        assert!((ll - 900.0).abs() < 1e-3 && (lr - 100.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn modular_vehicle_thruster_and_arcade_stabilization() {
+        let mut veh = ModularVehicleDynamics::new(1200.0, Vec3::splat(1500.0), Vec3::new(0.0, 10.0, 0.0));
+        veh.orientation = Quat::from_rotation_z(0.5); // Rolled 0.5 rad
+        veh.thrusters.push(ModularThruster {
+            local_offset: Vec3::new(0.0, 0.0, 1.5),
+            force_axis: Vec3::NEG_Z,
+            steering_axis: Vec3::Y,
+            max_thrust_force: 8000.0,
+            max_steering_angle_deg: 20.0,
+            boost_multiplier: 1.5,
+            max_speed: 120.0,
+            steering_enabled: true,
+        });
+        let input = ModularVehicleInput {
+            throttle: 1.0,
+            boost: 1.0,
+            steering: 0.5,
+            gear_1based: 1,
+            engine_rpm: 4500.0,
+            airborne: true,
+            wheel_tractions: [1.0, 1.0, 0.9, 0.2],
+            ..Default::default()
+        };
+        let out = veh.step(1.0 / 60.0, &input);
+        assert!(out.net_thruster_force.length() > 15_000.0);
+        assert!(out.arcade_torque.length() > 100.0, "auto-leveling must generate corrective torque");
+        assert!(out.wheel_torques[2] > out.wheel_torques[3], "rear Torsen routes more torque to wheel 2");
+        assert!(veh.linear_velocity.z < 0.0, "forward -Z thrust accelerates forward");
+    }
+
+
+    #[test]
+    fn vehicle_torque_curve_interpolates_smoothly() {
+        let drivetrain = TorqueCurveDrivetrain::default();
+        let t_idle = drivetrain.sample_engine_torque(1000.0, 1.0);
+        let t_mid = drivetrain.sample_engine_torque(2250.0, 1.0);
+        let t_peak = drivetrain.sample_engine_torque(5500.0, 1.0);
+        let t_half = drivetrain.sample_engine_torque(5500.0, 0.5);
+
+        assert!((t_idle - 450.0 * 0.65).abs() < 1e-3);
+        assert!((t_mid - 450.0 * 0.80).abs() < 1e-3);
+        assert!((t_peak - 450.0).abs() < 1e-3);
+        assert!((t_half - 225.0).abs() < 1e-3);
     }
 }

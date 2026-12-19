@@ -11,7 +11,10 @@
 //!
 //! Licensed under `GPL-3.0-only`.
 
+use crate::parse_attr_domain;
+use crate::rpc::RpcError;
 use bevy_math::Vec3;
+use foreplay_polyamour::geo_detail::{AttrDomain, GeoDetail, SpreadsheetSlice, SpreadsheetTable};
 use foreplay_polyamour::{
     AutoTagReport, ContactGraph, ContactLintConfig, EdgeSelector, FaceSelector, PartTransform,
     PolyMesh, PolySceneCow, PolyamourSemanticAttributes, SceneCowError, SceneDelta,
@@ -689,6 +692,35 @@ impl PolyMcpSession {
         })
     }
 
+    /// Converts a part inside [`PolySceneCow`] into a [`GeoDetail`] preserving semantic attributes.
+    pub fn part_to_geo_detail(&self, part_name: &str) -> Result<GeoDetail, PolyMcpError> {
+        let part = self
+            .scene
+            .get_part(part_name)
+            .ok_or_else(|| SceneCowError::PartNotFound(part_name.to_string()))?;
+        let sem = self.semantics.get(part_name).unwrap_or(&part.semantics);
+        let mut geo = GeoDetail::from_polymesh_with_semantics(&part.mesh, sem);
+        let scale = Vec3::from_array(part.transform.scale);
+        let trans = Vec3::from_array(part.transform.translation);
+        if (scale - Vec3::ONE).length_squared() > 1e-12 || trans.length_squared() > 1e-12 {
+            for i in 0..geo.point_count {
+                let p = geo.point_position(i);
+                geo.set_point_position(i, p * scale + trans);
+            }
+        }
+        Ok(geo)
+    }
+
+    /// Inspects a part inside [`PolySceneCow`] as a [`SpreadsheetTable`] via [`GeoDetail::inspect_spreadsheet`].
+    pub fn inspect_spreadsheet(
+        &self,
+        part_name: &str,
+        slice: &SpreadsheetSlice,
+    ) -> Result<SpreadsheetTable, PolyMcpError> {
+        let geo = self.part_to_geo_detail(part_name)?;
+        Ok(geo.inspect_spreadsheet(slice))
+    }
+
     /// JSON dispatcher for the 4 compact Polyamour MCP tools.
     pub fn dispatch_tool(&mut self, tool_name: &str, params: &Value) -> Result<Value, PolyMcpError> {
         match tool_name {
@@ -732,6 +764,287 @@ impl PolyMcpSession {
             other => Err(PolyMcpError::UnknownTool(other.to_string())),
         }
     }
+}
+
+/// Parses a [`SpreadsheetSlice`] from either native serde layout (`{ domain, row_range: { start, end }, ... }`)
+/// or ergonomic MCP arguments (`{ domain, row_start, row_end, columns, group_filters }`).
+pub fn parse_spreadsheet_slice_params(params: &Value) -> Result<SpreadsheetSlice, RpcError> {
+    if let Some(slice_val) = params.get("spreadsheet_slice")
+        && let Ok(slice) = serde_json::from_value::<SpreadsheetSlice>(slice_val.clone())
+    {
+        return Ok(slice);
+    }
+    if let Ok(slice) = serde_json::from_value::<SpreadsheetSlice>(params.clone()) {
+        return Ok(slice);
+    }
+
+    let domain = match params.get("domain").and_then(Value::as_str) {
+        Some(raw) => parse_attr_domain(raw).ok_or_else(|| {
+            RpcError::invalid_params(format!(
+                "invalid AttrDomain '{raw}'; expected Point, Vertex, Primitive, or Detail"
+            ))
+        })?,
+        None => AttrDomain::Point,
+    };
+
+    let (row_start, row_end) = if let Some(rr) = params.get("row_range") {
+        if let Some(arr) = rr.as_array() {
+            let s = arr.first().and_then(Value::as_u64).unwrap_or(0) as usize;
+            let e = arr
+                .get(1)
+                .and_then(Value::as_u64)
+                .unwrap_or((s + 64) as u64) as usize;
+            (s, e.max(s))
+        } else if let Some(obj) = rr.as_object() {
+            let s = obj.get("start").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let e = obj
+                .get("end")
+                .and_then(Value::as_u64)
+                .unwrap_or((s + 64) as u64) as usize;
+            (s, e.max(s))
+        } else {
+            return Err(RpcError::invalid_params(
+                "row_range must be [start, end] or { start, end }",
+            ));
+        }
+    } else {
+        let s = params.get("row_start").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let e = params
+            .get("row_end")
+            .and_then(Value::as_u64)
+            .unwrap_or((s + 64) as u64) as usize;
+        (s, e.max(s))
+    };
+
+    let columns: Vec<String> = params
+        .get("columns")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let group_filters: Vec<String> = params
+        .get("group_filters")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    Ok(SpreadsheetSlice {
+        domain,
+        row_range: row_start..row_end,
+        columns,
+        group_filters,
+    })
+}
+
+/// Dispatches a compact Polyamour MCP tool (`foreplay_eval`, `foreplay_inspect`, `foreplay_tx`, `foreplay_export`)
+/// and converts any [`PolyMcpError`] into an [`RpcError`].
+pub fn dispatch_poly_mcp_rpc(
+    session: &mut PolyMcpSession,
+    tool_name: &str,
+    params: &Value,
+) -> Result<Value, RpcError> {
+    let short = tool_name.strip_prefix("foreplay/").unwrap_or(tool_name);
+    session.dispatch_tool(short, params).map_err(|err| match err {
+        PolyMcpError::UnknownTool(_) => RpcError::method_not_found(tool_name),
+        PolyMcpError::InvalidParams(msg)
+        | PolyMcpError::InvalidOp(msg)
+        | PolyMcpError::PathTraversal(msg)
+        | PolyMcpError::SymlinkEscape(msg) => RpcError::invalid_params(msg),
+        PolyMcpError::Scene(e) => RpcError::invalid_params(e.to_string()),
+        PolyMcpError::Io(msg) | PolyMcpError::Serialization(msg) => RpcError::internal(msg),
+    })
+}
+
+/// Canonical JSON Schemas for the transactional MandalaEffect, CausalField, Offline Causal Compiler,
+/// Spreadsheet, and compact Polyamour MCP tools exposed via `tools/list`.
+#[must_use]
+pub fn mandala_mcp_tool_schemas() -> Vec<Value> {
+    vec![
+        json!({
+            "name": "foreplay/sop_graph_patch",
+            "description": "Create/insert/rewire/parameterize SopDag nodes, toggle Display/Template/Bypass, cook with 256-bit MerkleHash cache telemetry, and return SpreadsheetSlice + atomic inverse_undo_commands + blast radius.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["actions"],
+                "properties": {
+                    "target_scene_node": { "type": ["object", "integer", "null"] },
+                    "graph_name": { "type": "string" },
+                    "initial_dag": { "type": ["object", "null"] },
+                    "actions": { "type": "array" },
+                    "spreadsheet_slice": { "type": ["object", "null"] }
+                }
+            }
+        }),
+        json!({
+            "name": "foreplay/wrangle_compile_and_run",
+            "description": "Parse sandboxed WrangleVM source -> EGraph (M-003) simplify -> validate WGSL with naga -> execute over GeoDetail, returning WGSL preview, parameter diff, geometry diff, and SpreadsheetTable.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["source_code"],
+                "properties": {
+                    "target_scene_node": { "type": ["object", "integer", "null"] },
+                    "wrangle_name": { "type": "string" },
+                    "target_geo": { "type": ["string", "null"] },
+                    "domain": { "type": "string", "enum": ["Point", "Vertex", "Primitive", "Detail"] },
+                    "source_code": { "type": "string" },
+                    "params": { "type": "object" },
+                    "previous_params": { "type": "object" },
+                    "time": { "type": "number" },
+                    "seed": { "type": "integer" },
+                    "validate_wgsl_with_naga": { "type": "boolean" },
+                    "preview_geo": { "type": ["object", "null"] }
+                }
+            }
+        }),
+        json!({
+            "name": "foreplay/cop_graph_patch",
+            "description": "Mutate PolyCopGraph nodes and cables (WorleyCell, CurlWarp, SlopeBlur, StrataRamp, WgslCopNode with naga check) and return 256-bit MerkleHash cache metrics.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["actions"],
+                "properties": {
+                    "target_scene_node": { "type": ["object", "integer", "null"] },
+                    "graph_name": { "type": "string" },
+                    "width": { "type": "integer" },
+                    "height": { "type": "integer" },
+                    "initial_graph": { "type": ["object", "null"] },
+                    "target_output_node": { "type": ["object", "null"] },
+                    "actions": { "type": "array" }
+                }
+            }
+        }),
+        json!({
+            "name": "foreplay/fhda_instantiate",
+            "description": "Instantiate a .fhda digital asset with typed Proc3D slider parameter overrides and atomic undo.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target_scene_node": { "type": ["object", "integer", "null"] },
+                    "asset": { "type": "object" },
+                    "asset_json": { "type": "string" },
+                    "asset_name": { "type": "string" },
+                    "param_overrides": { "type": "object" },
+                    "world_position": { "type": "array" }
+                }
+            }
+        }),
+        json!({
+            "name": "foreplay/fhda_tune",
+            "description": "Tune typed Proc3D slider parameters on an instantiated .fhda node and re-cook deterministically.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["param_overrides"],
+                "properties": {
+                    "target_scene_node": { "type": ["object", "integer", "null"] },
+                    "asset_name": { "type": "string" },
+                    "asset": { "type": "object" },
+                    "param_overrides": { "type": "object" },
+                    "world_position": { "type": "array" }
+                }
+            }
+        }),
+        json!({
+            "name": "foreplay/fhda_invert_from_target",
+            "description": "Invert a captured scan via ScanToFhdaCompiler (ProcGen3D MCTS + autodiff Wrangle) and VompPhysGsEstimator to emit < 4 KiB .fhda + ResponseCard + aleatoric/epistemic uncertainty report, or run TopScheduler wedge inversion.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target_scene_node": { "type": ["object", "integer", "null"] },
+                    "name": { "type": "string" },
+                    "samples": { "type": "array" },
+                    "height_scan": { "type": "object" },
+                    "depth_scan": { "type": "object" },
+                    "beam_config": { "type": "object" },
+                    "vomp_config": { "type": "object" },
+                    "asset": { "type": "object" },
+                    "target_spec": { "type": "object" },
+                    "max_workers": { "type": "integer" }
+                }
+            }
+        }),
+        json!({
+            "name": "foreplay/phystalk_causal_intervention",
+            "description": "Execute bounded PhysTalkCommand interventions (InjectHeat, InjectMoisture, ApplyImpulse, PaintResponseCard, IgniteStimulus, CarveTrench) on WorldField plus LangSplat V2 open-vocab spatial query.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target_scene_node": { "type": ["object", "integer", "null"] },
+                    "label": { "type": "string" },
+                    "semantic_query": { "type": "object" },
+                    "commands": { "type": "array" },
+                    "step_after_apply_s": { "type": "number" },
+                    "sample_positions": { "type": "array" }
+                }
+            }
+        }),
+        json!({
+            "name": "foreplay/spreadsheet_slice",
+            "description": "Inspect live GeoDetail (Point, Vertex, Primitive, Detail) attribute tables cleanly.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": { "type": "string" },
+                    "node_id": { "type": ["object", "integer", "null"] },
+                    "domain": { "type": "string", "enum": ["Point", "Vertex", "Primitive", "Detail"] },
+                    "row_start": { "type": "integer" },
+                    "row_end": { "type": "integer" },
+                    "columns": { "type": "array" },
+                    "group_filters": { "type": "array" }
+                }
+            }
+        }),
+        json!({
+            "name": "foreplay_eval",
+            "description": "Execute declarative Polyamour modeling ops (box, cylinder, quarterpipe, rail, move, auto_tag) returning observe_delta() + craftsmanship lint.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["ops"],
+                "properties": { "ops": { "type": "array" } }
+            }
+        }),
+        json!({
+            "name": "foreplay_inspect",
+            "description": "Inspect PolySceneCow part bounds, selector counts, semantic tags, and ContactGraph craftsmanship lint.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "part": { "type": "string" } }
+            }
+        }),
+        json!({
+            "name": "foreplay_tx",
+            "description": "O(1) copy-on-write checkpoint, rollback, and undo over PolySceneCow.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["action"],
+                "properties": {
+                    "action": { "type": "string", "enum": ["checkpoint", "rollback", "undo"] },
+                    "tag": { "type": "string" }
+                }
+            }
+        }),
+        json!({
+            "name": "foreplay_export",
+            "description": "Root-confined JSON or OBJ export over PolySceneCow.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["path"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "format": { "type": "string", "enum": ["json", "obj"] }
+                }
+            }
+        }),
+    ]
 }
 
 fn validate_part_name(name: &str) -> Result<(), PolyMcpError> {
@@ -1130,6 +1443,42 @@ mod tests {
 
         let unknown = session.dispatch_tool("foreplay_nonexistent", &json!({}));
         assert!(matches!(unknown, Err(PolyMcpError::UnknownTool(_))));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn part_to_geo_detail_and_spreadsheet_inspection_preserves_semantics() {
+        let root = unique_temp_dir("geo_sheet");
+        let mut session = PolyMcpSession::new(&root);
+        session
+            .foreplay_eval(&[
+                PolyEvalOp::Box {
+                    name: "curb".into(),
+                    size: [2.0, 0.5, 1.0],
+                    position: [0.0, 0.25, 0.0],
+                },
+                PolyEvalOp::AutoTag {
+                    name: "curb".into(),
+                    grind_min_y: 0.4,
+                },
+            ])
+            .expect("eval");
+
+        let table = session
+            .inspect_spreadsheet(
+                "curb",
+                &SpreadsheetSlice {
+                    domain: AttrDomain::Point,
+                    row_range: 0..16,
+                    columns: Vec::new(),
+                    group_filters: Vec::new(),
+                },
+            )
+            .expect("spreadsheet");
+        assert_eq!(table.total_rows, 8);
+        assert!(table.column_names.iter().any(|c| c == "P"));
+        assert_eq!(mandala_mcp_tool_schemas().len(), 12);
 
         let _ = fs::remove_dir_all(&root);
     }

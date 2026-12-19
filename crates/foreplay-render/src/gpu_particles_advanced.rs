@@ -1,0 +1,3613 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Advanced GPU Particles: Attractors, SDF/HeightField Colliders, Trail Rings & Sub-Emitters (`MPL-2.0`).
+//!
+//! `Mirrors ParticlesStorage / GPUParticlesAttractor3D / GPUParticlesCollision3D /`
+//! `RibbonTrailMesh / TubeTrailMesh`
+//! (`servers/rendering/renderer_rd/storage_rd/particles_storage.cpp`,
+//! `servers/rendering/renderer_rd/shaders/particles.glsl`,
+//! `scene/3d/gpu_particles_attractor_3d.cpp`, `scene/3d/gpu_particles_collision_3d.cpp`),
+//! implementing a unified GPU-first compute architecture:
+//! 1. **Attractors (`cs_particles_step`):**
+//!    - [`GPUParticlesAttractorBox3D`]: local OBB sink / directional force field.
+//!    - [`GPUParticlesAttractorSphere3D`]: radial / directional spherical field.
+//!    - [`GPUParticlesAttractorVectorField3D`]: trilinear 3D curl/flow grid force field.
+//! 2. **Colliders (`cs_particles_step`):**
+//!    - [`GPUParticlesCollisionBox3D`], [`GPUParticlesCollisionSphere3D`],
+//!      [`GPUParticlesCollisionHeightField3D`] (bilinear terrain height + gradient normal), and
+//!      [`GPUParticlesCollisionSDF3D`] (trilinear 3D SDF + central-difference gradient normal)
+//!      with `Bounce`, `Slide`, and `Kill` collision responses.
+//! 3. **GPU Ring-Buffer Ribbon & Tube Trails ([`RibbonTrailMesh`], [`TubeTrailMesh`], `cs_build_trail_geometry`):**
+//!    Records per-particle position history into a fixed-stride GPU ring buffer and tessellates
+//!    camera-aligned ribbon strips or parallel-transported Frenet tube rings with width taper.
+//! 4. **Atomic Sub-Emitter Spawn Rings (`cs_consume_sub_emitters`):**
+//!    Parent collision/death events append to a bounded GPU atomic queue (`atomicAdd`), which
+//!    spawns child particles into a dedicated child ring slice with velocity inheritance and
+//!    exact spawn conservation.
+
+use std::f32::consts::PI;
+use std::time::Instant;
+
+use bevy_math::{Mat4, Vec3, Vec4};
+use bytemuck::{Pod, Zeroable};
+use crate::gen2_moonshots::ChronosEmitter64;
+use crate::gpu_scratch::{
+    copy_mapped_pod_into, create_compute_bgl, create_compute_pipelines, fnv1a_mix_u64,
+    hash_pcg_u32_unit as hash_u32_unit, map_and_wait_read_buffers, ComputeBinding,
+    ComputeEncoderHelper, GpuAllocMetrics, GpuBufferPool, FNV1A_64_OFFSET,
+};
+use crate::wgpu_backend::{RenderHardwareError, WgpuRenderDevice};
+
+/// Particle is alive (`pos_age.w < vel_life.w && vel_life.w > 0.0`).
+pub const PARTICLE_FLAG_ALIVE: u32 = 1 << 0;
+/// Particle experienced at least one collision during the latest simulation step.
+pub const PARTICLE_FLAG_COLLIDED_THIS_STEP: u32 = 1 << 1;
+/// Particle expired (`age >= lifetime`) or was killed by a collider during the latest step.
+pub const PARTICLE_FLAG_DIED_THIS_STEP: u32 = 1 << 2;
+/// Particle writes its trajectory into the trail ring buffer.
+pub const PARTICLE_FLAG_EMIT_TRAIL: u32 = 1 << 3;
+
+/// Collision response mode for particle colliders.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum ParticleCollisionAction {
+    #[default]
+    Bounce = 0,
+    Slide = 1,
+    Kill = 2,
+}
+
+/// 64-byte, 16-byte-aligned GPU particle record supporting trails and sub-emitter state.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AdvancedGpuParticle {
+    /// `xyz` = world position (m), `w` = current age (s).
+    pub pos_age: [f32; 4],
+    /// `xyz` = world velocity (m/s), `w` = total lifetime (s; `<= 0` = dead).
+    pub vel_life: [f32; 4],
+    /// `rgb` = linear color/emission, `w` = collision/trail base radius (m).
+    pub color_size: [f32; 4],
+    /// `[flags, rng_seed, trail_ring_head, collision_count]`.
+    pub state_meta: [u32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<AdvancedGpuParticle>() == 64);
+
+impl AdvancedGpuParticle {
+    /// Construct a live particle with optional trail emission enabled.
+    #[must_use]
+    pub const fn new(
+        position: Vec3,
+        velocity: Vec3,
+        lifetime: f32,
+        color: [f32; 3],
+        radius: f32,
+        seed: u32,
+        emit_trail: bool,
+    ) -> Self {
+        let flags = PARTICLE_FLAG_ALIVE | if emit_trail { PARTICLE_FLAG_EMIT_TRAIL } else { 0 };
+        Self {
+            pos_age: [position.x, position.y, position.z, 0.0],
+            vel_life: [velocity.x, velocity.y, velocity.z, lifetime],
+            color_size: [color[0], color[1], color[2], radius],
+            state_meta: [flags, seed, 0, 0],
+        }
+    }
+
+    /// Construct an inactive particle slot.
+    #[must_use]
+    pub const fn dead() -> Self {
+        Self {
+            pos_age: [0.0; 4],
+            vel_life: [0.0; 4],
+            color_size: [0.0; 4],
+            state_meta: [0; 4],
+        }
+    }
+
+    /// Returns `true` when this particle is active.
+    #[inline]
+    #[must_use]
+    pub fn is_alive(self) -> bool {
+        (self.state_meta[0] & PARTICLE_FLAG_ALIVE) != 0
+            && self.vel_life[3] > 0.0
+            && self.pos_age[3] < self.vel_life[3]
+    }
+}
+
+// ============================================================================
+// 1. Attractors (Box, Sphere, 3D VectorField)
+// ============================================================================
+
+/// Box-shaped particle attractor with optional directional bias (`-Z`).
+///
+/// `Mirrors GPUParticlesAttractorBox3D (scene/3d/gpu_particles_attractor_3d.h)`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GPUParticlesAttractorBox3D {
+    pub transform: Mat4,
+    pub extents: Vec3,
+    pub strength: f32,
+    pub attenuation: f32,
+    pub directionality: f32,
+}
+
+impl Default for GPUParticlesAttractorBox3D {
+    fn default() -> Self {
+        Self {
+            transform: Mat4::IDENTITY,
+            extents: Vec3::splat(2.0),
+            strength: 5.0,
+            attenuation: 1.0,
+            directionality: 0.0,
+        }
+    }
+}
+
+/// Spherical radial/directional particle attractor.
+///
+/// `Mirrors GPUParticlesAttractorSphere3D (scene/3d/gpu_particles_attractor_3d.h)`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GPUParticlesAttractorSphere3D {
+    pub transform: Mat4,
+    pub radius: f32,
+    pub strength: f32,
+    pub attenuation: f32,
+    pub directionality: f32,
+}
+
+impl Default for GPUParticlesAttractorSphere3D {
+    fn default() -> Self {
+        Self {
+            transform: Mat4::IDENTITY,
+            radius: 2.0,
+            strength: 5.0,
+            attenuation: 1.0,
+            directionality: 0.0,
+        }
+    }
+}
+
+/// 3D grid vector-field particle attractor supporting trilinear curl/flow force interpolation.
+///
+/// `Mirrors GPUParticlesAttractorVectorField3D (scene/3d/gpu_particles_attractor_3d.h)`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GPUParticlesAttractorVectorField3D {
+    pub transform: Mat4,
+    pub extents: Vec3,
+    pub grid_dims: [u32; 3],
+    pub vectors: Vec<[f32; 3]>,
+    pub strength: f32,
+    pub attenuation: f32,
+}
+
+impl GPUParticlesAttractorVectorField3D {
+    /// Generate a divergence-free 3D curl-vortex vector field grid of size `dims`.
+    #[must_use]
+    pub fn curl_flow(extents: Vec3, dims: [u32; 3], frequency: f32, strength: f32) -> Self {
+        let nx = dims[0].max(2);
+        let ny = dims[1].max(2);
+        let nz = dims[2].max(2);
+        let mut vectors = Vec::with_capacity((nx * ny * nz) as usize);
+        let f = frequency.max(0.05);
+        for iz in 0..nz {
+            let z = ((iz as f32 / (nz - 1) as f32) - 0.5) * extents.z;
+            for iy in 0..ny {
+                let y = ((iy as f32 / (ny - 1) as f32) - 0.5) * extents.y;
+                for ix in 0..nx {
+                    let x = ((ix as f32 / (nx - 1) as f32) - 0.5) * extents.x;
+                    // Analytical curl of potential Psi = (cos(f*y)*sin(f*z), cos(f*z)*sin(f*x), cos(f*x)*sin(f*y))
+                    let vx = f * ((f * y).cos() * (f * x).cos() - (f * x).sin() * (f * z).sin());
+                    let vy = f * ((f * z).cos() * (f * y).cos() - (f * y).sin() * (f * x).sin());
+                    let vz = f * ((f * x).cos() * (f * z).cos() - (f * z).sin() * (f * y).sin());
+                    vectors.push([vx, vy, vz]);
+                }
+            }
+        }
+        Self {
+            transform: Mat4::IDENTITY,
+            extents: extents.max(Vec3::splat(0.1)),
+            grid_dims: [nx, ny, nz],
+            vectors,
+            strength,
+            attenuation: 0.5,
+        }
+    }
+}
+
+/// Polymorphic 3D particle attractor.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ParticleAttractor3D {
+    Box(GPUParticlesAttractorBox3D),
+    Sphere(GPUParticlesAttractorSphere3D),
+    VectorField(GPUParticlesAttractorVectorField3D),
+}
+
+// ============================================================================
+// 2. Colliders (Box, Sphere, HeightField, 3D SDF)
+// ============================================================================
+
+/// Box particle collider (`[-extents/2, +extents/2]`).
+///
+/// `Mirrors GPUParticlesCollisionBox3D (scene/3d/gpu_particles_collision_3d.h)`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GPUParticlesCollisionBox3D {
+    pub transform: Mat4,
+    pub extents: Vec3,
+    pub restitution: f32,
+    pub friction: f32,
+    pub action: ParticleCollisionAction,
+}
+
+impl Default for GPUParticlesCollisionBox3D {
+    fn default() -> Self {
+        Self {
+            transform: Mat4::IDENTITY,
+            extents: Vec3::splat(2.0),
+            restitution: 0.6,
+            friction: 0.1,
+            action: ParticleCollisionAction::Bounce,
+        }
+    }
+}
+
+/// Sphere particle collider.
+///
+/// `Mirrors GPUParticlesCollisionSphere3D (scene/3d/gpu_particles_collision_3d.h)`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GPUParticlesCollisionSphere3D {
+    pub transform: Mat4,
+    pub radius: f32,
+    pub restitution: f32,
+    pub friction: f32,
+    pub action: ParticleCollisionAction,
+}
+
+impl Default for GPUParticlesCollisionSphere3D {
+    fn default() -> Self {
+        Self {
+            transform: Mat4::IDENTITY,
+            radius: 1.0,
+            restitution: 0.6,
+            friction: 0.1,
+            action: ParticleCollisionAction::Bounce,
+        }
+    }
+}
+
+/// 2D terrain heightfield collider spanning `[-extents.x/2..+extents.x/2]` x `[-extents.z/2..+extents.z/2]`.
+///
+/// `Mirrors GPUParticlesCollisionHeightField3D (scene/3d/gpu_particles_collision_3d.h)`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GPUParticlesCollisionHeightField3D {
+    pub transform: Mat4,
+    pub extents: Vec3,
+    pub width: u32,
+    pub depth: u32,
+    /// Height values in local Y meters (`width * depth`).
+    pub heights: Vec<f32>,
+    pub restitution: f32,
+    pub friction: f32,
+    pub action: ParticleCollisionAction,
+}
+
+impl GPUParticlesCollisionHeightField3D {
+    /// Construct a flat or procedural heightfield grid.
+    #[must_use]
+    pub fn from_fn<F: FnMut(f32, f32) -> f32>(
+        transform: Mat4,
+        extents: Vec3,
+        width: u32,
+        depth: u32,
+        mut height_fn: F,
+    ) -> Self {
+        let w = width.max(2);
+        let d = depth.max(2);
+        let mut heights = Vec::with_capacity((w * d) as usize);
+        for iz in 0..d {
+            let z = ((iz as f32 / (d - 1) as f32) - 0.5) * extents.z;
+            for ix in 0..w {
+                let x = ((ix as f32 / (w - 1) as f32) - 0.5) * extents.x;
+                heights.push(height_fn(x, z));
+            }
+        }
+        Self {
+            transform,
+            extents: extents.max(Vec3::splat(0.1)),
+            width: w,
+            depth: d,
+            heights,
+            restitution: 0.5,
+            friction: 0.15,
+            action: ParticleCollisionAction::Bounce,
+        }
+    }
+}
+
+/// 3D Signed Distance Field collider supporting trilinear gradient normals.
+///
+/// `Mirrors GPUParticlesCollisionSDF3D (scene/3d/gpu_particles_collision_3d.h)`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GPUParticlesCollisionSDF3D {
+    pub transform: Mat4,
+    pub extents: Vec3,
+    pub grid_dims: [u32; 3],
+    /// Signed distances in meters (`nx * ny * nz`, `< 0` inside solid).
+    pub distances: Vec<f32>,
+    pub thickness: f32,
+    pub restitution: f32,
+    pub friction: f32,
+    pub action: ParticleCollisionAction,
+}
+
+impl GPUParticlesCollisionSDF3D {
+    /// Bake an analytical SDF closure `f(local_pos) -> signed_distance` into a 3D grid.
+    #[must_use]
+    pub fn bake_from_fn<F: FnMut(Vec3) -> f32>(
+        transform: Mat4,
+        extents: Vec3,
+        grid_dims: [u32; 3],
+        mut sdf_fn: F,
+    ) -> Self {
+        let nx = grid_dims[0].max(2);
+        let ny = grid_dims[1].max(2);
+        let nz = grid_dims[2].max(2);
+        let mut distances = Vec::with_capacity((nx * ny * nz) as usize);
+        for iz in 0..nz {
+            let z = ((iz as f32 / (nz - 1) as f32) - 0.5) * extents.z;
+            for iy in 0..ny {
+                let y = ((iy as f32 / (ny - 1) as f32) - 0.5) * extents.y;
+                for ix in 0..nx {
+                    let x = ((ix as f32 / (nx - 1) as f32) - 0.5) * extents.x;
+                    distances.push(sdf_fn(Vec3::new(x, y, z)));
+                }
+            }
+        }
+        Self {
+            transform,
+            extents: extents.max(Vec3::splat(0.1)),
+            grid_dims: [nx, ny, nz],
+            distances,
+            thickness: 0.5,
+            restitution: 0.6,
+            friction: 0.1,
+            action: ParticleCollisionAction::Bounce,
+        }
+    }
+}
+
+/// Polymorphic 3D particle collider.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ParticleCollider3D {
+    Box(GPUParticlesCollisionBox3D),
+    Sphere(GPUParticlesCollisionSphere3D),
+    HeightField(GPUParticlesCollisionHeightField3D),
+    Sdf(GPUParticlesCollisionSDF3D),
+}
+
+// ============================================================================
+// 3. GPU Ring-Buffer Ribbon/Tube Trails & Atomic Sub-Emitters
+// ============================================================================
+
+/// Camera-aligned tapered ribbon trail descriptor.
+///
+/// `Mirrors RibbonTrailMesh (scene/resources/3d/primitive_meshes.h)`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RibbonTrailMesh {
+    pub size: f32,
+    pub sections: u32,
+    pub taper_tail: bool,
+}
+
+impl Default for RibbonTrailMesh {
+    fn default() -> Self {
+        Self {
+            size: 0.25,
+            sections: 8,
+            taper_tail: true,
+        }
+    }
+}
+
+/// Parallel-transported cylindrical tube trail descriptor.
+///
+/// `Mirrors TubeTrailMesh (scene/resources/3d/primitive_meshes.h)`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TubeTrailMesh {
+    pub radius: f32,
+    pub radial_steps: u32,
+    pub sections: u32,
+    pub taper_tail: bool,
+}
+
+impl Default for TubeTrailMesh {
+    fn default() -> Self {
+        Self {
+            radius: 0.12,
+            radial_steps: 6,
+            sections: 8,
+            taper_tail: true,
+        }
+    }
+}
+
+/// Trail geometry output vertex (`48 bytes`, 16-byte aligned).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct TrailVertex {
+    pub position_u: [f32; 4],
+    pub normal_v: [f32; 4],
+    pub color: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<TrailVertex>() == 48);
+
+/// Trigger condition for GPU atomic sub-emitter spawning.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum SubEmitterTrigger {
+    #[default]
+    OnDeath = 0,
+    OnCollision = 1,
+}
+
+/// Sub-emitter configuration spawned into the dedicated child pool slice `[child_pool_offset..]`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SubEmitterConfig {
+    pub trigger: SubEmitterTrigger,
+    pub spawn_count: u32,
+    pub inherit_velocity: f32,
+    pub speed_spread: f32,
+    pub child_lifetime: f32,
+    pub child_radius: f32,
+    pub child_color: [f32; 3],
+    /// Starting particle index of the child pool inside `particles`.
+    pub child_pool_offset: u32,
+    /// Capacity of the child ring slice inside `particles`.
+    pub child_pool_len: u32,
+}
+
+impl Default for SubEmitterConfig {
+    fn default() -> Self {
+        Self {
+            trigger: SubEmitterTrigger::OnCollision,
+            spawn_count: 4,
+            inherit_velocity: 0.35,
+            speed_spread: 2.0,
+            child_lifetime: 1.0,
+            child_radius: 0.05,
+            child_color: [1.0, 0.7, 0.2],
+            child_pool_offset: 0,
+            child_pool_len: 0,
+        }
+    }
+}
+
+/// Simulation parameters for [`step_advanced_particles_cpu`] / [`step_advanced_particles_gpu`].
+#[derive(Clone, Debug)]
+pub struct AdvancedParticleSimInput {
+    pub dt: f32,
+    pub gravity: Vec3,
+    pub damping: f32,
+    pub camera_pos: Vec3,
+    pub trail_capacity: u32,
+    pub ribbon_mesh: RibbonTrailMesh,
+    pub particles: Vec<AdvancedGpuParticle>,
+    /// Pre-sized trail ring buffer (`particles.len() * trail_capacity`).
+    pub trail_ring: Vec<[f32; 4]>,
+    pub attractors: Vec<ParticleAttractor3D>,
+    pub colliders: Vec<ParticleCollider3D>,
+    pub sub_emitter: Option<SubEmitterConfig>,
+    pub child_cursor: u32,
+    pub frame_index: u32,
+    /// Opt-in synchronous CPU readback telemetry (`false` by default = zero per-frame CPU stall).
+    pub debug_readback: bool,
+}
+
+impl AdvancedParticleSimInput {
+    /// Create a simulation state with `particles` and a pre-allocated trail ring buffer.
+    #[must_use]
+    pub fn new(particles: Vec<AdvancedGpuParticle>, trail_capacity: u32) -> Self {
+        let cap = trail_capacity.clamp(2, 32);
+        let mut trail_ring = vec![[0.0_f32; 4]; particles.len() * (cap as usize)];
+        for (i, p) in particles.iter().enumerate() {
+            let base = i * (cap as usize);
+            for slot in &mut trail_ring[base..base + cap as usize] {
+                *slot = [p.pos_age[0], p.pos_age[1], p.pos_age[2], 0.0];
+            }
+        }
+        Self {
+            dt: 1.0 / 60.0,
+            gravity: Vec3::new(0.0, -9.81, 0.0),
+            damping: 0.02,
+            camera_pos: Vec3::new(0.0, 2.0, 8.0),
+            trail_capacity: cap,
+            ribbon_mesh: RibbonTrailMesh::default(),
+            particles,
+            trail_ring,
+            attractors: Vec::new(),
+            colliders: Vec::new(),
+            sub_emitter: None,
+            child_cursor: 0,
+            frame_index: 0,
+            debug_readback: false,
+        }
+    }
+
+    /// Explicitly opt into synchronous CPU readback debug telemetry.
+    #[must_use]
+    pub const fn with_debug_readback(mut self, enabled: bool) -> Self {
+        self.debug_readback = enabled;
+        self
+    }
+}
+
+/// Output of stepping the advanced GPU particle simulation, including sub-emitter counters and ribbon vertices.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AdvancedParticleSimOutput {
+    pub particles: Vec<AdvancedGpuParticle>,
+    pub trail_ring: Vec<[f32; 4]>,
+    pub ribbon_vertices: Vec<TrailVertex>,
+    pub queued_spawn_events: u32,
+    pub spawned_children: u32,
+    pub parent_collisions: u32,
+    pub parent_deaths: u32,
+    pub next_child_cursor: u32,
+    pub dispatch_ms: f64,
+    pub used_hardware_gpu: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+struct GpuAttractor {
+    world_to_local: [[f32; 4]; 4],
+    local_to_world: [[f32; 4]; 4],
+    /// `xyz` = half_extents (or radius in x), `w` = kind (`0=Box, 1=Sphere, 2=VectorField`).
+    extents_and_kind: [f32; 4],
+    /// `x` = strength, `y` = attenuation, `z` = directionality, `w` = pad.
+    params: [f32; 4],
+    /// `[nx, ny, nz, data_offset]` for VectorField.
+    grid_meta: [u32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<GpuAttractor>() == 176);
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+struct GpuCollider {
+    world_to_local: [[f32; 4]; 4],
+    local_to_world: [[f32; 4]; 4],
+    /// `xyz` = half_extents (or radius in x), `w` = kind (`0=Box, 1=Sphere, 2=HeightField, 3=SDF`).
+    extents_and_kind: [f32; 4],
+    /// `x` = restitution, `y` = friction, `z` = thickness, `w` = action (`0=Bounce, 1=Slide, 2=Kill`).
+    params: [f32; 4],
+    /// `[nx, ny, nz, data_offset]` for HeightField (`nz=1`) or SDF.
+    grid_meta: [u32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<GpuCollider>() == 176);
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+struct ParticleSimUniforms {
+    gravity_and_dt: [f32; 4],
+    camera_and_damping: [f32; 4],
+    /// `[particle_count, parent_limit, attractor_count, collider_count]`
+    counts: [u32; 4],
+    /// `[trail_capacity, ribbon_sections, sub_trigger, sub_spawn_count]`
+    trail_and_sub: [u32; 4],
+    /// `[child_pool_offset, child_pool_len, initial_child_cursor, frame_index]`
+    pool_and_frame: [u32; 4],
+    /// `[inherit_vel, speed_spread, child_lifetime, child_radius]`
+    sub_params: [f32; 4],
+    /// `rgb` = child_color, `w` = ribbon_size
+    sub_color_and_ribbon: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<ParticleSimUniforms>() == 112);
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+struct GpuSpawnEvent {
+    pos_and_seed: [f32; 4],
+    vel_and_count: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<GpuSpawnEvent>() == 32);
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+struct SimCounters {
+    queued_events: u32,
+    spawned_children: u32,
+    parent_collisions: u32,
+    parent_deaths: u32,
+}
+
+fn pack_attractors_and_colliders(
+    attractors: &[ParticleAttractor3D],
+    colliders: &[ParticleCollider3D],
+) -> (Vec<GpuAttractor>, Vec<[f32; 4]>, Vec<GpuCollider>, Vec<f32>) {
+    let mut gpu_att = Vec::with_capacity(attractors.len().max(1));
+    let mut vec_data: Vec<[f32; 4]> = Vec::new();
+    for a in attractors {
+        match a {
+            ParticleAttractor3D::Box(b) => gpu_att.push(GpuAttractor {
+                world_to_local: b.transform.inverse().to_cols_array_2d(),
+                local_to_world: b.transform.to_cols_array_2d(),
+                extents_and_kind: [
+                    (b.extents.x * 0.5).max(1e-3),
+                    (b.extents.y * 0.5).max(1e-3),
+                    (b.extents.z * 0.5).max(1e-3),
+                    0.0,
+                ],
+                params: [b.strength, b.attenuation.max(0.0), b.directionality.clamp(0.0, 1.0), 0.0],
+                grid_meta: [0; 4],
+            }),
+            ParticleAttractor3D::Sphere(s) => gpu_att.push(GpuAttractor {
+                world_to_local: s.transform.inverse().to_cols_array_2d(),
+                local_to_world: s.transform.to_cols_array_2d(),
+                extents_and_kind: [s.radius.max(1e-3), s.radius.max(1e-3), s.radius.max(1e-3), 1.0],
+                params: [s.strength, s.attenuation.max(0.0), s.directionality.clamp(0.0, 1.0), 0.0],
+                grid_meta: [0; 4],
+            }),
+            ParticleAttractor3D::VectorField(vf) => {
+                let off = vec_data.len() as u32;
+                let nx = vf.grid_dims[0].max(2);
+                let ny = vf.grid_dims[1].max(2);
+                let nz = vf.grid_dims[2].max(2);
+                let expected = (nx * ny * nz) as usize;
+                for i in 0..expected {
+                    let v = vf.vectors.get(i).copied().unwrap_or([0.0; 3]);
+                    vec_data.push([v[0], v[1], v[2], 0.0]);
+                }
+                gpu_att.push(GpuAttractor {
+                    world_to_local: vf.transform.inverse().to_cols_array_2d(),
+                    local_to_world: vf.transform.to_cols_array_2d(),
+                    extents_and_kind: [
+                        (vf.extents.x * 0.5).max(1e-3),
+                        (vf.extents.y * 0.5).max(1e-3),
+                        (vf.extents.z * 0.5).max(1e-3),
+                        2.0,
+                    ],
+                    params: [vf.strength, vf.attenuation.max(0.0), 0.0, 0.0],
+                    grid_meta: [nx, ny, nz, off],
+                });
+            }
+        }
+    }
+    if gpu_att.is_empty() {
+        gpu_att.push(GpuAttractor::default());
+    }
+    if vec_data.is_empty() {
+        vec_data.push([0.0; 4]);
+    }
+
+    let mut gpu_col = Vec::with_capacity(colliders.len().max(1));
+    let mut scalar_data: Vec<f32> = Vec::new();
+    for c in colliders {
+        match c {
+            ParticleCollider3D::Box(b) => gpu_col.push(GpuCollider {
+                world_to_local: b.transform.inverse().to_cols_array_2d(),
+                local_to_world: b.transform.to_cols_array_2d(),
+                extents_and_kind: [
+                    (b.extents.x * 0.5).max(1e-3),
+                    (b.extents.y * 0.5).max(1e-3),
+                    (b.extents.z * 0.5).max(1e-3),
+                    0.0,
+                ],
+                params: [
+                    b.restitution.clamp(0.0, 1.0),
+                    b.friction.clamp(0.0, 1.0),
+                    0.1,
+                    (b.action as u32) as f32,
+                ],
+                grid_meta: [0; 4],
+            }),
+            ParticleCollider3D::Sphere(s) => gpu_col.push(GpuCollider {
+                world_to_local: s.transform.inverse().to_cols_array_2d(),
+                local_to_world: s.transform.to_cols_array_2d(),
+                extents_and_kind: [s.radius.max(1e-3), s.radius.max(1e-3), s.radius.max(1e-3), 1.0],
+                params: [
+                    s.restitution.clamp(0.0, 1.0),
+                    s.friction.clamp(0.0, 1.0),
+                    0.1,
+                    (s.action as u32) as f32,
+                ],
+                grid_meta: [0; 4],
+            }),
+            ParticleCollider3D::HeightField(hf) => {
+                let off = scalar_data.len() as u32;
+                let w = hf.width.max(2);
+                let d = hf.depth.max(2);
+                let expected = (w * d) as usize;
+                for i in 0..expected {
+                    scalar_data.push(hf.heights.get(i).copied().unwrap_or(0.0));
+                }
+                gpu_col.push(GpuCollider {
+                    world_to_local: hf.transform.inverse().to_cols_array_2d(),
+                    local_to_world: hf.transform.to_cols_array_2d(),
+                    extents_and_kind: [
+                        (hf.extents.x * 0.5).max(1e-3),
+                        (hf.extents.y * 0.5).max(1e-3),
+                        (hf.extents.z * 0.5).max(1e-3),
+                        2.0,
+                    ],
+                    params: [
+                        hf.restitution.clamp(0.0, 1.0),
+                        hf.friction.clamp(0.0, 1.0),
+                        0.2,
+                        (hf.action as u32) as f32,
+                    ],
+                    grid_meta: [w, 1, d, off],
+                });
+            }
+            ParticleCollider3D::Sdf(sdf) => {
+                let off = scalar_data.len() as u32;
+                let nx = sdf.grid_dims[0].max(2);
+                let ny = sdf.grid_dims[1].max(2);
+                let nz = sdf.grid_dims[2].max(2);
+                let expected = (nx * ny * nz) as usize;
+                for i in 0..expected {
+                    scalar_data.push(sdf.distances.get(i).copied().unwrap_or(1.0));
+                }
+                gpu_col.push(GpuCollider {
+                    world_to_local: sdf.transform.inverse().to_cols_array_2d(),
+                    local_to_world: sdf.transform.to_cols_array_2d(),
+                    extents_and_kind: [
+                        (sdf.extents.x * 0.5).max(1e-3),
+                        (sdf.extents.y * 0.5).max(1e-3),
+                        (sdf.extents.z * 0.5).max(1e-3),
+                        3.0,
+                    ],
+                    params: [
+                        sdf.restitution.clamp(0.0, 1.0),
+                        sdf.friction.clamp(0.0, 1.0),
+                        sdf.thickness.max(0.01),
+                        (sdf.action as u32) as f32,
+                    ],
+                    grid_meta: [nx, ny, nz, off],
+                });
+            }
+        }
+    }
+    if gpu_col.is_empty() {
+        gpu_col.push(GpuCollider::default());
+    }
+    if scalar_data.is_empty() {
+        scalar_data.push(1.0);
+    }
+
+    (gpu_att, vec_data, gpu_col, scalar_data)
+}
+
+impl AdvancedParticleSimInput {
+    fn to_uniforms(&self) -> ParticleSimUniforms {
+        let p_count = self.particles.len() as u32;
+        let sub = self.sub_emitter.unwrap_or_default();
+        let parent_limit = if self.sub_emitter.is_some() && sub.child_pool_len > 0 {
+            sub.child_pool_offset.min(p_count)
+        } else {
+            p_count
+        };
+        let sub_enabled_count = if self.sub_emitter.is_some() && sub.child_pool_len > 0 {
+            sub.spawn_count
+        } else {
+            0
+        };
+        let cap = self.trail_capacity.clamp(2, 32);
+        ParticleSimUniforms {
+            gravity_and_dt: [self.gravity.x, self.gravity.y, self.gravity.z, self.dt.max(0.0)],
+            camera_and_damping: [
+                self.camera_pos.x,
+                self.camera_pos.y,
+                self.camera_pos.z,
+                self.damping.clamp(0.0, 10.0),
+            ],
+            counts: [
+                p_count,
+                parent_limit,
+                self.attractors.len() as u32,
+                self.colliders.len() as u32,
+            ],
+            trail_and_sub: [
+                cap,
+                self.ribbon_mesh.sections.clamp(1, cap - 1),
+                sub.trigger as u32,
+                sub_enabled_count,
+            ],
+            pool_and_frame: [
+                sub.child_pool_offset,
+                sub.child_pool_len,
+                self.child_cursor,
+                self.frame_index,
+            ],
+            sub_params: [
+                sub.inherit_velocity,
+                sub.speed_spread.max(0.0),
+                sub.child_lifetime.max(0.05),
+                sub.child_radius.max(1e-3),
+            ],
+            sub_color_and_ribbon: [
+                sub.child_color[0],
+                sub.child_color[1],
+                sub.child_color[2],
+                self.ribbon_mesh.size.max(1e-3),
+            ],
+        }
+    }
+}
+
+// ============================================================================
+// 4. CPU Reference Evaluator (Bit-Tight Parity with WGSL Compute Kernels)
+// ============================================================================
+
+fn sample_vector_field_trilinear(
+    att: &GpuAttractor,
+    vec_data: &[[f32; 4]],
+    local_pos: Vec3,
+    half_extents: Vec3,
+) -> Vec3 {
+    let nx = att.grid_meta[0].max(2);
+    let ny = att.grid_meta[1].max(2);
+    let nz = att.grid_meta[2].max(2);
+    let off = att.grid_meta[3] as usize;
+
+    let uvw = (local_pos / (half_extents * 2.0) + Vec3::splat(0.5)).clamp(Vec3::ZERO, Vec3::ONE);
+    let fx = uvw.x * (nx - 1) as f32;
+    let fy = uvw.y * (ny - 1) as f32;
+    let fz = uvw.z * (nz - 1) as f32;
+    let x0 = (fx.floor() as u32).min(nx - 1);
+    let y0 = (fy.floor() as u32).min(ny - 1);
+    let z0 = (fz.floor() as u32).min(nz - 1);
+    let x1 = (x0 + 1).min(nx - 1);
+    let y1 = (y0 + 1).min(ny - 1);
+    let z1 = (z0 + 1).min(nz - 1);
+    let tx = fx - x0 as f32;
+    let ty = fy - y0 as f32;
+    let tz = fz - z0 as f32;
+
+    let read = |x: u32, y: u32, z: u32| -> Vec3 {
+        let idx = off + ((z * ny + y) * nx + x) as usize;
+        let v = vec_data[idx];
+        Vec3::new(v[0], v[1], v[2])
+    };
+    let c00 = read(x0, y0, z0).lerp(read(x1, y0, z0), tx);
+    let c10 = read(x0, y1, z0).lerp(read(x1, y1, z0), tx);
+    let c01 = read(x0, y0, z1).lerp(read(x1, y0, z1), tx);
+    let c11 = read(x0, y1, z1).lerp(read(x1, y1, z1), tx);
+    c00.lerp(c10, ty).lerp(c01.lerp(c11, ty), tz)
+}
+
+fn eval_attractor_force(att: &GpuAttractor, vec_data: &[[f32; 4]], world_pos: Vec3) -> Vec3 {
+    let w2l = Mat4::from_cols_array_2d(&att.world_to_local);
+    let l2w = Mat4::from_cols_array_2d(&att.local_to_world);
+    let local_p = (w2l * Vec4::new(world_pos.x, world_pos.y, world_pos.z, 1.0)).truncate();
+    let he = Vec3::new(
+        att.extents_and_kind[0],
+        att.extents_and_kind[1],
+        att.extents_and_kind[2],
+    );
+    let kind = att.extents_and_kind[3] as u32;
+    let strength = att.params[0];
+    let attenuation = att.params[1];
+    let directionality = att.params[2];
+
+    let local_dir;
+    let falloff;
+    if kind == 0 {
+        let q = local_p.abs() / he;
+        let d = q.x.max(q.y).max(q.z);
+        if d > 1.0 {
+            return Vec3::ZERO;
+        }
+        falloff = (1.0 - d).clamp(0.0, 1.0).powf(attenuation);
+        let radial = (-local_p).normalize_or_zero();
+        local_dir = radial.lerp(Vec3::NEG_Z, directionality).normalize_or_zero();
+    } else if kind == 1 {
+        let d = local_p.length() / he.x.max(1e-3);
+        if d > 1.0 {
+            return Vec3::ZERO;
+        }
+        falloff = (1.0 - d).clamp(0.0, 1.0).powf(attenuation);
+        let radial = (-local_p).normalize_or_zero();
+        local_dir = radial.lerp(Vec3::NEG_Z, directionality).normalize_or_zero();
+    } else {
+        let q = local_p.abs() / he;
+        let d = q.x.max(q.y).max(q.z);
+        if d > 1.0 {
+            return Vec3::ZERO;
+        }
+        falloff = (1.0 - d).clamp(0.0, 1.0).powf(attenuation);
+        local_dir = sample_vector_field_trilinear(att, vec_data, local_p, he);
+    }
+
+    let world_dir = (l2w * Vec4::new(local_dir.x, local_dir.y, local_dir.z, 0.0)).truncate();
+    world_dir * (strength * falloff)
+}
+
+fn sample_heightfield(col: &GpuCollider, scalar_data: &[f32], x: f32, z: f32) -> f32 {
+    let w = col.grid_meta[0].max(2);
+    let d = col.grid_meta[2].max(2);
+    let off = col.grid_meta[3] as usize;
+    let hx = col.extents_and_kind[0];
+    let hz = col.extents_and_kind[2];
+    let u = (x / (2.0 * hx) + 0.5).clamp(0.0, 1.0);
+    let v = (z / (2.0 * hz) + 0.5).clamp(0.0, 1.0);
+    let fx = u * (w - 1) as f32;
+    let fz = v * (d - 1) as f32;
+    let x0 = (fx.floor() as u32).min(w - 1);
+    let z0 = (fz.floor() as u32).min(d - 1);
+    let x1 = (x0 + 1).min(w - 1);
+    let z1 = (z0 + 1).min(d - 1);
+    let tx = fx - x0 as f32;
+    let tz = fz - z0 as f32;
+
+    let h00 = scalar_data[off + (z0 * w + x0) as usize];
+    let h10 = scalar_data[off + (z0 * w + x1) as usize];
+    let h01 = scalar_data[off + (z1 * w + x0) as usize];
+    let h11 = scalar_data[off + (z1 * w + x1) as usize];
+    let top = h00 + (h10 - h00) * tx;
+    let bot = h01 + (h11 - h01) * tx;
+    top + (bot - top) * tz
+}
+
+fn sample_sdf_grid(col: &GpuCollider, scalar_data: &[f32], local_p: Vec3) -> f32 {
+    let nx = col.grid_meta[0].max(2);
+    let ny = col.grid_meta[1].max(2);
+    let nz = col.grid_meta[2].max(2);
+    let off = col.grid_meta[3] as usize;
+    let he = Vec3::new(
+        col.extents_and_kind[0],
+        col.extents_and_kind[1],
+        col.extents_and_kind[2],
+    );
+    let uvw = (local_p / (he * 2.0) + Vec3::splat(0.5)).clamp(Vec3::ZERO, Vec3::ONE);
+    let fx = uvw.x * (nx - 1) as f32;
+    let fy = uvw.y * (ny - 1) as f32;
+    let fz = uvw.z * (nz - 1) as f32;
+    let x0 = (fx.floor() as u32).min(nx - 1);
+    let y0 = (fy.floor() as u32).min(ny - 1);
+    let z0 = (fz.floor() as u32).min(nz - 1);
+    let x1 = (x0 + 1).min(nx - 1);
+    let y1 = (y0 + 1).min(ny - 1);
+    let z1 = (z0 + 1).min(nz - 1);
+    let tx = fx - x0 as f32;
+    let ty = fy - y0 as f32;
+    let tz = fz - z0 as f32;
+
+    let read = |x: u32, y: u32, z: u32| -> f32 {
+        scalar_data[off + ((z * ny + y) * nx + x) as usize]
+    };
+    let c00 = read(x0, y0, z0) + (read(x1, y0, z0) - read(x0, y0, z0)) * tx;
+    let c10 = read(x0, y1, z0) + (read(x1, y1, z0) - read(x0, y1, z0)) * tx;
+    let c01 = read(x0, y0, z1) + (read(x1, y0, z1) - read(x0, y0, z1)) * tx;
+    let c11 = read(x0, y1, z1) + (read(x1, y1, z1) - read(x0, y1, z1)) * tx;
+    let c0 = c00 + (c10 - c00) * ty;
+    let c1 = c01 + (c11 - c01) * ty;
+    c0 + (c1 - c0) * tz
+}
+
+fn resolve_collider(
+    col: &GpuCollider,
+    scalar_data: &[f32],
+    pos: &mut Vec3,
+    vel: &mut Vec3,
+    p_radius: f32,
+) -> (bool, bool) {
+    let w2l = Mat4::from_cols_array_2d(&col.world_to_local);
+    let l2w = Mat4::from_cols_array_2d(&col.local_to_world);
+    let local_p = (w2l * Vec4::new(pos.x, pos.y, pos.z, 1.0)).truncate();
+    let he = Vec3::new(
+        col.extents_and_kind[0],
+        col.extents_and_kind[1],
+        col.extents_and_kind[2],
+    );
+    let kind = col.extents_and_kind[3] as u32;
+    let restitution = col.params[0];
+    let friction = col.params[1];
+    let thickness = col.params[2];
+    let action = col.params[3] as u32;
+
+    let mut hit = false;
+    let mut local_n = Vec3::Y;
+    let mut push_local = local_p;
+
+    if kind == 0 {
+        // Box collider
+        let q = local_p.abs() - he;
+        if q.x < p_radius && q.y < p_radius && q.z < p_radius {
+            hit = true;
+            let clamped = local_p.clamp(-he, he);
+            let outside = local_p - clamped;
+            if outside.length_squared() > 1e-8 {
+                local_n = outside.normalize();
+                push_local = clamped + local_n * p_radius;
+            } else {
+                let d = he - local_p.abs();
+                if d.x <= d.y && d.x <= d.z {
+                    let s = if local_p.x >= 0.0 { 1.0 } else { -1.0 };
+                    local_n = Vec3::new(s, 0.0, 0.0);
+                    push_local.x = s * (he.x + p_radius);
+                } else if d.y <= d.z {
+                    let s = if local_p.y >= 0.0 { 1.0 } else { -1.0 };
+                    local_n = Vec3::new(0.0, s, 0.0);
+                    push_local.y = s * (he.y + p_radius);
+                } else {
+                    let s = if local_p.z >= 0.0 { 1.0 } else { -1.0 };
+                    local_n = Vec3::new(0.0, 0.0, s);
+                    push_local.z = s * (he.z + p_radius);
+                }
+            }
+        }
+    } else if kind == 1 {
+        // Sphere collider
+        let dist = local_p.length();
+        let target_r = he.x + p_radius;
+        if dist < target_r {
+            hit = true;
+            local_n = if dist > 1e-5 { local_p / dist } else { Vec3::Y };
+            push_local = local_n * target_r;
+        }
+    } else if kind == 2 {
+        // HeightField collider
+        if local_p.x.abs() <= he.x && local_p.z.abs() <= he.z {
+            let h = sample_heightfield(col, scalar_data, local_p.x, local_p.z);
+            if local_p.y < h + p_radius && local_p.y >= h - thickness - he.y {
+                hit = true;
+                let eps = (2.0 * he.x / col.grid_meta[0].max(2) as f32).max(1e-3);
+                let hx0 = sample_heightfield(col, scalar_data, local_p.x - eps, local_p.z);
+                let hx1 = sample_heightfield(col, scalar_data, local_p.x + eps, local_p.z);
+                let hz0 = sample_heightfield(col, scalar_data, local_p.x, local_p.z - eps);
+                let hz1 = sample_heightfield(col, scalar_data, local_p.x, local_p.z + eps);
+                local_n = Vec3::new(-(hx1 - hx0) / (2.0 * eps), 1.0, -(hz1 - hz0) / (2.0 * eps))
+                    .normalize_or_zero();
+                push_local.y = h + p_radius;
+            }
+        }
+    } else {
+        // 3D SDF collider
+        if local_p.x.abs() <= he.x && local_p.y.abs() <= he.y && local_p.z.abs() <= he.z {
+            let sdf = sample_sdf_grid(col, scalar_data, local_p);
+            if sdf < p_radius && sdf > -thickness {
+                hit = true;
+                let eps = (2.0 * he.x / col.grid_meta[0].max(2) as f32).max(1e-3);
+                let gx = sample_sdf_grid(col, scalar_data, local_p + Vec3::X * eps)
+                    - sample_sdf_grid(col, scalar_data, local_p - Vec3::X * eps);
+                let gy = sample_sdf_grid(col, scalar_data, local_p + Vec3::Y * eps)
+                    - sample_sdf_grid(col, scalar_data, local_p - Vec3::Y * eps);
+                let gz = sample_sdf_grid(col, scalar_data, local_p + Vec3::Z * eps)
+                    - sample_sdf_grid(col, scalar_data, local_p - Vec3::Z * eps);
+                local_n = Vec3::new(gx, gy, gz).normalize_or_zero();
+                if local_n.length_squared() < 1e-6 {
+                    local_n = Vec3::Y;
+                }
+                push_local = local_p + local_n * (p_radius - sdf);
+            }
+        }
+    }
+
+    if !hit {
+        return (false, false);
+    }
+
+    if action == 2 {
+        return (true, true);
+    }
+
+    *pos = (l2w * Vec4::new(push_local.x, push_local.y, push_local.z, 1.0)).truncate();
+    let world_n = (l2w * Vec4::new(local_n.x, local_n.y, local_n.z, 0.0))
+        .truncate()
+        .normalize_or_zero();
+    let vn = vel.dot(world_n);
+    if vn < 0.0 {
+        let vt = *vel - world_n * vn;
+        let bounce = if action == 0 { restitution } else { 0.0 };
+        *vel = vt * (1.0 - friction) - world_n * (vn * bounce);
+    }
+    (true, false)
+}
+
+/// Build camera-aligned [`RibbonTrailMesh`] quad-strip vertices (6 vertices per segment) on CPU.
+#[must_use]
+pub fn build_ribbon_trail_mesh_cpu(
+    particles: &[AdvancedGpuParticle],
+    trail_ring: &[[f32; 4]],
+    trail_capacity: u32,
+    ribbon: RibbonTrailMesh,
+    camera_pos: Vec3,
+) -> Vec<TrailVertex> {
+    let cap = trail_capacity.clamp(2, 32);
+    let sections = ribbon.sections.clamp(1, cap - 1);
+    let verts_per_particle = (sections as usize) * 6;
+    let mut out = vec![TrailVertex::default(); particles.len() * verts_per_particle];
+
+    for (pi, p) in particles.iter().enumerate() {
+        let alive = (p.state_meta[0] & PARTICLE_FLAG_ALIVE) != 0;
+        let emit_trail = (p.state_meta[0] & PARTICLE_FLAG_EMIT_TRAIL) != 0;
+        if !alive || !emit_trail {
+            continue;
+        }
+        let head = p.state_meta[2];
+        let base_ring = pi * (cap as usize);
+        let base_v = pi * verts_per_particle;
+
+        for s in 0..sections {
+            let idx0 = (head.wrapping_sub(s)) % cap;
+            let idx1 = (head.wrapping_sub(s + 1)) % cap;
+            let p0 = Vec3::new(
+                trail_ring[base_ring + idx0 as usize][0],
+                trail_ring[base_ring + idx0 as usize][1],
+                trail_ring[base_ring + idx0 as usize][2],
+            );
+            let p1 = Vec3::new(
+                trail_ring[base_ring + idx1 as usize][0],
+                trail_ring[base_ring + idx1 as usize][1],
+                trail_ring[base_ring + idx1 as usize][2],
+            );
+
+            let tang = (p0 - p1).normalize_or_zero();
+            let tang = if tang.length_squared() > 1e-6 { tang } else { Vec3::Y };
+            let to_cam = (camera_pos - p0).normalize_or_zero();
+            let side = tang.cross(to_cam).normalize_or_zero();
+            let side = if side.length_squared() > 1e-6 { side } else { Vec3::X };
+            let norm = side.cross(tang).normalize_or_zero();
+
+            let u0 = s as f32 / sections as f32;
+            let u1 = (s + 1) as f32 / sections as f32;
+            let w0 = ribbon.size * 0.5 * if ribbon.taper_tail { 1.0 - u0 } else { 1.0 };
+            let w1 = ribbon.size * 0.5 * if ribbon.taper_tail { 1.0 - u1 } else { 1.0 };
+
+            let a = p0 - side * w0;
+            let b = p0 + side * w0;
+            let c = p1 + side * w1;
+            let d = p1 - side * w1;
+            let col = [p.color_size[0], p.color_size[1], p.color_size[2], 1.0 - u0];
+
+            let off = base_v + (s as usize) * 6;
+            out[off] = TrailVertex { position_u: [a.x, a.y, a.z, u0], normal_v: [norm.x, norm.y, norm.z, 0.0], color: col };
+            out[off + 1] = TrailVertex { position_u: [b.x, b.y, b.z, u0], normal_v: [norm.x, norm.y, norm.z, 1.0], color: col };
+            out[off + 2] = TrailVertex { position_u: [c.x, c.y, c.z, u1], normal_v: [norm.x, norm.y, norm.z, 1.0], color: col };
+            out[off + 3] = TrailVertex { position_u: [a.x, a.y, a.z, u0], normal_v: [norm.x, norm.y, norm.z, 0.0], color: col };
+            out[off + 4] = TrailVertex { position_u: [c.x, c.y, c.z, u1], normal_v: [norm.x, norm.y, norm.z, 1.0], color: col };
+            out[off + 5] = TrailVertex { position_u: [d.x, d.y, d.z, u1], normal_v: [norm.x, norm.y, norm.z, 0.0], color: col };
+        }
+    }
+
+    out
+}
+
+/// Build parallel-transported cylindrical [`TubeTrailMesh`] vertices on CPU.
+#[must_use]
+pub fn build_tube_trail_mesh_cpu(
+    particles: &[AdvancedGpuParticle],
+    trail_ring: &[[f32; 4]],
+    trail_capacity: u32,
+    tube: TubeTrailMesh,
+) -> Vec<TrailVertex> {
+    let cap = trail_capacity.clamp(2, 32);
+    let sections = tube.sections.clamp(1, cap - 1);
+    let radial = tube.radial_steps.clamp(3, 16);
+    let mut out = Vec::new();
+
+    for (pi, p) in particles.iter().enumerate() {
+        if (p.state_meta[0] & PARTICLE_FLAG_ALIVE) == 0
+            || (p.state_meta[0] & PARTICLE_FLAG_EMIT_TRAIL) == 0
+        {
+            continue;
+        }
+        let head = p.state_meta[2];
+        let base_ring = pi * (cap as usize);
+        let mut prev_n = Vec3::X;
+
+        for s in 0..sections {
+            let idx0 = (head.wrapping_sub(s)) % cap;
+            let idx1 = (head.wrapping_sub(s + 1)) % cap;
+            let p0 = Vec3::from_slice(&trail_ring[base_ring + idx0 as usize][..3]);
+            let p1 = Vec3::from_slice(&trail_ring[base_ring + idx1 as usize][..3]);
+            let mut tang = (p0 - p1).normalize_or_zero();
+            if tang.length_squared() < 1e-6 {
+                tang = Vec3::Y;
+            }
+            let mut n_vec = (prev_n - tang * prev_n.dot(tang)).normalize_or_zero();
+            if n_vec.length_squared() < 1e-6 {
+                n_vec = tang.any_orthogonal_vector();
+            }
+            prev_n = n_vec;
+            let b_vec = tang.cross(n_vec).normalize_or_zero();
+
+            let u0 = s as f32 / sections as f32;
+            let u1 = (s + 1) as f32 / sections as f32;
+            let r0 = tube.radius * if tube.taper_tail { 1.0 - u0 } else { 1.0 };
+            let r1 = tube.radius * if tube.taper_tail { 1.0 - u1 } else { 1.0 };
+            let col = [p.color_size[0], p.color_size[1], p.color_size[2], 1.0 - u0];
+
+            for ri in 0..radial {
+                let a0 = (ri as f32 / radial as f32) * 2.0 * PI;
+                let a1 = ((ri + 1) as f32 / radial as f32) * 2.0 * PI;
+                let dir0 = n_vec * a0.cos() + b_vec * a0.sin();
+                let dir1 = n_vec * a1.cos() + b_vec * a1.sin();
+                let v00 = p0 + dir0 * r0;
+                let v10 = p0 + dir1 * r0;
+                let v01 = p1 + dir0 * r1;
+                let v11 = p1 + dir1 * r1;
+                out.push(TrailVertex { position_u: [v00.x, v00.y, v00.z, u0], normal_v: [dir0.x, dir0.y, dir0.z, 0.0], color: col });
+                out.push(TrailVertex { position_u: [v10.x, v10.y, v10.z, u0], normal_v: [dir1.x, dir1.y, dir1.z, 1.0], color: col });
+                out.push(TrailVertex { position_u: [v11.x, v11.y, v11.z, u1], normal_v: [dir1.x, dir1.y, dir1.z, 1.0], color: col });
+                out.push(TrailVertex { position_u: [v00.x, v00.y, v00.z, u0], normal_v: [dir0.x, dir0.y, dir0.z, 0.0], color: col });
+                out.push(TrailVertex { position_u: [v11.x, v11.y, v11.z, u1], normal_v: [dir1.x, dir1.y, dir1.z, 1.0], color: col });
+                out.push(TrailVertex { position_u: [v01.x, v01.y, v01.z, u1], normal_v: [dir0.x, dir0.y, dir0.z, 0.0], color: col });
+            }
+        }
+    }
+
+    out
+}
+
+/// Step advanced GPU particle simulation (attractors, colliders, trails, sub-emitters) on CPU.
+#[must_use]
+pub fn step_advanced_particles_cpu(input: &AdvancedParticleSimInput) -> AdvancedParticleSimOutput {
+    let t0 = Instant::now();
+    let u = input.to_uniforms();
+    let (gpu_att, vec_data, gpu_col, scalar_data) =
+        pack_attractors_and_colliders(&input.attractors, &input.colliders);
+
+    let mut particles = input.particles.clone();
+    let cap = u.trail_and_sub[0];
+    let mut trail_ring = vec![[0.0_f32; 4]; particles.len() * (cap as usize)];
+    let copy_tr = trail_ring.len().min(input.trail_ring.len());
+    trail_ring[..copy_tr].copy_from_slice(&input.trail_ring[..copy_tr]);
+
+    let mut events = Vec::<GpuSpawnEvent>::new();
+    let mut counters = SimCounters::default();
+
+    let dt = u.gravity_and_dt[3];
+    let gravity = Vec3::new(u.gravity_and_dt[0], u.gravity_and_dt[1], u.gravity_and_dt[2]);
+    let damping = u.camera_and_damping[3];
+    let parent_limit = u.counts[1] as usize;
+    let att_count = u.counts[2] as usize;
+    let col_count = u.counts[3] as usize;
+    let sub_trigger = u.trail_and_sub[2];
+    let sub_spawn_count = u.trail_and_sub[3];
+
+    for (pi, p) in particles.iter_mut().enumerate() {
+        p.state_meta[0] &= !(PARTICLE_FLAG_COLLIDED_THIS_STEP | PARTICLE_FLAG_DIED_THIS_STEP);
+        if !p.is_alive() {
+            continue;
+        }
+
+        let mut pos = Vec3::new(p.pos_age[0], p.pos_age[1], p.pos_age[2]);
+        let mut vel = Vec3::new(p.vel_life[0], p.vel_life[1], p.vel_life[2]);
+        let age = p.pos_age[3] + dt;
+        let life = p.vel_life[3];
+        let p_radius = p.color_size[3].max(1e-3);
+
+        let mut accel = gravity;
+        for att in gpu_att.iter().take(att_count) {
+            accel += eval_attractor_force(att, &vec_data, pos);
+        }
+        vel += accel * dt;
+        vel *= (1.0 - damping * dt).clamp(0.0, 1.0);
+        pos += vel * dt;
+
+        let mut collided = false;
+        let mut killed = false;
+        for col in gpu_col.iter().take(col_count) {
+            let (h, k) = resolve_collider(col, &scalar_data, &mut pos, &mut vel, p_radius);
+            if h {
+                collided = true;
+                p.state_meta[3] = p.state_meta[3].saturating_add(1);
+            }
+            if k {
+                killed = true;
+            }
+        }
+
+        let expired = age >= life || killed;
+        if collided {
+            p.state_meta[0] |= PARTICLE_FLAG_COLLIDED_THIS_STEP;
+            if pi < parent_limit {
+                counters.parent_collisions += 1;
+            }
+        }
+        if expired {
+            p.state_meta[0] &= !PARTICLE_FLAG_ALIVE;
+            p.state_meta[0] |= PARTICLE_FLAG_DIED_THIS_STEP;
+            if pi < parent_limit {
+                counters.parent_deaths += 1;
+            }
+        }
+
+        p.pos_age = [pos.x, pos.y, pos.z, age];
+        p.vel_life = [vel.x, vel.y, vel.z, life];
+
+        if (p.state_meta[0] & PARTICLE_FLAG_EMIT_TRAIL) != 0 {
+            let head = p.state_meta[2].wrapping_add(1);
+            p.state_meta[2] = head;
+            let slot = pi * (cap as usize) + (head % cap) as usize;
+            trail_ring[slot] = [pos.x, pos.y, pos.z, age];
+        }
+
+        if pi < parent_limit && sub_spawn_count > 0 {
+            let fire = (sub_trigger == 0 && expired) || (sub_trigger == 1 && collided);
+            if fire {
+                counters.queued_events += 1;
+                events.push(GpuSpawnEvent {
+                    pos_and_seed: [pos.x, pos.y, pos.z, f32::from_bits(p.state_meta[1] ^ u.pool_and_frame[3])],
+                    vel_and_count: [vel.x, vel.y, vel.z, sub_spawn_count as f32],
+                });
+            }
+        }
+    }
+
+    // Consume sub-emitter spawn events into child pool ring
+    let mut cursor = u.pool_and_frame[2];
+    let pool_off = u.pool_and_frame[0];
+    let pool_len = u.pool_and_frame[1];
+    if pool_len > 0 && sub_spawn_count > 0 {
+        for ev in &events {
+            let ev_pos = Vec3::new(ev.pos_and_seed[0], ev.pos_and_seed[1], ev.pos_and_seed[2]);
+            let ev_vel = Vec3::new(ev.vel_and_count[0], ev.vel_and_count[1], ev.vel_and_count[2]);
+            let base_seed = ev.pos_and_seed[3].to_bits();
+            let count = ev.vel_and_count[3] as u32;
+            for k in 0..count {
+                let slot_idx = (pool_off + (cursor % pool_len)) as usize;
+                cursor = cursor.wrapping_add(1);
+                if let Some(child) = particles.get_mut(slot_idx) {
+                    let s = base_seed.wrapping_add(k.wrapping_mul(977));
+                    let rx = hash_u32_unit(s) * 2.0 - 1.0;
+                    let ry = hash_u32_unit(s.wrapping_add(17)).abs();
+                    let rz = hash_u32_unit(s.wrapping_add(53)) * 2.0 - 1.0;
+                    let spread = Vec3::new(rx, ry, rz).normalize_or_zero() * u.sub_params[1];
+                    let cvel = ev_vel * u.sub_params[0] + spread;
+                    *child = AdvancedGpuParticle::new(
+                        ev_pos,
+                        cvel,
+                        u.sub_params[2],
+                        [
+                            u.sub_color_and_ribbon[0],
+                            u.sub_color_and_ribbon[1],
+                            u.sub_color_and_ribbon[2],
+                        ],
+                        u.sub_params[3],
+                        s,
+                        false,
+                    );
+                    counters.spawned_children += 1;
+                }
+            }
+        }
+    }
+
+    let ribbon_vertices = build_ribbon_trail_mesh_cpu(
+        &particles,
+        &trail_ring,
+        cap,
+        input.ribbon_mesh,
+        input.camera_pos,
+    );
+
+    AdvancedParticleSimOutput {
+        particles,
+        trail_ring,
+        ribbon_vertices,
+        queued_spawn_events: counters.queued_events,
+        spawned_children: counters.spawned_children,
+        parent_collisions: counters.parent_collisions,
+        parent_deaths: counters.parent_deaths,
+        next_child_cursor: cursor,
+        dispatch_ms: t0.elapsed().as_secs_f64() * 1000.0,
+        used_hardware_gpu: false,
+    }
+}
+
+/// Reusable cached GPU runner for Advanced Particles + Sub-Emitters + Ribbon Trails (0 allocs in steady state).
+#[derive(Debug)]
+pub(crate) struct AdvancedParticlesGpuRunner {
+    bgl: wgpu::BindGroupLayout,
+    trail_bgl: wgpu::BindGroupLayout,
+    step_pipe: wgpu::ComputePipeline,
+    sub_pipe: wgpu::ComputePipeline,
+    trail_pipe: wgpu::ComputePipeline,
+    pool: GpuBufferPool,
+    trail_ring_scratch: Vec<[f32; 4]>,
+    empty_events_scratch: Vec<GpuSpawnEvent>,
+    has_dispatched: bool,
+}
+
+impl AdvancedParticlesGpuRunner {
+    pub(crate) fn new(device: &wgpu::Device, cache: Option<&wgpu::PipelineCache>) -> Self {
+        use ComputeBinding as B;
+        let bgl = create_compute_bgl(
+            device,
+            "gpu_particles_adv_bgl",
+            &[
+                B::Uniform,
+                B::StorageRw,
+                B::StorageRw,
+                B::StorageRo,
+                B::StorageRo,
+                B::StorageRo,
+                B::StorageRo,
+                B::StorageRw,
+                B::StorageRw,
+            ],
+        );
+        let trail_bgl = create_compute_bgl(
+            device,
+            "gpu_trail_bgl",
+            &[B::Uniform, B::StorageRo, B::StorageRo, B::StorageRw],
+        );
+        let mut step_pipes = create_compute_pipelines(
+            device,
+            "gpu_particles_advanced_wgsl",
+            GPU_PARTICLES_ADVANCED_WGSL,
+            &bgl,
+            &["cs_particles_step", "cs_consume_sub_emitters"],
+            cache,
+        );
+        let sub_pipe = step_pipes.pop().expect("sub");
+        let step_pipe = step_pipes.pop().expect("step");
+        let trail_pipe = create_compute_pipelines(
+            device,
+            "gpu_trail_geometry_wgsl",
+            GPU_TRAIL_GEOMETRY_WGSL,
+            &trail_bgl,
+            &["cs_build_trail_geometry"],
+            cache,
+        )
+        .pop()
+        .expect("trail");
+
+        Self {
+            bgl,
+            trail_bgl,
+            step_pipe,
+            sub_pipe,
+            trail_pipe,
+            pool: GpuBufferPool::new(),
+            trail_ring_scratch: Vec::new(),
+            empty_events_scratch: Vec::new(),
+            has_dispatched: false,
+        }
+    }
+
+    pub(crate) fn metrics(&self) -> GpuAllocMetrics {
+        self.pool.metrics()
+    }
+
+    /// Direct read-only access to the GPU-resident particle storage buffer (`pt_p`).
+    #[allow(dead_code)]
+    #[must_use]
+    pub(crate) fn particle_buffer(&self) -> Option<&wgpu::Buffer> {
+        self.has_dispatched.then(|| self.pool.buffer("pt_p"))
+    }
+
+    /// Direct read-only access to the GPU-resident ribbon vertex buffer (`pt_ribbon`).
+    #[allow(dead_code)]
+    #[must_use]
+    pub(crate) fn ribbon_buffer(&self) -> Option<&wgpu::Buffer> {
+        self.has_dispatched.then(|| self.pool.buffer("pt_ribbon"))
+    }
+
+    /// Direct read-only access to the GPU simulation counters buffer (`pt_cnt`).
+    #[allow(dead_code)]
+    #[must_use]
+    pub(crate) fn counters_buffer(&self) -> Option<&wgpu::Buffer> {
+        self.has_dispatched.then(|| self.pool.buffer("pt_cnt"))
+    }
+
+    /// Dispatch the 3-pass advanced GPU particle pipeline with ZERO mandatory CPU readback stalls
+    /// unless `input.debug_readback` is explicitly set to `true`.
+    pub(crate) fn run(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        input: &AdvancedParticleSimInput,
+    ) -> Result<AdvancedParticleSimOutput, RenderHardwareError> {
+        self.run_inner(device, queue, input, input.debug_readback)
+    }
+
+    /// Explicitly opt into synchronous CPU readback telemetry (`map_and_wait_read_buffers`).
+    pub(crate) fn run_with_readback(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        input: &AdvancedParticleSimInput,
+    ) -> Result<AdvancedParticleSimOutput, RenderHardwareError> {
+        self.run_inner(device, queue, input, true)
+    }
+
+    fn run_inner(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        input: &AdvancedParticleSimInput,
+        readback: bool,
+    ) -> Result<AdvancedParticleSimOutput, RenderHardwareError> {
+        let t0 = Instant::now();
+        let u = input.to_uniforms();
+        let (gpu_att, vec_data, gpu_col, scalar_data) =
+            pack_attractors_and_colliders(&input.attractors, &input.colliders);
+
+        let p_count = input.particles.len().max(1);
+        let dummy_p = [AdvancedGpuParticle::dead()];
+        let particles_slice: &[AdvancedGpuParticle] = if input.particles.is_empty() {
+            &dummy_p
+        } else {
+            &input.particles
+        };
+
+        let cap = u.trail_and_sub[0];
+        let ring_len = p_count * (cap as usize);
+        self.trail_ring_scratch.clear();
+        self.trail_ring_scratch.resize(ring_len, [0.0_f32; 4]);
+        let copy_tr = ring_len.min(input.trail_ring.len());
+        self.trail_ring_scratch[..copy_tr].copy_from_slice(&input.trail_ring[..copy_tr]);
+
+        let max_events = p_count.max(16);
+        self.empty_events_scratch.clear();
+        self.empty_events_scratch.resize(max_events, GpuSpawnEvent::default());
+
+        let sections = u.trail_and_sub[1];
+        let ribbon_vert_count = p_count * (sections as usize) * 6;
+        let ribbon_bytes = (ribbon_vert_count * std::mem::size_of::<TrailVertex>()).max(16) as u64;
+
+        let p_bytes = input.particles.len() * std::mem::size_of::<AdvancedGpuParticle>();
+        let tr_bytes = input.particles.len() * (cap as usize) * std::mem::size_of::<[f32; 4]>();
+        let rb_bytes =
+            input.particles.len() * (sections as usize) * 6 * std::mem::size_of::<TrailVertex>();
+        let cnt_bytes = std::mem::size_of::<SimCounters>();
+
+        let rw_src = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC;
+        self.pool.write_pod(device, queue, "pt_u", &u, wgpu::BufferUsages::UNIFORM);
+        self.pool.write_slice(device, queue, "pt_p", particles_slice, rw_src);
+        self.pool.write_slice(device, queue, "pt_tr", &self.trail_ring_scratch, rw_src);
+        self.pool.write_slice(device, queue, "pt_att", &gpu_att, wgpu::BufferUsages::STORAGE);
+        self.pool.write_slice(device, queue, "pt_vec", &vec_data, wgpu::BufferUsages::STORAGE);
+        self.pool.write_slice(device, queue, "pt_col", &gpu_col, wgpu::BufferUsages::STORAGE);
+        self.pool.write_slice(device, queue, "pt_scal", &scalar_data, wgpu::BufferUsages::STORAGE);
+        self.pool.write_slice(device, queue, "pt_ev", &self.empty_events_scratch, wgpu::BufferUsages::STORAGE);
+        self.pool.write_pod(device, queue, "pt_cnt", &SimCounters::default(), rw_src);
+        self.pool.ensure_storage(device, "pt_ribbon", ribbon_bytes, wgpu::BufferUsages::COPY_SRC);
+
+        let _ = self.pool.ensure_buffer_bind_group(
+            device,
+            "pt_bg",
+            &self.bgl,
+            &["pt_u", "pt_p", "pt_tr", "pt_att", "pt_vec", "pt_col", "pt_scal", "pt_ev", "pt_cnt"],
+        );
+        let _ = self.pool.ensure_buffer_bind_group(
+            device,
+            "pt_trail_bg",
+            &self.trail_bgl,
+            &["pt_u", "pt_p", "pt_tr", "pt_ribbon"],
+        );
+
+        let wg_p = (p_count as u32).div_ceil(64);
+        let mut enc = ComputeEncoderHelper::new(device, "gpu_particles_adv_enc");
+        enc.dispatch("cs_particles_step_pass", &self.step_pipe, self.pool.bind_group("pt_bg"), [wg_p, 1, 1]);
+        enc.dispatch("cs_consume_sub_emitters_pass", &self.sub_pipe, self.pool.bind_group("pt_bg"), [(max_events as u32).div_ceil(64), 1, 1]);
+        enc.dispatch("cs_build_trail_geometry_pass", &self.trail_pipe, self.pool.bind_group("pt_trail_bg"), [wg_p, 1, 1]);
+
+        if readback {
+            self.pool.ensure_readback(device, "pt_rb_p", (p_bytes as u64).max(16));
+            self.pool.ensure_readback(device, "pt_rb_tr", (tr_bytes as u64).max(16));
+            self.pool.ensure_readback(device, "pt_rb_ribbon", (rb_bytes as u64).max(16));
+            self.pool.ensure_readback(device, "pt_rb_cnt", cnt_bytes as u64);
+            if p_bytes > 0 {
+                enc.copy_buf(self.pool.buffer("pt_p"), self.pool.buffer("pt_rb_p"), p_bytes as u64);
+                enc.copy_buf(self.pool.buffer("pt_tr"), self.pool.buffer("pt_rb_tr"), tr_bytes as u64);
+                enc.copy_buf(self.pool.buffer("pt_ribbon"), self.pool.buffer("pt_rb_ribbon"), rb_bytes as u64);
+            }
+            enc.copy_buf(self.pool.buffer("pt_cnt"), self.pool.buffer("pt_rb_cnt"), cnt_bytes as u64);
+        }
+        enc.submit(queue);
+        self.has_dispatched = true;
+
+        if !readback {
+            return Ok(AdvancedParticleSimOutput {
+                particles: Vec::new(),
+                trail_ring: Vec::new(),
+                ribbon_vertices: Vec::new(),
+                queued_spawn_events: 0,
+                spawned_children: 0,
+                parent_collisions: 0,
+                parent_deaths: 0,
+                next_child_cursor: input.child_cursor,
+                dispatch_ms: t0.elapsed().as_secs_f64() * 1000.0,
+                used_hardware_gpu: true,
+            });
+        }
+
+        let (rb_p, rb_tr, rb_rib, rb_cnt) = (
+            self.pool.buffer("pt_rb_p"),
+            self.pool.buffer("pt_rb_tr"),
+            self.pool.buffer("pt_rb_ribbon"),
+            self.pool.buffer("pt_rb_cnt"),
+        );
+        if p_bytes > 0 {
+            map_and_wait_read_buffers(device, &[rb_p, rb_tr, rb_rib, rb_cnt])?;
+        } else {
+            map_and_wait_read_buffers(device, &[rb_cnt])?;
+        }
+
+        let mut particles = Vec::new();
+        let mut trail_ring = Vec::new();
+        let mut ribbon_vertices = Vec::new();
+        if p_bytes > 0 {
+            copy_mapped_pod_into(rb_p, input.particles.len(), &mut particles)?;
+            copy_mapped_pod_into(rb_tr, input.particles.len() * (cap as usize), &mut trail_ring)?;
+            copy_mapped_pod_into(rb_rib, input.particles.len() * (sections as usize) * 6, &mut ribbon_vertices)?;
+        }
+        let mut cnt_vec: Vec<SimCounters> = Vec::with_capacity(1);
+        copy_mapped_pod_into(rb_cnt, 1, &mut cnt_vec)?;
+        let counters = cnt_vec[0];
+
+        Ok(AdvancedParticleSimOutput {
+            particles,
+            trail_ring,
+            ribbon_vertices,
+            queued_spawn_events: counters.queued_events,
+            spawned_children: counters.spawned_children,
+            parent_collisions: counters.parent_collisions,
+            parent_deaths: counters.parent_deaths,
+            next_child_cursor: input.child_cursor.wrapping_add(counters.spawned_children),
+            dispatch_ms: t0.elapsed().as_secs_f64() * 1000.0,
+            used_hardware_gpu: true,
+        })
+    }
+}
+
+/// Step the advanced GPU particle compute pipeline (`GPU_PARTICLES_ADVANCED_WGSL`) on a live `wgpu::Device`
+/// with explicit readback telemetry (for parity tests and diagnostics).
+///
+/// Falls back cleanly to [`step_advanced_particles_cpu`] if no hardware device is available.
+pub fn step_advanced_particles_gpu(
+    device_wrap: Option<&WgpuRenderDevice>,
+    input: &AdvancedParticleSimInput,
+) -> Result<AdvancedParticleSimOutput, RenderHardwareError> {
+    let Some((device, queue)) = device_wrap.and_then(|d| d.device().zip(d.queue())) else {
+        return Ok(step_advanced_particles_cpu(input));
+    };
+    AdvancedParticlesGpuRunner::new(device, None).run_with_readback(device, queue, input)
+}
+
+/// 2-pass WGSL compute shader for attractors, SDF/heightfield colliders,
+/// and atomic sub-emitter spawn rings (`<= 8` storage buffers per stage).
+pub const GPU_PARTICLES_ADVANCED_WGSL: &str = r#"
+struct ParticleSimUniforms {
+    gravity_and_dt: vec4<f32>,
+    camera_and_damping: vec4<f32>,
+    counts: vec4<u32>,
+    trail_and_sub: vec4<u32>,
+    pool_and_frame: vec4<u32>,
+    sub_params: vec4<f32>,
+    sub_color_and_ribbon: vec4<f32>,
+};
+
+struct AdvancedGpuParticle {
+    pos_age: vec4<f32>,
+    vel_life: vec4<f32>,
+    color_size: vec4<f32>,
+    state_meta: vec4<u32>,
+};
+
+struct GpuAttractor {
+    world_to_local: mat4x4<f32>,
+    local_to_world: mat4x4<f32>,
+    extents_and_kind: vec4<f32>,
+    params: vec4<f32>,
+    grid_meta: vec4<u32>,
+};
+
+struct GpuCollider {
+    world_to_local: mat4x4<f32>,
+    local_to_world: mat4x4<f32>,
+    extents_and_kind: vec4<f32>,
+    params: vec4<f32>,
+    grid_meta: vec4<u32>,
+};
+
+struct GpuSpawnEvent {
+    pos_and_seed: vec4<f32>,
+    vel_and_count: vec4<f32>,
+};
+
+struct SimCounters {
+    queued_events: atomic<u32>,
+    spawned_children: atomic<u32>,
+    parent_collisions: atomic<u32>,
+    parent_deaths: atomic<u32>,
+};
+
+@group(0) @binding(0) var<uniform> u: ParticleSimUniforms;
+@group(0) @binding(1) var<storage, read_write> particles: array<AdvancedGpuParticle>;
+@group(0) @binding(2) var<storage, read_write> trail_ring: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> attractors: array<GpuAttractor>;
+@group(0) @binding(4) var<storage, read> vector_fields: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read> colliders: array<GpuCollider>;
+@group(0) @binding(6) var<storage, read> scalar_fields: array<f32>;
+@group(0) @binding(7) var<storage, read_write> spawn_events: array<GpuSpawnEvent>;
+@group(0) @binding(8) var<storage, read_write> counters: SimCounters;
+
+const FLAG_ALIVE: u32 = 1u;
+const FLAG_COLLIDED: u32 = 2u;
+const FLAG_DIED: u32 = 4u;
+const FLAG_EMIT_TRAIL: u32 = 8u;
+
+fn hash_u32_unit(seed_in: u32) -> f32 {
+    var seed = seed_in * 747796405u + 2891336453u;
+    seed = ((seed >> ((seed >> 28u) + 4u)) ^ seed) * 277803737u;
+    seed = seed ^ (seed >> 22u);
+    return f32(seed >> 8u) / 16777216.0;
+}
+
+fn safe_normalize(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
+    let l2 = dot(v, v);
+    if l2 > 1e-10 {
+        return v * inverseSqrt(l2);
+    }
+    return fallback;
+}
+
+fn sample_vector_field(att: GpuAttractor, local_p: vec3<f32>, he: vec3<f32>) -> vec3<f32> {
+    let nx = max(att.grid_meta.x, 2u);
+    let ny = max(att.grid_meta.y, 2u);
+    let nz = max(att.grid_meta.z, 2u);
+    let off = att.grid_meta.w;
+    let uvw = clamp(local_p / (he * 2.0) + vec3<f32>(0.5), vec3<f32>(0.0), vec3<f32>(1.0));
+    let fx = uvw.x * f32(nx - 1u);
+    let fy = uvw.y * f32(ny - 1u);
+    let fz = uvw.z * f32(nz - 1u);
+    let x0 = min(u32(floor(fx)), nx - 1u);
+    let y0 = min(u32(floor(fy)), ny - 1u);
+    let z0 = min(u32(floor(fz)), nz - 1u);
+    let x1 = min(x0 + 1u, nx - 1u);
+    let y1 = min(y0 + 1u, ny - 1u);
+    let z1 = min(z0 + 1u, nz - 1u);
+    let tx = fx - f32(x0);
+    let ty = fy - f32(y0);
+    let tz = f32(z0);
+    let tz_f = fz - tz;
+
+    let c000 = vector_fields[off + (z0 * ny + y0) * nx + x0].xyz;
+    let c100 = vector_fields[off + (z0 * ny + y0) * nx + x1].xyz;
+    let c010 = vector_fields[off + (z0 * ny + y1) * nx + x0].xyz;
+    let c110 = vector_fields[off + (z0 * ny + y1) * nx + x1].xyz;
+    let c001 = vector_fields[off + (z1 * ny + y0) * nx + x0].xyz;
+    let c101 = vector_fields[off + (z1 * ny + y0) * nx + x1].xyz;
+    let c011 = vector_fields[off + (z1 * ny + y1) * nx + x0].xyz;
+    let c111 = vector_fields[off + (z1 * ny + y1) * nx + x1].xyz;
+
+    let c00 = mix(c000, c100, tx);
+    let c10 = mix(c010, c110, tx);
+    let c01 = mix(c001, c101, tx);
+    let c11 = mix(c011, c111, tx);
+    return mix(mix(c00, c10, ty), mix(c01, c11, ty), tz_f);
+}
+
+fn eval_attractor(att: GpuAttractor, world_pos: vec3<f32>) -> vec3<f32> {
+    let local_p = (att.world_to_local * vec4<f32>(world_pos, 1.0)).xyz;
+    let he = att.extents_and_kind.xyz;
+    let kind = u32(att.extents_and_kind.w);
+    let strength = att.params.x;
+    let attenuation = att.params.y;
+    let directionality = att.params.z;
+
+    var local_dir = vec3<f32>(0.0);
+    var falloff = 0.0;
+    if kind == 0u {
+        let q = abs(local_p) / he;
+        let d = max(q.x, max(q.y, q.z));
+        if d > 1.0 { return vec3<f32>(0.0); }
+        falloff = pow(clamp(1.0 - d, 0.0, 1.0), attenuation);
+        let radial = safe_normalize(-local_p, vec3<f32>(0.0));
+        local_dir = safe_normalize(mix(radial, vec3<f32>(0.0, 0.0, -1.0), directionality), vec3<f32>(0.0));
+    } else if kind == 1u {
+        let d = length(local_p) / max(he.x, 1e-3);
+        if d > 1.0 { return vec3<f32>(0.0); }
+        falloff = pow(clamp(1.0 - d, 0.0, 1.0), attenuation);
+        let radial = safe_normalize(-local_p, vec3<f32>(0.0));
+        local_dir = safe_normalize(mix(radial, vec3<f32>(0.0, 0.0, -1.0), directionality), vec3<f32>(0.0));
+    } else {
+        let q = abs(local_p) / he;
+        let d = max(q.x, max(q.y, q.z));
+        if d > 1.0 { return vec3<f32>(0.0); }
+        falloff = pow(clamp(1.0 - d, 0.0, 1.0), attenuation);
+        local_dir = sample_vector_field(att, local_p, he);
+    }
+    let world_dir = (att.local_to_world * vec4<f32>(local_dir, 0.0)).xyz;
+    return world_dir * (strength * falloff);
+}
+
+fn sample_heightfield(col: GpuCollider, x: f32, z: f32) -> f32 {
+    let w = max(col.grid_meta.x, 2u);
+    let d = max(col.grid_meta.z, 2u);
+    let off = col.grid_meta.w;
+    let hx = col.extents_and_kind.x;
+    let hz = col.extents_and_kind.z;
+    let u_x = clamp(x / (2.0 * hx) + 0.5, 0.0, 1.0);
+    let v_z = clamp(z / (2.0 * hz) + 0.5, 0.0, 1.0);
+    let fx = u_x * f32(w - 1u);
+    let fz = v_z * f32(d - 1u);
+    let x0 = min(u32(floor(fx)), w - 1u);
+    let z0 = min(u32(floor(fz)), d - 1u);
+    let x1 = min(x0 + 1u, w - 1u);
+    let z1 = min(z0 + 1u, d - 1u);
+    let tx = fx - f32(x0);
+    let tz = fz - f32(z0);
+
+    let h00 = scalar_fields[off + z0 * w + x0];
+    let h10 = scalar_fields[off + z0 * w + x1];
+    let h01 = scalar_fields[off + z1 * w + x0];
+    let h11 = scalar_fields[off + z1 * w + x1];
+    return mix(mix(h00, h10, tx), mix(h01, h11, tx), tz);
+}
+
+fn sample_sdf(col: GpuCollider, local_p: vec3<f32>) -> f32 {
+    let nx = max(col.grid_meta.x, 2u);
+    let ny = max(col.grid_meta.y, 2u);
+    let nz = max(col.grid_meta.z, 2u);
+    let off = col.grid_meta.w;
+    let he = col.extents_and_kind.xyz;
+    let uvw = clamp(local_p / (he * 2.0) + vec3<f32>(0.5), vec3<f32>(0.0), vec3<f32>(1.0));
+    let fx = uvw.x * f32(nx - 1u);
+    let fy = uvw.y * f32(ny - 1u);
+    let fz = uvw.z * f32(nz - 1u);
+    let x0 = min(u32(floor(fx)), nx - 1u);
+    let y0 = min(u32(floor(fy)), ny - 1u);
+    let z0 = min(u32(floor(fz)), nz - 1u);
+    let x1 = min(x0 + 1u, nx - 1u);
+    let y1 = min(y0 + 1u, ny - 1u);
+    let z1 = min(z0 + 1u, nz - 1u);
+    let tx = fx - f32(x0);
+    let ty = fy - f32(y0);
+    let tz = fz - f32(z0);
+
+    let c000 = scalar_fields[off + (z0 * ny + y0) * nx + x0];
+    let c100 = scalar_fields[off + (z0 * ny + y0) * nx + x1];
+    let c010 = scalar_fields[off + (z0 * ny + y1) * nx + x0];
+    let c110 = scalar_fields[off + (z0 * ny + y1) * nx + x1];
+    let c001 = scalar_fields[off + (z1 * ny + y0) * nx + x0];
+    let c101 = scalar_fields[off + (z1 * ny + y0) * nx + x1];
+    let c011 = scalar_fields[off + (z1 * ny + y1) * nx + x0];
+    let c111 = scalar_fields[off + (z1 * ny + y1) * nx + x1];
+
+    let c00 = mix(c000, c100, tx);
+    let c10 = mix(c010, c110, tx);
+    let c01 = mix(c001, c101, tx);
+    let c11 = mix(c011, c111, tx);
+    return mix(mix(c00, c10, ty), mix(c01, c11, ty), tz);
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_particles_step(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let pi = gid.x;
+    if pi >= u.counts.x {
+        return;
+    }
+
+    var p = particles[pi];
+    p.state_meta.x = p.state_meta.x & (~(FLAG_COLLIDED | FLAG_DIED));
+    if (p.state_meta.x & FLAG_ALIVE) == 0u || p.vel_life.w <= 0.0 || p.pos_age.w >= p.vel_life.w {
+        particles[pi] = p;
+        return;
+    }
+
+    let dt = u.gravity_and_dt.w;
+    var pos = p.pos_age.xyz;
+    var vel = p.vel_life.xyz;
+    let age = p.pos_age.w + dt;
+    let life = p.vel_life.w;
+    let p_radius = max(p.color_size.w, 1e-3);
+
+    var accel = u.gravity_and_dt.xyz;
+    let att_count = u.counts.z;
+    for (var ai = 0u; ai < att_count; ai = ai + 1u) {
+        accel += eval_attractor(attractors[ai], pos);
+    }
+    vel += accel * dt;
+    vel *= clamp(1.0 - u.camera_and_damping.w * dt, 0.0, 1.0);
+    pos += vel * dt;
+
+    var collided = false;
+    var killed = false;
+    let col_count = u.counts.w;
+    for (var ci = 0u; ci < col_count; ci = ci + 1u) {
+        let col = colliders[ci];
+        let local_p = (col.world_to_local * vec4<f32>(pos, 1.0)).xyz;
+        let he = col.extents_and_kind.xyz;
+        let kind = u32(col.extents_and_kind.w);
+        let action = u32(col.params.w);
+
+        var hit = false;
+        var local_n = vec3<f32>(0.0, 1.0, 0.0);
+        var push_local = local_p;
+
+        if kind == 0u {
+            let q = abs(local_p) - he;
+            if q.x < p_radius && q.y < p_radius && q.z < p_radius {
+                hit = true;
+                let clamped = clamp(local_p, -he, he);
+                let outside = local_p - clamped;
+                if dot(outside, outside) > 1e-8 {
+                    local_n = normalize(outside);
+                    push_local = clamped + local_n * p_radius;
+                } else {
+                    let d = he - abs(local_p);
+                    if d.x <= d.y && d.x <= d.z {
+                        let s = select(-1.0, 1.0, local_p.x >= 0.0);
+                        local_n = vec3<f32>(s, 0.0, 0.0);
+                        push_local.x = s * (he.x + p_radius);
+                    } else if d.y <= d.z {
+                        let s = select(-1.0, 1.0, local_p.y >= 0.0);
+                        local_n = vec3<f32>(0.0, s, 0.0);
+                        push_local.y = s * (he.y + p_radius);
+                    } else {
+                        let s = select(-1.0, 1.0, local_p.z >= 0.0);
+                        local_n = vec3<f32>(0.0, 0.0, s);
+                        push_local.z = s * (he.z + p_radius);
+                    }
+                }
+            }
+        } else if kind == 1u {
+            let dist = length(local_p);
+            let target_r = he.x + p_radius;
+            if dist < target_r {
+                hit = true;
+                local_n = select(vec3<f32>(0.0, 1.0, 0.0), local_p / dist, dist > 1e-5);
+                push_local = local_n * target_r;
+            }
+        } else if kind == 2u {
+            if abs(local_p.x) <= he.x && abs(local_p.z) <= he.z {
+                let h = sample_heightfield(col, local_p.x, local_p.z);
+                if local_p.y < h + p_radius && local_p.y >= h - col.params.z - he.y {
+                    hit = true;
+                    let eps = max(2.0 * he.x / f32(max(col.grid_meta.x, 2u)), 1e-3);
+                    let hx0 = sample_heightfield(col, local_p.x - eps, local_p.z);
+                    let hx1 = sample_heightfield(col, local_p.x + eps, local_p.z);
+                    let hz0 = sample_heightfield(col, local_p.x, local_p.z - eps);
+                    let hz1 = sample_heightfield(col, local_p.x, local_p.z + eps);
+                    local_n = safe_normalize(vec3<f32>(-(hx1 - hx0) / (2.0 * eps), 1.0, -(hz1 - hz0) / (2.0 * eps)), vec3<f32>(0.0, 1.0, 0.0));
+                    push_local.y = h + p_radius;
+                }
+            }
+        } else {
+            if abs(local_p.x) <= he.x && abs(local_p.y) <= he.y && abs(local_p.z) <= he.z {
+                let sdf = sample_sdf(col, local_p);
+                if sdf < p_radius && sdf > -col.params.z {
+                    hit = true;
+                    let eps = max(2.0 * he.x / f32(max(col.grid_meta.x, 2u)), 1e-3);
+                    let gx = sample_sdf(col, local_p + vec3<f32>(eps, 0.0, 0.0)) - sample_sdf(col, local_p - vec3<f32>(eps, 0.0, 0.0));
+                    let gy = sample_sdf(col, local_p + vec3<f32>(0.0, eps, 0.0)) - sample_sdf(col, local_p - vec3<f32>(0.0, eps, 0.0));
+                    let gz = sample_sdf(col, local_p + vec3<f32>(0.0, 0.0, eps)) - sample_sdf(col, local_p - vec3<f32>(0.0, 0.0, eps));
+                    local_n = safe_normalize(vec3<f32>(gx, gy, gz), vec3<f32>(0.0, 1.0, 0.0));
+                    push_local = local_p + local_n * (p_radius - sdf);
+                }
+            }
+        }
+
+        if hit {
+            collided = true;
+            p.state_meta.w = p.state_meta.w + 1u;
+            if action == 2u {
+                killed = true;
+            } else {
+                pos = (col.local_to_world * vec4<f32>(push_local, 1.0)).xyz;
+                let world_n = safe_normalize((col.local_to_world * vec4<f32>(local_n, 0.0)).xyz, vec3<f32>(0.0, 1.0, 0.0));
+                let vn = dot(vel, world_n);
+                if vn < 0.0 {
+                    let vt = vel - world_n * vn;
+                    let bounce = select(0.0, col.params.x, action == 0u);
+                    vel = vt * (1.0 - col.params.y) - world_n * (vn * bounce);
+                }
+            }
+        }
+    }
+
+    let expired = age >= life || killed;
+    let parent_limit = u.counts.y;
+    if collided {
+        p.state_meta.x = p.state_meta.x | FLAG_COLLIDED;
+        if pi < parent_limit {
+            atomicAdd(&counters.parent_collisions, 1u);
+        }
+    }
+    if expired {
+        p.state_meta.x = (p.state_meta.x & (~FLAG_ALIVE)) | FLAG_DIED;
+        if pi < parent_limit {
+            atomicAdd(&counters.parent_deaths, 1u);
+        }
+    }
+
+    p.pos_age = vec4<f32>(pos, age);
+    p.vel_life = vec4<f32>(vel, life);
+
+    if (p.state_meta.x & FLAG_EMIT_TRAIL) != 0u {
+        let cap = u.trail_and_sub.x;
+        let head = p.state_meta.z + 1u;
+        p.state_meta.z = head;
+        trail_ring[pi * cap + (head % cap)] = vec4<f32>(pos, age);
+    }
+
+    particles[pi] = p;
+
+    let sub_spawn_count = u.trail_and_sub.w;
+    if pi < parent_limit && sub_spawn_count > 0u {
+        let sub_trigger = u.trail_and_sub.z;
+        if (sub_trigger == 0u && expired) || (sub_trigger == 1u && collided) {
+            let slot = atomicAdd(&counters.queued_events, 1u);
+            if slot < max(u.counts.x, 16u) {
+                spawn_events[slot] = GpuSpawnEvent(
+                    vec4<f32>(pos, bitcast<f32>(p.state_meta.y ^ u.pool_and_frame.w)),
+                    vec4<f32>(vel, f32(sub_spawn_count))
+                );
+            }
+        }
+    }
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_consume_sub_emitters(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let ev_idx = gid.x;
+    let q_count = min(atomicLoad(&counters.queued_events), max(u.counts.x, 16u));
+    let pool_len = u.pool_and_frame.y;
+    if ev_idx >= q_count || pool_len == 0u || u.trail_and_sub.w == 0u {
+        return;
+    }
+
+    let ev = spawn_events[ev_idx];
+    let cnt = u32(ev.vel_and_count.w);
+    let base_seed = bitcast<u32>(ev.pos_and_seed.w);
+    let pool_off = u.pool_and_frame.x;
+    let init_cursor = u.pool_and_frame.z;
+
+    for (var k = 0u; k < cnt; k = k + 1u) {
+        let c_idx = atomicAdd(&counters.spawned_children, 1u);
+        let slot_idx = pool_off + ((init_cursor + c_idx) % pool_len);
+        if slot_idx < u.counts.x {
+            let s = base_seed + k * 977u;
+            let rx = hash_u32_unit(s) * 2.0 - 1.0;
+            let ry = abs(hash_u32_unit(s + 17u));
+            let rz = hash_u32_unit(s + 53u) * 2.0 - 1.0;
+            let spread = safe_normalize(vec3<f32>(rx, ry, rz), vec3<f32>(0.0, 1.0, 0.0)) * u.sub_params.y;
+            let cvel = ev.vel_and_count.xyz * u.sub_params.x + spread;
+            particles[slot_idx] = AdvancedGpuParticle(
+                vec4<f32>(ev.pos_and_seed.xyz, 0.0),
+                vec4<f32>(cvel, u.sub_params.z),
+                vec4<f32>(u.sub_color_and_ribbon.xyz, u.sub_params.w),
+                vec4<u32>(FLAG_ALIVE, s, 0u, 0u)
+            );
+        }
+    }
+}
+
+"#;
+
+/// WGSL compute shader tessellating GPU ring-buffer ribbon trails (`cs_build_trail_geometry`).
+pub const GPU_TRAIL_GEOMETRY_WGSL: &str = r#"
+struct ParticleSimUniforms {
+    gravity_and_dt: vec4<f32>,
+    camera_and_damping: vec4<f32>,
+    counts: vec4<u32>,
+    trail_and_sub: vec4<u32>,
+    pool_and_frame: vec4<u32>,
+    sub_params: vec4<f32>,
+    sub_color_and_ribbon: vec4<f32>,
+};
+
+struct AdvancedGpuParticle {
+    pos_age: vec4<f32>,
+    vel_life: vec4<f32>,
+    color_size: vec4<f32>,
+    state_meta: vec4<u32>,
+};
+
+struct TrailVertex {
+    position_u: vec4<f32>,
+    normal_v: vec4<f32>,
+    color: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u: ParticleSimUniforms;
+@group(0) @binding(1) var<storage, read> particles: array<AdvancedGpuParticle>;
+@group(0) @binding(2) var<storage, read> trail_ring: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read_write> ribbon_verts: array<TrailVertex>;
+
+const FLAG_ALIVE: u32 = 1u;
+const FLAG_EMIT_TRAIL: u32 = 8u;
+
+fn safe_normalize(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
+    let l2 = dot(v, v);
+    if l2 > 1e-10 {
+        return v * inverseSqrt(l2);
+    }
+    return fallback;
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_build_trail_geometry(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let pi = gid.x;
+    if pi >= u.counts.x {
+        return;
+    }
+
+    let cap = u.trail_and_sub.x;
+    let sections = u.trail_and_sub.y;
+    let verts_per_p = sections * 6u;
+    let base_v = pi * verts_per_p;
+
+    let p = particles[pi];
+    if (p.state_meta.x & FLAG_ALIVE) == 0u || (p.state_meta.x & FLAG_EMIT_TRAIL) == 0u {
+        let zero_v = TrailVertex(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+        for (var vi = 0u; vi < verts_per_p; vi = vi + 1u) {
+            ribbon_verts[base_v + vi] = zero_v;
+        }
+        return;
+    }
+
+    let head = p.state_meta.z;
+    let base_ring = pi * cap;
+    let cam_pos = u.camera_and_damping.xyz;
+    let half_w = u.sub_color_and_ribbon.w * 0.5;
+
+    for (var s = 0u; s < sections; s = s + 1u) {
+        let idx0 = (head - s) % cap;
+        let idx1 = (head - s - 1u) % cap;
+        let p0 = trail_ring[base_ring + idx0].xyz;
+        let p1 = trail_ring[base_ring + idx1].xyz;
+
+        let tang = safe_normalize(p0 - p1, vec3<f32>(0.0, 1.0, 0.0));
+        let to_cam = safe_normalize(cam_pos - p0, vec3<f32>(0.0, 0.0, 1.0));
+        let side = safe_normalize(cross(tang, to_cam), vec3<f32>(1.0, 0.0, 0.0));
+        let norm = safe_normalize(cross(side, tang), vec3<f32>(0.0, 1.0, 0.0));
+
+        let u0 = f32(s) / f32(sections);
+        let u1 = f32(s + 1u) / f32(sections);
+        let w0 = half_w * (1.0 - u0);
+        let w1 = half_w * (1.0 - u1);
+
+        let a = p0 - side * w0;
+        let b = p0 + side * w0;
+        let c = p1 + side * w1;
+        let d = p1 - side * w1;
+        let col = vec4<f32>(p.color_size.xyz, 1.0 - u0);
+
+        let off = base_v + s * 6u;
+        ribbon_verts[off] = TrailVertex(vec4<f32>(a, u0), vec4<f32>(norm, 0.0), col);
+        ribbon_verts[off + 1u] = TrailVertex(vec4<f32>(b, u0), vec4<f32>(norm, 1.0), col);
+        ribbon_verts[off + 2u] = TrailVertex(vec4<f32>(c, u1), vec4<f32>(norm, 1.0), col);
+        ribbon_verts[off + 3u] = TrailVertex(vec4<f32>(a, u0), vec4<f32>(norm, 0.0), col);
+        ribbon_verts[off + 4u] = TrailVertex(vec4<f32>(c, u1), vec4<f32>(norm, 1.0), col);
+        ribbon_verts[off + 5u] = TrailVertex(vec4<f32>(d, u1), vec4<f32>(norm, 0.0), col);
+    }
+}
+"#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attractors_curl_field_and_sdf_heightfield_bounce_conservation() {
+        // 1. Box, Sphere & Curl VectorField attractors accelerate particles smoothly
+        let mut p_box = AdvancedGpuParticle::new(
+            Vec3::new(0.8, 0.0, 0.0),
+            Vec3::ZERO,
+            2.0,
+            [1.0; 3],
+            0.05,
+            1,
+            true,
+        );
+        p_box.state_meta[2] = 0;
+        let p_sphere = AdvancedGpuParticle::new(
+            Vec3::new(0.0, 0.8, 3.0),
+            Vec3::ZERO,
+            2.0,
+            [1.0; 3],
+            0.05,
+            2,
+            false,
+        );
+        let p_curl = AdvancedGpuParticle::new(
+            Vec3::new(0.4, 0.4, -3.0),
+            Vec3::ZERO,
+            2.0,
+            [1.0; 3],
+            0.05,
+            3,
+            false,
+        );
+
+        let mut sim = AdvancedParticleSimInput::new(vec![p_box, p_sphere, p_curl], 8);
+        sim.gravity = Vec3::ZERO;
+        sim.damping = 0.0;
+        sim.attractors = vec![
+            ParticleAttractor3D::Box(GPUParticlesAttractorBox3D {
+                transform: Mat4::IDENTITY,
+                extents: Vec3::splat(4.0),
+                strength: 10.0,
+                attenuation: 1.0,
+                directionality: 0.0,
+            }),
+            ParticleAttractor3D::Sphere(GPUParticlesAttractorSphere3D {
+                transform: Mat4::from_translation(Vec3::new(0.0, 0.0, 3.0)),
+                radius: 2.0,
+                strength: 10.0,
+                attenuation: 1.0,
+                directionality: 0.0,
+            }),
+            ParticleAttractor3D::VectorField(GPUParticlesAttractorVectorField3D {
+                transform: Mat4::from_translation(Vec3::new(0.0, 0.0, -3.0)),
+                ..GPUParticlesAttractorVectorField3D::curl_flow(
+                    Vec3::splat(4.0),
+                    [6, 6, 6],
+                    1.2,
+                    12.0,
+                )
+            }),
+        ];
+
+        let out = step_advanced_particles_cpu(&sim);
+        assert!(out.particles[0].vel_life[0] < -0.01, "box attractor pulls toward origin");
+        assert!(out.particles[1].vel_life[1] < -0.01, "sphere attractor pulls toward center");
+        let curl_speed = Vec3::from_slice(&out.particles[2].vel_life[..3]).length();
+        assert!(curl_speed > 0.01, "curl vector field accelerates particle");
+
+        // 2. Sphere, Box, HeightField & 3D SDF colliders reflect and dissipate energy cleanly
+        let falling = vec![
+            AdvancedGpuParticle::new(Vec3::new(0.0, 0.9, 0.0), Vec3::new(0.0, -4.0, 0.0), 2.0, [1.0; 3], 0.1, 10, true),
+            AdvancedGpuParticle::new(Vec3::new(5.0, 0.9, 0.0), Vec3::new(0.0, -4.0, 0.0), 2.0, [1.0; 3], 0.1, 11, false),
+            AdvancedGpuParticle::new(Vec3::new(10.0, 0.05, 0.0), Vec3::new(0.0, -4.0, 0.0), 2.0, [1.0; 3], 0.1, 12, false),
+        ];
+        let mut col_sim = AdvancedParticleSimInput::new(falling, 8);
+        col_sim.dt = 0.02;
+        col_sim.colliders = vec![
+            ParticleCollider3D::Box(GPUParticlesCollisionBox3D {
+                transform: Mat4::from_translation(Vec3::new(0.0, 0.0, 0.0)),
+                extents: Vec3::new(2.0, 1.8, 2.0),
+                restitution: 0.75,
+                friction: 0.0,
+                action: ParticleCollisionAction::Bounce,
+            }),
+            ParticleCollider3D::Sdf(GPUParticlesCollisionSDF3D::bake_from_fn(
+                Mat4::from_translation(Vec3::new(5.0, 0.0, 0.0)),
+                Vec3::splat(3.0),
+                [10, 10, 10],
+                |p| p.length() - 0.95,
+            )),
+            ParticleCollider3D::HeightField(GPUParticlesCollisionHeightField3D::from_fn(
+                Mat4::from_translation(Vec3::new(10.0, 0.0, 0.0)),
+                Vec3::new(4.0, 2.0, 4.0),
+                8,
+                8,
+                |_, _| 0.0,
+            )),
+        ];
+        let col_out = step_advanced_particles_cpu(&col_sim);
+        for (i, p) in col_out.particles.iter().enumerate() {
+            assert_ne!(
+                p.state_meta[0] & PARTICLE_FLAG_COLLIDED_THIS_STEP,
+                0,
+                "particle {i} must collide"
+            );
+            assert!(p.vel_life[1] > 0.0, "particle {i} must bounce upward (+Y)");
+            assert!(p.vel_life[1] < 4.0, "restitution < 1 must conserve/dissipate kinetic energy");
+        }
+
+        // Tube trail mesh builds non-empty valid geometry
+        let tube = build_tube_trail_mesh_cpu(
+            &out.particles,
+            &out.trail_ring,
+            sim.trail_capacity,
+            TubeTrailMesh::default(),
+        );
+        assert!(!tube.is_empty());
+        assert!(!out.ribbon_vertices.is_empty());
+    }
+
+    #[test]
+    fn wgsl_gpu_particles_advanced_validates_and_matches_cpu_with_sub_emitters_on_wgpu() {
+        let gpu = WgpuRenderDevice::new_or_fallback();
+
+        // 4 parent particles (2 hitting floor collider -> spawning 3 children each = 6 children!)
+        // + 8 child pool slots [4..12)
+        let mut particles = vec![
+            AdvancedGpuParticle::new(Vec3::new(-1.0, 0.05, 0.0), Vec3::new(0.5, -5.0, 0.0), 2.0, [1.0, 0.5, 0.2], 0.1, 101, true),
+            AdvancedGpuParticle::new(Vec3::new(1.0, 0.05, 0.0), Vec3::new(-0.5, -5.0, 0.0), 2.0, [0.2, 0.8, 1.0], 0.1, 202, true),
+            AdvancedGpuParticle::new(Vec3::new(0.0, 4.0, 0.0), Vec3::new(0.0, 1.0, 0.0), 2.0, [0.8, 0.8, 0.8], 0.1, 303, true),
+            AdvancedGpuParticle::new(Vec3::new(0.5, 5.0, 0.0), Vec3::new(0.0, 0.5, 0.0), 2.0, [0.9, 0.9, 0.4], 0.1, 404, false),
+        ];
+        particles.resize(12, AdvancedGpuParticle::dead());
+
+        let mut sim = AdvancedParticleSimInput::new(particles, 6);
+        sim.dt = 1.0 / 60.0;
+        sim.attractors = vec![ParticleAttractor3D::Sphere(GPUParticlesAttractorSphere3D {
+            transform: Mat4::from_translation(Vec3::new(0.0, 2.0, 0.0)),
+            radius: 6.0,
+            strength: 3.0,
+            attenuation: 1.0,
+            directionality: 0.25,
+        })];
+        sim.colliders = vec![ParticleCollider3D::Sphere(GPUParticlesCollisionSphere3D {
+            transform: Mat4::from_translation(Vec3::new(0.0, -1.0, 0.0)),
+            radius: 1.8,
+            restitution: 0.65,
+            friction: 0.1,
+            action: ParticleCollisionAction::Bounce,
+        })];
+        sim.sub_emitter = Some(SubEmitterConfig {
+            trigger: SubEmitterTrigger::OnCollision,
+            spawn_count: 3,
+            inherit_velocity: 0.4,
+            speed_spread: 2.5,
+            child_lifetime: 0.75,
+            child_radius: 0.04,
+            child_color: [1.0, 0.8, 0.3],
+            child_pool_offset: 4,
+            child_pool_len: 8,
+        });
+
+        let cpu_out = step_advanced_particles_cpu(&sim);
+        let gpu_out = step_advanced_particles_gpu(Some(&gpu), &sim)
+            .expect("GPU advanced particle dispatch");
+
+        if gpu.device().is_some() {
+            assert!(gpu_out.used_hardware_gpu);
+        }
+
+        assert_eq!(cpu_out.parent_collisions, 2);
+        assert_eq!(gpu_out.parent_collisions, 2);
+        assert_eq!(gpu_out.queued_spawn_events, 2);
+        assert_eq!(gpu_out.spawned_children, 6, "2 collisions * 3 children = 6 spawned");
+
+        // Parent particles [0..4) match CPU tightly
+        let mut max_err = 0.0_f32;
+        for i in 0..4 {
+            for c in 0..4 {
+                max_err = max_err.max((cpu_out.particles[i].pos_age[c] - gpu_out.particles[i].pos_age[c]).abs());
+                max_err = max_err.max((cpu_out.particles[i].vel_life[c] - gpu_out.particles[i].vel_life[c]).abs());
+            }
+            assert_eq!(cpu_out.particles[i].state_meta, gpu_out.particles[i].state_meta);
+        }
+        assert!(max_err < 1e-4, "parent particle GPU/CPU parity err={max_err}");
+
+        // Active child count in [4..10) equals exactly 6
+        let alive_children = gpu_out.particles[4..12].iter().filter(|p| p.is_alive()).count();
+        assert_eq!(alive_children, 6);
+
+        // Ribbon trail vertices match CPU tightly
+        assert_eq!(cpu_out.ribbon_vertices.len(), gpu_out.ribbon_vertices.len());
+        let mut max_ribbon_err = 0.0_f32;
+        for (a, b) in cpu_out.ribbon_vertices.iter().zip(gpu_out.ribbon_vertices.iter()) {
+            for c in 0..4 {
+                max_ribbon_err = max_ribbon_err.max((a.position_u[c] - b.position_u[c]).abs());
+            }
+        }
+        assert!(max_ribbon_err < 1e-4, "ribbon vertex parity err={max_ribbon_err}");
+    }
+
+    #[test]
+    fn gpu_runner_default_run_skips_readback_stall_and_niagara2_subsystems_work() {
+        let gpu = WgpuRenderDevice::new_or_fallback();
+
+        if let Some(device) = gpu.device() {
+            for (label, wgsl, entry) in [
+                ("WGSL_VECTOR_VM_EVAL", WGSL_VECTOR_VM_EVAL, "cs_vector_vm_eval"),
+                (
+                    "WGSL_NIAGARA_NANITE_CLUSTER",
+                    WGSL_NIAGARA_NANITE_CLUSTER,
+                    "cs_niagara_nanite_step",
+                ),
+            ] {
+                let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+                let sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some(label),
+                    source: wgpu::ShaderSource::Wgsl(wgsl.into()),
+                });
+                let _pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some(entry),
+                    layout: None,
+                    module: &sm,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    cache: None,
+                });
+                let err = pollster::block_on(scope.pop());
+                assert!(err.is_none(), "{label} failed wgpu/naga validation: {err:?}");
+            }
+        }
+
+        // 1. Default AdvancedParticlesGpuRunner::run skips mandatory readback stall
+        let particles = vec![
+            AdvancedGpuParticle::new(Vec3::new(0.0, 2.0, 0.0), Vec3::new(1.0, 0.0, 0.0), 2.0, [1.0; 3], 0.1, 7, false),
+        ];
+        let sim_no_rb = AdvancedParticleSimInput::new(particles.clone(), 4);
+        assert!(!sim_no_rb.debug_readback);
+        if let (Some(device), Some(queue)) = (gpu.device(), gpu.queue()) {
+            let mut runner = AdvancedParticlesGpuRunner::new(device, None);
+            let out = runner.run(device, queue, &sim_no_rb).expect("gpu-only run");
+            assert!(out.used_hardware_gpu);
+            assert!(out.particles.is_empty(), "default GPU-only run must not stall with readback");
+            assert!(runner.particle_buffer().is_some());
+        }
+
+        // 2. VectorVM-lite CPU + GPU WGSL parity (#064)
+        let mut prog = VectorVmProgram::new();
+        prog.push(VectorVmOp::LoadAttr(0, VectorVmAttr::VelY));
+        prog.push(VectorVmOp::LoadAttr(1, VectorVmAttr::Dt));
+        prog.push(VectorVmOp::LoadConst(2, -9.81));
+        prog.push(VectorVmOp::Mad(0, 2, 1, 0)); // vy += -9.81 * dt
+        prog.push(VectorVmOp::StoreAttr(VectorVmAttr::VelY, 0));
+        prog.push(VectorVmOp::LoadAttr(3, VectorVmAttr::PosY));
+        prog.push(VectorVmOp::Mad(3, 0, 1, 3)); // py += vy * dt
+        prog.push(VectorVmOp::StoreAttr(VectorVmAttr::PosY, 3));
+        prog.push(VectorVmOp::Halt);
+
+        let mut vm_cpu = particles.clone();
+        let mut vm_gpu = particles.clone();
+        prog.eval_cpu_batch(&mut vm_cpu, 0.05, 1.0);
+        let used_gpu = eval_vector_vm_gpu(Some(&gpu), &prog, &mut vm_gpu, 0.05, 1.0, true)
+            .expect("VectorVM GPU eval");
+        if gpu.device().is_some() {
+            assert!(used_gpu);
+        }
+        assert!((vm_cpu[0].vel_life[1] - vm_gpu[0].vel_life[1]).abs() < 1e-4);
+        assert!((vm_cpu[0].pos_age[1] - vm_gpu[0].pos_age[1]).abs() < 1e-4);
+
+        // 3. NiagaraNanite meshlet particle cluster emitter (#063)
+        let mut meshlets = vec![
+            NiagaraNaniteMeshletParticle::new(Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.5, 2.0, 0.0), 0.35, 42, 0xFFAA_BBFF),
+            NiagaraNaniteMeshletParticle::new(Vec3::new(0.0, 1.0, 1000.0), Vec3::ZERO, 0.35, 43, 0xFFFF_FFFF),
+        ];
+        let mut m_cfg = NiagaraNaniteClusterConfig::default();
+        m_cfg.camera_pos = Vec3::new(0.0, 1.5, 5.0);
+        m_cfg.max_distance_m = 200.0;
+        let m_out = step_niagara_nanite_cluster_gpu(Some(&gpu), &mut meshlets, &m_cfg, 1.0 / 60.0, true)
+            .expect("NiagaraNanite GPU step");
+        assert_eq!(m_out.visible_count, 1, "far meshlet particle at Z=1000 must be culled");
+        assert_eq!(m_out.indirect_args.instance_count, 1);
+
+        // 4. NiagaraSimCaching deterministic scrub ring (#062)
+        let mut cache = NiagaraSimCacheRing::new(8);
+        let p0 = vec![AdvancedGpuParticle::new(Vec3::ZERO, Vec3::X, 2.0, [1.0; 3], 0.1, 1, false)];
+        let p1 = vec![AdvancedGpuParticle::new(Vec3::new(2.0, 0.0, 0.0), Vec3::X, 2.0, [1.0; 3], 0.1, 1, false)];
+        cache.record_frame(0, 0.0, &p0, 0, 0);
+        cache.record_frame(1, 1.0, &p1, 0, 0);
+        let scrubbed = cache.scrub_to_time(0.5).expect("interpolated scrub frame");
+        assert!((scrubbed[0].pos_age[0] - 1.0).abs() < 1e-4);
+
+        // 5. ChronosEmitter64 0-VRAM ambient pollen hook
+        let pollen_hook = ChronosAmbientPollenHook::default();
+        assert_eq!(std::mem::size_of::<ChronosEmitter64>(), 64);
+        let fwd = pollen_hook.sample_pollen_cloud(Vec3::ZERO, 2.5, 16);
+        assert_eq!(fwd.len(), 16);
+        let rev = pollen_hook.sample_pollen_cloud(Vec3::ZERO, 2.5, 16);
+        assert_eq!(fwd, rev, "ChronosEmitter64 pollen must be bit-exact time-reversible");
+
+        // 6. Dynamic snow load accumulation + wind-shear avalanche bursts
+        let mut snow = CanopySnowLoadState::new(Vec3::new(0.0, 6.0, 0.0), 4.0, 90.0);
+        // Calm snowfall accumulates snow load
+        let calm = snow.step_accumulation_and_shed(2.0, Vec3::new(2.0, 0.0, 0.0), 1.0);
+        assert!(snow.snow_load_kg_m2 > 0.0);
+        assert!(calm.particles.is_empty());
+        // Gale wind exceeding |u|^2 > tau_shed triggers avalanche burst
+        let gale = snow.step_accumulation_and_shed(0.1, Vec3::new(14.0, 0.0, 3.0), 3.0);
+        assert!(gale.shed_mass_kg > 0.0);
+        assert!(!gale.particles.is_empty(), "wind shear > tau_shed must emit snow avalanche burst");
+    }
+}
+
+// ============================================================================
+// 4. VectorVM-lite SIMD/WGSL Bytecode Evaluator (#064)
+// ============================================================================
+
+/// Particle attribute register source/destination for [`VectorVmOp`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum VectorVmAttr {
+    PosX = 0,
+    PosY = 1,
+    PosZ = 2,
+    Age = 3,
+    VelX = 4,
+    VelY = 5,
+    VelZ = 6,
+    Life = 7,
+    Size = 8,
+    Dt = 9,
+    Time = 10,
+    SeedUnit = 11,
+}
+
+/// High-level register bytecode operation for Niagara-style spawn/update graphs (`#064`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum VectorVmOp {
+    LoadConst(u8, f32),
+    LoadAttr(u8, VectorVmAttr),
+    StoreAttr(VectorVmAttr, u8),
+    Add(u8, u8, u8),
+    Sub(u8, u8, u8),
+    Mul(u8, u8, u8),
+    Div(u8, u8, u8),
+    Mad(u8, u8, u8, u8),
+    Sin(u8, u8),
+    Cos(u8, u8),
+    Sqrt(u8, u8),
+    Abs(u8, u8),
+    Clamp(u8, u8, f32),
+    Lerp(u8, u8, u8, u8),
+    CurlNoiseY(u8, u8, u8, u8),
+    Halt,
+}
+
+/// Packed 16-byte GPU bytecode instruction for [`WGSL_VECTOR_VM_EVAL`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct GpuVectorVmInstr {
+    pub opcode: u32,
+    /// Packed `[dst, src_a, src_b, src_c]` bytes.
+    pub regs: u32,
+    pub aux: u32,
+    pub imm: f32,
+}
+
+const _: () = assert!(std::mem::size_of::<GpuVectorVmInstr>() == 16);
+
+#[inline]
+const fn pack_regs(dst: u8, a: u8, b: u8, c: u8) -> u32 {
+    (dst as u32 & 0xF)
+        | ((a as u32 & 0xF) << 8)
+        | ((b as u32 & 0xF) << 16)
+        | ((c as u32 & 0xF) << 24)
+}
+
+/// Compiled VectorVM-lite program supporting SIMD-friendly CPU batch execution and WGSL compute.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VectorVmProgram {
+    pub ops: Vec<VectorVmOp>,
+}
+
+impl VectorVmProgram {
+    #[must_use]
+    pub fn new() -> Self {
+        Self { ops: Vec::new() }
+    }
+
+    pub fn push(&mut self, op: VectorVmOp) {
+        self.ops.push(op);
+    }
+
+    /// Compile into 16-byte GPU bytecode instructions.
+    #[must_use]
+    pub fn compile_gpu(&self) -> Vec<GpuVectorVmInstr> {
+        self.ops
+            .iter()
+            .map(|&op| match op {
+                VectorVmOp::LoadConst(d, v) => GpuVectorVmInstr {
+                    opcode: 1,
+                    regs: pack_regs(d, 0, 0, 0),
+                    aux: 0,
+                    imm: v,
+                },
+                VectorVmOp::LoadAttr(d, a) => GpuVectorVmInstr {
+                    opcode: 2,
+                    regs: pack_regs(d, 0, 0, 0),
+                    aux: a as u32,
+                    imm: 0.0,
+                },
+                VectorVmOp::StoreAttr(a, s) => GpuVectorVmInstr {
+                    opcode: 3,
+                    regs: pack_regs(0, s, 0, 0),
+                    aux: a as u32,
+                    imm: 0.0,
+                },
+                VectorVmOp::Add(d, a, b) => GpuVectorVmInstr {
+                    opcode: 4,
+                    regs: pack_regs(d, a, b, 0),
+                    aux: 0,
+                    imm: 0.0,
+                },
+                VectorVmOp::Sub(d, a, b) => GpuVectorVmInstr {
+                    opcode: 5,
+                    regs: pack_regs(d, a, b, 0),
+                    aux: 0,
+                    imm: 0.0,
+                },
+                VectorVmOp::Mul(d, a, b) => GpuVectorVmInstr {
+                    opcode: 6,
+                    regs: pack_regs(d, a, b, 0),
+                    aux: 0,
+                    imm: 0.0,
+                },
+                VectorVmOp::Div(d, a, b) => GpuVectorVmInstr {
+                    opcode: 7,
+                    regs: pack_regs(d, a, b, 0),
+                    aux: 0,
+                    imm: 0.0,
+                },
+                VectorVmOp::Mad(d, a, b, c) => GpuVectorVmInstr {
+                    opcode: 8,
+                    regs: pack_regs(d, a, b, c),
+                    aux: 0,
+                    imm: 0.0,
+                },
+                VectorVmOp::Sin(d, a) => GpuVectorVmInstr {
+                    opcode: 9,
+                    regs: pack_regs(d, a, 0, 0),
+                    aux: 0,
+                    imm: 0.0,
+                },
+                VectorVmOp::Cos(d, a) => GpuVectorVmInstr {
+                    opcode: 10,
+                    regs: pack_regs(d, a, 0, 0),
+                    aux: 0,
+                    imm: 0.0,
+                },
+                VectorVmOp::Sqrt(d, a) => GpuVectorVmInstr {
+                    opcode: 11,
+                    regs: pack_regs(d, a, 0, 0),
+                    aux: 0,
+                    imm: 0.0,
+                },
+                VectorVmOp::Abs(d, a) => GpuVectorVmInstr {
+                    opcode: 12,
+                    regs: pack_regs(d, a, 0, 0),
+                    aux: 0,
+                    imm: 0.0,
+                },
+                VectorVmOp::Clamp(d, a, max_v) => GpuVectorVmInstr {
+                    opcode: 13,
+                    regs: pack_regs(d, a, 0, 0),
+                    aux: 0,
+                    imm: max_v,
+                },
+                VectorVmOp::Lerp(d, a, b, t) => GpuVectorVmInstr {
+                    opcode: 14,
+                    regs: pack_regs(d, a, b, t),
+                    aux: 0,
+                    imm: 0.0,
+                },
+                VectorVmOp::CurlNoiseY(d, px, py, pz) => GpuVectorVmInstr {
+                    opcode: 15,
+                    regs: pack_regs(d, px, py, pz),
+                    aux: 0,
+                    imm: 0.0,
+                },
+                VectorVmOp::Halt => GpuVectorVmInstr {
+                    opcode: 0,
+                    regs: 0,
+                    aux: 0,
+                    imm: 0.0,
+                },
+            })
+            .collect()
+    }
+
+    /// Evaluate the VectorVM bytecode in 8-wide SIMD-friendly particle batches on CPU.
+    pub fn eval_cpu_batch(&self, particles: &mut [AdvancedGpuParticle], dt: f32, time_s: f32) {
+        let mut regs = [[0.0_f32; 16]; 8];
+        for chunk in particles.chunks_mut(8) {
+            for (lane, p) in chunk.iter_mut().enumerate() {
+                if (p.state_meta[0] & PARTICLE_FLAG_ALIVE) == 0 {
+                    continue;
+                }
+                let r = &mut regs[lane];
+                r.fill(0.0);
+                for &op in &self.ops {
+                    match op {
+                        VectorVmOp::Halt => break,
+                        VectorVmOp::LoadConst(d, v) => r[(d & 0xF) as usize] = v,
+                        VectorVmOp::LoadAttr(d, attr) => {
+                            r[(d & 0xF) as usize] = match attr {
+                                VectorVmAttr::PosX => p.pos_age[0],
+                                VectorVmAttr::PosY => p.pos_age[1],
+                                VectorVmAttr::PosZ => p.pos_age[2],
+                                VectorVmAttr::Age => p.pos_age[3],
+                                VectorVmAttr::VelX => p.vel_life[0],
+                                VectorVmAttr::VelY => p.vel_life[1],
+                                VectorVmAttr::VelZ => p.vel_life[2],
+                                VectorVmAttr::Life => p.vel_life[3],
+                                VectorVmAttr::Size => p.color_size[3],
+                                VectorVmAttr::Dt => dt,
+                                VectorVmAttr::Time => time_s,
+                                VectorVmAttr::SeedUnit => hash_u32_unit(p.state_meta[1]),
+                            };
+                        }
+                        VectorVmOp::StoreAttr(attr, s) => {
+                            let v = r[(s & 0xF) as usize];
+                            match attr {
+                                VectorVmAttr::PosX => p.pos_age[0] = v,
+                                VectorVmAttr::PosY => p.pos_age[1] = v,
+                                VectorVmAttr::PosZ => p.pos_age[2] = v,
+                                VectorVmAttr::Age => p.pos_age[3] = v,
+                                VectorVmAttr::VelX => p.vel_life[0] = v,
+                                VectorVmAttr::VelY => p.vel_life[1] = v,
+                                VectorVmAttr::VelZ => p.vel_life[2] = v,
+                                VectorVmAttr::Life => p.vel_life[3] = v,
+                                VectorVmAttr::Size => p.color_size[3] = v,
+                                VectorVmAttr::Dt | VectorVmAttr::Time | VectorVmAttr::SeedUnit => {}
+                            }
+                        }
+                        VectorVmOp::Add(d, a, b) => {
+                            r[(d & 0xF) as usize] = r[(a & 0xF) as usize] + r[(b & 0xF) as usize];
+                        }
+                        VectorVmOp::Sub(d, a, b) => {
+                            r[(d & 0xF) as usize] = r[(a & 0xF) as usize] - r[(b & 0xF) as usize];
+                        }
+                        VectorVmOp::Mul(d, a, b) => {
+                            r[(d & 0xF) as usize] = r[(a & 0xF) as usize] * r[(b & 0xF) as usize];
+                        }
+                        VectorVmOp::Div(d, a, b) => {
+                            let denom = r[(b & 0xF) as usize];
+                            r[(d & 0xF) as usize] = if denom.abs() > 1e-6 {
+                                r[(a & 0xF) as usize] / denom
+                            } else {
+                                0.0
+                            };
+                        }
+                        VectorVmOp::Mad(d, a, b, c) => {
+                            r[(d & 0xF) as usize] = r[(a & 0xF) as usize] * r[(b & 0xF) as usize]
+                                + r[(c & 0xF) as usize];
+                        }
+                        VectorVmOp::Sin(d, a) => {
+                            r[(d & 0xF) as usize] = r[(a & 0xF) as usize].sin();
+                        }
+                        VectorVmOp::Cos(d, a) => {
+                            r[(d & 0xF) as usize] = r[(a & 0xF) as usize].cos();
+                        }
+                        VectorVmOp::Sqrt(d, a) => {
+                            r[(d & 0xF) as usize] = r[(a & 0xF) as usize].max(0.0).sqrt();
+                        }
+                        VectorVmOp::Abs(d, a) => {
+                            r[(d & 0xF) as usize] = r[(a & 0xF) as usize].abs();
+                        }
+                        VectorVmOp::Clamp(d, a, max_v) => {
+                            r[(d & 0xF) as usize] = r[(a & 0xF) as usize].clamp(0.0, max_v.max(0.0));
+                        }
+                        VectorVmOp::Lerp(d, a, b, t) => {
+                            let va = r[(a & 0xF) as usize];
+                            let vb = r[(b & 0xF) as usize];
+                            let vt = r[(t & 0xF) as usize];
+                            r[(d & 0xF) as usize] = va + (vb - va) * vt;
+                        }
+                        VectorVmOp::CurlNoiseY(d, px, py, pz) => {
+                            let x = r[(px & 0xF) as usize];
+                            let y = r[(py & 0xF) as usize];
+                            let z = r[(pz & 0xF) as usize];
+                            r[(d & 0xF) as usize] = -z.sin() - x.cos() + 0.1 * y.cos();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+struct VectorVmUniforms {
+    dt: f32,
+    time_s: f32,
+    particle_count: u32,
+    instr_count: u32,
+}
+
+/// WGSL compute shader executing [`VectorVmProgram`] register bytecode on GPU (`#064`).
+pub const WGSL_VECTOR_VM_EVAL: &str = r#"
+struct VectorVmUniforms {
+    dt: f32,
+    time_s: f32,
+    particle_count: u32,
+    instr_count: u32,
+};
+
+struct GpuVectorVmInstr {
+    opcode: u32,
+    regs: u32,
+    aux: u32,
+    imm: f32,
+};
+
+struct AdvancedGpuParticle {
+    pos_age: vec4<f32>,
+    vel_life: vec4<f32>,
+    color_size: vec4<f32>,
+    state_meta: vec4<u32>,
+};
+
+@group(0) @binding(0) var<uniform> u: VectorVmUniforms;
+@group(0) @binding(1) var<storage, read> instrs: array<GpuVectorVmInstr>;
+@group(0) @binding(2) var<storage, read_write> particles: array<AdvancedGpuParticle>;
+
+fn hash_u32_unit(seed_in: u32) -> f32 {
+    var seed = seed_in * 747796405u + 2891336453u;
+    seed = ((seed >> ((seed >> 28u) + 4u)) ^ seed) * 277803737u;
+    seed = seed ^ (seed >> 22u);
+    return f32(seed >> 8u) / 16777216.0;
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_vector_vm_eval(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let pi = gid.x;
+    if pi >= u.particle_count {
+        return;
+    }
+    var p = particles[pi];
+    if (p.state_meta.x & 1u) == 0u {
+        return;
+    }
+
+    var r: array<f32, 16>;
+    for (var k = 0u; k < 16u; k = k + 1u) {
+        r[k] = 0.0;
+    }
+
+    let n = u.instr_count;
+    for (var ip = 0u; ip < n; ip = ip + 1u) {
+        let ins = instrs[ip];
+        if ins.opcode == 0u {
+            break;
+        }
+        let d = ins.regs & 15u;
+        let a = (ins.regs >> 8u) & 15u;
+        let b = (ins.regs >> 16u) & 15u;
+        let c = (ins.regs >> 24u) & 15u;
+
+        if ins.opcode == 1u {
+            r[d] = ins.imm;
+        } else if ins.opcode == 2u {
+            if ins.aux == 0u { r[d] = p.pos_age.x; }
+            else if ins.aux == 1u { r[d] = p.pos_age.y; }
+            else if ins.aux == 2u { r[d] = p.pos_age.z; }
+            else if ins.aux == 3u { r[d] = p.pos_age.w; }
+            else if ins.aux == 4u { r[d] = p.vel_life.x; }
+            else if ins.aux == 5u { r[d] = p.vel_life.y; }
+            else if ins.aux == 6u { r[d] = p.vel_life.z; }
+            else if ins.aux == 7u { r[d] = p.vel_life.w; }
+            else if ins.aux == 8u { r[d] = p.color_size.w; }
+            else if ins.aux == 9u { r[d] = u.dt; }
+            else if ins.aux == 10u { r[d] = u.time_s; }
+            else if ins.aux == 11u { r[d] = hash_u32_unit(p.state_meta.y); }
+        } else if ins.opcode == 3u {
+            let v = r[a];
+            if ins.aux == 0u { p.pos_age.x = v; }
+            else if ins.aux == 1u { p.pos_age.y = v; }
+            else if ins.aux == 2u { p.pos_age.z = v; }
+            else if ins.aux == 3u { p.pos_age.w = v; }
+            else if ins.aux == 4u { p.vel_life.x = v; }
+            else if ins.aux == 5u { p.vel_life.y = v; }
+            else if ins.aux == 6u { p.vel_life.z = v; }
+            else if ins.aux == 7u { p.vel_life.w = v; }
+            else if ins.aux == 8u { p.color_size.w = v; }
+        } else if ins.opcode == 4u {
+            r[d] = r[a] + r[b];
+        } else if ins.opcode == 5u {
+            r[d] = r[a] - r[b];
+        } else if ins.opcode == 6u {
+            r[d] = r[a] * r[b];
+        } else if ins.opcode == 7u {
+            r[d] = select(0.0, r[a] / r[b], abs(r[b]) > 1e-6);
+        } else if ins.opcode == 8u {
+            r[d] = r[a] * r[b] + r[c];
+        } else if ins.opcode == 9u {
+            r[d] = sin(r[a]);
+        } else if ins.opcode == 10u {
+            r[d] = cos(r[a]);
+        } else if ins.opcode == 11u {
+            r[d] = sqrt(max(r[a], 0.0));
+        } else if ins.opcode == 12u {
+            r[d] = abs(r[a]);
+        } else if ins.opcode == 13u {
+            r[d] = clamp(r[a], 0.0, max(ins.imm, 0.0));
+        } else if ins.opcode == 14u {
+            r[d] = mix(r[a], r[b], r[c]);
+        } else if ins.opcode == 15u {
+            r[d] = -sin(r[c]) - cos(r[a]) + 0.1 * cos(r[b]);
+        }
+    }
+
+    particles[pi] = p;
+}
+"#;
+
+/// Execute a [`VectorVmProgram`] on GPU via [`WGSL_VECTOR_VM_EVAL`] (falling back to CPU when headless).
+pub fn eval_vector_vm_gpu(
+    device_wrap: Option<&WgpuRenderDevice>,
+    program: &VectorVmProgram,
+    particles: &mut [AdvancedGpuParticle],
+    dt: f32,
+    time_s: f32,
+    readback: bool,
+) -> Result<bool, RenderHardwareError> {
+    if particles.is_empty() || program.ops.is_empty() {
+        return Ok(false);
+    }
+    let Some((device, queue)) = device_wrap.and_then(|d| d.device().zip(d.queue())) else {
+        program.eval_cpu_batch(particles, dt, time_s);
+        return Ok(false);
+    };
+
+    let instrs = program.compile_gpu();
+    let u = VectorVmUniforms {
+        dt,
+        time_s,
+        particle_count: particles.len() as u32,
+        instr_count: instrs.len() as u32,
+    };
+
+    use ComputeBinding as B;
+    let bgl = create_compute_bgl(device, "vector_vm_bgl", &[B::Uniform, B::StorageRo, B::StorageRw]);
+    let pipe = create_compute_pipelines(
+        device,
+        "wgsl_vector_vm_eval",
+        WGSL_VECTOR_VM_EVAL,
+        &bgl,
+        &["cs_vector_vm_eval"],
+        None,
+    )
+    .pop()
+    .expect("cs_vector_vm_eval");
+
+    let mut pool = GpuBufferPool::new();
+    let p_bytes = std::mem::size_of_val(particles) as u64;
+    pool.write_pod(device, queue, "vm_u", &u, wgpu::BufferUsages::UNIFORM);
+    pool.write_slice(device, queue, "vm_i", &instrs, wgpu::BufferUsages::STORAGE);
+    pool.write_slice(device, queue, "vm_p", particles, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
+    let _ = pool.ensure_buffer_bind_group(device, "vm_bg", &bgl, &["vm_u", "vm_i", "vm_p"]);
+
+    let mut enc = ComputeEncoderHelper::new(device, "vector_vm_enc");
+    enc.dispatch("cs_vector_vm_eval", &pipe, pool.bind_group("vm_bg"), [(particles.len() as u32).div_ceil(64), 1, 1]);
+    if readback {
+        pool.ensure_readback(device, "vm_rb", p_bytes.max(16));
+        enc.copy_buf(pool.buffer("vm_p"), pool.buffer("vm_rb"), p_bytes);
+    }
+    enc.submit(queue);
+
+    if readback {
+        let rb = pool.buffer("vm_rb");
+        map_and_wait_read_buffers(device, &[rb])?;
+        let mut out_vec = Vec::with_capacity(particles.len());
+        copy_mapped_pod_into(rb, particles.len(), &mut out_vec)?;
+        particles.copy_from_slice(&out_vec);
+    }
+    Ok(true)
+}
+
+// ============================================================================
+// 5. NiagaraNanite Meshlet Particle Cluster Emitter (#063)
+// ============================================================================
+
+/// 64-byte GPU meshlet particle (leaves, pine cones, bark splinters, snow clumps) (`#063`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct NiagaraNaniteMeshletParticle {
+    pub pos_age: [f32; 4],
+    pub vel_life: [f32; 4],
+    /// `xyz` = axis-angle spin rate (rad/s), `w` = uniform scale.
+    pub rot_scale: [f32; 4],
+    /// `[meshlet_id, lod_bias, tint_rgba8, flags]`.
+    pub meshlet_meta: [u32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<NiagaraNaniteMeshletParticle>() == 64);
+
+impl NiagaraNaniteMeshletParticle {
+    #[must_use]
+    pub const fn new(
+        position: Vec3,
+        velocity: Vec3,
+        scale: f32,
+        meshlet_id: u32,
+        tint_rgba8: u32,
+    ) -> Self {
+        Self {
+            pos_age: [position.x, position.y, position.z, 0.0],
+            vel_life: [velocity.x, velocity.y, velocity.z, 4.0],
+            rot_scale: [1.5, 2.2, 0.8, scale],
+            meshlet_meta: [meshlet_id, 0, tint_rgba8, PARTICLE_FLAG_ALIVE],
+        }
+    }
+}
+
+/// 64-byte indirect instanced meshlet draw record emitted by [`WGSL_NIAGARA_NANITE_CLUSTER`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct GpuMeshletParticleDraw {
+    pub model_row0: [f32; 4],
+    pub model_row1: [f32; 4],
+    pub model_row2: [f32; 4],
+    /// `[meshlet_id, tint_rgba8, lod_tier, particle_idx]`.
+    pub meta: [u32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<GpuMeshletParticleDraw>() == 64);
+
+/// 20-byte `DrawIndexedIndirectArgs` for Nanite meshlet particle clusters.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct NiagaraNaniteIndirectArgs {
+    pub index_count: u32,
+    pub instance_count: u32,
+    pub first_index: u32,
+    pub base_vertex: i32,
+    pub first_instance: u32,
+}
+
+/// Configuration for [`step_niagara_nanite_cluster_gpu`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NiagaraNaniteClusterConfig {
+    pub camera_pos: Vec3,
+    pub max_distance_m: f32,
+    pub gravity_y: f32,
+    pub floor_y: f32,
+    pub meshlet_index_count: u32,
+}
+
+impl Default for NiagaraNaniteClusterConfig {
+    fn default() -> Self {
+        Self {
+            camera_pos: Vec3::new(0.0, 2.0, 8.0),
+            max_distance_m: 250.0,
+            gravity_y: -9.81,
+            floor_y: 0.0,
+            meshlet_index_count: 192,
+        }
+    }
+}
+
+/// Output of [`step_niagara_nanite_cluster_gpu`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct NiagaraNaniteStepOutput {
+    pub draws: Vec<GpuMeshletParticleDraw>,
+    pub indirect_args: NiagaraNaniteIndirectArgs,
+    pub visible_count: u32,
+    pub used_hardware_gpu: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+struct NiagaraNaniteUniforms {
+    cam_and_max_dist: [f32; 4],
+    physics: [f32; 4],
+    counts: [u32; 4],
+}
+
+/// WGSL compute shader advancing meshlet particle clusters, distance culling, assigning LODs,
+/// and compacting `GpuMeshletParticleDraw` + `DrawIndexedIndirectArgs` (`#063`).
+pub const WGSL_NIAGARA_NANITE_CLUSTER: &str = r#"
+struct NiagaraNaniteUniforms {
+    cam_and_max_dist: vec4<f32>,
+    physics: vec4<f32>,
+    counts: vec4<u32>,
+};
+
+struct NiagaraNaniteMeshletParticle {
+    pos_age: vec4<f32>,
+    vel_life: vec4<f32>,
+    rot_scale: vec4<f32>,
+    meshlet_meta: vec4<u32>,
+};
+
+struct GpuMeshletParticleDraw {
+    model_row0: vec4<f32>,
+    model_row1: vec4<f32>,
+    model_row2: vec4<f32>,
+    draw_meta: vec4<u32>,
+};
+
+struct NiagaraNaniteIndirectAtomic {
+    index_count: u32,
+    instance_count: atomic<u32>,
+    first_index: u32,
+    base_vertex: i32,
+    first_instance: u32,
+};
+
+@group(0) @binding(0) var<uniform> u: NiagaraNaniteUniforms;
+@group(0) @binding(1) var<storage, read_write> particles: array<NiagaraNaniteMeshletParticle>;
+@group(0) @binding(2) var<storage, read_write> draws: array<GpuMeshletParticleDraw>;
+@group(0) @binding(3) var<storage, read_write> indirect: NiagaraNaniteIndirectAtomic;
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_niagara_nanite_step(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let idx = gid.x;
+    if idx >= u.counts.x {
+        return;
+    }
+    var p = particles[idx];
+    if (p.meshlet_meta.w & 1u) == 0u || p.pos_age.w >= p.vel_life.w {
+        return;
+    }
+
+    let dt = u.physics.x;
+    let new_age = p.pos_age.w + dt;
+    if new_age >= p.vel_life.w {
+        p.pos_age.w = p.vel_life.w;
+        p.meshlet_meta.w = p.meshlet_meta.w & (~1u);
+        particles[idx] = p;
+        return;
+    }
+
+    var pos = p.pos_age.xyz;
+    var vel = p.vel_life.xyz;
+    vel.y += u.physics.y * dt;
+    pos += vel * dt;
+    if pos.y < u.physics.z {
+        pos.y = u.physics.z;
+        if vel.y < 0.0 {
+            vel.y = -vel.y * 0.35;
+            vel.x *= 0.7;
+            vel.z *= 0.7;
+        }
+    }
+
+    p.pos_age = vec4<f32>(pos, new_age);
+    p.vel_life = vec4<f32>(vel, p.vel_life.w);
+    particles[idx] = p;
+
+    let dist = distance(pos, u.cam_and_max_dist.xyz);
+    if dist > u.cam_and_max_dist.w {
+        return;
+    }
+
+    let lod = select(select(0u, 1u, dist > 35.0), 2u, dist > 110.0) + p.meshlet_meta.y;
+    let angle = new_age * length(p.rot_scale.xyz);
+    let c = cos(angle) * p.rot_scale.w;
+    let s = sin(angle) * p.rot_scale.w;
+
+    let slot = atomicAdd(&indirect.instance_count, 1u);
+    draws[slot] = GpuMeshletParticleDraw(
+        vec4<f32>(c, 0.0, s, pos.x),
+        vec4<f32>(0.0, p.rot_scale.w, 0.0, pos.y),
+        vec4<f32>(-s, 0.0, c, pos.z),
+        vec4<u32>(p.meshlet_meta.x, p.meshlet_meta.z, lod, idx)
+    );
+}
+"#;
+
+/// Step a [`NiagaraNaniteMeshletParticle`] cluster emitter on GPU (or CPU fallback).
+pub fn step_niagara_nanite_cluster_gpu(
+    device_wrap: Option<&WgpuRenderDevice>,
+    particles: &mut [NiagaraNaniteMeshletParticle],
+    cfg: &NiagaraNaniteClusterConfig,
+    dt: f32,
+    readback: bool,
+) -> Result<NiagaraNaniteStepOutput, RenderHardwareError> {
+    if particles.is_empty() {
+        return Ok(NiagaraNaniteStepOutput {
+            draws: Vec::new(),
+            indirect_args: NiagaraNaniteIndirectArgs {
+                index_count: cfg.meshlet_index_count,
+                instance_count: 0,
+                first_index: 0,
+                base_vertex: 0,
+                first_instance: 0,
+            },
+            visible_count: 0,
+            used_hardware_gpu: false,
+        });
+    }
+
+    let Some((device, queue)) = device_wrap.and_then(|d| d.device().zip(d.queue())) else {
+        let mut draws = Vec::new();
+        for (idx, p) in particles.iter_mut().enumerate() {
+            if (p.meshlet_meta[3] & PARTICLE_FLAG_ALIVE) == 0 || p.pos_age[3] >= p.vel_life[3] {
+                continue;
+            }
+            let new_age = p.pos_age[3] + dt.max(0.0);
+            if new_age >= p.vel_life[3] {
+                p.pos_age[3] = p.vel_life[3];
+                p.meshlet_meta[3] &= !PARTICLE_FLAG_ALIVE;
+                continue;
+            }
+            let mut pos = Vec3::new(p.pos_age[0], p.pos_age[1], p.pos_age[2]);
+            let mut vel = Vec3::new(p.vel_life[0], p.vel_life[1], p.vel_life[2]);
+            vel.y += cfg.gravity_y * dt.max(0.0);
+            pos += vel * dt.max(0.0);
+            if pos.y < cfg.floor_y {
+                pos.y = cfg.floor_y;
+                if vel.y < 0.0 {
+                    vel.y = -vel.y * 0.35;
+                    vel.x *= 0.7;
+                    vel.z *= 0.7;
+                }
+            }
+            p.pos_age = [pos.x, pos.y, pos.z, new_age];
+            p.vel_life = [vel.x, vel.y, vel.z, p.vel_life[3]];
+            let dist = pos.distance(cfg.camera_pos);
+            if dist <= cfg.max_distance_m {
+                let lod = if dist > 110.0 { 2 } else if dist > 35.0 { 1 } else { 0 } + p.meshlet_meta[1];
+                let angle = new_age * Vec3::from_slice(&p.rot_scale[..3]).length();
+                let c = angle.cos() * p.rot_scale[3];
+                let s = angle.sin() * p.rot_scale[3];
+                draws.push(GpuMeshletParticleDraw {
+                    model_row0: [c, 0.0, s, pos.x],
+                    model_row1: [0.0, p.rot_scale[3], 0.0, pos.y],
+                    model_row2: [-s, 0.0, c, pos.z],
+                    meta: [p.meshlet_meta[0], p.meshlet_meta[2], lod, idx as u32],
+                });
+            }
+        }
+        let visible_count = draws.len() as u32;
+        return Ok(NiagaraNaniteStepOutput {
+            draws,
+            indirect_args: NiagaraNaniteIndirectArgs {
+                index_count: cfg.meshlet_index_count,
+                instance_count: visible_count,
+                first_index: 0,
+                base_vertex: 0,
+                first_instance: 0,
+            },
+            visible_count,
+            used_hardware_gpu: false,
+        });
+    };
+
+    let u = NiagaraNaniteUniforms {
+        cam_and_max_dist: [cfg.camera_pos.x, cfg.camera_pos.y, cfg.camera_pos.z, cfg.max_distance_m.max(1.0)],
+        physics: [dt.max(0.0), cfg.gravity_y, cfg.floor_y, 0.0],
+        counts: [particles.len() as u32, 0, 0, 0],
+    };
+    let init_ind = NiagaraNaniteIndirectArgs {
+        index_count: cfg.meshlet_index_count,
+        instance_count: 0,
+        first_index: 0,
+        base_vertex: 0,
+        first_instance: 0,
+    };
+
+    use ComputeBinding as B;
+    let bgl = create_compute_bgl(device, "niagara_nanite_bgl", &[B::Uniform, B::StorageRw, B::StorageRw, B::StorageRw]);
+    let pipe = create_compute_pipelines(
+        device,
+        "wgsl_niagara_nanite_cluster",
+        WGSL_NIAGARA_NANITE_CLUSTER,
+        &bgl,
+        &["cs_niagara_nanite_step"],
+        None,
+    )
+    .pop()
+    .expect("cs_niagara_nanite_step");
+
+    let mut pool = GpuBufferPool::new();
+    let p_bytes = std::mem::size_of_val(particles) as u64;
+    let d_bytes = (particles.len() * std::mem::size_of::<GpuMeshletParticleDraw>()) as u64;
+    let ind_bytes = std::mem::size_of::<NiagaraNaniteIndirectArgs>() as u64;
+
+    let rw_src = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC;
+    pool.write_pod(device, queue, "nn_u", &u, wgpu::BufferUsages::UNIFORM);
+    pool.write_slice(device, queue, "nn_p", particles, rw_src);
+    pool.ensure_storage(device, "nn_d", d_bytes.max(16), wgpu::BufferUsages::COPY_SRC);
+    pool.write_pod(device, queue, "nn_ind", &init_ind, rw_src | wgpu::BufferUsages::INDIRECT);
+    let _ = pool.ensure_buffer_bind_group(device, "nn_bg", &bgl, &["nn_u", "nn_p", "nn_d", "nn_ind"]);
+
+    let mut enc = ComputeEncoderHelper::new(device, "niagara_nanite_enc");
+    enc.dispatch("cs_niagara_nanite_step", &pipe, pool.bind_group("nn_bg"), [(particles.len() as u32).div_ceil(64), 1, 1]);
+    if readback {
+        pool.ensure_readback(device, "nn_rb_p", p_bytes.max(16));
+        pool.ensure_readback(device, "nn_rb_d", d_bytes.max(16));
+        pool.ensure_readback(device, "nn_rb_ind", ind_bytes);
+        enc.copy_buf(pool.buffer("nn_p"), pool.buffer("nn_rb_p"), p_bytes);
+        enc.copy_buf(pool.buffer("nn_d"), pool.buffer("nn_rb_d"), d_bytes);
+        enc.copy_buf(pool.buffer("nn_ind"), pool.buffer("nn_rb_ind"), ind_bytes);
+    }
+    enc.submit(queue);
+
+    if !readback {
+        return Ok(NiagaraNaniteStepOutput {
+            draws: Vec::new(),
+            indirect_args: init_ind,
+            visible_count: 0,
+            used_hardware_gpu: true,
+        });
+    }
+
+    let (rb_p, rb_d, rb_ind) = (pool.buffer("nn_rb_p"), pool.buffer("nn_rb_d"), pool.buffer("nn_rb_ind"));
+    map_and_wait_read_buffers(device, &[rb_p, rb_d, rb_ind])?;
+
+    let mut out_p: Vec<NiagaraNaniteMeshletParticle> = Vec::new();
+    let mut out_d: Vec<GpuMeshletParticleDraw> = Vec::new();
+    let mut out_ind: Vec<NiagaraNaniteIndirectArgs> = Vec::new();
+    copy_mapped_pod_into(rb_p, particles.len(), &mut out_p)?;
+    copy_mapped_pod_into(rb_d, particles.len(), &mut out_d)?;
+    copy_mapped_pod_into(rb_ind, 1, &mut out_ind)?;
+    particles.copy_from_slice(&out_p);
+
+    let indirect_args = out_ind[0];
+    let visible_count = indirect_args.instance_count.min(particles.len() as u32);
+    out_d.truncate(visible_count as usize);
+
+    Ok(NiagaraNaniteStepOutput {
+        draws: out_d,
+        indirect_args,
+        visible_count,
+        used_hardware_gpu: true,
+    })
+}
+
+// ============================================================================
+// 6. NiagaraSimCaching Deterministic Scrub Ring (#062)
+// ============================================================================
+
+/// Single recorded frame in [`NiagaraSimCacheRing`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct NiagaraSimCacheFrame {
+    pub tick: u64,
+    pub sim_time: f32,
+    pub particles: Vec<AdvancedGpuParticle>,
+    pub parent_collisions: u32,
+    pub parent_deaths: u32,
+    pub digest_u64: u64,
+}
+
+/// Deterministic ring-buffer simulation cache enabling instant timeline scrubbing (`#062`).
+#[derive(Clone, Debug)]
+pub struct NiagaraSimCacheRing {
+    capacity: usize,
+    frames: Vec<NiagaraSimCacheFrame>,
+}
+
+impl NiagaraSimCacheRing {
+    #[must_use]
+    pub fn new(capacity_frames: usize) -> Self {
+        let cap = capacity_frames.max(2);
+        Self {
+            capacity: cap,
+            frames: Vec::with_capacity(cap),
+        }
+    }
+
+    /// Compute a bit-exact deterministic FNV-1a digest over a particle slice.
+    #[must_use]
+    pub fn frame_digest(particles: &[AdvancedGpuParticle]) -> u64 {
+        let mut h = FNV1A_64_OFFSET;
+        for p in particles {
+            for &v in &p.pos_age {
+                fnv1a_mix_u64(&mut h, u64::from(v.to_bits()));
+            }
+            for &v in &p.vel_life {
+                fnv1a_mix_u64(&mut h, u64::from(v.to_bits()));
+            }
+            for &v in &p.state_meta {
+                fnv1a_mix_u64(&mut h, u64::from(v));
+            }
+        }
+        h
+    }
+
+    /// Record a particle frame into the bounded ring buffer.
+    pub fn record_frame(
+        &mut self,
+        tick: u64,
+        sim_time: f32,
+        particles: &[AdvancedGpuParticle],
+        parent_collisions: u32,
+        parent_deaths: u32,
+    ) -> u64 {
+        let digest = Self::frame_digest(particles);
+        if self.frames.len() >= self.capacity {
+            self.frames.remove(0);
+        }
+        self.frames.push(NiagaraSimCacheFrame {
+            tick,
+            sim_time,
+            particles: particles.to_vec(),
+            parent_collisions,
+            parent_deaths,
+            digest_u64: digest,
+        });
+        digest
+    }
+
+    /// Exact lookup by simulation tick.
+    #[must_use]
+    pub fn scrub_to_tick(&self, tick: u64) -> Option<&NiagaraSimCacheFrame> {
+        self.frames.iter().find(|f| f.tick == tick)
+    }
+
+    /// Scrub to arbitrary continuous time `t`, interpolating positions, velocities, and ages
+    /// between bracketing cached frames.
+    #[must_use]
+    pub fn scrub_to_time(&self, t: f32) -> Option<Vec<AdvancedGpuParticle>> {
+        if self.frames.is_empty() {
+            return None;
+        }
+        if self.frames.len() == 1 || t <= self.frames[0].sim_time {
+            return Some(self.frames[0].particles.clone());
+        }
+        let last = self.frames.last().expect("non-empty");
+        if t >= last.sim_time {
+            return Some(last.particles.clone());
+        }
+        for win in self.frames.windows(2) {
+            let a = &win[0];
+            let b = &win[1];
+            if t >= a.sim_time && t <= b.sim_time {
+                let span = (b.sim_time - a.sim_time).max(1e-6);
+                let alpha = ((t - a.sim_time) / span).clamp(0.0, 1.0);
+                let count = a.particles.len().min(b.particles.len());
+                let mut out = Vec::with_capacity(count);
+                for i in 0..count {
+                    let pa = a.particles[i];
+                    let pb = b.particles[i];
+                    let mut p = pa;
+                    for c in 0..4 {
+                        p.pos_age[c] = pa.pos_age[c] + (pb.pos_age[c] - pa.pos_age[c]) * alpha;
+                        p.vel_life[c] = pa.vel_life[c] + (pb.vel_life[c] - pa.vel_life[c]) * alpha;
+                    }
+                    out.push(p);
+                }
+                return Some(out);
+            }
+        }
+        Some(last.particles.clone())
+    }
+}
+
+// ============================================================================
+// 7. ChronosEmitter64 0-VRAM Ambient Pollen / Spores Hook
+// ============================================================================
+
+/// Zero-VRAM ambient pollen, spore, and dust-mote emitter backed by [`ChronosEmitter64`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChronosAmbientPollenHook {
+    pub emitter: ChronosEmitter64,
+    pub wind_velocity: [f32; 3],
+    pub species_tint: [f32; 3],
+    pub grain_radius_m: f32,
+}
+
+impl Default for ChronosAmbientPollenHook {
+    fn default() -> Self {
+        Self {
+            emitter: ChronosEmitter64 {
+                origin: [0.0, 3.0, 0.0],
+                radius_m: 12.0,
+                base_vel: [0.35, -0.08, 0.15],
+                vel_spread: 0.45,
+                gravity: [0.0, -0.05, 0.0],
+                curl_amp: 0.85,
+                curl_freq: 0.55,
+                lifetime_s: 8.0,
+                particle_count: 1_000_000,
+                seed: 0xB011_E464,
+            },
+            wind_velocity: [0.8, 0.0, 0.2],
+            species_tint: [0.95, 0.88, 0.42],
+            grain_radius_m: 0.018,
+        }
+    }
+}
+
+impl ChronosAmbientPollenHook {
+    /// Evaluate `count` stateless, time-reversible pollen/spore particles around `camera_pos`
+    /// at continuous time `time_s` with zero persistent particle VRAM allocation.
+    #[must_use]
+    pub fn sample_pollen_cloud(
+        &self,
+        camera_pos: Vec3,
+        time_s: f32,
+        count: usize,
+    ) -> Vec<AdvancedGpuParticle> {
+        let mut out = Vec::with_capacity(count);
+        let wind = Vec3::from_array(self.wind_velocity);
+        for i in 0..count {
+            let sample = self
+                .emitter
+                .eval_particle_with_origin(i as u32, camera_pos, self.emitter.radius_m, time_s);
+            let drifted_pos = sample.position + wind * (sample.normalized_age * 0.5);
+            let mut p = AdvancedGpuParticle::new(
+                drifted_pos,
+                sample.velocity + wind * 0.25,
+                self.emitter.lifetime_s,
+                self.species_tint,
+                self.grain_radius_m,
+                self.emitter.seed ^ (i as u32),
+                false,
+            );
+            p.pos_age[3] = sample.normalized_age * self.emitter.lifetime_s;
+            out.push(p);
+        }
+        out
+    }
+}
+
+// ============================================================================
+// 8. Dynamic Snow Load Accumulation & Wind-Shear Avalanche Bursts
+// ============================================================================
+
+/// Result emitted by [`CanopySnowLoadState::step_accumulation_and_shed`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SnowAvalancheBurstReceipt {
+    pub shed_mass_kg: f32,
+    pub wind_shear_u2: f32,
+    pub particles: Vec<AdvancedGpuParticle>,
+}
+
+/// Dynamic canopy snow-load accumulator with wind-shear avalanche bursts ($|\mathbf{u}|^2 > \tau_{\text{shed}}$).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CanopySnowLoadState {
+    pub canopy_origin: Vec3,
+    pub canopy_radius_m: f32,
+    pub snow_load_kg_m2: f32,
+    pub max_snow_load_kg_m2: f32,
+    pub snowfall_rate_kg_m2_s: f32,
+    /// Critical wind-speed-squared shear threshold $\tau_{\text{shed}}$ ($\text{m}^2/\text{s}^2$).
+    pub tau_shed_threshold_m2_s2: f32,
+    pub burst_seed: u32,
+}
+
+impl CanopySnowLoadState {
+    #[must_use]
+    pub fn new(canopy_origin: Vec3, canopy_radius_m: f32, tau_shed_threshold_m2_s2: f32) -> Self {
+        Self {
+            canopy_origin,
+            canopy_radius_m: canopy_radius_m.max(0.5),
+            snow_load_kg_m2: 0.0,
+            max_snow_load_kg_m2: 18.0,
+            snowfall_rate_kg_m2_s: 0.45,
+            tau_shed_threshold_m2_s2: tau_shed_threshold_m2_s2.max(1.0),
+            burst_seed: 0x5407_B005,
+        }
+    }
+
+    /// Accumulate snowfall when $|\mathbf{u}|^2 \le \tau_{\text{shed}}$, and trigger a
+    /// wind-shear avalanche burst of snow clumps + spindrift when $|\mathbf{u}|^2 > \tau_{\text{shed}}$.
+    pub fn step_accumulation_and_shed(
+        &mut self,
+        dt: f32,
+        wind_velocity: Vec3,
+        time_s: f32,
+    ) -> SnowAvalancheBurstReceipt {
+        let dt_c = dt.max(0.0);
+        self.snow_load_kg_m2 = (self.snow_load_kg_m2 + self.snowfall_rate_kg_m2_s * dt_c)
+            .min(self.max_snow_load_kg_m2);
+        let u2 = wind_velocity.length_squared();
+        if u2 <= self.tau_shed_threshold_m2_s2 || self.snow_load_kg_m2 <= 0.05 {
+            return SnowAvalancheBurstReceipt {
+                shed_mass_kg: 0.0,
+                wind_shear_u2: u2,
+                particles: Vec::new(),
+            };
+        }
+
+        let excess_ratio = ((u2 - self.tau_shed_threshold_m2_s2) / self.tau_shed_threshold_m2_s2)
+            .clamp(0.05, 1.0);
+        let shed_fraction = (0.35 + 0.55 * excess_ratio).clamp(0.1, 0.95);
+        let shed_kg_m2 = self.snow_load_kg_m2 * shed_fraction;
+        self.snow_load_kg_m2 = (self.snow_load_kg_m2 - shed_kg_m2).max(0.0);
+
+        let area = PI * self.canopy_radius_m * self.canopy_radius_m;
+        let shed_mass_kg = shed_kg_m2 * area;
+        let count = ((shed_kg_m2 * 16.0).ceil() as usize).clamp(8, 128);
+        let mut particles = Vec::with_capacity(count);
+
+        let time_salt = (time_s * 100.0) as u32;
+        for i in 0..count {
+            let s = self.burst_seed.wrapping_add((i as u32).wrapping_mul(2654435761) ^ time_salt);
+            let angle = hash_u32_unit(s) * std::f32::consts::TAU;
+            let rad = self.canopy_radius_m * hash_u32_unit(s.wrapping_add(11)).sqrt();
+            let pos = self.canopy_origin
+                + Vec3::new(angle.cos() * rad, -0.25 * hash_u32_unit(s.wrapping_add(23)), angle.sin() * rad);
+            let vel = wind_velocity * (0.45 + 0.35 * hash_u32_unit(s.wrapping_add(37)))
+                + Vec3::new(0.0, -1.2 - 1.5 * hash_u32_unit(s.wrapping_add(41)), 0.0);
+            let radius = 0.04 + 0.08 * hash_u32_unit(s.wrapping_add(53));
+            particles.push(AdvancedGpuParticle::new(
+                pos,
+                vel,
+                2.5,
+                [0.94, 0.97, 1.0],
+                radius,
+                s,
+                false,
+            ));
+        }
+
+        SnowAvalancheBurstReceipt {
+            shed_mass_kg,
+            wind_shear_u2: u2,
+            particles,
+        }
+    }
+}

@@ -6,6 +6,7 @@ use super::{
     FIXED_DT_120HZ, fnv1a_bytes, fnv1a_f32, fnv1a_u64, fnv1a_vec3, has_group, prop_bool, prop_f32,
     prop_string_array, prop_vec3, prop_vec3_array,
 };
+use crate::arbor_showcase::ArborShowcaseBridge;
 use bevy_math::{Vec2, Vec3, Vec3Swizzles};
 use foreplay_core::{
     AssemblyExpansionConfig, AssemblyScatterPlacement, BiomePcgGraphConfig, BiomeScatterOutput,
@@ -23,6 +24,8 @@ pub struct Ravine {
     puddles: Arc<[PcgPoint]>,
     mist: Vec<PcgPoint>,
     mist_base: Vec<f32>,
+    arbor_bridge: Box<ArborShowcaseBridge>,
+    arbor_tick: u64,
     placement_hash: u64,
 }
 
@@ -308,12 +311,16 @@ impl Ravine {
             fnv1a_f32(&mut hash, p.bounds_radius);
         }
         fnv1a_u64(&mut hash, cliffs.total_instances as u64);
+        let arbor_bridge = Box::new(ArborShowcaseBridge::from_ravine(scene, &biome, &cliffs));
+        fnv1a_u64(&mut hash, arbor_bridge.placement_digest);
         Some(Self {
             biome: Arc::new(biome),
             cliffs: Arc::new(cliffs),
             puddles: puddles.into(),
             mist,
             mist_base,
+            arbor_bridge,
+            arbor_tick: 0,
             placement_hash: hash,
         })
     }
@@ -330,6 +337,9 @@ impl Ravine {
     pub fn mist(&self) -> &[PcgPoint] {
         &self.mist
     }
+    pub fn arbor_bridge(&self) -> &ArborShowcaseBridge {
+        &self.arbor_bridge
+    }
     pub fn placement_hash(&self) -> u64 {
         self.placement_hash
     }
@@ -340,12 +350,15 @@ impl Ravine {
         for (p, base) in self.mist.iter_mut().zip(&self.mist_base) {
             p.position.y = base + 0.28 * ((phase + p.rotation_yaw).sin() - p.rotation_yaw.sin());
         }
+        self.arbor_tick = tick % 1440;
+        self.arbor_bridge.step(tick);
     }
     pub(super) fn hash_into(&self, hash: &mut u64) {
         fnv1a_u64(hash, self.placement_hash);
         for p in &self.mist {
             fnv1a_f32(hash, p.position.y);
         }
+        fnv1a_vec3(hash, self.arbor_bridge.evaluate_cyclic_wind_sway(self.arbor_tick));
     }
 }
 

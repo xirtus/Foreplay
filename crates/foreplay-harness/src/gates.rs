@@ -47,7 +47,23 @@ use foreplay_script::{
     MoanProjectStemLink, RustHotReloadHost, SplicyCutsceneEdl,
 };
 use foreplay_threejs::ThreeJsParametricPolyamourAsset;
+use crate::HarnessRpcServer;
+use foreplay_atlas::{
+    GlassBoxWorkspaceState, SemanticSpatialQuery, build_default_causal_semantic_dict,
+    resolve_langsplat_spatial_query, validate_wrangle_wgsl_naga,
+};
+use foreplay_core::causal_field::{PhysTalkCommand, ResponseCardId, ResponseEnv, ResponsePalette};
+use foreplay_core::rock_forge::{RockArchetype, RockForgeConfig, RockForgeGenerator};
+use foreplay_export::causal_compiler::{
+    CapturedScan, MAX_FHDA_RECIPE_BYTES, ScanPointSample, ScanToFhdaCompiler, VompPhysGsEstimator,
+};
+use foreplay_polyamour::geo_detail::{AttrDomain, SpreadsheetSlice};
+use foreplay_polyamour::sop_dag::{
+    FhdaAsset, FhdaParamDef, FhdaParamType, FhdaParamValue, SopCache, SopDag, SopOp,
+};
+use foreplay_polyamour::wrangle_vm::{CompiledWrangle, WrangleEvalContext};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::time::Instant;
 
@@ -1783,6 +1799,488 @@ pub fn run_all_verification_gates() -> AllGatesReport {
     }
 }
 
+/// Megawave Gate Helper 1: validates `.fhda` JSON round-trip cook and Scan-to-`.fhda` + VoMP/PhysGS estimation.
+pub fn verify_fhda_roundtrip_cook_gate() -> Result<String, String> {
+    let mut dag = SopDag::new();
+    let rock = dag.add_node(
+        "basalt_core",
+        SopOp::RockForgeSop {
+            archetype: RockArchetype::ColumnarBasalt,
+            radius_m: 1.0,
+            height_m: 2.0,
+            subdivisions: 6,
+            seed: 99,
+            fractured: false,
+        },
+    );
+    let wrangle = dag.add_node(
+        "wetness_tag",
+        SopOp::AttrWrangle {
+            domain: AttrDomain::Point,
+            code: "@wetness = clamp(0.4 + 0.0, 0.0, 1.0);".into(),
+        },
+    );
+    dag.connect(rock, 0, wrangle, 0)
+        .map_err(|e| format!("SOP connect failed: {e}"))?;
+    dag.set_display_node(wrangle)
+        .map_err(|e| format!("set_display_node failed: {e}"))?;
+
+    let mut asset = FhdaAsset::new("GateBasaltRock", dag);
+    asset.params.push(FhdaParamDef {
+        key: "radius_m".into(),
+        label: "Radius".into(),
+        kind: FhdaParamType::Float,
+        default: FhdaParamValue::Float(1.0),
+        min: 0.4,
+        max: 4.0,
+        step: 0.1,
+        semantic_hint: "Rock horizontal radius".into(),
+        target_node: rock,
+        target_field: "radius_m".into(),
+    });
+
+    let encoded = asset.to_json().map_err(|e| format!("to_json failed: {e}"))?;
+    if encoded.len() >= MAX_FHDA_RECIPE_BYTES {
+        return Err(format!(
+            "authored .fhda JSON {} B exceeded {} B",
+            encoded.len(),
+            MAX_FHDA_RECIPE_BYTES
+        ));
+    }
+    let decoded = FhdaAsset::from_json(&encoded).map_err(|e| format!("from_json failed: {e}"))?;
+    let mut cache = SopCache::new();
+    let overrides = BTreeMap::from([("radius_m".into(), FhdaParamValue::Float(1.6))]);
+    let (geo_a, rep_a) = decoded
+        .cook(&[], &overrides, &mut cache)
+        .map_err(|e| format!("first cook failed: {e}"))?;
+    let (_geo_b, rep_b) = decoded
+        .cook(&[], &overrides, &mut cache)
+        .map_err(|e| format!("second cook failed: {e}"))?;
+    if geo_a.point_count == 0 || rep_a.output_hash != rep_b.output_hash || cache.hits == 0 {
+        return Err("deterministic .fhda cook or Merkle cache hit failed".into());
+    }
+
+    // Scan-to-.fhda + VoMP/PhysGS round-trip
+    let rock_cfg = RockForgeConfig::preset(RockArchetype::BlockyGranite, 1.3, 1.9, 42);
+    let rock_mesh = RockForgeGenerator::build(&rock_cfg)
+        .map_err(|e| format!("RockForgeGenerator failed: {e:?}"))?;
+    let samples: Vec<ScanPointSample> = rock_mesh
+        .vertices
+        .iter()
+        .map(|v| ScanPointSample {
+            position: v.position.to_array(),
+            normal: Some(v.normal.to_array()),
+            color_rgb: Some([0.52, 0.50, 0.48]),
+            radius: 0.05,
+            roughness_hint: Some(0.55),
+            wetness_hint: Some(0.1),
+            label_hint: Some("granite".into()),
+        })
+        .collect();
+    let scan = CapturedScan::from_point_cloud("GateGraniteScan", samples)
+        .map_err(|e| format!("CapturedScan failed: {e}"))?;
+    let inv = ScanToFhdaCompiler::default()
+        .compile(&scan)
+        .map_err(|e| format!("ScanToFhdaCompiler failed: {e}"))?;
+    if inv.fhda_bytes >= MAX_FHDA_RECIPE_BYTES {
+        return Err(format!(
+            "inverted .fhda exceeded 4 KiB budget: {} B",
+            inv.fhda_bytes
+        ));
+    }
+    let reloaded =
+        FhdaAsset::from_json(&inv.fhda_json).map_err(|e| format!("inverted from_json: {e}"))?;
+    let (inv_geo, _) = reloaded
+        .cook(&[], &BTreeMap::new(), &mut cache)
+        .map_err(|e| format!("inverted cook failed: {e}"))?;
+    if inv_geo.point_count == 0 {
+        return Err("inverted .fhda cooked 0 points".into());
+    }
+    let vomp = VompPhysGsEstimator::default()
+        .estimate(&scan)
+        .map_err(|e| format!("VompPhysGsEstimator failed: {e}"))?;
+    if vomp.clusters.is_empty() {
+        return Err("VompPhysGsEstimator produced 0 clusters".into());
+    }
+    for c in &vomp.clusters {
+        if !(0.0..=1.0).contains(&c.aleatoric_uncertainty)
+            || !(0.0..=1.0).contains(&c.epistemic_uncertainty)
+        {
+            return Err("VoMP uncertainty out of [0, 1] range".into());
+        }
+    }
+
+    Ok(format!(
+        "fhda_cook={}pts | inverted={}B (<4KiB) | vomp_clusters={}",
+        geo_a.point_count,
+        inv.fhda_bytes,
+        vomp.clusters.len()
+    ))
+}
+
+/// Megawave Gate Helper 2: validates `WrangleVM` EGraph saturation, Naga WGSL validation, and GeoDetail execution.
+pub fn verify_wrangle_egraph_wgsl_gate() -> Result<String, String> {
+    let source = "@P.y = @P.y + 0.0 + @lift * 1.0;\n@wetness = clamp(@wetness + 0.35, 0.0, 1.0);";
+    let compiled = CompiledWrangle::compile(source, AttrDomain::Point)
+        .map_err(|e| format!("WrangleVM compile failed: {e}"))?;
+    if compiled.ir.egraph_unions == 0 {
+        return Err("expected EGraph algebraic saturation unions > 0".into());
+    }
+
+    let wgsl = compiled.to_wgsl();
+    let val = validate_wrangle_wgsl_naga(&wgsl)
+        .map_err(|e| format!("Naga WGSL validation failed: {e}"))?;
+    if !val.valid {
+        return Err("Naga reported invalid WGSL".into());
+    }
+
+    let mut dag = SopDag::new();
+    let cube = dag.add_node(
+        "cube",
+        SopOp::PrimitiveGen {
+            kind: foreplay_polyamour::sop_dag::SopPrimitiveKind::Cube,
+            size: [2.0, 2.0, 2.0],
+            segments: 2,
+            rings: 2,
+        },
+    );
+    dag.set_display_node(cube)
+        .map_err(|e| format!("set_display_node: {e}"))?;
+    let mut cache = SopCache::new();
+    let mut geo = (*dag
+        .cook(&mut cache, &[], &WrangleEvalContext::default())
+        .map_err(|e| format!("cube cook failed: {e}"))?)
+    .clone();
+
+    let ctx = WrangleEvalContext {
+        time: 0.0,
+        params: BTreeMap::new(),
+        seed: 7,
+    };
+    compiled
+        .execute(&mut geo, &ctx)
+        .map_err(|e| format!("WrangleVM execute failed: {e}"))?;
+
+    let table = geo.inspect_spreadsheet(&SpreadsheetSlice {
+        domain: AttrDomain::Point,
+        row_range: 0..8,
+        columns: vec!["P".into(), "wetness".into()],
+        group_filters: Vec::new(),
+    });
+    if !table.column_names.iter().any(|c| c == "wetness") || table.rows.is_empty() {
+        return Err("SpreadsheetTable missing @wetness after WrangleVM run".into());
+    }
+
+    if CompiledWrangle::compile("@P.y = ;;;", AttrDomain::Point).is_ok() {
+        return Err("malformed Wrangle syntax unexpectedly compiled".into());
+    }
+
+    Ok(format!(
+        "egraph_unions={} | naga_entry={} | rows={}",
+        compiled.ir.egraph_unions,
+        val.entry_point,
+        table.rows.len()
+    ))
+}
+
+/// Megawave Gate Helper 3: validates `PhysTalkCommand` causal interventions on `WorldField` + `LangSplat V2` open-vocab queries.
+pub fn verify_phystalk_langsplat_gate() -> Result<String, String> {
+    let mut ws = GlassBoxWorkspaceState::default();
+    let (dict, clusters) = build_default_causal_semantic_dict();
+    ws.lang_dict = dict;
+    ws.semantic_clusters = clusters;
+
+    let query = SemanticSpatialQuery {
+        query_text: "dry pine needles downwind of campfire".into(),
+        downwind_of: Some([0.0, 0.0, 0.0]),
+        wind_dir_xz: [1.0, 0.2],
+        max_distance_m: 15.0,
+        top_k: 2,
+    };
+    let targets = resolve_langsplat_spatial_query(&ws.lang_dict, None, &query, &ws.semantic_clusters);
+    if targets.is_empty() || targets[0].card_id != ResponseCardId::DryPineNeedles {
+        return Err("LangSplat V2 failed to resolve DryPineNeedles downwind target".into());
+    }
+
+    let before_digest = ws.world_field.digest_fnv1a();
+    let cmds = [
+        PhysTalkCommand::PaintResponseCard {
+            center: Vec3::new(6.0, 0.0, 2.0),
+            radius_m: 2.0,
+            card_id: ResponseCardId::DryPineNeedles.as_u16(),
+            semantic_dict_id: ResponseCardId::DryPineNeedles.as_u16(),
+        },
+        PhysTalkCommand::IgniteStimulus {
+            center: Vec3::new(6.0, 0.0, 2.0),
+            radius_m: 2.0,
+            temperature_c: 640.0,
+            fuel_boost: 0.4,
+        },
+        PhysTalkCommand::InjectHeat {
+            center: Vec3::new(6.0, 0.0, 2.0),
+            radius_m: 2.0,
+            delta_temp_c: 60.0,
+            max_temp_c: 900.0,
+        },
+        PhysTalkCommand::InjectMoisture {
+            center: Vec3::new(-2.0, 0.5, 4.0),
+            radius_m: 2.0,
+            delta_moisture: 0.45,
+            delta_water_depth_m: 0.15,
+        },
+        PhysTalkCommand::ApplyImpulse {
+            center: Vec3::new(2.0, 0.0, 6.0),
+            radius_m: 1.5,
+            impulse_dir: Vec3::new(1.0, 0.0, 0.0),
+            magnitude: 8.0,
+            rut_depth_m: 0.12,
+        },
+        PhysTalkCommand::CarveTrench {
+            start: Vec3::new(0.0, 0.0, 0.0),
+            end: Vec3::new(4.0, 0.0, 0.0),
+            half_width_m: 0.8,
+            depth_m: 0.25,
+            looseness_boost: 0.3,
+        },
+    ];
+    for cmd in &cmds {
+        ws.world_field.apply_command(cmd);
+    }
+    ws.world_field
+        .step(0.1, &ResponsePalette::curated_default(), &ResponseEnv::default());
+    let after_digest = ws.world_field.digest_fnv1a();
+    if after_digest == before_digest || ws.world_field.populated_cell_count() == 0 {
+        return Err("PhysTalkCommands did not mutate WorldField state".into());
+    }
+
+    Ok(format!(
+        "langsplat_top={} | cells={} | digest={before_digest:016x}->{after_digest:016x}",
+        targets[0].label,
+        ws.world_field.populated_cell_count()
+    ))
+}
+
+/// Megawave Gate Helper 4: validates atomic JSON-RPC Glass-Box patch -> SpreadsheetSlice -> undo -> redo round-trip.
+pub fn verify_glassbox_atomic_undo_redo_gate() -> Result<String, String> {
+    let mut session = HarnessSession::new(IrScene::new("MegawaveUndoGateScene"));
+    let initial_scene = session.tree.active_scene.clone();
+    let initial_digest = session.glass_box_workspace.world_field.digest_fnv1a();
+
+    // 1. SOP graph patch
+    let sop_res: Value = serde_json::from_str(&HarnessRpcServer::handle_json(
+        &mut session,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "foreplay/sop_graph_patch",
+            "params": {
+                "graph_name": "GateBoulder",
+                "actions": [
+                    {
+                        "AddNode": {
+                            "temp_key": "rock",
+                            "name": "BaseRock",
+                            "op": {
+                                "RockForgeSop": {
+                                    "archetype": "ColumnarBasalt",
+                                    "radius_m": 1.2,
+                                    "height_m": 2.0,
+                                    "subdivisions": 6,
+                                    "seed": 11,
+                                    "fractured": false
+                                }
+                            }
+                        }
+                    },
+                    {
+                        "SetFlags": {
+                            "target": { "Added": "rock" },
+                            "display": true
+                        }
+                    }
+                ]
+            }
+        })
+        .to_string(),
+    ))
+    .map_err(|e| format!("parse sop_graph_patch response: {e}"))?;
+    if sop_res["result"]["success"] != true {
+        return Err(format!("sop_graph_patch failed: {sop_res}"));
+    }
+
+    // 2. Wrangle compile & run over GateBoulder
+    let wr_res: Value = serde_json::from_str(&HarnessRpcServer::handle_json(
+        &mut session,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "foreplay/wrangle_compile_and_run",
+            "params": {
+                "wrangle_name": "GateMossWrangle",
+                "target_geo": "GateBoulder",
+                "domain": "Point",
+                "source_code": "@moss_mask = clamp(@N.y + 0.0, 0.0, 1.0);"
+            }
+        })
+        .to_string(),
+    ))
+    .map_err(|e| format!("parse wrangle response: {e}"))?;
+    if wr_res["result"]["wgsl_validation"]["valid"] != true {
+        return Err(format!("wrangle Naga validation failed: {wr_res}"));
+    }
+
+    // 3. SpreadsheetSlice inspect
+    let sheet_res: Value = serde_json::from_str(&HarnessRpcServer::handle_json(
+        &mut session,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "foreplay/spreadsheet_slice",
+            "params": {
+                "target": "GateBoulder",
+                "domain": "Point",
+                "row_start": 0,
+                "row_end": 8,
+                "columns": ["P", "moss_mask"]
+            }
+        })
+        .to_string(),
+    ))
+    .map_err(|e| format!("parse spreadsheet_slice response: {e}"))?;
+    let cols = sheet_res["result"]["spreadsheet"]["column_names"]
+        .as_array()
+        .ok_or("missing spreadsheet column_names")?;
+    if !cols.iter().any(|c| c == "moss_mask") {
+        return Err(format!("spreadsheet missing moss_mask: {sheet_res}"));
+    }
+
+    // 4. PhysTalk intervention
+    let pt_res: Value = serde_json::from_str(&HarnessRpcServer::handle_json(
+        &mut session,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "foreplay/phystalk_causal_intervention",
+            "params": {
+                "label": "GateHeat",
+                "commands": [{
+                    "InjectHeat": {
+                        "center": [0.0, 0.0, 0.0],
+                        "radius_m": 2.0,
+                        "delta_temp_c": 120.0,
+                        "max_temp_c": 500.0
+                    }
+                }]
+            }
+        })
+        .to_string(),
+    ))
+    .map_err(|e| format!("parse phystalk response: {e}"))?;
+    if pt_res["result"]["success"] != true {
+        return Err(format!("phystalk failed: {pt_res}"));
+    }
+    let mutated_digest = session.glass_box_workspace.world_field.digest_fnv1a();
+    if mutated_digest == initial_digest {
+        return Err("PhysTalk did not mutate WorldField digest".into());
+    }
+
+    // 5. Undo all 3 mutating steps -> exact restoration
+    for step in 0..3 {
+        let undo_res: Value = serde_json::from_str(&HarnessRpcServer::handle_json(
+            &mut session,
+            &json!({ "jsonrpc": "2.0", "id": 10 + step, "method": "foreplay/undo", "params": {} })
+                .to_string(),
+        ))
+        .map_err(|e| format!("parse undo response: {e}"))?;
+        if undo_res["result"]["undone"] != true {
+            return Err(format!("expected undo step {step} to return undone=true"));
+        }
+    }
+
+    if session.tree.active_scene != initial_scene {
+        return Err("IrScene not restored bit-exact after undo".into());
+    }
+    if session.glass_box_workspace.world_field.digest_fnv1a() != initial_digest {
+        return Err("WorldField digest not restored after undo".into());
+    }
+    if !session.cooked_geos.is_empty() || !session.glass_box_workspace.sop_dags.is_empty() {
+        return Err("cooked_geos or sop_dags not cleared after full undo".into());
+    }
+
+    // 6. Redo all 3 steps -> exact forward restoration
+    for step in 0..3 {
+        let redo_res: Value = serde_json::from_str(&HarnessRpcServer::handle_json(
+            &mut session,
+            &json!({ "jsonrpc": "2.0", "id": 20 + step, "method": "foreplay/redo", "params": {} })
+                .to_string(),
+        ))
+        .map_err(|e| format!("parse redo response: {e}"))?;
+        if redo_res["result"]["redone"] != true {
+            return Err(format!("expected redo step {step} to return redone=true"));
+        }
+    }
+    if session.glass_box_workspace.world_field.digest_fnv1a() != mutated_digest {
+        return Err("WorldField digest not restored after redo".into());
+    }
+
+    Ok(format!(
+        "sop+wrangle+spreadsheet+phystalk undo->exact_restore->redo OK (digest={mutated_digest:016x})"
+    ))
+}
+
+/// Gate 11: MandalaEffect + CausalField + Offline Causal Compiler + Glass-Box Undo/Redo Gate.
+#[must_use]
+pub fn run_mandala_causal_glassbox_gate() -> GateResult {
+    let start = Instant::now();
+    let mut parts = Vec::new();
+    for (label, res) in [
+        ("fhda", verify_fhda_roundtrip_cook_gate()),
+        ("wrangle", verify_wrangle_egraph_wgsl_gate()),
+        ("phystalk", verify_phystalk_langsplat_gate()),
+        ("undo_redo", verify_glassbox_atomic_undo_redo_gate()),
+    ] {
+        match res {
+            Ok(msg) => parts.push(format!("{label}: {msg}")),
+            Err(err) => {
+                return GateResult {
+                    gate_number: 11,
+                    name: "Gate 11: MandalaEffect, CausalField, Offline Causal Compiler & Glass-Box Undo/Redo Gate".into(),
+                    description: "FHDA round-trip + ScanToFhda/VoMP + WrangleVM EGraph/Naga + PhysTalk/LangSplat V2 + atomic undo/redo".into(),
+                    passed: false,
+                    details: format!("{label} gate failed: {err}"),
+                    duration_ms: start.elapsed().as_millis() as u64,
+                };
+            }
+        }
+    }
+
+    GateResult {
+        gate_number: 11,
+        name: "Gate 11: MandalaEffect, CausalField, Offline Causal Compiler & Glass-Box Undo/Redo Gate".into(),
+        description: "FHDA round-trip + ScanToFhda/VoMP + WrangleVM EGraph/Naga + PhysTalk/LangSplat V2 + atomic undo/redo".into(),
+        passed: true,
+        details: parts.join(" | "),
+        duration_ms: start.elapsed().as_millis() as u64,
+    }
+}
+
+/// Runs all 10 base Foreplay gates PLUS Gate 11 (Megawave MandalaEffect + CausalField + Glass-Box).
+#[must_use]
+pub fn run_megawave_verification_gates() -> AllGatesReport {
+    let start = Instant::now();
+    let mut report = run_all_verification_gates();
+    let gate11 = run_mandala_causal_glassbox_gate();
+    if gate11.passed {
+        report.passed_gates += 1;
+    } else {
+        report.failed_gates += 1;
+    }
+    report.total_gates += 1;
+    report.gates.push(gate11);
+    report.total_duration_ms = start.elapsed().as_millis() as u64;
+    report
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1853,5 +2351,15 @@ mod tests {
         assert_eq!(report.passed_gates, 10);
         assert_eq!(report.failed_gates, 0);
         assert!(report.all_passed());
+    }
+
+    #[test]
+    fn test_gate_11_mandala_causal_glassbox_and_megawave_helpers() {
+        verify_fhda_roundtrip_cook_gate().expect("verify_fhda_roundtrip_cook_gate");
+        verify_wrangle_egraph_wgsl_gate().expect("verify_wrangle_egraph_wgsl_gate");
+        verify_phystalk_langsplat_gate().expect("verify_phystalk_langsplat_gate");
+        verify_glassbox_atomic_undo_redo_gate().expect("verify_glassbox_atomic_undo_redo_gate");
+        let g11 = run_mandala_causal_glassbox_gate();
+        assert!(g11.passed, "Gate 11 failed: {}", g11.details);
     }
 }

@@ -63,6 +63,9 @@ impl Preferences {
             revision,
         })
     }
+    pub(crate) fn is_default_unpersisted(&self) -> bool {
+        self.revision == 0
+    }
     pub(crate) fn persist(&mut self) -> Result<(), String> {
         if self.applied == self.live {
             return Ok(());

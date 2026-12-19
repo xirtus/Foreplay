@@ -14,14 +14,21 @@ path = "src/main.rs"
 [dependencies]
 foreplay-ir = { path = "../foreplay-ir" }
 foreplay-assets = { path = "../foreplay-assets" }
+foreplay-persona = { path = "../foreplay-persona" }
 foreplay-core = { path = "../foreplay-core" }
 foreplay-abilities = { path = "../foreplay-abilities" }
 foreplay-ai = { path = "../foreplay-ai" }
 foreplay-rpg = { path = "../foreplay-rpg" }
 foreplay-sim = { path = "../foreplay-sim" }
 foreplay-fps = { path = "../foreplay-fps" }
+foreplay-gameplay = { path = "../foreplay-gameplay" }
+foreplay-flora = { path = "../foreplay-flora" }
+foreplay-matsynth = { workspace = true }
 foreplay-platform = { path = "../foreplay-platform" }
 foreplay-render = { path = "../foreplay-render" }
+foreplay-terrain = { path = "../foreplay-terrain" }
+neptune = { git = "https://github.com/xirtus/neptune", tag = "v0.3.0", default-features = false, features = ["vapor"] }
+oxide-mst = { git = "https://github.com/xirtus/oxide", tag = "v0.1.0" }
 foreplay-physics = { path = "../foreplay-physics" }
 foreplay-audio = { path = "../foreplay-audio" }
 foreplay-net = { path = "../foreplay-net" }
@@ -33,6 +40,7 @@ bevy_math = { workspace = true }
 bytemuck = { workspace = true }
 egui = { workspace = true }
 egui-wgpu = { workspace = true }
+getrandom = { version = "0.4", features = ["wasm_js"] }
 gltf = { workspace = true }
 image = { workspace = true }
 wgpu = { workspace = true }

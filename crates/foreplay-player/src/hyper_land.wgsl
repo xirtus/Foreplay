@@ -1004,8 +1004,9 @@ fn eval_underwater_surface(d:vec3f,n:vec3f,gradient:vec2f,range:f32)->vec3f{
         level=f.pools[in.basin-1u][3].y;
     } else {
         // Exact per-pixel heightfield seabed lookup: zero polygonal triangle seams!
-        still_depth=max(depth_at(p),0.);
-        let seabed_y=level-depth_at(p);
+        let d_px=depth_at(p);
+        still_depth=max(d_px,0.);
+        let seabed_y=level-d_px;
         depth=max(in.p.y-seabed_y,0.);
         if depth<=0.001 {
             discard;

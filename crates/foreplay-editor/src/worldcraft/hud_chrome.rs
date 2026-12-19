@@ -1382,7 +1382,8 @@ mod tests {
         rect: Rect,
         events: Vec<Event>,
     ) -> egui::FullOutput {
-        ctx.run_ui(
+        crate::worldcraft::run_test_ui(
+            ctx,
             RawInput {
                 screen_rect: Some(rect),
                 events,

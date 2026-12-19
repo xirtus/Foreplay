@@ -1351,7 +1351,7 @@ mod tests {
             events,
             ..Default::default()
         };
-        ctx.run_ui(input, |ui| render_inspector_card(app, ui, viewport))
+        crate::worldcraft::run_test_ui(ctx, input, |ui| render_inspector_card(app, ui, viewport))
     }
 
     fn position(output: &FullOutput, text: &str) -> Option<Pos2> {
@@ -1461,7 +1461,8 @@ mod tests {
         let destination = format!("{} {}.{}()", icon("arrow-right"), actor, conn.method_name);
         for symbolic in [true, false] {
             app.worldcraft.symbolic = symbolic;
-            let output = ctx.run_ui(
+            let output = crate::worldcraft::run_test_ui(
+                &ctx,
                 RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 1600.0))),
                     ..Default::default()

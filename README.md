@@ -174,6 +174,12 @@ ring.submit_batch(pushbuf_gpu_va, &batch); // Rings VOLTA_USERMODE_A: 0 kernel s
 
 ## 30-Second Quick Start
 
+[Foreplay Project Review](docs/PROJECT_REVIEW.md) brings plans, reports, visual evidence, trajectory logs, and current checkout activity into one live dashboard. [Open the local dashboard](http://127.0.0.1:8767/).
+
+For a new Rust game, [start with an editable Foreplay template](docs/FOREPLAY_GAME_STARTER.md).
+The guide lists the existing playable references and the remaining work for
+the all-in-one sandbox.
+
 ```bash
 # 1. Clone the repository
 git clone https://github.com/xirtus/Foreplay.git

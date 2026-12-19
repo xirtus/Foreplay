@@ -549,6 +549,7 @@ pub fn verify_threejs_compiler_and_bidirectional_roundtrip_suite() -> Verificati
             include_feel_dev_hud: true,
             include_atlas_json: true,
             tone_mapping: ThreeToneMapping::AgX,
+            ..Default::default()
         },
         ThreeJsExportOptions {
             project_name: "TestWebGL".into(),
@@ -556,6 +557,7 @@ pub fn verify_threejs_compiler_and_bidirectional_roundtrip_suite() -> Verificati
             include_feel_dev_hud: false,
             include_atlas_json: false,
             tone_mapping: ThreeToneMapping::ACESFilmic,
+            ..Default::default()
         },
         ThreeJsExportOptions {
             project_name: "TestNeutral".into(),
@@ -563,6 +565,7 @@ pub fn verify_threejs_compiler_and_bidirectional_roundtrip_suite() -> Verificati
             include_feel_dev_hud: true,
             include_atlas_json: false,
             tone_mapping: ThreeToneMapping::Neutral,
+            ..Default::default()
         },
     ];
 

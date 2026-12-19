@@ -25,7 +25,24 @@ use bevy_math::{Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
 use bytemuck::{Pod, Zeroable};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
 use foreplay_core::locomotion_crafter::JointTrs;
-use foreplay_core::mounted_motion::MountedMotion;
+#[path = "../voyager_audio.rs"]
+mod voyager_audio;
+#[path = "../voyager_env.rs"]
+mod voyager_env;
+#[path = "../voyager_motion.rs"]
+mod voyager_motion;
+#[path = "../voyager_vfx.rs"]
+mod voyager_vfx;
+
+use voyager_audio::{VoyagerAudioCue, VoyagerAudioEngine};
+use voyager_env::{ScopeOverlayTextures, VoyagerEnvCatalog};
+use voyager_motion::{
+    AnimClipSlot, FpaSkeleton, MAX_BONES, MontagePlayback, SKEL_HERO_ID,
+    SKEL_MANNEQUIN_MAIN_ID, SKEL_MANNY_ID, SKEL_MINIBOT_ID, SKEL_MURDOCK_ID, SKEL_QUINN_ID,
+    SKEL_SHADOW_OPS_ID, SKEL_SPIDER_ID, SKEL_TROOPER_ID, VoyagerMotionBank,
+    viewmodel_reload_transform,
+};
+use voyager_vfx::{VoyagerVfxGpu, VoyagerVfxSim};
 use foreplay_fps::voyager_port::{
     EnergyAbilityEvent, EnergyAbilityKind, EnergyAbilityState, EnergyCastContext, VOYAGER_DT,
     VOYAGER_MAIN_CHAR_MAX_HEALTH, VoyagerBallisticSolver, VoyagerBarrelKind, VoyagerBurnState,
@@ -67,7 +84,6 @@ const FPSKIN01_STRIDE: usize = 64;
 const FPSKIN02_STRIDE: usize = 80;
 const MAX_COOKED_TRIS: usize = 120_000;
 const MAX_COL_TRIS_PER_MESH: usize = 16_000;
-const MAX_BONES: usize = 256;
 const MAX_LOCAL_LIGHTS: usize = 64;
 const MAX_WORLD_TEX_DIM: u32 = 512;
 const MAX_HERO_TEX_DIM: u32 = 1024;
@@ -101,17 +117,6 @@ const SHOWCASE_MAPS: [&str; 5] = [
     "LevelDestructibles",
 ];
 
-// Real Voyager skeletal IDs from `port_mounts/port-archives/voyager-fps/scene/skeletal/skeletal-index.json`
-const SKEL_MANNY_ID: u32 = 5268;
-const SKEL_HERO_ID: u32 = 5263;
-const SKEL_QUINN_ID: u32 = 758; // FPSKIN02
-const SKEL_MANNEQUIN_MAIN_ID: u32 = 7044;
-const SKEL_TROOPER_ID: u32 = 5284;
-const SKEL_SPIDER_ID: u32 = 5276;
-const SKEL_MINIBOT_ID: u32 = 6038;
-const SKEL_MURDOCK_ID: u32 = 5271;
-const SKEL_SHADOW_OPS_ID: u32 = 5275;
-
 const SKEL_ASSAULT_RIFLE_ID: u32 = 6836;
 const SKEL_GRIM_ELECTRIC_ID: u32 = 6864;
 const SKEL_GRIM_FLAME_ID: u32 = 6867;
@@ -128,6 +133,8 @@ const SKEL_BLADE_HERO_SWORD_ID: u32 = 6931;
 const SKEL_BLADE_ICE_AXE_ID: u32 = 6933;
 
 const MESH_BARREL_ID: u32 = 6840;
+const MESH_GRENADE_ID: u32 = 2366;
+const MESH_ROCKET_ID: u32 = 3381;
 const MESH_VASE1_ID: u32 = 273;
 const MESH_VASE2_ID: u32 = 274;
 const MESH_BOX_ID: u32 = 279;
@@ -315,14 +322,6 @@ struct ParsedFpmMesh {
     col_tris: Vec<[Vec3; 3]>,
     aabb_min: Vec3,
     aabb_max: Vec3,
-}
-
-#[derive(Debug, Clone)]
-struct FpaSkeleton {
-    names: Vec<String>,
-    parents: Vec<i32>,
-    local_binds: Vec<JointTrs>,
-    inv_binds: Vec<Mat4>,
 }
 
 #[derive(Debug, Clone)]
@@ -740,286 +739,6 @@ fn parse_fpa_mesh(bytes: &[u8]) -> Option<ParsedFpaMesh> {
     })
 }
 
-/// Real Voyager `.fpclip` keyframe animation bank powered by `MountedMotion`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum AnimRigKind {
-    Manny,
-    Soldier,
-    Spider,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum AnimClipSlot {
-    Idle,
-    Walk,
-    Run,
-    Aim,
-}
-
-#[derive(Debug, Deserialize)]
-struct MotionCatalogFile {
-    clips: Vec<MotionCatalogEntry>,
-}
-
-#[derive(Debug, Deserialize)]
-struct MotionCatalogEntry {
-    file_id: u32,
-    index: String,
-    path: String,
-    skeleton_id: u32,
-}
-
-#[derive(Debug)]
-struct LoadedMotionClip {
-    motion: MountedMotion,
-    bone_map_to_clip: HashMap<u32, Vec<Option<usize>>>,
-}
-
-#[derive(Debug)]
-struct VoyagerMotionBank {
-    clips: HashMap<(AnimRigKind, AnimClipSlot), LoadedMotionClip>,
-    loaded_count: usize,
-}
-
-impl VoyagerMotionBank {
-    fn load(archive_dir: &Path, ue_root: Option<&Path>) -> Self {
-        let mut clips = HashMap::new();
-        let mut loaded_count = 0usize;
-
-        let motion_dir = archive_dir.join("motion");
-        let Some(ue_dir) = ue_root else {
-            return Self {
-                clips,
-                loaded_count,
-            };
-        };
-        let Ok(cat_bytes) = std::fs::read(motion_dir.join("catalog.json")) else {
-            return Self {
-                clips,
-                loaded_count,
-            };
-        };
-        let Ok(catalog) = serde_json::from_slice::<MotionCatalogFile>(&cat_bytes) else {
-            return Self {
-                clips,
-                loaded_count,
-            };
-        };
-        let by_id: HashMap<u32, &MotionCatalogEntry> =
-            catalog.clips.iter().map(|c| (c.file_id, c)).collect();
-
-        // Exact verified Voyager clip IDs matching `SKM_Manny` (5269), `SK_Hero`/`SK_MannequinMain` (7045),
-        // and `SK_Greater_Spider` (5279).
-        let wanted: [(AnimRigKind, AnimClipSlot, u32); 10] = [
-            (AnimRigKind::Manny, AnimClipSlot::Idle, 4296),
-            (AnimRigKind::Manny, AnimClipSlot::Walk, 4277),
-            (AnimRigKind::Manny, AnimClipSlot::Run, 4276),
-            (AnimRigKind::Manny, AnimClipSlot::Aim, 4297),
-            (AnimRigKind::Soldier, AnimClipSlot::Idle, 4522),
-            (AnimRigKind::Soldier, AnimClipSlot::Walk, 4589),
-            (AnimRigKind::Soldier, AnimClipSlot::Run, 4588),
-            (AnimRigKind::Soldier, AnimClipSlot::Aim, 4207),
-            (AnimRigKind::Spider, AnimClipSlot::Idle, 4603),
-            (AnimRigKind::Spider, AnimClipSlot::Walk, 4610),
-        ];
-
-        for (rig, slot, fid) in wanted {
-            let Some(entry) = by_id.get(&fid) else {
-                continue;
-            };
-            let _ = entry.skeleton_id;
-            let clip_path = motion_dir.join(&entry.index);
-            let uasset_path = ue_dir.join(&entry.path);
-            let (Ok(idx_bytes), Ok(src_bytes)) =
-                (std::fs::read(&clip_path), std::fs::read(&uasset_path))
-            else {
-                continue;
-            };
-            if let Ok(motion) = MountedMotion::load(&idx_bytes, &src_bytes, true) {
-                clips.insert(
-                    (rig, slot),
-                    LoadedMotionClip {
-                        motion,
-                        bone_map_to_clip: HashMap::new(),
-                    },
-                );
-                loaded_count += 1;
-            }
-        }
-
-        Self {
-            clips,
-            loaded_count,
-        }
-    }
-
-    fn rig_for_skeletal_id(skel_id: u32) -> Option<AnimRigKind> {
-        match skel_id {
-            SKEL_MANNY_ID | 756 | SKEL_QUINN_ID => Some(AnimRigKind::Manny),
-            SKEL_HERO_ID
-            | SKEL_MANNEQUIN_MAIN_ID
-            | SKEL_TROOPER_ID
-            | SKEL_MURDOCK_ID
-            | SKEL_SHADOW_OPS_ID
-            | 5274 => Some(AnimRigKind::Soldier),
-            SKEL_SPIDER_ID => Some(AnimRigKind::Spider),
-            _ => None,
-        }
-    }
-
-    fn evaluate_bone_palette(
-        &mut self,
-        skel_id: u32,
-        skeleton: &FpaSkeleton,
-        speed_mps: f32,
-        aiming: bool,
-        time_s: f64,
-        out_mats: &mut [Mat4; MAX_BONES],
-    ) {
-        let jcount = skeleton.names.len().min(MAX_BONES);
-        let rig = Self::rig_for_skeletal_id(skel_id);
-        let (slot_a, slot_b, blend_t) = if matches!(rig, Some(AnimRigKind::Spider)) {
-            if speed_mps > 0.25 {
-                (
-                    AnimClipSlot::Idle,
-                    AnimClipSlot::Walk,
-                    (speed_mps / 2.2).clamp(0.0, 1.0),
-                )
-            } else {
-                (AnimClipSlot::Idle, AnimClipSlot::Idle, 0.0)
-            }
-        } else if aiming && speed_mps < 0.4 {
-            (AnimClipSlot::Idle, AnimClipSlot::Aim, 1.0)
-        } else if speed_mps > 4.2 {
-            (
-                AnimClipSlot::Walk,
-                AnimClipSlot::Run,
-                ((speed_mps - 4.2) / 2.2).clamp(0.0, 1.0),
-            )
-        } else if speed_mps > 0.25 {
-            (
-                if aiming {
-                    AnimClipSlot::Aim
-                } else {
-                    AnimClipSlot::Idle
-                },
-                AnimClipSlot::Walk,
-                (speed_mps / 3.4).clamp(0.0, 1.0),
-            )
-        } else if aiming {
-            (AnimClipSlot::Aim, AnimClipSlot::Aim, 0.0)
-        } else {
-            (AnimClipSlot::Idle, AnimClipSlot::Idle, 0.0)
-        };
-
-        let mut pose_a: Option<Vec<JointTrs>> = None;
-        let mut pose_b: Option<Vec<JointTrs>> = None;
-        if let Some(rk) = rig {
-            if let Some(ca) = self.clips.get_mut(&(rk, slot_a)) {
-                let map = ca
-                    .bone_map_to_clip
-                    .entry(skel_id)
-                    .or_insert_with(|| build_joint_remap(&skeleton.names, &ca.motion.joint_names))
-                    .clone();
-                if let Ok(sampled) = ca.motion.sample_local(time_s, true) {
-                    pose_a = Some(remap_pose(&skeleton.local_binds, &sampled.joints, &map));
-                }
-            }
-            if blend_t > 0.02 && slot_b != slot_a {
-                if let Some(cb) = self.clips.get_mut(&(rk, slot_b)) {
-                    let map = cb
-                        .bone_map_to_clip
-                        .entry(skel_id)
-                        .or_insert_with(|| {
-                            build_joint_remap(&skeleton.names, &cb.motion.joint_names)
-                        })
-                        .clone();
-                    if let Ok(sampled) = cb.motion.sample_local(time_s, true) {
-                        pose_b = Some(remap_pose(&skeleton.local_binds, &sampled.joints, &map));
-                    }
-                }
-            }
-        }
-
-        let mut world_mats = [Mat4::IDENTITY; MAX_BONES];
-        for i in 0..jcount {
-            let local_trs = match (&pose_a, &pose_b) {
-                (Some(pa), Some(pb)) => JointTrs {
-                    translation: pa[i].translation.lerp(pb[i].translation, blend_t),
-                    rotation: pa[i].rotation.slerp(pb[i].rotation, blend_t),
-                    scale: pa[i].scale.lerp(pb[i].scale, blend_t),
-                },
-                (Some(pa), None) => pa[i],
-                (None, Some(pb)) => pb[i],
-                (None, None) => {
-                    // Clean procedural fallback if UE .uasset source is absent
-                    let mut trs = skeleton.local_binds[i];
-                    if i == 0 && skel_id == SKEL_MINIBOT_ID {
-                        trs.translation.y += (time_s as f32 * 2.8).sin() * 0.08;
-                    } else if speed_mps > 0.3 {
-                        let swing = (time_s as f32 * 7.5).sin() * 0.24;
-                        if skeleton.names[i].eq_ignore_ascii_case("thigh_l") {
-                            trs.rotation = trs.rotation * Quat::from_rotation_z(swing);
-                        } else if skeleton.names[i].eq_ignore_ascii_case("thigh_r") {
-                            trs.rotation = trs.rotation * Quat::from_rotation_z(-swing);
-                        }
-                    }
-                    trs
-                }
-            };
-            let local_mat = Mat4::from_scale_rotation_translation(
-                local_trs.scale,
-                local_trs.rotation,
-                local_trs.translation,
-            );
-            let p = skeleton.parents[i];
-            world_mats[i] = if p < 0 {
-                local_mat
-            } else {
-                world_mats[p as usize] * local_mat
-            };
-            out_mats[i] = world_mats[i] * skeleton.inv_binds[i];
-        }
-        for mat in &mut out_mats[jcount..] {
-            *mat = Mat4::IDENTITY;
-        }
-    }
-}
-
-fn build_joint_remap(fpa_names: &[String], clip_names: &[String]) -> Vec<Option<usize>> {
-    fpa_names
-        .iter()
-        .map(|name| {
-            clip_names
-                .iter()
-                .position(|cn| cn.eq_ignore_ascii_case(name))
-        })
-        .collect()
-}
-
-fn remap_pose(
-    binds: &[JointTrs],
-    clip_joints: &[JointTrs],
-    map: &[Option<usize>],
-) -> Vec<JointTrs> {
-    binds
-        .iter()
-        .enumerate()
-        .map(|(i, rest)| {
-            if i == 0 {
-                // Discard root motion while preserving subtle hip vertical height if any
-                *rest
-            } else {
-                map.get(i)
-                    .copied()
-                    .flatten()
-                    .and_then(|ci| clip_joints.get(ci).copied())
-                    .unwrap_or(*rest)
-            }
-        })
-        .collect()
-}
-
 // ============================================================================
 // 2. Extracted `.umap` Scene Loader (`world.json`) & Exact Triangle `WorldCollider`
 // ============================================================================
@@ -1297,6 +1016,7 @@ struct VoyagerSceneArchive {
     mesh_index: HashMap<u32, MeshIndexEntry>,
     skeletal_index: HashMap<u32, SkeletalIndexEntry>,
     materials: MaterialCatalog,
+    env_catalog: VoyagerEnvCatalog,
     fpm_cache: HashMap<u32, Arc<ParsedFpmMesh>>,
     fpa_cache: HashMap<u32, Arc<ParsedFpaMesh>>,
     motion_bank: VoyagerMotionBank,
@@ -1347,6 +1067,8 @@ impl VoyagerSceneArchive {
         let ue_root = find_voyager_ue_root();
         let motion_bank = VoyagerMotionBank::load(&archive_dir, ue_root.as_deref());
         let materials = MaterialCatalog::load(&scene_dir);
+        let env_catalog =
+            VoyagerEnvCatalog::load_from_path(scene_dir.join("environment.json")).unwrap_or_default();
 
         let mut archive = Self {
             archive_dir,
@@ -1354,6 +1076,7 @@ impl VoyagerSceneArchive {
             mesh_index,
             skeletal_index,
             materials,
+            env_catalog,
             fpm_cache: HashMap::new(),
             fpa_cache: HashMap::new(),
             motion_bank,
@@ -2072,7 +1795,14 @@ struct VoyagerSandbox {
     sun_dir: Vec3,
     sun_color: [f32; 3],
     sky_color: [f32; 3],
+    fog_density: f32,
+    exposure_bias: f32,
+    bloom_intensity: f32,
+    flashlight_on: bool,
     collider: WorldCollider,
+    audio: VoyagerAudioEngine,
+    player_montage: MontagePlayback,
+    footstep_accum_m: f32,
 
     tick: u64,
     time_s: f32,
@@ -2115,6 +1845,7 @@ struct VoyagerSandbox {
 
     tracers: Vec<ActiveTracerVfx>,
     bursts: Vec<ActiveBurstVfx>,
+    vfx_sim: VoyagerVfxSim,
     hitmarker: Option<HitmarkerState>,
     banner_msg: String,
     banner_timer_s: f32,
@@ -2164,6 +1895,12 @@ impl VoyagerSandbox {
         mounted_gun.max_yaw_deg = VoyagerMountedGun::DEFAULT_MAX_YAW_DEG;
 
         let archive = VoyagerSceneArchive::load();
+        let headless_audio = cfg!(test)
+            || std::env::args().any(|a| matches!(a.as_str(), "--smoke" | "--verify" | "--capture"));
+        let audio = VoyagerAudioEngine::new(
+            archive.as_ref().map(|a| a.archive_dir.as_path()),
+            headless_audio,
+        );
 
         let mut sb = Self {
             archive,
@@ -2176,7 +1913,14 @@ impl VoyagerSandbox {
             sun_dir: Vec3::new(0.42, 0.72, 0.55).normalize(),
             sun_color: [2.55, 2.38, 2.15],
             sky_color: [0.36, 0.56, 0.88],
+            fog_density: 0.0020,
+            exposure_bias: 0.0,
+            bloom_intensity: 0.14,
+            flashlight_on: false,
             collider: WorldCollider::new(),
+            audio,
+            player_montage: MontagePlayback::new_inactive(),
+            footstep_accum_m: 0.0,
             tick: 0,
             time_s: 0.0,
             player_pos: Vec3::new(10.20, 0.0, 15.69),
@@ -2214,6 +1958,7 @@ impl VoyagerSandbox {
             targets: Vec::new(),
             tracers: Vec::with_capacity(64),
             bursts: Vec::with_capacity(32),
+            vfx_sim: VoyagerVfxSim::new(),
             hitmarker: None,
             banner_msg: String::new(),
             banner_timer_s: 3.5,
@@ -2243,6 +1988,7 @@ impl VoyagerSandbox {
         self.burns.clear();
         self.tracers.clear();
         self.bursts.clear();
+        self.vfx_sim.clear();
         self.mounted = false;
         self.has_mounted_gun = false;
         self.collider = WorldCollider::new();
@@ -2269,6 +2015,25 @@ impl VoyagerSandbox {
 
         let map_data = self.archive.as_ref().unwrap().maps[map_idx].clone();
         self.active_map_name = map_data.name.clone();
+        let mut is_indoor_map = matches!(
+            self.active_map_name.as_str(),
+            "LevelScifiHallway" | "LevelUndergroundBase"
+        );
+        if let Some(arch) = self.archive.as_ref() {
+            let env = arch.env_catalog.for_map(&self.active_map_name);
+            self.fog_density = env.fog_density.clamp(0.0002, 0.025);
+            self.exposure_bias = env.exposure_bias.clamp(-2.5, 2.5);
+            self.bloom_intensity = env.bloom_intensity.clamp(0.04, 0.60);
+            if !env.has_atmosphere && is_indoor_map {
+                is_indoor_map = true;
+            }
+        }
+        self.flashlight_on = is_indoor_map;
+        if is_indoor_map {
+            // Suppress outdoor sky/sun leak so local corridor lights & Tartarus-style flashlight drive contrast
+            self.sun_color = [0.03, 0.04, 0.055];
+            self.sky_color = [0.015, 0.020, 0.032];
+        }
 
         let mut player_start_pos = Vec3::new(0.0, 1.0, 0.0);
         let mut player_start_yaw = 0.0_f32;
@@ -2299,7 +2064,7 @@ impl VoyagerSandbox {
                         (f32::from(rgba[1]) / 255.0).powf(2.2),
                         (f32::from(rgba[2]) / 255.0).powf(2.2),
                     ];
-                    if ltype == "DirectionalLight" {
+                    if ltype == "DirectionalLight" && !is_indoor_map {
                         if let Some(d) = l.direction_fp {
                             let dir = (-Vec3::from_array(d)).try_normalize();
                             if let Some(v) = dir
@@ -2312,7 +2077,7 @@ impl VoyagerSandbox {
                         self.sun_color = [col[0] * sun_scale, col[1] * sun_scale, col[2] * sun_scale];
                         continue;
                     }
-                    if ltype == "SkyLight" {
+                    if ltype == "SkyLight" && !is_indoor_map {
                         let sky_scale = (l.intensity.unwrap_or(1.5) * 0.25).clamp(0.28, 0.85);
                         self.sky_color = [
                             (col[0] * sky_scale).max(0.14),
@@ -3086,7 +2851,12 @@ impl VoyagerSandbox {
         if slot < self.weapons.len() && slot != self.active_weapon_idx {
             self.active_weapon_idx = slot;
             self.sync_optic_idx_to_weapon();
-            let name = self.active_weapon().spec.archetype.display_name();
+            let arch = self.active_weapon().spec.archetype;
+            let name = arch.display_name();
+            self.audio.play(VoyagerAudioCue::Equip, 0.72);
+            let equip_slot = VoyagerMotionBank::equip_slot_for(arch);
+            self.player_montage
+                .trigger_default(equip_slot, equip_slot.default_duration_s());
             self.set_banner(format!("EQUIPPED: {name}"));
         }
     }
@@ -3541,6 +3311,8 @@ impl VoyagerSandbox {
                 stance_modifiers: stance_mods,
             };
             let w_events = self.active_weapon_mut().tick(dt, w_input);
+            let arch = self.active_weapon().spec.archetype;
+            let ads_now = self.active_weapon().ads_alpha > 0.25;
             for ev in w_events {
                 match ev {
                     VoyagerWeaponEvent::Fired {
@@ -3548,9 +3320,24 @@ impl VoyagerSandbox {
                         spread_deg,
                         ..
                     } => {
+                        self.audio.play(VoyagerAudioCue::Fire(arch), 0.78);
+                        let fire_slot = VoyagerMotionBank::fire_slot_for(arch, ads_now);
+                        self.player_montage
+                            .trigger_default(fire_slot, fire_slot.default_duration_s());
                         self.handle_weapon_fired(dt, shot_sequence, spread_deg, pre_shot_pose);
                     }
                     VoyagerWeaponEvent::ReloadStarted { tactical, .. } => {
+                        self.audio.play(VoyagerAudioCue::ReloadStart(arch), 0.75);
+                        let dur = match self.active_weapon().reload_state {
+                            VoyagerReloadState::Reloading { duration_s, .. } => duration_s,
+                            VoyagerReloadState::Idle => 1.85,
+                        };
+                        self.player_montage.trigger(
+                            VoyagerMotionBank::reload_slot_for(arch),
+                            dur,
+                            0.12,
+                            0.16,
+                        );
                         self.set_banner(if tactical {
                             "TACTICAL (+1) RELOAD..."
                         } else {
@@ -3563,6 +3350,7 @@ impl VoyagerSandbox {
                         chambered,
                         ..
                     } => {
+                        self.audio.play(VoyagerAudioCue::ReloadFinish(arch), 0.72);
                         let total = mag_rounds + u16::from(chambered);
                         self.set_banner(if tactical && chambered {
                             format!("RELOADED ({mag_rounds}+1 = {total})")
@@ -3571,19 +3359,44 @@ impl VoyagerSandbox {
                         });
                     }
                     VoyagerWeaponEvent::FireModeChanged { mode } => {
+                        self.audio.play(VoyagerAudioCue::UiClick, 0.50);
                         self.set_banner(format!("FIRE MODE: {}", fire_mode_label(mode)));
                     }
                     VoyagerWeaponEvent::Overheated => {
                         self.set_banner("WEAPON OVERHEATED — COOLING");
                     }
                     VoyagerWeaponEvent::DryFire => {
+                        self.audio.play(VoyagerAudioCue::DryFire(arch), 0.65);
                         self.set_banner("EMPTY MAGAZINE — PRESS [R] TO RELOAD");
                     }
                 }
             }
         }
 
-        // 9. Advance targets, ballistics, burn DoTs, VFX
+        // 9. Advance animations, footsteps, targets, ballistics, burn DoTs, VFX
+        self.player_montage.step(dt);
+        if self.grounded && !self.mounted {
+            let horiz_speed = Vec2::new(
+                self.stance.locomotion.velocity.x,
+                self.stance.locomotion.velocity.z,
+            )
+            .length();
+            if horiz_speed > 0.6 {
+                self.footstep_accum_m += horiz_speed * dt;
+                let step_stride = if self.sprint_blend > 0.45 { 1.95 } else { 1.55 };
+                if self.footstep_accum_m >= step_stride {
+                    self.footstep_accum_m -= step_stride;
+                    self.audio.play(
+                        VoyagerAudioCue::Footstep {
+                            sprinting: self.sprint_blend > 0.45,
+                        },
+                        0.42,
+                    );
+                }
+            } else {
+                self.footstep_accum_m = 0.0;
+            }
+        }
         self.step_targets(dt);
         self.step_ballistics(dt);
         self.step_vfx(dt);
@@ -3655,7 +3468,12 @@ impl VoyagerSandbox {
         self.muzzle_flash_s = 0.065;
         let (eye, cam_rot, _, _) = pre_shot_pose;
         let aim_dir = (cam_rot * Vec3::NEG_Z).normalize_or(self.forward_dir());
-        let muzzle = eye + aim_dir * 0.45;
+        let muzzle = if self.first_person {
+            eye + aim_dir * 0.45
+        } else {
+            let right = (cam_rot * Vec3::X).normalize_or(Vec3::X);
+            self.player_pos + Vec3::new(0.0, 1.32, 0.0) + right * 0.24 + aim_dir * 0.75
+        };
 
         let origin = VoyagerShotOrigin {
             shooter_id: PLAYER_ID,
@@ -3664,6 +3482,18 @@ impl VoyagerSandbox {
             tick: self.tick,
         };
         let spec = self.active_weapon().spec.clone();
+        if !matches!(
+            spec.spawn_kind,
+            foreplay_fps::voyager_port::VoyagerProjectileSpawnKind::Flamethrower
+        ) {
+            let flash_col = match spec.archetype {
+                VoyagerWeaponArchetype::ElectricGun | VoyagerWeaponArchetype::PlasmaRifle => {
+                    [0.30, 0.95, 1.0]
+                }
+                _ => [1.0, 0.78, 0.34],
+            };
+            self.vfx_sim.spawn_muzzle_flash(muzzle, aim_dir, flash_col, 0.32);
+        }
 
         match spec.spawn_kind {
             foreplay_fps::voyager_port::VoyagerProjectileSpawnKind::ElectricBeam => {
@@ -3677,14 +3507,8 @@ impl VoyagerSandbox {
                     &mut b_targets,
                     &self.abilities.active_barriers,
                 );
-                self.tracers.push(ActiveTracerVfx {
-                    start: beam_rep.beam_start,
-                    end: beam_rep.beam_end,
-                    color: [0.32, 0.92, 1.0],
-                    radius: 0.045,
-                    remaining_s: 0.14,
-                    duration_s: 0.14,
-                });
+                self.vfx_sim
+                    .spawn_electric_arc(beam_rep.beam_start, beam_rep.beam_end, 1.0);
                 if let Some(hit) = beam_rep.primary_hit {
                     self.apply_external_hit_to_target(
                         hit.target_id,
@@ -3696,14 +3520,8 @@ impl VoyagerSandbox {
                     );
                 }
                 for arc in &beam_rep.chain_arcs {
-                    self.tracers.push(ActiveTracerVfx {
-                        start: arc.from_pos,
-                        end: arc.to_pos,
-                        color: [0.45, 0.98, 1.0],
-                        radius: 0.036,
-                        remaining_s: 0.18,
-                        duration_s: 0.18,
-                    });
+                    self.vfx_sim
+                        .spawn_electric_arc(arc.from_pos, arc.to_pos, 0.75);
                     self.apply_external_hit_to_target(
                         arc.target_id,
                         arc.damage,
@@ -3721,6 +3539,8 @@ impl VoyagerSandbox {
                 }
             }
             foreplay_fps::voyager_port::VoyagerProjectileSpawnKind::Flamethrower => {
+                self.vfx_sim
+                    .spawn_flamethrower_burst(muzzle, aim_dir, dt.max(0.04));
                 let mut b_targets = self.collect_single_ballistic_targets();
                 let cone = self.solver.step_flame_cone(
                     self.tick,
@@ -3803,25 +3623,19 @@ impl VoyagerSandbox {
                                     direction,
                                 );
                                 self.stance.locomotion.position = self.player_pos;
-                                self.bursts.push(ActiveBurstVfx {
-                                    pos: self.player_pos + Vec3::new(0.0, 0.9, 0.0),
-                                    color: [0.25, 0.88, 1.0],
-                                    max_radius: 1.4,
-                                    remaining_s: 0.28,
-                                    duration_s: 0.28,
-                                    is_shockwave: true,
-                                });
+                                self.vfx_sim.spawn_shockwave_ring(
+                                    self.player_pos + Vec3::new(0.0, 0.9, 0.0),
+                                    1.4,
+                                    [0.25, 0.88, 1.0],
+                                );
                                 self.set_banner("ABILITY: DASH");
                             }
                             EnergyAbilityEvent::BarrierDeployed { center, .. } => {
-                                self.bursts.push(ActiveBurstVfx {
-                                    pos: center,
-                                    color: [0.22, 0.86, 1.0],
-                                    max_radius: 1.6,
-                                    remaining_s: 0.35,
-                                    duration_s: 0.35,
-                                    is_shockwave: true,
-                                });
+                                self.vfx_sim.spawn_shockwave_ring(
+                                    center,
+                                    1.6,
+                                    [0.22, 0.86, 1.0],
+                                );
                                 self.set_banner("ABILITY: ENERGY BARRIER DEPLOYED (1500 HP)");
                             }
                             EnergyAbilityEvent::HealingProbeDeployed { .. } => {
@@ -3832,14 +3646,11 @@ impl VoyagerSandbox {
                                 radius_m,
                                 hits,
                             } => {
-                                self.bursts.push(ActiveBurstVfx {
-                                    pos: origin + Vec3::new(0.0, 0.2, 0.0),
-                                    color: [0.35, 0.95, 0.72],
-                                    max_radius: radius_m,
-                                    remaining_s: 0.45,
-                                    duration_s: 0.45,
-                                    is_shockwave: true,
-                                });
+                                self.vfx_sim.spawn_shockwave_ring(
+                                    origin + Vec3::new(0.0, 0.15, 0.0),
+                                    radius_m,
+                                    [0.35, 0.95, 0.72],
+                                );
                                 for hit in &hits {
                                     self.apply_external_hit_to_target(
                                         hit.target_id,
@@ -3887,28 +3698,21 @@ impl VoyagerSandbox {
         for ev in step_events {
             match ev {
                 EnergyAbilityEvent::BarrierAbsorbed(abs) => {
-                    self.bursts.push(ActiveBurstVfx {
-                        pos: abs.point,
-                        color: [0.22, 0.92, 1.0],
-                        max_radius: 0.65,
-                        remaining_s: 0.22,
-                        duration_s: 0.22,
-                        is_shockwave: false,
-                    });
+                    self.vfx_sim
+                        .spawn_bullet_impact(abs.point, [0.22, 0.92, 1.0], false);
                 }
                 EnergyAbilityEvent::TurretBurstShot {
                     muzzle_position,
                     aim_direction,
                     ..
                 } => {
-                    self.tracers.push(ActiveTracerVfx {
-                        start: muzzle_position,
-                        end: muzzle_position + aim_direction * 4.5,
-                        color: [0.28, 1.0, 0.62],
-                        radius: 0.025,
-                        remaining_s: 0.08,
-                        duration_s: 0.08,
-                    });
+                    self.vfx_sim.spawn_ribbon_trail(
+                        muzzle_position,
+                        muzzle_position + aim_direction * 4.5,
+                        [0.28, 1.0, 0.62],
+                        0.055,
+                        0.08,
+                    );
                 }
                 _ => {}
             }
@@ -3958,14 +3762,8 @@ impl VoyagerSandbox {
                     radius_m,
                     ..
                 } => {
-                    self.bursts.push(ActiveBurstVfx {
-                        pos: position,
-                        color: [1.0, 0.52, 0.14],
-                        max_radius: radius_m * 0.85,
-                        remaining_s: 0.55,
-                        duration_s: 0.55,
-                        is_shockwave: true,
-                    });
+                    self.audio.play(VoyagerAudioCue::Explosion, 0.90);
+                    self.vfx_sim.spawn_explosion(position, radius_m, false);
                 }
                 _ => {}
             }
@@ -4134,14 +3932,8 @@ impl VoyagerSandbox {
                             m.radial_impulse,
                         ));
                     } else {
-                        self.bursts.push(ActiveBurstVfx {
-                            pos: hit_pt,
-                            color: [0.95, 0.78, 0.35],
-                            max_radius: 0.22,
-                            remaining_s: 0.16,
-                            duration_s: 0.16,
-                            is_shockwave: false,
-                        });
+                        self.vfx_sim
+                            .spawn_bullet_impact(hit_pt, [0.95, 0.78, 0.35], true);
                     }
                 }
             }
@@ -4167,42 +3959,24 @@ impl VoyagerSandbox {
             let is_flame = meta.is_some_and(|m| m.damage_kind == VoyagerDamageKind::Flame);
             let is_plasma = meta.is_some_and(|m| m.damage_kind == VoyagerDamageKind::Plasma);
             let is_rocket = meta.is_some_and(|m| m.splash_radius_m > 0.0);
-            if (proj.position - prev).length_squared() > 1e-5 {
-                self.tracers.push(ActiveTracerVfx {
-                    start: prev,
-                    end: proj.position,
-                    color: if proj.owner_id >= ENEMY_TEAM_OWNER_BASE {
-                        [1.0, 0.25, 0.22]
-                    } else if is_flame {
-                        [1.0, 0.45, 0.08]
-                    } else if is_plasma {
-                        [0.32, 0.94, 1.0]
-                    } else if is_rocket {
-                        [1.0, 0.75, 0.22]
-                    } else {
-                        [1.0, 0.88, 0.42]
-                    },
-                    radius: if is_flame {
-                        0.14
-                    } else if is_rocket {
-                        0.06
-                    } else {
-                        0.022
-                    },
-                    remaining_s: if is_flame { 0.22 } else { 0.06 },
-                    duration_s: if is_flame { 0.22 } else { 0.06 },
-                });
+            if !is_flame && (proj.position - prev).length_squared() > 1e-5 {
+                let color = if proj.owner_id >= ENEMY_TEAM_OWNER_BASE {
+                    [1.0, 0.25, 0.22]
+                } else if is_plasma {
+                    [0.32, 0.94, 1.0]
+                } else if is_rocket {
+                    [1.0, 0.75, 0.22]
+                } else {
+                    [1.0, 0.88, 0.42]
+                };
+                let width = if is_rocket { 0.12 } else { 0.048 };
+                self.vfx_sim
+                    .spawn_ribbon_trail(prev, proj.position, color, width, 0.075);
             }
 
             for abs in &outcome.barrier_absorptions {
-                self.bursts.push(ActiveBurstVfx {
-                    pos: abs.point,
-                    color: [0.22, 0.92, 1.0],
-                    max_radius: 0.6,
-                    remaining_s: 0.22,
-                    duration_s: 0.22,
-                    is_shockwave: false,
-                });
+                self.vfx_sim
+                    .spawn_bullet_impact(abs.point, [0.22, 0.92, 1.0], false);
             }
 
             if outcome.radial_blasts.is_empty() {
@@ -4245,25 +4019,13 @@ impl VoyagerSandbox {
         self.projectiles = projs;
 
         if hit_player {
-            self.bursts.push(ActiveBurstVfx {
-                pos: player_center,
-                color: [1.0, 0.25, 0.20],
-                max_radius: 0.7,
-                remaining_s: 0.2,
-                duration_s: 0.2,
-                is_shockwave: false,
-            });
+            self.vfx_sim
+                .spawn_bullet_impact(player_center, [1.0, 0.25, 0.20], false);
         }
 
         for (origin, dmg_r, owner, base_dmg, force_r, impulse_str) in radial_queue {
-            self.bursts.push(ActiveBurstVfx {
-                pos: origin,
-                color: [1.0, 0.56, 0.14],
-                max_radius: dmg_r,
-                remaining_s: 0.62,
-                duration_s: 0.62,
-                is_shockwave: true,
-            });
+            self.audio.play(VoyagerAudioCue::Explosion, 0.90);
+            self.vfx_sim.spawn_explosion(origin, dmg_r, false);
             let mut single_targets = self.collect_single_ballistic_targets();
             let report = resolve_radial_blast(
                 VoyagerRadialBlastSpec {
@@ -4356,23 +4118,36 @@ impl VoyagerSandbox {
         }
 
         if damage > 0.0 {
+            if let Some((bkind, bpos)) = barrel_blast {
+                self.audio.play(VoyagerAudioCue::Explosion, 0.85);
+                self.vfx_sim.spawn_explosion(
+                    bpos,
+                    5.5,
+                    matches!(bkind, VoyagerBarrelKind::Plasma),
+                );
+            } else if source_tag.contains("METAL") || source_tag.contains("ROBOT") {
+                self.audio.play(VoyagerAudioCue::ImpactMetal, 0.58);
+            } else {
+                self.audio.play(VoyagerAudioCue::ImpactFlesh, 0.55);
+            }
+            if let Some((ArenaTargetKind::DestructibleCrate, kpos)) = killed_kind {
+                self.vfx_sim.spawn_destructible_smoke(kpos);
+            }
             self.hitmarker = Some(HitmarkerState {
                 remaining_s: 0.20,
                 is_crit,
                 is_kill: killed_kind.is_some(),
             });
-            self.bursts.push(ActiveBurstVfx {
-                pos: impact_pos,
-                color: if is_crit {
-                    [1.0, 0.34, 0.16]
-                } else {
-                    [1.0, 0.85, 0.35]
-                },
-                max_radius: if is_crit { 0.45 } else { 0.26 },
-                remaining_s: 0.24,
-                duration_s: 0.24,
-                is_shockwave: false,
-            });
+            let imp_col = if is_crit {
+                [1.0, 0.34, 0.16]
+            } else {
+                [1.0, 0.85, 0.35]
+            };
+            self.vfx_sim.spawn_bullet_impact(
+                impact_pos,
+                imp_col,
+                source_tag.contains("METAL") || source_tag.contains("ROBOT"),
+            );
             if is_crit && damage >= 180.0 {
                 self.set_banner(format!("{source_tag} · {target_label}: {damage:.0} DMG!"));
             }
@@ -4384,18 +4159,6 @@ impl VoyagerSandbox {
 
         if let Some((b_kind, b_pos)) = barrel_blast {
             let spec = b_kind.blast_spec();
-            self.bursts.push(ActiveBurstVfx {
-                pos: b_pos,
-                color: if b_kind == VoyagerBarrelKind::Plasma {
-                    [0.24, 0.92, 1.0]
-                } else {
-                    [1.0, 0.48, 0.12]
-                },
-                max_radius: spec.damage_radius_m,
-                remaining_s: 0.65,
-                duration_s: 0.65,
-                is_shockwave: true,
-            });
             let mut single_targets = self.collect_single_ballistic_targets();
             let rep = resolve_radial_blast(spec, b_pos, None, &mut single_targets);
             for h in &rep.hits {
@@ -4423,14 +4186,8 @@ impl VoyagerSandbox {
         self.streak_timer_s = 8.0;
         self.score = self.score.saturating_add(if is_crit { 150 } else { 100 });
         if kind == ArenaTargetKind::NighthawkDrone {
-            self.bursts.push(ActiveBurstVfx {
-                pos,
-                color: [1.0, 0.52, 0.16],
-                max_radius: 2.3,
-                remaining_s: 0.62,
-                duration_s: 0.62,
-                is_shockwave: true,
-            });
+            self.audio.play(VoyagerAudioCue::Explosion, 0.80);
+            self.vfx_sim.spawn_explosion(pos, 2.3, false);
         }
         if self.killstreak >= 3 {
             self.set_banner(format!("KILLSTREAK ×{} ({source_tag})", self.killstreak));
@@ -4447,6 +4204,15 @@ impl VoyagerSandbox {
             b.remaining_s = (b.remaining_s - dt).max(0.0);
         }
         self.bursts.retain(|b| b.remaining_s > 0.0);
+
+        for burn in &self.burns {
+            if let Some(t) = self.targets.iter().find(|x| x.id == burn.target_id && x.alive) {
+                self.vfx_sim.spawn_char_burn(t.pos, dt);
+            }
+        }
+        let collider = &self.collider;
+        self.vfx_sim
+            .step(dt, |o, d, dist| collider.raycast(o, d, dist));
     }
 
     fn collect_sub_ballistic_targets(&self) -> Vec<BallisticTarget> {
@@ -5170,9 +4936,24 @@ fn eval_pbr_lighting(
         } else {
             atten = pow(clamp(1.0 - d / rad, 0.0, 1.0), 1.6) / (1.0 + 0.04 * d);
         }
+        var spot_tint = vec3f(1.0);
         if (light.dir_spot.w > 0.5) {
             let cos_theta = dot(-ld, normalize(light.dir_spot.xyz));
-            atten *= smoothstep(light.cone_falloff.y, light.cone_falloff.x, cos_theta);
+            if (light.cone_falloff.w > 0.5) {
+                // Tartarus horror-lights / optics.js BEAM reflector profile
+                let r = sqrt(clamp((1.0 - cos_theta) / max(1.0 - light.cone_falloff.y, 1e-4), 0.0, 1.0));
+                let core = exp(-(r / 0.20) * (r / 0.20)) * 0.35;
+                let disc = 1.0 - smoothstep(0.48, 0.64, r);
+                let rim_d = (r - 0.52) / 0.07;
+                let rim = exp(-(rim_d * rim_d)) * 0.12;
+                let rings = 1.0 + sin(r * 31.0) * 0.05 * disc;
+                let beam_shape = ((1.0 + core) * disc + rim + 0.07 * (1.0 - disc)) * rings;
+                let cone_cut = smoothstep(light.cone_falloff.y, light.cone_falloff.y + 0.05, cos_theta);
+                atten *= beam_shape * cone_cut;
+                spot_tint = mix(vec3f(1.0), vec3f(1.0, 0.86, 0.68), smoothstep(0.336, 0.72, r));
+            } else {
+                atten *= smoothstep(light.cone_falloff.y, light.cone_falloff.x, cos_theta);
+            }
         }
         if (atten <= 0.0005) {
             continue;
@@ -5187,7 +4968,7 @@ fn eval_pbr_lighting(
             let l_ndoth = max(dot(N, l_h), 0.0);
             let l_vdoth = max(dot(V, l_h), 0.0);
             let l_spec = (d_ggx(l_ndoth, rough) * v_smith(ndotv, max(l_ndotl, 1e-4), rough)) * f_schlick(l_vdoth, f0);
-            color += (kd * albedo * (1.0 / PI) + l_spec) * light.col_int.rgb * (light.col_int.w * atten * l_ndotl);
+            color += (kd * albedo * (1.0 / PI) + l_spec) * (light.col_int.rgb * spot_tint) * (light.col_int.w * atten * l_ndotl);
         }
     }
 
@@ -5414,12 +5195,17 @@ fn fs_grade(in: VertexOut) -> @location(0) vec4f {
     let cw = max(textureSampleLevel(hdr_tex, hdr_samp, clamp(uv + vec2f(-px.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).rgb, vec3f(0.0));
     var hdr = apply_cas(c0, cn, cs, ce, cw, u.params1.y);
 
-    let b_off = px * 2.5;
-    let b0 = max(textureSampleLevel(hdr_tex, hdr_samp, clamp(uv + vec2f( b_off.x,  b_off.y), vec2f(0.0), vec2f(1.0)), 0.0).rgb, vec3f(0.0));
-    let b1 = max(textureSampleLevel(hdr_tex, hdr_samp, clamp(uv + vec2f(-b_off.x,  b_off.y), vec2f(0.0), vec2f(1.0)), 0.0).rgb, vec3f(0.0));
-    let b2 = max(textureSampleLevel(hdr_tex, hdr_samp, clamp(uv + vec2f( b_off.x, -b_off.y), vec2f(0.0), vec2f(1.0)), 0.0).rgb, vec3f(0.0));
-    let b3 = max(textureSampleLevel(hdr_tex, hdr_samp, clamp(uv + vec2f(-b_off.x, -b_off.y), vec2f(0.0), vec2f(1.0)), 0.0).rgb, vec3f(0.0));
-    let bloom = max((b0 + b1 + b2 + b3) * 0.25 - vec3f(1.05), vec3f(0.0));
+    let b_in = px * 3.0;
+    let b_out = px * 8.0;
+    let b0 = max(textureSampleLevel(hdr_tex, hdr_samp, clamp(uv + vec2f( b_in.x,  b_in.y), vec2f(0.0), vec2f(1.0)), 0.0).rgb, vec3f(0.0));
+    let b1 = max(textureSampleLevel(hdr_tex, hdr_samp, clamp(uv + vec2f(-b_in.x,  b_in.y), vec2f(0.0), vec2f(1.0)), 0.0).rgb, vec3f(0.0));
+    let b2 = max(textureSampleLevel(hdr_tex, hdr_samp, clamp(uv + vec2f( b_in.x, -b_in.y), vec2f(0.0), vec2f(1.0)), 0.0).rgb, vec3f(0.0));
+    let b3 = max(textureSampleLevel(hdr_tex, hdr_samp, clamp(uv + vec2f(-b_in.x, -b_in.y), vec2f(0.0), vec2f(1.0)), 0.0).rgb, vec3f(0.0));
+    let b4 = max(textureSampleLevel(hdr_tex, hdr_samp, clamp(uv + vec2f( b_out.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).rgb, vec3f(0.0));
+    let b5 = max(textureSampleLevel(hdr_tex, hdr_samp, clamp(uv + vec2f(-b_out.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).rgb, vec3f(0.0));
+    let b6 = max(textureSampleLevel(hdr_tex, hdr_samp, clamp(uv + vec2f(0.0,  b_out.y), vec2f(0.0), vec2f(1.0)), 0.0).rgb, vec3f(0.0));
+    let b7 = max(textureSampleLevel(hdr_tex, hdr_samp, clamp(uv + vec2f(0.0, -b_out.y), vec2f(0.0), vec2f(1.0)), 0.0).rgb, vec3f(0.0));
+    let bloom = max((b0 + b1 + b2 + b3) * 0.16 + (b4 + b5 + b6 + b7) * 0.09 - vec3f(1.02), vec3f(0.0));
     hdr += bloom * u.params1.x;
 
     var graded = agx_filmic(hdr, u.params0.y);
@@ -5587,6 +5373,8 @@ struct VoyagerRenderer {
 
     egui_ctx: egui::Context,
     egui_renderer: egui_wgpu::Renderer,
+    scope_overlays: ScopeOverlayTextures,
+    vfx_gpu: VoyagerVfxGpu,
 }
 
 impl std::fmt::Debug for VoyagerRenderer {
@@ -6314,6 +6102,18 @@ impl VoyagerRenderer {
             synced_map_epoch: 0,
             egui_ctx: egui::Context::default(),
             egui_renderer,
+            scope_overlays: ScopeOverlayTextures::discover(),
+            vfx_gpu: {
+                let mut v = VoyagerVfxGpu::new(
+                    device,
+                    queue,
+                    find_voyager_archive_dir().as_deref(),
+                    HDR_FORMAT,
+                    DEPTH_FORMAT,
+                );
+                v.ensure_depth_target(device, width, height);
+                v
+            },
         })
     }
 
@@ -6332,6 +6132,7 @@ impl VoyagerRenderer {
         self.hdr_view = hdr_view;
         self._depth_tex = depth_tex;
         self.depth_view = depth_view;
+        self.vfx_gpu.ensure_depth_target(device, w, h);
     }
 
     fn sync_gpu_assets_for_map(
@@ -6370,6 +6171,16 @@ impl VoyagerRenderer {
                 *mid,
                 upload_fpm_to_gpu(device, &parsed, *mid, &archive.materials),
             );
+        }
+        for mid in [MESH_GRENADE_ID, MESH_ROCKET_ID] {
+            if !self.fpm_gpu.contains_key(&mid)
+                && let Some(parsed) = archive.get_or_load_fpm(mid)
+            {
+                self.fpm_gpu.insert(
+                    mid,
+                    upload_fpm_to_gpu(device, &parsed, mid, &archive.materials),
+                );
+            }
         }
 
         // 2. Upload all 9 real Voyager weapon `.fpa` viewmodels & melee `.fpa` pickups
@@ -6653,19 +6464,43 @@ impl VoyagerRenderer {
             .collect();
         sorted_lights.sort_by(|a, b| b.0.total_cmp(&a.0));
 
-        let n_lights = sorted_lights.len().min(MAX_LOCAL_LIGHTS);
+        let vfx_lights = sandbox.vfx_sim.dynamic_lights();
+        let has_flashlight = usize::from(sandbox.flashlight_on);
+        let n_vfx = vfx_lights.len().min((MAX_LOCAL_LIGHTS / 2).saturating_sub(has_flashlight));
+        let n_map = sorted_lights.len().min(MAX_LOCAL_LIGHTS - n_vfx - has_flashlight);
+        let n_lights = has_flashlight + n_map + n_vfx;
         let mut light_gpu = [LocalLightGpu {
             pos_rad: [0.0; 4],
             col_int: [0.0; 4],
             dir_spot: [0.0; 4],
             cone_falloff: [0.0; 4],
         }; MAX_LOCAL_LIGHTS];
-        for (dst, (_, l)) in light_gpu.iter_mut().zip(sorted_lights.iter().take(n_lights)) {
+        if sandbox.flashlight_on {
+            let fl_pos = cam_eye + cam_fwd * 0.28 - Vec3::new(0.0, 0.12, 0.0);
+            light_gpu[0] = LocalLightGpu {
+                pos_rad: [fl_pos.x, fl_pos.y, fl_pos.z, 28.0],
+                col_int: [1.0, 0.96, 0.90, 42.0],
+                dir_spot: [cam_fwd.x, cam_fwd.y, cam_fwd.z, 1.0],
+                cone_falloff: [0.95, 0.78, 1.0, 1.0],
+            };
+        }
+        for (dst, (_, l)) in light_gpu[has_flashlight..].iter_mut().zip(sorted_lights.iter().take(n_map)) {
             *dst = LocalLightGpu {
                 pos_rad: [l.pos.x, l.pos.y, l.pos.z, l.radius],
                 col_int: [l.color[0], l.color[1], l.color[2], l.intensity],
                 dir_spot: [l.dir.x, l.dir.y, l.dir.z, f32::from(l.is_spot)],
                 cone_falloff: [l.cos_inner, l.cos_outer, f32::from(l.is_physical), 0.0],
+            };
+        }
+        for (dst, vl) in light_gpu[has_flashlight + n_map..n_lights]
+            .iter_mut()
+            .zip(vfx_lights.iter().take(n_vfx))
+        {
+            *dst = LocalLightGpu {
+                pos_rad: [vl.pos.x, vl.pos.y, vl.pos.z, vl.radius],
+                col_int: [vl.color[0], vl.color[1], vl.color[2], vl.intensity],
+                dir_spot: [0.0, -1.0, 0.0, 0.0],
+                cone_falloff: [1.0, 0.0, 0.0, 0.0],
             };
         }
         queue.write_buffer(&self.local_lights_buf, 0, bytemuck::cast_slice(&light_gpu));
@@ -6685,7 +6520,7 @@ impl VoyagerRenderer {
                 sandbox.sun_color[0],
                 sandbox.sun_color[1],
                 sandbox.sun_color[2],
-                0.0020,
+                sandbox.fog_density,
             ],
             sky_fog_meta: [
                 sandbox.sky_color[0],
@@ -6717,7 +6552,7 @@ impl VoyagerRenderer {
         };
         queue.write_buffer(&self.grade_buf, 0, bytemuck::bytes_of(&grade_u));
 
-        self.stage_world_entities(sandbox, cam_eye, cam_rot);
+        self.stage_world_entities(sandbox, cam_eye, cam_rot, view_proj);
         self.ensure_gpu_buffers(device);
 
         if !self.dyn_verts.is_empty() {
@@ -7026,6 +6861,40 @@ impl VoyagerRenderer {
             }
         }
 
+        // Pass 2v: Soft-Depth Particle & Ribbon HDR VFX Pass
+        if sandbox.vfx_sim.particle_count() > 0 {
+            self.vfx_gpu.copy_scene_depth(&mut encoder, &self._depth_tex);
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Voyager Soft VFX Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.hdr_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            self.vfx_gpu.upload_and_draw(
+                device,
+                queue,
+                &mut pass,
+                view_proj,
+                cam_eye,
+                &sandbox.vfx_sim,
+            );
+        }
+
         // Pass 2b: Dedicated Anti-Clip 1P Viewmodel Pass (`near = 0.02`, `far = 8.0`, cleared `Depth32Float`)
         let has_vm_draws = self.draws.iter().any(|d| d.is_viewmodel);
         if !self.vm_verts.is_empty() || has_vm_draws {
@@ -7156,7 +7025,18 @@ impl VoyagerRenderer {
         if let Some(vp) = raw.viewports.get_mut(&egui::ViewportId::ROOT) {
             vp.native_pixels_per_point = Some(scale);
         }
+        let scope_optic = sandbox.active_optic();
+        let scope_ads = sandbox.active_weapon().ads_alpha;
+        let scope_idx = match scope_optic {
+            VoyagerOpticSpec::Sniper8x => Some(1u8),
+            VoyagerOpticSpec::Variable6x => Some(2u8),
+            _ => None,
+        };
         let mut full_out = self.egui_ctx.run_ui(raw, |ui| {
+            if let Some(sidx) = scope_idx {
+                self.scope_overlays
+                    .draw(ui.ctx(), ui.max_rect(), sidx, scope_ads);
+            }
             paint_voyager_hud(ui, sandbox, cursor_grabbed);
         });
         for (id, changes) in &full_out.textures_delta.set {
@@ -7198,21 +7078,23 @@ impl VoyagerRenderer {
 
     fn alloc_bone_palette(
         &mut self,
-        sandbox: &mut VoyagerSandbox,
+        archive: Option<&mut VoyagerSceneArchive>,
         skel_id: u32,
         speed_mps: f32,
         aiming: bool,
         time_s: f64,
+        montage: Option<&MontagePlayback>,
     ) -> Option<usize> {
         let mesh_gpu = self.skinned_fpa_gpu.get(&skel_id)?;
         let mut mats = [Mat4::IDENTITY; MAX_BONES];
-        if let Some(archive) = sandbox.archive.as_mut() {
-            archive.motion_bank.evaluate_bone_palette(
+        if let Some(archive) = archive {
+            archive.motion_bank.evaluate_bone_palette_with_montage(
                 skel_id,
                 &mesh_gpu.skeleton,
                 speed_mps,
                 aiming,
                 time_s,
+                montage,
                 &mut mats,
             );
         }
@@ -7239,14 +7121,43 @@ impl VoyagerRenderer {
         sandbox: &mut VoyagerSandbox,
         cam_eye: Vec3,
         cam_rot: Quat,
+        view_proj: Mat4,
     ) {
+        // Extract 6 view-frustum planes for fast world-mesh culling
+        let vp_t = view_proj.transpose();
+        let raw_planes = [
+            vp_t.w_axis + vp_t.x_axis,
+            vp_t.w_axis - vp_t.x_axis,
+            vp_t.w_axis + vp_t.y_axis,
+            vp_t.w_axis - vp_t.y_axis,
+            vp_t.w_axis + vp_t.z_axis,
+            vp_t.w_axis - vp_t.z_axis,
+        ];
+        let planes = raw_planes.map(|p| {
+            let len = p.truncate().length().max(1e-6);
+            p / len
+        });
+
         // 1. All placed `.umap` static meshes & ISMs (real `.fpm` geometry)
         for pm in &sandbox.placed_meshes {
             let pos = pm.model.w_axis.truncate();
-            if (pos - sandbox.player_pos).length_squared() > 260.0 * 260.0 {
+            let d2 = (pos - sandbox.player_pos).length_squared();
+            if d2 > 260.0 * 260.0 {
                 continue;
             }
             if !self.fpm_gpu.contains_key(&pm.mesh_id) {
+                continue;
+            }
+            // Conservative bounding radius for frustum + shadow culling
+            let sx = pm.model.x_axis.truncate().length();
+            let sy = pm.model.y_axis.truncate().length();
+            let sz = pm.model.z_axis.truncate().length();
+            let bound_r = 22.0 * sx.max(sy).max(sz).max(1.0);
+            let in_frustum = planes
+                .iter()
+                .all(|pl| pl.truncate().dot(pos) + pl.w >= -bound_r);
+            let in_shadow = pm.cast_shadow && d2 <= (SHADOW_HALF_EXTENT + bound_r).powi(2);
+            if !in_frustum && !in_shadow {
                 continue;
             }
             self.draws.push(InstanceDrawCmd {
@@ -7289,14 +7200,14 @@ impl VoyagerRenderer {
         }
 
         // 3. Placed `.umap` Skeletal Characters & Props (`BP_Merchant`, `SK_Trooper`, `SKM_Quinn` FPSKIN02)
-        let placed_skels = sandbox.placed_skeletal_props.clone();
-        for (i, sp) in placed_skels.iter().enumerate() {
+        for (i, sp) in sandbox.placed_skeletal_props.iter().enumerate() {
             if let Some(slot) = self.alloc_bone_palette(
-                sandbox,
+                sandbox.archive.as_mut(),
                 sp.skeletal_id,
                 sp.speed_mps,
                 false,
                 f64::from(sandbox.time_s) + i as f64 * 0.35,
+                None,
             ) {
                 self.draws.push(InstanceDrawCmd {
                     kind: DrawKind::SkinnedFpa(sp.skeletal_id, slot),
@@ -7313,8 +7224,7 @@ impl VoyagerRenderer {
         }
 
         // 4. Live Combat Targets (`SK_MannequinMain`, `SK_Trooper`, `SK_Greater_Spider`, `SK_Minibot`, Destructibles, Barrels)
-        let targets = sandbox.targets.clone();
-        for (ti, t) in targets.iter().enumerate() {
+        for (ti, t) in sandbox.targets.iter().enumerate() {
             if !t.alive {
                 continue;
             }
@@ -7333,12 +7243,20 @@ impl VoyagerRenderer {
                 } else {
                     t.vel.with_y(0.0).length()
                 };
+                let hit_montage = (t.hit_flash_s > 0.0).then(|| MontagePlayback {
+                    slot: AnimClipSlot::HitReact,
+                    elapsed_s: (0.22 - t.hit_flash_s).max(0.0),
+                    duration_s: 0.45,
+                    blend_in_s: 0.05,
+                    blend_out_s: 0.12,
+                });
                 if let Some(pal) = self.alloc_bone_palette(
-                    sandbox,
+                    sandbox.archive.as_mut(),
                     sid,
                     spd,
                     t.kind == ArenaTargetKind::ArmoredHeavy,
                     f64::from(sandbox.time_s) + ti as f64 * 0.41,
+                    hit_montage.as_ref(),
                 ) {
                     let feet_pos = if t.kind == ArenaTargetKind::NighthawkDrone {
                         t.pos
@@ -7543,19 +7461,38 @@ impl VoyagerRenderer {
             if g.detonated {
                 continue;
             }
-            push_cylinder_to(
-                &mut self.dyn_verts,
-                g.position + Vec3::new(0.0, 0.08, 0.0),
-                0.12,
-                0.08,
-                Quat::IDENTITY,
-                10,
-                [1.0, 0.36, 0.16],
-                0.25,
-                0.4,
-                2.2,
-                MAT_EMISSIVE_TECH,
-            );
+            if self.fpm_gpu.contains_key(&MESH_GRENADE_ID) {
+                let model = Mat4::from_scale_rotation_translation(
+                    Vec3::splat(2.4),
+                    Quat::from_rotation_y(sandbox.time_s * 3.0),
+                    g.position + Vec3::new(0.0, 0.08, 0.0),
+                );
+                self.draws.push(InstanceDrawCmd {
+                    kind: DrawKind::StaticWorldFpm(MESH_GRENADE_ID),
+                    uniform: CookedInstUniform {
+                        model: model.to_cols_array_2d(),
+                        tint_meta: [-1.0, -1.0, -1.0, -1.0],
+                    },
+                    material_overrides: None,
+                    is_viewmodel: false,
+                    cast_shadow: true,
+                    mirrored: false,
+                });
+            } else {
+                push_cylinder_to(
+                    &mut self.dyn_verts,
+                    g.position + Vec3::new(0.0, 0.08, 0.0),
+                    0.12,
+                    0.08,
+                    Quat::IDENTITY,
+                    10,
+                    [1.0, 0.36, 0.16],
+                    0.25,
+                    0.4,
+                    2.2,
+                    MAT_EMISSIVE_TECH,
+                );
+            }
         }
         if sandbox.gadgets.cooking_elapsed_s.is_some() {
             let throw_dir = (cam_rot * Vec3::NEG_Z).normalize_or(Vec3::NEG_Z);
@@ -7646,12 +7583,14 @@ impl VoyagerRenderer {
         };
 
         let mut drew_skinned = false;
+        let player_montage = sandbox.player_montage.clone();
         if let Some(pal_slot) = self.alloc_bone_palette(
-            sandbox,
+            sandbox.archive.as_mut(),
             char_sid,
             speed,
             aiming,
             f64::from(sandbox.time_s),
+            Some(&player_montage),
         ) {
             let rot = Quat::from_rotation_y(sandbox.yaw_rad + FRAC_PI_2) * lean_q;
             let model = Mat4::from_rotation_translation(rot, feet_pos);
@@ -7729,13 +7668,13 @@ impl VoyagerRenderer {
         let sprint_t = sandbox.sprint_blend * (1.0 - ads_smooth);
 
         let melee_tilt = (sandbox.melee_swing_s / 0.28).clamp(0.0, 1.0);
-        let reload_dip = match weapon.reload_state {
+        let (reload_pos, reload_rot) = match weapon.reload_state {
             VoyagerReloadState::Reloading {
                 elapsed_s,
                 duration_s,
                 ..
-            } => ((elapsed_s / duration_s.max(0.1)) * PI).sin() * 0.14,
-            VoyagerReloadState::Idle => 0.0,
+            } => viewmodel_reload_transform(arch, (elapsed_s / duration_s.max(0.1)).clamp(0.0, 1.0)),
+            VoyagerReloadState::Idle => (Vec3::ZERO, Quat::IDENTITY),
         };
 
         // Exact crisp 1P anchors: `[+0.20, -0.18, -0.45]` hipfire -> `[0.0, -0.088, -0.32]` ADS (optic centered)
@@ -7744,9 +7683,10 @@ impl VoyagerRenderer {
         let sprint_offset = Vec3::new(-0.04, -0.045, 0.03) * sprint_t;
         let local_pos = hip.lerp(ads_pos, ads_smooth)
             + sprint_offset
+            + reload_pos
             + Vec3::new(
                 walk_bob_x + idle_x,
-                walk_bob_y + idle_y - reload_dip,
+                walk_bob_y + idle_y,
                 sandbox.recoil_kick_vis * 0.055,
             );
 
@@ -7756,12 +7696,6 @@ impl VoyagerRenderer {
             0.44 * sprint_t,
             -0.20 * sprint_t,
             0.18 * sprint_t,
-        );
-        let reload_rot = Quat::from_euler(
-            bevy_math::EulerRot::YXZ,
-            -0.22 * reload_dip,
-            -1.45 * reload_dip,
-            0.35 * reload_dip,
         );
         let world_rot = cam_rot
             * sprint_rot
@@ -7802,27 +7736,6 @@ impl VoyagerRenderer {
                 0.85,
                 0.0,
                 MAT_BRUSHED_STEEL,
-            );
-        }
-
-        if sandbox.muzzle_flash_s > 0.0 {
-            let flash_col = match arch {
-                VoyagerWeaponArchetype::ElectricGun | VoyagerWeaponArchetype::PlasmaRifle => {
-                    [0.30, 0.95, 1.0]
-                }
-                VoyagerWeaponArchetype::FlameThrower => [1.0, 0.45, 0.10],
-                _ => [1.0, 0.82, 0.34],
-            };
-            push_box_to(
-                &mut self.vm_verts,
-                world_pos + world_rot * Vec3::new(0.0, 0.02, -0.44),
-                Vec3::new(0.035, 0.035, 0.07),
-                world_rot,
-                flash_col,
-                0.1,
-                0.0,
-                3.8,
-                MAT_EMISSIVE_TECH,
             );
         }
     }
@@ -9131,7 +9044,7 @@ fn create_hdr_targets(
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: DEPTH_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
     let depth_view = depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
@@ -9511,7 +9424,7 @@ fn paint_voyager_hud(ui: &egui::Ui, sandbox: &VoyagerSandbox, cursor_grabbed: bo
     p.text(
         pos2(tl.left() + 12.0, tl.top() + 104.0),
         Align2::LEFT_TOP,
-        format!("MAP: {} [F5..F10]", sandbox.active_map_name),
+        format!("MAP: {} [M / ] Next | F5..F10]", sandbox.active_map_name),
         FontId::monospace(10.5),
         tokens.accent_amber,
     );
@@ -9779,9 +9692,9 @@ fn paint_voyager_hud(ui: &egui::Ui, sandbox: &VoyagerSandbox, cursor_grabbed: bo
     );
 
     let hint = if cursor_grabbed {
-        "[WASD] Move  [F5..F9] Maps (F10 Next)  [V] 1P/3P  [1-0/Tab] Weapons  [O] Optic  [R] +1 Reload  [G] Sticky  [Esc] Release"
+        "[WASD] Move  [M / ]] Next Map  [L] Flashlight  [V] 1P/3P  [1-0/Tab] Weapons  [O] Optic  [R] +1 Reload  [G] Sticky  [Esc] Release"
     } else {
-        "CLICK VIEWPORT TO CAPTURE MOUSE LOOK  ·  [F5..F9] Levels  ·  [V] 1P/3P  ·  [1-0/Tab] Weapons  ·  [Esc] Exit"
+        "CLICK VIEWPORT TO CAPTURE MOUSE LOOK  ·  [M / ]] Next Map  ·  [L] Flashlight  ·  [V] 1P/3P  ·  [1-0/Tab] Weapons  ·  [Esc] Exit"
     };
     let h_rect = Rect::from_center_size(
         pos2(rect.center().x, rect.bottom() - 16.0),
@@ -10237,6 +10150,9 @@ impl ApplicationHandler for VoyagerApp {
                     KeyCode::KeyZ => self.input.lean_left = down,
                     KeyCode::KeyC => self.input.lean_right = down,
                     KeyCode::KeyV if down => self.input.toggle_perspective_pressed = true,
+                    KeyCode::KeyL if down => {
+                        self.sandbox.flashlight_on = !self.sandbox.flashlight_on;
+                    }
                     KeyCode::KeyR if down => self.input.reload_pressed = true,
                     KeyCode::KeyB if down => self.input.cycle_fire_mode_pressed = true,
                     KeyCode::KeyO if down => self.input.cycle_optic_pressed = true,
@@ -10258,7 +10174,7 @@ impl ApplicationHandler for VoyagerApp {
                     KeyCode::KeyT if down => self.input.turret_pressed = true,
                     KeyCode::KeyG => self.input.grenade_held = down,
                     KeyCode::KeyK if down => self.input.melee_pressed = true,
-                    KeyCode::KeyM if down => self.input.cycle_melee_pressed = true,
+                    KeyCode::KeyJ if down => self.input.cycle_melee_pressed = true,
                     KeyCode::KeyX if down => self.input.toggle_mount_pressed = true,
                     KeyCode::KeyN if down => self.input.resupply_pressed = true,
                     KeyCode::F5 if down => self.input.select_map_name = Some(SHOWCASE_MAPS[0]),
@@ -10266,7 +10182,9 @@ impl ApplicationHandler for VoyagerApp {
                     KeyCode::F7 if down => self.input.select_map_name = Some(SHOWCASE_MAPS[2]),
                     KeyCode::F8 if down => self.input.select_map_name = Some(SHOWCASE_MAPS[3]),
                     KeyCode::F9 if down => self.input.select_map_name = Some(SHOWCASE_MAPS[4]),
-                    KeyCode::F10 if down => self.input.cycle_next_map_pressed = true,
+                    KeyCode::F10 | KeyCode::KeyM | KeyCode::BracketRight if down => {
+                        self.input.cycle_next_map_pressed = true;
+                    }
                     KeyCode::Escape if down => {
                         if self.cursor_grabbed {
                             if let Some(win) = &self.window {
@@ -10505,6 +10423,40 @@ fn run_headless_verify(map_name: &str, capture_dir: Option<&Path>) -> Result<(),
                 sandbox.map_lights.len(),
             );
         }
+
+        // Additional 3P + Flashlight + FlameThrower + Alien combat shot inside LevelScifiHallway
+        sandbox.load_map("LevelScifiHallway");
+        sandbox.first_person = false;
+        sandbox.perspective_blend = 0.0;
+        sandbox.flashlight_on = true;
+        sandbox.select_weapon(3); // FlameThrower
+        // Advance down the main corridor from PlayerStart while staying inside the hallway walls
+        let fwd = sandbox.forward_dir().with_y(0.0).normalize_or(Vec3::NEG_Z);
+        sandbox.player_pos += fwd * 10.0;
+        sandbox.yaw_rad -= 0.32;
+        sandbox.pitch_rad = -0.05;
+        let mut combat_input = LiveInputState {
+            fire_held: true,
+            ..Default::default()
+        };
+        for _ in 0..32 {
+            sandbox.step_120hz(&mut combat_input);
+        }
+        let guard = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        renderer.render_frame(&device, &queue, &view, &mut sandbox, 1.0, true);
+        let _ = device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(5)),
+        });
+        if let Some(err) = pollster::block_on(guard.pop()) {
+            return Err(format!("GPU validation error on LevelScifiHallway combat: {err}"));
+        }
+        let combat_path = dir.join("level_scifi_combat.png");
+        save_offscreen_bgra_png(&device, &queue, &offscreen, w, h, &combat_path)?;
+        println!(
+            "[CAPTURE] LevelScifiHallway (3P Flame+Alien) -> {}",
+            combat_path.display()
+        );
         return Ok(());
     }
 
@@ -10530,7 +10482,7 @@ fn run_headless_verify(map_name: &str, capture_dir: Option<&Path>) -> Result<(),
             a.maps.len(),
             a.mesh_index.len(),
             a.skeletal_index.len(),
-            a.motion_bank.loaded_count,
+            a.motion_bank.loaded_count(),
             fpa_s1,
             fpa_s2,
         )
@@ -10844,13 +10796,13 @@ mod tests {
             archive.maps.len(),
             archive.mesh_index.len(),
             archive.skeletal_index.len(),
-            archive.motion_bank.loaded_count
+            archive.motion_bank.loaded_count()
         );
         if find_voyager_ue_root().is_some() {
             assert!(
-                archive.motion_bank.loaded_count >= 8,
+                archive.motion_bank.loaded_count() >= 8,
                 "expected real .fpclip animations loaded when UE source exists (got {})",
-                archive.motion_bank.loaded_count
+                archive.motion_bank.loaded_count()
             );
             let manny = archive.get_or_load_fpa(SKEL_MANNY_ID).unwrap();
             let mut out = [Mat4::IDENTITY; MAX_BONES];

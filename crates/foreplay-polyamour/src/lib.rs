@@ -1,7 +1,11 @@
 //! `foreplay-polyamour` — Native Blender / SexOS Polyamour 3D modeling, HalfEdgeMesh,
 //! modifier stack, `.blend`/glTF/OBJ/STL/PLY I/O, `polyops 1` scripting, and SAH BVH AgX path tracer.
 
+pub mod arbor_geometry;
+pub mod geo_detail;
 pub mod io;
+pub mod kinefx;
+pub mod live_bakers;
 pub mod live_link;
 pub mod mesh;
 pub mod mesh_slicer;
@@ -16,8 +20,15 @@ pub mod sculpt_rig;
 pub mod selection_raycast;
 pub mod selectors;
 pub mod semantic_tags;
+pub mod sop_dag;
+pub mod sparse_sdf;
+pub mod wrangle_vm;
 
+pub use arbor_geometry::*;
+pub use geo_detail::*;
 pub use io::*;
+pub use kinefx::*;
+pub use live_bakers::*;
 pub use live_link::*;
 pub use mesh::*;
 pub use mesh_slicer::*;
@@ -32,6 +43,9 @@ pub use sculpt_rig::*;
 pub use selection_raycast::*;
 pub use selectors::*;
 pub use semantic_tags::*;
+pub use sop_dag::*;
+pub use sparse_sdf::*;
+pub use wrangle_vm::*;
 
 /// Version of the `polyops` text command protocol.
 pub const POLYOPS_VERSION: u32 = 1;
@@ -139,12 +153,21 @@ mod tests {
 
         let union_mesh = boolean_csg(&a, &b, BooleanOp::Union);
         assert!(!union_mesh.faces.is_empty());
+        let he_u = HalfEdgeMesh::from_polymesh(&union_mesh);
+        assert!(he_u.is_manifold(), "CSG Union must be 2-manifold");
+        assert!(he_u.boundary_edges().is_empty(), "CSG Union must be watertight");
 
         let diff_mesh = boolean_csg(&a, &b, BooleanOp::Difference);
         assert!(!diff_mesh.faces.is_empty());
+        let he_d = HalfEdgeMesh::from_polymesh(&diff_mesh);
+        assert!(he_d.is_manifold(), "CSG Difference must be 2-manifold");
+        assert!(he_d.boundary_edges().is_empty(), "CSG Difference must be watertight");
 
         let isect_mesh = boolean_csg(&a, &b, BooleanOp::Intersect);
         assert!(!isect_mesh.faces.is_empty());
+        let he_i = HalfEdgeMesh::from_polymesh(&isect_mesh);
+        assert!(he_i.is_manifold(), "CSG Intersect must be 2-manifold");
+        assert!(he_i.boundary_edges().is_empty(), "CSG Intersect must be watertight");
     }
 
     #[test]

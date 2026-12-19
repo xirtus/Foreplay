@@ -22,6 +22,12 @@ use std::collections::BTreeMap;
 use bevy_ecs::prelude::{Component, Resource};
 use serde::{Deserialize, Serialize};
 
+mod challenge;
+pub use challenge::{
+    AuthoredChallenge, ChallengeChoice, ChallengeChoiceReason, ChallengeDirector,
+    ChallengeDirectorConfig, ChallengeObservation, ChallengeObservationResult, ComfortEstimate,
+};
+
 const FNV1A_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV1A_PRIME: u64 = 0x0000_0100_0000_01b3;
 

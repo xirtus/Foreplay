@@ -1,0 +1,1227 @@
+// SPDX-License-Identifier: MPL-2.0
+// Fernbank Island — AAA Lookdev PBR + 2048px 3x3 PCF Directional Shadows +
+// Instanced Wind-Sway & Hero-Parting Grass + FluidFlux Beer-Lambert Optical Water +
+// Underwater Glass Tunnel + Rayleigh/Mie Sky + AgX Filmic Tone Mapping.
+
+struct FrameUniforms {
+    view_proj: mat4x4<f32>,
+    inv_view_proj: mat4x4<f32>,
+    light_view_proj: mat4x4<f32>,
+    camera_pos: vec4<f32>,  // xyz = eye, w = time_s
+    sun_dir: vec4<f32>,     // xyz = normalized sun dir, w = weather_storm_factor
+    sun_color: vec4<f32>,   // rgb = linear sun color, w = intensity
+    sky_zenith: vec4<f32>,  // rgb = zenith color
+    sky_horizon: vec4<f32>, // rgb = horizon color
+    flags: vec4<f32>,       // x = underwater, y = inside_tunnel, z = inside_bunker, w = aspect
+    hero_pos: vec4<f32>,    // xyz = hero/camera focus, w = shadow_texel_size
+};
+
+@group(0) @binding(0)
+var<uniform> frame: FrameUniforms;
+
+@group(1) @binding(0)
+var shadow_map: texture_depth_2d;
+
+@group(1) @binding(1)
+var shadow_sampler: sampler_comparison;
+
+// Material IDs matching types.rs
+const MAT_SAND: u32 = 0u;
+const MAT_GRASS_MOSS: u32 = 1u;
+const MAT_BASALT_CLIFF: u32 = 2u;
+const MAT_ASPHALT_ROAD: u32 = 3u;
+const MAT_LIMESTONE_WALL: u32 = 4u;
+const MAT_TERRACOTTA_ROOF: u32 = 5u;
+const MAT_TIMBER_DOCK: u32 = 6u;
+const MAT_DARK_GUNMETAL: u32 = 7u;
+const MAT_EMISSIVE_CYAN: u32 = 8u;
+const MAT_EMISSIVE_AMBER: u32 = 9u;
+const MAT_EMISSIVE_CRIMSON: u32 = 10u;
+const MAT_FOLIAGE_PALM: u32 = 11u;
+const MAT_FOLIAGE_PINE: u32 = 12u;
+const MAT_COBBLESTONE: u32 = 13u;
+const MAT_VEHICLE_PAINT: u32 = 14u;
+const MAT_CHARACTER_SKIN: u32 = 15u;
+const MAT_SPIDER_CHITIN: u32 = 16u;
+
+const PI: f32 = 3.14159265359;
+const SEA_LEVEL_Y: f32 = 0.0;
+const TUNNEL_RING_R: f32 = 272.0;
+const TUNNEL_RING_Y: f32 = -7.5;
+
+// ============================================================================
+// Procedural Noise, FBM & Caustics
+// ============================================================================
+
+fn hash21(p: vec2<f32>) -> f32 {
+    var p3 = fract(vec3<f32>(p.x, p.y, p.x) * 0.1031);
+    p3 = p3 + dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+fn hash31(p: vec3<f32>) -> f32 {
+    var p3 = fract(p * 0.1031);
+    p3 = p3 + dot(p3, p3.zyx + 31.32);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+fn noise2(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = hash21(i + vec2<f32>(0.0, 0.0));
+    let b = hash21(i + vec2<f32>(1.0, 0.0));
+    let c = hash21(i + vec2<f32>(0.0, 1.0));
+    let d = hash21(i + vec2<f32>(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+fn noise3(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let n000 = hash31(i + vec3<f32>(0.0, 0.0, 0.0));
+    let n100 = hash31(i + vec3<f32>(1.0, 0.0, 0.0));
+    let n010 = hash31(i + vec3<f32>(0.0, 1.0, 0.0));
+    let n110 = hash31(i + vec3<f32>(1.0, 1.0, 0.0));
+    let n001 = hash31(i + vec3<f32>(0.0, 0.0, 1.0));
+    let n101 = hash31(i + vec3<f32>(1.0, 0.0, 1.0));
+    let n011 = hash31(i + vec3<f32>(0.0, 1.0, 1.0));
+    let n111 = hash31(i + vec3<f32>(1.0, 1.0, 1.0));
+    let nx00 = mix(n000, n100, u.x);
+    let nx10 = mix(n010, n110, u.x);
+    let nx01 = mix(n001, n101, u.x);
+    let nx11 = mix(n011, n111, u.x);
+    let nxy0 = mix(nx00, nx10, u.y);
+    let nxy1 = mix(nx01, nx11, u.y);
+    return mix(nxy0, nxy1, u.z);
+}
+
+fn fbm2(p_in: vec2<f32>) -> f32 {
+    var p = p_in;
+    var v = 0.0;
+    var a = 0.5;
+    let rot = mat2x2<f32>(0.80, -0.60, 0.60, 0.80);
+    for (var i = 0; i < 4; i = i + 1) {
+        v = v + a * noise2(p);
+        p = rot * p * 2.03 + vec2<f32>(17.1, 31.7);
+        a = a * 0.5;
+    }
+    return v;
+}
+
+fn fbm3(p_in: vec3<f32>) -> f32 {
+    var p = p_in;
+    var v = 0.0;
+    var a = 0.5;
+    for (var i = 0; i < 3; i = i + 1) {
+        v = v + a * noise3(p);
+        p = p * 2.05 + vec3<f32>(13.7, 29.3, 41.1);
+        a = a * 0.5;
+    }
+    return v;
+}
+
+// Animated underwater caustic web (interference + cellular ridges)
+fn caustic_pattern(xz: vec2<f32>, t: f32) -> f32 {
+    let p1 = xz * 0.42 + vec2<f32>(t * 0.38, -t * 0.27);
+    let p2 = xz * 0.63 + vec2<f32>(-t * 0.31, t * 0.44);
+    let w1 = sin(p1.x + sin(p1.y * 1.4 + t * 0.9)) * cos(p1.y + cos(p1.x * 1.3 - t * 0.7));
+    let w2 = sin(p2.x * 1.15 - cos(p2.y * 1.2 + t * 1.1)) * cos(p2.y * 1.25 + sin(p2.x - t * 0.8));
+    let ridge1 = 1.0 - abs(w1);
+    let ridge2 = 1.0 - abs(w2);
+    let c = pow(clamp(ridge1 * ridge2, 0.0, 1.0), 3.2);
+    return c * 2.4;
+}
+
+// ============================================================================
+// AgX Filmic Tone Mapping (linear HDR -> linear display for sRGB target)
+// ============================================================================
+
+fn agx_default_contrast_approx(x: vec3<f32>) -> vec3<f32> {
+    let x2 = x * x;
+    let x4 = x2 * x2;
+    return 15.5 * x4 * x2
+        - 40.14 * x4 * x
+        + 31.96 * x4
+        - 6.868 * x2 * x
+        + 0.4298 * x2
+        + 0.1191 * x
+        - 0.00232;
+}
+
+fn agx_tonemap(hdr_in: vec3<f32>) -> vec3<f32> {
+    let agx_mat = mat3x3<f32>(
+        vec3<f32>(0.842479062253094, 0.0423282422610123, 0.0423756549057051),
+        vec3<f32>(0.0784335999999992, 0.878468636469772, 0.0784336),
+        vec3<f32>(0.0792237451477643, 0.0791661274605434, 0.879142973793104),
+    );
+    let agx_mat_inv = mat3x3<f32>(
+        vec3<f32>(1.19687900512017, -0.0528968517574562, -0.0529716355144438),
+        vec3<f32>(-0.0980208811401368, 1.15190312990417, -0.0980434501171241),
+        vec3<f32>(-0.0990297440797205, -0.0989611768448433, 1.15107367264116),
+    );
+
+    let exposed = max(hdr_in * 0.92, vec3<f32>(1e-6));
+    var val = agx_mat * exposed;
+    let min_ev = -12.47393;
+    let max_ev = 4.026069;
+    val = clamp(log2(max(val, vec3<f32>(1e-6))), vec3<f32>(min_ev), vec3<f32>(max_ev));
+    val = (val - min_ev) / (max_ev - min_ev);
+    val = agx_default_contrast_approx(val);
+    val = clamp(agx_mat_inv * val, vec3<f32>(0.0), vec3<f32>(1.0));
+
+    // Punchy subtle filmic saturation boost
+    let luma = dot(val, vec3<f32>(0.2126, 0.7152, 0.0722));
+    val = clamp(mix(vec3<f32>(luma), val, 1.10), vec3<f32>(0.0), vec3<f32>(1.0));
+
+    // Convert AgX display-encoded curve back to linear so hardware sRGB target encodes once
+    return pow(val, vec3<f32>(2.2));
+}
+
+// ============================================================================
+// Analytical Atmospheric Sky Helper (shared by Sky Dome + Water Reflections)
+// ============================================================================
+
+fn evaluate_sky(dir_in: vec3<f32>) -> vec3<f32> {
+    let dir = normalize(dir_in);
+    let sun_d = normalize(frame.sun_dir.xyz);
+    let storm = clamp(frame.sun_dir.w, 0.0, 1.0);
+    let time_s = frame.camera_pos.w;
+
+    let up = clamp(dir.y, 0.0, 1.0);
+    let horizon_curve = pow(1.0 - up, 3.2);
+    var sky = mix(frame.sky_zenith.rgb, frame.sky_horizon.rgb, horizon_curve);
+
+    // Rayleigh / Mie sun scattering halo
+    let sun_cos = max(dot(dir, sun_d), 0.0);
+    let mie_wide = pow(sun_cos, 6.0) * 0.35 * (1.0 - storm * 0.75);
+    let mie_tight = pow(sun_cos, 64.0) * 0.95 * (1.0 - storm * 0.85);
+    let sun_disk = smoothstep(0.99935, 0.99975, sun_cos) * 14.0 * (1.0 - storm * 0.95);
+    sky = sky + frame.sun_color.rgb * (mie_wide + mie_tight + sun_disk);
+
+    // Procedural animated FBM volumetric-style cloud deck
+    if (dir.y > 0.025) {
+        let cloud_t = (180.0 / max(dir.y, 0.08));
+        let cloud_uv = dir.xz * cloud_t * 0.0022 + vec2<f32>(time_s * 0.012, time_s * 0.006);
+        let c_base = fbm2(cloud_uv);
+        let c_detail = fbm2(cloud_uv * 2.7 - vec2<f32>(time_s * 0.018, 0.0));
+        let coverage = mix(0.46, 0.24, storm);
+        let cloud_density = smoothstep(coverage, coverage + 0.34, c_base * 0.72 + c_detail * 0.36);
+
+        // Simple silver-lining self-shadow along sun vector
+        let c_sun = fbm2(cloud_uv + sun_d.xz * 0.08);
+        let light_edge = clamp((c_base - c_sun) * 3.2 + 0.65, 0.15, 1.4);
+        let cloud_lit = mix(vec3<f32>(0.96, 0.97, 1.0), frame.sun_color.rgb * 1.15, 0.35) * light_edge;
+        let cloud_dark = mix(vec3<f32>(0.36, 0.44, 0.56), vec3<f32>(0.10, 0.13, 0.17), storm);
+        let cloud_col = mix(cloud_dark, cloud_lit, (1.0 - storm * 0.62) * (0.45 + 0.55 * light_edge));
+
+        let horizon_fade = smoothstep(0.025, 0.22, dir.y);
+        sky = mix(sky, cloud_col, cloud_density * horizon_fade * mix(0.78, 0.94, storm));
+    } else if (dir.y < 0.0) {
+        // Below-horizon sea bounce tint
+        let sea_tint = mix(vec3<f32>(0.02, 0.11, 0.20), vec3<f32>(0.05, 0.08, 0.11), storm);
+        sky = mix(frame.sky_horizon.rgb * 0.75, sea_tint, clamp(-dir.y * 4.5, 0.0, 1.0));
+    }
+
+    // Underwater teal-blue depth gradient when submerged outside the dry glass tunnel
+    if (frame.flags.x > 0.5 && frame.flags.y < 0.5) {
+        let uw_top = vec3<f32>(0.04, 0.42, 0.52);
+        let uw_deep = vec3<f32>(0.01, 0.09, 0.17);
+        let uw_grad = mix(uw_deep, uw_top, smoothstep(-0.45, 0.65, dir.y));
+        let snell_window = smoothstep(0.55, 0.92, dir.y) * 0.45;
+        sky = mix(uw_grad, sky * vec3<f32>(0.35, 0.85, 0.95), snell_window);
+    }
+
+    return sky;
+}
+
+// ============================================================================
+// Pass 1: Sky Dome (Full-Screen Triangle)
+// ============================================================================
+
+struct SkyOut {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) ndc: vec2<f32>,
+};
+
+@vertex
+fn vs_sky(@builtin(vertex_index) vid: u32) -> SkyOut {
+    var pos = array<vec2<f32>, 3>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>(3.0, -1.0),
+        vec2<f32>(-1.0, 3.0),
+    );
+    let p = pos[vid];
+    var out: SkyOut;
+    out.clip_pos = vec4<f32>(p, 0.99999, 1.0);
+    out.ndc = p;
+    return out;
+}
+
+@fragment
+fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
+    let far_clip = vec4<f32>(in.ndc, 1.0, 1.0);
+    let far_world_h = frame.inv_view_proj * far_clip;
+    let far_world = far_world_h.xyz / max(abs(far_world_h.w), 1e-5);
+    let ray_dir = normalize(far_world - frame.camera_pos.xyz);
+
+    var hdr = evaluate_sky(ray_dir);
+    // Darken sky backdrop when deep inside the dark-ops bunker
+    if (frame.flags.z > 0.5) {
+        hdr = mix(hdr, vec3<f32>(0.012, 0.018, 0.026), 0.85);
+    }
+    return vec4<f32>(agx_tonemap(hdr), 1.0);
+}
+
+// ============================================================================
+// Pass 0: 2048x2048 Directional Shadow Map (Depth-Only) & 3x3 PCF Sampler
+// ============================================================================
+
+@vertex
+fn vs_shadow_solid(v: SolidVertIn) -> @builtin(position) vec4<f32> {
+    return frame.light_view_proj * vec4<f32>(v.pos, 1.0);
+}
+
+@vertex
+fn vs_shadow_dynamic(v: SolidVertIn, inst: DynamicInstIn) -> @builtin(position) vec4<f32> {
+    let model = mat4x4<f32>(inst.inst_c0, inst.inst_c1, inst.inst_c2, inst.inst_c3);
+    let world_p = (model * vec4<f32>(v.pos, 1.0)).xyz;
+    return frame.light_view_proj * vec4<f32>(world_p, 1.0);
+}
+
+fn sample_shadow_pcf(world_pos: vec3<f32>, normal: vec3<f32>, ndotl: f32) -> f32 {
+    // Normal-offset + slope-scaled depth bias prevents shadow acne on steep cliffs & roofs
+    let normal_offset = 0.08 + 0.14 * (1.0 - clamp(ndotl, 0.0, 1.0));
+    let biased_wp = world_pos + normal * normal_offset;
+    let light_clip = frame.light_view_proj * vec4<f32>(biased_wp, 1.0);
+    let inv_w = 1.0 / max(abs(light_clip.w), 1e-5);
+    let ndc = light_clip.xyz * inv_w;
+
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    let depth = ndc.z;
+
+    // Smoothly fade to unshadowed outside the directional shadow frustum
+    let edge_x = min(uv.x, 1.0 - uv.x);
+    let edge_y = min(uv.y, 1.0 - uv.y);
+    let edge_dist = min(edge_x, edge_y);
+    let in_bounds = select(0.0, 1.0, edge_dist > 0.002 && depth > 0.0005 && depth < 0.9995);
+    let edge_fade = smoothstep(0.002, 0.045, edge_dist);
+
+    let texel = max(frame.hero_pos.w, 1.0 / 2048.0);
+    let slope_bias = 0.0012 + 0.0020 * (1.0 - clamp(ndotl, 0.0, 1.0));
+    let cmp_depth = clamp(depth - slope_bias, 0.0, 1.0);
+    let safe_uv = clamp(uv, vec2<f32>(0.001), vec2<f32>(0.999));
+
+    var sum = 0.0;
+    for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
+        for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
+            let offset = vec2<f32>(f32(dx), f32(dy)) * texel * 1.15;
+            sum = sum + textureSampleCompareLevel(
+                shadow_map,
+                shadow_sampler,
+                safe_uv + offset,
+                cmp_depth,
+            );
+        }
+    }
+    let pcf = sum * (1.0 / 9.0);
+    return mix(1.0, pcf, in_bounds * edge_fade);
+}
+
+// ============================================================================
+// Pass 2 & 3: Procedural World-Space PBR Solid + Instanced Dynamic Solid
+// ============================================================================
+
+struct SolidVertIn {
+    @location(0) pos: vec3<f32>,
+    @location(1) material_id: u32,
+    @location(2) normal: vec3<f32>,
+    @location(3) wetness: f32,
+    @location(4) uv: vec2<f32>,
+    @location(5) ao: f32,
+    @location(6) tint_pack: u32,
+};
+
+struct DynamicInstIn {
+    @location(7) inst_c0: vec4<f32>,
+    @location(8) inst_c1: vec4<f32>,
+    @location(9) inst_c2: vec4<f32>,
+    @location(10) inst_c3: vec4<f32>,
+    @location(11) inst_color: vec4<f32>,
+    @location(12) inst_mat: u32,
+};
+
+struct SolidVertOut {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) world_pos: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) wetness: f32,
+    @location(4) ao: f32,
+    @location(5) tint: vec4<f32>,
+    @location(6) @interpolate(flat) material_id: u32,
+};
+
+fn safe_normalize(v: vec3<f32>) -> vec3<f32> {
+    let len = length(v);
+    return select(vec3<f32>(0.0, 1.0, 0.0), v / len, len > 1e-5);
+}
+
+@vertex
+fn vs_solid(v: SolidVertIn) -> SolidVertOut {
+    var out: SolidVertOut;
+    out.clip_pos = frame.view_proj * vec4<f32>(v.pos, 1.0);
+    out.world_pos = v.pos;
+    out.normal = safe_normalize(v.normal);
+    out.uv = v.uv;
+    out.wetness = v.wetness;
+    out.ao = v.ao;
+    out.tint = unpack4x8unorm(v.tint_pack);
+    out.material_id = v.material_id;
+    return out;
+}
+
+@vertex
+fn vs_dynamic(v: SolidVertIn, inst: DynamicInstIn) -> SolidVertOut {
+    let model = mat4x4<f32>(inst.inst_c0, inst.inst_c1, inst.inst_c2, inst.inst_c3);
+    let world_p = (model * vec4<f32>(v.pos, 1.0)).xyz;
+    let rot_scale = mat3x3<f32>(inst.inst_c0.xyz, inst.inst_c1.xyz, inst.inst_c2.xyz);
+    let world_n = safe_normalize(rot_scale * v.normal);
+
+    let v_tint = unpack4x8unorm(v.tint_pack);
+    let use_inst_col = select(vec3<f32>(1.0), inst.inst_color.rgb, inst.inst_color.a > 0.001);
+
+    var mat_id = v.material_id;
+    if (v.material_id == 0u && inst.inst_mat != 0xFFFFFFFFu) {
+        mat_id = inst.inst_mat;
+    }
+
+    var out: SolidVertOut;
+    out.clip_pos = frame.view_proj * vec4<f32>(world_p, 1.0);
+    out.world_pos = world_p;
+    out.normal = world_n;
+    out.uv = v.uv;
+    out.wetness = v.wetness;
+    out.ao = v.ao;
+    out.tint = vec4<f32>(v_tint.rgb * use_inst_col, v_tint.a);
+    out.material_id = mat_id;
+    return out;
+}
+
+struct PbrMaterial {
+    albedo: vec3<f32>,
+    roughness: f32,
+    metallic: f32,
+    emissive: vec3<f32>,
+    subsurface: f32,
+    normal_perturb: vec3<f32>,
+};
+
+fn decode_material(
+    mat_id: u32,
+    wp: vec3<f32>,
+    n: vec3<f32>,
+    uv: vec2<f32>,
+    wetness: f32,
+    tint: vec3<f32>,
+) -> PbrMaterial {
+    var m: PbrMaterial;
+    m.albedo = vec3<f32>(0.55, 0.55, 0.55);
+    m.roughness = 0.72;
+    m.metallic = 0.0;
+    m.emissive = vec3<f32>(0.0);
+    m.subsurface = 0.0;
+    m.normal_perturb = vec3<f32>(0.0);
+
+    let storm = frame.sun_dir.w;
+    let rain_wet = clamp(wetness + storm * 0.35 * clamp(n.y, 0.0, 1.0), 0.0, 1.0);
+    let n_low = fbm3(wp * 0.14);
+    let n_mid = fbm3(wp * 0.75);
+    let n_hi = noise3(wp * 4.5);
+    let n_micro = noise3(wp * 14.0);
+    // Multi-scale relief derivatives for crisp rocky/masonry micro-normals up close
+    let n_dx = noise3(wp * 1.35 + vec3<f32>(0.22, 0.0, 0.0)) - noise3(wp * 1.35 - vec3<f32>(0.22, 0.0, 0.0));
+    let n_dz = noise3(wp * 1.35 + vec3<f32>(0.0, 0.0, 0.22)) - noise3(wp * 1.35 - vec3<f32>(0.0, 0.0, 0.22));
+    let n_fine_dx = noise3(wp * 6.8 + vec3<f32>(0.15, 0.0, 0.0)) - noise3(wp * 6.8 - vec3<f32>(0.15, 0.0, 0.0));
+    let n_fine_dz = noise3(wp * 6.8 + vec3<f32>(0.0, 0.0, 0.15)) - noise3(wp * 6.8 - vec3<f32>(0.0, 0.0, 0.15));
+
+    switch (mat_id) {
+        case MAT_SAND, MAT_GRASS_MOSS, MAT_BASALT_CLIFF: {
+            // Smooth per-pixel analytical biome blend (eliminates flat-vertex triangle sawtooth!)
+            let ripple = sin(wp.x * 2.6 + wp.z * 1.5 + n_low * 3.8) * 0.5 + 0.5;
+            let dry_sand = mix(vec3<f32>(0.87, 0.78, 0.60), vec3<f32>(0.96, 0.90, 0.74), n_low * 0.7 + ripple * 0.3);
+            let grain = (n_hi - 0.5) * 0.07 + (n_micro - 0.5) * 0.05;
+            let shore_wet = clamp(rain_wet + smoothstep(1.9, 0.05, wp.y) * 0.85, 0.0, 1.0);
+            let sand_col = mix(dry_sand + grain, dry_sand * vec3<f32>(0.44, 0.40, 0.35), shore_wet);
+            let sand_rough = mix(0.76, 0.10, shore_wet);
+            let sand_bump = vec3<f32>(n_fine_dx * 0.14 + (ripple - 0.5) * 0.12, 0.0, n_fine_dz * 0.14);
+
+            // Lush Fernbank meadow ground that blends seamlessly into 3D instanced grass tufts
+            let deep_fern = vec3<f32>(0.085, 0.28, 0.075);
+            let meadow = vec3<f32>(0.16, 0.39, 0.11);
+            let sunlit_clover = vec3<f32>(0.30, 0.46, 0.13);
+            var grass_col = mix(deep_fern, meadow, n_low);
+            grass_col = mix(grass_col, sunlit_clover, smoothstep(0.46, 0.84, n_mid) * 0.52);
+            grass_col = grass_col * (0.86 + 0.26 * n_micro);
+            grass_col = mix(grass_col, grass_col * 0.66, rain_wet * 0.45);
+            let grass_rough = mix(0.82, 0.36, rain_wet);
+            let grass_bump = vec3<f32>(n_dx * 0.22 + n_fine_dx * 0.18, 0.0, n_dz * 0.22 + n_fine_dz * 0.18);
+
+            // Columnar volcanic basalt cliffs with strata, fracture crevices, mossy ledges & wet streaks
+            let strata = sin(wp.y * 1.65 + n_low * 4.8 + n_mid * 1.6) * 0.5 + 0.5;
+            let crevice = smoothstep(0.28, 0.72, fbm3(wp * vec3<f32>(0.9, 0.28, 0.9)));
+            var basalt_col = mix(vec3<f32>(0.055, 0.062, 0.076), vec3<f32>(0.21, 0.225, 0.245), strata * 0.55 + crevice * 0.30 + n_hi * 0.15);
+            let moss_ledge = smoothstep(0.56, 0.85, n.y) * smoothstep(2.0, 6.5, wp.y) * smoothstep(0.28, 0.68, n_low);
+            basalt_col = mix(basalt_col, vec3<f32>(0.12, 0.30, 0.095), moss_ledge * 0.76);
+            let streak = smoothstep(0.32, 0.74, noise2(vec2<f32>(wp.x * 0.55 + wp.z * 0.55, wp.y * 0.12)));
+            let shore_spray = smoothstep(3.2, 0.2, wp.y) * 0.65;
+            let wet_amt = clamp(max(rain_wet * (0.72 + 0.45 * streak), shore_spray), 0.0, 1.0);
+            basalt_col = mix(basalt_col, basalt_col * 0.42, wet_amt);
+            let basalt_rough = mix(0.76, 0.09, wet_amt);
+            let rock_bump = vec3<f32>(
+                n_dx * 0.48 + n_fine_dx * 0.26,
+                (strata - 0.5) * 0.42 + (crevice - 0.5) * 0.22,
+                n_dz * 0.48 + n_fine_dz * 0.26,
+            );
+
+            let h_jitter = wp.y + (n_low - 0.5) * 1.6 + (n_mid - 0.5) * 0.5;
+            let sand_to_grass = smoothstep(1.9, 3.8, h_jitter);
+            let slope_rock = smoothstep(0.82, 0.55, n.y + (n_mid - 0.5) * 0.12);
+            let base_col = mix(sand_col, grass_col, sand_to_grass);
+            let base_rough = mix(sand_rough, grass_rough, sand_to_grass);
+            let base_bump = mix(sand_bump, grass_bump, sand_to_grass);
+
+            let rock_w = max(slope_rock, select(0.0, 0.85, mat_id == MAT_BASALT_CLIFF && frame.flags.z > 0.5));
+            m.albedo = mix(base_col, basalt_col, rock_w);
+            m.roughness = mix(base_rough, basalt_rough, rock_w);
+            m.subsurface = (1.0 - rock_w) * sand_to_grass * 0.28;
+            m.normal_perturb = mix(base_bump, rock_bump, rock_w);
+        }
+        case MAT_ASPHALT_ROAD: {
+            let base = mix(vec3<f32>(0.09, 0.095, 0.105), vec3<f32>(0.15, 0.155, 0.165), n_hi);
+            var col = base;
+            // Dashed yellow centerline (uv.x near 0.5) & crisp white shoulders
+            let u_center = abs(uv.x - 0.5);
+            let dash = step(0.45, fract(uv.y * 0.35));
+            let center_line = (1.0 - smoothstep(0.012, 0.022, u_center)) * dash;
+            let shoulder_line = smoothstep(0.42, 0.435, u_center) * (1.0 - smoothstep(0.455, 0.47, u_center));
+            col = mix(col, vec3<f32>(0.88, 0.68, 0.12), center_line * 0.92);
+            col = mix(col, vec3<f32>(0.86, 0.88, 0.90), shoulder_line * 0.88);
+            m.albedo = mix(col, col * 0.62, rain_wet * 0.7);
+            m.roughness = mix(0.76, 0.18, rain_wet);
+            m.normal_perturb = vec3<f32>(n_hi - 0.5, 0.0, n_mid - 0.5) * 0.06;
+        }
+        case MAT_LIMESTONE_WALL: {
+            // Sunlit Mediterranean warm limestone ashlar blocks with carved mortar bevels & plaster grain
+            let bx = wp.x + wp.z;
+            let by = wp.y;
+            let row = floor(by * 1.8);
+            let st_x = bx * 0.85 + (row % 2.0) * 0.5;
+            let fx = fract(st_x);
+            let fy = fract(by * 1.8);
+            let mortar = smoothstep(0.025, 0.075, fx) * smoothstep(0.025, 0.075, 1.0 - fx)
+                       * smoothstep(0.035, 0.095, fy) * smoothstep(0.035, 0.095, 1.0 - fy);
+            let block_id = hash21(vec2<f32>(floor(st_x), row));
+            let weather_stain = smoothstep(0.35, 0.82, fbm2(vec2<f32>(bx * 0.32, by * 0.18)));
+            var stone_col = mix(vec3<f32>(0.76, 0.70, 0.59), vec3<f32>(0.91, 0.87, 0.77), block_id * 0.62 + n_low * 0.38);
+            stone_col = mix(stone_col, stone_col * vec3<f32>(0.84, 0.83, 0.80), weather_stain * 0.35) + (n_micro - 0.5) * 0.04;
+            let mortar_col = vec3<f32>(0.42, 0.39, 0.34);
+            m.albedo = mix(mortar_col, stone_col, mortar) * mix(1.0, 0.72, rain_wet * 0.55);
+            m.roughness = clamp(mix(0.92, 0.66, mortar) - rain_wet * 0.32, 0.14, 0.95);
+            let bevel_x = (smoothstep(0.0, 0.12, fx) - smoothstep(0.88, 1.0, fx)) * 0.22;
+            let bevel_y = (smoothstep(0.0, 0.14, fy) - smoothstep(0.86, 1.0, fy)) * 0.24;
+            m.normal_perturb = vec3<f32>(bevel_x + n_fine_dx * 0.16, bevel_y, n_fine_dz * 0.16 + (n_mid - 0.5) * 0.10);
+        }
+        case MAT_TERRACOTTA_ROOF: {
+            // Sculpted curved Adriatic terracotta barrel tiles with sunlit ridges & weathered joints
+            let rib_phase = (wp.x + wp.z) * 14.5 + uv.x * 24.0;
+            let rib = sin(rib_phase) * 0.5 + 0.5;
+            let rib_slope = cos(rib_phase);
+            let row_lap = fract((wp.x - wp.z) * 2.4 + uv.y * 6.0);
+            let lap_shadow = smoothstep(0.0, 0.14, row_lap);
+            let tile_var = hash21(floor(wp.xz * 2.4));
+            let clay_a = vec3<f32>(0.64, 0.23, 0.11);
+            let clay_b = vec3<f32>(0.84, 0.39, 0.18);
+            var col = mix(clay_a, clay_b, tile_var * 0.62 + n_low * 0.38);
+            col = col * (0.76 + 0.30 * rib) * (0.78 + 0.22 * lap_shadow) + (n_micro - 0.5) * 0.04;
+            m.albedo = mix(col, col * 0.64, rain_wet * 0.55);
+            m.roughness = mix(0.64, 0.18, rain_wet);
+            m.normal_perturb = vec3<f32>(rib_slope * 0.38 + n_fine_dx * 0.10, (lap_shadow - 0.5) * 0.18, n_fine_dz * 0.12);
+        }
+        case MAT_TIMBER_DOCK: {
+            let plank_idx = floor((wp.x + wp.z * 0.2) * 3.5);
+            let plank_f = fract((wp.x + wp.z * 0.2) * 3.5);
+            let seam = smoothstep(0.03, 0.08, plank_f) * smoothstep(0.03, 0.08, 1.0 - plank_f);
+            let grain = noise2(vec2<f32>(wp.x * 2.0, wp.z * 14.0 + plank_idx * 3.1));
+            let wood = mix(vec3<f32>(0.30, 0.21, 0.14), vec3<f32>(0.44, 0.33, 0.23), grain * 0.6 + hash21(vec2<f32>(plank_idx, 1.0)) * 0.4);
+            m.albedo = mix(wood * 0.35, wood, seam) * mix(1.0, 0.65, rain_wet);
+            m.roughness = mix(0.78, 0.28, rain_wet);
+            m.normal_perturb = vec3<f32>((grain - 0.5) * 0.12, 0.0, (seam - 0.5) * 0.18);
+        }
+        case MAT_DARK_GUNMETAL: {
+            // Brushed dark sci-fi metallic panels with seam grid
+            let gx = fract(wp.x * 0.5);
+            let gy = fract(wp.y * 0.5);
+            let gz = fract(wp.z * 0.5);
+            let seam_x = smoothstep(0.015, 0.035, gx) * smoothstep(0.015, 0.035, 1.0 - gx);
+            let seam_y = smoothstep(0.015, 0.035, gy) * smoothstep(0.015, 0.035, 1.0 - gy);
+            let seam_z = smoothstep(0.015, 0.035, gz) * smoothstep(0.015, 0.035, 1.0 - gz);
+            let seam = mix(min(seam_x, seam_y), min(seam_x, seam_z), abs(n.y));
+            let brush = noise2(vec2<f32>(wp.x * 18.0 + wp.z * 18.0, wp.y * 3.0));
+            let metal_col = mix(vec3<f32>(0.07, 0.085, 0.105), vec3<f32>(0.14, 0.165, 0.195), brush * 0.55 + n_low * 0.45);
+            m.albedo = mix(metal_col * 0.32, metal_col, seam);
+            m.metallic = 0.84;
+            m.roughness = mix(0.42, 0.24, seam) - rain_wet * 0.08;
+        }
+        case MAT_EMISSIVE_CYAN: {
+            m.albedo = vec3<f32>(0.25, 0.90, 1.0);
+            m.roughness = 0.20;
+            m.emissive = vec3<f32>(0.22, 3.1, 4.0);
+        }
+        case MAT_EMISSIVE_AMBER: {
+            m.albedo = vec3<f32>(1.0, 0.68, 0.22);
+            m.roughness = 0.22;
+            m.emissive = vec3<f32>(3.8, 1.95, 0.28);
+        }
+        case MAT_EMISSIVE_CRIMSON: {
+            m.albedo = vec3<f32>(1.0, 0.20, 0.18);
+            m.roughness = 0.22;
+            m.emissive = vec3<f32>(3.6, 0.26, 0.20);
+        }
+        case MAT_FOLIAGE_PALM: {
+            let vein = sin(uv.x * 28.0 + n_mid * 3.0) * 0.5 + 0.5;
+            let frond = mix(vec3<f32>(0.11, 0.41, 0.095), vec3<f32>(0.30, 0.60, 0.14), n_mid * 0.7 + vein * 0.3);
+            m.albedo = frond * (0.88 + 0.22 * n_hi);
+            m.roughness = mix(0.46, 0.22, rain_wet);
+            m.subsurface = 0.85;
+            m.normal_perturb = vec3<f32>(n_fine_dx * 0.28, (vein - 0.5) * 0.18, n_fine_dz * 0.28);
+        }
+        case MAT_FOLIAGE_PINE: {
+            let needle = mix(vec3<f32>(0.055, 0.22, 0.085), vec3<f32>(0.16, 0.37, 0.13), n_mid * 0.65 + n_hi * 0.35);
+            m.albedo = needle * (0.85 + 0.28 * n_micro);
+            m.roughness = mix(0.60, 0.28, rain_wet);
+            m.subsurface = 0.62;
+            m.normal_perturb = vec3<f32>(n_fine_dx * 0.32, (n_hi - 0.5) * 0.22, n_fine_dz * 0.32);
+        }
+        case MAT_COBBLESTONE: {
+            let cx = wp.x * 2.4;
+            let cz = wp.z * 2.4;
+            let row = floor(cz);
+            let sx = cx + (row % 2.0) * 0.5;
+            let fx = fract(sx);
+            let fz = fract(cz);
+            let stone = smoothstep(0.06, 0.16, fx) * smoothstep(0.06, 0.16, 1.0 - fx)
+                      * smoothstep(0.06, 0.16, fz) * smoothstep(0.06, 0.16, 1.0 - fz);
+            let cid = hash21(vec2<f32>(floor(sx), row));
+            let c_col = mix(vec3<f32>(0.54, 0.50, 0.45), vec3<f32>(0.74, 0.69, 0.60), cid);
+            m.albedo = mix(vec3<f32>(0.28, 0.26, 0.23), c_col, stone) * mix(1.0, 0.62, rain_wet);
+            m.roughness = mix(0.86, 0.26, rain_wet);
+            m.normal_perturb = vec3<f32>((fx - 0.5) * 0.25, 0.0, (fz - 0.5) * 0.25);
+        }
+        case MAT_VEHICLE_PAINT: {
+            m.albedo = vec3<f32>(0.85, 0.87, 0.90);
+            m.metallic = 0.58;
+            m.roughness = 0.14;
+        }
+        case MAT_CHARACTER_SKIN: {
+            m.albedo = vec3<f32>(0.82, 0.68, 0.58);
+            m.roughness = 0.58;
+            m.subsurface = 0.30;
+        }
+        case MAT_SPIDER_CHITIN: {
+            let irid = mix(vec3<f32>(0.10, 0.07, 0.14), vec3<f32>(0.28, 0.09, 0.16), n_mid);
+            m.albedo = irid;
+            m.metallic = 0.38;
+            m.roughness = 0.22;
+        }
+        default: {
+            m.albedo = vec3<f32>(0.6, 0.6, 0.6);
+            m.roughness = 0.65;
+        }
+    }
+
+    // Apply vertex / instance tint (except pure emissive strips which keep vivid HDR color)
+    if (mat_id != MAT_EMISSIVE_CYAN && mat_id != MAT_EMISSIVE_AMBER && mat_id != MAT_EMISSIVE_CRIMSON) {
+        m.albedo = m.albedo * tint;
+    }
+    return m;
+}
+
+// GGX Microfacet PBR helpers
+fn d_ggx(ndoth: f32, rough: f32) -> f32 {
+    let a = rough * rough;
+    let a2 = a * a;
+    let denom = ndoth * ndoth * (a2 - 1.0) + 1.0;
+    return a2 / max(PI * denom * denom, 1e-5);
+}
+
+fn g_schlick_ggx(ndotv: f32, rough: f32) -> f32 {
+    let r = rough + 1.0;
+    let k = (r * r) * 0.125;
+    return ndotv / max(ndotv * (1.0 - k) + k, 1e-5);
+}
+
+fn g_smith(ndotv: f32, ndotl: f32, rough: f32) -> f32 {
+    return g_schlick_ggx(ndotv, rough) * g_schlick_ggx(ndotl, rough);
+}
+
+fn f_schlick(cos_theta: f32, f0: vec3<f32>) -> vec3<f32> {
+    return f0 + (vec3<f32>(1.0) - f0) * pow(clamp(1.0 - cos_theta, 0.0, 1.0), 5.0);
+}
+
+fn eval_point_light(
+    wp: vec3<f32>,
+    n: vec3<f32>,
+    v: vec3<f32>,
+    albedo: vec3<f32>,
+    f0: vec3<f32>,
+    rough: f32,
+    metallic: f32,
+    lpos: vec3<f32>,
+    lcol: vec3<f32>,
+    radius: f32,
+) -> vec3<f32> {
+    let to_l = lpos - wp;
+    let dist = length(to_l);
+    if (dist > radius) {
+        return vec3<f32>(0.0);
+    }
+    let l = to_l / max(dist, 1e-4);
+    let atten = pow(clamp(1.0 - dist / radius, 0.0, 1.0), 2.0) / (1.0 + dist * dist * 0.045);
+    let ndotl = max(dot(n, l), 0.0);
+    let h = normalize(v + l);
+    let ndoth = max(dot(n, h), 0.0);
+    let ndotv = max(dot(n, v), 0.001);
+    let f = f_schlick(max(dot(h, v), 0.0), f0);
+    let d = d_ggx(ndoth, rough);
+    let g = g_smith(ndotv, ndotl, rough);
+    let spec = (d * g * f) / max(4.0 * ndotv * ndotl, 0.001);
+    let kd = (vec3<f32>(1.0) - f) * (1.0 - metallic);
+    return (kd * albedo / PI + spec) * lcol * ndotl * atten;
+}
+
+fn shade_solid(in: SolidVertOut, front_facing: bool) -> vec4<f32> {
+    let base_n = normalize(select(-in.normal, in.normal, front_facing));
+    let wp = in.world_pos;
+    let time_s = frame.camera_pos.w;
+
+    let mat = decode_material(in.material_id, wp, base_n, in.uv, in.wetness, in.tint.rgb);
+    let n = normalize(base_n + mat.normal_perturb);
+    let v = normalize(frame.camera_pos.xyz - wp);
+    let l = normalize(frame.sun_dir.xyz);
+    let h = normalize(v + l);
+
+    let ndotv = max(dot(n, v), 0.001);
+    let ndotl = max(dot(n, l), 0.0);
+    let ndoth = max(dot(n, h), 0.0);
+    let hdotv = max(dot(h, v), 0.0);
+
+    let f0 = mix(vec3<f32>(0.04), mat.albedo, mat.metallic);
+    let f = f_schlick(hdotv, f0);
+    let d = d_ggx(ndoth, max(mat.roughness, 0.06));
+    let g = g_smith(ndotv, ndotl, max(mat.roughness, 0.06));
+    let spec = (d * g * f) / max(4.0 * ndotv * ndotl, 0.001);
+    let kd = (vec3<f32>(1.0) - f) * (1.0 - mat.metallic);
+
+    // Attenuate exterior sun inside deep bunker / underwater depths + 3x3 PCF Directional Shadows
+    var sun_vis = 1.0;
+    if (frame.flags.z > 0.5) {
+        sun_vis = 0.14;
+    } else {
+        let shadow_pcf = sample_shadow_pcf(wp, base_n, ndotl);
+        // Slightly soften shadows during heavy overcast storm
+        sun_vis = mix(shadow_pcf, mix(0.45, 1.0, shadow_pcf), frame.sun_dir.w * 0.65);
+    }
+    if (wp.y < SEA_LEVEL_Y) {
+        let depth_below = SEA_LEVEL_Y - wp.y;
+        sun_vis = sun_vis * exp(-depth_below * 0.075);
+    }
+
+    // Rich sunlit warmth on direct radiance
+    let sun_warm = frame.sun_color.rgb * vec3<f32>(1.04, 1.00, 0.94);
+    let sun_radiance = sun_warm * frame.sun_color.w * sun_vis;
+    var color = (kd * mat.albedo / PI + spec) * sun_radiance * ndotl;
+
+    // Vivid backlit foliage & moss subsurface scattering (passes sunlit warmth through leaves)
+    if (mat.subsurface > 0.01) {
+        let back_view = pow(max(dot(v, -l), 0.0), 3.0) * 0.45;
+        let wrap_n = pow(clamp(dot(v, -l + n * 0.32), 0.0, 1.0), 2.4) * 0.35;
+        let sss_tint = mix(mat.albedo, vec3<f32>(0.55, 0.85, 0.22) * mat.albedo * 1.8, 0.45);
+        color = color + sss_tint * sun_radiance * (back_view + wrap_n) * mat.subsurface;
+    }
+
+    // Hemisphere sky-blue shadow fill (never muddy grey!) + warm sunlit ground bounce
+    let hemi = n.y * 0.5 + 0.5;
+    let sky_fill = mix(
+        frame.sky_horizon.rgb * vec3<f32>(0.42, 0.52, 0.68),
+        frame.sky_zenith.rgb * vec3<f32>(0.68, 0.86, 1.18),
+        hemi,
+    );
+    let ground_bounce = mix(vec3<f32>(0.09, 0.12, 0.10), vec3<f32>(0.18, 0.16, 0.12), sun_vis) * (1.0 - hemi);
+    let ao = clamp(in.ao, 0.15, 1.0);
+    let amb_scale = select(0.48, 0.16, frame.flags.z > 0.5);
+    color = color + mat.albedo * (sky_fill + ground_bounce) * ao * amb_scale * (1.0 - mat.metallic * 0.65);
+
+    // Crisp specular environment reflection for glossy / wet-rock / metallic surfaces
+    let refl = reflect(-v, n);
+    let wet_boost = 1.0 + clamp(in.wetness + frame.sun_dir.w * 0.3, 0.0, 1.0) * 0.65;
+    let env_spec = evaluate_sky(refl) * f_schlick(ndotv, f0) * (1.0 - mat.roughness) * (1.0 - mat.roughness) * wet_boost;
+    color = color + env_spec * ao * select(0.42, 0.12, frame.flags.z > 0.5);
+
+    // Interior Dark-Ops point/strip lights (bunker, dark-ops core, SDF cave, underwater tunnel ring)
+    let near_bunker = length(wp - vec3<f32>(18.0, 4.0, 26.0)) < 68.0
+        || length(wp - vec3<f32>(38.0, 3.5, -14.0)) < 38.0
+        || frame.flags.z > 0.5;
+    if (near_bunker) {
+        color = color + eval_point_light(wp, n, v, mat.albedo, f0, max(mat.roughness, 0.12), mat.metallic,
+            vec3<f32>(18.0, 7.2, 26.0), vec3<f32>(0.45, 2.4, 3.2) * 18.0, 42.0);
+        color = color + eval_point_light(wp, n, v, mat.albedo, f0, max(mat.roughness, 0.12), mat.metallic,
+            vec3<f32>(28.0, 6.0, 6.0), vec3<f32>(3.2, 1.5, 0.35) * 14.0, 34.0);
+        color = color + eval_point_light(wp, n, v, mat.albedo, f0, max(mat.roughness, 0.12), mat.metallic,
+            vec3<f32>(38.0, 6.0, -14.0), vec3<f32>(3.0, 1.6, 0.4) * 12.0, 28.0);
+        color = color + eval_point_light(wp, n, v, mat.albedo, f0, max(mat.roughness, 0.12), mat.metallic,
+            vec3<f32>(-28.0, 6.5, 28.0), vec3<f32>(0.5, 2.2, 2.8) * 12.0, 32.0);
+    }
+
+    // Periodic bulkhead strip lights along the 360-degree underwater glass tunnel ring
+    let radial_r = length(wp.xz);
+    if (abs(radial_r - TUNNEL_RING_R) < 28.0 && wp.y < 1.0) {
+        let ang = atan2(wp.z, wp.x);
+        let step_ang = PI / 12.0; // 24 lights around the ring
+        let snapped = round(ang / step_ang) * step_ang;
+        let light_pos = vec3<f32>(cos(snapped) * TUNNEL_RING_R, TUNNEL_RING_Y + 3.0, sin(snapped) * TUNNEL_RING_R);
+        color = color + eval_point_light(wp, n, v, mat.albedo, f0, max(mat.roughness, 0.12), mat.metallic,
+            light_pos, vec3<f32>(0.55, 2.2, 2.9) * 10.5, 28.0);
+    }
+
+    // Underwater caustic projection onto seabed & underwater tunnel floor
+    if (wp.y < SEA_LEVEL_Y + 0.15) {
+        let depth_m = max(SEA_LEVEL_Y - wp.y, 0.0);
+        let caust = caustic_pattern(wp.xz, time_s);
+        let caust_atten = exp(-depth_m * 0.085) * smoothstep(-0.1, 0.5, n.y);
+        let storm_atten = 1.0 - frame.sun_dir.w * 0.65;
+        color = color + mat.albedo * vec3<f32>(0.18, 0.88, 0.96) * caust * caust_atten * storm_atten * 0.85;
+    }
+
+    // HDR Emissive strips
+    color = color + mat.emissive;
+
+    // Distance atmospheric / underwater / interior fog
+    let dist = length(frame.camera_pos.xyz - wp);
+    if (frame.flags.x > 0.5 && frame.flags.y < 0.5) {
+        // Submerged Jerlov 1C turquoise-blue fog
+        let fog_f = 1.0 - exp(-dist * 0.018);
+        let uw_fog = vec3<f32>(0.02, 0.24, 0.34);
+        color = mix(color, uw_fog, clamp(fog_f, 0.0, 0.96));
+    } else if (frame.flags.z > 0.5) {
+        let fog_f = 1.0 - exp(-dist * 0.012);
+        color = mix(color, vec3<f32>(0.025, 0.035, 0.048), clamp(fog_f, 0.0, 0.85));
+    } else {
+        let storm = frame.sun_dir.w;
+        let fog_density = mix(0.00034, 0.0015, storm);
+        let fog_f = 1.0 - exp(-dist * fog_density);
+        let view_dir = normalize(wp - frame.camera_pos.xyz);
+        let sun_scatter = pow(max(dot(view_dir, l), 0.0), 6.0) * 0.22 * (1.0 - storm * 0.8);
+        let fog_col = frame.sky_horizon.rgb * 0.84 + frame.sun_color.rgb * sun_scatter;
+        color = mix(color, fog_col, clamp(fog_f, 0.0, 0.72));
+    }
+
+    return vec4<f32>(agx_tonemap(color), 1.0);
+}
+
+@fragment
+fn fs_solid(in: SolidVertOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+    return shade_solid(in, front_facing);
+}
+
+@fragment
+fn fs_dynamic(in: SolidVertOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+    return shade_solid(in, front_facing);
+}
+
+// ============================================================================
+// Pass 3.5: Instanced Wind-Sway & Hero-Parting Grass (adapted from hyper_flora)
+// ============================================================================
+
+struct GrassVertIn {
+    @location(0) pos: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) height_t: f32,
+    @location(3) blade_id: f32,
+};
+
+struct GrassInstIn {
+    @location(4) root_scale: vec4<f32>, // xyz = root_pos, w = scale
+    @location(5) params: vec4<f32>,     // x = yaw_rad, y = tint_seed, z = slope_x, w = slope_z
+};
+
+struct GrassVertOut {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) world_pos: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) height_t: f32,
+    @location(3) tint_seed: f32,
+    @location(4) blade_id: f32,
+};
+
+@vertex
+fn vs_grass(v: GrassVertIn, inst: GrassInstIn) -> GrassVertOut {
+    let root = inst.root_scale.xyz;
+    let scale = inst.root_scale.w;
+    let yaw = inst.params.x;
+    let tint_seed = inst.params.y;
+    let slope = inst.params.zw;
+
+    // Smooth distance fade (95 m -> 125 m) so distant hills stay silky clean
+    let dist = distance(frame.camera_pos.xyz, root);
+    let fade = 1.0 - smoothstep(95.0, 125.0, dist);
+
+    var out: GrassVertOut;
+    if (fade <= 0.002) {
+        out.clip_pos = vec4<f32>(0.0, 0.0, 2.0, 1.0);
+        out.world_pos = root;
+        out.normal = vec3<f32>(0.0, 1.0, 0.0);
+        out.height_t = 0.0;
+        out.tint_seed = tint_seed;
+        out.blade_id = v.blade_id;
+        return out;
+    }
+
+    let s = sin(yaw);
+    let c = cos(yaw);
+    let rotor = mat3x3<f32>(
+        vec3<f32>(c, 0.0, -s),
+        vec3<f32>(0.0, 1.0, 0.0),
+        vec3<f32>(s, 0.0, c),
+    );
+
+    let height = v.pos.y * scale;
+    var p = root + (rotor * v.pos) * (scale * fade);
+
+    // Terrain slope alignment from hyper_flora.wgsl
+    p.y = p.y + dot(slope, p.xz - root.xz) * (1.0 - smoothstep(0.02, 0.39, height));
+
+    // Exact hyper_flora.wgsl 2-harmonic wind gust + flutter bend
+    let time_s = frame.camera_pos.w;
+    let storm = clamp(frame.sun_dir.w, 0.0, 1.0);
+    let blade = smoothstep(0.0, 0.20, height);
+    let gust = sin(dot(p.xz, vec2<f32>(0.67, -0.29)) + time_s * 1.53);
+    let bend = sin(dot(p, vec3<f32>(-1.57, 1.46, 0.44)) + time_s * 2.65 + gust * 0.8);
+    let force = mix(vec2<f32>(0.18, -0.075), vec2<f32>(0.52, -0.24), storm * 0.65);
+    let amplitude = 0.6 * gust + 0.4 * bend;
+    var offset = amplitude * force * (blade * 0.48 + v.height_t * 0.18) * fade;
+
+    // Radial hero / camera grass parting (hyper_flora.wgsl)
+    let push = p.xz - frame.hero_pos.xz;
+    let distance2 = dot(push, push);
+    let passing = (1.0 - smoothstep(0.0, 1.25, distance2))
+        * (1.0 - smoothstep(0.45, 1.85, abs(frame.hero_pos.y - root.y)));
+    offset = offset + push * passing * blade * 0.88;
+    p.y = p.y - min(0.26, max(0.0, height) * 0.43) * passing;
+
+    p = p + vec3<f32>(offset.x, 0.0, offset.y);
+
+    out.clip_pos = frame.view_proj * vec4<f32>(p, 1.0);
+    out.world_pos = p;
+    out.normal = safe_normalize(rotor * v.normal);
+    out.height_t = v.height_t;
+    out.tint_seed = tint_seed;
+    out.blade_id = v.blade_id;
+    return out;
+}
+
+@fragment
+fn fs_grass(in: GrassVertOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+    let wp = in.world_pos;
+    let v = normalize(frame.camera_pos.xyz - wp);
+    let l = normalize(frame.sun_dir.xyz);
+    let storm = clamp(frame.sun_dir.w, 0.0, 1.0);
+
+    // Upward-biased sunlit grass normal (hyper_flora.wgsl style)
+    var n = normalize(select(-in.normal, in.normal, front_facing));
+    n = normalize(n * 0.36 + vec3<f32>(0.0, 0.92, 0.0));
+
+    // Rich warm/cool meadow color variation from tint_seed + world macro patch
+    let meadow_patch = fbm2(wp.xz * 0.055);
+    let cool_meadow = vec3<f32>(0.08, 0.31, 0.085);
+    let warm_meadow = vec3<f32>(0.24, 0.44, 0.11);
+    let sunlit_tip = vec3<f32>(0.42, 0.58, 0.16);
+    var albedo = mix(cool_meadow, warm_meadow, clamp(in.tint_seed * 0.65 + meadow_patch * 0.55, 0.0, 1.0));
+    albedo = mix(albedo, sunlit_tip, pow(clamp(in.height_t, 0.0, 1.0), 1.6) * (0.42 + 0.25 * in.blade_id));
+    albedo = mix(albedo, albedo * 0.72, storm * 0.35);
+
+    // Root-to-tip ambient occlusion (0.42 -> 1.15)
+    let ao = mix(0.42, 1.15, clamp(in.height_t, 0.0, 1.0));
+
+    // Directional 3x3 PCF shadow reception
+    let ndotl = abs(dot(n, l)) * 0.78 + 0.18;
+    var sun_vis = 1.0;
+    if (frame.flags.z > 0.5) {
+        sun_vis = 0.14;
+    } else {
+        let shadow_pcf = sample_shadow_pcf(wp, vec3<f32>(0.0, 1.0, 0.0), max(dot(n, l), 0.0));
+        sun_vis = mix(shadow_pcf, mix(0.45, 1.0, shadow_pcf), storm * 0.65);
+    }
+
+    let sun_warm = frame.sun_color.rgb * vec3<f32>(1.04, 1.00, 0.92);
+    let sun_rad = sun_warm * frame.sun_color.w * sun_vis;
+
+    // Backlit sun translucency through thin blades
+    let back_sss = pow(max(dot(v, -l), 0.0), 3.0) * (0.48 + 0.28 * in.height_t);
+    let trans_col = vec3<f32>(0.44, 0.72, 0.16) * albedo * sun_rad * back_sss;
+
+    // Dewy specular blade glint
+    let h = normalize(v + l);
+    let spec = pow(max(dot(n, h), 0.0), 28.0) * (0.045 + storm * 0.08) * sun_rad * in.height_t;
+
+    // Sky-blue hemisphere ambient fill
+    let hemi = n.y * 0.5 + 0.5;
+    let sky_fill = mix(
+        frame.sky_horizon.rgb * vec3<f32>(0.42, 0.52, 0.68),
+        frame.sky_zenith.rgb * vec3<f32>(0.68, 0.86, 1.18),
+        hemi,
+    );
+    var color = (albedo * (sun_rad * ndotl * 0.42 + sky_fill * 0.52) + trans_col + spec) * ao;
+
+    // Distance atmospheric fog
+    let dist = length(frame.camera_pos.xyz - wp);
+    let fog_density = mix(0.00034, 0.0015, storm);
+    let fog_f = 1.0 - exp(-dist * fog_density);
+    let view_dir = normalize(wp - frame.camera_pos.xyz);
+    let sun_scatter = pow(max(dot(view_dir, l), 0.0), 6.0) * 0.22 * (1.0 - storm * 0.8);
+    let fog_col = frame.sky_horizon.rgb * 0.84 + frame.sun_color.rgb * sun_scatter;
+    color = mix(color, fog_col, clamp(fog_f, 0.0, 0.72));
+
+    return vec4<f32>(agx_tonemap(color), 1.0);
+}
+
+// ============================================================================
+// Pass 4: Translucent Water, River/Lake, Triple Waterfall, Barrel & Glass Tunnel
+// ============================================================================
+
+struct TransVertIn {
+    @location(0) pos: vec3<f32>,
+    @location(1) kind: u32,
+    @location(2) normal: vec3<f32>,
+    @location(3) foam: f32,
+    @location(4) uv: vec2<f32>,
+};
+
+struct TransVertOut {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) world_pos: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) foam: f32,
+    @location(4) @interpolate(flat) kind: u32,
+};
+
+@vertex
+fn vs_translucent(v: TransVertIn) -> TransVertOut {
+    var wp = v.pos;
+    var n = safe_normalize(v.normal);
+    let t = frame.camera_pos.w;
+    let storm = frame.sun_dir.w;
+
+    // Subtle Gerstner swell animation on open ocean (kind == 0)
+    if (v.kind == 0u) {
+        let amp = mix(0.22, 0.68, storm);
+        let w1 = sin(wp.x * 0.055 + wp.z * 0.032 + t * 1.45);
+        let w2 = cos(wp.x * 0.028 - wp.z * 0.064 + t * 1.12);
+        let radial_d = length(wp.xz);
+        // Calm swell right over the harbor / shallow shoreline edge
+        let swell_mask = smoothstep(95.0, 185.0, radial_d);
+        wp.y = wp.y + (w1 * 0.65 + w2 * 0.35) * amp * swell_mask;
+        n = normalize(n + vec3<f32>(-w1 * 0.07 * swell_mask, 0.0, -w2 * 0.07 * swell_mask));
+    }
+
+    var out: TransVertOut;
+    out.clip_pos = frame.view_proj * vec4<f32>(wp, 1.0);
+    out.world_pos = wp;
+    out.normal = n;
+    out.uv = v.uv;
+    out.foam = v.foam;
+    out.kind = v.kind;
+    return out;
+}
+
+// 6-octave multi-directional Gerstner/JONSWAP animated wave normal generator
+fn ocean_wave_normal(xz: vec2<f32>, t: f32, storm: f32, base_n: vec3<f32>) -> vec3<f32> {
+    let amp_scale = mix(1.0, 1.95, storm);
+    var sx = 0.0;
+    var sz = 0.0;
+
+    // Octave 1: Macro Pacific swell
+    let d1 = vec2<f32>(0.84, 0.54);
+    let c1 = cos(dot(xz, d1) * 0.16 + t * 1.45);
+    sx = sx + d1.x * c1 * 0.085;
+    sz = sz + d1.y * c1 * 0.085;
+
+    // Octave 2: Cross swell
+    let d2 = vec2<f32>(-0.46, 0.89);
+    let c2 = cos(dot(xz, d2) * 0.29 - t * 1.82);
+    sx = sx + d2.x * c2 * 0.072;
+    sz = sz + d2.y * c2 * 0.072;
+
+    // Octave 3: Wind chop
+    let d3 = vec2<f32>(0.92, -0.39);
+    let c3 = cos(dot(xz, d3) * 0.58 + t * 2.55);
+    sx = sx + d3.x * c3 * 0.064;
+    sz = sz + d3.y * c3 * 0.064;
+
+    // Octave 4: Secondary chop
+    let d4 = vec2<f32>(-0.78, -0.62);
+    let c4 = cos(dot(xz, d4) * 1.08 - t * 3.15);
+    sx = sx + d4.x * c4 * 0.052;
+    sz = sz + d4.y * c4 * 0.052;
+
+    // Octave 5: Crisp sun-sparkle ripples
+    let d5 = vec2<f32>(0.34, 0.94);
+    let c5 = cos(dot(xz, d5) * 2.15 + t * 4.20);
+    sx = sx + d5.x * c5 * 0.042;
+    sz = sz + d5.y * c5 * 0.042;
+
+    // Octave 6: Fine capillary sparkle
+    let d6 = vec2<f32>(-0.95, 0.31);
+    let c6 = cos(dot(xz, d6) * 3.85 - t * 5.10);
+    sx = sx + d6.x * c6 * 0.032;
+    sz = sz + d6.y * c6 * 0.032;
+
+    return normalize(base_n + vec3<f32>(-sx * amp_scale, 0.0, -sz * amp_scale));
+}
+
+@fragment
+fn fs_translucent(in: TransVertOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+    let wp = in.world_pos;
+    let t = frame.camera_pos.w;
+    let storm = frame.sun_dir.w;
+    let base_n = normalize(select(-in.normal, in.normal, front_facing));
+    let v = normalize(frame.camera_pos.xyz - wp);
+    let l = normalize(frame.sun_dir.xyz);
+    let dist = length(frame.camera_pos.xyz - wp);
+
+    var hdr = vec3<f32>(0.0);
+    var alpha = 0.85;
+
+    if (in.kind == 0u || in.kind == 4u) {
+        // FluidFlux-Grade Ocean / Lagoon (0) & SupraSurfer Curling Barrel Wave (4)
+        let n_wave = ocean_wave_normal(wp.xz, t, storm, base_n);
+        let micro_a = fbm2(wp.xz * 1.35 + vec2<f32>(t * 0.65, t * 0.40)) - 0.5;
+        let micro_b = fbm2(wp.xz * 2.65 - vec2<f32>(t * 0.52, -t * 0.74)) - 0.5;
+        let n = normalize(n_wave + vec3<f32>(micro_a * 0.075, 0.0, micro_b * 0.075));
+
+        let ndotv = max(dot(n, v), 0.001);
+        let fresnel = 0.02 + 0.98 * pow(1.0 - ndotv, 5.0);
+
+        // True Beer-Lambert depth absorption: crystal-clear turquoise coral shallows -> deep cobalt ocean
+        let radial = length(wp.xz);
+        let reef_shoal = fbm2(wp.xz * 0.022) * 2.6;
+        let raw_depth = max((radial - 102.0) * 0.24 - reef_shoal, 0.45);
+        let est_depth = select(raw_depth, 1.35 + (1.0 - clamp(in.uv.y, 0.0, 1.0)) * 2.4, in.kind == 4u);
+        let transmittance = exp(-est_depth * vec3<f32>(0.32, 0.10, 0.055));
+
+        let coral_sand_bed = vec3<f32>(0.38, 0.64, 0.54) * (0.65 + 0.35 * max(dot(base_n, l), 0.25));
+        let deep_cobalt = mix(vec3<f32>(0.008, 0.068, 0.195), vec3<f32>(0.025, 0.075, 0.11), storm * 0.60);
+        let shallow_scatter = vec3<f32>(0.015, 0.46, 0.52) * (1.0 - storm * 0.48);
+        var water_body = mix(deep_cobalt, shallow_scatter, transmittance.g * 0.72) + coral_sand_bed * transmittance * 0.58;
+
+        // Sunlit emerald wave-crest subsurface scattering (extra vivid inside the barrel wave!)
+        let sss_dir = pow(clamp(dot(v, -l + n * 0.42), 0.0, 1.0), 3.2);
+        let sss_crest = pow(1.0 - ndotv, 2.2) * max(dot(n, l) * 0.5 + 0.5, 0.0);
+        let crest_boost = select(0.75, 2.15, in.kind == 4u);
+        let sss_col = vec3<f32>(0.03, 0.76, 0.58) * frame.sun_color.rgb * (sss_dir * 0.85 + sss_crest * 0.35) * crest_boost * (1.0 - storm * 0.65);
+
+        // Crisp Fresnel sky reflection + dual-lobe GGX sun sparkle
+        let refl_dir = reflect(-v, n);
+        let sky_refl = evaluate_sky(refl_dir);
+        let h = normalize(v + l);
+        let ndoth = max(dot(n, h), 0.0);
+        let sun_sparkle = pow(ndoth, 580.0) * 16.0 * (1.0 - storm * 0.82) * frame.sun_color.rgb;
+        let sun_sheen = pow(ndoth, 68.0) * 1.25 * (1.0 - storm * 0.72) * frame.sun_color.rgb;
+
+        hdr = mix(water_body + sss_col, sky_refl, clamp(fresnel * 0.94, 0.06, 0.95)) + sun_sparkle + sun_sheen;
+
+        // Lacy multi-scale shoreline, reef & barrel-lip foam web
+        let foam_a = fbm2(wp.xz * 0.85 + vec2<f32>(t * 0.48, -t * 0.34));
+        let foam_b = fbm2(wp.xz * 2.45 - vec2<f32>(t * 0.36, t * 0.54) + vec2<f32>(foam_a * 1.4, -foam_a * 1.1));
+        let lace = smoothstep(0.28, 0.72, foam_a * 0.55 + foam_b * 0.62);
+        let reef_foam = smoothstep(1.35, 0.45, est_depth) * smoothstep(0.45, 0.82, foam_b) * 0.48;
+        let storm_whitecaps = smoothstep(0.72, 0.92, foam_a * 0.6 + foam_b * 0.5) * 0.24 * storm;
+        let foam_amt = clamp(in.foam * (0.48 + 0.85 * lace) + reef_foam + storm_whitecaps, 0.0, 1.0);
+        let foam_lit = 0.48 + 0.62 * max(dot(n, l), 0.18);
+        let foam_col = mix(vec3<f32>(0.94, 0.98, 1.0), vec3<f32>(0.70, 0.76, 0.82), storm * 0.45) * foam_lit;
+        hdr = mix(hdr, foam_col, foam_amt);
+
+        // Crystal-clear shallow transparency deepening smoothly with optical thickness
+        let depth_alpha = 1.0 - exp(-est_depth * 0.52);
+        alpha = clamp(mix(select(0.56 + 0.32 * depth_alpha, 0.80, in.kind == 4u), 0.97, max(fresnel, foam_amt)), 0.52, 0.98);
+    } else if (in.kind == 1u) {
+        // Alpine Lake & Mountain River
+        let flow_uv = in.uv * vec2<f32>(2.4, 3.8) + vec2<f32>(0.0, -t * 1.35);
+        let r1 = fbm2(flow_uv) - 0.5;
+        let r2 = fbm2(flow_uv * 2.1 + vec2<f32>(3.1, -t * 0.9)) - 0.5;
+        let n = normalize(base_n + vec3<f32>(r1 * 0.22, 0.0, r2 * 0.22));
+        let ndotv = max(dot(n, v), 0.001);
+        let fresnel = 0.03 + 0.97 * pow(1.0 - ndotv, 4.5);
+
+        let lake_col = vec3<f32>(0.03, 0.48, 0.52);
+        let sky_refl = evaluate_sky(reflect(-v, n));
+        let h = normalize(v + l);
+        let glint = pow(max(dot(n, h), 0.0), 220.0) * 6.5 * frame.sun_color.rgb;
+        hdr = mix(lake_col, sky_refl, clamp(fresnel, 0.12, 0.88)) + glint;
+
+        let rapids = clamp(in.foam * (0.7 + 0.6 * fbm2(flow_uv * 1.8)), 0.0, 1.0);
+        hdr = mix(hdr, vec3<f32>(0.94, 0.98, 1.0), rapids);
+        alpha = clamp(mix(0.64, 0.94, max(fresnel, rapids)), 0.54, 0.96);
+    } else if (in.kind == 2u) {
+        // Triple Waterfall Curtain — layered frothy falling water streaks + aerated mist glow
+        let fast_uv = vec2<f32>(in.uv.x * 5.5, in.uv.y * 2.0 - t * 3.4);
+        let mid_uv = vec2<f32>(in.uv.x * 9.5, in.uv.y * 3.2 - t * 4.8);
+        let mist_uv = vec2<f32>(in.uv.x * 3.2 + sin(t * 0.8) * 0.15, in.uv.y * 1.4 - t * 1.35);
+
+        let veil = fbm2(fast_uv * vec2<f32>(1.5, 0.55));
+        let plume = fbm2(mid_uv * vec2<f32>(1.8, 0.75) + vec2<f32>(3.7, -t * 1.2));
+        let mist_cloud = fbm2(mist_uv * 2.2);
+        let plunge_mist = smoothstep(0.62, 1.0, in.uv.y) * (0.55 + 0.45 * mist_cloud);
+
+        let froth = smoothstep(0.20, 0.76, veil * 0.55 + plume * 0.52 + in.foam * 0.35 + plunge_mist * 0.45);
+        let edge_feather = smoothstep(0.0, 0.15, in.uv.x) * smoothstep(1.0, 0.85, in.uv.x);
+        let top_bottom_feather = smoothstep(0.0, 0.07, in.uv.y) * smoothstep(1.0, 0.86, in.uv.y);
+
+        let sun_lit = 0.62 + 0.55 * max(dot(base_n, l), 0.18);
+        let back_glow = pow(max(dot(v, -l), 0.0), 2.5) * 0.45 * (0.4 + 0.6 * plunge_mist);
+        let sparkle = pow(plume, 4.2) * 3.2 * frame.sun_color.rgb * (1.0 - storm * 0.7);
+        let aqua_core = vec3<f32>(0.24, 0.74, 0.86);
+        let aerated_foam = vec3<f32>(0.97, 0.995, 1.0);
+        hdr = mix(aqua_core, aerated_foam, froth) * (sun_lit + back_glow) + sparkle;
+        alpha = clamp((0.38 + 0.56 * froth + plunge_mist * 0.22) * edge_feather * (0.58 + 0.42 * top_bottom_feather), 0.14, 0.94);
+    } else {
+        // kind == 3u: Full-Ring Underwater Glass Tunnel & Observation Domes
+        let ndotv = max(dot(base_n, v), 0.001);
+        let fresnel = 0.04 + 0.96 * pow(1.0 - ndotv, 4.0);
+        let h = normalize(v + l);
+        let spec_sun = pow(max(dot(base_n, h), 0.0), 140.0) * 3.5 * frame.sun_color.rgb;
+        let caust = caustic_pattern(wp.xz + vec2<f32>(wp.y * 0.3, 0.0), t) * 0.42;
+
+        // Subtle curved acrylic tint + cyan Fresnel rim + dancing underwater caustics
+        let glass_tint = vec3<f32>(0.10, 0.48, 0.60);
+        let rim_glow = vec3<f32>(0.32, 0.82, 0.96) * fresnel * 1.45;
+        let caustic_glint = vec3<f32>(0.22, 0.92, 1.0) * caust * (0.35 + 0.65 * fresnel);
+
+        // Subtle structural acrylic panel seams
+        let panel_seam = 1.0 - smoothstep(0.015, 0.03, abs(fract(in.uv.x * 2.0) - 0.5));
+        hdr = glass_tint * 0.45 + rim_glow + caustic_glint + spec_sun + vec3<f32>(0.22, 0.58, 0.72) * panel_seam * 0.25;
+        // Crystal-clear straight-through view so reef/sharks outside shine vividly!
+        alpha = clamp(0.11 + fresnel * 0.34 + caust * 0.08 + panel_seam * 0.08, 0.10, 0.52);
+    }
+
+    // Distance atmospheric fog on translucent surfaces (skip heavy fog on close glass tunnel)
+    if (in.kind != 3u) {
+        let fog_density = mix(0.00034, 0.0015, storm);
+        let fog_f = 1.0 - exp(-dist * fog_density);
+        hdr = mix(hdr, frame.sky_horizon.rgb * 0.86, clamp(fog_f, 0.0, 0.72));
+    }
+
+    return vec4<f32>(agx_tonemap(hdr), alpha);
+}

@@ -1,0 +1,23 @@
+[package]
+name = "foreplay-terrain"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Procedural terrain DAG, content-addressed Merkle caching, road/river fields, and dual CPU/WGSL compute substrate for Foreplay"
+
+[dependencies]
+foreplay-ir = { path = "../foreplay-ir" }
+foreplay-core = { path = "../foreplay-core" }
+foreplay-render = { path = "../foreplay-render" }
+bevy_math = { workspace = true }
+bevy_ecs = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+wgpu = { workspace = true }
+bytemuck = { workspace = true }
+libm = "0.2.16"
+
+[lints]
+workspace = true

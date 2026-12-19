@@ -6,6 +6,9 @@
 //! native Rust dynamic library (`.dylib`/`.so`/`.dll`) hot-reloading with state-preserving migration,
 //! and bidirectional `Moan` / `Splicy` manifests.
 
+pub mod godot_ts_api;
+pub use godot_ts_api::*;
+
 pub mod rust_hot_reload;
 pub use rust_hot_reload::*;
 

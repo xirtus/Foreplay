@@ -41,13 +41,25 @@ def weights(c,n):
     return result
 
 
+def get_attr(elements,owner,key,kind,extent=1,optional=False,allow_holes=False):
+    require(owner in elements and len(elements[owner])==1,'missing_element')
+    _,holes,attrs=elements[owner][0]
+    if not allow_holes:
+        require(not holes,'sparse_geometry')
+    if optional and (key not in attrs or not attrs[key][2]):return None
+    require(key in attrs,'missing_attribute')
+    t,dim,channels=attrs[key]
+    require((t,dim)==(kind,extent) and channels,'attribute_layout')
+    return channels[0]
+
+
 def skeletal_section(c):
     n=count(c)
     require(n<=1000000,'element_limit')
     c.take(((n+31)//32)*4)
     require(c.i()==0 and c.i()==n,'sparse_skin')
     attrs={}
-    for _ in range(count(c,64)):
+    for _ in range(count(c,512)):
         name=c.string().rstrip()
         kind,extent,amount,nc=c.unpack('4i')
         require(amount==n and nc==1 and name not in attrs,'skin_attribute')
@@ -65,7 +77,7 @@ def skeletal_section(c):
                 c.take(80)
             else:
                 width=c.i()
-                require((kind,width) in ((1,12),(4,4)) and c.i()==n,'skin_width')
+                require((kind,width) in ((0,16),(1,12),(4,4)) and c.i()==n,'skin_width')
                 at=c.take(width*n)
                 data=memoryview(c.data)[at:at+width*n]
                 c.take(width)
@@ -107,13 +119,14 @@ def actor(bundle,mesh_id,rigid=False):
     uv=get(mesh,'VertexInstances','TextureCoordinate',2)
     tris=get(mesh,'Triangles','VertexInstanceIndex',4,3).cast('i')
     groups=get(mesh,'Triangles','PolygonGroupIndex',4).cast('i')
-    slots=get(mesh,'PolygonGroups','ImportedMaterialSlotName',6)
+    slots=get_attr(mesh,'PolygonGroups','ImportedMaterialSlotName',6,allow_holes=True)
     require(len(groups)==source['TriangleCount'] and len(skin)==source['VertexCount'],'lod_count')
     # Current editor layout has object GUID flag, strip flags, then FBoxSphereBounds.
     c=Reader(tail)
     require(not c.flag() and c.unpack('H')[0]==0,'strip_flags')
     c.take(56)
     mats={}
+    mat_refs=[]
     for _ in range(count(c,128)):
         ref=bundle.ref(d,c.i())
         name=d.name(c)
@@ -121,6 +134,7 @@ def actor(bundle,mesh_id,rigid=False):
             name=d.name(c)
         c.take(28)
         mats[name.casefold()]=ref
+        mat_refs.append(ref)
     if not joints:
         # Mirrors FReferenceSkeleton::Serialize. Older MeshDescriptions may
         # retain weights yet omit the bone attributes. Use the mesh's own
@@ -141,7 +155,14 @@ def actor(bundle,mesh_id,rigid=False):
     # material array order only for this pair of verified section IDs.
     if mesh_id == 6058 and slots == ['None', 'None'] and list(mats.values()) == [6053, 6055]:
         slots = list(mats)
-    require(all(name.casefold() in mats for name in slots),'material_slots')
+    def resolve_slot(group):
+        require(0<=group<len(slots),'group')
+        k=slots[group].casefold()
+        if k in mats:
+            return mats[k]
+        if group<len(mat_refs):
+            return mat_refs[group]
+        require(False,'material_slots')
     records=bytearray()
     for i,(name,parent,trs) in enumerate(zip(joints,parents,rest)):
         require((-1 if not i else 0)<=parent<i and all(map(math.isfinite,trs)),'bind')
@@ -152,13 +173,12 @@ def actor(bundle,mesh_id,rigid=False):
     unique={}
     parts={}
     for t,group in enumerate(groups):
-        require(0<=group<len(slots),'group')
-        part=parts.setdefault(mats[slots[group].casefold()],bytearray())
+        part=parts.setdefault(resolve_slot(group),bytearray())
         for idx in tris[t*3:t*3+3]:
             require(0<=idx<len(refs) and 0<=refs[idx]<len(skin),'point')
             p=refs[idx]
             v=struct.unpack_from('<3f',pos,12*p)+struct.unpack_from('<3f',norm,12*idx)+struct.unpack_from('<2f',uv,8*idx)
-            weights_p=(65535,) if rigid else skin[p]
+            weights_p=(65535,) if rigid else (skin[p] or (65535,))
             require(all(map(math.isfinite,v)) and weights_p and max(weights_p)>>16<len(joints),'vertex')
             record=layout.pack(*v,*weights_p,*(0,)*(influences-len(weights_p)))
             k=unique.setdefault(record,len(unique))

@@ -13,9 +13,15 @@
 //! - Bit-aligned CPU reference ([`step_continuum_particles_cpu`]) and live `wgpu 30` Metal/Vulkan
 //!   compute dispatcher ([`step_continuum_particles_gpu`]).
 
+use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
 use crate::fluid_surface::{FluidSurfaceSample, SampleFluidSurface};
+use crate::gpu_scratch::{
+    copy_mapped_pod_into, create_compute_bgl, create_compute_pipelines, f16_bits_to_f32,
+    f32_to_f16_bits, map_and_wait_read_buffers, ComputeBinding, ComputeEncoderHelper,
+    GpuBufferPool,
+};
 use crate::{RenderHardwareError, WgpuRenderDevice};
 
 /// Byte stride of a single [`GpuContinuumParticle`] (`48 B`, 16-byte aligned).
@@ -1262,4 +1268,1790 @@ mod tests {
             "GPU vs CPU particle age diff too large: {max_age_diff}"
         );
     }
+
+    #[test]
+    fn lbm_3tier_fp16_pad_wind_scent_advection_and_wgsl_validate() {
+        let gpu = WgpuRenderDevice::new_or_fallback();
+        if let Some(device) = gpu.device() {
+            for (label, wgsl, entries) in [
+                (
+                    "LBM_WIND_CASCADE_WGSL",
+                    LBM_WIND_CASCADE_WGSL,
+                    vec!["cs_lbm_wind_step", "cs_lbm_vorticity_and_scent"],
+                ),
+                (
+                    "WGSL_NIAGARA_GAS_3D",
+                    WGSL_NIAGARA_GAS_3D,
+                    vec!["cs_niagara_gas_3d_step"],
+                ),
+                (
+                    "WGSL_GRES_ECOSYSTEM_SWEEP",
+                    WGSL_GRES_ECOSYSTEM_SWEEP,
+                    vec!["cs_gres_ecosystem_sweep"],
+                ),
+                (
+                    "WGSL_POLLINATOR_BOIDS",
+                    WGSL_POLLINATOR_BOIDS,
+                    vec![
+                        "cs_pollinator_hash_clear",
+                        "cs_pollinator_hash_insert",
+                        "cs_pollinator_boids_step",
+                    ],
+                ),
+            ] {
+                let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+                let sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some(label),
+                    source: wgpu::ShaderSource::Wgsl(wgsl.into()),
+                });
+                for entry in entries {
+                    let _pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                        label: Some(entry),
+                        layout: None,
+                        module: &sm,
+                        entry_point: Some(entry),
+                        compilation_options: Default::default(),
+                        cache: None,
+                    });
+                }
+                let err = pollster::block_on(scope.pop());
+                assert!(err.is_none(), "{label} failed wgpu/naga validation: {err:?}");
+            }
+        }
+
+        // 1. 3-Tier fp16 64x32x64 LBM PAD wind cascade + PAD porous drag + vorticity + scent filament
+        let mut lbm = LbmWindCascadeGpu::new(0.5, [6.0, 0.0, 0.0]);
+        assert_eq!(lbm.tiers.len(), 3);
+        assert_eq!(lbm.tiers[0].cell_count(), 64 * 32 * 64);
+
+        // Place a dense canopy PAD sphere and a floral scent bloom inside Tier 0.
+        let canopy_pos = [16.0, 8.0, 16.0];
+        lbm.inject_pad_sphere(0, canopy_pos, 3.0, 2.5);
+        lbm.inject_floral_scent(0, [13.0, 8.0, 16.0], 2.0, 1.0);
+
+        for _ in 0..4 {
+            lbm.step_cpu_tier(0, 0.05);
+        }
+        let u_canopy = lbm.sample_wind(canopy_pos);
+        let u_open = lbm.sample_wind([4.0, 8.0, 4.0]);
+        let speed_canopy = (u_canopy[0] * u_canopy[0] + u_canopy[1] * u_canopy[1] + u_canopy[2] * u_canopy[2]).sqrt();
+        let speed_open = (u_open[0] * u_open[0] + u_open[1] * u_open[1] + u_open[2] * u_open[2]).sqrt();
+        assert!(
+            speed_canopy < speed_open,
+            "PAD porous drag must decelerate wind inside canopy: canopy={speed_canopy}, open={speed_open}"
+        );
+        let vort_wake = lbm.sample_vorticity([18.5, 8.0, 16.0]);
+        assert!(vort_wake > 0.01, "canopy wake must generate nonzero LBM vorticity: {vort_wake}");
+
+        // Scent advected downwind (+X) from [13, 8, 16] toward [14..16, 8, 16]
+        let scent_downwind = lbm.sample_scent([14.5, 8.0, 16.0]);
+        assert!(scent_downwind > 0.0, "floral scent filament must advect downwind: {scent_downwind}");
+
+        // Live GPU LBM step check on Tier 0
+        let gpu_lbm_ok = lbm
+            .step_gpu_tier(Some(&gpu), 0, 0.05, true)
+            .expect("GPU LBM tier step");
+        if gpu.device().is_some() {
+            assert!(gpu_lbm_ok);
+        }
+
+        // 2. NiagaraGasGrid3D GPU step
+        let mut gas = NiagaraGasGrid3D::new([16, 16, 16], 0.5);
+        gas.inject_plume([4.0, 1.5, 4.0], 1.2, 1.0, 65.0);
+        let used_gpu_gas = gas
+            .step_gpu(Some(&gpu), 0.03, [1.5, 0.0, 0.0], true)
+            .expect("GPU NiagaraGasGrid3D step");
+        if gpu.device().is_some() {
+            assert!(used_gpu_gas);
+        }
+        let rose = gas.sample_density([4.0, 2.0, 4.0]);
+        assert!(rose >= 0.0 && rose.is_finite());
+
+        // 3. Moonshot #1 GRES (16 B/plant vec4<u32>) staggered 1/16th compute sweep
+        assert_eq!(std::mem::size_of::<GresPlantRecord>(), 16);
+        let mut plants: Vec<GresPlantRecord> = (0..32)
+            .map(|i| {
+                GresPlantRecord::new(
+                    [i as f32, 0.5, 0.0],
+                    0.85, // high TR-CTSA sunlight transmittance
+                    0.4,  // initial bloom
+                    0.3,  // initial nectar
+                    0.9,  // heavy snow load
+                    0.75, // moist soil
+                    1,
+                )
+            })
+            .collect();
+        let gres_cfg = GresSweepConfig {
+            frame_index: 0,
+            wind_speed_mps: 12.0, // |u|^2 = 144 > tau_shed = 64 -> sheds snow!
+            tau_shed_m2_s2: 64.0,
+            dt: 0.25,
+        };
+        let gres_out = step_gres_ecosystem_gpu(Some(&gpu), &mut plants, &gres_cfg, true)
+            .expect("GRES sweep");
+        // Only idx % 16 == 0 (indices 0 and 16) swept on frame 0!
+        assert!(plants[0].snow_load() < 0.89, "swept plant 0 must shed snow under wind shear");
+        assert!(
+            (plants[1].snow_load() - 0.9).abs() < 0.02,
+            "non-swept plant 1 must stay untouched on frame 0 (staggered 1/16th sweep)"
+        );
+        assert!(
+            !gres_out.burst_requests.is_empty(),
+            "GRES swept plants must append GPU particle burst requests without waking CPU ECS"
+        );
+
+        // 4. GPU Spatial-Hash Pollinator Boids (64x16x64, tested with 10,240 boids on Metal!)
+        let mut boids = PollinatorSwarmGpu::spawn_grid(10_240, [32.0, 6.0, 32.0], 24.0);
+        let p_cfg = PollinatorBoidGpuConfig {
+            wind_velocity: [3.0, 0.0, 0.0],
+            scent_source_pos: [24.0, 6.0, 32.0],
+            scent_strength: 0.85,
+            acoustic_impulse_origin: [32.0, 6.0, 32.0],
+            acoustic_impulse_radius: 6.0,
+            acoustic_impulse_strength: 1.4,
+            dt: 1.0 / 60.0,
+            time_secs: 1.0,
+        };
+        let boid_out = boids
+            .step_gpu(Some(&gpu), &p_cfg, true)
+            .expect("GPU 10k pollinator boids step");
+        if gpu.device().is_some() {
+            assert!(boid_out.used_hardware_gpu);
+        }
+        assert_eq!(boid_out.boids_stepped, 10_240);
+        assert!(boids.boids[0].pos_age[0].is_finite());
+    }
 }
+
+// ============================================================================
+// 7. 3-Tier fp16 Clipmap LBM / Multigrid PAD Wind Cascade + Scent Advection
+// ============================================================================
+
+/// Grid dimensions per clipmap tier (`64 x 32 x 64 = 131,072` cells/tier).
+pub const LBM_TIER_NX: usize = 64;
+pub const LBM_TIER_NY: usize = 32;
+pub const LBM_TIER_NZ: usize = 64;
+pub const LBM_TIER_CELLS: usize = LBM_TIER_NX * LBM_TIER_NY * LBM_TIER_NZ;
+pub const LBM_TIER_COUNT: usize = 3;
+
+/// Packed `fp16` LBM cell state (`12 x u32` = `48 B/cell`):
+/// - `f_fp16[0..10]`: 19 D3Q19 populations (`f0..f18`) + 1 `fp16` scent concentration (`f19` slot)
+/// - `vel_vort_fp16[0..2]`: `fp16(ux), fp16(uy), fp16(uz), fp16(|curl(u)|)`
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct LbmCellFp16 {
+    pub f_fp16: [u32; 10],
+    pub vel_vort_fp16: [u32; 2],
+}
+
+const _: () = assert!(std::mem::size_of::<LbmCellFp16>() == 48);
+
+/// Packed `fp16` environment cell (`8 B/cell`): `[fp16(pad_density), fp16(scent_source_rate), fp16(scent_conc), fp16(updraft)]`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct LbmEnvFp16 {
+    pub pad_and_src: u32,
+    pub scent_and_updraft: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<LbmEnvFp16>() == 8);
+
+#[inline]
+fn pack_f16x2(a: f32, b: f32) -> u32 {
+    u32::from(f32_to_f16_bits(a)) | (u32::from(f32_to_f16_bits(b)) << 16)
+}
+
+#[inline]
+fn unpack_f16x2(word: u32) -> (f32, f32) {
+    (
+        f16_bits_to_f32((word & 0xFFFF) as u16),
+        f16_bits_to_f32(((word >> 16) & 0xFFFF) as u16),
+    )
+}
+
+const D3Q19_WEIGHTS: [f32; 19] = [
+    1.0 / 3.0,
+    1.0 / 18.0, 1.0 / 18.0, 1.0 / 18.0, 1.0 / 18.0, 1.0 / 18.0, 1.0 / 18.0,
+    1.0 / 36.0, 1.0 / 36.0, 1.0 / 36.0, 1.0 / 36.0, 1.0 / 36.0, 1.0 / 36.0,
+    1.0 / 36.0, 1.0 / 36.0, 1.0 / 36.0, 1.0 / 36.0, 1.0 / 36.0, 1.0 / 36.0,
+];
+
+const D3Q19_DIRS: [[i32; 3]; 19] = [
+    [0, 0, 0],
+    [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1],
+    [1, 1, 0], [-1, -1, 0], [1, -1, 0], [-1, 1, 0],
+    [1, 0, 1], [-1, 0, -1], [1, 0, -1], [-1, 0, 1],
+    [0, 1, 1], [0, -1, -1], [0, 1, -1], [0, -1, 1],
+];
+
+const D3Q19_OPP: [usize; 19] = [
+    0, 2, 1, 4, 3, 6, 5, 8, 7, 10, 9, 12, 11, 14, 13, 16, 15, 18, 17,
+];
+
+/// Single `64x32x64` `fp16` clipmap LBM wind tier.
+#[derive(Clone, Debug)]
+pub struct LbmWindTier {
+    pub origin_m: [f32; 3],
+    pub cell_size_m: f32,
+    pub cells: Vec<LbmCellFp16>,
+    pub scratch: Vec<LbmCellFp16>,
+    pub env: Vec<LbmEnvFp16>,
+}
+
+impl LbmWindTier {
+    #[must_use]
+    pub fn new(origin_m: [f32; 3], cell_size_m: f32, ambient_wind: [f32; 3]) -> Self {
+        let cs = cell_size_m.max(0.25);
+        let init_cell = Self::make_equilibrium_cell(ambient_wind, 0.0);
+        Self {
+            origin_m,
+            cell_size_m: cs,
+            cells: vec![init_cell; LBM_TIER_CELLS],
+            scratch: vec![init_cell; LBM_TIER_CELLS],
+            env: vec![LbmEnvFp16::default(); LBM_TIER_CELLS],
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn cell_count(&self) -> usize {
+        LBM_TIER_CELLS
+    }
+
+    #[inline]
+    fn idx(x: usize, y: usize, z: usize) -> usize {
+        (z * LBM_TIER_NY + y) * LBM_TIER_NX + x
+    }
+
+    fn make_equilibrium_cell(u: [f32; 3], scent: f32) -> LbmCellFp16 {
+        // Scale physical m/s into stable lattice units (c_s^2 = 1/3, lattice Ma < 0.25).
+        let lu = [
+            (u[0] * 0.012).clamp(-0.22, 0.22),
+            (u[1] * 0.012).clamp(-0.22, 0.22),
+            (u[2] * 0.012).clamp(-0.22, 0.22),
+        ];
+        let u2 = lu[0] * lu[0] + lu[1] * lu[1] + lu[2] * lu[2];
+        let mut f = [0.0_f32; 20];
+        for i in 0..19 {
+            let cu = (D3Q19_DIRS[i][0] as f32) * lu[0]
+                + (D3Q19_DIRS[i][1] as f32) * lu[1]
+                + (D3Q19_DIRS[i][2] as f32) * lu[2];
+            f[i] = D3Q19_WEIGHTS[i] * (1.0 + 3.0 * cu + 4.5 * cu * cu - 1.5 * u2);
+        }
+        f[19] = scent;
+        let mut f_fp16 = [0u32; 10];
+        for p in 0..10 {
+            f_fp16[p] = pack_f16x2(f[p * 2], f[p * 2 + 1]);
+        }
+        LbmCellFp16 {
+            f_fp16,
+            vel_vort_fp16: [pack_f16x2(u[0], u[1]), pack_f16x2(u[2], 0.0)],
+        }
+    }
+
+    #[inline]
+    fn world_to_grid(&self, pos: [f32; 3]) -> Option<(usize, usize, usize)> {
+        let ix = ((pos[0] - self.origin_m[0]) / self.cell_size_m).floor() as isize;
+        let iy = ((pos[1] - self.origin_m[1]) / self.cell_size_m).floor() as isize;
+        let iz = ((pos[2] - self.origin_m[2]) / self.cell_size_m).floor() as isize;
+        if ix >= 0
+            && iy >= 0
+            && iz >= 0
+            && (ix as usize) < LBM_TIER_NX
+            && (iy as usize) < LBM_TIER_NY
+            && (iz as usize) < LBM_TIER_NZ
+        {
+            Some((ix as usize, iy as usize, iz as usize))
+        } else {
+            None
+        }
+    }
+}
+
+/// 3-Tier `fp16` Clipmap LBM / Multigrid PAD Wind Cascade (`64x32x64` per tier) with
+/// partial bounce-back porous drag ($\mathbf{F}_{\text{drag}} = -\rho_0 C_d \text{PAD} |\mathbf{u}| \mathbf{u}$),
+/// vorticity $|\nabla \times \mathbf{u}|$, and Moonshot #5 volatile floral scent filament advection.
+#[derive(Clone, Debug)]
+pub struct LbmWindCascadeGpu {
+    pub tiers: [LbmWindTier; LBM_TIER_COUNT],
+    pub ambient_wind: [f32; 3],
+    pub pad_drag_cd: f32,
+    pub air_density_rho0: f32,
+    pub omega_bgk: f32,
+}
+
+impl LbmWindCascadeGpu {
+    /// Construct a 3-tier clipmap LBM wind cascade (`64x32x64` per tier with `4x` tier scaling).
+    #[must_use]
+    pub fn new(tier0_cell_size_m: f32, ambient_wind: [f32; 3]) -> Self {
+        let c0 = tier0_cell_size_m.max(0.25);
+        let c1 = c0 * 4.0;
+        let c2 = c1 * 4.0;
+        Self {
+            tiers: [
+                LbmWindTier::new([0.0, 0.0, 0.0], c0, ambient_wind),
+                LbmWindTier::new([0.0, 0.0, 0.0], c1, ambient_wind),
+                LbmWindTier::new([0.0, 0.0, 0.0], c2, ambient_wind),
+            ],
+            ambient_wind,
+            pad_drag_cd: 0.65,
+            air_density_rho0: 1.225,
+            omega_bgk: 1.25,
+        }
+    }
+
+    /// Inject Plant Area Density $\text{PAD}(\mathbf{x})$ porous canopy drag inside a world sphere.
+    pub fn inject_pad_sphere(
+        &mut self,
+        tier_idx: usize,
+        center: [f32; 3],
+        radius_m: f32,
+        pad_value: f32,
+    ) {
+        let Some(tier) = self.tiers.get_mut(tier_idx) else {
+            return;
+        };
+        let r2 = radius_m.max(0.1) * radius_m.max(0.1);
+        for z in 0..LBM_TIER_NZ {
+            let wz = tier.origin_m[2] + (z as f32 + 0.5) * tier.cell_size_m;
+            let dz = wz - center[2];
+            for y in 0..LBM_TIER_NY {
+                let wy = tier.origin_m[1] + (y as f32 + 0.5) * tier.cell_size_m;
+                let dy = wy - center[1];
+                for x in 0..LBM_TIER_NX {
+                    let wx = tier.origin_m[0] + (x as f32 + 0.5) * tier.cell_size_m;
+                    let dx = wx - center[0];
+                    let d2 = dx * dx + dy * dy + dz * dz;
+                    if d2 <= r2 {
+                        let falloff = 1.0 - (d2 / r2).sqrt();
+                        let idx = LbmWindTier::idx(x, y, z);
+                        let (cur_pad, cur_src) = unpack_f16x2(tier.env[idx].pad_and_src);
+                        tier.env[idx].pad_and_src =
+                            pack_f16x2((cur_pad + pad_value * falloff).clamp(0.0, 12.0), cur_src);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Inject volatile floral scent source emission inside `tier_idx` (Moonshot #5).
+    pub fn inject_floral_scent(
+        &mut self,
+        tier_idx: usize,
+        center: [f32; 3],
+        radius_m: f32,
+        scent_rate: f32,
+    ) {
+        let Some(tier) = self.tiers.get_mut(tier_idx) else {
+            return;
+        };
+        let r2 = radius_m.max(0.1) * radius_m.max(0.1);
+        for z in 0..LBM_TIER_NZ {
+            let wz = tier.origin_m[2] + (z as f32 + 0.5) * tier.cell_size_m;
+            let dz = wz - center[2];
+            for y in 0..LBM_TIER_NY {
+                let wy = tier.origin_m[1] + (y as f32 + 0.5) * tier.cell_size_m;
+                let dy = wy - center[1];
+                for x in 0..LBM_TIER_NX {
+                    let wx = tier.origin_m[0] + (x as f32 + 0.5) * tier.cell_size_m;
+                    let dx = wx - center[0];
+                    let d2 = dx * dx + dy * dy + dz * dz;
+                    if d2 <= r2 {
+                        let falloff = 1.0 - (d2 / r2).sqrt();
+                        let idx = LbmWindTier::idx(x, y, z);
+                        let (cur_pad, cur_src) = unpack_f16x2(tier.env[idx].pad_and_src);
+                        let (cur_scent, cur_up) = unpack_f16x2(tier.env[idx].scent_and_updraft);
+                        let add = scent_rate * falloff;
+                        tier.env[idx].pad_and_src =
+                            pack_f16x2(cur_pad, (cur_src + add).clamp(0.0, 10.0));
+                        tier.env[idx].scent_and_updraft =
+                            pack_f16x2((cur_scent + add).clamp(0.0, 10.0), cur_up);
+                    }
+                }
+            }
+        }
+    }
+
+    /// CPU reference step for one `64x32x64` tier (D3Q19 pull-stream + BGK + PAD partial
+    /// bounce-back drag + central-difference vorticity + Moonshot #5 floral scent advection).
+    pub fn step_cpu_tier(&mut self, tier_idx: usize, dt: f32) {
+        let Some(tier) = self.tiers.get_mut(tier_idx) else {
+            return;
+        };
+        let omega = self.omega_bgk.clamp(0.5, 1.9);
+        let cd = self.pad_drag_cd.max(0.0);
+        let rho0 = self.air_density_rho0.max(0.1);
+        let amb = self.ambient_wind;
+        let inv_lat = 1.0 / 0.012;
+
+        // Pass 1: D3Q19 pull-streaming + PAD partial bounce-back + BGK collision.
+        for z in 0..LBM_TIER_NZ {
+            for y in 0..LBM_TIER_NY {
+                for x in 0..LBM_TIER_NX {
+                    let idx = LbmWindTier::idx(x, y, z);
+                    let is_boundary = x == 0
+                        || y == 0
+                        || z == 0
+                        || x + 1 == LBM_TIER_NX
+                        || y + 1 == LBM_TIER_NY
+                        || z + 1 == LBM_TIER_NZ;
+                    if is_boundary {
+                        tier.scratch[idx] = LbmWindTier::make_equilibrium_cell(amb, 0.0);
+                        continue;
+                    }
+
+                    let mut f = [0.0_f32; 19];
+                    for (i, d) in D3Q19_DIRS.iter().enumerate() {
+                        let nx = (x as i32 - d[0]) as usize;
+                        let ny = (y as i32 - d[1]) as usize;
+                        let nz = (z as i32 - d[2]) as usize;
+                        let n_cell = &tier.cells[LbmWindTier::idx(nx, ny, nz)];
+                        let word = n_cell.f_fp16[i / 2];
+                        let (lo, hi) = unpack_f16x2(word);
+                        f[i] = if i % 2 == 0 { lo } else { hi };
+                    }
+
+                    let mut rho = 0.0_f32;
+                    let mut mom = [0.0_f32; 3];
+                    for (i, d) in D3Q19_DIRS.iter().enumerate() {
+                        rho += f[i];
+                        mom[0] += (d[0] as f32) * f[i];
+                        mom[1] += (d[1] as f32) * f[i];
+                        mom[2] += (d[2] as f32) * f[i];
+                    }
+                    let inv_rho = 1.0 / rho.max(0.25);
+                    let mut u_phys = [
+                        mom[0] * inv_rho * inv_lat,
+                        mom[1] * inv_rho * inv_lat,
+                        mom[2] * inv_rho * inv_lat,
+                    ];
+
+                    let (pad, _src) = unpack_f16x2(tier.env[idx].pad_and_src);
+                    let (_scent, updraft) = unpack_f16x2(tier.env[idx].scent_and_updraft);
+                    u_phys[1] += updraft * dt.max(0.0);
+
+                    // F_drag = -rho0 * Cd * PAD * |u| * u
+                    let speed = (u_phys[0] * u_phys[0] + u_phys[1] * u_phys[1] + u_phys[2] * u_phys[2]).sqrt();
+                    let drag_k = (rho0 * cd * pad * speed * dt.max(0.0)).clamp(0.0, 0.92);
+                    for v in &mut u_phys {
+                        *v *= 1.0 - drag_k;
+                    }
+
+                    // Partial bounce-back blending alpha = (PAD * Cd) / (1 + PAD * Cd)
+                    let alpha_pbb = ((pad * cd) / (1.0 + pad * cd)).clamp(0.0, 0.85);
+                    let lu = [
+                        (u_phys[0] * 0.012).clamp(-0.22, 0.22),
+                        (u_phys[1] * 0.012).clamp(-0.22, 0.22),
+                        (u_phys[2] * 0.012).clamp(-0.22, 0.22),
+                    ];
+                    let u2 = lu[0] * lu[0] + lu[1] * lu[1] + lu[2] * lu[2];
+
+                    let mut f_out = [0.0_f32; 20];
+                    for i in 0..19 {
+                        let cu = (D3Q19_DIRS[i][0] as f32) * lu[0]
+                            + (D3Q19_DIRS[i][1] as f32) * lu[1]
+                            + (D3Q19_DIRS[i][2] as f32) * lu[2];
+                        let feq = D3Q19_WEIGHTS[i] * rho * (1.0 + 3.0 * cu + 4.5 * cu * cu - 1.5 * u2);
+                        let f_coll = f[i] + omega * (feq - f[i]);
+                        f_out[i] = f_coll * (1.0 - alpha_pbb) + f[D3Q19_OPP[i]] * alpha_pbb;
+                    }
+
+                    let mut words = [0u32; 10];
+                    for p in 0..10 {
+                        words[p] = pack_f16x2(f_out[p * 2], f_out[p * 2 + 1]);
+                    }
+                    tier.scratch[idx] = LbmCellFp16 {
+                        f_fp16: words,
+                        vel_vort_fp16: [pack_f16x2(u_phys[0], u_phys[1]), pack_f16x2(u_phys[2], 0.0)],
+                    };
+                }
+            }
+        }
+        std::mem::swap(&mut tier.cells, &mut tier.scratch);
+
+        // Pass 2: Central-difference vorticity |curl(u)| + Moonshot #5 volatile floral scent advection.
+        let inv_2h = 1.0 / (2.0 * tier.cell_size_m);
+        let mut new_scents = vec![0.0_f32; LBM_TIER_CELLS];
+        for z in 1..(LBM_TIER_NZ - 1) {
+            for y in 1..(LBM_TIER_NY - 1) {
+                for x in 1..(LBM_TIER_NX - 1) {
+                    let idx = LbmWindTier::idx(x, y, z);
+                    let read_u = |cx: usize, cy: usize, cz: usize| -> [f32; 3] {
+                        let c = &tier.cells[LbmWindTier::idx(cx, cy, cz)];
+                        let (ux, uy) = unpack_f16x2(c.vel_vort_fp16[0]);
+                        let (uz, _) = unpack_f16x2(c.vel_vort_fp16[1]);
+                        [ux, uy, uz]
+                    };
+                    let u_c = read_u(x, y, z);
+                    let ux_p = read_u(x + 1, y, z);
+                    let ux_m = read_u(x - 1, y, z);
+                    let uy_p = read_u(x, y + 1, z);
+                    let uy_m = read_u(x, y - 1, z);
+                    let uz_p = read_u(x, y, z + 1);
+                    let uz_m = read_u(x, y, z - 1);
+
+                    let curl_x = (uy_p[2] - uy_m[2] - (uz_p[1] - uz_m[1])) * inv_2h;
+                    let curl_y = (uz_p[0] - uz_m[0] - (ux_p[2] - ux_m[2])) * inv_2h;
+                    let curl_z = (ux_p[1] - ux_m[1] - (uy_p[0] - uy_m[0])) * inv_2h;
+                    let vort_mag = (curl_x * curl_x + curl_y * curl_y + curl_z * curl_z).sqrt();
+
+                    tier.cells[idx].vel_vort_fp16[1] = pack_f16x2(u_c[2], vort_mag);
+
+                    // Semi-Lagrangian scent filament backtrace
+                    let bx = (x as f32 - u_c[0] * dt / tier.cell_size_m).clamp(0.0, (LBM_TIER_NX - 2) as f32);
+                    let by = (y as f32 - u_c[1] * dt / tier.cell_size_m).clamp(0.0, (LBM_TIER_NY - 2) as f32);
+                    let bz = (z as f32 - u_c[2] * dt / tier.cell_size_m).clamp(0.0, (LBM_TIER_NZ - 2) as f32);
+                    let ix = bx as usize;
+                    let iy = by as usize;
+                    let iz = bz as usize;
+                    let tx = bx - ix as f32;
+                    let ty = by - iy as f32;
+                    let tz = bz - iz as f32;
+
+                    let s_at = |cx: usize, cy: usize, cz: usize| -> f32 {
+                        unpack_f16x2(tier.env[LbmWindTier::idx(cx, cy, cz)].scent_and_updraft).0
+                    };
+                    let c00 = s_at(ix, iy, iz) * (1.0 - tx) + s_at(ix + 1, iy, iz) * tx;
+                    let c10 = s_at(ix, iy + 1, iz) * (1.0 - tx) + s_at(ix + 1, iy + 1, iz) * tx;
+                    let c01 = s_at(ix, iy, iz + 1) * (1.0 - tx) + s_at(ix + 1, iy, iz + 1) * tx;
+                    let c11 = s_at(ix, iy + 1, iz + 1) * (1.0 - tx) + s_at(ix + 1, iy + 1, iz + 1) * tx;
+                    let advected = (c00 * (1.0 - ty) + c10 * ty) * (1.0 - tz)
+                        + (c01 * (1.0 - ty) + c11 * ty) * tz;
+
+                    let (_, src_rate) = unpack_f16x2(tier.env[idx].pad_and_src);
+                    let decay = (-0.15 * dt.max(0.0)).exp();
+                    new_scents[idx] = (advected * decay + src_rate * dt.max(0.0)).clamp(0.0, 10.0);
+                }
+            }
+        }
+        for (idx, &scent) in new_scents.iter().enumerate().take(LBM_TIER_CELLS) {
+            let (_, up) = unpack_f16x2(tier.env[idx].scent_and_updraft);
+            tier.env[idx].scent_and_updraft = pack_f16x2(scent, up);
+        }
+    }
+
+    /// Execute one LBM tier step on GPU via [`LBM_WIND_CASCADE_WGSL`].
+    pub fn step_gpu_tier(
+        &mut self,
+        device_wrap: Option<&WgpuRenderDevice>,
+        tier_idx: usize,
+        dt: f32,
+        readback: bool,
+    ) -> Result<bool, RenderHardwareError> {
+        let Some((device, queue)) = device_wrap.and_then(|d| d.device().zip(d.queue())) else {
+            self.step_cpu_tier(tier_idx, dt);
+            return Ok(false);
+        };
+        let Some(tier) = self.tiers.get_mut(tier_idx) else {
+            return Ok(false);
+        };
+
+        let u = LbmStepUniforms {
+            ambient_and_dt: [self.ambient_wind[0], self.ambient_wind[1], self.ambient_wind[2], dt.max(0.0)],
+            physics: [self.omega_bgk, self.pad_drag_cd, self.air_density_rho0, tier.cell_size_m],
+            dims: [LBM_TIER_NX as u32, LBM_TIER_NY as u32, LBM_TIER_NZ as u32, 0],
+        };
+
+        use ComputeBinding as B;
+        let bgl = create_compute_bgl(
+            device,
+            "lbm_wind_bgl",
+            &[B::Uniform, B::StorageRo, B::StorageRw, B::StorageRw],
+        );
+        let mut pipes = create_compute_pipelines(
+            device,
+            "lbm_wind_cascade_wgsl",
+            LBM_WIND_CASCADE_WGSL,
+            &bgl,
+            &["cs_lbm_wind_step", "cs_lbm_vorticity_and_scent"],
+            None,
+        );
+        let vort_pipe = pipes.pop().expect("vort_pipe");
+        let step_pipe = pipes.pop().expect("step_pipe");
+
+        let mut pool = GpuBufferPool::new();
+        let cells_bytes = (LBM_TIER_CELLS * std::mem::size_of::<LbmCellFp16>()) as u64;
+        let env_bytes = (LBM_TIER_CELLS * std::mem::size_of::<LbmEnvFp16>()) as u64;
+        let rw_src = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC;
+
+        pool.write_pod(device, queue, "lbm_u", &u, wgpu::BufferUsages::UNIFORM);
+        pool.write_slice(device, queue, "lbm_in", &tier.cells, wgpu::BufferUsages::STORAGE);
+        pool.ensure_storage(device, "lbm_out", cells_bytes, wgpu::BufferUsages::COPY_SRC);
+        pool.write_slice(device, queue, "lbm_env", &tier.env, rw_src);
+
+        let _ = pool.ensure_buffer_bind_group(
+            device,
+            "lbm_bg",
+            &bgl,
+            &["lbm_u", "lbm_in", "lbm_out", "lbm_env"],
+        );
+
+        let wg = [
+            (LBM_TIER_NX as u32).div_ceil(4),
+            (LBM_TIER_NY as u32).div_ceil(4),
+            (LBM_TIER_NZ as u32).div_ceil(4),
+        ];
+        let mut enc = ComputeEncoderHelper::new(device, "lbm_wind_enc");
+        enc.dispatch("cs_lbm_wind_step", &step_pipe, pool.bind_group("lbm_bg"), wg);
+        enc.dispatch("cs_lbm_vorticity_and_scent", &vort_pipe, pool.bind_group("lbm_bg"), wg);
+        if readback {
+            pool.ensure_readback(device, "lbm_rb_cells", cells_bytes);
+            pool.ensure_readback(device, "lbm_rb_env", env_bytes);
+            enc.copy_buf(pool.buffer("lbm_out"), pool.buffer("lbm_rb_cells"), cells_bytes);
+            enc.copy_buf(pool.buffer("lbm_env"), pool.buffer("lbm_rb_env"), env_bytes);
+        }
+        enc.submit(queue);
+
+        if readback {
+            let (rb_c, rb_e) = (pool.buffer("lbm_rb_cells"), pool.buffer("lbm_rb_env"));
+            map_and_wait_read_buffers(device, &[rb_c, rb_e])?;
+            let mut out_cells = Vec::with_capacity(LBM_TIER_CELLS);
+            let mut out_env = Vec::with_capacity(LBM_TIER_CELLS);
+            copy_mapped_pod_into(rb_c, LBM_TIER_CELLS, &mut out_cells)?;
+            copy_mapped_pod_into(rb_e, LBM_TIER_CELLS, &mut out_env)?;
+            tier.cells.copy_from_slice(&out_cells);
+            tier.env.copy_from_slice(&out_env);
+        }
+        Ok(true)
+    }
+
+    /// Sample wind velocity (m/s) at `world_pos`, cascading from finest Tier 0 to Tier 2.
+    #[must_use]
+    pub fn sample_wind(&self, world_pos: [f32; 3]) -> [f32; 3] {
+        for tier in &self.tiers {
+            if let Some((x, y, z)) = tier.world_to_grid(world_pos) {
+                let c = &tier.cells[LbmWindTier::idx(x, y, z)];
+                let (ux, uy) = unpack_f16x2(c.vel_vort_fp16[0]);
+                let (uz, _) = unpack_f16x2(c.vel_vort_fp16[1]);
+                return [ux, uy, uz];
+            }
+        }
+        self.ambient_wind
+    }
+
+    /// Sample vorticity magnitude $|\nabla \times \mathbf{u}|$ (1/s) at `world_pos`.
+    #[must_use]
+    pub fn sample_vorticity(&self, world_pos: [f32; 3]) -> f32 {
+        for tier in &self.tiers {
+            if let Some((x, y, z)) = tier.world_to_grid(world_pos) {
+                let c = &tier.cells[LbmWindTier::idx(x, y, z)];
+                return unpack_f16x2(c.vel_vort_fp16[1]).1;
+            }
+        }
+        0.0
+    }
+
+    /// Sample Moonshot #5 volatile floral scent concentration at `world_pos`.
+    #[must_use]
+    pub fn sample_scent(&self, world_pos: [f32; 3]) -> f32 {
+        for tier in &self.tiers {
+            if let Some((x, y, z)) = tier.world_to_grid(world_pos) {
+                return unpack_f16x2(tier.env[LbmWindTier::idx(x, y, z)].scent_and_updraft).0;
+            }
+        }
+        0.0
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+struct LbmStepUniforms {
+    ambient_and_dt: [f32; 4],
+    physics: [f32; 4],
+    dims: [u32; 4],
+}
+
+/// WGSL compute shader for 3-tier `fp16` (`pack2x16float`/`unpack2x16float`) `64x32x64`
+/// D3Q19 PAD wind cascade, vorticity, and Moonshot #5 floral scent advection.
+pub const LBM_WIND_CASCADE_WGSL: &str = r#"
+struct LbmStepUniforms {
+    ambient_and_dt: vec4<f32>,
+    physics: vec4<f32>,
+    dims: vec4<u32>,
+};
+
+struct LbmCellFp16 {
+    f_fp16: array<u32, 10>,
+    vel_vort_fp16: array<u32, 2>,
+};
+
+struct LbmEnvFp16 {
+    pad_and_src: u32,
+    scent_and_updraft: u32,
+};
+
+@group(0) @binding(0) var<uniform> u: LbmStepUniforms;
+@group(0) @binding(1) var<storage, read> cells_in: array<LbmCellFp16>;
+@group(0) @binding(2) var<storage, read_write> cells_out: array<LbmCellFp16>;
+@group(0) @binding(3) var<storage, read_write> env: array<LbmEnvFp16>;
+
+fn cell_idx(x: u32, y: u32, z: u32) -> u32 {
+    return (z * u.dims.y + y) * u.dims.x + x;
+}
+
+fn d3q19_dir(i: u32) -> vec3<i32> {
+    switch i {
+        case 0u: { return vec3<i32>(0, 0, 0); }
+        case 1u: { return vec3<i32>(1, 0, 0); }
+        case 2u: { return vec3<i32>(-1, 0, 0); }
+        case 3u: { return vec3<i32>(0, 1, 0); }
+        case 4u: { return vec3<i32>(0, -1, 0); }
+        case 5u: { return vec3<i32>(0, 0, 1); }
+        case 6u: { return vec3<i32>(0, 0, -1); }
+        case 7u: { return vec3<i32>(1, 1, 0); }
+        case 8u: { return vec3<i32>(-1, -1, 0); }
+        case 9u: { return vec3<i32>(1, -1, 0); }
+        case 10u: { return vec3<i32>(-1, 1, 0); }
+        case 11u: { return vec3<i32>(1, 0, 1); }
+        case 12u: { return vec3<i32>(-1, 0, -1); }
+        case 13u: { return vec3<i32>(1, 0, -1); }
+        case 14u: { return vec3<i32>(-1, 0, 1); }
+        case 15u: { return vec3<i32>(0, 1, 1); }
+        case 16u: { return vec3<i32>(0, -1, -1); }
+        case 17u: { return vec3<i32>(0, 1, -1); }
+        default: { return vec3<i32>(0, -1, 1); }
+    }
+}
+
+fn d3q19_weight(i: u32) -> f32 {
+    if i == 0u { return 1.0 / 3.0; }
+    if i <= 6u { return 1.0 / 18.0; }
+    return 1.0 / 36.0;
+}
+
+fn d3q19_opp(i: u32) -> u32 {
+    if i == 0u { return 0u; }
+    if (i & 1u) == 1u { return i + 1u; }
+    return i - 1u;
+}
+
+@compute @workgroup_size(4, 4, 4)
+fn cs_lbm_wind_step(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if gid.x >= u.dims.x || gid.y >= u.dims.y || gid.z >= u.dims.z {
+        return;
+    }
+    let idx = cell_idx(gid.x, gid.y, gid.z);
+    let is_bnd = gid.x == 0u || gid.y == 0u || gid.z == 0u
+        || gid.x + 1u == u.dims.x || gid.y + 1u == u.dims.y || gid.z + 1u == u.dims.z;
+
+    if is_bnd {
+        var c_out = cells_in[idx];
+        c_out.vel_vort_fp16[0] = pack2x16float(u.ambient_and_dt.xy);
+        c_out.vel_vort_fp16[1] = pack2x16float(vec2<f32>(u.ambient_and_dt.z, 0.0));
+        cells_out[idx] = c_out;
+        return;
+    }
+
+    var f: array<f32, 19>;
+    var rho = 0.0;
+    var mom = vec3<f32>(0.0);
+    for (var i = 0u; i < 19u; i = i + 1u) {
+        let d = d3q19_dir(i);
+        let nx = u32(i32(gid.x) - d.x);
+        let ny = u32(i32(gid.y) - d.y);
+        let nz = u32(i32(gid.z) - d.z);
+        let n_idx = cell_idx(nx, ny, nz);
+        let pair = unpack2x16float(cells_in[n_idx].f_fp16[i / 2u]);
+        let fi = select(pair.y, pair.x, (i & 1u) == 0u);
+        f[i] = fi;
+        rho += fi;
+        mom += vec3<f32>(f32(d.x), f32(d.y), f32(d.z)) * fi;
+    }
+
+    let inv_rho = 1.0 / max(rho, 0.25);
+    let inv_lat = 1.0 / 0.012;
+    var u_phys = mom * (inv_rho * inv_lat);
+
+    let ev = env[idx];
+    let pad_src = unpack2x16float(ev.pad_and_src);
+    let scent_up = unpack2x16float(ev.scent_and_updraft);
+    u_phys.y += scent_up.y * max(u.ambient_and_dt.w, 0.0);
+
+    let spd = length(u_phys);
+    let drag_k = clamp(u.physics.z * u.physics.y * pad_src.x * spd * max(u.ambient_and_dt.w, 0.0), 0.0, 0.92);
+    u_phys *= (1.0 - drag_k);
+
+    let alpha_pbb = clamp((pad_src.x * u.physics.y) / (1.0 + pad_src.x * u.physics.y), 0.0, 0.85);
+    let lu = clamp(u_phys * 0.012, vec3<f32>(-0.22), vec3<f32>(0.22));
+    let u2 = dot(lu, lu);
+    let omega = clamp(u.physics.x, 0.5, 1.9);
+
+    var f_post: array<f32, 20>;
+    f_post[19] = 0.0;
+    for (var i = 0u; i < 19u; i = i + 1u) {
+        let d = d3q19_dir(i);
+        let cu = dot(vec3<f32>(f32(d.x), f32(d.y), f32(d.z)), lu);
+        let feq = d3q19_weight(i) * rho * (1.0 + 3.0 * cu + 4.5 * cu * cu - 1.5 * u2);
+        let f_coll = f[i] + omega * (feq - f[i]);
+        f_post[i] = f_coll * (1.0 - alpha_pbb) + f[d3q19_opp(i)] * alpha_pbb;
+    }
+
+    var out_c: LbmCellFp16;
+    for (var p = 0u; p < 10u; p = p + 1u) {
+        out_c.f_fp16[p] = pack2x16float(vec2<f32>(f_post[p * 2u], f_post[p * 2u + 1u]));
+    }
+    out_c.vel_vort_fp16[0] = pack2x16float(u_phys.xy);
+    out_c.vel_vort_fp16[1] = pack2x16float(vec2<f32>(u_phys.z, 0.0));
+    cells_out[idx] = out_c;
+}
+
+fn read_u(x: u32, y: u32, z: u32) -> vec3<f32> {
+    let c = cells_out[cell_idx(x, y, z)];
+    let a = unpack2x16float(c.vel_vort_fp16[0]);
+    let b = unpack2x16float(c.vel_vort_fp16[1]);
+    return vec3<f32>(a.x, a.y, b.x);
+}
+
+@compute @workgroup_size(4, 4, 4)
+fn cs_lbm_vorticity_and_scent(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if gid.x == 0u || gid.y == 0u || gid.z == 0u
+        || gid.x + 1u >= u.dims.x || gid.y + 1u >= u.dims.y || gid.z + 1u >= u.dims.z {
+        return;
+    }
+    let idx = cell_idx(gid.x, gid.y, gid.z);
+    let inv_2h = 1.0 / (2.0 * max(u.physics.w, 0.1));
+    let u_c = read_u(gid.x, gid.y, gid.z);
+    let ux_p = read_u(gid.x + 1u, gid.y, gid.z);
+    let ux_m = read_u(gid.x - 1u, gid.y, gid.z);
+    let uy_p = read_u(gid.x, gid.y + 1u, gid.z);
+    let uy_m = read_u(gid.x, gid.y - 1u, gid.z);
+    let uz_p = read_u(gid.x, gid.y, gid.z + 1u);
+    let uz_m = read_u(gid.x, gid.y, gid.z - 1u);
+
+    let curl = vec3<f32>(
+        (uy_p.z - uy_m.z - (uz_p.y - uz_m.y)) * inv_2h,
+        (uz_p.x - uz_m.x - (ux_p.z - ux_m.z)) * inv_2h,
+        (ux_p.y - ux_m.y - (uy_p.x - uy_m.x)) * inv_2h
+    );
+    cells_out[idx].vel_vort_fp16[1] = pack2x16float(vec2<f32>(u_c.z, length(curl)));
+
+    let dt = max(u.ambient_and_dt.w, 0.0);
+    let cs = max(u.physics.w, 0.1);
+    let bpos = clamp(
+        vec3<f32>(f32(gid.x), f32(gid.y), f32(gid.z)) - u_c * (dt / cs),
+        vec3<f32>(0.0),
+        vec3<f32>(f32(u.dims.x - 2u), f32(u.dims.y - 2u), f32(u.dims.z - 2u))
+    );
+    let ix = u32(bpos.x);
+    let iy = u32(bpos.y);
+    let iz = u32(bpos.z);
+    let s0 = unpack2x16float(env[cell_idx(ix, iy, iz)].scent_and_updraft).x;
+    let pad_src = unpack2x16float(env[idx].pad_and_src);
+    let old_su = unpack2x16float(env[idx].scent_and_updraft);
+    let new_scent = clamp(s0 * exp(-0.15 * dt) + pad_src.y * dt, 0.0, 10.0);
+    env[idx].scent_and_updraft = pack2x16float(vec2<f32>(new_scent, old_su.y));
+}
+"#;
+
+// ============================================================================
+// 8. GPU NiagaraGasGrid3D (3D Eulerian Smoke / Steam / Buoyancy)
+// ============================================================================
+
+/// Packed 32-byte voxel cell for [`NiagaraGasGrid3D`] (`vel.xyz + density`, `temp + 3 pads`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct GasGridVoxel32 {
+    pub vel_density: [f32; 4],
+    pub temp_vort: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<GasGridVoxel32>() == 32);
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+struct GasGridUniforms {
+    wind_and_dt: [f32; 4],
+    buoyancy_and_cs: [f32; 4],
+    dims: [u32; 4],
+}
+
+/// 3D Eulerian gas/smoke/steam solver running 100% on GPU via [`WGSL_NIAGARA_GAS_3D`]
+/// with deterministic CPU fallback.
+#[derive(Clone, Debug)]
+pub struct NiagaraGasGrid3D {
+    pub dims: [u32; 3],
+    pub cell_size_m: f32,
+    pub voxels: Vec<GasGridVoxel32>,
+    pub buoyancy_alpha: f32,
+    pub dissipation: f32,
+}
+
+impl NiagaraGasGrid3D {
+    #[must_use]
+    pub fn new(dims: [u32; 3], cell_size_m: f32) -> Self {
+        let nx = dims[0].clamp(4, 64);
+        let ny = dims[1].clamp(4, 64);
+        let nz = dims[2].clamp(4, 64);
+        let total = (nx * ny * nz) as usize;
+        Self {
+            dims: [nx, ny, nz],
+            cell_size_m: cell_size_m.max(0.1),
+            voxels: vec![GasGridVoxel32::default(); total],
+            buoyancy_alpha: 0.45,
+            dissipation: 0.96,
+        }
+    }
+
+    #[inline]
+    fn idx(&self, x: u32, y: u32, z: u32) -> usize {
+        ((z * self.dims[1] + y) * self.dims[0] + x) as usize
+    }
+
+    /// Inject a buoyant smoke/steam plume inside a world sphere.
+    pub fn inject_plume(&mut self, center: [f32; 3], radius_m: f32, density: f32, temp_c: f32) {
+        let r2 = radius_m.max(0.1) * radius_m.max(0.1);
+        for z in 0..self.dims[2] {
+            let wz = (z as f32 + 0.5) * self.cell_size_m;
+            for y in 0..self.dims[1] {
+                let wy = (y as f32 + 0.5) * self.cell_size_m;
+                for x in 0..self.dims[0] {
+                    let wx = (x as f32 + 0.5) * self.cell_size_m;
+                    let dx = wx - center[0];
+                    let dy = wy - center[1];
+                    let dz = wz - center[2];
+                    let d2 = dx * dx + dy * dy + dz * dz;
+                    if d2 <= r2 {
+                        let w = 1.0 - (d2 / r2).sqrt();
+                        let i = self.idx(x, y, z);
+                        self.voxels[i].vel_density[3] = (self.voxels[i].vel_density[3] + density * w).min(5.0);
+                        self.voxels[i].temp_vort[0] = (self.voxels[i].temp_vort[0] + temp_c * w).min(400.0);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Sample interpolated density at world `pos`.
+    #[must_use]
+    pub fn sample_density(&self, pos: [f32; 3]) -> f32 {
+        let ix = ((pos[0] / self.cell_size_m) as u32).min(self.dims[0] - 1);
+        let iy = ((pos[1] / self.cell_size_m) as u32).min(self.dims[1] - 1);
+        let iz = ((pos[2] / self.cell_size_m) as u32).min(self.dims[2] - 1);
+        self.voxels[self.idx(ix, iy, iz)].vel_density[3]
+    }
+
+    /// CPU reference gas grid advection + thermal buoyancy step.
+    pub fn step_cpu(&mut self, dt: f32, ambient_wind: [f32; 3]) {
+        let [nx, ny, nz] = self.dims;
+        let mut next = self.voxels.clone();
+        let cs = self.cell_size_m;
+        for z in 0..nz {
+            for y in 0..ny {
+                for x in 0..nx {
+                    let i = self.idx(x, y, z);
+                    let cur = self.voxels[i];
+                    let mut vx = cur.vel_density[0] * 0.9 + ambient_wind[0] * 0.1;
+                    let mut vy = cur.vel_density[1] * 0.9 + ambient_wind[1] * 0.1 + cur.temp_vort[0] * self.buoyancy_alpha * dt * 0.02;
+                    let mut vz = cur.vel_density[2] * 0.9 + ambient_wind[2] * 0.1;
+
+                    let bx = (x as f32 - vx * dt / cs).clamp(0.0, (nx - 1) as f32) as u32;
+                    let by = (y as f32 - vy * dt / cs).clamp(0.0, (ny - 1) as f32) as u32;
+                    let bz = (z as f32 - vz * dt / cs).clamp(0.0, (nz - 1) as f32) as u32;
+                    let back = self.voxels[self.idx(bx, by, bz)];
+                    if x == 0 || y == 0 || z == 0 || x + 1 == nx || y + 1 == ny || z + 1 == nz {
+                        vx *= 0.5;
+                        vy *= 0.5;
+                        vz *= 0.5;
+                    }
+                    next[i].vel_density = [vx, vy, vz, back.vel_density[3] * self.dissipation];
+                    next[i].temp_vort[0] = back.temp_vort[0] * self.dissipation;
+                }
+            }
+        }
+        self.voxels = next;
+    }
+
+    /// Execute one gas grid step on GPU via [`WGSL_NIAGARA_GAS_3D`].
+    pub fn step_gpu(
+        &mut self,
+        device_wrap: Option<&WgpuRenderDevice>,
+        dt: f32,
+        ambient_wind: [f32; 3],
+        readback: bool,
+    ) -> Result<bool, RenderHardwareError> {
+        let Some((device, queue)) = device_wrap.and_then(|d| d.device().zip(d.queue())) else {
+            self.step_cpu(dt, ambient_wind);
+            return Ok(false);
+        };
+
+        let u = GasGridUniforms {
+            wind_and_dt: [ambient_wind[0], ambient_wind[1], ambient_wind[2], dt.max(0.0)],
+            buoyancy_and_cs: [self.buoyancy_alpha, self.dissipation, self.cell_size_m, 0.0],
+            dims: [self.dims[0], self.dims[1], self.dims[2], 0],
+        };
+
+        use ComputeBinding as B;
+        let bgl = create_compute_bgl(device, "niagara_gas_bgl", &[B::Uniform, B::StorageRo, B::StorageRw]);
+        let pipe = create_compute_pipelines(
+            device,
+            "wgsl_niagara_gas_3d",
+            WGSL_NIAGARA_GAS_3D,
+            &bgl,
+            &["cs_niagara_gas_3d_step"],
+            None,
+        )
+        .pop()
+        .expect("cs_niagara_gas_3d_step");
+
+        let mut pool = GpuBufferPool::new();
+        let bytes = std::mem::size_of_val(self.voxels.as_slice()) as u64;
+        pool.write_pod(device, queue, "gas_u", &u, wgpu::BufferUsages::UNIFORM);
+        pool.write_slice(device, queue, "gas_in", &self.voxels, wgpu::BufferUsages::STORAGE);
+        pool.ensure_storage(device, "gas_out", bytes.max(16), wgpu::BufferUsages::COPY_SRC);
+        let _ = pool.ensure_buffer_bind_group(device, "gas_bg", &bgl, &["gas_u", "gas_in", "gas_out"]);
+
+        let wg = [
+            self.dims[0].div_ceil(4),
+            self.dims[1].div_ceil(4),
+            self.dims[2].div_ceil(4),
+        ];
+        let mut enc = ComputeEncoderHelper::new(device, "niagara_gas_enc");
+        enc.dispatch("cs_niagara_gas_3d_step", &pipe, pool.bind_group("gas_bg"), wg);
+        if readback {
+            pool.ensure_readback(device, "gas_rb", bytes.max(16));
+            enc.copy_buf(pool.buffer("gas_out"), pool.buffer("gas_rb"), bytes);
+        }
+        enc.submit(queue);
+
+        if readback {
+            let rb = pool.buffer("gas_rb");
+            map_and_wait_read_buffers(device, &[rb])?;
+            let mut out = Vec::with_capacity(self.voxels.len());
+            copy_mapped_pod_into(rb, self.voxels.len(), &mut out)?;
+            self.voxels.copy_from_slice(&out);
+        }
+        Ok(true)
+    }
+}
+
+/// WGSL compute shader for 3D Eulerian smoke/gas/buoyancy simulation (`NiagaraGasGrid3D`).
+pub const WGSL_NIAGARA_GAS_3D: &str = r#"
+struct GasGridUniforms {
+    wind_and_dt: vec4<f32>,
+    buoyancy_and_cs: vec4<f32>,
+    dims: vec4<u32>,
+};
+
+struct GasGridVoxel32 {
+    vel_density: vec4<f32>,
+    temp_vort: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u: GasGridUniforms;
+@group(0) @binding(1) var<storage, read> grid_in: array<GasGridVoxel32>;
+@group(0) @binding(2) var<storage, read_write> grid_out: array<GasGridVoxel32>;
+
+fn gas_idx(x: u32, y: u32, z: u32) -> u32 {
+    return (z * u.dims.y + y) * u.dims.x + x;
+}
+
+@compute @workgroup_size(4, 4, 4)
+fn cs_niagara_gas_3d_step(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if gid.x >= u.dims.x || gid.y >= u.dims.y || gid.z >= u.dims.z {
+        return;
+    }
+    let idx = gas_idx(gid.x, gid.y, gid.z);
+    let cur = grid_in[idx];
+    let dt = max(u.wind_and_dt.w, 0.0);
+    let cs = max(u.buoyancy_and_cs.z, 0.1);
+    let diss = u.buoyancy_and_cs.y;
+
+    var vel = cur.vel_density.xyz * 0.9 + u.wind_and_dt.xyz * 0.1;
+    vel.y += cur.temp_vort.x * u.buoyancy_and_cs.x * dt * 0.02;
+
+    let bx = u32(clamp(f32(gid.x) - vel.x * dt / cs, 0.0, f32(u.dims.x - 1u)));
+    let by = u32(clamp(f32(gid.y) - vel.y * dt / cs, 0.0, f32(u.dims.y - 1u)));
+    let bz = u32(clamp(f32(gid.z) - vel.z * dt / cs, 0.0, f32(u.dims.z - 1u)));
+    let back = grid_in[gas_idx(bx, by, bz)];
+
+    if gid.x == 0u || gid.y == 0u || gid.z == 0u
+        || gid.x + 1u == u.dims.x || gid.y + 1u == u.dims.y || gid.z + 1u == u.dims.z {
+        vel *= 0.5;
+    }
+
+    var out_v: GasGridVoxel32;
+    out_v.vel_density = vec4<f32>(vel, back.vel_density.w * diss);
+    out_v.temp_vort = vec4<f32>(back.temp_vort.x * diss, cur.temp_vort.y, cur.temp_vort.z, cur.temp_vort.w);
+    grid_out[idx] = out_v;
+}
+"#;
+
+/// Unified VFX World orchestrating `LbmWindCascadeGpu`, `NiagaraGasGrid3D`, and
+/// `GpuContinuumParticle` swarms on CPU & GPU (`Tier 0` substrate).
+#[derive(Clone, Debug)]
+pub struct ContinuumVfxWorld {
+    pub wind_cascade: LbmWindCascadeGpu,
+    pub gas_grid: NiagaraGasGrid3D,
+    pub emitter_config: ContinuumEmitterConfig,
+    pub particles: Vec<GpuContinuumParticle>,
+    pub time_secs: f32,
+}
+
+impl ContinuumVfxWorld {
+    /// Create a new [`ContinuumVfxWorld`] with default `LbmWindCascadeGpu` and `NiagaraGasGrid3D`.
+    #[must_use]
+    pub fn new(
+        tier0_cell_size_m: f32,
+        ambient_wind: [f32; 3],
+        gas_dims: [u32; 3],
+        gas_cell_size_m: f32,
+    ) -> Self {
+        Self {
+            wind_cascade: LbmWindCascadeGpu::new(tier0_cell_size_m, ambient_wind),
+            gas_grid: NiagaraGasGrid3D::new(gas_dims, gas_cell_size_m),
+            emitter_config: ContinuumEmitterConfig::default(),
+            particles: Vec::new(),
+            time_secs: 0.0,
+        }
+    }
+
+    /// Advance LBM wind cascade tier 0, Eulerian gas grid, and continuum particles on CPU.
+    pub fn step_cpu(&mut self, dt: f32) -> ContinuumStepOutput {
+        let dt = dt.max(0.0);
+        self.time_secs += dt;
+        self.wind_cascade.step_cpu_tier(0, dt);
+        let center_wind = self.wind_cascade.sample_wind([
+            self.gas_grid.dims[0] as f32 * 0.5 * self.gas_grid.cell_size_m,
+            self.gas_grid.dims[1] as f32 * 0.5 * self.gas_grid.cell_size_m,
+            self.gas_grid.dims[2] as f32 * 0.5 * self.gas_grid.cell_size_m,
+        ]);
+        self.gas_grid.step_cpu(dt, center_wind);
+        let out = step_continuum_particles_cpu(
+            &self.particles,
+            &self.emitter_config,
+            dt,
+            self.time_secs,
+        );
+        self.particles = out.particles.clone();
+        out
+    }
+
+    /// Advance LBM wind cascade, Eulerian gas grid, and continuum particles on GPU (or CPU fallback).
+    pub fn step_gpu(
+        &mut self,
+        device_wrap: Option<&WgpuRenderDevice>,
+        dt: f32,
+    ) -> Result<ContinuumStepOutput, RenderHardwareError> {
+        let dt = dt.max(0.0);
+        self.time_secs += dt;
+        let _ = self.wind_cascade.step_gpu_tier(device_wrap, 0, dt, true)?;
+        let center_wind = self.wind_cascade.sample_wind([
+            self.gas_grid.dims[0] as f32 * 0.5 * self.gas_grid.cell_size_m,
+            self.gas_grid.dims[1] as f32 * 0.5 * self.gas_grid.cell_size_m,
+            self.gas_grid.dims[2] as f32 * 0.5 * self.gas_grid.cell_size_m,
+        ]);
+        let _ = self.gas_grid.step_gpu(device_wrap, dt, center_wind, true)?;
+        let out = step_continuum_particles_gpu(
+            device_wrap,
+            &self.particles,
+            &self.emitter_config,
+            dt,
+            self.time_secs,
+        )?;
+        self.particles = out.particles.clone();
+        Ok(out)
+    }
+}
+
+// ============================================================================
+// 9. Moonshot #1 — GRES (16 B/plant vec4<u32> GPU-Resident Ecosystem Table)
+// ============================================================================
+
+/// Exact 16-byte (`vec4<u32>`) GPU-Resident Ecosystem Table entry (`GRES` Moonshot #1).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct GresPlantRecord {
+    /// `pack2x16float(world_x, world_z)`.
+    pub pos_xz_fp16: u32,
+    /// `pack2x16float(world_y, tr_ctsa_sun_transmittance)`.
+    pub y_ctsa_fp16: u32,
+    /// `[bloom_u8, nectar_u8, snow_load_u8, soil_moisture_u8]`.
+    pub state_u8x4: u32,
+    /// `species_id (16b) | stage (4b) | cooldown (4b) | flags (8b)`.
+    pub species_stage_flags: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<GresPlantRecord>() == 16);
+
+impl GresPlantRecord {
+    /// Pack a `16 B` `GRES` plant record with `TR-CTSA` floor sunlight transmittance.
+    #[must_use]
+    pub fn new(
+        pos: [f32; 3],
+        tr_ctsa_transmittance: f32,
+        bloom: f32,
+        nectar: f32,
+        snow_load: f32,
+        soil_moisture: f32,
+        species_id: u16,
+    ) -> Self {
+        let b = (bloom.clamp(0.0, 1.0) * 255.0).round() as u32;
+        let n = (nectar.clamp(0.0, 1.0) * 255.0).round() as u32;
+        let s = (snow_load.clamp(0.0, 1.0) * 255.0).round() as u32;
+        let m = (soil_moisture.clamp(0.0, 1.0) * 255.0).round() as u32;
+        Self {
+            pos_xz_fp16: pack_f16x2(pos[0], pos[2]),
+            y_ctsa_fp16: pack_f16x2(pos[1], tr_ctsa_transmittance.clamp(0.0, 1.0)),
+            state_u8x4: b | (n << 8) | (s << 16) | (m << 24),
+            species_stage_flags: u32::from(species_id),
+        }
+    }
+
+    #[must_use]
+    pub fn bloom(&self) -> f32 {
+        (self.state_u8x4 & 0xFF) as f32 / 255.0
+    }
+
+    #[must_use]
+    pub fn nectar(&self) -> f32 {
+        ((self.state_u8x4 >> 8) & 0xFF) as f32 / 255.0
+    }
+
+    #[must_use]
+    pub fn snow_load(&self) -> f32 {
+        ((self.state_u8x4 >> 16) & 0xFF) as f32 / 255.0
+    }
+}
+
+/// 32-byte GPU-emitted particle burst request appended by [`WGSL_GRES_ECOSYSTEM_SWEEP`]
+/// without waking CPU ECS (`burst_kind`: `0 = Pollen`, `1 = SnowAvalanche`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct GresBurstSpawnRequest {
+    pub pos_kind: [f32; 4],
+    pub vel_count: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<GresBurstSpawnRequest>() == 32);
+
+/// Parameters for the staggered `1/16th`-per-frame `GRES` sweep.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GresSweepConfig {
+    pub frame_index: u32,
+    pub wind_speed_mps: f32,
+    pub tau_shed_m2_s2: f32,
+    pub dt: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+struct GresUniforms {
+    wind_tau_dt: [f32; 4],
+    counts: [u32; 4],
+}
+
+/// Output of [`step_gres_ecosystem_gpu`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct GresSweepOutput {
+    pub burst_requests: Vec<GresBurstSpawnRequest>,
+    pub used_hardware_gpu: bool,
+}
+
+/// WGSL compute shader performing the staggered `1/16th`-per-frame `GRES` sweep
+/// (`idx % 16u == frame_index % 16u`) driven by `TR-CTSA` floor sunlight transmittance,
+/// soil moisture, and LBM wind shear without waking CPU ECS.
+pub const WGSL_GRES_ECOSYSTEM_SWEEP: &str = r#"
+struct GresUniforms {
+    wind_tau_dt: vec4<f32>,
+    counts: vec4<u32>,
+};
+
+struct GresBurstSpawnRequest {
+    pos_kind: vec4<f32>,
+    vel_count: vec4<f32>,
+};
+
+struct GresCounters {
+    burst_count: atomic<u32>,
+    pad0: u32,
+    pad1: u32,
+    pad2: u32,
+};
+
+@group(0) @binding(0) var<uniform> u: GresUniforms;
+@group(0) @binding(1) var<storage, read_write> plants: array<vec4<u32>>;
+@group(0) @binding(2) var<storage, read_write> bursts: array<GresBurstSpawnRequest>;
+@group(0) @binding(3) var<storage, read_write> counters: GresCounters;
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_gres_ecosystem_sweep(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let idx = gid.x;
+    if idx >= u.counts.x {
+        return;
+    }
+    // Staggered 1/16th-per-frame GPU-resident ecosystem sweep.
+    if (idx & 15u) != (u.counts.y & 15u) {
+        return;
+    }
+
+    var rec = plants[idx];
+    let xz = unpack2x16float(rec.x);
+    let y_ctsa = unpack2x16float(rec.y);
+    let ctsa = y_ctsa.y;
+
+    let bloom_u = f32(rec.z & 0xFFu) / 255.0;
+    let nectar_u = f32((rec.z >> 8u) & 0xFFu) / 255.0;
+    let snow_u = f32((rec.z >> 16u) & 0xFFu) / 255.0;
+    let moist_u = f32((rec.z >> 24u) & 0xFFu) / 255.0;
+
+    let dt_eff = max(u.wind_tau_dt.z, 0.0) * 16.0;
+    let wind_spd = u.wind_tau_dt.x;
+    let u2 = wind_spd * wind_spd;
+    let tau_shed = max(u.wind_tau_dt.y, 1.0);
+
+    // 1. TR-CTSA sunlight transmittance + moisture drives bloom progression & nectar synthesis.
+    let growth = clamp((ctsa - 0.20) * moist_u, 0.0, 1.0) * 0.08 * dt_eff;
+    let new_bloom = clamp(bloom_u + growth, 0.0, 1.0);
+    var new_nectar = clamp(nectar_u + growth * 0.65, 0.0, 1.0);
+
+    // 2. Wind-shear snow shedding + pollen burst emission (0 CPU wakeups).
+    var new_snow = snow_u;
+    if u2 > tau_shed && snow_u > 0.08 {
+        let shed = clamp(snow_u * 0.65, 0.0, snow_u);
+        new_snow = snow_u - shed;
+        let slot = atomicAdd(&counters.burst_count, 1u);
+        if slot < u.counts.z {
+            bursts[slot] = GresBurstSpawnRequest(
+                vec4<f32>(xz.x, y_ctsa.x, xz.y, 1.0),
+                vec4<f32>(wind_spd * 0.6, -1.5, 0.0, 16.0)
+            );
+        }
+    } else if new_bloom > 0.45 && wind_spd > 2.5 && new_nectar > 0.15 {
+        new_nectar = max(0.0, new_nectar - 0.03 * dt_eff);
+        let slot = atomicAdd(&counters.burst_count, 1u);
+        if slot < u.counts.z {
+            bursts[slot] = GresBurstSpawnRequest(
+                vec4<f32>(xz.x, y_ctsa.x, xz.y, 0.0),
+                vec4<f32>(wind_spd * 0.8, 0.4, 0.0, 8.0)
+            );
+        }
+    }
+
+    let nb = u32(round(new_bloom * 255.0)) & 0xFFu;
+    let nn = u32(round(new_nectar * 255.0)) & 0xFFu;
+    let ns = u32(round(new_snow * 255.0)) & 0xFFu;
+    let nm = (rec.z >> 24u) & 0xFFu;
+    rec.z = nb | (nn << 8u) | (ns << 16u) | (nm << 24u);
+    plants[idx] = rec;
+}
+"#;
+
+/// Step the Moonshot #1 `16 B/plant` `GRES` staggered `1/16th` sweep on GPU (or CPU fallback).
+pub fn step_gres_ecosystem_gpu(
+    device_wrap: Option<&WgpuRenderDevice>,
+    plants: &mut [GresPlantRecord],
+    cfg: &GresSweepConfig,
+    readback: bool,
+) -> Result<GresSweepOutput, RenderHardwareError> {
+    if plants.is_empty() {
+        return Ok(GresSweepOutput {
+            burst_requests: Vec::new(),
+            used_hardware_gpu: false,
+        });
+    }
+    let max_bursts = plants.len().min(4096) as u32;
+    let Some((device, queue)) = device_wrap.and_then(|d| d.device().zip(d.queue())) else {
+        let mut bursts = Vec::new();
+        let dt_eff = cfg.dt.max(0.0) * 16.0;
+        let u2 = cfg.wind_speed_mps * cfg.wind_speed_mps;
+        for (idx, rec) in plants.iter_mut().enumerate() {
+            if (idx & 15) != ((cfg.frame_index as usize) & 15) {
+                continue;
+            }
+            let (px, pz) = unpack_f16x2(rec.pos_xz_fp16);
+            let (py, ctsa) = unpack_f16x2(rec.y_ctsa_fp16);
+            let bloom_u = rec.bloom();
+            let nectar_u = rec.nectar();
+            let snow_u = rec.snow_load();
+            let moist_u = ((rec.state_u8x4 >> 24) & 0xFF) as f32 / 255.0;
+            let growth = ((ctsa - 0.20) * moist_u).clamp(0.0, 1.0) * 0.08 * dt_eff;
+            let new_bloom = (bloom_u + growth).clamp(0.0, 1.0);
+            let mut new_nectar = (nectar_u + growth * 0.65).clamp(0.0, 1.0);
+            let mut new_snow = snow_u;
+            if u2 > cfg.tau_shed_m2_s2.max(1.0) && snow_u > 0.08 {
+                new_snow = snow_u - (snow_u * 0.65).clamp(0.0, snow_u);
+                if (bursts.len() as u32) < max_bursts {
+                    bursts.push(GresBurstSpawnRequest {
+                        pos_kind: [px, py, pz, 1.0],
+                        vel_count: [cfg.wind_speed_mps * 0.6, -1.5, 0.0, 16.0],
+                    });
+                }
+            } else if new_bloom > 0.45 && cfg.wind_speed_mps > 2.5 && new_nectar > 0.15 {
+                new_nectar = (new_nectar - 0.03 * dt_eff).max(0.0);
+                if (bursts.len() as u32) < max_bursts {
+                    bursts.push(GresBurstSpawnRequest {
+                        pos_kind: [px, py, pz, 0.0],
+                        vel_count: [cfg.wind_speed_mps * 0.8, 0.4, 0.0, 8.0],
+                    });
+                }
+            }
+            let nb = (new_bloom * 255.0).round() as u32 & 0xFF;
+            let nn = (new_nectar * 255.0).round() as u32 & 0xFF;
+            let ns = (new_snow * 255.0).round() as u32 & 0xFF;
+            let nm = (rec.state_u8x4 >> 24) & 0xFF;
+            rec.state_u8x4 = nb | (nn << 8) | (ns << 16) | (nm << 24);
+        }
+        return Ok(GresSweepOutput {
+            burst_requests: bursts,
+            used_hardware_gpu: false,
+        });
+    };
+
+    let u = GresUniforms {
+        wind_tau_dt: [cfg.wind_speed_mps, cfg.tau_shed_m2_s2, cfg.dt, 0.0],
+        counts: [plants.len() as u32, cfg.frame_index, max_bursts, 0],
+    };
+    use ComputeBinding as B;
+    let bgl = create_compute_bgl(device, "gres_bgl", &[B::Uniform, B::StorageRw, B::StorageRw, B::StorageRw]);
+    let pipe = create_compute_pipelines(
+        device,
+        "wgsl_gres_ecosystem_sweep",
+        WGSL_GRES_ECOSYSTEM_SWEEP,
+        &bgl,
+        &["cs_gres_ecosystem_sweep"],
+        None,
+    )
+    .pop()
+    .expect("cs_gres_ecosystem_sweep");
+
+    let mut pool = GpuBufferPool::new();
+    let p_bytes = std::mem::size_of_val(plants) as u64;
+    let b_bytes = (max_bursts as usize * std::mem::size_of::<GresBurstSpawnRequest>()) as u64;
+    let rw_src = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC;
+
+    pool.write_pod(device, queue, "gres_u", &u, wgpu::BufferUsages::UNIFORM);
+    pool.write_slice(device, queue, "gres_p", plants, rw_src);
+    pool.ensure_storage(device, "gres_b", b_bytes.max(32), wgpu::BufferUsages::COPY_SRC);
+    pool.write_pod(device, queue, "gres_c", &[0u32; 4], rw_src);
+    let _ = pool.ensure_buffer_bind_group(device, "gres_bg", &bgl, &["gres_u", "gres_p", "gres_b", "gres_c"]);
+
+    let mut enc = ComputeEncoderHelper::new(device, "gres_enc");
+    enc.dispatch("cs_gres_ecosystem_sweep", &pipe, pool.bind_group("gres_bg"), [(plants.len() as u32).div_ceil(64), 1, 1]);
+    if readback {
+        pool.ensure_readback(device, "gres_rb_p", p_bytes.max(16));
+        pool.ensure_readback(device, "gres_rb_b", b_bytes.max(32));
+        pool.ensure_readback(device, "gres_rb_c", 16);
+        enc.copy_buf(pool.buffer("gres_p"), pool.buffer("gres_rb_p"), p_bytes);
+        enc.copy_buf(pool.buffer("gres_b"), pool.buffer("gres_rb_b"), b_bytes);
+        enc.copy_buf(pool.buffer("gres_c"), pool.buffer("gres_rb_c"), 16);
+    }
+    enc.submit(queue);
+
+    if !readback {
+        return Ok(GresSweepOutput {
+            burst_requests: Vec::new(),
+            used_hardware_gpu: true,
+        });
+    }
+
+    let (rb_p, rb_b, rb_c) = (pool.buffer("gres_rb_p"), pool.buffer("gres_rb_b"), pool.buffer("gres_rb_c"));
+    map_and_wait_read_buffers(device, &[rb_p, rb_b, rb_c])?;
+    let mut out_p = Vec::new();
+    let mut out_b = Vec::new();
+    let mut out_c: Vec<[u32; 4]> = Vec::new();
+    copy_mapped_pod_into(rb_p, plants.len(), &mut out_p)?;
+    copy_mapped_pod_into(rb_b, max_bursts as usize, &mut out_b)?;
+    copy_mapped_pod_into(rb_c, 1, &mut out_c)?;
+    plants.copy_from_slice(&out_p);
+    let burst_count = (out_c[0][0]).min(max_bursts) as usize;
+    out_b.truncate(burst_count);
+
+    Ok(GresSweepOutput {
+        burst_requests: out_b,
+        used_hardware_gpu: true,
+    })
+}
+
+// ============================================================================
+// 10. GPU Spatial-Hash Pollinator & Micro-Fauna Boids (64x16x64, 10k-50k)
+// ============================================================================
+
+/// Spatial hash grid dimensions (`64 x 16 x 64 = 65,536` buckets).
+pub const POLLINATOR_HASH_DIMS: [u32; 3] = [64, 16, 64];
+pub const POLLINATOR_HASH_BUCKETS: usize = 64 * 16 * 64;
+
+/// 48-byte GPU pollinator / micro-fauna boid record (`10k-50k` live boids).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct GpuPollinatorBoid {
+    pub pos_age: [f32; 4],
+    pub vel_species: [f32; 4],
+    /// `[anemotaxis_state, seed, cell_hash, flags]`.
+    pub state_meta: [u32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<GpuPollinatorBoid>() == 48);
+
+/// Steering parameters for [`PollinatorSwarmGpu::step_gpu`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PollinatorBoidGpuConfig {
+    pub wind_velocity: [f32; 3],
+    pub scent_source_pos: [f32; 3],
+    pub scent_strength: f32,
+    pub acoustic_impulse_origin: [f32; 3],
+    pub acoustic_impulse_radius: f32,
+    pub acoustic_impulse_strength: f32,
+    pub dt: f32,
+    pub time_secs: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+struct PollinatorUniforms {
+    wind_dt: [f32; 4],
+    scent_pos_strength: [f32; 4],
+    acoustic_origin_rad: [f32; 4],
+    acoustic_strength_time: [f32; 4],
+    counts: [u32; 4],
+}
+
+/// Output of [`PollinatorSwarmGpu::step_gpu`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PollinatorSwarmStepOutput {
+    pub boids_stepped: usize,
+    pub used_hardware_gpu: bool,
+}
+
+/// GPU spatial-hash (`64x16x64`) pollinator & micro-fauna boid swarm (`10k-50k` capacity).
+#[derive(Clone, Debug)]
+pub struct PollinatorSwarmGpu {
+    pub boids: Vec<GpuPollinatorBoid>,
+}
+
+impl PollinatorSwarmGpu {
+    /// Deterministically populate `count` pollinators/micro-fauna inside a meadow volume.
+    #[must_use]
+    pub fn spawn_grid(count: usize, center: [f32; 3], span_m: f32) -> Self {
+        let mut boids = Vec::with_capacity(count);
+        for i in 0..count {
+            let u0 = deterministic_unit_hash((i as u32).wrapping_mul(3).wrapping_add(1));
+            let u1 = deterministic_unit_hash((i as u32).wrapping_mul(3).wrapping_add(2));
+            let u2 = deterministic_unit_hash((i as u32).wrapping_mul(3).wrapping_add(3));
+            let pos = [
+                center[0] + (u0 - 0.5) * span_m,
+                center[1] + (u1 - 0.5) * (span_m * 0.25),
+                center[2] + (u2 - 0.5) * span_m,
+            ];
+            let species = (i % 4) as f32; // 0=bee, 1=butterfly, 2=firefly, 3=bird
+            boids.push(GpuPollinatorBoid {
+                pos_age: [pos[0], pos[1], pos[2], 0.0],
+                vel_species: [1.5 * (u0 - 0.5), 0.1, 1.5 * (u2 - 0.5), species],
+                state_meta: [0, (i as u32).wrapping_add(1), 0, 1],
+            });
+        }
+        Self { boids }
+    }
+
+    /// Execute the 3-pass `64x16x64` spatial-hash GPU pollinator boids pipeline
+    /// (`cs_pollinator_hash_clear` -> `cs_pollinator_hash_insert` -> `cs_pollinator_boids_step`).
+    pub fn step_gpu(
+        &mut self,
+        device_wrap: Option<&WgpuRenderDevice>,
+        cfg: &PollinatorBoidGpuConfig,
+        readback: bool,
+    ) -> Result<PollinatorSwarmStepOutput, RenderHardwareError> {
+        let count = self.boids.len();
+        if count == 0 {
+            return Ok(PollinatorSwarmStepOutput {
+                boids_stepped: 0,
+                used_hardware_gpu: false,
+            });
+        }
+
+        let Some((device, queue)) = device_wrap.and_then(|d| d.device().zip(d.queue())) else {
+            let dt = cfg.dt.max(0.0);
+            for b in &mut self.boids {
+                let mut pos = [b.pos_age[0], b.pos_age[1], b.pos_age[2]];
+                let mut vel = [b.vel_species[0], b.vel_species[1], b.vel_species[2]];
+                let curl = curl_noise_3d_cpu(pos, 0.35, cfg.time_secs);
+                let to_scent = [
+                    cfg.scent_source_pos[0] - pos[0],
+                    cfg.scent_source_pos[1] - pos[1],
+                    cfg.scent_source_pos[2] - pos[2],
+                ];
+                let d_scent = (to_scent[0] * to_scent[0] + to_scent[1] * to_scent[1] + to_scent[2] * to_scent[2]).sqrt().max(1e-4);
+                let scent_steer = cfg.scent_strength * 2.5 / d_scent;
+                for a in 0..3 {
+                    vel[a] += (curl[a] * 1.4 + to_scent[a] * scent_steer - cfg.wind_velocity[a] * 0.15) * dt;
+                    pos[a] += vel[a] * dt;
+                }
+                b.pos_age = [pos[0], pos[1], pos[2], b.pos_age[3] + dt];
+                b.vel_species = [vel[0], vel[1], vel[2], b.vel_species[3]];
+            }
+            return Ok(PollinatorSwarmStepOutput {
+                boids_stepped: count,
+                used_hardware_gpu: false,
+            });
+        };
+
+        let u = PollinatorUniforms {
+            wind_dt: [cfg.wind_velocity[0], cfg.wind_velocity[1], cfg.wind_velocity[2], cfg.dt.max(0.0)],
+            scent_pos_strength: [cfg.scent_source_pos[0], cfg.scent_source_pos[1], cfg.scent_source_pos[2], cfg.scent_strength],
+            acoustic_origin_rad: [
+                cfg.acoustic_impulse_origin[0],
+                cfg.acoustic_impulse_origin[1],
+                cfg.acoustic_impulse_origin[2],
+                cfg.acoustic_impulse_radius.max(0.5),
+            ],
+            acoustic_strength_time: [cfg.acoustic_impulse_strength, cfg.time_secs, 0.0, 0.0],
+            counts: [count as u32, POLLINATOR_HASH_BUCKETS as u32, 0, 0],
+        };
+
+        use ComputeBinding as B;
+        let bgl = create_compute_bgl(device, "pollinator_boids_bgl", &[B::Uniform, B::StorageRw, B::StorageRw]);
+        let mut pipes = create_compute_pipelines(
+            device,
+            "wgsl_pollinator_boids",
+            WGSL_POLLINATOR_BOIDS,
+            &bgl,
+            &[
+                "cs_pollinator_hash_clear",
+                "cs_pollinator_hash_insert",
+                "cs_pollinator_boids_step",
+            ],
+            None,
+        );
+        let step_pipe = pipes.pop().expect("step_pipe");
+        let insert_pipe = pipes.pop().expect("insert_pipe");
+        let clear_pipe = pipes.pop().expect("clear_pipe");
+
+        let mut pool = GpuBufferPool::new();
+        let b_bytes = std::mem::size_of_val(self.boids.as_slice()) as u64;
+        let hash_bytes = (POLLINATOR_HASH_BUCKETS * std::mem::size_of::<u32>()) as u64;
+        pool.write_pod(device, queue, "pb_u", &u, wgpu::BufferUsages::UNIFORM);
+        pool.write_slice(device, queue, "pb_b", &self.boids, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
+        pool.ensure_storage(device, "pb_h", hash_bytes, wgpu::BufferUsages::empty());
+        let _ = pool.ensure_buffer_bind_group(device, "pb_bg", &bgl, &["pb_u", "pb_b", "pb_h"]);
+
+        let mut enc = ComputeEncoderHelper::new(device, "pollinator_boids_enc");
+        enc.dispatch("cs_pollinator_hash_clear", &clear_pipe, pool.bind_group("pb_bg"), [(POLLINATOR_HASH_BUCKETS as u32).div_ceil(64), 1, 1]);
+        enc.dispatch("cs_pollinator_hash_insert", &insert_pipe, pool.bind_group("pb_bg"), [(count as u32).div_ceil(64), 1, 1]);
+        enc.dispatch("cs_pollinator_boids_step", &step_pipe, pool.bind_group("pb_bg"), [(count as u32).div_ceil(64), 1, 1]);
+        if readback {
+            pool.ensure_readback(device, "pb_rb", b_bytes.max(16));
+            enc.copy_buf(pool.buffer("pb_b"), pool.buffer("pb_rb"), b_bytes);
+        }
+        enc.submit(queue);
+
+        if readback {
+            let rb = pool.buffer("pb_rb");
+            map_and_wait_read_buffers(device, &[rb])?;
+            let mut out = Vec::with_capacity(count);
+            copy_mapped_pod_into(rb, count, &mut out)?;
+            self.boids.copy_from_slice(&out);
+        }
+
+        Ok(PollinatorSwarmStepOutput {
+            boids_stepped: count,
+            used_hardware_gpu: true,
+        })
+    }
+}
+
+/// WGSL compute shader for `64x16x64` spatial-hash pollinator & micro-fauna boids (`10k-50k`).
+pub const WGSL_POLLINATOR_BOIDS: &str = r#"
+struct PollinatorUniforms {
+    wind_dt: vec4<f32>,
+    scent_pos_strength: vec4<f32>,
+    acoustic_origin_rad: vec4<f32>,
+    acoustic_strength_time: vec4<f32>,
+    counts: vec4<u32>,
+};
+
+struct GpuPollinatorBoid {
+    pos_age: vec4<f32>,
+    vel_species: vec4<f32>,
+    state_meta: vec4<u32>,
+};
+
+@group(0) @binding(0) var<uniform> u: PollinatorUniforms;
+@group(0) @binding(1) var<storage, read_write> boids: array<GpuPollinatorBoid>;
+@group(0) @binding(2) var<storage, read_write> cell_head: array<atomic<u32>>;
+
+fn spatial_hash_64x16x64(pos: vec3<f32>) -> u32 {
+    let gx = u32(clamp(floor(pos.x), 0.0, 63.0));
+    let gy = u32(clamp(floor(pos.y), 0.0, 15.0));
+    let gz = u32(clamp(floor(pos.z), 0.0, 63.0));
+    return (gz * 16u + gy) * 64u + gx;
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_pollinator_hash_clear(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if gid.x < u.counts.y {
+        atomicStore(&cell_head[gid.x], 0xFFFFFFFFu);
+    }
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_pollinator_hash_insert(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let idx = gid.x;
+    if idx >= u.counts.x {
+        return;
+    }
+    let h = spatial_hash_64x16x64(boids[idx].pos_age.xyz);
+    boids[idx].state_meta.z = h;
+    atomicExchange(&cell_head[h], idx);
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_pollinator_boids_step(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let idx = gid.x;
+    if idx >= u.counts.x {
+        return;
+    }
+    var b = boids[idx];
+    var pos = b.pos_age.xyz;
+    var vel = b.vel_species.xyz;
+    let dt = max(u.wind_dt.w, 0.0);
+    let t = u.acoustic_strength_time.y;
+
+    // 1. Spatial-hash neighbor separation & alignment via 64x16x64 cell representative.
+    let h = b.state_meta.z;
+    let rep = atomicLoad(&cell_head[h]);
+    var boid_steer = vec3<f32>(0.0);
+    if rep != 0xFFFFFFFFu && rep != idx && rep < u.counts.x {
+        let other = boids[rep];
+        let delta = pos - other.pos_age.xyz;
+        let d2 = dot(delta, delta);
+        if d2 > 1e-5 && d2 < 2.25 {
+            boid_steer += normalize(delta) * 4.0;
+        }
+        boid_steer += (other.vel_species.xyz - vel) * 0.6;
+    }
+
+    // 2. LBM scent-plume anemotaxis (upwind surge + zigzag toward scent source).
+    let wind = u.wind_dt.xyz;
+    let wind_dir = select(vec3<f32>(1.0, 0.0, 0.0), normalize(wind), dot(wind, wind) > 1e-4);
+    let cross_wind = vec3<f32>(-wind_dir.z, 0.0, wind_dir.x);
+    let to_scent = u.scent_pos_strength.xyz - pos;
+    let scent_dir = select(vec3<f32>(0.0), normalize(to_scent), dot(to_scent, to_scent) > 1e-4);
+    let zigzag = cross_wind * sin(t * 4.5 + f32(idx) * 0.17) * 1.2;
+    let anemo = (scent_dir * 2.5 - wind_dir * 0.8 + zigzag) * u.scent_pos_strength.w;
+
+    // 3. Divergence-free analytic curl turbulence.
+    let q = pos * 0.4 + vec3<f32>(t * 0.3, -t * 0.2, t * 0.4);
+    let curl = vec3<f32>(-sin(q.y) - cos(q.z), -sin(q.z) - cos(q.x), -sin(q.x) - cos(q.y)) * 1.5;
+
+    // 4. Player acoustic disturbance impulse flush.
+    var flush = vec3<f32>(0.0);
+    let away = pos - u.acoustic_origin_rad.xyz;
+    let dist_ac = length(away);
+    if u.acoustic_strength_time.x > 0.2 && dist_ac < u.acoustic_origin_rad.w {
+        let dir_ac = select(vec3<f32>(0.0, 1.0, 0.0), normalize(away + vec3<f32>(0.0, 2.0, 0.0)), dist_ac > 1e-4);
+        flush = dir_ac * (u.acoustic_strength_time.x * 10.0 * (1.0 - dist_ac / u.acoustic_origin_rad.w));
+        b.state_meta.x = 4u; // AcousticFlush
+    }
+
+    vel += (boid_steer + anemo + curl + flush) * dt;
+    let spd = length(vel);
+    if spd > 8.0 {
+        vel = vel * (8.0 / spd);
+    }
+    pos += vel * dt;
+
+    b.pos_age = vec4<f32>(pos, b.pos_age.w + dt);
+    b.vel_species = vec4<f32>(vel, b.vel_species.w);
+    boids[idx] = b;
+}
+"#;

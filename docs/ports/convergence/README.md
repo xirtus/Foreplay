@@ -9,6 +9,10 @@ After the Hyper baseline the current direction ports Voyager (VPS/FPS) as well,
 then merges it with Hyper into one unified first-/third-person open-world
 sandbox (Phase 4 below).
 
+The [game starter guide](../../FOREPLAY_GAME_STARTER.md) covers the editable
+Foreplay templates, the gameplay and rendering systems available in the
+checkout, and the integration gates for a single native sandbox.
+
 ## North star
 
 One **unified AAA experience** on Foreplay's pure-Rust engine — one player, one

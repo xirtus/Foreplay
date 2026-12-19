@@ -3,7 +3,7 @@
 //! Smart dual-mode entrypoint:
 //! - Desktop App Launch (when invoked as `Foreplay` inside macOS `Foreplay.app` or Linux AppDir,
 //!   or when `--gui` / `FOREPLAY_GUI=1` is passed): Launches the native desktop `eframe` IDE window
-//!   with embedded Studio Obsidian & Chroma app icon, Wayland/X11 `app_id`, and optional `.tscn`/`.fscn` file open.
+//!   with embedded Studio Obsidian & Chroma app icon, Wayland/X11 `app_id`, and optional project or scene file open.
 //! - CLI / CI Smoke Mode (default when invoked as `foreplay-editor` without `--gui`, or whenever
 //!   `--headless` / `--smoke-test` is passed): Executes full headless verification across all 8 IDE workspaces,
 //!   7 bottom docks, and 5 modal dialogs, and exits 0 cleanly.
@@ -126,29 +126,41 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let launch_gui = should_launch_desktop_gui(&args);
 
-    let mut app = ForeplayEditorApp::new("ForeplayParkDemo");
-    app.populate_starter_scene();
-
-    // Optional scene file open from Finder / XDG desktop file association or CLI path
-    for arg in args.iter().skip(1) {
-        if arg.starts_with('-') {
-            continue;
-        }
-        let candidate = Path::new(arg);
-        if candidate.is_file()
-            && let Ok(contents) = fs::read_to_string(candidate)
-        {
-            if arg.ends_with(".tscn")
-                && let Ok(scene) = foreplay_porthost::parse_tscn_to_ir(&contents)
-            {
-                app.session.tree.active_scene = scene;
-            } else if arg.ends_with(".fscn")
-                && let Ok(scene) = foreplay_ir::IrScene::from_fscn_str(&contents)
-            {
-                app.session.tree.active_scene = scene;
+    let inputs = args.iter().skip(1).filter(|arg| !arg.starts_with('-'));
+    let project_file = inputs.clone().map(Path::new)
+        .find(|path| path.extension().is_some_and(|extension| extension == "foreplay"));
+    let mut app = if let Some(path) = project_file {
+        let project = foreplay_ir::ProjectSettingsIr::from_toml_str(&fs::read_to_string(path)?)
+            .map_err(std::io::Error::other)?;
+        let scene_path = project.main_scene_path(path).map_err(std::io::Error::other)?;
+        let scene = foreplay_ir::IrScene::from_fscn_str(&fs::read_to_string(&scene_path)?)
+            .map_err(|error| std::io::Error::other(format!("Invalid Foreplay project scene: {error:?}")))?;
+        let mut app = ForeplayEditorApp::from_scene(scene, Some(scene_path.to_string_lossy().into_owned()));
+        app.project_settings_state.app_name = project.name;
+        app.project_settings_state.main_scene_path = project.main_scene;
+        app.project_settings_state.physics_ticks_per_sec = project.physics_ticks_per_second;
+        app.project_settings_state.window_width = project.window_width;
+        app.project_settings_state.window_height = project.window_height;
+        app
+    } else {
+        let mut app = ForeplayEditorApp::new("ForeplayParkDemo");
+        app.populate_starter_scene();
+        // Preserve direct scene opening from Finder, desktop file associations and CLI.
+        for arg in inputs {
+            if let Ok(contents) = fs::read_to_string(arg) {
+                if arg.ends_with(".tscn")
+                    && let Ok(scene) = foreplay_porthost::parse_tscn_to_ir(&contents)
+                {
+                    app.session.tree.active_scene = scene;
+                } else if arg.ends_with(".fscn")
+                    && let Ok(scene) = foreplay_ir::IrScene::from_fscn_str(&contents)
+                {
+                    app.session.tree.active_scene = scene;
+                }
             }
         }
-    }
+        app
+    };
 
     if launch_gui {
         println!(

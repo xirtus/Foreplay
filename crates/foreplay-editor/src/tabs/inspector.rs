@@ -4,7 +4,7 @@
 //! and live FeelSpec slider tuning bound to `EditorCommand` dispatches.
 
 use egui::{DragValue, RichText, ScrollArea, Ui};
-use foreplay_ir::{EditorCommand, IrValue, NodeId};
+use foreplay_ir::{EditorCommand, IrNode, IrValue, NodeId};
 use crate::ForeplayEditorApp;
 use crate::theme::{
     CHROMA_CORAL_3D, CHROMA_CYAN_2D, CHROMA_GOLD_POLYAMOUR, CHROMA_VIOLET_ANIM,
@@ -69,6 +69,8 @@ pub fn show_inspector(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 
         let mut commands_to_run = Vec::new();
 
+        render_wave28_presets(ui, &node, selected_id, &mut commands_to_run);
+
         // Render each property drawer
         for (key, val) in &node.properties {
             ui.horizontal(|ui| {
@@ -103,7 +105,96 @@ pub fn show_inspector(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 
         // + Add Property Helper
         render_add_property_helper(app, ui, selected_id);
+
+        // Godot 4 CSG, Curve3D, Light/Probe/Volume & Live Theme/Noise/Tween Previews
+        crate::godot_gizmos::show_inspector_godot_widgets(app, ui, Some(&node));
+
+        ui.separator();
+        crate::tabs::causal_strip::show_director_strip(app, ui);
     });
+}
+
+fn render_wave28_presets(
+    ui: &mut Ui,
+    node: &IrNode,
+    node_id: NodeId,
+    commands_to_run: &mut Vec<EditorCommand>,
+) {
+    let push_prop = |cmds: &mut Vec<EditorCommand>, key: &str, new_val: IrValue| {
+        cmds.push(EditorCommand::SetProperty {
+            node_id,
+            key: key.to_string(),
+            old_value: node.properties.get(key).cloned(),
+            new_value: Some(new_val),
+        });
+    };
+
+    match node.class_name.as_str() {
+        "ClothMesh3D" | "BSplineCloth3D" | "CharlieFabricMaterial" => {
+            ui.group(|ui| {
+                ui.label(
+                    RichText::new("Wave 28 Fabric & Vellum Presets")
+                        .small()
+                        .strong()
+                        .color(COLOR_ACCENT_BLUE),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    let presets = [
+                        ("Silk", "silk", 0.24_f64, 0.85_f64),
+                        ("Linen", "linen", 0.58_f64, 0.95_f64),
+                        ("Denim", "denim", 0.68_f64, 0.98_f64),
+                        ("Velvet", "velvet", 0.32_f64, 0.90_f64),
+                    ];
+                    for (label, weave, sheen_rough, stiffness) in presets {
+                        if ui.small_button(label).clicked() {
+                            push_prop(
+                                commands_to_run,
+                                "weave_preset",
+                                IrValue::String(weave.to_string()),
+                            );
+                            if node.class_name == "CharlieFabricMaterial" {
+                                push_prop(
+                                    commands_to_run,
+                                    "sheen_roughness",
+                                    IrValue::F64(sheen_rough),
+                                );
+                            } else if node.class_name == "ClothMesh3D" {
+                                push_prop(commands_to_run, "stiffness", IrValue::F64(stiffness));
+                            }
+                        }
+                    }
+                });
+            });
+        }
+        "VellumFluid3D" => {
+            ui.group(|ui| {
+                ui.label(
+                    RichText::new("Wave 28 Fabric & Vellum Presets")
+                        .small()
+                        .strong()
+                        .color(COLOR_ACCENT_BLUE),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    let presets = [
+                        ("Water", 0.01_f64, 0.1_f64),
+                        ("Honey", 1.5_f64, 0.25_f64),
+                        ("Lava", 8.0_f64, 0.45_f64),
+                    ];
+                    for (label, viscosity, tension) in presets {
+                        if ui.small_button(label).clicked() {
+                            push_prop(
+                                commands_to_run,
+                                "kinematic_viscosity",
+                                IrValue::F64(viscosity),
+                            );
+                            push_prop(commands_to_run, "surface_tension", IrValue::F64(tension));
+                        }
+                    }
+                });
+            });
+        }
+        _ => {}
+    }
 }
 
 fn render_ir_value_drawer(ui: &mut Ui, _key: &str, value: &IrValue) -> (IrValue, bool) {

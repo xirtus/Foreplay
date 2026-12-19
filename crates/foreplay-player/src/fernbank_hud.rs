@@ -180,11 +180,109 @@ impl Default for FernbankHudNavContext {
     }
 }
 
+/// Quick-warp vehicle & activity presets shown in the Fernbank Fast-Travel Map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FernbankQuickWarp {
+    ApexGt,
+    VanguardMuscle,
+    Outlander4x4,
+    Surfboard,
+    Snowboard,
+    Skateboard,
+    Wingsuit,
+    VoyagerFps,
+}
+
+impl FernbankQuickWarp {
+    /// All 8 quick-warp vehicles & activities in display order.
+    pub const ALL: [Self; 8] = [
+        Self::ApexGt,
+        Self::VanguardMuscle,
+        Self::Outlander4x4,
+        Self::Surfboard,
+        Self::Snowboard,
+        Self::Skateboard,
+        Self::Wingsuit,
+        Self::VoyagerFps,
+    ];
+
+    /// Display label on the quick-warp pill.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::ApexGt => "Apex GT",
+            Self::VanguardMuscle => "Vanguard Muscle",
+            Self::Outlander4x4 => "Outlander 4x4",
+            Self::Surfboard => "Surfboard",
+            Self::Snowboard => "Snowboard",
+            Self::Skateboard => "Skateboard",
+            Self::Wingsuit => "Wingsuit",
+            Self::VoyagerFps => "Voyager FPS",
+        }
+    }
+
+    /// Compact tag plotted next to the vehicle/activity pin on the radar minimap.
+    #[must_use]
+    pub const fn radar_tag(self) -> &'static str {
+        match self {
+            Self::ApexGt => "GT",
+            Self::VanguardMuscle => "V8",
+            Self::Outlander4x4 => "4x4",
+            Self::Surfboard => "SURF",
+            Self::Snowboard => "SNOW",
+            Self::Skateboard => "SK8",
+            Self::Wingsuit => "WING",
+            Self::VoyagerFps => "FPS",
+        }
+    }
+
+    /// Destination [`FernbankZone`] for this vehicle or activity.
+    #[must_use]
+    pub const fn zone(self) -> FernbankZone {
+        match self {
+            Self::ApexGt | Self::VanguardMuscle | Self::Outlander4x4 => {
+                FernbankZone::CitySampleHighway
+            }
+            Self::Surfboard => FernbankZone::CoastalBay,
+            Self::Snowboard => FernbankZone::XTrickyPeak,
+            Self::Skateboard => FernbankZone::SkatePlaza,
+            Self::Wingsuit => FernbankZone::WaterfallCliff,
+            Self::VoyagerFps => FernbankZone::VoyagerArena,
+        }
+    }
+
+    /// World `(x, z)` pin coordinates on the 2D mini-island radar, offset slightly
+    /// from zone centers so pins remain distinct and clickable.
+    #[must_use]
+    pub const fn radar_world_xz(self) -> (f32, f32) {
+        match self {
+            Self::ApexGt => (-176.0, 128.0),
+            Self::VanguardMuscle => (-142.0, 128.0),
+            Self::Outlander4x4 => (-160.0, 86.0),
+            Self::Surfboard => (16.0, 22.0),
+            Self::Snowboard => (202.0, 160.0),
+            Self::Skateboard => (-78.0, -112.0),
+            Self::Wingsuit => (124.0, -108.0),
+            Self::VoyagerFps => (158.0, -72.0),
+        }
+    }
+}
+
+/// Interactive action emitted by the Fernbank Fast-Travel Map overlay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ZoneMapAction {
+    /// Clicked one of the zone cards or numbered zone pins (`0..7`).
+    Zone(usize),
+    /// Clicked one of the Quick Warp vehicle/activity pills or radar pins.
+    QuickWarp(FernbankQuickWarp),
+}
+
 /// Interactive output returned by [`paint_fernbank_hud_with_actions`] when the
-/// player clicks a zone card or radar pin in the 6-zone fast-travel map.
+/// player clicks a zone card, quick-warp pill, or radar pin in the fast-travel map.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FernbankHudOutput {
     pub clicked_zone: Option<usize>,
+    pub clicked_quick_warp: Option<FernbankQuickWarp>,
 }
 
 /// Paints the Obsidian/Emerald glass Fernbank Live Gameplay HUD directly on the
@@ -246,8 +344,14 @@ pub fn paint_fernbank_hud_with_actions(
         paint_mode_pill(ui.painter(), rect, mode_text, &tokens);
     }
     if extras.show_zone_map {
-        output.clicked_zone =
-            paint_zone_map_overlay(ui, rect, state.zone_name, &nav_ctx, &tokens);
+        if let Some(action) =
+            paint_zone_map_overlay(ui, rect, state.zone_name, &nav_ctx, &tokens)
+        {
+            match action {
+                ZoneMapAction::Zone(idx) => output.clicked_zone = Some(idx),
+                ZoneMapAction::QuickWarp(warp) => output.clicked_quick_warp = Some(warp),
+            }
+        }
     }
     paint_bottom_key_hints(ui.painter(), rect, &tokens);
     output
@@ -773,8 +877,8 @@ fn paint_zone_map_overlay(
     active_zone_name: &str,
     nav: &FernbankHudNavContext,
     tokens: &FernbankBrandTokens,
-) -> Option<usize> {
-    let mut clicked_zone: Option<usize> = None;
+) -> Option<ZoneMapAction> {
+    let mut action: Option<ZoneMapAction> = None;
     let panel_w = (rect.width() - 48.0).clamp(520.0, 920.0);
     let panel_h = (rect.height() - 120.0).clamp(320.0, 440.0);
     let panel_rect = Rect::from_center_size(rect.center(), vec2(panel_w, panel_h));
@@ -896,7 +1000,7 @@ fn paint_zone_map_overlay(
             Sense::click(),
         );
         if resp.clicked() {
-            clicked_zone = Some(idx);
+            action = Some(ZoneMapAction::Zone(idx));
         }
 
         let active = is_active_zone(&FERNBANK_SHOWCASE_ZONES[idx], active_zone_name);
@@ -947,6 +1051,47 @@ fn paint_zone_map_overlay(
         painter.circle_filled(p_pos, 2.5, tokens.accent_amber);
     }
 
+    // Clickable vehicle & activity pins on the radar minimap.
+    for (idx, warp) in FernbankQuickWarp::ALL.iter().enumerate() {
+        let (wx, wz) = warp.radar_world_xz();
+        let pin_pos = project_world_to_radar(wx, wz, radar_rect);
+        let pin_rect = Rect::from_center_size(pin_pos, vec2(18.0, 18.0));
+        let resp = ui.interact(
+            pin_rect,
+            Id::new(("fernbank_radar_warp_pin", idx)),
+            Sense::click(),
+        );
+        if resp.clicked() {
+            action = Some(ZoneMapAction::QuickWarp(*warp));
+        }
+        let hovered = resp.hovered();
+        let accent = zone_accent_color32(warp.zone());
+        let painter = ui.painter();
+        let r = if hovered { 5.2 } else { 4.2 };
+        let diamond = vec![
+            pos2(pin_pos.x, pin_pos.y - r),
+            pos2(pin_pos.x + r, pin_pos.y),
+            pos2(pin_pos.x, pin_pos.y + r),
+            pos2(pin_pos.x - r, pin_pos.y),
+        ];
+        painter.add(egui::Shape::convex_polygon(
+            diamond,
+            if hovered { tokens.accent_amber } else { accent },
+            Stroke::new(1.0, tokens.bg_obsidian),
+        ));
+        painter.text(
+            pos2(pin_pos.x, pin_pos.y - 8.5),
+            Align2::CENTER_CENTER,
+            warp.radar_tag(),
+            FontId::monospace(7.5),
+            if hovered {
+                tokens.accent_amber
+            } else {
+                tokens.text_primary
+            },
+        );
+    }
+
     // Right panel: 2x3 clickable zone cards.
     let cards_left = radar_rect.right() + 14.0;
     let cards_w = (panel_rect.right() - pad_x - cards_left).max(260.0);
@@ -969,7 +1114,7 @@ fn paint_zone_map_overlay(
             Sense::click(),
         );
         if resp.clicked() {
-            clicked_zone = Some(idx);
+            action = Some(ZoneMapAction::Zone(idx));
         }
 
         let active = is_active_zone(zone, active_zone_name);
@@ -1054,7 +1199,96 @@ fn paint_zone_map_overlay(
         }
     }
 
-    clicked_zone
+    // Compact "QUICK WARP · VEHICLES & ACTIVITIES" bar below the 2x3 zone panel.
+    let warp_bar_h = 50.0;
+    let warp_bar_top = panel_rect.bottom() + 6.0;
+    let warp_bar_rect = Rect::from_min_size(pos2(panel_rect.left(), warp_bar_top), vec2(panel_w, warp_bar_h));
+    {
+        let painter = ui.painter();
+        painter.rect_filled(
+            warp_bar_rect.translate(vec2(0.0, 4.0)),
+            12.0,
+            Color32::from_black_alpha(110),
+        );
+        painter.rect_filled(warp_bar_rect, 12.0, with_alpha(tokens.bg_obsidian, 242));
+        painter.rect_stroke(
+            warp_bar_rect,
+            12.0,
+            Stroke::new(1.1, with_alpha(tokens.accent_fern, 165)),
+            StrokeKind::Inside,
+        );
+        painter.text(
+            pos2(warp_bar_rect.left() + 14.0, warp_bar_rect.top() + 11.0),
+            Align2::LEFT_CENTER,
+            "QUICK WARP · VEHICLES & ACTIVITIES",
+            FontId::monospace(9.5),
+            tokens.accent_fern,
+        );
+    }
+
+    let pill_pad_x = 12.0;
+    let pill_gap = 6.0;
+    let count = FernbankQuickWarp::ALL.len();
+    let pill_w = ((warp_bar_rect.width() - pill_pad_x * 2.0 - pill_gap * (count as f32 - 1.0))
+        / count as f32)
+        .max(40.0);
+    let pill_h = 22.0;
+    let pill_y = warp_bar_rect.top() + 22.0;
+    for (idx, warp) in FernbankQuickWarp::ALL.iter().enumerate() {
+        let px = warp_bar_rect.left() + pill_pad_x + idx as f32 * (pill_w + pill_gap);
+        let pill_rect = Rect::from_min_size(pos2(px, pill_y), vec2(pill_w, pill_h));
+        let resp = ui.interact(
+            pill_rect,
+            Id::new(("fernbank_quick_warp_pill", idx)),
+            Sense::click(),
+        );
+        if resp.clicked() {
+            action = Some(ZoneMapAction::QuickWarp(*warp));
+        }
+        let hovered = resp.hovered();
+        let accent = zone_accent_color32(warp.zone());
+        let painter = ui.painter();
+        painter.rect_filled(
+            pill_rect,
+            7.0,
+            if hovered {
+                with_alpha(tokens.surface_glass, 248)
+            } else {
+                with_alpha(tokens.surface_glass, 200)
+            },
+        );
+        painter.rect_stroke(
+            pill_rect,
+            7.0,
+            Stroke::new(
+                if hovered { 1.4 } else { 1.0 },
+                if hovered {
+                    tokens.accent_amber
+                } else {
+                    with_alpha(accent, 185)
+                },
+            ),
+            StrokeKind::Inside,
+        );
+        let label = if pill_w < 74.0 {
+            warp.radar_tag()
+        } else {
+            warp.label()
+        };
+        painter.text(
+            pill_rect.center(),
+            Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(if pill_w < 90.0 { 9.5 } else { 10.5 }),
+            if hovered {
+                tokens.accent_amber
+            } else {
+                tokens.text_primary
+            },
+        );
+    }
+
+    action
 }
 
 fn paint_voyager_optic_reticle(
@@ -1445,9 +1679,14 @@ mod tests {
         let mut strings: Vec<&'static str> = vec![
             "FERNBANK 6-ZONE SHOWCASE NAVIGATOR",
             "CLICK ZONE OR F5-F10 TO FAST TRAVEL",
+            "QUICK WARP · VEHICLES & ACTIVITIES",
             "4X BDC",
             "8X MIL-DOT",
         ];
+        for warp in FernbankQuickWarp::ALL {
+            strings.push(warp.label());
+            strings.push(warp.radar_tag());
+        }
         for zone in &FERNBANK_SHOWCASE_ZONES {
             strings.push(zone.key_hint);
             strings.push(zone.short_label);
@@ -1545,6 +1784,50 @@ mod tests {
             clicked,
             Some(3),
             "clicking CitySample Highway card must return zone index 3"
+        );
+
+        // Also verify clicking a Quick Warp pill (Apex GT, idx 0) below the 2x3 panel.
+        let warp_bar_top = panel_rect.bottom() + 6.0;
+        let pill_w = (panel_w - 24.0 - 6.0 * 7.0) / 8.0;
+        let warp_click_pos = pos2(
+            panel_rect.left() + 12.0 + pill_w * 0.5,
+            warp_bar_top + 22.0 + 11.0,
+        );
+        let mut clicked_warp = None;
+        for step in 0..3 {
+            let mut raw = egui::RawInput {
+                screen_rect: Some(viewport),
+                ..Default::default()
+            };
+            if step == 1 {
+                raw.events.push(egui::Event::PointerMoved(warp_click_pos));
+                raw.events.push(egui::Event::PointerButton {
+                    pos: warp_click_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            } else if step == 2 {
+                raw.events.push(egui::Event::PointerMoved(warp_click_pos));
+                raw.events.push(egui::Event::PointerButton {
+                    pos: warp_click_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let mut out = ctx.run_ui(raw, |ui| {
+                let out = paint_fernbank_hud_with_actions(ui, &state, &extras, Some(&nav));
+                if out.clicked_quick_warp.is_some() {
+                    clicked_warp = out.clicked_quick_warp;
+                }
+            });
+            out.textures_delta.clear();
+        }
+        assert_eq!(
+            clicked_warp,
+            Some(FernbankQuickWarp::ApexGt),
+            "clicking Apex GT quick-warp pill must return FernbankQuickWarp::ApexGt"
         );
     }
 }

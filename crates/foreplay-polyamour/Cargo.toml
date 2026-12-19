@@ -8,10 +8,15 @@ description = "Built-in Blender/Polyamour-class 3D modeling, HalfEdgeMesh, modif
 
 [dependencies]
 foreplay-ir = { path = "../foreplay-ir" }
+foreplay-core = { path = "../foreplay-core" }
 bevy_math = { workspace = true }
+bytemuck = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+
+[dev-dependencies]
+wgpu = { workspace = true }
 
 [lints]
 workspace = true

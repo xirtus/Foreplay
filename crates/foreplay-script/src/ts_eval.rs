@@ -6,6 +6,9 @@
 //!
 //! Mirrors Godot / QuickJS component evaluation patterns in pure safe Rust.
 
+use crate::godot_ts_api::{
+    GodotTsHost, TsRpcConfig, parse_handle_value, parse_rpc_decorator_args,
+};
 use foreplay_ir::{IrNode, IrValue};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -145,6 +148,7 @@ pub struct JsFunction {
     pub name: String,
     pub params: Vec<String>,
     pub body: Vec<Stmt>,
+    pub rpc_config: Option<TsRpcConfig>,
 }
 
 /// Zero-compile TypeScript / JavaScript component runner.
@@ -155,6 +159,7 @@ pub struct QuickJsComponentRunner {
     pub step_budget: usize,
     pub instance_state: BTreeMap<String, IrValue>,
     pub functions: BTreeMap<String, JsFunction>,
+    pub host: GodotTsHost,
 }
 
 impl QuickJsComponentRunner {
@@ -165,6 +170,12 @@ impl QuickJsComponentRunner {
     ) -> Result<Self, JsEvalError> {
         let module_name = module_name.into();
         let (functions, initial_state) = parse_ts_source(source)?;
+        let mut host = GodotTsHost::new();
+        for func in functions.values() {
+            if let Some(cfg) = func.rpc_config {
+                host.multiplayer.register_rpc(func.name.clone(), cfg);
+            }
+        }
 
         Ok(Self {
             module_name,
@@ -172,6 +183,7 @@ impl QuickJsComponentRunner {
             step_budget: DEFAULT_STEP_BUDGET,
             instance_state: initial_state,
             functions,
+            host,
         })
     }
 
@@ -179,6 +191,40 @@ impl QuickJsComponentRunner {
     pub fn with_step_budget(mut self, budget: usize) -> Self {
         self.step_budget = budget;
         self
+    }
+
+    /// Replaces the attached [`GodotTsHost`], preserving any `@rpc` decorators declared in this script.
+    pub fn with_host(mut self, mut host: GodotTsHost) -> Self {
+        for func in self.functions.values() {
+            if let Some(cfg) = func.rpc_config {
+                host.multiplayer
+                    .rpc_configs
+                    .entry(func.name.clone())
+                    .or_insert(cfg);
+            }
+        }
+        self.host = host;
+        self
+    }
+
+    /// Returns a read-only reference to the attached [`GodotTsHost`].
+    #[must_use]
+    pub fn host(&self) -> &GodotTsHost {
+        &self.host
+    }
+
+    /// Returns a mutable reference to the attached [`GodotTsHost`].
+    pub fn host_mut(&mut self) -> &mut GodotTsHost {
+        &mut self.host
+    }
+
+    /// Returns all `@rpc` configurations declared via decorators in this script.
+    #[must_use]
+    pub fn rpc_configs(&self) -> BTreeMap<String, TsRpcConfig> {
+        self.functions
+            .values()
+            .filter_map(|f| f.rpc_config.map(|cfg| (f.name.clone(), cfg)))
+            .collect()
     }
 
     /// Dispatches `onReady(node)` lifecycle hook if defined.
@@ -239,13 +285,98 @@ impl QuickJsComponentRunner {
         self.call_method(method, node, &args)
     }
 
-    /// Dispatches an arbitrary method on the component.
+    /// Dispatches `onReady(node)` against an external shared [`GodotTsHost`].
+    pub fn call_on_ready_with_host(
+        &mut self,
+        node: &mut IrNode,
+        host: &mut GodotTsHost,
+    ) -> Result<JsExecutionResult, JsEvalError> {
+        let method = if self.functions.contains_key("onReady") {
+            "onReady"
+        } else if self.functions.contains_key("ready") {
+            "ready"
+        } else {
+            return Ok(JsExecutionResult::default());
+        };
+        self.call_method_with_host(method, node, &[], host)
+    }
+
+    /// Dispatches `onUpdate(node, dt, feel)` against an external shared [`GodotTsHost`].
+    pub fn call_on_update_with_host(
+        &mut self,
+        node: &mut IrNode,
+        dt: f64,
+        feel: &BTreeMap<String, f64>,
+        host: &mut GodotTsHost,
+    ) -> Result<JsExecutionResult, JsEvalError> {
+        let method = if self.functions.contains_key("onUpdate") {
+            "onUpdate"
+        } else if self.functions.contains_key("update") {
+            "update"
+        } else if self.functions.contains_key("process") {
+            "process"
+        } else {
+            return Ok(JsExecutionResult::default());
+        };
+        let feel_map = feel
+            .iter()
+            .map(|(k, &v)| (k.clone(), IrValue::F64(v)))
+            .collect();
+        let args = vec![IrValue::F64(dt), IrValue::Map(feel_map)];
+        self.call_method_with_host(method, node, &args, host)
+    }
+
+    /// Dispatches `onPhysicsUpdate(node, dt)` against an external shared [`GodotTsHost`].
+    pub fn call_on_physics_update_with_host(
+        &mut self,
+        node: &mut IrNode,
+        dt: f64,
+        host: &mut GodotTsHost,
+    ) -> Result<JsExecutionResult, JsEvalError> {
+        let method = if self.functions.contains_key("onPhysicsUpdate") {
+            "onPhysicsUpdate"
+        } else if self.functions.contains_key("physicsProcess") {
+            "physicsProcess"
+        } else if self.functions.contains_key("physics_process") {
+            "physics_process"
+        } else {
+            return Ok(JsExecutionResult::default());
+        };
+        let args = vec![IrValue::F64(dt)];
+        self.call_method_with_host(method, node, &args, host)
+    }
+
+    /// Dispatches an arbitrary method on the component using the runner's attached [`GodotTsHost`].
     pub fn call_method(
         &mut self,
         method: &str,
         node: &mut IrNode,
         args: &[IrValue],
     ) -> Result<JsExecutionResult, JsEvalError> {
+        let mut host = std::mem::take(&mut self.host);
+        let result = self.call_method_with_host(method, node, args, &mut host);
+        self.host = host;
+        result
+    }
+
+    /// Dispatches an arbitrary method on the component against an explicit [`GodotTsHost`].
+    pub fn call_method_with_host(
+        &mut self,
+        method: &str,
+        node: &mut IrNode,
+        args: &[IrValue],
+        host: &mut GodotTsHost,
+    ) -> Result<JsExecutionResult, JsEvalError> {
+        // Ensure all script `@rpc` decorators are registered on the supplied host.
+        for func in self.functions.values() {
+            if let Some(cfg) = func.rpc_config {
+                host.multiplayer
+                    .rpc_configs
+                    .entry(func.name.clone())
+                    .or_insert(cfg);
+            }
+        }
+
         let func = self
             .functions
             .get(method)
@@ -260,7 +391,10 @@ impl QuickJsComponentRunner {
             locals: BTreeMap::new(),
             instance_state: self.instance_state.clone(),
             node_properties: node.properties.clone(),
+            node_name: node.name.clone(),
             logs: Vec::new(),
+            functions: &self.functions,
+            host,
         };
 
         // Ensure "position" exists in node properties if accessed
@@ -269,24 +403,9 @@ impl QuickJsComponentRunner {
                 .insert("position".into(), IrValue::Vec3([0.0, 0.0, 0.0]));
         }
 
-        // Bind parameters: if the method takes 'node' as first param, bind it
-        let mut arg_idx = 0;
-        for (i, param) in func.params.iter().enumerate() {
-            if i == 0 && (param == "node" || param == "_node") {
-                // First param represents the node itself
-                exec.locals.insert(
-                    param.clone(),
-                    IrValue::String(node.name.clone()),
-                );
-            } else if arg_idx < args.len() {
-                exec.locals.insert(param.clone(), args[arg_idx].clone());
-                arg_idx += 1;
-            } else {
-                exec.locals.insert(param.clone(), IrValue::Nil);
-            }
-        }
-
+        exec.bind_function_params(&func, args);
         let ret = exec.run_block(&func.body)?;
+        exec.drain_pending_callbacks()?;
 
         // Synchronize back instance state & node properties
         self.instance_state = exec.instance_state;
@@ -303,28 +422,83 @@ impl QuickJsComponentRunner {
     pub fn eval_expression(&self, expr_str: &str, node: &IrNode) -> Result<IrValue, JsEvalError> {
         let cleaned = strip_ts_types(expr_str.trim().trim_end_matches(';'));
         let expr = parse_expression(&cleaned)?;
+        let mut temp_host = self.host.clone();
         let mut exec = ExecutionContext {
             budget: self.step_budget,
             steps_taken: 0,
             locals: BTreeMap::new(),
             instance_state: self.instance_state.clone(),
             node_properties: node.properties.clone(),
+            node_name: node.name.clone(),
             logs: Vec::new(),
+            functions: &self.functions,
+            host: &mut temp_host,
         };
         exec.eval_expr(&expr)
     }
 }
 
-struct ExecutionContext {
+struct ExecutionContext<'a> {
     budget: usize,
     steps_taken: usize,
     locals: BTreeMap<String, IrValue>,
     instance_state: BTreeMap<String, IrValue>,
     node_properties: BTreeMap<String, IrValue>,
+    node_name: String,
     logs: Vec<String>,
+    functions: &'a BTreeMap<String, JsFunction>,
+    host: &'a mut GodotTsHost,
 }
 
-impl ExecutionContext {
+impl ExecutionContext<'_> {
+    fn bind_function_params(&mut self, func: &JsFunction, args: &[IrValue]) {
+        let mut arg_idx = 0;
+        for (i, param) in func.params.iter().enumerate() {
+            if i == 0 && (param == "node" || param == "_node") {
+                self.locals
+                    .insert(param.clone(), IrValue::String(self.node_name.clone()));
+            } else if arg_idx < args.len() {
+                self.locals.insert(param.clone(), args[arg_idx].clone());
+                arg_idx += 1;
+            } else {
+                self.locals.insert(param.clone(), IrValue::Nil);
+            }
+        }
+    }
+
+    fn invoke_script_function(
+        &mut self,
+        name: &str,
+        args: &[IrValue],
+    ) -> Result<IrValue, JsEvalError> {
+        self.tick()?;
+        let func = self
+            .functions
+            .get(name)
+            .cloned()
+            .ok_or_else(|| JsEvalError::MethodNotFound {
+                name: name.to_owned(),
+            })?;
+        let saved_locals = std::mem::take(&mut self.locals);
+        self.bind_function_params(&func, args);
+        let result = self.run_block(&func.body);
+        self.locals = saved_locals;
+        let ret = result?.unwrap_or(IrValue::Nil);
+        self.drain_pending_callbacks()?;
+        Ok(ret)
+    }
+
+    fn drain_pending_callbacks(&mut self) -> Result<(), JsEvalError> {
+        while !self.host.pending_local_callbacks.is_empty() {
+            let queued = std::mem::take(&mut self.host.pending_local_callbacks);
+            for (cb_name, cb_args) in queued {
+                if self.functions.contains_key(&cb_name) {
+                    let _ = self.invoke_script_function(&cb_name, &cb_args)?;
+                }
+            }
+        }
+        Ok(())
+    }
     fn tick(&mut self) -> Result<(), JsEvalError> {
         self.steps_taken += 1;
         if self.steps_taken > self.budget {
@@ -500,9 +674,27 @@ impl ExecutionContext {
                         }
                     }
                     _ => {
-                        return Err(JsEvalError::TypeError {
-                            message: format!("cannot assign property on {base:?}"),
-                        });
+                        // Support assigning properties on live engine object handles
+                        // (e.g. `noise.seed = 42`, `body.velocity = Vector3(...)`, `this.agent.target_position = ...`)
+                        let base_val = self.eval_expr(base)?;
+                        if let Some((kind, id)) = parse_handle_value(&base_val) {
+                            let new_val = if matches!(op, AssignOp::Assign) {
+                                rhs
+                            } else {
+                                let cur = self
+                                    .host
+                                    .get_handle_property(kind, id, prop)
+                                    .map_err(|message| JsEvalError::TypeError { message })?;
+                                self.compute_assign_op(&cur, op, rhs)?
+                            };
+                            self.host
+                                .set_handle_property(kind, id, prop, new_val)
+                                .map_err(|message| JsEvalError::TypeError { message })?;
+                        } else {
+                            return Err(JsEvalError::TypeError {
+                                message: format!("cannot assign property on {base:?}"),
+                            });
+                        }
                     }
                 }
             }
@@ -583,8 +775,19 @@ impl ExecutionContext {
                 if name == "false" {
                     return Ok(IrValue::Bool(false));
                 }
-                if name == "Math" {
-                    return Ok(IrValue::String("Math".into()));
+                if matches!(
+                    name.as_str(),
+                    "Math"
+                        | "console"
+                        | "ResourceLoader"
+                        | "AudioServer"
+                        | "PhysicsDirectSpaceState3D"
+                        | "PhysicsServer3D"
+                        | "Multiplayer"
+                        | "multiplayer"
+                        | "Tween"
+                ) {
+                    return Ok(IrValue::String(name.clone()));
                 }
                 if let Some(val) = self.locals.get(name) {
                     return Ok(val.clone());
@@ -637,6 +840,11 @@ impl ExecutionContext {
                 }
 
                 let base_val = self.eval_expr(base)?;
+                if let Some((kind, id)) = parse_handle_value(&base_val)
+                    && let Ok(val) = self.host.get_handle_property(kind, id, prop)
+                {
+                    return Ok(val);
+                }
                 get_prop_val(&base_val, prop)
             }
             Expr::IndexAccess { base, index } => {
@@ -682,9 +890,47 @@ impl ExecutionContext {
                     if id == "Math" {
                         return eval_math_func(method, &evaluated_args);
                     }
+                    if id == "this" {
+                        if self.functions.contains_key(method) {
+                            return self.invoke_script_function(method, &evaluated_args);
+                        }
+                        if let Some(res) = self.host.call_node_method(
+                            method,
+                            &evaluated_args,
+                            &mut self.node_properties,
+                        ) {
+                            let val = res.map_err(|message| JsEvalError::TypeError { message })?;
+                            self.drain_pending_callbacks()?;
+                            return Ok(val);
+                        }
+                    }
+                    if let Some(res) = self.host.call_singleton_method(
+                        id,
+                        method,
+                        &evaluated_args,
+                        &mut self.node_properties,
+                    ) {
+                        let val = res.map_err(|message| JsEvalError::TypeError { message })?;
+                        self.drain_pending_callbacks()?;
+                        return Ok(val);
+                    }
                 }
 
                 let base_val = self.eval_expr(base)?;
+                if let Some((kind, id)) = parse_handle_value(&base_val) {
+                    let val = self
+                        .host
+                        .call_handle_method(
+                            kind,
+                            id,
+                            method,
+                            &evaluated_args,
+                            &mut self.node_properties,
+                        )
+                        .map_err(|message| JsEvalError::TypeError { message })?;
+                    self.drain_pending_callbacks()?;
+                    return Ok(val);
+                }
                 match method.as_str() {
                     "toString" => Ok(IrValue::String(ir_val_to_display_string(&base_val))),
                     "toFixed" => {
@@ -768,9 +1014,22 @@ impl ExecutionContext {
                 self.logs.push(log_str);
                 Ok(IrValue::Nil)
             }
-            _ => Err(JsEvalError::MethodNotFound {
-                name: callee.to_string(),
-            }),
+            _ => {
+                if let Some(res) =
+                    self.host
+                        .call_global(callee, args, &mut self.node_properties)
+                {
+                    let val = res.map_err(|message| JsEvalError::TypeError { message })?;
+                    self.drain_pending_callbacks()?;
+                    return Ok(val);
+                }
+                if self.functions.contains_key(callee) {
+                    return self.invoke_script_function(callee, args);
+                }
+                Err(JsEvalError::MethodNotFound {
+                    name: callee.to_string(),
+                })
+            }
         }
     }
 }
@@ -836,6 +1095,18 @@ fn get_prop_val(val: &IrValue, prop: &str) -> Result<IrValue, JsEvalError> {
             "z" => Ok(IrValue::F64(v[2] as f64)),
             _ => Err(JsEvalError::TypeError {
                 message: format!("Vector3 has no property '{prop}'"),
+            }),
+        },
+        IrValue::Array(arr) => match prop {
+            "length" => Ok(IrValue::I64(arr.len() as i64)),
+            _ => Err(JsEvalError::TypeError {
+                message: format!("Array has no property '{prop}'"),
+            }),
+        },
+        IrValue::String(s) => match prop {
+            "length" => Ok(IrValue::I64(s.chars().count() as i64)),
+            _ => Err(JsEvalError::TypeError {
+                message: format!("String has no property '{prop}'"),
             }),
         },
         IrValue::Map(map) => Ok(map.get(prop).cloned().unwrap_or(IrValue::Nil)),
@@ -1084,6 +1355,7 @@ fn strip_ts_types(line: &str) -> String {
     let chars: Vec<char> = line.chars().collect();
     let mut i = 0;
     let mut in_str = None;
+    let mut brace_depth = 0i32;
 
     while i < chars.len() {
         let c = chars[i];
@@ -1103,8 +1375,21 @@ fn strip_ts_types(line: &str) -> String {
             continue;
         }
 
-        // Check for `: type`
-        if c == ':' {
+        if c == '{' {
+            brace_depth += 1;
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        if c == '}' {
+            brace_depth = (brace_depth - 1).max(0);
+            out.push(c);
+            i += 1;
+            continue;
+        }
+
+        // Check for `: type` (never strip inside object literals `{ k: val }` or before function calls `Type(...)`)
+        if c == ':' && brace_depth == 0 {
             // Peek forward to see if this is a type annotation (e.g. `: number`, `: string`, `: any`, `: IrNode`)
             let mut j = i + 1;
             while j < chars.len() && chars[j].is_whitespace() {
@@ -1122,19 +1407,36 @@ fn strip_ts_types(line: &str) -> String {
                 j += 1;
             }
             let type_token: String = chars[type_start..j].iter().collect();
-            // If recognized TS primitive or common type followed by '=', ',', ')', ';', '{'
-            let is_type = matches!(
-                type_token.as_str(),
-                "number"
-                    | "string"
-                    | "boolean"
-                    | "any"
-                    | "void"
-                    | "IrNode"
-                    | "Record"
-                    | "number[]"
-                    | "string[]"
-            ) || type_token.ends_with("[]");
+            let mut after_j = j;
+            while after_j < chars.len() && chars[after_j].is_whitespace() {
+                after_j += 1;
+            }
+            let next_char = chars.get(after_j).copied();
+            let followed_by_call_or_member = matches!(next_char, Some('(' | '.'));
+            // If recognized TS primitive or common type followed by '=', ',', ')', ';', '{', or EOF
+            let is_type = !followed_by_call_or_member
+                && (matches!(
+                    type_token.as_str(),
+                    "number"
+                        | "string"
+                        | "boolean"
+                        | "any"
+                        | "void"
+                        | "IrNode"
+                        | "Record"
+                        | "number[]"
+                        | "string[]"
+                        | "Vector2"
+                        | "Vector3"
+                        | "Tween"
+                        | "Curve3D"
+                        | "FastNoiseLite"
+                        | "CharacterBody3D"
+                        | "PhysicsDirectSpaceState3D"
+                        | "NavigationAgent3D"
+                        | "MultiplayerSynchronizer"
+                        | "RayHit3D"
+                ) || type_token.ends_with("[]"));
 
             if is_type {
                 i = j;
@@ -1177,12 +1479,8 @@ fn parse_ts_source(source: &str) -> Result<ParsedModule, JsEvalError> {
         if trimmed.starts_with("//") {
             continue;
         }
-        // Remove trailing // comment if not inside string
-        let clean = if let Some(idx) = trimmed.find("//") {
-            &trimmed[..idx]
-        } else {
-            trimmed
-        };
+        // Remove trailing // comment outside string literals (preserving `"res://..."` and `'uid://...'`).
+        let clean = strip_line_comment(trimmed).trim();
         if !clean.is_empty() {
             clean_lines.push(clean);
         }
@@ -1193,6 +1491,7 @@ fn parse_ts_source(source: &str) -> Result<ParsedModule, JsEvalError> {
     // Scan for class body or top-level functions and variables
     let mut cursor = 0;
     let chars: Vec<char> = code.chars().collect();
+    let mut pending_rpc: Option<TsRpcConfig> = None;
 
     while cursor < chars.len() {
         while cursor < chars.len() && chars[cursor].is_whitespace() {
@@ -1202,12 +1501,21 @@ fn parse_ts_source(source: &str) -> Result<ParsedModule, JsEvalError> {
             break;
         }
 
-        // Check for export class Foo { ... } or class Foo { ... }
+        // Check for `@rpc` or `@rpc(...)` decorator
         let remaining: String = chars[cursor..].iter().collect();
+        if remaining.starts_with("@rpc") {
+            let (cfg, next_cursor) = parse_rpc_decorator_at(&chars, cursor);
+            pending_rpc = Some(cfg);
+            cursor = next_cursor;
+            continue;
+        }
+
+        // Check for export class Foo { ... } or class Foo { ... }
         if remaining.starts_with("export default class")
             || remaining.starts_with("export class")
             || remaining.starts_with("class")
         {
+            pending_rpc = None;
             // Find opening '{'
             if let Some(brace_pos) = remaining.find('{') {
                 let class_body_start = cursor + brace_pos + 1;
@@ -1237,7 +1545,7 @@ fn parse_ts_source(source: &str) -> Result<ParsedModule, JsEvalError> {
             || remaining.starts_with("export const ")
         {
             // parse function
-            let (func, next_cursor) = parse_single_function(&chars, cursor)?;
+            let (func, next_cursor) = parse_single_function(&chars, cursor, pending_rpc.take())?;
             if let Some(f) = func {
                 functions.insert(f.name.clone(), f);
             }
@@ -1273,6 +1581,7 @@ fn parse_class_body(
 ) -> Result<(), JsEvalError> {
     let chars: Vec<char> = body.chars().collect();
     let mut cursor = 0;
+    let mut pending_rpc: Option<TsRpcConfig> = None;
 
     while cursor < chars.len() {
         while cursor < chars.len() && chars[cursor].is_whitespace() {
@@ -1284,6 +1593,14 @@ fn parse_class_body(
 
         let remaining: String = chars[cursor..].iter().collect();
 
+        // Parse `@rpc` or `@rpc(...)` method decorator
+        if remaining.starts_with("@rpc") {
+            let (cfg, next_cursor) = parse_rpc_decorator_at(&chars, cursor);
+            pending_rpc = Some(cfg);
+            cursor = next_cursor;
+            continue;
+        }
+
         // Check for class property declaration first if semicolon precedes opening parenthesis
         let semi_pos = remaining.find(';');
         let paren_pos = remaining.find('(');
@@ -1291,6 +1608,7 @@ fn parse_class_body(
         if let Some(semi) = semi_pos
             && paren_pos.is_none_or(|p| semi < p)
         {
+            pending_rpc = None;
             let decl_str = &remaining[..semi];
             let cleaned = strip_ts_types(decl_str);
             if let Some((k, v)) = parse_var_declaration(&cleaned)? {
@@ -1338,6 +1656,7 @@ fn parse_class_body(
                                 name: method_name.to_string(),
                                 params,
                                 body: body_stmts,
+                                rpc_config: pending_rpc.take(),
                             },
                         );
                         cursor = body_end;
@@ -1356,6 +1675,7 @@ fn parse_class_body(
 fn parse_single_function(
     chars: &[char],
     start: usize,
+    rpc_config: Option<TsRpcConfig>,
 ) -> Result<(Option<JsFunction>, usize), JsEvalError> {
     let remaining: String = chars[start..].iter().collect();
     let fn_keyword = if remaining.starts_with("export function ") {
@@ -1408,9 +1728,70 @@ fn parse_single_function(
     let body = parse_statements(&body_str)?;
 
     Ok((
-        Some(JsFunction { name, params, body }),
+        Some(JsFunction {
+            name,
+            params,
+            body,
+            rpc_config,
+        }),
         body_end,
     ))
+}
+
+fn strip_line_comment(line: &str) -> &str {
+    let mut in_str: Option<char> = None;
+    let mut prev_backslash = false;
+    let bytes = line.as_bytes();
+    for (idx, ch) in line.char_indices() {
+        if let Some(quote) = in_str {
+            if ch == quote && !prev_backslash {
+                in_str = None;
+            }
+            prev_backslash = ch == '\\' && !prev_backslash;
+            continue;
+        }
+        if ch == '\'' || ch == '"' || ch == '`' {
+            in_str = Some(ch);
+            prev_backslash = false;
+            continue;
+        }
+        if ch == '/' && idx + 1 < bytes.len() && bytes[idx + 1] == b'/' {
+            return &line[..idx];
+        }
+    }
+    line
+}
+
+fn parse_rpc_decorator_at(chars: &[char], start: usize) -> (TsRpcConfig, usize) {
+    let mut idx = start + 4; // skip "@rpc"
+    while idx < chars.len() && chars[idx].is_whitespace() {
+        idx += 1;
+    }
+    if idx < chars.len() && chars[idx] == '(' {
+        let open = idx + 1;
+        let mut depth = 1usize;
+        let mut pos = open;
+        let mut in_str: Option<char> = None;
+        while pos < chars.len() && depth > 0 {
+            let c = chars[pos];
+            if let Some(q) = in_str {
+                if c == q && (pos == 0 || chars[pos - 1] != '\\') {
+                    in_str = None;
+                }
+            } else if c == '\'' || c == '"' || c == '`' {
+                in_str = Some(c);
+            } else if c == '(' {
+                depth += 1;
+            } else if c == ')' {
+                depth -= 1;
+            }
+            pos += 1;
+        }
+        let inner: String = chars[open..pos.saturating_sub(1)].iter().collect();
+        (parse_rpc_decorator_args(&inner), pos)
+    } else {
+        (TsRpcConfig::default(), idx)
+    }
 }
 
 fn parse_param_list(params_str: &str) -> Vec<String> {
@@ -1435,13 +1816,18 @@ fn parse_var_declaration(decl: &str) -> Result<Option<(String, IrValue)>, JsEval
     if let Some((left, right)) = trimmed.split_once('=') {
         let name = left.trim();
         let val_expr = parse_expression(right.trim())?;
+        let empty_fns = BTreeMap::new();
+        let mut temp_host = GodotTsHost::new();
         let mut exec = ExecutionContext {
             budget: 100,
             steps_taken: 0,
             locals: BTreeMap::new(),
             instance_state: BTreeMap::new(),
             node_properties: BTreeMap::new(),
+            node_name: String::new(),
             logs: Vec::new(),
+            functions: &empty_fns,
+            host: &mut temp_host,
         };
         let evaluated = exec.eval_expr(&val_expr).unwrap_or(IrValue::Nil);
         if is_valid_ident(name) {
@@ -1761,41 +2147,45 @@ fn parse_single_stmt(s: &str) -> Result<Stmt, JsEvalError> {
 }
 
 fn find_assign_op(s: &str, op: &str) -> Option<usize> {
-    let chars: Vec<char> = s.chars().collect();
-    let mut i = 0;
-    let mut in_str = None;
+    let mut in_str: Option<char> = None;
+    let mut prev_backslash = false;
+    let mut level = 0i32;
+    let bytes = s.as_bytes();
 
-    while i < chars.len() {
-        let c = chars[i];
-        if in_str.is_some() {
-            if Some(c) == in_str && (i == 0 || chars[i - 1] != '\\') {
+    for (byte_idx, c) in s.char_indices() {
+        if let Some(q) = in_str {
+            if c == q && !prev_backslash {
                 in_str = None;
             }
-            i += 1;
+            prev_backslash = c == '\\' && !prev_backslash;
             continue;
         }
         if c == '\'' || c == '"' || c == '`' {
             in_str = Some(c);
-            i += 1;
+            prev_backslash = false;
             continue;
         }
-
-        let rem: String = chars[i..].iter().collect();
-        if rem.starts_with(op) {
-            // Guard against ==, ===, <=, >=, !=
+        if c == '(' || c == '[' || c == '{' {
+            level += 1;
+            continue;
+        }
+        if c == ')' || c == ']' || c == '}' {
+            level -= 1;
+            continue;
+        }
+        if level == 0 && s[byte_idx..].starts_with(op) {
             if op == "=" {
-                if i > 0 && (chars[i - 1] == '=' || chars[i - 1] == '!' || chars[i - 1] == '<' || chars[i - 1] == '>') {
-                    i += 1;
+                let prev_b = byte_idx.checked_sub(1).map(|i| bytes[i]);
+                let next_b = bytes.get(byte_idx + 1).copied();
+                if matches!(prev_b, Some(b'=' | b'!' | b'<' | b'>')) {
                     continue;
                 }
-                if i + 1 < chars.len() && (chars[i + 1] == '=' || chars[i + 1] == '>') {
-                    i += 1;
+                if matches!(next_b, Some(b'=' | b'>')) {
                     continue;
                 }
             }
-            return Some(i);
+            return Some(byte_idx);
         }
-        i += 1;
     }
     None
 }
@@ -1842,8 +2232,10 @@ fn parse_expression(s: &str) -> Result<Expr, JsEvalError> {
         });
     }
 
-    // Comparisons: ==, !=, <=, >=, <, >
+    // Comparisons: ===, !==, ==, !=, <=, >=, <, >
     for (op_str, op) in [
+        ("===", BinOp::Eq),
+        ("!==", BinOp::Ne),
         ("==", BinOp::Eq),
         ("!=", BinOp::Ne),
         ("<=", BinOp::Le),
@@ -1978,6 +2370,49 @@ fn parse_expression(s: &str) -> Result<Expr, JsEvalError> {
         }
     }
 
+    // Object literal: { key: value, ... }
+    if trimmed.starts_with('{') && trimmed.ends_with('}') && has_balanced_braces(&trimmed[1..trimmed.len() - 1]) {
+        let inner = &trimmed[1..trimmed.len() - 1];
+        if inner.trim().is_empty() {
+            return Ok(Expr::Object(Vec::new()));
+        }
+        let items = split_by_comma(inner)?;
+        let mut entries = Vec::with_capacity(items.len());
+        for item in items {
+            let trimmed_item = item.trim();
+            if trimmed_item.is_empty() {
+                continue;
+            }
+            if let Some(colon) = find_top_level_colon(trimmed_item) {
+                let raw_key = trimmed_item[..colon].trim();
+                let key = raw_key
+                    .trim_matches(|c| c == '"' || c == '\'' || c == '`')
+                    .to_owned();
+                let val_str = trimmed_item[colon + 1..].trim();
+                entries.push((key, parse_expression(val_str)?));
+            } else if is_valid_ident(trimmed_item) {
+                // JS shorthand `{ x }` -> `{ x: x }`
+                entries.push((
+                    trimmed_item.to_owned(),
+                    Expr::Identifier(trimmed_item.to_owned()),
+                ));
+            } else {
+                return Err(JsEvalError::ParseError {
+                    message: format!("invalid object literal entry: `{trimmed_item}`"),
+                });
+            }
+        }
+        return Ok(Expr::Object(entries));
+    }
+
+    // `new ClassName(...)` constructor syntax
+    if let Some(rest) = trimmed.strip_prefix("new ") {
+        let after_new = rest.trim();
+        if !after_new.is_empty() {
+            return parse_expression(after_new);
+        }
+    }
+
     // Array literal: [ ... ]
     if trimmed.starts_with('[') && trimmed.ends_with(']') {
         let inner = &trimmed[1..trimmed.len() - 1];
@@ -2025,16 +2460,27 @@ fn parse_expression(s: &str) -> Result<Expr, JsEvalError> {
 
     // Postfix operations: index access a[b] or method call a.foo(b) or prop access a.b
     if trimmed.ends_with(']') {
-        // Find matching opening bracket
-        let mut depth = 0;
+        // Find matching opening bracket using UTF-8-safe byte indices
+        let mut depth = 0i32;
         let mut bracket_pos = None;
-        for (i, c) in chars.iter().enumerate().rev() {
-            if *c == ']' {
+        let mut in_str: Option<char> = None;
+        for (byte_idx, c) in trimmed.char_indices().rev() {
+            if let Some(q) = in_str {
+                if c == q {
+                    in_str = None;
+                }
+                continue;
+            }
+            if c == '\'' || c == '"' || c == '`' {
+                in_str = Some(c);
+                continue;
+            }
+            if c == ']' {
                 depth += 1;
-            } else if *c == '[' {
+            } else if c == '[' {
                 depth -= 1;
                 if depth == 0 {
-                    bracket_pos = Some(i);
+                    bracket_pos = Some(byte_idx);
                     break;
                 }
             }
@@ -2052,16 +2498,27 @@ fn parse_expression(s: &str) -> Result<Expr, JsEvalError> {
     }
 
     if trimmed.ends_with(')') {
-        // Find matching opening paren for function/method call
-        let mut depth = 0;
+        // Find matching opening paren for function/method call using UTF-8-safe byte indices
+        let mut depth = 0i32;
         let mut paren_pos = None;
-        for (i, c) in chars.iter().enumerate().rev() {
-            if *c == ')' {
+        let mut in_str: Option<char> = None;
+        for (byte_idx, c) in trimmed.char_indices().rev() {
+            if let Some(q) = in_str {
+                if c == q {
+                    in_str = None;
+                }
+                continue;
+            }
+            if c == '\'' || c == '"' || c == '`' {
+                in_str = Some(c);
+                continue;
+            }
+            if c == ')' {
                 depth += 1;
-            } else if *c == '(' {
+            } else if c == '(' {
                 depth -= 1;
                 if depth == 0 {
-                    paren_pos = Some(i);
+                    paren_pos = Some(byte_idx);
                     break;
                 }
             }
@@ -2079,7 +2536,7 @@ fn parse_expression(s: &str) -> Result<Expr, JsEvalError> {
                 .map(|s| parse_expression(s))
                 .collect::<Result<Vec<_>, _>>()?;
 
-            if let Some(dot_idx) = callee_part.rfind('.') {
+            if let Some(dot_idx) = rfind_top_level_dot(callee_part) {
                 let base_str = &callee_part[..dot_idx];
                 let method = &callee_part[dot_idx + 1..];
                 if is_valid_ident(method) {
@@ -2099,7 +2556,7 @@ fn parse_expression(s: &str) -> Result<Expr, JsEvalError> {
     }
 
     // Property access: a.b (make sure 'b' is a valid identifier and 'a' is not a number)
-    if let Some(dot_idx) = trimmed.rfind('.') {
+    if let Some(dot_idx) = rfind_top_level_dot(trimmed) {
         let prop = &trimmed[dot_idx + 1..];
         let base_str = &trimmed[..dot_idx];
         if is_valid_ident(prop) && !base_str.chars().all(|c| c.is_ascii_digit()) {
@@ -2121,29 +2578,29 @@ fn parse_expression(s: &str) -> Result<Expr, JsEvalError> {
 }
 
 fn find_binary_split(s: &str, op: &str) -> Option<usize> {
-    let chars: Vec<char> = s.chars().collect();
-    let mut level = 0;
-    let mut in_str = None;
-    let op_chars: Vec<char> = op.chars().collect();
+    let mut level = 0i32;
+    let mut in_str: Option<char> = None;
+    let mut prev_bs = false;
 
-    for i in 0..chars.len() {
-        let c = chars[i];
-        if in_str.is_some() {
-            if Some(c) == in_str && (i == 0 || chars[i - 1] != '\\') {
+    for (byte_idx, c) in s.char_indices() {
+        if let Some(q) = in_str {
+            if c == q && !prev_bs {
                 in_str = None;
             }
+            prev_bs = c == '\\' && !prev_bs;
             continue;
         }
         if c == '\'' || c == '"' || c == '`' {
             in_str = Some(c);
+            prev_bs = false;
             continue;
         }
         if c == '(' || c == '[' || c == '{' {
             level += 1;
         } else if c == ')' || c == ']' || c == '}' {
             level -= 1;
-        } else if level == 0 && chars[i..].starts_with(&op_chars) {
-            return Some(i);
+        } else if level == 0 && s[byte_idx..].starts_with(op) {
+            return Some(byte_idx);
         }
     }
     None
@@ -2151,21 +2608,22 @@ fn find_binary_split(s: &str, op: &str) -> Option<usize> {
 
 fn split_by_comma(s: &str) -> Result<Vec<&str>, JsEvalError> {
     let mut result = Vec::new();
-    let chars: Vec<char> = s.chars().collect();
-    let mut level = 0;
-    let mut in_str = None;
-    let mut start = 0;
+    let mut level = 0i32;
+    let mut in_str: Option<char> = None;
+    let mut prev_bs = false;
+    let mut start = 0usize;
 
-    for i in 0..chars.len() {
-        let c = chars[i];
-        if in_str.is_some() {
-            if Some(c) == in_str && (i == 0 || chars[i - 1] != '\\') {
+    for (byte_idx, c) in s.char_indices() {
+        if let Some(q) = in_str {
+            if c == q && !prev_bs {
                 in_str = None;
             }
+            prev_bs = c == '\\' && !prev_bs;
             continue;
         }
         if c == '\'' || c == '"' || c == '`' {
             in_str = Some(c);
+            prev_bs = false;
             continue;
         }
         if c == '(' || c == '[' || c == '{' {
@@ -2173,8 +2631,8 @@ fn split_by_comma(s: &str) -> Result<Vec<&str>, JsEvalError> {
         } else if c == ')' || c == ']' || c == '}' {
             level -= 1;
         } else if level == 0 && c == ',' {
-            result.push(s[start..i].trim());
-            start = i + 1;
+            result.push(s[start..byte_idx].trim());
+            start = byte_idx + 1;
         }
     }
     if start < s.len() {
@@ -2184,8 +2642,22 @@ fn split_by_comma(s: &str) -> Result<Vec<&str>, JsEvalError> {
 }
 
 fn has_balanced_parens(s: &str) -> bool {
-    let mut depth = 0;
+    let mut depth = 0i32;
+    let mut in_str: Option<char> = None;
+    let mut prev_bs = false;
     for c in s.chars() {
+        if let Some(q) = in_str {
+            if c == q && !prev_bs {
+                in_str = None;
+            }
+            prev_bs = c == '\\' && !prev_bs;
+            continue;
+        }
+        if c == '\'' || c == '"' || c == '`' {
+            in_str = Some(c);
+            prev_bs = false;
+            continue;
+        }
         if c == '(' {
             depth += 1;
         } else if c == ')' {
@@ -2196,6 +2668,92 @@ fn has_balanced_parens(s: &str) -> bool {
         }
     }
     depth == 0
+}
+
+fn has_balanced_braces(s: &str) -> bool {
+    let mut depth = 0i32;
+    let mut in_str: Option<char> = None;
+    let mut prev_bs = false;
+    for c in s.chars() {
+        if let Some(q) = in_str {
+            if c == q && !prev_bs {
+                in_str = None;
+            }
+            prev_bs = c == '\\' && !prev_bs;
+            continue;
+        }
+        if c == '\'' || c == '"' || c == '`' {
+            in_str = Some(c);
+            prev_bs = false;
+            continue;
+        }
+        if c == '{' {
+            depth += 1;
+        } else if c == '}' {
+            depth -= 1;
+            if depth < 0 {
+                return false;
+            }
+        }
+    }
+    depth == 0
+}
+
+fn find_top_level_colon(s: &str) -> Option<usize> {
+    let mut level = 0i32;
+    let mut in_str: Option<char> = None;
+    let mut prev_bs = false;
+    for (idx, c) in s.char_indices() {
+        if let Some(q) = in_str {
+            if c == q && !prev_bs {
+                in_str = None;
+            }
+            prev_bs = c == '\\' && !prev_bs;
+            continue;
+        }
+        if c == '\'' || c == '"' || c == '`' {
+            in_str = Some(c);
+            prev_bs = false;
+            continue;
+        }
+        if c == '(' || c == '[' || c == '{' {
+            level += 1;
+        } else if c == ')' || c == ']' || c == '}' {
+            level -= 1;
+        } else if level == 0 && c == ':' {
+            return Some(idx);
+        }
+    }
+    None
+}
+
+fn rfind_top_level_dot(s: &str) -> Option<usize> {
+    let mut level = 0i32;
+    let mut in_str: Option<char> = None;
+    let mut prev_bs = false;
+    let mut last_dot = None;
+    for (idx, c) in s.char_indices() {
+        if let Some(q) = in_str {
+            if c == q && !prev_bs {
+                in_str = None;
+            }
+            prev_bs = c == '\\' && !prev_bs;
+            continue;
+        }
+        if c == '\'' || c == '"' || c == '`' {
+            in_str = Some(c);
+            prev_bs = false;
+            continue;
+        }
+        if c == '(' || c == '[' || c == '{' {
+            level += 1;
+        } else if c == ')' || c == ']' || c == '}' {
+            level -= 1;
+        } else if level == 0 && c == '.' {
+            last_dot = Some(idx);
+        }
+    }
+    last_dot
 }
 
 fn is_valid_ident(s: &str) -> bool {

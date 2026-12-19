@@ -18,8 +18,10 @@ use std::f32::consts::PI;
 use std::time::Instant;
 
 use bevy_math::Vec3;
+use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
+use crate::rays_house::RaysHouseSurface;
 use crate::{RenderHardwareError, WgpuRenderDevice};
 
 // ============================================================================
@@ -251,6 +253,52 @@ impl GpuSurfacePixel {
             ],
         }
     }
+
+    /// Convert a canonical 64-byte [`RaysHouseSurface`] into a [`GpuSurfacePixel`].
+    #[inline]
+    #[must_use]
+    pub fn from_rays_house(surf: &RaysHouseSurface) -> Self {
+        if surf.pos_depth[3] < 0.0 || !surf.pos_depth[3].is_finite() {
+            return Self::sky();
+        }
+        Self::surface(
+            Vec3::new(surf.pos_depth[0], surf.pos_depth[1], surf.pos_depth[2]),
+            Vec3::new(
+                surf.normal_roughness[0],
+                surf.normal_roughness[1],
+                surf.normal_roughness[2],
+            ),
+            Vec3::new(
+                surf.albedo_metallic[0],
+                surf.albedo_metallic[1],
+                surf.albedo_metallic[2],
+            ),
+            surf.normal_roughness[3],
+            surf.albedo_metallic[3],
+        )
+    }
+
+    /// Convert this [`GpuSurfacePixel`] into a canonical 64-byte [`RaysHouseSurface`].
+    #[inline]
+    #[must_use]
+    pub fn to_rays_house(&self, linear_depth_m: f32, instance_id: u32) -> RaysHouseSurface {
+        let depth = if self.world_pos_and_valid[3] < 0.5 {
+            -1.0
+        } else {
+            linear_depth_m.max(0.0)
+        };
+        RaysHouseSurface {
+            pos_depth: [
+                self.world_pos_and_valid[0],
+                self.world_pos_and_valid[1],
+                self.world_pos_and_valid[2],
+                depth,
+            ],
+            normal_roughness: self.normal_and_roughness,
+            albedo_metallic: self.albedo_and_metallic,
+            motion_flags_id: [0.0, 0.0, 0.0, instance_id as f32],
+        }
+    }
 }
 
 /// Uniform parameters for `HYBRID_RT_GI_WGSL` (112 bytes, 16-byte aligned).
@@ -325,6 +373,22 @@ impl HybridRtGiScene {
             occluders: Vec::new(),
             history: vec![TemporalGiReservoir::default(); pixel_count],
         }
+    }
+
+    /// Construct a new scene directly from canonical [`RaysHouseSurface`] G-buffer records.
+    #[must_use]
+    pub fn from_rays_house_surfaces(
+        width: u32,
+        height: u32,
+        camera_pos: Vec3,
+        surfaces: &[RaysHouseSurface],
+    ) -> Self {
+        let mut scene = Self::new(width, height, camera_pos);
+        let count = scene.surfaces.len().min(surfaces.len());
+        for (dst, src) in scene.surfaces[..count].iter_mut().zip(&surfaces[..count]) {
+            *dst = GpuSurfacePixel::from_rays_house(src);
+        }
+        scene
     }
 
     /// Pack scene parameters into [`GpuHybridRtGiUniforms`].
@@ -1381,6 +1445,492 @@ pub fn evaluate_hybrid_rt_gi_gpu(
 }
 
 // ============================================================================
+// 4B. Composable GPU-Resident `ContactShadowSdfPass` (`RaysHouseSurface` Compatible)
+// ============================================================================
+
+/// Uniform block for [`WGSL_CONTACT_SHADOW_SDF_PASS`] (32 bytes, 16-byte aligned).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct GpuContactShadowSdfUniforms {
+    /// `xyz` = normalized direction toward key light/sun, `w` = contact-shadow max distance (m).
+    pub sun_dir_and_max_dist: [f32; 4],
+    /// `[width, height, occluder_count, contact_steps]`.
+    pub dims_and_counts: [u32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<GpuContactShadowSdfUniforms>() == 32);
+
+/// Composable WGSL compute pass evaluating short-range SDF contact shadows directly over
+/// shared 64-byte [`RaysHouseSurface`] G-buffer records (`@workgroup_size(8, 8, 1)`).
+///
+/// Output per pixel (`vec4<f32>`):
+/// - `x`: contact shadow visibility `[0.0, 1.0]`
+/// - `y`: minimum SDF clearance encountered along ray (m)
+/// - `z`: ray march distance reached (m)
+/// - `w`: surface validity (`1.0` shaded geometry, `0.0` sky/miss)
+pub const WGSL_CONTACT_SHADOW_SDF_PASS: &str = r#"
+struct ContactShadowUniforms {
+    sun_dir_and_max_dist: vec4<f32>,
+    dims_and_counts: vec4<u32>,
+};
+
+// Exact 64-byte mirror of foreplay_render::rays_house::RaysHouseSurface
+struct RaysHouseSurface {
+    pos_depth: vec4<f32>,
+    normal_roughness: vec4<f32>,
+    albedo_metallic: vec4<f32>,
+    motion_flags_id: vec4<f32>,
+};
+
+struct GpuSdfOccluder {
+    pos_and_kind: vec4<f32>,
+    extent_and_roughness: vec4<f32>,
+    color_and_emissive: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u: ContactShadowUniforms;
+@group(0) @binding(1) var<storage, read> surfaces: array<RaysHouseSurface>;
+@group(0) @binding(2) var<storage, read> occluders: array<GpuSdfOccluder>;
+@group(0) @binding(3) var<storage, read_write> out_contact_shadow: array<vec4<f32>>;
+
+fn sdf_single(p: vec3<f32>, occ: GpuSdfOccluder) -> f32 {
+    let rel = p - occ.pos_and_kind.xyz;
+    if (occ.pos_and_kind.w < 0.5) {
+        return length(rel) - occ.extent_and_roughness.x;
+    }
+    let q = abs(rel) - occ.extent_and_roughness.xyz;
+    return length(max(q, vec3<f32>(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
+}
+
+fn query_min_sdf(p: vec3<f32>, count: u32) -> f32 {
+    var best_d: f32 = 1e6;
+    for (var i: u32 = 0u; i < count; i = i + 1u) {
+        best_d = min(best_d, sdf_single(p, occluders[i]));
+    }
+    return best_d;
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn cs_contact_shadow_sdf(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let width = u.dims_and_counts.x;
+    let height = u.dims_and_counts.y;
+    if (gid.x >= width || gid.y >= height) {
+        return;
+    }
+
+    let idx = gid.y * width + gid.x;
+    let surf = surfaces[idx];
+    if (surf.pos_depth.w < 0.0) {
+        out_contact_shadow[idx] = vec4<f32>(1.0, 1e6, 0.0, 0.0);
+        return;
+    }
+
+    let world_pos = surf.pos_depth.xyz;
+    let raw_n = surf.normal_roughness.xyz;
+    let n_len_sq = dot(raw_n, raw_n);
+    let normal = select(vec3<f32>(0.0, 1.0, 0.0), raw_n * inverseSqrt(n_len_sq), n_len_sq > 1e-6);
+
+    let sun_dir = u.sun_dir_and_max_dist.xyz;
+    let max_dist = max(u.sun_dir_and_max_dist.w, 0.05);
+    let occluder_count = u.dims_and_counts.z;
+    let steps = u.dims_and_counts.w;
+
+    if (occluder_count == 0u) {
+        out_contact_shadow[idx] = vec4<f32>(1.0, max_dist, max_dist, 1.0);
+        return;
+    }
+    if (dot(normal, sun_dir) <= 0.0) {
+        out_contact_shadow[idx] = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
+
+    let origin = world_pos + normal * 0.02;
+    var t: f32 = 0.02;
+    var visibility: f32 = 1.0;
+    var min_clearance: f32 = max_dist;
+
+    for (var s: u32 = 0u; s < steps; s = s + 1u) {
+        if (t >= max_dist) {
+            break;
+        }
+        let d = query_min_sdf(origin + sun_dir * t, occluder_count);
+        min_clearance = min(min_clearance, max(d, 0.0));
+        if (d < 0.0025) {
+            out_contact_shadow[idx] = vec4<f32>(0.0, 0.0, t, 1.0);
+            return;
+        }
+        visibility = min(visibility, clamp(8.0 * d / max(t, 0.02), 0.0, 1.0));
+        t = t + max(d, 0.015);
+    }
+
+    out_contact_shadow[idx] = vec4<f32>(visibility, min_clearance, min(t, max_dist), 1.0);
+}
+"#;
+
+/// Composable, zero-alloc GPU-resident `ContactShadowSdfPass` consuming shared
+/// [`RaysHouseSurface`] buffers directly for Wave 2's unified `RayPipeline`.
+#[derive(Debug)]
+pub struct ContactShadowSdfPass {
+    pipeline: wgpu::ComputePipeline,
+    bgl: wgpu::BindGroupLayout,
+    uniform_buf: wgpu::Buffer,
+    surface_buf: wgpu::Buffer,
+    occluder_buf: wgpu::Buffer,
+    out_shadow_buf: wgpu::Buffer,
+    readback_buf: wgpu::Buffer,
+    resident_bind_group: wgpu::BindGroup,
+    pixel_capacity: usize,
+    occluder_capacity: usize,
+    pub buffer_allocations_total: u64,
+}
+
+impl ContactShadowSdfPass {
+    /// Create a persistent GPU-resident `ContactShadowSdfPass` with pre-allocated buffers.
+    pub fn new(device: &wgpu::Device, width: u32, height: u32, max_occluders: usize) -> Self {
+        let pixel_cap = (width.max(1) as usize * height.max(1) as usize).max(64);
+        let occ_cap = max_occluders.max(16);
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("contact_shadow_sdf_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(WGSL_CONTACT_SHADOW_SDF_PASS.into()),
+        });
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("contact_shadow_sdf_bgl"),
+            entries: &[
+                bgl_uniform(0),
+                bgl_storage(1, true),
+                bgl_storage(2, true),
+                bgl_storage(3, false),
+            ],
+        });
+        let pipe_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("contact_shadow_sdf_layout"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("cs_contact_shadow_sdf"),
+            layout: Some(&pipe_layout),
+            module: &shader,
+            entry_point: Some("cs_contact_shadow_sdf"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+
+        let uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("contact_shadow_sdf_uniforms"),
+            contents: bytemuck::bytes_of(&GpuContactShadowSdfUniforms::default()),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let surface_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("contact_shadow_sdf_surfaces"),
+            size: (pixel_cap * std::mem::size_of::<RaysHouseSurface>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let occluder_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("contact_shadow_sdf_occluders"),
+            size: (occ_cap * std::mem::size_of::<GpuSdfOccluder>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let out_shadow_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("contact_shadow_sdf_output"),
+            size: (pixel_cap * std::mem::size_of::<[f32; 4]>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let readback_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("contact_shadow_sdf_readback"),
+            size: (pixel_cap * std::mem::size_of::<[f32; 4]>()) as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let resident_bind_group =
+            Self::build_bg(device, &bgl, &uniform_buf, &surface_buf, &occluder_buf, &out_shadow_buf);
+
+        Self {
+            pipeline,
+            bgl,
+            uniform_buf,
+            surface_buf,
+            occluder_buf,
+            out_shadow_buf,
+            readback_buf,
+            resident_bind_group,
+            pixel_capacity: pixel_cap,
+            occluder_capacity: occ_cap,
+            buffer_allocations_total: 5,
+        }
+    }
+
+    fn build_bg(
+        device: &wgpu::Device,
+        bgl: &wgpu::BindGroupLayout,
+        uniform_buf: &wgpu::Buffer,
+        surface_buf: &wgpu::Buffer,
+        occluder_buf: &wgpu::Buffer,
+        out_shadow_buf: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("contact_shadow_sdf_bg"),
+            layout: bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: uniform_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: surface_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: occluder_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: out_shadow_buf.as_entire_binding() },
+            ],
+        })
+    }
+
+    /// Output storage buffer containing `array<vec4<f32>>` (`[visibility, clearance, t, valid]`).
+    #[inline]
+    #[must_use]
+    pub const fn output_buffer(&self) -> &wgpu::Buffer {
+        &self.out_shadow_buf
+    }
+
+    /// Create a reusable bind group pointing at an external `RaysHouseSurface` buffer owned by
+    /// Wave 2's unified `RayPipeline` (call once at pipeline setup / resize, 0 allocs per frame).
+    #[must_use]
+    pub fn create_external_surface_bind_group(
+        &self,
+        device: &wgpu::Device,
+        external_surface_buf: &wgpu::Buffer,
+        external_occluder_buf: Option<&wgpu::Buffer>,
+    ) -> wgpu::BindGroup {
+        let occ_buf = external_occluder_buf.unwrap_or(&self.occluder_buf);
+        Self::build_bg(
+            device,
+            &self.bgl,
+            &self.uniform_buf,
+            external_surface_buf,
+            occ_buf,
+            &self.out_shadow_buf,
+        )
+    }
+
+    /// Encode the contact-shadow SDF pass into `encoder` using a pre-bound external
+    /// `RaysHouseSurface` bind group (**0 allocations**, **0 readbacks**).
+    pub fn encode_bound_pass(
+        &self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        bind_group: &wgpu::BindGroup,
+        width: u32,
+        height: u32,
+        sun_dir: Vec3,
+        max_dist: f32,
+        occluder_count: u32,
+        steps: u32,
+    ) {
+        let sun = sun_dir.normalize_or_zero();
+        let sun = if sun.length_squared() > 1e-6 { sun } else { Vec3::Y };
+        let uniforms = GpuContactShadowSdfUniforms {
+            sun_dir_and_max_dist: [sun.x, sun.y, sun.z, max_dist.max(0.05)],
+            dims_and_counts: [width.max(1), height.max(1), occluder_count, steps.clamp(1, 64)],
+        };
+        queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
+
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("cs_contact_shadow_sdf_pass"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, bind_group, &[]);
+        pass.dispatch_workgroups(width.max(1).div_ceil(8), height.max(1).div_ceil(8), 1);
+    }
+
+    /// Ensure resident buffer capacity fits `(surfaces, occluders)` and encode the compute pass.
+    pub fn encode_resident(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        surfaces: &[RaysHouseSurface],
+        occluders: &[GpuSdfOccluder],
+        width: u32,
+        height: u32,
+        sun_dir: Vec3,
+        max_dist: f32,
+        steps: u32,
+    ) {
+        let needed_px = (width.max(1) as usize * height.max(1) as usize).max(surfaces.len());
+        let mut bg_dirty = false;
+        if needed_px > self.pixel_capacity {
+            self.pixel_capacity = needed_px.next_power_of_two();
+            self.surface_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("contact_shadow_sdf_surfaces"),
+                size: (self.pixel_capacity * std::mem::size_of::<RaysHouseSurface>()) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.out_shadow_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("contact_shadow_sdf_output"),
+                size: (self.pixel_capacity * std::mem::size_of::<[f32; 4]>()) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            self.readback_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("contact_shadow_sdf_readback"),
+                size: (self.pixel_capacity * std::mem::size_of::<[f32; 4]>()) as u64,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.buffer_allocations_total += 3;
+            bg_dirty = true;
+        }
+        if occluders.len() > self.occluder_capacity {
+            self.occluder_capacity = occluders.len().next_power_of_two();
+            self.occluder_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("contact_shadow_sdf_occluders"),
+                size: (self.occluder_capacity * std::mem::size_of::<GpuSdfOccluder>()) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.buffer_allocations_total += 1;
+            bg_dirty = true;
+        }
+        if bg_dirty {
+            self.resident_bind_group = Self::build_bg(
+                device,
+                &self.bgl,
+                &self.uniform_buf,
+                &self.surface_buf,
+                &self.occluder_buf,
+                &self.out_shadow_buf,
+            );
+        }
+
+        if !surfaces.is_empty() {
+            queue.write_buffer(&self.surface_buf, 0, bytemuck::cast_slice(surfaces));
+        }
+        if !occluders.is_empty() {
+            queue.write_buffer(&self.occluder_buf, 0, bytemuck::cast_slice(occluders));
+        }
+        self.encode_bound_pass(
+            queue,
+            encoder,
+            &self.resident_bind_group,
+            width,
+            height,
+            sun_dir,
+            max_dist,
+            occluders.len() as u32,
+            steps,
+        );
+    }
+
+    /// Execute on `WgpuRenderDevice` and read back `[vis, clearance, t, valid]` for parity tests.
+    pub fn evaluate_surfaces_gpu(
+        &mut self,
+        gpu: &WgpuRenderDevice,
+        surfaces: &[RaysHouseSurface],
+        occluders: &[GpuSdfOccluder],
+        width: u32,
+        height: u32,
+        sun_dir: Vec3,
+        max_dist: f32,
+        steps: u32,
+    ) -> Result<Vec<[f32; 4]>, RenderHardwareError> {
+        let Some((device, queue)) = gpu.device().zip(gpu.queue()) else {
+            return Err(RenderHardwareError::Execution(
+                "wgpu device/queue unavailable".into(),
+            ));
+        };
+        let count = (width.max(1) as usize * height.max(1) as usize).min(surfaces.len());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("contact_shadow_sdf_encoder"),
+        });
+        self.encode_resident(
+            device, queue, &mut encoder, surfaces, occluders, width, height, sun_dir, max_dist, steps,
+        );
+        let byte_len = count * std::mem::size_of::<[f32; 4]>();
+        if byte_len > 0 {
+            encoder.copy_buffer_to_buffer(&self.out_shadow_buf, 0, &self.readback_buf, 0, byte_len as u64);
+        }
+        queue.submit(Some(encoder.finish()));
+
+        if byte_len == 0 {
+            return Ok(Vec::new());
+        }
+        let raw = read_mapped_bytes(device, &self.readback_buf, byte_len)?;
+        Ok(bytemuck::cast_slice(&raw).to_vec())
+    }
+}
+
+/// CPU parity evaluator matching [`WGSL_CONTACT_SHADOW_SDF_PASS`] bit-for-bit.
+#[must_use]
+pub fn evaluate_contact_shadow_sdf_cpu(
+    surfaces: &[RaysHouseSurface],
+    occluders: &[GpuSdfOccluder],
+    width: u32,
+    height: u32,
+    sun_dir: Vec3,
+    max_dist: f32,
+    steps: u32,
+) -> Vec<[f32; 4]> {
+    let total = (width.max(1) as usize * height.max(1) as usize).min(surfaces.len());
+    let sun = sun_dir.normalize_or_zero();
+    let sun = if sun.length_squared() > 1e-6 { sun } else { Vec3::Y };
+    let max_d = max_dist.max(0.05);
+    let step_count = steps.clamp(1, 64);
+    let mut out = Vec::with_capacity(total);
+
+    for surf in &surfaces[..total] {
+        if surf.pos_depth[3] < 0.0 {
+            out.push([1.0, 1e6, 0.0, 0.0]);
+            continue;
+        }
+        let world_pos = Vec3::new(surf.pos_depth[0], surf.pos_depth[1], surf.pos_depth[2]);
+        let raw_n = Vec3::new(
+            surf.normal_roughness[0],
+            surf.normal_roughness[1],
+            surf.normal_roughness[2],
+        );
+        let normal = if raw_n.length_squared() > 1e-6 {
+            raw_n.normalize()
+        } else {
+            Vec3::Y
+        };
+
+        if occluders.is_empty() {
+            out.push([1.0, max_d, max_d, 1.0]);
+            continue;
+        }
+        if normal.dot(sun) <= 0.0 {
+            out.push([0.0, 0.0, 0.0, 1.0]);
+            continue;
+        }
+
+        let origin = world_pos + normal * 0.02;
+        let mut t = 0.02_f32;
+        let mut vis = 1.0_f32;
+        let mut min_clearance = max_d;
+        let mut hit_shadow = false;
+        for _ in 0..step_count {
+            if t >= max_d {
+                break;
+            }
+            let (d, _) = query_scene_sdf_cpu(origin + sun * t, occluders);
+            min_clearance = min_clearance.min(d.max(0.0));
+            if d < 0.0025 {
+                out.push([0.0, 0.0, t, 1.0]);
+                hit_shadow = true;
+                break;
+            }
+            vis = vis.min((8.0 * d / t.max(0.02)).clamp(0.0, 1.0));
+            t += d.max(0.015);
+        }
+        if !hit_shadow {
+            out.push([vis, min_clearance, t.min(max_d), 1.0]);
+        }
+    }
+    out
+}
+
+// ============================================================================
 // 5. Unit & Live Apple Silicon Metal Parity Tests
 // ============================================================================
 
@@ -1722,5 +2272,88 @@ mod tests {
             max_spec_err < 1e-3,
             "GPU/CPU specular RT parity exceeded 1e-3: {max_spec_err}"
         );
+    }
+
+    #[test]
+    fn contact_shadow_sdf_pass_rays_house_surface_gpu_cpu_parity_zero_alloc() {
+        let width = 16u32;
+        let height = 16u32;
+        let mut surfaces = Vec::with_capacity((width * height) as usize);
+        for y in 0..height {
+            for x in 0..width {
+                let wx = (x as f32 - 8.0) * 0.4;
+                let wz = (y as f32 - 8.0) * 0.4;
+                let depth = if y == height - 1 { -1.0 } else { 4.0 + y as f32 * 0.25 };
+                surfaces.push(RaysHouseSurface {
+                    pos_depth: [wx, 0.0, wz, depth],
+                    normal_roughness: [0.0, 1.0, 0.0, 0.45],
+                    albedo_metallic: [0.7, 0.7, 0.7, 0.0],
+                    motion_flags_id: [0.0, 0.0, 0.0, 1.0],
+                });
+            }
+        }
+        let occluders = vec![GpuSdfOccluder::sphere(
+            Vec3::new(0.0, 0.75, 0.0),
+            0.55,
+            Vec3::splat(0.5),
+            0.5,
+        )];
+
+        let cpu = evaluate_contact_shadow_sdf_cpu(
+            &surfaces,
+            &occluders,
+            width,
+            height,
+            Vec3::Y,
+            2.5,
+            24,
+        );
+        let gpu = WgpuRenderDevice::new_or_fallback();
+        let mut pass = ContactShadowSdfPass::new(gpu.device().expect("wgpu device"), width, height, 16);
+        let allocs_init = pass.buffer_allocations_total;
+
+        let gpu_1 = pass
+            .evaluate_surfaces_gpu(&gpu, &surfaces, &occluders, width, height, Vec3::Y, 2.5, 24)
+            .expect("ContactShadowSdfPass GPU pass 1 must succeed");
+        assert_eq!(pass.buffer_allocations_total, allocs_init);
+
+        let gpu_2 = pass
+            .evaluate_surfaces_gpu(&gpu, &surfaces, &occluders, width, height, Vec3::Y, 2.5, 24)
+            .expect("ContactShadowSdfPass GPU pass 2 must succeed");
+        assert_eq!(pass.buffer_allocations_total, allocs_init);
+
+        assert_eq!(gpu_1.len(), cpu.len());
+        assert_eq!(gpu_2.len(), cpu.len());
+
+        let mut shadowed = 0usize;
+        let mut lit = 0usize;
+        for i in 0..cpu.len() {
+            for ch in 0..4 {
+                assert!(
+                    (gpu_1[i][ch] - cpu[i][ch]).abs() < 1e-4,
+                    "pixel {i} ch {ch} mismatch: gpu={} cpu={}",
+                    gpu_1[i][ch],
+                    cpu[i][ch]
+                );
+            }
+            if cpu[i][3] > 0.5 {
+                if cpu[i][0] < 0.05 {
+                    shadowed += 1;
+                } else if cpu[i][0] > 0.95 {
+                    lit += 1;
+                }
+            }
+        }
+        assert!(shadowed > 0 && lit > 0, "expected both shadowed and lit pixels");
+
+        // Also confirm HybridRtGiScene::from_rays_house_surfaces converts cleanly
+        let converted = HybridRtGiScene::from_rays_house_surfaces(
+            width,
+            height,
+            Vec3::new(0.0, 2.0, 4.0),
+            &surfaces,
+        );
+        assert!(converted.surfaces[(height as usize - 1) * width as usize].world_pos_and_valid[3] < 0.5);
+        assert!(converted.surfaces[0].world_pos_and_valid[3] > 0.5);
     }
 }

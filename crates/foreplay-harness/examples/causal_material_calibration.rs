@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Offline response-card fit against instrumented material observations or synthetic coupons.
+
+use std::{env, error::Error, fs};
+
+use foreplay_core::causal_field::{
+    ResponseCardGpu128, ResponseCardId, ResponseEnv, ResponsePalette, WorldFieldCell32,
+};
+use foreplay_harness::{CmaEsConfig, CmaEsFeelOptimizer, FeelParameterBound};
+
+#[derive(Clone, Copy)]
+struct Observation {
+    state: WorldFieldCell32,
+    friction_mu: f32,
+    brightness_ratio: f32,
+}
+
+fn card_with_parameters(mut card: ResponseCardGpu128, values: &[f32]) -> ResponseCardGpu128 {
+    card.mech_params[0] = values[0];
+    card.mech_params[1] = values[1];
+    card.optical_wet[0] = values[2];
+    card
+}
+
+fn measurements(
+    id: ResponseCardId,
+    oracle: ResponseCardGpu128,
+    states: &[(f32, f32)],
+) -> Vec<Observation> {
+    states
+        .iter()
+        .map(|&(pore_saturation, film_depth_m)| {
+            let mut cell = WorldFieldCell32::with_card(id, 15.0);
+            cell.set_moisture(pore_saturation);
+            cell.set_water_depth_m(film_depth_m);
+            let response = oracle.evaluate(&cell, &ResponseEnv::default());
+            Observation {
+                state: cell,
+                friction_mu: response.friction_mu,
+                brightness_ratio: response.porosity_darken,
+            }
+        })
+        .collect()
+}
+
+fn errors(card: ResponseCardGpu128, probe_data: &[Observation]) -> [f64; 2] {
+    let env = ResponseEnv::default();
+    let squared = probe_data.iter().fold([0.0, 0.0], |mut total, probe| {
+        let prediction = card.evaluate(&probe.state, &env);
+        total[0] += f64::from(prediction.friction_mu - probe.friction_mu).powi(2);
+        total[1] += f64::from(prediction.porosity_darken - probe.brightness_ratio).powi(2);
+        total
+    });
+    squared.map(|total| (total / probe_data.len() as f64).sqrt())
+}
+
+fn fit_card(
+    id: ResponseCardId,
+    probes: &[Observation],
+    validation: &[Observation],
+) -> ([f64; 2], [f64; 2], Vec<f32>) {
+    let palette = ResponsePalette::curated_default();
+    let authored = palette.get(id.as_u16()).gpu;
+    let optimizer = CmaEsFeelOptimizer::new(CmaEsConfig::default());
+    let bounds = [
+        FeelParameterBound::new("dry_friction", 0.2, 1.3, authored.mech_params[0]),
+        FeelParameterBound::new("wet_grip_loss", 0.0, 0.95, authored.mech_params[1]),
+        FeelParameterBound::new("albedo_darkening", 0.0, 0.75, authored.optical_wet[0]),
+    ];
+    let fit = optimizer.optimize_with_rollout_batch(&bounds, |values, _| {
+        let predicted = card_with_parameters(authored, values);
+        let [grip, optical] = errors(predicted, probes);
+        (grip * grip + optical * optical, probes.len() as u64)
+    });
+    let before = errors(authored, validation);
+    let after = errors(card_with_parameters(authored, &fit.best_params), validation);
+    (before, after, fit.best_params)
+}
+
+fn run() -> [(ResponseCardId, [f64; 2], [f64; 2], Vec<f32>); 2] {
+    let palette = ResponsePalette::curated_default();
+    let training = [
+        (0.0, 0.0),
+        (0.25, 0.015),
+        (0.45, 0.037),
+        (0.68, 0.028),
+        (0.88, 0.09),
+    ];
+    let held_out = [(0.12, 0.02), (0.54, 0.01), (0.92, 0.04), (0.51, 0.12)];
+    [
+        (ResponseCardId::WetBasalt, [1.04, 0.59, 0.44]),
+        (ResponseCardId::MuddyLoam, [0.71, 0.82, 0.51]),
+    ]
+    .map(|(id, target)| {
+        let authored = palette.get(id.as_u16()).gpu;
+        let oracle = card_with_parameters(authored, &target);
+        let probes = measurements(id, oracle, &training);
+        let validation = measurements(id, oracle, &held_out);
+        let (before, after, params) = fit_card(id, &probes, &validation);
+        (id, before, after, params)
+    })
+}
+
+const INPUT_HEADER: &str = "split,temperature_c,pore_saturation,film_depth_m,liquid_fraction,friction_mu,diffuse_brightness_ratio";
+
+fn parse_observations(
+    id: ResponseCardId,
+    csv: &str,
+) -> Result<(Vec<Observation>, Vec<Observation>), Box<dyn Error>> {
+    let mut lines = csv.lines();
+    if lines.next().map(str::trim) != Some(INPUT_HEADER) {
+        return Err(format!("expected header {INPUT_HEADER}").into());
+    }
+    let mut training = Vec::new();
+    let mut validation = Vec::new();
+    for (index, line) in lines.enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let line_number = index + 2;
+        let mut columns = line.split(',').map(str::trim);
+        let mode = columns.next().unwrap_or_default();
+        let values = columns.map(str::parse).collect::<Result<Vec<f32>, _>>()?;
+        let [temperature, moisture, depth, liquid, mu, brightness] = values.as_slice() else {
+            return Err(format!("line {line_number} must contain six measurements").into());
+        };
+        if !(-200.0..=100.0).contains(temperature)
+            || !(0.0..=1.0).contains(moisture)
+            || !(0.0..=0.4).contains(depth)
+            || !(0.0..=1.0).contains(liquid)
+            || !(0.0..=1.35).contains(mu)
+            || !(0.0..=1.0).contains(brightness)
+        {
+            return Err(
+                format!("line {line_number} has a nonfinite or out-of-range measurement").into(),
+            );
+        }
+        let mut cell = WorldFieldCell32::with_card(id, *temperature);
+        cell.set_moisture(*moisture);
+        cell.set_water_depth_m(*depth);
+        cell.set_liquid_fraction(*liquid);
+        let sample = Observation {
+            state: cell,
+            friction_mu: *mu,
+            brightness_ratio: *brightness,
+        };
+        match mode {
+            "train" => training.push(sample),
+            "holdout" => validation.push(sample),
+            _ => return Err(format!("line {line_number} split must be train or holdout").into()),
+        }
+    }
+    if training.len() < 2 || validation.is_empty() {
+        return Err(
+            "provide two or more training observations and at least one held-out observation"
+                .into(),
+        );
+    }
+    let card = ResponsePalette::curated_default().get(id.as_u16()).gpu;
+    let env = ResponseEnv::default();
+    let (min, max) = training
+        .iter()
+        .fold((1.0_f32, 0.0_f32), |(min, max), sample| {
+            let wetness = card.evaluate(&sample.state, &env).wetness;
+            (min.min(wetness), max.max(wetness))
+        });
+    if max - min < 0.1 {
+        return Err(
+            "training wetness range is too narrow to separate dry friction and wet grip loss"
+                .into(),
+        );
+    }
+    Ok((training, validation))
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let args: Vec<_> = env::args().skip(1).collect();
+    let rows = match args.as_slice() {
+        [] => run().to_vec(),
+        [help] if help == "--help" => {
+            println!("causal_material_calibration [CARD OBSERVATIONS.csv]");
+            println!(
+                "With no arguments, run the deterministic synthetic coupon comparison. Observation CSV header\n{INPUT_HEADER}"
+            );
+            return Ok(());
+        }
+        [name, path] => {
+            let card = ResponseCardId::ALL
+                .into_iter()
+                .find(|id| id.name() == name)
+                .ok_or("expected a curated response-card name such as WetBasalt")?;
+            let (train, held_out) = parse_observations(card, &fs::read_to_string(path)?)?;
+            let (before, after, params) = fit_card(card, &train, &held_out);
+            vec![(card, before, after, params)]
+        }
+        _ => return Err("expected CARD OBSERVATIONS.csv or --help".into()),
+    };
+    println!(
+        "material,baseline_rmse_grip,fit_rmse_grip,baseline_rmse_brightness,fit_rmse_brightness,dry_friction,wet_grip_loss,albedo_darkening"
+    );
+    for (id, [old_grip, old_optical], [grip, optical], params) in rows {
+        println!(
+            "{},{old_grip:.7},{grip:.7},{old_optical:.7},{optical:.7},{:.6},{:.6},{:.6}",
+            id.name(),
+            params[0],
+            params[1],
+            params[2]
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn synthetic_coupons_improve_held_out_grip_and_optics() {
+    let result = run();
+    assert_eq!(result, run());
+    for (_, before, after, _) in result {
+        for (baseline, fitted) in before.into_iter().zip(after) {
+            assert!(baseline > 0.01);
+            assert!(fitted < 0.0001 && fitted < baseline * 0.01);
+        }
+    }
+}
+
+#[test]
+fn observation_import_requires_independent_wetness_and_validation_data() {
+    let id = ResponseCardId::WetBasalt;
+    let fixture = format!(
+        "{INPUT_HEADER}\ntrain,15,0,0,0,1,1\ntrain,15,0.8,0.03,0,0.6,0.8\nholdout,15,0.3,0.02,0,0.8,0.9"
+    );
+    let (training, held_out) = parse_observations(id, &fixture).unwrap();
+    assert_eq!((training.len(), held_out.len()), (2, 1));
+    let underdetermined = fixture.replace("0.8,0.03", "0,0");
+    assert!(parse_observations(id, &underdetermined).is_err());
+    assert!(parse_observations(id, &fixture.replace("holdout", "train")).is_err());
+}

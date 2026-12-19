@@ -8,6 +8,8 @@ description = "Godot-style RenderingServer RIDs over hardware wgpu 30 (Clustered
 
 [dependencies]
 foreplay-ir = { path = "../foreplay-ir" }
+foreplay-core = { path = "../foreplay-core" }
+foreplay-persona = { path = "../foreplay-persona" }
 foreplay-platform = { path = "../foreplay-platform" }
 bevy_math = { workspace = true }
 wgpu = { workspace = true }
@@ -18,9 +20,6 @@ pollster = { workspace = true }
 image = { workspace = true }
 thiserror = { workspace = true }
 serde = { workspace = true }
-
-[dev-dependencies]
-foreplay-core = { path = "../foreplay-core" }
 
 [lints]
 workspace = true
