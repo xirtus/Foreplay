@@ -1,0 +1,379 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Species: the small set of numbers a whole tree grows from.
+//!
+//! A species is a growth recipe (crown envelope, how branches seek space and
+//! light, how thick limbs get, leaf shape and spacing) plus its colours over
+//! the year. A few seeded variants of each species become the archetypes the
+//! renderer instances half a million times.
+
+/// How the plant is built.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Form {
+    /// Space-colonised hardwood crown.
+    Broadleaf,
+    /// Whorled conifer: one leader, tiers of side branches.
+    Conifer,
+    /// Rosette of fronds from the ground.
+    Fern,
+    /// Many stems from the ground, small crown.
+    Shrub,
+}
+
+/// Crown envelope the attraction points fill.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Crown {
+    Ellipsoid,
+    /// Wide, flat-topped (oak, old pine).
+    Umbrella,
+    /// Narrow and tall (birch).
+    Ovoid,
+}
+
+/// Leaf outline, drawn exactly by a signed-distance formula in the shader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum LeafShape {
+    Oval = 0,
+    OakLobed = 1,
+    Palmate = 2,
+    Birch = 3,
+    SpruceShoot = 4,
+    PineTuft = 5,
+    FernFrond = 6,
+    Hazel = 7,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Species {
+    pub name: &'static str,
+    pub form: Form,
+    pub crown: Crown,
+    /// Mature height range in metres.
+    pub height: (f32, f32),
+    /// Crown base as a fraction of height.
+    pub crown_base: f32,
+    /// Crown radius as a fraction of height.
+    pub crown_radius: f32,
+    /// Attraction points in the crown.
+    pub points: usize,
+    /// Growth step (m).
+    pub step: f32,
+    /// Upward pull (positive) when choosing growth direction.
+    pub tropism: f32,
+    /// Droop of outer twigs (birch weeping).
+    pub droop: f32,
+    /// Pipe-model exponent (2 = area preserving, up to 3).
+    pub pipe: f32,
+    /// Twig radius (m).
+    pub twig: f32,
+    pub leaf: LeafShape,
+    /// Leaf length (m) and width / length.
+    pub leaf_len: f32,
+    pub leaf_aspect: f32,
+    /// Leaves per metre of twig.
+    pub leaf_density: f32,
+    pub evergreen: bool,
+    /// Linear RGB.
+    pub bark: [f32; 3],
+    pub leaf_spring: [f32; 3],
+    pub leaf_summer: [f32; 3],
+    pub leaf_autumn: [f32; 3],
+    /// Bark pattern id for the shader (0 furrowed, 1 smooth, 2 birch,
+    /// 3 plates, 4 fibrous ridges).
+    pub bark_pattern: u32,
+    /// Trunk thickness relative to the usual for its height (redwood ~2).
+    pub girth: f32,
+}
+
+pub const OAK: Species = Species {
+    name: "oak",
+    form: Form::Broadleaf,
+    crown: Crown::Umbrella,
+    height: (18.0, 26.0),
+    crown_base: 0.28,
+    crown_radius: 0.42,
+    points: 2600,
+    step: 0.32,
+    tropism: 0.05,
+    droop: 0.04,
+    pipe: 2.35,
+    twig: 0.006,
+    leaf: LeafShape::OakLobed,
+    leaf_len: 0.15,
+    leaf_aspect: 0.62,
+    leaf_density: 22.0,
+    evergreen: false,
+    bark: [0.21, 0.18, 0.15],
+    leaf_spring: [0.20, 0.36, 0.06],
+    leaf_summer: [0.055, 0.13, 0.03],
+    leaf_autumn: [0.38, 0.20, 0.05],
+    bark_pattern: 0,
+    girth: 1.0,
+};
+
+pub const BEECH: Species = Species {
+    name: "beech",
+    form: Form::Broadleaf,
+    crown: Crown::Ellipsoid,
+    height: (22.0, 32.0),
+    crown_base: 0.35,
+    crown_radius: 0.30,
+    points: 2400,
+    step: 0.34,
+    tropism: 0.12,
+    droop: 0.02,
+    pipe: 2.4,
+    twig: 0.005,
+    leaf: LeafShape::Oval,
+    leaf_len: 0.12,
+    leaf_aspect: 0.6,
+    leaf_density: 27.0,
+    evergreen: false,
+    bark: [0.30, 0.30, 0.28],
+    leaf_spring: [0.26, 0.46, 0.07],
+    leaf_summer: [0.07, 0.17, 0.035],
+    leaf_autumn: [0.48, 0.22, 0.04],
+    bark_pattern: 1,
+    girth: 1.0,
+};
+
+pub const BIRCH: Species = Species {
+    name: "birch",
+    form: Form::Broadleaf,
+    crown: Crown::Ovoid,
+    height: (15.0, 22.0),
+    crown_base: 0.30,
+    crown_radius: 0.20,
+    points: 1700,
+    step: 0.28,
+    tropism: 0.18,
+    droop: 0.22,
+    pipe: 2.2,
+    twig: 0.004,
+    leaf: LeafShape::Birch,
+    leaf_len: 0.08,
+    leaf_aspect: 0.72,
+    leaf_density: 38.0,
+    evergreen: false,
+    bark: [0.50, 0.49, 0.46],
+    leaf_spring: [0.30, 0.50, 0.08],
+    leaf_summer: [0.10, 0.22, 0.04],
+    leaf_autumn: [0.62, 0.45, 0.05],
+    bark_pattern: 2,
+    girth: 1.0,
+};
+
+pub const MAPLE: Species = Species {
+    name: "maple",
+    form: Form::Broadleaf,
+    crown: Crown::Ellipsoid,
+    height: (16.0, 24.0),
+    crown_base: 0.30,
+    crown_radius: 0.36,
+    points: 2200,
+    step: 0.32,
+    tropism: 0.08,
+    droop: 0.03,
+    pipe: 2.3,
+    twig: 0.006,
+    leaf: LeafShape::Palmate,
+    leaf_len: 0.17,
+    leaf_aspect: 1.0,
+    leaf_density: 19.0,
+    evergreen: false,
+    bark: [0.22, 0.19, 0.16],
+    leaf_spring: [0.24, 0.42, 0.07],
+    leaf_summer: [0.06, 0.15, 0.035],
+    leaf_autumn: [0.62, 0.07, 0.03],
+    bark_pattern: 0,
+    girth: 1.0,
+};
+
+pub const SPRUCE: Species = Species {
+    name: "spruce",
+    form: Form::Conifer,
+    crown: Crown::Ellipsoid,
+    height: (24.0, 36.0),
+    crown_base: 0.08,
+    crown_radius: 0.17,
+    points: 0,
+    step: 0.3,
+    tropism: 0.0,
+    droop: 0.35,
+    pipe: 2.3,
+    twig: 0.005,
+    leaf: LeafShape::SpruceShoot,
+    leaf_len: 0.16,
+    leaf_aspect: 0.5,
+    leaf_density: 15.0,
+    evergreen: true,
+    bark: [0.17, 0.11, 0.08],
+    leaf_spring: [0.05, 0.13, 0.05],
+    leaf_summer: [0.03, 0.085, 0.035],
+    leaf_autumn: [0.03, 0.075, 0.032],
+    bark_pattern: 3,
+    girth: 1.0,
+};
+
+pub const PINE: Species = Species {
+    name: "pine",
+    form: Form::Conifer,
+    crown: Crown::Umbrella,
+    height: (20.0, 30.0),
+    crown_base: 0.55,
+    crown_radius: 0.18,
+    points: 0,
+    step: 0.3,
+    tropism: 0.3,
+    droop: 0.05,
+    pipe: 2.3,
+    twig: 0.006,
+    leaf: LeafShape::PineTuft,
+    leaf_len: 0.2,
+    leaf_aspect: 0.9,
+    leaf_density: 9.0,
+    evergreen: true,
+    bark: [0.33, 0.17, 0.09],
+    leaf_spring: [0.09, 0.18, 0.05],
+    leaf_summer: [0.06, 0.13, 0.04],
+    leaf_autumn: [0.06, 0.12, 0.04],
+    bark_pattern: 3,
+    girth: 1.0,
+};
+
+pub const FIR: Species = Species {
+    name: "fir",
+    form: Form::Conifer,
+    crown: Crown::Ellipsoid,
+    height: (22.0, 38.0),
+    crown_base: 0.05,
+    crown_radius: 0.15,
+    points: 0,
+    step: 0.3,
+    tropism: 0.0,
+    droop: 0.08,
+    pipe: 2.3,
+    twig: 0.005,
+    leaf: LeafShape::SpruceShoot,
+    leaf_len: 0.14,
+    leaf_aspect: 0.62,
+    leaf_density: 17.0,
+    evergreen: true,
+    bark: [0.22, 0.21, 0.20],
+    leaf_spring: [0.05, 0.12, 0.07],
+    leaf_summer: [0.025, 0.07, 0.045],
+    leaf_autumn: [0.025, 0.065, 0.042],
+    bark_pattern: 1,
+    girth: 0.95,
+};
+
+pub const DOUGLAS: Species = Species {
+    name: "douglas fir",
+    form: Form::Conifer,
+    crown: Crown::Ellipsoid,
+    height: (34.0, 55.0),
+    crown_base: 0.32,
+    crown_radius: 0.15,
+    points: 0,
+    step: 0.3,
+    tropism: 0.0,
+    droop: 0.4,
+    pipe: 2.3,
+    twig: 0.005,
+    leaf: LeafShape::SpruceShoot,
+    leaf_len: 0.22,
+    leaf_aspect: 0.6,
+    leaf_density: 17.0,
+    evergreen: true,
+    bark: [0.20, 0.12, 0.08],
+    leaf_spring: [0.08, 0.17, 0.06],
+    leaf_summer: [0.04, 0.10, 0.04],
+    leaf_autumn: [0.04, 0.095, 0.038],
+    bark_pattern: 3,
+    girth: 1.25,
+};
+
+pub const REDWOOD: Species = Species {
+    name: "redwood",
+    form: Form::Conifer,
+    crown: Crown::Ovoid,
+    height: (48.0, 72.0),
+    crown_base: 0.42,
+    crown_radius: 0.085,
+    points: 0,
+    step: 0.3,
+    tropism: 0.0,
+    droop: 0.35,
+    pipe: 2.3,
+    twig: 0.005,
+    leaf: LeafShape::SpruceShoot,
+    leaf_len: 0.22,
+    leaf_aspect: 0.75,
+    leaf_density: 18.0,
+    evergreen: true,
+    bark: [0.30, 0.14, 0.08],
+    leaf_spring: [0.07, 0.15, 0.05],
+    leaf_summer: [0.04, 0.095, 0.035],
+    leaf_autumn: [0.04, 0.09, 0.035],
+    bark_pattern: 4,
+    girth: 2.1,
+};
+
+pub const FERN: Species = Species {
+    name: "fern",
+    form: Form::Fern,
+    crown: Crown::Ellipsoid,
+    height: (0.7, 1.2),
+    crown_base: 0.0,
+    crown_radius: 0.8,
+    points: 0,
+    step: 0.1,
+    tropism: 0.0,
+    droop: 0.4,
+    pipe: 2.0,
+    twig: 0.003,
+    leaf: LeafShape::FernFrond,
+    leaf_len: 0.9,
+    leaf_aspect: 0.32,
+    leaf_density: 0.0,
+    evergreen: false,
+    bark: [0.10, 0.12, 0.05],
+    leaf_spring: [0.18, 0.40, 0.06],
+    leaf_summer: [0.08, 0.20, 0.035],
+    leaf_autumn: [0.36, 0.20, 0.06],
+    bark_pattern: 1,
+    girth: 1.0,
+};
+
+pub const HAZEL: Species = Species {
+    name: "hazel",
+    form: Form::Shrub,
+    crown: Crown::Ellipsoid,
+    height: (3.0, 5.0),
+    crown_base: 0.25,
+    crown_radius: 0.42,
+    points: 1800,
+    step: 0.16,
+    tropism: 0.15,
+    droop: 0.1,
+    pipe: 2.2,
+    twig: 0.004,
+    leaf: LeafShape::Hazel,
+    leaf_len: 0.11,
+    leaf_aspect: 0.85,
+    leaf_density: 40.0,
+    evergreen: false,
+    bark: [0.24, 0.18, 0.13],
+    leaf_spring: [0.24, 0.44, 0.08],
+    leaf_summer: [0.08, 0.19, 0.04],
+    leaf_autumn: [0.45, 0.36, 0.06],
+    bark_pattern: 1,
+    girth: 1.0,
+};
+
+/// Every species, in id order. Trees first, then the understory.
+pub const ALL: [Species; 11] = [OAK, BEECH, BIRCH, MAPLE, SPRUCE, PINE, FIR, DOUGLAS, REDWOOD, FERN, HAZEL];
+/// Index of the first understory species in [`ALL`].
+pub const FIRST_UNDERSTORY: usize = 9;
+/// Seeded variants grown per species.
+pub const VARIANTS: [usize; 11] = [4, 4, 4, 4, 4, 4, 3, 3, 3, 3, 3];
