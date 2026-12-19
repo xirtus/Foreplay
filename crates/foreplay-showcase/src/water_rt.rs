@@ -37,8 +37,18 @@ fn rt_blocked(o: vec3f, dir: vec3f, t_max: f32) -> bool {
     return rayQueryGetCommittedIntersection(&rq).kind != RAY_QUERY_INTERSECTION_NONE;
 }
 
-// rgb = reflected radiance, a = 1 when the ray hit island geometry (0 = sky / not traced).
-fn rt_reflect(p: vec3f, r: vec3f) -> vec4f {
+// rgb = reflected radiance, a = weight (0 = sky / not traced). `ssr` is the one-tap screen-space
+// hit taken `ssr_d` metres along the ray: boats, trees and people are not in the TLAS, so when SSR
+// found something nearer than the traced static hit, the traced hit yields to it.
+fn rt_reflect(p: vec3f, r: vec3f, ssr: vec4f, ssr_d: f32) -> vec4f {
+    let w = rt_trace(p, r);
+    let nearer_ssr = select(0.0, ssr.a, w.a > 0.0 && rt_last_t > ssr_d * 1.25);
+    return vec4f(w.rgb, w.a * (1.0 - nearer_ssr));
+}
+
+var<private> rt_last_t: f32 = 0.0;
+
+fn rt_trace(p: vec3f, r: vec3f) -> vec4f {
     if (r.y <= 0.0) { return vec4f(0.0); }
     let dir = normalize(r);
     let o = p + vec3f(0.0, 0.04, 0.0);
@@ -48,6 +58,7 @@ fn rt_reflect(p: vec3f, r: vec3f) -> vec4f {
     let hit = rayQueryGetCommittedIntersection(&rq);
     if (hit.kind == RAY_QUERY_INTERSECTION_NONE) { return vec4f(0.0); }
     let hp = o + dir * hit.t;
+    rt_last_t = hit.t;
     // grazing rays skim the waves and hit the sand / sea floor right at the waterline, which the
     // water itself hides (and which is unlit underwater): leave those to SSR and the sky
     if (hp.y < o.y + 0.35) { return vec4f(0.0); }

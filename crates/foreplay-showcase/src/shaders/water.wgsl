@@ -454,11 +454,14 @@ fn underwater_surface(i: WOut, v: vec3f, n_up: vec3f, screen_uv: vec2f, dist: f3
 // @@FP_WATER_RT_BEGIN
 // Ray-traced reflection hook (water_rt.rs swaps this region for a `wgpu_ray_query`
 // version when the GPU has ray queries). rgb = reflected radiance, a = 1 on a hit.
-fn rt_reflect(p: vec3f, r: vec3f) -> vec4f { return vec4f(0.0); }
+fn rt_reflect(p: vec3f, r: vec3f, ssr: vec4f, ssr_d: f32) -> vec4f { return vec4f(0.0); }
 // @@FP_WATER_RT_END
 
+// how far along the reflected ray the one-tap SSR looks
+fn ssr_dist(range: f32) -> f32 { return clamp(range * 0.85, 8.0, 160.0); }
+
 fn ssr_lite(p: vec3f, r: vec3f, n: vec3f, screen_uv: vec2f, range: f32) -> vec4f {
-    let refl_dist = clamp(range * 0.85, 8.0, 160.0);
+    let refl_dist = ssr_dist(range);
     let c = g.view_proj * vec4f(p + r * refl_dist, 1.0);
     if (c.w <= 0.1) { return vec4f(0.0); }
     let ndc = c.xy / c.w;
@@ -717,7 +720,7 @@ fn shade_sea(i: WOut, gx: vec2f, gy: vec2f, from_below: bool) -> vec4f {
     let ssr = ssr_lite(p, r, n, screen_uv, dist);
     refl = mix(refl, ssr.rgb, ssr.a);
     // ray-traced island reflection wins where it hits (off-screen cliffs, town, hidden geometry)
-    let rtr = rt_reflect(p, r);
+    let rtr = rt_reflect(p, r, ssr, ssr_dist(dist));
     refl = mix(refl, rtr.rgb, rtr.a);
     let hv = normalize(sun_dir() + v);
     let ndoth = max(dot(n, hv), 0.0);
@@ -1024,7 +1027,7 @@ fn shade_inland(i: WOut) -> vec4f {
     let fres = f0 + (1.0 - f0) * pow(1.0 - ndotv, 5.0);
     let r = reflect(-v, n);
     let ssr = ssr_lite(p, r, n, screen_uv, dist);
-    let rtr = rt_reflect(p, r);
+    let rtr = rt_reflect(p, r, ssr, ssr_dist(dist));
     let refl = mix(mix(sky_reflect(r), ssr.rgb, ssr.a), rtr.rgb, rtr.a);
     let rough = mix(0.028, 0.3, foam_opacity);
     let h = normalize(sun_dir_v + v);
