@@ -60,9 +60,11 @@ impl IslandScene {
                 sand: &ctx.textures.sand,
                 strata: &ctx.textures.strata,
                 shingle: &ctx.textures.shingle,
+                build: ctx.build, // uw4-live
             },
         );
-        let shoal = Shoal::new(ctx.device, ctx.queue, ctx.shared_buf, ctx.msaa, ctx.caustics_near, ctx.caustics_deep, ctx.samplers);
+        // uw4-live: the live build passes `shadows` and adds the reef species and squid.
+        let shoal = Shoal::with_build(ctx.device, ctx.queue, ctx.shared_buf, ctx.msaa, ctx.caustics_near, ctx.caustics_deep, ctx.samplers, ctx.build, Some((&ctx.shadows.sun_depth_view, &ctx.shadows.float_depth_view)));
         let visibility = WaterVisibility::new(&terrain);
         Self { device: ctx.device.clone(), queue: ctx.queue.clone(), terrain, shoal, gulls, visibility }
     }

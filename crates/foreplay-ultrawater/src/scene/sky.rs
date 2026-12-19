@@ -165,6 +165,15 @@ impl SkySystem {
     /// Port note: the sky, irradiance and prefilter textures also get `COPY_SRC`
     /// (upstream has none) so tests and captures can read them back.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, mipgen: &mut MipGenerator, shared_buf: &wgpu::Buffer, samplers: &Samplers, msaa: u32, stage_tour: bool) -> Self {
+        Self::with_photo(device, queue, mipgen, shared_buf, samplers, msaa, stage_tour, None)
+    }
+
+    /// uw4-live: the live build's sky (`vista`/`staging`/`high-cloud` stages):
+    /// `cloudPlate` (`globalThis.__photoSky`, the photo material package's sky
+    /// plate) at bake binding 7, the live cube bake and background WGSL.
+    /// `photo_sky = None` is the src sky.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_photo(device: &wgpu::Device, queue: &wgpu::Queue, mipgen: &mut MipGenerator, shared_buf: &wgpu::Buffer, samplers: &Samplers, msaa: u32, stage_tour: bool, photo_sky: Option<&wgpu::TextureView>) -> Self {
         use wgpu::BindingResource::{Sampler, TextureView};
         use wgpu::TextureViewDimension::{Cube, D2Array, D2, D3};
         let f16 = wgpu::TextureFormat::Rgba16Float;
@@ -249,17 +258,26 @@ impl SkySystem {
         let cloud_pipe = compute_pipeline(device, "uw-cloud-noise", include_str!("../../shaders/sky_cloud_noise.wgsl"), "cs_cloud_noise", &cloud_bgl);
         let cloud_bg = bind(device, "uw-cloud-noise", &cloud_bgl, &[TextureView(&cloud_view)]);
 
-        let bake_bgl = layout(device, "uw-sky-bake", &[uniform_entry(0), tex_entry(1, D2), tex_entry(2, D2), sampler_entry(3), store_entry(4, f16, D2Array), tex_entry(5, D3), sampler_entry(6)]);
-        let bake_pipe = compute_pipeline(device, "uw-sky-bake", include_str!("../../shaders/sky_cube_bake.wgsl"), "cs_bake_sky_cube", &bake_bgl);
-        let bake_group = |output: &wgpu::TextureView| bind(device, "uw-sky-bake", &bake_bgl, &[
-            atmo_buf.as_entire_binding(),
-            TextureView(&atmosphere.trans_view),
-            TextureView(&atmosphere.sky_view),
-            Sampler(&samplers.lin_clamp),
-            TextureView(output),
-            TextureView(&cloud_view),
-            Sampler(&cloud_sampler),
-        ]);
+        // uw4-live: binding 7 `cloudPlate` and the live WGSL when a photo sky plate is given.
+        let bake_entries = [uniform_entry(0), tex_entry(1, D2), tex_entry(2, D2), sampler_entry(3), store_entry(4, f16, D2Array), tex_entry(5, D3), sampler_entry(6), tex_entry(7, D2)];
+        let bake_bgl = layout(device, "uw-sky-bake", &bake_entries[..if photo_sky.is_some() { 8 } else { 7 }]);
+        let bake_code = if photo_sky.is_some() { include_str!("../../shaders/live/sky_cube_bake.wgsl") } else { include_str!("../../shaders/sky_cube_bake.wgsl") };
+        let bake_pipe = compute_pipeline(device, "uw-sky-bake", bake_code, "cs_bake_sky_cube", &bake_bgl);
+        let bake_group = |output: &wgpu::TextureView| {
+            let mut entries = vec![
+                atmo_buf.as_entire_binding(),
+                TextureView(&atmosphere.trans_view),
+                TextureView(&atmosphere.sky_view),
+                Sampler(&samplers.lin_clamp),
+                TextureView(output),
+                TextureView(&cloud_view),
+                Sampler(&cloud_sampler),
+            ];
+            if let Some(plate) = photo_sky {
+                entries.push(TextureView(plate));
+            }
+            bind(device, "uw-sky-bake", &bake_bgl, &entries)
+        };
         let bake_bg = bake_group(&cube_mip0);
         let (tour_tex, tour_bg) = if stage_tour {
             // A single desktop mip (48 MiB). The active cube, irradiance and
@@ -279,7 +297,7 @@ impl SkySystem {
                 wgpu::BindGroupLayoutEntry { binding: 2, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
             ],
         });
-        let bg_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("uw-sky-bg"), source: wgpu::ShaderSource::Wgsl(include_str!("../../shaders/sky_bg.wgsl").into()) });
+        let bg_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("uw-sky-bg"), source: wgpu::ShaderSource::Wgsl(if photo_sky.is_some() { include_str!("../../shaders/live/sky_bg.wgsl") } else { include_str!("../../shaders/sky_bg.wgsl") }.into()) });
         let bg_bg = bind(device, "uw-sky-bg", &bg_bgl, &[shared_buf.as_entire_binding(), TextureView(&cube), Sampler(&samplers.lin_clamp)]);
 
         let mut sky = Self {

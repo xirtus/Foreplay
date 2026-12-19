@@ -187,6 +187,19 @@ pub struct Shoal {
     layout: wgpu::PipelineLayout,
     module: wgpu::ShaderModule,
     pipelines: HashMap<u32, wgpu::RenderPipeline>,
+    /// uw4-live: which upstream build (`Live` adds the reef species and the squid).
+    build: crate::build::Build,
+    squid: Option<Squid>,
+}
+
+/// uw4-live: the live build's `createSquid(device, layout, group, upload, msaa)`.
+struct Squid {
+    body: wgpu::Buffer,
+    index: wgpu::Buffer,
+    index_count: u32,
+    axis: wgpu::Buffer,
+    module: wgpu::ShaderModule,
+    pipelines: HashMap<u32, wgpu::RenderPipeline>,
 }
 
 impl Shoal {
@@ -202,7 +215,26 @@ impl Shoal {
         caustics_deep: &wgpu::TextureView,
         samplers: &Samplers,
     ) -> Self {
-        let fish = build_fish();
+        Self::with_build(device, queue, shared, msaa, caustics_near, caustics_deep, samplers, crate::build::Build::Src, None)
+    }
+
+    /// uw4-live: `createShoal(device, sharedBuf, msaa, caustics, samplers[, shadows])`
+    /// for either build. `Live` needs `shadows` (`sunDepthView`, `floatDepthView`)
+    /// and a shared buffer sized for the live `WaterShared`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_build(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        shared: &wgpu::Buffer,
+        msaa: u32,
+        caustics_near: &wgpu::TextureView,
+        caustics_deep: &wgpu::TextureView,
+        samplers: &Samplers,
+        build: crate::build::Build,
+        shadows: Option<(&wgpu::TextureView, &wgpu::TextureView)>,
+    ) -> Self {
+        let live = build.is_live();
+        let fish = if live { super::shoal_live::build_fish() } else { build_fish() };
         let upload = |label: &str, bytes: &[u8], usage: wgpu::BufferUsages| {
             // WebGPU writeBuffer needs a 4-byte multiple; pad like a Uint16Array of odd length would be.
             let size = (bytes.len() as u64).div_ceil(4) * 4;
@@ -239,7 +271,11 @@ impl Shoal {
                 wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
                 texture(2),
                 texture(3),
-            ],
+            ][..]
+                .iter()
+                .cloned()
+                .chain(if live { live_shadow_entries() } else { Vec::new() })
+                .collect::<Vec<_>>(),
         });
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("uw-shoal"),
@@ -249,17 +285,43 @@ impl Shoal {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&samplers.lin_rep) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(caustics_near) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(caustics_deep) },
-            ],
+            ][..]
+                .iter()
+                .cloned()
+                .chain(match (live, shadows) {
+                    (true, Some((sun, float))) => vec![
+                        wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&samplers.cmp) },
+                        wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(sun) },
+                        wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(float) },
+                    ],
+                    (true, None) => panic!("live shoal needs the shadow maps"),
+                    _ => Vec::new(),
+                })
+                .collect::<Vec<_>>(),
         });
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("uw-shoal"), source: wgpu::ShaderSource::Wgsl(SHOAL_WGSL.into()) });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("uw-shoal"), source: wgpu::ShaderSource::Wgsl(if live { super::shoal_live::SHOAL_WGSL } else { SHOAL_WGSL }.into()) });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("uw-shoal"), bind_group_layouts: &[Some(&bindings)], immediate_size: 0 });
-        let mut shoal = Shoal { body, index, index_count: fish.indices.len() as u32, instances, data, group, layout, module, pipelines: HashMap::new() };
+        let squid = live.then(|| {
+            let mesh = super::shoal_live::build_squid();
+            Squid {
+                body: upload("uw-squid-body", bytemuck::cast_slice(&mesh.vertices), wgpu::BufferUsages::VERTEX),
+                index: upload("uw-squid-index", bytemuck::cast_slice(&mesh.indices), wgpu::BufferUsages::INDEX),
+                index_count: mesh.indices.len() as u32,
+                axis: device.create_buffer(&wgpu::BufferDescriptor { label: Some("uw-squid-motion"), size: 32, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
+                module: device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("uw-squid"), source: wgpu::ShaderSource::Wgsl(super::shoal_live::SQUID_WGSL.into()) }),
+                pipelines: HashMap::new(),
+            }
+        });
+        let mut shoal = Shoal { body, index, index_count: fish.indices.len() as u32, instances, data, group, layout, module, pipelines: HashMap::new(), build, squid };
         shoal.pipeline(device, msaa);
         shoal
     }
 
     /// `pipeline(samples)`: cached per MSAA sample count.
     pub fn pipeline(&mut self, device: &wgpu::Device, samples: u32) -> &wgpu::RenderPipeline {
+        if let Some(squid) = &mut self.squid {
+            squid.pipeline(device, &self.layout, samples);
+        }
         let (layout, module) = (&self.layout, &self.module);
         self.pipelines.entry(samples).or_insert_with(|| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -320,12 +382,17 @@ impl Shoal {
                 continue;
             }
             let slot = &mut self.data[visible * COUNT * 8..(visible + 1) * COUNT * 8];
-            sample_shoal(school, time, slot, true);
+            if self.build.is_live() {
+                super::shoal_live::sample_shoal(school, time, slot, true);
+            } else {
+                sample_shoal(school, time, slot, true);
+            }
             if any_fish_in_view(&planes, slot) {
                 visible += 1;
             }
         }
         if visible == 0 {
+            self.draw_squid(queue, pass, &planes, eye, samples, time);
             return 0;
         }
         queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&self.data[..visible * COUNT * 8]));
@@ -337,6 +404,96 @@ impl Shoal {
         pass.set_index_buffer(self.index.slice(..), wgpu::IndexFormat::Uint16);
         let fish = (visible * COUNT) as u32;
         pass.draw_indexed(0..self.index_count, 0, 0..fish);
+        self.draw_squid(queue, pass, &planes, eye, samples, time);
         fish
+    }
+
+    /// uw4-live: the live `squid.draw(pass, viewProj, eye, samples, time)`.
+    fn draw_squid(&self, queue: &wgpu::Queue, pass: &mut wgpu::RenderPass<'_>, planes: &[f32; 24], eye: [f64; 3], samples: u32, time: f64) {
+        let Some(squid) = &self.squid else { return };
+        if (eye[2] - 242.7).abs() > 28.0 || (eye[0] + 1.11).abs() > 28.0 || (eye[1] + 2.18).abs() > 28.0 {
+            return;
+        }
+        let data = super::shoal_live::squid_pose(time);
+        let (x, y, z) = (data[0], data[1], data[2]);
+        if !aabb_in_frustum(planes, x - 0.22, y - 0.11, z - 0.22, x + 0.22, y + 0.11, z + 0.22) {
+            return;
+        }
+        queue.write_buffer(&squid.axis, 0, bytemuck::cast_slice(&data));
+        pass.set_pipeline(squid.pipelines.get(&samples).expect("squid pipeline"));
+        pass.set_bind_group(0, &self.group, &[]);
+        pass.set_vertex_buffer(0, squid.body.slice(..));
+        pass.set_vertex_buffer(1, squid.axis.slice(..));
+        pass.set_index_buffer(squid.index.slice(..), wgpu::IndexFormat::Uint16);
+        pass.draw_indexed(0..squid.index_count, 0, 0..1);
+    }
+}
+
+/// uw4-live: bindings 4-6 of the live shoal layout (`cmpSmp`, `sunShadowTex`, `floatShadowTex`).
+fn live_shadow_entries() -> Vec<wgpu::BindGroupLayoutEntry> {
+    let depth = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+        count: None,
+    };
+    vec![
+        wgpu::BindGroupLayoutEntry { binding: 4, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison), count: None },
+        depth(5),
+        depth(6),
+    ]
+}
+
+impl Squid {
+    /// `pipeline(samples)` of `createSquid`: premultiplied blend, no culling.
+    fn pipeline(&mut self, device: &wgpu::Device, layout: &wgpu::PipelineLayout, samples: u32) {
+        let module = &self.module;
+        self.pipelines.entry(samples).or_insert_with(|| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("uw-squid"),
+                layout: Some(layout),
+                vertex: wgpu::VertexState {
+                    module,
+                    entry_point: Some("squidVS"),
+                    compilation_options: Default::default(),
+                    buffers: &[
+                        Some(wgpu::VertexBufferLayout {
+                            array_stride: 40,
+                            step_mode: wgpu::VertexStepMode::Vertex,
+                            attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x2],
+                        }),
+                        Some(wgpu::VertexBufferLayout {
+                            array_stride: 32,
+                            step_mode: wgpu::VertexStepMode::Instance,
+                            attributes: &wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x4],
+                        }),
+                    ],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module,
+                    entry_point: Some("squidFS"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: wgpu::TextureFormat::Rgba16Float,
+                        blend: Some(wgpu::BlendState {
+                            color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
+                            alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
+                        }),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default() },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: wgpu::MultisampleState { count: samples, ..Default::default() },
+                multiview_mask: None,
+                cache: None,
+            })
+        });
     }
 }

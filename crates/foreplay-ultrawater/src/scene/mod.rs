@@ -14,6 +14,7 @@ pub mod intertidal;
 pub mod reef;
 pub mod reef_visibility;
 pub mod shoal;
+pub mod shoal_live; // uw4-live
 pub mod gulls;
 // ---- uw2-props end
 pub mod floater_meshes;

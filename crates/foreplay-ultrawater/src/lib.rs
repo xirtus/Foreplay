@@ -34,6 +34,7 @@
 #![allow(missing_debug_implementations)]
 
 pub mod app;
+pub mod build; // uw4-live
 pub mod engine;
 pub mod gpu;
 pub mod scene;

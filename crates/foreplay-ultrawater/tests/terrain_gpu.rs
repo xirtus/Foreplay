@@ -94,6 +94,7 @@ fn terrain_beach_and_aerial_views() {
         sand: &tex.sand,
         strata: &tex.strata,
         shingle: &tex.shingle,
+        build: foreplay_ultrawater::build::Build::Src,
     });
     eprintln!("TerrainSystem::new {:.2}s", t0.elapsed().as_secs_f32());
     assert!(shore.rock_field.is_some(), "the terrain should publish the rock boundary field");

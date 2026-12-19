@@ -179,7 +179,7 @@ impl PostFx {
             bind::tex(6, c, Cube),
             bind::store_rgba16f(7),
         ]);
-        let m = bind::module(device, "post-uw-apply", include_str!("../../shaders/post_uw_apply.wgsl"));
+        let m = bind::module(device, "post-uw-apply", crate::uw_wgsl!("post_uw_apply.wgsl"));
         let uw_pipe = bind::compute(device, "post-uw-apply", &bind::pipeline_layout(device, &uw_bgl), &m, "cs_uw_apply");
 
         // 2. Auto-exposure
@@ -211,7 +211,7 @@ impl PostFx {
             bind::sampler(3, f, Filtering),
             bind::storage(4, S::VERTEX, true),
         ]);
-        let m = bind::module(device, "post-composite", include_str!("../../shaders/post_composite.wgsl"));
+        let m = bind::module(device, "post-composite", crate::uw_wgsl!("post_composite.wgsl"));
         let comp_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("post-composite"),
             layout: Some(&bind::pipeline_layout(device, &comp_bgl)),

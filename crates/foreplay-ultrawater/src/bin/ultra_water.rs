@@ -18,6 +18,7 @@ use foreplay_ultrawater::app::frame::{capture_view, Frame, OpaqueScene, Quality,
 use foreplay_ultrawater::app::island::IslandScene;
 use foreplay_ultrawater::scene::navigation::NavKey;
 use foreplay_ultrawater::app::views::{self, Pose};
+use foreplay_ultrawater::build::Build;
 use std::collections::HashSet;
 use std::sync::Arc;
 use winit::application::ApplicationHandler;
@@ -34,6 +35,8 @@ struct Args {
     frames: u32,
     msaa: u32,
     sea: bool,
+    /// uw4-live: `--build live|src` (default live).
+    build: Build,
 }
 
 /// The scene builder: the island, or nothing (`--sea`).
@@ -42,7 +45,7 @@ fn scenes(sea: bool) -> impl FnOnce(&mut SceneContext<'_>) -> Vec<Box<dyn Opaque
 }
 
 fn parse() -> Args {
-    let mut a = Args { capture: None, views: vec!["Open ocean".into()], width: 1280, height: 720, frames: 120, msaa: 4, sea: false };
+    let mut a = Args { capture: None, views: vec!["Open ocean".into()], width: 1280, height: 720, frames: 120, msaa: 4, sea: false, build: Build::Live };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         let mut v = || it.next().unwrap_or_else(|| panic!("{k} needs a value"));
@@ -54,8 +57,9 @@ fn parse() -> Args {
             "--frames" => a.frames = v().parse().expect("--frames"),
             "--msaa" => a.msaa = v().parse().expect("--msaa"),
             "--sea" => a.sea = true,
+            "--build" => a.build = Build::parse(&v()).expect("--build live|src"),
             "--help" | "-h" => {
-                println!("ultra_water [--capture DIR --views \"A,B\" --width W --height H --frames N] [--view NAME] [--msaa 1|4] [--sea]");
+                println!("ultra_water [--capture DIR --views \"A,B\" --width W --height H --frames N] [--view NAME] [--msaa 1|4] [--sea] [--build live|src]");
                 std::process::exit(0);
             }
             _ => panic!("unknown argument {k}"),
@@ -94,7 +98,7 @@ fn capture(args: &Args, dir: &str) {
     let (device, queue, info) = foreplay_ultrawater::gpu::headless::device().expect("GPU");
     eprintln!("adapter {}", info.name);
     device.on_uncaptured_error(Arc::new(|e| panic!("wgpu: {e}")));
-    let quality = Quality { msaa: args.msaa, ..Quality::desktop() };
+    let quality = Quality { msaa: args.msaa, build: args.build, ..Quality::desktop() };
     let t0 = std::time::Instant::now();
     let mut frame = Frame::new(&device, &queue, quality, wgpu::TextureFormat::Rgba8Unorm, args.width, args.height, scenes(args.sea));
     eprintln!("setup {:.1} s", t0.elapsed().as_secs_f64());
@@ -205,7 +209,7 @@ impl ApplicationHandler for App {
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
         surface.configure(&device, &config);
-        let quality = Quality { msaa: self.args.msaa, ..Quality::desktop() };
+        let quality = Quality { msaa: self.args.msaa, build: self.args.build, ..Quality::desktop() };
         let frame = Frame::new(&device, &queue, quality, format, config.width, config.height, scenes(self.args.sea));
         let cam = FreeCam::from_pose(&frame.pose);
         self.state = Some(State { window, surface, config, frame, cam, keys: HashSet::new(), dragging: false, last_cursor: None, free: false, last: std::time::Instant::now(), view_index: 0 });

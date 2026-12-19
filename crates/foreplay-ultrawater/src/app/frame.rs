@@ -48,7 +48,7 @@ use crate::water::marine_snow::MarineSnow;
 use crate::water::spray::{Spray, SprayInputs, SprayRock};
 use crate::water::water_query::{ShoreViews as QueryShoreViews, WaterQuery};
 use crate::scene::sky::SkySystem;
-use crate::water::bake_textures::{bake_water_textures, WaterTextures};
+use crate::water::bake_textures::WaterTextures;
 use crate::water::coastal_memory::{CoastalCamera, CoastalMemory, Footprint};
 use crate::water::ocean_sim::{OceanParams, OceanSim, CASCADE_LENGTHS};
 use crate::water::ocean_surface::{OceanSurface, SurfaceTextures};
@@ -72,20 +72,22 @@ pub struct Quality {
     pub auto_resolution: bool,
     /// `mobile`: 2048 sun shadow, no staged tour sky, no bloom.
     pub mobile: bool,
+    /// uw4-live: which upstream build to reproduce (`Src` by default).
+    pub build: crate::build::Build,
 }
 
 impl Quality {
     /// Desktop: `{ resolution: 1.0, msaa: 4, reflections: true, reflectionScale: 0.5 }`.
     pub fn desktop() -> Self {
-        Self { resolution: 1.0, msaa: 4, reflections: true, reflection_scale: 0.5, auto_resolution: false, mobile: false }
+        Self { resolution: 1.0, msaa: 4, reflections: true, reflection_scale: 0.5, auto_resolution: false, mobile: false, build: crate::build::Build::Src }
     }
     /// Mobile: `{ resolution: 0.6, msaa: 1, reflections: true, reflectionScale: 0.35, autoResolution: true }`.
     pub fn mobile() -> Self {
-        Self { resolution: 0.6, msaa: 1, reflections: true, reflection_scale: 0.35, auto_resolution: true, mobile: true }
+        Self { resolution: 0.6, msaa: 1, reflections: true, reflection_scale: 0.35, auto_resolution: true, mobile: true, build: crate::build::Build::Src }
     }
     /// `?speed`: `{ resolution: 1, msaa: 1, reflections: true, reflectionScale: .33 }`.
     pub fn speed() -> Self {
-        Self { resolution: 1.0, msaa: 1, reflections: true, reflection_scale: 0.33, auto_resolution: false, mobile: false }
+        Self { resolution: 1.0, msaa: 1, reflections: true, reflection_scale: 0.33, auto_resolution: false, mobile: false, build: crate::build::Build::Src }
     }
 }
 
@@ -110,6 +112,8 @@ pub struct SceneContext<'a> {
     pub msaa: u32,
     pub hdr_format: wgpu::TextureFormat,
     pub depth_format: wgpu::TextureFormat,
+    /// uw4-live: `quality.build`.
+    pub build: crate::build::Build,
 }
 
 /// Arguments of `terrain.drawMain(pass, ctx.msaa, viewProj, curH, eye, reflection.colorView)`
@@ -394,20 +398,29 @@ impl Frame {
         height: u32,
         build_scenes: impl FnOnce(&mut SceneContext<'_>) -> Vec<Box<dyn OpaqueScene>>,
     ) -> Self {
+        crate::build::set_current(quality.build); // uw4-live: systems pick their live WGSL (uw_wgsl!)
         let samplers = Samplers::new(device);
         let hero_rock = island_height::hero_rock();
         let shared_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("uw-water-shared"),
-            size: WATER_SHARED_BYTES as u64,
+            size: (WATER_SHARED_BYTES + crate::build::LIVE_SHARED_EXTRA_BYTES) as u64, // uw4-live: room for the live `jetWater`
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         // const shoreBake = bakeShoreMapAsync(device, islandHeight, 1800, 512, heroRock);
         let mut shore = bake_island_shore_map(device, queue);
         let mut mipgen = MipGenerator::new(device, queue);
-        let sky = SkySystem::new(device, queue, &mut mipgen, &shared_buf, &samplers, quality.msaa, !quality.mobile);
-        let tex = bake_water_textures(device, queue, &mut mipgen, 512);
-        let ocean = OceanSim::new(device, queue, &mut mipgen, OceanParams::default());
+        // uw4-live: the live sky bakes the photo package's cloud plate (if `tools/live/materials.mjs` made it).
+        let photo = if quality.build.is_live() { crate::build::PhotoMaterials::load() } else { None };
+        if quality.build.is_live() && photo.is_none() {
+            eprintln!("ultra water: no photo materials at {} (run tools/live/materials.mjs); live sky falls back to src", crate::build::PhotoMaterials::path().display());
+        }
+        let photo_sky = photo.as_ref().map(|p| p.upload_sky(device, queue));
+        let sky = SkySystem::with_photo(device, queue, &mut mipgen, &shared_buf, &samplers, quality.msaa, !quality.mobile, photo_sky.as_ref());
+        // uw4-live: photo layers in the sand array, `photoFoam`, `tex.bubbles`.
+        let tex = crate::water::bake_textures::bake_water_textures_for(device, queue, &mut mipgen, 512, photo.as_ref().map(|p| p.layers()));
+        let photo_foam = photo.as_ref().map(|p| p.upload_foam(device, queue, &mut mipgen));
+        let ocean = OceanSim::new(device, queue, &mut mipgen, if quality.build.is_live() { OceanParams { capillary_fade: 0.009, ..OceanParams::default() } } else { OceanParams::default() }) /* uw4-live: photo stage 'sea' */;
         let caustics = WaveCaustics::new(device, queue, &ocean, &mut mipgen, &samplers.lin_rep);
         let shadows = ShadowMaps::new(device, queue, if quality.mobile { 2048 } else { 4096 }, 1024);
 
@@ -427,6 +440,7 @@ impl Frame {
                 msaa: quality.msaa,
                 hdr_format: HDR_FORMAT,
                 depth_format: DEPTH_FORMAT,
+                build: quality.build, // uw4-live
             };
             build_scenes(&mut ctx)
         };
@@ -443,7 +457,7 @@ impl Frame {
         let footprints: Vec<Footprint> = scenes.iter().flat_map(|s| s.shore_rocks()).collect();
         let coast_memory = CoastalMemory::new(device, queue, &shared_buf, &shore, &samplers.lin_clamp, &island_height::island_height, &footprints);
         let rock_field = shore.rock_field.as_ref().expect("rock field");
-        let surface = OceanSurface::new(
+        let surface = OceanSurface::with_photo(
             device,
             queue,
             &shared_buf,
@@ -460,6 +474,7 @@ impl Frame {
                 float_shadow_depth: &shadows.float_depth_view,
             },
             &samplers,
+            photo_foam.as_ref().zip(tex.bubbles.as_ref()), // uw4-live
         );
         // surface.params.rock = [heroRock.x, heroRock.z, 8.5, 0];
         let surface_params = SurfaceParams { rock: [hero_rock.0 as f32, hero_rock.1 as f32, 8.5, 0.0], ..Default::default() };
@@ -860,6 +875,14 @@ impl Frame {
         sp.wave_damp[1] = v.chop_damp;
         sp.optics[3] = v.mist;
         sp.shore_wave[0] = v.shore_amplitude;
+        // uw4-live: the live selectView raises the Beach walk swash (amplitude .88, steepness 1.13).
+        if self.quality.build.is_live() {
+            let beach = v.parent == "Beach walk";
+            if beach {
+                sp.shore_wave[0] = 0.88;
+            }
+            sp.shore_wave[3] = if beach { 1.13 } else { 1.0 };
+        }
         self.set_sun(v.sun.0, v.sun.1, v.sun.2);
         // views[name]()
         self.pose = v.pose;
@@ -1226,6 +1249,7 @@ impl Frame {
                 }
             } else {
                 // underFlags.w gates sampling. Keep the previous binding through dive and frustum transitions.
+                self.surface.refl_depth = self.reflection.depth_view.clone(); // uw4-live: reflection.depthView
                 self.surface.draw(&mut p, self.ocean.parity(), &t.opaque_color_view, &t.resolved_depth_view, self.reflection.color_view(), Some(cam.forward), cam.fov_y, cam.aspect);
                 let eye = cam.eye.map(|v| v as f32);
                 self.spray.draw(&mut p, &t.resolved_depth_view, self.ocean.parity(), Some(eye), Some(&cam.view_proj_reversed_z), self.frame_has_impacts, self.wake.spraying);

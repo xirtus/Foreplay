@@ -187,7 +187,7 @@ impl OceanSim {
 
         let layout = |entries: &[wgpu::BindGroupLayoutEntry]| device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries });
         let init_bgl = layout(&[buf_entry(0, Uniform), buf_entry(1, Storage { read_only: false })]);
-        let init_pipe = pipeline(device, "ocean-init", include_str!("../../shaders/ocean_init.wgsl"), "cs_init_spectrum", &init_bgl);
+        let init_pipe = pipeline(device, "ocean-init", crate::uw_wgsl!("ocean_init.wgsl"), "cs_init_spectrum", &init_bgl);
         let init_bg = bind(device, &init_bgl, &[init_uniform.as_entire_binding(), h0.as_entire_binding()]);
 
         let h_bgl = layout(&[buf_entry(0, Uniform), buf_entry(1, Storage { read_only: true }), buf_entry(2, Storage { read_only: false }), buf_entry(3, Storage { read_only: false })]);
@@ -195,7 +195,7 @@ impl OceanSim {
         let h_bg = bind(device, &h_bgl, &[step_uniform.as_entire_binding(), h0.as_entire_binding(), mid0.as_entire_binding(), mid1.as_entire_binding()]);
 
         let v_bgl = layout(&[buf_entry(0, Uniform), buf_entry(1, Storage { read_only: true }), buf_entry(2, Storage { read_only: true }), tex_entry(3), store_entry(4), store_entry(5)]);
-        let v_pipe = pipeline(device, "ocean-fft-v", include_str!("../../shaders/ocean_fft_v.wgsl"), "cs_fft_vertical_assemble", &v_bgl);
+        let v_pipe = pipeline(device, "ocean-fft-v", crate::uw_wgsl!("ocean_fft_v.wgsl"), "cs_fft_vertical_assemble", &v_bgl);
         let v_bg = [0usize, 1].map(|prev| bind(device, &v_bgl, &[
             step_uniform.as_entire_binding(),
             mid0.as_entire_binding(),

@@ -130,7 +130,7 @@ impl UnderwaterPass {
             bind::tex(8, c, D2Array),
             bind::storage(9, c, false),
         ]);
-        let lm = bind::module(device, "uw-lens", include_str!("../../shaders/uw_lens.wgsl"));
+        let lm = bind::module(device, "uw-lens", crate::uw_wgsl!("uw_lens.wgsl"));
         let lens_pipe = bind::compute(device, "uw-lens", &bind::pipeline_layout(device, &lens_bgl), &lm, "cs_uw_lens");
 
         let shaft_bgl = bind::layout(device, "uw-shafts", &[
@@ -146,7 +146,7 @@ impl UnderwaterPass {
             bind::store_rgba16f(9),
             bind::storage(10, c, true),
         ]);
-        let sm = bind::module(device, "uw-shafts", include_str!("../../shaders/uw_shafts.wgsl"));
+        let sm = bind::module(device, "uw-shafts", crate::uw_wgsl!("uw_shafts.wgsl"));
         let shaft_pipe = bind::compute(device, "uw-shafts", &bind::pipeline_layout(device, &shaft_bgl), &sm, "cs_uw_shafts");
 
         let (shaft_tex, shaft_view) = shaft_texture(device, 1, 1);

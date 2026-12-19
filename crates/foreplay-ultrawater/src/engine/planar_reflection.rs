@@ -111,6 +111,9 @@ pub struct PlanarReflection {
     /// `color_view` when active this frame, else `empty_view`.
     pub active_view: wgpu::TextureView,
     pub version: u32,
+    /// uw4-live: the live build samples the reflected depth (`reflectedDepth`)
+    /// and puts the oblique Z row into `textureMatrix`.
+    pub live: bool,
 }
 
 impl PlanarReflection {
@@ -147,6 +150,7 @@ impl PlanarReflection {
             color_view: None,
             mip0_view: None,
             depth_view: None,
+            live: crate::build::current().is_live(),
             mip_plan: Vec::new(),
             needs_mips: false,
             empty_tex,
@@ -208,7 +212,7 @@ impl PlanarReflection {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Depth32Float,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: if self.live { wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING } else { wgpu::TextureUsages::RENDER_ATTACHMENT },
             view_formats: &[],
         });
         self.color_view = Some(color.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2), base_mip_level: 0, mip_level_count: Some(self.mip_count), ..Default::default() }));
@@ -274,6 +278,13 @@ impl PlanarReflection {
         // Lengyel Reversed-Z oblique near plane at y = 0 (keep y >= 0)
         let ob_proj = apply_oblique_near_reversed_z(&proj, &self.refl_view, [0.0, 1.0, 0.0, 0.0]);
         self.refl_view_proj = mat4::multiply(&ob_proj, &self.refl_view);
+        if self.live {
+            // uw4-live: ocean uses camera-relative directions through the Z row.
+            self.texture_matrix[2] = self.refl_view_proj[2];
+            self.texture_matrix[6] = self.refl_view_proj[6];
+            self.texture_matrix[10] = self.refl_view_proj[10];
+            self.texture_matrix[14] = ob_proj[14];
+        }
         self.refl_eye = r_eye.map(|v| v as f32);
 
         let mut cf = [0.0f32; 36];
@@ -294,7 +305,7 @@ impl PlanarReflection {
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: self.depth_view.as_ref().unwrap(),
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Discard }),
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: if self.live { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard } }),
                     stencil_ops: None,
                 }),
                 timestamp_writes: None,

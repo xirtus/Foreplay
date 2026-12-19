@@ -277,7 +277,7 @@ impl WaterQuery {
             bind::storage(9, c, false),
             bind::tex(10, c, D::D2Array),
         ]);
-        let module = bind::module(device, "uw-water-query", WATER_QUERY_WGSL);
+        let module = bind::module(device, "uw-water-query", crate::uw_wgsl!("water_query.wgsl")) /* uw4-live */;
         let pipeline = bind::compute(device, "uw-water-query", &bind::pipeline_layout(device, &bgl), &module, "cs_water_query");
         let bind_groups = [0usize, 1].map(|p| {
             bind::group(device, "uw-water-query", &bgl, &[

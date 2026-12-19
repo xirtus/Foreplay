@@ -6,7 +6,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const src = path.resolve(process.argv[2] ?? '../../../ext/gelatin-ultra-water-native');
-const out = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../shaders');
+// uw4-live: ULTRA_WATER_SHADERS_OUT redirects the output (tools/live/extract-live.mjs writes shaders/live).
+const out = process.env.ULTRA_WATER_SHADERS_OUT ?? path.resolve(path.dirname(new URL(import.meta.url).pathname), '../shaders');
 const load = rel => import(pathToFileURL(path.join(src, rel)).href);
 const header = (from) => `// Generated from Ultra Water (MIT, (c) 2026 Humpalumps) ${from}\n// by tools/extract-shaders.mjs. Do not edit by hand: change the generator or port the change.\n`;
 const write = (name, from, code) => { fs.writeFileSync(path.join(out, name), header(from) + code.trimStart()); console.log(name, code.length); };
@@ -123,3 +124,8 @@ write('river.wgsl', 'src/water/RiverSurface.js RIVER_WGSL', river.RIVER_WGSL);
 const falls = await load('src/water/Falls.js');
 write('falls.wgsl', 'src/water/Falls.js FALLS_WGSL', falls.FALLS_WGSL);
 // ---- uw4-river end
+// ---- uw4-live begin
+// Live-build-only shaders (present only when run on the transformed tree of
+// tools/live/transform.mjs): the reef squid (web stage reef-squid).
+if (shoal.SQUID_WGSL) write('squid.wgsl', 'src/scene/shoal.js SQUID_WGSL (live build)', shoal.SQUID_WGSL);
+// ---- uw4-live end

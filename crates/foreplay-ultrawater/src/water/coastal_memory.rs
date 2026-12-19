@@ -282,7 +282,7 @@ impl CoastalMemory {
                 tex_entry(10, wgpu::TextureViewDimension::D2Array),
             ],
         });
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("uw-cove-memory"), source: wgpu::ShaderSource::Wgsl(COASTAL_MEMORY_WGSL.into()) });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("uw-cove-memory"), source: wgpu::ShaderSource::Wgsl(crate::uw_wgsl!("coastal_memory.wgsl").into()) /* uw4-live */ });
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("uw-cove-memory"),
             layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&layout)], immediate_size: 0 })),

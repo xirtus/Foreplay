@@ -47,7 +47,7 @@ impl MarineSnow {
         });
         let v = wgpu::ShaderStages::VERTEX;
         let bgl = bind::layout(device, "uw-marine-snow", &[bind::uniform(0, v), bind::storage(1, v, true)]);
-        let module = bind::module(device, "uw-marine-snow", MARINE_SNOW_WGSL);
+        let module = bind::module(device, "uw-marine-snow", crate::uw_wgsl!("marine_snow.wgsl")) /* uw4-live */;
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("uw-marine-snow"),
             layout: Some(&bind::pipeline_layout(device, &bgl)),

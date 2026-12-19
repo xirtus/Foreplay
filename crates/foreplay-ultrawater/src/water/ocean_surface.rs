@@ -194,7 +194,13 @@ pub struct OceanSurface {
     pub pipelines: SurfacePipelines,
     pub no_wake_pipelines: SurfacePipelines,
     bg0: [wgpu::BindGroup; 2],
-    bg1: Option<(wgpu::BindGroup, [wgpu::TextureView; 3])>,
+    bg1: Option<(wgpu::BindGroup, [wgpu::TextureView; 4])>,
+    /// uw4-live: live build (bindings 16/17 `foamPhoto`/`foamBubbles`, group 1
+    /// binding 3 `reflectedDepth`, live WGSL). Plunging-breaker curl sheets
+    /// (`cs_curl`/`vs_curl`) are not ported.
+    pub live: bool,
+    /// uw4-live: `reflection.depthView` for the next draw (resolved depth if `None`).
+    pub refl_depth: Option<wgpu::TextureView>,
 }
 
 fn entry(binding: u32, visibility: wgpu::ShaderStages, ty: wgpu::BindingType) -> wgpu::BindGroupLayoutEntry {
@@ -210,6 +216,13 @@ fn depth_tex() -> wgpu::BindingType {
 impl OceanSurface {
     /// `new OceanSurface(device, sharedBuf, ocean, shore, sky, foamView, shadows, samplers)`.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, shared: &wgpu::Buffer, ocean: &OceanSim, textures: SurfaceTextures<'_>, samplers: &Samplers) -> Self {
+        Self::with_photo(device, queue, shared, ocean, textures, samplers, None)
+    }
+
+    /// uw4-live: `new OceanSurface(...)` of the live build when `photo` holds
+    /// `(shore.foamPhoto, shore.foamBubbles)`; `None` is the src surface.
+    pub fn with_photo(device: &wgpu::Device, queue: &wgpu::Queue, shared: &wgpu::Buffer, ocean: &OceanSim, textures: SurfaceTextures<'_>, samplers: &Samplers, photo: Option<(&wgpu::TextureView, &wgpu::TextureView)>) -> Self {
+        let live = photo.is_some();
         use wgpu::util::DeviceExt;
         let upload = |g: PolarGrid, label: &str| {
             let _ = queue;
@@ -242,14 +255,18 @@ impl OceanSurface {
                 entry(13, S::FRAGMENT, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }),
                 entry(14, S::FRAGMENT, tex(D::D2Array)),
                 entry(15, S::VERTEX, tex(D::D2Array)),
-            ],
+            ][..]
+                .iter()
+                .cloned()
+                .chain(if live { vec![entry(16, S::FRAGMENT, tex(D::D2)), entry(17, S::FRAGMENT, tex(D::D2))] } else { Vec::new() })
+                .collect::<Vec<_>>(),
         });
         let bgl1 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("uw-ocean-surface-g1"),
-            entries: &[entry(0, S::FRAGMENT, tex(D::D2)), entry(1, S::FRAGMENT, depth_tex()), entry(2, S::FRAGMENT, tex(D::D2))],
+            entries: &[entry(0, S::FRAGMENT, tex(D::D2)), entry(1, S::FRAGMENT, depth_tex()), entry(2, S::FRAGMENT, tex(D::D2)), entry(3, S::FRAGMENT, depth_tex())][..if live { 4 } else { 3 }],
         });
 
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("uw-ocean-surface"), source: wgpu::ShaderSource::Wgsl(OCEAN_SURFACE_WGSL.into()) });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("uw-ocean-surface"), source: wgpu::ShaderSource::Wgsl(if live { include_str!("../../shaders/live/ocean_surface.wgsl") } else { OCEAN_SURFACE_WGSL }.into()) });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("uw-ocean-surface"), bind_group_layouts: &[Some(&bgl0), Some(&bgl1)], immediate_size: 0 });
         let make_surface = |cull: Option<wgpu::Face>, no_wake_or_debug: f64| {
             let face_mode = match cull {
@@ -258,7 +275,7 @@ impl OceanSurface {
                 None => 0.0,
             };
             let vs_constants = [("SKIP_WAKE", no_wake_or_debug)];
-            let fs_constants = [("FACE_MODE", face_mode), ("SKIP_WAKE", no_wake_or_debug), ("SKIP_DEBUG", no_wake_or_debug)];
+            let fs_constants = [("FACE_MODE", face_mode), ("SKIP_WAKE", no_wake_or_debug), ("SKIP_DEBUG", if live { 1.0 } else { no_wake_or_debug })]; // uw4-live: makeSurface(cull, noWake, skipDebug = 1)
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("uw-ocean-surface"),
                 layout: Some(&layout),
@@ -317,11 +334,15 @@ impl OceanSurface {
                 (14, wgpu::BindingResource::TextureView(t.shore_history)),
                 (15, wgpu::BindingResource::TextureView(t.shore_rock_field)),
             ];
-            let entries: Vec<_> = res.into_iter().map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource }).collect();
+            let mut entries: Vec<_> = res.into_iter().map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource }).collect();
+            if let Some((foam_photo, bubbles)) = photo {
+                entries.push(wgpu::BindGroupEntry { binding: 16, resource: wgpu::BindingResource::TextureView(foam_photo) });
+                entries.push(wgpu::BindGroupEntry { binding: 17, resource: wgpu::BindingResource::TextureView(bubbles) });
+            }
             device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("uw-ocean-surface-g0"), layout: &bgl0, entries: &entries })
         });
 
-        Self { device: device.clone(), coarse: 0, near_water: false, no_wake: false, cam_side: -1.0, debug: 0.0, grids, bgl1, pipelines, no_wake_pipelines, bg0, bg1: None }
+        Self { device: device.clone(), coarse: 0, near_water: false, no_wake: false, cam_side: -1.0, debug: 0.0, grids, bgl1, pipelines, no_wake_pipelines, bg0, bg1: None, live, refl_depth: None }
     }
 
     /// `getGridParams(camY)`: grid scale and angular cell size; also updates the
@@ -349,7 +370,8 @@ impl OceanSurface {
         fov_y: f64,
         aspect: f64,
     ) -> u32 {
-        let key = [opaque_color.clone(), resolved_depth.clone(), refl.clone()];
+        let refl_depth = self.refl_depth.clone().unwrap_or_else(|| resolved_depth.clone());
+        let key = [opaque_color.clone(), resolved_depth.clone(), refl.clone(), refl_depth];
         if self.bg1.as_ref().is_none_or(|(_, k)| *k != key) {
             let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("uw-ocean-surface-g1"),
@@ -358,7 +380,8 @@ impl OceanSurface {
                     wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(opaque_color) },
                     wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(resolved_depth) },
                     wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(refl) },
-                ],
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&key[3]) },
+                ][..if self.live { 4 } else { 3 }],
             });
             self.bg1 = Some((bg, key));
         }
