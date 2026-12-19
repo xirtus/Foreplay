@@ -161,8 +161,59 @@ impl PersonaShapeSpace {
             let sag = (recipe.breast_sag + 0.5 * age_w).clamp(0.0, 1.0);
             self.add_breast_volume(&mut v, recipe.breast_add_l, sag);
         }
+        // Lean bodies get a smooth, firm lower belly. The scan space puts a
+        // lumpy pouch there when it is pushed to slim waists with full hips.
+        let tone = smooth01((0.26 - recipe.targets.body_fat) / 0.12);
+        if tone > 0.0 {
+            self.smooth_lower_belly(&mut v, tone, 1.0 - recipe.targets.sex_spectrum);
+        }
         apply_age_posture(self, &mut v, recipe.age_years);
         v
+    }
+
+    /// Smooths the front of the lower belly (navel to pubis), draws a proud
+    /// belly back behind the underbust line and lifts a sunken mons pubis
+    /// (`mons_lift` 0..1, use 1 for female builds). `strength` 0..1.
+    pub fn smooth_lower_belly(&self, v: &mut [Vec3], strength: f32, mons_lift: f32) {
+        let strength = strength.clamp(0.0, 1.0);
+        if strength <= 0.0 {
+            return;
+        }
+        let (y0, y1) = height_of(v);
+        let h = y1 - y0;
+        let k = h / 1.727;
+        let nrm = normals(v, &self.faces);
+        let band = |yt: f32| smooth01((yt - 0.46) / 0.025) * smooth01((0.625 - yt) / 0.03);
+        let w: Vec<f32> = v
+            .iter()
+            .zip(&self.regions)
+            .zip(&nrm)
+            .map(|((p, &r), n)| {
+                if r != REGION_TORSO {
+                    return 0.0;
+                }
+                let side = smooth01((0.12 * k - p.x.abs()) / (0.03 * k));
+                let front = smooth01((n.z - 0.1) / 0.35);
+                band((p.y - y0) / h) * side * front * strength
+            })
+            .collect();
+        if w.iter().all(|&x| x <= 0.0) {
+            return;
+        }
+        self.shape_belly_profile(v, strength, mons_lift);
+        let adj = adjacency(v.len(), &self.faces);
+        // Taubin smoothing (no shrink), scaled by the weight.
+        for it in 0..60 {
+            let f = if it % 2 == 0 { 0.5 } else { -0.53 };
+            let prev: Vec<Vec3> = v.to_vec();
+            for (i, p) in v.iter_mut().enumerate() {
+                if w[i] <= 0.0 || adj[i].is_empty() {
+                    continue;
+                }
+                let avg = adj[i].iter().map(|&j| prev[j as usize]).sum::<Vec3>() / adj[i].len() as f32;
+                *p += (avg - prev[i]) * (f * w[i]);
+            }
+        }
     }
 
     /// Adds `add_l` litres to each breast. `sag` 0..1 adds ptosis; larger
@@ -248,6 +299,97 @@ impl PersonaShapeSpace {
             }
         }
         apply(0.5 * (lo + hi), v);
+    }
+    /// Gives the lower torso a lean profile: just behind the underbust at the
+    /// navel, a soft slope to the mons, the mons level with the thigh fronts.
+    /// Works per height row from the centreline and fades out to the sides.
+    fn shape_belly_profile(&self, v: &mut [Vec3], strength: f32, mons_lift: f32) {
+        let (y0, y1) = height_of(v);
+        let h = y1 - y0;
+        let k = h / 1.727;
+        const LO: f32 = 0.47;
+        const HI: f32 = 0.70;
+        const N: usize = 46;
+        let row = |yt: f32| ((yt - LO) / (HI - LO) * N as f32).floor();
+        let mut centre = [f32::NAN; N];
+        let mut thigh = f32::NAN;
+        for p in v.iter() {
+            let yt = (p.y - y0) / h;
+            let r = row(yt);
+            if r < 0.0 || r >= N as f32 {
+                continue;
+            }
+            if p.x.abs() < 0.025 * k {
+                let c = &mut centre[r as usize];
+                if c.is_nan() || p.z > *c {
+                    *c = p.z;
+                }
+            }
+            if (0.495..0.515).contains(&yt) && (0.06 * k..0.10 * k).contains(&p.x.abs()) && (thigh.is_nan() || p.z > thigh) {
+                thigh = p.z;
+            }
+        }
+        // Fill gaps, then smooth the row profile.
+        let known: Vec<(usize, f32)> = centre.iter().enumerate().filter(|(_, z)| !z.is_nan()).map(|(i, &z)| (i, z)).collect();
+        if known.len() < 4 || thigh.is_nan() {
+            return;
+        }
+        for (i, c) in centre.iter_mut().enumerate() {
+            if c.is_nan() {
+                let after = known.iter().position(|&(j, _)| j > i).unwrap_or(known.len() - 1);
+                let before = after.saturating_sub(1);
+                let (ja, za) = known[before];
+                let (jb, zb) = known[after];
+                *c = if jb == ja { za } else { za + (zb - za) * (i as f32 - ja as f32) / (jb as f32 - ja as f32) };
+            }
+        }
+        let at = |yt: f32, prof: &[f32; N]| {
+            let f = ((yt - LO) / (HI - LO) * N as f32 - 0.5).clamp(0.0, (N - 1) as f32);
+            let i = (f.floor() as usize).min(N - 2);
+            prof[i] + (prof[i + 1] - prof[i]) * (f - i as f32)
+        };
+        let under = at(0.685, &centre);
+        let mons_now = at(0.505, &centre);
+        let mons = mons_now + (thigh - 0.01 * k - mons_now).max(0.0) * mons_lift.clamp(0.0, 1.0);
+        // Lean target profile through (0.685, under), (0.60, under - 1 cm),
+        // (0.545, between), (0.505, mons): monotone Hermite through the keys.
+        let keys = [(0.505, mons), (0.545, 0.45 * mons + 0.55 * (under - 0.02 * k)), (0.60, under - 0.01 * k), (0.685, under)];
+        let target = |yt: f32| {
+            let yt = yt.clamp(keys[0].0, keys[3].0);
+            let i = (0..3).find(|&i| yt <= keys[i + 1].0).unwrap_or(2);
+            let (ya, za) = keys[i];
+            let (yb, zb) = keys[i + 1];
+            let t = (yt - ya) / (yb - ya);
+            za + (zb - za) * smooth01(t)
+        };
+        let mut delta = [0.0_f32; N];
+        for (i, d) in delta.iter_mut().enumerate() {
+            let yt = LO + (i as f32 + 0.5) / N as f32 * (HI - LO);
+            let mut dz = target(yt) - centre[i];
+            if yt > 0.53 {
+                dz = dz.min(0.0); // above the mons, only draw back
+            }
+            *d = dz * smooth01((yt - 0.48) / 0.02) * smooth01((0.685 - yt) / 0.03);
+        }
+        let nrm = normals(v, &self.faces);
+        let mut disp = vec![Vec3::ZERO; v.len()];
+        for (i, p) in v.iter().enumerate() {
+            if self.regions[i] != REGION_TORSO || nrm[i].z < 0.05 {
+                continue;
+            }
+            let yt = (p.y - y0) / h;
+            if !(LO..HI).contains(&yt) {
+                continue;
+            }
+            let side = (-(p.x / (0.075 * k)).powi(2)).exp();
+            let front = smooth01((nrm[i].z - 0.05) / 0.4);
+            disp[i] = Vec3::Z * (at(yt, &delta) * side * front * strength);
+        }
+        let adj = adjacency(v.len(), &self.faces);
+        smooth_field(&mut disp, &adj, 12);
+        for (p, d) in v.iter_mut().zip(&disp) {
+            *p += *d;
+        }
     }
 }
 

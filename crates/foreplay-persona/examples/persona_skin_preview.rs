@@ -297,6 +297,7 @@ fn main() {
             (c + Vec3::new(0.15, 0.10, 0.42), c, 30.0)
         }
         "torso" => (Vec3::new(0.55, height * 0.68, 1.55), Vec3::new(0.0, height * 0.62, 0.0), 30.0),
+        "side" => (Vec3::new(1.9, height * 0.62, 0.35), Vec3::new(0.0, height * 0.58, 0.05), 32.0),
         _ => (Vec3::new(1.2, height * 0.62, 4.3), Vec3::new(0.0, height * 0.5, 0.0), 28.0),
     };
     let fwd = (target - eye).normalize();
