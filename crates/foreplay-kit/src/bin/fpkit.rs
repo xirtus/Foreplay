@@ -8,11 +8,12 @@
 //!                                                      --write regenerates docs/PLUGINS.md
 //!                                                      and plugins/catalog.json
 //!   fpkit new NAME [--template sandbox] [--dir DIR]    make a game (default games/NAME)
+//!   fpkit project diff OLD NEW [--deny-removed] [--json]  compare declared plugins
 //!
 //! Run from anywhere inside the engine checkout:
 //!   cargo run -p foreplay-kit --bin fpkit -- <command>
-use foreplay_kit::{catalog_markdown, find_root, scaffold, scan, Catalog, Status};
-use std::path::PathBuf;
+use foreplay_kit::{catalog_markdown, find_root, project, scaffold, scan, Catalog, Status};
+use std::path::{Path, PathBuf};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -27,6 +28,11 @@ fn flag(args: &[String], name: &str) -> Option<String> {
 }
 
 fn run(args: &[String]) -> Result<(), String> {
+    if let [command, rest @ ..] = args
+        && command == "project"
+    {
+        return project_command(rest);
+    }
     let here = std::env::current_dir().map_err(|e| e.to_string())?;
     let root = find_root(&here)
         .or_else(|| find_root(&PathBuf::from(env!("CARGO_MANIFEST_DIR"))))
@@ -118,9 +124,52 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         _ => {
             println!(
-                "fpkit: Foreplay plugins and templates\n\n  plugins [--category C] [--tag T] [--json]\n  show ID\n  templates\n  scan [--write] [--strict] [--all]\n  new NAME [--template sandbox] [--dir DIR]"
+                "fpkit: Foreplay plugins and templates\n\n  plugins [--category C] [--tag T] [--json]\n  show ID\n  templates\n  scan [--write] [--strict] [--all]\n  new NAME [--template sandbox] [--dir DIR]\n  project diff OLD NEW [--deny-removed] [--json]"
             );
         }
+    }
+    Ok(())
+}
+
+fn project_command(args: &[String]) -> Result<(), String> {
+    const USAGE: &str = "usage: fpkit project diff OLD NEW [--deny-removed] [--json]";
+    let [command, previous, next, options @ ..] = args else {
+        return Err(USAGE.into());
+    };
+    if command != "diff" || previous.starts_with("--") || next.starts_with("--") {
+        return Err(USAGE.into());
+    }
+
+    let mut json = false;
+    let mut deny_removed = false;
+    for option in options {
+        match option.as_str() {
+            "--json" => json = true,
+            "--deny-removed" => deny_removed = true,
+            _ => return Err(format!("unknown project diff option {option}")),
+        }
+    }
+
+    let diff = project::diff_plugins(Path::new(previous), Path::new(next))?;
+    if json {
+        let report = serde_json::to_string_pretty(&diff).map_err(|error| error.to_string())?;
+        println!("{report}");
+    } else {
+        println!(
+            "{} retained, {} added, {} removed",
+            diff.retained.len(),
+            diff.added.len(),
+            diff.removed.len()
+        );
+        for id in &diff.added {
+            println!("+ {id}");
+        }
+        for id in &diff.removed {
+            println!("- {id}");
+        }
+    }
+    if deny_removed && !diff.removed.is_empty() {
+        return Err("the new project omits plugins declared by the old project".into());
     }
     Ok(())
 }

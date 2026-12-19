@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+pub mod project;
 pub mod scaffold;
 
 /// Where a plugin's code is.

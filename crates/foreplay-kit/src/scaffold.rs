@@ -189,6 +189,7 @@ pub fn agent_guide(c: &Catalog, name: &str, template: &str, engine: &str, plugin
          - Build on the engine's systems listed below. Never write a toy version of something a plugin already does (movement, swimming, wingsuit, jetpack, skate, cars, guns, water, humans, cloth, terrain...). If a plugin is missing a feature, improve the plugin in the engine, so every game gets it.\n\
          - Look first: `cargo run --manifest-path {engine}/Cargo.toml -p foreplay-kit --bin fpkit -- plugins` lists every engine plugin, and `{engine}/docs/PLUGINS.md` is the full catalog. Plugins this game does not have yet can be added to `Game.fpproject`.\n\
          - Game code lives in `src/`. Engine changes go in the engine repo on their own branch.\n\
+         - Keep the entry point as runner setup. Put new game-owned mechanics in their own Rust modules, and keep tuning profiles, scene bindings, and assets in project data. Reuse documented engine contracts for provider selection and keep a runnable check with each reusable mechanic.\n\
          - Run: `cargo run --release` (window). Headless check: `cargo run --release -- --play-script play-scripts/smoke.json --capture captures`.\n\
          - Our code is GPL-3.0 (engine runtime crates MPL-2.0). Only our own or CC0 assets; never commit third-party game assets.\n"
     );

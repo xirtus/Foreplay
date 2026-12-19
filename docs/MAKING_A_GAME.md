@@ -38,6 +38,23 @@ cargo run -p foreplay-kit --bin fpkit -- templates
 
 Status says where the code is: `shipping` and `experimental` are in the workspace, `mac-only` is live work on the Mac not committed yet (Persona, cloth, terrain), `external` is its own repo (Neptune, Oxide).
 
+### Compare projects before carrying them forward
+
+Compare the explicit plugin lists from the previous and new game.
+
+```sh
+cargo run --locked -p foreplay-kit --bin fpkit -- project diff \
+  /path/to/old/Game.fpproject /path/to/new/Game.fpproject --deny-removed
+```
+
+Use `--json` for the sorted `added`, `removed`, and `retained` lists.
+`--deny-removed` exits with an error when a plugin ID drops out. The report is
+based on the saved declarations, including IDs that have left the current
+catalog. Projects that rely on implicit runtime defaults need an explicit
+inventory before comparison. Game-specific code, scenes, assets, and behavior
+need their own migration evidence. See the
+[project capability design](design/foreplay-project-capabilities.md).
+
 ## 3. The catalog keeps up with the engine
 
 ```sh

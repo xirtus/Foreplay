@@ -111,3 +111,44 @@ fn names_and_paths() {
     assert_eq!(scaffold::relative(Path::new("/a/games/x"), Path::new("/a")), PathBuf::from("../.."));
     assert_eq!(scaffold::relative(Path::new("/a/b"), Path::new("/a/c/d")), PathBuf::from("../c/d"));
 }
+
+#[test]
+fn project_diff_detects_missing_mechanics_even_when_the_catalog_has_changed() {
+    let root = tmp("project-diff");
+    let old = "old/Game.fpproject";
+    let new = "new/Game.fpproject";
+    put(
+        &root,
+        old,
+        r#"{"file_version":1,"plugins":["swim","old-skate","jetpack","jetpack"]}"#,
+    );
+    put(
+        &root,
+        new,
+        r#"{"file_version":1,"plugins":["jetpack","new-renderer","swim"]}"#,
+    );
+    let diff = project::diff_plugins(&root.join(old), &root.join(new)).unwrap();
+    assert_eq!(diff.added, ["new-renderer"]);
+    assert_eq!(diff.removed, ["old-skate"]);
+    assert_eq!(diff.retained, ["jetpack", "swim"]);
+}
+
+#[test]
+fn project_diff_distinguishes_an_empty_selection_from_runtime_defaults() {
+    let root = tmp("project-diff-defaults");
+    let old = root.join("old.fpproject");
+    let new = root.join("new.fpproject");
+    put(&root, "new.fpproject", r#"{"plugins":[]}"#);
+    for manifest in [r#"{}"#, r#"{"plugins":null}"#] {
+        put(&root, "old.fpproject", manifest);
+        let error = project::diff_plugins(&old, &new).unwrap_err();
+        assert!(error.contains("old.fpproject") && error.contains("explicit plugin list"));
+    }
+    put(&root, "old.fpproject", r#"{"file_version":2,"plugins":[]}"#);
+    assert!(
+        project::diff_plugins(&old, &new)
+            .unwrap_err()
+            .contains("unsupported project file version 2")
+    );
+    assert!(project::diff_plugins(&new, &new).unwrap().removed.is_empty());
+}
