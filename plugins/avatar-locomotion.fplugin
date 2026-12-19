@@ -2,7 +2,7 @@
   "id": "avatar-locomotion",
   "name": "Hero locomotion and parkour",
   "category": "gameplay",
-  "summary": "One 120 Hz body rig over any WorldQuery: walk, sprint, crouch with headroom, Hyper slide (3.8 m/s gate, 0.2 s boost, stamina), jump with coyote time and stamina cost, double jump, vault, Hyper dodge roll, Hyper falling ledge catch, ledge hang with shimmy, Voyager wall run + wall kick, Voyager landing roll, coil tuck, wall climb, mantle, landing impacts; AvatarTuning::hyper() preset.",
+  "summary": "One fixed-tick body rig for walking, sprinting, crouching, sliding, jumping, vaulting, ledge hangs, wall runs, wall kicks, mantles, and landing rolls.",
   "status": "shipping",
   "crate": "foreplay-gameplay",
   "paths": [
@@ -37,9 +37,8 @@
   ],
   "license": "MPL-2.0",
   "docs": [
-    "docs/ports/hyper-gamedev-suite/locomotion.md",
     "docs/LOCOMOTION_GAPS.md"
   ],
   "repo": "",
-  "notes": "Every activity plugin hands the body back to this rig. A level implements WorldQuery (ground, solids, water, surface type; blocked_span for crawl spaces) and gets all of it. Sources: Hyper first (roll/catch/slide/traversal numbers), then Voyager fp_parkour (wall run, landing roll, coil), plus the island thread's ledge hang and Traversal IK targets. Gap table: docs/LOCOMOTION_GAPS.md."
+  "notes": "Each activity shares the avatar rig. Levels provide terrain, collision, water and surface queries through WorldQuery."
 }

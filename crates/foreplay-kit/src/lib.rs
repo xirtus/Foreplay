@@ -1,7 +1,7 @@
 //! fpkit: Foreplay's plugin catalog and project templates.
 //!
 //! Foreplay's systems (skate, jetpack, Neptune water, Persona humans, cloth,
-//! Hyper survival, Voyager first person...) are described as **plugins**: one
+//! survival, first-person combat...) are described as **plugins**: one
 //! `plugins/<id>.fplugin` JSON file each, like an Unreal `.uplugin`. A plugin
 //! names the code it lives in, its entry types, its controls and its tags.
 //!
@@ -20,6 +20,14 @@ use std::path::{Path, PathBuf};
 
 pub mod project;
 pub mod scaffold;
+
+pub(crate) fn canonical_plugin_id(id: &str) -> &str {
+    match id {
+        "voyager-weapons" => "tactical-weapons",
+        "voyager-fps-app" => "tactical-reference",
+        _ => id,
+    }
+}
 
 /// Where a plugin's code is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default, PartialOrd, Ord)]
@@ -173,7 +181,7 @@ impl Catalog {
 
     #[must_use]
     pub fn plugin(&self, id: &str) -> Option<&Plugin> {
-        self.plugins.iter().find(|p| p.id == id)
+        self.plugins.iter().find(|p| p.id == canonical_plugin_id(id))
     }
 
     #[must_use]
@@ -195,13 +203,13 @@ impl Catalog {
         let mut drop: Vec<String> = Vec::new();
         for s in selectors {
             if let Some(id) = s.strip_prefix('!') {
-                drop.push(id.to_string());
+                drop.push(canonical_plugin_id(id).to_string());
             } else if let Some(tag) = s.strip_prefix("tag:") {
                 want.extend(self.plugins.iter().filter(|p| p.tags.iter().any(|t| t == tag)).map(|p| p.id.clone()));
             } else if let Some(cat) = s.strip_prefix("category:") {
                 want.extend(self.plugins.iter().filter(|p| p.category == cat).map(|p| p.id.clone()));
             } else if self.plugin(s).is_some() {
-                want.push(s.clone());
+                want.push(canonical_plugin_id(s).to_string());
             } else {
                 return Err(format!("unknown plugin \"{s}\" (see `fpkit plugins`)"));
             }
@@ -214,8 +222,9 @@ impl Catalog {
                     if self.plugin(d).is_none() {
                         return Err(format!("plugin \"{}\" depends on unknown \"{d}\"", p.id));
                     }
-                    if !want.contains(d) {
-                        want.push(d.clone());
+                    let canonical = canonical_plugin_id(d);
+                    if !want.iter().any(|id| id == canonical) {
+                        want.push(canonical.to_owned());
                     }
                 }
             }

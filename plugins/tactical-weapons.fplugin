@@ -1,21 +1,21 @@
 {
-  "id": "voyager-weapons",
-  "name": "Voyager weapons and ballistics",
+  "id": "tactical-weapons",
+  "name": "Foreplay tactical weapons and ballistics",
   "category": "gameplay",
-  "summary": "The Voyager FPS weapon stack: archetypes, fire modes, optics with PiP scopes, attachments, projectile ballistics, hitbox history, tactical stance.",
+  "summary": "Weapon archetypes, fire modes, optics, attachments, projectile ballistics, hitbox history, and tactical stance.",
   "status": "shipping",
   "crate": "foreplay-fps",
   "paths": [
-    "crates/foreplay-fps/src/voyager_port.rs",
+    "crates/foreplay-fps/src/tactical_weapons.rs",
     "crates/foreplay-fps/src/weapon.rs",
     "crates/foreplay-fps/src/ballistics.rs",
     "crates/foreplay-fps/src/attachments.rs",
     "crates/foreplay-fps/src/feedback.rs"
   ],
   "entry": [
-    "VoyagerWeaponController",
-    "VoyagerBallisticSolver",
-    "VoyagerTacticalStance",
+    "WeaponController",
+    "TacticalBallisticSolver",
+    "TacticalStance",
     "PerspectiveRig"
   ],
   "used_by": [],
@@ -28,8 +28,7 @@
   ],
   "license": "MPL-2.0",
   "docs": [
-    "docs/ports/voyager-fps",
-    "templates/voyager-fps/README.md"
+    "docs/design/sisko-combat.md"
   ],
   "repo": "",
   "notes": ""

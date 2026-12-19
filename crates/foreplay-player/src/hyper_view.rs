@@ -1296,10 +1296,10 @@ impl View {
         match self.fernbank_zones.current_zone() {
             FernbankZone::CoastalBay => "COASTAL BAY",
             FernbankZone::WaterfallCliff => "WATERFALL CLIFF",
-            FernbankZone::VoyagerArena => "VOYAGER ARENA",
-            FernbankZone::CitySampleHighway => "CITYSAMPLE HIGHWAY",
-            FernbankZone::XTrickyPeak => "X-TRICKY PEAK",
-            FernbankZone::SkatePlaza => "SKATE3 PLAZA",
+            FernbankZone::VoyagerArena => "SISKO ARENA",
+            FernbankZone::CitySampleHighway => "COASTAL HIGHWAY",
+            FernbankZone::XTrickyPeak => "ALPINE PEAK",
+            FernbankZone::SkatePlaza => "SKATE PLAZA",
             FernbankZone::AegeanHarbor => "AEGEAN HARBOR (RAINGAME)",
         }
     }
@@ -1461,7 +1461,7 @@ impl View {
         } else if !self.fernbank_voyager.active_weapon().chambered
             && !self.fernbank_voyager.active_weapon().is_reloading()
         {
-            self.tell("Voyager    /    Empty — Press R to Reload");
+            self.tell("Sisko    /    Empty — Press R to Reload");
         }
     }
     fn fernbank_mode_pill_text(&self) -> Option<String> {
@@ -1508,7 +1508,7 @@ impl View {
                     if hud.is_grinding {
                         "SKATE3 GRIND"
                     } else {
-                        "SKATE3 PLAZA"
+                        "SKATE PLAZA"
                     }
                 }
                 ActiveSport::None => "",
@@ -1880,7 +1880,7 @@ impl View {
                 } => {
                     let pos = bevy_math::Vec3::from_array(impact_pos);
                     self.spawn_fernbank_enemy_burst(pos, [3.0, 2.35, 0.75], 3);
-                    self.tell(format!("Voyager    /    HIT -{damage:.0}"));
+                    self.tell(format!("Sisko    /    HIT -{damage:.0}"));
                 }
                 VoyagerHitFeedback::Headshot {
                     impact_pos, damage, ..
@@ -1890,7 +1890,7 @@ impl View {
                     if let Some(sound) = &mut self.sound {
                         sound.trigger_fernbank_parry(true);
                     }
-                    self.tell(format!("Voyager    /    HEADSHOT CRIT -{damage:.0}!"));
+                    self.tell(format!("Sisko    /    HEADSHOT CRIT -{damage:.0}!"));
                 }
                 VoyagerHitFeedback::TargetDown {
                     kind,
@@ -1910,18 +1910,18 @@ impl View {
                         VoyagerTargetKind::ArmoredDrone => "ARMORED DRONE DESTROYED",
                     };
                     if was_headshot {
-                        self.tell(format!("Voyager    /    {label} (CRIT)"));
+                        self.tell(format!("Sisko    /    {label} (CRIT)"));
                     } else {
-                        self.tell(format!("Voyager    /    {label}"));
+                        self.tell(format!("Sisko    /    {label}"));
                     }
                 }
                 VoyagerHitFeedback::KillStreak { streak, .. } => {
-                    self.tell(format!("Voyager    /    KILL STREAK x{streak}!"));
+                    self.tell(format!("Sisko    /    KILL STREAK x{streak}!"));
                 }
             }
         }
 
-        // 3. Live Action Sports (X-Tricky Snowboarding & Skate3 Plaza).
+        // 3. Live Action Sports (Alpine Snowboarding & Skate Plaza).
         match self.fernbank_sports.active_sport {
             ActiveSport::XTrickySnow => {
                 let steer = (if self.fernbank_held_d { 1.0 } else { 0.0 })
@@ -3151,7 +3151,7 @@ impl View {
                 }
                 Tab if self.fernbank_in_voyager_arena() => {
                     let kind = self.fernbank_voyager.cycle_weapon();
-                    self.tell(format!("Voyager    /    {}", kind.spec().display_name));
+                    self.tell(format!("Sisko    /    {}", kind.spec().display_name));
                 }
                 KeyO if self.fernbank_in_voyager_arena() => {
                     let optic = self.fernbank_voyager.cycle_optic();
@@ -3161,12 +3161,12 @@ impl View {
                     if self.fernbank_voyager.start_reload() {
                         let tac = self.fernbank_voyager.active_weapon().is_tactical_reload;
                         self.tell(if tac {
-                            "Voyager    /    +1 Tactical Reload"
+                            "Sisko    /    +1 Tactical Reload"
                         } else {
-                            "Voyager    /    Dry Reload"
+                            "Sisko    /    Dry Reload"
                         });
                     } else {
-                        self.tell("Voyager    /    Magazine Full");
+                        self.tell("Sisko    /    Magazine Full");
                     }
                 }
                 KeyX if self.fernbank_live_gameplay()

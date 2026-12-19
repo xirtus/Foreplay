@@ -185,7 +185,7 @@
     "id": "avatar-locomotion",
     "name": "Hero locomotion and parkour",
     "category": "gameplay",
-    "summary": "One 120 Hz body rig over any WorldQuery: walk, sprint, crouch with headroom, Hyper slide (3.8 m/s gate, 0.2 s boost, stamina), jump with coyote time and stamina cost, double jump, vault, Hyper dodge roll, Hyper falling ledge catch, ledge hang with shimmy, Voyager wall run + wall kick, Voyager landing roll, coil tuck, wall climb, mantle, landing impacts; AvatarTuning::hyper() preset.",
+    "summary": "One fixed-tick body rig for walking, sprinting, crouching, sliding, jumping, vaulting, ledge hangs, wall runs, wall kicks, mantles, and landing rolls.",
     "status": "shipping",
     "crate": "foreplay-gameplay",
     "paths": [
@@ -220,11 +220,10 @@
     ],
     "license": "MPL-2.0",
     "docs": [
-      "docs/ports/hyper-gamedev-suite/locomotion.md",
       "docs/LOCOMOTION_GAPS.md"
     ],
     "repo": "",
-    "notes": "Every activity plugin hands the body back to this rig. A level implements WorldQuery (ground, solids, water, surface type; blocked_span for crawl spaces) and gets all of it. Sources: Hyper first (roll/catch/slide/traversal numbers), then Voyager fp_parkour (wall run, landing roll, coil), plus the island thread's ledge hang and Traversal IK targets. Gap table: docs/LOCOMOTION_GAPS.md."
+    "notes": "Each activity shares the avatar rig. Levels provide terrain, collision, water and surface queries through WorldQuery."
   },
   {
     "id": "causal-fields",
@@ -282,7 +281,7 @@
       "Right mouse": "aim"
     },
     "depends": [
-      "voyager-weapons",
+      "tactical-weapons",
       "avatar-locomotion"
     ],
     "tags": [
@@ -466,19 +465,17 @@
   },
   {
     "id": "first-person",
-    "name": "Voyager first person",
+    "name": "Foreplay first-person perspective",
     "category": "gameplay",
-    "summary": "True first-person view with the body visible, wide-angle hipfire lens, ADS optics and the Hyper FPS arm rig; V swaps first and third person anywhere.",
+    "summary": "Full-body first-person view, wide-angle hipfire lens, ADS optics, and first- or third-person switching.",
     "status": "shipping",
     "crate": "foreplay-fps",
     "paths": [
       "crates/foreplay-fps/src/first_person_scene.rs",
-      "crates/foreplay-fps/src/hyper_fps_rig.rs",
       "crates/foreplay-fps/src/unified_controller.rs"
     ],
     "entry": [
       "FirstPersonRenderConfig",
-      "HyperFpsMotionProfile",
       "UnifiedPlayerController"
     ],
     "used_by": [
@@ -1093,9 +1090,9 @@
   },
   {
     "id": "oxide-mst",
-    "name": "Oxide (standalone Hyper MST)",
+    "name": "Oxide survival and persistence",
     "category": "gameplay",
-    "summary": "Standalone pure-Rust Hyper Multiplayer Survival framework: 331 items, 177 recipes, buildables, crops, fishing, status effects, authoritative multiplayer with replication.",
+    "summary": "Survival vitals, items, recipes, building, crops, fishing, and authoritative multiplayer with persistence.",
     "status": "shipping",
     "crate": "foreplay-gameplay",
     "paths": [
@@ -1602,6 +1599,66 @@
     "notes": ""
   },
   {
+    "id": "tactical-reference",
+    "name": "Studied tactical template viewer",
+    "category": "gameplay",
+    "summary": "A local research viewer that requires a separately supplied reference archive.",
+    "status": "experimental",
+    "crate": "foreplay-player",
+    "paths": [
+      "crates/foreplay-player/src/bin/voyager_fps.rs"
+    ],
+    "entry": [],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "first-person",
+      "combat"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/ports/voyager-fps"
+    ],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "tactical-weapons",
+    "name": "Foreplay tactical weapons and ballistics",
+    "category": "gameplay",
+    "summary": "Weapon archetypes, fire modes, optics, attachments, projectile ballistics, hitbox history, and tactical stance.",
+    "status": "shipping",
+    "crate": "foreplay-fps",
+    "paths": [
+      "crates/foreplay-fps/src/tactical_weapons.rs",
+      "crates/foreplay-fps/src/weapon.rs",
+      "crates/foreplay-fps/src/ballistics.rs",
+      "crates/foreplay-fps/src/attachments.rs",
+      "crates/foreplay-fps/src/feedback.rs"
+    ],
+    "entry": [
+      "WeaponController",
+      "TacticalBallisticSolver",
+      "TacticalStance",
+      "PerspectiveRig"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "combat",
+      "first-person"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/design/sisko-combat.md"
+    ],
+    "repo": "",
+    "notes": ""
+  },
+  {
     "id": "terrain",
     "name": "Terrain generation",
     "category": "world",
@@ -1653,7 +1710,7 @@
     "id": "unified-sandbox",
     "name": "Unified 3P / 1P / heroic flight session",
     "category": "gameplay",
-    "summary": "Headless 120 Hz session that combines the Hyper third-person controller, Voyager FPS and heroic flight with lens/FOV rules.",
+    "summary": "Headless fixed-tick session combining third-person traversal, first-person combat, and flight with shared camera rules.",
     "status": "experimental",
     "crate": "foreplay-fps",
     "paths": [
@@ -1785,67 +1842,6 @@
     ],
     "license": "MPL-2.0",
     "docs": [],
-    "repo": "",
-    "notes": ""
-  },
-  {
-    "id": "voyager-fps-app",
-    "name": "Voyager FPS app",
-    "category": "gameplay",
-    "summary": "The standalone Voyager first-person shooter level (bin voyager_fps).",
-    "status": "experimental",
-    "crate": "foreplay-player",
-    "paths": [
-      "crates/foreplay-player/src/bin/voyager_fps.rs"
-    ],
-    "entry": [],
-    "used_by": [],
-    "controls": {},
-    "depends": [],
-    "tags": [
-      "first-person",
-      "combat"
-    ],
-    "license": "GPL-3.0-only",
-    "docs": [
-      "docs/ports/voyager-fps"
-    ],
-    "repo": "",
-    "notes": ""
-  },
-  {
-    "id": "voyager-weapons",
-    "name": "Voyager weapons and ballistics",
-    "category": "gameplay",
-    "summary": "The Voyager FPS weapon stack: archetypes, fire modes, optics with PiP scopes, attachments, projectile ballistics, hitbox history, tactical stance.",
-    "status": "shipping",
-    "crate": "foreplay-fps",
-    "paths": [
-      "crates/foreplay-fps/src/voyager_port.rs",
-      "crates/foreplay-fps/src/weapon.rs",
-      "crates/foreplay-fps/src/ballistics.rs",
-      "crates/foreplay-fps/src/attachments.rs",
-      "crates/foreplay-fps/src/feedback.rs"
-    ],
-    "entry": [
-      "VoyagerWeaponController",
-      "VoyagerBallisticSolver",
-      "VoyagerTacticalStance",
-      "PerspectiveRig"
-    ],
-    "used_by": [],
-    "controls": {},
-    "depends": [],
-    "tags": [
-      "sandbox",
-      "combat",
-      "first-person"
-    ],
-    "license": "MPL-2.0",
-    "docs": [
-      "docs/ports/voyager-fps",
-      "templates/voyager-fps/README.md"
-    ],
     "repo": "",
     "notes": ""
   },

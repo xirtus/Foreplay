@@ -23,6 +23,7 @@ use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub struct LaunchOptions {
     pub play: bool,
+    pub title: Option<String>,
     pub script: Option<PathBuf>,
     pub capture: Option<PathBuf>,
     pub views: Vec<String>,
@@ -42,6 +43,7 @@ impl Default for LaunchOptions {
     fn default() -> Self {
         Self {
             play: false,
+            title: None,
             script: None,
             capture: None,
             views: Vec::new(),
@@ -138,7 +140,11 @@ pub fn project_options(project: &Path, args: &[String]) -> Result<(String, Strin
             return Err(format!("{}: level \"{level}\" is not one of {LEVELS:?}", project.display()));
         }
     }
-    let mut o = LaunchOptions { play: true, ..Default::default() };
+    let mut o = LaunchOptions {
+        play: true,
+        title: (!file.name.is_empty()).then(|| file.name.clone()),
+        ..Default::default()
+    };
     if let Some(s) = l.spawn { o.spawn = s; }
     o.width = l.width;
     o.height = l.height;
@@ -192,7 +198,10 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
     if o.play {
         let scene = Arc::new(play_scene());
         let game = island_game(scene.clone(), o);
-        let cfg = WindowConfig { width: o.width.unwrap_or(1600), height: o.height.unwrap_or(900), render_scale: o.render_scale, budget_ms: o.budget_ms, ..Default::default() };
+        let mut cfg = WindowConfig { width: o.width.unwrap_or(1600), height: o.height.unwrap_or(900), render_scale: o.render_scale, budget_ms: o.budget_ms, ..Default::default() };
+        if let Some(title) = &o.title {
+            cfg.title.clone_from(title);
+        }
         return run_window(scene, game, cfg);
     }
 

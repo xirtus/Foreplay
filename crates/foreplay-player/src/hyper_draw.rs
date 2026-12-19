@@ -1651,7 +1651,7 @@ impl Renderer {
             &game.world.scene,
             overrides,
         )?;
-        let signs = Signs::new(d, q, scene_format, SAMPLES, game)?;
+        let signs = Signs::new(d, q, scene_format, SAMPLES, game, profile)?;
         let mut land = Land::new(
             d,
             q,

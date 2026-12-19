@@ -13,7 +13,7 @@ cd games/my-game
 cargo run --release                                                 # play
 ```
 
-You land on Fernbank Island with the whole sandbox: parkour, swimming, surfing, wingsuit and parachute, jetpack, Skate v2, cars that crush and lose panels, guns and blade with enemies, Voyager first person (V), town life with quests, Neptune water, the island renderer. `--spawn harbor|surf_beach|lookout|falls|lake|car|skydive` starts elsewhere.
+You land on Fernbank Island with parkour, swimming, surfing, wingsuit and parachute, jetpack, Skate v2, vehicles, tactical combat, first-person perspective (V), town life, Neptune water, and the island renderer. `--spawn harbor|surf_beach|lookout|falls|lake|car|skydive` starts elsewhere.
 
 The game folder gets:
 
@@ -72,7 +72,8 @@ When you add, move or rename a system: add or fix its `.fplugin`, then `fpkit sc
 
 `templates/<id>/template.fptemplate` selects plugins, the start level and spawn, and launcher settings such as resolution, render scale, and frame budget. The `files/` folder is copied with `{{name}}`, `{{crate}}`, `{{engine}}`, `{{level}}`, and `{{spawn}}` filled in. Files ending in `.fptmpl` lose that suffix.
 
-Today there is one full template, `sandbox`. The older folders under `templates/` (skate-sandbox, voyager-fps, hyper-rpg, neptune-aaa-starter...) are data presets without a `template.fptemplate`; `fpkit templates` lists them.
+The playable templates are `sandbox` and [Sisko Combat](design/sisko-combat.md).
+`fpkit templates` lists their selections and the data-only presets.
 
 ### Inspect what the game built
 

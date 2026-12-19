@@ -4706,7 +4706,7 @@ mod tests {
                 );
                 assert_valid_ccw_mesh(
                     &pass.opaque_verts,
-                    &format!("voyager 1P {weapon:?} + {optic:?}"),
+                    &format!("tactical 1P {weapon:?} + {optic:?}"),
                 );
             }
         }

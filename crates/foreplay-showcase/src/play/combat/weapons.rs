@@ -1,5 +1,5 @@
 //! Firearms: trigger / magazine / reload / recoil / spread logic from
-//! `foreplay_fps::voyager_port::VoyagerWeaponController`, viewmodel motion
+//! `foreplay_fps::tactical_weapons::WeaponController`, viewmodel motion
 //! (sway, bob, ADS, recoil spring, arm IK) from
 //! `foreplay_fps::hyper_fps_rig::HyperFpsArmSolver`, and projectile flight
 //! (gravity, quadratic drag, penetration, ricochet, hit zones) from
@@ -13,7 +13,7 @@ use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use foreplay_fps::ballistics::{BallisticEvent, BallisticSolver, BallisticTarget, HitZone, HitboxHistoryRing, Projectile, SurfaceMaterial};
 use foreplay_fps::heroic_combat::SplitMix64;
 use foreplay_fps::hyper_fps_rig::{HyperFpsArmSolver, HyperFpsInputState, HyperFpsMotionProfile, HyperFpsPoseOutput};
-use foreplay_fps::voyager_port::{VoyagerBallisticSolver, VoyagerShotOrigin, VoyagerStanceModifiers, VoyagerWeaponArchetype, VoyagerWeaponController, VoyagerWeaponEvent, VoyagerWeaponInput};
+use foreplay_fps::tactical_weapons::{ShotOrigin, StanceModifiers, TacticalBallisticSolver, WeaponArchetype, WeaponController, WeaponEvent, WeaponInput};
 use foreplay_gameplay::WorldQuery;
 use std::sync::Arc;
 
@@ -131,7 +131,7 @@ impl Bullet {
 /// All projectiles in flight plus the hitbox history ring.
 #[derive(Debug)]
 pub struct Ballistics {
-    pub solver: VoyagerBallisticSolver,
+    pub solver: TacticalBallisticSolver,
     pub bullets: Vec<Bullet>,
     pub history: HitboxHistoryRing,
     pub tick: u64,
@@ -139,7 +139,7 @@ pub struct Ballistics {
 
 impl Default for Ballistics {
     fn default() -> Self {
-        Self { solver: VoyagerBallisticSolver::with_gravity(Vec3::new(0.0, -GRAVITY, 0.0)), bullets: Vec::new(), history: HitboxHistoryRing::new(32), tick: 0 }
+        Self { solver: TacticalBallisticSolver::with_gravity(Vec3::new(0.0, -GRAVITY, 0.0)), bullets: Vec::new(), history: HitboxHistoryRing::new(32), tick: 0 }
     }
 }
 
@@ -147,8 +147,8 @@ impl Ballistics {
     /// Spawn the projectiles of one fired shot. `aim` is the unit direction the
     /// round leaves along (spread already applied for single projectiles).
     #[allow(clippy::too_many_arguments)]
-    pub fn fire(&mut self, spec_owner: &VoyagerWeaponController, shooter: Shooter, eye: Vec3, aim: Vec3, muzzle: Vec3, shot_sequence: u32, spread_deg: f32, tracer: bool) {
-        let origin = VoyagerShotOrigin { shooter_id: shooter.id(), muzzle_position: eye, aim_direction: aim, tick: self.tick };
+    pub fn fire(&mut self, spec_owner: &WeaponController, shooter: Shooter, eye: Vec3, aim: Vec3, muzzle: Vec3, shot_sequence: u32, spread_deg: f32, tracer: bool) {
+        let origin = ShotOrigin { shooter_id: shooter.id(), muzzle_position: eye, aim_direction: aim, tick: self.tick };
         let pellet_spread = if spec_owner.spec.pellets_per_shot > 1 { spread_deg } else { 0.0 };
         for proj in self.solver.spawn_shot_projectiles(&spec_owner.spec, origin, shot_sequence, pellet_spread) {
             self.bullets.push(Bullet::new(proj, shooter, tracer, muzzle));
@@ -234,7 +234,7 @@ impl Ballistics {
 #[derive(Debug)]
 pub struct Gun {
     pub kind: WeaponKind,
-    pub ctl: VoyagerWeaponController,
+    pub ctl: WeaponController,
     pub geo: GunGeometry,
     pub mesh: Arc<Mesh>,
     /// Andreas's model for this gun, when the SupraSurfer models are present
@@ -260,15 +260,15 @@ pub struct GunTick {
 impl Gun {
     pub fn new(kind: WeaponKind) -> Self {
         let (arch, reserve, (mesh, geo)) = match kind {
-            WeaponKind::Rifle => (VoyagerWeaponArchetype::Carbine, 150, meshes::rifle()),
-            WeaponKind::Pistol => (VoyagerWeaponArchetype::Sidearm, 75, meshes::pistol()),
-            WeaponKind::Sniper => (VoyagerWeaponArchetype::SniperRifle, 30, meshes::rifle()),
-            WeaponKind::Coil => (VoyagerWeaponArchetype::ElectricGun, 200, meshes::shotgun()),
-            _ => (VoyagerWeaponArchetype::Shotgun, 32, meshes::shotgun()),
+            WeaponKind::Rifle => (WeaponArchetype::Carbine, 150, meshes::rifle()),
+            WeaponKind::Pistol => (WeaponArchetype::Sidearm, 75, meshes::pistol()),
+            WeaponKind::Sniper => (WeaponArchetype::SniperRifle, 30, meshes::rifle()),
+            WeaponKind::Coil => (WeaponArchetype::ElectricGun, 200, meshes::shotgun()),
+            _ => (WeaponArchetype::Shotgun, 32, meshes::shotgun()),
         };
         let model = super::models::load(kind);
         let geo = model.as_ref().map_or(geo, |m| m.geo);
-        let mut ctl = VoyagerWeaponController::new(arch, reserve);
+        let mut ctl = WeaponController::new(arch, reserve);
         // A handgun works semi-auto; rifle stays on full-auto by default.
         if kind == WeaponKind::Shotgun {
             ctl.spec.recoil_pattern_deg = vec![[0.4, 5.5], [-0.5, 5.8]];
@@ -303,8 +303,8 @@ impl Gun {
     }
 
     /// Stance modifiers from the body state: moving / airborne / crouched.
-    pub fn stance(speed: f32, grounded: bool, crouched: bool, sprinting: bool) -> VoyagerStanceModifiers {
-        let mut s = VoyagerStanceModifiers::default();
+    pub fn stance(speed: f32, grounded: bool, crouched: bool, sprinting: bool) -> StanceModifiers {
+        let mut s = StanceModifiers::default();
         let move_k = 1.0 + (speed / 5.0).min(1.6) * 0.9;
         s.spread_multiplier = move_k * if grounded { 1.0 } else { 2.4 } * if crouched { 0.72 } else { 1.0 };
         s.recoil_multiplier = if crouched { 0.8 } else { 1.0 };
@@ -314,12 +314,12 @@ impl Gun {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn tick(&mut self, trigger: bool, ads: bool, reload: bool, stance: VoyagerStanceModifiers, velocity: Vec3, look: Vec2, grounded: bool, sprinting: bool, crouching: bool, can_fire: bool) -> GunTick {
+    pub fn tick(&mut self, trigger: bool, ads: bool, reload: bool, stance: StanceModifiers, velocity: Vec3, look: Vec2, grounded: bool, sprinting: bool, crouching: bool, can_fire: bool) -> GunTick {
         let mut out = GunTick::default();
-        let input = VoyagerWeaponInput { trigger_held: trigger && can_fire && !sprinting, ads_held: ads && !sprinting, reload_pressed: reload, cycle_fire_mode_pressed: false, stance_modifiers: stance };
+        let input = WeaponInput { trigger_held: trigger && can_fire && !sprinting, ads_held: ads && !sprinting, reload_pressed: reload, cycle_fire_mode_pressed: false, stance_modifiers: stance };
         for e in self.ctl.tick(DT, input) {
             match e {
-                VoyagerWeaponEvent::Fired { shot_sequence, spread_deg, .. } => {
+                WeaponEvent::Fired { shot_sequence, spread_deg, .. } => {
                     out.fired = Some((shot_sequence, spread_deg));
                     self.rounds_fired += 1;
                     let scale = match self.kind {
@@ -329,9 +329,9 @@ impl Gun {
                     };
                     self.arms.notify_shot(scale * (1.0 - 0.45 * self.ctl.ads_alpha));
                 }
-                VoyagerWeaponEvent::ReloadStarted { duration_s, .. } => out.reload_started = Some(duration_s),
-                VoyagerWeaponEvent::ReloadCompleted { .. } => out.reloaded = true,
-                VoyagerWeaponEvent::DryFire => out.dry = true,
+                WeaponEvent::ReloadStarted { duration_s, .. } => out.reload_started = Some(duration_s),
+                WeaponEvent::ReloadCompleted { .. } => out.reloaded = true,
+                WeaponEvent::DryFire => out.dry = true,
                 _ => {}
             }
         }
@@ -356,7 +356,7 @@ impl Gun {
     /// Reload progress 0..1, if reloading.
     pub fn reload_progress(&self) -> Option<f32> {
         match self.ctl.reload_state {
-            foreplay_fps::voyager_port::VoyagerReloadState::Reloading { elapsed_s, duration_s, .. } => Some((elapsed_s / duration_s.max(1e-3)).clamp(0.0, 1.0)),
+            foreplay_fps::tactical_weapons::ReloadState::Reloading { elapsed_s, duration_s, .. } => Some((elapsed_s / duration_s.max(1e-3)).clamp(0.0, 1.0)),
             _ => None,
         }
     }
@@ -488,7 +488,7 @@ mod tests {
     #[test]
     fn full_auto_empties_magazine_then_reloads() {
         let mut g = Gun::new(WeaponKind::Rifle);
-        let st = VoyagerStanceModifiers::default();
+        let st = StanceModifiers::default();
         let mut shots = 0;
         for _ in 0..(120 * 4) {
             if g.tick(true, false, false, st, Vec3::ZERO, Vec2::ZERO, true, false, false, true).fired.is_some() {

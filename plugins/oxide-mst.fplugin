@@ -1,8 +1,8 @@
 {
   "id": "oxide-mst",
-  "name": "Oxide (standalone Hyper MST)",
+  "name": "Oxide survival and persistence",
   "category": "gameplay",
-  "summary": "Standalone pure-Rust Hyper Multiplayer Survival framework: 331 items, 177 recipes, buildables, crops, fishing, status effects, authoritative multiplayer with replication.",
+  "summary": "Survival vitals, items, recipes, building, crops, fishing, and authoritative multiplayer with persistence.",
   "status": "shipping",
   "crate": "foreplay-gameplay",
   "paths": [

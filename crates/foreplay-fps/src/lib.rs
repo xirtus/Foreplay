@@ -1,5 +1,4 @@
-//! `foreplay-fps`: Clean-room, rollback-ready FPS/TPS toolkit matching and surpassing
-//! Voyager FPS v3 (`VoyagerThirdPersonShooter`).
+//! `foreplay-fps`: First- and third-person combat, camera and traversal for Foreplay.
 //!
 //! Provides:
 //! - [`PerspectiveMode`] & [`PerspectiveRig`]: Full-body FPP/TPP perspective switching with
@@ -60,6 +59,7 @@ pub mod fp_parkour;
 pub mod heroic_combat;
 pub mod hyper_fps_rig;
 pub mod locomotion;
+pub mod tactical_weapons;
 pub mod unified_controller;
 pub mod unified_sandbox;
 pub mod voyager_port;

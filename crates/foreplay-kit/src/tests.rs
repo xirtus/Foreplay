@@ -206,6 +206,23 @@ fn build_system_map_fails_on_unknown_or_ambiguous_declarations() {
     );
 }
 
+#[test]
+fn renamed_combat_plugin_keeps_existing_projects_and_comparisons_working() {
+    let root = fixture("combat-alias");
+    let game = root.join("games/compat");
+    put(&root, "plugins/tactical-weapons.fplugin", r#"{"id":"tactical-weapons"}"#);
+    put(&game, "before.fpproject", r#"{"plugins":["voyager-weapons"]}"#);
+    put(&game, "after.fpproject", r#"{"plugins":["tactical-weapons"]}"#);
+    let before = game.join("before.fpproject");
+    let after = game.join("after.fpproject");
+    let diff = project::diff_plugins(&before, &after).unwrap();
+    assert_eq!(diff.retained, ["tactical-weapons"]);
+    assert!(diff.added.is_empty() && diff.removed.is_empty());
+    let map = project::system_map(&before, &root).unwrap();
+    assert!(map.contains("tactical-weapons"));
+    assert!(!map.contains("voyager-weapons"));
+}
+
 #[cfg(unix)]
 #[test]
 fn new_game_writes_engine_paths_relative_to_the_physical_destination() {

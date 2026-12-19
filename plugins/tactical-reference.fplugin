@@ -1,8 +1,8 @@
 {
-  "id": "voyager-fps-app",
-  "name": "Voyager FPS app",
+  "id": "tactical-reference",
+  "name": "Studied tactical template viewer",
   "category": "gameplay",
-  "summary": "The standalone Voyager first-person shooter level (bin voyager_fps).",
+  "summary": "A local research viewer that requires a separately supplied reference archive.",
   "status": "experimental",
   "crate": "foreplay-player",
   "paths": [
@@ -16,7 +16,7 @@
     "first-person",
     "combat"
   ],
-  "license": "GPL-3.0-only",
+  "license": "MPL-2.0",
   "docs": [
     "docs/ports/voyager-fps"
   ],

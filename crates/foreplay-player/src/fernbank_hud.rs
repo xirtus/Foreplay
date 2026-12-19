@@ -17,7 +17,7 @@ pub const FERNBANK_HUD_MODE_1P: &str = "1P WIDE";
 pub const FERNBANK_HUD_MODE_3P: &str = "3P";
 /// Low-profile bottom-center gameplay key-hint strip.
 pub const FERNBANK_HUD_KEY_HINTS: &str =
-    "[F5] Zones  [F6] Waterfall  [F7] Voyager  [F8] Drive  [F9] Snow  [F10] Skate  [U] Wingsuit  [V] 1P/3P";
+    "[F5] Zones  [F6] Waterfall  [F7] Sisko  [F8] Drive  [F9] Snow  [F10] Skate  [U] Wingsuit  [V] 1P/3P";
 
 /// Metadata for each of the 6 Fernbank showcase zones displayed in the quick-nav strip & map.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,29 +48,29 @@ pub const FERNBANK_SHOWCASE_ZONES: [FernbankShowcaseZone; 7] = [
     FernbankShowcaseZone {
         index: 3,
         key_hint: "F7",
-        short_label: "3 Voyager Arena",
-        match_name: "VOYAGER ARENA",
+        short_label: "3 Sisko Arena",
+        match_name: "SISKO ARENA",
         features: ["Tactical Optics 1x-8x", "Ballistic BDC", "Cover & Targets"],
     },
     FernbankShowcaseZone {
         index: 4,
         key_hint: "F8",
-        short_label: "4 CitySample Highway",
-        match_name: "CITYSAMPLE HIGHWAY",
+        short_label: "4 Coastal Highway",
+        match_name: "COASTAL HIGHWAY",
         features: ["Apex GT Physics", "Nitro Boost", "Coastal Overpass"],
     },
     FernbankShowcaseZone {
         index: 5,
         key_hint: "F9",
-        short_label: "5 X-Tricky Peak",
-        match_name: "X-TRICKY PEAK",
+        short_label: "5 Alpine Peak",
+        match_name: "ALPINE PEAK",
         features: ["Alpine Powder", "Aerial Trick Combos", "Carve Trails"],
     },
     FernbankShowcaseZone {
         index: 6,
         key_hint: "F10",
-        short_label: "6 Skate3 Plaza",
-        match_name: "SKATE3 PLAZA",
+        short_label: "6 Skate Plaza",
+        match_name: "SKATE PLAZA",
         features: ["Concrete Bowls", "Grind Rails", "Flow Lines"],
     },
     FernbankShowcaseZone {
@@ -615,9 +615,9 @@ fn zone_compass_name(zone: FernbankZone) -> &'static str {
     match zone {
         FernbankZone::CoastalBay => "Bay",
         FernbankZone::WaterfallCliff => "Waterfall",
-        FernbankZone::VoyagerArena => "Voyager",
+        FernbankZone::VoyagerArena => "Sisko",
         FernbankZone::CitySampleHighway => "Highway",
-        FernbankZone::XTrickyPeak => "X-Tricky",
+        FernbankZone::XTrickyPeak => "Alpine",
         FernbankZone::SkatePlaza => "Skate",
         FernbankZone::AegeanHarbor => "Aegean",
     }
@@ -1265,7 +1265,7 @@ mod tests {
             altitude_m: 112.0,
             wetness: 0.72,
             show_hud: true,
-            zone_name: "VOYAGER ARENA",
+            zone_name: "SISKO ARENA",
             mode_pill: Some("CARBINE (30+1) · ACOG 4x · LEAN · HITS 6".into()),
         };
         let readout_dry = dry_3p.telemetry_readout();
@@ -1294,7 +1294,7 @@ mod tests {
             altitude_m: f32::INFINITY,
             wetness: f32::NEG_INFINITY,
             show_hud: true,
-            zone_name: "X-TRICKY PEAK",
+            zone_name: "ALPINE PEAK",
             mode_pill: Some("UBER TRICKY · 4,200 PTS · 720 INDY GRAB".into()),
         };
         let shapes = run_headless_hud([640.0, 360.0], &edge_state);
@@ -1390,7 +1390,7 @@ mod tests {
             altitude_m: 18.0,
             wetness: 0.15,
             show_hud: true,
-            zone_name: "VOYAGER ARENA",
+            zone_name: "SISKO ARENA",
             mode_pill: None,
         };
         let base_shapes = run_headless_hud_with_extras(
@@ -1487,7 +1487,7 @@ mod tests {
             "compass bar {compass_rect:?} must sit below top-center zone strip"
         );
 
-        // Click on the 4th zone card (CitySample Highway: col=1, row=1) inside the 1280x720 modal.
+        // Click on the 4th zone card (Coastal Highway: col=1, row=1) inside the 1280x720 modal.
         let panel_w = (1280.0_f32 - 48.0).clamp(520.0, 920.0);
         let panel_h = (720.0_f32 - 120.0).clamp(320.0, 440.0);
         let panel_rect = Rect::from_center_size(viewport.center(), vec2(panel_w, panel_h));
@@ -1544,7 +1544,7 @@ mod tests {
         assert_eq!(
             clicked,
             Some(3),
-            "clicking CitySample Highway card must return zone index 3"
+            "clicking Coastal Highway card must return zone index 3"
         );
     }
 }

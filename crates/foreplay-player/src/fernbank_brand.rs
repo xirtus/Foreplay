@@ -164,6 +164,11 @@ impl Default for FernbankBrandTokens {
 /// Longest / most specific phrases come first.
 const SANITIZE_RULES: &[(&str, &str, bool)] = &[
     // (needle_lowercase, replacement, require_word_boundary)
+    ("voyagerthirdpersonshooter", "Sisko Combat", false),
+    ("voyager fps", "Sisko Combat", false),
+    ("voyager", "Sisko", false),
+    ("citysample", "Coastal", false),
+    ("city sample", "Coastal", false),
     ("hyper gamedev suite", "Fernbank", false),
     ("unreal engine 5", "Foreplay Engine", false),
     ("unreal engine", "Foreplay Engine", false),
@@ -183,6 +188,9 @@ const FORBIDDEN_AUDIT_TOKENS: &[(&str, bool)] = &[
     ("ue5", false),
     ("ue 5", false),
     ("ue", true),
+    ("voyager", false),
+    ("citysample", false),
+    ("city sample", false),
     ("hyper gamedev suite", false),
     ("hyper", false),
 ];
@@ -370,10 +378,12 @@ mod tests {
             "UE5 Build",
             "UE 5.8 Preview",
             "Legacy UE Menu",
+            "Voyager FPS",
+            "VoyagerThirdPersonShooter",
         ];
         let err = audit_fernbank_surface_strings(&leaky)
             .expect_err("audit must fail when forbidden source tokens are present");
-        assert!(err.len() >= 5, "expected violations for every leaky string, got {err:?}");
+        assert!(err.len() >= 7, "expected violations for every leaky string, got {err:?}");
 
         // After sanitizing, the exact same strings must pass the audit.
         let cleaned: Vec<String> = leaky.iter().map(|s| sanitize_fernbank_label(s)).collect();

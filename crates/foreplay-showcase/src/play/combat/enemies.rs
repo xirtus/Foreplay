@@ -5,8 +5,8 @@
 //! attack tokens come from `foreplay_ai::tactics::CombatSlotAllocator` so
 //! raiders take turns instead of dog-piling. Health / posture / poise use
 //! `foreplay_abilities::duel` exactly like the player, guns are
-//! `VoyagerWeaponController`s and the raider's machete is a
-//! `VoyagerMeleeController`.
+//! `WeaponController`s and the raider's machete is a
+//! `MeleeController`.
 
 use super::raycast::line_of_sight;
 use super::weapons::{HitSphere, Shooter, DT, ENEMY_ID_BASE};
@@ -17,7 +17,7 @@ use foreplay_ai::utility::{Consideration, ResponseCurve, UtilityAction, UtilityB
 use foreplay_ai::{Blackboard, EntityId};
 use foreplay_fps::ballistics::{HitZone, Projectile, SurfaceMaterial};
 use foreplay_fps::heroic_combat::SplitMix64;
-use foreplay_fps::voyager_port::{VoyagerMeleeController, VoyagerMeleeKind, VoyagerStanceModifiers, VoyagerWeaponArchetype, VoyagerWeaponController, VoyagerWeaponEvent, VoyagerWeaponInput};
+use foreplay_fps::tactical_weapons::{MeleeController, MeleeKind, StanceModifiers, WeaponArchetype, WeaponController, WeaponEvent, WeaponInput};
 use foreplay_gameplay::WorldQuery;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,8 +73,8 @@ pub struct Enemy {
     pub behaviour: Behaviour,
     brain: UtilityBrain,
     bb: Blackboard,
-    pub gun: VoyagerWeaponController,
-    pub melee: VoyagerMeleeController,
+    pub gun: WeaponController,
+    pub melee: MeleeController,
     /// Melee windup ticks left (telegraph), then the blade lands.
     pub windup: u32,
     pub swing_anim: f32,
@@ -179,13 +179,13 @@ fn build_brain(kind: EnemyKind) -> UtilityBrain {
 impl Enemy {
     pub fn new(kind: EnemyKind, home: Vec3, seed: u64) -> Self {
         let (hp, posture, gun) = match kind {
-            EnemyKind::Drone => (90.0, 1.0e9, VoyagerWeaponArchetype::Smg),
-            EnemyKind::Raider => (140.0, 90.0, VoyagerWeaponArchetype::Carbine),
+            EnemyKind::Drone => (90.0, 1.0e9, WeaponArchetype::Smg),
+            EnemyKind::Raider => (140.0, 90.0, WeaponArchetype::Carbine),
         };
         let mut duel = DuelState::new(hp, AtbGauge::default(), PostureState::new(posture, 14, 160));
         duel.poise = PoiseAndHyperarmor::new(if kind == EnemyKind::Drone { 30.0 } else { 45.0 }, 180, 0.6);
-        let mut gun = VoyagerWeaponController::new(gun, 10_000);
-        gun.set_fire_mode(foreplay_fps::voyager_port::VoyagerFireMode::Auto);
+        let mut gun = WeaponController::new(gun, 10_000);
+        gun.set_fire_mode(foreplay_fps::tactical_weapons::FireMode::Auto);
         let mut rng = SplitMix64::new(seed);
         Self {
             kind,
@@ -200,7 +200,7 @@ impl Enemy {
             brain: build_brain(kind),
             bb: Blackboard::new(),
             gun,
-            melee: VoyagerMeleeController::new(VoyagerMeleeKind::Machette),
+            melee: MeleeController::new(MeleeKind::Machette),
             windup: 0,
             swing_anim: 0.0,
             alert: 0.0,
@@ -521,9 +521,9 @@ impl Enemy {
         }
         let (on, cycle) = if self.kind == EnemyKind::Drone { (0.45, 1.6) } else { (0.35, 1.4) };
         let trigger = aiming && sees && (self.burst % cycle) < on && self.burst > 0.35;
-        let input = VoyagerWeaponInput { trigger_held: trigger, reload_pressed: self.gun.total_loaded_rounds() == 0, stance_modifiers: VoyagerStanceModifiers::default(), ..Default::default() };
+        let input = WeaponInput { trigger_held: trigger, reload_pressed: self.gun.total_loaded_rounds() == 0, stance_modifiers: StanceModifiers::default(), ..Default::default() };
         for e in self.gun.tick(DT, input) {
-            if let VoyagerWeaponEvent::Fired { .. } = e {
+            if let WeaponEvent::Fired { .. } = e {
                 let muzzle = self.muzzle();
                 // lead the target, then miss by an error cone that shrinks with aim time
                 let tof = dist / self.gun.spec.muzzle_speed_mps;

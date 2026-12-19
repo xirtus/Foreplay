@@ -1,18 +1,16 @@
 {
   "id": "first-person",
-  "name": "Voyager first person",
+  "name": "Foreplay first-person perspective",
   "category": "gameplay",
-  "summary": "True first-person view with the body visible, wide-angle hipfire lens, ADS optics and the Hyper FPS arm rig; V swaps first and third person anywhere.",
+  "summary": "Full-body first-person view, wide-angle hipfire lens, ADS optics, and first- or third-person switching.",
   "status": "shipping",
   "crate": "foreplay-fps",
   "paths": [
     "crates/foreplay-fps/src/first_person_scene.rs",
-    "crates/foreplay-fps/src/hyper_fps_rig.rs",
     "crates/foreplay-fps/src/unified_controller.rs"
   ],
   "entry": [
     "FirstPersonRenderConfig",
-    "HyperFpsMotionProfile",
     "UnifiedPlayerController"
   ],
   "used_by": [

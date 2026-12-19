@@ -1,0 +1,20 @@
+{
+  "id": "sisko-combat",
+  "name": "Sisko Combat",
+  "summary": "GPL-3.0-only tactical combat starter on the procedural Foreplay island, with a shared avatar and first- or third-person aiming.",
+  "plugins": [
+    "audio",
+    "avatar-locomotion",
+    "combat",
+    "fernbank-island",
+    "first-person",
+    "hero-character",
+    "island-renderer",
+    "play-runtime",
+    "ragdoll",
+    "tactical-weapons"
+  ],
+  "files": "../sandbox/files",
+  "level": "fernbank-island",
+  "spawn": "harbor"
+}

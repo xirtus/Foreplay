@@ -1,6 +1,6 @@
 //! Inspect the plugin selections saved by `fpkit new`.
 
-use crate::{Plugin, load_plugin_cards};
+use crate::{Plugin, canonical_plugin_id, load_plugin_cards};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -64,12 +64,16 @@ fn explicit_plugins(project: ProjectPlugins, path: &Path) -> Result<BTreeSet<Str
             path.display()
         ));
     }
-    project.plugins.ok_or_else(|| {
+    let plugins = project.plugins.ok_or_else(|| {
         format!(
             "{}: an explicit plugin list is required; this project leaves plugin selection to the runtime",
             path.display()
         )
-    })
+    })?;
+    Ok(plugins
+        .into_iter()
+        .map(|id| canonical_plugin_id(&id).to_owned())
+        .collect())
 }
 
 /// Build a deterministic inventory of project declarations and their catalog records.

@@ -276,10 +276,10 @@ impl FernbankZone {
                 spawn_pitch_rad: 0.0,
                 secondary_anchor: Some([140.0, 12.0, -56.0]),
                 radius_m: 55.0,
-                name: "Voyager Tactical Arena",
-                subtitle: "1:1 Voyager FPS Proving Ground — Steel Pop-Ups & Armored Drones",
+                name: "Sisko Tactical Arena",
+                subtitle: "Steel Pop-Ups & Armored Drones",
                 controls_hint: "LMB Fire | RMB ADS | R Reload (+1) | 1-5 Weapon | O Optic | Z/C Lean | V 1P/3P",
-                recommended_mode: "Voyager FPS (1P / 3P)",
+                recommended_mode: "Sisko Combat (1P / 3P)",
                 accent_rgba: [0.96, 0.42, 0.24, 1.0],
             },
             Self::CitySampleHighway => ZoneWaypoint {
@@ -289,10 +289,10 @@ impl FernbankZone {
                 spawn_pitch_rad: 0.0,
                 secondary_anchor: Some([-120.0, 8.0, 110.0]),
                 radius_m: 80.0,
-                name: "CitySample Highway",
+                name: "Coastal Highway",
                 subtitle: "Paved Coastal Circuit, Crash Barriers & Stunt Launch Ramp",
                 controls_hint: "F Enter Vehicle | WASD Drive | Space Handbrake Drift | Shift Nitro Boost",
-                recommended_mode: "CitySample Demolition Drive",
+                recommended_mode: "Demolition Drive",
                 accent_rgba: [0.95, 0.74, 0.18, 1.0],
             },
             Self::XTrickyPeak => ZoneWaypoint {
@@ -302,10 +302,10 @@ impl FernbankZone {
                 spawn_pitch_rad: -0.18,
                 secondary_anchor: Some([195.0, 82.0, 155.0]),
                 radius_m: 75.0,
-                name: "X-Tricky Alpine Peak",
+                name: "Alpine Peak",
                 subtitle: "High-Altitude Powder Run, Big-Air Kickers & UBER Tricks",
                 controls_hint: "A/D Carve | Space Ollie | Q/E Spin | Shift Boost | F UBER Grab",
-                recommended_mode: "X-Tricky Snowboarding",
+                recommended_mode: "Alpine Snowboarding",
                 accent_rgba: [0.58, 0.84, 1.0, 1.0],
             },
             Self::SkatePlaza => ZoneWaypoint {
@@ -316,9 +316,9 @@ impl FernbankZone {
                 secondary_anchor: Some([-82.0, 6.0, -118.0]),
                 radius_m: 50.0,
                 name: "Coastal Skate Plaza",
-                subtitle: "Skate3 Grind Rails, Quarter-Pipes, Manuals & Kickflips",
+                subtitle: "Grind Rails, Quarter-Pipes, Manuals & Kickflips",
                 controls_hint: "W/S Push & Manual | Space Ollie/Kickflip | E Grind Rail | A/D Carve",
-                recommended_mode: "Skate3 Street & Vert",
+                recommended_mode: "Street & Vert",
                 accent_rgba: [0.76, 0.45, 0.98, 1.0],
             },
             Self::AegeanHarbor => ZoneWaypoint {
@@ -381,13 +381,13 @@ pub fn zone_floor_height_at(pos: [f32; 3]) -> Option<f32> {
     if (x - 140.0).abs() <= 22.0 && (z - (-62.0)).abs() <= 34.0 {
         return Some(12.0);
     }
-    // 2. CitySample Highway asphalt straightaway & drift corner apron around [-160, 8, 110].
+    // 2. Coastal Highway asphalt straightaway & drift corner apron around [-160, 8, 110].
     let on_highway_straight = (x - (-160.0)).abs() <= 16.0 && (90.0..=295.0).contains(&z);
     let on_highway_drift_apron = (x - (-105.0)).hypot(z - 270.0) <= 68.0;
     if on_highway_straight || on_highway_drift_apron {
         return Some(8.0);
     }
-    // 3. X-Tricky Alpine Peak summit deck around [220, 95, 180].
+    // 3. Alpine Peak summit deck around [220, 95, 180].
     if (x - 220.0).abs() <= 32.0 && (z - 180.0).abs() <= 32.0 {
         return Some(95.0);
     }
@@ -1998,7 +1998,7 @@ impl VoyagerLiveArena {
 
         // 1. Tactical Proving Ground concrete pad.
         boxes.push(ArenaPropBox {
-            label: "Voyager Range Floor Pad",
+            label: "Sisko Range Floor Pad",
             kind: ArenaPropKind::RangeFloorPad,
             center: v3_add(o, [0.0, -0.25, 28.0]),
             half_extents: [22.0, 0.25, 34.0],
