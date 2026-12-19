@@ -76,3 +76,11 @@ const gelatinPost = await import(pathToFileURL(path.join(src, 'node_modules/@gel
 fs.writeFileSync(path.join(out, 'gelatin_depth_resolve.wgsl'), '// Generated from Gelatin (MIT, (c) 2026 Ian Cadle) src/gpu/post-shaders.mjs DEPTH_RESOLVE_WGSL\n// by tools/extract-shaders.mjs. Do not edit by hand: change the generator or port the change.\n' + gelatinPost.DEPTH_RESOLVE_WGSL.trimStart());
 console.log('gelatin_depth_resolve.wgsl', gelatinPost.DEPTH_RESOLVE_WGSL.length);
 // ---- uw2-host end
+// ---- uw2-terrain begin
+// TERRAIN_WGSL embeds WATER_UNIFORMS_WGSL, RIDER_POSE_WGSL (with the jet ski's
+// helmet vertex index from floaterMeshes.js), the shore/swash/rock-path/caustic/
+// shadow libraries, coastalSampleWGSL and GROVE_AO/PEBBLE_AO/JET_SKI_FINISH.
+const terrain = await load('src/scene/terrain.js');
+write('terrain.wgsl', 'src/scene/terrain.js TERRAIN_WGSL', terrain.TERRAIN_WGSL);
+write('terrain_shadow_depth.wgsl', 'src/scene/terrain.js SHADOW_DEPTH_WGSL', terrain.SHADOW_DEPTH_WGSL);
+// ---- uw2-terrain end
