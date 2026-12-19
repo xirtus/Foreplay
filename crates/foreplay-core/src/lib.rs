@@ -52,6 +52,7 @@ pub mod mesh_actor_swap;
 pub mod sdf_caves;
 pub mod sector_loader;
 pub mod seed_tree_pcg;
+pub mod weathered_rock;
 pub mod showcase_district;
 pub mod simd_multiverse_cow;
 pub mod sparse_motion;

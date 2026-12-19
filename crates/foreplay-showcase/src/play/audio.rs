@@ -56,6 +56,12 @@ impl GameAudio {
         self.driver = Some(d);
     }
 
+    /// Embedded hosts: queue sound on a virtual device for [`Self::drain`]
+    /// instead of opening the machine's output (the host owns the mixer).
+    pub fn use_virtual(&mut self) {
+        self.driver = Some(CpalAudioDriver::new_virtual(self.mix.sample_rate() as u32));
+    }
+
     pub fn is_live(&self) -> bool {
         self.driver.as_ref().is_some_and(CpalAudioDriver::is_hardware)
     }
@@ -89,6 +95,21 @@ impl GameAudio {
         self.block.resize(n, [0.0; 2]);
         self.mix.render(&mut self.block);
         d.push_frames(&self.block);
+    }
+
+    /// Embedded hosts (SexOS, see [`super::host`]) that play the sound
+    /// themselves: take up to `out.len()` mixed stereo frames from the virtual
+    /// device queue that [`Self::pump`] keeps topped up. Returns frames written.
+    pub fn drain(&mut self, out: &mut [[f32; 2]]) -> usize {
+        match self.driver.as_ref() {
+            Some(d) if !d.is_hardware() => d.ring_buffer().pop_slice(out),
+            _ => 0,
+        }
+    }
+
+    /// Sample rate of the mix (Hz).
+    pub fn sample_rate(&self) -> u32 {
+        self.mix.sample_rate() as u32
     }
 
     /// Write the captured mix now (also done on drop).

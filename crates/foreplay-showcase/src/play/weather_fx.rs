@@ -77,7 +77,7 @@ fn collider(s: StepSurface) -> ColliderSurfaceType {
     match s {
         StepSurface::Sand => ColliderSurfaceType::DrySand,
         StepSurface::WetSand => ColliderSurfaceType::WetSand,
-        StepSurface::Grass | StepSurface::Dirt => ColliderSurfaceType::Grass,
+        StepSurface::Grass | StepSurface::Dirt | StepSurface::LeafLitter | StepSurface::Snow => ColliderSurfaceType::Grass,
         StepSurface::Stone => ColliderSurfaceType::Rock,
         StepSurface::Asphalt => ColliderSurfaceType::Asphalt,
         StepSurface::Wood => ColliderSurfaceType::Wood,
