@@ -1,0 +1,6 @@
+[
+  {"t": 0, "shot": "plunge-pool"},
+  {"t": 0.25, "mv": [0, 1]},
+  {"t": 1.5, "shot": "falls-outlet"},
+  {"t": 2.75, "mv": [0, 0], "shot": "river-head"}
+]

@@ -7,6 +7,7 @@
 //! mode, speed, stamina and frame rate. Everything steps at a fixed 120 Hz
 //! and is deterministic for the scripted runner.
 
+use super::watercraft::Watercraft;
 use super::world::IslandWorld;
 use super::{DynDraw, Game, HudRect, HudText, OverlayPass, PlayFrame, PlayInput};
 use crate::layout::Layout;
@@ -39,7 +40,9 @@ pub const SPAWNS: [&str; 6] = ["plaza", "surf_beach", "harbor", "lookout", "fall
 /// Spawns that start an activity: `car` (beside a car), `skydive` (falling
 /// above the lookout), `surf` (paddling past the break), `skate` (board out,
 /// rolling into the plaza skate spot).
-pub const ACTIVITY_SPAWNS: [&str; 4] = ["car", "skydive", "surf", "skate"];
+pub const ACTIVITY_SPAWNS: [&str; 7] = [
+    "car", "skydive", "surf", "skate", "triton", "triton-river", "triton-cave",
+];
 /// Driving showcases: `props_smash` (a gauntlet of street props ahead of a
 /// car), `explode` (a car with a burning engine beside the crash lineup),
 /// `beach` (an off-roader on the dry sand above the surf beach, facing the sea),
@@ -329,6 +332,7 @@ pub struct IslandGame {
     pub garage: Garage,
     /// Car the player sits in.
     pub driving: Option<usize>,
+    watercraft: Option<Watercraft>,
     /// The skateboard session while the board is out (K).
     pub skate: Option<SkateSession>,
     pub rpg: Rpg,
@@ -652,6 +656,13 @@ impl IslandGame {
             let fwd = Vec3::new(avatar.yaw.sin(), 0.0, avatar.yaw.cos());
             SkateSession::new(avatar.pos, avatar.yaw, fwd * 3.5, &skate_spot(lay))
         });
+        let watercraft = crate::water_route::ride_start_at(lay, spawn).map(|(pos, heading)| {
+            let craft = Watercraft::new(pos, heading);
+            avatar.place(craft.seat(), heading);
+            avatar.enter_vehicle();
+            yaw = to_anim_yaw(heading);
+            craft
+        });
         let mut anim = avatar.anim();
         if let Some(s) = &skate {
             anim = s.anim(0.0);
@@ -661,6 +672,7 @@ impl IslandGame {
             hero: Hero::andreas(),
             garage,
             driving: None,
+            watercraft,
             skate,
             rpg,
             combat,
@@ -714,6 +726,27 @@ impl IslandGame {
     /// What the body is doing, for the HUD and animation.
     pub fn avatar_mode(&self) -> AvatarMode {
         if self.driving.is_some() { AvatarMode::Driving } else { self.anim.mode }
+    }
+
+    fn mounted_craft(&self) -> Option<&Watercraft> {
+        self.watercraft.as_ref().filter(|craft| craft.mounted)
+    }
+
+    fn step_watercraft(&mut self, input: &PlayInput, world: &IslandWorld<'_>, t: f32) {
+        let Some(craft) = self.watercraft.as_mut() else {
+            return;
+        };
+        craft.step(input, world, t, DT);
+        craft.wake_timer -= DT;
+        if craft.speed.abs() > 2.0 && craft.wake_timer <= 0.0 {
+            craft.wake_timer = 0.055;
+            let forward = craft.forward();
+            let stern = craft.pos - forward * 1.2;
+            let right = Vec3::Y.cross(forward);
+            if let Some(water) = world.water_at(stern, t) {
+                self.causal.watercraft_wake(stern.with_y(water.height), forward, right, craft.speed);
+            }
+        }
     }
 
     fn step_free(&mut self, input: &PlayInput) {
@@ -780,11 +813,28 @@ impl IslandGame {
                 let fwd = car.rot * Vec3::Z;
                 self.avatar.exit_vehicle(Vec3::new(p.x, world.height(p.x, p.z).max(p.y - 1.0), p.z), fwd.x.atan2(fwd.z), v);
                 self.toast("On foot");
+            } else if let Some(craft) = self.watercraft.as_mut().filter(|craft| craft.mounted) {
+                if let Some(feet) = craft.exit(&world) {
+                    craft.mounted = false;
+                    self.avatar.exit_vehicle(feet, craft.yaw, craft.vel);
+                    self.toast("Left the watercraft");
+                }
+            } else if let Some(craft) = self.watercraft.as_mut().filter(|craft| craft.near(self.anim.pos)) {
+                self.skate = None;
+                self.traverse = Default::default();
+                craft.mounted = true;
+                self.avatar.enter_vehicle();
+                self.toast("Watercraft: W throttle, S brake and reverse, A/D steer, F dismount");
             } else if let Some(i) = self.garage.nearest_enterable(self.anim.pos) {
                 self.driving = Some(i);
                 self.avatar.enter_vehicle();
                 self.toast("Driving: W/S throttle and brake, A/D steer, Space handbrake, Shift boost, F get out");
             }
+        }
+        self.step_watercraft(&inp, &world, t);
+        let riding = self.mounted_craft().is_some();
+        if riding {
+            self.hero.set_steer(inp.mv.x);
         }
         if let Some(i) = self.driving {
             let vi = VehicleInput {
@@ -828,7 +878,7 @@ impl IslandGame {
         self.car_strikes(&world);
 
         // ---- skateboard: K drops the board under the feet / picks it up
-        let skate_edge = inp.skate && !self.prev_input.skate && !busy && self.driving.is_none();
+        let skate_edge = inp.skate && !self.prev_input.skate && !busy && self.driving.is_none() && !riding;
         if skate_edge {
             if let Some(s) = self.skate.take() {
                 let f = s.feet();
@@ -843,7 +893,7 @@ impl IslandGame {
                 self.toast("Skating: W push  S brake  A/D carve  Space pop (+A kickflip, +D heelflip, +S shove-it)  Shift slide  Ctrl manual  RMB flick  K pick up");
             }
         }
-        if self.skate.is_some() && self.driving.is_none() {
+        if self.skate.is_some() && self.driving.is_none() && !riding {
             let spot = skate_spot(&scene.layout);
             let c = SkateControls {
                 mv: inp.mv,
@@ -888,6 +938,10 @@ impl IslandGame {
         if let Some(i) = self.driving {
             let (hip, yaw) = self.seat(i);
             self.avatar.pos = hip;
+            self.avatar.yaw = yaw;
+        } else if let Some(craft) = self.mounted_craft() {
+            let (seat, yaw) = (craft.seat(), craft.yaw);
+            self.avatar.pos = seat;
             self.avatar.yaw = yaw;
         } else if self.skate.is_some() {
             // the skate session owns the body this tick
@@ -982,6 +1036,9 @@ impl IslandGame {
             anim.pos = hip;
             anim.yaw = yaw;
             anim.velocity = self.garage.cars[i].vel;
+        } else if let Some(craft) = self.mounted_craft() {
+            anim.velocity = craft.vel;
+            anim.speed = craft.vel.x.hypot(craft.vel.z);
         }
         self.wake_timer -= DT;
         if matches!(anim.mode, AvatarMode::Wingsuit) && self.wake_timer <= 0.0 {
@@ -990,7 +1047,7 @@ impl IslandGame {
         }
 
         // ---- combat (on foot only)
-        if self.combat_enabled && self.driving.is_none() && self.skate.is_none() && !busy {
+        if self.combat_enabled && self.driving.is_none() && self.skate.is_none() && !busy && !riding {
             if lock_edge {
                 self.combat.toggle_lock_on();
             }
@@ -1231,6 +1288,7 @@ impl IslandGame {
                 }
                 (c.speed_kmh(), m)
             }
+            _ if self.mounted_craft().is_some() => (self.anim.speed * 3.6, "TRITON WATERCRAFT".into()),
             _ if self.anim.mode == AvatarMode::Jetpack => {
                 let (fuel, _) = self.avatar.jetpack_gauge();
                 (self.avatar.vel.length() * 3.6, format!("JETPACK  fuel {:.0}%", fuel * 100.0))
@@ -1251,7 +1309,11 @@ impl IslandGame {
                 pos: Vec2::new(0.30, 0.965),
                 size_px: 13.0,
                 rgba: dim,
-                text: "E talk  F car  G wingsuit  J jetpack  X roll  B surf  K skate  1-6 weapons  Q melee  Tab bag  V view".into(),
+                text: if self.mounted_craft().is_some() {
+                    "W throttle  S brake / reverse  A/D steer  F dismount  V view".into()
+                } else {
+                    "E talk  F vehicle  G wingsuit  J jetpack  X roll  B surf  K skate  1-6 weapons  Q melee  Tab bag  V view".into()
+                },
             },
         ];
         if let Some(s) = &self.survival {
@@ -1262,13 +1324,19 @@ impl IslandGame {
                 texts.push(HudText { pos: Vec2::new(0.32, 0.16), size_px: 20.0, rgba: [1.0, 0.92, 0.7, 0.95], text: msg.clone() });
             }
         }
-        if self.driving.is_none() && !self.in_dialogue {
-            if let Some(i) = self.garage.nearest_enterable(self.anim.pos) {
-                let _ = i;
-                texts.push(HudText { pos: Vec2::new(0.46, 0.62), size_px: 18.0, rgba: white, text: "F  Drive".into() });
+        if self.driving.is_none() && !self.in_dialogue && self.mounted_craft().is_none() {
+            let prompt = if self.watercraft.as_ref().is_some_and(|c| c.near(self.anim.pos)) {
+                Some("F  Mount watercraft")
+            } else if self.garage.nearest_enterable(self.anim.pos).is_some() {
+                Some("F  Drive")
+            } else {
+                None
+            };
+            if let Some(prompt) = prompt {
+                texts.push(HudText { pos: Vec2::new(0.46, 0.62), size_px: 18.0, rgba: white, text: prompt.into() });
             }
         }
-        if self.view_mode != ViewMode::Free && self.driving.is_none() {
+        if self.view_mode != ViewMode::Free && self.driving.is_none() && self.mounted_craft().is_none() {
             texts.extend(self.combat.hud(first));
         }
         let mut rects = Vec::new();
@@ -1356,6 +1424,7 @@ impl Game for IslandGame {
         anim.pos = self.prev_anim.pos.lerp(self.anim.pos, a);
         anim.yaw = self.prev_anim.yaw + wrap_pi(self.anim.yaw - self.prev_anim.yaw) * a;
         let feet = anim.pos;
+        let riding = self.mounted_craft().is_some();
         let (fwd_flat, right) = yaw_axes(self.cam_yaw);
         let (sp, cp) = self.cam_pitch.sin_cos();
         let look = fwd_flat * cp + Vec3::Y * sp;
@@ -1368,8 +1437,8 @@ impl Game for IslandGame {
         let mut draws = Vec::new();
         // feet stand on what is drawn (road ribbons over the gameplay floor)
         let feet_ground = super::hero::ground::FootGround { world: &world, roads: super::hero::ground::island_roads(lay) };
-        self.hero.limb_ik = if self.driving.is_none() && self.skate.is_none() && !self.phys.is_down() { self.traverse.limbs(&self.avatar, dt) } else { None };
-        let body = if self.phys.active() && self.driving.is_none() { self.hero.pose_with(&anim, &feet_ground, t, Some(&mut self.phys)) } else { self.hero.pose(&anim, &feet_ground, t) };
+        self.hero.limb_ik = if self.driving.is_none() && self.skate.is_none() && !self.phys.is_down() && !riding { self.traverse.limbs(&self.avatar, dt) } else { None };
+        let body = if self.phys.active() && self.driving.is_none() && !riding { self.hero.pose_with(&anim, &feet_ground, t, Some(&mut self.phys)) } else { self.hero.pose(&anim, &feet_ground, t) };
         let first = self.view_mode == ViewMode::First && self.driving.is_none();
         // always hand combat the hero's grip so it never draws its stand-in weapon
         let (hp, hq) = self.hero.joint_world(super::hero::rig::R_HAND);
@@ -1385,7 +1454,7 @@ impl Game for IslandGame {
             }));
             // the gun / blade stays holstered on the board, in the water and in the air suits
             let hands_busy = matches!(self.anim.mode, AvatarMode::Skate | AvatarMode::Grind | AvatarMode::Paddle | AvatarMode::Surf | AvatarMode::Wipeout | AvatarMode::Swim | AvatarMode::Dive | AvatarMode::Wingsuit | AvatarMode::Parachute | AvatarMode::Climb);
-            if self.driving.is_none() && !hands_busy {
+            if self.driving.is_none() && !hands_busy && !riding {
                 draws.extend(held);
             }
         }
@@ -1393,6 +1462,18 @@ impl Game for IslandGame {
         let (mut eye, mut target, fov_goal) = if let Some((e, tg, fov)) = self.rpg.camera_override() {
             self.chase = None;
             (e, tg, fov.to_degrees())
+        } else if riding && self.view_mode != ViewMode::Free {
+            let forward = Vec3::new(anim.yaw.sin(), 0.0, anim.yaw.cos());
+            if first {
+                let eye = self.hero.head_pos();
+                (eye, eye + forward * 8.0 + Vec3::Y * sp * 4.0, 74.0)
+            } else {
+                let pivot = feet + Vec3::Y * 1.12;
+                let boom = (-forward + Vec3::Y * (0.30 - 0.24 * sp)).normalize();
+                self.arm.desired_length = 5.4 + 0.12 * speed.min(11.0);
+                let eye = self.arm.resolve(pivot, boom, dt, |o, d, m| terrain_ray(&world, o, d, m));
+                (eye, pivot + forward * 3.8 - Vec3::Y * 0.38, 73.0 + speed.min(11.0) * 0.45)
+            }
         } else {
             match (self.view_mode, self.driving) {
                 (ViewMode::Free, _) => {
@@ -1482,6 +1563,9 @@ impl Game for IslandGame {
                 draws.push(DynDraw { mesh: spot.mesh.clone(), model: Mat4::IDENTITY });
             }
         }
+        if let Some(craft) = &self.watercraft {
+            draws.push(craft.draw());
+        }
         self.react.draws(eye, &mut draws);
         let (car_draws, car_tex) = self.garage.draws_all();
         draws.extend(car_draws);
@@ -1500,7 +1584,7 @@ impl Game for IslandGame {
         self.causal.set_camera(eye);
         self.causal.step(dt.max(1.0 / 120.0), t, Vec3::new(2.6, 0.0, -2.2));
         let (hud, rects) = self.hud(t);
-        let mut frame = PlayFrame { view, draws, hud, rects, textured, trample: crate::grassfield::trample_spheres(self.driving.is_none().then_some(feet), self.garage.cars.iter().flat_map(|c| c.wheels.iter().filter(|w| w.contact).map(|w| w.contact_point))), env: Default::default(), ground_stamps: Vec::new() };
+        let mut frame = PlayFrame { view, draws, hud, rects, textured, trample: crate::grassfield::trample_spheres((self.driving.is_none() && !riding).then_some(feet), self.garage.cars.iter().flat_map(|c| c.wheels.iter().filter(|w| w.contact).map(|w| w.contact_point))), env: Default::default(), ground_stamps: Vec::new() };
         super::weather_fx::Alive::frame(self, &mut frame, dt, t);
         // muzzle flashes light the scene for a frame or two
         for (slot, l) in frame.env.point_lights.iter_mut().zip(self.combat.fx.lights()) {
@@ -1534,6 +1618,38 @@ mod tests {
             *t += DT;
             g.step_120hz(&input, *t);
         }
+    }
+
+    #[test]
+    fn triton_watercraft_drives_through_cave_and_can_remount() {
+        let mut game = IslandGame::new(scene(), "triton-cave");
+        let (start, forward) = {
+            let craft = game.mounted_craft().expect("starts mounted");
+            (craft.pos, craft.forward())
+        };
+        assert_eq!(game.avatar_mode(), AvatarMode::Driving);
+        let mut time = 0.0;
+        let throttle = PlayInput { mv: Vec2::Y, ..Default::default() };
+        run(&mut game, 7.0, throttle, &mut time);
+        let craft = game.mounted_craft().unwrap();
+        assert!((craft.pos - start).dot(forward) > 52.0, "{:?}", craft.pos);
+        assert!(craft.speed > 8.0);
+
+        let craft_position = craft.pos;
+        let frame = game.frame(1.0, time);
+        assert!((frame.view.eye - craft_position).dot(forward) < -2.0);
+        assert!(frame.hud.iter().any(|text| text.text == "TRITON WATERCRAFT"));
+
+        let brake = PlayInput { mv: -Vec2::Y, ..Default::default() };
+        run(&mut game, 0.75, brake, &mut time);
+        assert!(game.mounted_craft().unwrap().speed < 5.0);
+
+        let use_vehicle = PlayInput { vehicle: true, ..Default::default() };
+        run(&mut game, DT, use_vehicle, &mut time);
+        assert!(game.mounted_craft().is_none());
+        run(&mut game, DT, PlayInput::default(), &mut time);
+        run(&mut game, DT, use_vehicle, &mut time);
+        assert!(game.mounted_craft().is_some());
     }
 
     #[test]

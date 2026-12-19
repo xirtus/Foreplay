@@ -1,0 +1,6 @@
+[
+  {"t": 0, "shot": "river-start"},
+  {"t": 0.35, "mv": [0, 0.55]},
+  {"t": 2, "shot": "river-current"},
+  {"t": 3, "mv": [0, 0], "shot": "river-bend"}
+]

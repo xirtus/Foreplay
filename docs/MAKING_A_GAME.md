@@ -15,6 +15,24 @@ cargo run --release                                                 # play
 
 You land on Fernbank Island with the whole sandbox: parkour, swimming, surfing, wingsuit and parachute, jetpack, Skate v2, cars that crush and lose panels, guns and blade with enemies, Voyager first person (V), town life with quests, Neptune water, the island renderer. `--spawn harbor|surf_beach|lookout|falls|lake|car|skydive` starts elsewhere.
 
+### Triton watercraft on Fernbank
+
+From the engine checkout, start mounted in the plunge pool:
+
+```sh
+cargo run --release -p foreplay-showcase --bin suprasurfer_island -- --play --spawn triton
+```
+
+Use **W** for throttle, **S** to brake and reverse, **A/D** to steer, **F** to dismount or remount, and **V** to change view. Use `--spawn triton-river` for the lower river below the shallow ford and `--spawn triton-cave` for the offshore passage. A project with an explicit plugin list needs `triton-ride` and its dependencies.
+
+To capture the cave run:
+
+```sh
+cargo run --release -p foreplay-showcase --bin suprasurfer_island -- \
+  --spawn triton-cave --play-script crates/foreplay-showcase/play-scripts/triton-cave.json \
+  --capture captures/triton-cave
+```
+
 The game folder gets:
 
 | File | What it is |
