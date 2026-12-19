@@ -1583,9 +1583,12 @@ pub fn verify_pre_tonemap_linear_hdr_parity_gate(rd: &WgpuRenderDevice) -> PreTo
             h,
             &m3_ref_1bounce.pixels,
             &u_pixels,
-            2.5,
-            1.5,
-            0.55,
+            // Tightened 2026-12-18 after the sky double-count fix (measured RMSE 0.095,
+            // RelMSE 0.056, HDR-FLIP 0.169, energy 1.055); was 2.5 / 1.5 / 0.55, which let a
+            // 30% brightness error pass.
+            0.15,
+            0.10,
+            0.22,
         )
     };
 

@@ -1353,10 +1353,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var indirect_in = max(bgi.rgb, vec3<f32>(0.0));
     var refl_dist = max(bgi.w, 1.0);
 
-    // Blend RadianceCascadeTier cold/mid sky fallback when bounce missed
-    if (bgi.w < 0.0 && tidx < arrayLength(&rc_out_gi)) {
-        let rc_v = max(rc_out_gi[tidx].rgb, vec3<f32>(0.0));
-        indirect_in = mix(indirect_in, rc_v, 0.5);
+    // A missed bounce ray escaped to the sky: the shade pass already wrote the sky radiance.
+    // (Blending RadianceCascadeTier in here counted the sky twice and added light under a
+    // black sky: the full renderer came out 30% brighter than the reference path tracer.)
+    if (bgi.w < 0.0) {
         refl_dist = 8.0;
     }
 
@@ -6312,8 +6312,12 @@ mod tests {
         let shadowed_center = avg_hdr_box(&hdr_splat, w, 30, 30, 34, 34);
         let base_luma = 0.2126 * base_center[0] + 0.7152 * base_center[1] + 0.0722 * base_center[2];
         let shad_luma = 0.2126 * shadowed_center[0] + 0.7152 * shadowed_center[1] + 0.0722 * shadowed_center[2];
+        // 0.55 was tuned while missed bounce rays also blended in radiance cascades, which
+        // halved the sky fill everywhere (base 1.49, shadow 0.60). With the sky counted once
+        // (the full renderer now matches the reference path tracer within 6% energy) the open
+        // sky still lights the floor under the small splat: base 1.28, shadow 0.72.
         assert!(
-            shad_luma < base_luma * 0.55,
+            shad_luma < base_luma * 0.65,
             "RelightableCausalSplat48 BVH8 must cast Beer-Lambert shadow onto floor: base={base_luma:.4}, shadowed={shad_luma:.4}"
         );
         // Glossy floor reflection area at (x=28..36, y=24..30) picks up glowing red splat radiance
