@@ -12,6 +12,11 @@
 //! - `src/water/OceanSim.js` -> [`water::ocean_sim`]
 //! - `src/scene/atmosphere.js` -> [`scene::atmosphere`]
 //! - `src/scene/sky.js` -> [`scene::sky`]
+//! - `src/scene/noise.js`, `islandHeight.js` -> [`scene::noise`], [`scene::island_height`]
+//! - `src/water/shoreMap.js` (+ worker) -> [`water::shore_map`]
+//! - `src/water/bakeTextures.js` -> [`water::bake_textures`]
+//! - `src/water/rockField.js` -> [`water::rock_field`]
+//! - `src/water/CoastalMemory.js` -> [`water::coastal_memory`]
 
 #![allow(missing_debug_implementations)]
 

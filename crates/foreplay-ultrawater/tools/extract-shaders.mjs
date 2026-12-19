@@ -32,3 +32,12 @@ write('sky_irr_bake.wgsl', 'src/scene/sky.js', sky.SKY_IRR_BAKE_WGSL);
 write('sky_pref_bake.wgsl', 'src/scene/sky.js', sky.SKY_PREF_BAKE_WGSL);
 write('sky_bg.wgsl', 'src/scene/sky.js', sky.SKY_BG_WGSL);
 // ---- uw-sky end
+// ---- uw-shore begin
+const foam = await load('src/water/bakeTextures.js');
+write('foam_bake.wgsl', 'src/water/bakeTextures.js', foam.FOAM_BAKE_WGSL);
+const coastal = await load('src/water/CoastalMemory.js');
+write('coastal_memory.wgsl', 'src/water/CoastalMemory.js', coastal.COASTAL_MEMORY_WGSL);
+// coastalSampleWGSL(binding) is a template: keep `${binding}` as the token `__BINDING__`
+// (substituted by water::coastal_memory::coastal_sample_wgsl).
+write('coastal_sample.wgsl', 'src/water/CoastalMemory.js coastalSampleWGSL()', coastal.coastalSampleWGSL('__BINDING__'));
+// ---- uw-shore end
