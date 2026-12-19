@@ -180,6 +180,8 @@ pub struct OceanSurface {
     device: wgpu::Device,
     /// Height hysteresis state: 1 = coarse (192) grid.
     pub coarse: usize,
+    /// uw4-beyond: angular steps of the fine grid (`ANGULAR` upstream).
+    pub angular: u32,
     /// Set by `getGridParams`: |eye y| < 1.8.
     pub near_water: bool,
     /// `noWake`: main.js sets `!wake.active` every frame.
@@ -216,12 +218,24 @@ fn depth_tex() -> wgpu::BindingType {
 impl OceanSurface {
     /// `new OceanSurface(device, sharedBuf, ocean, shore, sky, foamView, shadows, samplers)`.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, shared: &wgpu::Buffer, ocean: &OceanSim, textures: SurfaceTextures<'_>, samplers: &Samplers) -> Self {
-        Self::with_photo(device, queue, shared, ocean, textures, samplers, None)
+        Self::with_photo_angular(device, queue, shared, ocean, textures, samplers, None, ANGULAR)
     }
 
     /// uw4-live: `new OceanSurface(...)` of the live build when `photo` holds
     /// `(shore.foamPhoto, shore.foamBubbles)`; `None` is the src surface.
     pub fn with_photo(device: &wgpu::Device, queue: &wgpu::Queue, shared: &wgpu::Buffer, ocean: &OceanSim, textures: SurfaceTextures<'_>, samplers: &Samplers, photo: Option<(&wgpu::TextureView, &wgpu::TextureView)>) -> Self {
+        Self::with_photo_angular(device, queue, shared, ocean, textures, samplers, photo, ANGULAR)
+    }
+
+    // uw4-beyond: the Ultra tier builds the same polar grid with more angular
+    // (and so radial) steps; `ANGULAR` is upstream's.
+    pub fn with_angular(device: &wgpu::Device, queue: &wgpu::Queue, shared: &wgpu::Buffer, ocean: &OceanSim, textures: SurfaceTextures<'_>, samplers: &Samplers, angular: u32) -> Self {
+        Self::with_photo_angular(device, queue, shared, ocean, textures, samplers, None, angular)
+    }
+
+    /// uw4-live + uw4-beyond: live photo foam and Ultra grid density together.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_photo_angular(device: &wgpu::Device, queue: &wgpu::Queue, shared: &wgpu::Buffer, ocean: &OceanSim, textures: SurfaceTextures<'_>, samplers: &Samplers, photo: Option<(&wgpu::TextureView, &wgpu::TextureView)>, angular: u32) -> Self {
         let live = photo.is_some();
         use wgpu::util::DeviceExt;
         let upload = |g: PolarGrid, label: &str| {
@@ -230,7 +244,7 @@ impl OceanSurface {
             let ib = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytemuck::cast_slice(&g.indices), usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST });
             GpuGrid { vb, ib, count: g.indices.len() as u32, core_count: g.core_count, sectors: g.sectors }
         };
-        let grids = [upload(build_polar_grid(ANGULAR), "uw-ocean-grid-384"), upload(build_polar_grid(ANGULAR / 2), "uw-ocean-grid-192")];
+        let grids = [upload(build_polar_grid(angular), "uw-ocean-grid-384"), upload(build_polar_grid(angular / 2), "uw-ocean-grid-192")];
 
         use wgpu::ShaderStages as S;
         use wgpu::TextureViewDimension as D;
@@ -342,7 +356,7 @@ impl OceanSurface {
             device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("uw-ocean-surface-g0"), layout: &bgl0, entries: &entries })
         });
 
-        Self { device: device.clone(), coarse: 0, near_water: false, no_wake: false, cam_side: -1.0, debug: 0.0, grids, bgl1, pipelines, no_wake_pipelines, bg0, bg1: None, live, refl_depth: None }
+        Self { device: device.clone(), angular, coarse: 0, near_water: false, no_wake: false, cam_side: -1.0, debug: 0.0, grids, bgl1, pipelines, no_wake_pipelines, bg0, bg1: None, live, refl_depth: None }
     }
 
     /// `getGridParams(camY)`: grid scale and angular cell size; also updates the
@@ -352,7 +366,7 @@ impl OceanSurface {
         self.near_water = abs_y < 1.8;
         let k = if self.coarse == 1 { 0.85 } else { 1.15 };
         self.coarse = if abs_y as f64 > HIGH_CAMERA as f64 * k { 1 } else { 0 };
-        GridParams { grid_scale: (abs_y / 2.0).max(1.0), cell_step: ((2.0 * PI) / (ANGULAR >> self.coarse) as f64) as f32 }
+        GridParams { grid_scale: (abs_y / 2.0).max(1.0), cell_step: ((2.0 * PI) / (self.angular >> self.coarse) as f64) as f32 }
     }
 
     /// `draw(renderPass, opaqueColorView, resolvedDepthView, reflView, camFwd, fovY, aspect)`.
