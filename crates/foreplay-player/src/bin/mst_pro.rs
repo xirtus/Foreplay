@@ -5286,7 +5286,8 @@ impl MstProRenderer {
             choppiness: 0.90,
             ..Default::default()
         };
-        let ifft_ocean = IfftOceanGpu::new(device, queue, ocean_cfg_fft);
+        let mut ifft_ocean = IfftOceanGpu::new(device, queue, ocean_cfg_fft);
+        calibrate_whitecaps(&mut ifft_ocean, device, queue, 1.15, 0.0);
         let ocean_render_cfg = InfiniteOceanConfig {
             color_format: HDR_FORMAT,
             depth_format: Some(DEPTH_FORMAT),
@@ -6015,6 +6016,8 @@ impl MstProRenderer {
                 ..*self.ifft_ocean.config()
             };
             self.ifft_ocean.rebuild_h0_spectrum(device, queue, cfg);
+            let foam_strength = if weather_kind == WeatherKind::Storm { 1.6 } else { 1.15 };
+            calibrate_whitecaps(&mut self.ifft_ocean, device, queue, foam_strength, game.sim_time_s);
         }
 
         let (fwd, _, up) = game.camera_basis();
@@ -7446,6 +7449,27 @@ fn compute_vertex_tangents(
             }
         })
         .collect()
+}
+
+/// Whitecaps on the open sea follow the wind as measured at sea (Monahan & O'Muircheartaigh 1980,
+/// 0.7 % of the sea at 9 m/s, 7 % at 18 m/s) instead of a fixed foam threshold, which left the
+/// open sea without visible caps. `FP_WHITECAPS=0` keeps the fixed threshold.
+fn calibrate_whitecaps(ocean: &mut IfftOceanGpu, device: &wgpu::Device, queue: &wgpu::Queue, foam_strength: f32, time_s: f32) {
+    if std::env::var("FP_WHITECAPS").is_ok_and(|v| v == "0") {
+        return;
+    }
+    let t0 = std::time::Instant::now();
+    match ocean.calibrate_whitecaps(device, queue, foam_strength, time_s) {
+        Ok(c) => eprintln!(
+            "[mst_pro] whitecaps: {:.2} % of the sea (target {:.2} % at {:.1} m/s), threshold {:.3}, {:.2?}",
+            c.coverage * 100.0,
+            c.target * 100.0,
+            ocean.config().wind_speed_mps,
+            c.foam_threshold,
+            t0.elapsed()
+        ),
+        Err(e) => eprintln!("[mst_pro] whitecap calibration failed: {e}"),
+    }
 }
 
 fn upload_mesh_to_gpu(
