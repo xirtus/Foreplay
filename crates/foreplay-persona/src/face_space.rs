@@ -668,7 +668,7 @@ impl FaceRig {
         // folds the skin under the nose into a hard crease.
         let lp = params.lips_part.clamp(0.0, 1.0);
         for i in EXPR_UPPER_LIP_RAISE {
-            expr[i] = 0.8 * lp * (1.0 - 0.8 * sm);
+            expr[i] = 0.6 * lp * (1.0 - 0.8 * sm);
         }
         for i in EXPR_LOWER_LIP_DOWN {
             expr[i] = 0.7 * lp;

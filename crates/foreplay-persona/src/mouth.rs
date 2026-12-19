@@ -60,7 +60,7 @@ pub const STOMION_CM: Vec3 = Vec3::new(0.0, 155.73, 13.6);
 
 /// Overall tooth size: slightly above the textbook means, which read small
 /// in a smile next to full lips. GUESS, judged by eye.
-const TOOTH_SCALE: f32 = 1.05;
+const TOOTH_SCALE: f32 = 1.0;
 
 struct ToothSpec {
     /// Mesiodistal width, cm.
@@ -85,22 +85,22 @@ const fn tooth(width: f32, height: f32, depth: f32, form: u8) -> ToothSpec {
 // Adult permanent teeth, central incisor to second molar. Widths are the
 // usual textbook means; heights are the crown part shown above the gum.
 const UPPER: [ToothSpec; 7] = [
-    tooth(0.86, 1.05, 0.70, 0),
-    tooth(0.66, 0.90, 0.62, 0),
-    tooth(0.76, 1.00, 0.80, 1),
-    tooth(0.70, 0.82, 0.90, 2),
-    tooth(0.67, 0.78, 0.90, 2),
-    tooth(1.00, 0.72, 1.10, 2),
-    tooth(0.90, 0.68, 1.05, 2),
+    tooth(0.86, 0.88, 0.70, 0),
+    tooth(0.66, 0.76, 0.62, 0),
+    tooth(0.76, 0.86, 0.80, 1),
+    tooth(0.70, 0.74, 0.90, 2),
+    tooth(0.67, 0.70, 0.90, 2),
+    tooth(1.00, 0.64, 1.10, 2),
+    tooth(0.90, 0.60, 1.05, 2),
 ];
 const LOWER: [ToothSpec; 7] = [
-    tooth(0.54, 0.90, 0.58, 0),
-    tooth(0.59, 0.92, 0.60, 0),
-    tooth(0.69, 1.00, 0.75, 1),
-    tooth(0.70, 0.82, 0.78, 2),
-    tooth(0.71, 0.80, 0.82, 2),
-    tooth(1.10, 0.72, 1.05, 2),
-    tooth(1.05, 0.68, 1.00, 2),
+    tooth(0.54, 0.80, 0.58, 0),
+    tooth(0.59, 0.82, 0.60, 0),
+    tooth(0.69, 0.88, 0.75, 1),
+    tooth(0.70, 0.74, 0.78, 2),
+    tooth(0.71, 0.72, 0.82, 2),
+    tooth(1.10, 0.66, 1.05, 2),
+    tooth(1.05, 0.62, 1.00, 2),
 ];
 
 // Arch centre lines (x, z) in cm, midline to second molar. GUESS: shaped by
@@ -129,7 +129,7 @@ const LOWER_ARCH: [Vec2; 8] = [
 
 /// Incisal edge / occlusal height per tooth (cm on the mean), front to back:
 /// the occlusal plane rises slightly toward the molars.
-const UPPER_EDGE_Y: [f32; 7] = [155.55, 155.6, 155.65, 155.75, 155.8, 155.85, 155.9];
+const UPPER_EDGE_Y: [f32; 7] = [155.63, 155.67, 155.71, 155.78, 155.82, 155.86, 155.9];
 const LOWER_EDGE_Y: [f32; 7] = [155.75, 155.75, 155.78, 155.8, 155.83, 155.86, 155.9];
 
 fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
@@ -324,7 +324,7 @@ impl Builder {
                 .map_or(0, |(j, _)| j);
             let spec = &specs[kk];
             let off = ((sa - centres[kk]) / ((spec.width * TOOTH_SCALE) * 0.5)).clamp(-1.0, 1.0);
-            let papilla = off.abs().powi(3);
+            let papilla = off.abs().powi(5);
             let cerv = edges[kk] + dir * (spec.height * TOOTH_SCALE);
             let n3 = {
                 let n = Vec3::new(tan.y * side, 0.0, -tan.x);
@@ -336,8 +336,8 @@ impl Builder {
             let b = 0.5 * spec.depth;
             // Rows: lingual margin, labial margin (scalloped), attached gum, vestibule fold.
             let pts = [
-                base - n3 * (b + 0.04) + Vec3::Y * (cerv - dir * 0.15 * papilla + dir * 0.05),
-                base + n3 * (b + 0.035) + Vec3::Y * (cerv - dir * 0.28 * papilla - dir * 0.02),
+                base - n3 * (b + 0.04) + Vec3::Y * (cerv - dir * 0.08 * papilla + dir * 0.05),
+                base + n3 * (b + 0.035) + Vec3::Y * (cerv - dir * 0.13 * papilla - dir * 0.02),
                 base + n3 * (b + 0.1) + Vec3::Y * (cerv + dir * 0.4),
                 // Kept shallow: a deeper fold pokes through the upper lip
                 // when the lip is raised over it.
