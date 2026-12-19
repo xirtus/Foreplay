@@ -2,9 +2,10 @@
 //! (runs on lavapipe in the cloud). Systems other workers port (shore map,
 //! sky, foam, shadows, reflection, opaque scene) are open-ocean placeholders.
 use foreplay_ultrawater::gpu::{headless, mipgen::MipGenerator};
-use foreplay_ultrawater::water::camera_math::{CameraState, Mat4};
+use foreplay_ultrawater::engine::mat4::{CameraState, Mat4};
 use foreplay_ultrawater::water::ocean_sim::{OceanParams, OceanSim, CASCADE_LENGTHS};
-use foreplay_ultrawater::water::ocean_surface::{OceanSurface, Samplers, SurfaceTextures};
+use foreplay_ultrawater::engine::samplers::Samplers;
+use foreplay_ultrawater::water::ocean_surface::{OceanSurface, SurfaceTextures};
 use foreplay_ultrawater::water::water_shared::{new_slab, pack_shared_uniforms, Impact, JetWake, SharedInputs, SprayParams, SurfaceParams, UnderwaterParams, WATER_SHARED_BYTES};
 
 const W: u32 = 1280;

@@ -25,11 +25,14 @@
 //! - `@gelatin/engine/core` `mat4` (subset) -> [`engine::mat4`]
 //! - `src/water/waterWgsl.js` -> [`water::water_wgsl`]
 //! - `packSharedUniforms` (src/main.js) + `src/water/JetWake.js` -> [`water::water_shared`]
-//! - `@gelatin/engine` `mat4` (reversed-Z camera maths) -> [`water::camera_math`]
+//! - `@gelatin/engine` camera state (`getCameraState`) -> [`engine::mat4::CameraState`] (re-exported as `water::camera_math`)
 //! - `src/water/OceanSurface.js` -> [`water::ocean_surface`]
+//! - `src/main.js` setup / `registerFrameGraphPasses` / `renderFrame` + Gelatin `mountViewer` frame graph -> [`app::frame`]
+//! - `src/scene/composition.js`, `showcaseTour.js`, main.js views (`selectView`, `sceneSun`, `WATER_PRESETS`) -> [`app::views`]
 
 #![allow(missing_debug_implementations)]
 
+pub mod app;
 pub mod engine;
 pub mod gpu;
 pub mod scene;

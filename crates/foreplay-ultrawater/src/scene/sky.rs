@@ -40,48 +40,8 @@ impl Default for SkyParams {
     }
 }
 
-/// The shared samplers of `main.js` (`samplers.linRep`, `.linClamp`, `.cmp`).
-pub struct Samplers {
-    pub lin_rep: wgpu::Sampler,
-    pub lin_clamp: wgpu::Sampler,
-    pub cmp: wgpu::Sampler,
-}
-
-impl Samplers {
-    /// The exact descriptors `main.js` creates.
-    pub fn new(device: &wgpu::Device) -> Self {
-        use wgpu::{AddressMode::*, FilterMode::Linear, MipmapFilterMode};
-        let lin_rep = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("uw-lin-rep"),
-            address_mode_u: Repeat,
-            address_mode_v: Repeat,
-            mag_filter: Linear,
-            min_filter: Linear,
-            mipmap_filter: MipmapFilterMode::Linear,
-            anisotropy_clamp: 16,
-            ..Default::default()
-        });
-        let lin_clamp = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("uw-lin-clamp"),
-            address_mode_u: ClampToEdge,
-            address_mode_v: ClampToEdge,
-            mag_filter: Linear,
-            min_filter: Linear,
-            mipmap_filter: MipmapFilterMode::Linear,
-            ..Default::default()
-        });
-        let cmp = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("uw-cmp"),
-            address_mode_u: ClampToEdge,
-            address_mode_v: ClampToEdge,
-            mag_filter: Linear,
-            min_filter: Linear,
-            compare: Some(wgpu::CompareFunction::LessEqual),
-            ..Default::default()
-        });
-        Self { lin_rep, lin_clamp, cmp }
-    }
-}
+/// The shared samplers of `main.js`; one definition lives in [`crate::engine::samplers`].
+pub use crate::engine::samplers::Samplers;
 
 /// `smoothstepJs`.
 pub fn smoothstep_js(x: f64, a: f64, b: f64) -> f64 {

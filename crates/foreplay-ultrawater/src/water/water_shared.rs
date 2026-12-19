@@ -22,7 +22,7 @@
 //! | 252..260 | impactSizes: 8 splash radii |
 //! | 260..532 | jet wake: jet, jetTrack[33], jetNozzle[17], jetAttitude[17] |
 
-use crate::water::camera_math::{invert, CameraState, Mat4};
+use crate::engine::mat4::{invert, CameraState, Mat4};
 pub use crate::water::water_wgsl::{SPRAY_HZ, TRACK_SEGMENTS, WAKE_FLOATS, WAKE_OFFSET, WATER_SHARED_BYTES, WATER_SHARED_FLOATS};
 
 /// The CPU copy of the slab (`sharedF32`). Persistent across frames like the JS
@@ -90,17 +90,8 @@ impl Default for SprayParams {
     fn default() -> Self { Self { amount: 1.0, size: 1.0, distance: 350.0 } }
 }
 
-/// `underwater.params` (UnderwaterPass.js defaults; presets overwrite `scattering`).
-#[derive(Clone, Copy, Debug)]
-pub struct UnderwaterParams {
-    pub scattering: f32,
-    pub shafts: f32,
-    pub shaft_range: f32,
-    pub meniscus: f32,
-}
-impl Default for UnderwaterParams {
-    fn default() -> Self { Self { scattering: 0.03, shafts: 2.0, shaft_range: 40.0, meniscus: 0.5 } }
-}
+/// `underwater.params`: one definition lives in [`crate::water::underwater_pass`].
+pub use crate::water::underwater_pass::UnderwaterParams;
 
 /// One `floaters.impacts[i]` entry: splash at (x, z) at time `t` (floater clock).
 #[derive(Clone, Copy, Debug)]
@@ -433,7 +424,7 @@ mod tests {
     #[test]
     fn wake_pack_after_two_updates() {
         // Reference from node (src/water/JetWake.js), a hull heading +z at 10 m/s.
-        let mut m = crate::water::camera_math::identity();
+        let mut m = crate::engine::mat4::identity();
         m[8] = 0.0; m[10] = 1.0;
         let mut w = JetWake::new();
         w.update(1.0, [0.0, 0.0, 0.0], &m, 10.0, 1.0, 1.0);

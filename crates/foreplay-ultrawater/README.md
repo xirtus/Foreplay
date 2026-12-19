@@ -43,10 +43,17 @@ Shore fixtures: `ULTRA_WATER_SRC=<abs path> node tools/rec/shore.mjs tests/fixtu
 | `src/engine/frustum.js`, Gelatin `mat4` subset | `engine::frustum`, `engine::mat4` | culling cases; matrices above |
 | `src/water/waterWgsl.js` | `water::water_wgsl` + `shaders/water_*.wgsl` | exact extracted text; block size 2128 B as upstream |
 | `packSharedUniforms` (main.js), `src/water/JetWake.js` | `water::water_shared` | wake pack equals node output (unit test) |
-| `@gelatin/engine` `mat4` | `water::camera_math` | reversed-Z / invert unit tests |
+| `@gelatin/engine` camera state | `engine::mat4::CameraState` (`water::camera_math` re-exports `engine::mat4`) | reversed-Z / invert unit tests |
 | `src/water/OceanSurface.js` | `water::ocean_surface` + `shaders/ocean_surface.wgsl` | polar grids bit-identical to node (FNV hash of vertex and index bytes); `tests/surface.rs` renders the Open ocean view on lavapipe |
+| `src/main.js` setup, `registerFrameGraphPasses`, `renderFrame`, `selectView`; Gelatin `mountViewer` frame graph (`hdr-frame.mjs`: MSAA 4 opaque, `dRes` depth resolve, opaque-colour copy, 1x transparent, post) | `app::frame` (+ `shaders/gelatin_depth_resolve.wgsl`), `bin/ultra_water` | `tests/host.rs`: whole Open ocean frame at MSAA 4 and 1 on lavapipe; all 15 views run without validation errors |
+| `src/scene/composition.js`, `showcaseTour.js`, main.js `sceneSun` / presets / `WATER_PRESETS` | `app::views` | composeView, coast search, surfRockEye, waterlineState, trackPose(t = 0) equal node (`tools/rec/host_views.mjs`, 1e-9) |
 
 ## Run
+
+```sh
+cargo run --release -p foreplay-ultrawater --bin ultra_water -- --capture out --views "Open ocean,Golden hour" --frames 120
+cargo run --release -p foreplay-ultrawater --bin ultra_water                 # window: WASD/Space/E/Q, Shift, drag to look, N/P views, T tour
+```
 
 ```sh
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo test -p foreplay-ultrawater   # cloud (lavapipe)

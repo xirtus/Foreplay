@@ -1,5 +1,9 @@
-//! The subset of Gelatin's `mat4` (`@gelatin/engine/core`, `src/core/math.mjs`)
-//! that the post, reflection and shadow modules use. Column-major like the JS.
+//! The subset of Gelatin's `mat4` (`@gelatin/engine/core`, `src/core/math.mjs`,
+//! MIT, (c) 2026 Ian Cadle) that Ultra Water uses, plus the camera state of
+//! `OrbitCameraController.getCameraState()`. Column-major like the JS, with the
+//! WebGPU reversed-Z conventions of the island: depth 1 at the near plane, 0 at
+//! the far plane, depth compare `greater-equal`, clear depth 0.
+//! This is the single copy; `water::camera_math` re-exports it.
 //!
 //! JS does its arithmetic in f64 and stores into `Float32Array`s; these
 //! functions do the same (f64 inside, f32 out) so results match bit for bit.
@@ -143,4 +147,81 @@ pub fn look_at(eye: [f64; 3], target: [f64; 3], up: [f64; 3]) -> Mat4 {
         1.0,
     ]
     .map(|v| v as f32)
+}
+
+/// `mat4.transformPoint`.
+pub fn transform_point(m: &Mat4, p: [f64; 3]) -> [f64; 3] {
+    let m = m.map(f64::from);
+    [
+        m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12],
+        m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13],
+        m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14],
+    ]
+}
+
+/// The perspective subset of `OrbitCameraController.getCameraState()` that
+/// `packSharedUniforms(cam)` and `OceanSurface.draw` read.
+#[derive(Clone, Debug)]
+pub struct CameraState {
+    pub eye: [f64; 3],
+    pub target: [f64; 3],
+    pub up: [f64; 3],
+    /// Unit vector from eye to target.
+    pub forward: [f64; 3],
+    pub fov_y: f64,
+    pub aspect: f64,
+    pub near: f64,
+    pub far: f64,
+    pub view: Mat4,
+    pub proj_reversed_z: Mat4,
+    pub view_proj_reversed_z: Mat4,
+}
+
+impl CameraState {
+    /// Ultra Water's camera: fovY 50 deg, near 0.12, far 80000 (main.js `OrbitCameraController`).
+    pub const FOV_Y: f64 = 50.0 * std::f64::consts::PI / 180.0;
+    pub const NEAR: f64 = 0.12;
+    pub const FAR: f64 = 80000.0;
+
+    /// `getCameraState` for an eye/target pose (no roll, no principal offset).
+    /// The orbit controller stores the pose as yaw/pitch/distance and recomputes
+    /// the eye; that round trip only matters past `MAX_PITCH` (pi/2 - 1e-4).
+    pub fn look_at(eye: [f64; 3], target: [f64; 3], fov_y: f64, aspect: f64, near: f64, far: f64) -> Self {
+        let up = [0.0, 1.0, 0.0];
+        let (dx, dy, dz) = (target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]);
+        let l = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-12);
+        let forward = [dx / l, dy / l, dz / l];
+        let view = look_at(eye, target, up);
+        let proj_reversed_z = perspective_reversed_z(fov_y, aspect, near, far);
+        let view_proj_reversed_z = multiply(&proj_reversed_z, &view);
+        Self { eye, target, up, forward, fov_y, aspect, near, far, view, proj_reversed_z, view_proj_reversed_z }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reversed_z_maps_near_to_one_and_far_to_zero() {
+        let p = perspective_reversed_z(CameraState::FOV_Y, 16.0 / 9.0, 0.12, 80000.0);
+        let depth = |z: f64| {
+            let p = p.map(f64::from);
+            let cz = p[10] * -z + p[14];
+            let cw = p[11] * -z;
+            cz / cw
+        };
+        assert!((depth(0.12) - 1.0).abs() < 1e-6);
+        assert!(depth(80000.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn invert_round_trips() {
+        let v = look_at([3.0, 4.0, 5.0], [0.0, 1.0, 0.0], [0.0, 1.0, 0.0]);
+        let i = multiply(&v, &invert(&v));
+        for (k, x) in i.iter().enumerate() {
+            let e = if k % 5 == 0 { 1.0 } else { 0.0 };
+            assert!((x - e).abs() < 1e-5, "{k}: {x}");
+        }
+    }
 }

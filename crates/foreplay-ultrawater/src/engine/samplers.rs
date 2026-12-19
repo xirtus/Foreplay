@@ -1,5 +1,6 @@
 //! The three shared samplers `src/main.js` creates once and hands to every system.
 
+#[derive(Debug)]
 pub struct Samplers {
     /// `linRep`: repeat, trilinear, 16x anisotropy.
     pub lin_rep: wgpu::Sampler,

@@ -1,7 +1,8 @@
 //! Headless check of the ported sky (runs on lavapipe in the cloud):
 //! noon and golden-hour bakes, the staged tour bake, and the background pass.
 use foreplay_ultrawater::gpu::{headless, mipgen::MipGenerator};
-use foreplay_ultrawater::scene::sky::{Samplers, SkyParams, SkySystem, CUBE_SIZE};
+use foreplay_ultrawater::engine::samplers::Samplers;
+use foreplay_ultrawater::scene::sky::{SkyParams, SkySystem, CUBE_SIZE};
 
 /// `faceDir` of the bake shaders.
 fn face_dir(u: f32, v: f32, face: u32) -> [f32; 3] {

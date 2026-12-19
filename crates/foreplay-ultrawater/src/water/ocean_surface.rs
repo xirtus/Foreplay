@@ -133,45 +133,8 @@ pub fn build_polar_grid(angular: u32) -> PolarGrid {
     PolarGrid { verts, indices, core_count, sectors }
 }
 
-/// The three shared samplers of main.js (`samplers.linRep`, `linClamp`, `cmp`).
-#[derive(Debug)]
-pub struct Samplers {
-    pub lin_rep: wgpu::Sampler,
-    pub lin_clamp: wgpu::Sampler,
-    pub cmp: wgpu::Sampler,
-}
-
-impl Samplers {
-    /// main.js "Shared WebGPU samplers".
-    pub fn new(device: &wgpu::Device) -> Self {
-        let lin = wgpu::FilterMode::Linear;
-        let lin_rep = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("uw-lin-rep"),
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::Repeat,
-            mag_filter: lin,
-            min_filter: lin,
-            mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: 16,
-            ..Default::default()
-        });
-        let lin_clamp = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("uw-lin-clamp"),
-            mag_filter: lin,
-            min_filter: lin,
-            mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            ..Default::default()
-        });
-        let cmp = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("uw-cmp"),
-            mag_filter: lin,
-            min_filter: lin,
-            compare: Some(wgpu::CompareFunction::LessEqual),
-            ..Default::default()
-        });
-        Self { lin_rep, lin_clamp, cmp }
-    }
-}
+/// The three shared samplers of main.js; one definition lives in [`crate::engine::samplers`].
+pub use crate::engine::samplers::Samplers;
 
 /// Textures OceanSurface reads that other systems own (constructor arguments
 /// `shore`, `sky`, `foamView`, `shadows` upstream).

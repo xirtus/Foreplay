@@ -70,3 +70,9 @@ write('water_shadow_sampling.wgsl', 'src/water/waterWgsl.js SHADOW_SAMPLING_WGSL
 const surface = await load('src/water/OceanSurface.js');
 write('ocean_surface.wgsl', 'src/water/OceanSurface.js OCEAN_SURFACE_WGSL', surface.OCEAN_SURFACE_WGSL);
 // ---- uw-surface end
+// ---- uw2-host begin
+// Gelatin's MSAA depth resolve (the viewer's 'dRes' pipeline): reversed-Z min over the samples.
+const gelatinPost = await import(pathToFileURL(path.join(src, 'node_modules/@gelatin/engine/src/gpu/post-shaders.mjs')).href);
+fs.writeFileSync(path.join(out, 'gelatin_depth_resolve.wgsl'), '// Generated from Gelatin (MIT, (c) 2026 Ian Cadle) src/gpu/post-shaders.mjs DEPTH_RESOLVE_WGSL\n// by tools/extract-shaders.mjs. Do not edit by hand: change the generator or port the change.\n' + gelatinPost.DEPTH_RESOLVE_WGSL.trimStart());
+console.log('gelatin_depth_resolve.wgsl', gelatinPost.DEPTH_RESOLVE_WGSL.length);
+// ---- uw2-host end
