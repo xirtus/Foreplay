@@ -20,3 +20,12 @@ const mip = await load('src/engine/mipgen.js');
 write('mip_pow2_f16.wgsl', 'src/engine/mipgen.js', mip.MIP_POW2_F16_WGSL);
 write('mip_pow2_u8.wgsl', 'src/engine/mipgen.js', mip.MIP_POW2_U8_WGSL);
 write('mip_npot_f16.wgsl', 'src/engine/mipgen.js', mip.MIP_NPOT_F16_WGSL);
+// ---- uw-shore begin
+const foam = await load('src/water/bakeTextures.js');
+write('foam_bake.wgsl', 'src/water/bakeTextures.js', foam.FOAM_BAKE_WGSL);
+const coastal = await load('src/water/CoastalMemory.js');
+write('coastal_memory.wgsl', 'src/water/CoastalMemory.js', coastal.COASTAL_MEMORY_WGSL);
+// coastalSampleWGSL(binding) is a template: keep `${binding}` as the token `__BINDING__`
+// (substituted by water::coastal_memory::coastal_sample_wgsl).
+write('coastal_sample.wgsl', 'src/water/CoastalMemory.js coastalSampleWGSL()', coastal.coastalSampleWGSL('__BINDING__'));
+// ---- uw-shore end

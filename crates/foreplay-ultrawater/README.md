@@ -27,6 +27,13 @@ The ported code stays MIT. Keep `LICENSE-ULTRA-WATER`, `LICENSE-GELATIN` and
 | --- | --- | --- |
 | `src/engine/mipgen.js` | `gpu::mipgen` | used by the ocean test |
 | `src/water/OceanSim.js` | `water::ocean_sim` | height std per cascade within 5% of the live demo (3.27/0.38/0.053 m vs 3.29/0.40/0.053 m) |
+| `src/scene/noise.js`, `islandHeight.js` | `scene::noise`, `scene::island_height` | 13 312 points bit-exact vs node (`tests/shore.rs`) |
+| `src/water/shoreMap.js` (+ worker) | `water::shore_map` | 512² shore / travel / surf arrays bit-identical to the node bake (FNV hash of every f32) |
+| `src/water/rockField.js` | `water::rock_field` | rock field + wave paths bit-identical (real procedural rock mesh, hero + 15 cove rocks) |
+| `src/water/CoastalMemory.js` | `water::coastal_memory` | contact tile bit-identical; `coastalSampleWGSL(7)` text equal; tick runs on lavapipe |
+| `src/water/bakeTextures.js` | `water::bake_textures` | upstream WGSL + recorded layout; runs with mips on lavapipe (no numeric oracle yet) |
+
+Shore fixtures: `ULTRA_WATER_SRC=<abs path> node tools/rec/shore.mjs tests/fixtures/shore [trace dir]`.
 
 ## Run
 
