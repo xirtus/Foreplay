@@ -896,36 +896,35 @@
   },
   {
     "id": "neptune-water",
-    "name": "Neptune water (in engine)",
+    "name": "Neptune water (engine wiring)",
     "category": "water",
-    "summary": "Our real-time water: IFFT ocean with sea shading, waterfalls with nappe sheets, streaks, spray and mist volume, lake and river surfaces, FLIP/SSFR liquid, caustics.",
+    "summary": "Our real-time water: IFFT ocean with sea shading, waterfalls with nappe sheets, streaks, spray and mist volume, lake and river surfaces, FLIP/SSFR liquid, caustics, hardware ray-traced reflections and sun shadows on the water (wgpu ray query, FP_RT=0 off).",
     "status": "shipping",
     "crate": "foreplay-render",
     "paths": [
       "crates/foreplay-showcase/src/ocean.rs",
       "crates/foreplay-showcase/src/falls_fx.rs",
-      "crates/foreplay-render/src/ifft_ocean.rs",
-      "crates/foreplay-render/src/fluid_flux_gpu.rs",
-      "crates/foreplay-render/src/fluid_waterfall_streaks.rs",
-      "crates/foreplay-render/src/fluid_spray_volume.rs",
-      "crates/foreplay-render/src/fluid_particles_gpu.rs",
-      "crates/foreplay-render/src/fluid_flip_gpu.rs",
-      "crates/foreplay-render/src/fluid_ssfr_gpu.rs",
-      "crates/foreplay-render/src/fluid_lip_extractor.rs",
-      "crates/foreplay-render/src/fluid_surface.rs",
-      "crates/foreplay-render/src/water.rs"
+      "crates/foreplay-render/src/ifft_ocean_cpu.rs",
+      "crates/foreplay-render/src/neptune_plugin.rs",
+      "crates/foreplay-render/src/lib.rs",
+      "crates/foreplay-showcase/src/water_rt.rs",
+      "crates/foreplay-player/src/ocean_rt.rs"
     ],
     "entry": [
       "SeaOcean",
       "FallsFx",
-      "IfftOceanConfig",
-      "FluidFluxGpuConfig"
+      "IfftOceanCpuField",
+      "WaterRt",
+      "MstOceanRt"
     ],
     "used_by": [
-      "crates/foreplay-showcase/src/render.rs"
+      "crates/foreplay-showcase/src/render.rs",
+      "crates/foreplay-player/src/bin/mst_pro.rs"
     ],
     "controls": {},
-    "depends": [],
+    "depends": [
+      "neptune"
+    ],
     "tags": [
       "sandbox",
       "water"
@@ -933,7 +932,7 @@
     "license": "MPL-2.0",
     "docs": [],
     "repo": "",
-    "notes": "Name: Neptune (Andreas 2026-12-17). Gemini's waterfall on gemini-wip is the basis for falls."
+    "notes": "Name: Neptune (Andreas 2026-12-17). The water code itself lives in the standalone neptune crate (xirtus/neptune), re-exported by foreplay-render (ifft_ocean, fluid_*, water). This entry is the in-engine wiring: island sea + falls, and ifft_ocean_cpu, a CPU replica of Neptune's IFFT ocean for gameplay (tested against GPU readback). Ray tracing (2026-12-19, idea from gelatin-native): water_rt.rs traces the island water's reflections against a static-scene TLAS; ocean_rt.rs builds a TLAS for Neptune's InfiniteOceanRenderer::bind_ray_traced_scene (mst_pro)."
   },
   {
     "id": "neptune",

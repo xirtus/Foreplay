@@ -492,6 +492,8 @@ pub struct Renderer {
     p_object: wgpu::RenderPipeline,
     p_object_shadow: wgpu::RenderPipeline,
     p_water: wgpu::RenderPipeline,
+    /// Ray-traced water reflections (TLAS of terrain + opaque content + roads), when supported.
+    water_rt: Option<crate::water_rt::WaterRt>,
     ocean: ocean::SeaOcean,
     /// CPU mirror of the sea surface (boats, buoys).
     sea: &'static ocean::SeaSurface,
@@ -762,11 +764,20 @@ impl Renderer {
         limits.max_storage_buffers_per_shader_stage = limits.max_storage_buffers_per_shader_stage.max(al.max_storage_buffers_per_shader_stage.min(visbuf::STORAGE_PER_STAGE));
         limits.max_texture_dimension_2d = al.max_texture_dimension_2d.min(16384);
         // the indexed visibility-buffer raster (FP_VISBUF + FP_VISBUF_INDEXED=1)
-        let required_features = if visbuf::requested() && std::env::var("FP_VISBUF_INDEXED").is_ok_and(|v| v != "0") { adapter.features() & visbuf::INDEXED_FEATURES } else { wgpu::Features::empty() };
+        let mut required_features = if visbuf::requested() && std::env::var("FP_VISBUF_INDEXED").is_ok_and(|v| v != "0") { adapter.features() & visbuf::INDEXED_FEATURES } else { wgpu::Features::empty() };
+        // Hardware ray queries (Metal, VK_KHR_ray_query, DXR 1.1) light the water's reflections.
+        let ray_query = adapter.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) && crate::water_rt::wanted();
+        if ray_query {
+            limits = limits.using_acceleration_structure_values(al.clone());
+            required_features |= wgpu::Features::EXPERIMENTAL_RAY_QUERY;
+        }
         pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("showcase"),
             required_limits: limits,
             required_features,
+            // SAFETY: wgpu gates its ray-query API behind this token; only used when the adapter
+            // reports EXPERIMENTAL_RAY_QUERY, and FP_RT=0 opts out.
+            experimental_features: if ray_query { unsafe { wgpu::ExperimentalFeatures::enabled() } } else { wgpu::ExperimentalFeatures::disabled() },
             ..Default::default()
         }))
         .map_err(|e| format!("device: {e:?}"))
@@ -1058,7 +1069,7 @@ impl Renderer {
         let p_terrain_shadow = mk("terrain shadow", &pl_main, &scene_mod, "vs_terrain_shadow", None, &[Some(tlay)], None, None, Some(depth_shadow.clone()));
         let p_object = mk("object", &pl_main, &scene_mod, "vs_object", Some("fs_object"), &[Some(vlayout()), Some(ilayout())], Some(HDR), None, Some(depth_rev(true)));
         let p_object_shadow = mk("object shadow", &pl_main, &scene_mod, "vs_object_shadow", Some("fs_object_shadow"), &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_shadow.clone()));
-        let p_water = mk("water", &pl_water, &water_mod, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
+        let mut p_water = mk("water", &pl_water, &water_mod, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
         let p_glass = mk("glass", &pl_main, &water_mod, "vs_glass", Some("fs_glass"), &[Some(vlayout())], Some(HDR), Some(blend_alpha), Some(depth_rev(false)));
         let p_medium = mk("medium", &pl_post, &post_mod, "vs_post", Some("fs_medium"), &[], Some(HDR), None, None);
         let p_ao = mk("gtao contact", &pl_post, &post_mod, "vs_post", Some("fs_ao"), &[], Some(HDR), None, None);
@@ -1151,6 +1162,17 @@ impl Renderer {
                 ti.extend_from_slice(&[a, c, b, b, c, d]);
             }
         }
+        // ray-traced water reflections when the GPU has ray queries (FP_RT=0 turns them off)
+        let water_rt = (crate::water_rt::supported(&device) && crate::water_rt::wanted()).then(|| {
+            let t0 = std::time::Instant::now();
+            let rt = crate::water_rt::WaterRt::build(&device, &queue, &tv, &ti, &[&scene.content.opaque, &scene.roads]);
+            let src = crate::water_rt::patch_water_src(&shader_src("water", lay)).expect("water.wgsl ray-query hook");
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("water rt"), source: wgpu::ShaderSource::Wgsl(src.into()) });
+            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("water rt"), bind_group_layouts: &[Some(&bgl), Some(&sea_ocean.bgl), Some(&rt.bgl)], immediate_size: 0 });
+            p_water = mk("water rt", &pl, &module, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
+            eprintln!("[render] ray-traced water: {} triangles in {:?}", rt.triangles, t0.elapsed());
+            rt
+        });
         let terrain = GpuMesh {
             vb: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("terrain vb"), contents: bytemuck::cast_slice(&tv), usage: wgpu::BufferUsages::VERTEX }),
             ib: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("terrain ib"), contents: bytemuck::cast_slice(&ti), usage: wgpu::BufferUsages::INDEX }),
@@ -1287,6 +1309,7 @@ impl Renderer {
             p_object,
             p_object_shadow,
             p_water,
+            water_rt,
             ocean: sea_ocean,
             sea: ocean::sea_surface(lay),
             p_glass,
@@ -2158,6 +2181,9 @@ impl Renderer {
             });
             rp.set_bind_group(0, &t.bg_main, &[]);
             rp.set_bind_group(1, &this.bg_ocean, &[]);
+            if let Some(rt) = &this.water_rt {
+                rp.set_bind_group(2, &rt.bg, &[]);
+            }
             rp.set_pipeline(&this.p_water);
             draw1(&mut rp, sea_gpu);
             draw1(&mut rp, &this.inland_water);
