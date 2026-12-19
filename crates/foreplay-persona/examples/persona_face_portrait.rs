@@ -26,12 +26,17 @@ use foreplay_persona::face_detail::{
 use foreplay_persona::face_space::{
     FaceParams, FaceRig, attach_head, face_preset, neck_cut_height, vertex_normals,
 };
+use foreplay_persona::mouth::{MouthMesh, MouthRig};
+use foreplay_persona::scalp_hair::{
+    GrownStrand, HairOpacityMap, HairParams, HairStyle, ScalpHair, scalp_weight, shade_hair,
+};
 use foreplay_persona::skin_shading::{
     DepthMap, SkinLight, SkinPoint, aces, ambient_occlusion, encode_srgb, portrait_lights,
-    shade_eye, shade_skin, studio_sky,
+    shade_eye, shade_mouth, shade_skin, studio_sky,
 };
 use foreplay_persona::{
-    EyeGlobe, FaceHairStrand as HairStrand, PersonaBodyPreset, PersonaShapeSpace, preset_coefficients,
+    EyeGlobe, FaceHairStrand as HairStrand, PersonaBodyPreset, PersonaShapeSpace,
+    preset_coefficients,
 };
 
 #[derive(Clone, Copy)]
@@ -87,6 +92,11 @@ struct Scene {
     strands: Vec<(HairStrand, Vec3)>,
     params: FaceParams,
     before: bool,
+    hair: Vec<GrownStrand>,
+    hair_key: Option<HairOpacityMap>,
+    hair_sky: Option<HairOpacityMap>,
+    /// Teeth, gums, tongue and mouth cavity.
+    mouth: MouthMesh,
 }
 
 impl Scene {
@@ -175,13 +185,30 @@ fn shade_skin_px(
         p,
         n,
         nd,
-        albedo: skin_albedo(rest, &r, look),
+        albedo: {
+            let a = skin_albedo(rest, &r, look);
+            if s.hair.is_empty() || !on_face {
+                a
+            } else {
+                // Dense hair darkens the scalp it grows from.
+                let w = scalp_weight(rest);
+                a.lerp(s.params.hair_colour * 0.9, 0.8 * w)
+            }
+        },
         roughness: skin_roughness(&r),
         ao,
         cavity: skin_cavity(rest, &r, look),
         thin: r.ears * 0.6 + r.nose * 0.1,
     };
-    shade_skin(&pt, v, lights, studio_sky)
+    let c = shade_skin(&pt, v, lights, studio_sky);
+    match (&s.hair_key, &s.hair_sky) {
+        (Some(k), Some(sk)) => {
+            let tk = k.transmittance(p + n * 0.001);
+            let ts = sk.transmittance(p + n * 0.001);
+            c * (0.25 + 0.5 * tk + 0.25 * ts)
+        }
+        _ => c,
+    }
 }
 
 fn raster_gbuf(
@@ -307,6 +334,141 @@ fn draw_strands(
     }
 }
 
+/// Scalp hair: shaded per segment, sorted back to front, blended with
+/// sub-pixel coverage, depth-tested against the skin.
+fn draw_hair(
+    img: &mut [Vec3],
+    g: &[Sample],
+    w: usize,
+    h: usize,
+    cam: &Camera,
+    lights: &[SkinLight],
+    s: &Scene,
+) {
+    if s.hair.is_empty() {
+        return;
+    }
+    let pxs = cam.focal * h as f32;
+    // (depth, ax, ay, bx, by, wa, wb, za, zb, colour)
+    struct Seg {
+        a: (f32, f32, f32),
+        b: (f32, f32, f32),
+        wa: f32,
+        wb: f32,
+        c: Vec3,
+    }
+    let mut work: Vec<(usize, usize)> = Vec::new();
+    for (si, st) in s.hair.iter().enumerate() {
+        for k in 0..st.strand.points.len() - 1 {
+            work.push((si, k));
+        }
+    }
+    let shade = |&(si, k): &(usize, usize)| -> Option<Seg> {
+        let st = &s.hair[si];
+        let pts = &st.strand.points;
+        let n = pts.len();
+        let (pa, pb) = (pts[k], pts[k + 1]);
+        let a = cam.project(pa, w, h)?;
+        let b = cam.project(pb, w, h)?;
+        let t0 = k as f32 / (n - 1) as f32;
+        let t1 = (k + 1) as f32 / (n - 1) as f32;
+        let wid = |t: f32| st.strand.root_width + (st.strand.tip_width - st.strand.root_width) * t;
+        let pm = (pa + pb) * 0.5;
+        // Each fibre tilts a little differently (cuticle and twist), which
+        // breaks the highlight into strands.
+        let jit = {
+            let hsh = |x: u32| {
+                let mut x = x.wrapping_mul(0x9e37_79b9) ^ 0x85eb_ca6b;
+                x ^= x >> 15;
+                x = x.wrapping_mul(0x2c1b_3c6d);
+                (x ^ (x >> 12)) as f32 / u32::MAX as f32 - 0.5
+            };
+            let si = si as u32;
+            Vec3::new(hsh(si * 3), hsh(si * 3 + 1), hsh(si * 3 + 2)) * 0.22
+        };
+        let tang = ((pb - pa).normalize_or(Vec3::Y) + jit).normalize_or(Vec3::Y);
+        let v = (cam.eye - pm).normalize();
+        let tk = s.hair_key.as_ref().map_or(1.0, |m| m.transmittance(pm));
+        let tsky = s.hair_sky.as_ref().map_or(1.0, |m| m.transmittance(pm));
+        let mut c = Vec3::ZERO;
+        for (li, l) in lights.iter().enumerate() {
+            let head = l
+                .shadow
+                .as_ref()
+                .map_or(1.0, |m| m.visibility(pm, 0.002, 1));
+            let through = if li == 0 { tk } else { 0.35 + 0.65 * tsky };
+            c += shade_hair(tang, v, l.dir, l.colour, head * through, st.colour);
+        }
+        // Sky and bounce inside the hair volume.
+        c += st.colour.powf(0.8) * studio_sky(Vec3::Y) * (0.25 + 0.75 * tsky) * 0.6;
+        Some(Seg {
+            a,
+            b,
+            wa: wid(t0) * pxs / a.2,
+            wb: wid(t1) * pxs / b.2,
+            c,
+        })
+    };
+    let nt = 4;
+    let chunk = work.len().div_ceil(nt);
+    let mut segs: Vec<Seg> = std::thread::scope(|sc| {
+        let hs: Vec<_> = work
+            .chunks(chunk.max(1))
+            .map(|ch| sc.spawn(move || ch.iter().filter_map(shade).collect::<Vec<Seg>>()))
+            .collect();
+        hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    });
+    segs.sort_by(|x, y| (y.a.2 + y.b.2).total_cmp(&(x.a.2 + x.b.2)));
+    let band = h.div_ceil(nt);
+    std::thread::scope(|sc| {
+        for (bi, part) in img.chunks_mut(band * w).enumerate() {
+            let segs = &segs;
+            sc.spawn(move || {
+                let y0 = bi * band;
+                let y1 = (y0 + part.len() / w).min(h);
+                for sg in segs {
+                    let (a, b) = (sg.a, sg.b);
+                    let r = sg.wa.max(sg.wb) * 0.5 + 1.5;
+                    let miny = (a.1.min(b.1) - r).max(y0 as f32) as usize;
+                    let maxy = ((a.1.max(b.1) + r).max(0.0) as usize).min(y1.saturating_sub(1));
+                    if miny > maxy || (a.1.max(b.1) + r) < y0 as f32 {
+                        continue;
+                    }
+                    let minx = (a.0.min(b.0) - r).max(0.0) as usize;
+                    let maxx = ((a.0.max(b.0) + r).max(0.0) as usize).min(w - 1);
+                    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+                    let len2 = (dx * dx + dy * dy).max(1e-6);
+                    for y in miny..=maxy {
+                        for x in minx..=maxx {
+                            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                            let t = (((px - a.0) * dx + (py - a.1) * dy) / len2).clamp(0.0, 1.0);
+                            let (cx, cy) = (a.0 + dx * t, a.1 + dy * t);
+                            let dist = ((px - cx).powi(2) + (py - cy).powi(2)).sqrt();
+                            let half = (sg.wa + (sg.wb - sg.wa) * t).max(0.02) * 0.5;
+                            let cov = if half < 0.5 {
+                                (2.0 * half) * (1.0 - dist.min(1.0))
+                            } else {
+                                (half + 0.5 - dist).clamp(0.0, 1.0)
+                            };
+                            if cov <= 0.0 {
+                                continue;
+                            }
+                            let z = a.2 + (b.2 - a.2) * t;
+                            let i = y * w + x;
+                            if g[i].kind != 0 && z > g[i].depth + 0.0008 {
+                                continue;
+                            }
+                            let alpha = (cov * 0.9).min(0.95);
+                            let li = i - y0 * w;
+                            part[li] = part[li] * (1.0 - alpha) + sg.c * alpha;
+                        }
+                    }
+                }
+            });
+        }
+    });
+}
+
 fn read_pssp(path: &str) -> PersonaShapeSpace {
     PersonaShapeSpace::from_bytes(&std::fs::read(path).expect("read pssp")).expect("pssp")
 }
@@ -323,6 +485,8 @@ fn main() {
     let (mut w, mut h) = (900usize, 1100usize);
     let mut view = "portrait";
     let mut over: Vec<(String, String)> = Vec::new();
+    let mut hair_override: Option<HairStyle> = None;
+    let mut n_strands = 100_000usize;
     let mut i = 2;
     while i < args.len() {
         let a = args[i].as_str();
@@ -344,10 +508,18 @@ fn main() {
                 h = args.get(i + 2).and_then(|x| x.parse().ok()).unwrap_or(1100);
                 i += 1;
             }
-            "--close" | "--macro" | "--body" => {
+            "--hair" => {
+                hair_override = HairStyle::parse(&v);
+                if hair_override.is_none() {
+                    eprintln!("unknown hair style {v}");
+                }
+            }
+            "--strands" => n_strands = v.parse().unwrap_or(n_strands),
+            "--close" | "--macro" | "--body" | "--eye" => {
                 view = match a {
                     "--close" => "close",
                     "--macro" => "macro",
+                    "--eye" => "eye",
                     _ => "body",
                 };
                 i += 1;
@@ -358,6 +530,9 @@ fn main() {
         i += 2;
     }
     let mut params = face_preset(face);
+    if let Some(hs) = hair_override {
+        params.hair = hs;
+    }
     for (k, v) in &over {
         match k.as_str() {
             "age" => params.age_years = v.parse().unwrap_or(params.age_years),
@@ -365,6 +540,12 @@ fn main() {
             "lids" => params.lid_rest = v.parse().unwrap_or(params.lid_rest),
             "melanin" => params.melanin = v.parse().unwrap_or(params.melanin),
             "sex" => params.sex_spectrum = v.parse().unwrap_or(params.sex_spectrum),
+            "brow_raise" => params.brow_raise = v.parse().unwrap_or(0.0),
+            "frown" => params.frown = v.parse().unwrap_or(0.0),
+            "squint" => params.squint = v.parse().unwrap_or(0.0),
+            "freckles" => params.freckles = v.parse().unwrap_or(0.0),
+            "jaw" => params.jaw_open = v.parse().unwrap_or(0.0),
+            "lips_part" => params.lips_part = v.parse().unwrap_or(0.0),
             "sculpt" => {
                 for kv in v.split(',') {
                     if let Some((a, b)) = kv.split_once('=')
@@ -418,26 +599,27 @@ fn main() {
             strands: Vec::new(),
             params: params.clone(),
             before: true,
+            hair: Vec::new(),
+            hair_key: None,
+            hair_sky: None,
+            mouth: MouthMesh::default(),
         };
         rig = None;
     } else {
         let r = FaceRig::new(sp, params.seed).expect("face rig");
         let head = r.evaluate(sp, &body, &params, height);
         let face_n = head.len();
+        let mean_cm: Vec<Vec3> = sp.mean.iter().map(|p| *p * 100.0).collect();
+        let mouth = MouthRig::new(&mean_cm).pose(&mean_cm, &head);
+        let faces = r.visible_faces(&head);
         let (pos, t) = match (&detail, &lod1) {
             (Some(d), Some(l1)) => {
                 let b = d.transfer(l1, &l1.evaluate(&body, height));
-                let (p, f, _) = attach_head(
-                    &head,
-                    &r.skin_faces,
-                    &b,
-                    &d.faces,
-                    neck_cut_height(height),
-                    0.012,
-                );
+                let (p, f, _) =
+                    attach_head(&head, &faces, &b, &d.faces, neck_cut_height(height), 0.012);
                 (p, f)
             }
-            _ => (head, r.skin_faces.clone()),
+            _ => (head, faces),
         };
         tris = t;
         let nrm = vertex_normals(&pos, &tris);
@@ -452,6 +634,10 @@ fn main() {
             strands: Vec::new(),
             params: params.clone(),
             before: false,
+            hair: Vec::new(),
+            hair_key: None,
+            hair_sky: None,
+            mouth,
         };
         rig = Some(r);
     }
@@ -475,6 +661,12 @@ fn main() {
     for n in &mut scene.nrm {
         *n = rot * *n;
     }
+    for p in &mut scene.mouth.positions {
+        *p = rot * (*p - head_c) + head_c;
+    }
+    for n in &mut scene.mouth.normals {
+        *n = rot * *n;
+    }
     let whole = view == "body";
     let cut = if whole { -1.0 } else { top - 0.55 };
     tris.retain(|t| t.iter().any(|&v| scene.pos[v as usize].y > cut));
@@ -495,10 +687,16 @@ fn main() {
         "body" => (Vec3::new(head_c.x, top * 0.52, head_c.z), 1.75, 3.6),
         _ => (head_c + Vec3::new(0.0, -0.035, 0.0), 1.75, 0.62),
     };
-    let cam = Camera::look(target + Vec3::new(0.0, 0.01, dist), target, focal);
+    let mut cam = Camera::look(target + Vec3::new(0.0, 0.01, dist), target, focal);
 
     if let Some(r) = &rig {
-        let eyes = r.eyes(&scene.pos, cam.eye);
+        let mut eyes = r.eyes(&scene.pos, cam.eye);
+        if view == "eye" {
+            // One eye filling the frame, about 4 cm across.
+            let e = eyes[0].centre + eyes[0].gaze * 0.004 + Vec3::new(0.0, 0.002, 0.0);
+            cam = Camera::look(e + Vec3::new(0.0, 0.004, dist), e, 15.0);
+            eyes = r.eyes(&scene.pos, cam.eye);
+        }
         let mut strands: Vec<(HairStrand, Vec3)> = Vec::new();
         for l in r.lashes(&scene.pos, &scene.nrm, &eyes, params.seed) {
             strands.push((l, Vec3::new(0.012, 0.009, 0.007)));
@@ -508,11 +706,35 @@ fn main() {
         }
         scene.eyes = eyes.into_iter().collect();
         scene.strands = strands;
+        if params.hair != HairStyle::None {
+            let rest = &scene.rest_cm[..scene.face_n];
+            let scalp = ScalpHair::new(rest, &r.skin_faces, n_strands * 2, params.seed ^ 0xA11);
+            let hp = HairParams {
+                style: params.hair,
+                colour: params.hair_colour,
+                grey: ((params.age_years - 45.0) / 30.0).clamp(0.0, 0.8),
+                part: if params.sex_spectrum > 0.5 { 0.6 } else { 0.3 },
+                strands: n_strands,
+                seed: params.seed,
+            };
+            let t0 = std::time::Instant::now();
+            scene.hair = scalp.grow(&scene.pos, &scene.nrm, &hp, height);
+            eprintln!("hair: {} strands in {:.1?}", scene.hair.len(), t0.elapsed());
+        }
     }
 
     // Shadows (skin + eyes) and AO from the shared skin shader.
     let mut all_pos = scene.pos.clone();
     let mut all_tris = tris.clone();
+    let mouth_base = all_pos.len();
+    all_pos.extend_from_slice(&scene.mouth.positions);
+    all_tris.extend(
+        scene
+            .mouth
+            .indices
+            .iter()
+            .map(|t| t.map(|i| i + mouth_base as u32)),
+    );
     for e in &scene.eyes {
         let base = all_pos.len() as u32;
         all_pos.extend_from_slice(&e.positions);
@@ -528,15 +750,39 @@ fn main() {
         (head_c - Vec3::Y * 0.1, 0.36)
     };
     let mut lights = portrait_lights();
+    let mut mouth_ao = vec![1.0_f32; scene.mouth.positions.len()];
     for l in &mut lights {
         l.shadow = Some(DepthMap::build(&all_pos, &all_tris, l.dir, sc, half, 3072));
     }
+    if !scene.hair.is_empty() {
+        // Opacity one hair adds to a texel (hair width / texel size).
+        let dens = 0.00007 / (2.0 * half / 1024.0) * 1.5;
+        scene.hair_key = Some(HairOpacityMap::build(
+            &scene.hair,
+            lights[0].dir,
+            sc,
+            half,
+            1024,
+            dens,
+        ));
+        scene.hair_sky = Some(HairOpacityMap::build(
+            &scene.hair,
+            Vec3::new(0.15, 1.0, 0.35).normalize(),
+            sc,
+            half,
+            512,
+            dens * 2.0,
+        ));
+    }
     if !scene.before {
         let mut nrm = scene.nrm.clone();
+        nrm.extend_from_slice(&scene.mouth.normals);
         nrm.resize(all_pos.len(), Vec3::Z);
         let mut active: Vec<bool> = scene.pos.iter().map(|p| p.y > cut).collect();
+        active.resize(mouth_base + scene.mouth.positions.len(), true);
         active.resize(all_pos.len(), false);
         let ao = ambient_occlusion(&all_pos, &nrm, &all_tris, sc, half, &active, 48, 1024);
+        mouth_ao = ao[mouth_base..mouth_base + scene.mouth.positions.len()].to_vec();
         scene.ao = ao[..scene.pos.len()].to_vec();
     }
 
@@ -550,6 +796,15 @@ fn main() {
         gw * gh
     ];
     raster_gbuf(&mut g, gw, gh, &cam, &scene.pos, &tris, 1);
+    raster_gbuf(
+        &mut g,
+        gw,
+        gh,
+        &cam,
+        &scene.mouth.positions,
+        &scene.mouth.indices,
+        4,
+    );
     let eye_tris: Vec<Vec<[u32; 3]>> = scene
         .eyes
         .iter()
@@ -576,14 +831,22 @@ fn main() {
         sex_spectrum: params.sex_spectrum,
         melanin: params.melanin,
         seed: params.seed,
+        freckles: params.freckles,
+        wrinkles: foreplay_persona::face_detail::Wrinkles {
+            smile: params.smile,
+            brow_raise: params.brow_raise,
+            frown: params.frown,
+            squint: params.squint,
+        },
     };
     let lm = FaceLandmarks::default();
     let mut img = vec![Vec3::ZERO; gw * gh];
     let rows_per = gh.div_ceil(4);
     std::thread::scope(|sc| {
         for (ci, chunk) in img.chunks_mut(rows_per * gw).enumerate() {
-            let (scene, cam, lights, g, look, lm, tris, eye_tris) =
-                (&scene, &cam, &lights, &g, &look, &lm, &tris, &eye_tris);
+            let (scene, cam, lights, g, look, lm, tris, eye_tris, mouth_ao) = (
+                &scene, &cam, &lights, &g, &look, &lm, &tris, &eye_tris, &mouth_ao,
+            );
             sc.spawn(move || {
                 for (j, px) in chunk.iter_mut().enumerate() {
                     let idx = ci * rows_per * gw + j;
@@ -599,6 +862,37 @@ fn main() {
                         }
                         1 => {
                             shade_skin_px(scene, cam, lights, tris[sm.tri as usize], sm.b, look, lm)
+                        }
+                        4 => {
+                            let m = &scene.mouth;
+                            let t = m.indices[sm.tri as usize];
+                            let f = |v: &[Vec3]| {
+                                v[t[0] as usize] * sm.b[0]
+                                    + v[t[1] as usize] * sm.b[1]
+                                    + v[t[2] as usize] * sm.b[2]
+                            };
+                            let fs = |v: &[f32]| {
+                                v[t[0] as usize] * sm.b[0]
+                                    + v[t[1] as usize] * sm.b[1]
+                                    + v[t[2] as usize] * sm.b[2]
+                            };
+                            let p = f(&m.positions);
+                            let v = (cam.eye - p).normalize();
+                            let mut n = f(&m.normals).normalize_or(Vec3::Z);
+                            if n.dot(v) < 0.0 {
+                                n = -n;
+                            }
+                            shade_mouth(
+                                m.material[sm.tri as usize],
+                                p,
+                                n,
+                                v,
+                                f(&m.rest_cm),
+                                fs(&m.edge),
+                                fs(mouth_ao),
+                                lights,
+                                studio_sky,
+                            )
                         }
                         k => {
                             let e = &scene.eyes[(k - 2) as usize];
@@ -623,6 +917,7 @@ fn main() {
         }
     });
     if !scene.before {
+        draw_hair(&mut img, &g, gw, gh, &cam, &lights, &scene);
         draw_strands(&mut img, &g, gw, gh, &cam, &lights, &scene);
     }
     let mut fo = std::io::BufWriter::new(std::fs::File::create(&out).expect("create output"));

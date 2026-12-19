@@ -22,12 +22,15 @@ pub mod face_sculpt;
 pub mod face_space;
 pub mod ecs_components;
 pub mod garment_cloth;
+pub mod gpu_shaders;
 pub mod hair_groom;
+pub mod mouth;
 pub mod neptune_cloth_bridge;
 pub mod rea_ingest;
 pub mod rig_eval;
 pub mod shape_layers;
 pub mod shape_space;
+pub mod scalp_hair;
 pub mod skin_optics;
 pub mod skin_shading;
 
@@ -46,6 +49,7 @@ pub use shape_space::{
     ShapeSpaceMesh, ShapeTargets, SparseShapeBlock, TapeMeasurements, PRESET_COMPONENTS,
 };
 pub use face_sculpt::{FaceSculpt, SCULPT_CONTROLS};
+pub use scalp_hair::{GrownStrand, HairOpacityMap, HairParams, HairStyle, ScalpHair};
 pub use face_space::{
     face_preset, EyeGlobe, FACE_PRESETS, FaceParams, FaceRegions, FaceRig, FaceRigError, HairStrand as FaceHairStrand, IrisColour,
 };

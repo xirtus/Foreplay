@@ -34,6 +34,13 @@ pub struct FaceSculpt {
     pub nose_projection: f32,
     /// Nostrils flare out vs pinch in.
     pub nostril_flare: f32,
+    /// Classical (statue) profile: the ridge runs in one straight line from
+    /// the brow to the tip, with the dip at the top filled in. No hump, no hook.
+    pub nose_classic: f32,
+    /// Wider nasal bridge (dorsum) vs a thin, fine one.
+    pub nose_bridge_width: f32,
+    /// Broad, round tip vs a narrow, refined one.
+    pub nose_tip_width: f32,
     /// Eyes set further apart vs closer.
     pub eye_spacing: f32,
     /// Larger eye openings vs smaller.
@@ -70,10 +77,12 @@ pub struct FaceSculpt {
     pub mouth_width: f32,
     /// Taller forehead vs shorter.
     pub forehead_height: f32,
+    /// Wider whole face vs narrower (leaner).
+    pub face_width: f32,
 }
 
 /// Every control's name, for menus and command lines (same order as the fields).
-pub const SCULPT_CONTROLS: [&str; 25] = [
+pub const SCULPT_CONTROLS: [&str; 29] = [
     "nose_length",
     "nose_width",
     "nose_bridge",
@@ -81,6 +90,9 @@ pub const SCULPT_CONTROLS: [&str; 25] = [
     "nose_tip_up",
     "nose_projection",
     "nostril_flare",
+    "nose_classic",
+    "nose_bridge_width",
+    "nose_tip_width",
     "eye_spacing",
     "eye_size",
     "eye_tilt",
@@ -99,6 +111,7 @@ pub const SCULPT_CONTROLS: [&str; 25] = [
     "upper_lip_ratio",
     "mouth_width",
     "forehead_height",
+    "face_width",
 ];
 
 impl FaceSculpt {
@@ -111,6 +124,9 @@ impl FaceSculpt {
             "nose_tip_up" => &mut self.nose_tip_up,
             "nose_projection" => &mut self.nose_projection,
             "nostril_flare" => &mut self.nostril_flare,
+            "nose_classic" => &mut self.nose_classic,
+            "nose_bridge_width" => &mut self.nose_bridge_width,
+            "nose_tip_width" => &mut self.nose_tip_width,
             "eye_spacing" => &mut self.eye_spacing,
             "eye_size" => &mut self.eye_size,
             "eye_tilt" => &mut self.eye_tilt,
@@ -129,6 +145,7 @@ impl FaceSculpt {
             "upper_lip_ratio" => &mut self.upper_lip_ratio,
             "mouth_width" => &mut self.mouth_width,
             "forehead_height" => &mut self.forehead_height,
+            "face_width" => &mut self.face_width,
             _ => return None,
         })
     }
@@ -169,20 +186,12 @@ impl FaceSculpt {
         let mirror = |d: Vec3| Vec3::new(d.x * s, d.y, d.z);
         let mut d = Vec3::ZERO;
 
-        // Nose.
-        let tip = bump(p, Vec3::new(0.0, 159.2, 15.2), Vec3::new(1.9, 1.7, 2.6));
-        let dorsum = bump(p, Vec3::new(0.0, 161.2, 14.4), Vec3::new(1.3, 2.4, 2.4));
-        let hump = bump(p, Vec3::new(0.0, 160.9, 14.7), Vec3::new(1.0, 1.5, 2.2));
+        // Nose, in a frame along the ridge from the nasion to the tip, so the
+        // profile bends as one line (no lumps or notches).
         let base = bump(p, Vec3::new(0.0, 158.8, 13.8), Vec3::new(2.8, 1.8, 3.0));
         let ala = bump(q, Vec3::new(1.7, 158.7, 13.3), Vec3::new(1.1, 1.0, 1.6));
-        d += tip * Vec3::new(0.0, -0.6, 0.4) * self.nose_length
-            + dorsum * Vec3::new(0.0, -0.15, 0.08) * self.nose_length;
         d += base * Vec3::new(0.5 * (p.x / 1.8).clamp(-1.0, 1.0), 0.0, 0.0) * self.nose_width;
-        d += dorsum * Vec3::new(0.0, 0.0, 0.6) * self.nose_bridge;
-        d += hump * Vec3::new(0.0, 0.0, 0.55) * self.nose_hump
-            + tip * Vec3::new(0.0, -0.18, -0.04) * self.nose_hump.max(0.0);
-        d += tip * Vec3::new(0.0, 0.5, -0.15) * self.nose_tip_up;
-        d += tip * Vec3::new(0.0, 0.0, 0.7) * self.nose_projection;
+        d += self.nose_cm(p);
         d += mirror(ala * Vec3::new(0.32, 0.0, -0.05)) * self.nostril_flare;
 
         // Eyes (each side around its own centre; the eyeball is refitted to the moved lids).
@@ -207,10 +216,10 @@ impl FaceSculpt {
         d += brow * Vec3::new(0.0, -0.05, 0.42) * self.brow_ridge;
 
         // Cheeks.
-        let zyg = bump(q, Vec3::new(5.7, 160.6, 10.3), Vec3::new(2.2, 1.9, 3.2));
+        let zyg = bump(q, Vec3::new(5.6, 160.6, 10.3), Vec3::new(2.8, 2.2, 3.6));
         let cheek = bump(q, Vec3::new(4.3, 157.6, 11.6), Vec3::new(2.2, 2.0, 2.8));
         d += zyg * Vec3::new(0.0, 0.5, 0.0) * self.cheekbone_height;
-        d += mirror(zyg * Vec3::new(0.55, 0.0, 0.3)) * self.cheekbone_width;
+        d += mirror(zyg * Vec3::new(0.4, 0.0, 0.28)) * self.cheekbone_width;
         d += mirror(cheek * Vec3::new(0.18, 0.0, 0.35)) * self.cheek_fullness;
 
         // Jaw and chin.
@@ -237,9 +246,83 @@ impl FaceSculpt {
         let mouth = bump(p, Vec3::new(0.0, 155.8, 13.4), Vec3::new(3.9, 1.8, 3.0));
         d += mouth * Vec3::new(0.2 * p.x, 0.0, 0.0) * self.mouth_width;
 
+        // Whole face width (the skull above the brows and the neck stay).
+        let band = smooth01((p.y - 148.0) / 2.5) * smooth01((167.0 - p.y) / 3.0) * smooth01((p.z + 2.0) / 6.0);
+        d.x += 0.07 * p.x * band * self.face_width;
+
         // Forehead: the top of the head rises; the brows stay.
         let fh = smooth01((p.y - 165.5) / 4.0);
         d += Vec3::new(0.0, 0.6 * fh, 0.0) * self.forehead_height;
+        d
+    }
+
+    /// The nose controls that shape the profile: length, bridge, hump, tip
+    /// rotation and projection. All act along the ridge line from the nasion
+    /// (0, 163.3, 13.2) to the tip (0, 159.3, 15.5) on the mean head.
+    fn nose_cm(&self, p: Vec3) -> Vec3 {
+        let nasion = Vec3::new(0.0, 163.3, 13.2);
+        let tip = Vec3::new(0.0, 159.3, 15.5);
+        let len = (tip - nasion).length();
+        let u = (tip - nasion) / len;
+        // Forward normal of the ridge in the mid plane.
+        let n = Vec3::new(0.0, -u.z, u.y).normalize() * if u.y < 0.0 { -1.0 } else { 1.0 };
+        let n = if n.z < 0.0 { -n } else { n };
+        let r = p - nasion;
+        let t = r.dot(u) / len;
+        let ahead = r.dot(n); // 0 on the ridge, negative on the side walls
+        // The whole nose, softly: not the cheeks, lip or brow.
+        let mask = smooth01((2.7 - p.x.abs()) / 1.1)
+            * smooth01((t + 0.15) / 0.3)
+            * smooth01((p.y - 157.55) / 0.7)
+            * smooth01((ahead + 2.4) / 1.4);
+        if mask <= 0.0 {
+            return Vec3::ZERO;
+        }
+        let tc = t.clamp(0.0, 1.15);
+        let ridge = (-(p.x / 0.8).powi(2)).exp() * smooth01((ahead + 1.3) / 1.3);
+        let mut d = Vec3::ZERO;
+        // Bridge: lifts the whole dorsum, less at the tip.
+        let bridge = smooth01((t + 0.1) / 0.35) * smooth01((1.05 - t) / 0.35);
+        d += n * (0.5 * bridge * ridge * mask * self.nose_bridge);
+        // Hump: one wide convex arc over the upper two thirds of the ridge;
+        // it fades out before the tip, which it never moves.
+        let ht = (t - 0.42) / 0.5;
+        let hump = if ht.abs() < 1.0 { 0.5 * (1.0 + (std::f32::consts::PI * ht).cos()) } else { 0.0 };
+        d += n * (0.38 * hump * ridge * mask * self.nose_hump);
+        // Tip rotation: the lobule turns about the nose base (subnasale), so the
+        // columella and nostrils turn with it and no hook or notch forms.
+        let ang = 0.16 * self.nose_tip_up;
+        let w = smooth01((t - 0.45) / 0.45) * mask;
+        if ang != 0.0 && w > 0.0 {
+            let pivot = Vec3::new(0.0, 157.9, 13.9);
+            let rr = p - pivot;
+            let (sn, cs) = (ang * w).sin_cos();
+            let rot = Vec3::new(rr.x, rr.y * cs + rr.z * sn, -rr.y * sn + rr.z * cs);
+            d += rot - rr;
+        }
+        // Length along the ridge and projection away from the face.
+        let ramp = smooth01(tc / 1.0);
+        d += u * (0.35 * ramp * mask * self.nose_length);
+        d += n * (0.45 * smooth01((tc - 0.3) / 0.7) * mask * self.nose_projection);
+        // Classical profile: pull the mid-line ridge onto the straight line
+        // from the glabella to the tip (z as a function of y), filling the
+        // radix and flattening any hump; the side walls follow by the ridge falloff.
+        if self.nose_classic != 0.0 {
+            let (gy, gz) = (165.2, 13.35);
+            let (ty, tz) = (159.6, 15.45);
+            let f = ((gy - p.y) / (gy - ty)).clamp(0.0, 1.0);
+            let line_z = gz + (tz - gz) * f;
+            let along = smooth01((p.y - 159.3) / 0.6) * smooth01((164.0 - p.y) / 1.3);
+            let wx = 0.85 + 1.4 * smooth01((p.y - 161.0) / 2.5);
+            let wide = (-(p.x / wx).powi(2)).exp() * smooth01((p.z - (line_z - 2.2)) / 1.2);
+            let dz = (line_z - p.z).clamp(-0.25, 0.3);
+            d.z += dz * along * wide * self.nose_classic.clamp(0.0, 1.0)
+                * smooth01((p.z - (line_z - 1.6)) / 1.6);
+        }
+        // Widths: squeeze toward (or spread from) the mid plane.
+        let upper = smooth01((0.85 - t) / 0.35);
+        let lower = smooth01((t - 0.55) / 0.35);
+        d.x += p.x * mask * (0.22 * upper * self.nose_bridge_width + 0.2 * lower * self.nose_tip_width);
         d
     }
 
@@ -293,7 +376,7 @@ mod tests {
         assert!(s.set("nose_hump", 1.0));
         assert!(!s.set("nope", 1.0));
         // The hump raises the mid dorsum and leaves the chin alone.
-        assert!(s.displacement_cm(Vec3::new(0.0, 161.1, 14.6)).z > 0.3);
+        assert!(s.displacement_cm(Vec3::new(0.0, 161.1, 14.6)).z > 0.2);
         assert_eq!(s.displacement_cm(Vec3::new(0.0, 151.4, 12.6)), Vec3::ZERO);
         let mut s = FaceSculpt::default();
         s.set("jaw_width", 1.0);
@@ -316,6 +399,9 @@ mod tests {
                 Vec3::new(1.0, 156.2, 14.3),
                 Vec3::new(2.0, 155.8, 13.6),
                 Vec3::new(0.0, 170.0, 10.0),
+                Vec3::new(0.5, 161.5, 14.0),
+                Vec3::new(0.0, 163.6, 13.2),
+                Vec3::new(0.8, 159.3, 14.8),
                 Vec3::new(3.3, 163.4, 12.0),
                 Vec3::new(0.0, 161.2, 14.4),
             ]

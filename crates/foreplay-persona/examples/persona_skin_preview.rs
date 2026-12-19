@@ -10,7 +10,7 @@
 //! and fingernails, a pore bump and a studio floor.
 //!
 //! `cargo run --release -p foreplay-persona --example persona_skin_preview -- \
-//!     FILE.pssp OUT.ppm [full|feet|hands|torso] [preset 0..5] [W H] [DETAIL.psdm]`
+//!     FILE.pssp OUT.ppm [full|feet|hands|torso] [preset 0..5|statue_m|statue_f|statue_a] [W H] [DETAIL.psdm]`
 //!
 //! With a detail mesh the body is carried onto it (real toes and fingers).
 
@@ -21,7 +21,7 @@ use foreplay_persona::skin_shading::{
     aces, ambient_occlusion, chromophore_albedo, encode_srgb, shade_skin, studio_sky, DepthMap,
     SkinLight, SkinPoint,
 };
-use foreplay_persona::{PersonaBodyPreset, PersonaDetailMesh, PersonaShapeSpace};
+use foreplay_persona::{BodyRecipe, PersonaBodyPreset, PersonaDetailMesh, PersonaShapeSpace};
 
 // ---------- small math ----------
 
@@ -154,11 +154,18 @@ fn main() {
     let space = PersonaShapeSpace::from_bytes(&std::fs::read(&args[1]).expect("read pssp")).expect("pssp");
     let out = &args[2];
     let shot = args.get(3).map_or("full", String::as_str);
-    let preset = PersonaBodyPreset::ALL[args.get(4).and_then(|s| s.parse().ok()).unwrap_or(1)];
+    let pick = args.get(4).map_or("1", String::as_str);
+    let preset = PersonaBodyPreset::ALL[pick.parse::<usize>().unwrap_or(1).min(5)];
+    let recipe = match pick {
+        "statue_m" => Some(BodyRecipe::statuesque_male()),
+        "statue_f" => Some(BodyRecipe::statuesque_female()),
+        "statue_a" => Some(BodyRecipe::statuesque_athletic_female()),
+        _ => None,
+    };
     let w: usize = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(1600);
     let h: usize = args.get(6).and_then(|s| s.parse().ok()).unwrap_or(1200);
 
-    let body = space.preset_body(preset);
+    let body = recipe.map_or_else(|| space.preset_body(preset), |r| space.make_body(&r));
     let detail = args
         .get(7)
         .map(|f| PersonaDetailMesh::from_bytes(&std::fs::read(f).expect("read psdm")).expect("psdm"));
@@ -394,5 +401,5 @@ fn main() {
         }
     }
     f.write_all(&bytes).expect("write");
-    println!("wrote {out}: {shot}, {}", preset.display_name());
+    println!("wrote {out}: {shot}, {}", if recipe.is_some() { pick } else { preset.display_name() });
 }

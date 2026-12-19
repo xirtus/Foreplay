@@ -384,14 +384,129 @@ fn poly_dist(p: Vec3, poly: &[Vec3]) -> f32 {
         .fold(f32::MAX, f32::min)
 }
 
-/// Lights a point `p` on an eyeball: iris (fibres, crypts, limbal ring),
-/// pupil, sclera, the upper lid's shadow, a cornea bulge for the specular,
-/// and the tear meniscus along the lower lid.
+fn refract(i: Vec3, n: Vec3, eta: f32) -> Option<Vec3> {
+    let c = -n.dot(i);
+    let k = 1.0 - eta * eta * (1.0 - c * c);
+    (k >= 0.0).then(|| i * eta + n * (eta * c - k.sqrt()))
+}
+
+/// Where a view ray through the cornea lands on the iris plane.
+struct IrisHit {
+    /// Distance from the gaze axis on the iris plane, metres.
+    rho_m: f32,
+    /// Angle around the gaze axis.
+    theta: f32,
+    /// Unit lateral direction of the hit point.
+    dir: Vec3,
+}
+
+/// Refracts the view ray at the cornea (n = 1.376) and follows it through
+/// the anterior chamber to the iris plane, recessed ~2.6 mm behind the
+/// cornea's apex, so the iris shifts with the view (parallax) and the pupil
+/// looks deep instead of painted on the globe.
+fn iris_hit(
+    eye: &EyeGlobe,
+    p: Vec3,
+    v: Vec3,
+    n_cornea: Vec3,
+    ax: Vec3,
+    ay: Vec3,
+) -> Option<IrisHit> {
+    let g = eye.gaze;
+    let scale = eye.radius / 0.0119;
+    let z_iris = (eye.radius * eye.radius - eye.iris_radius * eye.iris_radius).sqrt();
+    let q = p - eye.centre;
+    let rr = ((q - g * q.dot(g)).length() / eye.iris_radius).min(1.0);
+    let acd = 0.0026 * scale;
+    let s = p + g * (z_iris + acd * (1.0 - rr * rr) - q.dot(g));
+    let t = refract(-v, n_cornea, 1.0 / 1.376)?;
+    let down = -t.dot(g);
+    if down <= 1e-4 {
+        return None;
+    }
+    let h = s + t * (((s - eye.centre).dot(g) - z_iris) / down) - eye.centre;
+    let lat = h - g * h.dot(g);
+    let rho_m = lat.length();
+    let dir = lat / rho_m.max(1e-9);
+    Some(IrisHit {
+        rho_m,
+        theta: dir.dot(ay).atan2(dir.dot(ax)),
+        dir,
+    })
+}
+
+/// Lights a point `p` on an eyeball: iris (fibres, crypts, limbal ring) seen
+/// through a refracting cornea, pupil, sclera, the upper lid's shadow, the
+/// cornea's specular, light focused by the cornea onto the far side of the
+/// iris, the wet tear film over the sclera and the tear meniscus along the
+/// lower lid.
 #[must_use]
 pub fn shade_eye(
     eye: &EyeGlobe,
     p: Vec3,
     v: Vec3,
+    lights: &[SkinLight],
+    sky: impl Fn(Vec3) -> Vec3,
+    iris: IrisColour,
+    seed: u32,
+) -> Vec3 {
+    shade_eye_with(
+        eye,
+        p,
+        v,
+        &eye_lid_distances(eye, p),
+        lights,
+        sky,
+        iris,
+        seed,
+    )
+}
+
+/// Distances (metres) from a point on the eyeball to the lid margins and
+/// the eye corners; the GPU gets them per vertex instead of walking the
+/// margin polylines per pixel.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EyeLidDistances {
+    /// To the upper lid margin.
+    pub upper: f32,
+    /// To the lower lid margin.
+    pub lower: f32,
+    /// To the inner corner (caruncle side).
+    pub inner: f32,
+    /// To the outer corner.
+    pub outer: f32,
+}
+
+/// Measures [`EyeLidDistances`] for `p`.
+#[must_use]
+pub fn eye_lid_distances(eye: &EyeGlobe, p: Vec3) -> EyeLidDistances {
+    let ax = Vec3::Y.cross(eye.gaze).normalize_or(Vec3::X);
+    let ends = [eye.upper_margin.first(), eye.upper_margin.last()];
+    let (mut inner, mut outer) = (f32::MAX, f32::MAX);
+    for e in ends.into_iter().flatten() {
+        let dist = (p - *e).length();
+        if (*e - eye.centre).dot(ax) * eye.side < 0.0 {
+            inner = inner.min(dist);
+        } else {
+            outer = outer.min(dist);
+        }
+    }
+    EyeLidDistances {
+        upper: poly_dist(p, &eye.upper_margin),
+        lower: poly_dist(p, &eye.lower_margin),
+        inner,
+        outer,
+    }
+}
+
+/// [`shade_eye`] with the lid distances given (mirrors the WGSL `shade_eye`).
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn shade_eye_with(
+    eye: &EyeGlobe,
+    p: Vec3,
+    v: Vec3,
+    lids: &EyeLidDistances,
     lights: &[SkinLight],
     sky: impl Fn(Vec3) -> Vec3,
     iris: IrisColour,
@@ -410,38 +525,156 @@ pub fn shade_eye(
     let rho_m = lateral.length();
     // Cornea: radius 7.8 mm meeting the globe at the limbus.
     let rc = 0.0078 * (eye.radius / 0.0119);
-    let du = poly_dist(p, &eye.upper_margin);
-    let dl = poly_dist(p, &eye.lower_margin);
+    let (du, dl) = (lids.upper, lids.lower);
     let lid = (0.18 + 0.82 * (du / 0.0032).clamp(0.0, 1.0).powf(0.8))
         * (0.55 + 0.45 * (dl / 0.0012).clamp(0.0, 1.0));
-    let (albedo, nspec) = if ang < iris_ang {
-        let rho = ((ang - pupil_ang) / (iris_ang - pupil_ang)).clamp(0.0, 1.0);
-        let c = if ang < pupil_ang {
-            Vec3::splat(0.004)
-        } else {
-            iris_colour(rho, theta, iris, seed)
-        };
+    let on_cornea = ang < iris_ang * 1.04;
+    let nspec = if on_cornea {
         let hz = (rc * rc - rho_m * rho_m).max(0.0).sqrt();
-        (c, (lateral + g * hz).normalize_or(d))
+        (lateral + g * hz).normalize_or(d)
     } else {
-        (sclera_colour(q, ang, seed), d)
+        d
     };
+    let hit = if on_cornea {
+        iris_hit(eye, p, v, nspec, ax, ay)
+    } else {
+        None
+    };
+    // What lies under the surface: pupil, iris, or the limbal ring / sclera
+    // seen through the clear edge of the cornea.
+    let (albedo, iris_dir) = match &hit {
+        Some(h) if h.rho_m < eye.pupil_radius => (Vec3::splat(0.004), Some(h.dir)),
+        Some(h) if h.rho_m < eye.iris_radius => {
+            let rho = (h.rho_m - eye.pupil_radius) / (eye.iris_radius - eye.pupil_radius);
+            (iris_colour(rho, h.theta, iris, seed), Some(h.dir))
+        }
+        // Just past the iris: the dark limbal ring fading into sclera seen
+        // through the clear rim of the cornea.
+        Some(h) if h.rho_m < eye.iris_radius * 1.08 => {
+            let t = (h.rho_m / eye.iris_radius - 1.0) / 0.08;
+            let ring = iris_colour(1.0, h.theta, iris, seed) * 0.5;
+            (ring.lerp(sclera_colour(q, ang, seed), t * t), Some(h.dir))
+        }
+        Some(_) => (sclera_colour(q, ang, seed), None),
+        None if ang < pupil_ang => (Vec3::splat(0.004), None),
+        None if ang < iris_ang => {
+            let rho = ((ang - pupil_ang) / (iris_ang - pupil_ang)).clamp(0.0, 1.0);
+            (iris_colour(rho, theta, iris, seed), None)
+        }
+        None => (sclera_colour(q, ang, seed), None),
+    };
+    // Inner corner: the pink, wet caruncle; both corners sit deeper in the
+    // socket and get less light.
+    let (inner, outer) = (lids.inner, lids.outer);
+    let caruncle = 1.0 - (inner / 0.003).clamp(0.0, 1.0);
+    let albedo = albedo.lerp(
+        Vec3::new(0.55, 0.26, 0.24),
+        caruncle * caruncle * (3.0 - 2.0 * caruncle),
+    );
+    let corner_ao = 0.45 + 0.55 * (inner.min(outer) / 0.005).clamp(0.0, 1.0).sqrt();
+    let lid = lid * corner_ao;
     let mut lit = Vec3::ZERO;
     let mut spec = Vec3::ZERO;
     for l in lights {
         let (sn, sw) = l.visibility(p, d);
-        lit += l.colour * ((d.dot(l.dir) + 0.25) / 1.25).max(0.0) * (sn * 0.6 + sw * 0.4);
-        spec += l.colour * ggx(nspec, v, l.dir, 0.06, 0.025) * sn;
+        let vis = sn * 0.6 + sw * 0.4;
+        if let Some(dir) = iris_dir {
+            // The iris faces along the gaze; the cornea focuses light onto
+            // the side of the iris away from the light (the bright crescent).
+            let lat = l.dir - g * l.dir.dot(g);
+            let focus = (-dir.dot(lat.normalize_or(Vec3::ZERO))).max(0.0).powi(2) * lat.length();
+            let wrap = ((g.dot(l.dir) + 0.4) / 1.4).max(0.0);
+            lit += l.colour * wrap * (1.0 + 1.6 * focus) * vis;
+        } else {
+            lit += l.colour * ((d.dot(l.dir) + 0.25) / 1.25).max(0.0) * vis;
+        }
+        // Tear film: a sharp, wet highlight over cornea and sclera alike.
+        spec += l.colour * ggx(nspec, v, l.dir, 0.05, 0.025) * sn;
     }
-    let diffuse = albedo * (lit + sky(d) * 0.8) * lid;
+    let diffuse = albedo * (lit + sky(if iris_dir.is_some() { g } else { d }) * 0.8) * lid;
     let r = nspec * (2.0 * nspec.dot(v)) - v;
     let env = 0.02 * (0.5 + 0.5 * r.y).powi(2);
-    let meniscus = if dl < 0.0005 {
-        (1.0 - dl / 0.0005) * 0.06
+    // Tear meniscus: a thin wet bead along the lower lid that catches the
+    // key light as a bright line (its surface tilts up toward the viewer).
+    let meniscus = if dl < 0.0006 {
+        let w = 1.0 - dl / 0.0006;
+        let nm = (d * 0.5 + Vec3::Y * 0.8 + v * 0.3).normalize();
+        let mut m = 0.04 * w;
+        for l in lights {
+            m += l.colour.max_element() * ggx(nm, v, l.dir, 0.08, 0.025) * w * 0.25;
+        }
+        m.min(4.0)
     } else {
         0.0
     };
     diffuse + (spec * (0.35 + 0.65 * lid)).min(Vec3::splat(60.0)) + Vec3::splat(env + meniscus)
+}
+
+/// Lights a point inside the mouth: teeth (ivory enamel, translucent at the
+/// incisal edge, wet specular), gums, tongue and the cavity walls. `edge` is
+/// [`crate::mouth::MouthMesh::edge`]; `ao` the geometric occlusion. Light
+/// from outside fades with depth behind the lips
+/// ([`crate::mouth::mouth_depth`]), so molars and the throat fall dark the way
+/// they do in photographs instead of glowing.
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn shade_mouth(
+    mat: crate::mouth::MouthMaterial,
+    p: Vec3,
+    n: Vec3,
+    v: Vec3,
+    rest_cm: Vec3,
+    edge: f32,
+    ao: f32,
+    lights: &[SkinLight],
+    sky: impl Fn(Vec3) -> Vec3,
+) -> Vec3 {
+    use crate::mouth::MouthMaterial as M;
+    let grain = crate::face_detail::fbm(rest_cm * 9.0, 2, 0x7ee7);
+    let (albedo, rough, wrap) = match mat {
+        M::Enamel => {
+            // Ivory body; the thin incisal edge lets the dark mouth show
+            // through as a grey-blue band; faint vertical perikymata.
+            let body = Vec3::new(0.68, 0.64, 0.55) * (1.0 + 0.03 * grain);
+            let clear = Vec3::new(0.42, 0.44, 0.48);
+            let t = 1.0 - ((edge - 0.02) / 0.08).clamp(0.0, 1.0);
+            // Necks are yellower (dentine shows through thinner enamel).
+            let neck = ((edge - 0.8) / 0.2).clamp(0.0, 1.0);
+            let c = body
+                .lerp(Vec3::new(0.62, 0.55, 0.42), neck * 0.35)
+                .lerp(clear, t * t * 0.5);
+            (c, 0.16, 0.15)
+        }
+        M::Gum => (
+            Vec3::new(0.52, 0.18, 0.17) * (1.0 + 0.08 * grain),
+            0.28,
+            0.5,
+        ),
+        M::Tongue => {
+            let papillae = crate::face_detail::fbm(rest_cm * 30.0, 2, 0x70e9);
+            (
+                Vec3::new(0.55, 0.22, 0.22) * (0.9 + 0.15 * papillae),
+                0.42,
+                0.5,
+            )
+        }
+        M::Cavity => (Vec3::new(0.3, 0.07, 0.07), 0.3, 0.5),
+    };
+    let depth = crate::mouth::mouth_depth(rest_cm);
+    // Direct light is already blocked by the shadow maps; depth stands in
+    // for the light lost bouncing around inside the mouth.
+    let reach = 1.0 - 0.92 * depth;
+    let mut diffuse = Vec3::ZERO;
+    let mut spec = Vec3::ZERO;
+    for l in lights {
+        let (sharp, wide) = l.visibility(p, n);
+        let vis = (sharp * 0.7 + wide * 0.3) * reach;
+        let ndl = n.dot(l.dir);
+        diffuse += l.colour * ((ndl + wrap) / (1.0 + wrap)).max(0.0) * vis;
+        spec += l.colour * ggx(n, v, l.dir, rough, 0.045) * sharp * reach;
+    }
+    let ambient = sky(n) * (1.0 - 0.97 * depth) * ao.clamp(0.0, 1.0).sqrt();
+    albedo * (diffuse + ambient) + spec.min(Vec3::splat(40.0))
 }
 
 /// ACES filmic tone map (Narkowicz fit).
