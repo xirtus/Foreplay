@@ -18,15 +18,16 @@
     "crates/foreplay-ultrawater/src/bin/ultra_water.rs"
   ],
   "controls": {},
-  "depends": [],
+  "depends": ["neptune"],
   "tags": [
     "water"
   ],
   "license": "MIT",
   "docs": [
     "crates/foreplay-ultrawater/README.md",
-    "crates/foreplay-ultrawater/docs/TRITON_TO_NEPTUNE.md"
+    "crates/foreplay-ultrawater/docs/TRITON_TO_NEPTUNE.md",
+    "crates/foreplay-ultrawater/docs/WATER_COMPARISON.md"
   ],
   "repo": "https://github.com/IanCadle/gelatin-ultra-water-native",
-  "notes": "Name: Triton (Andreas 2026-12-19). Reference bench for Neptune: Neptune takes the winning pieces (see TRITON_TO_NEPTUNE.md)."
+  "notes": "Name: Triton (Andreas 2026-12-19). Reference bench with matched Triton and Neptune ocean, ray-query and waterfall modes (see the crate README)."
 }

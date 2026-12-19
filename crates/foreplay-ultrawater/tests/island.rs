@@ -32,6 +32,9 @@ fn island_views_render() {
         assert!(mean > 0.08 && mean < 0.95, "{view}: not black or blown out");
         assert!(distinct > 500, "{view}: a scene, not a flat fill");
         if view == "Jet ski chase" {
+            // Capture drained the GPU. Consume the completed water query
+            // without advancing the ride or relying on latency during capture.
+            frame.step_world(0.0);
             assert!(frame.pilot_body().is_some(), "the chase view rides a JetPilot");
             assert!(frame.query.result_count > 0, "the water query read back");
             assert!(frame.cam_water.abs() < 4.0 && frame.cam_water != 0.0, "camera water height from the query");

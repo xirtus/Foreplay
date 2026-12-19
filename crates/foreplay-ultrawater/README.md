@@ -151,5 +151,55 @@ Measured and not shipped (no visible change on the water in the six A/B views):
 full-size planar reflection (`refl=1`), 8192 / 2048 shadow maps (crisper palm
 shadows on the sand only), 400 000 spray emitters. Not attempted: 512² cascades
 (each cascade's extra band is already covered by the next, finer one; the only
-new waves would be sub-centimetre capillaries below a pixel), ray-query
-reflections (planar + sky cube already cover what the views reflect).
+new waves would be sub-centimetre capillaries below a pixel).
+
+## Compare Triton and Neptune
+
+This reference host can draw Triton's native water, Neptune's ocean with
+screen-space optics, or Neptune's ocean with hardware ray queries against the
+island terrain and pier. The waterfall selector swaps Triton's curtain and
+spray for Neptune's falling ribbons, streaks and GPU-simulated impact particles
+on the same sill. The river and pool use the same surface in both modes.
+
+`--ocean triton|triton-rt|neptune|neptune-rt` and `--falls triton|neptune`
+work in the window and in headless captures. The default remains Triton.
+Ray tracing requires an adapter with wgpu ray queries and opaque scene geometry.
+
+Use `--ocean triton-rt` for the shared look. Triton's coastal wave travel,
+curling breakers, foam, swash, jet-ski buoyancy and wake supply the surface.
+Local hardware rays augment the surface reflections and shadows. The mode
+defaults to Neptune's coastal clarity and waterfall, with separate
+`--clarity triton|neptune` and `--falls triton|neptune` switches.
+
+```sh
+target/release/ultra_water --ocean triton-rt --view "Jet ski chase"
+target/release/ultra_water --ocean triton-rt --capture captures/hybrid-ride \
+  --jet-ski-replay --bench-json captures/hybrid-ride/timing.json
+```
+
+In the window, press J to toggle the ride, use W/S for throttle and reverse,
+and A/D to steer. The capture replay sends those same keys, waits for the
+native water query between steps, and reports ride and wake telemetry.
+
+Build once, then run a fresh process for each side of a matched capture:
+
+```sh
+cargo build --release --locked -p foreplay-ultrawater --bin ultra_water
+target/release/ultra_water --view "Pier dive" --capture captures/triton \
+  --width 960 --height 540 --quality desktop --ocean triton --falls triton \
+  --warmup 45 --frames 120 --bench-json captures/triton/timing.json
+target/release/ultra_water --view "Pier dive" --capture captures/neptune-rt \
+  --width 960 --height 540 --quality desktop --ocean neptune-rt --falls triton \
+  --warmup 45 --frames 120 --bench-json captures/neptune-rt/timing.json
+```
+
+Repeat on `Open ocean`, `Breakers`, and `Waterfall`. Use the same material
+pack or fallback for every run, and compare the waterfall with `--falls neptune`.
+`--bench-json` accepts one view per process and records frame count, fixed
+simulation time, CPU encode time, drained frame latency and GPU pass timings
+when supported. Image readback and PNG encoding are outside the measurement.
+The GPU times describe this integrated frame. Triton's FFT still drives
+shared caustics, coastal effects, underwater rendering and gameplay in Neptune
+ocean modes. Neptune's reported resource sizes cover its own solver, renderer
+and bridge textures. They exclude scene acceleration structures and driver
+overhead.

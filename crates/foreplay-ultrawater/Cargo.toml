@@ -13,6 +13,10 @@ bytemuck = { workspace = true }
 pollster = { workspace = true }
 image = { workspace = true }
 winit = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+bevy_math = { workspace = true }
+neptune = { workspace = true, features = ["ocean", "particles"] }
 # fdlibm-derived maths: matches V8 Math.atan2/exp/atan exactly and sin/cos/pow far more often than the platform libm.
 libm = "0.2.16"
 

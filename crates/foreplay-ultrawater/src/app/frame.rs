@@ -74,6 +74,8 @@ pub struct Quality {
     pub mobile: bool,
     /// uw4-live: which upstream build to reproduce (`Src` by default).
     pub build: crate::build::Build,
+    /// Use the built-in foam textures for Live coast when the local photo package is absent.
+    pub procedural_live_coast: bool,
     /// uw4-beyond: the native-only Ultra tier (`None` on every upstream tier).
     pub ultra: Option<crate::ultra::Ultra>,
 }
@@ -81,15 +83,15 @@ pub struct Quality {
 impl Quality {
     /// Desktop: `{ resolution: 1.0, msaa: 4, reflections: true, reflectionScale: 0.5 }`.
     pub fn desktop() -> Self {
-        Self { resolution: 1.0, msaa: 4, reflections: true, reflection_scale: 0.5, auto_resolution: false, mobile: false, ultra: None, build: crate::build::Build::Src }
+        Self { resolution: 1.0, msaa: 4, reflections: true, reflection_scale: 0.5, auto_resolution: false, mobile: false, ultra: None, procedural_live_coast: false, build: crate::build::Build::Src }
     }
     /// Mobile: `{ resolution: 0.6, msaa: 1, reflections: true, reflectionScale: 0.35, autoResolution: true }`.
     pub fn mobile() -> Self {
-        Self { resolution: 0.6, msaa: 1, reflections: true, reflection_scale: 0.35, auto_resolution: true, mobile: true, ultra: None, build: crate::build::Build::Src }
+        Self { resolution: 0.6, msaa: 1, reflections: true, reflection_scale: 0.35, auto_resolution: true, mobile: true, ultra: None, procedural_live_coast: false, build: crate::build::Build::Src }
     }
     /// `?speed`: `{ resolution: 1, msaa: 1, reflections: true, reflectionScale: .33 }`.
     pub fn speed() -> Self {
-        Self { resolution: 1.0, msaa: 1, reflections: true, reflection_scale: 0.33, auto_resolution: false, mobile: false, ultra: None, build: crate::build::Build::Src }
+        Self { resolution: 1.0, msaa: 1, reflections: true, reflection_scale: 0.33, auto_resolution: false, mobile: false, ultra: None, procedural_live_coast: false, build: crate::build::Build::Src }
     }
     /// uw4-beyond: desktop plus [`crate::ultra::Ultra::standard`] (not upstream).
     pub fn ultra() -> Self {
@@ -234,6 +236,10 @@ pub trait OpaqueScene {
     fn draw_main(&mut self, pass: &mut wgpu::RenderPass<'_>, ctx: &MainDraw<'_>) {}
     /// After the ocean surface, spray and marine snow in the 1x transparent pass.
     fn draw_transparent(&mut self, pass: &mut wgpu::RenderPass<'_>, ctx: &TransparentDraw<'_>) {}
+    /// World-space opaque triangles available to Neptune's static ray scene.
+    fn neptune_ray_meshes(&self) -> Vec<crate::app::neptune_ocean::RayMesh<'_>> {
+        Vec::new()
+    }
     // uw4-river: the `valley` that `terrain.setInland(true)` returns, for
     // `new RiverSurface(..., valley)` (heightAt, rocks, headwaters).
     fn river_valley(&self) -> Option<RiverValley<'_>> {
@@ -328,11 +334,13 @@ pub struct Frame {
     pub sky: SkySystem,
     pub tex: WaterTextures,
     pub ocean: OceanSim,
+    neptune_ocean: Option<crate::app::neptune_ocean::NeptuneOcean>,
     pub shadows: ShadowMaps,
     pub shore: ShoreMap,
     pub coast_memory: CoastalMemory,
     pub wake: JetWake,
     pub surface: OceanSurface,
+    procedural_live_coast: bool,
     /// `surface.params`.
     pub surface_params: SurfaceParams,
     pub reflection: PlanarReflection,
@@ -350,6 +358,7 @@ pub struct Frame {
     // uw4-river: `river`, `falls` (built on the first inland view).
     pub river: Option<crate::water::river_surface::RiverSurface>,
     pub falls: Option<crate::water::falls::Falls>,
+    neptune_falls: Option<crate::water::neptune_falls::NeptuneFalls>,
     /// Gelatin's orbit controller state that `followOrbit` writes.
     pub controls: OrbitControls,
     /// `mountNavigation` (WASD steers the followed jet ski).
@@ -388,6 +397,7 @@ pub struct Frame {
     /// `absorptionBase` (preset absorption before clarity) and `w.clarity`.
     pub absorption_base: [f32; 3],
     pub clarity: f32,
+    neptune_clarity: bool,
     pub view: ViewSetup,
     /// The camera pose (`controls`); the frame derives `CameraState` from it.
     pub pose: Pose,
@@ -433,6 +443,11 @@ impl Frame {
         // uw4-live: photo layers in the sand array, `photoFoam`, `tex.bubbles`.
         let tex = crate::water::bake_textures::bake_water_textures_for(device, queue, &mut mipgen, 512, photo.as_ref().map(|p| p.layers()));
         let photo_foam = photo.as_ref().map(|p| p.upload_foam(device, queue, &mut mipgen));
+        let procedural_live_coast = quality.build.is_live() && quality.procedural_live_coast && photo.is_none();
+        // The native foam bake carries coverage, film height and two slopes.
+        // Reuse those channels in Live's two material samplers without a photo package.
+        let coast_foam = photo_foam.as_ref().zip(tex.bubbles.as_ref())
+            .or_else(|| procedural_live_coast.then_some((&tex.foam, &tex.foam)));
         let ocean = OceanSim::new(device, queue, &mut mipgen, if quality.build.is_live() { OceanParams { capillary_fade: 0.009, ..OceanParams::default() } } else { OceanParams::default() }) /* uw4-live: photo stage 'sea' */;
         let caustics = WaveCaustics::new(device, queue, &ocean, &mut mipgen, &samplers.lin_rep);
         let shadows = match quality.ultra {
@@ -490,7 +505,7 @@ impl Frame {
                 float_shadow_depth: &shadows.float_depth_view,
             },
             &samplers,
-            photo_foam.as_ref().zip(tex.bubbles.as_ref()), // uw4-live
+            coast_foam,
             quality.ultra.map_or(crate::water::ocean_surface::ANGULAR, |u| u.ocean_angular), // uw4-beyond
         );
         // uw5-surf: live curlTiles(shore).
@@ -546,7 +561,7 @@ impl Frame {
             &spray_rocks,
             quality.ultra.map_or(150_000, |u| u.spray_emitters), // uw4-beyond
             // uw5-surf: live Spray (shore.foamPhoto, shore.spraySun = shadows.sunDepthView, samplers.cmp).
-            photo_foam.as_ref().filter(|_| surface.live).map(|f| crate::water::spray::SprayLive { foam_photo: f, sun_depth: &shadows.sun_depth_view, cmp: &samplers.cmp }),
+            coast_foam.map(|(f, _)| crate::water::spray::SprayLive { foam_photo: f, sun_depth: &shadows.sun_depth_view, cmp: &samplers.cmp }),
         );
         if let Some(sheet) = surface.breaker_sheet() {
             spray.set_sheet(sheet); // uw5-surf: this.sheet = shore.breakerSheet
@@ -601,11 +616,13 @@ impl Frame {
             sky,
             tex,
             ocean,
+            neptune_ocean: None,
             shadows,
             shore,
             coast_memory,
             wake: JetWake::new(),
             surface,
+            procedural_live_coast,
             surface_params,
             reflection,
             underwater,
@@ -618,6 +635,7 @@ impl Frame {
             snow,
             river: None, // uw4-river
             falls: None,
+            neptune_falls: None,
             controls: OrbitControls::default(),
             navigation: Navigation::new(),
             scenes,
@@ -646,6 +664,7 @@ impl Frame {
             exposure: 1.0,
             absorption_base: SurfaceParams::default().absorption,
             clarity: 1.0,
+            neptune_clarity: false,
             view,
             pose,
             camera,
@@ -866,9 +885,26 @@ impl Frame {
     /// `applyPreset()` + `setWater()` (main.js) for a `WATER_PRESETS` name.
     pub fn apply_preset(&mut self, name: &str) {
         let Some(p) = views::water_preset(name) else { return };
+        self.surface_params.foam_tint = p.foam;
+        self.apply_preset_optics(p);
+    }
+
+    /// Opt in to clearer coastal optics on the native Triton surface.
+    pub fn enable_neptune_clarity(&mut self) {
+        self.neptune_clarity = true;
+        if !self.view.inland && let Some(preset) = views::water_preset(self.view.preset) {
+            self.apply_preset_optics(preset);
+        }
+    }
+
+    fn apply_preset_optics(&mut self, p: views::WaterPreset) {
+        let p = if self.neptune_clarity && !self.view.inland {
+            super::neptune_clarity::coastal_preset(p)
+        } else {
+            p
+        };
         self.absorption_base = p.absorption;
         let sp = &mut self.surface_params;
-        sp.foam_tint = p.foam;
         self.underwater.params.scattering = p.turbidity;
         // setWater: scatter goes through the GUI's 8-bit sRGB hex colour.
         sp.scatter_color = views::scatter_round_trip(p.scatter);
@@ -876,6 +912,43 @@ impl Frame {
         for k in 0..3 {
             sp.absorption[k] = (self.absorption_base[k] as f64 * inv_c) as f32;
         }
+    }
+
+    /// Whether the Live coastal surface is using the built-in foam material fallback.
+    pub fn uses_procedural_live_coast(&self) -> bool {
+        self.procedural_live_coast
+    }
+
+    /// Keep the native Triton wave/foam/wake path and trace static coast optics on its surface.
+    pub fn enable_triton_rt(&mut self) -> Result<u64, String> {
+        if !self.device.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) {
+            return Err("Triton ray tracing was requested, but EXPERIMENTAL_RAY_QUERY is unavailable".into());
+        }
+        let ray_scene = crate::app::neptune_ocean::RayScene::build(
+            &self.device,
+            &self.queue,
+            self.scenes.iter().flat_map(|scene| scene.neptune_ray_meshes()),
+        )?;
+        self.surface.enable_ray_tracing(&ray_scene)?;
+        self.neptune_ocean = None;
+        Ok(ray_scene.triangles)
+    }
+
+    /// Switch the coastal surface to Neptune, with explicit optional ray-query shadows/reflections.
+    pub fn enable_neptune_ocean(&mut self, ray_traced: bool) -> Result<(), String> {
+        let ocean = crate::app::neptune_ocean::NeptuneOcean::new(&self.device, &self.queue, &self.scenes, ray_traced)?;
+        self.neptune_ocean = Some(ocean);
+        Ok(())
+    }
+
+    /// Actual Neptune render path, if enabled.
+    pub fn neptune_ocean_status(&self) -> Option<crate::app::neptune_ocean::NeptuneOceanStatus> {
+        self.neptune_ocean.as_ref().map(|ocean| ocean.status())
+    }
+
+    /// Neptune resource sizes. Driver overhead and acceleration structures are outside these counters.
+    pub fn neptune_ocean_allocations(&self) -> Option<crate::app::neptune_ocean::NeptuneOceanAllocations> {
+        self.neptune_ocean.as_ref().map(|ocean| ocean.allocations())
     }
 
     /// `selectView(name)`. Returns false for an unknown view.
@@ -895,6 +968,9 @@ impl Frame {
         self.wake.clear();
         self.coast_memory.reset();
         self.ocean.reset();
+        if let Some(ocean) = &mut self.neptune_ocean {
+            ocean.reset();
+        }
         self.post.reset();
         self.underwater.frame_mod64 = 0;
         self.waterline = Waterline { submerged: v.submerged, droplets: 0.0 };
@@ -956,6 +1032,36 @@ impl Frame {
         true
     }
 
+    /// Replace the reference waterfall while keeping the benchmark valley,
+    /// river and plunge-pool surface, camera and compositor.
+    pub fn enable_neptune_falls(&mut self) -> Result<(), String> {
+        if self.neptune_falls.is_none() {
+            if self.device.limits().max_storage_buffers_per_shader_stage < 10 {
+                return Err("Neptune waterfall compute requires 10 storage buffers per shader stage".into());
+            }
+            self.neptune_falls = Some(crate::water::neptune_falls::NeptuneFalls::new(
+                &self.device, &self.queue,
+            )?);
+            self.falls = None;
+        }
+        Ok(())
+    }
+
+    /// Read back benchmarks' live waterfall particle state on demand only.
+    pub fn neptune_falls_stats(
+        &self,
+    ) -> Result<Option<neptune::particles::FluidParticlesStats>, String> {
+        self.neptune_falls
+            .as_ref()
+            .map(|falls| falls.stats(&self.device, &self.queue))
+            .transpose()
+    }
+
+    /// Persistent simulation/ribbon buffers, excluding screen-sized depth textures.
+    pub fn neptune_falls_allocated_simulation_bytes(&self) -> Option<usize> {
+        self.neptune_falls.as_ref().map(|falls| falls.allocated_simulation_bytes())
+    }
+
     // uw4-river
     /// selectView: `river ??= new RiverSurface(device, sharedBuf, ocean, sky,
     /// tex.foam, shadows, samplers, valley)`; `falls ??= new Falls(device,
@@ -979,7 +1085,7 @@ impl Frame {
             };
             self.river = Some(river_surface::RiverSurface::new(&self.device, &self.queue, &inp));
         }
-        if self.falls.is_none()
+        if self.falls.is_none() && self.neptune_falls.is_none()
             && let Some(river) = &self.river
         {
             let inp = falls::FallsInputs { shared_buf: &self.shared_buf, foam: &self.tex.foam, samplers: &self.samplers, sky_cube: &self.sky.cube, sun_depth: &self.shadows.sun_depth_view };
@@ -1017,7 +1123,18 @@ impl Frame {
 
     /// `renderFrame(dt)`: advance the frame state and encode + submit one frame,
     /// composited into `swap_view` (format [`Self::swap_format`]).
-    pub fn render_frame(&mut self, mut dt: f64, swap_view: &wgpu::TextureView) {
+    pub fn render_frame(&mut self, dt: f64, swap_view: &wgpu::TextureView) {
+        self.render_frame_with_timestamps(dt, swap_view, None);
+    }
+
+    /// Optionally record start and end timestamps in two consecutive slots
+    /// of a query set on a device enabled for timestamp queries.
+    pub fn render_frame_with_timestamps(
+        &mut self,
+        mut dt: f64,
+        swap_view: &wgpu::TextureView,
+        timestamps: Option<(&wgpu::QuerySet, u32)>,
+    ) {
         if self.touring && self.elapsed + dt >= views::RELEASE_TOUR[self.tour_index].1 {
             match views::next_tour_index(self.tour_index, self.repeat_tour) {
                 None => self.touring = false,
@@ -1062,7 +1179,12 @@ impl Frame {
         self.post.params.droplets = self.waterline.droplets as f32;
 
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("uw-frame") });
-        self.encode_pre_shadow(&mut enc, &cam);
+        self.encode_pre_shadow(&mut enc, &cam, timestamps);
+        let end_timestamp = timestamps.map(|(queries, first)| wgpu::RenderPassTimestampWrites {
+            query_set: queries,
+            beginning_of_pass_write_index: None,
+            end_of_pass_write_index: Some(first + 1),
+        });
         if let Some(w) = &mut self.whitecaps {
             w.encode_copy(&mut enc, &self.ocean); // uw4-beyond
         }
@@ -1070,11 +1192,11 @@ impl Frame {
         // uw4-beyond: composite into the supersampled target, then average down.
         match self.supersample.take() {
             Some(ss) => {
-                self.encode_scene_passes(&mut enc, &cam, ss.target_view());
-                ss.resolve(&mut enc, swap_view);
+                self.encode_scene_passes(&mut enc, &cam, ss.target_view(), None);
+                ss.resolve_with_timestamp(&mut enc, swap_view, end_timestamp);
                 self.supersample = Some(ss);
             }
-            None => self.encode_scene_passes(&mut enc, &cam, swap_view),
+            None => self.encode_scene_passes(&mut enc, &cam, swap_view, end_timestamp),
         }
         self.queue.submit([enc.finish()]);
         if let Some(w) = &mut self.whitecaps {
@@ -1121,8 +1243,20 @@ impl Frame {
     }
 
     /// 1. `uw_pre_shadow`: fused ocean FFT + mips, coastal memory.
-    fn encode_pre_shadow(&mut self, enc: &mut wgpu::CommandEncoder, cam: &CameraState) {
-        let mut cp = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("uw_pre_shadow"), timestamp_writes: None });
+    fn encode_pre_shadow(
+        &mut self,
+        enc: &mut wgpu::CommandEncoder,
+        cam: &CameraState,
+        timestamps: Option<(&wgpu::QuerySet, u32)>,
+    ) {
+        let mut cp = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("uw_pre_shadow"),
+            timestamp_writes: timestamps.map(|(queries, first)| wgpu::ComputePassTimestampWrites {
+                query_set: queries,
+                beginning_of_pass_write_index: Some(first),
+                end_of_pass_write_index: None,
+            }),
+        });
         self.ocean.encode(&mut cp, self.frame_dt as f32);
         if !self.view.inland {
             let cc = CoastalCamera { eye: cam.eye, view_proj_reversed_z: cam.view_proj_reversed_z };
@@ -1253,7 +1387,13 @@ impl Frame {
     }
 
     /// 3-6: Gelatin's opaque / depth resolve / transparent / post passes.
-    fn encode_scene_passes(&mut self, enc: &mut wgpu::CommandEncoder, cam: &CameraState, swap_view: &wgpu::TextureView) {
+    fn encode_scene_passes(
+        &mut self,
+        enc: &mut wgpu::CommandEncoder,
+        cam: &CameraState,
+        swap_view: &wgpu::TextureView,
+        end_timestamp: Option<wgpu::RenderPassTimestampWrites<'_>>,
+    ) {
         let t = self.targets.as_ref().expect("sync_target_sizes");
         let msaa = t.msaa;
         let size = wgpu::Extent3d { width: t.width, height: t.height, depth_or_array_layers: 1 };
@@ -1297,12 +1437,23 @@ impl Frame {
         } else {
             enc.copy_texture_to_texture(t.hdr.as_image_copy(), t.opaque_color.as_image_copy(), size);
         }
+        if !self.view.inland && let Some(ocean) = &mut self.neptune_ocean {
+            ocean.draw(&self.device, &self.queue, enc, t, cam, &self.sky, self.ocean.params, self.elapsed, self.frame_dt);
+        }
         // The transparent pass writes depth: 1x copy rt.od -> rt.td (MSAA), or rt.d itself (1x).
         let trans_depth = if msaa > 1 {
             enc.copy_texture_to_texture(t.resolved_depth.as_image_copy(), t.trans_depth.as_image_copy(), size);
             &t.trans_depth_view
         } else {
             &t.depth_view
+        };
+        let visible_falls = if self.view.inland {
+            let planes = extract_frustum_planes_rz(&cam.view_proj_reversed_z);
+            Some((planes, crate::engine::frustum::aabb_in_frustum(
+                &planes, -12.0, -1.0, -14.0, 12.0, 24.0, 14.0,
+            )))
+        } else {
+            None
         };
         {
             let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1311,22 +1462,23 @@ impl Frame {
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: trans_depth, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Discard }), stencil_ops: None }),
                 ..Default::default()
             });
-            if self.view.inland {
+            if let Some((planes, falls_in_frame)) = &visible_falls {
                 // uw4-river: river.draw(pass, opaqueColor, resolvedDepth, reflection, _mainPlanes);
                 // if (aabbInFrustum(_mainPlanes, -12, -1, -14, 12, 24, 14)) falls.draw(pass);
-                let planes = extract_frustum_planes_rz(&cam.view_proj_reversed_z);
                 if let Some(river) = &mut self.river {
-                    river.draw(&mut p, &t.opaque_color_view, &t.resolved_depth_view, self.reflection.color_view(), Some(&planes));
+                    river.draw(&mut p, &t.opaque_color_view, &t.resolved_depth_view, self.reflection.color_view(), Some(planes));
                     if let (Some(falls), Some(g)) = (&self.falls, river.frame_group())
-                        && crate::engine::frustum::aabb_in_frustum(&planes, -12.0, -1.0, -14.0, 12.0, 24.0, 14.0)
+                        && *falls_in_frame
                     {
                         falls.draw(&mut p, g);
                     }
                 }
             } else {
-                // underFlags.w gates sampling. Keep the previous binding through dive and frustum transitions.
-                self.surface.refl_depth = self.reflection.depth_view.clone(); // uw4-live: reflection.depthView
-                self.surface.draw(&mut p, self.ocean.parity(), &t.opaque_color_view, &t.resolved_depth_view, self.reflection.color_view(), Some(cam.forward), cam.fov_y, cam.aspect);
+                if self.neptune_ocean.is_none() {
+                    // underFlags.w gates sampling. Keep the previous binding through dive and frustum transitions.
+                    self.surface.refl_depth = self.reflection.depth_view.clone(); // uw4-live: reflection.depthView
+                    self.surface.draw(&mut p, self.ocean.parity(), &t.opaque_color_view, &t.resolved_depth_view, self.reflection.color_view(), Some(cam.forward), cam.fov_y, cam.aspect);
+                }
                 let eye = cam.eye.map(|v| v as f32);
                 self.spray.draw(&mut p, &t.resolved_depth_view, self.ocean.parity(), Some(eye), Some(&cam.view_proj_reversed_z), self.frame_has_impacts, self.wake.spraying);
                 self.snow.draw(&mut p);
@@ -1346,12 +1498,33 @@ impl Frame {
                 }
             }
         }
+        if let (Some((_, falls_in_frame)), Some(falls)) = (visible_falls, &mut self.neptune_falls) {
+            falls.encode_step(&self.queue, enc, self.frame_dt as f32);
+            if falls_in_frame {
+                falls.encode_draw(
+                    &self.device,
+                    &self.queue,
+                    enc,
+                    crate::water::neptune_falls::FallsFrame {
+                        camera: cam,
+                        sun_direction: self.sky.sun_dir,
+                        elapsed_s: self.elapsed as f32,
+                        width: t.width,
+                        height: t.height,
+                        opaque_color: &t.opaque_color_view,
+                        reverse_depth: &t.resolved_depth_view,
+                        hdr: &t.hdr_view,
+                    },
+                );
+            }
+        }
         // uw_post_compute: underwater lens + shafts, metering, auto exposure, bloom.
         self.post.encode_compute(enc, &t.hdr_view, &t.resolved_depth_view, self.frame_dt as f32, self.frame_near_surface, self.frame_full_submerged, &mut self.underwater, self.ocean.current_disp_view());
         // uw_post_comp: composite directly to the swap chain.
         let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("uw_post_comp"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: swap_view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })],
+            timestamp_writes: end_timestamp,
             ..Default::default()
         });
         self.post.draw_composite(&mut p);
@@ -1380,12 +1553,9 @@ pub fn read_rgba8(device: &wgpu::Device, queue: &wgpu::Queue, tex: &wgpu::Textur
     out
 }
 
-/// Offscreen capture: select `view`, run `frames` fixed 1/60 s frames (the
-/// first one with dt = 0 like the boot `renderFrame(0)`), return RGBA8 pixels
-/// of the last composite.
-pub fn capture_view(frame: &mut Frame, view: &str, frames: u32) -> Option<Vec<u8>> {
+pub(super) fn capture_target(frame: &Frame) -> wgpu::Texture {
     let (w, h) = frame.output_size();
-    let tex = frame.device.create_texture(&wgpu::TextureDescriptor {
+    frame.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("uw-capture-target"),
         size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         mip_level_count: 1,
@@ -1394,7 +1564,20 @@ pub fn capture_view(frame: &mut Frame, view: &str, frames: u32) -> Option<Vec<u8
         format: frame.swap_format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
-    });
+    })
+}
+
+pub(super) fn capture_pixels(frame: &Frame, tex: &wgpu::Texture) -> Vec<u8> {
+    let mut pixels = read_rgba8(&frame.device, &frame.queue, tex);
+    if frame.swap_format == wgpu::TextureFormat::Bgra8Unorm {
+        pixels.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+    }
+    pixels
+}
+
+/// Offscreen capture of the last fixed-step frame.
+pub fn capture_view(frame: &mut Frame, view: &str, frames: u32) -> Option<Vec<u8>> {
+    let tex = capture_target(frame);
     let v = tex.create_view(&Default::default());
     if !frame.select_view(view, false) {
         return None;
@@ -1403,11 +1586,7 @@ pub fn capture_view(frame: &mut Frame, view: &str, frames: u32) -> Option<Vec<u8
     for _ in 1..frames.max(1) {
         frame.render_frame(1.0 / 60.0, &v);
     }
-    let mut px = read_rgba8(&frame.device, &frame.queue, &tex);
-    if frame.swap_format == wgpu::TextureFormat::Bgra8Unorm {
-        px.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
-    }
-    Some(px)
+    Some(capture_pixels(frame, &tex))
 }
 
 #[cfg(test)]

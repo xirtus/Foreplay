@@ -16,3 +16,4 @@ pub mod spray;
 pub mod river_field;
 pub mod river_surface;
 pub mod falls;
+pub(crate) mod neptune_falls;

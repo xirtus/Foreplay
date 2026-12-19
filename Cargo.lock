@@ -2092,10 +2092,14 @@ dependencies = [
 name = "foreplay-ultrawater"
 version = "1.1.0"
 dependencies = [
+ "bevy_math",
  "bytemuck",
  "image",
  "libm",
+ "neptune",
  "pollster",
+ "serde",
+ "serde_json",
  "wgpu",
  "winit",
 ]
@@ -3181,7 +3185,7 @@ dependencies = [
 [[package]]
 name = "neptune"
 version = "0.4.0"
-source = "git+https://github.com/xirtus/neptune?tag=v0.4.2#29948133dac9503cd8aa2915ab8be06ec7139b06"
+source = "git+https://github.com/xirtus/neptune?rev=33c80a93#33c80a9366cd88e33b62c62a3fd1ad6d1bc89f75"
 dependencies = [
  "bevy_math",
  "bytemuck",

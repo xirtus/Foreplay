@@ -31,6 +31,14 @@ Gelatin provides the rendering engine and lil-gui provides the settings panel. T
 - Copyright (c) 2020 Epic Games, Inc.
 - MIT License
 
+## Neptune
+
+The opt-in Neptune comparisons link to the standalone
+[Neptune crate](https://github.com/xirtus/neptune) under
+[MPL-2.0](https://github.com/xirtus/neptune/blob/33c80a9366cd88e33b62c62a3fd1ad6d1bc89f75/LICENSE).
+The benchmark uses Neptune's public Rust APIs for the ocean, ray queries
+and waterfall effects.
+
 ## MIT License
 
 Permission is hereby granted, free of charge, to any person obtaining a copy

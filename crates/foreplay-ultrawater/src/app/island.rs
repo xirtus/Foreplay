@@ -105,6 +105,16 @@ impl OpaqueScene for IslandScene {
         Some(self.terrain.caustic_strength as f32)
     }
 
+    fn neptune_ray_meshes(&self) -> Vec<crate::app::neptune_ocean::RayMesh<'_>> {
+        use crate::app::neptune_ocean::RayMesh;
+        let (positions, indices) = self.terrain.height.ray_geometry();
+        let pier = crate::scene::terrain::pier::build_pier(&|x, z| self.terrain.height.height_at(x, z), false);
+        vec![
+            RayMesh { positions: positions.into(), indices: indices.into(), albedo: [0.25, 0.22, 0.15, 1.0] },
+            RayMesh { positions: pier.positions.into(), indices: pier.indices.into(), albedo: [0.28, 0.19, 0.10, 1.0] },
+        ]
+    }
+
     fn shore_rocks(&self) -> Vec<Footprint> {
         self.terrain.shore_rocks.iter().map(|r| Footprint { x: r.x, z: r.z, r: r.r }).collect()
     }
