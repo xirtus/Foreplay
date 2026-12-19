@@ -26,6 +26,11 @@ pub mod modifiers;
 pub mod narrative_orchestrator;
 pub mod social_economy;
 pub mod vitals;
+pub use oxide_mst as mst;
+pub use oxide_mst::{
+    GlobalSaveManager, MstClient, MstRegistry, MstServer, MstWorld, MstWorldConfig,
+    MstWorldSaveEnvelope,
+};
 
 use std::fmt;
 

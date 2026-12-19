@@ -559,23 +559,71 @@ impl Vehicle {
             let hub_y = m.y + dir.y * d_prev;
             // sample the ground under a curved footprint; each sample needs the
             // hub at `g + r*sqrt(1-u^2)`; the highest demand carries the wheel
-            let mut samples = [(Vec3::ZERO, 0.0f32, 0.0f32); 15];
+            // (+ one refined corner per row and step: up to 5x3 + 3x4)
+            let mut samples = [(Vec3::ZERO, 0.0f32, 0.0f32); 27];
             let mut ns = 0;
             let mut best = f32::MAX;
-            for a in 0..nu {
-                let u = if nu == 1 { 0.0 } else { -0.8 + 1.6 * a as f32 / (nu - 1) as f32 };
-                for b in 0..nv {
-                    let sx = if nv == 1 { 0.0 } else { (b as f32 / (nv - 1) as f32 - 0.5) * spec.wheel_width_m * 0.8 };
-                    let q = centre + wfh * (u * r) + wsh * sx;
-                    let g = world.ground_below(Vec3::new(q.x, m.y + 0.05, q.z)) - w.sink;
-                    // ground above the hub is a wall for the tyre, not a floor
-                    if g > hub_y {
-                        continue;
+            let ground_at = |u: f32, sx: f32| {
+                let q = centre + wfh * (u * r) + wsh * sx;
+                (q, world.ground_below(Vec3::new(q.x, m.y + 0.05, q.z)) - w.sink)
+            };
+            let push = |q: Vec3, g: f32, u: f32, samples: &mut [(Vec3, f32, f32); 27], ns: &mut usize, best: &mut f32| {
+                // ground above the hub is a wall for the tyre, not a floor
+                if g > hub_y || *ns >= samples.len() {
+                    return;
+                }
+                let d = (m.y - g) / -dir.y - r * (1.0 - u * u).max(0.0).sqrt();
+                samples[*ns] = (Vec3::new(q.x, g, q.z), d, u);
+                *ns += 1;
+                *best = best.min(d);
+            };
+            for b in 0..nv {
+                let sx = if nv == 1 { 0.0 } else { (b as f32 / (nv - 1) as f32 - 0.5) * spec.wheel_width_m * 0.8 };
+                // the row is probed out to the whole tyre circle (u = +-1) so
+                // a kerb or rock step is found before it reaches the patch
+                let mut prev: Option<(f32, f32)> = None;
+                for a in 0..nu + 2 {
+                    // probes at the circle's ends (u = +-1) only look for edges
+                    let probe = a == 0 || a == nu + 1;
+                    let u = if probe {
+                        if a == 0 { -1.0 } else { 1.0 }
+                    } else if nu == 1 {
+                        0.0
+                    } else {
+                        -0.8 + 1.6 * (a - 1) as f32 / (nu - 1) as f32
+                    };
+                    let (q, g) = ground_at(u, sx);
+                    if !probe {
+                        push(q, g, u, &mut samples, &mut ns, &mut best);
                     }
-                    let d = (m.y - g) / -dir.y - r * (1.0 - u * u).sqrt();
-                    samples[ns] = (Vec3::new(q.x, g, q.z), d, u);
-                    ns += 1;
-                    best = best.min(d);
+                    // a step between two samples: bisect to the edge so the
+                    // tyre meets the corner continuously (r*sqrt(1-u^2) above
+                    // it) instead of jumping onto it when a sample crosses it
+                    if let Some((u0, g0)) = prev {
+                        if (g - g0).abs() > 0.015 {
+                            let (mut lo, mut hi, mut g_hi) = if g > g0 { (u0, u, g) } else { (u, u0, g0) };
+                            let mut g_lo = g.min(g0);
+                            let mut q_hi = ground_at(hi, sx).0;
+                            for _ in 0..6 {
+                                let um = 0.5 * (lo + hi);
+                                let (qm, gm) = ground_at(um, sx);
+                                if (gm - g_hi).abs() < (gm - g.min(g0)).abs() {
+                                    hi = um;
+                                    g_hi = gm;
+                                    q_hi = qm;
+                                } else {
+                                    lo = um;
+                                    g_lo = gm;
+                                }
+                            }
+                            // a real edge stays a jump at 1/64 the spacing; a
+                            // slope or a ramp shrinks to nothing (samples cover it)
+                            if g_hi - g_lo > 0.01 {
+                                push(q_hi, g_hi, hi, &mut samples, &mut ns, &mut best);
+                            }
+                        }
+                    }
+                    prev = Some((u, g));
                 }
             }
             if best > d_max || ns == 0 {
@@ -664,11 +712,19 @@ impl Vehicle {
             }
             let x = comp[i];
             let xdot = (x - self.wheels[i].compression) / dt;
-            let mut f = k * x + c * self.crawl.damping(xdot) * xdot.clamp(-6.0, 6.0);
-            // crushed corners lose travel: the bump stop comes early
+            // digressive damper: past the knee the shim stack blows off, so
+            // a kerb or rock step hit at speed does not slam the body
+            let knee = 0.3;
+            let v_d = if xdot.abs() <= knee { xdot } else { xdot.signum() * (knee + 0.3 * (xdot.abs() - knee)) };
+            let mut f = k * x + c * self.crawl.damping(xdot) * v_d.clamp(-2.0, 2.0);
+            // crushed corners lose travel: the bump stop comes early. A
+            // progressive rubber stop (quadratic over its first 4 cm) rather
+            // than a steel wall, with its own light damping
             let bump = x - spec.suspension_travel_m * pen.travel_scale[i] - sag;
             if bump > 0.0 {
-                f += k * 12.0 * bump + c * 2.0 * xdot.max(0.0);
+                let ramp = 0.04;
+                let e = if bump < ramp { bump * bump / (2.0 * ramp) } else { bump - ramp * 0.5 };
+                f += k * 12.0 * e + c * smoothstep(0.0, ramp, bump) * v_d.max(0.0);
             }
             let pair = i ^ 1;
             if ray_hit[pair] {

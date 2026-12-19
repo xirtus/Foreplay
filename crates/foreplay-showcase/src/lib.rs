@@ -24,5 +24,8 @@ pub mod groundtex;
 pub mod grassfield;
 pub mod walltex;
 pub mod townlife;
+pub mod rooftile;
+pub mod greek;
 pub mod scene;
 pub mod views;
+pub mod water_rt;

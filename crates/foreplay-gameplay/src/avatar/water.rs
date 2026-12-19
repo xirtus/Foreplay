@@ -61,9 +61,9 @@ impl Avatar {
 
         let sprint = inp.sprint && self.stamina > 0.05 && inp.mv.length_squared() > 0.04;
         if sprint {
-            self.stamina = (self.stamina - 0.12 * dt).max(0.0);
+            self.stamina_over_time(-0.12, dt);
         } else {
-            self.stamina = (self.stamina + 0.2 * dt).min(1.0);
+            self.stamina_over_time(0.2, dt);
         }
 
         if self.mode == AvatarMode::Swim {

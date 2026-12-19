@@ -35,6 +35,20 @@ pub enum RenderHardwareError {
     Execution(String),
 }
 
+impl From<neptune::NeptuneError> for RenderHardwareError {
+    fn from(err: neptune::NeptuneError) -> Self {
+        match err {
+            neptune::NeptuneError::DeviceLost(msg) => Self::DeviceLost(msg),
+            neptune::NeptuneError::BufferMap(e) => Self::BufferMap(e),
+            neptune::NeptuneError::Poll(e) => Self::Poll(e),
+            neptune::NeptuneError::TextureCreation(msg) => Self::TextureCreation(msg),
+            neptune::NeptuneError::ShaderCompilation(msg) => Self::ShaderCompilation(msg),
+            neptune::NeptuneError::InvalidDimensions(w, h) => Self::InvalidDimensions(w, h),
+            neptune::NeptuneError::Execution(msg) => Self::Execution(msg),
+        }
+    }
+}
+
 /// Standard 3D hardware vertex layout with positions, normals, uvs, vertex color,
 /// and 4-joint skeletal skinning indices and blend weights.
 #[repr(C)]
@@ -681,19 +695,30 @@ impl WgpuRenderDevice {
         };
 
         let adapter_info = adapter.get_info();
+        let adapter_features = adapter.features();
+        let adapter_limits = adapter.limits();
+        let optional_features = wgpu::Features::SUBGROUP
+            | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
 
         let device_res = pollster::block_on(adapter.request_device(
             &wgpu::DeviceDescriptor {
                 label: Some("foreplay_render_device"),
-                required_features: wgpu::Features::empty(),
+                required_features: adapter_features & optional_features,
                 required_limits: wgpu::Limits {
                     // The opt-in Coastal Temple path can use a single 32 KiB
                     // compute pass on capable adapters. Preserve 16 KiB devices.
-                    max_compute_workgroup_storage_size: adapter.limits()
-                        .max_compute_workgroup_storage_size.min(32768),
+                    max_compute_workgroup_storage_size: adapter_limits
+                        .max_compute_workgroup_storage_size
+                        .min(32768),
+                    max_storage_textures_per_shader_stage: adapter_limits
+                        .max_storage_textures_per_shader_stage
+                        .min(8),
+                    max_storage_buffers_per_shader_stage: adapter_limits
+                        .max_storage_buffers_per_shader_stage
+                        .min(12),
                     ..Default::default()
                 },
-                memory_hints: wgpu::MemoryHints::default(),
+                memory_hints: wgpu::MemoryHints::Performance,
                 trace: wgpu::Trace::default(),
                 experimental_features: wgpu::ExperimentalFeatures::default(),
             },

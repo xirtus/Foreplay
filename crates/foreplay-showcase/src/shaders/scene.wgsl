@@ -904,7 +904,9 @@ fn wall_heights(p: vec3f, aux: f32, ca: f32) -> vec3f {
     if (aux > 500.0) {
         let yg = aux - 1000.0;
         let ye = select(p.y + 4.0, ca, ca > yg + 0.5);
-        return vec3f(p.y - yg, ye - p.y, hash12(vec2f(floor(yg * 7.31), floor(ye * 5.17))));
+        // the seed depends on the ground level only, so overlay strips (sill
+        // drip streaks, which carry their own "eave") match the wall behind
+        return vec3f(p.y - yg, ye - p.y, hash12(vec2f(floor(yg * 7.31), floor(fract(yg * 13.7) * 97.0))));
     }
     return vec3f(3.0, 3.0, hash12(floor(p.xz * 0.11)));
 }
@@ -937,9 +939,31 @@ fn wall_weather(c_in: vec3f, p: vec3f, u: f32, hgt: f32, below: f32, seed: f32, 
     return vec4f(c, damp + foot * 0.5);
 }
 
+// Plaster loss field (threshold ~0.86 after the height bias): a domain-warped
+// large-patch layer whose stretch varies along the wall, plus small chips that
+// only appear near big patches (lost plaster spalls around its edges), and a
+// rare mid-size layer, so patches range from a palm to a whole wall corner.
+fn plaster_loss(uv: vec2f, seed: f32) -> f32 {
+    // mild domain warp: ragged, blobby patch outlines (a strong warp drew long fangs)
+    let w = vec2f(fbm2(uv * 0.7 + seed * 3.0, 2), fbm2(uv * 0.7 + seed * 5.0 + 7.1, 2)) - 0.5;
+    let st = mix(vec2f(0.55, 0.7), vec2f(0.75, 0.55), vnoise(uv * 0.09 + seed * 9.0));
+    let big = fbm2((uv + w * 0.65) * st + seed * 23.0, 4);
+    let mid = fbm2(uv * vec2f(1.4, 1.9) + seed * 31.0, 3);
+    let chips = fbm2(uv * vec2f(3.6, 4.4) + seed * 47.0, 2);
+    let near_big = smoothstep(0.62, 0.84, big);
+    var lm = big;
+    lm = max(lm, mid * 0.92 + (vnoise(uv * 0.21 + seed * 2.0) - 0.62) * 0.4);
+    lm = max(lm, chips * 0.97 * near_big + 0.07 * near_big - 0.05);
+    return lm + (vnoise(uv * 7.0) - 0.5) * 0.06 + (vnoise(uv * 23.0) - 0.5) * 0.025;
+}
+
 // Weathered lime plaster with patches fallen off (rubble or brick behind).
-fn plaster_wall(p: vec3f, n: vec3f, uv: vec2f, base: vec3f, aux: f32, ca: f32, ao: f32, dist: f32, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2f) -> Surface {
+fn plaster_wall(p: vec3f, n: vec3f, uv: vec2f, base: vec3f, aux_in: f32, ca: f32, ao: f32, dist: f32, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2f) -> Surface {
     var s: Surface;
+    // aux > 2500: a drip strip under a window sill (town.rs `sill_streak`):
+    // same wall, its interpolated "eave" (colour alpha) is the sill
+    let sill = aux_in > 2500.0;
+    let aux = select(aux_in, aux_in - 2000.0, sill);
     let hw = wall_heights(p, aux, ca);
     let hgt = hw.x;
     let below = hw.y;
@@ -950,11 +974,16 @@ fn plaster_wall(p: vec3f, n: vec3f, uv: vec2f, base: vec3f, aux: f32, ca: f32, a
     // paint: tint x plaster texture, with repaint blotches
     let blot = fbm2(uv * vec2f(0.35, 0.5) + seed * 11.0, 3);
     var c = base * (pl[0].rgb / 0.80) * (0.92 + 0.16 * blot);
-    // loss of plaster: more at the foot, under the eaves and on old houses
-    let decay = 0.06 + 0.16 * seed;
-    let bias = (1.0 - smoothstep(0.15, 1.7, hgt)) * 0.20 + (1.0 - smoothstep(0.0, 0.9, below)) * 0.07 + decay;
-    let lm = fbm2(uv * vec2f(0.62, 0.9) + seed * 23.0, 4) + (vnoise(uv * 7.0) - 0.5) * 0.07 + (vnoise(uv * 23.0) - 0.5) * 0.025;
-    let m = lm + bias - 0.86;
+    // loss of plaster: more at the foot, under the eaves and on old houses,
+    // clustered (a few badly decayed walls / corners, most walls nearly
+    // intact), patches of very different size with chips around them
+    let decay = 0.03 + 0.16 * seed;
+    let cl = fbm2(uv * 0.11 + vec2f(seed * 41.0, seed * 17.0), 3);
+    let bias = (1.0 - smoothstep(0.15, 1.7, hgt)) * 0.20 + (1.0 - smoothstep(0.0, 0.9, below)) * 0.07 + decay + (cl - 0.5) * 0.42;
+    let lm = plaster_loss(uv, seed);
+    // limewashed (near-white) walls are renewed every year: only rare, small losses
+    let lime = smoothstep(0.86, 0.93, min(base.r, min(base.g, base.b)));
+    let m = lm + bias - 0.86 - lime * 0.24;
     var nn = frame_n(fr, pl[1], 0.9 * near);
     var a = ao * mix(1.0, pl[1].w, 0.7);
     var rough = pl[1].z;
@@ -965,8 +994,8 @@ fn plaster_wall(p: vec3f, n: vec3f, uv: vec2f, base: vec3f, aux: f32, ca: f32, a
         let loss = smoothstep(0.0, 0.012, m);
         // finite-difference slope of the loss field for the broken plaster edge
         let e = 0.03;
-        let mx = fbm2((uv + vec2f(e, 0.0)) * vec2f(0.62, 0.9) + seed * 23.0, 4) - lm;
-        let my = fbm2((uv + vec2f(0.0, e)) * vec2f(0.62, 0.9) + seed * 23.0, 4) - lm;
+        let mx = plaster_loss(uv + vec2f(e, 0.0), seed) - lm;
+        let my = plaster_loss(uv + vec2f(0.0, e), seed) - lm;
         let rim = (1.0 - smoothstep(0.0, 0.03, abs(m - 0.006)));
         let grad = (fr[0] * mx + fr[1] * my) / e;
         let mc = ms[0].rgb * mix(vec3f(1.0), base / max(luminance(base), 0.05) * 0.85, 0.25);
@@ -979,7 +1008,19 @@ fn plaster_wall(p: vec3f, n: vec3f, uv: vec2f, base: vec3f, aux: f32, ca: f32, a
         rough = mix(rough, ms[1].z, loss);
     }
     let w = wall_weather(c, p, uv.x, hgt, below, seed, 1.0);
-    s.albedo = w.rgb;
+    var alb = w.rgb;
+    if (sill) {
+        // rain off the sill: a damp tongue right under it and grimy runs below,
+        // fading with the distance from the sill (the strip's edges carry the
+        // real eave, so the streak narrows and ends seamlessly)
+        let runs = smoothstep(0.3, 0.7, vnoise(vec2f(uv.x * 7.0 + seed * 19.0, p.y * 0.35))) * 0.7 + 0.3 * vnoise(vec2f(uv.x * 23.0, p.y * 1.3));
+        let reach = 0.5 + 1.6 * vnoise(vec2f(uv.x * 3.0 + seed * 7.0, 2.0));
+        let k = (1.0 - smoothstep(0.0, reach, below)) * runs;
+        let tongue = 1.0 - smoothstep(0.0, 0.28 + 0.15 * runs, below);
+        alb *= mix(vec3f(1.0), vec3f(0.60, 0.59, 0.55), clamp(k * 0.75 + tongue * 0.35, 0.0, 0.8));
+        alb = mix(alb, alb * vec3f(0.92, 0.97, 0.88), smoothstep(0.6, 0.9, runs) * k * 0.4);
+    }
+    s.albedo = alb;
     s.n = nn;
     s.rough = clamp(rough - w.a * 0.15, 0.3, 1.0);
     s.metal = 0.0;
@@ -1028,9 +1069,15 @@ fn dressed_stone(p: vec3f, n: vec3f, uv: vec2f, base: vec3f, aux: f32, ca: f32, 
 
 @fragment
 fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
+    return object_shade(i, ff, dpdx(i.world), dpdy(i.world), dpdx(i.uv), dpdy(i.uv));
+}
+
+// The objects' material switch with explicit screen-space derivatives of the
+// world position and uv: the forward pass hands in dpdx/dpdy, the
+// visibility-buffer resolve (visbuf.wgsl) analytic ones from the triangle's
+// barycentrics, so both shade every static material identically.
+fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2f) -> vec4f {
     let p = i.world;
-    let gx = dpdx(p);
-    let gy = dpdy(p);
     let v = normalize(g.cam_pos.xyz - p);
     var n = normalize(i.normal);
     if (!ff && i.mat != 9u && i.mat != 24u) { n = -n; }
@@ -1046,8 +1093,6 @@ fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     s.transl = 0.0;
     s.emissive = vec3f(0.0);
     s.spec = 1.0;
-    let duvx = dpdx(uv);
-    let duvy = dpdy(uv);
     let micro = vnoise(uv * 6.0);
     var out_a = 1.0;
     switch i.mat {
@@ -1276,8 +1321,8 @@ fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
         case 10u: { // bark: CC0 bark_willow scan (groundtex layer 2) over the procedural styles
             var c = base;
             let buv = vec2f(uv.x * 2.0, uv.y / 1.3);
-            let bdu = dpdx(buv);
-            let bdv = dpdy(buv);
+            let bdu = duvx * vec2f(2.0, 1.0 / 1.3);
+            let bdv = duvy * vec2f(2.0, 1.0 / 1.3);
             let ba = textureSampleGrad(t_ground_alb, s_repeat, buv, 2, bdu, bdv).rgb;
             let bd = textureSampleGrad(t_ground_dat, s_repeat, buv, 2, bdu, bdv);
             let bmean = textureSampleLevel(t_ground_alb, s_repeat, vec2f(0.5), 2, 12.0).rgb;
@@ -1336,7 +1381,7 @@ fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
             s.albedo = mix(s.albedo, vec3f(0.05, 0.08, 0.04), smoothstep(0.15, -0.4, p.y) * 0.8);
         }
         case 16u: { // paving: the terrain's limestone flags, world-aligned
-            let pv = paving(p, dpdx(p), dpdy(p), length(g.cam_pos.xyz - p));
+            let pv = paving(p, gx, gy, length(g.cam_pos.xyz - p));
             s.albedo = pv.alb * base / vec3f(0.72, 0.70, 0.66);
             s.n = normalize(n + pv.dn * max(n.y, 0.0));
             s.rough = pv.rough;
@@ -1400,6 +1445,52 @@ fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
             s.albedo = mix(base, vec3f(0.22, 0.09, 0.04), r * 0.8);
             s.metal = 0.35 * (1.0 - r);
             s.rough = 0.55 + 0.35 * r;
+        }
+        case 28u: { // modelled clay barrel tile (rooftile.rs), fades into the roof plane
+            let fade = smoothstep(32.0, 42.0, dist);
+            if (ign(i.pos.xy) < fade) { discard; }
+            var c = base * (0.86 + 0.28 * fbm2(uv * vec2f(5.0, 2.0) + p.xz * 1.7, 3)) * (0.94 + 0.1 * vnoise(uv * 30.0 + p.xz * 9.0));
+            let age = fbm2(p.xz * 0.15 + 3.0, 3);
+            c = mix(c, vec3f(luminance(c)) * vec3f(1.12, 0.96, 0.84), 0.18 + 0.3 * age);
+            let up = clamp(n.y, 0.0, 1.0);
+            // pale crust lichen on the sunny crowns, grey-green rosettes
+            let lich = smoothstep(0.58, 0.82, fbm2(p.xz * 3.1 + vec2f(p.y * 1.7, 0.0), 4)) * smoothstep(0.4, 0.9, up);
+            c = mix(c, vec3f(0.66, 0.64, 0.52), lich * (0.25 + 0.4 * age));
+            // moss cushions in the channels and laps; per-tile weight in aux, clustered
+            let clump = smoothstep(0.42, 0.72, fbm2(p.xz * 0.9 + 11.0, 3));
+            let lap = 1.0 - smoothstep(0.0, 0.22, uv.y);
+            let moss = clamp(i.aux * clump * (0.5 + 0.7 * lap) * smoothstep(0.55, 0.8, fbm2(p.xz * 6.0 + p.y, 3) + 0.25), 0.0, 1.0);
+            c = mix(c, vec3f(0.11, 0.14, 0.05) * (0.8 + 0.4 * vnoise(p.xz * 30.0)), moss * 0.85);
+            // soot / dust in the laps
+            c *= 1.0 - 0.25 * lap * (1.0 - up * 0.5);
+            s.albedo = c;
+            let fr = uv_frame(n, gx, gy, duvx, duvy);
+            let bump = vec2f(fbm2(uv * 18.0 + p.xz * 3.0, 2), fbm2(uv * 18.0 + p.xz * 3.0 + 5.0, 2)) - 0.5;
+            s.n = normalize(n + (fr[0] * bump.x + fr[1] * bump.y) * (0.25 + moss * 0.6));
+            s.rough = mix(0.82, 0.97, moss);
+            s.spec = 0.6;
+        }
+        case 29u: { // flagstones with whitewashed joints (island lanes, steps)
+            // irregular rectangular flags in staggered courses, joints painted with lime
+            let row_w = 0.55 + 0.25 * hash12(vec2f(floor(uv.y / 0.6), 3.0));
+            let cell = bricks(uv + vec2f(0.0, 0.0), vec2f(row_w, 0.6), 0.37 + 0.2 * hash12(vec2f(floor(uv.y / 0.6), 7.0)));
+            let id = cell.xy;
+            let h = hash12(id);
+            let wob = (vnoise(uv * 9.0) - 0.5) * 0.05;
+            let ex = min(cell.z, 1.0 - cell.z) * row_w + wob;
+            let ey = min(cell.w, 1.0 - cell.w) * 0.6 + wob;
+            let e = min(ex, ey);
+            let joint = 1.0 - smoothstep(0.012, 0.03, e);
+            var stone = base * mix(vec3f(0.62, 0.6, 0.56), vec3f(0.78, 0.74, 0.66), h) * (0.85 + 0.3 * fbm2(uv * 3.0 + id, 3));
+            stone *= 1.0 - 0.25 * smoothstep(0.55, 0.8, fbm2(uv * 0.7 + id * 0.3, 3)); // footworn grime
+            let wash = clamp(i.aux, 0.0, 1.0) * (0.75 + 0.25 * smoothstep(0.3, 0.6, fbm2(uv * 4.0, 3)));
+            let lime = vec3f(0.92, 0.91, 0.87) * (0.9 + 0.1 * vnoise(uv * 40.0));
+            s.albedo = mix(stone, mix(stone * 0.5, lime, wash), joint);
+            let fr = uv_frame(n, gx, gy, duvx, duvy);
+            let bevel = smoothstep(0.0, 0.05, e);
+            s.n = normalize(n + (fr[0] * (vnoise(uv * 5.0 + id) - 0.5) + fr[1] * (vnoise(uv * 5.0 + id + 3.0) - 0.5)) * 0.12 * bevel);
+            s.ao = i.ao * mix(0.7, 1.0, bevel);
+            s.rough = mix(0.72, 0.9, joint);
         }
         case 21u: { // concrete
             let c = fbm2(uv * 2.0, 4);

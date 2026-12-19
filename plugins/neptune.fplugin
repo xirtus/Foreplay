@@ -4,19 +4,26 @@
   "category": "water",
   "summary": "Standalone wgpu water engine: infinite CDLOD hex ocean, shallow water, multiphase waterfalls, ballistic particles and mist optics, APIC/FLIP with SSFR, water acoustics, NeptuneWorld presets.",
   "status": "external",
-  "crate": "",
-  "paths": [],
-  "entry": [
-    "NeptuneWorld"
+  "crate": "foreplay-gameplay",
+  "paths": [
+    "crates/foreplay-gameplay/src/neptune_water.rs"
   ],
-  "used_by": [],
+  "entry": [
+    "NeptuneWater",
+    "UnifiedFluidWorld",
+    "OceanCascade6"
+  ],
+  "used_by": [
+    "crates/foreplay-gameplay/src/neptune_water.rs"
+  ],
   "controls": {},
   "depends": [],
   "tags": [
+    "sandbox",
     "water"
   ],
   "license": "MPL-2.0",
   "docs": [],
   "repo": "https://github.com/xirtus/neptune",
-  "notes": "Mac: ~/Projects/deluxeSoftware/neptune. Plan: neptune-water moves onto this crate once it matches the in-engine look."
+  "notes": "Standalone repo xirtus/neptune, pinned in the workspace Cargo.toml (tag v0.4.1; bump together, issue #6). Any level gets Neptune water for every rig (swim, dive, wade, surf, boats, fording) by wrapping its WorldQuery: NeptuneWater::new(&level, &UnifiedFluidWorld::new(OceanCascade6::calm_coastal(0.0))). Water the level already has wins. Fernbank Island keeps its in-engine ocean (neptune-water) because the renderer draws that one."
 }

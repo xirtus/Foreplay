@@ -154,6 +154,14 @@ pub struct Combat {
     since_shot: f32,
     /// Textured weapon draws of the last [`Combat::draws`] (imported models).
     textured: Vec<TexturedDraw>,
+    /// Aim sway (breathing + body motion) applied to the camera, radians
+    /// (x yaw right, y pitch up); the camera gets its per-tick change.
+    pub aim_sway: Vec2,
+    breath_phase: f32,
+    /// Seconds the breath has been held (marksman: sprint key while aiming).
+    breath_held: f32,
+    /// Kill confirmation on the HUD: seconds left, kills in the streak.
+    kill_confirm: (f32, u32),
 }
 
 impl std::fmt::Debug for Combat {
@@ -249,6 +257,10 @@ impl Combat {
             fire_anim: 0.0,
             since_shot: 10.0,
             textured: Vec::new(),
+            aim_sway: Vec2::ZERO,
+            breath_phase: 0.0,
+            breath_held: 0.0,
+            kill_confirm: (0.0, 0),
         }
     }
 
@@ -482,6 +494,27 @@ impl Combat {
             let local_vel = Vec3::new(player.velocity.dot(cam_right), player.velocity.y, player.velocity.dot(cam_flat));
             let gt = self.guns[gi].tick(input.fire, input.aim && can_fight, input.reload, stance, local_vel, input.look, player.grounded, sprint, crouch, can_fire);
             ev.look_kick += gt.look_kick;
+            // aim sway: breathing and body motion move the sights (and so
+            // the shot) while aiming; crouching steadies, exertion shakes
+            let ads = self.guns[gi].ctl.ads_alpha;
+            let exert = 1.0 - (self.stamina.current / self.stamina.max).clamp(0.0, 1.0) as f32;
+            let hold = input.sprint && ads > 0.8 && player.speed < 0.6;
+            self.breath_held = if hold { self.breath_held + DT } else { (self.breath_held - DT * 2.0).max(0.0) };
+            let held = if !hold {
+                1.0
+            } else if self.breath_held < 4.0 {
+                0.15
+            } else {
+                1.0 + (self.breath_held - 4.0).min(2.0) // out of breath: shakier
+            };
+            let rate = 0.25 + 0.3 * exert; // breaths per second
+            self.breath_phase += DT * std::f32::consts::TAU * rate * if hold && self.breath_held < 4.0 { 0.3 } else { 1.0 };
+            let sway = sway_amp(self.weapon) * ads * (1.0 + 1.5 * exert) * if crouch { 0.6 } else { 1.0 } * held * (1.0 + (player.speed / 3.0).min(1.5));
+            let ph = self.breath_phase;
+            // a slow figure-eight with the breath on the vertical
+            let target = Vec2::new(0.55 * (0.5 * ph).sin() + 0.2 * (1.7 * ph + 1.0).sin(), ph.sin() + 0.25 * (2.3 * ph).sin()) * sway;
+            ev.look_kick += target - self.aim_sway;
+            self.aim_sway = target;
             let gun = &self.guns[gi];
             ev.fov_scale = gun.ctl.current_fov_deg() / HIP_FOV;
             ev.shoulder_aim = !first_person && input.aim && can_fight;
@@ -579,6 +612,7 @@ impl Combat {
             d.1 -= DT;
         }
         self.damage_dirs.retain(|d| d.1 > 0.0);
+        self.kill_confirm.0 = (self.kill_confirm.0 - DT).max(0.0);
         for f in &mut self.feed {
             f.1 -= DT;
         }
@@ -644,6 +678,7 @@ impl Combat {
 
     fn kill_feed(&mut self, e: usize, ev: &mut CombatEvents) {
         ev.kills += 1;
+        self.kill_confirm = (1.4, if self.kill_confirm.0 > 0.0 { self.kill_confirm.1 + 1 } else { 1 });
         let name = match self.enemies[e].kind {
             EnemyKind::Drone => "Drone down",
             EnemyKind::Raider => "Raider down",
@@ -713,12 +748,17 @@ impl Combat {
             }
             ShotEvent::Impact { hit, dir, ricochet, speed, .. } => {
                 self.fx.impact(&hit, dir, if ricochet { 0.7 } else { 1.0 });
-                let kind = match fx::impact_style(hit.kind) {
+                let style = fx::impact_style(&hit);
+                let kind = match style {
                     fx::ImpactStyle::Splash => ImpulseKind::Splash,
                     _ => ImpulseKind::ImpactDust,
                 };
-                let s = (speed / 900.0).clamp(0.1, 1.0) * 0.35;
-                ev.causal.push((hit.point, s, kind));
+                // the lingering puff (Gaussian splats): sand and plaster
+                // hang in the air, metal barely smokes
+                let s = (speed / 900.0).clamp(0.1, 1.0) * 0.22 * style.puff();
+                if s > 0.0 {
+                    ev.causal.push((hit.point + hit.normal * 0.05, s, kind));
+                }
             }
         }
     }
@@ -985,14 +1025,35 @@ impl Combat {
                 h.push(txt(Vec2::new(0.5, 0.62), 15.0, white, format!("GUARD {}", bar(1.0 - p as f32, 10))));
             }
         }
-        if let Some((m, _)) = self.marker {
-            let (s, col) = match m {
-                Marker::Hit => ("x", white),
-                Marker::Crit => ("X", [1.0, 0.85, 0.2, 1.0]),
-                Marker::Kill => ("X", [1.0, 0.2, 0.15, 1.0]),
-                Marker::Parry => ("PARRY", [0.5, 0.9, 1.0, 1.0]),
+        if let Some((m, tm)) = self.marker {
+            if m == Marker::Parry {
+                h.push(txt(Vec2::new(0.5, 0.44), 22.0, [0.5, 0.9, 1.0, 1.0], "PARRY".into()));
+            } else {
+                // four diagonal ticks around the crosshair that punch out and
+                // settle: white hit, gold critical / headshot, red kill
+                let dur = if m == Marker::Kill { 0.45 } else { 0.22 };
+                let k = (tm / dur).clamp(0.0, 1.0);
+                let punch = 1.0 + 0.7 * k * k;
+                let (col, size) = match m {
+                    Marker::Crit => ([1.0, 0.85, 0.2, 0.95 * k.sqrt()], 20.0),
+                    Marker::Kill => ([1.0, 0.18, 0.12, k.sqrt()], 26.0),
+                    _ => ([1.0, 1.0, 1.0, 0.9 * k.sqrt()], 17.0),
+                };
+                let g = 0.014 * punch * if m == Marker::Kill { 1.3 } else { 1.0 };
+                for (dx, dy, ch) in [(-1.0, -1.0, "\\"), (1.0, -1.0, "/"), (-1.0, 1.0, "/"), (1.0, 1.0, "\\")] {
+                    h.push(txt(c + Vec2::new(dx * g, dy * g * 1.75), size * punch.sqrt(), col, ch.into()));
+                }
+            }
+        }
+        if self.kill_confirm.0 > 0.0 {
+            let k = (self.kill_confirm.0 / 0.4).min(1.0);
+            let s = match self.kill_confirm.1 {
+                0 | 1 => "ELIMINATED".to_string(),
+                2 => "DOUBLE KILL".to_string(),
+                3 => "TRIPLE KILL".to_string(),
+                n => format!("ELIMINATED x{n}"),
             };
-            h.push(txt(if m == Marker::Parry { Vec2::new(0.5, 0.44) } else { c }, if m == Marker::Kill { 30.0 } else { 22.0 }, col, s.into()));
+            h.push(txt(Vec2::new(0.5, 0.58), 17.0, [1.0, 0.3, 0.2, 0.95 * k], s));
         }
         if self.telegraph > 0.0 {
             h.push(txt(Vec2::new(0.5, 0.38), 30.0, [1.0, 0.3, 0.1, self.telegraph / 0.6], "!".into()));
@@ -1032,6 +1093,17 @@ impl Combat {
             h.push(txt(Vec2::new(0.5, 0.03), 14.0, white, s));
         }
         h
+    }
+}
+
+/// Peak aim sway at full aim (radians): long guns on a breath sway less
+/// than a handgun held out, the scoped rifle is magnified most.
+fn sway_amp(w: WeaponKind) -> f32 {
+    match w {
+        WeaponKind::Sniper => 0.0032,
+        WeaponKind::Pistol => 0.0022,
+        WeaponKind::Shotgun => 0.0016,
+        _ => 0.0013,
     }
 }
 
@@ -1155,5 +1227,83 @@ mod tests {
         }
         assert!(parried);
         assert!(c.enemies[0].duel.posture.current > 0.0, "parry hurts the attacker's posture");
+    }
+
+    /// Peak-to-peak aim sway over `secs` of aiming with `weapon`.
+    fn sway_range(weapon: WeaponKind, crouch: bool, hold: bool, secs: f32) -> f32 {
+        let w = FlatWorld::new(0.0);
+        let mut c = Combat::with_spawns(&[], range::Range::default());
+        c.weapon = weapon;
+        let mut b = body(Vec3::ZERO);
+        if crouch {
+            b.mode = AvatarMode::Crouch;
+        }
+        let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+        let mut acc = Vec2::ZERO;
+        for i in 0..(secs * 120.0) as usize {
+            let input = PlayInput { aim: true, sprint: hold, ..Default::default() };
+            let ev = c.step_120hz(&input, &b, Vec3::Y * 1.6, Vec3::Z, true, &w, i as f32 * DT);
+            acc += ev.look_kick;
+            if i > 120 {
+                lo = lo.min(acc);
+                hi = hi.max(acc);
+            }
+        }
+        (hi - lo).length()
+    }
+
+    #[test]
+    fn aiming_sways_with_breath_crouch_steadies_and_held_breath_stills_the_scope() {
+        let rifle = sway_range(WeaponKind::Sniper, false, false, 6.0);
+        let crouched = sway_range(WeaponKind::Sniper, true, false, 6.0);
+        let held = sway_range(WeaponKind::Sniper, false, true, 3.5);
+        let carbine = sway_range(WeaponKind::Rifle, false, false, 6.0);
+        eprintln!("sway marksman {rifle:.4} crouched {crouched:.4} held {held:.4} carbine {carbine:.4}");
+        assert!(rifle > 0.003 && rifle < 0.02, "marksman sway {rifle}");
+        assert!(crouched < rifle * 0.75);
+        assert!(held < rifle * 0.4);
+        assert!(carbine < rifle);
+    }
+
+    #[test]
+    fn impacts_read_the_surface_and_holes_fade() {
+        use super::raycast::{WorldHit, WorldHitKind};
+        use foreplay_gameplay::Surface;
+        let hit = |kind| WorldHit { t: 1.0, point: Vec3::new(0.0, 0.0, 5.0), normal: Vec3::Y, kind };
+        assert_eq!(fx::impact_style(&hit(WorldHitKind::Terrain(Surface::Sand))), fx::ImpactStyle::Sand);
+        assert_eq!(fx::impact_style(&hit(WorldHitKind::Terrain(Surface::Rock))), fx::ImpactStyle::Stone);
+        assert_eq!(fx::impact_style(&hit(WorldHitKind::Water)), fx::ImpactStyle::Splash);
+        assert_eq!(fx::impact_style(&hit(WorldHitKind::Terrain(Surface::Grass))), fx::ImpactStyle::Dust);
+        assert!(fx::ImpactStyle::Sand.puff() > fx::ImpactStyle::Sparks.puff());
+        let w = FlatWorld::new(0.0);
+        let mut f = fx::Fx::default();
+        f.impact(&hit(WorldHitKind::Terrain(Surface::Rock)), -Vec3::Y, 1.0);
+        f.impact(&hit(WorldHitKind::Water), -Vec3::Y, 1.0);
+        let (chips, _, decals) = f.live_counts();
+        assert!(chips > 10 && decals == 1, "chips {chips} decals {decals}");
+        for _ in 0..(fx::DECAL_LIFE * 120.0) as usize + 2 {
+            f.step(&w);
+        }
+        assert_eq!(f.live_counts().2, 0, "bullet holes fade after a while");
+    }
+
+    #[test]
+    fn muzzle_flash_lights_the_scene_briefly() {
+        let w = FlatWorld::new(0.0);
+        let mut c = Combat::with_spawns(&[], range::Range::default());
+        let input = PlayInput { fire: true, ..Default::default() };
+        let mut lit = 0;
+        for i in 0..60 {
+            c.step_120hz(&input, &body(Vec3::ZERO), Vec3::Y * 1.6, Vec3::Z, true, &w, i as f32 * DT);
+            if c.fx.lights().first().is_some_and(|l| l[3] > 1.0) {
+                lit += 1;
+            }
+        }
+        assert!(lit > 0 && lit < 50, "flash light ticks {lit}");
+        let input = PlayInput::default();
+        for i in 0..20 {
+            c.step_120hz(&input, &body(Vec3::ZERO), Vec3::Y * 1.6, Vec3::Z, true, &w, i as f32 * DT);
+        }
+        assert!(c.fx.lights().is_empty());
     }
 }

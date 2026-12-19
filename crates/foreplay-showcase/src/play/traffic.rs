@@ -275,7 +275,7 @@ impl Traffic {
                 garage.push_model(m, p, yaw, world)
             };
             placed.push(p);
-            let seed = 0x1234_5678_9abc_def1u64 ^ ((idx as u64 + 1) * 0x9e37_79b9_7f4a_7c15);
+            let seed = 0x1234_5678_9abc_def1u64 ^ ((idx as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
             self.drivers.push(Driver { car: idx, lane: li, dir, s, phase: Phase::Cruise, stuck: 0.0, last_junction: None, input: VehicleInput::default(), rng: seed, released: false });
         }
     }

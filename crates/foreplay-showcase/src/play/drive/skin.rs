@@ -171,6 +171,7 @@ impl CarSkin {
                     normal: pc.material.normal.clone(),
                     metal_rough: pc.material.metal_rough.clone(),
                     blend: pc.material.blend,
+                    wet: car.grime.wet,
                 });
             } else {
                 dyn_out.push(DynDraw { mesh: mesh.clone(), model: m });

@@ -66,6 +66,14 @@ pub mod mat {
     pub const TERRACOTTA: u32 = 26;
     /// Wrought iron (balcony railings, brackets) painted, rusting. colour = paint.
     pub const IRON: u32 = 27;
+    /// Modelled clay barrel tile (near-camera roof geometry, `rooftile.rs`).
+    /// colour = clay tone x roof tint, aux = moss weight 0..1. Fades out
+    /// (dithered) over 32 - 42 m into the shaded ROOF_TILE plane beneath.
+    pub const CLAY_TILE: u32 = 28;
+    /// Island flagstone paving with whitewashed joints (Cycladic lanes and
+    /// steps). uv: metres (u across, v along); colour = stone tint; aux = lime
+    /// wash on the joints 0..1.
+    pub const FLAG_WASHED: u32 = 29;
 }
 
 /// PLASTER / ASHLAR / DRESSED_STONE weathering inputs: ground level under the

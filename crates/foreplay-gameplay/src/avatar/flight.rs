@@ -10,7 +10,7 @@
 //! the polar: parasitic drag 0.20 puts best L/D at 2.5:1.
 
 use super::{Avatar, AvatarEvent, AvatarInput, Pressed};
-use crate::math::{approach_exp, lerp, xz, G};
+use crate::math::{approach_exp, lerp, smoothstep, xz, G};
 use crate::{AvatarMode, WorldQuery};
 use bevy_math::{Vec2, Vec3};
 use std::f32::consts::PI;
@@ -23,6 +23,11 @@ const CHUTE_MIN_AGL: f32 = 15.0;
 const WINGSUIT_MIN_SPEED: f32 = 18.0;
 const SAFE_SINK: f32 = 4.5;
 const SAFE_SKID: f32 = 24.0;
+/// Fastest touchdown (along the ground, m/s) still taken with a roll.
+const ROLL_MAX_SKID: f32 = 13.0;
+const ROLL_EXIT_SPEED: f32 = 6.0;
+/// Seconds the landing roll takes (shoulder over hip, back on the feet).
+pub const ROLL_TIME: f32 = 0.9;
 const CHUTE_SINK: f32 = 4.8;
 const CHUTE_FLARE_SINK: f32 = 1.25;
 const CHUTE_CRUISE: f32 = 7.5;
@@ -136,18 +141,25 @@ impl Avatar {
         }
     }
 
-    fn step_wingsuit(&mut self, inp: &AvatarInput, _world: &dyn WorldQuery, dt: f32) {
+    fn step_wingsuit(&mut self, inp: &AvatarInput, world: &dyn WorldQuery, dt: f32) {
         let polar = Polar::default();
         let (roll_in, mut pitch_in) = self.flight_stick(inp);
-        if inp.jump {
-            if self.mode_time > 0.2 && self.wing.flare < 0.5 {
-                self.emit(AvatarEvent::Flare);
-            }
-            pitch_in = 1.0;
-            self.wing.flare = 1.0;
-        } else {
-            self.wing.flare = 0.0;
+        // landing flare: held jump flares fully; near the ground the pilot
+        // flares on their own as the time to impact closes (pitch up, trade
+        // airspeed for a level-off), unless the stick is pushed into a dive
+        let agl = self.agl(world);
+        let tti = agl / (-self.vel.y).max(0.5);
+        let dive = (-pitch_in).clamp(0.0, 1.0);
+        // starts by time-to-impact, deepens as the ground comes up, and is
+        // held once begun (no porpoising back into a dive)
+        let auto = if agl < 30.0 && self.mode_time > 1.0 { smoothstep(3.2, 1.6, tti).max(smoothstep(12.0, 4.0, agl)) * (1.0 - dive) } else { 0.0 };
+        let auto = if self.wing.flare > 0.25 && dive < 0.3 { auto.max(self.wing.flare) } else { auto };
+        let before = self.wing.flare;
+        self.wing.flare = if inp.jump { 1.0 } else { approach_exp(self.wing.flare, auto, 8.0, dt).max(auto.min(self.wing.flare)) };
+        if self.wing.flare > 0.5 && before <= 0.5 && self.mode_time > 0.2 {
+            self.emit(AvatarEvent::Flare);
         }
+        pitch_in = pitch_in.max(self.wing.flare);
         self.wing.deploy = (self.wing.deploy + dt / 0.35).min(1.0);
         let best = polar.best_aoa();
         let aoa_cmd = if pitch_in >= 0.0 {
@@ -240,20 +252,33 @@ impl Avatar {
             self.pos.x += push.x;
             self.pos.z += push.y;
         }
-        let safe = if self.mode == AvatarMode::Parachute { sink <= 6.5 } else { sink <= SAFE_SINK && skid <= SAFE_SKID };
+        // a full flare spreads the suit into a belly-first touchdown that
+        // takes a harder sink (as a parachute landing fall does)
+        let safe = if self.mode == AvatarMode::Parachute { sink <= 6.5 } else { sink <= SAFE_SINK + 2.0 * self.wing.flare && skid <= SAFE_SKID };
         self.vel.y = 0.0;
         self.grounded = true;
         if safe && !hit_prop {
             self.emit(AvatarEvent::Landed { speed: sink });
-            if self.mode == AvatarMode::Wingsuit || skid > 6.0 {
-                // belly skid / run-out
-                self.slide_dir = xz(self.vel).normalize_or_zero();
+            let wingsuit = self.mode == AvatarMode::Wingsuit;
+            let dir = xz(self.vel).normalize_or_zero();
+            if skid > ROLL_MAX_SKID || (!wingsuit && skid > 9.0) {
+                // too fast to roll it off: belly skid / run-out on the ground
+                self.slide_dir = dir;
                 self.set_mode(AvatarMode::Slide);
+            } else if skid > 3.0 || sink > 2.6 {
+                // parachute landing fall / shoulder roll: the roll turns the
+                // touchdown into rotation, you come up running
+                let v = dir * (skid * 0.6).min(ROLL_EXIT_SPEED);
+                self.vel.x = v.x;
+                self.vel.z = v.y;
+                if v.length_squared() > 0.01 {
+                    self.yaw = v.x.atan2(v.y);
+                }
+                self.roll = Some((0.0, ROLL_TIME));
+                self.emit(AvatarEvent::LandingRoll { speed: skid });
+                self.set_mode(AvatarMode::Walk);
             } else {
                 self.set_mode(AvatarMode::Walk);
-            }
-            if sink > 2.6 && self.mode != AvatarMode::Slide {
-                self.recover = 0.3;
             }
         } else {
             let sp = (sink * sink + skid * skid).sqrt();

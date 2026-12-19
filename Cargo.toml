@@ -47,6 +47,11 @@ bevy_ecs = { version = "0.20.1", default-features = false, features = ["std", "b
 bevy_reflect = { version = "0.20.1", default-features = false, features = ["std"] }
 bevy_math = { version = "0.20.1", default-features = false, features = ["std", "alloc"] }
 
+# Our standalone engines (pin the same tag/rev everywhere; bump together, see issue #6)
+# neptune v0.4.2 = v0.4.1 + ray-traced ocean (PR 1, main commit 29948133)
+neptune = { git = "https://github.com/xirtus/neptune", tag = "v0.4.2", default-features = false }
+oxide-mst = { git = "https://github.com/xirtus/oxide", tag = "v0.1.0" }
+
 # Serialization & Errors
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
