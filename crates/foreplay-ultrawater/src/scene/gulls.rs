@@ -9,6 +9,8 @@
 //! mirror. `shaders/gull.wgsl` is `gullShader(LIT_WATER_WGSL, gullWingWGSL,
 //! gullLightWGSL, gullCount)`.
 
+// Faithful translation of the JS (constants, loops and NaN-sensitive comparisons).
+#![allow(clippy::needless_range_loop)]
 use super::js_math::{acos, atan, cos, hypot, hypot2, pow, round, sin, Lcg};
 use crate::engine::frustum::aabb_in_frustum;
 use crate::engine::samplers::Samplers;

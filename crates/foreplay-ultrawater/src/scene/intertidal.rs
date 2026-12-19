@@ -2,9 +2,11 @@
 //! barnacle and mussel colonies grown on the splash-zone faces of two placed
 //! boulders, found by horizontal rays against the actual rock triangles.
 
+// Faithful translation of the JS (constants, loops and NaN-sensitive comparisons).
+#![allow(clippy::approx_constant)]
 use super::js_math::{cos, hypot2, hypot3, sin, Lcg};
 use super::pebbles::{Tile, TiledMesh};
-use super::props_deps::compute_vertex_normals;
+use super::terrain::geometry::compute_vertex_normals;
 use std::collections::HashMap;
 use std::f64::consts::PI;
 

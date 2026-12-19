@@ -7,7 +7,16 @@
 //! Window: `ultra_water [--view NAME] [--msaa 1|4]`. Free camera like upstream
 //! (navigation.js speed): WASD move, Space/E up, Q down, Shift x3, left-drag look.
 //! N / P: next / previous release view; T: toggle the tour.
-use foreplay_ultrawater::app::frame::{capture_view, Frame, Quality};
+//! J: ride a jet ski (selects 'Jet ski chase', or toggles the chase camera on
+//! a jet ski view); while riding W/S throttle, A/D steer (navigation.js ->
+//! `JetPilot.steer`), the camera follows (`trackPose` + `followOrbit`);
+//! Esc or J leaves the ride (Esc otherwise quits).
+//!
+//! The whole island (`IslandScene`) is drawn by default; `--sea` draws the open
+//! sea alone.
+use foreplay_ultrawater::app::frame::{capture_view, Frame, OpaqueScene, Quality, SceneContext};
+use foreplay_ultrawater::app::island::IslandScene;
+use foreplay_ultrawater::scene::navigation::NavKey;
 use foreplay_ultrawater::app::views::{self, Pose};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -24,10 +33,16 @@ struct Args {
     height: u32,
     frames: u32,
     msaa: u32,
+    sea: bool,
+}
+
+/// The scene builder: the island, or nothing (`--sea`).
+fn scenes(sea: bool) -> impl FnOnce(&mut SceneContext<'_>) -> Vec<Box<dyn OpaqueScene>> {
+    move |ctx| if sea { Vec::new() } else { IslandScene::build(ctx) }
 }
 
 fn parse() -> Args {
-    let mut a = Args { capture: None, views: vec!["Open ocean".into()], width: 1280, height: 720, frames: 120, msaa: 4 };
+    let mut a = Args { capture: None, views: vec!["Open ocean".into()], width: 1280, height: 720, frames: 120, msaa: 4, sea: false };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         let mut v = || it.next().unwrap_or_else(|| panic!("{k} needs a value"));
@@ -38,14 +53,26 @@ fn parse() -> Args {
             "--height" => a.height = v().parse().expect("--height"),
             "--frames" => a.frames = v().parse().expect("--frames"),
             "--msaa" => a.msaa = v().parse().expect("--msaa"),
+            "--sea" => a.sea = true,
             "--help" | "-h" => {
-                println!("ultra_water [--capture DIR --views \"A,B\" --width W --height H --frames N] [--view NAME] [--msaa 1|4]");
+                println!("ultra_water [--capture DIR --views \"A,B\" --width W --height H --frames N] [--view NAME] [--msaa 1|4] [--sea]");
                 std::process::exit(0);
             }
             _ => panic!("unknown argument {k}"),
         }
     }
     a
+}
+
+/// navigation.js keys (`KeyW`, `KeyA`, `KeyS`, `KeyD`).
+fn nav_key(code: KeyCode) -> Option<NavKey> {
+    match code {
+        KeyCode::KeyW => Some(NavKey::W),
+        KeyCode::KeyA => Some(NavKey::A),
+        KeyCode::KeyS => Some(NavKey::S),
+        KeyCode::KeyD => Some(NavKey::D),
+        _ => None,
+    }
 }
 
 fn file_name(view: &str) -> String {
@@ -69,7 +96,7 @@ fn capture(args: &Args, dir: &str) {
     device.on_uncaptured_error(Arc::new(|e| panic!("wgpu: {e}")));
     let quality = Quality { msaa: args.msaa, ..Quality::desktop() };
     let t0 = std::time::Instant::now();
-    let mut frame = Frame::new(&device, &queue, quality, wgpu::TextureFormat::Rgba8Unorm, args.width, args.height, |_| Vec::new());
+    let mut frame = Frame::new(&device, &queue, quality, wgpu::TextureFormat::Rgba8Unorm, args.width, args.height, scenes(args.sea));
     eprintln!("setup {:.1} s", t0.elapsed().as_secs_f64());
     std::fs::create_dir_all(dir).expect("capture dir");
     for v in &args.views {
@@ -80,7 +107,8 @@ fn capture(args: &Args, dir: &str) {
         };
         let path = std::path::Path::new(dir).join(file_name(v));
         image::save_buffer(&path, &px, args.width, args.height, image::ColorType::Rgba8).expect("png");
-        eprintln!("{v}: {} frames in {:.1} s -> {}", args.frames, t.elapsed().as_secs_f64(), path.display());
+        let secs = t.elapsed().as_secs_f64();
+        eprintln!("{v}: {} frames in {secs:.1} s ({:.0} ms/frame) -> {}", args.frames, 1000.0 * secs / args.frames.max(1) as f64, path.display());
     }
 }
 
@@ -178,7 +206,7 @@ impl ApplicationHandler for App {
         };
         surface.configure(&device, &config);
         let quality = Quality { msaa: self.args.msaa, ..Quality::desktop() };
-        let frame = Frame::new(&device, &queue, quality, format, config.width, config.height, |_| Vec::new());
+        let frame = Frame::new(&device, &queue, quality, format, config.width, config.height, scenes(self.args.sea));
         let cam = FreeCam::from_pose(&frame.pose);
         self.state = Some(State { window, surface, config, frame, cam, keys: HashSet::new(), dragging: false, last_cursor: None, free: false, last: std::time::Instant::now(), view_index: 0 });
         let start = self.args.views.first().and_then(|v| views::RELEASE_TOUR.iter().position(|(n, _)| n == v)).unwrap_or(13);
@@ -215,9 +243,28 @@ impl ApplicationHandler for App {
                                 }
                                 return;
                             }
-                            KeyCode::Escape => return el.exit(),
+                            KeyCode::KeyJ => {
+                                s.frame.toggle_ride();
+                                s.free = false;
+                                return;
+                            }
+                            KeyCode::Escape => {
+                                if !s.frame.leave_ride() {
+                                    el.exit();
+                                }
+                                return;
+                            }
                             _ => {}
                         }
+                    }
+                    let shift = s.keys.contains(&KeyCode::ShiftLeft) || s.keys.contains(&KeyCode::ShiftRight);
+                    if s.frame.riding()
+                        && let Some(k) = nav_key(code)
+                    {
+                        if !event.repeat {
+                            s.frame.key_down(k, shift);
+                        }
+                        return;
                     }
                     if matches!(code, KeyCode::KeyW | KeyCode::KeyA | KeyCode::KeyS | KeyCode::KeyD | KeyCode::Space | KeyCode::KeyE | KeyCode::KeyQ) && !s.free {
                         s.free = true;
@@ -226,6 +273,10 @@ impl ApplicationHandler for App {
                     s.keys.insert(code);
                 } else {
                     s.keys.remove(&code);
+                    if let Some(k) = nav_key(code) {
+                        let shift = s.keys.contains(&KeyCode::ShiftLeft) || s.keys.contains(&KeyCode::ShiftRight);
+                        s.frame.key_up(k, shift);
+                    }
                 }
             }
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {

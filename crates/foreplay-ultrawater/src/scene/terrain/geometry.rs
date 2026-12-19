@@ -29,10 +29,12 @@ pub fn beach_relief(x: f64, z: f64, h: f64) -> f64 {
 
 /// `computeVertexNormals(positions, indices, terrain = false)`: area-weighted
 /// normals accumulated in a `Float32Array` (each `+=` rounds to f32).
-pub fn compute_vertex_normals(positions: &[f32], indices: &[u32], terrain: bool) -> Vec<f32> {
+/// `positions` is a `Float32Array` for most callers but a plain JS array
+/// (`f64`) for the reef.
+pub fn compute_vertex_normals<P: Copy + Into<f64>>(positions: &[P], indices: &[u32], terrain: bool) -> Vec<f32> {
     let n = positions.len() / 3;
     let mut normals = vec![0.0f32; n * 3];
-    let p = |i: usize| positions[i] as f64;
+    let p = |i: usize| -> f64 { positions[i].into() };
     for t in indices.chunks_exact(3) {
         let (ia, ib, ic) = (t[0] as usize * 3, t[1] as usize * 3, t[2] as usize * 3);
         let (ax, ay, az) = (p(ia), p(ia + 1), p(ia + 2));
@@ -89,6 +91,19 @@ pub struct TerrainHeight {
     indices: Vec<u32>,
     refined: HashMap<usize, (usize, usize)>,
     ceiling: Vec<f32>,
+}
+
+/// `floaters.heightAt` = `terrain.heightAt` (with `heightAt.upperBound`).
+impl crate::scene::floaters::HeightField for std::sync::Arc<TerrainHeight> {
+    fn height_at(&self, x: f64, z: f64) -> f64 {
+        TerrainHeight::height_at(self, x, z)
+    }
+    fn upper_bound(&self, x: f64, z: f64, radius: f64) -> Option<f64> {
+        Some(TerrainHeight::upper_bound(self, x, z, radius))
+    }
+    fn has_upper_bound(&self) -> bool {
+        true
+    }
 }
 
 impl TerrainHeight {

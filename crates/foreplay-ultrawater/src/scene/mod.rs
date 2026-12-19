@@ -7,8 +7,6 @@ pub mod floater_shadow;
 pub mod terrain;
 // ---- uw2-props begin
 pub mod js_math;
-pub mod props_deps;
-pub mod rock_clearance;
 pub mod groves;
 pub mod pebbles;
 pub mod wrack;
@@ -24,3 +22,4 @@ pub mod floaters;
 pub mod routes;
 pub mod navigation;
 pub mod jet_ski_finish;
+pub mod water_visibility;

@@ -230,13 +230,14 @@ impl PlanarReflection {
     /// `encodeRender`: skips the reflection (and its mips) when disabled, the
     /// eye is at or below y = 0.02, or `visible(planes)` says the reflected
     /// frustum holds only sky. Otherwise opens the reflection render pass and
-    /// calls `draw(pass, cam_buf, unoblique_view_proj, sea_clip)`.
+    /// calls `draw(pass, cam_buf, unoblique_view_proj, sea_clip, refl_view_proj)`
+    /// (`reflViewProj` is the oblique matrix the gulls' mirror draw reads).
     pub fn encode_render(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         cam: &ReflectionCamera,
         enabled: bool,
-        draw: impl FnOnce(&mut wgpu::RenderPass<'_>, &wgpu::Buffer, Mat4, bool),
+        draw: impl FnOnce(&mut wgpu::RenderPass<'_>, &wgpu::Buffer, Mat4, bool, &Mat4),
         visible: Option<VisibleFn<'_>>,
     ) -> bool {
         if !enabled || self.color_tex.is_none() || cam.eye[1] <= 0.02 {
@@ -303,7 +304,7 @@ impl PlanarReflection {
             // A grazing view can leave the ordinary projection in place. Only
             // discard submerged triangles on the CPU when the plane is installed.
             let sea_clip = ob_proj[2] != proj[2] || ob_proj[6] != proj[6] || ob_proj[10] != proj[10] || ob_proj[14] != proj[14];
-            draw(&mut pass, &self.cam_buf, vp, sea_clip);
+            draw(&mut pass, &self.cam_buf, vp, sea_clip, &self.refl_view_proj);
         }
         self.active = true;
         self.active_view = self.color_view.clone().unwrap();

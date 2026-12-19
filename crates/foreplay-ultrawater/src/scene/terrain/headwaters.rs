@@ -3,6 +3,7 @@
 //! sheets leave from.
 
 use super::js::{self, smooth};
+use crate::scene::js_math::sin;
 
 pub const LIP_LEVEL: f64 = 16.25;
 pub const LIP_BED: f64 = 15.5;
@@ -29,9 +30,9 @@ pub struct Channel {
 pub fn channel(s: f64) -> Channel {
     let bend = smooth(0.0, 9.0, s);
     let center = bend
-        * (1.32 * (s * 0.39 - 1.85).sin()
-            + 6.3 * (s * 0.096 - 1.14).sin() * smooth(9.0, 32.0, s)
-            + 9.8 * (s * 0.048 + 0.67).sin() * smooth(27.0, 77.0, s));
+        * (1.32 * sin(s * 0.39 - 1.85)
+            + 6.3 * sin(s * 0.096 - 1.14) * smooth(9.0, 32.0, s)
+            + 9.8 * sin(s * 0.048 + 0.67) * smooth(27.0, 77.0, s));
     let mut level = LIP_LEVEL + 0.034 * s;
     let (mut grade, mut foam) = (0.034, 0.09);
     for [foot, top, h] in STEPS {
@@ -49,7 +50,7 @@ pub fn channel(s: f64) -> Channel {
         foam += 0.86 * toe + 0.54 * white * (1.0 - toe);
         break;
     }
-    let width = LIP_HALF_WIDTH + smooth(0.0, 4.0, s) * (0.52 * (s * 0.61).sin() + 0.59 * (s * 0.32).sin() - 0.76 * smooth(0.3, 1.4, grade));
+    let width = LIP_HALF_WIDTH + smooth(0.0, 4.0, s) * (0.52 * sin(s * 0.61) + 0.59 * sin(s * 0.32) - 0.76 * smooth(0.3, 1.4, grade));
     Channel { center, level, width, grade, foam, speed: 2.0 + 4.6 * smooth(0.06, 1.55, grade) }
 }
 

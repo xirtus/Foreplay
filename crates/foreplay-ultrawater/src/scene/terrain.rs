@@ -8,9 +8,11 @@
 //! Submodules port the land builders: [`geometry`] (`terrainGeometry.js`),
 //! [`rocks`], [`coast`], [`derivatives`] (Gelatin `computeSurfaceDerivatives`),
 //! [`valley`], [`headwaters`], [`crags`], [`pier`], [`ridge_runoff`],
-//! [`valley_visibility`], [`rock_clearance`]. [`external`] holds stubs for the
-//! builders other workers port (groves, pebbles, wrack, intertidal, reef,
-//! floater meshes, jet ski finish) and the three `routes.js` values used here.
+//! [`valley_visibility`], [`rock_clearance`]. The props come from
+//! [`crate::scene::groves`], [`crate::scene::pebbles`], [`crate::scene::wrack`],
+//! [`crate::scene::intertidal`], [`crate::scene::reef`] (+ `reef_visibility`),
+//! the craft from [`crate::scene::floater_meshes`] and
+//! [`crate::scene::jet_ski_finish`].
 //!
 //! Frame host contract (what `main.js` does):
 //! - `TerrainSystem::new(device, queue, inputs)` after the shore map, sky,
@@ -29,7 +31,6 @@
 pub mod coast;
 pub mod crags;
 pub mod derivatives;
-pub mod external;
 pub mod geometry;
 pub mod headwaters;
 pub mod js;
@@ -45,11 +46,19 @@ use std::collections::HashMap;
 use crate::engine::bind;
 use crate::engine::samplers::Samplers;
 use crate::scene::island_height::{hero_rock, island_height};
-use crate::water::coastal_memory::{aabb_in_frustum, cove_rocks};
+use crate::engine::frustum::aabb_in_frustum_f64 as aabb_in_frustum;
+use crate::water::coastal_memory::cove_rocks;
 use crate::water::rock_field::{self, bake_rock_field, bake_wave_paths, RockFieldInput, RockMesh};
 use crate::water::shore_map::{f32_to_f16_array, ShoreMap};
 use coast::{coast_indices, terrain_vertices, CoastTile};
-use external::{Groves, Plant, TiledMesh, FLOATER_KINDS};
+use crate::scene::floater_meshes::{get_floater_template, FloaterKind, FLOATER_KINDS};
+use crate::scene::groves::{build_groves, build_river_groves, grove_contact, settle_groves, Groves, Plant};
+use crate::scene::intertidal::{build_intertidal, RockMeshRef};
+use crate::scene::jet_ski_finish::mark_jet_ski_fabric;
+use crate::scene::pebbles::{build_pebbles, Tile, TiledMesh};
+use crate::scene::reef::build_reef;
+use crate::scene::reef_visibility::apply_reef_visibility;
+use crate::scene::wrack::build_wrack;
 use rocks::{build_rock_maps, compose_trs, near_depth, rock_eye_range, rock_level, IndexRange, RockLevel, RockPatch, RockRange, ShoreRock};
 
 /// `TERRAIN_WGSL` (exact upstream text, `tools/extract-shaders.mjs`).
@@ -58,6 +67,21 @@ pub const TERRAIN_WGSL: &str = include_str!("../../shaders/terrain.wgsl");
 pub const SHADOW_DEPTH_WGSL: &str = include_str!("../../shaders/terrain_shadow_depth.wgsl");
 /// `MAX_FLOATER_INSTANCES`.
 pub const MAX_FLOATER_INSTANCES: usize = 32;
+
+/// Anything `interleavePNCA` + `pack` can read: `{ positions, normals, colors, indices }`.
+pub trait MeshParts {
+    fn parts(&self) -> (&[f32], &[f32], &[f32], &[u32]);
+}
+macro_rules! mesh_parts {
+    ($($t:ty),*) => {$(
+        impl MeshParts for $t {
+            fn parts(&self) -> (&[f32], &[f32], &[f32], &[u32]) {
+                (&self.positions, &self.normals, &self.colors, &self.indices)
+            }
+        }
+    )*};
+}
+mesh_parts!(Mesh, crate::scene::groves::PlantMesh, TiledMesh, crate::scene::reef::ReefMesh);
 
 /// Plain mesh arrays (`{ positions, normals, colors, indices }`).
 #[derive(Clone, Debug, Default)]
@@ -90,7 +114,7 @@ pub struct SceneRange {
 #[derive(Clone, Debug, Default)]
 pub struct TiledRange {
     pub range: SceneRange,
-    pub tiles: Vec<external::MeshTile>,
+    pub tiles: Vec<Tile>,
 }
 
 /// A clump of plants: a contiguous run of instance slots (`groups[]`).
@@ -233,17 +257,16 @@ fn buffer_init(device: &wgpu::Device, queue: &wgpu::Queue, label: &str, data: &[
     buf
 }
 
-/// The inputs `uploadScenery` packs (the meshes other workers build come
-/// through [`external`]).
+/// The inputs `uploadScenery` packs.
 pub struct SceneryInput<'a> {
     pub groves: &'a Groves,
-    pub reef: Option<Mesh>,
+    pub reef: Option<crate::scene::reef::ReefMesh>,
     pub pier: Option<Mesh>,
     pub pier_proxy: Option<Mesh>,
     pub pebbles: TiledMesh,
     pub wrack: Option<TiledMesh>,
     pub colonies: Option<TiledMesh>,
-    pub crags: Option<(&'a Mesh, Vec<external::MeshTile>)>,
+    pub crags: Option<(&'a Mesh, Vec<Tile>)>,
 }
 
 /// `uploadScenery(device, heightAt, groves, models, slot, inland, rockField, crags, colonies)`
@@ -253,11 +276,12 @@ pub fn pack_scenery(input: SceneryInput, models: &mut [f32], mut slot: usize, in
     let mut vertices: Vec<f32> = Vec::new();
     let mut indices: Vec<u32> = Vec::new();
     let mut base_vertex = 0usize;
-    let mut pack = |mesh: &Mesh, vertices: &mut Vec<f32>, indices: &mut Vec<u32>| -> SceneRange {
-        vertices.extend(coast::interleave_pnca(&mesh.positions, &mesh.normals, (!mesh.colors.is_empty()).then_some(&mesh.colors[..])));
-        let range = SceneRange { count: mesh.indices.len() as u32, first_index: indices.len() as u32, base_vertex: base_vertex as i32 };
-        indices.extend_from_slice(&mesh.indices);
-        base_vertex += mesh.positions.len() / 3;
+    let mut pack = |mesh: &dyn MeshParts, vertices: &mut Vec<f32>, indices: &mut Vec<u32>| -> SceneRange {
+        let (positions, normals, colors, mesh_indices) = mesh.parts();
+        vertices.extend(coast::interleave_pnca(positions, normals, (!colors.is_empty()).then_some(colors)));
+        let range = SceneRange { count: mesh_indices.len() as u32, first_index: indices.len() as u32, base_vertex: base_vertex as i32 };
+        indices.extend_from_slice(mesh_indices);
+        base_vertex += positions.len() / 3;
         range
     };
     let mut groups = Vec::new();
@@ -299,14 +323,15 @@ pub fn pack_scenery(input: SceneryInput, models: &mut [f32], mut slot: usize, in
     let close = pack(&g.close, &mut vertices, &mut indices);
     let distant = pack(&g.distant, &mut vertices, &mut indices);
     place(&g.palms, close, Some(distant), 32.0, 8.0, 16.0, f64::INFINITY, &vertices, &indices, models, &mut slot, &mut grove_boxes);
-    let ferns: Vec<Plant> = if g.bracken.is_some() { g.scrub.iter().filter(|p| !p.bracken).copied().collect() } else { g.scrub.clone() };
+    // `groves.bracken` is always built (coast and river groves).
+    let ferns: Vec<Plant> = g.scrub.iter().filter(|p| p.bracken != Some(true)).copied().collect();
     let thicket = pack(&g.thicket, &mut vertices, &mut indices);
     let low_thicket = pack(&g.low_thicket, &mut vertices, &mut indices);
     place(&ferns, thicket, Some(low_thicket), 64.0, 3.0, 4.0, f64::INFINITY, &vertices, &indices, models, &mut slot, &mut grove_boxes);
-    if let (Some(br), Some(lbr)) = (&g.bracken, &g.low_bracken) {
-        let bracken: Vec<Plant> = g.scrub.iter().filter(|p| p.bracken).copied().collect();
-        let a = pack(br, &mut vertices, &mut indices);
-        let b = pack(lbr, &mut vertices, &mut indices);
+    {
+        let bracken: Vec<Plant> = g.scrub.iter().filter(|p| p.bracken == Some(true)).copied().collect();
+        let a = pack(&g.bracken, &mut vertices, &mut indices);
+        let b = pack(&g.low_bracken, &mut vertices, &mut indices);
         place(&bracken, a, Some(b), 64.0, 3.0, 4.0, f64::INFINITY, &vertices, &indices, models, &mut slot, &mut grove_boxes);
     }
     let marram = pack(&g.marram, &mut vertices, &mut indices);
@@ -316,14 +341,14 @@ pub fn pack_scenery(input: SceneryInput, models: &mut [f32], mut slot: usize, in
     let pier = input.pier.as_ref().map(|m| pack(m, &mut vertices, &mut indices));
     let pier_proxy = input.pier_proxy.as_ref().map(|m| pack(m, &mut vertices, &mut indices));
     // packShore(): wrack and colonies join the pebbles' tiled draw.
-    let mut pebbles = TiledRange { range: pack(&input.pebbles.mesh, &mut vertices, &mut indices), tiles: input.pebbles.tiles.clone() };
+    let mut pebbles = TiledRange { range: pack(&input.pebbles, &mut vertices, &mut indices), tiles: input.pebbles.tiles.clone() };
     for mesh in [input.wrack.as_ref(), input.colonies.as_ref()].into_iter().flatten() {
-        let block = pack(&mesh.mesh, &mut vertices, &mut indices);
+        let block = pack(mesh, &mut vertices, &mut indices);
         for i in block.first_index..block.first_index + block.count {
             indices[i as usize] = (indices[i as usize] as i64 + block.base_vertex as i64 - pebbles.range.base_vertex as i64) as u32;
         }
         for tile in &mesh.tiles {
-            pebbles.tiles.push(external::MeshTile { first_index: pebbles.range.count + tile.first_index, ..*tile });
+            pebbles.tiles.push(Tile { first_index: pebbles.range.count + tile.first_index, ..tile.clone() });
         }
         pebbles.range.count += block.count;
     }
@@ -380,7 +405,7 @@ impl PackedScenery {
 
 /// `uploadGroveContact(device, texture, groves, inland)`: layer 5, rows 0..128 (coast) or 128..256 (inland).
 fn upload_grove_contact(queue: &wgpu::Queue, texture: &wgpu::Texture, groves: &Groves, inland: bool) {
-    let data = f32_to_f16_array(&external::grove_contact(groves, inland));
+    let data = f32_to_f16_array(&grove_contact(groves, inland));
     queue.write_texture(
         wgpu::TexelCopyTextureInfo { texture, mip_level: 0, origin: wgpu::Origin3d { x: 0, y: if inland { 128 } else { 0 }, z: 5 }, aspect: wgpu::TextureAspect::All },
         bytemuck::cast_slice(&data),
@@ -399,7 +424,7 @@ pub struct DrawBinding {
 
 /// An uploaded floater template (`floaterMeshes` entry).
 pub struct FloaterMesh {
-    pub kind: &'static str,
+    pub kind: FloaterKind,
     pub vb: wgpu::Buffer,
     pub vertex_count: u32,
     pub ib: Option<(wgpu::Buffer, u32)>,
@@ -411,7 +436,7 @@ pub struct FloaterMesh {
 /// A floating body as `syncFloaters` reads it (`{ kind, matrix, waterBounds }`).
 #[derive(Clone, Debug)]
 pub struct FloaterBodyRef {
-    pub kind: &'static str,
+    pub kind: FloaterKind,
     pub matrix: [f32; 16],
     /// World bounds filled by WaterVisibility before the mirror pass, if any.
     pub water_bounds: Option<[f64; 6]>,
@@ -501,7 +526,8 @@ struct Bg0Sources {
 /// `class TerrainSystem`.
 pub struct TerrainSystem {
     pub caustic_strength: f64,
-    pub height: geometry::TerrainHeight,
+    /// `ter.heightAt` (shared with the floaters).
+    pub height: std::sync::Arc<geometry::TerrainHeight>,
     pub ter_vb: wgpu::Buffer,
     pub ter_ib: wgpu::Buffer,
     pub ter_index_count: u32,
@@ -611,8 +637,9 @@ impl CoastCpu {
             spots.push(RockSpot { x: rock.x, z: rock.z, r: rock.r, y: height_at(rock.x, rock.z), s: 0.0, hero: false, local: true });
         }
         let piles = pier::cove_piles();
-        let footprints: Vec<(f64, f64, f64)> = piles.iter().copied().chain(cove_rocks().iter().map(|r| (r.x, r.z, r.r))).collect();
-        let mut groves = external::build_groves(&height_at, &footprints);
+        // covePiles.concat(coveRocks)
+        let footprints: Vec<[f64; 3]> = piles.iter().map(|&(x, z, r)| [x, z, r]).chain(cove_rocks().iter().map(|r| [r.x, r.z, r.r])).collect();
+        let mut groves = build_groves(&height_at, &footprints);
 
         let rock_mesh = rocks::build_rock_geometry(19, false, false);
         let rock_positions = rock_mesh.positions.clone();
@@ -715,19 +742,25 @@ impl CoastCpu {
         let high_mesh = RockMesh { positions: &high.positions, indices: &high.indices };
         let per_spot: Vec<RockMesh> = is_high.iter().map(|&h| if h { high_mesh } else { base_mesh }).collect();
         let raw = bake_rock_field(&RockFieldInput { base: base_mesh, meshes: Some(&per_spot), models: &model_data, spot_count: spots.len(), hero_rock: (hx, hz), size: 256 });
-        let rock_field_data = bake_wave_paths(&raw, 256, 5);
+        let mut rock_field_data = bake_wave_paths(&raw, 256, 5);
         let spot_meshes: Vec<&[f32]> = is_high.iter().map(|&h| if h { &high.positions[..] } else { &rock_mesh.positions[..] }).collect();
-        external::settle_groves(&mut groves, &height_at, &rock_positions, &model_data[16..plant_slot * 16], false, Some(&spot_meshes));
-        let colonies = external::build_intertidal(&high, &model_data, &[scattered + 1, scattered + 2]);
+        settle_groves(&mut groves, &height_at, &rock_positions, &model_data[16..plant_slot * 16], false, Some(&spot_meshes));
+        let colonies = build_intertidal(RockMeshRef { positions: &high.positions, indices: &high.indices }, &model_data, &[scattered + 1, scattered + 2]);
+        // uploadScenery: reef (+ visibility), pier, proxy, then pebbles and wrack
+        // shade the rock field in place before it is uploaded.
+        let mut reef = build_reef(&height_at, true);
+        apply_reef_visibility(&mut reef.colors);
         let pier_mesh = pier::build_pier(&height_at, false);
         let pier_proxy = pier::build_pier(&height_at, true);
+        let pebbles = build_pebbles(&height_at, false, Some(&mut rock_field_data));
+        let wrack = build_wrack(&height_at, Some(&mut rock_field_data));
         let input = SceneryInput {
             groves: &groves,
-            reef: Some(external::build_reef(&height_at)),
+            reef: Some(reef),
             pier: Some(pier_mesh),
             pier_proxy: Some(pier_proxy),
-            pebbles: external::build_pebbles(&height_at, false, Some(&rock_field_data)),
-            wrack: Some(external::build_wrack(&height_at, Some(&rock_field_data))),
+            pebbles,
+            wrack: Some(wrack),
             colonies: Some(colonies),
             crags: None,
         };
@@ -930,15 +963,17 @@ impl TerrainSystem {
         let floater_meshes: Vec<FloaterMesh> = FLOATER_KINDS
             .iter()
             .map(|&kind| {
-                let tpl = external::get_floater_template(kind);
+                let tpl = get_floater_template(kind);
                 let mut vdata = coast::interleave_pnca(&tpl.mesh.positions, &tpl.mesh.normals, (!tpl.mesh.colors.is_empty()).then_some(&tpl.mesh.colors[..]));
-                if kind == "jetski" {
-                    external::mark_jet_ski_fabric(&tpl.mesh, &mut vdata);
+                let jet = kind == FloaterKind::JetSki;
+                if jet {
+                    mark_jet_ski_fabric(tpl.mesh.rider_vertex, tpl.mesh.helmet_vertex, &mut vdata);
                 }
                 let vb = buffer_init(device, queue, "uw-floater-vb", bytemuck::cast_slice(&vdata), wgpu::BufferUsages::VERTEX);
-                let ib = tpl.indexed.then(|| (buffer_init(device, queue, "uw-ski-detail", bytemuck::cast_slice(&tpl.mesh.indices), wgpu::BufferUsages::INDEX), tpl.mesh.indices.len() as u32));
-                let mut draw = make_draw(device, queue, &bgl1, if kind == "jetski" { 6 } else { 2 }, floater_base_slot as u32, tpl.rough, tpl.metal, &model_buf);
-                if kind == "jetski" {
+                // The untransformed src builds no render indices for any floater.
+                let ib = None;
+                let mut draw = make_draw(device, queue, &bgl1, if jet { 6 } else { 2 }, floater_base_slot as u32, tpl.rough as f32, tpl.metal as f32, &model_buf);
+                if jet {
                     draw.shadow = Some(bind::group(device, "uw-ski-shadow", &sh_bgl1, &[draw.buf.as_entire_binding(), model_buf.as_entire_binding()]));
                 }
                 FloaterMesh { kind, vb, vertex_count: (tpl.mesh.positions.len() / 3) as u32, ib, draw, start: 0, count: 0 }
@@ -947,7 +982,7 @@ impl TerrainSystem {
 
         let mut sys = TerrainSystem {
             caustic_strength: 1.0,
-            height: ter.height,
+            height: std::sync::Arc::new(ter.height),
             ter_vb,
             ter_ib,
             ter_index_count,
@@ -1675,10 +1710,10 @@ impl ValleyCpu {
     pub fn build(rock_positions: &[f32]) -> Self {
         let mut t = valley::build_valley();
         let height_at = |x: f64, z: f64| t.height.height_at(x, z);
-        let mut groves = external::build_river_groves(&height_at);
+        let mut groves = build_river_groves(&height_at, &valley::river_center, &valley::river_half_width);
         let mut crags = crags::build_crags(&height_at);
         valley_visibility::apply_valley_visibility(&mut t.colors, &mut crags.colors);
-        groves.scrub.extend(crags.anchors.iter().map(|a| Plant { x: a.x, y: a.y, z: a.z, yaw: a.yaw, size: a.size, height: a.height, bracken: false }));
+        groves.scrub.extend(crags.anchors.iter().map(|a| Plant { x: a.x, y: a.y, z: a.z, yaw: a.yaw, size: a.size, height: a.height, bracken: None }));
         let height_at = |x: f64, z: f64| t.height.height_at(x, z);
         let mut rand = js::Lcg(983);
         struct Spot {
@@ -1794,15 +1829,15 @@ impl ValleyCpu {
                 ValleyPatch { bounds: [p.x - d, p.y - d, p.z - d, p.x + d, p.y + d, p.z + d], first, scale, main: -1, mirror: -1 }
             })
             .collect();
-        external::settle_groves(&mut groves, &height_at, rock_positions, &models[16..offset * 16], true, None);
-        let crag_tiles: Vec<external::MeshTile> = crags.tiles.iter().map(|t| external::MeshTile { first_index: t.first_index, index_count: t.index_count, bounds: t.bounds.map(|v| v as f64) }).collect();
+        settle_groves(&mut groves, &height_at, rock_positions, &models[16..offset * 16], true, None);
+        let crag_tiles: Vec<Tile> = crags.tiles.iter().map(|t| Tile { first_index: t.first_index, index_count: t.index_count, bounds: t.bounds.map(|v| v as f64) }).collect();
         let crag_mesh = Mesh { positions: crags.positions.clone(), normals: crags.normals.clone(), colors: crags.colors.clone(), indices: crags.indices.clone() };
         let input = SceneryInput {
             groves: &groves,
             reef: None,
             pier: None,
             pier_proxy: None,
-            pebbles: external::build_pebbles(&height_at, true, None),
+            pebbles: build_pebbles(&height_at, true, None),
             wrack: None,
             colonies: None,
             crags: Some((&crag_mesh, crag_tiles)),

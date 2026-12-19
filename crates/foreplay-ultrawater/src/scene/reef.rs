@@ -7,8 +7,10 @@
 //! Positions and colours are plain JS arrays upstream (`f64` until the final
 //! `Float32Array`), so they are kept as `f64` here.
 
+// Faithful translation of the JS (constants, loops and NaN-sensitive comparisons).
+#![allow(clippy::collapsible_if, clippy::needless_range_loop)]
 use super::js_math::{cos, exp, hypot2, hypot3, pow, round, sin, Lcg};
-use super::props_deps::compute_vertex_normals;
+use super::terrain::geometry::compute_vertex_normals;
 use std::f64::consts::PI;
 
 /// `heightAt(x, z)` of the rendered terrain.

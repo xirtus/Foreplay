@@ -6,6 +6,7 @@
 //! `atan`, and differs from V8's `sin`/`cos`/`pow` by one ulp in under 1% / 4%
 //! of cases (the platform libm differs 2-4x more often). After the `f32`
 //! conversion of the outputs those cases almost never show.
+#![allow(clippy::should_implement_trait)]
 
 /// `Math.sin`.
 #[inline]

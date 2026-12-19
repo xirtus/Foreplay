@@ -6,7 +6,8 @@
 //! are bit-identical.
 use foreplay_ultrawater::scene::groves::{self, Plant, PlantMesh};
 use foreplay_ultrawater::scene::pebbles::{self, TiledMesh};
-use foreplay_ultrawater::scene::props_deps::{channel, river_center, river_half_width};
+use foreplay_ultrawater::scene::terrain::headwaters::channel;
+use foreplay_ultrawater::scene::terrain::valley::{river_center, river_half_width};
 use foreplay_ultrawater::scene::{island_height::island_height, noise::value_noise, wrack};
 use std::collections::HashMap;
 use std::path::PathBuf;

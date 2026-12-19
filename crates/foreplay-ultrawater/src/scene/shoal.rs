@@ -2,6 +2,8 @@
 //! schools of fifteen reef fish, one indexed body mesh instanced per fish,
 //! drawn in the opaque pass with their own pipeline (`uw-shoal`).
 
+// Faithful translation of the JS (constants, loops and NaN-sensitive comparisons).
+#![allow(clippy::approx_constant)]
 use super::js_math::{cos, hypot3, sin};
 use crate::engine::frustum::{aabb_in_frustum, extract_frustum_planes_rz};
 use crate::engine::samplers::Samplers;

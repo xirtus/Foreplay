@@ -19,11 +19,17 @@
 //! 6. `uw_post_compute` (`post.encodeCompute`) and `uw_post_comp` (composite to
 //!    the swap target).
 //!
-//! Not ported yet (each is an explicit hook or placeholder, never a silent stub):
-//! WaveCaustics (black caustic targets), WaterQuery (camera water height = 0),
-//! Floaters / JetPilot (no impacts, wake inactive), Spray / MarineSnow
-//! (transparent hooks), terrain / props / jet ski ([`OpaqueScene`]), river and
-//! falls (inland views draw no water).
+//! The frame owns main.js's water-side systems: WaveCaustics, WaterQuery
+//! (camera water height + floater buoyancy readback), Floaters with the
+//! JetPilot, JetWake, Spray and MarineSnow. The opaque world (terrain, props,
+//! shoal, gulls: [`crate::app::island::IslandScene`]) plugs in through
+//! [`OpaqueScene`]. Not ported: river and falls (inland views draw no water).
+//!
+//! CPU order per frame (`renderFrame`): `query.poll` -> `camWater` ->
+//! `floaters.ingest(query, 1)` -> `floaters.step(dt)` -> `wake.update(pilot)` ->
+//! `terrain.syncFloaters` -> `followTrack` -> `clampCamera` ->
+//! `query.prepare(floaters.collectPoints([eye]))` -> waterline / exposure ->
+//! encode + submit -> `query.notifySubmitted`.
 
 use crate::app::views::{self, Pose, ViewSetup, Waterline};
 use crate::engine::mat4::{CameraState, Mat4};
@@ -31,8 +37,16 @@ use crate::engine::planar_reflection::{PlanarReflection, ReflectionCamera};
 use crate::engine::post_fx::PostFx;
 use crate::engine::samplers::Samplers;
 use crate::gpu::mipgen::MipGenerator;
-use crate::scene::floater_shadow::{FloaterBody, ShadowMaps};
+use crate::engine::frustum::extract_frustum_planes_rz;
+use crate::scene::floater_shadow::{FloaterBody as ShadowBody, ShadowMaps};
+use crate::scene::floaters::{FloaterBody, Floaters, HeightField};
 use crate::scene::island_height;
+use crate::scene::navigation::{NavEvent, NavKey, Navigation, PilotSlot};
+use crate::scene::routes::{self, follow_orbit, JetPilot, OrbitControls};
+use crate::water::caustics::{WaveCaustics, BOTH};
+use crate::water::marine_snow::MarineSnow;
+use crate::water::spray::{Spray, SprayInputs, SprayRock};
+use crate::water::water_query::{ShoreViews as QueryShoreViews, WaterQuery};
 use crate::scene::sky::SkySystem;
 use crate::water::bake_textures::{bake_water_textures, WaterTextures};
 use crate::water::coastal_memory::{CoastalCamera, CoastalMemory, Footprint};
@@ -40,7 +54,7 @@ use crate::water::ocean_sim::{OceanParams, OceanSim, CASCADE_LENGTHS};
 use crate::water::ocean_surface::{OceanSurface, SurfaceTextures};
 use crate::water::shore_map::{bake_island_shore_map, ShoreMap};
 use crate::water::underwater_pass::{ShoreViews, UnderwaterPass};
-use crate::water::water_shared::{new_slab, pack_shared_uniforms, Impact, JetWake, SharedInputs, SharedSlab, SprayParams, SurfaceParams, WATER_SHARED_BYTES};
+use crate::water::water_shared::{new_slab, pack_shared_uniforms, JetWake, SharedInputs, SharedSlab, SurfaceParams, WATER_SHARED_BYTES};
 use std::cell::RefCell;
 
 /// Gelatin's HDR scene format.
@@ -90,7 +104,7 @@ pub struct SceneContext<'a> {
     pub samplers: &'a Samplers,
     pub textures: &'a WaterTextures,
     pub mipgen: &'a mut MipGenerator,
-    /// `caustics.nearView` / `caustics.deepView` (placeholders until WaveCaustics is ported).
+    /// `caustics.nearView` / `caustics.deepView`.
     pub caustics_near: &'a wgpu::TextureView,
     pub caustics_deep: &'a wgpu::TextureView,
     pub msaa: u32,
@@ -118,6 +132,9 @@ pub struct ReflectionDraw<'a> {
     pub cam_buf: &'a wgpu::Buffer,
     /// Un-oblique reflected viewProj (culling).
     pub view_proj: Mat4,
+    /// `reflection.reflViewProj` (oblique near plane at y = 0).
+    pub refl_view_proj: &'a Mat4,
+    pub elapsed: f64,
     /// `reflection.height`.
     pub height: u32,
     pub sea_clip: bool,
@@ -141,6 +158,8 @@ pub struct TransparentDraw<'a> {
 
 /// Per-frame CPU state handed to [`OpaqueScene::update`] (`terrain.syncFloaters`, ...).
 pub struct FrameInfo<'a> {
+    /// `floaters.bodies` after this frame's step.
+    pub bodies: &'a [FloaterBody],
     pub elapsed: f64,
     pub dt: f64,
     pub cam: &'a CameraState,
@@ -158,10 +177,21 @@ pub trait OpaqueScene {
     fn set_inland(&mut self, inland: bool) {}
     /// `selectView` hook for view-specific state (coveProps, JetPilot, track bounds).
     fn select_view(&mut self, view: &ViewSetup) {}
-    /// `terrain.heightAt(x, z)` (clampCamera); the first scene that answers wins.
+    /// `terrain.heightAt(x, z)`; the first scene that answers wins.
     fn height_at(&self, x: f64, z: f64) -> Option<f64> {
         None
     }
+    /// `clampCamera()`'s floor under the eye (default `heightAt + 0.8`; the
+    /// inland gorge also keeps the eye 1.3 m above the upper river).
+    fn camera_floor(&self, x: f64, z: f64) -> Option<f64> {
+        self.height_at(x, z).map(|h| h + 0.8)
+    }
+    /// `floaters.heightAt` (`terrain.heightAt` with its `upperBound`), owned.
+    fn height_field(&self) -> Option<Box<dyn HeightField>> {
+        None
+    }
+    /// `terrain.setTrackBounds(bounds)` (`updateTrackBounds`).
+    fn set_track_bounds(&mut self, bounds: Option<[f64; 4]>) {}
     /// `terrain.causticStrength` (first scene that answers; default 1).
     fn caustic_strength(&self) -> Option<f32> {
         None
@@ -172,23 +202,26 @@ pub trait OpaqueScene {
     }
     /// CPU step after the floaters (`terrain.syncFloaters(floaters.bodies)`).
     fn update(&mut self, info: &FrameInfo<'_>) {}
-    /// `floaters.bodies` for the floater shadow fit; concatenated.
-    fn floater_bodies(&self) -> Vec<FloaterBody> {
-        Vec::new()
+    /// `waterVisibility.sync(floaters.bodies)` (+ the gulls' `sample(elapsed)`),
+    /// before the caustics and the reflection.
+    fn sync_visibility(&mut self, bodies: &[FloaterBody], elapsed: f64) {}
+    /// `waterVisibility.caustics(planes, shafts)`: caustic targets with a receiver in view.
+    fn caustics_mask(&self, planes: &[f32; 24], shafts: bool) -> Option<u32> {
+        None
     }
     /// `terrain.drawStaticShadow(pass)` (sun moved). `sun_cam_buf` = `shadows.sunMatrix`.
     fn draw_static_shadow(&mut self, pass: &mut wgpu::RenderPass<'_>, sun_cam_buf: &wgpu::Buffer) {}
     /// `terrain.drawFloatersShadow(pass)`. `float_cam_buf` = `shadows.floatMatrix`.
     fn draw_floaters_shadow(&mut self, pass: &mut wgpu::RenderPass<'_>, float_cam_buf: &wgpu::Buffer) {}
     /// `waterVisibility.reflects(planes)`: anything above water in the reflected frustum.
-    fn reflects(&self, planes: &[f32; 24]) -> bool {
+    fn reflects(&mut self, planes: &[f32; 24]) -> bool {
         false
     }
     /// `terrain.drawReflection(...)` into the 1x planar reflection pass.
     fn draw_reflection(&mut self, pass: &mut wgpu::RenderPass<'_>, ctx: &ReflectionDraw<'_>) {}
     /// `terrain.drawMain(...)` and `shoal.draw(...)` in the MSAA opaque pass (before the sky).
     fn draw_main(&mut self, pass: &mut wgpu::RenderPass<'_>, ctx: &MainDraw<'_>) {}
-    /// After the ocean surface in the 1x transparent pass (`spray.draw`, `snow.draw`).
+    /// After the ocean surface, spray and marine snow in the 1x transparent pass.
     fn draw_transparent(&mut self, pass: &mut wgpu::RenderPass<'_>, ctx: &TransparentDraw<'_>) {}
 }
 
@@ -254,9 +287,6 @@ fn placeholder(device: &wgpu::Device, queue: &wgpu::Queue, label: &str, layers: 
     (t, v)
 }
 
-/// `trackPose(name, elapsed, pilot, aspect)` as a hook: (view name, elapsed, aspect) -> pose.
-pub type TrackFn = Box<dyn FnMut(&str, f64, f64) -> Option<Pose>>;
-
 /// The frame host (main.js state + the Gelatin viewer).
 pub struct Frame {
     device: wgpu::Device,
@@ -282,16 +312,22 @@ pub struct Frame {
     pub reflection: PlanarReflection,
     pub underwater: UnderwaterPass,
     pub post: PostFx,
-    /// `spray.params` (packed into WaterShared; the Spray draw is a transparent hook).
-    pub spray_params: SprayParams,
+    pub caustics: WaveCaustics,
+    /// `query`: camera + floater water heights, 1-2 frames late.
+    pub query: WaterQuery,
+    pub floaters: Floaters,
+    /// main.js `pilot !== null`: the view's jet ski (it lives in its body's
+    /// `pilot` slot, [`Floaters::pilot_body`]).
+    pub pilot: bool,
+    pub spray: Spray,
+    pub snow: MarineSnow,
+    /// Gelatin's orbit controller state that `followOrbit` writes.
+    pub controls: OrbitControls,
+    /// `mountNavigation` (WASD steers the followed jet ski).
+    pub navigation: Navigation,
     /// The opaque world: terrain, props, jet ski (empty = open sea).
     pub scenes: Vec<Box<dyn OpaqueScene>>,
-    /// Track camera hook (`trackPose(name, elapsed, pilot, aspect)`): until the
-    /// routes port provides it, track views hold their first-frame pose.
-    pub track: Option<TrackFn>,
     _rock_placeholder: Option<wgpu::Texture>,
-    _caustics: [wgpu::Texture; 2],
-    caustic_views: [wgpu::TextureView; 2],
     depth_resolve_bgl: wgpu::BindGroupLayout,
     depth_resolve_pipe: wgpu::RenderPipeline,
     pub targets: Option<RenderTargets>,
@@ -343,6 +379,7 @@ impl Frame {
         build_scenes: impl FnOnce(&mut SceneContext<'_>) -> Vec<Box<dyn OpaqueScene>>,
     ) -> Self {
         let samplers = Samplers::new(device);
+        let hero_rock = island_height::hero_rock();
         let shared_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("uw-water-shared"),
             size: WATER_SHARED_BYTES as u64,
@@ -355,9 +392,7 @@ impl Frame {
         let sky = SkySystem::new(device, queue, &mut mipgen, &shared_buf, &samplers, quality.msaa, !quality.mobile);
         let tex = bake_water_textures(device, queue, &mut mipgen, 512);
         let ocean = OceanSim::new(device, queue, &mut mipgen, OceanParams::default());
-        // TODO(caustics): WaveCaustics targets; black until src/water/Caustics.js is ported.
-        let (c0, cv0) = placeholder(device, queue, "uw-caustics-near (placeholder)", &[[0.0; 4]], wgpu::TextureViewDimension::D2);
-        let (c1, cv1) = placeholder(device, queue, "uw-caustics-deep (placeholder)", &[[0.0; 4]], wgpu::TextureViewDimension::D2);
+        let caustics = WaveCaustics::new(device, queue, &ocean, &mut mipgen, &samplers.lin_rep);
         let shadows = ShadowMaps::new(device, queue, if quality.mobile { 2048 } else { 4096 }, 1024);
 
         let scenes = {
@@ -371,8 +406,8 @@ impl Frame {
                 samplers: &samplers,
                 textures: &tex,
                 mipgen: &mut mipgen,
-                caustics_near: &cv0,
-                caustics_deep: &cv1,
+                caustics_near: caustics.near_view(),
+                caustics_deep: caustics.deep_view(),
                 msaa: quality.msaa,
                 hdr_format: HDR_FORMAT,
                 depth_format: DEPTH_FORMAT,
@@ -410,7 +445,6 @@ impl Frame {
             },
             &samplers,
         );
-        let hero_rock = island_height::hero_rock();
         // surface.params.rock = [heroRock.x, heroRock.z, 8.5, 0];
         let surface_params = SurfaceParams { rock: [hero_rock.0 as f32, hero_rock.1 as f32, 8.5, 0.0], ..Default::default() };
         let reflection = PlanarReflection::new(device, queue, quality.reflection_scale);
@@ -418,12 +452,51 @@ impl Frame {
             device,
             &shared_buf,
             ShoreViews { texture: &shore.texture, travel: &shore.travel, surf: &shore.surf, rock_field },
-            &cv0,
-            &cv1,
+            caustics.near_view(),
+            caustics.deep_view(),
             &shadows.sun_depth_view,
             &shadows.float_depth_view,
             &samplers,
         );
+        // const query = new WaterQuery(device, sharedBuf, ocean, shore, samplers, 512, mobile ? 3 : 6);
+        let query = WaterQuery::new(
+            device,
+            queue,
+            &shared_buf,
+            &ocean,
+            QueryShoreViews { texture: &shore.texture, travel: &shore.travel, surf: &shore.surf, rock_field },
+            &samplers.lin_rep,
+            &samplers.lin_clamp,
+            512,
+            if quality.mobile { 3 } else { 6 },
+        );
+        // const floaters = new Floaters({ heightAt: terrain.heightAt });
+        let height_field: Box<dyn HeightField> = scenes.iter().find_map(|s| s.height_field()).unwrap_or_else(|| Box::new(island_height::island_height));
+        let floaters = Floaters::new(height_field);
+        // new Spray(..., [...terrain.shoreRocks, { x: heroRock.x, z: heroRock.z, r: 8.5, hero: true }]);
+        let mut spray_rocks: Vec<SprayRock> = footprints.iter().map(|f| SprayRock { x: f.x, z: f.z, r: f.r, hero: false }).collect();
+        spray_rocks.push(SprayRock { x: hero_rock.0, z: hero_rock.1, r: 8.5, hero: true });
+        let spray = Spray::new(
+            device,
+            &shared_buf,
+            &ocean,
+            &shore.cpu.data,
+            shore.cpu.size,
+            shore.cpu.extent,
+            SprayInputs {
+                shore: &shore.texture,
+                travel: &shore.travel,
+                surf: &shore.surf,
+                history: &shore.history,
+                rock_field,
+                sky_cube: &sky.cube,
+                lin_rep: &samplers.lin_rep,
+                lin_clamp: &samplers.lin_clamp,
+            },
+            &spray_rocks,
+            150_000,
+        );
+        let snow = MarineSnow::new(device, &shared_buf, 6000);
         let mut post = PostFx::new(device, queue, &shared_buf, &sky.cube, &samplers, swap_format);
         post.params.bloom_strength = if quality.mobile { 0.0 } else { 0.05 };
         post.params.bloom_threshold = 1.5;
@@ -481,12 +554,16 @@ impl Frame {
             reflection,
             underwater,
             post,
-            spray_params: SprayParams::default(),
+            caustics,
+            query,
+            floaters,
+            pilot: false,
+            spray,
+            snow,
+            controls: OrbitControls::default(),
+            navigation: Navigation::new(),
             scenes,
-            track: None,
             _rock_placeholder: rock_placeholder,
-            _caustics: [c0, c1],
-            caustic_views: [cv0, cv1],
             depth_resolve_bgl,
             depth_resolve_pipe,
             targets: None,
@@ -526,9 +603,122 @@ impl Frame {
     pub fn queue(&self) -> &wgpu::Queue {
         &self.queue
     }
-    /// Placeholder caustic views (`caustics.nearView`, `caustics.deepView`).
-    pub fn caustic_views(&self) -> &[wgpu::TextureView; 2] {
-        &self.caustic_views
+    /// `caustics.nearView`, `caustics.deepView`.
+    pub fn caustic_views(&self) -> [&wgpu::TextureView; 2] {
+        [self.caustics.near_view(), self.caustics.deep_view()]
+    }
+
+    /// The view's jet ski and its body, if it has one (`pilot`).
+    pub fn pilot_body(&self) -> Option<(&JetPilot, &FloaterBody)> {
+        if !self.pilot {
+            return None;
+        }
+        let b = self.floaters.pilot_body()?;
+        Some((b.pilot.as_deref()?, b))
+    }
+
+    /// The pilot the navigation may drive: `getPilot()` = `tracking ? pilot : null`.
+    fn pilot_slot(&mut self) -> PilotSlot<'_> {
+        let pilot = if self.pilot { self.floaters.pilot_mut() } else { None };
+        PilotSlot { pilot, tracking: self.tracking }
+    }
+
+    /// `updateTrackBounds()`.
+    pub fn update_track_bounds(&mut self) {
+        let aspect = self.width as f64 / self.height.max(1) as f64;
+        let bounds = if self.tracking { routes::track_bounds(&self.view.name, self.pilot_body().map(|(p, _)| p), aspect) } else { None };
+        for s in &mut self.scenes {
+            s.set_track_bounds(bounds);
+        }
+    }
+
+    fn nav_events(&mut self, events: Vec<NavEvent>) {
+        for e in events {
+            match e {
+                NavEvent::FreeCamera => self.free_camera(),
+                NavEvent::StopTour => {
+                    self.touring = false;
+                    self.update_track_bounds();
+                }
+            }
+        }
+    }
+
+    /// The `keydown` listener of navigation.js for W / A / S / D.
+    pub fn key_down(&mut self, key: NavKey, shift: bool) {
+        let mut events = Vec::new();
+        let mut nav = std::mem::take(&mut self.navigation);
+        nav.key_down(Some(key), shift, false, &mut self.pilot_slot(), &mut events);
+        self.navigation = nav;
+        self.nav_events(events);
+    }
+
+    /// The `keyup` listener of navigation.js.
+    pub fn key_up(&mut self, key: NavKey, shift: bool) {
+        let mut events = Vec::new();
+        let mut nav = std::mem::take(&mut self.navigation);
+        nav.key_up(Some(key), shift, &mut self.pilot_slot(), &mut events);
+        self.navigation = nav;
+        self.nav_events(events);
+    }
+
+    /// `navigation.reset()` (blur, view change).
+    pub fn reset_navigation(&mut self) {
+        let mut nav = std::mem::take(&mut self.navigation);
+        nav.reset(&mut self.pilot_slot());
+        self.navigation = nav;
+    }
+
+    /// `freeCamera()`: the player took the camera.
+    pub fn free_camera(&mut self) {
+        self.composed = false;
+        if self.tracking || self.touring {
+            self.tracking = false;
+            self.touring = false;
+            self.update_track_bounds();
+        }
+    }
+
+    /// `toggleTracking()` (the showcase's track button).
+    pub fn toggle_tracking(&mut self) {
+        if !routes::is_track(&self.view.name) {
+            return;
+        }
+        self.reset_navigation();
+        if !self.pilot && (self.view.name == "Jet ski chase" || self.view.name == "Surf run") {
+            let name = self.view.name.clone();
+            self.select_view(&name, false);
+            return;
+        }
+        self.touring = false;
+        self.tracking = !self.tracking;
+        self.update_track_bounds();
+    }
+
+    /// True while the camera chases a jet ski the keys steer.
+    pub fn riding(&self) -> bool {
+        self.tracking && self.pilot
+    }
+
+    /// Host key J (not upstream: the demo's track button): ride a jet ski.
+    /// Outside a jet ski view it selects 'Jet ski chase' (which spawns its
+    /// `JetPilot`); on one it toggles the chase camera (`toggleTracking`).
+    pub fn toggle_ride(&mut self) {
+        let jet_view = self.view.name == "Jet ski chase" || self.view.name == "Surf run";
+        if !jet_view {
+            self.select_view("Jet ski chase", false);
+        } else {
+            self.toggle_tracking();
+        }
+    }
+
+    /// Host key Esc while riding: stop following the jet ski (it keeps the pilot).
+    pub fn leave_ride(&mut self) -> bool {
+        if !self.riding() {
+            return false;
+        }
+        self.toggle_tracking();
+        true
     }
 
     /// `syncTargetSizes(w, h)` + Gelatin's render-target allocation.
@@ -617,13 +807,17 @@ impl Frame {
     /// `selectView(name)`. Returns false for an unknown view.
     pub fn select_view(&mut self, name: &str, tour_cut: bool) -> bool {
         let Some(v) = views::select_view(name, self.width as f64, self.height as f64, &island_height::island_height, self.hero_rock) else { return false };
+        self.reset_navigation();
         self.composed = v.composed;
         if !tour_cut {
             self.touring = false;
         }
         self.elapsed = 0.0;
         self.cam_water = 0.0;
+        self.pilot = false;
         self.tracking = v.tracking;
+        self.floaters.clear(None);
+        self.query.reset();
         self.wake.clear();
         self.coast_memory.reset();
         self.ocean.reset();
@@ -646,42 +840,58 @@ impl Frame {
         sp.optics[3] = v.mist;
         sp.shore_wave[0] = v.shore_amplitude;
         self.set_sun(v.sun.0, v.sun.1, v.sun.2);
+        // views[name]()
         self.pose = v.pose;
+        match v.parent.as_str() {
+            "Jet ski chase" => {
+                JetPilot::spawn(&mut self.floaters, false);
+                self.pilot = true;
+            }
+            "Beach walk" | "Pier dive" => routes::cove_props(&mut self.floaters),
+            "Surf run" => {
+                JetPilot::spawn(&mut self.floaters, true);
+                self.pilot = true;
+                routes::cove_props(&mut self.floaters);
+            }
+            "Flotsam" => {
+                let (e, t) = (v.pose.eye, v.pose.target);
+                self.floaters.spawn(e, [t[0] - e[0], t[1] - e[1], t[2] - e[2]]);
+            }
+            _ => {}
+        }
         for s in &mut self.scenes {
             s.select_view(&v);
         }
-        self.apply_preset(v.preset);
         self.view = v;
         if self.tracking {
             self.follow_track();
         }
+        self.apply_preset(self.view.preset);
+        self.update_track_bounds();
         true
     }
 
-    /// `followTrack()`: the routes hook, if any.
+    /// `followTrack()`: `trackPose(ui.view, elapsed, pilot, aspect)` then
+    /// `followOrbit(controls, eye, target)` (or `controls.lookAt`).
     fn follow_track(&mut self) {
         let aspect = self.width as f64 / self.height.max(1) as f64;
-        if let Some(track) = self.track.as_mut()
-            && let Some(p) = track(&self.view.name, self.elapsed, aspect)
-        {
+        if let Some(p) = routes::track_pose(&self.view.name, self.elapsed, self.pilot_body(), aspect) {
+            // Applied or LookAt: either way the camera now sits on the pose.
+            let _ = follow_orbit(&mut self.controls, p.eye, p.target);
             self.pose = p;
         }
     }
 
     /// Free camera: set the pose directly (`freeCamera()` + `controls.lookAt`).
     pub fn set_camera_pose(&mut self, pose: Pose) {
-        self.composed = false;
-        self.tracking = false;
-        self.touring = false;
+        self.free_camera();
         self.pose = pose;
     }
 
     /// `clampCamera()`: keep the eye 0.8 m above the ground.
     fn clamp_camera(&mut self) {
         let e = self.pose.eye;
-        // TODO(inland): channel(-z).level and valley.heightAt for the gorge views.
-        let ground = self.scenes.iter().find_map(|s| s.height_at(e[0], e[2])).unwrap_or_else(|| island_height::island_height(e[0], e[2]));
-        let floor = ground + 0.8;
+        let floor = self.scenes.iter().find_map(|s| s.camera_floor(e[0], e[2])).unwrap_or_else(|| island_height::island_height(e[0], e[2]) + 0.8);
         if e[1] < floor {
             let t = self.pose.target;
             self.pose.target = if self.tracking { t } else { [t[0], t[1] + floor - e[1], t[2]] };
@@ -705,22 +915,14 @@ impl Frame {
         }
         self.frame_dt = dt;
         self.elapsed += dt;
-        // TODO(water-query): camWater = query.result[0]; floaters.ingest/step; wake.update(pilot).
-        if self.view.inland {
-            self.cam_water = 0.0;
-        }
-        if self.tracking {
-            self.follow_track();
-        }
-        self.clamp_camera();
+        self.step_world(dt);
         let aspect = self.width as f64 / self.height.max(1) as f64;
         self.camera = CameraState::look_at(self.pose.eye, self.pose.target, CameraState::FOV_Y, aspect, CameraState::NEAR, CameraState::FAR);
         let cam = self.camera.clone();
-        {
-            let info = FrameInfo { elapsed: self.elapsed, dt, cam: &cam, sun_dir: self.sky.sun_dir, view: &self.view };
-            for s in &mut self.scenes {
-                s.update(&info);
-            }
+        // Stage next water query (slot 0 = camera, rest = floater sample cells)
+        if !self.view.inland {
+            let pts = self.floaters.collect_points(&[cam.eye]).to_vec();
+            self.query.prepare(&pts, self.floaters.count, self.floaters.layout, self.elapsed);
         }
 
         let cam_y = cam.eye[1];
@@ -731,6 +933,7 @@ impl Frame {
         let side = if cam_y > self.cam_water + 0.5 { -1.0 } else if cam_y < self.cam_water - 0.5 { 1.0 } else { 0.0 };
         self.surface_params.cam_side = side;
         self.surface.cam_side = side;
+        self.snow.visible = self.frame_near_surface;
         let goal = if self.frame_submerged { self.look_underwater } else { 1.0 };
         self.uw_comp += (goal - self.uw_comp) * (1.0 - (-dt * 3.0).exp());
         self.post.params.exposure = (self.exposure as f64 * self.uw_comp * self.view.exposure_scale as f64) as f32;
@@ -741,6 +944,42 @@ impl Frame {
         self.encode_pre_opaque(&mut enc, &cam);
         self.encode_scene_passes(&mut enc, &cam, swap_view);
         self.queue.submit([enc.finish()]);
+        self.query.notify_submitted();
+    }
+
+    /// The CPU half of `renderFrame` between the clock and the camera: water
+    /// query readback, buoyancy, jet ski, wake, `terrain.syncFloaters`, the
+    /// track camera and `clampCamera`. GPU-free apart from the non-blocking
+    /// readback poll.
+    pub fn step_world(&mut self, dt: f64) {
+        // Pull latest non-blocking GPU water query results (1-2 frames behind, 0 stalls)
+        let _ = self.device.poll(wgpu::PollType::Poll);
+        self.query.poll();
+        if self.view.inland {
+            self.cam_water = 0.0;
+        } else if self.query.result_count > 0 && self.query.result_tag == self.floaters.layout {
+            self.cam_water = self.query.result[0] as f64;
+        }
+        self.floaters.ingest(self.query.result(), 1);
+        self.floaters.step(dt);
+        if self.pilot
+            && let Some(b) = self.floaters.pilot_body()
+            && let Some(p) = b.pilot.as_deref()
+        {
+            self.wake.update(self.elapsed, b.pos, &b.matrix, p.water_speed, p.contact, p.throttle);
+        }
+        let aspect = self.width as f64 / self.height.max(1) as f64;
+        let cam = CameraState::look_at(self.pose.eye, self.pose.target, CameraState::FOV_Y, aspect, CameraState::NEAR, CameraState::FAR);
+        {
+            let info = FrameInfo { bodies: &self.floaters.bodies, elapsed: self.elapsed, dt, cam: &cam, sun_dir: self.sky.sun_dir, view: &self.view };
+            for s in &mut self.scenes {
+                s.update(&info);
+            }
+        }
+        if self.tracking {
+            self.follow_track();
+        }
+        self.clamp_camera();
     }
 
     /// 1. `uw_pre_shadow`: fused ocean FFT + mips, coastal memory.
@@ -750,7 +989,11 @@ impl Frame {
         if !self.view.inland {
             let cc = CoastalCamera { eye: cam.eye, view_proj_reversed_z: cam.view_proj_reversed_z };
             self.coast_memory.encode(&mut cp, self.elapsed, Some(&cc));
-            // TODO(water-query): query.encodeDispatch(cp) / encodeCopy.
+            self.query.encode_dispatch(&mut cp, self.ocean.parity());
+        }
+        drop(cp);
+        if !self.view.inland {
+            self.query.encode_copy(enc);
         }
     }
 
@@ -769,12 +1012,18 @@ impl Frame {
         {
             self.sky.prepare_tour(enc, e, a, Some(c));
         }
-        let bodies: Vec<FloaterBody> = self.scenes.iter().flat_map(|s| s.floater_bodies()).collect();
+        let bodies: Vec<ShadowBody> = self.floaters.bodies.iter().map(|b| ShadowBody { pos: b.pos.map(|v| v as f32), radius: b.radius as f32 }).collect();
         {
             let scenes = &mut self.scenes;
             self.shadows.encode_floater_shadow(enc, &bodies, self.sky.sun_dir, |pass, buf| scenes.iter_mut().for_each(|s| s.draw_floaters_shadow(pass, buf)));
         }
-        // TODO(caustics): caustics.encodeRender(encoder, sky.sunDir, waterVisibility.caustics(...)).
+        // Clip receivers to the depths sampled by each caustic target.
+        let planes = extract_frustum_planes_rz(&cam.view_proj_reversed_z);
+        for s in &mut self.scenes {
+            s.sync_visibility(&self.floaters.bodies, self.elapsed);
+        }
+        let mask = if inland { BOTH } else { self.scenes.iter().find_map(|s| s.caustics_mask(&planes, self.frame_near_surface)).unwrap_or(BOTH) };
+        self.caustics.encode_render(enc, self.sky.sun_dir, mask);
         let rc = ReflectionCamera {
             eye: cam.eye.map(|v| v as f32),
             target: cam.target.map(|v| v as f32),
@@ -786,24 +1035,27 @@ impl Frame {
         };
         let enabled = self.quality.reflections && !self.frame_submerged;
         let refl_height = self.reflection.height;
+        let elapsed = self.elapsed;
         let scenes = RefCell::new(&mut self.scenes);
-        let visible = |planes: &[f32; 24]| scenes.borrow().iter().any(|s| s.reflects(planes));
+        let visible = |planes: &[f32; 24]| scenes.borrow_mut().iter_mut().any(|s| s.reflects(planes));
         self.reflection.encode_render(
             enc,
             &rc,
             enabled,
-            |pass, cam_buf, vp, sea_clip| {
+            |pass, cam_buf, vp, sea_clip, refl_view_proj| {
                 // reflEye is written by encodeRender before the draw: the mirrored eye.
                 let eye = [rc.eye[0], -rc.eye[1], rc.eye[2]];
-                let ctx = ReflectionDraw { cam_buf, view_proj: vp, height: refl_height, sea_clip, eye };
+                let ctx = ReflectionDraw { cam_buf, view_proj: vp, refl_view_proj, elapsed, height: refl_height, sea_clip, eye };
                 scenes.borrow_mut().iter_mut().for_each(|s| s.draw_reflection(pass, &ctx));
             },
             if inland { None } else { Some(&visible) },
         );
         // The queue sees this write before the one shared command buffer is submitted.
         self.pack_shared_uniforms(cam);
-        if self.reflection.needs_mips() {
+        // 1 shared compute pass for caustics + planar reflection mipmaps
+        if self.caustics.needs_mipgen != 0 || self.reflection.needs_mips() {
             let mut cp = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("uw-mips"), timestamp_writes: None });
+            self.caustics.encode_mips(&mut cp);
             self.reflection.encode_mips(&mut cp);
         }
     }
@@ -812,7 +1064,6 @@ impl Frame {
     pub fn pack_shared_uniforms(&mut self, cam: &CameraState) {
         let grid = self.surface.get_grid_params(cam.eye[1] as f32);
         let caustic = self.scenes.iter().find_map(|s| s.caustic_strength()).unwrap_or(1.0);
-        let impacts: [Option<Impact>; 8] = [None; 8]; // TODO(floaters): floaters.impacts / floaters.time
         let inputs = SharedInputs {
             cam,
             width: self.width as f32,
@@ -836,13 +1087,13 @@ impl Frame {
             caustic_strength: caustic,
             lagoon_or_inland: self.view.parent == "Lagoon" || self.view.inland,
             inland: self.view.inland,
-            spray: self.spray_params,
+            spray: self.spray.params,
             underwater: self.underwater.params,
             full_submerged_depth: if self.frame_full_submerged { (self.cam_water - cam.eye[1]) as f32 } else { 0.0 },
             frame_mod64: self.underwater.frame_mod64 as f32,
             near_surface: self.frame_near_surface,
-            impacts,
-            impact_time: 0.0,
+            impacts: self.floaters.shared_impacts(),
+            impact_time: self.floaters.time,
         };
         self.frame_has_impacts = pack_shared_uniforms(&mut self.slab, &inputs);
         self.wake.pack(&mut self.slab);
@@ -914,6 +1165,9 @@ impl Frame {
             } else {
                 // underFlags.w gates sampling. Keep the previous binding through dive and frustum transitions.
                 self.surface.draw(&mut p, self.ocean.parity(), &t.opaque_color_view, &t.resolved_depth_view, self.reflection.color_view(), Some(cam.forward), cam.fov_y, cam.aspect);
+                let eye = cam.eye.map(|v| v as f32);
+                self.spray.draw(&mut p, &t.resolved_depth_view, self.ocean.parity(), Some(eye), Some(&cam.view_proj_reversed_z), self.frame_has_impacts, self.wake.spraying);
+                self.snow.draw(&mut p);
                 let ctx = TransparentDraw {
                     opaque_color: &t.opaque_color_view,
                     resolved_depth: &t.resolved_depth_view,

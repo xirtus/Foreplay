@@ -5,10 +5,11 @@
 //!
 //! Ported from Ultra Water (MIT, (c) 2026 Humpalumps).
 //!
-//! Track views (`routes.js` `trackPose`, owned by the routes port) start from a
-//! static pose: `trackPose(name, 0)` with the pilot as `JetPilot`'s constructor
-//! leaves it, printed by `tools/rec/host_views.mjs`. TODO(routes): follow the
-//! track every frame through [`crate::app::frame::Frame::track`].
+//! Track views start from `trackPose(name, 0)` (routes.js, [`crate::scene::routes`])
+//! with the pilot as `JetPilot`'s constructor leaves it; the frame host then
+//! follows the track every frame.
+
+pub use crate::scene::routes::{is_track, surf_rock_eye, waterline_state, Pose, WaterlineState as Waterline, TRACKS};
 
 /// `releaseTour`: the public menu / tour order with seconds per shot.
 pub const RELEASE_TOUR: [(&str, f64); 15] = [
@@ -47,13 +48,6 @@ pub fn next_tour_index(index: usize, repeat: bool) -> Option<usize> {
 
 /// `LIP_LEVEL` (src/scene/headwaters.js): the main waterfall lip height.
 pub const LIP_LEVEL: f64 = 16.25;
-
-/// An eye/target camera pose.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Pose {
-    pub eye: [f64; 3],
-    pub target: [f64; 3],
-}
 
 /// `composeView(name, aspect = 16 / 9, progress = .5)`.
 pub fn compose_view(name: &str, aspect: f64, progress: f64) -> Option<Pose> {
@@ -102,12 +96,6 @@ pub fn scene_sun(name: &str) -> Option<(f32, f32, f32)> {
     }
 }
 
-/// `tracks` / `isTrack` (routes.js).
-pub const TRACKS: [&str; 5] = ["Jet ski chase", "Beach walk", "Pier dive", "Surf run", "Falls sweep"];
-pub fn is_track(name: &str) -> bool {
-    TRACKS.contains(&name)
-}
-
 /// `isInland(parent)` (main.js).
 pub fn is_inland(parent: &str) -> bool {
     matches!(parent, "Waterfall" | "River" | "Headwaters")
@@ -126,27 +114,6 @@ pub fn coast(bearing_deg: f64, height: &dyn Fn(f64, f64) -> f64) -> [f64; 2] {
 /// `sunBearing()` (main.js) for a sky azimuth in degrees.
 pub fn sun_bearing(azimuth_deg: f64) -> f64 {
     std::f64::consts::FRAC_PI_2 - azimuth_deg * std::f64::consts::PI / 180.0
-}
-
-/// `surfRockEye(rock)` (routes.js). TODO(routes): move to the routes port.
-pub fn surf_rock_eye(rock: (f64, f64)) -> [f64; 3] {
-    let length = rock.0.hypot(rock.1);
-    let length = if length == 0.0 { 1.0 } else { length };
-    let (x, z) = (rock.0 / length, rock.1 / length);
-    [rock.0 + x * 13.0 - z * 23.0, 7.3, rock.1 + z * 13.0 + x * 23.0]
-}
-
-/// `waterlineState(previous, delta, dt)` (routes.js): lens submersion with
-/// hysteresis and the droplet fade after surfacing. TODO(routes): move.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Waterline {
-    pub submerged: bool,
-    pub droplets: f64,
-}
-pub fn waterline_state(previous: Waterline, delta: f64, dt: f64) -> Waterline {
-    let submerged = if previous.submerged { delta < 0.18 } else { delta < -0.28 };
-    let droplets = if submerged { 0.0 } else if previous.submerged { 1.0 } else { 0f64.max(previous.droplets - dt / 5.0) };
-    Waterline { submerged, droplets }
 }
 
 /// One `WATER_PRESETS` entry.
@@ -230,18 +197,19 @@ pub struct ViewSetup {
     pub pilot: bool,
 }
 
-/// Static first-frame poses of the track views: upstream `trackPose(name, 0)`
-/// at 16:9 (`tools/rec/host_views.mjs`). TODO(routes): replace with `trackPose`.
+/// First-frame pose of a track view: `trackPose(name, 0, pilot, 16 / 9)`
+/// with a fresh `JetPilot` for the chase and surf tracks.
 pub fn track_start_pose(name: &str) -> Option<Pose> {
-    let p = |eye, target| Some(Pose { eye, target });
-    match name {
-        "Beach walk" => p([-37.057465705437394, 1.99, 129.63354054097192], [-23.44036827926353, 0.67, 135.92437972871858]),
-        "Pier dive" => p([9.5, 2.28, 169.0], [19.7, 1.57, 161.0]),
-        "Jet ski chase" => p([-5.442726769440034, 1.49, 396.7363507736874], [-7.0461663139654, 0.5, 391.50421110780917]),
-        "Surf run" => p([-25.171224199838527, 3.68, 193.88586423905525], [-23.813120854874686, 0.5, 184.26274067347563]),
-        "Falls sweep" => p([4.4, 27.4, -1.760454555146034], [0.0, 15.0, 0.6]),
-        _ => None,
+    use crate::scene::floaters::Floaters;
+    use crate::scene::routes::{track_pose, JetPilot};
+    let aspect = 16.0 / 9.0;
+    if name == "Jet ski chase" || name == "Surf run" {
+        let mut floaters = Floaters::new(Box::new(crate::scene::island_height::island_height));
+        let i = JetPilot::spawn(&mut floaters, name == "Surf run");
+        let body = &floaters.bodies[i];
+        return track_pose(name, 0.0, Some((body.pilot.as_deref()?, body)), aspect);
     }
+    track_pose(name, 0.0, None, aspect)
 }
 
 /// `views[name]()` (the `presets` table of main.js): the camera pose of a view.

@@ -8,6 +8,7 @@
 //! `covePiles`, `pierFrame`) that the shore worker passes to `bakeContactTile`.
 
 use crate::water::shore_map::{upload_half_texture, ShoreMap, ShoreMapCpu};
+use crate::engine::frustum::{aabb_in_frustum_f64, extract_frustum_planes_rz};
 
 /// Tile resolution (cells).
 pub const SIZE: u32 = 256;
@@ -45,23 +46,10 @@ pub struct Footprint {
     pub r: f64,
 }
 
-/// `pierFrame(t)` (`src/scene/cove.js`): jetty centreline point and normal.
-pub fn pier_frame(t: f64) -> (f64, f64, f64, f64) {
-    let slope = (2.0 + 12.0 * t) / 39.0;
-    let nx = 1.0 / 1.0f64.hypot(slope);
-    (12.0 + 2.0 * t + 6.0 * t * t, 124.0 + 39.0 * t, nx, -slope * nx)
-}
-
-/// `covePiles` (`src/scene/cove.js`): 22 jetty piles, r = 0.2 m.
+/// `covePiles` (`src/scene/cove.js`): 22 jetty piles, r = 0.2 m, as
+/// footprints (built by [`crate::scene::terrain::pier::cove_piles`], V8 `Math.hypot`).
 pub fn cove_piles() -> Vec<Footprint> {
-    let mut out = Vec::with_capacity(22);
-    for i in 0..=10 {
-        let (x, z, nx, nz) = pier_frame(i as f64 / 10.0);
-        for side in [-1.0, 1.0] {
-            out.push(Footprint { x: x + side * 1.29 * nx, z: z + side * 1.29 * nz, r: 0.2 });
-        }
-    }
-    out
+    crate::scene::terrain::pier::cove_piles().into_iter().map(|(x, z, r)| Footprint { x, z, r }).collect()
 }
 
 /// `coveRocks` (`src/scene/cove.js`).
@@ -197,35 +185,6 @@ pub fn create_coastal_history(device: &wgpu::Device) -> wgpu::Texture {
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     })
-}
-
-/// `extractFrustumPlanesRZ(vp, out)` (`src/engine/frustum.js`), reversed-Z, f32 like the JS.
-pub fn extract_frustum_planes_rz(vp: &[f32; 16]) -> [f32; 24] {
-    let mut o = [0.0f32; 24];
-    for c in 0..4 {
-        let (r0, r1, r2, r3) = (vp[c * 4], vp[c * 4 + 1], vp[c * 4 + 2], vp[c * 4 + 3]);
-        o[c] = r3 + r0;
-        o[4 + c] = r3 - r0;
-        o[8 + c] = r3 + r1;
-        o[12 + c] = r3 - r1;
-        o[16 + c] = r2;
-        o[20 + c] = r3 - r2;
-    }
-    o
-}
-
-/// `aabbInFrustum(planes, ...)` (`src/engine/frustum.js`).
-pub fn aabb_in_frustum(p: &[f32; 24], min: [f64; 3], max: [f64; 3]) -> bool {
-    for i in (0..24).step_by(4) {
-        let (a, b, c, d) = (p[i] as f64, p[i + 1] as f64, p[i + 2] as f64, p[i + 3] as f64);
-        let px = if a >= 0.0 { max[0] } else { min[0] };
-        let py = if b >= 0.0 { max[1] } else { min[1] };
-        let pz = if c >= 0.0 { max[2] } else { min[2] };
-        if a * px + b * py + c * pz + d < 0.0 {
-            return false;
-        }
-    }
-    true
 }
 
 /// The camera fields `CoastalMemory.visible` reads (`cam.eye`, `cam.viewProjReversedZ`).
@@ -379,7 +338,7 @@ impl CoastalMemory {
             return false;
         }
         let planes = extract_frustum_planes_rz(&cam.view_proj_reversed_z);
-        aabb_in_frustum(&planes, [CX - HALF, -3.0, CZ - HALF], [CX + HALF, 4.0, CZ + HALF])
+        aabb_in_frustum_f64(&planes, [CX - HALF, -3.0, CZ - HALF], [CX + HALF, 4.0, CZ + HALF])
     }
 
     /// `encode(pass, time, cam)`: catch up the 60 Hz ticks since the last frame

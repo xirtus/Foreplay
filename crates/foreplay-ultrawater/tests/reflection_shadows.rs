@@ -91,14 +91,14 @@ fn planar_reflection_matches_upstream_and_mips() {
     let mut enc = device.create_command_encoder(&Default::default());
     // Below the water: skipped.
     let under = ReflectionCamera { eye: [0.0, -1.0, 0.0], ..cam };
-    assert!(!refl.encode_render(&mut enc, &under, true, |_, _, _, _| panic!("submerged"), None));
+    assert!(!refl.encode_render(&mut enc, &under, true, |_, _, _, _, _| panic!("submerged"), None));
     // Culled by the visibility callback.
     let none: &dyn Fn(&[f32; 24]) -> bool = &|_| false;
-    assert!(!refl.encode_render(&mut enc, &cam, true, |_, _, _, _| panic!("culled"), Some(none)));
+    assert!(!refl.encode_render(&mut enc, &cam, true, |_, _, _, _, _| panic!("culled"), Some(none)));
     assert!(!refl.active && refl.active_view == refl.empty_view);
     let mut clip = None;
     let all: &dyn Fn(&[f32; 24]) -> bool = &|_| true;
-    assert!(refl.encode_render(&mut enc, &cam, true, |pass, _buf, _vp, sea_clip| {
+    assert!(refl.encode_render(&mut enc, &cam, true, |pass, _buf, _vp, sea_clip, _ob| {
         clip = Some(sea_clip);
         pass.set_pipeline(&pipe);
         pass.draw(0..3, 0..1);

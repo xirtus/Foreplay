@@ -7,10 +7,12 @@
 //! All arithmetic is `f64` in the upstream order; arrays that are
 //! `Float32Array`s upstream are stored as `f32`.
 
+// Faithful translation of the JS (constants, loops and NaN-sensitive comparisons).
+#![allow(clippy::approx_constant, clippy::neg_cmp_op_on_partial_ord, clippy::needless_range_loop, clippy::manual_range_contains)]
 use super::js_math::{atan2, cos, hypot2, hypot3, pow, sin, Lcg};
 use super::noise::value_noise;
-use super::props_deps::{channel, UPPER_REACH};
-use super::rock_clearance::rock_clearance;
+use super::terrain::headwaters::{channel, UPPER_REACH};
+use super::terrain::rock_clearance::rock_clearance;
 use std::f64::consts::PI;
 
 /// `heightAt(x, z)` of the rendered terrain.

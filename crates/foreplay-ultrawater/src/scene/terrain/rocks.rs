@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use super::external;
+use crate::scene::routes::{surf_rock_eye, track_bounds, track_pose};
 use super::geometry::compute_vertex_normals;
 use super::js::{self, Lcg};
 use super::{derivatives::compute_surface_derivatives, Mesh};
@@ -450,12 +450,12 @@ impl EyeCells {
 pub fn rock_eye_cells(hero: bool) -> EyeCells {
     if hero {
         let (hx, hz) = hero_rock();
-        let [x, y, z] = external::surf_rock_eye(hx, hz);
+        let [x, y, z] = surf_rock_eye((hx, hz));
         return EyeCells::new(x - 1.0, 2.0, y, z, 1);
     }
-    let [lo, south, hi, north] = external::track_bounds_beach_walk();
+    let [lo, south, hi, north] = track_bounds("Beach walk", None, 1.0).expect("Beach walk bounds");
     let rock = cove_rocks()[0];
-    let mut cells = EyeCells::new(lo - 0.5, (hi - lo + 1.0) / 6.0, external::track_pose_beach_walk_eye(0.0)[1], (south + north) * 0.5, 6);
+    let mut cells = EyeCells::new(lo - 0.5, (hi - lo + 1.0) / 6.0, track_pose("Beach walk", 0.0, None, 1.0).expect("Beach walk pose").eye[1], (south + north) * 0.5, 6);
     cells.flanks = vec![
         EyeCells::new(rock.x - 1.5, 3.0, 2.8, rock.z + 6.0, 1),
         EyeCells::new(rock.x - 6.0, 3.0, 1.25, rock.z - 4.0, 1),

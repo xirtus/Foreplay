@@ -4,18 +4,19 @@
 use super::geometry::compute_vertex_normals;
 use super::headwaters::{build_headwaters, channel, stream_section, Channel, Headwaters, LIP_BED, LIP_HALF_WIDTH, LIP_LEVEL, UPPER_REACH};
 use super::js::{self, mix, smooth};
+use crate::scene::js_math::sin;
 use crate::scene::noise::{fbm, ridged, value_noise};
 
 /// `riverCenter(z)`: the current shader uses the same centreline.
 pub fn river_center(z: f64) -> f64 {
     let t = js::max(0.0, z - 20.0);
-    6.0 * (t * 0.105).sin() + 4.0 * (t * 0.053).sin()
+    6.0 * sin(t * 0.105) + 4.0 * sin(t * 0.053)
 }
 
 /// `riverHalfWidth(z)`.
 pub fn river_half_width(z: f64) -> f64 {
     let pool = 15.8 + 1.3 * value_noise(z * 0.12, 2.0, 802);
-    let run = 7.95 + 1.21 * (z * 0.173).sin() + 0.82 * fbm(z * 0.23, 0.5, 3, 54);
+    let run = 7.95 + 1.21 * sin(z * 0.173) + 0.82 * fbm(z * 0.23, 0.5, 3, 54);
     mix(pool, run, smooth(17.0, 30.0, z))
 }
 

@@ -9,6 +9,8 @@
 //! pilot (if any) and `tracking`, so a pilot that stops being followed is
 //! released (its keys cleared) exactly as upstream.
 
+// Faithful translation of the JS (constants, loops and NaN-sensitive comparisons).
+#![allow(clippy::collapsible_if, clippy::neg_cmp_op_on_partial_ord)]
 use crate::scene::routes::{JetPilot, OrbitControls, PilotKey};
 use crate::scene::js_math::{self, hypot2};
 

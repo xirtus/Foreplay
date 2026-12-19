@@ -2,9 +2,11 @@
 //! driftwood, dry palm fronds and weed along the upper swash, swept as closed
 //! cross sections along bent spines, plus their contact in the shore layer.
 
+// Faithful translation of the JS (constants, loops and NaN-sensitive comparisons).
+#![allow(clippy::needless_range_loop)]
 use super::js_math::{cos, fround, pow, sin, Lcg};
 use super::pebbles::{shore_contact, ContactFootprint, Tile, TiledMesh, CONTACT_SIZE};
-use super::props_deps::compute_vertex_normals;
+use super::terrain::geometry::compute_vertex_normals;
 use std::f64::consts::PI;
 
 /// `heightAt(x, z)` of the rendered terrain.

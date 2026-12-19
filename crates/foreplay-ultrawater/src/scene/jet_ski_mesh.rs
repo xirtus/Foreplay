@@ -9,6 +9,8 @@
 //! helmet with `riderPose`, and `markJetSkiFabric` tags the clothing).
 //! Bit-identical to node (`tests/jetski.rs`).
 
+// Faithful translation of the JS (constants, loops and NaN-sensitive comparisons).
+#![allow(clippy::approx_constant, clippy::type_complexity)]
 use crate::scene::floater_meshes::{BuiltFloater, FloaterMesh};
 use crate::scene::js_math::{self, hypot, srgb_to_lin};
 use std::f64::consts::PI;

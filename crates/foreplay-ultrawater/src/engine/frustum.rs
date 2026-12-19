@@ -17,16 +17,22 @@ pub fn extract_frustum_planes_rz(vp: &[f32; 16]) -> [f32; 24] {
     o
 }
 
-/// `aabbInFrustum`: true iff the AABB intersects or lies inside all 6 planes.
-#[allow(clippy::too_many_arguments)]
-pub fn aabb_in_frustum(planes: &[f32; 24], min_x: f32, min_y: f32, min_z: f32, max_x: f32, max_y: f32, max_z: f32) -> bool {
+/// `aabbInFrustum`: true iff the AABB intersects or lies inside all 6 planes
+/// (bounds as JS numbers).
+pub fn aabb_in_frustum_f64(planes: &[f32; 24], min: [f64; 3], max: [f64; 3]) -> bool {
     planes.chunks_exact(4).all(|p| {
         let (a, b, c, d) = (p[0] as f64, p[1] as f64, p[2] as f64, p[3] as f64);
-        let px = if a >= 0.0 { max_x } else { min_x } as f64;
-        let py = if b >= 0.0 { max_y } else { min_y } as f64;
-        let pz = if c >= 0.0 { max_z } else { min_z } as f64;
+        let px = if a >= 0.0 { max[0] } else { min[0] };
+        let py = if b >= 0.0 { max[1] } else { min[1] };
+        let pz = if c >= 0.0 { max[2] } else { min[2] };
         a * px + b * py + c * pz + d >= 0.0
     })
+}
+
+/// `aabbInFrustum` for bounds read from a `Float32Array`.
+#[allow(clippy::too_many_arguments)]
+pub fn aabb_in_frustum(planes: &[f32; 24], min_x: f32, min_y: f32, min_z: f32, max_x: f32, max_y: f32, max_z: f32) -> bool {
+    aabb_in_frustum_f64(planes, [min_x as f64, min_y as f64, min_z as f64], [max_x as f64, max_y as f64, max_z as f64])
 }
 
 /// `distSqPointToAabbXZ`: squared horizontal distance from (x, z) to an XZ box.

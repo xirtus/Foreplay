@@ -6,6 +6,8 @@
 //! particle; premultiplied blending that keeps the water-facing alpha tag.
 //! WGSL: `shaders/spray.wgsl` (exact upstream text, embeds `coastalSampleWGSL(11)`).
 
+// Faithful translation of the JS (constants, loops and NaN-sensitive comparisons).
+#![allow(clippy::manual_range_contains, clippy::collapsible_if, clippy::too_many_arguments)]
 use crate::engine::bind;
 use crate::engine::frustum::{aabb_in_frustum, dist_sq_point_to_aabb_xz, extract_frustum_planes_rz};
 use crate::scene::js_math::lcg;
@@ -161,14 +163,8 @@ pub fn pack_rock_emitters(rocks: &[SprayRock]) -> Emitters {
     Emitters { data, count, sectors }
 }
 
-/// `spray.params`.
-#[derive(Clone, Copy, Debug)]
-pub struct SprayParams {
-    pub amount: f32,
-    pub size: f32,
-    /// Sector cull distance (m).
-    pub distance: f32,
-}
+/// `spray.params` (one definition, in [`crate::water::water_shared`]).
+pub use crate::water::water_shared::SprayParams;
 
 /// Views and samplers Spray binds (`shore.*`, `sky.cube`, `samplers.*`).
 #[derive(Clone, Copy)]

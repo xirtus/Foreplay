@@ -3,8 +3,11 @@
 //! mesh, split into culling tiles, plus their baked contact shading in the
 //! rock-field atlas (`shoreContact`, `contact`).
 
+// Faithful translation of the JS (constants, loops and NaN-sensitive comparisons).
+#![allow(clippy::manual_range_contains, clippy::collapsible_if)]
 use super::js_math::{atan, pow, sin, cos, Lcg};
-use super::props_deps::{compute_vertex_normals, river_center, river_half_width};
+use super::terrain::geometry::compute_vertex_normals;
+use super::terrain::valley::{river_center, river_half_width};
 use crate::water::coastal_memory::{cove_piles, cove_rocks};
 use std::collections::HashMap;
 use std::f64::consts::PI;
