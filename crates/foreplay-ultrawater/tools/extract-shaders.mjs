@@ -114,3 +114,12 @@ write('caustics.wgsl', 'src/water/Caustics.js CAUSTICS_WGSL', caustics.CAUSTICS_
 const finish = await load('src/scene/jetSkiFinish.js');
 write('jet_ski_finish.wgsl', 'src/scene/jetSkiFinish.js JET_SKI_FINISH_WGSL', finish.JET_SKI_FINISH_WGSL);
 // ---- uw2-jetski end
+// ---- uw4-river begin
+// Fully composed modules: RIVER_WGSL embeds LIT_WATER_WGSL, SHADOW_SAMPLING_WGSL,
+// FALL_LIP_WGSL and POOL_WAVE_WGSL; FALLS_WGSL embeds LIT_WATER_WGSL and the
+// pool/lip pieces with the plunge-pool positions baked from headwaters.js channel().
+const river = await load('src/water/RiverSurface.js');
+write('river.wgsl', 'src/water/RiverSurface.js RIVER_WGSL', river.RIVER_WGSL);
+const falls = await load('src/water/Falls.js');
+write('falls.wgsl', 'src/water/Falls.js FALLS_WGSL', falls.FALLS_WGSL);
+// ---- uw4-river end

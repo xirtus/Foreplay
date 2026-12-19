@@ -12,7 +12,7 @@
 //! `terrain.drawReflection` + `gulls.mirror.draw`, and in the opaque pass
 //! `terrain.drawMain`, `gulls.main.select/draw`, `shoal.draw`.
 
-use crate::app::frame::{FrameInfo, MainDraw, OpaqueScene, ReflectionDraw, SceneContext};
+use crate::app::frame::{FrameInfo, MainDraw, OpaqueScene, ReflectionDraw, RiverValley, SceneContext};
 use crate::engine::frustum::extract_frustum_planes_rz;
 use crate::scene::floaters::{FloaterBody, HeightField};
 use crate::scene::gulls::Gulls;
@@ -148,6 +148,12 @@ impl OpaqueScene for IslandScene {
         if !self.terrain.inland {
             self.gulls.draw(true, &self.queue, pass, ctx.refl_view_proj, eye, ctx.elapsed, 1);
         }
+    }
+
+    // uw4-river: `terrain.setInland(true)`'s valley for RiverSurface.
+    fn river_valley(&self) -> Option<RiverValley<'_>> {
+        let v = self.terrain.valley.as_ref()?;
+        Some(RiverValley { height: &v.height, rocks: &v.rocks, headwaters: &v.headwaters })
     }
 
     fn draw_main(&mut self, pass: &mut wgpu::RenderPass<'_>, ctx: &MainDraw<'_>) {

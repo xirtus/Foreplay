@@ -13,3 +13,6 @@ pub mod water_query;
 pub mod caustics;
 pub mod marine_snow;
 pub mod spray;
+pub mod river_field;
+pub mod river_surface;
+pub mod falls;

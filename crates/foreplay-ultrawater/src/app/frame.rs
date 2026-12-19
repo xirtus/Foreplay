@@ -23,7 +23,7 @@
 //! (camera water height + floater buoyancy readback), Floaters with the
 //! JetPilot, JetWake, Spray and MarineSnow. The opaque world (terrain, props,
 //! shoal, gulls: [`crate::app::island::IslandScene`]) plugs in through
-//! [`OpaqueScene`]. Not ported: river and falls (inland views draw no water).
+//! [`OpaqueScene`]. Inland views draw `RiverSurface` + `Falls` instead (uw4-river).
 //!
 //! CPU order per frame (`renderFrame`): `query.poll` -> `camWater` ->
 //! `floaters.ingest(query, 1)` -> `floaters.step(dt)` -> `wake.update(pilot)` ->
@@ -223,6 +223,19 @@ pub trait OpaqueScene {
     fn draw_main(&mut self, pass: &mut wgpu::RenderPass<'_>, ctx: &MainDraw<'_>) {}
     /// After the ocean surface, spray and marine snow in the 1x transparent pass.
     fn draw_transparent(&mut self, pass: &mut wgpu::RenderPass<'_>, ctx: &TransparentDraw<'_>) {}
+    // uw4-river: the `valley` that `terrain.setInland(true)` returns, for
+    // `new RiverSurface(..., valley)` (heightAt, rocks, headwaters).
+    fn river_valley(&self) -> Option<RiverValley<'_>> {
+        None
+    }
+}
+
+// uw4-river
+/// The parts of the inland `valley` that RiverSurface reads.
+pub struct RiverValley<'a> {
+    pub height: &'a crate::scene::terrain::valley::ValleyHeight,
+    pub rocks: &'a [crate::scene::terrain::rocks::ShoreRock],
+    pub headwaters: &'a crate::scene::terrain::headwaters::Headwaters,
 }
 
 /// Gelatin's render targets at one size and sample count (`rt.*` in hdr-frame.mjs).
@@ -321,6 +334,9 @@ pub struct Frame {
     pub pilot: bool,
     pub spray: Spray,
     pub snow: MarineSnow,
+    // uw4-river: `river`, `falls` (built on the first inland view).
+    pub river: Option<crate::water::river_surface::RiverSurface>,
+    pub falls: Option<crate::water::falls::Falls>,
     /// Gelatin's orbit controller state that `followOrbit` writes.
     pub controls: OrbitControls,
     /// `mountNavigation` (WASD steers the followed jet ski).
@@ -560,6 +576,8 @@ impl Frame {
             pilot: false,
             spray,
             snow,
+            river: None, // uw4-river
+            falls: None,
             controls: OrbitControls::default(),
             navigation: Navigation::new(),
             scenes,
@@ -831,6 +849,9 @@ impl Frame {
         for s in &mut self.scenes {
             s.set_inland(v.inland);
         }
+        if v.inland {
+            self.ensure_river(); // uw4-river
+        }
         if self.ocean.params.swell_direction != v.swell_direction {
             self.ocean.params.swell_direction = v.swell_direction;
             self.ocean.dirty = true;
@@ -869,6 +890,37 @@ impl Frame {
         self.apply_preset(self.view.preset);
         self.update_track_bounds();
         true
+    }
+
+    // uw4-river
+    /// selectView: `river ??= new RiverSurface(device, sharedBuf, ocean, sky,
+    /// tex.foam, shadows, samplers, valley)`; `falls ??= new Falls(device,
+    /// sharedBuf, tex.foam, samplers, sky, shadows, river)`.
+    fn ensure_river(&mut self) {
+        use crate::water::{falls, river_surface};
+        if self.river.is_none() {
+            let Some(v) = self.scenes.iter().find_map(|s| s.river_valley()) else { return };
+            let height_at = |x: f64, z: f64| v.height.height_at(x, z);
+            let inp = river_surface::RiverInputs {
+                shared_buf: &self.shared_buf,
+                ocean_slope: self.ocean.slope_view(),
+                sky_cube: &self.sky.cube,
+                foam: &self.tex.foam,
+                sun_depth: &self.shadows.sun_depth_view,
+                float_depth: &self.shadows.float_depth_view,
+                samplers: &self.samplers,
+                height_at: &height_at,
+                rocks: v.rocks,
+                headwaters: v.headwaters,
+            };
+            self.river = Some(river_surface::RiverSurface::new(&self.device, &self.queue, &inp));
+        }
+        if self.falls.is_none()
+            && let Some(river) = &self.river
+        {
+            let inp = falls::FallsInputs { shared_buf: &self.shared_buf, foam: &self.tex.foam, samplers: &self.samplers, sky_cube: &self.sky.cube, sun_depth: &self.shadows.sun_depth_view };
+            self.falls = Some(falls::Falls::new(&self.device, &inp, river));
+        }
     }
 
     /// `followTrack()`: `trackPose(ui.view, elapsed, pilot, aspect)` then
@@ -1161,7 +1213,17 @@ impl Frame {
                 ..Default::default()
             });
             if self.view.inland {
-                // TODO(river): river.draw(...) and falls.draw(pass) (RiverSurface.js, Falls.js).
+                // uw4-river: river.draw(pass, opaqueColor, resolvedDepth, reflection, _mainPlanes);
+                // if (aabbInFrustum(_mainPlanes, -12, -1, -14, 12, 24, 14)) falls.draw(pass);
+                let planes = extract_frustum_planes_rz(&cam.view_proj_reversed_z);
+                if let Some(river) = &mut self.river {
+                    river.draw(&mut p, &t.opaque_color_view, &t.resolved_depth_view, self.reflection.color_view(), Some(&planes));
+                    if let (Some(falls), Some(g)) = (&self.falls, river.frame_group())
+                        && crate::engine::frustum::aabb_in_frustum(&planes, -12.0, -1.0, -14.0, 12.0, 24.0, 14.0)
+                    {
+                        falls.draw(&mut p, g);
+                    }
+                }
             } else {
                 // underFlags.w gates sampling. Keep the previous binding through dive and frustum transitions.
                 self.surface.draw(&mut p, self.ocean.parity(), &t.opaque_color_view, &t.resolved_depth_view, self.reflection.color_view(), Some(cam.forward), cam.fov_y, cam.aspect);
