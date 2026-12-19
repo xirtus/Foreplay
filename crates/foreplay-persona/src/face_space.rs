@@ -94,6 +94,8 @@ pub struct FaceParams {
     pub seed: u32,
     /// Sculpt sliders (nose, eyes, brows, cheeks, jaw, chin, lips) on top of `head`.
     pub sculpt: crate::face_sculpt::FaceSculpt,
+    /// Scalp hair cut (colour comes from `hair_colour`).
+    pub hair: crate::scalp_hair::HairStyle,
 }
 
 impl Default for FaceParams {
@@ -109,6 +111,7 @@ impl Default for FaceParams {
             hair_colour: Vec3::new(0.03, 0.018, 0.011),
             seed: 7,
             sculpt: crate::face_sculpt::FaceSculpt::default(),
+            hair: crate::scalp_hair::HairStyle::Short,
         }
     }
 }
@@ -1060,8 +1063,12 @@ pub fn face_preset(index: usize) -> FaceParams {
         p.head[1] = -1.4;
         p.head[2] = -0.6;
         p.sex_spectrum = 0.0;
+        p.hair = crate::scalp_hair::HairStyle::Long;
     };
-    let man = |p: &mut FaceParams| p.sex_spectrum = 1.0;
+    let man = |p: &mut FaceParams| {
+        p.sex_spectrum = 1.0;
+        p.hair = crate::scalp_hair::HairStyle::Short;
+    };
     let sculpt = |p: &mut FaceParams, s: &[(&str, f32)]| {
         for &(k, v) in s {
             p.sculpt.set(k, v);
@@ -1404,6 +1411,16 @@ pub fn face_preset(index: usize) -> FaceParams {
                     ("eye_size", 0.3),
                 ],
             );
+        }
+    }
+    {
+        use crate::scalp_hair::HairStyle as H;
+        match i {
+            0 | 16 | 17 => p.hair = H::LongWavy,
+            2 | 8 => p.hair = H::Coily,
+            9 => p.hair = H::Buzz,
+            10 | 14 => p.hair = H::Bob,
+            _ => {}
         }
     }
     p.seed = 11 + i as u32 * 101;
