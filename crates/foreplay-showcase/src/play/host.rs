@@ -182,6 +182,17 @@ impl HostSession {
     }
 
     /// Sample rate of [`Self::audio`] (Hz).
+    /// One line on the GPU for a host's log: the features the
+    /// device was made with, e.g. `ray_query=1` when the water is ray traced.
+    pub fn gpu_summary(&self) -> String {
+        let f = self.renderer.device.features();
+        format!(
+            "ray_query={} water_rt={}",
+            f.contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) as u8,
+            (crate::water_rt::supported(&self.renderer.device) && crate::water_rt::wanted()) as u8
+        )
+    }
+
     pub fn sample_rate(&self) -> u32 {
         self.game.inner.alive.audio.sample_rate()
     }
