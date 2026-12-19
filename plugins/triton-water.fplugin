@@ -6,11 +6,8 @@
   "status": "experimental",
   "crate": "foreplay-ultrawater",
   "paths": [
-    "crates/foreplay-ultrawater/src/app/frame.rs",
-    "crates/foreplay-ultrawater/src/app/island.rs",
-    "crates/foreplay-ultrawater/src/water/ocean_surface.rs",
-    "crates/foreplay-ultrawater/src/water/shore_map.rs",
-    "crates/foreplay-ultrawater/src/ultra/mod.rs"
+    "crates/foreplay-ultrawater/src",
+    "crates/foreplay-ultrawater/shaders"
   ],
   "entry": [
     "Frame",

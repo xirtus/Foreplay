@@ -125,6 +125,11 @@ fn file_name(view: &str) -> String {
     view.to_lowercase().replace(' ', "-") + ".png"
 }
 
+fn window_render_size(quality: Quality, width: u32, height: u32) -> (u32, u32) {
+    let scale = |dimension: u32| ((dimension as f32 * quality.resolution).round() as u32).max(1);
+    (scale(width), scale(height))
+}
+
 fn main() {
     let args = parse();
     if let Some(dir) = &args.capture {
@@ -252,7 +257,16 @@ impl ApplicationHandler for App {
         };
         surface.configure(&device, &config);
         let quality = Quality { build: self.args.build, ..self.args.quality() };
-        let frame = Frame::new(&device, &queue, quality, format, config.width, config.height, scenes(self.args.sea));
+        let (render_width, render_height) = window_render_size(quality, config.width, config.height);
+        let frame = Frame::new(
+            &device,
+            &queue,
+            quality,
+            format,
+            render_width,
+            render_height,
+            scenes(self.args.sea),
+        );
         let cam = FreeCam::from_pose(&frame.pose);
         self.state = Some(State { window, surface, config, frame, cam, keys: HashSet::new(), dragging: false, last_cursor: None, free: false, last: std::time::Instant::now(), view_index: 0 });
         let start = self.args.views.first().and_then(|v| views::RELEASE_TOUR.iter().position(|(n, _)| n == v)).unwrap_or(13);
@@ -267,7 +281,9 @@ impl ApplicationHandler for App {
                     s.config.width = size.width.max(1);
                     s.config.height = size.height.max(1);
                     s.surface.configure(s.frame.device(), &s.config);
-                    s.frame.sync_target_sizes(s.config.width, s.config.height);
+                    let (render_width, render_height) =
+                        window_render_size(s.frame.quality, s.config.width, s.config.height);
+                    s.frame.sync_target_sizes(render_width, render_height);
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
@@ -376,5 +392,20 @@ impl ApplicationHandler for App {
         if let Some(s) = &self.state {
             s.window.request_redraw();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_render_size_applies_quality_scale() {
+        let mobile = Quality::mobile();
+        assert_eq!(window_render_size(mobile, 1280, 720), (768, 432));
+        assert_eq!(window_render_size(mobile, 801, 501), (481, 301));
+        assert_eq!(window_render_size(mobile, 0, 1), (1, 1));
+        assert_eq!(window_render_size(Quality::desktop(), 801, 501), (801, 501));
+        assert_eq!(window_render_size(Quality::ultra(), 801, 501), (801, 501));
     }
 }

@@ -225,6 +225,10 @@ fn an_off_roader_fords_the_river_and_climbs_out() {
     let inp = VehicleInput { throttle: 0.55, ..Default::default() };
     let mut log = String::new();
     for k in 0..(120 * 24) {
+        // the demo drops into 4L at t=4.5 s (drive_ford.json crouch); the ford's exit slab needs it
+        if k == 120 * 4 {
+            car.crawl.toggle_low();
+        }
         car.step_120hz(&inp, &w);
         if k % 120 == 0 {
             let l = f.local(Vec2::new(car.pos.x, car.pos.z));

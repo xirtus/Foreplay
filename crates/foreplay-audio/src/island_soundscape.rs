@@ -40,10 +40,14 @@ pub enum StepSurface {
     Wood,
     Metal,
     Water,
+    /// Dry fallen leaves: sparse sharp crackles.
+    LeafLitter,
+    /// Fresh snow: a squeaky, compressing crunch.
+    Snow,
 }
 
 impl StepSurface {
-    pub const ALL: [StepSurface; 9] = [Self::Sand, Self::WetSand, Self::Grass, Self::Dirt, Self::Stone, Self::Asphalt, Self::Wood, Self::Metal, Self::Water];
+    pub const ALL: [StepSurface; 11] = [Self::Sand, Self::WetSand, Self::Grass, Self::Dirt, Self::Stone, Self::Asphalt, Self::Wood, Self::Metal, Self::Water, Self::LeafLitter, Self::Snow];
 
     /// Hard, smooth ground: tyres squeal on it.
     #[must_use]
@@ -693,6 +697,21 @@ fn render_shot(s: &mut OneShot, listener: &AudioListener3D, rng: &mut Rng, sr: f
                     StepSurface::Grass => {
                         let (_, b, _) = s.f1.run(n, 3200.0, 0.9, sr);
                         b * (-t * 20.0).exp() * (1.0 - (-t * 400.0).exp()) * 0.8 * hard
+                    }
+                    StepSurface::LeafLitter => {
+                        // dry leaves: a short scuff and sparse bright crackles that
+                        // trail off as the foot rolls
+                        let crackle = if rng.f() < 0.06 * (-t * 9.0).exp() { rng.n() * 1.6 } else { 0.0 };
+                        let (_, b, hp) = s.f1.run(crackle + n * 0.12, 3800.0, 0.6, sr);
+                        let (lo, _, _) = s.f2.run(n, 500.0, 1.0, sr);
+                        (b * 0.6 + hp * 0.5) * (-t * 7.0).exp() * hard + lo * (-t * 35.0).exp() * 0.4 * hard
+                    }
+                    StepSurface::Snow => {
+                        // packed snow: dense grains through a mid band, a squeak on top
+                        let grain = if rng.f() < 0.5 { n } else { 0.0 };
+                        let (_, b, _) = s.f1.run(grain, 1400.0 + 600.0 * (t * 9.0).min(1.0), 1.3, sr);
+                        let squeak = (TAU * (900.0 + 300.0 * (t * 20.0).sin()) * t).sin() * 0.08;
+                        (b + squeak) * (1.0 - (-t * 60.0).exp()) * (-t * 9.0).exp() * 0.9 * hard
                     }
                     StepSurface::Dirt => {
                         let (lo, _, _) = s.f1.run(n, 700.0, 1.0, sr);

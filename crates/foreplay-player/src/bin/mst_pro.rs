@@ -39,6 +39,9 @@ use foreplay_render::neptune::ocean::{
 use foreplay_render::neptune::ocean_render::{
     InfiniteOceanCamera, InfiniteOceanConfig, InfiniteOceanRenderer,
 };
+use foreplay_render::neptune::ocean_rt::{OceanRayTracedScene, OceanRayTracingConfig};
+// Hardware ray-traced Neptune ocean (shadows + reflections of the island), `FP_RT=0` turns off.
+use foreplay_player::ocean_rt as mst_pro_rt;
 use foreplay_render::pipeline::Frustum;
 use foreplay_sim::mst::building::PlacementQuery;
 use foreplay_sim::mst::farming::PlotSize;
@@ -4823,6 +4826,9 @@ struct MstProRenderer {
 
     draws: Vec<DrawItem>,
     uploaded_map_slot: Option<MapSlot>,
+    /// Ray-traced ocean scene and the map slot it was built for.
+    ocean_rt: Option<mst_pro_rt::MstOceanRt>,
+    ocean_rt_slot: Option<MapSlot>,
 
     egui_ctx: egui::Context,
     egui_renderer: egui_wgpu::Renderer,
@@ -5599,6 +5605,8 @@ impl MstProRenderer {
             cave_water_bg,
             draws: Vec::with_capacity(512),
             uploaded_map_slot: None,
+            ocean_rt: None,
+            ocean_rt_slot: None,
             egui_ctx: egui::Context::default(),
             egui_renderer,
             last_view_proj: Mat4::IDENTITY,
@@ -5636,6 +5644,73 @@ impl MstProRenderer {
         self.refract_view = refract_view;
         self.refract_depth_tex = refract_depth_tex;
         self.refract_depth_view = refract_depth_view;
+    }
+
+    /// Build the ray-traced ocean scene (static scene instances) once per map and bind it to
+    /// Neptune. Does nothing on devices without ray queries.
+    fn sync_ocean_rt(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, game: &MstProGame) {
+        if self.ocean_rt_slot == Some(game.active_slot)
+            || !InfiniteOceanRenderer::supports_ray_tracing(device)
+            || !mst_pro_rt::wanted()
+        {
+            return;
+        }
+        self.ocean_rt_slot = Some(game.active_slot);
+        let t0 = std::time::Instant::now();
+        let scene = game.current_scene();
+        let mats = &game.archive.materials;
+        let albedo_of = |mesh_id: u32, mesh: &ParsedFpmMesh, tint: Option<[f32; 4]>| -> [f32; 4] {
+            if let Some(t) = tint.filter(|t| t[0] >= 0.0) {
+                return [t[0], t[1], t[2], 1.0];
+            }
+            let sec = mesh.sections.iter().find(|s| !s.index_range.is_empty());
+            let mid = sec.map_or(0, |s| mats.resolve_slot_material_id(mesh_id, s.slot, s.material_id, None));
+            match mats.materials_by_id.get(&mid) {
+                Some(m) if m.is_terrain => [0.24, 0.25, 0.15, 1.0],
+                Some(m) if m.is_foliage => [0.10, 0.18, 0.07, 1.0],
+                // textured materials keep a white factor: use a neutral weathered tone
+                Some(m) if m.albedo_tex.is_some() && m.base_color[..3].iter().all(|c| *c > 0.95) => [0.42, 0.40, 0.36, 1.0],
+                Some(m) => m.base_color,
+                None => [0.40, 0.38, 0.34, 1.0],
+            }
+        };
+        let harv = game.server.world.harvesting();
+        let items: Vec<mst_pro_rt::RtItem<'_>> = scene
+            .instances
+            .iter()
+            .filter(|inst| inst.ism_key.is_none_or(|k| !harv.ism_swap.is_removed(k)))
+            .filter_map(|inst| {
+                let mesh = game.archive.mesh_cache.get(&inst.mesh_id)?;
+                Some(mst_pro_rt::RtItem {
+                    mesh_id: inst.mesh_id,
+                    positions: &mesh.positions,
+                    indices: &mesh.indices,
+                    model: inst.model.to_cols_array_2d(),
+                    albedo: albedo_of(inst.mesh_id, mesh, inst.tint_override),
+                })
+            })
+            .collect();
+        self.ocean_rt = mst_pro_rt::build(device, queue, &items);
+        let bound = match &self.ocean_rt {
+            Some(rt) => self.ocean_renderer.bind_ray_traced_scene(
+                device,
+                queue,
+                Some(OceanRayTracedScene { tlas: &rt.tlas, instance_albedo: &rt.palette }),
+                OceanRayTracingConfig::default(),
+            ),
+            None => self.ocean_renderer.bind_ray_traced_scene(device, queue, None, OceanRayTracingConfig::default()),
+        };
+        match (&self.ocean_rt, bound) {
+            (Some(rt), Ok(())) => eprintln!(
+                "[mst_pro] ray-traced ocean: {} instances, {} triangles, {} colours in {:.2?}",
+                rt.instances,
+                rt.triangles,
+                rt.palette.len(),
+                t0.elapsed()
+            ),
+            (_, Err(e)) => eprintln!("[mst_pro] ray-traced ocean off: {e}"),
+            (None, Ok(())) => {}
+        }
     }
 
     fn sync_assets_for_active_map(
@@ -6592,6 +6667,7 @@ impl MstProRenderer {
         // 3. Neptune v0.2.0 Real-Time Ocean + Crystal-Clear Coastal/Cave Optical Refraction & RGB Caustics
         if let Some(wy) = scene.water_level_y {
             if !scene.is_cave {
+                self.sync_ocean_rt(device, queue, game);
                 let mut ocfg = *self.ocean_renderer.config();
                 ocfg.sea_level_y = wy;
                 ocfg.sun_dir = sun_dir.to_array();
@@ -7894,8 +7970,12 @@ fn run_headless_capture(capture_dir: &Path, explicit_scene_dir: Option<&Path>) -
         ..Default::default()
     }))
     .map_err(|e| format!("No Metal/wgpu GPU adapter found: {e}"))?;
+    let (rt_features, rt_limits, rt_experimental) = mst_pro_rt::device_request(&adapter, wgpu::Limits::default());
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("MST Pro Headless Metal"),
+        required_features: rt_features,
+        required_limits: rt_limits,
+        experimental_features: rt_experimental,
         ..Default::default()
     }))
     .map_err(|e| format!("GPU device init failed: {e}"))?;
@@ -8097,8 +8177,12 @@ impl ApplicationHandler for MstProApp {
             ..Default::default()
         }))
         .expect("Apple Metal GPU adapter");
+        let (rt_features, rt_limits, rt_experimental) = mst_pro_rt::device_request(&adapter, wgpu::Limits::default());
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("MST Pro Metal Device"),
+            required_features: rt_features,
+            required_limits: rt_limits,
+            experimental_features: rt_experimental,
             ..Default::default()
         }))
         .expect("Metal device");
