@@ -41,6 +41,10 @@ Shore fixtures: `ULTRA_WATER_SRC=<abs path> node tools/rec/shore.mjs tests/fixtu
 | `src/engine/PlanarReflection.js` | `engine::planar_reflection` | texture/oblique matrices equal the JS (`tools/rec/post.mjs`); 7-mip chain carries the drawn colour |
 | `src/scene/floaterShadow.js` | `scene::floater_shadow` | sun/floater matrices and biases equal the JS |
 | `src/engine/frustum.js`, Gelatin `mat4` subset | `engine::frustum`, `engine::mat4` | culling cases; matrices above |
+| `src/water/waterWgsl.js` | `water::water_wgsl` + `shaders/water_*.wgsl` | exact extracted text; block size 2128 B as upstream |
+| `packSharedUniforms` (main.js), `src/water/JetWake.js` | `water::water_shared` | wake pack equals node output (unit test) |
+| `@gelatin/engine` `mat4` | `water::camera_math` | reversed-Z / invert unit tests |
+| `src/water/OceanSurface.js` | `water::ocean_surface` + `shaders/ocean_surface.wgsl` | polar grids bit-identical to node (FNV hash of vertex and index bytes); `tests/surface.rs` renders the Open ocean view on lavapipe |
 
 ## Run
 

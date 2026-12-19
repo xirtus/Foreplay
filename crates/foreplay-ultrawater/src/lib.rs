@@ -23,6 +23,10 @@
 //! - `src/scene/floaterShadow.js` -> [`scene::floater_shadow`]
 //! - `src/water/UnderwaterPass.js` -> [`water::underwater_pass`]
 //! - `@gelatin/engine/core` `mat4` (subset) -> [`engine::mat4`]
+//! - `src/water/waterWgsl.js` -> [`water::water_wgsl`]
+//! - `packSharedUniforms` (src/main.js) + `src/water/JetWake.js` -> [`water::water_shared`]
+//! - `@gelatin/engine` `mat4` (reversed-Z camera maths) -> [`water::camera_math`]
+//! - `src/water/OceanSurface.js` -> [`water::ocean_surface`]
 
 #![allow(missing_debug_implementations)]
 
