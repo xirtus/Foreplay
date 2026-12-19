@@ -10,8 +10,16 @@
 //! Module map (JS -> Rust):
 //! - `src/engine/mipgen.js` -> [`gpu::mipgen`]
 //! - `src/water/OceanSim.js` -> [`water::ocean_sim`]
+//! - `src/engine/PostFX.js` -> [`engine::post_fx`]
+//! - `src/engine/PlanarReflection.js` -> [`engine::planar_reflection`]
+//! - `src/engine/frustum.js` -> [`engine::frustum`]
+//! - `src/scene/floaterShadow.js` -> [`scene::floater_shadow`]
+//! - `src/water/UnderwaterPass.js` -> [`water::underwater_pass`]
+//! - `@gelatin/engine/core` `mat4` (subset) -> [`engine::mat4`]
 
 #![allow(missing_debug_implementations)]
 
+pub mod engine;
 pub mod gpu;
+pub mod scene;
 pub mod water;

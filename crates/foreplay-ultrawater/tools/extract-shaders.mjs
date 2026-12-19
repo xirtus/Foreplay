@@ -20,3 +20,15 @@ const mip = await load('src/engine/mipgen.js');
 write('mip_pow2_f16.wgsl', 'src/engine/mipgen.js', mip.MIP_POW2_F16_WGSL);
 write('mip_pow2_u8.wgsl', 'src/engine/mipgen.js', mip.MIP_POW2_U8_WGSL);
 write('mip_npot_f16.wgsl', 'src/engine/mipgen.js', mip.MIP_NPOT_F16_WGSL);
+// ---- uw-post begin
+const post = await load('src/engine/PostFX.js');
+write('post_uw_apply.wgsl', 'src/engine/PostFX.js', post.POST_UW_APPLY_WGSL);
+write('post_auto_exposure.wgsl', 'src/engine/PostFX.js', post.POST_AUTO_EXPOSURE_WGSL);
+write('post_bloom.wgsl', 'src/engine/PostFX.js', post.POST_BLOOM_WGSL);
+write('post_bloom_down.wgsl', 'src/engine/PostFX.js', post.POST_BLOOM_DOWN_WGSL);
+write('post_bloom_up.wgsl', 'src/engine/PostFX.js', post.POST_BLOOM_UP_WGSL);
+write('post_composite.wgsl', 'src/engine/PostFX.js', post.POST_COMPOSITE_WGSL);
+const uw = await load('src/water/UnderwaterPass.js');
+write('uw_lens.wgsl', 'src/water/UnderwaterPass.js', uw.UW_LENS_WGSL);
+write('uw_shafts.wgsl', 'src/water/UnderwaterPass.js', uw.UW_SHAFTS_WGSL);
+// ---- uw-post end
