@@ -383,17 +383,18 @@ pub fn tracer() -> Mesh {
     m
 }
 
-/// Bullet hole decal: dark ring + scorched core, lying in local XY, normal +Z.
-pub fn decal(soil: bool) -> Mesh {
+/// Bullet hole, unit radius in the XY plane: a dark `core`, a jagged `rim`
+/// of exposed material (chalky plaster, pale wood, bright metal scuff),
+/// `jag` scales how torn the rim is.
+pub fn decal_rgb(rim: [f32; 3], core: [f32; 3], jag: f32) -> Mesh {
     let mut m = Mesh::new();
-    let (rim, core) = if soil { ([0.09, 0.07, 0.05], [0.03, 0.025, 0.02]) } else { ([0.22, 0.21, 0.2], [0.015, 0.015, 0.015]) };
     let segs = 10;
     let c = m.vertex(Vec3::ZERO, Vec3::Z, Vec2::ZERO, &Paint::new(mat::CONCRETE, core));
     let rim_paint = Paint::new(mat::CONCRETE, rim);
     let ring: Vec<u32> = (0..segs)
         .map(|i| {
             let a = i as f32 / segs as f32 * std::f32::consts::TAU;
-            let r = if i % 2 == 0 { 1.0 } else { 0.7 };
+            let r = if i % 2 == 0 { 1.0 } else { 1.0 - 0.3 * jag };
             m.vertex(Vec3::new(a.cos() * r, a.sin() * r, 0.0), Vec3::Z, Vec2::ZERO, &rim_paint)
         })
         .collect();

@@ -87,7 +87,8 @@ pub enum AvatarEvent {
     JetpackOff,
     JetpackEmpty,
     DodgeRoll,
-    /// Crouch tapped just before a big impact: rolled it off, no damage.
+    /// Crouch tapped just before a big impact, or touched down from a glide /
+    /// canopy: rolled it off, no damage.
     LandingRoll { speed: f32 },
     LedgeCatch,
     WallRunStart,
@@ -227,6 +228,10 @@ pub struct Avatar {
     pub health: f32,
     /// 0..1 sprint / climb stamina.
     pub stamina: f32,
+    /// Stamina regen and sprint drain come from outside (Oxide survival
+    /// vitals, `oxide_body.rs`); the rig then only spends its action costs
+    /// (jump, slide, climb, wall boost, hang).
+    pub stamina_external: bool,
     /// Seconds of air left underwater.
     pub breath: f32,
     pub grounded: bool,
@@ -242,6 +247,8 @@ pub struct Avatar {
     pub(crate) slide_dir: Vec2,
     pub(crate) slide_cooldown: f32,
     pub(crate) recover: f32,
+    /// Landing roll in progress: (elapsed, duration) seconds.
+    pub(crate) roll: Option<(f32, f32)>,
     pub(crate) wall_n: Vec2,
     pub(crate) mantle: Option<Mantle>,
     pub(crate) hang: Option<Hang>,
@@ -279,6 +286,7 @@ impl Avatar {
             tuning,
             health: 100.0,
             stamina: 1.0,
+            stamina_external: false,
             breath: tuning.breath_max,
             grounded: true,
             board: None,
@@ -291,6 +299,7 @@ impl Avatar {
             slide_dir: Vec2::ZERO,
             slide_cooldown: 0.0,
             recover: 0.0,
+            roll: None,
             wall_n: Vec2::ZERO,
             mantle: None,
             hang: None,
@@ -325,7 +334,18 @@ impl Avatar {
         self.peak_y
     }
 
+    /// Continuous stamina change (sprint drain < 0, regen > 0), skipped when
+    /// an outside survival model owns the meter.
+    pub(crate) fn stamina_over_time(&mut self, rate: f32, dt: f32) {
+        if !self.stamina_external {
+            self.stamina = (self.stamina + rate * dt).clamp(0.0, 1.0);
+        }
+    }
+
     pub(crate) fn set_mode(&mut self, m: AvatarMode) {
+        if !matches!(m, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch) {
+            self.roll = None;
+        }
         if self.mode != m {
             self.mode = m;
             self.mode_time = 0.0;
@@ -477,10 +497,12 @@ impl Avatar {
             (Some(b), AvatarMode::Paddle | AvatarMode::Surf) => (b.rider_feet(), b.yaw, Vec2::new(b.roll, b.pitch)),
             _ => (self.pos, self.yaw, self.lean),
         };
-        let (action, action_id) = match (self.mantle, self.mode) {
-            (Some(m), _) => ((m.t / m.dur).clamp(0.0, 1.0), 0),
+        let (action, action_id) = match (self.mantle, self.roll, self.mode) {
+            (Some(m), _, _) => ((m.t / m.dur).clamp(0.0, 1.0), 0),
+            // forward landing roll out of a glide (hero anim action 6)
+            (None, Some((t, d)), _) => ((t / d).clamp(0.0, 1.0), 6),
             // 6 = whole-body forward roll (combat uses 1-5)
-            (None, AvatarMode::Roll) => ((self.mode_time / self.roll_time.max(1e-3)).clamp(0.0, 1.0), 6),
+            (None, None, AvatarMode::Roll) => ((self.mode_time / self.roll_time.max(1e-3)).clamp(0.0, 1.0), 6),
             _ => (-1.0, 0),
         };
         AnimState {

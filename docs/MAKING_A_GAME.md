@@ -61,3 +61,24 @@ Today there is one full template, `sandbox`. The older folders under `templates/
 - Plugin switches act on player actions (the buttons of wingsuit, jetpack, surf, skate, cars, combat, town life, first person). Render and world plugins are always on in the island.
 - Persona humans and cloth are `mac-only` until Gemini's tree is committed; the sandbox picks them up automatically once their code is in the checkout.
 - The editor has no "New project from template" dialog yet; `fpkit new` is the way in.
+
+## Water and survival in your own levels
+
+- **Neptune water anywhere:** wrap your level's `WorldQuery` and every rig (swim, dive, wade, surf, boats, cars fording) gets Neptune's water. Water the level already has wins.
+  ```rust
+  use foreplay_gameplay::neptune_water::{NeptuneWater, OceanCascade6, UnifiedFluidWorld};
+  let sea = UnifiedFluidWorld::new(OceanCascade6::calm_coastal(0.0)); // add_river / add_flux_basin too
+  let world = NeptuneWater::new(&my_level, &sea);
+  ```
+  Needs `foreplay-gameplay` feature `neptune`; the engine pins `xirtus/neptune` by tag in the root `Cargo.toml`.
+- **Oxide survival vitals:** step the hero through `foreplay_gameplay::oxide_body::OxideBody` (feature `oxide`) instead of `Avatar::step_120hz`. Oxide's `PlayerVitals` then own stamina, health, food, water, energy and status effects. The sandbox does this already (`play/survival.rs`, plugin `oxide-mst`; crouch in water to drink). Leave `oxide-mst` out of `Game.fpproject` to switch it off.
+
+## Shipping on SexOS (and other hosts that own the window)
+
+SexOS programs build for `x86_64-sex-std` (`target_os = "hermit"`). There the engine leaves out winit, gilrs and cpal, and the game runs inside the host program through `foreplay_showcase::play::host::HostSession`:
+
+- `HostSession::new(&args)` takes the binary's flags plus `--project Game.fpproject`.
+- Each frame: feed keys and mouse (`s.input().key(Key::W, down)`, `button`, `mouse_motion`), call `s.frame(dt)` for an RGBA8 image, blit it, then `s.audio(&mut buf)` for stereo f32 sound at `s.sample_rate()`.
+- Same 120 Hz clock, input map, plugin gate and dynamic resolution as the desktop window.
+- Vulkan on SexOS needs the SexOS workspace's wgpu patch (Mesa NVK linked into the program, no loader); the SexOS program and that patch live in the SexOS repo (megawave 6 lane P13).
+- GPU smoke test: `cargo test -p foreplay-showcase --release host_session -- --ignored`.

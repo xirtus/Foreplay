@@ -140,7 +140,7 @@ impl Avatar {
             self.set_mode(AvatarMode::Air);
             return;
         }
-        self.stamina = (self.stamina + 0.35 * dt).min(1.0);
+        self.stamina_over_time(0.35, dt);
         if blocked || u >= 1.0 {
             if blocked {
                 self.vel.x = 0.0;

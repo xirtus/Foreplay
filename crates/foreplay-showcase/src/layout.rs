@@ -125,6 +125,10 @@ pub struct Waterfall {
     pub foot: Vec3,
 }
 
+/// Width of the paved promenade behind the harbour quay's 2 m landward half
+/// (`harbor.rs` paves it; the terrain is levelled under it here).
+pub const QUAY_PROMENADE: f32 = 8.0;
+
 /// Painted terrain masks, each 0..1.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Masks {
@@ -515,6 +519,7 @@ impl Layout {
         lay.build_crawl_trail();
         lay.build_tunnel_features();
         lay.place_landmarks();
+        lay.paint_greek_village();
         lay.paint_forest();
         {
             let mut cas = std::mem::take(&mut lay.cascade);
@@ -1153,6 +1158,7 @@ impl Layout {
             bw.push(p);
         }
         let bw3: Vec<Vec3> = bw.iter().map(|p| Vec3::new(p.x, 1.7, p.y)).collect();
+        self.harbour_terrace(&bw, bay, 1.7);
         // Piers radiate from the boardwalk toward the bay centre.
         let mut piers = Vec::new();
         for k in [6usize, 13, 20, 27, 34] {
@@ -1194,6 +1200,85 @@ impl Layout {
             self.roads.push(Road { pts: lane, width: 3.6, kind: RoadKind::Dirt, closed: false });
         }
         self.harbor = Harbor { bay_center: Vec3::new(bay.x, 0.0, bay.y), boardwalk: bw3, piers, plaza: Vec3::new(pl.x, ply, pl.y) };
+    }
+
+    /// The stone quay's landward promenade: cut and fill the shore behind
+    /// the quay line to just under deck height (`QUAY_PROMENADE` m wide),
+    /// blending back to the natural ground over 10 m, and paint it paved.
+    /// Uses the same smoothed line as `harbor::Harbour`.
+    fn harbour_terrace(&mut self, bw: &[Vec2], bay: Vec2, deck_y: f32) {
+        let mut line = bw.to_vec();
+        for _ in 0..3 {
+            let prev = line.clone();
+            for i in 1..line.len().saturating_sub(1) {
+                line[i] = prev[i - 1] * 0.25 + prev[i] * 0.5 + prev[i + 1] * 0.25;
+            }
+        }
+        let n = line.len();
+        if n < 2 {
+            return;
+        }
+        // (landward distance, distance past either end) of p from the quay line
+        let probe = |p: Vec2| -> (f32, f32) {
+            let mut best = (f32::MAX, 0.0f32, 0.0f32);
+            for i in 0..n - 1 {
+                let (a, b) = (line[i], line[i + 1]);
+                let ab = b - a;
+                let t = ((p - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
+                let q = a + ab * t;
+                let d = p.distance(q);
+                if d < best.0 {
+                    let tg = ab.normalize();
+                    let mut nn = Vec2::new(-tg.y, tg.x);
+                    if nn.dot(bay - q) < 0.0 {
+                        nn = -nn;
+                    }
+                    let land = -(p - q).dot(nn);
+                    let past = if (i == 0 && t <= 0.0) || (i == n - 2 && t >= 1.0) { (p - q).dot(tg).abs() } else { 0.0 };
+                    best = (d, land, past);
+                }
+            }
+            (best.1, best.2)
+        };
+        let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+        for p in &line {
+            lo = lo.min(*p);
+            hi = hi.max(*p);
+        }
+        let pad = Vec2::splat(QUAY_PROMENADE + 24.0);
+        let top = deck_y - 0.06;
+        self.edit(lo - pad, hi + pad, |old, p| {
+            let (land, past) = probe(p);
+            if land < -0.5 {
+                return old;
+            }
+            let k = (1.0 - smoothstep(QUAY_PROMENADE + 2.0, QUAY_PROMENADE + 12.0, land)) * (1.0 - smoothstep(0.0, 8.0, past));
+            lerp(old, top, k)
+        });
+        self.paint(lo - pad, hi + pad, |m, c, p| {
+            let (land, past) = probe(p);
+            let k = (1.0 - smoothstep(QUAY_PROMENADE + 2.0, QUAY_PROMENADE + 3.0, land)) * (1.0 - smoothstep(0.0, 1.0, past)) * smoothstep(-1.0, 0.0, land);
+            m[1] = m[1].max(k);
+            *c = c.max(k);
+        });
+    }
+
+    /// Claim the Greek village plot on the plateau (`greek.rs`): no forest
+    /// on the built-up plateau, paved masks under the lanes and the square.
+    /// Terrain heights are left alone (the lanes step with the ground).
+    fn paint_greek_village(&mut self) {
+        let plan = crate::greek::plan();
+        let (lo, hi) = (crate::greek::AREA_LO, crate::greek::AREA_HI);
+        let h = self.height.clone();
+        self.paint(lo - Vec2::splat(4.0), hi + Vec2::splat(4.0), |m, c, p| {
+            let inside = p.x > lo.x && p.y > lo.y && p.x < hi.x && p.y < hi.y && h.sample(p.x, p.y) > 44.0;
+            if inside {
+                *c = c.max(0.85);
+            }
+            let d = crate::greek::lane_dist(&plan, p);
+            let k = 1.0 - smoothstep(-0.3, 0.4, d);
+            m[1] = m[1].max(k);
+        });
     }
 
     fn build_roads(&mut self) {

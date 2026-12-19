@@ -423,7 +423,7 @@ fn cap_line(m: &mut Mesh, a: Vec3, b: Vec3, w: f32, h: f32, p: &Paint) {
         }
         for j in 0..segs as u32 {
             let q = base + j * 2;
-            m.quad_idx(q, q + 2, q + 3, q + 1);
+            m.quad_idx(q, q + 1, q + 3, q + 2);
         }
         // open lower end of the tile, so the courses read as separate tiles
         let mut end: Vec<Vec3> = (0..=segs).map(|j| {
@@ -440,6 +440,9 @@ fn cap_line(m: &mut Mesh, a: Vec3, b: Vec3, w: f32, h: f32, p: &Paint) {
 /// Roof slab top + underside, given the top polygon (CCW from above).
 fn roof_face(m: &mut Mesh, pts: &[Vec3], t: f32, tile: &Paint, under: &Paint, ao: &[f32]) {
     poly(m, pts, tile, ao);
+    if tile.mat == mat::ROOF_TILE && tile.aux < 0.5 {
+        crate::rooftile::record(pts, [tile.color[0], tile.color[1], tile.color[2]]);
+    }
     let mut u: Vec<Vec3> = pts.iter().map(|p| *p - Vec3::Y * t).collect();
     u.reverse();
     poly(m, &u, under, &[0.45]);
@@ -711,6 +714,20 @@ struct HLot {
     /// Distance from the plaza centre.
     r: f32,
     annex: bool,
+    var: HouseVariant,
+}
+
+/// Regional house type for `build_house`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HouseVariant {
+    /// Hill-town row house (stucco or limestone, terracotta roofs).
+    Town,
+    /// Harbour house: brighter painted plaster, tiled roofs, more shops.
+    Harbour,
+    /// Harbour-front house with a ground-floor arcade (portico) and a cafe or shop behind it.
+    Arcade,
+    /// Whitewashed Cycladic cube: flat roof terrace, blue doors and shutters.
+    Cyclades,
 }
 
 struct TownPlan {
@@ -886,6 +903,7 @@ fn plan_town(lay: &Layout) -> TownPlan {
                             id,
                             r,
                             annex: false,
+                            var: HouseVariant::Town,
                         });
                         prev = id;
                         s += w2 + if rng.f() < 0.7 { 0.0 } else { rng.range(0.0, 0.15) };
@@ -928,7 +946,7 @@ fn plan_town(lay: &Layout) -> TownPlan {
                         let id = G_LOT0 + lots.len() as u32;
                         grid.stamp(c, fwd, w, d, id, false);
                         let floors = (2.0 + r2.f() * 1.6).floor().clamp(2.0, l.floors.max(2) as f32) as u32;
-                        lots.push(HLot { c, fwd, w, d, floors, seed: l.seed ^ 0xB2B2_0000, id, r: c.distance(p2), annex: false });
+                        lots.push(HLot { c, fwd, w, d, floors, seed: l.seed ^ 0xB2B2_0000, id, r: c.distance(p2), annex: false, var: HouseVariant::Town });
                         done = true;
                         break;
                     }
@@ -958,7 +976,7 @@ fn plan_town(lay: &Layout) -> TownPlan {
         grid.stamp(c, l.fwd, wa, da, id, false);
         let floors = (l.floors - 1).clamp(1, 2);
         let floors = if floors == 2 && r2.f() < 0.5 { 1 } else { floors };
-        lots.push(HLot { c, fwd: l.fwd, w: wa, d: da, floors, seed: l.seed ^ 0xABCD_EF01, id, r: c.distance(p2), annex: true });
+        lots.push(HLot { c, fwd: l.fwd, w: wa, d: da, floors, seed: l.seed ^ 0xABCD_EF01, id, r: c.distance(p2), annex: true, var: HouseVariant::Town });
     }
 
     TownPlan { lots, grid, streets, gates, wall_r }
@@ -1107,6 +1125,68 @@ fn exposure(plan: &TownPlan, l: &HLot) -> [bool; 3] {
     e
 }
 
+/// Harbour fronts: saturated lime washes (ochre, oxblood, rose, sky, mint, cream).
+const HARBOUR_PLASTERS: [[f32; 3]; 11] = [
+    [0.90, 0.68, 0.30], // ochre yellow
+    [0.93, 0.80, 0.45], // straw
+    [0.74, 0.36, 0.24], // pompeian red
+    [0.88, 0.58, 0.50], // salmon
+    [0.92, 0.72, 0.68], // rose
+    [0.62, 0.74, 0.80], // sky blue
+    [0.66, 0.78, 0.64], // mint
+    [0.94, 0.90, 0.80], // cream
+    [0.95, 0.93, 0.88], // white
+    [0.84, 0.56, 0.32], // burnt orange
+    [0.86, 0.80, 0.56], // pale yellow
+];
+const HARBOUR_PLASTER_W: [f32; 11] = [2.0, 1.6, 1.0, 1.4, 1.2, 0.8, 0.7, 1.6, 1.0, 0.9, 1.2];
+
+/// Cycladic paint for doors, shutters and domes: cobalt, aegean, turquoise,
+/// the odd green or oxblood.
+const CYC_PAINTS: [[f32; 3]; 6] = [[0.04, 0.17, 0.50], [0.06, 0.26, 0.62], [0.05, 0.42, 0.55], [0.12, 0.32, 0.70], [0.10, 0.30, 0.16], [0.38, 0.08, 0.06]];
+const CYC_PAINT_W: [f32; 6] = [3.0, 3.0, 1.4, 1.6, 0.6, 0.5];
+/// Lime whitewash.
+const WHITEWASH: [f32; 3] = [0.96, 0.955, 0.93];
+
+fn make_style_var(rng: &mut Rng, annex_of: Option<&Style>, var: HouseVariant) -> Style {
+    match var {
+        HouseVariant::Town => make_style(rng, annex_of),
+        HouseVariant::Harbour | HouseVariant::Arcade => {
+            let mut st = make_style(rng, annex_of);
+            if !st.is_stone || rng.f() < 0.6 {
+                let c = HARBOUR_PLASTERS[pick_weighted(rng, &HARBOUR_PLASTER_W)];
+                st.wall = paint(mat::PLASTER, jitter(rng, c, 0.05, 0.03));
+                st.is_stone = false;
+            }
+            // harbour shutters: mostly green, some teal and blue
+            let sh = *rng.pick(&[[0.10f32, 0.26, 0.14], [0.06, 0.20, 0.10], [0.08, 0.28, 0.28], [0.09, 0.21, 0.38], [0.10, 0.26, 0.14]]);
+            st.shutter = paint(mat::LOUVRE, jitter(rng, sh, 0.12, 0.08));
+            st.surrounds = rng.f() < 0.55;
+            st
+        }
+        HouseVariant::Cyclades => {
+            let w = jitter(rng, WHITEWASH, 0.02, 0.01);
+            let c = CYC_PAINTS[pick_weighted(rng, &CYC_PAINT_W)];
+            let c2 = if rng.f() < 0.75 { c } else { CYC_PAINTS[pick_weighted(rng, &CYC_PAINT_W)] };
+            Style {
+                wall: paint(mat::PLASTER, w),
+                // sills, copings and steps are whitewashed too
+                stone: paint(mat::PLASTER, mul3(w, 0.98)),
+                stone_dark: paint(mat::PLASTER, [0.80, 0.80, 0.78]),
+                shutter: paint(mat::LOUVRE, jitter(rng, c2, 0.1, 0.05)),
+                door: paint(mat::WOOD_PAINT, jitter(rng, c, 0.1, 0.05)),
+                frame: { let fc = if rng.f() < 0.7 { [0.92, 0.92, 0.9] } else { c }; paint(mat::WOOD_PAINT, jitter(rng, fc, 0.04, 0.02)) },
+                glass: paint(mat::GLASS_DARK, jitter(rng, [1.0, 1.0, 1.0], 0.1, 0.03)),
+                metal: paint(mat::IRON, [0.035, 0.035, 0.033]),
+                surrounds: false,
+                quoins: false,
+                plinth: rng.f() < 0.5,
+                is_stone: false,
+            }
+        }
+    }
+}
+
 fn make_style(rng: &mut Rng, annex_of: Option<&Style>) -> Style {
     let is_stone = rng.f() < 0.17;
     let wall = if let Some(s) = annex_of {
@@ -1151,7 +1231,9 @@ fn build_house(sink: &mut HouseSink, lay: &Layout, plan: &TownPlan, l: &HLot) {
     let fr = Fr::new(Vec3::new(l.c.x, 0.0, l.c.y), l.fwd);
     let (hw, hd) = (0.5 * l.w, 0.5 * l.d);
     let expo = exposure(plan, l);
-    let mut st = make_style(&mut rng, None);
+    let mut st = make_style_var(&mut rng, None, l.var);
+    let cyc = l.var == HouseVariant::Cyclades;
+    let arcade = l.var == HouseVariant::Arcade && !l.annex;
 
     // ground
     let mut gmin = f32::MAX;
@@ -1168,13 +1250,25 @@ fn build_house(sink: &mut HouseSink, lay: &Layout, plan: &TownPlan, l: &HLot) {
     let y_f = if l.annex { lay.h(l.c.x, l.c.y) + 0.1 } else { gfront + 0.12 };
     let y_base = gmin.min(y_f) - 0.4;
     let fh = rng.range(2.85, 3.2);
-    let shop_ok = !l.annex && l.r < 60.0;
+    let shop_ok = !l.annex && (l.r < 60.0 || arcade);
     let gf_h = if shop_ok { rng.range(3.3, 3.8) } else { rng.range(2.9, 3.3) };
     let floors = l.floors.max(1);
     let floor_y = |i: u32| if i == 0 { y_f } else { y_f + gf_h + (i - 1) as f32 * fh };
     let roof_kind = {
         let x = rng.f();
-        if l.annex {
+        if cyc {
+            RoofKind::Terrace
+        } else if l.var != HouseVariant::Town && !l.annex {
+            if x < 0.45 {
+                RoofKind::Hip
+            } else if x < 0.75 {
+                RoofKind::Gable
+            } else if x < 0.9 {
+                RoofKind::GableFront
+            } else {
+                RoofKind::Terrace
+            }
+        } else if l.annex {
             if x < 0.55 {
                 RoofKind::Terrace
             } else if x < 0.8 {
@@ -1277,10 +1371,57 @@ fn build_house(sink: &mut HouseSink, lay: &Layout, plan: &TownPlan, l: &HLot) {
 
     // ---------------- walls
     let ff = fr.sub(0.0, 0.0, hd, 0.0);
-    let holes: Vec<[f32; 4]> = ops.iter().map(|o| [o.xa, o.xb, o.ya, o.yb]).collect();
-    facade(m, &ff, -hw, hw, y_base, ywall, &holes, &wall_p, &aof);
-    for op in &ops {
-        opening(m, &ff, op, &st, &wall_p, &mut rng, lay, l, sink.lanterns, sink.life);
+    // ground-floor arcade: the shop fronts sit `ad` back behind a row of arches
+    let (ad, wt) = (2.6f32, 0.45f32);
+    let yc = y_f + gf_h;
+    if arcade {
+        let (gops, uops): (Vec<Op>, Vec<Op>) = ops.iter().partition(|o| o.ya < yc - 0.3);
+        let fpb = fr.sub(0.0, 0.0, hd - ad, 0.0);
+        let gholes: Vec<[f32; 4]> = gops.iter().map(|o| [o.xa, o.xb, o.ya, o.yb]).collect();
+        facade(m, &fpb, -hw, hw, y_f - 0.05, yc, &gholes, &wall_p, &aof);
+        for op in &gops {
+            opening(m, &fpb, op, &st, &wall_p, &mut rng, lay, l, sink.lanterns, sink.life, &aof);
+        }
+        // arches on piers along the front
+        let nb = ((l.w - 0.4) / 3.3).round().max(1.0) as usize;
+        let bay = l.w / nb as f32;
+        let rr = ((bay - 0.6) * 0.5).min((yc - 0.35 - y_f - 1.8).max(0.6));
+        let ys = yc - 0.32 - rr;
+        let mut holes: Vec<[f32; 4]> = uops.iter().map(|o| [o.xa, o.xb, o.ya, o.yb]).collect();
+        for b in 0..nb {
+            let cx = -hw + bay * (b as f32 + 0.5);
+            holes.push([cx - rr, cx + rr, y_f, ys + rr]);
+        }
+        facade(m, &ff, -hw, hw, y_base, ywall, &holes, &wall_p, &aof);
+        for b in 0..nb {
+            let cx = -hw + bay * (b as f32 + 0.5);
+            spandrel(m, &ff, cx, ys, rr, rr, 0.0, true, &wall_p, 10);
+            intrados(m, &ff, cx, ys, rr, -wt, 0.0, &wall_p, 10, 0.6);
+            ff.quad(m, [[cx - rr, y_f, 0.0], [cx - rr, y_f, -wt], [cx - rr, ys, -wt], [cx - rr, ys, 0.0]], &wall_p, [0.8, 0.6, 0.7, 0.9]);
+            ff.quad(m, [[cx + rr, y_f, -wt], [cx + rr, y_f, 0.0], [cx + rr, ys, 0.0], [cx + rr, ys, -wt]], &wall_p, [0.6, 0.8, 0.9, 0.7]);
+            // dressed impost blocks and a keystone
+            for x in [cx - rr, cx + rr] {
+                fbox(m, &ff, [x - 0.3, ys - 0.16, -wt - 0.03], [x + 0.3, ys, 0.04], &st.stone, PZ | NZ | PY | NY | PX | NX, 0.85, 1.0);
+            }
+            fbox(m, &ff, [cx - 0.12, ys + rr - 0.06, -0.02], [cx + 0.12, ys + rr + 0.26, 0.05], &st.stone, PZ | PY | PX | NX, 0.9, 1.0);
+            // a cafe table under some arches
+            if rng.f() < 0.55 && ad - wt > 1.9 {
+                let p = ff.p(cx + rng.range(-0.3, 0.3), y_f, -wt - (ad - wt) * 0.5);
+                cafe_table_opt(m, p, &mut rng, false);
+            }
+        }
+        for op in &uops {
+            opening(m, &ff, op, &st, &wall_p, &mut rng, lay, l, sink.lanterns, sink.life, &aof);
+        }
+        // portico floor (stone flags), ceiling, a hanging lamp per bay
+        fr.poly(m, &[[-hw, y_f, hd - ad], [hw, y_f, hd - ad], [hw, y_f, hd - 0.02], [-hw, y_f, hd - 0.02]], [0.0, 1.0, 0.0], &paint(mat::FLAG_WASHED, [0.95, 0.92, 0.86]).aux(0.0), &[0.7]);
+        fr.poly(m, &[[-hw, yc, hd - ad], [hw, yc, hd - ad], [hw, yc, hd - wt], [-hw, yc, hd - wt]], [0.0, -1.0, 0.0], &wall_p, &[0.5]);
+    } else {
+        let holes: Vec<[f32; 4]> = ops.iter().map(|o| [o.xa, o.xb, o.ya, o.yb]).collect();
+        facade(m, &ff, -hw, hw, y_base, ywall, &holes, &wall_p, &aof);
+        for op in &ops {
+            opening(m, &ff, op, &st, &wall_p, &mut rng, lay, l, sink.lanterns, sink.life, &aof);
+        }
     }
     // back
     let fb = fr.sub(0.0, 0.0, -hd, PI);
@@ -1307,7 +1448,25 @@ fn build_house(sink: &mut HouseSink, lay: &Layout, plan: &TownPlan, l: &HLot) {
     // sides
     for (k, sx) in [(0usize, -1.0f32), (1, 1.0)] {
         let fs = fr.sub(sx * hw, 0.0, 0.0, sx * FRAC_PI_2);
-        facade(m, &fs, -hd, hd, y_base, ywall, &[], &wall_p, &aof);
+        if arcade {
+            // the portico runs through to the neighbours; an arch closes an exposed end
+            let (pa, pb) = if sx > 0.0 { (-hd, -hd + ad) } else { (hd - ad, hd) };
+            let (ga, gb) = if sx > 0.0 { (-hd + ad, hd) } else { (-hd, hd - ad) };
+            facade(m, &fs, -hd, hd, yc, ywall, &[], &wall_p, &aof);
+            facade(m, &fs, ga, gb, y_base, yc, &[], &wall_p, &aof);
+            if expo[k] {
+                let cx = 0.5 * (pa + pb) + if sx > 0.0 { wt * 0.5 } else { -wt * 0.5 };
+                let rr = ((ad - wt) * 0.5 - 0.3).max(0.5);
+                let ys = (yc - 0.32 - rr).max(y_f + 1.6);
+                facade(m, &fs, pa, pb, y_base, yc, &[[cx - rr, cx + rr, y_f, ys + rr]], &wall_p, &aof);
+                spandrel(m, &fs, cx, ys, rr, rr, 0.0, true, &wall_p, 8);
+                intrados(m, &fs, cx, ys, rr, -0.3, 0.0, &wall_p, 8, 0.6);
+            } else {
+                facade(m, &fs, pa, pb, y_base, y_f, &[], &wall_p, &aof);
+            }
+        } else {
+            facade(m, &fs, -hd, hd, y_base, ywall, &[], &wall_p, &aof);
+        }
         if expo[k] {
             let n = (((l.d - 1.5) / 3.0).floor() as usize).clamp(1, 3);
             for fl in 0..floors {
@@ -1328,7 +1487,8 @@ fn build_house(sink: &mut HouseSink, lay: &Layout, plan: &TownPlan, l: &HLot) {
     {
         let mut sr = Rng::new(l.seed ^ 0x57A1_2);
         let k = if expo[0] { Some(0usize) } else if expo[1] { Some(1) } else { None };
-        if let Some(k) = k.filter(|_| floors >= 2 && !l.annex && sr.f() < 0.3) {
+        let p_stair = if cyc { 0.6 } else { 0.3 };
+        if let Some(k) = k.filter(|_| floors >= 2 && !l.annex && sr.f() < p_stair) {
             let sx = if k == 0 { -1.0f32 } else { 1.0 };
             let fs = fr.sub(sx * hw, 0.0, 0.0, sx * FRAC_PI_2);
             let y1 = floor_y(1);
@@ -1407,7 +1567,7 @@ fn build_house(sink: &mut HouseSink, lay: &Layout, plan: &TownPlan, l: &HLot) {
             }
         }
         // bougainvillea trained up the front, often beside the door
-        if !l.annex && lr.f() < 0.26 {
+        if !l.annex && lr.f() < if cyc { 0.42 } else { 0.26 } {
             let x = match ops.iter().find(|o| o.kind == OpKind::Door) {
                 Some(d) if lr.f() < 0.7 => {
                     if lr.f() < 0.5 { d.xa - 0.55 } else { d.xb + 0.55 }
@@ -1418,8 +1578,8 @@ fn build_house(sink: &mut HouseSink, lay: &Layout, plan: &TownPlan, l: &HLot) {
             let h = (ywall - y_f - 0.3).min(lr.range(3.4, 6.2)).max(2.4);
             life.push(Anchor::new(Kind::Bougainvillea, ff.p(x, gnd(&ff, x) - 0.05, 0.0), ff.z, Vec3::splat(h), lr.next_u64()));
         }
-        // ivy up a side wall or a front corner
-        if lr.f() < 0.24 {
+        // ivy up a side wall or a front corner (rare on fresh whitewash)
+        if lr.f() < if cyc { 0.06 } else if st.is_stone { 0.55 } else { 0.36 } {
             // climbs from a corner where no door or window is in the way
             let (f, half, front) = if walls.len() > 1 && lr.f() < 0.7 { (walls[1].0, walls[1].1, false) } else { (ff, hw, true) };
             let x = if lr.f() < 0.5 { -half + 0.45 } else { half - 0.45 };
@@ -1489,7 +1649,7 @@ fn build_house(sink: &mut HouseSink, lay: &Layout, plan: &TownPlan, l: &HLot) {
     }
 
     // ---------------- plinth
-    if st.plinth && !st.is_stone {
+    if st.plinth && !st.is_stone && !arcade {
         let ph = y_f + rng.range(0.35, 0.75);
         let o = 0.05;
         let sp = &st.stone_dark;
@@ -1580,7 +1740,7 @@ fn build_house(sink: &mut HouseSink, lay: &Layout, plan: &TownPlan, l: &HLot) {
         }
         RoofKind::Terrace => {
             ridge_y = ytop;
-            terrace_roof(m, &fr, hw, hd, ytop, ywall, &st, &mut rng, &rp, sink.life);
+            terrace_roof(m, &fr, hw, hd, ytop, ywall, &st, &mut rng, &rp, sink.life, cyc);
         }
     }
 
@@ -1631,7 +1791,7 @@ fn gutter(m: &mut Mesh, fr: &Fr, gx: f32, gz: f32, hw: f32, hd: f32, y: f32, y_f
 
 /// One front opening: reveals, glazing, shutters, sill, surround, flower box, step, awning.
 #[allow(clippy::too_many_arguments)]
-fn opening(m: &mut Mesh, ff: &Fr, op: &Op, st: &Style, wall: &Paint, rng: &mut Rng, lay: &Layout, l: &HLot, lanterns: &mut Vec<Instance>, life: &mut Vec<Anchor>) {
+fn opening(m: &mut Mesh, ff: &Fr, op: &Op, st: &Style, wall: &Paint, rng: &mut Rng, lay: &Layout, l: &HLot, lanterns: &mut Vec<Instance>, life: &mut Vec<Anchor>, aof: &dyn Fn(f32) -> f32) {
     let (xa, xb, ya, yb) = (op.xa, op.xb, op.ya, op.yb);
     let w = xb - xa;
     let r = match op.kind {
@@ -1686,6 +1846,10 @@ fn opening(m: &mut Mesh, ff: &Fr, op: &Op, st: &Style, wall: &Paint, rng: &mut R
             }
             if op.kind == OpKind::Window {
                 fbox(m, ff, [xa - 0.08, ya - 0.07, -0.02], [xb + 0.08, ya, 0.075], &st.stone, PZ | PY | NY | PX | NX, 0.8, 1.0);
+                let mut sr = Rng::new(l.seed ^ (xa.to_bits() as u64) << 13 ^ (ya.to_bits() as u64) << 3);
+                if sr.f() < 0.72 {
+                    sill_streak(m, ff, xa, xb, ya - 0.07, wall, &mut sr, aof);
+                }
             }
             if st.surrounds {
                 let s = 0.14;
@@ -1812,6 +1976,44 @@ fn opening(m: &mut Mesh, ff: &Fr, op: &Op, st: &Style, wall: &Paint, rng: &mut R
     }
 }
 
+/// Drip streaks under a window sill: a plaster strip 6 mm proud of the wall,
+/// shaded exactly like the wall behind it except that its weathering "eave"
+/// (colour alpha) is the sill in the middle and the real eave at its edges,
+/// so the eave-streak shading runs down from the sill and fades out sideways
+/// and at the foot. aux + 2000 flags it for the stronger sill runs.
+fn sill_streak(m: &mut Mesh, ff: &Fr, xa: f32, xb: f32, ys: f32, wall: &Paint, rng: &mut Rng, aof: &dyn Fn(f32) -> f32) {
+    if wall.aux < 500.0 || !matches!(wall.mat, mat::PLASTER | mat::ASHLAR) {
+        return;
+    }
+    let ground = wall.aux - 1000.0;
+    let eave = wall.color[3];
+    let len = rng.range(0.9, 2.6).min(ys - ground - 0.2);
+    if len < 0.4 || eave < ys + 0.3 {
+        return;
+    }
+    let xs = [xa - 0.3, xa + rng.range(0.0, 0.15), xb - rng.range(0.0, 0.15), xb + 0.3];
+    let ys_r = [ys, ys - len * rng.range(0.3, 0.55), ys - len];
+    let z = 0.006;
+    let base = m.vertices.len() as u32;
+    for (r, y) in ys_r.iter().enumerate() {
+        for (c, x) in xs.iter().enumerate() {
+            let mut p = *wall;
+            p.aux = wall.aux + 2000.0;
+            p.color[3] = if r < 2 && (c == 1 || c == 2) { ys } else { eave };
+            p.ao = wall.ao * aof(*y);
+            let q = ff.p(*x, *y, z);
+            m.vertex(q, ff.z, Vec2::new(q.dot(ff.x), q.y), &p);
+        }
+    }
+    for r in 0..2u32 {
+        for c in 0..3u32 {
+            let a = base + r * 4 + c;
+            // rows run downward: (r+1) is below r
+            m.quad_idx(a + 4, a + 5, a + 1, a);
+        }
+    }
+}
+
 /// One louvred shutter leaf in frame coordinates (x0..x1, ya..yb, front at z0 + 0.04):
 /// louvred panel between painted stiles and rails, visible from both sides.
 #[allow(clippy::too_many_arguments)]
@@ -1908,9 +2110,9 @@ fn applied_door(m: &mut Mesh, ff: &Fr, cx: f32, w: f32, y0: f32, h: f32, st: &St
 }
 
 #[allow(clippy::too_many_arguments)]
-fn terrace_roof(m: &mut Mesh, fr: &Fr, hw: f32, hd: f32, ytop: f32, ywall: f32, st: &Style, rng: &mut Rng, rp: &RoofPaints, life: &mut Vec<Anchor>) {
+fn terrace_roof(m: &mut Mesh, fr: &Fr, hw: f32, hd: f32, ytop: f32, ywall: f32, st: &Style, rng: &mut Rng, rp: &RoofPaints, life: &mut Vec<Anchor>, cyc: bool) {
     let th = 0.22;
-    let floor = paint(mat::STONE_BLOCK, mul3(st.stone.color[..3].try_into().unwrap_or([0.85; 3]), 0.95));
+    let floor = if cyc { paint(mat::FLAG_WASHED, [0.98, 0.97, 0.94]).aux(1.0) } else { paint(mat::STONE_BLOCK, mul3(st.stone.color[..3].try_into().unwrap_or([0.85; 3]), 0.95)) };
     fr.quad(m, [[-hw + th, ytop, hd - th], [hw - th, ytop, hd - th], [hw - th, ytop, -hd + th], [-hw + th, ytop, -hd + th]], &floor, [0.75, 0.75, 0.75, 0.75]);
     // inner parapet faces
     let w = &st.wall;
@@ -1939,10 +2141,18 @@ fn terrace_roof(m: &mut Mesh, fr: &Fr, hw: f32, hd: f32, ytop: f32, ywall: f32, 
         let (hx, hz) = (0.5 * (x1 - x0) + 0.2, 0.5 * (z1 - z0) + 0.25);
         let y0 = yt + 0.05;
         let y1 = yt + 0.45;
-        roof_face(m, &[f2.p(-hx, y0, hz), f2.p(hx, y0, hz), f2.p(hx, y1, -hz), f2.p(-hx, y1, -hz)], 0.1, &rp.tile, &rp.under, &[0.9, 0.9, 1.0, 1.0]);
+        if cyc {
+            // whitewashed flat lid with a rounded edge instead of tiles
+            fbox(m, &f2, [-hx + 0.12, yt, -hz + 0.17], [hx - 0.12, yt + 0.16, hz - 0.17], w, ALL, 0.9, 1.0);
+            fbox(m, &f2, [-hx + 0.17, yt + 0.16, -hz + 0.22], [hx - 0.17, yt + 0.22, hz - 0.22], w, ALL, 1.0, 1.0);
+        } else {
+            roof_face(m, &[f2.p(-hx, y0, hz), f2.p(hx, y0, hz), f2.p(hx, y1, -hz), f2.p(-hx, y1, -hz)], 0.1, &rp.tile, &rp.under, &[0.9, 0.9, 1.0, 1.0]);
+        }
+        if !cyc {
         f2.poly(m, &[[-hx + 0.2, yt, hz - 0.25], [-hx + 0.2, yt, -hz + 0.25], [-hx + 0.2, y1 - 0.1, -hz + 0.25], [-hx + 0.2, y0 - 0.05, hz - 0.25]], [-1.0, 0.0, 0.0], w, &[0.8]);
         f2.poly(m, &[[hx - 0.2, yt, hz - 0.25], [hx - 0.2, yt, -hz + 0.25], [hx - 0.2, y1 - 0.1, -hz + 0.25], [hx - 0.2, y0 - 0.05, hz - 0.25]], [1.0, 0.0, 0.0], w, &[0.8]);
         f2.poly(m, &[[-hx + 0.2, yt, -hz + 0.25], [hx - 0.2, yt, -hz + 0.25], [hx - 0.2, y1 - 0.1, -hz + 0.25], [-hx + 0.2, y1 - 0.1, -hz + 0.25]], [0.0, 0.0, -1.0], w, &[0.8]);
+        }
     }
     // pergola
     if rng.f() < 0.45 && hw > 2.0 && hd > 2.5 {
@@ -2573,6 +2783,15 @@ fn build_plaza(c: &mut Content, lay: &Layout, life: &mut Vec<Anchor>) {
 }
 
 fn cafe_table(m: &mut Mesh, p: Vec3, rng: &mut Rng) {
+    cafe_table_opt(m, p, rng, true);
+}
+
+/// A cafe table with four chairs (and optionally a parasol), for other districts.
+pub(crate) fn cafe_table_at(m: &mut Mesh, p: Vec3, seed: u64, umbrella: bool) {
+    cafe_table_opt(m, p, &mut Rng::new(seed), umbrella);
+}
+
+fn cafe_table_opt(m: &mut Mesh, p: Vec3, rng: &mut Rng, umbrella: bool) {
     let metal = paint(mat::METAL, [0.12, 0.12, 0.12]);
     let top = paint(mat::STONE_BLOCK, [0.95, 0.94, 0.9]);
     let chair = paint(mat::WOOD_PAINT, *rng.pick(&[[0.12, 0.25, 0.14], [0.55, 0.45, 0.32], [0.85, 0.83, 0.78]]));
@@ -2590,6 +2809,9 @@ fn cafe_table(m: &mut Mesh, p: Vec3, rng: &mut Rng) {
         for (x, z) in [(-0.18f32, -0.18f32), (0.18, -0.18), (0.18, 0.18), (-0.18, 0.18)] {
             fbox(m, &f, [x - 0.02, g, z - 0.02], [x + 0.02, g + 0.43, z + 0.02], &metal, PX | NZ, 0.6, 0.9);
         }
+    }
+    if !umbrella {
+        return;
     }
     // umbrella
     let fab = paint(mat::FABRIC, *rng.pick(&[[0.92, 0.88, 0.78], [0.85, 0.82, 0.7], [0.55, 0.12, 0.1], [0.15, 0.3, 0.2]]));
@@ -3008,21 +3230,293 @@ pub fn build(lay: &Layout) -> Content {
     let mut c = Content::default();
     let mut lanterns = Vec::new();
     let mut life = Vec::new();
-    {
+    let ((), roofs) = crate::rooftile::collect(|| {
         let mut sink = HouseSink { m: &mut c.opaque, lanterns: &mut lanterns, life: &mut life };
         for l in &plan.lots {
             build_house(&mut sink, lay, &plan, l);
         }
-    }
-    build_church(&mut c.opaque, lay);
+        build_church(&mut c.opaque, lay);
+    });
+    c.instanced.extend(crate::rooftile::tile_sets(&roofs));
     build_plaza(&mut c, lay, &mut life);
     build_wall(&mut c.opaque, lay, &plan);
     let lamps = street_lamps(lay, &plan);
     c.instanced.push(InstancedSet { name: "town_street_lamp".into(), mesh: lamp_proto(), instances: lamps, casts_shadow: true });
     c.instanced.push(InstancedSet { name: "town_wall_lantern".into(), mesh: wall_lantern_proto(), instances: lanterns, casts_shadow: false });
     courtyards(lay, &plan, &mut life);
-    c.instanced.extend(crate::townlife::populate(&life));
+    let sets = crate::townlife::populate(&life, &mut c.opaque);
+    c.instanced.extend(sets);
     c
+}
+
+/// A small island chapel facing `fwd`: single nave with an apse, an arched
+/// door under a bell gable with two bells. `cyc`: whitewashed with a barrel
+/// vault and a blue dome on a drum (Cycladic); otherwise ochre plaster with a
+/// tiled gable roof (harbour). Returns the collision footprint and its bottom.
+pub fn chapel(m: &mut Mesh, lay: &Layout, c: Vec2, fwd: Vec2, cyc: bool, seed: u64) -> (Vec<Vec2>, f32) {
+    let mut rng = Rng::new(seed);
+    let (hw, hd) = (2.9f32, 4.6f32);
+    let fr0 = Fr::new(Vec3::new(c.x, 0.0, c.y), fwd);
+    let mut gmin = f32::MAX;
+    let mut gmax = f32::MIN;
+    for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (0.0, 0.0), (0.0, 1.2)] {
+        let q = fr0.p(sx * hw, 0.0, sz * hd);
+        let g = lay.h(q.x, q.z);
+        gmin = gmin.min(g);
+        gmax = gmax.max(g);
+    }
+    let y0 = gmax + 0.25;
+    let yb = gmin - 0.5;
+    let yw = y0 + 4.9;
+    let fr = Fr::new(Vec3::new(c.x, 0.0, c.y), fwd);
+    let wall_c = if cyc { WHITEWASH } else { jitter(&mut rng, [0.90, 0.72, 0.46], 0.04, 0.02) };
+    let wall = wall_paint(paint(mat::PLASTER, wall_c), y0, yw);
+    let trim = if cyc { wall_paint(paint(mat::PLASTER, mul3(WHITEWASH, 0.97)), y0, yw) } else { paint(mat::DRESSED_STONE, [0.92, 0.88, 0.8]) };
+    let blue = [0.05, 0.22, 0.58];
+    let door_p = paint(mat::WOOD_PAINT, if cyc { blue } else { [0.30, 0.17, 0.08] });
+    let aof = |y: f32| 0.62 + 0.38 * ((y - y0 + 0.2) / 2.5).clamp(0.0, 1.0);
+    // front: arched door, a small arched window above
+    let ff = fr.sub(0.0, 0.0, hd, 0.0);
+    let (dw, dcrown) = (1.3f32, y0 + 2.75);
+    let (ww, wcrown) = (0.6f32, y0 + 4.35);
+    facade(m, &ff, -hw, hw, yb, yw, &[[-dw * 0.5, dw * 0.5, y0, dcrown], [-ww * 0.5, ww * 0.5, y0 + 3.4, wcrown]], &wall, &aof);
+    for (w, crown, ya) in [(dw, dcrown, y0), (ww, wcrown, y0 + 3.4)] {
+        let rr = w * 0.5;
+        let ys = crown - rr;
+        spandrel(m, &ff, 0.0, ys, rr, rr, 0.0, true, &wall, 10);
+        intrados(m, &ff, 0.0, ys, rr, -0.5, 0.0, &wall, 10, 0.5);
+        ff.quad(m, [[-rr, ya, 0.0], [-rr, ya, -0.5], [-rr, ys, -0.5], [-rr, ys, 0.0]], &wall, [0.9, 0.5, 0.5, 0.9]);
+        ff.quad(m, [[rr, ya, -0.5], [rr, ya, 0.0], [rr, ys, 0.0], [rr, ys, -0.5]], &wall, [0.5, 0.9, 0.9, 0.5]);
+        ring_moulding(m, &ff, 0.0, ys, rr, rr + 0.16, 0.0, PI, 0.04, 0.05, &trim, 10);
+    }
+    // door leaves and the glass of the window
+    let ys = dcrown - dw * 0.5;
+    ff.quad(m, [[-dw * 0.5, y0, -0.45], [dw * 0.5, y0, -0.45], [dw * 0.5, ys, -0.45], [-dw * 0.5, ys, -0.45]], &door_p, [0.5, 0.5, 0.6, 0.6]);
+    fan(m, &ff, 0.0, ys, dw * 0.5, 0.0, PI, -0.45, &door_p, 10);
+    for x in [-0.33f32, 0.33] {
+        fbox(m, &ff, [x - 0.24, y0 + 0.25, -0.45], [x + 0.24, ys - 0.2, -0.41], &door_p, PZ | PX | NX | PY, 0.5, 0.6);
+    }
+    let gl = paint(mat::GLASS_DARK, [0.8, 0.8, 0.85]);
+    ff.quad(m, [[-ww * 0.5, y0 + 3.4, -0.4], [ww * 0.5, y0 + 3.4, -0.4], [ww * 0.5, wcrown - ww * 0.5, -0.4], [-ww * 0.5, wcrown - ww * 0.5, -0.4]], &gl, [0.5; 4]);
+    fan(m, &ff, 0.0, wcrown - ww * 0.5, ww * 0.5, 0.0, PI, -0.4, &gl, 8);
+    // steps up to the door
+    let gf = {
+        let q = ff.p(0.0, 0.0, 1.0);
+        lay.h(q.x, q.z)
+    };
+    let mut y = y0;
+    let mut z = 0.0;
+    while y > gf + 0.05 && z < 3.0 {
+        fbox(m, &ff, [-1.3, gf - 0.3, z], [1.3, y, z + 0.36], &trim, PZ | PY | PX | NX, 0.6, 0.95);
+        y -= 0.17;
+        z += 0.34;
+    }
+    // sides with two tall arched windows, back wall
+    for sx in [-1.0f32, 1.0] {
+        let fs = fr.sub(sx * hw, 0.0, 0.0, sx * FRAC_PI_2);
+        let holes = [[-2.0, -1.4, y0 + 1.9, y0 + 3.5], [1.4, 2.0, y0 + 1.9, y0 + 3.5]];
+        facade(m, &fs, -hd, hd, yb, yw, &holes, &wall, &aof);
+        for h in holes {
+            let rr = 0.3;
+            let cx = 0.5 * (h[0] + h[1]);
+            let ys = h[3] - rr;
+            spandrel(m, &fs, cx, ys, rr, rr, 0.0, true, &wall, 6);
+            intrados(m, &fs, cx, ys, rr, -0.45, 0.0, &wall, 6, 0.5);
+            fs.quad(m, [[h[0], h[2], -0.35], [h[1], h[2], -0.35], [h[1], ys, -0.35], [h[0], ys, -0.35]], &gl, [0.5; 4]);
+            fs.quad(m, [[h[0], h[2], 0.0], [h[0], h[2], -0.45], [h[0], ys, -0.45], [h[0], ys, 0.0]], &wall, [0.9, 0.5, 0.5, 0.9]);
+            fs.quad(m, [[h[1], h[2], -0.45], [h[1], h[2], 0.0], [h[1], ys, 0.0], [h[1], ys, -0.45]], &wall, [0.5, 0.9, 0.9, 0.5]);
+            fbox(m, &fs, [h[0] - 0.08, h[2] - 0.07, -0.02], [h[1] + 0.08, h[2], 0.07], &trim, PZ | PY | PX | NX, 0.8, 1.0);
+        }
+    }
+    let fbk = fr.sub(0.0, 0.0, -hd, PI);
+    facade(m, &fbk, -hw, hw, yb, yw, &[], &wall, &aof);
+    // apse: half cylinder with a half-dome cap
+    let ac = fr.p(0.0, yb, -hd);
+    let ar = 1.75;
+    let yaw0 = {
+        let b = fr.dir(0.0, 0.0, -1.0);
+        b.z.atan2(b.x)
+    };
+    lathe(m, ac, &[(ar, 0.0, 0.6), (ar, y0 + 3.4 - yb, 1.0)], 12, yaw0 - FRAC_PI_2, yaw0 + FRAC_PI_2, &wall, false);
+    let dome_paint = if cyc { wall } else { paint(mat::ROOF_TILE, [1.0, 0.95, 0.9]) };
+    let apse_top: Vec<(f32, f32, f32)> = (0..=6).map(|k| {
+        let a = k as f32 / 6.0 * FRAC_PI_2;
+        (ar * a.cos() + 0.05, y0 + 3.4 - yb + ar * 0.7 * a.sin(), 1.0)
+    }).collect();
+    lathe(m, ac, &apse_top, 12, yaw0 - FRAC_PI_2, yaw0 + FRAC_PI_2, &dome_paint, true);
+    // cornice
+    let e = 0.14;
+    fbox(m, &fr, [-hw - e, yw - 0.22, -hd - e], [hw + e, yw, hd + e], &trim, SIDES | NY, 0.75, 0.9);
+    let top_y;
+    if cyc {
+        // barrel vault over the nave, a drum and a blue dome at the crossing
+        let vr = hw + 0.05;
+        let vf = fr.sub(0.0, yw, 0.0, FRAC_PI_2);
+        // half cylinder along local x of vf (= fr's z)
+        for k in 0..10 {
+            let a0 = PI * k as f32 / 10.0;
+            let a1 = PI * (k + 1) as f32 / 10.0;
+            let p = |a: f32, x: f32| [x, a.sin() * vr * 0.55, a.cos() * vr];
+            let pts = [p(a0, -hd - e), p(a0, hd + e), p(a1, hd + e), p(a1, -hd - e)];
+            let mid = 0.5 * (a0 + a1);
+            vf.poly(m, &pts, [0.0, mid.sin(), mid.cos()], &wall, &[1.0]);
+        }
+        for x in [-hd - e, hd + e] {
+            let pts: Vec<[f32; 3]> = (0..=10).map(|k| {
+                let a = PI * k as f32 / 10.0;
+                [x, a.sin() * vr * 0.55, a.cos() * vr]
+            }).collect();
+            vf.poly(m, &pts, [x.signum(), 0.0, 0.0], &wall, &[0.9]);
+        }
+        let dc = fr.p(0.0, yw + vr * 0.55 - 0.1, 0.4);
+        let drum_h = 1.3;
+        let dr = 1.55;
+        lathe(m, dc, &[(dr, 0.0, 0.8), (dr, drum_h, 1.0), (dr + 0.1, drum_h, 1.0), (dr + 0.1, drum_h + 0.12, 1.0), (dr, drum_h + 0.12, 1.0)], 16, 0.0, TAU, &wall, false);
+        // small dark windows round the drum
+        for k in 0..8 {
+            let a = k as f32 / 8.0 * TAU;
+            let d = Vec3::new(a.cos(), 0.0, a.sin());
+            let wfr = Fr::new(dc + d * (dr + 0.005), Vec2::new(d.x, d.z));
+            wfr.quad(m, [[-0.13, 0.35, 0.0], [0.13, 0.35, 0.0], [0.13, 0.95, 0.0], [-0.13, 0.95, 0.0]], &gl, [0.6; 4]);
+        }
+        let dome = wall_paint(paint(mat::PLASTER, blue), dc.y + drum_h, dc.y + drum_h + dr + 0.5);
+        let prof: Vec<(f32, f32, f32)> = (0..=8).map(|k| {
+            let a = k as f32 / 8.0 * FRAC_PI_2;
+            (dr * a.cos(), drum_h + 0.12 + dr * 1.05 * a.sin(), 1.0)
+        }).collect();
+        lathe(m, dc, &prof, 20, 0.0, TAU, &dome, true);
+        let tip = dc + Vec3::Y * (drum_h + 0.12 + dr * 1.05);
+        let iron = paint(mat::IRON, [0.05, 0.05, 0.05]);
+        m.cuboid(Mat4::from_translation(tip + Vec3::Y * 0.45), Vec3::new(0.025, 0.45, 0.025), &iron);
+        m.cuboid(Mat4::from_rotation_translation(Quat::from_rotation_arc(Vec3::Z, fr.x), tip + Vec3::Y * 0.6), Vec3::new(0.025, 0.025, 0.22), &iron);
+        top_y = tip.y;
+    } else {
+        let rp = RoofPaints {
+            tile: paint(mat::ROOF_TILE, jitter(&mut rng, [1.0, 0.95, 0.9], 0.08, 0.04)),
+            cap: paint(mat::TERRACOTTA, [0.55, 0.24, 0.12]),
+            under: paint(mat::WOOD_PLANK, [0.5, 0.42, 0.34]),
+            wall,
+        };
+        let tanp = 0.5;
+        let f2 = fr.sub(0.0, 0.0, 0.0, FRAC_PI_2);
+        top_y = roof_gable(m, &f2, -hd - 0.3, hd + 0.3, -hw - 0.45, hw + 0.45, yw - 0.45 * tanp + 0.05, tanp, 0.15, Some((-hd, hd, hw, yw)), &rp, [true, true]);
+    }
+    // bell gable over the front: a pierced wall with two bells and a cross
+    let bg_y = if cyc { yw + 0.1 } else { top_y - 0.6 };
+    let bf = fr.sub(0.0, 0.0, hd - 0.2, 0.0);
+    let (bw, bh) = (2.3f32, 2.3f32);
+    let holes = [[-0.85, -0.25, bg_y + 0.55, bg_y + 1.6], [0.25, 0.85, bg_y + 0.55, bg_y + 1.6]];
+    facade(m, &bf, -bw * 0.5, bw * 0.5, bg_y, bg_y + bh, &holes, &wall, &|_| 1.0);
+    let back = bf.sub(0.0, 0.0, -0.4, PI);
+    let holes_b: Vec<[f32; 4]> = holes.iter().map(|h| [-h[1], -h[0], h[2], h[3]]).collect();
+    facade(m, &back, -bw * 0.5, bw * 0.5, bg_y, bg_y + bh, &holes_b, &wall, &|_| 1.0);
+    fbox(m, &bf, [-bw * 0.5 - 0.06, bg_y + bh, -0.46], [bw * 0.5 + 0.06, bg_y + bh + 0.1, 0.06], &trim, ALL, 1.0, 1.0);
+    fbox(m, &bf, [-bw * 0.5, bg_y, -0.4], [-bw * 0.5 + 0.001, bg_y + bh, 0.0], &wall, NX, 1.0, 1.0);
+    fbox(m, &bf, [bw * 0.5 - 0.001, bg_y, -0.4], [bw * 0.5, bg_y + bh, 0.0], &wall, PX, 1.0, 1.0);
+    let bronze = paint(mat::COPPER, [1.0, 1.0, 1.0]).aux(0.7);
+    for h in holes {
+        let rr = 0.3;
+        let cx = 0.5 * (h[0] + h[1]);
+        let ys = h[3] - rr;
+        spandrel(m, &bf, cx, ys, rr, rr, 0.0, true, &wall, 6);
+        spandrel(m, &bf, cx, ys, rr, rr, -0.4, false, &wall, 6);
+        intrados(m, &bf, cx, ys, rr, -0.4, 0.0, &wall, 6, 0.6);
+        for x in [h[0], h[1]] {
+            let s = if x < cx { 1.0 } else { -1.0 };
+            bf.poly(m, &[[x, h[2], 0.0], [x, h[2], -0.4], [x, ys, -0.4], [x, ys, 0.0]], [s, 0.0, 0.0], &wall, &[0.7]);
+        }
+        bf.poly(m, &[[h[0], h[2], 0.0], [h[1], h[2], 0.0], [h[1], h[2], -0.4], [h[0], h[2], -0.4]], [0.0, 1.0, 0.0], &trim, &[0.8]);
+        let bc = bf.p(cx, ys - 0.05, -0.2);
+        lathe(m, bc - Vec3::Y * 0.42, &[(0.0, 0.0, 0.6), (0.2, 0.0, 0.6), (0.19, 0.05, 0.8), (0.14, 0.25, 0.9), (0.11, 0.38, 1.0), (0.05, 0.42, 1.0), (0.0, 0.42, 1.0)], 10, 0.0, TAU, &bronze, true);
+        m.cuboid(Mat4::from_translation(bc + Vec3::Y * 0.05), Vec3::new(0.3, 0.025, 0.025), &paint(mat::WOOD_PLANK, [0.3, 0.24, 0.18]));
+    }
+    let iron = paint(mat::IRON, [0.05, 0.05, 0.05]);
+    let ct = bf.p(0.0, bg_y + bh + 0.1, -0.2);
+    m.cuboid(Mat4::from_translation(ct + Vec3::Y * 0.4), Vec3::new(0.03, 0.4, 0.03), &iron);
+    m.cuboid(Mat4::from_rotation_translation(Quat::from_rotation_arc(Vec3::Z, fr.x), ct + Vec3::Y * 0.55), Vec3::new(0.03, 0.03, 0.2), &iron);
+    let pts = [(-hw, -hd - ar), (hw, -hd - ar), (hw, hd), (-hw, hd)].iter().map(|(x, z)| v2(fr.p(*x, 0.0, *z))).collect();
+    (pts, yb)
+}
+
+/// One house of another district (harbour front, island village) built with
+/// the town's house builder.
+#[derive(Clone, Copy, Debug)]
+pub struct DistrictLot {
+    pub c: Vec2,
+    /// Unit facing (street side).
+    pub fwd: Vec2,
+    pub w: f32,
+    pub d: f32,
+    pub floors: u32,
+    pub seed: u64,
+    pub var: HouseVariant,
+}
+
+/// Built district houses: geometry, PCG dressing anchors and the collision
+/// footprints (corners, foundation bottom) for the play world.
+#[derive(Debug)]
+pub struct District {
+    pub content: Content,
+    pub life: Vec<Anchor>,
+    pub foundations: Vec<(Vec<Vec2>, f32)>,
+}
+
+/// Build houses on given lots (lanes keep the exposure / laundry logic honest).
+pub fn build_district(lay: &Layout, lots: &[DistrictLot], lanes: &[(Vec<Vec2>, f32)]) -> District {
+    let mut lo = Vec2::splat(f32::MAX);
+    let mut hi = Vec2::splat(f32::MIN);
+    for l in lots {
+        lo = lo.min(l.c);
+        hi = hi.max(l.c);
+    }
+    let centre = (lo + hi) * 0.5;
+    let half = ((hi - lo).max_element() * 0.5 + 20.0).max(20.0);
+    let mut grid = OccGrid::new(centre, half, 0.5);
+    for (pts, hw) in lanes {
+        for w in pts.windows(2) {
+            grid.stamp_capsule(w[0], w[1], *hw, G_STREET);
+        }
+    }
+    let hlots: Vec<HLot> = lots
+        .iter()
+        .enumerate()
+        .map(|(k, l)| HLot { c: l.c, fwd: l.fwd.normalize_or(Vec2::Y), w: l.w, d: l.d, floors: l.floors, seed: l.seed, id: G_LOT0 + k as u32, r: 100.0, annex: false, var: l.var })
+        .collect();
+    for l in &hlots {
+        grid.stamp(l.c, l.fwd, l.w, l.d, l.id, true);
+    }
+    let plan = TownPlan { lots: hlots, grid, streets: Vec::new(), gates: Vec::new(), wall_r: Vec::new() };
+    let mut c = Content::default();
+    let mut lanterns = Vec::new();
+    let mut life = Vec::new();
+    let ((), roofs) = crate::rooftile::collect(|| {
+        let mut sink = HouseSink { m: &mut c.opaque, lanterns: &mut lanterns, life: &mut life };
+        for l in &plan.lots {
+            build_house(&mut sink, lay, &plan, l);
+        }
+    });
+    c.instanced.extend(crate::rooftile::tile_sets(&roofs));
+    if !lanterns.is_empty() {
+        c.instanced.push(InstancedSet { name: "district_wall_lantern".into(), mesh: wall_lantern_proto(), instances: lanterns, casts_shadow: false });
+    }
+    let foundations = plan
+        .lots
+        .iter()
+        .map(|l| {
+            let fr = Fr::new(Vec3::new(l.c.x, 0.0, l.c.y), l.fwd);
+            let (hw, hd) = (0.5 * l.w, 0.5 * l.d);
+            let mut gmin = f32::MAX;
+            for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (0.0, 0.0)] {
+                let q = fr.p(sx * hw, 0.0, sz * hd);
+                gmin = gmin.min(lay.h(q.x, q.z));
+            }
+            // arcades stay walkable: the solid stops at the shop fronts
+            let zf = if l.var == HouseVariant::Arcade { hd - 2.6 } else { hd };
+            let pts = [(-hw, -hd), (hw, -hd), (hw, zf), (-hw, zf)].iter().map(|(x, z)| v2(fr.p(*x, 0.0, *z))).collect();
+            (pts, gmin - 0.45)
+        })
+        .collect();
+    District { content: c, life, foundations }
 }
 
 /// Olive trees in the larger open spots between houses (courtyards, little
@@ -3135,7 +3629,15 @@ mod tests {
     }
 
     fn total_tris(c: &Content) -> usize {
-        c.opaque.triangle_count() + c.glass.triangle_count() + c.instanced.iter().map(|s| s.mesh.triangle_count() * s.instances.len()).sum::<usize>()
+        c.opaque.triangle_count()
+            + c.glass.triangle_count()
+            + c.instanced.iter().filter(|s| !near_only(&s.name)).map(|s| s.mesh.triangle_count() * s.instances.len()).sum::<usize>()
+    }
+
+    /// Sets that only draw within a few tens of metres (modelled roof tiles,
+    /// ivy leaves): budgeted separately, never all on screen at once.
+    fn near_only(name: &str) -> bool {
+        name.ends_with("_near") || name.contains("ivy_leaf")
     }
 
     #[test]
@@ -3149,7 +3651,10 @@ mod tests {
         }
         assert!(h >= 250, "too few houses: {h}");
         // instanced dressing (PCG plants and props) is frustum / distance culled per view
-        assert!(tot <= 1_100_000, "over budget: {tot}");
+        // +100k over the first pass: ivy stems, damp-streak overlays, arcades
+        assert!(tot <= 1_200_000, "over budget: {tot}");
+        let near: usize = c.instanced.iter().filter(|s| near_only(&s.name)).map(|s| s.instances.len()).sum();
+        assert!(near <= 120_000, "too many near-only instances: {near}");
     }
 
     #[test]

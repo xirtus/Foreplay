@@ -25,5 +25,5 @@
     "templates/mst-multiplayer-survival"
   ],
   "repo": "",
-  "notes": "Not wired into the island yet; next step is a survival layer in the sandbox template."
+  "notes": "Headless survival rules. The one rules engine is oxide-mst (xirtus/oxide); Gemini's trunk 7644362 integrates it into foreplay-sim. The sandbox runs the player's vitals through oxide-mst (plugin oxide-mst)."
 }

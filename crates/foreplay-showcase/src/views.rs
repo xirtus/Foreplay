@@ -37,6 +37,11 @@ pub fn all(lay: &Layout) -> Vec<View> {
     let b = lay.harbor.bay_center;
     let hp = lay.harbor.plaza;
     out.push(v("06_harbor", b + (b - hp).normalize() * 120.0 + Vec3::new(30.0, 55.0, 0.0), (b + hp) * 0.5, 55.0, (b + hp) * 0.5, 200.0));
+    // 6b. low over the bay, tilted down at the water: the piers and town sit above the frame, so
+    // only a traced reflection (FP_RT) can show them in the water; screen-space has nothing to copy
+    let out_b = (b - hp).normalize();
+    let near_w = b + (hp - b) * 0.35;
+    out.push(v("06b_harbor_water", b + out_b * 18.0 + Vec3::new(0.0, 3.0, 0.0), Vec3::new(near_w.x, -6.0, near_w.z), 60.0, near_w, 160.0));
     // 7. surf beach at sand level
     let sb = lay.surf_beach;
     let along = Vec3::new(-lay.surf_dir.y, 0.0, lay.surf_dir.x);
@@ -109,7 +114,104 @@ pub fn all(lay: &Layout) -> Vec<View> {
     }
     town_closeups(lay, &mut out);
     grass_views(lay, &mut out);
+    harbour_views(lay, &mut out);
+    greek_views(lay, &mut out);
+    detail_views(lay, &mut out);
     out
+}
+
+/// The Greek village on the plateau (`greek.rs`).
+fn greek_views(lay: &Layout, out: &mut Vec<View>) {
+    use bevy_math::Vec2;
+    let plan = crate::greek::plan();
+    let at = |p: Vec2, up: f32| Vec3::new(p.x, lay.h(p.x, p.y) + up, p.y);
+    // 24. down a stepped cross lane toward the sea
+    let lane = &plan.lanes[3].0;
+    let n = lane.len();
+    let e = at(lane[n / 4], 1.7);
+    let t = at(lane[n - 2], 0.5);
+    out.push(v("24_greek_lane", e, t, 66.0, (e + t) * 0.5, 50.0));
+    // 25. across the square to the blue-domed church
+    let (sq, sr) = plan.square;
+    let (cc, cf) = plan.church;
+    let e = at(sq + cf * (sr - 1.0) + Vec2::new(2.0, 0.0), 1.7);
+    let t = at(cc, 5.5);
+    out.push(v("25_greek_church", e, t, 64.0, at(cc, 0.0), 40.0));
+    // 26. along the cliff path to the windmills, the sea beyond
+    let wm = plan.windmills[2].0;
+    let e = at(Vec2::new(wm.x + 22.0, -17.0), 1.7);
+    let t = at(plan.windmills[1].0, 5.0);
+    out.push(v("26_greek_windmills", e, t, 62.0, at(plan.windmills[1].0, 0.0), 60.0));
+    // 29. the taverna terrace under its vine pergola
+    let (tc, tf, _, td) = plan.taverna;
+    let side = Vec2::new(tf.y, -tf.x);
+    let e = at(tc + tf * (td * 0.5 + 8.5) + side * 3.0, 1.7);
+    let t = at(tc + tf * (td * 0.5 + 2.0), 1.8);
+    out.push(v("29_greek_taverna", e, t, 64.0, t, 30.0));
+}
+
+/// Material close-ups: a tiled roof at ~5 m and ivy on the harbour chapel.
+fn detail_views(lay: &Layout, out: &mut Vec<View>) {
+    let t = lay.town.plaza;
+    let mut houses = crate::town::house_footprints(lay);
+    houses.retain(|h| h.half_w > 2.6 && !h.fwd.is_nan());
+    houses.sort_by(|a, b| {
+        let da = (a.center - bevy_math::Vec2::new(t.x, t.z)).length();
+        let db = (b.center - bevy_math::Vec2::new(t.x, t.z)).length();
+        da.total_cmp(&db)
+    });
+    if let Some(h) = houses.get(18) {
+        // 27. a clay-tile roof from about 5 m, slightly above the eaves
+        let f = Vec3::new(h.fwd.x, 0.0, h.fwd.y);
+        let s = Vec3::new(-h.fwd.y, 0.0, h.fwd.x);
+        let c = Vec3::new(h.center.x, h.eave, h.center.y);
+        let eye = c + f * (h.half_d + 3.5) + s * 2.0 + Vec3::Y * 2.6;
+        let tgt = c + f * (h.half_d * 0.4) + Vec3::Y * 0.8;
+        out.push(v("27_roof_close", eye, tgt, 60.0, tgt, 30.0));
+    }
+    // 28. ivy on the harbour chapel's flank
+    let hb = &lay.harbor;
+    if hb.boardwalk.len() > 2 {
+        let pl = hb.plaza;
+        let fwd = Vec3::new(hb.bay_center.x - pl.x, 0.0, hb.bay_center.z - pl.z).normalize();
+        let cc = pl - fwd * 13.5;
+        let side = Vec3::new(-fwd.z, 0.0, fwd.x) * -1.0;
+        let wall = cc + side * 2.92 + fwd * 0.2;
+        let g = lay.h(wall.x, wall.z);
+        let eye = wall + side * 3.2 + fwd * 1.8;
+        let eye = Vec3::new(eye.x, g + 1.6, eye.z);
+        out.push(v("28_ivy_wall", eye, Vec3::new(wall.x, g + 1.8, wall.z), 64.0, wall, 20.0));
+    }
+}
+
+/// Harbour front close-ups: the quay from the middle pier, the quay edge
+/// with bollards at ~4 m, and the piazza with the chapel.
+fn harbour_views(lay: &Layout, out: &mut Vec<View>) {
+    let hb = &lay.harbor;
+    if hb.boardwalk.len() < 30 || hb.piers.len() < 3 {
+        return;
+    }
+    let bay = hb.bay_center;
+    let flat = |p: Vec3| Vec3::new(p.x, 0.0, p.z);
+    // 21. harbour front from halfway down the middle pier, looking back at the houses
+    let (ps, pe) = hb.piers[2];
+    let eye = ps.lerp(pe, 0.45) + Vec3::new(0.0, 1.7, 0.0);
+    let tgt = ps + Vec3::new(0.0, 6.0, 0.0) - flat(bay - ps).normalize() * 12.0;
+    out.push(v("21_harbour_front", eye, tgt, 68.0, ps, 90.0));
+    // 22. the quay edge at 4 m: coping, bollards, ropes and nets
+    let q = hb.boardwalk[16];
+    let q2 = hb.boardwalk[19];
+    let sea = flat(bay - q).normalize();
+    let eye = q + sea * 1.0 + Vec3::new(0.0, 1.6, 0.0) - (q2 - q).normalize() * 1.5;
+    let tgt = q2 + sea * 1.2 + Vec3::new(0.0, 0.2, 0.0);
+    out.push(v("22_harbour_quay", eye, tgt, 64.0, q, 40.0));
+    // 23. the piazza behind the quay, toward the chapel
+    let pl = hb.plaza;
+    let mid = hb.boardwalk[20];
+    let back = flat(pl - mid).normalize();
+    let eye = mid + back * 6.0 + Vec3::new(0.0, 1.7, 0.0);
+    let eye = Vec3::new(eye.x, lay.h(eye.x, eye.z).max(1.7) + 1.7, eye.z);
+    out.push(v("23_harbour_piazza", eye, pl + Vec3::new(0.0, 4.0, 0.0), 70.0, pl, 70.0));
 }
 
 /// Street-level town close-ups (facade at ~4 m, an alley, the plaza edge,

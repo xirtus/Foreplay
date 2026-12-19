@@ -698,6 +698,32 @@ pub fn fern() -> SpeciesMesh {
                     let leaf = len * (0.17 * (1.0 - t).powf(0.8) + 0.02) * if lod == 0 { 1.0 } else { 1.25 };
                     let fwd = (c1 - c).normalize_or_zero();
                     for sg in [-1.0f32, 1.0] {
+                        if lod == 0 {
+                            // a real pinna: a keeled, tapering blade that curls down
+                            // toward its tip, its edges cut into alternate pinnule lobes
+                            let dir_l = (side_dir * sg * 0.85 + fwd * 0.35).normalize();
+                            let base = (c + c1) * 0.5;
+                            let half_w = (c1 - c).length() * 0.5;
+                            let lat = dir_l.cross(Vec3::Y).normalize_or_zero();
+                            let k_n = 4;
+                            let mut prev_l: Option<(u32, u32, u32)> = None;
+                            for k in 0..=k_n {
+                                let u = k as f32 / k_n as f32;
+                                let ax = base + dir_l * (leaf * u) - Vec3::Y * (leaf * (0.12 * u + 0.38 * u * u));
+                                let lobe = if k % 2 == 1 { 1.35 } else { 0.85 };
+                                let w = (half_w * (1.0 - u) * lobe).max(0.002);
+                                let keel = Vec3::Y * (w * 0.35);
+                                let tt = t + (t1 - t) * 0.5 + 0.08 * u;
+                                let qa = push(&mut v, ax + keel, Vec3::ZERO, id + 0.5, tt);
+                                let ql = push(&mut v, ax + lat * w, Vec3::ZERO, id + 0.5, tt);
+                                let qr = push(&mut v, ax - lat * w, Vec3::ZERO, id + 0.5, tt);
+                                if let Some((pa, pl, pr)) = prev_l {
+                                    ix.extend_from_slice(&[pa, pl, ql, pa, ql, qa, pa, qa, qr, pa, qr, pr]);
+                                }
+                                prev_l = Some((qa, ql, qr));
+                            }
+                            continue;
+                        }
                         let tip = (c + c1) * 0.5 + (side_dir * sg * 0.85 + fwd * 0.35).normalize() * leaf - Vec3::Y * leaf * 0.25;
                         let q0 = push(&mut v, c, Vec3::ZERO, id + 0.5, t);
                         let q1 = push(&mut v, c1, Vec3::ZERO, id + 0.5, t1);

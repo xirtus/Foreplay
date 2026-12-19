@@ -883,7 +883,7 @@ pub fn upper_layer(c: &Ctx, base: &mut Pose) {
     let id = c.a.action_id;
     let aim = c.a.aim_pitch.clamp(-1.2, 1.2);
     let armed = matches!(c.held, Held::Rifle | Held::Pistol);
-    if (armed && id != 1 && id != 2 && id != 3) || (id == 4 || id == 5) {
+    if (armed && !matches!(id, 1 | 2 | 3 | 6)) || (id == 4 || id == 5) {
         // shouldered weapon: spine carries part of the aim, IK hands to the grip points
         let g0 = Globals::solve(sk, base);
         let chest = g0.pos[CHEST];
@@ -958,6 +958,19 @@ pub fn upper_layer(c: &Ctx, base: &mut Pose) {
             for l in [LEFT, RIGHT] {
                 set_arm(base, l, 2.7 * raise + 0.9 * hit + 0.1, 0.15, 0.0, 1.2 * raise + 0.2 * hit + 0.4 * (1.0 - raise - hit));
                 set_fingers(base, l, 0.95, 0.9);
+            }
+        }
+        6 => {
+            // landing roll: tuck, over the shoulder and hip, up onto the feet
+            // running (the hips carry one full turn about the side axis)
+            let r = smooth(act);
+            let tuck = (act * PI).sin();
+            base.rot[HIPS] = rx(r * TAU) * base.rot[HIPS];
+            base.hips.y -= 0.6 * tuck;
+            set_spine(base, 0.9 * tuck, 0.0, 0.25 * tuck);
+            for l in [LEFT, RIGHT] {
+                set_leg(base, l, 1.8 * tuck, 0.08, 2.2 * tuck, 0.3);
+                set_arm(base, l, 1.2 * tuck, 0.45, 0.0, 1.5 * tuck);
             }
         }
         3 => {
