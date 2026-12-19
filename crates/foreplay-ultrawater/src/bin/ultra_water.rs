@@ -374,13 +374,15 @@ impl ApplicationHandler for App {
                 }
                 let tex = match s.surface.get_current_texture() {
                     wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
-                    _ => {
+                    wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
                         s.surface.configure(s.frame.device(), &s.config);
                         return;
                     }
+                    _ => return,
                 };
                 let view = tex.texture.create_view(&Default::default());
                 s.frame.render_frame(dt, &view);
+                s.window.pre_present_notify();
                 s.frame.queue().present(tex);
                 s.window.request_redraw();
             }
