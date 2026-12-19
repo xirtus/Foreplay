@@ -198,9 +198,10 @@ pub struct OceanSurface {
     bg0: [wgpu::BindGroup; 2],
     bg1: Option<(wgpu::BindGroup, [wgpu::TextureView; 4])>,
     /// uw4-live: live build (bindings 16/17 `foamPhoto`/`foamBubbles`, group 1
-    /// binding 3 `reflectedDepth`, live WGSL). Plunging-breaker curl sheets
-    /// (`cs_curl`/`vs_curl`) are not ported.
+    /// binding 3 `reflectedDepth`, live WGSL).
     pub live: bool,
+    /// uw5-surf: the live plunging-breaker curl sheets (`cs_curl`/`vs_curl`/`fs_curl`).
+    pub curl: Option<Curl>,
     /// uw4-live: `reflection.depthView` for the next draw (resolved depth if `None`).
     pub refl_depth: Option<wgpu::TextureView>,
 }
@@ -248,7 +249,9 @@ impl OceanSurface {
 
         use wgpu::ShaderStages as S;
         use wgpu::TextureViewDimension as D;
-        let vf = S::VERTEX | S::FRAGMENT;
+        // uw5-surf: the live layout adds COMPUTE (cs_curl reads group 0).
+        let c = if live { S::COMPUTE } else { S::NONE };
+        let vf = S::VERTEX | S::FRAGMENT | c;
         let filtering = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
         let bgl0 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("uw-ocean-surface-g0"),
@@ -268,7 +271,7 @@ impl OceanSurface {
                 entry(12, S::FRAGMENT, depth_tex()),
                 entry(13, S::FRAGMENT, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }),
                 entry(14, S::FRAGMENT, tex(D::D2Array)),
-                entry(15, S::VERTEX, tex(D::D2Array)),
+                entry(15, S::VERTEX | c, tex(D::D2Array)),
             ][..]
                 .iter()
                 .cloned()
@@ -356,7 +359,8 @@ impl OceanSurface {
             device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("uw-ocean-surface-g0"), layout: &bgl0, entries: &entries })
         });
 
-        Self { device: device.clone(), angular, coarse: 0, near_water: false, no_wake: false, cam_side: -1.0, debug: 0.0, grids, bgl1, pipelines, no_wake_pipelines, bg0, bg1: None, live, refl_depth: None }
+        let curl = live.then(|| Curl::new(device, &bgl0, &bgl1, &module, None));
+        Self { device: device.clone(), angular, coarse: 0, near_water: false, no_wake: false, cam_side: -1.0, debug: 0.0, grids, bgl1, pipelines, no_wake_pipelines, bg0, bg1: None, live, refl_depth: None, curl }
     }
 
     /// `getGridParams(camY)`: grid scale and angular cell size; also updates the
@@ -414,6 +418,9 @@ impl OceanSurface {
             Some(f) if f[1].abs() <= 0.72 => f,
             _ => {
                 pass.draw_indexed(0..grid.count, 0, 0..1);
+                if let Some(c) = &self.curl {
+                    c.draw(pass); // uw5-surf
+                }
                 return grid.count;
             }
         };
@@ -432,7 +439,258 @@ impl OceanSurface {
                 drawn += count;
             }
         }
+        if let Some(c) = &self.curl {
+            c.draw(pass); // uw5-surf: drawCurl(renderPass)
+        }
         drawn
+    }
+
+    /// uw5-surf: live `updateCurl(cp, eye, fwd, time)` in the ocean compute
+    /// pass (main.js: after `ocean.encode`, only outside the gorge). Needs this
+    /// frame's `WaterShared` (camera, view/proj, time) and `ocean_parity`.
+    /// `shore_wave` is `params.shoreWave`.
+    pub fn update_curl(&mut self, cp: &mut wgpu::ComputePass<'_>, ocean_parity: usize, eye: [f64; 3], fwd: [f64; 3], time: f64, shore_wave: [f32; 4]) {
+        let debug = self.debug;
+        let Some(c) = &mut self.curl else { return };
+        c.active = !c.disabled && shore_wave[0] > 0.2 && debug == 0.0 && eye[0].abs() < 101.0 && eye[2] > 82.0 && eye[2] < 285.0 && eye[1].abs() < 46.0;
+        if c.active {
+            let (first, end) = select_curl_range(c.tiles.as_ref(), eye, Some(fwd), time, shore_wave, 8);
+            c.sheet.first = first;
+            c.sheet.end = end;
+            c.active = c.sheet.end > c.sheet.first;
+        }
+        c.sheet.enabled = c.active;
+        if !c.active {
+            return;
+        }
+        cp.set_pipeline(&c.solve);
+        cp.set_bind_group(0, &self.bg0[ocean_parity], &[]);
+        cp.set_bind_group(1, &c.write_group, &[]);
+        cp.dispatch_workgroups(6, c.sheet.end as u32, 1);
+    }
+
+    /// uw5-surf: hands the CPU shore arrays to `curlTiles` (constructor's `shore`).
+    pub fn set_curl_shore(&mut self, shore: ShoreCpu<'_>) {
+        if let Some(c) = &mut self.curl {
+            c.tiles = curl_tiles(shore);
+        }
+    }
+
+    /// uw5-surf: `shore.breakerSheet` for Spray's `vs_spray_sheet` (live only).
+    pub fn breaker_sheet(&self) -> Option<BreakerSheet> {
+        self.curl.as_ref().map(|c| c.sheet.clone())
+    }
+}
+
+// ---- uw5-surf: plunging-breaker curl sheets (live OceanSurface.js) ----
+
+/// `CurlStation` stride (3 vec4f) and the 8 x 384 station buffer (147456 B).
+const CURL_STATION_BYTES: u64 = 48;
+const CURL_COLUMNS: usize = 384;
+const CURL_CYCLES: usize = 8;
+
+/// `shore.breakerSheet = { read, group, enabled, first, end }`: the stations
+/// solved this frame, read by Spray's `vs_spray_sheet` at group 2.
+#[derive(Clone)]
+pub struct BreakerSheet {
+    pub read_layout: wgpu::BindGroupLayout,
+    pub group: wgpu::BindGroup,
+    pub enabled: bool,
+    pub first: usize,
+    pub end: usize,
+}
+
+/// `curlTiles(shore)` output: `(x, z, travel lo, travel hi)` per 2x2-texel tile
+/// of the south cove surf band, and the tile radius.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CurlTiles {
+    pub bounds: Vec<f32>,
+    pub radius: f64,
+}
+
+/// The CPU shore arrays `curlTiles` reads (`shore.{size, extent, data, travelData}`).
+#[derive(Clone, Copy)]
+pub struct ShoreCpu<'a> {
+    pub size: usize,
+    pub extent: f64,
+    pub data: &'a [f32],
+    pub travel_data: &'a [f32],
+}
+
+/// `curlTiles({size, extent, data, travelData})`.
+pub fn curl_tiles(shore: ShoreCpu<'_>) -> Option<CurlTiles> {
+    let ShoreCpu { size, extent, data, travel_data } = shore;
+    if data.is_empty() || travel_data.is_empty() || size == 0 || extent == 0.0 {
+        return None;
+    }
+    let texel = extent / size as f64;
+    let step = 2;
+    let mut tiles: Vec<f32> = vec![];
+    let origin = texel * 0.5 - extent * 0.5;
+    for j in (0..size - 1).step_by(step) {
+        for i in (0..size - 1).step_by(step) {
+            let x = origin + (i + 1) as f64 * texel;
+            let z = origin + (j + 1) as f64 * texel;
+            if x.abs() > 52.1 + texel || z < 127.9 - texel || z > 239.1 + texel {
+                continue;
+            }
+            let (mut lo, mut hi, mut d_min, mut d_max) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
+            for v in j..=(j + step).min(size - 1) {
+                for u in i..=(i + step).min(size - 1) {
+                    let k = 4 * (u + v * size);
+                    let (time, depth) = (travel_data[k] as f64, -(data[k] as f64));
+                    lo = lo.min(time);
+                    hi = hi.max(time);
+                    d_min = d_min.min(depth);
+                    d_max = d_max.max(depth);
+                }
+            }
+            if d_max >= 0.43 && d_min <= 5.88 {
+                tiles.extend([x as f32, z as f32, lo as f32, hi as f32]);
+            }
+        }
+    }
+    Some(CurlTiles { bounds: tiles, radius: texel * std::f64::consts::SQRT_2 + 0.1 })
+}
+
+/// `selectCurlRange(sheet, tiles, eye, fwd, time, waves, cycles)` -> `(first, end)`:
+/// the wave cycles whose crests can fold within 44 m in front of the eye.
+pub fn select_curl_range(tiles: Option<&CurlTiles>, eye: [f64; 3], fwd: Option<[f64; 3]>, time: f64, waves: [f32; 4], cycles: usize) -> (usize, usize) {
+    let (Some(tiles), Some(fwd)) = (tiles, fwd) else { return (0, cycles) };
+    if !time.is_finite() {
+        return (0, cycles);
+    }
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    let (b, r) = (&tiles.bounds, tiles.radius);
+    let reach = (44.0 + r) * (44.0 + r);
+    for t in b.chunks_exact(4) {
+        let (x, z) = (t[0] as f64 - eye[0], t[1] as f64 - eye[2]);
+        if x * x + z * z > reach || x * fwd[0] + z * fwd[2] < -7.0 - r {
+            continue;
+        }
+        lo = lo.min(t[2] as f64);
+        hi = hi.max(t[3] as f64);
+    }
+    if hi < lo {
+        return (0, 0);
+    }
+    let tau = 2.0 * PI;
+    let omega = (9.81 * tau / waves[1] as f64).sqrt() * waves[2] as f64;
+    let t = ((time % 3600.0) as f32) as f64;
+    let frame = (omega * (t + 10.0) + 5.0) / tau;
+    // shoreNoisePhase lives in [-1.31,11.99]. The six-metre cap in
+    // bakeWavePaths delays it by at most 6/sqrt(9.81*.65) seconds.
+    let q_min = omega * (lo - 2.5) - 1.71;
+    let q_max = omega * (hi + 0.1) + 12.39;
+    let first = 0f64.max(((q_min + omega * t) / tau).ceil() - (frame + 0.01).floor() + 3.0);
+    let end = (cycles as f64).min(((q_max + omega * t) / tau).floor() - (frame - 0.01).floor() + 4.0);
+    // JS keeps these as numbers; `end > first` gates the draw, so clamp negatives to 0.
+    (first.max(0.0) as usize, end.max(0.0) as usize)
+}
+
+/// `foldIndices(cols, steps)`: both faces of every column strip of the
+/// plunging tongue, a continuous band from the submerged root outwards.
+pub fn fold_indices(cols: usize, steps: usize) -> Vec<u16> {
+    let rows = 2 * (steps + 1);
+    let mut index = Vec::with_capacity((cols - 1) * steps * 2 * 6);
+    for i in 0..steps {
+        for face in 0..2 {
+            for c in 0..cols - 1 {
+                let a = rows * c + face * (steps + 1) + i;
+                let b = a + rows;
+                let f = face == 1;
+                index.extend([a, if f { a + 1 } else { b }, if f { b } else { a + 1 }, a + 1, if f { b + 1 } else { b }, if f { b } else { b + 1 }].map(|v| v as u16));
+            }
+        }
+    }
+    index
+}
+
+/// The curl system of the live `OceanSurface` constructor.
+pub struct Curl {
+    /// The `CurlStation` buffer (STORAGE, plus COPY_SRC for tests).
+    pub buffer: wgpu::Buffer,
+    write_group: wgpu::BindGroup,
+    solve: wgpu::ComputePipeline,
+    scene: wgpu::RenderPipeline,
+    index: wgpu::Buffer,
+    count: u32,
+    pub tiles: Option<CurlTiles>,
+    pub sheet: BreakerSheet,
+    /// `curlActive`.
+    pub active: bool,
+    /// Not upstream: switches the sheets (and their spray) off for A/B runs.
+    pub disabled: bool,
+}
+
+impl Curl {
+    fn new(device: &wgpu::Device, bgl0: &wgpu::BindGroupLayout, bgl1: &wgpu::BindGroupLayout, module: &wgpu::ShaderModule, shore: Option<ShoreCpu<'_>>) -> Self {
+        use wgpu::util::DeviceExt;
+        let storage = |read_only: bool| wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only }, has_dynamic_offset: false, min_binding_size: None };
+        let write = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("uw-curl-write"), entries: &[entry(12, wgpu::ShaderStages::COMPUTE, storage(false))] });
+        let read = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("uw-curl-read"), entries: &[entry(0, wgpu::ShaderStages::VERTEX, storage(true))] });
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor { label: Some("Plunging breaker stations"), size: CURL_STATION_BYTES * (CURL_COLUMNS * CURL_CYCLES) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false });
+        let write_group = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("uw-curl-write"), layout: &write, entries: &[wgpu::BindGroupEntry { binding: 12, resource: buffer.as_entire_binding() }] });
+        let read_group = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("uw-curl-read"), layout: &read, entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }] });
+        let solve = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("uw-curl-solve"),
+            layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("uw-curl-solve"), bind_group_layouts: &[Some(bgl0), Some(&write)], immediate_size: 0 })),
+            module,
+            entry_point: Some("cs_curl"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let blend = wgpu::BlendState {
+            color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::SrcAlpha, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
+            alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
+        };
+        let scene = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("uw-curl-scene"),
+            layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("uw-curl-scene"), bind_group_layouts: &[Some(bgl0), Some(bgl1), Some(&read)], immediate_size: 0 })),
+            vertex: wgpu::VertexState { module, entry_point: Some("vs_curl"), compilation_options: Default::default(), buffers: &[] },
+            fragment: Some(wgpu::FragmentState {
+                module,
+                entry_point: Some("fs_curl"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba16Float, blend: Some(blend), write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, cull_mode: Some(wgpu::Face::Back), ..Default::default() },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState { count: 1, ..Default::default() },
+            multiview_mask: None,
+            cache: None,
+        });
+        let indices = fold_indices(CURL_COLUMNS, 10);
+        let index = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("Plunging breaker fold"), contents: bytemuck::cast_slice(&indices), usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST });
+        Self {
+            buffer,
+            write_group,
+            solve,
+            scene,
+            index,
+            count: indices.len() as u32,
+            tiles: shore.and_then(curl_tiles),
+            sheet: BreakerSheet { read_layout: read, group: read_group, enabled: false, first: 0, end: 0 },
+            active: false,
+            disabled: false,
+        }
+    }
+
+    /// `drawCurl(pass)` (group 0/1 already bound by the surface draw).
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if !self.active {
+            return;
+        }
+        pass.set_pipeline(&self.scene);
+        pass.set_bind_group(2, &self.sheet.group, &[]);
+        pass.set_index_buffer(self.index.slice(..), wgpu::IndexFormat::Uint16);
+        pass.draw_indexed(0..self.count, 0, self.sheet.first as u32..self.sheet.end as u32);
     }
 }
 

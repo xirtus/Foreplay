@@ -69,6 +69,7 @@ most of the WGSL). The port reproduces both: `Quality::build` / `SceneContext::b
 | `tools/live/extract-live.mjs` | runs `tools/extract-shaders.mjs` on that tree into `shaders/live/` (only files that differ, plus `squid.wgsl`) |
 | `tools/live/materials.mjs` | writes the photo material package (`native/photo/bake.mjs compileMaterials()`, 32 MB) to `data/live/materials.bin` (git-ignored; `ULTRA_WATER_MATERIALS` overrides). Without it the live sky and ocean fall back to src |
 | `tools/live/fixtures.mjs` | parity fixtures in `tests/fixtures/uw4-live` |
+| `tools/live/surf-fixtures.mjs` | parity fixtures in `tests/fixtures/uw5-surf` (JetWake hull fit, curl tiles/ranges/fold, live `sampleEmitters`) |
 
 All need `ULTRA_WATER_SRC=<abs upstream checkout>`.
 
@@ -82,8 +83,12 @@ All need `ULTRA_WATER_SRC=<abs upstream checkout>`.
 | ocean surface stages (`speed`, `froth`, `mirror`, `curl`, `breakers`, `foam-detail`, `face-foam`, `wave-light`, photo `waves`/`optics`/`foam`/`sea`/`shore`/`wake`...) | `OceanSurface::with_photo` (live WGSL, `foamPhoto`, `foamBubbles`, `reflectedDepth`), `PlanarReflection.live` (stored depth, oblique Z row) | `tests/live_gpu.rs` |
 | WGSL-only changes (bigger `WaterShared` with `jetWater`): ocean init/FFT (`capillaryFade` .009), coastal memory, water query, marine snow, underwater lens/shafts, post UW/composite, gulls | `uw_wgsl!` + `build::current()` | `tests/live_gpu.rs` |
 | `selectView`: Beach walk swash amplitude .88, steepness 1.13 | `Frame::select_view` | |
+| Plunging-breaker curl sheets (`curlTiles`, `selectCurlRange`, `foldIndices`, `updateCurl`/`drawCurl`; WGSL `cs_curl` solves 8 wave cycles x 384 stations of the south cove per frame, `vs_curl`/`fs_curl` draw both faces of the thrown lip) | `OceanSurface::curl` (`Curl`, `update_curl` in the ocean compute pass, drawn after the surface), `BreakerSheet` | `tests/surf.rs`: tiles, ranges and fold indices equal node; `tests/surf_gpu.rs`: Beach walk / Pier dive / Surf run solve folding stations (heads up to 1.53 m), draw without validation errors |
+| Live `Spray`: `vs_spray_sheet` (8 x 384 x 8 parcels torn off each solved lip), photo spray plate (binding 12), pier-shadowed veils (13/14), lip-spray breakers, hull-contact jet ski chines and rails, pile spray; `sampleEmitters` with 64 fine 12 m pier-cove buckets | `Spray::with_live`, `set_sheet`, `sample_emitters_for` | emitters + sectors bit-identical (`tests/surf.rs`) |
+| Live `JetWake`: hull water-plane fit (`jetWater`: sea y, slopes, closing pressure) from `pilot.body`; `rockParams.w` = last impact + 1 | `JetWake::update_hull`, `pack_water` (uploaded after the src slab), `HullWater` | 40-step wake pack equals node (1e-5) |
+| Falls WGSL (only `WaterShared` grew) | `uw_wgsl!("falls.wgsl")` | Waterfall view |
 
-Not ported yet (live): `rainforest`/`canopy`/`leaf-light`/`grove-blend`/photo `bark`/`leaves`/realism `foliage` (broadleaf cloud forest, understorey, leaf litter: groves.js +23 KB, terrain.js +116 KB and the 153 KB live `TERRAIN_WGSL` with the photo plates), realism `rocks`/`contact`/`materials` and the tidal cave (`islandHeight` inlet, `cave-*`), plunging-breaker curl sheets (`cs_curl`/`vs_curl`), live Spray/JetWake, river/falls (uw4-river).
+Not ported yet (live): `rainforest`/`canopy`/`leaf-light`/`grove-blend`/photo `bark`/`leaves`/realism `foliage` (broadleaf cloud forest, understorey, leaf litter: groves.js +23 KB, terrain.js +116 KB and the 153 KB live `TERRAIN_WGSL` with the photo plates), realism `rocks`/`contact`/`materials` and the tidal cave (`islandHeight` inlet, `cave-*`). Live `RiverSurface` (worker uw5-surf checked): its deltas (outlet bend `outletShift` +54 m, 232-row three-LOD pool grid, `fs_mouth`, spring film/cells at the falls head, eddies) sit on the live valley (`valley.js` `mountGorge`, `headwaters.js`), which the terrain does not build yet, so the src river stays; port both together. Live ocean parameters equal src apart from `capillaryFade` and the init/FFT WGSL already ported, so remaining wave-shape differences against the oracle are not a parameter delta. The live ocean grid's u16 packing + per-band frustum culling (`packPolarGrid`, `polarBands`, `drawSector`) is a draw-cost change only and is not ported; nor are the cave / close-foam cap surfaces.
 
 ## Run
 

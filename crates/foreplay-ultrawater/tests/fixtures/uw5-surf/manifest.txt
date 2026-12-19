@@ -1,0 +1,10 @@
+wake.floats = 340
+wake.steps = 40
+curl.tiles.len = 932
+curl.tiles.radius = 5.071844555217912
+curl.tiles.fnv = 1e41efa004be1e9f
+curl.fold.len = 45960
+curl.fold.fnv = 4c4eec5b72675017
+emit.count = 150000
+emit.fnv = 4e45d6ae04f08b27
+emit.sectors = 158

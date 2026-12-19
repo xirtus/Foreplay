@@ -322,6 +322,8 @@ pub struct Frame {
     pub shared_buf: wgpu::Buffer,
     /// `sharedF32`.
     pub slab: Box<SharedSlab>,
+    /// uw5-surf: the live `jetWater` tail of `sharedF32` (after the src slab).
+    pub slab_jet_water: [f32; crate::water::water_shared::LIVE_WATER_FLOATS],
     pub mipgen: MipGenerator,
     pub sky: SkySystem,
     pub tex: WaterTextures,
@@ -471,7 +473,7 @@ impl Frame {
         let footprints: Vec<Footprint> = scenes.iter().flat_map(|s| s.shore_rocks()).collect();
         let coast_memory = CoastalMemory::new(device, queue, &shared_buf, &shore, &samplers.lin_clamp, &island_height::island_height, &footprints);
         let rock_field = shore.rock_field.as_ref().expect("rock field");
-        let surface = OceanSurface::with_photo_angular(
+        let mut surface = OceanSurface::with_photo_angular(
             device,
             queue,
             &shared_buf,
@@ -491,6 +493,8 @@ impl Frame {
             photo_foam.as_ref().zip(tex.bubbles.as_ref()), // uw4-live
             quality.ultra.map_or(crate::water::ocean_surface::ANGULAR, |u| u.ocean_angular), // uw4-beyond
         );
+        // uw5-surf: live curlTiles(shore).
+        surface.set_curl_shore(crate::water::ocean_surface::ShoreCpu { size: shore.cpu.size, extent: shore.cpu.extent, data: &shore.cpu.data, travel_data: &shore.cpu.travel_data });
         // surface.params.rock = [heroRock.x, heroRock.z, 8.5, 0];
         let surface_params = SurfaceParams { rock: [hero_rock.0 as f32, hero_rock.1 as f32, 8.5, 0.0], ..Default::default() };
         let reflection = PlanarReflection::new(device, queue, quality.reflection_scale);
@@ -522,7 +526,7 @@ impl Frame {
         // new Spray(..., [...terrain.shoreRocks, { x: heroRock.x, z: heroRock.z, r: 8.5, hero: true }]);
         let mut spray_rocks: Vec<SprayRock> = footprints.iter().map(|f| SprayRock { x: f.x, z: f.z, r: f.r, hero: false }).collect();
         spray_rocks.push(SprayRock { x: hero_rock.0, z: hero_rock.1, r: 8.5, hero: true });
-        let spray = Spray::new(
+        let mut spray = Spray::with_live(
             device,
             &shared_buf,
             &ocean,
@@ -541,7 +545,12 @@ impl Frame {
             },
             &spray_rocks,
             quality.ultra.map_or(150_000, |u| u.spray_emitters), // uw4-beyond
+            // uw5-surf: live Spray (shore.foamPhoto, shore.spraySun = shadows.sunDepthView, samplers.cmp).
+            photo_foam.as_ref().filter(|_| surface.live).map(|f| crate::water::spray::SprayLive { foam_photo: f, sun_depth: &shadows.sun_depth_view, cmp: &samplers.cmp }),
         );
+        if let Some(sheet) = surface.breaker_sheet() {
+            spray.set_sheet(sheet); // uw5-surf: this.sheet = shore.breakerSheet
+        }
         let snow = MarineSnow::new(device, &shared_buf, 6000);
         let mut post = PostFx::new(device, queue, &shared_buf, &sky.cube, &samplers, swap_format);
         post.params.bloom_strength = if quality.mobile { 0.0 } else { 0.05 };
@@ -587,6 +596,7 @@ impl Frame {
             samplers,
             shared_buf,
             slab: new_slab(),
+            slab_jet_water: [0.0; crate::water::water_shared::LIVE_WATER_FLOATS], // uw5-surf
             mipgen,
             sky,
             tex,
@@ -1092,7 +1102,9 @@ impl Frame {
             && let Some(b) = self.floaters.pilot_body()
             && let Some(p) = b.pilot.as_deref()
         {
-            self.wake.update(self.elapsed, b.pos, &b.matrix, p.water_speed, p.contact, p.throttle);
+            // uw5-surf: the live build passes `pilot.body` as the hull.
+            let hull = self.quality.build.is_live().then_some(crate::water::water_shared::HullWater { samples: &b.desc.samples, water: &b.water, vel_y: b.vel[1] });
+            self.wake.update_hull(self.elapsed, b.pos, &b.matrix, p.water_speed, p.contact, p.throttle, hull);
         }
         let aspect = self.width as f64 / self.height.max(1) as f64;
         let cam = CameraState::look_at(self.pose.eye, self.pose.target, CameraState::FOV_Y, aspect, CameraState::NEAR, CameraState::FAR);
@@ -1116,6 +1128,14 @@ impl Frame {
             let cc = CoastalCamera { eye: cam.eye, view_proj_reversed_z: cam.view_proj_reversed_z };
             self.coast_memory.encode(&mut cp, self.elapsed, Some(&cc));
             self.query.encode_dispatch(&mut cp, self.ocean.parity());
+            // uw5-surf: live surface.updateCurl(cp, _activeCam.eye, _activeCam.forward, elapsed).
+            self.surface.update_curl(&mut cp, self.ocean.parity(), cam.eye, cam.forward, self.elapsed, self.surface_params.shore_wave);
+        } else if let Some(c) = &mut self.surface.curl {
+            c.active = false; // uw5-surf: the gorge skips updateCurl; the stale sheet stays hidden
+            c.sheet.enabled = false;
+        }
+        if let Some(c) = &self.surface.curl {
+            self.spray.sync_sheet(c.sheet.enabled, c.sheet.first, c.sheet.end);
         }
         drop(cp);
         if !self.view.inland {
@@ -1225,6 +1245,11 @@ impl Frame {
         self.wake.pack(&mut self.slab);
         self.surface.no_wake = !self.wake.active;
         self.queue.write_buffer(&self.shared_buf, 0, bytemuck::cast_slice(&self.slab[..]));
+        if self.quality.build.is_live() {
+            // uw5-surf: live `wake.pack` also writes `jetWater`.
+            self.wake.pack_water(&mut self.slab_jet_water);
+            self.queue.write_buffer(&self.shared_buf, WATER_SHARED_BYTES as u64, bytemuck::cast_slice(&self.slab_jet_water[..]));
+        }
     }
 
     /// 3-6: Gelatin's opaque / depth resolve / transparent / post passes.
