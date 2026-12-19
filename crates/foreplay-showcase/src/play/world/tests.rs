@@ -70,6 +70,49 @@ fn bridges_have_decks_over_flowing_river_water() {
 }
 
 #[test]
+fn water_route_has_wet_ride_starts_and_a_passable_sea_cave() {
+    let lay = lay();
+    let world = IslandWorld::new(lay);
+    for name in ["triton", "triton-river", "triton-cave"] {
+        let (p, yaw) = water_route::ride_start_at(lay, name).expect(name);
+        let sample = world.water(p.x, p.z, 0.0).expect(name);
+        assert!(sample.height - world.height(p.x, p.z) > 0.85, "shallow start {name}: {p}");
+        assert!(!world.blocked(p, 1.0), "blocked start {name}: {p}");
+        assert!(yaw.is_finite());
+        if name == "triton-river" {
+            let forward = Vec2::new(yaw.sin(), yaw.cos());
+            assert!(sample.flow.dot(forward) > 0.5, "current faces upstream: {sample:?}");
+        }
+    }
+    let cave = water_route::cave(lay);
+    let center = cave.centre();
+    let forward = cave.seaward();
+    let along = Vec3::new(forward.x, 0.0, forward.y);
+    let side = Vec3::new(forward.y, 0.0, -forward.x);
+    for i in -20..=22 {
+        let p = center + along * i as f32;
+        let sample = world.water(p.x, p.z, 0.0).expect("water through both portals");
+        assert!(sample.height - world.height(p.x, p.z) > 1.8, "shallow cave: {p}");
+        assert!(!world.blocked(p, 1.0), "blocked cave centerline at {p}");
+    }
+    assert!(world.blocked(center + side * 8.0, 0.4), "cavern wall");
+    assert!(world.blocked(center + Vec3::Y * 4.0, 0.4), "cavern roof");
+    assert!(!world.solid(center), "cavern water column");
+}
+
+#[test]
+fn water_route_draw_and_gameplay_agree_at_river_stations() {
+    let lay = lay();
+    let world = IslandWorld::new(lay);
+    for (i, &p) in lay.river.iter().enumerate().skip(2).take(lay.river.len() - 4) {
+        let (dir, speed) = water_route::river_station(lay, i);
+        let expected = water_route::river_velocity(lay, v2(p), dir, speed, 0.0);
+        let actual = world.water(p.x, p.z, 0.0).expect("wet river center").flow;
+        assert!((actual - expected).length() < 0.02, "river station {i}: {actual} != {expected}");
+    }
+}
+
+#[test]
 fn sea_swells_and_the_surf_beach_breaks() {
     let lay = lay();
     let w = IslandWorld::new(lay);
