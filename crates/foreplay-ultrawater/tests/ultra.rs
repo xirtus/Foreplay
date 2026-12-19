@@ -1,9 +1,11 @@
 //! uw4-beyond: the Ultra tier. Desktop stays the faithful port (no Ultra
 //! knob leaks into it); Ultra renders whole frames on lavapipe; the
 //! supersample resolve averages in linear light; whitecaps calibrate.
-use foreplay_ultrawater::app::frame::{capture_view, read_rgba8, Frame, Quality};
+use foreplay_ultrawater::app::benchmark::profile_view;
+use foreplay_ultrawater::app::frame::{read_rgba8, Frame, Quality};
 use foreplay_ultrawater::ultra::supersample::Supersample;
 use foreplay_ultrawater::ultra::Ultra;
+use foreplay_ultrawater::ultra::whitecaps::PERIOD;
 
 mod common;
 
@@ -65,10 +67,10 @@ fn ultra_open_ocean_frame_renders() {
     assert_eq!((frame.width, frame.height), (w * 2, h * 2), "renders supersampled");
     assert_eq!(frame.output_size(), (w, h));
     assert_eq!(frame.surface.angular, 768);
-    let px = capture_view(&mut frame, "Open ocean", 40).unwrap();
-    // Whitecaps: the readback at frame 30 calibrated the foam bias to
-    // Monahan's 0.69 % (upstream's fixed 0.05 gives ~0.1 %).
-    let bias = frame.whitecaps.as_ref().and_then(|w| w.bias).expect("calibrated by frame 40");
+    // The first calibration submits its readback at PERIOD. Drain that work
+    // before stepping more frames so this gate is independent of queue backlog.
+    let (px, _) = profile_view(&mut frame, "Open ocean", PERIOD, 10).unwrap();
+    let bias = frame.whitecaps.as_ref().and_then(|w| w.bias).expect("completed whitecap calibration");
     eprintln!("whitecap bias {bias:.3}");
     assert!(bias > 0.1 && bias < 0.6 && frame.surface_params.foam[0] == bias);
     assert_eq!(px.len(), (w * h * 4) as usize);

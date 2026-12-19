@@ -20,7 +20,7 @@ The measured source was commit `13c4222`. The table gives the median of the thre
 
 ## Visual observations
 
-- **Open ocean.** Triton has taller, more asymmetric crests and more small-scale surface detail. Neptune raster has smoother swell silhouettes and a broad, coherent sun glint. Neptune raster and RT produced identical first-repetition open-ocean PNGs.
+- **Open ocean.** Triton has taller, more asymmetric crests and more small-scale surface detail. Neptune raster has smoother swell silhouettes and a broad, coherent sun glint. Neptune raster and RT produced byte-identical open-ocean PNGs in all three repetitions.
 - **Breakers.** Triton's plunging faces, continuous shore-parallel foam and swash read more clearly. Neptune shows the seabed through darker green water. Its RT mode adds terrain reflections near the beach.
 - **Pier dive.** Triton's foamy foreground wave better conveys the energy of the surf. Neptune RT returns more recognizable pier and landscape reflections. The transition between ray and screen-space hits produces visible contours and speckling along the reflected shoreline.
 - **Waterfall.** Triton's bright, irregular curtain better reads as a high-volume fall. Neptune exposes rock detail through its thinner sheet and separates individual streaks and impact spray. In the Metal verification, 4,096 Neptune particles were live and finite and recorded 1,420 pool contacts.
