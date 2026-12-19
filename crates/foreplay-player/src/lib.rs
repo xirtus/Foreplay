@@ -12,6 +12,7 @@ pub mod fpck_v2_micro;
 pub mod hydration;
 pub mod hyper;
 pub mod hyper_play;
+pub mod ocean_rt;
 pub mod polyamour_runtime;
 pub mod runtime;
 pub mod showcase;

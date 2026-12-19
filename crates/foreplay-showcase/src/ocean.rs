@@ -19,7 +19,8 @@ use crate::noise::{lerp, smoothstep};
 use bevy_math::{Vec2, Vec3};
 use foreplay_gameplay::waves::WaveSample;
 use foreplay_gameplay::SurfSet;
-use foreplay_render::ifft_ocean::{IfftCascadeParams, IfftGridSize, IfftOceanConfig, IfftOceanCpuField, IfftOceanGpu};
+use foreplay_render::ifft_ocean::{IfftCascadeParams, IfftGridSize, IfftOceanConfig, IfftOceanGpu};
+use foreplay_render::ifft_ocean_cpu::IfftOceanCpuField;
 use std::sync::OnceLock;
 
 /// Cascade tile sizes in metres (must match `OCEAN_TILE` in water.wgsl).
