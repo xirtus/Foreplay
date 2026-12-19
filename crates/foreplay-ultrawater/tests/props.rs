@@ -221,3 +221,52 @@ fn reef_matches_upstream() {
     reef_visibility::apply_reef_visibility(&mut colors);
     assert!(check_big("reefvis.out", &colors), "reef visibility must be bit-identical");
 }
+
+#[test]
+fn shoal_matches_upstream() {
+    use foreplay_ultrawater::scene::shoal::{build_fish, sample_shoal, COUNT, SCHOOLS};
+    let fish = build_fish();
+    assert!(check_big("fish.vertices", &fish.vertices), "fish mesh must be bit-identical");
+    check_indices("fish.indices", &fish.indices.iter().map(|&i| i as u32).collect::<Vec<_>>());
+    let mut data = vec![0.0f32; COUNT * 8];
+    let mut bit = true;
+    for (k, school) in SCHOOLS.iter().enumerate() {
+        for t in ["0", "3.7", "123.45", "5000.25"] {
+            sample_shoal(school, t.parse().unwrap(), &mut data, true);
+            let want = f32s(&format!("shoal.{k}.{t}.f32"));
+            for (i, (&g, &w)) in data.iter().zip(&want).enumerate() {
+                bit &= g.to_bits() == w.to_bits();
+                assert!(rel(g as f64, w as f64) <= 1e-5, "school {k} t={t} [{i}]: {g} vs {w}");
+            }
+        }
+    }
+    eprintln!("shoal instances bit-identical: {bit}");
+}
+
+#[test]
+fn gulls_match_upstream() {
+    use foreplay_ultrawater::scene::gulls::{gull_mesh, write_gulls, GULL_COUNT};
+    let mesh = gull_mesh();
+    assert_eq!(mesh.vertices.len().to_string(), m("gull.vertex_bytes"));
+    assert_eq!(mesh.indices.to_string(), m("gull.indices"));
+    check_indices("gull.corners", &mesh.corners.iter().map(|&i| i as u32).collect::<Vec<_>>());
+    let words: Vec<u16> = mesh.vertices.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+    let want: Vec<u16> = bytes("gull.words.u16").chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+    let mut exact = 0;
+    for (n, &w) in want.iter().enumerate() {
+        let g = words[n * 7];
+        // One quantum (rounding at a .5 boundary) is the only tolerated difference.
+        assert!((g as i16 as i32 - w as i16 as i32).abs() <= 1 || (g as i32 - w as i32).abs() <= 1, "gull word {}: {g} vs {w}", n * 7);
+        exact += (g == w) as usize;
+    }
+    let bit = fnv(mesh.vertices.iter().copied()) == m("gull.words.fnv");
+    eprintln!("gull mesh: {exact}/{} sampled words exact, whole mesh bit-identical: {bit}", want.len());
+    let mut out = vec![0.0f32; 16 * GULL_COUNT];
+    for t in ["0", "1.5", "77.7", "4321.25"] {
+        write_gulls(t.parse().unwrap(), &mut out);
+        let want = f32s(&format!("gulls.{t}.f32"));
+        for (i, (&g, &w)) in out.iter().zip(&want).enumerate() {
+            assert!(rel(g as f64, w as f64) <= 1e-5, "gulls t={t} [{i}]: {g} vs {w}");
+        }
+    }
+}

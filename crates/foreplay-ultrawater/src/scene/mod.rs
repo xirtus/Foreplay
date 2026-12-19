@@ -14,4 +14,6 @@ pub mod wrack;
 pub mod intertidal;
 pub mod reef;
 pub mod reef_visibility;
+pub mod shoal;
+pub mod gulls;
 // ---- uw2-props end

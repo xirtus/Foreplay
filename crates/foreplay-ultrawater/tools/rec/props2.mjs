@@ -28,3 +28,33 @@ const { islandHeight } = await import(UW + 'scene/islandHeight.js');
   applyReefVisibility({ colors });
   big('reefvis.out', colors, 13);
 }
+// 6. Shoal: the fish mesh and both schools at a few times (instance encoding).
+{
+  const S = await import(UW + 'scene/shoal.js');
+  const fish = S.buildFish();
+  big('fish.vertices', fish.vertices, 1);
+  ints('fish.indices', fish.indices);
+  const data = new Float32Array(15 * 8);
+  for (const [k, school] of S.schools.entries()) for (const t of [0, 3.7, 123.45, 5000.25]) {
+    S.sampleShoal(school, t, data, true);
+    put(`shoal.${k}.${t}.f32`, data.slice());
+  }
+}
+// 7. Gulls (live build only): quantised mesh, corners and flight records.
+{
+  const G = await import(ROOT + '/scripts/island/gulls.mjs');
+  const { buildGullBody } = await import(ROOT + '/scripts/island/gull-body.mjs');
+  const { buildGullWings } = await import(ROOT + '/scripts/island/gull-wing.mjs');
+  const F = await import(ROOT + '/scripts/island/gull-flight.mjs');
+  const m = G.gullMesh(buildGullBody, buildGullWings);
+  const words = new Uint16Array(m.vertices.buffer, m.vertices.byteOffset, m.vertices.byteLength / 2);
+  note('gull.vertex_bytes', m.vertices.byteLength); note('gull.indices', m.indices);
+  note('gull.words.fnv', (() => { const b = m.vertices; let h = 0xcbf29ce484222325n;
+    for (let i = 0; i < b.length; i++) { h ^= BigInt(b[i]); h = (h * 0x100000001b3n) & 0xffffffffffffffffn; } return h.toString(16).padStart(16, '0'); })());
+  const sample = new Uint16Array(Math.ceil(words.length / 7));
+  for (let i = 0, k = 0; i < words.length; i += 7, k++) sample[k] = words[i];
+  put('gull.words.u16', sample);
+  ints('gull.corners', m.corners);
+  const out = new Float32Array(16 * F.gullCount);
+  for (const t of [0, 1.5, 77.7, 4321.25]) { F.writeGulls(t, out); put(`gulls.${t}.f32`, out.slice()); }
+}

@@ -138,3 +138,9 @@ impl Lcg {
         n * (self.next() * 2.0 - 1.0)
     }
 }
+
+/// `Math.acos`.
+#[inline]
+pub fn acos(x: f64) -> f64 {
+    libm::acos(x)
+}
