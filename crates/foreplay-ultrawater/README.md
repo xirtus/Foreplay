@@ -36,6 +36,11 @@ The ported code stays MIT. Keep `LICENSE-ULTRA-WATER`, `LICENSE-GELATIN` and
 | `src/water/bakeTextures.js` | `water::bake_textures` | upstream WGSL + recorded layout; runs with mips on lavapipe (no numeric oracle yet) |
 
 Shore fixtures: `ULTRA_WATER_SRC=<abs path> node tools/rec/shore.mjs tests/fixtures/shore [trace dir]`.
+| `src/engine/PostFX.js` | `engine::post_fx` | `tests/post.rs`: composite within 2/255 of CPU AgX (itself within 2e-6 of the upstream WGSL evaluated in node, `tools/rec/agx.mjs`); auto exposure settles on the metered mean; bloom pyramid finite, even and odd sizes |
+| `src/water/UnderwaterPass.js` | `water::underwater_pass` | pipelines and bindings validated inside PostFX's pass (zeroed water uniforms; not yet judged against the demo) |
+| `src/engine/PlanarReflection.js` | `engine::planar_reflection` | texture/oblique matrices equal the JS (`tools/rec/post.mjs`); 7-mip chain carries the drawn colour |
+| `src/scene/floaterShadow.js` | `scene::floater_shadow` | sun/floater matrices and biases equal the JS |
+| `src/engine/frustum.js`, Gelatin `mat4` subset | `engine::frustum`, `engine::mat4` | culling cases; matrices above |
 
 ## Run
 

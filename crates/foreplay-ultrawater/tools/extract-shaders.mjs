@@ -41,3 +41,15 @@ write('coastal_memory.wgsl', 'src/water/CoastalMemory.js', coastal.COASTAL_MEMOR
 // (substituted by water::coastal_memory::coastal_sample_wgsl).
 write('coastal_sample.wgsl', 'src/water/CoastalMemory.js coastalSampleWGSL()', coastal.coastalSampleWGSL('__BINDING__'));
 // ---- uw-shore end
+// ---- uw-post begin
+const post = await load('src/engine/PostFX.js');
+write('post_uw_apply.wgsl', 'src/engine/PostFX.js', post.POST_UW_APPLY_WGSL);
+write('post_auto_exposure.wgsl', 'src/engine/PostFX.js', post.POST_AUTO_EXPOSURE_WGSL);
+write('post_bloom.wgsl', 'src/engine/PostFX.js', post.POST_BLOOM_WGSL);
+write('post_bloom_down.wgsl', 'src/engine/PostFX.js', post.POST_BLOOM_DOWN_WGSL);
+write('post_bloom_up.wgsl', 'src/engine/PostFX.js', post.POST_BLOOM_UP_WGSL);
+write('post_composite.wgsl', 'src/engine/PostFX.js', post.POST_COMPOSITE_WGSL);
+const uw = await load('src/water/UnderwaterPass.js');
+write('uw_lens.wgsl', 'src/water/UnderwaterPass.js', uw.UW_LENS_WGSL);
+write('uw_shafts.wgsl', 'src/water/UnderwaterPass.js', uw.UW_SHAFTS_WGSL);
+// ---- uw-post end

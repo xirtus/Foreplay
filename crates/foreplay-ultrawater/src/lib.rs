@@ -17,9 +17,16 @@
 //! - `src/water/bakeTextures.js` -> [`water::bake_textures`]
 //! - `src/water/rockField.js` -> [`water::rock_field`]
 //! - `src/water/CoastalMemory.js` -> [`water::coastal_memory`]
+//! - `src/engine/PostFX.js` -> [`engine::post_fx`]
+//! - `src/engine/PlanarReflection.js` -> [`engine::planar_reflection`]
+//! - `src/engine/frustum.js` -> [`engine::frustum`]
+//! - `src/scene/floaterShadow.js` -> [`scene::floater_shadow`]
+//! - `src/water/UnderwaterPass.js` -> [`water::underwater_pass`]
+//! - `@gelatin/engine/core` `mat4` (subset) -> [`engine::mat4`]
 
 #![allow(missing_debug_implementations)]
 
+pub mod engine;
 pub mod gpu;
 pub mod scene;
 pub mod water;
