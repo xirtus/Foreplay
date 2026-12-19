@@ -1,0 +1,11 @@
+import { createRecorder } from './recorder.mjs';
+const UW = (process.env.ULTRA_WATER_SRC ?? '../../../../ext/gelatin-ultra-water-native') + '/src/';
+const r = createRecorder();
+const { MipGenerator } = await import(UW + 'engine/mipgen.js');
+const { OceanSim } = await import(UW + 'water/OceanSim.js');
+const mip = new MipGenerator(r.device);
+const sim = new OceanSim(r.device, mip);
+r.mark('encode frame 1 dt=1/60');
+const enc = r.device.createCommandEncoder();
+const cp = enc.beginComputePass(); sim.encode(cp, 1 / 60); cp.end();
+console.log(r.dump(process.argv[2]));

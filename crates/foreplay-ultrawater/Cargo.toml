@@ -1,0 +1,18 @@
+[package]
+name = "foreplay-ultrawater"
+description = "Rust port of the Ultra Water island (Gelatin showcase): FFT ocean, coast, falls, jet ski"
+version.workspace = true
+edition.workspace = true
+# Ported from MIT code (Ultra Water (c) Humpalumps, Gelatin (c) Ian Cadle); see LICENSE-ULTRA-WATER,
+# LICENSE-GELATIN and THIRD_PARTY_NOTICES.md. Keep those notices with every copy.
+license = "MIT"
+
+[dependencies]
+wgpu = { workspace = true }
+bytemuck = { workspace = true }
+pollster = { workspace = true }
+image = { workspace = true }
+winit = { workspace = true }
+
+[lints]
+workspace = true
