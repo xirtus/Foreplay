@@ -47,8 +47,8 @@ bevy_reflect = { version = "0.20.1", default-features = false, features = ["std"
 bevy_math = { version = "0.20.1", default-features = false, features = ["std", "alloc"] }
 
 # Our standalone engines (pin the same tag/rev everywhere; bump together, see issue #6)
-# neptune PR 1 (ray-traced ocean shadows/reflections) on top of v0.4.1; move to its tag once merged
-neptune = { git = "https://github.com/xirtus/neptune", rev = "6c600281", default-features = false }
+# neptune main 2994813 = v0.4.1 + ray-traced ocean (PR 1); switch to tag v0.4.2 once it exists
+neptune = { git = "https://github.com/xirtus/neptune", rev = "29948133", default-features = false }
 oxide-mst = { git = "https://github.com/xirtus/oxide", tag = "v0.1.0" }
 
 # Serialization & Errors
