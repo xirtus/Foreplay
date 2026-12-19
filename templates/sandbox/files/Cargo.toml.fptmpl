@@ -15,6 +15,9 @@ foreplay-gameplay = { path = "{{engine}}/crates/foreplay-gameplay" }
 foreplay-physics = { path = "{{engine}}/crates/foreplay-physics" }
 foreplay-fps = { path = "{{engine}}/crates/foreplay-fps" }
 
+[build-dependencies]
+foreplay-kit = { path = "{{engine}}/crates/foreplay-kit" }
+
 [profile.release]
 debug = false
 

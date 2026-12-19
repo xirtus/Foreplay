@@ -5,6 +5,7 @@ A game made with **Foreplay**, our open source Rust engine, from the `{{template
 - Play: `cargo run --release`
 - Start elsewhere: `cargo run --release -- --spawn harbor` (also `plaza`, `surf_beach`, `lookout`, `falls`, `lake`, `car`, `skydive`)
 - Headless run with screenshots: `cargo run --release -- --play-script play-scripts/smoke.json --capture captures`
+- Inspect the build's declared systems and launch settings: `cargo run --release -- --system-map`
 
 `Game.fpproject` says which engine plugins the game has. Remove an id from its `plugins` list to switch that activity off. `AGENTS.md` lists every plugin with its code and controls.
 

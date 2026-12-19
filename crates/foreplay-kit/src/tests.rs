@@ -35,7 +35,7 @@ fn fixture(name: &str) -> PathBuf {
     put(&r, "plugins/jet.fplugin", &plugin("jet", &["crates/a/src/jet.rs"], &["Jetpack", "fly"], &["sandbox"], &["base"], "shipping"));
     put(&r, "plugins/base.fplugin", &plugin("base", &["crates/a/src/lib.rs"], &[], &[], &[], "shipping"));
     put(&r, "plugins/cloth.fplugin", &plugin("cloth", &["crates/cloth"], &["Cloth"], &["sandbox"], &[], "mac-only"));
-    put(&r, "templates/sandbox/template.fptemplate", r#"{"id":"sandbox","name":"S","summary":"s","plugins":["tag:sandbox"],"files":"files","level":"lvl","spawn":"plaza"}"#);
+    put(&r, "templates/sandbox/template.fptemplate", r#"{"id":"sandbox","name":"S","summary":"s","plugins":["tag:sandbox"],"files":"files","level":"lvl","spawn":"plaza","launch":{"width":1280,"render_scale":0.75}}"#);
     put(&r, "templates/sandbox/files/Cargo.toml.fptmpl", "name = \"{{crate}}\"\npath = \"{{engine}}/crates/a\"\n");
     put(&r, "templates/sandbox/files/src/main.rs", "fn main() {}\n");
     put(&r, "templates/old-preset/README.md", "data only\n");
@@ -98,6 +98,9 @@ fn new_game_writes_project_and_agent_guide() {
     let proj: serde_json::Value = serde_json::from_str(&fs::read_to_string(dest.join("Game.fpproject")).unwrap()).unwrap();
     assert_eq!(proj["plugins"], serde_json::json!(["base", "jet"]));
     assert_eq!(proj["launch"]["level"], "lvl");
+    assert_eq!(proj["launch"]["width"], 1280);
+    assert_eq!(proj["launch"]["height"], 900);
+    assert_eq!(proj["launch"]["render_scale"], 0.75);
     let guide = fs::read_to_string(dest.join("AGENTS.md")).unwrap();
     assert!(guide.contains("Foreplay") && guide.contains("`Jetpack`") && guide.contains("J: go") && guide.contains("cloth"));
     assert!(dest.join("CLAUDE.md").is_file() && dest.join("src/main.rs").is_file());
@@ -151,4 +154,69 @@ fn project_diff_distinguishes_an_empty_selection_from_runtime_defaults() {
             .contains("unsupported project file version 2")
     );
     assert!(project::diff_plugins(&new, &new).unwrap().removed.is_empty());
+}
+
+#[test]
+fn build_system_map_describes_engine_and_local_systems_in_stable_order() {
+    let root = fixture("system-map");
+    let game = root.join("games/map-game");
+    let project_file = game.join("Game.fpproject");
+    put(
+        &game,
+        "plugins/arena.fplugin",
+        r#"{"id":"arena","paths":["src/arena.rs"],"entry":["Arena"]}"#,
+    );
+    put(
+        &game,
+        "Game.fpproject",
+        r#"{"file_version":1,"name":"Map Game","template":"sandbox","launch":{"spawn":"plaza"},"plugins":["jet","arena"]}"#,
+    );
+    let map: serde_json::Value =
+        serde_json::from_str(&project::system_map(&project_file, &root).unwrap()).unwrap();
+    assert_eq!(map["schema_version"], 1);
+    assert_eq!(map["project"], "Map Game");
+    assert_eq!(map["launch"]["spawn"], "plaza");
+    let systems = map["declared_plugins"].as_array().unwrap();
+    assert_eq!(systems.len(), 2);
+    assert_eq!(systems[0]["id"], "arena");
+    assert_eq!(systems[0]["origin"], "project");
+    assert_eq!(systems[0]["paths"][0], "src/arena.rs");
+    assert_eq!(systems[1]["id"], "jet");
+    assert_eq!(systems[1]["origin"], "engine");
+    assert_eq!(systems[1]["depends"][0], "base");
+}
+
+#[test]
+fn build_system_map_fails_on_unknown_or_ambiguous_declarations() {
+    let root = fixture("bad-system-map");
+    let game = root.join("games/map-game");
+    let project_file = game.join("Game.fpproject");
+    put(&game, "Game.fpproject", r#"{"plugins":["unknown"]}"#);
+    assert!(
+        project::system_map(&project_file, &root)
+            .unwrap_err()
+            .contains("plugin \"unknown\" has no engine or project catalog card")
+    );
+    put(&game, "plugins/jet.fplugin", r#"{"id":"jet"}"#);
+    put(&game, "Game.fpproject", r#"{"plugins":["jet"]}"#);
+    assert!(
+        project::system_map(&project_file, &root)
+            .unwrap_err()
+            .contains("plugin \"jet\" appears in both the engine and project catalogs")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn new_game_writes_engine_paths_relative_to_the_physical_destination() {
+    let root = fixture("linked-project");
+    let physical = root.join("games/actual");
+    fs::create_dir_all(&physical).unwrap();
+    std::os::unix::fs::symlink(&physical, root.join("shortcut")).unwrap();
+    let game = root.join("shortcut/through-link");
+    let catalog = Catalog::load(&root).unwrap();
+    scaffold::new_game(&catalog, "sandbox", "Relative Path", &game).unwrap();
+    let cargo = fs::read_to_string(game.join("Cargo.toml")).unwrap();
+    assert!(cargo.contains("../../../crates/a"), "{cargo}");
+    assert!(game.canonicalize().unwrap().join("../../../crates/a").is_dir());
 }

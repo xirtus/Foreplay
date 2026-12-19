@@ -593,7 +593,7 @@
     "id": "fpkit",
     "name": "fpkit (plugins and templates)",
     "category": "tools",
-    "summary": "This catalog: plugin manifests, scan for new or stale systems, project templates and `fpkit new`.",
+    "summary": "Plugin catalog, project templates, inventories for project upgrades, and game build system maps.",
     "status": "shipping",
     "crate": "foreplay-kit",
     "paths": [
@@ -603,7 +603,8 @@
     "entry": [
       "Catalog",
       "scan",
-      "new_game"
+      "new_game",
+      "system_map"
     ],
     "used_by": [],
     "controls": {},
@@ -614,7 +615,8 @@
     "license": "GPL-3.0-only",
     "docs": [
       "docs/MAKING_A_GAME.md",
-      "docs/PLUGINS.md"
+      "docs/PLUGINS.md",
+      "docs/design/foreplay-game-platform.md"
     ],
     "repo": "",
     "notes": ""

@@ -4,6 +4,8 @@ The target workflow is to open an existing game, select another implementation
 of water or ray tracing, preview the affected scene and mechanics, and apply
 the change. A new game based on an older one should carry an inventory of what
 worked there, with an explicit decision for every mechanic it drops.
+See the [game platform plan](foreplay-game-platform.md) for the Rust authoring
+model, mod extension points, build-time system map, and default world.
 
 ## Where projects diverge today
 

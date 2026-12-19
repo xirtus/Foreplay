@@ -1,0 +1,18 @@
+use std::path::PathBuf;
+
+fn main() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let engine = root.join("{{engine}}");
+    let project = root.join("Game.fpproject");
+    let output = PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo build output directory"))
+        .join("foreplay-system-map.json");
+
+    for input in [&project, &root.join("plugins"), &engine.join("plugins")] {
+        println!("cargo:rerun-if-changed={}", input.display());
+    }
+
+    let map = foreplay_kit::project::system_map(&project, &engine)
+        .unwrap_or_else(|error| panic!("could not build the Foreplay system map: {error}"));
+    std::fs::write(&output, map)
+        .unwrap_or_else(|error| panic!("could not write {}: {error}", output.display()));
+}

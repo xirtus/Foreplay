@@ -71,6 +71,19 @@ fn absolute(p: &Path) -> PathBuf {
     out
 }
 
+fn physical_path(path: &Path) -> std::io::Result<PathBuf> {
+    match path.canonicalize() {
+        Ok(path) => Ok(path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+                return Err(error);
+            };
+            Ok(physical_path(parent)?.join(name))
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// Make a game. `dest` must not exist or be empty.
 pub fn new_game(c: &Catalog, template: &str, name: &str, dest: &Path) -> Result<NewGame, String> {
     let t = c.template(template).ok_or_else(|| {
@@ -81,8 +94,9 @@ pub fn new_game(c: &Catalog, template: &str, name: &str, dest: &Path) -> Result<
     if dest.exists() && std::fs::read_dir(&dest).map_err(|e| e.to_string())?.next().is_some() {
         return Err(format!("{} already exists and is not empty", dest.display()));
     }
-    let root = absolute(&c.root);
-    let engine = relative(&dest, &root);
+    let root = c.root.canonicalize().map_err(|error| format!("{}: {error}", c.root.display()))?;
+    let physical_dest = physical_path(&dest).map_err(|error| format!("{}: {error}", dest.display()))?;
+    let engine = relative(&physical_dest, &root);
     let engine = engine.to_string_lossy().replace('\\', "/");
     let krate = crate_name(name);
     let fill = |s: &str| {
@@ -148,10 +162,10 @@ fn project_json(name: &str, t: &crate::Template, plugins: &[String]) -> String {
         "launch": {
             "level": t.level,
             "spawn": t.spawn,
-            "width": 1600,
-            "height": 900,
-            "render_scale": 1.0,
-            "frame_budget_ms": 16.7
+            "width": t.launch.width,
+            "height": t.launch.height,
+            "render_scale": t.launch.render_scale,
+            "frame_budget_ms": t.launch.frame_budget_ms
         },
         "plugins": plugins,
     });
@@ -191,6 +205,7 @@ pub fn agent_guide(c: &Catalog, name: &str, template: &str, engine: &str, plugin
          - Game code lives in `src/`. Engine changes go in the engine repo on their own branch.\n\
          - Keep the entry point as runner setup. Put new game-owned mechanics in their own Rust modules, and keep tuning profiles, scene bindings, and assets in project data. Reuse documented engine contracts for provider selection and keep a runnable check with each reusable mechanic.\n\
          - Run: `cargo run --release` (window). Headless check: `cargo run --release -- --play-script play-scripts/smoke.json --capture captures`.\n\
+         - Inspect the build's declared systems and launch settings with `cargo run --release -- --system-map`. Describe new game-owned systems in `plugins/<id>.fplugin` and select them in `Game.fpproject`.\n\
          - Our code is GPL-3.0 (engine runtime crates MPL-2.0). Only our own or CC0 assets; never commit third-party game assets.\n"
     );
     let _ = writeln!(s, "## Plugins in this game\n");

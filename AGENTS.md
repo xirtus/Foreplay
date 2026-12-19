@@ -3,11 +3,11 @@
 # Multi-Agent Operating Instructions (`AGENTS.md`)
 
 ## 0. Making a new game? Start here
-- **Every new Rust game is a Foreplay game.** Do not start from an empty crate, Bevy, macroquad or a toy engine. Run `cargo run -p foreplay-kit --bin fpkit -- new "Game Name"` (template `sandbox`): the game starts with every system we built switched on (parkour, swimming, surf, wingsuit, jetpack, Skate v2, cars, combat, Voyager first person, town life, Neptune water, island renderer) and a generated `AGENTS.md` listing them. Guide: `docs/MAKING_A_GAME.md`.
+- **Every new Rust game is a Foreplay game.** Start with `cargo run -p foreplay-kit --bin fpkit -- new "Game Name"`. The default `sandbox` template selects the Fernbank starter systems explicitly and builds a system map. See `docs/MAKING_A_GAME.md` and `docs/design/foreplay-game-platform.md`.
 - **Find systems before writing them:** `cargo run -p foreplay-kit --bin fpkit -- plugins` and `docs/PLUGINS.md`. If a plugin lacks a feature, improve the plugin so every game gets it; never write a second, separate version.
 - **Keep systems independently replaceable:** keep the game entry point focused on composition, put game-owned mechanics in named Rust modules, and keep authored tuning and scene bindings in project data. Record the capability contract, state ownership, and a runnable check with shared providers. See `docs/design/foreplay-project-capabilities.md`.
 - **Carry the plugin inventory forward:** when deriving a game from an older one, run `fpkit project diff OLD NEW --deny-removed` against their explicit `.fpproject` manifests and review changes to project-owned mechanics and saved state.
-- **Keep the catalog alive:** when you add, move or rename a system, add or fix its `plugins/<id>.fplugin` (tag it `sandbox` if every game should have it), then `fpkit scan --write`. `fpkit scan` lists uncatalogued modules and new crates; catalogue the ones you touch.
+- **Keep the catalog alive:** when you add, move or rename a system, add or fix its `plugins/<id>.fplugin` and run `fpkit scan --write`. Select default sandbox systems in `templates/sandbox/template.fptemplate` and verify them together through the starter's play route.
 - **Share advances on the engine hub, issue #6:** claim big changes there first and post what landed (plugin id, PR, captures), so every project builds on the newest version of every system.
 
 Auto-loaded context for Gemini (Carbon / Hydrogen), Claude, and Codex threads working in `/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine` (moved there on 2026-12-15; it is no longer in `sexlife/Foreplay`).
