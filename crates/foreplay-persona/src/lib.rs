@@ -22,6 +22,7 @@ pub mod face_sculpt;
 pub mod face_space;
 pub mod ecs_components;
 pub mod garment_cloth;
+pub mod gpu_shaders;
 pub mod hair_groom;
 pub mod mouth;
 pub mod neptune_cloth_bridge;
