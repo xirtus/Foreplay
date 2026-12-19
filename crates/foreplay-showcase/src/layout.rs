@@ -518,6 +518,11 @@ impl Layout {
         lay.carve_ford();
         lay.build_crawl_trail();
         lay.build_tunnel_features();
+        let sea_cave = crate::water_route::cave(&lay);
+        let centre = crate::water_route::xz(sea_cave.centre());
+        lay.edit(centre - Vec2::splat(42.0), centre + Vec2::splat(42.0), |old, q| {
+            sea_cave.bed(q, old)
+        });
         lay.place_landmarks();
         lay.paint_greek_village();
         lay.paint_forest();

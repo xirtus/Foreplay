@@ -887,10 +887,10 @@ fn shade_inland(i: WOut) -> vec4f {
     let hp = world_from_screen(screen_uv, max(scene_d0, 1e-7));
     let obj = scene_d0 > 0.0 && hp.y > ground + 0.3 && linear_depth(scene_d0) > surf_z;
     let contact_depth = select(vdepth, clamp(p.y - hp.y, 0.0, vdepth), obj);
-    // continuity: the same discharge runs faster over the shallows (the ford
-    // riffle) than through the ~2 m pools; flow comes from the river layout
-    let speed_k = select(1.0, clamp(1.9 / max(contact_depth, 0.3), 1.0, 3.2), river);
-    let flow = i.flow * speed_k;
+    // Shallow obstructions add local turbulence without accelerating the
+    // river current that watercraft and swimmers see.
+    let riffle_gain = clamp(1.9 / max(contact_depth, 0.3), 1.0, 3.2);
+    let flow = i.flow;
     let fspeed = length(flow);
 
     var rough_scale = mix(0.55, 2.4, wf_impact_zone);
@@ -980,7 +980,7 @@ fn shade_inland(i: WOut) -> vec4f {
     // and the impact line at the foot of the falls
     let wade = obj && contact_depth < 0.6;
     let rock_env = select(0.0, (1.0 - smoothstep(0.02, 0.55, contact_depth)) * smoothstep(0.0, 0.02, contact_depth + 0.01), wade);
-    let riffle = select(0.0, smoothstep(1.4, 2.6, speed_k) * smoothstep(0.03, 0.25, vdepth), river);
+    let riffle = select(0.0, smoothstep(1.4, 2.6, riffle_gain) * smoothstep(0.03, 0.25, vdepth), river);
     let wake_lace = smoothstep(0.35, 0.8, ac3.x * 0.6 + fa * 0.5);
     let rock_foam = clamp(rock_env * (0.55 + 0.45 * smoothstep(0.3, 1.5, fspeed)) * (0.45 + 0.55 * wake_lace), 0.0, 1.0);
     let riffle_foam = riffle * smoothstep(0.45, 0.85, ac3.x * 0.55 + ac3.y * 0.25 + fa * 0.35) * 0.8;
