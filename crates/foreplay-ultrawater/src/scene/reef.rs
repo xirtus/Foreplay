@@ -650,8 +650,18 @@ impl Reef<'_> {
     }
 }
 
+// uw4-live: the live build's `extendReef()` (reef garden + reef rock).
+#[path = "reef_garden.rs"]
+mod garden;
+
 /// `buildReef(heightAt, { fine = true })`: the fringing reef mesh.
 pub fn build_reef(height_at: HeightAt, fine: bool) -> ReefMesh {
+    build_reef_for(height_at, fine, crate::build::Build::Src).0
+}
+
+/// uw4-live: `buildReef` of either build. `Live` also returns `reef.garden`
+/// (built after the reef's own arrays are frozen, when `fine`).
+pub fn build_reef_for(height_at: HeightAt, fine: bool, build: crate::build::Build) -> (ReefMesh, Option<ReefMesh>) {
     let mut s = Reef {
         height_at,
         fine,
@@ -800,10 +810,12 @@ pub fn build_reef(height_at: HeightAt, fine: bool) -> ReefMesh {
             }
         }
     }
-    ReefMesh {
+    let reef = ReefMesh {
         positions: s.positions.iter().map(|&v| v as f32).collect(),
-        indices: s.indices,
+        indices: s.indices.clone(),
         colors: s.colors.iter().map(|&v| v as f32).collect(),
         normals: normals.iter().map(|&v| v as f32).collect(),
-    }
+    };
+    let garden = (build.is_live() && fine).then(|| garden::extend_reef(&mut s));
+    (reef, garden)
 }

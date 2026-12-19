@@ -56,7 +56,6 @@ use crate::scene::groves::{build_groves, build_river_groves, grove_contact, sett
 use crate::scene::intertidal::{build_intertidal, RockMeshRef};
 use crate::scene::jet_ski_finish::mark_jet_ski_fabric;
 use crate::scene::pebbles::{build_pebbles, Tile, TiledMesh};
-use crate::scene::reef::build_reef;
 use crate::scene::reef_visibility::apply_reef_visibility;
 use crate::scene::wrack::build_wrack;
 use rocks::{build_rock_maps, compose_trs, near_depth, rock_eye_range, rock_level, IndexRange, RockLevel, RockPatch, RockRange, ShoreRock};
@@ -134,6 +133,8 @@ pub struct Scenery {
     pub groups: Vec<PlantGroup>,
     pub grove_boxes: Option<Vec<f32>>,
     pub reef: Option<SceneRange>,
+    /// uw4-live: `reef.garden` (live build), drawn after the reef.
+    pub reef_garden: Option<SceneRange>,
     pub pier: Option<SceneRange>,
     pub pier_proxy: Option<SceneRange>,
     pub pebbles: TiledRange,
@@ -261,6 +262,8 @@ fn buffer_init(device: &wgpu::Device, queue: &wgpu::Queue, label: &str, data: &[
 pub struct SceneryInput<'a> {
     pub groves: &'a Groves,
     pub reef: Option<crate::scene::reef::ReefMesh>,
+    /// uw4-live: the live build's `reef.garden` (drawn with the reef).
+    pub reef_garden: Option<crate::scene::reef::ReefMesh>,
     pub pier: Option<Mesh>,
     pub pier_proxy: Option<Mesh>,
     pub pebbles: TiledMesh,
@@ -338,6 +341,7 @@ pub fn pack_scenery(input: SceneryInput, models: &mut [f32], mut slot: usize, in
     place(&g.grass, marram, None, 16.0, 0.65, 1.0, 80.0, &vertices, &indices, models, &mut slot, &mut grove_boxes);
 
     let reef = input.reef.as_ref().map(|m| pack(m, &mut vertices, &mut indices));
+    let reef_garden = input.reef_garden.as_ref().map(|m| pack(m, &mut vertices, &mut indices)); // uw4-live
     let pier = input.pier.as_ref().map(|m| pack(m, &mut vertices, &mut indices));
     let pier_proxy = input.pier_proxy.as_ref().map(|m| pack(m, &mut vertices, &mut indices));
     // packShore(): wrack and colonies join the pebbles' tiled draw.
@@ -357,6 +361,7 @@ pub fn pack_scenery(input: SceneryInput, models: &mut [f32], mut slot: usize, in
         groups,
         grove_boxes,
         reef,
+        reef_garden,
         pier,
         pier_proxy,
         pebbles,
@@ -373,6 +378,8 @@ pub struct PackedScenery {
     pub groups: Vec<PlantGroup>,
     pub grove_boxes: Option<Vec<f32>>,
     pub reef: Option<SceneRange>,
+    /// uw4-live: `reef.garden` (live build), drawn after the reef.
+    pub reef_garden: Option<SceneRange>,
     pub pier: Option<SceneRange>,
     pub pier_proxy: Option<SceneRange>,
     pub pebbles: TiledRange,
@@ -393,6 +400,7 @@ impl PackedScenery {
             groups: self.groups,
             grove_boxes: self.grove_boxes,
             reef: self.reef,
+            reef_garden: self.reef_garden,
             pier: self.pier,
             pier_proxy: self.pier_proxy,
             pebbles: self.pebbles,
@@ -504,6 +512,8 @@ pub struct TerrainInputs<'a> {
     pub sand: &'a wgpu::TextureView,
     pub strata: &'a wgpu::TextureView,
     pub shingle: &'a wgpu::TextureView,
+    /// uw4-live: which upstream build's scenery to make.
+    pub build: crate::build::Build,
 }
 
 /// Everything `mkBg0` needs again later (reflection and strand bind groups).
@@ -619,6 +629,11 @@ pub struct CoastCpu {
 impl CoastCpu {
     /// The CPU half of `new TerrainSystem(...)`; `shore_extent` is `shore.extent`.
     pub fn build(shore_extent: f64) -> Self {
+        Self::build_for(shore_extent, crate::build::Build::Src)
+    }
+
+    /// uw4-live: the coast CPU build of either upstream build (`Live` adds `reef.garden`).
+    pub fn build_for(shore_extent: f64, build: crate::build::Build) -> Self {
         // Inshore cell spacing is 1.875 m. Outer shelf cells widen with depth.
         let ter = geometry::build_terrain(320);
         let ter_interleaved = terrain_vertices(&ter);
@@ -748,7 +763,7 @@ impl CoastCpu {
         let colonies = build_intertidal(RockMeshRef { positions: &high.positions, indices: &high.indices }, &model_data, &[scattered + 1, scattered + 2]);
         // uploadScenery: reef (+ visibility), pier, proxy, then pebbles and wrack
         // shade the rock field in place before it is uploaded.
-        let mut reef = build_reef(&height_at, true);
+        let (mut reef, reef_garden) = crate::scene::reef::build_reef_for(&height_at, true, build); // uw4-live
         apply_reef_visibility(&mut reef.colors);
         let pier_mesh = pier::build_pier(&height_at, false);
         let pier_proxy = pier::build_pier(&height_at, true);
@@ -757,6 +772,7 @@ impl CoastCpu {
         let input = SceneryInput {
             groves: &groves,
             reef: Some(reef),
+            reef_garden, // uw4-live
             pier: Some(pier_mesh),
             pier_proxy: Some(pier_proxy),
             pebbles,
@@ -817,7 +833,7 @@ impl CoastCpu {
 impl TerrainSystem {
     /// `new TerrainSystem(device, sharedBuf, shore, sky, caustics, shadows, samplers, msaa, sand, strata, shingle)`.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, inp: TerrainInputs<'_>) -> Self {
-        let cpu = CoastCpu::build(inp.shore.extent());
+        let cpu = CoastCpu::build_for(inp.shore.extent(), inp.build);
         let CoastCpu { ter, ter_vertices, coast: ci, levels, rock_backend, rock_vertices, rock_pool, spots, model_data, floater_base_slot, rock_patches, rocks_aabb, world_aabb, above_aabb, rock_field: rock_field_data, groves, scenery, shore_rocks, rock_maps: rm, rock_mesh, .. } = cpu;
         let ter_vb = buffer_init(device, queue, "uw-terrain-vb", bytemuck::cast_slice(&ter_vertices), wgpu::BufferUsages::VERTEX);
         let ter_ib = buffer_init(device, queue, "uw-terrain-ib", bytemuck::cast_slice(&ci.packed), wgpu::BufferUsages::INDEX);
@@ -1490,6 +1506,9 @@ impl TerrainSystem {
             if let Some(r) = scene.reef.filter(|r| r.count > 0) {
                 pass.draw_indexed(r.first_index..r.first_index + r.count, r.base_vertex, 0..1);
             }
+            if let Some(r) = scene.reef_garden.filter(|r| r.count > 0) {
+                pass.draw_indexed(r.first_index..r.first_index + r.count, r.base_vertex, 0..1);
+            }
         }
     }
 
@@ -1835,6 +1854,7 @@ impl ValleyCpu {
         let input = SceneryInput {
             groves: &groves,
             reef: None,
+            reef_garden: None, // uw4-live
             pier: None,
             pier_proxy: None,
             pebbles: build_pebbles(&height_at, true, None),

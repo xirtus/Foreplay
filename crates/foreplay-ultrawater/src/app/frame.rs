@@ -72,20 +72,22 @@ pub struct Quality {
     pub auto_resolution: bool,
     /// `mobile`: 2048 sun shadow, no staged tour sky, no bloom.
     pub mobile: bool,
+    /// uw4-live: which upstream build to reproduce (`Src` by default).
+    pub build: crate::build::Build,
 }
 
 impl Quality {
     /// Desktop: `{ resolution: 1.0, msaa: 4, reflections: true, reflectionScale: 0.5 }`.
     pub fn desktop() -> Self {
-        Self { resolution: 1.0, msaa: 4, reflections: true, reflection_scale: 0.5, auto_resolution: false, mobile: false }
+        Self { resolution: 1.0, msaa: 4, reflections: true, reflection_scale: 0.5, auto_resolution: false, mobile: false, build: crate::build::Build::Src }
     }
     /// Mobile: `{ resolution: 0.6, msaa: 1, reflections: true, reflectionScale: 0.35, autoResolution: true }`.
     pub fn mobile() -> Self {
-        Self { resolution: 0.6, msaa: 1, reflections: true, reflection_scale: 0.35, auto_resolution: true, mobile: true }
+        Self { resolution: 0.6, msaa: 1, reflections: true, reflection_scale: 0.35, auto_resolution: true, mobile: true, build: crate::build::Build::Src }
     }
     /// `?speed`: `{ resolution: 1, msaa: 1, reflections: true, reflectionScale: .33 }`.
     pub fn speed() -> Self {
-        Self { resolution: 1.0, msaa: 1, reflections: true, reflection_scale: 0.33, auto_resolution: false, mobile: false }
+        Self { resolution: 1.0, msaa: 1, reflections: true, reflection_scale: 0.33, auto_resolution: false, mobile: false, build: crate::build::Build::Src }
     }
 }
 
@@ -110,6 +112,8 @@ pub struct SceneContext<'a> {
     pub msaa: u32,
     pub hdr_format: wgpu::TextureFormat,
     pub depth_format: wgpu::TextureFormat,
+    /// uw4-live: `quality.build`.
+    pub build: crate::build::Build,
 }
 
 /// Arguments of `terrain.drawMain(pass, ctx.msaa, viewProj, curH, eye, reflection.colorView)`
@@ -382,14 +386,20 @@ impl Frame {
         let hero_rock = island_height::hero_rock();
         let shared_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("uw-water-shared"),
-            size: WATER_SHARED_BYTES as u64,
+            size: (WATER_SHARED_BYTES + crate::build::LIVE_SHARED_EXTRA_BYTES) as u64, // uw4-live: room for the live `jetWater`
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         // const shoreBake = bakeShoreMapAsync(device, islandHeight, 1800, 512, heroRock);
         let mut shore = bake_island_shore_map(device, queue);
         let mut mipgen = MipGenerator::new(device, queue);
-        let sky = SkySystem::new(device, queue, &mut mipgen, &shared_buf, &samplers, quality.msaa, !quality.mobile);
+        // uw4-live: the live sky bakes the photo package's cloud plate (if `tools/live/materials.mjs` made it).
+        let photo = if quality.build.is_live() { crate::build::PhotoMaterials::load() } else { None };
+        if quality.build.is_live() && photo.is_none() {
+            eprintln!("ultra water: no photo materials at {} (run tools/live/materials.mjs); live sky falls back to src", crate::build::PhotoMaterials::path().display());
+        }
+        let photo_sky = photo.as_ref().map(|p| p.upload_sky(device, queue));
+        let sky = SkySystem::with_photo(device, queue, &mut mipgen, &shared_buf, &samplers, quality.msaa, !quality.mobile, photo_sky.as_ref());
         let tex = bake_water_textures(device, queue, &mut mipgen, 512);
         let ocean = OceanSim::new(device, queue, &mut mipgen, OceanParams::default());
         let caustics = WaveCaustics::new(device, queue, &ocean, &mut mipgen, &samplers.lin_rep);
@@ -411,6 +421,7 @@ impl Frame {
                 msaa: quality.msaa,
                 hdr_format: HDR_FORMAT,
                 depth_format: DEPTH_FORMAT,
+                build: quality.build, // uw4-live
             };
             build_scenes(&mut ctx)
         };
