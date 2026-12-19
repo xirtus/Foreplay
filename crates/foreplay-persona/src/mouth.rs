@@ -1,0 +1,605 @@
+//! Teeth, gums, tongue and the mouth cavity, built procedurally (our own
+//! geometry, no scanned data) in the MHR mean head frame and carried by the
+//! evaluated head: the upper arch follows the skull, the lower arch, tongue
+//! and floor of the mouth follow the jaw.
+//!
+//! The MHR head has no mouth interior (the lips meet at a seam), so when the
+//! jaw opens or the lips part the viewer would see the back faces of the
+//! head. [`MouthRig`] fills that with a dark, wet cavity and two dental
+//! arches sized from adult tooth tables (mesiodistal widths, crown heights;
+//! named GUESS where we picked a value by eye).
+//!
+//! Units: rest geometry in cm on the MHR mean; posed output in metres like
+//! [`crate::face_space::FaceRig::evaluate`].
+
+use bevy_math::{Vec2, Vec3};
+
+/// Surface kind of a mouth triangle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouthMaterial {
+    /// Tooth crown (enamel over dentine).
+    Enamel,
+    /// Gingiva.
+    Gum,
+    /// Tongue.
+    Tongue,
+    /// Inside of the cheeks, palate and floor of the mouth.
+    Cavity,
+}
+
+/// A posed mouth interior.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MouthMesh {
+    /// Posed positions, metres.
+    pub positions: Vec<Vec3>,
+    /// Smooth normals (cavity normals face into the mouth).
+    pub normals: Vec<Vec3>,
+    /// Rest positions on the mean head, cm (for depth and noise).
+    pub rest_cm: Vec<Vec3>,
+    /// Triangles.
+    pub indices: Vec<[u32; 3]>,
+    /// Material per triangle.
+    pub material: Vec<MouthMaterial>,
+    /// 0 at the incisal edge .. 1 at the gum line, per vertex (enamel only):
+    /// the edge is thin and translucent.
+    pub edge: Vec<f32>,
+}
+
+/// Rest mouth geometry plus the anchors that carry it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MouthRig {
+    rest: MouthMesh,
+    /// 1 = follows the jaw, 0 = follows the skull, per vertex.
+    jaw: Vec<f32>,
+    upper_anchor: Vec<u32>,
+    lower_anchor: Vec<u32>,
+}
+
+/// Lip contact point on the MHR mean (cm).
+pub const STOMION_CM: Vec3 = Vec3::new(0.0, 155.73, 13.6);
+
+struct ToothSpec {
+    /// Mesiodistal width, cm.
+    width: f32,
+    /// Visible crown height, cm.
+    height: f32,
+    /// Labio-lingual depth at the neck, cm.
+    depth: f32,
+    /// 0 incisor (blade), 1 canine (point), 2 premolar/molar (table).
+    form: u8,
+}
+
+const fn tooth(width: f32, height: f32, depth: f32, form: u8) -> ToothSpec {
+    ToothSpec {
+        width,
+        height,
+        depth,
+        form,
+    }
+}
+
+// Adult permanent teeth, central incisor to second molar. Widths are the
+// usual textbook means; heights are the crown part shown above the gum.
+const UPPER: [ToothSpec; 7] = [
+    tooth(0.86, 1.05, 0.70, 0),
+    tooth(0.66, 0.90, 0.62, 0),
+    tooth(0.76, 1.00, 0.80, 1),
+    tooth(0.70, 0.82, 0.90, 2),
+    tooth(0.67, 0.78, 0.90, 2),
+    tooth(1.00, 0.72, 1.10, 2),
+    tooth(0.90, 0.68, 1.05, 2),
+];
+const LOWER: [ToothSpec; 7] = [
+    tooth(0.54, 0.90, 0.58, 0),
+    tooth(0.59, 0.92, 0.60, 0),
+    tooth(0.69, 1.00, 0.75, 1),
+    tooth(0.70, 0.82, 0.78, 2),
+    tooth(0.71, 0.80, 0.82, 2),
+    tooth(1.10, 0.72, 1.05, 2),
+    tooth(1.05, 0.68, 1.00, 2),
+];
+
+// Arch centre lines (x, z) in cm, midline to second molar. GUESS: shaped by
+// eye to a typical parabolic adult arch (intercanine width ~3.3 cm upper);
+// upper incisors' labial face ~1.1 cm behind the front of the upper lip.
+const UPPER_ARCH: [Vec2; 8] = [
+    Vec2::new(0.0, 12.80),
+    Vec2::new(0.45, 12.70),
+    Vec2::new(1.1, 12.40),
+    Vec2::new(1.6, 11.95),
+    Vec2::new(2.0, 11.35),
+    Vec2::new(2.25, 10.75),
+    Vec2::new(2.45, 9.95),
+    Vec2::new(2.6, 9.05),
+];
+const LOWER_ARCH: [Vec2; 8] = [
+    Vec2::new(0.0, 12.45),
+    Vec2::new(0.4, 12.35),
+    Vec2::new(0.95, 12.10),
+    Vec2::new(1.45, 11.65),
+    Vec2::new(1.85, 11.10),
+    Vec2::new(2.15, 10.45),
+    Vec2::new(2.35, 9.65),
+    Vec2::new(2.5, 8.75),
+];
+
+/// Incisal edge / occlusal height per tooth (cm on the mean), front to back:
+/// the occlusal plane rises slightly toward the molars.
+const UPPER_EDGE_Y: [f32; 7] = [155.55, 155.6, 155.65, 155.75, 155.8, 155.85, 155.9];
+const LOWER_EDGE_Y: [f32; 7] = [155.75, 155.75, 155.78, 155.8, 155.83, 155.86, 155.9];
+
+fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Dense arch polyline with cumulative arc length.
+fn arch_samples(ctrl: &[Vec2]) -> Vec<(Vec2, f32)> {
+    let n = ctrl.len();
+    let at = |i: isize| ctrl[i.clamp(0, n as isize - 1) as usize];
+    let mut pts = Vec::new();
+    for i in 0..n as isize - 1 {
+        let (p0, p1, p2, p3) = (at(i - 1), at(i), at(i + 1), at(i + 2));
+        // Mirror across the midline for the first segment so the arch is smooth at x = 0.
+        let p0 = if i == 0 { Vec2::new(-p2.x, p2.y) } else { p0 };
+        for k in 0..16 {
+            let t = k as f32 / 16.0;
+            let (t2, t3) = (t * t, t * t * t);
+            pts.push(
+                0.5 * ((2.0 * p1)
+                    + (p2 - p0) * t
+                    + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
+                    + (3.0 * p1 - p0 - 3.0 * p2 + p3) * t3),
+            );
+        }
+    }
+    pts.push(ctrl[n - 1]);
+    let mut s = 0.0;
+    let mut out = Vec::with_capacity(pts.len());
+    for (i, p) in pts.iter().enumerate() {
+        if i > 0 {
+            s += (*p - pts[i - 1]).length();
+        }
+        out.push((*p, s));
+    }
+    out
+}
+
+/// Point and unit tangent (toward the back) at arc length `s`, extrapolating past the end.
+fn arch_at(arch: &[(Vec2, f32)], s: f32) -> (Vec2, Vec2) {
+    let i = arch.partition_point(|a| a.1 < s).clamp(1, arch.len() - 1);
+    let (a, b) = (arch[i - 1], arch[i]);
+    let tan = (b.0 - a.0).normalize_or(Vec2::Y);
+    let t = (s - a.1) / (b.1 - a.1).max(1e-6);
+    (a.0 + (b.0 - a.0) * t, tan)
+}
+
+struct Builder {
+    m: MouthMesh,
+    jaw: Vec<f32>,
+}
+
+impl Builder {
+    fn vert(&mut self, p: Vec3, jaw: f32, edge: f32) -> u32 {
+        self.m.rest_cm.push(p);
+        self.jaw.push(jaw);
+        self.m.edge.push(edge);
+        (self.m.rest_cm.len() - 1) as u32
+    }
+    fn tri(&mut self, t: [u32; 3], mat: MouthMaterial) {
+        self.m.indices.push(t);
+        self.m.material.push(mat);
+    }
+    /// Quad strip between two rows of vertex ids.
+    fn strip(&mut self, a: &[u32], b: &[u32], mat: MouthMaterial, closed: bool) {
+        let n = a.len();
+        let segs = if closed { n } else { n - 1 };
+        for i in 0..segs {
+            let j = (i + 1) % n;
+            self.tri([a[i], b[i], b[j]], mat);
+            self.tri([a[i], b[j], a[j]], mat);
+        }
+    }
+
+    /// One crown. `side` = +1 right half (x > 0), -1 left.
+    fn tooth(
+        &mut self,
+        spec: &ToothSpec,
+        centre: Vec2,
+        tan: Vec2,
+        edge_y: f32,
+        upper: bool,
+        side: f32,
+    ) {
+        const RING: usize = 20;
+        const ROWS: usize = 8;
+        let jaw = if upper { 0.0 } else { 1.0 };
+        let t3 = Vec3::new(tan.x * side, 0.0, tan.y);
+        // Labial (outward) normal of the arch.
+        let n3 = Vec3::new(tan.y * side, 0.0, -tan.x).normalize_or(Vec3::Z);
+        let n3 = if n3.dot(Vec3::new(centre.x * side, 0.0, centre.y - 9.0)) < 0.0 {
+            -n3
+        } else {
+            n3
+        };
+        let c3 = Vec3::new(centre.x * side, edge_y, centre.y);
+        let dir = if upper { 1.0 } else { -1.0 };
+        let mut rows: Vec<Vec<u32>> = Vec::with_capacity(ROWS + 1);
+        for r in 0..=ROWS {
+            // v = 0 at the gum line (cervix), 1 at the incisal edge / cusp tips.
+            let v = r as f32 / ROWS as f32;
+            let y = edge_y + dir * spec.height * (1.0 - v);
+            let bulge = 0.84 + 0.16 * (std::f32::consts::PI * (0.25 + 0.6 * v)).sin();
+            let (mut a, b) = match spec.form {
+                // Incisors: a blade, thin toward the edge.
+                0 => (
+                    0.5 * spec.width * bulge,
+                    0.5 * spec.depth * (1.0 - 0.8 * v.powf(1.4)) + 0.025,
+                ),
+                // Canine: tapers to a point.
+                1 => (
+                    0.5 * spec.width * bulge * (1.0 - 0.55 * v * v),
+                    0.5 * spec.depth * (1.0 - 0.6 * v.powf(1.6)) + 0.03,
+                ),
+                _ => (
+                    0.5 * spec.width * bulge,
+                    0.5 * spec.depth * (1.0 - 0.25 * v * v),
+                ),
+            };
+            a *= 0.97;
+            // Upper incisor crowns tip forward toward the edge.
+            let lean = match (upper, spec.form) {
+                (true, 0) => 0.14,
+                (_, 0) | (_, 1) => 0.07,
+                _ => 0.0,
+            } * v;
+            let mut ring = Vec::with_capacity(RING);
+            for k in 0..RING {
+                let phi = k as f32 / RING as f32 * std::f32::consts::TAU;
+                let (c, s) = (phi.cos(), phi.sin());
+                // Squarish superellipse cross-section (exponent 3).
+                let px = a * c.signum() * c.abs().powf(2.0 / 3.0);
+                let pz = b * s.signum() * s.abs().powf(2.0 / 3.0);
+                let p = Vec3::new(c3.x, y, c3.z) + t3 * px + n3 * (pz + lean);
+                ring.push(self.vert(p, jaw, 1.0 - v));
+            }
+            rows.push(ring);
+        }
+        for r in 0..ROWS {
+            let (a, b) = (rows[r].clone(), rows[r + 1].clone());
+            self.strip(&a, &b, MouthMaterial::Enamel, true);
+        }
+        // Rounded cap over the edge / occlusal table.
+        let last = rows[ROWS].clone();
+        let mut cap = Vec3::ZERO;
+        for &i in &last {
+            cap += self.m.rest_cm[i as usize];
+        }
+        cap /= last.len() as f32;
+        let tip = self.vert(cap - Vec3::Y * dir * 0.03, jaw, 0.0);
+        for k in 0..RING {
+            self.tri([last[k], tip, last[(k + 1) % RING]], MouthMaterial::Enamel);
+        }
+    }
+
+    /// One dental arch with its gum band; returns nothing, fills the mesh.
+    fn arch(&mut self, specs: &[ToothSpec; 7], ctrl: &[Vec2], edges: &[f32; 7], upper: bool) {
+        let arch = arch_samples(ctrl);
+        let mut centres = Vec::new();
+        let mut s = 0.0;
+        for spec in specs {
+            centres.push(s + spec.width * 0.5);
+            s += spec.width;
+        }
+        for side in [1.0_f32, -1.0] {
+            for (k, spec) in specs.iter().enumerate() {
+                let (c, tan) = arch_at(&arch, centres[k]);
+                self.tooth(spec, c, tan, edges[k], upper, side);
+            }
+        }
+        // Gum band along the arch, both halves in one strip (left end -> right end).
+        let jaw = if upper { 0.0 } else { 1.0 };
+        let dir = if upper { 1.0 } else { -1.0 };
+        let end = s;
+        let steps = 70usize;
+        let mut rows: [Vec<u32>; 4] = Default::default();
+        for i in 0..=steps {
+            let u = -1.0 + 2.0 * i as f32 / steps as f32;
+            let side = if u < 0.0 { -1.0 } else { 1.0 };
+            let sa = u.abs() * end;
+            let (c, tan) = arch_at(&arch, sa);
+            // Which tooth, and how close to the gap between teeth (papilla).
+            let kk = centres
+                .iter()
+                .enumerate()
+                .min_by(|a, b| (a.1 - sa).abs().total_cmp(&(b.1 - sa).abs()))
+                .map_or(0, |(j, _)| j);
+            let spec = &specs[kk];
+            let off = ((sa - centres[kk]) / (spec.width * 0.5)).clamp(-1.0, 1.0);
+            let papilla = off.abs().powi(3);
+            let cerv = edges[kk] + dir * spec.height;
+            let n3 = {
+                let n = Vec3::new(tan.y * side, 0.0, -tan.x);
+                let out = Vec3::new(c.x * side, 0.0, c.y - 9.0);
+                if n.dot(out) < 0.0 { -n } else { n }
+            }
+            .normalize_or(Vec3::Z);
+            let base = Vec3::new(c.x * side, 0.0, c.y);
+            let b = 0.5 * spec.depth;
+            // Rows: lingual margin, labial margin (scalloped), attached gum, vestibule fold.
+            let pts = [
+                base - n3 * (b + 0.04) + Vec3::Y * (cerv - dir * 0.15 * papilla + dir * 0.05),
+                base + n3 * (b + 0.035) + Vec3::Y * (cerv - dir * 0.28 * papilla - dir * 0.02),
+                base + n3 * (b + 0.12) + Vec3::Y * (cerv + dir * 0.45),
+                base + n3 * (b + 0.45) + Vec3::Y * (cerv + dir * 0.95),
+            ];
+            for (r, p) in pts.into_iter().enumerate() {
+                let id = self.vert(p, jaw, 1.0);
+                rows[r].push(id);
+            }
+        }
+        let [r0, r1, r2, r3] = rows;
+        // Margin over the crown necks (lingual to labial), then up into the fold.
+        if upper {
+            self.strip(&r1, &r0, MouthMaterial::Gum, false);
+            self.strip(&r2, &r1, MouthMaterial::Gum, false);
+            self.strip(&r3, &r2, MouthMaterial::Gum, false);
+        } else {
+            self.strip(&r0, &r1, MouthMaterial::Gum, false);
+            self.strip(&r1, &r2, MouthMaterial::Gum, false);
+            self.strip(&r2, &r3, MouthMaterial::Gum, false);
+        }
+    }
+
+    /// An ellipsoid patch; `inward` flips winding so normals face the centre.
+    #[allow(clippy::too_many_arguments)]
+    fn ellipsoid(
+        &mut self,
+        c: Vec3,
+        r: Vec3,
+        mat: MouthMaterial,
+        inward: bool,
+        jaw: impl Fn(Vec3) -> f32,
+        shape: impl Fn(Vec3) -> Vec3,
+        keep: impl Fn(Vec3) -> bool,
+    ) {
+        let (nu, nv) = (40usize, 24usize);
+        let mut rows = Vec::with_capacity(nv + 1);
+        for j in 0..=nv {
+            let th = std::f32::consts::PI * j as f32 / nv as f32;
+            let mut ring = Vec::with_capacity(nu);
+            for i in 0..nu {
+                let ph = std::f32::consts::TAU * i as f32 / nu as f32;
+                let d = Vec3::new(th.sin() * ph.cos(), th.cos(), th.sin() * ph.sin());
+                let p = shape(c + d * r);
+                ring.push(self.vert(p, jaw(p), 1.0));
+            }
+            rows.push(ring);
+        }
+        let first = self.m.indices.len();
+        for j in 0..nv {
+            let (a, b) = (rows[j].clone(), rows[j + 1].clone());
+            if inward {
+                self.strip(&b, &a, mat, true);
+            } else {
+                self.strip(&a, &b, mat, true);
+            }
+        }
+        // Drop the triangles the caller does not want (e.g. the bag's front,
+        // which would otherwise sit in front of the teeth).
+        let mut k = first;
+        while k < self.m.indices.len() {
+            let t = self.m.indices[k];
+            let c = t.iter().map(|&i| self.m.rest_cm[i as usize]).sum::<Vec3>() / 3.0;
+            if keep(c) {
+                k += 1;
+            } else {
+                self.m.indices.swap_remove(k);
+                self.m.material.swap_remove(k);
+            }
+        }
+    }
+}
+
+/// Least-squares per-axis scale + translation, optionally with a rotation
+/// about X (the jaw hinge), taking rest points (cm) to posed points (m).
+/// Per-axis because the body fit scales height and girth differently.
+#[derive(Debug, Clone, Copy)]
+struct Carry {
+    scale: Vec3,
+    angle: f32,
+    from: Vec3,
+    to: Vec3,
+}
+
+impl Carry {
+    fn fit(rest: &[Vec3], posed: &[Vec3], scale: Option<Vec3>, with_x_rotation: bool) -> Self {
+        let n = rest.len().max(1) as f32;
+        let from = rest.iter().copied().sum::<Vec3>() / n;
+        let to = posed.iter().copied().sum::<Vec3>() / n;
+        let scale = scale.unwrap_or_else(|| {
+            let a: Vec3 = rest.iter().map(|p| (*p - from) * (*p - from)).sum();
+            let b: Vec3 = posed.iter().map(|p| (*p - to) * (*p - to)).sum();
+            (b / a.max(Vec3::splat(1e-12))).map(f32::sqrt)
+        });
+        let angle = if with_x_rotation {
+            let (mut cross, mut dot) = (0.0_f32, 0.0_f32);
+            for (a, b) in rest.iter().zip(posed) {
+                let a = Vec2::new((a.y - from.y) * scale.y, (a.z - from.z) * scale.z);
+                let b = Vec2::new(b.y - to.y, b.z - to.z);
+                cross += a.perp_dot(b);
+                dot += a.dot(b);
+            }
+            cross.atan2(dot)
+        } else {
+            0.0
+        };
+        Self {
+            scale,
+            angle,
+            from,
+            to,
+        }
+    }
+    fn apply(&self, p: Vec3) -> Vec3 {
+        let d = (p - self.from) * self.scale;
+        let (s, c) = self.angle.sin_cos();
+        self.to + Vec3::new(d.x, c * d.y - s * d.z, s * d.y + c * d.z)
+    }
+}
+
+impl MouthRig {
+    /// Builds the rest mouth for the MHR mean (positions in cm).
+    #[must_use]
+    pub fn new(mean_cm: &[Vec3]) -> Self {
+        let mut b = Builder {
+            m: MouthMesh::default(),
+            jaw: Vec::new(),
+        };
+        b.arch(&UPPER, &UPPER_ARCH, &UPPER_EDGE_Y, true);
+        b.arch(&LOWER, &LOWER_ARCH, &LOWER_EDGE_Y, false);
+        // Tongue: a flattened, slightly pointed ellipsoid on the floor of
+        // the mouth, behind the lower incisors.
+        b.ellipsoid(
+            Vec3::new(0.0, 155.0, 9.95),
+            Vec3::new(2.0, 0.55, 2.25),
+            MouthMaterial::Tongue,
+            false,
+            |_| 1.0,
+            |p| {
+                let front = smoothstep(9.95, 12.2, p.z);
+                // Narrower toward the tip, flatter underneath.
+                let x = p.x * (1.0 - 0.35 * front);
+                let y = if p.y < 155.0 {
+                    155.0 - (155.0 - p.y) * 0.7
+                } else {
+                    p.y
+                };
+                Vec3::new(x, y, p.z)
+            },
+            |_| true,
+        );
+        // Cavity: cheeks, palate and floor, wrapped around both arches and
+        // open at the front, where the lips close it.
+        b.ellipsoid(
+            Vec3::new(0.0, 155.6, 9.85),
+            Vec3::new(3.35, 1.9, 3.35),
+            MouthMaterial::Cavity,
+            true,
+            |p| smoothstep(156.2, 155.0, p.y),
+            |p| p,
+            |c| !(c.z > 11.9 && c.x.abs() < 2.6),
+        );
+        let pick = |f: &dyn Fn(Vec3) -> bool| -> Vec<u32> {
+            mean_cm
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| f(**p))
+                .map(|(i, _)| i as u32)
+                .step_by(3)
+                .collect()
+        };
+        // Skull: forehead and temples (no expression or nose sculpt moves them).
+        let upper_anchor =
+            pick(&|p| p.y > 160.5 && p.y < 168.0 && (p.x.abs() > 5.0 || p.y > 165.0) && p.z > 2.0);
+        // Jaw: chin and the lower jaw line below the lip.
+        let lower_anchor = pick(&|p| p.y > 149.5 && p.y < 153.2 && p.x.abs() < 4.5 && p.z > 9.0);
+        Self {
+            rest: b.m,
+            jaw: b.jaw,
+            upper_anchor,
+            lower_anchor,
+        }
+    }
+
+    /// Carries the mouth onto an evaluated head. `mean_cm` must be the mesh
+    /// the rig was built on and `posed_m` the evaluated positions (metres,
+    /// same vertex order, before any yaw or placement).
+    #[must_use]
+    pub fn pose(&self, mean_cm: &[Vec3], posed_m: &[Vec3]) -> MouthMesh {
+        let gather =
+            |ids: &[u32], src: &[Vec3]| ids.iter().map(|&i| src[i as usize]).collect::<Vec<_>>();
+        let up = Carry::fit(
+            &gather(&self.upper_anchor, mean_cm),
+            &gather(&self.upper_anchor, posed_m),
+            None,
+            false,
+        );
+        let low = Carry::fit(
+            &gather(&self.lower_anchor, mean_cm),
+            &gather(&self.lower_anchor, posed_m),
+            Some(up.scale),
+            true,
+        );
+        let mut m = self.rest.clone();
+        m.positions = m
+            .rest_cm
+            .iter()
+            .zip(&self.jaw)
+            .map(|(p, &w)| up.apply(*p).lerp(low.apply(*p), w))
+            .collect();
+        m.normals = crate::face_space::vertex_normals(&m.positions, &m.indices);
+        m
+    }
+
+    /// The rest mesh (cm), for tests and tools.
+    #[must_use]
+    pub fn rest(&self) -> &MouthMesh {
+        &self.rest
+    }
+}
+
+/// How deep in the mouth a rest point sits, 0 at the lips .. 1 far back:
+/// light from outside barely reaches the back.
+#[must_use]
+pub fn mouth_depth(rest_cm: Vec3) -> f32 {
+    smoothstep(13.5, 8.5, rest_cm.z)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arches_are_symmetric_and_inside_the_lips() {
+        let rig = MouthRig::new(&[]);
+        let m = rig.rest();
+        let enamel: Vec<Vec3> = m
+            .indices
+            .iter()
+            .zip(&m.material)
+            .filter(|(_, k)| **k == MouthMaterial::Enamel)
+            .flat_map(|(t, _)| t.map(|i| m.rest_cm[i as usize]))
+            .collect();
+        assert!(!enamel.is_empty());
+        let max_x = enamel.iter().map(|p| p.x).fold(f32::MIN, f32::max);
+        let min_x = enamel.iter().map(|p| p.x).fold(f32::MAX, f32::min);
+        assert!((max_x + min_x).abs() < 1e-3, "symmetric: {min_x} {max_x}");
+        // Molars reach ~2.6-3.2 cm out; the front stays behind the lips (z < 13.4).
+        assert!(max_x > 2.4 && max_x < 3.4, "arch half-width {max_x}");
+        let front = enamel.iter().map(|p| p.z).fold(f32::MIN, f32::max);
+        assert!(front < 13.6 && front > 12.8, "incisor front {front}");
+    }
+
+    #[test]
+    fn carry_recovers_scale_shift_and_jaw_rotation() {
+        let rest = [
+            Vec3::new(0.0, 150.0, 13.0),
+            Vec3::new(3.0, 151.0, 10.0),
+            Vec3::new(-3.0, 151.0, 10.0),
+            Vec3::new(0.0, 153.0, 12.0),
+        ];
+        let truth = Carry {
+            scale: Vec3::new(0.0105, 0.0098, 0.0101),
+            angle: -0.2,
+            from: Vec3::new(0.0, 158.0, 4.0),
+            to: Vec3::new(0.01, 1.6, 0.04),
+        };
+        let posed: Vec<Vec3> = rest.iter().map(|p| truth.apply(*p)).collect();
+        let fit = Carry::fit(&rest, &posed, Some(truth.scale), true);
+        for (r, p) in rest.iter().zip(&posed) {
+            assert!((fit.apply(*r) - *p).length() < 1e-5);
+        }
+        assert!((fit.angle + 0.2).abs() < 1e-4);
+    }
+}

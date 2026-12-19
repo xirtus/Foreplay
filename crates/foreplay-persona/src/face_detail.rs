@@ -532,7 +532,8 @@ pub fn iris_colour(rho: f32, theta: f32, iris: IrisColour, seed: u32) -> Vec3 {
 /// Sclera colour at a point; `from_centre` is the angle from the gaze axis (radians).
 #[must_use]
 pub fn sclera_colour(p_local: Vec3, from_centre: f32, seed: u32) -> Vec3 {
-    let base = Vec3::new(0.74, 0.70, 0.66);
+    // Real sclera reads off-white, well below paper white.
+    let base = Vec3::new(0.6, 0.57, 0.54);
     // Warmer and slightly darker towards the corners.
     let toward_corner = smoothstep(0.6, 1.3, from_centre);
     let mut c = base.lerp(Vec3::new(0.66, 0.55, 0.5), toward_corner * 0.6);

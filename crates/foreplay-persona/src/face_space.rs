@@ -52,6 +52,15 @@ pub const EXPR_CHEEK_RAISE: [usize; 2] = [28, 29];
 /// Expression shape indices that pull the left / right mouth corner up and
 /// out (zygomaticus major, the smile muscle; MHR shapes 77 and 78).
 pub const EXPR_SMILE: [usize; 2] = [32, 33];
+/// Jaw drop (chin down ~3 cm at full weight, about 18 degrees).
+pub const EXPR_JAW_OPEN: usize = 24;
+/// Jaw rotation in radians at full [`EXPR_JAW_OPEN`] (measured on the mean:
+/// chin moves 3.9 cm at 12.4 cm from the jaw joint).
+pub const JAW_OPEN_RADIANS: f32 = 0.32;
+/// Upper lip raise, left and right.
+pub const EXPR_UPPER_LIP_RAISE: [usize; 2] = [70, 71];
+/// Lower lip pulled down, left and right.
+pub const EXPR_LOWER_LIP_DOWN: [usize; 2] = [34, 36];
 /// Expression shape indices with a softer corner lift and cheek fullness (MHR 55, 56).
 pub const EXPR_SMILE_SOFT: [usize; 2] = [10, 11];
 
@@ -112,6 +121,10 @@ pub struct FaceParams {
     pub squint: f32,
     /// Freckle density, 0 .. 1.
     pub freckles: f32,
+    /// Jaw open, 0 closed .. 1 wide (about 18 degrees).
+    pub jaw_open: f32,
+    /// Lips parted (upper lip up, lower lip down), 0 .. 1; shows the teeth.
+    pub lips_part: f32,
 }
 
 impl Default for FaceParams {
@@ -132,6 +145,8 @@ impl Default for FaceParams {
             frown: 0.0,
             squint: 0.0,
             freckles: 0.0,
+            jaw_open: 0.0,
+            lips_part: 0.0,
         }
     }
 }
@@ -498,6 +513,48 @@ fn brow_band(t: f32, eye_inner_x: f32, eye_outer_x: f32, eye_top_y: f32) -> (f32
     (x, centre - thick * 0.45, centre + thick * 0.55)
 }
 
+/// The MHR lips are welded shut: one row of triangles joins the upper and
+/// lower lip at the stomion, and it stretches into a pink membrane when the
+/// mouth opens. Finds it by opening the mouth on the mean and keeping the
+/// triangles near the lip line that stretch more than 5x.
+fn mouth_seam(space: &PersonaShapeSpace, rest_cm: &[Vec3]) -> Vec<[u32; 3]> {
+    let Some(block) = space.block(ShapeBlockKind::Expression) else {
+        return Vec::new();
+    };
+    let mut w = vec![0.0_f32; block.shapes.len()];
+    let mut set = |i: usize, v: f32| {
+        if let Some(x) = w.get_mut(i) {
+            *x = v;
+        }
+    };
+    set(EXPR_JAW_OPEN, 0.6);
+    for i in EXPR_UPPER_LIP_RAISE {
+        set(i, 1.0);
+    }
+    for i in EXPR_LOWER_LIP_DOWN {
+        set(i, 0.6);
+    }
+    let mut open = space.mean.clone();
+    block.apply(&mut open, &w);
+    space
+        .faces
+        .iter()
+        .copied()
+        .filter(|t| {
+            let c =
+                (rest_cm[t[0] as usize] + rest_cm[t[1] as usize] + rest_cm[t[2] as usize]) / 3.0;
+            if c.x.abs() > 3.5 || c.y < 154.8 || c.y > 156.6 || c.z < 11.5 {
+                return false;
+            }
+            (0..3).any(|k| {
+                let (a, b) = (t[k] as usize, t[(k + 1) % 3] as usize);
+                let rest = (rest_cm[a] - rest_cm[b]).length() * 0.01;
+                (open[a] - open[b]).length() > 5.0 * rest.max(1e-6)
+            })
+        })
+        .collect()
+}
+
 impl FaceRig {
     /// Finds the eye openings, regions and brow roots on the mean mesh.
     ///
@@ -511,8 +568,9 @@ impl FaceRig {
         let rest_cm: Vec<Vec3> = space.mean.iter().map(|p| *p * 100.0).collect();
         let left = find_opening(&rest_cm, &space.faces, 1.0).ok_or(FaceRigError::NoEyes)?;
         let right = find_opening(&rest_cm, &space.faces, -1.0).ok_or(FaceRigError::NoEyes)?;
-        let hidden: std::collections::HashSet<[u32; 3]> =
+        let mut hidden: std::collections::HashSet<[u32; 3]> =
             left.faces.iter().chain(&right.faces).copied().collect();
+        hidden.extend(mouth_seam(space, &rest_cm));
         let skin_faces = space
             .faces
             .iter()
@@ -566,6 +624,13 @@ impl FaceRig {
         // A real (Duchenne) smile raises the cheeks too.
         for i in EXPR_CHEEK_RAISE {
             expr[i] = (params.squint + 0.5 * sm).clamp(0.0, 1.0);
+        }
+        expr[EXPR_JAW_OPEN] = params.jaw_open.clamp(0.0, 1.0);
+        for i in EXPR_UPPER_LIP_RAISE {
+            expr[i] = params.lips_part.clamp(0.0, 1.0);
+        }
+        for i in EXPR_LOWER_LIP_DOWN {
+            expr[i] = 0.6 * params.lips_part.clamp(0.0, 1.0);
         }
         expr[EXPR_BLINK_LEFT] = params.lid_rest.clamp(0.0, 1.0);
         expr[EXPR_BLINK_RIGHT] = params.lid_rest.clamp(0.0, 1.0);
@@ -1149,7 +1214,9 @@ pub fn face_preset(index: usize) -> FaceParams {
             sculpt(
                 &mut p,
                 &[
-                    ("nose_classic", 1.0), ("nose_bridge_width", -0.6), ("nose_tip_width", -0.5),
+                    ("nose_classic", 1.0),
+                    ("nose_bridge_width", -0.6),
+                    ("nose_tip_width", -0.5),
                     ("nose_length", 0.1),
                     ("nose_bridge", 0.2),
                     ("chin_projection", 0.3),
@@ -1167,7 +1234,9 @@ pub fn face_preset(index: usize) -> FaceParams {
             sculpt(
                 &mut p,
                 &[
-                    ("nose_classic", 1.0), ("nose_bridge_width", -0.4), ("nose_tip_width", -0.4),
+                    ("nose_classic", 1.0),
+                    ("nose_bridge_width", -0.4),
+                    ("nose_tip_width", -0.4),
                     ("nose_length", 0.2),
                     ("nose_bridge", 0.3),
                     ("jaw_width", 0.6),
@@ -1342,7 +1411,8 @@ pub fn face_preset(index: usize) -> FaceParams {
                 &mut p,
                 &[
                     ("nose_bridge", 0.9),
-                    ("nose_classic", 1.0), ("nose_bridge_width", -0.5),
+                    ("nose_classic", 1.0),
+                    ("nose_bridge_width", -0.5),
                     ("nose_length", 0.3),
                     ("chin_projection", 0.35),
                     ("lip_fullness", 0.5),
@@ -1354,7 +1424,13 @@ pub fn face_preset(index: usize) -> FaceParams {
             // Original idealised faces: symmetric, lean, fine straight noses,
             // high cheekbones, clean jaws. Built from our sliders, not from
             // any real person.
-            let fine_nose: &[(&str, f32)] = &[("nose_bridge_width", -0.9), ("nose_tip_width", -0.8), ("nose_width", -0.5), ("nostril_flare", -0.3), ("nose_bridge", 0.5)];
+            let fine_nose: &[(&str, f32)] = &[
+                ("nose_bridge_width", -0.9),
+                ("nose_tip_width", -0.8),
+                ("nose_width", -0.5),
+                ("nostril_flare", -0.3),
+                ("nose_bridge", 0.5),
+            ];
             match i {
                 16 => {
                     woman(&mut p);
@@ -1366,7 +1442,22 @@ pub fn face_preset(index: usize) -> FaceParams {
                     p.age_years = 24.0;
                     p.hair_colour = Vec3::new(0.36, 0.27, 0.13);
                     sculpt(&mut p, fine_nose);
-                    sculpt(&mut p, &[("nose_tip_up", 0.35), ("cheekbone_height", 0.9), ("cheekbone_width", 0.3), ("cheek_fullness", -0.25), ("face_width", -0.5), ("jaw_width", -0.4), ("chin_width", -0.3), ("eye_size", 0.4), ("eye_tilt", 0.35), ("lip_fullness", 0.6), ("upper_lip_ratio", 0.2)]);
+                    sculpt(
+                        &mut p,
+                        &[
+                            ("nose_tip_up", 0.35),
+                            ("cheekbone_height", 0.9),
+                            ("cheekbone_width", 0.3),
+                            ("cheek_fullness", -0.25),
+                            ("face_width", -0.5),
+                            ("jaw_width", -0.4),
+                            ("chin_width", -0.3),
+                            ("eye_size", 0.4),
+                            ("eye_tilt", 0.35),
+                            ("lip_fullness", 0.6),
+                            ("upper_lip_ratio", 0.2),
+                        ],
+                    );
                 }
                 17 => {
                     woman(&mut p);
@@ -1378,7 +1469,22 @@ pub fn face_preset(index: usize) -> FaceParams {
                     p.age_years = 27.0;
                     p.hair_colour = Vec3::new(0.035, 0.02, 0.012);
                     sculpt(&mut p, fine_nose);
-                    sculpt(&mut p, &[("nose_tip_up", 0.15), ("cheekbone_height", 1.0), ("cheekbone_width", 0.3), ("cheek_fullness", -0.25), ("face_width", -0.4), ("jaw_angle", 0.3), ("jaw_width", -0.2), ("chin_projection", 0.3), ("eye_tilt", 0.4), ("brow_height", 0.2), ("lip_fullness", 0.8)]);
+                    sculpt(
+                        &mut p,
+                        &[
+                            ("nose_tip_up", 0.15),
+                            ("cheekbone_height", 1.0),
+                            ("cheekbone_width", 0.3),
+                            ("cheek_fullness", -0.25),
+                            ("face_width", -0.4),
+                            ("jaw_angle", 0.3),
+                            ("jaw_width", -0.2),
+                            ("chin_projection", 0.3),
+                            ("eye_tilt", 0.4),
+                            ("brow_height", 0.2),
+                            ("lip_fullness", 0.8),
+                        ],
+                    );
                 }
                 18 => {
                     woman(&mut p);
@@ -1388,7 +1494,24 @@ pub fn face_preset(index: usize) -> FaceParams {
                     p.iris = IrisColour::Blue;
                     p.age_years = 29.0;
                     p.hair_colour = Vec3::new(0.2, 0.13, 0.06);
-                    sculpt(&mut p, &[("nose_bridge_width", -0.6), ("nose_tip_width", -0.5), ("nose_bridge", 0.7), ("nose_length", 0.35), ("cheekbone_height", 0.7), ("cheekbone_width", 0.3), ("cheek_fullness", -0.25), ("chin_projection", 0.4), ("chin_length", 0.3), ("eye_depth", 0.4), ("brow_ridge", 0.2), ("forehead_height", 0.3), ("face_width", -0.2)]);
+                    sculpt(
+                        &mut p,
+                        &[
+                            ("nose_bridge_width", -0.6),
+                            ("nose_tip_width", -0.5),
+                            ("nose_bridge", 0.7),
+                            ("nose_length", 0.35),
+                            ("cheekbone_height", 0.7),
+                            ("cheekbone_width", 0.3),
+                            ("cheek_fullness", -0.25),
+                            ("chin_projection", 0.4),
+                            ("chin_length", 0.3),
+                            ("eye_depth", 0.4),
+                            ("brow_ridge", 0.2),
+                            ("forehead_height", 0.3),
+                            ("face_width", -0.2),
+                        ],
+                    );
                 }
                 19 => {
                     man(&mut p);
@@ -1399,7 +1522,24 @@ pub fn face_preset(index: usize) -> FaceParams {
                     p.iris = IrisColour::Blue;
                     p.age_years = 35.0;
                     p.hair_colour = Vec3::new(0.18, 0.12, 0.06);
-                    sculpt(&mut p, &[("nose_bridge_width", -0.4), ("nose_tip_width", -0.4), ("nose_bridge", 0.8), ("nose_length", 0.4), ("jaw_angle", 0.9), ("jaw_width", 0.4), ("chin_projection", 0.6), ("chin_length", 0.4), ("brow_ridge", 0.8), ("eye_depth", 0.7), ("cheekbone_height", 0.6), ("cheek_fullness", -0.25), ("face_width", -0.3)]);
+                    sculpt(
+                        &mut p,
+                        &[
+                            ("nose_bridge_width", -0.4),
+                            ("nose_tip_width", -0.4),
+                            ("nose_bridge", 0.8),
+                            ("nose_length", 0.4),
+                            ("jaw_angle", 0.9),
+                            ("jaw_width", 0.4),
+                            ("chin_projection", 0.6),
+                            ("chin_length", 0.4),
+                            ("brow_ridge", 0.8),
+                            ("eye_depth", 0.7),
+                            ("cheekbone_height", 0.6),
+                            ("cheek_fullness", -0.25),
+                            ("face_width", -0.3),
+                        ],
+                    );
                 }
                 20 => {
                     man(&mut p);
@@ -1411,7 +1551,22 @@ pub fn face_preset(index: usize) -> FaceParams {
                     p.age_years = 26.0;
                     p.hair_colour = Vec3::new(0.05, 0.03, 0.017);
                     sculpt(&mut p, fine_nose);
-                    sculpt(&mut p, &[("cheekbone_height", 1.0), ("cheekbone_width", 0.3), ("cheek_fullness", -0.25), ("face_width", -0.5), ("jaw_angle", 1.0), ("jaw_width", 0.3), ("chin_projection", 0.5), ("chin_width", 0.3), ("brow_ridge", 0.5), ("eye_depth", 0.5), ("lip_fullness", 0.4)]);
+                    sculpt(
+                        &mut p,
+                        &[
+                            ("cheekbone_height", 1.0),
+                            ("cheekbone_width", 0.3),
+                            ("cheek_fullness", -0.25),
+                            ("face_width", -0.5),
+                            ("jaw_angle", 1.0),
+                            ("jaw_width", 0.3),
+                            ("chin_projection", 0.5),
+                            ("chin_width", 0.3),
+                            ("brow_ridge", 0.5),
+                            ("eye_depth", 0.5),
+                            ("lip_fullness", 0.4),
+                        ],
+                    );
                 }
                 _ => {
                     man(&mut p);
@@ -1423,7 +1578,21 @@ pub fn face_preset(index: usize) -> FaceParams {
                     p.age_years = 30.0;
                     p.hair_colour = dark_hair;
                     sculpt(&mut p, fine_nose);
-                    sculpt(&mut p, &[("cheekbone_height", 0.9), ("cheekbone_width", 0.3), ("cheek_fullness", -0.25), ("face_width", -0.4), ("jaw_angle", 0.9), ("chin_projection", 0.4), ("brow_ridge", 0.6), ("eye_depth", 0.6), ("eye_tilt", 0.2), ("lip_fullness", 0.5)]);
+                    sculpt(
+                        &mut p,
+                        &[
+                            ("cheekbone_height", 0.9),
+                            ("cheekbone_width", 0.3),
+                            ("cheek_fullness", -0.25),
+                            ("face_width", -0.4),
+                            ("jaw_angle", 0.9),
+                            ("chin_projection", 0.4),
+                            ("brow_ridge", 0.6),
+                            ("eye_depth", 0.6),
+                            ("eye_tilt", 0.2),
+                            ("lip_fullness", 0.5),
+                        ],
+                    );
                 }
             }
         }

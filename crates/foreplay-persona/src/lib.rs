@@ -23,6 +23,7 @@ pub mod face_space;
 pub mod ecs_components;
 pub mod garment_cloth;
 pub mod hair_groom;
+pub mod mouth;
 pub mod neptune_cloth_bridge;
 pub mod rea_ingest;
 pub mod rig_eval;
