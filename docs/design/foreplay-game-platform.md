@@ -68,6 +68,24 @@ dependency gives the split a concrete job. Check Cargo dependency edges when
 crates form the boundary. Keep the scope of a provider test as small as the
 behavior it proves.
 
+### Compose the sandbox from named gameplay systems
+
+| System | Existing code or catalog ID | Responsibility in the shared game |
+| --- | --- | --- |
+| Oxide | `oxide-mst` | Survival vitals and, on the native Oxide route, authoritative equipment, inventory, crafting, building and persistence. The sandbox currently uses the vitals adapter. |
+| Foreplay RPG | `rpg-core`, `rpg-town` | Dialogue, quests, progression and NPC activities. Bind item rewards and equipment access to the selected inventory authority. |
+| Voyager Combat | Proposed name for the reusable shooting package. `voyager-weapons` is its existing weapons and ballistics entry, and Voyager FPS is the standalone shooter. | Weapon firing, aim, ballistics, recoil and reload through the shared avatar and equipment interfaces. The game's health owner applies hit events. |
+| Skate V2 | `skate` | Board contacts, tricks, grinds, balance and bail. Submit movement mode changes to the shared avatar. |
+
+Develop each with a small proving ground and keep the combined gameplay
+rules in the game. A skate-shooter preset can decide when a rider can aim,
+why a quest grants a weapon, and how the camera transitions. Its acceptance
+route should pick up a board, grind, dismount, switch between first and
+third person, fire and reload, then save and reopen. Verify continuity of
+avatar ID, equipment, ammo, hit and damage events, and quest state. Use one
+authority per field so composing Oxide, Foreplay RPG, and Voyager never
+duplicates inventory or health.
+
 ## What can swap at which boundary
 
 | Change | Expected workflow | Acceptance |
