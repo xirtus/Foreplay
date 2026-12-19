@@ -13,7 +13,8 @@
 //! Esc or J leaves the ride (Esc otherwise quits).
 //!
 //! The whole island (`IslandScene`) is drawn by default; `--sea` draws the open
-//! sea alone.
+//! sea alone. `--quality ultra` turns on the native-only Ultra tier
+//! (`foreplay_ultrawater::ultra`; desktop is the faithful default).
 use foreplay_ultrawater::app::frame::{capture_view, Frame, OpaqueScene, Quality, SceneContext};
 use foreplay_ultrawater::app::island::IslandScene;
 use foreplay_ultrawater::scene::navigation::NavKey;
@@ -32,8 +33,44 @@ struct Args {
     width: u32,
     height: u32,
     frames: u32,
-    msaa: u32,
+    msaa: Option<u32>,
     sea: bool,
+    /// uw4-beyond: `--quality desktop|ultra|mobile|speed`.
+    quality: String,
+    /// uw4-beyond: `--ultra "ss=2,angular=768,refl=1,shadow=8192,float=2048,spray=150000"`
+    /// overrides single Ultra knobs (implies `--quality ultra`), for A/B costs.
+    ultra: Vec<(String, String)>,
+}
+
+impl Args {
+    fn quality(&self) -> Quality {
+        let q = match self.quality.as_str() {
+            "desktop" => Quality::desktop(),
+            "ultra" => Quality::ultra(),
+            "mobile" => Quality::mobile(),
+            "speed" => Quality::speed(),
+            other => panic!("unknown --quality {other} (desktop, ultra, mobile, speed)"),
+        };
+        let mut q = Quality { msaa: self.msaa.unwrap_or(q.msaa), ..q };
+        if !self.ultra.is_empty() {
+            let mut u = q.ultra.unwrap_or_else(foreplay_ultrawater::ultra::Ultra::standard);
+            for (k, v) in &self.ultra {
+                match k.as_str() {
+                    "ss" => u.supersample = v.parse().expect("ss"),
+                    "angular" => u.ocean_angular = v.parse().expect("angular"),
+                    "refl" => u.reflection_scale = v.parse().expect("refl"),
+                    "shadow" => u.sun_shadow = v.parse().expect("shadow"),
+                    "float" => u.float_shadow = v.parse().expect("float"),
+                    "spray" => u.spray_emitters = v.parse().expect("spray"),
+                    "whitecaps" => u.whitecaps = v == "1" || v == "true",
+                    _ => panic!("unknown --ultra key {k}"),
+                }
+            }
+            q.reflection_scale = u.reflection_scale;
+            q.ultra = Some(u);
+        }
+        q
+    }
 }
 
 /// The scene builder: the island, or nothing (`--sea`).
@@ -42,7 +79,7 @@ fn scenes(sea: bool) -> impl FnOnce(&mut SceneContext<'_>) -> Vec<Box<dyn Opaque
 }
 
 fn parse() -> Args {
-    let mut a = Args { capture: None, views: vec!["Open ocean".into()], width: 1280, height: 720, frames: 120, msaa: 4, sea: false };
+    let mut a = Args { capture: None, views: vec!["Open ocean".into()], width: 1280, height: 720, frames: 120, msaa: None, sea: false, quality: "desktop".into(), ultra: Vec::new() };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         let mut v = || it.next().unwrap_or_else(|| panic!("{k} needs a value"));
@@ -52,10 +89,15 @@ fn parse() -> Args {
             "--width" => a.width = v().parse().expect("--width"),
             "--height" => a.height = v().parse().expect("--height"),
             "--frames" => a.frames = v().parse().expect("--frames"),
-            "--msaa" => a.msaa = v().parse().expect("--msaa"),
+            "--msaa" => a.msaa = Some(v().parse().expect("--msaa")),
+            "--quality" => a.quality = v(),
+            "--ultra" => {
+                a.ultra = v().split(',').filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).collect();
+                a.quality = "ultra".into();
+            }
             "--sea" => a.sea = true,
             "--help" | "-h" => {
-                println!("ultra_water [--capture DIR --views \"A,B\" --width W --height H --frames N] [--view NAME] [--msaa 1|4] [--sea]");
+                println!("ultra_water [--capture DIR --views \"A,B\" --width W --height H --frames N] [--view NAME] [--msaa 1|4] [--quality desktop|ultra|mobile|speed] [--sea]");
                 std::process::exit(0);
             }
             _ => panic!("unknown argument {k}"),
@@ -94,7 +136,7 @@ fn capture(args: &Args, dir: &str) {
     let (device, queue, info) = foreplay_ultrawater::gpu::headless::device().expect("GPU");
     eprintln!("adapter {}", info.name);
     device.on_uncaptured_error(Arc::new(|e| panic!("wgpu: {e}")));
-    let quality = Quality { msaa: args.msaa, ..Quality::desktop() };
+    let quality = args.quality();
     let t0 = std::time::Instant::now();
     let mut frame = Frame::new(&device, &queue, quality, wgpu::TextureFormat::Rgba8Unorm, args.width, args.height, scenes(args.sea));
     eprintln!("setup {:.1} s", t0.elapsed().as_secs_f64());
@@ -205,7 +247,7 @@ impl ApplicationHandler for App {
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
         surface.configure(&device, &config);
-        let quality = Quality { msaa: self.args.msaa, ..Quality::desktop() };
+        let quality = self.args.quality();
         let frame = Frame::new(&device, &queue, quality, format, config.width, config.height, scenes(self.args.sea));
         let cam = FreeCam::from_pose(&frame.pose);
         self.state = Some(State { window, surface, config, frame, cam, keys: HashSet::new(), dragging: false, last_cursor: None, free: false, last: std::time::Instant::now(), view_index: 0 });

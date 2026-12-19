@@ -37,4 +37,5 @@ pub mod app;
 pub mod engine;
 pub mod gpu;
 pub mod scene;
+pub mod ultra;
 pub mod water;

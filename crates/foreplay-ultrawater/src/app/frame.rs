@@ -72,20 +72,27 @@ pub struct Quality {
     pub auto_resolution: bool,
     /// `mobile`: 2048 sun shadow, no staged tour sky, no bloom.
     pub mobile: bool,
+    /// uw4-beyond: the native-only Ultra tier (`None` on every upstream tier).
+    pub ultra: Option<crate::ultra::Ultra>,
 }
 
 impl Quality {
     /// Desktop: `{ resolution: 1.0, msaa: 4, reflections: true, reflectionScale: 0.5 }`.
     pub fn desktop() -> Self {
-        Self { resolution: 1.0, msaa: 4, reflections: true, reflection_scale: 0.5, auto_resolution: false, mobile: false }
+        Self { resolution: 1.0, msaa: 4, reflections: true, reflection_scale: 0.5, auto_resolution: false, mobile: false, ultra: None }
     }
     /// Mobile: `{ resolution: 0.6, msaa: 1, reflections: true, reflectionScale: 0.35, autoResolution: true }`.
     pub fn mobile() -> Self {
-        Self { resolution: 0.6, msaa: 1, reflections: true, reflection_scale: 0.35, auto_resolution: true, mobile: true }
+        Self { resolution: 0.6, msaa: 1, reflections: true, reflection_scale: 0.35, auto_resolution: true, mobile: true, ultra: None }
     }
     /// `?speed`: `{ resolution: 1, msaa: 1, reflections: true, reflectionScale: .33 }`.
     pub fn speed() -> Self {
-        Self { resolution: 1.0, msaa: 1, reflections: true, reflection_scale: 0.33, auto_resolution: false, mobile: false }
+        Self { resolution: 1.0, msaa: 1, reflections: true, reflection_scale: 0.33, auto_resolution: false, mobile: false, ultra: None }
+    }
+    /// uw4-beyond: desktop plus [`crate::ultra::Ultra::standard`] (not upstream).
+    pub fn ultra() -> Self {
+        let u = crate::ultra::Ultra::standard();
+        Self { reflection_scale: u.reflection_scale, ultra: Some(u), ..Self::desktop() }
     }
 }
 
@@ -331,6 +338,10 @@ pub struct Frame {
     depth_resolve_bgl: wgpu::BindGroupLayout,
     depth_resolve_pipe: wgpu::RenderPipeline,
     pub targets: Option<RenderTargets>,
+    /// uw4-beyond: Ultra supersampling (the frame renders at k x the output).
+    pub supersample: Option<crate::ultra::supersample::Supersample>,
+    /// uw4-beyond: Ultra whitecap calibration (sets `surface_params.foam[0]`).
+    pub whitecaps: Option<crate::ultra::whitecaps::Whitecaps>,
     // --- main.js frame state ---
     pub elapsed: f64,
     pub frame_dt: f64,
@@ -393,7 +404,10 @@ impl Frame {
         let tex = bake_water_textures(device, queue, &mut mipgen, 512);
         let ocean = OceanSim::new(device, queue, &mut mipgen, OceanParams::default());
         let caustics = WaveCaustics::new(device, queue, &ocean, &mut mipgen, &samplers.lin_rep);
-        let shadows = ShadowMaps::new(device, queue, if quality.mobile { 2048 } else { 4096 }, 1024);
+        let shadows = match quality.ultra {
+            Some(u) => ShadowMaps::new(device, queue, u.sun_shadow, u.float_shadow), // uw4-beyond
+            None => ShadowMaps::new(device, queue, if quality.mobile { 2048 } else { 4096 }, 1024),
+        };
 
         let scenes = {
             let mut ctx = SceneContext {
@@ -427,7 +441,7 @@ impl Frame {
         let footprints: Vec<Footprint> = scenes.iter().flat_map(|s| s.shore_rocks()).collect();
         let coast_memory = CoastalMemory::new(device, queue, &shared_buf, &shore, &samplers.lin_clamp, &island_height::island_height, &footprints);
         let rock_field = shore.rock_field.as_ref().expect("rock field");
-        let surface = OceanSurface::new(
+        let surface = OceanSurface::with_angular(
             device,
             queue,
             &shared_buf,
@@ -444,6 +458,7 @@ impl Frame {
                 float_shadow_depth: &shadows.float_depth_view,
             },
             &samplers,
+            quality.ultra.map_or(crate::water::ocean_surface::ANGULAR, |u| u.ocean_angular), // uw4-beyond
         );
         // surface.params.rock = [heroRock.x, heroRock.z, 8.5, 0];
         let surface_params = SurfaceParams { rock: [hero_rock.0 as f32, hero_rock.1 as f32, 8.5, 0.0], ..Default::default() };
@@ -494,7 +509,7 @@ impl Frame {
                 lin_clamp: &samplers.lin_clamp,
             },
             &spray_rocks,
-            150_000,
+            quality.ultra.map_or(150_000, |u| u.spray_emitters), // uw4-beyond
         );
         let snow = MarineSnow::new(device, &shared_buf, 6000);
         let mut post = PostFx::new(device, queue, &shared_buf, &sky.cube, &samplers, swap_format);
@@ -567,6 +582,8 @@ impl Frame {
             depth_resolve_bgl,
             depth_resolve_pipe,
             targets: None,
+            supersample: quality.ultra.filter(|u| u.supersample > 1).map(|u| crate::ultra::supersample::Supersample::new(device, queue, swap_format, width.max(1), height.max(1), u.supersample)), // uw4-beyond
+            whitecaps: quality.ultra.filter(|u| u.whitecaps).map(|_| crate::ultra::whitecaps::Whitecaps::new(device)), // uw4-beyond
             elapsed: 0.0,
             frame_dt: 1.0 / 60.0,
             sun_dirty: true,
@@ -595,6 +612,12 @@ impl Frame {
         };
         f.sync_target_sizes(width, height);
         f
+    }
+
+    /// uw4-beyond: the output size (`width`/`height` are the render size,
+    /// k x larger under Ultra supersampling).
+    pub fn output_size(&self) -> (u32, u32) {
+        self.supersample.as_ref().map_or((self.width, self.height), |s| (s.width, s.height))
     }
 
     pub fn device(&self) -> &wgpu::Device {
@@ -724,6 +747,14 @@ impl Frame {
     /// `syncTargetSizes(w, h)` + Gelatin's render-target allocation.
     pub fn sync_target_sizes(&mut self, w: u32, h: u32) {
         let (w, h) = (w.max(1), h.max(1));
+        // uw4-beyond: `w`/`h` are the output size; supersampling renders k x larger.
+        let (w, h) = match &mut self.supersample {
+            Some(ss) => {
+                ss.set_size(&self.device, w, h);
+                (w * ss.k, h * ss.k)
+            }
+            None => (w, h),
+        };
         if w == self.width && h == self.height && self.targets.as_ref().is_some_and(|t| t.msaa == self.quality.msaa) {
             return;
         }
@@ -916,6 +947,12 @@ impl Frame {
         self.frame_dt = dt;
         self.elapsed += dt;
         self.step_world(dt);
+        // uw4-beyond: wind-calibrated whitecap bias from the last readback.
+        if let Some(w) = &mut self.whitecaps
+            && let Some(b) = w.poll(self.ocean.params.wind_speed, self.surface_params.foam[1])
+        {
+            self.surface_params.foam[0] = b;
+        }
         let aspect = self.width as f64 / self.height.max(1) as f64;
         self.camera = CameraState::look_at(self.pose.eye, self.pose.target, CameraState::FOV_Y, aspect, CameraState::NEAR, CameraState::FAR);
         let cam = self.camera.clone();
@@ -941,9 +978,23 @@ impl Frame {
 
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("uw-frame") });
         self.encode_pre_shadow(&mut enc, &cam);
+        if let Some(w) = &mut self.whitecaps {
+            w.encode_copy(&mut enc, &self.ocean); // uw4-beyond
+        }
         self.encode_pre_opaque(&mut enc, &cam);
-        self.encode_scene_passes(&mut enc, &cam, swap_view);
+        // uw4-beyond: composite into the supersampled target, then average down.
+        match self.supersample.take() {
+            Some(ss) => {
+                self.encode_scene_passes(&mut enc, &cam, ss.target_view());
+                ss.resolve(&mut enc, swap_view);
+                self.supersample = Some(ss);
+            }
+            None => self.encode_scene_passes(&mut enc, &cam, swap_view),
+        }
         self.queue.submit([enc.finish()]);
+        if let Some(w) = &mut self.whitecaps {
+            w.after_submit(); // uw4-beyond
+        }
         self.query.notify_submitted();
     }
 
@@ -1222,7 +1273,7 @@ pub fn read_rgba8(device: &wgpu::Device, queue: &wgpu::Queue, tex: &wgpu::Textur
 /// first one with dt = 0 like the boot `renderFrame(0)`), return RGBA8 pixels
 /// of the last composite.
 pub fn capture_view(frame: &mut Frame, view: &str, frames: u32) -> Option<Vec<u8>> {
-    let (w, h) = (frame.width, frame.height);
+    let (w, h) = frame.output_size();
     let tex = frame.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("uw-capture-target"),
         size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
