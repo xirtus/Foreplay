@@ -99,3 +99,18 @@ const gullLight = await load('scripts/island/gull-light.mjs');
 const gullFlight = await load('scripts/island/gull-flight.mjs');
 write('gull.wgsl', 'scripts/island/gulls.mjs gullShader()', gulls.gullShader(water.LIT_WATER_WGSL, gullWing.gullWingWGSL, gullLight.gullLightWGSL, gullFlight.gullCount));
 // ---- uw2-props end
+// ---- uw2-jetski begin
+// Fully composed modules (each embeds the waterWgsl.js pieces it imports;
+// spray.wgsl also embeds coastalSampleWGSL(11)). jet_ski_finish.wgsl is a
+// fragment the terrain shader includes (needs TerOut, sandTex, linRepSmp, TWO_PI).
+const query = await load('src/water/WaterQuery.js');
+write('water_query.wgsl', 'src/water/WaterQuery.js WATER_QUERY_WGSL', query.WATER_QUERY_WGSL);
+const spray = await load('src/water/Spray.js');
+write('spray.wgsl', 'src/water/Spray.js SPRAY_WGSL', spray.SPRAY_WGSL);
+const snow = await load('src/water/MarineSnow.js');
+write('marine_snow.wgsl', 'src/water/MarineSnow.js MARINE_SNOW_WGSL', snow.MARINE_SNOW_WGSL);
+const caustics = await load('src/water/Caustics.js');
+write('caustics.wgsl', 'src/water/Caustics.js CAUSTICS_WGSL', caustics.CAUSTICS_WGSL);
+const finish = await load('src/scene/jetSkiFinish.js');
+write('jet_ski_finish.wgsl', 'src/scene/jetSkiFinish.js JET_SKI_FINISH_WGSL', finish.JET_SKI_FINISH_WGSL);
+// ---- uw2-jetski end

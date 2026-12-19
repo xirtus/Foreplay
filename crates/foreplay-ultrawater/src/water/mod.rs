@@ -9,3 +9,7 @@ pub mod underwater_pass;
 pub mod ocean_surface;
 pub mod water_shared;
 pub mod water_wgsl;
+pub mod water_query;
+pub mod caustics;
+pub mod marine_snow;
+pub mod spray;

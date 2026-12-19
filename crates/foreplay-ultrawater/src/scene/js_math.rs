@@ -144,3 +144,35 @@ impl Lcg {
 pub fn acos(x: f64) -> f64 {
     libm::acos(x)
 }
+
+/// `Math.imul`-based 32-bit LCG step `(Math.imul(a, s) + c) >>> 0`.
+pub fn lcg(seed: u32, a: u32, c: u32) -> u32 {
+    seed.wrapping_mul(a).wrapping_add(c)
+}
+
+/// sRGB 8-bit channel to linear, as `srgbToLin` / `meshBuilder().color` compute it.
+pub fn srgb_to_lin(c: f64) -> f64 {
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
+
+/// `clamp(x, a, b)` written `Math.max(a, Math.min(b, x))`.
+pub fn clamp(x: f64, a: f64, b: f64) -> f64 {
+    a.max(b.min(x))
+}
+
+/// Smoothstep `ramp(t, a, b)` (routes.js).
+pub fn ramp(t: f64, a: f64, b: f64) -> f64 {
+    let u = clamp((t - a) / (b - a), 0.0, 1.0);
+    u * u * (3.0 - 2.0 * u)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn hypot_matches_v8_cases() {
+        assert_eq!(hypot2(3.0, 4.0), 5.0);
+        assert_eq!(hypot(&[0.0, -0.0]), 0.0);
+        assert_eq!(hypot(&[-2.0]), 2.0);
+    }
+}

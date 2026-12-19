@@ -18,3 +18,9 @@ pub mod reef_visibility;
 pub mod shoal;
 pub mod gulls;
 // ---- uw2-props end
+pub mod floater_meshes;
+pub mod jet_ski_mesh;
+pub mod floaters;
+pub mod routes;
+pub mod navigation;
+pub mod jet_ski_finish;
