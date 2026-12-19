@@ -78,6 +78,13 @@ fn refine_joints(verts: &mut Vec<[f64; 3]>, tris: &[[usize; 3]]) -> Vec<[usize; 
 /// subdivided icosahedron displaced by fbm, with eroded bed joints when
 /// weathered and baked cavity/ridge tint in the vertex colours.
 pub fn build_rock_geometry(detail: usize, weathered: bool, refine: bool) -> Mesh {
+    build_rock_geometry_for(detail, weathered, refine, crate::build::Build::Src)
+}
+
+/// uw5-rocks: `buildRockGeometry` of either upstream build. The live build
+/// (native/realism/rocks.mjs) replaces the vertex loop with `weatherBasalt`
+/// and `computeVertexNormals` with `basaltNormals`.
+pub fn build_rock_geometry_for(detail: usize, weathered: bool, refine: bool, build: crate::build::Build) -> Mesh {
     let t = (1.0 + 5f64.sqrt()) / 2.0;
     let base_verts: [[f64; 3]; 12] = [
         [-1.0, t, 0.0], [1.0, t, 0.0], [-1.0, -t, 0.0], [1.0, -t, 0.0],
@@ -141,6 +148,9 @@ pub fn build_rock_geometry(detail: usize, weathered: bool, refine: bool) -> Mesh
     let mut positions = vec![0.0f32; count * 3];
     let mut colors = vec![0.0f32; count * 3];
     let pi = std::f64::consts::PI;
+    if build.is_live() {
+        weather_basalt(&verts, &mut positions, &mut colors, weathered, refine); // uw5-rocks
+    } else {
     for i in 0..count {
         let [mut vx, mut vy, mut vz] = verts[i];
         let n = fbm(vx * 1.4 + 3.0, vz * 1.4 + vy * 0.7, 5, 21);
@@ -191,8 +201,9 @@ pub fn build_rock_geometry(detail: usize, weathered: bool, refine: bool) -> Mesh
         colors[i * 3 + 1] = c as f32;
         colors[i * 3 + 2] = c as f32;
     }
+    }
     let indices: Vec<u32> = tris.iter().flat_map(|t| t.iter().map(|&v| v as u32)).collect();
-    let normals = compute_vertex_normals(&positions, &indices, false);
+    let normals = if build.is_live() { basalt_normals(&positions, &indices) } else { compute_vertex_normals(&positions, &indices, false) };
     let attrs = compute_surface_derivatives(&positions, Some(&normals), &indices);
     for i in 0..count {
         let edge = attrs[4 * i] as f64;
@@ -210,6 +221,113 @@ pub fn build_rock_geometry(detail: usize, weathered: bool, refine: bool) -> Mesh
 /// and the main Beach walk boulder.
 pub fn build_foreground_rock() -> Mesh {
     build_rock_geometry(44, true, true)
+}
+
+/// uw5-rocks: `buildForegroundRock()` of either build.
+pub fn build_foreground_rock_for(build: crate::build::Build) -> Mesh {
+    build_rock_geometry_for(44, true, true, build)
+}
+
+// ---- uw5-rocks: native/realism/rocks.mjs (live build) ----
+
+/// rocks.mjs `roundedMin(a, b, width)`: smooth minimum.
+#[inline]
+pub fn rounded_min(a: f64, b: f64, width: f64) -> f64 {
+    let t = js::max(0.0, width - (a - b).abs());
+    js::min(a, b) - 0.25 * t * t / width
+}
+
+/// rocks.mjs `weatherBasalt(verts, positions, colors, weathered, refine)`
+/// as the web stage `shingle` extends it: an uneven core cut by cleaved
+/// sides and a dipping cap, eased joints, broken exposed tops and a
+/// continuous sole. Writes `positions` / `colors` (f32 like the JS arrays).
+pub fn weather_basalt(verts: &[[f64; 3]], positions: &mut [f32], colors: &mut [f32], weathered: bool, refine: bool) {
+    let groove = |distance: f64, width: f64| {
+        let x = distance / width;
+        let w = js::max(0.0, 1.0 - x * x);
+        w * w
+    };
+    for (i, &[x, y, z]) in verts.iter().enumerate() {
+        let n = fbm(x * 1.4 + 3.0, z * 1.4 + y * 0.7, 2, 21);
+        let grain = fbm(x * 2.45 - 0.72 * z, y * 2.1 + 0.6 * z, 2, 5);
+        let facet = (grain * grain + 0.026).sqrt();
+        let crack = fbm(x * 5.7 + z * 1.9, y * 5.7 - z * 1.3, 2, 9).abs();
+        let bed = y + 0.24 * x - 0.17 * z + 0.09 * n + 0.023 * grain;
+        let joint = 0.89 * x + 0.51 * z + 0.11 * y + 0.06 * n - 0.017 * grain;
+        let rake = 0.125 * crate::scene::js_math::sin(5.8 * bed + 0.9);
+        let flank = (x + rake * z - 0.18 * y + 0.025).abs();
+        let end = (z - 0.17 * x + 0.09 * y - 0.016).abs();
+        let crown = 0.96 * y - 0.13 * x + 0.084 * z;
+        let sides = -rounded_min(-flank, -end, 0.27);
+        let plane = -rounded_min(-sides, -crown, 0.29);
+        let width = (if refine { 0.768 } else { 0.948 }) + 0.064 * (x - z) * y + 0.036 * crate::scene::js_math::cos(5.0 * joint + 2.0 * bed);
+        let core = 0.984 + 0.3 * n - 0.068 * facet + 0.025 * grain;
+        let cut = rounded_min(core, width / js::max(0.35, plane), 0.19);
+        let mut d = core + 0.65 * (cut - core);
+        let mut pocket = 0.0;
+        if weathered {
+            let seam = groove(js::min_of(&[(bed - 0.56).abs(), (bed - 0.23).abs(), (bed + 0.22).abs()]), 0.085);
+            let cleft = groove(js::min((joint + 0.29).abs(), (joint - 0.41).abs()), 0.074);
+            let wear = fbm(5.0 * x - 2.0 * z, 6.0 * y + 2.0 * z, 2, 123);
+            let bench = if refine { groove(bed + 0.095 + 0.032 * grain, 0.163) } else { 0.0 };
+            d -= (0.036 + 0.012 * wear) * seam + (0.043 - 0.01 * wear) * cleft + 0.009 * seam * cleft + (0.047 + 0.014 * wear) * bench;
+            pocket = js::max(seam * (0.58 + 0.42 * facet), cleft * (0.64 + 0.36 * crack)) + 0.24 * seam * cleft + 0.25 * bench;
+        }
+        // Web stage `shingle` (scripts/island/shingle.mjs): exposed tops break
+        // along rake, cross and shoulder beds; faults and undercuts.
+        let exposed = js::max(0.0, js::min(1.0, (y + 0.27) * 2.17));
+        let cut_weight = exposed * exposed * (3.0 - 2.0 * exposed);
+        let rake_bed = 0.84 * y - 0.36 * x + 0.35 * z;
+        let cross_bed = 0.71 * x + 0.43 * y + 0.48 * z;
+        let shoulder = 0.42 * x + 0.78 * y - 0.41 * z;
+        let ribbed = if refine { 0.74 } else { 0.85 };
+        let floor_cap = rounded_min((0.726 + 0.05 * grain) / js::max(0.31, rake_bed), (ribbed + 0.077 * grain) / js::max(0.31, cross_bed), 0.093);
+        let dropped = rounded_min(floor_cap, (0.81 + 0.056 * n) / js::max(0.31, shoulder), 0.18);
+        let release = groove(bed - 0.32 - 0.29 * joint + 0.077 * n, if refine { 0.069 } else { 0.14 }) * js::max(0.0, js::min(1.0, (0.32 - joint) * 1.46));
+        let undercut = groove(bed + 0.11 - 0.024 * grain, 0.154) * js::max(0.0, 0.51 - 0.37 * joint + 0.31 * n);
+        let slip = 0.122 * libm::tanh(5.47 * (joint - 0.15)) * js::max(0.0, bed);
+        d += cut_weight * (0.89 * (rounded_min(d, dropped, 0.115) - d) + 0.051 * grain + 0.64 * slip - 0.08 * release - 0.095 * undercut);
+        pocket += cut_weight * (0.56 * release + 0.47 * undercut);
+        let h = y * d;
+        positions[3 * i] = (x * d) as f32;
+        positions[3 * i + 1] = (h - 0.6 * rounded_min(0.0, h + 0.2, 0.12)) as f32;
+        positions[3 * i + 2] = (z * d) as f32;
+        let c = (js::min(js::max(0.78 + 0.9 * (d - 1.0), 0.42), 1.0) * (0.65 + 0.35 * js::min(crack / 0.12, 1.0)) * (1.0 - 0.25 * pocket)) as f32;
+        colors[3 * i] = c;
+        colors[3 * i + 1] = c;
+        colors[3 * i + 2] = c;
+    }
+}
+
+/// rocks.mjs `basaltNormals(p, indices)`: Max's inverse-edge weighting,
+/// accumulated in a `Float32Array` like the JS.
+pub fn basalt_normals(p: &[f32], indices: &[u32]) -> Vec<f32> {
+    let mut normals = vec![0.0f32; p.len()];
+    for t in indices.chunks_exact(3) {
+        let (a, b, c) = (3 * t[0] as usize, 3 * t[1] as usize, 3 * t[2] as usize);
+        let g = |k: usize| p[k] as f64;
+        let (x, y, z) = (g(b) - g(a), g(b + 1) - g(a + 1), g(b + 2) - g(a + 2));
+        let (u, v, w) = (g(c) - g(a), g(c + 1) - g(a + 1), g(c + 2) - g(a + 2));
+        let ab = x * x + y * y + z * z;
+        let ac = u * u + v * v + w * w;
+        let bc = (u - x) * (u - x) + (v - y) * (v - y) + (w - z) * (w - z);
+        let scale = 1.0 / (ab * ac * bc);
+        let nx = (y * w - z * v) * scale;
+        let ny = (z * u - x * w) * scale;
+        let nz = (x * v - y * u) * scale;
+        for (k, wt) in [(a, bc), (b, ac), (c, ab)] {
+            normals[k] = (normals[k] as f64 + nx * wt) as f32;
+            normals[k + 1] = (normals[k + 1] as f64 + ny * wt) as f32;
+            normals[k + 2] = (normals[k + 2] as f64 + nz * wt) as f32;
+        }
+    }
+    for n in normals.chunks_exact_mut(3) {
+        let k = 1.0 / js::hypot3(n[0] as f64, n[1] as f64, n[2] as f64);
+        n[0] = (n[0] as f64 * k) as f32;
+        n[1] = (n[1] as f64 * k) as f32;
+        n[2] = (n[2] as f64 * k) as f32;
+    }
+    normals
 }
 
 /// One LOD level of the shared rock index pool (`{ firstIndex, count, error }`).

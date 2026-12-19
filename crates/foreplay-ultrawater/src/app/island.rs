@@ -61,6 +61,7 @@ impl IslandScene {
                 strata: &ctx.textures.strata,
                 shingle: &ctx.textures.shingle,
                 build: ctx.build, // uw4-live
+                sand_array: ctx.textures.sand_array.as_ref(), // uw5-rocks
             },
         );
         // uw4-live: the live build passes `shadows` and adds the reef species and squid.

@@ -21,7 +21,8 @@ fn live_island_views_render() {
     let (w, h) = (192, 108);
     let quality = Quality { build: Build::Live, ..Quality::desktop() };
     let mut frame = Frame::new(&device, &queue, quality, wgpu::TextureFormat::Rgba8Unorm, w, h, IslandScene::build);
-    for (view, frames) in [("Underwater", 4), ("Breakers", 3), ("Open ocean", 3)] {
+    // uw5-rocks: Beach walk (live terrain shader, contact strip) and Waterfall (live crags).
+    for (view, frames) in [("Underwater", 4), ("Breakers", 3), ("Open ocean", 3), ("Beach walk", 2), ("Waterfall", 2)] {
         let px = capture_view(&mut frame, view, frames).expect(view);
         let n = (w * h) as usize;
         let mean = px.chunks_exact(4).map(|p| (p[0] as f64 + p[1] as f64 + p[2] as f64) / 765.0).sum::<f64>() / n as f64;

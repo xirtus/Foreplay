@@ -20,3 +20,16 @@ pub fn apply_valley_visibility(valley_colors: &mut [f32], crag_colors: &mut [f32
     unpack(valley_colors, GROUND, 0.44);
     unpack(crag_colors, WALLS, 0.32);
 }
+
+/// uw5-rocks: the live build replaces `valleyVisibilityData.js`
+/// `walls` with a bake for the live crags (scripts/island/bake-outcrop.mjs,
+/// web stage `outcrop` bake, decoded by `tools/live/rocks.mjs` into `data/valley_walls_live.bin`).
+static WALLS_LIVE: &[u8] = include_bytes!("data/valley_walls_live.bin");
+
+/// uw5-rocks: `applyValleyVisibility(valley, crags)` of either build. The
+/// live valley mesh (web stage `watershed`) is not ported, so the ground
+/// keeps the src bake; the live crags take the live wall bake.
+pub fn apply_valley_visibility_for(valley_colors: &mut [f32], crag_colors: &mut [f32], build: crate::build::Build) {
+    unpack(valley_colors, GROUND, 0.44);
+    unpack(crag_colors, if build.is_live() { WALLS_LIVE } else { WALLS }, 0.32);
+}

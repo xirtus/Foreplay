@@ -82,8 +82,28 @@ All need `ULTRA_WATER_SRC=<abs upstream checkout>`.
 | ocean surface stages (`speed`, `froth`, `mirror`, `curl`, `breakers`, `foam-detail`, `face-foam`, `wave-light`, photo `waves`/`optics`/`foam`/`sea`/`shore`/`wake`...) | `OceanSurface::with_photo` (live WGSL, `foamPhoto`, `foamBubbles`, `reflectedDepth`), `PlanarReflection.live` (stored depth, oblique Z row) | `tests/live_gpu.rs` |
 | WGSL-only changes (bigger `WaterShared` with `jetWater`): ocean init/FFT (`capillaryFade` .009), coastal memory, water query, marine snow, underwater lens/shafts, post UW/composite, gulls | `uw_wgsl!` + `build::current()` | `tests/live_gpu.rs` |
 | `selectView`: Beach walk swash amplitude .88, steepness 1.13 | `Frame::select_view` | |
+| uw5-rocks: live `TERRAIN_WGSL` (realism `rocks`/`materials`/`contact`, photo `surface`, web `rockshader`/`highlands`/`springRock`...: photo-plate basalt, crag joints, lichen, sand plates) on the coast and valley | `TerrainSystem` picks `shaders/live/terrain.wgsl` when `Build::Live` and the photo sand array exist (binding 18 `2d-array`) | `tests/live_gpu.rs` Beach walk + Waterfall |
+| uw5-rocks: realism `rocks` + web `shingle`: `weatherBasalt` (cleaved sides, dipping cap, broken exposed tops, continuous sole) and `basaltNormals` in `buildRockGeometry` / `buildForegroundRock` | `terrain::rocks::build_rock_geometry_for`, `build_foreground_rock_for` (fed to the rock field, valley stones and shelter maps) | `tests/rocks_live.rs`: both meshes bit-identical |
+| uw5-rocks: realism `rocks` + web `outcrop`: rounded, spalled, peeled crag plates on fine grids near the falls, relaxed beds; the `bake-outcrop.mjs` wall visibility | `terrain::crags::build_crags_for`, `valley_visibility::apply_valley_visibility_for` (`data/valley_walls_live.bin`) | crags (33 256 vertices), tiles, anchors bit-identical |
+| uw5-rocks: realism `rocks` `islandHeight` (exposed-ridge wear, `continentalHeight`) + web `grotto` `inletHeight` (tidal-cave inlet in the western headland) | `island_height::island_height` dispatches on `build::current()` (`island_height_live`, `unweathered_height` = src) | 6 400 points, 6 392 bit-exact, worst 4e-16 |
+| uw5-rocks: realism `contact`: `bakeContactStrip` (45 m pebble/wrack contact AO), `uw-rock-boundaries` grows to 16 layers, `closeContact` in `pebbleAO` | `scene::contact`, `CoastCpu::near_contacts`, `rock_field::upload_rock_boundaries_layers` | strip bit-identical (src pebbles + wrack) |
 
-Not ported yet (live): `rainforest`/`canopy`/`leaf-light`/`grove-blend`/photo `bark`/`leaves`/realism `foliage` (broadleaf cloud forest, understorey, leaf litter: groves.js +23 KB, terrain.js +116 KB and the 153 KB live `TERRAIN_WGSL` with the photo plates), realism `rocks`/`contact`/`materials` and the tidal cave (`islandHeight` inlet, `cave-*`), plunging-breaker curl sheets (`cs_curl`/`vs_curl`), live Spray/JetWake, river/falls (uw4-river).
+uw5-rocks tools: `tools/live/rocks.mjs tests/fixtures/uw5-rocks` (fixtures + `src/scene/terrain/data/valley_walls_live.bin`).
+
+Camera framing (uw5-rocks): the live build does not change any release view's
+setup, composition or field of view (`composeView` and the presets are
+identical, `fovY` stays 50 deg; only `Sea cave`/cave inspections use 84/73/79
+deg and the jet-ski `chasePose` applies only while riding). Registering our
+captures against the oracle JPEGs gives, for Waterfall, River, Headwaters,
+Aerial, Surf rock, Flotsam, Golden hour and Open ocean, the same map:
+horizontal x1.25 about the centre plus +160 px, vertical x1.00 (Lagoon,
+Underwater, Breakers: x1.00 / 0 px). An anisotropic stretch cannot come from a
+pose or fov change; it is how those oracle frames were captured (equivalent to
+a render at aspect 1.42 with the principal point 160 px right of centre,
+shown at 16:9). So nothing changes under `Build::Live`; compare those views
+with that map in mind (e.g. Aerial's eastern islet is outside the oracle frame).
+
+Not ported yet (live): `rainforest`/`canopy`/`leaf-light`/`grove-blend`/photo `bark`/`leaves`/realism `foliage` (broadleaf cloud forest, understorey, leaf litter: groves.js +23 KB, terrain.js +116 KB and the 153 KB live `TERRAIN_WGSL` with the photo plates), the sea cave itself (`cave-render.mjs` grotto with the baked `__CAVE_MESH__`, cave water/falls/drips, the `Sea cave` view; the inlet terrain is ported), `springRock` (hidden spring passage above the falls), the live valley mesh (`watershed`, `highlands` terrain geometry and runoff colours; the live shader runs on the src valley and island meshes), `ridgeCull`, plunging-breaker curl sheets (`cs_curl`/`vs_curl`), live Spray/JetWake, river/falls (uw4-river).
 
 ## Run
 
