@@ -44,3 +44,44 @@ python3 crates/foreplay-ultrawater/tools/compare-water.py \
 ```
 
 The reference benchmark keeps Triton as the default. Neptune's strongest visual contribution in these fixtures is selective ray-traced structure reflection and its separately simulated waterfall spray. See the [comparison commands](../README.md#compare-triton-and-neptune) for reproducing the runs.
+
+## Triton RT hybrid follow-up
+
+The hybrid puts hardware ray reflections and shadow corrections directly on
+Triton's existing displaced ocean. Triton's wave travel, curl, swash, foam,
+wake and hull probes still use one ocean. Off-screen ray hits blend with the
+existing planar and sky reflections using hit confidence, distance and
+roughness. The default optics and inland falls are Neptune's in this mode.
+
+The follow-up compared two fresh processes per variant at 960×540, with 30
+warmup and 150 measured frames. Both Triton variants used the same procedural
+Live coastal material fallback. These measurements were made at `ac805f6`.
+The table lists median GPU pass times in milliseconds.
+
+| View | Triton raster | Neptune RT | Triton RT hybrid |
+| --- | ---: | ---: | ---: |
+| Open ocean | 1.45 | 2.49 | 1.49 |
+| Breakers | 4.88 | 5.30 | 4.74 |
+| Pier dive | 4.70 | 5.84 | 5.35 |
+| Waterfall | 4.21 | — | 4.98 |
+| Scripted jet ski | 6.16 | — | 6.09 |
+
+The hybrid kept the surf shape and foam bands in Breakers and the choppy
+foreground wave in Pier dive. Neptune's clarity exposed more of the bed
+between the crests. Both fixed-input ride pairs matched every telemetry
+field exactly across raster and RT. Each 179-step ride traveled 42.58 m,
+reached 14.8 m/s, and recorded 106 wet-wake frames, with 1.87 m of variation in
+the sampled hull-water height. The RT scene contained 264,024 static triangles.
+
+The few-run raster/RT differences in Breakers and the ride are small enough
+to treat as comparable. The hybrid adds cost to the waterfall and visible
+geometry can add ray cost in the pier view. The new ray path uses one FFT
+and limits rays to shallow water close to the coast.
+
+```sh
+python3 crates/foreplay-ultrawater/tools/compare-water.py \
+  --binary target/release/ultra_water --out captures/triton-rt-matrix \
+  --case ocean --case breakers --case pier --case falls --case ride \
+  --variant triton --variant neptune-rt --variant triton-rt \
+  --repeats 2 --warmup 30 --frames 150
+```

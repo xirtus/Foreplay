@@ -201,10 +201,27 @@ def summarize_stats(samples, name):
             "max": max(item["max"] for item in values)}
 
 
+def verify_ride_pairing(pairs):
+    matched = [variants for variants in pairs.values() if variants.keys() >= {"triton", "triton-rt"}]
+    for variants in matched:
+        raster, hybrid = variants["triton"], variants["triton-rt"]
+        a, b = raster["end_position_m"], hybrid["end_position_m"]
+        if (math.hypot(a[0] - b[0], a[2] - b[2]) > 1e-7
+                or abs(a[1] - b[1]) > 0.005
+                or abs(raster["wet_wake_steps"] - hybrid["wet_wake_steps"]) > 1
+                or abs(raster["hull_water_range_m"] - hybrid["hull_water_range_m"]) > 0.005):
+            raise RuntimeError(f"optics changed the scripted jet-ski trajectory or wake: {variants}")
+    return {
+        "matched_pairs": len(matched),
+        "identical_telemetry_pairs": sum(p["triton"] == p["triton-rt"] for p in matched),
+    }
+
+
 def summarize(root, manifest):
     groups = {}
     hardware = None
     render_settings = None
+    ride_pairs = {}
     for run in manifest["runs"]:
         data, view = view_metrics(root, run, manifest["settings"])
         this_hardware = (data["adapter"], data["backend"])
@@ -217,6 +234,8 @@ def summarize(root, manifest):
         render_settings = current_settings
         key = (run["case"], run["variant"])
         groups.setdefault(key, []).append((run, data, view))
+        if run["case"] == "ride":
+            ride_pairs.setdefault(run["repeat"], {})[run["variant"]] = view["jet_ski_replay"]
     if hardware is None:
         raise RuntimeError("manifest has no completed benchmark runs")
     rows = []
@@ -241,7 +260,8 @@ def summarize(root, manifest):
             "neptune_falls_simulation_bytes": profiles[0].get("neptune_falls_simulation_bytes"),
         })
     return {"adapter": hardware[0], "backend": hardware[1],
-            "settings": {**manifest["settings"], **render_settings}, "variants": rows}
+            "settings": {**manifest["settings"], **render_settings}, "variants": rows,
+            "jet_ski_parity": verify_ride_pairing(ride_pairs)}
 
 
 def generate_sheet(root, case, rows):
@@ -307,6 +327,12 @@ def write_report(root, manifest, summary):
             total = sum(value for value in cells if value is not None)
             sizes_text = " | ".join(f"{value:,} B" if value is not None else "—" for value in cells)
             lines.append(f"| {row['view']} | {row['variant']} | {sizes_text} | {total:,} B ({total / MIB:.2f} MiB) |")
+
+    parity = summary["jet_ski_parity"]
+    if parity["matched_pairs"]:
+        lines += ["", "## Scripted ride parity", "",
+                  f"All {parity['matched_pairs']} pairs matched within the trajectory and wake tolerances. "
+                  f"{parity['identical_telemetry_pairs']} pairs matched every telemetry field exactly."]
 
     for case in dict.fromkeys(row["case"] for row in summary["variants"]):
         rows = [row for row in summary["variants"] if row["case"] == case]
