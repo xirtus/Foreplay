@@ -1,7 +1,7 @@
 //! Fernbank's watercraft route through the plunge pool, river and offshore cave.
 
 use crate::layout::Layout;
-use crate::mesh::{mat, Mesh, Paint};
+use crate::mesh::{Mesh, Paint, mat};
 use crate::noise::{lerp, smoothstep};
 use bevy_math::{Vec2, Vec3};
 
@@ -167,7 +167,7 @@ impl SeaCave {
 
     pub(crate) fn mesh(self) -> Mesh {
         let mut mesh = Mesh::new();
-        let outer = Paint::new(mat::ROCK, [0.84, 0.86, 0.83]);
+        let outer = Paint::new(mat::ROCK, [0.50, 0.54, 0.51]);
         let inner = Paint::new(mat::ROCK, [0.58, 0.62, 0.59]).ao(0.66);
         let shell = CAVE_SECTIONS.map(|(z, c, w, h)| {
             let shell_width = cave_wall_width(z);
@@ -206,23 +206,27 @@ impl SeaCave {
                 mesh.quad_metric([i0[i], i0[j], i1[j], i1[i]], &inner);
             }
         }
-        let (begin_inner, begin_outer) = shell[0];
-        let (end_inner, end_outer) = shell[shell.len() - 1];
-        for i in 0..7 {
-            let j = i + 1;
-            mesh.quad_metric(
-                [
-                    begin_inner[j],
-                    begin_inner[i],
-                    begin_outer[i],
-                    begin_outer[j],
-                ],
-                &outer,
-            );
-            mesh.quad_metric(
-                [end_inner[i], end_inner[j], end_outer[j], end_outer[i]],
-                &outer,
-            );
+        // Eroded portal faces recede unevenly between the wet rim and the
+        // headland above. Keep the inner rim on the collision envelope.
+        let axial = Vec3::new(self.seaward.x, 0.0, self.seaward.y);
+        let relief = [0.52, -0.31, 0.18, 0.81, -0.15, 0.48, -0.38, 0.17];
+        let stained = Paint::new(mat::ROCK, [0.38, 0.43, 0.41]).ao(0.76);
+        for (index, facing) in [(0, -1.0), (shell.len() - 1, 1.0)] {
+            let (rim, exterior) = shell[index];
+            let ledge = std::array::from_fn::<_, 8, _>(|i| {
+                rim[i].lerp(exterior[i], 0.38 + relief[i] * 0.19) + axial * facing * relief[i]
+            });
+            for i in 0..7 {
+                let j = i + 1;
+                let mut face = [rim[i], rim[j], ledge[j], ledge[i]];
+                let mut brow = [ledge[i], ledge[j], exterior[j], exterior[i]];
+                if facing < 0.0 {
+                    face.reverse();
+                    brow.reverse();
+                }
+                mesh.quad_metric(face, &stained);
+                mesh.quad_metric(brow, &outer);
+            }
         }
         mesh
     }

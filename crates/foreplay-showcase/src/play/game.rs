@@ -1468,11 +1468,11 @@ impl Game for IslandGame {
                 let eye = self.hero.head_pos();
                 (eye, eye + forward * 8.0 + Vec3::Y * sp * 4.0, 74.0)
             } else {
-                let pivot = feet + Vec3::Y * 1.12;
-                let boom = (-forward + Vec3::Y * (0.30 - 0.24 * sp)).normalize();
+                let pivot = feet + Vec3::Y * 0.86;
+                let boom = (-forward + Vec3::Y * (0.22 - 0.22 * sp)).normalize();
                 self.arm.desired_length = 5.4 + 0.12 * speed.min(11.0);
                 let eye = self.arm.resolve(pivot, boom, dt, |o, d, m| terrain_ray(&world, o, d, m));
-                (eye, pivot + forward * 3.8 - Vec3::Y * 0.38, 73.0 + speed.min(11.0) * 0.45)
+                (eye, pivot + forward * 3.35 - Vec3::Y * 0.66, 73.0 + speed.min(11.0) * 0.45)
             }
         } else {
             match (self.view_mode, self.driving) {
