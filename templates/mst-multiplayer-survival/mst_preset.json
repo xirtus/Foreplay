@@ -1,0 +1,11 @@
+{
+  "map_name": "Map_MST_Pro",
+  "seed": 42,
+  "day_night_cycle_speed": 1.0,
+  "respawn_delay_s": 10.0,
+  "auto_save": true,
+  "auto_save_interval_s": 300.0,
+  "max_save_slots": 5,
+  "max_players": 10,
+  "neptune_preset": "FullConvergence"
+}

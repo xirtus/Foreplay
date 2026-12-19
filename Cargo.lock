@@ -1983,8 +1983,10 @@ dependencies = [
  "foreplay-ir",
  "foreplay-platform",
  "image",
+ "neptune",
  "pollster",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "wgpu",
 ]
@@ -2047,6 +2049,7 @@ dependencies = [
  "foreplay-ir",
  "foreplay-physics",
  "foreplay-rpg",
+ "oxide-mst",
  "proptest",
  "serde",
  "serde_json",

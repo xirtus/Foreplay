@@ -8,15 +8,22 @@ pub mod console_magic;
 pub mod continuum_vfx;
 pub mod cwbvh_batch_ray;
 pub mod destructible_meshlet;
-pub mod fluid_flip_gpu;
-pub mod fluid_flux_exact_gpu;
-pub mod fluid_flux_gpu;
-pub mod fluid_lip_extractor;
-pub mod fluid_particles_gpu;
-pub mod fluid_spray_volume;
-pub mod fluid_ssfr_gpu;
-pub mod fluid_surface;
-pub mod fluid_waterfall_streaks;
+pub use neptune;
+pub use neptune::acoustics as fluid_acoustics;
+pub use neptune::flip as fluid_flip_gpu;
+pub use neptune::lip_extractor as fluid_lip_extractor;
+pub use neptune::ocean as ifft_ocean;
+pub mod ifft_ocean_cpu;
+pub use neptune::ocean_render;
+pub use neptune::particles as fluid_particles_gpu;
+pub use neptune::ssfr as fluid_ssfr_gpu;
+pub use neptune::surface as fluid_surface;
+pub use neptune::swe as fluid_flux_gpu;
+pub use neptune::swe_exact as fluid_flux_exact_gpu;
+pub use neptune::vapor as fluid_spray_volume;
+pub use neptune::water;
+pub use neptune::waterfall as fluid_waterfall_streaks;
+pub use neptune::world as neptune_world;
 pub mod flux_swarm;
 pub mod frame_pipeline_1000fps;
 pub mod gaussian_causal_splats;
@@ -27,7 +34,6 @@ pub mod gpu_pathtracer;
 pub mod gpu_visbuf_3dgs_sr;
 pub mod hybrid_rt_gi;
 pub mod hybrid_visbuf_sdf;
-pub mod ifft_ocean;
 pub mod late_frame_warp;
 pub mod lumen_vsm_hair_volumes;
 pub mod lumen_zero;
@@ -38,6 +44,7 @@ pub mod meshlet;
 pub mod mst_ground_system;
 pub mod nanite_cluster_gpu;
 pub mod nanite_virtual_stream;
+pub mod neptune_plugin;
 pub mod neural_microframe;
 pub mod neural_wavelet_gi;
 pub mod noir_atmosphere;
@@ -54,7 +61,6 @@ pub mod textures;
 pub mod velo_cluster;
 pub mod visbuf_pipeline;
 pub mod vram_lean;
-pub mod water;
 pub mod wavefront_restir;
 pub mod weather_surface;
 pub mod wgpu_backend;
@@ -158,6 +164,14 @@ pub use meshlet::{
     GpuMeshletCuller, HiZPyramid, HiZTwoPassResult, Meshlet, MeshletClusterNode, MeshletDag,
     VisBuffer, CLUSTERS_PER_PAGE, MAX_MESHLET_TRIANGLES, MAX_MESHLET_VERTICES, VIS_CLEAR_PIXEL,
     VIS_CLUSTER_ID_MASK, WGSL_MESHLET_CULL_COMPUTE,
+};
+pub use neptune_plugin::{
+    NeptuneAudioMix, NeptunePlugin, NeptunePluginConfig, NeptunePresetKind,
+};
+pub use neptune::{
+    InfiniteOceanCamera, InfiniteOceanConfig, InfiniteOceanRenderer, NeptuneAcousticRing,
+    NeptuneAcousticTelemetry, NeptuneCameraView, NeptunePreset, NeptuneRenderTargets,
+    NeptuneWorld, NeptuneWorldConfig,
 };
 pub use neural_microframe::{
     equivalent_bc7_pbr13_vram_bytes, CoResidentViewKind, CoResidentVramBridge, CoResidentVramView,
