@@ -45,6 +45,7 @@ Shore fixtures: `ULTRA_WATER_SRC=<abs path> node tools/rec/shore.mjs tests/fixtu
 | `packSharedUniforms` (main.js), `src/water/JetWake.js` | `water::water_shared` | wake pack equals node output (unit test) |
 | `@gelatin/engine` `mat4` | `water::camera_math` | reversed-Z / invert unit tests |
 | `src/water/OceanSurface.js` | `water::ocean_surface` + `shaders/ocean_surface.wgsl` | polar grids bit-identical to node (FNV hash of vertex and index bytes); `tests/surface.rs` renders the Open ocean view on lavapipe |
+| `src/scene/terrain.js` + terrainGeometry, valley, headwaters, ridgeRunoff, valleyVisibility, crags, pier, rockClearance, rocks; Gelatin `computeSurfaceDerivatives` | `scene::terrain` + `shaders/terrain*.wgsl` | `tests/terrain.rs`: island mesh, coast index ranges, rock and foreground meshes, pier, valley, crags, headwaters and the uploaded vertex/model/rock-data/rock-index buffers bit-identical to node (`tools/rec/terrain.mjs`); placement f64 within 1e-14. `tests/terrain_gpu.rs` draws beach and aerial views on lavapipe. Meshlet LOD not ported (full detail); groves/pebbles/wrack/intertidal/reef/floater meshes stubbed (`terrain::external`) |
 
 ## Run
 

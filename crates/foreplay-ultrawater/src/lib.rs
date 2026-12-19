@@ -21,6 +21,7 @@
 //! - `src/engine/PlanarReflection.js` -> [`engine::planar_reflection`]
 //! - `src/engine/frustum.js` -> [`engine::frustum`]
 //! - `src/scene/floaterShadow.js` -> [`scene::floater_shadow`]
+//! - `src/scene/terrain.js` and its land builders -> [`scene::terrain`]
 //! - `src/water/UnderwaterPass.js` -> [`water::underwater_pass`]
 //! - `@gelatin/engine/core` `mat4` (subset) -> [`engine::mat4`]
 //! - `src/water/waterWgsl.js` -> [`water::water_wgsl`]

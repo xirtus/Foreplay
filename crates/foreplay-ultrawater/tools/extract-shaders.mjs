@@ -70,3 +70,11 @@ write('water_shadow_sampling.wgsl', 'src/water/waterWgsl.js SHADOW_SAMPLING_WGSL
 const surface = await load('src/water/OceanSurface.js');
 write('ocean_surface.wgsl', 'src/water/OceanSurface.js OCEAN_SURFACE_WGSL', surface.OCEAN_SURFACE_WGSL);
 // ---- uw-surface end
+// ---- uw2-terrain begin
+// TERRAIN_WGSL embeds WATER_UNIFORMS_WGSL, RIDER_POSE_WGSL (with the jet ski's
+// helmet vertex index from floaterMeshes.js), the shore/swash/rock-path/caustic/
+// shadow libraries, coastalSampleWGSL and GROVE_AO/PEBBLE_AO/JET_SKI_FINISH.
+const terrain = await load('src/scene/terrain.js');
+write('terrain.wgsl', 'src/scene/terrain.js TERRAIN_WGSL', terrain.TERRAIN_WGSL);
+write('terrain_shadow_depth.wgsl', 'src/scene/terrain.js SHADOW_DEPTH_WGSL', terrain.SHADOW_DEPTH_WGSL);
+// ---- uw2-terrain end
