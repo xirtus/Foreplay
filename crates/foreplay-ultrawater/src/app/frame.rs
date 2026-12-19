@@ -355,6 +355,7 @@ pub struct Frame {
     // uw4-river: `river`, `falls` (built on the first inland view).
     pub river: Option<crate::water::river_surface::RiverSurface>,
     pub falls: Option<crate::water::falls::Falls>,
+    neptune_falls: Option<crate::water::neptune_falls::NeptuneFalls>,
     /// Gelatin's orbit controller state that `followOrbit` writes.
     pub controls: OrbitControls,
     /// `mountNavigation` (WASD steers the followed jet ski).
@@ -624,6 +625,7 @@ impl Frame {
             snow,
             river: None, // uw4-river
             falls: None,
+            neptune_falls: None,
             controls: OrbitControls::default(),
             navigation: Navigation::new(),
             scenes,
@@ -982,6 +984,36 @@ impl Frame {
         true
     }
 
+    /// Replace the reference waterfall while keeping the benchmark valley,
+    /// river and plunge-pool surface, camera and compositor.
+    pub fn enable_neptune_falls(&mut self) -> Result<(), String> {
+        if self.neptune_falls.is_none() {
+            if self.device.limits().max_storage_buffers_per_shader_stage < 10 {
+                return Err("Neptune waterfall compute requires 10 storage buffers per shader stage".into());
+            }
+            self.neptune_falls = Some(crate::water::neptune_falls::NeptuneFalls::new(
+                &self.device, &self.queue,
+            )?);
+            self.falls = None;
+        }
+        Ok(())
+    }
+
+    /// Read back benchmarks' live waterfall particle state on demand only.
+    pub fn neptune_falls_stats(
+        &self,
+    ) -> Result<Option<neptune::particles::FluidParticlesStats>, String> {
+        self.neptune_falls
+            .as_ref()
+            .map(|falls| falls.stats(&self.device, &self.queue))
+            .transpose()
+    }
+
+    /// Persistent simulation/ribbon buffers, excluding screen-sized depth textures.
+    pub fn neptune_falls_allocated_simulation_bytes(&self) -> Option<usize> {
+        self.neptune_falls.as_ref().map(|falls| falls.allocated_simulation_bytes())
+    }
+
     // uw4-river
     /// selectView: `river ??= new RiverSurface(device, sharedBuf, ocean, sky,
     /// tex.foam, shadows, samplers, valley)`; `falls ??= new Falls(device,
@@ -1005,7 +1037,7 @@ impl Frame {
             };
             self.river = Some(river_surface::RiverSurface::new(&self.device, &self.queue, &inp));
         }
-        if self.falls.is_none()
+        if self.falls.is_none() && self.neptune_falls.is_none()
             && let Some(river) = &self.river
         {
             let inp = falls::FallsInputs { shared_buf: &self.shared_buf, foam: &self.tex.foam, samplers: &self.samplers, sky_cube: &self.sky.cube, sun_depth: &self.shadows.sun_depth_view };
@@ -1367,6 +1399,14 @@ impl Frame {
         } else {
             &t.depth_view
         };
+        let visible_falls = if self.view.inland {
+            let planes = extract_frustum_planes_rz(&cam.view_proj_reversed_z);
+            Some((planes, crate::engine::frustum::aabb_in_frustum(
+                &planes, -12.0, -1.0, -14.0, 12.0, 24.0, 14.0,
+            )))
+        } else {
+            None
+        };
         {
             let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("hdr-transparent"),
@@ -1374,14 +1414,13 @@ impl Frame {
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: trans_depth, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Discard }), stencil_ops: None }),
                 ..Default::default()
             });
-            if self.view.inland {
+            if let Some((planes, falls_in_frame)) = &visible_falls {
                 // uw4-river: river.draw(pass, opaqueColor, resolvedDepth, reflection, _mainPlanes);
                 // if (aabbInFrustum(_mainPlanes, -12, -1, -14, 12, 24, 14)) falls.draw(pass);
-                let planes = extract_frustum_planes_rz(&cam.view_proj_reversed_z);
                 if let Some(river) = &mut self.river {
-                    river.draw(&mut p, &t.opaque_color_view, &t.resolved_depth_view, self.reflection.color_view(), Some(&planes));
+                    river.draw(&mut p, &t.opaque_color_view, &t.resolved_depth_view, self.reflection.color_view(), Some(planes));
                     if let (Some(falls), Some(g)) = (&self.falls, river.frame_group())
-                        && crate::engine::frustum::aabb_in_frustum(&planes, -12.0, -1.0, -14.0, 12.0, 24.0, 14.0)
+                        && *falls_in_frame
                     {
                         falls.draw(&mut p, g);
                     }
@@ -1409,6 +1448,26 @@ impl Frame {
                 for s in &mut self.scenes {
                     s.draw_transparent(&mut p, &ctx);
                 }
+            }
+        }
+        if let (Some((_, falls_in_frame)), Some(falls)) = (visible_falls, &mut self.neptune_falls) {
+            falls.encode_step(&self.queue, enc, self.frame_dt as f32);
+            if falls_in_frame {
+                falls.encode_draw(
+                    &self.device,
+                    &self.queue,
+                    enc,
+                    crate::water::neptune_falls::FallsFrame {
+                        camera: cam,
+                        sun_direction: self.sky.sun_dir,
+                        elapsed_s: self.elapsed as f32,
+                        width: t.width,
+                        height: t.height,
+                        opaque_color: &t.opaque_color_view,
+                        reverse_depth: &t.resolved_depth_view,
+                        hdr: &t.hdr_view,
+                    },
+                );
             }
         }
         // uw_post_compute: underwater lens + shafts, metering, auto exposure, bloom.
