@@ -1017,7 +1017,18 @@ impl Frame {
 
     /// `renderFrame(dt)`: advance the frame state and encode + submit one frame,
     /// composited into `swap_view` (format [`Self::swap_format`]).
-    pub fn render_frame(&mut self, mut dt: f64, swap_view: &wgpu::TextureView) {
+    pub fn render_frame(&mut self, dt: f64, swap_view: &wgpu::TextureView) {
+        self.render_frame_with_timestamps(dt, swap_view, None);
+    }
+
+    /// Optionally record start and end timestamps in two consecutive slots
+    /// of a query set on a device enabled for timestamp queries.
+    pub fn render_frame_with_timestamps(
+        &mut self,
+        mut dt: f64,
+        swap_view: &wgpu::TextureView,
+        timestamps: Option<(&wgpu::QuerySet, u32)>,
+    ) {
         if self.touring && self.elapsed + dt >= views::RELEASE_TOUR[self.tour_index].1 {
             match views::next_tour_index(self.tour_index, self.repeat_tour) {
                 None => self.touring = false,
@@ -1062,6 +1073,9 @@ impl Frame {
         self.post.params.droplets = self.waterline.droplets as f32;
 
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("uw-frame") });
+        if let Some((queries, first)) = timestamps {
+            mark_frame_time(&self.device, &mut enc, queries, first);
+        }
         self.encode_pre_shadow(&mut enc, &cam);
         if let Some(w) = &mut self.whitecaps {
             w.encode_copy(&mut enc, &self.ocean); // uw4-beyond
@@ -1075,6 +1089,9 @@ impl Frame {
                 self.supersample = Some(ss);
             }
             None => self.encode_scene_passes(&mut enc, &cam, swap_view),
+        }
+        if let Some((queries, first)) = timestamps {
+            mark_frame_time(&self.device, &mut enc, queries, first + 1);
         }
         self.queue.submit([enc.finish()]);
         if let Some(w) = &mut self.whitecaps {
@@ -1358,6 +1375,27 @@ impl Frame {
     }
 }
 
+fn mark_frame_time(
+    device: &wgpu::Device,
+    encoder: &mut wgpu::CommandEncoder,
+    queries: &wgpu::QuerySet,
+    index: u32,
+) {
+    if device.features().contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS) {
+        encoder.write_timestamp(queries, index);
+    } else {
+        // Metal can expose pass-boundary timestamps without encoder timestamps.
+        let _pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("water benchmark timestamp"),
+            timestamp_writes: Some(wgpu::ComputePassTimestampWrites {
+                query_set: queries,
+                beginning_of_pass_write_index: Some(index),
+                end_of_pass_write_index: None,
+            }),
+        });
+    }
+}
+
 /// Read an 8-bit RGBA(-ordered) texture back (mip 0), rows unpadded.
 pub fn read_rgba8(device: &wgpu::Device, queue: &wgpu::Queue, tex: &wgpu::Texture) -> Vec<u8> {
     let (w, h) = (tex.width(), tex.height());
@@ -1380,12 +1418,9 @@ pub fn read_rgba8(device: &wgpu::Device, queue: &wgpu::Queue, tex: &wgpu::Textur
     out
 }
 
-/// Offscreen capture: select `view`, run `frames` fixed 1/60 s frames (the
-/// first one with dt = 0 like the boot `renderFrame(0)`), return RGBA8 pixels
-/// of the last composite.
-pub fn capture_view(frame: &mut Frame, view: &str, frames: u32) -> Option<Vec<u8>> {
+pub(super) fn capture_target(frame: &Frame) -> wgpu::Texture {
     let (w, h) = frame.output_size();
-    let tex = frame.device.create_texture(&wgpu::TextureDescriptor {
+    frame.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("uw-capture-target"),
         size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         mip_level_count: 1,
@@ -1394,7 +1429,20 @@ pub fn capture_view(frame: &mut Frame, view: &str, frames: u32) -> Option<Vec<u8
         format: frame.swap_format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
-    });
+    })
+}
+
+pub(super) fn capture_pixels(frame: &Frame, tex: &wgpu::Texture) -> Vec<u8> {
+    let mut pixels = read_rgba8(&frame.device, &frame.queue, tex);
+    if frame.swap_format == wgpu::TextureFormat::Bgra8Unorm {
+        pixels.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+    }
+    pixels
+}
+
+/// Offscreen capture of the last fixed-step frame.
+pub fn capture_view(frame: &mut Frame, view: &str, frames: u32) -> Option<Vec<u8>> {
+    let tex = capture_target(frame);
     let v = tex.create_view(&Default::default());
     if !frame.select_view(view, false) {
         return None;
@@ -1403,11 +1451,7 @@ pub fn capture_view(frame: &mut Frame, view: &str, frames: u32) -> Option<Vec<u8
     for _ in 1..frames.max(1) {
         frame.render_frame(1.0 / 60.0, &v);
     }
-    let mut px = read_rgba8(&frame.device, &frame.queue, &tex);
-    if frame.swap_format == wgpu::TextureFormat::Bgra8Unorm {
-        px.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
-    }
-    Some(px)
+    Some(capture_pixels(frame, &tex))
 }
 
 #[cfg(test)]
