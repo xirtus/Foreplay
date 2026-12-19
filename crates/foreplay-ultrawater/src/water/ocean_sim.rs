@@ -230,6 +230,11 @@ impl OceanSim {
     /// Displacement array of the latest frame (3 layers, 9 mips): xyz offset, w turbulence.
     pub fn current_disp_view(&self) -> &wgpu::TextureView { &self.disp_views[self.parity] }
     pub fn current_disp_texture(&self) -> &wgpu::Texture { &self.disp_tex[self.parity] }
+    /// `dispViews[p]`: the displacement array view of ping-pong slot `p` (0 or 1).
+    /// Consumers build one bind group per slot and pick it with [`Self::parity`].
+    pub fn disp_view(&self, p: usize) -> &wgpu::TextureView { &self.disp_views[p] }
+    /// `parity`: the slot holding the latest frame.
+    pub fn parity(&self) -> usize { self.parity }
     /// Slope array (4 layers, 9 mips): slope xy and its squares (LEAN moments).
     pub fn slope_view(&self) -> &wgpu::TextureView { &self.slope_view }
 

@@ -10,6 +10,10 @@
 //! Module map (JS -> Rust):
 //! - `src/engine/mipgen.js` -> [`gpu::mipgen`]
 //! - `src/water/OceanSim.js` -> [`water::ocean_sim`]
+//! - `src/water/waterWgsl.js` -> [`water::water_wgsl`]
+//! - `packSharedUniforms` (src/main.js) + `src/water/JetWake.js` -> [`water::water_shared`]
+//! - `@gelatin/engine` `mat4` (reversed-Z camera maths) -> [`water::camera_math`]
+//! - `src/water/OceanSurface.js` -> [`water::ocean_surface`]
 
 #![allow(missing_debug_implementations)]
 

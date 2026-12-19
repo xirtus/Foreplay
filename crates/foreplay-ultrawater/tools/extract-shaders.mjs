@@ -20,3 +20,20 @@ const mip = await load('src/engine/mipgen.js');
 write('mip_pow2_f16.wgsl', 'src/engine/mipgen.js', mip.MIP_POW2_F16_WGSL);
 write('mip_pow2_u8.wgsl', 'src/engine/mipgen.js', mip.MIP_POW2_U8_WGSL);
 write('mip_npot_f16.wgsl', 'src/engine/mipgen.js', mip.MIP_NPOT_F16_WGSL);
+// ---- uw-surface begin
+// Shared water library (src/water/waterWgsl.js): include strings, each a fragment
+// that other shaders concatenate. ocean_surface.wgsl is the full composed module
+// (it embeds coastalSampleWGSL(14) from src/water/CoastalMemory.js).
+const water = await load('src/water/waterWgsl.js');
+write('water_lit.wgsl', 'src/water/waterWgsl.js LIT_WATER_WGSL', water.LIT_WATER_WGSL);
+write('water_uniforms.wgsl', 'src/water/waterWgsl.js WATER_UNIFORMS_WGSL', water.WATER_UNIFORMS_WGSL);
+write('water_shore_funcs.wgsl', 'src/water/waterWgsl.js SHORE_FUNCS_WGSL', water.SHORE_FUNCS_WGSL);
+write('water_swash_funcs.wgsl', 'src/water/waterWgsl.js SWASH_FUNCS_WGSL', water.SWASH_FUNCS_WGSL);
+write('water_shore_waves.wgsl', 'src/water/waterWgsl.js SHORE_WAVES_WGSL', water.SHORE_WAVES_WGSL);
+write('water_rock_paths.wgsl', 'src/water/waterWgsl.js ROCK_PATHS_WGSL', water.ROCK_PATHS_WGSL);
+write('water_funcs.wgsl', 'src/water/waterWgsl.js WATER_FUNCS_WGSL', water.WATER_FUNCS_WGSL);
+write('water_caustics_sample.wgsl', 'src/water/waterWgsl.js CAUSTICS_SAMPLE_WGSL', water.CAUSTICS_SAMPLE_WGSL);
+write('water_shadow_sampling.wgsl', 'src/water/waterWgsl.js SHADOW_SAMPLING_WGSL', water.SHADOW_SAMPLING_WGSL);
+const surface = await load('src/water/OceanSurface.js');
+write('ocean_surface.wgsl', 'src/water/OceanSurface.js OCEAN_SURFACE_WGSL', surface.OCEAN_SURFACE_WGSL);
+// ---- uw-surface end
