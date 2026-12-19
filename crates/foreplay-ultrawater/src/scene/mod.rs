@@ -10,3 +10,4 @@ pub mod jet_ski_mesh;
 pub mod floaters;
 pub mod routes;
 pub mod navigation;
+pub mod jet_ski_finish;
