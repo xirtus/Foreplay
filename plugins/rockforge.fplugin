@@ -10,17 +10,20 @@
     "caves"
   ],
   "summary": "Procedural geology, authored rock recipes and terrain-bound caves.",
-  "paths": [
-    "crates/foreplay-core/src/rock_forge.rs",
-    "crates/foreplay-terrain/src/rockforge.rs"
-  ],
-  "notes": "Implementation is pinned to the public Foreplay geology branch. Use the recorded source and its authoring examples while the standalone RockForge package is prepared.",
-  "crate": "foreplay-core",
-  "repo": "https://github.com/xirtus/Foreplay",
+  "paths": [],
+  "notes": "Toggle RockForge to generate Fernbank boulder profiles inside the island's existing placement envelopes. The standalone crate also provides the portable CaveForge mesher. Terrain-bound caves are part of the separate Foreplay authoring integration.",
+  "crate": "rockforge",
+  "repo": "https://github.com/xirtus/rockforge",
   "source": {
-    "revision": "eec5562e3d66635a117a6723560e0dfbcfe83724",
-    "version": "1.1.0",
-    "package": "foreplay-core",
-    "integration": "reference"
-  }
+    "revision": "948cf179e99798f08925f5af8ab7e243e67efebd",
+    "version": "0.1.0",
+    "package": "rockforge",
+    "integration": "starter",
+    "release": "v0.1.0"
+  },
+  "entry": [
+    "RockRecipe",
+    "cook_rock_recipe",
+    "sdf_caves"
+  ]
 }

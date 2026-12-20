@@ -6,6 +6,9 @@ A game made with **Foreplay**, our open source Rust engine, from the `{{template
 - Start elsewhere: `cargo run --release -- --spawn harbor` (also `plaza`, `surf_beach`, `lookout`, `falls`, `lake`, `car`, `skydive`)
 - Headless run with screenshots: `cargo run --release -- --play-script play-scripts/smoke.json --capture captures`
 - Inspect the build's declared systems and launch settings: `cargo run --release -- --system-map`
+- Try the Kotor transfer case in the sandbox with `cargo run --release -- --spawn crawl`.
+  Enter the Chevrolet K10 with **F**, stop, release the throttle and press **Ctrl** to shift.
+- Capture the stock K10 drive with `cargo run --release -- --spawn crawl --play-script play-scripts/k10.json --capture captures/k10`.
 
 `Game.fpproject` holds the launch settings, system selections and exact Git
 revisions. Find the resolved sources and integration status in

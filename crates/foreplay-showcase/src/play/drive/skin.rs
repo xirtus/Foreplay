@@ -180,6 +180,7 @@ impl CarSkin {
         for (pc, mesh) in model.pieces.iter().zip(&self.body) {
             let m = match pc.region {
                 Region::Body => car_m,
+                Region::K10(part) => car_m * car.k10.as_ref().map_or(Mat4::IDENTITY, |rig| rig.part_transform(part)),
                 Region::Glass(p) => {
                     if car.damage.glass[p as usize] == GlassState::Shattered {
                         continue;

@@ -14,7 +14,15 @@
     "ragdoll",
     "tactical-weapons"
   ],
-  "bundled_sources": ["neptune", "oxide-mst", "tactical-weapons"],
+  "bundled_sources": [
+    "neptune",
+    "oxide-mst",
+    "tactical-weapons",
+    "flora",
+    "causeway",
+    "kotor-drive",
+    "rockforge"
+  ],
   "files": "../sandbox/files",
   "level": "fernbank-island",
   "spawn": "harbor"

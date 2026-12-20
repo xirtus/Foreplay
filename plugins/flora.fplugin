@@ -9,20 +9,20 @@
     "vegetation",
     "weather"
   ],
-  "summary": "Seeded forests, terrain and trunk queries, seasonal foliage and native GPU rendering.",
+  "summary": "Flora-grown broadleaf trees with exported leaf and bark geometry in the island woodland.",
   "entry": [
     "build_world",
     "world::Forest",
     "render::FloraRenderer"
   ],
-  "notes": "Use build_world for seeded vegetation and colliders. The upstream gallery demonstrates the native renderer. Connect its forest and draw data to the game's world and frame graph.",
+  "notes": "Fernbank uses Flora for its broadleaf geometry and keeps the island's planting masks, shadow pipeline and authored palms. Standalone Flora provides seasons, weather and its own renderer.",
   "crate": "foreplay-flora",
   "repo": "https://github.com/xirtus/flora.git",
   "source": {
     "revision": "47ee78b66a26d0560259c1c56ca7c1c4f4d26a88",
     "version": "0.1.0",
     "package": "foreplay-flora",
-    "integration": "library",
+    "integration": "starter",
     "release": "v0.1.0"
   }
 }

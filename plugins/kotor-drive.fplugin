@@ -9,19 +9,25 @@
     "vehicles",
     "replay"
   ],
-  "summary": "Fixed-tick driving replay, surface contact and transfer-case primitives.",
+  "summary": "Kotor transfer-case interlocks, torque split and high/low range inside Fernbank's vehicle simulation.",
   "entry": [
     "DriveReplay",
     "DriveFrame",
     "Range"
   ],
-  "notes": "Use the replay and drivetrain contracts from game-owned vehicle code. The starter uses its bundled vehicle controller.",
+  "notes": "Drive the Chevrolet K10 and press Ctrl while stopped with the throttle released to shift between 4H and 4L. The authored K10 axle and spring rig feeds Foreplay's tire and collision simulation.",
   "crate": "kotor-drive",
   "repo": "https://github.com/xirtus/kotor",
   "source": {
     "revision": "f826d6a435389e0907513ac9423b9a586807cbdc",
     "version": "0.1.0",
     "package": "kotor-drive",
-    "integration": "library"
+    "integration": "starter"
+  },
+  "depends": [
+    "vehicles"
+  ],
+  "controls": {
+    "Ctrl": "Shift the Outlander transfer case between 4H and 4L"
   }
 }

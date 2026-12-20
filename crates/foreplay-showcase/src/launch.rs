@@ -14,7 +14,7 @@ use crate::play::app::{bench, run_script, PlayScript};
 use crate::play::app::{run_window, WindowConfig};
 use crate::play::game::IslandGame;
 use crate::play::{Game, OverlayPass, PlayFrame, PlayInput};
-use crate::{render::Renderer, scene::Scene, views};
+use crate::{render::Renderer, scene::{Scene, SceneSystems}, views};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -37,6 +37,8 @@ pub struct LaunchOptions {
     pub bench_frames: u32,
     /// Gameplay plugins switched on (`None` = all of them).
     pub plugins: Option<Vec<String>>,
+    /// Stock vehicle configured for the project.
+    pub vehicle: String,
 }
 
 impl Default for LaunchOptions {
@@ -55,11 +57,24 @@ impl Default for LaunchOptions {
             budget_ms: Some(1000.0 / 60.0),
             bench_frames: 0,
             plugins: None,
+            vehicle: "k10".into(),
         }
     }
 }
 
 impl LaunchOptions {
+    fn selected(&self, id: &str) -> bool {
+        self.plugins.as_ref().map_or(matches!(id, "flora" | "causeway" | "kotor-drive"), |ids| ids.iter().any(|p| p == id))
+    }
+
+    fn scene_systems(&self) -> SceneSystems {
+        SceneSystems {
+            flora: self.selected("flora"),
+            causeway: self.selected("causeway"),
+            rockforge: self.selected("rockforge"),
+        }
+    }
+
     /// Apply command-line flags on top of `self` (unknown flags are reported and skipped).
     #[must_use]
     pub fn with_args(mut self, args: &[String]) -> Self {
@@ -104,6 +119,7 @@ pub struct ProjectLaunch {
     pub render_scale: Option<f32>,
     pub frame_budget_ms: Option<f32>,
     pub fixed_resolution: Option<bool>,
+    pub vehicle: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -151,13 +167,20 @@ pub fn project_options(project: &Path, args: &[String]) -> Result<(String, Strin
     if let Some(s) = l.render_scale { o.render_scale = s; }
     if let Some(b) = l.frame_budget_ms { o.budget_ms = Some(b); }
     if l.fixed_resolution == Some(true) { o.budget_ms = None; }
-    o.plugins = file.plugins.clone();
+    if let Some(vehicle) = l.vehicle {
+        if vehicle != "k10" {
+            return Err(format!("{}: unknown default vehicle {vehicle}", project.display()));
+        }
+        o.vehicle = vehicle;
+    }
+    o.plugins = file.plugins;
+
     Ok((file.name, l.level.unwrap_or_else(|| LEVELS[0].to_string()), o.with_args(args)))
 }
 
 /// The island scene for playing: plants pulled out as interactive flora.
-pub(crate) fn play_scene() -> Scene {
-    let mut scene = Scene::build();
+pub(crate) fn play_scene(options: &LaunchOptions) -> Scene {
+    let mut scene = Scene::build_with(options.scene_systems());
     crate::play::flora::extract(&mut scene);
     scene
 }
@@ -168,9 +191,9 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
         let script = PlayScript::load(path)?;
         let dir = o.capture.clone().unwrap_or_else(|| PathBuf::from("captures/play"));
         let (w, h) = (o.width.unwrap_or(960), o.height.unwrap_or(540));
-        let scene = Arc::new(play_scene());
+        let scene = Arc::new(play_scene(o));
         let mut r = Renderer::new(&scene).map_err(|e| format!("renderer: {e:?}"))?;
-        let mut game = island_game(scene.clone(), o);
+        let mut game = try_island_game(scene.clone(), o)?;
         let t = std::time::Instant::now();
         let shots = run_script(&mut r, &mut game, &script, &dir, w, h, o.render_scale)?;
         let n = shots.len().max(1) as f32;
@@ -196,8 +219,8 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
     }
     #[cfg(not(target_os = "hermit"))]
     if o.play {
-        let scene = Arc::new(play_scene());
-        let game = island_game(scene.clone(), o);
+        let scene = Arc::new(play_scene(o));
+        let game = try_island_game(scene.clone(), o)?;
         let mut cfg = WindowConfig { width: o.width.unwrap_or(1600), height: o.height.unwrap_or(900), render_scale: o.render_scale, budget_ms: o.budget_ms, ..Default::default() };
         if let Some(title) = &o.title {
             cfg.title.clone_from(title);
@@ -208,7 +231,7 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
     let (w, h) = (o.width.unwrap_or(1920), o.height.unwrap_or(1080));
     let dir = o.capture.clone().unwrap_or_else(|| PathBuf::from("captures"));
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let scene = Scene::build();
+    let scene = Scene::build_with(o.scene_systems());
     let t = std::time::Instant::now();
     let mut r = Renderer::new(&scene).map_err(|e| format!("renderer: {e:?}"))?;
     eprintln!("[launch] renderer ready {:?}", t.elapsed());
@@ -227,14 +250,24 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
 
 /// The island game with the project's plugin choices applied.
 pub fn island_game(scene: Arc<Scene>, o: &LaunchOptions) -> PluginGate<IslandGame> {
-    let mut g = IslandGame::new(scene, &o.spawn);
+    try_island_game(scene, o).unwrap_or_else(|error| panic!("{error}"))
+}
+
+pub(crate) fn try_island_game(scene: Arc<Scene>, o: &LaunchOptions) -> Result<PluginGate<IslandGame>, String> {
     let gate = PluginGate::new((), o.plugins.as_deref());
+    let truck = gate.enabled("vehicles").then(|| {
+        crate::play::drive::fit::load_k10().map_err(|error| format!("default {} vehicle: {error}", o.vehicle))
+    }).transpose()?;
+    let mut g = IslandGame::new_with_truck(scene, &o.spawn, truck);
     g.combat_enabled = gate.enabled("combat");
+    if o.selected("kotor-drive") && gate.enabled("vehicles") {
+        g.garage.enable_kotor_drive();
+    }
     // Oxide survival vitals: on unless the project's plugin list leaves Oxide out
     if o.plugins.as_deref().is_none_or(|l| l.iter().any(|p| p == "oxide-mst" || p == "hyper-survival")) {
         g.enable_survival();
     }
-    PluginGate { inner: g, on: gate.on }
+    Ok(PluginGate { inner: g, on: gate.on })
 }
 
 /// Gameplay plugins whose player actions can be switched off per project.

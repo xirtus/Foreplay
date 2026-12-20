@@ -190,6 +190,8 @@ pub struct Layout {
     pub masks: Grid<[f32; 4]>,
     pub clear: Grid<f32>,
     pub roads: Vec<Road>,
+    pub(crate) causeway: Option<crate::sandbox_systems::RoadSupport>,
+    pub(crate) scene_props: std::sync::OnceLock<crate::play::world::Props>,
     pub town: Town,
     pub harbor: Harbor,
     pub tunnel: Tunnel,
@@ -509,6 +511,8 @@ impl Layout {
             ford: None,
             crawl_trail: Vec::new(),
             crawl_rocks: Vec::new(),
+            causeway: None,
+            scene_props: Default::default(),
         };
         lay.carve_lake_falls_river();
         lay.build_town();

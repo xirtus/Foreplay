@@ -14,7 +14,7 @@ image = { workspace = true }
 foreplay-render = { path = "../foreplay-render" }
 foreplay-core = { path = "../foreplay-core" }
 foreplay-audio = { path = "../foreplay-audio" }
-foreplay-gameplay = { path = "../foreplay-gameplay", features = ["neptune", "oxide"] }
+foreplay-gameplay = { path = "../foreplay-gameplay", features = ["neptune", "oxide", "kotor-drive"] }
 foreplay-physics = { path = "../foreplay-physics" }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -24,6 +24,9 @@ foreplay-fps = { path = "../foreplay-fps" }
 foreplay-ai = { path = "../foreplay-ai" }
 foreplay-assets = { path = "../foreplay-assets" }
 gltf = { workspace = true }
+foreplay-flora-git = { workspace = true }
+causeway = { workspace = true }
+rockforge = { workspace = true }
 
 [lints]
 workspace = true

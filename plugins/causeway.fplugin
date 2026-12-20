@@ -9,18 +9,18 @@
     "terrain",
     "vehicles"
   ],
-  "summary": "Procedural roads, terrain support, runoff and roadside ecology.",
+  "summary": "Causeway road cross-sections and a shared rendered and physical road surface.",
   "entry": [
     "schema::RoadSpec",
     "roads::cook_road_corridor"
   ],
-  "notes": "Cook a road corridor against a metric heightfield and reuse its support channels for rendering and physics.",
+  "notes": "Fernbank's asphalt and lane centres drive Causeway cross-sections. Feet and wheels query the same triangles used for drawing. Existing bridges and terrain stay authored in Fernbank.",
   "crate": "causeway",
   "repo": "https://github.com/xirtus/causeway",
   "source": {
     "revision": "023d4e5e561abe4f9d4dbe524662c9c972882005",
     "version": "0.1.0",
     "package": "causeway",
-    "integration": "library"
+    "integration": "starter"
   }
 }

@@ -53,6 +53,16 @@ pub struct CarDef {
 }
 
 /// Every car model in `vehicles/` (and the Katana, shipped in `weapons/`).
+pub(crate) const K10: CarDef = CarDef {
+    id: "k10",
+    file: "assets/k10/K10.glb",
+    label: "Chevrolet K10",
+    family: Family::OffRoad,
+    target_len: None,
+    yaw_quarters: 1,
+};
+const K10_SHA256: &str = "cc698c13d7945ec4e6337e15955cbc08fccf6761f38afd059958be0cf351e45f";
+
 pub const CARS: &[CarDef] = &[
     CarDef { id: "bronco", file: "vehicles/bronco.glb", label: "Ford Bronco", family: Family::OffRoad, target_len: None, yaw_quarters: 0 },
     CarDef { id: "land-cruiser", file: "vehicles/land-cruiser.glb", label: "Land Cruiser", family: Family::OffRoad, target_len: None, yaw_quarters: 0 },
@@ -73,6 +83,7 @@ pub const CARS: &[CarDef] = &[
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Region {
     Body,
+    K10(foreplay_gameplay::vehicle::k10::Part),
     Panel(PartKind),
     Glass(Pane),
 }
@@ -802,4 +813,149 @@ fn split_by_mat(mut piece: Piece, p: &Prim) -> Vec<Piece> {
         out.push(q);
     }
     out
+}
+
+/// The stock sandbox truck carries its authored body, exact wheel hubs and
+/// separately moving suspension from the native Causeway K10 study.
+pub(crate) fn load_k10() -> Result<Arc<CarModel>, String> {
+    use foreplay_gameplay::vehicle::k10::{self, Part};
+    use std::sync::OnceLock;
+
+    static TRUCK: OnceLock<Result<Arc<CarModel>, String>> = OnceLock::new();
+    TRUCK.get_or_init(|| {
+        let asset = Path::new(env!("CARGO_MANIFEST_DIR")).join(K10.file);
+        let bytes = std::fs::read(&asset).map_err(|error| format!("{}: {error}", asset.display()))?;
+        let revision = foreplay_assets::fernbank_cook::sha256_hex(&bytes);
+        if revision != K10_SHA256 {
+            return Err(format!("{} has revision {revision}; expected {K10_SHA256}", asset.display()));
+        }
+        let model = super::glb::parse_glb(&bytes).map_err(|error| format!("{}: {error}", asset.display()))?;
+        eprintln!("[vehicle] loaded k10 GLB sha256 {revision}");
+        let to_native = Mat4::from_rotation_y(-std::f32::consts::FRAC_PI_2);
+        let to_local = k10::native_to_local();
+        let transform = to_local * to_native;
+        let mut pieces = Vec::new();
+        let mut wheels: [Vec<Piece>; 4] = Default::default();
+        let mut batches = HashMap::new();
+        let mut wheel_batches: [HashMap<_, _>; 4] = Default::default();
+        for source in &model.prims {
+            let name = source.path.first().map_or("", String::as_str);
+            if name.starts_with("Stock ") {
+                continue;
+            }
+            let kind = k10::classify(name);
+            let mut prim = source.clone();
+            for p in &mut prim.positions {
+                *p = transform.transform_point3(*p);
+            }
+            for n in &mut prim.normals {
+                *n = transform.transform_vector3(*n);
+            }
+            let region = match kind {
+                Part::Body => match name {
+                    n if n.starts_with("Glass_L") => Region::Glass(Pane::Left),
+                    n if n.starts_with("Glass_R") => Region::Glass(Pane::Right),
+                    "Glass_windshield" => Region::Glass(Pane::Windshield),
+                    "Glass_sliding_rear" => Region::Glass(Pane::Rear),
+                    n if n.starts_with("Hood_") => Region::Panel(PartKind::Hood),
+                    n if n.starts_with("Tailgate_") => Region::Panel(PartKind::Trunk),
+                    "L_door_skin" => Region::Panel(PartKind::DoorLeft),
+                    "R_door_skin" => Region::Panel(PartKind::DoorRight),
+                    _ => Region::Body,
+                },
+                Part::Wheel(_) => Region::Body,
+                _ => Region::K10(kind),
+            };
+            let ids = 0..(prim.indices.len() / 3) as u32;
+            match kind {
+                Part::Wheel(i) => {
+                    let hub = to_local.transform_point3(k10::hub(i));
+                    for part in split_by_mat(cut(&prim, &ids.collect::<Vec<_>>(), hub, region), &prim) {
+                        batch_k10_piece(&mut wheels[i], &mut wheel_batches[i], part);
+                    }
+                }
+                Part::Leaf(i) => {
+                    let z = to_local.transform_point3(k10::hub(i)).z;
+                    let (front, rear): (Vec<_>, Vec<_>) = ids.partition(|&id| {
+                        prim.indices[id as usize * 3..][..3].iter().map(|&i| prim.positions[i as usize].z).sum::<f32>() > 3.0 * z
+                    });
+                    for (ids, region) in [(front, region), (rear, Region::K10(Part::RearLeaf(i)))] {
+                        if !ids.is_empty() {
+                            for part in split_by_mat(cut(&prim, &ids, Vec3::ZERO, region), &prim) {
+                                batch_k10_piece(&mut pieces, &mut batches, part);
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    for part in split_by_mat(cut(&prim, &ids.collect::<Vec<_>>(), Vec3::ZERO, region), &prim) {
+                        batch_k10_piece(&mut pieces, &mut batches, part);
+                    }
+                }
+            }
+        }
+        if wheels.iter().any(Vec::is_empty) || !pieces.iter().any(|p| p.region == Region::K10(Part::Axle(0))) {
+            return Err("stock K10 is missing its wheel or suspension meshes".into());
+        }
+        let (archetype, mut spec) = tune(Family::OffRoad);
+        spec.mass_kg = 2220.0;
+        spec.half_extents = [1.02, 0.57, 2.42];
+        spec.cabin_height_m = 0.56;
+        spec.track_half_x = k10::TRACK * 0.5;
+        spec.wheelbase_half_z = k10::WB * 0.5;
+        spec.wheel_radius_m = k10::R;
+        spec.wheel_width_m = 0.279;
+        spec.ride_offset = 0.0;
+        spec.suspension_rest_m = 0.48 + k10::DROOP;
+        spec.suspension_travel_m = 0.20;
+        spec.brake_force_n = 20_700.0;
+        spec.max_steer_rad = 30.0_f32.to_radians();
+        let part_boxes = std::array::from_fn(|i| {
+            let part = PartKind::ALL[i];
+            if part.is_wheel() {
+                let hub = to_local.transform_point3(k10::hub(i - PartKind::WheelFL.index()));
+                (hub, Vec3::new(spec.wheel_width_m * 0.5, k10::R, k10::R))
+            } else {
+                foreplay_gameplay::vehicle::mesh::part_box(part, &spec)
+            }
+        });
+        let triangles = pieces.iter().chain(wheels.iter().flatten()).map(|p| p.indices.len() / 3).sum();
+        Ok(Arc::new(CarModel {
+            def: K10,
+            archetype,
+            spec,
+            pieces,
+            wheels,
+            wheel_radius: [k10::R; 4],
+            part_boxes,
+            origin: Vec3::ZERO,
+            triangles,
+        }))
+    }).clone()
+}
+
+/// Preserve authored part and material boundaries without a draw call per GLB node.
+fn batch_k10_piece(
+    pieces: &mut Vec<Piece>,
+    batches: &mut HashMap<(Region, u32, u32), usize>,
+    piece: Piece,
+) {
+    if piece.textured() {
+        pieces.push(piece);
+        return;
+    }
+    let key = (piece.region, piece.mat, piece.aux.to_bits());
+    if let Some(&index) = batches.get(&key) {
+        let dest = &mut pieces[index];
+        let base = dest.positions.len() as u32;
+        dest.positions.extend(piece.positions);
+        dest.normals.extend(piece.normals);
+        dest.uvs.extend(piece.uvs);
+        dest.colors.extend(piece.colors);
+        dest.paint.extend(piece.paint);
+        dest.indices.extend(piece.indices.into_iter().map(|i| i + base));
+    } else {
+        batches.insert(key, pieces.len());
+        pieces.push(piece);
+    }
 }

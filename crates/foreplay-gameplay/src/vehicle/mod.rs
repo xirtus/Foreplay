@@ -21,6 +21,7 @@
 pub mod crawl;
 pub mod damage;
 pub mod mesh;
+pub mod k10;
 pub mod spec;
 pub mod wreck;
 
@@ -210,6 +211,9 @@ pub struct Vehicle {
     prev_vel: Vec3,
     /// Transfer case, lockers, sway bars, tyre pressure (off-road family).
     pub crawl: Crawl,
+    pub k10: Option<k10::Suspension>,
+    #[cfg(feature = "kotor-drive")]
+    kotor_enabled: bool,
     /// Winch line to an anchor, when rigged.
     pub winch: Option<Winch>,
     /// Mud coat on the body and wet tyres.
@@ -319,6 +323,9 @@ impl Vehicle {
             hinges: [Hinge::default(); 6],
             prev_vel: Vec3::ZERO,
             crawl: Crawl::new(archetype == VehicleArchetype::Outlander4x4),
+            k10: None,
+            #[cfg(feature = "kotor-drive")]
+            kotor_enabled: false,
             winch: None,
             grime: Grime::default(),
         }
@@ -381,7 +388,13 @@ impl Vehicle {
     /// Driver eye point for a first-person camera.
     #[must_use]
     pub fn seat_eye(&self) -> Vec3 {
-        self.pos + self.rot * Vec3::new(self.spec.half_extents[0] * 0.4, self.spec.half_extents[1] * 0.9 + 0.35, -0.15)
+        let local = if self.k10.is_some() {
+            // Inside the authored K10's bench, column and windshield envelope.
+            Vec3::new(0.43, 0.73, -0.39)
+        } else {
+            Vec3::new(self.spec.half_extents[0] * 0.4, self.spec.half_extents[1] * 0.9 + 0.35, -0.15)
+        };
+        self.pos + self.rot * local
     }
 
     /// Put the car back on its wheels at its current spot (keeps the damage).
@@ -412,13 +425,87 @@ impl Vehicle {
         false
     }
 
-    pub fn recover_upright(&mut self, world: &dyn WorldQuery) {
-        let yaw = self.yaw();
-        let fresh = Self::with_spec(self.archetype, self.spec, self.pos, yaw, world);
-        self.pos = fresh.pos + Vec3::Y * 0.3;
+    /// Mount the authored hardpoints in the shared vehicle simulation.
+    pub fn enable_k10_suspension(&mut self, world: &dyn WorldQuery) {
+        let suspension = k10::Suspension::default();
+        let ground = world.ground_below(self.pos + Vec3::Y);
+        self.pos.y = ground + k10::CG_HEIGHT;
+        for (i, wheel) in self.wheels.iter_mut().enumerate() {
+            wheel.hub_rest = suspension.hub_local(i);
+            wheel.hub = self.pos + self.rot * wheel.hub_rest;
+            wheel.compression = k10::DROOP;
+        }
+        self.k10 = Some(suspension);
+    }
+
+    pub fn reseat(&mut self, at: Vec3, yaw: f32, world: &dyn WorldQuery) {
+        let mut fresh = Self::with_spec(self.archetype, self.spec, at, yaw, world);
+        if self.k10.is_some() {
+            fresh.enable_k10_suspension(world);
+        }
+        self.pos = fresh.pos;
         self.rot = fresh.rot;
         self.vel = Vec3::ZERO;
         self.ang = Vec3::ZERO;
+        for (wheel, fresh_wheel) in self.wheels.iter_mut().zip(fresh.wheels) {
+            wheel.hub = fresh_wheel.hub;
+            wheel.hub_rest = fresh_wheel.hub_rest;
+            wheel.compression = fresh_wheel.compression;
+        }
+        self.k10 = fresh.k10;
+    }
+
+    pub fn recover_upright(&mut self, world: &dyn WorldQuery) {
+        self.reseat(self.pos, self.yaw(), world);
+        self.pos.y += 0.3;
+        for wheel in &mut self.wheels {
+            wheel.hub.y += 0.3;
+        }
+    }
+
+    /// Use Kotor's transfer-case ratio, axle torque, and range shift interlock.
+    #[cfg(feature = "kotor-drive")]
+    pub fn enable_kotor_drive(&mut self) {
+        self.kotor_enabled = true;
+        // Manual shifts must pass Kotor's interlock.
+        if self.crawl.capable {
+            self.crawl.auto = false;
+        }
+    }
+
+    #[cfg(feature = "kotor-drive")]
+    pub fn kotor_range(&self) -> Option<kotor_drive::Range> {
+        use kotor_drive::Range;
+        self.kotor_enabled.then(|| {
+            if self.crawl.low_range {
+                Range::FourLow
+            } else if self.crawl.capable || self.spec.front_drive_bias > 0.0 {
+                Range::FourHigh
+            } else {
+                Range::TwoHigh
+            }
+        })
+    }
+
+    /// Toggle high/low and return whether the shift was accepted.
+    pub fn shift_low_range(&mut self, throttle: f32) -> bool {
+        if !self.crawl.capable {
+            return false;
+        }
+        #[cfg(feature = "kotor-drive")]
+        if let Some(mut range) = self.kotor_range() {
+            use kotor_drive::Range;
+            let target = if range == Range::FourLow { Range::FourHigh } else { Range::FourLow };
+            if !range.shift(target, self.vel.length(), throttle) {
+                return false;
+            }
+            self.crawl.low_range = range == Range::FourLow;
+            return true;
+        }
+        #[cfg(not(feature = "kotor-drive"))]
+        let _ = throttle;
+        self.crawl.toggle_low();
+        true
     }
 
     /// Advance one 1/120 s tick.
@@ -447,7 +534,7 @@ impl Vehicle {
         let up = self.up();
         let v_fwd = self.vel.dot(fwd);
         let mass = spec.mass_kg;
-        let sag = mass * G * 0.25 / spec.suspension_stiffness;
+        let sag = if self.k10.is_some() { k10::DROOP } else { mass * G * 0.25 / spec.suspension_stiffness };
 
         // ---- drivetrain intent: forward / brake / reverse
         let (mut drive, mut brake) = (inp.throttle, inp.brake);
@@ -483,11 +570,20 @@ impl Vehicle {
 
         // ---- engine torque
         let fd = spec.final_drive();
-        let ratio = match self.gear {
+        let gear_ratio = match self.gear {
             -1 => -spec::REVERSE_RATIO,
             g if g >= 1 => spec.gear_ratios[(g - 1) as usize],
             _ => 0.0,
-        } * self.crawl.range();
+        };
+        let range_ratio = self.crawl.range();
+        let front_bias = spec.front_drive_bias;
+        #[cfg(feature = "kotor-drive")]
+        let kotor_range = self.kotor_range();
+        #[cfg(feature = "kotor-drive")]
+        let (range_ratio, front_bias) = kotor_range.map_or((range_ratio, front_bias), |range| {
+            (range.ratio(), range.axle_torque(1.0).front_nm / range.ratio())
+        });
+        let ratio = gear_ratio * range_ratio;
         let health = (1.0 - self.damage.front_peak * 0.58).clamp(0.32, 1.0) * if self.submerged > 0.6 { 0.0 } else { 1.0 };
         self.boosting = inp.boost && drive > 0.1 && self.boost_charge > 0.02;
         if self.boosting {
@@ -495,7 +591,7 @@ impl Vehicle {
         } else {
             self.boost_charge = (self.boost_charge + dt * 0.05).min(1.0);
         }
-        let driven: Vec<usize> = (0..4).filter(|&i| self.wheels[i].attached && (spec.front_drive_bias > 0.0 || i >= 2)).collect();
+        let driven: Vec<usize> = (0..4).filter(|&i| self.wheels[i].attached && (front_bias > 0.0 || i >= 2)).collect();
         let wheel_rpm = if driven.is_empty() {
             0.0
         } else {
@@ -511,6 +607,12 @@ impl Vehicle {
             spec.peak_torque() * spec.torque_curve(self.rpm) * drive * health * if self.boosting { 1.42 } else { 1.0 }
         };
         let t_axle = t_engine * ratio * fd;
+        let axle_torques = [t_axle * front_bias, t_axle * (1.0 - front_bias)];
+        #[cfg(feature = "kotor-drive")]
+        let axle_torques = kotor_range.map_or(axle_torques, |range| {
+            let torque = range.axle_torque(t_engine * gear_ratio * fd);
+            [torque.front_nm, torque.rear_nm]
+        });
         let wheel_inertia = spec.wheel_inertia();
 
         // ---- wheels: multi-point contact patches, springs, tyres
@@ -520,7 +622,7 @@ impl Vehicle {
         let mut contacts = 0;
         let mut ray_hit = [false; 4];
         let r = spec.wheel_radius_m;
-        let d_max = spec.suspension_rest_m + 0.06;
+        let d_max = spec.suspension_rest_m + if self.k10.is_some() { 0.0 } else { 0.06 };
         let static_n = mass * G * 0.25;
         let tyre_area = spec.wheel_width_m * r * 0.65 * self.crawl.area_scale();
         // adaptive patch LOD (xtricky tire-contact.js): 5x3 when crawling, 3x1 at speed
@@ -541,7 +643,11 @@ impl Vehicle {
                 w.contacts = 0;
                 continue;
             }
-            let m_local = w.hub_rest + Vec3::Y * (spec.suspension_rest_m - sag);
+            let rest = self.k10.as_ref().map_or(w.hub_rest, |suspension| {
+                let hub = suspension.hub_local(i);
+                Vec3::new(hub.x, w.hub_rest.y, hub.z)
+            });
+            let m_local = rest + Vec3::Y * (spec.suspension_rest_m - sag);
             let m = self.pos + self.rot * m_local;
             let dir = -up;
             if dir.y > -0.3 {
@@ -704,8 +810,15 @@ impl Vehicle {
         // springs + dampers + anti-roll bars
         let k = spec.suspension_stiffness;
         let c = spec.suspension_damping;
+        let native_loads = self.k10.as_mut().map(|rig| rig.solve(dt, mass, comp, ray_hit));
         let mut loads = [0.0f32; 4];
         for i in 0..4 {
+            if let (Some(rig), Some(native_loads)) = (&self.k10, native_loads) {
+                self.wheels[i].hub = self.pos + self.rot * rig.hub_local(i);
+                self.wheels[i].compression = if ray_hit[i] { comp[i] } else { 0.0 };
+                loads[i] = native_loads[i];
+                continue;
+            }
             if !ray_hit[i] {
                 self.wheels[i].compression = 0.0;
                 continue;
@@ -779,13 +892,12 @@ impl Vehicle {
             // drive + brake on the wheel spin
             let ww = &mut self.wheels[i];
             let front = i < 2;
-            let share = if front { spec.front_drive_bias } else { 1.0 - spec.front_drive_bias };
             let n_axle = if front {
                 usize::from(self.damage.detached(PartKind::WheelFL)) + usize::from(self.damage.detached(PartKind::WheelFR))
             } else {
                 usize::from(self.damage.detached(PartKind::WheelRL)) + usize::from(self.damage.detached(PartKind::WheelRR))
             };
-            let mut t_drive = t_axle * share / (2 - n_axle).max(1) as f32;
+            let mut t_drive = axle_torques[usize::from(!front)] / (2 - n_axle).max(1) as f32;
             if self.crawl.capable && n_axle == 0 && !self.crawl.lockers[usize::from(!front)] && dry_axle[usize::from(!front)] {
                 t_drive = crawl::open_split(t_drive, caps[i], caps[i ^ 1], if self.crawl.low_range { 30.0 } else { 1500.0 });
             }

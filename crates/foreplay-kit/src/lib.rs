@@ -125,6 +125,7 @@ pub struct TemplateLaunch {
     pub height: u32,
     pub render_scale: f64,
     pub frame_budget_ms: f64,
+    pub vehicle: Option<String>,
 }
 
 impl Default for TemplateLaunch {
@@ -134,6 +135,7 @@ impl Default for TemplateLaunch {
             height: 900,
             render_scale: 1.0,
             frame_budget_ms: 16.7,
+            vehicle: None,
         }
     }
 }

@@ -32,7 +32,7 @@ Start with the default sandbox: `cargo run -p foreplay-kit --bin fpkit -- new my
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
 | **Engine core (IR, core, platform, assets)** `engine-core` | shipping (27595 lines) | Scene IR, ECS core types and transforms, platform layer (Linux, macOS, Windows, WebGPU, SexOS), asset loading (glTF, BVH, mannequins). | `crates/foreplay-ir`<br>`crates/foreplay-core/src/lib.rs`<br>`crates/foreplay-platform`<br>`crates/foreplay-assets` | `ForeplayTransform3D`, `HostTarget` |
-| **Play runtime (window, input, HUD, game loop)** `play-runtime` | shipping (3629 lines) | The game loop every sandbox game runs on: winit window, keyboard/mouse/pad mapping, fixed 120 Hz ticks, dynamic resolution, scripted headless runs with screenshots, HUD, the island game state machine that owns every activity, and the project launcher. | `crates/foreplay-showcase/src/play/app.rs`<br>`crates/foreplay-showcase/src/play/game.rs`<br>`crates/foreplay-showcase/src/play/hud.rs`<br>`crates/foreplay-showcase/src/play/mod.rs`<br>`crates/foreplay-showcase/src/launch.rs` | `Game`, `PlayInput`, `PlayFrame`, `IslandGame`, `run_project`, `PluginGate` |
+| **Play runtime (window, input, HUD, game loop)** `play-runtime` | shipping (3682 lines) | The game loop every sandbox game runs on: winit window, keyboard/mouse/pad mapping, fixed 120 Hz ticks, dynamic resolution, scripted headless runs with screenshots, HUD, the island game state machine that owns every activity, and the project launcher. | `crates/foreplay-showcase/src/play/app.rs`<br>`crates/foreplay-showcase/src/play/game.rs`<br>`crates/foreplay-showcase/src/play/hud.rs`<br>`crates/foreplay-showcase/src/play/mod.rs`<br>`crates/foreplay-showcase/src/launch.rs` | `Game`, `PlayInput`, `PlayFrame`, `IslandGame`, `run_project`, `PluginGate` |
 
 ## gameplay
 
@@ -47,7 +47,7 @@ Start with the default sandbox: `cargo run -p foreplay-kit --bin fpkit -- new my
 | **Hyper port (Track H, source-faithful)** `hyper-port` | experimental (41697 lines) | The source-faithful Rust port of the Hyper game-dev suite: session, navigation, survival, construction, narrative, widgets. Behaviour parity only; keep its assets separate from Fernbank. | `crates/foreplay-player/src/hyper`<br>`crates/foreplay-player/src/hyper_play`<br>`crates/foreplay-player/src/hyper.rs`<br>`crates/foreplay-player/src/hyper_play.rs` | `PlayState` |
 | **Hyper survival sim (Oxide in Foreplay)** `hyper-survival` | shipping (22098 lines) | Headless bevy_ecs survival world: inventory, crafting, building snap, vitals, modifiers, living world, large battles, social economy; the Hyper Multiplayer Survival rules rebuilt schema-first. | `crates/foreplay-sim` | `SimWorld`, `SimConfig` |
 | **Jetpack** `jetpack` | shipping (202 lines) | Backpack thruster from any on-foot or airborne mode: hover by default, full thrust on jump, sink on crouch, strafe and boost, fuel that refills on the ground, flame-out into a fall. | `crates/foreplay-gameplay/src/avatar/jetpack.rs` | `Jetpack`, `JetpackTuning` |
-| **Kotor Driving** `kotor-drive` | external | Fixed-tick driving replay, surface contact and transfer-case primitives. | https://github.com/xirtus/kotor | `DriveReplay`, `DriveFrame`, `Range` |
+| **Kotor Driving** `kotor-drive` | external | Kotor transfer-case interlocks, torque split and high/low range inside Fernbank's vehicle simulation. | https://github.com/xirtus/kotor | `DriveReplay`, `DriveFrame`, `Range` |
 | **Oxide survival and persistence** `oxide-mst` | shipping (233 lines) | Survival vitals, items, recipes, building, crops, fishing, and authoritative multiplayer with persistence. | `crates/foreplay-gameplay/src/oxide_body.rs`<br>`crates/foreplay-showcase/src/play/survival.rs` | `OxideBody`, `Survival` |
 | **RPG core: items, crafting, quests, saves** `rpg-core` | shipping (17740 lines) | Inventory and equipment, crafting, loot tables, quests, perks, settlements, turn combat and save games as plain Rust data. | `crates/foreplay-rpg` | `Inventory`, `QuestDef`, `QuestState` |
 | **Town life: NPCs, dialogue, quests** `rpg-town` | experimental (3230 lines) | Townsfolk with daily routines and dialogue, pickups, inventory bag, crafting and a quest chain, wired into the island. | `crates/foreplay-showcase/src/play/rpg.rs`<br>`crates/foreplay-showcase/src/play/rpg` | `Rpg`, `RpgConfig`, `RpgEvents` |
@@ -60,7 +60,7 @@ Start with the default sandbox: `cargo run -p foreplay-kit --bin fpkit -- new my
 | **Studied tactical template viewer** `tactical-reference` | experimental (11233 lines) | A local research viewer that requires a separately supplied reference archive. | `crates/foreplay-player/src/bin/voyager_fps.rs` |  |
 | **Foreplay tactical weapons and ballistics** `tactical-weapons` | shipping (2189 lines) | Weapon archetypes, fire modes, optics, attachments, projectile ballistics, hitbox history, and tactical stance. | `crates/foreplay-fps/src/tactical_weapons.rs`<br>`crates/foreplay-fps/src/weapon.rs`<br>`crates/foreplay-fps/src/ballistics.rs`<br>`crates/foreplay-fps/src/attachments.rs`<br>`crates/foreplay-fps/src/feedback.rs` | `WeaponController`, `TacticalBallisticSolver`, `TacticalStance`, `PerspectiveRig` |
 | **Unified 3P / 1P / heroic flight session** `unified-sandbox` | experimental (1293 lines) | Headless fixed-tick session combining third-person traversal, first-person combat, and flight with shared camera rules. | `crates/foreplay-fps/src/unified_sandbox.rs` | `UnifiedSandboxSession`, `SandboxInput` |
-| **Cars (crush, damage, xtricky surfaces)** `vehicles` | shipping (6865 lines) | Drivable cars with suspension, gears, surface grip, crush damage, losing doors and hoods, wrecks and debris; 13 car models in the showcase garage. | `crates/foreplay-gameplay/src/vehicle`<br>`crates/foreplay-showcase/src/play/drive.rs`<br>`crates/foreplay-showcase/src/play/drive` | `Vehicle`, `VehicleArchetype`, `VehicleInput`, `Garage` |
+| **Cars (crush, damage, xtricky surfaces)** `vehicles` | shipping (7482 lines) | Drivable cars with suspension, gears, surface grip, crush damage, losing doors and hoods, wrecks and debris; 13 car models in the showcase garage. | `crates/foreplay-gameplay/src/vehicle`<br>`crates/foreplay-showcase/src/play/drive.rs`<br>`crates/foreplay-showcase/src/play/drive` | `Vehicle`, `VehicleArchetype`, `VehicleInput`, `Garage` |
 | **Wingsuit and parachute** `wingsuit` | shipping (2060 lines) | Wingsuit flight on a real lift/drag polar (banked turns, dive-to-climb zooms, stalls, flare) and a ram-air parachute. | `crates/foreplay-gameplay/src/avatar/flight.rs`<br>`crates/foreplay-fps/src/wingsuit_aerial.rs` | `Polar`, `AerodynamicPolar` |
 
 ## materials
@@ -105,9 +105,9 @@ Start with the default sandbox: `cargo run -p foreplay-kit --bin fpkit -- new my
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
 | **Atlas (semantic task graph)** `atlas` | shipping (8673 lines) | Semantic graph of the project for agents, feel-spec validation, diegetic MCP director. | `crates/foreplay-atlas` | `AtlasGraph`, `FeelSpecValidator` |
-| **Foreplay editor** `editor` | shipping (34256 lines) | egui_dock editor: 2D, 3D, Model, Script, Three.js, Atlas, Port Diff and AssetLib workspaces over EditorCommand. | `crates/foreplay-editor` | `ForeplayEditorApp` |
+| **Foreplay editor** `editor` | shipping (34268 lines) | egui_dock editor: 2D, 3D, Model, Script, Three.js, Atlas, Port Diff and AssetLib workspaces over EditorCommand. | `crates/foreplay-editor` | `ForeplayEditorApp` |
 | **Export and packaging** `export` | shipping (10077 lines) | Game packaging and export targets. | `crates/foreplay-export` |  |
-| **fpkit (plugins and templates)** `fpkit` | shipping (1788 lines) | Plugin catalog, project templates, inventories for project upgrades, and game build system maps. | `crates/foreplay-kit`<br>`plugins` | `Catalog`, `scan`, `new_game`, `system_map` |
+| **fpkit (plugins and templates)** `fpkit` | shipping (1904 lines) | Plugin catalog, project templates, inventories for project upgrades, and game build system maps. | `crates/foreplay-kit`<br>`plugins` | `Catalog`, `scan`, `new_game`, `system_map` |
 | **Godot bridge** `godot-bridge` | shipping (25080 lines) | GDScript parser, GDExtension, .tscn/.tres codecs and port host for Godot projects. | `crates/foreplay-gdscript`<br>`crates/foreplay-gdext`<br>`crates/foreplay-porthost`<br>`crates/foreplay-script` | `GdExportVar` |
 | **Harness (MCP / JSON-RPC)** `harness-mcp` | shipping (11043 lines) | Agent API: drive the engine over JSON-RPC / MCP (scenes, captures, Hyper tools). | `crates/foreplay-harness` | `HarnessSession` |
 | **Polyamour modelling** `polyamour` | shipping (13832 lines) | Half-edge mesh modelling core shared with the Polyamour 3D suite. | `crates/foreplay-polyamour` |  |
@@ -119,7 +119,7 @@ Start with the default sandbox: `cargo run -p foreplay-kit --bin fpkit -- new my
 
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
-| **Flora** `flora` | external | Seeded forests, terrain and trunk queries, seasonal foliage and native GPU rendering. | https://github.com/xirtus/flora.git | `build_world`, `world::Forest`, `render::FloraRenderer` |
+| **Flora** `flora` | external | Flora-grown broadleaf trees with exported leaf and bark geometry in the island woodland. | https://github.com/xirtus/flora.git | `build_world`, `world::Forest`, `render::FloraRenderer` |
 
 ## water
 
@@ -135,10 +135,10 @@ Start with the default sandbox: `cargo run -p foreplay-kit --bin fpkit -- new my
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
 | **Athenaion open world** `athenaion-level` | experimental (21274 lines) | Gemini's ancient-city open-world level (bin athenaion_open_world): architecture meshes, nature lookdev, vehicles. | `crates/foreplay-player/src/bin/athenaion_open_world`<br>`crates/foreplay-player/src/bin/athenaion_open_world.rs` |  |
-| **Causeway** `causeway` | external | Procedural roads, terrain support, runoff and roadside ecology. | https://github.com/xirtus/causeway | `schema::RoadSpec`, `roads::cook_road_corridor` |
-| **Fernbank Island level** `fernbank-island` | shipping (21668 lines) | The showcase island: radial hill town with streets and plaza, harbour, basalt escarpment with triple falls and boulder cascade, glass underwater tunnel, reef and marine life, vegetation, ground and wall textures, camera views and the map. | `crates/foreplay-showcase/src/layout.rs`<br>`crates/foreplay-showcase/src/scene.rs`<br>`crates/foreplay-showcase/src/town.rs`<br>`crates/foreplay-showcase/src/townlife.rs`<br>`crates/foreplay-showcase/src/harbor.rs`<br>`crates/foreplay-showcase/src/marine.rs`<br>`crates/foreplay-showcase/src/vegetation.rs`<br>`crates/foreplay-showcase/src/cliff.rs`<br>`crates/foreplay-showcase/src/cascade.rs`<br>`crates/foreplay-showcase/src/groundtex.rs`<br>`crates/foreplay-showcase/src/walltex.rs`<br>`crates/foreplay-showcase/src/rocktex.rs`<br>`crates/foreplay-showcase/src/views.rs`<br>`crates/foreplay-showcase/src/mapview.rs`<br>`crates/foreplay-showcase/src/noise.rs`<br>`crates/foreplay-showcase/src/mesh.rs`<br>`crates/foreplay-showcase/src/play/world.rs` | `Scene`, `Layout`, `IslandWorld` |
+| **Causeway** `causeway` | external | Causeway road cross-sections and a shared rendered and physical road surface. | https://github.com/xirtus/causeway | `schema::RoadSpec`, `roads::cook_road_corridor` |
+| **Fernbank Island level** `fernbank-island` | shipping (21717 lines) | The showcase island: radial hill town with streets and plaza, harbour, basalt escarpment with triple falls and boulder cascade, glass underwater tunnel, reef and marine life, vegetation, ground and wall textures, camera views and the map. | `crates/foreplay-showcase/src/layout.rs`<br>`crates/foreplay-showcase/src/scene.rs`<br>`crates/foreplay-showcase/src/town.rs`<br>`crates/foreplay-showcase/src/townlife.rs`<br>`crates/foreplay-showcase/src/harbor.rs`<br>`crates/foreplay-showcase/src/marine.rs`<br>`crates/foreplay-showcase/src/vegetation.rs`<br>`crates/foreplay-showcase/src/cliff.rs`<br>`crates/foreplay-showcase/src/cascade.rs`<br>`crates/foreplay-showcase/src/groundtex.rs`<br>`crates/foreplay-showcase/src/walltex.rs`<br>`crates/foreplay-showcase/src/rocktex.rs`<br>`crates/foreplay-showcase/src/views.rs`<br>`crates/foreplay-showcase/src/mapview.rs`<br>`crates/foreplay-showcase/src/noise.rs`<br>`crates/foreplay-showcase/src/mesh.rs`<br>`crates/foreplay-showcase/src/play/world.rs` | `Scene`, `Layout`, `IslandWorld` |
 | **City crowds and traffic** `mass-city` | experimental (3804 lines) | City-scale traffic signal graph and GPU vertex-animation crowd batching. | `crates/foreplay-core/src/mass_city.rs` | `SignalAspect` |
-| **RockForge** `rockforge` | external | Procedural geology, authored rock recipes and terrain-bound caves. | https://github.com/xirtus/Foreplay |  |
+| **RockForge** `rockforge` | external | Procedural geology, authored rock recipes and terrain-bound caves. | https://github.com/xirtus/rockforge | `RockRecipe`, `cook_rock_recipe`, `sdf_caves` |
 | **Terrain generation** `terrain` | mac-only | Terrain graph: mountain synthesis, hydraulic, thermal and glacial erosion, aeolian dunes, cliffs, hydrology, roads with C2 splines and roadside dressing, GPU pool. | `crates/foreplay-terrain` | `synthesize_mountain`, `RoadSpline`, `RoadRouteConfig` |
 
 ## Controls (sandbox)
@@ -160,6 +160,7 @@ Start with the default sandbox: `cargo run -p foreplay-kit --bin fpkit -- new my
 | J | light / cut the jetpack | `jetpack` |
 | Shift (jetpack) | boost | `jetpack` |
 | Space (jetpack) | climb | `jetpack` |
+| Ctrl | Shift the Outlander transfer case between 4H and 4L | `kotor-drive` |
 | Ctrl or C in water | kneel and drink | `oxide-mst` |
 | 1-9 (dialogue) | choose | `rpg-town` |
 | E | talk / pick up / use | `rpg-town` |
@@ -179,7 +180,7 @@ Start with the default sandbox: `cargo run -p foreplay-kit --bin fpkit -- new my
 
 ## Templates
 
-- **Foreplay Sandbox** `sandbox`: A procedural Fernbank Island starter with a curated set of systems for traversal, vehicles, combat, town life, survival, water, weather, and rendering. (33 plugins on)
+- **Foreplay Sandbox** `sandbox`: A procedural Fernbank Island starter with a curated set of systems for traversal, vehicles, combat, town life, survival, water, weather, and rendering. (35 plugins on)
 - **Sisko Combat** `sisko-combat`: GPL-3.0-only tactical combat starter on the procedural Foreplay island, with a shared avatar and first- or third-person aiming. (10 plugins on)
 
 Data-only presets (no `template.fptemplate` yet, cannot be used with `fpkit new`): 2d-platformer, 3d-fighter, action-rpg, city-sample-vehicles, cleanroom-port, cliff-courier, coastal-materials, coastal-temple-island, dystopia-noir, electric-dreams-pcg, ember-garden, ezriver-and-city-crowds, fluid-flux-water, godot-migration, harbor-relay, hyper-rpg, hyper-wayfarer, jrpg-party, kotor-crpg, lantern-crossing, lyra-modular-shooter, moores-rpg, mst-multiplayer-survival, neptune-aaa-starter, ocean-marine-ecosystem, saltworks-crossing, skate-sandbox, standard-heroes, suprasurfer-3jsurf, tartarus-and-xtricky, tekkajem-orbital-mecha, threejs-3jse, tide-mill, tidepark, ultimate-character, voyager-fps, windward-circuit.

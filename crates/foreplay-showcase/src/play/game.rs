@@ -381,20 +381,13 @@ pub struct IslandGame {
 /// Move the first off-road car to `p` facing `dir` (xz), settled on its
 /// wheels; returns the driver's door point and the camera yaw behind it.
 fn park_offroader(garage: &mut Garage, world: &IslandWorld<'_>, p: Vec2, dir: Vec2) -> (Vec3, f32) {
-    let pick = ["bronco", "land-cruiser", "toyota-4runner", "jeep-wrangler", "rock-crawler"]
+    let pick = ["k10", "bronco", "land-cruiser", "toyota-4runner", "jeep-wrangler", "rock-crawler"]
         .iter()
         .find_map(|id| (0..garage.cars.len()).find(|&i| garage.model(i).is_some_and(|m| m.def.id == *id)))
         .or_else(|| (0..garage.cars.len()).find(|&i| garage.cars[i].crawl.capable))
         .unwrap_or(0);
-    let fresh = foreplay_gameplay::Vehicle::with_spec(garage.cars[pick].archetype, garage.cars[pick].spec, Vec3::new(p.x, 0.0, p.y), dir.x.atan2(dir.y), world);
     let car = &mut garage.cars[pick];
-    car.pos = fresh.pos;
-    car.rot = fresh.rot;
-    car.vel = Vec3::ZERO;
-    car.ang = Vec3::ZERO;
-    for (w, fw) in car.wheels.iter_mut().zip(fresh.wheels) {
-        w.hub = fw.hub;
-    }
+    car.reseat(Vec3::new(p.x, 0.0, p.y), dir.x.atan2(dir.y), world);
     let d = car.exit_point();
     (Vec3::new(d.x, world.height(d.x, d.z), d.z), dir.x.atan2(-dir.y))
 }
@@ -449,7 +442,16 @@ impl IslandGame {
     }
 
     pub fn new(scene: Arc<Scene>, spawn: &str) -> Self {
+        Self::new_with_truck(scene, spawn, None)
+    }
+
+    pub(crate) fn new_with_truck(
+        scene: Arc<Scene>,
+        spawn: &str,
+        truck: Option<Arc<super::drive::fit::CarModel>>,
+    ) -> Self {
         IslandWorld::register_props(&scene.content.instanced);
+        scene.layout.scene_props.get_or_init(|| super::world::build_props(&scene.content.instanced));
         let base = match spawn {
             "car" | "lineup" | "crash" | "props_smash" | "explode" | "beach" | "ford" | "crawl" | "palms" | "lamps" => "harbor",
             "skydive" => "lookout",
@@ -462,6 +464,9 @@ impl IslandGame {
         let lay = &scene.layout;
         let world = IslandWorld::new(lay);
         let mut garage = Garage::spawn_island(lay, &world);
+        if let Some(truck) = truck {
+            garage.set_default_k10(truck, lay, &world);
+        }
         let rpg = Rpg::new(lay);
         let combat = Combat::new(lay);
         let causal = CausalFields::new(lay);
@@ -476,7 +481,9 @@ impl IslandGame {
                     let f = c.rot * Vec3::Z;
                     (1..60).take_while(|&k| world.push_out(c.pos + f * k as f32, 1.0) == Vec2::ZERO).count()
                 };
-                if let Some(c) = garage.cars.iter().max_by_key(|c| clear(c)) {
+                if let Some(c) = garage.default_k10().map(|i| &garage.cars[i])
+                    .or_else(|| garage.cars.iter().max_by_key(|c| clear(c)))
+                {
                     let d = c.exit_point();
                     avatar.place(Vec3::new(d.x, world.height(d.x, d.z), d.z), 0.0);
                 }
@@ -742,7 +749,9 @@ impl IslandGame {
     fn seat(&self, i: usize) -> (Vec3, f32) {
         let car = &self.garage.cars[i];
         let fwd = car.rot * Vec3::Z;
-        let hip = car.seat_eye() - car.rot * Vec3::new(0.0, 0.72, 0.0);
+        // The K10's bench pose leaves more room below the windshield eye point.
+        let eye_to_hip = if car.k10.is_some() { 0.82 } else { 0.72 };
+        let hip = car.seat_eye() - car.rot * Vec3::new(0.0, eye_to_hip, 0.0);
         (hip, fwd.x.atan2(fwd.z))
     }
 
@@ -801,8 +810,13 @@ impl IslandGame {
             // Ctrl: transfer case high / low range; Q: rig or drop the winch
             if inp.crouch && !self.prev_input.crouch && self.garage.cars[i].crawl.capable {
                 let c = &mut self.garage.cars[i];
-                c.crawl.toggle_low();
-                let msg = if c.crawl.low_range { "4L: crawl governor, lockers, sway bars off, airing down" } else { "4H" };
+                let msg = if !c.shift_low_range(vi.throttle) {
+                    "Stop and release the throttle to change range"
+                } else if c.crawl.low_range {
+                    "4L: crawl governor, lockers, sway bars off, airing down"
+                } else {
+                    "4H"
+                };
                 self.toast(msg);
             }
             if inp.melee && !self.prev_input.melee && self.garage.cars[i].crawl.capable {
@@ -1210,7 +1224,9 @@ impl IslandGame {
             (ViewMode::Free, _) => ((self.free_pos - self.prev_free_pos).length() / DT * 3.6, "FREE CAMERA".to_string()),
             (_, Some(i)) => {
                 let c = &self.garage.cars[i];
-                let mut m = format!("DRIVING  gear {}", c.gear);
+                let model = self.garage.model(i);
+                let name = model.as_ref().map_or("DRIVING", |model| model.def.label);
+                let mut m = format!("{name}  gear {}", c.gear);
                 if c.crawl.capable {
                     let cr = &c.crawl;
                     if cr.low_range {
@@ -1367,9 +1383,15 @@ impl Game for IslandGame {
         // body first: the 1P camera sits at the posed head
         let mut draws = Vec::new();
         // feet stand on what is drawn (road ribbons over the gameplay floor)
-        let feet_ground = super::hero::ground::FootGround { world: &world, roads: super::hero::ground::island_roads(lay) };
+        let legacy;
+        let feet_ground: &dyn WorldQuery = if lay.causeway.is_some() {
+            &world
+        } else {
+            legacy = super::hero::ground::FootGround { world: &world, roads: super::hero::ground::island_roads(lay) };
+            &legacy
+        };
         self.hero.limb_ik = if self.driving.is_none() && self.skate.is_none() && !self.phys.is_down() { self.traverse.limbs(&self.avatar, dt) } else { None };
-        let body = if self.phys.active() && self.driving.is_none() { self.hero.pose_with(&anim, &feet_ground, t, Some(&mut self.phys)) } else { self.hero.pose(&anim, &feet_ground, t) };
+        let body = if self.phys.active() && self.driving.is_none() { self.hero.pose_with(&anim, feet_ground, t, Some(&mut self.phys)) } else { self.hero.pose(&anim, feet_ground, t) };
         let first = self.view_mode == ViewMode::First && self.driving.is_none();
         // always hand combat the hero's grip so it never draws its stand-in weapon
         let (hp, hq) = self.hero.joint_world(super::hero::rig::R_HAND);

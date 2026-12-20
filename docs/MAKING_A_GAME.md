@@ -90,14 +90,22 @@ cargo run --locked -p foreplay-kit --bin fpkit -- new "Harbor Game" \
   --template sandbox --with flora,neptune,sisko,oxide,causeway,kotor-drive,rockforge
 ```
 
-Neptune, Sisko and Oxide are integrated in the island starter. The island
-renderer uses its Neptune water path. Sisko and Oxide also have gameplay
-switches. The map keeps the runner's bundled Git pins even when their
-project selections are cleared. Flora, Causeway and Kotor Driving are linked libraries that game
-code can import from its `systems` module. Connect Flora to the game's
-terrain and frame graph, Causeway to its road support, and Kotor Drive to its
-vehicle simulation. RockForge records the source revision and Foreplay
-entry files for geology and caves. Gaussian fields and Xverse remain catalog
+The default sandbox uses Flora for broadleaf geometry, Causeway for paved
+roads and the matching wheel and foot contact surfaces, and Kotor Drive
+for axle torque and transfer-case shifts. The default truck is the authored
+Chevrolet K10. Its named wheels, beams, shocks, springs and shafts move with
+the suspension. Run with `--spawn crawl`, enter the K10 with **F**, and press
+**Ctrl** while stopped with the throttle released to change between 4H and 4L.
+The sandbox integrates the K10 geometry and spring forces into its vehicle
+simulation. [Vehicle provenance](../crates/foreplay-showcase/assets/k10/README.md)
+
+Select RockForge to generate the island's boulder forms from its standalone
+Rust crate. The crate also exposes CaveForge's SDF mesher. Terrain-bound cave
+authoring is available in the RockForge Foreplay integration.
+
+The starter also includes the Neptune water, Sisko combat and Oxide survival
+integrations. The map keeps the runner's bundled Git pins even when their
+project selections are cleared. Gaussian fields and Xverse remain catalog
 choices.
 
 ### Inspect what the game built

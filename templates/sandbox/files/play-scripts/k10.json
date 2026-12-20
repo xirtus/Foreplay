@@ -1,0 +1,8 @@
+[
+  {"t": 0.45, "shot": "approach"},
+  {"t": 0.60, "vehicle": true},
+  {"t": 0.95, "crouch": true},
+  {"t": 1.12, "crouch": false, "shot": "transfer_case"},
+  {"t": 1.20, "mv": [0.0, 0.45]},
+  {"t": 2.20, "shot": "crawl"}
+]

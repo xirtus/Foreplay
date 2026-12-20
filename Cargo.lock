@@ -852,6 +852,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "causeway"
+version = "0.1.0"
+source = "git+https://github.com/xirtus/causeway?rev=023d4e5e561abe4f9d4dbe524662c9c972882005#023d4e5e561abe4f9d4dbe524662c9c972882005"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "libm",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "cc"
 version = "1.11.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1799,6 +1811,18 @@ dependencies = [
 
 [[package]]
 name = "foreplay-flora"
+version = "0.1.0"
+source = "git+https://github.com/xirtus/flora.git?rev=47ee78b66a26d0560259c1c56ca7c1c4f4d26a88#47ee78b66a26d0560259c1c56ca7c1c4f4d26a88"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "image",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
+name = "foreplay-flora"
 version = "1.1.0"
 dependencies = [
  "bevy_math",
@@ -1831,6 +1855,7 @@ name = "foreplay-gameplay"
 version = "1.1.0"
 dependencies = [
  "bevy_math",
+ "kotor-drive",
  "neptune",
  "oxide-mst",
 ]
@@ -2040,11 +2065,13 @@ version = "1.1.0"
 dependencies = [
  "bevy_math",
  "bytemuck",
+ "causeway",
  "foreplay-abilities",
  "foreplay-ai",
  "foreplay-assets",
  "foreplay-audio",
  "foreplay-core",
+ "foreplay-flora 0.1.0",
  "foreplay-fps",
  "foreplay-gameplay",
  "foreplay-physics",
@@ -2053,6 +2080,7 @@ dependencies = [
  "gltf",
  "image",
  "pollster",
+ "rockforge",
  "serde",
  "serde_json",
  "wgpu",
@@ -2876,6 +2904,11 @@ name = "khronos_api"
 version = "3.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
+
+[[package]]
+name = "kotor-drive"
+version = "0.1.0"
+source = "git+https://github.com/xirtus/kotor?rev=f826d6a435389e0907513ac9423b9a586807cbdc#f826d6a435389e0907513ac9423b9a586807cbdc"
 
 [[package]]
 name = "kurbo"
@@ -4302,6 +4335,16 @@ name = "robust"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e27ee8bb91ca0adcf0ecb116293afa12d393f9c2b9b9cd54d33e8078fe19839"
+
+[[package]]
+name = "rockforge"
+version = "0.1.0"
+source = "git+https://github.com/xirtus/rockforge?rev=948cf179e99798f08925f5af8ab7e243e67efebd#948cf179e99798f08925f5af8ab7e243e67efebd"
+dependencies = [
+ "bevy_math",
+ "serde",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "roxmltree"

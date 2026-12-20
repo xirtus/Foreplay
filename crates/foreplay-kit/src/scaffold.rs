@@ -255,7 +255,8 @@ fn project_json(
             "width": t.launch.width,
             "height": t.launch.height,
             "render_scale": t.launch.render_scale,
-            "frame_budget_ms": t.launch.frame_budget_ms
+            "frame_budget_ms": t.launch.frame_budget_ms,
+            "vehicle": t.launch.vehicle
         },
         "plugins": plugins,
         "engine_source": engine,
@@ -301,6 +302,7 @@ pub fn agent_guide(c: &Catalog, name: &str, template: &str, engine: &str, plugin
          - Keep the entry point as runner setup. Put new game-owned mechanics in their own Rust modules, and keep tuning profiles, scene bindings, and assets in project data. Reuse documented engine contracts for provider selection and keep a runnable check with each reusable mechanic.\n\
          - Run: `cargo run --release` (window). Headless check: `cargo run --release -- --play-script play-scripts/smoke.json --capture captures`.\n\
          - Read `Game.system-map.json` for system pins and `src/systems.rs` for the Rust entry points. Inspect the build's map with `cargo run --release -- --system-map`. Commit `Cargo.lock` after the first build, then use `--locked` for repeat builds.\n\
+         - For Fernbank art and playtest changes, launch this project and check the loaded asset IDs and provider logs against the project map. Use `{engine}/docs/design/fernbank-primitive-audit.md` to track remaining legacy assets and preserve approved defaults.\n\
          - Our code is GPL-3.0 (engine runtime crates MPL-2.0). Only our own or CC0 assets; never commit third-party game assets.\n"
     );
     let _ = writeln!(s, "## Plugins in this game\n");

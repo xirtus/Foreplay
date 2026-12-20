@@ -27,5 +27,6 @@ pub mod townlife;
 pub mod rooftile;
 pub mod greek;
 pub mod scene;
+mod sandbox_systems;
 pub mod views;
 pub mod water_rt;

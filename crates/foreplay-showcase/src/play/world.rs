@@ -228,14 +228,14 @@ const GRID_CELL: f32 = 8.0;
 const GRID_MARGIN: f32 = 1.5;
 
 #[derive(Clone, Debug)]
-struct Cells {
+pub(crate) struct Cells {
     nx: usize,
     nz: usize,
     cells: Vec<Vec<u32>>,
 }
 
 impl Cells {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let nx = (2.0 * EXT_X / GRID_CELL).ceil() as usize + 1;
         let nz = (2.0 * EXT_Z / GRID_CELL).ceil() as usize + 1;
         Self { nx, nz, cells: vec![Vec::new(); nx * nz] }
@@ -245,7 +245,7 @@ impl Cells {
         let j = ((p.y + EXT_Z) / GRID_CELL).floor().clamp(0.0, (self.nz - 1) as f32) as usize;
         (i, j)
     }
-    fn insert(&mut self, id: u32, lo: Vec2, hi: Vec2) {
+    pub(crate) fn insert(&mut self, id: u32, lo: Vec2, hi: Vec2) {
         let (i0, j0) = self.ij(lo - Vec2::splat(GRID_MARGIN));
         let (i1, j1) = self.ij(hi + Vec2::splat(GRID_MARGIN));
         for j in j0..=j1 {
@@ -254,7 +254,7 @@ impl Cells {
             }
         }
     }
-    fn at(&self, p: Vec2) -> &[u32] {
+    pub(crate) fn at(&self, p: Vec2) -> &[u32] {
         let (i, j) = self.ij(p);
         &self.cells[j * self.nx + i]
     }
@@ -393,7 +393,7 @@ impl RoadDecks {
     }
 }
 
-struct Props {
+pub(crate) struct Props {
     /// (centre, radius, bottom, top, walkable)
     items: Vec<(Vec2, f32, f32, f32, bool)>,
     cells: Cells,
@@ -825,9 +825,13 @@ impl<'a> IslandWorld<'a> {
         PROPS.get_or_init(|| build_props(sets));
     }
 
+    fn props(&self) -> Option<&Props> {
+        self.lay.scene_props.get().or_else(|| PROPS.get())
+    }
+
     /// Number of static solids and decks (diagnostics).
     pub fn collider_counts(&self) -> (usize, usize, usize) {
-        (self.st.solids.len(), self.st.decks.len(), PROPS.get().map_or(0, |p| p.items.len()))
+        (self.st.solids.len(), self.st.decks.len(), self.props().map_or(0, |p| p.items.len()))
     }
 
     /// The breaking surf set's parameters (see [`surf_wave_params`]).
@@ -845,7 +849,11 @@ impl<'a> IslandWorld<'a> {
     /// is on another level.
     pub fn road_top(&self, x: f32, z: f32) -> Option<f32> {
         let h = self.lay.h(x, z);
-        self.st.roads.top(Vec2::new(x, z), h)
+        let point = Vec2::new(x, z);
+        match &self.lay.causeway {
+            Some(support) => support.at(point, h, ROAD_MAX_LIFT).map(|(height, _)| height),
+            None => self.st.roads.top(point, h),
+        }
     }
 
     /// Floor of the dry room containing `p` (tunnel, hub, domes, ramp).
@@ -940,17 +948,26 @@ impl<'a> IslandWorld<'a> {
                 return None;
             }
         }
-        if p.y > h + 0.25 {
+        let causeway = self.lay.causeway.as_ref()
+            .and_then(|support| support.at(q, h, ROAD_MAX_LIFT))
+            .filter(|(height, _)| (height - p.y).abs() < 0.16);
+        if causeway.is_none() && p.y > h + 0.25 {
             // on a boulder (domed prop) or a walkable roof / wall top
-            let on_rock = PROPS.get().is_some_and(|pr| pr.cells.at(q).iter().any(|&i| {
+            let on_rock = self.props().is_some_and(|pr| pr.cells.at(q).iter().any(|&i| {
                 let (c, rad, _, _, walk) = pr.items[i as usize];
                 walk && q.distance(c) <= rad
             }));
             return on_rock.then(|| FieldState { roughness: 0.8, ..FieldState::of(Material::Rock).wet(self.rock_wetness(q, p.y, h)) });
         }
         let m = self.lay.masks(p.x, p.z);
-        let road = smoothstep(0.3, 0.7, m.road);
-        let paved = smoothstep(0.3, 0.7, m.paved) * (1.0 - road);
+        let (road, paved) = match causeway {
+            Some((_, Surface::Asphalt)) => (1.0, 0.0),
+            Some((_, Surface::Cobble)) => (0.0, 1.0),
+            _ => {
+                let road = smoothstep(0.3, 0.7, m.road);
+                (road, smoothstep(0.3, 0.7, m.paved) * (1.0 - road))
+            }
+        };
         let rest = 1.0 - road - paved;
         let sand = smoothstep(1.6, 0.9, h) * rest;
         let rock = smoothstep(32.0, 44.0, self.lay.slope_deg(p.x, p.z)) * (rest - sand).max(0.0);
@@ -1059,7 +1076,7 @@ fn rock_dome(c: Vec2, rad: f32, bottom: f32, top: f32, q: Vec2) -> f32 {
     top - 0.6 * (top - base).max(0.0) * d * d
 }
 
-fn build_props(sets: &[InstancedSet]) -> Props {
+pub(crate) fn build_props(sets: &[InstancedSet]) -> Props {
     let mut items = Vec::new();
     for set in sets {
         let name = set.name.as_str();
@@ -1145,7 +1162,7 @@ impl WorldQuery for IslandWorld<'_> {
                 out += n * (r - d);
             }
         }
-        if let Some(props) = PROPS.get() {
+        if let Some(props) = self.props() {
             for &i in props.cells.at(q) {
                 let (c, rad, bottom, top, walk) = props.items[i as usize];
                 // a rock's dome is a floor: only the part below the rim pushes
@@ -1190,7 +1207,7 @@ impl WorldQuery for IslandWorld<'_> {
                 g = s.top;
             }
         }
-        if let Some(props) = PROPS.get() {
+        if let Some(props) = self.props() {
             for &i in props.cells.at(q) {
                 let (c, rad, bottom, top, walk) = props.items[i as usize];
                 if walk && q.distance(c) <= rad {
@@ -1223,6 +1240,9 @@ impl WorldQuery for IslandWorld<'_> {
         let h = self.lay.h(x, z);
         if self.river_at(q).is_some_and(|(level, _)| level - h > 0.25) {
             return Surface::Shallows;
+        }
+        if let Some((_, surface)) = self.lay.causeway.as_ref().and_then(|support| support.at(q, h, ROAD_MAX_LIFT)) {
+            return surface;
         }
         if h < -0.3 {
             Surface::Shallows

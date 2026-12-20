@@ -23,7 +23,7 @@
 use super::app::{DynRes, InputState, TICK};
 use super::game::IslandGame;
 use super::Game;
-use crate::launch::{island_game, play_scene, project_options, LaunchOptions, PluginGate};
+use crate::launch::{try_island_game, play_scene, project_options, LaunchOptions, PluginGate};
 use crate::render::Renderer;
 use crate::scene::Scene;
 use std::path::Path;
@@ -93,9 +93,9 @@ impl HostSession {
 
     /// Build from explicit options.
     pub fn with_options(opts: LaunchOptions) -> Result<Self, String> {
-        let scene = Arc::new(play_scene());
+        let scene = Arc::new(play_scene(&opts));
         let renderer = Renderer::new(&scene).map_err(|e| format!("renderer: {e:?}"))?;
-        let mut game = island_game(scene.clone(), &opts);
+        let mut game = try_island_game(scene.clone(), &opts)?;
         // the host plays the sound: never open the machine's output device
         game.inner.alive.audio.use_virtual();
         let mut renderer = renderer;

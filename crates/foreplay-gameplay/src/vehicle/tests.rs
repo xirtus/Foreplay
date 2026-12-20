@@ -21,6 +21,29 @@ fn new_car(w: &TestWorld, a: VehicleArchetype) -> Vehicle {
     c
 }
 
+#[cfg(feature = "kotor-drive")]
+#[test]
+fn selected_kotor_transfer_case_controls_low_range() {
+    use kotor_drive::Range;
+
+    let world = TestWorld::flat();
+    let mut car = new_car(&world, VehicleArchetype::Outlander4x4);
+    car.vel = Vec3::Z * 2.0;
+    assert!(car.shift_low_range(0.5));
+    assert!(car.crawl.low_range);
+    assert!(car.shift_low_range(0.5));
+    car.enable_kotor_drive();
+    assert!(!car.shift_low_range(0.0));
+    assert_eq!(car.kotor_range(), Some(Range::FourHigh));
+    car.vel = Vec3::ZERO;
+    assert!(!car.shift_low_range(0.2));
+    assert!(car.shift_low_range(0.0));
+    assert_eq!(car.kotor_range(), Some(Range::FourLow));
+    drive(&mut car, &world, 1.0, |_| VehicleInput { throttle: 0.4, ..Default::default() });
+    assert_eq!(car.kotor_range(), Some(Range::FourLow));
+    assert!(car.pos.is_finite() && car.vel.is_finite());
+}
+
 #[test]
 fn settles_on_its_suspension() {
     let w = TestWorld::flat();

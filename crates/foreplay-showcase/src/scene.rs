@@ -3,6 +3,7 @@
 
 use crate::layout::{Layout, RoadKind, LAKE_LEVEL, POOL_LEVEL};
 use crate::mesh::{mat, Content, Mesh, Paint, Vertex};
+use crate::sandbox_systems as providers;
 use bevy_math::{Vec2, Vec3};
 
 /// Water surface kinds (stored in `Vertex::mat` of the water mesh).
@@ -22,10 +23,22 @@ pub struct Scene {
     pub atlas: image::RgbaImage,
 }
 
+/// Systems with alternative implementations in the island.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SceneSystems {
+    pub flora: bool,
+    pub causeway: bool,
+    pub rockforge: bool,
+}
+
 impl Scene {
     pub fn build() -> Self {
+        Self::build_with(SceneSystems::default())
+    }
+
+    pub fn build_with(systems: SceneSystems) -> Self {
         let t = std::time::Instant::now();
-        let layout = Layout::new();
+        let mut layout = Layout::new();
         eprintln!("[scene] layout {:?}", t.elapsed());
         let mut content = Content::default();
         let t = std::time::Instant::now();
@@ -35,13 +48,25 @@ impl Scene {
         content.merge(crate::marine::build(&layout));
         eprintln!("[scene] harbour+marine {:?}", t.elapsed());
         content.merge(crate::vegetation::build(&layout));
+        if systems.flora {
+            providers::grow_broadleaves(&mut content);
+        }
+        if systems.rockforge {
+            providers::cook_boulders(&mut content);
+        }
         eprintln!("[scene] vegetation {:?}", t.elapsed());
         // high-detail escarpment rock over the stretched heightfield cliff band
         content.opaque.append(&layout.cliff.mesh(&layout), bevy_math::Mat4::IDENTITY);
         // tiered boulder cascade under the falls
         content.opaque.append(&layout.cascade.mesh, bevy_math::Mat4::IDENTITY);
         let atlas = crate::vegetation::foliage_atlas();
-        let roads = build_roads(&layout);
+        let roads = if systems.causeway {
+            let (mesh, support) = providers::cook_roads(&layout);
+            layout.causeway = Some(support);
+            mesh
+        } else {
+            build_roads(&layout)
+        };
         let inland_water = build_inland_water(&layout);
         let inst: usize = content.instanced.iter().map(|s| s.mesh.triangle_count() * s.instances.len()).sum();
         eprintln!(

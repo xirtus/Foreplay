@@ -35,9 +35,19 @@
     "vehicles",
     "vfx",
     "tactical-weapons",
-    "wingsuit"
+    "wingsuit",
+    "causeway",
+    "kotor-drive"
   ],
-  "bundled_sources": ["neptune", "oxide-mst", "tactical-weapons"],
+  "bundled_sources": [
+    "neptune",
+    "oxide-mst",
+    "tactical-weapons",
+    "flora",
+    "causeway",
+    "kotor-drive",
+    "rockforge"
+  ],
   "files": "files",
   "level": "fernbank-island",
   "spawn": "plaza",
@@ -45,6 +55,7 @@
     "width": 1600,
     "height": 900,
     "render_scale": 1.0,
-    "frame_budget_ms": 16.7
+    "frame_budget_ms": 16.7,
+    "vehicle": "k10"
   }
 }

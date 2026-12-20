@@ -78,6 +78,7 @@ type CacheKey = (usize, u8, [u32; 4]);
 /// The island's cars.
 pub struct Garage {
     pub cars: Vec<Vehicle>,
+    kotor_drive: bool,
     /// Body colour per car (overrides the archetype's paint).
     pub liveries: Vec<[f32; 4]>,
     /// Converted meshes, keyed by part mesh identity + material + colour.
@@ -129,14 +130,48 @@ impl Garage {
     /// An empty garage (add cars with [`Garage::push`]).
     #[must_use]
     pub fn new() -> Self {
-        Self { cars: Vec::new(), liveries: Vec::new(), cache: Mutex::new(HashMap::new()), skins: Mutex::new(Vec::new()), shards: Vec::new(), autopilot: HashMap::new() }
+        Self { cars: Vec::new(), kotor_drive: false, liveries: Vec::new(), cache: Mutex::new(HashMap::new()), skins: Mutex::new(Vec::new()), shards: Vec::new(), autopilot: HashMap::new() }
     }
 
-    pub fn push(&mut self, car: Vehicle, livery: [f32; 4]) -> usize {
+    pub(crate) fn enable_kotor_drive(&mut self) {
+        self.kotor_drive = true;
+        for car in &mut self.cars {
+            car.enable_kotor_drive();
+        }
+        eprintln!("[kotor-drive] transfer case and axle torque enabled for {} cars", self.cars.len());
+    }
+
+    pub fn push(&mut self, mut car: Vehicle, livery: [f32; 4]) -> usize {
+        if self.kotor_drive {
+            car.enable_kotor_drive();
+        }
         self.cars.push(car);
         self.liveries.push(livery);
         self.skins_mut().push(None);
         self.cars.len() - 1
+    }
+
+    pub(crate) fn set_default_k10(&mut self, model: Arc<CarModel>, layout: &Layout, world: &dyn WorldQuery) {
+        let index = self.cars.iter().position(|car| car.crawl.capable);
+        let (at, yaw) = index.map_or((layout.harbor.plaza, 0.0), |i| {
+            (self.cars[i].pos, self.cars[i].yaw())
+        });
+        let mut truck = Vehicle::with_spec(model.archetype, model.spec, at, yaw, world);
+        truck.enable_k10_suspension(world);
+        truck.set_part_boxes(model.part_boxes);
+        let index = if let Some(i) = index {
+            self.cars[i] = truck;
+            self.liveries[i] = [1.0; 4];
+            i
+        } else {
+            self.push(truck, [1.0; 4])
+        };
+        eprintln!("[vehicle] default Chevrolet K10 uses the authored body and solid-axle suspension ({} triangles)", model.triangles);
+        self.skins_mut()[index] = Some(CarSkin::new(model));
+    }
+
+    pub(crate) fn default_k10(&self) -> Option<usize> {
+        self.cars.iter().position(|car| car.k10.is_some())
     }
 
     fn skins_mut(&mut self) -> &mut Vec<Option<CarSkin>> {
