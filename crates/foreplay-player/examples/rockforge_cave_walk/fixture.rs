@@ -149,6 +149,7 @@ pub fn built_scene(
     natural: bool,
     study: Option<&Study>,
     detailed: bool,
+    connected: bool,
 ) -> Result<IrScene, String> {
     let walk = study.map_or(ORIGINAL_WALK, |study| study.walk);
     let mut scene = IrScene::new(study.map_or(family.name(), |study| study.name));
@@ -241,6 +242,17 @@ pub fn built_scene(
     );
     if let Some(study) = study {
         study.tune_recipe(&mut recipe, family, detailed);
+    }
+    if connected {
+        recipe.structure.portal_ledge_m = Some(match family {
+            Family::Basalt => 0.65,
+            Family::Karst => 0.57,
+            Family::Sandstone => 0.61,
+        });
+        if matches!(family, Family::Sandstone) {
+            recipe.structure.rib_definition = Some(1.0);
+            recipe.structure.face_detail_m = Some(0.145);
+        }
     }
     recipe.passages = [&walk.main[2..], walk.branch.as_slice(), &walk.branch[2..]]
         .into_iter()

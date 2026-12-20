@@ -269,6 +269,7 @@ pub struct RockCaveField<F> {
     joint_axis: Vec3,
     natural_passage: bool,
     face_detail_m: f32,
+    rib_definition: f32,
     bed_pitch_m: f32,
     geology_origin: Vec3,
 }
@@ -338,6 +339,7 @@ impl<F: SdfField> RockCaveField<F> {
             joint_axis: Vec3::new(joint_x, 0.17, joint_z),
             natural_passage: recipe.structure.natural_passage,
             face_detail_m: recipe.structure.face_detail_m.unwrap_or_default(),
+            rib_definition: recipe.structure.rib_definition.unwrap_or_default(),
             bed_pitch_m: recipe.strata_spacing_m.unwrap_or(0.32),
             geology_origin: Vec3::from_array(recipe.geology_origin_m),
         })
@@ -464,8 +466,14 @@ impl<F: SdfField> RockCaveField<F> {
                 let b = ramp_cut(p.dot(Vec3::new(-0.62, 1.45, 2.15)) + (p.x * 0.91 + p.y * 0.84).sin() * 0.21);
                 (a * 0.64 + b * 0.36) * (0.69 + (p.x * 1.61 - p.z * 1.47).sin() * 0.31)
             }
-            _ => ramp_cut(self.geology.structural_height_m(point) / (self.bed_pitch_m * 2.55).max(0.26))
-                * (0.78 + (p.x * 0.83 + p.y * 0.67 - p.z * 0.71).cos() * 0.22),
+            _ => {
+                let phase = self.geology.structural_height_m(point) / (self.bed_pitch_m * 2.55).max(0.26);
+                let band = phase.rem_euclid(1.0);
+                let sharp_lip = (band * 10.0).min((1.0 - band) * 1.65).clamp(0.0, 1.0);
+                let base = ramp_cut(phase);
+                (base + (sharp_lip - base) * self.rib_definition)
+                    * (0.78 + (p.x * 0.83 + p.y * 0.67 - p.z * 0.71).cos() * 0.22)
+            }
         };
         self.face_detail_m * profile
     }

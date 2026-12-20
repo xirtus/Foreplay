@@ -22,12 +22,13 @@ const SPEED_MPS: f32 = 2.4;
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args_os().skip(1);
     let destination = args.next().ok_or(
-        "Usage: rockforge_cave_walk OUTPUT_DIR [--capture] [--primitive | --studies [--details]]",
+        "Usage: rockforge_cave_walk OUTPUT_DIR [--capture] [--primitive | --studies [--details [--connected]]]",
     )?;
     let mut capture = false;
     let mut natural = true;
     let mut study_edition = false;
     let mut detail_edition = false;
+    let mut connected = false;
     for arg in args {
         if arg == "--capture" {
             capture = true;
@@ -37,9 +38,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             study_edition = true;
         } else if arg == "--details" {
             detail_edition = true;
+        } else if arg == "--connected" {
+            connected = true;
         } else {
-            return Err("Expected --capture, --primitive, --studies or --details".into());
+            return Err(format!("Unknown cave walk option: {}", arg.to_string_lossy()).into());
         }
+    }
+    if connected && !detail_edition {
+        return Err("--connected requires --studies --details".into());
     }
     if detail_edition && !study_edition {
         return Err("--details requires --studies".into());
@@ -65,10 +71,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         let folder = root.join(family.key());
         fs::create_dir_all(&folder)?;
-        let original = built_scene(family, natural, study, detail_edition)?;
+        let original = built_scene(family, natural, study, detail_edition, connected)?;
         let regenerated = rebuild_branch(original.clone(), &walk.rebuilt)?;
         let initial_text = original.to_fscn_string();
-        let repeat_text = built_scene(family, natural, study, detail_edition)?.to_fscn_string();
+        let repeat_text =
+            built_scene(family, natural, study, detail_edition, connected)?.to_fscn_string();
         assert_eq!(
             initial_text, repeat_text,
             "same recipe and seed must replay"
@@ -143,6 +150,18 @@ fn main() -> Result<(), Box<dyn Error>> {
                 contacts.portal, contacts.walls, contacts.ceiling, contacts.floor,
             ));
         }
+        if connected {
+            for receipt in [&initial, &rebuilt] {
+                assert!(
+                    receipt.contacts.portal_ledges.iter().all(|&runs| runs >= 2),
+                    "both portals need connected ledges"
+                );
+            }
+            receipt.push_str(&format!(
+                " · connected ledge runs at entrance {} / exit {}",
+                rebuilt.contacts.portal_ledges[0], rebuilt.contacts.portal_ledges[1]
+            ));
+        }
         if capture {
             receipt.push_str(&format!(
                 " · up to {} submitted triangles",
@@ -153,7 +172,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     fs::write(root.join("verification.txt"), report.join("\n") + "\n")?;
     if capture {
-        write_gallery(root, families, study_edition, detail_edition, &report)?;
+        write_gallery(
+            root,
+            families,
+            study_edition,
+            detail_edition,
+            connected,
+            &report,
+        )?;
     }
     Ok(())
 }
@@ -369,6 +395,7 @@ fn write_gallery(
     families: [Family; 3],
     study_edition: bool,
     detail_edition: bool,
+    connected: bool,
     proof: &[String],
 ) -> Result<(), Box<dyn Error>> {
     let mut sections = String::new();
@@ -381,7 +408,9 @@ fn write_gallery(
             frames.push(studies::detail_view(family));
         }
         if study_edition {
-            let hero = if detail_edition {
+            let hero = if connected && !matches!(family, Family::Sandstone) {
+                "portal"
+            } else if detail_edition {
                 "detail"
             } else if matches!(family, Family::Karst) {
                 "chamber"
@@ -393,6 +422,7 @@ fn write_gallery(
         let stills: String = frames.iter().map(|(shot, _, _)| {
             let caption = match *shot {
                 "approach" => "Causeway approach",
+                "portal" if connected => "Connected cliff ledges and graded scree",
                 "portal" => "Embedded breakdown at the cave entrance",
                 "detail" => "Close-up of ribs, joints and embedded fragments",
                 "seam" => "RockForge passage at the tile seam",
@@ -409,7 +439,9 @@ fn write_gallery(
             if study_edition { " study" } else { "" },
         ));
     }
-    let title = if detail_edition {
+    let title = if connected {
+        "RockForge Cave Studies — Ledges and Ribs"
+    } else if detail_edition {
         "RockForge Cave Studies — Close Detail"
     } else if study_edition {
         "RockForge Cave Studies"

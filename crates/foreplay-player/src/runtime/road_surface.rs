@@ -446,7 +446,7 @@ impl RoadScene {
                 self.diagnostics.push(format!("RockForge cave group {sources:?}: Rapier declined a support tile"));
                 continue;
             }
-            if caves.iter().any(|cave| cave.structure.embedded_dressing.unwrap_or_default() > 0.0) {
+            if caves.iter().any(cave_has_dressing) {
                 self.dress_cave_group(&carved, &caves);
             }
             for (index, mesh) in members.into_iter().zip(carved) {
@@ -471,7 +471,7 @@ impl RoadScene {
                 return;
             }
         };
-        for cave in caves.iter().filter(|cave| cave.structure.embedded_dressing.unwrap_or_default() > 0.0) {
+        for cave in caves.iter().filter(|cave| cave_has_dressing(cave)) {
             match cave_dressing::build(&support, cave) {
                 Ok((draw, material, stats)) if !draw.indices.is_empty() => {
                     self.cave_dressing_stats.merge(stats);
@@ -738,6 +738,11 @@ fn install_collider(space: &mut RapierSpace3D, id: NodeId, mesh: &RoadPatchMesh)
         space.remove_rigid_body(id);
         false
     }
+}
+
+fn cave_has_dressing(cave: &RockRecipe) -> bool {
+    cave.structure.embedded_dressing.unwrap_or_default() > 0.0
+        || cave.structure.portal_ledge_m.unwrap_or_default() > 0.0
 }
 
 #[cfg(test)]

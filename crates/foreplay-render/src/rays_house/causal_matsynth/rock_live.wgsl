@@ -11,6 +11,7 @@ struct LiveRock {
     field: vec4<f32>,
     optics: vec4<f32>,
     relief: vec4<f32>,
+    strata: vec4<f32>,
     splats: array<LiveRockSplat, 4>,
 };
 
@@ -87,6 +88,22 @@ fn rock_ledge(phase: f32, footprint: f32, pitch: f32) -> vec2<f32> {
     let down = clamp((q - 0.37) / 0.59, 0.0, 1.0);
     let d = 6.0 * up * (1.0 - up) * face / 0.18 - 6.0 * down * (1.0 - down) * lip / 0.59;
     return vec2<f32>(lip * face, d) * weight;
+}
+
+// Recessed seam followed by a narrow broken shoulder. The pixel footprint
+// broadens the transition and gradually removes it at a distance.
+fn rock_rib(phase: f32, footprint: f32, pitch: f32) -> vec3<f32> {
+    let pixel = footprint / pitch;
+    let keep = 1.0 - smoothstep(0.14, 0.52, pixel);
+    let q = fract(phase);
+    let shoulder = 0.055 + min(pixel * 0.62, 0.17);
+    let rising = clamp((q - 0.065) / shoulder, 0.0, 1.0);
+    let falling = clamp((q - 0.32) / 0.64, 0.0, 1.0);
+    let seam = 1.0 - smoothstep(0.018, 0.055 + shoulder, min(q, 1.0 - q));
+    let crest = smoothstep(0.065, 0.065 + shoulder, q)
+        * (1.0 - smoothstep(0.28, 0.72, q));
+    let slope = 6.0 * (rising * (1.0 - rising) / shoulder - falling * (1.0 - falling) / 0.64);
+    return vec3<f32>(crest, slope, seam) * keep;
 }
 
 fn rock_surface(rock: LiveRock, position: vec3<f32>, footprint: f32,
@@ -181,6 +198,18 @@ fn rock_surface(rock: LiveRock, position: vec3<f32>, footprint: f32,
             color *= mix(vec3<f32>(1.0), vec3<f32>(0.79, 0.89, 1.11),
                 ribs * clamp(0.64 - narrow.x - 0.26 * major.x, 0.0, 0.60));
             occlusion *= 1.0 - ribs * 0.22 * (1.0 - narrow.x) * major.x;
+            if rock.strata.x > 0.0 {
+                // The main break follows the same folded horizons as the collider.
+                let broad = rock_rib(bed_height / broad_pitch, footprint, broad_pitch);
+                let fine = rock_rib(bed_height / pitch_bed + 0.19, footprint, pitch_bed);
+                let definition = rock.strata.x * ribs;
+                let continuity = 0.72 + 0.28 * shale_dust;
+                let seam = broad.z * 0.33 + fine.z * 0.29;
+                normal_gradient -= bed_axis * definition * continuity
+                    * (broad.y * 0.030 / broad_pitch + fine.y * 0.009 / pitch_bed);
+                color *= 1.0 + definition * continuity * (0.28 * broad.x + 0.19 * fine.x - seam);
+                occlusion *= 1.0 - definition * seam * 0.36;
+            }
         } else {
             let n1 = vec3<f32>(2.16, 0.72, -0.54);
             let n2 = vec3<f32>(-0.62, 1.45, 2.15);

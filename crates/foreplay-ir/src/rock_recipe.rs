@@ -286,6 +286,12 @@ pub struct RockStructure {
     pub face_detail_m: Option<f32>,
     /// Density of support-sampled cave breakdown and embedded chips.
     pub embedded_dressing: Option<f32>,
+    /// Maximum scale of support-sampled entrance ledges. Zero omits the ledges.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub portal_ledge_m: Option<f32>,
+    /// Strength of sharp bedding lips and narrow seams on layered cave faces.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rib_definition: Option<f32>,
     /// Use asymmetric natural passage profiles and soft chamber junctions.
     pub natural_passage: bool,
     pub fault_throw_m: f32,
@@ -304,6 +310,8 @@ impl Default for RockStructure {
             surface_relief_m: None,
             face_detail_m: None,
             embedded_dressing: None,
+            portal_ledge_m: None,
+            rib_definition: None,
             natural_passage: false,
             fault_throw_m: 0.0,
             facet_count: None,
@@ -456,6 +464,12 @@ impl RockRecipe {
         }
         if let Some(density) = structure.embedded_dressing {
             bounded("embedded_dressing", density, 0.0, 1.0)?;
+        }
+        if let Some(span) = structure.portal_ledge_m {
+            bounded("portal_ledge_m", span, 0.0, 0.65)?;
+        }
+        if let Some(definition) = structure.rib_definition {
+            bounded("rib_definition", definition, 0.0, 1.0)?;
         }
         if let Some(relief) = structure.surface_relief_m {
             bounded("surface_relief_m", relief, 0.0, 0.60)?;
@@ -793,6 +807,12 @@ impl RockStructure {
         if let Some(density) = self.embedded_dressing {
             fields.insert("embedded_dressing".into(), number(density));
         }
+        if let Some(span) = self.portal_ledge_m {
+            fields.insert("portal_ledge_m".into(), number(span));
+        }
+        if let Some(definition) = self.rib_definition {
+            fields.insert("rib_definition".into(), number(definition));
+        }
         if let Some(relief) = self.surface_relief_m {
             fields.insert("surface_relief_m".into(), number(relief));
         }
@@ -816,6 +836,8 @@ impl RockStructure {
             surface_relief_m: fields.optional("surface_relief_m", Fields::float)?,
             face_detail_m: fields.optional("face_detail_m", Fields::float)?,
             embedded_dressing: fields.optional("embedded_dressing", Fields::float)?,
+            portal_ledge_m: fields.optional("portal_ledge_m", Fields::float)?,
+            rib_definition: fields.optional("rib_definition", Fields::float)?,
             natural_passage: match fields.0.get("natural_passage") {
                 Some(IrValue::Bool(value)) => *value,
                 None => false,
@@ -910,6 +932,11 @@ mod tests {
                 roundness: Some(0.8),
                 strata_spacing_m: Some(0.125),
                 geology_origin_m: [-7.25, 12.0, -0.25],
+                structure: RockStructure {
+                    portal_ledge_m: Some(0.57),
+                    rib_definition: Some(0.85),
+                    ..RockStructure::default()
+                },
                 weathering: vec![RockWeathering {
                     elevation_deg: 17.0,
                     height_range_m: Some([-0.375, 0.25]),

@@ -94,6 +94,7 @@ pub struct LiveRockMaterial {
     pub field: [f32; 4],
     pub optics: [f32; 4],
     pub relief: [f32; 4],
+    pub strata: [f32; 4],
     pub splats: [LiveRockSplat; MAX_ROCK_ATTRIBUTE_SPLATS],
 }
 
@@ -158,6 +159,7 @@ pub struct RockMaterial {
     bed_spacing_m: f32,
     face_detail_m: f32,
     fold_amplitude_m: f32,
+    rib_definition: f32,
     splats: [LiveRockSplat; MAX_ROCK_ATTRIBUTE_SPLATS],
 }
 
@@ -204,6 +206,7 @@ impl RockMaterial {
                 tint,
             ],
             relief: [self.relief_m, self.bed_spacing_m, self.face_detail_m, self.fold_amplitude_m],
+            strata: [self.rib_definition, 0.0, 0.0, 0.0],
             splats: self.splats,
         }
     }
@@ -231,6 +234,7 @@ impl RockMaterial {
             bed_spacing_m: recipe.strata_spacing_m.unwrap_or(0.32),
             face_detail_m: recipe.structure.face_detail_m.unwrap_or_default(),
             fold_amplitude_m: recipe.structure.fold_amplitude_m.unwrap_or_default(),
+            rib_definition: recipe.structure.rib_definition.unwrap_or_default(),
             splats: std::array::from_fn(|index| {
                 recipe
                     .attribute_splats

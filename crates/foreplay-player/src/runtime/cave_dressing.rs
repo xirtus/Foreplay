@@ -22,10 +22,12 @@ use super::rock_scene::cook_rock_preview_draw;
 const MAX_STONES: usize = 350;
 const MAX_STATIONS: usize = 64;
 
-/// Counts of accepted, surface-sampled rocks in the live native draw.
+/// Counts of accepted, surface-sampled rocks and connected ledges in the live draw.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CaveDressingStats {
     pub portal: usize,
+    /// Connected runs at the entrance and exit of the main passage.
+    pub portal_ledges: [usize; 2],
     pub walls: usize,
     pub ceiling: usize,
     pub floor: usize,
@@ -38,6 +40,9 @@ impl CaveDressingStats {
 
     pub(super) fn merge(&mut self, other: Self) {
         self.portal += other.portal;
+        for (runs, more_runs) in self.portal_ledges.iter_mut().zip(other.portal_ledges) {
+            *runs += more_runs;
+        }
         self.walls += other.walls;
         self.ceiling += other.ceiling;
         self.floor += other.floor;
@@ -157,7 +162,9 @@ pub(super) fn build(
     };
 
     builder.dress_portals();
-    builder.dress_interior();
+    if builder.density > 0.0 {
+        builder.dress_interior();
+    }
     Ok((builder.draw, baked, builder.stats))
 }
 
@@ -201,17 +208,40 @@ impl Builder<'_> {
             (points[0], points[1]),
             (points[points.len() - 1], points[points.len() - 2]),
         ];
-        for (tip, inner) in endpoints {
+        for (endpoint, (tip, inner)) in endpoints.into_iter().enumerate() {
             let tip = Vec3::from_array(tip);
             let inward = horizontal(Vec3::from_array(inner) - tip);
             let side = Vec3::Y.cross(inward);
+            let ledge_scale = self.recipe.structure.portal_ledge_m.unwrap_or_default();
             for sign in [-1.0, 1.0] {
+                let portal_limit = self.stats.portal + 25;
+                if ledge_scale > 0.0 {
+                    let runs = self.dress_portal_ledge(
+                        tip,
+                        inward,
+                        side * sign,
+                        main.half_width_m,
+                        ledge_scale,
+                    );
+                    self.stats.portal_ledges[endpoint] += runs;
+                }
+                if self.density <= 0.0 {
+                    continue;
+                }
                 for row in 0..10 {
                     let height = 0.24 + row as f32 * 0.29 + (self.random() - 0.5) * 0.17;
                     let offset = sign * (main.half_width_m + 0.17 + self.random() * 1.13);
                     let start = tip - inward * 1.25 + side * offset + Vec3::Y * height;
                     let span = (0.35 + self.random() * 0.58) * (1.0 - row as f32 * 0.051);
-                    self.cluster(start, inward, 4.4, span, SurfaceKind::Portal);
+                    if ledge_scale > 0.0 {
+                        // Keep upper blocks sparse and angular. The continuities below
+                        // are supplied by the ledges and their broken ends.
+                        if row % 3 != 1 && self.stats.portal + 4 < portal_limit {
+                            self.cluster(start, inward, 4.4, span * 0.73, SurfaceKind::Portal);
+                        }
+                    } else {
+                        self.cluster(start, inward, 4.4, span, SurfaceKind::Portal);
+                    }
                 }
                 for step in 0..12 {
                     let distance = -1.72 + step as f32 * 0.31 + self.random() * 0.24;
@@ -221,6 +251,160 @@ impl Builder<'_> {
                     self.cluster(start, Vec3::NEG_Y, 3.45, span, SurfaceKind::Floor);
                 }
             }
+        }
+    }
+
+    fn dress_portal_ledge(
+        &mut self,
+        tip: Vec3,
+        inward: Vec3,
+        flank: Vec3,
+        half_width: f32,
+        scale: f32,
+    ) -> usize {
+        // Both bands start high against the face and feather downhill and
+        // sideways. A cross-section always has independent host contacts at
+        // its root and toe. Gaps split a shelf, so it cannot span an opening.
+        let mut runs = 0;
+        for band in [0.0, 1.0] {
+            let chip_limit = self.stats.portal + 8;
+            let mut previous: Option<[Vec3; 4]> = None;
+            let mut connected = false;
+            for step in 0..10 {
+                let t = step as f32 / 9.0;
+                let fracture = (self.random() - 0.5) * 0.20;
+                let setback = 0.03 + band * 0.59 + t * 1.39 + fracture;
+                let lateral = half_width + 0.27 + t * 1.82 + band * 0.19;
+                let root = tip - inward * setback + flank * lateral;
+                let envelope = (t * 5.6 + 0.25).min(1.0) * (1.0 - t * 0.94);
+                let width = scale * (0.34 + 0.79 * envelope) * (1.0 + fracture);
+                let toe = root - inward * width;
+                let section = self.portal_section(root, toe, inward, width, envelope, fracture);
+                let pair = previous
+                    .zip(section)
+                    .filter(|(a, b)| a[0].distance(b[0]).max(a[3].distance(b[3])) < 0.92);
+                if let Some((a, b)) = pair {
+                    if !connected {
+                        self.ledge_face(a, -flank, 1);
+                        runs += 1;
+                    }
+                    for edge in 0..3 {
+                        self.ledge_face(
+                            [a[edge], b[edge], b[edge + 1], a[edge + 1]],
+                            -inward,
+                            edge,
+                        );
+                    }
+                } else if connected && let Some(end) = previous {
+                    self.ledge_face(end, flank, 1);
+                }
+                connected = pair.is_some();
+                if connected && let Some([_, _, _, toe]) = section {
+                    // Chips shrink toward the road-facing end and fan out into
+                    // the scree below the parent bed.
+                    for chip in 0..2 {
+                        if self.stats.portal >= chip_limit {
+                            break;
+                        }
+                        let size =
+                            width * (0.46 - chip as f32 * 0.12) * (0.75 + self.random() * 0.65);
+                        let target = toe - inward * (chip as f32 * 0.16 + self.random() * 0.15)
+                            + flank * ((self.random() - 0.46) * 0.46);
+                        if let Some(hit) =
+                            self.surface
+                                .probe(target + Vec3::Y * 0.8, Vec3::NEG_Y, 1.60)
+                            && valid_contact(hit, SurfaceKind::Floor)
+                        {
+                            self.embed(hit, size, size * 0.70, SurfaceKind::Portal);
+                        }
+                    }
+                }
+                previous = section;
+            }
+            if connected && let Some(end) = previous {
+                self.ledge_face(end, flank, 1);
+            }
+        }
+        runs
+    }
+
+    fn portal_section(
+        &self,
+        root: Vec3,
+        toe: Vec3,
+        inward: Vec3,
+        width: f32,
+        envelope: f32,
+        fracture: f32,
+    ) -> Option<[Vec3; 4]> {
+        let contact = |point| self.surface.probe(point + Vec3::Y * 6.0, Vec3::NEG_Y, 8.0);
+        let root = contact(root)?;
+        let toe = contact(toe)?;
+        if root.position.y - toe.position.y > 1.30
+            || !self.clear_of_tread(toe.position, width, width, SurfaceKind::Portal)
+        {
+            return None;
+        }
+        let (crest_height, lip_drop) = match self.recipe.formation {
+            RockFormation::ColumnarBasalt => (0.41, 0.60),
+            RockFormation::LayeredSandstone => (0.20, 0.38),
+            _ => (0.32, 0.51),
+        };
+        let crest = root.position.lerp(toe.position, 0.71)
+            + Vec3::Y * width * (crest_height + envelope * 0.49 + fracture);
+        Some([
+            root.position - Vec3::Y * 0.075,
+            crest,
+            crest - inward * width * 0.19 - Vec3::Y * width * lip_drop,
+            toe.position - Vec3::Y * 0.065,
+        ])
+    }
+
+    fn ledge_face(&mut self, corners: [Vec3; 4], out: Vec3, edge: usize) {
+        let facing = if edge == 0 { Vec3::Y } else { out };
+        let [a, b, c, d] = corners;
+        let scale = a.distance(b).min(a.distance(d));
+        let chip = (a.x * 21.8 + a.z * 14.3 + a.y * 3.6).sin();
+        // Chip the middle of each facet independently. The shared profile
+        // edges stay exact, including where the rock dives back into the cliff.
+        let middle = a.lerp(b, 0.5 + chip * 0.16).lerp(d.lerp(c, 0.47), 0.53)
+            + facing * scale * (0.13 + chip * 0.20);
+        for (a, b) in [(a, b), (b, c), (c, d), (d, a)] {
+            let c = middle;
+            let cross = (b - a).cross(c - a);
+            if cross.length_squared() < 1e-10 {
+                continue;
+            }
+            let (normal, vertices) = if cross.dot(facing) < 0.0 {
+                (-cross.normalize(), [a, c, b])
+            } else {
+                (cross.normalize(), [a, b, c])
+            };
+            let start = self.draw.vertices.len() as u32;
+            for position in vertices {
+                let strata = self.bedding.sample(position);
+                let exposure = [0.93, 0.67, 0.45][edge];
+                let masks = RockMaterialMasks {
+                    mineral: strata,
+                    strata,
+                    deposition: if edge == 2 { 0.30 } else { 0.075 },
+                    crevice_ao: exposure,
+                    fracture_age: 0.38,
+                    moisture: (1.0 - exposure) * 0.43,
+                    erosion: 0.18,
+                    coatings: [0.0; 3],
+                };
+                let surface = self.material.sample(position, masks);
+                self.draw.vertices.push(HardwareVertex3D {
+                    position: position.to_array(),
+                    normal: normal.to_array(),
+                    uv: [position.x, position.z],
+                    color: Vec3::from_array(surface.albedo).extend(1.0).to_array(),
+                    joints: masks.packed(),
+                    weights: position.extend(exposure).to_array(),
+                });
+            }
+            self.draw.indices.extend(start..start + 3);
         }
     }
 

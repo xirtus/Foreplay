@@ -84,3 +84,11 @@ Add `--details` to the study command to generate the close-detail edition while 
 **Embedded rock density** seeds fracture and gravel clusters onto the committed terrain triangles. A cluster places one larger piece and re-probes the surface for its smaller neighbours. Broad pieces require several supporting contacts and fit their buried part to the local face. The sampler builds up the two portal rims, spreads chips through the pockets and floor margins, and uses short protrusions overhead. Rendered debris uses a bounded batch of low-resolution stamps. The carved bedrock supplies the walking collider and keeps the protected route clear.
 
 The six-scene native comparison uses **1–3** for close-detail basalt, ochre and slot, and **4–6** for the same three originals. **R** recooks the selected scene. The close-up and portal captures record the contacts at player height.
+
+### Entrance ledges and sharper ribs
+
+Use `--studies --details --connected --capture` for the ledge pass. **Entrance ledge scale** extends adjacent profiles from actual terrain contacts. Each ledge runs downhill from the cliff face before thinning into chips and gravel near the tread. The profiles break across gaps in the support. The same bounded dressing draw holds the ledges and chips, and the accepted terrain keeps its role as the walking collider.
+
+**Bedding rib definition** tightens the folded horizons in the slot. It shapes the broad recess in the carved rock and emphasizes the shoulder and seam in MatSynth. The material filters the finer seams with distance.
+
+To compare both versions in one native Player window, load the regenerated ledge pass as scenes **1–3** and the corresponding Close Detail scenes as **4–6**. Press **R** to recook the selected cave.
