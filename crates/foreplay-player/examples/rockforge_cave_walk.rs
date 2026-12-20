@@ -21,12 +21,13 @@ const SPEED_MPS: f32 = 2.4;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args_os().skip(1);
-    let destination = args
-        .next()
-        .ok_or("Usage: rockforge_cave_walk OUTPUT_DIR [--capture] [--primitive | --studies]")?;
+    let destination = args.next().ok_or(
+        "Usage: rockforge_cave_walk OUTPUT_DIR [--capture] [--primitive | --studies [--details]]",
+    )?;
     let mut capture = false;
     let mut natural = true;
     let mut study_edition = false;
+    let mut detail_edition = false;
     for arg in args {
         if arg == "--capture" {
             capture = true;
@@ -34,9 +35,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             natural = false;
         } else if arg == "--studies" {
             study_edition = true;
+        } else if arg == "--details" {
+            detail_edition = true;
         } else {
-            return Err("Expected --capture, --primitive or --studies".into());
+            return Err("Expected --capture, --primitive, --studies or --details".into());
         }
+    }
+    if detail_edition && !study_edition {
+        return Err("--details requires --studies".into());
     }
     if study_edition && !natural {
         return Err("--studies and --primitive are separate editions".into());
@@ -52,13 +58,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     for family in families {
         let study = study_edition.then(|| studies::for_family(family));
         let walk = study.map_or(ORIGINAL_WALK, |study| study.walk);
-        let views = study.map_or(ANGLE_VIEWS, studies::Study::views);
+        let mut views = study.map_or(ANGLE_VIEWS, studies::Study::views).to_vec();
+        if detail_edition {
+            views[0] = studies::portal_view(family);
+            views.push(studies::detail_view(family));
+        }
         let folder = root.join(family.key());
         fs::create_dir_all(&folder)?;
-        let original = built_scene(family, natural, study)?;
+        let original = built_scene(family, natural, study, detail_edition)?;
         let regenerated = rebuild_branch(original.clone(), &walk.rebuilt)?;
         let initial_text = original.to_fscn_string();
-        let repeat_text = built_scene(family, natural, study)?.to_fscn_string();
+        let repeat_text = built_scene(family, natural, study, detail_edition)?.to_fscn_string();
         assert_eq!(
             initial_text, repeat_text,
             "same recipe and seed must replay"
@@ -91,6 +101,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             &walk,
             &walk.branch,
             &views,
+            detail_edition,
             None,
         )?;
         let rebuilt = verify(
@@ -98,6 +109,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             &walk,
             &walk.rebuilt,
             &views,
+            detail_edition,
             capture.then_some(folder.as_path()),
         )?;
         assert!((initial.approach_height - rebuilt.approach_height).abs() < 0.001);
@@ -124,6 +136,13 @@ fn main() -> Result<(), Box<dyn Error>> {
             rebuilt.branch_tip_height,
             rebuilt.terrace_climb,
         );
+        if detail_edition {
+            let contacts = rebuilt.contacts;
+            receipt.push_str(&format!(
+                " · embedded pieces at the rim {} / walls {} / ceiling {} / floor {}",
+                contacts.portal, contacts.walls, contacts.ceiling, contacts.floor,
+            ));
+        }
         if capture {
             receipt.push_str(&format!(
                 " · up to {} submitted triangles",
@@ -134,7 +153,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     fs::write(root.join("verification.txt"), report.join("\n") + "\n")?;
     if capture {
-        write_gallery(root, families, study_edition, &report)?;
+        write_gallery(root, families, study_edition, detail_edition, &report)?;
     }
     Ok(())
 }
@@ -146,6 +165,7 @@ struct Proof {
     branch_tip_height: f32,
     terrace_climb: f32,
     max_frame_triangles: u32,
+    contacts: foreplay_player::runtime::CaveDressingStats,
 }
 
 fn verify(
@@ -153,12 +173,25 @@ fn verify(
     walk_layout: &WalkLayout,
     branch: &[[f32; 3]],
     views: &[fixture::View],
+    detailed: bool,
     capture: Option<&Path>,
 ) -> Result<Proof, Box<dyn Error>> {
     let mut player = PlayerRuntime::new(scene);
     let diagnostics = player.authored_terrain_diagnostics();
     if !diagnostics.is_empty() {
         return Err(format!("terrain cook rejected the scene: {diagnostics:?}").into());
+    }
+    let contacts = player.cave_dressing_stats();
+    if detailed {
+        assert!(
+            contacts.portal >= 12
+                && contacts.walls >= 16
+                && contacts.floor >= 12
+                && contacts.ceiling >= 3,
+            "sparse carved support sampling: {contacts:?}"
+        );
+    } else {
+        assert_eq!(contacts, Default::default());
     }
     let live_walk =
         RockForgeWalk::start(&mut player)?.ok_or("scene missing its live walk spawn")?;
@@ -327,6 +360,7 @@ fn verify(
         branch_tip_height,
         terrace_climb,
         max_frame_triangles,
+        contacts,
     })
 }
 
@@ -334,15 +368,22 @@ fn write_gallery(
     root: &Path,
     families: [Family; 3],
     study_edition: bool,
+    detail_edition: bool,
     proof: &[String],
 ) -> Result<(), Box<dyn Error>> {
     let mut sections = String::new();
     for (family, result) in families.into_iter().zip(proof) {
         let study = study_edition.then(|| studies::for_family(family));
         let key = family.key();
-        let mut frames = ANGLE_VIEWS;
+        let mut frames = ANGLE_VIEWS.to_vec();
+        if detail_edition {
+            frames[0] = studies::portal_view(family);
+            frames.push(studies::detail_view(family));
+        }
         if study_edition {
-            let hero = if matches!(family, Family::Karst) {
+            let hero = if detail_edition {
+                "detail"
+            } else if matches!(family, Family::Karst) {
                 "chamber"
             } else {
                 "seam"
@@ -352,6 +393,8 @@ fn write_gallery(
         let stills: String = frames.iter().map(|(shot, _, _)| {
             let caption = match *shot {
                 "approach" => "Causeway approach",
+                "portal" => "Embedded breakdown at the cave entrance",
+                "detail" => "Close-up of ribs, joints and embedded fragments",
                 "seam" => "RockForge passage at the tile seam",
                 "chamber" => "Optional chamber",
                 "exit" => "Natural floor at the exit",
@@ -366,7 +409,9 @@ fn write_gallery(
             if study_edition { " study" } else { "" },
         ));
     }
-    let title = if study_edition {
+    let title = if detail_edition {
+        "RockForge Cave Studies — Close Detail"
+    } else if study_edition {
         "RockForge Cave Studies"
     } else {
         "RockForge Cave Traverse"

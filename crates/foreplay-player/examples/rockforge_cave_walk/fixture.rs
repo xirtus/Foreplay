@@ -148,6 +148,7 @@ pub fn built_scene(
     family: Family,
     natural: bool,
     study: Option<&Study>,
+    detailed: bool,
 ) -> Result<IrScene, String> {
     let walk = study.map_or(ORIGINAL_WALK, |study| study.walk);
     let mut scene = IrScene::new(study.map_or(family.name(), |study| study.name));
@@ -157,8 +158,8 @@ pub fn built_scene(
         Family::Basalt => 114,
         Family::Sandstone => 131,
     };
-    let west = terrain(-11.0, family, study.is_some());
-    let east = terrain(0.0, family, study.is_some());
+    let west = terrain(-11.0, family, study.is_some(), detailed);
+    let east = terrain(0.0, family, study.is_some(), detailed);
     let mut recipe = RockRecipe::preset(formation, 13.0, 3.7, seed);
     recipe.output = RockOutput::Cave;
     recipe.bedding_strike_deg = match family {
@@ -239,7 +240,7 @@ pub fn built_scene(
         |study| study.passage_profiles,
     );
     if let Some(study) = study {
-        study.tune_recipe(&mut recipe, family);
+        study.tune_recipe(&mut recipe, family, detailed);
     }
     recipe.passages = [&walk.main[2..], walk.branch.as_slice(), &walk.branch[2..]]
         .into_iter()
@@ -253,14 +254,14 @@ pub fn built_scene(
     }
     .to_value()?;
     for (id, grid, pad_x, face_x) in [(WEST, &west, -7.1, -2.52), (EAST, &east, 7.0, 2.52)] {
-        let binding = TerrainRecipeBinding {
+        let mut binding = TerrainRecipeBinding {
             recipe: TerrainRecipe {
                 features: vec![
                     TerrainFeature::ProtectedPad {
                         id: format!("outer-{}", id.index),
                         center_xz_m: [pad_x, 4.8],
                         radius_m: 0.35,
-                        elevation_m: surface_height(family, pad_x, 4.8, study.is_some()),
+                        elevation_m: surface_height(family, pad_x, 4.8, study.is_some(), detailed),
                     },
                     // The authored grid already contains this rock outcrop.
                     TerrainFeature::RockBreak {
@@ -276,6 +277,18 @@ pub fn built_scene(
             residual_m: None,
             terrain: grid.clone(),
         };
+        let mut geology =
+            std::collections::BTreeMap::from([("host-rock".into(), host_material.clone())]);
+        if detailed {
+            let rim_x = face_x.signum() * 4.87;
+            binding.recipe.features.push(TerrainFeature::RockBreak {
+                id: "portal-talus".into(),
+                points_m: vec![[rim_x, 0.0, -2.45], [rim_x, 0.0, 2.75]],
+                half_width_m: 1.39,
+                height_m: 0.38,
+            });
+            geology.insert("portal-talus".into(), host_material.clone());
+        }
         let EditorCommand::InsertNode { mut node } = binding.insert_command(
             id,
             format!("{} terrain", if id == WEST { "West" } else { "East" }),
@@ -283,10 +296,8 @@ pub fn built_scene(
         else {
             unreachable!("terrain insertion")
         };
-        node.properties.insert(
-            ROCK_TERRAIN_GEOLOGY_PROPERTY.into(),
-            IrValue::Map([("host-rock".into(), host_material.clone())].into()),
-        );
+        node.properties
+            .insert(ROCK_TERRAIN_GEOLOGY_PROPERTY.into(), IrValue::Map(geology));
         EditorCommand::InsertNode { node }
             .apply(&mut scene)
             .map_err(|e| e.to_string())?;
@@ -408,6 +419,9 @@ pub fn built_scene(
     .into_iter()
     .enumerate()
     {
+        if detailed && index < 10 {
+            continue;
+        }
         let id = node(45 + index as u32);
         let mut rock = RockRecipe::preset(form, diameter, height, seed + 21 + index as u64);
         rock.silhouette = shape;
@@ -421,7 +435,7 @@ pub fn built_scene(
             .iter()
             .map(|vertex| vertex.position[1])
             .fold(f32::INFINITY, f32::min);
-        let ground = surface_height(family, x, z, study.is_some());
+        let ground = surface_height(family, x, z, study.is_some(), detailed);
         let EditorCommand::InsertNode { mut node } = (RockRecipeBinding { recipe: rock })
             .insert_command(id, format!("RockForge portal dressing {index}"))?
         else {
@@ -451,6 +465,9 @@ pub fn built_scene(
     .into_iter()
     .enumerate()
     {
+        if detailed {
+            continue;
+        }
         let mut rock = RockRecipe::preset(formation, diameter, height, seed + 52 + index as u64);
         rock.silhouette = if matches!(family, Family::Basalt) && index == 0 {
             RockSilhouette::ShardCluster
@@ -577,7 +594,7 @@ pub fn built_scene(
         scene.nodes.insert(light.id, light);
     }
     if let Some(study) = study {
-        study.add_dressing(&mut scene, family, seed)?;
+        study.add_dressing(&mut scene, family, seed, detailed)?;
     }
     Ok(scene)
 }
@@ -597,7 +614,7 @@ fn passage(
     }
 }
 
-fn terrain(x0: f32, family: Family, studies: bool) -> RoadTerrain {
+fn terrain(x0: f32, family: Family, studies: bool, detailed: bool) -> RoadTerrain {
     const CELL_M: f32 = 0.25;
     const Z0: f32 = -9.5;
     let width = if x0 < 0.0 { 45 } else { 41 };
@@ -610,6 +627,7 @@ fn terrain(x0: f32, family: Family, studies: bool) -> RoadTerrain {
                 x0 + x as f32 * CELL_M,
                 Z0 + z as f32 * CELL_M,
                 studies,
+                detailed,
             ));
         }
     }
@@ -627,7 +645,7 @@ fn ramp(value: f32, low: f32, high: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-fn surface_height(family: Family, x: f32, z: f32, studies: bool) -> f32 {
+fn surface_height(family: Family, x: f32, z: f32, studies: bool, detailed: bool) -> f32 {
     let chamber_ridge = ramp(z, 0.34, 2.67);
     let lateral_joints =
         (z * 1.67 + 0.28 * (z * 4.2).sin()).sin() * 0.15 + (z * 3.12 - x * 1.81).sin() * 0.086;
@@ -675,7 +693,22 @@ fn surface_height(family: Family, x: f32, z: f32, studies: bool) -> f32 {
         * (0.07 + 0.11 * (x * 4.8 + z * 1.2).sin());
     let soil = 0.035 * (x * 3.5 + z * 2.8).sin() * (z * 4.8 - x * 1.5).sin();
     let lower_hills = ramp(z.abs(), 5.6, 8.4) * (0.4 + 0.54 * (x * 0.70 + z * 0.37).cos().abs());
+    let talus = if detailed {
+        let center = if x > 0.0 {
+            super::studies::for_family(family).walk.main[8][2]
+        } else {
+            0.0
+        };
+        let edge = (z - center).abs();
+        let flank = ramp(edge, 0.96, 1.52) * (1.0 - ramp(edge, 2.37, 3.46));
+        let apron = ramp(x.abs(), 3.24, 4.34) * (1.0 - ramp(x.abs(), 4.72, 6.10));
+        let scree = (x * 4.1 + z * 2.4).sin().abs() * (z * 3.86 - x * 1.37).sin().abs();
+        flank * apron * (0.25 + 0.48 * scree + 0.10 * (z * 11.4 - x * 6.2).sin())
+    } else {
+        0.0
+    };
     let natural = lower_hills
+        + talus
         + ridge * (crest + beds + chamber_ridge * 0.71 + broken)
         + outlying_ridge
         + terrace

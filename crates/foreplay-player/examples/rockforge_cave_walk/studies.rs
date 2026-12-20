@@ -325,7 +325,7 @@ impl Study {
         ]
     }
 
-    pub fn tune_recipe(&self, recipe: &mut RockRecipe, family: Family) {
+    pub fn tune_recipe(&self, recipe: &mut RockRecipe, family: Family, detailed: bool) {
         recipe.material_id = self.material.to_owned();
         recipe.bedding_strike_deg = self.bedding[0];
         recipe.bedding_dip_deg = self.bedding[1];
@@ -407,6 +407,18 @@ impl Study {
                 ];
             }
         }
+        if detailed {
+            let (relief, density) = match family {
+                Family::Basalt => (0.24, 0.94),
+                Family::Karst => (0.10, 0.80),
+                Family::Sandstone => (0.115, 0.84),
+            };
+            recipe.structure.face_detail_m = Some(relief);
+            recipe.structure.embedded_dressing = Some(density);
+            if matches!(family, Family::Sandstone) {
+                recipe.structure.fold_amplitude_m = Some(0.23);
+            }
+        }
     }
 
     pub fn add_dressing(
@@ -414,6 +426,7 @@ impl Study {
         scene: &mut IrScene,
         family: Family,
         seed: u64,
+        detailed: bool,
     ) -> Result<(), String> {
         for (index, lamp) in self.lamps.iter().enumerate() {
             let mut node = create_ir_node(
@@ -434,6 +447,9 @@ impl Study {
             scene.nodes.insert(node.id, node);
         }
 
+        if detailed {
+            return Ok(());
+        }
         for (i, position) in self.gravel_margins.iter().enumerate() {
             let dark = matches!(family, Family::Basalt);
             let mut grit = RockRecipe::preset(
@@ -465,6 +481,22 @@ impl Study {
             add_basalt_fractures(scene, seed)?;
         }
         Ok(())
+    }
+}
+
+pub fn portal_view(family: Family) -> View {
+    match family {
+        Family::Basalt => ("portal", [-5.27, 1.36, 0.89], [-3.85, 1.02, -0.32]),
+        Family::Karst => ("portal", [-5.61, 1.55, 0.90], [-3.82, 1.19, 0.02]),
+        Family::Sandstone => ("portal", [-5.72, 1.55, -0.67], [-3.95, 1.95, 0.15]),
+    }
+}
+
+pub fn detail_view(family: Family) -> View {
+    match family {
+        Family::Basalt => ("detail", [-2.08, 1.38, -0.96], [-0.72, 1.12, -2.08]),
+        Family::Karst => ("detail", [1.27, 1.24, 1.71], [2.54, 1.06, 3.56]),
+        Family::Sandstone => ("detail", [-1.08, 1.43, 0.42], [0.48, 2.25, 0.84]),
     }
 }
 

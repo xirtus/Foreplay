@@ -722,6 +722,8 @@ pub(crate) fn recipe_controls(ui: &mut Ui, recipe: &mut RockRecipe, volume_outpu
         }
         if matches!(recipe.output, RockOutput::Cave | RockOutput::Tunnel) {
             ui.checkbox(&mut structure.natural_passage, "Natural passage profile");
+            optional_scalar(ui, "Beds and joint depth", &mut structure.face_detail_m, 0.12, 0.0..=0.32, " m");
+            optional_scalar(ui, "Embedded rock density", &mut structure.embedded_dressing, 0.65, 0.0..=1.0, "");
         }
         if matches!(recipe.output, RockOutput::CutGem | RockOutput::RawCrystal) {
             let mut count = structure.facet_count.map(f32::from);

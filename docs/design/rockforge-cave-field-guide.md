@@ -76,3 +76,11 @@ Generate a separate comparison set with `cargo run --locked -p foreplay-player -
 | 3 | Ribbed Sandstone Slot | A pinched tread below a high asymmetric vault, steep bedding and cool reflected light over a sandy floor. |
 
 Launch the regenerated study scenes in the order above using repeated `--walk-scene` arguments. Switch with **1–3** and press **R** to recook the selected scene. The gallery puts the view that best shows each study's shape first.
+
+### Close-detail comparison
+
+Add `--details` to the study command to generate the close-detail edition while preserving the original study recipes. **Beds and joint depth** controls the recesses in the carved support. In the slot, a shared world-space fold drives broad ribs in the geometry and fine laminae in MatSynth. In the basalt, intersecting joint fields drive broken faces and a raking light reveals them.
+
+**Embedded rock density** seeds fracture and gravel clusters onto the committed terrain triangles. A cluster places one larger piece and re-probes the surface for its smaller neighbours. Broad pieces require several supporting contacts and fit their buried part to the local face. The sampler builds up the two portal rims, spreads chips through the pockets and floor margins, and uses short protrusions overhead. Rendered debris uses a bounded batch of low-resolution stamps. The carved bedrock supplies the walking collider and keeps the protected route clear.
+
+The six-scene native comparison uses **1–3** for close-detail basalt, ochre and slot, and **4–6** for the same three originals. **R** recooks the selected scene. The close-up and portal captures record the contacts at player height.

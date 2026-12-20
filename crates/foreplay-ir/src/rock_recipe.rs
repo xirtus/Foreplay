@@ -282,6 +282,10 @@ pub struct RockStructure {
     pub fold_amplitude_m: Option<f32>,
     /// Peak recess depth on natural passages and the associated live rock surface.
     pub surface_relief_m: Option<f32>,
+    /// Maximum depth of coherent bedding ledges and joint recesses.
+    pub face_detail_m: Option<f32>,
+    /// Density of support-sampled cave breakdown and embedded chips.
+    pub embedded_dressing: Option<f32>,
     /// Use asymmetric natural passage profiles and soft chamber junctions.
     pub natural_passage: bool,
     pub fault_throw_m: f32,
@@ -298,6 +302,8 @@ impl Default for RockStructure {
             column_width_m: None,
             fold_amplitude_m: None,
             surface_relief_m: None,
+            face_detail_m: None,
+            embedded_dressing: None,
             natural_passage: false,
             fault_throw_m: 0.0,
             facet_count: None,
@@ -444,6 +450,12 @@ impl RockRecipe {
         bounded("crown_fraction", structure.crown_fraction, 0.18, 0.86)?;
         if let Some(width) = structure.column_width_m {
             bounded("column_width_m", width, 0.005, 500.0)?;
+        }
+        if let Some(depth) = structure.face_detail_m {
+            bounded("face_detail_m", depth, 0.0, 0.32)?;
+        }
+        if let Some(density) = structure.embedded_dressing {
+            bounded("embedded_dressing", density, 0.0, 1.0)?;
         }
         if let Some(relief) = structure.surface_relief_m {
             bounded("surface_relief_m", relief, 0.0, 0.60)?;
@@ -775,6 +787,12 @@ impl RockStructure {
         if self.natural_passage {
             fields.insert("natural_passage".into(), IrValue::Bool(true));
         }
+        if let Some(depth) = self.face_detail_m {
+            fields.insert("face_detail_m".into(), number(depth));
+        }
+        if let Some(density) = self.embedded_dressing {
+            fields.insert("embedded_dressing".into(), number(density));
+        }
         if let Some(relief) = self.surface_relief_m {
             fields.insert("surface_relief_m".into(), number(relief));
         }
@@ -796,6 +814,8 @@ impl RockStructure {
             column_width_m: fields.optional("column_width_m", Fields::float)?,
             fold_amplitude_m: fields.optional("fold_amplitude_m", Fields::float)?,
             surface_relief_m: fields.optional("surface_relief_m", Fields::float)?,
+            face_detail_m: fields.optional("face_detail_m", Fields::float)?,
+            embedded_dressing: fields.optional("embedded_dressing", Fields::float)?,
             natural_passage: match fields.0.get("natural_passage") {
                 Some(IrValue::Bool(value)) => *value,
                 None => false,

@@ -10,10 +10,12 @@
 //! - GDExtension host plugin lifecycle (`foreplay-gdext`)
 //! - Remote Play-In-Editor (PIE) TCP IPC debug server (`debug_ipc.rs`)
 
+mod cave_dressing;
 pub(crate) mod static_box;
 mod road_surface;
 mod road_visuals;
 mod rock_scene;
+pub use cave_dressing::CaveDressingStats;
 pub use rock_scene::cook_rock_preview_draw;
 use static_box::StaticBox;
 
@@ -608,6 +610,11 @@ impl PlayerRuntime {
         }
 
         last_summary
+    }
+
+    /// Geometry contacts used by seeded visual cave breakdown.
+    pub fn cave_dressing_stats(&self) -> CaveDressingStats {
+        self.roads.cave_dressing_stats
     }
 
     /// Diagnostics from committed terrain, road, and cave support cooking at load.

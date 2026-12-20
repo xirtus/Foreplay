@@ -156,6 +156,8 @@ pub struct RockMaterial {
     mineral_seed: u64,
     relief_m: f32,
     bed_spacing_m: f32,
+    face_detail_m: f32,
+    fold_amplitude_m: f32,
     splats: [LiveRockSplat; MAX_ROCK_ATTRIBUTE_SPLATS],
 }
 
@@ -201,7 +203,7 @@ impl RockMaterial {
                 },
                 tint,
             ],
-            relief: [self.relief_m, self.bed_spacing_m, 0.0, 0.0],
+            relief: [self.relief_m, self.bed_spacing_m, self.face_detail_m, self.fold_amplitude_m],
             splats: self.splats,
         }
     }
@@ -227,6 +229,8 @@ impl RockMaterial {
             mineral_seed: splitmix64(recipe.shape_seed.unwrap_or(recipe.seed)),
             relief_m: recipe.structure.surface_relief_m.unwrap_or_default(),
             bed_spacing_m: recipe.strata_spacing_m.unwrap_or(0.32),
+            face_detail_m: recipe.structure.face_detail_m.unwrap_or_default(),
+            fold_amplitude_m: recipe.structure.fold_amplitude_m.unwrap_or_default(),
             splats: std::array::from_fn(|index| {
                 recipe
                     .attribute_splats

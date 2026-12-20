@@ -661,9 +661,9 @@ struct PlayerApp {
 }
 
 impl PlayerApp {
-    fn walk_title(&self, scene: &str) -> String {
+    fn walk_title(&self, scene: &str, index: usize) -> String {
         if self.walk_paths.len() > 1 {
-            format!("{scene}  •  Click to look · WASD · 1–{} caves · R recook", self.walk_paths.len())
+            format!("{} · {scene}  •  Click to look · WASD · 1–{} caves · R recook", index + 1, self.walk_paths.len())
         } else {
             format!("{scene}  •  Click to look · WASD · R recook")
         }
@@ -688,7 +688,7 @@ impl PlayerApp {
         let presenter = SurfaceSwapchainPresenter::new(
             surface, adapter, device, size.width.max(1), size.height.max(1), true,
         );
-        let title = self.walk_title(&name);
+        let title = self.walk_title(&name, index);
         self.rockforge_blitter = None;
         self.presenter = Some(presenter);
         self.runtime = Some(runtime);

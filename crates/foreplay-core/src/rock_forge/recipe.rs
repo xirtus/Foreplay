@@ -439,6 +439,13 @@ impl RockBedding {
         }
     }
 
+    /// Coherent bed height in metres, shared with the MatSynth close-up field.
+    pub fn structural_height_m(&self, local_position: Vec3) -> f32 {
+        let p = local_position + self.geology_origin;
+        let fold_phase = p.x * 0.92 + p.z * 1.25 + (p.z * 0.68 - p.x * 0.53).sin() * 0.62;
+        p.dot(self.bedding_normal) + fold_phase.sin() * (self.fold_cycles / self.inverse_spacing)
+    }
+
     /// Sample local coordinates. Zero denotes a weak band and one denotes a resistant band.
     pub fn sample(&self, local_position: Vec3) -> f32 {
         let p = local_position + self.geology_origin;

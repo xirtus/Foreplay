@@ -3,6 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::cave_dressing::{self, CaveContactSurface, CaveDressingStats};
+
 use crate::road_neptune::{RoadNeptuneGridSnapshot, RoadNeptuneReceiver};
 use bevy_math::{Mat4, Vec2, Vec3};
 use foreplay_core::rock_forge::RockBedding;
@@ -40,6 +42,7 @@ pub(super) struct RoadScene {
     pub(super) cave_sources: BTreeSet<NodeId>,
     pub(super) rock_materials: BTreeMap<usize, LiveRockMaterial>,
     pub(super) terrain_draws: Vec<usize>,
+    pub(super) cave_dressing_stats: CaveDressingStats,
     receivers: Vec<RoadNeptuneReceiver>,
 }
 
@@ -443,6 +446,9 @@ impl RoadScene {
                 self.diagnostics.push(format!("RockForge cave group {sources:?}: Rapier declined a support tile"));
                 continue;
             }
+            if caves.iter().any(|cave| cave.structure.embedded_dressing.unwrap_or_default() > 0.0) {
+                self.dress_cave_group(&carved, &caves);
+            }
             for (index, mesh) in members.into_iter().zip(carved) {
                 let tile = &mut tiles[index];
                 tile.mesh = mesh;
@@ -454,6 +460,27 @@ impl RoadScene {
                 }).collect();
             }
             self.cave_sources.extend(sources);
+        }
+    }
+
+    fn dress_cave_group(&mut self, carved: &[RoadPatchMesh], caves: &[RockRecipe]) {
+        let support = match CaveContactSurface::new(carved) {
+            Ok(support) => support,
+            Err(error) => {
+                self.diagnostics.push(error);
+                return;
+            }
+        };
+        for cave in caves.iter().filter(|cave| cave.structure.embedded_dressing.unwrap_or_default() > 0.0) {
+            match cave_dressing::build(&support, cave) {
+                Ok((draw, material, stats)) if !draw.indices.is_empty() => {
+                    self.cave_dressing_stats.merge(stats);
+                    self.rock_materials.insert(self.draws.len(), material);
+                    self.draws.push(draw);
+                }
+                Ok(_) => {}
+                Err(error) => self.diagnostics.push(error),
+            }
         }
     }
 

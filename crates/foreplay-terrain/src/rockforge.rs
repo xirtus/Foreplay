@@ -268,6 +268,9 @@ pub struct RockCaveField<F> {
     formation: RockFormation,
     joint_axis: Vec3,
     natural_passage: bool,
+    face_detail_m: f32,
+    bed_pitch_m: f32,
+    geology_origin: Vec3,
 }
 
 impl<F: SdfField> RockCaveField<F> {
@@ -334,6 +337,9 @@ impl<F: SdfField> RockCaveField<F> {
             formation: recipe.formation,
             joint_axis: Vec3::new(joint_x, 0.17, joint_z),
             natural_passage: recipe.structure.natural_passage,
+            face_detail_m: recipe.structure.face_detail_m.unwrap_or_default(),
+            bed_pitch_m: recipe.strata_spacing_m.unwrap_or(0.32),
+            geology_origin: Vec3::from_array(recipe.geology_origin_m),
         })
     }
 
@@ -437,8 +443,31 @@ impl<F: SdfField> RockCaveField<F> {
     }
 
     fn maximum_expansion(&self) -> f32 {
-        self.weathering_amplitude() + self.relief_m
+        self.weathering_amplitude() + self.relief_m + self.face_detail_m
             + if self.natural_passage { self.natural_recess_m() + 0.11 } else { 0.0 }
+    }
+
+    // Broad recesses affect the silhouette and collider. MatSynth resolves
+    // the smaller creases in the same world-space beds and fracture planes.
+    fn face_recess(&self, point: Vec3) -> f32 {
+        if self.face_detail_m <= 0.0 {
+            return 0.0;
+        }
+        let p = point + self.geology_origin;
+        let ramp_cut = |phase: f32| {
+            let band = phase.rem_euclid(1.0);
+            (band * 5.5).min((1.0 - band) * 1.35).clamp(0.0, 1.0)
+        };
+        let profile = match self.formation {
+            RockFormation::ColumnarBasalt => {
+                let a = ramp_cut(p.dot(Vec3::new(2.16, 0.72, -0.54)) + (p.z * 1.18).sin() * 0.20);
+                let b = ramp_cut(p.dot(Vec3::new(-0.62, 1.45, 2.15)) + (p.x * 0.91 + p.y * 0.84).sin() * 0.21);
+                (a * 0.64 + b * 0.36) * (0.69 + (p.x * 1.61 - p.z * 1.47).sin() * 0.31)
+            }
+            _ => ramp_cut(self.geology.structural_height_m(point) / (self.bed_pitch_m * 2.55).max(0.26))
+                * (0.78 + (p.x * 0.83 + p.y * 0.67 - p.z * 0.71).cos() * 0.22),
+        };
+        self.face_detail_m * profile
     }
 
     fn void_distance(&self, point: Vec3) -> f32 {
@@ -459,6 +488,7 @@ impl<F: SdfField> RockCaveField<F> {
         } else {
             0.0
         };
+        let expansion = expansion + self.face_recess(point);
         if self.relief_m <= 0.0 {
             return self.passage_distance(point, expansion, 0.0, true);
         }
