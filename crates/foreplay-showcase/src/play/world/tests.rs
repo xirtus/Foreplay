@@ -70,6 +70,53 @@ fn bridges_have_decks_over_flowing_river_water() {
 }
 
 #[test]
+fn causeway_bridges_use_drawn_decks_and_leave_the_ford_on_terrain() {
+    let mut layout = Layout::new();
+    let (mesh, support) = crate::sandbox_systems::cook_roads(&layout);
+    let (roads, decks, approaches) = support.triangle_counts();
+    assert_eq!(decks, 2 * layout.bridges.len());
+    assert!(decks > 0 && approaches > 0);
+    assert_eq!(roads + decks + approaches, mesh.triangle_count());
+    layout.causeway = Some(support);
+    let world = IslandWorld::new(&layout);
+
+    for (index, &(center, _, _)) in layout.bridges.iter().enumerate() {
+        let triangle = &mesh.indices[(roads + index * 2) * 3..][..3];
+        let [a, b, c] = std::array::from_fn(|i| Vec3::from(mesh.vertices[triangle[i] as usize].pos));
+        assert!((b - a).cross(c - a).y > 0.0);
+        let top = a.y;
+        let floor = world.ground_below(Vec3::new(center.x, top + 0.1, center.z));
+        assert!((floor - top).abs() < 0.002, "bridge {index}: {floor} vs drawn {top}");
+        let bed = world.ground_below(Vec3::new(center.x, top - 1.5, center.z));
+        assert!(bed < top - 1.5, "bridge {index} buries the river bed");
+        assert_eq!(world.surface(center.x, center.z), Surface::Cobble);
+        let frame = world.field_state(Vec3::new(center.x, top, center.z), world.water(center.x, center.z, 0.0));
+        assert_eq!(frame.expect("bridge contact material").mix.dominant(), Material::Cobble);
+    }
+
+    let crossings = layout.causeway.as_ref().unwrap();
+    for triangle in mesh.indices[(roads + decks) * 3..].chunks_exact(3) {
+        let [a, b, c] = std::array::from_fn(|i| Vec3::from(mesh.vertices[triangle[i] as usize].pos));
+        let p = (a + b + c) / 3.0;
+        let terrain = layout.h(p.x, p.z);
+        if p.y > terrain + 0.002 {
+            let Some((height, _)) = crossings.crossing_at(v2(p), terrain, p.y + 0.002) else {
+                panic!("unsupported bridge approach at {p:?}");
+            };
+            assert!((height - p.y).abs() < 0.002);
+            assert!(world.ground_below(p + Vec3::Y * 0.1) >= height - 0.002);
+        }
+    }
+
+    let ford = layout.ford.as_ref().expect("the island has a ford");
+    let p = v2(ford.centre);
+    let terrain = layout.h(p.x, p.y);
+    let water = world.water(p.x, p.y, 0.0).expect("the ford remains submerged");
+    assert!(water.height > terrain + 0.2);
+    assert!((world.ground_below(Vec3::new(p.x, water.height, p.y)) - terrain).abs() < 0.002);
+}
+
+#[test]
 fn sea_swells_and_the_surf_beach_breaks() {
     let lay = lay();
     let w = IslandWorld::new(lay);

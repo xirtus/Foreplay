@@ -37,7 +37,8 @@
     "tactical-weapons",
     "wingsuit",
     "causeway",
-    "kotor-drive"
+    "kotor-drive",
+    "rockforge"
   ],
   "bundled_sources": [
     "neptune",

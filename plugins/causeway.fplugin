@@ -9,12 +9,12 @@
     "terrain",
     "vehicles"
   ],
-  "summary": "Causeway road cross-sections and a shared rendered and physical road surface.",
+  "summary": "Causeway road cross-sections with shared draw and contact geometry for roads and bridge decks.",
   "entry": [
     "schema::RoadSpec",
     "roads::cook_road_corridor"
   ],
-  "notes": "Fernbank's asphalt and lane centres drive Causeway cross-sections. Feet and wheels query the same triangles used for drawing. Existing bridges and terrain stay authored in Fernbank.",
+  "notes": "Fernbank's asphalt and lane centres drive Causeway cross-sections. Feet and wheels query the same road, bridge deck, and approach triangles used for drawing. Dirt trails and the gravel ford use the terrain surface.",
   "crate": "causeway",
   "repo": "https://github.com/xirtus/causeway",
   "source": {

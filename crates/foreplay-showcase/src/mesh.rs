@@ -352,6 +352,8 @@ pub struct Content {
     /// Clear-glass geometry (mat::GLASS_CLEAR), drawn blended after the opaque pass.
     pub glass: Mesh,
     pub instanced: Vec<InstancedSet>,
+    /// Provider assigned when a generator actually replaces a named prototype.
+    pub(crate) instanced_providers: std::collections::BTreeMap<String, &'static str>,
 }
 
 impl Content {
@@ -359,6 +361,7 @@ impl Content {
         self.opaque.append(&other.opaque, Mat4::IDENTITY);
         self.glass.append(&other.glass, Mat4::IDENTITY);
         self.instanced.extend(other.instanced);
+        self.instanced_providers.extend(other.instanced_providers);
     }
 }
 

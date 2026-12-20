@@ -26,6 +26,7 @@ pub struct LaunchOptions {
     pub title: Option<String>,
     pub script: Option<PathBuf>,
     pub capture: Option<PathBuf>,
+    pub export_map: Option<PathBuf>,
     pub views: Vec<String>,
     pub spawn: String,
     pub width: Option<u32>,
@@ -39,6 +40,11 @@ pub struct LaunchOptions {
     pub plugins: Option<Vec<String>>,
     /// Stock vehicle configured for the project.
     pub vehicle: String,
+    /// Write evidence of the providers and assets loaded at startup.
+    pub asset_receipt: Option<PathBuf>,
+    /// Identity of the manifest read through the project entry point.
+    #[doc(hidden)]
+    pub project_manifest_sha256: Option<String>,
 }
 
 impl Default for LaunchOptions {
@@ -48,6 +54,7 @@ impl Default for LaunchOptions {
             title: None,
             script: None,
             capture: None,
+            export_map: None,
             views: Vec::new(),
             spawn: "plaza".into(),
             width: None,
@@ -58,13 +65,15 @@ impl Default for LaunchOptions {
             bench_frames: 0,
             plugins: None,
             vehicle: "k10".into(),
+            asset_receipt: None,
+            project_manifest_sha256: None,
         }
     }
 }
 
 impl LaunchOptions {
-    fn selected(&self, id: &str) -> bool {
-        self.plugins.as_ref().map_or(matches!(id, "flora" | "causeway" | "kotor-drive"), |ids| ids.iter().any(|p| p == id))
+    pub(crate) fn selected(&self, id: &str) -> bool {
+        self.plugins.as_ref().map_or(matches!(id, "flora" | "causeway" | "kotor-drive" | "rockforge"), |ids| ids.iter().any(|p| p == id))
     }
 
     fn scene_systems(&self) -> SceneSystems {
@@ -83,6 +92,7 @@ impl LaunchOptions {
         while i < args.len() {
             match args[i].as_str() {
                 "--capture" => { self.capture = Some(PathBuf::from(val(i))); i += 1; }
+                "--export-map" => { self.export_map = Some(PathBuf::from(val(i))); i += 1; }
                 "--views" => { self.views = val(i).split(',').map(str::to_string).collect(); i += 1; }
                 "--width" => { self.width = Some(val(i).parse().expect("--width")); i += 1; }
                 "--height" => { self.height = Some(val(i).parse().expect("--height")); i += 1; }
@@ -90,6 +100,7 @@ impl LaunchOptions {
                 "--play" => self.play = true,
                 "--still" => self.play = false,
                 "--play-script" => { self.script = Some(PathBuf::from(val(i))); i += 1; }
+                "--asset-receipt" => { self.asset_receipt = Some(PathBuf::from(val(i))); i += 1; }
                 "--spawn" => { self.spawn = val(i); i += 1; }
                 "--scale" => { self.render_scale = val(i).parse().expect("--scale"); i += 1; }
                 "--budget-ms" => { self.budget_ms = Some(val(i).parse().expect("--budget-ms")); i += 1; }
@@ -175,7 +186,11 @@ pub fn project_options(project: &Path, args: &[String]) -> Result<(String, Strin
     }
     o.plugins = file.plugins;
 
-    Ok((file.name, l.level.unwrap_or_else(|| LEVELS[0].to_string()), o.with_args(args)))
+    let mut o = o.with_args(args);
+    if o.asset_receipt.is_some() {
+        o.project_manifest_sha256 = Some(foreplay_assets::fernbank_cook::sha256_hex(text.as_bytes()));
+    }
+    Ok((file.name, l.level.unwrap_or_else(|| LEVELS[0].to_string()), o))
 }
 
 /// The island scene for playing: plants pulled out as interactive flora.
@@ -187,13 +202,41 @@ pub(crate) fn play_scene(options: &LaunchOptions) -> Scene {
 
 /// Run with explicit options.
 pub fn run(o: &LaunchOptions) -> Result<(), String> {
-    if let Some(path) = &o.script {
-        let script = PlayScript::load(path)?;
+    let script = o.script.as_ref().map(|path| PlayScript::load(path)).transpose()?;
+    let diagnostics_only = (o.asset_receipt.is_some() || o.export_map.is_some())
+        && o.capture.is_none() && script.is_none();
+    #[cfg(target_os = "hermit")]
+    if o.play && !diagnostics_only && script.is_none() {
+        return Err("live play on SexOS runs inside the host program (foreplay_showcase::play::host::HostSession)".into());
+    }
+
+    let playable = script.is_some() || o.play || (diagnostics_only && o.asset_receipt.is_some());
+    let scene = Arc::new(if playable {
+        play_scene(o)
+    } else {
+        Scene::build_with(o.scene_systems())
+    });
+    let game = if playable {
+        Some(try_island_game(scene.clone(), o)?)
+    } else {
+        crate::asset_receipt::verify_scene(&scene, o)?;
+        None
+    };
+    if let Some(path) = &o.export_map {
+        crate::mapview::export_project_map(&scene, path, game.as_ref().map(|g| g.inner.avatar.pos))?;
+    }
+    if let Some(path) = &o.asset_receipt {
+        crate::asset_receipt::write(path, &scene, o, game.as_ref())?;
+    }
+    if diagnostics_only {
+        return Ok(());
+    }
+
+    if let Some(script) = script {
         let dir = o.capture.clone().unwrap_or_else(|| PathBuf::from("captures/play"));
         let (w, h) = (o.width.unwrap_or(960), o.height.unwrap_or(540));
-        let scene = Arc::new(play_scene(o));
         let mut r = Renderer::new(&scene).map_err(|e| format!("renderer: {e:?}"))?;
-        let mut game = try_island_game(scene.clone(), o)?;
+        let mut game = game.expect("scripted launch assembled a game");
         let t = std::time::Instant::now();
         let shots = run_script(&mut r, &mut game, &script, &dir, w, h, o.render_scale)?;
         let n = shots.len().max(1) as f32;
@@ -213,14 +256,9 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
         return Ok(());
     }
 
-    #[cfg(target_os = "hermit")]
-    if o.play {
-        return Err("live play on SexOS runs inside the host program (foreplay_showcase::play::host::HostSession)".into());
-    }
     #[cfg(not(target_os = "hermit"))]
     if o.play {
-        let scene = Arc::new(play_scene(o));
-        let game = try_island_game(scene.clone(), o)?;
+        let game = game.expect("windowed launch assembled a game");
         let mut cfg = WindowConfig { width: o.width.unwrap_or(1600), height: o.height.unwrap_or(900), render_scale: o.render_scale, budget_ms: o.budget_ms, ..Default::default() };
         if let Some(title) = &o.title {
             cfg.title.clone_from(title);
@@ -231,7 +269,6 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
     let (w, h) = (o.width.unwrap_or(1920), o.height.unwrap_or(1080));
     let dir = o.capture.clone().unwrap_or_else(|| PathBuf::from("captures"));
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let scene = Scene::build_with(o.scene_systems());
     let t = std::time::Instant::now();
     let mut r = Renderer::new(&scene).map_err(|e| format!("renderer: {e:?}"))?;
     eprintln!("[launch] renderer ready {:?}", t.elapsed());
@@ -254,14 +291,26 @@ pub fn island_game(scene: Arc<Scene>, o: &LaunchOptions) -> PluginGate<IslandGam
 }
 
 pub(crate) fn try_island_game(scene: Arc<Scene>, o: &LaunchOptions) -> Result<PluginGate<IslandGame>, String> {
+    crate::asset_receipt::verify_scene(&scene, o)?;
     let gate = PluginGate::new((), o.plugins.as_deref());
     let truck = gate.enabled("vehicles").then(|| {
         crate::play::drive::fit::load_k10().map_err(|error| format!("default {} vehicle: {error}", o.vehicle))
     }).transpose()?;
     let mut g = IslandGame::new_with_truck(scene, &o.spawn, truck);
+    if gate.enabled("vehicles")
+        && g.garage.default_k10().and_then(|i| g.garage.model(i)).is_none_or(|model| model.def.id != "k10")
+    {
+        return Err("Fernbank's required vehicle slot did not load the authored K10 and suspension".into());
+    }
+    if g.hero.body_model.is_none() {
+        eprintln!("[assets] player body: andreas-sdf (legacy procedural stand-in)");
+    }
     g.combat_enabled = gate.enabled("combat");
     if o.selected("kotor-drive") && gate.enabled("vehicles") {
         g.garage.enable_kotor_drive();
+        if g.garage.cars.iter().any(|car| car.kotor_range().is_none()) {
+            return Err("Fernbank requires Kotor Drive in the active garage".into());
+        }
     }
     // Oxide survival vitals: on unless the project's plugin list leaves Oxide out
     if o.plugins.as_deref().is_none_or(|l| l.iter().any(|p| p == "oxide-mst" || p == "hyper-survival")) {

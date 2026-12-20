@@ -16,7 +16,7 @@ pub mod water {
 pub struct Scene {
     pub layout: Layout,
     pub content: Content,
-    /// Road ribbons (asphalt), drawn as opaque.
+    /// Road surfaces and Causeway crossings, drawn as opaque.
     pub roads: Mesh,
     /// Lake / pool / river surfaces (uv = flow velocity m/s, aux = foam amount).
     pub inland_water: Mesh,
@@ -40,6 +40,13 @@ impl Scene {
         let t = std::time::Instant::now();
         let mut layout = Layout::new();
         eprintln!("[scene] layout {:?}", t.elapsed());
+        let roads = if systems.causeway {
+            let (mesh, support) = providers::cook_roads(&layout);
+            layout.causeway = Some(support);
+            mesh
+        } else {
+            build_roads(&layout)
+        };
         let mut content = Content::default();
         let t = std::time::Instant::now();
         content.merge(crate::town::build(&layout));
@@ -49,7 +56,7 @@ impl Scene {
         eprintln!("[scene] harbour+marine {:?}", t.elapsed());
         content.merge(crate::vegetation::build(&layout));
         if systems.flora {
-            providers::grow_broadleaves(&mut content);
+            providers::grow_island_flora(&mut content);
         }
         if systems.rockforge {
             providers::cook_boulders(&mut content);
@@ -60,13 +67,6 @@ impl Scene {
         // tiered boulder cascade under the falls
         content.opaque.append(&layout.cascade.mesh, bevy_math::Mat4::IDENTITY);
         let atlas = crate::vegetation::foliage_atlas();
-        let roads = if systems.causeway {
-            let (mesh, support) = providers::cook_roads(&layout);
-            layout.causeway = Some(support);
-            mesh
-        } else {
-            build_roads(&layout)
-        };
         let inland_water = build_inland_water(&layout);
         let inst: usize = content.instanced.iter().map(|s| s.mesh.triangle_count() * s.instances.len()).sum();
         eprintln!(

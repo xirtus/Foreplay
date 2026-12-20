@@ -90,8 +90,9 @@ cargo run --locked -p foreplay-kit --bin fpkit -- new "Harbor Game" \
   --template sandbox --with flora,neptune,sisko,oxide,causeway,kotor-drive,rockforge
 ```
 
-The default sandbox uses Flora for broadleaf geometry, Causeway for paved
-roads and the matching wheel and foot contact surfaces, and Kotor Drive
+The default sandbox uses Flora for broadleaves, Scots pines, and land ferns,
+Causeway for paved roads and bridge decks with matching wheel and foot
+contact surfaces, and Kotor Drive
 for axle torque and transfer-case shifts. The default truck is the authored
 Chevrolet K10. Its named wheels, beams, shocks, springs and shafts move with
 the suspension. Run with `--spawn crawl`, enter the K10 with **F**, and press
@@ -99,9 +100,21 @@ the suspension. Run with `--spawn crawl`, enter the K10 with **F**, and press
 The sandbox integrates the K10 geometry and spring forces into its vehicle
 simulation. [Vehicle provenance](../crates/foreplay-showcase/assets/k10/README.md)
 
-Select RockForge to generate the island's boulder forms from its standalone
-Rust crate. The crate also exposes CaveForge's SDF mesher. Terrain-bound cave
-authoring is available in the RockForge Foreplay integration.
+RockForge generates the default island boulders from its standalone Rust
+crate. Use `--without rockforge` to compare the older boulder forms.
+Terrain-bound cave authoring is available in the RockForge Foreplay integration.
+
+From a generated sandbox, export the loaded asset report and live island map
+without opening a window.
+
+```sh
+cargo run -- --asset-receipt loaded-assets.json --export-map island.png
+```
+
+The report records the startup vehicle, player body, instanced asset families,
+road provider, and active overrides. The map's JSON sidecar records routes and
+landmarks in world coordinates. Pass the same options with `--play-script`
+to keep them with a playtest.
 
 The starter also includes the Neptune water, Sisko combat and Oxide survival
 integrations. The map keeps the runner's bundled Git pins even when their

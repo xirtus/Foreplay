@@ -258,7 +258,7 @@
     "id": "causeway",
     "name": "Causeway",
     "category": "world",
-    "summary": "Causeway road cross-sections and a shared rendered and physical road surface.",
+    "summary": "Causeway road cross-sections with shared draw and contact geometry for roads and bridge decks.",
     "status": "external",
     "crate": "causeway",
     "paths": [],
@@ -283,7 +283,7 @@
       "package": "causeway",
       "integration": "starter"
     },
-    "notes": "Fernbank's asphalt and lane centres drive Causeway cross-sections. Feet and wheels query the same triangles used for drawing. Existing bridges and terrain stay authored in Fernbank."
+    "notes": "Fernbank's asphalt and lane centres drive Causeway cross-sections. Feet and wheels query the same road, bridge deck, and approach triangles used for drawing. Dirt trails and the gravel ford use the terrain surface."
   },
   {
     "id": "combat",
@@ -530,7 +530,7 @@
     "id": "flora",
     "name": "Flora",
     "category": "vegetation",
-    "summary": "Flora-grown broadleaf trees with exported leaf and bark geometry in the island woodland.",
+    "summary": "Flora-grown broadleaf trees, Scots pines, and placed land ferns for Fernbank.",
     "status": "external",
     "crate": "foreplay-flora",
     "paths": [],
@@ -557,7 +557,7 @@
       "integration": "starter",
       "release": "v0.1.0"
     },
-    "notes": "Fernbank uses Flora for its broadleaf geometry and keeps the island's planting masks, shadow pipeline and authored palms. Standalone Flora provides seasons, weather and its own renderer."
+    "notes": "The sandbox swaps matching woodland and fern prototypes in their existing placements. Grass, wildflowers, and knockable palms use Fernbank's existing systems. Standalone Flora provides seasons, weather, and its own renderer."
   },
   {
     "id": "fluid-lab",

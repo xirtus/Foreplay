@@ -284,6 +284,7 @@ struct Statics {
     solid_cells: Cells,
     decks: Vec<Deck>,
     deck_cells: Cells,
+    legacy_bridge_decks: std::ops::Range<usize>,
     rooms: Vec<Room>,
     room_cells: Cells,
     river: River,
@@ -567,7 +568,9 @@ fn build_statics(lay: &Layout) -> Statics {
         decks.push(Deck { a, b, hw, y0: y, y1: y, surface: Surface::Cobble });
     }
     mat_marks.push((solids.len(), SolidMat::Stone));
-    // --- bridges: flat deck + parapets. Mirrors `bridge` (harbor.rs).
+    // Keep the old floors for projects that opt out of Causeway. Parapet
+    // collision remains shared across both variants.
+    let bridge_deck_start = decks.len();
     for &(c, yaw, span) in &lay.bridges {
         let along = v2(Quat::from_rotation_y(yaw) * Vec3::Z);
         let side = Vec2::new(along.y, -along.x);
@@ -591,6 +594,7 @@ fn build_statics(lay: &Layout) -> Statics {
             solids.push(solid(Shape::Capsule { a, b, r: 0.3 }, c.y - 1.0, c.y + 0.95, true));
         }
     }
+    let legacy_bridge_decks = bridge_deck_start..decks.len();
     mat_marks.push((solids.len(), SolidMat::Wood));
     // --- lookout tower: legs, zigzag stairs, platform. Mirrors `lookout` (harbor.rs).
     {
@@ -743,7 +747,7 @@ fn build_statics(lay: &Layout) -> Statics {
     });
 
     let roads = RoadDecks::build(lay);
-    Statics { solids, solid_cells, decks, deck_cells, rooms, room_cells, river, surf, solid_mats, roads }
+    Statics { solids, solid_cells, decks, deck_cells, legacy_bridge_decks, rooms, room_cells, river, surf, solid_mats, roads }
 }
 
 // ---------------------------------------------------------------------------
@@ -777,6 +781,17 @@ impl<'a> IslandWorld<'a> {
     #[must_use]
     pub fn without_flora(&self) -> Self {
         Self { lay: self.lay, st: self.st.clone(), flora: false }
+    }
+
+    fn decks_at(&self, point: Vec2) -> impl Iterator<Item = &Deck> {
+        let use_causeway = self.lay.causeway.is_some();
+        self.st.deck_cells.at(point).iter().filter_map(move |&id| {
+            let id = id as usize;
+            if use_causeway && self.st.legacy_bridge_decks.contains(&id) {
+                return None;
+            }
+            Some(&self.st.decks[id])
+        })
     }
 
     /// Register the knockable flora's trunk colliders: (centre, radius,
@@ -943,14 +958,17 @@ impl<'a> IslandWorld<'a> {
     pub fn field_state(&self, p: Vec3, water: Option<WaterSample>) -> Option<FieldState> {
         let q = v2(p);
         let h = self.lay.h(p.x, p.z);
-        for &i in self.st.deck_cells.at(q) {
-            if self.st.decks[i as usize].floor(q).is_some_and(|f| f > h + 0.3 && (p.y - f).abs() < 0.4) {
+        for deck in self.decks_at(q) {
+            if deck.floor(q).is_some_and(|f| f > h + 0.3 && (p.y - f).abs() < 0.4) {
                 return None;
             }
         }
-        let causeway = self.lay.causeway.as_ref()
-            .and_then(|support| support.at(q, h, ROAD_MAX_LIFT))
-            .filter(|(height, _)| (height - p.y).abs() < 0.16);
+        let causeway = self.lay.causeway.as_ref().and_then(|support| {
+            support.at(q, h, ROAD_MAX_LIFT).into_iter()
+                .chain(support.crossing_at(q, h, p.y + 0.16))
+                .filter(|(height, _)| (height - p.y).abs() < 0.16)
+                .max_by(|a, b| a.0.total_cmp(&b.0))
+        });
         if causeway.is_none() && p.y > h + 0.25 {
             // on a boulder (domed prop) or a walkable roof / wall top
             let on_rock = self.props().is_some_and(|pr| pr.cells.at(q).iter().any(|&i| {
@@ -1187,15 +1205,19 @@ impl WorldQuery for IslandWorld<'_> {
         let q = v2(p);
         let st = &self.st;
         let lim = p.y + 0.05;
-        let mut g = self.lay.h(p.x, p.z);
+        let terrain = self.lay.h(p.x, p.z);
+        let mut g = terrain;
         // the drawn road ribbon (a 0.2-0.35 m deck over the carved terrain)
         if let Some(r) = self.road_top(p.x, p.z) {
             if r <= lim + ROAD_STEP_UP {
                 g = g.max(r);
             }
         }
-        for &i in st.deck_cells.at(q) {
-            if let Some(f) = st.decks[i as usize].floor(q) {
+        if let Some((height, _)) = self.lay.causeway.as_ref().and_then(|support| support.crossing_at(q, terrain, lim)) {
+            g = g.max(height);
+        }
+        for deck in self.decks_at(q) {
+            if let Some(f) = deck.floor(q) {
                 if f <= lim && f > g {
                     g = f;
                 }
@@ -1230,20 +1252,30 @@ impl WorldQuery for IslandWorld<'_> {
 
     fn surface(&self, x: f32, z: f32) -> Surface {
         let q = Vec2::new(x, z);
-        for &i in self.st.deck_cells.at(q) {
-            let d = &self.st.decks[i as usize];
-            if d.floor(q).is_some_and(|f| f > self.lay.h(x, z) + 0.3) {
-                return d.surface;
+        let h = self.lay.h(x, z);
+        for deck in self.decks_at(q) {
+            if deck.floor(q).is_some_and(|f| f > h + 0.3) {
+                return deck.surface;
             }
         }
-        let m = self.lay.masks(x, z);
-        let h = self.lay.h(x, z);
+        let crossing = self.lay.causeway.as_ref()
+            .and_then(|support| support.crossing_at(q, h, f32::INFINITY));
+        if let Some((top, surface)) = crossing
+            && top > h + 0.3
+        {
+            return surface;
+        }
         if self.river_at(q).is_some_and(|(level, _)| level - h > 0.25) {
             return Surface::Shallows;
         }
-        if let Some((_, surface)) = self.lay.causeway.as_ref().and_then(|support| support.at(q, h, ROAD_MAX_LIFT)) {
+        if let Some((_, surface)) = self.lay.causeway.as_ref().and_then(|support| {
+            support.at(q, h, ROAD_MAX_LIFT).into_iter()
+                .chain(crossing)
+                .max_by(|a, b| a.0.total_cmp(&b.0))
+        }) {
             return surface;
         }
+        let m = self.lay.masks(x, z);
         if h < -0.3 {
             Surface::Shallows
         } else if h < 1.2 {

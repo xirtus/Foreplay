@@ -119,7 +119,7 @@ Start with the default sandbox: `cargo run -p foreplay-kit --bin fpkit -- new my
 
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
-| **Flora** `flora` | external | Flora-grown broadleaf trees with exported leaf and bark geometry in the island woodland. | https://github.com/xirtus/flora.git | `build_world`, `world::Forest`, `render::FloraRenderer` |
+| **Flora** `flora` | external | Flora-grown broadleaf trees, Scots pines, and placed land ferns for Fernbank. | https://github.com/xirtus/flora.git | `build_world`, `world::Forest`, `render::FloraRenderer` |
 
 ## water
 
@@ -135,7 +135,7 @@ Start with the default sandbox: `cargo run -p foreplay-kit --bin fpkit -- new my
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
 | **Athenaion open world** `athenaion-level` | experimental (21274 lines) | Gemini's ancient-city open-world level (bin athenaion_open_world): architecture meshes, nature lookdev, vehicles. | `crates/foreplay-player/src/bin/athenaion_open_world`<br>`crates/foreplay-player/src/bin/athenaion_open_world.rs` |  |
-| **Causeway** `causeway` | external | Causeway road cross-sections and a shared rendered and physical road surface. | https://github.com/xirtus/causeway | `schema::RoadSpec`, `roads::cook_road_corridor` |
+| **Causeway** `causeway` | external | Causeway road cross-sections with shared draw and contact geometry for roads and bridge decks. | https://github.com/xirtus/causeway | `schema::RoadSpec`, `roads::cook_road_corridor` |
 | **Fernbank Island level** `fernbank-island` | shipping (21717 lines) | The showcase island: radial hill town with streets and plaza, harbour, basalt escarpment with triple falls and boulder cascade, glass underwater tunnel, reef and marine life, vegetation, ground and wall textures, camera views and the map. | `crates/foreplay-showcase/src/layout.rs`<br>`crates/foreplay-showcase/src/scene.rs`<br>`crates/foreplay-showcase/src/town.rs`<br>`crates/foreplay-showcase/src/townlife.rs`<br>`crates/foreplay-showcase/src/harbor.rs`<br>`crates/foreplay-showcase/src/marine.rs`<br>`crates/foreplay-showcase/src/vegetation.rs`<br>`crates/foreplay-showcase/src/cliff.rs`<br>`crates/foreplay-showcase/src/cascade.rs`<br>`crates/foreplay-showcase/src/groundtex.rs`<br>`crates/foreplay-showcase/src/walltex.rs`<br>`crates/foreplay-showcase/src/rocktex.rs`<br>`crates/foreplay-showcase/src/views.rs`<br>`crates/foreplay-showcase/src/mapview.rs`<br>`crates/foreplay-showcase/src/noise.rs`<br>`crates/foreplay-showcase/src/mesh.rs`<br>`crates/foreplay-showcase/src/play/world.rs` | `Scene`, `Layout`, `IslandWorld` |
 | **City crowds and traffic** `mass-city` | experimental (3804 lines) | City-scale traffic signal graph and GPU vertex-animation crowd batching. | `crates/foreplay-core/src/mass_city.rs` | `SignalAspect` |
 | **RockForge** `rockforge` | external | Procedural geology, authored rock recipes and terrain-bound caves. | https://github.com/xirtus/rockforge | `RockRecipe`, `cook_rock_recipe`, `sdf_caves` |

@@ -9,13 +9,13 @@
     "vegetation",
     "weather"
   ],
-  "summary": "Flora-grown broadleaf trees with exported leaf and bark geometry in the island woodland.",
+  "summary": "Flora-grown broadleaf trees, Scots pines, and placed land ferns for Fernbank.",
   "entry": [
     "build_world",
     "world::Forest",
     "render::FloraRenderer"
   ],
-  "notes": "Fernbank uses Flora for its broadleaf geometry and keeps the island's planting masks, shadow pipeline and authored palms. Standalone Flora provides seasons, weather and its own renderer.",
+  "notes": "The sandbox swaps matching woodland and fern prototypes in their existing placements. Grass, wildflowers, and knockable palms use Fernbank's existing systems. Standalone Flora provides seasons, weather, and its own renderer.",
   "crate": "foreplay-flora",
   "repo": "https://github.com/xirtus/flora.git",
   "source": {

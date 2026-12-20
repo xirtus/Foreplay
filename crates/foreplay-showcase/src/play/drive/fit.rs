@@ -61,7 +61,7 @@ pub(crate) const K10: CarDef = CarDef {
     target_len: None,
     yaw_quarters: 1,
 };
-const K10_SHA256: &str = "cc698c13d7945ec4e6337e15955cbc08fccf6761f38afd059958be0cf351e45f";
+pub(crate) const K10_SHA256: &str = "cc698c13d7945ec4e6337e15955cbc08fccf6761f38afd059958be0cf351e45f";
 
 pub const CARS: &[CarDef] = &[
     CarDef { id: "bronco", file: "vehicles/bronco.glb", label: "Ford Bronco", family: Family::OffRoad, target_len: None, yaw_quarters: 0 },

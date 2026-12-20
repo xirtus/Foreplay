@@ -2057,8 +2057,18 @@ fn bridge(b: &mut B, lay: &Layout, c: Vec3, yaw: f32, span: f32, seed: u64) {
             f.bmm(b, Vec3::new(sx * hw - 0.2 * sx.min(0.0) - 0.2 * sx.max(0.0) * 0.0 + if sx > 0.0 { -0.1 } else { -0.6 }, y - 0.15, zp - 1.0), Vec3::new(if sx > 0.0 { hw + 0.6 } else { -hw + 0.1 }, y + 1.05, zp + 1.0), &ring, 1);
         }
     }
-    // deck surface, parapets, coping
-    f.bmm(b, Vec3::new(-hw + 0.5, y - 0.3, -hl), Vec3::new(hw - 0.5, y - 0.04, hl), &Paint::new(mat::COBBLE, [0.7, 0.68, 0.64]), 1);
+    // Causeway renders this top from the mesh it also indexes for support.
+    if lay.causeway.is_none() {
+        use crate::sandbox_systems::{BRIDGE_HALF_WIDTH, BRIDGE_PAINT, BRIDGE_SURFACE_OFFSET};
+        f.bmm(
+            b,
+            Vec3::new(-BRIDGE_HALF_WIDTH, y - 0.3, -hl),
+            Vec3::new(BRIDGE_HALF_WIDTH, y + BRIDGE_SURFACE_OFFSET, hl),
+            &BRIDGE_PAINT,
+            1,
+        );
+    }
+    // parapets and coping
     for sx in [-1.0f32, 1.0] {
         f.bmm(b, Vec3::new(sx * hw - 0.25 - 0.25 * sx, y - 0.05, -hl), Vec3::new(sx * hw + 0.25 - 0.25 * sx, y + 0.88, hl), &st, 2);
         f.bmm(b, Vec3::new(sx * hw - 0.29 - 0.25 * sx, y + 0.88, -hl - 0.05), Vec3::new(sx * hw + 0.29 - 0.25 * sx, y + 1.02, hl + 0.05), &ring, 2);
