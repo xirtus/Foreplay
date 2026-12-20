@@ -610,9 +610,15 @@ impl PlayerRuntime {
         last_summary
     }
 
+    /// Diagnostics from committed terrain, road, and cave support cooking at load.
+    pub fn authored_terrain_diagnostics(&self) -> &[String] {
+        &self.roads.diagnostics
+    }
+
     /// Whether this scene submits RockForge draws through the unified hardware renderer.
     pub fn has_rockforge_draws(&self) -> bool {
-        !self.rocks.draws.is_empty() && self.render_device.is_hardware_accelerated()
+        (!self.rocks.draws.is_empty() || !self.roads.cave_materials.is_empty())
+            && self.render_device.is_hardware_accelerated()
     }
 
     /// Render the window frame on the GPU and expose its resident display texture.
@@ -623,15 +629,30 @@ impl PlayerRuntime {
         surface_is_srgb: bool,
     ) -> Result<wgpu::TextureView, RenderHardwareError> {
         use foreplay_render::unified_pipeline::UnifiedReadbackMode;
-        let mut input = self.unified_scene_input(width, height);
+        let mut input = self.rockforge_scene_input(width, height);
         input.config.readback_mode = UnifiedReadbackMode::ZeroCopyGpuOnly;
-        input.config.enable_ssgi = false;
-        input.config.enable_ssr = false;
-        input.config.enable_volumetric_fog = false;
         // The swapchain performs the transfer when presented through an sRGB view.
         input.config.scene.hdr.srgb_encode = !surface_is_srgb;
         self.render_device.render_scene_unified_hdr(&input)?;
         Ok(self.render_device.unified_renderer_mut().gpu_cache().display_view().clone())
+    }
+
+    /// Capture the same native RockForge raster path used for the live window.
+    pub fn render_offscreen_rockforge(
+        &mut self,
+        width: u32,
+        height: u32,
+    ) -> Result<UnifiedRenderFrameOutput, RenderHardwareError> {
+        let input = self.rockforge_scene_input(width, height);
+        self.render_device.render_scene_unified_hdr(&input)
+    }
+
+    fn rockforge_scene_input(&self, width: u32, height: u32) -> UnifiedRenderFrameInput {
+        let mut input = self.unified_scene_input(width, height);
+        input.config.enable_ssgi = false;
+        input.config.enable_ssr = false;
+        input.config.enable_volumetric_fog = false;
+        input
     }
 
     /// Renders the current 3D/2D scene offscreen onto an RGBA8 buffer.
@@ -641,7 +662,7 @@ impl PlayerRuntime {
         height: u32,
     ) -> Result<HardwareFrameOutput, RenderHardwareError> {
         if self.has_rockforge_draws() {
-            let frame = self.render_offscreen_unified_hdr(width, height)?;
+            let frame = self.render_offscreen_rockforge(width, height)?;
             return Ok(HardwareFrameOutput {
                 width: frame.width,
                 height: frame.height,
@@ -792,6 +813,9 @@ impl PlayerRuntime {
 
         let mut draw_items = self.roads.draws.clone();
         let mut draw_extras = vec![UnifiedDrawExtras::default(); draw_items.len()];
+        for (&index, &material) in &self.roads.cave_materials {
+            draw_extras[index].live_rock = Some(material);
+        }
         for (draw, live_rock) in self.rocks.draws_for_view(&cam, height) {
             draw_items.push(draw);
             draw_extras.push(UnifiedDrawExtras { live_rock: Some(live_rock), ..Default::default() });
@@ -805,7 +829,7 @@ impl PlayerRuntime {
             match node.class_name.as_str() {
                 foreplay_ir::road::ROAD_CLASS | foreplay_ir::road::ROAD_CROSSING_CLASS
                 | foreplay_ir::terrain_recipe::TERRAIN_RECIPE_CLASS => continue,
-                "Camera3D" => continue,
+                "Camera3D" | "WorldEnvironment" => continue,
                 "DirectionalLight3D" => {
                     let dir = extract_vec3_prop(node, "direction")
                         .unwrap_or_else(|| Vec3::new(-0.5, -1.0, -0.5));
@@ -917,6 +941,25 @@ impl PlayerRuntime {
         input.lights = lights;
         input.config = UnifiedPipelineConfig::default();
         input.config.rays = self.ray_config.clone();
+        if let Some(environment) = self.scene_tree.active_scene.nodes.values()
+            .find(|node| node.class_name == "WorldEnvironment")
+        {
+            if let Some(exposure) = extract_f32_prop(environment, "exposure_ev")
+                .filter(|value| value.is_finite())
+            {
+                input.config.scene.hdr.exposure_ev = exposure.clamp(-12.0, 12.0);
+            }
+            if let Some(color) = extract_rgb_prop(environment, "background_color")
+                .filter(|color| color.iter().all(|value| value.is_finite()))
+            {
+                input.config.scene.clear_color = [color[0], color[1], color[2], 1.0];
+            }
+            if let Some(color) = extract_rgb_prop(environment, "ambient_color")
+                .filter(|color| color.iter().all(|value| value.is_finite()))
+            {
+                input.config.scene.gi.ambient_color = color;
+            }
+        }
         input.config.frame_index = self.tick_count as u32;
         input.config.time_seconds = (self.tick_count as f32) / 60.0;
 

@@ -1006,6 +1006,7 @@ struct VertexOut {
     @location(7) rock_mask_a: vec4<f32>,
     @location(8) rock_mask_b: vec4<f32>,
     @location(9) rock_coating: vec3<f32>,
+    @location(10) rock_coverage: f32,
 };
 
 struct GBufferOut {
@@ -1045,6 +1046,7 @@ fn vs_gbuffer(in: VertexIn) -> VertexOut {
     out.rock_mask_a = rock_unpack(in.joints.x);
     out.rock_mask_b = rock_unpack(in.joints.y);
     out.rock_coating = rock_unpack(in.joints.z).xyz;
+    out.rock_coverage = in.weights.w;
     return out;
 }
 
@@ -1060,16 +1062,17 @@ fn fs_gbuffer(in: VertexOut) -> GBufferOut {
     let dy = dpdy(in.world_pos);
     let px = dpdx(in.rock_pos);
     let py = dpdy(in.rock_pos);
-    if u_model.rock.base_grain.w > 0.0 {
+    if u_model.rock.base_grain.w > 0.0 && in.rock_coverage > 0.0 {
         let mat = u_model.rock;
         let footprint = max(length(rock_warp(px, mat.bedding)), length(rock_warp(py, mat.bedding)));
         let attributes = rock_splat_attributes(mat, in.rock_pos, vec4<f32>(in.rock_mask_b.y, in.rock_coating));
         let mask_b = vec4<f32>(in.rock_mask_b.x, attributes.x, in.rock_mask_b.zw);
         let sample = rock_surface(mat, in.rock_pos + mat.field.xyz, footprint, in.rock_mask_a, mask_b, attributes.yzw, roughness);
-        n = rock_bump(n, dx, dy, dot(sample.gradient, px), dot(sample.gradient, py));
-        albedo = sample.albedo;
-        roughness = sample.roughness;
-        ao = sample.ao;
+        let coat = clamp(in.rock_coverage, 0.0, 1.0);
+        n = rock_bump(n, dx, dy, dot(sample.gradient, px) * coat, dot(sample.gradient, py) * coat);
+        albedo = mix(albedo, sample.albedo, coat);
+        roughness = mix(roughness, sample.roughness, coat);
+        ao = mix(ao, sample.ao, coat);
     }
     let cur_ndc = in.cur_unjit_clip.xy / max(in.cur_unjit_clip.w, 1e-5);
     let prev_ndc = in.prev_clip.xy / max(in.prev_clip.w, 1e-5);

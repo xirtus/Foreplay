@@ -2,21 +2,25 @@
 //! Author terrain-bound cave routes and validate the carved surface before committing.
 
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use std::{cell::RefCell, collections::VecDeque, sync::Arc};
+use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
 
 use egui::Ui;
 use foreplay_ir::road::{ROAD_CLASS, ROAD_CROSSING_CLASS, RoadCrossingSpec, RoadTerrain};
 use foreplay_ir::rock_recipe::RockRecipe;
 use foreplay_ir::terrain_recipe::{
-    TERRAIN_RECIPE_CLASS, TerrainRecipeBinding, TerrainRockCaveBindings,
+    ROCK_TERRAIN_CAVES_PROPERTY, TERRAIN_RECIPE_CLASS, TerrainRecipeBinding,
+    TerrainRockCaveBindings,
 };
 use foreplay_ir::{EditorCommand, IrNode, IrValue, NodeId};
 use foreplay_polyamour::TriangulatedMesh;
 use foreplay_terrain::roads::{
     authored::RoadPatchMesh,
-    scene::{SceneRoad, read_surface_checkpoint},
+    scene::{SceneRoad, cook_scene_roads, read_surface_checkpoint},
 };
-use foreplay_terrain::rockforge::preview_bound_cave_on_roads;
+use foreplay_terrain::rockforge::{
+    BoundCaveGroup, carve_bound_terrain_tiles, group_bound_caves, roads_permit_cave_opening,
+    terrain_permits_cave_opening,
+};
 
 use crate::ForeplayEditorApp;
 
@@ -27,14 +31,20 @@ pub(crate) struct RockCaveAuthoring {
     job: Option<Receiver<Result<CaveProposal, String>>>,
     message: String,
     preview_epoch: u64,
-    committed_meshes: RefCell<VecDeque<(TerrainViewKey, Arc<TriangulatedMesh>)>>,
+    committed: RefCell<Option<CommittedMeshes>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct TerrainViewKey {
     scene: usize,
-    node: NodeId,
     revision: (usize, u64),
+}
+
+type TerrainMeshes = BTreeMap<NodeId, Arc<TriangulatedMesh>>;
+
+struct CommittedMeshes {
+    key: TerrainViewKey,
+    meshes: TerrainMeshes,
 }
 
 struct CaveDraft {
@@ -52,7 +62,7 @@ struct CaveProposal {
     target: IrNode,
     recipe: RockRecipe,
     command: EditorCommand,
-    mesh: Arc<TriangulatedMesh>,
+    meshes: TerrainMeshes,
 }
 
 impl RockCaveAuthoring {
@@ -61,49 +71,35 @@ impl RockCaveAuthoring {
         app: &ForeplayEditorApp,
         node: &IrNode,
     ) -> Option<TriangulatedMesh> {
-        if !node
-            .properties
-            .contains_key(foreplay_ir::terrain_recipe::ROCK_TERRAIN_CAVES_PROPERTY)
-        {
-            return None;
-        }
         let key = TerrainViewKey {
             scene: app.open_scenes[app.active_scene_index].id,
-            node: node.id,
             revision: scene_revision(app),
         };
-        if let Some((_, mesh)) = self
-            .committed_meshes
-            .borrow()
-            .iter()
-            .find(|(entry, _)| *entry == key)
-        {
-            return Some((**mesh).clone());
+        let mut cached = self.committed.borrow_mut();
+        if cached.as_ref().is_none_or(|cache| cache.key != key) {
+            let nodes = &app.session.tree.active_scene.nodes;
+            let meshes = if nodes.values().any(|node| {
+                node.class_name == TERRAIN_RECIPE_CLASS
+                    && node.properties.contains_key(ROCK_TERRAIN_CAVES_PROPERTY)
+            }) {
+                let tiles = scene_tiles(nodes.values());
+                let (groups, _) = planned_groups(&tiles);
+                let nodes = nodes.values().collect::<Vec<_>>();
+                groups
+                    .iter()
+                    .filter_map(|group| cook_group(&tiles, group, &nodes).ok())
+                    .flatten()
+                    .collect()
+            } else {
+                BTreeMap::new()
+            };
+            *cached = Some(CommittedMeshes { key, meshes });
         }
-        let binding = TerrainRecipeBinding::from_node(node).ok()?;
-        let caves = TerrainRockCaveBindings::from_node(node)
-            .ok()?
-            .caves
-            .into_values()
-            .collect::<Vec<_>>();
-        if caves.is_empty() {
-            return None;
-        }
-        let mesh = Arc::new(terrain_patch_mesh(
-            carve_scene_roads(
-                &binding,
-                &caves,
-                app.session.tree.active_scene.nodes.values(),
-            )
-            .ok()?,
-        ));
-        let mut cache = self.committed_meshes.borrow_mut();
-        cache.retain(|(entry, _)| entry.revision == key.revision && entry.scene == key.scene);
-        if cache.len() >= 4 {
-            cache.pop_front();
-        }
-        cache.push_back((key, Arc::clone(&mesh)));
-        Some((*mesh).clone())
+        cached
+            .as_ref()?
+            .meshes
+            .get(&node.id)
+            .map(|mesh| (**mesh).clone())
     }
 
     fn visible_proposal(&self, app: &ForeplayEditorApp) -> Option<&CaveProposal> {
@@ -130,8 +126,8 @@ impl RockCaveAuthoring {
         id: NodeId,
     ) -> Option<TriangulatedMesh> {
         self.visible_proposal(app)
-            .filter(|proposal| proposal.target.id == id)
-            .map(|proposal| (*proposal.mesh).clone())
+            .and_then(|proposal| proposal.meshes.get(&id))
+            .map(|mesh| (**mesh).clone())
     }
 
     pub(crate) fn previews_source(&self, app: &ForeplayEditorApp, id: NodeId) -> bool {
@@ -226,8 +222,13 @@ pub(crate) fn show(app: &mut ForeplayEditorApp, ui: &mut Ui, source: &IrNode, re
                             && proposal.recipe == draft.recipe =>
                     {
                         state.message = format!(
-                            "Terrain shell preview · {} triangles",
-                            proposal.mesh.indices.len() / 3
+                            "Terrain shell preview · {} tiles · {} triangles",
+                            proposal.meshes.len(),
+                            proposal
+                                .meshes
+                                .values()
+                                .map(|mesh| mesh.indices.len() / 3)
+                                .sum::<usize>()
                         );
                         state.preview_epoch = state.preview_epoch.wrapping_add(1).max(1);
                         state.preview = Some(proposal);
@@ -275,10 +276,15 @@ pub(crate) fn show(app: &mut ForeplayEditorApp, ui: &mut Ui, source: &IrNode, re
             let worker_source = source.clone();
             let worker_target = terrain.clone();
             let worker_recipe = draft.recipe.clone();
-            let worker_roads = scene
+            let worker_nodes = scene
                 .nodes
                 .values()
-                .filter(|node| matches!(node.class_name.as_str(), ROAD_CLASS | ROAD_CROSSING_CLASS))
+                .filter(|node| {
+                    matches!(
+                        node.class_name.as_str(),
+                        TERRAIN_RECIPE_CLASS | ROAD_CLASS | ROAD_CROSSING_CLASS
+                    )
+                })
                 .cloned()
                 .collect::<Vec<_>>();
             let context = ui.ctx().clone();
@@ -292,7 +298,7 @@ pub(crate) fn show(app: &mut ForeplayEditorApp, ui: &mut Ui, source: &IrNode, re
                         worker_source,
                         worker_target,
                         worker_recipe,
-                        &worker_roads,
+                        &worker_nodes,
                     ));
                     context.request_repaint();
                 }) {
@@ -387,18 +393,56 @@ fn cook_proposal(
     source: IrNode,
     target: IrNode,
     recipe: RockRecipe,
-    roads: &[IrNode],
+    nodes: &[IrNode],
 ) -> Result<CaveProposal, String> {
-    let terrain = TerrainRecipeBinding::from_node(&target)?;
     let mut bindings = TerrainRockCaveBindings::from_node(&target)?;
     bindings.caves.insert(source.id, recipe.clone());
     let command = bindings.update_command(&target)?;
-    let caves = bindings.caves.into_values().collect::<Vec<_>>();
-    let mesh = Arc::new(terrain_patch_mesh(carve_scene_roads(
-        &terrain,
-        &caves,
-        roads.iter(),
-    )?));
+    let mut tiles = scene_tiles(nodes.iter());
+    let anchor = tiles
+        .iter()
+        .position(|tile| tile.id == target.id)
+        .ok_or("selected terrain has no valid accepted binding")?;
+    let (old_groups, _) = planned_groups(&tiles);
+    let old_tiles = old_groups
+        .iter()
+        .find(|group| group.caves.contains_key(&source.id))
+        .map(|group| group.tiles.clone())
+        .unwrap_or_default();
+
+    // Preview the resulting scene as a move, with one owner and one instance of the source.
+    for tile in &mut tiles {
+        tile.caves.remove(&source.id);
+    }
+    tiles[anchor].caves.insert(source.id, recipe.clone());
+    let (groups, errors) = planned_groups(&tiles);
+    if let Some((_, _, error)) = errors.into_iter().find(|(_, id, _)| *id == source.id) {
+        return Err(error);
+    }
+    let group = groups
+        .iter()
+        .find(|group| group.caves.contains_key(&source.id))
+        .ok_or("RockForge found no affected terrain tiles")?;
+    let nodes = nodes.iter().collect::<Vec<_>>();
+    let mut meshes = cook_group(&tiles, group, &nodes)?;
+    for sibling in &groups {
+        if sibling.caves.contains_key(&source.id) {
+            continue;
+        }
+        if sibling.tiles.iter().any(|tile| old_tiles.contains(tile)) {
+            meshes.extend(cook_group(&tiles, sibling, &nodes)?);
+        }
+    }
+
+    // A route edit can vacate tiles. Show their recovered base surfaces until the commit.
+    for index in old_tiles {
+        let tile = &tiles[index];
+        if let std::collections::btree_map::Entry::Vacant(entry) = meshes.entry(tile.id) {
+            let surface = cook_tile_surface(&tile.binding, &nodes)?;
+            entry.insert(Arc::new(terrain_patch_mesh(surface.mesh)));
+        }
+    }
+
     Ok(CaveProposal {
         scene,
         revision,
@@ -406,20 +450,103 @@ fn cook_proposal(
         target,
         recipe,
         command,
-        mesh,
+        meshes,
     })
 }
 
-fn carve_scene_roads<'a>(
+struct SceneTerrainTile {
+    id: NodeId,
+    binding: TerrainRecipeBinding,
+    caves: BTreeMap<NodeId, RockRecipe>,
+}
+
+fn scene_tiles<'a>(nodes: impl Iterator<Item = &'a IrNode>) -> Vec<SceneTerrainTile> {
+    nodes
+        .filter(|node| node.class_name == TERRAIN_RECIPE_CLASS)
+        .filter_map(|node| {
+            Some(SceneTerrainTile {
+                id: node.id,
+                binding: TerrainRecipeBinding::from_node(node).ok()?,
+                caves: TerrainRockCaveBindings::from_node(node)
+                    .unwrap_or_default()
+                    .caves,
+            })
+        })
+        .collect()
+}
+
+fn planned_groups(
+    tiles: &[SceneTerrainTile],
+) -> (Vec<BoundCaveGroup<'_>>, Vec<(usize, NodeId, String)>) {
+    let terrains = tiles
+        .iter()
+        .map(|tile| &tile.binding.terrain)
+        .collect::<Vec<_>>();
+    group_bound_caves(
+        &terrains,
+        tiles.iter().enumerate().flat_map(|(index, tile)| {
+            tile.caves
+                .iter()
+                .map(move |(&source, recipe)| (index, source, recipe))
+        }),
+    )
+}
+
+fn cook_group(
+    tiles: &[SceneTerrainTile],
+    group: &BoundCaveGroup<'_>,
+    nodes: &[&IrNode],
+) -> Result<TerrainMeshes, String> {
+    let surfaces = group
+        .tiles
+        .iter()
+        .map(|&index| cook_tile_surface(&tiles[index].binding, nodes))
+        .collect::<Result<Vec<_>, _>>()?;
+    let base_meshes = surfaces
+        .iter()
+        .map(|surface| &surface.mesh)
+        .collect::<Vec<_>>();
+    let caves = group
+        .caves
+        .values()
+        .map(|recipe| (*recipe).clone())
+        .collect::<Vec<_>>();
+    let carved = carve_bound_terrain_tiles(&base_meshes, &caves, |point| {
+        group.tiles.iter().zip(&surfaces).all(|(&index, surface)| {
+            let binding = &tiles[index].binding;
+            terrain_permits_cave_opening(&binding.recipe, point)
+                && roads_permit_cave_opening(
+                    surface.roads.iter().map(|road| &road.spec),
+                    &surface.crossings,
+                    point,
+                )
+        })
+    })?;
+    Ok(group
+        .tiles
+        .iter()
+        .zip(carved)
+        .map(|(&index, mesh)| (tiles[index].id, Arc::new(terrain_patch_mesh(mesh))))
+        .collect())
+}
+
+struct TileSurface {
+    mesh: RoadPatchMesh,
+    roads: Vec<SceneRoad>,
+    crossings: Vec<RoadCrossingSpec>,
+}
+
+fn cook_tile_surface(
     terrain: &TerrainRecipeBinding,
-    caves: &[RockRecipe],
-    nodes: impl Iterator<Item = &'a IrNode>,
-) -> Result<RoadPatchMesh, String> {
+    nodes: &[&IrNode],
+) -> Result<TileSurface, String> {
     let mut roads = Vec::new();
     let mut crossings = Vec::new();
     let mut checkpoint = None;
-    for node in
-        nodes.filter(|node| matches!(node.class_name.as_str(), ROAD_CLASS | ROAD_CROSSING_CLASS))
+    for node in nodes
+        .iter()
+        .copied()
+        .filter(|node| matches!(node.class_name.as_str(), ROAD_CLASS | ROAD_CROSSING_CLASS))
     {
         if !RoadTerrain::from_node(node)
             .is_ok_and(|binding| binding.as_ref() == Some(&terrain.terrain))
@@ -439,7 +566,21 @@ fn carve_scene_roads<'a>(
             crossings.push(RoadCrossingSpec::from_node(node)?);
         }
     }
-    preview_bound_cave_on_roads(terrain, caves, &roads, &crossings, checkpoint.as_ref())
+    let base = cook_scene_roads(&terrain.terrain, &roads)?;
+    let network = match checkpoint {
+        Some(state) if roads.len() == 1 => state
+            .deformed_network(&base)
+            .map_err(|error| error.to_string())?,
+        Some(_) => {
+            return Err("a tile with persistent surface state supports one authored road".into());
+        }
+        None => base,
+    };
+    Ok(TileSurface {
+        mesh: network.surface_mesh(),
+        roads,
+        crossings,
+    })
 }
 
 pub(crate) fn terrain_patch_mesh(mesh: RoadPatchMesh) -> TriangulatedMesh {
@@ -476,4 +617,129 @@ fn detach_command(target: &IrNode, source: NodeId) -> Result<EditorCommand, Stri
     let mut bindings = TerrainRockCaveBindings::from_node(target)?;
     bindings.caves.remove(&source);
     bindings.update_command(target)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use foreplay_ir::rock_recipe::{RockFormation, RockOutput, RockPassageSpec, RockRecipeBinding};
+    use foreplay_ir::terrain_recipe::{TerrainFeature, TerrainRecipe};
+
+    fn ridge_tile(x0: f32) -> TerrainRecipeBinding {
+        let terrain = RoadTerrain {
+            width: 13,
+            height: 17,
+            origin_xz_m: [x0, -4.0],
+            cell_size_m: 0.5,
+            heights_m: (0..17)
+                .flat_map(|_| {
+                    (0..13).map(move |x| (3.5 - (x0 + x as f32 * 0.5).abs()).clamp(0.0, 1.2) * 2.25)
+                })
+                .collect(),
+        };
+        TerrainRecipeBinding {
+            recipe: TerrainRecipe {
+                features: vec![TerrainFeature::ProtectedPad {
+                    id: "ridge-overlook".into(),
+                    center_xz_m: [x0 + 3.0, 2.8],
+                    radius_m: 0.5,
+                    elevation_m: 1.125,
+                }],
+                ..TerrainRecipe::default()
+            },
+            source: terrain.clone(),
+            residual_m: None,
+            terrain,
+        }
+    }
+
+    #[test]
+    fn rock_cave_preview_and_commit_share_both_tiles_with_one_owner() {
+        let mut app = ForeplayEditorApp::new("Two-tile cave");
+        let left = NodeId::new(1, 1).unwrap();
+        let right = NodeId::new(2, 1).unwrap();
+        let source = NodeId::new(3, 1).unwrap();
+        for (id, x, name) in [(left, -6.0, "West"), (right, 0.0, "East")] {
+            app.execute_command(ridge_tile(x).insert_command(id, name.into()).unwrap());
+        }
+        let recipe = RockRecipe {
+            output: RockOutput::Tunnel,
+            passages: vec![RockPassageSpec {
+                waypoints_m: vec![[-4.0, 0.073, 0.1], [4.0, 0.073, 0.1]],
+                half_width_m: 0.74,
+                headroom_m: 1.8,
+                vault_rise_m: 0.19,
+                flat_floor_allowance_m: 0.11,
+            }],
+            ..RockRecipe::preset(RockFormation::Limestone, 9.0, 3.4, 51)
+        };
+        app.execute_command(
+            RockRecipeBinding {
+                recipe: recipe.clone(),
+            }
+            .insert_command(source, "Tunnel".into())
+            .unwrap(),
+        );
+
+        let scene = &app.session.tree.active_scene;
+        let proposal = cook_proposal(
+            app.open_scenes[app.active_scene_index].id,
+            scene_revision(&app),
+            scene.nodes[&source].clone(),
+            scene.nodes[&left].clone(),
+            recipe.clone(),
+            &scene.nodes.values().cloned().collect::<Vec<_>>(),
+        )
+        .unwrap();
+        assert_eq!(
+            proposal.meshes.keys().copied().collect::<Vec<_>>(),
+            [left, right]
+        );
+        app.execute_command(proposal.command);
+        let scene = &app.session.tree.active_scene;
+        assert_eq!(
+            TerrainRockCaveBindings::from_node(&scene.nodes[&left])
+                .unwrap()
+                .caves[&source],
+            recipe,
+        );
+        assert!(
+            TerrainRockCaveBindings::from_node(&scene.nodes[&right])
+                .unwrap()
+                .caves
+                .is_empty()
+        );
+        for id in [left, right] {
+            let mesh = app
+                .rock_cave
+                .committed_mesh(&app, &scene.nodes[&id])
+                .unwrap();
+            assert_eq!(mesh, *proposal.meshes[&id]);
+        }
+
+        let mut shortened = recipe;
+        shortened.passages[0].waypoints_m[1][0] = -1.8;
+        let preview = cook_proposal(
+            app.open_scenes[app.active_scene_index].id,
+            scene_revision(&app),
+            scene.nodes[&source].clone(),
+            scene.nodes[&left].clone(),
+            shortened,
+            &scene.nodes.values().cloned().collect::<Vec<_>>(),
+        )
+        .unwrap();
+        let restored_right =
+            terrain_patch_mesh(cook_tile_surface(&ridge_tile(0.0), &[]).unwrap().mesh);
+        assert_eq!(*preview.meshes[&right], restored_right);
+        assert_ne!(*preview.meshes[&left], *proposal.meshes[&left]);
+
+        app.undo();
+        for id in [left, right] {
+            assert!(
+                app.rock_cave
+                    .committed_mesh(&app, &app.session.tree.active_scene.nodes[&id])
+                    .is_none()
+            );
+        }
+    }
 }

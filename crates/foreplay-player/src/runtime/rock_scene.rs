@@ -175,7 +175,7 @@ fn cook_node(
                 color: [surface.albedo[0], surface.albedo[1], surface.albedo[2], 1.0],
                 uv: [local.x, local.z],
                 joints: masks.packed(),
-                weights: local.extend(0.0).to_array(),
+                weights: local.extend(1.0).to_array(),
             });
         }
         for triangle in piece.mesh.indices.chunks_exact(3) {

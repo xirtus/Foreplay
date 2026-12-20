@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use bevy_math::{Vec2, Vec3};
 use foreplay_core::sdf_caves::SdfField;
 use foreplay_ir::{
-    road::{RoadCrossingSpec, RoadSpec},
+    road::{RoadCrossingSpec, RoadSpec, RoadTerrain},
     rock_recipe::RockRecipe,
     terrain_recipe::{TerrainFeature, TerrainRecipe, TerrainRecipeBinding},
 };
@@ -19,6 +19,8 @@ use crate::roads::{
 };
 
 const MAX_PRISMS: usize = 3_000_000;
+const MAX_CAVE_TILES: usize = 32;
+const TILE_PADDING_M: f32 = 0.31;
 
 /// A protected pad reserves its top surface. The subsurface may still be carved.
 pub fn terrain_permits_cave_opening(recipe: &TerrainRecipe, xz: Vec2) -> bool {
@@ -122,6 +124,234 @@ impl Bounds {
     fn contains(self, other: Self) -> bool {
         self.min.cmple(other.min).all() && self.max.cmpge(other.max).all()
     }
+
+    fn overlaps_interior(self, other: Self) -> bool {
+        self.min.cmplt(other.max).all() && self.max.cmpgt(other.min).all()
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PassageFootprint {
+    a: Vec2,
+    b: Vec2,
+    radius: f32,
+}
+
+impl PassageFootprint {
+    fn bounds(self) -> Bounds {
+        let margin = Vec2::splat(self.radius);
+        Bounds {
+            min: self.a.min(self.b) - margin,
+            max: self.a.max(self.b) + margin,
+        }
+    }
+
+    fn intersects(self, area: Bounds) -> bool {
+        if !self.bounds().intersects(area) {
+            return false;
+        }
+        let span = self.b - self.a;
+        let mut enter: f32 = 0.0;
+        let mut exit: f32 = 1.0;
+        for axis in 0..2 {
+            if span[axis].abs() <= 1e-8 {
+                if !(area.min[axis]..=area.max[axis]).contains(&self.a[axis]) {
+                    enter = 2.0;
+                    break;
+                }
+                continue;
+            }
+            let t0 = (area.min[axis] - self.a[axis]) / span[axis];
+            let t1 = (area.max[axis] - self.a[axis]) / span[axis];
+            enter = enter.max(t0.min(t1));
+            exit = exit.min(t0.max(t1));
+        }
+        if enter <= exit {
+            return true;
+        }
+        let radius2 = self.radius * self.radius;
+        if [self.a, self.b]
+            .iter()
+            .any(|p| p.distance_squared(p.clamp(area.min, area.max)) < radius2)
+        {
+            return true;
+        }
+        [
+            area.min,
+            area.max,
+            Vec2::new(area.min.x, area.max.y),
+            Vec2::new(area.max.x, area.min.y),
+        ]
+        .into_iter()
+        .any(|p| {
+            let t = (span.dot(p - self.a) / span.length_squared()).clamp(0.0, 1.0);
+            p.distance_squared(self.a + span * t) < radius2
+        })
+    }
+}
+
+fn passage_footprints(caves: &[RockRecipe]) -> Result<Vec<PassageFootprint>, String> {
+    if caves.len() > 16 {
+        return Err("too many RockForge passages in one terrain group".into());
+    }
+    let mut footprints = Vec::new();
+    for recipe in caves {
+        let field = RockCaveField::from_recipe(SolidTerrain, recipe)?;
+        let expansion = field.weathering * field.weather_scale_m.min(4.0);
+        for passage in &field.passages {
+            let radius = passage.half_width_m + expansion + TILE_PADDING_M;
+            footprints.extend(passage.waypoints.windows(2).map(|edge| PassageFootprint {
+                a: xz(edge[0]),
+                b: xz(edge[1]),
+                radius,
+            }));
+        }
+    }
+    Ok(footprints)
+}
+
+#[derive(Clone, Copy)]
+struct TileSeam {
+    axis: usize,
+    plane: f32,
+    lo: f32,
+    hi: f32,
+}
+
+fn shared_seam(a: Bounds, b: Bounds) -> Option<TileSeam> {
+    for axis in 0..2 {
+        let other = 1 - axis;
+        let lo = a.min[other].max(b.min[other]);
+        let hi = a.max[other].min(b.max[other]);
+        if lo >= hi {
+            continue;
+        }
+        if a.max[axis] == b.min[axis] || b.max[axis] == a.min[axis] {
+            return Some(TileSeam {
+                axis,
+                plane: a.max[axis].min(b.max[axis]),
+                lo,
+                hi,
+            });
+        }
+    }
+    None
+}
+
+fn check_tile_union(tiles: &[Bounds], footprints: &[PassageFootprint]) -> Result<(), String> {
+    for (i, &tile) in tiles.iter().enumerate() {
+        if tiles[..i]
+            .iter()
+            .any(|&other| tile.overlaps_interior(other))
+        {
+            return Err("RockForge cave terrain tiles overlap".into());
+        }
+    }
+    let mut connected = vec![false; tiles.len()];
+    connected[0] = true;
+    let mut pending = vec![0];
+    while let Some(i) = pending.pop() {
+        for (other, &tile) in tiles.iter().enumerate() {
+            if !connected[other] && shared_seam(tiles[i], tile).is_some() {
+                connected[other] = true;
+                pending.push(other);
+            }
+        }
+    }
+    if connected.contains(&false) {
+        return Err("RockForge cave terrain tiles must share a connected edge".into());
+    }
+
+    for &footprint in footprints {
+        let bounds = footprint.bounds();
+        let mut axes =
+            std::array::from_fn::<_, 2, _>(|axis| vec![bounds.min[axis], bounds.max[axis]]);
+        for &tile in tiles {
+            if !bounds.intersects(tile) {
+                continue;
+            }
+            for (axis, coordinates) in axes.iter_mut().enumerate() {
+                coordinates.push(tile.min[axis].clamp(bounds.min[axis], bounds.max[axis]));
+                coordinates.push(tile.max[axis].clamp(bounds.min[axis], bounds.max[axis]));
+            }
+        }
+        for coordinates in &mut axes {
+            coordinates.sort_unstable_by(f32::total_cmp);
+            coordinates.dedup();
+        }
+        for horizontal in axes[0].windows(2) {
+            for vertical in axes[1].windows(2) {
+                let cell = Bounds {
+                    min: Vec2::new(horizontal[0], vertical[0]),
+                    max: Vec2::new(horizontal[1], vertical[1]),
+                };
+                if !tiles.iter().any(|tile| tile.contains(cell)) && footprint.intersects(cell) {
+                    return Err(
+                        "RockForge passage crosses an uncovered terrain gap or tile boundary"
+                            .into(),
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Resolve the accepted terrain tiles covering the padded cave passage.
+/// The anchor is the only result when it contains the entire route.
+pub fn cave_tile_group(
+    terrains: &[&RoadTerrain],
+    anchor: usize,
+    caves: &[RockRecipe],
+) -> Result<Vec<usize>, String> {
+    let source = terrains
+        .get(anchor)
+        .ok_or("unknown RockForge anchor terrain tile")?;
+    source.validate()?;
+    let bounds_of = |terrain: &RoadTerrain| Bounds {
+        min: Vec2::from_array(terrain.origin_xz_m),
+        max: Vec2::from_array(terrain.bounds_max_xz_m()),
+    };
+    let anchor_bounds = bounds_of(source);
+    let footprints = passage_footprints(caves)?;
+    if footprints
+        .iter()
+        .all(|footprint| anchor_bounds.contains(footprint.bounds()))
+    {
+        return Ok(vec![anchor]);
+    }
+    if !footprints
+        .iter()
+        .any(|footprint| footprint.intersects(anchor_bounds))
+    {
+        return Err("RockForge passage does not reach its anchor terrain tile".into());
+    }
+    let mut members = Vec::new();
+    let mut tiles = Vec::new();
+    for (index, &terrain) in terrains.iter().enumerate() {
+        let tile = bounds_of(terrain);
+        if !footprints
+            .iter()
+            .any(|footprint| footprint.intersects(tile))
+        {
+            continue;
+        }
+        terrain.validate()?;
+        if terrain.cell_size_m != source.cell_size_m {
+            return Err("RockForge cave terrain tiles require the same cell spacing".into());
+        }
+        let offset = (tile.min - anchor_bounds.min) / source.cell_size_m;
+        if (offset - offset.round()).abs().max_element() > 1e-3 {
+            return Err("RockForge cave terrain tiles require aligned sample coordinates".into());
+        }
+        members.push(index);
+        tiles.push(tile);
+        if members.len() > MAX_CAVE_TILES {
+            return Err("RockForge passage exceeds the terrain tile group budget".into());
+        }
+    }
+    check_tile_union(&tiles, &footprints)?;
+    Ok(members)
 }
 
 struct Volume {
@@ -152,8 +382,12 @@ pub fn carve_bound_terrain_surface(
     if caves.is_empty() {
         return Ok(mesh.clone());
     }
-    if caves.len() > 16
-        || mesh.positions_m.is_empty()
+    carve_welded_surface(mesh, caves, permits_opening, &[]).map(|(mesh, _)| mesh)
+}
+
+fn surface_bounds(mesh: &RoadPatchMesh) -> Result<Bounds, String> {
+    if mesh.positions_m.is_empty()
+        || mesh.triangle_indices.is_empty()
         || !mesh.triangle_indices.len().is_multiple_of(3)
         || mesh
             .triangle_indices
@@ -161,12 +395,141 @@ pub fn carve_bound_terrain_surface(
             .any(|&index| index as usize >= mesh.positions_m.len())
         || mesh.positions_m.iter().flatten().any(|v| !v.is_finite())
     {
-        return Err("invalid RockForge bound terrain surface or cave count".into());
+        return Err("invalid RockForge bound terrain surface".into());
     }
     let mut terrain_bounds = Bounds::empty();
     for &[x, _, z] in &mesh.positions_m {
         terrain_bounds.add(Vec2::new(x, z));
     }
+    if !terrain_bounds.min.cmplt(terrain_bounds.max).all() {
+        return Err("RockForge terrain surface requires a nonzero XZ extent".into());
+    }
+    Ok(terrain_bounds)
+}
+
+fn seam_edges(mesh: &RoadPatchMesh, seam: TileSeam) -> Result<HashSet<[[u32; 3]; 2]>, String> {
+    let mut edges = HashSet::new();
+    let mut intervals = Vec::new();
+    let other = 1 - seam.axis;
+    for triangle in mesh.triangle_indices.chunks_exact(3) {
+        for [a, b] in [
+            [triangle[0], triangle[1]],
+            [triangle[1], triangle[2]],
+            [triangle[2], triangle[0]],
+        ] {
+            let [a, b] = [a, b].map(|id| Vec3::from_array(mesh.positions_m[id as usize]));
+            let [pa, pb] = [xz(a), xz(b)];
+            if pa[seam.axis] != seam.plane || pb[seam.axis] != seam.plane {
+                continue;
+            }
+            let low = pa[other].min(pb[other]);
+            let high = pa[other].max(pb[other]);
+            if low >= seam.hi || high <= seam.lo || low == high {
+                continue;
+            }
+            let mut edge = [point_key(a), point_key(b)];
+            edge.sort_unstable();
+            if low < seam.lo || high > seam.hi || !edges.insert(edge) {
+                return Err("RockForge cave terrain seam topology is incompatible".into());
+            }
+            intervals.push([low, high]);
+        }
+    }
+    intervals.sort_unstable_by(|a, b| a[0].total_cmp(&b[0]));
+    let mut cursor = seam.lo;
+    for [low, high] in intervals {
+        if low != cursor {
+            return Err("RockForge cave terrain seam has unmatched edge segments".into());
+        }
+        cursor = high;
+    }
+    if cursor != seam.hi {
+        return Err("RockForge cave terrain seam has unmatched edge segments".into());
+    }
+    Ok(edges)
+}
+
+/// Cook neighboring tiles on one welded support surface, then return each
+/// triangle to the source tile whose terrain prism produced it.
+pub fn carve_bound_terrain_tiles(
+    meshes: &[&RoadPatchMesh],
+    caves: &[RockRecipe],
+    permits_opening: impl Fn(Vec2) -> bool,
+) -> Result<Vec<RoadPatchMesh>, String> {
+    if meshes.is_empty() || meshes.len() > MAX_CAVE_TILES {
+        return Err("invalid RockForge cave terrain tile group".into());
+    }
+    if caves.is_empty() {
+        return Ok(meshes.iter().map(|mesh| (*mesh).clone()).collect());
+    }
+    if let [mesh] = meshes {
+        return carve_bound_terrain_surface(mesh, caves, permits_opening).map(|mesh| vec![mesh]);
+    }
+    let tiles = meshes
+        .iter()
+        .map(|mesh| surface_bounds(mesh))
+        .collect::<Result<Vec<_>, _>>()?;
+    let footprints = passage_footprints(caves)?;
+    check_tile_union(&tiles, &footprints)?;
+    for (i, &tile) in tiles.iter().enumerate() {
+        for (j, &other) in tiles[..i].iter().enumerate() {
+            if let Some(seam) = shared_seam(tile, other)
+                && seam_edges(meshes[i], seam)? != seam_edges(meshes[j], seam)?
+            {
+                return Err(
+                    "RockForge cave terrain seam has mismatched heights or refinement".into(),
+                );
+            }
+        }
+    }
+
+    let mut welded = Builder::new(&RoadPatchMesh {
+        positions_m: Vec::new(),
+        triangle_indices: Vec::new(),
+    });
+    let mut tile_starts = Vec::new();
+    for mesh in meshes {
+        tile_starts.push(welded.mesh.triangle_indices.len() / 3);
+        let vertices: Vec<_> = mesh
+            .positions_m
+            .iter()
+            .map(|p| welded.vertex(Vec3::from_array(*p)))
+            .collect();
+        welded.mesh.triangle_indices.extend(
+            mesh.triangle_indices
+                .iter()
+                .map(|&id| vertices[id as usize]),
+        );
+    }
+    let (carved, ranges) =
+        carve_welded_surface(&welded.mesh, caves, permits_opening, &tile_starts)?;
+    let split = ranges
+        .windows(2)
+        .map(|range| {
+            let mut local = Builder::new(&RoadPatchMesh {
+                positions_m: Vec::new(),
+                triangle_indices: Vec::new(),
+            });
+            for &id in &carved.triangle_indices[range[0]..range[1]] {
+                let local_id = local.vertex(Vec3::from_array(carved.positions_m[id as usize]));
+                local.mesh.triangle_indices.push(local_id);
+            }
+            local.mesh
+        })
+        .collect();
+    Ok(split)
+}
+
+fn carve_welded_surface(
+    mesh: &RoadPatchMesh,
+    caves: &[RockRecipe],
+    permits_opening: impl Fn(Vec2) -> bool,
+    tile_starts: &[usize],
+) -> Result<(RoadPatchMesh, Vec<usize>), String> {
+    if caves.len() > 16 {
+        return Err("invalid RockForge bound cave count".into());
+    }
+    let terrain_bounds = surface_bounds(mesh)?;
     let mut min_floor = f32::INFINITY;
     let mut pitch: f32 = 0.30;
     let mut volumes = Vec::with_capacity(caves.len());
@@ -175,7 +538,7 @@ pub fn carve_bound_terrain_surface(
         let expansion = field.weathering * field.weather_scale_m.min(4.0);
         let mut area = Bounds::empty();
         for passage in &field.passages {
-            let radius = Vec2::splat(passage.half_width_m + expansion + 0.31);
+            let radius = Vec2::splat(passage.half_width_m + expansion + TILE_PADDING_M);
             pitch = pitch
                 .min(passage.half_width_m * 0.40)
                 .min(passage.headroom_m * 0.30);
@@ -186,7 +549,7 @@ pub fn carve_bound_terrain_surface(
             }
         }
         if !terrain_bounds.contains(area) {
-            return Err("RockForge passage must fit within the selected terrain tile".into());
+            return Err("RockForge passage must fit within the selected terrain support".into());
         }
         volumes.push(Volume {
             field,
@@ -236,7 +599,12 @@ pub fn carve_bound_terrain_surface(
     let mut open = vec![false; volumes.len()];
     let mut visible_faces = 0;
     let mut pending = candidates.into_iter().peekable();
+    let mut tile_cuts = tile_starts.iter().copied().peekable();
+    let mut ranges = Vec::with_capacity(tile_starts.len() + 1);
     for (n, triangle) in triangles().enumerate() {
+        if tile_cuts.next_if_eq(&n).is_some() {
+            ranges.push(result.mesh.triangle_indices.len());
+        }
         if pending.peek() != Some(&n) {
             stitch_unchanged_triangle(&mut result, triangle, divisions, &edges);
             continue;
@@ -276,9 +644,10 @@ pub fn carve_bound_terrain_surface(
                     }
                 }
                 if within && !permits_opening(xz(p)) {
-                    return Err(
-                        "RockForge opening would cut a protected terrain or road surface".into(),
-                    );
+                    return Err(format!(
+                        "RockForge opening would cut a protected terrain or road surface at ({:.2}, {:.2}) m",
+                        p.x, p.z,
+                    ));
                 }
                 for layer in 0..=layers {
                     let mut q = p;
@@ -342,7 +711,8 @@ pub fn carve_bound_terrain_surface(
                 .into(),
         );
     }
-    Ok(result.mesh)
+    ranges.push(result.mesh.triangle_indices.len());
+    Ok((result.mesh, ranges))
 }
 
 #[derive(Clone, Copy)]
@@ -556,6 +926,124 @@ mod tests {
         road::RoadTerrain,
         rock_recipe::{RockFormation, RockOutput, RockPassageSpec},
     };
+
+    fn ridge_tile(origin_x: f32) -> RoadTerrain {
+        RoadTerrain {
+            width: 13,
+            height: 17,
+            origin_xz_m: [origin_x, -4.0],
+            cell_size_m: 0.5,
+            heights_m: (0..17)
+                .flat_map(|_| {
+                    (0..13)
+                        .map(|x| (3.5 - (origin_x + x as f32 * 0.5).abs()).clamp(0.0, 1.2) * 2.25)
+                })
+                .collect(),
+        }
+    }
+
+    fn ridge_tunnel() -> RockRecipe {
+        let mut cave = RockRecipe::preset(RockFormation::Limestone, 9.0, 3.4, 51);
+        cave.output = RockOutput::Tunnel;
+        cave.passages = vec![RockPassageSpec {
+            waypoints_m: vec![[-4.0, 0.073, 0.1], [4.0, 0.073, 0.1]],
+            half_width_m: 0.74,
+            headroom_m: 1.8,
+            vault_rise_m: 0.19,
+            flat_floor_allowance_m: 0.11,
+        }];
+        cave
+    }
+
+    #[test]
+    fn rockforge_bound_cave_matches_and_owns_a_cross_tile_seam() {
+        let [left, right] = [ridge_tile(-6.0), ridge_tile(0.0)];
+        let caves = [ridge_tunnel()];
+        assert_eq!(
+            cave_tile_group(&[&right, &left], 1, &caves).unwrap(),
+            [0, 1]
+        );
+        let mut anchor_only = caves.clone();
+        anchor_only[0].passages[0].waypoints_m[1][0] = -1.5;
+        assert_eq!(
+            cave_tile_group(&[&right, &left], 1, &anchor_only).unwrap(),
+            [1]
+        );
+
+        let meshes =
+            [&left, &right].map(|tile| cook_scene_roads(tile, &[]).unwrap().surface_mesh());
+        let made = carve_bound_terrain_tiles(&[&meshes[0], &meshes[1]], &caves, |_| true).unwrap();
+        assert_eq!(made.len(), 2);
+        assert!(made[0].positions_m.iter().all(|p| p[0] <= 0.0));
+        assert!(made[1].positions_m.iter().all(|p| p[0] >= 0.0));
+        let seam_pair = |mesh: &RoadPatchMesh| {
+            let mut edges = HashMap::<[[u32; 3]; 2], i32>::new();
+            for triangle in mesh.triangle_indices.chunks_exact(3) {
+                for [a, b] in [
+                    [triangle[0], triangle[1]],
+                    [triangle[1], triangle[2]],
+                    [triangle[2], triangle[0]],
+                ] {
+                    let [a, b] = [a, b].map(|id| mesh.positions_m[id as usize]);
+                    if a[0] != 0.0 || b[0] != 0.0 {
+                        continue;
+                    }
+                    let [pa, pb] = [a, b].map(Vec3::from_array).map(point_key);
+                    let (key, wind) = if pa < pb {
+                        ([pa, pb], 1)
+                    } else {
+                        ([pb, pa], -1)
+                    };
+                    *edges.entry(key).or_default() += wind;
+                }
+            }
+            edges.retain(|_, wind| *wind != 0);
+            edges
+        };
+        let seam = [&made[0], &made[1]].map(seam_pair);
+        assert_eq!(seam[0].len(), seam[1].len());
+        assert!(seam[0].len() > 20);
+        assert!(seam[0].iter().all(|(edge, winding)| {
+            winding.abs() == 1 && seam[1].get(edge) == Some(&-*winding)
+        }));
+        assert!(seam[0].keys().any(|edge| f32::from_bits(edge[0][1]) < 0.0));
+
+        let mut mismatched = meshes[1].clone();
+        for point in &mut mismatched.positions_m {
+            if point[0] == 0.0 {
+                point[1] += 0.05;
+            }
+        }
+        assert!(
+            carve_bound_terrain_tiles(&[&meshes[0], &mismatched], &caves, |_| true)
+                .unwrap_err()
+                .contains("mismatched heights")
+        );
+    }
+
+    #[test]
+    fn rockforge_bound_cave_refuses_missing_footprint_coverage() {
+        let left = ridge_tile(-6.0);
+        let mut right = ridge_tile(0.0);
+        right.origin_xz_m[1] += 2.0;
+        let mut cave = ridge_tunnel();
+        cave.passages[0]
+            .waypoints_m
+            .iter_mut()
+            .for_each(|point| point[2] = -2.4);
+        assert!(
+            cave_tile_group(&[&left, &right], 0, &[cave])
+                .unwrap_err()
+                .contains("uncovered")
+        );
+        let mut overlapping = ridge_tile(0.0);
+        overlapping.origin_xz_m[0] = -0.5;
+        assert!(
+            cave_tile_group(&[&left, &overlapping], 0, &[ridge_tunnel()])
+                .unwrap_err()
+                .contains("overlap")
+        );
+    }
 
     #[test]
     fn rockforge_bound_cave_stitches_its_rim_and_respects_protected_surface() {

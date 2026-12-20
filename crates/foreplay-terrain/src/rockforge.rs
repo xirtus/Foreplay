@@ -26,10 +26,12 @@ use crate::{
 };
 
 mod bound_cave;
+mod cave_groups;
 pub use bound_cave::{
-    carve_bound_terrain_surface, preview_bound_cave, preview_bound_cave_on_roads,
-    roads_permit_cave_opening, terrain_permits_cave_opening,
+    carve_bound_terrain_surface, carve_bound_terrain_tiles, cave_tile_group, preview_bound_cave,
+    preview_bound_cave_on_roads, roads_permit_cave_opening, terrain_permits_cave_opening,
 };
+pub use cave_groups::{BoundCaveGroup, group_bound_caves};
 
 #[derive(Debug)]
 pub struct RockTerrainCook {

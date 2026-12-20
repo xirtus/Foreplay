@@ -1,0 +1,309 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Build and verify three native, terrain-bound cave journeys.
+#[path = "rockforge_cave_walk/fixture.rs"]
+mod fixture;
+
+use std::{error::Error, fs, path::Path};
+
+use bevy_math::{Vec2, Vec3};
+use fixture::{ANGLE_VIEWS, BRANCH, Family, MAIN, built_scene, rebuild_branch, regenerated_branch};
+use foreplay_ir::{IrScene, IrValue};
+use foreplay_physics::ShapeConfig3D;
+use foreplay_player::runtime::PlayerRuntime;
+use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
+
+const STEP: f32 = 1.0 / 60.0;
+const RADIUS: f32 = 0.27;
+const HALF_HEIGHT: f32 = 0.49;
+const SPEED_MPS: f32 = 2.4;
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let mut args = std::env::args_os().skip(1);
+    let destination = args
+        .next()
+        .ok_or("Usage: rockforge_cave_walk OUTPUT_DIR [--capture]")?;
+    let capture = match args.next() {
+        None => false,
+        Some(flag) if flag == "--capture" && args.next().is_none() => true,
+        _ => return Err("Only --capture is supported".into()),
+    };
+    let root = Path::new(&destination);
+    fs::create_dir_all(root)?;
+    let mut report = Vec::new();
+    for family in Family::ALL {
+        let folder = root.join(family.key());
+        fs::create_dir_all(&folder)?;
+        let original = built_scene(family)?;
+        let regenerated = rebuild_branch(original.clone())?;
+        let initial_text = original.to_fscn_string();
+        let repeat_text = built_scene(family)?.to_fscn_string();
+        assert_eq!(
+            initial_text, repeat_text,
+            "same recipe and seed must replay"
+        );
+        let regenerated_text = regenerated.to_fscn_string();
+        assert_ne!(
+            initial_text, regenerated_text,
+            "regeneration must change the authored branch"
+        );
+        for node in [fixture::WEST, fixture::EAST, fixture::ROAD] {
+            if node != fixture::WEST {
+                assert_eq!(
+                    original.nodes[&node], regenerated.nodes[&node],
+                    "unchanged terrain or road"
+                );
+            } else {
+                use foreplay_ir::terrain_recipe::TerrainRecipeBinding;
+                assert_eq!(
+                    TerrainRecipeBinding::from_node(&original.nodes[&node])?,
+                    TerrainRecipeBinding::from_node(&regenerated.nodes[&node])?,
+                    "unchanged anchor terrain"
+                );
+            }
+        }
+        fs::write(folder.join("authored.fscn"), &initial_text)?;
+        fs::write(folder.join("regenerated.fscn"), &regenerated_text)?;
+
+        let initial = verify(IrScene::from_fscn_str(&initial_text)?, &BRANCH, None)?;
+        let rebuilt = verify(
+            IrScene::from_fscn_str(&regenerated_text)?,
+            &regenerated_branch(),
+            capture.then_some(folder.as_path()),
+        )?;
+        assert!((initial.approach_height - rebuilt.approach_height).abs() < 0.001);
+        assert!(
+            rebuilt.branch_tip_height > initial.branch_tip_height + 0.035,
+            "{} branch floor did not move: {:?} -> {:?}",
+            family.key(),
+            initial,
+            rebuilt
+        );
+        println!(
+            "{}: main and branch round trips passed before and after recook; floor {:.3} m → {:.3} m",
+            family.key(),
+            initial.branch_tip_height,
+            rebuilt.branch_tip_height
+        );
+        report.push(format!(
+            "{} · {} initial controller ticks · {} regenerated ticks · branch floor {:.3} → {:.3} m",
+            family.name(), initial.ticks, rebuilt.ticks, initial.branch_tip_height, rebuilt.branch_tip_height,
+        ));
+    }
+    fs::write(root.join("verification.txt"), report.join("\n") + "\n")?;
+    if capture {
+        write_gallery(root, &report)?;
+    }
+    Ok(())
+}
+
+#[derive(Debug)]
+struct Proof {
+    ticks: usize,
+    approach_height: f32,
+    branch_tip_height: f32,
+}
+
+fn verify(
+    scene: IrScene,
+    branch: &[[f32; 3]],
+    capture: Option<&Path>,
+) -> Result<Proof, Box<dyn Error>> {
+    let mut player = PlayerRuntime::new(scene);
+    let diagnostics = player.authored_terrain_diagnostics();
+    if !diagnostics.is_empty() {
+        return Err(format!("terrain cook rejected the scene: {diagnostics:?}").into());
+    }
+    player.physics_space.step(STEP);
+    // Keep the starting foot height and the transition floor tied to real support,
+    // with no fallback plane or generated visible-only terrain.
+    let floor = |x: f32, z: f32| {
+        player
+            .physics_space
+            .direct_state()
+            .intersect_ray(Vec3::new(x, 1.4, z), Vec3::new(x, -1.0, z), 1, &[])
+            .unwrap_or_else(|| panic!("no committed floor at [{x}, {z}]"))
+    };
+    let approach = floor(MAIN[0][0], MAIN[0][2]);
+    assert_eq!(
+        approach.body_id,
+        Some(fixture::ROAD),
+        "Causeway tread support"
+    );
+    let mut seam_height = [0.0; 2];
+    for (side, x) in [-0.21, 0.21].into_iter().enumerate() {
+        let hit = floor(x, -0.35);
+        seam_height[side] = hit.point.y;
+        let owner = if x < 0.0 {
+            fixture::ROAD
+        } else {
+            fixture::EAST
+        };
+        assert_eq!(
+            hit.body_id,
+            Some(owner),
+            "natural cave floor on both terrains"
+        );
+        assert!(
+            (hit.point.y - 0.02).abs() < 0.16,
+            "unexpected seam floor at {x}: {:?}",
+            hit.point
+        );
+    }
+    assert!(
+        (seam_height[0] - seam_height[1]).abs() < 0.06,
+        "step at tile seam"
+    );
+    let tip = branch.last().expect("branch terminal");
+    let tip_hit = floor(tip[0], tip[2]);
+    assert_eq!(
+        tip_hit.body_id,
+        Some(fixture::EAST),
+        "optional branch uses east support"
+    );
+    let roof = player
+        .physics_space
+        .direct_state()
+        .intersect_ray(
+            Vec3::new(tip[0], 1.75, tip[2]),
+            Vec3::new(tip[0], 5.5, tip[2]),
+            1,
+            &[],
+        )
+        .ok_or("no closed chamber roof above the branch terminus")?;
+    assert_eq!(roof.body_id, Some(fixture::EAST), "natural chamber ceiling");
+    assert!(roof.point.y - tip_hit.point.y > HALF_HEIGHT * 2.0 + RADIUS * 2.0);
+    let approach_height = approach.point.y;
+    let branch_tip_height = tip_hit.point.y;
+    let shape = ShapeConfig3D::CapsuleY {
+        half_height: HALF_HEIGHT,
+        radius: RADIUS,
+    }
+    .to_shared_shape();
+    let controller = &mut player.character_controller;
+    controller.position = Vec3::new(
+        MAIN[0][0],
+        approach_height + HALF_HEIGHT + RADIUS + 0.02,
+        MAIN[0][2],
+    );
+    controller.step_height = 0.16;
+    controller.floor_snap_length = 0.16;
+    let mut ticks = 0;
+    let mut walk = |route: &[[f32; 3]]| -> Result<(), Box<dyn Error>> {
+        for point in route {
+            let target = Vec2::new(point[0], point[2]);
+            let mut reached = false;
+            let initial = controller.position;
+            for _ in 0..400 {
+                let delta = target - Vec2::new(controller.position.x, controller.position.z);
+                if delta.length() < 0.055 {
+                    reached = true;
+                    break;
+                }
+                let steering = delta.normalize() * SPEED_MPS;
+                controller.velocity = Vec3::new(steering.x, -0.7, steering.y);
+                controller.move_and_slide(STEP, &player.physics_space, &shape);
+                ticks += 1;
+                assert!(
+                    (0.39..=1.35).contains(&controller.position.y),
+                    "capsule left the designed floor approaching {point:?}: {:?}",
+                    controller.position
+                );
+                assert!(
+                    !controller.is_on_ceiling(),
+                    "ceiling contact on protected route at {:?}",
+                    controller.position
+                );
+            }
+            if !reached {
+                return Err(format!(
+                    "controller blocked from {initial:?} approaching {point:?}: {:?}",
+                    controller.position
+                )
+                .into());
+            }
+        }
+        Ok(())
+    };
+    walk(&MAIN[1..=fixture::FORK])?;
+    walk(&branch[1..])?;
+    for point in branch.iter().rev().skip(1) {
+        walk(std::slice::from_ref(point))?;
+    }
+    walk(&MAIN[fixture::FORK + 1..])?;
+    for point in MAIN.iter().rev().skip(1) {
+        walk(std::slice::from_ref(point))?;
+    }
+
+    if let Some(folder) = capture {
+        if !player.render_device.is_hardware_accelerated() {
+            return Err("cave reference capture needs the Foreplay hardware renderer".into());
+        }
+        for (name, eye, target) in ANGLE_VIEWS {
+            let camera = player
+                .scene_tree
+                .active_scene
+                .nodes
+                .get_mut(&fixture::CAMERA)
+                .unwrap();
+            camera
+                .properties
+                .insert("position".into(), IrValue::Vec3(eye));
+            camera
+                .properties
+                .insert("target".into(), IrValue::Vec3(target));
+            let frame = player.render_offscreen_rockforge(960, 590)?;
+            assert!(frame.used_hardware_gpu);
+            let file = fs::File::create(folder.join(format!("{name}.png")))?;
+            PngEncoder::new(file).write_image(
+                &frame.rgba8,
+                frame.width,
+                frame.height,
+                ExtendedColorType::Rgba8,
+            )?;
+        }
+    }
+    Ok(Proof {
+        ticks,
+        approach_height,
+        branch_tip_height,
+    })
+}
+
+fn write_gallery(root: &Path, proof: &[String]) -> Result<(), Box<dyn Error>> {
+    let mut sections = String::new();
+    for (family, result) in Family::ALL.into_iter().zip(proof) {
+        let key = family.key();
+        let stills: String = ANGLE_VIEWS.iter().map(|(shot, _, _)| {
+            let caption = match *shot {
+                "approach" => "Causeway approach",
+                "seam" => "RockForge passage at the tile seam",
+                "chamber" => "Optional chamber",
+                _ => "Natural floor at the exit",
+            };
+            format!("<figure><img loading=\"lazy\" src=\"{key}/{shot}.png\" alt=\"{caption}\"><figcaption>{caption}</figcaption></figure>")
+        }).collect();
+        sections.push_str(&format!(
+            "<section><h2>{}</h2><p>{}</p><p class=\"receipt\">{result}</p><div class=\"frames\">{stills}</div><a href=\"{key}/regenerated.fscn\">Foreplay scene</a></section>",
+            family.name(), family.description(),
+        ));
+    }
+    fs::write(
+        root.join("index.html"),
+        format!(
+            r#"<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RockForge Cave Traverse</title>
+<style>
+*{{box-sizing:border-box}} body{{margin:0;background:#171c19;color:#eef0e7;font:15px/1.5 system-ui,sans-serif}}
+main{{max-width:1400px;margin:auto;padding:32px 28px}} h1,h2{{font-family:Georgia,serif;font-weight:500;line-height:1.06;letter-spacing:-.04em;margin:0}}
+h1{{font-size:clamp(2.7rem,7vw,6rem)}}h2{{font-size:clamp(2rem,4vw,3.1rem)}}
+p{{color:#c5cdbf;margin:10px 0 15px}} header{{padding:34px 0 20px}} section{{padding:26px 0 38px;border-top:1px solid #414c42}}
+.frames{{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0 16px}}
+figure{{margin:0;border-radius:8px;overflow:hidden;background:#29312a}}img{{width:100%;display:block}}
+figcaption{{padding:8px 11px;color:#e1e6d8}}a{{color:#adcca5}} .receipt{{color:#acd19f;font-size:.85rem}}
+@media(max-width:650px){{.frames{{grid-template-columns:1fr}}}}
+</style><main><header><h1>RockForge Cave Traverse</h1><p>Causeway trail · natural stone floor · two terrain tiles · optional chamber</p></header>{sections}</main></html>"#
+        ),
+    )?;
+    Ok(())
+}

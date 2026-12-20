@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Native player meshes and Rapier support from authored terrain and road cooks.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::road_neptune::{RoadNeptuneGridSnapshot, RoadNeptuneReceiver};
 use bevy_math::{Mat4, Vec2, Vec3};
@@ -20,13 +20,14 @@ use foreplay_ir::{
 };
 use foreplay_physics::{BodyType, RapierSpace3D, RigidBodyConfig3D, ShapeConfig3D};
 use foreplay_render::{HardwareDrawItem3D, HardwareVertex3D};
-use foreplay_render::rays_house::causal_matsynth::rock_material::{RockMaterial, RockMaterialMasks};
+use foreplay_render::rays_house::causal_matsynth::rock_material::{LiveRockMaterial, RockMaterial, RockMaterialMasks};
 use foreplay_terrain::{
     field::RoadsideField,
-    rockforge::{carve_bound_terrain_surface, roads_permit_cave_opening, terrain_permits_cave_opening},
+    rockforge::{carve_bound_terrain_tiles, group_bound_caves, roads_permit_cave_opening, terrain_permits_cave_opening},
+    roadside::RoadsideEcologyOutput,
     roads::{
         authored::RoadPatchMesh,
-        crossing::{CookedRoadCrossing, cook_scene_crossing},
+        crossing::{CookedRoadCrossing, RoadCrossingError, cook_scene_crossing},
         scene::{SceneRoad, cook_scene_roads, read_surface_checkpoint},
         surface_state::RoadSurfaceState,
     },
@@ -37,6 +38,7 @@ pub(super) struct RoadScene {
     pub(super) draws: Vec<HardwareDrawItem3D>,
     pub(super) diagnostics: Vec<String>,
     pub(super) cave_sources: BTreeSet<NodeId>,
+    pub(super) cave_materials: BTreeMap<usize, LiveRockMaterial>,
     receivers: Vec<RoadNeptuneReceiver>,
 }
 
@@ -59,6 +61,20 @@ impl BoundTile {
                 point,
             )
     }
+}
+
+struct CookedTile {
+    binding: BoundTile,
+    owner: NodeId,
+    mesh: RoadPatchMesh,
+    mask: RoadsideField,
+    ecology: RoadsideEcologyOutput,
+    materials: Vec<Option<(RoadMaterial, f32)>>,
+    crossings: Vec<(NodeId, Result<CookedRoadCrossing, RoadCrossingError>)>,
+    checkpoint: Option<RoadSurfaceState>,
+    receiver: Option<RoadNeptuneReceiver>,
+    cave_geology: Vec<TerrainRockPaint>,
+    cave_installed: bool,
 }
 
 struct TerrainRockPaint {
@@ -124,8 +140,12 @@ impl TerrainRockPaint {
     }
 
     fn color(&self, position: Vec3, normal: Vec3, wetness: f32) -> Vec3 {
+        Vec3::from_array(self.material.sample(position, self.masks(position, normal, wetness)).albedo)
+    }
+
+    fn masks(&self, position: Vec3, normal: Vec3, wetness: f32) -> RockMaterialMasks {
         let strata = self.bedding.sample(position);
-        Vec3::from_array(self.material.sample(position, RockMaterialMasks {
+        RockMaterialMasks {
             mineral: strata,
             strata,
             deposition: normal.y.clamp(0.0, 1.0) * 0.45,
@@ -134,7 +154,7 @@ impl TerrainRockPaint {
             moisture: wetness,
             erosion: 1.0 - strata,
             coatings: [0.0; 3],
-        }).albedo)
+        }
     }
 }
 
@@ -252,6 +272,7 @@ impl RoadScene {
         let mut spare_indices = (1..=u32::MAX)
             .rev()
             .filter(|index| !scene_indices.contains(index));
+        let mut cooked = Vec::with_capacity(tiles.len());
         for tile in tiles {
             if tile.roads.is_empty() && tile.crossings.is_empty() && tile.recipe.is_none() {
                 continue;
@@ -268,10 +289,6 @@ impl RoadScene {
                     .push("could not allocate a separate terrain support ID".into());
                 continue;
             };
-            let first_material = tile
-                .roads
-                .first()
-                .map_or(RoadMaterial::Dirt, |road| road.spec.material);
             let checkpoint = tile.roads.iter().try_fold(None, |found, road| {
                 let node = &scene.nodes[&road.id];
                 match read_surface_checkpoint(node)? {
@@ -339,72 +356,98 @@ impl RoadScene {
                 ))
             });
             match result {
-                Ok((mut mesh, mask, ecology, materials, crossings)) => {
-                    let mut bound_sources = BTreeSet::new();
-                    let mut cave_geology = Vec::new();
-                    if !tile.caves.caves.is_empty() {
-                        if tile.caves.caves.keys().any(|source| loaded.cave_sources.contains(source)) {
-                            loaded.diagnostics.push(format!(
-                                "terrain {owner:?}: RockForge source is already bound to another support"
-                            ));
-                        } else {
-                            let caves: Vec<_> = tile.caves.caves.values().cloned().collect();
-                            match carve_bound_terrain_surface(&mesh, &caves, |p| tile.permits_cave_opening(p)) {
-                                Ok(carved) if install_collider(physics, owner, &carved) => {
-                                    mesh = carved;
-                                    bound_sources.extend(tile.caves.caves.keys().copied());
-                                    for cave in &caves {
-                                        cave_geology.extend(cave.passages.iter().map(|passage| {
-                                            TerrainRockPaint::new(
-                                                cave, &passage.waypoints_m, passage.half_width_m + 1.2,
-                                            )
-                                        }));
-                                    }
-                                }
-                                Ok(_) => loaded.diagnostics.push(format!(
-                                    "terrain {owner:?}: Rapier declined the RockForge passage support"
-                                )),
-                                Err(error) => loaded.diagnostics.push(format!("terrain {owner:?}: {error}")),
-                            }
-                        }
-                    }
-                    if !bound_sources.is_empty() || install_collider(physics, owner, &mesh) {
-                        let surface = make_draw(
-                            &mesh,
-                            &tile.terrain,
-                            &mask,
-                            first_material,
-                            &materials,
-                            checkpoint.as_ref().map(|(_, state)| state),
-                            &tile.geology,
-                            &cave_geology,
-                        );
-                        loaded.cave_sources.extend(bound_sources);
-                        if let Some(receiver) = receiver {
-                            loaded.receivers.push(receiver);
-                        }
-                        loaded.draws.push(surface);
-                        loaded.draws.extend(super::road_visuals::build(&ecology));
-                        for (id, crossing) in crossings {
-                            match crossing {
-                                Ok(crossing) => loaded.install_crossing(physics, id, &crossing),
-                                Err(error) => {
-                                    loaded.diagnostics.push(format!("crossing {id:?}: {error}"))
-                                }
-                            }
-                        }
-                    } else {
-                        loaded.diagnostics.push(format!(
-                            "road tile {owner:?}: failed to install support mesh"
-                        ));
-                    }
+                Ok((mesh, mask, ecology, materials, crossings)) => cooked.push(CookedTile {
+                    binding: tile, owner, mesh, mask, ecology, materials, crossings,
+                    checkpoint: checkpoint.map(|(_, state)| state), receiver,
+                    cave_geology: Vec::new(), cave_installed: false,
+                }),
+                Err(error) => loaded.diagnostics.push(format!("road tile {owner:?}: {error}")),
+            }
+        }
+        loaded.install_cave_groups(&mut cooked, physics);
+        for tile in cooked {
+            if !tile.cave_installed && !install_collider(physics, tile.owner, &tile.mesh) {
+                loaded.diagnostics.push(format!("road tile {:?}: failed to install support mesh", tile.owner));
+                continue;
+            }
+            let first_material = tile.binding.roads.first().map_or(RoadMaterial::Dirt, |road| road.spec.material);
+            let surface = make_draw(
+                &tile.mesh, &tile.binding.terrain, &tile.mask, first_material, &tile.materials,
+                tile.checkpoint.as_ref(), &tile.binding.geology, &tile.cave_geology,
+            );
+            if let Some(receiver) = tile.receiver {
+                loaded.receivers.push(receiver);
+            }
+            if let Some(layer) = tile.cave_geology.first() {
+                loaded.cave_materials.insert(loaded.draws.len(), layer.material.live());
+            }
+            loaded.draws.push(surface);
+            loaded.draws.extend(super::road_visuals::build(&tile.ecology));
+            for (id, crossing) in tile.crossings {
+                match crossing {
+                    Ok(crossing) => loaded.install_crossing(physics, id, &crossing),
+                    Err(error) => loaded.diagnostics.push(format!("crossing {id:?}: {error}")),
                 }
-                Err(error) => loaded
-                    .diagnostics
-                    .push(format!("road tile {owner:?}: {error}")),
             }
         }
         loaded
+    }
+
+    fn install_cave_groups(&mut self, tiles: &mut [CookedTile], physics: &mut RapierSpace3D) {
+        let mut accepted = tiles.iter().enumerate()
+            .filter_map(|(index, tile)| tile.binding.recipe.map(|_| index))
+            .collect::<Vec<_>>();
+        accepted.sort_by_key(|&index| tiles[index].binding.recipe);
+        let terrains = accepted.iter().map(|&index| &tiles[index].binding.terrain).collect::<Vec<_>>();
+        let bindings = accepted.iter().enumerate().flat_map(|(anchor, &index)| {
+            tiles[index].binding.caves.caves.iter().map(move |(&id, recipe)| (anchor, id, recipe))
+        });
+        let (groups, errors) = group_bound_caves(&terrains, bindings);
+        for (anchor, source, error) in errors {
+            self.diagnostics.push(format!("terrain {:?}, cave {source:?}: {error}", tiles[accepted[anchor]].owner));
+        }
+        let groups = groups.into_iter().map(|group| {
+            let (ids, recipes): (Vec<_>, Vec<_>) = group.caves.into_iter().map(|(id, recipe)| (id, recipe.clone())).unzip();
+            (group.tiles.into_iter().map(|index| accepted[index]).collect::<Vec<_>>(), ids, recipes)
+        }).collect::<Vec<_>>();
+        for (members, sources, caves) in groups {
+            let base = members.iter().map(|&index| &tiles[index].mesh).collect::<Vec<_>>();
+            let carved = match carve_bound_terrain_tiles(&base, &caves, |point| {
+                members.iter().all(|&index| tiles[index].binding.permits_cave_opening(point))
+            }) {
+                Ok(carved) => carved,
+                Err(error) => {
+                    self.diagnostics.push(format!("RockForge cave group {sources:?}: {error}"));
+                    continue;
+                }
+            };
+            let mut installed = Vec::new();
+            for (&index, mesh) in members.iter().zip(&carved) {
+                let owner = tiles[index].owner;
+                if !install_collider(physics, owner, mesh) {
+                    break;
+                }
+                installed.push(owner);
+            }
+            if installed.len() != members.len() {
+                for owner in installed {
+                    physics.remove_rigid_body(owner);
+                }
+                self.diagnostics.push(format!("RockForge cave group {sources:?}: Rapier declined a support tile"));
+                continue;
+            }
+            for (index, mesh) in members.into_iter().zip(carved) {
+                let tile = &mut tiles[index];
+                tile.mesh = mesh;
+                tile.cave_installed = true;
+                tile.cave_geology = caves.iter().flat_map(|cave| {
+                    cave.passages.iter().map(move |passage| {
+                        TerrainRockPaint::new(cave, &passage.waypoints_m, passage.half_width_m + 1.2)
+                    })
+                }).collect();
+            }
+            self.cave_sources.extend(sources);
+        }
     }
 
     pub(super) fn water_depth_at(&self, xz: Vec2) -> Option<f32> {
@@ -497,7 +540,9 @@ fn make_draw(
                 let albedo = super::road_visuals::surface_albedo(material, xz, pitch_m);
                 (albedo * (1.0 - wetness * 0.29)).lerp(terrain_color, blend)
             };
-            if !cave_geology.is_empty() {
+            let mut cave_coverage = 0.0;
+            let mut cave_masks = [0; 4];
+            if let Some(primary) = cave_geology.first() {
                 let index = (cell_z * terrain.width + cell_x) as usize;
                 let next = index + terrain.width as usize;
                 let t = (grid - Vec2::new(cell_x as f32, cell_z as f32)).clamp(Vec2::ZERO, Vec2::ONE);
@@ -511,10 +556,14 @@ fn make_draw(
                         .filter(|(_, weight)| *weight > 0.0)
                         .max_by(|a, b| a.1.total_cmp(&b.1))
                 {
-                    color = color.lerp(
-                        layer.color(Vec3::from_array(position), normal, wetness.max(0.28)),
-                        (weight * 3.5).min(1.0),
-                    );
+                    let weight = (weight * 3.5).min(1.0);
+                    let position = Vec3::from_array(position);
+                    let wetness = wetness.max(0.28);
+                    color = color.lerp(layer.color(position, normal, wetness), weight);
+                    if layer.material == primary.material {
+                        cave_coverage = weight;
+                        cave_masks = layer.masks(position, normal, wetness).packed();
+                    }
                 }
             }
             HardwareVertex3D {
@@ -522,7 +571,8 @@ fn make_draw(
                 normal: normal.to_array(),
                 uv: xz.to_array(),
                 color: color.extend(1.0).to_array(),
-                ..HardwareVertex3D::default()
+                joints: cave_masks,
+                weights: Vec3::from_array(position).extend(cave_coverage).to_array(),
             }
         })
         .collect();
