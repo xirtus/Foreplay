@@ -722,6 +722,7 @@ mod tests {
     fn spreadsheet_slice_domains_groups_and_vomp_uncertainty_highlight_with_undo() {
         let mut app = ForeplayEditorApp::new("SpreadsheetVompTest");
         app.populate_starter_scene();
+        app.polyamour_state.active_modifiers.clear();
         let node_id = *app
             .session
             .tree
@@ -734,14 +735,28 @@ mod tests {
 
         let mut geo = GeoDetail::from_polymesh(&primitive_ico_sphere(1.0, 1));
         let pt_len = geo.point_count;
-        geo.ensure_point_attr("mineral", AttrType::F32, AttrValue::F32(0.45));
-        geo.ensure_point_attr("moisture", AttrType::F32, AttrValue::F32(0.25));
-        geo.ensure_point_attr("scree", AttrType::F32, AttrValue::F32(0.15));
-        geo.ensure_point_attr("pscale", AttrType::F32, AttrValue::F32(0.8));
-        geo.ensure_prim_attr("fracture_piece_id", AttrType::I32, AttrValue::I32(3));
-        geo.ensure_group(GroupDomain::Point, "cliff_rim");
+        for (name, value) in [
+            ("mineral", 0.45),
+            ("moisture", 0.25),
+            ("scree", 0.15),
+            ("pscale", 0.8),
+        ] {
+            geo.ensure_attr(AttrDomain::Point, name, AttrType::F32, AttrInterpRule::Lerp);
+            let Some(AttrColumn::F32(column)) = geo.point_attrs.get_mut(name) else {
+                panic!("missing fixture attribute {name}");
+            };
+            for point in 0..pt_len {
+                column.set(point, value);
+            }
+        }
+        let Some(AttrColumn::I32(piece_ids)) = geo.prim_attrs.get_mut("fracture_piece_id") else {
+            panic!("missing fracture piece IDs");
+        };
+        for primitive in 0..geo.prim_count {
+            piece_ids.set(primitive, 3);
+        }
         for i in 0..(pt_len / 2).max(1) {
-            geo.add_to_group(GroupDomain::Point, "cliff_rim", i);
+            geo.set_group_member(GroupDomain::Point, "cliff_rim", i, true);
         }
 
         let geo_json = serde_json::to_string(&geo).expect("serialize geo detail");
@@ -782,18 +797,22 @@ mod tests {
                 .active_scene
                 .nodes
                 .get(&node_id)
-                .and_then(|n| n.properties.get("vomp_high_epistemic_count"))
+                .and_then(|n| n.properties.get("vomp_high_epistemic_clusters"))
                 .is_some()
         );
+        assert_eq!(
+            app.session.tree.active_scene.nodes[&node_id].properties.get("vomp_ambiguous_count"),
+            Some(&IrValue::I64(flagged_clusters as i64)),
+        );
 
-        assert!(app.undo());
+        app.undo();
         assert!(
             app.session
                 .tree
                 .active_scene
                 .nodes
                 .get(&node_id)
-                .and_then(|n| n.properties.get("vomp_high_epistemic_count"))
+                .and_then(|n| n.properties.get("vomp_high_epistemic_clusters"))
                 .is_none()
         );
     }

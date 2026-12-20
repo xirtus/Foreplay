@@ -19,6 +19,7 @@ pub mod state;
 pub mod studio_tray;
 pub mod symbolic_widgets;
 pub mod terrain_graph_panel;
+pub(crate) mod road_tool;
 pub mod world_settings;
 
 pub use state::{
@@ -212,7 +213,9 @@ pub fn render_worldcraft_shell(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         } else if input.modifiers.is_none() && input.key_pressed(Key::T) {
             app.worldcraft.terrain_graph_open = !app.worldcraft.terrain_graph_open;
         } else if input.key_pressed(Key::Escape) {
-            if app.worldcraft.receiver_source.is_some() {
+            if app.road_tool.is_open() {
+                app.road_tool.cancel();
+            } else if app.worldcraft.receiver_source.is_some() {
                 app.worldcraft.receiver_source = None;
             } else if app.worldcraft.outliner_peek {
                 app.worldcraft.outliner_peek = false;
@@ -270,6 +273,8 @@ pub fn render_worldcraft_shell(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     hud_chrome::render_top_transport_bar(app, ui, viewport_rect);
     quad_viewport::render_pilot_banner(app, ui, viewport_rect);
     hud_chrome::render_mode_rail(app, ui, viewport_rect);
+    let road_canvas = canvas_bounds(app, viewport_rect);
+    road_tool::floating_controls(app, ui.ctx(), road_canvas);
     let layout = panel_layout(app, viewport_rect);
     if !layout.fold_tree {
         app.worldcraft.outliner_peek = false;

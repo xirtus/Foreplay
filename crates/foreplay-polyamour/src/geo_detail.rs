@@ -17,6 +17,46 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::Arc;
 
+/// Text formats such as JSON cannot encode composite map keys as object names.
+/// Binary formats retain the existing map representation.
+mod serde_composite_map {
+    use super::*;
+
+    pub fn serialize<K: Serialize, V: Serialize, S: Serializer>(
+        entries: &BTreeMap<K, V>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        if serializer.is_human_readable() {
+            serializer.collect_seq(entries)
+        } else {
+            entries.serialize(serializer)
+        }
+    }
+
+    pub fn deserialize<'de, K, V, D>(deserializer: D) -> Result<BTreeMap<K, V>, D::Error>
+    where
+        K: Ord + Deserialize<'de>,
+        V: Deserialize<'de>,
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum TextMap<K: Ord, V> {
+            Entries(Vec<(K, V)>),
+            Legacy(BTreeMap<K, V>),
+        }
+
+        if deserializer.is_human_readable() {
+            match TextMap::deserialize(deserializer)? {
+                TextMap::Entries(entries) => Ok(entries.into_iter().collect()),
+                TextMap::Legacy(map) => Ok(map),
+            }
+        } else {
+            BTreeMap::deserialize(deserializer)
+        }
+    }
+}
+
 pub(crate) mod serde_arc {
     use super::*;
 
@@ -917,6 +957,7 @@ pub struct GeoDetail {
     pub vertex_attrs: BTreeMap<String, AttrColumn>,
     pub prim_attrs: BTreeMap<String, AttrColumn>,
     pub detail_attrs: BTreeMap<String, AttrColumn>,
+    #[serde(with = "serde_composite_map")]
     pub attr_interp_rules: BTreeMap<(AttrDomain, String), AttrInterpRule>,
 
     pub primitives: Vec<GeoPrimKind>,
@@ -924,6 +965,7 @@ pub struct GeoDetail {
 
     pub point_groups: BTreeMap<String, GeoGroup>,
     pub edge_table: Vec<[u32; 2]>,
+    #[serde(with = "serde_composite_map")]
     pub edge_index_map: BTreeMap<[u32; 2], usize>,
     pub edge_groups: BTreeMap<String, GeoGroup>,
     pub prim_groups: BTreeMap<String, GeoGroup>,
@@ -1979,6 +2021,25 @@ impl ClusterGeoCodec {
 mod tests {
     use super::*;
     use crate::primitives::primitive_cube;
+
+    #[test]
+    fn geo_detail_json_preserves_composite_maps_and_accepts_legacy_empty_maps() {
+        let geo = GeoDetail::from_polymesh(&primitive_cube(2.0));
+        assert!(!geo.attr_interp_rules.is_empty());
+        assert!(!geo.edge_index_map.is_empty());
+        let json = serde_json::to_string(&geo).unwrap();
+        let restored: GeoDetail = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored, geo);
+        assert_eq!(serde_json::to_string(&restored).unwrap(), json);
+
+        let mut legacy: serde_json::Value = serde_json::from_str(&json).unwrap();
+        legacy["attr_interp_rules"] = serde_json::json!({});
+        legacy["edge_index_map"] = serde_json::json!({});
+        let old = serde_json::from_value::<GeoDetail>(legacy).unwrap();
+        assert!(old.attr_interp_rules.is_empty());
+        assert!(old.edge_index_map.is_empty());
+        assert_eq!(old.edge_table, geo.edge_table);
+    }
 
     #[test]
     fn paged_column_constant_compression_and_o1_cow() {

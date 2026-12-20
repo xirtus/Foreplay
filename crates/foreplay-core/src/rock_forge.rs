@@ -20,6 +20,22 @@ use serde::{Deserialize, Serialize};
 use crate::causal_field::ResponseCardId;
 use crate::seed_tree_pcg::{SeedTreeRng, splitmix64};
 
+mod recipe;
+mod silhouette;
+use recipe::{RecipeField, RockEnvelope};
+pub use recipe::{RockBedding, RockLodLevel, cook_rock_lods, cook_rock_recipe};
+
+// Tangents have the same handedness for all six faces. The face order is shared by
+// projection and radial LOD evaluation.
+const CUBE_PROJECTION_AXES: [(Vec3, Vec3, Vec3); 6] = [
+    (Vec3::X, Vec3::Z, Vec3::Y),
+    (Vec3::NEG_X, Vec3::NEG_Z, Vec3::Y),
+    (Vec3::Y, Vec3::X, Vec3::Z),
+    (Vec3::NEG_Y, Vec3::X, Vec3::NEG_Z),
+    (Vec3::Z, Vec3::NEG_X, Vec3::Y),
+    (Vec3::NEG_Z, Vec3::X, Vec3::Y),
+];
+
 // ============================================================================
 // 1. Legacy-Compatible WeatheredRock Core (Preserved 1:1)
 // ============================================================================
@@ -37,11 +53,20 @@ pub struct WeatheredRock {
     pub pin_front: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 pub enum RockError {
+    #[error("rock dimensions are out of bounds")]
     InvalidDimensions,
+    #[error("rock subdivisions must be even and within the supported range")]
     InvalidSubdivisions,
+    #[error("rock Voronoi cell configuration is out of bounds")]
     InvalidVoronoiConfig,
+    #[error("invalid RockForge recipe: {0}")]
+    InvalidRecipe(String),
+    #[error("use the terrain volume cook for cave and tunnel output")]
+    RequiresTerrainVolume,
+    #[error("the rock surface cannot be projected from its interior origin")]
+    NonRadialSurface,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -543,6 +568,15 @@ pub struct RockForgeVertex {
     pub fracture_age: f32,
     /// `@moisture` trapped crevice & capillary moisture `[0, 1]`.
     pub moisture: f32,
+    /// Resistant band coverage within the bedding profile.
+    #[serde(default)]
+    pub strata: f32,
+    /// Normalized removal due to the authored weathering passes.
+    #[serde(default)]
+    pub erosion: f32,
+    /// Iron oxide, lichen, and salt surface coverage.
+    #[serde(default)]
+    pub coatings: [f32; 3],
 }
 
 /// Manifold geological rock mesh produced by [`RockForgeGenerator`].
@@ -590,17 +624,25 @@ struct SdfSample {
     crevice: f32,
     ridge: f32,
     strata_hard: f32,
+    strata: f32,
+    erosion: f32,
+    patina: f32,
+    weather_moisture: f32,
+    weather_deposition: f32,
+    coatings: [f32; 3],
 }
 
 /// Internal geological SDF combining N-plane cleavage, anisotropic 3D Voronoi cells,
 /// and differential strata weathering.
-struct RockForgeSdf {
-    config: RockForgeConfig,
+struct RockForgeSdf<'a> {
+    config: &'a RockForgeConfig,
+    recipe: Option<&'a RecipeField>,
     voronoi_seeds: Vec<Vec3>,
+    cell_planes: Vec<Vec<(Vec3, f32)>>,
 }
 
-impl RockForgeSdf {
-    fn new(config: RockForgeConfig) -> Self {
+impl<'a> RockForgeSdf<'a> {
+    fn new(config: &'a RockForgeConfig, recipe: Option<&'a RecipeField>, fracture: bool) -> Self {
         let mut rng = SeedTreeRng::from_seed(config.voronoi.seed ^ 0xA3C5_9011);
         let count = config.voronoi.cell_count.clamp(1, 64);
         let mut seeds = Vec::with_capacity(count);
@@ -616,40 +658,93 @@ impl RockForgeSdf {
                 dir.z * config.radius_m * r,
             ));
         }
+        let mut cell_planes = Vec::new();
+        if fracture {
+            let aniso = config.voronoi.anisotropy.max(Vec3::splat(0.05));
+            let aniso_sq = aniso * aniso;
+            for (i, &seed) in seeds.iter().enumerate() {
+                cell_planes.push(
+                    seeds
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(j, &other)| {
+                            if i == j {
+                                return None;
+                            }
+                            let n = ((other - seed) * aniso_sq).normalize_or(Vec3::Y);
+                            let plane_bias =
+                                ((seed + other) * 0.5).dot(n) - config.voronoi.gap_m * 0.35;
+                            Some((n, plane_bias))
+                        })
+                        .collect(),
+                );
+            }
+        }
         Self {
             config,
+            recipe,
             voronoi_seeds: seeds,
+            cell_planes,
         }
     }
 
-    /// Evaluates `(distance, nearest_cell_idx, second_minus_first_voronoi_dist)` at `p`.
-    fn voronoi_f2_minus_f1(&self, p: Vec3) -> (usize, f32) {
+    /// Difference between the two nearest cell distances.
+    fn voronoi_f2_minus_f1(&self, p: Vec3) -> f32 {
         let aniso = self.config.voronoi.anisotropy.max(Vec3::splat(0.05));
         let mut d1 = f32::INFINITY;
         let mut d2 = f32::INFINITY;
-        let mut best = 0_usize;
-        for (i, &seed) in self.voronoi_seeds.iter().enumerate() {
+        for &seed in &self.voronoi_seeds {
             let diff = (p - seed) * aniso;
-            let d = diff.length();
+            let d = diff.length_squared();
             if d < d1 {
                 d2 = d1;
                 d1 = d;
-                best = i;
             } else if d < d2 {
                 d2 = d;
             }
         }
-        (best, (d2 - d1).max(0.0))
+        (d2.sqrt() - d1.sqrt()).max(0.0)
     }
 
-    fn eval(&self, p: Vec3, isolate_cell: Option<usize>) -> SdfSample {
+    fn eval(&self, world_position: Vec3, isolate_cell: Option<usize>) -> SdfSample {
+        let p = self.recipe.map_or(world_position, |recipe| {
+            recipe.body_frame.conjugate() * world_position
+        });
         // 1. Base ellipsoid envelope
-        let rx = self.config.radius_m.max(0.05);
-        let ry = (self.config.height_m * 0.5).max(0.05);
-        let q_ell = Vec3::new(p.x / rx, p.y / ry, p.z / rx);
+        let lower_bound = if self.recipe.is_some() { 0.005 } else { 0.05 };
+        let rx = self.config.radius_m.max(lower_bound);
+        let ry = (self.config.height_m * 0.5).max(lower_bound);
+        let radii = self
+            .recipe
+            .and_then(|recipe| recipe.part)
+            .map_or(Vec3::new(rx, ry, rx), |part| part.half_extent);
+        let q_ell = p / radii;
         let k0 = q_ell.length();
-        let k1 = (q_ell / Vec3::new(rx, ry, rx)).length().max(1e-5);
-        let mut d = k0 * (k0 - 1.0) / k1;
+        let k1 = (q_ell / radii).length().max(1e-5);
+        let ellipsoid = if k0 <= 1e-6 {
+            -rx.min(ry)
+        } else {
+            k0 * (k0 - 1.0) / k1
+        };
+        let envelope = self
+            .recipe
+            .map_or(RockEnvelope::Rounded, |recipe| recipe.envelope);
+        let mut d = match envelope {
+            RockEnvelope::Rounded => ellipsoid,
+            RockEnvelope::Columnar => (p.xz().length() - rx).max(p.y.abs() - ry),
+            RockEnvelope::Bedded => {
+                let taper = rx * 0.075 * q_ell.y.clamp(-1.0, 1.0);
+                let slab = (p.xz().length() - rx + taper).max(p.y.abs() - ry);
+                mix(slab, ellipsoid, self.config.roundness)
+            }
+            RockEnvelope::Jointed => {
+                let block = (p.abs() - radii).max_element();
+                mix(block, ellipsoid, self.config.roundness)
+            }
+        };
+        if let Some(part) = self.recipe.and_then(|recipe| recipe.part) {
+            d = part.base_distance(p, ellipsoid, self.config.roundness);
+        }
 
         // 2. N-plane tectonic cleavage intersection with curvature-preserving rounding
         let mut max_plane = f32::NEG_INFINITY;
@@ -671,66 +766,88 @@ impl RockForgeSdf {
             let ridge_gap = (max_plane - second_plane).abs();
             // Small ridge_gap => near a dihedral cleavage ridge!
             let ridge_factor = 1.0 - ramp(0.0, 0.22 * rx, ridge_gap);
-            let eff_round = round_k * (1.0 - 0.8 * self.config.strata.ridge_preservation * ridge_factor);
+            let eff_round =
+                round_k * (1.0 - 0.8 * self.config.strata.ridge_preservation * ridge_factor);
             // Smooth max(d, max_plane)
             let h = (eff_round - (d - max_plane).abs()).max(0.0) / eff_round.max(1e-5);
             d = d.max(max_plane) + h * h * eff_round * 0.25;
 
             // 3. Anisotropic Voronoi fracture seam or cell isolation
-            let (nearest_cell, f21) = self.voronoi_f2_minus_f1(p);
             let mut crevice = 0.0_f32;
+            let mut cell_limit = f32::NEG_INFINITY;
             if let Some(target) = isolate_cell {
-                let aniso = self.config.voronoi.anisotropy.max(Vec3::splat(0.05));
-                let target_seed = self.voronoi_seeds[target];
-                let mut cell_halfspace = f32::NEG_INFINITY;
-                for (j, &other) in self.voronoi_seeds.iter().enumerate() {
-                    if j == target {
-                        continue;
-                    }
-                    let mid = (target_seed + other) * 0.5;
-                    let n_vec = ((other - target_seed) * aniso * aniso).normalize_or(Vec3::Y);
-                    let hs = (p - mid).dot(n_vec) + self.config.voronoi.gap_m * 0.35;
-                    cell_halfspace = cell_halfspace.max(hs);
-                }
-                if cell_halfspace.is_finite() {
-                    d = d.max(cell_halfspace);
+                cell_limit = self.cell_planes[target]
+                    .iter()
+                    .map(|&(normal, bias)| p.dot(normal) - bias)
+                    .fold(f32::NEG_INFINITY, f32::max);
+                if self.recipe.is_none() {
+                    d = d.max(cell_limit);
                 }
             } else if self.voronoi_seeds.len() > 1 && self.config.voronoi.gap_m > 0.0 {
                 let seam_width = self.config.voronoi.gap_m * 2.4;
-                let seam = 1.0 - ramp(0.0, seam_width, f21);
+                let seam = 1.0 - ramp(0.0, seam_width, self.voronoi_f2_minus_f1(p));
                 d += seam * self.config.voronoi.gap_m;
                 crevice = seam;
             }
-            let _ = nearest_cell;
-
+            if let Some(part) = self.recipe.and_then(|recipe| recipe.part) {
+                let (groove, seam) = part.joint_groove(p);
+                d += groove;
+                crevice = crevice.max(seam);
+            }
             // 4. Differential geological strata & curvature-preserving erosion
             let dip = self.config.strata.dip_tilt_xz;
-            let strata_coord =
-                (p.y + p.x * dip.x + p.z * dip.y) * self.config.strata.strata_freq
-                    + 0.35 * noise3(p * 2.4);
-            let wave = (strata_coord * TAU).sin();
-            let hard_band = (wave * 0.5 + 0.5).clamp(0.0, 1.0);
+            let hard_band = self.recipe.map_or_else(
+                || {
+                    let strata_coord = (p.y + p.x * dip.x + p.z * dip.y)
+                        * self.config.strata.strata_freq
+                        + 0.35 * noise3(p * 2.4);
+                    (strata_coord * TAU).sin() * 0.5 + 0.5
+                },
+                |recipe| recipe.bedding(world_position),
+            );
             let local_hardness =
                 (self.config.strata.hardness * 0.6 + hard_band * 0.4).clamp(0.05, 1.0);
 
             // Preserve sharp cleavage ridges from strata erosion!
-            let weather_mask =
-                1.0 - self.config.strata.ridge_preservation * ridge_factor * 0.85;
-            let ledge = (hard_band - 0.5) * self.config.strata.ledge_protrusion;
+            let weather_mask = 1.0 - self.config.strata.ridge_preservation * ridge_factor * 0.85;
+            let ledge_profile = if envelope == RockEnvelope::Bedded {
+                // A resistant bed has a flatter exposed edge and a narrow transition into the
+                // weaker bed. Reduce displacement on the top and bottom of the outcrop.
+                let side = 1.0 - ramp(0.72, 1.0, q_ell.y.abs());
+                (ramp(0.43, 0.68, hard_band) - 0.5) * side
+            } else {
+                hard_band - 0.5
+            };
+            let ledge = ledge_profile * self.config.strata.ledge_protrusion;
             let soft_wear = (1.0 - local_hardness)
                 * self.config.strata.erosion_strength
                 * (0.5 + 0.5 * noise3(p * 6.5));
             d -= (ledge - soft_wear) * weather_mask;
 
             // High-frequency crystalline micro-grain
-            d += noise3(p * 14.0) * 0.008 * rx * (1.0 - 0.7 * self.config.roundness);
+            if self.recipe.is_none() {
+                d += noise3(p * 14.0) * 0.008 * rx * (1.0 - 0.7 * self.config.roundness);
+            }
 
             crevice = crevice.max((1.0 - hard_band) * 0.45).clamp(0.0, 1.0);
+            let weather = self.recipe.map_or_else(Default::default, |field| {
+                field.weather(world_position, radii, ridge_factor, local_hardness, crevice)
+            });
+            d += weather.removal_m;
+            if self.recipe.is_some() {
+                d = d.max(cell_limit);
+            }
             SdfSample {
                 dist: d,
                 crevice,
                 ridge: ridge_factor,
                 strata_hard: local_hardness,
+                strata: hard_band,
+                erosion: weather.erosion,
+                patina: weather.patina,
+                weather_moisture: weather.moisture,
+                weather_deposition: weather.deposition,
+                coatings: weather.coatings,
             }
         } else {
             SdfSample {
@@ -738,12 +855,22 @@ impl RockForgeSdf {
                 crevice: 0.0,
                 ridge: 0.0,
                 strata_hard: self.config.strata.hardness,
+                strata: 0.0,
+                erosion: 0.0,
+                patina: 0.0,
+                weather_moisture: 0.0,
+                weather_deposition: 0.0,
+                coatings: [0.0; 3],
             }
         }
     }
 
     fn eval_normal(&self, p: Vec3, isolate_cell: Option<usize>) -> Vec3 {
-        let eps = (self.config.radius_m * 0.015).clamp(0.002, 0.03);
+        let eps = if self.recipe.is_some() {
+            (self.config.radius_m.min(self.config.height_m * 0.5) * 0.006).clamp(0.00002, 0.02)
+        } else {
+            (self.config.radius_m * 0.015).clamp(0.002, 0.03)
+        };
         let dx = self.eval(p + Vec3::X * eps, isolate_cell).dist
             - self.eval(p - Vec3::X * eps, isolate_cell).dist;
         let dy = self.eval(p + Vec3::Y * eps, isolate_cell).dist
@@ -761,7 +888,10 @@ pub struct RockForgeGenerator;
 impl RockForgeGenerator {
     /// Builds a single manifold geological [`RockForgeMesh`] from `config`.
     pub fn build(config: &RockForgeConfig) -> Result<RockForgeMesh, RockError> {
-        Self::build_internal(config, None, Vec3::ZERO)
+        Self::validate_mesh_config(config)?;
+        let sdf = RockForgeSdf::new(config, None, false);
+        let (dirs, indices) = Self::projection_grid(config.subdivisions);
+        Self::project(&sdf, &dirs, &indices, None, Vec3::ZERO)
     }
 
     /// Fractures `config` along its anisotropic 3D Voronoi cells into distinct watertight
@@ -769,54 +899,59 @@ impl RockForgeGenerator {
     pub fn fracture_voronoi_pieces(
         config: &RockForgeConfig,
     ) -> Result<Vec<FracturedRockPiece>, RockError> {
+        Self::fracture(config, None)
+    }
+
+    fn fracture(
+        config: &RockForgeConfig,
+        recipe: Option<&RecipeField>,
+    ) -> Result<Vec<FracturedRockPiece>, RockError> {
+        Self::validate_mesh_config(config)?;
         if config.voronoi.cell_count == 0 || config.voronoi.cell_count > 64 {
             return Err(RockError::InvalidVoronoiConfig);
         }
-        let sdf = RockForgeSdf::new(config.clone());
+        let sdf = RockForgeSdf::new(config, recipe, true);
+        let (dirs, indices) = Self::projection_grid(config.subdivisions);
         let mut pieces = Vec::with_capacity(sdf.voronoi_seeds.len());
         for (idx, &seed_pos) in sdf.voronoi_seeds.iter().enumerate() {
-            let mesh = Self::build_internal(config, Some(idx), seed_pos)?;
+            let seed_pos = recipe.map_or(seed_pos, |field| field.body_frame * seed_pos);
+            // A deeply worn cell can vanish. Its ID stays reserved so the following cells retain
+            // their previous IDs. Never substitute made-up radial coordinates for a missing cell.
+            if recipe.is_some() && sdf.eval(seed_pos, Some(idx)).dist >= 0.0 {
+                continue;
+            }
+            let mesh = Self::project(&sdf, &dirs, &indices, Some(idx), seed_pos)?;
             pieces.push(FracturedRockPiece {
                 cell_index: idx,
                 world_offset: seed_pos,
                 mesh,
             });
         }
+        if pieces.is_empty() {
+            return Err(RockError::NonRadialSurface);
+        }
         Ok(pieces)
     }
 
-    fn build_internal(
-        config: &RockForgeConfig,
-        isolate_cell: Option<usize>,
-        origin: Vec3,
-    ) -> Result<RockForgeMesh, RockError> {
-        if !(0.01..=500.0).contains(&config.radius_m) || !(0.01..=500.0).contains(&config.height_m) {
+    fn validate_mesh_config(config: &RockForgeConfig) -> Result<(), RockError> {
+        if !(0.01..=500.0).contains(&config.radius_m) || !(0.01..=500.0).contains(&config.height_m)
+        {
             return Err(RockError::InvalidDimensions);
         }
-        let n = config.subdivisions as usize;
-        if !(2..=48).contains(&n) || !n.is_multiple_of(2) {
+        if !(2..=48).contains(&config.subdivisions) || !config.subdivisions.is_multiple_of(2) {
             return Err(RockError::InvalidSubdivisions);
         }
+        Ok(())
+    }
 
-        let sdf = RockForgeSdf::new(config.clone());
-        let max_r = (config.radius_m.max(config.height_m * 0.5)) * 1.65;
-        let min_r = max_r * 0.08;
-
+    fn projection_grid(subdivisions: u8) -> (Vec<Vec3>, Vec<u32>) {
+        let n = usize::from(subdivisions);
         // Build welded cube-sphere directions (6 faces * (n+1)^2, welded by quantized dir key)
         let mut raw_dirs = Vec::with_capacity(6 * (n + 1) * (n + 1));
         let mut dir_indices = Vec::with_capacity(6 * n * n * 6);
         let mut corner_map = std::collections::BTreeMap::<[i32; 3], u32>::new();
 
-        let face_axes: [(Vec3, Vec3, Vec3); 6] = [
-            (Vec3::X, Vec3::Z, Vec3::Y),
-            (-Vec3::X, -Vec3::Z, Vec3::Y),
-            (Vec3::Y, Vec3::X, -Vec3::Z),
-            (-Vec3::Y, Vec3::X, Vec3::Z),
-            (Vec3::Z, -Vec3::X, Vec3::Y),
-            (-Vec3::Z, Vec3::X, Vec3::Y),
-        ];
-
-        for &(normal, u_ax, v_ax) in &face_axes {
+        for (normal, u_ax, v_ax) in CUBE_PROJECTION_AXES {
             let mut grid = vec![0_u32; (n + 1) * (n + 1)];
             for iy in 0..=n {
                 for ix in 0..=n {
@@ -846,42 +981,72 @@ impl RockForgeGenerator {
                 }
             }
         }
+        (raw_dirs, dir_indices)
+    }
 
+    fn project(
+        sdf: &RockForgeSdf<'_>,
+        raw_dirs: &[Vec3],
+        dir_indices: &[u32],
+        isolate_cell: Option<usize>,
+        origin: Vec3,
+    ) -> Result<RockForgeMesh, RockError> {
+        let config = sdf.config;
+        let max_r = config.radius_m.max(config.height_m * 0.5) * 1.65;
+        let min_r = max_r * 0.08;
+        let typed = sdf.recipe.is_some();
+        if typed && sdf.eval(origin, isolate_cell).dist >= 0.0 {
+            return Err(RockError::NonRadialSurface);
+        }
         // Project each direction onto the SDF zero-isosurface via ray march + bisection
         let mut vertices = Vec::with_capacity(raw_dirs.len());
         let mut max_bound = 0.0_f32;
         let mut centroid_acc = Vec3::ZERO;
 
-        for &dir in &raw_dirs {
-            let mut lo = min_r;
-            let mut hi = max_r;
-            // March inward from max_r to bracket the surface
-            let mut prev_r = max_r;
-            let mut found_bracket = false;
-            for step in 1..=28 {
-                let r = mix(max_r, min_r, step as f32 / 28.0);
-                let s = sdf.eval(origin + dir * r, isolate_cell).dist;
-                if s <= 0.0 {
-                    lo = r;
-                    hi = prev_r;
-                    found_bracket = true;
+        for &dir in raw_dirs {
+            let (mut lo, mut hi) = if let Some(recipe) = sdf.recipe {
+                // Bound each ray by the ellipsoid's expanded AABB. A very thin stone
+                // then keeps the same precision on its top as around its perimeter.
+                let extents = recipe.part.map_or_else(
+                    || Vec3::new(config.radius_m, config.height_m * 0.5, config.radius_m) * 1.5,
+                    |part| part.half_extent * 1.65,
+                );
+                let inverse = recipe.body_frame.conjugate();
+                let local_origin = inverse * origin;
+                let local_dir = inverse * dir;
+                let bounds = (extents - local_origin * local_dir.signum())
+                    / local_dir.abs().max(Vec3::splat(1e-10));
+                let outside = bounds.min_element();
+                if sdf.eval(origin + dir * outside, isolate_cell).dist <= 0.0 {
+                    return Err(RockError::NonRadialSurface);
+                }
+                (0.0, outside)
+            } else {
+                // Preserve legacy topology and default bounds for old SOP assets.
+                let mut outside = max_r;
+                let mut bracket = (min_r * 1.5, min_r * 1.5);
+                for step in 1..=28 {
+                    let r = mix(max_r, min_r, step as f32 / 28.0);
+                    if sdf.eval(origin + dir * r, isolate_cell).dist <= 0.0 {
+                        bracket = (r, outside);
+                        break;
+                    }
+                    outside = r;
+                }
+                bracket
+            };
+            for _ in 0..if typed { 16 } else { 10 } {
+                if lo == hi {
                     break;
                 }
-                prev_r = r;
-            }
-            let final_r = if found_bracket {
-                for _ in 0..10 {
-                    let mid = 0.5 * (lo + hi);
-                    if sdf.eval(origin + dir * mid, isolate_cell).dist <= 0.0 {
-                        lo = mid;
-                    } else {
-                        hi = mid;
-                    }
+                let mid = 0.5 * (lo + hi);
+                if sdf.eval(origin + dir * mid, isolate_cell).dist <= 0.0 {
+                    lo = mid;
+                } else {
+                    hi = mid;
                 }
-                0.5 * (lo + hi)
-            } else {
-                min_r * 1.5
-            };
+            }
+            let final_r = 0.5 * (lo + hi);
 
             let world_p = origin + dir * final_r;
             let local_p = world_p - origin;
@@ -889,14 +1054,18 @@ impl RockForgeGenerator {
             let normal = sdf.eval_normal(world_p, isolate_cell);
 
             let patch = noise3(world_p * 2.8) * 0.5 + 0.5;
-            let mineral = (0.25 + sample.strata_hard * 0.45 + patch * 0.30).clamp(0.0, 1.0);
-            let deposition = ramp(0.30, 0.92, normal.y * 0.78 + (1.0 - sample.ridge) * 0.22);
+            let mineral =
+                (0.25 + sample.strata_hard * 0.45 + patch * 0.30 + sample.patina).clamp(0.0, 1.0);
+            let deposition = (ramp(0.30, 0.92, normal.y * 0.78 + (1.0 - sample.ridge) * 0.22)
+                + sample.weather_deposition)
+                .clamp(0.0, 1.0);
             let crevice_ao = (1.0 - sample.crevice * 0.85).clamp(0.10, 1.0);
             let fracture_age = (config.fracture_age * (1.0 - 0.55 * sample.ridge)
                 + (1.0 - sample.strata_hard) * 0.2)
                 .clamp(0.0, 1.0);
             let moisture = (config.moisture_bias * (0.45 + 0.55 * sample.crevice)
-                + (1.0 - normal.y.abs()) * 0.15)
+                + (1.0 - normal.y.abs()) * 0.15
+                + sample.weather_moisture)
                 .clamp(0.0, 1.0);
 
             max_bound = max_bound.max(local_p.length());
@@ -910,6 +1079,9 @@ impl RockForgeGenerator {
                 crevice_ao,
                 fracture_age,
                 moisture,
+                strata: sample.strata,
+                erosion: sample.erosion,
+                coatings: sample.coatings,
             });
         }
 
@@ -921,7 +1093,7 @@ impl RockForgeGenerator {
 
         Ok(RockForgeMesh {
             vertices,
-            indices: dir_indices,
+            indices: dir_indices.to_vec(),
             response_card_id: config.response_card_id,
             centroid,
             bounds_radius_m: max_bound,
@@ -1059,10 +1231,8 @@ where
                     let px = x + rng.range_f32(-step * 0.4, step * 0.4);
                     let pz = z + rng.range_f32(-step * 0.4, step * 0.4);
                     let ps = sample_fn(px, pz);
-                    let r = rng.range_f32(
-                        config.pebble_radius_range[0],
-                        config.pebble_radius_range[1],
-                    );
+                    let r =
+                        rng.range_f32(config.pebble_radius_range[0], config.pebble_radius_range[1]);
                     let yaw = rng.range_f32(0.0, TAU);
                     out.rocks.push(PlacedCascadeRock {
                         tier: RockCascadeTier::RiverPebble,
@@ -1094,7 +1264,9 @@ where
                     }
                     let dir = downhill.normalize();
 
-                    if !boulder_placed && (hs.slope_rad < config.cliff_slope_min_rad * 0.9 || hop >= 1) {
+                    if !boulder_placed
+                        && (hs.slope_rad < config.cliff_slope_min_rad * 0.9 || hop >= 1)
+                    {
                         // Hero boulder comes to rest at slope toe / bench and stamps a soil skirt
                         let br = rng.range_f32(
                             config.boulder_radius_range[0],
@@ -1127,10 +1299,8 @@ where
                         boulder_placed = true;
                     } else if hop == 0 || rng.next_f32() < 0.65 {
                         // Talus block
-                        let tr = rng.range_f32(
-                            config.talus_radius_range[0],
-                            config.talus_radius_range[1],
-                        );
+                        let tr = rng
+                            .range_f32(config.talus_radius_range[0], config.talus_radius_range[1]);
                         let yaw = rng.range_f32(0.0, TAU);
                         out.rocks.push(PlacedCascadeRock {
                             tier: RockCascadeTier::Talus,
@@ -1248,10 +1418,11 @@ mod tests {
         .unwrap();
         assert!(!rock.vertices.is_empty());
         assert_eq!(rock.indices.len(), 10 * 12 * 12 * 3);
-        assert!(rock
-            .vertices
-            .iter()
-            .all(|v| v.mineral >= 0.0 && v.mineral <= 1.0 && v.deposition >= 0.0));
+        assert!(
+            rock.vertices
+                .iter()
+                .all(|v| v.mineral >= 0.0 && v.mineral <= 1.0 && v.deposition >= 0.0)
+        );
     }
 
     #[test]
@@ -1324,14 +1495,8 @@ mod tests {
         assert!(!out.rocks.is_empty());
         assert!(!out.height_deltas.is_empty());
 
-        let has_boulder = out
-            .rocks
-            .iter()
-            .any(|r| r.tier == RockCascadeTier::Boulder);
-        let has_talus = out
-            .rocks
-            .iter()
-            .any(|r| r.tier == RockCascadeTier::Talus);
+        let has_boulder = out.rocks.iter().any(|r| r.tier == RockCascadeTier::Boulder);
+        let has_talus = out.rocks.iter().any(|r| r.tier == RockCascadeTier::Talus);
         let has_pebble = out
             .rocks
             .iter()

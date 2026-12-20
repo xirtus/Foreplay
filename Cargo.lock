@@ -852,6 +852,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "causeway"
+version = "0.1.0"
+source = "git+https://github.com/xirtus/causeway?rev=023d4e5e561abe4f9d4dbe524662c9c972882005#023d4e5e561abe4f9d4dbe524662c9c972882005"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "libm",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "cc"
 version = "1.11.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1889,6 +1901,7 @@ dependencies = [
  "foreplay-porthost",
  "foreplay-render",
  "foreplay-script",
+ "foreplay-terrain",
  "foreplay-threejs",
  "serde",
  "serde_json",
@@ -1989,6 +2002,7 @@ dependencies = [
  "neptune",
  "oxide-mst",
  "pollster",
+ "rapier3d",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -2090,6 +2104,7 @@ dependencies = [
  "bevy_ecs",
  "bevy_math",
  "bytemuck",
+ "causeway",
  "foreplay-core",
  "foreplay-ir",
  "foreplay-render",
@@ -2110,6 +2125,7 @@ dependencies = [
  "foreplay-ir",
  "foreplay-polyamour",
  "foreplay-script",
+ "foreplay-terrain",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

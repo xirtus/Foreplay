@@ -218,6 +218,9 @@ impl Viewport3dResidentState {
         let mut h = DefaultHasher::new();
         app.session.tree.active_scene.name.hash(&mut h);
         app.command_history_count.hash(&mut h);
+        app.viewport_history_revision.hash(&mut h);
+        app.rock_cave.visible_epoch(app).hash(&mut h);
+        app.active_scene_index.hash(&mut h);
         app.session.tree.tick_count.hash(&mut h);
         app.selected_node.hash(&mut h);
         (app.worldcraft.shell == crate::worldcraft::WorkspaceShell::Worldcraft).hash(&mut h);
@@ -257,7 +260,10 @@ impl Viewport3dResidentState {
 
         let is_worldcraft = app.worldcraft.shell == crate::worldcraft::WorkspaceShell::Worldcraft;
         for node in app.session.tree.active_scene.nodes.values() {
-            if is_worldcraft && !visible_3d(node) {
+            if node.class_name == foreplay_ir::road::ROAD_CLASS
+                || super::rock_forge::is_terrain_source(app, node)
+                || (is_worldcraft && !visible_3d(node))
+            {
                 continue;
             }
             if node.class_name.contains("PointLight") {
@@ -443,24 +449,30 @@ fn collect_fallback_meshes(
         .nodes
         .values()
         .filter_map(|node| {
+            if super::rock_forge::is_terrain_source(app, node) {
+                return None;
+            }
             let tri = resolve_node_tri_mesh(app, node)?;
             let pos = get_vec3_prop(node, "position").unwrap_or(Vec3::ZERO);
             let scale = get_vec3_prop(node, "scale").unwrap_or(Vec3::ONE);
             let mat = bevy_math::Mat4::from_scale_rotation_translation(
                 scale,
-                bevy_math::Quat::IDENTITY,
+                node_model_rotation(node),
                 pos,
             );
-            let color = if let Some(IrValue::Color(c)) = node.properties.get("color") {
-                [c[0], c[1], c[2]]
+            let rock = rock_material_profile(node);
+            let (color, roughness) = if let Some(rock) = rock {
+                (rock.base_color, rock.roughness)
+            } else if let Some(IrValue::Color(c)) = node.properties.get("color") {
+                ([c[0], c[1], c[2]], 0.35)
             } else {
-                [0.65, 0.72, 0.85]
+                ([0.65, 0.72, 0.85], 0.35)
             };
             Some(foreplay_render::pbr_gi::RenderTriangleMesh::new(
                 tri.positions.iter().map(|p| [p.x, p.y, p.z]).collect(),
                 tri.normals.iter().map(|n| [n.x, n.y, n.z]).collect(),
                 tri.indices,
-                foreplay_render::pbr_gi::PbrMaterialDesc::dielectric(color, 0.35),
+                foreplay_render::pbr_gi::PbrMaterialDesc::dielectric(color, roughness),
                 mat,
             ))
         })
@@ -469,6 +481,10 @@ fn collect_fallback_meshes(
 
 fn studio_toolbar(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
+        if ui.button("Add rock").clicked() {
+            super::rock_forge::insert_rock(app);
+        }
+        ui.separator();
         // Gizmo Mode buttons
         if ui
             .selectable_label(app.gizmo_mode == GizmoMode::Select, "🔍 Select [Q]")
@@ -666,6 +682,10 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     let worldcraft = app.worldcraft.shell == crate::worldcraft::WorkspaceShell::Worldcraft;
     if !worldcraft {
         studio_toolbar(app, ui);
+        if ui.selectable_label(app.road_tool.is_open(), "Draw road").clicked() {
+            crate::worldcraft::road_tool::begin(app);
+        }
+        crate::worldcraft::road_tool::controls(app, ui);
     }
 
     // Editing a property, prompt or script must not also switch tools.
@@ -761,6 +781,9 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         && response
             .hover_pos()
             .is_some_and(|p| orientation_rect(gizmo_bounds).contains(p));
+    let road_active = app.road_tool.is_open();
+    let road_clicked =
+        crate::worldcraft::road_tool::show_canvas(app, ui, &painter, &response, rect, canvas, over_axes);
     let hovered = if worldcraft
         && !over_axes
         && app.active_modal.is_none()
@@ -773,6 +796,8 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         None
     };
     if worldcraft
+        && !road_active
+        && !road_clicked
         && !over_axes
         && app.active_modal.is_none()
         && (app.worldcraft.mode == crate::worldcraft::WorldcraftMode::SelectTransform
@@ -784,6 +809,7 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     }
 
     if worldcraft
+        && !road_active
         && let Some(source) = app.worldcraft.receiver_source
         && let Some(node) = app.session.tree.active_scene.nodes.get(&source)
         && let Some(from) = app
@@ -805,6 +831,12 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     // Worldcraft uses one persistent name pill for the selection. Reveal other names
     // on hover, with an explicit View option to keep every label on screen.
     for (&id, node) in &app.session.tree.active_scene.nodes {
+        if node.class_name == foreplay_ir::road::ROAD_CLASS
+            || node.class_name == foreplay_ir::terrain_recipe::TERRAIN_RECIPE_CLASS
+            || super::rock_forge::is_terrain_source(app, node)
+        {
+            continue;
+        }
         if worldcraft && !visible_3d(node) {
             continue;
         }
@@ -844,14 +876,15 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         draw_omm_overdraw_lens(&painter, &app.camera_3d, rect, &app.session.tree.active_scene);
     }
 
-    let gizmo_drag_consumed =
-        crate::godot_gizmos::draw_viewport_3d_overlays(app, &painter, rect, &response);
+    let gizmo_drag_consumed = road_active
+        || crate::godot_gizmos::draw_viewport_3d_overlays(app, &painter, rect, &response);
 
     if !gizmo_drag_consumed
         && let Some(selected_id) = app.selected_node
         && (!worldcraft || app.worldcraft.receiver_source.is_none())
         && app.gizmo_mode != GizmoMode::Select
         && let Some(node) = app.session.tree.active_scene.nodes.get(&selected_id)
+        && node.class_name != foreplay_ir::road::ROAD_CLASS
         && (!worldcraft || visible_3d(node))
     {
         let node = node.clone();
@@ -887,7 +920,12 @@ fn pick_box(app: &ForeplayEditorApp, rect: Rect, mouse: Pos2) -> Option<NodeId> 
         .active_scene
         .nodes
         .iter()
-        .filter(|(_, node)| visible_3d(node))
+        .filter(|(_, node)| {
+            visible_3d(node)
+                && node.class_name != foreplay_ir::road::ROAD_CLASS
+                && node.class_name != foreplay_ir::terrain_recipe::TERRAIN_RECIPE_CLASS
+                && !super::rock_forge::is_terrain_source(app, node)
+        })
         .filter_map(|(&id, node)| {
             let origin = eye - get_vec3_prop(node, "position").unwrap_or(Vec3::ZERO);
             let half =
@@ -1545,6 +1583,20 @@ pub fn resolve_node_tri_mesh(
     app: &ForeplayEditorApp,
     node: &foreplay_ir::IrNode,
 ) -> Option<foreplay_polyamour::TriangulatedMesh> {
+    if node.class_name == foreplay_ir::terrain_recipe::TERRAIN_RECIPE_CLASS {
+        return app.rock_cave.preview_mesh(app, node.id)
+            .or_else(|| app.rock_cave.committed_mesh(app, node))
+            .or_else(|| super::rock_terrain::committed_mesh(node));
+    }
+    if super::rock_forge::is_rock(node) {
+        let binding = foreplay_ir::rock_recipe::RockRecipeBinding::from_node(node).ok()?;
+        return app
+            .rock_authoring
+            .committed_mesh(&binding.recipe)
+            .ok()
+            .map(|mesh| mesh.triangles.clone());
+    }
+
     if app.selected_node == Some(node.id)
         && (node.properties.contains_key("polyamour_sculpt_mesh_json")
             || node.properties.contains_key("sop_dag_json")
@@ -1625,46 +1677,6 @@ pub fn resolve_node_tri_mesh(
             if !tri.positions.is_empty() && !tri.indices.is_empty() {
                 return Some(tri);
             }
-        }
-    }
-
-    if node.class_name == "RockForgeNode" || node.properties.contains_key("rock_archetype") {
-        let arch_str = match node.properties.get("rock_archetype") {
-            Some(IrValue::String(s)) => s.to_lowercase(),
-            _ => "granite".to_string(),
-        };
-        let archetype = match arch_str.as_str() {
-            "basalt" | "columnar_basalt" | "columnarbasalt" => {
-                foreplay_core::rock_forge::RockArchetype::ColumnarBasalt
-            }
-            "slate" | "slate_slabs" | "slateslabs" => {
-                foreplay_core::rock_forge::RockArchetype::SlateSlabs
-            }
-            "sandstone" | "layered_sandstone" | "layeredsandstone" => {
-                foreplay_core::rock_forge::RockArchetype::LayeredSandstone
-            }
-            "cobble" | "river_cobble" | "rivercobble" => {
-                foreplay_core::rock_forge::RockArchetype::RiverCobble
-            }
-            _ => foreplay_core::rock_forge::RockArchetype::BlockyGranite,
-        };
-        let seed = match node.properties.get("seed") {
-            Some(IrValue::I64(v)) => (*v).max(1) as u64,
-            _ => u64::from(node.id.index).max(1),
-        };
-        let cfg = foreplay_core::rock_forge::RockForgeConfig::preset(archetype, 1.2, 1.4, seed);
-        if let Ok(rock) = foreplay_core::rock_forge::RockForgeGenerator::build(&cfg) {
-            return Some(foreplay_polyamour::TriangulatedMesh {
-                positions: rock.vertices.iter().map(|v| v.position).collect(),
-                normals: rock.vertices.iter().map(|v| v.normal).collect(),
-                uvs: rock
-                    .vertices
-                    .iter()
-                    .map(|v| [v.mineral, v.moisture])
-                    .collect(),
-                indices: rock.indices,
-                material_slots: vec![0; rock.vertices.len().max(1)],
-            });
         }
     }
 
@@ -1772,16 +1784,56 @@ pub fn resolve_node_hardware_draw_item(
 ) -> foreplay_render::HardwareDrawItem3D {
     let pos = get_vec3_prop(node, "position").unwrap_or(Vec3::ZERO);
     let scale = get_vec3_prop(node, "scale").unwrap_or(Vec3::ONE);
-    let color = if let Some(IrValue::Color(c)) = node.properties.get("color") {
-        [c[0], c[1], c[2], c[3]]
+    let rock = rock_material_profile(node);
+    let (color, roughness) = if let Some(rock) = rock {
+        let [r, g, b] = rock.base_color;
+        ([r, g, b, 1.0], rock.roughness)
+    } else if let Some(IrValue::Color(c)) = node.properties.get("color") {
+        ([c[0], c[1], c[2], c[3]], 0.35)
     } else {
-        [0.37, 0.51, 1.0, 1.0]
+        ([0.37, 0.51, 1.0, 1.0], 0.35)
     };
     let model_matrix = bevy_math::Mat4::from_scale_rotation_translation(
         scale,
-        bevy_math::Quat::IDENTITY,
+        node_model_rotation(node),
         pos,
     );
+    if let Ok(binding) = foreplay_ir::rock_recipe::RockRecipeBinding::from_node(node)
+        && let Ok(mesh) = app.rock_authoring.committed_mesh(&binding.recipe)
+    {
+        let material = foreplay_render::rays_house::causal_matsynth::rock_material::RockMaterial::from_recipe(&binding.recipe);
+        let tri = &mesh.triangles;
+        let mut roughness_sum = 0.0;
+        let vertices = tri.positions.iter().enumerate().map(|(index, &position)| {
+            let sample = super::rock_forge::sample_material(&material, position, mesh.masks[index]);
+            roughness_sum += sample.roughness;
+            let [r, g, b] = sample.albedo;
+            foreplay_render::HardwareVertex3D {
+                position: position.to_array(),
+                normal: tri.normals[index].to_array(),
+                uv: tri.uvs[index],
+                color: [r, g, b, 1.0],
+                ..Default::default()
+            }
+        }).collect::<Vec<_>>();
+        let mut indices = tri.indices.clone();
+        if scale.x.signum() * scale.y.signum() * scale.z.signum() < 0.0 {
+            for triangle in indices.chunks_exact_mut(3) {
+                triangle.swap(1, 2);
+            }
+        }
+        return foreplay_render::HardwareDrawItem3D {
+            roughness: roughness_sum / vertices.len() as f32,
+            vertices,
+            indices,
+            model_matrix,
+            albedo_color: [1.0; 4],
+            metallic: 0.0,
+            emission: [0.0; 3],
+            skin_palette_index: None,
+            cast_shadows: true,
+        };
+    }
 
     if let Some(tri) = resolve_node_tri_mesh(app, node)
         && !tri.positions.is_empty()
@@ -1809,7 +1861,7 @@ pub fn resolve_node_hardware_draw_item(
             indices: tri.indices,
             model_matrix,
             albedo_color: color,
-            roughness: 0.35,
+            roughness,
             metallic: 0.0,
             emission: [0.0; 3],
             skin_palette_index: None,
@@ -1817,7 +1869,30 @@ pub fn resolve_node_hardware_draw_item(
         };
     }
 
-    foreplay_render::HardwareDrawItem3D::new_cube(1.0, model_matrix, color, 0.35, 0.0)
+    foreplay_render::HardwareDrawItem3D::new_cube(1.0, model_matrix, color, roughness, 0.0)
+}
+
+fn rock_material_profile(node: &foreplay_ir::IrNode) -> Option<foreplay_ir::rock_finish::RockMaterialProfile> {
+    let binding = foreplay_ir::rock_recipe::RockRecipeBinding::from_node(node).ok()?;
+    Some(foreplay_ir::rock_finish::RockMaterialProfile::from_recipe(&binding.recipe))
+}
+
+fn node_model_rotation(node: &foreplay_ir::IrNode) -> bevy_math::Quat {
+    if super::rock_forge::is_rock(node) {
+        match node.properties.get("rotation") {
+            Some(IrValue::Quat(value)) => {
+                let rotation = bevy_math::Quat::from_array(*value);
+                if rotation.is_finite() && rotation.length_squared() > 1e-8 {
+                    return rotation.normalize();
+                }
+            }
+            Some(IrValue::Vec3([x, y, z])) => {
+                return bevy_math::Quat::from_euler(bevy_math::EulerRot::XYZ, *x, *y, *z);
+            }
+            _ => {}
+        }
+    }
+    bevy_math::Quat::IDENTITY
 }
 
 fn get_vec3_prop(node: &foreplay_ir::IrNode, key: &str) -> Option<Vec3> {

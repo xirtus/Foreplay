@@ -138,9 +138,14 @@ pub struct ForeplayEditorApp {
     pub worldcraft: worldcraft::WorldcraftState,
     pub godot_gizmos: godot_gizmos::GodotGizmosState,
     pub world_forge_state: crate::tabs::world_forge_dock::WorldForgeDockState,
+    pub(crate) road_tool: crate::worldcraft::road_tool::RoadToolState,
     pub mandala_graph_state: crate::tabs::mandala_graph::MandalaGraphState,
     pub spreadsheet_state: crate::tabs::spreadsheet::GeometrySpreadsheetState,
     pub causal_field_state: crate::tabs::causal_strip::CausalFieldDirectorState,
+    pub(crate) rock_authoring: crate::tabs::rock_forge::RockAuthoringState,
+    pub(crate) rock_terrain: crate::tabs::rock_terrain::RockTerrainAuthoring,
+    pub(crate) rock_cave: crate::tabs::rock_cave::RockCaveAuthoring,
+    viewport_history_revision: u64,
 }
 
 impl std::fmt::Debug for ForeplayEditorApp {
@@ -261,9 +266,14 @@ func _physics_process(delta: float) -> void:
             worldcraft: worldcraft::WorldcraftState::default(),
             godot_gizmos: godot_gizmos::GodotGizmosState::default(),
             world_forge_state: Default::default(),
+            road_tool: Default::default(),
             mandala_graph_state: Default::default(),
             spreadsheet_state: Default::default(),
             causal_field_state: Default::default(),
+            rock_authoring: Default::default(),
+            rock_terrain: Default::default(),
+            rock_cave: Default::default(),
+            viewport_history_revision: 0,
         };
 
         let summary = app.adapter_summary();
@@ -311,7 +321,25 @@ func _physics_process(delta: float) -> void:
     ///
     /// CRITICAL GOLDEN RULE: All scene mutations MUST route through this method!
     pub fn execute_command(&mut self, cmd: EditorCommand) {
-        self.log(LogLevel::Command, format!("Executed {cmd:?}"));
+        let description = match &cmd {
+            EditorCommand::InsertNode { node } if node.class_name == foreplay_ir::road::ROAD_CLASS => {
+                format!("Insert road {:?} ({})", node.id, node.name)
+            }
+            EditorCommand::RemoveNode { node } if node.class_name == foreplay_ir::road::ROAD_CLASS => {
+                format!("Remove road {:?} ({})", node.id, node.name)
+            }
+            EditorCommand::SetProperty { node_id, key, .. }
+                if key == foreplay_ir::road::ROAD_SPEC_PROPERTY
+                    || key == foreplay_ir::road::ROAD_TERRAIN_PROPERTY =>
+            {
+                format!("Update {key} on road {node_id:?}")
+            }
+            EditorCommand::Batch { label, commands } => {
+                format!("{label} ({} commands)", commands.len())
+            }
+            _ => format!("{cmd:?}"),
+        };
+        self.log(LogLevel::Command, format!("Executed {description}"));
         let tick = self.command_history_count as u64;
         let mut feel_changes = Vec::new();
         let mut pulses = Vec::new();
@@ -350,6 +378,7 @@ func _physics_process(delta: float) -> void:
     pub fn undo(&mut self) {
         match self.session.undo() {
             Ok(true) => {
+                self.viewport_history_revision = self.viewport_history_revision.wrapping_add(1);
                 worldcraft::spatial_agent::expire_rollback(self);
                 self.log(LogLevel::Command, "Undo successful (restored previous state)");
             }
@@ -366,6 +395,7 @@ func _physics_process(delta: float) -> void:
     pub fn redo(&mut self) {
         match self.session.redo() {
             Ok(true) => {
+                self.viewport_history_revision = self.viewport_history_revision.wrapping_add(1);
                 worldcraft::spatial_agent::expire_rollback(self);
                 self.log(LogLevel::Command, "Redo successful");
             }

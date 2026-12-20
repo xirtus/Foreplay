@@ -25,6 +25,14 @@ pub enum ViewTransform {
     StandardSrgb,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PathTracerEnvironment {
+    #[default]
+    Sky,
+    /// Neutral studio sweep and broad key, fill, and rim reflection lobes.
+    Studio,
+}
+
 /// Camera description for path tracing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PathTracerCamera {
@@ -173,6 +181,10 @@ pub struct PathTracerSceneSettings {
     pub materials: Vec<PathTracerPbrMaterial>,
     /// Fallback material when `material_slot` exceeds `materials.len()`.
     pub fallback_material: PathTracerPbrMaterial,
+    /// Optional homogeneous dielectric volumes indexed by the same material slots.
+    /// Intended for closed objects with nonintersecting interiors.
+    pub volumes: Vec<Option<PathTracerVolume>>,
+    pub environment: PathTracerEnvironment,
     /// Analytical soft sun light sampled via NEE + MIS.
     pub sun_light: PathTracerDirectionalLight,
     /// Procedural sky dome multiplier.
@@ -194,6 +206,8 @@ impl Default for PathTracerSceneSettings {
         Self {
             materials: Vec::new(),
             fallback_material: PathTracerPbrMaterial::default(),
+            volumes: Vec::new(),
+            environment: PathTracerEnvironment::Sky,
             sun_light: PathTracerDirectionalLight::default(),
             sky_intensity: 1.15,
             ground_color: Vec3::new(0.14, 0.13, 0.12),
@@ -203,6 +217,33 @@ impl Default for PathTracerSceneSettings {
             denoiser_iterations: 2,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PathTracerVolume {
+    pub attenuation_color: Vec3,
+    pub attenuation_distance_m: f32,
+}
+
+impl PathTracerVolume {
+    #[must_use]
+    pub fn transmittance(self, distance_m: f32) -> Vec3 {
+        self.attenuation_color
+            .clamp(Vec3::ZERO, Vec3::ONE)
+            .powf(distance_m.max(0.0) / self.attenuation_distance_m.max(1e-6))
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn rockforge_volumetric_attenuation_uses_the_distance_travelled_inside_the_gem() {
+    let volume = PathTracerVolume {
+        attenuation_color: Vec3::new(0.9, 0.4, 0.2),
+        attenuation_distance_m: 0.03125,
+    };
+    let through = volume.transmittance(0.0625);
+    assert!((through - volume.attenuation_color * volume.attenuation_color).length() < 1e-6);
+    assert_eq!(volume.transmittance(0.0), Vec3::ONE);
 }
 
 impl PathTracerSceneSettings {
@@ -412,9 +453,8 @@ impl TriPrimitive {
         self.centroid = (p0 + p1 + p2) * (1.0 / 3.0);
     }
 
-    /// Möller–Trumbore ray-triangle intersection returning `(t, shading_normal, geom_normal, front_face, slot)`.
     #[inline]
-    fn intersect(&self, ray: &Ray, t_min: f32, t_max: f32) -> Option<(f32, Vec3, Vec3, bool, u16)> {
+    fn intersect(&self, ray: &Ray, t_min: f32, t_max: f32) -> Option<HitRecord> {
         let edge1 = self.p1 - self.p0;
         let edge2 = self.p2 - self.p0;
         let h = ray.dir.cross(edge2);
@@ -457,7 +497,15 @@ impl TriPrimitive {
             } else {
                 interp_n
             };
-            Some((t, shading_n, geom_n, front_face, self.material_slot))
+            Some(HitRecord {
+                t,
+                shading_normal: shading_n,
+                geom_normal: geom_n,
+                front_face,
+                material_slot: self.material_slot,
+                tri_idx: 0,
+                barycentric: [w, u, v],
+            })
         } else {
             None
         }
@@ -472,7 +520,26 @@ struct HitRecord {
     front_face: bool,
     material_slot: u16,
     tri_idx: usize,
+    barycentric: [f32; 3],
 }
+
+#[derive(Clone, Copy, Debug)]
+pub struct PathTracerSurfaceHit {
+    pub triangle: usize,
+    pub barycentric: [f32; 3],
+    pub position: Vec3,
+    pub normal: Vec3,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PathTracerSurfaceSample {
+    pub base_color: Vec3,
+    pub roughness: f32,
+    pub normal: Vec3,
+}
+
+pub type PathTracerSurfaceSampler<'a> =
+    &'a (dyn Fn(PathTracerSurfaceHit) -> Option<PathTracerSurfaceSample> + Sync);
 
 /// Flat pre-order BVH node allowing ordered traversal and `O(N)` bottom-up refit.
 #[derive(Clone, Debug)]
@@ -877,18 +944,10 @@ impl SahBvh {
                 let start = node.left_or_offset as usize;
                 let end = start + node.tri_count as usize;
                 for (local_i, tri) in self.tris[start..end].iter().enumerate() {
-                    if let Some((t, shading_normal, geom_normal, front_face, material_slot)) =
-                        tri.intersect(ray, t_min, t_max)
-                    {
-                        t_max = t;
-                        best = Some(HitRecord {
-                            t,
-                            shading_normal,
-                            geom_normal,
-                            front_face,
-                            material_slot,
-                            tri_idx: start + local_i,
-                        });
+                    if let Some(mut hit) = tri.intersect(ray, t_min, t_max) {
+                        t_max = hit.t;
+                        hit.tri_idx = start + local_i;
+                        best = Some(hit);
                     }
                 }
             } else {
@@ -1242,6 +1301,17 @@ impl EmissiveLightTable {
 /// Procedural sky dome radiance (sun disk evaluated separately or together for MIS).
 #[inline]
 fn sky_background_radiance(dir: Vec3, scene: &PathTracerSceneSettings) -> Vec3 {
+    if scene.environment == PathTracerEnvironment::Studio {
+        let mut radiance = Vec3::new(0.13, 0.15, 0.18) * (0.76 + 0.24 * dir.y);
+        for (axis, width, color) in [
+            (Vec3::new(-0.60, 0.78, 0.18), 0.075, Vec3::new(3.2, 2.9, 2.6)),
+            (Vec3::new(0.75, 0.48, 0.45), 0.055, Vec3::new(1.4, 1.6, 2.0)),
+            (Vec3::new(0.22, 0.35, -0.91), 0.030, Vec3::new(2.8, 3.1, 3.3)),
+        ] {
+            radiance += color * ((dir.dot(axis.normalize()) - 1.0) / width).exp();
+        }
+        return radiance * scene.sky_intensity;
+    }
     let horizon = Vec3::new(0.85, 0.88, 0.96);
     let zenith = Vec3::new(0.24, 0.45, 0.88);
     if dir.y >= 0.0 {
@@ -1296,11 +1366,13 @@ fn trace_path_reference(
     max_bounces: u32,
     hero_wavelength_nm: f32,
     rng: &mut DeterministicRng,
+    surface: Option<PathTracerSurfaceSampler<'_>>,
 ) -> (Vec3, Vec3, Vec3) {
     let mut throughput = Vec3::ONE;
     let mut radiance = Vec3::ZERO;
     let mut primary_normal = Vec3::ZERO;
     let mut primary_albedo = scene.fallback_material.base_color;
+    let mut interior: Option<PathTracerVolume> = None;
 
     let mut prev_was_delta = true;
     let mut prev_bsdf_pdf = 1.0f32;
@@ -1331,10 +1403,26 @@ fn trace_path_reference(
             break;
         };
 
+        if let Some(volume) = interior {
+            throughput *= volume.transmittance(hit.t);
+        }
         let hit_p = ray.origin + ray.dir * hit.t;
-        let mat = scene.material_for_slot(hit.material_slot);
-        let n = hit.shading_normal;
+        let mut material = *scene.material_for_slot(hit.material_slot);
+        let mut n = hit.shading_normal;
         let gn = hit.geom_normal;
+        if let Some(sample) = surface.and_then(|surface| surface(PathTracerSurfaceHit {
+            triangle: bvh.tris[hit.tri_idx].src_tri_idx as usize,
+            barycentric: hit.barycentric,
+            position: hit_p,
+            normal: n,
+        })) {
+            material.base_color = sample.base_color;
+            material.roughness = sample.roughness;
+            if sample.normal.dot(gn) > 0.02 && sample.normal.dot(-ray.dir) > 0.001 {
+                n = sample.normal.normalize_or(n);
+            }
+        }
+        let mat = &material;
 
         if bounce == 0 {
             primary_normal = n;
@@ -1493,7 +1581,11 @@ fn trace_path_reference(
                     let cos_t = (1.0 - sin2_t).max(0.0).sqrt();
                     next_dir = (-eta * v + (eta * v_dot_h - cos_t) * h).normalize();
                     next_origin = hit_p - gn * 0.001;
-                    throughput *= mat.base_color;
+                    let volume = scene.volumes.get(hit.material_slot as usize).copied().flatten();
+                    interior = if hit.front_face { volume } else { None };
+                    if volume.is_none() {
+                        throughput *= mat.base_color;
+                    }
                 }
                 prev_was_delta = true;
                 prev_bsdf_pdf = 1.0;
@@ -1698,6 +1790,17 @@ pub fn bake_pathtraced_scene_hdr_f32(
     scene: &PathTracerSceneSettings,
     config: &PathTracerConfig,
 ) -> Vec<[f32; 4]> {
+    bake_pathtraced_scene_hdr_with_surface(bvh, scene, config, None)
+}
+
+/// Evaluate spatial material properties at the true source-triangle hit.
+#[must_use]
+pub fn bake_pathtraced_scene_hdr_with_surface(
+    bvh: &SahBvh,
+    scene: &PathTracerSceneSettings,
+    config: &PathTracerConfig,
+    surface: Option<PathTracerSurfaceSampler<'_>>,
+) -> Vec<[f32; 4]> {
     let w = config.width.max(1) as usize;
     let h = config.height.max(1) as usize;
     let spp = config.samples_per_pixel.max(1);
@@ -1718,9 +1821,13 @@ pub fn bake_pathtraced_scene_hdr_f32(
     let mut normal_buffer = vec![Vec3::ZERO; w * h];
     let mut albedo_buffer = vec![Vec3::ZERO; w * h];
 
-    for y in 0..h {
-        for x in 0..w {
-            let pixel_idx = y * w + x;
+    let shade_rows = |first_y: usize,
+                      radiance: &mut [Vec3],
+                      normals: &mut [Vec3],
+                      albedos: &mut [Vec3]| {
+        for pixel_idx in 0..radiance.len() {
+            let x = pixel_idx % w;
+            let y = first_y + pixel_idx / w;
             let pixel_seed = config
                 .seed
                 .wrapping_add((x as u64) << 32)
@@ -1763,6 +1870,7 @@ pub fn bake_pathtraced_scene_hdr_f32(
                     config.max_bounces,
                     hero_lambda,
                     &mut rng,
+                    surface,
                 );
 
                 if any_dispersive {
@@ -1783,10 +1891,30 @@ pub fn bake_pathtraced_scene_hdr_f32(
             }
 
             let inv_spp = 1.0 / (spp as f32);
-            linear_radiance[pixel_idx] = accum_color * inv_spp;
-            normal_buffer[pixel_idx] = (accum_normal * inv_spp).normalize_or_zero();
-            albedo_buffer[pixel_idx] = accum_albedo * inv_spp;
+            radiance[pixel_idx] = accum_color * inv_spp;
+            normals[pixel_idx] = (accum_normal * inv_spp).normalize_or_zero();
+            albedos[pixel_idx] = accum_albedo * inv_spp;
         }
+    };
+    let workers = if cfg!(target_family = "wasm") || surface.is_none() || w * h < 16_384 {
+        1
+    } else {
+        std::thread::available_parallelism().map_or(1, |n| n.get().min(h).min(6))
+    };
+    if workers == 1 {
+        shade_rows(0, &mut linear_radiance, &mut normal_buffer, &mut albedo_buffer);
+    } else {
+        let rows_per_worker = h.div_ceil(workers);
+        let batch = rows_per_worker * w;
+        std::thread::scope(|scope| {
+            for (worker, ((radiance, normals), albedos)) in linear_radiance.chunks_mut(batch)
+                .zip(normal_buffer.chunks_mut(batch))
+                .zip(albedo_buffer.chunks_mut(batch))
+                .enumerate()
+            {
+                scope.spawn(move || shade_rows(worker * rows_per_worker, radiance, normals, albedos));
+            }
+        });
     }
 
     let processed = if config.enable_denoiser {

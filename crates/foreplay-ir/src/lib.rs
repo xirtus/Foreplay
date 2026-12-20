@@ -8,6 +8,10 @@ pub mod catalog;
 pub mod curves_noise;
 pub mod fscn;
 pub mod project;
+pub mod road;
+pub mod rock_recipe;
+pub mod rock_finish;
+pub mod terrain_recipe;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -259,6 +263,9 @@ pub enum IrError {
     InvalidHierarchyCycle(NodeId),
     ConnectionAlreadyExists(SignalConnection),
     ConnectionNotFound(SignalConnection),
+    InvalidRoad(String),
+    InvalidTerrainRecipe(String),
+    InvalidRockRecipe(String),
 }
 
 impl fmt::Display for IrError {
@@ -270,6 +277,9 @@ impl fmt::Display for IrError {
             Self::InvalidHierarchyCycle(id) => write!(f, "cycle detected reparenting {id:?}"),
             Self::ConnectionAlreadyExists(c) => write!(f, "signal connection already exists: {c:?}"),
             Self::ConnectionNotFound(c) => write!(f, "signal connection not found: {c:?}"),
+            Self::InvalidRoad(reason) => write!(f, "invalid road: {reason}"),
+            Self::InvalidTerrainRecipe(reason) => write!(f, "invalid terrain recipe: {reason}"),
+            Self::InvalidRockRecipe(reason) => write!(f, "invalid RockForge recipe: {reason}"),
         }
     }
 }
@@ -396,10 +406,51 @@ impl EditorCommand {
                 if scene.nodes.contains_key(&node.id) {
                     return Err(IrError::NodeAlreadyExists(node.id));
                 }
+                if node.class_name == road::ROAD_CLASS {
+                    road::RoadSpec::from_node(node).map_err(IrError::InvalidRoad)?;
+                    let terrain = road::RoadTerrain::from_node(node).map_err(IrError::InvalidRoad)?;
+                    if let Some(value) = node.properties.get(road::ROAD_SURFACE_STATE_PROPERTY) {
+                        if terrain.is_none() {
+                            return Err(IrError::InvalidRoad("road surface checkpoints require bound terrain".into()));
+                        }
+                        road::validate_surface_checkpoint(value).map_err(IrError::InvalidRoad)?;
+                    }
+                    if let Some(value) = node.properties.get(road::ROAD_NEPTUNE_STATE_PROPERTY) {
+                        if !node.properties.contains_key(road::ROAD_SURFACE_STATE_PROPERTY) {
+                            return Err(IrError::InvalidRoad("Neptune receiver checkpoint requires road surface state".into()));
+                        }
+                        road::validate_surface_checkpoint(value).map_err(IrError::InvalidRoad)?;
+                    }
+                    if let Some(junction) = road::RoadTJunction::from_node(node).map_err(IrError::InvalidRoad)? {
+                        junction.validate_attachment(scene, node.id).map_err(IrError::InvalidRoad)?;
+                    }
+                }
+                if node.class_name == road::ROAD_CROSSING_CLASS {
+                    road::RoadCrossingSpec::from_node(node).map_err(IrError::InvalidRoad)?;
+                    road::RoadTerrain::from_node(node).map_err(IrError::InvalidRoad)?
+                        .ok_or_else(|| IrError::InvalidRoad("road crossing requires bound terrain".into()))?;
+                }
+                if node.class_name == terrain_recipe::TERRAIN_RECIPE_CLASS {
+                    terrain_recipe::TerrainRecipeBinding::from_node(node)
+                        .map_err(IrError::InvalidTerrainRecipe)?;
+                }
+                if node.properties.contains_key(terrain_recipe::ROCK_TERRAIN_CAVES_PROPERTY) {
+                    terrain_recipe::TerrainRockCaveBindings::from_node(node)
+                        .map_err(IrError::InvalidTerrainRecipe)?;
+                }
+                if node.properties.contains_key(rock_recipe::ROCK_RECIPE_PROPERTY) {
+                    rock_recipe::RockRecipeBinding::from_node(node)
+                        .map_err(IrError::InvalidRockRecipe)?;
+                }
                 scene.nodes.insert(node.id, node.clone());
                 Ok(())
             }
             Self::RemoveNode { node } => {
+                if node.class_name == road::ROAD_CLASS && scene.nodes.values().any(|candidate| {
+                    road::RoadTJunction::from_node(candidate).is_ok_and(|junction| junction.is_some_and(|j| j.through == node.id))
+                }) {
+                    return Err(IrError::InvalidRoad("detach the branch before removing its through road".into()));
+                }
                 scene
                     .nodes
                     .remove(&node.id)
@@ -409,13 +460,119 @@ impl EditorCommand {
             Self::SetProperty {
                 node_id,
                 key,
+                old_value,
                 new_value,
-                ..
             } => {
+                if key == road::ROAD_JUNCTION_PROPERTY
+                    && scene.nodes.get(node_id).is_some_and(|node| node.class_name == road::ROAD_CLASS)
+                    && let Some(value) = new_value
+                {
+                    road::RoadTJunction::from_value(value).and_then(|junction| junction.validate_attachment(scene, *node_id))
+                        .map_err(IrError::InvalidRoad)?;
+                }
                 let target = scene
                     .nodes
                     .get_mut(node_id)
                     .ok_or(IrError::NodeNotFound(*node_id))?;
+                if target.class_name == terrain_recipe::TERRAIN_RECIPE_CLASS
+                    && key == terrain_recipe::TERRAIN_RECIPE_PROPERTY
+                {
+                    if target.properties.get(key) != old_value.as_ref() {
+                        return Err(IrError::InvalidTerrainRecipe("stale terrain recipe edit".into()));
+                    }
+                    let value = new_value.as_ref().ok_or_else(|| {
+                        IrError::InvalidTerrainRecipe("terrain recipe requires an accepted binding".into())
+                    })?;
+                    terrain_recipe::TerrainRecipeBinding::from_value(value)
+                        .map_err(IrError::InvalidTerrainRecipe)?;
+                }
+                if key == terrain_recipe::ROCK_TERRAIN_CAVES_PROPERTY {
+                    if target.class_name != terrain_recipe::TERRAIN_RECIPE_CLASS
+                        || target.properties.get(key) != old_value.as_ref()
+                    {
+                        return Err(IrError::InvalidTerrainRecipe("stale or invalid terrain cave edit".into()));
+                    }
+                    if let Some(value) = new_value {
+                        terrain_recipe::TerrainRockCaveBindings::from_value(value)
+                            .map_err(IrError::InvalidTerrainRecipe)?;
+                    }
+                }
+                if key == rock_recipe::ROCK_RECIPE_PROPERTY {
+                    if target.properties.get(key) != old_value.as_ref() {
+                        return Err(IrError::InvalidRockRecipe("stale RockForge recipe edit".into()));
+                    }
+                    if let Some(value) = new_value {
+                        if target.class_name != rock_recipe::ROCK_RECIPE_CLASS
+                            && !target.properties.contains_key("rock_archetype")
+                        {
+                            return Err(IrError::InvalidRockRecipe("expected a RockForge node".into()));
+                        }
+                        rock_recipe::RockRecipeBinding::from_value(value)
+                            .map_err(IrError::InvalidRockRecipe)?;
+                    }
+                }
+                if target.class_name == road::ROAD_CLASS && key == road::ROAD_SPEC_PROPERTY {
+                    if target.properties.get(key) != old_value.as_ref() {
+                        return Err(IrError::InvalidRoad("stale road edit".into()));
+                    }
+                    road::RoadSpec::from_value(new_value.as_ref()).map_err(IrError::InvalidRoad)?;
+                }
+                if target.class_name == road::ROAD_CLASS
+                    && matches!(key.as_str(), road::ROAD_SPEC_PROPERTY | road::ROAD_TERRAIN_PROPERTY | road::ROAD_JUNCTION_PROPERTY)
+                    && new_value.as_ref() != old_value.as_ref()
+                    && target.properties.contains_key(road::ROAD_SURFACE_STATE_PROPERTY)
+                {
+                    return Err(IrError::InvalidRoad("clear the road surface checkpoint before changing its authored geometry".into()));
+                }
+                if matches!(target.class_name.as_str(), road::ROAD_CLASS | road::ROAD_CROSSING_CLASS)
+                    && key == road::ROAD_TERRAIN_PROPERTY
+                {
+                    if target.properties.get(key) != old_value.as_ref() {
+                        return Err(IrError::InvalidRoad("stale road terrain edit".into()));
+                    }
+                    if let Some(value) = new_value {
+                        if old_value.as_ref() != Some(value) {
+                            road::RoadTerrain::from_value(value).map_err(IrError::InvalidRoad)?;
+                        }
+                    } else if target.class_name == road::ROAD_CROSSING_CLASS {
+                        return Err(IrError::InvalidRoad("road crossing requires bound terrain".into()));
+                    }
+                }
+                if target.class_name == road::ROAD_CLASS && key == road::ROAD_JUNCTION_PROPERTY
+                    && target.properties.get(key) != old_value.as_ref()
+                {
+                    return Err(IrError::InvalidRoad("stale road junction edit".into()));
+                }
+                if target.class_name == road::ROAD_CROSSING_CLASS && key == road::ROAD_CROSSING_PROPERTY {
+                    if target.properties.get(key) != old_value.as_ref() {
+                        return Err(IrError::InvalidRoad("stale crossing edit".into()));
+                    }
+                    road::RoadCrossingSpec::from_value(new_value.as_ref()).map_err(IrError::InvalidRoad)?;
+                }
+                if target.class_name == road::ROAD_CLASS && key == road::ROAD_SURFACE_STATE_PROPERTY {
+                    if target.properties.get(key) != old_value.as_ref() {
+                        return Err(IrError::InvalidRoad("stale road surface edit".into()));
+                    }
+                    if let Some(value) = new_value {
+                        if !target.properties.contains_key(road::ROAD_TERRAIN_PROPERTY) {
+                            return Err(IrError::InvalidRoad("road surface checkpoints require bound terrain".into()));
+                        }
+                        road::validate_surface_checkpoint(value).map_err(IrError::InvalidRoad)?;
+                    } else if target.properties.contains_key(road::ROAD_NEPTUNE_STATE_PROPERTY) {
+                        return Err(IrError::InvalidRoad("clear the paired Neptune receiver before clearing road state".into()));
+                    }
+                }
+                if target.class_name == road::ROAD_CLASS && key == road::ROAD_NEPTUNE_STATE_PROPERTY {
+                    if target.properties.get(key) != old_value.as_ref() {
+                        return Err(IrError::InvalidRoad("stale Neptune receiver edit".into()));
+                    }
+                    if let Some(value) = new_value {
+                        if !target.properties.contains_key(road::ROAD_SURFACE_STATE_PROPERTY) {
+                            return Err(IrError::InvalidRoad("Neptune receiver checkpoint requires road surface state".into()));
+                        }
+                        road::validate_surface_checkpoint(value).map_err(IrError::InvalidRoad)?;
+                    }
+                }
                 match new_value {
                     Some(val) => {
                         target.properties.insert(key.clone(), val.clone());

@@ -11,10 +11,12 @@
 use bevy_math::{Vec2, Vec3};
 use foreplay_core::pcg_graph::PcgPoint;
 use foreplay_core::surface_water::WaterSample;
+use foreplay_ir::road::RoadMaterial;
 use serde::{Deserialize, Serialize};
 
 use crate::field::{HeightField, RoadsideCell, RoadsideField, ScatterPoint};
 use crate::noise::{fold_seed_u64, hash2_u32};
+use crate::roads::authored::AuthoredRoad;
 use crate::roads::{ClosestRoadSample, GradedRoadPolyline, RoadStructureTag, RoadWidthProfile};
 
 /// Scatter `kind_id` for Zone 1 pioneer crack weeds / dry verge grass tufts.
@@ -82,6 +84,19 @@ impl RoadsideScatterKind {
             Self::FillRiprapShrub => "roadside_fill_riprap",
             Self::EcotoneUnderstory => "roadside_ecotone_shrub",
             Self::WildernessTree => "wilderness_tree",
+        }
+    }
+
+    /// Horizontal footprint at unit scale, shared by placement and PCG bounds.
+    #[must_use]
+    pub const fn footprint_radius_m(self) -> f32 {
+        match self {
+            Self::CrackWeed => 0.25,
+            Self::DitchReedFern => 0.45,
+            Self::CutTalusBoulder => 0.85,
+            Self::FillRiprapShrub => 0.75,
+            Self::EcotoneUnderstory => 1.15,
+            Self::WildernessTree => 2.40,
         }
     }
 
@@ -198,6 +213,96 @@ pub fn generate_roadside_scatter(
     roads: &[GradedRoadPolyline],
     seed: u64,
 ) -> RoadsideEcologyOutput {
+    generate_ecology(height, roadside, roads, seed, true, None)
+}
+
+/// Generate only road-associated flora, rocks, furniture, and decals.
+///
+/// Use this for road authoring when the surrounding biome already owns its
+/// wilderness vegetation. Scatter is seeded in world-grid coordinates so
+/// aligned terrain windows at the same resolution can be cooked independently.
+#[must_use]
+pub fn generate_corridor_scatter(
+    height: &HeightField,
+    roadside: &RoadsideField,
+    roads: &[GradedRoadPolyline],
+    seed: u64,
+) -> RoadsideEcologyOutput {
+    generate_ecology(height, roadside, roads, seed, false, None)
+}
+
+/// Generate authored corridor candidates seated on the rendered support triangles.
+///
+/// Scatter kinds and PCG IDs use the same mapping as [to_pcg_points]. The
+/// returned furniture and decals are world-space placement candidates.
+#[must_use]
+pub fn generate_authored_roadside(road: &AuthoredRoad, seed: u64) -> RoadsideEcologyOutput {
+    let mut output = generate_ecology(
+        &road.surface,
+        &road.roadside,
+        std::slice::from_ref(&road.centerline),
+        seed,
+        false,
+        Some(road),
+    );
+    output.scatter_points.retain_mut(|point| {
+        let Some(normal) = seat_on_authored_road(road, &mut point.position) else {
+            return false;
+        };
+        point.normal = normal;
+        true
+    });
+    output.furniture.retain_mut(|prop| {
+        let original_height = prop.position.y;
+        let point = Vec2::new(prop.position.x, prop.position.z);
+        let Some(height) = road.sample_height(point) else {
+            return false;
+        };
+        prop.position.y = height;
+        if prop.kind == RoadsideFurnitureKind::CulvertPipe {
+            prop.position.y += original_height - road.surface.sample_bilinear(point);
+        }
+        true
+    });
+    output.decal_anchors.retain_mut(|decal| {
+        let Some(normal) = seat_on_authored_road(road, &mut decal.position) else {
+            return false;
+        };
+        decal.normal = normal;
+        decal.tangent =
+            (decal.tangent - normal * decal.tangent.dot(normal)).normalize_or(decal.tangent);
+        true
+    });
+    output
+}
+
+fn seat_on_authored_road(road: &AuthoredRoad, position: &mut Vec3) -> Option<Vec3> {
+    let point = Vec2::new(position.x, position.z);
+    let height = road.sample_height(point)?;
+    let step = road.surface.cell_size.min(0.05);
+    let gradient = |dir: Vec2| {
+        let lo = (point - dir * step).max(road.surface.bounds_min);
+        let hi = (point + dir * step).min(road.surface.bounds_max());
+        let run = (hi - lo).dot(dir);
+        if run <= 0.0 {
+            return 0.0;
+        }
+        let h_lo = road.sample_height(lo).unwrap_or(height);
+        let h_hi = road.sample_height(hi).unwrap_or(height);
+        (h_hi - h_lo) / run
+    };
+    position.y = height;
+    Some(Vec3::new(-gradient(Vec2::X), 1.0, -gradient(Vec2::Y)).normalize_or(Vec3::Y))
+}
+
+fn generate_ecology(
+    height: &HeightField,
+    roadside: &RoadsideField,
+    roads: &[GradedRoadPolyline],
+    seed: u64,
+    include_wilderness: bool,
+    authored_road: Option<&AuthoredRoad>,
+) -> RoadsideEcologyOutput {
     if roads.is_empty()
         || height.width != roadside.width
         || height.height != roadside.height
@@ -213,19 +318,48 @@ pub fn generate_roadside_scatter(
     let cell_area = (height.cell_size * height.cell_size).max(0.25);
 
     let mut scatter_points = Vec::new();
-    let wilderness_stride = ((8.0 / height.cell_size.max(0.25)).round() as u32).max(2);
+    let wilderness_stride = ((8.0 / height.cell_size.max(0.25)).round() as i32).max(2);
+    let world_grid = height.bounds_min / height.cell_size;
+    let grid_x = (world_grid.x + 1e-5).floor() as i32;
+    let grid_z = (world_grid.y + 1e-5).floor() as i32;
+    let extent = height.world_extent();
+    let uv_extent = extent.max(Vec2::splat(height.cell_size));
 
     for gz in 0..h {
         for gx in 0..w {
             let idx = gz as usize * w as usize + gx as usize;
-            let cell = roadside.cells[idx];
-            let cell_pos = height.cell_world_pos(gx, gz);
+            let anchor = roadside.cells[idx];
+            if !include_wilderness
+                && anchor.zone_blend >= 0.99
+                && anchor.cut_fill_delta.abs() <= 0.02
+            {
+                continue;
+            }
 
-            // Find closest road profile & distance at this cell.
-            let Some((road_idx, closest)) = closest_road_across(cell_pos, roads) else {
+            let wx = grid_x.wrapping_add(gx as i32);
+            let wz = grid_z.wrapping_add(gz as i32);
+            let cell_pos = height.cell_world_pos(gx, gz);
+            let h_jit = hash2_u32(wx, wz, seed32 ^ 0x9E37_79B9);
+            let jx = ((((h_jit & 0xFF) as f32) / 255.0) - 0.5) * height.cell_size * 0.75;
+            let jz = (((((h_jit >> 8) & 0xFF) as f32) / 255.0) - 0.5) * height.cell_size * 0.75;
+            let wp = cell_pos + Vec2::new(jx, jz);
+            let local = wp - height.bounds_min;
+            if local.cmplt(Vec2::ZERO).any() || local.cmpgt(extent).any() {
+                continue;
+            }
+
+            // Classify the actual placement, while keeping clearance from every
+            // overlapping lane, not only the corridor chosen for its ecology.
+            let Some((profile, signed_dist, travel_clearance, ditch_clearance)) =
+                scatter_road_context(wp, roads)
+            else {
                 continue;
             };
-            let profile = roads[road_idx].profile;
+            let uv = local / uv_extent;
+            let cell = RoadsideCell {
+                signed_dist,
+                ..roadside.sample_bilinear_uv(uv.x, uv.y)
+            };
             let zone = classify_roadside_zone(cell, &profile);
 
             // Strict Zone 0 exclusion: zero vegetation or boulders on TravelledWay.
@@ -234,12 +368,14 @@ pub fn generate_roadside_scatter(
             }
 
             if zone == RoadsideZone::Wilderness
-                && (!gx.is_multiple_of(wilderness_stride) || !gz.is_multiple_of(wilderness_stride))
+                && (!include_wilderness
+                    || wx.rem_euclid(wilderness_stride) != 0
+                    || wz.rem_euclid(wilderness_stride) != 0)
             {
                 continue;
             }
 
-            let h_val = hash2_u32(gx as i32, gz as i32, seed32);
+            let h_val = hash2_u32(wx, wz, seed32);
             let roll = ((h_val & 0xFFFF) as f32) / 65_536.0;
             let slope_deg = height.slope_degrees_at_cell(gx, gz);
 
@@ -292,12 +428,16 @@ pub fn generate_roadside_scatter(
                     }
                 }
                 RoadsideZone::Wilderness => {
-                    if slope_deg > 40.0 || closest.signed_dist.abs() <= profile.ditch_outer() + 2.0
-                    {
+                    if slope_deg > 40.0 || ditch_clearance <= 2.0 {
                         None
                     } else {
                         let prob = 0.55;
-                        (roll < prob).then_some((RoadsideScatterKind::WildernessTree, 0.90, 1.65, 1.0))
+                        (roll < prob).then_some((
+                            RoadsideScatterKind::WildernessTree,
+                            0.90,
+                            1.65,
+                            1.0,
+                        ))
                     }
                 }
             };
@@ -306,27 +446,17 @@ pub fn generate_roadside_scatter(
                 continue;
             };
 
-            let h_jit = hash2_u32(gx as i32, gz as i32, seed32 ^ 0x9E37_79B9);
-            let jx = ((((h_jit & 0xFF) as f32) / 255.0) - 0.5) * height.cell_size * 0.75;
-            let jz = (((((h_jit >> 8) & 0xFF) as f32) / 255.0) - 0.5) * height.cell_size * 0.75;
-            let wp = cell_pos + Vec2::new(jx, jz);
-
-            // Re-verify jittered position NEVER trespasses onto Zone 0 roadway!
-            if let Some((_, jitter_closest)) = closest_road_across(wp, roads) {
-                if jitter_closest.signed_dist.abs() <= profile.roadway_edge() + 0.05 {
-                    continue;
-                }
-                if kind == RoadsideScatterKind::WildernessTree
-                    && jitter_closest.signed_dist.abs() <= profile.ditch_outer() + 1.0
-                {
-                    continue;
-                }
+            let scale_t = (((h_jit >> 16) & 0xFF) as f32) / 255.0;
+            let scale = s_min + (s_max - s_min) * scale_t;
+            let radius = kind.footprint_radius_m() * scale;
+            if travel_clearance <= radius + 0.05
+                || (kind == RoadsideScatterKind::WildernessTree && ditch_clearance <= radius)
+            {
+                continue;
             }
 
             let y = height.sample_bilinear(wp);
             let normal = height.normal_at(wp);
-            let scale_t = (((h_jit >> 16) & 0xFF) as f32) / 255.0;
-            let scale = s_min + (s_max - s_min) * scale_t;
             let yaw_rad = ((((h_jit >> 24) & 0xFF) as f32) / 255.0) * std::f32::consts::TAU;
 
             scatter_points.push(ScatterPoint {
@@ -341,13 +471,38 @@ pub fn generate_roadside_scatter(
     }
 
     let furniture = generate_roadside_furniture(height, roadside, roads);
-    let decal_anchors = generate_roadside_decals(height, roads, seed32);
+    let decal_anchors = generate_roadside_decals(height, roads, seed32, authored_road);
 
     RoadsideEcologyOutput {
         scatter_points,
         furniture,
         decal_anchors,
     }
+}
+
+fn scatter_road_context(
+    point: Vec2,
+    roads: &[GradedRoadPolyline],
+) -> Option<(RoadWidthProfile, f32, f32, f32)> {
+    let mut owner = None;
+    let mut owner_distance = f32::INFINITY;
+    let mut travel_clearance = f32::INFINITY;
+    let mut ditch_clearance = f32::INFINITY;
+    for road in roads {
+        let Some(sample) = road.closest_sample(point) else {
+            continue;
+        };
+        let distance = sample.signed_dist.abs();
+        let profile = road.profile;
+        travel_clearance = travel_clearance.min(distance - profile.roadway_edge());
+        ditch_clearance = ditch_clearance.min(distance - profile.ditch_outer());
+        let normalized = distance / profile.ditch_outer().max(0.01);
+        if normalized < owner_distance {
+            owner = Some((profile, sample.signed_dist));
+            owner_distance = normalized;
+        }
+    }
+    owner.map(|(profile, distance)| (profile, distance, travel_clearance, ditch_clearance))
 }
 
 /// Convert `foreplay-terrain` [`ScatterPoint`]s into [`foreplay_core::pcg_graph::PcgPoint`]s
@@ -360,17 +515,7 @@ pub fn to_pcg_points(points: &[ScatterPoint]) -> Vec<PcgPoint> {
             let normal = pt.normal.normalize_or(Vec3::Y);
             let steepness = libm::acosf(normal.y.clamp(-1.0, 1.0));
             let (biome_tag, base_radius) = match RoadsideScatterKind::from_kind_id(pt.kind_id) {
-                Some(kind) => {
-                    let r = match kind {
-                        RoadsideScatterKind::CrackWeed => 0.25,
-                        RoadsideScatterKind::DitchReedFern => 0.45,
-                        RoadsideScatterKind::CutTalusBoulder => 0.85,
-                        RoadsideScatterKind::FillRiprapShrub => 0.75,
-                        RoadsideScatterKind::EcotoneUnderstory => 1.15,
-                        RoadsideScatterKind::WildernessTree => 2.40,
-                    };
-                    (kind.biome_tag().to_owned(), r)
-                }
+                Some(kind) => (kind.biome_tag().to_owned(), kind.footprint_radius_m()),
                 None => (format!("terrain_kind_{}", pt.kind_id), 0.75),
             };
             let qx = (pt.position.x * 100.0).round() as i32;
@@ -711,11 +856,19 @@ fn generate_roadside_decals(
     height: &HeightField,
     roads: &[GradedRoadPolyline],
     seed32: u32,
+    authored_road: Option<&AuthoredRoad>,
 ) -> Vec<RoadsideDecal> {
     let mut decals = Vec::new();
     for (r_idx, road) in roads.iter().enumerate() {
         let w_r = road.profile.roadway_edge();
         let w_s = road.profile.shoulder_outer();
+        let wheel_offset = authored_road.map_or(0.45 * w_r, |road| road.wheel_offset_m);
+        let paved_seams = authored_road.is_none_or(|road| {
+            matches!(
+                road.material,
+                RoadMaterial::Asphalt | RoadMaterial::CrackedConcrete
+            )
+        });
         let mut next_wear_s = 4.0_f32;
         let mut next_fray_s = 6.0_f32;
         let mut next_crack_s = 12.0_f32;
@@ -724,12 +877,12 @@ fn generate_roadside_decals(
             let n_side = Vec2::new(-st.tangent.y, st.tangent.x);
             let fwd3 = Vec3::new(st.tangent.x, st.grade, st.tangent.y).normalize_or(Vec3::X);
 
-            // Tire wear tracks along twin wheel paths (`±0.45 * w_r`) in Zone 0.
+            // Tire wear tracks along both cooked wheel paths in Zone 0.
             if st.arc_length >= next_wear_s {
                 let curve_boost = (st.curvature.abs() * 35.0).clamp(0.0, 0.45);
                 let intensity = (0.45 + curve_boost + st.grade.abs() * 1.2).clamp(0.25, 1.0);
                 for wheel_side in [-1.0_f32, 1.0_f32] {
-                    let wp = st.position + n_side * (wheel_side * 0.45 * w_r);
+                    let wp = st.position + n_side * (wheel_side * wheel_offset);
                     let y = height.sample_bilinear(wp);
                     let normal = height.normal_at(wp);
                     decals.push(RoadsideDecal {
@@ -769,7 +922,7 @@ fn generate_roadside_decals(
             }
 
             // Crack / tar seams across Zone 0 roadway.
-            if st.arc_length >= next_crack_s {
+            if paved_seams && st.arc_length >= next_crack_s {
                 let h = hash2_u32(
                     (st.arc_length * 7.0) as i32,
                     r_idx as i32,
@@ -1021,6 +1174,151 @@ mod tests {
         let pcg_pts = to_pcg_points(&out_a.scatter_points);
         assert_eq!(pcg_pts.len(), out_a.scatter_points.len());
         assert!(pcg_pts.iter().all(|p| !p.biome_tag.is_empty() && p.steepness.is_finite()));
+    }
+
+    #[test]
+    fn corridor_scatter_preserves_biome_and_matches_overlapping_terrain_windows() {
+        let broad = HeightField::new(96, 80, Vec2::new(-12.0, -8.0), 1.0).unwrap();
+        let cropped = HeightField::new(48, 32, Vec2::new(11.0, 4.0), 1.0).unwrap();
+        let spline = RoadSpline::new(
+            vec![Vec2::new(-4.0, 20.0), Vec2::new(76.0, 20.0)],
+            RoadWidthProfile::default(),
+        );
+        let road = refit_road_elevation(&spline, &broad, 0.12, 0.01);
+        let roads = std::slice::from_ref(&road);
+        let (broad_height, broad_zones) = grade_terrain_with_roads(&broad, roads, None);
+        let (cropped_height, cropped_zones) = grade_terrain_with_roads(&cropped, roads, None);
+        let seed = 14;
+        let broad_scatter = generate_corridor_scatter(&broad_height, &broad_zones, roads, seed);
+        let cropped_scatter =
+            generate_corridor_scatter(&cropped_height, &cropped_zones, roads, seed);
+
+        // Terrain normals and edge interpolation have full neighbor coverage inside this window.
+        let interior = |points: Vec<ScatterPoint>| {
+            points
+                .into_iter()
+                .filter(|point| {
+                    (13.0..56.0).contains(&point.position.x)
+                        && (6.0..33.0).contains(&point.position.z)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(
+            broad_scatter
+                .scatter_points
+                .iter()
+                .all(|point| point.kind_id != KIND_WILDERNESS_TREE)
+        );
+        assert!(
+            generate_roadside_scatter(&broad_height, &broad_zones, roads, seed)
+                .scatter_points
+                .iter()
+                .any(|point| point.kind_id == KIND_WILDERNESS_TREE)
+        );
+        let broad_interior = interior(broad_scatter.scatter_points);
+        let cropped_interior = interior(cropped_scatter.scatter_points);
+        assert!(!broad_interior.is_empty());
+        assert_eq!(broad_interior.len(), cropped_interior.len());
+        for (a, b) in broad_interior.iter().zip(cropped_interior) {
+            assert_eq!(a.position.x, b.position.x);
+            assert_eq!(a.position.z, b.position.z);
+            assert!((a.position.y - b.position.y).abs() < 1e-5);
+            assert_eq!(a.kind_id, b.kind_id);
+            assert_eq!(a.yaw_rad, b.yaw_rad);
+            assert_eq!(a.scale, b.scale);
+            assert!((a.density_weight - b.density_weight).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn junction_scatter_keeps_instance_footprints_clear_of_both_lanes() {
+        let height = HeightField::new(64, 64, Vec2::ZERO, 1.0).unwrap();
+        let wide_corridor = RoadWidthProfile {
+            roadway_half_width: 1.2,
+            shoulder_width: 2.8,
+            ditch_width: 8.0,
+            ..RoadWidthProfile::default()
+        };
+        let narrow_corridor = RoadWidthProfile {
+            roadway_half_width: 1.5,
+            shoulder_width: 1.0,
+            ditch_width: 0.7,
+            ..RoadWidthProfile::default()
+        };
+        let east = RoadSpline::new(
+            vec![Vec2::new(5.0, 30.0), Vec2::new(58.0, 30.0)],
+            wide_corridor,
+        );
+        let north = RoadSpline::new(
+            vec![Vec2::new(30.0, 5.0), Vec2::new(30.0, 58.0)],
+            narrow_corridor,
+        );
+        let roads = [
+            refit_road_elevation(&east, &height, 0.12, 0.01),
+            refit_road_elevation(&north, &height, 0.12, 0.01),
+        ];
+        let (owner, _, clearance, _) = scatter_road_context(Vec2::new(31.2, 32.0), &roads).unwrap();
+        assert_eq!(owner, wide_corridor);
+        assert!(
+            clearance < 0.0,
+            "the narrower road still owns its drive lane"
+        );
+
+        let (height, roadside) = grade_terrain_with_roads(&height, &roads, None);
+        let output = generate_corridor_scatter(&height, &roadside, &roads, 93);
+        let pcg = to_pcg_points(&output.scatter_points);
+        assert!(!pcg.is_empty());
+        for point in pcg {
+            let position = Vec2::new(point.position.x, point.position.z);
+            for road in &roads {
+                let sample = road.closest_sample(position).unwrap();
+                assert!(
+                    sample.signed_dist.abs() > road.profile.roadway_edge() + point.bounds_radius
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn authored_gravel_anchors_follow_wheel_paths_and_refined_support() {
+        use crate::roads::authored::cook_authored_road;
+        use foreplay_ir::road::RoadSpec;
+
+        let height = HeightField::new(64, 48, Vec2::ZERO, 1.0).unwrap();
+        let spec = RoadSpec {
+            points_m: vec![[10.0, 0.0, 24.0], [53.0, 0.0, 24.0]],
+            seed: 73,
+            ..RoadSpec::default()
+        };
+        let road = cook_authored_road(&height, &spec).unwrap();
+        let output = generate_authored_roadside(&road, spec.seed);
+        assert!(!output.scatter_points.is_empty());
+        assert!(!output.furniture.is_empty());
+        for point in &output.scatter_points {
+            let xz = Vec2::new(point.position.x, point.position.z);
+            assert_eq!(Some(point.position.y), road.sample_height(xz));
+        }
+        assert!(
+            output
+                .decal_anchors
+                .iter()
+                .all(|decal| decal.kind != RoadsideDecalKind::CrackTarSeam)
+        );
+        let mut wheel_anchor_with_refined_height = false;
+        for decal in output
+            .decal_anchors
+            .iter()
+            .filter(|decal| decal.kind == RoadsideDecalKind::TireWear)
+        {
+            let xz = Vec2::new(decal.position.x, decal.position.z);
+            assert_eq!(Some(decal.position.y), road.sample_height(xz));
+            assert!(decal.normal.dot(decal.tangent).abs() < 1e-5);
+            let sample = road.centerline.closest_sample(xz).unwrap();
+            assert!((sample.signed_dist.abs() - road.wheel_offset_m).abs() < 1e-5);
+            let coarse_height = road.surface.sample_bilinear(xz);
+            wheel_anchor_with_refined_height |= (coarse_height - decal.position.y).abs() > 0.001;
+        }
+        assert!(wheel_anchor_with_refined_height);
     }
 
     #[test]

@@ -64,6 +64,10 @@ pub fn show_inspector(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             });
         }
 
+        if crate::tabs::rock_forge::is_rock(&node) {
+            crate::tabs::rock_forge::show_inspector(app, ui, &node);
+        }
+
         ui.separator();
         ui.label(RichText::new("Exported Properties").strong());
 
@@ -73,6 +77,9 @@ pub fn show_inspector(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 
         // Render each property drawer
         for (key, val) in &node.properties {
+            if key == foreplay_ir::rock_recipe::ROCK_RECIPE_PROPERTY {
+                continue;
+            }
             ui.horizontal(|ui| {
                 ui.label(RichText::new(key).color(COLOR_TEXT_NORMAL));
 

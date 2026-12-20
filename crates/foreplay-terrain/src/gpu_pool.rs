@@ -1648,6 +1648,20 @@ impl TerrainComputeBackend for CpuParallelBackend {
                 let mut out = require_primary_input(node, inputs)?.resample_to(resolution)?;
                 let profile = crate::roads::RoadWidthProfile::from(cfg);
                 let spline = crate::roads::RoadSpline::new(cfg.waypoints.clone(), profile);
+                if let Some(style) = cfg.corridor_style {
+                    let (road, height, roadside) = crate::roads::cook_road_corridor(
+                        &out.heightfield,
+                        &spline,
+                        style,
+                        crate::roads::RoadRouteConfig::default(),
+                    );
+                    let ecology =
+                        crate::roadside::generate_roadside_scatter(&height, &roadside, &[road], cfg.seed);
+                    out.heightfield = height;
+                    out.roadside = roadside;
+                    out.scatter_points = ecology.scatter_points;
+                    return Ok(out);
+                }
                 let graded =
                     crate::roads::refit_road_elevation(&spline, &out.heightfield, 0.12, 0.01);
                 if graded.stations.len() >= 2 {
@@ -4343,6 +4357,16 @@ impl TerrainComputeBackend for WgpuComputeBackend {
         bounds_min: Vec2,
         world_size_m: f32,
     ) -> Result<TerrainChunkOutput> {
+        if matches!(&node.kind, TerrainNodeKind::RoadNetwork(cfg) if cfg.corridor_style.is_some()) {
+            if self.mode == GpuExecutionMode::StrictGpuOnly {
+                return Err(TerrainError::BackendExecution(
+                    "Styled road corridors require the CPU or hybrid terrain backend".into(),
+                ));
+            }
+            return self
+                .cpu_fallback
+                .eval_node(node, inputs, resolution, bounds_min, world_size_m);
+        }
         if self.live.is_some() {
             return self.eval_node_gpu(node, inputs, resolution, bounds_min, world_size_m);
         }

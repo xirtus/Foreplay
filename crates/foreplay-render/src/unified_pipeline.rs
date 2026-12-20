@@ -29,6 +29,7 @@
 //! - [`TemporalAA`] (5-tap Catmull-Rom + YCoCg variance clipping + reactive mask + RCAS)
 //!   (`subsurface_taa.rs`) followed by GPU HDR Exposure + AgX/ACES/Neutral Tonemap Resolve.
 
+use crate::rays_house::causal_matsynth::rock_material::LiveRockMaterial;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -593,6 +594,10 @@ pub struct UnifiedDrawExtras {
     pub instance_flags: u32,
     /// Optional stable instance identity key across frames.
     pub stable_instance_id: Option<u64>,
+    /// Optional texture-free MatSynth surface for static RockForge draws.
+    pub live_rock: Option<LiveRockMaterial>,
+    /// Footprint-filtered ground grain on native terrain and road support draws.
+    pub terrain_detail: bool,
 }
 
 impl Default for UnifiedDrawExtras {
@@ -605,6 +610,8 @@ impl Default for UnifiedDrawExtras {
             prev_model_matrix: None,
             instance_flags: 0,
             stable_instance_id: None,
+            live_rock: None,
+            terrain_detail: false,
         }
     }
 }
@@ -886,8 +893,9 @@ struct UnifiedModelUniforms {
     emission: [f32; 4],
     /// `[roughness, metallic, use_skinning, palette_offset]`
     params: [f32; 4],
-    /// `[sss_strength, sss_profile_f32, reactive_mask, 0.0]`
+    /// `[sss_strength, sss_profile_f32, reactive_mask, terrain_detail]`
     extras: [f32; 4],
+    rock: LiveRockMaterial,
 }
 
 #[repr(C)]
@@ -955,7 +963,7 @@ struct UnifiedParticleCamUniform {
 
 /// 4-Target `Rgba16Float` G-Buffer MRT geometry shader (32 bytes/sample) with skeletal skinning
 /// and exact per-pixel screen-space motion vectors.
-const UNIFIED_GBUFFER_WGSL: &str = r#"
+const UNIFIED_GBUFFER_WGSL: &str = concat!(include_str!("rays_house/causal_matsynth/rock_live.wgsl"), r#"
 struct CameraUniforms {
     view_proj: mat4x4<f32>,
     un_jittered_view_proj: mat4x4<f32>,
@@ -973,6 +981,7 @@ struct ModelUniforms {
     emission: vec4<f32>,
     params: vec4<f32>, // x: roughness, y: metallic, z: use_skinning, w: palette_offset
     extras: vec4<f32>, // x: sss_strength, y: sss_profile, z: reactive_mask, w: pad
+    rock: LiveRock,
 };
 
 @group(0) @binding(0) var<uniform> u_cam: CameraUniforms;
@@ -995,6 +1004,12 @@ struct VertexOut {
     @location(2) color: vec4<f32>,
     @location(3) cur_unjit_clip: vec4<f32>,
     @location(4) prev_clip: vec4<f32>,
+    @location(5) world_pos: vec3<f32>,
+    @location(6) rock_pos: vec3<f32>,
+    @location(7) rock_mask_a: vec4<f32>,
+    @location(8) rock_mask_b: vec4<f32>,
+    @location(9) rock_coating: vec3<f32>,
+    @location(10) rock_coverage: f32,
 };
 
 struct GBufferOut {
@@ -1029,12 +1044,48 @@ fn vs_gbuffer(in: VertexIn) -> VertexOut {
     out.color = in.color * u_model.albedo;
     out.cur_unjit_clip = u_cam.un_jittered_view_proj * world_p;
     out.prev_clip = u_cam.prev_view_proj * prev_world_p;
+    out.world_pos = world_p.xyz;
+    out.rock_pos = in.weights.xyz;
+    out.rock_mask_a = rock_unpack(in.joints.x);
+    out.rock_mask_b = rock_unpack(in.joints.y);
+    out.rock_coating = rock_unpack(in.joints.z).xyz;
+    out.rock_coverage = in.weights.w;
     return out;
 }
 
 @fragment
 fn fs_gbuffer(in: VertexOut) -> GBufferOut {
-    let n = normalize(in.world_normal);
+    var n = normalize(in.world_normal);
+    var albedo = in.color.rgb;
+    var roughness = clamp(u_model.params.x, 0.04, 1.0);
+    var ao = 1.0;
+    // The uniform selector is dynamic. Explicit gradients before this branch keep
+    // implicit screen-space derivatives valid on WebGPU and Metal.
+    let dx = dpdx(in.world_pos);
+    let dy = dpdy(in.world_pos);
+    let px = dpdx(in.rock_pos);
+    let py = dpdy(in.rock_pos);
+    if u_model.extras.w > 0.0 && in.rock_coverage < 0.99 {
+        let footprint = max(length(dx), length(dy));
+        let coarse = rock_band(in.world_pos, 0.48, footprint, 0x4e3u);
+        let grit = rock_band(in.world_pos, 0.083, footprint, 0x7a1u);
+        let strength = 1.0 - clamp(in.rock_coverage, 0.0, 1.0);
+        let gradient = (coarse.yzw * 0.024 + grit.yzw * 0.013) * strength;
+        n = rock_bump(n, dx, dy, dot(gradient, dx), dot(gradient, dy));
+        albedo *= 1.0 + strength * ((coarse.x - 0.5) * 0.3 + (grit.x - 0.5) * 0.57);
+    }
+    if u_model.rock.base_grain.w > 0.0 && in.rock_coverage > 0.0 {
+        let mat = u_model.rock;
+        let footprint = max(length(rock_warp(px, mat.bedding)), length(rock_warp(py, mat.bedding)));
+        let attributes = rock_splat_attributes(mat, in.rock_pos, vec4<f32>(in.rock_mask_b.y, in.rock_coating));
+        let mask_b = vec4<f32>(in.rock_mask_b.x, attributes.x, in.rock_mask_b.zw);
+        let sample = rock_surface(mat, in.rock_pos + mat.field.xyz, footprint, in.rock_mask_a, mask_b, attributes.yzw, roughness);
+        let coat = clamp(in.rock_coverage, 0.0, 1.0);
+        n = rock_bump(n, dx, dy, dot(sample.gradient, px) * coat, dot(sample.gradient, py) * coat);
+        albedo = mix(albedo, sample.albedo, coat);
+        roughness = mix(roughness, sample.roughness, coat);
+        ao = mix(ao, sample.ao, coat);
+    }
     let cur_ndc = in.cur_unjit_clip.xy / max(in.cur_unjit_clip.w, 1e-5);
     let prev_ndc = in.prev_clip.xy / max(in.prev_clip.w, 1e-5);
     let cur_uv = vec2<f32>(cur_ndc.x * 0.5 + 0.5, 0.5 - cur_ndc.y * 0.5);
@@ -1043,12 +1094,12 @@ fn fs_gbuffer(in: VertexOut) -> GBufferOut {
 
     var out: GBufferOut;
     out.g0_normal_sss = vec4<f32>(n, clamp(u_model.extras.x, 0.0, 1.0));
-    out.g1_albedo_rough = vec4<f32>(in.color.rgb, clamp(u_model.params.x, 0.04, 1.0));
+    out.g1_albedo_rough = vec4<f32>(albedo * mix(1.0, ao, 0.38), roughness);
     out.g2_emission_metal = vec4<f32>(u_model.emission.rgb, clamp(u_model.params.y, 0.0, 1.0));
     out.g3_motion_uv = vec4<f32>(motion_uv.x, motion_uv.y, in.uv.x, in.uv.y);
     return out;
 }
-"#;
+"#);
 
 /// GPU-instanced MultiMesh G-Buffer & Shadow shader reading compacted `visible_remap` and `3x4`
 /// affine transforms from [`MultiMeshIndirectGpu`].
@@ -2576,6 +2627,11 @@ pub struct UnifiedGpuCache {
 }
 
 impl UnifiedGpuCache {
+    /// Tonemapped scene colour after a successful unified GPU frame.
+    pub fn display_view(&self) -> &wgpu::TextureView {
+        &self.pool.texture("u_ldr").view
+    }
+
     /// Dimensions `(width, height)` of the most recently populated GPU-resident frame targets.
     #[inline]
     #[must_use]
@@ -3236,6 +3292,7 @@ impl UnifiedSceneRenderer {
         let v_stride = std::mem::size_of::<HardwareVertex3D>() as u64;
         let i_stride = std::mem::size_of::<u32>() as u64;
         let model_u_sz = std::mem::size_of::<UnifiedModelUniforms>();
+        let model_stride = model_u_sz.div_ceil(ubo_align) * ubo_align;
 
         for (idx, item) in input.draw_items.iter().enumerate() {
             let vis = self.scratch.is_visible[idx];
@@ -3253,8 +3310,8 @@ impl UnifiedSceneRenderer {
             self.scratch.packed_indices.extend_from_slice(&item.indices);
             let i_end = (self.scratch.packed_indices.len() as u64) * i_stride;
 
-            let slot_off = packed_items.len() * ubo_align;
-            self.scratch.model_ubo_bytes.resize(slot_off + ubo_align, 0);
+            let slot_off = packed_items.len() * model_stride;
+            self.scratch.model_ubo_bytes.resize(slot_off + model_stride, 0);
             let model_u = UnifiedModelUniforms {
                 model: item.model_matrix.to_cols_array_2d(),
                 prev_model: extra.prev_model_matrix.unwrap_or(item.model_matrix).to_cols_array_2d(),
@@ -3266,7 +3323,8 @@ impl UnifiedSceneRenderer {
                     if item.skin_palette_index.is_some() { 1.0 } else { 0.0 },
                     item.skin_palette_index.unwrap_or(0) as f32,
                 ],
-                extras: [extra.sss_strength, extra.sss_profile_index as f32, extra.reactive_mask, 0.0],
+                extras: [extra.sss_strength, extra.sss_profile_index as f32, extra.reactive_mask, if extra.terrain_detail { 1.0 } else { 0.0 }],
+                rock: extra.live_rock.filter(|_| item.skin_palette_index.is_none()).unwrap_or_default(),
             };
             self.scratch.model_ubo_bytes[slot_off..slot_off + model_u_sz]
                 .copy_from_slice(bytemuck::bytes_of(&model_u));

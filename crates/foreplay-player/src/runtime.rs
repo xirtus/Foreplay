@@ -10,7 +10,13 @@
 //! - GDExtension host plugin lifecycle (`foreplay-gdext`)
 //! - Remote Play-In-Editor (PIE) TCP IPC debug server (`debug_ipc.rs`)
 
+mod cave_dressing;
 pub(crate) mod static_box;
+mod road_surface;
+mod road_visuals;
+mod rock_scene;
+pub use cave_dressing::CaveDressingStats;
+pub use rock_scene::cook_rock_preview_draw;
 use static_box::StaticBox;
 
 use crate::debug_ipc::{
@@ -41,8 +47,8 @@ use foreplay_render::unified_pipeline::{
 };
 use foreplay_render::{
     ClusteredLight3D, HardwareDrawItem3D, HardwareFrameOutput, HardwareLight3D,
-    HardwareLightType, HardwareVertex3D, PerspectiveCamera3D, RenderHardwareError,
-    WgpuRenderDevice,
+    HardwareLightType, HardwareSceneConfig, HardwareVertex3D, PerspectiveCamera3D,
+    RenderHardwareError, WgpuRenderDevice, ZeroCopyViewportBridge,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
@@ -97,6 +103,8 @@ pub struct PlayerRuntime {
     pub gdext_host: GdExtensionHost,
     pub live_polyamour_meshes: BTreeMap<NodeId, LivePolyamourNodeState>,
     pub ray_config: UnifiedRayConfig,
+    roads: road_surface::RoadScene,
+    rocks: rock_scene::RockScene,
 
     node_scripts: BTreeMap<u64, NodeScriptBinding>,
     feel_knobs: BTreeMap<String, f64>,
@@ -146,7 +154,11 @@ impl PlayerRuntime {
         let class_db = ClassDb::global_godot44().clone();
         let render_device = WgpuRenderDevice::new_or_fallback();
         let mut physics_space = RapierSpace3D::with_gravity(Vec3::new(0.0, -9.81, 0.0));
-        let default_char_id = scene.nodes.keys().next().copied().unwrap_or(NodeId {
+        let default_char_id = scene.nodes.values()
+            .find(|node| !rock_scene::is_rock(node) && !matches!(node.class_name.as_str(),
+                foreplay_ir::road::ROAD_CLASS | foreplay_ir::road::ROAD_CROSSING_CLASS
+                | foreplay_ir::terrain_recipe::TERRAIN_RECIPE_CLASS))
+            .map(|node| node.id).unwrap_or(NodeId {
             generation: NonZeroU32::new(1).unwrap(),
             index: 0,
         });
@@ -245,6 +257,15 @@ impl PlayerRuntime {
             }
         }
 
+        let roads = road_surface::RoadScene::load(&scene, &mut physics_space);
+        for diagnostic in &roads.diagnostics {
+            eprintln!("Foreplay road: {diagnostic}");
+        }
+        let rocks = rock_scene::RockScene::load(&scene, &mut physics_space, &roads.cave_sources);
+        for diagnostic in &rocks.diagnostics {
+            eprintln!("Foreplay RockForge: {diagnostic}");
+        }
+
         Self {
             scene_tree,
             class_db,
@@ -262,6 +283,8 @@ impl PlayerRuntime {
             debug_server: None,
             live_polyamour_meshes: BTreeMap::new(),
             ray_config: UnifiedRayConfig::default(),
+            roads,
+            rocks,
             polyamour_server: None,
             tick_count: 0,
             paused: false,
@@ -589,12 +612,71 @@ impl PlayerRuntime {
         last_summary
     }
 
+    /// Geometry contacts used by seeded visual cave breakdown.
+    pub fn cave_dressing_stats(&self) -> CaveDressingStats {
+        self.roads.cave_dressing_stats
+    }
+
+    /// Diagnostics from committed terrain, road, and cave support cooking at load.
+    pub fn authored_terrain_diagnostics(&self) -> &[String] {
+        &self.roads.diagnostics
+    }
+
+    /// Whether this scene submits RockForge draws through the unified hardware renderer.
+    pub fn has_rockforge_draws(&self) -> bool {
+        (!self.rocks.draws.is_empty() || !self.roads.rock_materials.is_empty())
+            && self.render_device.is_hardware_accelerated()
+    }
+
+    /// Render the window frame on the GPU and expose its resident display texture.
+    pub fn render_rockforge_window(
+        &mut self,
+        width: u32,
+        height: u32,
+        surface_is_srgb: bool,
+    ) -> Result<wgpu::TextureView, RenderHardwareError> {
+        use foreplay_render::unified_pipeline::UnifiedReadbackMode;
+        let mut input = self.rockforge_scene_input(width, height);
+        input.config.readback_mode = UnifiedReadbackMode::ZeroCopyGpuOnly;
+        // The swapchain performs the transfer when presented through an sRGB view.
+        input.config.scene.hdr.srgb_encode = !surface_is_srgb;
+        self.render_device.render_scene_unified_hdr(&input)?;
+        Ok(self.render_device.unified_renderer_mut().gpu_cache().display_view().clone())
+    }
+
+    /// Capture the same native RockForge raster path used for the live window.
+    pub fn render_offscreen_rockforge(
+        &mut self,
+        width: u32,
+        height: u32,
+    ) -> Result<UnifiedRenderFrameOutput, RenderHardwareError> {
+        let input = self.rockforge_scene_input(width, height);
+        self.render_device.render_scene_unified_hdr(&input)
+    }
+
+    fn rockforge_scene_input(&self, width: u32, height: u32) -> UnifiedRenderFrameInput {
+        let mut input = self.unified_scene_input(width, height);
+        input.config.enable_ssgi = false;
+        input.config.enable_ssr = false;
+        input.config.enable_volumetric_fog = false;
+        input
+    }
+
     /// Renders the current 3D/2D scene offscreen onto an RGBA8 buffer.
     pub fn render_rgba(
         &mut self,
         width: u32,
         height: u32,
     ) -> Result<HardwareFrameOutput, RenderHardwareError> {
+        if self.has_rockforge_draws() {
+            let frame = self.render_offscreen_rockforge(width, height)?;
+            return Ok(HardwareFrameOutput {
+                width: frame.width,
+                height: frame.height,
+                rgba8: frame.rgba8,
+                telemetry: frame.telemetry,
+            });
+        }
         let mut cam = PerspectiveCamera3D::new(
             Vec3::new(0.0, 5.0, 10.0),
             60.0,
@@ -602,10 +684,19 @@ impl PlayerRuntime {
         );
         cam.look_at(Vec3::new(0.0, 0.0, 0.0), Vec3::Y);
 
-        let mut draw_items = Vec::new();
+        let mut draw_items = self.roads.draws.clone();
+        draw_items.extend(self.rocks.draws_for_view(&cam, height).map(|(draw, _)| draw));
 
         // Build 3D mesh items from scene nodes
         for node in self.scene_tree.active_scene.nodes.values() {
+            if rock_scene::is_rock(node) {
+                continue;
+            }
+            if matches!(node.class_name.as_str(),
+                foreplay_ir::road::ROAD_CLASS | foreplay_ir::road::ROAD_CROSSING_CLASS
+                | foreplay_ir::terrain_recipe::TERRAIN_RECIPE_CLASS) {
+                continue;
+            }
             let pos = extract_vec3_prop(node, "position").unwrap_or(Vec3::ZERO);
             let color = extract_color_prop(node).unwrap_or([0.8, 0.2, 0.2, 1.0]);
 
@@ -667,6 +758,12 @@ impl PlayerRuntime {
         &self.ray_config
     }
 
+    /// Stored depth from an explicitly bound Neptune road receiver.
+    #[must_use]
+    pub fn road_receiver_depth_m(&self, position_xz_m: bevy_math::Vec2) -> Option<f32> {
+        self.roads.water_depth_at(position_xz_m)
+    }
+
     /// Renders the loaded scene offscreen through `WgpuRenderDevice::render_scene_unified_hdr`,
     /// returning pre-tonemap linear HDR (`hdr_rgba32f`), tonemapped `rgba8`, depth, and Rays House telemetry.
     pub fn render_offscreen_unified_hdr(
@@ -674,6 +771,35 @@ impl PlayerRuntime {
         width: u32,
         height: u32,
     ) -> Result<UnifiedRenderFrameOutput, RenderHardwareError> {
+        let input = self.unified_scene_input(width, height);
+        self.render_device.render_scene_unified_hdr(&input)
+    }
+
+    /// Present the current scene through the zero-readback raster pipeline.
+    /// A supplied SH9 volume owns the diffuse lighting, including the baked sky and emitters.
+    pub fn render_windowed_raster(
+        &mut self,
+        viewport: &mut ZeroCopyViewportBridge,
+        scene: &mut HardwareSceneConfig,
+    ) -> Result<UnifiedRenderFrameOutput, RenderHardwareError> {
+        let (width, height) = viewport.dimensions();
+        let mut input = self.unified_scene_input(width, height);
+        std::mem::swap(&mut input.config.scene, scene);
+        input.config.rays = UnifiedRayConfig::default();
+        input.config.enable_ssgi = false;
+        input.config.enable_ssr = false;
+        input.config.enable_volumetric_fog = false;
+        if input.config.scene.gi.lightmap_sh.is_some() {
+            input.lights.clear();
+        }
+        let result = self
+            .render_device
+            .render_scene_unified_zero_copy(&input, viewport);
+        std::mem::swap(&mut input.config.scene, scene);
+        result
+    }
+
+    fn unified_scene_input(&self, width: u32, height: u32) -> UnifiedRenderFrameInput {
         let w = width.max(1);
         let h = height.max(1);
         let aspect = (w as f32) / (h as f32);
@@ -692,20 +818,39 @@ impl PlayerRuntime {
             }
         }
 
-        let mut draw_items = Vec::new();
-        let mut draw_extras = Vec::new();
+        let mut draw_items = self.roads.draws.clone();
+        let mut draw_extras = vec![UnifiedDrawExtras::default(); draw_items.len()];
+        for &index in &self.roads.terrain_draws {
+            draw_extras[index].terrain_detail = true;
+        }
+        for (&index, &material) in &self.roads.rock_materials {
+            draw_extras[index].live_rock = Some(material);
+        }
+        for (draw, live_rock) in self.rocks.draws_for_view(&cam, height) {
+            draw_items.push(draw);
+            draw_extras.push(UnifiedDrawExtras { live_rock: Some(live_rock), ..Default::default() });
+        }
         let mut lights = Vec::new();
 
         for node in self.scene_tree.active_scene.nodes.values() {
+            if rock_scene::is_rock(node) {
+                continue;
+            }
             match node.class_name.as_str() {
-                "Camera3D" => continue,
+                foreplay_ir::road::ROAD_CLASS | foreplay_ir::road::ROAD_CROSSING_CLASS
+                | foreplay_ir::terrain_recipe::TERRAIN_RECIPE_CLASS => continue,
+                "Camera3D" | "WorldEnvironment" => continue,
                 "DirectionalLight3D" => {
                     let dir = extract_vec3_prop(node, "direction")
                         .unwrap_or_else(|| Vec3::new(-0.5, -1.0, -0.5));
                     let col = extract_rgb_prop(node, "light_color").unwrap_or([1.0, 0.95, 0.9]);
                     let energy = extract_f32_prop(node, "light_energy").unwrap_or(2.0);
                     let shadow = extract_bool_prop(node, "shadow_enabled").unwrap_or(true);
-                    lights.push(ClusteredLight3D::directional(dir.to_array(), col, energy, shadow));
+                    let mut light = ClusteredLight3D::directional(dir.to_array(), col, energy, shadow);
+                    if let Some(bias) = extract_f32_prop(node, "shadow_normal_bias_m").filter(|v| v.is_finite()) {
+                        light.shadow_normal_bias = bias.clamp(0.0, 0.20);
+                    }
+                    lights.push(light);
                     continue;
                 }
                 "OmniLight3D" => {
@@ -810,10 +955,29 @@ impl PlayerRuntime {
         input.lights = lights;
         input.config = UnifiedPipelineConfig::default();
         input.config.rays = self.ray_config.clone();
+        if let Some(environment) = self.scene_tree.active_scene.nodes.values()
+            .find(|node| node.class_name == "WorldEnvironment")
+        {
+            if let Some(exposure) = extract_f32_prop(environment, "exposure_ev")
+                .filter(|value| value.is_finite())
+            {
+                input.config.scene.hdr.exposure_ev = exposure.clamp(-12.0, 12.0);
+            }
+            if let Some(color) = extract_rgb_prop(environment, "background_color")
+                .filter(|color| color.iter().all(|value| value.is_finite()))
+            {
+                input.config.scene.clear_color = [color[0], color[1], color[2], 1.0];
+            }
+            if let Some(color) = extract_rgb_prop(environment, "ambient_color")
+                .filter(|color| color.iter().all(|value| value.is_finite()))
+            {
+                input.config.scene.gi.ambient_color = color;
+            }
+        }
         input.config.frame_index = self.tick_count as u32;
         input.config.time_seconds = (self.tick_count as f32) / 60.0;
 
-        self.render_device.render_scene_unified_hdr(&input)
+        input
     }
 
     /// Returns a structured snapshot of the scene tree for the PIE inspector.

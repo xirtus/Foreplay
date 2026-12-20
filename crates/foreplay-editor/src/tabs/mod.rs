@@ -26,6 +26,9 @@ pub mod world_forge_dock;
 pub mod mandala_graph;
 pub mod spreadsheet;
 pub mod causal_strip;
+pub(crate) mod rock_forge;
+pub(crate) mod rock_terrain;
+pub(crate) mod rock_cave;
 
 use egui::{Id, WidgetText};
 use egui_dock::{DockState, NodeIndex, TabViewer};

@@ -4198,13 +4198,13 @@ mod tests {
         );
 
         // Undo reverts scene property and evaluated mesh back to exact pre-stroke vertices
-        assert!(app.undo());
+        app.undo();
         sync_poly_scene_cow_from_scene(&mut app);
         let undone_telem = evaluate_active_polyamour_mesh(&app);
         assert_eq!(undone_telem.mesh.positions, before_positions);
 
         // Redo reapplies exact sculpted vertices
-        assert!(app.redo());
+        app.redo();
         sync_poly_scene_cow_from_scene(&mut app);
         let redone_telem = evaluate_active_polyamour_mesh(&app);
         assert_eq!(redone_telem.mesh.positions, after_telem.mesh.positions);

@@ -296,35 +296,7 @@ impl Default for MountainConfig {
     }
 }
 
-/// Non-destructive cut/fill road grading & Roadside Field node configuration.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct RoadNetworkConfig {
-    pub waypoints: Vec<Vec2>,
-    pub road_half_width_m: f32,
-    pub shoulder_width_m: f32,
-    pub ditch_width_m: f32,
-    pub ditch_depth_m: f32,
-    pub cut_angle_deg: f32,
-    pub fill_angle_deg: f32,
-    pub noise_fray: f32,
-    pub seed: u64,
-}
-
-impl Default for RoadNetworkConfig {
-    fn default() -> Self {
-        Self {
-            waypoints: vec![Vec2::new(64.0, 256.0), Vec2::new(448.0, 256.0)],
-            road_half_width_m: 4.5,
-            shoulder_width_m: 2.0,
-            ditch_width_m: 2.0,
-            ditch_depth_m: 0.4,
-            cut_angle_deg: 55.0,
-            fill_angle_deg: 32.0,
-            noise_fray: 1.25,
-            seed: 707,
-        }
-    }
-}
+pub use causeway::roads::RoadNetworkConfig;
 
 /// Meandering S-River with alluvial floodplain & flow velocity configuration.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -701,6 +673,15 @@ impl TerrainNodeKind {
                 h.write_f32(c.fill_angle_deg);
                 h.write_f32(c.noise_fray);
                 h.write_u64(c.seed);
+                if let Some(style) = c.corridor_style {
+                    h.write_u8(1);
+                    h.write_u8(style.material as u8);
+                    h.write_u8(style.edges[0] as u8);
+                    h.write_u8(style.edges[1] as u8);
+                    h.write_f32(style.shoulder_m);
+                    h.write_f32(style.transition_m);
+                    h.write_f32(style.wheel_offset_m);
+                }
             }
             Self::SRiver(c) => {
                 h.write_u64(c.waypoints.len() as u64);
@@ -1570,6 +1551,42 @@ mod tests {
         assert_eq!(r3.misses, 2);
         assert_eq!(r3.cached_nodes, vec![noise, erosion]);
         assert_eq!(r3.evaluated_nodes, vec![road, out]);
+    }
+
+    #[test]
+    fn road_corridor_edit_recooks_collision_height_and_ecology() {
+        use crate::roads::corridor::{RoadCorridorStyle, RoadEdge};
+
+        let mut graph = TerrainGraph::new(Vec2::ZERO, 64.0, ResolutionTier::Res256);
+        let mut flat = NoiseFbmConfig::default();
+        flat.noise.amplitude = 0.0;
+        let terrain = graph.add_node(TerrainNodeKind::NoiseFbm(flat));
+        let road = graph.add_node(TerrainNodeKind::RoadNetwork(RoadNetworkConfig {
+            waypoints: vec![Vec2::new(6.0, 32.0), Vec2::new(58.0, 32.0)],
+            road_half_width_m: 2.65,
+            corridor_style: Some(RoadCorridorStyle::LOGGING_ROAD),
+            ..Default::default()
+        }));
+        let output = graph.add_node(TerrainNodeKind::Output(OutputConfig::default()));
+        graph.connect(terrain, road, 0).unwrap();
+        graph.connect(road, output, 0).unwrap();
+        let mut cache = GraphCache::new();
+        let backend = CpuParallelBackend::new(2);
+        let before = graph.evaluate(&mut cache, &backend).unwrap();
+        let mut cfg = match &graph.get_node(road).unwrap().kind {
+            TerrainNodeKind::RoadNetwork(cfg) => cfg.clone(),
+            _ => unreachable!(),
+        };
+        cfg.corridor_style.as_mut().unwrap().edges[1] = RoadEdge::RaisedBank;
+        graph.set_node_kind(road, TerrainNodeKind::RoadNetwork(cfg)).unwrap();
+        let after = graph.evaluate(&mut cache, &backend).unwrap();
+        assert_eq!(after.cached_nodes, [terrain]);
+        assert_eq!(after.evaluated_nodes, [road, output]);
+        let pos = Vec2::new(18.0, 36.25);
+        assert!(before.output.heightfield.sample_bilinear(pos) < -0.3);
+        assert!(after.output.heightfield.sample_bilinear(pos) > 0.25);
+        assert_ne!(before.output.roadside.cells, after.output.roadside.cells);
+        assert_ne!(before.output.scatter_points, after.output.scatter_points);
     }
 
     #[test]

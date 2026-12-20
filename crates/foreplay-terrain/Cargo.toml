@@ -7,6 +7,7 @@ license = "MPL-2.0"
 description = "Procedural terrain DAG, content-addressed Merkle caching, road/river fields, and dual CPU/WGSL compute substrate for Foreplay"
 
 [dependencies]
+causeway = { git = "https://github.com/xirtus/causeway", rev = "023d4e5e561abe4f9d4dbe524662c9c972882005" }
 foreplay-ir = { path = "../foreplay-ir" }
 foreplay-core = { path = "../foreplay-core" }
 foreplay-render = { path = "../foreplay-render" }

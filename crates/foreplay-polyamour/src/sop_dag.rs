@@ -19,13 +19,15 @@ use crate::primitives::{
     primitive_plane, primitive_torus, primitive_uv_sphere,
 };
 use crate::qem_impostor_baker::QemQuadric;
+use crate::rock_authoring::{assemble_rock_geometry, cook_rock_geometry};
 use crate::semantic_tags::{TAG_FRACTURE_SEAM, TAG_SHARP_CREASE, TAG_UV_SEAM};
 use crate::sparse_sdf::{
     VdbCombineOp, convert_vdb, vdb_advect, vdb_combine, vdb_from_polygons,
 };
 use crate::wrangle_vm::{CompiledWrangle, WrangleEvalContext};
 use bevy_math::{EulerRot, Mat4, Quat, Vec2, Vec3};
-use foreplay_core::rock_forge::{RockArchetype, RockForgeConfig, RockForgeGenerator};
+use foreplay_core::rock_forge::{FracturedRockPiece, RockArchetype, RockForgeConfig, RockForgeGenerator};
+use foreplay_ir::rock_recipe::RockRecipe;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::num::NonZeroU32;
@@ -247,6 +249,10 @@ pub enum SopOp {
         subdivisions: u8,
         seed: u64,
         fractured: bool,
+    },
+    /// Cook a versioned RockForge recipe with authored formation, wear, and finish.
+    RockRecipeSop {
+        recipe: RockRecipe,
     },
     /// 13. Executes VEX-inspired `WrangleVM` expression on `domain`.
     AttrWrangle {
@@ -941,6 +947,8 @@ fn eval_sop_op(
             seed,
             fractured,
         } => eval_rock_forge_sop(*archetype, *radius_m, *height_m, *subdivisions, *seed, *fractured),
+        SopOp::RockRecipeSop { recipe } => cook_rock_geometry(recipe)
+            .map_err(|error| SopError::RockForge(error.to_string())),
         SopOp::AttrWrangle { domain, code } => {
             let mut geo = inputs
                 .first()
@@ -1665,63 +1673,18 @@ fn eval_rock_forge_sop(
 ) -> Result<GeoDetail, SopError> {
     let mut cfg = RockForgeConfig::preset(archetype, radius_m, height_m, seed);
     cfg.subdivisions = subdivisions.clamp(4, 32);
-    let mut geo = GeoDetail::new();
-    for attr in ["mineral", "deposition", "crevice_ao", "fracture_age", "moisture"] {
-        geo.ensure_attr(AttrDomain::Point, attr, AttrType::F32, AttrInterpRule::Lerp);
-    }
-
-    if fractured {
-        let pieces = RockForgeGenerator::fracture_voronoi_pieces(&cfg)
-            .map_err(|e| SopError::RockForge(format!("{e:?}")))?;
-        for piece in pieces {
-            append_rock_forge_mesh(&mut geo, &piece.mesh, piece.cell_index as i32);
-        }
+    let pieces = if fractured {
+        RockForgeGenerator::fracture_voronoi_pieces(&cfg)
+            .map_err(|error| SopError::RockForge(error.to_string()))?
     } else {
-        let mesh =
-            RockForgeGenerator::build(&cfg).map_err(|e| SopError::RockForge(format!("{e:?}")))?;
-        append_rock_forge_mesh(&mut geo, &mesh, 0);
-    }
-    geo.rebuild_edge_table();
-    Ok(geo)
-}
-
-fn append_rock_forge_mesh(
-    geo: &mut GeoDetail,
-    mesh: &foreplay_core::rock_forge::RockForgeMesh,
-    piece_id: i32,
-) {
-    let base_pt = geo.point_count as u32;
-    for v in &mesh.vertices {
-        let pt = geo.add_point(v.position) as usize;
-        if let Some(AttrColumn::F32(c)) = geo.point_attrs.get_mut("mineral") {
-            c.set(pt, v.mineral);
-        }
-        if let Some(AttrColumn::F32(c)) = geo.point_attrs.get_mut("deposition") {
-            c.set(pt, v.deposition);
-        }
-        if let Some(AttrColumn::F32(c)) = geo.point_attrs.get_mut("crevice_ao") {
-            c.set(pt, v.crevice_ao);
-        }
-        if let Some(AttrColumn::F32(c)) = geo.point_attrs.get_mut("fracture_age") {
-            c.set(pt, v.fracture_age);
-        }
-        if let Some(AttrColumn::F32(c)) = geo.point_attrs.get_mut("moisture") {
-            c.set(pt, v.moisture);
-        }
-    }
-    for tri in mesh.indices.chunks_exact(3) {
-        let pts = [base_pt + tri[0], base_pt + tri[1], base_pt + tri[2]];
-        let norms = [
-            mesh.vertices[tri[0] as usize].normal,
-            mesh.vertices[tri[1] as usize].normal,
-            mesh.vertices[tri[2] as usize].normal,
-        ];
-        let uvs = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
-        let p_idx = geo.add_polygon(&pts, &uvs, Some(&norms), mesh.response_card_id as u32, true);
-        if let Some(AttrColumn::I32(fc)) = geo.prim_attrs.get_mut("fracture_piece_id") {
-            fc.set(p_idx, piece_id);
-        }
-    }
+        vec![FracturedRockPiece {
+            cell_index: 0,
+            world_offset: Vec3::ZERO,
+            mesh: RockForgeGenerator::build(&cfg)
+                .map_err(|error| SopError::RockForge(error.to_string()))?,
+        }]
+    };
+    Ok(assemble_rock_geometry(&pieces))
 }
 
 fn eval_attr_transfer(
@@ -2286,6 +2249,21 @@ fn apply_param_to_sop_node(node: &mut SopNode, field: &str, val: FhdaParamValue)
         }
         (SopOp::RockForgeSop { height_m, .. }, "height_m", FhdaParamValue::Float(h)) => {
             *height_m = h;
+        }
+        (SopOp::RockRecipeSop { recipe }, "diameter_m", FhdaParamValue::Float(value)) => {
+            recipe.diameter_m = value;
+        }
+        (SopOp::RockRecipeSop { recipe }, "height_m", FhdaParamValue::Float(value)) => {
+            recipe.height_m = value;
+        }
+        (SopOp::RockRecipeSop { recipe }, "bedding_dip_deg", FhdaParamValue::Float(value)) => {
+            recipe.bedding_dip_deg = value;
+        }
+        (SopOp::RockRecipeSop { recipe }, "bedding_strike_deg", FhdaParamValue::Float(value)) => {
+            recipe.bedding_strike_deg = value;
+        }
+        (SopOp::RockRecipeSop { recipe }, "roundness", FhdaParamValue::Float(value)) => {
+            recipe.roundness = Some(value);
         }
         (SopOp::AttrWrangle { code, .. }, "code", FhdaParamValue::String(s)) => {
             *code = s;

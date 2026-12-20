@@ -15,6 +15,7 @@ pub mod pathtracer;
 pub mod polyops;
 pub mod primitives;
 pub mod qem_impostor_baker;
+pub mod rock_authoring;
 pub mod scene_cow;
 pub mod sculpt_rig;
 pub mod selection_raycast;
