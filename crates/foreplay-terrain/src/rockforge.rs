@@ -384,7 +384,9 @@ impl<F: SdfField> RockCaveField<F> {
                 .sin()
                 .max(0.0)
                 .powi(2);
-            self.weathering * self.weather_scale_m.min(4.0) * (1.0 - hardness) * exposure
+            let upper = ((self.weathering - 0.42) / 0.58).clamp(0.0, 1.0);
+            let gain = 1.0 + 0.65 * upper * upper * (3.0 - 2.0 * upper);
+            self.weathering * gain * self.weather_scale_m.min(4.0) * (1.0 - hardness) * exposure
         } else {
             0.0
         };

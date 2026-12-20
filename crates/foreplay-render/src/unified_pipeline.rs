@@ -1041,7 +1041,7 @@ fn vs_gbuffer(in: VertexIn) -> VertexOut {
     out.cur_unjit_clip = u_cam.un_jittered_view_proj * world_p;
     out.prev_clip = u_cam.prev_view_proj * prev_world_p;
     out.world_pos = world_p.xyz;
-    out.rock_pos = in.weights.xyz + u_model.rock.field.xyz;
+    out.rock_pos = in.weights.xyz;
     out.rock_mask_a = rock_unpack(in.joints.x);
     out.rock_mask_b = rock_unpack(in.joints.y);
     out.rock_coating = rock_unpack(in.joints.z).xyz;
@@ -1063,7 +1063,9 @@ fn fs_gbuffer(in: VertexOut) -> GBufferOut {
     if u_model.rock.base_grain.w > 0.0 {
         let mat = u_model.rock;
         let footprint = max(length(rock_warp(px, mat.bedding)), length(rock_warp(py, mat.bedding)));
-        let sample = rock_surface(mat, in.rock_pos, footprint, in.rock_mask_a, in.rock_mask_b, in.rock_coating, roughness);
+        let attributes = rock_splat_attributes(mat, in.rock_pos, vec4<f32>(in.rock_mask_b.y, in.rock_coating));
+        let mask_b = vec4<f32>(in.rock_mask_b.x, attributes.x, in.rock_mask_b.zw);
+        let sample = rock_surface(mat, in.rock_pos + mat.field.xyz, footprint, in.rock_mask_a, mask_b, attributes.yzw, roughness);
         n = rock_bump(n, dx, dy, dot(sample.gradient, px), dot(sample.gradient, py));
         albedo = sample.albedo;
         roughness = sample.roughness;
@@ -3275,6 +3277,7 @@ impl UnifiedSceneRenderer {
         let v_stride = std::mem::size_of::<HardwareVertex3D>() as u64;
         let i_stride = std::mem::size_of::<u32>() as u64;
         let model_u_sz = std::mem::size_of::<UnifiedModelUniforms>();
+        let model_stride = model_u_sz.div_ceil(ubo_align) * ubo_align;
 
         for (idx, item) in input.draw_items.iter().enumerate() {
             let vis = self.scratch.is_visible[idx];
@@ -3292,8 +3295,8 @@ impl UnifiedSceneRenderer {
             self.scratch.packed_indices.extend_from_slice(&item.indices);
             let i_end = (self.scratch.packed_indices.len() as u64) * i_stride;
 
-            let slot_off = packed_items.len() * ubo_align;
-            self.scratch.model_ubo_bytes.resize(slot_off + ubo_align, 0);
+            let slot_off = packed_items.len() * model_stride;
+            self.scratch.model_ubo_bytes.resize(slot_off + model_stride, 0);
             let model_u = UnifiedModelUniforms {
                 model: item.model_matrix.to_cols_array_2d(),
                 prev_model: extra.prev_model_matrix.unwrap_or(item.model_matrix).to_cols_array_2d(),

@@ -519,6 +519,7 @@ impl RecipeField {
         let radial = (p / radii).normalize_or_zero();
         let size = radii.min_element();
         let mut state = WeatherSample::default();
+        let mut peak_severity = 0.0_f32;
         for (index, layer) in self.layers.iter().enumerate() {
             if layer.intensity == 0.0 {
                 continue;
@@ -528,8 +529,18 @@ impl RecipeField {
                 ramp(lo - fade, lo, p.y) * (1.0 - ramp(hi, hi + fade, p.y))
             });
             let facing = radial.dot(layer.direction);
-            let windward = ramp(-0.1, 0.9, facing);
-            let wear_depth = layer.scale_m.min(size) * 0.28;
+            // Keep the lower range suitable for fine edits. At high intensity, coarse
+            // weathering also reaches the interior of thin slabs instead of stopping
+            // at a small fraction of their thickness.
+            let severe = ramp(0.42, 1.0, layer.intensity);
+            peak_severity = peak_severity.max(severe * region);
+            let windward = mix(ramp(-0.1, 0.9, facing), ramp(-0.26, 0.77, facing), severe);
+            let wear_scale = mix(
+                layer.scale_m.min(size),
+                layer.scale_m.clamp(size * 0.76, size * 2.1),
+                severe,
+            );
+            let wear_depth = wear_scale * 0.28 * (1.0 + 1.25 * severe);
             let patch = 0.5
                 + 0.5
                     * noise3(
@@ -542,35 +553,52 @@ impl RecipeField {
             let removal = match layer.kind {
                 WindAbrasion => amount * windward * (0.5 + 0.5 * ridge) * (0.25 + 0.75 * patch),
                 RiverAbrasion => {
-                    state.moisture += 0.50 * amount;
+                    state.moisture += (0.50 + 0.22 * severe) * amount;
                     amount * (0.3 + 0.7 * windward) * (0.36 + 0.64 * ridge)
                 }
                 Hydraulic => {
                     state.moisture += 0.65 * amount * patch;
                     state.deposition += 0.24 * amount * (1.0 - windward) * patch;
-                    amount * windward * (1.0 - hardness) * ramp(0.22, 0.9, patch)
+                    amount * windward * (1.0 - hardness) * ramp(0.22 - 0.15 * severe, 0.9, patch)
                 }
                 FreezeThaw => {
                     state.deposition += 0.25 * amount * crevice * (1.0 - radial.y.abs());
-                    amount * (0.2 + 0.8 * wet) * (0.20 + 0.80 * crevice) * patch
+                    // Fine feature sizes set the spacing of chips. Severe cycles
+                    // still open exposed fissures and wet the newly broken edges.
+                    let spall = ramp(0.32, 0.70, patch)
+                        * (0.45 + 0.55 * windward)
+                        * (0.38 + 0.40 * crevice + 0.22 * ridge);
+                    state.moisture += 0.64 * severe * amount * spall;
+                    let mild = (0.2 + 0.8 * wet) * (0.20 + 0.80 * crevice) * patch;
+                    amount * (mild + 0.95 * spall * severe)
                 }
                 Dissolution => {
-                    amount * self.soluble * (0.18 + 0.82 * wet) * (0.3 + 0.7 * crevice) * patch
+                    amount
+                        * self.soluble
+                        * (0.18 + 0.82 * wet + 0.33 * severe)
+                        * (0.3 + 0.7 * crevice)
+                        * patch
                 }
                 Salt => {
-                    let coverage = amount * (1.0 - wet) * patch;
+                    let coverage = amount * (1.0 - wet) * patch * (1.0 + 1.35 * severe);
                     state.coatings[2] += coverage;
                     state.deposition += 0.38 * coverage;
-                    0.30 * amount * (1.0 - wet) * ramp(0.68, 1.0, patch)
+                    (0.30 + 0.35 * severe)
+                        * amount
+                        * (1.0 - wet)
+                        * ramp(0.68 - 0.22 * severe, 1.0, patch)
                 }
                 Oxidation => {
-                    let coverage = amount * patch * (0.45 + 0.55 * wet);
+                    let coverage = amount * patch * (0.45 + 0.55 * wet) * (1.0 + 1.45 * severe);
                     state.coatings[0] += coverage;
                     state.patina += 0.30 * coverage;
                     0.0
                 }
                 Lichen => {
-                    let coverage = amount * ramp(0.18, 0.82, patch) * (0.40 + 0.6 * wet);
+                    let coverage = amount
+                        * ramp(0.18, 0.82, patch)
+                        * (0.40 + 0.6 * wet)
+                        * (1.0 + 1.55 * severe);
                     state.coatings[1] += coverage;
                     state.deposition += 0.33 * coverage;
                     state.patina += 0.15 * amount * patch;
@@ -578,13 +606,15 @@ impl RecipeField {
                 }
             };
             state.removal_m += wear_depth * removal;
-            state.patina *= 1.0 - 0.5 * removal;
+            let stripping = removal.clamp(0.0, 1.0);
+            state.patina *= 1.0 - 0.5 * stripping;
             state.coatings = state
                 .coatings
-                .map(|value| (value * (1.0 - removal)).min(1.0));
+                .map(|value| (value * (1.0 - stripping)).min(1.0));
         }
-        state.removal_m = state.removal_m.min(size * 0.28);
-        state.erosion = state.removal_m / (size * 0.28);
+        // Preserve solid cores and a valid radial bracket for the mesh extraction.
+        state.removal_m = state.removal_m.min(size * mix(0.28, 0.45, peak_severity));
+        state.erosion = (state.removal_m / (size * 0.28)).min(1.0);
         state
     }
 }
@@ -920,6 +950,71 @@ mod tests {
                 assert!(!intersects(Vec2::new(0.0, opening_y * recipe.height_m)));
                 assert!(intersects(Vec2::new(0.0, cap_y * recipe.height_m)));
             }
+        }
+    }
+
+    #[test]
+    fn rock_forge_full_weathering_reaches_beyond_subtle_edge_wear() {
+        let mut recipe = RockRecipe::silhouette_preset(RockSilhouette::TalusOutcrop, 482);
+        recipe.subdivisions = 8;
+        let fresh = cook_rock_recipe(&recipe).unwrap();
+        recipe.weathering.push(RockWeathering {
+            intensity: 0.5,
+            feature_scale_m: 2.53,
+            azimuth_deg: 35.0,
+            elevation_deg: 15.0,
+            ..RockWeathering::default()
+        });
+        let mid = cook_rock_recipe(&recipe).unwrap();
+        recipe.weathering[0].intensity = 1.0;
+        let severe = cook_rock_recipe(&recipe).unwrap();
+        let change = |pieces: &[FracturedRockPiece]| {
+            fresh
+                .iter()
+                .zip(pieces)
+                .flat_map(|(start, end)| {
+                    assert_eq!(start.mesh.indices, end.mesh.indices);
+                    start
+                        .mesh
+                        .vertices
+                        .iter()
+                        .zip(&end.mesh.vertices)
+                        .map(|(a, b)| a.position.distance(b.position))
+                })
+                .fold(0.0_f32, f32::max)
+        };
+        let halfway = change(&mid);
+        let full = change(&severe);
+        assert!(
+            full > 0.16 && full > halfway * 2.7,
+            "half {halfway:.3}m, full {full:.3}m"
+        );
+    }
+
+    #[test]
+    fn rock_forge_fine_freeze_thaw_can_chip_upper_shelves() {
+        let recipe = RockRecipe {
+            silhouette: RockSilhouette::LayeredStack,
+            weathering: vec![RockWeathering {
+                kind: RockWeatheringKind::FreezeThaw,
+                intensity: 1.0,
+                feature_scale_m: 0.106,
+                elevation_deg: 90.0,
+                height_range_m: Some([0.0212, 0.265]),
+                ..RockWeathering::default()
+            }],
+            ..RockRecipe::preset(RockFormation::LayeredSandstone, 2.65, 0.53, 53)
+        };
+        let field = RecipeField::new(&recipe);
+        let radii = Vec3::new(1.0, 0.08, 0.8);
+        let sample = |x, y| field.weather(Vec3::new(x, y, 0.31), radii, 0.38, 0.64, 0.18);
+        let top = (0..24).map(|i| sample(i as f32 * 0.045 - 0.52, 0.16));
+        assert!(top.clone().any(|weather| weather.removal_m > 0.014));
+        assert!(top.clone().any(|weather| weather.moisture > 0.13));
+        for i in 0..24 {
+            let underside = sample(i as f32 * 0.045 - 0.52, -0.16);
+            assert_eq!(underside.removal_m, 0.0);
+            assert_eq!(underside.moisture, 0.0);
         }
     }
 

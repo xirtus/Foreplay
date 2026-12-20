@@ -17,7 +17,8 @@ use catalog::SPECIMENS;
 use foreplay_ir::{
     EditorCommand, IrScene, IrValue, NodeId,
     rock_recipe::{
-        RockRecipe, RockRecipeBinding, RockSilhouette, RockWeathering, RockWeatheringKind,
+        RockAttributeSplat, RockRecipe, RockRecipeBinding, RockSilhouette, RockSplatTarget,
+        RockWeathering, RockWeatheringKind,
     },
 };
 use foreplay_player::runtime::{cook_rock_preview_draw, create_ir_node};
@@ -174,6 +175,29 @@ impl Lab {
                 azimuth_deg: number(query, "direction", 35.0, -360.0, 360.0)?,
                 elevation_deg: number(query, "elevation", 15.0, -90.0, 90.0)?,
                 height_range_m,
+            });
+        }
+
+        if let Some(target) = query.get("splat").filter(|&&value| value != "none") {
+            let target = RockSplatTarget::from_key(target).ok_or("Unknown splat attribute")?;
+            let bearing = number(query, "splat_bearing", 36.0, -180.0, 180.0)?.to_radians();
+            let height = number(query, "splat_height", 0.55, 0.0, 1.0)?;
+            let spread = number(query, "splat_spread", 0.19, 0.03, 0.55)?;
+            let width = recipe.diameter_m;
+            let y = recipe.height_m;
+            recipe.attribute_splats.push(RockAttributeSplat {
+                target,
+                center_m: [
+                    bearing.sin() * width * 0.30,
+                    (height - 0.5) * y,
+                    bearing.cos() * width * 0.30,
+                ],
+                sigma_m: [
+                    (width * spread).max(0.001),
+                    (y * spread).max(0.001),
+                    (width * spread).max(0.001),
+                ],
+                strength: number(query, "splat_strength", 0.9, 0.0, 1.0)?,
             });
         }
 

@@ -5,8 +5,9 @@ use bevy_math::{Quat, Vec3};
 use egui::{Color32, Pos2, Sense, Ui, Vec2};
 use foreplay_ir::rock_finish::{RockFinish, RockMaterialProfile};
 use foreplay_ir::rock_recipe::{
-    MAX_ROCK_PASSAGE_WAYPOINTS, MAX_ROCK_PASSAGES, MAX_ROCK_WEATHERING_LAYERS, ROCK_RECIPE_CLASS,
-    RockFormation, RockOutput, RockPassageSpec, RockRecipe, RockRecipeBinding, RockSilhouette,
+    MAX_ROCK_ATTRIBUTE_SPLATS, MAX_ROCK_PASSAGE_WAYPOINTS, MAX_ROCK_PASSAGES,
+    MAX_ROCK_WEATHERING_LAYERS, ROCK_RECIPE_CLASS, RockAttributeSplat, RockFormation, RockOutput,
+    RockPassageSpec, RockRecipe, RockRecipeBinding, RockSilhouette, RockSplatTarget,
     RockWeathering, RockWeatheringKind,
 };
 use foreplay_ir::terrain_recipe::TerrainRockCaveBindings;
@@ -973,6 +974,68 @@ fn weathering_controls(ui: &mut Ui, layers: &mut Vec<RockWeathering>) {
 }
 
 fn material_controls(ui: &mut Ui, recipe: &mut RockRecipe) {
+    ui.collapsing("MatSynth attribute splats", |ui| {
+        let mut remove = None;
+        for (index, splat) in recipe.attribute_splats.iter_mut().enumerate() {
+            ui.push_id(index, |ui| {
+                ui.horizontal(|ui| {
+                    choice(
+                        ui,
+                        "attribute",
+                        &mut splat.target,
+                        RockSplatTarget::ALL,
+                        RockSplatTarget::key,
+                    );
+                    if ui.small_button("Remove").clicked() {
+                        remove = Some(index);
+                    }
+                });
+                ui.add(egui::Slider::new(&mut splat.strength, 0.0..=1.0).text("Strength"));
+                for (label, axes, range) in [
+                    (
+                        "Local centre X / Y / Z",
+                        &mut splat.center_m,
+                        -1000.0..=1000.0,
+                    ),
+                    ("Spread X / Y / Z", &mut splat.sigma_m, 0.001..=1000.0),
+                ] {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(label);
+                        for axis in axes {
+                            ui.add(
+                                egui::DragValue::new(axis)
+                                    .range(range.clone())
+                                    .speed(0.01)
+                                    .suffix(" m"),
+                            );
+                        }
+                    });
+                }
+                ui.separator();
+            });
+        }
+        if let Some(index) = remove {
+            recipe.attribute_splats.remove(index);
+        }
+        if ui
+            .add_enabled(
+                recipe.attribute_splats.len() < MAX_ROCK_ATTRIBUTE_SPLATS,
+                egui::Button::new("Add attribute splat"),
+            )
+            .clicked()
+        {
+            recipe.attribute_splats.push(RockAttributeSplat {
+                target: RockSplatTarget::Moisture,
+                center_m: [0.0, 0.0, recipe.diameter_m * 0.30],
+                sigma_m: [
+                    recipe.diameter_m * 0.18,
+                    (recipe.height_m * 0.18).max(0.001),
+                    recipe.diameter_m * 0.18,
+                ],
+                strength: 0.85,
+            });
+        }
+    });
     ui.collapsing("MatSynth finish", |ui| {
         egui::ComboBox::from_id_salt("rock_material")
             .selected_text(&recipe.material_id)

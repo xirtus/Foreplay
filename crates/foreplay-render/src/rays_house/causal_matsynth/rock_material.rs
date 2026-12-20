@@ -7,7 +7,9 @@ use bevy_math::{Vec2, Vec3};
 use foreplay_core::{rock_forge::RockForgeVertex, seed_tree_pcg::splitmix64};
 use foreplay_ir::{
     rock_finish::RockMaterialProfile,
-    rock_recipe::{RockFormation, RockRecipe},
+    rock_recipe::{
+        MAX_ROCK_ATTRIBUTE_SPLATS, RockAttributeSplat, RockFormation, RockRecipe, RockSplatTarget,
+    },
 };
 
 use super::{
@@ -53,7 +55,35 @@ pub struct RockSurfaceSample {
     pub frost: f32,
 }
 
-/// Four vec4s shared by the unified hardware pass and each static rock draw.
+/// One Gaussian footprint and its target channel, shared by the CPU and shader.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct LiveRockSplat {
+    center_strength: [f32; 4],
+    inverse_sigma_channel: [f32; 4],
+}
+
+impl From<RockAttributeSplat> for LiveRockSplat {
+    fn from(splat: RockAttributeSplat) -> Self {
+        let channel = match splat.target {
+            RockSplatTarget::Moisture => 0.0,
+            RockSplatTarget::Oxidation => 1.0,
+            RockSplatTarget::Lichen => 2.0,
+            RockSplatTarget::Salt => 3.0,
+        };
+        Self {
+            center_strength: Vec3::from_array(splat.center_m)
+                .extend(splat.strength)
+                .to_array(),
+            inverse_sigma_channel: Vec3::from_array(splat.sigma_m)
+                .recip()
+                .extend(channel)
+                .to_array(),
+        }
+    }
+}
+
+/// MatSynth parameters and bounded attribute splats for one static rock draw.
 /// Material coordinates and interpolated geological masks use the unused skinning
 /// channels of that draw, so the vertex and index buffers keep their existing stride.
 #[repr(C)]
@@ -63,6 +93,7 @@ pub struct LiveRockMaterial {
     pub bedding: [f32; 4],
     pub field: [f32; 4],
     pub optics: [f32; 4],
+    pub splats: [LiveRockSplat; MAX_ROCK_ATTRIBUTE_SPLATS],
 }
 
 impl RockMaterialMasks {
@@ -122,6 +153,7 @@ pub struct RockMaterial {
     geology_origin_m: Vec3,
     formation: RockFormation,
     mineral_seed: u64,
+    splats: [LiveRockSplat; MAX_ROCK_ATTRIBUTE_SPLATS],
 }
 
 impl Deref for RockMaterial {
@@ -166,6 +198,7 @@ impl RockMaterial {
                 },
                 tint,
             ],
+            splats: self.splats,
         }
     }
 
@@ -188,12 +221,37 @@ impl RockMaterial {
             geology_origin_m: Vec3::from_array(recipe.geology_origin_m),
             formation: recipe.formation,
             mineral_seed: splitmix64(recipe.shape_seed.unwrap_or(recipe.seed)),
+            splats: std::array::from_fn(|index| {
+                recipe
+                    .attribute_splats
+                    .get(index)
+                    .copied()
+                    .map(LiveRockSplat::from)
+                    .unwrap_or_default()
+            }),
         }
     }
 
     /// Sample at a recipe-relative position. Include a fractured piece's assembly offset.
     #[must_use]
-    pub fn sample(&self, position_m: Vec3, masks: RockMaterialMasks) -> RockSurfaceSample {
+    pub fn sample(&self, position_m: Vec3, mut masks: RockMaterialMasks) -> RockSurfaceSample {
+        for splat in self
+            .splats
+            .iter()
+            .filter(|splat| splat.center_strength[3] > 0.0)
+        {
+            let center = Vec3::from_slice(&splat.center_strength);
+            let inverse_sigma = Vec3::from_slice(&splat.inverse_sigma_channel);
+            let delta = (position_m - center) * inverse_sigma;
+            let weight = splat.center_strength[3] * (-0.5 * delta.length_squared()).exp();
+            let channel = splat.inverse_sigma_channel[3] as usize;
+            let mask = if channel == 0 {
+                &mut masks.moisture
+            } else {
+                &mut masks.coatings[channel - 1]
+            };
+            *mask += (1.0 - *mask) * weight;
+        }
         let world = position_m.as_dvec3() + self.geology_origin_m.as_dvec3();
         let lithology = match self.formation {
             RockFormation::LayeredSandstone
@@ -373,6 +431,46 @@ fn lattice(p: bevy_math::DVec3, seed: u64) -> (f32, Vec3) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rock_material_gaussian_splats_blend_independent_local_attributes() {
+        let base = RockRecipe::default();
+        let reference = RockMaterial::from_recipe(&base);
+        let modified = RockMaterial::from_recipe(&RockRecipe {
+            attribute_splats: vec![
+                RockAttributeSplat {
+                    target: RockSplatTarget::Moisture,
+                    center_m: [0.0; 3],
+                    sigma_m: [0.2, 0.45, 0.2],
+                    strength: 0.9,
+                },
+                RockAttributeSplat {
+                    target: RockSplatTarget::Oxidation,
+                    center_m: [0.0; 3],
+                    sigma_m: [0.2, 0.45, 0.2],
+                    strength: 0.7,
+                },
+            ],
+            ..base
+        });
+        let masks = RockMaterialMasks {
+            mineral: 0.5,
+            strata: 0.5,
+            deposition: 0.0,
+            crevice_ao: 1.0,
+            fracture_age: 0.3,
+            moisture: 0.0,
+            erosion: 0.0,
+            coatings: [0.0; 3],
+        };
+        let at = modified.sample(Vec3::ZERO, masks);
+        let dry = reference.sample(Vec3::ZERO, masks);
+        assert!(at.roughness + 0.2 < dry.roughness);
+        assert!(at.albedo[0] / at.albedo[1] > dry.albedo[0] / dry.albedo[1]);
+        let far = Vec3::X * 2.0;
+        assert_eq!(modified.sample(far, masks), reference.sample(far, masks));
+        assert_eq!(modified.live().splats[1].inverse_sigma_channel[3], 1.0);
+    }
 
     #[test]
     fn rock_material_bakes_wet_and_dry_masks_into_matsynth_channels() {

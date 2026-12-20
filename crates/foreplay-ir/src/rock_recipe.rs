@@ -11,6 +11,7 @@ pub const ROCK_RECIPE_VERSION: u32 = 1;
 pub const ROCK_RECIPE_CLASS: &str = "RockForgeNode";
 pub const ROCK_RECIPE_PROPERTY: &str = "rock_recipe";
 pub const MAX_ROCK_WEATHERING_LAYERS: usize = 16;
+pub const MAX_ROCK_ATTRIBUTE_SPLATS: usize = 4;
 pub const MAX_ROCK_PASSAGES: usize = 16;
 pub const MAX_ROCK_PASSAGE_WAYPOINTS: usize = 64;
 
@@ -133,6 +134,62 @@ impl Default for RockWeathering {
             elevation_deg: 0.0,
             height_range_m: None,
         }
+    }
+}
+
+rock_choices! {
+    /// MatSynth attribute raised toward full coverage inside a Gaussian field.
+    RockSplatTarget {
+        Moisture => "moisture",
+        Oxidation => "oxidation",
+        Lichen => "lichen",
+        Salt => "salt",
+    }
+}
+
+/// Axis-aligned Gaussian in the recipe's local frame, in metres.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RockAttributeSplat {
+    pub target: RockSplatTarget,
+    pub center_m: [f32; 3],
+    pub sigma_m: [f32; 3],
+    pub strength: f32,
+}
+
+impl RockAttributeSplat {
+    fn validate(&self) -> Result<(), String> {
+        bounded("splat strength", self.strength, 0.0, 1.0)?;
+        for coordinate in self.center_m {
+            bounded("splat centre", coordinate, -1000.0, 1000.0)?;
+        }
+        for axis in self.sigma_m {
+            bounded("splat sigma", axis, 0.001, 1000.0)?;
+        }
+        Ok(())
+    }
+
+    fn to_value(self) -> IrValue {
+        IrValue::Map(BTreeMap::from([
+            ("target".into(), string(self.target.key())),
+            ("center_m".into(), IrValue::Vec3(self.center_m)),
+            ("sigma_m".into(), IrValue::Vec3(self.sigma_m)),
+            ("strength".into(), number(self.strength)),
+        ]))
+    }
+
+    fn from_value(value: &IrValue) -> Result<Self, String> {
+        let fields = Fields::read(value)?;
+        let vec = |key: &str| match fields.0.get(key) {
+            Some(IrValue::Vec3(v)) => Ok(*v),
+            _ => Err(format!("{key} requires a Vec3")),
+        };
+        Ok(Self {
+            target: fields.choice("target", RockSplatTarget::from_key)?,
+            center_m: vec("center_m")?,
+            sigma_m: vec("sigma_m")?,
+            strength: fields.float("strength")?,
+        })
     }
 }
 
@@ -267,6 +324,8 @@ pub struct RockRecipe {
     pub roundness: Option<f32>,
     pub structure: RockStructure,
     pub weathering: Vec<RockWeathering>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub attribute_splats: Vec<RockAttributeSplat>,
     /// Empty uses the preview specimen's default passage.
     pub passages: Vec<RockPassageSpec>,
     pub material_id: String,
@@ -294,6 +353,7 @@ impl Default for RockRecipe {
             roundness: None,
             structure: RockStructure::default(),
             weathering: Vec::new(),
+            attribute_splats: Vec::new(),
             passages: Vec::new(),
             material_id: "rockforge/auto".into(),
             finish: RockFinish::default(),
@@ -392,6 +452,14 @@ impl RockRecipe {
             return Err(format!(
                 "RockForge supports up to {MAX_ROCK_WEATHERING_LAYERS} weathering layers"
             ));
+        }
+        if self.attribute_splats.len() > MAX_ROCK_ATTRIBUTE_SPLATS {
+            return Err(format!(
+                "RockForge supports up to {MAX_ROCK_ATTRIBUTE_SPLATS} attribute splats"
+            ));
+        }
+        for splat in &self.attribute_splats {
+            splat.validate()?;
         }
         if self.passages.len() > MAX_ROCK_PASSAGES {
             return Err(format!(
@@ -512,6 +580,19 @@ impl RockRecipeBinding {
                 ),
             );
         }
+        if !recipe.attribute_splats.is_empty() {
+            fields.insert(
+                "attribute_splats".into(),
+                IrValue::Array(
+                    recipe
+                        .attribute_splats
+                        .iter()
+                        .copied()
+                        .map(RockAttributeSplat::to_value)
+                        .collect(),
+                ),
+            );
+        }
         Ok(IrValue::Map(fields))
     }
 
@@ -571,6 +652,14 @@ impl RockRecipeBinding {
                 .transpose()?
                 .unwrap_or_default(),
             weathering,
+            attribute_splats: match fields.0.get("attribute_splats") {
+                None => Vec::new(),
+                Some(IrValue::Array(splats)) if splats.len() <= MAX_ROCK_ATTRIBUTE_SPLATS => splats
+                    .iter()
+                    .map(RockAttributeSplat::from_value)
+                    .collect::<Result<_, _>>()?,
+                _ => return Err("attribute_splats requires a bounded array".into()),
+            },
             passages: match fields.0.get("passages") {
                 None => Vec::new(),
                 Some(IrValue::Array(passages)) if passages.len() <= MAX_ROCK_PASSAGES => passages
@@ -784,6 +873,12 @@ mod tests {
                     elevation_deg: 17.0,
                     height_range_m: Some([-0.375, 0.25]),
                     ..RockWeathering::default()
+                }],
+                attribute_splats: vec![RockAttributeSplat {
+                    target: RockSplatTarget::Oxidation,
+                    center_m: [0.35, -0.12, 0.8],
+                    sigma_m: [0.45, 0.17, 0.22],
+                    strength: 0.84,
                 }],
                 passages: vec![RockPassageSpec {
                     waypoints_m: vec![[0.0, -1.25, -8.0], [0.5, -0.75, 6.0]],

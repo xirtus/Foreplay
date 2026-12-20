@@ -252,8 +252,40 @@ mod tests {
     use super::*;
     use foreplay_ir::{
         EditorCommand,
-        rock_recipe::{RockFormation, RockRecipe},
+        rock_recipe::{RockAttributeSplat, RockFormation, RockRecipe, RockSplatTarget},
     };
+
+    #[test]
+    fn rockforge_splat_draw_uses_the_resident_window_pipeline() {
+        let mut scene = IrScene::new("Live attribute splat");
+        let id = NodeId::new(1, 1).unwrap();
+        RockRecipeBinding {
+            recipe: RockRecipe {
+                attribute_splats: vec![RockAttributeSplat {
+                    target: RockSplatTarget::Moisture,
+                    center_m: [0.0, 0.1, 0.30],
+                    sigma_m: [0.4, 0.2, 0.5],
+                    strength: 1.0,
+                }],
+                ..RockRecipe::default()
+            },
+        }
+        .insert_command(id, "Wet rock".into())
+        .unwrap()
+        .apply(&mut scene)
+        .unwrap();
+        let floor = NodeId::new(2, 1).unwrap();
+        scene.nodes.insert(
+            floor,
+            super::super::create_ir_node(floor, "Floor", "StaticBody3D"),
+        );
+        let mut player = super::super::PlayerRuntime::new(scene);
+        if player.has_rockforge_draws() {
+            player
+                .render_rockforge_window(96, 72, true)
+                .expect("resident MatSynth RockForge draw");
+        }
+    }
 
     #[test]
     fn rockforge_dense_draw_selects_fewer_triangles_at_distance_without_changing_support() {

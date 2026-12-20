@@ -96,13 +96,32 @@ summary { cursor:pointer;font-size:.82rem;font-weight:650 }
     <select id="kind"></select>
     <p id="description" class="hint"></p>
     <label class="block" for="strength"><span>Intensity <output></output></span></label>
-    <input id="strength" type="range" min="0" max="100" value="82">
+    <input id="strength" type="range" min="0" max="100" value="100">
     <label class="block" for="scale"><span>Feature size <output></output></span></label>
     <input id="scale" type="range" min="4" max="100" value="55">
     <label class="block" for="direction"><span>Source direction <output></output></span></label>
     <input id="direction" type="range" min="-180" max="180" value="35">
     <label class="block" for="elevation"><span>Source elevation <output></output></span></label>
     <input id="elevation" type="range" min="-90" max="90" value="15">
+    <details>
+      <summary>MatSynth attribute splat</summary>
+      <label class="block" for="splat">Attribute</label>
+      <select id="splat">
+        <option value="none">None</option><option value="moisture">Moisture</option>
+        <option value="oxidation">Iron oxide</option><option value="lichen">Lichen</option>
+        <option value="salt">Salt deposit</option>
+      </select>
+      <div id="splat-controls" hidden>
+        <label class="block" for="splat_strength"><span>Splat strength <output></output></span></label>
+        <input id="splat_strength" type="range" min="0" max="100" value="90">
+        <label class="block" for="splat_bearing"><span>Splat position <output></output></span></label>
+        <input id="splat_bearing" type="range" min="-180" max="180" value="36">
+        <label class="block" for="splat_height"><span>Splat height <output></output></span></label>
+        <input id="splat_height" type="range" min="0" max="100" value="55">
+        <label class="block" for="splat_spread"><span>Splat spread <output></output></span></label>
+        <input id="splat_spread" type="range" min="3" max="55" value="19">
+      </div>
+    </details>
     <details>
       <summary>Height limits and lighting</summary>
       <label class="block" for="floor"><span>Height from <output></output></span></label>
@@ -125,7 +144,8 @@ summary { cursor:pointer;font-size:.82rem;font-weight:650 }
 </main>
 <script type="module">
 const byId = (id) => document.getElementById(id);
-const controls = ['strength', 'scale', 'direction', 'elevation', 'floor', 'ceiling', 'light'];
+const controls = ['strength', 'scale', 'direction', 'elevation', 'floor', 'ceiling', 'light',
+  'splat_strength', 'splat_bearing', 'splat_height', 'splat_spread'];
 const effects = {
   wind_abrasion: ['Wind abrasion', 'Cuts exposed ridges on the face pointed toward the wind.'],
   river_abrasion: ['River abrasion', 'Rounds exposed edges and darkens wet surfaces.'],
@@ -164,11 +184,15 @@ function labels() {
     const value = val(key);
     const output = document.querySelector('label[for="' + key + '"] output');
     output.textContent = key === 'scale' && catalog.length ? (catalog[id].recipe.diameter_m * value / 100).toFixed(2) + ' m'
-      : ['direction','elevation','light'].includes(key) ? degrees(value) : value + '%';
+      : ['direction','elevation','light','splat_bearing'].includes(key) ? degrees(value) : value + '%';
   }
   const [title, summary] = effects[byId('kind').value];
   byId('description').textContent = summary;
-  byId('effect-label').textContent = title;
+  const splat = byId('splat');
+  byId('splat-controls').hidden = splat.value === 'none';
+  const label = splat.selectedOptions[0].textContent;
+  byId('effect-label').textContent = splat.value === 'none' ? title
+    : val('strength') > 0 ? title + ' + ' + label : label + ' splat';
 }
 function queue() {
   labels();
@@ -187,7 +211,10 @@ async function update() {
   const treated = {
     ...settings, kind: byId('kind').value, strength: val('strength') / 100,
     scale: val('scale') / 100, direction: val('direction'), elevation: val('elevation'),
-    floor: val('floor') / 100, ceiling: val('ceiling') / 100
+    floor: val('floor') / 100, ceiling: val('ceiling') / 100,
+    splat: byId('splat').value, splat_strength: val('splat_strength') / 100,
+    splat_bearing: val('splat_bearing'), splat_height: val('splat_height') / 100,
+    splat_spread: val('splat_spread') / 100
   };
   const frames = split ? [['fresh', settings], ['worn', treated]] : [['worn', treated]];
   const needed = frames.map(([slot, args]) => [slot, '/frame.png?' + new URLSearchParams(args)])
@@ -256,7 +283,7 @@ for (const key of controls) byId(key).addEventListener('input', () => {
   if (key === 'ceiling' && val('ceiling') <= val('floor')) byId('floor').value = val('ceiling') - 2;
   queue();
 });
-for (const key of ['kind','surface']) byId(key).addEventListener('change', queue);
+for (const key of ['kind','surface','splat']) byId(key).addEventListener('change', queue);
 byId('reset-view').addEventListener('click', () => { resetView(); queue(); });
 byId('reroll').addEventListener('click', () => {
   do { seed = crypto.getRandomValues(new Uint32Array(1))[0]; } while (seed === catalog[id].recipe.seed);

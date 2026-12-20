@@ -1,11 +1,31 @@
 // SPDX-License-Identifier: MPL-2.0
 // Texture-free, footprint-filtered MatSynth rock shading for the hardware player.
+struct LiveRockSplat {
+    center_strength: vec4<f32>,
+    inverse_sigma_channel: vec4<f32>,
+};
+
 struct LiveRock {
     base_grain: vec4<f32>,
     bedding: vec4<f32>,
     field: vec4<f32>,
     optics: vec4<f32>,
+    splats: array<LiveRockSplat, 4>,
 };
+
+fn rock_splat_attributes(rock: LiveRock, position_m: vec3<f32>, attributes: vec4<f32>) -> vec4<f32> {
+    var blended = attributes;
+    for (var index = 0u; index < 4u; index++) {
+        let splat = rock.splats[index];
+        if splat.center_strength.w > 0.0 {
+            let delta = (position_m - splat.center_strength.xyz) * splat.inverse_sigma_channel.xyz;
+            let weight = splat.center_strength.w * exp(-0.5 * dot(delta, delta));
+            let channel = u32(splat.inverse_sigma_channel.w);
+            blended[channel] += (1.0 - blended[channel]) * weight;
+        }
+    }
+    return blended;
+}
 
 struct LiveRockSurface {
     albedo: vec3<f32>,
