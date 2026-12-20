@@ -282,6 +282,8 @@ pub struct RockStructure {
     pub fold_amplitude_m: Option<f32>,
     /// Peak recess depth on natural passages and the associated live rock surface.
     pub surface_relief_m: Option<f32>,
+    /// Use asymmetric natural passage profiles and soft chamber junctions.
+    pub natural_passage: bool,
     pub fault_throw_m: f32,
     pub facet_count: Option<u8>,
     pub crown_fraction: f32,
@@ -296,6 +298,7 @@ impl Default for RockStructure {
             column_width_m: None,
             fold_amplitude_m: None,
             surface_relief_m: None,
+            natural_passage: false,
             fault_throw_m: 0.0,
             facet_count: None,
             crown_fraction: 0.5,
@@ -769,6 +772,9 @@ impl RockStructure {
         if let Some(width) = self.column_width_m {
             fields.insert("column_width_m".into(), number(width));
         }
+        if self.natural_passage {
+            fields.insert("natural_passage".into(), IrValue::Bool(true));
+        }
         if let Some(relief) = self.surface_relief_m {
             fields.insert("surface_relief_m".into(), number(relief));
         }
@@ -790,6 +796,11 @@ impl RockStructure {
             column_width_m: fields.optional("column_width_m", Fields::float)?,
             fold_amplitude_m: fields.optional("fold_amplitude_m", Fields::float)?,
             surface_relief_m: fields.optional("surface_relief_m", Fields::float)?,
+            natural_passage: match fields.0.get("natural_passage") {
+                Some(IrValue::Bool(value)) => *value,
+                None => false,
+                _ => return Err("natural_passage must be a boolean".into()),
+            },
             fault_throw_m: fields.float("fault_throw_m")?,
             facet_count: fields.optional("facet_count", Fields::integer)?,
             crown_fraction: fields.float("crown_fraction")?,

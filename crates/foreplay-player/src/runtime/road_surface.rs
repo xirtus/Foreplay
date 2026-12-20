@@ -12,7 +12,7 @@ use foreplay_ir::{
         ROAD_CLASS, ROAD_CROSSING_CLASS, ROAD_NEPTUNE_STATE_PROPERTY, RoadCrossingSpec,
         RoadMaterial, RoadTerrain,
     },
-    rock_recipe::{RockRecipe, RockRecipeBinding},
+    rock_recipe::{RockFormation, RockRecipe, RockRecipeBinding},
     terrain_recipe::{
         ROCK_TERRAIN_GEOLOGY_PROPERTY, TERRAIN_RECIPE_CLASS, TerrainFeature, TerrainRecipe,
         TerrainRecipeBinding, TerrainRockCaveBindings,
@@ -81,6 +81,7 @@ struct CookedTile {
 struct TerrainRockPaint {
     bedding: RockBedding,
     material: RockMaterial,
+    sediment: Option<RoadMaterial>,
     path: Vec<Vec2>,
     half_width_m: f32,
     bounds_min: Vec2,
@@ -97,6 +98,10 @@ impl TerrainRockPaint {
         Self {
             bedding: RockBedding::from_recipe(recipe),
             material: RockMaterial::from_recipe(recipe),
+            sediment: recipe.structure.natural_passage.then_some(match recipe.formation {
+                RockFormation::LayeredSandstone => RoadMaterial::Dirt,
+                _ => RoadMaterial::Gravel,
+            }),
             path,
             half_width_m,
             bounds_min,
@@ -575,9 +580,25 @@ fn make_draw(
                     let weight = (weight * 3.5).min(1.0);
                     let position = Vec3::from_array(position);
                     let wetness = wetness.max(0.14);
-                    color = color.lerp(layer.color(position, normal, wetness), weight);
+                    let mut stone = layer.color(position, normal, wetness);
+                    let mut stone_coverage = weight;
+                    if let Some(sediment) = layer.sediment {
+                        // The same Causeway ground recipe supplies loose material
+                        // on upward faces. Banks trap more than the central tread.
+                        let floor = ((normal.y - 0.55) / 0.45).clamp(0.0, 1.0);
+                        let pockets = 0.5 + 0.5 * (xz.x * 3.05 + xz.y * 2.57).sin()
+                            * (xz.y * 3.48 - xz.x * 1.49).cos();
+                        let edge = (1.0 - layer.weight(xz)).clamp(0.0, 1.0);
+                        let deposit = floor * (0.25 + pockets * 0.49 + edge * 0.23);
+                        let grit = super::road_visuals::surface_albedo(sediment, xz, pitch_m.min(0.16));
+                        let stone_tint = Vec3::from_array(layer.material.base_color);
+                        let grit = grit * (Vec3::splat(0.59) + stone_tint * 0.87);
+                        stone = stone.lerp(grit * (1.0 - wetness * 0.25), deposit);
+                        stone_coverage *= 1.0 - deposit;
+                    }
+                    color = color.lerp(stone, weight);
                     if layer.material == primary.material {
-                        cave_coverage = weight;
+                        cave_coverage = stone_coverage;
                         cave_masks = layer.masks(position, normal, wetness).packed();
                     }
                 }

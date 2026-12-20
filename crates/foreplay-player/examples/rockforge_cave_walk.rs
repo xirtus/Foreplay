@@ -21,22 +21,28 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args_os().skip(1);
     let destination = args
         .next()
-        .ok_or("Usage: rockforge_cave_walk OUTPUT_DIR [--capture]")?;
-    let capture = match args.next() {
-        None => false,
-        Some(flag) if flag == "--capture" && args.next().is_none() => true,
-        _ => return Err("Only --capture is supported".into()),
-    };
+        .ok_or("Usage: rockforge_cave_walk OUTPUT_DIR [--capture] [--primitive]")?;
+    let mut capture = false;
+    let mut natural = true;
+    for arg in args {
+        if arg == "--capture" {
+            capture = true;
+        } else if arg == "--primitive" {
+            natural = false;
+        } else {
+            return Err("Expected --capture or --primitive".into());
+        }
+    }
     let root = Path::new(&destination);
     fs::create_dir_all(root)?;
     let mut report = Vec::new();
     for family in Family::ALL {
         let folder = root.join(family.key());
         fs::create_dir_all(&folder)?;
-        let original = built_scene(family)?;
+        let original = built_scene(family, natural)?;
         let regenerated = rebuild_branch(original.clone())?;
         let initial_text = original.to_fscn_string();
-        let repeat_text = built_scene(family)?.to_fscn_string();
+        let repeat_text = built_scene(family, natural)?.to_fscn_string();
         assert_eq!(
             initial_text, repeat_text,
             "same recipe and seed must replay"

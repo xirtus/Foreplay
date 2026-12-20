@@ -267,6 +267,7 @@ pub struct RockCaveField<F> {
     relief_m: f32,
     formation: RockFormation,
     joint_axis: Vec3,
+    natural_passage: bool,
 }
 
 impl<F: SdfField> RockCaveField<F> {
@@ -332,6 +333,7 @@ impl<F: SdfField> RockCaveField<F> {
             relief_m: recipe.structure.surface_relief_m.unwrap_or(0.0),
             formation: recipe.formation,
             joint_axis: Vec3::new(joint_x, 0.17, joint_z),
+            natural_passage: recipe.structure.natural_passage,
         })
     }
 
@@ -348,30 +350,63 @@ impl<F: SdfField> RockCaveField<F> {
         vault: bool,
     ) -> f32 {
         let p = Vec2::new(point.x, point.z);
-        self.passages
-            .iter()
-            .flat_map(|passage| {
-                passage.waypoints.windows(2).map(move |segment| {
-                    let [a, b] = [segment[0], segment[1]];
-                    let a_xz = Vec2::new(a.x, a.z);
-                    let along = Vec2::new(b.x, b.z) - a_xz;
-                    let t = ((p - a_xz).dot(along) / along.length_squared()).clamp(0.0, 1.0);
-                    let floor = a.y + t * (b.y - a.y);
-                    let lateral = p.distance(a_xz + along * t);
-                    let half_width = passage.half_width_m + expansion;
-                    let side = lateral - half_width;
-                    let below = floor - passage.flat_floor_allowance_m - floor_recess - point.y;
-                    let crown = if vault {
-                        (1.0 - (lateral / half_width).powi(2)).max(0.0).sqrt()
-                            * passage.vault_rise_m
-                    } else {
-                        0.0
-                    };
-                    let above = point.y - (floor + passage.headroom_m + expansion + crown);
-                    side.max(below).max(above)
-                })
-            })
-            .fold(f32::INFINITY, f32::min)
+        let natural = vault && self.natural_passage;
+        let recess = if natural {
+            let frame = point.x * 0.66 + point.z * 1.04;
+            let basin = (0.5 + 0.5 * (frame + self.weather_phase).sin()).powi(2);
+            let cross_joint = 0.5 + 0.5 * (point.x * 1.37 - point.z * 1.60).cos();
+            self.natural_recess_m() * (0.19 + 0.58 * basin + 0.23 * cross_joint)
+        } else {
+            0.0
+        };
+        let mut first = f32::INFINITY;
+        let mut second = f32::INFINITY;
+        let mut merge_height = 0.0;
+        for passage in &self.passages {
+            for segment in passage.waypoints.windows(2) {
+                let [a, b] = [segment[0], segment[1]];
+                let a_xz = Vec2::new(a.x, a.z);
+                let along = Vec2::new(b.x, b.z) - a_xz;
+                let t = ((p - a_xz).dot(along) / along.length_squared()).clamp(0.0, 1.0);
+                let floor = a.y + t * (b.y - a.y);
+                let offset = p - (a_xz + along * t);
+                let lateral = offset.length();
+                let original_width = passage.half_width_m + expansion;
+                let mut width = original_width;
+                let mut roof_recess = 0.0;
+                if natural {
+                    let height = ((point.y - floor) / passage.headroom_m).clamp(0.0, 1.0);
+                    let side = along.perp_dot(offset) / (along.length() * lateral.max(0.01));
+                    let tilt = (height * 2.5 + point.x * 0.87 + point.z * 0.72 + self.weather_phase).sin();
+                    let undercut = (4.0 * height * (1.0 - height)).clamp(0.0, 1.0);
+                    width += recess * (0.17 + undercut * (0.49 + 0.34 * side * tilt));
+                    roof_recess = recess * (0.56 + 0.38 * side * tilt);
+                }
+                let below = floor - passage.flat_floor_allowance_m - floor_recess - point.y;
+                let crown = if vault {
+                    (1.0 - (lateral / width).powi(2)).max(0.0).sqrt() * passage.vault_rise_m
+                } else {
+                    0.0
+                };
+                let above = point.y - (floor + passage.headroom_m + expansion + roof_recess + crown);
+                let distance = (lateral - width).max(below).max(above);
+                if distance < first {
+                    second = first;
+                    first = distance;
+                    merge_height = if natural { ((point.y - floor) * 3.0).clamp(0.0, 1.0) } else { 0.0 };
+                } else {
+                    second = second.min(distance);
+                }
+            }
+        }
+        if natural {
+            // The nearest two sweeps produce a bounded fillet at junctions.
+            // The authored tread stays fixed under the softened walls and vault.
+            let blend = ((0.44 - (second - first)) / 0.44).max(0.0);
+            first - 0.11 * blend * blend * merge_height
+        } else {
+            first
+        }
     }
 
     /// Use one shared chunk grid for collision and visible surfaces.
@@ -393,8 +428,17 @@ impl<F: SdfField> RockCaveField<F> {
         self.weathering * gain * self.weather_scale_m.min(4.0)
     }
 
+    fn natural_recess_m(&self) -> f32 {
+        match self.formation {
+            RockFormation::Limestone => 0.41,
+            RockFormation::ColumnarBasalt => 0.30,
+            _ => 0.34,
+        }
+    }
+
     fn maximum_expansion(&self) -> f32 {
         self.weathering_amplitude() + self.relief_m
+            + if self.natural_passage { self.natural_recess_m() + 0.11 } else { 0.0 }
     }
 
     fn void_distance(&self, point: Vec3) -> f32 {
@@ -809,5 +853,45 @@ mod tests {
                 .first()
                 .map(|((a, b), n)| (a.map(f32::from_bits), b.map(f32::from_bits), n)),
         );
+    }
+}
+
+#[cfg(test)]
+mod natural_passage_tests {
+    use super::*;
+
+    #[test]
+    fn rockforge_natural_profile_adds_asymmetric_recesses_outside_protected_clearance() {
+        let mut recipe = RockRecipe::preset(RockFormation::Limestone, 8.0, 4.0, 93);
+        recipe.output = RockOutput::Tunnel;
+        let passage = || RockPassage {
+            waypoints: vec![Vec3::new(-3.0, 0.0, 0.0), Vec3::ZERO, Vec3::new(3.0, 0.0, 0.0)],
+            half_width_m: 0.95,
+            headroom_m: 2.1,
+            flat_floor_allowance_m: 0.12,
+            vault_rise_m: 0.4,
+        };
+        let host = || Ellipsoid { extent: Vec3::splat(8.0) };
+        let primitive = RockCaveField::new(host(), vec![passage()], &recipe).unwrap();
+        recipe.structure.natural_passage = true;
+        let natural = RockCaveField::new(host(), vec![passage()], &recipe).unwrap();
+
+        let mut added_recess = false;
+        let mut asymmetric = false;
+        for ix in -12..=12 {
+            let x = ix as f32 * 0.19;
+            for y in [0.11, 0.58, 1.29, 1.87] {
+                for z in [-0.90, 0.0, 0.90] {
+                    let point = Vec3::new(x, y, z);
+                    assert!(natural.clearance_distance(point) < 0.0);
+                    assert!(natural.void_distance(point) <= primitive.void_distance(point));
+                }
+                let a = Vec3::new(x, y, 1.06);
+                let b = Vec3::new(x, y, -1.06);
+                added_recess |= primitive.void_distance(a) > 0.0 && natural.void_distance(a) < 0.0;
+                asymmetric |= (natural.void_distance(a) - natural.void_distance(b)).abs() > 0.055;
+            }
+        }
+        assert!(added_recess && asymmetric);
     }
 }

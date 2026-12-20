@@ -18,9 +18,9 @@ The named studies establish geometry, scale and material direction. Future famil
 
 | Fixture | Authored geology and dressing | Causeway approach |
 | --- | --- | --- |
-| **Limestone karst** | Dissolution, pale beds and the widest branch chamber of the three. Layered portal pieces carry the bedding outside. | Gravel with a soft verge |
-| **Basalt tube** | A wider, rounder dark passage, a low shelf profile and angular portal fragments. | Cobblestone with a soft verge |
-| **Sandstone joint shelter** | A tighter, drier passage with shallow ledges, a raked sandstone buttress and a local oxidation accent. The shape explores joint control from the family studies. | Gravel with a soft verge |
+| **Limestone karst** | Dissolution, pale beds and the widest branch chamber of the three. Layered portal pieces carry the bedding outside. | Rutted dirt and a cliff-terrace spur |
+| **Basalt tube** | A wider, rounder dark passage, a low shelf profile and angular portal fragments. | Rutted dirt and a cliff-terrace spur |
+| **Sandstone joint shelter** | A tighter, drier passage with shallow ledges, a raked sandstone buttress and a local oxidation accent. The shape explores joint control from the family studies. | Rutted dirt and a cliff-terrace spur |
 
 Each fixture uses a continuous ridge sampled on two aligned terrain grids. The stable route beats are the Causeway entry, the terminal apron, the portal, the underground seam, the fork, the branch reveal and the daylight exit. The main path and branch share one cave recipe. An additional short sweep broadens the chamber so the player can turn around. The branch regeneration retains its join to the main route and changes the far end. Use the authored constants in the fixture as the position and camera reference. [Native fixture recipes](../../crates/foreplay-player/examples/rockforge_cave_walk/fixture.rs)
 
@@ -58,3 +58,9 @@ cargo run --locked -p foreplay-player --bin foreplay-player -- \
 ```
 
 Click inside to look with the mouse. Use WASD or the arrow keys to walk and hold Shift to hurry. Press 1, 2 or 3 to switch caves. R reloads the selected scene and regenerates its terrain and collision. Esc releases the mouse, and a second Esc closes the window. The terrace trail branches left from the approach. The underground chamber branches right just beyond the tile seam.
+
+### Natural and carved profiles
+
+The natural profile keeps the same protected route and adds asymmetric recesses that vary along the wall and lean into the vault. A bounded blend rounds the junction between overlapping passages above the tread. Upward-facing pockets use Causeway's ground material in addition to bedrock, with gravel in limestone and basalt and dirt on the sandstone floor. The pocket field varies the deposits over the route and preserves exposed bedrock between them. Limestone opens into broader scallops, basalt keeps a more continuous roof, and sandstone retains prominent bedding. Disable **Natural passage profile** to get the carved section for deliberately cut tunnels. Run the example with `--primitive` to generate the carved comparison from the same route and recipe.
+
+The supplied photo references suggest three distinct art targets. The dark tunnel emphasizes fractured wall pockets and coarse gravel underfoot. The ochre chamber emphasizes a continuous arch with quiet stretches of bedrock and sediment at the margins. The ribbed slot emphasizes a pinched silhouette and continuous directional bands. These are visual references for the basalt, limestone and sandstone studies respectively. Each needs a different balance of contour, surface relief, floor deposits and light.

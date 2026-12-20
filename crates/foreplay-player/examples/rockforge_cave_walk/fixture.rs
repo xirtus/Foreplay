@@ -131,7 +131,7 @@ impl Family {
     }
 }
 
-pub fn built_scene(family: Family) -> Result<IrScene, String> {
+pub fn built_scene(family: Family, natural: bool) -> Result<IrScene, String> {
     let mut scene = IrScene::new(family.name());
     let (formation, dressing, dissolution, crown, spacing) = family.geology();
     let seed = match family {
@@ -154,6 +154,7 @@ pub fn built_scene(family: Family) -> Result<IrScene, String> {
         Family::Sandstone => 18.0,
     };
     recipe.strata_spacing_m = Some(spacing);
+    recipe.structure.natural_passage = natural;
     recipe.structure.surface_relief_m = Some(match family {
         Family::Karst => 0.17,
         Family::Basalt => 0.115,
@@ -220,7 +221,7 @@ pub fn built_scene(family: Family) -> Result<IrScene, String> {
     ];
     // The exposed natural approach meets the tapered road before the actual
     // portal. Keep the void clear of Causeway's protected terminal shoulders.
-    recipe.passages[0].waypoints_m[0] = [-4.13, 0.11, 0.0];
+    recipe.passages[0].waypoints_m[0] = [if natural { -4.02 } else { -4.13 }, 0.11, 0.0];
     let host_material = RockRecipeBinding {
         recipe: recipe.clone(),
     }
