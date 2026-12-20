@@ -43,3 +43,18 @@ cargo run --locked -p foreplay-player --example rockforge_cave_walk -- output/ro
 The example writes authored and regenerated Foreplay scenes and a traversal receipt. With `--capture` it also requests four hardware-rendered viewpoints for each regenerated cave and builds an HTML gallery. Those views cover the Causeway approach, the underground seam, the branch chamber and the exit. The images are the visual review surfaces for grade continuity, silhouette, bedding, contact, lighting and route legibility. [Native verification example](../../crates/foreplay-player/examples/rockforge_cave_walk.rs)
 
 Future acceptance for incremental regeneration should compare canonical mesh and seam digests, confirm support geometry is identical outside the edited area, preserve unaffected route anchors, and report recook time and scope. Add negative tests that introduce a floor gap, a seam cap and a blocked branch, then check that each breaks the appropriate route assertion. Evaluate local recook and in-place player support separately from the current scene reload. [Standalone chunk-seam controller tests](../../crates/foreplay-player/tests/rockforge_world.rs)
+
+## Terrain relief and native walking
+
+The route now includes a Causeway dirt spur along the western cliff bench. It has a gradual climb, low rollers and rutted dirt tread. The exposed ridge is built from steep beds, joint cuts and eroded ground on one continuous height function. The limestone walls use stronger bedding and dissolution, basalt has a rounder profile and joint pockets, and sandstone favors stepped beds and seams. A relief value on the rock structure controls recess depth. The carved surface and collision share the visible ledges, and fine grain and cracks are evaluated by MatSynth without a texture atlas. The passage carve limits tessellation to the swept footprint.
+
+To walk the regenerated scenes in one native Player window, generate them with the capture command above, then run:
+
+```sh
+cargo run --locked -p foreplay-player --bin foreplay-player -- \
+  --walk-scene output/rockforge-cave-walk/limestone-karst/regenerated.fscn \
+  --walk-scene output/rockforge-cave-walk/basalt-tube/regenerated.fscn \
+  --walk-scene output/rockforge-cave-walk/sandstone-slot/regenerated.fscn
+```
+
+Click inside to look with the mouse. Use WASD or the arrow keys to walk and hold Shift to hurry. Press 1, 2 or 3 to switch caves. R reloads the selected scene and regenerates its terrain and collision. Esc releases the mouse, and a second Esc closes the window. The terrace trail branches left from the approach. The underground chamber branches right just beyond the tile seam.

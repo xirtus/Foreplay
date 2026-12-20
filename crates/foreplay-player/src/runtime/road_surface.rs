@@ -38,7 +38,8 @@ pub(super) struct RoadScene {
     pub(super) draws: Vec<HardwareDrawItem3D>,
     pub(super) diagnostics: Vec<String>,
     pub(super) cave_sources: BTreeSet<NodeId>,
-    pub(super) cave_materials: BTreeMap<usize, LiveRockMaterial>,
+    pub(super) rock_materials: BTreeMap<usize, LiveRockMaterial>,
+    pub(super) terrain_draws: Vec<usize>,
     receivers: Vec<RoadNeptuneReceiver>,
 }
 
@@ -378,9 +379,10 @@ impl RoadScene {
             if let Some(receiver) = tile.receiver {
                 loaded.receivers.push(receiver);
             }
-            if let Some(layer) = tile.cave_geology.first() {
-                loaded.cave_materials.insert(loaded.draws.len(), layer.material.live());
+            if let Some(layer) = tile.cave_geology.first().or_else(|| tile.binding.geology.first()) {
+                loaded.rock_materials.insert(loaded.draws.len(), layer.material.live());
             }
+            loaded.terrain_draws.push(loaded.draws.len());
             loaded.draws.push(surface);
             loaded.draws.extend(super::road_visuals::build(&tile.ecology));
             for (id, crossing) in tile.crossings {
@@ -497,7 +499,8 @@ fn make_draw(
     cave_geology: &[TerrainRockPaint],
 ) -> HardwareDrawItem3D {
     let roughness = surface_roughness(material);
-    let verge = Vec3::new(0.32, 0.38, 0.23);
+    let primary = cave_geology.first().or_else(|| geology.first());
+    let exposed_geology = primary.is_some_and(|layer| layer.material.live().relief[0] > 0.0);
     let origin = Vec2::from_array(terrain.origin_xz_m);
     let extent = Vec2::from_array(terrain.bounds_max_xz_m()) - origin;
     let vertices = mesh
@@ -521,17 +524,32 @@ fn make_draw(
             let blend = region.zone_blend.clamp(0.0, 1.0);
             let wetness = checkpoint.map_or(0.0, |state| state.wetness_at(xz));
             let normal = normal.normalize_or(Vec3::Y);
+            let position_m = Vec3::from_array(position);
+            let soil = 0.5 + 0.5 * (xz.x * 1.08 + xz.y * 1.39).sin()
+                * (xz.x * 2.1 - xz.y * 0.88).sin();
+            let verge = if exposed_geology {
+                Vec3::new(0.24, 0.23, 0.15).lerp(Vec3::new(0.36, 0.30, 0.21), soil)
+            } else {
+                Vec3::new(0.32, 0.38, 0.23)
+            };
             let mut terrain_color = verge;
-            if blend > 0.0 {
-                if let Some((layer, weight)) = geology.iter().map(|layer| (layer, layer.weight(xz)))
+            let mut cave_coverage = 0.0;
+            let mut cave_masks = [0; 4];
+            if blend > 0.0
+                && let Some((layer, weight)) = geology.iter().map(|layer| (layer, layer.weight(xz)))
                     .filter(|(_, weight)| *weight > 0.0)
                     .max_by(|a, b| a.1.total_cmp(&b.1))
-                {
-                    let exposed = (1.0 - normal.y).clamp(0.0, 1.0);
-                    terrain_color = verge.lerp(
-                        layer.color(Vec3::from_array(position), normal, wetness),
-                        weight * (0.24 + exposed * 0.76),
-                    );
+            {
+                let exposed = ((1.0 - normal.y) * 2.3 + (position_m.y - 0.4) * 0.35).clamp(0.0, 1.0);
+                let coverage = if exposed_geology {
+                    (weight * (0.50 + exposed * 2.30)).min(1.0)
+                } else {
+                    weight * (0.24 + (1.0 - normal.y).clamp(0.0, 1.0) * 0.76)
+                };
+                terrain_color = verge.lerp(layer.color(position_m, normal, wetness), coverage);
+                if primary.is_some_and(|primary| layer.material == primary.material) {
+                    cave_coverage = coverage * blend;
+                    cave_masks = layer.masks(position_m, normal, wetness).packed();
                 }
             }
             let mut color = if blend >= 1.0 {
@@ -540,8 +558,6 @@ fn make_draw(
                 let albedo = super::road_visuals::surface_albedo(material, xz, pitch_m);
                 (albedo * (1.0 - wetness * 0.29)).lerp(terrain_color, blend)
             };
-            let mut cave_coverage = 0.0;
-            let mut cave_masks = [0; 4];
             if let Some(primary) = cave_geology.first() {
                 let index = (cell_z * terrain.width + cell_x) as usize;
                 let next = index + terrain.width as usize;
@@ -558,7 +574,7 @@ fn make_draw(
                 {
                     let weight = (weight * 3.5).min(1.0);
                     let position = Vec3::from_array(position);
-                    let wetness = wetness.max(0.28);
+                    let wetness = wetness.max(0.14);
                     color = color.lerp(layer.color(position, normal, wetness), weight);
                     if layer.material == primary.material {
                         cave_coverage = weight;

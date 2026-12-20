@@ -12,6 +12,7 @@ name = "foreplay-player"
 path = "src/main.rs"
 
 [dependencies]
+rapier3d.workspace = true
 foreplay-ir = { path = "../foreplay-ir" }
 foreplay-assets = { path = "../foreplay-assets" }
 foreplay-persona = { path = "../foreplay-persona" }

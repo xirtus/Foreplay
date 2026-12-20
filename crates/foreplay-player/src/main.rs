@@ -6,6 +6,7 @@
 //! - `--run-fscn-headless <path> [ticks]`: Hydrate `.fscn` scene and run at 120 Hz
 //! - `--headless --ticks <N>`: Batch headless simulation
 //! - `--scene <file.fscn>`: Custom scene loading
+//! - Repeated `--walk-scene <file.fscn>`: Numbered native RockForge walk scenes
 //! - `--debug-ipc <127.0.0.1:port>`: Loopback PIE debug server
 //! - `--windowed`: Desktop window loop via `winit 0.30`
 //! - `--frames N`: Stop after N presented frames in windowed mode
@@ -58,6 +59,7 @@ mod hyper_widgets;
 mod local_apps;
 mod oxide_mst_view;
 mod presentation;
+mod rockforge_walk_window;
 mod showcase_audio;
 mod showcase_beacons;
 mod showcase_biome;
@@ -80,9 +82,11 @@ mod showcase_wisp;
 mod temple_sound;
 mod temple_view;
 
-use bevy_math::Vec3;
+use bevy_math::{Vec2, Vec3};
 use foreplay_ir::{IrScene, IrValue, NodeId};
+use foreplay_player::rockforge_walk::RockForgeWalk;
 use foreplay_player::runtime::create_ir_node;
+use rockforge_walk_window::WalkWindow;
 use foreplay_player::showcase::Game;
 use foreplay_player::{
     detect_current_exe_embedded_pack, embed_pack_trailer, extract_embedded_pack_from_bytes,
@@ -235,6 +239,17 @@ fn main() {
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
+            "--walk-scene" if args.get(i + 1).is_some_and(|s| !s.starts_with("--")) => {
+                if !args[..i].iter().any(|arg| arg == "--walk-scene") {
+                    scene_path = Some(args[i + 1].clone());
+                }
+                windowed = true;
+                i += 2;
+            }
+            "--walk-scene" => {
+                eprintln!("--walk-scene requires a path to an authored .fscn");
+                std::process::exit(2);
+            }
             "--scene" if args.get(i + 1).is_some_and(|s| !s.starts_with("--")) => {
                 scene_path = Some(args[i + 1].clone());
                 i += 2;
@@ -625,6 +640,9 @@ struct PlayerApp {
     window: Option<Arc<Window>>,
     presenter: Option<SurfaceSwapchainPresenter<'static>>,
     rockforge_blitter: Option<wgpu::util::TextureBlitter>,
+    walk: Option<WalkWindow>,
+    walk_paths: Vec<String>,
+    walk_index: usize,
     temple: Option<temple_view::TempleView>,
     mounted:Option<hyper_view::Options>,
     hyper:Option<hyper_view::View>,
@@ -643,6 +661,47 @@ struct PlayerApp {
 }
 
 impl PlayerApp {
+    fn walk_title(&self, scene: &str) -> String {
+        if self.walk_paths.len() > 1 {
+            format!("{scene}  •  Click to look · WASD · 1–{} caves · R recook", self.walk_paths.len())
+        } else {
+            format!("{scene}  •  Click to look · WASD · R recook")
+        }
+    }
+
+    fn recook_walk(&mut self, index: usize) -> Result<(), String> {
+        let scene = match self.walk_paths.get(index) {
+            Some(path) => load_scene_from_path(path)?,
+            None if index == 0 && self.walk_paths.is_empty() => self.scene.clone(),
+            None => return Ok(()),
+        };
+        let name = scene.name.clone();
+        let mut runtime = PlayerRuntime::new(scene);
+        let walk = RockForgeWalk::start(&mut runtime)?.ok_or("Scene has no walk camera")?;
+        let window = self.window.as_ref().ok_or("Player window is unavailable")?;
+        let size = window.inner_size();
+        let render_device = &runtime.render_device;
+        let adapter = render_device.adapter().ok_or("No graphics adapter for RockForge walk")?;
+        let device = render_device.device().ok_or("No graphics device for RockForge walk")?;
+        let surface = render_device.instance().create_surface(window.clone())
+            .map_err(|error| error.to_string())?;
+        let presenter = SurfaceSwapchainPresenter::new(
+            surface, adapter, device, size.width.max(1), size.height.max(1), true,
+        );
+        let title = self.walk_title(&name);
+        self.rockforge_blitter = None;
+        self.presenter = Some(presenter);
+        self.runtime = Some(runtime);
+        let mut view = WalkWindow::new(walk);
+        view.capture = self.cursor_captured;
+        self.walk = Some(view);
+        self.walk_index = index;
+        window.set_title(&title);
+        window.request_redraw();
+        println!("RockForge walk ready: {name}");
+        Ok(())
+    }
+
     fn sync_cursor_capture(&mut self) {
         let want = self
             .hyper
@@ -651,7 +710,8 @@ impl PlayerApp {
             || self
                 .oxide
                 .as_ref()
-                .is_some_and(oxide_mst_view::OxideMstView::wants_cursor_capture);
+                .is_some_and(oxide_mst_view::OxideMstView::wants_cursor_capture)
+            || self.walk.as_ref().is_some_and(|walk| walk.capture);
         if want == self.cursor_captured {
             return;
         }
@@ -668,6 +728,8 @@ impl PlayerApp {
                     view.release_cursor_capture();
                 } else if let Some(view) = &mut self.oxide {
                     view.release_cursor_capture();
+                } else if let Some(walk) = &mut self.walk {
+                    walk.capture = false;
                 }
             } else {
                 let _ = window.set_cursor_grab(CursorGrabMode::None);
@@ -704,6 +766,16 @@ impl ApplicationHandler for PlayerApp {
             if let Ok(win) = event_loop.create_window(win_attrs) {
                 let arc_win = Arc::new(win);
                 self.window = Some(arc_win.clone());
+
+                if self.scene.nodes.values().any(|node| node.class_name == "Camera3D"
+                    && node.properties.contains_key("walk_spawn"))
+                {
+                    if let Err(error) = self.recook_walk(0) {
+                        self.failure = Some(error);
+                        event_loop.exit();
+                    }
+                    return;
+                }
 
                 let mut runtime = PlayerRuntime::new(self.scene.clone());
                 if let Some(ref addr) = self.debug_ipc_addr {
@@ -828,6 +900,9 @@ impl ApplicationHandler for PlayerApp {
         event: DeviceEvent,
     ) {
         if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
+            if self.cursor_captured && let Some(view) = &mut self.walk {
+                view.walk.look(Vec2::new(dx as f32, dy as f32));
+            }
             if let Some(view) = &mut self.hyper
                 && view.wants_cursor_capture()
             {
@@ -870,6 +945,32 @@ impl ApplicationHandler for PlayerApp {
                         if quit {
                             event_loop.exit();
                         }
+                    } else if self.walk.is_some() {
+                        let pressed = event.state.is_pressed();
+                        let index = match code {
+                            KeyCode::Digit1 => Some(0), KeyCode::Digit2 => Some(1),
+                            KeyCode::Digit3 => Some(2), KeyCode::Digit4 => Some(3),
+                            KeyCode::Digit5 => Some(4), KeyCode::Digit6 => Some(5),
+                            KeyCode::Digit7 => Some(6), KeyCode::Digit8 => Some(7),
+                            KeyCode::Digit9 => Some(8), KeyCode::KeyR => Some(self.walk_index),
+                            _ => None,
+                        };
+                        if pressed && let Some(index) = index {
+                            if let Err(error) = self.recook_walk(index) {
+                                eprintln!("RockForge recook failed: {error}");
+                            }
+                        } else if let Some(walk) = &mut self.walk {
+                            if code == KeyCode::Escape && pressed {
+                                if walk.capture {
+                                    walk.focus_lost();
+                                    self.sync_cursor_capture();
+                                } else {
+                                    event_loop.exit();
+                                }
+                            } else {
+                                walk.key(code, pressed);
+                            }
+                        }
                     }else if code == KeyCode::Escape && event.state.is_pressed() {
                         event_loop.exit();
                     } else if let Some(view) = &mut self.showcase {
@@ -893,6 +994,12 @@ impl ApplicationHandler for PlayerApp {
             }
             WindowEvent::MouseInput{state,button,..}=>{
                 use winit::event::MouseButton;
+                if state.is_pressed() && button == MouseButton::Left
+                    && let Some(walk) = &mut self.walk
+                {
+                    walk.capture = true;
+                    self.sync_cursor_capture();
+                }
                 if let Some(v)=&mut self.hyper && matches!(button,MouseButton::Left|MouseButton::Right){
                     if let Err(e)=v.click(button==MouseButton::Right,state.is_pressed()){self.failure=Some(e);event_loop.exit();}
                     let quit = v.quit;
@@ -918,6 +1025,9 @@ impl ApplicationHandler for PlayerApp {
                 if let Some(v)=&mut self.hyper{v.focus_lost();}
                 if let Some(v) = &mut self.oxide {
                     v.focus_lost();
+                }
+                if let Some(walk) = &mut self.walk {
+                    walk.focus_lost();
                 }
                 self.sync_cursor_capture();
                 if let Some(view) = &mut self.showcase {
@@ -949,6 +1059,9 @@ impl ApplicationHandler for PlayerApp {
                         runtime.poll_polyamour_live_link();
                     } else {
                         runtime.step_frame(1.0 / 60.0);
+                        if let Some(walk) = &mut self.walk {
+                            walk.step(runtime);
+                        }
                         if runtime.has_rockforge_draws()
                             && let (Some(presenter), Some(window)) = (&self.presenter, &self.window)
                         {
@@ -1067,6 +1180,13 @@ fn run_windowed(scene: IrScene, debug_ipc_addr: Option<&str>, args: &[String], g
     let event_loop = EventLoop::new().expect("event loop creates");
     event_loop.set_control_flow(ControlFlow::Wait);
 
+    let mut walk_paths = args.windows(2)
+        .filter(|pair| pair[0] == "--walk-scene")
+        .map(|pair| pair[1].clone()).take(9).collect::<Vec<_>>();
+    if walk_paths.is_empty() && let Some(pair) = args.windows(2).find(|pair| pair[0] == "--scene") {
+        walk_paths.push(pair[1].clone());
+    }
+
     let mut app = PlayerApp {
         scene,
         debug_ipc_addr: debug_ipc_addr.map(|s| s.to_string()),
@@ -1074,6 +1194,9 @@ fn run_windowed(scene: IrScene, debug_ipc_addr: Option<&str>, args: &[String], g
         window: None,
         presenter: None,
         rockforge_blitter: None,
+        walk: None,
+        walk_paths,
+        walk_index: 0,
         temple: None,
         hyper: None,
         oxide_mode: args.iter().any(|s| matches!(s.as_str(), "--oxide" | "--mst" | "--oxide-join")),

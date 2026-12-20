@@ -596,6 +596,8 @@ pub struct UnifiedDrawExtras {
     pub stable_instance_id: Option<u64>,
     /// Optional texture-free MatSynth surface for static RockForge draws.
     pub live_rock: Option<LiveRockMaterial>,
+    /// Footprint-filtered ground grain on native terrain and road support draws.
+    pub terrain_detail: bool,
 }
 
 impl Default for UnifiedDrawExtras {
@@ -609,6 +611,7 @@ impl Default for UnifiedDrawExtras {
             instance_flags: 0,
             stable_instance_id: None,
             live_rock: None,
+            terrain_detail: false,
         }
     }
 }
@@ -890,7 +893,7 @@ struct UnifiedModelUniforms {
     emission: [f32; 4],
     /// `[roughness, metallic, use_skinning, palette_offset]`
     params: [f32; 4],
-    /// `[sss_strength, sss_profile_f32, reactive_mask, 0.0]`
+    /// `[sss_strength, sss_profile_f32, reactive_mask, terrain_detail]`
     extras: [f32; 4],
     rock: LiveRockMaterial,
 }
@@ -1062,6 +1065,15 @@ fn fs_gbuffer(in: VertexOut) -> GBufferOut {
     let dy = dpdy(in.world_pos);
     let px = dpdx(in.rock_pos);
     let py = dpdy(in.rock_pos);
+    if u_model.extras.w > 0.0 && in.rock_coverage < 0.99 {
+        let footprint = max(length(dx), length(dy));
+        let coarse = rock_band(in.world_pos, 0.48, footprint, 0x4e3u);
+        let grit = rock_band(in.world_pos, 0.083, footprint, 0x7a1u);
+        let strength = 1.0 - clamp(in.rock_coverage, 0.0, 1.0);
+        let gradient = (coarse.yzw * 0.024 + grit.yzw * 0.013) * strength;
+        n = rock_bump(n, dx, dy, dot(gradient, dx), dot(gradient, dy));
+        albedo *= 1.0 + strength * ((coarse.x - 0.5) * 0.3 + (grit.x - 0.5) * 0.57);
+    }
     if u_model.rock.base_grain.w > 0.0 && in.rock_coverage > 0.0 {
         let mat = u_model.rock;
         let footprint = max(length(rock_warp(px, mat.bedding)), length(rock_warp(py, mat.bedding)));
@@ -3311,7 +3323,7 @@ impl UnifiedSceneRenderer {
                     if item.skin_palette_index.is_some() { 1.0 } else { 0.0 },
                     item.skin_palette_index.unwrap_or(0) as f32,
                 ],
-                extras: [extra.sss_strength, extra.sss_profile_index as f32, extra.reactive_mask, 0.0],
+                extras: [extra.sss_strength, extra.sss_profile_index as f32, extra.reactive_mask, if extra.terrain_detail { 1.0 } else { 0.0 }],
                 rock: extra.live_rock.filter(|_| item.skin_palette_index.is_none()).unwrap_or_default(),
             };
             self.scratch.model_ubo_bytes[slot_off..slot_off + model_u_sz]

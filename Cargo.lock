@@ -2002,6 +2002,7 @@ dependencies = [
  "neptune",
  "oxide-mst",
  "pollster",
+ "rapier3d",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

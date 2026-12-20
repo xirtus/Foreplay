@@ -19,6 +19,7 @@ pub mod nanite_metropolis_runtime;
 pub mod oxide_mst;
 pub mod persona_runtime;
 pub mod polyamour_runtime;
+pub mod rockforge_walk;
 pub mod runtime;
 pub mod road_neptune;
 pub mod rock_water;

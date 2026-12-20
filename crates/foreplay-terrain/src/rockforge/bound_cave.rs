@@ -11,7 +11,7 @@ use foreplay_ir::{
     terrain_recipe::{TerrainFeature, TerrainRecipe, TerrainRecipeBinding},
 };
 
-use super::RockCaveField;
+use super::{RockCaveField, RockPassage};
 use crate::roads::{
     authored::RoadPatchMesh,
     scene::{SceneRoad, cook_scene_roads},
@@ -197,17 +197,21 @@ fn passage_footprints(caves: &[RockRecipe]) -> Result<Vec<PassageFootprint>, Str
     let mut footprints = Vec::new();
     for recipe in caves {
         let field = RockCaveField::from_recipe(SolidTerrain, recipe)?;
-        let expansion = field.weathering * field.weather_scale_m.min(4.0);
-        for passage in &field.passages {
-            let radius = passage.half_width_m + expansion + TILE_PADDING_M;
-            footprints.extend(passage.waypoints.windows(2).map(|edge| PassageFootprint {
-                a: xz(edge[0]),
-                b: xz(edge[1]),
-                radius,
-            }));
-        }
+        footprints.extend(field_footprints(&field));
     }
     Ok(footprints)
+}
+
+fn field_footprints(field: &RockCaveField<SolidTerrain>) -> Vec<PassageFootprint> {
+    let expansion = field.maximum_expansion();
+    field.passages.iter().flat_map(|passage: &RockPassage| {
+        let radius = passage.half_width_m + expansion + TILE_PADDING_M;
+        passage.waypoints.windows(2).map(move |edge| PassageFootprint {
+            a: xz(edge[0]),
+            b: xz(edge[1]),
+            radius,
+        })
+    }).collect()
 }
 
 #[derive(Clone, Copy)]
@@ -357,6 +361,13 @@ pub fn cave_tile_group(
 struct Volume {
     field: RockCaveField<SolidTerrain>,
     bounds: Bounds,
+    footprints: Vec<PassageFootprint>,
+}
+
+impl Volume {
+    fn intersects(&self, area: Bounds) -> bool {
+        self.bounds.intersects(area) && self.footprints.iter().any(|footprint| footprint.intersects(area))
+    }
 }
 
 fn xz(point: Vec3) -> Vec2 {
@@ -535,8 +546,11 @@ fn carve_welded_surface(
     let mut volumes = Vec::with_capacity(caves.len());
     for recipe in caves {
         let field = RockCaveField::from_recipe(SolidTerrain, recipe)?;
-        let expansion = field.weathering * field.weather_scale_m.min(4.0);
+        let expansion = field.maximum_expansion();
         let mut area = Bounds::empty();
+        if field.relief_m > 0.0 {
+            pitch = pitch.min(0.22);
+        }
         for passage in &field.passages {
             let radius = Vec2::splat(passage.half_width_m + expansion + TILE_PADDING_M);
             pitch = pitch
@@ -552,6 +566,7 @@ fn carve_welded_surface(
             return Err("RockForge passage must fit within the selected terrain support".into());
         }
         volumes.push(Volume {
+            footprints: field_footprints(&field),
             field,
             bounds: area,
         });
@@ -571,7 +586,7 @@ fn carve_welded_surface(
         let points = triangle.map(point);
         if !volumes
             .iter()
-            .any(|volume| volume.bounds.intersects(bounds(points)))
+            .any(|volume| volume.intersects(bounds(points)))
         {
             continue;
         }
@@ -620,7 +635,7 @@ fn carve_welded_surface(
         let local_volumes: Vec<_> = volumes
             .iter()
             .enumerate()
-            .filter(|(_, volume)| volume.bounds.intersects(local_bounds))
+            .filter(|(_, volume)| volume.intersects(local_bounds))
             .collect();
         let sample = |p| Sample {
             p,

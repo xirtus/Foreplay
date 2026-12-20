@@ -617,7 +617,7 @@ impl PlayerRuntime {
 
     /// Whether this scene submits RockForge draws through the unified hardware renderer.
     pub fn has_rockforge_draws(&self) -> bool {
-        (!self.rocks.draws.is_empty() || !self.roads.cave_materials.is_empty())
+        (!self.rocks.draws.is_empty() || !self.roads.rock_materials.is_empty())
             && self.render_device.is_hardware_accelerated()
     }
 
@@ -813,7 +813,10 @@ impl PlayerRuntime {
 
         let mut draw_items = self.roads.draws.clone();
         let mut draw_extras = vec![UnifiedDrawExtras::default(); draw_items.len()];
-        for (&index, &material) in &self.roads.cave_materials {
+        for &index in &self.roads.terrain_draws {
+            draw_extras[index].terrain_detail = true;
+        }
+        for (&index, &material) in &self.roads.rock_materials {
             draw_extras[index].live_rock = Some(material);
         }
         for (draw, live_rock) in self.rocks.draws_for_view(&cam, height) {
@@ -836,7 +839,11 @@ impl PlayerRuntime {
                     let col = extract_rgb_prop(node, "light_color").unwrap_or([1.0, 0.95, 0.9]);
                     let energy = extract_f32_prop(node, "light_energy").unwrap_or(2.0);
                     let shadow = extract_bool_prop(node, "shadow_enabled").unwrap_or(true);
-                    lights.push(ClusteredLight3D::directional(dir.to_array(), col, energy, shadow));
+                    let mut light = ClusteredLight3D::directional(dir.to_array(), col, energy, shadow);
+                    if let Some(bias) = extract_f32_prop(node, "shadow_normal_bias_m").filter(|v| v.is_finite()) {
+                        light.shadow_normal_bias = bias.clamp(0.0, 0.20);
+                    }
+                    lights.push(light);
                     continue;
                 }
                 "OmniLight3D" => {

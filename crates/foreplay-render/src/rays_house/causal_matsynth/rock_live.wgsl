@@ -10,6 +10,7 @@ struct LiveRock {
     bedding: vec4<f32>,
     field: vec4<f32>,
     optics: vec4<f32>,
+    relief: vec4<f32>,
     splats: array<LiveRockSplat, 4>,
 };
 
@@ -109,9 +110,39 @@ fn rock_surface(rock: LiveRock, position: vec3<f32>, footprint: f32,
     color = mix(color, vec3<f32>(0.46, 0.17, 0.065) * (0.77 + mottle * 0.4), coating.x * 0.75);
     color = mix(color, vec3<f32>(0.22, 0.29, 0.08) * (0.55 + mottle * 0.7), coating.y * (0.55 + pockets.x * 0.4));
     color = mix(color, vec3<f32>(0.71, 0.68, 0.59), coating.z * (0.25 + grain * 0.52));
+    var normal_gradient = gradient * pitch * rough * select(0.55, 0.45, rock.bedding.w > 0.0);
+    var occlusion = a.w;
+    if rock.relief.x > 0.0 {
+        let strength = min(1.0, rock.relief.x * 5.0);
+        let weather = rock_band(position, 0.88, footprint, seed ^ 0x331u);
+        let breaks = rock_band(p, 0.29, footprint, seed ^ 0x417u);
+        let grain_edge = rock_band(p, 0.072, footprint, seed ^ 0x83u);
+        let rock_height = dot(position, rock.bedding.xyz) + (weather.x - 0.5) * 0.18;
+        let phase_scale = 6.2831853 / max(rock.relief.y, 0.075);
+        let phase = rock_height * phase_scale;
+        let band_weight = (1.0 - smoothstep(0.11, 0.40, footprint / rock.relief.y))
+            * select(0.05, 1.0, rock.bedding.w > 0.0);
+        let seam = pow(0.5 + 0.5 * sin(phase), 5.0);
+        let edge = 2.5 * cos(phase) * pow(0.5 + 0.5 * sin(phase), 4.0) * phase_scale;
+        let recess = max(0.57 - breaks.x, 0.0);
+        let joints = recess * recess * 3.1;
+        let bed_gradient = (rock.bedding.xyz + weather.yzw * 0.18) * edge * band_weight;
+        let warped = breaks.yzw * (0.013 + recess * 0.13) + grain_edge.yzw * 0.009;
+        normal_gradient += strength * (weather.yzw * 0.019 + rock_warp(warped, rock.bedding) - bed_gradient * 0.0045);
+
+        let mineral_phase = dot(position, vec3<f32>(4.9, -2.7, 5.2)) + 4.1 * weather.x + 1.6 * breaks.x;
+        let mineral_seam = (1.0 - smoothstep(0.045, 0.24, abs(sin(mineral_phase))))
+            * smoothstep(0.44, 0.81, weather.x * 0.67 + breaks.x * 0.33)
+            * (1.0 - smoothstep(0.012, 0.069, footprint));
+        let contrast = 0.73 + weather.x * 0.35 + breaks.x * 0.37 - seam * band_weight * 0.29 - joints * 0.50;
+        color *= mix(1.0, contrast, strength);
+        color *= mix(vec3<f32>(1.0), vec3<f32>(0.79, 0.68, 0.56), strength * (1.0 - weather.x) * 0.64);
+        color = mix(color, color * vec3<f32>(1.37, 1.26, 1.13), mineral_seam * strength);
+        occlusion *= 1.0 - strength * (0.16 * seam * band_weight + 0.24 * joints);
+    }
     return LiveRockSurface(clamp(color, vec3<f32>(0.0), vec3<f32>(1.0)),
         clamp(rough + pit * 0.16 + (grain - 0.5) * 0.12 + dust * 0.10 - wet * 0.28 + coating.z * 0.14 + coating.y * 0.09, 0.04, 1.0),
-        gradient * pitch * rough * select(0.55, 0.45, rock.bedding.w > 0.0), a.w);
+        normal_gradient, occlusion);
 }
 
 // Surface gradient in world space from material-height derivatives. Bounded at

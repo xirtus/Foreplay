@@ -8,7 +8,7 @@ use std::{error::Error, fs, path::Path};
 use bevy_math::{Vec2, Vec3};
 use fixture::{ANGLE_VIEWS, BRANCH, Family, MAIN, built_scene, rebuild_branch, regenerated_branch};
 use foreplay_ir::{IrScene, IrValue};
-use foreplay_physics::ShapeConfig3D;
+use foreplay_player::rockforge_walk::RockForgeWalk;
 use foreplay_player::runtime::PlayerRuntime;
 use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
 
@@ -79,15 +79,28 @@ fn main() -> Result<(), Box<dyn Error>> {
             rebuilt
         );
         println!(
-            "{}: main and branch round trips passed before and after recook; floor {:.3} m → {:.3} m",
+            "{}: cave and terrace round trips passed before and after recook; floor {:.3} m → {:.3} m",
             family.key(),
             initial.branch_tip_height,
             rebuilt.branch_tip_height
         );
-        report.push(format!(
-            "{} · {} initial controller ticks · {} regenerated ticks · branch floor {:.3} → {:.3} m",
-            family.name(), initial.ticks, rebuilt.ticks, initial.branch_tip_height, rebuilt.branch_tip_height,
-        ));
+        assert!((initial.terrace_climb - rebuilt.terrace_climb).abs() < 0.001);
+        let mut receipt = format!(
+            "{} · {} initial and {} regenerated controller ticks · branch floor {:.3} → {:.3} m · terrace rise {:.2} m",
+            family.name(),
+            initial.ticks,
+            rebuilt.ticks,
+            initial.branch_tip_height,
+            rebuilt.branch_tip_height,
+            rebuilt.terrace_climb,
+        );
+        if capture {
+            receipt.push_str(&format!(
+                " · up to {} submitted triangles",
+                rebuilt.max_frame_triangles
+            ));
+        }
+        report.push(receipt);
     }
     fs::write(root.join("verification.txt"), report.join("\n") + "\n")?;
     if capture {
@@ -101,6 +114,8 @@ struct Proof {
     ticks: usize,
     approach_height: f32,
     branch_tip_height: f32,
+    terrace_climb: f32,
+    max_frame_triangles: u32,
 }
 
 fn verify(
@@ -113,7 +128,8 @@ fn verify(
     if !diagnostics.is_empty() {
         return Err(format!("terrain cook rejected the scene: {diagnostics:?}").into());
     }
-    player.physics_space.step(STEP);
+    let live_walk =
+        RockForgeWalk::start(&mut player)?.ok_or("scene missing its live walk spawn")?;
     // Keep the starting foot height and the transition floor tied to real support,
     // with no fallback plane or generated visible-only terrain.
     let floor = |x: f32, z: f32| {
@@ -153,6 +169,20 @@ fn verify(
         (seam_height[0] - seam_height[1]).abs() < 0.06,
         "step at tile seam"
     );
+    let terrace_samples = fixture::TERRACE.map(|point| {
+        let hit = floor(point[0], point[2]);
+        assert_eq!(
+            hit.body_id,
+            Some(fixture::ROAD),
+            "terrace uses Causeway support"
+        );
+        hit.point.y
+    });
+    let terrace_climb = terrace_samples[terrace_samples.len() - 1] - terrace_samples[0];
+    assert!(
+        terrace_climb > 0.16,
+        "terrace trail should climb the flank: {terrace_samples:?}"
+    );
     let tip = branch.last().expect("branch terminal");
     let tip_hit = floor(tip[0], tip[2]);
     assert_eq!(
@@ -174,37 +204,25 @@ fn verify(
     assert!(roof.point.y - tip_hit.point.y > HALF_HEIGHT * 2.0 + RADIUS * 2.0);
     let approach_height = approach.point.y;
     let branch_tip_height = tip_hit.point.y;
-    let shape = ShapeConfig3D::CapsuleY {
-        half_height: HALF_HEIGHT,
-        radius: RADIUS,
-    }
-    .to_shared_shape();
-    let controller = &mut player.character_controller;
-    controller.position = Vec3::new(
-        MAIN[0][0],
-        approach_height + HALF_HEIGHT + RADIUS + 0.02,
-        MAIN[0][2],
-    );
-    controller.step_height = 0.16;
-    controller.floor_snap_length = 0.16;
     let mut ticks = 0;
     let mut walk = |route: &[[f32; 3]]| -> Result<(), Box<dyn Error>> {
         for point in route {
             let target = Vec2::new(point[0], point[2]);
             let mut reached = false;
-            let initial = controller.position;
+            let initial = player.character_controller.position;
             for _ in 0..400 {
-                let delta = target - Vec2::new(controller.position.x, controller.position.z);
+                let position = player.character_controller.position;
+                let delta = target - Vec2::new(position.x, position.z);
                 if delta.length() < 0.055 {
                     reached = true;
                     break;
                 }
                 let steering = delta.normalize() * SPEED_MPS;
-                controller.velocity = Vec3::new(steering.x, -0.7, steering.y);
-                controller.move_and_slide(STEP, &player.physics_space, &shape);
+                live_walk.move_world(&mut player, steering, STEP);
+                let controller = &player.character_controller;
                 ticks += 1;
                 assert!(
-                    (0.39..=1.35).contains(&controller.position.y),
+                    (0.32..=2.45).contains(&controller.position.y),
                     "capsule left the designed floor approaching {point:?}: {:?}",
                     controller.position
                 );
@@ -217,7 +235,7 @@ fn verify(
             if !reached {
                 return Err(format!(
                     "controller blocked from {initial:?} approaching {point:?}: {:?}",
-                    controller.position
+                    player.character_controller.position
                 )
                 .into());
             }
@@ -234,6 +252,13 @@ fn verify(
         walk(std::slice::from_ref(point))?;
     }
 
+    walk(&fixture::TERRACE)?;
+    for point in fixture::TERRACE.iter().rev().skip(1) {
+        walk(std::slice::from_ref(point))?;
+    }
+    walk(&MAIN[..1])?;
+
+    let mut max_frame_triangles = 0;
     if let Some(folder) = capture {
         if !player.render_device.is_hardware_accelerated() {
             return Err("cave reference capture needs the Foreplay hardware renderer".into());
@@ -253,6 +278,7 @@ fn verify(
                 .insert("target".into(), IrValue::Vec3(target));
             let frame = player.render_offscreen_rockforge(960, 590)?;
             assert!(frame.used_hardware_gpu);
+            max_frame_triangles = max_frame_triangles.max(frame.telemetry.triangles);
             let file = fs::File::create(folder.join(format!("{name}.png")))?;
             PngEncoder::new(file).write_image(
                 &frame.rgba8,
@@ -266,6 +292,8 @@ fn verify(
         ticks,
         approach_height,
         branch_tip_height,
+        terrace_climb,
+        max_frame_triangles,
     })
 }
 
@@ -278,12 +306,13 @@ fn write_gallery(root: &Path, proof: &[String]) -> Result<(), Box<dyn Error>> {
                 "approach" => "Causeway approach",
                 "seam" => "RockForge passage at the tile seam",
                 "chamber" => "Optional chamber",
-                _ => "Natural floor at the exit",
+                "exit" => "Natural floor at the exit",
+                _ => "Causeway dirt rollers on the cliff terrace",
             };
             format!("<figure><img loading=\"lazy\" src=\"{key}/{shot}.png\" alt=\"{caption}\"><figcaption>{caption}</figcaption></figure>")
         }).collect();
         sections.push_str(&format!(
-            "<section><h2>{}</h2><p>{}</p><p class=\"receipt\">{result}</p><div class=\"frames\">{stills}</div><a href=\"{key}/regenerated.fscn\">Foreplay scene</a></section>",
+            "<section><h2>{}</h2><p>{}</p><p class=\"receipt\">{result}</p><div class=\"frames\">{stills}</div><a href=\"{key}/regenerated.fscn\">Regenerated Foreplay scene</a></section>",
             family.name(), family.description(),
         ));
     }
@@ -302,7 +331,7 @@ p{{color:#c5cdbf;margin:10px 0 15px}} header{{padding:34px 0 20px}} section{{pad
 figure{{margin:0;border-radius:8px;overflow:hidden;background:#29312a}}img{{width:100%;display:block}}
 figcaption{{padding:8px 11px;color:#e1e6d8}}a{{color:#adcca5}} .receipt{{color:#acd19f;font-size:.85rem}}
 @media(max-width:650px){{.frames{{grid-template-columns:1fr}}}}
-</style><main><header><h1>RockForge Cave Traverse</h1><p>Causeway trail · natural stone floor · two terrain tiles · optional chamber</p></header>{sections}</main></html>"#
+</style><main><header><h1>RockForge Cave Traverse</h1><p>Causeway terrace trail · natural stone floor · underground seam · branch chamber</p></header>{sections}</main></html>"#
         ),
     )?;
     Ok(())

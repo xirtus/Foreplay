@@ -264,6 +264,9 @@ pub struct RockCaveField<F> {
     weather_direction: Vec3,
     weather_altitude_m: Option<[f32; 2]>,
     weather_phase: f32,
+    relief_m: f32,
+    formation: RockFormation,
+    joint_axis: Vec3,
 }
 
 impl<F: SdfField> RockCaveField<F> {
@@ -312,6 +315,7 @@ impl<F: SdfField> RockCaveField<F> {
             )
         });
         let seed = recipe.weathering_seed.unwrap_or(recipe.seed);
+        let (joint_z, joint_x) = recipe.structure.joint_azimuth_deg.to_radians().sin_cos();
         Ok(Self {
             host,
             passages,
@@ -325,15 +329,24 @@ impl<F: SdfField> RockCaveField<F> {
             ),
             weather_altitude_m: dissolution.and_then(|layer| layer.height_range_m),
             weather_phase: (splitmix64(seed) >> 48) as f32 * (std::f32::consts::TAU / 65536.0),
+            relief_m: recipe.structure.surface_relief_m.unwrap_or(0.0),
+            formation: recipe.formation,
+            joint_axis: Vec3::new(joint_x, 0.17, joint_z),
         })
     }
 
     /// A negative result identifies protected route space before carving.
     pub fn clearance_distance(&self, point: Vec3) -> f32 {
-        self.passage_distance(point, 0.0, false)
+        self.passage_distance(point, 0.0, 0.0, false)
     }
 
-    fn passage_distance(&self, point: Vec3, expansion: f32, vault: bool) -> f32 {
+    fn passage_distance(
+        &self,
+        point: Vec3,
+        expansion: f32,
+        floor_recess: f32,
+        vault: bool,
+    ) -> f32 {
         let p = Vec2::new(point.x, point.z);
         self.passages
             .iter()
@@ -347,7 +360,7 @@ impl<F: SdfField> RockCaveField<F> {
                     let lateral = p.distance(a_xz + along * t);
                     let half_width = passage.half_width_m + expansion;
                     let side = lateral - half_width;
-                    let below = floor - passage.flat_floor_allowance_m - point.y;
+                    let below = floor - passage.flat_floor_allowance_m - floor_recess - point.y;
                     let crown = if vault {
                         (1.0 - (lateral / half_width).powi(2)).max(0.0).sqrt()
                             * passage.vault_rise_m
@@ -374,25 +387,59 @@ impl<F: SdfField> SdfField for RockCaveField<F> {
 }
 
 impl<F: SdfField> RockCaveField<F> {
+    fn weathering_amplitude(&self) -> f32 {
+        let upper = ((self.weathering - 0.42) / 0.58).clamp(0.0, 1.0);
+        let gain = 1.0 + 0.65 * upper * upper * (3.0 - 2.0 * upper);
+        self.weathering * gain * self.weather_scale_m.min(4.0)
+    }
+
+    fn maximum_expansion(&self) -> f32 {
+        self.weathering_amplitude() + self.relief_m
+    }
+
     fn void_distance(&self, point: Vec3) -> f32 {
-        let expansion = if self.weathering > 0.0
-            && self
-                .weather_altitude_m
-                .is_none_or(|[low, high]| (low..=high).contains(&point.y))
-        {
-            let hardness = self.geology.sample(point);
+        let weathered = self.weathering > 0.0
+            && self.weather_altitude_m.is_none_or(|[low, high]| (low..=high).contains(&point.y));
+        let hardness = if weathered || self.relief_m > 0.0 {
+            self.geology.sample(point)
+        } else {
+            1.0
+        };
+        let expansion = if weathered {
             let exposure = (point.dot(self.weather_direction) / self.weather_scale_m
                 + self.weather_phase)
                 .sin()
                 .max(0.0)
                 .powi(2);
-            let upper = ((self.weathering - 0.42) / 0.58).clamp(0.0, 1.0);
-            let gain = 1.0 + 0.65 * upper * upper * (3.0 - 2.0 * upper);
-            self.weathering * gain * self.weather_scale_m.min(4.0) * (1.0 - hardness) * exposure
+            self.weathering_amplitude() * (1.0 - hardness) * exposure
         } else {
             0.0
         };
-        self.passage_distance(point, expansion, true)
+        if self.relief_m <= 0.0 {
+            return self.passage_distance(point, expansion, 0.0, true);
+        }
+
+        // The same world-space rock field reaches across all tiles. Recesses
+        // only remove rock outside the authored minimum travel envelope.
+        let phase = self.weather_phase;
+        let mass = 0.5 + 0.5 * (point.x * 1.82 + point.y * 1.65 - point.z * 2.23 + phase).sin();
+        let scallop = 0.5 + 0.5 * (point.y * 2.35 + point.z * 2.72 - point.x * 1.83).cos();
+        let warp = (point.z * 3.2 + point.y * 1.9 - phase).sin() * 0.61;
+        let joint = 1.0 - (point.dot(self.joint_axis) * 7.7 + warp + phase).sin().abs();
+        let bed = 1.0 - hardness;
+        let profile = match self.formation {
+            RockFormation::Limestone => mass * 0.41 + scallop * 0.22 + joint.powi(3) * 0.22 + bed * 0.15,
+            RockFormation::ColumnarBasalt => mass * 0.41 + scallop * 0.46 + joint.powi(2) * 0.13,
+            _ => mass * 0.32 + scallop * 0.23 + joint.powi(3) * 0.19 + bed * 0.26,
+        };
+        let tread = 0.5 + 0.5 * (point.x * 5.4 + point.z * 4.6 + phase).sin()
+            * (point.z * 5.8 - point.x * 2.1).sin();
+        self.passage_distance(
+            point,
+            expansion + self.relief_m * profile,
+            self.relief_m.min(0.34) * 0.15 * tread,
+            true,
+        )
     }
 }
 

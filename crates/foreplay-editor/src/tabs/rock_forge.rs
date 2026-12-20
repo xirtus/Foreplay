@@ -717,6 +717,9 @@ pub(crate) fn recipe_controls(ui: &mut Ui, recipe: &mut RockRecipe, volume_outpu
                 );
             });
         }
+        if matches!(recipe.output, RockOutput::Cave | RockOutput::Tunnel | RockOutput::Cliff | RockOutput::Mountain) {
+            optional_scalar(ui, "Surface relief", &mut structure.surface_relief_m, 0.26, 0.0..=0.60, " m");
+        }
         if matches!(recipe.output, RockOutput::CutGem | RockOutput::RawCrystal) {
             let mut count = structure.facet_count.map(f32::from);
             optional_scalar(ui, "Facet count", &mut count, 8.0, 3.0..=64.0, "");

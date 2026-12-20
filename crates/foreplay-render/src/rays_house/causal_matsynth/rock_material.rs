@@ -93,6 +93,7 @@ pub struct LiveRockMaterial {
     pub bedding: [f32; 4],
     pub field: [f32; 4],
     pub optics: [f32; 4],
+    pub relief: [f32; 4],
     pub splats: [LiveRockSplat; MAX_ROCK_ATTRIBUTE_SPLATS],
 }
 
@@ -153,6 +154,8 @@ pub struct RockMaterial {
     geology_origin_m: Vec3,
     formation: RockFormation,
     mineral_seed: u64,
+    relief_m: f32,
+    bed_spacing_m: f32,
     splats: [LiveRockSplat; MAX_ROCK_ATTRIBUTE_SPLATS],
 }
 
@@ -198,6 +201,7 @@ impl RockMaterial {
                 },
                 tint,
             ],
+            relief: [self.relief_m, self.bed_spacing_m, 0.0, 0.0],
             splats: self.splats,
         }
     }
@@ -221,6 +225,8 @@ impl RockMaterial {
             geology_origin_m: Vec3::from_array(recipe.geology_origin_m),
             formation: recipe.formation,
             mineral_seed: splitmix64(recipe.shape_seed.unwrap_or(recipe.seed)),
+            relief_m: recipe.structure.surface_relief_m.unwrap_or_default(),
+            bed_spacing_m: recipe.strata_spacing_m.unwrap_or(0.32),
             splats: std::array::from_fn(|index| {
                 recipe
                     .attribute_splats

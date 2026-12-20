@@ -280,6 +280,8 @@ pub struct RockStructure {
     pub column_tilt_deg: f32,
     pub column_width_m: Option<f32>,
     pub fold_amplitude_m: Option<f32>,
+    /// Peak recess depth on natural passages and the associated live rock surface.
+    pub surface_relief_m: Option<f32>,
     pub fault_throw_m: f32,
     pub facet_count: Option<u8>,
     pub crown_fraction: f32,
@@ -293,6 +295,7 @@ impl Default for RockStructure {
             column_tilt_deg: 0.0,
             column_width_m: None,
             fold_amplitude_m: None,
+            surface_relief_m: None,
             fault_throw_m: 0.0,
             facet_count: None,
             crown_fraction: 0.5,
@@ -438,6 +441,9 @@ impl RockRecipe {
         bounded("crown_fraction", structure.crown_fraction, 0.18, 0.86)?;
         if let Some(width) = structure.column_width_m {
             bounded("column_width_m", width, 0.005, 500.0)?;
+        }
+        if let Some(relief) = structure.surface_relief_m {
+            bounded("surface_relief_m", relief, 0.0, 0.60)?;
         }
         if let Some(amplitude) = structure.fold_amplitude_m {
             bounded("fold_amplitude_m", amplitude, 0.0, 100.0)?;
@@ -763,6 +769,9 @@ impl RockStructure {
         if let Some(width) = self.column_width_m {
             fields.insert("column_width_m".into(), number(width));
         }
+        if let Some(relief) = self.surface_relief_m {
+            fields.insert("surface_relief_m".into(), number(relief));
+        }
         if let Some(amplitude) = self.fold_amplitude_m {
             fields.insert("fold_amplitude_m".into(), number(amplitude));
         }
@@ -780,6 +789,7 @@ impl RockStructure {
             column_tilt_deg: fields.float("column_tilt_deg")?,
             column_width_m: fields.optional("column_width_m", Fields::float)?,
             fold_amplitude_m: fields.optional("fold_amplitude_m", Fields::float)?,
+            surface_relief_m: fields.optional("surface_relief_m", Fields::float)?,
             fault_throw_m: fields.float("fault_throw_m")?,
             facet_count: fields.optional("facet_count", Fields::integer)?,
             crown_fraction: fields.float("crown_fraction")?,

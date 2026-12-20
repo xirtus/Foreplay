@@ -17,6 +17,14 @@ use foreplay_player::runtime::{cook_rock_preview_draw, create_ir_node};
 pub const WEST: NodeId = node(20);
 pub const EAST: NodeId = node(21);
 pub const ROAD: NodeId = node(30);
+pub const TERRACE: [[f32; 3]; 6] = [
+    [-8.55, 0.20, -3.04],
+    [-7.58, 0.28, -3.58],
+    [-6.60, 0.35, -4.11],
+    [-5.61, 0.42, -4.55],
+    [-4.62, 0.55, -4.91],
+    [-3.62, 0.68, -5.19],
+];
 const CAVE: NodeId = node(22);
 pub const CAMERA: NodeId = node(1);
 
@@ -30,7 +38,7 @@ const fn node(index: u32) -> NodeId {
 pub const MAIN: [[f32; 3]; 9] = [
     [-9.02, 0.0, 0.82],
     [-7.8, 0.0, 0.25],
-    [-7.00, 0.02, 0.01],
+    [-7.27, 0.02, 0.01],
     [-3.2, 0.09, -0.10],
     [-1.85, 0.10, -0.75],
     [0.0, 0.10, -0.35],
@@ -46,11 +54,12 @@ pub const BRANCH: [[f32; 3]; 4] = [
     [2.17, 0.25, 2.85],
 ];
 
-pub const ANGLE_VIEWS: [(&str, [f32; 3], [f32; 3]); 4] = [
+pub const ANGLE_VIEWS: [(&str, [f32; 3], [f32; 3]); 5] = [
     ("approach", [-9.74, 2.12, 1.89], [-5.31, 1.18, 0.30]),
     ("seam", [-1.59, 1.42, -0.78], [1.30, 1.10, 0.75]),
     ("chamber", [1.80, 1.35, 1.33], [2.61, 1.08, 3.34]),
     ("exit", [2.04, 1.39, 0.42], [6.05, 1.21, -0.48]),
+    ("terrace", [-7.33, 2.04, -4.61], [-4.63, 0.83, -4.72]),
 ];
 
 pub fn regenerated_branch() -> [[f32; 3]; 4] {
@@ -132,78 +141,6 @@ pub fn built_scene(family: Family) -> Result<IrScene, String> {
     };
     let west = terrain(-11.0, family);
     let east = terrain(0.0, family);
-    let mut host_material = RockRecipe::preset(formation, 13.0, 5.0, seed);
-    host_material.bedding_dip_deg = 12.0;
-    host_material.strata_spacing_m = Some(spacing);
-    let host_material = RockRecipeBinding {
-        recipe: host_material,
-    }
-    .to_value()?;
-    for (id, grid, pad_x, face_x) in [(WEST, &west, -7.1, -2.52), (EAST, &east, 7.0, 2.52)] {
-        let binding = TerrainRecipeBinding {
-            recipe: TerrainRecipe {
-                features: vec![
-                    TerrainFeature::ProtectedPad {
-                        id: format!("outer-{}", id.index),
-                        center_xz_m: [pad_x, 4.8],
-                        radius_m: 0.35,
-                        elevation_m: surface_height(family, pad_x, 4.8),
-                    },
-                    // The authored grid already contains this rock outcrop.
-                    TerrainFeature::RockBreak {
-                        id: "host-rock".into(),
-                        points_m: vec![[face_x, 0.0, -3.45], [face_x, 0.0, 3.45]],
-                        half_width_m: 2.50,
-                        height_m: 0.65,
-                    },
-                ],
-                ..Default::default()
-            },
-            source: grid.clone(),
-            residual_m: None,
-            terrain: grid.clone(),
-        };
-        let EditorCommand::InsertNode { mut node } = binding.insert_command(
-            id,
-            format!("{} terrain", if id == WEST { "West" } else { "East" }),
-        )?
-        else {
-            unreachable!("terrain insertion")
-        };
-        node.properties.insert(
-            ROCK_TERRAIN_GEOLOGY_PROPERTY.into(),
-            IrValue::Map([("host-rock".into(), host_material.clone())].into()),
-        );
-        EditorCommand::InsertNode { node }
-            .apply(&mut scene)
-            .map_err(|e| e.to_string())?;
-    }
-    let road = RoadSpec {
-        points_m: MAIN[..3].to_vec(),
-        material: if matches!(family, Family::Basalt) {
-            RoadMaterial::Cobblestone
-        } else {
-            RoadMaterial::Gravel
-        },
-        edges: [RoadEdgeStyle::SoftVerge, RoadEdgeStyle::SoftVerge],
-        half_width_m: 0.72,
-        shoulder_m: 0.24,
-        apron_m: 0.72,
-        seed,
-    };
-    let EditorCommand::InsertNode {
-        node: mut road_node,
-    } = road.insert_command(ROAD, "Causeway approach".into(), None)?
-    else {
-        unreachable!("road insertion")
-    };
-    road_node
-        .properties
-        .insert(ROAD_TERRAIN_PROPERTY.into(), west.to_value()?);
-    EditorCommand::InsertNode { node: road_node }
-        .apply(&mut scene)
-        .map_err(|e| e.to_string())?;
-
     let mut recipe = RockRecipe::preset(formation, 13.0, 3.7, seed);
     recipe.output = RockOutput::Cave;
     recipe.bedding_strike_deg = match family {
@@ -217,6 +154,16 @@ pub fn built_scene(family: Family) -> Result<IrScene, String> {
         Family::Sandstone => 18.0,
     };
     recipe.strata_spacing_m = Some(spacing);
+    recipe.structure.surface_relief_m = Some(match family {
+        Family::Karst => 0.17,
+        Family::Basalt => 0.115,
+        Family::Sandstone => 0.15,
+    });
+    recipe.structure.joint_azimuth_deg = match family {
+        Family::Karst => 37.0,
+        Family::Basalt => -12.0,
+        Family::Sandstone => 57.0,
+    };
     recipe.weathering.push(RockWeathering {
         kind: RockWeatheringKind::Dissolution,
         intensity: dissolution,
@@ -273,7 +220,81 @@ pub fn built_scene(family: Family) -> Result<IrScene, String> {
     ];
     // The exposed natural approach meets the tapered road before the actual
     // portal. Keep the void clear of Causeway's protected terminal shoulders.
-    recipe.passages[0].waypoints_m[0] = [-4.25, 0.09, 0.0];
+    recipe.passages[0].waypoints_m[0] = [-4.13, 0.11, 0.0];
+    let host_material = RockRecipeBinding {
+        recipe: recipe.clone(),
+    }
+    .to_value()?;
+    for (id, grid, pad_x, face_x) in [(WEST, &west, -7.1, -2.52), (EAST, &east, 7.0, 2.52)] {
+        let binding = TerrainRecipeBinding {
+            recipe: TerrainRecipe {
+                features: vec![
+                    TerrainFeature::ProtectedPad {
+                        id: format!("outer-{}", id.index),
+                        center_xz_m: [pad_x, 4.8],
+                        radius_m: 0.35,
+                        elevation_m: surface_height(family, pad_x, 4.8),
+                    },
+                    // The authored grid already contains this rock outcrop.
+                    TerrainFeature::RockBreak {
+                        id: "host-rock".into(),
+                        points_m: vec![[face_x, 0.0, -6.75], [face_x, 0.0, 6.75]],
+                        half_width_m: 2.50,
+                        height_m: 0.65,
+                    },
+                ],
+                ..Default::default()
+            },
+            source: grid.clone(),
+            residual_m: None,
+            terrain: grid.clone(),
+        };
+        let EditorCommand::InsertNode { mut node } = binding.insert_command(
+            id,
+            format!("{} terrain", if id == WEST { "West" } else { "East" }),
+        )?
+        else {
+            unreachable!("terrain insertion")
+        };
+        node.properties.insert(
+            ROCK_TERRAIN_GEOLOGY_PROPERTY.into(),
+            IrValue::Map([("host-rock".into(), host_material.clone())].into()),
+        );
+        EditorCommand::InsertNode { node }
+            .apply(&mut scene)
+            .map_err(|e| e.to_string())?;
+    }
+    for (id, name, points, width, shoulder, apron) in [
+        (ROAD, "Causeway dirt approach", &MAIN[..3], 0.82, 0.20, 0.61),
+        (
+            node(31),
+            "Causeway cliff-terrace BMX trail",
+            TERRACE.as_slice(),
+            0.65,
+            0.16,
+            0.59,
+        ),
+    ] {
+        let road = RoadSpec {
+            points_m: points.to_vec(),
+            material: RoadMaterial::Dirt,
+            edges: [RoadEdgeStyle::SoftVerge, RoadEdgeStyle::SoftVerge],
+            half_width_m: width,
+            shoulder_m: shoulder,
+            apron_m: apron,
+            seed,
+        };
+        let EditorCommand::InsertNode { mut node } = road.insert_command(id, name.into(), None)?
+        else {
+            unreachable!("road insertion");
+        };
+        node.properties
+            .insert(ROAD_TERRAIN_PROPERTY.into(), west.to_value()?);
+        EditorCommand::InsertNode { node }
+            .apply(&mut scene)
+            .map_err(|e| e.to_string())?;
+    }
+
     RockRecipeBinding {
         recipe: recipe.clone(),
     }
@@ -288,16 +309,23 @@ pub fn built_scene(family: Family) -> Result<IrScene, String> {
     .map_err(|e| e.to_string())?;
 
     for (index, (x, z, form, shape, diameter, height)) in [
-        (-4.39, 1.83, formation, dressing, 2.40, 2.37),
-        (-3.72, -1.92, formation, dressing, 2.17, 2.54),
-        (-3.10, 2.92, formation, RockSilhouette::CliffKit, 3.32, 2.62),
+        (-4.47, 1.70, formation, dressing, 2.05, 1.93),
+        (-4.38, -1.95, formation, dressing, 2.1, 1.81),
         (
-            -3.27,
-            -3.36,
+            -3.93,
+            2.95,
+            formation,
+            RockSilhouette::TalusOutcrop,
+            2.75,
+            1.68,
+        ),
+        (
+            -3.92,
+            -2.84,
             formation,
             RockSilhouette::RakedSlabs,
-            2.80,
-            2.24,
+            1.80,
+            1.01,
         ),
         (
             -4.95,
@@ -356,9 +384,10 @@ pub fn built_scene(family: Family) -> Result<IrScene, String> {
         let id = node(45 + index as u32);
         let mut rock = RockRecipe::preset(form, diameter, height, seed + 21 + index as u64);
         rock.silhouette = shape;
-        rock.subdivisions = 14;
+        rock.subdivisions = if diameter > 1.4 { 10 } else { 8 };
         rock.bedding_dip_deg = 12.0;
         rock.strata_spacing_m = Some(spacing);
+        rock.structure.surface_relief_m = Some(0.26);
         let (draw, _) = cook_rock_preview_draw(&rock)?;
         let lowest = draw
             .vertices
@@ -373,7 +402,7 @@ pub fn built_scene(family: Family) -> Result<IrScene, String> {
         };
         node.properties.insert(
             "position".into(),
-            IrValue::Vec3([x, ground - lowest - height * 0.38, z]),
+            IrValue::Vec3([x, ground - lowest - height * 0.48, z]),
         );
         // Kept outside the padded centreline. These pieces do not alter verified support.
         node.properties
@@ -386,8 +415,11 @@ pub fn built_scene(family: Family) -> Result<IrScene, String> {
     for (index, (x, y, z, shape, diameter, height)) in [
         (3.44, 0.08, 3.04, RockSilhouette::RakedSlabs, 1.35, 1.12),
         (1.16, 0.03, 3.26, RockSilhouette::JointBlock, 0.66, 0.56),
-        (2.41, 0.07, 3.96, RockSilhouette::LayeredStack, 1.03, 0.71),
-        (3.05, 0.07, 3.65, RockSilhouette::FlatCobble, 0.53, 0.31),
+        (2.41, 0.07, 3.96, RockSilhouette::TalusOutcrop, 0.88, 0.39),
+        (3.05, 0.07, 3.65, RockSilhouette::FlatCobble, 0.46, 0.22),
+        (0.98, 0.08, 3.39, RockSilhouette::RakedSlabs, 0.32, 0.15),
+        (2.90, 0.09, 3.67, RockSilhouette::FlatCobble, 0.23, 0.11),
+        (3.23, 0.07, 3.38, RockSilhouette::FlatCobble, 0.33, 0.12),
     ]
     .into_iter()
     .enumerate()
@@ -398,7 +430,7 @@ pub fn built_scene(family: Family) -> Result<IrScene, String> {
         } else {
             shape
         };
-        rock.subdivisions = 16;
+        rock.subdivisions = 10;
         let (draw, _) = cook_rock_preview_draw(&rock)?;
         let lowest = draw
             .vertices
@@ -432,11 +464,17 @@ pub fn built_scene(family: Family) -> Result<IrScene, String> {
     );
     environment.properties.insert(
         "ambient_color".into(),
-        IrValue::Color([0.038, 0.046, 0.055, 1.0]),
+        IrValue::Color([0.030, 0.034, 0.040, 1.0]),
     );
     scene.nodes.insert(environment.id, environment);
     let (_, eye, target) = ANGLE_VIEWS[0];
     let mut camera = create_ir_node(CAMERA, "Trail lookout", "Camera3D");
+    camera
+        .properties
+        .insert("walk_spawn".into(), IrValue::Vec3(MAIN[0]));
+    camera
+        .properties
+        .insert("walk_forward".into(), IrValue::Vec3([1.0, 0.0, -0.24]));
     camera
         .properties
         .insert("position".into(), IrValue::Vec3(eye));
@@ -452,6 +490,8 @@ pub fn built_scene(family: Family) -> Result<IrScene, String> {
         .insert("light_color".into(), IrValue::Color([1.0, 0.94, 0.83, 1.0]));
     sun.properties
         .insert("light_energy".into(), IrValue::F64(1.56));
+    sun.properties
+        .insert("shadow_normal_bias_m".into(), IrValue::F64(0.058));
     scene.nodes.insert(sun.id, sun);
 
     for (index, (name, position, color, power, range)) in [
@@ -471,10 +511,10 @@ pub fn built_scene(family: Family) -> Result<IrScene, String> {
         ),
         (
             "Rock chamber side light",
-            [2.66, 1.80, 2.58],
-            [0.66, 0.83, 1.0],
-            2.0,
-            2.7,
+            [1.13, 1.62, 3.30],
+            [0.73, 0.87, 1.0],
+            1.52,
+            2.65,
         ),
         (
             "Reflected light at the far opening",
@@ -524,41 +564,80 @@ fn passage(
 }
 
 fn terrain(x0: f32, family: Family) -> RoadTerrain {
-    let width = if x0 < 0.0 { 23 } else { 21 };
-    let height = 25;
+    const CELL_M: f32 = 0.25;
+    const Z0: f32 = -9.5;
+    let width = if x0 < 0.0 { 45 } else { 41 };
+    let height = 77;
     let mut heights_m = Vec::with_capacity((width * height) as usize);
     for z in 0..height {
         for x in 0..width {
             heights_m.push(surface_height(
                 family,
-                x0 + x as f32 * 0.5,
-                -6.0 + z as f32 * 0.5,
+                x0 + x as f32 * CELL_M,
+                Z0 + z as f32 * CELL_M,
             ));
         }
     }
     RoadTerrain {
         width,
         height,
-        origin_xz_m: [x0, -6.0],
-        cell_size_m: 0.5,
+        origin_xz_m: [x0, Z0],
+        cell_size_m: CELL_M,
         heights_m,
     }
 }
 
+fn ramp(value: f32, low: f32, high: f32) -> f32 {
+    let t = ((value - low) / (high - low)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 fn surface_height(family: Family, x: f32, z: f32) -> f32 {
-    let chamber_ridge = ((z - 0.68) * 0.57).clamp(0.0, 1.0);
-    let skirt = ((4.40 + chamber_ridge * 0.98 - (x + 0.16 * (z * 0.78).sin()).abs()) / 1.38)
-        .clamp(0.0, 1.0);
-    let ridge = skirt * skirt * (3.0 - 2.0 * skirt);
-    let beds = (z * 1.06 + x * 0.46).sin() * 0.24 + (z * 2.82 - x * 0.68).sin() * 0.18;
+    let chamber_ridge = ramp(z, 0.34, 2.67);
+    let lateral_joints =
+        (z * 1.67 + 0.28 * (z * 4.2).sin()).sin() * 0.15 + (z * 3.12 - x * 1.81).sin() * 0.086;
+    let skirt = ((4.42 + chamber_ridge * 1.01 - (x + lateral_joints).abs()) / 1.66).clamp(0.0, 1.0);
+    let dip = (z * 0.22 + x * 0.35).sin() * 0.078;
+    let ledges = 0.28 * ramp(skirt + dip, 0.05, 0.26)
+        + 0.37 * ramp(skirt - dip, 0.37, 0.57)
+        + 0.35 * ramp(skirt + dip * 0.4, 0.65, 0.90);
+    let relief = match family {
+        Family::Karst => 0.70,
+        Family::Basalt => 0.43,
+        Family::Sandstone => 0.84,
+    };
+    let ridge = ramp(skirt, 0.0, 1.0) * (1.0 - relief) + ledges * relief;
+    let beds = (z * 1.06 + x * 0.46).sin() * 0.24 + (z * 2.82 - x * 0.68).sin() * 0.13;
+    let broken = (x * 5.85 + z * 2.3).sin() * (z * 4.1 - x * 1.43).sin() * 0.112
+        + (z * 8.1 + x * 4.0).sin() * 0.036;
     let crest = match family {
-        Family::Karst => 3.72,
-        Family::Basalt => 3.87,
-        Family::Sandstone => 3.43,
+        Family::Karst => 4.08,
+        Family::Basalt => 4.02,
+        Family::Sandstone => 3.63,
     };
     let outlying_ridge =
         (1.0 - ((x - 8.65) / 1.95).abs()).max(0.0) * (0.38 + 0.36 * ((z + 2.0) * 1.15).cos().abs());
-    ridge * (crest + beds + chamber_ridge * 0.71) + outlying_ridge + (z * z * 0.014).min(0.24)
+    let terrace = ramp(-z, 2.75, 4.1) * ramp(z, -6.75, -5.5) * (0.20 + ramp(x, -7.1, -3.9) * 0.70);
+    let terrace_rollers = ramp(-z, 3.0, 4.0)
+        * ramp(z, -6.7, -5.5)
+        * ramp(x, -7.15, -5.75)
+        * (0.07 + 0.11 * (x * 4.8 + z * 1.2).sin());
+    let soil = 0.035 * (x * 3.5 + z * 2.8).sin() * (z * 4.8 - x * 1.5).sin();
+    let lower_hills = ramp(z.abs(), 5.6, 8.4) * (0.4 + 0.54 * (x * 0.70 + z * 0.37).cos().abs());
+    let natural = lower_hills
+        + ridge * (crest + beds + chamber_ridge * 0.71 + broken)
+        + outlying_ridge
+        + terrace
+        + terrace_rollers
+        + soil
+        + (z * z * 0.018).min(0.28);
+    let track_center = -3.05 - 0.43 * (x + 8.55) - 0.17 * ((x + 8.55) * 0.66).sin();
+    let bench = ramp(x, -9.6, -8.4)
+        * ramp(-x, 2.65, 3.56)
+        * (1.0 - ramp((z - track_center).abs(), 0.59, 1.30));
+    let roller = 0.073 * (3.85 * (x + 7.1)).sin();
+    let track_height = 0.24 + 0.097 * (x + 8.55) + roller + soil * 0.55;
+    natural * (1.0 - bench) + track_height * bench
 }
 
 /// Regenerate the chamber in the saved cave source and its accepted terrain binding.
