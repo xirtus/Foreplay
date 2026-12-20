@@ -55,6 +55,7 @@ fn uses_facets(recipe: &RockRecipe) -> bool {
                         | RockFormation::Emerald
                         | RockFormation::Diamond
                         | RockFormation::Ice
+                        | RockFormation::Quartz
                 ))
 }
 
@@ -397,6 +398,7 @@ pub(super) struct WeatherSample {
     pub(super) patina: f32,
     pub(super) moisture: f32,
     pub(super) deposition: f32,
+    pub(super) coatings: [f32; 3],
 }
 
 impl RockBedding {
@@ -556,21 +558,30 @@ impl RecipeField {
                     amount * self.soluble * (0.18 + 0.82 * wet) * (0.3 + 0.7 * crevice) * patch
                 }
                 Salt => {
-                    state.deposition += 0.38 * amount * (1.0 - wet) * patch;
+                    let coverage = amount * (1.0 - wet) * patch;
+                    state.coatings[2] += coverage;
+                    state.deposition += 0.38 * coverage;
                     0.30 * amount * (1.0 - wet) * ramp(0.68, 1.0, patch)
                 }
                 Oxidation => {
-                    state.patina += 0.30 * amount * patch * (0.45 + 0.55 * wet);
+                    let coverage = amount * patch * (0.45 + 0.55 * wet);
+                    state.coatings[0] += coverage;
+                    state.patina += 0.30 * coverage;
                     0.0
                 }
                 Lichen => {
-                    state.deposition += 0.33 * amount * patch * (0.45 + 0.55 * wet);
+                    let coverage = amount * ramp(0.18, 0.82, patch) * (0.40 + 0.6 * wet);
+                    state.coatings[1] += coverage;
+                    state.deposition += 0.33 * coverage;
                     state.patina += 0.15 * amount * patch;
                     0.0
                 }
             };
             state.removal_m += wear_depth * removal;
             state.patina *= 1.0 - 0.5 * removal;
+            state.coatings = state
+                .coatings
+                .map(|value| (value * (1.0 - removal)).min(1.0));
         }
         state.removal_m = state.removal_m.min(size * 0.28);
         state.erosion = state.removal_m / (size * 0.28);
@@ -594,6 +605,7 @@ fn cook_crystal(recipe: &RockRecipe, field: &RecipeField, response_card_id: u16)
             RockFormation::Ruby => (6, &[(-0.5, 0.48), (-0.28, 0.90), (0.27, 1.0), (0.5, 0.50)]),
             RockFormation::Emerald => (6, &[(-0.5, 0.88), (-0.4, 1.0), (0.42, 0.94), (0.5, 0.74)]),
             RockFormation::Diamond => (4, &[(-0.5, 0.08), (0.0, 1.0), (0.5, 0.08)]),
+            RockFormation::Quartz => (6, &[(-0.5, 0.85), (-0.40, 1.0), (0.23, 1.0), (0.50, 0.035)]),
             RockFormation::Ice => (7, &[(-0.5, 0.65), (-0.33, 1.0), (0.22, 0.76), (0.5, 0.17)]),
             _ => (8, &[(-0.5, 0.55), (-0.26, 1.0), (0.23, 0.94), (0.5, 0.36)]),
         }
@@ -647,6 +659,7 @@ fn cook_crystal(recipe: &RockRecipe, field: &RecipeField, response_card_id: u16)
                 moisture: weather.moisture.clamp(0.0, 1.0),
                 strata,
                 erosion: weather.erosion,
+                coatings: weather.coatings,
             });
         }
     };
@@ -850,32 +863,63 @@ mod tests {
     }
 
     #[test]
-    fn rock_forge_arch_preserves_the_opening_across_lods() {
-        let recipe = RockRecipe::silhouette_preset(RockSilhouette::LayeredArch, 42);
-        let levels = cook_rock_lods(&recipe, &[6], 1.0).unwrap();
-        assert_eq!(levels.len(), 2);
-        for level in levels {
-            // Project each triangle into the arch's front plane. A point inside any projected
-            // triangle indicates that a ray through that point would hit rock.
-            let intersects = |point: Vec2| {
-                level.pieces.iter().any(|piece| {
-                    piece.mesh.indices.chunks_exact(3).any(|triangle| {
-                        let [a, b, c] = [triangle[0], triangle[1], triangle[2]].map(|index| {
-                            (piece.mesh.vertices[index as usize].position + piece.world_offset)
-                                .truncate()
-                        });
-                        let area = (b - a).perp_dot(c - a);
-                        if area.abs() < 1e-10 {
-                            return false;
-                        }
-                        let u = (point - a).perp_dot(c - a) / area;
-                        let v = (b - a).perp_dot(point - a) / area;
-                        u >= 0.0 && v >= 0.0 && u + v <= 1.0
-                    })
+    fn rock_forge_broken_talus_spreads_at_the_foot_and_keeps_a_peak() {
+        let recipe = RockRecipe::silhouette_preset(RockSilhouette::TalusOutcrop, 42);
+        let pieces = cook_rock_recipe(&recipe).unwrap();
+        let width_at = |minimum: f32, maximum: f32| {
+            let (left, right) = pieces
+                .iter()
+                .flat_map(|piece| {
+                    piece
+                        .mesh
+                        .vertices
+                        .iter()
+                        .map(|v| v.position + piece.world_offset)
                 })
-            };
-            assert!(!intersects(Vec2::new(0.0, -0.23 * recipe.height_m)));
-            assert!(intersects(Vec2::new(0.0, 0.28 * recipe.height_m)));
+                .filter(|p| (minimum..=maximum).contains(&p.y))
+                .fold((f32::INFINITY, f32::NEG_INFINITY), |(left, right), p| {
+                    (left.min(p.x), right.max(p.x))
+                });
+            right - left
+        };
+        let toe = width_at(-0.60 * recipe.height_m, -0.25 * recipe.height_m);
+        let peak = width_at(0.32 * recipe.height_m, 0.62 * recipe.height_m);
+        assert!(peak.is_finite() && peak > 0.05);
+        assert!(toe > peak * 1.8, "toe span {toe}, peak span {peak}");
+    }
+
+    #[test]
+    fn rock_forge_arch_preserves_the_opening_across_lods() {
+        for (shape, opening_y, cap_y) in [
+            (RockSilhouette::LayeredArch, -0.23, 0.28),
+            (RockSilhouette::RockWindow, 0.04, 0.37),
+        ] {
+            let recipe = RockRecipe::silhouette_preset(shape, 42);
+            let levels = cook_rock_lods(&recipe, &[6], 1.0).unwrap();
+            assert_eq!(levels.len(), 2);
+            for level in levels {
+                // Project each triangle into the arch's front plane. A point inside any projected
+                // triangle indicates that a ray through that point would hit rock.
+                let intersects = |point: Vec2| {
+                    level.pieces.iter().any(|piece| {
+                        piece.mesh.indices.chunks_exact(3).any(|triangle| {
+                            let [a, b, c] = [triangle[0], triangle[1], triangle[2]].map(|index| {
+                                (piece.mesh.vertices[index as usize].position + piece.world_offset)
+                                    .truncate()
+                            });
+                            let area = (b - a).perp_dot(c - a);
+                            if area.abs() < 1e-10 {
+                                return false;
+                            }
+                            let u = (point - a).perp_dot(c - a) / area;
+                            let v = (b - a).perp_dot(point - a) / area;
+                            u >= 0.0 && v >= 0.0 && u + v <= 1.0
+                        })
+                    })
+                };
+                assert!(!intersects(Vec2::new(0.0, opening_y * recipe.height_m)));
+                assert!(intersects(Vec2::new(0.0, cap_y * recipe.height_m)));
+            }
         }
     }
 

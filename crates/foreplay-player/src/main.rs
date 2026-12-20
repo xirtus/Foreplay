@@ -624,6 +624,7 @@ struct PlayerApp {
     runtime: Option<PlayerRuntime>,
     window: Option<Arc<Window>>,
     presenter: Option<SurfaceSwapchainPresenter<'static>>,
+    rockforge_blitter: Option<wgpu::util::TextureBlitter>,
     temple: Option<temple_view::TempleView>,
     mounted:Option<hyper_view::Options>,
     hyper:Option<hyper_view::View>,
@@ -942,12 +943,27 @@ impl ApplicationHandler for PlayerApp {
                     return;
                 }
                 if let Some(runtime) = self.runtime.as_mut() {
+                    let mut rockforge_frame = None;
                     if self.hyper.is_some() || self.oxide.is_some() || self.temple.is_some() || self.showcase.is_some() {
                         runtime.poll_debug_ipc();
                         runtime.poll_polyamour_live_link();
                     } else {
                         runtime.step_frame(1.0 / 60.0);
-                        let _ = runtime.render_rgba(800, 600);
+                        if runtime.has_rockforge_draws()
+                            && let (Some(presenter), Some(window)) = (&self.presenter, &self.window)
+                        {
+                            let size = window.inner_size();
+                            match runtime.render_rockforge_window(size.width, size.height, presenter.format().is_srgb()) {
+                                Ok(rendered) => rockforge_frame = Some(rendered),
+                                Err(error) => {
+                                    self.failure = Some(error.to_string());
+                                    event_loop.exit();
+                                    return;
+                                }
+                            }
+                        } else {
+                            let _ = runtime.render_rgba(800, 600);
+                        }
                     }
 
                     if let (Some(presenter), Some(device), Some(queue)) = (
@@ -965,6 +981,17 @@ impl ApplicationHandler for PlayerApp {
                                 return;
                             }
                         };
+                        if let Some(source) = rockforge_frame {
+                            let blitter = self.rockforge_blitter.get_or_insert_with(|| {
+                                wgpu::util::TextureBlitter::new(device, presenter.format())
+                            });
+                            let target = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
+                            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                label: Some("rockforge_window_present"),
+                            });
+                            blitter.copy(device, &mut encoder, &source, &target);
+                            queue.submit(Some(encoder.finish()));
+                        }
                         if let Some(view) = &mut self.temple
                             && let Err(error) = view.draw(runtime, &frame.texture)
                         {
@@ -1046,6 +1073,7 @@ fn run_windowed(scene: IrScene, debug_ipc_addr: Option<&str>, args: &[String], g
         runtime: None,
         window: None,
         presenter: None,
+        rockforge_blitter: None,
         temple: None,
         hyper: None,
         oxide_mode: args.iter().any(|s| matches!(s.as_str(), "--oxide" | "--mst" | "--oxide-join")),

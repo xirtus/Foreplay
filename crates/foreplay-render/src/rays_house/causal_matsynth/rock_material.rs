@@ -24,6 +24,7 @@ pub struct RockMaterialMasks {
     pub fracture_age: f32,
     pub moisture: f32,
     pub erosion: f32,
+    pub coatings: [f32; 3],
 }
 
 impl From<&RockForgeVertex> for RockMaterialMasks {
@@ -36,6 +37,7 @@ impl From<&RockForgeVertex> for RockMaterialMasks {
             fracture_age: vertex.fracture_age,
             moisture: vertex.moisture,
             erosion: vertex.erosion,
+            coatings: vertex.coatings,
         }
     }
 }
@@ -49,6 +51,31 @@ pub struct RockSurfaceSample {
     /// Partial derivative in the geometry frame with the interpolated masks held fixed.
     pub height_gradient: Vec3,
     pub frost: f32,
+}
+
+/// Four vec4s shared by the unified hardware pass and each static rock draw.
+/// Material coordinates and interpolated geological masks use the unused skinning
+/// channels of that draw, so the vertex and index buffers keep their existing stride.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct LiveRockMaterial {
+    pub base_grain: [f32; 4],
+    pub bedding: [f32; 4],
+    pub field: [f32; 4],
+    pub optics: [f32; 4],
+}
+
+impl RockMaterialMasks {
+    pub fn packed(self) -> [u32; 4] {
+        let pack =
+            |v: [f32; 4]| u32::from_le_bytes(v.map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8));
+        [
+            pack([self.mineral, self.strata, self.deposition, self.crevice_ao]),
+            pack([self.fracture_age, self.moisture, self.erosion, 0.0]),
+            pack([self.coatings[0], self.coatings[1], self.coatings[2], 0.0]),
+            0,
+        ]
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -106,6 +133,42 @@ impl Deref for RockMaterial {
 }
 
 impl RockMaterial {
+    #[must_use]
+    pub fn live(&self) -> LiveRockMaterial {
+        use RockFormation::*;
+        let lithology = if matches!(
+            self.formation,
+            LayeredSandstone | Shale | SlateSlabs | Gneiss | Limestone
+        ) {
+            1.5
+        } else {
+            0.0
+        };
+        let tint = match self.formation {
+            LayeredSandstone | Limestone => 0.26,
+            Shale | Gneiss => 0.15,
+            _ => 0.0,
+        };
+        let seed = (self.mineral_seed as u32) & 0x00ff_ffff;
+        LiveRockMaterial {
+            base_grain: Vec3::from_array(self.base_color)
+                .extend(self.grain_scale_m)
+                .to_array(),
+            bedding: self.bedding_normal.extend(lithology).to_array(),
+            field: self.geology_origin_m.extend(seed as f32).to_array(),
+            optics: [
+                self.transmission,
+                self.scattering,
+                if self.formation == BlockyGranite {
+                    0.36
+                } else {
+                    0.20
+                },
+                tint,
+            ],
+        }
+    }
+
     #[must_use]
     pub fn from_recipe(recipe: &RockRecipe) -> Self {
         let (strike_sin, strike_cos) = recipe.bedding_strike_deg.to_radians().sin_cos();
@@ -210,10 +273,23 @@ impl RockMaterial {
         let albedo = (bed_color.lerp(oxide, patina) * (tone * (1.0 - pit * 0.66)))
             .lerp(dust_color, dust * 0.25)
             * (1.0 - 0.28 * wetness);
+        let [oxide_cover, lichen, salt] = masks.coatings;
+        let tinted = albedo
+            .lerp(
+                Vec3::new(0.46, 0.17, 0.065) * (0.77 + mottle * 0.4),
+                oxide_cover * 0.75,
+            )
+            .lerp(
+                Vec3::new(0.22, 0.29, 0.08) * (0.55 + mottle * 0.7),
+                lichen * (0.55 + pore * 0.4),
+            )
+            .lerp(Vec3::new(0.71, 0.68, 0.59), salt * (0.25 + grain * 0.52));
         RockSurfaceSample {
-            albedo: albedo.clamp(Vec3::ZERO, Vec3::ONE).to_array(),
+            albedo: tinted.clamp(Vec3::ZERO, Vec3::ONE).to_array(),
             roughness: (self.roughness + pit * 0.16 + (grain - 0.5) * 0.12 + dust * 0.10
-                - wetness * 0.28)
+                - wetness * 0.28
+                + salt * 0.14
+                + lichen * 0.09)
                 .clamp(0.035, 1.0),
             ao: masks.crevice_ao.clamp(0.0, 1.0),
             height_m: relief * relief_scale,
@@ -270,12 +346,13 @@ fn lattice(p: bevy_math::DVec3, seed: u64) -> (f32, Vec3) {
     for x in 0..=1_i64 {
         for y in 0..=1_i64 {
             for z in 0..=1_i64 {
-                let bits = splitmix64(
-                    seed ^ ((x0 + x) as u64).wrapping_mul(0x8da6_b343)
-                        ^ ((y0 + y) as u64).wrapping_mul(0xd816_3841)
-                        ^ ((z0 + z) as u64).wrapping_mul(0xcb1a_b31f),
-                );
-                let sample = (bits >> 40) as f32 / 16_777_215.0;
+                let mut bits = (seed as u32 & 0x00ff_ffff)
+                    ^ ((x0 + x) as u32).wrapping_mul(0x8da6_b343)
+                    ^ ((y0 + y) as u32).wrapping_mul(0xd816_3841)
+                    ^ ((z0 + z) as u32).wrapping_mul(0xcb1a_b31f);
+                bits = (bits ^ (bits >> 16)).wrapping_mul(0x7feb_352d);
+                bits = (bits ^ (bits >> 15)).wrapping_mul(0x846c_a68b);
+                let sample = ((bits ^ (bits >> 16)) >> 8) as f32 / 16_777_215.0;
                 let side = Vec3::new(x as f32, y as f32, z as f32);
                 let weight = (Vec3::ONE - side) * (Vec3::ONE - blend) + side * blend;
                 let signed = derivative * (side * 2.0 - Vec3::ONE);
@@ -308,6 +385,7 @@ mod tests {
             fracture_age: 0.6,
             moisture: 0.0,
             erosion: 0.25,
+            coatings: [0.0; 3],
         };
         let wet = RockMaterialMasks {
             moisture: 1.0,

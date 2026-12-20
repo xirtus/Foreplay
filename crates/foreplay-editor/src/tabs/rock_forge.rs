@@ -313,6 +313,7 @@ pub(crate) fn sample_material(
             moisture,
             strata,
             erosion,
+            coatings: [0.0; 3],
         },
     )
 }

@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<link rel="icon" href="data:,">
+<title>RockForge Field Lab</title>
+<style>
+* { box-sizing: border-box }
+:root { font: 15px/1.52 system-ui,sans-serif; color:#202720; background:#f3f1e9; --accent:#315b43; --line:#d4d8ca; --ink:#202720; --muted:#546153 }
+body { margin:0 }
+button,input,select { font:inherit }
+button { cursor:pointer }
+button:focus-visible,input:focus-visible,select:focus-visible { outline:3px solid #7daa83;outline-offset:3px }
+header { border-bottom:1px solid var(--line) }
+.wrap { max-width:1480px;margin:auto;padding:0 34px }
+.mast { display:flex;align-items:center;justify-content:space-between;gap:20px;min-height:68px }
+.brand { display:flex;align-items:center;gap:12px;font-weight:800;letter-spacing:.07em;text-transform:uppercase }
+.mark { width:24px;height:24px;background:#315b43;clip-path:polygon(0 48%,38% 0,86% 16%,100% 75%,60% 100%,10% 82%) }
+.quick { color:var(--accent);font-size:.85rem;font-weight:650 }
+.hero { padding:38px 0 29px;display:flex;align-items:end;justify-content:space-between;gap:20px }
+h1,h2,h3 { margin:0;line-height:1.03;font-weight:500 }
+h1,h2 { font-family:Georgia,serif;letter-spacing:-.04em }
+h1 { font-size:clamp(2.8rem,6vw,5.35rem) }
+h2 { font-size:clamp(1.9rem,4vw,3.2rem) }
+h3 { font-size:1.1rem;font-weight:720 }
+.hero p,.sub { margin:.56rem 0 0;color:var(--muted) }
+.lab { display:grid;grid-template-columns:minmax(0,1fr) 275px;gap:20px;align-items:start }
+.stage,.controls { border:1px solid var(--line);border-radius:14px;overflow:hidden;background:#faf9f3 }
+.stagehead { display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 17px }
+.stagehead h2 { font-size:clamp(1.4rem,3vw,2.25rem) }
+.stagehead p { margin:4px 0 0;color:var(--muted);font-size:.83rem }
+.actions { display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end }
+.pill,.actions button,.actions select { border:1px solid #bfc8b9;border-radius:999px;padding:7px 12px;background:#f6f7f0;color:var(--ink);white-space:nowrap }
+.pill:hover,.actions button:hover { background:#e3ebdf }
+.pill[aria-pressed="true"] { background:var(--accent);color:white;border-color:var(--accent) }
+.views { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:#788780 }
+.views.single { grid-template-columns:minmax(0,1fr) }
+.views.single figure:first-child { display:none }
+figure { position:relative;margin:0;background:#37453f;overflow:hidden;aspect-ratio:65/43 }
+figure img { width:100%;height:100%;display:block;object-fit:cover;touch-action:pan-y;cursor:grab }
+figure img:active { cursor:grabbing }
+figure img:not([src]) { visibility:hidden }
+figcaption { position:absolute;top:12px;left:12px;background:#17261de8;color:#f6f7e9;border-radius:6px;padding:4px 8px;font-size:.78rem;font-weight:650;pointer-events:none }
+.stagefoot { display:flex;justify-content:space-between;gap:12px;padding:10px 17px;color:var(--muted);font-size:.8rem }
+#status { color:var(--accent);min-height:1.4em }
+.controls { padding:17px }
+.controls h3 { margin:0 0 12px }
+label.block { display:block;font-weight:660;font-size:.83rem;margin-top:13px }
+label.block span { display:flex;justify-content:space-between;align-items:center;gap:12px }
+output { color:var(--accent);font-variant-numeric:tabular-nums;font-weight:500 }
+input[type=range] { width:100%;accent-color:#436b4d;margin:6px 0 0 }
+.controls select { width:100%;margin-top:5px;padding:7px 9px;border:1px solid #bac7b9;border-radius:7px;background:#f8faf3;color:var(--ink) }
+.hint { display:block;min-height:3.2em;margin:8px 0;color:var(--muted);font-size:.79rem }
+details { border-top:1px solid var(--line);margin-top:10px;padding-top:10px }
+summary { cursor:pointer;font-size:.82rem;font-weight:650 }
+.field { padding:40px 0 52px }
+.filters { display:flex;flex-wrap:wrap;gap:7px;margin:14px 0 18px }
+.filters button { font-size:.8rem }
+.grid { display:grid;grid-template-columns:repeat(auto-fill,minmax(152px,1fr));gap:12px }
+.card { border:1px solid var(--line);border-radius:11px;overflow:hidden;background:#faf9f3;color:var(--ink);padding:0;text-align:left;display:grid;grid-template-rows:auto 1fr }
+.card[aria-pressed="true"] { border:2px solid #315b43 }
+.card:hover { border-color:#315b43 }
+.card img { background:#b4c3b6;width:100%;aspect-ratio:256/160;display:block;object-fit:cover }
+.card img:not([src]) { color:transparent }
+.card span { display:block;padding:9px 10px;font-size:.8rem;font-weight:650 }
+@media(max-width:990px){ .lab { grid-template-columns:minmax(0,1fr) 230px;gap:11px } .wrap { padding:0 18px } .controls { padding:13px } }
+@media(max-width:720px){ .hero { padding:25px 0 18px;display:block } .lab { grid-template-columns:1fr } .views { grid-template-columns:1fr } .views.single { grid-template-columns:1fr } .stagehead { align-items:start } .stagefoot { flex-wrap:wrap;gap:4px } .quick { display:none } .grid { grid-template-columns:repeat(auto-fill,minmax(130px,1fr)) } }
+@media(prefers-reduced-motion:reduce){ * {scroll-behavior:auto!important} }
+</style>
+</head>
+<body>
+<header><div class="wrap mast"><div class="brand"><i class="mark" aria-hidden="true"></i> Foreplay / RockForge</div><div class="quick">Live player render</div></div></header>
+<main class="wrap">
+<section class="hero"><div><h1>RockForge Field Lab</h1><p>Compare fresh and weathered surfaces under the same light.</p></div></section>
+<div class="lab" id="viewer">
+  <section class="stage" aria-labelledby="specimen">
+    <div class="stagehead">
+      <div><h2 id="specimen">Sandstone stack</h2><p id="specimen-info"></p></div>
+      <div class="actions">
+        <button id="reroll" type="button">New seed</button>
+        <button id="compare" type="button" aria-pressed="true">Compare</button>
+        <button id="reset-view" type="button">Reset view</button>
+      </div>
+    </div>
+    <div class="views" id="views">
+      <figure><img id="fresh" alt="Fresh specimen"><figcaption>Fresh</figcaption></figure>
+      <figure><img id="worn" alt="Weathered specimen"><figcaption id="effect-label">Weathered</figcaption></figure>
+    </div>
+    <div class="stagefoot"><span id="status" role="status" aria-live="polite"></span><span>Drag to orbit · Scroll to zoom</span></div>
+  </section>
+  <aside class="controls" aria-label="Weathering controls">
+    <h3>Weathering</h3>
+    <label class="block" for="kind">Process</label>
+    <select id="kind"></select>
+    <p id="description" class="hint"></p>
+    <label class="block" for="strength"><span>Intensity <output></output></span></label>
+    <input id="strength" type="range" min="0" max="100" value="82">
+    <label class="block" for="scale"><span>Feature size <output></output></span></label>
+    <input id="scale" type="range" min="4" max="100" value="55">
+    <label class="block" for="direction"><span>Source direction <output></output></span></label>
+    <input id="direction" type="range" min="-180" max="180" value="35">
+    <label class="block" for="elevation"><span>Source elevation <output></output></span></label>
+    <input id="elevation" type="range" min="-90" max="90" value="15">
+    <details>
+      <summary>Height limits and lighting</summary>
+      <label class="block" for="floor"><span>Height from <output></output></span></label>
+      <input id="floor" type="range" min="0" max="98" value="0">
+      <label class="block" for="ceiling"><span>Height to <output></output></span></label>
+      <input id="ceiling" type="range" min="2" max="100" value="100">
+      <label class="block" for="light"><span>Light direction <output></output></span></label>
+      <input id="light" type="range" min="-180" max="180" value="-36">
+      <label class="block" for="surface">Surface shading</label>
+      <select id="surface"><option value="live">Per-pixel MatSynth</option><option value="vertex">Vertex colour</option></select>
+    </details>
+  </aside>
+</div>
+<section class="field" aria-labelledby="field-title">
+  <h2 id="field-title">Specimen library</h2>
+  <p class="sub" id="library-count"></p>
+  <div class="filters" role="group" aria-label="Specimen families" id="filters"></div>
+  <div class="grid" id="grid"></div>
+</section>
+</main>
+<script type="module">
+const byId = (id) => document.getElementById(id);
+const controls = ['strength', 'scale', 'direction', 'elevation', 'floor', 'ceiling', 'light'];
+const effects = {
+  wind_abrasion: ['Wind abrasion', 'Cuts exposed ridges on the face pointed toward the wind.'],
+  river_abrasion: ['River abrasion', 'Rounds exposed edges and darkens wet surfaces.'],
+  hydraulic: ['Hydraulic erosion', 'Cuts softer beds and deposits sediment on sheltered faces.'],
+  freeze_thaw: ['Freeze–thaw', 'Wear concentrates in moist crevices and along fractured edges.'],
+  dissolution: ['Dissolution', 'Recesses soluble stone. Compare the limestone specimens.'],
+  salt: ['Salt weathering', 'Leaves deposits and shallow pits on drier faces.'],
+  oxidation: ['Oxidation', 'Builds surface patina and preserves the silhouette.'],
+  lichen: ['Lichen', 'Deposits a patchy coating, strongest on moist surfaces.'],
+};
+for (const [key, [title]] of Object.entries(effects)) byId('kind').add(new Option(title, key));
+let catalog = [];
+let id = 0;
+let seed = 42;
+let group = 'All specimens';
+let view = 36, pitch = 20, zoom = 1;
+let split = true;
+let timer;
+let revision = 0;
+let controller;
+let requestKeys = {};
+const images = { fresh: byId('fresh'), worn: byId('worn') };
+const observer = new IntersectionObserver((rows) => {
+  for (const { target, isIntersecting } of rows) {
+    if (!isIntersecting) continue;
+    target.src = target.dataset.src;
+    observer.unobserve(target);
+  }
+}, { rootMargin: '160px' });
+const degrees = (x) => x + '°';
+const val = (id) => Number(byId(id).value);
+const fit = (n, a, b) => Math.max(a, Math.min(b, n));
+const normalizeAngle = (n) => ((n % 360) + 540) % 360 - 180;
+function labels() {
+  for (const key of controls) {
+    const value = val(key);
+    const output = document.querySelector('label[for="' + key + '"] output');
+    output.textContent = key === 'scale' && catalog.length ? (catalog[id].recipe.diameter_m * value / 100).toFixed(2) + ' m'
+      : ['direction','elevation','light'].includes(key) ? degrees(value) : value + '%';
+  }
+  const [title, summary] = effects[byId('kind').value];
+  byId('description').textContent = summary;
+  byId('effect-label').textContent = title;
+}
+function queue() {
+  labels();
+  clearTimeout(timer);
+  timer = setTimeout(update, 140);
+}
+async function update() {
+  if (!catalog.length) return;
+  const version = ++revision;
+  controller?.abort();
+  controller = new AbortController();
+  const settings = {
+    id, seed, view: view.toFixed(1), pitch: pitch.toFixed(1), zoom: zoom.toFixed(2),
+    light: val('light'), surface: byId('surface').value
+  };
+  const treated = {
+    ...settings, kind: byId('kind').value, strength: val('strength') / 100,
+    scale: val('scale') / 100, direction: val('direction'), elevation: val('elevation'),
+    floor: val('floor') / 100, ceiling: val('ceiling') / 100
+  };
+  const frames = split ? [['fresh', settings], ['worn', treated]] : [['worn', treated]];
+  const needed = frames.map(([slot, args]) => [slot, '/frame.png?' + new URLSearchParams(args)])
+    .filter(([slot, url]) => requestKeys[slot] !== url);
+  if (!needed.length) return;
+  byId('status').textContent = 'Rendering…';
+  try {
+    const result = await Promise.all(needed.map(async ([slot, url]) => {
+      const response = await fetch(url, { signal: controller.signal });
+      if (!response.ok) throw new Error(await response.text());
+      return [slot, url, await response.blob(), Number(response.headers.get('X-RockForge-Triangles'))];
+    }));
+    if (version !== revision) return;
+    for (const [slot, url, blob] of result) {
+      if (images[slot].src.startsWith('blob:')) URL.revokeObjectURL(images[slot].src);
+      images[slot].src = URL.createObjectURL(blob);
+      requestKeys[slot] = url;
+    }
+    byId('status').textContent = result.at(-1)[3].toLocaleString() + ' triangles · Foreplay renderer';
+  } catch (error) {
+    if (version === revision && error.name !== 'AbortError') byId('status').textContent = error.message;
+  }
+}
+function resetView() {
+  view = id === 38 || id === 39 ? 12 : 36;
+  pitch = id === 38 || id === 39 ? 9 : catalog[id]?.family === 'Cobbles & scree' ? 34 : 20;
+  zoom = 1;
+}
+function selectSpecimen(spec, bringIntoView = false) {
+  id = spec.id;
+  seed = spec.recipe.seed;
+  resetView();
+  byId('specimen').textContent = spec.name;
+  updateInfo();
+  for (const card of byId('grid').children) card.setAttribute('aria-pressed', String(Number(card.dataset.id) === id));
+  if (bringIntoView) byId('viewer').scrollIntoView({ block: 'nearest' });
+  queue();
+}
+function updateInfo() {
+  const spec = catalog[id];
+  byId('specimen-info').textContent = spec.family + ' · ' + spec.recipe.formation.replaceAll('_',' ') + ' · seed ' + seed;
+}
+function showCatalog() {
+  observer.disconnect();
+  byId('grid').replaceChildren();
+  for (const spec of catalog.filter((s) => group === 'All specimens' || s.family === group)) {
+    const button = document.createElement('button');
+    const img = document.createElement('img');
+    const name = document.createElement('span');
+    button.type = 'button';
+    button.className = 'card';
+    button.dataset.id = spec.id;
+    button.setAttribute('aria-pressed', String(spec.id === id));
+    img.alt = '';
+    img.dataset.src = '/frame.png?' + new URLSearchParams({ id: spec.id, thumb: '1',
+        view: spec.id === 38 || spec.id === 39 ? '12' : '40', pitch: spec.id === 38 || spec.id === 39 ? '9' : '25' });
+    name.textContent = spec.name;
+    button.append(img, name);
+    button.addEventListener('click', () => selectSpecimen(spec, true));
+    byId('grid').append(button);
+    observer.observe(img);
+  }
+}
+for (const key of controls) byId(key).addEventListener('input', () => {
+  if (key === 'floor' && val('floor') >= val('ceiling')) byId('ceiling').value = val('floor') + 2;
+  if (key === 'ceiling' && val('ceiling') <= val('floor')) byId('floor').value = val('ceiling') - 2;
+  queue();
+});
+for (const key of ['kind','surface']) byId(key).addEventListener('change', queue);
+byId('reset-view').addEventListener('click', () => { resetView(); queue(); });
+byId('reroll').addEventListener('click', () => {
+  do { seed = crypto.getRandomValues(new Uint32Array(1))[0]; } while (seed === catalog[id].recipe.seed);
+  updateInfo();
+  queue();
+});
+byId('compare').addEventListener('click', (event) => {
+  split = !split;
+  byId('views').classList.toggle('single', !split);
+  event.currentTarget.setAttribute('aria-pressed', String(split));
+  queue();
+});
+for (const image of Object.values(images)) {
+  image.draggable = false;
+  let drag;
+  image.tabIndex = 0;
+  image.addEventListener('keydown', (event) => {
+    if (!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','+','-'].includes(event.key)) return;
+    event.preventDefault();
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') view = normalizeAngle(view + (event.key === 'ArrowLeft' ? -12 : 12));
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') pitch = fit(pitch + (event.key === 'ArrowUp' ? 7 : -7), -8, 75);
+    if (event.key === '+' || event.key === '-') zoom = fit(zoom + (event.key === '+' ? 0.16 : -0.16), 0.85, 3);
+    queue();
+  });
+  image.addEventListener('pointerdown', (event) => {
+    image.setPointerCapture(event.pointerId);
+    drag = [event.clientX, event.clientY];
+  });
+  image.addEventListener('pointermove', (event) => {
+    if (!drag) return;
+    view = normalizeAngle(view - (event.clientX - drag[0]) * 0.55);
+    pitch = fit(pitch + (event.clientY - drag[1]) * 0.35, -8, 75);
+    drag = [event.clientX, event.clientY];
+    queue();
+  });
+  for (const end of ['pointerup','pointercancel','lostpointercapture']) image.addEventListener(end, () => { drag = undefined; });
+  image.addEventListener('wheel', (event) => {
+    event.preventDefault();
+    zoom = fit(zoom * Math.exp(-event.deltaY * 0.0013), 0.85, 3);
+    queue();
+  }, { passive: false });
+}
+try {
+  const response = await fetch('/catalog.json');
+  if (!response.ok) throw new Error('No RockForge player connection');
+  catalog = await response.json();
+  const crystals = catalog.filter((s) => s.family === 'Crystals & gems').length;
+  byId('library-count').textContent = (catalog.length - crystals) + ' rock forms · ' + crystals + ' crystals, gems and ice specimens';
+  for (const family of ['All specimens', ...new Set(['Reference shapes', ...catalog.map((s) => s.family)])]) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'pill';
+    button.textContent = family;
+    button.setAttribute('aria-pressed', String(family === group));
+    button.addEventListener('click', () => {
+      group = family;
+      for (const filter of byId('filters').children) filter.setAttribute('aria-pressed', String(filter.textContent === group));
+      showCatalog();
+    });
+    byId('filters').append(button);
+  }
+  selectSpecimen(catalog.find((spec) => spec.recipe.silhouette === 'talus_outcrop') ?? catalog[0]);
+  clearTimeout(timer);
+  await update();
+  showCatalog();
+} catch {
+  byId('status').textContent = 'Open this page through the RockForge Lab player server.';
+}
+</script>
+</body>
+</html>

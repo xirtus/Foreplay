@@ -177,6 +177,127 @@ impl OutcropLayout {
         });
     }
 
+    fn leaning_shard(&mut self, offset: Vec3, extent: Vec3, yaw: f32, rake: f32) {
+        self.add(PartBody::Shard, offset, extent, yaw);
+        let part = self.parts.last_mut().expect("a shard was just added");
+        part.frame = Quat::from_rotation_z(rake.to_radians()) * part.frame;
+    }
+
+    fn talus_outcrop(&mut self) {
+        self.leaning_shard(
+            Vec3::new(0.04, -0.03, 0.01),
+            Vec3::new(0.31, 0.53, 0.39),
+            0.19,
+            -11.0,
+        );
+        for (x, rise, width, rake) in [
+            (-0.57, 0.43, 0.32, -31.0),
+            (-0.35, 0.65, 0.30, -26.0),
+            (0.33, 0.72, 0.28, 19.0),
+            (0.54, 0.46, 0.31, 24.0),
+        ] {
+            let z = self.rng.range_f32(-0.18, 0.12);
+            self.leaning_shard(
+                Vec3::new(x, -0.48 + rise * 0.46, z),
+                Vec3::new(width, rise * 0.50, 0.39),
+                x * 0.53,
+                rake,
+            );
+        }
+        for x in [-0.77, -0.43, -0.08, 0.25, 0.65] {
+            let height = self.rng.range_f32(0.14, 0.25);
+            let z = self.rng.range_f32(0.29, 0.48);
+            self.add(
+                PartBody::Block,
+                Vec3::new(x, -0.48 + height * 0.42, z),
+                Vec3::new(0.22, height * 0.57, 0.24),
+                x * 0.72,
+            );
+        }
+    }
+
+    fn block_wall(&mut self) {
+        let row_count = 3 + usize::from(self.rng.next_u64() % 3 == 0);
+        let course_height = 1.0 / row_count as f32;
+        for row in 0..row_count {
+            let count = 3 + (row % 2);
+            let width = 1.92 / count as f32;
+            for column in 0..count {
+                let x = -0.96 + width * (column as f32 + 0.5);
+                let y = -0.5 + course_height * (row as f32 + 0.5);
+                let setback = self.rng.range_f32(-0.12, 0.08) - row as f32 * 0.055;
+                let head = self.rng.range_f32(0.94, 1.08);
+                let yaw = self.rng.range_f32(-0.16, 0.16);
+                self.add(
+                    PartBody::Block,
+                    Vec3::new(x, y, setback),
+                    Vec3::new(width * 0.515, course_height * 0.54 * head, 0.34),
+                    yaw,
+                );
+            }
+        }
+    }
+
+    fn raked_slabs(&mut self) {
+        for (x, y, z, span) in [
+            (-0.25, -0.13, -0.26, 0.62),
+            (0.0, -0.02, -0.05, 0.70),
+            (0.09, -0.19, 0.22, 0.53),
+            (0.30, -0.29, 0.46, 0.30),
+        ] {
+            let rake = self.rng.range_f32(-65.0, -52.0);
+            self.leaning_shard(Vec3::new(x, y, z), Vec3::new(0.15, span, 0.34), -0.12, rake);
+        }
+    }
+
+    fn shard_cluster(&mut self) {
+        for (x, z, rise, rake) in [
+            (-0.54, 0.02, 0.64, 21.0),
+            (-0.27, -0.21, 0.83, 7.0),
+            (-0.01, -0.04, 1.02, -9.0),
+            (0.37, -0.22, 0.82, -19.0),
+            (0.19, 0.38, 0.51, -23.0),
+            (-0.37, 0.31, 0.38, 18.0),
+        ] {
+            let width = self.rng.range_f32(0.22, 0.36);
+            self.leaning_shard(
+                Vec3::new(x, -0.50 + rise * 0.48, z),
+                Vec3::new(width, rise * 0.51, 0.27),
+                x * 0.57,
+                rake,
+            );
+        }
+    }
+
+    fn rock_window(&mut self) {
+        for side in [-1.0, 1.0] {
+            self.leaning_shard(
+                Vec3::new(side * 0.50, -0.09, side * 0.02),
+                Vec3::new(0.38, 0.45, 0.44),
+                side * 0.05,
+                side * 9.0,
+            );
+            self.add(
+                PartBody::Block,
+                Vec3::new(side * 0.60, -0.35, 0.03),
+                Vec3::new(0.36, 0.16, 0.49),
+                side * 0.1,
+            );
+        }
+        self.add(
+            PartBody::Bed,
+            Vec3::new(0.01, 0.34, 0.0),
+            Vec3::new(0.69, 0.10, 0.45),
+            0.08,
+        );
+        self.add(
+            PartBody::Bed,
+            Vec3::new(-0.08, 0.44, -0.04),
+            Vec3::new(0.55, 0.075, 0.34),
+            -0.08,
+        );
+    }
+
     fn beds(&mut self, arch: bool) {
         let stack_seed = self.rng.next_u64();
         let bed_count = 4 + usize::try_from(stack_seed % 2).expect("one bit fits in usize");
@@ -252,6 +373,11 @@ pub(super) fn silhouette_parts(recipe: &RockRecipe) -> Vec<SilhouettePart> {
     match recipe.silhouette {
         Shape::LayeredStack => layout.beds(false),
         Shape::LayeredArch => layout.beds(true),
+        Shape::TalusOutcrop => layout.talus_outcrop(),
+        Shape::BlockWall => layout.block_wall(),
+        Shape::RakedSlabs => layout.raked_slabs(),
+        Shape::ShardCluster => layout.shard_cluster(),
+        Shape::RockWindow => layout.rock_window(),
         Shape::UprightShard => {
             let yaw = layout.rng.range_f32(-0.62, 0.62);
             layout.add(
@@ -321,6 +447,12 @@ pub(super) fn cook_silhouette(recipe: &RockRecipe) -> Result<Vec<FracturedRockPi
             ));
             member.geology_origin_m =
                 (Vec3::from_array(recipe.geology_origin_m) + part.offset).to_array();
+            for layer in &mut member.weathering {
+                if let Some([bottom, top]) = &mut layer.height_range_m {
+                    *bottom -= part.offset.y;
+                    *top -= part.offset.y;
+                }
+            }
             let mesh = project_silhouette_part(&member, part, &grid)?;
             Ok(FracturedRockPiece {
                 cell_index: part.id,

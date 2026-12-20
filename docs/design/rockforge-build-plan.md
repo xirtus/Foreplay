@@ -127,4 +127,15 @@ The geometry benchmark runs 100 timed cooks per tier after five warm-up cooks. O
 cargo run --release -p foreplay-core --example rockforge_bench
 ```
 
-The [geology study](rockforge-geology-study.png) renders the same cooked geometry as clay and in its mineral finish, with a second seed for each form. The native reference evaluates mineral colour, erosion, roughness, and relief at the ray hit. GLB materials bake these fields into textures. The live hardware player samples material colour per vertex and uses one roughness value per draw. Dense loose rocks select a visual meshlet cut against projected screen error while keeping the original collision geometry. [Epic virtualized geometry reference](https://dev.epicgames.com/documentation/en-us/unreal-engine/nanite-virtualized-geometry-in-unreal-engine)
+The [geology study](rockforge-geology-study.png) renders the same cooked geometry as clay and in its mineral finish, with a second seed for each form. The native reference evaluates mineral colour, erosion, roughness, and relief at the ray hit. GLB materials bake these fields into textures. The live player evaluates MatSynth colour, roughness, relief and weathering coatings per pixel in its unified raster pass. Procedural relief fades under the pixel footprint, so the material needs no texture atlas or extra triangles. The software renderer uses vertex colour. Dense loose rocks select a visual meshlet cut against projected screen error while keeping the original collision geometry. [Epic virtualized geometry reference](https://dev.epicgames.com/documentation/en-us/unreal-engine/nanite-virtualized-geometry-in-unreal-engine)
+
+
+## Live weathering gallery
+
+Run this on a machine with Foreplay's hardware renderer, then open the loopback URL printed by the example.
+
+```sh
+cargo run --locked -p foreplay-player --example rockforge_lab
+```
+
+RockForge Field Lab covers 45 authored rock forms and 11 crystal, gem, and ice specimens. Each card cooks a seeded production recipe. Compare pairs use the same camera, lighting, seed, and original bounds. Select a weathering process and adjust intensity, feature size, direction, elevation, or height limits. Drag either frame to orbit both or scroll to zoom. The surface shading selector compares the live MatSynth pass with the equivalent vertex-colour fallback. The reference shapes include a broken talus outcrop, staggered joint wall, raked slabs, shard cluster, and narrow rock window. The live crystal examples show their faceted shape and finish. Refractive interiors and dispersion remain in the offline and glTF material paths.

@@ -133,6 +133,7 @@ impl TerrainRockPaint {
             fracture_age: 0.65,
             moisture: wetness,
             erosion: 1.0 - strata,
+            coatings: [0.0; 3],
         }).albedo)
     }
 }

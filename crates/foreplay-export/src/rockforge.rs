@@ -191,6 +191,9 @@ fn interpolate_masks(vertices: [&RockForgeVertex; 3], weights: [f32; 3]) -> Rock
         fracture_age: blend(|v| v.fracture_age),
         moisture: blend(|v| v.moisture),
         erosion: blend(|v| v.erosion),
+        coatings: std::array::from_fn(|channel| {
+            vertices.iter().zip(weights).map(|(vertex, weight)| vertex.coatings[channel] * weight).sum()
+        }),
     }
 }
 

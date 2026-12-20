@@ -14,6 +14,7 @@ pub(crate) mod static_box;
 mod road_surface;
 mod road_visuals;
 mod rock_scene;
+pub use rock_scene::cook_rock_preview_draw;
 use static_box::StaticBox;
 
 use crate::debug_ipc::{
@@ -609,12 +610,45 @@ impl PlayerRuntime {
         last_summary
     }
 
+    /// Whether this scene submits RockForge draws through the unified hardware renderer.
+    pub fn has_rockforge_draws(&self) -> bool {
+        !self.rocks.draws.is_empty() && self.render_device.is_hardware_accelerated()
+    }
+
+    /// Render the window frame on the GPU and expose its resident display texture.
+    pub fn render_rockforge_window(
+        &mut self,
+        width: u32,
+        height: u32,
+        surface_is_srgb: bool,
+    ) -> Result<wgpu::TextureView, RenderHardwareError> {
+        use foreplay_render::unified_pipeline::UnifiedReadbackMode;
+        let mut input = self.unified_scene_input(width, height);
+        input.config.readback_mode = UnifiedReadbackMode::ZeroCopyGpuOnly;
+        input.config.enable_ssgi = false;
+        input.config.enable_ssr = false;
+        input.config.enable_volumetric_fog = false;
+        // The swapchain performs the transfer when presented through an sRGB view.
+        input.config.scene.hdr.srgb_encode = !surface_is_srgb;
+        self.render_device.render_scene_unified_hdr(&input)?;
+        Ok(self.render_device.unified_renderer_mut().gpu_cache().display_view().clone())
+    }
+
     /// Renders the current 3D/2D scene offscreen onto an RGBA8 buffer.
     pub fn render_rgba(
         &mut self,
         width: u32,
         height: u32,
     ) -> Result<HardwareFrameOutput, RenderHardwareError> {
+        if self.has_rockforge_draws() {
+            let frame = self.render_offscreen_unified_hdr(width, height)?;
+            return Ok(HardwareFrameOutput {
+                width: frame.width,
+                height: frame.height,
+                rgba8: frame.rgba8,
+                telemetry: frame.telemetry,
+            });
+        }
         let mut cam = PerspectiveCamera3D::new(
             Vec3::new(0.0, 5.0, 10.0),
             60.0,
@@ -623,7 +657,7 @@ impl PlayerRuntime {
         cam.look_at(Vec3::new(0.0, 0.0, 0.0), Vec3::Y);
 
         let mut draw_items = self.roads.draws.clone();
-        draw_items.extend(self.rocks.draws_for_view(&cam, height));
+        draw_items.extend(self.rocks.draws_for_view(&cam, height).map(|(draw, _)| draw));
 
         // Build 3D mesh items from scene nodes
         for node in self.scene_tree.active_scene.nodes.values() {
@@ -757,8 +791,11 @@ impl PlayerRuntime {
         }
 
         let mut draw_items = self.roads.draws.clone();
-        draw_items.extend(self.rocks.draws_for_view(&cam, height));
         let mut draw_extras = vec![UnifiedDrawExtras::default(); draw_items.len()];
+        for (draw, live_rock) in self.rocks.draws_for_view(&cam, height) {
+            draw_items.push(draw);
+            draw_extras.push(UnifiedDrawExtras { live_rock: Some(live_rock), ..Default::default() });
+        }
         let mut lights = Vec::new();
 
         for node in self.scene_tree.active_scene.nodes.values() {

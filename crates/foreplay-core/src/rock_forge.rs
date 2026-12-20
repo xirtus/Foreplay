@@ -574,6 +574,9 @@ pub struct RockForgeVertex {
     /// Normalized removal due to the authored weathering passes.
     #[serde(default)]
     pub erosion: f32,
+    /// Iron oxide, lichen, and salt surface coverage.
+    #[serde(default)]
+    pub coatings: [f32; 3],
 }
 
 /// Manifold geological rock mesh produced by [`RockForgeGenerator`].
@@ -626,6 +629,7 @@ struct SdfSample {
     patina: f32,
     weather_moisture: f32,
     weather_deposition: f32,
+    coatings: [f32; 3],
 }
 
 /// Internal geological SDF combining N-plane cleavage, anisotropic 3D Voronoi cells,
@@ -843,6 +847,7 @@ impl<'a> RockForgeSdf<'a> {
                 patina: weather.patina,
                 weather_moisture: weather.moisture,
                 weather_deposition: weather.deposition,
+                coatings: weather.coatings,
             }
         } else {
             SdfSample {
@@ -855,6 +860,7 @@ impl<'a> RockForgeSdf<'a> {
                 patina: 0.0,
                 weather_moisture: 0.0,
                 weather_deposition: 0.0,
+                coatings: [0.0; 3],
             }
         }
     }
@@ -1075,6 +1081,7 @@ impl RockForgeGenerator {
                 moisture,
                 strata: sample.strata,
                 erosion: sample.erosion,
+                coatings: sample.coatings,
             });
         }
 

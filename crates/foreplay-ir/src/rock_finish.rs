@@ -141,6 +141,7 @@ impl RockMaterialProfile {
         "rockforge/emerald",
         "rockforge/diamond",
         "rockforge/ice",
+        "rockforge/quartz",
     ];
 
     #[must_use]
@@ -161,6 +162,7 @@ impl RockMaterialProfile {
             "rockforge/emerald" => Emerald,
             "rockforge/diamond" => Diamond,
             "rockforge/ice" => Ice,
+            "rockforge/quartz" => Quartz,
             _ => recipe.formation,
         };
         let mut profile = match material {
@@ -205,6 +207,14 @@ impl RockMaterialProfile {
                 attenuation_distance_m: 1.2,
                 dispersion: 0.60,
                 ..Self::stone([0.93, 0.96, 0.99], 0.13)
+            },
+            Quartz => Self {
+                ior: 1.544,
+                transmission: 0.93,
+                attenuation_distance_m: 0.60,
+                attenuation_color: [0.90, 0.95, 0.98],
+                scattering: 0.08,
+                ..Self::stone([0.82, 0.85, 0.88], 0.17)
             },
             Ice => Self {
                 ior: 1.31,

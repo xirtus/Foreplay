@@ -506,6 +506,7 @@ pub fn cook_rock_asset_preview(recipe: &RockRecipe) -> Result<Vec<FracturedRockP
                 moisture: (0.18 + 0.62 * shelter).clamp(0.0, 1.0),
                 strata,
                 erosion: if cave { (1.0 - strata) * shelter } else { 0.0 },
+                coatings: [0.0; 3],
             }
         })
         .collect();

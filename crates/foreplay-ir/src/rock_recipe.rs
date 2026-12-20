@@ -56,6 +56,7 @@ rock_choices! {
         Emerald => "emerald",
         Diamond => "diamond",
         Ice => "ice",
+        Quartz => "quartz",
     }
 }
 
@@ -83,6 +84,11 @@ rock_choices! {
         FlatCobble => "flat_cobble",
         CliffKit => "cliff_kit",
         LayeredArch => "layered_arch",
+        TalusOutcrop => "talus_outcrop",
+        BlockWall => "block_wall",
+        RakedSlabs => "raked_slabs",
+        ShardCluster => "shard_cluster",
+        RockWindow => "rock_window",
     }
 }
 
@@ -318,6 +324,11 @@ impl RockRecipe {
             Shape::FlatCobble => (Formation::RiverCobble, 1.45, 0.62),
             Shape::CliffKit => (Formation::BlockyGranite, 5.5, 4.4),
             Shape::LayeredArch => (Formation::LayeredSandstone, 7.6, 4.7),
+            Shape::TalusOutcrop => (Formation::SlateSlabs, 4.6, 3.2),
+            Shape::BlockWall => (Formation::BlockyGranite, 5.4, 3.6),
+            Shape::RakedSlabs => (Formation::SlateSlabs, 3.6, 2.0),
+            Shape::ShardCluster => (Formation::Gneiss, 3.8, 3.4),
+            Shape::RockWindow => (Formation::Limestone, 3.5, 5.1),
         };
         Self {
             silhouette,

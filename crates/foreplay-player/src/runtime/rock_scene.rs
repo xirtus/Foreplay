@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bevy_math::{EulerRot, Mat4, Quat, Vec3};
 use foreplay_ir::{
-    IrNode, IrScene, IrValue, NodeId,
+    EditorCommand, IrNode, IrScene, IrValue, NodeId,
     rock_recipe::{
         ROCK_RECIPE_CLASS, ROCK_RECIPE_PROPERTY, RockOutput, RockRecipe, RockRecipeBinding,
     },
@@ -14,7 +14,9 @@ use foreplay_physics::{BodyType, RapierSpace3D, RigidBodyConfig3D, ShapeConfig3D
 use foreplay_render::{
     HardwareDrawItem3D, HardwareVertex3D, PerspectiveCamera3D,
     meshlet::{MeshletDag, build_meshlet_dag},
-    rays_house::causal_matsynth::rock_material::{RockMaterial, RockMaterialMasks},
+    rays_house::causal_matsynth::rock_material::{
+        LiveRockMaterial, RockMaterial, RockMaterialMasks,
+    },
 };
 use foreplay_terrain::rockforge::cook_rock_asset_preview;
 
@@ -22,7 +24,7 @@ use super::{extract_bool_prop, extract_vec3_prop};
 
 #[derive(Debug, Default)]
 pub(super) struct RockScene {
-    pub draws: BTreeMap<NodeId, HardwareDrawItem3D>,
+    pub draws: BTreeMap<NodeId, (HardwareDrawItem3D, LiveRockMaterial)>,
     render_lods: BTreeMap<NodeId, MeshletDag>,
     pub diagnostics: Vec<String>,
 }
@@ -58,15 +60,15 @@ impl RockScene {
             {
                 continue;
             }
-            match cook_node(node, &binding.recipe).and_then(|draw| {
+            match cook_node(node, &binding.recipe).and_then(|(draw, material)| {
                 let collision_enabled = extract_bool_prop(node, "collision_enabled")
                     .unwrap_or(binding.recipe.output != RockOutput::GravelPatch);
                 if collision_enabled {
                     install_collider(physics, id, &draw)?;
                 }
-                Ok(draw)
+                Ok((draw, material))
             }) {
-                Ok(draw) => {
+                Ok((draw, material)) => {
                     if draw.indices.len() >= 6_144
                         && !matches!(binding.recipe.output, RockOutput::Cave | RockOutput::Tunnel)
                     {
@@ -77,7 +79,7 @@ impl RockScene {
                             rocks.render_lods.insert(id, lod);
                         }
                     }
-                    rocks.draws.insert(id, draw);
+                    rocks.draws.insert(id, (draw, material));
                 }
                 Err(error) => rocks.diagnostics.push(format!("{}: {error}", node.name)),
             }
@@ -90,10 +92,10 @@ impl RockScene {
         &self,
         camera: &PerspectiveCamera3D,
         viewport_height: u32,
-    ) -> impl Iterator<Item = HardwareDrawItem3D> + '_ {
+    ) -> impl Iterator<Item = (HardwareDrawItem3D, LiveRockMaterial)> + '_ {
         let position = camera.position;
         let fov = camera.fov_y_radians;
-        self.draws.iter().map(move |(id, draw)| {
+        self.draws.iter().map(move |(id, (draw, material))| {
             let mut render = draw.clone();
             if let Some(lods) = self.render_lods.get(id) {
                 let cut = lods.select_lod_cut(position, fov, viewport_height as f32, 0.8);
@@ -109,12 +111,31 @@ impl RockScene {
                         .collect();
                 }
             }
-            render
+            (render, *material)
         })
     }
 }
 
-fn cook_node(node: &IrNode, recipe: &RockRecipe) -> Result<HardwareDrawItem3D, String> {
+/// Cook an origin-centred preview through the player’s regular RockForge draw path.
+pub fn cook_rock_preview_draw(
+    recipe: &RockRecipe,
+) -> Result<(HardwareDrawItem3D, LiveRockMaterial), String> {
+    let id = NodeId::new(1, 1).expect("nonzero generation");
+    let binding = RockRecipeBinding {
+        recipe: recipe.clone(),
+    };
+    let EditorCommand::InsertNode { node } =
+        binding.insert_command(id, "RockForge preview".into())?
+    else {
+        unreachable!("RockForge inserts a typed scene node");
+    };
+    cook_node(&node, recipe)
+}
+
+fn cook_node(
+    node: &IrNode,
+    recipe: &RockRecipe,
+) -> Result<(HardwareDrawItem3D, LiveRockMaterial), String> {
     let material = RockMaterial::from_recipe(recipe);
     let position = extract_vec3_prop(node, "position").unwrap_or(Vec3::ZERO);
     let scale = extract_vec3_prop(node, "scale").unwrap_or(Vec3::ONE);
@@ -140,13 +161,12 @@ fn cook_node(node: &IrNode, recipe: &RockRecipe) -> Result<HardwareDrawItem3D, S
     let mirrored = scale.x.signum() * scale.y.signum() * scale.z.signum() < 0.0;
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
-    let mut roughness_sum = 0.0;
     for piece in cook_rock_asset_preview(recipe)? {
         let start = vertices.len() as u32;
         for vertex in &piece.mesh.vertices {
             let local = vertex.position + piece.world_offset;
-            let surface = material.sample(local, RockMaterialMasks::from(vertex));
-            roughness_sum += surface.roughness;
+            let masks = RockMaterialMasks::from(vertex);
+            let surface = material.sample(local, masks);
             vertices.push(HardwareVertex3D {
                 position: (position + rotation * (local * scale)).to_array(),
                 normal: (rotation * (vertex.normal / scale))
@@ -154,7 +174,8 @@ fn cook_node(node: &IrNode, recipe: &RockRecipe) -> Result<HardwareDrawItem3D, S
                     .to_array(),
                 color: [surface.albedo[0], surface.albedo[1], surface.albedo[2], 1.0],
                 uv: [local.x, local.z],
-                ..Default::default()
+                joints: masks.packed(),
+                weights: local.extend(0.0).to_array(),
             });
         }
         for triangle in piece.mesh.indices.chunks_exact(3) {
@@ -169,18 +190,21 @@ fn cook_node(node: &IrNode, recipe: &RockRecipe) -> Result<HardwareDrawItem3D, S
     {
         return Err("RockForge recipe returned empty or invalid world geometry".into());
     }
-    let roughness = roughness_sum / vertices.len() as f32;
-    Ok(HardwareDrawItem3D {
-        vertices,
-        indices,
-        model_matrix: Mat4::IDENTITY,
-        albedo_color: [1.0; 4],
-        roughness,
-        metallic: 0.0,
-        emission: [0.0; 3],
-        skin_palette_index: None,
-        cast_shadows: extract_bool_prop(node, "cast_shadows").unwrap_or(true),
-    })
+    let roughness = material.roughness;
+    Ok((
+        HardwareDrawItem3D {
+            vertices,
+            indices,
+            model_matrix: Mat4::IDENTITY,
+            albedo_color: [1.0; 4],
+            roughness,
+            metallic: 0.0,
+            emission: [0.0; 3],
+            skin_palette_index: None,
+            cast_shadows: extract_bool_prop(node, "cast_shadows").unwrap_or(true),
+        },
+        material.live(),
+    ))
 }
 
 fn install_collider(
@@ -248,8 +272,8 @@ mod tests {
         assert!(rocks.render_lods.contains_key(&id));
         let near = PerspectiveCamera3D::new(Vec3::new(0.0, 1.0, 1.5), 60.0, 1.0);
         let far = PerspectiveCamera3D::new(Vec3::new(0.0, 30.0, 1000.0), 60.0, 1.0);
-        let near_draw = rocks.draws_for_view(&near, 1440).next().unwrap();
-        let far_draw = rocks.draws_for_view(&far, 1440).next().unwrap();
+        let near_draw = rocks.draws_for_view(&near, 1440).next().unwrap().0;
+        let far_draw = rocks.draws_for_view(&far, 1440).next().unwrap().0;
         assert!(far_draw.indices.len() < near_draw.indices.len());
         assert!(
             far_draw
@@ -257,7 +281,7 @@ mod tests {
                 .iter()
                 .all(|&i| (i as usize) < far_draw.vertices.len())
         );
-        let support = &rocks.draws[&id];
+        let support = &rocks.draws[&id].0;
         assert_eq!(support.indices.len(), 12 * 28 * 28 * 3);
         physics.step(1.0 / 60.0);
         let hit = physics
@@ -327,7 +351,7 @@ mod tests {
         assert!(rocks.diagnostics.is_empty(), "{:?}", rocks.diagnostics);
         assert_eq!(rocks.draws.len(), 1);
         physics.step(1.0 / 60.0);
-        let draw = &rocks.draws[&id];
+        let draw = &rocks.draws[&id].0;
         let high = draw
             .indices
             .chunks_exact(3)
