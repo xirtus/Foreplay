@@ -650,7 +650,14 @@ impl UniversalToolkitPanel {
         scene: &IrScene,
         cmds: &mut Vec<EditorCommand>,
     ) {
-        let water_knobs = WaterFeelSpec::default().to_feel_spec_knobs();
+        let water_knobs = WaterFeelSpec::default().to_feel_spec_knobs().into_iter().map(|knob| FeelSpecKnob {
+            key: knob.key,
+            intent: knob.intent,
+            unit: knob.unit,
+            min: knob.min,
+            max: knob.max,
+            default_value: knob.default_value,
+        });
         let celestial_knobs = CelestialFeelSpec::default().to_feel_spec_knobs();
 
         let wind_speed = feel_f32(scene, "water.wind_speed", 12.0);
@@ -737,8 +744,8 @@ impl UniversalToolkitPanel {
                 }
             });
 
-            for knob in &water_knobs {
-                let rect = render_feel_slider_row(ui, scene, knob, CHROMA_EMERALD_THREEJS, cmds);
+            for knob in water_knobs {
+                let rect = render_feel_slider_row(ui, scene, &knob, CHROMA_EMERALD_THREEJS, cmds);
                 self.widget_rects.insert(format!("feel:{}", knob.key), rect);
             }
         });

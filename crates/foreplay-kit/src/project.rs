@@ -1,5 +1,6 @@
 //! Inspect the plugin selections saved by `fpkit new`.
 
+use crate::systems::{Integration, SourcePins};
 use crate::{Plugin, canonical_plugin_id, load_plugin_cards};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,22 +19,37 @@ struct ProjectMapInput {
     name: Option<String>,
     template: Option<String>,
     launch: Option<serde_json::Value>,
+    engine_source: Option<EngineSource>,
+    #[serde(default)]
+    system_sources: SourcePins,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct EngineSource {
+    pub repo: String,
+    pub revision: String,
+    pub version: String,
+    pub dirty: bool,
 }
 
 #[derive(Serialize)]
-struct DeclaredSystem<'a> {
+struct DeclaredSystem {
     origin: &'static str,
     #[serde(flatten)]
-    plugin: &'a Plugin,
+    plugin: Plugin,
 }
 
 #[derive(Serialize)]
-struct SystemMap<'a> {
+struct SystemMap {
     schema_version: u32,
     project: Option<String>,
     template: Option<String>,
     launch: Option<serde_json::Value>,
-    declared_plugins: Vec<DeclaredSystem<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    engine_source: Option<EngineSource>,
+    declared_plugins: Vec<DeclaredSystem>,
+    #[serde(skip_serializing_if = "SourcePins::is_empty")]
+    bundled_sources: SourcePins,
 }
 
 /// Changes in the declared plugin IDs from one game to another, sorted by ID.
@@ -42,6 +58,8 @@ pub struct ProjectPluginDiff {
     pub added: Vec<String>,
     pub removed: Vec<String>,
     pub retained: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub source_changed: Vec<String>,
 }
 
 fn read_project<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
@@ -76,8 +94,50 @@ fn explicit_plugins(project: ProjectPlugins, path: &Path) -> Result<BTreeSet<Str
         .collect())
 }
 
+pub(crate) fn engine_source(root: &Path) -> Option<EngineSource> {
+    if !root.join(".git").exists() {
+        return None;
+    }
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .current_dir(root)
+            .args(args)
+            .output()
+            .ok()?;
+        output
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    };
+    let remote = git(&["remote", "get-url", "origin"])?;
+    let repo = remote
+        .strip_prefix("git@github.com:")
+        .map(|path| format!("https://github.com/{path}"))
+        .unwrap_or(remote);
+    Some(EngineSource {
+        repo,
+        revision: git(&["rev-parse", "HEAD"])?,
+        version: env!("CARGO_PKG_VERSION").into(),
+        dirty: !git(&["status", "--porcelain", "--untracked-files=normal"])
+            .is_some_and(|s| s.is_empty()),
+    })
+}
+
+pub(crate) fn read_pins(path: &Path) -> Result<SourcePins, String> {
+    let mut project: ProjectMapInput = read_project(path)?;
+    let selected = explicit_plugins(project.selection, path)?;
+    project
+        .system_sources
+        .retain(|id, git| selected.contains(id) || git.source.integration == Integration::Starter);
+    for (id, pin) in &project.system_sources {
+        pin.validate(id)?;
+    }
+    Ok(project.system_sources)
+}
+
 /// Build a deterministic inventory of project declarations and their catalog records.
-/// Paths in an entry are relative to its engine or project origin.
+/// Paths in an entry are relative to the catalog origin, or to the pinned
+/// checkout for a source reference.
 pub fn system_map(project_path: &Path, engine_root: &Path) -> Result<String, String> {
     let project: ProjectMapInput = read_project(project_path)?;
     let plugins = explicit_plugins(project.selection, project_path)?;
@@ -87,7 +147,7 @@ pub fn system_map(project_path: &Path, engine_root: &Path) -> Result<String, Str
     let mut catalog = BTreeMap::new();
     for (origin, cards) in [("engine", &engine), ("project", &local)] {
         for plugin in cards {
-            let entry = DeclaredSystem { origin, plugin };
+            let entry = (origin, plugin);
             if catalog.insert(plugin.id.as_str(), entry).is_some() {
                 return Err(format!(
                     "{}: plugin \"{}\" appears in both the engine and project catalogs",
@@ -100,20 +160,38 @@ pub fn system_map(project_path: &Path, engine_root: &Path) -> Result<String, Str
     let declared_plugins = plugins
         .iter()
         .map(|id| {
-            catalog.remove(id.as_str()).ok_or_else(|| {
+            let (origin, card) = catalog.remove(id.as_str()).ok_or_else(|| {
                 format!(
                     "{}: declared plugin \"{id}\" has no engine or project catalog card",
                     project_path.display()
                 )
-            })
+            })?;
+            let mut plugin = card.clone();
+            // The catalog can move forward after this game was generated.
+            // Print the game's saved pins instead of today's catalog defaults.
+            plugin.source = None;
+            if let Some(pin) = project.system_sources.get(id) {
+                pin.validate(id)?;
+                plugin.repo.clone_from(&pin.repo);
+                plugin.source = Some(pin.source.clone());
+            }
+            Ok(DeclaredSystem { origin, plugin })
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<Result<Vec<_>, String>>()?;
     let map = SystemMap {
         schema_version: 1,
         project: project.name,
         template: project.template,
         launch: project.launch,
+        engine_source: project.engine_source,
         declared_plugins,
+        bundled_sources: project
+            .system_sources
+            .into_iter()
+            .filter(|(id, git)| {
+                !plugins.contains(id) && git.source.integration == Integration::Starter
+            })
+            .collect(),
     };
     serde_json::to_string_pretty(&map)
         .map(|json| json + "\n")
@@ -122,11 +200,19 @@ pub fn system_map(project_path: &Path, engine_root: &Path) -> Result<String, Str
 
 /// Compare explicit selections even if some IDs have disappeared from this checkout's catalog.
 pub fn diff_plugins(previous: &Path, next: &Path) -> Result<ProjectPluginDiff, String> {
-    let previous = explicit_plugins(read_project(previous)?, previous)?;
-    let next = explicit_plugins(read_project(next)?, next)?;
+    let old: ProjectMapInput = read_project(previous)?;
+    let new: ProjectMapInput = read_project(next)?;
+    let previous = explicit_plugins(old.selection, previous)?;
+    let next = explicit_plugins(new.selection, next)?;
+    let retained: Vec<_> = previous.intersection(&next).cloned().collect();
     Ok(ProjectPluginDiff {
         added: next.difference(&previous).cloned().collect(),
         removed: previous.difference(&next).cloned().collect(),
-        retained: previous.intersection(&next).cloned().collect(),
+        source_changed: retained
+            .iter()
+            .filter(|id| old.system_sources.get(*id) != new.system_sources.get(*id))
+            .cloned()
+            .collect(),
+        retained,
     })
 }

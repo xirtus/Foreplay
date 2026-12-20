@@ -4,13 +4,16 @@ fn main() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let engine = root.join("{{engine}}");
     let project = root.join("Game.fpproject");
+    let lockfile = root.join("Cargo.lock");
     let output = PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo build output directory"))
         .join("foreplay-system-map.json");
 
-    for input in [&project, &root.join("plugins"), &engine.join("plugins")] {
+    for input in [&project, &lockfile, &root.join("plugins"), &engine.join("plugins")] {
         println!("cargo:rerun-if-changed={}", input.display());
     }
 
+    foreplay_kit::systems::verify_cargo_pins(&project, &lockfile)
+        .unwrap_or_else(|error| panic!("could not verify the Foreplay system pins: {error}"));
     let map = foreplay_kit::project::system_map(&project, &engine)
         .unwrap_or_else(|error| panic!("could not build the Foreplay system map: {error}"));
     std::fs::write(&output, map)

@@ -7,7 +7,8 @@
 //!                                                      list uncatalogued systems,
 //!                                                      --write regenerates docs/PLUGINS.md
 //!                                                      and plugins/catalog.json
-//!   fpkit new NAME [--template sandbox] [--with IDS] [--dir DIR]
+//!   fpkit new NAME [--template sandbox] [--with IDS] [--without IDS] [--dir DIR]
+//!   fpkit project map PROJECT [--write]                print or refresh the project map
 //!   fpkit project diff OLD NEW [--deny-removed] [--json]  compare declared plugins
 //!
 //! Run from anywhere inside the engine checkout:
@@ -27,19 +28,19 @@ fn flag(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned())
 }
 
-fn additional_systems(args: &[String]) -> Result<Vec<String>, String> {
+fn system_options(args: &[String], option: &str) -> Result<Vec<String>, String> {
     let mut systems = Vec::new();
     for (index, flag) in args.iter().enumerate() {
-        if flag != "--with" {
+        if flag != option {
             continue;
         }
         let value = args
             .get(index + 1)
             .filter(|value| !value.starts_with('-'))
-            .ok_or("--with requires a comma-separated list of system IDs")?;
+            .ok_or_else(|| format!("{option} requires a comma-separated list of system IDs"))?;
         for id in value.split(',').map(str::trim) {
             if id.is_empty() {
-                return Err("--with contains an empty system ID".into());
+                return Err(format!("{option} contains an empty system ID"));
             }
             systems.push(id.to_owned());
         }
@@ -134,7 +135,11 @@ fn run(args: &[String]) -> Result<(), String> {
             let name = args.get(1).filter(|a| !a.starts_with("--")).ok_or("new needs a game name: fpkit new my-game")?;
             let template = flag(args, "--template").unwrap_or_else(|| "sandbox".into());
             let dir = flag(args, "--dir").map(PathBuf::from).unwrap_or_else(|| root.join("games").join(scaffold::crate_name(name)));
-            let g = scaffold::new_game_with(&c, &template, name, &dir, &additional_systems(args)?)?;
+            let g = scaffold::new_game_with_selection(
+                &c, &template, name, &dir,
+                &system_options(args, "--with")?,
+                &system_options(args, "--without")?,
+            )?;
             println!("made {} from template \"{template}\" with {} plugins:", g.dir.display(), g.plugins.len());
             println!("  {}", g.plugins.join(", "));
             if !g.missing.is_empty() {
@@ -144,7 +149,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         _ => {
             println!(
-                "fpkit: Foreplay plugins and templates\n\n  plugins [--category C] [--tag T] [--json]\n  show ID\n  templates\n  scan [--write] [--strict] [--all]\n  new NAME [--template sandbox] [--with IDS] [--dir DIR]\n  project diff OLD NEW [--deny-removed] [--json]"
+                "fpkit: Foreplay plugins and templates\n\n  plugins [--category C] [--tag T] [--json]\n  show ID\n  templates\n  scan [--write] [--strict] [--all]\n  new NAME [--template sandbox] [--with IDS] [--without IDS] [--dir DIR]\n  project map PROJECT [--write]\n  project diff OLD NEW [--deny-removed] [--json]"
             );
         }
     }
@@ -152,6 +157,24 @@ fn run(args: &[String]) -> Result<(), String> {
 }
 
 fn project_command(args: &[String]) -> Result<(), String> {
+    if let [command, path, options @ ..] = args
+        && command == "map"
+    {
+        let root = find_root(Path::new(env!("CARGO_MANIFEST_DIR")))
+            .ok_or("could not locate the Foreplay checkout")?;
+        let path = Path::new(path);
+        let map = project::system_map(path, &root)?;
+        match options {
+            [] => print!("{map}"),
+            [flag] if flag == "--write" => {
+                let output = path.with_file_name("Game.system-map.json");
+                std::fs::write(&output, map).map_err(|error| format!("{}: {error}", output.display()))?;
+                println!("wrote {}", output.display());
+            }
+            _ => return Err("usage: fpkit project map PROJECT [--write]".into()),
+        }
+        return Ok(());
+    }
     const USAGE: &str = "usage: fpkit project diff OLD NEW [--deny-removed] [--json]";
     let [command, previous, next, options @ ..] = args else {
         return Err(USAGE.into());
@@ -186,6 +209,9 @@ fn project_command(args: &[String]) -> Result<(), String> {
         }
         for id in &diff.removed {
             println!("- {id}");
+        }
+        for id in &diff.source_changed {
+            println!("~ {id} (source pin changed)");
         }
     }
     if deny_removed && !diff.removed.is_empty() {

@@ -7,7 +7,8 @@
 //! guide for the game listing every plugin it has, its entry types, example
 //! code and controls, so any agent opening the game knows what it has.
 
-use crate::{Catalog, Plugin, Status};
+use crate::{Catalog, Plugin, Status, project, systems};
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
 
@@ -97,19 +98,26 @@ pub fn new_game_with(
     dest: &Path,
     additions: &[String],
 ) -> Result<NewGame, String> {
+    new_game_with_selection(c, template, name, dest, additions, &[])
+}
+
+/// Create the same Rust project from Studio or the command line.
+pub fn new_game_with_selection(
+    c: &Catalog,
+    template: &str,
+    name: &str,
+    dest: &Path,
+    additions: &[String],
+    removals: &[String],
+) -> Result<NewGame, String> {
     let t = c.template(template).ok_or_else(|| {
         format!("no template \"{template}\" (have: {})", c.templates.iter().map(|t| t.id.as_str()).collect::<Vec<_>>().join(", "))
     })?;
     let mut selectors = t.plugins.clone();
     for system in additions {
-        let name = system.as_str();
-        let ids: &[&str] = match name {
-            "sisko" => &["combat", "first-person"],
-            "neptune" => &["neptune-water"],
-            "oxide" => &["oxide-mst"],
-            "gaussian" => &["causal-fields"],
-            _ => std::slice::from_ref(&name),
-        };
+        let id = system.as_str();
+        let aliases = systems::selector_ids(id, false);
+        let ids = if aliases.is_empty() { std::slice::from_ref(&id) } else { aliases };
         for id in ids {
             let plugin = c.plugin(id).ok_or_else(|| format!("unknown system \"{id}\""))?;
             if plugin.status != Status::External && !c.present(plugin) {
@@ -118,16 +126,52 @@ pub fn new_game_with(
             selectors.push(plugin.id.clone());
         }
     }
+    let mut disabled = BTreeSet::new();
+    for system in removals {
+        let id = system.as_str();
+        let aliases = systems::selector_ids(id, true);
+        let ids = if aliases.is_empty() { std::slice::from_ref(&id) } else { aliases };
+        for id in ids {
+            let plugin = c.plugin(id).ok_or_else(|| format!("unknown system \"{id}\""))?;
+            disabled.insert(plugin.id.as_str());
+        }
+    }
+    // Resolve roots first so dependencies unique to a disabled choice are
+    // pruned. Keep other filters defined inside the template.
+    selectors.retain(|id| !disabled.contains(crate::canonical_plugin_id(id)));
+    selectors.extend(disabled.iter().map(|id| format!("!{id}")));
     let (plugins, missing) = c.resolve(&selectors)?;
+    for id in &plugins {
+        let p = c.plugin(id).expect("resolved plugin");
+        if let Some(dep) = p.depends.iter().find(|id| disabled.contains(crate::canonical_plugin_id(id))) {
+            return Err(format!("cannot remove {dep} while {id} requires it"));
+        }
+    }
+    let mut pins = systems::SourcePins::new();
+    for id in plugins.iter().chain(&t.bundled_sources) {
+        let p = c.plugin(id).ok_or_else(|| format!("unknown bundled system \"{id}\""))?;
+        if let Some(source) = &p.source {
+            let git = systems::GitSource { repo: p.repo.clone(), source: source.clone() };
+            git.validate(id)?;
+            pins.insert(id.clone(), git);
+        }
+    }
     let dest = absolute(dest);
     if dest.exists() && std::fs::read_dir(&dest).map_err(|e| e.to_string())?.next().is_some() {
         return Err(format!("{} already exists and is not empty", dest.display()));
     }
     let root = c.root.canonicalize().map_err(|error| format!("{}: {error}", c.root.display()))?;
+    let engine_source = project::engine_source(&root);
     let physical_dest = physical_path(&dest).map_err(|error| format!("{}: {error}", dest.display()))?;
     let engine = relative(&physical_dest, &root);
     let engine = engine.to_string_lossy().replace('\\', "/");
     let krate = crate_name(name);
+    let selected_pins = pins.iter()
+        .filter(|(id, _)| plugins.contains(id))
+        .map(|(id, pin)| (id.clone(), pin.clone()))
+        .collect();
+    let deps = systems::rust_dependencies(&selected_pins);
+    let exports = systems::rust_exports(&selected_pins);
     let fill = |s: &str| {
         s.replace("{{name}}", name)
             .replace("{{crate}}", &krate)
@@ -135,13 +179,24 @@ pub fn new_game_with(
             .replace("{{level}}", &t.level)
             .replace("{{spawn}}", &t.spawn)
             .replace("{{template}}", &t.id)
+            .replace("{{system_dependencies}}", &deps)
+            .replace("{{system_exports}}", &exports)
     };
     let src = c.root.join("templates").join(&t.id).join(if t.files.is_empty() { "files" } else { &t.files });
     let mut made = Vec::new();
     copy_tree(&src, &dest, &fill, &mut made)?;
 
-    let project = project_json(name, t, &plugins);
-    write(&dest.join("Game.fpproject"), &project, &mut made)?;
+    let project_file = dest.join("Game.fpproject");
+    let manifest = project_json(name, t, &plugins, &pins, engine_source);
+    write(&project_file, &manifest, &mut made)?;
+    let map = project::system_map(&project_file, &root)?;
+    write(&dest.join("Game.system-map.json"), &map, &mut made)?;
+    let engine_lock = root.join("Cargo.lock");
+    if engine_lock.is_file() && !dest.join("Cargo.lock").exists() {
+        let lock = std::fs::read_to_string(&engine_lock)
+            .map_err(|error| format!("{}: {error}", engine_lock.display()))?;
+        write(&dest.join("Cargo.lock"), &lock, &mut made)?;
+    }
     let guide = agent_guide(c, name, t.id.as_str(), &engine, &plugins, &missing);
     write(&dest.join("AGENTS.md"), &guide, &mut made)?;
     write(
@@ -182,7 +237,13 @@ fn copy_tree(src: &Path, dst: &Path, fill: &dyn Fn(&str) -> String, made: &mut V
     Ok(())
 }
 
-fn project_json(name: &str, t: &crate::Template, plugins: &[String]) -> String {
+fn project_json(
+    name: &str,
+    t: &crate::Template,
+    plugins: &[String],
+    pins: &systems::SourcePins,
+    engine: Option<project::EngineSource>,
+) -> String {
     let v = serde_json::json!({
         "file_version": 1,
         "name": name,
@@ -197,6 +258,8 @@ fn project_json(name: &str, t: &crate::Template, plugins: &[String]) -> String {
             "frame_budget_ms": t.launch.frame_budget_ms
         },
         "plugins": plugins,
+        "engine_source": engine,
+        "system_sources": pins,
     });
     let mut s = serde_json::to_string_pretty(&v).unwrap_or_default();
     s.push('\n');
@@ -209,6 +272,9 @@ fn plugin_line(p: &Plugin, engine: &str) -> String {
         let _ = write!(s, " Repo: {}.", p.repo);
     } else if !p.paths.is_empty() {
         let _ = write!(s, " Code: {}.", p.paths.iter().map(|x| format!("`{engine}/{x}`")).collect::<Vec<_>>().join(", "));
+    }
+    if let Some(source) = &p.source {
+        let _ = write!(s, " Source: {} at `{}`.", source.integration.label(), source.revision);
     }
     if !p.entry.is_empty() {
         let _ = write!(s, " Entry: {}.", p.entry.iter().map(|e| format!("`{e}`")).collect::<Vec<_>>().join(", "));
@@ -234,7 +300,7 @@ pub fn agent_guide(c: &Catalog, name: &str, template: &str, engine: &str, plugin
          - Game code lives in `src/`. Engine changes go in the engine repo on their own branch.\n\
          - Keep the entry point as runner setup. Put new game-owned mechanics in their own Rust modules, and keep tuning profiles, scene bindings, and assets in project data. Reuse documented engine contracts for provider selection and keep a runnable check with each reusable mechanic.\n\
          - Run: `cargo run --release` (window). Headless check: `cargo run --release -- --play-script play-scripts/smoke.json --capture captures`.\n\
-         - Inspect the build's declared systems and launch settings with `cargo run --release -- --system-map`. Describe new game-owned systems in `plugins/<id>.fplugin` and select them in `Game.fpproject`.\n\
+         - Read `Game.system-map.json` for system pins and `src/systems.rs` for the Rust entry points. Inspect the build's map with `cargo run --release -- --system-map`. Commit `Cargo.lock` after the first build, then use `--locked` for repeat builds.\n\
          - Our code is GPL-3.0 (engine runtime crates MPL-2.0). Only our own or CC0 assets; never commit third-party game assets.\n"
     );
     let _ = writeln!(s, "## Plugins in this game\n");

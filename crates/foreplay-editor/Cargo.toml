@@ -19,6 +19,7 @@ foreplay-gdscript = { path = "../foreplay-gdscript" }
 foreplay-gdext = { path = "../foreplay-gdext" }
 foreplay-atlas = { path = "../foreplay-atlas" }
 foreplay-harness = { path = "../foreplay-harness" }
+foreplay-kit = { path = "../foreplay-kit" }
 foreplay-porthost = { path = "../foreplay-porthost" }
 foreplay-export = { path = "../foreplay-export" }
 foreplay-player = { path = "../foreplay-player" }

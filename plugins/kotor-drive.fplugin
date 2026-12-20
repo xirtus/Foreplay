@@ -1,0 +1,27 @@
+{
+  "id": "kotor-drive",
+  "name": "Kotor Driving",
+  "category": "gameplay",
+  "status": "external",
+  "license": "MPL-2.0",
+  "tags": [
+    "driving",
+    "vehicles",
+    "replay"
+  ],
+  "summary": "Fixed-tick driving replay, surface contact and transfer-case primitives.",
+  "entry": [
+    "DriveReplay",
+    "DriveFrame",
+    "Range"
+  ],
+  "notes": "Use the replay and drivetrain contracts from game-owned vehicle code. The starter uses its bundled vehicle controller.",
+  "crate": "kotor-drive",
+  "repo": "https://github.com/xirtus/kotor",
+  "source": {
+    "revision": "f826d6a435389e0907513ac9423b9a586807cbdc",
+    "version": "0.1.0",
+    "package": "kotor-drive",
+    "integration": "library"
+  }
+}

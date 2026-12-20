@@ -1768,6 +1768,7 @@ dependencies = [
  "foreplay-gdscript",
  "foreplay-harness",
  "foreplay-ir",
+ "foreplay-kit",
  "foreplay-net",
  "foreplay-physics",
  "foreplay-platform",
@@ -1897,6 +1898,7 @@ version = "1.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "toml_edit",
 ]
 
 [[package]]
@@ -3170,7 +3172,7 @@ dependencies = [
 [[package]]
 name = "neptune"
 version = "0.4.0"
-source = "git+https://github.com/xirtus/neptune?tag=v0.4.2#29948133dac9503cd8aa2915ab8be06ec7139b06"
+source = "git+https://github.com/xirtus/neptune?rev=29948133dac9503cd8aa2915ab8be06ec7139b06#29948133dac9503cd8aa2915ab8be06ec7139b06"
 dependencies = [
  "bevy_math",
  "bytemuck",
@@ -3718,7 +3720,7 @@ dependencies = [
 [[package]]
 name = "oxide-mst"
 version = "0.1.0"
-source = "git+https://github.com/xirtus/oxide?tag=v0.1.0#d2a367d8fb910e78f68eb4c4631d47ad7859f365"
+source = "git+https://github.com/xirtus/oxide?rev=d2a367d8fb910e78f68eb4c4631d47ad7859f365#d2a367d8fb910e78f68eb4c4631d47ad7859f365"
 dependencies = [
  "bevy_ecs",
  "bevy_math",

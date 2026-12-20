@@ -6,6 +6,8 @@
 //! - Import Godot `.tscn` scene loader.
 
 use egui::{RichText, ScrollArea, Ui};
+use foreplay_kit::{Catalog, scaffold, systems};
+use std::{collections::BTreeMap, path::PathBuf};
 use crate::ForeplayEditorApp;
 use crate::theme::{COLOR_ACCENT_BLUE, COLOR_SUCCESS_GREEN, COLOR_TEXT_MUTED};
 
@@ -33,12 +35,18 @@ pub struct ProjectManagerState {
     pub selected_template: ProjectTemplate,
     pub tscn_import_buffer: String,
     pub status_message: Option<String>,
+    pub rust_template: String,
+    pub rust_project_path: String,
+    pub rust_system_overrides: BTreeMap<String, bool>,
+    pub rust_catalog: Option<Result<Catalog, String>>,
+    pub rust_result: Option<Result<scaffold::NewGame, String>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ProjectManagerTab {
     Projects,
     NewProject,
+    SceneDraft,
     ImportTscn,
 }
 
@@ -56,6 +64,11 @@ impl Default for ProjectManagerState {
 [node name="Camera3D" type="Camera3D" parent="Skater"]
 "#.into(),
             status_message: None,
+            rust_template: "sandbox".into(),
+            rust_project_path: String::new(),
+            rust_system_overrides: BTreeMap::new(),
+            rust_catalog: None,
+            rust_result: None,
         }
     }
 }
@@ -75,6 +88,7 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         ui.selectable_value(&mut app.project_manager_state.active_tab, ProjectManagerTab::Projects, "📁 Local Projects");
         ui.selectable_value(&mut app.project_manager_state.active_tab, ProjectManagerTab::NewProject, "➕ New Project");
+        ui.selectable_value(&mut app.project_manager_state.active_tab, ProjectManagerTab::SceneDraft, "Scene Draft");
         ui.selectable_value(&mut app.project_manager_state.active_tab, ProjectManagerTab::ImportTscn, "📥 Import Godot .tscn");
     });
 
@@ -82,7 +96,8 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 
     match app.project_manager_state.active_tab {
         ProjectManagerTab::Projects => show_recent_projects(app, ui),
-        ProjectManagerTab::NewProject => show_new_project(app, ui),
+        ProjectManagerTab::NewProject => show_new_project(&mut app.project_manager_state, ui),
+        ProjectManagerTab::SceneDraft => show_scene_draft(app, ui),
         ProjectManagerTab::ImportTscn => show_import_tscn(app, ui),
     }
 
@@ -123,7 +138,114 @@ fn show_recent_projects(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     });
 }
 
-fn show_new_project(app: &mut ForeplayEditorApp, ui: &mut Ui) {
+fn show_new_project(state: &mut ProjectManagerState, ui: &mut Ui) {
+    let catalog = state.rust_catalog.get_or_insert_with(|| {
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let current = std::env::current_dir().ok();
+        let root = current.as_deref().and_then(foreplay_kit::find_root)
+            .filter(|root| root.join("templates/sandbox/template.fptemplate").is_file())
+            .or_else(|| foreplay_kit::find_root(&source))
+            .ok_or("Open Studio from a Foreplay source checkout to create Rust projects.")?;
+        Catalog::load(&root)
+    });
+    let catalog = match catalog {
+        Ok(catalog) => catalog,
+        Err(error) => {
+            ui.colored_label(egui::Color32::LIGHT_RED, error.as_str());
+            return;
+        }
+    };
+    ui.label("Project name");
+    ui.text_edit_singleline(&mut state.new_project_name);
+    let default_dir = catalog.root.join("games").join(scaffold::crate_name(&state.new_project_name));
+    ui.label("Project folder");
+    ui.add(egui::TextEdit::singleline(&mut state.rust_project_path)
+        .desired_width(f32::INFINITY)
+        .hint_text(default_dir.display().to_string()));
+
+    let previous = state.rust_template.clone();
+    egui::ComboBox::from_label("Rust template")
+        .selected_text(catalog.template(&state.rust_template).map_or("Choose a template", |t| t.name.as_str()))
+        .show_ui(ui, |ui| {
+            for t in &catalog.templates {
+                ui.selectable_value(&mut state.rust_template, t.id.clone(), &t.name);
+            }
+        });
+    if previous != state.rust_template {
+        state.rust_system_overrides.clear();
+    }
+    let Some(template) = catalog.template(&state.rust_template) else { return };
+    let (defaults, _) = match catalog.resolve(&template.plugins) {
+        Ok(defaults) => defaults,
+        Err(error) => {
+            ui.colored_label(egui::Color32::LIGHT_RED, error);
+            return;
+        }
+    };
+    ui.separator();
+    ui.strong("Systems");
+    ScrollArea::vertical().max_height(245.0).show(ui, |ui| {
+        for choice in systems::FEATURED {
+            let Some(card) = catalog.plugin(choice.source) else { continue };
+            let default = defaults.iter().any(|id| id == choice.primary);
+            let mut selected = state.rust_system_overrides.get(choice.id).copied().unwrap_or(default);
+            ui.horizontal(|ui| {
+                if ui.checkbox(&mut selected, choice.name).on_hover_text(&card.summary).changed() {
+                    if selected == default {
+                        state.rust_system_overrides.remove(choice.id);
+                    } else {
+                        state.rust_system_overrides.insert(choice.id.into(), selected);
+                    }
+                }
+                if let Some(source) = &card.source {
+                    let version = source.release.as_deref()
+                        .or_else(|| source.revision.get(..8))
+                        .unwrap_or(&source.version);
+                    let url = format!("{}/tree/{}", card.repo.trim_end_matches(".git"), source.revision);
+                    ui.hyperlink_to(version, url).on_hover_text(&source.revision);
+                    ui.colored_label(COLOR_TEXT_MUTED, source.integration.label());
+                } else {
+                    ui.colored_label(COLOR_TEXT_MUTED, if card.repo.is_empty() { "Engine source" } else { "Catalog entry" });
+                }
+            });
+        }
+    });
+    ui.separator();
+    if ui.add_enabled(!state.new_project_name.trim().is_empty(), egui::Button::new("Create Rust Project")).clicked() {
+        let dest = if state.rust_project_path.trim().is_empty() {
+            default_dir
+        } else {
+            catalog.root.join(state.rust_project_path.trim())
+        };
+        let (mut additions, mut removals) = (Vec::new(), Vec::new());
+        for (id, enabled) in &state.rust_system_overrides {
+            if *enabled {
+                additions.push(id.clone());
+            } else {
+                removals.push(id.clone());
+            }
+        }
+        state.rust_result = Some(scaffold::new_game_with_selection(
+            catalog, &state.rust_template, state.new_project_name.trim(), &dest, &additions, &removals,
+        ));
+    }
+    match &state.rust_result {
+        Some(Ok(game)) => {
+            ui.colored_label(COLOR_SUCCESS_GREEN, format!("Created {}", game.dir.display()));
+            ui.label("Game.fpproject, Game.system-map.json and src/systems.rs");
+            if ui.button("Copy Project Path").clicked() {
+                ui.ctx().copy_text(game.dir.display().to_string());
+            }
+            if !game.missing.is_empty() {
+                ui.label(format!("Systems unavailable in this checkout: {}", game.missing.join(", ")));
+            }
+        }
+        Some(Err(error)) => { ui.colored_label(egui::Color32::LIGHT_RED, error); }
+        None => {}
+    }
+}
+
+fn show_scene_draft(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ui.label(RichText::new("Create New Project").strong());
     ui.add_space(6.0);
 

@@ -4,7 +4,12 @@ Foreplay games start from a playable template. The default sandbox uses a curate
 
 ## 1. Make the game
 
-From anywhere in the engine checkout:
+In Studio, open **Project Manager → New Project**, choose a Rust template and
+select systems. The picker shows each published revision and how the starter
+uses it. Leave the folder blank to create the game under the checkout's
+`games/` directory.
+
+The CLI runs the same generator from anywhere in the engine checkout:
 
 ```sh
 cargo run -p foreplay-kit --bin fpkit -- new "My Game"            # -> games/my-game
@@ -19,9 +24,11 @@ The game folder gets:
 
 | File | What it is |
 |---|---|
-| `Game.fpproject` | Like a `.uproject`: name, start level, spawn, window, and the list of engine **plugins** the game has. Remove an id to switch that activity off. |
+| `Game.fpproject` | Name, launch settings, selected plugin IDs, the engine checkout revision, and immutable Git source pins. |
+| `Game.system-map.json` | The resolved inventory, source revisions and entry points for the game. |
 | `AGENTS.md` / `CLAUDE.md` | Written by fpkit for this game: every plugin it has, where the code is, the entry types, example code and controls. Agents read this first. |
 | `src/main.rs` | Calls `foreplay_showcase::launch::run_project`. Your game code grows from here. |
+| `src/systems.rs` | Imports the selected Rust libraries. Keep game-owned bindings and tuning separate from upstream systems. |
 | `build.rs` | Reads the project and its plugin cards during Cargo build and embeds the declared system map. |
 | `plugins/` | Catalog cards for reusable systems owned by this game. |
 | `play-scripts/smoke.json` | Headless run with screenshots: `cargo run --release -- --play-script play-scripts/smoke.json --capture captures`. |
@@ -76,19 +83,22 @@ The playable templates are `sandbox` and [Sisko Combat](design/sisko-combat.md).
 `fpkit templates` lists their selections and the data-only presets.
 
 Add familiar systems when creating a game. `--with` accepts comma-separated
-IDs and may be repeated.
+IDs and may be repeated. Use `--without` to override a template's selections.
 
 ```sh
 cargo run --locked -p foreplay-kit --bin fpkit -- new "Harbor Game" \
-  --template sisko-combat --with neptune,sisko,oxide,xverse,gaussian
+  --template sandbox --with flora,neptune,sisko,oxide,causeway,kotor-drive,rockforge
 ```
 
-`sisko` selects combat and first-person integration, `neptune` selects the
-engine water integration, and `oxide` selects the survival module.
-`gaussian` selects Gaussian causal fields. `xverse` adds the external
-authoring tool to the project map. Full Xverse world import needs an adapter.
-The built game's system map shows the resolved declarations. Runtime
-activation still depends on the selected game runner and level.
+Neptune, Sisko and Oxide are integrated in the island starter. The island
+renderer uses its Neptune water path. Sisko and Oxide also have gameplay
+switches. The map keeps the runner's bundled Git pins even when their
+project selections are cleared. Flora, Causeway and Kotor Driving are linked libraries that game
+code can import from its `systems` module. Connect Flora to the game's
+terrain and frame graph, Causeway to its road support, and Kotor Drive to its
+vehicle simulation. RockForge records the source revision and Foreplay
+entry files for geology and caves. Gaussian fields and Xverse remain catalog
+choices.
 
 ### Inspect what the game built
 
@@ -96,9 +106,20 @@ Run `cargo run --release -- --system-map` in a newly generated sandbox project.
 The game prints the build-time project name, launcher settings and declared
 plugin cards, including source paths, dependencies and entry points. Give a
 game-owned system a card at `plugins/<id>.fplugin` and declare that ID in
-`Game.fpproject`. Cargo refreshes the map when project metadata changes.
-The map records build declarations. Runtime activation and gameplay checks
-have separate evidence. See the
+`Game.fpproject`. The build checks the selected Git packages against
+`Cargo.lock` before embedding the map. Commit the game's `Cargo.lock` after
+the first build and use `cargo build --locked` on subsequent builds. Rebuild
+against the engine revision recorded in the map, using the path in the
+game's Cargo manifest. Keep any local engine edits in a commit so they can
+be recovered elsewhere.
+
+To change a Git library, update the dependency revision in `Cargo.toml` and
+its `system_sources` entry in `Game.fpproject` together. Update the generated
+Rust import if the package changes, then build and commit the new lockfile.
+Starter integrations must also agree with the engine's dependency pins. Run
+`fpkit project map /path/to/Game.fpproject --write` to refresh the checked-in map.
+`fpkit project diff` reports changed source pins for retained systems.
+See the
 [game platform plan](design/foreplay-game-platform.md).
 
 ## 5. What is not there yet
@@ -106,7 +127,6 @@ have separate evidence. See the
 - Levels: the runtime hosts Fernbank Island only (`foreplay_showcase::launch::LEVELS`). Next step is splitting the island out of `IslandGame` so a template can bring its own level through `WorldQuery` + `Scene`.
 - Plugin switches act on player actions (the buttons of wingsuit, jetpack, surf, skate, cars, combat, town life, first person). Render and world plugins are always on in the island.
 - Persona humans and cloth are catalog candidates. The default sandbox list changes when those candidates are selected and tested with the starter.
-- The editor has no "New project from template" dialog yet; `fpkit new` is the way in.
 
 ## Water and survival in your own levels
 

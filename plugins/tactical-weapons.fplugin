@@ -30,6 +30,13 @@
   "docs": [
     "docs/design/sisko-combat.md"
   ],
-  "repo": "",
-  "notes": "Foreplay consumes the projectile and rewind solver from Sisko Core. Weapon controls and view integration live in Foreplay."
+  "repo": "https://github.com/xirtus/sisko.git",
+  "notes": "Foreplay consumes the projectile and rewind solver from Sisko Core. Weapon controls and view integration live in Foreplay.",
+  "source": {
+    "revision": "8a31ead46aae55685357b1c3754d027ca76272cf",
+    "version": "0.1.0",
+    "package": "sisko-core",
+    "integration": "starter",
+    "release": "v0.1.0"
+  }
 }

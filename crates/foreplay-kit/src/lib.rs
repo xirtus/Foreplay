@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 
 pub mod project;
 pub mod scaffold;
+pub mod systems;
 
 pub(crate) fn canonical_plugin_id(id: &str) -> &str {
     match id {
@@ -89,6 +90,9 @@ pub struct Plugin {
     pub docs: Vec<String>,
     /// Git URL for `external` plugins.
     pub repo: String,
+    /// The published source used by a new project, when available.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<systems::Source>,
     /// Honest notes: limits, what is next.
     pub notes: String,
 }
@@ -102,6 +106,9 @@ pub struct Template {
     pub summary: String,
     /// Plugin selectors: `"skate"`, `"tag:sandbox"`, `"category:water"`, `"!jetpack"` (remove).
     pub plugins: Vec<String>,
+    /// Git-backed systems linked by the runner even when editing a selection.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bundled_sources: Vec<String>,
     /// Folder (relative to the template) copied into a new game.
     pub files: String,
     /// Level the game starts on.

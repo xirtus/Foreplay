@@ -7,7 +7,15 @@ A game made with **Foreplay**, our open source Rust engine, from the `{{template
 - Headless run with screenshots: `cargo run --release -- --play-script play-scripts/smoke.json --capture captures`
 - Inspect the build's declared systems and launch settings: `cargo run --release -- --system-map`
 
-`Game.fpproject` says which engine plugins the game has. Remove an id from its `plugins` list to switch that activity off. `AGENTS.md` lists every plugin with its code and controls.
+`Game.fpproject` holds the launch settings, system selections and exact Git
+revisions. Find the resolved sources and integration status in
+`Game.system-map.json`. Use the imports in `src/systems.rs` when wiring a
+selected library into your game. `AGENTS.md` lists each system's entry points
+and controls.
+
+The first build completes the generated Cargo lockfile. Commit `Cargo.lock`
+with the project, and use `cargo build --release --locked` to rebuild at the
+engine revision recorded in the map.
 
 The engine is at `{{engine}}`. List all engine plugins with
 `cargo run --manifest-path {{engine}}/Cargo.toml -p foreplay-kit --bin fpkit -- plugins`.

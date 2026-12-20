@@ -29,5 +29,12 @@
   "license": "MPL-2.0",
   "docs": [],
   "repo": "https://github.com/xirtus/oxide",
-  "notes": "Standalone repo xirtus/oxide, pinned in the workspace Cargo.toml (tag v0.1.0; bump together, issue #6). In every sandbox game Oxide's PlayerVitals drive the hero: sprint drain/regen, jump and action costs, food, water, energy, wet, status effects, MST fall damage (OxideBody), with combat HP and stamina mirrored (Survival). Leave `oxide-mst` out of a project's plugins to switch it off. Next: inventory, crafting and building from MstWorld."
+  "notes": "Standalone repo xirtus/oxide, pinned in the workspace Cargo.toml (tag v0.1.0; bump together, issue #6). In every sandbox game Oxide's PlayerVitals drive the hero: sprint drain/regen, jump and action costs, food, water, energy, wet, status effects, MST fall damage (OxideBody), with combat HP and stamina mirrored (Survival). Leave `oxide-mst` out of a project's plugins to switch it off. Next: inventory, crafting and building from MstWorld.",
+  "source": {
+    "revision": "d2a367d8fb910e78f68eb4c4631d47ad7859f365",
+    "version": "0.1.0",
+    "package": "oxide-mst",
+    "integration": "starter",
+    "release": "v0.1.0"
+  }
 }

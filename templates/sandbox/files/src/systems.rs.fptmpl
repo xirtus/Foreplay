@@ -1,0 +1,5 @@
+//! Rust entry points for the systems selected when this project was created.
+//!
+//! Build game-specific adapters here. See Game.system-map.json for source pins.
+
+{{system_exports}}

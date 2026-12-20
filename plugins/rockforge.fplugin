@@ -1,0 +1,26 @@
+{
+  "id": "rockforge",
+  "name": "RockForge",
+  "category": "world",
+  "status": "external",
+  "license": "MPL-2.0",
+  "tags": [
+    "geology",
+    "terrain",
+    "caves"
+  ],
+  "summary": "Procedural geology, authored rock recipes and terrain-bound caves.",
+  "paths": [
+    "crates/foreplay-core/src/rock_forge.rs",
+    "crates/foreplay-terrain/src/rockforge.rs"
+  ],
+  "notes": "Implementation is pinned to the public Foreplay geology branch. Use the recorded source and its authoring examples while the standalone RockForge package is prepared.",
+  "crate": "foreplay-core",
+  "repo": "https://github.com/xirtus/Foreplay",
+  "source": {
+    "revision": "eec5562e3d66635a117a6723560e0dfbcfe83724",
+    "version": "1.1.0",
+    "package": "foreplay-core",
+    "integration": "reference"
+  }
+}

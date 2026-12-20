@@ -8,6 +8,7 @@ license = "GPL-3.0-only"
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
+toml_edit = { version = "0.25.19", default-features = false, features = ["parse"] }
 
 [lints]
 workspace = true

@@ -1,0 +1,26 @@
+{
+  "id": "causeway",
+  "name": "Causeway",
+  "category": "world",
+  "status": "external",
+  "license": "MPL-2.0",
+  "tags": [
+    "roads",
+    "terrain",
+    "vehicles"
+  ],
+  "summary": "Procedural roads, terrain support, runoff and roadside ecology.",
+  "entry": [
+    "schema::RoadSpec",
+    "roads::cook_road_corridor"
+  ],
+  "notes": "Cook a road corridor against a metric heightfield and reuse its support channels for rendering and physics.",
+  "crate": "causeway",
+  "repo": "https://github.com/xirtus/causeway",
+  "source": {
+    "revision": "023d4e5e561abe4f9d4dbe524662c9c972882005",
+    "version": "0.1.0",
+    "package": "causeway",
+    "integration": "library"
+  }
+}

@@ -25,5 +25,13 @@
   "license": "MPL-2.0",
   "docs": [],
   "repo": "https://github.com/xirtus/neptune",
-  "notes": "Standalone repo xirtus/neptune, pinned in the workspace Cargo.toml (tag v0.4.1; bump together, issue #6). Any level gets Neptune water for every rig (swim, dive, wade, surf, boats, fording) by wrapping its WorldQuery: NeptuneWater::new(&level, &UnifiedFluidWorld::new(OceanCascade6::calm_coastal(0.0))). Water the level already has wins. Fernbank Island keeps its in-engine ocean (neptune-water) because the renderer draws that one."
+  "notes": "The workspace and starter pin Neptune v0.4.2. Use NeptuneWater to wrap a WorldQuery for swimming, surfing and fording. The Fernbank renderer uses Neptune for its ocean and falls.",
+  "source": {
+    "revision": "29948133dac9503cd8aa2915ab8be06ec7139b06",
+    "version": "0.4.0",
+    "package": "neptune",
+    "integration": "starter",
+    "release": "v0.4.2",
+    "default_features": false
+  }
 }

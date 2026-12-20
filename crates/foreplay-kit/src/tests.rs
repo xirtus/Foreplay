@@ -223,6 +223,56 @@ fn renamed_combat_plugin_keeps_existing_projects_and_comparisons_working() {
     assert!(!map.contains("voyager-weapons"));
 }
 
+#[test]
+fn starter_keeps_selection_and_git_pins_across_catalog_updates() {
+    let root = fixture("pinned-starter");
+    let old_revision = "1111111111111111111111111111111111111111";
+    let new_revision = "2222222222222222222222222222222222222222";
+    let card = serde_json::json!({
+        "id": "flora",
+        "status": "external",
+        "repo": "https://github.com/example/flora.git",
+        "source": {
+            "revision": old_revision, "version": "0.1.0",
+            "package": "foreplay-flora", "integration": "library"
+        }
+    }).to_string();
+    put(&root, "plugins/flora.fplugin", &card);
+    put(&root, "templates/sandbox/files/Cargo.toml.fptmpl", "[dependencies]\n{{system_dependencies}}");
+    put(&root, "templates/sandbox/files/src/systems.rs.fptmpl", "{{system_exports}}");
+    let catalog = Catalog::load(&root).unwrap();
+    let game = root.join("first");
+    scaffold::new_game_with_selection(
+        &catalog, "sandbox", "First", &game, &["flora".into()], &["jet".into()],
+    ).unwrap();
+
+    let manifest = game.join("Game.fpproject");
+    let cargo = fs::read_to_string(game.join("Cargo.toml")).unwrap();
+    assert!(cargo.contains(&format!("rev = \"{old_revision}\"")));
+    assert!(fs::read_to_string(game.join("src/systems.rs")).unwrap().contains("pub use foreplay_flora;"));
+    let map: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(game.join("Game.system-map.json")).unwrap()).unwrap();
+    let plugins = map["declared_plugins"].as_array().unwrap();
+    assert!(plugins.iter().all(|p| p["id"] != "jet"));
+    assert!(plugins.iter().any(|p| p["id"] == "flora" && p["source"]["revision"] == old_revision));
+
+    let lock = format!(
+        "[[package]]\nname = \"foreplay-flora\"\nversion = \"0.1.0\"\nsource = \"git+https://github.com/example/flora.git?rev={old_revision}#{old_revision}\"\n"
+    );
+    put(&game, "Cargo.lock", &lock);
+    systems::verify_cargo_pins(&manifest, &game.join("Cargo.lock")).unwrap();
+    put(&game, "Cargo.lock", &lock.replace(old_revision, new_revision));
+    assert!(systems::verify_cargo_pins(&manifest, &game.join("Cargo.lock")).is_err());
+
+    put(&root, "plugins/flora.fplugin", &card.replace(old_revision, new_revision));
+    let old_map = project::system_map(&manifest, &root).unwrap();
+    assert!(old_map.contains(old_revision) && !old_map.contains(new_revision));
+    let next = root.join("next");
+    scaffold::new_game_with(&Catalog::load(&root).unwrap(), "sandbox", "Next", &next, &["flora".into()]).unwrap();
+    let diff = project::diff_plugins(&manifest, &next.join("Game.fpproject")).unwrap();
+    assert_eq!(diff.source_changed, ["flora"]);
+}
+
 #[cfg(unix)]
 #[test]
 fn new_game_writes_engine_paths_relative_to_the_physical_destination() {

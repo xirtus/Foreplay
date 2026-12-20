@@ -255,6 +255,37 @@
     "notes": ""
   },
   {
+    "id": "causeway",
+    "name": "Causeway",
+    "category": "world",
+    "summary": "Procedural roads, terrain support, runoff and roadside ecology.",
+    "status": "external",
+    "crate": "causeway",
+    "paths": [],
+    "entry": [
+      "schema::RoadSpec",
+      "roads::cook_road_corridor"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "roads",
+      "terrain",
+      "vehicles"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "https://github.com/xirtus/causeway",
+    "source": {
+      "revision": "023d4e5e561abe4f9d4dbe524662c9c972882005",
+      "version": "0.1.0",
+      "package": "causeway",
+      "integration": "library"
+    },
+    "notes": "Cook a road corridor against a metric heightfield and reuse its support channels for rendering and physics."
+  },
+  {
     "id": "combat",
     "name": "Combat: guns, blade, enemies",
     "category": "gameplay",
@@ -497,45 +528,36 @@
   },
   {
     "id": "flora",
-    "name": "Flora forests",
+    "name": "Flora",
     "category": "vegetation",
-    "summary": "Half a million grown trees with real individual leaves: space-colonised broadleaves, whorled conifers, ferns and shrubs; GPU-driven culling with stochastic leaf LOD (no popping) and octahedral impostors; seasons, weather, wet leaves, puddles, snow, and a living forest where trees die, fall and regrow.",
-    "status": "experimental",
+    "summary": "Seeded forests, terrain and trunk queries, seasonal foliage and native GPU rendering.",
+    "status": "external",
     "crate": "foreplay-flora",
-    "paths": [
-      "crates/foreplay-flora/src/lib.rs",
-      "crates/foreplay-flora/src/grow.rs",
-      "crates/foreplay-flora/src/world.rs",
-      "crates/foreplay-flora/src/env.rs",
-      "crates/foreplay-flora/src/render.rs",
-      "crates/foreplay-flora/src/shaders/cull.wgsl",
-      "crates/foreplay-flora/src/shaders/draw.wgsl"
-    ],
+    "paths": [],
     "entry": [
-      "FloraRenderer",
-      "Forest",
-      "trees_in",
-      "Env",
-      "grow_all"
+      "build_world",
+      "world::Forest",
+      "render::FloraRenderer"
     ],
-    "used_by": [
-      "crates/foreplay-flora/src/bin/flora_forest.rs"
-    ],
+    "used_by": [],
     "controls": {},
-    "depends": [
-      "audio"
-    ],
+    "depends": [],
     "tags": [
       "sandbox",
       "vegetation",
       "weather"
     ],
     "license": "MPL-2.0",
-    "docs": [
-      "docs/FLORA.md"
-    ],
-    "repo": "",
-    "notes": "Replaces Gemini's uncommitted Arbor/Flora work (Andreas 2026-12-18). Run: cargo run --release -p foreplay-flora --bin flora_forest"
+    "docs": [],
+    "repo": "https://github.com/xirtus/flora.git",
+    "source": {
+      "revision": "47ee78b66a26d0560259c1c56ca7c1c4f4d26a88",
+      "version": "0.1.0",
+      "package": "foreplay-flora",
+      "integration": "library",
+      "release": "v0.1.0"
+    },
+    "notes": "Use build_world for seeded vegetation and colliders. The upstream gallery demonstrates the native renderer. Connect its forest and draw data to the game's world and frame graph."
   },
   {
     "id": "fluid-lab",
@@ -852,6 +874,38 @@
     "notes": "No flame VFX or backpack mesh yet; the HUD shows fuel."
   },
   {
+    "id": "kotor-drive",
+    "name": "Kotor Driving",
+    "category": "gameplay",
+    "summary": "Fixed-tick driving replay, surface contact and transfer-case primitives.",
+    "status": "external",
+    "crate": "kotor-drive",
+    "paths": [],
+    "entry": [
+      "DriveReplay",
+      "DriveFrame",
+      "Range"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "driving",
+      "vehicles",
+      "replay"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "https://github.com/xirtus/kotor",
+    "source": {
+      "revision": "f826d6a435389e0907513ac9423b9a586807cbdc",
+      "version": "0.1.0",
+      "package": "kotor-drive",
+      "integration": "library"
+    },
+    "notes": "Use the replay and drivetrain contracts from game-owned vehicle code. The starter uses its bundled vehicle controller."
+  },
+  {
     "id": "mass-city",
     "name": "City crowds and traffic",
     "category": "world",
@@ -1037,7 +1091,15 @@
     "license": "MPL-2.0",
     "docs": [],
     "repo": "https://github.com/xirtus/neptune",
-    "notes": "Standalone repo xirtus/neptune, pinned in the workspace Cargo.toml (tag v0.4.1; bump together, issue #6). Any level gets Neptune water for every rig (swim, dive, wade, surf, boats, fording) by wrapping its WorldQuery: NeptuneWater::new(&level, &UnifiedFluidWorld::new(OceanCascade6::calm_coastal(0.0))). Water the level already has wins. Fernbank Island keeps its in-engine ocean (neptune-water) because the renderer draws that one."
+    "source": {
+      "revision": "29948133dac9503cd8aa2915ab8be06ec7139b06",
+      "version": "0.4.0",
+      "package": "neptune",
+      "integration": "starter",
+      "release": "v0.4.2",
+      "default_features": false
+    },
+    "notes": "The workspace and starter pin Neptune v0.4.2. Use NeptuneWater to wrap a WorldQuery for swimming, surfing and fording. The Fernbank renderer uses Neptune for its ocean and falls."
   },
   {
     "id": "net",
@@ -1119,6 +1181,13 @@
     "license": "MPL-2.0",
     "docs": [],
     "repo": "https://github.com/xirtus/oxide",
+    "source": {
+      "revision": "d2a367d8fb910e78f68eb4c4631d47ad7859f365",
+      "version": "0.1.0",
+      "package": "oxide-mst",
+      "integration": "starter",
+      "release": "v0.1.0"
+    },
     "notes": "Standalone repo xirtus/oxide, pinned in the workspace Cargo.toml (tag v0.1.0; bump together, issue #6). In every sandbox game Oxide's PlayerVitals drive the hero: sprint drain/regen, jump and action costs, food, water, energy, wet, status effects, MST fall damage (OxideBody), with combat HP and stamina mirrored (Survival). Leave `oxide-mst` out of a project's plugins to switch it off. Next: inventory, crafting and building from MstWorld."
   },
   {
@@ -1290,6 +1359,37 @@
     "docs": [],
     "repo": "",
     "notes": ""
+  },
+  {
+    "id": "rockforge",
+    "name": "RockForge",
+    "category": "world",
+    "summary": "Procedural geology, authored rock recipes and terrain-bound caves.",
+    "status": "external",
+    "crate": "foreplay-core",
+    "paths": [
+      "crates/foreplay-core/src/rock_forge.rs",
+      "crates/foreplay-terrain/src/rockforge.rs"
+    ],
+    "entry": [],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "geology",
+      "terrain",
+      "caves"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "https://github.com/xirtus/Foreplay",
+    "source": {
+      "revision": "eec5562e3d66635a117a6723560e0dfbcfe83724",
+      "version": "1.1.0",
+      "package": "foreplay-core",
+      "integration": "reference"
+    },
+    "notes": "Implementation is pinned to the public Foreplay geology branch. Use the recorded source and its authoring examples while the standalone RockForge package is prepared."
   },
   {
     "id": "rpg-core",
@@ -1655,7 +1755,14 @@
     "docs": [
       "docs/design/sisko-combat.md"
     ],
-    "repo": "",
+    "repo": "https://github.com/xirtus/sisko.git",
+    "source": {
+      "revision": "8a31ead46aae55685357b1c3754d027ca76272cf",
+      "version": "0.1.0",
+      "package": "sisko-core",
+      "integration": "starter",
+      "release": "v0.1.0"
+    },
     "notes": "Foreplay consumes the projectile and rewind solver from Sisko Core. Weapon controls and view integration live in Foreplay."
   },
   {

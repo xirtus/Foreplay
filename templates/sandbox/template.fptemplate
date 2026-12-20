@@ -37,6 +37,7 @@
     "tactical-weapons",
     "wingsuit"
   ],
+  "bundled_sources": ["neptune", "oxide-mst", "tactical-weapons"],
   "files": "files",
   "level": "fernbank-island",
   "spawn": "plaza",
