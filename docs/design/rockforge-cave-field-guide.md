@@ -64,3 +64,15 @@ Click inside to look with the mouse. Use WASD or the arrow keys to walk and hold
 The natural profile keeps the same protected route and adds asymmetric recesses that vary along the wall and lean into the vault. A bounded blend rounds the junction between overlapping passages above the tread. Upward-facing pockets use Causeway's ground material in addition to bedrock, with gravel in limestone and basalt and dirt on the sandstone floor. The pocket field varies the deposits over the route and preserves exposed bedrock between them. Limestone opens into broader scallops, basalt keeps a more continuous roof, and sandstone retains prominent bedding. Disable **Natural passage profile** to get the carved section for deliberately cut tunnels. Run the example with `--primitive` to generate the carved comparison from the same route and recipe.
 
 The supplied photo references suggest three distinct art targets. The dark tunnel emphasizes fractured wall pockets and coarse gravel underfoot. The ochre chamber emphasizes a continuous arch with quiet stretches of bedrock and sediment at the margins. The ribbed slot emphasizes a pinched silhouette and continuous directional bands. These are visual references for the basalt, limestone and sandstone studies respectively. Each needs a different balance of contour, surface relief, floor deposits and light.
+
+### Reference studies
+
+Generate a separate comparison set with `cargo run --locked -p foreplay-player --example rockforge_cave_walk -- output/rockforge-cave-studies --studies --capture`. The original Natural Caves route and authored scenes are still the default. The studies use the same tile and regeneration checks with separate routes and rock recipes.
+
+| Player key | Study | Traversal profile |
+| --- | --- | --- |
+| 1 | Dark Fractured Gravel Tunnel | A low basalt bend with anchored fracture plates, diffuse cool light and loose gravel along the tread. |
+| 2 | Ochre Limestone Chamber | A broad side room with shallow arching, warm iron-oxide deposits, and pale limestone breakdown. |
+| 3 | Ribbed Sandstone Slot | A pinched tread below a high asymmetric vault, steep bedding and cool reflected light over a sandy floor. |
+
+Launch the regenerated study scenes in the order above using repeated `--walk-scene` arguments. Switch with **1–3** and press **R** to recook the selected scene. The gallery puts the view that best shows each study's shape first.

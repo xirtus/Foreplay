@@ -2,11 +2,13 @@
 //! Build and verify three native, terrain-bound cave journeys.
 #[path = "rockforge_cave_walk/fixture.rs"]
 mod fixture;
+#[path = "rockforge_cave_walk/studies.rs"]
+mod studies;
 
 use std::{error::Error, fs, path::Path};
 
 use bevy_math::{Vec2, Vec3};
-use fixture::{ANGLE_VIEWS, BRANCH, Family, MAIN, built_scene, rebuild_branch, regenerated_branch};
+use fixture::{ANGLE_VIEWS, Family, ORIGINAL_WALK, WalkLayout, built_scene, rebuild_branch};
 use foreplay_ir::{IrScene, IrValue};
 use foreplay_player::rockforge_walk::RockForgeWalk;
 use foreplay_player::runtime::PlayerRuntime;
@@ -21,28 +23,42 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args_os().skip(1);
     let destination = args
         .next()
-        .ok_or("Usage: rockforge_cave_walk OUTPUT_DIR [--capture] [--primitive]")?;
+        .ok_or("Usage: rockforge_cave_walk OUTPUT_DIR [--capture] [--primitive | --studies]")?;
     let mut capture = false;
     let mut natural = true;
+    let mut study_edition = false;
     for arg in args {
         if arg == "--capture" {
             capture = true;
         } else if arg == "--primitive" {
             natural = false;
+        } else if arg == "--studies" {
+            study_edition = true;
         } else {
-            return Err("Expected --capture or --primitive".into());
+            return Err("Expected --capture, --primitive or --studies".into());
         }
     }
+    if study_edition && !natural {
+        return Err("--studies and --primitive are separate editions".into());
+    }
+    let families = if study_edition {
+        [Family::Basalt, Family::Karst, Family::Sandstone]
+    } else {
+        Family::ALL
+    };
     let root = Path::new(&destination);
     fs::create_dir_all(root)?;
     let mut report = Vec::new();
-    for family in Family::ALL {
+    for family in families {
+        let study = study_edition.then(|| studies::for_family(family));
+        let walk = study.map_or(ORIGINAL_WALK, |study| study.walk);
+        let views = study.map_or(ANGLE_VIEWS, studies::Study::views);
         let folder = root.join(family.key());
         fs::create_dir_all(&folder)?;
-        let original = built_scene(family, natural)?;
-        let regenerated = rebuild_branch(original.clone())?;
+        let original = built_scene(family, natural, study)?;
+        let regenerated = rebuild_branch(original.clone(), &walk.rebuilt)?;
         let initial_text = original.to_fscn_string();
-        let repeat_text = built_scene(family, natural)?.to_fscn_string();
+        let repeat_text = built_scene(family, natural, study)?.to_fscn_string();
         assert_eq!(
             initial_text, repeat_text,
             "same recipe and seed must replay"
@@ -70,10 +86,18 @@ fn main() -> Result<(), Box<dyn Error>> {
         fs::write(folder.join("authored.fscn"), &initial_text)?;
         fs::write(folder.join("regenerated.fscn"), &regenerated_text)?;
 
-        let initial = verify(IrScene::from_fscn_str(&initial_text)?, &BRANCH, None)?;
+        let initial = verify(
+            IrScene::from_fscn_str(&initial_text)?,
+            &walk,
+            &walk.branch,
+            &views,
+            None,
+        )?;
         let rebuilt = verify(
             IrScene::from_fscn_str(&regenerated_text)?,
-            &regenerated_branch(),
+            &walk,
+            &walk.rebuilt,
+            &views,
             capture.then_some(folder.as_path()),
         )?;
         assert!((initial.approach_height - rebuilt.approach_height).abs() < 0.001);
@@ -93,7 +117,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         assert!((initial.terrace_climb - rebuilt.terrace_climb).abs() < 0.001);
         let mut receipt = format!(
             "{} · {} initial and {} regenerated controller ticks · branch floor {:.3} → {:.3} m · terrace rise {:.2} m",
-            family.name(),
+            study.map_or(family.name(), |study| study.name),
             initial.ticks,
             rebuilt.ticks,
             initial.branch_tip_height,
@@ -110,7 +134,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     fs::write(root.join("verification.txt"), report.join("\n") + "\n")?;
     if capture {
-        write_gallery(root, &report)?;
+        write_gallery(root, families, study_edition, &report)?;
     }
     Ok(())
 }
@@ -126,7 +150,9 @@ struct Proof {
 
 fn verify(
     scene: IrScene,
+    walk_layout: &WalkLayout,
     branch: &[[f32; 3]],
+    views: &[fixture::View],
     capture: Option<&Path>,
 ) -> Result<Proof, Box<dyn Error>> {
     let mut player = PlayerRuntime::new(scene);
@@ -145,7 +171,8 @@ fn verify(
             .intersect_ray(Vec3::new(x, 1.4, z), Vec3::new(x, -1.0, z), 1, &[])
             .unwrap_or_else(|| panic!("no committed floor at [{x}, {z}]"))
     };
-    let approach = floor(MAIN[0][0], MAIN[0][2]);
+    let main = &walk_layout.main;
+    let approach = floor(main[0][0], main[0][2]);
     assert_eq!(
         approach.body_id,
         Some(fixture::ROAD),
@@ -153,7 +180,7 @@ fn verify(
     );
     let mut seam_height = [0.0; 2];
     for (side, x) in [-0.21, 0.21].into_iter().enumerate() {
-        let hit = floor(x, -0.35);
+        let hit = floor(x, main[5][2]);
         seam_height[side] = hit.point.y;
         let owner = if x < 0.0 {
             fixture::ROAD
@@ -248,13 +275,13 @@ fn verify(
         }
         Ok(())
     };
-    walk(&MAIN[1..=fixture::FORK])?;
+    walk(&main[1..=fixture::FORK])?;
     walk(&branch[1..])?;
     for point in branch.iter().rev().skip(1) {
         walk(std::slice::from_ref(point))?;
     }
-    walk(&MAIN[fixture::FORK + 1..])?;
-    for point in MAIN.iter().rev().skip(1) {
+    walk(&main[fixture::FORK + 1..])?;
+    for point in main.iter().rev().skip(1) {
         walk(std::slice::from_ref(point))?;
     }
 
@@ -262,14 +289,14 @@ fn verify(
     for point in fixture::TERRACE.iter().rev().skip(1) {
         walk(std::slice::from_ref(point))?;
     }
-    walk(&MAIN[..1])?;
+    walk(&main[..1])?;
 
     let mut max_frame_triangles = 0;
     if let Some(folder) = capture {
         if !player.render_device.is_hardware_accelerated() {
             return Err("cave reference capture needs the Foreplay hardware renderer".into());
         }
-        for (name, eye, target) in ANGLE_VIEWS {
+        for &(name, eye, target) in views {
             let camera = player
                 .scene_tree
                 .active_scene
@@ -303,11 +330,26 @@ fn verify(
     })
 }
 
-fn write_gallery(root: &Path, proof: &[String]) -> Result<(), Box<dyn Error>> {
+fn write_gallery(
+    root: &Path,
+    families: [Family; 3],
+    study_edition: bool,
+    proof: &[String],
+) -> Result<(), Box<dyn Error>> {
     let mut sections = String::new();
-    for (family, result) in Family::ALL.into_iter().zip(proof) {
+    for (family, result) in families.into_iter().zip(proof) {
+        let study = study_edition.then(|| studies::for_family(family));
         let key = family.key();
-        let stills: String = ANGLE_VIEWS.iter().map(|(shot, _, _)| {
+        let mut frames = ANGLE_VIEWS;
+        if study_edition {
+            let hero = if matches!(family, Family::Karst) {
+                "chamber"
+            } else {
+                "seam"
+            };
+            frames.sort_by_key(|&(name, _, _)| name != hero);
+        }
+        let stills: String = frames.iter().map(|(shot, _, _)| {
             let caption = match *shot {
                 "approach" => "Causeway approach",
                 "seam" => "RockForge passage at the tile seam",
@@ -318,26 +360,34 @@ fn write_gallery(root: &Path, proof: &[String]) -> Result<(), Box<dyn Error>> {
             format!("<figure><img loading=\"lazy\" src=\"{key}/{shot}.png\" alt=\"{caption}\"><figcaption>{caption}</figcaption></figure>")
         }).collect();
         sections.push_str(&format!(
-            "<section><h2>{}</h2><p>{}</p><p class=\"receipt\">{result}</p><div class=\"frames\">{stills}</div><a href=\"{key}/regenerated.fscn\">Regenerated Foreplay scene</a></section>",
-            family.name(), family.description(),
+            "<section><h2>{}</h2><p>{}</p><p class=\"receipt\">{result}</p><div class=\"frames{}\">{stills}</div><a href=\"{key}/regenerated.fscn\">Regenerated Foreplay scene</a></section>",
+            study.map_or(family.name(), |study| study.name),
+            study.map_or(family.description(), |study| study.description),
+            if study_edition { " study" } else { "" },
         ));
     }
+    let title = if study_edition {
+        "RockForge Cave Studies"
+    } else {
+        "RockForge Cave Traverse"
+    };
     fs::write(
         root.join("index.html"),
         format!(
             r#"<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>RockForge Cave Traverse</title>
+<title>{title}</title>
 <style>
 *{{box-sizing:border-box}} body{{margin:0;background:#171c19;color:#eef0e7;font:15px/1.5 system-ui,sans-serif}}
 main{{max-width:1400px;margin:auto;padding:32px 28px}} h1,h2{{font-family:Georgia,serif;font-weight:500;line-height:1.06;letter-spacing:-.04em;margin:0}}
 h1{{font-size:clamp(2.7rem,7vw,6rem)}}h2{{font-size:clamp(2rem,4vw,3.1rem)}}
 p{{color:#c5cdbf;margin:10px 0 15px}} header{{padding:34px 0 20px}} section{{padding:26px 0 38px;border-top:1px solid #414c42}}
 .frames{{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0 16px}}
+.frames.study figure:first-child{{grid-column:1/-1}}
 figure{{margin:0;border-radius:8px;overflow:hidden;background:#29312a}}img{{width:100%;display:block}}
 figcaption{{padding:8px 11px;color:#e1e6d8}}a{{color:#adcca5}} .receipt{{color:#acd19f;font-size:.85rem}}
 @media(max-width:650px){{.frames{{grid-template-columns:1fr}}}}
-</style><main><header><h1>RockForge Cave Traverse</h1><p>Causeway terrace trail · natural stone floor · underground seam · branch chamber</p></header>{sections}</main></html>"#
+</style><main><header><h1>{title}</h1><p>Causeway terrace trail · natural stone floor · underground seam · branch chamber</p></header>{sections}</main></html>"#
         ),
     )?;
     Ok(())

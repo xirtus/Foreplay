@@ -14,6 +14,8 @@ use foreplay_ir::{
 };
 use foreplay_player::runtime::{cook_rock_preview_draw, create_ir_node};
 
+use super::studies::Study;
+
 pub const WEST: NodeId = node(20);
 pub const EAST: NodeId = node(21);
 pub const ROAD: NodeId = node(30);
@@ -28,7 +30,7 @@ pub const TERRACE: [[f32; 3]; 6] = [
 const CAVE: NodeId = node(22);
 pub const CAMERA: NodeId = node(1);
 
-const fn node(index: u32) -> NodeId {
+pub(super) const fn node(index: u32) -> NodeId {
     NodeId {
         index,
         generation: std::num::NonZeroU32::MIN,
@@ -54,7 +56,9 @@ pub const BRANCH: [[f32; 3]; 4] = [
     [2.17, 0.25, 2.85],
 ];
 
-pub const ANGLE_VIEWS: [(&str, [f32; 3], [f32; 3]); 5] = [
+pub type View = (&'static str, [f32; 3], [f32; 3]);
+
+pub const ANGLE_VIEWS: [View; 5] = [
     ("approach", [-9.74, 2.12, 1.89], [-5.31, 1.18, 0.30]),
     ("seam", [-1.59, 1.42, -0.78], [1.30, 1.10, 0.75]),
     ("chamber", [1.80, 1.35, 1.33], [2.61, 1.08, 3.34]),
@@ -62,9 +66,18 @@ pub const ANGLE_VIEWS: [(&str, [f32; 3], [f32; 3]); 5] = [
     ("terrace", [-7.33, 2.04, -4.61], [-4.63, 0.83, -4.72]),
 ];
 
-pub fn regenerated_branch() -> [[f32; 3]; 4] {
-    [BRANCH[0], BRANCH[1], [1.99, 0.28, 2.11], [2.28, 0.38, 3.05]]
+#[derive(Clone, Copy)]
+pub struct WalkLayout {
+    pub main: [[f32; 3]; 9],
+    pub branch: [[f32; 3]; 4],
+    pub rebuilt: [[f32; 3]; 4],
 }
+
+pub const ORIGINAL_WALK: WalkLayout = WalkLayout {
+    main: MAIN,
+    branch: BRANCH,
+    rebuilt: [BRANCH[0], BRANCH[1], [1.99, 0.28, 2.11], [2.28, 0.38, 3.05]],
+};
 
 #[derive(Clone, Copy)]
 pub enum Family {
@@ -131,16 +144,21 @@ impl Family {
     }
 }
 
-pub fn built_scene(family: Family, natural: bool) -> Result<IrScene, String> {
-    let mut scene = IrScene::new(family.name());
+pub fn built_scene(
+    family: Family,
+    natural: bool,
+    study: Option<&Study>,
+) -> Result<IrScene, String> {
+    let walk = study.map_or(ORIGINAL_WALK, |study| study.walk);
+    let mut scene = IrScene::new(study.map_or(family.name(), |study| study.name));
     let (formation, dressing, dissolution, crown, spacing) = family.geology();
     let seed = match family {
         Family::Karst => 93,
         Family::Basalt => 114,
         Family::Sandstone => 131,
     };
-    let west = terrain(-11.0, family);
-    let east = terrain(0.0, family);
+    let west = terrain(-11.0, family, study.is_some());
+    let east = terrain(0.0, family, study.is_some());
     let mut recipe = RockRecipe::preset(formation, 13.0, 3.7, seed);
     recipe.output = RockOutput::Cave;
     recipe.bedding_strike_deg = match family {
@@ -196,31 +214,39 @@ pub fn built_scene(family: Family, natural: bool) -> Result<IrScene, String> {
         Family::Basalt => 1.18,
         Family::Sandstone => 0.90,
     };
-    recipe.passages = vec![
-        passage(&MAIN[2..], width, 2.14, crown),
-        passage(
-            &BRANCH,
-            if matches!(family, Family::Karst) {
-                1.0
-            } else {
-                0.86
-            },
-            2.05,
-            crown * 0.92,
-        ),
-        passage(
-            &BRANCH[2..],
-            if matches!(family, Family::Karst) {
-                1.29
-            } else {
-                1.02
-            },
-            1.94,
-            crown * 0.90,
-        ),
-    ];
-    // The exposed natural approach meets the tapered road before the actual
-    // portal. Keep the void clear of Causeway's protected terminal shoulders.
+    let profiles = study.map_or(
+        [
+            [width, 2.14, crown],
+            [
+                if matches!(family, Family::Karst) {
+                    1.0
+                } else {
+                    0.86
+                },
+                2.05,
+                crown * 0.92,
+            ],
+            [
+                if matches!(family, Family::Karst) {
+                    1.29
+                } else {
+                    1.02
+                },
+                1.94,
+                crown * 0.90,
+            ],
+        ],
+        |study| study.passage_profiles,
+    );
+    if let Some(study) = study {
+        study.tune_recipe(&mut recipe, family);
+    }
+    recipe.passages = [&walk.main[2..], walk.branch.as_slice(), &walk.branch[2..]]
+        .into_iter()
+        .zip(profiles)
+        .map(|(points, [width, headroom, crown])| passage(points, width, headroom, crown))
+        .collect();
+    // Keep the void clear of Causeway's protected terminal shoulders.
     recipe.passages[0].waypoints_m[0] = [if natural { -4.02 } else { -4.13 }, 0.11, 0.0];
     let host_material = RockRecipeBinding {
         recipe: recipe.clone(),
@@ -234,7 +260,7 @@ pub fn built_scene(family: Family, natural: bool) -> Result<IrScene, String> {
                         id: format!("outer-{}", id.index),
                         center_xz_m: [pad_x, 4.8],
                         radius_m: 0.35,
-                        elevation_m: surface_height(family, pad_x, 4.8),
+                        elevation_m: surface_height(family, pad_x, 4.8, study.is_some()),
                     },
                     // The authored grid already contains this rock outcrop.
                     TerrainFeature::RockBreak {
@@ -395,7 +421,7 @@ pub fn built_scene(family: Family, natural: bool) -> Result<IrScene, String> {
             .iter()
             .map(|vertex| vertex.position[1])
             .fold(f32::INFINITY, f32::min);
-        let ground = surface_height(family, x, z);
+        let ground = surface_height(family, x, z, study.is_some());
         let EditorCommand::InsertNode { mut node } = (RockRecipeBinding { recipe: rock })
             .insert_command(id, format!("RockForge portal dressing {index}"))?
         else {
@@ -456,16 +482,20 @@ pub fn built_scene(family: Family, natural: bool) -> Result<IrScene, String> {
     }
 
     let mut environment = create_ir_node(node(60), "Cave daylight", "WorldEnvironment");
-    environment
-        .properties
-        .insert("exposure_ev".into(), IrValue::F64(-1.15));
+    environment.properties.insert(
+        "exposure_ev".into(),
+        IrValue::F64(study.map_or(-1.15, |study| study.exposure_ev)),
+    );
     environment.properties.insert(
         "background_color".into(),
         IrValue::Color([0.037, 0.070, 0.095, 1.0]),
     );
     environment.properties.insert(
         "ambient_color".into(),
-        IrValue::Color([0.030, 0.034, 0.040, 1.0]),
+        IrValue::Color({
+            let [r, g, b] = study.map_or([0.030, 0.034, 0.040], |study| study.ambient);
+            [r, g, b, 1.0]
+        }),
     );
     scene.nodes.insert(environment.id, environment);
     let (_, eye, target) = ANGLE_VIEWS[0];
@@ -546,6 +576,9 @@ pub fn built_scene(family: Family, natural: bool) -> Result<IrScene, String> {
             .insert("shadow_enabled".into(), IrValue::Bool(false));
         scene.nodes.insert(light.id, light);
     }
+    if let Some(study) = study {
+        study.add_dressing(&mut scene, family, seed)?;
+    }
     Ok(scene)
 }
 
@@ -564,7 +597,7 @@ fn passage(
     }
 }
 
-fn terrain(x0: f32, family: Family) -> RoadTerrain {
+fn terrain(x0: f32, family: Family, studies: bool) -> RoadTerrain {
     const CELL_M: f32 = 0.25;
     const Z0: f32 = -9.5;
     let width = if x0 < 0.0 { 45 } else { 41 };
@@ -576,6 +609,7 @@ fn terrain(x0: f32, family: Family) -> RoadTerrain {
                 family,
                 x0 + x as f32 * CELL_M,
                 Z0 + z as f32 * CELL_M,
+                studies,
             ));
         }
     }
@@ -593,11 +627,17 @@ fn ramp(value: f32, low: f32, high: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-fn surface_height(family: Family, x: f32, z: f32) -> f32 {
+fn surface_height(family: Family, x: f32, z: f32, studies: bool) -> f32 {
     let chamber_ridge = ramp(z, 0.34, 2.67);
     let lateral_joints =
         (z * 1.67 + 0.28 * (z * 4.2).sin()).sin() * 0.15 + (z * 3.12 - x * 1.81).sin() * 0.086;
-    let skirt = ((4.42 + chamber_ridge * 1.01 - (x + lateral_joints).abs()) / 1.66).clamp(0.0, 1.0);
+    let chamber_cover = if studies && matches!(family, Family::Karst) {
+        1.45
+    } else {
+        1.01
+    };
+    let skirt = ((4.42 + chamber_ridge * chamber_cover - (x + lateral_joints).abs()) / 1.66)
+        .clamp(0.0, 1.0);
     let dip = (z * 0.22 + x * 0.35).sin() * 0.078;
     let ledges = 0.28 * ramp(skirt + dip, 0.05, 0.26)
         + 0.37 * ramp(skirt - dip, 0.37, 0.57)
@@ -615,6 +655,16 @@ fn surface_height(family: Family, x: f32, z: f32) -> f32 {
         Family::Karst => 4.08,
         Family::Basalt => 4.02,
         Family::Sandstone => 3.63,
+    };
+    let crest = if studies {
+        crest
+            + match family {
+                Family::Karst => chamber_ridge * 0.43,
+                Family::Basalt => 0.0,
+                Family::Sandstone => 1.34 * (1.0 - 0.26 * (z * 0.97).sin().abs()),
+            }
+    } else {
+        crest
     };
     let outlying_ridge =
         (1.0 - ((x - 8.65) / 1.95).abs()).max(0.0) * (0.38 + 0.36 * ((z + 2.0) * 1.15).cos().abs());
@@ -642,9 +692,8 @@ fn surface_height(family: Family, x: f32, z: f32) -> f32 {
 }
 
 /// Regenerate the chamber in the saved cave source and its accepted terrain binding.
-pub fn rebuild_branch(mut scene: IrScene) -> Result<IrScene, String> {
+pub fn rebuild_branch(mut scene: IrScene, branch: &[[f32; 3]; 4]) -> Result<IrScene, String> {
     let mut source = RockRecipeBinding::from_node(&scene.nodes[&CAVE])?;
-    let branch = regenerated_branch();
     source.recipe.passages[1].waypoints_m = branch.to_vec();
     source.recipe.passages[2].waypoints_m = branch[2..].to_vec();
     source
