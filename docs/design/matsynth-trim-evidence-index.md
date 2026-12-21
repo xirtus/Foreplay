@@ -19,12 +19,14 @@
 | Real mip proof | [matsynth-trim-engine-mip-proof-v1](matsynth-trim-engine-mip-proof-v1/README.md) | 7-level chains uploaded via `ImportedImage::with_mip_levels`, trilinear sampler; 192 px minified captures; mip tests 2 + existing imported tests 2 pass |
 | All-region mip-tail contract (R4) | [matsynth-trim-mip-tail-contract-v1](matsynth-trim-mip-tail-contract-v1/README.md) | 12 regions × 7 levels = 84 levels / 336 PNGs / 32,290,254 B; contract tests 11 + generator 6; packed atlas still 0 gutter |
 | Relief-parity sweep (R3) | [matsynth-causal-relief-parity-sweep-v1](matsynth-causal-relief-parity-sweep-v1/README.md) | 24 lobes best; no lobe/amplitude restores parity; slope-bound/AO cause candidate |
+| Mesh-level + AO proof (R5) | [matsynth-trim-engine-mesh-proof-v1](matsynth-trim-engine-mesh-proof-v1/README.md) | 3-block mesh, 18 faces, 2 views, 1024×768, AO off/on and depth; all 16 hashes match |
+| External reference review (R6) | [matsynth-trim-external-reference-review.md](matsynth-trim-external-reference-review.md) · [dense truth](matsynth-trim-dense-truth-v1/README.md) | 14 public references, named protocol, one owned T1 synthetic readout (not T2/T3/T4) |
 
 ## Verify all evidence manifests
 
 ```sh
 python3 scripts/verify_matsynth_trim_evidence.py
-# MatSynth trim evidence: OK (422 files checked; 12 regions; hashes/coverage/mips verified)
+# MatSynth trim evidence: OK (438 files checked; 12 regions; hashes/coverage/mips verified)
 ```
 
 ## Honest remaining gaps

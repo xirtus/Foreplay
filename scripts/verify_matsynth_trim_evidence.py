@@ -109,6 +109,25 @@ def main() -> int:
     if not (tail / "mip_tail_validation.json").is_file():
         problems.append("missing mip-tail validation report")
 
+    mesh = DESIGN / "matsynth-trim-engine-mesh-proof-v1"
+    mesh_manifest = load("matsynth-trim-engine-mesh-proof-v1/engine_mesh_proof_manifest.json")
+    if len(mesh_manifest.get("views", [])) != 2:
+        problems.append("mesh proof does not contain 2 views")
+    for view in mesh_manifest.get("views", []):
+        for artifact in view.get("artifacts", []):
+            verify_hash(mesh, artifact["file"], artifact["sha256"], problems)
+            checked += 1
+        for key in ("flat_frame_used_hardware_gpu", "full_frame_used_hardware_gpu",
+                    "ao_off_frame_used_hardware_gpu", "ao_on_frame_used_hardware_gpu"):
+            if view.get(key) is not True:
+                problems.append(f"mesh proof {view.get('view_id')} {key} is not true")
+    for rel in ("matsynth-trim-external-reference-review.md",
+                "matsynth-trim-dense-truth-v1/README.md",
+                "matsynth-trim-dense-truth-v1/dense_truth_report.json",
+                "continuum-tessera-next-wave-brief.md"):
+        if not (DESIGN / rel).is_file():
+            problems.append(f"missing Wave-B document: {rel}")
+
     if problems:
         print("MatSynth trim evidence: FAILED", file=sys.stderr)
         for problem in problems:

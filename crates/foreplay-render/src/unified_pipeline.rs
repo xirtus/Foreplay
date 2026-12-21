@@ -1210,7 +1210,6 @@ struct GBufferOut {
     @location(1) g1_albedo_rough: vec4<f32>,
     @location(2) g2_emission_metal: vec4<f32>,
     @location(3) g3_motion_uv: vec4<f32>,
-    @location(4) g4_ao: vec4<f32>,
 };
 
 @vertex
@@ -1265,19 +1264,30 @@ fn fs_gbuffer(in: VertexOut) -> GBufferOut {
     let surface = textureSample(t_material_roughness, s_material, in.uv).gb;
     let roughness = u_model.params.x * surface.x;
     let metallic = u_model.params.y * surface.y;
-    let ambient_occlusion = clamp(textureSample(t_material_ao, s_material, in.uv).r, 0.0, 1.0);
     let cur_ndc = in.cur_unjit_clip.xy / max(in.cur_unjit_clip.w, 1e-5);
     let prev_ndc = in.prev_clip.xy / max(in.prev_clip.w, 1e-5);
     let cur_uv = vec2<f32>(cur_ndc.x * 0.5 + 0.5, 0.5 - cur_ndc.y * 0.5);
     let prev_uv = vec2<f32>(prev_ndc.x * 0.5 + 0.5, 0.5 - prev_ndc.y * 0.5);
     let motion_uv = cur_uv - prev_uv;
 
+    // Imported AO lives in the same f16 alpha as SSS + baked-receiver mode
+    // (the device limit is 32 bytes/sample = 4 RGBA16F targets, so no 5th MRT).
+    // If AO is the default 1.0 the legacy encoding is kept bit-for-bit:
+    //   otherwise alpha = 8 + a4*48 + receiver*16 + s4   (all integers exact in f16)
+    //   with a4/s4 in 0..15 and receiver in 0..2.
+    let ao_sample = clamp(textureSample(t_material_ao, s_material, in.uv).r, 0.0, 1.0);
+    var g0_alpha = clamp(u_model.extras.x, 0.0, 1.0) + u_model.extras.w;
+    if (ao_sample < 0.999) {
+        let a4 = u32(round(ao_sample * 15.0));
+        let s4 = u32(round(clamp(u_model.extras.x, 0.0, 1.0) * 15.0));
+        let receiver = min(u32(round(max(u_model.extras.w, 0.0) * 0.5)), 2u);
+        g0_alpha = 8.0 + f32(a4 * 48u + receiver * 16u + s4);
+    }
     var out: GBufferOut;
-    out.g0_normal_sss = vec4<f32>(n, clamp(u_model.extras.x, 0.0, 1.0) + u_model.extras.w);
+    out.g0_normal_sss = vec4<f32>(n, g0_alpha);
     out.g1_albedo_rough = vec4<f32>(albedo, clamp(roughness, 0.04, 1.0));
     out.g2_emission_metal = vec4<f32>(u_model.emission.rgb, clamp(metallic, 0.0, 1.0));
     out.g3_motion_uv = vec4<f32>(motion_uv.x, motion_uv.y, in.uv.x, in.uv.y);
-    out.g4_ao = vec4<f32>(ambient_occlusion, 1.0, 0.0, 0.0);
     return out;
 }
 "#;
@@ -1338,7 +1348,6 @@ struct GBufferOut {
     @location(1) g1_albedo_rough: vec4<f32>,
     @location(2) g2_emission_metal: vec4<f32>,
     @location(3) g3_motion_uv: vec4<f32>,
-    @location(4) g4_ao: vec4<f32>,
 };
 
 @vertex
@@ -1386,7 +1395,6 @@ fn fs_multimesh_gbuffer(in: VertexOut) -> GBufferOut {
     out.g1_albedo_rough = vec4<f32>(in.color.rgb, clamp(u_mm.material.x, 0.04, 1.0));
     out.g2_emission_metal = vec4<f32>(emis, clamp(u_mm.material.y, 0.0, 1.0));
     out.g3_motion_uv = vec4<f32>(motion_uv.x, motion_uv.y, in.uv.x, in.uv.y);
-    out.g4_ao = vec4<f32>(1.0, 1.0, 0.0, 0.0);
     return out;
 }
 "#;
@@ -1456,7 +1464,6 @@ struct ClusteredDecalSurface {
 @group(0) @binding(3) var t_g2: texture_2d<f32>;
 @group(0) @binding(4) var t_g3: texture_2d<f32>;
 @group(0) @binding(5) var t_depth: texture_depth_2d;
-@group(0) @binding(6) var t_g4: texture_2d<f32>;
 @group(1) @binding(0) var<storage, read_write> s_depth_ndc: array<f32>;
 @group(1) @binding(1) var<storage, read_write> s_surfaces: array<ClusteredDecalSurface>;
 @group(1) @binding(2) var<storage, read_write> s_motion_uv: array<vec2<f32>>;
@@ -1491,7 +1498,6 @@ fn cs_unpack_gbuffer(@builtin(global_invocation_id) gid: vec3<u32>) {
     let g1 = textureLoad(t_g1, coord, 0);
     let g2 = textureLoad(t_g2, coord, 0);
     let g3 = textureLoad(t_g3, coord, 0);
-    let g4 = textureLoad(t_g4, coord, 0);
 
     let n_len = length(g0.xyz);
     let n = select(vec3<f32>(0.0, 1.0, 0.0), g0.xyz / max(n_len, 1e-5), n_len > 1e-4);
@@ -1499,16 +1505,31 @@ fn cs_unpack_gbuffer(@builtin(global_invocation_id) gid: vec3<u32>) {
     // 0x3FFFFFFFu is a safe finite normal f32 bitmask with all 20 Godot render layers active
     let mask_f = bitcast<f32>(0x3fffffffu);
 
+    // Decode the g0 alpha: <7.5 is the legacy sss + receiver*2 encoding, the
+    // 8+quantized range carries AO (a4), receiver, sss (s4).
+    let packed_alpha = max(g0.a, 0.0);
+    var surface_ao = 1.0;
+    var receiver = floor(packed_alpha * 0.5);
+    var sss = clamp(packed_alpha - receiver * 2.0, 0.0, 1.0);
+    if (packed_alpha >= 7.5) {
+        let v = u32(floor(packed_alpha)) - 8u;
+        let a4 = v / 48u;
+        let rx = (v % 48u) / 16u;
+        let s4 = v % 16u;
+        surface_ao = f32(a4) / 15.0;
+        receiver = f32(rx);
+        sss = f32(s4) / 15.0;
+    }
+    s_uv_sss[idx] = vec4<f32>(g3.z, g3.w, sss, receiver);
+
     s_surfaces[idx] = ClusteredDecalSurface(
         vec4<f32>(n, 1.0),
         vec4<f32>(max(g1.rgb, vec3<f32>(0.0)), 1.0),
-        vec4<f32>(clamp(g4.r, 0.0, 1.0), clamp(g1.a, 0.04, 1.0), clamp(g2.a, 0.0, 1.0), mask_f),
+        vec4<f32>(clamp(surface_ao, 0.0, 1.0), clamp(g1.a, 0.04, 1.0), clamp(g2.a, 0.0, 1.0), mask_f),
         vec4<f32>(max(g2.rgb, vec3<f32>(0.0)), 0.0),
     );
     s_motion_uv[idx] = g3.xy;
     // Standard receiver ranges [0,1], [2,3] and [4,5] survive RGBA16F conversion.
-    let receiver = floor(max(g0.a, 0.0) * 0.5);
-    s_uv_sss[idx] = vec4<f32>(g3.z, g3.w, clamp(g0.a - receiver * 2.0, 0.0, 1.0), receiver);
 }
 "#;
 
@@ -3440,7 +3461,7 @@ impl UnifiedSceneRenderer {
             | wgpu::TextureUsages::TEXTURE_BINDING
             | wgpu::TextureUsages::COPY_SRC
             | wgpu::TextureUsages::COPY_DST;
-        for key in ["u_g0", "u_g1", "u_g2", "u_g3", "u_g4"] {
+        for key in ["u_g0", "u_g1", "u_g2", "u_g3"] {
             self.gpu.pool.ensure_texture_2d(
                 device,
                 key,
@@ -3858,7 +3879,7 @@ impl UnifiedSceneRenderer {
         );
         let un_tex_gen = self.gpu.pool.generation_hash(
             &["u_unpack_u"],
-            &["u_g0", "u_g1", "u_g2", "u_g3", "u_g4", "u_depth"],
+            &["u_g0", "u_g1", "u_g2", "u_g3", "u_depth"],
             &[],
         );
         let _ = self
@@ -3892,10 +3913,6 @@ impl UnifiedSceneRenderer {
                         wgpu::BindGroupEntry {
                             binding: 5,
                             resource: wgpu::BindingResource::TextureView(v.tex_view("u_depth")),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 6,
-                            resource: wgpu::BindingResource::TextureView(v.tex_view("u_g4")),
                         },
                     ],
                 })
@@ -4004,10 +4021,6 @@ impl UnifiedSceneRenderer {
                     Some(clear_hdr_attachment(
                         &self.gpu.pool.texture("u_g3").view,
                         [0.0, 0.0, 0.0, 0.0],
-                    )),
-                    Some(clear_hdr_attachment(
-                        &self.gpu.pool.texture("u_g4").view,
-                        [1.0, 0.0, 0.0, 0.0],
                     )),
                 ],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
@@ -6066,7 +6079,7 @@ fn acquire_or_lookup_unified_pipelines(
             },
         ],
     };
-    let mrt_targets = vec![Some(ColorTargetKey::opaque(wgpu::TextureFormat::Rgba16Float)); 5];
+    let mrt_targets = vec![Some(ColorTargetKey::opaque(wgpu::TextureFormat::Rgba16Float)); 4];
     let back_cull = PrimitiveStateKey {
         topology: wgpu::PrimitiveTopology::TriangleList,
         cull_mode: Some(wgpu::Face::Back),
@@ -6415,7 +6428,6 @@ fn create_unified_layouts(device: &wgpu::Device, queue: &wgpu::Queue) -> Unified
                 wgpu::TextureSampleType::Depth,
                 wgpu::TextureViewDimension::D2,
             ),
-            tex_unfilt(6, cs),
         ],
     );
     let unpack_buf_bgl = create_compute_bgl(device, "unified_unpack_buf_bgl", &[CB::StorageRw; 4]);

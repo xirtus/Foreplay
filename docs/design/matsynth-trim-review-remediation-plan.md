@@ -77,4 +77,24 @@ foreplay-sim CausalEcsWorld determinism/tps passed: median_tps=64375.8 min_tps=3
 The 128 fntc fixture is inside that gate and passed after restoring it.
 `cargo test -p foreplay-ir --lib trim_mip_tail` → 11 passed; `cargo test -p foreplay-player --bin matsynth_trim_mip_tail` → 6 passed. The parity sweep is evidence only (no code fix); no claim of full visual parity.
 
-**Wave B (not started in this pass):** AO/POM/mesh-level proof, external reference review, dense-truth metric, R7 continuation brief for Tessera/Continuum/REA/CI/performance. Those are the next wave after the review fixes above.
+- **Wave B was then dispatched** after Wave A: mesh/AO proof, external reference/dense-truth review and continuation brief. Results below.
+
+
+---
+
+## Wave B outcome — 2026-12-21
+
+| ID | Outcome | Evidence |
+|---|---|---|
+| R5 mesh/AO | **New real-renderer mesh proof.** 3-block stack, 18 faces / 80 verts / 40 tris, explicit packed-atlas UVs for all 12 regions, two 1024×768 views. flat→full: **88.27% / 95.80%** mesh pixels changed (mean Δ 2.44 / 2.96); AO off→on: **65.83% / 66.18%** changed (mean Δ 0.43 / 0.35, max 49, zero brighter). All 16 hashes match; actual depth spans 1.090 m / 0.947 m. `ImportedPbrTextures.ambient_occlusion` added; due 32-byte MRT limit AO is packed into g0.a (16 quantised AO levels when active) and feeds indirect lit AO only. | [mesh proof](matsynth-trim-engine-mesh-proof-v1/README.md) |
+| R6 refs / truth | **Reference review + executed owned micro-readout, no external screenshots.** 14-source public reference table, comparison labels, dense-truth protocol. One T1 region readout: height error RMS 0.0535 mm (0.262% PTV); authored normal p95 5.03° passes 6° gate; **height-regenerated normal p95 6.77° fails** 6° (normal-of-mean ≠ mean-of-normals); 24-layer parallax p95 0.8058 mm passes ≤1 mm but RMS 2.768% PTV and max 16.72 mm fail the 1%/5% gates (191 px >1 mm; 1,067 hit layer cap); 1024 layers converges. Seam p95 ratio 2.30× (p99 1.08×) — wording ambiguous. T2/T3/T4 not available; no AAA SSIM claims. | [reference review](matsynth-trim-external-reference-review.md) · [dense truth](matsynth-trim-dense-truth-v1/README.md) |
+| R7 brief | **Delivered without code.** [continuum-tessera-next-wave-brief.md](continuum-tessera-next-wave-brief.md): source-checked first slices and gates for Tessera live GPU draw, Continuum persistent runtime + consumer, REA ledger, CI/performance. New facts: compressed visbuf still reads back to CPU / recompiles per call and caps 2,048 work items; unified particle renderer exists but has no production caller and CPU-authoritative state; no REA ledger or GPU CI. | brief path |
+
+**Integrated tests for R5:** `cargo test -p foreplay-render --lib --locked -- unified_imported` → 2 passed; `-- unified_baked_receivers` → 2 passed. Verifier now checks **438 files** including the 16 mesh artifacts; `python3 scripts/verify_matsynth_trim_evidence.py` → **OK**.
+
+### Not closed / next review
+
+- `HoloPrism` vs Gaussian parity remains unfixed (R3).
+- Mip-tail contract does not yet have a renderer consumer/read path; packed atlas still zero gutter.
+- Dense-truth result warns that height-derived mip normals should not be called truth until compared against the final renderer filter; treat as a warning, not a pass.
+- R7 continuation lanes untouched in code (Tessera live draw, Continuum persistent runtime, REA ledger, CI/perf).

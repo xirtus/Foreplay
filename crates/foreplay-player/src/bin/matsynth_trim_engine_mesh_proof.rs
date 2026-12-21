@@ -590,14 +590,27 @@ struct DepthStats {
     max: f32,
     mean: f32,
     std: f32,
+    min_m: f32,
+    max_m: f32,
+    mean_m: f32,
+    std_m: f32,
 }
 
-fn depth_stats(depth: &[f32]) -> DepthStats {
+/// Linearize wgpu [0,1] perspective depth for the default camera near/far.
+fn linear_depth_m(ndc: f32, near: f32, far: f32) -> f32 {
+    near * far / (far - ndc * (far - near))
+}
+
+fn depth_stats(depth: &[f32], near: f32, far: f32) -> DepthStats {
     let mut n = 0_u64;
     let mut min = f32::INFINITY;
     let mut max = f32::NEG_INFINITY;
     let mut sum = 0_f64;
     let mut sum_sq = 0_f64;
+    let mut min_m = f32::INFINITY;
+    let mut max_m = f32::NEG_INFINITY;
+    let mut sum_m = 0_f64;
+    let mut sum_sq_m = 0_f64;
     for &d in depth {
         if d < 0.99999 && d.is_finite() {
             n += 1;
@@ -605,13 +618,24 @@ fn depth_stats(depth: &[f32]) -> DepthStats {
             max = max.max(d);
             sum += d as f64;
             sum_sq += (d as f64) * (d as f64);
+            let m = linear_depth_m(d, near, far);
+            min_m = min_m.min(m);
+            max_m = max_m.max(m);
+            sum_m += m as f64;
+            sum_sq_m += (m as f64) * (m as f64);
         }
     }
     let count = n.max(1) as f64;
     let mean = sum / count;
     let var = (sum_sq / count - mean * mean).max(0.0);
+    let mean_m = sum_m / count;
+    let var_m = (sum_sq_m / count - mean_m * mean_m).max(0.0);
     if n == 0 {
-        DepthStats { covered_pixels: 0, min: 0.0, max: 0.0, mean: 0.0, std: 0.0 }
+        DepthStats {
+            covered_pixels: 0,
+            min: 0.0, max: 0.0, mean: 0.0, std: 0.0,
+            min_m: 0.0, max_m: 0.0, mean_m: 0.0, std_m: 0.0,
+        }
     } else {
         DepthStats {
             covered_pixels: n,
@@ -619,6 +643,10 @@ fn depth_stats(depth: &[f32]) -> DepthStats {
             max,
             mean: mean as f32,
             std: var.sqrt() as f32,
+            min_m,
+            max_m,
+            mean_m: mean_m as f32,
+            std_m: var_m.sqrt() as f32,
         }
     }
 }
@@ -655,9 +683,7 @@ fn render_once(
 fn render_view(
     device: &WgpuRenderDevice,
     renderer: &mut UnifiedSceneRenderer,
-    spec: &TrimSheetSpec,
     atlas: &AtlasMaps,
-    mesh: &MeshBuild,
     center: Vec3,
     radius: f32,
     draw_item: &HardwareDrawItem3D,
@@ -714,12 +740,12 @@ fn render_view(
     side_by_side(&ao_off_rgb, &ao_on_rgb).save(&ao_comparison_path)?;
     ao_diff_image(&ao_off.rgba8, &ao_on.rgba8, out_w, out_h).save(&ao_diff_path)?;
 
-    let depth = depth_stats(&full.depth_ndc);
+    let depth = depth_stats(&full.depth_ndc, 0.1, 1000.0);
     if depth.covered_pixels == 0 {
         return Err("depth buffer reported no covered pixels".into());
     }
-    if depth.max - depth.min < 0.01 {
-        return Err("depth span is nearly constant — expected real 3D geometry".into());
+    if depth.max_m - depth.min_m < 0.5 {
+        return Err("linear depth span is nearly constant — expected real 3D geometry".into());
     }
     depth_to_gray(&full.depth_ndc, out_w, out_h, &depth).save(&depth_path)?;
 
@@ -751,6 +777,8 @@ fn render_view(
             "target": center.to_array(),
             "fov_y_degrees": 30.0,
             "aspect": aspect,
+            "near": 0.1,
+            "far": 1000.0,
         },
         "render_px": [out_w, out_h],
         "total_pixels": total_pixels,
@@ -777,6 +805,12 @@ fn render_view(
             "depth_span_ndc": depth.max - depth.min,
             "mean_depth_ndc": depth.mean,
             "std_depth_ndc": depth.std,
+            "min_linear_depth_m": depth.min_m,
+            "max_linear_depth_m": depth.max_m,
+            "linear_depth_span_m": depth.max_m - depth.min_m,
+            "mean_linear_depth_m": depth.mean_m,
+            "std_linear_depth_m": depth.std_m,
+            "linearize": "near*far / (far - ndc*(far-near)), camera near=0.1 far=1000.0",
         },
         "artifacts": artifacts,
     }))
@@ -801,6 +835,12 @@ fn run() -> Result<(), Box<dyn Error>> {
         return Err("matsynth_trim_engine_mesh_proof requires a hardware GPU".into());
     }
     let mut renderer = UnifiedSceneRenderer::new(Some(&device));
+    if let Some(d) = device.device() {
+        eprintln!(
+            "device max_color_attachment_bytes_per_sample = {}",
+            d.limits().max_color_attachment_bytes_per_sample
+        );
+    }
 
     let atlas = load_atlas(&args.fixture, &spec)?;
     let mesh = build_mesh(&spec)?;
@@ -824,9 +864,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         view_records.push(render_view(
             &device,
             &mut renderer,
-            &spec,
             &atlas,
-            &mesh,
             center,
             radius,
             &draw_item,
@@ -878,6 +916,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             "no_shadow_map_claimed": true,
             "no_mips_uploaded": true,
             "fov_y_degrees": 30.0,
+            "ao_transport": "G-buffer g0.a packs AO (4 bits), receiver mode (2 bits) and SSS strength (4 bits) in an 8+ integer range because this hardware/device has max_color_attachment_bytes_per_sample=32 (4 RGBA16F targets). AO=1.0 (absent map) keeps the legacy g0.a encoding unchanged.",
         },
         "geometry": {
             "description": "three stacked axis-aligned blocks forming a step stair: block_a 1.2x0.5x0.7 m, block_b 0.9x0.5x0.6 m, block_c 0.6x0.5x0.5 m (18 faces total)",
@@ -957,7 +996,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             record["ao_off_vs_on_changed_pixels"],
             record["ao_off_vs_on_mean_abs_rgb_u8"],
             record["depth"]["covered_fraction"].as_f64().unwrap_or(0.0) * 100.0,
-            record["depth"]["depth_span_ndc"],
+            record["depth"]["linear_depth_span_m"],
         ));
     }
     fs::write(args.out.join("index.html"), html)?;

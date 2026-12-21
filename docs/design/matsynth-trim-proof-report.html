@@ -26,7 +26,7 @@ table { border-collapse:collapse; margin:12px 0 20px; } td,th { border:1px solid
 <div class="grid">
   <div class="card"><b>3072 × 1536</b><span>12-region baseline atlas</span></div>
   <div class="card"><b>768 px/m</b><span>1.302 mm/texel; 100% target compliance</span></div>
-  <div class="card"><b>422 files</b><span>manifest SHA-256 checked offline</span></div>
+  <div class="card"><b>438 files</b><span>manifest SHA-256 checked offline</span></div>
   <div class="card"><b>55 tests</b><span>proof-track unit tests passed in final sweep</span></div>
 </div>
 
@@ -78,7 +78,7 @@ table { border-collapse:collapse; margin:12px 0 20px; } td,th { border:1px solid
 
 <h2>6 · Verification and reproducibility</h2>
 <pre><code>python3 scripts/verify_matsynth_trim_evidence.py
-# MatSynth trim evidence: OK (422 files checked; 12 regions; hashes/coverage/mips verified)
+# MatSynth trim evidence: OK (438 files checked; 12 regions; hashes/coverage/mips verified)
 
 cargo test -p foreplay-ir --locked -- trim_sheet                 # 12 passed
 cargo test -p foreplay-player --locked --bin matsynth_trim_builder # 7 passed
