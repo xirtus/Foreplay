@@ -2967,6 +2967,112 @@ mod tests {
             "wind shear > tau_shed must emit snow avalanche burst"
         );
     }
+
+    #[test]
+    fn gpu_runner_step_resident_keeps_state_on_gpu_and_is_deterministic() {
+        let gpu = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (gpu.device(), gpu.queue()) else {
+            return;
+        };
+
+        // 24 particles on a shell, gravity + a little tangential velocity.
+        let mut particles = Vec::with_capacity(24);
+        for i in 0..24u32 {
+            let a = (i as f32) * 0.618_033_9 * std::f32::consts::TAU;
+            let y = -0.6 + 1.2 * (i as f32 / 23.0);
+            let r = (1.0 - y * y).max(0.0).sqrt();
+            particles.push(AdvancedGpuParticle::new(
+                Vec3::new(r * a.cos() * 0.7, y * 0.7, r * a.sin() * 0.7),
+                Vec3::new(-a.sin() * 0.2, 0.3, a.cos() * 0.2),
+                3.0,
+                [1.0, 0.6, 0.2],
+                0.15,
+                1000 + i,
+                true,
+            ));
+        }
+        let mut sim = AdvancedParticleSimInput::new(particles, 6);
+        sim.dt = 1.0 / 60.0;
+        sim.gravity = Vec3::new(0.0, -0.6, 0.0);
+        sim.resident_state = true;
+
+        // 8 stateful steps: the seed is the only state upload / counter reset.
+        let mut runner = AdvancedParticlesGpuRunner::new(device, None);
+        let mut gpu_steps = Vec::new();
+        for step in 0..8 {
+            let out = runner
+                .step_resident_with_readback(device, queue, &sim)
+                .expect("resident step");
+            gpu_steps.push(out);
+            let m = runner.residency_metrics();
+            assert_eq!(m.particle_state_uploads, 1, "seed is the only state upload");
+            assert_eq!(m.trail_ring_uploads, 1);
+            assert_eq!(m.counter_resets, 1);
+            assert_eq!(m.resident_seeds, 1);
+            assert_eq!(m.resident_steps, step + 1);
+        }
+
+        // The GPU state advances across steps (it is not restarting from `sim.particles`).
+        assert_ne!(
+            gpu_steps[0].particles[0].pos_age,
+            gpu_steps[7].particles[0].pos_age
+        );
+        assert!(gpu_steps[7].particles[0].pos_age[3] > gpu_steps[0].particles[0].pos_age[3]);
+
+        // CPU reference iterated N steps from the same seed.
+        let mut cpu_in = sim.clone();
+        let mut max_pos_err = 0.0_f32;
+        let mut max_vel_err = 0.0_f32;
+        for (step, gpu_out) in gpu_steps.iter().enumerate() {
+            let cpu_out = step_advanced_particles_cpu(&cpu_in);
+            for (g, c) in gpu_out.particles.iter().zip(cpu_out.particles.iter()) {
+                for k in 0..3 {
+                    max_pos_err = max_pos_err.max((g.pos_age[k] - c.pos_age[k]).abs());
+                    max_vel_err = max_vel_err.max((g.vel_life[k] - c.vel_life[k]).abs());
+                }
+                assert_eq!(g.state_meta, c.state_meta, "meta parity at step {step}");
+            }
+            cpu_in.particles = cpu_out.particles.clone();
+            cpu_in.trail_ring = cpu_out.trail_ring.clone();
+            cpu_in.child_cursor = cpu_out.next_child_cursor;
+        }
+        assert!(
+            max_pos_err < 1e-3,
+            "8-step CPU/GPU pos err {max_pos_err}"
+        );
+        assert!(
+            max_vel_err < 1e-2,
+            "8-step CPU/GPU vel err {max_vel_err}"
+        );
+
+        // Second fresh runner: identical per-step particle state.
+        let mut runner_b = AdvancedParticlesGpuRunner::new(device, None);
+        for (i, gpu_out) in gpu_steps.iter().enumerate() {
+            let again = runner_b
+                .step_resident_with_readback(device, queue, &sim)
+                .expect("resident step b");
+            assert_eq!(again.particles, gpu_out.particles, "step {i} deterministic");
+        }
+
+        // Stateless oracle re-uploads from `input.particles` and restarts from the seed.
+        let mut legacy = AdvancedParticlesGpuRunner::new(device, None);
+        let l1 = legacy.run_with_readback(device, queue, &sim).expect("oracle 1");
+        let l2 = legacy.run_with_readback(device, queue, &sim).expect("oracle 2");
+        assert_eq!(l1.particles, l2.particles, "stateless oracle restarts from input");
+        assert_eq!(
+            l1.particles, gpu_steps[0].particles,
+            "resident first step == stateless oracle step from the same seed"
+        );
+        assert_eq!(legacy.residency_metrics().particle_state_uploads, 2);
+
+        // Persistent sub-emitters are explicitly rejected (documented gap).
+        let mut sub = sim.clone();
+        sub.sub_emitter = Some(SubEmitterConfig::default());
+        assert!(
+            runner.step_resident_with_readback(device, queue, &sub).is_err(),
+            "step_resident rejects sub-emitters"
+        );
+    }
 }
 
 // ============================================================================

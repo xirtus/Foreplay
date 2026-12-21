@@ -45,8 +45,8 @@ use foreplay_render::nanite_cluster_codec::{
 };
 use foreplay_render::nanite_compressed_visbuf::{
     CompressedVisBufShadeConfig, GpuCityLight, GpuCompressedClusterWorkItem,
-    HardwareCompressedVisBufRenderer, MAT_BOTANICAL_BARK, MAT_BOTANICAL_FOLIAGE,
-    MAT_CONCRETE_SIDEWALK, MAT_DEFAULT, MAX_COMPRESSED_WORK_ITEMS,
+    HardwareCompressedVisBufRenderer, MAT_BOTANICAL_BARK, MAT_BOTANICAL_FOLIAGE, MAT_DEFAULT,
+    MAX_COMPRESSED_WORK_ITEMS,
 };
 use foreplay_render::nanite_sw_raster::SwRasterConfig;
 use foreplay_render::{
@@ -502,7 +502,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let max_tris_per_cluster = pool
         .headers
         .iter()
-        .map(|h| h.triangle_count as usize)
+        .map(|h| h.triangle_count() as usize)
         .max()
         .unwrap_or(0);
     let instances = vec![GpuVisBufInstance {
@@ -943,6 +943,5 @@ fn run() -> Result<(), Box<dyn Error>> {
         vram.compression_ratio,
         args.out.display()
     );
-    let _ = MAT_CONCRETE_SIDEWALK;
     Ok(())
 }

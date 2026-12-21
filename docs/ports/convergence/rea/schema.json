@@ -17,7 +17,7 @@
         "disposition": {"const": "read"},
         "title": {"type": "string", "minLength": 3},
         "note": {"type": "string", "minLength": 3},
-        "pin": {"const": "worktree"},
+        "pin": {"enum": ["commit", "worktree"]},
         "path": {"type": "string", "minLength": 1},
         "line_start": {"type": "integer", "minimum": 1},
         "line_end": {"type": "integer", "minimum": 1},

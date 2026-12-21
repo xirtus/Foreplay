@@ -5,10 +5,26 @@ fixed time (5.25 s), summer season. These are the real creek world and the
 live `PrecipitationLensPass`. The lens is an optical presentation LOD of the
 same deterministic 0.5–5 mm rain ids as the ordinary streak pass.
 
+**Start here — LIVE captures, not reference footage.** These are rendered by
+Rainline's `PrecipitationPass` + `PrecipitationLensPass` on this Mac:
+- [cine-macro-pullback.mp4](cinematic/macro-pullback.mp4) — 72 frames, 24 fps,
+  2.96 s; opens on a 31.3 px hero lens at 18° and pulls back/widens to the
+  53° vista while the same 4.03 mm drop shrinks to 9.94 px. The camera-locked
+  near lens is a preview anchor, not world parallax; the scene and rain are
+  live Rainline frames. [poster](cinematic/poster.png) ·
+  [contact sheet](cinematic/contact-sheet.jpg) ·
+  [receipt](cinematic/receipt.json).
+- [zoom.png](zoom.png) vs [zoom-control.png](zoom-control.png) — the same
+  droplet as a 31.3 px macro still with one hero candidate (id 563):
+  **310 changed pixels** vs control, max RGB-sum delta **412**.
+- [hero.png](hero.png) vs [hero-control.png](hero-control.png) — the original
+  wide 1/2000 s capture; 10.63 px hero, 106 changed pixels.
+
 Reproduce into a fresh directory:
 
 ```sh
 cargo run --locked -p foreplay-player --bin rainline -- --capture-rain-lens /tmp/rainline-rain-lens
+cargo run --locked -p foreplay-player --bin rainline -- --capture-rain-lens-cinematic /tmp/rainline-rain-lens-cinematic
 ```
 
 The capture uses a creek-eye camera (eye `[2.8, 2.84, -7.9]`, target
@@ -27,6 +43,8 @@ fingerprints and capture wall times.
 | [hero.png](hero.png) | 1/2000 s | on, 1024 candidates | 2 gated hero candidates: id 563 (4.03 mm, 10.63 px, smear 1.084 diameters) and id 528 (4.36 mm, 7.22 px) |
 | [field-control.png](field-control.png) | 1/4000 s | off | Same-camera field control |
 | [field.png](field.png) | 1/4000 s | on, 1024 candidates | 68 gated candidates at the tighter shutter |
+| [zoom-control.png](zoom-control.png) | 1/4000 s | off | 18° macro framing control for the single hero |
+| [zoom.png](zoom.png) | 1/4000 s | on, only id 563 | One 31.3 px hero lens in the 18° macro framing (gate 1.0) |
 
 The lens partition is **presentation-only**: positions are a deterministic
 screen-space near set derived from the same rain ids; diameters, terminal
@@ -46,6 +64,7 @@ Same camera, same time, same weather; 8-bit RGB absolute sum, threshold
 | shutter-gate-closed vs shutter-control | 0 | — | 13 |
 | hero vs hero-control | 106 | [154, 331, 1104, 899] | 316 |
 | field vs field-control | 672 | [40, 96, 1419, 899] | 379 |
+| zoom vs zoom-control | 310 | [1084, 324, 1115, 348] | 412 |
 
 The gate-closed pair has no pixel over threshold 20 (the 13 residual is the
 existing low-level whole-frame simulation noise between sequential stills).
@@ -66,6 +85,19 @@ tap. The source crop is:
 
 - [hero-context-lens.png](hero-context-lens.png) / [hero-context-control.png](hero-context-control.png): 320 × 240 at (940, 216), enlarged 3× nearest.
 - [hero-detail-lens.png](hero-detail-lens.png) / [hero-detail-control.png](hero-detail-control.png): 80 × 80 at (1060, 297), enlarged 6× nearest.
+
+The **macro** evidence makes the same drop easy to see: the preview camera is
+narrowed to 18° (focal scales up, the deterministic drop id and 4.03 mm
+diameter are unchanged), and the hero partition is restricted to id 563. It
+becomes a 31.3 px circular lens with a readable refracted leaf, edge and
+magenta/cyan fringe; see [zoom.png](zoom.png) and [zoom-control.png](zoom-control.png).
+The 72-frame [cinematic pull-back](cinematic/macro-pullback.mp4) starts at that
+18° macro view, eases the camera eye/target to the vista and widens to 53°.
+The hero id stays at its fixed screen UV because the near-lens anchor is
+camera-locked (no world parallax claimed); the surrounding scene is a real
+camera path and the regular 45,600-drop field remains active. Its receipt
+records the full FOV/eye/target path, frame count, 24 fps, 1/4000 s shutter
+and gate (1.0 →1.0; diameter 31.29 →9.94 px).
 
 ## Tests and limits
 
