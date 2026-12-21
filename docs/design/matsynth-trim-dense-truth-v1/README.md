@@ -5,6 +5,14 @@
 **State:** executed owned synthetic readout for **one** region; **not** an
 external AAA comparison, not a full renderer proof.
 
+> **v2 addendum (same date):** the normal-truth reading below is
+> convention-dependent — v1 compared against the uv-uniform mean of unit
+> normals. [Dense truth v2](../matsynth-trim-dense-truth-v2/README.md) adds the
+> surface-area-weighted mean-normal truth (h-regen 1.012° mean / 4.662° p95 →
+> pass under that truth) and a continuous-limit POM truth (24-layer verdicts
+> unchanged; 1024/2048 miss one narrow crossing). v1's measured evidence JSON
+> is unchanged.
+
 **Files**
 
 | File | Content |

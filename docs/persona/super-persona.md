@@ -5,24 +5,19 @@ ordered delivery plan, not a claim that the named work is implemented. Facts
 about the current tree are labelled **Verified**, **Partial** or **Missing**.
 The existing study documents remain the authority for their measurements.
 
-**Status refresh — 2026-12-21 15:43 CST.** The current snapshot is
+**Status refresh — 2026-12-21 17:06 CST.** The current snapshot is
 [super-persona-status.md](super-persona-status.md); the gap register is
-[super-persona-gap-audit.md](super-persona-gap-audit.md). Round-38 reported:
-**G0–G3 candidate PASS, unsigned. G4 round-38 re-audit: still FAIL — 3 PASS
-/ 1 FAIL: G4-1 PASS, G4-2 PASS, G4-3 PASS, G4-4 FAIL. No G4 candidate.**
-Attempted21:38:16Z, recorded21:43:00Z; snapshot commit `c9ac820…` (Round37
-G4 layer/consumption/resolver/optics); content digest `e134a162…` at21:41:34Z
-(4,684 files/832,342,619 B, git archive of commit tree); clean tree at start;
-concurrent uncommitted round-38 edits excluded. Round38 tests: runtime_look2 +
-mhpkg_material10, look_texture_keys3; no all-targets/re-render; G4-4 numeric
-receipt carried from round37 doc. **G4-4 is the only remaining G4 clause:**
-authored-eye raw values regress eye-band-v2 (lit-right372>300 gate;
-shadow-left166>40; old v18 passing),3,117 changed pixels,no authored iris
-pattern/albedo map,no eye normal/SRMF,no per-texel face SRMF/Scatter shading,
-teeth/freckle invisible closed-mouth (2px),gum not separated,many unmapped
-warn. G2/G3 candidate PASS4/4 signed:false;25 commands exposed CLI28
-`program-*`,harness30 tools,Studio25. No G5–G8 receipt; no signed gate,
-parity or release-clearance claim.
+[super-persona-gap-audit.md](super-persona-gap-audit.md). Round-39 reported:
+G0, G1, G2 and G3 candidate PASS, unsigned. **G4 round-38 re-audit is still
+FAIL — 3 PASS /1 FAIL: G4-1 PASS, G4-2 PASS, G4-3 PASS, G4-4 FAIL. No G4
+candidate** (round38 snapshot commit `c9ac820…`, digest `e134a162…` at
+21:41:34Z). **Round38 G4-4 follow-up (post-audit, not re-audited):** v38-cal
+eye candidate passes prior eye-band-v2 gates (lit140,shadow29,lid18.3/1.00,
+catchlight606); jaw-open authored teeth changes8,872px; channel shading
+consumes metallic/fuzz/MFP; runtime-look preview consumer applies12/158 active
+fields (146 unsupported). **A round39 G4 test log started22:56:12Z but only
+has a header; no round39 receipt yet**, so latest gate record remains round38
+FAIL3/4. No G5–G8 receipt; no signed gate, parity or release-clearance claim.
 
 A **Super Persona** is one portable, fully editable, deterministic human
 character document: identity and anatomy, a complete DNA/MHR rig, expression
@@ -151,7 +146,7 @@ documents remain the authority for their measurements.
 | [super-persona-g2-2-round31.md](super-persona-g2-2-round31.md), [round31 G2-3 follow-up log](gates/logs/G2-r31-precondition-followup.txt) | Round31 animation clip receipt family +2; G2-3 SetIdentitySculpt/BeginProviderJobSubmission owners +2; export_character_document method. Core25; focused55 (13 binaries),Studio39,harness17,check0; later covered by round32 candidate PASS. **Round32 exposure: CLI28,harness30 tools,Studio25/25; export method only.** |
 | [`foreplay-persona/src/lib.rs`](../../crates/foreplay-persona/src/lib.rs) and [`super-persona/src/lib.rs`](../../crates/super-persona/src/lib.rs) | Current module/API inventory including `body_controls`, `authored_groom`, `authored_groom_attachment`, `skin_synthesis`, `ControlTake`, provider ledger and the program/character/wizard modules. |
 
-### 2.2 Verified baseline (round-38 report, 2026-12-21 15:43 CST)
+### 2.2 Verified baseline (round-39 report, 2026-12-21 17:06 CST)
 
 - **Reported counts (round32 G2 candidate PASS):** focused `super-persona`
   **56 passed,0 failed** (13 binaries); Studio `--lib super_persona` **41**;
@@ -244,12 +239,12 @@ documents remain the authority for their measurements.
   pattern/albedo map(Iris006 picker;generic T_Gray_Eyes_D not bound),no eye
   normal/SRMF;no per-texel face SRMF/normal/Scatter shading;MFP carried only;
   teeth/freckle not visible closed-mouth(2px),gum not separated;many
-  eye/cornea/freckle/accent fields unmapped+warn. **Smallest next:** jaw-open
-  authored-teeth board/receipt(or teeth-only surface check) proving
-  T_Gray_Teeth_D albedo+tint appear; then authored iris/eye-map shading and
-  per-texel skin SRMF/Scatter shading; do not promote raw authored eye values
-  until eye-band-v2 gates re-based against matched UE evidence. **G4 remains
-  FAIL; no G4 candidate.**
+  eye/cornea/freckle/accent fields unmapped+warn. **At audit the next steps
+  were:** jaw-open authored-teeth board/receipt proving T_Gray_Teeth_D albedo+
+  tint appear; then authored iris/eye-map shading and per-texel skin
+  SRMF/Scatter shading; do not promote raw authored eye values until
+  eye-band-v2 gates re-based against matched UE evidence. **G4 remains FAIL;
+  no G4 candidate at audit; round38 follow-up below is post-audit.**
 - **Round37 G4 modules — now reflected in round38 re-audit:** G4-1
   [runtime look](research/g4-1-runtime-look.md) runtime_look2; G4-2
   [material §10](mhpkg-material-contract.md#10-runtime-consumption-in-code-round-37-g4-2)
@@ -257,6 +252,28 @@ documents remain the authority for their measurements.
   look_texture_keys3; G4-4 [authored optics](research/face-skin-round37-authored-optics.md)
   face_refinement10 + existing eye overrides1+1 (numeric receipt carried from
   round37, not rerun in round38). First three PASS; G4-4 stays FAIL.
+- **Round38 G4-4 follow-up (post-audit, candidate only):** [round38 authored-eye
+  calibration](research/face-skin-round38-authored-eye-calibration.md):
+  v38-cal uses authored pupil.955 + authored sclera chroma with global luma gain
+  .57242 (tint.502657/.479270/.467576,luma.48340); eye-band-v2 lit140,shadow29,
+  lid18.3/1.00,catchlight606,HF4.50/8.26,sclera-like169,band38.9 — all prior
+  gates pass. Isolation pupil-only188/36 passes, sclera-only372/166 fails;
+  v18→cal2,293px>6,max135,mean9.60,bbox(476,527)-(793,558). **Candidate only.**
+  Jaw-open.77: head24,408verts/48,004tris,teeth4,595verts/8,350tris; bound
+  T_Gray_Teeth_D atlas changes **8,872px>6**,6,176>16,max70,mean6.78,bbox
+  mouth/teeth; first missed tile fixed via uses_authored_teeth_atlas(label).
+  `persona_face_refinement` **12 passed**. Channel shading (§11): WGSL preview
+  consumes `PersonaAuthoredSkinChannels` metallic/fuzz/MFP via bindings8/9/10;
+  metallic1 changes3,477px (luma83.32→34.67),fuzz1 2,939px (→86.66),MFP0
+  3,171px; defaults bit-identical; micro masks/microdetail/head weights0/MFP
+  chroma still partial. Runtime-look preview consumer: preview_params applies
+  **12/158 active fields** (roughness,freckle density,all8 accent rednesses,
+  foundation colour+intensity),**146 unsupported**; runtime_look**3 passed**;
+  editor preview test added but blocked by shared cargo lock (no pass result).
+  Still blocking G4-4: authored iris/Iris006 map; eye/teeth SRMF/normal maps;
+  per-texel face SRMF/Scatter; many authored eye/cornea/skin fields unmapped;
+  teeth neutral dielectric fallback, combined atlas only and gum not separate;
+  v38-cal bounded global luma not matching UE sclera mean. No G4-4 pass.
 - **G2-2 minimal families:** source/import AttachCharacterDocument;
   anatomy/identity SetBodyControls,SetIdentitySculpt,SetHumanoitMacro; rig/pose
   Set/ClearCharacterFacePose; look ReplaceLook; groom Set/ClearCharacterAuthoredGroom;

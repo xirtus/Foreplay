@@ -691,7 +691,6 @@ fn run() -> Result<(), Box<dyn Error>> {
 
     // CPU parity per step (tolerance 1e-3 after accumulated float differences).
     let mut parity_rows = Vec::new();
-    let mut worst = StepParity::default();
     let mut worst_pos = 0.0_f32;
     let mut worst_vel = 0.0_f32;
     let mut worst_age = 0.0_f32;
@@ -706,7 +705,6 @@ fn run() -> Result<(), Box<dyn Error>> {
         worst_trail = worst_trail.max(sp.max_trail_err);
         worst_ribbon = worst_ribbon.max(sp.max_ribbon_err);
         mismatch_total += sp.state_meta_mismatch;
-        worst.state_meta_mismatch += sp.state_meta_mismatch;
         parity_rows.push(parity_json(i + 1, sp));
     }
     let cpu_parity_ok = worst_pos < 1e-3 && worst_vel < 1e-2 && worst_age < 1e-3 && mismatch_total == 0;
@@ -762,7 +760,7 @@ fn run() -> Result<(), Box<dyn Error>> {
 
     // ---------------- unified renderer consumer proof ----------------
     let mut renderer = UnifiedSceneRenderer::new(Some(&device));
-    let mut input = frame_input(camera, CAPTURE_SIZE);
+    let input = frame_input(camera, CAPTURE_SIZE);
 
     // Effect-off: two frames (warmup + measured steady-state off frame).
     let _off_warmup = renderer.render_frame(Some(&device), &input)?;
@@ -773,7 +771,6 @@ fn run() -> Result<(), Box<dyn Error>> {
     let off_rgba8_sha = rgba8_digest(&off);
     let off_hdr = off.hdr_rgba32f.clone();
     let off_rgba8 = off.rgba8.clone();
-    let off_alloc = renderer.gpu_alloc_metrics();
     let off_telemetry = json!({
         "draw_calls": off.telemetry.draw_calls,
         "triangles": off.telemetry.triangles,

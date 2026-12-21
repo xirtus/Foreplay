@@ -107,3 +107,32 @@ Full stdout: `face-refinement-round38-run.log`. Tests added:
   (scalar prior only), many authored eye/cornea/skin fields unmapped, and
   G4-1/2/3 remainder. Teeth atlas is verified only by delta; no authored
   teeth material response exists.
+
+## Round 39 — G4-4 closure check (no change)
+
+Re-read the current [G4 round-38 re-audit receipt](../gates/G4-look-receipt.md)
+after the v38-cal/teeth evidence. Nothing is both **simple and sufficient**
+to close G4-4; no code or artifact changed this round.
+
+- The two smallest Audit asks are already answered by Round 38: (a) the
+  bounded calibrated eye candidate passes every prior eye-band-v2 gate, and
+  (b) the jaw-open authored `T_Gray_Teeth_D` atlas is bound and changes
+  8,872 px in the mouth ROI. The re-audit snapshot `c9ac8203…` was taken
+  before these uncommitted Round-38 edits, so G4-4's text is still the
+  Round-37 FAIL; a fresh audit should read this doc but still record FAIL.
+- Remaining G4-4 blockers are missing authored data, not missing wiring:
+  no authored Iris006 pattern/albedo map, no eye normal/SRMF, no
+  runtime-synthesised face SRMF, no per-texel head SRMF/normal/Scatter
+  shading (MFP is scalar), no authored teeth normal/SRMF/roughness (teeth
+  albedo is real but response is the neutral dielectric fallback), no
+  separate gum color surface, and many eye/cornea/freckle/accent fields
+  stay unmapped. No supplied teeth SRMF exists in the decoded sources, so
+  inventing one would fail the "authored" requirement.
+- The 8 `authored-optics WARN` lines are explicit and tested, but they are
+  stdout diagnostics only: there is no typed hero-gate refusal yet. That is
+  a small optional polish, not a closure of G4-4 and not done while the
+  re-audit is running.
+- Recommendation for the re-audit: mark G4-4 **FAIL, partial-improved** with
+  Round 38 candidate accepted for the next comparison; do not promote v38-cal
+  or mark G4-4 pass. Round 38 tests **12 passed, 0 failed**; no prior hashes
+  moved; no new assets committed.

@@ -55,7 +55,7 @@ use foreplay_render::{
     WgpuRenderDevice,
 };
 use image::RgbaImage;
-use serde_json::{Value, json};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 
 const USAGE: &str = "\
@@ -446,7 +446,7 @@ fn read_texture_rgba8(
     });
     device.poll(wgpu::PollType::wait_indefinitely())?;
     rx.recv()??;
-    let data = slice.get_mapped_range().to_vec();
+    let data = slice.get_mapped_range()?.to_vec();
     staging.unmap();
     Ok(data)
 }
@@ -557,8 +557,8 @@ fn run() -> Result<(), Box<dyn Error>> {
         "device_type": format!("{:?}", adapter_info.device_type),
         "driver": adapter_info.driver,
         "driver_info": adapter_info.driver_info,
+        "device": adapter_info.device,
         "vendor": adapter_info.vendor,
-        "architecture": format!("{:?}", adapter_info.architecture),
         "is_hardware_accelerated_report": device.is_hardware_accelerated(),
         "adapter_summary": device.adapter_summary(),
     });

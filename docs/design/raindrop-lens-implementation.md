@@ -41,12 +41,14 @@ renderer. It is not the full Houdini-quality splash/optics target.
   the colour attachment it is writing.
 - **Capture command.** `target/debug/rainline --capture-rain-lens OUTPUT_DIR`
   (also `cargo run --locked -p foreplay-player --bin rainline -- ...`) writes
-  six 1440×900 shots plus `receipt.json`: 1/48 s streak control and
+  eight 1440×900 shots plus `receipt.json`: 1/48 s streak control and
   gate-closed shot, 1/2000 s hero control and hero, 1/4000 s field control and
-  field. The creek-eye view is aimed 32 px right / 60 px up from `view(5)` so
-  hero candidate id 563 crosses a leaf/sky edge. The receipt records camera,
-  time, weather, shutter, gate inputs, submitted instances, gated candidate
-  list, sampled diameter/smear, candidate count and captured-pixel diff.
+  field, plus the zoomed macro pair. `--capture-rain-lens-cinematic OUTPUT_DIR`
+  writes the 72-frame macro pull-back. The creek-eye view is aimed 32 px
+  right / 60 px up from `view(5)` so hero candidate id 563 crosses a leaf/sky
+  edge. The receipt records camera, time, weather, shutter, gate inputs,
+  submitted instances, gated candidate list, sampled diameter/smear,
+  candidate count and captured-pixel diff.
 
 ## Native proof
 
@@ -61,7 +63,7 @@ Adapter: Apple M5 / Metal, 1440×900, fixed time 5.25 s, summer season.
 - Hero pair: **106 changed pixels** >20/765, max RGB-sum delta **316**
   ([hero.png](foreplay-road-tool-evidence/raindrop-lens/hero.png) vs
   [hero-control.png](foreplay-road-tool-evidence/raindrop-lens/hero-control.png)).
-- Field pair at 1/4000 s: **68 gated candidates**, **672 changed pixels**,
+- Field pair at 1/4000 s: **68 gated candidates**, **673 changed pixels**,
   max delta **379**. The near partition is 1024 ids of the 45,600 active rain
   drops; the rest keep their normal streaks.
 - Gate-closed pair at 1/48 s: **0 changed pixels** over threshold 20; CPU
@@ -72,6 +74,36 @@ Adapter: Apple M5 / Metal, 1440×900, fixed time 5.25 s, summer season.
   (1060,297) enlarged 6×:
   [lens](foreplay-road-tool-evidence/raindrop-lens/hero-detail-lens.png) ·
   [control](foreplay-road-tool-evidence/raindrop-lens/hero-detail-control.png).
+
+## Live macro still and cinematic pull-back
+
+The original wide hero is only 10.63 px, which is hard to read at page scale.
+The same live renderer now also produces a clear macro proof:
+
+- `zoom.png` / `zoom-control.png` use an 18° preview FOV on the same creek
+  camera, same time and same hero id 563 (presentation-only framing). The
+  drop is **31.29 px**, gate 1.0, and the lens pair changes **310 pixels**
+  (bbox `[1084, 324, 1115, 348]`, max RGB-sum delta 412). The enlarged
+  droplet shows a circular cap, refracted leaf/edge content, a Fresnel rim and
+  magenta/cyan chromatic fringe.
+- `--capture-rain-lens-cinematic OUTPUT_DIR` writes **72 frames at 24 fps,
+  2.96 s, 1440×900**: a 18° macro opening on the 31.29 px hero that eases the
+  camera eye/target back to the vista while widening to 53°. The same id
+  shrinks to 9.94 px; the gate stays 1.0. The 45,600-drop field and the hero's
+  4.03 mm diameter/speed sample are unchanged. Because the near lens is a
+  camera-locked preview anchor, the drop does not claim world parallax; the
+  surrounding waterfall/forest camera path and rain are live Rainline frames.
+  The sequence is encoded with ffmpeg as H.264 `yuv420p` plus poster and
+  contact sheet.
+
+Watch the clip: [cinematic/macro-pullback.mp4](foreplay-road-tool-evidence/raindrop-lens/cinematic/macro-pullback.mp4).
+The still pair is [zoom.png](foreplay-road-tool-evidence/raindrop-lens/zoom.png) /
+[zoom-control.png](foreplay-road-tool-evidence/raindrop-lens/zoom-control.png).
+The enlarged [zoom-detail-lens.png](foreplay-road-tool-evidence/raindrop-lens/zoom-detail-lens.png)
+/ [zoom-detail-control.png](foreplay-road-tool-evidence/raindrop-lens/zoom-detail-control.png)
+pair is a 100 × 100 crop at (1050, 287), scaled 8×.
+`cinematic/receipt.json` records the camera path, FOV, 24 fps, 72 frames,
+shutter, candidate and gate. These are **live captures, not reference footage**.
 
 The command was run into fresh directories. The receipt's `capture_wall_ms`
 is the complete offscreen frame including CPU readback; it is not a GPU
@@ -86,6 +118,9 @@ pass timing. No GPU-timestamp claim is made.
   pre-existing snow validation still **415 lit pixels**, brightest sum 741.
 - `CARGO_TARGET_DIR=/tmp/fp-rain-lens-target cargo check --locked -p foreplay-player --bin rainline`
   → passed (existing unrelated dead-code warnings only).
+- Both new native CLI paths built and ran on Metal: `--capture-rain-lens`
+  wrote the eight stills and `--capture-rain-lens-cinematic` wrote the 72-frame
+  pull-back (receipt in `foreplay-road-tool-evidence/raindrop-lens/cinematic/`).
 - Original `--capture-precipitation` regression: all **9 files** produced.
   Same-camera control counts stayed in the prior range: winter snow 2952,
   close snow 3157 (was 3154), detail 11933 (11937), sleet 2715 (2711),

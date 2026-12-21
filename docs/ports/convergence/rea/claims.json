@@ -135,12 +135,12 @@
       "closure_gate": "The workflow must run green on GitHub Actions and job rea-evidence-ledger must be marked required in branch protection.",
       "target": {
         "repo_path": ".github/workflows/convergence-gates.yml",
-        "file_sha256": "ab8c7611fa4e396eaa590da5694cdb1059c619ab2600dc22e2051647b2500f53",
+        "file_sha256": "7543fedc11ee2e28a956159e3905521475296b8bb213255d036122bb2a127dd0",
         "crate": null,
         "symbol": "convergence-gates / rea-evidence-ledger",
         "test_names": [],
         "line_start": 1,
-        "line_end": 37
+        "line_end": 46
       },
       "superseded_by": null
     },

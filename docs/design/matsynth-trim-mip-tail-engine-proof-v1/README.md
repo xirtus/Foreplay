@@ -143,7 +143,7 @@ so level 0 is minified 8× / 4× / 2.67× for top / mid / bottom.
 | `README.md` | this document |
 
 Every capture record includes `width`, `height`, `bytes` and `sha256` of the PNG artifact.
-24 PNG pairs/derived images in total: 12 regions × (off, on, comparison, diff) = 48 PNGs.
+48 PNGs in total: 12 regions × (off, on, comparison, diff).
 
 ## Commands and tests
 
@@ -169,9 +169,17 @@ manifest-referenced paths.
 
 ### Test results
 
-* `cargo test -p foreplay-render --lib imported_image_mip` — see below.
-* `cargo test -p foreplay-player --bin matsynth_trim_mip_tail_engine_proof` — see below.
-* `matsynth_trim_mip_tail validate` — see below.
+* `cargo test -p foreplay-render --lib imported_image_mip` — **2 passed, 0 failed**
+  (`imported_image_mip_chain_validates_level_dimensions`,
+  `imported_image_mip_chain_rejects_wrong_payload_size`; 651 filtered out).
+* `cargo test -p foreplay-player --bin matsynth_trim_mip_tail_engine_proof` — **3 passed,
+  0 failed** (`sha256_hex_matches_known_vector`,
+  `changed_pixel_metrics_count_rgb_differences_only`,
+  `committed_contract_loads_all_12_regions_and_full_mip_hierarchy`; the last re-validates the
+  contract + re-hashes and decodes all 336 committed PNG payloads in 9.43 s).
+* `matsynth_trim_mip_tail validate ...` — exit 0:
+  `valid: 12 regions, 84 levels, 336 artifacts, 32290254 bytes; scope=RegionIsolated;
+  cross_region_gutter_proof_required=false; atlas_gutter_required_px=0`.
 
 ## Limitations (honest)
 

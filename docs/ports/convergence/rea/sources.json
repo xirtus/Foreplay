@@ -88,9 +88,9 @@
       "pin": "worktree",
       "path": ".github/workflows/convergence-gates.yml",
       "line_start": 1,
-      "line_end": 37,
-      "sha256": "ab8c7611fa4e396eaa590da5694cdb1059c619ab2600dc22e2051647b2500f53",
-      "excerpt_sha256": "8423d97b5ffc177437d1c2a93d60eb5b2db5b72253dd79c3f5d3470fb1892bc8",
+      "line_end": 46,
+      "sha256": "7543fedc11ee2e28a956159e3905521475296b8bb213255d036122bb2a127dd0",
+      "excerpt_sha256": "9c59eda1aef1ffce164b1ecc94953a75525dcc066b4c31e81086c52d16699949",
       "note": "Adds the deterministic Python ledger gate and self-tests; no GPU or Cargo test job."
     },
     {

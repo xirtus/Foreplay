@@ -130,6 +130,6 @@
     },
     "consumer": "foreplay-editor super_persona_preview: skin_preview_textures_with_look, preview_look_complexion, render_preview_rgba_look_with_look_params, render_preview_rgba_look_from_runtime_look",
     "legacy_default": "None/empty params delegates to unchanged skin_preview_textures cache and SkinComplexionParams::default",
-    "tests": "runtime_look 3 passed; editor lib check OK; editor preview look test added but run blocked by shared cargo lock"
+    "tests": "runtime_look 3 passed; editor lib check OK; round39 retry: preview_look_params_apply_the_runtime_look_to_skin_textures_complexion_and_render 1 passed (0 failed, 240 filtered, 14.11s)"
   }
 }

@@ -199,7 +199,8 @@ unsupported; no defaults are invented.
 
 Tests: `cargo test -p foreplay-persona --lib runtime_look` → 3 passed (adds
 preview params/summary test). `cargo check -p foreplay-editor --lib` →
-finished OK after wiring. The new editor preview test
-`preview_look_params_apply_the_runtime_look_to_skin_textures_complexion_and_render`
-was added but its run was blocked by the shared cargo build lock in this
-session (not yet recorded as passing).
+finished OK after wiring. Round-39 retry:
+`cargo test -p foreplay-editor --lib preview_look_params_apply_the_runtime_look -- --nocapture`
+→ **1 passed, 0 failed** (240 filtered out; 14.11 s), confirming the authored
+look changes the synthesized SRMF/albedo and the rendered preview pixels while
+`None` equals the legacy path.

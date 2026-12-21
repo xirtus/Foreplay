@@ -61,7 +61,7 @@
 <body>
 <main>
   <header>
-    <p class="eyebrow">ENGINE R&amp;D · raindrop study · 2026-12-21</p>
+    <p class="eyebrow">ENGINE R&amp;D · raindrop study + LIVE capture · 2026-12-21</p>
     <h1>Raindrops to Houdini perfection</h1>
     <p>Shape, impact and a resolved liquid-lens LOD. This page is the image-proof companion to the full <a href="raindrop-houdini-perfection.md">raindrop report</a>. The first shutter-gated near-drop lens slice is now <a href="raindrop-lens-implementation.md">implemented and captured</a>; the rest remains the design study for the full lens/splash target.</p>
     <p class="links">
@@ -72,6 +72,29 @@
       <a href="rain-snow-powder-realism.md">Live rain/snow report</a>
     </p>
   </header>
+
+  <section id="live-captures" aria-labelledby="live-captures-title">
+    <p class="eyebrow">LIVE RAINLINE CAPTURE · THIS IS OUR RENDER, NOT REFERENCE FOOTAGE</p>
+    <h2 id="live-captures-title">Our raindrop lens, captured in Rainline</h2>
+    <div class="callout"><strong>Start here.</strong> These are 1440×900 Metal frames rendered by our own <code>PrecipitationPass</code> + <code>PrecipitationLensPass</code>. The 5000 fps clip stills further down this page are research references only — not our renderer.</div>
+    <figure>
+      <video controls autoplay loop muted playsinline preload="metadata" poster="foreplay-road-tool-evidence/raindrop-lens/cinematic/poster.png">
+        <source src="foreplay-road-tool-evidence/raindrop-lens/cinematic/macro-pullback.mp4" type="video/mp4">
+      </video>
+      <figcaption><strong>LIVE — Rainline 1440×900 Metal capture, not reference footage.</strong> A 2.96 s macro pull-back (72 frames at 24 fps): it opens at 18° on a single 31.29 px hero raindrop and widens/pulls back to the 53° vista. The same 4.03 mm drop shrinks to 9.94 px; the gate stays open (1.0). The near-lens anchor is camera-locked, so no world parallax is claimed; the waterfall, forest and rain field are live Rainline frames.</figcaption>
+    </figure>
+    <div class="proof-grid">
+      <figure>
+        <a href="foreplay-road-tool-evidence/raindrop-lens/zoom-control.png"><img src="foreplay-road-tool-evidence/raindrop-lens/zoom-control.png" alt="LIVE Rainline macro control, 18 degree preview FOV with the lens disabled"></a>
+        <figcaption><strong>LIVE control</strong> — 18° macro framing, lens off.</figcaption>
+      </figure>
+      <figure class="detail">
+        <a href="foreplay-road-tool-evidence/raindrop-lens/zoom.png"><img src="foreplay-road-tool-evidence/raindrop-lens/zoom.png" alt="LIVE Rainline macro capture with a 31 pixel raindrop bending the leaf/sky edge with a magenta-cyan fringe"></a>
+        <figcaption><strong>LIVE lens</strong> — one 4.03 mm drop at 31.29 px; it bends the leaf/sky edge and shows a magenta/cyan refraction fringe. Lens vs control: 310 changed pixels, max RGB-sum delta 412.</figcaption>
+      </figure>
+    </div>
+    <p>The long-form proof and exact limits are in <a href="raindrop-lens-implementation.md">the lens implementation report</a>. Raw files, receipts, the <a href="foreplay-road-tool-evidence/raindrop-lens/cinematic/receipt.json">camera/gate receipt</a>, <a href="foreplay-road-tool-evidence/raindrop-lens/README.md">capture notes</a> and the <a href="foreplay-road-tool-evidence/raindrop-lens/cinematic/contact-sheet.jpg">contact sheet</a> are in the raindrop-lens evidence. Opaque-only refraction, no TAA/DOF, no GPU timestamp and no splashes yet.</p>
+  </section>
 
   <section>
     <h2>What the 5000 fps clip proves</h2>

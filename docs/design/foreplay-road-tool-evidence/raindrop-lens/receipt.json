@@ -8,7 +8,7 @@
       "changed_pixels_rgb_sum_gt_20": 0,
       "control": "shutter-control.png",
       "live": "shutter-gate-closed.png",
-      "max_rgb_sum_delta": 11,
+      "max_rgb_sum_delta": 10,
       "pair": "shutter-gate-closed-control"
     },
     {
@@ -31,7 +31,7 @@
         1419,
         899
       ],
-      "changed_pixels_rgb_sum_gt_20": 674,
+      "changed_pixels_rgb_sum_gt_20": 673,
       "control": "field-control.png",
       "live": "field.png",
       "max_rgb_sum_delta": 379,
@@ -89,7 +89,7 @@
         ],
         "vertical_fov_deg": 50.0
       },
-      "capture_wall_ms": 143.00329200000002,
+      "capture_wall_ms": 1949.544166,
       "capture_wall_ms_scope": "complete offscreen frame including CPU readback; not a GPU pass timing",
       "frame": "shutter-control.png",
       "lens": {
@@ -105,7 +105,7 @@
       "lens_candidates_before_scene_depth": 0,
       "lens_candidates_top_by_diameter": [],
       "lens_instances_submitted": 0,
-      "pixel_fingerprint_fnv1a64": "88a5023800ddb45d",
+      "pixel_fingerprint_fnv1a64": "f9c26673cbc33a11",
       "role": "control",
       "season": "summer",
       "shutter_s": 0.020833334,
@@ -148,7 +148,7 @@
         ],
         "vertical_fov_deg": 50.0
       },
-      "capture_wall_ms": 761.2635829999999,
+      "capture_wall_ms": 975.055167,
       "capture_wall_ms_scope": "complete offscreen frame including CPU readback; not a GPU pass timing",
       "frame": "shutter-gate-closed.png",
       "lens": {
@@ -164,7 +164,7 @@
       "lens_candidates_before_scene_depth": 0,
       "lens_candidates_top_by_diameter": [],
       "lens_instances_submitted": 1024,
-      "pixel_fingerprint_fnv1a64": "4b8fdc25a9d817c4",
+      "pixel_fingerprint_fnv1a64": "f8b76a39dec3030a",
       "role": "gate-closed-control",
       "season": "summer",
       "shutter_s": 0.020833334,
@@ -207,7 +207,7 @@
         ],
         "vertical_fov_deg": 50.0
       },
-      "capture_wall_ms": 312.810708,
+      "capture_wall_ms": 494.886667,
       "capture_wall_ms_scope": "complete offscreen frame including CPU readback; not a GPU pass timing",
       "frame": "hero-control.png",
       "lens": {
@@ -223,7 +223,7 @@
       "lens_candidates_before_scene_depth": 0,
       "lens_candidates_top_by_diameter": [],
       "lens_instances_submitted": 0,
-      "pixel_fingerprint_fnv1a64": "0e26e9f8fcda3359",
+      "pixel_fingerprint_fnv1a64": "51bc5235597af24c",
       "role": "control",
       "season": "summer",
       "shutter_s": 0.0005,
@@ -266,7 +266,7 @@
         ],
         "vertical_fov_deg": 50.0
       },
-      "capture_wall_ms": 401.80937500000005,
+      "capture_wall_ms": 1660.559541,
       "capture_wall_ms_scope": "complete offscreen frame including CPU readback; not a GPU pass timing",
       "frame": "hero.png",
       "lens": {
@@ -313,7 +313,7 @@
         }
       ],
       "lens_instances_submitted": 1024,
-      "pixel_fingerprint_fnv1a64": "54dc5e35d0df05a4",
+      "pixel_fingerprint_fnv1a64": "790645e6a35edb05",
       "role": "lens",
       "season": "summer",
       "shutter_s": 0.0005,
@@ -356,7 +356,7 @@
         ],
         "vertical_fov_deg": 50.0
       },
-      "capture_wall_ms": 112.428375,
+      "capture_wall_ms": 314.318,
       "capture_wall_ms_scope": "complete offscreen frame including CPU readback; not a GPU pass timing",
       "frame": "field-control.png",
       "lens": {
@@ -372,7 +372,7 @@
       "lens_candidates_before_scene_depth": 0,
       "lens_candidates_top_by_diameter": [],
       "lens_instances_submitted": 0,
-      "pixel_fingerprint_fnv1a64": "362bdca5b2c7bd20",
+      "pixel_fingerprint_fnv1a64": "271f2922a30c720b",
       "role": "control",
       "season": "summer",
       "shutter_s": 0.00025,
@@ -415,7 +415,7 @@
         ],
         "vertical_fov_deg": 50.0
       },
-      "capture_wall_ms": 1937.6177089999999,
+      "capture_wall_ms": 784.9071250000001,
       "capture_wall_ms_scope": "complete offscreen frame including CPU readback; not a GPU pass timing",
       "frame": "field.png",
       "lens": {
@@ -612,7 +612,7 @@
         }
       ],
       "lens_instances_submitted": 1024,
-      "pixel_fingerprint_fnv1a64": "0ca55e124b34f8a7",
+      "pixel_fingerprint_fnv1a64": "6c0e34990e5bc266",
       "role": "lens-field",
       "season": "summer",
       "shutter_s": 0.00025,
@@ -655,7 +655,7 @@
         ],
         "vertical_fov_deg": 18.0
       },
-      "capture_wall_ms": 83.916667,
+      "capture_wall_ms": 844.725875,
       "capture_wall_ms_scope": "complete offscreen frame including CPU readback; not a GPU pass timing",
       "frame": "zoom-control.png",
       "lens": {
@@ -671,7 +671,7 @@
       "lens_candidates_before_scene_depth": 0,
       "lens_candidates_top_by_diameter": [],
       "lens_instances_submitted": 0,
-      "pixel_fingerprint_fnv1a64": "5933cf6327fc94d0",
+      "pixel_fingerprint_fnv1a64": "32668ca5933a5092",
       "role": "control",
       "season": "summer",
       "shutter_s": 0.00025,
@@ -714,7 +714,7 @@
         ],
         "vertical_fov_deg": 18.0
       },
-      "capture_wall_ms": 51.406082999999995,
+      "capture_wall_ms": 1177.89525,
       "capture_wall_ms_scope": "complete offscreen frame including CPU readback; not a GPU pass timing",
       "frame": "zoom.png",
       "lens": {
@@ -745,8 +745,8 @@
           "smear_px": 16.95444
         }
       ],
-      "lens_instances_submitted": 1024,
-      "pixel_fingerprint_fnv1a64": "08791edda19c2649",
+      "lens_instances_submitted": 1,
+      "pixel_fingerprint_fnv1a64": "642e7eb28e120f69",
       "role": "lens-zoom",
       "season": "summer",
       "shutter_s": 0.00025,

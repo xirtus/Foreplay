@@ -1173,6 +1173,16 @@ impl ShoreBed {
         moved
     }
 
+    /// Restore `grid.bed_height` to the untouched base bed. Used by the
+    /// capture harness's read-only mode: the bed field still erodes, avalanches
+    /// and renders, but the live Neptune solve does not see the edits. Verify
+    /// and the live study keep the default feedback path.
+    pub(super) fn restore_grid_bed_to_base(&self, grid: &mut ShallowWaterGrid) {
+        if self.bound && grid.bed_height.len() == self.grid_base_bed.len() {
+            grid.bed_height.copy_from_slice(&self.grid_base_bed);
+        }
+    }
+
     /// Restore `grid.bed_height` from the immutable base plus the current
     /// bilinear delta (used by `step_water`, exposed for checkpoint-free tests).
     pub(super) fn sync_grid_bed(&self, grid: &mut ShallowWaterGrid) {

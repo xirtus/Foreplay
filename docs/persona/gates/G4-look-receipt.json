@@ -1,23 +1,22 @@
 {
   "gate": "G4 \u2014 Look / skin / material (all settings)",
-  "round": 38,
-  "attempted_at_utc": "2026-12-21T21:38:16Z",
-  "recorded_at_utc": "2026-12-21T21:43:00Z",
+  "round": 39,
+  "attempted_at_utc": "2026-12-21T22:51:16Z",
+  "recorded_at_utc": "2026-12-21T23:13:00Z",
   "result": "fail",
   "signed": false,
   "candidate_signed_receipt_issued": false,
-  "summary": "Round 38 re-audit after c9ac820: G4-1 PASS (data-layer RuntimeLookDocument), G4-2 PASS (exact MC Tina channel contract now decoded/represented per texel; prior bool-collapse fixed), G4-3 PASS (9/11 final logical-key resolver, override precedence, explicit unresolved, Cavity_Chest VT unsupported), G4-4 FAIL (authored optics attempt partial: raw authored eye values fail old eye-band-v2 gates; teeth/eye/skin channels still fallback; no final supplied-channel board). G4 3 PASS / 1 FAIL; remains FAIL. Prior round36 receipt archived.",
+  "summary": "Round 39 re-audit after e8e98ab: still FAIL \u2014 3 PASS / 1 FAIL. G4-1,G4-2,G4-3 PASS retained. G4-4 moved materially: (a) Persona skin shader now actually consumes authored metallic/fuzz and Scatter MFP scalar (numeric 96x96 test, metallic=1 3477px changed, fuzz=1 2939px, MFP=0 3171px; T_Body_SRMF.B=0 dielectric default exact); (b) v38-cal authored pupil .955 + authored sclera chroma luma-calibrated gain .57242 passes all eye-band-v2 gates (lit-right140<=300, shadow29<=40, lid18.3<=20, frac1.00, catchlight606), but is not full authored-eye parity; (c) jaw-open T_Gray_Teeth_D atlas diff 8872px proves binding; (d) RuntimeLookPreviewParams applies 12/158 active fields (roughness, freckle density, 8 accent reds, foundation color+intensity). Still not pass: no authored iris material map (procedural fallback), no authored eye/teeth SRMF/normal, no per-texel face SRMF/normal/Scatter (MFP luminance only, chroma partial), 146/158 active fields unconsumed, no final board for every final surface, no closed hero fail gate. No G4 candidate.",
   "snapshot": {
-    "head": "c9ac8203d350733fb32905cfb8a1814562fcebe6",
-    "head_message": "Round 37: G4 look layer document, channel consumption, logical-key resolver, authored optics",
-    "content_sha256": "e134a16207b3fe694f12060268c67bcdab27593918cb7d670ffe6d0221f67b25",
-    "computed_at_utc": "2026-12-21T21:41:34Z",
-    "files": 4684,
-    "missing": 0,
-    "total_bytes": 832342619,
-    "method": "git archive c9ac8203d350... tree; docs/persona/gates excluded",
-    "digest_log": "docs/persona/gates/logs/G4-look-r38-tree-digest.txt",
-    "worktree_note": "At audit start clean at c9ac820. Concurrent post-commit round38 edits landed 21:40:09-21:41:17Z (runtime_look preview params, renderer/optics files) and are NOT part of this snapshot. Worktree was dirty after tests; digest is the clean commit tree."
+    "head": "169b2b3af2ff57ea672f1e919bf006c3e1d84180",
+    "content_sha256": "32eb10d708c8ac08f85a675b8f0c6f5126178a983bd6edf390c1dc9a5609fae1",
+    "computed_at_utc": "2026-12-21T23:10:20Z",
+    "files": 4790,
+    "total_bytes": 858698452,
+    "method": "git archive HEAD tree; docs/persona/gates excluded",
+    "digest_log": "docs/persona/gates/logs/G4-look-r39-tree-digest.txt",
+    "head_message": "Round 38: concurrent convergence and raindrop doc/code updates (includes e8e98ab Round 38 follow-up)",
+    "worktree_note": "HEAD 169b2b3 includes e8e98ab/e8e98ab-adjacent G4 changes; worktree has unrelated concurrent dirty edits. Snapshot digest is the clean commit tree."
   },
   "bullets": [
     {
@@ -45,8 +44,8 @@
       "id": "G4-4",
       "status": "fail",
       "requirement": "Render receipts show real supplied channels for every final surface (no constant SRMF, no flat teeth/eye colour in final board); missing channel explicit fallback warning; skin optics/eye shader params consume authored values.",
-      "evidence": "Round37 authored-optics attempt is partial and documented as not passed: foreplay-render/examples/persona_face_refinement.rs adds authored_eye_look (pupil dilation .955, limbal ring .775, sclera tint .878/.837/.817, iris fiber contrast .9998), authored freckle density .12000015, teeth atlas T_Gray_Teeth_D bound and teeth_color tint, 8 authored-optics WARN lines via authored_channel_warnings (test round37_authored_eye_transport_and_missing_channel_warnings). But numeric 1280 board receipts show eye-band-v2 lit-right 372 vs <=300 gate and shadow-left 166 vs <=40 (fails); authored-eye vs v18 3,117 px diff. No authored iris pattern/albedo (Iris006 is a picker; T_Gray_Eyes_D generic gray not bound); no eye normal/SRMF; no face per-texel SRMF/normal/Scatter path; T_Body_Scatter MFP carried not shaded; teeth/freckle not visible on closed-mouth board (2 px diff); gum colour not separated; many eye/cornea/accent/freckle fields warn unmapped. No final supplied-channel board for every surface.",
-      "smallest_gap": "One smallest step for G4-4: add a jaw-open authored-teeth board/receipt (or teeth-only surface check) proving the bound T_Gray_Teeth_D albedo and authored tint actually appear; after that, the next blocking item is authored iris/eye-map shading plus per-texel skin SRMF/Scatter shading. Do not promote raw authored eye as pass until eye-band-v2 gates are re-based against matched UE evidence."
+      "evidence": "Round38 follow-up (e8e98ab) moved G4-4 but did not close it. NOW PASSING: authored shader consumption test authored_metallic_fuzz_and_mfp_channels_are_consumed_by_the_skin_shader asserts metallic/fuzz/MFP WGSL textures and output deltas (metallic=1 3477 px, fuzz=1 2939 px, MFP=0 3171 px; authoritative docs); v38-cal (pupil .955, sclera chroma luma-scaled by gain .57242 to v18 luminance) passes all eye-band-v2 gates: lit-right140<=300, shadow29<=40, lid mean18.3<=20, frac1.00, catchlight606, but calibration is a bounded global luma scaling and not full authored-eye parity; jaw-open teeth atlas diff 8872 px (6176>16) over clay, proving T_Gray_Teeth_D sampled; RuntimeLookPreviewParams consumes 12/158 active fields (skin roughness, freckle density, eight accent redness, foundation color+intensity; 146 unsupported). STILL FAILING: no authored iris pattern/material map (Iris006 is picker; procedural iris fallback), no eye or teeth SRMF/normal maps (teeth use neutral dielectric SRMF), no per-texel face SRMF/normal/Scatter path (MFP only luminance-scales scalar scatter; chroma partial), micro masks/microdetail not shaded, 146/158 active fields unconsumed (eyes, teeth, nails, regional makeup etc), no final board showing real supplied channels for every final surface, and no fail-closed hero-output gate on missing-channel warnings.",
+      "smallest_gap": "One smallest next step: replace the procedural iris fallback with an actual authored Iris006 color/material texture path and record that final eye surface receipt; after that remaining blockers are eye/teeth SRMF/normal and per-texel skin SRMF/Scatter. Do not claim full G4-4 until every final surface has a supplied-channel receipt and missing channels can fail hero output."
     }
   ],
   "pass_count": 3,
@@ -64,15 +63,19 @@
       "command": "cargo test --offline --locked -q -p super-persona --test look_texture_keys",
       "result": "3 passed; 0 failed",
       "log": "docs/persona/gates/logs/G4-look-r38-texture-key-tests-20261221T2140Z.log"
+    },
+    {
+      "run": "G4-look-r39-preview-look-test",
+      "command": "cargo test -p foreplay-editor --lib preview_look_params_apply_the_runtime_look",
+      "result": "lead-reported 1 passed / 240 filtered",
+      "log": "none in this audit"
     }
   ],
   "verification_limits": [
-    "Round38 re-audit uses c9ac820 commit tree (clean at start); concurrent uncommitted round38 edits appeared after 21:40:09Z and are excluded.",
-    "No slow all-targets or re-render was run in this audit. Round37 authored-optics numeric receipt is carried from its checked-in research doc; the 10-test example suite was not re-run here.",
-    "Tests ran on the round37 commit sources before the concurrent edits (runtime_look 2/mhpkg_material10 at21:39:43Z; look_texture_keys3 completed21:40:34Z)."
+    "Round39 tests attempted but blocked by shared cargo build lock (other agent preview test); no round39 test result from our attempt. Evidence is checked-in tests/numeric receipt plus lead-reported preview_look_params test 1 passed/240 filtered. Prior round38 audit tests: runtime_look2, mhpkg_material10, look_texture_keys3 (on c9ac820)."
   ],
   "gaps": [
-    "G4-4 only: final authored-surface channel shading/receipt still incomplete; raw authored eye attempt fails old eye-band-v2 gates; teeth/iris/skin per-texel channels fallback."
+    "G4-4 only: still no authored iris map/eye and teeth SRMF normal, per-texel face SRMF/Scatter, micro-mask shading, or full supplied-channel final board; 146/158 active look fields clearly marked unsupported; no hero fail gate."
   ],
-  "prior_receipt": "docs/persona/gates/G4-look-receipt-round36.md"
+  "prior_receipt": "docs/persona/gates/G4-look-receipt-round38.md"
 }

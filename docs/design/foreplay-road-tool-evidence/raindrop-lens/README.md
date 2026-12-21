@@ -16,7 +16,10 @@ Rainline's `PrecipitationPass` + `PrecipitationLensPass` on this Mac:
   [receipt](cinematic/receipt.json).
 - [zoom.png](zoom.png) vs [zoom-control.png](zoom-control.png) — the same
   droplet as a 31.3 px macro still with one hero candidate (id 563):
-  **310 changed pixels** vs control, max RGB-sum delta **412**.
+  **310 changed pixels** vs control, max RGB-sum delta **412**. The
+  [8× detail crop](zoom-detail-lens.png) / [detail control](zoom-detail-control.png)
+  (100 × 100 at (1050,287)) makes the circular droplet, bent leaf and chromatic
+  fringe easy to see.
 - [hero.png](hero.png) vs [hero-control.png](hero-control.png) — the original
   wide 1/2000 s capture; 10.63 px hero, 106 changed pixels.
 
@@ -63,7 +66,7 @@ Same camera, same time, same weather; 8-bit RGB absolute sum, threshold
 |---|---:|---|---:|
 | shutter-gate-closed vs shutter-control | 0 | — | 13 |
 | hero vs hero-control | 106 | [154, 331, 1104, 899] | 316 |
-| field vs field-control | 672 | [40, 96, 1419, 899] | 379 |
+| field vs field-control | 673 | [40, 96, 1419, 899] | 379 |
 | zoom vs zoom-control | 310 | [1084, 324, 1115, 348] | 412 |
 
 The gate-closed pair has no pixel over threshold 20 (the 13 residual is the

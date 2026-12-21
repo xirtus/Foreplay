@@ -1,0 +1,753 @@
+{
+  "adapter": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+  "checks": [
+    {
+      "detail": "Apple M5 (Metal) - Driver:  [IntegratedGpu]; hardware_accelerated=true",
+      "name": "hardware_adapter",
+      "pass": true
+    },
+    {
+      "detail": "two fresh runners, 12 stateful steps, per-step particle SHA-256 equal=true",
+      "name": "multi_step_determinism",
+      "pass": true
+    },
+    {
+      "detail": "seed delta: 1 state uploads, 1 trail uploads, 1 resets, 1 seeds",
+      "name": "resident_seed_uploads_once",
+      "pass": true
+    },
+    {
+      "detail": "11 post-seed steps: particle_state_uploads delta 0, trail_ring_uploads delta 0, counter_resets delta 0",
+      "name": "no_per_step_state_upload_or_counter_reset",
+      "pass": true
+    },
+    {
+      "detail": "worst over 12 steps: pos 1.192093e-7, vel 1.341105e-7, age 0.000000e0, meta mismatches 0",
+      "name": "cpu_reference_n_step_parity",
+      "pass": true
+    },
+    {
+      "detail": "gpu cumulative collisions=0 deaths=0 vs cpu sum collisions=0 deaths=0",
+      "name": "resident_counter_accumulation_matches_cpu_sum",
+      "pass": true
+    },
+    {
+      "detail": "stateless step digest 1cad6355c6594b6b65b0a777c15e3c44b39b098439c1cd0e88920329a4f2ac1d vs resident step 1 digest 1cad6355c6594b6b65b0a777c15e3c44b39b098439c1cd0e88920329a4f2ac1d",
+      "name": "legacy_stateless_first_step_matches_resident_first_step",
+      "pass": true
+    },
+    {
+      "detail": "stateless 2 calls -> uploads=2 resets=2 (digest restart equal=true)",
+      "name": "stateless_oracle_reuploads_every_call",
+      "pass": true
+    },
+    {
+      "detail": "GpuAllocMetrics { buffers_created: 0, textures_created: 0, bind_groups_created: 0, buffer_bytes_allocated: 0, buffer_reuses: 35, texture_reuses: 9, bind_group_reuses: 12 }",
+      "name": "off_frame_steady_state_zero_alloc",
+      "pass": true
+    },
+    {
+      "detail": "seed frame: uploads=1 trail=1 resets=1 seeds=1 steps=1",
+      "name": "unified_seed_frame_uploads_state_once",
+      "pass": true
+    },
+    {
+      "detail": "seed frame draw_calls=3 vs off draw_calls=1; particles_output=true",
+      "name": "unified_seed_frame_draws_particles",
+      "pass": true
+    },
+    {
+      "detail": "11 post-seed unified frames created 0 buffers/textures/bind groups",
+      "name": "unified_steady_state_zero_gpu_alloc",
+      "pass": true
+    },
+    {
+      "detail": "11 post-seed unified frames: particle_state_uploads=0, trail_ring_uploads=0, counter_resets=0, resident_seeds=0",
+      "name": "unified_steady_state_no_state_upload_or_counter_reset",
+      "pass": true
+    },
+    {
+      "detail": "changed_pixels=12475 / 25600 mean|delta|=1.119650 max|delta|=15.539 on_peak=15.539 off_peak=1.000",
+      "name": "effect_on_visible_pixel_delta",
+      "pass": true
+    },
+    {
+      "detail": "off-again hdr sha 39c5139a8fb09b8f22a236f7af344c289fed0cf0028681ebe6faa644193a9fca== off sha 39c5139a8fb09b8f22a236f7af344c289fed0cf0028681ebe6faa644193a9fca",
+      "name": "effect_off_again_restores_off_frame",
+      "pass": true
+    },
+    {
+      "detail": "fresh UnifiedSceneRenderer replay of the same authored seed + N steps gives the same HDR/RGBA8 capture hash",
+      "name": "unified_renderer_sequence_deterministic",
+      "pass": true
+    }
+  ],
+  "hardware_accelerated": true,
+  "not_claimed": [
+    "100k particles / 60 Hz / p95 GPU sim < 2 ms: NOT_MEASURED (count is a declared 160-particle spike)",
+    "alive compaction + indirect draw: not implemented (full-array draw 0..count*6, dead particles degenerate in-shader)",
+    "ContinuumRecipe in foreplay-ir: not added (recipe is a proof-local data document, read by the proof binary)",
+    "production runtime.rs producer (unified_scene_input leaving input.particles = None): still open",
+    "persistent spawn/burst input channel: not implemented (initial state uploaded once)",
+    "persistent sub-emitter: rejected by step_resident (per-step event consumption needs per-step counters)",
+    "GPU timestamps / sim timing: NOT_MEASURED (only CPU wall clock incl. readback recorded here)",
+    "Tessera/ContinuumWorld/Tier 0-2 integration: untouched"
+  ],
+  "recipe": {
+    "budget": {
+      "particle_cap": 160,
+      "tier": "spike_not_100k",
+      "trail_capacity": 8
+    },
+    "dt_seconds": 0.016666668,
+    "id": "continuum.ember_shell.resident.v1",
+    "note": "authored data document read by the proof; NOT an IR ContinuumRecipe (foreplay-ir untouched)",
+    "particle_count": 160,
+    "path": "docs/design/continuum-persistent-runtime-v1/authored_effect.json",
+    "ribbon_sections": 6,
+    "schema": "continuum.persistent-effect-recipe/v1",
+    "seed": 1337,
+    "sha256": "0f4c32efd4cb536ce1528742576c584446a163dcaa7ae6194db7b88767848fdb",
+    "trail_capacity": 8
+  },
+  "schema": "continuum.persistent-runtime-receipt/v1",
+  "slice": "C-A first step: stateful AdvancedParticlesGpuRunner + unified renderer consumer proof",
+  "stateful_runner": {
+    "cpu_parity_per_step": [
+      {
+        "max_age_err": 0.0,
+        "max_color_err": 0.0,
+        "max_pos_err": 5.9604645e-8,
+        "max_radius_err": 0.0,
+        "max_ribbon_err": 0.0000021904707,
+        "max_trail_err": 5.9604645e-8,
+        "max_vel_err": 1.4901161e-8,
+        "state_meta_mismatch": 0,
+        "step": 1
+      },
+      {
+        "max_age_err": 0.0,
+        "max_color_err": 0.0,
+        "max_pos_err": 5.9604645e-8,
+        "max_radius_err": 0.0,
+        "max_ribbon_err": 0.0000021904707,
+        "max_trail_err": 5.9604645e-8,
+        "max_vel_err": 2.9802322e-8,
+        "state_meta_mismatch": 0,
+        "step": 2
+      },
+      {
+        "max_age_err": 0.0,
+        "max_color_err": 0.0,
+        "max_pos_err": 5.9604645e-8,
+        "max_radius_err": 0.0,
+        "max_ribbon_err": 0.0000021904707,
+        "max_trail_err": 5.9604645e-8,
+        "max_vel_err": 4.4703484e-8,
+        "state_meta_mismatch": 0,
+        "step": 3
+      },
+      {
+        "max_age_err": 0.0,
+        "max_color_err": 0.0,
+        "max_pos_err": 5.9604645e-8,
+        "max_radius_err": 0.0,
+        "max_ribbon_err": 0.0000021904707,
+        "max_trail_err": 5.9604645e-8,
+        "max_vel_err": 5.9604645e-8,
+        "state_meta_mismatch": 0,
+        "step": 4
+      },
+      {
+        "max_age_err": 0.0,
+        "max_color_err": 0.0,
+        "max_pos_err": 5.9604645e-8,
+        "max_radius_err": 0.0,
+        "max_ribbon_err": 0.0000021904707,
+        "max_trail_err": 5.9604645e-8,
+        "max_vel_err": 7.4505806e-8,
+        "state_meta_mismatch": 0,
+        "step": 5
+      },
+      {
+        "max_age_err": 0.0,
+        "max_color_err": 0.0,
+        "max_pos_err": 5.9604645e-8,
+        "max_radius_err": 0.0,
+        "max_ribbon_err": 0.0000021904707,
+        "max_trail_err": 5.9604645e-8,
+        "max_vel_err": 7.4505806e-8,
+        "state_meta_mismatch": 0,
+        "step": 6
+      },
+      {
+        "max_age_err": 0.0,
+        "max_color_err": 0.0,
+        "max_pos_err": 5.9604645e-8,
+        "max_radius_err": 0.0,
+        "max_ribbon_err": 0.000008404255,
+        "max_trail_err": 5.9604645e-8,
+        "max_vel_err": 8.940697e-8,
+        "state_meta_mismatch": 0,
+        "step": 7
+      },
+      {
+        "max_age_err": 0.0,
+        "max_color_err": 0.0,
+        "max_pos_err": 5.9604645e-8,
+        "max_radius_err": 0.0,
+        "max_ribbon_err": 0.000008404255,
+        "max_trail_err": 5.9604645e-8,
+        "max_vel_err": 1.0430813e-7,
+        "state_meta_mismatch": 0,
+        "step": 8
+      },
+      {
+        "max_age_err": 0.0,
+        "max_color_err": 0.0,
+        "max_pos_err": 5.9604645e-8,
+        "max_radius_err": 0.0,
+        "max_ribbon_err": 0.000008404255,
+        "max_trail_err": 5.9604645e-8,
+        "max_vel_err": 8.940697e-8,
+        "state_meta_mismatch": 0,
+        "step": 9
+      },
+      {
+        "max_age_err": 0.0,
+        "max_color_err": 0.0,
+        "max_pos_err": 5.9604645e-8,
+        "max_radius_err": 0.0,
+        "max_ribbon_err": 0.000008404255,
+        "max_trail_err": 5.9604645e-8,
+        "max_vel_err": 1.0430813e-7,
+        "state_meta_mismatch": 0,
+        "step": 10
+      },
+      {
+        "max_age_err": 0.0,
+        "max_color_err": 0.0,
+        "max_pos_err": 5.9604645e-8,
+        "max_radius_err": 0.0,
+        "max_ribbon_err": 0.000008404255,
+        "max_trail_err": 5.9604645e-8,
+        "max_vel_err": 1.1920929e-7,
+        "state_meta_mismatch": 0,
+        "step": 11
+      },
+      {
+        "max_age_err": 0.0,
+        "max_color_err": 0.0,
+        "max_pos_err": 1.1920929e-7,
+        "max_radius_err": 0.0,
+        "max_ribbon_err": 0.000008404255,
+        "max_trail_err": 1.1920929e-7,
+        "max_vel_err": 1.3411045e-7,
+        "state_meta_mismatch": 0,
+        "step": 12
+      }
+    ],
+    "cpu_parity_worst": {
+      "age_err": 0.0,
+      "pos_err": 1.1920929e-7,
+      "ribbon_err": 0.000008404255,
+      "state_meta_mismatch": 0,
+      "trail_err": 1.1920929e-7,
+      "vel_err": 1.3411045e-7
+    },
+    "deterministic": true,
+    "digests_run_a": [
+      "1cad6355c6594b6b65b0a777c15e3c44b39b098439c1cd0e88920329a4f2ac1d",
+      "527a02457f6394a12d1ddea531a27452b724c010a50a97a491b09fee6a3382d8",
+      "f745fc1d71f397f666c49f5f13e7ebee0ab9792e224e4a9aa56dcd331058df97",
+      "dc94108f5c78cede6e535f45b68da4c088b94b8360763f4b3c517bec7d8adb88",
+      "8e2fb1a8a96a15680d494a6b26f1e90396af4a3a27602e85a70292193d72f39a",
+      "c29e93f3a665f1957f1e201115c1cff8b61e7475ef751be774481dea675ea0b1",
+      "57887b7466642d0ecd708635a580380d1806855d16489810d3a9f67ee76fd3af",
+      "786e64ee233c6288371ac5fef78fa5208f62a79325716cd112e474ba8e17bd82",
+      "035472ab4a9e9761e3d057321099ce46ee30312a52db5069d3a4c851f279fb68",
+      "c5c9cb264b2b330bc77c62480552706911fb6b66a0751d8cf1d3d33bd13ed3a3",
+      "98583d01b16c55dd5b5b4f0185d0becf039285c982c6a024900cf4b2a62f38b8",
+      "fb96ab487b475e4e90f3a058b01fd1748bf82e67c488ed15afedce1dc12bd3de"
+    ],
+    "digests_run_b": [
+      "1cad6355c6594b6b65b0a777c15e3c44b39b098439c1cd0e88920329a4f2ac1d",
+      "527a02457f6394a12d1ddea531a27452b724c010a50a97a491b09fee6a3382d8",
+      "f745fc1d71f397f666c49f5f13e7ebee0ab9792e224e4a9aa56dcd331058df97",
+      "dc94108f5c78cede6e535f45b68da4c088b94b8360763f4b3c517bec7d8adb88",
+      "8e2fb1a8a96a15680d494a6b26f1e90396af4a3a27602e85a70292193d72f39a",
+      "c29e93f3a665f1957f1e201115c1cff8b61e7475ef751be774481dea675ea0b1",
+      "57887b7466642d0ecd708635a580380d1806855d16489810d3a9f67ee76fd3af",
+      "786e64ee233c6288371ac5fef78fa5208f62a79325716cd112e474ba8e17bd82",
+      "035472ab4a9e9761e3d057321099ce46ee30312a52db5069d3a4c851f279fb68",
+      "c5c9cb264b2b330bc77c62480552706911fb6b66a0751d8cf1d3d33bd13ed3a3",
+      "98583d01b16c55dd5b5b4f0185d0becf039285c982c6a024900cf4b2a62f38b8",
+      "fb96ab487b475e4e90f3a058b01fd1748bf82e67c488ed15afedce1dc12bd3de"
+    ],
+    "final_metrics": {
+      "counter_resets": 1,
+      "particle_state_bytes_uploaded": 10240,
+      "particle_state_uploads": 1,
+      "resident_seeds": 1,
+      "resident_steps": 12,
+      "trail_ring_uploads": 1,
+      "uniform_uploads": 12
+    },
+    "gpu_cumulative_counters": {
+      "cpu_sum_parent_collisions": 0,
+      "cpu_sum_parent_deaths": 0,
+      "parent_collisions": 0,
+      "parent_deaths": 0
+    },
+    "legacy_stateless_control": {
+      "one_step_digest": "1cad6355c6594b6b65b0a777c15e3c44b39b098439c1cd0e88920329a4f2ac1d",
+      "one_step_equals_resident_step_1": true,
+      "stateless_two_call_metrics": {
+        "counter_resets": 2,
+        "particle_state_bytes_uploaded": 20480,
+        "particle_state_uploads": 2,
+        "resident_seeds": 0,
+        "resident_steps": 0,
+        "trail_ring_uploads": 2,
+        "uniform_uploads": 2
+      },
+      "two_stateless_calls_digest_restarts_equal": true
+    },
+    "readback_wall_ms_per_step_including_readback": [
+      37.970125,
+      4.1672080000000005,
+      15.607125,
+      6.390291,
+      5.781750000000001,
+      7.731916,
+      8.789833,
+      15.572041,
+      16.044,
+      12.949208,
+      6.700042,
+      13.242500000000001
+    ],
+    "seed_upload_deltas": [
+      {
+        "counter_resets": 1,
+        "particle_state_bytes_uploaded": 10240,
+        "particle_state_uploads": 1,
+        "resident_seeds": 1,
+        "resident_steps": 1,
+        "trail_ring_uploads": 1,
+        "uniform_uploads": 1
+      },
+      {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      }
+    ],
+    "steps": 12
+  },
+  "status": "pass",
+  "unified_consumer": {
+    "captures": {
+      "diff_png": "docs/design/continuum-persistent-runtime-v1/capture-on-minus-off.png",
+      "off_png": "docs/design/continuum-persistent-runtime-v1/capture-off.png",
+      "on_png": "docs/design/continuum-persistent-runtime-v1/capture-on.png"
+    },
+    "deterministic_replay": true,
+    "final_residency": {
+      "counter_resets": 1,
+      "particle_state_bytes_uploaded": 10240,
+      "particle_state_uploads": 1,
+      "resident_seeds": 1,
+      "resident_steps": 12,
+      "trail_ring_uploads": 1,
+      "uniform_uploads": 12
+    },
+    "height": 160,
+    "off": {
+      "hdr_sha256": "39c5139a8fb09b8f22a236f7af344c289fed0cf0028681ebe6faa644193a9fca",
+      "rgba8_sha256": "1821d39db4764c628931f3b87b6a7ac76ec02e0bd69c86d2d9574ab12b5458ef",
+      "telemetry": {
+        "draw_calls": 1,
+        "triangles": 12
+      }
+    },
+    "off_again_hash_matches": true,
+    "on": {
+      "hdr_sha256": "26249464d22a2a24b0416f261a633000a1c5d55c15e5e522e65f2b8b4105d7ee",
+      "particles_output_present": true,
+      "resident_step": 12,
+      "rgba8_sha256": "2dc67c39f5ea55e18db5fb26d7a9adea36b26f9bb79eb325589a0df236744f31",
+      "telemetry": {
+        "draw_calls": 3,
+        "triangles": 2252
+      }
+    },
+    "pixel_diff": {
+      "changed_pixels": 12475,
+      "max_abs_channel_delta": 15.5390625,
+      "mean_abs_channel_delta": 1.119649637988914,
+      "off_peak_channel": 1.0,
+      "on_peak_channel": 15.5390625,
+      "total_pixels": 25600
+    },
+    "seed_residency": {
+      "counter_resets": 1,
+      "particle_state_bytes_uploaded": 10240,
+      "particle_state_uploads": 1,
+      "resident_seeds": 1,
+      "resident_steps": 1,
+      "trail_ring_uploads": 1,
+      "uniform_uploads": 1
+    },
+    "steady_frames": [
+      {
+        "draw_calls": 3,
+        "gpu_alloc_delta": {
+          "bind_group_reuses": 15,
+          "bind_groups_created": 0,
+          "buffer_bytes_allocated": 0,
+          "buffer_reuses": 43,
+          "buffers_created": 0,
+          "texture_reuses": 10,
+          "textures_created": 0
+        },
+        "residency_delta": {
+          "counter_resets": 0,
+          "particle_state_bytes_uploaded": 0,
+          "particle_state_uploads": 0,
+          "resident_seeds": 0,
+          "resident_steps": 1,
+          "trail_ring_uploads": 0,
+          "uniform_uploads": 1
+        },
+        "resident_step": 2,
+        "triangles": 2252
+      },
+      {
+        "draw_calls": 3,
+        "gpu_alloc_delta": {
+          "bind_group_reuses": 15,
+          "bind_groups_created": 0,
+          "buffer_bytes_allocated": 0,
+          "buffer_reuses": 43,
+          "buffers_created": 0,
+          "texture_reuses": 10,
+          "textures_created": 0
+        },
+        "residency_delta": {
+          "counter_resets": 0,
+          "particle_state_bytes_uploaded": 0,
+          "particle_state_uploads": 0,
+          "resident_seeds": 0,
+          "resident_steps": 1,
+          "trail_ring_uploads": 0,
+          "uniform_uploads": 1
+        },
+        "resident_step": 3,
+        "triangles": 2252
+      },
+      {
+        "draw_calls": 3,
+        "gpu_alloc_delta": {
+          "bind_group_reuses": 15,
+          "bind_groups_created": 0,
+          "buffer_bytes_allocated": 0,
+          "buffer_reuses": 43,
+          "buffers_created": 0,
+          "texture_reuses": 10,
+          "textures_created": 0
+        },
+        "residency_delta": {
+          "counter_resets": 0,
+          "particle_state_bytes_uploaded": 0,
+          "particle_state_uploads": 0,
+          "resident_seeds": 0,
+          "resident_steps": 1,
+          "trail_ring_uploads": 0,
+          "uniform_uploads": 1
+        },
+        "resident_step": 4,
+        "triangles": 2252
+      },
+      {
+        "draw_calls": 3,
+        "gpu_alloc_delta": {
+          "bind_group_reuses": 15,
+          "bind_groups_created": 0,
+          "buffer_bytes_allocated": 0,
+          "buffer_reuses": 43,
+          "buffers_created": 0,
+          "texture_reuses": 10,
+          "textures_created": 0
+        },
+        "residency_delta": {
+          "counter_resets": 0,
+          "particle_state_bytes_uploaded": 0,
+          "particle_state_uploads": 0,
+          "resident_seeds": 0,
+          "resident_steps": 1,
+          "trail_ring_uploads": 0,
+          "uniform_uploads": 1
+        },
+        "resident_step": 5,
+        "triangles": 2252
+      },
+      {
+        "draw_calls": 3,
+        "gpu_alloc_delta": {
+          "bind_group_reuses": 15,
+          "bind_groups_created": 0,
+          "buffer_bytes_allocated": 0,
+          "buffer_reuses": 43,
+          "buffers_created": 0,
+          "texture_reuses": 10,
+          "textures_created": 0
+        },
+        "residency_delta": {
+          "counter_resets": 0,
+          "particle_state_bytes_uploaded": 0,
+          "particle_state_uploads": 0,
+          "resident_seeds": 0,
+          "resident_steps": 1,
+          "trail_ring_uploads": 0,
+          "uniform_uploads": 1
+        },
+        "resident_step": 6,
+        "triangles": 2252
+      },
+      {
+        "draw_calls": 3,
+        "gpu_alloc_delta": {
+          "bind_group_reuses": 15,
+          "bind_groups_created": 0,
+          "buffer_bytes_allocated": 0,
+          "buffer_reuses": 43,
+          "buffers_created": 0,
+          "texture_reuses": 10,
+          "textures_created": 0
+        },
+        "residency_delta": {
+          "counter_resets": 0,
+          "particle_state_bytes_uploaded": 0,
+          "particle_state_uploads": 0,
+          "resident_seeds": 0,
+          "resident_steps": 1,
+          "trail_ring_uploads": 0,
+          "uniform_uploads": 1
+        },
+        "resident_step": 7,
+        "triangles": 2252
+      },
+      {
+        "draw_calls": 3,
+        "gpu_alloc_delta": {
+          "bind_group_reuses": 15,
+          "bind_groups_created": 0,
+          "buffer_bytes_allocated": 0,
+          "buffer_reuses": 43,
+          "buffers_created": 0,
+          "texture_reuses": 10,
+          "textures_created": 0
+        },
+        "residency_delta": {
+          "counter_resets": 0,
+          "particle_state_bytes_uploaded": 0,
+          "particle_state_uploads": 0,
+          "resident_seeds": 0,
+          "resident_steps": 1,
+          "trail_ring_uploads": 0,
+          "uniform_uploads": 1
+        },
+        "resident_step": 8,
+        "triangles": 2252
+      },
+      {
+        "draw_calls": 3,
+        "gpu_alloc_delta": {
+          "bind_group_reuses": 15,
+          "bind_groups_created": 0,
+          "buffer_bytes_allocated": 0,
+          "buffer_reuses": 43,
+          "buffers_created": 0,
+          "texture_reuses": 10,
+          "textures_created": 0
+        },
+        "residency_delta": {
+          "counter_resets": 0,
+          "particle_state_bytes_uploaded": 0,
+          "particle_state_uploads": 0,
+          "resident_seeds": 0,
+          "resident_steps": 1,
+          "trail_ring_uploads": 0,
+          "uniform_uploads": 1
+        },
+        "resident_step": 9,
+        "triangles": 2252
+      },
+      {
+        "draw_calls": 3,
+        "gpu_alloc_delta": {
+          "bind_group_reuses": 15,
+          "bind_groups_created": 0,
+          "buffer_bytes_allocated": 0,
+          "buffer_reuses": 43,
+          "buffers_created": 0,
+          "texture_reuses": 10,
+          "textures_created": 0
+        },
+        "residency_delta": {
+          "counter_resets": 0,
+          "particle_state_bytes_uploaded": 0,
+          "particle_state_uploads": 0,
+          "resident_seeds": 0,
+          "resident_steps": 1,
+          "trail_ring_uploads": 0,
+          "uniform_uploads": 1
+        },
+        "resident_step": 10,
+        "triangles": 2252
+      },
+      {
+        "draw_calls": 3,
+        "gpu_alloc_delta": {
+          "bind_group_reuses": 15,
+          "bind_groups_created": 0,
+          "buffer_bytes_allocated": 0,
+          "buffer_reuses": 43,
+          "buffers_created": 0,
+          "texture_reuses": 10,
+          "textures_created": 0
+        },
+        "residency_delta": {
+          "counter_resets": 0,
+          "particle_state_bytes_uploaded": 0,
+          "particle_state_uploads": 0,
+          "resident_seeds": 0,
+          "resident_steps": 1,
+          "trail_ring_uploads": 0,
+          "uniform_uploads": 1
+        },
+        "resident_step": 11,
+        "triangles": 2252
+      },
+      {
+        "draw_calls": 3,
+        "gpu_alloc_delta": {
+          "bind_group_reuses": 15,
+          "bind_groups_created": 0,
+          "buffer_bytes_allocated": 0,
+          "buffer_reuses": 43,
+          "buffers_created": 0,
+          "texture_reuses": 10,
+          "textures_created": 0
+        },
+        "residency_delta": {
+          "counter_resets": 0,
+          "particle_state_bytes_uploaded": 0,
+          "particle_state_uploads": 0,
+          "resident_seeds": 0,
+          "resident_steps": 1,
+          "trail_ring_uploads": 0,
+          "uniform_uploads": 1
+        },
+        "resident_step": 12,
+        "triangles": 2252
+      }
+    ],
+    "width": 160
+  }
+}

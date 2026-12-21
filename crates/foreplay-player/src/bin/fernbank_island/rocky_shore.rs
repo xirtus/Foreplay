@@ -67,6 +67,10 @@ struct Study {
     /// Base height and normal of the refined beach vertices (restored every sync).
     bed_mesh_base_y: Vec<f32>,
     bed_mesh_base_normal: Vec<Vec3>,
+    /// T5 water feedback switch. True for verify/live play; the capture harness
+    /// disables it so the ocean look stays identical to pre-T5 while the bed
+    /// field, its ledger and the footprint geometry still evolve/render.
+    bed_water_feedback: bool,
     rock_ranges: Vec<(u64, std::ops::Range<usize>)>,
     water: Vec<TranslucentVertex>,
     water_count: usize,
@@ -272,6 +276,7 @@ impl Study {
             bed,
             bed_mesh_base_y,
             bed_mesh_base_normal,
+            bed_water_feedback: true,
             rock_ranges,
             water,
             water_count,
@@ -305,6 +310,11 @@ impl Study {
         self.bed
             .step_water(&mut self.sim.grid, DT, self.sim.tick)
             .expect("shore bed is bound to the aligned Neptune reach");
+        if !self.bed_water_feedback {
+            // Read-only water sampling for capture: the bed keeps its ledger
+            // and geometry but Neptune's bed stays untouched (pre-T5 ocean).
+            self.bed.restore_grid_bed_to_base(&mut self.sim.grid);
+        }
         self.weather = shore_weather::sample(self.sim.tick);
         self.dragon.step(self.weather.wind);
         let wet = CAMP_ANCHORS.map(|site| self.camp_conditions(site).water_depth_m);
@@ -371,6 +381,12 @@ impl Study {
             }
         }
         self.observe();
+    }
+
+    /// Enable/disable T5 bed -> Neptune feedback. Verify keeps it enabled;
+    /// the capture harness opts into the pre-T5 read-only ocean look.
+    fn set_bed_feedback(&mut self, enabled: bool) {
+        self.bed_water_feedback = enabled;
     }
 
     fn observe(&mut self) {
@@ -1030,7 +1046,7 @@ fn camera(view: usize) -> CameraFrame {
 /// swash sheet, so the dry cut and rim read clearly with the wet swash still
 /// in the background of the grazing camera.
 fn choose_footprint_line(_study: &Study) -> (Vec2, Vec2) {
-    (Vec2::new(-7.3, 5.35), Vec2::new(-2.4, 5.55))
+    (Vec2::new(2.0, 5.25), Vec2::new(5.0, 5.5))
 }
 
 /// Close, grazing camera aimed at the midpoint of the staged footprint line.
@@ -1038,12 +1054,11 @@ fn footprint_camera(from: Vec2, to: Vec2) -> CameraFrame {
     let site = from.lerp(to, 0.5);
     let target =
         SURF_COVE_POS + Vec3::new(site.x, terrain_height(site.x, site.y) + 0.02, site.y);
-    let mut eye = target + Vec3::new(-0.62, 0.86, 3.05);
-    // The eye is landward of the upper foreshore, where the foredune rises.
-    // Keep it clear of the dune surface (otherwise the camera ends up inside
-    // the terrain and the frame renders the underside of the beach).
+    // Seaward, low and close: the line fills the foreground while the dune
+    // rises behind it (no grass or dune surface in front of the lens).
+    let mut eye = target + Vec3::new(0.42, 0.55, -1.9);
     let local_eye = eye - SURF_COVE_POS;
-    let floor = terrain_height(local_eye.x, local_eye.z) + 0.55;
+    let floor = terrain_height(local_eye.x, local_eye.z) + 0.35;
     if eye.y < floor {
         eye.y = floor;
     }
@@ -1051,7 +1066,7 @@ fn footprint_camera(from: Vec2, to: Vec2) -> CameraFrame {
         eye,
         target,
         up: Vec3::Y,
-        fov_deg: 50.0,
+        fov_deg: 48.0,
         near: 0.05,
         far: 1180.0,
         underwater: false,
@@ -1464,6 +1479,28 @@ fn capture_frame(
     )
 }
 
+/// Capture-only: clear meadow grass within `radius_m` of the staged footprint
+/// line and re-upload the instance buffer so blades cannot hide the geometry.
+fn clear_grass_near_line(
+    study: &mut Study,
+    renderer: &mut IslandRenderer,
+    from: Vec2,
+    to: Vec2,
+    radius_m: f32,
+) {
+    let segment = to - from;
+    let length_sq = segment.length_squared().max(1e-6);
+    let radius_sq = radius_m * radius_m;
+    study.grass.retain(|instance| {
+        let p = Vec3::from_array(instance.root_pos) - SURF_COVE_POS;
+        let q = Vec2::new(p.x, p.z);
+        let t = ((q - from).dot(segment) / length_sq).clamp(0.0, 1.0);
+        let closest = from + segment * t;
+        q.distance_squared(closest) > radius_sq
+    });
+    renderer.upload_grass_instances(&study.grass);
+}
+
 /// Same fixed study camera without dynamic actors. The dragon's live flight
 /// instances otherwise fill the close footprint evidence shot.
 fn capture_bed_frame(
@@ -1494,6 +1531,7 @@ pub(super) fn capture(out: &Path, movie: bool) -> Result<(), String> {
         renderer.adapter_info().backend
     );
     let mut study = Study::new(true)?;
+    study.set_bed_feedback(false);
     study.upload(&mut renderer);
     let weather = WeatherPreset::CoastalSun;
     let mut best = None::<(u32, usize)>;
@@ -1535,6 +1573,7 @@ pub(super) fn capture(out: &Path, movie: bool) -> Result<(), String> {
     inspection(&study)?;
     let peak = best.map_or(430, |(tick, _)| tick);
     let mut study = Study::new(true)?;
+    study.set_bed_feedback(false);
     study.upload(&mut renderer);
     let mut recession_tick = None;
     for tick in 1..=840 {
@@ -1633,6 +1672,7 @@ pub(super) fn capture(out: &Path, movie: bool) -> Result<(), String> {
 
     // ---- T5 granular bed evidence: fixed camera, fixed tick (840) ----------
     let (line_from, line_to) = choose_footprint_line(&study);
+    clear_grass_near_line(&mut study, &mut renderer, line_from, line_to, 1.8);
     let footprint_view = footprint_camera(line_from, line_to);
     capture_bed_frame(
         out,
@@ -1657,6 +1697,7 @@ pub(super) fn capture(out: &Path, movie: bool) -> Result<(), String> {
     receipt["footprint_staging"] = footprint_staging;
 
     let mut flight = Study::new(true)?;
+    flight.set_bed_feedback(false);
     for tick in 1..=568 {
         flight.step();
         if tick == 434 || (movie && tick >= 426 && tick % 2 == 0) {
