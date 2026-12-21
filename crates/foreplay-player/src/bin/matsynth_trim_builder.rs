@@ -563,7 +563,6 @@ pub fn build_trim_sheet(
     }
 
     let width = width_u32 as usize;
-    let height = height_u32 as usize;
     let pixel_count = pixel_total as usize;
     let density_px_per_m = width_u32 as f32 / spec.physical_width_m;
 
@@ -1316,6 +1315,43 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(&second_dir);
+    }
+
+    #[test]
+    fn height16_decodes_to_the_grown_material_height_in_metres() {
+        let (dir, manifest) = small_fixture();
+        let spec = small_spec();
+        let region = &spec.regions[0];
+        let side = region.pixel_rect.width.max(region.pixel_rect.height) as usize;
+        let density = spec.pixel_width as f32 / spec.physical_width_m;
+
+        // Regrow just the first region from the recipe input declared by the
+        // spec. The decoded atlas height must equal Material.height in metres
+        // (within one 16-bit quantisation step), which also rules out any
+        // roughness-derived substitute.
+        let mut preset = presets::get(&region.material_recipe).expect("first region preset");
+        *preset.seed() = region.seed;
+        *preset.size_m() = side as f32 / density;
+        let material = preset.grow(side);
+
+        let height = image::open(dir.join(HEIGHT_FILE)).expect("height png");
+        let height = height.as_luma16().expect("16-bit height");
+        let atlas_width = spec.pixel_width as usize;
+        let step = manifest.height.range_m / 65535.0;
+        let origin_x = region.pixel_rect.x as usize;
+        let origin_y = region.pixel_rect.y as usize;
+        for y in 0..region.pixel_rect.height as usize {
+            for x in 0..region.pixel_rect.width as usize {
+                let code = height.as_raw()[(origin_y + y) * atlas_width + origin_x + x];
+                let decoded =
+                    manifest.height.min_m + f64::from(code) / 65535.0 * manifest.height.range_m;
+                let expected = f64::from(material.height.d[y * side + x]);
+                assert!(
+                    (decoded - expected).abs() <= step + 1e-12,
+                    "height mismatch at ({x},{y}): decoded {decoded} m vs Material.height {expected} m"
+                );
+            }
+        }
     }
 
     #[test]

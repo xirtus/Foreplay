@@ -34,7 +34,8 @@ use foreplay_persona::provider_jobs::{ProviderJobLedger, ProviderJobState};
 use serde::{Deserialize, Serialize};
 
 use crate::character::{
-    CharacterDocument, CharacterDocumentError, CharacterFacePose, CharacterGroomReceipt,
+    CharacterDocument, CharacterDocumentError, CharacterFacePose, CharacterGarmentAttachment,
+    CharacterGroomReceipt,
 };
 use crate::project::{
     SUPER_PERSONA_PROJECT_FILE, SUPER_PERSONA_PROJECT_SCHEMA, SuperPersonaError,
@@ -157,6 +158,28 @@ pub enum SuperPersonaCommand {
     /// Requires an attached CharacterDocument. Sidecar files on disk are not
     /// deleted; a no-op clear is accepted with no changed components.
     ClearCharacterAuthoredGroom,
+    /// Adds or replaces one validated garment GLB attachment on the attached
+    /// `CharacterDocument` through
+    /// [`CharacterDocument::with_revised_garment_attachment`].
+    ///
+    /// Requires an attached CharacterDocument. Build the receipt with
+    /// [`CharacterDocument::validated_garment_attachment`]: it pins a
+    /// self-contained skinned garment GLB sidecar under the document folder
+    /// by relative path, SHA-256 and byte count and validates the actual GLB
+    /// bytes. The receipt is validated again on commit (structure, garment id
+    /// and attachment-count bounds). Replacing the same id with a different
+    /// receipt, or adding a new id, advances the document revision by one;
+    /// an identical receipt is an accepted program revision with no changed
+    /// components and no document revision bump.
+    SetCharacterGarment { garment: CharacterGarmentAttachment },
+    /// Removes the named garment attachment from the attached
+    /// `CharacterDocument` through
+    /// [`CharacterDocument::with_removed_garment_attachment`].
+    ///
+    /// Requires an attached CharacterDocument. An unknown `garment_id` is a
+    /// validation error (not a silent no-op); success advances the document
+    /// revision by one. The sidecar file on disk is not deleted.
+    ClearCharacterGarment { garment_id: String },
 }
 
 /// The recorded kind of edit-log entry.
@@ -854,6 +877,32 @@ impl SuperPersonaProgram {
                 after.character_document = Some(
                     current
                         .with_revised_authored_groom(None)
+                        .map_err(character_validation_error)?,
+                );
+            }
+            SuperPersonaCommand::SetCharacterGarment { garment } => {
+                let current = before.character_document.as_ref().ok_or_else(|| {
+                    SuperPersonaError::Validation(
+                        "cannot set character garment: no character document is attached"
+                            .to_string(),
+                    )
+                })?;
+                after.character_document = Some(
+                    current
+                        .with_revised_garment_attachment(garment.clone())
+                        .map_err(character_validation_error)?,
+                );
+            }
+            SuperPersonaCommand::ClearCharacterGarment { garment_id } => {
+                let current = before.character_document.as_ref().ok_or_else(|| {
+                    SuperPersonaError::Validation(
+                        "cannot clear character garment: no character document is attached"
+                            .to_string(),
+                    )
+                })?;
+                after.character_document = Some(
+                    current
+                        .with_removed_garment_attachment(garment_id)
                         .map_err(character_validation_error)?,
                 );
             }

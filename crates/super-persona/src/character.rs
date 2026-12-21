@@ -25,7 +25,12 @@ use thiserror::Error;
 
 use crate::rights::{RightsLedger, RightsLedgerError};
 
+mod garment;
 mod groom;
+pub use garment::{
+    CharacterGarmentAttachment, MAX_CHARACTER_GARMENT_ATTACHMENTS,
+    MAX_CHARACTER_GARMENT_GLB_BYTES,
+};
 pub use groom::GroomReceipt as CharacterGroomReceipt;
 
 pub const CHARACTER_DOCUMENT_SCHEMA: &str = "foreplay.persona.character/1";
@@ -53,6 +58,8 @@ pub enum CharacterDocumentError {
     SourceChanged,
     #[error("authored groom: {0}")]
     Groom(String),
+    #[error("character garment: {0}")]
+    Garment(String),
     #[error("secondary motion: {0}")]
     SecondaryMotion(String),
     #[error("character provenance label is missing or too long")]
@@ -186,6 +193,10 @@ pub struct CharacterDocument {
     rights_ledger: Option<RightsLedger>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     authored_groom: Option<groom::GroomReceipt>,
+    /// Optional validated garment GLB attachments by stable garment id. Older
+    /// documents omit the field and reopen with an empty map.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    garments: BTreeMap<String, CharacterGarmentAttachment>,
 }
 
 impl CharacterDocument {
@@ -288,6 +299,7 @@ impl CharacterDocument {
             face_pose: None,
             rights_ledger: None,
             authored_groom,
+            garments: BTreeMap::new(),
         };
         document.save(&path)?;
         Ok(document)
@@ -793,6 +805,7 @@ impl CharacterDocument {
             groom.validate()?;
             groom.verify_source(&self.source)?;
         }
+        garment::validate_garment_map(&self.garments)?;
         Ok(())
     }
 

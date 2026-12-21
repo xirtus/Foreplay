@@ -856,7 +856,7 @@ fn snow_vertex(vid: u32, id: u32) -> PrecipitationVertexOut {
     out.clip_position = precip.view_projection * vec4<f32>(world_pos, 1.0);
     out.local_uv = c;
     out.shape = vec4<f32>(habit, rand01(id, 0xe9u), max(diameter_px, 0.0001), subpixel);
-    out.weight = vec4<f32>(fade * energy, 1.0, 0.0, 0.0);
+    out.weight = vec4<f32>(fade * energy, 0.0, 0.0, 0.0);
     out.world_center = center;
     return out;
 }
@@ -1143,7 +1143,7 @@ impl PrecipitationPass {
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: depth_format,
                     depth_write_enabled: Some(false),
-                    depth_compare: Some(wgpu::CompareFunction::Always),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
@@ -1481,7 +1481,7 @@ mod tests {
                     resolve_target: None,
                     depth_slice: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.02, g: 0.02, b: 0.02, a: 1.0 }),
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                         store: wgpu::StoreOp::Store,
                     },
                 })],

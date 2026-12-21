@@ -1,0 +1,252 @@
+{
+  "format_version": 1,
+  "asset_id": "trim.baseline.matsynth_12region",
+  "source_revision": "daf0bd23dbc0ae10b444f85f3fe440f231559944",
+  "pixel_width": 3072,
+  "pixel_height": 1536,
+  "physical_width_m": 4.0,
+  "physical_height_m": 2.0,
+  "target_px_per_m": 768.0,
+  "regions": [
+    {
+      "id": "trim_top_red_plaster_weathered",
+      "pixel_rect": {
+        "x": 0,
+        "y": 0,
+        "width": 1536,
+        "height": 384
+      },
+      "physical_rect": {
+        "x": 0.0,
+        "y": 0.0,
+        "width": 2.0,
+        "height": 0.5
+      },
+      "wrap_u": true,
+      "wrap_v": false,
+      "material_recipe": "red_plaster_weathered",
+      "seed": 128034743844864,
+      "orientation": "upright"
+    },
+    {
+      "id": "trim_top_white_stucco",
+      "pixel_rect": {
+        "x": 1536,
+        "y": 0,
+        "width": 1536,
+        "height": 384
+      },
+      "physical_rect": {
+        "x": 2.0,
+        "y": 0.0,
+        "width": 2.0,
+        "height": 0.5
+      },
+      "wrap_u": true,
+      "wrap_v": false,
+      "material_recipe": "white_stucco",
+      "seed": 128034743844865,
+      "orientation": "upright"
+    },
+    {
+      "id": "trim_mid_medieval_blocks_05",
+      "pixel_rect": {
+        "x": 0,
+        "y": 384,
+        "width": 768,
+        "height": 384
+      },
+      "physical_rect": {
+        "x": 0.0,
+        "y": 0.5,
+        "width": 1.0,
+        "height": 0.5
+      },
+      "wrap_u": true,
+      "wrap_v": false,
+      "material_recipe": "medieval_blocks_05",
+      "seed": 128034743844866,
+      "orientation": "upright"
+    },
+    {
+      "id": "trim_mid_large_sandstone_blocks",
+      "pixel_rect": {
+        "x": 768,
+        "y": 384,
+        "width": 768,
+        "height": 384
+      },
+      "physical_rect": {
+        "x": 1.0,
+        "y": 0.5,
+        "width": 1.0,
+        "height": 0.5
+      },
+      "wrap_u": true,
+      "wrap_v": false,
+      "material_recipe": "large_sandstone_blocks",
+      "seed": 128034743844867,
+      "orientation": "upright"
+    },
+    {
+      "id": "trim_mid_old_stone_wall",
+      "pixel_rect": {
+        "x": 1536,
+        "y": 384,
+        "width": 768,
+        "height": 384
+      },
+      "physical_rect": {
+        "x": 2.0,
+        "y": 0.5,
+        "width": 1.0,
+        "height": 0.5
+      },
+      "wrap_u": true,
+      "wrap_v": false,
+      "material_recipe": "old_stone_wall",
+      "seed": 128034743844868,
+      "orientation": "upright"
+    },
+    {
+      "id": "trim_mid_sandstone_blocks_04",
+      "pixel_rect": {
+        "x": 2304,
+        "y": 384,
+        "width": 768,
+        "height": 384
+      },
+      "physical_rect": {
+        "x": 3.0,
+        "y": 0.5,
+        "width": 1.0,
+        "height": 0.5
+      },
+      "wrap_u": true,
+      "wrap_v": false,
+      "material_recipe": "sandstone_blocks_04",
+      "seed": 128034743844869,
+      "orientation": "upright"
+    },
+    {
+      "id": "trim_bottom_gravel_ground_01",
+      "pixel_rect": {
+        "x": 0,
+        "y": 768,
+        "width": 512,
+        "height": 768
+      },
+      "physical_rect": {
+        "x": 0.0,
+        "y": 1.0,
+        "width": 0.6666667,
+        "height": 1.0
+      },
+      "wrap_u": true,
+      "wrap_v": false,
+      "material_recipe": "gravel_ground_01",
+      "seed": 128034743844870,
+      "orientation": "upright"
+    },
+    {
+      "id": "trim_bottom_cobblestone_01",
+      "pixel_rect": {
+        "x": 512,
+        "y": 768,
+        "width": 512,
+        "height": 768
+      },
+      "physical_rect": {
+        "x": 0.6666667,
+        "y": 1.0,
+        "width": 0.6666667,
+        "height": 1.0
+      },
+      "wrap_u": true,
+      "wrap_v": false,
+      "material_recipe": "cobblestone_01",
+      "seed": 128034743844871,
+      "orientation": "upright"
+    },
+    {
+      "id": "trim_bottom_rock_face",
+      "pixel_rect": {
+        "x": 1024,
+        "y": 768,
+        "width": 512,
+        "height": 768
+      },
+      "physical_rect": {
+        "x": 1.3333334,
+        "y": 1.0,
+        "width": 0.6666667,
+        "height": 1.0
+      },
+      "wrap_u": true,
+      "wrap_v": false,
+      "material_recipe": "rock_face",
+      "seed": 128034743844872,
+      "orientation": "upright"
+    },
+    {
+      "id": "trim_bottom_cliff_side",
+      "pixel_rect": {
+        "x": 1536,
+        "y": 768,
+        "width": 512,
+        "height": 768
+      },
+      "physical_rect": {
+        "x": 2.0,
+        "y": 1.0,
+        "width": 0.6666667,
+        "height": 1.0
+      },
+      "wrap_u": true,
+      "wrap_v": false,
+      "material_recipe": "cliff_side",
+      "seed": 128034743844873,
+      "orientation": "upright"
+    },
+    {
+      "id": "trim_bottom_worn_cracked_plaster",
+      "pixel_rect": {
+        "x": 2048,
+        "y": 768,
+        "width": 512,
+        "height": 768
+      },
+      "physical_rect": {
+        "x": 2.6666667,
+        "y": 1.0,
+        "width": 0.6666667,
+        "height": 1.0
+      },
+      "wrap_u": true,
+      "wrap_v": false,
+      "material_recipe": "worn_cracked_plaster",
+      "seed": 128034743844874,
+      "orientation": "upright"
+    },
+    {
+      "id": "trim_bottom_quarry_wall",
+      "pixel_rect": {
+        "x": 2560,
+        "y": 768,
+        "width": 512,
+        "height": 768
+      },
+      "physical_rect": {
+        "x": 3.3333333,
+        "y": 1.0,
+        "width": 0.6666667,
+        "height": 1.0
+      },
+      "wrap_u": true,
+      "wrap_v": false,
+      "material_recipe": "quarry_wall",
+      "seed": 128034743844875,
+      "orientation": "upright"
+    }
+  ]
+}
