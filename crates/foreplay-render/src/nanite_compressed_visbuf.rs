@@ -1849,6 +1849,7 @@ impl HardwareCompressedVisBufPipeline {
             contents: &routing_init,
             usage: wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::INDIRECT
+                | wgpu::BufferUsages::COPY_DST
                 | wgpu::BufferUsages::COPY_SRC,
         });
 
@@ -2712,6 +2713,14 @@ impl HardwareCompressedVisBufRenderer {
         shade_config: &CompressedVisBufShadeConfig,
         city_lights: &[GpuCityLight],
     ) {
+        // The routing header is zeroed per frame: `execute()` gets this for free because it
+        // allocates the routing buffer from a zero vector on every call. The counters and the
+        // HW indirect args must be per-frame, not cumulative, on the persistent buffer.
+        queue.write_buffer(
+            &self.routing_buf,
+            0,
+            bytemuck::bytes_of(&GpuSwRoutingHeader::default()),
+        );
         let raster_uniforms = build_raster_uniforms(
             self.width,
             self.height,
@@ -3652,6 +3661,10 @@ mod tests {
             .read_back_frame(device, queue)
             .expect("second verification readback");
         assert_eq!(second.rgba8, first.rgba8);
+        assert_eq!(
+            second.routing_counters, first.routing_counters,
+            "per-frame routing counters must not accumulate on the persistent buffer"
+        );
 
         // Composite the resolved texture into an explicit non-sRGB view and read that view back.
         let target = device.create_texture(&wgpu::TextureDescriptor {
