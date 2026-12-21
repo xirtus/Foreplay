@@ -82,7 +82,7 @@ fn identity_mat4() -> [[f32; 4]; 4] {
     ]
 }
 
-/// 16-byte aligned WGSL uniform block (`384` bytes) for [`PERSONA_EYE_WGSL`].
+/// 16-byte aligned WGSL uniform block (`464` bytes) for [`PERSONA_EYE_WGSL`].
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable, Serialize, Deserialize)]
 pub struct PersonaEyeUniforms {
@@ -145,10 +145,20 @@ pub struct PersonaEyeUniforms {
     /// Round 18: `[iris_detail_amount, 0, 0, 0]` (`0.0` = legacy iris; `1.0`
     /// enables extra owned procedural ciliary-zone fibres and stromal crypts).
     pub iris_detail_controls: [f32; 4],
+    /// Round 40 authored iris material: `[primary_u, primary_v, secondary_u, secondary_v]`.
+    pub iris_authored_primary: [f32; 4],
+    /// `[color_blend, color_blend_softness, rotation, shadow_details]`.
+    pub iris_authored_blend: [f32; 4],
+    /// `[limbal_ring_size, limbal_ring_softness, global_saturation, radial_blend]`.
+    pub iris_authored_shape: [f32; 4],
+    /// Authored limbal-ring multiply colour RGBA.
+    pub iris_authored_ring_color: [f32; 4],
+    /// Authored global iris tint RGBA.
+    pub iris_authored_global_tint: [f32; 4],
 }
 
 const _: () = assert!(std::mem::size_of::<PersonaEyeUniforms>().is_multiple_of(16));
-const _: () = assert!(std::mem::size_of::<PersonaEyeUniforms>() == 384);
+const _: () = assert!(std::mem::size_of::<PersonaEyeUniforms>() == 464);
 
 impl Default for PersonaEyeUniforms {
     fn default() -> Self {
@@ -176,6 +186,11 @@ impl Default for PersonaEyeUniforms {
             shadow_params: [0.0; 4],
             shadow_strength: [0.0; 4],
             iris_detail_controls: [0.0; 4],
+            iris_authored_primary: [0.0; 4],
+            iris_authored_blend: [0.0; 4],
+            iris_authored_shape: [0.0; 4],
+            iris_authored_ring_color: [0.0; 4],
+            iris_authored_global_tint: [0.0; 4],
         }
     }
 }
@@ -1131,6 +1146,11 @@ struct PersonaEyeUniforms {
     shadow_params: vec4<f32>,
     shadow_strength: vec4<f32>,
     iris_detail_controls: vec4<f32>,
+    iris_authored_primary: vec4<f32>,
+    iris_authored_blend: vec4<f32>,
+    iris_authored_shape: vec4<f32>,
+    iris_authored_ring_color: vec4<f32>,
+    iris_authored_global_tint: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u_eye: PersonaEyeUniforms;
@@ -1413,12 +1433,24 @@ fn fs_persona_eye(in: EyeVertexOut) -> @location(0) vec4<f32> {
     let eye_tex = textureSample(t_eye_albedo, s_eye_albedo, tex_uv);
     let tex_blend = clamp(eye_tex.a, 0.0, 1.0);
 
+    // Round 40: authored iris material is active only when
+    // `iris_detail_controls.y` is 1. Off keeps the legacy angle exactly
+    // (`select` returns the original `theta`). Rotation uses turns; the
+    // numeric pattern id is a phase fallback because Iris006 has no map.
+    let iris_authored_on = u_eye.iris_detail_controls.y > 0.5;
+    let theta_authored = theta
+        + select(
+            0.0,
+            u_eye.iris_authored_blend.z * 6.2831853 + u_eye.iris_detail_controls.z * 0.37,
+            iris_authored_on,
+        );
+
     // Multi-frequency procedural radial stromal fibers, crypts, collarette, and dark limbal ring.
-    let fiber_jitter = value_noise_eye(vec2<f32>(cos(theta) * 6.0, sin(theta) * 6.0) + iris_pos.xy * 12.0);
-    let radial_coarse = 0.5 + 0.5 * sin(theta * 30.0 + fiber_jitter * 2.2);
-    let radial_fine = 0.5 + 0.5 * sin(theta * 64.0 + fiber_jitter * 3.8);
-    let radial_micro = 0.5 + 0.5 * sin(theta * 128.0 - iris_t * 9.0 + fiber_jitter * 2.4);
-    let crypt_noise = value_noise_eye(vec2<f32>(theta * 9.0, iris_t * 16.0));
+    let fiber_jitter = value_noise_eye(vec2<f32>(cos(theta_authored) * 6.0, sin(theta_authored) * 6.0) + iris_pos.xy * 12.0);
+    let radial_coarse = 0.5 + 0.5 * sin(theta_authored * 30.0 + fiber_jitter * 2.2);
+    let radial_fine = 0.5 + 0.5 * sin(theta_authored * 64.0 + fiber_jitter * 3.8);
+    let radial_micro = 0.5 + 0.5 * sin(theta_authored * 128.0 - iris_t * 9.0 + fiber_jitter * 2.4);
+    let crypt_noise = value_noise_eye(vec2<f32>(theta_authored * 9.0, iris_t * 16.0));
     let furrow_noise = 0.85 + 0.15 * sin(iris_t * 28.0 + fiber_jitter * 1.9);
     let base_fiber_pattern = mix(mix(radial_coarse, radial_fine, 0.55), radial_micro, 0.38)
         * (0.62 + 0.38 * crypt_noise)
@@ -1429,9 +1461,9 @@ fn fs_persona_eye(in: EyeVertexOut) -> @location(0) vec4<f32> {
     // irregular stromal crypts; no authored iris map is sampled. At 0 this is
     // a numerical no-op (mix with 0 / multiply by 1).
     let iris_detail_amount = clamp(u_eye.iris_detail_controls.x, 0.0, 1.0);
-    let detail_warp = value_noise_eye(vec2<f32>(theta * 5.0 + 1.7, iris_t * 7.0 + 0.4));
-    let detail_crypt_noise = value_noise_eye(vec2<f32>(theta * 17.0 + detail_warp * 2.4, iris_t * 5.0 - 1.3));
-    let detail_rays = 0.5 + 0.5 * sin(theta * 96.0 + fiber_jitter * 5.5 + iris_t * 13.0 + detail_warp * 2.5);
+    let detail_warp = value_noise_eye(vec2<f32>(theta_authored * 5.0 + 1.7, iris_t * 7.0 + 0.4));
+    let detail_crypt_noise = value_noise_eye(vec2<f32>(theta_authored * 17.0 + detail_warp * 2.4, iris_t * 5.0 - 1.3));
+    let detail_rays = 0.5 + 0.5 * sin(theta_authored * 96.0 + fiber_jitter * 5.5 + iris_t * 13.0 + detail_warp * 2.5);
     let detail_pattern = detail_rays * (0.55 + 0.45 * detail_crypt_noise);
     let fiber_pattern = mix(
         base_fiber_pattern,
@@ -1439,8 +1471,39 @@ fn fs_persona_eye(in: EyeVertexOut) -> @location(0) vec4<f32> {
         iris_detail_amount,
     );
 
-    let contrast = clamp(u_eye.iris_fiber_contrast, 0.0, 1.0);
-    let base_iris = clamp(u_eye.iris_color_rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    let contrast_base = clamp(u_eye.iris_fiber_contrast, 0.0, 1.0);
+    let contrast = select(
+        contrast_base,
+        clamp(u_eye.iris_authored_blend.w, 0.0, 1.0),
+        iris_authored_on,
+    );
+    let base_iris_legacy = clamp(u_eye.iris_color_rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+
+    // Round 40 authored iris: global tint/value, radial primary->secondary
+    // blend amount/softness, plus the authored shadow-detail contrast above.
+    // The U picker coordinates are palette lookups; without the MetaHuman
+    // Iris006 palette/LUT they cannot be decoded into RGB and stay in the
+    // uniform for the receipt only (explicit missing-input no-go).
+    let auth_primary_v = clamp(u_eye.iris_authored_primary.y, 0.0, 1.0);
+    let auth_secondary_v = clamp(u_eye.iris_authored_primary.w, 0.0, 1.0);
+    let auth_tint = clamp(u_eye.iris_authored_global_tint.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    let auth_tint_a = clamp(u_eye.iris_authored_global_tint.a, 0.0, 1.0);
+    let auth_color = clamp(
+        mix(base_iris_legacy, base_iris_legacy * auth_tint * auth_primary_v, auth_tint_a),
+        vec3<f32>(0.0),
+        vec3<f32>(1.0),
+    );
+    let auth_secondary = clamp(
+        auth_color * (auth_secondary_v / max(auth_primary_v, 0.05)),
+        vec3<f32>(0.0),
+        vec3<f32>(1.0),
+    );
+    let auth_soft = clamp(u_eye.iris_authored_blend.y, 0.001, 1.0);
+    let auth_radial = smoothstep(0.5 - 0.5 * auth_soft, 0.5 + 0.5 * auth_soft, iris_t);
+    let auth_blend_t = select(fiber_pattern, auth_radial, u_eye.iris_authored_shape.w > 0.5);
+    let auth_blend_w = clamp(u_eye.iris_authored_blend.x, 0.0, 1.0) * auth_blend_t;
+    let auth_blended = mix(auth_color, auth_secondary, auth_blend_w);
+    let base_iris = select(base_iris_legacy, auth_blended, iris_authored_on);
     let col_edge = 0.30 + (fiber_jitter - 0.5) * 0.09
         + iris_detail_amount * (detail_warp - 0.5) * 0.08;
     let col_d = (iris_t - col_edge) / 0.11;
@@ -1457,9 +1520,32 @@ fn fs_persona_eye(in: EyeVertexOut) -> @location(0) vec4<f32> {
     // Subtle pupillary sphincter darkening right around the pupil aperture + crisp limbal ring.
     let sphincter_ao = mix(0.68, 1.0, smoothstep(0.0, 0.18, iris_t));
     let limbus_dark = clamp(u_eye.limbus_darkening, 0.0, 1.0);
-    let limbus_mask = smoothstep(0.72, 1.0, iris_t);
+    let limbus_start = select(
+        0.72,
+        clamp(u_eye.iris_authored_shape.x, 0.0, 0.98),
+        iris_authored_on,
+    );
+    let limbus_width = select(
+        0.28,
+        clamp(u_eye.iris_authored_shape.y, 0.001, 1.0),
+        iris_authored_on,
+    );
+    let limbus_mask = smoothstep(limbus_start, min(limbus_start + limbus_width, 1.0), iris_t);
     let iris_rim_darkening = smoothstep(0.34, 1.0, iris_t) * clamp(u_eye.iris_shape.x, 0.0, 1.0);
-    let iris_proc = fiber_shaded * sphincter_ao * (1.0 - iris_rim_darkening) * (1.0 - limbus_mask * limbus_dark * 0.82);
+    let iris_proc_legacy = fiber_shaded * sphincter_ao * (1.0 - iris_rim_darkening) * (1.0 - limbus_mask * limbus_dark * 0.82);
+    let auth_sat_luma = dot(fiber_shaded, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let auth_sat = clamp(u_eye.iris_authored_shape.z, 0.0, 4.0);
+    let fiber_shaded_auth = clamp(
+        mix(vec3<f32>(auth_sat_luma), fiber_shaded, auth_sat),
+        vec3<f32>(0.0),
+        vec3<f32>(1.0),
+    );
+    let iris_proc_auth_base = fiber_shaded_auth * sphincter_ao
+        * (1.0 - iris_rim_darkening) * (1.0 - limbus_mask * limbus_dark * 0.82);
+    let auth_ring_mix = clamp(limbus_mask * clamp(u_eye.iris_authored_ring_color.a, 0.0, 1.0), 0.0, 1.0);
+    let iris_proc_auth = iris_proc_auth_base
+        * mix(vec3<f32>(1.0), clamp(u_eye.iris_authored_ring_color.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), auth_ring_mix);
+    let iris_proc = select(iris_proc_legacy, iris_proc_auth, iris_authored_on);
 
     // Seamlessly blend optional Eyes_Color.png texture with procedural fiber depth & limbus.
     let iris_textured = eye_tex.rgb
@@ -2164,7 +2250,11 @@ mod tests {
         assert_eq!(defaults.shadow_strength, [0.0; 4]);
         assert_eq!(defaults.shadow_view_proj, [[0.0; 4]; 4]);
         assert_eq!(defaults.iris_detail_controls, [0.0; 4]);
+        assert_eq!(defaults.iris_authored_primary, [0.0; 4]);
+        assert_eq!(defaults.iris_authored_blend, [0.0; 4]);
+        assert_eq!(defaults.iris_authored_shape, [0.0; 4]);
         assert!(PERSONA_EYE_WGSL.contains("iris_detail_controls: vec4<f32>"));
+        assert!(PERSONA_EYE_WGSL.contains("iris_authored_primary: vec4<f32>"));
         assert!(PERSONA_EYE_WGSL.contains("detail_crypt_occlusion"));
         assert!(PERSONA_EYE_WGSL.contains("shadow_view_proj: mat4x4<f32>"));
         assert!(PERSONA_EYE_WGSL.contains("@group(0) @binding(3) var t_eye_shadow_map"));
@@ -2176,7 +2266,7 @@ mod tests {
     #[test]
     fn gpu_uniforms_and_structs_16_byte_aligned() {
         assert_eq!(std::mem::size_of::<PersonaEyeUniforms>() % 16, 0);
-        assert_eq!(std::mem::size_of::<PersonaEyeUniforms>(), 384);
+        assert_eq!(std::mem::size_of::<PersonaEyeUniforms>(), 464);
         assert_eq!(std::mem::size_of::<PersonaSkinMicroUniforms>() % 16, 0);
         assert_eq!(std::mem::size_of::<PersonaSkinMicroUniforms>(), 32);
         assert_eq!(std::mem::size_of::<PersonaKanFasciaUniforms>() % 16, 0);

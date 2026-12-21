@@ -1,7 +1,7 @@
 # Super Persona status
 
-**Snapshot:** 2026-12-21 **17:14 CST**, round-39 status refresh (after the
-round-39 G4 re-audit). [super-persona.md](super-persona.md) is the target
+**Snapshot:** 2026-12-21 **17:18 CST**, round-40 status refresh (after the
+round-39 G4 re-audit; G5 audit starting). [super-persona.md](super-persona.md) is the target
 specification; [super-persona-gap-audit.md](super-persona-gap-audit.md) is the
 gap register. Counts are reported evidence; this docs-only refresh did not
 re-run suites. Gate receipts were not modified. “Verified” is component
@@ -13,6 +13,14 @@ evidence, not a signed gate.
 still FAIL — 3 PASS / 1 FAIL: G4-1 PASS, G4-2 PASS, G4-3 PASS, G4-4 FAIL. No
 G4 candidate; no G5.** No G5–G8 receipt; no signed gate, parity or
 release-clearance claim.
+
+**Round-40 status:** G4 remains **FAIL 3/4** from the latest (round39) receipt;
+do not claim a G4 pass. **G5 audit is starting** (lead-reported); at this
+snapshot there is no G5 receipt, G5 gate log artifact, or G5 result in
+`docs/persona/gates`, and no round40 G4/G5 docs change had landed. No G5
+claim; no G5 candidate. G5 is the groom/garment/cloth/material gate
+(three MC Tina grooms full counts, cloth sims, attachments/LOD); actual audit
+evidence must be recorded when it appears.
 
 **G4-4 is materially moved but not closed.** Round-38 follow-up work, accepted
 as evidence by the round-39 receipt:
@@ -112,7 +120,8 @@ all-targets run. G0 snapshot counts remain persona all-targets274/0/7
   (`0b386904…`); G2 round32 candidate PASS4/4 (`232bcd89…`).
 - **G4:** **FAIL — 3 PASS / 1 FAIL** (round39, HEAD`169b2b3…`, digest
   `32eb10d7…`): G4-1,G4-2,G4-3 PASS; G4-4 FAIL. No candidate.
-- **G5–G8:** no receipt.
+- **G5:** audit starting (lead-reported; no G5 receipt/log artifact at snapshot).
+- **G6–G8:** no receipt.
 
 ## Top remaining gates / latest priorities
 
@@ -136,7 +145,10 @@ all-targets run. G0 snapshot counts remain persona all-targets274/0/7
 5. **MHR/ANSUR body, hair, face:** macro preview rest-only/no correctives;
    ANSUR A3 fails; H06 opt-in; LOD1 Studio-only; iris opt-in/procedural; no
    authored maps/parity.
-6. **Release:** no G5–G8 receipt; no legal clearance.
+6. **G5 audit starting:** lead-reported; no G5 receipt/log artifact yet. Do
+   not confuse this with a G5 pass; G4 remains FAIL3/4 and all G4-4 residuals
+   stay. Record G5 evidence only when its own gate log/receipt appears.
+7. **Release:** no G5–G8 receipt; no legal clearance.
 
 ## Stale claims still in other docs (not rewritten here)
 

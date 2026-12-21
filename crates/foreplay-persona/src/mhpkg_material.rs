@@ -517,6 +517,195 @@ pub fn is_skin_ui_setter_name(name: &str) -> bool {
     MH_SKIN_UI_SETTER_TEXTURE_NAMES.contains(&name)
 }
 
+/// What backs one skin/eye/teeth channel on the real MC Tina package.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MhpkgChannelSourceKind {
+    /// Authored character-look texture override (present; wired by the preview).
+    LookOverride,
+    /// Authored baked-instance texture on the skin material (present).
+    BakedInstance,
+    /// Only the material's placeholder texture exists (not authored data).
+    MaterialPlaceholder,
+    /// A default gray material texture exists (not authored skin/beauty data).
+    DefaultMaterialTexture,
+    /// The package has no texture for this channel.
+    Absent,
+    /// Engine shader generated; no texture asset (e.g. procedural iris).
+    Procedural,
+}
+
+/// One row of the per-surface channel availability evidence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MhpkgSurfaceChannelRow {
+    pub surface: &'static str,
+    pub channel: &'static str,
+    pub kind: MhpkgChannelSourceKind,
+    /// The real texture asset (or the material parameter placeholder).
+    pub asset: &'static str,
+    /// What the preview uses when no authored channel exists.
+    pub fallback: &'static str,
+}
+
+/// Availability of the real MC Tina per-surface channels (texture-pixel evidence
+/// `persona-mc-tina-texture-pixels.json`, `persona-mc-tina-textures.json` and the
+/// look JSON overrides). No channel here is invented: missing ones are explicit.
+pub const MC_TINA_SURFACE_CHANNEL_COVERAGE: [MhpkgSurfaceChannelRow; 16] = [
+    MhpkgSurfaceChannelRow {
+        surface: "face",
+        channel: "basecolor",
+        kind: MhpkgChannelSourceKind::LookOverride,
+        asset: "Head.png 4096 (Tex/head/Head)",
+        fallback: "",
+    },
+    MhpkgSurfaceChannelRow {
+        surface: "face",
+        channel: "normal",
+        kind: MhpkgChannelSourceKind::LookOverride,
+        asset: "2__5a7ff111.png 4096 (Tex/head/2)",
+        fallback: "",
+    },
+    MhpkgSurfaceChannelRow {
+        surface: "face",
+        channel: "srmf",
+        kind: MhpkgChannelSourceKind::MaterialPlaceholder,
+        asset: "T_Flat_Black_M (SRMF Baked placeholder)",
+        fallback: "constant CLAY_SRMF [112,184,255,0]",
+    },
+    MhpkgSurfaceChannelRow {
+        surface: "face",
+        channel: "scatter",
+        kind: MhpkgChannelSourceKind::MaterialPlaceholder,
+        asset: "T_Flat_White_C (Scatter Baked placeholder)",
+        fallback: "scalar scatter_radius_mm 0.06",
+    },
+    MhpkgSurfaceChannelRow {
+        surface: "teeth",
+        channel: "basecolor",
+        kind: MhpkgChannelSourceKind::DefaultMaterialTexture,
+        asset: "T_Gray_Teeth_D 1024 sRGB",
+        fallback: "",
+    },
+    MhpkgSurfaceChannelRow {
+        surface: "teeth",
+        channel: "normal",
+        kind: MhpkgChannelSourceKind::DefaultMaterialTexture,
+        asset: "T_Gray_N 64 normal (MF_GrayNormal)",
+        fallback: "",
+    },
+    MhpkgSurfaceChannelRow {
+        surface: "teeth",
+        channel: "srmf",
+        kind: MhpkgChannelSourceKind::Absent,
+        asset: "none",
+        fallback: "constant CLAY_SRMF [112,184,255,0]",
+    },
+    MhpkgSurfaceChannelRow {
+        surface: "teeth",
+        channel: "scatter",
+        kind: MhpkgChannelSourceKind::Absent,
+        asset: "none",
+        fallback: "none",
+    },
+    MhpkgSurfaceChannelRow {
+        surface: "eyes",
+        channel: "basecolor",
+        kind: MhpkgChannelSourceKind::DefaultMaterialTexture,
+        asset: "T_Gray_Eyes_D 1024 sRGB",
+        fallback: "",
+    },
+    MhpkgSurfaceChannelRow {
+        surface: "eyes",
+        channel: "normal",
+        kind: MhpkgChannelSourceKind::Absent,
+        asset: "none",
+        fallback: "procedural eye shader only",
+    },
+    MhpkgSurfaceChannelRow {
+        surface: "eyes",
+        channel: "srmf",
+        kind: MhpkgChannelSourceKind::Absent,
+        asset: "none",
+        fallback: "constant CLAY_SRMF [112,184,255,0]",
+    },
+    MhpkgSurfaceChannelRow {
+        surface: "eyes",
+        channel: "scatter",
+        kind: MhpkgChannelSourceKind::Absent,
+        asset: "none",
+        fallback: "none",
+    },
+    MhpkgSurfaceChannelRow {
+        surface: "body",
+        channel: "basecolor",
+        kind: MhpkgChannelSourceKind::LookOverride,
+        asset: "Body.png 4096 (Tex/Body/Body)",
+        fallback: "",
+    },
+    MhpkgSurfaceChannelRow {
+        surface: "body",
+        channel: "normal",
+        kind: MhpkgChannelSourceKind::LookOverride,
+        asset: "2__7db508b9.png 4096 flat (Tex/Body/2)",
+        fallback: "",
+    },
+    MhpkgSurfaceChannelRow {
+        surface: "body",
+        channel: "srmf",
+        kind: MhpkgChannelSourceKind::BakedInstance,
+        asset: "T_Body_SRMF 4096",
+        fallback: "",
+    },
+    MhpkgSurfaceChannelRow {
+        surface: "body",
+        channel: "scatter",
+        kind: MhpkgChannelSourceKind::BakedInstance,
+        asset: "T_Body_Scatter 512",
+        fallback: "",
+    },
+];
+
+/// The MC Tina rows that have no authored source data (placeholder or absent).
+#[must_use]
+pub fn mc_tina_unbacked_surface_channels() -> Vec<&'static MhpkgSurfaceChannelRow> {
+    MC_TINA_SURFACE_CHANNEL_COVERAGE
+        .iter()
+        .filter(|row| {
+            matches!(
+                row.kind,
+                MhpkgChannelSourceKind::MaterialPlaceholder | MhpkgChannelSourceKind::Absent
+            )
+        })
+        .collect()
+}
+
+/// Explicit, gate-usable warning lines for channels without authored source data.
+/// These are reported rather than fabricated.
+#[must_use]
+pub fn mc_tina_unbacked_channel_warnings() -> Vec<String> {
+    mc_tina_unbacked_surface_channels()
+        .into_iter()
+        .map(|row| {
+            format!(
+                "warning: MC Tina {} {} has no authored source ({}); preview fallback: {}",
+                row.surface, row.channel, row.asset, row.fallback
+            )
+        })
+        .collect()
+}
+
+/// `true` when the package has an authored per-texel SRMF map for this surface.
+#[must_use]
+pub fn surface_has_authored_srmf(surface: &str) -> bool {
+    MC_TINA_SURFACE_CHANNEL_COVERAGE.iter().any(|row| {
+        row.surface == surface
+            && row.channel == "srmf"
+            && matches!(
+                row.kind,
+                MhpkgChannelSourceKind::LookOverride | MhpkgChannelSourceKind::BakedInstance
+            )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -732,6 +921,45 @@ mod tests {
             MH_SKIN_BAKED_PARAMETER_NAMES
                 .iter()
                 .all(|name| !is_skin_ui_setter_name(name))
+        );
+    }
+
+    #[test]
+    fn mc_tina_surface_channel_coverage_reports_missing_face_teeth_eye_srmf_and_scatter() {
+        // Only the body has authored per-texel SRMF (and scatter).
+        assert!(surface_has_authored_srmf("body"));
+        assert!(!surface_has_authored_srmf("face"));
+        assert!(!surface_has_authored_srmf("teeth"));
+        assert!(!surface_has_authored_srmf("eyes"));
+        let unbacked = mc_tina_unbacked_surface_channels();
+        let keys: Vec<(&str, &str)> = unbacked
+            .iter()
+            .map(|row| (row.surface, row.channel))
+            .collect();
+        assert_eq!(keys.len(), 7);
+        assert!(keys.contains(&("face", "srmf")));
+        assert!(keys.contains(&("face", "scatter")));
+        assert!(keys.contains(&("teeth", "srmf")));
+        assert!(keys.contains(&("eyes", "normal")));
+        assert!(keys.contains(&("eyes", "srmf")));
+        // The authored face normal override exists and is wired (not a placeholder).
+        let face_normal = MC_TINA_SURFACE_CHANNEL_COVERAGE
+            .iter()
+            .find(|row| row.surface == "face" && row.channel == "normal")
+            .unwrap();
+        assert_eq!(face_normal.kind, MhpkgChannelSourceKind::LookOverride);
+        assert!(face_normal.asset.contains("2__5a7ff111"));
+        let warnings = mc_tina_unbacked_channel_warnings();
+        assert_eq!(warnings.len(), 7);
+        assert!(
+            warnings
+                .iter()
+                .all(|line| line.starts_with("warning: MC Tina "))
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|line| line.contains("face srmf") && line.contains("T_Flat_Black_M"))
         );
     }
 }

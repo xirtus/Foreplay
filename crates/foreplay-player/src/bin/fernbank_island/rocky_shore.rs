@@ -76,6 +76,10 @@ struct Study {
     water_count: usize,
     water_indices: Vec<u32>,
     water_index_count: usize,
+    /// Pre-T5 0.40 m water lattice: its own base ground height per vertex.
+    /// (The solid beach mesh is refined to 0.10 m; the translucent water
+    /// sheet keeps the original coarse topology so its look is unchanged.)
+    water_base_y: Vec<f32>,
     ocean: OceanWaveField,
     spray: Vec<Droplet>,
     breakers: ShoreBreakers,
@@ -151,6 +155,12 @@ impl Study {
         }
         zs.extend([40.0, 64.0, 120.0]);
 
+        // The pre-T5 0.40 m water lattice. Keep it exactly as it was (no dense
+        // insertions): a 0.10 m water sheet sampling the 0.40 m breaker
+        // reconstruction crenellated the shoreline in 03.
+        let water_xs = xs.clone();
+        let water_zs = zs.clone();
+
         // T5 granular refinement: inside the active swash strip replace the
         // 0.40 m rows/columns with the 0.10 m ShoreBed support. The resulting
         // tessellation samples the same field the water solver reads; a 0.30 m
@@ -182,7 +192,6 @@ impl Study {
                 heights.push(terrain_height(x, z));
             }
         }
-        let mut water = Vec::with_capacity(cols * rows + MAX_SPRAY * 4);
         let mut solid = Vec::with_capacity(cols * rows);
         for row in 0..rows {
             let z = zs[row];
@@ -223,6 +232,29 @@ impl Study {
                     1.0,
                     [255; 4],
                 ));
+            }
+        }
+        // Refined 0.10 m solid indices.
+        let mut solid_indices = Vec::with_capacity((cols - 1) * (rows - 1) * 6);
+        for z in 0..rows - 1 {
+            for x in 0..cols - 1 {
+                let a = (z * cols + x) as u32;
+                let b = a + cols as u32;
+                solid_indices.extend_from_slice(&[a, b, a + 1, a + 1, b, b + 1]);
+            }
+        }
+
+        // Separate, pre-T5 0.40 m water mesh: its own vertices, base ground
+        // heights and indices. No refinement here.
+        let water_cols = water_xs.len();
+        let water_rows = water_zs.len();
+        let mut water = Vec::with_capacity(water_cols * water_rows + MAX_SPRAY * 4);
+        let mut water_base_y = Vec::with_capacity(water_cols * water_rows);
+        for &z in &water_zs {
+            for &x in &water_xs {
+                let y = terrain_height(x, z);
+                water_base_y.push(y);
+                let p = Vec3::new(x, y, z) + SURF_COVE_POS;
                 water.push(TranslucentVertex {
                     position: p.to_array(),
                     kind: WATER,
@@ -233,15 +265,15 @@ impl Study {
             }
         }
         let water_count = water.len();
-        let mut indices = Vec::with_capacity((xs.len() - 1) * (zs.len() - 1) * 6);
-        for z in 0..zs.len() - 1 {
-            for x in 0..xs.len() - 1 {
-                let a = (z * xs.len() + x) as u32;
-                let b = a + xs.len() as u32;
-                indices.extend_from_slice(&[a, b, a + 1, a + 1, b, b + 1]);
+        let mut water_indices = Vec::with_capacity((water_cols - 1) * (water_rows - 1) * 6);
+        for z in 0..water_rows - 1 {
+            for x in 0..water_cols - 1 {
+                let a = (z * water_cols + x) as u32;
+                let b = a + water_cols as u32;
+                water_indices.extend_from_slice(&[a, b, a + 1, a + 1, b, b + 1]);
             }
         }
-        let mut solid_indices = indices.clone();
+        let water_index_count = water_indices.len();
         let beach_end = solid.len();
         let mut rock_ranges = Vec::new();
         for rock in rocks {
@@ -280,8 +312,9 @@ impl Study {
             rock_ranges,
             water,
             water_count,
-            water_index_count: indices.len(),
-            water_indices: indices,
+            water_indices,
+            water_index_count,
+            water_base_y,
             ocean: OceanWaveField::default(),
             spray: Vec::with_capacity(MAX_SPRAY),
             breakers: ShoreBreakers::default(),
@@ -515,7 +548,12 @@ impl Study {
 
         let downwash = self.dragon.downwash();
         for (i, water) in self.water.iter_mut().enumerate() {
-            let p = Vec3::from_array(self.solid[i].position) - SURF_COVE_POS;
+            // Water has its own coarse (pre-T5) topology; never index solid by
+            // the water vertex index. Ground = base + current bed delta.
+            let local_x = water.position[0] - SURF_COVE_POS.x;
+            let local_z = water.position[2] - SURF_COVE_POS.z;
+            let ground = self.water_base_y[i] + self.bed.sample_delta(local_x, local_z);
+            let p = Vec3::new(local_x, ground, local_z);
             let outside_x = (p.x - p.x.clamp(first.x, last.x)).abs();
             let offshore = (first.y - p.z).max(0.0);
             let open_sea = || {

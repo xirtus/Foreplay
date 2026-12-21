@@ -131,5 +131,16 @@
     "consumer": "foreplay-editor super_persona_preview: skin_preview_textures_with_look, preview_look_complexion, render_preview_rgba_look_with_look_params, render_preview_rgba_look_from_runtime_look",
     "legacy_default": "None/empty params delegates to unchanged skin_preview_textures cache and SkinComplexionParams::default",
     "tests": "runtime_look 3 passed; editor lib check OK; round39 retry: preview_look_params_apply_the_runtime_look_to_skin_textures_complexion_and_render 1 passed (0 failed, 240 filtered, 14.11s)"
+  },
+  "round40_studio_consumer": {
+    "state": "super_persona_preview_use_runtime_look default false",
+    "ui": "Body preview checkbox: Use RuntimeLook preview params (authored look JSON -> typed layer consumer); summary label applied 4/158 active fields (12 source fields); unsupported 146; unavailable tears, wetness",
+    "api": [
+      "set_super_persona_runtime_look_preview(bool)",
+      "runtime_look_preview_summary() -> Option<RuntimeLookPreviewSummary>"
+    ],
+    "render_path": "attached MhpkgLookSpec -> to_runtime_look() -> render_preview_rgba_look_from_runtime_look; fallback legacy render_preview_rgba_look; clay ignores flag",
+    "test": "persona_studio::tests::studio_runtime_look_preview_is_opt_in_and_renders_with_authored_params: 1 passed, 0 failed, 241 filtered, 26.81s",
+    "default": "unchanged: flag false => legacy byte-identical; disabled render equals legacy frame"
   }
 }

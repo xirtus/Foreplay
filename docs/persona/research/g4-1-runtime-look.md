@@ -204,3 +204,36 @@ finished OK after wiring. Round-39 retry:
 → **1 passed, 0 failed** (240 filtered out; 14.11 s), confirming the authored
 look changes the synthesized SRMF/albedo and the rendered preview pixels while
 `None` equals the legacy path.
+
+---
+
+## Round 40 — bounded Studio opt-in control (consumer proof)
+
+`crates/foreplay-editor/src/persona_studio.rs`:
+
+- State `super_persona_preview_use_runtime_look: bool`, initialized **false**
+  everywhere (default path unchanged).
+- Header/checkbox in the Body preview controls: "Use RuntimeLook preview
+  params (authored look JSON → typed layer consumer)", enabled only when a
+  look is attached and the skin look is on. Hover text names the 12/158
+  applied fields. Changing it calls `render_super_persona_preview()` when a
+  frame exists and sets `last_status`.
+- `set_super_persona_runtime_look_preview(enabled)` public toggle;
+  `runtime_look_preview_summary() -> Option<RuntimeLookPreviewSummary>`.
+- `render_super_persona_preview()`: when the flag is on (and Skin look is on)
+  it builds `self.super_persona.look().map(|l| l.to_runtime_look())` and calls
+  `render_preview_rgba_look_from_runtime_look(...)`; otherwise the exact
+  legacy `render_preview_rgba_look(...)` path. Clay look ignores the flag.
+- Under the checkbox the Studio shows
+  `RuntimeLook preview · RuntimeLook preview params: applied 4/158 active fields (12 source fields); unsupported 146 active fields; unavailable: tears, wetness`
+  plus the 4 applied mapping lines.
+
+Headless test:
+`persona_studio::tests::studio_runtime_look_preview_is_opt_in_and_renders_with_authored_params`
+— **1 passed, 0 failed (241 filtered out, 26.81 s)**.
+It opens a temp Super Persona project, attaches the MC Tina look JSON via
+`replace_look_from_path`, asserts default flag false + no summary, summary
+applied 12 / active 158 / unsupported 146, renders legacy Skin look, enables
+the control → >500 px change, disables → byte-identical legacy frame, then
+runs the headless Body-tab egui draw (checkbox + summary label path).
+`cargo check -p foreplay-editor --lib` was clean after the edits.

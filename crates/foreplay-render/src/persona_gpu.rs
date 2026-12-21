@@ -1374,6 +1374,41 @@ pub struct PersonaStudioLightingOverride {
     pub black_background: bool,
 }
 
+/// Round 40: authored MetaHuman iris material numbers. These are the raw
+/// authored values (not a generated map); the shader applies a documented
+/// procedural interpretation. `primary_color_uv` and `secondary_color_uv` are
+/// UE iris-picker coordinates and have no RGB meaning without the unavailable
+/// Iris006 lookup/palette; the shader keeps them in the uniform for receipts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PersonaEyeIrisAuthored {
+    /// `[primary_color_u, primary_color_v]`.
+    pub primary_color_uv: [f32; 2],
+    /// `[secondary_color_u, secondary_color_v]`.
+    pub secondary_color_uv: [f32; 2],
+    /// Authored radial colour blend amount in `[0,1]`.
+    pub color_blend: f32,
+    /// Authored colour blend softness in `[0,1]`.
+    pub color_blend_softness: f32,
+    /// Authored iris pattern rotation.
+    pub rotation: f32,
+    /// Authored iris shadow detail / fibre contrast.
+    pub shadow_details: f32,
+    /// Authored limbal-ring size.
+    pub limbal_ring_size: f32,
+    /// Authored limbal-ring softness.
+    pub limbal_ring_softness: f32,
+    /// Authored limbal-ring multiply colour RGBA.
+    pub limbal_ring_color: [f32; 4],
+    /// Authored global iris saturation.
+    pub global_saturation: f32,
+    /// Authored global iris tint RGBA.
+    pub global_tint: [f32; 4],
+    /// Numeric pattern label (Iris006 -> 6); no pattern atlas is available.
+    pub pattern_id: u32,
+    /// `true` for the authored `Radial` blend, `false` for structural.
+    pub radial_blend: bool,
+}
+
 /// Optional authored eye-look parameters for the procedural corneal eye pass.
 ///
 /// `MhpkgLookSpec::eyes_settings` carries per-eye pupil dilation, limbal ring
@@ -1423,6 +1458,9 @@ pub struct PersonaEyeLookOverride {
     /// legacy pattern, byte-identical). Adds finer ciliary-zone fibres and
     /// irregular stromal crypts; no authored iris texture is required.
     pub iris_detail: f32,
+    /// Round 40: authored iris material numbers from the MetaHuman look.
+    /// `None` leaves every prior tile byte-identical.
+    pub iris_authored: Option<PersonaEyeIrisAuthored>,
 }
 
 /// 16-byte aligned frame and 3-point studio lighting uniform block for [`PERSONA_MESH_SSS_WGSL`].
@@ -5956,6 +5994,30 @@ impl crate::WgpuRenderDevice {
                             [look.shadow_occlusion.clamp(0.0, 1.0), 0.0, 0.0, 0.0];
                         eye_uniforms.iris_detail_controls =
                             [look.iris_detail.clamp(0.0, 1.0), 0.0, 0.0, 0.0];
+                        if let Some(iris) = look.iris_authored {
+                            eye_uniforms.iris_authored_primary = [
+                                iris.primary_color_uv[0],
+                                iris.primary_color_uv[1],
+                                iris.secondary_color_uv[0],
+                                iris.secondary_color_uv[1],
+                            ];
+                            eye_uniforms.iris_authored_blend = [
+                                iris.color_blend,
+                                iris.color_blend_softness,
+                                iris.rotation,
+                                iris.shadow_details,
+                            ];
+                            eye_uniforms.iris_authored_shape = [
+                                iris.limbal_ring_size,
+                                iris.limbal_ring_softness,
+                                iris.global_saturation,
+                                if iris.radial_blend { 1.0 } else { 0.0 },
+                            ];
+                            eye_uniforms.iris_authored_ring_color = iris.limbal_ring_color;
+                            eye_uniforms.iris_authored_global_tint = iris.global_tint;
+                            eye_uniforms.iris_detail_controls[1] = 1.0;
+                            eye_uniforms.iris_detail_controls[2] = iris.pattern_id as f32;
+                        }
                     }
                     let eye_u_buf = ep.create_uniform_buffer(device, &eye_uniforms);
                     let eye_albedo_opt = if mesh.albedo_rgba.is_some() {
@@ -8885,6 +8947,7 @@ mod tests {
             socket_ao: 0.0,
             shadow_occlusion: 0.0,
             iris_detail: 0.0,
+            iris_authored: None,
         });
         let overridden = device
             .render_persona_character_offscreen_rgba(&looked, &[sub()], 96, 96)
@@ -8980,6 +9043,7 @@ mod tests {
             socket_ao: 0.0,
             shadow_occlusion: 0.0,
             iris_detail: 0.0,
+            iris_authored: None,
         });
         let refined_img = device
             .render_persona_character_offscreen_rgba(&refined, &[sub()], 96, 96)
@@ -9004,6 +9068,7 @@ mod tests {
                 socket_ao: 0.0,
                 shadow_occlusion: 0.0,
                 iris_detail: 0.0,
+                iris_authored: None,
             });
             let aperture_img = device
                 .render_persona_character_offscreen_rgba(&aperture_only, &[sub()], 96, 96)

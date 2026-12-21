@@ -48,7 +48,10 @@ use foreplay_persona::{
     dna_v28_eval::DnaV28Evaluator,
     dna_v28_skin::{DnaV28SkinnedGeometry, skin_dna_v28},
     face_library::{PersonaFaceId, PersonaFaceMesh, PersonaFacePose, mesh_normals},
-    mhpkg_material::{compile_baked_skin_scatter_preview, compile_baked_skin_srmf_preview},
+    mhpkg_material::{
+        MC_TINA_SURFACE_CHANNEL_COVERAGE, compile_baked_skin_scatter_preview,
+        compile_baked_skin_srmf_preview, mc_tina_unbacked_channel_warnings,
+    },
 };
 use foreplay_render::{
     PersonaAuthoredSkinChannels, PersonaCharacterSubmesh, PersonaGpuFrameDispatch,
@@ -1253,6 +1256,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         texture_rest_surface.positions.len(),
         texture_rest_surface.indices.len() / 3,
     );
+
+    println!(
+        "--- MC Tina surface channel coverage (real assets; missing channels are warnings, not fabricated) ---"
+    );
+    for row in MC_TINA_SURFACE_CHANNEL_COVERAGE {
+        println!(
+            "channel coverage: surface={} channel={} kind={:?} asset=\"{}\" fallback=\"{}\"",
+            row.surface, row.channel, row.kind, row.asset, row.fallback
+        );
+    }
+    for warning in mc_tina_unbacked_channel_warnings() {
+        println!("{warning}");
+    }
 
     let head_tex = (head_albedo.as_slice(), texture_width, texture_height);
     let head_norm_tex = (chosen_head_normal, texture_width, texture_height);

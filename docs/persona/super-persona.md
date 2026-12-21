@@ -5,7 +5,7 @@ ordered delivery plan, not a claim that the named work is implemented. Facts
 about the current tree are labelled **Verified**, **Partial** or **Missing**.
 The existing study documents remain the authority for their measurements.
 
-**Status refresh — 2026-12-21 17:14 CST.** The current snapshot is
+**Status refresh — 2026-12-21 17:18 CST.** The current snapshot is
 [super-persona-status.md](super-persona-status.md); the gap register is
 [super-persona-gap-audit.md](super-persona-gap-audit.md). Round-39 reported:
 G0–G3 candidate PASS, unsigned. **G4 round-39 re-audit is still FAIL — 3 PASS
@@ -24,6 +24,14 @@ SRMF/normal; no per-texel face SRMF/normal/Scatter; micro masks/microdetail
 not shaded;146/158 active fields unconsumed; no final all-surface supplied-
 channel board; no fail-closed missing-channel hero gate. **No G4 candidate;
 no G5.** No G5–G8 receipt; no signed gate, parity or release-clearance claim.
+
+**Round-40 status:** G4 remains **FAIL 3/4** from the latest (round39) receipt;
+no G4 pass. **G5 audit is starting** (lead-reported); at this snapshot there
+is no G5 receipt, gate log artifact, or G5 result in `docs/persona/gates`,
+and no round40 G4/G5 docs change had landed. No G5 claim; no G5 candidate.
+G5 is the groom/garment/cloth/material gate (three MC Tina grooms full
+counts, cloth sims, attachments/LOD); actual audit evidence must be recorded
+when it appears.
 
 A **Super Persona** is one portable, fully editable, deterministic human
 character document: identity and anatomy, a complete DNA/MHR rig, expression
@@ -152,7 +160,7 @@ documents remain the authority for their measurements.
 | [super-persona-g2-2-round31.md](super-persona-g2-2-round31.md), [round31 G2-3 follow-up log](gates/logs/G2-r31-precondition-followup.txt) | Round31 animation clip receipt family +2; G2-3 SetIdentitySculpt/BeginProviderJobSubmission owners +2; export_character_document method. Core25; focused55 (13 binaries),Studio39,harness17,check0; later covered by round32 candidate PASS. **Round32 exposure: CLI28,harness30 tools,Studio25/25; export method only.** |
 | [`foreplay-persona/src/lib.rs`](../../crates/foreplay-persona/src/lib.rs) and [`super-persona/src/lib.rs`](../../crates/super-persona/src/lib.rs) | Current module/API inventory including `body_controls`, `authored_groom`, `authored_groom_attachment`, `skin_synthesis`, `ControlTake`, provider ledger and the program/character/wizard modules. |
 
-### 2.2 Verified baseline (round-39 report, 2026-12-21 17:14 CST)
+### 2.2 Verified baseline (round-40 report, 2026-12-21 17:18 CST)
 
 - **Reported counts (round32 G2 candidate PASS):** focused `super-persona`
   **56 passed,0 failed** (13 binaries); Studio `--lib super_persona` **41**;
@@ -396,7 +404,7 @@ Verified.
 | Player / scene runtime | **Partial.** Portable CharacterDocument, ControlTake, scene pins and cast motion studies exist. Player evaluates `CharacterDocument.body_controls` via the shared evaluator: exact rest positions, revision-pinned, morphs/clips compose; all skin-sharing attachments use the prepared field (0 inside/0 edge at neutral, muscle, +5 cm). Player gate 20 passed; body-control slice 7. | Canonical MHR starter only; rest pose once at load. Weighted fallback 4 edge crossings at +5 cm; no seam/contact/cloth solver; no arbitrary-body eval. |
 | Agent / control surface | **Partial.** Round32: Studio25/25, harness30 tools, CLI28 `program-*` cover all25; focused56,Studio41,harness20,cross-surface1. **Round32 G2 candidate PASS4/4, signed:false.** Round31 added animation + G2-3 owners/export method; round32 exposure closed all25. | Deeper partial features remain beyond G2 min; no complete rights/consent policy; G3 round35 candidate PASS4/4, signed:false. G4 round39 re-audit FAIL3/4 (G4-1,G4-2,G4-3 PASS; G4-4 FAIL), no candidate; round38 v38-cal/teeth8,872/channel shading evidence accepted, still no G4-4 pass. Export method no transport. |
 | Provider jobs / augmentation / wizard | **Verified local workflow / Partial product.** Durable `ProviderJobLedger` (Meshy/Tripo/NanoBanana), review gates, idempotent submit/resume/download, optional HTTP adapter; 3 offline-wizard + 8 local-fixture tests. | Paid authenticated jobs and image-reference generation unverified; no complete consent/rights/replace workflow through the program or super-persona UI; no automatic upload. |
-| Distribution, provenance and portability | **Candidate PASS G0/G1/G2/G3, unsigned; G4 round39 FAIL3/4 (no candidate); partial release gate.** G0 `17eeb21f…`;G1 `803d2ed1…`;G2 `232bcd89…`;G3 `0b386904…`; G4 snapshot HEAD`169b2b3…`/digest`32eb10d7…` at23:10:20Z (4,790 files/858,698,452 B): G4-1,G4-2,G4-3 PASS;G4-4 FAIL. | G0–G3 unsigned; G4-4 only failing clause; round38 v38-cal/teeth8,872/channel shading accepted as evidence but no G4-4 pass; round39 test attempt blocked by cargo lock; G5–G8 no receipt; deeper features beyond G2 minimal standard remain partial; no legal clearance; P0/freeze/manifest/clean-bundle remain. |
+| Distribution, provenance and portability | **Candidate PASS G0/G1/G2/G3, unsigned; G4 round39 FAIL3/4 (no candidate); partial release gate.** G0 `17eeb21f…`;G1 `803d2ed1…`;G2 `232bcd89…`;G3 `0b386904…`; G4 snapshot HEAD`169b2b3…`/digest`32eb10d7…` at23:10:20Z (4,790 files/858,698,452 B): G4-1,G4-2,G4-3 PASS;G4-4 FAIL. | G0–G3 unsigned; G4-4 only failing clause; round38 v38-cal/teeth8,872/channel shading accepted as evidence but no G4-4 pass; round39 test attempt blocked by cargo lock; G5 audit starting (lead-reported; no G5 receipt/log artifact at snapshot); G5–G8 no receipt; deeper features beyond G2 minimal standard remain partial; no legal clearance; P0/freeze/manifest/clean-bundle remain. |
 | Reference diversity | **Partial.** 4 reference-character package/DCC examples + 13 existing CharacterDocuments; MC Tina female medium normal build; Halloween normal adult; MHR starter, Andreas and cast studies. | No broad body-type or hair coverage. MC Tina has only 3 long/tied grooms; other examples mostly none. Need targeted full-package and DCC acquisitions (see suite doc). |
 | Blind realism acceptance | **Missing.** Boards are reference comparisons, not a held-out perceptual study; lighting is only an approximate matched-light setup. | Gate G8 after G0–G7; no “perfectly real” claim. |
 
@@ -1005,14 +1013,14 @@ is recorded, not averaged away.
 | **M7** | **Render parity, export and delivery** | Complete assembled render (body/eyes/teeth/groom/cloth/material, multiple lights/views); implement `RenderSnapshot` boundary and export profiles; generic Player loader and Scene references; LOD/budget measurements. | G6 + G7; fresh-process export/reload; player scene smoke; matched-camera audit closes the visual board gaps or lists them. |
 | **M8** | **Agent authoring, augmentation ledger, and release** | Expose all commands/proposals/publish/undo through MCP + OSC; provider/scan jobs with consent, idempotency, resume/reconcile; native starter library and full provenance. Then run the independent perceptual protocol. | G7 + G8; 119 baseline remains; only after G8 may material be called “perfectly real”. |
 
-**Milestone status at the 17:14 round-39 refresh (no gate is signed):** M0
+**Milestone status at the 17:18 round-40 refresh (no gate is signed):** M0
 **partial** (G0/G1/G2/G3 candidate PASS, unsigned); M2 candidate PASS at
 minimal-example G2 standard; G3 candidate PASS4/4 signed:false (snapshot
 0b386904…; Player9,assets5,Studio5). **G4 round39 re-audit FAIL3/4, no
 candidate** (HEAD169b2b3…/digest32eb10d7… at23:10:20Z; 4,790 files/
 858,698,452 B; G4-1 PASS,G4-2 PASS,G4-3 PASS,G4-4 FAIL; round39 test attempt
 blocked by cargo lock; accepted round38 v38-cal/teeth8,872/channel shading/
-preview12-158 evidence). M1 **partial** (package plans13-doc,no complete rights
+preview12-158 evidence). **G5 audit starting** (lead-reported; no receipt/log artifact yet; no G5 claim). M1 **partial** (package plans13-doc,no complete rights
 ledger); M3 **partial** (`mhr_static`rest parity+macro CLI;round24 UI macro
 preview33tests;rest-only;ANSUR A3 fails;G3 candidate PASS); M4 **partial**
 (v16 gates;v18 iris;no parity;G4 FAIL3/4 G4-4 only); M5 **partial** (original

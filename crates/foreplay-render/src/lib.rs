@@ -265,7 +265,7 @@ pub use persona_frame_graph::{
 pub use persona_gpu::{
     PERSONA_DEFORM_COMPUTE_WGSL, PERSONA_HAIR_CARD_WGSL, PERSONA_MESH_SSS_WGSL,
     PERSONA_SKIN_SSS_WGSL, PersonaAuthoredSkinChannels, PersonaCharacterSubmesh,
-    PersonaDeformUniforms, PersonaEyeLookOverride, PersonaGpuFrameDispatch, PersonaHairCardQuadGpu,
+    PersonaDeformUniforms, PersonaEyeIrisAuthored, PersonaEyeLookOverride, PersonaGpuFrameDispatch, PersonaHairCardQuadGpu,
     PersonaHairUniforms, PersonaLineupEntry, PersonaLodBudget, PersonaMeshInput,
     PersonaSkinFrameUniforms, PersonaSkinningMode, PersonaStudioLightingOverride,
 };

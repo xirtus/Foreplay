@@ -882,3 +882,31 @@ this run: metallic=1 changed 3,477 px (mean luma 83.32 → 34.67), fuzz=1 change
 | micro-detail normal/cavity scalars | yes | recorded only |
 | head_wm array 0..9 | yes (order) | weights all 0; no animated shader sampling |
 | runtime UI setter/baked names | yes | name tables only |
+
+## 12. Round 40: face/teeth/eye channel availability (real assets)
+
+Inventory of the real MC Tina package (`persona-mc-tina-texture-pixels.json`,
+`persona-mc-tina-textures.json`, look JSON) is encoded as
+`MC_TINA_SURFACE_CHANNEL_COVERAGE` (16 rows) in `mhpkg_material.rs` and
+summarised in [gates/G4-look-r40-channel-coverage.md](gates/G4-look-r40-channel-coverage.md).
+
+- **Exists and wired:** face basecolor override `Head.png` and face normal
+  override `2__5a7ff111.png` (Tex/head/2); all body channels (basecolor,
+  flat normal override, `T_Body_SRMF`, `T_Body_Scatter`); default gray teeth
+  albedo `T_Gray_Teeth_D`, teeth normal `T_Gray_N` (64²) and eye albedo
+  `T_Gray_Eyes_D` exist as material default textures (not authored beauty
+  data; not yet sampled by the textured diagnostic).
+- **Missing (explicit 7 warnings, never fabricated):** face SRMF
+  (`MI_Head_Baked_LOD0.SRMF Baked` is the all-zero 32² placeholder
+  `T_Flat_Black_M`), face scatter (`T_Flat_White_C`), teeth SRMF, teeth
+  scatter, eyes normal, eyes SRMF, eyes scatter. Only `T_Body_SRMF` and
+  `T_Body_Scatter` exist among the 97 texture assets.
+- `mc_tina_unbacked_channel_warnings()` emits gate-usable lines; the example
+  prints the coverage table and warnings. `surface_has_authored_srmf` is true
+  only for the body.
+
+G4-4 verdict: the remaining blocker is **primarily missing source data**
+(no authored face SRMF/scatter, no teeth/eye SRMF or eye normal), plus a
+code slice for sampling the existing gray teeth/eye default albedo and
+producing the final signed channel receipt. No face SRMF was added because
+no source texture exists; the preview keeps the constant fallback.

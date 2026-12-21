@@ -48,3 +48,16 @@ limits. The lead reruns targeted tests and updates this board + evidence index.
 **Lead verification:** relief tests 4 passed; mip-tail consumer tests 3 passed; `nanite_compressed_visbuf` tests 4 passed; `gpu_particles_advanced::tests` 4 passed; REA validator OK and 16 self-tests OK. Evidence verifier now hashes **486 files** (adds the 48 all-region mip-tail proof artifacts) and still reports OK for the 12-region contract.
 
 **Still open after Wave C (do not claim otherwise):** app/main-view integration for Tessera and Continuum; DAG, streaming, 1M-triangle gate, general material binding; alive compaction/indirect particle draw and performance; production runtime producer for Continuum particles; IR authoring/cook for both; REA verified claims (0); CI has not actually run; T3/AO/silhouette; other T/C/P ledger rows.
+
+---
+
+## Wave D — integration and authoring closure
+
+| Gap | Work package | Agent scope | Closure condition |
+|---|---|---|---|
+| G3b Tessera main-view | Wire GPU-resident `HardwareCompressedVisBufRenderer` composite into one real editor/player view and capture it against legacy control; record actual dispatch/readback facts. | editor `polyamour_model.rs` / viewport and/or new integration module; no Continuum files | chosen app-view capture with GPU adapter, composite pixels, zero draw-path readback; T-A gate notes |
+| G4b Continuum production producer | Feed a stateful authored particle effect through a real runtime frame-input builder and prove off/on in the unified view; preserve resident state across frames. | player `runtime.rs` / new proof path + additive `gpu_particles_advanced` only; no Tessera files | runtime path sets `particles: Some`; repeated frames have no state re-upload; off/on captures; remaining perf/indirect notes explicit |
+| G1b relief residual | Reduce remaining Gaussian/Holo difference from shared local-slope fix (fit residual, `env_amp` mismatch); sweep with same protocol. | `causal_matsynth.rs` / capture docs only | measurable SSIM/PSNR improvement or precise limitation; no parity claim without numbers |
+| IR authoring schema P-01 | Data-only `ContinuumRecipe` and `TesseraGeometryRecipe` in foreplay-ir with serde, version, validation, roundtrip and capability metadata. | new `foreplay-ir/src/*` files + lib.rs only | recipe roundtrip + validation tests; no GPU structs |
+| G5b ledger refresh | Reconcile REA ledger with Wave-C evidence, close/advance defensible claims, record remaining verification blockers; keep fail-closed validator. | `docs/ports/convergence/rea/**`, validator only | validator+self-tests pass; verified claims reflect actual gate receipts; pin updated honestly |
+| G2b trim route | Wire validated mip-tail proof to a cook/asset-style loader or document exact production hook; no new ad hoc mip generation. | new player binary/module or docs+loader; no IR edits | one consumer route beyond proof binary or explicit blocked-owner note |

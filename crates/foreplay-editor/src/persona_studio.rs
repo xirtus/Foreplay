@@ -10,6 +10,7 @@ use foreplay_core::metahuman_contextual::FacsControl;
 use foreplay_harness::persona_mcp::PersonaMcpSession;
 use foreplay_ir::{EditorCommand, IrValue, NodeId};
 use foreplay_persona::humanoit_macro::HumanoitMacroState;
+use foreplay_persona::runtime_look::RuntimeLookPreviewSummary;
 use foreplay_persona::{
     BodyControlGroup, BodyControlId, BodyControlRegistry, BodyControlSide, BodyControlSpec,
     BodyControlSymmetry, PersonaToolCommand, RAW_EXPRESSION_COUNT, ReaBudgetTarget,
@@ -647,6 +648,10 @@ pub struct PersonaStudioPanel {
     /// SRMF from `foreplay-persona::skin_synthesis`) instead of clay.
     pub super_persona_preview_skin: bool,
     super_persona_preview_ui: SuperPersonaPreviewUi,
+    /// Round-40 opt-in: feed the attached `MhpkgLookSpec` through its typed
+    /// `RuntimeLookDocument` preview parameters when rendering the MHR skin
+    /// preview. Default false keeps the legacy preview unchanged.
+    pub super_persona_preview_use_runtime_look: bool,
     /// Round-35 opt-in DnaV28Character preview checkbox (default false, so
     /// the existing MHR body-controls/macro preview remains the default).
     pub super_persona_dna_v28_preview: bool,
@@ -1547,6 +1552,7 @@ impl PersonaStudioPanel {
             super_persona_base_input: String::new(),
             super_persona_preview_skin: false,
             super_persona_preview_ui: SuperPersonaPreviewUi::default(),
+            super_persona_preview_use_runtime_look: false,
             super_persona_dna_v28_preview: false,
             super_persona_dna_v28_preview_ui: DnaV28PreviewUi::default(),
             portrait: FacePreview::default(),
@@ -1967,6 +1973,13 @@ impl PersonaStudioPanel {
             PreviewLook::Clay
         };
         let skin = self.super_persona_preview_skin;
+        // Round-40: look JSON -> typed RuntimeLookDocument -> preview params.
+        // Opt-in only; None keeps the legacy render path byte-identical.
+        let runtime_look_document = if self.super_persona_preview_use_runtime_look && skin {
+            self.super_persona.look().map(|look| look.to_runtime_look())
+        } else {
+            None
+        };
         let rendered = match self.super_persona.preview_geometry_source() {
             PreviewGeometrySource::BodyControls => {
                 let Some(preview) = self.super_persona.preview() else {
@@ -1974,14 +1987,25 @@ impl PersonaStudioPanel {
                     self.super_persona_preview_ui.error = Some(message.clone());
                     return Err(message);
                 };
-                super_persona_preview::render_preview_rgba_look(
-                    base,
-                    preview,
-                    size,
-                    size,
-                    look,
-                    super_persona_preview::SKIN_PREVIEW_TEXTURE_SIZE,
-                )
+                match runtime_look_document.as_ref() {
+                    Some(document) => super_persona_preview::render_preview_rgba_look_from_runtime_look(
+                        base,
+                        preview,
+                        size,
+                        size,
+                        look,
+                        super_persona_preview::SKIN_PREVIEW_TEXTURE_SIZE,
+                        document,
+                    ),
+                    None => super_persona_preview::render_preview_rgba_look(
+                        base,
+                        preview,
+                        size,
+                        size,
+                        look,
+                        super_persona_preview::SKIN_PREVIEW_TEXTURE_SIZE,
+                    ),
+                }
                 .map(|rgba| (rgba, SuperPersonaPreviewStamp::of(preview, skin)))
             }
             PreviewGeometrySource::HumanoitMacro => {
@@ -2020,6 +2044,28 @@ impl PersonaStudioPanel {
                 Err(error)
             }
         }
+    }
+
+    /// Round-40: summary of the attached look's typed RuntimeLookDocument
+    /// preview mapping (`applied_source_fields` / `unsupported_source_fields`).
+    /// Returned whenever a look is attached, regardless of the opt-in flag.
+    #[must_use]
+    pub fn runtime_look_preview_summary(&self) -> Option<RuntimeLookPreviewSummary> {
+        self.super_persona
+            .look()
+            .map(|look| look.to_runtime_look().preview_summary())
+    }
+
+    /// Round-40: enables/disables the opt-in RuntimeLook preview parameters.
+    /// When true, the next render uses `look JSON -> RuntimeLookDocument ->
+    /// render_preview_rgba_look_from_runtime_look` (skin roughness, freckle
+    /// density, mean accent redness, foundation tint); default remains false.
+    pub fn set_super_persona_runtime_look_preview(&mut self, enabled: bool) -> Result<(), String> {
+        self.super_persona_preview_use_runtime_look = enabled;
+        if self.super_persona_preview_ui.stamp.is_some() {
+            self.render_super_persona_preview()?;
+        }
+        Ok(())
     }
 
     /// Enables or disables the round-35 opt-in DnaV28Character preview.
@@ -3184,6 +3230,58 @@ impl PersonaStudioPanel {
             );
         }
 
+        // Round-40: opt-in RuntimeLook preview parameters from the attached look.
+        let look_attached = self.super_persona.look().is_some();
+        let mut use_runtime_look = self.super_persona_preview_use_runtime_look;
+        if ui
+            .add_enabled(
+                look_attached && self.super_persona_preview_skin,
+                egui::Checkbox::new(
+                    &mut use_runtime_look,
+                    "Use RuntimeLook preview params (authored look JSON → typed layer consumer)",
+                ),
+            )
+            .on_hover_text(
+                "Round-40 opt-in: attached MhpkgLookSpec → RuntimeLookDocument → preview params.                  Applies 12/158 active MC Tina fields: skin roughness, freckle density, mean                  accent redness → hemoglobin flush, foundation colour/intensity tint. Default                  off; the legacy preview stays byte-identical.",
+            )
+            .changed()
+        {
+            self.super_persona_preview_use_runtime_look = use_runtime_look;
+            if self.super_persona_preview_ui.stamp.is_some() {
+                let _ = self.render_super_persona_preview();
+            }
+            self.last_status = Some(if use_runtime_look {
+                "RuntimeLook preview params enabled (opt-in; 12/158 active fields applied)".to_string()
+            } else {
+                "RuntimeLook preview params disabled".to_string()
+            });
+        }
+        if !look_attached {
+            ui.label(
+                RichText::new(
+                    "Attach an MhpkgLookSpec look JSON (ReplaceLook) to enable RuntimeLook preview params.",
+                )
+                .small()
+                .color(STUDIO_OBSIDIAN_TEXT_MUTED),
+            );
+        }
+        if self.super_persona_preview_use_runtime_look {
+            if let Some(summary) = self.runtime_look_preview_summary() {
+                ui.label(
+                    RichText::new(format!("RuntimeLook preview · {}", summary.summary_line()))
+                        .small()
+                        .monospace()
+                        .color(STUDIO_OBSIDIAN_TEXT_NORMAL),
+                );
+                for line in &summary.applied {
+                    ui.label(
+                        RichText::new(format!("applied · {line}"))
+                            .small()
+                            .color(STUDIO_OBSIDIAN_TEXT_MUTED),
+                    );
+                }
+            }
+        }
         let macro_state_available = self.super_persona.humanoit_macro().is_some();
         let mut macro_preview =
             self.super_persona.preview_geometry_source() == PreviewGeometrySource::HumanoitMacro;
@@ -4448,6 +4546,92 @@ mod tests {
         assert!(panel.super_persona_dna_v28_preview_ui.frame.is_none());
         assert!(panel.super_persona_dna_v28_preview_ui.rgba.is_none());
         assert!(panel.super_persona_dna_v28_preview_ui.texture.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn studio_runtime_look_preview_is_opt_in_and_renders_with_authored_params() {
+        use super_persona::SuperPersonaProgram;
+
+        let Some(base_path) = locate_local_mhr_starter() else {
+            return;
+        };
+        let look_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../port_mounts/persona-mc-tina-look.json");
+        if !look_path.is_file() {
+            eprintln!(
+                "skipping Studio RuntimeLook preview test: {} is absent",
+                look_path.display()
+            );
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "foreplay-editor-studio-runtime-look-preview-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = SuperPersonaProgram::new_project("Studio RuntimeLook Preview Project")
+            .unwrap()
+            .save(&dir)
+            .unwrap();
+        let mut panel = PersonaStudioPanel::new("RuntimeLookPreviewHero");
+        panel.open_super_persona_project(&file).unwrap();
+        panel.load_super_persona_preview_base(&base_path).unwrap();
+        assert!(
+            !panel.super_persona_preview_use_runtime_look,
+            "RuntimeLook preview params must be opt-in"
+        );
+        assert!(panel.runtime_look_preview_summary().is_none());
+        let _ = panel
+            .super_persona
+            .replace_look_from_path(&look_path)
+            .unwrap();
+        let summary = panel.runtime_look_preview_summary().unwrap();
+        assert_eq!(summary.applied_source_fields.len(), 12);
+        assert_eq!(summary.active_fields, 158);
+        assert_eq!(summary.unsupported_source_fields.len(), 146);
+        assert!(summary.summary_line().contains("applied 4/158"));
+        assert!(summary.unavailable_groups.contains(&"wetness".to_string()));
+
+        panel.super_persona_preview_skin = true;
+        let legacy = match panel.render_super_persona_preview() {
+            Ok(()) => panel.super_persona_preview_ui.rgba.clone().unwrap(),
+            Err(error) => {
+                eprintln!("skipping Studio RuntimeLook wgpu render assertion: {error}");
+                let _ = std::fs::remove_dir_all(&dir);
+                return;
+            }
+        };
+        panel.set_super_persona_runtime_look_preview(true).unwrap();
+        assert!(panel.super_persona_preview_use_runtime_look);
+        let authored = panel.super_persona_preview_ui.rgba.clone().unwrap();
+        let changed = legacy
+            .chunks_exact(4)
+            .zip(authored.chunks_exact(4))
+            .filter(|(left, right)| left != right)
+            .count();
+        assert!(
+            changed > 500,
+            "opt-in RuntimeLook params must change the preview pixels (changed {changed} px)"
+        );
+        panel.set_super_persona_runtime_look_preview(false).unwrap();
+        assert_eq!(
+            panel.super_persona_preview_ui.rgba.as_ref().unwrap(),
+            &legacy,
+            "disabling RuntimeLook params must restore the legacy frame"
+        );
+
+        // Headless Body-tab draw runs the checkbox + summary label path.
+        panel.set_super_persona_runtime_look_preview(true).unwrap();
+        panel.select_tab(PersonaStudioTab::Body);
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| panel.draw(ui));
+        assert!(!out.shapes.is_empty());
+        out.textures_delta.clear();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -59,8 +59,8 @@ use foreplay_persona::{
     face_library::mesh_normals,
 };
 use foreplay_render::{
-    PersonaCharacterSubmesh, PersonaEyeLookOverride, PersonaGpuFrameDispatch, PersonaMeshInput,
-    PersonaStudioLightingOverride, WgpuRenderDevice,
+    PersonaCharacterSubmesh, PersonaEyeIrisAuthored, PersonaEyeLookOverride,
+    PersonaGpuFrameDispatch, PersonaMeshInput, PersonaStudioLightingOverride, WgpuRenderDevice,
 };
 
 const TILE: u32 = 640;
@@ -585,6 +585,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         socket_ao: 0.0,
         shadow_occlusion: 0.0,
         iris_detail: 0.0,
+        iris_authored: None,
     };
     let eye_look_lid = PersonaEyeLookOverride {
         pupil_dilation: 0.22,
@@ -598,6 +599,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         socket_ao: 0.0,
         shadow_occlusion: 0.0,
         iris_detail: 0.0,
+        iris_authored: None,
     };
     let eye_look_refined = PersonaEyeLookOverride {
         pupil_dilation: 0.22,
@@ -611,6 +613,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         socket_ao: 0.0,
         shadow_occlusion: 0.0,
         iris_detail: 0.0,
+        iris_authored: None,
     };
     // Round 12 socket-AO experiment: same look plus an extra upper-lid /
     // corner occlusion multiplier on the eye's existing shadow curves.
@@ -618,17 +621,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         socket_ao: 0.90,
         shadow_occlusion: 0.0,
         iris_detail: 0.0,
+        iris_authored: None,
         ..eye_look_refined
     };
     // Round 14: same look plus real key-shadow-map occlusion for the eye pass.
     let eye_look_v14 = PersonaEyeLookOverride {
         shadow_occlusion: 1.0,
         iris_detail: 0.0,
+        iris_authored: None,
         ..eye_look_v12_socket
     };
     // Round 18: same look plus owned procedural iris detail (no authored map).
     let eye_look_v18 = PersonaEyeLookOverride {
         iris_detail: 1.0,
+        iris_authored: None,
         ..eye_look_v14
     };
     // Round 37 G4-4: transport the authored eye values directly (pupil
@@ -662,6 +668,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         sclera_tint_rgb: cal_sclera,
         ..eye_look_v18
     };
+    // Round 40: v38-cal + all authored iris numeric material fields.
+    let authored_iris = authored_iris_from(&look);
+    let eye_look_v40_authored_iris = PersonaEyeLookOverride {
+        iris_authored: Some(authored_iris),
+        iris_detail: 1.0,
+        ..eye_look_v38_cal
+    };
+    // Iris pigment base BEFORE the authored global_tint/primary_v; the v40
+    // shader path applies those authored fields itself. Equals the old
+    // iris_rgb_refined on MC Tina if the look values are applied.
+    let iris_rgb_v40_base = [0.24_f32 * 0.6, 0.08_f32 * 0.6, 0.02_f32 * 0.6];
+    println!(
+        "v40 authored iris: pattern_id {} radial_blend {} primary_uv {:?} secondary_uv {:?} color_blend {:.4} softness {:.4} shadow_details {:.4} limbal_size {:.4} limbal_softness {:.4} global_saturation {:.2}",
+        authored_iris.pattern_id,
+        authored_iris.radial_blend,
+        authored_iris.primary_color_uv,
+        authored_iris.secondary_color_uv,
+        authored_iris.color_blend,
+        authored_iris.color_blend_softness,
+        authored_iris.shadow_details,
+        authored_iris.limbal_ring_size,
+        authored_iris.limbal_ring_softness,
+        authored_iris.global_saturation
+    );
     println!(
         "v38 calibration: authored sclera {:?} luma {:.5} -> v18 luma {:.5} gain {:.5} => calibrated sclera {:?}; authored pupil {:.4}",
         authored_sclera,
@@ -695,6 +725,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         socket_ao: 0.0,
         shadow_occlusion: 0.0,
         iris_detail: 0.0,
+        iris_authored: None,
     };
     let requests = [
         TileRequest {
@@ -1185,6 +1216,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             brows: false,
             brow_v16: true,
         },
+        // Round 40: authored iris material path on the v38-cal candidate.
+        TileRequest {
+            label: "eye-refined-v40-authored-iris",
+            srmf: skin_srmf,
+            complexion: &skin_complexion,
+            iris_rgb: iris_rgb_v40_base,
+            normal: &refined_normal_v16,
+            eye_look: Some(eye_look_v40_authored_iris),
+            extra_eye_edge: false,
+            lashes: false,
+            strands: false,
+            soft_strands: false,
+            dense_strands: true,
+            variance: true,
+            brows: false,
+            brow_v16: true,
+        },
         // Round 38 jaw-open (same v18 eye look): clay teeth vs authored atlas.
         TileRequest {
             label: "eye-refined-v38-jaw-clay",
@@ -1653,6 +1701,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         eye_v38_ablation.save(output.join("face-refinement-eye-v38-ablation-board.png"))?;
+        // Round 40 authored iris: v38-cal | v40-authored-iris plus UE reference.
+        let mut eye_v40_board = image::RgbaImage::new(TILE * 4, TILE);
+        image::imageops::replace(&mut eye_v40_board, &ue_small, 0, 0);
+        image::imageops::replace(
+            &mut eye_v40_board,
+            &small(find("eye-refined-v38-cal")),
+            i64::from(TILE),
+            0,
+        );
+        image::imageops::replace(
+            &mut eye_v40_board,
+            &small(find("eye-refined-v40-authored-iris")),
+            i64::from(TILE * 2),
+            0,
+        );
+        image::imageops::replace(
+            &mut eye_v40_board,
+            &small(find("eye-refined-v18")),
+            i64::from(TILE * 3),
+            0,
+        );
+        eye_v40_board.save(output.join("face-refinement-eye-v40-authored-iris-board.png"))?;
         // Round 38 jaw-open teeth atlas board: clay teeth | authored T_Gray_Teeth_D.
         let mut jaw_teeth_board = image::RgbaImage::new(TILE * 2, TILE);
         for (i, label) in [
@@ -2000,6 +2070,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "eye-refined-v38-pupil-only",
                 "eye-refined-v38-sclera-only",
                 "eye-refined-v38-cal",
+                "eye-refined-v40-authored-iris",
                 "eye-refined-v38-jaw-clay",
                 "eye-refined-v38-jaw-authored-teeth",
             ] {
@@ -3710,6 +3781,52 @@ fn luma3(rgb: [f32; 3]) -> f32 {
     0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
 }
 
+/// Round 40: map every numeric authored iris field (both eyes averaged) into
+/// the renderer's raw authored iris uniform bundle. `pattern_id` is parsed from
+/// the pattern label; `radial_blend` is the authored blend-method label.
+/// 15 JSON keys / 21 leaves per iris are represented: 19 numeric components
+/// (including two RGBA colours) plus the pattern and blend-method labels.
+fn authored_iris_from(look: &MhpkgLookSpec) -> PersonaEyeIrisAuthored {
+    let l = &look.eyes_settings.eye_left.iris;
+    let r = &look.eyes_settings.eye_right.iris;
+    let avg = |a: f32, b: f32| (a + b) * 0.5;
+    let avg_rgba = |lc: &foreplay_persona::RgbaColor, rc: &foreplay_persona::RgbaColor| {
+        [
+            avg(lc.r, rc.r),
+            avg(lc.g, rc.g),
+            avg(lc.b, rc.b),
+            avg(lc.a, rc.a),
+        ]
+    };
+    let pattern_id = l
+        .pattern
+        .strip_prefix("Iris")
+        .and_then(|digits| digits.parse::<u32>().ok())
+        .unwrap_or(0);
+    PersonaEyeIrisAuthored {
+        primary_color_uv: [
+            avg(l.primary_color_u, r.primary_color_u),
+            avg(l.primary_color_v, r.primary_color_v),
+        ],
+        secondary_color_uv: [
+            avg(l.secondary_color_u, r.secondary_color_u),
+            avg(l.secondary_color_v, r.secondary_color_v),
+        ],
+        color_blend: avg(l.color_blend, r.color_blend),
+        color_blend_softness: avg(l.color_blend_softness, r.color_blend_softness),
+        rotation: avg(l.rotation, r.rotation),
+        shadow_details: avg(l.shadow_details, r.shadow_details),
+        limbal_ring_size: avg(l.limbal_ring_size, r.limbal_ring_size),
+        limbal_ring_softness: avg(l.limbal_ring_softness, r.limbal_ring_softness),
+        limbal_ring_color: avg_rgba(&l.limbal_ring_color, &r.limbal_ring_color),
+        global_saturation: avg(l.global_saturation, r.global_saturation),
+        global_tint: avg_rgba(&l.global_tint, &r.global_tint),
+        pattern_id,
+        radial_blend: l.blend_method.eq_ignore_ascii_case("Radial")
+            && r.blend_method.eq_ignore_ascii_case("Radial"),
+    }
+}
+
 /// Round 37 G4-4: transport the *authored* eye values (pupil dilation,
 /// limbal ring size/darkening, sclera tint, iris shadow-detail contrast) with
 /// the measured circular aperture and the round-14/18 geometry settings.
@@ -3724,6 +3841,7 @@ fn authored_eye_look(look: &MhpkgLookSpec, measured_aperture: [f32; 4]) -> Perso
         socket_ao: 0.90,
         shadow_occlusion: 1.0,
         iris_detail: 1.0,
+        iris_authored: None,
         ..eye_look_from(look)
     }
 }
@@ -3776,6 +3894,7 @@ fn eye_look_from(look: &MhpkgLookSpec) -> PersonaEyeLookOverride {
         socket_ao: 0.0,
         shadow_occlusion: 0.0,
         iris_detail: 0.0,
+        iris_authored: None,
     }
 }
 
@@ -4497,5 +4616,33 @@ mod tests {
         assert!((cal[0] / cal[1] - authored[0] / authored[1]).abs() < 1e-6);
         assert!((cal[1] / cal[2] - authored[1] / authored[2]).abs() < 1e-6);
         assert!(cal[0] > cal[1] && cal[1] > cal[2]);
+    }
+    #[test]
+    fn round40_authored_iris_transports_all_numeric_fields() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../port_mounts/persona-mc-tina-look.json");
+        let Ok(text) = fs::read_to_string(&path) else {
+            eprintln!("skipping round40 authored iris test: local MC Tina look JSON is absent");
+            return;
+        };
+        let look = MhpkgLookSpec::from_json_str(&text).expect("MC Tina look JSON parses");
+        let iris = authored_iris_from(&look);
+        assert_eq!(iris.pattern_id, 6);
+        assert!(iris.radial_blend);
+        assert!((iris.primary_color_uv[0] - 0.861_722_35).abs() < 1e-5);
+        assert!((iris.primary_color_uv[1] - 0.807_812_7).abs() < 1e-5);
+        assert!((iris.secondary_color_uv[0] - 0.985_645_95).abs() < 1e-5);
+        assert!((iris.secondary_color_uv[1] - 1.0).abs() < 1e-6);
+        assert!((iris.color_blend - 0.837_016_46).abs() < 1e-5);
+        assert!((iris.color_blend_softness - 0.5).abs() < 1e-6);
+        assert_eq!(iris.rotation, 0.0);
+        assert!((iris.shadow_details - 0.999_774_6).abs() < 1e-5);
+        assert!((iris.limbal_ring_size - 0.775_000_04).abs() < 1e-5);
+        assert!((iris.limbal_ring_softness - 0.085_848_78).abs() < 1e-5);
+        assert!((iris.limbal_ring_color[0] - 0.628_124_9).abs() < 1e-5);
+        assert!((iris.global_saturation - 4.0).abs() < 1e-6);
+        assert!((iris.global_tint[0] - 0.995_59).abs() < 1e-4);
+        assert!((iris.global_tint[2] - 0.366_984).abs() < 1e-4);
+        assert_eq!(iris.global_tint[3], 1.0);
     }
 }

@@ -1,7 +1,7 @@
 # Super Persona gap audit
 
-**Snapshot:** 2026-12-21 **17:14 CST**, round-39 status refresh (after the
-round-39 G4 re-audit). This is the gap register for
+**Snapshot:** 2026-12-21 **17:18 CST**, round-40 status refresh (after the
+round-39 G4 re-audit; G5 audit starting). This is the gap register for
 [super-persona.md](super-persona.md); [super-persona-status.md](super-persona-status.md)
 is the one-page state. Counts are reported evidence; this docs-only refresh
 did not re-run suites. Gate receipts were not modified.
@@ -17,6 +17,13 @@ evidence, not a signed G0–G8 gate receipt.
 G4 round-39 re-audit is still FAIL — 3 PASS / 1 FAIL: G4-1 PASS, G4-2 PASS,
 G4-3 PASS, G4-4 FAIL. No G4 candidate; no G5.** No G5–G8 receipt; no signed
 gate, parity or release-clearance claim.
+
+**Round-40 state:** G4 remains **FAIL 3/4** from the latest (round39) receipt;
+no G4 pass. **G5 audit is starting** (lead-reported). At this snapshot there is
+no G5 receipt, gate log artifact, or G5 result in `docs/persona/gates`, and no
+round40 G4/G5 docs change had landed. No G5 claim; no G5 candidate. G5 is the
+groom/garment/cloth/material gate (three MC Tina grooms full counts, cloth
+sims, attachments/LOD); actual audit evidence must be recorded when it appears.
 
 **G4-4 is materially moved but not closed.** Round-38 follow-up evidence
 accepted in the round-39 receipt: v38-cal eye calibration passes all prior
@@ -68,6 +75,7 @@ licence-boundary1,Python rights18. No full all-targets run.
 | **G4-2 PASS (channel data contract, retained)** | Per-texel metallic[]/fuzz[], Scatter mfp_rgb[], micro-mask order, head-mask slices0..9, separate UI setter/baked names; T_Body_SRMF.B=0 zero metallic. Round38 actually shades metallic/fuzz/MFP luminance in WGSL: metallic1 changes3,477px (luma83.32→34.67),fuzz1 2,939px (→86.66),MFP0 3,171px; metallic/fuzz0 andMFP1 exactly legacy. Numeric authored_metallic_fuzz_and_mfp_channels_are_consumed_by_the_skin_shader passes; mhpkg_material10 tests pass. | Coverage partial: micro masks/microdetail not shaded; MFP chroma not used; head weights all0 no sampling. These are G4-4, not G4-2. |
 | **G4-3 PASS (resolver/emission, retained)** | resolve_look_texture_keys emits exactly9face+11body keys;5 explicit overrides final;missing high-res→UnresolvedHighResolution+warning (never placeholder);Cavity_Chest_VT unsupported. look_texture_keys3 tests pass. | Resolver complete; actual renderer consumption remains G4-4. |
 | **G4-4 — FAIL (round39), materially moved** | Accepted evidence: v38-cal authored pupil.955 + authored sclera chroma at bounded luma gain.57242 passes eye-band-v2 — lit140≤300,shadow29≤40,lid18.3≤20,frac1.00,catchlight606; raw v37 failed372/166. Jaw-open T_Gray_Teeth_D atlas **8,872px>6 (6,176>16),bbox mouth/teeth only**; teeth4,595verts/8,350tris,head24,408verts/48,004tris. Channel shader metallic1 3,477px/fuzz1 2,939px/MFP0 3,171px; defaults legacy-equal. Preview look consumer12/158 applied,146 unsupported. face_refinement12 passed. | **Still blocking exact residual:** no authored iris pattern/material map (Iris006 picker,procedural fallback); no authored eye/teeth SRMF/normal maps (teeth neutral dielectric SRMF); no per-texel face SRMF/normal/Scatter path (MFP only luminance-scales scalar scatter,chroma partial); micro masks/microdetail not shaded;146/158 active look fields unconsumed (eyes,teeth,nails,regional makeup); no final board showing real supplied channels for every final surface; no fail-closed hero-output gate on missing-channel warnings. **One smallest next:** actual authored Iris006 color/material texture path + final eye-surface receipt; then eye/teeth SRMF/normal and per-texel skin SRMF/Scatter. Do not promote G4-4 until every final surface has a supplied-channel receipt and missing channels fail hero output. |
+| **G5 — audit starting (lead-reported)** | No G5 receipt/log/gate artifact at snapshot. Gate covers three MC Tina grooms full counts (281,867 strands incl3,380 guides;11,475,378 vertices), cloth sims/arrays, attachments and LOD. | No G5 claim/candidate. Record audit log/receipt when it appears; G4 remains FAIL3/4 and no G4 pass claim. |
 | **Deeper scope beyond G2 minimal standard** | G2 candidate PASS4/4;25 exposed. | Partial: source/import plans;anatomy measurements/locks/regional sculpt/asymmetry/blend;look layers;groom editing;garment layer/seams/grading/fit/cloth params/simulation/render binding;animation retarget/face curves/keyframe playback;notice/export policy/generic publish. |
 | **Cloth / ANSUR / hair / face / release** | Cloth round22 best35/121 fail/35flips;strain-only33;area-only none;ANSUR refit median2.482,P904.270,statureP90.001 but A3 fails;v16 gates188/36/18.6;v18 iris opt-in;mhr_static69/69 rest parity9.537e-7m,.732ms,unwired; Hair LOD1 Studio-only;H06 opt-in. | No true gait clip/self-collision/layers/CCD/runtime sim; A3 8-name unmeasurable; no pose correctives/main runtime; no authored maps/parity; G5–G8 no receipt; no legal clearance. |
 
@@ -93,7 +101,10 @@ licence-boundary1,Python rights18. No full all-targets run.
 5. **MHR/ANSUR body, hair, face:** macro preview rest-only/no correctives;
    ANSUR A3 fails; H06 opt-in; LOD1 Studio-only; iris opt-in/procedural; no
    authored maps/parity.
-6. **Release:** no G5–G8 receipt; no legal clearance.
+6. **G5 audit starting:** lead-reported; no G5 receipt/log artifact yet. Do
+   not confuse this with a G5 pass; G4 remains FAIL3/4 and all G4-4 residuals
+   stay. Record G5 evidence only when its own gate log/receipt appears.
+7. **Release:** no G5–G8 receipt; no legal clearance.
 
 ## 3. Stale lines in other docs (not rewritten here)
 

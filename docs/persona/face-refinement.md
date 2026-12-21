@@ -999,3 +999,18 @@ Jaw-open `.jawOpen=0.77` now renders and the authored `T_Gray_Teeth_D` atlas
 changes 8,872 px >6 (max 70) in the mouth bbox (552,826)-(708,902); first
 attempt was identical because a label allowlist missed the tile, fixed and
 tested. Full evidence/hashes: [Round 38 authored-eye calibration](research/face-skin-round38-authored-eye-calibration.md).
+
+
+## Round 40 — authored iris material path (G4-4 partial)
+
+Audited the actual look: 15 iris keys = 21 leaves per eye (19 numeric
+components + pattern/blend labels; not 30). `PersonaEyeIrisAuthored` now
+carries them via `PersonaEyeLookOverride.iris_authored`; `PersonaEyeUniforms`
+grows 384→464 B; WGSL uses rotation, tint/value, radial colour blend and
+softness, blend method, shadow detail, limbal size/softness/colour,
+saturation (17/19 numerics). The two `*_color_u` picker coordinates, the
+Iris006 atlas, eye normal/SRMF maps are absent → explicit no-go; procedural
+fallback remains. `eye-refined-v40-authored-iris` keeps all gates: **lit 140,
+shadow 29, lid 18.3/1.00, catchlight 606, HF 4.50/8.26, band 39.0**; v38-cal→v40
+795 px >6 (iris only). Example 13 passed. No promoted G4-4 claim. Details:
+[Round 40 authored iris](research/face-skin-round40-authored-iris.md).
