@@ -1849,7 +1849,6 @@ impl HardwareCompressedVisBufPipeline {
             contents: &routing_init,
             usage: wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::INDIRECT
-                | wgpu::BufferUsages::COPY_DST
                 | wgpu::BufferUsages::COPY_SRC,
         });
 
@@ -2401,6 +2400,7 @@ impl HardwareCompressedVisBufRenderer {
             contents: &routing_init,
             usage: wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::INDIRECT
+                | wgpu::BufferUsages::COPY_DST
                 | wgpu::BufferUsages::COPY_SRC,
         });
 

@@ -587,3 +587,16 @@ The review/remediation plan [matsynth-trim-review-remediation-plan.md](matsynth-
 - **R6 reference review + dense truth.** [matsynth-trim-external-reference-review.md](matsynth-trim-external-reference-review.md) + [dense-truth-v1](matsynth-trim-dense-truth-v1/README.md): 14 curated public references, labels and protocol. Owned T1 readout found height error RMS 0.0535 mm, authored normal p95 5.03° (pass 6°), but height-regenerated normal p95 6.77° (fail 6°) and 24-layer parallax RMS 2.768%/max 16.72 mm (fail gates; p95 0.806 mm passes). No T2/T3/T4 comparisons; no external screenshot claims.
 - **R7 continuation brief.** [continuum-tessera-next-wave-brief.md](continuum-tessera-next-wave-brief.md) gives source-checked owners, smallest slices, gates and blockers for the still-unstarted Tessera live draw, Continuum persistent runtime, REA ledger and CI/perf lanes.
 - Verification after R5: `unified_imported` 2 and `unified_baked_receivers` 2 pass; `scripts/verify_matsynth_trim_evidence.py` now verifies **438 files** including mesh artifacts. R3 parity and renderer integration of the mip-tail contract remain open.
+
+## Post-closure remediation — Wave C (closure goal)
+
+The new closure goal dispatched six disjoint agents; full status with commands/metrics is the [closure board](continuum-tessera-closure-board.md). Highlights:
+
+- **G1 relief-bound fix landed:** shared local-slope heuristic for AO/crest; 24-lobe SSIM 0.818789→0.975739 full and 0.740734→0.946128 crop, same coverage/depth. Not parity.
+- **G2 all-region mip-tail consumer:** validates 336 PNG manifest, 12 regions × 36 hardware frames, 354,088/423,936 changed pixels; contract proof complete (no production sampler).
+- **G3 Tessera partial:** persistent GPU visbuf renderer with Rgba8 output texture + composite, bit-identical to execute(), 5,708-tri beech proof IoU 0.99929, depth p95 9.996e-5; no main-view receipt/DAG/streaming; T-A not closed.
+- **G4 Continuum partial:** stateful `step_resident` runner + unified particle consumer proof (16/16 checks; zero per-step state upload after seed); no production wiring/indirect/perf.
+- **G5/G6 REA:** 37-claim seed ledger, validator + 16 self-tests, deterministic gate wrapper and CI workflow; verified claims 0, GPU gates skipped-unavailable.
+- **G7 dense truth v2:** area-weighted mean-normal truth flips height-regen normal p95 to PASS 4.66°; truth operator explicitly named; POM 24-layer RMS/max still fail; T3 absent.
+
+Lead verification: relief 4, mip-tail consumer 3, nanite_compressed_visbuf 4, gpu_particles_advanced tests 4 passed; REA validator+16 tests pass; evidence verifier hashes **486 files**. Remaining blockers are listed at the end of the closure board.

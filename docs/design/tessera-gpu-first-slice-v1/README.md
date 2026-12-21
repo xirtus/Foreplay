@@ -26,11 +26,13 @@ compressed-visibility scene.
   buffers, routing buffer, all bind groups, the resolved **`Rgba8Unorm` output texture**, the
   fullscreen composite pipeline and its bind group.
 * `render(device, queue, view_proj, raster_config, shade_config, city_lights)` is the draw path.
-  It only calls `queue.write_buffer` for the three uniform blocks, creates a command encoder,
-  records the existing **clear → compressed SW raster → finalize HW args → shade** compute passes,
-  records a GPU **`copy_buffer_to_texture`** into the output texture and submits. It creates
-  **no** buffer, texture, bind group, shader, pipeline or staging allocation, and performs **no
-  CPU readback / `map_async`**.
+  It only calls `queue.write_buffer` for the three uniform blocks and zeroes the 48-byte routing
+  header (the persistent routing counters / `hw_indirect_args` are per-frame; `execute()` got a
+  fresh zeroed buffer per call), creates a command encoder, records the existing
+  **clear → compressed SW raster → finalize HW args → shade** compute passes, records a GPU
+  **`copy_buffer_to_texture`** into the output texture and submits. It creates **no** buffer,
+  texture, bind group, shader, pipeline or staging allocation, and performs **no CPU readback /
+  `map_async`**.
 * `render_and_composite(device, queue, target_view, ...)` does the same plus records a
   fullscreen-triangle composite that samples the output texture into a caller-owned non-sRGB
   view (a `Rgba8Unorm` view such as the editor's `ZeroCopyViewportBridge::texture_view()`),
@@ -89,21 +91,42 @@ CARGO_TARGET_DIR=/tmp/foreplay-tessera-gpu-slice-target \
 
 ## 2. Measured result
 
-See [`receipt.json`](receipt.json) for the authoritative values. Summary (filled by the run):
+See [`receipt.json`](receipt.json) for the authoritative values. This run: 2026-12-21,
+macOS host, `CARGO_TARGET_DIR=/tmp/foreplay-tessera-gpu-slice-target`.
 
-- **Adapter / device:** see `adapter` in the receipt (name, backend, `device_type`, driver).
-  The proof refuses `DeviceType::Cpu`; no software-fallback result is accepted.
-- **Mesh:** 5,708 triangles, 3 static primitives; clusters ≤128 tris each.
-- **Dispatch grids:** see `dispatch_counts` (clear, raster, finalize, shade workgroups and the
-  3-vertex composite draw).
-- **Coverage / depth vs legacy control:** see `coverage` and `depth_agreement`
-  (`mask_iou`, `mean_abs_depth_ndc`, `p95_abs_depth_ndc`, `pearson_r`).
+- **Adapter / device:** `Apple M5`, backend `Metal`, `device_type = IntegratedGpu`,
+  driver/driver_info empty; `is_hardware_accelerated_report = true`. The proof refuses
+  `DeviceType::Cpu`; no software-fallback result is accepted.
+- **Mesh:** `beech-2.glb`, 5,708 triangles, 3 static primitives (bark ×2, leaves ×1),
+  5,708 vertices, 3 nodes with mesh; 46 compressed clusters / work items (≤128 tris, 256 verts
+  cap), 103,388 compressed geometry bytes vs 401,760 equivalent uncompressed bytes (3.89×),
+  `uncompressed_vertex_buffer_bytes = 0`.
+- **Dispatch grids:** clear `[9216, 1, 1]`, raster `[46, 1, 1]`, finalize `[1, 1, 1]`,
+  shade `[128, 72, 1]`, composite `3` vertices / `1` instance.
+- **Coverage vs legacy control (same camera, `UnifiedSceneRenderer` uncompressed mesh):**
+  visbuf 32,421 covered px (5.497 %), legacy 32,428 px, both 32,413, only-visbuf 8,
+  only-legacy 15, **mask IoU 0.99929**.
+- **Depth agreement** (decoded `ndc_z = 1 − f32::from_bits(depth_bits)`):
+  mean abs 8.14e-5, p95 9.996e-5, max 0.13754, Pearson r 0.99923 (32,413 compared px).
+  The max is an edge outlier; p95 is the meaningful number.
+- **Routing counters (per frame after the reset):** `sw_clusters_count = 46`,
+  `sw_triangles_count = 5,708`, `culled_triangles_count = 2927`,
+  `contested_pixels_count = 60726`, `sw_pixels_written = 93147`, **`hw_clusters_count = 0`**,
+  `hw_queue_overflow_count = 0`, `hw_triangles_count = 0`. This camera/mesh therefore does not
+  exercise the un-rasterized `mode = 2` HW path: no holes from it in this frame.
 - **Readback facts:** `readback.draw_path_staging_buffers = 0`,
   `draw_path_map_async_calls = 0`, `draw_path_geometry_readbacks = 0`; the two verification
   snapshots happen after the render loop and are explicitly labelled.
-- **What is not solved:** `routing_counters.hw_clusters_count` (triangles crossing the near
-  plane or exceeding the 120 px SW extent are routed to `hw_cluster_queue`, which **no pass
-  consumes**) — any such pixels are holes in this frame.
+- **CPU submit time** (4 warm frames): 17.7 / 4.2 / 3.3 / 8.2 ms; plain CPU submit timings,
+  **not** GPU frame-time evidence / parity.
+- **Files:** `visbuf_frame.png` and `composite_view.png` are byte-identical
+  (sha256 `cda83522…7c0`, 137,969 B); `legacy_control.png`
+  sha256 `3540b81e…fba`; `visbuf_depth.png` sha256 `3eb32b7e…a81`.
+
+One bug was found by running the proof twice: the persistent routing counters accumulated
+across frames (46 work items × 4 warmup frames = 184 in the first receipt). The per-frame
+routing-header reset was added, the module test now asserts counters do not accumulate, and the
+receipt above is from the fixed run.
 
 ## 3. Honest remaining blockers (T-A gate NOT met)
 

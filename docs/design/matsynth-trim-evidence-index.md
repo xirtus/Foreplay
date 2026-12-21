@@ -21,12 +21,18 @@
 | Relief-parity sweep (R3) | [matsynth-causal-relief-parity-sweep-v1](matsynth-causal-relief-parity-sweep-v1/README.md) | 24 lobes best; no lobe/amplitude restores parity; slope-bound/AO cause candidate |
 | Mesh-level + AO proof (R5) | [matsynth-trim-engine-mesh-proof-v1](matsynth-trim-engine-mesh-proof-v1/README.md) | 3-block mesh, 18 faces, 2 views, 1024×768, AO off/on and depth; all 16 hashes match |
 | External reference review (R6) | [matsynth-trim-external-reference-review.md](matsynth-trim-external-reference-review.md) · [dense truth](matsynth-trim-dense-truth-v1/README.md) | 14 public references, named protocol, one owned T1 synthetic readout (not T2/T3/T4) |
+| Relief shader-bound fix (G1) | [matsynth-causal-relief-parity-fix-v1](matsynth-causal-relief-parity-fix-v1/README.md) | 24-lobe SSIM 0.818789→0.975739 full, 0.740734→0.946128 crop; shared local-slope; not parity |
+| All-region mip-tail engine proof (G2) | [matsynth-trim-mip-tail-engine-proof-v1](matsynth-trim-mip-tail-engine-proof-v1/README.md) | 12 regions, 36 hardware frames, 354,088/423,936 px changed; validated 336-artifact contract consumed |
+| Tessera GPU slice (G3) | [tessera-gpu-first-slice-v1](tessera-gpu-first-slice-v1/README.md) | persists GPU visbuf renderer + texture/composite; 5,708-tri proof; T-A not closed |
+| Continuum persistent slice (G4) | [continuum-persistent-runtime-v1](continuum-persistent-runtime-v1/README.md) | stateful runner and unified consumer: 16/16 checks; no production wire yet |
+| Dense truth v2 (G7) | [matsynth-trim-dense-truth-v2](matsynth-trim-dense-truth-v2/README.md) | area-weighted truth flips normal p95 to PASS (4.66°); truth operator named |
+| REA ledger + CI seed (G5/G6) | [REA ledger](../ports/convergence/rea/README.md) | 37 claims / 69 sources / 11 unknowns, validator+16 self-tests OK, CI workflow added |
 
 ## Verify all evidence manifests
 
 ```sh
 python3 scripts/verify_matsynth_trim_evidence.py
-# MatSynth trim evidence: OK (438 files checked; 12 regions; hashes/coverage/mips verified)
+# MatSynth trim evidence: OK (486 files checked; 12 regions; hashes/coverage/mips verified)
 ```
 
 ## Honest remaining gaps

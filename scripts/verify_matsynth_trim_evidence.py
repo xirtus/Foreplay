@@ -128,6 +128,32 @@ def main() -> int:
         if not (DESIGN / rel).is_file():
             problems.append(f"missing Wave-B document: {rel}")
 
+    mt_engine = DESIGN / "matsynth-trim-mip-tail-engine-proof-v1"
+    mt_engine_manifest = load("matsynth-trim-mip-tail-engine-proof-v1/manifest.json")
+    mt_regions = mt_engine_manifest.get("regions", [])
+    if len(mt_regions) != 12:
+        problems.append(f"mip-tail engine proof covers {len(mt_regions)} regions, expected 12")
+    for region in mt_regions:
+        if region.get("mip_levels_uploaded") != 7 or region.get("used_hardware_gpu") is not True:
+            problems.append(f"mip-tail proof {region.get('region_id')} missing 7 levels or hardware GPU")
+        for artifact in region.get("artifacts", []):
+            verify_hash(mt_engine, artifact["file"], artifact["sha256"], problems)
+            checked += 1
+    for rel in ("matsynth-causal-relief-parity-fix-v1/README.md",
+                "matsynth-causal-relief-parity-fix-v1/manifest.json",
+                "tessera-gpu-first-slice-v1/receipt.json",
+                "continuum-persistent-runtime-v1/receipt.json",
+                "matsynth-trim-dense-truth-v2/README.md",
+                "matsynth-trim-dense-truth-v2/dense_truth_report_v2.json",
+                "continuum-tessera-closure-board.md"):
+        if not (DESIGN / rel).is_file():
+            problems.append(f"missing Wave-C document: {rel}")
+    for rel in ("docs/ports/convergence/rea/manifest.json",
+                "docs/ports/convergence/rea/schema.json",
+                ".github/workflows/convergence-gates.yml"):
+        if not (ROOT / rel).is_file():
+            problems.append(f"missing REA ledger file: {rel}")
+
     if problems:
         print("MatSynth trim evidence: FAILED", file=sys.stderr)
         for problem in problems:

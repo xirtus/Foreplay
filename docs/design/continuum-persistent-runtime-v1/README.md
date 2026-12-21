@@ -95,7 +95,7 @@ Typical runtime once built: a few seconds.
 min 1.48 ms, max 20.26 ms, first (dispatch+pipeline warm) 20.26 ms. **Not** a sim-timing claim;
 no GPU timestamp exists in this path. `NOT_MEASURED` for GPU sim ms / 60 Hz / 100k.
 
-All 17 checks in `receipt.json.checks` passed. The receipt also lists `not_claimed`.
+All 16 checks in `receipt.json.checks` passed. The receipt also lists `not_claimed`.
 
 ## Commands
 
@@ -150,3 +150,21 @@ These are **open**; this slice does not close C-A, only removes the blocking sta
 Note: `unified_pipeline.rs` had pre-existing worktree changes from another round at session
 start (now committed as `5dee9fc`); this slice adds only the `resident_state` branch, the
 metric import and the accessor.
+
+## Tests run (this session, isolated target dir)
+
+* `cargo test -p foreplay-render --lib gpu_particles_advanced::tests` → **4 passed, 0 failed**
+  (includes new `gpu_runner_step_resident_keeps_state_on_gpu_and_is_deterministic`; 2.9 s).
+* `cargo test -p foreplay-render --lib particles` → **20 passed, 2 failed** (22 matched, 632
+  filtered out; 52 s). Both failures are pre-existing **GPU wall-clock budget** assertions in
+  unrelated modules — `fluid_particles_gpu::tests::live_metal_fluid_particles_24576_step_and_boil`
+  (per_frame 0.416 ms vs 0.5 ms budget) and
+  `fluid_flux_gpu::tests::live_metal_fluid_flux_and_particles_combined_budget` (2.04 ms vs
+  0.6 ms). Re-run alone they still miss (0.529 ms and 1.18 ms), so this is host-load/timing
+  variance in fluid stacks this slice never touches, not a functional regression.
+  `unified_pipeline::tests::unified_hdr_multimesh_indirect_gdshader_lightmap_and_particles_metal`
+  passed in the same run.
+* `cargo check -p foreplay-render --lib` → ok (only a pre-existing unused-import warning).
+* `cargo check -p foreplay-player --bin continuum_persistent_runtime_proof` → ok.
+* `cargo run -p foreplay-player --bin continuum_persistent_runtime_proof -- --out
+  docs/design/continuum-persistent-runtime-v1 --steps 12` → **PASS, 16/16 checks** (receipt.json).

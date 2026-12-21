@@ -168,10 +168,10 @@
   },
   "render": {
     "cpu_submit_ms_per_frame": [
-      31.125166,
-      19.407541000000002,
-      9.9455,
-      2.444916
+      14.202834,
+      2.223583,
+      1.898334,
+      2.23875
     ],
     "frame_count_total_before_snapshot": 4,
     "height": 576,
@@ -180,8 +180,8 @@
     "width": 1024
   },
   "routing_counters": {
-    "contested_pixels_count": 243595,
-    "culled_triangles_count": 11708,
+    "contested_pixels_count": 60774,
+    "culled_triangles_count": 2927,
     "hw_cluster_queue_len": 0,
     "hw_clusters_count": 0,
     "hw_indirect_args": {
@@ -193,17 +193,18 @@
     "hw_queue_consumed_by_any_pass": false,
     "hw_queue_overflow_count": 0,
     "hw_triangles_count": 0,
-    "sw_clusters_count": 184,
-    "sw_pixels_written": 373279,
-    "sw_triangles_count": 22832
+    "sw_clusters_count": 46,
+    "sw_pixels_written": 93195,
+    "sw_triangles_count": 5708
   },
   "schema": "foreplay.tessera_gpu_first_slice.v1",
   "steady_state": {
-    "basis": "code path of HardwareCompressedVisBufRenderer::render/render_and_composite: queue.write_buffer x3 + create_command_encoder + compute passes + copy_buffer_to_texture + submit",
+    "basis": "code path of HardwareCompressedVisBufRenderer::render/render_and_composite: queue.write_buffer x3 (raster/shade/lights uniforms) + queue.write_buffer routing header reset (counters + hw args are per-frame) + create_command_encoder + compute passes + copy_buffer_to_texture + submit",
     "bind_group_creations_after_warmup": 0,
     "buffer_or_texture_creations_after_warmup": 0,
     "new_command_encoder_per_frame": true,
-    "pipeline_creations_after_warmup": 0
+    "pipeline_creations_after_warmup": 0,
+    "routing_header_reset_per_frame": true
   },
   "t01_closed": false,
   "ta_closed": false,
