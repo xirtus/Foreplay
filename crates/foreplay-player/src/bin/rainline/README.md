@@ -136,14 +136,14 @@ fresh output directory; the receipt records adapter/backend, camera, fixed
 time, `role`, `view`, paired `control`, active counts, snow LOD counts, draw
 calls, capture wall time (including readback, not a GPU timestamp) and image
 fingerprints. The per-pair RGB difference thresholds are in the evidence
-`comparison.json`.
+`diff-analysis.json`.
 
 ```sh
 cargo run --locked -p foreplay-player --bin rainline -- --capture-precipitation /tmp/rainline-precipitation
 ```
 
 Completed captures, the public test/capture receipt, detail crops and
-`comparison.json` live under
+`diff-analysis.json` live under
 [the rain and snow precipitation evidence](../../../../../docs/design/foreplay-road-tool-evidence/rain-snow-precipitation/).
 
 ## East timber mud trail

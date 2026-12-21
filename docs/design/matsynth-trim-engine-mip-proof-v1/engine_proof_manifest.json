@@ -33,6 +33,7 @@
   "materials": {
     "flat": "ImportedPbrTextures albedo only",
     "full": "ImportedPbrTextures albedo + tangent normal + roughness (G)",
+    "uv_sampler": "per-region sampler from TrimSheetSpec wrap flags: U=wrap_u, V=wrap_v; linear/trilinear",
     "with_mips": "same full material with per-region mip chains via ImportedImage::with_mip_levels"
   },
   "mip_source": "docs/design/matsynth-trim-mips-v1",
@@ -68,28 +69,28 @@
           "file": "engine_mips_on_trim_mid_medieval_blocks_05.png",
           "height": 96,
           "role": "full_with_mips",
-          "sha256": "46205ef6f522d9c9dafb41f23dbb2959b22584752e40c0a9bf61c35f3aee5454",
+          "sha256": "1fbf1f6045268cffdd70c374928060be9daa1db4fe2b2120e1268f591920a443",
           "width": 192
         },
         {
-          "bytes": 66094,
+          "bytes": 66095,
           "file": "engine_mips_comparison_trim_mid_medieval_blocks_05.png",
           "height": 96,
           "role": "mips_off_vs_on_comparison",
-          "sha256": "eca83d6516f1c58174142598e5c69668802a34746ce96744b83b4b4cf92025c9",
+          "sha256": "2910482ab1ceff1403bcd7f78039ef3f592321de3f33e47d1239aae26ba822f3",
           "width": 388
         }
       ],
       "flat_albedo_only_mean_abs_rgb_u8": 6.393373842592593,
-      "flat_frame_total_ms": 1800.4503750000001,
+      "flat_frame_total_ms": 2164.089334,
       "flat_vs_full_changed_pixels": 15750,
-      "full_frame_total_ms": 59.523208000000004,
+      "full_frame_total_ms": 35.605125,
       "mips": {
         "level_count": 7,
         "mip_filter": "trilinear imported-material sampler (mipmap_filter=Linear)",
-        "mips_enabled_frame_total_ms": 39.424042,
-        "mips_off_vs_on_changed_pixels": 15389,
-        "mips_off_vs_on_mean_abs_rgb_u8": 5.451533564814815,
+        "mips_enabled_frame_total_ms": 34.813292000000004,
+        "mips_off_vs_on_changed_pixels": 15390,
+        "mips_off_vs_on_mean_abs_rgb_u8": 5.451461226851852,
         "textures_with_mips": [
           "albedo",
           "normal_from_height",
@@ -139,32 +140,32 @@
           "width": 388
         },
         {
-          "bytes": 119438,
+          "bytes": 119422,
           "file": "engine_mips_on_trim_bottom_cobblestone_01.png",
           "height": 288,
           "role": "full_with_mips",
-          "sha256": "626782c2bc591787e2b0ea3813ce63dfd22670cb1d9c40bc89e0a3a3f600ea3e",
+          "sha256": "e0f60f4cd8f43cae08689a88af3a93e5647e892e82ba44b2f54b6ca775c1e659",
           "width": 192
         },
         {
-          "bytes": 245642,
+          "bytes": 245632,
           "file": "engine_mips_comparison_trim_bottom_cobblestone_01.png",
           "height": 288,
           "role": "mips_off_vs_on_comparison",
-          "sha256": "e0497d2ebbc076e812d1934d02fe84ee181e5b5bb281908f196a0da2a9d9a293",
+          "sha256": "7499b44f043f1be995f2fbcfae2b2deeddc9cf69bd0864f9ce5aa9c9709e45de",
           "width": 388
         }
       ],
       "flat_albedo_only_mean_abs_rgb_u8": 16.640745563271604,
-      "flat_frame_total_ms": 192.874167,
+      "flat_frame_total_ms": 52.551083999999996,
       "flat_vs_full_changed_pixels": 49186,
-      "full_frame_total_ms": 118.673125,
+      "full_frame_total_ms": 80.083708,
       "mips": {
         "level_count": 7,
         "mip_filter": "trilinear imported-material sampler (mipmap_filter=Linear)",
-        "mips_enabled_frame_total_ms": 65.623375,
-        "mips_off_vs_on_changed_pixels": 48164,
-        "mips_off_vs_on_mean_abs_rgb_u8": 7.688579041280864,
+        "mips_enabled_frame_total_ms": 72.609625,
+        "mips_off_vs_on_changed_pixels": 48166,
+        "mips_off_vs_on_mean_abs_rgb_u8": 7.690550250771605,
         "textures_with_mips": [
           "albedo",
           "normal_from_height",

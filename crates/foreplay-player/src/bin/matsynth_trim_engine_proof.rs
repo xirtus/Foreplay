@@ -78,6 +78,8 @@ struct RegionCrop {
     height: u32,
     physical_width_m: f32,
     physical_height_m: f32,
+    wrap_u: bool,
+    wrap_v: bool,
     albedo_rgba: Vec<u8>,
     normal_rgba: Vec<u8>,
     roughness_rgba: Vec<u8>,
@@ -221,6 +223,8 @@ fn load_region(
         height: px.height,
         physical_width_m: region.physical_rect.width,
         physical_height_m: region.physical_rect.height,
+        wrap_u: region.wrap_u,
+        wrap_v: region.wrap_v,
         albedo_rgba,
         normal_rgba,
         roughness_rgba,
@@ -228,14 +232,23 @@ fn load_region(
     })
 }
 
-fn clamp_sampler() -> wgpu::SamplerDescriptor<'static> {
+fn region_sampler(wrap_u: bool, wrap_v: bool) -> wgpu::SamplerDescriptor<'static> {
     wgpu::SamplerDescriptor {
-        label: Some("trim_engine_proof_clamp"),
-        address_mode_u: wgpu::AddressMode::ClampToEdge,
-        address_mode_v: wgpu::AddressMode::ClampToEdge,
+        label: Some("trim_engine_proof_region_sampler"),
+        address_mode_u: if wrap_u {
+            wgpu::AddressMode::Repeat
+        } else {
+            wgpu::AddressMode::ClampToEdge
+        },
+        address_mode_v: if wrap_v {
+            wgpu::AddressMode::Repeat
+        } else {
+            wgpu::AddressMode::ClampToEdge
+        },
         address_mode_w: wgpu::AddressMode::ClampToEdge,
         mag_filter: wgpu::FilterMode::Linear,
         min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
         ..Default::default()
     }
 }
@@ -243,7 +256,6 @@ fn clamp_sampler() -> wgpu::SamplerDescriptor<'static> {
 fn image_from_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<ImportedImage, String> {
     ImportedImage::new(width, height, rgba.to_vec())
         .ok_or_else(|| "ImportedImage rejected the crop payload".to_owned())
-        .map(|image| image.with_uv_sampler(clamp_sampler()))
 }
 
 fn quad_for_region(crop: &RegionCrop) -> HardwareDrawItem3D {
@@ -375,6 +387,7 @@ fn render_region(
     let albedo_image = image_from_rgba(crop.width, crop.height, &crop.albedo_rgba)?;
     input.imported_pbr_textures = vec![Some(Arc::new(ImportedPbrTextures {
         albedo: Some(albedo_image),
+        uv_sampler: Some(region_sampler(crop.wrap_u, crop.wrap_v)),
         ..Default::default()
     }))];
     let flat = renderer.render_frame(Some(device), &input)?;
@@ -386,6 +399,7 @@ fn render_region(
         albedo: Some(image_from_rgba(crop.width, crop.height, &crop.albedo_rgba)?),
         normal: Some(image_from_rgba(crop.width, crop.height, &crop.normal_rgba)?),
         roughness: Some(image_from_rgba(crop.width, crop.height, &crop.roughness_rgba)?),
+        uv_sampler: Some(region_sampler(crop.wrap_u, crop.wrap_v)),
     };
     input.imported_pbr_textures = vec![Some(Arc::new(full_maps))];
     let full = renderer.render_frame(Some(device), &input)?;
@@ -422,6 +436,7 @@ fn render_region(
             albedo: Some(albedo),
             normal: Some(normal),
             roughness: Some(roughness),
+            uv_sampler: Some(region_sampler(crop.wrap_u, crop.wrap_v)),
         }))];
         let mip_full = renderer.render_frame(Some(device), &input)?;
         if !mip_full.used_hardware_gpu {
@@ -551,6 +566,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             "flat": "ImportedPbrTextures albedo only",
             "full": "ImportedPbrTextures albedo + tangent normal + roughness (G)",
             "with_mips": "same full material with per-region mip chains via ImportedImage::with_mip_levels",
+            "uv_sampler": "per-region sampler from TrimSheetSpec wrap flags: U=wrap_u, V=wrap_v; linear/trilinear",
         },
         "mip_source": args.mips,
         "regions": records,

@@ -1,0 +1,7 @@
+OpenRigLogic oracle: /tmp/persona_dna_v28_skin_probe, default preview basis, dump prefix /tmp/g3-r33-oracle/face
+Rust: target/debug/examples/skin_dna_v28 --lod 0 --pose POSE --write-positions-bin /tmp/g3-r33-rust/face_POSE.bin, then to_preview_meters convention (x*-0.01, y*0.01, z*0.01) in f32
+neutral: count=33845 max_abs_error_m=4.7683715820312500e-07 differing_floats=63516
+blink: count=33845 max_abs_error_m=4.7683715820312500e-07 differing_floats=65013
+smile: count=33845 max_abs_error_m=5.9604644775390625e-07 differing_floats=65272
+jaw-open: count=33845 max_abs_error_m=4.7683715820312500e-07 differing_floats=66020
+Check: 33845 vertices each pose; 101535 floats; expected recorded range 4.77e-7..5.96e-7 m

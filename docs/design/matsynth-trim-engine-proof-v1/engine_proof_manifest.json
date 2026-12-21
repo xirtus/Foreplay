@@ -31,40 +31,44 @@
   ],
   "materials": {
     "flat": "ImportedPbrTextures albedo only",
-    "full": "ImportedPbrTextures albedo + tangent normal + roughness (G)"
+    "full": "ImportedPbrTextures albedo + tangent normal + roughness (G)",
+    "uv_sampler": "per-region sampler from TrimSheetSpec wrap flags: U=wrap_u, V=wrap_v; linear/trilinear",
+    "with_mips": "same full material with per-region mip chains via ImportedImage::with_mip_levels"
   },
+  "mip_source": null,
   "regions": [
     {
       "artifacts": [
         {
-          "bytes": 504160,
+          "bytes": 503458,
           "file": "engine_flat_trim_mid_medieval_blocks_05.png",
           "height": 512,
           "role": "flat_albedo_only",
-          "sha256": "42c70b737f6dce8cc67d6a56c4a0c2ab87b40881a32336d271353c7399aade5d",
+          "sha256": "80bef12d0eb7a62d1287c885c3ebdfe616ea659aba2828b84ab2a35b28955fe8",
           "width": 1024
         },
         {
-          "bytes": 655773,
+          "bytes": 654981,
           "file": "engine_full_trim_mid_medieval_blocks_05.png",
           "height": 512,
           "role": "full_albedo_normal_roughness",
-          "sha256": "c06cd6433cc849bfc65782f0a8b6d6ef045cf2527a1fa25020dc282f86ccb5b9",
+          "sha256": "131e9126184d027bc2d73d1e2c0f55df386bb22a956ac8e8dcdfebbcea9d7d93",
           "width": 1024
         },
         {
-          "bytes": 976859,
+          "bytes": 975555,
           "file": "engine_comparison_trim_mid_medieval_blocks_05.png",
           "height": 512,
           "role": "comparison",
-          "sha256": "a07871adf8523ed7173fe07dd575df2c0d717a122c57a98de590ae0c0cc3bd2d",
+          "sha256": "594cde256fc3617364591c71bc2156030cba94980e41c8bafc472815301bfd95",
           "width": 2052
         }
       ],
-      "flat_albedo_only_mean_abs_rgb_u8": 6.391419092814128,
-      "flat_frame_total_ms": 2019.0214580000002,
-      "flat_vs_full_changed_pixels": 450080,
-      "full_frame_total_ms": 278.28995899999995,
+      "flat_albedo_only_mean_abs_rgb_u8": 6.400274912516276,
+      "flat_frame_total_ms": 2074.887375,
+      "flat_vs_full_changed_pixels": 450113,
+      "full_frame_total_ms": 222.975958,
+      "mips": null,
       "physical_size_m": [
         1.0,
         0.5
@@ -84,34 +88,35 @@
     {
       "artifacts": [
         {
-          "bytes": 1476456,
+          "bytes": 1475044,
           "file": "engine_flat_trim_bottom_cobblestone_01.png",
           "height": 1536,
           "role": "flat_albedo_only",
-          "sha256": "6841ff165822bc3315146726cbb15cca2cf7f1bb4c7baebbe635123f6832328e",
+          "sha256": "8997af74e890aff09b97210c596c72297d28906c3d8ec9f1667152d403a8ca01",
           "width": 1024
         },
         {
-          "bytes": 2303490,
+          "bytes": 2301966,
           "file": "engine_full_trim_bottom_cobblestone_01.png",
           "height": 1536,
           "role": "full_albedo_normal_roughness",
-          "sha256": "9f95bd54707153c60804c8c9809b39793976ef1a6422a0a3bf0828fb73182550",
+          "sha256": "c5c34c7346d69365398832d995cadd2be9e0f47b182daf6e36d73cef160a65b4",
           "width": 1024
         },
         {
-          "bytes": 3200733,
+          "bytes": 3198345,
           "file": "engine_comparison_trim_bottom_cobblestone_01.png",
           "height": 1536,
           "role": "comparison",
-          "sha256": "dd35f2ca0b8e7e9c37bb334640a94c141e003104b2a3940585ebebd1c83d6146",
+          "sha256": "49f59a00538db06e830e605a6e6f1489589f84648fe6622d42a5f69adec0f866",
           "width": 2052
         }
       ],
-      "flat_albedo_only_mean_abs_rgb_u8": 16.548877504136826,
-      "flat_frame_total_ms": 786.7909159999999,
+      "flat_albedo_only_mean_abs_rgb_u8": 16.54927084181044,
+      "flat_frame_total_ms": 954.8573329999999,
       "flat_vs_full_changed_pixels": 1391638,
-      "full_frame_total_ms": 592.211542,
+      "full_frame_total_ms": 733.4661249999999,
+      "mips": null,
       "physical_size_m": [
         0.6666667,
         1.0

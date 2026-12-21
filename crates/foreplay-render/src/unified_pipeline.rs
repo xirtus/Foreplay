@@ -6964,6 +6964,7 @@ mod tests {
             albedo: colored(),
             normal: ImportedImage::new(1, 1, vec![195, 128, 235, 255]),
             roughness: ImportedImage::new(1, 1, vec![255, 75, 255, 255]),
+            ..Default::default()
         }))];
         let shaded = renderer.render_frame(Some(&device), &input).unwrap();
         let altered_pixels = |a: &[u8], b: &[u8]| {

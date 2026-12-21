@@ -13,6 +13,10 @@ dimensions, reports `mip_level_count()`, and uploads all levels to a mipmapped t
 imported-material sampler uses trilinear mip filtering when levels exist. Existing
 single-level users are unchanged.
 
+The capture also uses `ImportedPbrTextures.uv_sampler` from the region's wrap flags (U Repeat,
+V ClampToEdge). Before this field existed, the shared imported sampler repeated both axes; the
+counts below are from the wrap-aware recapture (they moved by 1–2 pixels).
+
 Tests:
 - `imported_image_mip_chain_validates_level_dimensions` — pass
 - `imported_image_mip_chain_rejects_wrong_payload_size` — pass
@@ -36,8 +40,8 @@ width 192 forces minification so the hardware trilinear sampler selects a higher
 
 | Region | Render | Changed pixels (off→on) | Mean abs RGB Δ /255 |
 |---|---:|---:|---:|
-| `trim_mid_medieval_blocks_05` | 192×96 | 15,389 / 18,432 (83.5%) | 5.45 |
-| `trim_bottom_cobblestone_01` | 192×288 | 48,164 / 55,296 (87.1%) | 7.69 |
+| `trim_mid_medieval_blocks_05` | 192×96 | 15,390 / 18,432 (83.5%) | 5.45 |
+| `trim_bottom_cobblestone_01` | 192×288 | 48,166 / 55,296 (87.1%) | 7.69 |
 
 The mip-on captures are visibly smoother in high-frequency brick/pebble detail, and the pixel
 changes prove the hardware sampler is using the uploaded chain. This is **not** a ground-truth

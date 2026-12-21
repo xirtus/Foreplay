@@ -1,0 +1,23 @@
+RUN G3-r33-foreplay-persona-rig-mhr-20261221T1657Z
+START 2026-12-21T16:58:48Z
+CMD cargo test --locked -q -p foreplay-persona --lib rig_eval
+
+running 6 tests
+......
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 258 filtered out; finished in 0.01s
+
+real 4.32
+user 0.22
+sys 0.33
+RIG_EXIT 0
+CMD env .. cargo test --locked -q -p foreplay-persona --test mhr_static_parity
+
+running 2 tests
+..
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.46s
+
+real 65.99
+user 23.97
+sys 5.18
+MHR_EXIT 0
+END 2026-12-21T16:59:58Z

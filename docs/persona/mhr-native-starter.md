@@ -1,4 +1,6 @@
 # MHR full-body Persona starter
+**Round-33 evidence re-run:** [g3-mhr-lod1-starter-evidence.md](research/g3-mhr-lod1-starter-evidence.md) — fresh Blender cook reproduced the neutral/pose/expression numbers and byte-identical GLB/receipt digests; new test pins the counts and reopen digests.
+
 
 The starter cooks the official Momentum Human Rig v1.2.2 LOD 1 FBX into a self-contained GLB. It carries the authored topology and UVs, all 126 FBX armature joints, one to four original skin influences per vertex, and all 117 MHR surface directions. Carry the included license with the asset. [Source release and license](https://github.com/facebookresearch/MHR/releases/tag/v1.2.2)
 

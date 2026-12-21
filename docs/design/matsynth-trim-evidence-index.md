@@ -1,0 +1,32 @@
+# MatSynth trim-sheet evidence index
+
+**Date:** 2026-12-21  
+**State:** partial proof chain; not an AAA-quality or full-game-renderer claim.
+
+## Proof chain at a glance
+
+| Step | Artifact | Evidence |
+|---|---|---|
+| Research + plan | [completion report](continuum-tessera-rea-completion-report.md) §6–§7 | MatSynth/foil audits, gap ledger M-01…M-13, AAA references, six-capture programme, fan-out lanes |
+| Data contract | [trim_sheet.rs](../../crates/foreplay-ir/src/trim_sheet.rs) | `TrimSheetSpec`, coverage, per-triangle density + `TexelDensityContract`; 12 tests |
+| UV authoring | [uv_atlas.rs](../../crates/foreplay-polyamour/src/uv_atlas.rs) | pinned foil-core 0.2.0 adapter; 15 tests; MIT NOTICE; density/UDIM limits recorded |
+| Baseline atlas | [matsynth-trim-baseline-fixture](matsynth-trim-baseline-fixture/README.md) | 3072×1536, 768 px/m, 12 regions, zero uncovered, SHA-256 manifest; 7 tests |
+| CPU shaded proof | [matsynth-trim-proof-v1](matsynth-trim-proof-v1/README.md) | flat → raking normal/AO/roughness → 24-layer parallax for 2 regions; 3 tests |
+| Real renderer proof | [matsynth-trim-engine-proof-v1](matsynth-trim-engine-proof-v1/README.md) | production unified HDR renderer via `ImportedPbrTextures`; albedo-only vs normal+roughness; hardware GPU; 85.8% / 88.5% pixels changed |
+| Mip / gutter audit | [matsynth-trim-mips-v1](matsynth-trim-mips-v1/README.md) | height-aware per-region mips; 12/12 packed regions have 0 px gutter; 3 tests |
+| Real mip proof | [matsynth-trim-engine-mip-proof-v1](matsynth-trim-engine-mip-proof-v1/README.md) | 7-level chains uploaded via `ImportedImage::with_mip_levels`, trilinear sampler; 192 px minified captures; mip tests 2 + existing imported tests 2 pass |
+
+## Verify all evidence manifests
+
+```sh
+python3 scripts/verify_matsynth_trim_evidence.py
+# MatSynth trim evidence: OK (86 files checked; 12 regions; hashes/coverage/mips verified)
+```
+
+## Honest remaining gaps
+
+- Packed atlas has **zero gutter**: per-region mip tails work, but cross-region atlas sampling is not safe.
+- No AO in the imported-PBR engine proof; no POM self-shadow; no GI/shadows/streaming.
+- One textured quad, two regions; no real-time scene, mesh bake, or performance benchmark.
+- No external AAA image comparison or blind preference test; the six-capture 0.5–15 m matrix is still a programme, not completed evidence.
+- No final trim-sheet authoring/cook integration (IR/editor/harness/UV assignment).

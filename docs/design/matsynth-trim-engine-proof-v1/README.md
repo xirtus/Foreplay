@@ -23,9 +23,17 @@ The command exited 0 and both captures report `used_hardware_gpu: true`.
 Adapter: `Apple M5 (Metal) - Driver:  [IntegratedGpu]` (the drive string is the engine's summary, as
 reported).
 
+**Sampler correction (round 14):** the proof now sets the optional
+`ImportedPbrTextures.uv_sampler` from the authored wrap flags — `wrap_u = true` → Repeat,
+`wrap_v = false` → ClampToEdge — with linear/trilinear filtering. Before this field existed the
+shared imported-material sampler was Repeat on both axes, so the earlier v1 capture did not obey
+the spec at V borders. This recapture is the authoritative v1 result; its counts moved only
+slightly (medieval blocks 450,080 → 450,113 changed pixels; mean Δ 6.39 → 6.40), while the
+cobblestone row stayed effectively unchanged.
+
 | Region | Source crop | Render | Physical quad | Changed pixels | Mean abs RGB Δ (0–255) |
 |---|---:|---:|---:|---:|---:|
-| `trim_mid_medieval_blocks_05` | 768×384 | 1024×512 | 1.0×0.5 m | 450,080 / 524,288 (85.8%) | 6.39 |
+| `trim_mid_medieval_blocks_05` | 768×384 | 1024×512 | 1.0×0.5 m | 450,113 / 524,288 (85.8%) | 6.40 |
 | `trim_bottom_cobblestone_01` | 512×768 | 1024×1536 | 0.667×1.0 m | 1,391,638 / 1,572,864 (88.5%) | 16.55 |
 
 Light travel direction: `[0.58, -0.48, -0.66]`, color `[1, 0.95, 0.85]`, energy 3.4. Camera: 30° vertical

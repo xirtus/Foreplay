@@ -1138,6 +1138,7 @@ impl PreviewTextures {
                 roughness: primary_surface
                     .and_then(|(image, _)| copy(image))
                     .map(ImportedImage::with_packed_metallic_roughness),
+                ..Default::default()
             };
             let textures = if let Some(double_sided) = blend_double_sided {
                 textures

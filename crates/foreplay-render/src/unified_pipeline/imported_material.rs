@@ -95,6 +95,10 @@ pub struct ImportedPbrTextures {
     /// Linear roughness in G and, for a packed glTF image, metalness in B.
     /// Each channel multiplies its draw factor. Roughness-only maps retain the metalness factor.
     pub roughness: Option<ImportedImage>,
+    /// Optional sampler for the material's albedo/normal/roughness maps. `None` keeps the
+    /// imported-material default (repeat, linear, trilinear mips). Use this for region
+    /// textures that must clamp on an unwrapped axis instead of crossing into a neighbour.
+    pub uv_sampler: Option<wgpu::SamplerDescriptor<'static>>,
 }
 
 impl ImportedPbrTextures {
@@ -296,6 +300,10 @@ impl ImportedMaterialLayout {
         let direction_sampler = anisotropy
             .and_then(|aniso| aniso.direction.as_ref()?.source_uv_sampler.as_ref())
             .map(|sampler| device.create_sampler(sampler));
+        let uv_sampler = maps
+            .uv_sampler
+            .as_ref()
+            .map(|sampler| device.create_sampler(sampler));
         let anisotropy_params = anisotropy
             .filter(|aniso| aniso.direction.is_none() || direction.is_some())
             .map(|aniso| {
@@ -312,8 +320,10 @@ impl ImportedMaterialLayout {
         bind(
             device,
             &self.layout,
-            &self.sampler,
-            direction_sampler.as_ref().unwrap_or(&self.sampler),
+            uv_sampler.as_ref().unwrap_or(&self.sampler),
+            direction_sampler
+                .as_ref()
+                .unwrap_or_else(|| uv_sampler.as_ref().unwrap_or(&self.sampler)),
             [
                 albedo.as_ref().unwrap_or(&self.white),
                 normal.as_ref().unwrap_or(&self.flat),

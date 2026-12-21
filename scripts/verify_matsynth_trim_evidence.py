@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Verify MatSynth trim-sheet evidence manifests and artifact hashes (stdlib only).
+
+Exit 0 only if every evidence file exists, every declared SHA-256 matches, and the
+baseline fixture still reports full coverage at the recorded density.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DESIGN = ROOT / "docs" / "design"
+
+
+def load(rel: str):
+    path = DESIGN / rel
+    return json.loads(path.read_text())
+
+
+def verify_hash(base: Path, rel: str, expected: str, problems: list[str]):
+    path = base / rel
+    if not path.is_file():
+        problems.append(f"missing file: {path}")
+        return
+    got = hashlib.sha256(path.read_bytes()).hexdigest()
+    if got != expected:
+        problems.append(f"hash mismatch: {path} (expected {expected[:12]}, got {got[:12]})")
+
+
+def main() -> int:
+    problems: list[str] = []
+    checked = 0
+
+    fixture = DESIGN / "matsynth-trim-baseline-fixture"
+    manifest = load("matsynth-trim-baseline-fixture/trim_sheet_manifest.json")
+    for artifact in manifest["artifacts"]:
+        verify_hash(fixture, artifact["file"], artifact["sha256"], problems)
+        checked += 1
+    atlas = manifest["atlas"]
+    if manifest["region_count"] != 12:
+        problems.append(f"baseline region_count = {manifest['region_count']} != 12")
+    if atlas["uncovered_pixels"] != 0 or atlas["covered_pixels"] != atlas["width"] * atlas["height"]:
+        problems.append("baseline atlas is not fully covered")
+    if atlas["px_per_m"] != atlas["target_px_per_m"]:
+        problems.append("baseline px_per_m != target_px_per_m")
+
+    cpu = DESIGN / "matsynth-trim-proof-v1"
+    cpu_manifest = load("matsynth-trim-proof-v1/proof_manifest.json")
+    for region in cpu_manifest["regions"]:
+        for artifact in region["artifacts"]:
+            verify_hash(cpu, artifact["file"], artifact["sha256"], problems)
+            checked += 1
+
+    engine = DESIGN / "matsynth-trim-engine-proof-v1"
+    engine_manifest = load("matsynth-trim-engine-proof-v1/engine_proof_manifest.json")
+    for region in engine_manifest["regions"]:
+        for artifact in region["artifacts"]:
+            verify_hash(engine, artifact["file"], artifact["sha256"], problems)
+            checked += 1
+
+    mip_proof = DESIGN / "matsynth-trim-engine-mip-proof-v1"
+    mip_proof_manifest = load("matsynth-trim-engine-mip-proof-v1/engine_proof_manifest.json")
+    for region in mip_proof_manifest["regions"]:
+        if not region.get("mips") or region["mips"].get("level_count", 0) < 2:
+            problems.append(f"mip proof for {region['region_id']} has no uploaded mips")
+        for artifact in region["artifacts"]:
+            verify_hash(mip_proof, artifact["file"], artifact["sha256"], problems)
+            checked += 1
+
+    audit = load("matsynth-trim-mips-v1/mip_audit_manifest.json")
+    if audit.get("atlas_padding_has_any_safe_region_through_mip6") is not False:
+        problems.append("mip audit unexpectedly reports a gutter-safe packed region")
+    for row in audit["region_gutter_audit"]:
+        if row["min_border_gap_px"] != 0:
+            problems.append(f"gutter audit changed: {row['region_id']} gap={row['min_border_gap_px']}")
+    for region in audit["per_region_demo"]:
+        for level in region["levels"]:
+            for key in ("albedo", "normal_from_height", "normal_naive", "roughness"):
+                path = DESIGN / "matsynth-trim-mips-v1" / level[key]
+                if not path.is_file():
+                    problems.append(f"missing mip: {path}")
+                else:
+                    checked += 1
+
+    if problems:
+        print("MatSynth trim evidence: FAILED", file=sys.stderr)
+        for problem in problems:
+            print(" -", problem, file=sys.stderr)
+        return 1
+    print(f"MatSynth trim evidence: OK ({checked} files checked; 12 regions; hashes/coverage/mips verified)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

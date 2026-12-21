@@ -1105,6 +1105,7 @@ fn material_maps(
                 roughness: roughness
                     .and_then(image)
                     .map(ImportedImage::with_packed_metallic_roughness),
+                ..Default::default()
             };
             if !alpha_blend {
                 return Arc::new(textures);
