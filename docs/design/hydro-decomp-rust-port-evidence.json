@@ -1,0 +1,275 @@
+{
+  "title": "Hydro-Decomp study ledger",
+  "generated_at": "2026-12-21",
+  "scope_note": "Machine-checkable facts and source coordinates behind hydro-decomp-rust-port-report.html. No Windows build, game run, self-test, or oracle run was performed.",
+  "hydro_decomp": {
+    "repository": "https://github.com/NextrixVFX/Hydro-Decomp",
+    "audited_commit": "57be60b841e0da608e2f9fe733933ab91e990bb2",
+    "audited_tag": "26.0.0.1",
+    "audited_commit_date": "2026-12-16T07:05:44-06:00",
+    "tracked_files": 779,
+    "inventory_csv_sha256": "93cbbe3787a6c925cbfd8083f52d1893169a33cf8dd1731b237b63b7f62ab2c7",
+    "readme_sha256": "ce3b778ad96d3ca63121bedc5706681503f4d1ed76c117b79c2162481c3d1968",
+    "source_files_by_area": {
+      "hydro": 268,
+      "engine": 451,
+      "reference_not_compiled": 5,
+      "third_party": 50,
+      "docs": 2
+    },
+    "source_lines_hydro_and_engine": 246393,
+    "project_license_files": 0,
+    "spdx_markers_in_non_vendored_files_scanned": 0,
+    "third_party_license_files": [
+      "third_party/celt-0.11.0/COPYING",
+      "third_party/miniaudio/LICENSE",
+      "engine/impl/bullet/BulletLicense.txt"
+    ],
+    "github_license_api": "HTTP 404 (no license metadata)",
+    "candidate_game_or_binary_asset_payloads_outside_third_party": 0,
+    "build_requirement": "Windows 10/11 x64, Visual Studio 2022+ C++ desktop workload, MSBuild, MASM",
+    "runtime_data": "Requires user-owned install: HydroThunder.exe and Base.apf; no game data included",
+    "external_tools": "hydro-tools/ oracle, golden vectors, code generators and gates are outside the repository",
+    "upstream_reported_selftest": {
+      "passed": 561,
+      "failed": 7,
+      "source": "README.md lines 50-52; not rerun in this audit"
+    }
+  },
+  "coverage": {
+    "all_retail_functions": {
+      "label": "All functions",
+      "total": 8638,
+      "verified": 3698,
+      "callee": 760,
+      "cited": 631,
+      "absent": 3549,
+      "verified_pct": 42.8
+    },
+    "by_reach": [
+      {
+        "label": "Race-reachable",
+        "total": 4905,
+        "verified": 2772,
+        "callee": 543,
+        "cited": 467,
+        "absent": 1123,
+        "verified_pct": 56.5
+      },
+      {
+        "label": "Game-reachable",
+        "total": 2431,
+        "verified": 910,
+        "callee": 212,
+        "cited": 151,
+        "absent": 1158,
+        "verified_pct": 37.4
+      }
+    ],
+    "subsystems": [
+      {
+        "label": "particles",
+        "total": 215,
+        "verified": 185,
+        "callee": 5,
+        "cited": 14,
+        "absent": 11,
+        "verified_pct": 86.0
+      },
+      {
+        "label": "boat",
+        "total": 264,
+        "verified": 198,
+        "callee": 22,
+        "cited": 22,
+        "absent": 22,
+        "verified_pct": 75.0
+      },
+      {
+        "label": "physics (Bullet)",
+        "total": 646,
+        "verified": 453,
+        "callee": 17,
+        "cited": 46,
+        "absent": 130,
+        "verified_pct": 70.1
+      },
+      {
+        "label": "AI",
+        "total": 42,
+        "verified": 29,
+        "callee": 3,
+        "cited": 8,
+        "absent": 2,
+        "verified_pct": 69.0
+      },
+      {
+        "label": "water",
+        "total": 325,
+        "verified": 219,
+        "callee": 27,
+        "cited": 38,
+        "absent": 41,
+        "verified_pct": 67.4
+      },
+      {
+        "label": "game modes / race",
+        "total": 766,
+        "verified": 251,
+        "callee": 43,
+        "cited": 83,
+        "absent": 389,
+        "verified_pct": 32.8
+      },
+      {
+        "label": "audio",
+        "total": 163,
+        "verified": 40,
+        "callee": 20,
+        "cited": 15,
+        "absent": 88,
+        "verified_pct": 24.5
+      },
+      {
+        "label": "network / online",
+        "total": 77,
+        "verified": 3,
+        "callee": 1,
+        "cited": 0,
+        "absent": 73,
+        "verified_pct": 3.9
+      }
+    ],
+    "method": "Recomputed from docs/inventory.csv. Subsystem labels with and without \" (by address)\" are aggregated. Percentages may differ from README headline shares."
+  },
+  "foreplay_audit": {
+    "audited_commit": "2916968940b4edadf87b22bee903ae076dd6cafa",
+    "neptune": {
+      "declared": "v0.3.0",
+      "locked_commit": "0d57c00959f6259fcd6a71a59f65233d08a516ee",
+      "status": "pinned and used by foreplay-player"
+    },
+    "oxide_mst": {
+      "declared": "v0.1.0",
+      "locked_commit": "d2a367d8fb910e78f68eb4c4631d47ad7859f365",
+      "status": "pinned and used by foreplay-player"
+    },
+    "sisko_core": {
+      "declared": "v0.1.0",
+      "upstream_commit": "8a31ead46aae55685357b1c3754d027ca76272cf",
+      "status": "not present in Cargo.lock or workspace dependencies"
+    },
+    "water_contract": "crates/foreplay-gameplay/src/lib.rs: WaterSample {height, normal, flow: Vec2, breaking}; WorldQuery::water and water_at are single-point queries",
+    "existing_vehicle": "crates/foreplay-gameplay/src/vehicle: wheel/tyre 120 Hz rig, not a marine hull solver",
+    "rockforge": [
+      "crates/foreplay-core/src/rock_forge.rs",
+      "crates/foreplay-polyamour/src/rock_authoring.rs",
+      "crates/foreplay-terrain/src/rockforge/bound_cave.rs",
+      "crates/foreplay-player/src/rock_water.rs"
+    ],
+    "rock_water_obstacle_api": "RockWaterObstacles::upsert/remove writes cooked rock triangles into a Neptune ShallowWaterGrid obstacle mask; water depth/foam stay Neptune-owned"
+  },
+  "source_coordinates": [
+    {
+      "claim": "Project scope, function counts, seven failing self-checks",
+      "path": "README.md",
+      "lines": "29-55"
+    },
+    {
+      "claim": "Windows and MSBuild/MASM build requirements",
+      "path": "README.md",
+      "lines": "116-136"
+    },
+    {
+      "claim": "No game data; user-owned Base.apf required",
+      "path": "README.md",
+      "lines": "138-148"
+    },
+    {
+      "claim": "Oracle, code generators and gates live outside repo",
+      "path": "README.md",
+      "lines": "172-192"
+    },
+    {
+      "claim": "No project license; third-party implementation details",
+      "path": "README.md",
+      "lines": "194-219"
+    },
+    {
+      "claim": "Hull aero, damping, power-slide, fluid-force scaling, speed/depth steering",
+      "path": "hydro/workspace/core/boat/hull.hxx",
+      "lines": "48-231, 421-460"
+    },
+    {
+      "claim": "Waterline clip and submerged-triangle force solve",
+      "path": "hydro/workspace/core/boat/fluid.hxx",
+      "lines": "11-20, 130-225, 254-487"
+    },
+    {
+      "claim": "Additive wave kernels and surface tagging",
+      "path": "hydro/workspace/core/world/wave.hxx",
+      "lines": "11-40, 169-390, 465-760"
+    },
+    {
+      "claim": "Ocean spectrum parameters and sampling",
+      "path": "hydro/workspace/core/world/water.hxx",
+      "lines": "11-28"
+    },
+    {
+      "claim": "Wave query exclusion list and surface selection",
+      "path": "hydro/workspace/core/world/query.hxx",
+      "lines": "210-250, 456-507"
+    },
+    {
+      "claim": "AI path following, reactive avoidance, catch-up speed and boost",
+      "path": "hydro/workspace/core/boat/ai.hxx",
+      "lines": "203-305, 398-580"
+    },
+    {
+      "claim": "Waypoint graph, checkpoint collection, recovery and sector lookup",
+      "path": "hydro/workspace/core/boat/track.hxx",
+      "lines": "264-348, 380-430, 500-570"
+    },
+    {
+      "claim": "Reference folder is explicitly not compiled",
+      "path": "reference/ai.hxx",
+      "lines": "1-12"
+    },
+    {
+      "claim": "Neptune, Oxide and Sisko ownership in Foreplay",
+      "path": "docs/ai/WATER_NEPTUNE.md; docs/ai/OXIDE.md; docs/ai/COMBAT_SISKO.md",
+      "lines": "whole documents"
+    },
+    {
+      "claim": "Foreplay water sample and query seam",
+      "path": "crates/foreplay-gameplay/src/lib.rs",
+      "lines": "48-117"
+    },
+    {
+      "claim": "Wheeled Vehicle rig rather than marine solver",
+      "path": "crates/foreplay-gameplay/src/vehicle/mod.rs",
+      "lines": "188-241"
+    },
+    {
+      "claim": "Rock-water obstacle adapter",
+      "path": "crates/foreplay-player/src/rock_water.rs",
+      "lines": "9-100"
+    }
+  ],
+  "actual_probes": [
+    "Git clone and pinned commit/tag check",
+    "Recomputed inventory table from CSV",
+    "Scanned tracked files for project license/SPDX and candidate binary asset extensions",
+    "Read key source files and Foreplay guides/manifests",
+    "Checked Cargo.lock for Neptune, Oxide and Sisko",
+    "Inspected cached Neptune v0.3.0 source for buoyancy and water APIs"
+  ],
+  "not_run": [
+    "MSBuild build of hydro.slnx",
+    "Windows hydro.exe execution",
+    "--selftest (requires separate build and external golden data)",
+    "Retail oracle / differential comparison",
+    "macOS or Linux build of Hydro-Decomp"
+  ],
+  "legal_note": "Research inventory only, not legal advice. No project-level license was found; reuse permission and any trademark/derivative-work questions require counsel and, if needed, the relevant rights holders."
+}

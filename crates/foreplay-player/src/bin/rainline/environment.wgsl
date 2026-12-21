@@ -522,8 +522,10 @@ fn season_snow_material(
     point: vec3<f32>, normal: vec3<f32>, compaction: f32, liquid: f32, pixel_m: f32,
     cavity: f32,
 ) -> Material {
-    let crust = smoothstep(0.30,0.98,compaction);
-    let wetness = smoothstep(0.06,0.88,liquid);
+    let packedness = smoothstep(0.12,0.72,compaction);
+    let wetness = smoothstep(0.06,0.86,liquid);
+    let crust = smoothstep(0.78,0.99,compaction)*(1.0-0.55*wetness);
+    let fresh = (1.0-smoothstep(0.08,0.42,compaction))*(1.0-wetness);
     // Separate wind-scoured rolls, grain clusters and visible crystals.
     // The winter weather blows toward +X/-Z. A slow warp softens the
     // wind axis so banks do not carry one perfectly straight grain.
@@ -536,23 +538,31 @@ fn season_snow_material(
     let chart = point.xz + vec2(point.y*0.394,-point.y*0.652);
     let cluster = snow_relief(chart+vec2(11.2,3.6),18.0,pixel_m);
     let grain = snow_relief(chart+vec2(29.1,15.8),95.0,pixel_m);
-    let bulk_slope = drift_slope*mix(0.047,0.018,crust);
+    let crumb = snow_relief(chart+vec2(43.1,7.4),38.0,pixel_m);
+    let slab = snow_relief(chart+vec2(17.4,9.2),5.4,pixel_m);
+    let bulk_slope = drift_slope*mix(0.050,0.023,packedness);
     let crust_edge = smoothstep(0.28,0.62,cluster.x);
-    let cluster_relief = mix(0.009,0.004,crust)*(0.43+0.57*crust_edge);
-    let finer_slope = cluster.yz*cluster_relief + grain.yz*mix(0.0014,0.0009,wetness);
-    let relief = snow_bump(normal,(bulk_slope+finer_slope)*mix(1.0,0.66,wetness));
+    let cluster_relief = mix(0.010,0.0055,packedness)*(0.43+0.57*crust_edge);
+    let crumb_relief = 0.0028*fresh*(0.35+0.65*crust_edge);
+    let slab_relief = 0.0065*crust;
+    let finer_slope = cluster.yz*cluster_relief
+        + crumb.yz*crumb_relief
+        + slab.yz*slab_relief
+        + grain.yz*mix(0.0017,0.0007,wetness)*(1.0-0.25*crust);
+    let relief = snow_bump(normal,(bulk_slope+finer_slope)*mix(1.0,0.62,wetness));
 
     // Short paths through porous powder stay nearly neutral. Packed or
     // recessed ice permits longer optical paths with more red absorption.
-    let powder = vec3(0.565,0.604,0.632);
-    let packed = vec3(0.428,0.493,0.552);
-    let saturated = vec3(0.276,0.359,0.417);
+    let powder_tone = vec3(0.590,0.606,0.614);
+    let packed_tone = vec3(0.423,0.480,0.530);
+    let saturated_tone = vec3(0.270,0.350,0.410);
     let ice_path = vec3(0.62,0.80,0.95);
     let variation = 0.92+0.14*roll.x+0.16*(cluster.x-0.5)+0.10*(grain.x-0.5);
-    let color = mix(mix(powder,packed,crust),saturated,wetness*0.79)
-        * variation * mix(vec3(1.0),ice_path,cavity*0.75);
-    let rough = clamp(mix(mix(0.93,0.66,crust),0.39,wetness*0.85)
-        + 0.11*(cluster.x-0.5)+0.07*(grain.x-0.5),0.31,0.97);
+    let color = mix(mix(powder_tone,packed_tone,packedness),saturated_tone,wetness*0.82)
+        * variation * mix(1.0,0.96,crust) * mix(vec3(1.0),ice_path,cavity*0.75);
+    let rough = clamp(mix(mix(0.95,0.66,packedness),0.36,wetness*0.86)
+        + 0.08*(cluster.x-0.5)+0.06*(grain.x-0.5)
+        + 0.035*(crumb.x-0.5)*fresh-0.035*crust,0.28,0.97);
     return Material(color,relief,rough);
 }
 
@@ -593,7 +603,8 @@ fn seasonal_material(
         var material = season_snow_material(v.world,face,v.color.x,v.color.y,pixel_m,0.0);
         let dirt = v.color.z * smoothstep(0.31,0.70,noise(v.uv));
         material.color = mix(material.color,vec3(0.13,0.083,0.049),dirt);
-        return SnowMaterial(material,1.0,(1.0-v.color.x)*(1.0-dirt),0.0);
+        let powder = (1.0-smoothstep(0.08,0.42,v.color.x))*(1.0-0.85*v.color.y)*(1.0-dirt);
+        return SnowMaterial(material,1.0,powder,0.0);
     }
     let soil = season_ground(v.surface);
     let rocky = season_rock(v.surface);
@@ -687,7 +698,7 @@ fn seasonal_material(
     var overlay = season_snow_material(v.world,snow_normal,packed,liquid,pixel_m,cavity);
     overlay.color = mix(overlay.color,surface.color,churned_substrate);
     overlay.rough = mix(overlay.rough,surface.rough,0.4*churned_substrate);
-    let powder = (1.0-smoothstep(0.12,0.63,packed))*(1.0-smoothstep(0.05,0.65,liquid));
+    let powder = (1.0-smoothstep(0.08,0.44,packed))*(1.0-smoothstep(0.05,0.60,liquid));
     return SnowMaterial(blend_material(surface,overlay,weight),weight,powder,cavity);
 }
 

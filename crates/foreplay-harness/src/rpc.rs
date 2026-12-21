@@ -3461,6 +3461,10 @@ mod tests {
             "super_persona_reset_humanoit_macro",
             "super_persona_clear_humanoit_macro",
             "super_persona_publish_humanoit_macro_to_character_document",
+            "super_persona_set_character_face_pose",
+            "super_persona_clear_character_face_pose",
+            "super_persona_set_character_rights_ledger",
+            "super_persona_clear_character_rights_ledger",
             "super_persona_undo",
             "super_persona_save",
         ] {
@@ -3471,7 +3475,7 @@ mod tests {
                 .iter()
                 .filter(|name| name.starts_with("super_persona_"))
                 .count(),
-            18
+            22
         );
 
         // Attach through MCP tools/call, then mutate via direct JSON-RPC.
@@ -3841,6 +3845,218 @@ mod tests {
                 .expect("publish without document error")
                 .contains("no character document is attached"),
             "unexpected publish error: {publish_without_document}"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rpc_super_persona_face_pose_and_rights_ledger_tools() {
+        fn glb(json: &[u8]) -> Vec<u8> {
+            let json_len = json.len().next_multiple_of(4);
+            let mut bytes = b"glTF".to_vec();
+            bytes.extend(2_u32.to_le_bytes());
+            bytes.extend((20 + json_len as u32).to_le_bytes());
+            bytes.extend((json_len as u32).to_le_bytes());
+            bytes.extend(b"JSON");
+            bytes.extend(json);
+            bytes.resize(20 + json_len, b' ');
+            bytes
+        }
+
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system time")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "foreplay_harness_super_persona_face_rights_rpc_{}_{}",
+            std::process::id(),
+            nanos
+        ));
+        let project_dir = root.join("project");
+        std::fs::create_dir_all(&project_dir).expect("create project directory");
+        super_persona::SuperPersonaProgram::new_project("Face pose and rights harness")
+            .expect("seed project")
+            .save(&project_dir)
+            .expect("save seed project");
+        let source = root.join("fixture/Assets/Hero GLB.glb");
+        std::fs::create_dir_all(source.parent().expect("source parent")).expect("asset dir");
+        std::fs::write(
+            &source,
+            glb(br#"{"asset":{"version":"2.0"},"extras":{"tone":"a"}}"#),
+        )
+        .expect("write GLB");
+        let document_path = root.join("fixture/Hero.persona.json");
+        super_persona::CharacterDocument::create(
+            &document_path,
+            &source,
+            super_persona::CharacterSourceProvenance {
+                origin: super_persona::CharacterSourceOrigin::Humanoit,
+                label: "Harness face/rights RPC fixture".into(),
+            },
+        )
+        .expect("create character document");
+        let mut ledger = super_persona::RightsLedger::new();
+        ledger.insert(super_persona::RightsRecord::new(
+            "assets/hero.glb",
+            "LicenseRef-Foreplay-Original",
+            super_persona::RedistributionClass::Redistributable,
+        ));
+        let ledger_json = serde_json::to_value(&ledger).expect("serialize rights ledger");
+
+        let mut session = HarnessSession::new(IrScene::new("SuperPersona face/rights tools"));
+        session
+            .super_persona
+            .add_allowed_root(&root)
+            .expect("allowed root");
+        let path = project_dir.display().to_string();
+        let document = document_path.display().to_string();
+
+        let listed = rpc_call(&mut session, 600, "tools/list", json!({}));
+        let names: Vec<&str> = listed["result"]["tools"]
+            .as_array()
+            .expect("tools array")
+            .iter()
+            .filter_map(|tool| tool["name"].as_str())
+            .collect();
+        for expected in [
+            "super_persona_set_character_face_pose",
+            "super_persona_clear_character_face_pose",
+            "super_persona_set_character_rights_ledger",
+            "super_persona_clear_character_rights_ledger",
+        ] {
+            assert!(names.contains(&expected), "tools/list missing '{expected}'");
+        }
+
+        let attached = rpc_call(
+            &mut session,
+            601,
+            "super_persona_attach_character_document",
+            json!({
+                "path": path,
+                "expected_revision": 0,
+                "character_document_path": document
+            }),
+        );
+        assert_eq!(attached["result"]["receipt"]["new_revision"], 1);
+
+        let pose = rpc_call(
+            &mut session,
+            602,
+            "tools/call",
+            json!({
+                "name": "super_persona_set_character_face_pose",
+                "arguments": {
+                    "path": path,
+                    "expected_revision": 1,
+                    "pose": "blink",
+                    "request_id": "rpc-pose-1"
+                }
+            }),
+        );
+        let pose = &pose["result"]["structuredContent"];
+        assert_eq!(pose["success"], true);
+        assert_eq!(pose["receipt"]["new_revision"], 2);
+        assert_eq!(
+            pose["program"]["character_document"]["face_pose"],
+            "blink"
+        );
+
+        let invalid_pose = rpc_call(
+            &mut session,
+            603,
+            "super_persona_set_character_face_pose",
+            json!({"path": path, "expected_revision": 2, "pose": "wink"}),
+        );
+        assert!(
+            invalid_pose["error"]["message"]
+                .as_str()
+                .expect("invalid pose error")
+                .contains("invalid character face pose"),
+            "unexpected invalid pose response: {invalid_pose}"
+        );
+        let after_invalid = rpc_call(&mut session, 604, "super_persona_show", json!({"path": path}));
+        assert_eq!(after_invalid["result"]["program"]["revision"], 2);
+
+        let cleared_pose = rpc_call(
+            &mut session,
+            605,
+            "super_persona_clear_character_face_pose",
+            json!({"path": path, "expected_revision": 2}),
+        );
+        assert_eq!(cleared_pose["result"]["receipt"]["new_revision"], 3);
+        assert!(cleared_pose["result"]["program"]["character_document"]["face_pose"].is_null());
+
+        let rights = rpc_call(
+            &mut session,
+            606,
+            "super_persona_set_character_rights_ledger",
+            json!({
+                "path": path,
+                "expected_revision": 3,
+                "ledger": ledger_json,
+                "request_id": "rpc-rights-1"
+            }),
+        );
+        assert_eq!(rights["result"]["receipt"]["new_revision"], 4);
+        assert_eq!(
+            rights["result"]["program"]["character_document"]["rights_ledger"]["entries"]
+                ["assets/hero.glb"]["asset_id"],
+            "assets/hero.glb"
+        );
+
+        let invalid_ledger = rpc_call(
+            &mut session,
+            607,
+            "super_persona_set_character_rights_ledger",
+            json!({
+                "path": path,
+                "expected_revision": 4,
+                "ledger": {"entries": {}, "extra": true}
+            }),
+        );
+        assert!(
+            invalid_ledger["error"]["message"]
+                .as_str()
+                .expect("invalid ledger error")
+                .contains("unknown rights ledger field 'extra'"),
+            "unexpected invalid ledger response: {invalid_ledger}"
+        );
+
+        let cleared_rights = rpc_call(
+            &mut session,
+            608,
+            "super_persona_clear_character_rights_ledger",
+            json!({"path": path, "expected_revision": 4}),
+        );
+        assert_eq!(cleared_rights["result"]["receipt"]["new_revision"], 5);
+        assert!(cleared_rights["result"]["program"]["character_document"]["rights_ledger"].is_null());
+
+        let undo = rpc_call(
+            &mut session,
+            609,
+            "super_persona_undo",
+            json!({"path": path, "expected_revision": 5}),
+        );
+        assert_eq!(undo["result"]["receipt"]["new_revision"], 6);
+        assert_eq!(
+            undo["result"]["program"]["character_document"]["rights_ledger"]["entries"]
+                ["assets/hero.glb"]["asset_id"],
+            "assets/hero.glb"
+        );
+        assert!(undo["result"]["program"]["character_document"]["face_pose"].is_null());
+
+        let reloaded = super_persona::SuperPersonaProgram::open(&project_dir).expect("reload");
+        assert_eq!(reloaded.revision(), 6);
+        assert_eq!(reloaded.history().len(), 6);
+        let reloaded_document = reloaded.character_document().expect("reloaded document");
+        assert!(reloaded_document.face_pose().is_none());
+        assert_eq!(
+            reloaded_document
+                .rights_ledger()
+                .expect("reloaded rights ledger")
+                .len(),
+            1
         );
 
         let _ = std::fs::remove_dir_all(&root);

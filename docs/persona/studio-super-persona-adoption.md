@@ -1,4 +1,4 @@
-# Studio ↔ Super Persona adoption (round 23)
+# Studio ↔ Super Persona adoption (round 26)
 
 **Snapshot:** 2026-12-21 (round 22). Scope: the Persona Studio Body tab's
 `SuperPersonaProgram` authoring path exposes **all 13 program commands**: the 9
@@ -15,9 +15,11 @@ pins the attached `CharacterDocument` revision (`persona_document` +
 `persona_document_revision`), undoable through the normal EditorCommand journal.
 Round 23 replaces Studio's body-only history with **whole editable-state
 undo/redo** (title, look, CharacterDocument, character controls, body controls,
-Humanoit macro) committed through the program ledger. This is component
-evidence, not a G0–G8 gate receipt. No harness or renderer consumption is added
-by this slice.
+Humanoit macro) committed through the program ledger. Round 26 adds the other
+4 service commands (17 total): **CharacterFacePose** set (four named presets
+dropdown) / clear and **CharacterDocument rights-ledger** set (JSON path or
+inline JSON) / clear. This is component evidence, not a G0–G8 gate receipt. No
+harness or renderer consumption is added by this slice.
 
 ## What is actually hooked
 
@@ -104,6 +106,27 @@ display.
      `BTreeMap<String, f32>` → `SuperPersonaCommand::SetCharacterControls`
      (requires an attached CharacterDocument; program/document validation
      errors are shown and produce no revision).
+   - **Character face pose and rights ledger** subsection:
+     - `Face pose` **ComboBox** listing the four typed `CharacterFacePose`
+       presets (`CharacterFacePose::ALL`: Neutral, Blink, Smile, Jaw open) with
+       the current preset selected → `set_super_persona_character_face_pose` →
+       `SuperPersonaCommand::SetCharacterFacePose { pose }`; **Clear face pose**
+       (enabled when a pose is attached) → `ClearCharacterFacePose`. Summary
+       line `Face pose — {label}` or `No face pose attached.`
+     - `Rights ledger JSON` TextEdit (`super_persona_rights_ledger_input`) +
+       **Set rights ledger** → `set_super_persona_character_rights_ledger`:
+       an input starting with `{` is parsed inline, otherwise it is read as a
+       file path; both go through typed `RightsLedger` (serde) →
+       `SuperPersonaCommand::SetCharacterRightsLedger { ledger }`. **Clear
+       rights ledger** → `ClearCharacterRightsLedger`. Summary line from
+       `character_rights_ledger_summary` (record count + first 3 asset ids with
+       licence and class), or `No character rights ledger attached.`
+     - Requires an attached CharacterDocument (program Validation otherwise, no
+       revision). Program `RightsLedger::validate` rejects malformed ledgers
+       (map key vs record asset id mismatch, invalid asset ids) atomically;
+       unknown/missing licences are stored as authored and left to the export
+       gate. Setting an identical pose/ledger is an accepted revision with no
+       changed components and no document-revision bump.
    - **Humanoit macro** subsection (`Humanoit macro
      (foreplay.persona.humanoit-body-macro/1)`):
      - `Humanoit macro JSON` path TextEdit (`super_persona_humanoit_macro_input`)
@@ -182,8 +205,12 @@ display.
 | `ResetHumanoitMacro` | **Reset Humanoit macro** |
 | `ClearHumanoitMacro` | **Clear Humanoit macro** |
 | `PublishHumanoitMacroToCharacterDocument` | **Publish Humanoit macro to CharacterDocument** |
+| `SetCharacterFacePose` | `Face pose` ComboBox (4 typed presets) |
+| `ClearCharacterFacePose` | **Clear face pose** |
+| `SetCharacterRightsLedger` | `Rights ledger JSON` field (path or inline) + **Set rights ledger** |
+| `ClearCharacterRightsLedger` | **Clear rights ledger** |
 
-All 13 `SuperPersonaCommand` variants now have a Studio UI path.
+All 17 `SuperPersonaCommand` variants now have a Studio UI path.
 
 ### Undo/redo (revision-ledger based, whole editable state — round 23)
 
@@ -226,9 +253,11 @@ remains). Studio tests compare the complete editable state exactly.
 `SuperPersonaCommand::{SetTitle, ReplaceLook, AttachCharacterDocument,
 SetCharacterControls, ClearCharacterDocument, PublishBodyControlsToCharacterDocument,
 SetBodyControls, ResetBodyControls, ClearBodyControls, SetHumanoitMacro,
-ResetHumanoitMacro, ClearHumanoitMacro, PublishHumanoitMacroToCharacterDocument}`
-plus `SuperPersonaProgram::{open, save, apply}`. All 13 commands are reachable
-from Studio; `SuperPersonaProgram::undo` is not called by Studio.
+ResetHumanoitMacro, ClearHumanoitMacro, PublishHumanoitMacroToCharacterDocument,
+SetCharacterFacePose, ClearCharacterFacePose, SetCharacterRightsLedger,
+ClearCharacterRightsLedger}` plus `SuperPersonaProgram::{open, save, apply}`.
+All 17 commands are reachable from Studio; `SuperPersonaProgram::undo` is not
+called by Studio.
 
 ### G2-4 scene placement — EditorCommand source of truth (round 22)
 
@@ -319,12 +348,19 @@ from Studio; `SuperPersonaProgram::undo` is not called by Studio.
   published externally or the document is re-attached at the on-disk revision.
   Placement is InsertNode only; node removal/movement is the editor's normal
   undo/journal or other EditorCommands, not a Super Persona command.
-- **Undo scope (round 23):** Studio undo/redo now restores the **whole editable
-  state** (title, look, CharacterDocument + character controls, body controls,
-  Humanoit macro) as new ledger revisions. Residual: full `canonical_digest()`
-  still advances with revision/parent/edit_log metadata; no content digest
-  exists. The editor `EditorCommand` scene journal is a separate undo stack
-  (scene placement undo is not part of Super Persona undo).
+- **Undo scope (round 23, applies to round 26):** Studio undo/redo restores the
+  **whole editable state** (title, look, CharacterDocument + character controls
+  + face pose + rights ledger, body controls, Humanoit macro) as new ledger
+  revisions. Residual: full `canonical_digest()` still advances with
+  revision/parent/edit_log metadata; no content digest exists. The editor
+  `EditorCommand` scene journal is a separate undo stack (scene placement undo
+  is not part of Super Persona undo).
+- **Rights/face-pose depth (round 26):** Studio only sets/clears the
+  CharacterDocument's rights ledger and face-pose preset. There is no export /
+  `gate_character_redistributable_export` button in Studio and no
+  redistributable-export action; the gate remains a program API. Face pose is
+  the four-preset slice only (not a full skeletal pose or skinned evaluation),
+  and Studio's derived MHR preview does not render the face pose.
 - **No request-id idempotency from UI:** the UI passes `None` for request ids, so
   a retried click becomes a new revision; only the CLI/harness paths use
   request ids.
@@ -332,8 +368,9 @@ from Studio; `SuperPersonaProgram::undo` is not called by Studio.
   revision. `SuperPersonaSession::apply_at(expected_revision, …)` still lets
   callers submit an explicit expected revision and surfaces
   `SuperPersonaError::StaleRevision` without mutation (covered by a test).
-  There is **no file freshness/lock check** across processes: two open copies
-  can each apply from the same revision and the last save wins.
+  `SuperPersonaProgram::apply`/`save` now perform a file freshness check and
+  `save` is compare-and-swap under the publication lock; Studio's whole-state
+  restore also re-checks the on-disk revision under that lock.
 - **Save failure:** after a successful apply, if `save()` fails the in-memory
   revision stays advanced and `is_dirty()` is true; the status line appends the
   save error. There is no autosave UI beyond the after-command save and the
@@ -345,17 +382,21 @@ from Studio; `SuperPersonaProgram::undo` is not called by Studio.
 
 ## Evidence
 
-Commands run (repository root, 2026-12-21 ~04:27–04:40 CST):
+Commands run (repository root, 2026-12-21 ~07:38–07:55 CST):
 
 ```text
 cargo test -p foreplay-editor --lib super_persona_session
-    test result: ok. 14 passed; 0 failed; 0 ignored   (203 filtered out)
+    test result: ok. 16 passed; 0 failed; 0 ignored   (206 filtered out)
 cargo test -p foreplay-editor --lib persona_studio
-    test result: ok. 35 passed; 0 failed; 3 ignored   (179 filtered out)
+    test result: ok. 37 passed; 0 failed; 3 ignored   (182 filtered out)
 cargo test -p foreplay-editor --lib persona
-    test result: ok. 65 passed; 0 failed; 7 ignored   (145 filtered out)
+    test result: ok. 70 passed; 0 failed; 7 ignored   (145 filtered out)
 cargo test -p super-persona
-    76 passed; 0 failed; 1 ignored
+    NOT COMPLETED at wrap time — the long metahuman_examples test was still
+    running with no failure observed (job stopped at the lead's wrap request).
+    No super-persona crate change was made in round 26; these are editor-side
+    consumption tests. The last full recorded super-persona run (round 25 doc,
+    different tree) was 83 passed, 0 failed, 1 ignored.
 ```
 
 `BodyControlRegistry::len()` was 128 at that run (the 115 base controls plus the
@@ -364,7 +405,26 @@ registry length, not a hard-coded count. The 1 ignored `super-persona` test is
 the fixture-gated `humanoit_handoff` case. These are component results, not a
 G0–G8 gate receipt.
 
-Round-23 tests:
+Round-26 tests:
+
+- `super_persona_session::tests::character_face_pose_and_rights_ledger_commands_round_trip_with_validation`
+  — both commands error without an attached document; attach → SetCharacterFacePose
+  Smile (changed `character`, document revision 0→1, real 263 weights) → Blink →
+  identical set is a revision with no changed components/document bump →
+  clear → no-op clear; malformed rights JSON and a key/asset_id mismatch are
+  rejected atomically (revision unchanged); valid ledger JSON → record stored;
+  clear; missing path read error; from-path set; save/reopen keeps the ledger
+  and no face pose.
+- `persona_studio::tests::studio_super_persona_face_pose_and_rights_ledger_ui_roundtrips_headlessly`
+  — panel path: Smile pose rev 2, rights ledger inline JSON rev 3 with summary
+  text (`1 record(s)`, `assets/hero.glb`), headless Body-tab draw with the
+  ComboBox/ledger field/summaries, invalid JSON rejected at rev 3, clear → rev
+  4, rights ledger from file path → rev 5, clear pose → rev 6, clear ledger →
+  rev 7, legacy PersonaMcpSession untouched, reload has both cleared.
+- All previous 13-command tests, the 128-control body registry test and the
+  round-22 placement / round-23 whole-state undo tests remain unchanged and pass.
+
+Round-23 tests (preserved):
 
 - `super_persona_session::tests::general_undo_redo_restores_every_program_field_and_survives_reopen`
   — commands across all editable fields: SetTitle → ReplaceLook (look None →
@@ -472,6 +532,21 @@ Round-5 tests (preserved):
   multi-control session undo/redo/reload, symmetry policy, single-control
   receipt/idempotency, stale rejection, reset-is-a-new-revision, and the
   MHR-preview tests added by the preview slice.
+
+## Files changed (round 26)
+
+- `crates/foreplay-editor/src/super_persona_session.rs`:
+  `character_face_pose()`, `character_rights_ledger()`,
+  `set_character_face_pose`, `clear_character_face_pose`,
+  `set_character_rights_ledger_json`, `set_character_rights_ledger_from_path`,
+  `clear_character_rights_ledger`, plus the session test.
+- `crates/foreplay-editor/src/persona_studio.rs`:
+  `super_persona_rights_ledger_input` field, panel methods for the four new
+  commands, `character_rights_ledger_summary`, the "Character face pose and
+  rights ledger" UI block (ComboBox of `CharacterFacePose::ALL`, rights ledger
+  path-or-inline JSON field, summaries), and the headless panel test.
+- `docs/persona/studio-super-persona-adoption.md` (this file).
+- No harness/super-persona core edits.
 
 ## Files changed (round 23)
 

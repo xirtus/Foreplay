@@ -37,7 +37,7 @@ pub mod wizard;
 
 pub use character::{
     CHARACTER_DOCUMENT_SCHEMA, CharacterDocument, CharacterDocumentError, CharacterFacePose,
-    CharacterSource, CharacterSourceOrigin, CharacterSourceProvenance,
+    CharacterGroomReceipt, CharacterSource, CharacterSourceOrigin, CharacterSourceProvenance,
 };
 pub use control_take::ControlTake;
 pub use controls::{CharacterControl, authored_morph_control};

@@ -26,6 +26,7 @@ use thiserror::Error;
 use crate::rights::{RightsLedger, RightsLedgerError};
 
 mod groom;
+pub use groom::GroomReceipt as CharacterGroomReceipt;
 
 pub const CHARACTER_DOCUMENT_SCHEMA: &str = "foreplay.persona.character/1";
 const MAX_DOCUMENT_BYTES: u64 = 1024 * 1024;
@@ -790,6 +791,7 @@ impl CharacterDocument {
         }
         if let Some(groom) = &self.authored_groom {
             groom.validate()?;
+            groom.verify_source(&self.source)?;
         }
         Ok(())
     }

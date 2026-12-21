@@ -73,6 +73,7 @@ pub mod persona_portrait;
 pub mod persona_skin_eye_gpu;
 pub mod pipeline;
 pub mod pipeline_cache;
+pub mod precipitation;
 pub mod rays_house;
 pub mod screen_space_gi;
 pub mod sexos_gpu;

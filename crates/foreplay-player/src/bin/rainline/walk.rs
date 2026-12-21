@@ -23,7 +23,11 @@ const SLIDE_ENTRY_MPS: f32 = 3.8;
 const SLIDE_EXIT_MPS: f32 = 0.8;
 const SLIDE_PATCH_SPACING_M: f32 = 0.19;
 const BOOT_STANCE_HALF_WIDTH_M: f32 = 0.102;
-const PLAYER_WEIGHT_N: f32 = 755.0;
+pub(crate) const PLAYER_WEIGHT_N: f32 = 755.0;
+/// Matches the seasonal boot-plant wait; the shared field uses the same
+/// duration as the reference load dose for its exponential compaction.
+const BOOT_CONTACT_S: f32 = 0.07;
+const SLIDE_CONTACT_S: f32 = 0.05;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct WalkInput {
@@ -305,7 +309,7 @@ impl Walking {
     ) -> Result<(), String> {
         if let Some(plant) = &mut self.plant {
             plant.age_s += SIM_DT;
-            if plant.age_s >= 0.07 {
+            if plant.age_s >= BOOT_CONTACT_S {
                 let foot = plant.foot;
                 let contact = BootContact {
                     load_n: PLAYER_WEIGHT_N * if sprint { 1.13 } else { 0.96 },
@@ -363,7 +367,7 @@ impl Walking {
             forward: direction,
             penetration_m: shared
                 .as_deref()
-                .and_then(|field| field.boot_contact(center))
+                .and_then(|field| field.boot_contact_loaded(center, contact.load_n))
                 .or_else(|| {
                     session.seasonal_contact(
                         center,
@@ -379,7 +383,7 @@ impl Walking {
             .is_some_and(|field| field.contains(center));
         let changed =
             if let Some(field) = shared.as_deref_mut().filter(|field| field.contains(center)) {
-                field.pack_boot(center, direction, if sprint { 0.50 } else { 0.42 })
+                field.pack_boot(center, direction, contact.load_n, BOOT_CONTACT_S)
             } else {
                 self.apply_boot(session, foot, contact)?
             };
@@ -469,7 +473,12 @@ impl Walking {
             return Ok(false);
         }
         if let Some(field) = shared.as_deref_mut().filter(|field| field.contains(center)) {
-            return Ok(field.pack_boot(center, to - from, 0.37));
+            return Ok(field.pack_boot(
+                center,
+                to - from,
+                PLAYER_WEIGHT_N * 0.89,
+                SLIDE_CONTACT_S,
+            ));
         }
         let stamp = ContactStamp {
             support_id,

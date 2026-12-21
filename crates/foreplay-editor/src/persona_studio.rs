@@ -19,7 +19,7 @@ use foreplay_persona::{
 };
 use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, mpsc};
-use super_persona::CommitReceipt;
+use super_persona::{CharacterFacePose, CommitReceipt, RightsLedger};
 
 use crate::super_persona_preview::{
     self, PreviewLook, SuperPersonaMacroPreview, SuperPersonaPreview, locate_local_mhr_starter,
@@ -79,6 +79,35 @@ fn humanoit_macro_summary(state: &HumanoitMacroState) -> String {
         parts.push(format!("+{} more", count - parts.len()));
     }
     format!("Humanoit macro — {count} override(s): {}", parts.join(", "))
+}
+
+/// Concise Studio summary of the attached CharacterDocument rights ledger.
+fn character_rights_ledger_summary(ledger: Option<&RightsLedger>) -> String {
+    let Some(ledger) = ledger else {
+        return "No character rights ledger attached.".to_string();
+    };
+    if ledger.is_empty() {
+        return "Character rights ledger — 0 record(s)".to_string();
+    }
+    let mut parts: Vec<String> = ledger
+        .records()
+        .take(3)
+        .map(|record| {
+            let license = record.license_id.as_deref().unwrap_or("no licence");
+            format!(
+                "{} ({license}, {:?})",
+                record.asset_id, record.redistribution
+            )
+        })
+        .collect();
+    if ledger.len() > parts.len() {
+        parts.push(format!("+{} more", ledger.len() - parts.len()));
+    }
+    format!(
+        "Character rights ledger — {} record(s): {}",
+        ledger.len(),
+        parts.join("; ")
+    )
 }
 
 /// Consumes the Studio's pending "Place pinned CharacterDocument in scene"
@@ -457,6 +486,9 @@ pub struct PersonaStudioPanel {
     /// Set by the "Place pinned CharacterDocument in scene" button during draw;
     /// consumed by the Persona Studio tab viewer after the panel draw.
     pub super_persona_place_pending: bool,
+    /// Path to a CharacterDocument rights ledger JSON file, or an inline JSON
+    /// object, for `SetCharacterRightsLedger`.
+    pub super_persona_rights_ledger_input: String,
     /// Text contents of the Studio's local MHR preview-base GLB path field.
     pub super_persona_base_input: String,
     /// Whether the Studio renders the procedural skin look (albedo + normal +
@@ -1323,6 +1355,7 @@ impl PersonaStudioPanel {
             super_persona_look_input: String::new(),
             super_persona_humanoit_macro_input: String::new(),
             super_persona_place_pending: false,
+            super_persona_rights_ledger_input: String::new(),
             super_persona_base_input: String::new(),
             super_persona_preview_skin: false,
             super_persona_preview_ui: SuperPersonaPreviewUi::default(),
@@ -1452,6 +1485,47 @@ impl PersonaStudioPanel {
     /// Dispatches `SuperPersonaCommand::ClearCharacterDocument`.
     pub fn clear_super_persona_character_document(&mut self) -> Result<CommitReceipt, String> {
         let result = self.super_persona.clear_character_document();
+        self.finish_super_persona_command(result)
+    }
+
+    /// Dispatches `SuperPersonaCommand::SetCharacterFacePose` with one of the
+    /// four typed named presets, then saves and reports the receipt.
+    pub fn set_super_persona_character_face_pose(
+        &mut self,
+        pose: CharacterFacePose,
+    ) -> Result<CommitReceipt, String> {
+        let result = self.super_persona.set_character_face_pose(pose);
+        self.finish_super_persona_command(result)
+    }
+
+    /// Dispatches `SuperPersonaCommand::ClearCharacterFacePose`.
+    pub fn clear_super_persona_character_face_pose(&mut self) -> Result<CommitReceipt, String> {
+        let result = self.super_persona.clear_character_face_pose();
+        self.finish_super_persona_command(result)
+    }
+
+    /// Reads the rights-ledger field: an inline JSON object (starting with
+    /// `{`) is parsed directly, otherwise it is treated as a file path. The
+    /// typed `RightsLedger` is dispatched through
+    /// `SuperPersonaCommand::SetCharacterRightsLedger`, then saved.
+    pub fn set_super_persona_character_rights_ledger(
+        &mut self,
+        input: &str,
+    ) -> Result<CommitReceipt, String> {
+        let input = input.trim();
+        let result = if input.starts_with('{') {
+            self.super_persona.set_character_rights_ledger_json(input)
+        } else {
+            self.super_persona.set_character_rights_ledger_from_path(input)
+        };
+        self.finish_super_persona_command(result)
+    }
+
+    /// Dispatches `SuperPersonaCommand::ClearCharacterRightsLedger`.
+    pub fn clear_super_persona_character_rights_ledger(
+        &mut self,
+    ) -> Result<CommitReceipt, String> {
+        let result = self.super_persona.clear_character_rights_ledger();
         self.finish_super_persona_command(result)
     }
 
@@ -2024,6 +2098,68 @@ impl PersonaStudioPanel {
                 "Character controls JSON is an object of control/name -> number, applied \
                  by SetCharacterControls to the attached CharacterDocument.",
             )
+            .small()
+            .color(STUDIO_OBSIDIAN_TEXT_MUTED),
+        );
+
+        ui.separator();
+        ui.label(
+            RichText::new("Character face pose and rights ledger")
+                .strong()
+                .color(STUDIO_OBSIDIAN_TEXT_NORMAL),
+        );
+        let current_pose = self.super_persona.character_face_pose();
+        ui.horizontal(|ui| {
+            ui.label("Face pose");
+            egui::ComboBox::from_id_salt("super_persona_character_face_pose")
+                .selected_text(current_pose.map_or("(none)", CharacterFacePose::label))
+                .show_ui(ui, |ui| {
+                    for pose in CharacterFacePose::ALL {
+                        if ui
+                            .selectable_label(current_pose == Some(pose), pose.label())
+                            .clicked()
+                        {
+                            let _ = self.set_super_persona_character_face_pose(pose);
+                        }
+                    }
+                });
+            if ui
+                .add_enabled(
+                    current_pose.is_some(),
+                    egui::Button::new("Clear face pose"),
+                )
+                .clicked()
+            {
+                let _ = self.clear_super_persona_character_face_pose();
+            }
+        });
+        ui.label(
+            RichText::new(match current_pose {
+                Some(pose) => format!("Face pose — {}", pose.label()),
+                None => "No face pose attached.".to_string(),
+            })
+            .small()
+            .color(STUDIO_OBSIDIAN_TEXT_MUTED),
+        );
+
+        ui.horizontal(|ui| {
+            ui.label("Rights ledger JSON");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.super_persona_rights_ledger_input)
+                    .hint_text(r#"path to RightsLedger JSON or inline {"entries": {...}}"#),
+            );
+            if ui.button("Set rights ledger").clicked() {
+                let input = self.super_persona_rights_ledger_input.trim().to_owned();
+                let _ = self.set_super_persona_character_rights_ledger(&input);
+            }
+            if ui.button("Clear rights ledger").clicked() {
+                let _ = self.clear_super_persona_character_rights_ledger();
+            }
+        });
+        ui.label(
+            RichText::new(character_rights_ledger_summary(
+                self.super_persona.character_rights_ledger(),
+            ))
             .small()
             .color(STUDIO_OBSIDIAN_TEXT_MUTED),
         );
@@ -4201,6 +4337,132 @@ mod tests {
             .scene_placement_command(&app.session.tree.active_scene, &scene_file)
             .unwrap_err();
         assert!(error.contains("is not published"), "{error}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+
+    #[test]
+    fn studio_super_persona_face_pose_and_rights_ledger_ui_roundtrips_headlessly() {
+        use super_persona::SuperPersonaProgram;
+
+        const LEDGER: &str = r#"{"entries":{"assets/hero.glb":{"asset_id":"assets/hero.glb","license_id":"LicenseRef-Foreplay-Original","redistribution":"redistributable"}}}"#;
+
+        let dir = std::env::temp_dir().join(format!(
+            "foreplay-editor-studio-face-rights-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = SuperPersonaProgram::new_project("Studio Face Rights Project")
+            .unwrap()
+            .save(&dir)
+            .unwrap();
+        let document_path = studio_character_document_fixture(&dir);
+
+        let mut panel = PersonaStudioPanel::new("FaceRightsHero");
+        let live_height = panel.session.archetype.body.measurements.height_cm;
+        panel.open_super_persona_project(&file).unwrap();
+        panel
+            .attach_super_persona_character_document(&document_path)
+            .unwrap();
+        assert_eq!(panel.super_persona.revision(), Some(1));
+        assert!(panel.super_persona.character_face_pose().is_none());
+        assert!(panel.super_persona.character_rights_ledger().is_none());
+
+        let pose = panel
+            .set_super_persona_character_face_pose(CharacterFacePose::Smile)
+            .unwrap();
+        assert_eq!(pose.new_revision, 2);
+        assert_eq!(pose.changed_components, vec!["character".to_string()]);
+        assert_eq!(
+            panel.super_persona.character_face_pose(),
+            Some(CharacterFacePose::Smile)
+        );
+        assert!(
+            panel
+                .last_status
+                .as_deref()
+                .unwrap_or_default()
+                .contains("changed: character")
+        );
+
+        panel.super_persona_rights_ledger_input = LEDGER.to_string();
+        let input = panel.super_persona_rights_ledger_input.clone();
+        let ledger = panel
+            .set_super_persona_character_rights_ledger(&input)
+            .unwrap();
+        assert_eq!(ledger.new_revision, 3);
+        assert_eq!(ledger.changed_components, vec!["character".to_string()]);
+        assert_eq!(
+            panel.super_persona.character_rights_ledger().unwrap().len(),
+            1
+        );
+        let summary = character_rights_ledger_summary(
+            panel.super_persona.character_rights_ledger(),
+        );
+        assert!(summary.contains("1 record(s)"), "{summary}");
+        assert!(summary.contains("assets/hero.glb"), "{summary}");
+
+        // Headless draw exercises the face-pose ComboBox rows, the rights
+        // ledger field and both summaries inside the Project commands block.
+        panel.select_tab(PersonaStudioTab::Body);
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| panel.draw(ui));
+        assert!(!out.shapes.is_empty());
+        out.textures_delta.clear();
+
+        let error = panel
+            .set_super_persona_character_rights_ledger("{not json")
+            .unwrap_err();
+        assert!(
+            error.contains("could not parse character rights ledger JSON"),
+            "{error}"
+        );
+        assert_eq!(panel.super_persona.revision(), Some(3));
+        assert_eq!(
+            panel.super_persona.character_rights_ledger().unwrap().len(),
+            1
+        );
+
+        let cleared = panel.clear_super_persona_character_rights_ledger().unwrap();
+        assert_eq!(cleared.new_revision, 4);
+        assert!(panel.super_persona.character_rights_ledger().is_none());
+
+        let ledger_path = dir.join("rights-ledger.json");
+        std::fs::write(&ledger_path, LEDGER).unwrap();
+        let from_path = panel
+            .set_super_persona_character_rights_ledger(
+                ledger_path.to_string_lossy().as_ref(),
+            )
+            .unwrap();
+        assert_eq!(from_path.new_revision, 5);
+        assert_eq!(
+            panel.super_persona.character_rights_ledger().unwrap().len(),
+            1
+        );
+
+        let cleared_pose = panel.clear_super_persona_character_face_pose().unwrap();
+        assert_eq!(cleared_pose.new_revision, 6);
+        assert!(panel.super_persona.character_face_pose().is_none());
+        let cleared_ledger = panel
+            .clear_super_persona_character_rights_ledger()
+            .unwrap();
+        assert_eq!(cleared_ledger.new_revision, 7);
+        assert!(panel.super_persona.character_rights_ledger().is_none());
+
+        // Legacy live session untouched, reload reflects the final state.
+        assert!(!panel.session.can_undo());
+        assert_eq!(panel.session.archetype.body.measurements.height_cm, live_height);
+
+        let reloaded = SuperPersonaProgram::open(&file).unwrap();
+        assert_eq!(reloaded.revision(), 7);
+        let document = reloaded.character_document().unwrap();
+        assert_eq!(document.face_pose(), None);
+        assert!(document.rights_ledger().is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

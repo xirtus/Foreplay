@@ -5,19 +5,23 @@ ordered delivery plan, not a claim that the named work is implemented. Facts
 about the current tree are labelled **Verified**, **Partial** or **Missing**.
 The existing study documents remain the authority for their measurements.
 
-**Status refresh — 2026-12-21 06:52 CST.** The current snapshot is
+**Status refresh — 2026-12-21 07:38 CST.** The current snapshot is
 [super-persona-status.md](super-persona-status.md); the gap register is
-[super-persona-gap-audit.md](super-persona-gap-audit.md). Round-25 reported:
-G0/G1 candidate PASS remain unsigned. **G2 audited round 23: FAIL 2/4 —
-G2-1 PASS,G2-4 PASS; G2-2 FAIL,G2-3 FAIL partial.** Round 24 advances G2-2
-(editable_digest, persistent program undo/redo, CharacterFacePose commands)
-but **no G2 re-audit**; the round-23 receipt still records G2-2 FAIL. Counts:
-super-persona **81 passed/1 ignored**; foreplay-editor --lib super_persona
-**33 passed** (macro preview); prior last: editor persona65/7, harness96/11/
-18 tools, render35, player20. Round 24 also wired **Studio wgpu macro preview**
-(33 tests; env NPZ; rest-only) and added **Hair LOD1 compact tier**
-(subdiv1; half segments/memory; Studio-only). H06 stays opt-in. No G3–G8
-receipt; no signed gate, parity, or release-clearance claim.
+[super-persona-gap-audit.md](super-persona-gap-audit.md). Round-26 reported:
+G0/G1 candidate PASS remain unsigned. **G2 round-25 re-audit: FAIL 2/4 —
+G2-1 PASS,G2-4 PASS; G2-2 FAIL but moved; G2-3 FAIL partial moved.** Round-25
+adds the rights-ledger family and round-26 adds two authored-groom variants
+(**19 SuperPersonaCommand variants in core**). The round-26 harness exposes
+the four face-pose/rights-ledger variants through **22 `super_persona_*`
+tools** (17 of 19 commands); the two authored-groom variants remain
+CLI/harness unexposed in this slice.
+Counts: super-persona **83 passed/1 ignored**; `--lib super_persona`33;
+program/CLI/new tests/probe42; `character_document_rights`2; harness
+`--lib super_persona` **13 passed**; previous last: editor
+persona65/7,session14,harness98/13/22 tools,render35,player20. Round
+24–25 include editable_digest/persistent program redo/CharacterFacePose,
+Studio macro preview, Hair LOD1 compact tier. No G3–G8 receipt; no signed
+gate, parity, or release-clearance claim.
 
 A **Super Persona** is one portable, fully editable, deterministic human
 character document: identity and anatomy, a complete DNA/MHR rig, expression
@@ -117,7 +121,7 @@ documents remain the authority for their measurements.
 | [super-persona-status.md](super-persona-status.md) | Milestone/gate summary, latest test counts and current Verified / Partial / Missing split. |
 | [G0-baseline-receipt.md](gates/G0-baseline-receipt.md) / [JSON](gates/G0-baseline-receipt.json) | G0 candidate: PASS on named snapshot `17eeb21f…` (persona all-targets 274/0/7; super-persona 62/1; assets 86; licence boundary; schema/rights/cache checks), but unsigned and non-frozen-tree qualification pending. Not a signed gate or legal clearance. |
 | [G1-import-receipt.md](gates/G1-import-receipt.md) / [JSON](gates/G1-import-receipt.json) | **G1 candidate PASS** on snapshot `803d2ed1…`: all four bullets repaired and pass; unsigned, candidate only. Second fixtures thin; only freckle density active. |
-| [G2-edit-receipt.md](gates/G2-edit-receipt.md) / [JSON](gates/G2-edit-receipt.json) · [round22](gates/G2-edit-receipt-round22.md) · [round21](gates/G2-edit-receipt-round21.md) | **Round23 re-audit FAIL 2/4** on `90bf5f11…`: G2-1 PASS,CAS/lock/freshness; G2-4 PASS re-audited (EditorCommand scene placement); G2-2 FAIL; G2-3 FAIL partial (six typed variants, four helper-only). No candidate pass. |
+| [G2-edit-receipt.md](gates/G2-edit-receipt.md) / [JSON](gates/G2-edit-receipt.json) · [round23](gates/G2-edit-receipt-round23.md) · [round22](gates/G2-edit-receipt-round22.md) · [round21](gates/G2-edit-receipt-round21.md) | **Round25 re-audit FAIL 2/4** on `afc07bc0…`: G2-1 PASS,G2-4 PASS; G2-2 FAIL but moved (editable_digest/redo pass; groom/garment/animation absent); G2-3 FAIL partial moved (rights state-backed gate but no export command; topology/determinism/job helpers). 17 core variants; 4 new core-only. No candidate pass. |
 | [mhpkg-dna-v28.md](mhpkg-dna-v28.md) | DNA 2.8 decode, geometry and skinning. Evaluator now covers all six upstream Euler rotation orders, quaternion body rows, twist/swing and the blend-shape channel-copy stage. `capabilities.blend_shapes = true` means the stage exists; both MC Tina streams still have zero channels and return an empty vector. ML stays undecoded/unimplemented (zero ML controls in both references). |
 | [super-persona-gap-audit.md](super-persona-gap-audit.md) | Current gap triage, reusable slices, external-only evidence and prioritized remaining work. |
 | [body-controls.md](body-controls.md) | Canonical body-control slice: 128 named controls in 10 groups (original 115 plus 13 measurement offsets), units/ranges/defaults, symmetry, deterministic geometry evaluator and 27-value absolute-measurement converter. 127/127 geometric controls change the canonical probe; the 19,455-vertex MHR starter probe has 0 no-ops. No silhouette-parity board or MetaHuman-range calibration yet. |
@@ -128,7 +132,7 @@ documents remain the authority for their measurements.
 | [character-document.md](character-document.md), [character-document-body-controls.md](character-document-body-controls.md), [offline-wizard.md](offline-wizard.md), [humanoit-project-intake.md](humanoit-project-intake.md), [authored-groom-documents.md](authored-groom-documents.md) | Current GLB-backed CharacterDocument, its optional validated body-control state (`publish_body_controls`), eight-stage wizard, Humanoit handoff/recipe round-trip, and authored-groom sidecar paths. |
 | [release-evidence.md](release-evidence.md), [portable-desktop-preview.md](portable-desktop-preview.md), [integration-megawave.md](integration-megawave.md) | Local preview, signed bundle, embedded starter, portable scene and capability handoff evidence, with its remaining release gates. |
 | [humanoit-anatomy-review.md](humanoit-anatomy-review.md), [humanoit-superpersona-review.md](humanoit-superpersona-review.md), [anatomy-reference-tools.md](anatomy-reference-tools.md), [matsynth-baseline.md](matsynth-baseline.md) | Anatomy baseline: no candidate is anatomically complete and garment-ready; Rosebud/tool references are research only; Matsynth baseline is infrastructure, not a skin generator. |
-| [super-persona-preview.md](super-persona-preview.md), [studio-super-persona-adoption.md](studio-super-persona-adoption.md), [harness-super-persona.md](harness-super-persona.md), [player-body-controls.md](player-body-controls.md) | Shared Studio/Player evaluator and document agreement; all 13 program commands; 18 harness tools covering all 13; 16 `program-*` CLI subcommands covering all 13; Player body/attachment path for the canonical starter. |
+| [super-persona-preview.md](super-persona-preview.md), [studio-super-persona-adoption.md](studio-super-persona-adoption.md), [harness-super-persona.md](harness-super-persona.md), [player-body-controls.md](player-body-controls.md) | Shared Studio/Player evaluator and document agreement; all 17 harness-covered program commands; 22 harness tools covering 17; 16 `program-*` CLI subcommands covering 13; Player body/attachment path for the canonical starter. |
 | [tina-hair-round10.md](tina-hair-round10.md), [cloth-research.md](research/cloth-research.md), [face-refinement.md](face-refinement.md), [mhr-identity-parity-probe.md](research/mhr-identity-parity-probe.md) | Round-10 68,005-curve hair capture and H06 failure; G0 contact kernel + G1 single-clip held-out; lash/brow development (v16 gates now green); MHR identity parity and 5/6 City Crowds reach. |
 | [tina-hair-round12.md](tina-hair-round12.md), [tina-hair-round13.md](tina-hair-round13.md), [mhr-static-evaluator.md](research/mhr-static-evaluator.md) | Round-12/13 68,005-curve shared defaults (legacy env), 69-case native MHR static evaluator (9.537e-7 m worst), Round-13 brows; the round-13 105/121 cloth partial is superseded below. |
 | [tina-hair-round14.md](tina-hair-round14.md), [tina-hair-round15.md](tina-hair-round15.md), [tina-hair-round16.md](tina-hair-round16.md), [cloth-research.md §14–16](research/cloth-research.md#14-round-14-seam-detail-closure--121121-live-cloth-gate-pass), [ansur-ii-validation.md](research/ansur-ii-validation.md) | Current ROUND15 default, High/Low Bun coverage, gravity-on live cloth 121/121 and Player precomputed playback, v16 gate outcomes, and the negative ANSUR II external validation. |
@@ -138,87 +142,85 @@ documents remain the authority for their measurements.
 | [tina-hair-round21.md](tina-hair-round21.md), [ansur-ii-learned-prior-refit.md](research/ansur-ii-learned-prior-refit.md), [cloth-research.md §21](research/cloth-research.md#21-round-21-edge-strain-limiting--different-structural-direction-still-no-candidate) | Player H06 all3 pass with sqrt(1/r) (Studio1/r); learned-prior refit median2.482/P904.270 fixes statureP90.001 but A3 fails; strain limiting45→33 fail with33–36 flips. |
 | [mhr-static-document-cli.md](research/mhr-static-document-cli.md), [studio-super-persona-adoption.md](studio-super-persona-adoption.md), [cloth-research.md §22](research/cloth-research.md#22-round-22-strain-limiter-orderingiterations--light-area-cap--still-no-pass) | MHR macro CLI evaluator via CharacterDocument (6.195e-7m sample parity;UV split) + round24 Studio wgpu macro preview wired (env NPZ; GLB-order map; PNG clay/skin); Studio round22 G2-4 EditorCommand scene placement with invariants (re-audited PASS in round23); cloth round22 best full candidate35/121 fail/35flips. |
 | [studio-super-persona-adoption.md](studio-super-persona-adoption.md), [tina-hair-round23.md](tina-hair-round23.md) | Round23 Studio whole editable-state undo/redo via ledger snapshots (title,look,CharacterDocument,controls,macro;stale refusal;tests; does not fix G2-2); H06 stays opt-in after three-style Studio/Player normalization (buns brighten;cost). |
-| [super-persona-g2-2-round24.md](super-persona-g2-2-round24.md), [mhr-static-macro-preview.md](research/mhr-static-macro-preview.md), [tina-hair-round24.md](tina-hair-round24.md) | Round24 editable_digest (minus revision ledger), persistent program undo/redo, 2 CharacterFacePose commands (not re-audited); Studio wgpu macro preview wired (33 super_persona tests,19,455 GLB-order, PNG clay/skin); Hair LOD1 compact subdiv1 (halved segments/memory;Studio-only). |
+| [super-persona-g2-2-round24.md](super-persona-g2-2-round24.md), [mhr-static-macro-preview.md](research/mhr-static-macro-preview.md), [tina-hair-round24.md](tina-hair-round24.md) | Round24 editable_digest (minus revision ledger), persistent program undo/redo, 2 CharacterFacePose commands (audited round25); Studio wgpu macro preview wired (33 super_persona tests,19,455 GLB-order, PNG clay/skin); Hair LOD1 compact subdiv1 (halved segments/memory;Studio-only). |
+| [super-persona-g2-2-round25.md](super-persona-g2-2-round25.md), [character-document.md](character-document.md) | Round25 rights_ledger on CharacterDocument; Set/ClearCharacterRightsLedger; gate_character_redistributable_export typed RightsViolation; 2 rights tests; 17 core commands, all 4 new (facepose2+rights2) core-only (no CLI/harness/Studio occurrences). |
 | [`foreplay-persona/src/lib.rs`](../../crates/foreplay-persona/src/lib.rs) and [`super-persona/src/lib.rs`](../../crates/super-persona/src/lib.rs) | Current module/API inventory including `body_controls`, `authored_groom`, `authored_groom_attachment`, `skin_synthesis`, `ControlTake`, provider ledger and the program/character/wizard modules. |
 
-### 2.2 Verified baseline (round-25 report, 2026-12-21 06:52 CST)
+### 2.2 Verified baseline (round-26 report, 2026-12-21 07:38 CST)
 
-- **Reported counts:** `super-persona` round24 core **81 passed,0 failed,1
-  ignored**; `foreplay-editor --lib super_persona` **33 passed** (round24
-  macro preview; same33 without NPZ env, 3 new tests skip). G2 round23 audited:
-  program/CLI/probe37, g2 probe10, cross-surface1, identity_morph1, Studio
-  super_persona31. Last recorded: editor persona65/7 last recorded, session14,
-  harness super_persona11, foreplay-persona--lib257/7, harness96/11/18 tools,
-  render35, player20, hair editor bin12/authored_groom6/authored_grooms4/
-  hairGPU7/Player groom4. G0 snapshot counts persona all-targets274/0/7
-  (library252/7), super62/1, assets86, licence-boundary1, Python rights18.
-  One ignored super-persona test is fixture-gated Humanoit handoff. Component
-  evidence, not signed gates.
-- **G0/G1 candidate PASS — unsigned:** G0 `17eeb21f…`; G1 `803d2ed1…` (all four
+- **Reported counts (round25 G2 re-audit):** `super-persona --all-targets`
+  **83 passed,0 failed,1 ignored**; `foreplay-editor --lib super_persona`
+  **33 passed**; harness `--lib super_persona` **11 passed**; program/CLI/new
+  tests/probe **42 passed**; `character_document_rights` **2**; cross-surface
+  probe1; audit exit0. Last recorded: editor persona65/7, session14, harness
+  super_persona13, foreplay-persona--lib257/7, harness98/13/22 tools, render35,
+  player20. G0 snapshot counts persona all-targets274/0/7(library252/7),
+  super62/1,assets86,licence-boundary1,Python rights18. One ignored
+  super-persona test is fixture-gated Humanoit handoff. Component evidence,
+  not signed gates.
+- **G0/G1 candidate PASS — unsigned:** G0 `17eeb21f…`; G1 `803d2ed1…` (four
   bullets); both `signed:false`, trees not frozen. G1 limits: thin second
   fixtures/no general-format, only freckle density active, `source_assets`/
   `canonical_units` absent.
-- **G2 audited round23 — FAIL 2/4:** [G2-edit-receipt.md](gates/G2-edit-receipt.md)
-  on `90bf5f11…` (not frozen), signedfalse. **G2-1 PASS** lock+CAS+freshness;
-  **G2-4 PASS re-audited** EditorCommand scene placement (pin doc+revision,
-  journal undo/redo, invariant tests; attach path session-memory, InsertNode
-  only). **G2-2 FAIL**: round23 had13 commands only, no rig/pose/groom/garment/
-  animation/provenance-export; full canonical_digest differed after undo; no
-  program redo/replay. **G2-3 FAIL partial:** six typed variants exist;
-  UnresolvedRefs ReplaceLook and UnsupportedCapability attach/look have
-  command-level paths; RightsViolation/TopologyMismatch/DeterminismMismatch/
-  JobNotApproved helper-only. No G2 candidate pass.
-- **Round24 G2-2 progress — not re-audited:** [super-persona-g2-2-round24.md](super-persona-g2-2-round24.md).
-  **editable_digest()** SHA-256 compact JSON minus top-level revision,
-  parent_revision, edit_log; covers all other fields incl embedded doc; tests
-  recompute independently. **Program undo/redo** persistent stacks rebuilt from
-  edit log on open; can_undo/can_redo, undo/redo commit new monotonic revisions
-  with CAS/freshness; new command clears redo; walks multi-step, no toggle;
-  save/reopen/branch/stale tested. **CharacterFacePose** four presets
-  (neutral/blink/smile/jaw_open), document optional face_pose, Set/Clear
-  commands; maps to existing 263 PersonaFacePose weights; 2 new commands not
-  CLI/harness. Limits: named preset, not skeletal/skinned; missing groom/
-  garment/animation/provenance-export families; no fresh G2 audit; round23
-  receipt still G2-2 FAIL.
-- **Round25 G2-2 progress — not re-audited:** [super-persona-g2-2-round25.md](super-persona-g2-2-round25.md).
-  A document-carried optional `rights_ledger` (existing `RightsLedger`) adds
-  the provenance/rights command family: `RightsLedger::validate`
-  (non-empty/bounded asset id, map-key == record asset_id; unknown licences
-  stay stored for the gate), `CharacterDocument::rights_ledger` /
-  `with_revised_rights_ledger` / `publish_rights_ledger`,
-  `CharacterDocumentError::Rights`, and program commands
-  `SetCharacterRightsLedger` / `ClearCharacterRightsLedger`.
-  `gate_character_redistributable_export(policy)` runs the existing
-  `RightsPolicy` export gate over the attached document's ledger and returns
-  typed `RightsViolation` for unknown licences or missing doc/ledger. Covers
-  save/reopen, undo/redo, digest, stale/idempotent and atomic rejection (2
-  tests); CLI/harness still expose the original 13 commands. Remaining:
-  groom/garment/animation/export-policy families, CLI/harness coverage, fresh
-  G2 audit.
-- **Studio wgpu macro preview wired (round24):** persisted 29-control
-  `program.humanoit_macro` → MhrStaticModel(18,439 LOD1) → GLB-order map19,455
-  validated vs36,874 official triangles (max rest error8.57e-7m) →
-  PreviewLook Clay/Skin; 768² PNG clay/skin (82,734/82,186px change vs default
-  macro); Studio checkbox/session/example share path; 33 super_persona tests.
-  Rest only/no pose correctives/skinning/animation; independent of
-  body_controls; no macro document agreement line; official NPZ env-local;
-  derived preview only, no LOD/streaming/real-time; map tied to starter GLB.
-- **Hair LOD1 compact tier (round24):** `--hair-look subdiv=1` keeps all68,005
-  curves/roots, packed segments3,047,186, memory292,529,856 exact/402,653,184
-  cap(−50%),~6.09M tris; spec8.2516→8.2122,a*11.736,chroma20.242,L*22.980,
-  mask35,260(−0.29%),hairline63/97; hash6283814a…, default d21635aa… unchanged.
-  Curve-budget34k/51k tiers rejected(hairline51–56/97). **Studio-only**;
-  Player already1 subdivision unchanged; halves segments/memory not curve
-  vertices; no card bake/no parity.
-- **H06 stays opt-in:** source-tint normalization passes Studio+Player all3;
-  buns brighten (Studio HighL*+13.7%/Low+6.4%,Player+5.7%/+3.1%) and volume
-  costs time/RSS; explicit round23 decision, no default change. Studio1/r vs
-  Player sqrt exponent split.
-- **Carried:** cloth round22 best full synthetic35/121 fail/35flips; strain-
-  only33; area-only no candidate; defaults unchanged; no gait clip. ANSUR refit
-  median2.482,P904.270,statureP90.001 but A3 fails; v16 gates188/36/18.6; v18
-  iris opt-in; `mhr_static`69/69 rest parity9.537e-7m,.732ms, unwired/no
-  correctives. Release records only.
+- **G2 round25 re-audit — FAIL 2/4:** [G2-edit-receipt.md](gates/G2-edit-receipt.md)
+  on `afc07bc0…` (3,993 files,0 missing,13:35:57Z,not frozen), signedfalse;
+  prior receipts preserved. **G2-1 PASS** CAS/lock/freshness rechecked and
+  **G2-4 PASS** (EditorCommand placement re-audit still valid). **G2-2 FAIL but
+  moved:** 17 command variants; PASS subchecks save/reopen, undo restores
+  prior editable_digest, redo/undo chain replayable across reopen/branches,
+  preview non-leak. FAIL: **groom, garments, animation still absent**;
+  source/anatomy/look/provenance remain partial. **G2-3 FAIL partial moved:**
+  all six typed variants; UnresolvedRefs ReplaceLook and UnsupportedCapability
+  attach/look command-level; round-25 RightsViolation is a state-backed export
+  gate (`Set/ClearCharacterRightsLedger` + `gate_character_redistributable_export`)
+  but **no export command** exists to reject atomically; topology/
+  determinism/provider-job helpers only. No G2 candidate pass; no G3–G8.
+- **Editable digest / program redo / facepose (round24, now audited):**
+  editable_digest SHA256 compact JSON minus top-level revision,parent_revision,
+  edit_log (covers all other fields incl whole embedded doc; canonical_digest
+  still covers ledger). Persistent program undo/redo stacks from edit log;
+  each new monotonic rev; CAS/freshness; new command clears redo; multi-step/
+  branch/reopen tested. CharacterFacePose four named presets; Set/Clear
+  commands; 263 PersonaFacePose weights. Limits: named presets not skeletal/
+  skinned; commands core-only.
+- **Rights ledger (round25; now part of audit):** optional document
+  rights_ledger; RightsLedger::validate rejects invalid asset-id/key mismatch
+  (unknown licence stored but gate-refused); with_revised_rights_ledger/
+  publish_rights_ledger; Set/ClearCharacterRightsLedger; gate_character_
+  redistributable_export returns typed RightsViolation for missing doc/
+  ledger/unknown/UserProjectOnly. Structural validity only (consent/notice
+  meaning not validated); pure precondition not auto-called by save/CLI/
+  exporter; 2 tests pass. **Round-26 harness now exposes the four
+  face-pose/rights variants through 22 `super_persona_*` tools** (17 of 19
+  core commands); CLI/Studio still cover 13, and the rights ledger still has
+  no export command.
+- **Groom family (round26; not re-audited):** [super-persona-g2-2-round26.md](super-persona-g2-2-round26.md).
+  `CharacterGroomReceipt` (validated authored-groom receipt) gains optional
+  `source_sha256`/`source_bytes` pins; `CharacterDocument::validated_authored_groom`
+  reads/validates the exact `.pgbind`/`.pgdraw` bytes, bounds, folder scope and
+  source GLB hash against the document; `authored_groom()` getter,
+  `with_revised_authored_groom(Option<...>)`; program commands
+  `SetCharacterAuthoredGroom { groom }` / `ClearCharacterAuthoredGroom` reuse
+  document snapshot validation, digest, undo/redo, stale and save/reopen (2
+  tests). Commands core-only (no CLI/harness/Studio). Limit: embedded snapshot
+  only; no standalone file publish/copy_history per-revision groom change; no
+  groom editing; garment/animation families + fresh audit remain. 19 program
+  variants (13 + 2 face-pose + 2 rights + 2 groom).
+- **Studio wgpu macro preview wired (round24):** persisted 29-control macro→
+  MhrStaticModel18,439→GLB-order19,455 validated vs36,874 triangles(8.57e-7m
+  max rest error)→Clay/Skin768²;33 super_persona tests; env local NPZ; rest
+  only/no pose correctives/skinning/animation; independent of body_controls;
+  no macro-document agreement line; derived preview only; map tied to starter.
+- **Hair LOD1 compact tier (round24):** `--hair-look subdiv=1` keeps68,005
+  curves, packed3,047,186,memory292,529,856 exact/cap402,653,184(~6.09M tris);
+  spec8.2516→8.2122,mask−0.29%,hairline63/97; hash6283814a…,default d21635aa….
+  Curve-budget34k/51k rejected. Studio-only (Player already1); halves
+  segments/memory not curve vertices; no card bake/no parity. H06 opt-in.
+- **Carried:** H06 opt-in (source-tint all3 measurements pass; buns brighten,
+  cost); cloth round22 best35/121 fail/35flips; strain-only33; area-only no
+  candidate; ANSUR refit median2.482,P904.270,statureP90.001 but A3 fails;
+  v16 gates188/36/18.6;v18 iris opt-in; mhr_static69/69 rest parity9.537e-7m,
+  .732ms, unwired. Release records only.
 
 ### 2.3 Capability matrix
 
@@ -230,8 +232,8 @@ Verified.
 
 | Layer | Current state | Gap to a Super Persona |
 | --- | --- | --- |
-| `super-persona` program / revisioned facade | **Verified library + adopted slices / Partial product.** `SuperPersonaProgram` has 13 CLI/harness commands plus two round-24 face-pose variants and two round-25 rights-ledger variants (17 total), monotonic revisions, stale-revision rejection, idempotency, atomic validation, persistent undo/redo stacks, editable content digest and edit-log persistence. All 13 pre-existing commands are reachable in the harness and CLI; 18 harness tools and 16 `program-*` CLI subcommands cover them. | Full look/groom/garment/clip/LOD/source and full skeletal pose families still missing (minimal face-pose presets and a document rights ledger exist); the four new commands have no CLI/harness tool yet. Not every authoring surface is program-driven; export policy, notice/consent export packs and generic publish remain incomplete. |
-| Versioned project and CharacterDocument | **Verified foundation / Partial product.** `foreplay.super-persona/1` project + `foreplay.persona.character/1` GLB document, revision/history, verified source receipt, optional authored groom and optional validated 128-control `BodyControlState` (9 document tests). `PublishBodyControlsToCharacterDocument` explicitly publishes the program body snapshot into the document with undo/save; Player consumes it for the canonical MHR starter. | Still two document layers linked by an explicit publish command, not a single full source→editing→render→publish graph; no global rights/notice ledger; body-control consumption is canonical-starter only. |
+| `super-persona` program / revisioned facade | **Verified library + adopted slices / Partial product.** `SuperPersonaProgram` has 13 CLI/harness commands plus two round-24 face-pose variants, two round-25 rights-ledger variants and two round-26 groom variants (19 total), monotonic revisions, stale-revision rejection, idempotency, atomic validation, persistent undo/redo stacks, editable content digest and edit-log persistence. The harness now exposes the 17 round-24/25 commands through 22 tools; the CLI's 16 `program-*` subcommands cover the original 13. | Full look/garment/clip/LOD/source and full skeletal pose families still missing (minimal face-pose presets, a document rights ledger and validated authored-groom set/clear exist); the two round-26 authored-groom variants have no CLI/harness tool yet. Not every authoring surface is program-driven; export policy, notice/consent export packs and generic publish remain incomplete. |
+| Versioned project and CharacterDocument | **Verified foundation / Partial product.** `foreplay.super-persona/1` project + `foreplay.persona.character/1` GLB document, revision/history, verified source receipt, optional authored groom,128-control body state, optional face_pose presets and rights_ledger; `PublishBodyControlsToCharacterDocument` bridges program→document; Player consumes canonical MHR starter. | Still two document layers linked by explicit publish, not single source→edit→render→publish graph; rights ledger is document-scoped and structurally validated (not notice-consent semantics/global ledger); canonical-starter only. |
 | MHPKG inventory, class plan, authored-look parse | **Verified (read-only).** 280 UAsset records, 22 classes, 2 DNA streams, 3 groom + 3 outfit bundles, 97 textures, typed look and identity resolution for MC Tina; 4-package comparative suite. | Other packages have only a single `MetaHumanCharacter` UAsset and no class DNA/groom/outfit; import is a plan/summary, not an editable asset graph. |
 | MHPKG texture taxonomy / material channel contract | **Verified for MC Tina reference.** SRMF R/G/B/A, Scatter, mask/animated-mask rules, runtime UI binding path; 97 texture roles. | Consume the contract through a generic material-layer compiler. The renderer still has partial channels and placeholder SRMF; no generic texture-role guarantee beyond evidence. |
 | DNA 2.8 decode, evaluation and FK/LBS skinning | **Verified core against OpenRigLogic.** 257 persona library tests; 1 reference gate; all six Euler rotation orders, quaternion body rows, twist/swing, blend-shape channel-copy stage, six-order skinning; MC Tina face/body LOD counts verified. | All streams have zero blend-shape channels and zero ML; ML is unimplemented. The v2.8 path is not yet the main renderer/animated scene path; face LODs exceed the four `PersonaLodTier`s. |
@@ -246,9 +248,9 @@ Verified.
 | Garments / cloth | **Partial.** Original clip121/121; syn shoulder clip static121/121,gravity-on45/121; area projection no candidate. Round21 strain limiting33/121 fail; round22 best full candidate strain.95/1.2+area.25 **35/121 fail**(first358,last642;worst.29461mm;ratio.8161–1.3436;dot−.0369;**35flips**;0/0pairs;stretch1.1588;1,406,460contacts;790.8s); window passes; static t0 G1 clean. Defaults unchanged. | Best35 fails, flips35; strain-only33/33; no true gait clip tested; original gate with candidate not run; no self-collision/layers/CCD/runtime sim; top material bake/UV. |
 | Editor / Studio | **Verified current surface / Partial product.** All13 commands in Studio,128 controls,MHR preview,source intake; **round23 whole-state undo/redo** via ledger snapshots; **G2-4 PASS re-audited**; session14/editor persona65/7 last recorded. **Round24 Studio wgpu macro preview:** persisted macro→MhrStaticModel→GLB-order19,455→Clay/Skin768²; checkbox/session/example share path; **33 super_persona tests** (same without NPZ env;3 new skip). | Body tab only fully command-backed; all-settings incomplete; Studio undo stack separate from program undo; macro preview rest-only/no body_controls agreement; no real-time/LOD; G2-2/3 remain. |
 | Player / scene runtime | **Partial.** Portable CharacterDocument, ControlTake, scene pins and cast motion studies exist. Player evaluates `CharacterDocument.body_controls` via the shared evaluator: exact rest positions, revision-pinned, morphs/clips compose; all skin-sharing attachments use the prepared field (0 inside/0 edge at neutral, muscle, +5 cm). Player gate 20 passed; body-control slice 7. | Canonical MHR starter only; rest pose once at load. Weighted fallback 4 edge crossings at +5 cm; no seam/contact/cloth solver; no arbitrary-body eval. |
-| Agent / control surface | **Partial.** Harness18 tools covering13 commands+show/save/undo;96/11 tests. CLI16 `program-*` subcommands covering13 + `evaluate-humanoit-macro`. Round23 G2: G2-1 PASS,G2-4 PASS re-audited; G2-2 FAIL,G2-3 FAIL partial. Round24 G2-2 progress: editable_digest, persistent program undo/redo, 2 CharacterFacePose commands (15 command variants in core; CLI/harness still13); **no G2 re-audit**. | G2-2 missing groom/garment/animation/provenance-export families, CLI/harness for new commands, fresh audit; G2-3 needs command families owning topology/rights/determinism/job; no source/rights ledger; legacy path separate. |
+| Agent / control surface | **Partial.** Harness22 tools covering17 commands+show/save/undo;98/13 tests. CLI16 `program-*` subcommands covering13 + `evaluate-humanoit-macro`. **Round25 G2 re-audit FAIL2/4 moved:** G2-1 PASS,G2-4 PASS; G2-2 FAIL but moved; G2-3 FAIL partial moved. Core now **19 SuperPersonaCommand variants** (13 + 2 face-pose + 2 rights-ledger + 2 groom); the harness exposes the four face-pose/rights variants, while the two groom variants remain core-only (no CLI/harness/Studio). | G2-2: garments/animation families absent, groom is a minimal validated attach/clear slice; source/anatomy/look/provenance partial; expose groom commands in CLI/harness/Studio. G2-3: rights is a state-backed export gate but no export command to refuse atomically; topology/determinism/provider-job helpers only. No fresh global rights/consent policy; legacy path separate. |
 | Provider jobs / augmentation / wizard | **Verified local workflow / Partial product.** Durable `ProviderJobLedger` (Meshy/Tripo/NanoBanana), review gates, idempotent submit/resume/download, optional HTTP adapter; 3 offline-wizard + 8 local-fixture tests. | Paid authenticated jobs and image-reference generation unverified; no complete consent/rights/replace workflow through the program or super-persona UI; no automatic upload. |
-| Distribution, provenance and portability | **Audit + G0/G1 candidate PASS; G2 audited FAIL 2/4; partial release gate.** Round10 licence/allowlist/audit/SBOM. G0 candidate `17eeb21f…`; G1 candidate `803d2ed1…` (unsigned). Round23 G2 re-audit `90bf5f11…`: G2-1 PASS,G2-4 PASS; G2-2 FAIL,G2-3 FAIL partial; **no G2 candidate pass**. Round24 G2-2 code progress is **not audited**; receipt still FAIL. | G2-2/3 remain; G2 re-audit pending; both candidates unsigned; no G3–G8; not legal clearance; P0/freeze/manifest/clean-bundle remain. |
+| Distribution, provenance and portability | **Audit + G0/G1 candidate PASS; G2 round25 audited FAIL 2/4; partial release gate.** Round10 licence/allowlist/audit/SBOM. G0 candidate `17eeb21f…`; G1 candidate `803d2ed1…` (unsigned). Round25 G2 re-audit `afc07bc0…`: **G2-1 PASS,G2-4 PASS; G2-2 FAIL but moved; G2-3 FAIL partial moved**; no G2 candidate pass. Round24/25 editable_digest, program redo, face-pose, rights-ledger now audited where applicable. | G2-2 groom/garments/animation missing and partial families; G2-3 command-level preconditions; new commands core-only; both candidates unsigned; no G3–G8; not legal clearance; P0/freeze/manifest/clean-bundle remain. |
 | Reference diversity | **Partial.** 4 reference-character package/DCC examples + 13 existing CharacterDocuments; MC Tina female medium normal build; Halloween normal adult; MHR starter, Andreas and cast studies. | No broad body-type or hair coverage. MC Tina has only 3 long/tied grooms; other examples mostly none. Need targeted full-package and DCC acquisitions (see suite doc). |
 | Blind realism acceptance | **Missing.** Boards are reference comparisons, not a held-out perceptual study; lighting is only an approximate matched-light setup. | Gate G8 after G0–G7; no “perfectly real” claim. |
 
@@ -266,7 +268,7 @@ Verified.
   packages have no class DNA/groom/outfit at all.
 - “Release is cleared.” The clearance report says the opposite: it is an inventory
   and proposal with open P0 items; product-facing branding scrub is separate.
-- “The G2 round-23 result / local Studio undo tests / round-24 code prove G2.” Round23 audit FAIL 2/4 (G2-1,G2-4 PASS; G2-2 FAIL; G2-3 partial). Round24 adds editable_digest, persistent program undo/redo and CharacterFacePose commands but has not been re-audited; round23 receipt still records G2-2 FAIL; missing families remain.
+- “The round-24 code / round-25 tests prove G2.” Round25 G2 re-audit is FAIL 2/4: G2-1 and G2-4 PASS, G2-2 FAIL but moved (editable_digest/program redo pass subchecks; groom/garments/animation remain), G2-3 FAIL partial moved (rights ledger is a state-backed export gate but no export command). All four new face-pose/rights commands are core-only.
 - “MHR static parity / ANSUR / macro CLI proves body-type coverage.” Static is69-case rest parity but unwired/rest-only/no correctives; reach5/6 and A3 fails. Round22 macro CLI evaluates actual document state (6.195e-7m sample parity) and UV-split/OBJ; round24 Studio wgpu macro preview wired (env NPZ, GLB-order map, PNG clay/skin); ANSUR refit fails A3 (8-name gate unmeasurable).
 - “Hair and live cloth are ready.” H06 opt-in (buns brighten/cost); round24 LOD1 halves segments/memory not curve vertices, Studio-only, no card bake/parity. Synthetic gravity-on45/121; round22 best35/121 fail/35flips; strain-only33; area-only no candidate; no runtime sim/self-collision/layers/CCD.
 
@@ -420,9 +422,13 @@ implements thirteen revisioned commands: `SetTitle`, `ReplaceLook`,
 `SetBodyControls`, `ResetBodyControls`, `ClearBodyControls`,
 `PublishBodyControlsToCharacterDocument`, `SetHumanoitMacro`,
 `ResetHumanoitMacro`, `ClearHumanoitMacro` and
-`PublishHumanoitMacroToCharacterDocument`, plus undo. All thirteen are exposed
-by the harness (18 `super_persona_*` tools) and by the CLI
-(`program-*` subcommands below). The remaining body/face sculpt, all look
+`PublishHumanoitMacroToCharacterDocument`, `SetCharacterFacePose`,
+`ClearCharacterFacePose`, `SetCharacterRightsLedger` and
+`ClearCharacterRightsLedger`, plus two round-26 authored-groom variants, plus
+undo. The harness exposes the seventeen round-24/25 commands via 22
+`super_persona_*` tools; the CLI exposes the first thirteen via
+`program-*` subcommands below (the two round-26 groom variants are not yet
+exposed in either). The remaining body/face sculpt, all look
 layers, groom, garments, pose/clip, LOD and source families are still target
 work; the transaction and undo semantics are shared by the implemented subset
 only.
@@ -832,19 +838,20 @@ is recorded, not averaged away.
 | **M7** | **Render parity, export and delivery** | Complete assembled render (body/eyes/teeth/groom/cloth/material, multiple lights/views); implement `RenderSnapshot` boundary and export profiles; generic Player loader and Scene references; LOD/budget measurements. | G6 + G7; fresh-process export/reload; player scene smoke; matched-camera audit closes the visual board gaps or lists them. |
 | **M8** | **Agent authoring, augmentation ledger, and release** | Expose all commands/proposals/publish/undo through MCP + OSC; provider/scan jobs with consent, idempotency, resume/reconcile; native starter library and full provenance. Then run the independent perceptual protocol. | G7 + G8; 119 baseline remains; only after G8 may material be called “perfectly real”. |
 
-**Milestone status at the 06:52 round-25 refresh (no gate is signed):** M0
-**partial** (G0/G1 candidate PASS unsigned); **G2 round23 audited FAIL 2/4**
-(G2-1,G2-4 PASS; G2-2 FAIL; G2-3 FAIL partial) — round24 adds editable
-digest/program undo-redo/CharacterFacePose commands but **no re-audit**; M1
-**partial** (package plans13-doc,no complete rights ledger); M2 **partial**
-(13 CLI/harness commands/128 controls,18 tools/16CLI,shared evaluator;Studio
-whole-state undo; G2-2/3 open); M3 **partial** (`mhr_static`rest parity+macro
-CLI;round24 macro Studio preview wired33tests; rest-only; ANSUR A3 fails); M4
-**partial** (v16 gates;v18 iris;no parity); M5 **partial** (original clip121/121;
-syn45/121; round22 best35fail/35flips; LOD1 compact tier near-lossless/Studio;
-H06 opt-in); M6 **partial** (Studio13+preview+macro preview;whole-state
-undo;G2-4 PASS); M7 **partial** (Player body path;no full parity); M8 **partial**
-(18tools/16CLI/release paper;no G3–G8/legal clearance/G8). G8 **Missing**. See
+**Milestone status at the 07:38 round-26 refresh (no gate is signed):** M0
+**partial** (G0/G1 candidate PASS unsigned); **G2 round25 audited FAIL 2/4**
+(G2-1,G2-4 PASS; G2-2 FAIL but moved; G2-3 FAIL partial moved; 19 core
+variants; 17 round-24/25 commands exposed via 22 harness tools and the two
+round-26 groom variants remain core-only); M1 **partial** (package plans13-doc,no complete
+rights ledger); M2 **partial** (13 CLI commands,19 core variants/128
+controls,22 harness tools/16 CLI subcommands,shared evaluator;Studio whole-state undo; G2-2/3
+open); M3 **partial** (`mhr_static`rest parity+macro CLI;round24 Studio macro
+preview wired33tests; rest-only; ANSUR A3 fails); M4 **partial** (v16 gates;v18
+iris;no parity); M5 **partial** (original clip121/121;syn45/121; round22
+best35fail/35flips; LOD1 compact tier Studio-only; H06 opt-in); M6 **partial**
+(Studio13+preview+macro preview;whole-state undo;G2-4 PASS); M7 **partial**
+(Player body path;no full parity); M8 **partial** (18tools/16CLI/release
+paper;no G3–G8/legal clearance/G8). G8 **Missing**. See
 [super-persona-status.md](super-persona-status.md).
 
 **Sequencing constraints**

@@ -28,8 +28,8 @@ use super_persona::program_cli::{
     ProgramSummary, parse_body_controls_json, parse_humanoit_macro_json,
 };
 use super_persona::{
-    CharacterDocument, CommitReceipt, SUPER_PERSONA_PROJECT_FILE, SuperPersonaChange,
-    SuperPersonaCommand, SuperPersonaError, SuperPersonaProgram,
+    CharacterDocument, CharacterFacePose, CommitReceipt, RightsLedger, SUPER_PERSONA_PROJECT_FILE,
+    SuperPersonaChange, SuperPersonaCommand, SuperPersonaError, SuperPersonaProgram,
 };
 
 /// Default actor recorded in revision receipts when a request omits `actor`.
@@ -43,7 +43,7 @@ fn default_allowed_root() -> PathBuf {
     std::env::temp_dir().join("foreplay_harness_super_persona")
 }
 
-const METHODS: [&str; 18] = [
+const METHODS: [&str; 22] = [
     "super_persona_show",
     "super_persona_set_title",
     "super_persona_replace_look",
@@ -60,6 +60,10 @@ const METHODS: [&str; 18] = [
     "super_persona_reset_humanoit_macro",
     "super_persona_clear_humanoit_macro",
     "super_persona_publish_humanoit_macro_to_character_document",
+    "super_persona_set_character_face_pose",
+    "super_persona_clear_character_face_pose",
+    "super_persona_set_character_rights_ledger",
+    "super_persona_clear_character_rights_ledger",
     "super_persona_undo",
     "super_persona_save",
 ];
@@ -383,6 +387,48 @@ pub fn schemas() -> Vec<Value> {
         }),
         &["state"],
     );
+    let character_face_pose_schema = mutation(
+        json!({
+            "pose": {
+                "type": "string",
+                "enum": ["neutral", "blink", "smile", "jaw_open"],
+                "description": "Named CharacterFacePose preset applied to the attached CharacterDocument through SetCharacterFacePose."
+            }
+        }),
+        &["pose"],
+    );
+    let character_rights_ledger_schema = mutation(
+        json!({
+            "ledger": {
+                "type": "object",
+                "description": "Strict canonical serialized RightsLedger: an object with only an 'entries' map of asset_id -> RightsRecord. Each record's asset_id must equal its map key; unknown fields, unknown redistribution classes and malformed asset ids are rejected.",
+                "properties": {
+                    "entries": {
+                        "type": "object",
+                        "description": "Deterministic asset_id -> RightsRecord map.",
+                        "additionalProperties": {
+                            "type": "object",
+                            "properties": {
+                                "asset_id": {"type": "string"},
+                                "license_id": {"type": ["string", "null"]},
+                                "redistribution": {
+                                    "type": "string",
+                                    "enum": ["redistributable", "user-project-only", "unknown"]
+                                },
+                                "notice_id": {"type": ["string", "null"]},
+                                "consent_id": {"type": ["string", "null"]}
+                            },
+                            "required": ["asset_id"],
+                            "additionalProperties": false
+                        }
+                    }
+                },
+                "required": ["entries"],
+                "additionalProperties": false
+            }
+        }),
+        &["ledger"],
+    );
     let simple_schema = || mutation(json!({}), &[]);
     vec![
         json!({
@@ -472,6 +518,26 @@ pub fn schemas() -> Vec<Value> {
             "inputSchema": simple_schema()
         }),
         json!({
+            "name": "super_persona_set_character_face_pose",
+            "description": "Apply one revision-checked SetCharacterFacePose command setting a named CharacterFacePose preset on the attached CharacterDocument and persist the project.",
+            "inputSchema": character_face_pose_schema
+        }),
+        json!({
+            "name": "super_persona_clear_character_face_pose",
+            "description": "Apply one revision-checked ClearCharacterFacePose command removing the attached CharacterDocument's face-pose preset, and persist the project.",
+            "inputSchema": simple_schema()
+        }),
+        json!({
+            "name": "super_persona_set_character_rights_ledger",
+            "description": "Apply one revision-checked SetCharacterRightsLedger command replacing the attached CharacterDocument's rights ledger from strict canonical JSON, and persist the project.",
+            "inputSchema": character_rights_ledger_schema
+        }),
+        json!({
+            "name": "super_persona_clear_character_rights_ledger",
+            "description": "Apply one revision-checked ClearCharacterRightsLedger command removing the attached CharacterDocument's rights ledger, and persist the project.",
+            "inputSchema": simple_schema()
+        }),
+        json!({
             "name": "super_persona_undo",
             "description": "Create the next revision whose content equals the state before the most recent committed revision, persist it and return the receipt and summary. Undo has no request id and records actor 'undo'.",
             "inputSchema": {
@@ -548,6 +614,57 @@ fn optional_request_id(
         Some(Value::String(_)) => Err(format!("{method}: 'request_id' must not be empty")),
         Some(_) => Err(format!("{method}: 'request_id' must be a string")),
     }
+}
+
+/// Strict parser for a canonical serialized [`RightsLedger`]:
+/// `{"entries": {<asset_id>: {asset_id, license_id?, redistribution?,
+/// notice_id?, consent_id?}}}`. Unlike the plain derived serde form, unknown
+/// top-level and record fields are rejected. Key/record identity and asset-id
+/// integrity are checked by `RightsLedger::validate`.
+pub fn parse_rights_ledger_json(text: &str) -> Result<RightsLedger, String> {
+    let value: Value = serde_json::from_str(text)
+        .map_err(|error| format!("invalid rights ledger JSON: {error}"))?;
+    let object = value
+        .as_object()
+        .ok_or_else(|| "rights ledger must be a JSON object".to_string())?;
+    if let Some(key) = object.keys().find(|key| key.as_str() != "entries") {
+        return Err(format!("unknown rights ledger field '{key}'"));
+    }
+    let entries = object
+        .get("entries")
+        .ok_or_else(|| "rights ledger must contain an 'entries' object".to_string())?
+        .as_object()
+        .ok_or_else(|| "rights ledger 'entries' must be an object".to_string())?;
+    for (key, record) in entries {
+        let record = record
+            .as_object()
+            .ok_or_else(|| format!("rights ledger record '{key}' must be a JSON object"))?;
+        if let Some(field) = record.keys().find(|field| {
+            !matches!(
+                field.as_str(),
+                "asset_id" | "license_id" | "redistribution" | "notice_id" | "consent_id"
+            )
+        }) {
+            return Err(format!(
+                "unknown rights ledger record field '{field}' for asset '{key}'"
+            ));
+        }
+        let asset_id = record
+            .get("asset_id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("rights ledger record '{key}' needs a string asset_id"))?;
+        if asset_id != key {
+            return Err(format!(
+                "rights ledger key '{key}' does not match record asset_id '{asset_id}'"
+            ));
+        }
+    }
+    let ledger: RightsLedger = serde_json::from_value(value)
+        .map_err(|error| format!("invalid rights ledger JSON: {error}"))?;
+    ledger
+        .validate()
+        .map_err(|error| format!("invalid rights ledger: {error}"))?;
+    Ok(ledger)
 }
 
 fn show_value(path: &Path, program: &SuperPersonaProgram) -> Value {
@@ -1107,6 +1224,108 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                 .map_err(|error| format!("{method}: {error}"))?;
             Ok(outcome_value(method, &path, &receipt, &program))
         }
+        "super_persona_set_character_face_pose" => {
+            allow_keys(
+                method,
+                object,
+                &["path", "expected_revision", "pose", "actor", "request_id"],
+            )?;
+            let raw_path = required_string(method, object, "path")?;
+            let expected = required_revision(method, object)?;
+            let pose_value = object
+                .get("pose")
+                .ok_or_else(|| format!("{method}: missing 'pose'"))?;
+            let pose: CharacterFacePose = serde_json::from_value(pose_value.clone())
+                .map_err(|error| format!("{method}: invalid character face pose: {error}"))?;
+            let actor = optional_actor(method, object)?;
+            let request_id = optional_request_id(method, object)?;
+            let path = state.resolve_project_file(method, &raw_path)?;
+            let mut program =
+                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+            apply_and_save(
+                method,
+                &path,
+                &mut program,
+                expected,
+                SuperPersonaCommand::SetCharacterFacePose { pose },
+                &actor,
+                request_id.as_deref(),
+            )
+        }
+        "super_persona_clear_character_face_pose" => {
+            allow_keys(
+                method,
+                object,
+                &["path", "expected_revision", "actor", "request_id"],
+            )?;
+            let raw_path = required_string(method, object, "path")?;
+            let expected = required_revision(method, object)?;
+            let actor = optional_actor(method, object)?;
+            let request_id = optional_request_id(method, object)?;
+            let path = state.resolve_project_file(method, &raw_path)?;
+            let mut program =
+                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+            apply_and_save(
+                method,
+                &path,
+                &mut program,
+                expected,
+                SuperPersonaCommand::ClearCharacterFacePose,
+                &actor,
+                request_id.as_deref(),
+            )
+        }
+        "super_persona_set_character_rights_ledger" => {
+            allow_keys(
+                method,
+                object,
+                &["path", "expected_revision", "ledger", "actor", "request_id"],
+            )?;
+            let raw_path = required_string(method, object, "path")?;
+            let expected = required_revision(method, object)?;
+            let ledger_value = object
+                .get("ledger")
+                .ok_or_else(|| format!("{method}: missing 'ledger'"))?;
+            let ledger = parse_rights_ledger_json(&ledger_value.to_string())
+                .map_err(|error| format!("{method}: {error}"))?;
+            let actor = optional_actor(method, object)?;
+            let request_id = optional_request_id(method, object)?;
+            let path = state.resolve_project_file(method, &raw_path)?;
+            let mut program =
+                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+            apply_and_save(
+                method,
+                &path,
+                &mut program,
+                expected,
+                SuperPersonaCommand::SetCharacterRightsLedger { ledger },
+                &actor,
+                request_id.as_deref(),
+            )
+        }
+        "super_persona_clear_character_rights_ledger" => {
+            allow_keys(
+                method,
+                object,
+                &["path", "expected_revision", "actor", "request_id"],
+            )?;
+            let raw_path = required_string(method, object, "path")?;
+            let expected = required_revision(method, object)?;
+            let actor = optional_actor(method, object)?;
+            let request_id = optional_request_id(method, object)?;
+            let path = state.resolve_project_file(method, &raw_path)?;
+            let mut program =
+                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+            apply_and_save(
+                method,
+                &path,
+                &mut program,
+                expected,
+                SuperPersonaCommand::ClearCharacterRightsLedger,
+                &actor,
+                request_id.as_deref(),
+            )
+        }
         "super_persona_undo" => {
             allow_keys(method, object, &["path", "expected_revision"])?;
             let raw_path = required_string(method, object, "path")?;
@@ -1160,7 +1379,9 @@ mod tests {
     use super::*;
     use foreplay_persona::humanoit_macro::{HumanoitMacroId, HumanoitMacroState};
     use std::time::{SystemTime, UNIX_EPOCH};
-    use super_persona::{CharacterSourceOrigin, CharacterSourceProvenance};
+    use super_persona::{
+        CharacterSourceOrigin, CharacterSourceProvenance, RedistributionClass, RightsRecord,
+    };
 
     fn glb_bytes(json: &[u8]) -> Vec<u8> {
         let json_len = json.len().next_multiple_of(4);
@@ -1830,6 +2051,304 @@ mod tests {
         let after_failures = dispatch(&state, "super_persona_show", &json!({"path": path}))
             .expect("show after failures");
         assert_eq!(after_failures["program"]["revision"], 8);
+    }
+
+    #[test]
+    fn character_face_pose_and_rights_ledger_commands_roundtrip() {
+        let allowed = temp_dir("face_rights");
+        let project_dir = allowed.join("project");
+        fs::create_dir_all(&project_dir).expect("project dir");
+        SuperPersonaProgram::new_project("Face pose and rights")
+            .expect("new project")
+            .save(&project_dir)
+            .expect("save project");
+        let document_path = character_fixture(&allowed);
+        let state = SuperPersonaMcp::with_allowed_roots(vec![allowed.clone()]);
+        let path = project_dir.display().to_string();
+        let document = document_path.display().to_string();
+
+        let mut rights_ledger = RightsLedger::new();
+        rights_ledger.insert(RightsRecord::new(
+            "assets/hero.glb",
+            "LicenseRef-Foreplay-Original",
+            RedistributionClass::Redistributable,
+        ));
+        let ledger_json = serde_json::to_value(&rights_ledger).expect("serialize rights ledger");
+
+        let no_document_pose = dispatch(
+            &state,
+            "super_persona_set_character_face_pose",
+            &json!({"path": path, "expected_revision": 0, "pose": "smile"}),
+        )
+        .expect_err("face pose needs an attached character document");
+        assert!(
+            no_document_pose.contains("no character document is attached"),
+            "{no_document_pose}"
+        );
+        let no_document_ledger = dispatch(
+            &state,
+            "super_persona_set_character_rights_ledger",
+            &json!({"path": path, "expected_revision": 0, "ledger": ledger_json}),
+        )
+        .expect_err("rights ledger needs an attached character document");
+        assert!(
+            no_document_ledger.contains("no character document is attached"),
+            "{no_document_ledger}"
+        );
+
+        let attached = dispatch(
+            &state,
+            "super_persona_attach_character_document",
+            &json!({
+                "path": path,
+                "expected_revision": 0,
+                "character_document_path": document
+            }),
+        )
+        .expect("attach character document");
+        assert_eq!(attached["receipt"]["new_revision"], 1);
+
+        let pose = dispatch(
+            &state,
+            "super_persona_set_character_face_pose",
+            &json!({
+                "path": path,
+                "expected_revision": 1,
+                "pose": "smile",
+                "actor": "pose-test",
+                "request_id": "pose-set-1"
+            }),
+        )
+        .expect("set face pose");
+        assert_eq!(pose["receipt"]["new_revision"], 2);
+        assert_eq!(pose["receipt"]["changed_components"], json!(["character"]));
+        assert_eq!(pose["program"]["character_document"]["face_pose"], "smile");
+        assert_eq!(pose["program"]["character_document"]["revision"], 1);
+        assert!(pose["program"]["character_document"]["rights_ledger"].is_null());
+
+        let replay = dispatch(
+            &state,
+            "super_persona_set_character_face_pose",
+            &json!({
+                "path": path,
+                "expected_revision": 1,
+                "pose": "smile",
+                "actor": "pose-test",
+                "request_id": "pose-set-1"
+            }),
+        )
+        .expect("replay face pose");
+        assert_eq!(replay["receipt"], pose["receipt"]);
+        assert_eq!(replay["program"]["revision"], 2);
+
+        let invalid_pose = dispatch(
+            &state,
+            "super_persona_set_character_face_pose",
+            &json!({"path": path, "expected_revision": 2, "pose": "wink"}),
+        )
+        .expect_err("unknown face pose must be rejected");
+        assert!(
+            invalid_pose.contains("invalid character face pose"),
+            "{invalid_pose}"
+        );
+
+        let cleared_pose = dispatch(
+            &state,
+            "super_persona_clear_character_face_pose",
+            &json!({"path": path, "expected_revision": 2}),
+        )
+        .expect("clear face pose");
+        assert_eq!(cleared_pose["receipt"]["new_revision"], 3);
+        assert!(cleared_pose["program"]["character_document"]["face_pose"].is_null());
+        assert_eq!(cleared_pose["program"]["character_document"]["revision"], 2);
+
+        let rights = dispatch(
+            &state,
+            "super_persona_set_character_rights_ledger",
+            &json!({
+                "path": path,
+                "expected_revision": 3,
+                "ledger": ledger_json,
+                "actor": "rights-test",
+                "request_id": "rights-set-1"
+            }),
+        )
+        .expect("set rights ledger");
+        assert_eq!(rights["receipt"]["new_revision"], 4);
+        assert_eq!(
+            rights["receipt"]["changed_components"],
+            json!(["character"])
+        );
+        assert_eq!(
+            rights["program"]["character_document"]["rights_ledger"]["entries"]["assets/hero.glb"]
+                ["asset_id"],
+            "assets/hero.glb"
+        );
+        assert_eq!(
+            rights["program"]["character_document"]["rights_ledger"]["entries"]["assets/hero.glb"]
+                ["redistribution"],
+            "redistributable"
+        );
+        assert_eq!(rights["program"]["character_document"]["revision"], 3);
+
+        let rights_replay = dispatch(
+            &state,
+            "super_persona_set_character_rights_ledger",
+            &json!({
+                "path": path,
+                "expected_revision": 3,
+                "ledger": serde_json::to_value(&rights_ledger).expect("serialize ledger"),
+                "actor": "rights-test",
+                "request_id": "rights-set-1"
+            }),
+        )
+        .expect("replay rights ledger");
+        assert_eq!(rights_replay["receipt"], rights["receipt"]);
+        assert_eq!(rights_replay["program"]["revision"], 4);
+
+        // Strict parser: reject unknown top-level and record fields, key/record
+        // mismatches, malformed asset ids and unknown redistribution classes.
+        let unknown_top = dispatch(
+            &state,
+            "super_persona_set_character_rights_ledger",
+            &json!({
+                "path": path,
+                "expected_revision": 4,
+                "ledger": {"entries": {}, "extra": true}
+            }),
+        )
+        .expect_err("unknown ledger field must be rejected");
+        assert!(
+            unknown_top.contains("unknown rights ledger field 'extra'"),
+            "{unknown_top}"
+        );
+
+        let unknown_record_field = dispatch(
+            &state,
+            "super_persona_set_character_rights_ledger",
+            &json!({
+                "path": path,
+                "expected_revision": 4,
+                "ledger": {
+                    "entries": {
+                        "assets/hero.glb": {
+                            "asset_id": "assets/hero.glb",
+                            "license_id": "LicenseRef-Foreplay-Original",
+                            "extra": 1
+                        }
+                    }
+                }
+            }),
+        )
+        .expect_err("unknown rights record field must be rejected");
+        assert!(
+            unknown_record_field.contains("unknown rights ledger record field 'extra'"),
+            "{unknown_record_field}"
+        );
+
+        let key_mismatch = dispatch(
+            &state,
+            "super_persona_set_character_rights_ledger",
+            &json!({
+                "path": path,
+                "expected_revision": 4,
+                "ledger": {
+                    "entries": {
+                        "assets/other.glb": {"asset_id": "assets/hero.glb"}
+                    }
+                }
+            }),
+        )
+        .expect_err("key mismatch must be rejected");
+        assert!(
+            key_mismatch.contains("does not match record asset_id"),
+            "{key_mismatch}"
+        );
+
+        let bad_asset_id = dispatch(
+            &state,
+            "super_persona_set_character_rights_ledger",
+            &json!({
+                "path": path,
+                "expected_revision": 4,
+                "ledger": {"entries": {"   ": {"asset_id": "   "}}}
+            }),
+        )
+        .expect_err("invalid asset id must be rejected");
+        assert!(
+            bad_asset_id.contains("rights ledger asset id"),
+            "{bad_asset_id}"
+        );
+
+        let bad_class = dispatch(
+            &state,
+            "super_persona_set_character_rights_ledger",
+            &json!({
+                "path": path,
+                "expected_revision": 4,
+                "ledger": {
+                    "entries": {
+                        "assets/hero.glb": {
+                            "asset_id": "assets/hero.glb",
+                            "redistribution": "not-a-class"
+                        }
+                    }
+                }
+            }),
+        )
+        .expect_err("unknown redistribution class must be rejected");
+        assert!(
+            bad_class.contains("invalid rights ledger JSON"),
+            "{bad_class}"
+        );
+
+        let after_failures = dispatch(&state, "super_persona_show", &json!({"path": path}))
+            .expect("show after invalid ledgers");
+        assert_eq!(after_failures["program"]["revision"], 4);
+        assert_eq!(
+            after_failures["program"]["character_document"]["rights_ledger"]["entries"]
+                .as_object()
+                .expect("rights entries")
+                .len(),
+            1
+        );
+
+        let cleared_rights = dispatch(
+            &state,
+            "super_persona_clear_character_rights_ledger",
+            &json!({"path": path, "expected_revision": 4}),
+        )
+        .expect("clear rights ledger");
+        assert_eq!(cleared_rights["receipt"]["new_revision"], 5);
+        assert!(cleared_rights["program"]["character_document"]["rights_ledger"].is_null());
+
+        let undo = dispatch(
+            &state,
+            "super_persona_undo",
+            &json!({"path": path, "expected_revision": 5}),
+        )
+        .expect("undo rights clear");
+        assert_eq!(undo["receipt"]["new_revision"], 6);
+        assert_eq!(
+            undo["program"]["character_document"]["rights_ledger"]["entries"]["assets/hero.glb"]["asset_id"],
+            "assets/hero.glb"
+        );
+        assert!(undo["program"]["character_document"]["face_pose"].is_null());
+
+        let reloaded = SuperPersonaProgram::open(&project_dir).expect("reload project");
+        assert_eq!(reloaded.revision(), 6);
+        assert_eq!(reloaded.history().len(), 6);
+        let document = reloaded
+            .character_document()
+            .expect("reloaded character document");
+        assert!(document.face_pose().is_none());
+        assert_eq!(
+            document
+                .rights_ledger()
+                .expect("reloaded rights ledger")
+                .len(),
+            1
+        );
     }
 
     #[test]

@@ -15,6 +15,7 @@ pub mod road;
 pub mod rock_recipe;
 pub mod rock_finish;
 pub mod terrain_recipe;
+pub mod trim_sheet;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -34,6 +35,13 @@ pub use curves_noise::{
 };
 pub use fscn::FscnParseError;
 pub use project::{InputBinding, InputMapIr, ProjectSettingsIr};
+pub use trim_sheet::{
+    MAX_TRIM_SHEET_REGIONS, TRIM_SHEET_DENSITY_TOLERANCE, TRIM_SHEET_FORMAT_VERSION,
+    TexelDensity, TexelDensityContract, TexelDensityException, TexelDensitySummary,
+    TexelDensityTriangle, TexelDensityValidation, TrimSheetCapPolicy, TrimSheetCoverage,
+    TrimSheetError, TrimSheetOrientation, TrimSheetPhysicalRect, TrimSheetPixelRect, TrimSheetRect,
+    TrimSheetRegion, TrimSheetSpec, triangle_texel_density_px_per_m,
+};
 
 /// Generational handle identifying a `Node` in a `SceneTree` or `IrScene`.
 /// Mirrors Godot's `ObjectID` without raw pointer aliasing or `RefCell` cycles.

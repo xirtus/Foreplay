@@ -1,12 +1,13 @@
-# Continuum and Tessera — REA completion and Nanite/Niagara supersession report
+# Continuum, Tessera and MatSynth — REA completion and AAA visual-supersession plan
 
 **Date:** 2026-12-21  
 **Mode:** ENGINE R&D / Track X convergence, not Track H parity  
 **Audited checkout:** `1ef2b16ea236` (`Snapshot: Super Persona work through 2026-12-21`)  
 **UE reference on this machine:** UE 5.9.0, changelist 61469031, branch `++UE5+Release-5.9`  
 **Canonical spelling:** the repository module is **Tessera** (`crates/foreplay-render/src/tessera.rs`); “tessara” does not occur in the tree. This report uses Tessera.
+**Texture addendum:** §6–§7 add the MatSynth trim-sheet/texel-density track and the subagent fan-out plan, based on the detailed [MatSynth report](matsynth-trim-sheet-texture-density-report.md) and [foil audit](foil-uv-density-integration-report.md).
 
-> **Verdict.** The REA port is **not complete**, and neither tool can yet claim to supersede Nanite or Niagara on performance or visual richness. This is not because the codebase lacks algorithms: it contains unusually substantial solver and codec work. It is because **the product path is missing** — no authored schema, no validated editor/harness write path, no cook artifact, no real player consumer for Tessera, no persistent GPU render loop for Continuum, and no auditable REA coverage ledger. The current system-level verifier is red. Finish the connections, authority and evidence before adding more parallel modules.
+> **Verdict.** The REA port is **not complete**, and neither tool can yet claim to supersede Nanite or Niagara on performance or visual richness. This is not because the codebase lacks algorithms: it contains unusually substantial solver and codec work. It is because **the product path is missing** — no authored schema, no validated editor/harness write path, no cook artifact, no real player consumer for Tessera, no persistent GPU render loop for Continuum, and no auditable REA coverage ledger. The current system-level verifier is red. The texture track (2026-12-21 addendum) adds the same verdict for MatSynth: a credible square-tile generator is not a trim-sheet/texel-density system, and the live causal path currently binds roughness as height. Finish the connections, authority and evidence before adding more parallel modules.
 
 This report is deliberately fail-closed: a capability counts as present only when a real runtime caller reaches it and a corresponding receipt exists. Source inspection, unit tests and parameter arithmetic are listed separately from rendered or measured results.
 
@@ -305,6 +306,164 @@ Matched comparison programme:
 7. **Correct the overclaims** in the current docs and replace them with links to the ledger/receipts.
 8. **Institutionalize the benchmark** (hardware tier, scene hash, raw JSONL, CIs, scorecard) before spending time on optimizations; most current ratios are not measurements.
 9. **Freeze new duplicate solvers** and schedule retirement of the overlapping particle and Nanite-era modules after parity tests.
+10. **Fix the MatSynth height lineage defect** (`sample` roughness bound as height) and withdraw prior relief captures before attempting new material-depth evidence.
+11. **Dispatch the texture-track first lanes**: `TrimSheetSpec` + 12-region height-first builder, foil-based UV/density adapter, and the six-shot proof fixture (see §6.4–§6.5, §7.3).
+12. **Make texture density a contract, not a resolution claim**: validate per-triangle px/m, mip gutters, metric height range and derived normals; stop calling 16×16 causal tiles “AAA texture density”.
+
+---
+
+## 6. Texture-craft track: MatSynth, trim sheets and texel density
+
+**Added 2026-12-21 after four parallel audits.** The detailed evidence and proposals are in:
+
+- [MatSynth trim-sheet and texture-density report](matsynth-trim-sheet-texture-density-report.md) — current crate, engine wiring, defect and 13 probes.
+- [foil UV / texel-density integration audit](foil-uv-density-integration-report.md) — capabilities, measured limits, licence and integration design.
+
+This is not a side quest. Tessera can only resolve materials that exist at a useful density. The audit found that the current engine-side MatSynth path is not yet a material-depth system, and one defect invalidates prior relief claims.
+
+### 6.1 Verdict: strong tile generator, not a trim-sheet or texel-density system
+
+**What is real.** MatSynth at the pinned revision (MPL-2.0) is a credible square-tile, height-first procedural generator: 120 presets (22 bark, 35 rock, 35 ground, 28 masonry), `Material { n, size_m, albedo, height, rough }`, normals from metric height, local horizon AO, masonry stone IDs/signed edge distances, curvature/cavity/porosity, wet/wear/moss cards, object-space sky/sun visibility bake, and experimental RTIN micro-mesh/POM proofs. Some of that (the object bake, micromesh, marks, relief proof) has no engine consumer yet.
+
+**The blocking defect.** `MatsynthLayer::sample` returns `(albedo, normal, roughness, ao)`, but the Fernbank causal-tile adapter names the third value `h` and uses it as height: [rt_proving_ground.rs:2443](../../crates/foreplay-player/src/bin/fernbank_island/rt_proving_ground.rs#L2443). The real `Material.height` is never consumed. The causal HoloPrism/grain relief is therefore driven by **roughness**, not surface geometry. Fix this before any new screenshot or “depth” claim; prior relief captures are not valid evidence of height-driven detail. A regression test must fail if roughness is wired as height.
+
+**Actual density is far below hero-texture range.** The same path maps 6–14 m tiles into 16×16 cells: rock at 14 m = 875 mm/texel, mud 10 m = 625 mm/texel, bark 6 m = 375 mm/texel; the Gaussian capture at 1.8 m is still 112.5 mm/texel. Hero trim sheets need roughly 1–10 mm/texel (about 100–1000 px/m), so these are one to three orders of magnitude too coarse. A 16×16 causal tile is a world-space overlay (8,416 B, 32 B texel), not a UV atlas: it scans visible, similarly oriented opaque patches and cannot supply trim layout, real silhouettes or cross-caster shadows.
+
+**What does not exist yet.** No trim-sheet layout with pixel/physical rectangles and region IDs; no UV unwrap/pack/density contract; no UDIM/page path; no chart gutter or height-aware normal mips; no arbitrary paint/decal or spray-vs-brush layer; no real object-bake consumer. The existing `AutoUv` is per-face box projection; smart UV2 is a lightmap-only shelf pack with a fixed 5% pad; UV print is a 16×16 albedo blend; none is an AAA trim pipeline. Several live consumers also resize encoded normals with a generic triangle filter rather than regenerating normals from filtered height.
+
+**foil is a conditional GO for unwrap/density, not a trim-sheet system.** At the pinned 0.2.0 commit, `foil-core` is MIT, `#![forbid(unsafe_code)]`, has serde plus optional rayon, and 70 local tests passed. It provides seam-cost unwrap (SLIM), chart splitting, packing, diagnostics and exact per-chart px/m. A measured 4 m × 4 m, 128-triangle grid unwrapped to one 94.67%-filled chart at 249.1 px/m with bit-identical repeat; Pack at 250 px/m succeeded but 300–512 px/m failed for 1–16 tiles because **each island must fit wholly inside one 1024-grid tile**. foil does not produce trim-band templates and does not guarantee uniform per-face density (published density CV 0.0618 vs xatlas 0.0418). Adopt its core behind an engine adapter; do not take the GPL-3.0 Blender add-on; add the MIT notice. Use its `unwrap → Pack` two-pass only when every chart is pre-cut to one tile, and use foil diagnostics/chart IDs to feed the lightmapper.
+
+### 6.2 The MatSynth / texture-density gap ledger
+
+| ID | Missing capacity | Observed current state | Required closure gate |
+|---|---|---|---|
+| **M-01 P0** | Height lineage is correct | `sample`'s roughness is bound as height; true height discarded. [rt_proving_ground.rs:1835-1889](../../crates/foreplay-player/src/bin/fernbank_island/rt_proving_ground.rs#L1835-L1889), [2428-2461](../../crates/foreplay-player/src/bin/fernbank_island/rt_proving_ground.rs#L2428-L2461) | Read `Material.height`; rebuild slopes/grain; source-height error ≤1e-5 m; slope correlation >0.99; regression test fails on the old wiring; retract prior relief captures |
+| **M-02 P0** | `TrimSheetSpec`: atlas size, physical size, named regions (strips, caps, corners, bands), wrap bits, material ID, seed, cap/end policy | No region table; one square tile or world-space 16×16 overlay | 2:1, portrait and square fixtures; 12 regions; zero overlaps; pixel/physical rectangles; stable IDs; schema round-trip; uncovered opaque area and zero-area region fail validation |
+| **M-03 P0** | Texel-density contract computed from real UVs | `size_m` per tile only; 112.5–875 mm/texel in the live causal path; no validator | Per-triangle `px/m` from UV area and world area: median, p05/p95, anisotropy; ≥95% of triangles within ±5% of chosen target; report target and exceptions, never silently rescale |
+| **M-04 P0** | UV authoring/wrap, chart IDs and failure states | No general unwrap/pack; box AutoUv and lightmap shelf pack only | Adapter over pinned foil `foil-core`; source→corner map; chart IDs; typed failures (`DensityDoesNotFit`, `ChartTooLargeForTile`, etc.); keep last good UV set; host/wasm determinism; lightmap UV2 separate from trim UV |
+| **M-05 P0** | Gutter, mip and channel contract | Level-0 writer only; no gutter/mips; PNG height normalized without metric sidecar; generic resizing of encoded normals | Height stored in metres + sidecar range (or 16-bit metric field); normals regenerated per mip from filtered height; base pad ≥2^(M+1) for M needed mips or a separate per-chart mip tail; no cross-chart bleed; linear-space dilation; all maps from the same height/ID state |
+| **M-06 P0** | AAA surface-detail layer stack: plaster, brick/mortar, gravel, cobble, cut stone, rough rock; grout/gap depth; spray vs brush; edge wear, dirt, moss, wetness | Masonry/ground/rock generators exist but no trim layer grammar or paint/decal API; spray/brush not present; `marks` only measures cracks | Named authored families with depth profiles, material IDs and masks; brush = directional ridges/edge buildup, spray = finer isotropic orange-peel/overspray; separate height/roughness; comparison against held-out height scans; no “same noise, different colour” |
+| **M-07 P1** | Asset-space sky/sun bake and AO without double counting | `object.rs` bake (sky visibility, bent normal, sun-time) is unit-tested but unintegrated; engine lightmapper uses UV2 + chart_id; causal `ao` is local | Run bake on a valid trim atlas; held-out sun agreement ≥98% vs 64-spp reference on 5,000 samples; separate `ao_micro` from dynamic world shadows; no seam gaps after chart dilation; test 5 sun times |
+| **M-08 P1** | Shading/material path actually consumes the atlas | Causal tile proxy and external material arrays are separate; fixed 16×16 tile path is a world overlay | One draw path binds the baked trim textures and material IDs; height/normal/AO/roughness conventions tested; optional POM on flat trim only; 1440p p95 regression ≤3%; screenshots prove visible depth, not just shader math |
+| **M-09 P1** | Honest parallax/silhouette policy | POM proof is flat tile vs RTIN micro-mesh; HoloPrism modifies visible surfaces only | POM: p95 depth error ≤1 mm vs dense truth, zero holes, ≤0.5 ms at 1440p (silhouette NOT_MEASURED); hero edges use RTIN/meshlet geometry: max error ≤tolerance, silhouette mismatch ≤0.5% at 0.5 m; never claim POM changes silhouette |
+| **M-10 P1** | Anti-repetition and variation | Square tiles repeat; no macro variation/stochastic sampling in live path | Two seeds, two scales/rotations/world-space macro mask; autocorrelation peak at repeat lag <0.2 at an 8 m repeat view; seam tests unchanged |
+| **M-11 P0** | Visual proof harness and scorecard | Existing SSIM/FLIP, capture patterns and Gaussian-relief capture exist, but no trim/density benchmark | Six owned captures + dense-truth references; raw HDR/depth/IDs/JSON manifest; density overlay; metrics below; a second verifier re-runs from manifest |
+| **M-12 P2** | Precision / compression / residency budget | 8-bit normal/roughness, 16-bit normalized height, no channel/VRAM budget; large UDIM/streaming unimplemented | Budget sheet (source, runtime, mips); 16-bit metric height/derived normal test; optional GPU page streaming only after working-set evidence; no >25% VRAM increase without a measured win |
+| **M-13 P2** | Dynamic weather and wear feedback | Wet/wear/moss cards and WorldField exist; not connected to trim material stack | Static bake first; then committed wet/dry/dirt state changes roughness/reflectance and depth only at exposed places; one state owner; no double-counted wetness/AO |
+
+### 6.3 What AAA depth actually is (and what to copy)
+
+- **No single AC recipe.** Ubisoft’s Unity/Syndicate talk describes modular buildings, texture arrays and a virtual atlas; Valhalla’s artists describe a unique baked normal plus **two tileable textures** because a 4K map was not enough close up, and reused rock normals with re-tiled scale to preserve texel ratio; Origins used material derivation instead of decals where decal coverage was too costly. AC Shadows’ Anvil “Micropolygon” system is virtualized **geometry** that reduces detail with distance—not a texture-density tool. “Micro” in the request most likely refers to this or generic micro-detail; no credible specific texture tool named Micro was found. Treat the term as ambiguous.
+- **What creates the visible bevel:** shared trim strips with 45° normal-map bevels (Ultimate Trim); high-resolution trim + tiling mixes at constant texel density (The Last of Us Part I); opacity mask + height + POM for thickness where geometry is only a frame; vertex-colour/mask blends for cracks, dirt and wetness; material IDs and baked curvature/AO for causal masks. Trim sheets are a **layout and density discipline** as much as a texture generator.
+- **UE 5.9 has options, not free depth.** Substrate is still Beta; multiple slabs cost more and Adaptive GBuffer is content/hardware dependent. Nanite Tessellation is experimental, scalar-only, needs a normal map anyway, is expensive for VSM, and is **not crack-free at UV seams or hard edges**—a poor fit for trim strips. Streaming Virtual Texture costs extra sampling and can pop. POM is pixel-shader depth with no silhouette change, needs self-shadowing/tangent correction and per-material quality LOD; do not apply it to every material.
+- **Houdini/Copernicus is a good workflow model.** Bake Geometry Textures transfers high-poly detail to a low-poly UV layout with normals, AO, curvature, cavity, edge/thickness, height and IDs; the docs explicitly distinguish curvature (worn convex edges) from cavity (fine recesses). Copernicus supplies a procedural, layerable height/material graph. We should reuse the causal-mask idea procedurally, not clone the node graph.
+- **Spray vs brush is a material-forming difference.** Coatings practice says brush/roller leaves directionally coherent ridges, edge buildup and anisotropic gloss; spray leaves finer isotropic orange-peel and softer thickness. Build these as separate height/roughness generators; no current MatSynth API covers this.
+
+Primary sources: [Ubisoft SIGGRAPH 2015 rendering deck](https://advances.realtimerendering.com/s2015/aaltonenhaar_siggraph2015_combined_final_footer_220dpi.pdf), [Ultimate Trim talk](https://www.gdcvault.com/play/1022323/The-Ultimate-Trim-Texturing-Techniques), [TLOU Part I material breakdown](https://www.adobe.com/products/substance3d/magazine/designing-the-last-of-us-3d-materials-and-shaders.html), [Valhalla material notes](https://80.lv/articles/creating-organic-and-man-made-assets-for-assassin-s-creed-valhalla), [Anvil/AC Shadows technology](https://www.ubisoft.com/en-us/game/assassins-creed/news/3aw71nNlR7kZJzoCATuNtm/inside-anvil-the-technology-behind-assassins-creed-shadows), [Epic Substrate](https://dev.epicgames.com/documentation/en-us/unreal-engine/substrate-materials-in-unreal-engine), [Epic Nanite](https://dev.epicgames.com/documentation/en-us/unreal-engine/nanite-virtualized-geometry-in-unreal-engine), [Streaming Virtual Textures](https://dev.epicgames.com/documentation/en-us/unreal-engine/streaming-virtual-texturing-in-unreal-engine), [Houdini Copernicus](https://www.sidefx.com/docs/houdini/copernicus/index.html), [Bake Geometry Textures](https://www.sidefx.com/docs/houdini/nodes/cop/bakegeometrytextures.html), [MatSynth paper](https://arxiv.org/html/2401.06056v2), [Dulux application note](https://www.duluxprotectivecoatings.com.au/media/1573/512-metallic-coating-application.pdf), [Maxon texel-density guide](https://help.maxon.net/c4d/en-us/Content/html/Texel_Density.html.md).
+
+### 6.4 Required data contract and ordered delivery
+
+**Contract (engine-owned, versioned, deterministic):**
+
+- `TrimSheetSpec` — atlas `px_w × px_h`, physical `width_m × height_m`, optional UDIM page/origin, target `px_per_m`, `regions[] { id, pixel_rect, physical_rect, wrap_u/v, orientation/tangent convention, material/recipe + seed, cap/end policy }`, channel set, `mip_tail_policy`. Zero-area, overlapping or opaque gaps fail validation.
+- **Density is computed from UVs, never trusted from metadata:** per triangle `sqrt(uv_area_px / world_area_m²)`, with axis anisotropy, p05/median/p95; compare in world-metre and screen-px terms separately. The target is a chosen number per tier (e.g. 1024 px/m hero = 10.24 px/cm; 512 px/m secondary) — not a universal law. Validate every face, including ends/caps and curved trim.
+- **Channel/mip rules:** store height in metres (f32 or bounded metric 16-bit plus explicit range); derive normal, AO, curvature, cavity, porosity and IDs from the same signed height/ID state; regenerate tangent normals from height at each mip; `P ≥ 2^(M+1)` base texels for M meaningful mips or a per-chart mip tail; linear-space chart-aware dilation. Keep micro-AO and world/sky visibility separate so lighting is not counted twice. Record exact channel names, encodings, colour space, tangent convention and version.
+- **Determinism:** `seed = hash(spec_id, region_id, recipe_version, seed)`; stable region/work-unit sort; hash manifest for each artifact; same binary/workers → identical bytes, cross-platform within recorded numeric tolerance.
+
+**Ordered delivery (each phase has a gate and can be a separate subagent lane):**
+
+| Phase | Work | Exit gate (targets, not results) |
+|---|---|---|
+| **M0 — truth fix** | Fix the roughness-as-height defect; add regression test; withdraw prior relief captures; fix stale claims about density and “AAA-ready” MatSynth. | True height sampled; height/normal slope correlation >0.99; no caller can bind roughness as height; test fails on old code. |
+| **M1 — schema/fixtures** | `TrimSheetSpec`, IDs, region validator, metric-height sidecar, deterministic manifest; 2:1/portrait/square fixtures; start with 4 owned families: plaster, brick+grout, gravel, cut stone; no unwrap yet. | Region/area/ID round-trip; 12 regions; 100% coverage rule; zero overlaps; heights from same state. |
+| **M2 — builder + density** | Height-first trim builder using MatSynth masonry/ground/rock primitives; explicit strip/cap/corner grammar; region packing; UV authoring adapter (foil) and density validator. | 12-region 4096×2048 sheet at ≤30 s / ≤1 GB (M5 target); p95 density within ±5%; seam/height discontinuity ≤1.5× interior p95; all mip-border tests pass; foil failure states tested (4 m grid at 300 px/m rejected if not pre-cut). |
+| **M3 — lighting/material** | Optional sky/sun bake on assigned atlas; layered material/wear masks; integrate one real render path; add height-aware POM only for flat planes; optional RTIN micro-mesh for hero edges. | Held-out sun agreement ≥98% vs 64-spp reference; AO/shadow not double counted; 1440p p95 regression ≤3%; visible material depth in a real frame; POM silhouette explicitly NOT_MEASURED. |
+| **M4 — scale/budgets** | Anti-repetition, macro variation, UDIM/streaming only if working set requires it; compression/precision budget; `foreplay-verifier` scorecard. | Autocorrelation repeat peak <0.2; no visible seam/hole over scripted camera path; memory/bytes and p95 within budget; bit-deterministic re-run. |
+
+### 6.5 Visual proof pack (first release)
+
+This is the smallest evidence set that can honestly support “richer/deeper than before” and, later, a matched peer comparison. It does not depend on Tessera cluster LODs or dynamic Continuum wetting yet.
+
+**Six owned captures (HDR beauty + depth/IDs per capture):**
+1. Dry lime plaster, raking-light close-up.
+2. Sprayed vs brushed painted plaster close-up.
+3. Wet fired brick with recessed mortar, 35° oblique mid shot.
+4. Dry vs wet gravel aggregate, grazing-light macro.
+5. One carved stone trim hero at 60° (silhouette only if geometry-capable path; otherwise mark NOT_MEASURED).
+6. Technical contact sheet: height/normal/AO/cavity, density overlay, signed error, held-out light direction.
+
+**Setup:** four 2 m × 2 m charts at 4096² (1–10 mm/texel); fixed seeds; 1920×1080 standard, optional 3840×2160 hero; camera at comparable screen px/m, 0°/35°/60° + grazing; fixed neutral studio sky + key at 12° and 45–60°, swap key side to catch inverted normals; master linear HDR, one pinned AgX/sRGB presentation transform; TAA/exposure/LUT/shadow resolution locked across A/B; 60-frame sweep for temporal stability. Keep raw depth, signed height in mm, normal, AO, region IDs and beauty; diagnostic passes must not pollute beauty.
+
+**Candidate gates (calibrate on a pre-registered pilot, then freeze):**
+
+- Density: mean within ±15% of assigned target, p95/p5 ≤1.25 within a tier; anisotropy reported; seam boundary step ≤ interior adjacent-texel p99; 16-texel gutter at 4096 for the chosen mip depth.
+- Height/normal: normal-vs-height gradient agreement ≥95%, median slope error <10%; each octave-band slope spectrum within ±3 dB; peak-to-valley in mm recorded; no “more contrast = better” score.
+- Relief vs dense truth (ray-traced/implicit depth or displaced mesh): RMS depth ≤1% of peak-to-valley, max ≤5%; normal mean ≤2°, p95 ≤6°; AO MAE ≤0.05; silhouette p95 ≤1 px only with a silhouette-capable path.
+- Image: existing engine gate SSIM ≥0.970 and FLIP ≤0.050 for reproduction; aspirational reconstruction gate SSIM ≥0.985 / FLIP ≤0.10 — report per view, worst view, not cherry-picked means. HDR-FLIP optional; LPIPS only if added with pinned model/licence.
+- Temporal/grazing: reprojection-compensated residuals ≤ pilot p99; no crawling seam or normal shimmer over the 60-frame sweep; alternate light direction must win too.
+- Cost: cook ≤+20%, bytes/VRAM ≤+25%, GPU p95 ≤+10% or +0.5 ms at 1080p relative to the agreed baseline, unless a pilot records a different justified budget. Report equal-quality and equal-cost comparisons.
+
+**Fair comparison labels (never interchange):** (1) **Truth** — dense displaced/ray-traced reference from the same owned height data; (2) **matched peer** — same asset/camera/light in a licensed UE scene (only with a pinned project/build); (3) **hero reference** — permissioned/owned capture for qualitative panels; (4) **inspiration** — public game screenshots, reference-only, with source and different-camera/content caveat; no SSIM claims against them, no asset tracing/copying. Without a matched licensed run, say “visually informed by”, not “beats AAA”. Record manifest hashes, raw per-frame JSONL, exact commands, adapter/driver/build, seeds and source hashes. Anti-overfit: tune only on dedicated seeds/views, hold out a new seed/light/camera/material, keep the unmodified baseline, include ablations (height-only, normal-only, both, flat), and have a second worktree verify from the manifest.
+
+### 6.6 How this changes Waves 0–5
+
+- **Wave 0** adds M0 to its blocking list, extends the source manifest/ledger to material claims, and retracts claims based on the roughness-as-height wiring or 16×16 → “AAA density”.
+- **Wave 1** runs M1+M2 (schema, first trim family, density validator, foil adapter) in parallel with the Tessera and Continuum slices. They do not depend on Tessera's cluster renderer; the first material proof is planar.
+- **Wave 2** must consume the cooked material contract in Tessera’s visibility/material resolve; fixed procedural 7-material shading is not a substitute for real texture binds.
+- **Wave 3** later adds committed wet/dry/wear state from Continuum/WorldField to the material layer stack, with one owner per quantity.
+- **Wave 4** adds these six captures and the density/height/normal/relief metrics to the matched benchmark programme; the AAA comparisons follow the four comparison labels above.
+- **Wave 5** adds `TrimSheetSpec` as IR data, editor/harness preview/commit/cook/status, content-addressed UV/material artifacts and attribution to NOTICE.
+
+### 6.7 Licence and provenance
+
+MatSynth is pinned MPL-2.0; foil-core is MIT (pin the commit; add the MIT notice); the foil Blender add-on is GPL-3.0-or-later and must not enter the runtime crate. Do not copy AC/Ubisoft/Epic/Houdini code or assets. Use owned procedural fixtures, public sources only as behavioral references, and record source IDs/original notices per AGENTS.md. Any reference screenshot must pass licence review before entering the repository.
+
+### 6.8 Progress log
+
+- **2026-12-21, round 1 — M0 height defect fixed.** `MatsynthLayer::normalized_height_at` now bilinearly samples `Material.height` in the causal-tile adapter; roughness is read through `sample`'s roughness result rather than re-used as height. A regression test asserts all 256 tile heights come from material height and that the old roughness-based value is distinguishable. Command: `cargo test -p foreplay-player --bin fernbank_island -- matsynth_causal_tile_height_comes_from_material_height_not_roughness --nocapture` → **1 passed, 0 failed** (test `0.89 s`; compile ~5m26s because the shared target was building concurrent work). This is one P0 defect fixed; the six-capture proof and M1 trim-sheet contract are still pending. Prior relief captures remain withdrawn until recaptured with the corrected height.
+- **2026-12-21, round 1 — proving-ground regression checked.** `cargo test -p foreplay-player --bin fernbank_island -- rays_house_m1_m2_m3_proving_ground_passes_on_metal --nocapture` → **1 passed, 0 failed**, `153.89 s` test time after the height fix. Existing M1/M2/M3 gates remain green; this does not replace new material-depth captures or a measured before/after.
+
+---
+
+## 7. Fan-out orchestration plan
+
+The work is large enough that parallel agents are useful, but shared files and one shared Cargo target make unbounded fan-out counterproductive. Use **one owner per file, a dedicated worktree per coding lane, a contract-first hand-off, and sequential merge-and-rerun**. The lead agent owns the ledger, interface contracts, final merge and all closure decisions. Subagents return a branch/diff, test commands, raw receipts and new ledger rows — never a verbal “done”.
+
+### 7.1 Lanes
+
+| Lane | Starts after | Owns (writer) | Deliverable | Required gate / stop condition |
+|---|---|---|---|---|
+| **L0 REA ledger** | Wave 0 | `docs/ports/convergence/rea/**` + docs | source manifest, claim ledger, source hashes, unknowns, doc corrections | every declared file has disposition; gate fails on missing evidence IDs/owner/skip |
+| **L1 Tessera first render** | Wave 0 contract | `tessera.rs` + one chosen GPU visbuf/raster path; no edits to Continuum | one real mesh drawn through GPU cull/raster/visibility→main view; before/after receipt | actual draw/dispatch counts; no steady-state CPU geometry readback; 0 validation errors; visible frame; fallback recorded |
+| **L2 Continuum first runtime** | Wave 0 contract | `continuum*.rs` + chosen persistent runner; no Tessera edits | one authored effect in actual view; persistent GPU buffers | 100k particles; no per-frame map/readback or pipeline creation; sim p95 <2 ms; parity over multiple steps; visible pixels |
+| **L3 MatSynth trim core** | M1 contract | upstream MatSynth working branch and/or new `trim_sheet` module; no foil edits | `TrimSheetSpec` implementation, builder, height/ID sidecar, family fixtures | 12-region fixture; density/seam/mip gates; 4 families; true height lineage |
+| **L4 UV/foil adapter** | M1 contract | new `foreplay-polyamour` UV adapter + Cargo pin; no MatSynth core edits | engine UvSet/chart IDs, density validator, failure states, lightmap UV2 request, licence notice | 70 foil tests plus adapter fixtures; 0 overlap/flip after f32 round trip; deterministic host/wasm; foil per-tile failure handled |
+| **L5 Material + light integration** | L1/L3/L4 first outputs | render material binding, POM/height sample, optional object-bake integration | visible atlas material and optional POM in the real draw path | tested channel conventions; no double-counted AO; 1440p p95 gate; held-out sun gate if bake enabled |
+| **L6 IR/cook/authoring** | M1 schema draft | foreplay-ir, editor/harness/export **new** recipe files; no render file edits | typed recipe, preview/commit/cook/status, versioned artifacts/cache/invalidations | save/reopen byte identical; undo; stale guard; deterministic cook; rejected cook keeps last good revision |
+| **L7 Visual proof** | first L1/L2/L3 output | new capture/benchmark files and `docs/design/.../captures/**`; read-only on runtime | six-shot capture matrix, raw manifest, metrics, scorecard | matched A/B conditions; raw evidence retained; second verifier re-run; no unpaired AAA claim |
+| **L8 Verifier/CI/fuzz** | Wave 0 | new tests/suites and `.github/workflows` test job; no feature edits | fail-closed receipts; fuzz/proptest codec/density cases; GPU CI job | required hardware checks cannot silently pass; ledger gate in CI |
+| **L9 Retirement/migration** | parity gates passed | migrations, docs/templates, removal of old entries | node/asset migration receipts; old path deleted | no production caller remains; same scene/pixels/cost/rollback; old node entries removed |
+
+### 7.2 Order and anti-collision rules
+
+1. **Batch A — immediately after Wave 0:** L0, L1, L2, L3 contract/M1, L4 adapter in separate worktrees. Interfaces (`TrimSheetSpec`, `UvAuthorRequest`, capture manifest) are frozen in writing before anyone writes implementation. Do not run more than two Cargo builds concurrently; use lane-specific target dirs or serialize on the shared target.
+2. **Batch B — after Batch A has a live slice and schema:** L5 material integration, L6 IR/cook integration, L7 proof harness; L8 independent tests. Only the lead edits shared root manifests/Cargo.lock; lane patches proposing dependency changes are merged one at a time.
+3. **Batch C — after gates:** L9 migration/retirement, final benchmark campaign, docs/claims closure, release visuals.
+4. Every lane must record: base commit, diff, exact command(s), artifact manifests/hashes, test and render results, skipped/unavailable hardware, and new open unknowns. A lane that cannot produce its receipt is not merged as “done”.
+5. A lane may not touch another lane's owned files; cross-cutting fixes require a contract change by the lead. If a contract mismatch appears, stop the affected lanes, update the contract, rebase both, re-run gates.
+6. The lead merges one lane at a time into the integration branch and re-runs the combined gate; a green lane in isolation is necessary but not sufficient. Results are added to the ledger and scorecard, not just the pull request description.
+
+### 7.3 First fan-out assignment set (ready to dispatch)
+
+- **L0** “Freeze the UE 5.9 Nanite/Niagara + MatSynth claim ledger and correct the known overclaims.”
+- **L1** “Render one real mesh through the packed Tessera GPU path and deliver a main-view capture plus receipt.”
+- **L2** “Make one authored effect run through a persistent Continuum-owned GPU path and draw it, with no steady-state readback.”
+- **L3** “Fix the MatSynth height lineage and deliver the first `TrimSheetSpec` height-first builder + 12-region fixture.”
+- **L4** “Build the engine-owned foil UV adapter and density validator behind typed failure states.”
+- **L6 (schema part only)** “Land data-only material/trim and geometry recipe types plus validation in `foreplay-ir`.”
+- **L8** “Add the fail-closed hardware receipt and ledger gate; add one GPU CI job.”
+
+The lead must not dispatch L5, L7 or L9 until L1–L4 produce their first tested artifacts. That ordering prevents a visual-proof agent from capturing a patch that cannot be reproduced and prevents a migration agent from deleting a path whose replacement is not yet real.
 
 ---
 

@@ -27,6 +27,9 @@ use bevy_math::{Mat4, Vec2, Vec3, Vec3Swizzles, proj};
 use bytemuck::{Pod, Zeroable};
 use foreplay_flora::hornbeam::{HornbeamWindPose, HornbeamWindRig, HornbeamWindSway};
 use foreplay_gameplay::{SIM_DT, VehicleInput};
+use foreplay_render::precipitation::{
+    PrecipitationFrame, PrecipitationPass, PrecipitationWeather, snow_lod_counts,
+};
 use foreplay_render::{PerspectiveCamera3D, SurfaceSwapchainPresenter};
 use foreplay_terrain::contact_trail::ContactTrail;
 use image::RgbaImage;
@@ -251,6 +254,8 @@ pub struct Graphics {
     snow_caps: Option<Uploaded>,
     snow_ledge: Option<SnowLedgeUpload>,
     mud_film: [f32; 4],
+    precipitation: PrecipitationPass,
+    precipitation_weather: PrecipitationWeather,
     sky: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
     snow_shadow: wgpu::RenderPipeline,
@@ -1177,6 +1182,7 @@ impl Graphics {
                 compare: &shadow_sampler,
             },
         );
+        let precipitation = PrecipitationPass::new(&device, format, DEPTH_FORMAT);
         let mut falls = FluidWaterfallStreaksGpu::new(
             &device,
             FluidWaterfallStreaksConfig {
@@ -1286,6 +1292,8 @@ impl Graphics {
             snow_caps: None,
             snow_ledge: None,
             mud_film: [0.0; 4],
+            precipitation,
+            precipitation_weather: PrecipitationWeather::default(),
             sky,
             shadow,
             snow_shadow,
@@ -1413,6 +1421,10 @@ impl Graphics {
         write_season_texture(&self.queue, &self.season_map, &atlas.texels);
         self.season_coordinates = atlas.coordinates;
         self.season_climate = seasonal_play::weights(season);
+    }
+
+    pub(super) fn set_precipitation_weather(&mut self, weather: PrecipitationWeather) {
+        self.precipitation_weather = weather.sanitized();
     }
 
     pub(super) fn set_season_detail(&mut self, detail: Option<([f32; 4], &[[f32; 4]])>) {
@@ -1907,6 +1919,20 @@ impl Graphics {
         if layers == FrameLayers::Opaque {
             return;
         }
+        let precipitation_frame = PrecipitationFrame::from_perspective_camera(
+            &camera,
+            [self.size.0, self.size.1],
+            time,
+            [0.95, 0.97, 1.0],
+            [0.30, 0.34, 0.40],
+            sun,
+        );
+        self.precipitation.draw(
+            &self.queue,
+            &mut pass,
+            &precipitation_frame,
+            &self.precipitation_weather,
+        );
         pass.set_pipeline(&self.transparent);
         pass.set_bind_group(0, &self.frame_group, &[]);
         pass.set_bind_group(1, &self.material_group, &[]);
@@ -2634,6 +2660,151 @@ pub(super) fn capture_seasons(mut world: World, out: &Path) -> Result<(), Box<dy
     Ok(())
 }
 
+fn precipitation_probe_frame(camera: View, resolution: [u32; 2], time: f32) -> PrecipitationFrame {
+    let mut probe = PerspectiveCamera3D::new(
+        camera.eye,
+        camera.fov,
+        resolution[0] as f32 / resolution[1] as f32,
+    );
+    probe.look_at(camera.target, Vec3::Y);
+    probe.near = 0.12;
+    probe.far = 280.0;
+    let sun = Vec3::new(-0.46, 0.72, -0.52).normalize();
+    PrecipitationFrame::from_perspective_camera(
+        &probe,
+        resolution,
+        time,
+        [0.95, 0.97, 1.0],
+        [0.30, 0.34, 0.40],
+        sun,
+    )
+}
+
+fn image_fingerprint(image: &RgbaImage) -> String {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in image.as_raw() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+pub(super) fn capture_precipitation(
+    mut world: World,
+    out: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    std::fs::create_dir_all(out)?;
+    let journal = out.join("player-journal");
+    if journal.exists() {
+        return Err("--capture-precipitation needs a fresh output directory".into());
+    }
+    let (mut play, _) = ContactPlay::prepare(&mut world, Some(&journal), None, false)?;
+    let resolution = [1440_u32, 900_u32];
+    let mut graphics = Graphics::offscreen(&world, resolution[0], resolution[1])?;
+    let time = 5.25_f32;
+    let vista = view(1);
+    let creek = view(5);
+    let shots = [
+        (
+            Season::Winter,
+            vista,
+            "winter-snow.png",
+            PrecipitationWeather {
+                snow_intensity: 0.95,
+                wind_mps: [4.2, 0.0, 2.05],
+                ..PrecipitationWeather::default()
+            },
+        ),
+        (
+            Season::Winter,
+            creek,
+            "winter-snow-close.png",
+            PrecipitationWeather {
+                snow_intensity: 0.95,
+                wind_mps: [4.2, 0.0, 2.05],
+                ..PrecipitationWeather::default()
+            },
+        ),
+        (
+            Season::Winter,
+            creek,
+            "winter-sleet.png",
+            PrecipitationWeather {
+                snow_intensity: 0.78,
+                rain_intensity: 0.22,
+                wind_mps: [4.2, 0.0, 2.05],
+                ..PrecipitationWeather::default()
+            },
+        ),
+        (
+            Season::Summer,
+            vista,
+            "summer-rain.png",
+            PrecipitationWeather {
+                rain_intensity: 0.95,
+                wind_mps: [3.8, 0.0, 1.75],
+                ..PrecipitationWeather::default()
+            },
+        ),
+    ];
+    let mut receipts = Vec::new();
+    for (season, camera, filename, weather) in shots {
+        play.session.select_season(season);
+        play.project_season(&mut graphics, camera.eye.xz(), 0.0);
+        play.project(&mut graphics, 0.0, true)?;
+        graphics.set_precipitation_weather(weather);
+        let started = Instant::now();
+        let image = graphics.capture(camera, time)?;
+        let capture_wall_ms = started.elapsed().as_secs_f64() * 1000.0;
+        image.save(out.join(filename))?;
+        let counts = weather.active_counts();
+        let frame = precipitation_probe_frame(camera, resolution, time);
+        let [splat, star, branch, hero] = snow_lod_counts(&frame, &weather, counts);
+        receipts.push(serde_json::json!({
+            "season": season.name().to_lowercase(),
+            "frame": filename,
+            "camera": {
+                "eye_m": camera.eye.to_array(),
+                "target_m": camera.target.to_array(),
+                "vertical_fov_deg": camera.fov,
+                "near_m": 0.12,
+                "far_m": 280.0,
+            },
+            "time_s": time,
+            "weather": weather,
+            "active_counts": {
+                "snow": counts.snow,
+                "snow_near_shell": counts.snow_near,
+                "rain": counts.rain,
+            },
+            "draw_calls": counts.draw_calls(),
+            "snow_lod_counts_before_viewport_cull": {
+                "splat": splat,
+                "star": star,
+                "branch": branch,
+                "hero": hero,
+            },
+            "capture_wall_ms": capture_wall_ms,
+            "pixel_fingerprint_fnv1a64": image_fingerprint(&image),
+        }));
+    }
+    let receipt = serde_json::json!({
+        "adapter": graphics.adapter().name,
+        "backend": format!("{:?}", graphics.adapter().backend),
+        "device_type": format!("{:?}", graphics.adapter().device_type),
+        "driver": graphics.adapter().driver_info,
+        "resolution_px": resolution,
+        "fixed_time_s": time,
+        "pass": "foreplay_render::precipitation::PrecipitationPass",
+        "render_order": "after opaque composite, before transparent water; depth-tested against main_depth with no depth write",
+        "shutter_s": PrecipitationWeather::default().shutter_s,
+        "shots": receipts,
+    });
+    std::fs::write(out.join("receipt.json"), serde_json::to_vec_pretty(&receipt)?)?;
+    println!("{receipt:#}");
+    Ok(())
+}
+
 struct Live {
     window: Arc<Window>,
     viewport: SurfaceSwapchainPresenter<'static>,
@@ -2733,6 +2904,27 @@ impl Live {
         }
         self.pitch = d.y.atan2(horizontal);
         self.fov = camera.fov;
+    }
+
+    fn live_precipitation_weather(&self) -> PrecipitationWeather {
+        let (season, raining) = self.contact_play.as_ref().map_or((None, false), |play| {
+            (
+                play.session.season.as_ref().map(RainlineSeason::season),
+                play.session.is_raining(),
+            )
+        });
+        let mut weather = PrecipitationWeather::default();
+        if season == Some(Season::Winter) {
+            weather.snow_intensity = if raining { 0.78 } else { 0.92 };
+            weather.rain_intensity = if raining { 0.16 } else { 0.0 };
+        } else if raining {
+            weather.rain_intensity = 0.92;
+        } else if self.deep_snow.is_some() {
+            weather.snow_intensity = 0.86;
+        }
+        let speed = (self.graphics.wind_rig.strength() * 4.8).clamp(0.0, 9.0);
+        weather.wind_mps = [speed * 0.899, 0.0, speed * 0.438];
+        weather
     }
 
     fn leave_mud_drive(&mut self) {
@@ -3197,6 +3389,8 @@ impl Live {
         let orientation = heading * self.pitch.cos() + Vec3::Y * self.pitch.sin();
         let first_person = View { eye: self.eye, target: self.eye + orientation, fov: self.fov };
         let camera = self.deep_snow.as_ref().map_or(first_person, |snow| snow.render_camera(first_person));
+        let precipitation_weather = self.live_precipitation_weather();
+        self.graphics.set_precipitation_weather(precipitation_weather);
         if let Some(frame) = frame {
             let target = frame.texture.create_view(&Default::default());
             self.submit_frame(&target, camera, time);

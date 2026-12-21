@@ -16,15 +16,31 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{
-    CharacterDocument, CharacterDocumentError, CharacterSourceProvenance, document_path,
-    validate_portable_path,
+    CharacterDocument, CharacterDocumentError, CharacterSource, CharacterSourceProvenance,
+    document_path, validate_portable_path,
 };
 
+/// A validated receipt for one authored-groom sidecar pair.
+///
+/// It pins the relative portable paths, byte counts and SHA-256 digests of the
+/// `pgbind` binding and `pgdraw` curve files, plus (for receipts created from
+/// round 26 onward) the source GLB digest/size the sidecars were validated
+/// against. It is produced only by validating the actual bytes against a
+/// document's source through [`CharacterDocument::validated_authored_groom`]
+/// (or by creating a document with an authored groom), and it is the payload
+/// of `SuperPersonaCommand::SetCharacterAuthoredGroom`.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct GroomReceipt {
+pub struct GroomReceipt {
     binding: Payload,
     curves: Payload,
+    /// SHA-256 of the source GLB these sidecars were validated against.
+    /// `None` only in legacy documents written before round 26.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_sha256: Option<String>,
+    /// Byte length of the source GLB these sidecars were validated against.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_bytes: Option<u64>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -98,6 +114,75 @@ impl CharacterDocument {
         }
         Ok(())
     }
+
+    /// The validated authored-groom receipt attached to this document, if any.
+    #[must_use]
+    pub fn authored_groom(&self) -> Option<&GroomReceipt> {
+        self.authored_groom.as_ref()
+    }
+
+    /// Validate sidecar paths against this document's source and folder and
+    /// return the receipt without changing the document.
+    ///
+    /// Reads both sidecars (bounded by their byte limits), requires them to
+    /// resolve under the document's own folder, verifies the source GLB's
+    /// byte count and SHA-256 against this document's source receipt, and
+    /// decodes the full `AuthoredGroom` with `AuthoredGroom::from_bytes` so the
+    /// binding and curve packet are structurally tied to those exact source
+    /// bytes. Any mismatch fails with [`CharacterDocumentError::Groom`] or
+    /// [`CharacterDocumentError::SourceChanged`]. Nothing is written.
+    pub fn validated_authored_groom(
+        &self,
+        document_file: &Path,
+        binding: &Path,
+        curves: &Path,
+    ) -> Result<GroomReceipt, CharacterDocumentError> {
+        self.validate_in_memory()?;
+        let document_file = document_path(document_file)?;
+        let base = document_file
+            .parent()
+            .ok_or(CharacterDocumentError::DocumentPath)?;
+        let source = self.source_path(&document_file)?;
+        GroomReceipt::new(
+            base,
+            &source,
+            &self.source.sha256,
+            self.source.bytes,
+            binding,
+            curves,
+        )
+    }
+
+    /// Returns an in-memory snapshot with a replacement authored-groom
+    /// receipt (`None` clears it).
+    ///
+    /// The receipt must validate structurally and its recorded source digest /
+    /// byte count must match this document's source (legacy receipts without a
+    /// recorded source binding skip that check). An identical receipt
+    /// (including `None`) returns an unchanged snapshot; a change advances the
+    /// embedded revision by one. No files are written and the GLB is not
+    /// re-read here; build the receipt with
+    /// [`Self::validated_authored_groom`] to verify the actual bytes.
+    pub fn with_revised_authored_groom(
+        &self,
+        groom: Option<GroomReceipt>,
+    ) -> Result<Self, CharacterDocumentError> {
+        self.validate_in_memory()?;
+        if let Some(groom) = &groom {
+            groom.validate()?;
+            groom.verify_source(&self.source)?;
+        }
+        let mut revised = self.clone();
+        if revised.authored_groom == groom {
+            return Ok(revised);
+        }
+        revised.revision = revised
+            .revision
+            .checked_add(1)
+            .ok_or(CharacterDocumentError::Revision)?;
+        revised.authored_groom = groom;
+        Ok(revised)
+    }
 }
 
 impl GroomReceipt {
@@ -116,14 +201,96 @@ impl GroomReceipt {
             return Err(CharacterDocumentError::SourceChanged);
         }
         AuthoredGroom::from_bytes(&source, &binding_bytes, &curve_bytes).map_err(groom_error)?;
-        let receipt = Self { binding, curves };
+        let receipt = Self {
+            binding,
+            curves,
+            source_sha256: Some(expected_digest.to_owned()),
+            source_bytes: Some(expected_bytes),
+        };
         receipt.validate()?;
         Ok(receipt)
     }
 
     pub(super) fn validate(&self) -> Result<(), CharacterDocumentError> {
         self.binding.validate("pgbind", MAX_GROOM_BINDING_BYTES)?;
-        self.curves.validate("pgdraw", MAX_GROOM_CURVE_BYTES)
+        self.curves.validate("pgdraw", MAX_GROOM_CURVE_BYTES)?;
+        match (&self.source_sha256, self.source_bytes) {
+            (Some(sha256), Some(bytes)) => {
+                if bytes == 0
+                    || sha256.len() != 64
+                    || !sha256
+                        .bytes()
+                        .all(|digit| digit.is_ascii_digit() || (b'a'..=b'f').contains(&digit))
+                {
+                    return Err(groom_error("invalid authored groom source binding"));
+                }
+            }
+            (None, None) => {}
+            _ => return Err(groom_error("incomplete authored groom source binding")),
+        }
+        Ok(())
+    }
+
+    pub(super) fn verify_source(
+        &self,
+        source: &CharacterSource,
+    ) -> Result<(), CharacterDocumentError> {
+        if let (Some(sha256), Some(bytes)) = (&self.source_sha256, self.source_bytes)
+            && (sha256 != &source.sha256 || bytes != source.bytes)
+        {
+            return Err(CharacterDocumentError::SourceChanged);
+        }
+        Ok(())
+    }
+
+    /// Relative portable path of the `pgbind` binding sidecar.
+    #[must_use]
+    pub fn binding_relative_path(&self) -> &str {
+        &self.binding.relative_path
+    }
+
+    /// Relative portable path of the `pgdraw` curve packet sidecar.
+    #[must_use]
+    pub fn curves_relative_path(&self) -> &str {
+        &self.curves.relative_path
+    }
+
+    /// SHA-256 of the binding sidecar bytes.
+    #[must_use]
+    pub fn binding_sha256(&self) -> &str {
+        &self.binding.sha256
+    }
+
+    /// SHA-256 of the curve packet sidecar bytes.
+    #[must_use]
+    pub fn curves_sha256(&self) -> &str {
+        &self.curves.sha256
+    }
+
+    /// Byte length of the binding sidecar.
+    #[must_use]
+    pub fn binding_bytes(&self) -> u64 {
+        self.binding.bytes
+    }
+
+    /// Byte length of the curve packet sidecar.
+    #[must_use]
+    pub fn curves_bytes(&self) -> u64 {
+        self.curves.bytes
+    }
+
+    /// SHA-256 of the source GLB the sidecars were validated against, or
+    /// `None` for a legacy receipt written before round 26.
+    #[must_use]
+    pub fn source_sha256(&self) -> Option<&str> {
+        self.source_sha256.as_deref()
+    }
+
+    /// Byte length of the source GLB the sidecars were validated against, or
+    /// `None` for a legacy receipt written before round 26.
+    #[must_use]
+    pub fn source_bytes(&self) -> Option<u64> {
+        self.source_bytes
     }
 
     fn read(&self, base: &Path) -> Result<[Vec<u8>; 2], CharacterDocumentError> {

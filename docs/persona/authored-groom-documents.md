@@ -2,6 +2,8 @@
 
 A Persona character document can pin an authored LOD0 groom alongside its source GLB. The root binding and curve files live under the document folder. The document records their relative paths, sizes, and SHA-256 digests. Character history export carries both sidecars, and earlier revisions keep the same groom when controls change. Existing documents can open without either sidecar.
 
+Round 26 adds an explicit revisioned attach/clear path for an existing document snapshot: `CharacterDocument::validated_authored_groom(document_file, binding, curves)` verifies the exact sidecar bytes, `AuthoredGroom` decoding and source GLB hash and returns a public `CharacterGroomReceipt` (which also pins `source_sha256`/`source_bytes`; legacy receipts open without them). `with_revised_authored_groom` plus the program commands `SetCharacterAuthoredGroom` / `ClearCharacterAuthoredGroom` persist it through the editable snapshot, undo/redo and digest. The command updates the project's embedded document only — it does not publish a `.persona.json`, copy sidecars or edit the groom packet. See [super-persona-g2-2-round26.md](super-persona-g2-2-round26.md).
+
 Use a `.pgbind` from the authored scalp transfer and a `.pgdraw` prepared from the same source groom. The draw file is the `strands.bin` output of [`prepare_persona_bound_groom_render.py`](../../scripts/prepare_persona_bound_groom_render.py). Copy these alongside the exact GLB in a local working folder. Use the following workflow for a MetaHuman-derived study.
 
 ```sh

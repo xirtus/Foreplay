@@ -30,8 +30,9 @@ use foreplay_persona::body_controls::{BodyControlId, BodyControlState, BodyContr
 use foreplay_persona::humanoit_macro::HumanoitMacroState;
 use foreplay_persona::mhpkg_look::MhpkgLookSpec;
 use super_persona::{
-    CharacterDocument, CommitReceipt, SUPER_PERSONA_PROJECT_FILE, SuperPersonaChange,
-    SuperPersonaCommand, SuperPersonaEditableState, SuperPersonaProgram, SuperPersonaProject,
+    CharacterDocument, CharacterFacePose, CommitReceipt, RightsLedger,
+    SUPER_PERSONA_PROJECT_FILE, SuperPersonaChange, SuperPersonaCommand,
+    SuperPersonaEditableState, SuperPersonaProgram, SuperPersonaProject,
     SuperPersonaRevisionRecord,
 };
 
@@ -718,6 +719,96 @@ impl SuperPersonaSession {
         Ok(receipt)
     }
 
+    /// Current face-pose preset stored on the attached CharacterDocument, if any.
+    #[must_use]
+    pub fn character_face_pose(&self) -> Option<CharacterFacePose> {
+        self.program
+            .as_ref()
+            .and_then(|program| program.character_document())
+            .and_then(CharacterDocument::face_pose)
+    }
+
+    /// Current rights ledger stored on the attached CharacterDocument, if any.
+    #[must_use]
+    pub fn character_rights_ledger(&self) -> Option<&RightsLedger> {
+        self.program
+            .as_ref()
+            .and_then(|program| program.character_document())
+            .and_then(|document| document.rights_ledger())
+    }
+
+    /// Dispatches `SuperPersonaCommand::SetCharacterFacePose` with one of the
+    /// four typed named presets (`CharacterFacePose::ALL`). Requires an attached
+    /// CharacterDocument.
+    pub fn set_character_face_pose(
+        &mut self,
+        pose: CharacterFacePose,
+    ) -> Result<CommitReceipt, String> {
+        self.apply(SuperPersonaCommand::SetCharacterFacePose { pose }, None)
+    }
+
+    /// Dispatches `SuperPersonaCommand::ClearCharacterFacePose`.
+    pub fn clear_character_face_pose(&mut self) -> Result<CommitReceipt, String> {
+        self.apply(SuperPersonaCommand::ClearCharacterFacePose, None)
+    }
+
+    /// Parses a `RightsLedger` JSON document into the typed ledger and
+    /// dispatches `SuperPersonaCommand::SetCharacterRightsLedger`. The program
+    /// validates ledger integrity (map key vs record asset id, asset-id syntax)
+    /// before commit; licence ids are stored as authored and judged by the
+    /// export gate, not rejected here.
+    pub fn set_character_rights_ledger_json(
+        &mut self,
+        json: &str,
+    ) -> Result<CommitReceipt, String> {
+        let ledger: RightsLedger = match serde_json::from_str(json) {
+            Ok(ledger) => ledger,
+            Err(error) => {
+                let message = format!("could not parse character rights ledger JSON: {error}");
+                self.last_error = Some(message.clone());
+                return Err(message);
+            }
+        };
+        self.apply(SuperPersonaCommand::SetCharacterRightsLedger { ledger }, None)
+    }
+
+    /// Reads a rights ledger JSON file, parses it into the typed
+    /// `RightsLedger`, and dispatches `SetCharacterRightsLedger`.
+    pub fn set_character_rights_ledger_from_path(
+        &mut self,
+        path: impl AsRef<Path>,
+    ) -> Result<CommitReceipt, String> {
+        let path = path.as_ref();
+        let json = match std::fs::read_to_string(path) {
+            Ok(json) => json,
+            Err(error) => {
+                let message = format!(
+                    "could not read character rights ledger JSON '{}': {error}",
+                    path.display()
+                );
+                self.last_error = Some(message.clone());
+                return Err(message);
+            }
+        };
+        let ledger: RightsLedger = match serde_json::from_str(&json) {
+            Ok(ledger) => ledger,
+            Err(error) => {
+                let message = format!(
+                    "could not parse character rights ledger JSON '{}': {error}",
+                    path.display()
+                );
+                self.last_error = Some(message.clone());
+                return Err(message);
+            }
+        };
+        self.apply(SuperPersonaCommand::SetCharacterRightsLedger { ledger }, None)
+    }
+
+    /// Dispatches `SuperPersonaCommand::ClearCharacterRightsLedger`.
+    pub fn clear_character_rights_ledger(&mut self) -> Result<CommitReceipt, String> {
+        self.apply(SuperPersonaCommand::ClearCharacterRightsLedger, None)
+    }
+
     /// The on-disk CharacterDocument file last attached through
     /// `attach_character_document` (the source of the pinned scene reference).
     #[must_use]
@@ -1290,6 +1381,8 @@ mod tests {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/mhpkg_look_valid.json"
     ));
+
+    const RIGHTS_LEDGER_JSON: &str = r#"{"entries":{"assets/hero.glb":{"asset_id":"assets/hero.glb","license_id":"LicenseRef-Foreplay-Original","redistribution":"redistributable"}}}"#;
 
     static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
@@ -2623,5 +2716,151 @@ mod tests {
             .unwrap();
         assert!(session.preview().is_some());
         assert!(session.macro_preview().is_none());
+    }
+
+
+    #[test]
+    fn character_face_pose_and_rights_ledger_commands_round_trip_with_validation() {
+        let (dir, file) = saved_project("face-rights");
+        let document_path = studio_character_document(&dir.path);
+        let mut session = SuperPersonaSession::open(&file).unwrap();
+
+        // Both command families require an attached CharacterDocument.
+        let error = session
+            .set_character_face_pose(CharacterFacePose::Smile)
+            .unwrap_err();
+        assert!(error.contains("no character document is attached"), "{error}");
+        let error = session
+            .set_character_rights_ledger_json(RIGHTS_LEDGER_JSON)
+            .unwrap_err();
+        assert!(error.contains("no character document is attached"), "{error}");
+        assert_eq!(session.revision(), Some(0));
+
+        session.attach_character_document(&document_path).unwrap();
+        assert_eq!(session.revision(), Some(1));
+
+        let pose = session
+            .set_character_face_pose(CharacterFacePose::Smile)
+            .unwrap();
+        assert_eq!(pose.new_revision, 2);
+        assert_eq!(pose.changed_components, vec!["character".to_string()]);
+        assert_eq!(session.character_face_pose(), Some(CharacterFacePose::Smile));
+        let document = session
+            .program()
+            .unwrap()
+            .character_document()
+            .unwrap()
+            .clone();
+        assert_eq!(document.revision(), 1);
+        assert_eq!(document.face_pose(), Some(CharacterFacePose::Smile));
+        assert_eq!(
+            document.face_pose_weights().unwrap(),
+            CharacterFacePose::Smile.weights()
+        );
+
+        let pose = session
+            .set_character_face_pose(CharacterFacePose::Blink)
+            .unwrap();
+        assert_eq!(pose.new_revision, 3);
+        assert_eq!(session.character_face_pose(), Some(CharacterFacePose::Blink));
+
+        // An identical set is an accepted program revision with no changed
+        // components and no document revision bump.
+        let same = session
+            .set_character_face_pose(CharacterFacePose::Blink)
+            .unwrap();
+        assert_eq!(same.new_revision, 4);
+        assert!(same.changed_components.is_empty());
+        assert_eq!(
+            session
+                .program()
+                .unwrap()
+                .character_document()
+                .unwrap()
+                .revision(),
+            2
+        );
+
+        let cleared = session.clear_character_face_pose().unwrap();
+        assert_eq!(cleared.new_revision, 5);
+        assert_eq!(cleared.changed_components, vec!["character".to_string()]);
+        assert_eq!(session.character_face_pose(), None);
+        let noop = session.clear_character_face_pose().unwrap();
+        assert!(noop.changed_components.is_empty());
+        assert_eq!(session.revision(), Some(6));
+
+        // Typed JSON parse failure and program ledger validation both leave the
+        // revision and attached document unchanged.
+        let error = session
+            .set_character_rights_ledger_json("{not json")
+            .unwrap_err();
+        assert!(
+            error.contains("could not parse character rights ledger JSON"),
+            "{error}"
+        );
+        let mismatch = r#"{"entries":{"assets/other.glb":{"asset_id":"assets/hero.glb","license_id":"LicenseRef-Foreplay-Original","redistribution":"redistributable"}}}"#;
+        let error = session
+            .set_character_rights_ledger_json(mismatch)
+            .unwrap_err();
+        assert!(error.contains("does not match record asset_id"), "{error}");
+        assert_eq!(session.revision(), Some(6));
+
+        let ledger = session
+            .set_character_rights_ledger_json(RIGHTS_LEDGER_JSON)
+            .unwrap();
+        assert_eq!(ledger.new_revision, 7);
+        assert_eq!(ledger.changed_components, vec!["character".to_string()]);
+        let rights = session.character_rights_ledger().unwrap();
+        assert_eq!(rights.len(), 1);
+        let record = rights.get("assets/hero.glb").unwrap();
+        assert_eq!(
+            record.license_id.as_deref(),
+            Some("LicenseRef-Foreplay-Original")
+        );
+        assert_eq!(
+            session
+                .program()
+                .unwrap()
+                .character_document()
+                .unwrap()
+                .revision(),
+            4
+        );
+
+        let cleared = session.clear_character_rights_ledger().unwrap();
+        assert_eq!(cleared.new_revision, 8);
+        assert!(session.character_rights_ledger().is_none());
+
+        let error = session
+            .set_character_rights_ledger_from_path(dir.path.join("missing-ledger.json"))
+            .unwrap_err();
+        assert!(
+            error.contains("could not read character rights ledger JSON"),
+            "{error}"
+        );
+        let ledger_path = dir.path.join("rights-ledger.json");
+        fs::write(&ledger_path, RIGHTS_LEDGER_JSON).unwrap();
+        let from_path = session
+            .set_character_rights_ledger_from_path(&ledger_path)
+            .unwrap();
+        assert_eq!(from_path.new_revision, 9);
+        assert_eq!(session.character_rights_ledger().unwrap().len(), 1);
+
+        session.save().unwrap();
+        let reloaded = SuperPersonaProgram::open(&file).unwrap();
+        assert_eq!(reloaded.revision(), 9);
+        let document = reloaded.character_document().unwrap();
+        assert_eq!(document.face_pose(), None);
+        assert_eq!(document.rights_ledger().unwrap().len(), 1);
+        assert_eq!(
+            document
+                .rights_ledger()
+                .unwrap()
+                .get("assets/hero.glb")
+                .unwrap()
+                .license_id
+                .as_deref(),
+            Some("LicenseRef-Foreplay-Original")
+        );
     }
 }

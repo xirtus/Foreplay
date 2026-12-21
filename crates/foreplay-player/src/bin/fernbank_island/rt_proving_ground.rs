@@ -1899,6 +1899,39 @@ impl MatsynthLayer {
         let span = (hi - lo).max(1e-4);
         ((self.material.height.d[idx] - lo) / span).clamp(0.0, 1.0)
     }
+
+    /// Bilinearly sample the real MatSynth height field, normalised to its full range.
+    ///
+    /// The causal tile stores height in metres with a caller-chosen amplitude.  Sampling
+    /// roughness as a stand-in for height makes the relief describe specular response
+    /// instead of geometry, so keep this path tied to `Material.height`.
+    fn normalized_height_at(&self, u: f32, v: f32) -> f32 {
+        let n = self.material.n;
+        let nf = n as f32;
+        let fx = u.rem_euclid(1.0) * nf;
+        let fy = v.rem_euclid(1.0) * nf;
+        let x0 = (fx.floor() as usize) % n;
+        let y0 = (fy.floor() as usize) % n;
+        let x1 = (x0 + 1) % n;
+        let y1 = (y0 + 1) % n;
+        let tx = fx - fx.floor();
+        let ty = fy - fy.floor();
+        let d = &self.material.height.d;
+        let bilerp = |a: f32, b: f32, c: f32, e: f32| -> f32 {
+            let top = a + (b - a) * tx;
+            let bot = c + (e - c) * tx;
+            top + (bot - top) * ty
+        };
+        let h = bilerp(
+            d[y0 * n + x0],
+            d[y0 * n + x1],
+            d[y1 * n + x0],
+            d[y1 * n + x1],
+        );
+        let (lo, hi) = self.material.height.range();
+        let span = (hi - lo).max(1e-4);
+        ((h - lo) / span).clamp(0.0, 1.0)
+    }
 }
 
 struct MatsynthPbrBundle {
@@ -2440,13 +2473,11 @@ fn matsynth_layer_to_causal_tile(
             let u = (x as f32 + 0.5) / (MATSYNTH_TILE_DIM as f32);
             let v = (y as f32 + 0.5) / (MATSYNTH_TILE_DIM as f32);
             let idx = y * MATSYNTH_TILE_DIM + x;
-            let (rgb, _norm, h, ao) = layer.sample(u, v);
-            let mat_n = layer.material.n.max(1);
-            let rx = ((u.rem_euclid(1.0) * mat_n as f32) as usize) % mat_n;
-            let ry = ((v.rem_euclid(1.0) * mat_n as f32) as usize) % mat_n;
-            let rough = layer.material.rough.d[ry * mat_n + rx].clamp(0.05, 0.98);
-            let (_, _, h_dx, _) = layer.sample(u + 1.0 / 32.0, v);
-            let (_, _, h_dz, _) = layer.sample(u, v + 1.0 / 32.0);
+            let (rgb, _norm, sampled_rough, ao) = layer.sample(u, v);
+            let h = layer.normalized_height_at(u, v);
+            let rough = sampled_rough.clamp(0.05, 0.98);
+            let h_dx = layer.normalized_height_at(u + 1.0 / 32.0, v);
+            let h_dz = layer.normalized_height_at(u, v + 1.0 / 32.0);
             let gx = (h_dx - h) * 8.0;
             let gz = (h_dz - h) * 8.0;
             let g_len = (gx * gx + gz * gz).sqrt();
@@ -4223,6 +4254,47 @@ fn print_scorecard_summary(sc: &RtProvingGroundScorecard) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn matsynth_causal_tile_height_comes_from_material_height_not_roughness() {
+        let layer = MatsynthLayer::from_name("rock_face", 128, 0x50C4_FA99);
+        let tile = matsynth_layer_to_causal_tile(
+            &layer,
+            Vec3::ZERO,
+            2.0,
+            0,
+            ResponseCardId::WetBasalt,
+            0,
+            0.045,
+        );
+        let n = layer.material.n;
+        let stride = n / MATSYNTH_TILE_DIM;
+        let (lo, hi) = layer.material.height.range();
+        let span = (hi - lo).max(1e-4);
+        let mut differs_from_roughness = false;
+        for y in 0..MATSYNTH_TILE_DIM {
+            for x in 0..MATSYNTH_TILE_DIM {
+                let sx = x * stride + stride / 2;
+                let sy = y * stride + stride / 2;
+                let height_n = ((layer.material.height.d[sy * n + sx] - lo) / span).clamp(0.0, 1.0);
+                let expected = (height_n - 0.5) * 0.045;
+                let actual = tile.texels[y * MATSYNTH_TILE_DIM + x].albedo_height[3];
+                assert!(
+                    (actual - expected).abs() <= 2e-5,
+                    "causal tile height at ({x},{y}) must come from Material.height: actual={actual}, expected={expected}, height_n={height_n}"
+                );
+                let rough_based =
+                    (layer.material.rough.d[sy * n + sx].clamp(0.05, 1.0) - 0.5) * 0.045;
+                if (rough_based - expected).abs() > 0.002 {
+                    differs_from_roughness = true;
+                }
+            }
+        }
+        assert!(
+            differs_from_roughness,
+            "regression fixture must distinguish the old roughness-as-height wiring"
+        );
+    }
 
     #[test]
     fn neptune_plunge_pool_uses_gameplay_water_stage_and_wet_support() {

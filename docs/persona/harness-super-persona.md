@@ -1,8 +1,10 @@
 # Harness / MCP Super Persona program surface
 
-Status: additive round-15 surface (round 16 added CLI parity: all thirteen
-commands are also exposed through 16 `super-persona program-*` subcommands).
-`foreplay-harness` now depends on
+Status: additive round-26 surface (round 16 added CLI parity for the original
+thirteen commands through 16 `super-persona program-*` subcommands; round 26
+adds the four face-pose/rights-ledger commands to the harness while the CLI
+has not yet been extended for those four). Core also carries two round-26
+authored-groom variants that are outside this harness slice. `foreplay-harness` now depends on
 `super-persona` (MPL-2.0) and exposes the revisioned
 `SuperPersonaProgram` through JSON-RPC and MCP tools. The legacy
 `persona_inspect` / `persona_command` surface
@@ -22,7 +24,7 @@ Every method below is available both as:
 - an MCP tool advertised by `tools/list` under the bare name and callable via
   `tools/call` (`{"name": "super_persona_show", "arguments": {...}}`).
 
-`tools/list` advertises these 18 tools:
+`tools/list` advertises these 22 tools:
 
 | Method | Required params | Optional params |
 | --- | --- | --- |
@@ -42,14 +44,21 @@ Every method below is available both as:
 | `super_persona_reset_humanoit_macro` | `path`, `expected_revision` | `actor`, `request_id` |
 | `super_persona_clear_humanoit_macro` | `path`, `expected_revision` | `actor`, `request_id` |
 | `super_persona_publish_humanoit_macro_to_character_document` | `path`, `expected_revision` | `actor`, `request_id` |
+| `super_persona_set_character_face_pose` | `path`, `expected_revision`, `pose` | `actor`, `request_id` |
+| `super_persona_clear_character_face_pose` | `path`, `expected_revision` | `actor`, `request_id` |
+| `super_persona_set_character_rights_ledger` | `path`, `expected_revision`, `ledger` | `actor`, `request_id` |
+| `super_persona_clear_character_rights_ledger` | `path`, `expected_revision` | `actor`, `request_id` |
 | `super_persona_undo` | `path`, `expected_revision` | — |
 | `super_persona_save` | `path` | `expected_revision` |
 
-Together these cover all thirteen current `SuperPersonaCommand` variants plus
-show/save. `SetBodyControls` and `SetCharacterControls` each have a
-single-control convenience method and a complete-map method; `undo` is the
+Together these cover all seventeen round-24/25 `SuperPersonaCommand`
+variants plus show/save. The two round-26 authored-groom variants are not
+exposed in this slice. `SetBodyControls` and `SetCharacterControls` each have
+a single-control convenience method and a complete-map method; `undo` is the
 program's linear undo. The Humanoit 29-control macro state is separate from
-the 128-control `body_controls` registry; neither overwrites the other.
+the 128-control `body_controls` registry; neither overwrites the other. Face
+pose (`CharacterFacePose`) and the per-document rights ledger are embedded
+inside the attached `CharacterDocument`.
 
 Unknown parameters are rejected. Every call is stateless at the harness level:
 it opens the saved project with `SuperPersonaProgram::open`, runs at most one
@@ -409,6 +418,87 @@ untouched, and persists the project. Response is the common mutation response
 with
 `command: "super_persona_publish_humanoit_macro_to_character_document"`.
 
+### `super_persona_set_character_face_pose`
+
+Params:
+
+```json
+{
+  "path": "<abs path>",
+  "expected_revision": 1,
+  "pose": "smile",
+  "actor": "optional actor",
+  "request_id": "optional idempotency key"
+}
+```
+
+`pose` is a typed `CharacterFacePose` string, one of `neutral`, `blink`,
+`smile`, or `jaw_open`. It is parsed with the enum's snake_case serde
+implementation and unknown values fail with
+`invalid character face pose: ...` before any mutation. The command requires an
+attached character document and applies `SetCharacterFacePose` through
+`CharacterDocument::with_revised_face_pose`; it leaves controls, body
+controls, macros, look, and the rights ledger untouched. The embedded
+document's revision advances only when the preset changes. Response is the
+common mutation response with `changed_components` including `character`.
+
+### `super_persona_clear_character_face_pose`
+
+Params: `{ "path": "<abs path>", "expected_revision": 2 }` plus optional
+`actor` and `request_id`.
+
+Applies `ClearCharacterFacePose` to the attached `CharacterDocument` (requires
+the document). Clearing when no preset is attached is an accepted program
+revision with no changed components. Response is the common mutation response.
+
+### `super_persona_set_character_rights_ledger`
+
+Params:
+
+```json
+{
+  "path": "<abs path>",
+  "expected_revision": 3,
+  "ledger": {
+    "entries": {
+      "assets/hero.glb": {
+        "asset_id": "assets/hero.glb",
+        "license_id": "LicenseRef-Foreplay-Original",
+        "redistribution": "redistributable",
+        "notice_id": null,
+        "consent_id": null
+      }
+    }
+  },
+  "actor": "optional actor",
+  "request_id": "optional idempotency key"
+}
+```
+
+`ledger` is parsed by a strict canonical-serialized `RightsLedger` parser
+(`parse_rights_ledger_json`): the object must contain only `entries`; each map
+entry must be an object whose key equals its `asset_id`; only `asset_id`
+(required string), `license_id`, `redistribution` (`redistributable`,
+`user-project-only`, or `unknown`), `notice_id`, and `consent_id` fields are
+allowed. Unknown top-level or record fields, key/record mismatches, malformed
+asset ids (empty/whitespace, over 512 bytes, control characters), unknown
+redistribution classes, and invalid licence-id JSON types are rejected before
+apply with a `rights ledger` / `invalid rights ledger JSON` error. A missing
+or unknown licence is valid ledger data here (it is stored); the export
+precondition refuses it later. Requires an attached character document and
+applies `SetCharacterRightsLedger`; the embedded document revision advances
+only when the ledger changes. Response is the common mutation response with
+`changed_components` including `character`.
+
+### `super_persona_clear_character_rights_ledger`
+
+Params: `{ "path": "<abs path>", "expected_revision": 4 }` plus optional
+`actor` and `request_id`.
+
+Applies `ClearCharacterRightsLedger` to the attached `CharacterDocument`
+(requires the document). A no-op clear is an accepted program revision with
+no changed components. Response is the common mutation response.
+
 ### `super_persona_undo`
 
 Params: `{ "path": "<abs path>", "expected_revision": 1 }`.
@@ -485,10 +575,13 @@ inside the allowed root). A source GLB hash mismatch is rejected before the
 program is applied; tampered documents never reach `apply`.
 
 Not provided by this surface: a generic `super_persona_command` escape hatch,
-source/rights-ledger operations, job/provider/publish-release flows, or a
-persistent open-project session id. All thirteen current program command
-variants are covered by the methods above. `super_persona_show` still reports whatever
-look or character_document is already embedded in the project.
+a redistributable-export gate or publish-release flow (the per-document rights
+ledger data commands are exposed, but no tool evaluates the export
+precondition), job/provider flows, or a persistent open-project session id.
+All seventeen round-24/25 program command variants are covered by the methods
+above; the two round-26 authored-groom variants remain unexposed.
+`super_persona_show` still reports whatever look or character_document is
+already embedded in the project.
 
 ## What remains / limitations
 
@@ -504,10 +597,11 @@ look or character_document is already embedded in the project.
   walking undo stack: a second undo restores the state before the first undo.
   Multi-step history (and any redo affordance) remains a session/Studio
   concern.
-- Source/rights ledger, job/provider/publish-release flows, preview overlays,
-  and scene/render consumption of project body/macro state are not part of
-  this slice. All thirteen current typed `SuperPersonaCommand` variants are
-  exposed; there is no arbitrary-command passthrough.
+- Rights-ledger export gating/publish-release, job/provider flows, preview
+  overlays, and scene/render consumption of project body/macro state are not
+  part of this slice. All seventeen round-24/25 typed `SuperPersonaCommand`
+  variants are exposed; the two round-26 authored-groom variants and any
+  arbitrary-command passthrough remain unavailable.
 - The legacy `persona_inspect` / `persona_command` semantics and session state
   are intentionally unchanged; they do not observe or mutate
   `SuperPersonaProgram` projects.
@@ -519,11 +613,13 @@ look or character_document is already embedded in the project.
 
 - `crates/foreplay-harness/src/super_persona_mcp.rs` unit tests: outside-root
   and relative-path rejection, symlink escape rejection, unknown parameter /
-  missing revision rejection, schema coverage for all 18 methods, character
+  missing revision rejection, schema coverage for all 22 methods, character
   document attachment/control/publish/reset/clear lifecycle, character
   document path confinement and tampered-source rejection, typed
-  `ReplaceLook` round-trip when the optional reference fixture is present, and
-  Humanoit macro set/reset/clear/publish/undo/reload plus typed validation.
+  `ReplaceLook` round-trip when the optional reference fixture is present,
+  Humanoit macro set/reset/clear/publish/undo/reload plus typed validation,
+  and face-pose/rights-ledger set/clear/undo/reload with strict ledger JSON
+  rejection cases.
 - `crates/foreplay-harness/src/rpc.rs`
   `rpc_super_persona_program_roundtrip_conflict_undo_and_reload`: starts a
   `HarnessSession`, checks `tools/list`, applies a body control, replays the
@@ -533,7 +629,7 @@ look or character_document is already embedded in the project.
   outside-root path.
 - `crates/foreplay-harness/src/rpc.rs`
   `rpc_super_persona_character_document_and_body_lifecycle_tools`: checks all
-  18 advertised tools, attaches a real `.persona.json` via
+  22 advertised tools, attaches a real `.persona.json` via
   `CharacterDocument::open`, edits single and complete character control maps,
   publishes body controls, resets and clears body controls, clears the
   character document, reloads the project, and verifies revision 8.
@@ -543,6 +639,11 @@ look or character_document is already embedded in the project.
   undoes, clears, verifies publish requires both attachments, publishes the
   macro into the character document, reloads at revision 7, and rejects
   publishing after the document is cleared.
+- `crates/foreplay-harness/src/rpc.rs`
+  `rpc_super_persona_face_pose_and_rights_ledger_tools`: checks the four new
+  tools, sets a face pose through MCP `tools/call`, rejects an invalid pose,
+  clears/restores through undo, sets a strict rights ledger, rejects an
+  unknown ledger field, clears and restores it, and reloads at revision 6.
 
 Run with:
 

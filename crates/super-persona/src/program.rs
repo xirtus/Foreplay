@@ -33,7 +33,9 @@ use foreplay_persona::mhpkg_look::{MHPKG_LOOK_SCHEMA, MhpkgLookSpec};
 use foreplay_persona::provider_jobs::{ProviderJobLedger, ProviderJobState};
 use serde::{Deserialize, Serialize};
 
-use crate::character::{CharacterDocument, CharacterDocumentError, CharacterFacePose};
+use crate::character::{
+    CharacterDocument, CharacterDocumentError, CharacterFacePose, CharacterGroomReceipt,
+};
 use crate::project::{
     SUPER_PERSONA_PROJECT_FILE, SUPER_PERSONA_PROJECT_SCHEMA, SuperPersonaError,
     SuperPersonaProject, SuperPersonaSource, deterministic_project_id,
@@ -137,6 +139,24 @@ pub enum SuperPersonaCommand {
     /// export precondition refuse; a no-op clear is an accepted program
     /// revision with no changed components.
     ClearCharacterRightsLedger,
+    /// Attaches a validated authored-groom receipt to the attached
+    /// `CharacterDocument` through
+    /// [`CharacterDocument::with_revised_authored_groom`].
+    ///
+    /// Requires an attached CharacterDocument. The receipt must come from
+    /// [`CharacterDocument::validated_authored_groom`] (or a document created
+    /// with `create_with_authored_groom`), so it pins the exact binding and
+    /// curve bytes plus the source GLB digest they were validated against.
+    /// `with_revised_authored_groom` re-checks the receipt structure and its
+    /// source binding against the attached document before the document
+    /// revision advances by one. An identical receipt is an accepted program
+    /// revision with no changed components and no document revision bump.
+    SetCharacterAuthoredGroom { groom: CharacterGroomReceipt },
+    /// Removes the attached `CharacterDocument`'s authored-groom receipt.
+    ///
+    /// Requires an attached CharacterDocument. Sidecar files on disk are not
+    /// deleted; a no-op clear is accepted with no changed components.
+    ClearCharacterAuthoredGroom,
 }
 
 /// The recorded kind of edit-log entry.
@@ -808,6 +828,32 @@ impl SuperPersonaProgram {
                 after.character_document = Some(
                     current
                         .with_revised_rights_ledger(None)
+                        .map_err(character_validation_error)?,
+                );
+            }
+            SuperPersonaCommand::SetCharacterAuthoredGroom { groom } => {
+                let current = before.character_document.as_ref().ok_or_else(|| {
+                    SuperPersonaError::Validation(
+                        "cannot set character authored groom: no character document is attached"
+                            .to_string(),
+                    )
+                })?;
+                after.character_document = Some(
+                    current
+                        .with_revised_authored_groom(Some(groom.clone()))
+                        .map_err(character_validation_error)?,
+                );
+            }
+            SuperPersonaCommand::ClearCharacterAuthoredGroom => {
+                let current = before.character_document.as_ref().ok_or_else(|| {
+                    SuperPersonaError::Validation(
+                        "cannot clear character authored groom: no character document is attached"
+                            .to_string(),
+                    )
+                })?;
+                after.character_document = Some(
+                    current
+                        .with_revised_authored_groom(None)
                         .map_err(character_validation_error)?,
                 );
             }
