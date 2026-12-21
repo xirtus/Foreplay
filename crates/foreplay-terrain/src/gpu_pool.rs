@@ -27,7 +27,9 @@ use wgpu::naga::{
 use crate::aeolian::AEOLIAN_DUNES_WGSL;
 use crate::colorize::COLORIZE_LUT_WGSL;
 use crate::erosion::{STREAM_POWER_EROSION_WGSL, THERMAL_EROSION_WGSL};
-use crate::field::{HeightField, MaskData, MaskField, RoadsideField, ScatterPoint, TerrainChunkOutput};
+use crate::field::{
+    HeightField, MaskData, MaskField, RoadsideField, ScatterPoint, TerrainChunkOutput,
+};
 use crate::glaciation::GLACIATION_SIA_WGSL;
 use crate::graph::{CombineOp, NoiseFbmConfig, TerrainNode, TerrainNodeKind};
 use crate::hydrology::RIVER_FLOW_CARVE_WGSL;
@@ -942,7 +944,13 @@ pub fn apply_terrace_cpu(
         out_m.push((1.0 - (frac - 0.5).abs() * 2.0).clamp(0.0, 1.0));
     }
     Ok((
-        HeightField::from_data(field.width, field.height, field.bounds_min, field.cell_size, out_h)?,
+        HeightField::from_data(
+            field.width,
+            field.height,
+            field.bounds_min,
+            field.cell_size,
+            out_h,
+        )?,
         MaskField::from_f32("terrace_mask", field.width, field.height, out_m)?,
     ))
 }
@@ -969,7 +977,13 @@ pub fn apply_domain_warp_field_cpu(
             out.push(field.sample_bilinear_grid(x as f32 + ox, z as f32 + oz));
         }
     }
-    HeightField::from_data(field.width, field.height, field.bounds_min, field.cell_size, out)
+    HeightField::from_data(
+        field.width,
+        field.height,
+        field.bounds_min,
+        field.cell_size,
+        out,
+    )
 }
 
 /// Summary extracted from validating a WGSL module with Naga.
@@ -1262,7 +1276,8 @@ impl GpuComputePool {
             format,
             usage,
         };
-        self.texture_pairs.insert(key, PingPongPair::new(front, back));
+        self.texture_pairs
+            .insert(key, PingPongPair::new(front, back));
         self.realized = None;
         Ok(())
     }
@@ -1277,10 +1292,13 @@ impl GpuComputePool {
         let size_bytes = element_bytes
             .checked_mul(count)
             .filter(|&sz| sz > 0)
-            .ok_or_else(|| TerrainError::InvalidParameter("storage buffer size must be > 0".into()))?;
+            .ok_or_else(|| {
+                TerrainError::InvalidParameter("storage buffer size must be > 0".into())
+            })?;
         let key = name.into();
-        let usage =
-            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST;
+        let usage = wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::COPY_SRC
+            | wgpu::BufferUsages::COPY_DST;
         let front = BufferSlotDesc {
             label: format!("{key}_buf_ping"),
             size_bytes,
@@ -1291,7 +1309,8 @@ impl GpuComputePool {
             size_bytes,
             usage,
         };
-        self.buffer_pairs.insert(key, PingPongPair::new(front, back));
+        self.buffer_pairs
+            .insert(key, PingPongPair::new(front, back));
         self.realized = None;
         Ok(())
     }
@@ -1382,13 +1401,18 @@ impl GpuComputePool {
                     view,
                 }
             };
-            textures.insert(name.clone(), PingPongPair::new(mk(&pair.front), mk(&pair.back)));
+            textures.insert(
+                name.clone(),
+                PingPongPair::new(mk(&pair.front), mk(&pair.back)),
+            );
         }
         let mut buffers = BTreeMap::new();
         for (name, pair) in &self.buffer_pairs {
             let copy_src = pair.front.usage.contains(wgpu::BufferUsages::COPY_SRC);
-            let front = create_storage_buffer(device, &pair.front.label, pair.front.size_bytes, copy_src);
-            let back = create_storage_buffer(device, &pair.back.label, pair.back.size_bytes, copy_src);
+            let front =
+                create_storage_buffer(device, &pair.front.label, pair.front.size_bytes, copy_src);
+            let back =
+                create_storage_buffer(device, &pair.back.label, pair.back.size_bytes, copy_src);
             buffers.insert(name.clone(), PingPongPair::new(front, back));
         }
         self.realized = Some(RealizedGpuResources { textures, buffers });
@@ -1569,13 +1593,8 @@ impl TerrainComputeBackend for CpuParallelBackend {
 
         match &node.kind {
             TerrainNodeKind::NoiseFbm(cfg) => {
-                let mut hf = self.eval_noise_fbm(
-                    resolution,
-                    resolution,
-                    bounds_min,
-                    cell_size,
-                    cfg,
-                )?;
+                let mut hf =
+                    self.eval_noise_fbm(resolution, resolution, bounds_min, cell_size, cfg)?;
                 if let Some(base) = inputs.first() {
                     let resampled = base.resample_to(resolution)?;
                     for (dst, src) in hf.data.iter_mut().zip(resampled.heightfield.data.iter()) {
@@ -1589,10 +1608,7 @@ impl TerrainComputeBackend for CpuParallelBackend {
                     in0.resample_to(resolution)?
                 } else {
                     TerrainChunkOutput::from_heightfield(HeightField::new(
-                        resolution,
-                        resolution,
-                        bounds_min,
-                        cell_size,
+                        resolution, resolution, bounds_min, cell_size,
                     )?)?
                 };
                 let mountain = crate::erosion::apply_mountain(&base.heightfield, cfg)?;
@@ -1625,9 +1641,9 @@ impl TerrainComputeBackend for CpuParallelBackend {
                         let idx = z * w + x;
                         let a = a_data[idx];
                         let b = b_data[idx];
-                        let t = mask
-                            .as_ref()
-                            .map_or(w_param, |m| (m.heightfield.data[idx] * w_param).clamp(0.0, 1.0));
+                        let t = mask.as_ref().map_or(w_param, |m| {
+                            (m.heightfield.data[idx] * w_param).clamp(0.0, 1.0)
+                        });
                         *out_val = match cfg.op {
                             CombineOp::Add => a + b * t,
                             CombineOp::Subtract => a - b * t,
@@ -1650,10 +1666,16 @@ impl TerrainComputeBackend for CpuParallelBackend {
                 let spline = crate::roads::RoadSpline::new(cfg.waypoints.clone(), profile);
                 if let Some(style) = cfg.corridor_style {
                     let (road, height, roadside) = crate::roads::cook_road_corridor(
-                        &out.heightfield, &spline, style, crate::roads::RoadRouteConfig::default(),
+                        &out.heightfield,
+                        &spline,
+                        style,
+                        crate::roads::RoadRouteConfig::default(),
                     );
                     let ecology = crate::roadside::generate_roadside_scatter(
-                        &height, &roadside, &[road], cfg.seed,
+                        &height,
+                        &roadside,
+                        &[road],
+                        cfg.seed,
                     );
                     out.heightfield = height;
                     out.roadside = roadside;
@@ -1725,11 +1747,8 @@ impl TerrainComputeBackend for CpuParallelBackend {
             }
             TerrainNodeKind::StochasticTransport(cfg) => {
                 let mut out = require_primary_input(node, inputs)?.resample_to(resolution)?;
-                let stoch = crate::erosion::erode_stochastic_transport(
-                    &out.heightfield,
-                    cfg,
-                    cfg.seed,
-                )?;
+                let stoch =
+                    crate::erosion::erode_stochastic_transport(&out.heightfield, cfg, cfg.seed)?;
                 out.heightfield = stoch.height;
                 out.insert_mask(stoch.flow_mask)?;
                 out.insert_mask(stoch.sediment_mask)?;
@@ -1812,10 +1831,7 @@ impl TerrainComputeBackend for CpuParallelBackend {
                         let pos3 = Vec3::new(wx, h0, wz);
                         let strata_sample = strata.sample(pos3, normal);
                         let disp = crate::cliffs::compute_triplanar_displacement(
-                            pos3,
-                            normal,
-                            &strata,
-                            &tri_cfg,
+                            pos3, normal, &strata, &tri_cfg,
                         );
                         let cliff_factor =
                             ((slope_deg - cfg.fracture_slope_deg) / 20.0).clamp(0.0, 1.0);
@@ -1913,8 +1929,18 @@ impl TerrainComputeBackend for CpuParallelBackend {
                     resolution,
                     colorized.material_id,
                 )?)?;
-                out.insert_mask(MaskField::from_f32("biome_snow", resolution, resolution, snow)?)?;
-                out.insert_mask(MaskField::from_f32("biome_rock", resolution, resolution, rock)?)?;
+                out.insert_mask(MaskField::from_f32(
+                    "biome_snow",
+                    resolution,
+                    resolution,
+                    snow,
+                )?)?;
+                out.insert_mask(MaskField::from_f32(
+                    "biome_rock",
+                    resolution,
+                    resolution,
+                    rock,
+                )?)?;
                 out.insert_mask(MaskField::from_f32(
                     "biome_vegetation",
                     resolution,
@@ -2050,7 +2076,11 @@ impl TerrainPipelineKind {
                 GLACIATION_SIA_WGSL,
                 "cs_glaciation_sia",
             ),
-            Self::CliffStrata => ("terrain_cliff_strata", TERRAIN_CLIFF_STRATA_WGSL, "cs_cliff_strata"),
+            Self::CliffStrata => (
+                "terrain_cliff_strata",
+                TERRAIN_CLIFF_STRATA_WGSL,
+                "cs_cliff_strata",
+            ),
             Self::HydrologyCarve => (
                 "terrain_hydrology_carve",
                 RIVER_FLOW_CARVE_WGSL,
@@ -2088,22 +2118,16 @@ impl TerrainPipelineKind {
             | Self::ThermalErosionStep
             | Self::AeolianDunesStep
             | Self::CliffStrata => &[Uniform, StorageRo, StorageRo, StorageRw, StorageRw],
-            Self::StreamPowerErosion | Self::RoadsideGrade => {
-                &[Uniform, StorageRo, StorageRo, StorageRo, StorageRw, StorageRw]
-            }
-            Self::GlaciationSiaStep | Self::HydrologyCarve => {
-                &[Uniform, StorageRo, StorageRo, StorageRw, StorageRw, StorageRw]
-            }
+            Self::StreamPowerErosion | Self::RoadsideGrade => &[
+                Uniform, StorageRo, StorageRo, StorageRo, StorageRw, StorageRw,
+            ],
+            Self::GlaciationSiaStep | Self::HydrologyCarve => &[
+                Uniform, StorageRo, StorageRo, StorageRw, StorageRw, StorageRw,
+            ],
             Self::Terrace => &[Uniform, StorageRo, StorageRw, StorageRw],
             Self::VectorPoissonJacobi => &[Uniform, StorageRo, StorageRo, StorageRw],
             Self::ColorizeLut => &[
-                Uniform,
-                StorageRo,
-                StorageRo,
-                StorageRo,
-                StorageRo,
-                StorageRw,
-                StorageRw,
+                Uniform, StorageRo, StorageRo, StorageRo, StorageRo, StorageRw, StorageRw,
             ],
         }
     }
@@ -2174,7 +2198,10 @@ impl std::fmt::Debug for LiveWgpuPipelines {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LiveWgpuPipelines")
             .field("pipeline_count", &self.pipelines.len())
-            .field("dispatch_count", &self.dispatch_count.load(Ordering::Relaxed))
+            .field(
+                "dispatch_count",
+                &self.dispatch_count.load(Ordering::Relaxed),
+            )
             .finish()
     }
 }
@@ -2340,7 +2367,9 @@ impl WgpuComputeBackend {
             crate::noise::NoiseMode::Ridged => TerrainPipelineKind::RidgedNoise,
             crate::noise::NoiseMode::DomainWarp => TerrainPipelineKind::DomainWarpNoise,
         };
-        let uniforms = params.noise.to_gpu_uniforms(width, height, bounds_min, cell_size);
+        let uniforms = params
+            .noise
+            .to_gpu_uniforms(width, height, bounds_min, cell_size);
         let u_buf = create_uniform_buffer(&live.device, "noise_uniforms", &uniforms);
 
         let mut scratch = live
@@ -2362,7 +2391,13 @@ impl WgpuComputeBackend {
                 label: Some("terrain_noise_enc"),
             });
         let wg = [width.div_ceil(8), height.div_ceil(8), 1];
-        encode_compute_pass(&mut encoder, "terrain_noise_pass", &live.pipelines[&kind], &[&bg], wg);
+        encode_compute_pass(
+            &mut encoder,
+            "terrain_noise_pass",
+            &live.pipelines[&kind],
+            &[&bg],
+            wg,
+        );
 
         let mut result_buf = &scratch.ping_a;
         let mut _bias_ubuf: Option<wgpu::Buffer> = None;
@@ -2442,10 +2477,13 @@ impl WgpuComputeBackend {
             .lock()
             .map_err(|_| TerrainError::BackendExecution("GPU scratch mutex poisoned".into()))?;
         scratch.ensure_capacity(&live.device, bytes);
-        live.queue.write_buffer(&scratch.ping_a, 0, bytemuck::cast_slice(&a.data));
-        live.queue.write_buffer(&scratch.aux_a, 0, bytemuck::cast_slice(&b.data));
+        live.queue
+            .write_buffer(&scratch.ping_a, 0, bytemuck::cast_slice(&a.data));
+        live.queue
+            .write_buffer(&scratch.aux_a, 0, bytemuck::cast_slice(&b.data));
         if let Some(m) = mask {
-            live.queue.write_buffer(&scratch.aux_b, 0, bytemuck::cast_slice(&m.data));
+            live.queue
+                .write_buffer(&scratch.aux_b, 0, bytemuck::cast_slice(&m.data));
         }
 
         let bg = create_buffer_bind_group(
@@ -2593,13 +2631,25 @@ impl WgpuComputeBackend {
             &live.device,
             "thermal_bg_even",
             bgl,
-            &[&u_buf, &scratch.ping_a, &scratch.aux_a, &scratch.ping_b, &scratch.aux_b],
+            &[
+                &u_buf,
+                &scratch.ping_a,
+                &scratch.aux_a,
+                &scratch.ping_b,
+                &scratch.aux_b,
+            ],
         );
         let bg_odd = create_buffer_bind_group(
             &live.device,
             "thermal_bg_odd",
             bgl,
-            &[&u_buf, &scratch.ping_b, &scratch.aux_b, &scratch.ping_a, &scratch.aux_a],
+            &[
+                &u_buf,
+                &scratch.ping_b,
+                &scratch.aux_b,
+                &scratch.ping_a,
+                &scratch.aux_a,
+            ],
         );
 
         let mut encoder = live
@@ -2668,7 +2718,12 @@ impl WgpuComputeBackend {
             return Ok(crate::erosion::HydraulicErosionOutput {
                 eroded_height: height.clone(),
                 flow_mask: MaskField::new_f32("flow_mask", height.width, height.height, 0.0)?,
-                sediment_mask: MaskField::new_f32("sediment_mask", height.width, height.height, 0.0)?,
+                sediment_mask: MaskField::new_f32(
+                    "sediment_mask",
+                    height.width,
+                    height.height,
+                    0.0,
+                )?,
                 erosion_mask: MaskField::new_f32("erosion_mask", height.width, height.height, 0.0)?,
             });
         }
@@ -2709,13 +2764,25 @@ impl WgpuComputeBackend {
             &live.device,
             "hy_bg_even",
             bgl,
-            &[&u_buf, &scratch.ping_a, &scratch.aux_a, &scratch.ping_b, &scratch.aux_b],
+            &[
+                &u_buf,
+                &scratch.ping_a,
+                &scratch.aux_a,
+                &scratch.ping_b,
+                &scratch.aux_b,
+            ],
         );
         let bg_odd = create_buffer_bind_group(
             &live.device,
             "hy_bg_odd",
             bgl,
-            &[&u_buf, &scratch.ping_b, &scratch.aux_b, &scratch.ping_a, &scratch.aux_a],
+            &[
+                &u_buf,
+                &scratch.ping_b,
+                &scratch.aux_b,
+                &scratch.ping_a,
+                &scratch.aux_a,
+            ],
         );
 
         let steps = cfg.iterations.clamp(1, 64);
@@ -2881,13 +2948,25 @@ impl WgpuComputeBackend {
             &live.device,
             "aeo_bg_even",
             bgl,
-            &[&u_buf, &scratch.aux_a, &scratch.ping_a, &scratch.ping_b, &scratch.aux_b],
+            &[
+                &u_buf,
+                &scratch.aux_a,
+                &scratch.ping_a,
+                &scratch.ping_b,
+                &scratch.aux_b,
+            ],
         );
         let bg_odd = create_buffer_bind_group(
             &live.device,
             "aeo_bg_odd",
             bgl,
-            &[&u_buf, &scratch.aux_a, &scratch.ping_b, &scratch.ping_a, &scratch.aux_b],
+            &[
+                &u_buf,
+                &scratch.aux_a,
+                &scratch.ping_b,
+                &scratch.ping_a,
+                &scratch.aux_b,
+            ],
         );
 
         let steps = cfg.iterations.max(1);
@@ -3124,7 +3203,10 @@ impl WgpuComputeBackend {
                 s.max((ic / 4.0).clamp(0.0, 1.0))
             })
             .collect();
-        let glacier_vals: Vec<f32> = ice_out.iter().map(|&ic| (ic / 8.0).clamp(0.0, 1.0)).collect();
+        let glacier_vals: Vec<f32> = ice_out
+            .iter()
+            .map(|&ic| (ic / 8.0).clamp(0.0, 1.0))
+            .collect();
         let moraine_vals = normalize_vec_01(mor_out);
 
         Ok(crate::glaciation::GlaciationOutput {
@@ -3292,7 +3374,12 @@ impl WgpuComputeBackend {
                 out_h,
             )?,
             MaskField::from_f32("cliff_mask", height.width, height.height, cliff_vals)?,
-            MaskField::from_f32("strata_hardness_mask", height.width, height.height, hard_vals)?,
+            MaskField::from_f32(
+                "strata_hardness_mask",
+                height.width,
+                height.height,
+                hard_vals,
+            )?,
         ))
     }
 
@@ -3433,7 +3520,12 @@ impl WgpuComputeBackend {
         let (min_h, max_h) = height.min_max();
         let inv_span = 1.0 / (max_h - min_h).max(1e-6);
         let uniforms = GpuTerraceUniforms {
-            dims: [height.width, height.height, steps.max(1), u32::from(!smooth_mode)],
+            dims: [
+                height.width,
+                height.height,
+                steps.max(1),
+                u32::from(!smooth_mode),
+            ],
             params: [
                 min_h,
                 inv_span,
@@ -3583,7 +3675,8 @@ impl WgpuComputeBackend {
         let u32_bytes = (len * std::mem::size_of::<u32>()) as u64;
         let vec4_bytes = (len * std::mem::size_of::<[f32; 4]>()) as u64;
 
-        let uniforms = crate::colorize::GpuColorizeUniforms::new(height, preset, roadside.is_some());
+        let uniforms =
+            crate::colorize::GpuColorizeUniforms::new(height, preset, roadside.is_some());
         let u_buf = create_uniform_buffer(&live.device, "colorize_u", &uniforms);
 
         let mut m0 = Vec::with_capacity(len);
@@ -3910,11 +4003,7 @@ impl WgpuComputeBackend {
                     base_height_m: 0.0,
                 };
                 let mut m_hf = self.dispatch_noise_gpu(
-                    resolution,
-                    resolution,
-                    bounds_min,
-                    cell_size,
-                    &ridge_cfg,
+                    resolution, resolution, bounds_min, cell_size, &ridge_cfg,
                 )?;
                 let mut ridge_vals = Vec::with_capacity(len);
                 let mut drain_vals = Vec::with_capacity(len);
@@ -4031,7 +4120,9 @@ impl WgpuComputeBackend {
                 out.heightfield = hydro.eroded_height;
                 out.insert_mask(hydro.flow_mask)?;
                 out.insert_mask(hydro.sediment_mask)?;
-                out.insert_mask(MaskField::from_f32("fan_mask", resolution, resolution, fan_vals)?)?;
+                out.insert_mask(MaskField::from_f32(
+                    "fan_mask", resolution, resolution, fan_vals,
+                )?)?;
                 Ok(out)
             }
             TerrainNodeKind::LivingWeathering(cfg) => {
@@ -4180,7 +4271,11 @@ impl WgpuComputeBackend {
                             let r = poly.falloff_radius.max(1.0);
                             if sd <= r {
                                 let t = (1.0 - (sd.max(0.0) / r)).clamp(0.0, 1.0);
-                                let pin = if sd <= 0.0 { 1.0 } else { t * t * (3.0 - 2.0 * t) * 0.25 };
+                                let pin = if sd <= 0.0 {
+                                    1.0
+                                } else {
+                                    t * t * (3.0 - 2.0 * t) * 0.25
+                                };
                                 let idx = z as usize * resolution as usize + x as usize;
                                 constraints[idx] = [poly.target_value, pin, 1.0, 0.0];
                                 v_mask[idx] = t;
@@ -4194,13 +4289,8 @@ impl WgpuComputeBackend {
                     &constraints,
                     cfg.poisson_iterations,
                 )?;
-                let delta_hf = HeightField::from_data(
-                    resolution,
-                    resolution,
-                    bounds_min,
-                    cell_size,
-                    delta,
-                )?;
+                let delta_hf =
+                    HeightField::from_data(resolution, resolution, bounds_min, cell_size, delta)?;
                 out.heightfield = self.dispatch_combine_gpu(
                     &out.heightfield,
                     &delta_hf,
@@ -4266,14 +4356,24 @@ impl WgpuComputeBackend {
                     let slope_deg = masks.slope_deg.get_f32(x, z);
                     let s_alt = ((elev - cfg.snow_altitude_m) / 35.0).clamp(0.0, 1.0)
                         * (1.0 - (slope_deg - 55.0).max(0.0) / 30.0).clamp(0.0, 1.0);
-                    snow.push(s_alt.max(if mat == crate::colorize::MAT_SNOW_OR_ASH { 1.0 } else { 0.0 }));
+                    snow.push(s_alt.max(if mat == crate::colorize::MAT_SNOW_OR_ASH {
+                        1.0
+                    } else {
+                        0.0
+                    }));
                     let r_slope = ((slope_deg - cfg.rock_slope_deg) / 18.0).clamp(0.0, 1.0);
-                    rock.push(r_slope.max(if mat == crate::colorize::MAT_ROCK_CLIFF { 1.0 } else { 0.0 }));
+                    rock.push(r_slope.max(if mat == crate::colorize::MAT_ROCK_CLIFF {
+                        1.0
+                    } else {
+                        0.0
+                    }));
                     veg.push(if mat == crate::colorize::MAT_VEGETATION {
                         1.0
                     } else {
-                        ((1.0 - snow[i]) * (1.0 - rock[i]) * out.roadside.cells[i].zone_blend.clamp(0.0, 1.0))
-                            .clamp(0.0, 1.0)
+                        ((1.0 - snow[i])
+                            * (1.0 - rock[i])
+                            * out.roadside.cells[i].zone_blend.clamp(0.0, 1.0))
+                        .clamp(0.0, 1.0)
                             * 0.5
                     });
                 }
@@ -4281,10 +4381,30 @@ impl WgpuComputeBackend {
                 out.insert_mask(masks.horizon_ao)?;
                 out.insert_mask(masks.scree)?;
                 out.insert_mask(masks.moisture)?;
-                out.insert_mask(MaskField::from_u8("material_id", resolution, resolution, mat_ids)?)?;
-                out.insert_mask(MaskField::from_f32("biome_snow", resolution, resolution, snow)?)?;
-                out.insert_mask(MaskField::from_f32("biome_rock", resolution, resolution, rock)?)?;
-                out.insert_mask(MaskField::from_f32("biome_vegetation", resolution, resolution, veg)?)?;
+                out.insert_mask(MaskField::from_u8(
+                    "material_id",
+                    resolution,
+                    resolution,
+                    mat_ids,
+                )?)?;
+                out.insert_mask(MaskField::from_f32(
+                    "biome_snow",
+                    resolution,
+                    resolution,
+                    snow,
+                )?)?;
+                out.insert_mask(MaskField::from_f32(
+                    "biome_rock",
+                    resolution,
+                    resolution,
+                    rock,
+                )?)?;
+                out.insert_mask(MaskField::from_f32(
+                    "biome_vegetation",
+                    resolution,
+                    resolution,
+                    veg,
+                )?)?;
                 Ok(out)
             }
             TerrainNodeKind::Output(cfg) => {
@@ -4361,7 +4481,9 @@ impl TerrainComputeBackend for WgpuComputeBackend {
                     "Styled road corridors require the CPU or hybrid terrain backend".into(),
                 ));
             }
-            return self.cpu_fallback.eval_node(node, inputs, resolution, bounds_min, world_size_m);
+            return self
+                .cpu_fallback
+                .eval_node(node, inputs, resolution, bounds_min, world_size_m);
         }
         if self.live.is_some() {
             return self.eval_node_gpu(node, inputs, resolution, bounds_min, world_size_m);
@@ -4779,7 +4901,12 @@ mod tests {
 
         // Verify roadside ecology scatter points (non-empty, >= 0.45 density, no TravelledWay trespass)
         assert!(!rep.output.scatter_points.is_empty());
-        assert!(rep.output.scatter_points.iter().all(|pt| pt.density_weight >= 0.45));
+        assert!(
+            rep.output
+                .scatter_points
+                .iter()
+                .all(|pt| pt.density_weight >= 0.45)
+        );
         assert!(
             rep.output
                 .scatter_points
@@ -4804,7 +4931,11 @@ mod tests {
     fn mask_max_f32(m: &MaskField) -> f32 {
         match &m.data {
             MaskData::F32(v) => v.iter().copied().fold(0.0_f32, f32::max),
-            MaskData::U8(v) => v.iter().copied().map(|b| f32::from(b) / 255.0).fold(0.0_f32, f32::max),
+            MaskData::U8(v) => v
+                .iter()
+                .copied()
+                .map(|b| f32::from(b) / 255.0)
+                .fold(0.0_f32, f32::max),
         }
     }
 
@@ -4859,22 +4990,36 @@ mod tests {
         let max_oxbow = mask_max_f32(&rep_river.output.masks["oxbow_mask"]);
         let max_wet = mask_max_f32(&rep_river.output.masks["wet_bank_mask"]);
         let max_river = mask_max_f32(&rep_river.output.masks["river_mask"]);
-        assert!(max_oxbow > 0.5, "expected non-zero oxbow_mask, got {max_oxbow}");
-        assert!(max_wet > 0.9, "expected saturated wet_bank_mask, got {max_wet}");
-        assert!(max_river > 0.9, "expected active river_mask, got {max_river}");
-        assert!(rep_river.output.flow_velocity.iter().any(|v| v.length() > 0.5));
+        assert!(
+            max_oxbow > 0.5,
+            "expected non-zero oxbow_mask, got {max_oxbow}"
+        );
+        assert!(
+            max_wet > 0.9,
+            "expected saturated wet_bank_mask, got {max_wet}"
+        );
+        assert!(
+            max_river > 0.9,
+            "expected active river_mask, got {max_river}"
+        );
+        assert!(
+            rep_river
+                .output
+                .flow_velocity
+                .iter()
+                .any(|v| v.length() > 0.5)
+        );
 
         // 2. Steep Mountain -> Cliff27D -> VectorReshape -> RoadNetwork -> Colorize -> Output
         let mut terrain_graph = TerrainGraph::new(Vec2::ZERO, 256.0, ResolutionTier::Res256);
-        let mountain = terrain_graph.add_node(TerrainNodeKind::Mountain(
-            crate::graph::MountainConfig {
+        let mountain =
+            terrain_graph.add_node(TerrainNodeKind::Mountain(crate::graph::MountainConfig {
                 center: Vec2::splat(128.0),
                 radius_m: 96.0,
                 peak_height_m: 360.0,
                 ridge_sharpness: 2.2,
                 ..Default::default()
-            },
-        ));
+            }));
         let cliff = terrain_graph.add_node(TerrainNodeKind::Cliff27D(Cliff27DConfig {
             fracture_slope_deg: 55.0,
             overhang_depth_m: 3.5,
@@ -4907,7 +5052,10 @@ mod tests {
         let rep = terrain_graph.evaluate(&mut cache2, &backend).unwrap();
 
         let max_cliff = mask_max_f32(&rep.output.masks["cliff_mask"]);
-        assert!(max_cliff > 0.25, "expected steep cliff_mask > 0.25, got {max_cliff}");
+        assert!(
+            max_cliff > 0.25,
+            "expected steep cliff_mask > 0.25, got {max_cliff}"
+        );
 
         let strata_mask = &rep.output.masks["strata_hardness_mask"];
         let mut min_s = f32::INFINITY;
@@ -4922,7 +5070,10 @@ mod tests {
         assert!(min_s >= 0.09 && max_s <= 1.01 && max_s > min_s + 0.15);
 
         let max_vec = mask_max_f32(&rep.output.masks["vector_mask"]);
-        assert!(max_vec > 0.8, "expected vector_mask > 0.8 near control point, got {max_vec}");
+        assert!(
+            max_vec > 0.8,
+            "expected vector_mask > 0.8 near control point, got {max_vec}"
+        );
 
         // Verify roadside scatter excludes Zone 0 along road span x in [16..=240] and emits real roadside kind_ids
         assert!(!rep.output.scatter_points.is_empty());
@@ -4941,10 +5092,16 @@ mod tests {
         assert!(matches!(mat_mask.data, MaskData::U8(_)));
         let mut has_road_mat = false;
         if let MaskData::U8(ids) = &mat_mask.data {
-            assert!(ids.iter().all(|&id| id <= crate::colorize::MAT_ROAD_SHOULDER));
+            assert!(
+                ids.iter()
+                    .all(|&id| id <= crate::colorize::MAT_ROAD_SHOULDER)
+            );
             has_road_mat = ids.contains(&crate::colorize::MAT_ROAD_ASPHALT);
         }
-        assert!(has_road_mat, "expected MAT_ROAD_ASPHALT along road corridor");
+        assert!(
+            has_road_mat,
+            "expected MAT_ROAD_ASPHALT along road corridor"
+        );
         assert!(mask_max_f32(&rep.output.masks["horizon_ao"]) <= 1.0);
         assert!(mask_max_f32(&rep.output.masks["moisture"]) > 0.1);
     }
@@ -4957,7 +5114,10 @@ mod tests {
         let gpu = WgpuComputeBackend::from_device(device, queue, 64).unwrap();
         assert!(gpu.has_live_device());
         for &kind in TerrainPipelineKind::ALL {
-            assert!(gpu.pipeline(kind).is_some(), "missing compiled pipeline {kind:?}");
+            assert!(
+                gpu.pipeline(kind).is_some(),
+                "missing compiled pipeline {kind:?}"
+            );
             assert!(
                 gpu.bind_group_layout(kind).is_some(),
                 "missing BGL {kind:?}"
@@ -4989,9 +5149,13 @@ mod tests {
                 base_height_m: 12.5,
             };
             let prev_dispatches = gpu.gpu_dispatch_count();
-            let hf_gpu = gpu.eval_noise_fbm(res, res, Vec2::ZERO, cell_size, &cfg).unwrap();
+            let hf_gpu = gpu
+                .eval_noise_fbm(res, res, Vec2::ZERO, cell_size, &cfg)
+                .unwrap();
             assert!(gpu.gpu_dispatch_count() > prev_dispatches);
-            let hf_cpu = cpu.eval_noise_fbm(res, res, Vec2::ZERO, cell_size, &cfg).unwrap();
+            let hf_cpu = cpu
+                .eval_noise_fbm(res, res, Vec2::ZERO, cell_size, &cfg)
+                .unwrap();
             let max_err = hf_gpu
                 .data
                 .iter()
@@ -5027,13 +5191,31 @@ mod tests {
             weight: 0.75,
         }));
         let a_cpu = cpu
-            .eval_node(graph.get_node(n_a).unwrap(), &[], res, Vec2::ZERO, world_size_m)
+            .eval_node(
+                graph.get_node(n_a).unwrap(),
+                &[],
+                res,
+                Vec2::ZERO,
+                world_size_m,
+            )
             .unwrap();
         let b_cpu = cpu
-            .eval_node(graph.get_node(n_b).unwrap(), &[], res, Vec2::ZERO, world_size_m)
+            .eval_node(
+                graph.get_node(n_b).unwrap(),
+                &[],
+                res,
+                Vec2::ZERO,
+                world_size_m,
+            )
             .unwrap();
         let m_cpu = cpu
-            .eval_node(graph.get_node(n_mask).unwrap(), &[], res, Vec2::ZERO, world_size_m)
+            .eval_node(
+                graph.get_node(n_mask).unwrap(),
+                &[],
+                res,
+                Vec2::ZERO,
+                world_size_m,
+            )
             .unwrap();
 
         let comb_cpu = cpu
@@ -5192,8 +5374,7 @@ mod tests {
         let warp_gpu = gpu
             .dispatch_normalize_warp_gpu(&th_cpu.heightfield, 2, 1.0, 0.0, 6.0, 0.04, 42)
             .unwrap();
-        let warp_cpu =
-            apply_domain_warp_field_cpu(&th_cpu.heightfield, 6.0, 0.04, 42).unwrap();
+        let warp_cpu = apply_domain_warp_field_cpu(&th_cpu.heightfield, 6.0, 0.04, 42).unwrap();
         let warp_err = warp_gpu
             .data
             .iter()

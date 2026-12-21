@@ -1,61 +1,62 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Sand footprints with fixed-tick placement, drying, and irreversible washout.
 
-use bevy_math::{Vec2, Vec3};
+//! Footfall cadence for the granular shore bed.
+//!
+//! `TrackTrail` is deliberately only gait: it turns a walked polyline into
+//! alternating left/right foot placements every [`STRIDE_M`] with the current
+//! heading and the live sand wetness. The authoritative geometry lives in
+//! `shore_bed::ShoreBed`; the old translucent +9 mm decal stamp mesh is gone.
 
-use super::types::{SURF_COVE_POS, TranslucentVertex};
+use bevy_math::Vec2;
 
-const CAPACITY: usize = 128;
-const STAMP_KIND: u32 = 14;
 const STRIDE_M: f32 = 0.51;
 const TELEPORT_M: f32 = 2.0;
-const WIDTH_M: f32 = 0.135;
-const LENGTH_M: f32 = 0.30;
+const GAIT_HALF_WIDTH_M: f32 = 0.098;
 
-#[derive(Clone, Copy, Debug)]
-struct Footprint {
-    center: Vec2,
-    heading: Vec2,
-    born_tick: u32,
-    wetness: f32,
-    washed: f32,
-    left: bool,
-}
-
-impl Footprint {
-    const EMPTY: Self = Self {
-        center: Vec2::ZERO,
-        heading: Vec2::Y,
-        born_tick: 0,
-        wetness: 0.0,
-        washed: 1.0,
-        left: true,
-    };
+/// One foot landing in the local Surf Cove metre frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct FootPlacement {
+    pub center: Vec2,
+    /// Unit walking direction.
+    pub heading: Vec2,
+    /// Live two-layer contact wetness at the foot (0..=1).
+    pub wetness: f32,
+    pub left: bool,
+    pub tick: u32,
 }
 
 pub(super) struct TrackTrail {
-    marks: [Footprint; CAPACITY],
-    next: usize,
     last: Option<(Vec2, u32)>,
     remaining_m: f32,
     left: bool,
+    /// Total placements emitted (diagnostic only).
+    emitted: u32,
 }
 
 impl Default for TrackTrail {
     fn default() -> Self {
         Self {
-            marks: [Footprint::EMPTY; CAPACITY],
-            next: 0,
             last: None,
             remaining_m: STRIDE_M * 0.5,
             left: true,
+            emitted: 0,
         }
     }
 }
 
 impl TrackTrail {
-    pub(super) fn step(&mut self, local_at: Vec2, tick: u32, wetness: f32) {
-        if !local_at.is_finite() || self.last.is_some_and(|(_, prev_tick)| tick <= prev_tick) {
+    /// Advance the walked polyline. Every stride that completes inside the
+    /// segment is emitted through `on_foot` in order, alternating the gait side.
+    /// A teleport (> 2 m between fixed ticks) breaks the cadence without
+    /// stamping a bridge of footprints, exactly as the old trail did.
+    pub(super) fn step(
+        &mut self,
+        local_at: Vec2,
+        tick: u32,
+        wetness: f32,
+        mut on_foot: impl FnMut(FootPlacement),
+    ) {
+        if !local_at.is_finite() || self.last.is_some_and(|(_, previous)| tick <= previous) {
             return;
         }
         let Some((previous, _)) = self.last.replace((local_at, tick)) else {
@@ -74,101 +75,27 @@ impl TrackTrail {
         let heading = displacement / distance;
         let right = Vec2::new(heading.y, -heading.x);
         while self.remaining_m <= distance {
-            let gait_offset = if self.left { -0.098 } else { 0.098 };
-            self.marks[self.next] = Footprint {
+            let gait_offset = if self.left { -GAIT_HALF_WIDTH_M } else { GAIT_HALF_WIDTH_M };
+            on_foot(FootPlacement {
                 center: previous + heading * self.remaining_m + right * gait_offset,
                 heading,
-                born_tick: tick,
                 wetness: wetness.clamp(0.0, 1.0),
-                washed: 0.0,
                 left: self.left,
-            };
-            self.next = (self.next + 1) % CAPACITY;
+                tick,
+            });
             self.left = !self.left;
             self.remaining_m += STRIDE_M;
+            self.emitted = self.emitted.wrapping_add(1);
         }
         self.remaining_m -= distance;
     }
 
-    /// Called at the study's 60 Hz cadence with live water depth above the
-    /// beach. A receding wave exposes only whatever detail it left intact.
-    pub(super) fn wash(&mut self, depth_at: impl Fn(f32, f32) -> f32) {
-        for mark in &mut self.marks {
-            if mark.washed >= 1.0 {
-                continue;
-            }
-            let depth = depth_at(mark.center.x, mark.center.y);
-            let flow_cover = ((depth - 0.014) / 0.089).clamp(0.0, 1.0);
-            mark.washed = (mark.washed + flow_cover * 0.066).min(1.0);
-        }
+    pub(super) fn emitted(&self) -> u32 {
+        self.emitted
     }
 
-    pub(super) fn append(
-        &self,
-        tick: u32,
-        bed: impl Fn(f32, f32) -> f32,
-        vertices: &mut Vec<TranslucentVertex>,
-        indices: &mut Vec<u32>,
-    ) {
-        for mark in self.marks[self.next..]
-            .iter()
-            .chain(&self.marks[..self.next])
-        {
-            if tick < mark.born_tick || mark.washed >= 1.0 {
-                continue;
-            }
-            let age = (tick - mark.born_tick) as f32 / 60.0;
-            let wet = mark.wetness;
-            let hold = 7.0 + 22.0 * wet * (1.0 - 0.38 * wet);
-            let intact = (1.0 - age / hold).clamp(0.0, 1.0);
-            let alpha = (0.43 + 0.48 * wet) * intact.sqrt() * (1.0 - mark.washed).powi(2);
-            if alpha < 0.009 {
-                continue;
-            }
-            append_mark(mark, alpha, &bed, vertices, indices);
-        }
-    }
-}
-
-fn append_mark(
-    mark: &Footprint,
-    alpha: f32,
-    bed: &impl Fn(f32, f32) -> f32,
-    vertices: &mut Vec<TranslucentVertex>,
-    indices: &mut Vec<u32>,
-) {
-    let base = vertices.len() as u32;
-    let right = Vec2::new(mark.heading.y, -mark.heading.x);
-    let east = bed(mark.center.x + 0.04, mark.center.y);
-    let west = bed(mark.center.x - 0.04, mark.center.y);
-    let north = bed(mark.center.x, mark.center.y + 0.04);
-    let south = bed(mark.center.x, mark.center.y - 0.04);
-    let normal = Vec3::new(west - east, 0.08, south - north).normalize_or(Vec3::Y);
-    for y in 0..3 {
-        let v = y as f32 * 0.5;
-        for x in 0..3 {
-            let u = x as f32 * 0.5;
-            let local =
-                mark.center + (u - 0.5) * WIDTH_M * right + (v - 0.5) * LENGTH_M * mark.heading;
-            let position =
-                SURF_COVE_POS + Vec3::new(local.x, bed(local.x, local.y) + 0.009, local.y);
-            vertices.push(TranslucentVertex {
-                position: position.to_array(),
-                kind: STAMP_KIND,
-                normal: normal.to_array(),
-                foam: alpha,
-                uv: [if mark.left { u } else { 1.0 - u }, v],
-            });
-        }
-    }
-    for row in 0..2 {
-        for column in 0..2 {
-            let a = base + row * 3 + column;
-            let b = a + 1;
-            let c = a + 3;
-            let d = c + 1;
-            indices.extend([a, c, b, b, c, d]);
-        }
+    pub(super) fn reset(&mut self) {
+        *self = Self::default();
     }
 }
 
@@ -177,34 +104,50 @@ mod tests {
     use super::*;
 
     #[test]
-    fn walks_make_alternating_impressions_that_wash_away() {
+    fn walks_emit_alternating_unmirrored_foot_events() {
         let mut trail = TrackTrail::default();
-        trail.step(Vec2::ZERO, 0, 0.7);
-        trail.step(Vec2::ZERO, 1, 0.7);
-        assert_eq!(trail.next, 0);
+        let mut events = Vec::new();
+        trail.step(Vec2::ZERO, 0, 0.7, |event| events.push(event));
+        trail.step(Vec2::ZERO, 1, 0.7, |event| events.push(event));
+        assert!(events.is_empty());
         for tick in 2..38 {
-            trail.step(Vec2::new(0.0, (tick - 1) as f32 * 0.045), tick, 0.7);
+            trail.step(Vec2::new(0.0, (tick - 1) as f32 * 0.045), tick, 0.7, |event| {
+                events.push(event)
+            });
         }
-        let count = trail.next;
-        assert_eq!(count, 3);
-        assert!(trail.marks[..count].windows(2).all(|pair| {
-            pair[0].left != pair[1].left && pair[0].center.x.signum() != pair[1].center.x.signum()
+        assert_eq!(events.len(), 3);
+        assert!(events.len() == trail.emitted() as usize);
+        assert!(events.windows(2).all(|pair| {
+            pair[0].left != pair[1].left
+                && pair[0].center.x.signum() != pair[1].center.x.signum()
+                && pair[0].center.x.abs() > 0.05
         }));
-        trail.step(Vec2::splat(5.0), 39, 0.7);
-        assert_eq!(trail.next, count);
-        let mut vertices = Vec::new();
-        let mut indices = Vec::new();
-        trail.append(39, |x, z| z * 0.1 + x * 0.04, &mut vertices, &mut indices);
-        assert_eq!(vertices.len(), count * 9);
-        assert_eq!(indices.len(), count * 24);
-        assert!(vertices.iter().all(|vertex| vertex.kind == STAMP_KIND));
-        for _ in 0..20 {
-            trail.wash(|_, _| 0.15);
+        assert!(events.iter().all(|foot| (foot.wetness - 0.7).abs() < 1e-6));
+        assert!(events.iter().all(|foot| (foot.heading.length() - 1.0).abs() < 1e-4));
+
+        // A teleport breaks the cadence and does not emit a bridge.
+        let count = events.len();
+        trail.step(Vec2::splat(5.0), 39, 0.7, |event| events.push(event));
+        assert_eq!(events.len(), count);
+        // A repeated tick is ignored.
+        trail.step(Vec2::splat(5.1), 39, 0.7, |event| events.push(event));
+        assert_eq!(events.len(), count);
+    }
+
+    #[test]
+    fn cadence_matches_the_old_stride_and_wetness_is_clamped() {
+        let mut trail = TrackTrail::default();
+        let mut events = Vec::new();
+        trail.step(Vec2::new(0.0, 0.0), 0, 2.0, |event| events.push(event));
+        for tick in 1..=120 {
+            trail.step(Vec2::new(tick as f32 * 0.04, 0.0), tick, -1.0, |event| events.push(event));
         }
-        trail.wash(|_, _| 0.0);
-        vertices.clear();
-        indices.clear();
-        trail.append(60, |_, _| 0.0, &mut vertices, &mut indices);
-        assert!(indices.is_empty() && vertices.is_empty());
+        assert!(events.len() >= 7);
+        for pair in events.windows(2) {
+            let gap = pair[1].center.distance(pair[0].center);
+            assert!(gap > 0.3 && gap < 0.8, "stride gap {gap}");
+        }
+        assert!(events.iter().all(|foot| foot.wetness == 0.0));
+        assert_eq!(trail.emitted() as usize, events.len());
     }
 }

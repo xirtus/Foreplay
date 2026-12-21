@@ -93,6 +93,22 @@ def main() -> int:
                 else:
                     checked += 1
 
+    tail = DESIGN / "matsynth-trim-mip-tail-contract-v1"
+    tail_manifest = load("matsynth-trim-mip-tail-contract-v1/mip_tail_manifest.json")
+    if tail_manifest.get("max_mip_level") != 6 or len(tail_manifest.get("regions", [])) != 12:
+        problems.append("mip-tail manifest is not 12 regions through mip 6")
+    for region in tail_manifest.get("regions", []):
+        levels = region.get("levels", [])
+        if len(levels) != 7:
+            problems.append(f"mip-tail region {region.get('region_id')} has {len(levels)} levels")
+        for level in levels:
+            for channel in ("albedo", "normal_from_height", "roughness", "ao"):
+                artifact = level.get(channel, {})
+                verify_hash(tail, artifact.get("path", ""), artifact.get("sha256", ""), problems)
+                checked += 1
+    if not (tail / "mip_tail_validation.json").is_file():
+        problems.append("missing mip-tail validation report")
+
     if problems:
         print("MatSynth trim evidence: FAILED", file=sys.stderr)
         for problem in problems:

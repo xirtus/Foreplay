@@ -677,7 +677,12 @@ pub struct TerrainClipmapMesh {
 
 impl TerrainClipmapMesh {
     /// Build a concentric geometry clipmap mesh with `levels` LOD rings (`ring_cells` per side).
-    pub fn build(levels: u32, ring_cells: u32, base_cell_size_m: f32, skirt_depth_m: f32) -> Result<Self> {
+    pub fn build(
+        levels: u32,
+        ring_cells: u32,
+        base_cell_size_m: f32,
+        skirt_depth_m: f32,
+    ) -> Result<Self> {
         if levels == 0 {
             return Err(TerrainError::InvalidParameter(
                 "clipmap levels must be >= 1".into(),
@@ -1106,7 +1111,9 @@ fn fs_terrain_clipmap(in: VsOut) -> @location(0) vec4<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gpu_pool::{try_create_default_wgpu_device, validate_wgsl_naga, validate_wgsl_on_device};
+    use crate::gpu_pool::{
+        try_create_default_wgpu_device, validate_wgsl_naga, validate_wgsl_on_device,
+    };
 
     #[test]
     fn packed_terrain_control32_bit_exact_roundtrip() {
@@ -1187,7 +1194,8 @@ mod tests {
         assert_eq!(grid.allocated_region_bytes(), 16_384);
 
         assert!(grid.sample_height_with_holes(Vec2::new(5.0, 5.0)).is_none());
-        let h_pos = grid.sample_height_with_holes(Vec2::new(14.0 * 32.0 + 10.0, 14.0 * 32.0 + 10.0));
+        let h_pos =
+            grid.sample_height_with_holes(Vec2::new(14.0 * 32.0 + 10.0, 14.0 * 32.0 + 10.0));
         assert!((h_pos.unwrap() - 10.0).abs() < 1e-5);
 
         // Carve a cave portal using GpuSparseSdfTree at region [14, 14]
@@ -1200,7 +1208,10 @@ mod tests {
             4.5 - (p - portal_center).length()
         });
         let carved = grid.carve_cave_portal_from_sdf_tree(&sdf, 0.25);
-        assert!(carved > 10, "expected cave portal holes carved, got {carved}");
+        assert!(
+            carved > 10,
+            "expected cave portal holes carved, got {carved}"
+        );
 
         // Physics query inside cave portal returns None while outside returns Some(10.0)
         assert!(
@@ -1219,7 +1230,11 @@ mod tests {
         assert_eq!(mesh.lod_ranges.len(), 4);
         assert!(!mesh.vertices.is_empty());
         assert!(!mesh.indices.is_empty());
-        assert!(mesh.indices.iter().all(|&i| (i as usize) < mesh.vertices.len()));
+        assert!(
+            mesh.indices
+                .iter()
+                .all(|&i| (i as usize) < mesh.vertices.len())
+        );
 
         // Deterministic camera grid snapping: small jitter within snap cell keeps identical origin
         let o0 = mesh.snap_origin_for_camera(Vec2::new(10.1, -5.2), 1);
@@ -1236,8 +1251,7 @@ mod tests {
 
     #[test]
     fn terrain_clipmap_pbr_wgsl_validates_naga_and_live_device() {
-        let summary =
-            validate_wgsl_naga("terrain_clipmap_pbr", TERRAIN_CLIPMAP_PBR_WGSL).unwrap();
+        let summary = validate_wgsl_naga("terrain_clipmap_pbr", TERRAIN_CLIPMAP_PBR_WGSL).unwrap();
         assert_eq!(
             summary.entry_points,
             vec!["vs_terrain_clipmap", "fs_terrain_clipmap"]

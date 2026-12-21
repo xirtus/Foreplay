@@ -2295,6 +2295,19 @@ mod tests {
         high.shutter_s = 1.0 / 2000.0;
         assert!((high.sanitized().shutter_s - 1.0 / 2000.0).abs() < 1.0e-7);
         assert_eq!(PrecipitationWeather::default().shutter_s, 1.0 / 48.0);
+        // The default lens configuration must upload the exact same
+        // streak-path uniform bytes as no lens at all.
+        let frame = test_frame([1440, 900]);
+        let counts = high.active_counts();
+        assert_eq!(
+            PrecipitationUniforms::new(&frame, &high, counts, None),
+            PrecipitationUniforms::new(
+                &frame,
+                &high,
+                counts,
+                Some(&PrecipitationLensSettings::default()),
+            ),
+        );
     }
 
     #[test]

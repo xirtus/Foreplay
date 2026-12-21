@@ -108,6 +108,8 @@ impl WalkPlowProof {
     fn summary(&self, before: &Field, after: &Field, lane: Lane) -> Value {
         let mut max_drop = 0.0f32;
         let mut max_at = Vec2::ZERO;
+        let mut max_rim_rise = 0.0f32;
+        let mut max_packed_rise = 0.0f32;
         for x in 0..ROWS {
             for z in 0..COLS {
                 let q = OFFSET + Vec2::new(x as f32, z as f32) * CELL;
@@ -117,6 +119,11 @@ impl WalkPlowProof {
                     max_drop = drop;
                     max_at = point;
                 }
+                max_rim_rise = max_rim_rise.max(after.berm_at(point) - before.berm_at(point));
+                max_packed_rise = max_packed_rise.max(
+                    after.material_sample(point).packed_m
+                        - before.material_sample(point).packed_m,
+                );
             }
         }
         json!({
@@ -133,6 +140,8 @@ impl WalkPlowProof {
             "body_packed_deposit_kg": self.body_packed_deposit_kg,
             "body_max_cut_depth_m": self.body_max_cut_depth_m,
             "body_max_pile_rise_m": self.body_max_pile_rise_m,
+            "max_rim_rise_m": max_rim_rise,
+            "max_packed_rise_m": max_packed_rise,
             "max_surface_drop_m": max_drop,
             "max_surface_drop_at_m": max_at.to_array(),
             "field_mass_delta_kg": after.mass_kg() - before.mass_kg(),
@@ -357,6 +366,7 @@ pub(crate) fn capture_shared(out: &Path, motion: bool) -> Proof<()> {
     );
     take.eye = take.scene.toggle_truck().eye;
     let field_before_walk = take.scene.truck.field.clone();
+    take.still(lane.rut_view(), "walk-plow-before.png")?;
     let parked = ParkedTruck::new(&take.scene.truck);
     let rear = parked.point(-3.40, 1.58);
     take.walk_to(rear, "Andreas steps down and walks around the K10")?;
@@ -374,6 +384,7 @@ pub(crate) fn capture_shared(out: &Path, motion: bool) -> Proof<()> {
         take.scene.character_view(take.eye, take.heading),
         "shared-rut.png",
     )?;
+    take.still(lane.rut_view(), "walk-plow-after.png")?;
     let walk_plow_initial = take.walk_plow.summary(
         &field_before_walk,
         &take.scene.truck.field,

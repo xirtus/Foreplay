@@ -50,3 +50,31 @@ claim.
 4. A result that is not measured is marked unknown, not passed.
 5. After each wave, update this plan's status table and leave the goal active until Wave B or an
    explicit ownership/blocker note is delivered.
+
+---
+
+## Wave A outcome — 2026-12-21
+
+| ID | Outcome | Evidence |
+|---|---|---|
+| R1 fntc | **Fixed.** Nonlinear Chebyshev-KAN refinement + quality-gated 1-bit residual; 128×128 wave now **SSIM 0.98660, 17.0845×, 3836 B** (bake regression recomputes SSIM from decoded RGBA8). Gate restored from 512 to 128. Blob version 2→3. Honest accounting now includes 96 B uniform row (512 result 15.0045×). | `causal_compiler.rs` test `fntc_v2_128_wave_fixture_meets_ssim_and_15x_ratio`; status below |
+| R2 megawave TPS | **Fixed + noise guarded.** CausalEcsWorld uses the single-dispatch exclusive causal system (digest-equivalent to the old five-system schedule); TPS gate takes 7 fresh-world samples, median ≥ 10,000 (threshold unchanged). Full nine-suite gate now **passes**. | full-gate output below; `causal_ecs_tps_bench.rs`, `causal_ecs_alt_schedule_probe.rs` |
+| R3 relief parity | **Investigated, not fixed.** No lobe budget/amplitude restores parity; 24 lobes is best (0.818789 SSIM full). Taller budgets darken output; cause candidate is the loose Gaussian slope bound feeding AO/shadow shading, needing render-shader work outside this wave. | [parity sweep](matsynth-causal-relief-parity-sweep-v1/README.md) |
+| R4 mip-tail | **Safe path formalised.** 12 regions × 7 levels = 84 levels, 336 PNG artifacts (32,290,254 B), SHA/bytes/dim mismatches 0; IR contract 11 tests + generator/validator 6 tests. Packed atlas remains 0 px gutter (not repacked). | [mip-tail contract](matsynth-trim-mip-tail-contract-v1/README.md) |
+
+**Integrated verification (lead):**
+
+```
+CARGO_TARGET_DIR=/tmp/foreplay-fntc-ratio-target \
+  cargo test -p foreplay-verifier --lib --locked -- \
+  megawave_all_nine_suites_pass_100_percent --nocapture
+```
+→ **1 passed, 0 failed** (845.54 s). It reported:
+```
+DgfBlockPool adaptive: exponent -7, 3.000 B/tri, 3 blocks, 128 tris
+foreplay-sim CausalEcsWorld determinism/tps passed: median_tps=64375.8 min_tps=31275.4 threshold=10000
+```
+The 128 fntc fixture is inside that gate and passed after restoring it.
+`cargo test -p foreplay-ir --lib trim_mip_tail` → 11 passed; `cargo test -p foreplay-player --bin matsynth_trim_mip_tail` → 6 passed. The parity sweep is evidence only (no code fix); no claim of full visual parity.
+
+**Wave B (not started in this pass):** AO/POM/mesh-level proof, external reference review, dense-truth metric, R7 continuation brief for Tessera/Continuum/REA/CI/performance. Those are the next wave after the review fixes above.

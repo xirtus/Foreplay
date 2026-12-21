@@ -10,6 +10,10 @@ use foreplay_terrain::shore_contact::{
 };
 use neptune::ShallowWaterGrid;
 
+use super::shore_band::{
+    BandLedger, BandReceipt, BandSample, SURF_COVE_BAND_CELL_M, SURF_COVE_BAND_RECT_XZ, ShoreBand,
+};
+
 const CELL: f32 = 0.4;
 const WIDTH: usize = 120;
 const HEIGHT: usize = 80;
@@ -118,6 +122,13 @@ pub(super) struct ShoreSim {
     /// Verification switch: false freezes the contact field to prove that the
     /// sand field never feeds back into water depth, flux or volume.
     pub contact_feedback: bool,
+    /// Optional nested fine swash band. Off by default: the coarse-only path,
+    /// existing ledger and gates are unchanged unless `enable_micro_swash` is
+    /// called. While enabled, coarse cells inside the band rectangle are owned
+    /// by the band (the band seed/absorb removes their water).
+    micro_band: Option<ShoreBand>,
+    /// Receipt from the most recent band tick.
+    micro_receipt: Option<BandReceipt>,
 }
 
 impl ShoreSim {
@@ -225,7 +236,119 @@ impl ShoreSim {
             stranded_foam_cells: 0,
             peak_stranded_foam: 0.0,
             contact_feedback: true,
+            micro_band: None,
+            micro_receipt: None,
         })
+    }
+
+    /// Same as [`Self::new`] but turns the nested fine swash band on. This is
+    /// a sim-side switch: renderer and contact consumers must sample the band
+    /// through the `band_*` accessors before this is used in `Study::sync`.
+    pub(super) fn new_with_micro_swash(rocks: &[RockWaterMesh<'_>]) -> Result<Self, String> {
+        let mut sim = Self::new(rocks)?;
+        sim.enable_micro_swash()?;
+        Ok(sim)
+    }
+
+    /// Turn the nested 0.15 m swash band on, seeding it conservatively from
+    /// the band rectangle's current coarse water. Calling this twice is a
+    /// no-op. The coarse volume ledger (`initial_volume_m3`,
+    /// `boundary_volume_m3`, `volume_error_m3`) keeps its meaning; the seed is
+    /// simply moved from `grid` to the band and appears in the band ledger.
+    pub(super) fn enable_micro_swash(&mut self) -> Result<(), String> {
+        if self.micro_band.is_some() {
+            return Ok(());
+        }
+        let band = ShoreBand::new(
+            SURF_COVE_BAND_RECT_XZ,
+            SURF_COVE_BAND_CELL_M,
+            &mut self.grid,
+        )?;
+        self.micro_band = Some(band);
+        self.micro_receipt = None;
+        Ok(())
+    }
+
+    /// True only when the nested fine band is solving the nearshore strip.
+    pub(super) fn band_enabled(&self) -> bool {
+        self.micro_band.is_some()
+    }
+
+    /// Last band tick receipt (all exchanges measured in cubic metres).
+    pub(super) fn band_receipt(&self) -> Option<BandReceipt> {
+        self.micro_receipt
+    }
+
+    /// Cumulative band conservation ledger.
+    pub(super) fn band_ledger(&self) -> Option<BandLedger> {
+        self.micro_band.as_ref().map(ShoreBand::ledger)
+    }
+
+    /// World bounds of the band rectangle `[xmin, zmin, xmax, zmax]`.
+    pub(super) fn band_rect_xz(&self) -> Option<[f32; 4]> {
+        self.micro_band.as_ref().map(ShoreBand::rect_xz)
+    }
+
+    /// Read-only nested band for root wiring (`ShoreBreakers`, contact,
+    /// renderer). `None` when the switch is off.
+    pub(super) fn micro_band(&self) -> Option<&ShoreBand> {
+        self.micro_band.as_ref()
+    }
+
+    /// Read-only band sample at a world XZ position. `None` when the band is
+    /// off or the point is outside the band rectangle.
+    pub(super) fn band_sample_at(&self, x: f32, z: f32) -> Option<BandSample> {
+        let band = self.micro_band.as_ref()?;
+        let sample = band.sample_world(x, z);
+        sample.valid.then_some(sample)
+    }
+
+    /// Fine band surface elevation (metres) at a world position, if owned.
+    pub(super) fn band_surface_at(&self, x: f32, z: f32) -> Option<f32> {
+        self.band_sample_at(x, z).map(|sample| sample.surface_height)
+    }
+
+    /// Fine band water depth (metres) at a world position, if owned.
+    pub(super) fn band_water_depth_at(&self, x: f32, z: f32) -> Option<f32> {
+        self.band_sample_at(x, z).map(|sample| sample.depth)
+    }
+
+    /// Fine band breaking signal `0..=1`, if owned. Render/contact hint only.
+    pub(super) fn band_breaking_at(&self, x: f32, z: f32) -> Option<f32> {
+        self.band_sample_at(x, z).map(|sample| sample.breaking)
+    }
+
+    /// Fine band remembered front signal `0..=1`, if owned.
+    pub(super) fn band_front_at(&self, x: f32, z: f32) -> Option<f32> {
+        self.band_sample_at(x, z).map(|sample| sample.front)
+    }
+
+    /// Fine band depth-averaged flow in m/s, if owned.
+    pub(super) fn band_flow_at(&self, x: f32, z: f32) -> Option<[f32; 2]> {
+        self.band_sample_at(x, z).map(|sample| sample.flow)
+    }
+
+    /// Read-only breaking hint for render/contact consumers: the fine band
+    /// value inside the band rectangle when enabled, otherwise 0. Never feeds
+    /// back into the solver.
+    pub(super) fn rendered_breaking(&self, x: f32, z: f32) -> f32 {
+        self.band_breaking_at(x, z).unwrap_or(0.0)
+    }
+
+    /// Combined coarse + band water volume (m^3). Equals the coarse volume
+    /// exactly when the band is disabled.
+    pub(super) fn total_volume_m3(&self) -> f64 {
+        let band_volume = self
+            .micro_band
+            .as_ref()
+            .map_or(0.0, ShoreBand::total_volume_m3);
+        volume_m3(&self.grid) + band_volume
+    }
+
+    /// Combined volume closure against the original coarse initial volume and
+    /// coarse boundary inflow. Equals `volume_error_m3()` when the band is off.
+    pub(super) fn total_volume_error_m3(&self) -> f64 {
+        self.total_volume_m3() - self.initial_volume_m3 - self.boundary_volume_m3
     }
 
     pub(super) fn step(&mut self) {
@@ -234,6 +357,12 @@ impl ShoreSim {
         self.drive_boundary();
         self.foam_before.copy_from_slice(&self.grid.foam);
         self.grid.step(DT);
+        if let Some(band) = self.micro_band.as_mut() {
+            // The parent has just solved with an empty owned strip; the band
+            // absorbs what entered, solves its own fine grid and exchanges
+            // boundary volume back. Order matters for determinism.
+            self.micro_receipt = Some(band.step(DT, &mut self.grid));
+        }
         if self.contact_feedback {
             self.update_contact_memory();
         }

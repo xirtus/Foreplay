@@ -512,7 +512,11 @@ impl ContactTrail {
         if stamp.load_n == 0.0 && stamp.slip_work_j == 0.0 {
             return Ok(StampReceipt::default());
         }
-        let depth_limit = if snow.is_some() { SNOW_DEPTH_LIMIT } else { DEPTH_LIMIT };
+        let depth_limit = if snow.is_some() {
+            SNOW_DEPTH_LIMIT
+        } else {
+            DEPTH_LIMIT
+        };
         let mut response = MaterialResponse::new(&stamp);
         if let Some(cut_m) = cut_m {
             response.depth_units = (cut_m * HEIGHT_UNITS_M as f32).min(f32::from(depth_limit));
@@ -524,7 +528,8 @@ impl ContactTrail {
         let resolved_boot = stamp.kind == ContactKind::Boot
             && self.config.cell_size_m <= BOOT_TREAD_MAX_PITCH_M
             && footprint.segment.length_squared() <= 1.0e-10;
-        let resolved_snow_tire = snow.is_some() && stamp.kind == ContactKind::Tire
+        let resolved_snow_tire = snow.is_some()
+            && stamp.kind == ContactKind::Tire
             && self.config.cell_size_m <= BOOT_TREAD_MAX_PITCH_M;
         let mut cells = Vec::new();
         let mut excavated = 0;
@@ -560,8 +565,8 @@ impl ContactTrail {
                     let weight = if resolved_snow_tire {
                         // Shoulder blocks alternate across a narrow center rib. World
                         // distance preserves the phase across adjoining sweeps.
-                        let row = center.dot(footprint.direction) / 0.065
-                            - local.y.abs() * 0.24 + if local.y > 0.0 { 0.25 } else { 0.0 };
+                        let row = center.dot(footprint.direction) / 0.065 - local.y.abs() * 0.24
+                            + if local.y > 0.0 { 0.25 } else { 0.0 };
                         let block = ((0.40 - (row - row.round()).abs()) * 6.0).clamp(0.0, 1.0);
                         let rib = ((0.20 - local.y.abs()) * 9.0).clamp(0.0, 1.0);
                         weight * (0.56 + 0.44 * block.max(rib))

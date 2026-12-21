@@ -356,7 +356,14 @@ pub fn compute_flow_accumulation(field: &HeightField) -> Vec<f32> {
 }
 
 pub(crate) const D8_OFFSETS: [(isize, isize); 8] = [
-    (-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1),
+    (-1, 0),
+    (1, 0),
+    (0, -1),
+    (0, 1),
+    (-1, -1),
+    (1, -1),
+    (-1, 1),
+    (1, 1),
 ];
 
 /// Select the steepest strictly downhill neighbor. Ties retain the fixed D8 traversal order.
@@ -384,7 +391,8 @@ pub(crate) fn d8_receiver(field: &HeightField, index: usize) -> Option<usize> {
         if !neighbor_elevation.is_finite() || neighbor_elevation >= elevation {
             continue;
         }
-        let slope = (elevation - neighbor_elevation) * if direction < 4 { inv_cell } else { inv_diag };
+        let slope =
+            (elevation - neighbor_elevation) * if direction < 4 { inv_cell } else { inv_diag };
         if slope > best_slope {
             best_slope = slope;
             receiver = Some(neighbor);
@@ -401,7 +409,10 @@ pub fn resample_polyline_uniform(points: &[Vec2], spacing: f32) -> Vec<Vec2> {
         if !p.x.is_finite() || !p.y.is_finite() {
             continue;
         }
-        if clean.last().is_none_or(|&prev| (p - prev).length_squared() > 1e-10) {
+        if clean
+            .last()
+            .is_none_or(|&prev| (p - prev).length_squared() > 1e-10)
+        {
             clean.push(p);
         }
     }
@@ -453,7 +464,11 @@ pub fn resample_polyline_uniform(points: &[Vec2], spacing: f32) -> Vec<Vec2> {
 fn evaluate_initial_catmull_rom(guide: &[Vec2], samples_per_span: usize) -> Vec<Vec2> {
     let mut clean: Vec<Vec2> = Vec::with_capacity(guide.len());
     for &p in guide {
-        if p.is_finite() && clean.last().is_none_or(|&prev| (p - prev).length_squared() > 1e-10) {
+        if p.is_finite()
+            && clean
+                .last()
+                .is_none_or(|&prev| (p - prev).length_squared() > 1e-10)
+        {
             clean.push(p);
         }
     }
@@ -579,11 +594,7 @@ fn compute_planform_kinematics(pts: &[Vec2], alpha: f32) -> PlanformKinematics {
 
 /// Detect and sever non-adjacent stations within `cutoff_dist`, recording each severed loop
 /// in `oxbow_loops`.
-fn apply_neck_cutoffs(
-    pts: &mut Vec<Vec2>,
-    cutoff_dist: f32,
-    oxbow_loops: &mut Vec<Vec<Vec2>>,
-) {
+fn apply_neck_cutoffs(pts: &mut Vec<Vec2>, cutoff_dist: f32, oxbow_loops: &mut Vec<Vec<Vec2>>) {
     let min_arc_len = (2.6 * cutoff_dist).max(1e-3);
     let mut safety = 0_usize;
     while pts.len() >= 8 && safety < 32 {
@@ -603,9 +614,7 @@ fn apply_neck_cutoffs(
                     continue;
                 }
                 let d_sq = (pts[i] - pts[j]).length_squared();
-                if d_sq <= cutoff_sq
-                    && best.is_none_or(|(_, _, bd)| d_sq < bd)
-                {
+                if d_sq <= cutoff_sq && best.is_none_or(|(_, _, bd)| d_sq < bd) {
                     best = Some((i, j, d_sq));
                 }
             }
@@ -662,12 +671,8 @@ pub fn simulate_meander_planform(
 
     for _step in 0..config.meander_steps {
         for _sub in 0..substeps {
-            let PlanformKinematics {
-                s,
-                normals,
-                r1,
-                ..
-            } = compute_planform_kinematics(&centerline, config.curvature_decay_alpha);
+            let PlanformKinematics { s, normals, r1, .. } =
+                compute_planform_kinematics(&centerline, config.curvature_decay_alpha);
             let n = centerline.len();
             if n < 3 {
                 break;
@@ -869,7 +874,9 @@ pub fn carve_s_river(upstream: &HeightField, config: &SRiverConfig) -> SRiverOut
             alluvial_vals[i] = if d <= alluvial_inner {
                 1.0
             } else {
-                1.0 - quintic_smooth((d - alluvial_inner) / (alluvial_outer - alluvial_inner).max(1e-4))
+                1.0 - quintic_smooth(
+                    (d - alluvial_inner) / (alluvial_outer - alluvial_inner).max(1e-4),
+                )
             };
         }
     }
@@ -946,15 +953,16 @@ pub fn carve_s_river(upstream: &HeightField, config: &SRiverConfig) -> SRiverOut
             let tangent = s0.tangent.lerp(s1.tangent, t).normalize_or(Vec2::X);
             let normal = Vec2::new(-tangent.y, tangent.x);
             let curv = s0.curvature_r0 + (s1.curvature_r0 - s0.curvature_r0) * t;
-            let width = (s0.hydraulic.width_m + (s1.hydraulic.width_m - s0.hydraulic.width_m) * t)
-                .max(0.5);
+            let width =
+                (s0.hydraulic.width_m + (s1.hydraulic.width_m - s0.hydraulic.width_m) * t).max(0.5);
             let depth = (s0.hydraulic.depth_m + (s1.hydraulic.depth_m - s0.hydraulic.depth_m) * t)
                 .max(0.05);
-            let discharge =
-                s0.hydraulic.discharge_m3ps + (s1.hydraulic.discharge_m3ps - s0.hydraulic.discharge_m3ps) * t;
+            let discharge = s0.hydraulic.discharge_m3ps
+                + (s1.hydraulic.discharge_m3ps - s0.hydraulic.discharge_m3ps) * t;
             let water_y = s0.water_surface_y + (s1.water_surface_y - s0.water_surface_y) * t;
             let spline_s = s0.arc_length_s + (s1.arc_length_s - s0.arc_length_s) * t;
-            let long_slope = s0.longitudinal_slope + (s1.longitudinal_slope - s0.longitudinal_slope) * t;
+            let long_slope =
+                s0.longitudinal_slope + (s1.longitudinal_slope - s0.longitudinal_slope) * t;
             let seg_kind = classify_segment_kind(long_slope);
 
             let p = upstream.cell_world_pos(x, z);
@@ -971,8 +979,8 @@ pub fn carve_s_river(upstream: &HeightField, config: &SRiverConfig) -> SRiverOut
             let outward_polarity = -side_sign * bend_norm; // > 0 on outside cut-bank, < 0 on inside point-bar
 
             // Mean velocity v ~ Q / (w * D) modulated gently by slope
-            let mean_speed = (discharge / (width * depth).max(0.25)).clamp(0.4, 12.0)
-                * (1.0 + 1.5 * long_slope);
+            let mean_speed =
+                (discharge / (width * depth).max(0.25)).clamp(0.4, 12.0) * (1.0 + 1.5 * long_slope);
 
             let nominal_shoulder = (depth / bank_slope).max(half_w * 0.8);
 
@@ -1017,8 +1025,13 @@ pub fn carve_s_river(upstream: &HeightField, config: &SRiverConfig) -> SRiverOut
                 } else {
                     bank_slope / asym_scale
                 };
-                let bank_w = (nominal_shoulder / if outward_polarity >= 0.0 { asym_scale } else { 1.0 / asym_scale })
-                    .max((base_h - water_y).abs() / eff_slope.max(0.08));
+                let bank_w = (nominal_shoulder
+                    / if outward_polarity >= 0.0 {
+                        asym_scale
+                    } else {
+                        1.0 / asym_scale
+                    })
+                .max((base_h - water_y).abs() / eff_slope.max(0.08));
                 let d_edge = abs_d - half_w;
 
                 if d_edge < bank_w {
@@ -1140,12 +1153,7 @@ fn classify_segment_kind(longitudinal_slope: f32) -> RiverSegmentKind {
     }
 }
 
-fn stamp_polyline_dist_sq(
-    grid: &HeightField,
-    poly: &[Vec2],
-    radius: f32,
-    dist_sq_buf: &mut [f32],
-) {
+fn stamp_polyline_dist_sq(grid: &HeightField, poly: &[Vec2], radius: f32, dist_sq_buf: &mut [f32]) {
     if poly.len() < 2 {
         return;
     }
@@ -1342,7 +1350,10 @@ mod tests {
             .iter()
             .map(|p| (p.y - 256.0).abs())
             .fold(0.0_f32, f32::max);
-        assert!(straight_dev < 1e-4, "straight line drifted by {straight_dev}");
+        assert!(
+            straight_dev < 1e-4,
+            "straight line drifted by {straight_dev}"
+        );
     }
 
     #[test]
@@ -1380,20 +1391,15 @@ mod tests {
         );
         assert_eq!(out.alluvial_history.len(), 76);
 
-        let max_oxbow = out
-            .oxbow_mask
-            .data_max_f32_for_test();
-        let max_alluvial = out
-            .alluvial_band_mask
-            .data_max_f32_for_test();
-        let max_river = out
-            .river_mask
-            .data_max_f32_for_test();
-        let max_wet = out
-            .wet_bank_mask
-            .data_max_f32_for_test();
+        let max_oxbow = out.oxbow_mask.data_max_f32_for_test();
+        let max_alluvial = out.alluvial_band_mask.data_max_f32_for_test();
+        let max_river = out.river_mask.data_max_f32_for_test();
+        let max_wet = out.wet_bank_mask.data_max_f32_for_test();
 
-        assert!(max_oxbow > 0.5, "oxbow_mask should mark severed loop, got {max_oxbow}");
+        assert!(
+            max_oxbow > 0.5,
+            "oxbow_mask should mark severed loop, got {max_oxbow}"
+        );
         assert!(max_alluvial > 0.9, "alluvial_band_mask should cover valley");
         assert!(max_river > 0.9, "river_mask should mark active channel");
         assert!(max_wet > 0.9, "wet_bank_mask should mark wet banks");
@@ -1416,7 +1422,11 @@ mod tests {
         // Interop conversion preserves every cell and marks submerged river cells
         let samples = to_river_carve_samples(&out);
         assert_eq!(samples.len(), 128 * 128);
-        assert!(samples.iter().any(|s| s.is_submerged && s.channel_depth > 0.1));
+        assert!(
+            samples
+                .iter()
+                .any(|s| s.is_submerged && s.channel_depth > 0.1)
+        );
     }
 
     #[test]
@@ -1474,8 +1484,10 @@ mod tests {
         let edge_out = apex.pos + n_out * (apex.hydraulic.width_m * 0.52 + 4.0);
         let bar_in = apex.pos + n_in * (apex.hydraulic.width_m * 0.52);
         let bar_out = apex.pos + n_in * (apex.hydraulic.width_m * 0.52 + 4.0);
-        let cut_rise = (out.height.sample_bilinear(edge_out) - out.height.sample_bilinear(edge_in)).abs();
-        let bar_rise = (out.height.sample_bilinear(bar_out) - out.height.sample_bilinear(bar_in)).abs();
+        let cut_rise =
+            (out.height.sample_bilinear(edge_out) - out.height.sample_bilinear(edge_in)).abs();
+        let bar_rise =
+            (out.height.sample_bilinear(bar_out) - out.height.sample_bilinear(bar_in)).abs();
         assert!(
             cut_rise >= bar_rise,
             "expected cut-bank rise ({cut_rise}) >= point-bar rise ({bar_rise})"

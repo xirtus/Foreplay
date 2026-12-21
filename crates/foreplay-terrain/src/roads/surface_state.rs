@@ -201,9 +201,7 @@ impl RoadSurfaceState {
         mut support: impl FnMut(Vec2) -> Option<f32>,
     ) -> Result<Self, RoadStateError> {
         let [width, height] = dimensions;
-        if !origin.is_finite() || !(0.05..=10.0).contains(&pitch_m)
-            || width == 0 || height == 0
-        {
+        if !origin.is_finite() || !(0.05..=10.0).contains(&pitch_m) || width == 0 || height == 0 {
             return Err(RoadStateError::InvalidSupport);
         }
         if u64::from(width) * u64::from(height) > MAX_SAMPLES as u64 {
@@ -214,7 +212,14 @@ impl RoadSurfaceState {
         let mut add = |bits: u32| {
             hash = (hash ^ u64::from(bits)).wrapping_mul(0x100000001b3);
         };
-        for value in [origin.x.to_bits(), origin.y.to_bits(), width, height, pitch_m.to_bits(), material as u32] {
+        for value in [
+            origin.x.to_bits(),
+            origin.y.to_bits(),
+            width,
+            height,
+            pitch_m.to_bits(),
+            material as u32,
+        ] {
             add(value);
         }
         for z in 0..height {
@@ -253,7 +258,10 @@ impl RoadSurfaceState {
     fn bind_outlets(mut self, outlets: &[RoadDrainOutlet]) -> Result<Self, RoadStateError> {
         self.samples.sort_unstable_by_key(|sample| sample.cell);
         if self.samples.is_empty()
-            || self.samples.windows(2).any(|pair| pair[0].cell == pair[1].cell)
+            || self
+                .samples
+                .windows(2)
+                .any(|pair| pair[0].cell == pair[1].cell)
         {
             return Err(RoadStateError::InvalidSupport);
         }
@@ -298,9 +306,7 @@ impl RoadSurfaceState {
         let inlet_y = self
             .outlet_inlet_elevation_m(index)
             .ok_or(RoadStateError::InvalidOutlet)?;
-        if receiver_xyz_m.iter().any(|value| !value.is_finite())
-            || receiver_xyz_m[1] >= inlet_y
-        {
+        if receiver_xyz_m.iter().any(|value| !value.is_finite()) || receiver_xyz_m[1] >= inlet_y {
             return Err(RoadStateError::InvalidOutlet);
         }
         self.outlets[index].outlet.receiver_xyz_m = receiver_xyz_m;

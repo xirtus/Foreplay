@@ -217,7 +217,11 @@ impl HeightField {
     }
 
     /// Quantize elevations into `u16` over an explicit `[min_height, max_height]` elevation range.
-    pub fn to_u16_with_range(&self, min_height: f32, max_height: f32) -> Result<QuantizedHeightMap> {
+    pub fn to_u16_with_range(
+        &self,
+        min_height: f32,
+        max_height: f32,
+    ) -> Result<QuantizedHeightMap> {
         if !min_height.is_finite() || !max_height.is_finite() || max_height < min_height {
             return Err(TerrainError::InvalidParameter(format!(
                 "invalid quantization height range [{min_height}, {max_height}]"
@@ -503,8 +507,8 @@ impl HeightField {
         }
 
         let one_plus_g2 = 1.0 + g2;
-        let profile = (r * p * p + 2.0 * s * p * q + t * q * q)
-            / (g2 * libm::powf(one_plus_g2, 1.5));
+        let profile =
+            (r * p * p + 2.0 * s * p * q + t * q * q) / (g2 * libm::powf(one_plus_g2, 1.5));
         let plan = (r * q * q - 2.0 * s * p * q + t * p * p) / libm::powf(g2, 1.5);
 
         CurvatureInfo {
@@ -1195,7 +1199,10 @@ mod tests {
             }
         }
         let lap = bowl.curvature_at_cell(4, 4);
-        assert!((lap - 4.0).abs() < 1e-4, "expected laplacian 4.0, got {lap}");
+        assert!(
+            (lap - 4.0).abs() < 1e-4,
+            "expected laplacian 4.0, got {lap}"
+        );
         assert!(bowl.normal_at_cell(4, 4).y > 0.9999);
     }
 

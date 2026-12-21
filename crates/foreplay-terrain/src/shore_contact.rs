@@ -220,6 +220,16 @@ impl ShoreContactSample {
     }
 }
 
+/// Actual bounded wetting added by [`ShoreContactField::apply_wet_pulse`].
+///
+/// The reported deltas are the amounts retained by the field after clamping to
+/// `[0, 1]`; a pulse application never removes wetness.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ShoreWetPulseDelta {
+    pub film_added: f32,
+    pub pore_added: f32,
+}
+
 /// Serde snapshot of a whole field. Self-contained and versioned: the bed,
     /// configuration and state travel together.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -358,6 +368,52 @@ impl ShoreContactField {
         self.packing[index] = value;
         self.revision = self.revision.wrapping_add(1);
         Ok(())
+    }
+
+    /// Add a bounded pulse contribution to one cell's film and pore layers.
+    ///
+    /// This is the consumer-side hook for an already-measured external water
+    /// contact such as a waterfall or river outlet. It never reads or changes
+    /// water state and never removes wetness. Both increments must be finite
+    /// and non-negative; zero is allowed. Additions clamp so neither layer
+    /// exceeds `1.0`, and the returned delta reports what was actually
+    /// retained. `tick` must not move the field backwards; accepted calls
+    /// stamp the supplied tick and bump the revision once.
+    pub fn apply_wet_pulse(
+        &mut self,
+        index: usize,
+        film_inc: f32,
+        pore_inc: f32,
+        tick: u32,
+    ) -> Result<ShoreWetPulseDelta, ShoreContactError> {
+        if index >= self.cell_count() {
+            return Err(ShoreContactError::InvalidParameter("pulse index"));
+        }
+        if !film_inc.is_finite() {
+            return Err(ShoreContactError::NonFinite("pulse film"));
+        }
+        if !pore_inc.is_finite() {
+            return Err(ShoreContactError::NonFinite("pulse pore"));
+        }
+        if film_inc < 0.0 {
+            return Err(ShoreContactError::InvalidParameter("pulse film"));
+        }
+        if pore_inc < 0.0 {
+            return Err(ShoreContactError::InvalidParameter("pulse pore"));
+        }
+        if tick < self.tick {
+            return Err(ShoreContactError::InvalidParameter("pulse tick"));
+        }
+        let film_added = film_inc.min((1.0 - self.film[index]).max(0.0));
+        let pore_added = pore_inc.min((1.0 - self.pore[index]).max(0.0));
+        self.film[index] = (self.film[index] + film_added).min(1.0);
+        self.pore[index] = (self.pore[index] + pore_added).min(1.0);
+        self.tick = tick;
+        self.revision = self.revision.wrapping_add(1);
+        Ok(ShoreWetPulseDelta {
+            film_added,
+            pore_added,
+        })
     }
 
     pub fn sample_index(&self, index: usize) -> ShoreContactSample {
@@ -803,6 +859,38 @@ impl ShoreFoamField {
         }
         self.density[index] = density;
         Ok(0.0)
+    }
+
+    /// Add a bounded residue contribution from an external water contact.
+    ///
+    /// The target index must be in this field (whose support must match the
+    /// contact field at the call site). `density_inc` is in the same units as
+    /// [`ShoreFoamField::density`] and must be finite and non-negative. The
+    /// addition clamps to `max_density`; the returned value is the retained
+    /// increment. A positive deposit marks the cell stranded, resets its age
+    /// and bumps the revision once, leaving the existing drying law untouched.
+    pub fn apply_foam_pulse(
+        &mut self,
+        index: usize,
+        density_inc: f32,
+    ) -> Result<f32, ShoreContactError> {
+        if index >= self.density.len() {
+            return Err(ShoreContactError::InvalidParameter("foam pulse index"));
+        }
+        if !density_inc.is_finite() {
+            return Err(ShoreContactError::NonFinite("foam pulse density"));
+        }
+        if density_inc < 0.0 {
+            return Err(ShoreContactError::InvalidParameter("foam pulse density"));
+        }
+        let added = density_inc.min((self.config.max_density - self.density[index]).max(0.0));
+        if added > 0.0 {
+            self.density[index] = (self.density[index] + added).min(self.config.max_density);
+            self.age_s[index] = 0.0;
+            self.stranded[index] = 1;
+            self.revision = self.revision.wrapping_add(1);
+        }
+        Ok(added)
     }
 
     /// Bump the revision once per host tick.
@@ -1449,5 +1537,73 @@ mod tests {
         let mut bad = field.snapshot();
         bad.stranded[0] = 2;
         assert!(ShoreFoamField::restore(bad).is_err());
+    }
+
+    #[test]
+    fn wet_pulse_clamps_and_rejects_without_mutation() {
+        let mut field = small_field(2, 2, 0.0);
+        let initial = field.state_hash();
+        assert!(field.apply_wet_pulse(0, f32::NAN, 0.1, 0).is_err());
+        assert!(field.apply_wet_pulse(0, 0.1, f32::INFINITY, 0).is_err());
+        assert!(field.apply_wet_pulse(0, -0.1, 0.1, 0).is_err());
+        assert!(field.apply_wet_pulse(0, 0.1, -0.1, 0).is_err());
+        assert!(field.apply_wet_pulse(4, 0.1, 0.1, 0).is_err());
+        assert_eq!(field.state_hash(), initial);
+
+        let delta = field.apply_wet_pulse(1, 0.6, 0.4, 5).unwrap();
+        assert_eq!(
+            delta,
+            ShoreWetPulseDelta {
+                film_added: 0.6,
+                pore_added: 0.4,
+            }
+        );
+        assert_eq!(field.tick(), 5);
+        assert_eq!(field.film()[1], 0.6);
+        assert_eq!(field.pore()[1], 0.4);
+        assert_eq!(field.film()[0], 0.0);
+        assert_eq!(field.pore()[0], 0.0);
+
+        let before_stale = field.state_hash();
+        assert!(field.apply_wet_pulse(1, 0.1, 0.1, 4).is_err());
+        assert_eq!(field.state_hash(), before_stale);
+
+        let clamped = field.apply_wet_pulse(1, 5.0, 5.0, 5).unwrap();
+        assert!((clamped.film_added - 0.4).abs() < 1.0e-6);
+        assert!((clamped.pore_added - 0.6).abs() < 1.0e-6);
+        assert_eq!(field.film()[1], 1.0);
+        assert_eq!(field.pore()[1], 1.0);
+
+        let revision = field.revision();
+        let saturated = field.apply_wet_pulse(1, 1.0, 1.0, 5).unwrap();
+        assert_eq!(saturated, ShoreWetPulseDelta::default());
+        assert_eq!(field.film()[1], 1.0);
+        assert_eq!(field.pore()[1], 1.0);
+        assert_eq!(field.revision(), revision.wrapping_add(1));
+    }
+
+    #[test]
+    fn foam_pulse_clamps_and_rejects_without_mutation() {
+        let mut field = ShoreFoamField::new(2, 2, ShoreFoamConfig::default()).unwrap();
+        let initial = field.state_hash();
+        assert!(field.apply_foam_pulse(0, f32::NAN).is_err());
+        assert!(field.apply_foam_pulse(0, -0.1).is_err());
+        assert!(field.apply_foam_pulse(4, 0.1).is_err());
+        assert_eq!(field.state_hash(), initial);
+
+        let added = field.apply_foam_pulse(0, 0.3).unwrap();
+        assert_eq!(added, 0.3);
+        assert_eq!(field.density()[0], 0.3);
+        assert_eq!(field.is_stranded()[0], 1);
+        assert_eq!(field.age_s()[0], 0.0);
+
+        let clamped = field.apply_foam_pulse(0, 10.0).unwrap();
+        assert!((clamped - 0.7).abs() < 1.0e-6);
+        assert_eq!(field.density()[0], field.config().max_density);
+
+        let revision = field.revision();
+        assert_eq!(field.apply_foam_pulse(0, 1.0).unwrap(), 0.0);
+        assert_eq!(field.revision(), revision);
+        assert_eq!(field.density()[1], 0.0);
     }
 }

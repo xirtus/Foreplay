@@ -703,13 +703,10 @@ impl SlapCompState {
                     let vn = Vec3::from_array(self.normal[i]).normalize_or(Vec3::Y);
                     let pn = Vec3::from_array(pbr.normal[i]).normalize_or(Vec3::Y);
                     let n_blend = vn.lerp(pn, t).normalize_or(Vec3::Y);
-                    let ndotl = n_blend.dot(Vec3::new(0.45, 0.82, 0.35).normalize()).clamp(0.15, 1.2);
-                    [
-                        shaded[0] * ndotl,
-                        shaded[1] * ndotl,
-                        shaded[2] * ndotl,
-                        1.0,
-                    ]
+                    let ndotl = n_blend
+                        .dot(Vec3::new(0.45, 0.82, 0.35).normalize())
+                        .clamp(0.15, 1.2);
+                    [shaded[0] * ndotl, shaded[1] * ndotl, shaded[2] * ndotl, 1.0]
                 }
             };
             out.push(px);
@@ -1299,9 +1296,9 @@ impl WgslBindKind {
 
     fn wgsl_decl(self, group: u32, binding: u32, name: &str) -> String {
         match self {
-            Self::Uniform => format!(
-                "@group({group}) @binding({binding}) var<uniform> {name}: CopUserUniforms;"
-            ),
+            Self::Uniform => {
+                format!("@group({group}) @binding({binding}) var<uniform> {name}: CopUserUniforms;")
+            }
             Self::StorageRoRgba => format!(
                 "@group({group}) @binding({binding}) var<storage, read> {name}: array<vec4<f32>>;"
             ),
@@ -1348,24 +1345,19 @@ pub fn compile_wgsl_cop_source(
 
     for line in raw_source.lines() {
         let trimmed = line.trim();
-        let directive = trimmed
-            .strip_prefix("//")
-            .map(str::trim)
-            .unwrap_or(trimmed);
+        let directive = trimmed.strip_prefix("//").map(str::trim).unwrap_or(trimmed);
         if let Some(rest) = directive.strip_prefix("#bind") {
             let spec = rest.trim();
             let Some((raw_name, raw_ty)) = spec.split_once(':') else {
                 return Err(TerrainError::WgslValidation {
                     label: label.to_owned(),
-                    message: format!("invalid #bind directive `{trimmed}` (expected `#bind <name> : <type>`)"),
+                    message: format!(
+                        "invalid #bind directive `{trimmed}` (expected `#bind <name> : <type>`)"
+                    ),
                 });
             };
             let name = raw_name.trim().to_owned();
-            if name.is_empty()
-                || !name
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '_')
-            {
+            if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
                 return Err(TerrainError::WgslValidation {
                     label: label.to_owned(),
                     message: format!("invalid #bind identifier `{name}`"),
@@ -1409,8 +1401,8 @@ pub fn compile_wgsl_cop_source(
     }
 
     let mut prelude = String::new();
-    let needs_uniform_struct = !has_uniform_struct
-        && bindings.iter().any(|b| b.kind == WgslBindKind::Uniform);
+    let needs_uniform_struct =
+        !has_uniform_struct && bindings.iter().any(|b| b.kind == WgslBindKind::Uniform);
     if needs_uniform_struct {
         prelude.push_str(
             "struct CopUserUniforms {\n    dims: vec4<u32>,\n    params0: vec4<f32>,\n    params1: vec4<f32>,\n};\n",
@@ -2113,9 +2105,13 @@ impl PolyCopGraph {
         let slot = self
             .slots
             .get(id.index as usize)
-            .ok_or(TerrainError::InvalidParameter(format!("unknown CopNode {id}")))?;
+            .ok_or(TerrainError::InvalidParameter(format!(
+                "unknown CopNode {id}"
+            )))?;
         if slot.generation != id.generation {
-            return Err(TerrainError::InvalidParameter(format!("stale CopNode {id}")));
+            return Err(TerrainError::InvalidParameter(format!(
+                "stale CopNode {id}"
+            )));
         }
         slot.node
             .as_ref()
@@ -2126,9 +2122,13 @@ impl PolyCopGraph {
         let slot = self
             .slots
             .get_mut(id.index as usize)
-            .ok_or(TerrainError::InvalidParameter(format!("unknown CopNode {id}")))?;
+            .ok_or(TerrainError::InvalidParameter(format!(
+                "unknown CopNode {id}"
+            )))?;
         if slot.generation != id.generation {
-            return Err(TerrainError::InvalidParameter(format!("stale CopNode {id}")));
+            return Err(TerrainError::InvalidParameter(format!(
+                "stale CopNode {id}"
+            )));
         }
         slot.node
             .as_mut()
@@ -2313,10 +2313,18 @@ impl CopBuiltinOp {
 
     const fn spec(self) -> (&'static str, &'static str, &'static str) {
         match self {
-            Self::WorleyCell => ("cop_worley_cell", COP_WORLEY_CELL_WGSL, "cs_cop_worley_cell"),
+            Self::WorleyCell => (
+                "cop_worley_cell",
+                COP_WORLEY_CELL_WGSL,
+                "cs_cop_worley_cell",
+            ),
             Self::CurlWarp => ("cop_curl_warp", COP_CURL_WARP_WGSL, "cs_cop_curl_warp"),
             Self::SlopeBlur => ("cop_slope_blur", COP_SLOPE_BLUR_WGSL, "cs_cop_slope_blur"),
-            Self::StrataRamp => ("cop_strata_ramp", COP_STRATA_RAMP_WGSL, "cs_cop_strata_ramp"),
+            Self::StrataRamp => (
+                "cop_strata_ramp",
+                COP_STRATA_RAMP_WGSL,
+                "cs_cop_strata_ramp",
+            ),
             Self::CurvatureWear => (
                 "cop_curvature_wear",
                 COP_CURVATURE_WEAR_WGSL,
@@ -2346,12 +2354,7 @@ impl CopBuiltinOp {
             Self::SlopeBlur | Self::StrataRamp => &[Uniform, StorageRo, StorageRo, StorageRw],
             Self::MixBlend => &[Uniform, StorageRo, StorageRo, StorageRo, StorageRw],
             Self::ChannelPack => &[
-                Uniform,
-                StorageRo,
-                StorageRo,
-                StorageRo,
-                StorageRo,
-                StorageRw,
+                Uniform, StorageRo, StorageRo, StorageRo, StorageRo, StorageRw,
             ],
         }
     }
@@ -2419,7 +2422,10 @@ impl fmt::Debug for LiveCopGpuState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("LiveCopGpuState")
             .field("pipelines", &self.pipelines.len())
-            .field("dispatch_count", &self.dispatch_count.load(Ordering::Relaxed))
+            .field(
+                "dispatch_count",
+                &self.dispatch_count.load(Ordering::Relaxed),
+            )
             .finish()
     }
 }
@@ -2741,7 +2747,15 @@ impl PolyCopGpu {
                     params0: [cfg.frequency, cfg.jitter, cfg.gain, cfg.bias],
                     params1: [0.0; 4],
                 };
-                let rgba = self.run_builtin_rgba(live, CopBuiltinOp::WorleyCell, &u, &[], wg, len, vec4_bytes)?;
+                let rgba = self.run_builtin_rgba(
+                    live,
+                    CopBuiltinOp::WorleyCell,
+                    &u,
+                    &[],
+                    wg,
+                    len,
+                    vec4_bytes,
+                )?;
                 Ok(CopCable::Mono(CopRaster::new(
                     w,
                     h,
@@ -2758,7 +2772,15 @@ impl PolyCopGpu {
                     params0: [cfg.frequency, cfg.amplitude_m, cfg.epsilon_m, 0.0],
                     params1: [0.0; 4],
                 };
-                let rgba = self.run_builtin_rgba(live, CopBuiltinOp::CurlWarp, &u, &[&in0], wg, len, vec4_bytes)?;
+                let rgba = self.run_builtin_rgba(
+                    live,
+                    CopBuiltinOp::CurlWarp,
+                    &u,
+                    &[&in0],
+                    wg,
+                    len,
+                    vec4_bytes,
+                )?;
                 Ok(CopCable::Rgba(CopRaster::new(w, h, bounds, cell, rgba)?))
             }
             CopNodeKind::SlopeBlur(cfg) => {
@@ -2966,10 +2988,9 @@ impl PolyCopGpu {
             .map(|s| std::mem::size_of_val(*s) as u64)
             .fold(out_bytes, u64::max);
         let u_buf = create_uniform_buffer(&live.device, "cop_u", uniforms);
-        let mut scratch = live
-            .scratch
-            .lock()
-            .map_err(|_| TerrainError::BackendExecution("PolyCopGpu scratch mutex poisoned".into()))?;
+        let mut scratch = live.scratch.lock().map_err(|_| {
+            TerrainError::BackendExecution("PolyCopGpu scratch mutex poisoned".into())
+        })?;
         scratch.ensure_capacity(&live.device, max_in_bytes);
 
         let slots = [&scratch.in0, &scratch.in1, &scratch.in2, &scratch.in3];
@@ -2991,7 +3012,13 @@ impl PolyCopGpu {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("polycop_enc"),
             });
-        encode_compute_pass(&mut encoder, "polycop_pass", &live.pipelines[&op], &[&bg], wg);
+        encode_compute_pass(
+            &mut encoder,
+            "polycop_pass",
+            &live.pipelines[&op],
+            &[&bg],
+            wg,
+        );
         encoder.copy_buffer_to_buffer(&scratch.out, 0, &scratch.readback, 0, out_bytes);
         live.queue.submit(Some(encoder.finish()));
         live.dispatch_count.fetch_add(1, Ordering::Relaxed);
@@ -3062,19 +3089,19 @@ impl PolyCopGpu {
         let u_buf = create_uniform_buffer(&live.device, "user_cop_u", &u);
 
         let vec4_bytes = (len * std::mem::size_of::<[f32; 4]>()) as u64;
-        let mut scratch = live
-            .scratch
-            .lock()
-            .map_err(|_| TerrainError::BackendExecution("PolyCopGpu scratch mutex poisoned".into()))?;
+        let mut scratch = live.scratch.lock().map_err(|_| {
+            TerrainError::BackendExecution("PolyCopGpu scratch mutex poisoned".into())
+        })?;
         scratch.ensure_capacity(&live.device, vec4_bytes);
 
         let ro_slots = [&scratch.in0, &scratch.in1, &scratch.in2, &scratch.in3];
         let mut ro_cursor = 0_usize;
         let mut out_is_f32 = false;
 
-        let cache = live.user_pipelines.lock().map_err(|_| {
-            TerrainError::BackendExecution("user pipeline cache poisoned".into())
-        })?;
+        let cache = live
+            .user_pipelines
+            .lock()
+            .map_err(|_| TerrainError::BackendExecution("user pipeline cache poisoned".into()))?;
         let user_pipe = &cache[&compiled.source_hash];
 
         let mut bind_bufs: Vec<&wgpu::Buffer> = Vec::with_capacity(user_pipe.bindings.len());
@@ -3088,7 +3115,8 @@ impl PolyCopGpu {
                     } else {
                         vec![[0.0_f32; 4]; len]
                     };
-                    live.queue.write_buffer(slot, 0, bytemuck::cast_slice(&data));
+                    live.queue
+                        .write_buffer(slot, 0, bytemuck::cast_slice(&data));
                     bind_bufs.push(slot);
                     ro_cursor += 1;
                 }
@@ -3099,7 +3127,8 @@ impl PolyCopGpu {
                     } else {
                         vec![0.0_f32; len]
                     };
-                    live.queue.write_buffer(slot, 0, bytemuck::cast_slice(&data));
+                    live.queue
+                        .write_buffer(slot, 0, bytemuck::cast_slice(&data));
                     bind_bufs.push(slot);
                     ro_cursor += 1;
                 }
@@ -3120,7 +3149,13 @@ impl PolyCopGpu {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("user_cop_enc"),
             });
-        encode_compute_pass(&mut encoder, "user_cop_pass", &user_pipe.pipeline, &[&bg], wg);
+        encode_compute_pass(
+            &mut encoder,
+            "user_cop_pass",
+            &user_pipe.pipeline,
+            &[&bg],
+            wg,
+        );
         let copy_bytes = if out_is_f32 {
             (len * std::mem::size_of::<f32>()) as u64
         } else {
@@ -3218,7 +3253,13 @@ pub fn eval_cop_node_cpu(
                     let dpsi_dz = (pz_p - pz_m) / (2.0 * eps);
                     let curl = Vec2::new(dpsi_dz, -dpsi_dx) / freq.max(1e-4);
                     let off = (curl * cfg.amplitude_m) / cell;
-                    out.push(sample_rgba_bilinear(&src, w, h, x as f32 + off.x, z as f32 + off.y));
+                    out.push(sample_rgba_bilinear(
+                        &src,
+                        w,
+                        h,
+                        x as f32 + off.x,
+                        z as f32 + off.y,
+                    ));
                 }
             }
             Ok(CopCable::Rgba(CopRaster::new(w, h, bounds, cell, out)?))
@@ -3244,7 +3285,11 @@ pub fn eval_cop_node_cpu(
                         - guide[z_lo as usize * w as usize + x as usize])
                         / dz;
                     let g = Vec2::new(gx, gz);
-                    let dir = if g.length() > 1e-6 { -g.normalize() } else { Vec2::ZERO };
+                    let dir = if g.length() > 1e-6 {
+                        -g.normalize()
+                    } else {
+                        Vec2::ZERO
+                    };
 
                     let idx = z as usize * w as usize + x as usize;
                     let mut acc = src[idx];
@@ -3292,11 +3337,11 @@ pub fn eval_cop_node_cpu(
                         for x in 0..w {
                             let wx = bounds.x + x as f32 * cell;
                             let elev = elevs[z as usize * w as usize + x as usize];
-                            let fold = libm::sinf(
-                                wx * cfg.warp_frequency + wz * cfg.warp_frequency * 0.7,
-                            ) * cfg.warp_amplitude_m
-                                + wx * cfg.dip_tilt_xz.x
-                                + wz * cfg.dip_tilt_xz.y;
+                            let fold =
+                                libm::sinf(wx * cfg.warp_frequency + wz * cfg.warp_frequency * 0.7)
+                                    * cfg.warp_amplitude_m
+                                    + wx * cfg.dip_tilt_xz.x
+                                    + wz * cfg.dip_tilt_xz.y;
                             let phase = ((elev + fold) / period).rem_euclid(1.0);
                             let f_idx = phase * n as f32;
                             let i0 = (libm::floorf(f_idx) as usize) % n;
@@ -3325,9 +3370,9 @@ pub fn eval_cop_node_cpu(
                         elevs[cz * w as usize + cx]
                     };
                     let hc = read(x, z);
-                    let lap =
-                        (read(x - 1, z) + read(x + 1, z) + read(x, z - 1) + read(x, z + 1) - 4.0 * hc)
-                            * inv_c2;
+                    let lap = (read(x - 1, z) + read(x + 1, z) + read(x, z - 1) + read(x, z + 1)
+                        - 4.0 * hc)
+                        * inv_c2;
                     let convex = (-lap * cell * cfg.edge_gain * cfg.contrast).clamp(0.0, 1.0);
                     let concave = (lap * cell * cfg.cavity_gain * cfg.contrast).clamp(0.0, 1.0);
                     let combined = (0.5 + 0.5 * (convex - concave)).clamp(0.0, 1.0);
@@ -3417,14 +3462,16 @@ pub fn eval_cop_node_cpu(
                     let dh_dz = (elevs[z_hi as usize * w as usize + x as usize]
                         - elevs[z_lo as usize * w as usize + x as usize])
                         / dz;
-                    let n = Vec3::new(-dh_dx * strength, 1.0, -dh_dz * strength).normalize_or(Vec3::Y);
+                    let n =
+                        Vec3::new(-dh_dx * strength, 1.0, -dh_dz * strength).normalize_or(Vec3::Y);
                     out.push(n.to_array());
                 }
             }
             Ok(CopCable::Rgb(CopRaster::new(w, h, bounds, cell, out)?))
         }
         CopNodeKind::WgslCopNode(cfg) => {
-            let _compiled = compile_wgsl_cop_source(&cfg.label, &cfg.wgsl_source, &cfg.entry_point)?;
+            let _compiled =
+                compile_wgsl_cop_source(&cfg.label, &cfg.wgsl_source, &cfg.entry_point)?;
             let rgba = if let Some(in0) = inputs.first() {
                 in0.resample_to(w, h)?
                     .to_rgba_f32()
@@ -3579,7 +3626,8 @@ mod tests {
         // Invalid WGSL rejected at edit time
         let mut graph = PolyCopGraph::new(32, 32, Vec2::ZERO, 1.0);
         let bad = WgslCopNodeConfig {
-            wgsl_source: "// #bind u_cop : uniform\n@compute fn cs_custom_cop() { let x: u32 = 1.0; }".into(),
+            wgsl_source:
+                "// #bind u_cop : uniform\n@compute fn cs_custom_cop() { let x: u32 = 1.0; }".into(),
             ..Default::default()
         };
         assert!(matches!(
@@ -3612,22 +3660,37 @@ mod tests {
             )
             .unwrap();
         let worley = graph
-            .add_node("worley", CopNodeKind::WorleyCell(WorleyCellConfig::default()))
+            .add_node(
+                "worley",
+                CopNodeKind::WorleyCell(WorleyCellConfig::default()),
+            )
             .unwrap();
         let strata = graph
-            .add_node("strata", CopNodeKind::StrataRamp(StrataRampConfig::default()))
+            .add_node(
+                "strata",
+                CopNodeKind::StrataRamp(StrataRampConfig::default()),
+            )
             .unwrap();
         let wear = graph
-            .add_node("wear", CopNodeKind::CurvatureWear(CurvatureWearConfig::default()))
+            .add_node(
+                "wear",
+                CopNodeKind::CurvatureWear(CurvatureWearConfig::default()),
+            )
             .unwrap();
         let normal = graph
-            .add_node("normal", CopNodeKind::HeightToNormal(HeightToNormalConfig::default()))
+            .add_node(
+                "normal",
+                CopNodeKind::HeightToNormal(HeightToNormalConfig::default()),
+            )
             .unwrap();
         let mix = graph
             .add_node("mix", CopNodeKind::MixBlend(MixBlendConfig::default()))
             .unwrap();
         let pbr = graph
-            .add_node("pbr", CopNodeKind::PbrAssemble(PbrAssembleConfig::default()))
+            .add_node(
+                "pbr",
+                CopNodeKind::PbrAssemble(PbrAssembleConfig::default()),
+            )
             .unwrap();
         let slap = graph
             .add_node("slap", CopNodeKind::SlapComp(SlapCompConfig::default()))
@@ -3706,28 +3769,46 @@ mod tests {
             )
             .unwrap();
         let worley = graph
-            .add_node("worley", CopNodeKind::WorleyCell(WorleyCellConfig::default()))
+            .add_node(
+                "worley",
+                CopNodeKind::WorleyCell(WorleyCellConfig::default()),
+            )
             .unwrap();
         let curl = graph
             .add_node("curl", CopNodeKind::CurlWarp(CurlWarpConfig::default()))
             .unwrap();
         let slope_blur = graph
-            .add_node("slope_blur", CopNodeKind::SlopeBlur(SlopeBlurConfig::default()))
+            .add_node(
+                "slope_blur",
+                CopNodeKind::SlopeBlur(SlopeBlurConfig::default()),
+            )
             .unwrap();
         let strata = graph
-            .add_node("strata", CopNodeKind::StrataRamp(StrataRampConfig::default()))
+            .add_node(
+                "strata",
+                CopNodeKind::StrataRamp(StrataRampConfig::default()),
+            )
             .unwrap();
         let wear = graph
-            .add_node("wear", CopNodeKind::CurvatureWear(CurvatureWearConfig::default()))
+            .add_node(
+                "wear",
+                CopNodeKind::CurvatureWear(CurvatureWearConfig::default()),
+            )
             .unwrap();
         let pack = graph
-            .add_node("pack", CopNodeKind::ChannelPack(ChannelPackConfig::default()))
+            .add_node(
+                "pack",
+                CopNodeKind::ChannelPack(ChannelPackConfig::default()),
+            )
             .unwrap();
         let mix = graph
             .add_node("mix", CopNodeKind::MixBlend(MixBlendConfig::default()))
             .unwrap();
         let normal = graph
-            .add_node("normal", CopNodeKind::HeightToNormal(HeightToNormalConfig::default()))
+            .add_node(
+                "normal",
+                CopNodeKind::HeightToNormal(HeightToNormalConfig::default()),
+            )
             .unwrap();
         let custom = graph
             .add_node(
@@ -3755,7 +3836,9 @@ mod tests {
         let mut cache_gpu = PolyCopCache::new();
         let mut cache_cpu = PolyCopCache::new();
 
-        for target in [worley, curl, slope_blur, strata, wear, pack, mix, normal, custom] {
+        for target in [
+            worley, curl, slope_blur, strata, wear, pack, mix, normal, custom,
+        ] {
             let rg = gpu.evaluate(&graph, target, &mut cache_gpu).unwrap();
             let rc = offline.evaluate(&graph, target, &mut cache_cpu).unwrap();
             let g_rgba = rg.output.to_rgba_f32();
@@ -3773,4 +3856,3 @@ mod tests {
         assert!(gpu.gpu_dispatch_count() >= 9);
     }
 }
-

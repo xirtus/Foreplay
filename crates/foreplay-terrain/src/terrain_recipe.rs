@@ -84,7 +84,13 @@ pub fn cook_terrain_recipe_with_residual(
     let mut brush_strokes = &[][..];
     let mut work = 0usize;
     for feature in &recipe.features {
-        drainage_checks.extend(feature.drainage_probes().iter().copied().map(Vec2::from_array));
+        drainage_checks.extend(
+            feature
+                .drainage_probes()
+                .iter()
+                .copied()
+                .map(Vec2::from_array),
+        );
         match feature {
             TerrainFeature::Ridge {
                 points_m,
@@ -153,7 +159,11 @@ pub fn cook_terrain_recipe_with_residual(
                     radius_m: *radius_m,
                 });
             }
-            TerrainFeature::ProtectedCorridor { id, points_xz_m, radius_m } => {
+            TerrainFeature::ProtectedCorridor {
+                id,
+                points_xz_m,
+                radius_m,
+            } => {
                 pins.push(TerrainFeaturePin {
                     id: id.clone(),
                     centerline: points_xz_m.iter().copied().map(Vec2::from_array).collect(),
@@ -161,8 +171,12 @@ pub fn cook_terrain_recipe_with_residual(
                 });
             }
             TerrainFeature::WeatheredHillside {
-                channel_depth_m, channel_area_m2, terrace_rise_m, terrace_strength,
-                rock_relief_m, ..
+                channel_depth_m,
+                channel_area_m2,
+                terrace_rise_m,
+                terrace_strength,
+                rock_relief_m,
+                ..
             } => {
                 hillside = Some(HillsideWeathering {
                     channel_depth_m: *channel_depth_m,
@@ -224,10 +238,23 @@ pub fn cook_terrain_recipe_with_residual(
         let before = result.height.clone();
         apply_strokes(source, recipe, &mut result.height, brush_strokes)?;
         validate_brush_drainage(&before, &result.height, recipe)?;
-        let delta: Vec<_> = result.height.data.iter().zip(&base.data).map(|(new, old)| new - old).collect();
+        let delta: Vec<_> = result
+            .height
+            .data
+            .iter()
+            .zip(&base.data)
+            .map(|(new, old)| new - old)
+            .collect();
         result.changed_sample_count = delta.iter().filter(|&&value| value != 0.0).count();
-        result.max_delta_m = delta.iter().fold(0.0_f32, |peak, value| peak.max(value.abs()));
-        result.max_added_grade = max_d8_grade(&delta, base.width as usize, base.height as usize, base.cell_size);
+        result.max_delta_m = delta
+            .iter()
+            .fold(0.0_f32, |peak, value| peak.max(value.abs()));
+        result.max_added_grade = max_d8_grade(
+            &delta,
+            base.width as usize,
+            base.height as usize,
+            base.cell_size,
+        );
     }
     let outlets = recipe
         .features
@@ -383,7 +410,9 @@ mod tests {
             height: 129,
             origin_xz_m: [0.0, 0.0],
             cell_size_m: 0.25,
-            heights_m: (0..129).flat_map(|z| [2.0 - z as f32 * 0.0125; 129]).collect(),
+            heights_m: (0..129)
+                .flat_map(|z| [2.0 - z as f32 * 0.0125; 129])
+                .collect(),
         }
     }
 
@@ -401,7 +430,11 @@ mod tests {
     fn naturalization_roundtrips_and_preserves_pinned_support_drainage_and_seams() {
         let source = source();
         let mut naturalized = feature(GroundProfile::Forest, 0.0);
-        if let TerrainFeature::NaturalizedGround { drainage_probes_xz_m, .. } = &mut naturalized {
+        if let TerrainFeature::NaturalizedGround {
+            drainage_probes_xz_m,
+            ..
+        } = &mut naturalized
+        {
             drainage_probes_xz_m.push([16.0, 5.0]);
         }
         let recipe = TerrainRecipe {
@@ -436,7 +469,10 @@ mod tests {
             for x in 0..129 {
                 if x <= 8 || x >= 120 || z <= 12 || z >= 112 || (56..=72).contains(&x) {
                     let i = z * 129 + x;
-                    assert_eq!(source.heights_m[i].to_bits(), cooked.terrain.heights_m[i].to_bits());
+                    assert_eq!(
+                        source.heights_m[i].to_bits(),
+                        cooked.terrain.heights_m[i].to_bits()
+                    );
                 }
             }
         }
@@ -448,20 +484,33 @@ mod tests {
         };
         let mut scene = IrScene::new("TerrainForge test");
         let id = NodeId::new(1, 1).unwrap();
-        binding.insert_command(id, "Forest terrain".into()).unwrap().apply(&mut scene).unwrap();
+        binding
+            .insert_command(id, "Forest terrain".into())
+            .unwrap()
+            .apply(&mut scene)
+            .unwrap();
         let scene = IrScene::from_fscn_str(&scene.to_fscn_string()).unwrap();
-        assert_eq!(TerrainRecipeBinding::from_node(&scene.nodes[&id]).unwrap(), binding);
+        assert_eq!(
+            TerrainRecipeBinding::from_node(&scene.nodes[&id]).unwrap(),
+            binding
+        );
     }
 
     #[test]
     fn desert_wind_has_direction_and_maintained_grade_keeps_centimetre_relief() {
         let source = source();
-        let cook = |profile, direction, max_added_grade| cook_terrain_recipe(&source, &TerrainRecipe {
-            seed: 101,
-            features: vec![feature(profile, direction)],
-            max_added_grade,
-            ..TerrainRecipe::default()
-        }).unwrap();
+        let cook = |profile, direction, max_added_grade| {
+            cook_terrain_recipe(
+                &source,
+                &TerrainRecipe {
+                    seed: 101,
+                    features: vec![feature(profile, direction)],
+                    max_added_grade,
+                    ..TerrainRecipe::default()
+                },
+            )
+            .unwrap()
+        };
         let east = cook(GroundProfile::Desert, 0.0, 1.25);
         let north = cook(GroundProfile::Desert, 90.0, 1.25);
         assert!(
@@ -471,8 +520,15 @@ mod tests {
             east.accepted_scale,
             east.max_added_grade,
         );
-        assert!(east.terrain.heights_m.iter().zip(&north.terrain.heights_m)
-            .filter(|(a, b)| (*a - *b).abs() > 0.04).count() > 4000);
+        assert!(
+            east.terrain
+                .heights_m
+                .iter()
+                .zip(&north.terrain.heights_m)
+                .filter(|(a, b)| (*a - *b).abs() > 0.04)
+                .count()
+                > 4000
+        );
         let grade = cook(GroundProfile::MaintainedGrade, 0.0, 0.025);
         assert!((0.005..0.06).contains(&grade.max_delta_m));
         assert!(grade.max_added_grade <= 0.02501);

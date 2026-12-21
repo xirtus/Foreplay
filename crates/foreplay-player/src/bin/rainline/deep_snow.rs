@@ -1190,6 +1190,7 @@ pub(super) fn capture(path: &Path) -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::walk::PLAYER_WEIGHT_N;
 
     #[test]
     fn parked_truck_keeps_dismount_and_walking_outside_the_body() {
@@ -1350,5 +1351,100 @@ mod tests {
         assert!(receipt.residual_cut_m >= 0.24);
         assert!(receipt.deepest_section_speed_mps <= 1.7);
         assert!(receipt.final_station_m >= EXIT_M);
+    }
+
+    #[test]
+    fn shared_walker_is_measurably_slower_in_deep_loose_than_shallow_or_packed_snow() {
+        let lane = Lane::new().unwrap();
+        let world = World::build().unwrap();
+        let mut session = walking_session(&world, lane).unwrap();
+
+        let mut shallow = Field::new(lane);
+        let shallow_start = lane.point(1.8, 0.0);
+        let mut eye = Vec3::new(
+            shallow_start.x,
+            shallow.support_at(shallow_start) + 1.68,
+            shallow_start.y,
+        );
+        let mut walker = Walking::default();
+        let mut shallow_speed = 0.0f32;
+        for _ in 0..24 {
+            let events = walker
+                .shared_snow_tick(
+                    &mut eye,
+                    WalkInput {
+                        direction: lane.forward,
+                        ..WalkInput::default()
+                    },
+                    &mut session,
+                    &mut shallow,
+                )
+                .unwrap();
+            shallow_speed = shallow_speed.max(events.speed_mps);
+        }
+
+        let mut deep = Field::new(lane);
+        let deep_start = lane.point(3.6, 0.0);
+        let mut eye = Vec3::new(deep_start.x, deep.support_at(deep_start) + 1.68, deep_start.y);
+        let mut walker = Walking::default();
+        let mut deep_speed = 0.0f32;
+        let mut deep_cut = 0.0f64;
+        for _ in 0..24 {
+            let events = walker
+                .shared_snow_tick(
+                    &mut eye,
+                    WalkInput {
+                        direction: lane.forward,
+                        ..WalkInput::default()
+                    },
+                    &mut session,
+                    &mut deep,
+                )
+                .unwrap();
+            deep_speed = deep_speed.max(events.speed_mps);
+            deep_cut += events.body_sweep.map_or(0.0, |sweep| sweep.removed_kg);
+        }
+
+        let mut packed = Field::new(lane);
+        for step in 0..12 {
+            for _ in 0..12 {
+                assert!(packed.pack_boot(
+                    lane.point(3.6 + step as f32 * 0.085, 0.0),
+                    lane.forward,
+                    PLAYER_WEIGHT_N * 0.95,
+                    0.07
+                ));
+            }
+        }
+        let mut eye = Vec3::new(deep_start.x, packed.support_at(deep_start) + 1.68, deep_start.y);
+        let mut walker = Walking::default();
+        let mut packed_speed = 0.0f32;
+        for _ in 0..24 {
+            let events = walker
+                .shared_snow_tick(
+                    &mut eye,
+                    WalkInput {
+                        direction: lane.forward,
+                        ..WalkInput::default()
+                    },
+                    &mut session,
+                    &mut packed,
+                )
+                .unwrap();
+            packed_speed = packed_speed.max(events.speed_mps);
+        }
+
+        eprintln!(
+            "shared walker speed: shallow {shallow_speed:.3}, deep-loose {deep_speed:.3}, packed {packed_speed:.3}; deep cut {deep_cut:.2} kg"
+        );
+        assert!(deep_cut > 0.5, "the deep walker must have swept a trough");
+        assert!(
+            deep_speed + 0.35 < shallow_speed,
+            "deep loose snow must slow more than shallow snow"
+        );
+        assert!(
+            deep_speed + 0.25 < packed_speed,
+            "deep loose snow must slow more than packed snow"
+        );
     }
 }

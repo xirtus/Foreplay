@@ -27,9 +27,7 @@ use foreplay_render::gpu_foliage_cull::GpuFoliageInstance;
 use serde::{Deserialize, Serialize};
 
 use crate::cliffs::StrataStack;
-use crate::field::{
-    HeightField, RoadsideCell, RoadsideField, ScatterPoint, TerrainChunkOutput,
-};
+use crate::field::{HeightField, RoadsideCell, RoadsideField, ScatterPoint, TerrainChunkOutput};
 use crate::gpu_pool::TerrainComputeBackend;
 use crate::graph::{
     Cliff27DConfig, ColorizeConfig, ColorizePreset, CombineConfig, CombineOp, GraphCache,
@@ -724,7 +722,14 @@ impl MicroReliefWaveletUpscaler {
         coarse_cells: u32,
         subdivision: u32,
     ) -> Result<MicroReliefTileOutput> {
-        self.upscale_tile_with_litter(height, strata, None, tile_origin_cell, coarse_cells, subdivision)
+        self.upscale_tile_with_litter(
+            height,
+            strata,
+            None,
+            tile_origin_cell,
+            coarse_cells,
+            subdivision,
+        )
     }
 
     /// Upscale a coarse `1m/texel` window conditioned on `(height, slope, strata, root_litter_mask)`.
@@ -745,12 +750,12 @@ impl MicroReliefWaveletUpscaler {
         }
         let out_w = coarse_cells.saturating_mul(subdivision);
         let out_h = coarse_cells.saturating_mul(subdivision);
-        let total = (out_w as usize)
-            .checked_mul(out_h as usize)
-            .ok_or(TerrainError::InvalidDimensions {
+        let total = (out_w as usize).checked_mul(out_h as usize).ok_or(
+            TerrainError::InvalidDimensions {
                 width: out_w,
                 height: out_h,
-            })?;
+            },
+        )?;
 
         let texel_size_m = height.cell_size / subdivision as f32;
         let base_origin = height.cell_world_pos(
@@ -831,7 +836,12 @@ impl MicroReliefWaveletUpscaler {
         let uniforms = GpuMicroReliefUniforms {
             dims: [out_w, out_h, coarse_w, coarse_h],
             origin_scale: [origin_xz.x, origin_xz.y, texel_size_m, coarse_cell_size],
-            params: [self.micro_amplitude_m, fold_seed_u64(self.seed) as f32, 0.0, 0.0],
+            params: [
+                self.micro_amplitude_m,
+                fold_seed_u64(self.seed) as f32,
+                0.0,
+                0.0,
+            ],
             seed_bits: [fold_seed_u64(self.seed), 0, 0, 0],
         };
 
@@ -1329,7 +1339,9 @@ impl LiveDriveSculptSession {
                 (hits, 0_usize, clean)
             } else {
                 // Evaluate DAG lazily via GraphCache (upstream unchanged nodes hit cache!).
-                let report = self.graph.evaluate_node(target_node, &mut self.cache, backend)?;
+                let report = self
+                    .graph
+                    .evaluate_node(target_node, &mut self.cache, backend)?;
                 let mut world = (*report.output).clone();
                 if !self.pending_strokes.is_empty() {
                     let pending = std::mem::take(&mut self.pending_strokes);
@@ -1351,10 +1363,8 @@ impl LiveDriveSculptSession {
             let (profile, corridors) = compile_graph_corridors(&self.graph);
             self.cached_corridors = Some((cur_hash, profile, corridors));
         }
-        let (_, road_profile, corridors) = self
-            .cached_corridors
-            .as_ref()
-            .expect("corridors populated");
+        let (_, road_profile, corridors) =
+            self.cached_corridors.as_ref().expect("corridors populated");
 
         let world = self
             .cached_world
@@ -1446,10 +1456,14 @@ fn apply_stroke_to_heightfield(hf: &mut HeightField, stroke: SculptBrushStroke) 
     let r_sq = r * r;
     let w = hf.width as i32;
     let h = hf.height as i32;
-    let x0 = (((stroke.center_xz.x - r - hf.bounds_min.x) / hf.cell_size).floor() as i32).clamp(0, w - 1);
-    let x1 = (((stroke.center_xz.x + r - hf.bounds_min.x) / hf.cell_size).ceil() as i32).clamp(0, w - 1);
-    let z0 = (((stroke.center_xz.y - r - hf.bounds_min.y) / hf.cell_size).floor() as i32).clamp(0, h - 1);
-    let z1 = (((stroke.center_xz.y + r - hf.bounds_min.y) / hf.cell_size).ceil() as i32).clamp(0, h - 1);
+    let x0 = (((stroke.center_xz.x - r - hf.bounds_min.x) / hf.cell_size).floor() as i32)
+        .clamp(0, w - 1);
+    let x1 =
+        (((stroke.center_xz.x + r - hf.bounds_min.x) / hf.cell_size).ceil() as i32).clamp(0, w - 1);
+    let z0 = (((stroke.center_xz.y - r - hf.bounds_min.y) / hf.cell_size).floor() as i32)
+        .clamp(0, h - 1);
+    let z1 =
+        (((stroke.center_xz.y + r - hf.bounds_min.y) / hf.cell_size).ceil() as i32).clamp(0, h - 1);
 
     for gz in z0..=z1 {
         let wz = hf.bounds_min.y + gz as f32 * hf.cell_size;
@@ -1500,8 +1514,7 @@ fn extract_dirty_region_update(
     let patch_origin = hf.cell_world_pos(gx0, gz0);
     let mut sub_heights = Vec::with_capacity((sub_w * sub_h) as usize);
     let mut sub_roadside = Vec::with_capacity((sub_w * sub_h) as usize);
-    let rf_match =
-        world.roadside.width == hf.width && world.roadside.height == hf.height;
+    let rf_match = world.roadside.width == hf.width && world.roadside.height == hf.height;
 
     for lz in 0..sub_h {
         let gz = gz0 + lz;
@@ -1765,7 +1778,9 @@ mod tests {
             }
         }
         let strata = StrataStack::default();
-        let tile = upscaler.upscale_tile(&hf, Some(&strata), [2, 2], 1, 50).unwrap();
+        let tile = upscaler
+            .upscale_tile(&hf, Some(&strata), [2, 2], 1, 50)
+            .unwrap();
         assert_eq!(tile.width, 50);
         assert_eq!(tile.height, 50);
         assert!((tile.texel_size_m - 0.02).abs() < 1e-6);
@@ -1825,12 +1840,20 @@ mod tests {
                         mix4(3),
                     );
                     let idx = z as usize * gpu_tile.width as usize + x as usize;
-                    max_d_err = max_d_err.max((gpu_tile.height_deltas[idx] - cpu_s.micro_height_delta).abs());
-                    max_n_err = max_n_err.max((gpu_tile.normals[idx] - cpu_s.micro_normal).length());
+                    max_d_err = max_d_err
+                        .max((gpu_tile.height_deltas[idx] - cpu_s.micro_height_delta).abs());
+                    max_n_err =
+                        max_n_err.max((gpu_tile.normals[idx] - cpu_s.micro_normal).length());
                 }
             }
-            assert!(max_d_err < 1e-4, "MicroRelief GPU/CPU delta max_err = {max_d_err}");
-            assert!(max_n_err < 5e-4, "MicroRelief GPU/CPU normal max_err = {max_n_err}");
+            assert!(
+                max_d_err < 1e-4,
+                "MicroRelief GPU/CPU delta max_err = {max_d_err}"
+            );
+            assert!(
+                max_n_err < 5e-4,
+                "MicroRelief GPU/CPU normal max_err = {max_n_err}"
+            );
         }
     }
 
@@ -1890,7 +1913,10 @@ mod tests {
         let r_sculpt = session.re_evaluate_dirty_region(&backend).unwrap();
         assert!(session.dirty_aabb().is_none());
         assert_eq!(r_sculpt.cache_misses, 0);
-        assert!(r_sculpt.heightfield.sample_bilinear(Vec2::new(64.0, 64.0)) > r0.heightfield.sample_bilinear(Vec2::new(64.0, 64.0)) + 4.0);
+        assert!(
+            r_sculpt.heightfield.sample_bilinear(Vec2::new(64.0, 64.0))
+                > r0.heightfield.sample_bilinear(Vec2::new(64.0, 64.0)) + 4.0
+        );
 
         // 3. Repeated clean query hits cache in sub-millisecond time (< 1000 us; typically < 100 us)
         let r_hit = session.re_evaluate_dirty_region(&backend).unwrap();
@@ -1927,7 +1953,10 @@ mod tests {
             river_splines: Vec::new(),
         };
         let bytes = empty_seed.to_seed_bytes().unwrap();
-        assert_eq!(CompactWorldSeed::from_seed_bytes(&bytes).unwrap(), empty_seed);
+        assert_eq!(
+            CompactWorldSeed::from_seed_bytes(&bytes).unwrap(),
+            empty_seed
+        );
         assert!(empty_seed.serialized_byte_size().unwrap() < 1024);
 
         // Upscale tile invalid zero dimensions return InvalidDimensions

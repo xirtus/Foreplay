@@ -1,6 +1,8 @@
-//! Experiment: can `CausalEcsWorld` use the single-dispatch exclusive
-//! `step_causal_physics_world_system` (the path `SimWorld` already uses) instead of
-//! the five-system `register_causal_ecs_systems` schedule, with identical digests?
+//! Regression evidence for the `CausalEcsWorld` schedule-layout optimization:
+//! the five-system `register_causal_ecs_systems` schedule and the single-dispatch
+//! exclusive `step_causal_physics_world_system` path (now used by `CausalEcsWorld`,
+//! and already used by `SimWorld`) must produce identical digests on the megawave
+//! single-cell scenario and on a populated AVBD + cloth + snow + cluster world.
 //!
 //! Run with:
 //!   CARGO_TARGET_DIR=/tmp/foreplay-megawave-tps-target \
@@ -18,19 +20,20 @@ use foreplay_physics::avbd::{AvbdNode, AvbdRigidBody};
 use foreplay_physics::bspline_cloth::BSplineClothPatch;
 use foreplay_physics::xtricky_snow::SnowpackField;
 use foreplay_sim::{
-    CausalEcsPhase, CausalEcsWorld, CausalSemanticCluster, CausalWorldFieldResource,
-    LangSplatDictResource, SimAvbdWorldResource, SimBSplineCloth, SimClock, SimEventQueue,
-    SimOutcome, SimSnowboarder, SnowpackFieldResource, StableEntityIndex, StableIdAllocator,
-    advance_clock, compute_causal_ecs_digest, register_causal_resources,
+    CausalEcsWorld, CausalSemanticCluster, CausalWorldFieldResource, LangSplatDictResource,
+    SimAvbdWorldResource, SimBSplineCloth, SimClock, SimEventQueue, SimOutcome, SimSnowboarder,
+    SnowpackFieldResource, StableEntityIndex, StableIdAllocator, advance_clock,
+    compute_causal_ecs_digest, register_causal_ecs_systems, register_causal_resources,
     step_causal_physics_world_system,
 };
 
-struct AltWorld {
+/// The pre-optimization schedule: `advance_clock` plus the five causal systems.
+struct FiveSystemWorld {
     world: World,
     schedule: Schedule,
 }
 
-fn alt_new(hz: u32) -> AltWorld {
+fn five_system_new(hz: u32) -> FiveSystemWorld {
     let mut world = World::new();
     world.insert_resource(SimClock::new(hz));
     world.insert_resource(StableIdAllocator::default());
@@ -39,21 +42,12 @@ fn alt_new(hz: u32) -> AltWorld {
     register_causal_resources(&mut world);
 
     let mut schedule = Schedule::default();
-    schedule.configure_sets(
-        (
-            CausalEcsPhase::Clock,
-            CausalEcsPhase::CausalField,
-            CausalEcsPhase::Physics,
-            CausalEcsPhase::SemanticSync,
-        )
-            .chain(),
-    );
-    schedule.add_systems(advance_clock.in_set(CausalEcsPhase::Clock));
-    schedule.add_systems(step_causal_physics_world_system.in_set(CausalEcsPhase::Physics));
-    AltWorld { world, schedule }
+    schedule.add_systems(advance_clock.in_set(foreplay_sim::CausalEcsPhase::Clock));
+    register_causal_ecs_systems(&mut schedule);
+    FiveSystemWorld { world, schedule }
 }
 
-impl AltWorld {
+impl FiveSystemWorld {
     fn step_ticks(&mut self, count: u32) {
         for _ in 0..count {
             self.schedule.run(&mut self.world);
@@ -63,80 +57,83 @@ impl AltWorld {
 
 fn median(samples: &[f64]) -> f64 {
     let mut sorted = samples.to_vec();
-    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    sorted.sort_by(|a, b| a.total_cmp(b));
     sorted[sorted.len() / 2]
 }
 
 #[test]
 fn exclusive_schedule_matches_five_system_schedule_and_is_faster() {
-    // ---- Single-cell verifier scenario: digest equality + interleaved timing ----
     let mut five_tps = Vec::new();
-    let mut one_tps = Vec::new();
+    let mut exclusive_tps = Vec::new();
     for round in 0..8 {
-        let mut a = CausalEcsWorld::new(120);
-        let mut b = alt_new(120);
+        // `CausalEcsWorld` now runs the single-dispatch exclusive path.
+        let mut exclusive = CausalEcsWorld::new(120);
+        let mut five = five_system_new(120);
         let c0 = WorldFieldCell32::with_card(ResponseCardId::DryTimber, 25.0);
-        a.world_field_mut()
+        exclusive
+            .world_field_mut()
             .set_cell(FieldCellCoord { x: 0, y: 0, z: 0 }, c0);
-        b.world
+        five.world
             .resource_mut::<CausalWorldFieldResource>()
             .0
             .set_cell(FieldCellCoord { x: 0, y: 0, z: 0 }, c0);
 
         // Alternate which schedule runs first to spread any drift across both.
-        let (tps_five, tps_one) = if round % 2 == 0 {
+        let (tps_five, tps_exclusive) = if round % 2 == 0 {
             let t = Instant::now();
-            a.step_ticks(1_000);
+            five.step_ticks(1_000);
             let five = 1_000.0 / t.elapsed().as_secs_f64();
             let t = Instant::now();
-            b.step_ticks(1_000);
-            let one = 1_000.0 / t.elapsed().as_secs_f64();
-            (five, one)
+            exclusive.step_ticks(1_000);
+            let exclusive = 1_000.0 / t.elapsed().as_secs_f64();
+            (five, exclusive)
         } else {
             let t = Instant::now();
-            b.step_ticks(1_000);
-            let one = 1_000.0 / t.elapsed().as_secs_f64();
+            exclusive.step_ticks(1_000);
+            let exclusive = 1_000.0 / t.elapsed().as_secs_f64();
             let t = Instant::now();
-            a.step_ticks(1_000);
+            five.step_ticks(1_000);
             let five = 1_000.0 / t.elapsed().as_secs_f64();
-            (five, one)
+            (five, exclusive)
         };
-        let da = a.digest();
-        let db = compute_causal_ecs_digest(&mut b.world);
+        let da = exclusive.digest();
+        let db = compute_causal_ecs_digest(&mut five.world);
         assert_eq!(da, db, "single-cell digest mismatch on round {round}");
         five_tps.push(tps_five);
-        one_tps.push(tps_one);
-        println!("round {round}: five-system tps={tps_five:9.1} exclusive tps={tps_one:9.1}");
+        exclusive_tps.push(tps_exclusive);
+        println!(
+            "round {round}: five-system tps={tps_five:9.1} exclusive tps={tps_exclusive:9.1}"
+        );
     }
     println!(
         "single-cell median tps: five-system={:.1} exclusive={:.1} (min five={:.1} min exclusive={:.1})",
         median(&five_tps),
-        median(&one_tps),
+        median(&exclusive_tps),
         five_tps.iter().copied().fold(f64::INFINITY, f64::min),
-        one_tps.iter().copied().fold(f64::INFINITY, f64::min),
+        exclusive_tps.iter().copied().fold(f64::INFINITY, f64::min),
     );
 
-    // ---- Rich subsystem scenario: digest equality over AVBD + cloth + snow + clusters ----
-    let mut a = CausalEcsWorld::new(120);
-    let mut b = alt_new(120);
-    populate_rich(&mut a.world_mut());
-    populate_rich(&mut b.world);
+    // Rich subsystem scenario: digest equality over AVBD + cloth + snow + clusters.
+    let mut exclusive = CausalEcsWorld::new(120);
+    let mut five = five_system_new(120);
+    populate_rich(&mut exclusive.world_mut());
+    populate_rich(&mut five.world);
     let mut total = 0u32;
     for increment in [1u32, 2, 3, 4, 20, 30] {
         let t = Instant::now();
-        a.step_ticks(increment);
-        let ta = t.elapsed();
+        exclusive.step_ticks(increment);
+        let tx = t.elapsed();
         let t = Instant::now();
-        b.step_ticks(increment);
-        let tb = t.elapsed();
+        five.step_ticks(increment);
+        let tf = t.elapsed();
         total += increment;
         assert_eq!(
-            a.digest(),
-            compute_causal_ecs_digest(&mut b.world),
+            exclusive.digest(),
+            compute_causal_ecs_digest(&mut five.world),
             "rich-scenario digest mismatch after {total} ticks"
         );
         println!(
-            "rich: +{increment} ticks (total {total}) five={ta:?} exclusive={tb:?} digests match"
+            "rich: +{increment} ticks (total {total}) exclusive={tx:?} five={tf:?} digests match"
         );
     }
     println!("rich scenario: five-system and exclusive digests match at 1/3/6/10/30/60 ticks");
@@ -198,6 +195,8 @@ fn populate_rich(world: &mut World) {
     *world.resource_mut::<SnowpackFieldResource>() =
         SnowpackFieldResource::with_snowpack(snowpack, 0.6);
     spawn_causal_entity(world, (board, ForeplayTransform3D::default()));
+    // `step_causal_physics_world_system` is the exclusive path; referenced so a rename breaks here.
+    let _ = step_causal_physics_world_system;
 }
 
 fn spawn_causal_entity<B: bevy_ecs::bundle::Bundle>(world: &mut World, bundle: B) {

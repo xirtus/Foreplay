@@ -192,7 +192,11 @@ pub fn simulate_dunes(
 
     // Initialize sand thickness layer
     let mut sand = if let Some(sand_in) = initial_sand {
-        sand_in.data.iter().map(|&v| v.max(0.0)).collect::<Vec<f32>>()
+        sand_in
+            .data
+            .iter()
+            .map(|&v| v.max(0.0))
+            .collect::<Vec<f32>>()
     } else {
         let mut init = Vec::with_capacity(len);
         for z in 0..h {
@@ -202,13 +206,7 @@ pub fn simulate_dunes(
                 let slope_deg = bedrock.slope_degrees_at_cell(x as u32, z as u32);
                 let slope_trap = (1.0 - (slope_deg - 28.0).max(0.0) / 22.0).clamp(0.05, 1.0);
                 let n = 0.5
-                    + 0.5
-                        * sample_basis_2d(
-                            NoiseBasis::Simplex,
-                            wx * 0.035,
-                            wz * 0.035,
-                            seed32,
-                        );
+                    + 0.5 * sample_basis_2d(NoiseBasis::Simplex, wx * 0.035, wz * 0.035, seed32);
                 let along = Vec2::new(wx, wz).dot(wind);
                 let ripple = 0.72 + 0.28 * libm::sinf(along * 0.12 + n * 2.4);
                 init.push((config.sand_supply * slope_trap * ripple * (0.65 + 0.7 * n)).max(0.0));
@@ -223,8 +221,16 @@ pub fn simulate_dunes(
 
     // Slight conservative margin inside repose angle so 2D central-difference gradients
     // across curved dune slipfaces never overshoot repose_angle_deg + 1 deg
-    let angle_margin = if config.repose_angle_deg > 10.0 { 1.1 } else { 0.3 };
-    let repose_tan = libm::tanf((config.repose_angle_deg - angle_margin).max(1.0).to_radians());
+    let angle_margin = if config.repose_angle_deg > 10.0 {
+        1.1
+    } else {
+        0.3
+    };
+    let repose_tan = libm::tanf(
+        (config.repose_angle_deg - angle_margin)
+            .max(1.0)
+            .to_radians(),
+    );
     let hop_cells = (1.4 + config.wind_speed.clamp(0.0, 3.0) * 1.1).clamp(1.0, 4.5);
     let salt_rate = (0.28 * config.wind_speed.clamp(0.0, 3.0)).clamp(0.0, 0.7);
 
@@ -235,14 +241,7 @@ pub fn simulate_dunes(
         }
 
         // 1. Upwind 12-step raymarch for lee-side wind-shadowing behind ridges & cliffs
-        compute_wind_shadow_parallel(
-            w,
-            h,
-            cell_size,
-            wind,
-            &surface,
-            &mut wind_shadow,
-        );
+        compute_wind_shadow_parallel(w, h, cell_size, wind, &surface, &mut wind_shadow);
 
         // 2. Mass-conserving downwind saltation advection
         if config.wind_speed > 0.0 {
@@ -635,7 +634,10 @@ mod tests {
         let crest_sum: f32 = (0..32)
             .flat_map(|z| (0..48).map(move |x| crest_mask.get_f32(x, z)))
             .sum();
-        assert!(crest_sum > 1.0, "expected dune_crest_mask features, got {crest_sum}");
+        assert!(
+            crest_sum > 1.0,
+            "expected dune_crest_mask features, got {crest_sum}"
+        );
     }
 
     #[test]
@@ -682,7 +684,13 @@ mod tests {
         let diag_out = simulate_dunes(&flat, Some(&init_sand), &diag_cfg).unwrap();
         let mass_out: f32 = diag_out.sand_depth.data.iter().sum();
         assert!((mass_out - mass_in).abs() < 1e-2);
-        assert!(diag_out.sand_depth.data.iter().all(|&s| s.is_finite() && s >= 0.0));
+        assert!(
+            diag_out
+                .sand_depth
+                .data
+                .iter()
+                .all(|&s| s.is_finite() && s >= 0.0)
+        );
         for z in 1..31 {
             for x in 1..31 {
                 if diag_out.sand_depth.get(x, z).unwrap() > 0.05 {

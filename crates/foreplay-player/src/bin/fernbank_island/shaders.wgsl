@@ -1102,7 +1102,11 @@ fn vs_grass(v: GrassVertIn, inst: GrassInstIn) -> GrassVertOut {
     let root = inst.root_scale.xyz;
     let scale = inst.root_scale.w;
     let yaw = inst.params.x;
-    let tint_seed = inst.params.y;
+    let signed_tint = inst.params.y;
+    // A negative tint_seed is the eelgrass species flag; abs() remains the
+    // colour seed for both species so the positive-only land meadow is intact.
+    let eelgrass = signed_tint < 0.0;
+    let tint_seed = abs(signed_tint);
     let slope = inst.params.zw;
 
     // Smooth distance fade (95 m -> 125 m) so distant hills stay silky clean
@@ -1115,7 +1119,7 @@ fn vs_grass(v: GrassVertIn, inst: GrassInstIn) -> GrassVertOut {
         out.world_pos = root;
         out.normal = vec3<f32>(0.0, 1.0, 0.0);
         out.height_t = 0.0;
-        out.tint_seed = tint_seed;
+        out.tint_seed = signed_tint;
         out.blade_id = v.blade_id;
         return out;
     }
@@ -1134,31 +1138,57 @@ fn vs_grass(v: GrassVertIn, inst: GrassInstIn) -> GrassVertOut {
     // Terrain slope alignment from hyper_flora.wgsl
     p.y = p.y + dot(slope, p.xz - root.xz) * (1.0 - smoothstep(0.02, 0.39, height));
 
-    // Exact hyper_flora.wgsl 2-harmonic wind gust + flutter bend
     let time_s = frame.camera_pos.w;
-    let storm = clamp(frame.sun_dir.w, 0.0, 1.0);
-    let blade = smoothstep(0.0, 0.20, height);
-    let gust = sin(dot(p.xz, vec2<f32>(0.67, -0.29)) + time_s * 1.53);
-    let bend = sin(dot(p, vec3<f32>(-1.57, 1.46, 0.44)) + time_s * 2.65 + gust * 0.8);
-    let force = mix(vec2<f32>(0.18, -0.075), vec2<f32>(0.52, -0.24), storm * 0.65);
-    let amplitude = 0.6 * gust + 0.4 * bend;
-    var offset = amplitude * force * (blade * 0.48 + v.height_t * 0.18) * fade;
 
-    // Radial hero / camera grass parting (hyper_flora.wgsl)
-    let push = p.xz - frame.hero_pos.xz;
-    let distance2 = dot(push, push);
-    let passing = (1.0 - smoothstep(0.0, 1.25, distance2))
-        * (1.0 - smoothstep(0.45, 1.85, abs(frame.hero_pos.y - root.y)));
-    offset = offset + push * passing * blade * 0.88;
-    p.y = p.y - min(0.26, max(0.0, height) * 0.43) * passing;
+    if (eelgrass) {
+        // Eelgrass rides the same tuft mesh and 32-byte instance, but the
+        // land breeze is replaced by one slow shore-parallel surge. Every
+        // other tuft reads the same alongshore phase so neighbouring ribbons
+        // bow together, and height_t controls how far up the blade the bend
+        // reaches. This is a visual current-like sway, not a per-tick flow
+        // sample: no plant solver or simulation state is involved.
+        let current_dir = vec2<f32>(0.941, 0.338);
+        let along = dot(root.xz, current_dir);
+        let phase = along * 0.24 - time_s * 0.52;
+        let surge = 0.67 + 0.23 * sin(phase) + 0.10 * sin(along * 0.63 - time_s * 0.31 + 1.6);
+        let blade_breath = 0.075 * sin(time_s * 0.71 + v.blade_id * 6.2831 + along * 0.41);
+        let draw = clamp(surge + blade_breath, 0.12, 0.98);
+        let t = clamp(v.height_t, 0.0, 1.0);
+        let bow = t * t;
+        let bend = bow * height * fade * (0.24 + 0.58 * draw);
+        let sag = height * fade * bow * (0.26 * draw + 0.20 * draw * draw);
+        let cross_dir = vec2<f32>(-current_dir.y, current_dir.x);
+        let offset_xz = current_dir * bend
+            + cross_dir * (bow * height * fade * 0.06 * sin(phase * 0.73 + 2.1));
+        p.x = p.x + offset_xz.x;
+        p.z = p.z + offset_xz.y;
+        p.y = p.y - sag;
+    } else {
+        // Exact hyper_flora.wgsl 2-harmonic wind gust + flutter bend
+        let storm = clamp(frame.sun_dir.w, 0.0, 1.0);
+        let blade = smoothstep(0.0, 0.20, height);
+        let gust = sin(dot(p.xz, vec2<f32>(0.67, -0.29)) + time_s * 1.53);
+        let bend = sin(dot(p, vec3<f32>(-1.57, 1.46, 0.44)) + time_s * 2.65 + gust * 0.8);
+        let force = mix(vec2<f32>(0.18, -0.075), vec2<f32>(0.52, -0.24), storm * 0.65);
+        let amplitude = 0.6 * gust + 0.4 * bend;
+        var offset = amplitude * force * (blade * 0.48 + v.height_t * 0.18) * fade;
 
-    p = p + vec3<f32>(offset.x, 0.0, offset.y);
+        // Radial hero / camera grass parting (hyper_flora.wgsl)
+        let push = p.xz - frame.hero_pos.xz;
+        let distance2 = dot(push, push);
+        let passing = (1.0 - smoothstep(0.0, 1.25, distance2))
+            * (1.0 - smoothstep(0.45, 1.85, abs(frame.hero_pos.y - root.y)));
+        offset = offset + push * passing * blade * 0.88;
+        p.y = p.y - min(0.26, max(0.0, height) * 0.43) * passing;
+
+        p = p + vec3<f32>(offset.x, 0.0, offset.y);
+    }
 
     out.clip_pos = frame.view_proj * vec4<f32>(p, 1.0);
     out.world_pos = p;
     out.normal = safe_normalize(rotor * v.normal);
     out.height_t = v.height_t;
-    out.tint_seed = tint_seed;
+    out.tint_seed = signed_tint;
     out.blade_id = v.blade_id;
     return out;
 }
@@ -1170,6 +1200,12 @@ fn fs_grass(in: GrassVertOut, @builtin(front_facing) front_facing: bool) -> @loc
     let l = normalize(frame.sun_dir.xyz);
     let storm = clamp(frame.sun_dir.w, 0.0, 1.0);
 
+    // A negative tint_seed tags eelgrass; abs() keeps the colour seed for both
+    // species, so the land meadow path below is unchanged for positive values.
+    let eelgrass = in.tint_seed < 0.0;
+    let tint_seed = abs(in.tint_seed);
+    let h = clamp(in.height_t, 0.0, 1.0);
+
     // Upward-biased sunlit grass normal (hyper_flora.wgsl style)
     var n = normalize(select(-in.normal, in.normal, front_facing));
     n = normalize(n * 0.36 + vec3<f32>(0.0, 0.92, 0.0));
@@ -1179,12 +1215,52 @@ fn fs_grass(in: GrassVertOut, @builtin(front_facing) front_facing: bool) -> @loc
     let cool_meadow = vec3<f32>(0.08, 0.31, 0.085);
     let warm_meadow = vec3<f32>(0.24, 0.44, 0.11);
     let sunlit_tip = vec3<f32>(0.42, 0.58, 0.16);
-    var albedo = mix(cool_meadow, warm_meadow, clamp(in.tint_seed * 0.65 + meadow_patch * 0.55, 0.0, 1.0));
-    albedo = mix(albedo, sunlit_tip, pow(clamp(in.height_t, 0.0, 1.0), 1.6) * (0.42 + 0.25 * in.blade_id));
-    albedo = mix(albedo, albedo * 0.72, storm * 0.35);
+    var albedo = mix(cool_meadow, warm_meadow, clamp(tint_seed * 0.65 + meadow_patch * 0.55, 0.0, 1.0));
+    albedo = mix(albedo, sunlit_tip, pow(h, 1.6) * (0.42 + 0.25 * in.blade_id));
 
     // Root-to-tip ambient occlusion (0.42 -> 1.15)
-    let ao = mix(0.42, 1.15, clamp(in.height_t, 0.0, 1.0));
+    var ao = mix(0.42, 1.15, h);
+
+    if (eelgrass) {
+        // Submerged eelgrass: deep teal/olive body, lighter young tips,
+        // per-blade age, pale epiphyte stipple and settled silt at the root.
+        let eel_patch = fbm2(wp.xz * 0.31 + vec2<f32>(4.7, 9.3));
+        let eel_teal = vec3<f32>(0.026, 0.098, 0.082);
+        let eel_olive = vec3<f32>(0.098, 0.172, 0.058);
+        let eel_tip = vec3<f32>(0.295, 0.40, 0.135);
+        var eel_albedo = mix(eel_teal, eel_olive, clamp(tint_seed * 0.72 + eel_patch * 0.40, 0.0, 1.0));
+
+        // Age varies per blade so neighbouring ribbons in one tuft do not all
+        // turn over together; only the upper blade carries the aged tip.
+        let blade_age = fract(tint_seed * 5.37 + in.blade_id * 0.618 + 0.17);
+        eel_albedo = mix(eel_albedo, eel_tip, pow(h, 1.65) * (0.34 + 0.34 * blade_age));
+        let old_tip = smoothstep(0.55, 0.98, h) * smoothstep(0.60, 0.94, blade_age);
+        eel_albedo = mix(eel_albedo, vec3<f32>(0.25, 0.235, 0.105), old_tip * 0.55);
+
+        // Epiphyte flecks: fine world-space stipple, concentrated on older
+        // upper-mid blade surface and not on the fresh tip.
+        let epi_uv = vec2<f32>(wp.x * 9.0 + tint_seed * 7.3, wp.z * 9.0 + wp.y * 5.7 + in.blade_id * 2.1);
+        let epi_field = noise2(epi_uv) * 0.65 + noise2(epi_uv * 2.3 + vec2<f32>(11.0, 3.0)) * 0.35;
+        let epiphyte = smoothstep(0.55, 0.79, epi_field)
+            * smoothstep(0.28, 0.70, h) * (1.0 - smoothstep(0.82, 1.0, h))
+            * (0.35 + 0.65 * blade_age);
+        eel_albedo = mix(eel_albedo, vec3<f32>(0.30, 0.305, 0.17), epiphyte * 0.46);
+
+        // Silt settles toward the bed; a world-space patch keeps it uneven.
+        let silt_noise = noise2(wp.xz * 6.0 + vec2<f32>(tint_seed * 3.0, 1.7));
+        let silt = (1.0 - smoothstep(0.0, 0.34, h)) * (0.32 + 0.36 * silt_noise);
+        eel_albedo = mix(eel_albedo, vec3<f32>(0.135, 0.13, 0.085), clamp(silt, 0.0, 0.55));
+
+        // Canopy depth: denser patches are darker/more saturated; clearings
+        // catch more light. Derived only from the static world patch field.
+        let canopy = smoothstep(0.26, 0.74, fbm2(wp.xz * 0.52 + vec2<f32>(7.1, 2.3)));
+        eel_albedo = eel_albedo * mix(0.70, 1.10, canopy);
+        eel_albedo = eel_albedo * mix(0.74, 1.0, 0.28 + 0.72 * pow(h, 0.7));
+
+        albedo = eel_albedo;
+        ao = mix(0.20, 1.10, smoothstep(0.0, 0.92, h));
+    }
+    albedo = mix(albedo, albedo * 0.72, storm * 0.35);
 
     // Directional 3x3 PCF shadow reception
     let ndotl = abs(dot(n, l)) * 0.78 + 0.18;
@@ -1196,25 +1272,59 @@ fn fs_grass(in: GrassVertOut, @builtin(front_facing) front_facing: bool) -> @loc
         sun_vis = mix(shadow_pcf, mix(0.45, 1.0, shadow_pcf), storm * 0.65);
     }
 
+    let water_depth = max(0.0, SEA_LEVEL_Y - wp.y);
+    if (eelgrass) {
+        // Direct beam extinction through the water column (same coefficient
+        // as shade_solid). Eelgrass is always below mean sea level.
+        sun_vis = sun_vis * exp(-water_depth * 0.075);
+    }
+
     let sun_warm = frame.sun_color.rgb * vec3<f32>(1.04, 1.00, 0.92);
     let sun_rad = sun_warm * frame.sun_color.w * sun_vis;
 
     // Backlit sun translucency through thin blades
     let back_sss = pow(max(dot(v, -l), 0.0), 3.0) * (0.48 + 0.28 * in.height_t);
-    let trans_col = vec3<f32>(0.44, 0.72, 0.16) * albedo * sun_rad * back_sss;
+    var trans_tint = vec3<f32>(0.44, 0.72, 0.16);
+    if (eelgrass) {
+        // Underwater blades pass a cooler, slightly stronger green light and
+        // carry more of it toward the thin tip.
+        trans_tint = vec3<f32>(0.30, 0.66, 0.37) * (1.0 + 0.42 * h);
+    }
+    let trans_col = trans_tint * albedo * sun_rad * back_sss;
 
     // Dewy specular blade glint
-    let h = normalize(v + l);
-    let spec = pow(max(dot(n, h), 0.0), 28.0) * (0.045 + storm * 0.08) * sun_rad * in.height_t;
+    let half_vec = normalize(v + l);
+    let spec = pow(max(dot(n, half_vec), 0.0), 28.0) * (0.045 + storm * 0.08) * sun_rad * in.height_t;
 
     // Sky-blue hemisphere ambient fill
     let hemi = n.y * 0.5 + 0.5;
-    let sky_fill = mix(
+    var sky_fill = mix(
         frame.sky_horizon.rgb * vec3<f32>(0.42, 0.52, 0.68),
         frame.sky_zenith.rgb * vec3<f32>(0.68, 0.86, 1.18),
         hemi,
     );
+    if (eelgrass) {
+        // Cool downwelling light in the shallows, plus a soft canopy-top wrap
+        // so blades stay readable where the direct beam is in shadow.
+        sky_fill = sky_fill * vec3<f32>(0.46, 0.86, 0.95) * 0.90
+            + vec3<f32>(0.004, 0.028, 0.033);
+    }
     var color = (albedo * (sun_rad * ndotl * 0.42 + sky_fill * 0.52) + trans_col + spec) * ao;
+    if (eelgrass) {
+        let canopy_light = frame.sky_zenith.rgb * vec3<f32>(0.16, 0.34, 0.36) * (0.35 + 0.65 * h);
+        color = color + albedo * canopy_light * ao;
+    }
+
+    // Surf Cove's shore-optics compositor already multiplies every opaque
+    // receiver (grass included) by its depth-addressed caustic map as the
+    // water pass refracts it. Match shade_solid's legacy gate so caustics have
+    // one authority and are not applied twice.
+    if (eelgrass && wp.y < SEA_LEVEL_Y && frame.sky_horizon.w < 0.5) {
+        let caust = caustic_pattern(wp.xz, frame.camera_pos.w);
+        let caust_shadow = sample_shadow_pcf(wp, vec3<f32>(0.0, 1.0, 0.0), max(dot(n, l), 0.0));
+        let caust_atten = exp(-water_depth * 0.085) * (1.0 - storm * 0.65);
+        color = color + albedo * vec3<f32>(0.18, 0.88, 0.96) * caust * caust_shadow * caust_atten * 0.85;
+    }
 
     // Distance atmospheric fog
     let dist = length(frame.camera_pos.xyz - wp);

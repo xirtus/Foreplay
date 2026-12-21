@@ -2968,13 +2968,22 @@ pub(super) fn capture_rain_lens(
     let resolution = [1440_u32, 900_u32];
     let mut graphics = Graphics::offscreen(&world, resolution[0], resolution[1])?;
     let time = 5.25_f32;
-    // The narrow creek-eye view frames the dark waterfall rock in summer.
-    // Candidate positions are generated in camera space, so the same view
-    // is used for every control/live pair below.
+    // Candidate 563's fixed screen position is (0.764, 0.374). Aim the creek
+    // eye slightly up/right so that position falls across a leaf/sky edge
+    // instead of blurred rock or open sky. Candidate positions are generated
+    // in camera space, so the same view is used for every control/live pair.
+    let base_view = view(5);
+    let base_forward = (base_view.target - base_view.eye).normalize();
+    let base_right = base_forward.cross(Vec3::Y).normalize();
+    let base_up = base_right.cross(base_forward).normalize();
+    let focus = (base_forward
+        + base_right * (32.0 / 965.0)
+        + base_up * (60.0 / 965.0))
+        .normalize();
     let lens_view = View {
-        eye: Vec3::new(2.8, 2.84, -7.9),
-        target: Vec3::new(-4.3, 4.4, -14.8),
-        fov: 34.0,
+        eye: base_view.eye,
+        target: base_view.eye + focus * (base_view.target - base_view.eye).length(),
+        fov: base_view.fov,
     };
     play.session.select_season(Season::Summer);
     play.project_season(&mut graphics, lens_view.eye.xz(), 0.0);

@@ -196,25 +196,25 @@ pub(crate) fn cook_local_terrain_recipe(
             let hardness = strata.sample_hardness(pose).clamp(0.0, 1.0);
             let weathering = weathered.as_ref().map_or(0.0, |height| {
                 (height.data[patch_index] - current).clamp(-max_weathering_m, max_weathering_m)
-            })
-                * (1.0 - hardness * 0.65);
+            }) * (1.0 - hardness * 0.65);
             let surface = match &ground {
                 Some(ground) => ground.delta(&reshaped, x, z, point, weathering),
                 None => {
-                    weathering + compute_triplanar_displacement(
-                        pose,
-                        reshaped.normal_at_cell(x, z),
-                        &strata,
-                        &cliff,
-                    ).y
+                    weathering
+                        + compute_triplanar_displacement(
+                            pose,
+                            reshaped.normal_at_cell(x, z),
+                            &strata,
+                            &cliff,
+                        )
+                        .y
                 }
             };
             let external = residual_m.map_or(0.0, |values| {
                 values[index].clamp(-spec.max_delta_m, spec.max_delta_m)
             });
             let reshape = current - patch.data[patch_index];
-            let delta =
-                (reshape + (surface + external) * shape_weight) * boundary_weight;
+            let delta = (reshape + (surface + external) * shape_weight) * boundary_weight;
             if !delta.is_finite() {
                 return Err(invalid("local terrain edit produced a non-finite proposal"));
             }
@@ -284,17 +284,21 @@ pub(crate) fn cook_local_terrain_recipe(
 pub(crate) fn limit_against_baseline_descent(base: &HeightField, proposal: &mut [f32]) {
     let mut downhill: Vec<usize> = (0..base.data.len()).collect();
     downhill.sort_unstable_by(|&a, &b| {
-        base.data[b].total_cmp(&base.data[a]).then_with(|| a.cmp(&b))
+        base.data[b]
+            .total_cmp(&base.data[a])
+            .then_with(|| a.cmp(&b))
     });
-    let allowances: Vec<_> = (0..base.data.len()).map(|source| {
-        if on_boundary(base, source) {
-            return None;
-        }
-        d8_receiver(base, source).map(|receiver| {
-            let drop = (f64::from(base.data[source]) - f64::from(base.data[receiver])) * 0.75;
-            (receiver, drop as f32)
+    let allowances: Vec<_> = (0..base.data.len())
+        .map(|source| {
+            if on_boundary(base, source) {
+                return None;
+            }
+            d8_receiver(base, source).map(|receiver| {
+                let drop = (f64::from(base.data[source]) - f64::from(base.data[receiver])) * 0.75;
+                (receiver, drop as f32)
+            })
         })
-    }).collect();
+        .collect();
     for &source in &downhill {
         if let Some((receiver, allowed_drop)) = allowances[source]
             && proposal[receiver] > 0.0
@@ -608,7 +612,12 @@ mod tests {
         let incision = sample(24, 25);
         proposal[deposit] = 0.42;
         proposal[incision] = -0.36;
-        let before = base.data.iter().zip(&proposal).map(|(h, delta)| h + delta).collect();
+        let before = base
+            .data
+            .iter()
+            .zip(&proposal)
+            .map(|(h, delta)| h + delta)
+            .collect();
         let mut edited = base.clone();
         edited.data = before;
         assert!(d8_receiver(&edited, incision).is_none());

@@ -326,7 +326,7 @@ mod tests {
         );
         // Legacy generation 3 still decodes without a snapshot.
         assert_eq!(
-            decode(b"FSH\x03\x96\x00\x00\x00\x00\x02\x00\x00\x00"),
+            decode(b"FSH\x03\x96\x00\x00\x00\x00\x02\x00\x00\x00\x00"),
             Some(Checkpoint {
                 tick: 150,
                 fuel: false,
@@ -344,9 +344,10 @@ mod tests {
         assert_eq!(loaded.changes, vec![0, 150, 901]);
         assert_eq!(loaded.memory.as_ref(), Some(&memory));
         // A generation-3 payload also round-trips through the slot decoder.
-        let old_payload = b"FSH\x03\xe9\x00\x00\x00\x00\x01".to_vec();
+        let old_payload = b"FSH\x03\xe9\x00\x00\x00\x01\x01".to_vec();
         let old = decode(&old_payload).unwrap();
         assert_eq!(old.tick, 233);
+        assert!(old.fuel);
         assert!(old.changes.is_empty());
         assert!(old.memory.is_none());
         // Valid journal envelope, but the fuel flag contradicts empty history.
@@ -379,7 +380,12 @@ mod tests {
         let mut corrupt = b"FSH\x04\x00\x00\x00\x00\x01\x00\x00\x00\x00".to_vec();
         corrupt.extend_from_slice(&5_u32.to_le_bytes());
         corrupt.extend_from_slice(b"nope!");
-        slot.publish(2, &corrupt).unwrap();
+        let latest = slot
+            .candidates()
+            .unwrap()
+            .first()
+            .map_or(0, |candidate| candidate.revision);
+        slot.publish(latest, &corrupt).unwrap();
         assert!(load_from(&slot).unwrap().is_some());
 
         std::fs::write(directory.0.join(format!("{SLOT}.a")), b"torn write").unwrap();

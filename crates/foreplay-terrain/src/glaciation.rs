@@ -461,30 +461,38 @@ pub fn simulate_glaciation_with_params(
                     let mut deb_delta = 0.0_f32;
                     if x + 1 < w {
                         if q_r > 0.0 && ice[idx] > 1e-5 {
-                            deb_delta -= debris_load[idx] * (q_r * dt / (ice[idx] * cell_size)).min(0.8);
+                            deb_delta -=
+                                debris_load[idx] * (q_r * dt / (ice[idx] * cell_size)).min(0.8);
                         } else if q_r < 0.0 && ice[idx + 1] > 1e-5 {
-                            deb_delta += debris_load[idx + 1] * (-q_r * dt / (ice[idx + 1] * cell_size)).min(0.8);
+                            deb_delta += debris_load[idx + 1]
+                                * (-q_r * dt / (ice[idx + 1] * cell_size)).min(0.8);
                         }
                     }
                     if x > 0 {
                         if q_l < 0.0 && ice[idx] > 1e-5 {
-                            deb_delta -= debris_load[idx] * (-q_l * dt / (ice[idx] * cell_size)).min(0.8);
+                            deb_delta -=
+                                debris_load[idx] * (-q_l * dt / (ice[idx] * cell_size)).min(0.8);
                         } else if q_l > 0.0 && ice[idx - 1] > 1e-5 {
-                            deb_delta += debris_load[idx - 1] * (q_l * dt / (ice[idx - 1] * cell_size)).min(0.8);
+                            deb_delta += debris_load[idx - 1]
+                                * (q_l * dt / (ice[idx - 1] * cell_size)).min(0.8);
                         }
                     }
                     if z + 1 < h {
                         if q_u > 0.0 && ice[idx] > 1e-5 {
-                            deb_delta -= debris_load[idx] * (q_u * dt / (ice[idx] * cell_size)).min(0.8);
+                            deb_delta -=
+                                debris_load[idx] * (q_u * dt / (ice[idx] * cell_size)).min(0.8);
                         } else if q_u < 0.0 && ice[idx + w] > 1e-5 {
-                            deb_delta += debris_load[idx + w] * (-q_u * dt / (ice[idx + w] * cell_size)).min(0.8);
+                            deb_delta += debris_load[idx + w]
+                                * (-q_u * dt / (ice[idx + w] * cell_size)).min(0.8);
                         }
                     }
                     if z > 0 {
                         if q_d < 0.0 && ice[idx] > 1e-5 {
-                            deb_delta -= debris_load[idx] * (-q_d * dt / (ice[idx] * cell_size)).min(0.8);
+                            deb_delta -=
+                                debris_load[idx] * (-q_d * dt / (ice[idx] * cell_size)).min(0.8);
                         } else if q_d > 0.0 && ice[idx - w] > 1e-5 {
-                            deb_delta += debris_load[idx - w] * (q_d * dt / (ice[idx - w] * cell_size)).min(0.8);
+                            deb_delta += debris_load[idx - w]
+                                * (q_d * dt / (ice[idx - w] * cell_size)).min(0.8);
                         }
                     }
                     debris_next[idx] = (debris_load[idx] + deb_delta).max(0.0);
@@ -567,7 +575,10 @@ pub fn simulate_glaciation_with_params(
             } else {
                 0.0
             };
-            moraine_vals[idx] = dep_norm.max(margin_factor * 0.6).max(scree_factor).clamp(0.0, 1.0);
+            moraine_vals[idx] = dep_norm
+                .max(margin_factor * 0.6)
+                .max(scree_factor)
+                .clamp(0.0, 1.0);
         }
     }
 
@@ -597,7 +608,14 @@ fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
 }
 
 #[inline]
-fn cell_grad(grid: &[f32], w: usize, h: usize, x: usize, z: usize, cell_size: f32) -> bevy_math::Vec2 {
+fn cell_grad(
+    grid: &[f32],
+    w: usize,
+    h: usize,
+    x: usize,
+    z: usize,
+    cell_size: f32,
+) -> bevy_math::Vec2 {
     let x_lo = x.saturating_sub(1);
     let x_hi = (x + 1).min(w - 1);
     let z_lo = z.saturating_sub(1);
@@ -647,8 +665,8 @@ fn steepest_downslope_cell(grid: &[f32], w: usize, h: usize, x: usize, z: usize)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy_math::Vec2;
     use crate::gpu_pool::validate_wgsl_naga;
+    use bevy_math::Vec2;
 
     #[test]
     fn glacier_carves_u_shaped_valley_above_ela_and_spares_below_ela() {
@@ -708,7 +726,8 @@ mod tests {
         //    In the initial V, h(25) - h(24) == 5.2 m (sharp V). After glacial widening/rounding,
         //    the inner floor drop (h(25) - h(24)) decreases while outer walls remain steep!
         let v_inner_step_before = hf.get(25, 14).unwrap() - hf.get(24, 14).unwrap();
-        let u_inner_step_after = out.bedrock.get(25, 14).unwrap() - out.bedrock.get(24, 14).unwrap();
+        let u_inner_step_after =
+            out.bedrock.get(25, 14).unwrap() - out.bedrock.get(24, 14).unwrap();
         assert!(
             u_inner_step_after < v_inner_step_before - 0.15,
             "glacial abrasion must round/widen V-keel into U-floor: before={v_inner_step_before}, after={u_inner_step_after}"
@@ -737,7 +756,12 @@ mod tests {
         let b = simulate_glaciation_with_params(&hf, &params).unwrap();
         assert_eq!(a.bedrock.data, b.bedrock.data);
         assert_eq!(a.ice_thickness.data, b.ice_thickness.data);
-        assert!(a.ice_thickness.data.iter().all(|&v| v.is_finite() && v >= 0.0));
+        assert!(
+            a.ice_thickness
+                .data
+                .iter()
+                .all(|&v| v.is_finite() && v >= 0.0)
+        );
         assert!(a.bedrock.data.iter().all(|&v| v.is_finite()));
 
         // Invalid parameter guard

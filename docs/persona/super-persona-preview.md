@@ -41,6 +41,15 @@ never saved)** (below the Super Persona undo/redo row):
    leaves the body-controls preview active and shows the env hints (no project
    change). The checkbox is enabled only when the project carries a
    `humanoit_macro` snapshot.
+8. A **DnaV28Character preview — MC Tina DNA 2.8 (opt-in)** checkbox (round
+   35), below the MHR body preview. Default off, so the body-controls/macro
+   previews above are unchanged. When on it loads the official MC Tina face
+   DNA 2.8 fixture (or `FOREPLAY_MC_TINA_FACE_DNA`), calls the owned
+   `DnaV28Character` `evaluate` + `skin` (neutral raw=0, LOD0) and renders
+   Clay at the same 768×768 preview size; it shows the source path and a
+   summary (9 meshes · 33,845 DNA positions · layout verts/tris · joint
+   outputs/PSD · moved/max mm). See
+   [research/g3-3-dna-v28-preview-consumer.md](research/g3-3-dna-v28-preview-consumer.md).
 
 The base GLB is read-only and the preview is **editor memory only**: it is not
 in `SuperPersonaProject`, not in the project JSON, does not bump the revision,

@@ -92,13 +92,25 @@ pub fn compute_analytical_masks(height: &HeightField, sun_dir: Vec3) -> Analytic
 
     let ray_dirs: [(f32, f32); 8] = [
         (1.0, 0.0),
-        (std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2),
+        (
+            std::f32::consts::FRAC_1_SQRT_2,
+            std::f32::consts::FRAC_1_SQRT_2,
+        ),
         (0.0, 1.0),
-        (-std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2),
+        (
+            -std::f32::consts::FRAC_1_SQRT_2,
+            std::f32::consts::FRAC_1_SQRT_2,
+        ),
         (-1.0, 0.0),
-        (-std::f32::consts::FRAC_1_SQRT_2, -std::f32::consts::FRAC_1_SQRT_2),
+        (
+            -std::f32::consts::FRAC_1_SQRT_2,
+            -std::f32::consts::FRAC_1_SQRT_2,
+        ),
         (0.0, -1.0),
-        (std::f32::consts::FRAC_1_SQRT_2, -std::f32::consts::FRAC_1_SQRT_2),
+        (
+            std::f32::consts::FRAC_1_SQRT_2,
+            -std::f32::consts::FRAC_1_SQRT_2,
+        ),
     ];
 
     let sun_horiz = Vec2::new(sun.x, sun.z);
@@ -276,7 +288,8 @@ pub fn compute_analytical_masks(height: &HeightField, sun_dir: Vec3) -> Analytic
                 (1.0 - (m.slope_deg - 34.0) / 22.0).clamp(0.0, 1.0)
             };
             let foot_concavity = (m.profile * 12.0).clamp(0.0, 0.35);
-            let scree_val = (repose_band * (0.35 + 0.65 * max_uphill_cliff) + foot_concavity * repose_band)
+            let scree_val = (repose_band * (0.35 + 0.65 * max_uphill_cliff)
+                + foot_concavity * repose_band)
                 .clamp(0.0, 1.0);
 
             // Moisture: Topographic Wetness Index + valley convergence + shade retention.
@@ -285,8 +298,8 @@ pub fn compute_analytical_masks(height: &HeightField, sun_dir: Vec3) -> Analytic
             let twi_norm = ((twi_raw + 0.5) / 8.5).clamp(0.0, 1.0);
             let valley_conv = (m.plan * 16.0).clamp(0.0, 0.25);
             let shade_ret = (1.0 - m.ao) * 0.15 + (1.0 - m.solar) * 0.12;
-            let moisture_val = (0.68 * twi_norm + 0.22 * flow_norm + valley_conv + shade_ret)
-                .clamp(0.0, 1.0);
+            let moisture_val =
+                (0.68 * twi_norm + 0.22 * flow_norm + valley_conv + shade_ret).clamp(0.0, 1.0);
 
             *out = [
                 m.slope_deg,
@@ -316,7 +329,8 @@ pub fn compute_analytical_masks(height: &HeightField, sun_dir: Vec3) -> Analytic
     let hu = h as u32;
     AnalyticalMasks {
         slope_deg: MaskField::from_f32("slope_deg", wu, hu, slope_buf).expect("valid dims"),
-        plan_curvature: MaskField::from_f32("plan_curvature", wu, hu, plan_buf).expect("valid dims"),
+        plan_curvature: MaskField::from_f32("plan_curvature", wu, hu, plan_buf)
+            .expect("valid dims"),
         profile_curvature: MaskField::from_f32("profile_curvature", wu, hu, profile_buf)
             .expect("valid dims"),
         horizon_ao: MaskField::from_f32("horizon_ao", wu, hu, ao_buf).expect("valid dims"),
@@ -457,7 +471,8 @@ pub fn apply_colorize(
     let (min_h, max_h) = height.min_max();
     let inv_span = 1.0 / (max_h - min_h).max(1.0);
 
-    let use_masks = masks.slope_deg.width == height.width && masks.slope_deg.height == height.height;
+    let use_masks =
+        masks.slope_deg.width == height.width && masks.slope_deg.height == height.height;
     let use_roadside =
         roadside.is_some_and(|rf| rf.width == height.width && rf.height == height.height);
 
@@ -494,7 +509,9 @@ pub fn apply_colorize(
                 * (1.0 - ((slope - 48.0) / 26.0).clamp(0.0, 1.0));
             let wet_w = (flow * 0.65 + (moist - 0.55).max(0.0) * 1.1).clamp(0.0, 1.0)
                 * (1.0 - rock_w * 0.7);
-            let veg_w = ((1.0 - rock_w) * (1.0 - snow_w) * (1.0 - scree_w * 0.85)
+            let veg_w = ((1.0 - rock_w)
+                * (1.0 - snow_w)
+                * (1.0 - scree_w * 0.85)
                 * (0.30 + pal.veg_moisture_bias + 0.55 * moist))
                 .clamp(0.0, 1.0);
             let soil_w = ((1.0 - rock_w) * (1.0 - snow_w) * (1.0 - veg_w * 0.65)).clamp(0.05, 1.0);
@@ -641,7 +658,12 @@ impl GpuColorizeUniforms {
             ColorizePreset::Volcanic => 4,
         };
         Self {
-            dims: [height.width, height.height, preset_id, u32::from(has_roadside)],
+            dims: [
+                height.width,
+                height.height,
+                preset_id,
+                u32::from(has_roadside),
+            ],
             range_params: [min_h, inv_span, pal.snow_threshold_norm, pal.rock_slope_deg],
             veg_rgba: [
                 pal.veg_color[0],
@@ -946,7 +968,10 @@ mod tests {
             assert!(out.roughness.iter().all(|&r| (0.05..=1.0).contains(&r)));
             assert!(out.metallic.iter().all(|&m| (0.0..=1.0).contains(&m)));
             // Road centerline row 32 should be tagged MAT_ROAD_ASPHALT
-            assert_eq!(out.material_id[32 * hf.width as usize + 16], MAT_ROAD_ASPHALT);
+            assert_eq!(
+                out.material_id[32 * hf.width as usize + 16],
+                MAT_ROAD_ASPHALT
+            );
             outputs.push(out);
         }
 
@@ -973,8 +998,14 @@ mod tests {
         }
 
         let wrong_rf = RoadsideField::new(4, 4).unwrap();
-        let wrong_masks = compute_analytical_masks(&HeightField::new(4, 4, Vec2::ZERO, 1.0).unwrap(), Vec3::Y);
-        let col = apply_colorize(&flat, &wrong_masks, Some(&wrong_rf), ColorizePreset::AridDesert);
+        let wrong_masks =
+            compute_analytical_masks(&HeightField::new(4, 4, Vec2::ZERO, 1.0).unwrap(), Vec3::Y);
+        let col = apply_colorize(
+            &flat,
+            &wrong_masks,
+            Some(&wrong_rf),
+            ColorizePreset::AridDesert,
+        );
         assert_eq!(col.width, 16);
         assert_eq!(col.height, 16);
         assert_eq!(col.albedo_rgba8.len(), 256);

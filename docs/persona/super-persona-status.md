@@ -1,215 +1,271 @@
 # Super Persona status
 
-**Snapshot:** 2026-12-21 **11:15 CST**, round-34 status refresh (after the
-round-33 G3 rig audit). [super-persona.md](super-persona.md) is the target
-specification; [super-persona-gap-audit.md](super-persona-gap-audit.md) is the
-gap register. Counts are reported evidence; this docs-only refresh did not
-re-run suites. Gate receipts were not modified. “Verified” is component
+**Snapshot:** 2026-12-21 **13:48 CST**, round-35 status refresh (after the
+round-34 G3 re-audit, the f666e05 Studio DNA v2.8 preview follow-up, and the
+round-35 Studio opt-in preview change). [super-persona.md](super-persona.md) is
+the target specification; [super-persona-gap-audit.md](super-persona-gap-audit.md)
+is the gap register. Counts are reported evidence; this docs-only refresh did
+not re-run suites. Gate receipts were not modified. “Verified” is component
 evidence, not a signed gate.
 
 ## Bottom line
 
-**G0, G1 and G2 are candidate PASS, unsigned. G3 is FAIL — 2 PASS / 1 PARTIAL
-FAIL / 1 FAIL: G3-2 PASS, G3-4 PASS, G3-1 FAIL (partial: face passes),
-G3-3 FAIL.** No signed G3 candidate; **no G4 claim**.
+**G0, G1 and G2 are candidate PASS, unsigned. G3 round-34 re-audit is still
+FAIL — 3 PASS / 1 FAIL: G3-1 PASS, G3-2 PASS, G3-4 PASS, G3-3 FAIL (partial:
+new opt-in Player consumer exists, default runtime still legacy).** No signed
+G3 candidate; **no G4 claim**. **G3 remains 3/4.**
 
-> **Round-34 follow-up (after this snapshot):** G3-3 has an opt-in Player
-> runtime route in `foreplay-player/src/persona_runtime.rs`: DNA-attached
-> slots evaluate through `DnaV28Rig::evaluate_for_tier`; no-DNA slots keep the
-> legacy `pack.rig_solver.evaluate_into` path. `cargo test -p foreplay-player --lib
-> persona_runtime` → 8 passed (3 new parity tests; face/body reference DNA).
-> See [player-dna-v28-runtime.md](player-dna-v28-runtime.md). The G3-1 body
-> oracle and pack-carried DNA remain open.
+**The blockers are now:**
+1. **G3-1's body oracle gap is closed** (PASS): a full body LOD0
+   skinned-position comparison exists — 30,455 vertices, 91,365 floats, max
+   abs error **4.76837158203125e-7 m**, 42,884 differing floats, tolerance
+   ≤1.0e-6 m. Explicit non-envelope caveat: deterministic body raw input gives
+   evaluator joint max diff 0.013106346130371094 and skinned position max
+   0.09169268608093262 m vs oracle (upstream RBF FMA contraction; 3.05e-5
+   joint with upstream RBF). That is not claimed as face-envelope parity.
+2. **G3-3 is the only failing bullet in the round34 audit; round35
+   uncommitted work now addresses its default-path gap.** The round34 receipt
+   had opt-in only: `from_pack` set `dna_v28: None`. Round35 current tree adds
+   optional `pack.dna_v28` and `from_pack` now delegates to `try_from_pack`,
+   auto-attaching with `attach_dna_v28` when a payload is present and using
+   legacy when absent. Invalid embedded DNA returns Err from `try_from_pack`
+   (from_pack panics) — no silent legacy fallback. This is uncommitted and
+   not re-audited; **G3 remains 3/4** until the audit.
 
-**The two G3 blockers are concrete:**
-1. **Body numeric oracle is unrecorded** — G3-1's face oracle passes exactly
-   (LOD0 33,845 vertices / 9 meshes; errors 4.77e-7–5.96e-7 m), but G3-1 also
-   requires a body FK/LBS skinned-position oracle. The body evaluator/joint
-   tests pass, but **no checked-in full body LOD0 skinned-position oracle dump
-   or numeric envelope exists**. The body clause is therefore not established.
-2. **Main runtime still uses legacy** — G3-3 fails: there is **no `DnaV28` /
-   `dna_v28` reference in `foreplay-render/src`, `foreplay-player/src`,
-   `foreplay-editor/src` or `foreplay-core/src`**; only render examples call
-   it. `foreplay-player/src/persona_runtime.rs` calls
-   `pack.rig_solver.evaluate_into(...)` — the legacy 263→808 PSD path.
+**Round-34 follow-up f666e05:** bounded production Studio library module
+`crates/foreplay-editor/src/dna_v28_preview.rs` loads official MC Tina DNA 2.8
+face → `DnaV28Character` evaluate + skin → LOD0 layout mesh → existing Persona
+offscreen wgpu render. **4 tests passed** (`foreplay-editor --lib dna_v28_preview`;
+235 filtered). Not a full G3-3 close: no default-runtime wiring, LOD0/Clay
+preview only.
 
-G3-2 PASS: DnaV28Character evaluate/skin equals direct evaluator/skin; dirty
-ECS matches direct, clean is skipped, failed tier leaves sentinel/dirty intact.
-G3-4 PASS: new native MHR LOD1 starter test and cook/reopen digest.
-G3-3 also passes six Euler orders, blend-shape copy and explicit ML scope;
-G3-4's legacy 263→808 module stays separately labelled.
+**Round-35 current working tree (uncommitted):**
+- `persona_studio.rs` adds an opt-in `super_persona_dna_v28_preview` checkbox
+  (default false; existing MHR body-controls/macro preview unchanged) plus one
+  Studio preview test.
+- `foreplay-assets/src/persona_pack.rs` adds an optional canonical DNA 2.8
+  payload: **FPPERS01 v3** (`PERSONA_PACK_VERSION=3`, reader accepts v2..v3),
+  `PersonaCookedPack.dna_v28: Option<Vec<u8>>` (serde default), 64 MiB cap,
+  `cook_persona_pack_from_dna_v28` and `with_dna_v28`; v2 packs still read
+  with `dna_v28=None`.
+- **Player auto-attach is now wired in the uncommitted round35 tree:**
+  `PersonaResidentSlot::from_pack` delegates to new `try_from_pack`; when
+  `pack.dna_v28` is Some it calls `attach_dna_v28` (canonical
+  DnaV28Rig::evaluate_for_tier initial eval); when None it uses legacy
+  `pack.rig_solver.evaluate_into`. No silent legacy fallback on invalid DNA
+  (`try_from_pack` Err; `from_pack` panics with message). `from_fernbank_or_
+  synthetic` calls from_pack, so it auto-attaches when its packs carry DNA;
+  current synthetic/most packs still have `dna_v28=None`. Explicit
+  `from_pack_with_dna_v28` remains. **Uncommitted; round-35 focused tests:
+  `foreplay-player --lib persona_runtime` 9 passed; `foreplay-assets --lib
+  persona_pack` 5 passed; not audited; G3 remains 3/4.**
 
-**25 `SuperPersonaCommand` variants remain covered on all surfaces: CLI 28
-`program-*`, harness 30 tools, Studio 25/25.** G2 stays candidate PASS 4/4,
-signed:false. No signed G3 candidate; no G4–G8 receipt; no signed gate, parity or release-clearance
-claim.
+G2 stays candidate PASS 4/4, signed:false; all 25 commands remain covered
+(CLI 28, harness 30 tools, Studio 25/25). No signed gate; no G4–G8 receipt; no
+parity or release-clearance claim.
 
-## G3 receipt (round 33)
+## G3 round-34 receipt
 
 [G3-rig-receipt.md](gates/G3-rig-receipt.md) / [JSON](gates/G3-rig-receipt.json):
-**G3 FAIL — 2 PASS / 1 PARTIAL FAIL / 1 FAIL.** Attempted
-2026-12-21T16:45:40Z; recorded 17:14:00Z. Snapshot `84fe4420…` at 17:12:31Z
-(4,193 files / 0 missing / 765,897,431 B); HEAD `f1326c7` plus dirty tree;
-includes new `g3_native_mhr_lod1_starter.rs` added 17:04Z. Worktree dirty and
-unfrozen. No signed candidate; no G4 claim. Inventory:
-[G3-r33-inventory.txt](gates/logs/G3-r33-inventory.txt).
+**G3 still FAIL — 3 PASS / 1 FAIL.** Attempted 2026-12-21T17:15:03Z; recorded
+18:04:00Z. Snapshot `5cf1dc58…` at 17:58:44Z (4,207 files / 0 missing /
+766,218,398 B); HEAD `e4114fd` plus dirty tree (includes Player opt-in
+DnaV28 route, 17:32Z). No signed candidate; no G4 claim. Prior receipt:
+[round33](gates/G3-rig-receipt-round33.md).
 
-### G3-1 — FAIL (partial): face oracle passes exactly; body oracle unrecorded
+### G3-1 — PASS (body oracle gap closed)
 
-**Face PASS:** LOD0 = 33,845 vertices / 9 meshes. Direct oracle dump vs Rust
-skin_dna_v28 after f32 preview conversion (x×−0.01, y/z×0.01):
+Face PASS unchanged: LOD0 33,845 vertices /9 meshes; neutral/blink/jaw-open
+4.76837158203125e-7 m; smile5.9604644775390625e-7 m (the recorded
+4.77e-7–5.96e-7 m envelope).
 
-| Pose | vertices | max abs error (m) |
-| --- | ---: | ---: |
-| neutral | 33,845 | 4.76837158203125e-7 |
-| blink | 33,845 | 4.76837158203125e-7 |
-| smile | 33,845 | 5.9604644775390625e-7 |
-| jaw-open | 33,845 | 4.76837158203125e-7 |
+New body comparison PASS: same OpenRigLogic oracle binary on
+`SKM_NewMetaHumanCharacter_BodyMesh_DNA.dna` (preview basis, dump) versus
+`skin_dna_v28` neutral dump in f32 preview basis:
 
-This reproduces the recorded 4.77e-7–5.96e-7 m envelope; the `dna_v28` library
-suite (36 passed) includes face PSD/joint/skin oracles and the 33,845-vertex/
-9-mesh assertions.
+| measure | value |
+| --- | ---: |
+| LOD0 meshes | 1 |
+| vertices | 30,455 |
+| floats compared | 91,365 |
+| max abs error | **4.76837158203125e-7 m** |
+| differing floats | 42,884 |
+| tolerance | ≤1.0e-6 m |
+| oracle preview hash | `0x83ab9bfcc51277fa` |
+| Rust preview hash | `0x40e08708e5b43881` |
 
-**Body PARTIAL / NOT ESTABLISHED:**
-`real_body_skinning_uses_quaternion_and_twist_swing_joint_outputs` passes with
-30,455 positions and 342×9 joint outputs; the body evaluator oracle test
-passes 3,078 joint outputs, nonzero count1232, named counts29/39, RBF prefix
-within5e-5. Docs record max differences0.0131 raw-RBF /3.05e-5 with upstream
-RBF. **No checked-in full body LOD0 skinned-position oracle dump or numeric
-envelope exists**, so the body FK/LBS oracle clause is not established. Gap:
-add that comparison/tolerance or narrow the wording to the recorded face
-envelope.
+The oracle's blink/smile/jaw-open presets produce the same body input, so this
+is one neutral body full-mesh comparison, not four body expressions. Body
+evaluator stats remain pass (3,078 joints, nonzero1232, named29/39, RBF
+prefix<5e-5). Explicit non-envelope caveat above; not claimed face-envelope
+parity.
 
-### G3-2 — PASS
+### G3-2 — PASS (unchanged)
 
-`dna_v28_runtime::tests::adapter_evaluation_and_skinning_match_direct_calls`:
-`DnaV28Character::evaluate/skin` equals direct `DnaV28Evaluator`/`skin_dna_v28`.
-`dna_v28_ecs::tests::dirty_v2_8_entity_evaluates_and_clean_entity_is_skipped`:
-dirty output equals direct, clean sentinel unchanged and clean flag stays
-false. `out_of_range_tier_leaves_dirty_and_output_untouched`: failed tier eval
-retains sentinel output and `expression_dirty=true`. In the 36-passed
-`dna_v28` library suite.
+`DnaV28Character::evaluate/skin` equals direct calls; dirty ECS equals direct
+`evaluation_to_persona_output`; clean sentinel untouched; failed tier
+evaluation keeps old output and dirty flag. 36 `dna_v28` library tests.
 
-### G3-3 — FAIL: main renderer/scene does not consume v2.8
+### G3-3 — FAIL (partial; opt-in Player consumer now exists)
 
-**Round 34 (post-audit, NOT re-audited):** a bounded production preview
-consumer now exists — `crates/foreplay-editor/src/dna_v28_preview.rs` (editor
-library module, not an example) loads the official MC Tina DNA 2.8 fixture
-into `DnaV28Character`, calls `evaluate`/`skin`, assembles the LOD0 layout
-mesh and renders it via the Persona offscreen wgpu path. Fixture-backed tests:
-4 passed (`cargo test -p foreplay-editor --lib dna_v28_preview`); direct
-`DnaV28Evaluator` parity max delta 0; legacy `DnaReader` cannot decode the MC
-Tina streams (LayerOutOfBounds), so no same-fixture legacy 263→808 run is
-possible. Interactive Studio UI and Player main-runtime adoption are **not**
-done; G3-3 stays FAIL until re-audited. See
-[research/g3-3-dna-v28-preview-consumer.md](research/g3-3-dna-v28-preview-consumer.md).
+New opt-in Player path (round34, source17:32Z):
+`PersonaResidentSlot.dna_v28: Option<DnaV28Rig>` (line98),
+`from_pack_with_dna_v28`(131), `attach_dna_v28`(149),
+`PersonaPlayerManager::attach_dna_v28`(208); `update_resident`244–258 uses
+`DnaV28Rig::evaluate_for_tier` with `Some(rig)` and legacy
+`pack.rig_solver.evaluate_into` with `None`. `player-dna-v28-runtime.md`
+reports 8 Player persona_runtime tests passed (3 new parity tests; not re-run
+by this audit).
 
-- **FAIL — main renderer/scene:** no `DnaV28`/`dna_v28` reference in
-  `crates/foreplay-render/src`, `crates/foreplay-player/src`,
-  `crates/foreplay-editor/src` or `crates/foreplay-core/src`; only
-  `foreplay-render/examples/{persona_mc_tina_clay,persona_face_refinement,
-  persona_hair_seat_probe}.rs` call it. `foreplay-player/src/persona_runtime.rs`
-  lines101–103,188–189 call `pack.rig_solver.evaluate_into(...)`; its module
-  header line11 calls this the "Dirty-only 263->808 PSD RigLogic evaluation" —
-  the legacy path. Gap: wire `DnaV28Character`/`DnaV28Rig` into the production
-  renderer/scene path and add a consumer test; keep legacy labelled.
-- **PASS — six Euler orders:** all-six match axis composition, upstream quat
-  vectors, round-trip regular/gimbal poses; evaluator accepts all six.
-- **PASS — blend-shape copy:** stage copies only the LOD prefix and reports
-  zero channels; MC Tina references carry zero channels and return `Some(vec![])`.
-- **PASS (scope) — ML limitation:** capabilities push `ML layers are not
-  evaluated` when ML controls >0; references have `ml_controls == 0`; docs say
-  ML undecoded and not substituted.
+**Why the round34 receipt still says FAIL:** at that audit snapshot
+`from_pack` / `from_fernbank_or_synthetic` set `dna_v28: None` and
+`PersonaCookedPack` stored only `source_dna_sha256`. Round35 uncommitted code
+now carries optional `pack.dna_v28` (FPPERS01 v3) and `from_pack` delegates to
+`try_from_pack`, auto-attaching it when present. Packs without DNA still take
+legacy. **Not re-audited; G3 remains 3/4.** Remaining validation: record tests
+and re-audit the default auto-attach path (including a pack-carried-DNA
+consumer test). At the
+round34 audit snapshot there were no `DnaV28` refs in foreplay-render/src,
+foreplay-editor/src or foreplay-core/src. Legacy remains labelled and tested
+(`rig_eval` 6 tests). Passing components unchanged: six Euler orders,
+blend-shape copy, ML explicit limitation.
 
-### G3-4 — PASS (recorded cooker receipt + reopen digest)
+### G3-4 — PASS (unchanged)
 
-New round-33 `g3_native_mhr_lod1_starter.rs` passed with local
-`MHR Full Body Starter.glb`: pins receipt neutral max error
-1.091351123250206e-6 m, pose max error 4.772560714627616e-6 m, pose
-displacement 0.51806 m, three morph displacements (Body-MHR body 01,
-Face-Blink left, Face-Jaw drop); 18,439 source / 19,455 export / 36,874 tris /
-126 joints; 20 body +20 head +5 hand identity +72 expression controls;
-`pose_correctives=false`. Verifies raw GLB SHA e20b0c23…, receipt SHA
-47bb063a…, parses BodyControlBaseMesh twice and both position/index SHA
-constants match on reopened — identical digest.
+Round33 `g3_native_mhr_lod1_starter` test passes with real starter: neutral
+1.091e-6 m, pose4.773e-6 m, three morph checks, 18,439→19,455 vertices /36,874
+tris/126 joints, raw+receipt SHA pinned and reopened position/index digests
+identical; `pose_correctives=false`. Legacy 263→808 labelled and tested.
 
-**Legacy 263→808:** `foreplay-persona/src/rig_eval.rs` module docs label
-`263->808 RigLogic PSD`; its 6 tests pass. This remains separately labelled
-and is why G3-3's main-renderer clause fails.
+**G3 round-34 verification additions:** body oracle comparison and tiny
+`skin_dna_v28 --pose deterministic` support. No full all-targets run; worktree
+dirty/unfrozen. Evidence:
+[G3-r34-body-oracle-compare.txt](gates/logs/G3-r34-body-oracle-compare.txt),
+[G3-r34-inventory.txt](gates/logs/G3-r34-inventory.txt).
 
-## Evidence and test counts (reported round 34)
+## Round-34 Studio follow-up f666e05
+
+[g3-3-dna-v28-preview-consumer.md](research/g3-3-dna-v28-preview-consumer.md):
+commit **f666e05** ("Studio DnaV28 preview consumer passes") adds
+`foreplay-editor/src/dna_v28_preview.rs` — a bounded production module (not an
+example) that loads official MC Tina DNA 2.8, calls `DnaV28Character`
+evaluate+skin, assembles the LOD0 layout mesh and renders via the existing
+Persona offscreen wgpu path (Clay). Face LOD0:33,845 positions/9 meshes/263
+raw controls/7,830 joint outputs; body LOD0:30,455 positions/176 raw
+controls/3,078 joint outputs; direct v2.8 evaluator parity deltas 0; legacy
+`PersonaRigOutput` projection shape 808 PSD/870 joint deltas/0 blendshape
+weights. **`cargo test -p foreplay-editor --lib dna_v28_preview` → 4 passed,
+0 failed (235 filtered)**. Without the fixture the same 4 tests print a skip
+and pass.
+
+Limits: **bounded preview only, not a full G3-3 close** — no default-runtime
+wiring, LOD0 only, Clay untextured only; legacy `DnaReader` cannot parse MC
+Tina 2.8/2.5 streams (`LayerOutOfBounds`), so no same-character legacy-v2.8
+parity metric from these fixtures. The doc's pre-Player-opt-in wording is
+superseded by the round34 G3-3 note above.
+
+## Round-35 current working tree changes (uncommitted)
+
+### Studio opt-in DNA preview checkbox
+
+`crates/foreplay-editor/src/persona_studio.rs` now adds the interactive
+opt-in checkbox state `super_persona_dna_v28_preview: bool` (default false,
+never persisted), `DnaV28PreviewUi`, `set_super_persona_dna_v28_preview()`,
+`draw_dna_v28_preview()`, and a headless test
+`studio_dna_v28_preview_is_opt_in_and_renders_via_checkbox_path`. Enabling
+locates the official MC Tina face DNA 2.8 fixture, evaluates/skins neutral
+raw=0 at LOD0, checks 9 meshes/33,845 positions, renders RGBA via the existing
+Persona wgpu path, and shows LOD/positions/tris/controls/joint/PSD/movement
+readout. Disabled default leaves the existing MHR body-controls/macro preview
+unchanged. **Round-35 headless test result (own run, current tree):**
+`cargo test -p foreplay-editor --lib studio_dna_v28_preview_is_opt_in -- --nocapture`
+→ 1 passed, 0 failed (8.88 s); the four `dna_v28_preview` module tests also
+pass (combined filter → **5 passed**, 235 filtered); wider
+`cargo test -p foreplay-editor --lib super_persona` → **41 passed**, 0 failed.
+Uncommitted, not audited. This is an editor opt-in preview, not default
+Player main-runtime wiring, so G3 remains 3/4.
+
+### Pack DNA 2.8 carrier
+
+Uncommitted `crates/foreplay-assets/src/persona_pack.rs` adds an optional
+canonical DNA 2.8 payload to `PersonaCookedPack`: **FPPERS01 v3**
+(`PERSONA_PACK_VERSION=3`, oldest accepted v2), `dna_v28: Option<Vec<u8>>`
+with serde default, 64 MiB read cap, `cook_persona_pack_from_dna_v28(name,
+dna_bytes)` (validates via DnaV28Document::parse and embeds the stream), and
+`with_dna_v28`. v2 packs read with `dna_v28=None`; legacy `rig_solver` stays
+in the struct. **Uncommitted `persona_runtime.rs` now auto-attaches
+`pack.dna_v28` from `from_pack` via `try_from_pack`** (Some → attach and
+initial canonical evaluation; None → legacy; invalid embedded DNA → Err in
+try_from_pack/from_pack panic, no silent fallback). This addresses the round34
+audited default-path gap in the current tree but is uncommitted, has no
+recorded round35 test result, and is not audited; **G3 remains 3/4**.
+
+## Evidence and test counts (reported round 35)
 
 | Check | Result | Scope |
 | --- | ---: | --- |
-| `foreplay-persona --lib dna_v28` | **36 passed** | round33 G3 |
-| `foreplay-persona --lib rig_eval` | **6 passed** | round33 G3 |
-| `mhr_static_parity` | **2 passed** | round33 G3 (env NPZ/reference) |
-| `mhpkg_mc_tina_reference` | **1 passed** | round33 G3 |
-| `g3_native_mhr_lod1_starter` | **1 passed** | round33 G3-4 |
-| `mhr_identity_parity_probe` | **3 passed** | round33 G3 |
-| `mhr_static_document_cli` | **1 passed** | round33 G3 |
-| G3 result | **2 PASS / 1 PARTIAL FAIL / 1 FAIL** | G3-2,G3-4 PASS; G3-1 partial; G3-3 fail |
-| G2 (round32) | **candidate PASS 4/4, signed:false** | snapshot232bcd89…; focused56,Studio41,harness20 |
-| exposure | **CLI28 / harness30 tools / Studio25/25** | 25 commands |
-| last full persona all-targets | **83 passed, 0 failed, 1 ignored** | round25; no full run round32/33 |
+| G3 round34 | **3 PASS / 1 FAIL** | G3-1,G3-2,G3-4 PASS; G3-3 FAIL |
+| round34 G3-1 body max abs error | **4.76837158203125e-7 m** | 30,455 vertices, neutral body LOD0 |
+| round34 `foreplay-persona --lib dna_v28` | **36 passed** | G3-2 unchanged |
+| round34 `foreplay-player --lib persona_runtime` | 8 passed (doc; not audit re-run) | opt-in v2.8 route, 3 new parity tests |
+| f666e05 `foreplay-editor --lib dna_v28_preview` | **4 passed, 0 failed** | 235 filtered; fixture-backed |
+| round35 Studio DnaV28 opt-in preview | **5 passed, 0 failed** (`--lib dna_v28_preview` filter) | 4 module + 1 Studio checkbox-path test; wider `--lib super_persona` **41 passed** |
+| G2 round32 candidate payload | **4/4 candidate PASS, signed:false** | snapshot232bcd89…; focused56, Studio41, harness20 |
+| G2 exposure | CLI28 / harness30 tools / Studio25/25 | all 25 commands |
+| last full super-persona all-targets | **83 passed, 0 failed, 1 ignored** | round25; no full run round32+ |
+| round34 G3 other tests | dna_v28 36, rig_eval 6, mhr_static_parity2, mhpkg_mc_tina_reference1, native starter1, identity3, static_document_cli1 | no full all-targets |
 
-No full `foreplay-persona` all-targets run round33. Worktree dirty/unfrozen.
-The one ignored super-persona test is fixture-gated Humanoit handoff. G0
-snapshot counts remain persona all-targets274/0/7 (library252/7), super62/1,
-assets86, licence-boundary1, Python rights18.
+The one ignored super-persona test is fixture-gated Humanoit handoff. No full
+all-targets run round34. G0 snapshot counts remain persona all-targets
+274/0/7 (library252/7), super62/1, assets86, licence-boundary1, Python
+rights18.
 
 ## Gate state
 
-- **G0:** [G0-baseline-receipt.md](gates/G0-baseline-receipt.md) / JSON —
-  candidate PASS on `17eeb21f…`, signed:false, owner signature required.
-- **G1:** [G1-import-receipt.md](gates/G1-import-receipt.md) / JSON —
-  candidate PASS on `803d2ed1…`, signed:false, same limits as before.
-- **G2:** [G2-edit-receipt.md](gates/G2-edit-receipt.md) / JSON — round32
-  **candidate PASS 4/4, signed:false**, snapshot `232bcd89…`; G2-1,G2-2
-  (minimal-example standard),G2-3,G2-4 PASS. Owner signature required.
-- **G3:** [G3-rig-receipt.md](gates/G3-rig-receipt.md) / JSON — round33
-  **FAIL 2/4** (2 PASS /1 PARTIAL FAIL /1 FAIL), snapshot `84fe4420…`;
-  G3-2,G3-4 PASS; G3-1 FAIL partial; G3-3 FAIL. No signed candidate.
+- **G0/G1:** candidate PASS, unsigned (`17eeb21f…`, `803d2ed1…`).
+- **G2:** candidate PASS 4/4, signed:false (round32, `232bcd89…`).
+- **G3:** **FAIL — 3 PASS / 1 FAIL** (round34, `5cf1dc58…`): G3-1 PASS,
+  G3-2 PASS, G3-4 PASS, G3-3 FAIL partial. No signed candidate.
 - **G4–G8:** no receipt. No G4 claim.
 
 ## Top remaining gates / latest priorities
 
-1. **Fix G3 blockers then re-audit:** (a) add the full body LOD0
-   skinned-position oracle comparison/tolerance or explicitly narrow G3-1's
-   body clause; (b) wire `DnaV28Character`/`DnaV28Rig` into the production
-   renderer/scene path and add a consumer test instead of legacy
-   `rig_solver.evaluate_into`; keep legacy labelled. Preserve G3-2/G3-4.
-   Then re-audit G3; only then G4–G8.
-2. **G0/G1/G2 candidate PASS await owner signatures.** G2 is candidate PASS
-   4/4, signed:false; all25 commands exposed CLI28/harness30/Studio25.
-3. **Deeper capabilities beyond G2 minimal standard:** source/import plans;
+1. **Close G3-3 then re-audit G3:** round35 uncommitted pack now carries
+   optional `dna_v28` and Player `from_pack` auto-attaches it via
+   `try_from_pack`; record tests and re-audit this default-path behavior (with
+   a pack-carried-DNA consumer test). Preserve G3-1/G3-2/G3-4 and existing
+   opt-in route. Only after G3 passes, move to G4–G8.
+2. **G0/G1/G2 candidate PASS await owner signatures.** G2 4/4 candidate,
+   signed:false; all25 commands exposed CLI28/harness30/Studio25.
+3. **Validate round-35 uncommitted changes:** Studio opt-in preview
+   checkbox/test, pack optional `dna_v28` (FPPERS01 v3), and Player
+   `from_pack` auto-attach via `try_from_pack`. Record tests and audit; G3
+   remains3/4 pending re-audit.
+4. **Deeper capabilities beyond G2 minimal standard:** source/import plans;
    anatomy measurements/locks/regional sculpt/asymmetry/blend; look layers;
    groom editing; garment layer/seams/grading/fit/cloth simulation; animation
    retarget/face curves/playback; notice/export policy/generic publish.
-4. **Cloth generality / MHR-ANSUR body / hair / face:** cloth round22 best
-   35/121 fail/35flips, no adopted solver; macro preview rest-only/no
-   correctives; ANSUR A3 fails; H06 opt-in; LOD1 Studio-only; iris
-   opt-in/procedural; no authored maps/parity.
-5. **Release:** no G4–G8 receipt; no legal clearance.
+5. **Cloth generality / MHR–ANSUR / hair / face:** cloth round22 best35/121
+   fail/35flips, no adopted solver; macro preview rest-only/no correctives;
+   ANSUR A3 fails; H06 opt-in; LOD1 Studio-only; iris opt-in/procedural; no
+   authored maps/parity.
+6. **Release:** no G3–G8 receipt; no legal clearance.
 
 ## Stale claims still in other docs (not rewritten here)
 
-- Pre-round33 G3 statements say an attempt is in progress or no receipt exists;
-  [G3-rig-receipt.md](gates/G3-rig-receipt.md) is now the actual G3 FAIL
-  receipt. G3 is FAIL as stated above.
+- Round33 G3 material says G3-1 partial/body oracle unrecorded; the round34
+  receipt now records G3-1 PASS and the body oracle comparison. G3-3's earlier
+  "no opt-in Player consumer" wording is superseded by the round34 opt-in
+  Player route; default runtime still legacy.
+- Round34 f666e05 follow-up doc says Player still calls legacy in all cases;
+  that is superseded by the round34 opt-in Player route. Round34 statements
+  that PersonaCookedPack only stores source_dna_sha256 are superseded by the
+  uncommitted round35 optional dna_v28 pack field. Interactive Studio checkbox
+  comes later in round35 (uncommitted).
 - Studio doc old line “no cross-process file freshness/lock check” is stale;
   round22 G2-1 added lock/CAS (revalidated round32).
-- [body-controls.md](body-controls.md): program integration “not wired”, no
-  Studio body tab, not persisted.
-- [character-document-body-controls.md](character-document-body-controls.md)
-  intro: no Player geometry/Studio body tab.
-- [player-body-controls.md](player-body-controls.md) old limits: not
-  synchronized, no Studio tab, private editor loader.
-- [super-persona-adoption.md](super-persona-adoption.md): Editor/Player need
-  portable groom playback; Player draws pinned authored groom.
-- [research-plan.md](research-plan.md): “8/9 commands, ReplaceLook UI pending”;
-  round11 exposed all9, round15 exposes13.
-- Round-8 hair placement,675-overlap strap,round-13 105/121/old sclera claims
-  superseded.
+- [body-controls.md](body-controls.md) etc stale program-integration wording;
+  [player-body-controls.md](player-body-controls.md) old limits; see prior
+  snapshot notes.
 
 See [super-persona-gap-audit.md](super-persona-gap-audit.md) for the evidence register.

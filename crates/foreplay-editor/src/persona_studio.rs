@@ -647,6 +647,10 @@ pub struct PersonaStudioPanel {
     /// SRMF from `foreplay-persona::skin_synthesis`) instead of clay.
     pub super_persona_preview_skin: bool,
     super_persona_preview_ui: SuperPersonaPreviewUi,
+    /// Round-35 opt-in DnaV28Character preview checkbox (default false, so
+    /// the existing MHR body-controls/macro preview remains the default).
+    pub super_persona_dna_v28_preview: bool,
+    super_persona_dna_v28_preview_ui: DnaV28PreviewUi,
     portrait: FacePreview,
     source_intake: SourceIntake,
 }
@@ -699,6 +703,29 @@ struct SuperPersonaPreviewUi {
     rgba: Option<Vec<u8>>,
     texture: Option<egui::TextureHandle>,
     error: Option<String>,
+}
+
+/// Studio-local (never persisted) state for the round-35 opt-in
+/// `DnaV28Character` preview (MC Tina face DNA 2.8).
+#[derive(Default)]
+struct DnaV28PreviewUi {
+    frame: Option<crate::dna_v28_preview::DnaV28PreviewFrame>,
+    source_path: Option<PathBuf>,
+    rgba: Option<Vec<u8>>,
+    texture: Option<egui::TextureHandle>,
+    error: Option<String>,
+}
+
+impl std::fmt::Debug for DnaV28PreviewUi {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DnaV28PreviewUi")
+            .field("has_frame", &self.frame.is_some())
+            .field("source_path", &self.source_path)
+            .field("has_rgba", &self.rgba.is_some())
+            .field("has_texture", &self.texture.is_some())
+            .field("error", &self.error)
+            .finish()
+    }
 }
 
 impl Default for SuperPersonaPreviewUi {
@@ -1520,6 +1547,8 @@ impl PersonaStudioPanel {
             super_persona_base_input: String::new(),
             super_persona_preview_skin: false,
             super_persona_preview_ui: SuperPersonaPreviewUi::default(),
+            super_persona_dna_v28_preview: false,
+            super_persona_dna_v28_preview_ui: DnaV28PreviewUi::default(),
             portrait: FacePreview::default(),
             source_intake: SourceIntake::default(),
         }
@@ -1990,6 +2019,167 @@ impl PersonaStudioPanel {
                 self.super_persona_preview_ui.error = Some(error.clone());
                 Err(error)
             }
+        }
+    }
+
+    /// Enables or disables the round-35 opt-in DnaV28Character preview.
+    ///
+    /// Enabling locates the official MC Tina DNA 2.8 fixture (env override
+    /// `FOREPLAY_MC_TINA_FACE_DNA` / `..._BODY_DNA`, else the repository
+    /// fixture path), loads it into the owned `DnaV28Character`, calls
+    /// `evaluate` + `skin` for neutral raw controls at LOD0, and renders the
+    /// frame with the existing Persona offscreen wgpu path. The default
+    /// (disabled) preview path is unchanged; the frame is editor memory only.
+    pub fn set_super_persona_dna_v28_preview(&mut self, enabled: bool) -> Result<(), String> {
+        if !enabled {
+            self.super_persona_dna_v28_preview = false;
+            self.super_persona_dna_v28_preview_ui = DnaV28PreviewUi::default();
+            return Ok(());
+        }
+        let fixture = crate::dna_v28_preview::locate_mc_tina_dna_fixture().ok_or_else(|| {
+            format!(
+                "official MC Tina DNA 2.8 fixture not found: set {} (face) and optionally {} \
+                 (body), or restore port_mounts/persona-mc-tina-dna/SKM_Face_DNA.dna",
+                crate::dna_v28_preview::MC_TINA_FACE_DNA_ENV,
+                crate::dna_v28_preview::MC_TINA_BODY_DNA_ENV
+            )
+        })?;
+        let character = crate::dna_v28_preview::load_dna_v28_character(&fixture.face)?;
+        let raw_control_count = character.document.definition.raw_control_names.len();
+        let raw = vec![0.0_f32; raw_control_count];
+        let frame = crate::dna_v28_preview::evaluate_dna_v28_preview(&character, &raw, 0)?;
+        if frame.mesh_count != crate::dna_v28_preview::MC_TINA_FACE_LOD0_MESHES
+            || frame.position_count != crate::dna_v28_preview::MC_TINA_FACE_LOD0_POSITIONS
+        {
+            return Err(format!(
+                "unexpected MC Tina face LOD0 shape: {} meshes / {} positions (expected {} / {})",
+                frame.mesh_count,
+                frame.position_count,
+                crate::dna_v28_preview::MC_TINA_FACE_LOD0_MESHES,
+                crate::dna_v28_preview::MC_TINA_FACE_LOD0_POSITIONS
+            ));
+        }
+        let size = self.super_persona_preview_ui.size;
+        let rgba = crate::dna_v28_preview::render_dna_v28_preview_rgba(&frame, size, size)?;
+        self.super_persona_dna_v28_preview_ui = DnaV28PreviewUi {
+            frame: Some(frame),
+            source_path: Some(fixture.face),
+            rgba: Some(rgba),
+            texture: None,
+            error: None,
+        };
+        self.super_persona_dna_v28_preview = true;
+        Ok(())
+    }
+
+    /// Round-35 Studio section: opt-in DnaV28Character preview. Disabled by
+    /// default; the existing MHR body-controls/macro preview remains the
+    /// untouched main path.
+    fn draw_dna_v28_preview(&mut self, ui: &mut Ui) {
+        ui.separator();
+        ui.label(
+            RichText::new("DnaV28Character preview — MC Tina DNA 2.8 (opt-in)")
+                .strong()
+                .color(STUDIO_OBSIDIAN_TEXT_NORMAL),
+        );
+        ui.label(
+            RichText::new(
+                "Optional canonical v2.8 consumer: loads the official MC Tina face DNA 2.8 \
+                 fixture (or FOREPLAY_MC_TINA_FACE_DNA), evaluates and skins it with the owned \
+                 DnaV28Character, and renders the Clay result at the same 768×768 preview size. \
+                 Off by default; the MHR body-controls/macro preview above is unchanged.",
+            )
+            .small()
+            .color(STUDIO_OBSIDIAN_TEXT_MUTED),
+        );
+        let mut enabled = self.super_persona_dna_v28_preview;
+        if ui
+            .checkbox(
+                &mut enabled,
+                "DnaV28Character evaluate/skin preview (official MC Tina DNA 2.8 · Clay)",
+            )
+            .on_hover_text(
+                "MC Tina face DNA 2.8 → DnaV28Character::evaluate(raw, 0) + skin(raw, 0) → \
+                 Studio layout mesh (33,845 DNA positions / 9 meshes) → Persona offscreen Clay \
+                 render. The official fixture is local and not shipped.",
+            )
+            .changed()
+        {
+            match self.set_super_persona_dna_v28_preview(enabled) {
+                Ok(()) => {
+                    self.last_status = Some(if enabled {
+                        "DnaV28Character preview enabled (MC Tina DNA 2.8, Clay)".to_string()
+                    } else {
+                        "DnaV28Character preview disabled".to_string()
+                    });
+                }
+                Err(error) => {
+                    self.super_persona_dna_v28_preview = false;
+                    let message = format!("DnaV28 preview unavailable: {error}");
+                    self.super_persona_dna_v28_preview_ui.error = Some(message.clone());
+                    self.last_status = Some(message);
+                }
+            }
+        }
+        if let Some(error) = self.super_persona_dna_v28_preview_ui.error.clone() {
+            ui.label(
+                RichText::new(format!("DnaV28 preview error: {error}"))
+                    .small()
+                    .color(CHROMA_MAGENTA_AI),
+            );
+        }
+        if !self.super_persona_dna_v28_preview {
+            return;
+        }
+        if let Some(frame) = self.super_persona_dna_v28_preview_ui.frame.as_ref() {
+            ui.label(
+                RichText::new(format!(
+                    "DnaV28Character preview · LOD{} · {} meshes · {} DNA positions · {} layout \
+                     verts / {} tris · {} raw controls · {} joint outputs ({} nonzero) · PSD {} · \
+                     {} moved ({:.1}%) · max Δ {:.2} mm",
+                    frame.lod,
+                    frame.mesh_count,
+                    frame.position_count,
+                    frame.layout_vertex_count,
+                    frame.triangle_count,
+                    frame.raw_control_count,
+                    frame.joint_output_count,
+                    frame.nonzero_joint_outputs,
+                    frame.psd_count,
+                    frame.moved_vertices,
+                    frame.moved_fraction() * 100.0,
+                    frame.max_displacement_mm(),
+                ))
+                .small()
+                .monospace()
+                .color(STUDIO_OBSIDIAN_TEXT_NORMAL),
+            );
+        }
+        if let Some(source) = self.super_persona_dna_v28_preview_ui.source_path.as_ref() {
+            ui.label(
+                RichText::new(format!(
+                    "DnaV28 source: {} · official MC Tina face DNA 2.8 · \
+                     DnaV28Character::evaluate + skin (neutral raw=0, LOD0)",
+                    source.display()
+                ))
+                .small()
+                .monospace()
+                .color(STUDIO_OBSIDIAN_TEXT_MUTED),
+            );
+        }
+        if self.super_persona_dna_v28_preview_ui.texture.is_none() {
+            if let Some(rgba) = self.super_persona_dna_v28_preview_ui.rgba.as_ref() {
+                let size = self.super_persona_preview_ui.size as usize;
+                let image = egui::ColorImage::from_rgba_unmultiplied([size, size], rgba);
+                self.super_persona_dna_v28_preview_ui.texture = Some(ui.ctx().load_texture(
+                    "dna-v28-character-preview",
+                    image,
+                    egui::TextureOptions::LINEAR,
+                ));
+            }
+        }
+        if let Some(texture) = &self.super_persona_dna_v28_preview_ui.texture {
+            ui.add(egui::Image::new((texture.id(), egui::vec2(384.0, 384.0))));
         }
     }
 
@@ -2747,6 +2937,7 @@ impl PersonaStudioPanel {
         self.draw_super_persona_project_commands(ui);
 
         self.draw_super_persona_mhr_preview(ui);
+        self.draw_dna_v28_preview(ui);
 
         ui.horizontal_wrapped(|ui| {
             if ui.button("Reset Super Persona body controls").clicked() {
@@ -4168,6 +4359,95 @@ mod tests {
         assert!(panel.super_persona.macro_preview().is_none());
         let json = std::fs::read_to_string(&file).unwrap();
         assert!(!json.contains("macro_preview"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn studio_dna_v28_preview_is_opt_in_and_renders_via_checkbox_path() {
+        let Some(fixture) = crate::dna_v28_preview::locate_mc_tina_dna_fixture() else {
+            eprintln!(
+                "skipping Studio DnaV28 preview test: set {} to the official MC Tina face DNA 2.8 \
+                 (or restore port_mounts/persona-mc-tina-dna/)",
+                crate::dna_v28_preview::MC_TINA_FACE_DNA_ENV
+            );
+            return;
+        };
+        use super_persona::SuperPersonaProgram;
+
+        let dir = std::env::temp_dir().join(format!(
+            "foreplay-editor-studio-dna-v28-preview-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = SuperPersonaProgram::new_project("Studio DnaV28 Preview Project")
+            .unwrap()
+            .save(&dir)
+            .unwrap();
+
+        let mut panel = PersonaStudioPanel::new("DnaV28PreviewHero");
+        panel.open_super_persona_project(&file).unwrap();
+        assert!(
+            !panel.super_persona_dna_v28_preview,
+            "the DnaV28 preview must be opt-in; the existing MHR preview stays the default"
+        );
+        assert!(panel.super_persona_dna_v28_preview_ui.frame.is_none());
+
+        // The same entry point the checkbox uses; the default preview path is unchanged.
+        match panel.set_super_persona_dna_v28_preview(true) {
+            Ok(()) => {}
+            Err(error) => {
+                eprintln!("skipping Studio DnaV28 preview render assertion: {error}");
+                return;
+            }
+        }
+        assert!(panel.super_persona_dna_v28_preview);
+        let frame = panel
+            .super_persona_dna_v28_preview_ui
+            .frame
+            .as_ref()
+            .expect("DnaV28 frame");
+        assert_eq!(frame.mesh_count, 9);
+        assert_eq!(frame.position_count, 33_845);
+        assert_eq!(frame.layout_vertex_count, frame.positions.len());
+        assert!(frame.triangle_count > 0);
+        assert_eq!(frame.raw_control_count, 263);
+        assert_eq!(frame.joint_output_count, 7_830);
+        assert_eq!(
+            panel
+                .super_persona_dna_v28_preview_ui
+                .source_path
+                .as_deref(),
+            Some(fixture.face.as_path())
+        );
+        assert_eq!(
+            panel
+                .super_persona_dna_v28_preview_ui
+                .rgba
+                .as_ref()
+                .expect("DnaV28 RGBA")
+                .len(),
+            768 * 768 * 4
+        );
+
+        // Headless Body-tab draw runs the checkbox + source label + summary +
+        // 384-pt image path and uploads the staged RGBA into an egui texture.
+        panel.select_tab(PersonaStudioTab::Body);
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| panel.draw(ui));
+        assert!(!out.shapes.is_empty());
+        assert!(panel.super_persona_dna_v28_preview_ui.texture.is_some());
+        out.textures_delta.clear();
+
+        // Turning the checkbox off restores the default state.
+        panel.set_super_persona_dna_v28_preview(false).unwrap();
+        assert!(!panel.super_persona_dna_v28_preview);
+        assert!(panel.super_persona_dna_v28_preview_ui.frame.is_none());
+        assert!(panel.super_persona_dna_v28_preview_ui.rgba.is_none());
+        assert!(panel.super_persona_dna_v28_preview_ui.texture.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

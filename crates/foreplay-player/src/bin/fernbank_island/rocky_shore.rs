@@ -25,12 +25,13 @@ use super::{
     shore_camps::{
         CAMP_ANCHORS, CampAnchor, CampConditions, CampId, RestOutcome, assess_rest, select_rest,
     },
+    shore_bed::{self, ShoreBed},
     shore_checkpoint,
     shore_dragon::ShoreDragon,
     shore_hearth::ShoreHearth,
     shore_landscape::{self, terrain_height},
     shore_rockforge::{Rock, cook_rocks},
-    shore_tracks::TrackTrail,
+    shore_tracks::{FootPlacement, TrackTrail},
     shore_weather::{self, WeatherSample},
     types::{CameraFrame, IslandVertex, SURF_COVE_POS, TranslucentVertex, WeatherPreset},
 };
@@ -61,6 +62,11 @@ struct Study {
     wet_mesh_end: usize,
     grass: Vec<GrassInstance>,
     tracks: TrackTrail,
+    /// Authoritative T5 granular bed (0.10 m height delta) over the Neptune reach.
+    bed: ShoreBed,
+    /// Base height and normal of the refined beach vertices (restored every sync).
+    bed_mesh_base_y: Vec<f32>,
+    bed_mesh_base_normal: Vec<Vec3>,
     rock_ranges: Vec<(u64, std::ops::Range<usize>)>,
     water: Vec<TranslucentVertex>,
     water_count: usize,
@@ -94,6 +100,11 @@ impl Study {
         };
         let stamps: Vec<_> = rocks.iter().map(Rock::stamp).collect();
         let sim = ShoreSim::new(&stamps)?;
+        let mut bed =
+            ShoreBed::new_for_shore(bed_height).map_err(|err| format!("shore bed: {err}"))?;
+        bed.bind_grid(&sim.grid)
+            .map_err(|err| format!("shore bed grid: {err}"))?;
+
         let pitch = sim.grid.cell_size;
         let mut xs: Vec<_> = (0..sim.grid.width)
             .map(|x| sim.grid.cell_world_center(x, 0).x)
@@ -136,17 +147,65 @@ impl Study {
             zs.push(landward);
         }
         zs.extend([40.0, 64.0, 120.0]);
-        let mut water = Vec::with_capacity(xs.len() * zs.len() + MAX_SPRAY * 4);
-        let mut solid = Vec::with_capacity(xs.len() * zs.len());
+
+        // T5 granular refinement: inside the active swash strip replace the
+        // 0.40 m rows/columns with the 0.10 m ShoreBed support. The resulting
+        // tessellation samples the same field the water solver reads; a 0.30 m
+        // boot is now a resolved ~3-cell cut with a raised rim.
+        let strip_x0 = shore_bed::ORIGIN_M.x;
+        let strip_x1 = strip_x0 + shore_bed::WIDTH as f32 * shore_bed::CELL_M;
+        let strip_z0 = -14.0_f32;
+        let strip_z1 = 8.0_f32;
+        xs.retain(|x| *x <= strip_x0 + 1e-4 || *x >= strip_x1 - 1e-4);
+        zs.retain(|z| *z <= strip_z0 + 1e-4 || *z >= strip_z1 - 1e-4);
+        for i in 0..shore_bed::WIDTH {
+            xs.push(strip_x0 + (i as f32 + 0.5) * shore_bed::CELL_M);
+        }
+        let first_dense_row =
+            ((strip_z0 - shore_bed::ORIGIN_M.y) / shore_bed::CELL_M).round() as usize;
+        let dense_rows = ((strip_z1 - strip_z0) / shore_bed::CELL_M).round() as usize;
+        for row in first_dense_row..first_dense_row + dense_rows {
+            zs.push(shore_bed::ORIGIN_M.y + (row as f32 + 0.5) * shore_bed::CELL_M);
+        }
+        xs.sort_by(f32::total_cmp);
+        zs.sort_by(f32::total_cmp);
+        xs.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+        zs.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+        let cols = xs.len();
+        let rows = zs.len();
+        let mut heights = Vec::with_capacity(cols * rows);
         for &z in &zs {
             for &x in &xs {
-                let y = terrain_height(x, z);
-                let n = Vec3::new(
-                    terrain_height(x - pitch, z) - terrain_height(x + pitch, z),
-                    pitch * 2.0,
-                    terrain_height(x, z - pitch) - terrain_height(x, z + pitch),
-                )
-                .normalize();
+                heights.push(terrain_height(x, z));
+            }
+        }
+        let mut water = Vec::with_capacity(cols * rows + MAX_SPRAY * 4);
+        let mut solid = Vec::with_capacity(cols * rows);
+        for row in 0..rows {
+            let z = zs[row];
+            for column in 0..cols {
+                let x = xs[column];
+                let index = row * cols + column;
+                let y = heights[index];
+                let dhdx = if column > 0 && column + 1 < cols {
+                    (heights[index + 1] - heights[index - 1]) / (xs[column + 1] - xs[column - 1])
+                } else if column + 1 < cols {
+                    (heights[index + 1] - heights[index]) / (xs[column + 1] - xs[column])
+                } else if column > 0 {
+                    (heights[index] - heights[index - 1]) / (xs[column] - xs[column - 1])
+                } else {
+                    0.0
+                };
+                let dhdz = if row > 0 && row + 1 < rows {
+                    (heights[index + cols] - heights[index - cols]) / (zs[row + 1] - zs[row - 1])
+                } else if row + 1 < rows {
+                    (heights[index + cols] - heights[index]) / (zs[row + 1] - zs[row])
+                } else if row > 0 {
+                    (heights[index] - heights[index - cols]) / (zs[row] - zs[row - 1])
+                } else {
+                    0.0
+                };
+                let n = Vec3::new(-dhdx, 1.0, -dhdz).normalize();
                 let p = Vec3::new(x, y, z) + SURF_COVE_POS;
                 let ash = CAMP_ANCHORS
                     .iter()
@@ -189,6 +248,14 @@ impl Study {
             solid_indices.extend(rock.indices.into_iter().map(|i| i + start as u32));
         }
         let wet_mesh_end = solid.len();
+        let bed_mesh_base_y: Vec<f32> = solid[..beach_end]
+            .iter()
+            .map(|v| v.position[1] - SURF_COVE_POS.y)
+            .collect();
+        let bed_mesh_base_normal: Vec<Vec3> = solid[..beach_end]
+            .iter()
+            .map(|v| Vec3::from_array(v.normal))
+            .collect();
         let hearths = CAMP_ANCHORS.map(|site| ShoreHearth::new(camp_position(site)));
         for (site, hearth) in CAMP_ANCHORS.into_iter().zip(&hearths) {
             build_camp(site, &mut solid, &mut solid_indices)?;
@@ -203,6 +270,9 @@ impl Study {
             wet_mesh_end,
             grass: shore_landscape::grass(),
             tracks: TrackTrail::default(),
+            bed,
+            bed_mesh_base_y,
+            bed_mesh_base_normal,
             rock_ranges,
             water,
             water_count,
@@ -230,12 +300,12 @@ impl Study {
 
     fn step(&mut self) {
         self.sim.step();
-        self.tracks.wash(|x, z| {
-            self.sim
-                .grid
-                .sample_world(x, z)
-                .map_or(0.0, |(stage, _, _)| (stage - bed_height(x, z)).max(0.0))
-        });
+        // T5 feedback: after Neptune solves one tick, shear-driven bedload,
+        // angle-of-repose relaxation and the refreshed bed reach the water on
+        // the next solve. The water depth ledger itself is untouched.
+        self.bed
+            .step_water(&mut self.sim.grid, DT, self.sim.tick)
+            .expect("shore bed is bound to the aligned Neptune reach");
         self.weather = shore_weather::sample(self.sim.tick);
         self.dragon.step(self.weather.wind);
         let wet = CAMP_ANCHORS.map(|site| self.camp_conditions(site).water_depth_m);
@@ -496,9 +566,26 @@ impl Study {
             water.uv = [depth, flow];
         }
 
-        for vertex in &mut self.solid[..self.beach_end] {
-            let p = Vec3::from_array(vertex.position) - SURF_COVE_POS;
-            let contact = self.sim.contact_at(p.x, p.z);
+        // T5: every beach vertex samples the same ShoreBed delta the water
+        // solver reads. Normals are recomputed from the base normal plus the
+        // delta gradient, so cuts and rims shade consistently.
+        let beach = self.beach_end;
+        for i in 0..beach {
+            let vertex = &mut self.solid[i];
+            let local_x = vertex.position[0] - SURF_COVE_POS.x;
+            let local_z = vertex.position[2] - SURF_COVE_POS.z;
+            let delta = self.bed.sample_delta(local_x, local_z);
+            let (gradient_x, gradient_z) = self.bed.sample_gradient(local_x, local_z);
+            let base = self.bed_mesh_base_normal[i];
+            vertex.position[1] = SURF_COVE_POS.y + self.bed_mesh_base_y[i] + delta;
+            vertex.normal = Vec3::new(
+                base.x - base.y * gradient_x,
+                base.y,
+                base.z - base.y * gradient_z,
+            )
+            .normalize()
+            .to_array();
+            let contact = self.sim.contact_at(local_x, local_z);
             // Persistent pore rides in `wetness` (matte darkening); the fast
             // film goes through its own vertex attribute (gloss + sheen).
             vertex.wetness = contact.pore;
@@ -547,12 +634,6 @@ impl Study {
         if light_position.distance_squared(camera.eye) < 24.0 * 24.0 {
             hearth.append(camera, &mut self.water, &mut self.water_indices);
         }
-        self.tracks.append(
-            self.sim.tick,
-            terrain_height,
-            &mut self.water,
-            &mut self.water_indices,
-        );
         shore_weather::append(
             self.weather,
             camera,
@@ -588,6 +669,53 @@ impl Study {
             "stranded_foam_cells": self.sim.stranded_foam_cells,
             "peak_stranded_foam": self.sim.peak_stranded_foam,
             "stranded_foam_total": self.sim.stranded_foam_total(),
+        })
+    }
+
+    fn bed_receipt(&self) -> serde_json::Value {
+        let bed = &self.bed;
+        let ledger = bed.ledger();
+        let (lo, hi) = bed.delta_min_max();
+        let last = bed.last_foot();
+        serde_json::json!({
+            "resolution_m": bed.cell_size(),
+            "width": bed.width(),
+            "height": bed.height(),
+            "cells": bed.width() * bed.height(),
+            "tick": bed.tick(),
+            "revision": bed.revision(),
+            "state_hash": bed.state_hash_hex(),
+            "footprints": bed.footprint_count(),
+            "stamp_count": ledger.stamp_count,
+            "last_foot": {
+                "applied": last.applied,
+                "cut_depth_m": last.cut_depth_m,
+                "rim_height_m": last.rim_height_m,
+                "cut_volume_m3": last.cut_volume_m3,
+                "rim_volume_m3": last.rim_volume_m3,
+                "cut_cells": last.cut_cells,
+                "rim_cells": last.rim_cells,
+            },
+            "stamp_cut_m3": ledger.stamp_cut_m3,
+            "stamp_fill_m3": ledger.stamp_fill_m3,
+            "flow_eroded_m3": ledger.flow_eroded_m3,
+            "flow_deposited_m3": ledger.flow_deposited_m3,
+            "avalanche_moved_m3": ledger.avalanche_moved_m3,
+            "rock_scour_eroded_m3": ledger.rock_scour_eroded_m3,
+            "flow_ticks": ledger.flow_ticks,
+            "integrated_volume_m3": bed.integrated_volume_m3(),
+            "ledger_net_volume_m3": ledger.net_volume_m3(),
+            "closure_error_m3": bed.closure_error_m3(),
+            "delta_min_m": lo,
+            "delta_max_m": hi,
+            "packing_max": bed.packing_max(),
+            "max_cut_depth_m": bed.max_cut_depth_m(),
+            "max_rim_height_m": bed.max_rim_height_m(),
+            "transport_active_cells": bed.transport_active_cells(),
+            "max_shear_pa": bed.max_shear_pa(),
+            "max_shear_excess": bed.max_shear_excess(),
+            "rock_moat_cells": bed.rock_moat_cells(),
+            "water_volume_residual_m3": self.sim.volume_error_m3(),
         })
     }
 
@@ -880,6 +1008,79 @@ fn camera(view: usize) -> CameraFrame {
     }
 }
 
+/// Fixed close, grazing camera for the T5 granular bed evidence. Eye is 3.1 m
+/// up-sun of the footprint line at roughly 1.3 m above the wet foreshore.
+fn footprint_camera() -> CameraFrame {
+    let site = Vec2::new(-4.9, 3.3);
+    let target =
+        SURF_COVE_POS + Vec3::new(site.x, terrain_height(site.x, site.y) + 0.02, site.y);
+    let eye = target + Vec3::new(-0.62, 0.86, 3.05);
+    CameraFrame {
+        eye,
+        target,
+        up: Vec3::Y,
+        fov_deg: 50.0,
+        near: 0.05,
+        far: 1180.0,
+        underwater: false,
+        inside_tunnel: false,
+        inside_bunker: false,
+    }
+}
+
+/// Deterministically walk one line across the wet foreshore at `tick`. Uses
+/// the same `TrackTrail` stride/gait cadence and `ShoreBed::stamp_foot` as the
+/// live walker, with the live contact wetness at each foot.
+fn stage_footprint_trail(study: &mut Study, tick: u32) -> serde_json::Value {
+    let from = Vec2::new(-7.3, 3.05);
+    let to = Vec2::new(-2.4, 3.45);
+    let mut trail = TrackTrail::default();
+    let mut applied = 0_u32;
+    let mut wet_sum = 0.0_f32;
+    let mut wet_min = f32::INFINITY;
+    let mut wet_max = 0.0_f32;
+    let mut max_cut = 0.0_f32;
+    let mut max_rim = 0.0_f32;
+    let mut cut_volume = 0.0_f64;
+    let mut rim_volume = 0.0_f64;
+    {
+        let Study { sim, bed, .. } = study;
+        let samples = 128_i32;
+        for step in 0..=samples {
+            let t = step as f32 / samples as f32;
+            let p = from.lerp(to, t);
+            let wetness = sim.wetness_at(p.x, p.y);
+            trail.step(p, tick, wetness, |foot| {
+                let stats = bed.stamp_foot(&foot);
+                if stats.applied {
+                    applied += 1;
+                    wet_sum += foot.wetness;
+                    wet_min = wet_min.min(foot.wetness);
+                    wet_max = wet_max.max(foot.wetness);
+                    max_cut = max_cut.max(stats.cut_depth_m);
+                    max_rim = max_rim.max(stats.rim_height_m);
+                    cut_volume += stats.cut_volume_m3;
+                    rim_volume += stats.rim_volume_m3;
+                }
+            });
+        }
+    }
+    serde_json::json!({
+        "tick": tick,
+        "from": [from.x, from.y],
+        "to": [to.x, to.y],
+        "footprints": applied,
+        "wetness_min": if applied > 0 { wet_min } else { 0.0 },
+        "wetness_max": wet_max,
+        "wetness_mean": if applied > 0 { wet_sum / applied as f32 } else { 0.0 },
+        "max_cut_depth_m": max_cut,
+        "max_rim_height_m": max_rim,
+        "cut_volume_m3": cut_volume,
+        "rim_volume_m3": rim_volume,
+        "state_hash": study.bed.state_hash_hex(),
+    })
+}
+
 fn camp_camera(site: CampAnchor) -> CameraFrame {
     let center = camp_position(site);
     let offset = match site.id {
@@ -916,6 +1117,101 @@ fn inspection(sim: &Study) -> Result<(), String> {
     Ok(())
 }
 
+/// T5 gate shared by the live sweep and the deterministic footprint fixture.
+fn bed_gate(study: &Study, label: &str) -> Result<(), String> {
+    let bed = &study.bed;
+    bed.validate().map_err(|reason| format!("{label}: {reason}"))?;
+    let ledger = bed.ledger();
+    let moved = ledger.stamp_cut_m3
+        + ledger.flow_eroded_m3
+        + ledger.avalanche_moved_m3;
+    let closure = bed.closure_error_m3().abs();
+    if !closure.is_finite() || closure > 1e-6 + 0.005 * moved {
+        return Err(format!(
+            "{label}: shore bed ledger closure {closure:.6e} m³ (moved {moved:.6e})"
+        ));
+    }
+    let (lo, hi) = bed.delta_min_max();
+    if lo < -shore_bed::MAX_CUT_M - 1e-5 || hi > shore_bed::MAX_FILL_M + 1e-5 {
+        return Err(format!("{label}: shore bed delta out of bounds ({lo}, {hi})"));
+    }
+    if !(bed.max_shear_pa().is_finite()
+        && bed.max_shear_excess().is_finite()
+        && ledger.avalanche_moved_m3.is_finite())
+    {
+        return Err(format!("{label}: shore bed diagnostics are not finite"));
+    }
+    if study.sim.volume_error_m3().abs() > 0.01 {
+        return Err(format!(
+            "{label}: water volume residual {} left the accounting envelope",
+            study.sim.volume_error_m3()
+        ));
+    }
+    Ok(())
+}
+
+/// Deterministically stamp one wet 0.30 m boot into the live bed at tick 1200
+/// and record the measured cut, rim and volume closure. This runs after the
+/// swept receipt is captured, so it cannot alter the sweep numbers above.
+fn footprint_fixture(study: &mut Study) -> Result<serde_json::Value, String> {
+    let tick = study.sim.tick;
+    let foot = FootPlacement {
+        center: Vec2::new(-2.05, 2.05),
+        heading: Vec2::new(1.0, 0.0),
+        wetness: 0.9,
+        left: false,
+        tick,
+    };
+    let stats = study.bed.stamp_foot(&foot);
+    if !stats.applied {
+        return Err("deterministic footprint fixture did not apply".into());
+    }
+    if !(0.010..=0.030).contains(&stats.cut_depth_m) {
+        return Err(format!(
+            "footprint cut {} mm is outside the accepted 10-30 mm band",
+            stats.cut_depth_m * 1000.0
+        ));
+    }
+    if !(0.002..=0.008).contains(&stats.rim_height_m) {
+        return Err(format!(
+            "footprint rim {} mm is outside the accepted 2-8 mm band",
+            stats.rim_height_m * 1000.0
+        ));
+    }
+    let balance = (stats.cut_volume_m3 - stats.rim_volume_m3).abs()
+        / stats.cut_volume_m3.max(f64::EPSILON);
+    if balance > 0.005 {
+        return Err(format!("footprint cut/rim volume imbalance {balance:.4}"));
+    }
+    let closure = study.bed.closure_error_m3().abs();
+    let moved = study.bed.ledger().stamp_cut_m3 + study.bed.ledger().flow_eroded_m3;
+    if closure > 1e-6 + 0.005 * moved {
+        return Err(format!("footprint fixture ledger closure {closure:.6e} m³"));
+    }
+    let snapshot = study.bed.snapshot();
+    let mut restored = ShoreBed::new_for_shore(bed_height)
+        .map_err(|reason| format!("footprint fixture bed: {reason}"))?;
+    restored
+        .restore(snapshot)
+        .map_err(|reason| format!("footprint fixture restore: {reason}"))?;
+    if restored.state_hash() != study.bed.state_hash() {
+        return Err("footprint fixture snapshot hash did not round-trip".into());
+    }
+    Ok(serde_json::json!({
+        "tick": tick,
+        "footprint_count": study.bed.footprint_count(),
+        "cut_depth_m": stats.cut_depth_m,
+        "rim_height_m": stats.rim_height_m,
+        "cut_volume_m3": stats.cut_volume_m3,
+        "rim_volume_m3": stats.rim_volume_m3,
+        "cut_rim_relative_imbalance": balance,
+        "cut_cells": stats.cut_cells,
+        "rim_cells": stats.rim_cells,
+        "closure_error_m3": study.bed.closure_error_m3(),
+        "state_hash": study.bed.state_hash_hex(),
+    }))
+}
+
 pub(super) fn verify() -> Result<(), String> {
     let mut study = Study::new(true)?;
     let mut clean = Study::new(false)?;
@@ -942,6 +1238,7 @@ pub(super) fn verify() -> Result<(), String> {
         }
     }
     inspection(&study)?;
+    bed_gate(&study, "sweep at tick 840")?;
     if crest_frames < 30 || max_crest_travel > 0.32 {
         return Err(format!(
             "breaker continuity failed: {crest_frames} visible 30 Hz frames, {max_crest_travel:.3} m maximum travel"
@@ -1071,6 +1368,11 @@ pub(super) fn verify() -> Result<(), String> {
         study.step();
     }
     receipt["shore_contact_at_tick_1200"] = study.contact_receipt();
+    receipt["shore_bed"] = study.bed_receipt();
+    receipt["shore_bed_at_tick_1200"] = study.bed_receipt();
+    bed_gate(&study, "live 1200-tick sweep")?;
+    receipt["footprint_fixture"] = footprint_fixture(&mut study)?;
+    bed_gate(&study, "after deterministic footprint fixture")?;
     let windbreak = CAMP_ANCHORS[1];
     let tidewatch = CAMP_ANCHORS[2];
     if study.weather.rain < 0.7
@@ -1258,6 +1560,29 @@ pub(super) fn capture(out: &Path, movie: bool) -> Result<(), String> {
         camera(4),
         weather,
     )?;
+
+    // ---- T5 granular bed evidence: fixed camera, fixed tick (840) ----------
+    let footprint_view = footprint_camera();
+    capture_frame(
+        out,
+        "10a-shore-bed-before.png",
+        &mut study,
+        &mut renderer,
+        footprint_view,
+        weather,
+    )?;
+    let footprint_staging = stage_footprint_trail(&mut study, study.sim.tick);
+    capture_frame(
+        out,
+        "10-footprint-bed.png",
+        &mut study,
+        &mut renderer,
+        footprint_view,
+        weather,
+    )?;
+    receipt["shore_bed_at_footprint_tick"] = study.bed_receipt();
+    receipt["footprint_staging"] = footprint_staging;
+
     let mut flight = Study::new(true)?;
     for tick in 1..=568 {
         flight.step();
@@ -1321,6 +1646,21 @@ pub(super) fn capture(out: &Path, movie: bool) -> Result<(), String> {
             )?;
         }
     }
+    // Same camera after 380 more ticks (one-plus wave period, into the squall):
+    // the footprints have been subject to run-up/backwash and shear bedload.
+    capture_frame(
+        out,
+        "11-shore-bed-erosion.png",
+        &mut study,
+        &mut renderer,
+        footprint_view,
+        weather,
+    )?;
+    receipt["shore_bed_at_1220"] = study.bed_receipt();
+    receipt["footprint_staging"]["erosion_tick"] = study.sim.tick.into();
+    receipt["footprint_staging"]["footprints_after_wash"] = study.bed.footprint_count().into();
+    receipt["footprint_staging"]["eroded_volume_after_wash"] =
+        study.bed.ledger().flow_eroded_m3.into();
     receipt["capture"] = serde_json::json!({
         "backend": format!("{:?}", renderer.adapter_info().backend),
         "adapter": renderer.adapter_info().name,
@@ -1332,6 +1672,8 @@ pub(super) fn capture(out: &Path, movie: bool) -> Result<(), String> {
         "frames": if movie { 512 } else { 0 },
         "dragon_tick": 434,
         "hearth_tick": 840,
+        "footprint_tick": 840,
+        "footprint_erosion_tick": 1220,
         "fuel_cut_tick": 960,
         "smolder_tick": 1004,
         "squall_tick": 1200,
@@ -1402,7 +1744,11 @@ impl ShoreApp {
         let start = camera(0).eye - SURF_COVE_POS;
         let p = Vec2::new(start.x, start.z) + self.walk;
         let wetness = self.study.sim.wetness_at(p.x, p.y);
-        self.study.tracks.step(p, self.study.sim.tick, wetness);
+        let tick = self.study.sim.tick;
+        let Study { tracks, bed, .. } = &mut self.study;
+        tracks.step(p, tick, wetness, |foot| {
+            bed.stamp_foot(&foot);
+        });
     }
 
     fn view_camera(&self) -> CameraFrame {

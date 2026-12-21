@@ -149,7 +149,8 @@ impl MerkleHasher {
     fn permute_rounds(&mut self, rounds: usize) {
         let s = &mut self.state;
         for r in 0..rounds {
-            let k = 0x9E37_79B9_7F4A_7C15_u64.wrapping_add((r as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9));
+            let k = 0x9E37_79B9_7F4A_7C15_u64
+                .wrapping_add((r as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9));
             s[0] = s[0].wrapping_add(s[1]).wrapping_add(k);
             s[3] = (s[3] ^ s[0]).rotate_left(32);
             s[2] = s[2].wrapping_add(s[3]);
@@ -1119,13 +1120,11 @@ impl TerrainGraph {
 
             let mut input_refs: Vec<&TerrainChunkOutput> = Vec::with_capacity(node.inputs.len());
             for up_id in node.inputs.iter().flatten() {
-                let up_out = step_outputs
-                    .get(up_id)
-                    .ok_or_else(|| {
-                        TerrainError::BackendExecution(format!(
-                            "missing evaluated upstream output for {up_id}"
-                        ))
-                    })?;
+                let up_out = step_outputs.get(up_id).ok_or_else(|| {
+                    TerrainError::BackendExecution(format!(
+                        "missing evaluated upstream output for {up_id}"
+                    ))
+                })?;
                 input_refs.push(up_out.as_ref());
             }
 
@@ -1200,11 +1199,7 @@ impl TerrainGraph {
         Ok(false)
     }
 
-    fn resolve_res_cached(
-        &self,
-        id: NodeId,
-        cache: &mut BTreeMap<NodeId, u32>,
-    ) -> Result<u32> {
+    fn resolve_res_cached(&self, id: NodeId, cache: &mut BTreeMap<NodeId, u32>) -> Result<u32> {
         if let Some(&res) = cache.get(&id) {
             return Ok(res);
         }
@@ -1507,7 +1502,9 @@ mod tests {
         assert_eq!(graph.effective_resolution(d).unwrap(), 1024);
 
         // Override D down to Res512 -> C stays 1024, D becomes 512
-        graph.set_node_resolution(d, ResolutionTier::Res512).unwrap();
+        graph
+            .set_node_resolution(d, ResolutionTier::Res512)
+            .unwrap();
         assert_eq!(graph.effective_resolution(c).unwrap(), 1024);
         assert_eq!(graph.effective_resolution(d).unwrap(), 512);
     }
@@ -1578,7 +1575,9 @@ mod tests {
             _ => unreachable!(),
         };
         cfg.corridor_style.as_mut().unwrap().edges[1] = RoadEdge::RaisedBank;
-        graph.set_node_kind(road, TerrainNodeKind::RoadNetwork(cfg)).unwrap();
+        graph
+            .set_node_kind(road, TerrainNodeKind::RoadNetwork(cfg))
+            .unwrap();
         let after = graph.evaluate(&mut cache, &backend).unwrap();
         assert_eq!(after.cached_nodes, [terrain]);
         assert_eq!(after.evaluated_nodes, [road, output]);

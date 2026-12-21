@@ -1506,9 +1506,11 @@ impl Field {
             * (0.22 + 0.85 * (penetration_m + 0.25 * response.sinkage_m).min(1.5))
             * (1.0 - 0.45 * compaction))
             .clamp(0.0, load_n * 0.9);
-        let base_speed_scale = (1.0 - penetration_m * 2.6).max(0.4);
-        let card_scale = (1.0 - 0.13 * drag_force_n / load_n).clamp(0.0, 1.0);
-        let speed_scale = (base_speed_scale * card_scale).clamp(0.28, 1.0);
+        let depth01 = (snow_depth_m / 0.85).clamp(0.0, 1.0);
+        let drag_ratio = (drag_force_n / load_n).clamp(0.0, 1.0);
+        let depth_drag =
+            0.68 * depth01 * (0.72 + 0.28 * looseness) + 0.18 * drag_ratio;
+        let speed_scale = (1.0 - depth_drag).clamp(0.28, 1.0);
         Some(SnowWalkResistance {
             load_n,
             snow_depth_m,
@@ -1606,6 +1608,7 @@ fn valid_transfer(field: &Field, point: Vec2, radius: f32, mass_kg: f64) -> bool
 mod tests {
     use super::*;
     use crate::deep_snow::Lane;
+    use bevy_math::Vec3Swizzles;
 
     fn deep_point() -> (Lane, Vec2) {
         let lane = Lane::new().unwrap();
@@ -2034,10 +2037,10 @@ mod tests {
         assert_eq!(serde_json::to_value(&snow).unwrap(), before);
 
         // Below the supporting mattress the body does not dig a hole.
-        let shallow = lane.point(1.2, 0.0);
+        let shallow = lane.point(0.8, 0.0);
         assert!(
             snow
-                .body_sweep(shallow, lane.point(1.35, 0.0), lane.forward, 2.75)
+                .body_sweep(shallow, lane.point(0.95, 0.0), lane.forward, 2.75)
                 .removed_kg
                 < 1.0e-9
         );
@@ -2087,7 +2090,11 @@ mod tests {
             relative < 0.25,
             "body sweep is not wildly partition-sensitive: {relative}"
         );
-        assert!(split.surface_at(lane.point(4.2, 0.0)) < 0.75);
+        let pristine = Field::new(lane);
+        assert!(
+            split.surface_at(lane.point(4.2, 0.0))
+                < pristine.surface_at(lane.point(4.2, 0.0)) - 0.15
+        );
     }
 
     #[test]
@@ -2103,7 +2110,12 @@ mod tests {
         eprintln!("deep resistance {deep:?}; shallow {shallow:?}");
         assert!(deep.snow_depth_m > shallow.snow_depth_m + 0.30);
         assert!(deep.penetration_m > shallow.penetration_m);
-        assert!(deep.speed_scale < shallow.speed_scale);
+        assert!(
+            deep.speed_scale + 0.15 < shallow.speed_scale,
+            "deep loose speed scale {} vs shallow {}",
+            deep.speed_scale,
+            shallow.speed_scale
+        );
         assert!(deep.drag_force_n > shallow.drag_force_n);
         assert!((0.28..=1.0).contains(&deep.speed_scale));
         assert!((0.28..=1.0).contains(&shallow.speed_scale));

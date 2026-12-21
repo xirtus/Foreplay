@@ -257,15 +257,15 @@ impl StrataStack {
     pub fn perturb_normal(&self, pos: Vec3, base_normal: Vec3, strength: f32) -> Vec3 {
         let n = base_normal.normalize_or(Vec3::Y);
         let eps = 0.25_f32;
-        let ds_dx =
-            (self.sample_hardness(pos + Vec3::X * eps) - self.sample_hardness(pos - Vec3::X * eps))
-                / (2.0 * eps);
-        let ds_dy =
-            (self.sample_hardness(pos + Vec3::Y * eps) - self.sample_hardness(pos - Vec3::Y * eps))
-                / (2.0 * eps);
-        let ds_dz =
-            (self.sample_hardness(pos + Vec3::Z * eps) - self.sample_hardness(pos - Vec3::Z * eps))
-                / (2.0 * eps);
+        let ds_dx = (self.sample_hardness(pos + Vec3::X * eps)
+            - self.sample_hardness(pos - Vec3::X * eps))
+            / (2.0 * eps);
+        let ds_dy = (self.sample_hardness(pos + Vec3::Y * eps)
+            - self.sample_hardness(pos - Vec3::Y * eps))
+            / (2.0 * eps);
+        let ds_dz = (self.sample_hardness(pos + Vec3::Z * eps)
+            - self.sample_hardness(pos - Vec3::Z * eps))
+            / (2.0 * eps);
         let grad = Vec3::new(ds_dx, ds_dy, ds_dz);
         // Project gradient onto the surface tangent plane to produce crisp bedding bevel normals.
         let tangent_grad = grad - n * grad.dot(n);
@@ -378,11 +378,7 @@ pub fn compute_triplanar_displacement(
         libm::powf(n.z.abs(), p),
     );
     let w_sum = raw_w.x + raw_w.y + raw_w.z;
-    let w = if w_sum > 1e-6 {
-        raw_w / w_sum
-    } else {
-        Vec3::Y
-    };
+    let w = if w_sum > 1e-6 { raw_w / w_sum } else { Vec3::Y };
 
     let f = cfg.detail_frequency.max(1e-4);
     let s0 = fold_seed_u64(cfg.seed);
@@ -688,8 +684,8 @@ pub fn detect_steep_tiles(
     let tile_c = cfg.tile_cells.max(4);
     let tiles_x = (height.width - 1).div_ceil(tile_c);
     let tiles_z = (height.height - 1).div_ceil(tile_c);
-    let mask_ok = overhang_mask
-        .is_some_and(|m| m.width == height.width && m.height == height.height);
+    let mask_ok =
+        overhang_mask.is_some_and(|m| m.width == height.width && m.height == height.height);
 
     let mut out = Vec::new();
     for tz in 0..tiles_z {
@@ -706,9 +702,7 @@ pub fn detect_steep_tiles(
                         is_steep = true;
                         break 'scan;
                     }
-                    if mask_ok
-                        && overhang_mask.is_some_and(|m| m.get_f32(gx, gz) > 0.5)
-                    {
+                    if mask_ok && overhang_mask.is_some_and(|m| m.get_f32(gx, gz) > 0.5) {
                         is_steep = true;
                         break 'scan;
                     }
@@ -790,8 +784,8 @@ fn extract_cliff_skirt_with_hardness(
     let mut max_h = f32::NEG_INFINITY;
     let mut steepest_pos = (min_xz + max_xz) * 0.5;
     let mut steepest_deg = 0.0_f32;
-    let mask_ok = overhang_mask
-        .is_some_and(|m| m.width == height.width && m.height == height.height);
+    let mask_ok =
+        overhang_mask.is_some_and(|m| m.width == height.width && m.height == height.height);
 
     for gz in z0..=z1 {
         for gx in x0..=x1 {
@@ -869,7 +863,8 @@ fn extract_cliff_skirt_with_hardness(
             .min(max_xz.x - clamped_x)
             .min(cz - min_xz.y)
             .min(max_xz.y - cz);
-        let outside_tile = pos.x < min_xz.x || pos.x > max_xz.x || pos.z < min_xz.y || pos.z > max_xz.y;
+        let outside_tile =
+            pos.x < min_xz.x || pos.x > max_xz.x || pos.z < min_xz.y || pos.z > max_xz.y;
 
         if border_flags[idx] || outside_tile || dist_edge <= snap_collar {
             pos.x = clamped_x;
@@ -972,7 +967,10 @@ impl<F: Fn(Vec3) -> f32> SdfField for CliffSkirtSdf<'_, F> {
         let slope_deg = libm::atan2f(grad.length(), 1.0).to_degrees();
         let mut steep_w = ((slope_deg - (self.steep_slope_deg - 15.0)) / 20.0).clamp(0.0, 1.0);
         if let Some(mask) = self.overhang_mask {
-            let ext = self.height.world_extent().max(Vec2::splat(self.height.cell_size));
+            let ext = self
+                .height
+                .world_extent()
+                .max(Vec2::splat(self.height.cell_size));
             let mu = ((pos.x - self.height.bounds_min.x) / ext.x).clamp(0.0, 1.0);
             let mv = ((pos.z - self.height.bounds_min.y) / ext.y).clamp(0.0, 1.0);
             steep_w = steep_w.max(mask.sample_bilinear_uv(mu, mv).clamp(0.0, 1.0));
@@ -991,7 +989,14 @@ impl<F: Fn(Vec3) -> f32> SdfField for CliffSkirtSdf<'_, F> {
         // 2. Soft-shale undercut overhang pocket & cliff-face cavity/arch carving.
         if self.overhang_depth_m > 1e-4 && hardness < 0.55 {
             let shale_w = ((0.55 - hardness) / 0.45).clamp(0.0, 1.0);
-            let pocket = 0.5 + 0.5 * sample_basis_2d(NoiseBasis::Gradient, pos.x * 0.08, pos.z * 0.08, self.seed32);
+            let pocket = 0.5
+                + 0.5
+                    * sample_basis_2d(
+                        NoiseBasis::Gradient,
+                        pos.x * 0.08,
+                        pos.z * 0.08,
+                        self.seed32,
+                    );
             d += self.overhang_depth_m * 0.45 * shale_w * pocket * active;
         }
 
@@ -1081,9 +1086,12 @@ pub fn plan_civil_structures(
                 let gh = height.sample_bilinear(st.position).min(st.ground_elevation);
                 max_clear = max_clear.max(st.elevation - gh);
             }
-            let h_a = strata.sample_hardness(Vec3::new(st_a.position.x, st_a.elevation, st_a.position.y));
-            let h_b = strata.sample_hardness(Vec3::new(st_b.position.x, st_b.elevation, st_b.position.y));
-            let fwd = Vec3::new(st_mid.tangent.x, st_mid.grade, st_mid.tangent.y).normalize_or(Vec3::X);
+            let h_a =
+                strata.sample_hardness(Vec3::new(st_a.position.x, st_a.elevation, st_a.position.y));
+            let h_b =
+                strata.sample_hardness(Vec3::new(st_b.position.x, st_b.elevation, st_b.position.y));
+            let fwd =
+                Vec3::new(st_mid.tangent.x, st_mid.grade, st_mid.tangent.y).normalize_or(Vec3::X);
             out.push(CivilStructureInstance {
                 kind: CivilStructureKind::Bridge,
                 position: Vec3::new(st_mid.position.x, st_mid.elevation, st_mid.position.y),
@@ -1119,8 +1127,13 @@ pub fn plan_civil_structures(
             }
             let st_in = stations[start];
             let st_out = stations[end];
-            let fwd_in = Vec3::new(st_in.tangent.x, st_in.grade, st_in.tangent.y).normalize_or(Vec3::X);
-            let hard_in = strata.sample_hardness(Vec3::new(st_in.position.x, st_in.elevation, st_in.position.y));
+            let fwd_in =
+                Vec3::new(st_in.tangent.x, st_in.grade, st_in.tangent.y).normalize_or(Vec3::X);
+            let hard_in = strata.sample_hardness(Vec3::new(
+                st_in.position.x,
+                st_in.elevation,
+                st_in.position.y,
+            ));
             out.push(CivilStructureInstance {
                 kind: CivilStructureKind::TunnelPortal,
                 position: Vec3::new(st_in.position.x, st_in.elevation, st_in.position.y),
@@ -1135,8 +1148,13 @@ pub fn plan_civil_structures(
                 foundation_hardness: hard_in,
             });
             if end > start {
-                let fwd_out = Vec3::new(st_out.tangent.x, st_out.grade, st_out.tangent.y).normalize_or(Vec3::X);
-                let hard_out = strata.sample_hardness(Vec3::new(st_out.position.x, st_out.elevation, st_out.position.y));
+                let fwd_out = Vec3::new(st_out.tangent.x, st_out.grade, st_out.tangent.y)
+                    .normalize_or(Vec3::X);
+                let hard_out = strata.sample_hardness(Vec3::new(
+                    st_out.position.x,
+                    st_out.elevation,
+                    st_out.position.y,
+                ));
                 out.push(CivilStructureInstance {
                     kind: CivilStructureKind::TunnelPortal,
                     position: Vec3::new(st_out.position.x, st_out.elevation, st_out.position.y),
@@ -1170,7 +1188,8 @@ pub fn plan_civil_structures(
                     let probe_xz = st.position + n_side * (side * (w_d + 3.0));
                     let h_probe = height.sample_bilinear(probe_xz);
                     let cut_h = h_probe - st.elevation;
-                    let strata_h = strata.sample_hardness(Vec3::new(probe_xz.x, h_probe, probe_xz.y));
+                    let strata_h =
+                        strata.sample_hardness(Vec3::new(probe_xz.x, h_probe, probe_xz.y));
                     // Soft shale requires retaining walls at shallower cuts (~1.6m) than solid caprock (~2.6m).
                     let req_cut = 1.5 + 1.2 * strata_h;
                     if cut_h >= req_cut {
@@ -1207,7 +1226,8 @@ pub fn plan_civil_structures(
                     let probe_xz = st.position + n_side * (side * (w_d + 2.5));
                     let h_outer = height.sample_bilinear(probe_xz);
                     if (st.elevation - h_outer) >= 0.45 {
-                        let rail_xz = st.position + n_side * (side * (w_r + 0.5 * (w_s - w_r).max(0.5)));
+                        let rail_xz =
+                            st.position + n_side * (side * (w_r + 0.5 * (w_s - w_r).max(0.5)));
                         let rail_y = height.sample_bilinear(rail_xz);
                         let hard = strata.sample_hardness(Vec3::new(rail_xz.x, rail_y, rail_xz.y));
                         out.push(CivilStructureInstance {
@@ -1274,7 +1294,8 @@ mod tests {
         let cfg = TriplanarCliffConfig::default();
 
         // Flat ground (slope = 0 deg) produces zero displacement.
-        let flat = compute_triplanar_displacement(Vec3::new(50.0, 10.0, 50.0), Vec3::Y, &strata, &cfg);
+        let flat =
+            compute_triplanar_displacement(Vec3::new(50.0, 10.0, 50.0), Vec3::Y, &strata, &cfg);
         assert_eq!(flat, Vec3::ZERO);
 
         // Steep cliff face produces deterministic non-zero 3D vector displacement.
@@ -1283,7 +1304,10 @@ mod tests {
         let d1 = compute_triplanar_displacement(pos, cliff_n, &strata, &cfg);
         let d2 = compute_triplanar_displacement(pos, cliff_n, &strata, &cfg);
         assert_eq!(d1, d2);
-        assert!(d1.length() > 0.02, "expected non-zero cliff displacement, got {d1:?}");
+        assert!(
+            d1.length() > 0.02,
+            "expected non-zero cliff displacement, got {d1:?}"
+        );
         assert!(d1.is_finite());
     }
 
@@ -1413,19 +1437,27 @@ mod tests {
         let strata = StrataStack::default();
         let structures = plan_civil_structures(&hf, &[road], &strata);
         assert!(
-            structures.iter().any(|s| s.kind == CivilStructureKind::Bridge),
+            structures
+                .iter()
+                .any(|s| s.kind == CivilStructureKind::Bridge),
             "expected Bridge planned across ravine"
         );
         assert!(
-            structures.iter().any(|s| s.kind == CivilStructureKind::TunnelPortal),
+            structures
+                .iter()
+                .any(|s| s.kind == CivilStructureKind::TunnelPortal),
             "expected TunnelPortal planned through tall ridge"
         );
         assert!(
-            structures.iter().any(|s| s.kind == CivilStructureKind::RetainingWall),
+            structures
+                .iter()
+                .any(|s| s.kind == CivilStructureKind::RetainingWall),
             "expected RetainingWall planned on steep cut bank"
         );
         assert!(
-            structures.iter().any(|s| s.kind == CivilStructureKind::Guardrail),
+            structures
+                .iter()
+                .any(|s| s.kind == CivilStructureKind::Guardrail),
             "expected Guardrail planned along steep fill dropoff"
         );
         assert!(

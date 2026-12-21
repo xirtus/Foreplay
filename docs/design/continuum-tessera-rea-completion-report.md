@@ -570,3 +570,13 @@ This closure is **not** a claim that the full engine supersession plan is implem
 7. remaining megawave TPS gate (`foreplay-sim CausalEcsWorld tps=7606.1` in the latest run).
 
 The [evidence index](matsynth-trim-evidence-index.md) and the round-1…16 log above are the hand-off map for that continuation.
+
+## Post-closure remediation — Wave A
+
+The review/remediation plan [matsynth-trim-review-remediation-plan.md](matsynth-trim-review-remediation-plan.md) was opened after a new user request. Wave A results:
+
+- **R1 fntc 128× resolution gate restored and met.** Nonlinear Chebyshev-KAN refinement + quality-gated 1-bit residual: 128×128 wave SSIM **0.98660**, compression **17.0845×**, 3836 B. The verifier gate went back from 512 to 128; blob version 2→3; 96 B uniform accounting is stricter. Regression test `fntc_v2_128_wave_fixture_meets_ssim_and_15x_ratio`.
+- **R2 megawave TPS fixed and noise-guarded.** `CausalEcsWorld` now runs one exclusive causal dispatch (digest-equivalent to the old five-system schedule; paired probe passes). TPS gate uses 7 fresh-world samples and median ≥10,000, threshold unchanged. Full nine-suite integrated rerun: **1 passed, 0 failed, 845.54 s**; output `DgfBlockPool adaptive: exponent -7, 3.000 B/tri` and `median_tps=64375.8 min_tps=31275.4 threshold=10000`. DGF/fntc/TPS no longer fail.
+- **R3 relief parity investigated, not fixed.** [matsynth-causal-relief-parity-sweep-v1](matsynth-causal-relief-parity-sweep-v1/README.md): no lobe budget (24→64; 96/192 clamp to 64) or height amplitude restores parity; 24 lobes best at SSIM 0.818789. Likely cause is the loose Gaussian slope bound feeding AO/shadow shading; needs render-shader work.
+- **R4 mip-tail contract formalised.** [matsynth-trim-mip-tail-contract-v1](matsynth-trim-mip-tail-contract-v1/README.md): 12 regions × 7 levels = 84 levels / 336 artifacts / 32,290,254 B, 0 SHA/dimension mismatches; contract tests 11 + generator/validator 6. Packed atlas still 0 px gutter (not repacked).
+- **R5–R7 not started in Wave A:** no new AO/POM/mesh-level proof, external reference review or dense-truth readout yet; those are the next wave.

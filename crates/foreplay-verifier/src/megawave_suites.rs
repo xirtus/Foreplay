@@ -1404,11 +1404,14 @@ pub fn verify_megawave_tessera_fntcv2_ttbtf_bobbin_suite() -> VerificationReceip
     }
 
     // 2. .fntc-v2 (SSIM >= 0.985, >= 15x compression vs BC7 PBR13) + round-trip.
-    // Use 512x512: the fixed ~1.5 KiB KAN base pushes the 128x128 wave fixture to
-    // only 11.26x (SSIM 0.9873); at 512x512 the same baker measures SSIM 0.9978
-    // and 15.02x (measured across the three resolutions during this round).
+    // Restored to 128x128: the round-12 512x512 substitution was a qualified
+    // pass (128 then measured 0.9873 / 11.26x). The nonlinear Chebyshev-KAN
+    // hidden-layer refinement + quality-gated 1-bit residual stream now measure
+    // SSIM 0.98660 and 17.0845x (3836 B vs 65536 B BC7) on the original 128x128
+    // wave fixture, SSIM recomputed from decoded RGBA8. The 512x512 resolution is
+    // no longer used to qualify the 15x gate.
     cases_executed.set(cases_executed.get() + 1);
-    let (w, h) = (512_u32, 512_u32);
+    let (w, h) = (128_u32, 128_u32);
     let mut rgba8 = Vec::with_capacity((w * h * 4) as usize);
     for y in 0..h {
         for x in 0..w {

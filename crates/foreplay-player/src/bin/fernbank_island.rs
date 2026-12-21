@@ -51,6 +51,9 @@ mod rt_proving_ground;
 #[path = "fernbank_island/sandbox.rs"]
 mod sandbox;
 #[path = "fernbank_island/shore_breakers.rs"]
+mod shore_bed;
+#[path = "fernbank_island/shore_band.rs"]
+mod shore_band;
 mod shore_breakers;
 #[path = "fernbank_island/shore_camps.rs"]
 mod shore_camps;

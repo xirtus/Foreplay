@@ -135,3 +135,52 @@ Tests:
   DCC target exporter); `moved_vertices` is a layout-vertex count.
 - Module depends on the git-ignored fixture for tests; production code skips
   gracefully via `locate_mc_tina_dna_fixture()` and names the env vars.
+
+---
+
+## Round 35 — Studio UI opt-in path
+
+The module is now reachable from the Studio Body tab:
+**DnaV28Character preview — MC Tina DNA 2.8 (opt-in)** (below the MHR body
+preview). Checkbox
+`DnaV28Character evaluate/skin preview (official MC Tina DNA 2.8 · Clay)`.
+
+- Default **false** (`super_persona_dna_v28_preview: bool`): the existing MHR
+  body-controls / Humanoit-macro preview remains the untouched default. The
+  DnaV28 state is editor memory only, never persisted.
+- Enabling (`set_super_persona_dna_v28_preview(true)`, the checkbox's entry
+  point) locates the official fixture via
+  `locate_mc_tina_dna_fixture()` (env overrides `FOREPLAY_MC_TINA_FACE_DNA` /
+  `FOREPLAY_MC_TINA_BODY_DNA` or the git-ignored repository path), loads
+  `DnaV28Character`, calls `evaluate(neutral_raw, 0)` + `skin(neutral_raw, 0)`,
+  checks the expected 9-mesh / 33,845-position face LOD0 shape, renders RGBA
+  at the existing preview size (default 768×768) through
+  `render_dna_v28_preview_rgba` (Clay, existing Persona offscreen wgpu path),
+  and stores the `DnaV28PreviewFrame`.
+- UI summary: LOD, meshes, DNA positions, layout vertices, triangles, raw
+  controls, joint outputs (and nonzero), PSD count, moved vertices/fraction,
+  max displacement (mm), plus the source label
+  `DnaV28 source: <face DNA path> · official MC Tina face DNA 2.8 ·
+  DnaV28Character::evaluate + skin (neutral raw=0, LOD0)`.
+  The image is drawn in the preview section at 384 pt from the same RGBA.
+- Missing fixture: enabling returns a named error (env variables + path) and
+  the checkbox falls back to off; no project change, no panic.
+- Unchecking clears the DnaV28 frame/rgba/texture and leaves the existing
+  preview UI state as it was.
+
+Headless test
+`persona_studio::tests::studio_dna_v28_preview_is_opt_in_and_renders_via_checkbox_path`:
+asserts default false/no frame, enables via the same setter the checkbox
+calls, checks `frame.mesh_count == 9`, `position_count == 33_845`,
+`layout_vertex_count == positions.len()`, 263 raw controls, 7,830 joint
+outputs, the source path, and `rgba.len() == 768*768*4`; runs a headless
+`egui::Context::run_ui` Body-tab draw (shapes non-empty, texture uploaded);
+then disables and asserts all DnaV28 state cleared. Fixture-gated (skips with
+message when absent).
+
+Tests (own run, current tree, with fixture): `cargo test -p foreplay-editor
+--lib dna_v28_preview` → **5 passed, 0 failed** (4 module + 1 Studio test
+matched by the filter); `cargo test -p foreplay-editor --lib super_persona` →
+**41 passed, 0 failed**. Uncommitted, not re-audited. Player/default-runtime
+adoption is a separate round-35 change and not part of this Studio preview
+claim; G3-3 remains pending re-audit.

@@ -2,6 +2,11 @@
 
 //! Original Surf Cove foredunes, grass clumps and salt-pruned scrub.
 
+// The eelgrass meadow lives in a sibling file and appends to the same
+// instanced grass upload with a negative species-tagged `tint_seed`.
+#[path = "shore_eelgrass.rs"]
+mod eelgrass;
+
 use std::f32::consts::TAU;
 use std::sync::OnceLock;
 
@@ -45,7 +50,16 @@ pub(super) fn terrain_height(x: f32, z: f32) -> f32 {
     beach + (target - beach) * transition
 }
 
+/// Every instanced shoot for Surf Cove: the land meadow first, then the
+/// submerged eelgrass meadow tagged with a negative `tint_seed`.
 pub(super) fn grass() -> Vec<GrassInstance> {
+    let mut instances = meadow_grass();
+    instances.extend(eelgrass::eelgrass_instances());
+    instances
+}
+
+/// Land foredune meadow only (all tint seeds stay positive, all roots dry).
+fn meadow_grass() -> Vec<GrassInstance> {
     let mut instances = Vec::with_capacity(3600);
     let step = 0.45;
     for row in 0..63 {
@@ -439,14 +453,26 @@ mod tests {
             assert_eq!(terrain_height(x as f32, 5.5), bed_height(x as f32, 5.5));
             assert!(terrain_height(x as f32, 120.0) < 1.0);
         }
-        let grass = grass();
-        assert!((2000..=5000).contains(&grass.len()), "{}", grass.len());
-        for tuft in grass {
+        let meadow = meadow_grass();
+        assert!(
+            (2000..=5000).contains(&meadow.len()),
+            "{}",
+            meadow.len()
+        );
+        for tuft in &meadow {
             let p = Vec3::from_array(tuft.root_pos) - SURF_COVE_POS;
             assert!(p.z > 5.5);
+            assert!(tuft.tint_seed >= 0.0);
             assert!(camp_clearance(Vec2::new(p.x, p.z)) > 2.09);
             assert!((terrain_height(p.x, p.z) - p.y - 0.025).abs() < 0.001);
         }
+        let all = grass();
+        assert!(all.len() > meadow.len());
+        assert_eq!(
+            all.iter().filter(|tuft| tuft.tint_seed > 0.0).count(),
+            meadow.len()
+        );
+        assert!(all.iter().any(|tuft| tuft.tint_seed < 0.0));
 
         let mut vertices = Vec::new();
         let mut indices = Vec::new();

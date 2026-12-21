@@ -16,18 +16,18 @@ use crate::field::{HeightField, MaskField, RoadsideCell, RoadsideField};
 use crate::noise::{NoiseBasis, NoiseConfig, NoiseMode, domain_warp_2d};
 
 pub mod authored;
-pub mod support;
-pub mod surface_state;
 pub mod corridor;
 pub mod crossing;
 pub mod scene;
+pub mod support;
+pub mod surface_state;
 
-pub use causeway::{interchange, road_family};
 pub use causeway::roads::{
     C2SplineSample, ClosestRoadSample, GpuRoadGradeUniforms, GpuRoadSegment, GradedRoadPolyline,
-    ROADSIDE_GRADE_WGSL, RoadRouteConfig, RoadSpline, RoadStation, RoadStructureTag, RoadWidthProfile,
-    RoutedRoadPath, road_to_gpu_segments,
+    ROADSIDE_GRADE_WGSL, RoadRouteConfig, RoadSpline, RoadStation, RoadStructureTag,
+    RoadWidthProfile, RoutedRoadPath, road_to_gpu_segments,
 };
+pub use causeway::{interchange, road_family};
 
 /// Galin et al. (2010) anisotropic A* road router returning 2D world XZ waypoints.
 ///
@@ -42,16 +42,8 @@ pub fn route_road_anisotropic(
     goal: Vec2,
     config: &RoadRouteConfig,
 ) -> Vec<Vec2> {
-    route_road_anisotropic_with_tags(
-        height,
-        water_mask,
-        None,
-        rock_hardness,
-        start,
-        goal,
-        config,
-    )
-    .waypoints
+    route_road_anisotropic_with_tags(height, water_mask, None, rock_hardness, start, goal, config)
+        .waypoints
 }
 
 /// Full Galin et al. (2010) anisotropic A* road router emitting waypoints, elevations,
@@ -355,9 +347,7 @@ pub fn route_road_anisotropic_with_tags(
             .get(idx + 1)
             .and_then(|&np| graded.closest_sample(np))
             .map_or(graded.total_length, |s| s.arc_length);
-        let cur_s = graded
-            .closest_sample(wp)
-            .map_or(0.0, |s| s.arc_length);
+        let cur_s = graded.closest_sample(wp).map_or(0.0, |s| s.arc_length);
         let lo_s = 0.5 * (prev_s + cur_s);
         let hi_s = if idx + 1 == waypoints.len() {
             graded.total_length
@@ -366,7 +356,10 @@ pub fn route_road_anisotropic_with_tags(
         };
         if tag == RoadStructureTag::Normal {
             for st in &graded.stations {
-                if st.arc_length >= lo_s && st.arc_length <= hi_s && st.structure != RoadStructureTag::Normal {
+                if st.arc_length >= lo_s
+                    && st.arc_length <= hi_s
+                    && st.structure != RoadStructureTag::Normal
+                {
                     tag = st.structure;
                     break;
                 }
@@ -556,7 +549,13 @@ pub fn grade_terrain_with_roads_and_structures(
     rock_hardness: Option<&HeightField>,
     preserve_bridge_and_tunnel_terrain: bool,
 ) -> (HeightField, RoadsideField) {
-    grade_terrain(upstream, roads, rock_hardness, preserve_bridge_and_tunnel_terrain, None)
+    grade_terrain(
+        upstream,
+        roads,
+        rock_hardness,
+        preserve_bridge_and_tunnel_terrain,
+        None,
+    )
 }
 
 /// Grade a placed spline using the same material and cross-section presets as Oxide.
@@ -570,13 +569,21 @@ pub fn cook_road_corridor(
     limits: RoadRouteConfig,
 ) -> (GradedRoadPolyline, HeightField, RoadsideField) {
     let mut road = refit_road_elevation_with_thresholds(
-        spline, upstream, limits.max_slope, 0.018,
-        limits.bridge_fill_threshold, limits.tunnel_cut_threshold,
+        spline,
+        upstream,
+        limits.max_slope,
+        0.018,
+        limits.bridge_fill_threshold,
+        limits.tunnel_cut_threshold,
     );
     road.profile.shoulder_width = style.shoulder_m;
     road.profile.ditch_width = 2.3;
     let (height, roadside) = grade_terrain(
-        upstream, std::slice::from_ref(&road), None, true, Some(style),
+        upstream,
+        std::slice::from_ref(&road),
+        None,
+        true,
+        Some(style),
     );
     (road, height, roadside)
 }
@@ -680,12 +687,15 @@ fn grade_terrain(
                     } else {
                         0.65 + 0.35 * (1.0 - section.cut_fill_weight)
                     };
-                    *slot = (final_h, RoadsideCell {
-                        signed_dist: signed_d,
-                        cut_fill_delta: h0 - final_h,
-                        moisture: (0.16 + 0.6 * section.drainage) * section.cut_fill_weight,
-                        zone_blend,
-                    });
+                    *slot = (
+                        final_h,
+                        RoadsideCell {
+                            signed_dist: signed_d,
+                            cut_fill_delta: h0 - final_h,
+                            moisture: (0.16 + 0.6 * section.drainage) * section.cut_fill_weight,
+                            zone_blend,
+                        },
+                    );
                     continue;
                 }
 
@@ -1176,7 +1186,10 @@ mod tests {
         // Verify C2 smoothness: curvature changes continuously without sharp spikes across knots.
         for win in samples.windows(2) {
             let dk = (win[1].curvature - win[0].curvature).abs();
-            assert!(dk < 0.015, "curvature jump {dk} exceeded C2 smoothness bound");
+            assert!(
+                dk < 0.015,
+                "curvature jump {dk} exceeded C2 smoothness bound"
+            );
         }
 
         // Verify upstream refit invariance under distant edits & constraint enforcement under spike.
@@ -1184,7 +1197,8 @@ mod tests {
         for gz in 0..128 {
             for gx in 0..128 {
                 let p = hf_a.cell_world_pos(gx, gz);
-                let spike = 24.0 * libm::expf(-((p - Vec2::new(128.0, 128.0)).length_squared()) / 200.0);
+                let spike =
+                    24.0 * libm::expf(-((p - Vec2::new(128.0, 128.0)).length_squared()) / 200.0);
                 hf_a.set(gx, gz, 0.06 * p.x + spike);
             }
         }
@@ -1200,7 +1214,10 @@ mod tests {
         let max_kv = 0.01_f32;
         let graded_a = refit_road_elevation(&spline, &hf_a, max_g, max_kv);
         let graded_b = refit_road_elevation(&spline, &hf_distant, max_g, max_kv);
-        assert_eq!(graded_a, graded_b, "distant upstream edit must leave refit bit-exact");
+        assert_eq!(
+            graded_a, graded_b,
+            "distant upstream edit must leave refit bit-exact"
+        );
 
         // Verify grade & vertical curvature constraints hold everywhere.
         for win in graded_a.stations.windows(2) {
@@ -1229,7 +1246,10 @@ mod tests {
             .iter()
             .map(|s| s.superelevation_rad.abs())
             .fold(0.0_f32, f32::max);
-        assert!(max_bank > 0.005, "expected non-zero superelevation on curved S-bend");
+        assert!(
+            max_bank > 0.005,
+            "expected non-zero superelevation on curved S-bend"
+        );
 
         // Local upstream edit directly under road MUST update road elevation.
         let mut hf_local = hf_a;
@@ -1302,7 +1322,10 @@ mod tests {
         // 1. Parabolic crown: center higher than roadway edge.
         let h_center = graded.get(64, 64).unwrap();
         let h_edge = graded.get(64, 68).unwrap();
-        assert!(h_center > h_edge, "crown center {h_center} should exceed edge {h_edge}");
+        assert!(
+            h_center > h_edge,
+            "crown center {h_center} should exceed edge {h_edge}"
+        );
 
         // 2. Cut-side ditch (`z = 64 + 7 = 71` in `w_s..w_d` = 6..8): recessed below shoulder outer!
         let h_cut_shoulder = graded.get(64, 70).unwrap();
@@ -1338,8 +1361,12 @@ mod tests {
         assert!(rf.cells[50 * w as usize + 64].cut_fill_delta < -1.0);
 
         // 6. Rock hardness steepens cut slope (narrower cut footprint when hardness=1 vs hardness=0).
-        let soft_rock = HeightField::from_data(w, h, Vec2::ZERO, 1.0, vec![0.0; w as usize * h as usize]).unwrap();
-        let hard_rock = HeightField::from_data(w, h, Vec2::ZERO, 1.0, vec![1.0; w as usize * h as usize]).unwrap();
+        let soft_rock =
+            HeightField::from_data(w, h, Vec2::ZERO, 1.0, vec![0.0; w as usize * h as usize])
+                .unwrap();
+        let hard_rock =
+            HeightField::from_data(w, h, Vec2::ZERO, 1.0, vec![1.0; w as usize * h as usize])
+                .unwrap();
         let road_copy = GradedRoadPolyline {
             stations: vec![
                 RoadStation {
@@ -1419,7 +1446,10 @@ mod tests {
             &cfg,
         );
         assert!(path.len() >= 3);
-        let max_x_detour = path.iter().map(|p| (p.x - 128.0).abs()).fold(0.0_f32, f32::max);
+        let max_x_detour = path
+            .iter()
+            .map(|p| (p.x - 128.0).abs())
+            .fold(0.0_f32, f32::max);
         assert!(
             max_x_detour > 32.0,
             "expected router to detour around central water/rock lake, max_x_detour={max_x_detour}"

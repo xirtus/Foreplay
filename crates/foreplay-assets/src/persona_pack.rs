@@ -9,9 +9,9 @@
 use crate::fernbank_cook::{crc32_ieee, sha256_hex};
 use bevy_math::{Quat, Vec2, Vec3};
 use foreplay_persona::{
-    BodyMeasurements, DnaReader, ExtremityProfile, GarmentBakeCache, HairCardAtlas, HairCardQuad,
-    PersonaBodyParams, PersonaJointDelta9, PersonaPsdEntry, PersonaRigSolver, ReaIngestStatus,
-    SkinComplexionParams,
+    BodyMeasurements, DnaReader, DnaV28Document, ExtremityProfile, GarmentBakeCache, HairCardAtlas,
+    HairCardQuad, PersonaBodyParams, PersonaJointDelta9, PersonaPsdEntry, PersonaRigSolver,
+    ReaIngestStatus, SkinComplexionParams,
     garment_cloth::{BakedClothFrame, CacheProvenance},
     ingest_metahuman_dna_bytes,
 };
@@ -20,8 +20,15 @@ use serde::{Deserialize, Serialize};
 /// Binary magic header for cooked Foreplay Persona bundles (`FPPERS01`).
 pub const PERSONA_PACK_MAGIC: &[u8; 8] = b"FPPERS01";
 
-/// Binary format version for [`PersonaCookedPack`] (v2 adds garment-cache provenance).
-pub const PERSONA_PACK_VERSION: u32 = 2;
+/// Binary format version for [`PersonaCookedPack`] (v2 adds garment-cache
+/// provenance; v3 adds an optional canonical DNA 2.8 payload).
+pub const PERSONA_PACK_VERSION: u32 = 3;
+
+/// Oldest `FPPERS01` version this reader still accepts (v2, no DNA 2.8 field).
+pub const PERSONA_PACK_OLDEST_VERSION: u32 = 2;
+
+/// Read cap for the optional embedded canonical DNA 2.8 payload.
+pub const MAX_PACK_DNA_V28_BYTES: usize = 64 * 1024 * 1024;
 
 /// Canonical clean-room dual-license metadata for cooked Foreplay Persona bundles.
 pub const PERSONA_CLEAN_ROOM_LICENSE: &str =
@@ -96,6 +103,12 @@ pub struct PersonaCookedPack {
     pub hair_atlas: HairCardAtlas,
     /// Quantized `i16` baked garment cloth frame cache.
     pub garment_cache: GarmentBakeCache,
+    /// Optional canonical indexed DNA 2.8 payload (a face or body stream)
+    /// embedded by [`cook_persona_pack_from_dna_v28`]. When present, the
+    /// Player auto-attaches a `DnaV28Rig`; when absent, the legacy
+    /// `rig_solver` is the evaluation path.
+    #[serde(default)]
+    pub dna_v28: Option<Vec<u8>>,
     /// Clean-room zero-UE-EULA provenance and Fernbank replacement metadata.
     pub provenance: PersonaProvenanceMetadata,
 }
@@ -172,6 +185,13 @@ impl PersonaCookedPack {
         write_hair_atlas(&mut p, &self.hair_atlas);
         write_garment_cache(&mut p, &self.garment_cache);
         write_provenance(&mut p, &self.provenance);
+        match &self.dna_v28 {
+            Some(dna) => {
+                p.u32(dna.len() as u32);
+                p.bytes(dna);
+            }
+            None => p.u32(0),
+        }
 
         let payload = p.finish();
         let crc = crc32_ieee(&payload);
@@ -197,7 +217,7 @@ impl PersonaCookedPack {
             return Err("invalid FPPERS01 magic header".to_string());
         }
         let version = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
-        if version != PERSONA_PACK_VERSION {
+        if !(PERSONA_PACK_OLDEST_VERSION..=PERSONA_PACK_VERSION).contains(&version) {
             return Err(format!("unsupported FPPERS01 version {version}"));
         }
         let expected_crc = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]);
@@ -227,6 +247,16 @@ impl PersonaCookedPack {
         let hair_atlas = read_hair_atlas(&mut r)?;
         let garment_cache = read_garment_cache(&mut r)?;
         let provenance = read_provenance(&mut r)?;
+        let dna_v28 = if version >= 3 {
+            let len = r.len_capped("dna_v28", MAX_PACK_DNA_V28_BYTES)?;
+            if len == 0 {
+                None
+            } else {
+                Some(r.take(len)?.to_vec())
+            }
+        } else {
+            None
+        };
 
         if r.remaining() != 0 {
             return Err(format!(
@@ -244,6 +274,7 @@ impl PersonaCookedPack {
             skin_complexion,
             hair_atlas,
             garment_cache,
+            dna_v28,
             provenance,
         };
         pack.verify_zero_ue_eula_provenance()?;
@@ -255,6 +286,9 @@ impl PersonaCookedPack {
 /// ingestor and full-layer codec, producing a zero-UE-EULA [`PersonaCookedPack`]
 /// ready for Fernbank `2855`–`2858` and MHR parametric character instantiation.
 pub fn cook_persona_pack_from_dna(name: &str, dna_bytes: &[u8]) -> Result<PersonaCookedPack, String> {
+    if DnaV28Document::parse(dna_bytes).is_ok() {
+        return cook_persona_pack_from_dna_v28(name, dna_bytes);
+    }
     if name.trim().is_empty() {
         return Err("archetype name must not be empty".to_string());
     }
@@ -307,6 +341,7 @@ pub fn cook_persona_pack_from_dna(name: &str, dna_bytes: &[u8]) -> Result<Person
         skin_complexion,
         hair_atlas,
         garment_cache,
+        dna_v28: None,
         provenance: PersonaProvenanceMetadata {
             clean_room_verified: spec.status == ReaIngestStatus::CleanRoomVerified,
             zero_ue_eula: true,
@@ -325,6 +360,118 @@ pub fn cook_persona_pack_from_dna(name: &str, dna_bytes: &[u8]) -> Result<Person
     };
     pack.verify_zero_ue_eula_provenance()?;
     Ok(pack)
+}
+
+/// Cooks a [`PersonaCookedPack`] from canonical indexed DNA 2.8 bytes (a face
+/// or body stream).
+///
+/// The stream is validated with [`foreplay_persona::DnaV28Document::parse`] and
+/// embedded in [`PersonaCookedPack::dna_v28`]. The legacy `rig_solver` field is
+/// an empty placeholder because the Player auto-attaches a `DnaV28Rig` for
+/// packs carrying this payload. `body_params`, skin optics, hair and cloth
+/// caches are defaults; the v2.8 evaluator is authoritative for expression
+/// output.
+pub fn cook_persona_pack_from_dna_v28(
+    name: &str,
+    dna_bytes: &[u8],
+) -> Result<PersonaCookedPack, String> {
+    if name.trim().is_empty() {
+        return Err("archetype name must not be empty".to_string());
+    }
+    check_no_forbidden_token("archetype_name", name)?;
+    let doc = DnaV28Document::parse(dna_bytes)
+        .map_err(|error| format!("DNA 2.8 parse failed: {error}"))?;
+    for joint in &doc.definition.joint_names {
+        check_no_forbidden_token("joint_name", joint)?;
+    }
+    for mesh in &doc.definition.mesh_names {
+        check_no_forbidden_token("mesh_name", mesh)?;
+    }
+
+    let mesh_vertex_counts: Vec<u32> = doc
+        .geometry
+        .as_ref()
+        .map(|geometry| {
+            geometry
+                .meshes
+                .iter()
+                .map(|mesh| mesh.vertex_position_count)
+                .collect()
+        })
+        .unwrap_or_default();
+    let blendshape_delta_count = doc
+        .geometry
+        .as_ref()
+        .map(|geometry| {
+            geometry
+                .meshes
+                .iter()
+                .flat_map(|mesh| mesh.blend_shape_targets.iter())
+                .map(|target| target.deltas.len())
+                .sum::<usize>()
+        })
+        .unwrap_or(0);
+    let source_dna_sha256 = sha256_hex(dna_bytes);
+    let body_params = PersonaBodyParams::default();
+    let skin_complexion = SkinComplexionParams::default();
+    let hair_atlas = HairCardAtlas::default();
+    let garment_cache = GarmentBakeCache::new(Vec::new(), 60.0);
+    let psd_count = doc
+        .behavior_summary()
+        .map_or(0, |summary| usize::from(summary.psd_count));
+    let identity_hash = compute_pack_identity_hash(
+        name,
+        &source_dna_sha256,
+        &body_params,
+        doc.definition.joint_names.len(),
+        psd_count,
+        mesh_vertex_counts.len(),
+    );
+    let notes = vec![
+        "canonical DNA 2.8 payload embedded for the Player DnaV28Rig".to_string(),
+        "legacy rig_solver is an empty placeholder; DNA 2.8 evaluation is authoritative".to_string(),
+        "Fernbank resident replacement target IDs: 2855, 2856, 2857, 2858".to_string(),
+    ];
+    let pack = PersonaCookedPack {
+        archetype_name: name.to_owned(),
+        source_license: PERSONA_CLEAN_ROOM_LICENSE.to_owned(),
+        identity_hash,
+        rig_solver: PersonaRigSolver::default(),
+        body_params,
+        skin_complexion,
+        hair_atlas,
+        garment_cache,
+        dna_v28: Some(dna_bytes.to_vec()),
+        provenance: PersonaProvenanceMetadata {
+            clean_room_verified: true,
+            zero_ue_eula: true,
+            mhr_basis_license: "Apache-2.0".to_owned(),
+            replaced_body_ids: FERNBANK_PERSONA_REPLACED_BODY_IDS
+                .iter()
+                .map(|id| (*id).to_owned())
+                .collect(),
+            source_dna_sha256,
+            joint_names: doc.definition.joint_names,
+            mesh_names: doc.definition.mesh_names,
+            mesh_vertex_counts,
+            blendshape_delta_count,
+            notes,
+        },
+    };
+    pack.verify_zero_ue_eula_provenance()?;
+    Ok(pack)
+}
+
+impl PersonaCookedPack {
+    /// Validates and embeds canonical DNA 2.8 bytes into this pack. Existing
+    /// fields (including the legacy `rig_solver`) are kept; the Player prefers
+    /// the DNA 2.8 evaluator when this payload is present.
+    pub fn with_dna_v28(mut self, dna_bytes: &[u8]) -> Result<Self, String> {
+        DnaV28Document::parse(dna_bytes)
+            .map_err(|error| format!("DNA 2.8 parse failed: {error}"))?;
+        self.dna_v28 = Some(dna_bytes.to_vec());
+        Ok(self)
+    }
 }
 
 fn check_no_forbidden_token(field: &str, value: &str) -> Result<(), String> {
@@ -403,6 +550,10 @@ impl BinWriter {
 
     fn u64(&mut self, v: u64) {
         self.buf.extend_from_slice(&v.to_le_bytes());
+    }
+
+    fn bytes(&mut self, bytes: &[u8]) {
+        self.buf.extend_from_slice(bytes);
     }
 
     fn f32(&mut self, v: f32) {
@@ -1170,5 +1321,80 @@ mod tests {
         let last = flipped.len() - 1;
         flipped[last] ^= 0x01;
         assert!(PersonaCookedPack::from_bytes(&flipped).is_err());
+    }
+
+    fn reference_v28_dna(file: &str) -> Option<std::path::PathBuf> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../port_mounts/persona-mc-tina-dna")
+            .join(file);
+        if path.is_file() {
+            Some(path)
+        } else {
+            eprintln!(
+                "skipping canonical v2.8 pack test: {} is absent",
+                path.display()
+            );
+            None
+        }
+    }
+
+    #[test]
+    fn v28_cook_embeds_canonical_dna_and_roundtrips_through_version_3() {
+        let Some(path) = reference_v28_dna("SKM_Face_DNA.dna") else {
+            return;
+        };
+        let dna = std::fs::read(&path).unwrap();
+        let pack = cook_persona_pack_from_dna_v28("fernbank_resident_2855", &dna).unwrap();
+        assert_eq!(pack.dna_v28.as_deref(), Some(dna.as_slice()));
+        assert_eq!(pack.provenance.source_dna_sha256, sha256_hex(&dna));
+        assert!(pack.provenance.joint_names.len() > 100);
+        assert!(!pack.provenance.mesh_vertex_counts.is_empty());
+        assert!(pack.verify_zero_ue_eula_provenance().is_ok());
+
+        let encoded = pack.to_bytes();
+        assert_eq!(&encoded[8..12], &PERSONA_PACK_VERSION.to_le_bytes());
+        assert_eq!(PERSONA_PACK_VERSION, 3);
+        let decoded = PersonaCookedPack::from_bytes(&encoded).unwrap();
+        assert_eq!(decoded, pack);
+        assert_eq!(decoded.dna_v28.as_deref(), Some(dna.as_slice()));
+
+        // The legacy entry point detects a canonical v2.8 stream too.
+        let auto = cook_persona_pack_from_dna("fernbank_resident_2855", &dna).unwrap();
+        assert_eq!(auto.dna_v28.as_deref(), Some(dna.as_slice()));
+
+        assert!(cook_persona_pack_from_dna_v28("fernbank_resident_2855", b"not dna").is_err());
+        let legacy = cook_persona_pack_from_dna("fernbank_resident_2855", &sample_full_dna()).unwrap();
+        assert!(legacy.dna_v28.is_none());
+        assert!(legacy.clone().with_dna_v28(b"not dna").is_err());
+        let with_dna = legacy.with_dna_v28(&dna).unwrap();
+        assert_eq!(with_dna.dna_v28.as_deref(), Some(dna.as_slice()));
+    }
+
+    #[test]
+    fn version_2_fppers_streams_still_decode_without_dna() {
+        let dna = sample_full_dna();
+        let pack = cook_persona_pack_from_dna("fernbank_resident_2856", &dna).unwrap();
+        assert!(pack.dna_v28.is_none());
+        let v3 = pack.to_bytes();
+        let payload_len = u32::from_le_bytes([v3[16], v3[17], v3[18], v3[19]]) as usize;
+        let payload = &v3[20..20 + payload_len];
+        assert_eq!(&payload[payload_len - 4..], &[0, 0, 0, 0]);
+
+        // Rebuild the same payload as a legacy v2 stream (no optional DNA field).
+        let legacy_payload = &payload[..payload_len - 4];
+        let crc = crc32_ieee(legacy_payload);
+        let mut legacy = Vec::new();
+        legacy.extend_from_slice(PERSONA_PACK_MAGIC);
+        legacy.extend_from_slice(&2u32.to_le_bytes());
+        legacy.extend_from_slice(&crc.to_le_bytes());
+        legacy.extend_from_slice(&(legacy_payload.len() as u32).to_le_bytes());
+        legacy.extend_from_slice(legacy_payload);
+        let decoded = PersonaCookedPack::from_bytes(&legacy).unwrap();
+        assert!(decoded.dna_v28.is_none());
+        assert_eq!(decoded, pack);
+
+        let mut unsupported = v3.clone();
+        unsupported[8..12].copy_from_slice(&4u32.to_le_bytes());
+        assert!(PersonaCookedPack::from_bytes(&unsupported).is_err());
     }
 }

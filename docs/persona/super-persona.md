@@ -5,27 +5,22 @@ ordered delivery plan, not a claim that the named work is implemented. Facts
 about the current tree are labelled **Verified**, **Partial** or **Missing**.
 The existing study documents remain the authority for their measurements.
 
-**Status refresh — 2026-12-21 11:15 CST.** The current snapshot is
+**Status refresh — 2026-12-21 13:48 CST.** The current snapshot is
 [super-persona-status.md](super-persona-status.md); the gap register is
-[super-persona-gap-audit.md](super-persona-gap-audit.md). Round-33 reported:
-**G0, G1 and G2 are candidate PASS, unsigned. G2 round-32 re-audit: PASS 4/4
-bullets, signed:false, snapshot `232bcd89…`** (attempted
-2026-12-21T16:22:48Z, recorded16:43:00Z; 4,187 files/0 missing/765,037,310 B
-at16:41:55Z; HEAD50b75ce + uncommitted round-32 exposure; worktree not
-frozen; owner signature required). All25 commands are exposed: CLI28
-`program-*`, harness30 tools, Studio25/25. Counts: focused super-persona56
-passed (13 binaries; program_cli9), Studio super_persona41, harness
-super_persona20, cross-surface1, harness105 full/20 super_persona (1
-ignored); audit refresh3 files,--check0. No full super-persona all-targets
-run round32. **G3 round-33 audit: FAIL — 2 PASS / 1 PARTIAL FAIL / 1 FAIL. G3-2 PASS,
-G3-4 PASS, G3-1 FAIL (partial: face passes), G3-3 FAIL.** Receipt snapshot
-`84fe4420…` at17:12:31Z (4,193 files/0 missing/765,897,431 B); attempted
-16:45:40Z/recorded17:14:00Z; HEADf1326c7 + dirty tree; no signed candidate
-and no G4 claim. Blockers: **body LOD0 skinned-position oracle unrecorded**
-(face oracle passes exactly), and **main renderer/scene still uses legacy
-263→808 rig_solver** (no DnaV28/dna_v28 references in render/player/editor/
-core src; only render examples). No signed G3 candidate; no G4–G8 receipt; no signed gate,
-parity, or release-clearance claim.
+[super-persona-gap-audit.md](super-persona-gap-audit.md). Round-35 reported:
+G0/G1/G2 candidate PASS, unsigned. **G3 round-34 re-audit remains FAIL — 3
+PASS /1 FAIL: G3-1 PASS (body oracle gap closed), G3-2 PASS, G3-4 PASS, G3-3
+FAIL (partial: opt-in Player consumer exists, default runtime still legacy).**
+Receipt snapshot `5cf1dc58…` at17:58:44Z (4,207 files/0 missing/766,218,398 B);
+attempted17:15:03Z/recorded18:04:00Z; HEADs e4114fd + dirty tree; no signed
+candidate, no G4 claim. G3 remains3/4. Round-34 followup **f666e05** added
+bounded Studio `dna_v28_preview` (4 tests passed); round35 current uncommitted
+tree adds an opt-in Studio checkbox/test, an optional canonical DNA2.8 payload
+in FPPERS01 v3 (`PersonaCookedPack.dna_v28`), and Player `from_pack` auto-attach
+via `try_from_pack` — no recorded result, not audited; G3 remains3/4. G2
+candidate PASS4/4, signed:false; 25 commands exposed CLI28 `program-*`,
+harness30 tools, Studio25/25; G2 counts focused56, Studio41, harness20.
+No signed gate; no G4–G8 receipt; no parity or release-clearance claim.
 
 A **Super Persona** is one portable, fully editable, deterministic human
 character document: identity and anatomy, a complete DNA/MHR rig, expression
@@ -125,7 +120,7 @@ documents remain the authority for their measurements.
 | [super-persona-status.md](super-persona-status.md) | Milestone/gate summary, latest test counts and current Verified / Partial / Missing split. |
 | [G0-baseline-receipt.md](gates/G0-baseline-receipt.md) / [JSON](gates/G0-baseline-receipt.json) | G0 candidate: PASS on named snapshot `17eeb21f…` (persona all-targets 274/0/7; super-persona 62/1; assets 86; licence boundary; schema/rights/cache checks), but unsigned and non-frozen-tree qualification pending. Not a signed gate or legal clearance. |
 | [G1-import-receipt.md](gates/G1-import-receipt.md) / [JSON](gates/G1-import-receipt.json) | **G1 candidate PASS** on snapshot `803d2ed1…`: all four bullets repaired and pass; unsigned, candidate only. Second fixtures thin; only freckle density active. |
-| [G2-edit-receipt.md](gates/G2-edit-receipt.md) / [JSON](gates/G2-edit-receipt.json) · [round30](gates/G2-edit-receipt-round30.md) · [round27](gates/G2-edit-receipt-round27.md) · [round25](gates/G2-edit-receipt-round25.md) · [round22](gates/G2-edit-receipt-round22.md) | **Round32 candidate PASS 4/4, signed:false** on `232bcd89…`: G2-1,G2-2(minimal-example standard),G2-3,G2-4 PASS;25 variants all surfaces(CLI28/harness30/Studio25); focused56,Studio41,harness20; prior receipts preserved; owner signature required. G3 round33 FAIL2/4: G3-2,G3-4 PASS; G3-1 partial (body oracle unrecorded); G3-3 fail (main runtime legacy); no G4 claim. |
+| [G2-edit-receipt.md](gates/G2-edit-receipt.md) / [JSON](gates/G2-edit-receipt.json) · [round30](gates/G2-edit-receipt-round30.md) · [round27](gates/G2-edit-receipt-round27.md) · [round25](gates/G2-edit-receipt-round25.md) · [round22](gates/G2-edit-receipt-round22.md) | **Round32 candidate PASS 4/4, signed:false** on `232bcd89…`: G2-1,G2-2(minimal-example standard),G2-3,G2-4 PASS;25 variants all surfaces(CLI28/harness30/Studio25); focused56,Studio41,harness20; prior receipts preserved; owner signature required. G3 round34 FAIL3/4: G3-1,G3-2,G3-4 PASS; G3-3 partial (opt-in Player route exists; default runtime legacy); f666e05 Studio preview4 tests; round35 uncommitted Studio opt-in checkbox/test; no G4 claim. |
 | [mhpkg-dna-v28.md](mhpkg-dna-v28.md) | DNA 2.8 decode, geometry and skinning. Evaluator now covers all six upstream Euler rotation orders, quaternion body rows, twist/swing and the blend-shape channel-copy stage. `capabilities.blend_shapes = true` means the stage exists; both MC Tina streams still have zero channels and return an empty vector. ML stays undecoded/unimplemented (zero ML controls in both references). |
 | [super-persona-gap-audit.md](super-persona-gap-audit.md) | Current gap triage, reusable slices, external-only evidence and prioritized remaining work. |
 | [body-controls.md](body-controls.md) | Canonical body-control slice: 128 named controls in 10 groups (original 115 plus 13 measurement offsets), units/ranges/defaults, symmetry, deterministic geometry evaluator and 27-value absolute-measurement converter. 127/127 geometric controls change the canonical probe; the 19,455-vertex MHR starter probe has 0 no-ops. No silhouette-parity board or MetaHuman-range calibration yet. |
@@ -153,7 +148,7 @@ documents remain the authority for their measurements.
 | [super-persona-g2-2-round31.md](super-persona-g2-2-round31.md), [round31 G2-3 follow-up log](gates/logs/G2-r31-precondition-followup.txt) | Round31 animation clip receipt family +2; G2-3 SetIdentitySculpt/BeginProviderJobSubmission owners +2; export_character_document method. Core25; focused55 (13 binaries),Studio39,harness17,check0; later covered by round32 candidate PASS. **Round32 exposure: CLI28,harness30 tools,Studio25/25; export method only.** |
 | [`foreplay-persona/src/lib.rs`](../../crates/foreplay-persona/src/lib.rs) and [`super-persona/src/lib.rs`](../../crates/super-persona/src/lib.rs) | Current module/API inventory including `body_controls`, `authored_groom`, `authored_groom_attachment`, `skin_synthesis`, `ControlTake`, provider ledger and the program/character/wizard modules. |
 
-### 2.2 Verified baseline (round-34 report, 2026-12-21 11:15 CST)
+### 2.2 Verified baseline (round-35 report, 2026-12-21 13:48 CST)
 
 - **Reported counts (round32 G2 candidate PASS):** focused `super-persona`
   **56 passed,0 failed** (13 binaries); Studio `--lib super_persona` **41**;
@@ -186,36 +181,76 @@ documents remain the authority for their measurements.
   export transport. **G2-4 PASS** placement tests, session-memory attach and
   InsertNode-only caveats remain. **Candidate pass, not signed; prior receipts
   archived.**
-- **G3 round33 audit — FAIL 2/4:** [G3-rig-receipt.md](gates/G3-rig-receipt.md)
-  / [JSON](gates/G3-rig-receipt.json): attempted2026-12-21T16:45:40Z,
-  recorded17:14:00Z; snapshot `84fe4420…` at17:12:31Z (4,193 files/0 missing/
-  765,897,431 B); HEADf1326c7 + dirty tree; includes new
-  g3_native_mhr_lod1_starter.rs added17:04Z; worktree dirty/unfrozen.
-  **G3-2 PASS** (DnaV28Character evaluate/skin equals direct; dirty ECS
-  equals direct, clean skipped, failed tier sentinel/dirty intact).
-  **G3-4 PASS** (native MHR LOD1 starter: neutral max1.091351123250206e-6m,
-  pose max4.772560714627616e-6m,pose displacement0.51806m,3 morph
-  displacements;18,439 source/19,455 export/36,874 tris/126 joints;20 body+
-  20 head+5 hand identity+72 expression controls; pose_correctives=false;
-  raw GLB SHAe20b0c23…,receipt SHA47bb063a…,reopen digest identical).
-  **G3-1 FAIL (partial):** face LOD0 33,845 vertices/9 meshes, max abs errors
-  4.76837158203125e-7 neutral/blink/jaw-open and5.9604644775390625e-7 smile
-  (reproduces4.77e-7–5.96e-7m envelope; dna_v28 lib36 includes face oracles
-  and vertex/mesh assertions). Body evaluator/joint tests pass (30,455
-  positions;342×9 joint outputs;3,078 joint outputs,nonzero1232,named29/39,
-  RBF prefix5e-5; docs maxima0.0131 raw-RBF/3.05e-5 upstream) but **no
-  checked-in full body LOD0 skinned-position oracle dump or numeric envelope
-  exists** → body FK/LBS clause not established. **G3-3 FAIL:** no DnaV28/
-  dna_v28 reference in foreplay-render/src,foreplay-player/src,
-  foreplay-editor/src,foreplay-core/src; only render examples call it;
-  foreplay-player/src/persona_runtime.rs:101-103,188-189 calls
-  pack.rig_solver.evaluate_into — legacy263→808 PSD path (header line11).
-  Six Euler orders PASS, blend-shape copy PASS (LOD prefix/zero channels
-  Some(vec![])), ML explicit PASS scope (capabilities push ML not evaluated;
-  references ml_controls0). Legacy foreplay-persona/src/rig_eval.rs
-  263→808 label +6 tests pass, separately labelled. **G3 audit snapshot
-  dirty/unfrozen; no full foreplay-persona all-targets; no signed candidate
-  and no G4 claim.**
+- **G3 round34 re-audit — FAIL 3 PASS /1 FAIL (G3 remains 3/4):**
+  [G3-rig-receipt.md](gates/G3-rig-receipt.md) / [JSON](gates/G3-rig-receipt.json):
+  attempted2026-12-21T17:15:03Z, recorded18:04:00Z; snapshot `5cf1dc58…` at
+  17:58:44Z (4,207 files/0 missing/766,218,398 B); HEAD e4114fd + dirty tree
+  (includes Player opt-in DnaV28 route17:32Z); prior [round33](gates/G3-rig-receipt-round33.md).
+  **G3-1 PASS (body oracle gap closed):** face unchanged (LOD0 33,845
+  vertices/9 meshes; neutral/blink/jaw-open4.76837158203125e-7m; smile
+  5.9604644775390625e-7m). Body same-oracle on SKM_NewMetaHumanCharacter_
+  BodyMesh_DNA.dna vs skin_dna_v28 neutral dump (f32 preview): LOD0 meshes1,
+  vertices30,455,floats91,365,max abs error4.76837158203125e-7m,differing
+  floats42,884,tolerance≤1.0e-6m,oracle preview hash0x83ab9bfcc51277fa,Rust
+  preview hash0x40e08708e5b43881. One neutral full-mesh comparison, not four
+  body expressions. **Explicit non-envelope caveat:** deterministic body raw
+  input joint max0.013106346130371094, skinned max0.09169268608093262m vs
+  oracle (upstream RBF FMA;3.05e-5 joint with upstream RBF); not claimed
+  face-envelope parity. **G3-2 PASS** (evaluate/skin equals direct; dirty ECS
+  equals direct, clean skipped, failed tier sentinel/dirty intact;36 dna_v28
+  library tests). **G3-4 PASS** unchanged (starter neutral1.091e-6m,pose
+  4.773e-6m,18,439→19,455 vertices/36,874 tris/126 joints, raw+receipt SHA and
+  reopen index digests identical;pose_correctives=false). **G3-3 FAIL
+  (partial):** new opt-in Player route — PersonaResidentSlot.dna_v28:
+  Option<DnaV28Rig> line98,from_pack_with_dna_v28 131,attach_dna_v28 149,
+  PersonaPlayerManager::attach_dna_v28 208; update_resident244–258 uses
+  DnaV28Rig::evaluate_for_tier if Some else legacy pack.rig_solver.evaluate_into.
+  But at the round34 audit snapshot from_pack/from_fernbank_or_synthetic still
+  dna_v28None and PersonaCookedPack stored only source_dna_sha256, no DNA
+  payload. Uncommitted round35 `persona_pack.rs` adds optional dna_v28 and
+  `persona_runtime.rs` now `from_pack`→`try_from_pack` auto-attaches Some via
+  attach_dna_v28 (None legacy; invalid embedded DNA Err/from_pack panic, no
+  silent fallback). Not audited, tests not recorded; G3 remains3/4.
+  player-dna-v28-runtime.md reports8 Player
+  persona_runtime tests passed (3 new parity; not audit rerun). Round34
+  snapshot no DnaV28 refs in foreplay-render/src,foreplay-editor/src,
+  foreplay-core/src. Six Euler orders/blend-shape copy/ML explicit limit PASS.
+  **No signed candidate; no G4 claim; round34 snapshot dirty/unfrozen; no full
+  all-targets.**
+- **Round-34 follow-up f666e05 — Studio DNA v2.8 preview (4 tests):**
+  [g3-3-dna-v28-preview-consumer.md](research/g3-3-dna-v28-preview-consumer.md).
+  Bounded production library `crates/foreplay-editor/src/dna_v28_preview.rs`
+  loads official MC Tina DNA2.8 face → DnaV28Character evaluate+skin → LOD0
+  layout mesh → existing Persona offscreen wgpu Clay path. Face LOD0 33,845
+  positions/9 meshes/263 raw controls/7,830 joint outputs; body30,455/176
+  controls/3,078 joint outputs; direct v2.8 parity delta0; legacy
+  PersonaRigOutput projection808 PSD/870 joint deltas/0 blendshape weights.
+  `foreplay-editor --lib dna_v28_preview` **4 passed,0 failed (235 filtered)**;
+  without fixture same4 print skip/pass. Preview only, not full G3-3 close:
+  no default-runtime wiring, LOD0/Clay only; DnaReader rejects MC Tina2.8/2.5
+  streams (LayerOutOfBounds) so no same-character legacy-parity metric from
+  these fixtures.
+- **Round-35 uncommitted changes (Studio checkbox + pack DNA carrier):**
+  `persona_studio.rs` adds `super_persona_dna_v28_preview:bool` default false
+  (never persisted), `DnaV28PreviewUi`, `set_super_persona_dna_v28_preview()`,
+  `draw_dna_v28_preview()` and headless test
+  `studio_dna_v28_preview_is_opt_in_and_renders_via_checkbox_path`. Enabling
+  locates official MC Tina face DNA2.8, neutral raw0 LOD0, checks9 meshes/
+  33,845 positions, renders RGBA via existing Persona wgpu path, shows
+  LOD/positions/tris/controls/joint/PSD/movement readout. Disabled default
+  leaves existing MHR body-controls/macro preview unchanged. **No recorded
+  test result yet; uncommitted, not audited. Editor opt-in preview, not
+  default Player runtime; G3 remains3/4.**
+  **`foreplay-assets/src/persona_pack.rs` (also uncommitted):** optional
+  canonical DNA2.8 payload; **FPPERS01 v3** (`PERSONA_PACK_VERSION=3`, reader
+  accepts v2..v3), `PersonaCookedPack.dna_v28:Option<Vec<u8>>` serde default,
+  64MiB cap, `cook_persona_pack_from_dna_v28(name,dna_bytes)` validates via
+  DnaV28Document::parse and embeds, `with_dna_v28`; v2 packs read None.
+  **Uncommitted `persona_runtime.rs` now `from_pack`→`try_from_pack` and
+  auto-attaches `pack.dna_v28` if Some; None keeps legacy.** Invalid embedded
+  DNA returns Err in try_from_pack (from_pack panics), no silent fallback.
+  G3 remains3/4 until tests/re-audit. No recorded test result for these
+  round35 changes.
 - **G2-2 minimal families:** source/import AttachCharacterDocument;
   anatomy/identity SetBodyControls,SetIdentitySculpt,SetHumanoitMacro; rig/pose
   Set/ClearCharacterFacePose; look ReplaceLook; groom Set/ClearCharacterAuthoredGroom;
@@ -281,7 +316,7 @@ Verified.
 | Versioned project and CharacterDocument | **Verified foundation / Partial product.** `foreplay.super-persona/1` project + `foreplay.persona.character/1` GLB document; revision/history, source receipt, authored groom,128-control body state, face_pose presets, rights_ledger, **garments map round28**, **animations map round31**; identity_sculpt/provider_job_ledger fields round31; `PublishBodyControlsToCharacterDocument` bridges program→document. | Two document layers linked by explicit publish; rights ledger/structural; garment/animation receipts do not skin/simulate/render/Player bind; canonical-starter only. |
 | MHPKG inventory, class plan, authored-look parse | **Verified (read-only).** 280 UAsset records, 22 classes, 2 DNA streams, 3 groom + 3 outfit bundles, 97 textures, typed look and identity resolution for MC Tina; 4-package comparative suite. | Other packages have only a single `MetaHumanCharacter` UAsset and no class DNA/groom/outfit; import is a plan/summary, not an editable asset graph. |
 | MHPKG texture taxonomy / material channel contract | **Verified for MC Tina reference.** SRMF R/G/B/A, Scatter, mask/animated-mask rules, runtime UI binding path; 97 texture roles. | Consume the contract through a generic material-layer compiler. The renderer still has partial channels and placeholder SRMF; no generic texture-role guarantee beyond evidence. |
-| DNA 2.8 decode, evaluation and FK/LBS skinning | **Verified core against OpenRigLogic.** 257 persona library tests; 1 reference gate; all six Euler rotation orders, quaternion body rows, twist/swing, blend-shape channel-copy stage, six-order skinning; MC Tina face/body LOD counts verified. **G3 round33: FAIL2/4 — G3-2,G3-4 PASS; G3-1 partial (body oracle unrecorded); G3-3 fail (main runtime legacy).** | All streams have zero blend-shape channels and zero ML; ML is unimplemented. The v2.8 path is not yet the main renderer/animated scene path; face LODs exceed the four `PersonaLodTier`s. |
+| DNA 2.8 decode, evaluation and FK/LBS skinning | **Verified core against OpenRigLogic.** 257 persona library tests; 1 reference gate; all six Euler rotation orders, quaternion body rows, twist/swing, blend-shape channel-copy stage, six-order skinning; MC Tina face/body LOD counts verified. **G3 round34: FAIL3/4 — G3-1,G3-2,G3-4 PASS; G3-3 partial (opt-in Player exists; default runtime legacy); G3-1 body oracle closed; f666e05 Studio preview4 tests.** | All streams have zero blend-shape channels and zero ML; ML is unimplemented. The v2.8 path is not yet the main renderer/animated scene path; face LODs exceed the four `PersonaLodTier`s. |
 | Legacy sparse rig (`PersonaRigSolver`) | **Verified legacy path.** 263 raw controls → 808 PSD channels. | Keep labelled legacy; do not use its Euler convention as exact v2.8 skinning. |
 | MHR body solver, anatomy, identity morphs, conform | **Partial.** 128-control `body_controls`; `mhr_static`69-case rest parity (9.537e-7m worst,.732ms), identity20/20,reach5/6. ANSUR n40 per-subject + round21 refit median2.482,P904.270,statureP90.001 but A3 fails. Round22 macro CLI:18,439 verts/127 joints/36,874 tris,6.195e-7m sample parity. **Round24 Studio wgpu macro preview wired:** macro→MhrStaticModel→GLB-order19,455 (validated vs36,874 triangles;8.57e-7m rest error)→Clay/Skin768²; 33 super_persona tests; env local NPZ. | A3 fails (8-name unmeasurable); no pose correctives/skinning/animation; preview rest-only, independent of body_controls, no macro document agreement; GLB-order map tied to starter; no LOD/real-time. |
 | Face library / expression authoring | **Partial.** Three library identities, four pose presets, FACS presets, jaw/gaze work; 6 baked DCC face controls and 782 source blend-shape channels. | Regional sculpt, eyelid/lip contact, oral separation, speech/eye coordination and matched acceptance still open. |
@@ -293,9 +328,9 @@ Verified.
 | Garments / cloth | **Partial.** Original clip121/121; syn shoulder clip static121/121,gravity-on45/121; area projection no candidate. Round21 strain limiting33/121 fail; round22 best full candidate strain.95/1.2+area.25 **35/121 fail**(first358,last642;worst.29461mm;ratio.8161–1.3436;dot−.0369;**35flips**;0/0pairs;stretch1.1588;1,406,460contacts;790.8s); window passes; static t0 G1 clean. Defaults unchanged. | Best35 fails, flips35; strain-only33/33; no true gait clip tested; original gate with candidate not run; no self-collision/layers/CCD/runtime sim; top material bake/UV. |
 | Editor / Studio | **Verified current surface / Partial product.** **Studio25/25** all25 commands;128 controls,MHR preview,source intake,whole-state undo/redo; G2-4 PASS. **Round32 Studio --lib super_persona41 passed; studio exposure all25 PASS; prior round30 session18/persona_studio39/3 ignored/persona74/7 ignored.** Round24 wgpu macro preview persists macro→...→Clay/Skin768². | Body tab only command-backed; all-settings incomplete; Studio undo separate from program undo; macro preview rest-only/no body_controls agreement; no real-time/LOD; deeper features beyond G2 minimal standard remain. |
 | Player / scene runtime | **Partial.** Portable CharacterDocument, ControlTake, scene pins and cast motion studies exist. Player evaluates `CharacterDocument.body_controls` via the shared evaluator: exact rest positions, revision-pinned, morphs/clips compose; all skin-sharing attachments use the prepared field (0 inside/0 edge at neutral, muscle, +5 cm). Player gate 20 passed; body-control slice 7. | Canonical MHR starter only; rest pose once at load. Weighted fallback 4 edge crossings at +5 cm; no seam/contact/cloth solver; no arbitrary-body eval. |
-| Agent / control surface | **Partial.** Round32: Studio25/25, harness30 tools, CLI28 `program-*` cover all25; focused56,Studio41,harness20,cross-surface1. **Round32 G2 candidate PASS4/4, signed:false.** Round31 added animation + G2-3 owners/export method; round32 exposure closed all25. | Deeper partial features remain beyond G2 min; no complete rights/consent policy; G3 round33 FAIL2/4 (G3-2,G3-4 PASS; G3-1 partial; G3-3 fail). Export method no transport. |
+| Agent / control surface | **Partial.** Round32: Studio25/25, harness30 tools, CLI28 `program-*` cover all25; focused56,Studio41,harness20,cross-surface1. **Round32 G2 candidate PASS4/4, signed:false.** Round31 added animation + G2-3 owners/export method; round32 exposure closed all25. | Deeper partial features remain beyond G2 min; no complete rights/consent policy; G3 round34 FAIL3/4 (G3-1,G3-2,G3-4 PASS; G3-3 partial; opt-in Player only/default legacy). Export method no transport. |
 | Provider jobs / augmentation / wizard | **Verified local workflow / Partial product.** Durable `ProviderJobLedger` (Meshy/Tripo/NanoBanana), review gates, idempotent submit/resume/download, optional HTTP adapter; 3 offline-wizard + 8 local-fixture tests. | Paid authenticated jobs and image-reference generation unverified; no complete consent/rights/replace workflow through the program or super-persona UI; no automatic upload. |
-| Distribution, provenance and portability | **Candidate PASS G0/G1; G2 round32 candidate PASS4/4, signed:false; partial release gate.** Round10 licence/allowlist/audit/SBOM. G0 `17eeb21f…`;G1 `803d2ed1…`;G2 `232bcd89…` at16:41:55Z(4,187 files/0 missing/765,037,310 B); no signed gate; prior receipts preserved; audit refresh3 files,--check0. | All candidates unsigned; deeper features beyond G2 minimal standard remain partial; G3 round33 FAIL2/4 (G3-2,G3-4 PASS; G3-1 partial; G3-3 fail); no G4–G8 receipt or legal clearance; P0/freeze/manifest/clean-bundle remain. |
+| Distribution, provenance and portability | **Candidate PASS G0/G1; G2 round32 candidate PASS4/4, signed:false; partial release gate.** Round10 licence/allowlist/audit/SBOM. G0 `17eeb21f…`;G1 `803d2ed1…`;G2 `232bcd89…` at16:41:55Z(4,187 files/0 missing/765,037,310 B); no signed gate; prior receipts preserved; audit refresh3 files,--check0. | All candidates unsigned; deeper features beyond G2 minimal standard remain partial; G3 round34 FAIL3/4 (G3-1,G3-2,G3-4 PASS; G3-3 partial; opt-in Player/default legacy); no G4–G8 receipt or legal clearance; P0/freeze/manifest/clean-bundle remain. |
 | Reference diversity | **Partial.** 4 reference-character package/DCC examples + 13 existing CharacterDocuments; MC Tina female medium normal build; Halloween normal adult; MHR starter, Andreas and cast studies. | No broad body-type or hair coverage. MC Tina has only 3 long/tied grooms; other examples mostly none. Need targeted full-package and DCC acquisitions (see suite doc). |
 | Blind realism acceptance | **Missing.** Boards are reference comparisons, not a held-out perceptual study; lighting is only an approximate matched-light setup. | Gate G8 after G0–G7; no “perfectly real” claim. |
 
@@ -313,7 +348,7 @@ Verified.
   packages have no class DNA/groom/outfit at all.
 - “Release is cleared.” The clearance report says the opposite: it is an inventory
   and proposal with open P0 items; product-facing branding scrub is separate.
-- “21-command surface coverage or the round-26 groom / round-28 garment tests prove G2.” The round32 G2 re-audit is **candidate PASS4/4, signed:false** (G2-1,G2-2 minimal-example,G2-3,G2-4);25 commands, CLI28/harness30/Studio25. Deeper features remain partial beyond that minimal standard. Candidate, not signed gate. G3 round33 FAIL2/4: G3-2,G3-4 PASS; G3-1 partial (body oracle unrecorded); G3-3 fail (main runtime legacy). No G4 claim.
+- “21-command surface coverage or the round-26 groom / round-28 garment tests prove G2.” The round32 G2 re-audit is **candidate PASS4/4, signed:false** (G2-1,G2-2 minimal-example,G2-3,G2-4);25 commands, CLI28/harness30/Studio25. Deeper features remain partial beyond that minimal standard. Candidate, not signed gate. G3 round34 FAIL3/4: G3-1,G3-2,G3-4 PASS; G3-3 partial (opt-in Player exists; default runtime legacy). No G4 claim.
 - “MHR static parity / ANSUR / macro CLI proves body-type coverage.” Static is69-case rest parity but unwired/rest-only/no correctives; reach5/6 and A3 fails. Round22 macro CLI evaluates actual document state (6.195e-7m sample parity) and UV-split/OBJ; round24 Studio wgpu macro preview wired (env NPZ, GLB-order map, PNG clay/skin); ANSUR refit fails A3 (8-name gate unmeasurable).
 - “Hair and live cloth are ready.” H06 opt-in (buns brighten/cost); round24 LOD1 halves segments/memory not curve vertices, Studio-only, no card bake/parity. Synthetic gravity-on45/121; round22 best35/121 fail/35flips; strain-only33; area-only no candidate; no runtime sim/self-collision/layers/CCD.
 
@@ -904,18 +939,22 @@ is recorded, not averaged away.
 | **M7** | **Render parity, export and delivery** | Complete assembled render (body/eyes/teeth/groom/cloth/material, multiple lights/views); implement `RenderSnapshot` boundary and export profiles; generic Player loader and Scene references; LOD/budget measurements. | G6 + G7; fresh-process export/reload; player scene smoke; matched-camera audit closes the visual board gaps or lists them. |
 | **M8** | **Agent authoring, augmentation ledger, and release** | Expose all commands/proposals/publish/undo through MCP + OSC; provider/scan jobs with consent, idempotency, resume/reconcile; native starter library and full provenance. Then run the independent perceptual protocol. | G7 + G8; 119 baseline remains; only after G8 may material be called “perfectly real”. |
 
-**Milestone status at the 11:15 round-34 refresh (no gate is signed):** M0
-**partial** (G0/G1 candidate PASS; G2 candidate PASS4/4 signed:false); M2
-candidate PASS at minimal-example G2 standard; **G3 FAIL2/4**
-(G3-2,G3-4 PASS; G3-1 FAIL partial: face passes/body oracle unrecorded;
-G3-3 FAIL: main runtime uses legacy; snapshot84fe4420…; no signed candidate,
-no G4). M1 **partial** (package plans13-doc,no complete rights ledger); M3
-**partial** (`mhr_static`rest parity+macro CLI;round24 UI macro preview33tests;
-rest-only;ANSUR A3 fails;G3 fail); M4 **partial** (v16 gates;v18 iris;no parity);
-M5 **partial** (original clip121/121;syn45/121; round22 best35fail/35flips;
-LOD1 compact Studio-only;H06 opt-in;garment/animation receipt attachments
-only); M6 **partial** (Studio25/25+preview+macro preview;whole-state undo;
-G2-4 PASS); M7 **partial** (Player body path;no full parity); M8 **partial**
+**Milestone status at the 13:32 round-35 refresh (no gate is signed):** M0
+**partial** (G0/G1/G2 candidate PASS; G2 candidate PASS4/4 signed:false);
+M2 candidate PASS at minimal-example G2 standard; **G3 FAIL3/4**
+(G3-1,G3-2,G3-4 PASS; G3-3 FAIL partial: opt-in Player route exists but
+default runtime legacy; snapshot5cf1dc58…; no signed candidate/no G4);
+round34 f666e05 Studio dna_v28_preview4 tests; round35 uncommitted Studio
+opt-in checkbox/test plus optional dna_v28 pack carrier and Player from_pack
+auto-attach via try_from_pack (not audited; G3 remains3/4). M1 **partial** (package plans13-doc,no complete rights
+ledger); M3 **partial** (`mhr_static`rest parity+macro CLI;round24 UI macro
+preview33tests;rest-only;ANSUR A3 fails;G3-1 body oracle now PASS;G3-3 fail);
+M4 **partial** (v16 gates;v18 iris;no parity); M5 **partial** (original
+clip121/121;syn45/121; round22 best35fail/35flips; LOD1 compact Studio-only;
+H06 opt-in;garment/animation receipt attachments only); M6 **partial**
+(Studio25/25+preview+macro preview;whole-state undo;G2-4 PASS;round34 Studio
+DnaV28 preview4tests;round35 opt-in checkbox uncommitted); M7 **partial**
+(Player body path;opt-in DnaV28 route only/no default parity); M8 **partial**
 (30tools/28CLI,release paper;no G4–G8/legal clearance). G8 **Missing**. See
 [super-persona-status.md](super-persona-status.md).
 

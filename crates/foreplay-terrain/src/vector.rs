@@ -265,10 +265,14 @@ fn apply_single_polygon(
     }
     let pad_world = falloff + 4.0 * cell_size;
     let inv_cell = 1.0 / cell_size;
-    let x0 = (libm::floorf(((min_p.x - pad_world) - hf.bounds_min.x) * inv_cell) as i32).clamp(0, w - 1);
-    let x1 = (libm::ceilf(((max_p.x + pad_world) - hf.bounds_min.x) * inv_cell) as i32).clamp(0, w - 1);
-    let z0 = (libm::floorf(((min_p.y - pad_world) - hf.bounds_min.y) * inv_cell) as i32).clamp(0, h - 1);
-    let z1 = (libm::ceilf(((max_p.y + pad_world) - hf.bounds_min.y) * inv_cell) as i32).clamp(0, h - 1);
+    let x0 =
+        (libm::floorf(((min_p.x - pad_world) - hf.bounds_min.x) * inv_cell) as i32).clamp(0, w - 1);
+    let x1 =
+        (libm::ceilf(((max_p.x + pad_world) - hf.bounds_min.x) * inv_cell) as i32).clamp(0, w - 1);
+    let z0 =
+        (libm::floorf(((min_p.y - pad_world) - hf.bounds_min.y) * inv_cell) as i32).clamp(0, h - 1);
+    let z1 =
+        (libm::ceilf(((max_p.y + pad_world) - hf.bounds_min.y) * inv_cell) as i32).clamp(0, h - 1);
     if x0 > x1 || z0 > z1 {
         return;
     }
@@ -696,7 +700,10 @@ mod tests {
             },
             20,
         );
-        assert!(raised.sample_bilinear(Vec2::new(64.0, 64.0)) > eroded.sample_bilinear(Vec2::new(64.0, 64.0)) + 10.0);
+        assert!(
+            raised.sample_bilinear(Vec2::new(64.0, 64.0))
+                > eroded.sample_bilinear(Vec2::new(64.0, 64.0)) + 10.0
+        );
         assert!(mask.sample_bilinear_uv(0.5, 0.5) > 0.8);
 
         // MinLower caps tall region down near target while keeping boundary safe
@@ -720,7 +727,10 @@ mod tests {
             },
             20,
         );
-        assert!(lowered.sample_bilinear(Vec2::new(64.0, 64.0)) < eroded.sample_bilinear(Vec2::new(64.0, 64.0)) - 10.0);
+        assert!(
+            lowered.sample_bilinear(Vec2::new(64.0, 64.0))
+                < eroded.sample_bilinear(Vec2::new(64.0, 64.0)) - 10.0
+        );
     }
 
     #[test]
@@ -767,7 +777,8 @@ mod tests {
         assert!(relief(&out_preserve) > 5.0);
         assert!(relief(&out_flat) < relief(&out_preserve) * 0.25);
 
-        let rt: VectorReshapeConfig = serde_json::from_str(&serde_json::to_string(&cfg_preserve).unwrap()).unwrap();
+        let rt: VectorReshapeConfig =
+            serde_json::from_str(&serde_json::to_string(&cfg_preserve).unwrap()).unwrap();
         assert_eq!(rt, cfg_preserve);
     }
 

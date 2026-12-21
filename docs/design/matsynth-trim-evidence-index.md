@@ -17,12 +17,14 @@
 | Real renderer proof | [matsynth-trim-engine-proof-v1](matsynth-trim-engine-proof-v1/README.md) | production unified HDR renderer via `ImportedPbrTextures`; albedo-only vs normal+roughness; hardware GPU; 85.8% / 88.5% pixels changed |
 | Mip / gutter audit | [matsynth-trim-mips-v1](matsynth-trim-mips-v1/README.md) | height-aware per-region mips; 12/12 packed regions have 0 px gutter; 3 tests |
 | Real mip proof | [matsynth-trim-engine-mip-proof-v1](matsynth-trim-engine-mip-proof-v1/README.md) | 7-level chains uploaded via `ImportedImage::with_mip_levels`, trilinear sampler; 192 px minified captures; mip tests 2 + existing imported tests 2 pass |
+| All-region mip-tail contract (R4) | [matsynth-trim-mip-tail-contract-v1](matsynth-trim-mip-tail-contract-v1/README.md) | 12 regions × 7 levels = 84 levels / 336 PNGs / 32,290,254 B; contract tests 11 + generator 6; packed atlas still 0 gutter |
+| Relief-parity sweep (R3) | [matsynth-causal-relief-parity-sweep-v1](matsynth-causal-relief-parity-sweep-v1/README.md) | 24 lobes best; no lobe/amplitude restores parity; slope-bound/AO cause candidate |
 
 ## Verify all evidence manifests
 
 ```sh
 python3 scripts/verify_matsynth_trim_evidence.py
-# MatSynth trim evidence: OK (86 files checked; 12 regions; hashes/coverage/mips verified)
+# MatSynth trim evidence: OK (422 files checked; 12 regions; hashes/coverage/mips verified)
 ```
 
 ## Honest remaining gaps

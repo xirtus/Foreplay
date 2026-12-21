@@ -26,13 +26,13 @@ use foreplay_core::pcg_biome_assemblies::{
 use foreplay_core::pcg_botanical_tree::TreeSpeciesPreset;
 use serde::{Deserialize, Serialize};
 
+use crate::Result;
 use crate::erosion::{
     HydraulicErosionConfig, ThermalErosionConfig, erode_hydraulic, erode_thermal,
 };
 use crate::field::{HeightField, MaskField};
 use crate::hydrology::{SRiverConfig, SRiverOutput, carve_s_river};
 use crate::noise::{fold_seed_u64, hash2_u32, hash2_unit};
-use crate::Result;
 
 /// Configuration for the deterministic 100-year Genesis Epoch simulation.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -327,21 +327,23 @@ pub fn simulate_genesis_epoch(
                 if roll < 0.14 * exposure {
                     // Find nearest S-River station and topple trunk across the channel.
                     let tree_xz = Vec2::new(tree.position.x, tree.position.z);
-                    if let Some((st_idx, st)) = river_output
-                        .stations
-                        .iter()
-                        .enumerate()
-                        .min_by(|(_, a), (_, b)| {
-                            a.pos
-                                .distance_squared(tree_xz)
-                                .total_cmp(&b.pos.distance_squared(tree_xz))
-                        })
+                    if let Some((st_idx, st)) =
+                        river_output
+                            .stations
+                            .iter()
+                            .enumerate()
+                            .min_by(|(_, a), (_, b)| {
+                                a.pos
+                                    .distance_squared(tree_xz)
+                                    .total_cmp(&b.pos.distance_squared(tree_xz))
+                            })
                     {
                         let dist_to_channel = st.pos.distance(tree_xz);
                         if dist_to_channel <= tree.height_m * 1.15 + st.hydraulic.width_m {
                             tree.alive = false;
                             let to_channel = (st.pos - tree_xz).normalize_or(wind_dir);
-                            let fall_dir = (to_channel * 0.75 + wind_dir * 0.25).normalize_or(to_channel);
+                            let fall_dir =
+                                (to_channel * 0.75 + wind_dir * 0.25).normalize_or(to_channel);
                             let tip_xz = tree_xz + fall_dir * tree.height_m;
                             let log_radius = (tree.height_m * 0.038).clamp(0.18, 0.55);
                             let rise = (log_radius * 2.4).clamp(0.40, 1.45);

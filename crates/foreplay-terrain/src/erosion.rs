@@ -410,7 +410,8 @@ fn synthesize_imposing_mountain(
                 seed32 ^ 0x5619_238B,
             );
             let voro_ridge = (1.0 - ((f2 - f1) * 1.9).clamp(0.0, 1.0)).powf(1.7);
-            let spine_term = (0.55 * radial_spine + 0.45 * voro_ridge) * (1.0 - 0.35 * r_aniso.min(1.0));
+            let spine_term =
+                (0.55 * radial_spine + 0.45 * voro_ridge) * (1.0 - 0.35 * r_aniso.min(1.0));
 
             // Asymmetric windward/leeward cirque excavation
             let wind_proj = if rel.length_squared() > 1e-6 {
@@ -423,13 +424,15 @@ fn synthesize_imposing_mountain(
             let windward_ramp = ((-wind_proj).max(0.0)) * 0.14 * (1.0 - r_iso.clamp(0.0, 1.0));
             let cirque_band = smoothstep(0.14, 0.28, r_iso) * (1.0 - smoothstep(0.55, 0.84, r_iso));
             let inter_spine_hollow = (1.0 - radial_spine).powf(1.5);
-            let cirque_carve = lee_factor * cirque_band * inter_spine_hollow * (0.45 + 0.55 * (1.0 - voro_ridge));
+            let cirque_carve =
+                lee_factor * cirque_band * inter_spine_hollow * (0.45 + 0.55 * (1.0 - voro_ridge));
 
             let combined = envelope * (0.42 + 0.34 * ridged + 0.38 * spine_term + windward_ramp)
                 - envelope * 0.28 * cirque_carve;
             let h_val = (combined.max(0.0)) * config.peak_height_m;
             let ridge_val = (envelope * (0.5 * ridged + 0.5 * spine_term)).clamp(0.0, 1.0);
-            let drain_val = (cirque_carve * envelope + 0.15 * r_iso * (1.0 - radial_spine)).clamp(0.0, 1.0);
+            let drain_val =
+                (cirque_carve * envelope + 0.15 * r_iso * (1.0 - radial_spine)).clamp(0.0, 1.0);
             let cirque_val = (cirque_carve * (0.3 + 0.7 * envelope)).clamp(0.0, 1.0);
 
             *slot = (h_val, ridge_val, drain_val, cirque_val);
@@ -595,8 +598,7 @@ fn synthesize_expansive_mountain(
         for z in 1..(h - 1) {
             for x in 1..(w - 1) {
                 let idx = z * w + x;
-                let avg = 0.25
-                    * (elev[idx - 1] + elev[idx + 1] + elev[idx - w] + elev[idx + w]);
+                let avg = 0.25 * (elev[idx - 1] + elev[idx + 1] + elev[idx - w] + elev[idx + w]);
                 next_elev[idx] = elev[idx] + diff_alpha * (avg - elev[idx]);
             }
         }
@@ -649,7 +651,8 @@ fn synthesize_expansive_mountain(
             let curv = hf.curvature_at_cell(x as u32, z as u32);
             let convex = (-curv * cell_size).clamp(0.0, 1.0);
             let elev_w = (hf.data[idx] / peak_ref).clamp(0.0, 1.0);
-            let ridge = ((1.0 - a_norm).powf(1.5) * (0.45 * elev_w + 0.55 * convex)).clamp(0.0, 1.0);
+            let ridge =
+                ((1.0 - a_norm).powf(1.5) * (0.45 * elev_w + 0.55 * convex)).clamp(0.0, 1.0);
             ridge_mask.push(ridge);
         }
     }
@@ -831,8 +834,8 @@ pub fn erode_hydraulic(
 
     // Phase 1: Lagrangian particle droplet carving (mass-conserving)
     let mut rng = SplitMix64::new(seed ^ 0xD209_1E77_34A1_5C89);
-    let droplets_total = ((len / 3).max(64) * (config.iterations.clamp(1, 64) as usize) / 4)
-        .clamp(128, 32_768);
+    let droplets_total =
+        ((len / 3).max(64) * (config.iterations.clamp(1, 64) as usize) / 4).clamp(128, 32_768);
     let max_steps = ((w.max(h) * 2) / 3).clamp(16, 48);
     let inertia = 0.25_f32;
     let gravity = 4.0_f32;
@@ -978,11 +981,9 @@ pub fn erode_hydraulic(
                 let w_new = (w_old - out_sum + in_sum).max(0.0);
                 water_grid[idx] = w_new;
 
-                let vx = if x > 0 { fluxes[idx - 1][1] } else { 0.0 } - f_out[0]
-                    + f_out[1]
+                let vx = if x > 0 { fluxes[idx - 1][1] } else { 0.0 } - f_out[0] + f_out[1]
                     - if x + 1 < w { fluxes[idx + 1][0] } else { 0.0 };
-                let vz = if z > 0 { fluxes[idx - w][3] } else { 0.0 } - f_out[2]
-                    + f_out[3]
+                let vz = if z > 0 { fluxes[idx - w][3] } else { 0.0 } - f_out[2] + f_out[3]
                     - if z + 1 < h { fluxes[idx + w][2] } else { 0.0 };
                 let speed = libm::hypotf(vx, vz);
                 flow_acc[idx] += speed + out_sum;
@@ -1282,8 +1283,7 @@ pub fn erode_stochastic_transport(
                 }
 
                 // Gentle momentum damping on flat alluvial aprons + hit boundary deposit
-                if nx <= 0.05 || nz <= 0.05 || nx >= (w as f32 - 1.05) || nz >= (h as f32 - 1.05)
-                {
+                if nx <= 0.05 || nz <= 0.05 || nx >= (w as f32 - 1.05) || nz >= (h as f32 - 1.05) {
                     if load > 0.0 {
                         deposit_bilinear(&mut out.data, &mut sed_acc, w, h, nx, nz, load);
                         accumulate_bilinear(&mut fan_acc, w, h, nx, nz, load);
@@ -1586,8 +1586,7 @@ fn sample_height_and_grad(
     let h01 = data[z1 * w + x0];
     let h11 = data[z1 * w + x1];
 
-    let val = (h00 * (1.0 - tx) + h10 * tx) * (1.0 - tz)
-        + (h01 * (1.0 - tx) + h11 * tx) * tz;
+    let val = (h00 * (1.0 - tx) + h10 * tx) * (1.0 - tz) + (h01 * (1.0 - tx) + h11 * tx) * tz;
     let dh_dx = ((h10 - h00) * (1.0 - tz) + (h11 - h01) * tz) / cell_size;
     let dh_dz = ((h01 - h00) * (1.0 - tx) + (h11 - h10) * tx) / cell_size;
     (val, dh_dx, dh_dz)
@@ -1643,14 +1642,7 @@ fn deposit_bilinear(
     sed_acc[z1 * w + x1] += amount * w11;
 }
 
-fn erode_disk_conserving(
-    heights: &mut [f32],
-    w: usize,
-    h: usize,
-    gx: f32,
-    gz: f32,
-    amount: f32,
-) {
+fn erode_disk_conserving(heights: &mut [f32], w: usize, h: usize, gx: f32, gz: f32, amount: f32) {
     let ix = libm::roundf(gx).clamp(0.0, (w - 1) as f32) as isize;
     let iz = libm::roundf(gz).clamp(0.0, (h - 1) as f32) as isize;
     let mut indices = [0_usize; 9];
@@ -1898,7 +1890,10 @@ mod tests {
 
         // Scree must accumulate around the cliff toe outside the mesa
         let toe_scree = out.scree_mask.get_f32(9, 16);
-        assert!(toe_scree > 0.05, "expected scree apron at cliff toe, got {toe_scree}");
+        assert!(
+            toe_scree > 0.05,
+            "expected scree apron at cliff toe, got {toe_scree}"
+        );
     }
 
     #[test]
@@ -1939,7 +1934,10 @@ mod tests {
             .flat_map(|z| (8..40).map(move |x| (x, z)))
             .map(|(x, z)| out.fan_mask.get_f32(x, z))
             .sum();
-        assert!(fan_plain > 1.0, "expected alluvial fan deposition on plain, got {fan_plain}");
+        assert!(
+            fan_plain > 1.0,
+            "expected alluvial fan deposition on plain, got {fan_plain}"
+        );
     }
 
     #[test]
@@ -2027,7 +2025,10 @@ mod tests {
         let toe_sed: f32 = (16..=19)
             .flat_map(|z| (8..40).map(move |x| sed_m.get_f32(x, z) + talus_m.get_f32(x, z)))
             .sum();
-        assert!(toe_sed > 0.5, "expected sediment/talus apron at cut toe & shoulder");
+        assert!(
+            toe_sed > 0.5,
+            "expected sediment/talus apron at cut toe & shoulder"
+        );
 
         // Dimension mismatch guard
         let bad_rf = RoadsideField::new(8, 8).unwrap();
@@ -2067,7 +2068,13 @@ mod tests {
         let t_flat = erode_thermal(&flat, &ThermalErosionConfig::default()).unwrap();
         let s_flat =
             erode_stochastic_transport(&flat, &StochasticTransportConfig::default(), 7).unwrap();
-        assert!(h_flat.eroded_height.data.iter().all(|&v| (v - 25.0).abs() < 1e-4));
+        assert!(
+            h_flat
+                .eroded_height
+                .data
+                .iter()
+                .all(|&v| (v - 25.0).abs() < 1e-4)
+        );
         assert!(t_flat.height.data.iter().all(|&v| (v - 25.0).abs() < 1e-6));
         assert!(s_flat.height.data.iter().all(|&v| (v - 25.0).abs() < 1e-4));
 
@@ -2112,11 +2119,14 @@ mod tests {
         for dim in [1_u32, 2] {
             let tiny = HeightField::new(dim, dim, Vec2::ZERO, 1.0).unwrap();
             let rf_tiny = RoadsideField::new(dim, dim).unwrap();
-            let _ = synthesize_mountain(dim, dim, Vec2::ZERO, 1.0, &MountainConfig::default()).unwrap();
+            let _ =
+                synthesize_mountain(dim, dim, Vec2::ZERO, 1.0, &MountainConfig::default()).unwrap();
             let _ = erode_hydraulic(&tiny, &HydraulicErosionConfig::default(), 5).unwrap();
             let _ = erode_thermal(&tiny, &ThermalErosionConfig::default()).unwrap();
-            let _ = erode_stochastic_transport(&tiny, &StochasticTransportConfig::default(), 5).unwrap();
-            let _ = apply_living_weathering(&tiny, &rf_tiny, &LivingWeatheringConfig::default(), 5).unwrap();
+            let _ = erode_stochastic_transport(&tiny, &StochasticTransportConfig::default(), 5)
+                .unwrap();
+            let _ = apply_living_weathering(&tiny, &rf_tiny, &LivingWeatheringConfig::default(), 5)
+                .unwrap();
         }
 
         // 4. apply_mountain overlays uplift onto base heightfield & masks are unit-bounded
@@ -2133,8 +2143,10 @@ mod tests {
         assert_mask_unit_bounds(&m_out.drainage_area);
         assert_mask_unit_bounds(&m_out.cirque_mask);
 
-        let h_out = erode_hydraulic(&m_out.heightfield, &HydraulicErosionConfig::default(), 11).unwrap();
-        let h_alt = erode_hydraulic(&m_out.heightfield, &HydraulicErosionConfig::default(), 12).unwrap();
+        let h_out =
+            erode_hydraulic(&m_out.heightfield, &HydraulicErosionConfig::default(), 11).unwrap();
+        let h_alt =
+            erode_hydraulic(&m_out.heightfield, &HydraulicErosionConfig::default(), 12).unwrap();
         assert_ne!(h_out.eroded_height.data, h_alt.eroded_height.data);
         assert_mask_unit_bounds(&h_out.flow_mask);
         assert_mask_unit_bounds(&h_out.sediment_mask);

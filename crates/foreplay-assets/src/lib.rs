@@ -53,6 +53,7 @@ pub use oracle_trace::{
     TraceVerificationReport, decode_trace_jsonl, encode_trace_jsonl, verify_trace_within_tolerance,
 };
 pub use persona_pack::{
-    FERNBANK_PERSONA_REPLACED_BODY_IDS, PERSONA_CLEAN_ROOM_LICENSE, PERSONA_PACK_MAGIC,
-    PERSONA_PACK_VERSION, PersonaCookedPack, PersonaProvenanceMetadata, cook_persona_pack_from_dna,
+    FERNBANK_PERSONA_REPLACED_BODY_IDS, MAX_PACK_DNA_V28_BYTES, PERSONA_CLEAN_ROOM_LICENSE,
+    PERSONA_PACK_MAGIC, PERSONA_PACK_OLDEST_VERSION, PERSONA_PACK_VERSION, PersonaCookedPack,
+    PersonaProvenanceMetadata, cook_persona_pack_from_dna, cook_persona_pack_from_dna_v28,
 };

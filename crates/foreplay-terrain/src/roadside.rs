@@ -658,10 +658,11 @@ pub fn roadside_wetness_sample(
         let p = world_xz - height.bounds_min;
         let amplitude = (0.09 * depth).min(0.00075);
         let mut wave_grad = Vec2::ZERO;
-        for (dir, k) in [(Vec2::new(0.8, 0.6), 47.0_f32), (Vec2::new(-0.6, 0.8), 79.0_f32)] {
-            let omega = libm::sqrtf(
-                (9.81 * k + 0.000073 * k * k * k) * libm::tanhf(k * depth),
-            );
+        for (dir, k) in [
+            (Vec2::new(0.8, 0.6), 47.0_f32),
+            (Vec2::new(-0.6, 0.8), 79.0_f32),
+        ] {
+            let omega = libm::sqrtf((9.81 * k + 0.000073 * k * k * k) * libm::tanhf(k * depth));
             let phase = k * p.dot(dir) - (omega + k * flow.dot(dir)) * time;
             if phase.is_finite() {
                 ripple += amplitude * libm::sinf(phase);
@@ -684,7 +685,10 @@ pub fn roadside_wetness_sample(
 // Internal Helpers: Furniture, Decals & Road Lookup
 // ---------------------------------------------------------------------------
 
-fn closest_road_across(p: Vec2, roads: &[GradedRoadPolyline]) -> Option<(usize, ClosestRoadSample)> {
+fn closest_road_across(
+    p: Vec2,
+    roads: &[GradedRoadPolyline],
+) -> Option<(usize, ClosestRoadSample)> {
     let mut best: Option<(usize, ClosestRoadSample, f32)> = None;
     for (idx, road) in roads.iter().enumerate() {
         if let Some(sample) = road.closest_sample(p) {
@@ -733,7 +737,8 @@ fn generate_roadside_furniture(
             // 1. Guardrails on high-curvature outer fill bends (or steep fill drop-offs).
             if st.arc_length - last_guardrail_s >= 6.0 && st.curvature.abs() >= 0.006 {
                 let outer_sign = -st.curvature.signum();
-                let outer_pos = st.position + n_side * (outer_sign * (w_r + 0.5 * profile.shoulder_width.max(0.5)));
+                let outer_pos = st.position
+                    + n_side * (outer_sign * (w_r + 0.5 * profile.shoulder_width.max(0.5)));
                 let outer_probe = st.position + n_side * (outer_sign * (w_d + 2.0));
                 let outer_rf = sample_rf(outer_probe);
                 let h_outer = height.sample_bilinear(outer_probe);
@@ -832,7 +837,8 @@ fn generate_roadside_furniture(
 
             // 5. Mileposts at fixed arc-length intervals along the -1 shoulder edge.
             if st.arc_length >= next_milepost_s {
-                let post_pos = st.position - n_side * (w_r + 0.55 * profile.shoulder_width.max(0.6));
+                let post_pos =
+                    st.position - n_side * (w_r + 0.55 * profile.shoulder_width.max(0.6));
                 let y = height.sample_bilinear(post_pos);
                 furniture.push(RoadsideFurniture {
                     kind: RoadsideFurnitureKind::Milepost,
@@ -906,8 +912,7 @@ fn generate_roadside_decals(
                 );
                 let side = if h & 1 == 0 { 1.0 } else { -1.0 };
                 let jitter_off = (((h >> 8) & 0xFF) as f32 / 255.0 - 0.5) * 0.5;
-                let wp = st.position
-                    + n_side * (side * (w_r + 0.35 * (w_s - w_r) + jitter_off));
+                let wp = st.position + n_side * (side * (w_r + 0.35 * (w_s - w_r) + jitter_off));
                 let y = height.sample_bilinear(wp);
                 let normal = height.normal_at(wp);
                 decals.push(RoadsideDecal {
@@ -1062,13 +1067,18 @@ mod tests {
         let (graded, rf, road) = make_curved_cut_fill_test_scene();
         let out_a = generate_roadside_scatter(&graded, &rf, std::slice::from_ref(&road), 42);
         let out_b = generate_roadside_scatter(&graded, &rf, std::slice::from_ref(&road), 42);
-        assert_eq!(out_a, out_b, "roadside generation must be seed-deterministic");
+        assert_eq!(
+            out_a, out_b,
+            "roadside generation must be seed-deterministic"
+        );
         assert!(!out_a.scatter_points.is_empty());
 
         // Strict Zone 0 exclusion: zero scatter points or trees on TravelledWay!
         let w_r = road.profile.roadway_edge();
         for pt in &out_a.scatter_points {
-            let sample = road.closest_sample(Vec2::new(pt.position.x, pt.position.z)).unwrap();
+            let sample = road
+                .closest_sample(Vec2::new(pt.position.x, pt.position.z))
+                .unwrap();
             assert!(
                 sample.signed_dist.abs() > w_r,
                 "scatter kind {} landed on roadway at |d|={} <= {w_r}",
@@ -1086,11 +1096,17 @@ mod tests {
 
         // Verify ecological stratification across Zones 1, 2, 3, and 4.
         assert!(
-            out_a.scatter_points.iter().any(|p| p.kind_id == KIND_CRACK_WEED),
+            out_a
+                .scatter_points
+                .iter()
+                .any(|p| p.kind_id == KIND_CRACK_WEED),
             "expected Zone 1 crack weeds"
         );
         assert!(
-            out_a.scatter_points.iter().any(|p| p.kind_id == KIND_DITCH_REED_FERN),
+            out_a
+                .scatter_points
+                .iter()
+                .any(|p| p.kind_id == KIND_DITCH_REED_FERN),
             "expected Zone 2 ditch reeds/ferns"
         );
         assert!(
@@ -1173,7 +1189,11 @@ mod tests {
         // Verify PcgPoint conversion invariants.
         let pcg_pts = to_pcg_points(&out_a.scatter_points);
         assert_eq!(pcg_pts.len(), out_a.scatter_points.len());
-        assert!(pcg_pts.iter().all(|p| !p.biome_tag.is_empty() && p.steepness.is_finite()));
+        assert!(
+            pcg_pts
+                .iter()
+                .all(|p| !p.biome_tag.is_empty() && p.steepness.is_finite())
+        );
     }
 
     #[test]
@@ -1398,15 +1418,35 @@ mod tests {
             1.0,
         );
 
-        assert!(curb.depth > crown.depth, "curb water film {} > crown {}", curb.depth, crown.depth);
-        assert!(ditch.depth > curb.depth, "ditch depth {} > curb {}", ditch.depth, curb.depth);
+        assert!(
+            curb.depth > crown.depth,
+            "curb water film {} > crown {}",
+            curb.depth,
+            crown.depth
+        );
+        assert!(
+            ditch.depth > curb.depth,
+            "ditch depth {} > curb {}",
+            ditch.depth,
+            curb.depth
+        );
         assert!(ditch.wetness >= curb.wetness);
-        assert!(curb.flow.y > 0.0, "crown runoff on +Z side should flow toward +Z ditch, got {:?}", curb.flow);
+        assert!(
+            curb.flow.y > 0.0,
+            "crown runoff on +Z side should flow toward +Z ditch, got {:?}",
+            curb.flow
+        );
         assert!(ditch.normal.is_normalized());
 
         // -Z side of crown flows toward -Z curb (`flow.y < 0`), and NaN/negative rain returns dry.
-        let south_curb =
-            roadside_wetness_sample(Vec2::new(32.0, 27.8), &graded, &rf, std::slice::from_ref(&road), 0.9, 1.0);
+        let south_curb = roadside_wetness_sample(
+            Vec2::new(32.0, 27.8),
+            &graded,
+            &rf,
+            std::slice::from_ref(&road),
+            0.9,
+            1.0,
+        );
         assert!(south_curb.flow.y < 0.0);
         let invalid_rain =
             roadside_wetness_sample(Vec2::new(32.0, 32.0), &graded, &rf, &[road], f32::NAN, 1.0);

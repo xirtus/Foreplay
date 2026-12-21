@@ -100,15 +100,40 @@ pub struct PersonaResidentSlot {
 
 impl PersonaResidentSlot {
     /// Instantiates a [`PersonaResidentSlot`] from a verified clean-room [`PersonaCookedPack`].
+    ///
+    /// When `pack.dna_v28` is present (packs produced by
+    /// `cook_persona_pack_from_dna_v28`, or reopened v3 FPPERS01 streams), the
+    /// slot **auto-attaches** a canonical `DnaV28Rig` and evaluates its
+    /// initial `rig_output` through it. Packs without DNA keep the labelled
+    /// legacy `pack.rig_solver` path.
+    ///
+    /// # Panics
+    ///
+    /// Panics if an embedded DNA 2.8 payload fails to parse or evaluate.
+    /// `cook_persona_pack_from_dna_v28` validates the payload at cook time; use
+    /// [`Self::try_from_pack`] when handling untrusted packs.
     #[must_use]
     pub fn from_pack(body_id: impl Into<String>, pack: PersonaCookedPack) -> Self {
+        Self::try_from_pack(body_id, pack).unwrap_or_else(|error| {
+            panic!("PersonaCookedPack carries an invalid DNA 2.8 payload: {error}")
+        })
+    }
+
+    /// Fallible variant of [`Self::from_pack`]. Returns `Err` when an embedded
+    /// DNA 2.8 payload cannot be parsed or evaluated; the legacy path is never
+    /// silently substituted for a pack that declares a DNA 2.8 payload.
+    pub fn try_from_pack(
+        body_id: impl Into<String>,
+        pack: PersonaCookedPack,
+    ) -> Result<Self, String> {
         let body_id = body_id.into();
         let expr_state = PersonaExpressionState::default();
         let mut rig_output = PersonaRigOutput::preallocated_for(&pack.rig_solver);
         pack.rig_solver
             .evaluate_into(&expr_state.raw_expressions, &mut rig_output);
         let cloth = build_default_cloth_rig(&pack.body_params);
-        Self {
+        let dna_bytes = pack.dna_v28.clone();
+        let mut slot = Self {
             body_id,
             pack,
             expr_state,
@@ -118,22 +143,24 @@ impl PersonaResidentSlot {
             cloth,
             lod: PersonaLodTier::HeroLod0,
             dna_v28: None,
+        };
+        if let Some(bytes) = dna_bytes {
+            slot.attach_dna_v28(&bytes)?;
         }
+        Ok(slot)
     }
 
-    /// Opt-in: builds a slot whose expression evaluation uses the canonical
-    /// DNA 2.8 evaluator from `dna_bytes`.
+    /// Builds a slot whose expression evaluation uses the canonical DNA 2.8
+    /// evaluator from `dna_bytes`, replacing any DNA embedded in `pack`.
     ///
-    /// `from_pack` always produces the legacy pack-solver slot (`dna_v28`
-    /// `None`). This constructor parses the DNA, performs an initial
-    /// `evaluate_for_tier` for the current neutral expression state/LOD and
-    /// stores the rig.
+    /// This constructor parses the DNA, performs an initial `evaluate_for_tier`
+    /// for the current neutral expression state/LOD and stores the rig.
     pub fn from_pack_with_dna_v28(
         body_id: impl Into<String>,
         pack: PersonaCookedPack,
         dna_bytes: &[u8],
     ) -> Result<Self, String> {
-        let mut slot = Self::from_pack(body_id, pack);
+        let mut slot = Self::try_from_pack(body_id, pack)?;
         slot.attach_dna_v28(dna_bytes)?;
         Ok(slot)
     }
@@ -1559,5 +1586,75 @@ mod tests {
         assert_eq!(recovered.lod, PersonaLodTier::HeroLod0);
         assert!(!recovered.dirty.expression_dirty);
         assert_ne!(recovered.rig_output, before);
+    }
+
+    #[test]
+    fn cooked_v28_pack_auto_attaches_dna_default_and_survives_restart() {
+        let Some(path) = reference_v28_dna("SKM_Face_DNA.dna") else {
+            return;
+        };
+        let dna = std::fs::read(&path).unwrap();
+        let pack =
+            foreplay_assets::cook_persona_pack_from_dna_v28("fernbank_resident_2855", &dna).unwrap();
+        assert_eq!(pack.dna_v28.as_deref(), Some(dna.as_slice()));
+
+        let mut slot = PersonaResidentSlot::from_pack("2855", pack.clone());
+        assert!(
+            slot.dna_v28.is_some(),
+            "from_pack must auto-attach embedded DNA 2.8"
+        );
+        let character = DnaV28Character::from_bytes(&dna).unwrap();
+        let raw_count = character.document.definition.raw_control_names.len();
+        assert_eq!(
+            slot.rig_output,
+            character
+                .evaluate_persona_output(&slot.expr_state.raw_expressions[..raw_count], 0)
+                .unwrap()
+        );
+        for (index, value) in slot.expr_state.raw_expressions[..raw_count]
+            .iter_mut()
+            .enumerate()
+        {
+            *value = ((index * 13) % 97) as f32 / 100.0;
+        }
+        slot.dirty.expression_dirty = true;
+        let mut manager = PersonaPlayerManager {
+            residents: BTreeMap::from([("2855".to_string(), slot)]),
+        };
+        manager
+            .update_resident("2855", 3.0, None, 0.0, 1.0 / 60.0)
+            .unwrap();
+        let updated = &manager.residents["2855"];
+        let rig = DnaV28Rig::new(DnaV28Character::from_bytes(&dna).unwrap());
+        assert_eq!(
+            updated.rig_output,
+            rig.evaluate_for_tier(&updated.expr_state, updated.lod)
+                .unwrap()
+        );
+        assert_eq!(
+            updated.rig_output,
+            character
+                .evaluate_persona_output(&updated.expr_state.raw_expressions[..raw_count], 0)
+                .unwrap()
+        );
+
+        // Restart: FPPERS01 v3 bytes decode with DNA and from_pack auto-attaches again.
+        let encoded = pack.to_bytes();
+        let reopened = foreplay_assets::PersonaCookedPack::from_bytes(&encoded).unwrap();
+        assert_eq!(reopened.dna_v28.as_deref(), Some(dna.as_slice()));
+        let restarted = PersonaResidentSlot::from_pack("2855", reopened);
+        assert!(restarted.dna_v28.is_some());
+        assert_eq!(
+            restarted.rig_output,
+            character
+                .evaluate_persona_output(&restarted.expr_state.raw_expressions[..raw_count], 0)
+                .unwrap()
+        );
+
+        // A pack that declares a corrupt DNA 2.8 payload is refused, not
+        // silently downgraded to legacy.
+        let mut bad = pack.clone();
+        bad.dna_v28 = Some(b"not dna".to_vec());
+        assert!(PersonaResidentSlot::try_from_pack("2855", bad).is_err());
     }
 }

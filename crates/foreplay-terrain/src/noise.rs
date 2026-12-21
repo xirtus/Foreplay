@@ -119,9 +119,8 @@ pub const fn fold_seed_u64(seed: u64) -> u32 {
 #[inline]
 #[must_use]
 pub const fn hash2_u32(ix: i32, iy: i32, seed: u32) -> u32 {
-    let mut h = seed
-        ^ (ix as u32).wrapping_mul(374_761_393)
-        ^ (iy as u32).wrapping_mul(668_265_263);
+    let mut h =
+        seed ^ (ix as u32).wrapping_mul(374_761_393) ^ (iy as u32).wrapping_mul(668_265_263);
     h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
     h ^ (h >> 16)
 }
@@ -145,10 +144,22 @@ fn grad2(h: u32) -> [f32; 2] {
         1 => [-1.0, 0.0],
         2 => [0.0, 1.0],
         3 => [0.0, -1.0],
-        4 => [std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2],
-        5 => [-std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2],
-        6 => [std::f32::consts::FRAC_1_SQRT_2, -std::f32::consts::FRAC_1_SQRT_2],
-        _ => [-std::f32::consts::FRAC_1_SQRT_2, -std::f32::consts::FRAC_1_SQRT_2],
+        4 => [
+            std::f32::consts::FRAC_1_SQRT_2,
+            std::f32::consts::FRAC_1_SQRT_2,
+        ],
+        5 => [
+            -std::f32::consts::FRAC_1_SQRT_2,
+            std::f32::consts::FRAC_1_SQRT_2,
+        ],
+        6 => [
+            std::f32::consts::FRAC_1_SQRT_2,
+            -std::f32::consts::FRAC_1_SQRT_2,
+        ],
+        _ => [
+            -std::f32::consts::FRAC_1_SQRT_2,
+            -std::f32::consts::FRAC_1_SQRT_2,
+        ],
     }
 }
 
@@ -215,7 +226,11 @@ pub fn simplex_2d(x: f32, y: f32, seed: u32) -> f32 {
     let x0 = x - (i as f32 - t);
     let y0 = y - (j as f32 - t);
 
-    let (i1, j1) = if x0 > y0 { (1_i32, 0_i32) } else { (0_i32, 1_i32) };
+    let (i1, j1) = if x0 > y0 {
+        (1_i32, 0_i32)
+    } else {
+        (0_i32, 1_i32)
+    };
     let x1 = x0 - i1 as f32 + G2;
     let y1 = y0 - j1 as f32 + G2;
     let x2 = x0 - 1.0 + 2.0 * G2;
