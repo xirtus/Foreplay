@@ -341,6 +341,15 @@ The useful Houdini reference is the **workflow**, not a promise to run it at gam
   while a temporary grid is built for velocity transfer and pressure projection. The docs describe
   this as allowing fewer substeps and random particle spacing, which is valuable in a sim. It is
   still a full FLIP solve and requires subframes for thin sheets. [SideFX FLIP Solver](https://www.sidefx.com/docs/houdini/nodes/sop/flipsolver.html)
+- **Vellum fluid (the small-scale alternative).** Particle-and-constraint based, unbounded by a
+  domain, and intended for small-scale splashes/pouring; SideFX says low-viscosity, low-surface-tension
+  fluids typically need 5–10 substeps. It supports density, viscosity and surface tension (and the
+  Vellum Solver's Kernel Radius Scale changes the size/number of drops) but does not export fields for
+  secondary foam/spray and cannot interact with FLIP. Use it for the 4 mm drop/crown/jet reference,
+  and FLIP for larger wet-film/pool cases with secondary spray; treat them as alternative references,
+  not a stacked solver. [Vellum fluid setups](https://www.sidefx.com/docs/houdini20.0/vellum/fluidsetups.html) ·
+  [Vellum fluid vs FLIP](https://www.sidefx.com/docs/houdini20.0/vellum/vellumvsflip.html) ·
+  [Vellum fluid phases](https://www.sidefx.com/docs/houdini21.0/vellum/fluidphases.html)
 - **Crown Splash shelf tool.** It builds a FLIP tank with a falling droplet, lowered gravity for
   slow-motion appearance and surface tension enabled to create the crown. Its tips say higher
   resolution needs surface-tension/substeps adjustment and surface oversampling to resolve thin
@@ -358,6 +367,12 @@ The useful Houdini reference is the **workflow**, not a promise to run it at gam
 
 No Houdini license or `hython` run was used in this research. The citations are technical
 documentation, not a performance claim.
+
+Houdini's native Gaussian Splats (Houdini 22) are trainable/relightable scene primitives generated from
+Karma renders, rasterised for real-time display. They are not fluid solvers or refractive drops;
+refractive Gaussian-splat research adds explicit ray tracing and masks for water surfaces. Neither
+replaces the analytic lens normal here. [SideFX Gaussian Splats](https://www.sidefx.com/products/whats-new-in-h22/gaussian-splats/) ·
+[Refractive Gaussian splatting for water surfaces](https://ojs.aaai.org/index.php/AAAI/article/download/38197/42159)
 
 ## Gaussian splats: what to use and what not to use
 
@@ -400,6 +415,36 @@ FLIP surface is the better splash solution.
    height shader, 20–40 stable drops, slow slide, 20–30° turn, no camera-cut persistence, dry and
    third-person cameras clear. It must not use rain mass or claim to be an airborne drop.
 
+## Approaches considered, with the cheapest discriminator
+
+These are deliberately distinct alternatives. The probe or test in the middle column is enough to
+kill an approach before it becomes a subsystem.
+
+| # | Approach | Cheapest probe | Gate / decision |
+|---:|---|---|---|
+| 1 | Spherical-cap billboard with Gaussian/height-field normal into a 2-tap blurred scene | One 6–7 px drop at 0.5 m | First near-lens candidate; pass lens, depth, LOD and cost gates |
+| 2 | Exact Snell sphere/oblate mapping, 4–6 taps or small lookup | Compare exact table with a ray-traced sphere | C2 reference; only after C1 is legible and budget allows |
+| 3 | Gaussian normal only (`H=A exp(−k r²)`) | Gaussian vs spherical cap on the same 6 px drop | Cheap micro-lens; fail if inverted core/silhouette is missing; not whole physics |
+| 4 | Volume-preserving oblate ellipsoid from `r(D)` | 4 mm at 0.5 m vs sphere | Include once resolved; compare to axis ratio 0.77; cheap scaling |
+| 5 | Per-channel IOR dispersion | 8–12 px hero still, R/B tap offsets | Optional hero garnish only; disable if subpixel or noisy |
+| 6 | Prefiltered sky/environment probe for the true wide-angle exit ray | Sphere lens vs prefiltered sky cube | More truthful than screen-space; C2 only if a probe exists and cost passes |
+| 7 | Screen-space depth ray-march of refracted rays | 16-step refracted-ray hit at 4 mm | Likely expensive/off-screen; C2 truth test; kill if cost or coverage fails |
+| 8 | Path-traced Houdini/Karma single-drop reference | One 1440×900 still/sequence, IOR 1.333 | Reference target; never runtime |
+| 9 | Vellum fluid 4 mm drop + film crown/jet | One small impact; compare 5000 fps phase order | Houdini beauty reference; extract curves, not a live cache |
+| 10 | FLIP wet film/pool + Whitewater | One 2 mm/4 mm wet case; 1–2 substeps first | Pool/secondary reference; not the 60 Hz rain authority |
+| 11 | POP/ballistic splash events (sheet/rim/drops) | 0.5, 1, 2, 4 mm K sweep | Recommended live event grammar; presentation-only, no mass owner |
+| 12 | Procedural K-gated ripple/crown ring | Stock wet-pavement and ripple comparison | Cheap ambient; do not crown every drop; preserve wetness owner |
+| 13 | Screen-locked wet-camera beads | Explicit wet-camera role, 20–80 px bead, pan 20–30° | Optional separate feature; dry/third-person cameras stay clear |
+| 14 | 3D Gaussian Splats as the raindrop itself | Try one splat drop vs sphere reference | No explicit Fresnel boundary/normal; second transparency path; reject for this use |
+| 15 | Refractive Gaussian Splatting for water surfaces | Read method only | Research pointer; not a drop renderer; no live commitment |
+| 16 | Instanced low-poly micro-mesh lens | 64 tiny spheres/caps vs billboard | Exact normals but geometry/overdraw cost; hero/fallback comparison only |
+| 17 | Full-screen rain-warp postprocess | Compare with per-drop depth/occlusion | Reject: no per-drop depth/occlusion; a rain-glass overlay, not drops |
+| 18 | Time-dilated/high-shutter hero capture | Capture 1/48, 1/1000, 1/2000 and compare | The honest proof harness for C1/C2 in the current field |
+
+The high-risk approaches (2, 6, 7, 8, 9, 15) are useful precisely because they distinguish a real
+lens from a screen-space trick. A cheap C1 result must not be labelled as the Houdini gold standard
+until a C2/reference gate actually passes.
+
 ## Unknowns and honest limits
 
 - The supplied 5000 fps clip is a demonstration with multiple fluids; it is not a calibrated
@@ -434,5 +479,27 @@ FLIP surface is the better splash solution.
   [Crown Splash](https://www.sidefx.com/docs/houdini/shelf/crownsplash.md),
   [Whitewater (SOP)](https://www.sidefx.com/docs/houdini/fluid/sopwhitewater.html),
   [How to make splashing water](https://www.sidefx.com/docs/houdini/fluid/splashingwater.html).
+- Garg, K. & Nayar, S. K. *Photometric Model of a Rain Drop*, Columbia TR 2004:
+  <https://www.cs.columbia.edu/CAVE/publications/pdfs/Garg_TR04.pdf>;
+  *Vision and Rain*, IJCV 2007: <https://dl.acm.org/doi/abs/10.1007/s11263-006-0028-6>;
+  *When Does a Camera See Rain?*, ICCV 2005: <https://dl.acm.org/doi/10.1109/ICCV.2005.253>.
+- Thurai, M. et al. *Drop Shapes, Model Comparisons, and Calculations of Polarimetric Radar
+  Parameters in Rain* (2007):
+  <https://storm.colorado.edu/~friedrik/Experiments/2009_VORTEX2/paper/Thurai_2007.pdf>.
+- Josserand, C. & Thoroddsen, S. T. *Drop Impact on a Solid Surface*, Annual Review of Fluid
+  Mechanics 48 (2016): <https://hal.sorbonne-universite.fr/hal-01398138v1>.
+- USGS, *Are raindrops shaped like teardrops?*:
+  <https://www.usgs.gov/water-science-school/science/are-raindrops-shaped-teardrops>; NASA GPM,
+  *The Shape of a Raindrop*: <https://gpm.nasa.gov/resources/students-and-educators/the-shape-of-a-raindrop>.
+- [RainFX physics notes](https://github.com/opensimfx/rainfx/blob/main/docs/PHYSICS.md) (secondary
+  engineering compilation with its own confidence labels for DSD, terminal speed, splash formulae
+  and the axis-ratio fit).
+- SideFX: [Vellum fluid setups](https://www.sidefx.com/docs/houdini20.0/vellum/fluidsetups.html),
+  [Vellum fluid vs FLIP](https://www.sidefx.com/docs/houdini20.0/vellum/vellumvsflip.html),
+  [Vellum fluid phases](https://www.sidefx.com/docs/houdini21.0/vellum/fluidphases.html),
+  [Vellum Solver](https://www.sidefx.com/docs/houdini/nodes/dop/vellumsolver.html),
+  [Gaussian Splats](https://www.sidefx.com/products/whats-new-in-h22/gaussian-splats/).
+- *Through the Water: Refractive Gaussian Splatting for Water Surface Scenes*:
+  <https://ojs.aaai.org/index.php/AAAI/article/download/38197/42159>.
 - Supplied videos: local filename, playback timestamps and burned-in labels are listed in the table
   above; stills are under [`foreplay-road-tool-evidence/raindrop-study/`](foreplay-road-tool-evidence/raindrop-study/).
