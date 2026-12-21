@@ -1,7 +1,7 @@
-# Studio ↔ Super Persona adoption (round 30)
+# Studio ↔ Super Persona adoption (round 32)
 
-**Snapshot:** 2026-12-21 (round 30). Scope: the Persona Studio Body tab's
-`SuperPersonaProgram` authoring path exposes **all 21 program commands**: the
+**Snapshot:** 2026-12-21 (round 32). Scope: the Persona Studio Body tab's
+`SuperPersonaProgram` authoring path exposes **all 25 program commands**: the
 original 13 (`SetTitle`, `ReplaceLook`, `AttachCharacterDocument`,
 `SetCharacterControls`, `ClearCharacterDocument`, `SetBodyControls`,
 `ResetBodyControls`, `ClearBodyControls`,
@@ -10,19 +10,24 @@ original 13 (`SetTitle`, `ReplaceLook`, `AttachCharacterDocument`,
 `ClearHumanoitMacro`, `PublishHumanoitMacroToCharacterDocument`), the 4 round-26
 commands (**CharacterFacePose** set from four named presets / clear and
 **CharacterDocument rights-ledger** set / clear), the 2 round-27 **authored
-groom** commands (`.pgbind`/`.pgdraw` relative paths, set/clear), and the 2
+groom** commands (`.pgbind`/`.pgdraw` relative paths, set/clear), the 2
 round-30 **garment** commands (`SetCharacterGarment` / `ClearCharacterGarment`
-with a garment id and `.glb` relative path). The 128-control
-`BodyControlRegistry` surface is unchanged: grouped, side-aware, searchable
-sliders with ledger-based undo/redo. Round 22 adds the G2-4 **scene placement**
-path: Studio places a character by emitting an `EditorCommand::InsertNode` that
-pins the attached `CharacterDocument` revision (`persona_document` +
+with a garment id and `.glb` relative path), and the 4 round-32 commands:
+**animation clip** set/clear (`SetCharacterAnimationClip` /
+`ClearCharacterAnimationClip` from the source GLB's named animations),
+**identity sculpt** (`SetIdentitySculpt`, JSON of the four topology arrays) and
+**provider job submission** (`BeginProviderJobSubmission`, ledger JSON + job id
++ exact request text). The 128-control `BodyControlRegistry` surface is
+unchanged: grouped, side-aware, searchable sliders with ledger-based undo/redo.
+Round 22 adds the G2-4 **scene placement** path: Studio places a character by
+emitting an `EditorCommand::InsertNode` that pins the attached
+`CharacterDocument` revision (`persona_document` +
 `persona_document_revision`), undoable through the normal EditorCommand journal.
 Round 23 replaces Studio's body-only history with **whole editable-state
 undo/redo** (title, look, CharacterDocument, character controls, body controls,
-Humanoit macro) committed through the program ledger. This is component
-evidence, not a G0–G8 gate receipt. No harness or renderer consumption is added
-by this slice.
+Humanoit macro, identity sculpt, provider job ledger) committed through the
+program ledger. This is component evidence, not a G0–G8 gate receipt. No
+harness or renderer consumption is added by this slice.
 
 ## What is actually hooked
 
@@ -182,6 +187,54 @@ display.
        identical receipt is an accepted revision with no changed
        components/document bump; adding/replacing a garment advances the
        document's own revision.
+   - **Character animation clips (from the source GLB)** subsection:
+     - `Clip name` TextEdit (`super_persona_animation_clip_input`) + **Set
+       validated animation clip** → `set_super_persona_character_animation_clip`
+       → `SuperPersonaSession::set_character_animation_clip` →
+       `CharacterDocument::validated_animation_clip(document_file, clip_name)`
+       (reads the source GLB, verifies the source digest/bytes, requires
+       exactly one animation named `clip_name` and validates channels/samplers)
+       → `SuperPersonaCommand::SetCharacterAnimationClip { clip:
+       CharacterAnimationClip }`. **Clear clip** → `ClearCharacterAnimationClip
+       { clip_name }`; an unknown name is a typed Validation error. Summary line
+       from `animation_clip_summary`: `Animation clips — {n}: {name} ({ch} ch,
+       {samplers} sampler(s), clip sha256 {hex}, source {bytes} B sha256
+       {hex}); …` (first 3 then `+N more`), or `No animation clips attached.`
+     - Requires an attached CharacterDocument and its recorded file path (else
+       error, no revision). Empty names and missing/ambiguous/broken clips fail
+       with an error and no revision change. An identical receipt is an
+       accepted revision with no changed components/document bump.
+   - **Identity sculpt (SetIdentitySculpt)** subsection:
+     - `Identity sculpt JSON` TextEdit (`super_persona_identity_sculpt_input`):
+       inline JSON object (starting with `{`) or a JSON file path holding the
+       four `SuperPersonaIdentitySculpt` arrays (`rest`, `triangles`,
+       `sculpt_positions`, `sculpt_triangles`) → `set_super_persona_identity_sculpt`
+       → typed serde parse → `SuperPersonaCommand::SetIdentitySculpt { sculpt }`.
+       Program `validate_identity_sculpt_topology` rejects a wrong/short
+       triangle list with typed `TopologyMismatch` (no state change). Summary
+       from `identity_sculpt_summary`: `Identity sculpt — {n} rest vertex(s),
+       {n} triangle(s); {n} sculpt vertex(s), {n} sculpt triangle(s)` or `No
+       identity sculpt.` There is no ClearIdentitySculpt command.
+   - **Provider job submission (BeginProviderJobSubmission)** subsection:
+     - `Provider job ledger JSON` TextEdit (`super_persona_provider_ledger_input`):
+       inline JSON object (starting with `{`) or a JSON file path.
+       `Job id` TextEdit (`super_persona_provider_job_id_input`) and `Exact
+       request text` TextEdit (`super_persona_provider_request_input`) →
+       **Begin provider job submission** →
+       `begin_super_persona_provider_job_submission` → typed `ProviderJobLedger`
+       (serde) + `exact_request.as_bytes()` (NOT trimmed) →
+       `SuperPersonaCommand::BeginProviderJobSubmission { ledger, job_id,
+       exact_request }`. The program requires the ledger's job to be Approved
+       (Draft → typed `JobNotApproved`), the exact request bytes' SHA-256 to
+       match the request `payload_digest`, and no unresolved duplicate → the
+       stored ledger advances to `Submitting`. Summary from
+       `provider_job_ledger_summary`: `Provider job ledger — {n} job(s): {id}:
+       {Debug state}; …` (first 3 then `+N more`), `Provider job ledger — 0
+       job(s)` or `No provider job ledger.`
+     - Inline JSON parse failures, missing paths or missing job ids return an
+       error in `last_error` and no revision change. Studio does NOT send the
+       request over the network and holds no credentials; it only advances the
+       document-local ledger state.
    - **Humanoit macro** subsection (`Humanoit macro
      (foreplay.persona.humanoit-body-macro/1)`):
      - `Humanoit macro JSON` path TextEdit (`super_persona_humanoit_macro_input`)
@@ -268,19 +321,24 @@ display.
 | `ClearCharacterAuthoredGroom` | **Clear groom** |
 | `SetCharacterGarment` | `Garment id` + `Garment .glb` relative fields + **Set validated garment** |
 | `ClearCharacterGarment` | **Clear garment** (using the `Garment id` field) |
+| `SetCharacterAnimationClip` | `Clip name` field + **Set validated animation clip** |
+| `ClearCharacterAnimationClip` | **Clear clip** (same `Clip name` field) |
+| `SetIdentitySculpt` | `Identity sculpt JSON` field (inline or path) + **Set identity sculpt** |
+| `BeginProviderJobSubmission` | `Provider job ledger JSON` (inline or path) + `Job id` + `Exact request text` + **Begin provider job submission** |
 
-All 21 `SuperPersonaCommand` variants now have a Studio UI path.
+All 25 `SuperPersonaCommand` variants now have a Studio UI path.
 
 ### Undo/redo (revision-ledger based, whole editable state — round 23)
 
 `SuperPersonaSession` keeps a linear history of **whole editable-state
 snapshots** (`SuperPersonaEditableState`: title, look, CharacterDocument, body
-controls, Humanoit macro) plus matching redo snapshots:
+controls, Humanoit macro, identity sculpt, provider job ledger) plus matching
+redo snapshots:
 
 - `open()` seeds the undo stack from the append-only ledger's `before` states
   (equal consecutive snapshots skipped), so undo works after reopening a saved
   project.
-- Any newly committed revision (any of the 13 commands) pushes the prior full
+- Any newly committed revision (any of the 25 commands) pushes the prior full
   state when it changed and clears the redo branch.
 - `undo()` / `redo()` restore a snapshot by committing it as the next ledger
   revision: `SuperPersonaChange::Undo { undone_revision: previous_revision }`,
@@ -315,9 +373,11 @@ SetBodyControls, ResetBodyControls, ClearBodyControls, SetHumanoitMacro,
 ResetHumanoitMacro, ClearHumanoitMacro, PublishHumanoitMacroToCharacterDocument,
 SetCharacterFacePose, ClearCharacterFacePose, SetCharacterRightsLedger,
 ClearCharacterRightsLedger, SetCharacterAuthoredGroom,
-ClearCharacterAuthoredGroom, SetCharacterGarment, ClearCharacterGarment}` plus
-`SuperPersonaProgram::{open, save, apply}`. All 21 commands are reachable from
-Studio; `SuperPersonaProgram::undo` is not called by Studio.
+ClearCharacterAuthoredGroom, SetCharacterGarment, ClearCharacterGarment,
+SetCharacterAnimationClip, ClearCharacterAnimationClip, SetIdentitySculpt,
+BeginProviderJobSubmission}` plus `SuperPersonaProgram::{open, save, apply}`.
+All 25 commands are reachable from Studio; `SuperPersonaProgram::undo` is not
+called by Studio.
 
 ### G2-4 scene placement — EditorCommand source of truth (round 22)
 
@@ -408,13 +468,14 @@ Studio; `SuperPersonaProgram::undo` is not called by Studio.
   published externally or the document is re-attached at the on-disk revision.
   Placement is InsertNode only; node removal/movement is the editor's normal
   undo/journal or other EditorCommands, not a Super Persona command.
-- **Undo scope (round 23, applies to round 30):** Studio undo/redo restores the
+- **Undo scope (round 23, applies to round 32):** Studio undo/redo restores the
   **whole editable state** (title, look, CharacterDocument + character controls
-  + face pose + rights ledger + authored groom + garment attachments, body
-  controls, Humanoit macro) as new ledger revisions. Residual: full `canonical_digest()` still advances with
-  revision/parent/edit_log metadata; no content digest exists. The editor
-  `EditorCommand` scene journal is a separate undo stack (scene placement undo
-  is not part of Super Persona undo).
+  + face pose + rights ledger + authored groom + garment attachments +
+  animation clips, body controls, Humanoit macro, identity sculpt, provider job
+  ledger) as new ledger revisions. Residual: full `canonical_digest()` still
+  advances with revision/parent/edit_log metadata; no content digest exists.
+  The editor `EditorCommand` scene journal is a separate undo stack (scene
+  placement undo is not part of Super Persona undo).
 - **Rights/face-pose depth (round 26):** Studio only sets/clears the
   CharacterDocument's rights ledger and face-pose preset. There is no export /
   `gate_character_redistributable_export` button in Studio and no
@@ -434,6 +495,15 @@ Studio; `SuperPersonaProgram::undo` is not called by Studio.
   Validation needs the document file path recorded by `attach_character_document`
   (not persisted); changing a sidecar on disk after a successful set leaves the
   pinned receipt until re-set.
+- **Round-32 depth:** animation clips are validated receipts of named clips in
+  the source GLB only — Studio does not play, blend, edit or evaluate them.
+  Identity sculpt stores the topology-validated four-array snapshot only (no
+  geometry evaluation or skinning), and there is no clear-sculpt command.
+  Provider job submission only advances a ledger from Approved to Submitting
+  after the exact request digest check; it performs no network request, holds
+  no provider credentials and does not poll or record tasks. The `Job id` and
+  ledger must already exist/be approved outside Studio. Identity sculpt and
+  provider ledger state are project-level (not part of the CharacterDocument).
 - **No request-id idempotency from UI:** the UI passes `None` for request ids, so
   a retried click becomes a new revision; only the CLI/harness paths use
   request ids.
@@ -455,18 +525,18 @@ Studio; `SuperPersonaProgram::undo` is not called by Studio.
 
 ## Evidence
 
-Commands run (repository root, 2026-12-21 ~09:42–10:05 CST):
+Commands run (repository root, 2026-12-21 ~10:22–10:55 CST):
 
 ```text
 cargo test -p foreplay-editor --lib super_persona_session
-    test result: ok. 18 passed; 0 failed; 0 ignored   (208 filtered out)
+    test result: ok. 19 passed; 0 failed; 0 ignored   (208 filtered out)
 cargo test -p foreplay-editor --lib persona_studio
-    test result: ok. 39 passed; 0 failed; 3 ignored   (184 filtered out)
+    test result: ok. 40 passed; 0 failed; 3 ignored   (185 filtered out)
 cargo test -p foreplay-editor --lib persona
-    test result: ok. 74 passed; 0 failed; 7 ignored   (145 filtered out)
+    test result: ok. 76 passed; 0 failed; 7 ignored   (145 filtered out)
 ```
 
-No super-persona crate change was made in round 30; the super-persona suite was
+No super-persona crate change was made in round 32; the super-persona suite was
 not rerun this round (editor-side consumption tests only).
 
 `BodyControlRegistry::len()` was 128 at that run (the 115 base controls plus the
@@ -475,7 +545,32 @@ registry length, not a hard-coded count. The 1 ignored `super-persona` test is
 the fixture-gated `humanoit_handoff` case. These are component results, not a
 G0–G8 gate receipt.
 
-Round-30 tests:
+Round-32 tests:
+
+- `super_persona_session::tests::newest_animation_identity_sculpt_and_provider_job_commands_round_trip`
+  — animation `Walk` validated from the source GLB (channels/samplers/source
+  bytes/hash, changed `character`, doc rev 1); trimmed identical set has no
+  changed components; missing clip name, missing animation, empty name and
+  clear-unknown errors; clear → doc rev 2; re-set for reload. Identity sculpt
+  good JSON → rev 6, changed `identity_sculpt`, counts stored; reversed
+  `sculpt_triangles` → typed topology mismatch, state/revision unchanged; parse
+  error; valid changed-position sculpt via JSON file path → rev 7. Provider
+  ledger draft → `job not approved` at rev 7; approved ledger + exact request
+  text → rev 8, `provider_job_ledger`, state `Submitting`; wrong request bytes
+  and unknown job id errors; empty job id error; ledger via JSON path → rev 9;
+  save/reopen rev 9 retains the clip, sculpt and Submitting ledger.
+- `persona_studio::tests::studio_super_persona_round32_ui_roundtrips_headlessly`
+  — panel: Walk clip rev 2 with summary (name, channels, clip sha256), missing
+  clip error status + no revision, clear clip rev 3, re-set rev 4; identity
+  sculpt via field rev 5 with summary and typed topology rejection; draft
+  provider ledger error, approved ledger/job id/request text rev 6 summary shows
+  `job-1`/`Submitting`, wrong request error; headless Body-tab draw with all
+  round-32 fields/summaries; auto-saved reload rev 6 with clip, sculpt and
+  ledger; clear clip rev 7 auto-saved; legacy PersonaMcpSession untouched.
+- All prior 13-command, face-pose/rights, authored-groom, garment, placement and
+  whole-state undo tests remain unchanged and pass.
+
+Round-30 tests (preserved):
 
 - `super_persona_session::tests::character_garment_commands_round_trip_with_validation`
   — no document rejected; empty id/path, missing sidecar and invalid id
@@ -649,6 +744,27 @@ Round-5 tests (preserved):
   multi-control session undo/redo/reload, symmetry policy, single-control
   receipt/idempotency, stale rejection, reset-is-a-new-revision, and the
   MHR-preview tests added by the preview slice.
+
+## Files changed (round 32)
+
+- `crates/foreplay-editor/src/super_persona_session.rs`: `animation_clips()`,
+  `animation_clip(name)`, `set_character_animation_clip(name)`,
+  `clear_character_animation_clip(name)`, `identity_sculpt()`,
+  `set_identity_sculpt_json(src)`, `set_identity_sculpt_from_path(path)`,
+  `provider_job_ledger()`, `begin_provider_job_submission_json(ledger, id,
+  request)`, `begin_provider_job_submission_from_path(path, id, request)`,
+  plus the animated-document fixture, provider-ledger fixture and session test.
+- `crates/foreplay-editor/src/persona_studio.rs`:
+  `super_persona_animation_clip_input`, `super_persona_identity_sculpt_input`,
+  `super_persona_provider_ledger_input`,
+  `super_persona_provider_job_id_input`,
+  `super_persona_provider_request_input` fields; panel methods for animation
+  set/clear, identity sculpt and provider job submission; summaries
+  `animation_clip_summary`, `identity_sculpt_summary`,
+  `provider_job_ledger_summary`; three new UI blocks; headless panel test +
+  animated-document fixture.
+- `docs/persona/studio-super-persona-adoption.md` (this file).
+- No harness/super-persona core edits.
 
 ## Files changed (round 30)
 

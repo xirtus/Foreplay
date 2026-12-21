@@ -1,0 +1,29 @@
+G2 round-32 re-audit inventory
+Snapshot 232bcd89dbc6e7c6fa4ffa3b71ceed23e4cb4c5f6ab58bd57d0697ad289bd442 at 2026-12-21T16:41:55Z; 4187 paths/files; 0 missing; 765037310 bytes.
+HEAD 50b75cebce8eb722ede6a87c8c961da3e162de44; worktree dirty with round-32 exposure edits.
+
+Core: 25 SuperPersonaCommand variants (21 + animation2 + SetIdentitySculpt + BeginProviderJobSubmission).
+Family min examples:
+- source/import: AttachCharacterDocument
+- anatomy/identity: SetBodyControls / SetIdentitySculpt / SetHumanoitMacro
+- rig/pose: SetCharacterFacePose / ClearCharacterFacePose
+- look: ReplaceLook
+- groom: SetCharacterAuthoredGroom / ClearCharacterAuthoredGroom
+- garments: SetCharacterGarment / ClearCharacterGarment
+- animation: SetCharacterAnimationClip / ClearCharacterAnimationClip
+- provenance/export: SetCharacterRightsLedger / ClearCharacterRightsLedger + SuperPersonaProgram::export_character_document(policy)
+
+Round-32 exposure: CLI 28 program-* subcommands, harness 30 super_persona_* tools, Studio 25 distinct SuperPersonaCommand refs / 25.
+Complete families are minimal-depth; deeper partial families remain beyond G2 wording.
+
+G2-3 all six typed paths:
+- UnresolvedRefs: ReplaceLook unresolved texture override (command-level atomic, g2 probe)
+- UnsupportedCapability: AttachCharacterDocument source scope + look helper (command-level atomic)
+- DeterminismMismatch: SetCharacterAuthoredGroom forged source pin (command-level atomic)
+- TopologyMismatch: SetIdentitySculpt via validate_identity_sculpt_topology (command-level atomic)
+- JobNotApproved: BeginProviderJobSubmission via require_provider_job_approved + begin_submission (command-level atomic)
+- RightsViolation: export_character_document(policy) -> export receipt; unknown/nonredistributable typed refusal, no state change, cleared success.
+- Out-of-range BodyControls -> Validation atomically via SetBodyControls validation.
+
+Tests: focused super-persona 56 passed / 0 failed across 13 binaries; Studio --lib super_persona 41; harness --lib super_persona 20; cross-surface 1; audit --write/--check exit 0.
+No full super-persona all-targets run in round 32.

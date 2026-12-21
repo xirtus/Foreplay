@@ -19,8 +19,10 @@ use foreplay_persona::{
 };
 use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, mpsc};
+use foreplay_persona::provider_jobs::ProviderJobLedger;
 use super_persona::{
-    CharacterFacePose, CharacterGarmentAttachment, CharacterGroomReceipt, CommitReceipt, RightsLedger,
+    CharacterAnimationClip, CharacterFacePose, CharacterGarmentAttachment, CharacterGroomReceipt,
+    CommitReceipt, RightsLedger, SuperPersonaIdentitySculpt,
 };
 
 use crate::super_persona_preview::{
@@ -81,6 +83,80 @@ fn humanoit_macro_summary(state: &HumanoitMacroState) -> String {
         parts.push(format!("+{} more", count - parts.len()));
     }
     format!("Humanoit macro — {count} override(s): {}", parts.join(", "))
+}
+
+/// Concise Studio summary of the attached CharacterDocument animation clip
+/// receipts: name, channel/sampler counts and hashes (first 3, then `+N more`).
+fn animation_clip_summary(
+    clips: Option<&std::collections::BTreeMap<String, CharacterAnimationClip>>,
+) -> String {
+    let Some(clips) = clips else {
+        return "No CharacterDocument attached.".to_string();
+    };
+    if clips.is_empty() {
+        return "No animation clips attached.".to_string();
+    }
+    let mut parts: Vec<String> = clips
+        .values()
+        .take(3)
+        .map(|clip| {
+            format!(
+                "{} ({} ch, {} sampler(s), clip sha256 {}, source {} B sha256 {})",
+                clip.clip_name,
+                clip.channels,
+                clip.samplers,
+                clip.clip_sha256,
+                clip.source_bytes,
+                clip.source_sha256
+            )
+        })
+        .collect();
+    if clips.len() > parts.len() {
+        parts.push(format!("+{} more", clips.len() - parts.len()));
+    }
+    format!(
+        "Animation clips — {}: {}",
+        clips.len(),
+        parts.join("; ")
+    )
+}
+
+/// Concise Studio summary of the stored identity sculpt snapshot.
+fn identity_sculpt_summary(sculpt: Option<&SuperPersonaIdentitySculpt>) -> String {
+    let Some(sculpt) = sculpt else {
+        return "No identity sculpt.".to_string();
+    };
+    format!(
+        "Identity sculpt — {} rest vertex(s), {} triangle(s); {} sculpt vertex(s), {} sculpt triangle(s)",
+        sculpt.rest.len(),
+        sculpt.triangles.len(),
+        sculpt.sculpt_positions.len(),
+        sculpt.sculpt_triangles.len()
+    )
+}
+
+/// Concise Studio summary of the document-local provider job ledger.
+fn provider_job_ledger_summary(ledger: Option<&ProviderJobLedger>) -> String {
+    let Some(ledger) = ledger else {
+        return "No provider job ledger.".to_string();
+    };
+    let mut parts: Vec<String> = ledger
+        .iter()
+        .take(3)
+        .map(|(id, job)| format!("{id}: {:?}", job.state()))
+        .collect();
+    let total = ledger.iter().count();
+    if total == 0 {
+        return "Provider job ledger — 0 job(s)".to_string();
+    }
+    if total > parts.len() {
+        parts.push(format!("+{} more", total - parts.len()));
+    }
+    format!(
+        "Provider job ledger — {} job(s): {}",
+        total,
+        parts.join("; ")
+    )
 }
 
 /// Concise Studio summary of the attached CharacterDocument garment receipts:
@@ -551,6 +627,20 @@ pub struct PersonaStudioPanel {
     /// `.glb` garment sidecar path relative to the CharacterDocument folder,
     /// for `SetCharacterGarment`.
     pub super_persona_garment_glb_input: String,
+    /// Exact source-GLB animation clip name for `SetCharacterAnimationClip` /
+    /// `ClearCharacterAnimationClip`.
+    pub super_persona_animation_clip_input: String,
+    /// Inline `SuperPersonaIdentitySculpt` JSON or a JSON file path for
+    /// `SetIdentitySculpt`.
+    pub super_persona_identity_sculpt_input: String,
+    /// Inline `ProviderJobLedger` JSON or a JSON file path for
+    /// `BeginProviderJobSubmission`.
+    pub super_persona_provider_ledger_input: String,
+    /// Job id inside the provider ledger for `BeginProviderJobSubmission`.
+    pub super_persona_provider_job_id_input: String,
+    /// Exact request text (UTF-8 bytes) for `BeginProviderJobSubmission`; its
+    /// SHA-256 must match the approved request's `payload_digest`.
+    pub super_persona_provider_request_input: String,
     /// Text contents of the Studio's local MHR preview-base GLB path field.
     pub super_persona_base_input: String,
     /// Whether the Studio renders the procedural skin look (albedo + normal +
@@ -1422,6 +1512,11 @@ impl PersonaStudioPanel {
             super_persona_groom_curves_input: String::new(),
             super_persona_garment_id_input: String::new(),
             super_persona_garment_glb_input: String::new(),
+            super_persona_animation_clip_input: String::new(),
+            super_persona_identity_sculpt_input: String::new(),
+            super_persona_provider_ledger_input: String::new(),
+            super_persona_provider_job_id_input: String::new(),
+            super_persona_provider_request_input: String::new(),
             super_persona_base_input: String::new(),
             super_persona_preview_skin: false,
             super_persona_preview_ui: SuperPersonaPreviewUi::default(),
@@ -1639,6 +1734,65 @@ impl PersonaStudioPanel {
         garment_id: &str,
     ) -> Result<CommitReceipt, String> {
         let result = self.super_persona.clear_character_garment(garment_id);
+        self.finish_super_persona_command(result)
+    }
+
+    /// Validates the named animation clip of the attached CharacterDocument's
+    /// source GLB, dispatches `SetCharacterAnimationClip`, then saves.
+    pub fn set_super_persona_character_animation_clip(
+        &mut self,
+        clip_name: &str,
+    ) -> Result<CommitReceipt, String> {
+        let result = self
+            .super_persona
+            .set_character_animation_clip(clip_name);
+        self.finish_super_persona_command(result)
+    }
+
+    /// Dispatches `SuperPersonaCommand::ClearCharacterAnimationClip`.
+    pub fn clear_super_persona_character_animation_clip(
+        &mut self,
+        clip_name: &str,
+    ) -> Result<CommitReceipt, String> {
+        let result = self
+            .super_persona
+            .clear_character_animation_clip(clip_name);
+        self.finish_super_persona_command(result)
+    }
+
+    /// Sets the identity sculpt from an inline JSON object (starting with `{`)
+    /// or a JSON file path, then saves.
+    pub fn set_super_persona_identity_sculpt(
+        &mut self,
+        input: &str,
+    ) -> Result<CommitReceipt, String> {
+        let input = input.trim();
+        let result = if input.starts_with('{') {
+            self.super_persona.set_identity_sculpt_json(input)
+        } else {
+            self.super_persona.set_identity_sculpt_from_path(input)
+        };
+        self.finish_super_persona_command(result)
+    }
+
+    /// Advances the provider job ledger from an inline JSON object (starting
+    /// with `{`) or a JSON file path: `BeginProviderJobSubmission { ledger,
+    /// job_id, exact_request }`. `exact_request` is passed as its UTF-8 bytes
+    /// verbatim (never trimmed). Saves on success.
+    pub fn begin_super_persona_provider_job_submission(
+        &mut self,
+        ledger_input: &str,
+        job_id: &str,
+        exact_request: &str,
+    ) -> Result<CommitReceipt, String> {
+        let ledger_input = ledger_input.trim();
+        let result = if ledger_input.starts_with('{') {
+            self.super_persona
+                .begin_provider_job_submission_json(ledger_input, job_id, exact_request)
+        } else {
+            self.super_persona
+                .begin_provider_job_submission_from_path(ledger_input, job_id, exact_request)
+        };
         self.finish_super_persona_command(result)
     }
 
@@ -2356,6 +2510,101 @@ impl PersonaStudioPanel {
         ui.label(
             RichText::new(character_garment_summary(
                 self.super_persona.character_garments(),
+            ))
+            .small()
+            .color(STUDIO_OBSIDIAN_TEXT_MUTED),
+        );
+
+        ui.separator();
+        ui.label(
+            RichText::new("Character animation clips (from the source GLB)")
+                .strong()
+                .color(STUDIO_OBSIDIAN_TEXT_NORMAL),
+        );
+        ui.horizontal(|ui| {
+            ui.label("Clip name");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.super_persona_animation_clip_input)
+                    .hint_text("Walk (exact glTF animation.name)"),
+            );
+            if ui.button("Set validated animation clip").clicked() {
+                let clip_name = self.super_persona_animation_clip_input.trim().to_owned();
+                let _ = self.set_super_persona_character_animation_clip(&clip_name);
+            }
+            if ui.button("Clear clip").clicked() {
+                let clip_name = self.super_persona_animation_clip_input.trim().to_owned();
+                let _ = self.clear_super_persona_character_animation_clip(&clip_name);
+            }
+        });
+        ui.label(
+            RichText::new(animation_clip_summary(self.super_persona.animation_clips()))
+                .small()
+                .color(STUDIO_OBSIDIAN_TEXT_MUTED),
+        );
+
+        ui.separator();
+        ui.label(
+            RichText::new("Identity sculpt (SetIdentitySculpt)")
+                .strong()
+                .color(STUDIO_OBSIDIAN_TEXT_NORMAL),
+        );
+        ui.horizontal(|ui| {
+            ui.label("Identity sculpt JSON");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.super_persona_identity_sculpt_input)
+                    .hint_text(r#"inline {"rest": [...], "triangles": [...], ...} or a JSON path"#),
+            );
+            if ui.button("Set identity sculpt").clicked() {
+                let input = self.super_persona_identity_sculpt_input.trim().to_owned();
+                let _ = self.set_super_persona_identity_sculpt(&input);
+            }
+        });
+        ui.label(
+            RichText::new(identity_sculpt_summary(self.super_persona.identity_sculpt()))
+                .small()
+                .color(STUDIO_OBSIDIAN_TEXT_MUTED),
+        );
+
+        ui.separator();
+        ui.label(
+            RichText::new("Provider job submission (BeginProviderJobSubmission)")
+                .strong()
+                .color(STUDIO_OBSIDIAN_TEXT_NORMAL),
+        );
+        ui.horizontal(|ui| {
+            ui.label("Provider job ledger JSON");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.super_persona_provider_ledger_input)
+                    .hint_text(r#"inline {"jobs": {...}} or a JSON path"#),
+            );
+        });
+        ui.horizontal(|ui| {
+            ui.label("Job id");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.super_persona_provider_job_id_input)
+                    .hint_text("job-1"),
+            );
+            ui.label("Exact request text");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.super_persona_provider_request_input)
+                    .hint_text("exact UTF-8 request bytes (sha256 = payload_digest)"),
+            );
+        });
+        ui.horizontal(|ui| {
+            if ui.button("Begin provider job submission").clicked() {
+                let ledger = self.super_persona_provider_ledger_input.trim().to_owned();
+                let job_id = self.super_persona_provider_job_id_input.trim().to_owned();
+                let exact_request = self.super_persona_provider_request_input.clone();
+                let _ = self.begin_super_persona_provider_job_submission(
+                    &ledger,
+                    &job_id,
+                    &exact_request,
+                );
+            }
+        });
+        ui.label(
+            RichText::new(provider_job_ledger_summary(
+                self.super_persona.provider_job_ledger(),
             ))
             .small()
             .color(STUDIO_OBSIDIAN_TEXT_MUTED),
@@ -5050,6 +5299,287 @@ mod tests {
             "clear is auto-saved as well"
         );
         assert!(glb_path.exists(), "clear does not delete the garment sidecar");
+
+        assert!(!panel.session.can_undo());
+        assert_eq!(panel.session.archetype.body.measurements.height_cm, live_height);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+
+    /// Studio CharacterDocument fixture whose source GLB has one named animation
+    /// clip ("Walk").
+    fn studio_animated_character_document_fixture(dir: &Path) -> std::path::PathBuf {
+        use super_persona::{CharacterDocument, CharacterSourceOrigin, CharacterSourceProvenance};
+
+        let source = dir.join("Assets").join("StudioAnimHero.glb");
+        std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+        let json = serde_json::json!({
+            "asset": {"version": "2.0"},
+            "scene": 0,
+            "scenes": [{"nodes": [0]}],
+            "nodes": [{"name": "Root"}],
+            "accessors": [
+                {"componentType": 5126, "count": 2, "type": "SCALAR",
+                 "min": [0.0], "max": [1.0]},
+                {"componentType": 5126, "count": 2, "type": "VEC3"}
+            ],
+            "animations": [{
+                "name": "Walk",
+                "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}],
+                "samplers": [{"input": 0, "output": 1, "interpolation": "LINEAR"}]
+            }]
+        });
+        let json_bytes = serde_json::to_vec(&json).unwrap();
+        let json_len = json_bytes.len().next_multiple_of(4);
+        let mut bytes = b"glTF".to_vec();
+        bytes.extend(2_u32.to_le_bytes());
+        bytes.extend((20 + json_len as u32).to_le_bytes());
+        bytes.extend((json_len as u32).to_le_bytes());
+        bytes.extend(b"JSON");
+        bytes.extend(&json_bytes);
+        bytes.resize(20 + json_len, b' ');
+        std::fs::write(&source, bytes).unwrap();
+
+        let document = dir.join("StudioAnimHero.persona.json");
+        CharacterDocument::create(
+            &document,
+            &source,
+            CharacterSourceProvenance {
+                origin: CharacterSourceOrigin::Humanoit,
+                label: "Studio animation headless test".into(),
+            },
+        )
+        .unwrap();
+        document
+    }
+
+    fn studio_provider_ledger_approved_json(state: &str) -> String {
+        serde_json::json!({
+            "jobs": {
+                "job-1": {
+                    "request": {
+                        "provider": "meshy",
+                        "operation": "generate",
+                        "project": "studio-provider-jobs",
+                        "payload_digest": "bfe073ddeba8ee18e3160e6379abd7eaa9d4d34ab63c745cb5f8eda6621bf829",
+                        "estimate": {"units": 1, "unit_name": "credits"}
+                    },
+                    "state": {"state": state}
+                }
+            }
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn studio_super_persona_round32_ui_roundtrips_headlessly() {
+        use foreplay_persona::provider_jobs::ProviderJobState;
+        use super_persona::SuperPersonaProgram;
+
+        let dir = std::env::temp_dir().join(format!(
+            "foreplay-editor-studio-r32-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = SuperPersonaProgram::new_project("Studio Round 32 Project")
+            .unwrap()
+            .save(&dir)
+            .unwrap();
+        let document_path = studio_animated_character_document_fixture(&dir);
+
+        let mut panel = PersonaStudioPanel::new("Round32Hero");
+        let live_height = panel.session.archetype.body.measurements.height_cm;
+        panel.open_super_persona_project(&file).unwrap();
+        panel
+            .attach_super_persona_character_document(&document_path)
+            .unwrap();
+        assert_eq!(panel.super_persona.revision(), Some(1));
+        assert_eq!(
+            animation_clip_summary(panel.super_persona.animation_clips()),
+            "No animation clips attached."
+        );
+        assert_eq!(
+            identity_sculpt_summary(panel.super_persona.identity_sculpt()),
+            "No identity sculpt."
+        );
+        assert_eq!(
+            provider_job_ledger_summary(panel.super_persona.provider_job_ledger()),
+            "No provider job ledger."
+        );
+
+        // --- animation clip UI ----------------------------------------------
+        panel.super_persona_animation_clip_input = "Walk".to_string();
+        let clip_name = panel.super_persona_animation_clip_input.clone();
+        let receipt = panel
+            .set_super_persona_character_animation_clip(&clip_name)
+            .unwrap();
+        assert_eq!(receipt.new_revision, 2);
+        assert_eq!(receipt.changed_components, vec!["character".to_string()]);
+        let clip = panel.super_persona.animation_clip("Walk").unwrap().clone();
+        assert_eq!((clip.channels, clip.samplers), (1, 1));
+        let summary = animation_clip_summary(panel.super_persona.animation_clips());
+        assert!(summary.contains("Walk"), "{summary}");
+        assert!(summary.contains("1 ch"), "{summary}");
+        assert!(summary.contains(&clip.clip_sha256), "{summary}");
+
+        let error = panel
+            .set_super_persona_character_animation_clip("Missing")
+            .unwrap_err();
+        assert!(
+            error.contains("could not validate animation clip"),
+            "{error}"
+        );
+        assert_eq!(panel.super_persona.revision(), Some(2));
+        assert!(
+            panel
+                .last_status
+                .as_deref()
+                .unwrap_or_default()
+                .contains("could not validate animation clip")
+        );
+
+        let cleared = panel
+            .clear_super_persona_character_animation_clip("Walk")
+            .unwrap();
+        assert_eq!(cleared.new_revision, 3);
+        assert!(panel.super_persona.animation_clip("Walk").is_none());
+        assert_eq!(
+            animation_clip_summary(panel.super_persona.animation_clips()),
+            "No animation clips attached."
+        );
+        let reset = panel
+            .set_super_persona_character_animation_clip("Walk")
+            .unwrap();
+        assert_eq!(reset.new_revision, 4);
+
+        // --- identity sculpt UI ----------------------------------------------
+        let sculpt = serde_json::json!({
+            "rest": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            "triangles": [[0, 1, 2]],
+            "sculpt_positions": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            "sculpt_triangles": [[0, 1, 2]]
+        });
+        panel.super_persona_identity_sculpt_input = sculpt.to_string();
+        let sculpt_input = panel.super_persona_identity_sculpt_input.clone();
+        let sculpt_receipt = panel
+            .set_super_persona_identity_sculpt(&sculpt_input)
+            .unwrap();
+        assert_eq!(sculpt_receipt.new_revision, 5);
+        assert_eq!(
+            sculpt_receipt.changed_components,
+            vec!["identity_sculpt".to_string()]
+        );
+        let summary = identity_sculpt_summary(panel.super_persona.identity_sculpt());
+        assert!(summary.contains("3 rest vertex(s)"), "{summary}");
+        assert!(summary.contains("1 triangle(s)"), "{summary}");
+
+        let mut bad = sculpt.clone();
+        bad["sculpt_triangles"] = serde_json::json!([[2, 1, 0]]);
+        let error = panel
+            .set_super_persona_identity_sculpt(&bad.to_string())
+            .unwrap_err();
+        assert!(error.contains("topology mismatch"), "{error}");
+        assert_eq!(panel.super_persona.revision(), Some(5));
+        assert!(
+            panel
+                .last_status
+                .as_deref()
+                .unwrap_or_default()
+                .contains("topology mismatch")
+        );
+
+        // --- provider job submission UI --------------------------------------
+        let draft = studio_provider_ledger_approved_json("draft");
+        let error = panel
+            .begin_super_persona_provider_job_submission(
+                &draft,
+                "job-1",
+                "provider exact request bytes",
+            )
+            .unwrap_err();
+        assert!(error.contains("job not approved"), "{error}");
+        assert_eq!(panel.super_persona.revision(), Some(5));
+
+        let approved = studio_provider_ledger_approved_json("approved");
+        panel.super_persona_provider_ledger_input = approved.clone();
+        panel.super_persona_provider_job_id_input = "job-1".to_string();
+        panel.super_persona_provider_request_input = "provider exact request bytes".to_string();
+        let ledger_input = panel.super_persona_provider_ledger_input.clone();
+        let job_id = panel.super_persona_provider_job_id_input.clone();
+        let exact_request = panel.super_persona_provider_request_input.clone();
+        let submission = panel
+            .begin_super_persona_provider_job_submission(
+                &ledger_input,
+                &job_id,
+                &exact_request,
+            )
+            .unwrap();
+        assert_eq!(submission.new_revision, 6);
+        assert_eq!(
+            submission.changed_components,
+            vec!["provider_job_ledger".to_string()]
+        );
+        let summary =
+            provider_job_ledger_summary(panel.super_persona.provider_job_ledger());
+        assert!(summary.contains("job-1"), "{summary}");
+        assert!(summary.contains("Submitting"), "{summary}");
+
+        let error = panel
+            .begin_super_persona_provider_job_submission(
+                &ledger_input,
+                &job_id,
+                "different request bytes",
+            )
+            .unwrap_err();
+        assert!(error.contains("job not approved"), "{error}");
+        assert_eq!(panel.super_persona.revision(), Some(6));
+
+        // Headless draw with all round-32 fields/summaries populated.
+        panel.select_tab(PersonaStudioTab::Body);
+        let ctx = egui::Context::default();
+        let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| panel.draw(ui));
+        assert!(!frame.shapes.is_empty());
+        frame.textures_delta.clear();
+
+        // Auto-save has committed every revision to disk.
+        let autosaved = SuperPersonaProgram::open(&file).unwrap();
+        assert_eq!(autosaved.revision(), 6);
+        let snapshot = autosaved.snapshot();
+        assert_eq!(
+            snapshot
+                .character_document
+                .as_ref()
+                .unwrap()
+                .animation_clip("Walk")
+                .unwrap()
+                .channels,
+            1
+        );
+        assert!(snapshot.identity_sculpt.is_some());
+        assert!(matches!(
+            snapshot
+                .provider_job_ledger
+                .as_ref()
+                .unwrap()
+                .get("job-1")
+                .unwrap()
+                .state(),
+            ProviderJobState::Submitting
+        ));
+
+        let cleared = panel
+            .clear_super_persona_character_animation_clip("Walk")
+            .unwrap();
+        assert_eq!(cleared.new_revision, 7);
+        assert_eq!(
+            SuperPersonaProgram::open(&file).unwrap().revision(),
+            7,
+            "clear is auto-saved as well"
+        );
 
         assert!(!panel.session.can_undo());
         assert_eq!(panel.session.archetype.body.measurements.height_cm, live_height);

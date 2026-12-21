@@ -29,10 +29,12 @@ use foreplay_ir::{EditorCommand, IrNode, IrScene, IrValue, NodeId};
 use foreplay_persona::body_controls::{BodyControlId, BodyControlState, BodyControlSymmetry};
 use foreplay_persona::humanoit_macro::HumanoitMacroState;
 use foreplay_persona::mhpkg_look::MhpkgLookSpec;
+use foreplay_persona::provider_jobs::ProviderJobLedger;
 use super_persona::{
-    CharacterDocument, CharacterFacePose, CharacterGarmentAttachment, CharacterGroomReceipt,
-    CommitReceipt, RightsLedger, SUPER_PERSONA_PROJECT_FILE, SuperPersonaChange,
-    SuperPersonaCommand, SuperPersonaEditableState, SuperPersonaProgram, SuperPersonaProject,
+    CharacterAnimationClip, CharacterDocument, CharacterFacePose, CharacterGarmentAttachment,
+    CharacterGroomReceipt, CommitReceipt, RightsLedger, SUPER_PERSONA_PROJECT_FILE,
+    SuperPersonaChange, SuperPersonaCommand, SuperPersonaEditableState,
+    SuperPersonaIdentitySculpt, SuperPersonaProgram, SuperPersonaProject,
     SuperPersonaRevisionRecord,
 };
 
@@ -1019,6 +1021,239 @@ impl SuperPersonaSession {
         self.apply(
             SuperPersonaCommand::ClearCharacterGarment {
                 garment_id: garment_id.to_string(),
+            },
+            None,
+        )
+    }
+
+    /// Validated animation clip attachments on the attached CharacterDocument,
+    /// by exact source clip name.
+    #[must_use]
+    pub fn animation_clips(
+        &self,
+    ) -> Option<&BTreeMap<String, CharacterAnimationClip>> {
+        self.program
+            .as_ref()
+            .and_then(|program| program.character_document())
+            .map(CharacterDocument::animation_clips)
+    }
+
+    /// One validated animation clip by its exact source clip name.
+    #[must_use]
+    pub fn animation_clip(&self, clip_name: &str) -> Option<&CharacterAnimationClip> {
+        self.program
+            .as_ref()
+            .and_then(|program| program.character_document())
+            .and_then(|document| document.animation_clip(clip_name))
+    }
+
+    /// Validates a named animation clip of the attached CharacterDocument's
+    /// source GLB through `CharacterDocument::validated_animation_clip` and
+    /// dispatches `SetCharacterAnimationClip { clip }`.
+    ///
+    /// Requires an attached CharacterDocument and the document file path
+    /// recorded by `attach_character_document`. A missing/duplicate name or a
+    /// broken clip structure fails with an error and no revision change.
+    pub fn set_character_animation_clip(
+        &mut self,
+        clip_name: &str,
+    ) -> Result<CommitReceipt, String> {
+        let Some(program) = self.program.as_ref() else {
+            let message = "no Super Persona project is open".to_string();
+            self.last_error = Some(message.clone());
+            return Err(message);
+        };
+        let Some(document) = program.character_document().cloned() else {
+            let message = "no CharacterDocument is attached".to_string();
+            self.last_error = Some(message.clone());
+            return Err(message);
+        };
+        let Some(document_file) = self.character_document_path.clone() else {
+            let message = "attach the CharacterDocument from its file before validating an animation clip"
+                .to_string();
+            self.last_error = Some(message.clone());
+            return Err(message);
+        };
+        let clip_name = clip_name.trim();
+        if clip_name.is_empty() {
+            let message = "enter an animation clip name".to_string();
+            self.last_error = Some(message.clone());
+            return Err(message);
+        }
+        let clip = match document.validated_animation_clip(&document_file, clip_name) {
+            Ok(clip) => clip,
+            Err(error) => {
+                let message = format!("could not validate animation clip: {error}");
+                self.last_error = Some(message.clone());
+                return Err(message);
+            }
+        };
+        self.apply(SuperPersonaCommand::SetCharacterAnimationClip { clip }, None)
+    }
+
+    /// Dispatches `SuperPersonaCommand::ClearCharacterAnimationClip
+    /// { clip_name }`. An unknown name is a program validation error.
+    pub fn clear_character_animation_clip(
+        &mut self,
+        clip_name: &str,
+    ) -> Result<CommitReceipt, String> {
+        let clip_name = clip_name.trim();
+        if clip_name.is_empty() {
+            let message = "enter an animation clip name to clear".to_string();
+            self.last_error = Some(message.clone());
+            return Err(message);
+        }
+        self.apply(
+            SuperPersonaCommand::ClearCharacterAnimationClip {
+                clip_name: clip_name.to_string(),
+            },
+            None,
+        )
+    }
+
+    /// The topology-validated identity sculpt snapshot stored on the project, if
+    /// any.
+    #[must_use]
+    pub fn identity_sculpt(&self) -> Option<&SuperPersonaIdentitySculpt> {
+        self.program
+            .as_ref()
+            .and_then(|program| program.snapshot().identity_sculpt.as_ref())
+    }
+
+    /// Parses a `SuperPersonaIdentitySculpt` JSON object (four arrays: `rest`,
+    /// `triangles`, `sculpt_positions`, `sculpt_triangles`) and dispatches
+    /// `SuperPersonaCommand::SetIdentitySculpt`. The program validates the
+    /// topology contract before commit; a mismatch is a typed
+    /// `TopologyMismatch` error with no revision change.
+    pub fn set_identity_sculpt_json(&mut self, json: &str) -> Result<CommitReceipt, String> {
+        let sculpt: SuperPersonaIdentitySculpt = match serde_json::from_str(json) {
+            Ok(sculpt) => sculpt,
+            Err(error) => {
+                let message = format!("could not parse identity sculpt JSON: {error}");
+                self.last_error = Some(message.clone());
+                return Err(message);
+            }
+        };
+        self.apply(SuperPersonaCommand::SetIdentitySculpt { sculpt }, None)
+    }
+
+    /// Reads a `SuperPersonaIdentitySculpt` JSON file and dispatches
+    /// `SuperPersonaCommand::SetIdentitySculpt`.
+    pub fn set_identity_sculpt_from_path(
+        &mut self,
+        path: impl AsRef<Path>,
+    ) -> Result<CommitReceipt, String> {
+        let path = path.as_ref();
+        let json = match std::fs::read_to_string(path) {
+            Ok(json) => json,
+            Err(error) => {
+                let message = format!(
+                    "could not read identity sculpt JSON '{}': {error}",
+                    path.display()
+                );
+                self.last_error = Some(message.clone());
+                return Err(message);
+            }
+        };
+        let sculpt: SuperPersonaIdentitySculpt = match serde_json::from_str(&json) {
+            Ok(sculpt) => sculpt,
+            Err(error) => {
+                let message = format!(
+                    "could not parse identity sculpt JSON '{}': {error}",
+                    path.display()
+                );
+                self.last_error = Some(message.clone());
+                return Err(message);
+            }
+        };
+        self.apply(SuperPersonaCommand::SetIdentitySculpt { sculpt }, None)
+    }
+
+    /// The document-local provider job ledger stored on the project, if any.
+    #[must_use]
+    pub fn provider_job_ledger(&self) -> Option<&ProviderJobLedger> {
+        self.program
+            .as_ref()
+            .and_then(|program| program.snapshot().provider_job_ledger.as_ref())
+    }
+
+    /// Parses a `ProviderJobLedger` JSON object and dispatches
+    /// `SuperPersonaCommand::BeginProviderJobSubmission { ledger, job_id,
+    /// exact_request }`, with `exact_request.as_bytes()` as the exact request
+    /// bytes. The program requires the ledger's job to be Approved and the
+    /// request bytes to match its `payload_digest`.
+    pub fn begin_provider_job_submission_json(
+        &mut self,
+        ledger_json: &str,
+        job_id: &str,
+        exact_request: &str,
+    ) -> Result<CommitReceipt, String> {
+        let ledger: ProviderJobLedger = match serde_json::from_str(ledger_json) {
+            Ok(ledger) => ledger,
+            Err(error) => {
+                let message = format!("could not parse provider job ledger JSON: {error}");
+                self.last_error = Some(message.clone());
+                return Err(message);
+            }
+        };
+        let job_id = job_id.trim();
+        if job_id.is_empty() {
+            let message = "enter a provider job id".to_string();
+            self.last_error = Some(message.clone());
+            return Err(message);
+        }
+        self.apply(
+            SuperPersonaCommand::BeginProviderJobSubmission {
+                ledger,
+                job_id: job_id.to_string(),
+                exact_request: exact_request.as_bytes().to_vec(),
+            },
+            None,
+        )
+    }
+
+    /// Reads a `ProviderJobLedger` JSON file and dispatches
+    /// `BeginProviderJobSubmission` with the job id and exact request text.
+    pub fn begin_provider_job_submission_from_path(
+        &mut self,
+        ledger_path: impl AsRef<Path>,
+        job_id: &str,
+        exact_request: &str,
+    ) -> Result<CommitReceipt, String> {
+        let ledger_path = ledger_path.as_ref();
+        let ledger_json = match std::fs::read_to_string(ledger_path) {
+            Ok(json) => json,
+            Err(error) => {
+                let message = format!(
+                    "could not read provider job ledger JSON '{}': {error}",
+                    ledger_path.display()
+                );
+                self.last_error = Some(message.clone());
+                return Err(message);
+            }
+        };
+        let ledger: ProviderJobLedger = match serde_json::from_str(&ledger_json) {
+            Ok(ledger) => ledger,
+            Err(error) => {
+                let message = format!(
+                    "could not parse provider job ledger JSON '{}': {error}",
+                    ledger_path.display()
+                );
+                self.last_error = Some(message.clone());
+                return Err(message);
+            }
+        };
+        let job_id = job_id.trim();
+        if job_id.is_empty() {
+            let message = "enter a provider job id".to_string();
+            self.last_error = Some(message.clone());
+            return Err(message);
+        }
+        self.apply(
+            SuperPersonaCommand::BeginProviderJobSubmission {
+                ledger,
+                job_id: job_id.to_string(),
+                exact_request: exact_request.as_bytes().to_vec(),
             },
             None,
         )
@@ -3535,5 +3770,322 @@ mod tests {
         let redo = session.redo().unwrap();
         assert_eq!(redo.new_revision, 7);
         assert!(session.character_garment("coat").is_none());
+    }
+
+
+    /// Studio CharacterDocument fixture whose source GLB has one named animation
+    /// clip ("Walk"). Returns (document path, source GLB byte length).
+    fn studio_animated_character_document(dir: &Path) -> (PathBuf, u64) {
+        use super_persona::{CharacterSourceOrigin, CharacterSourceProvenance};
+
+        let source = dir.join("Assets").join("AnimHero.glb");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        let json = serde_json::json!({
+            "asset": {"version": "2.0"},
+            "scene": 0,
+            "scenes": [{"nodes": [0]}],
+            "nodes": [{"name": "Root"}],
+            "accessors": [
+                {"componentType": 5126, "count": 2, "type": "SCALAR",
+                 "min": [0.0], "max": [1.0]},
+                {"componentType": 5126, "count": 2, "type": "VEC3"}
+            ],
+            "animations": [{
+                "name": "Walk",
+                "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}],
+                "samplers": [{"input": 0, "output": 1, "interpolation": "LINEAR"}]
+            }]
+        });
+        let json_bytes = serde_json::to_vec(&json).unwrap();
+        let json_len = json_bytes.len().next_multiple_of(4);
+        let mut bytes = b"glTF".to_vec();
+        bytes.extend(2_u32.to_le_bytes());
+        bytes.extend((20 + json_len as u32).to_le_bytes());
+        bytes.extend((json_len as u32).to_le_bytes());
+        bytes.extend(b"JSON");
+        bytes.extend(&json_bytes);
+        bytes.resize(20 + json_len, b' ');
+        let source_bytes = bytes.len() as u64;
+        fs::write(&source, &bytes).unwrap();
+
+        let document = dir.join("AnimHero.persona.json");
+        CharacterDocument::create(
+            &document,
+            &source,
+            CharacterSourceProvenance {
+                origin: CharacterSourceOrigin::Humanoit,
+                label: "Studio animation test".into(),
+            },
+        )
+        .unwrap();
+        (document, source_bytes)
+    }
+
+    fn studio_provider_ledger_json(state: &str) -> String {
+        serde_json::json!({
+            "jobs": {
+                "job-1": {
+                    "request": {
+                        "provider": "meshy",
+                        "operation": "generate",
+                        "project": "studio-provider-jobs",
+                        "payload_digest": "bfe073ddeba8ee18e3160e6379abd7eaa9d4d34ab63c745cb5f8eda6621bf829",
+                        "estimate": {"units": 1, "unit_name": "credits"}
+                    },
+                    "state": {"state": state}
+                }
+            }
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn newest_animation_identity_sculpt_and_provider_job_commands_round_trip() {
+        use foreplay_persona::provider_jobs::ProviderJobState;
+
+        let (dir, file) = saved_project("round32-commands");
+        let (document_path, source_bytes) = studio_animated_character_document(&dir.path);
+        let mut session = SuperPersonaSession::open(&file).unwrap();
+
+        // All four commands require an attached document (provider submission
+        // needs no document, but is checked after the sculpt below).
+        let error = session
+            .set_character_animation_clip("Walk")
+            .unwrap_err();
+        assert!(
+            error.contains("no CharacterDocument is attached"),
+            "{error}"
+        );
+        assert_eq!(session.revision(), Some(0));
+
+        session.attach_character_document(&document_path).unwrap();
+        assert_eq!(session.revision(), Some(1));
+        assert_eq!(session.animation_clips().unwrap().len(), 0);
+
+        // --- animation clips -------------------------------------------------
+        let clip = session
+            .set_character_animation_clip("Walk")
+            .unwrap();
+        assert_eq!(clip.new_revision, 2);
+        assert_eq!(clip.changed_components, vec!["character".to_string()]);
+        let walk = session.animation_clip("Walk").unwrap().clone();
+        assert_eq!(walk.clip_name, "Walk");
+        assert_eq!(walk.source_bytes, source_bytes);
+        assert_eq!(walk.source_sha256.len(), 64);
+        assert_eq!(walk.clip_sha256.len(), 64);
+        assert_eq!((walk.channels, walk.samplers), (1, 1));
+        assert_eq!(
+            session
+                .program()
+                .unwrap()
+                .character_document()
+                .unwrap()
+                .revision(),
+            1
+        );
+
+        let same = session
+            .set_character_animation_clip(" Walk ")
+            .unwrap();
+        assert_eq!(same.new_revision, 3);
+        assert!(same.changed_components.is_empty());
+        assert_eq!(
+            session
+                .program()
+                .unwrap()
+                .character_document()
+                .unwrap()
+                .revision(),
+            1
+        );
+
+        let error = session
+            .set_character_animation_clip("Missing")
+            .unwrap_err();
+        assert!(
+            error.contains("could not validate animation clip"),
+            "{error}"
+        );
+        assert!(error.contains("no animation named 'Missing'"), "{error}");
+        let error = session.set_character_animation_clip(" ").unwrap_err();
+        assert!(error.contains("enter an animation clip name"), "{error}");
+        let error = session
+            .clear_character_animation_clip("Missing")
+            .unwrap_err();
+        assert!(error.contains("is not attached"), "{error}");
+        assert_eq!(session.revision(), Some(3));
+
+        let cleared = session
+            .clear_character_animation_clip("Walk")
+            .unwrap();
+        assert_eq!(cleared.new_revision, 4);
+        assert_eq!(cleared.changed_components, vec!["character".to_string()]);
+        assert!(session.animation_clip("Walk").is_none());
+        assert_eq!(
+            session
+                .program()
+                .unwrap()
+                .character_document()
+                .unwrap()
+                .revision(),
+            2
+        );
+        // Re-attach the validated clip for the save/reopen check.
+        let reset = session.set_character_animation_clip("Walk").unwrap();
+        assert_eq!(reset.new_revision, 5);
+
+        // --- identity sculpt -------------------------------------------------
+        let sculpt = serde_json::json!({
+            "rest": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            "triangles": [[0, 1, 2]],
+            "sculpt_positions": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            "sculpt_triangles": [[0, 1, 2]]
+        });
+        let sculpt_receipt = session
+            .set_identity_sculpt_json(&sculpt.to_string())
+            .unwrap();
+        assert_eq!(sculpt_receipt.new_revision, 6);
+        assert_eq!(
+            sculpt_receipt.changed_components,
+            vec!["identity_sculpt".to_string()]
+        );
+        let stored = session.identity_sculpt().unwrap();
+        assert_eq!(stored.rest.len(), 3);
+        assert_eq!(stored.triangles.len(), 1);
+        assert_eq!(stored.sculpt_positions.len(), 3);
+        assert_eq!(stored.sculpt_triangles.len(), 1);
+
+        let mut bad = sculpt.clone();
+        bad["sculpt_triangles"] = serde_json::json!([[2, 1, 0]]);
+        let error = session
+            .set_identity_sculpt_json(&bad.to_string())
+            .unwrap_err();
+        assert!(error.contains("topology mismatch"), "{error}");
+        assert_eq!(session.revision(), Some(6));
+        assert_eq!(
+            session.identity_sculpt().unwrap().sculpt_triangles,
+            vec![[0_u32, 1, 2]]
+        );
+        let error = session
+            .set_identity_sculpt_json("{not json")
+            .unwrap_err();
+        assert!(
+            error.contains("could not parse identity sculpt JSON"),
+            "{error}"
+        );
+        assert_eq!(session.revision(), Some(6));
+
+        // A valid JSON file with a changed sculpt position is accepted.
+        let mut moved = sculpt.clone();
+        moved["sculpt_positions"] = serde_json::json!([
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.05]
+        ]);
+        let sculpt_path = dir.path.join("identity-sculpt.json");
+        fs::write(&sculpt_path, moved.to_string()).unwrap();
+        let from_path = session.set_identity_sculpt_from_path(&sculpt_path).unwrap();
+        assert_eq!(from_path.new_revision, 7);
+        assert_eq!(
+            from_path.changed_components,
+            vec!["identity_sculpt".to_string()]
+        );
+
+        // --- provider job submission ----------------------------------------
+        let draft = studio_provider_ledger_json("draft");
+        let error = session
+            .begin_provider_job_submission_json(
+                &draft,
+                "job-1",
+                "provider exact request bytes",
+            )
+            .unwrap_err();
+        assert!(error.contains("job not approved"), "{error}");
+        assert_eq!(session.revision(), Some(7));
+        assert!(session.provider_job_ledger().is_none());
+
+        let approved = studio_provider_ledger_json("approved");
+        let submitted = session
+            .begin_provider_job_submission_json(
+                &approved,
+                "job-1",
+                "provider exact request bytes",
+            )
+            .unwrap();
+        assert_eq!(submitted.new_revision, 8);
+        assert_eq!(
+            submitted.changed_components,
+            vec!["provider_job_ledger".to_string()]
+        );
+        let ledger = session.provider_job_ledger().unwrap();
+        assert!(matches!(
+            ledger.get("job-1").unwrap().state(),
+            ProviderJobState::Submitting
+        ));
+
+        let error = session
+            .begin_provider_job_submission_json(
+                &approved,
+                "job-1",
+                "different request bytes",
+            )
+            .unwrap_err();
+        assert!(error.contains("job not approved"), "{error}");
+        let error = session
+            .begin_provider_job_submission_json(
+                &approved,
+                "nope",
+                "provider exact request bytes",
+            )
+            .unwrap_err();
+        assert!(error.contains("no provider job with this ID"), "{error}");
+        let error = session
+            .begin_provider_job_submission_json(
+                &approved,
+                " ",
+                "provider exact request bytes",
+            )
+            .unwrap_err();
+        assert!(error.contains("enter a provider job id"), "{error}");
+        assert_eq!(session.revision(), Some(8));
+
+        // The ledger can also come from a JSON file path.
+        let ledger_path = dir.path.join("provider-ledger.json");
+        fs::write(&ledger_path, &approved).unwrap();
+        let from_path = session
+            .begin_provider_job_submission_from_path(
+                &ledger_path,
+                "job-1",
+                "provider exact request bytes",
+            )
+            .unwrap();
+        assert_eq!(from_path.new_revision, 9);
+        assert!(from_path.changed_components.is_empty());
+
+        // --- save / reopen ---------------------------------------------------
+        session.save().unwrap();
+        let reloaded = SuperPersonaProgram::open(&file).unwrap();
+        assert_eq!(reloaded.revision(), 9);
+        let snapshot = reloaded.snapshot();
+        let clip = snapshot
+            .character_document
+            .as_ref()
+            .unwrap()
+            .animation_clip("Walk")
+            .unwrap();
+        assert_eq!(clip.clip_name, "Walk");
+        assert_eq!((clip.channels, clip.samplers), (1, 1));
+        let stored_sculpt = snapshot.identity_sculpt.as_ref().unwrap();
+        assert_eq!(stored_sculpt.sculpt_positions[2], [0.0, 1.0, 0.05]);
+        assert!(matches!(
+            snapshot
+                .provider_job_ledger
+                .as_ref()
+                .unwrap()
+                .get("job-1")
+                .unwrap()
+                .state(),
+            ProviderJobState::Submitting
+        ));
     }
 }

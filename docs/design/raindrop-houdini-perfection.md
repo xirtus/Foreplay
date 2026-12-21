@@ -183,7 +183,7 @@ is a wide-angle, radially inverted lens squeezing a large field into a small dis
 sampling “same UV × 0.5”. The paraxial ball-lens focal length is about one diameter (4 mm for a 4 mm
 water drop). A real reference should ray-trace through a sphere/oblate normal; a screen-space shader
 can only approximate it. Dispersion is small (visible water IOR varies by a few thousandths), so a
-rheostatic RGB fringe is hero-tier garnish at most; the large bend is geometry, not chromatic. The
+chromatic RGB fringe is hero-tier garnish at most; the large bend is geometry, not dispersion. The
 visual caveat is confirmed by [Garg & Nayar's “When Does a Camera See Rain?”](https://dl.acm.org/doi/10.1109/ICCV.2005.253):
 rain visibility is strongly tied to shutter/exposure and depth of field.
 

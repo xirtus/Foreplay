@@ -24,7 +24,7 @@ rates, not capture-speed measurements. The stock clip has no capture-FPS metadat
 
 These files were extracted with macOS AVFoundation at the named source times. They are the
 main proof stills linked by the [review report](../../raindrop-houdini-perfection.md) and the
-[foreplay-road-tool-review.html](../../foreplay-road-tool-review.html#raindrop-lens).
+[foreplay-road-tool-review.html](../../foreplay-road-tool-review.html).
 
 | File | Source clip | Source time | What it shows |
 |---|---|---:|---|

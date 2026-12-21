@@ -200,6 +200,68 @@ impl DgfBlockPool {
         Ok(start_block..self.blocks.len())
     }
 
+    /// Encode a meshlet with the coarsest grid needed to respect a bytes-per-triangle budget.
+    ///
+    /// `finest_grid_exponent` is the maximum position precision (for example `-10` =
+    /// 2^-10 m grid). If the exact-exponent split exceeds `max_bytes_per_triangle`, the
+    /// method retries with exponents `finest+1 ..= finest+6`, accepting the first packing
+    /// under budget. Each block stores the exponent actually used, so decoding stays exact
+    /// for that block's chosen grid. On rejection every tentative block is rolled back and
+    /// the pool is unchanged.
+    ///
+    /// This is the automatic exponent fallback required by the Tessera codec contract;
+    /// [`Self::push_meshlet`] remains the explicit fixed-exponent path.
+    pub fn push_meshlet_adaptive(
+        &mut self,
+        positions: &[[f32; 3]],
+        triangles: &[[u32; 3]],
+        finest_grid_exponent: i8,
+        max_bytes_per_triangle: f64,
+    ) -> Result<(std::ops::Range<usize>, i8), ClusterCodecError> {
+        if triangles.is_empty() {
+            return Err(ClusterCodecError::InvalidInput(
+                "DgfBlockPool::push_meshlet_adaptive requires at least one triangle".into(),
+            ));
+        }
+        if !(max_bytes_per_triangle.is_finite() && max_bytes_per_triangle > 0.0) {
+            return Err(ClusterCodecError::InvalidInput(
+                "max_bytes_per_triangle must be finite and positive".into(),
+            ));
+        }
+        let saved_blocks = self.blocks.len();
+        let saved_vertices = self.total_vertices;
+        let saved_triangles = self.total_triangles;
+        let mut last_error = None;
+        for delta in 0..=6_i16 {
+            let exponent = finest_grid_exponent.saturating_add(delta as i8);
+            match self.push_meshlet(positions, triangles, exponent) {
+                Ok(range) => {
+                    let local_bpt =
+                        (range.len() * size_of::<DgfBlock128>()) as f64 / triangles.len() as f64;
+                    if local_bpt <= max_bytes_per_triangle + 1e-9 {
+                        return Ok((range, exponent));
+                    }
+                }
+                Err(error) => last_error = Some(error),
+            }
+            self.blocks.truncate(saved_blocks);
+            self.total_vertices = saved_vertices;
+            self.total_triangles = saved_triangles;
+            if exponent == i8::MAX {
+                break;
+            }
+        }
+        let detail = last_error
+            .map(|error| format!("; last error: {error}"))
+            .unwrap_or_default();
+        Err(ClusterCodecError::InvalidInput(format!(
+            "no grid exponent in {}..={} met {:.3} B/tri{detail}",
+            finest_grid_exponent,
+            finest_grid_exponent.saturating_add(6),
+            max_bytes_per_triangle
+        )))
+    }
+
     /// Total packed VRAM footprint in bytes (`blocks.len() * 128`).
     #[inline]
     #[must_use]
@@ -2212,7 +2274,7 @@ mod tests {
     }
 
     #[test]
-    fn probe_dense_grid_bytes_per_triangle_by_exponent() {
+    fn adaptive_exponent_dense_grid_meets_3_5_bytes_per_tri() {
         let (nx, nz) = (8_u32, 8_u32);
         let step_m = 0.0625_f32;
         let mut positions = Vec::new();
@@ -2233,110 +2295,47 @@ mod tests {
                 tris.push([i00 + 1, i00 + stride, i00 + stride + 1]);
             }
         }
-        for exponent in [-10_i8, -9, -8, -7, -6, -5, -4] {
-            let mut pool = DgfBlockPool::new();
-            let result = pool.push_meshlet(&positions, &tris, exponent);
-            eprintln!(
-                "exponent {exponent}: result {result:?}, blocks {}, bpt {:.3}",
-                pool.blocks.len(),
-                pool.bytes_per_triangle()
-            );
-        }
-        // Boustrophedon strip-style triangulation of the same 8x8 grid.
-        let cols = 9_u32;
-        let mut strip = Vec::new();
-        for r in 0..8_u32 {
-            if r % 2 == 0 {
-                for c in 0..8_u32 {
-                    let tl = r * cols + c;
-                    let tr = tl + 1;
-                    let bl = tl + cols;
-                    let br = bl + 1;
-                    if r > 0 && c == 0 {
-                        strip.push([tr, tl, bl]);
-                        strip.push([tr, bl, br]);
-                    } else {
-                        strip.push([tl, bl, tr]);
-                        strip.push([tr, bl, br]);
-                    }
-                }
-            } else {
-                for c in (0..8_u32).rev() {
-                    let tl = r * cols + c;
-                    let tr = tl + 1;
-                    let bl = tl + cols;
-                    let br = bl + 1;
-                    if c == 7 {
-                        strip.push([tr, tl, br]);
-                        strip.push([br, tl, bl]);
-                    } else {
-                        strip.push([br, tr, tl]);
-                        strip.push([br, tl, bl]);
-                    }
-                }
+        let mut fixed = DgfBlockPool::new();
+        fixed
+            .push_meshlet(&positions, &tris, -10)
+            .expect("fixed exponent encodes, though over budget");
+        assert!(
+            fixed.bytes_per_triangle() > 3.5,
+            "this is the reviewer-observed fixed -10 over-budget case"
+        );
+        let mut pool = DgfBlockPool::new();
+        let (range, exponent) = pool
+            .push_meshlet_adaptive(&positions, &tris, -10, 3.5)
+            .expect("adaptive exponent must meet the budget");
+        assert_eq!(pool.total_triangles, tris.len());
+        assert!(pool.bytes_per_triangle() <= 3.5, "{:.3} B/tri", pool.bytes_per_triangle());
+        assert!(exponent > -10, "coarsening should be automatic, got {exponent}");
+        let mut decoded_tris = 0;
+        let tolerance = 0.5 * 2f32.powi(i32::from(exponent)) + 1e-6;
+        for block in &pool.blocks[range] {
+            let decoded = block.decode_cpu();
+            decoded_tris += decoded.triangles.len();
+            for p in decoded.positions {
+                let nearest = positions
+                    .iter()
+                    .map(|q| {
+                        ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
+                    })
+                    .fold(f32::INFINITY, f32::min);
+                assert!(nearest <= tolerance, "decode drift {nearest} > {tolerance}");
             }
         }
-        for exponent in [-10_i8, -9, -8] {
-            let mut pool = DgfBlockPool::new();
-            let result = pool.push_meshlet(&positions, &strip, exponent);
-            eprintln!(
-                "strip ordering {exponent}: result {result:?}, blocks {}, bpt {:.3}",
-                pool.blocks.len(),
-                pool.bytes_per_triangle()
-            );
-        }
-        fn greedy_order(src: &[[u32; 3]]) -> Vec<[u32; 3]> {
-            let mut adj: HashMap<(u32, u32), Vec<usize>> = HashMap::new();
-            for (i, t) in src.iter().enumerate() {
-                for k in 0..3 {
-                    let (a, b) = (t[k], t[(k + 1) % 3]);
-                    adj.entry((a.min(b), a.max(b))).or_default().push(i);
-                }
-            }
-            let mut used = vec![false; src.len()];
-            let mut out = Vec::with_capacity(src.len());
-            for start in 0..src.len() {
-                if used[start] { continue; }
-                let mut cur = src[start];
-                used[start] = true;
-                out.push(cur);
-                loop {
-                    let mut next = None;
-                    'find: for k in 0..3 {
-                        let (a, b) = (cur[k], cur[(k + 1) % 3]);
-                        let key = (a.min(b), a.max(b));
-                        if let Some(list) = adj.get(&key) {
-                            for &j in list {
-                                if used[j] { continue; }
-                                let t = src[j];
-                                for r in 0..3 {
-                                    let rot = [t[r], t[(r + 1) % 3], t[(r + 2) % 3]];
-                                    let ok = (rot[0] == cur[1] && rot[1] == cur[2])
-                                        || (rot[0] == cur[0] && rot[1] == cur[2])
-                                        || (rot[0] == cur[2] && rot[1] == cur[1])
-                                        || (rot[0] == cur[2] && rot[1] == cur[0]);
-                                    if ok { next = Some((j, rot)); break 'find; }
-                                }
-                            }
-                        }
-                    }
-                    match next {
-                        Some((j, rot)) => { used[j] = true; out.push(rot); cur = rot; }
-                        None => break,
-                    }
-                }
-            }
-            out
-        }
-        let ordered = greedy_order(&tris);
-        for exponent in [-10_i8, -9, -8] {
-            let mut pool = DgfBlockPool::new();
-            let result = pool.push_meshlet(&positions, &ordered, exponent);
-            eprintln!(
-                "greedy ordering {exponent}: result {result:?}, blocks {}, bpt {:.3}",
-                pool.blocks.len(),
-                pool.bytes_per_triangle()
-            );
-        }
+        assert_eq!(decoded_tris, tris.len());
+    }
+
+    #[test]
+    fn adaptive_exponent_failure_rolls_back_the_pool() {
+        let positions = [[0.0_f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let triangles = [[0_u32, 1, 2]];
+        let mut pool = DgfBlockPool::new();
+        assert!(pool.push_meshlet_adaptive(&positions, &triangles, -10, 0.01).is_err());
+        assert!(pool.blocks.is_empty());
+        assert_eq!(pool.total_triangles, 0);
+        assert_eq!(pool.total_vertices, 0);
     }
 }

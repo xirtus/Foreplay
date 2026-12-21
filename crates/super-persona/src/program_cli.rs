@@ -16,12 +16,14 @@ use std::path::{Path, PathBuf};
 use foreplay_persona::body_controls::{BodyControlId, BodyControlRegistry, BodyControlState};
 use foreplay_persona::humanoit_macro::{HumanoitMacroId, HumanoitMacroState};
 use foreplay_persona::mhpkg_look::MhpkgLookSpec;
+use foreplay_persona::provider_jobs::{Operation, Provider, ProviderJobLedger};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    CharacterDocument, CharacterFacePose, CharacterGarmentAttachment, CharacterGroomReceipt,
-    CommitReceipt, RightsLedger, SuperPersonaChange, SuperPersonaCommand, SuperPersonaProgram,
+    CharacterAnimationClip, CharacterDocument, CharacterFacePose, CharacterGarmentAttachment,
+    CharacterGroomReceipt, CommitReceipt, RightsLedger, SuperPersonaChange, SuperPersonaCommand,
+    SuperPersonaIdentitySculpt, SuperPersonaProgram,
 };
 
 /// The editing options accepted by the `program-*` commands.
@@ -176,6 +178,32 @@ pub enum ProgramCliCommand {
         garment_id: String,
         options: MutationOptions,
     },
+    SetCharacterAnimationClip {
+        path: PathBuf,
+        expected: u64,
+        clip: CharacterAnimationClip,
+        options: MutationOptions,
+    },
+    ClearCharacterAnimationClip {
+        path: PathBuf,
+        expected: u64,
+        clip_name: String,
+        options: MutationOptions,
+    },
+    SetIdentitySculpt {
+        path: PathBuf,
+        expected: u64,
+        sculpt: SuperPersonaIdentitySculpt,
+        options: MutationOptions,
+    },
+    BeginProviderJobSubmission {
+        path: PathBuf,
+        expected: u64,
+        ledger: ProviderJobLedger,
+        job_id: String,
+        exact_request: Vec<u8>,
+        options: MutationOptions,
+    },
     Undo {
         path: PathBuf,
         expected: u64,
@@ -264,6 +292,10 @@ pub fn is_program_command(command: &str) -> bool {
             | "program-clear-character-authored-groom"
             | "program-set-character-garment"
             | "program-clear-character-garment"
+            | "program-set-character-animation-clip"
+            | "program-clear-character-animation-clip"
+            | "program-set-identity-sculpt"
+            | "program-begin-provider-job-submission"
             | "program-undo"
     )
 }
@@ -470,6 +502,208 @@ pub fn parse_character_garment_json(text: &str) -> Result<CharacterGarmentAttach
         .validate()
         .map_err(|error| format!("invalid CharacterGarmentAttachment: {error}"))?;
     Ok(attachment)
+}
+
+/// Parses a typed `CharacterAnimationClip` JSON object. The type denies
+/// unknown fields; its structural validator runs before apply.
+pub fn parse_character_animation_clip_json(text: &str) -> Result<CharacterAnimationClip, String> {
+    let value: Value = serde_json::from_str(text)
+        .map_err(|error| format!("invalid character animation clip JSON: {error}"))?;
+    let clip: CharacterAnimationClip = serde_json::from_value(value)
+        .map_err(|error| format!("invalid CharacterAnimationClip JSON: {error}"))?;
+    clip.validate()
+        .map_err(|error| format!("invalid CharacterAnimationClip: {error}"))?;
+    Ok(clip)
+}
+
+/// Parses an identity sculpt JSON object with exactly the four topology
+/// arrays and validates its topology through the shared program validator.
+pub fn parse_identity_sculpt_json(text: &str) -> Result<SuperPersonaIdentitySculpt, String> {
+    let value: Value = serde_json::from_str(text)
+        .map_err(|error| format!("invalid identity sculpt JSON: {error}"))?;
+    let object = value
+        .as_object()
+        .ok_or_else(|| "identity sculpt must be a JSON object".to_string())?;
+    if let Some(field) = object.keys().find(|field| {
+        !matches!(
+            field.as_str(),
+            "rest" | "triangles" | "sculpt_positions" | "sculpt_triangles"
+        )
+    }) {
+        return Err(format!("unknown identity sculpt field '{field}'"));
+    }
+    let sculpt: SuperPersonaIdentitySculpt = serde_json::from_value(value)
+        .map_err(|error| format!("invalid SuperPersonaIdentitySculpt JSON: {error}"))?;
+    SuperPersonaProgram::validate_identity_sculpt_topology(
+        &sculpt.rest,
+        &sculpt.triangles,
+        &sculpt.sculpt_positions,
+        &sculpt.sculpt_triangles,
+    )
+    .map_err(|error| format!("invalid identity sculpt: {error}"))?;
+    Ok(sculpt)
+}
+
+/// Parses JSON bytes for the provider job `exact_request` as a strict byte
+/// array (integers 0..=255).
+pub fn parse_exact_request_json(text: &str) -> Result<Vec<u8>, String> {
+    let value: Value = serde_json::from_str(text)
+        .map_err(|error| format!("invalid exact_request JSON: {error}"))?;
+    let array = value
+        .as_array()
+        .ok_or_else(|| "exact_request must be a JSON array of bytes 0..=255".to_string())?;
+    let mut bytes = Vec::with_capacity(array.len());
+    for item in array {
+        let Some(number) = item.as_u64() else {
+            return Err("exact_request items must be integers 0..=255".to_string());
+        };
+        let Some(byte) = u8::try_from(number).ok() else {
+            return Err("exact_request items must be integers 0..=255".to_string());
+        };
+        bytes.push(byte);
+    }
+    Ok(bytes)
+}
+
+fn reject_unknown_provider_fields(
+    object: &serde_json::Map<String, Value>,
+    allowed: &[&str],
+    what: &str,
+) -> Result<(), String> {
+    if let Some(field) = object
+        .keys()
+        .find(|field| !allowed.contains(&field.as_str()))
+    {
+        return Err(format!("unknown {what} field '{field}'"));
+    }
+    Ok(())
+}
+
+fn provider_job_text(text: &str) -> bool {
+    !text.trim().is_empty() && text.len() <= 256 && !text.chars().any(char::is_control)
+}
+
+fn is_sha256_hex(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn validate_provider_ledger_shape(value: &Value) -> Result<(), String> {
+    let ledger = value
+        .as_object()
+        .ok_or_else(|| "provider job ledger must be a JSON object".to_string())?;
+    reject_unknown_provider_fields(ledger, &["jobs"], "provider job ledger")?;
+    let jobs = ledger
+        .get("jobs")
+        .ok_or_else(|| "provider job ledger must contain a 'jobs' object".to_string())?
+        .as_object()
+        .ok_or_else(|| "provider job ledger 'jobs' must be an object".to_string())?;
+    for (job_id, job) in jobs {
+        if !provider_job_text(job_id) {
+            return Err(format!("invalid provider job id '{job_id}'"));
+        }
+        let job = job
+            .as_object()
+            .ok_or_else(|| format!("provider job '{job_id}' must be a JSON object"))?;
+        reject_unknown_provider_fields(job, &["request", "state"], "provider job")?;
+        let request = job
+            .get("request")
+            .and_then(Value::as_object)
+            .ok_or_else(|| format!("provider job '{job_id}' needs a request object"))?;
+        reject_unknown_provider_fields(
+            request,
+            &[
+                "provider",
+                "operation",
+                "project",
+                "payload_digest",
+                "estimate",
+            ],
+            "provider job request",
+        )?;
+        let estimate = request
+            .get("estimate")
+            .and_then(Value::as_object)
+            .ok_or_else(|| format!("provider job '{job_id}' needs an estimate object"))?;
+        reject_unknown_provider_fields(estimate, &["units", "unit_name"], "provider job estimate")?;
+        let state = job
+            .get("state")
+            .and_then(Value::as_object)
+            .ok_or_else(|| format!("provider job '{job_id}' state must be a tagged object"))?;
+        let state_name = state
+            .get("state")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("provider job '{job_id}' state needs a string 'state' tag"))?;
+        let allowed: &[&str] = match state_name {
+            "draft" | "approved" | "submitting" => &["state"],
+            "in_progress" | "output_available" | "failed" | "cancelled" => &["state", "task"],
+            "ready" => &["state", "task", "artifact"],
+            "response_ready" => &["state", "response", "artifact"],
+            other => return Err(format!("unknown provider job state '{other}'")),
+        };
+        reject_unknown_provider_fields(state, allowed, "provider job state")?;
+        if let Some(task) = state.get("task")
+            && !task.is_null()
+            && !task.as_str().is_some_and(provider_job_text)
+        {
+            return Err(format!("invalid provider job task for '{job_id}'"));
+        }
+        if let Some(response) = state.get("response")
+            && !response.is_null()
+            && !response.as_str().is_some_and(provider_job_text)
+        {
+            return Err(format!("invalid provider job response for '{job_id}'"));
+        }
+        if let Some(artifact) = state.get("artifact") {
+            let artifact = artifact
+                .as_object()
+                .ok_or_else(|| format!("provider job '{job_id}' artifact must be an object"))?;
+            reject_unknown_provider_fields(
+                artifact,
+                &["format", "bytes", "sha256"],
+                "provider job artifact",
+            )?;
+            if !artifact
+                .get("sha256")
+                .and_then(Value::as_str)
+                .is_some_and(is_sha256_hex)
+            {
+                return Err(format!(
+                    "invalid provider job artifact sha256 for '{job_id}'"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Strict parser for a serialized [`ProviderJobLedger`]. Unknown fields at the
+/// ledger, job, request, estimate, state and artifact levels are rejected, and
+/// request identifiers, digests and provider/operation compatibility are
+/// validated before apply.
+pub fn parse_provider_job_ledger_json(text: &str) -> Result<ProviderJobLedger, String> {
+    let value: Value = serde_json::from_str(text)
+        .map_err(|error| format!("invalid provider job ledger JSON: {error}"))?;
+    validate_provider_ledger_shape(&value)?;
+    let ledger: ProviderJobLedger = serde_json::from_value(value)
+        .map_err(|error| format!("invalid ProviderJobLedger JSON: {error}"))?;
+    for (job_id, job) in ledger.iter() {
+        if !provider_job_text(job_id) {
+            return Err(format!("invalid provider job id '{job_id}'"));
+        }
+        let request = job.request();
+        if !provider_job_text(&request.project)
+            || !provider_job_text(&request.estimate.unit_name)
+            || !is_sha256_hex(&request.payload_digest)
+            || (request.provider == Provider::NanoBanana
+                && request.operation != Operation::ImagePreview)
+        {
+            return Err(format!("invalid provider job request for '{job_id}'"));
+        }
+    }
+    Ok(ledger)
 }
 
 /// Strict parser for a canonical serialized [`RightsLedger`]:
@@ -830,6 +1064,74 @@ pub fn parse_program_cli_args(args: &[String]) -> Result<ProgramCliCommand, Stri
                 path: PathBuf::from(path),
                 expected: parse_expected(expected)?,
                 garment_id: garment_id.clone(),
+                options,
+            })
+        }
+        "program-set-character-animation-clip" => {
+            let (positional, options) = parse_options(&args[1..], true, command)?;
+            let [path, expected, clip] = positional.as_slice() else {
+                return Err(
+                    "usage: super-persona program-set-character-animation-clip <project.json> <expected-revision> '<clip-json>' [--json] [--actor <name>] [--request-id <id>]"
+                        .to_string(),
+                );
+            };
+            Ok(ProgramCliCommand::SetCharacterAnimationClip {
+                path: PathBuf::from(path),
+                expected: parse_expected(expected)?,
+                clip: parse_character_animation_clip_json(clip)?,
+                options,
+            })
+        }
+        "program-clear-character-animation-clip" => {
+            let (positional, options) = parse_options(&args[1..], true, command)?;
+            let [path, expected, clip_name] = positional.as_slice() else {
+                return Err(
+                    "usage: super-persona program-clear-character-animation-clip <project.json> <expected-revision> <clip-name> [--json] [--actor <name>] [--request-id <id>]"
+                        .to_string(),
+                );
+            };
+            if clip_name.is_empty() {
+                return Err("clip name must not be empty".to_string());
+            }
+            Ok(ProgramCliCommand::ClearCharacterAnimationClip {
+                path: PathBuf::from(path),
+                expected: parse_expected(expected)?,
+                clip_name: clip_name.clone(),
+                options,
+            })
+        }
+        "program-set-identity-sculpt" => {
+            let (positional, options) = parse_options(&args[1..], true, command)?;
+            let [path, expected, sculpt] = positional.as_slice() else {
+                return Err(
+                    "usage: super-persona program-set-identity-sculpt <project.json> <expected-revision> '<sculpt-json>' [--json] [--actor <name>] [--request-id <id>]"
+                        .to_string(),
+                );
+            };
+            Ok(ProgramCliCommand::SetIdentitySculpt {
+                path: PathBuf::from(path),
+                expected: parse_expected(expected)?,
+                sculpt: parse_identity_sculpt_json(sculpt)?,
+                options,
+            })
+        }
+        "program-begin-provider-job-submission" => {
+            let (positional, options) = parse_options(&args[1..], true, command)?;
+            let [path, expected, ledger, job_id, exact_request] = positional.as_slice() else {
+                return Err(
+                    "usage: super-persona program-begin-provider-job-submission <project.json> <expected-revision> '<ledger-json>' <job-id> '<exact-request-json>' [--json] [--actor <name>] [--request-id <id>]"
+                        .to_string(),
+                );
+            };
+            if job_id.is_empty() {
+                return Err("job id must not be empty".to_string());
+            }
+            Ok(ProgramCliCommand::BeginProviderJobSubmission {
+                path: PathBuf::from(path),
+                expected: parse_expected(expected)?,
+                ledger: parse_provider_job_ledger_json(ledger)?,
+                job_id: job_id.clone(),
+                exact_request: parse_exact_request_json(exact_request)?,
                 options,
             })
         }
@@ -1300,6 +1602,60 @@ pub fn execute_program_cli_command(command: ProgramCliCommand) -> Result<String,
             expected,
             SuperPersonaCommand::ClearCharacterGarment { garment_id },
             "program-clear-character-garment",
+            &options,
+        ),
+        ProgramCliCommand::SetCharacterAnimationClip {
+            path,
+            expected,
+            clip,
+            options,
+        } => open_and_commit(
+            &path,
+            expected,
+            SuperPersonaCommand::SetCharacterAnimationClip { clip },
+            "program-set-character-animation-clip",
+            &options,
+        ),
+        ProgramCliCommand::ClearCharacterAnimationClip {
+            path,
+            expected,
+            clip_name,
+            options,
+        } => open_and_commit(
+            &path,
+            expected,
+            SuperPersonaCommand::ClearCharacterAnimationClip { clip_name },
+            "program-clear-character-animation-clip",
+            &options,
+        ),
+        ProgramCliCommand::SetIdentitySculpt {
+            path,
+            expected,
+            sculpt,
+            options,
+        } => open_and_commit(
+            &path,
+            expected,
+            SuperPersonaCommand::SetIdentitySculpt { sculpt },
+            "program-set-identity-sculpt",
+            &options,
+        ),
+        ProgramCliCommand::BeginProviderJobSubmission {
+            path,
+            expected,
+            ledger,
+            job_id,
+            exact_request,
+            options,
+        } => open_and_commit(
+            &path,
+            expected,
+            SuperPersonaCommand::BeginProviderJobSubmission {
+                ledger,
+                job_id,
+                exact_request,
+            },
+            "program-begin-provider-job-submission",
             &options,
         ),
         ProgramCliCommand::Undo {

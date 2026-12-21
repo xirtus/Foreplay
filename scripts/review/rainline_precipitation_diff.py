@@ -23,6 +23,9 @@ import tempfile
 
 PAIRS = [
     ("winter-snow.png", "winter-snow-control.png", "winter-snow"),
+    ("winter-snow-close.png", "winter-snow-close-control.png", "winter-snow-close"),
+    ("winter-snow-flakes.png", "winter-snow-flakes-control.png", "winter-snow-flakes"),
+    ("winter-sleet.png", "winter-snow-close-control.png", "winter-sleet"),
     ("summer-rain.png", "summer-rain-control.png", "summer-rain"),
 ]
 THRESHOLD = 20  # sum of absolute RGB channel deltas, 0..765

@@ -3469,6 +3469,10 @@ mod tests {
             "super_persona_clear_character_authored_groom",
             "super_persona_set_character_garment",
             "super_persona_clear_character_garment",
+            "super_persona_set_character_animation_clip",
+            "super_persona_clear_character_animation_clip",
+            "super_persona_set_identity_sculpt",
+            "super_persona_begin_provider_job_submission",
             "super_persona_undo",
             "super_persona_save",
         ] {
@@ -3479,7 +3483,7 @@ mod tests {
                 .iter()
                 .filter(|name| name.starts_with("super_persona_"))
                 .count(),
-            26
+            30
         );
 
         // Attach through MCP tools/call, then mutate via direct JSON-RPC.
@@ -4505,6 +4509,282 @@ mod tests {
                 .relative_path,
             "Outfits/Top.glb"
         );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rpc_super_persona_animation_sculpt_and_provider_job_tools() {
+        fn glb(json: &[u8]) -> Vec<u8> {
+            let json_len = json.len().next_multiple_of(4);
+            let mut bytes = b"glTF".to_vec();
+            bytes.extend(2_u32.to_le_bytes());
+            bytes.extend((20 + json_len as u32).to_le_bytes());
+            bytes.extend((json_len as u32).to_le_bytes());
+            bytes.extend(b"JSON");
+            bytes.extend(json);
+            bytes.resize(20 + json_len, b' ');
+            bytes
+        }
+
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system time")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "foreplay_harness_super_persona_round32_rpc_{}_{}",
+            std::process::id(),
+            nanos
+        ));
+        let project_dir = root.join("project");
+        std::fs::create_dir_all(&project_dir).expect("create project directory");
+        super_persona::SuperPersonaProgram::new_project("Round 32 harness")
+            .expect("seed project")
+            .save(&project_dir)
+            .expect("save seed project");
+        let source = root.join("fixture/Assets/Animated GLB.glb");
+        std::fs::create_dir_all(source.parent().expect("source parent")).expect("asset dir");
+        let animation_source = serde_json::json!({
+            "asset": {"version": "2.0"},
+            "scene": 0,
+            "scenes": [{"nodes": [0]}],
+            "nodes": [{"name": "Root"}],
+            "accessors": [
+                {"componentType": 5126, "count": 2, "type": "SCALAR", "min": [0.0], "max": [1.0]},
+                {"componentType": 5126, "count": 2, "type": "VEC3"}
+            ],
+            "animations": [{
+                "name": "Walk",
+                "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}],
+                "samplers": [{"input": 0, "output": 1, "interpolation": "LINEAR"}]
+            }]
+        });
+        std::fs::write(
+            &source,
+            glb(&serde_json::to_vec(&animation_source).expect("animation JSON")),
+        )
+        .expect("write animated GLB");
+        let document_path = root.join("fixture/Animated.persona.json");
+        let document = super_persona::CharacterDocument::create(
+            &document_path,
+            &source,
+            super_persona::CharacterSourceProvenance {
+                origin: super_persona::CharacterSourceOrigin::Humanoit,
+                label: "Harness round32 fixture".into(),
+            },
+        )
+        .expect("create animated document");
+        let clip = document
+            .validated_animation_clip(&document_path, "Walk")
+            .expect("validated animation clip");
+        let clip_json = serde_json::to_value(&clip).expect("serialize clip");
+        let rest = vec![[0.0_f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let triangles = vec![[0_u32, 1, 2]];
+        let sculpt = super_persona::SuperPersonaIdentitySculpt {
+            rest: rest.clone(),
+            triangles: triangles.clone(),
+            sculpt_positions: rest.clone(),
+            sculpt_triangles: triangles.clone(),
+        };
+        let sculpt_json = serde_json::to_value(&sculpt).expect("serialize sculpt");
+        let mut bad_sculpt = sculpt.clone();
+        bad_sculpt.sculpt_triangles = vec![[2_u32, 1, 0]];
+        let bad_sculpt_json = serde_json::to_value(&bad_sculpt).expect("serialize bad sculpt");
+
+        let exact_request = b"rpc provider exact request bytes".to_vec();
+        let request = foreplay_persona::provider_jobs::ProviderRequest {
+            provider: foreplay_persona::provider_jobs::Provider::Meshy,
+            operation: foreplay_persona::provider_jobs::Operation::Generate,
+            project: "harness-round32-provider".to_string(),
+            payload_digest: super_persona::ControlTake::sha256(&exact_request),
+            estimate: foreplay_persona::provider_jobs::CostEstimate {
+                units: 1,
+                unit_name: "credits".to_string(),
+            },
+        };
+        let mut ledger = foreplay_persona::provider_jobs::ProviderJobLedger::default();
+        ledger.draft("job-1", request).expect("draft job");
+        let review = ledger.get("job-1").expect("job").review_digest();
+        ledger.approve("job-1", &review).expect("approve job");
+        let ledger_json = serde_json::to_value(&ledger).expect("serialize ledger");
+        let exact_request_json = serde_json::to_value(&exact_request).expect("serialize request");
+
+        let mut session = HarnessSession::new(IrScene::new("SuperPersona round32 tools"));
+        session
+            .super_persona
+            .add_allowed_root(&root)
+            .expect("allowed root");
+        let path = project_dir.display().to_string();
+        let document = document_path.display().to_string();
+
+        let listed = rpc_call(&mut session, 900, "tools/list", json!({}));
+        let names: Vec<&str> = listed["result"]["tools"]
+            .as_array()
+            .expect("tools array")
+            .iter()
+            .filter_map(|tool| tool["name"].as_str())
+            .collect();
+        for expected in [
+            "super_persona_set_character_animation_clip",
+            "super_persona_clear_character_animation_clip",
+            "super_persona_set_identity_sculpt",
+            "super_persona_begin_provider_job_submission",
+        ] {
+            assert!(names.contains(&expected), "tools/list missing '{expected}'");
+        }
+
+        let attached = rpc_call(
+            &mut session,
+            901,
+            "super_persona_attach_character_document",
+            json!({
+                "path": path,
+                "expected_revision": 0,
+                "character_document_path": document
+            }),
+        );
+        assert_eq!(attached["result"]["receipt"]["new_revision"], 1);
+
+        let clip_set = rpc_call(
+            &mut session,
+            902,
+            "tools/call",
+            json!({
+                "name": "super_persona_set_character_animation_clip",
+                "arguments": {
+                    "path": path,
+                    "expected_revision": 1,
+                    "clip": clip_json,
+                    "request_id": "rpc-clip-1"
+                }
+            }),
+        );
+        let clip_set = &clip_set["result"]["structuredContent"];
+        assert_eq!(clip_set["success"], true);
+        assert_eq!(clip_set["receipt"]["new_revision"], 2);
+        assert_eq!(
+            clip_set["program"]["character_document"]["animations"]["Walk"]["clip_name"],
+            "Walk"
+        );
+
+        let mut invalid_clip = serde_json::to_value(&clip).expect("serialize clip");
+        invalid_clip["channels"] = json!(0);
+        let invalid_clip = rpc_call(
+            &mut session,
+            903,
+            "super_persona_set_character_animation_clip",
+            json!({
+                "path": path,
+                "expected_revision": 2,
+                "clip": invalid_clip
+            }),
+        );
+        assert!(
+            invalid_clip["error"]["message"]
+                .as_str()
+                .expect("invalid clip error")
+                .contains("invalid CharacterAnimationClip"),
+            "unexpected invalid clip response: {invalid_clip}"
+        );
+
+        let cleared_clip = rpc_call(
+            &mut session,
+            904,
+            "super_persona_clear_character_animation_clip",
+            json!({
+                "path": path,
+                "expected_revision": 2,
+                "clip_name": "Walk"
+            }),
+        );
+        assert_eq!(cleared_clip["result"]["receipt"]["new_revision"], 3);
+        assert!(cleared_clip["result"]["program"]["character_document"]["animations"].is_null());
+
+        let invalid_sculpt = rpc_call(
+            &mut session,
+            905,
+            "super_persona_set_identity_sculpt",
+            json!({
+                "path": path,
+                "expected_revision": 3,
+                "sculpt": bad_sculpt_json
+            }),
+        );
+        assert!(
+            invalid_sculpt["error"]["message"]
+                .as_str()
+                .expect("invalid sculpt error")
+                .to_lowercase()
+                .contains("topology"),
+            "unexpected invalid sculpt response: {invalid_sculpt}"
+        );
+
+        let sculpt_set = rpc_call(
+            &mut session,
+            906,
+            "super_persona_set_identity_sculpt",
+            json!({
+                "path": path,
+                "expected_revision": 3,
+                "sculpt": sculpt_json
+            }),
+        );
+        assert_eq!(sculpt_set["result"]["receipt"]["new_revision"], 4);
+        assert_eq!(
+            sculpt_set["result"]["receipt"]["changed_components"],
+            json!(["identity_sculpt"])
+        );
+
+        let job = rpc_call(
+            &mut session,
+            907,
+            "tools/call",
+            json!({
+                "name": "super_persona_begin_provider_job_submission",
+                "arguments": {
+                    "path": path,
+                    "expected_revision": 4,
+                    "ledger": ledger_json,
+                    "job_id": "job-1",
+                    "exact_request": exact_request_json,
+                    "request_id": "rpc-job-1"
+                }
+            }),
+        );
+        let job = &job["result"]["structuredContent"];
+        assert_eq!(job["success"], true);
+        assert_eq!(job["receipt"]["new_revision"], 5);
+        assert_eq!(
+            job["receipt"]["changed_components"],
+            json!(["provider_job_ledger"])
+        );
+
+        let reloaded = super_persona::SuperPersonaProgram::open(&project_dir).expect("reload");
+        assert_eq!(reloaded.revision(), 5);
+        assert!(reloaded.snapshot().identity_sculpt.is_some());
+        assert!(matches!(
+            reloaded
+                .snapshot()
+                .provider_job_ledger
+                .as_ref()
+                .expect("provider ledger")
+                .get("job-1")
+                .expect("job")
+                .state(),
+            foreplay_persona::provider_jobs::ProviderJobState::Submitting
+        ));
+
+        let undo = rpc_call(
+            &mut session,
+            908,
+            "super_persona_undo",
+            json!({"path": path, "expected_revision": 5}),
+        );
+        assert_eq!(undo["result"]["receipt"]["new_revision"], 6);
+        let reloaded = super_persona::SuperPersonaProgram::open(&project_dir).expect("reload undo");
+        assert_eq!(reloaded.revision(), 6);
+        assert!(reloaded.snapshot().provider_job_ledger.is_none());
+        assert!(reloaded.snapshot().identity_sculpt.is_some());
 
         let _ = std::fs::remove_dir_all(&root);
     }

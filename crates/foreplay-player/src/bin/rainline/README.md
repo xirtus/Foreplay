@@ -125,17 +125,25 @@ shutter-derived velocity-aligned streak. The pass is depth-tested against the
 main scene depth with no depth write, and draws after the opaque composite but
 before the water layer. It does not own snow depth or wetness mass.
 
-The deterministic native capture writes 1440 × 900 winter snowfall (vista and
-creek views), winter sleet and summer rain from the real Rainline world and the
-live pass. Use a fresh output directory; the receipt records adapter/backend,
-camera and fixed time, active snow/rain counts, snow LOD counts, draw calls,
-capture wall time and image fingerprints.
+The deterministic native capture writes 1440 × 900 winter snowfall (vista,
+creek and a narrow flake-detail view against the waterfall rock), winter sleet
+and summer rain from the real Rainline world and the live pass. Every live
+shot names a same-camera, same-time zero-intensity control. The flake-detail
+shot uses the existing creek eye with a 34° lens and a presentation-only
+near-shell partition (16% of the same ids in a 3.2 m shell); particle
+diameters, the 0.6–12 mm range and terminal-speed samples are unchanged. Use a
+fresh output directory; the receipt records adapter/backend, camera, fixed
+time, `role`, `view`, paired `control`, active counts, snow LOD counts, draw
+calls, capture wall time (including readback, not a GPU timestamp) and image
+fingerprints. The per-pair RGB difference thresholds are in the evidence
+`comparison.json`.
 
 ```sh
 cargo run --locked -p foreplay-player --bin rainline -- --capture-precipitation /tmp/rainline-precipitation
 ```
 
-Completed captures and the public test/capture receipt live under
+Completed captures, the public test/capture receipt, detail crops and
+`comparison.json` live under
 [the rain and snow precipitation evidence](../../../../../docs/design/foreplay-road-tool-evidence/rain-snow-precipitation/).
 
 ## East timber mud trail

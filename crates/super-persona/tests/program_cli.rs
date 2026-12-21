@@ -9,9 +9,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use foreplay_persona::provider_jobs::{
+    CostEstimate, Operation, Provider, ProviderJobLedger, ProviderJobState, ProviderRequest,
+};
 use serde_json::Value;
 use super_persona::{
-    CharacterDocument, CharacterSourceOrigin, CharacterSourceProvenance, SuperPersonaProgram,
+    CharacterDocument, CharacterSourceOrigin, CharacterSourceProvenance,
+    SuperPersonaIdentitySculpt, SuperPersonaProgram,
 };
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
@@ -858,6 +862,10 @@ fn program_cli_help_lists_all_program_subcommands_and_parses_usage() {
         "program-clear-character-authored-groom",
         "program-set-character-garment",
         "program-clear-character-garment",
+        "program-set-character-animation-clip",
+        "program-clear-character-animation-clip",
+        "program-set-identity-sculpt",
+        "program-begin-provider-job-submission",
         "program-undo",
     ] {
         assert!(help.contains(command), "--help missing {command}");
@@ -1243,4 +1251,321 @@ fn program_character_garment_cli_roundtrip() {
             .relative_path,
         "Outfits/Top.glb"
     );
+}
+
+#[test]
+fn program_round31_32_animation_sculpt_and_provider_job_cli_roundtrip() {
+    let temp = TempDir::new("round31-32");
+    let character_dir = temp.path.join("animated");
+    fs::create_dir_all(character_dir.join("Assets")).unwrap();
+    let animation_source = serde_json::json!({
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "Root"}],
+        "accessors": [
+            {"componentType": 5126, "count": 2, "type": "SCALAR", "min": [0.0], "max": [1.0]},
+            {"componentType": 5126, "count": 2, "type": "VEC3"}
+        ],
+        "animations": [{
+            "name": "Walk",
+            "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}],
+            "samplers": [{"input": 0, "output": 1, "interpolation": "LINEAR"}]
+        }]
+    });
+    let glb_path = character_dir.join("Assets/Animated GLB.glb");
+    fs::write(
+        &glb_path,
+        glb(&serde_json::to_vec(&animation_source).unwrap()),
+    )
+    .unwrap();
+    let document_path = character_dir.join("Animated.persona.json");
+    let document = CharacterDocument::create(
+        &document_path,
+        &glb_path,
+        CharacterSourceProvenance {
+            origin: CharacterSourceOrigin::Humanoit,
+            label: "CLI animation character".into(),
+        },
+    )
+    .unwrap();
+    let clip = document
+        .validated_animation_clip(&document_path, "Walk")
+        .unwrap();
+    let clip_json = serde_json::to_string(&clip).unwrap();
+
+    let rest = vec![[0.0_f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+    let triangles = vec![[0_u32, 1, 2]];
+    let sculpt = SuperPersonaIdentitySculpt {
+        rest: rest.clone(),
+        triangles: triangles.clone(),
+        sculpt_positions: rest.clone(),
+        sculpt_triangles: triangles.clone(),
+    };
+    let sculpt_json = serde_json::to_string(&sculpt).unwrap();
+    let mut bad_sculpt = sculpt.clone();
+    bad_sculpt.sculpt_triangles = vec![[2_u32, 1, 0]];
+    let bad_sculpt_json = serde_json::to_string(&bad_sculpt).unwrap();
+
+    let exact_request = b"cli provider exact request bytes".to_vec();
+    let request = ProviderRequest {
+        provider: Provider::Meshy,
+        operation: Operation::Generate,
+        project: "cli-provider-job".to_string(),
+        payload_digest: super_persona::ControlTake::sha256(&exact_request),
+        estimate: CostEstimate {
+            units: 1,
+            unit_name: "credits".to_string(),
+        },
+    };
+    let mut ledger = ProviderJobLedger::default();
+    ledger.draft("job-1", request).unwrap();
+    let exact_request_json = serde_json::to_string(&exact_request).unwrap();
+    let unapproved_ledger_json = serde_json::to_string(&ledger).unwrap();
+    let review = ledger.get("job-1").unwrap().review_digest();
+    ledger.approve("job-1", &review).unwrap();
+    let approved_ledger_json = serde_json::to_string(&ledger).unwrap();
+
+    let path = save_new_program(&temp.path, "Round31-32 CLI");
+    let path_str = path.to_str().unwrap();
+    let document_str = document_path.to_str().unwrap();
+
+    let attached = succeed_json(&strings(&[
+        "program-attach-character",
+        path_str,
+        "0",
+        document_str,
+        "--json",
+    ]));
+    assert_eq!(attached["receipt"]["new_revision"].as_u64(), Some(1));
+
+    let clip_set = succeed_json(&strings(&[
+        "program-set-character-animation-clip",
+        path_str,
+        "1",
+        &clip_json,
+        "--json",
+        "--request-id",
+        "clip-cli-1",
+    ]));
+    assert_eq!(clip_set["command"], "program-set-character-animation-clip");
+    assert_eq!(clip_set["receipt"]["new_revision"].as_u64(), Some(2));
+    assert_eq!(
+        clip_set["program"]["character_document"]["animations"]["Walk"]["clip_name"],
+        "Walk"
+    );
+
+    let clip_replay = succeed_json(&strings(&[
+        "program-set-character-animation-clip",
+        path_str,
+        "1",
+        &clip_json,
+        "--json",
+        "--request-id",
+        "clip-cli-1",
+    ]));
+    assert_eq!(clip_replay["receipt"], clip_set["receipt"]);
+    assert_eq!(clip_replay["program"]["revision"].as_u64(), Some(2));
+
+    let before_invalid_clip = fs::read(&path).unwrap();
+    let mut invalid_clip: Value = serde_json::from_str(&clip_json).unwrap();
+    invalid_clip["channels"] = serde_json::json!(0);
+    let invalid_clip = cli(&strings(&[
+        "program-set-character-animation-clip",
+        path_str,
+        "2",
+        &serde_json::to_string(&invalid_clip).unwrap(),
+        "--json",
+    ]));
+    assert!(!invalid_clip.status.success());
+    assert!(
+        String::from_utf8_lossy(&invalid_clip.stderr).contains("invalid CharacterAnimationClip")
+    );
+    assert_eq!(fs::read(&path).unwrap(), before_invalid_clip);
+
+    let clip_cleared = succeed_json(&strings(&[
+        "program-clear-character-animation-clip",
+        path_str,
+        "2",
+        "Walk",
+        "--json",
+    ]));
+    assert_eq!(
+        clip_cleared["command"],
+        "program-clear-character-animation-clip"
+    );
+    assert_eq!(clip_cleared["receipt"]["new_revision"].as_u64(), Some(3));
+    assert!(clip_cleared["program"]["character_document"]["animations"].is_null());
+
+    let before_missing_clip = fs::read(&path).unwrap();
+    let missing_clip = cli(&strings(&[
+        "program-clear-character-animation-clip",
+        path_str,
+        "3",
+        "Walk",
+        "--json",
+    ]));
+    assert!(!missing_clip.status.success());
+    assert!(String::from_utf8_lossy(&missing_clip.stderr).contains("is not attached"));
+    assert_eq!(fs::read(&path).unwrap(), before_missing_clip);
+
+    let clip_undo = succeed_json(&strings(&["program-undo", path_str, "3", "--json"]));
+    assert_eq!(clip_undo["receipt"]["new_revision"].as_u64(), Some(4));
+    assert_eq!(
+        clip_undo["program"]["character_document"]["animations"]["Walk"]["clip_name"],
+        "Walk"
+    );
+
+    let before_bad_sculpt = fs::read(&path).unwrap();
+    let bad_sculpt = cli(&strings(&[
+        "program-set-identity-sculpt",
+        path_str,
+        "4",
+        &bad_sculpt_json,
+        "--json",
+    ]));
+    assert!(!bad_sculpt.status.success());
+    assert!(
+        String::from_utf8_lossy(&bad_sculpt.stderr)
+            .to_lowercase()
+            .contains("topology")
+    );
+    assert_eq!(fs::read(&path).unwrap(), before_bad_sculpt);
+
+    let mut unknown_sculpt: Value = serde_json::from_str(&sculpt_json).unwrap();
+    unknown_sculpt["bogus"] = serde_json::json!(true);
+    let unknown_sculpt = cli(&strings(&[
+        "program-set-identity-sculpt",
+        path_str,
+        "4",
+        &serde_json::to_string(&unknown_sculpt).unwrap(),
+        "--json",
+    ]));
+    assert!(!unknown_sculpt.status.success());
+    assert!(
+        String::from_utf8_lossy(&unknown_sculpt.stderr)
+            .contains("unknown identity sculpt field 'bogus'")
+    );
+    assert_eq!(fs::read(&path).unwrap(), before_bad_sculpt);
+
+    let sculpt_set = succeed_json(&strings(&[
+        "program-set-identity-sculpt",
+        path_str,
+        "4",
+        &sculpt_json,
+        "--json",
+        "--request-id",
+        "sculpt-cli-1",
+    ]));
+    assert_eq!(sculpt_set["command"], "program-set-identity-sculpt");
+    assert_eq!(sculpt_set["receipt"]["new_revision"].as_u64(), Some(5));
+    assert_eq!(
+        sculpt_set["receipt"]["changed_components"],
+        serde_json::json!(["identity_sculpt"])
+    );
+    let sculpt_replay = succeed_json(&strings(&[
+        "program-set-identity-sculpt",
+        path_str,
+        "4",
+        &sculpt_json,
+        "--json",
+        "--request-id",
+        "sculpt-cli-1",
+    ]));
+    assert_eq!(sculpt_replay["receipt"], sculpt_set["receipt"]);
+    assert_eq!(sculpt_replay["program"]["revision"].as_u64(), Some(5));
+
+    let before_provider = fs::read(&path).unwrap();
+    let not_approved = cli(&strings(&[
+        "program-begin-provider-job-submission",
+        path_str,
+        "5",
+        &unapproved_ledger_json,
+        "job-1",
+        &exact_request_json,
+        "--json",
+    ]));
+    assert!(!not_approved.status.success());
+    assert!(
+        String::from_utf8_lossy(&not_approved.stderr)
+            .to_lowercase()
+            .contains("not approved")
+    );
+    assert_eq!(fs::read(&path).unwrap(), before_provider);
+
+    let invalid_exact_request = cli(&strings(&[
+        "program-begin-provider-job-submission",
+        path_str,
+        "5",
+        &approved_ledger_json,
+        "job-1",
+        "[256]",
+        "--json",
+    ]));
+    assert!(!invalid_exact_request.status.success());
+    assert!(
+        String::from_utf8_lossy(&invalid_exact_request.stderr)
+            .contains("exact_request items must be integers 0..=255")
+    );
+    assert_eq!(fs::read(&path).unwrap(), before_provider);
+
+    let submitted = succeed_json(&strings(&[
+        "program-begin-provider-job-submission",
+        path_str,
+        "5",
+        &approved_ledger_json,
+        "job-1",
+        &exact_request_json,
+        "--json",
+        "--request-id",
+        "job-cli-1",
+    ]));
+    assert_eq!(
+        submitted["command"],
+        "program-begin-provider-job-submission"
+    );
+    assert_eq!(submitted["receipt"]["new_revision"].as_u64(), Some(6));
+    assert_eq!(
+        submitted["receipt"]["changed_components"],
+        serde_json::json!(["provider_job_ledger"])
+    );
+
+    let job_replay = succeed_json(&strings(&[
+        "program-begin-provider-job-submission",
+        path_str,
+        "5",
+        &approved_ledger_json,
+        "job-1",
+        &exact_request_json,
+        "--json",
+        "--request-id",
+        "job-cli-1",
+    ]));
+    assert_eq!(job_replay["receipt"], submitted["receipt"]);
+    assert_eq!(job_replay["program"]["revision"].as_u64(), Some(6));
+
+    let reloaded = SuperPersonaProgram::open(&path).unwrap();
+    assert_eq!(reloaded.revision(), 6);
+    assert_eq!(reloaded.snapshot().identity_sculpt.as_ref(), Some(&sculpt));
+    assert!(matches!(
+        reloaded
+            .snapshot()
+            .provider_job_ledger
+            .as_ref()
+            .unwrap()
+            .get("job-1")
+            .unwrap()
+            .state(),
+        ProviderJobState::Submitting
+    ));
+
+    let undo = succeed_json(&strings(&["program-undo", path_str, "6", "--json"]));
+    assert_eq!(undo["receipt"]["new_revision"].as_u64(), Some(7));
+    let reloaded = SuperPersonaProgram::open(&path).unwrap();
+    assert_eq!(reloaded.revision(), 7);
+    assert!(reloaded.snapshot().provider_job_ledger.is_none());
+    assert_eq!(reloaded.snapshot().identity_sculpt.as_ref(), Some(&sculpt));
+    let document = reloaded.character_document().expect("document after undo");
+    assert_eq!(document.animation_clips().len(), 1);
+    assert!(document.animation_clip("Walk").is_some());
 }

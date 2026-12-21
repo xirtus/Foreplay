@@ -25,9 +25,10 @@ use foreplay_persona::body_controls::{BodyControlRegistry, BodyControlState};
 use foreplay_persona::mhpkg_look::MhpkgLookSpec;
 use serde_json::{Map, Value, json};
 use super_persona::program_cli::{
-    ProgramSummary, parse_body_controls_json, parse_character_face_pose,
-    parse_character_garment_json, parse_character_groom_json, parse_humanoit_macro_json,
-    parse_rights_ledger_json,
+    ProgramSummary, parse_body_controls_json, parse_character_animation_clip_json,
+    parse_character_face_pose, parse_character_garment_json, parse_character_groom_json,
+    parse_exact_request_json, parse_humanoit_macro_json, parse_identity_sculpt_json,
+    parse_provider_job_ledger_json, parse_rights_ledger_json,
 };
 use super_persona::{
     CharacterDocument, CommitReceipt, SUPER_PERSONA_PROJECT_FILE, SuperPersonaChange,
@@ -45,7 +46,7 @@ fn default_allowed_root() -> PathBuf {
     std::env::temp_dir().join("foreplay_harness_super_persona")
 }
 
-const METHODS: [&str; 26] = [
+const METHODS: [&str; 30] = [
     "super_persona_show",
     "super_persona_set_title",
     "super_persona_replace_look",
@@ -70,6 +71,10 @@ const METHODS: [&str; 26] = [
     "super_persona_clear_character_authored_groom",
     "super_persona_set_character_garment",
     "super_persona_clear_character_garment",
+    "super_persona_set_character_animation_clip",
+    "super_persona_clear_character_animation_clip",
+    "super_persona_set_identity_sculpt",
+    "super_persona_begin_provider_job_submission",
     "super_persona_undo",
     "super_persona_save",
 ];
@@ -497,6 +502,79 @@ pub fn schemas() -> Vec<Value> {
         }),
         &["garment_id"],
     );
+    let character_animation_clip_schema = mutation(
+        json!({
+            "clip": {
+                "type": "object",
+                "description": "Typed CharacterAnimationClip receipt (denies unknown fields): exact source GLB animation name, source digest/bytes, clip definition digest, channel/sampler counts.",
+                "properties": {
+                    "clip_name": {"type": "string", "minLength": 1},
+                    "source_sha256": {"type": "string", "minLength": 64, "maxLength": 64},
+                    "source_bytes": {"type": "integer", "minimum": 1},
+                    "clip_sha256": {"type": "string", "minLength": 64, "maxLength": 64},
+                    "channels": {"type": "integer", "minimum": 1},
+                    "samplers": {"type": "integer", "minimum": 1}
+                },
+                "required": [
+                    "clip_name", "source_sha256", "source_bytes", "clip_sha256",
+                    "channels", "samplers"
+                ],
+                "additionalProperties": false
+            }
+        }),
+        &["clip"],
+    );
+    let clear_character_animation_clip_schema = mutation(
+        json!({
+            "clip_name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Exact attached animation clip name to remove."
+            }
+        }),
+        &["clip_name"],
+    );
+    let identity_sculpt_schema = mutation(
+        json!({
+            "sculpt": {
+                "type": "object",
+                "description": "Typed SuperPersonaIdentitySculpt: exactly rest, triangles, sculpt_positions and sculpt_triangles. The four arrays are validated against the shared identity-sculpt topology contract before apply.",
+                "properties": {
+                    "rest": {"type": "array", "items": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}},
+                    "triangles": {"type": "array", "items": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 3, "maxItems": 3}},
+                    "sculpt_positions": {"type": "array", "items": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}},
+                    "sculpt_triangles": {"type": "array", "items": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 3, "maxItems": 3}}
+                },
+                "required": ["rest", "triangles", "sculpt_positions", "sculpt_triangles"],
+                "additionalProperties": false
+            }
+        }),
+        &["sculpt"],
+    );
+    let begin_provider_job_submission_schema = mutation(
+        json!({
+            "ledger": {
+                "type": "object",
+                "description": "Strict serialized ProviderJobLedger: an object with only a 'jobs' map of job_id -> {request, state}; unknown fields at every level, unknown job states and malformed request digests are rejected.",
+                "properties": {
+                    "jobs": {
+                        "type": "object",
+                        "description": "Map of job ids to ProviderJob records.",
+                        "additionalProperties": {"type": "object"}
+                    }
+                },
+                "required": ["jobs"],
+                "additionalProperties": false
+            },
+            "job_id": {"type": "string", "minLength": 1, "description": "Approved job id to advance to Submitting."},
+            "exact_request": {
+                "type": "array",
+                "description": "Exact request bytes as a JSON array of integers 0..=255; its SHA-256 must match request.payload_digest.",
+                "items": {"type": "integer", "minimum": 0, "maximum": 255}
+            }
+        }),
+        &["ledger", "job_id", "exact_request"],
+    );
     let simple_schema = || mutation(json!({}), &[]);
     vec![
         json!({
@@ -624,6 +702,26 @@ pub fn schemas() -> Vec<Value> {
             "name": "super_persona_clear_character_garment",
             "description": "Apply one revision-checked ClearCharacterGarment command removing the named attached garment from the CharacterDocument, and persist the project.",
             "inputSchema": clear_character_garment_schema
+        }),
+        json!({
+            "name": "super_persona_set_character_animation_clip",
+            "description": "Apply one revision-checked SetCharacterAnimationClip command adding or replacing a validated animation clip on the attached CharacterDocument, and persist the project.",
+            "inputSchema": character_animation_clip_schema
+        }),
+        json!({
+            "name": "super_persona_clear_character_animation_clip",
+            "description": "Apply one revision-checked ClearCharacterAnimationClip command removing the named animation clip from the attached CharacterDocument, and persist the project.",
+            "inputSchema": clear_character_animation_clip_schema
+        }),
+        json!({
+            "name": "super_persona_set_identity_sculpt",
+            "description": "Apply one revision-checked SetIdentitySculpt command storing a topology-validated identity sculpt snapshot on the project, and persist it.",
+            "inputSchema": identity_sculpt_schema
+        }),
+        json!({
+            "name": "super_persona_begin_provider_job_submission",
+            "description": "Apply one revision-checked BeginProviderJobSubmission command advancing an approved document-local provider job to Submitting after checking the exact request bytes, and persist the project.",
+            "inputSchema": begin_provider_job_submission_schema
         }),
         json!({
             "name": "super_persona_undo",
@@ -1481,6 +1579,138 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                 request_id.as_deref(),
             )
         }
+        "super_persona_set_character_animation_clip" => {
+            allow_keys(
+                method,
+                object,
+                &["path", "expected_revision", "clip", "actor", "request_id"],
+            )?;
+            let raw_path = required_string(method, object, "path")?;
+            let expected = required_revision(method, object)?;
+            let clip_value = object
+                .get("clip")
+                .ok_or_else(|| format!("{method}: missing 'clip'"))?;
+            let clip = parse_character_animation_clip_json(&clip_value.to_string())
+                .map_err(|error| format!("{method}: {error}"))?;
+            let actor = optional_actor(method, object)?;
+            let request_id = optional_request_id(method, object)?;
+            let path = state.resolve_project_file(method, &raw_path)?;
+            let mut program =
+                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+            apply_and_save(
+                method,
+                &path,
+                &mut program,
+                expected,
+                SuperPersonaCommand::SetCharacterAnimationClip { clip },
+                &actor,
+                request_id.as_deref(),
+            )
+        }
+        "super_persona_clear_character_animation_clip" => {
+            allow_keys(
+                method,
+                object,
+                &[
+                    "path",
+                    "expected_revision",
+                    "clip_name",
+                    "actor",
+                    "request_id",
+                ],
+            )?;
+            let raw_path = required_string(method, object, "path")?;
+            let expected = required_revision(method, object)?;
+            let clip_name = required_string(method, object, "clip_name")?;
+            let actor = optional_actor(method, object)?;
+            let request_id = optional_request_id(method, object)?;
+            let path = state.resolve_project_file(method, &raw_path)?;
+            let mut program =
+                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+            apply_and_save(
+                method,
+                &path,
+                &mut program,
+                expected,
+                SuperPersonaCommand::ClearCharacterAnimationClip { clip_name },
+                &actor,
+                request_id.as_deref(),
+            )
+        }
+        "super_persona_set_identity_sculpt" => {
+            allow_keys(
+                method,
+                object,
+                &["path", "expected_revision", "sculpt", "actor", "request_id"],
+            )?;
+            let raw_path = required_string(method, object, "path")?;
+            let expected = required_revision(method, object)?;
+            let sculpt_value = object
+                .get("sculpt")
+                .ok_or_else(|| format!("{method}: missing 'sculpt'"))?;
+            let sculpt = parse_identity_sculpt_json(&sculpt_value.to_string())
+                .map_err(|error| format!("{method}: {error}"))?;
+            let actor = optional_actor(method, object)?;
+            let request_id = optional_request_id(method, object)?;
+            let path = state.resolve_project_file(method, &raw_path)?;
+            let mut program =
+                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+            apply_and_save(
+                method,
+                &path,
+                &mut program,
+                expected,
+                SuperPersonaCommand::SetIdentitySculpt { sculpt },
+                &actor,
+                request_id.as_deref(),
+            )
+        }
+        "super_persona_begin_provider_job_submission" => {
+            allow_keys(
+                method,
+                object,
+                &[
+                    "path",
+                    "expected_revision",
+                    "ledger",
+                    "job_id",
+                    "exact_request",
+                    "actor",
+                    "request_id",
+                ],
+            )?;
+            let raw_path = required_string(method, object, "path")?;
+            let expected = required_revision(method, object)?;
+            let ledger_value = object
+                .get("ledger")
+                .ok_or_else(|| format!("{method}: missing 'ledger'"))?;
+            let ledger = parse_provider_job_ledger_json(&ledger_value.to_string())
+                .map_err(|error| format!("{method}: {error}"))?;
+            let job_id = required_string(method, object, "job_id")?;
+            let exact_request_value = object
+                .get("exact_request")
+                .ok_or_else(|| format!("{method}: missing 'exact_request'"))?;
+            let exact_request = parse_exact_request_json(&exact_request_value.to_string())
+                .map_err(|error| format!("{method}: {error}"))?;
+            let actor = optional_actor(method, object)?;
+            let request_id = optional_request_id(method, object)?;
+            let path = state.resolve_project_file(method, &raw_path)?;
+            let mut program =
+                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+            apply_and_save(
+                method,
+                &path,
+                &mut program,
+                expected,
+                SuperPersonaCommand::BeginProviderJobSubmission {
+                    ledger,
+                    job_id,
+                    exact_request,
+                },
+                &actor,
+                request_id.as_deref(),
+            )
+        }
         "super_persona_undo" => {
             allow_keys(method, object, &["path", "expected_revision"])?;
             let raw_path = required_string(method, object, "path")?;
@@ -1533,10 +1763,13 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
 mod tests {
     use super::*;
     use foreplay_persona::humanoit_macro::{HumanoitMacroId, HumanoitMacroState};
+    use foreplay_persona::provider_jobs::{
+        CostEstimate, Operation, Provider, ProviderJobLedger, ProviderJobState, ProviderRequest,
+    };
     use std::time::{SystemTime, UNIX_EPOCH};
     use super_persona::{
         CharacterSourceOrigin, CharacterSourceProvenance, RedistributionClass, RightsLedger,
-        RightsRecord,
+        RightsRecord, SuperPersonaIdentitySculpt,
     };
 
     fn glb_bytes(json: &[u8]) -> Vec<u8> {
@@ -1689,6 +1922,45 @@ mod tests {
         bytes.extend(b"BIN\0");
         bytes.extend(bin);
         bytes
+    }
+
+    /// Creates a source-verified CharacterDocument whose GLB has one named
+    /// animation clip ("Walk").
+    fn character_fixture_with_animation(root: &Path) -> PathBuf {
+        fs::create_dir_all(root).expect("animation fixture root");
+        let source = root.join("Assets/Animated GLB.glb");
+        fs::create_dir_all(source.parent().expect("source parent")).expect("asset dir");
+        let animation_source = json!({
+            "asset": {"version": "2.0"},
+            "scene": 0,
+            "scenes": [{"nodes": [0]}],
+            "nodes": [{"name": "Root"}],
+            "accessors": [
+                {"componentType": 5126, "count": 2, "type": "SCALAR", "min": [0.0], "max": [1.0]},
+                {"componentType": 5126, "count": 2, "type": "VEC3"}
+            ],
+            "animations": [{
+                "name": "Walk",
+                "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}],
+                "samplers": [{"input": 0, "output": 1, "interpolation": "LINEAR"}]
+            }]
+        });
+        fs::write(
+            &source,
+            glb_bytes(&serde_json::to_vec(&animation_source).expect("animation GLB JSON")),
+        )
+        .expect("write animated GLB");
+        let document = root.join("Animated.persona.json");
+        CharacterDocument::create(
+            &document,
+            &source,
+            CharacterSourceProvenance {
+                origin: CharacterSourceOrigin::Humanoit,
+                label: "Harness animation fixture".into(),
+            },
+        )
+        .expect("create animated character document");
+        document
     }
 
     fn temp_dir(label: &str) -> PathBuf {
@@ -2668,6 +2940,415 @@ mod tests {
                 .relative_path,
             "Outfits/Top.glb"
         );
+    }
+
+    #[test]
+    fn character_animation_clip_commands_roundtrip() {
+        let allowed = temp_dir("animation_clip");
+        let project_dir = allowed.join("project");
+        fs::create_dir_all(&project_dir).expect("project dir");
+        SuperPersonaProgram::new_project("Animation clip")
+            .expect("new project")
+            .save(&project_dir)
+            .expect("save project");
+        let document_path = character_fixture_with_animation(&allowed);
+        let document = CharacterDocument::open(&document_path).expect("open document");
+        let clip = document
+            .validated_animation_clip(&document_path, "Walk")
+            .expect("validated animation clip");
+        let clip_json = serde_json::to_value(&clip).expect("serialize animation clip");
+        let state = SuperPersonaMcp::with_allowed_roots(vec![allowed.clone()]);
+        let path = project_dir.display().to_string();
+        let document_string = document_path.display().to_string();
+
+        let no_document = dispatch(
+            &state,
+            "super_persona_set_character_animation_clip",
+            &json!({
+                "path": path,
+                "expected_revision": 0,
+                "clip": clip_json
+            }),
+        )
+        .expect_err("animation clip needs an attached character document");
+        assert!(
+            no_document.contains("no character document is attached"),
+            "{no_document}"
+        );
+
+        let attached = dispatch(
+            &state,
+            "super_persona_attach_character_document",
+            &json!({
+                "path": path,
+                "expected_revision": 0,
+                "character_document_path": document_string
+            }),
+        )
+        .expect("attach animated character document");
+        assert_eq!(attached["receipt"]["new_revision"], 1);
+
+        let set = dispatch(
+            &state,
+            "super_persona_set_character_animation_clip",
+            &json!({
+                "path": path,
+                "expected_revision": 1,
+                "clip": clip_json,
+                "actor": "clip-test",
+                "request_id": "clip-set-1"
+            }),
+        )
+        .expect("set animation clip");
+        assert_eq!(set["receipt"]["new_revision"], 2);
+        assert_eq!(set["receipt"]["changed_components"], json!(["character"]));
+        assert_eq!(
+            set["program"]["character_document"]["animations"]["Walk"]["clip_name"],
+            "Walk"
+        );
+        assert_eq!(set["program"]["character_document"]["revision"], 1);
+
+        let replay = dispatch(
+            &state,
+            "super_persona_set_character_animation_clip",
+            &json!({
+                "path": path,
+                "expected_revision": 1,
+                "clip": serde_json::to_value(&clip).expect("serialize clip"),
+                "actor": "clip-test",
+                "request_id": "clip-set-1"
+            }),
+        )
+        .expect("replay animation clip");
+        assert_eq!(replay["receipt"], set["receipt"]);
+        assert_eq!(replay["program"]["revision"], 2);
+
+        let mut unknown_field = serde_json::to_value(&clip).expect("serialize clip");
+        unknown_field["bogus"] = json!(true);
+        let invalid = dispatch(
+            &state,
+            "super_persona_set_character_animation_clip",
+            &json!({
+                "path": path,
+                "expected_revision": 2,
+                "clip": unknown_field
+            }),
+        )
+        .expect_err("unknown clip field must be rejected");
+        assert!(
+            invalid.contains("invalid CharacterAnimationClip JSON"),
+            "{invalid}"
+        );
+
+        let mut invalid_clip = serde_json::to_value(&clip).expect("serialize clip");
+        invalid_clip["channels"] = json!(0);
+        let invalid_channels = dispatch(
+            &state,
+            "super_persona_set_character_animation_clip",
+            &json!({
+                "path": path,
+                "expected_revision": 2,
+                "clip": invalid_clip
+            }),
+        )
+        .expect_err("zero channels must be rejected");
+        assert!(
+            invalid_channels.contains("invalid CharacterAnimationClip"),
+            "{invalid_channels}"
+        );
+
+        let cleared = dispatch(
+            &state,
+            "super_persona_clear_character_animation_clip",
+            &json!({
+                "path": path,
+                "expected_revision": 2,
+                "clip_name": "Walk"
+            }),
+        )
+        .expect("clear animation clip");
+        assert_eq!(cleared["receipt"]["new_revision"], 3);
+        assert!(cleared["program"]["character_document"]["animations"].is_null());
+
+        let missing = dispatch(
+            &state,
+            "super_persona_clear_character_animation_clip",
+            &json!({
+                "path": path,
+                "expected_revision": 3,
+                "clip_name": "Walk"
+            }),
+        )
+        .expect_err("clearing an unknown clip must fail");
+        assert!(missing.contains("is not attached"), "{missing}");
+        let after_failures = dispatch(&state, "super_persona_show", &json!({"path": path}))
+            .expect("show after failed clip clears");
+        assert_eq!(after_failures["program"]["revision"], 3);
+
+        let undo = dispatch(
+            &state,
+            "super_persona_undo",
+            &json!({"path": path, "expected_revision": 3}),
+        )
+        .expect("undo animation clip clear");
+        assert_eq!(undo["receipt"]["new_revision"], 4);
+        assert_eq!(
+            undo["program"]["character_document"]["animations"]["Walk"]["clip_name"],
+            "Walk"
+        );
+
+        let reloaded = SuperPersonaProgram::open(&project_dir).expect("reload project");
+        assert_eq!(reloaded.revision(), 4);
+        assert_eq!(reloaded.history().len(), 4);
+        let reloaded_document = reloaded
+            .character_document()
+            .expect("reloaded character document");
+        assert_eq!(reloaded_document.animation_clips().len(), 1);
+        assert!(reloaded_document.animation_clip("Walk").is_some());
+    }
+
+    #[test]
+    fn identity_sculpt_and_provider_job_submission_commands_roundtrip() {
+        let allowed = temp_dir("identity_jobs");
+        let project_dir = allowed.join("project");
+        fs::create_dir_all(&project_dir).expect("project dir");
+        SuperPersonaProgram::new_project("Identity sculpt and provider jobs")
+            .expect("new project")
+            .save(&project_dir)
+            .expect("save project");
+        let state = SuperPersonaMcp::with_allowed_roots(vec![allowed.clone()]);
+        let path = project_dir.display().to_string();
+
+        let rest = vec![[0.0_f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let triangles = vec![[0_u32, 1, 2]];
+        let sculpt = SuperPersonaIdentitySculpt {
+            rest: rest.clone(),
+            triangles: triangles.clone(),
+            sculpt_positions: rest.clone(),
+            sculpt_triangles: triangles.clone(),
+        };
+        let sculpt_json = serde_json::to_value(&sculpt).expect("serialize sculpt");
+        let mut bad_sculpt = sculpt.clone();
+        bad_sculpt.sculpt_triangles = vec![[2_u32, 1, 0]];
+        let bad_sculpt_json = serde_json::to_value(&bad_sculpt).expect("serialize bad sculpt");
+
+        let topology = dispatch(
+            &state,
+            "super_persona_set_identity_sculpt",
+            &json!({"path": path, "expected_revision": 0, "sculpt": bad_sculpt_json}),
+        )
+        .expect_err("mismatched identity sculpt topology must be rejected");
+        assert!(topology.to_lowercase().contains("topology"), "{topology}");
+
+        let mut unknown_sculpt = serde_json::to_value(&sculpt).expect("serialize sculpt");
+        unknown_sculpt["bogus"] = json!(true);
+        let unknown_field = dispatch(
+            &state,
+            "super_persona_set_identity_sculpt",
+            &json!({"path": path, "expected_revision": 0, "sculpt": unknown_sculpt}),
+        )
+        .expect_err("unknown identity sculpt field must be rejected");
+        assert!(
+            unknown_field.contains("unknown identity sculpt field 'bogus'"),
+            "{unknown_field}"
+        );
+
+        let set_sculpt = dispatch(
+            &state,
+            "super_persona_set_identity_sculpt",
+            &json!({
+                "path": path,
+                "expected_revision": 0,
+                "sculpt": sculpt_json,
+                "actor": "sculpt-test",
+                "request_id": "sculpt-set-1"
+            }),
+        )
+        .expect("set identity sculpt");
+        assert_eq!(set_sculpt["receipt"]["new_revision"], 1);
+        assert_eq!(
+            set_sculpt["receipt"]["changed_components"],
+            json!(["identity_sculpt"])
+        );
+        let sculpt_replay = dispatch(
+            &state,
+            "super_persona_set_identity_sculpt",
+            &json!({
+                "path": path,
+                "expected_revision": 0,
+                "sculpt": serde_json::to_value(&sculpt).expect("serialize sculpt"),
+                "actor": "sculpt-test",
+                "request_id": "sculpt-set-1"
+            }),
+        )
+        .expect("replay identity sculpt");
+        assert_eq!(sculpt_replay["receipt"], set_sculpt["receipt"]);
+
+        let reloaded = SuperPersonaProgram::open(&project_dir).expect("reload sculpt");
+        assert_eq!(reloaded.snapshot().identity_sculpt.as_ref(), Some(&sculpt));
+
+        let undo_sculpt = dispatch(
+            &state,
+            "super_persona_undo",
+            &json!({"path": path, "expected_revision": 1}),
+        )
+        .expect("undo identity sculpt");
+        assert_eq!(undo_sculpt["receipt"]["new_revision"], 2);
+        let reloaded = SuperPersonaProgram::open(&project_dir).expect("reload after sculpt undo");
+        assert!(reloaded.snapshot().identity_sculpt.is_none());
+
+        let exact_request = b"provider exact request bytes".to_vec();
+        let digest = super_persona::ControlTake::sha256(&exact_request);
+        let request = ProviderRequest {
+            provider: Provider::Meshy,
+            operation: Operation::Generate,
+            project: "harness-provider-job".to_string(),
+            payload_digest: digest,
+            estimate: CostEstimate {
+                units: 1,
+                unit_name: "credits".to_string(),
+            },
+        };
+        let mut ledger = ProviderJobLedger::default();
+        ledger.draft("job-1", request).expect("draft provider job");
+        let exact_request_json = serde_json::to_value(&exact_request).expect("serialize request");
+
+        let unapproved_ledger = serde_json::to_value(&ledger).expect("serialize ledger");
+        let not_approved = dispatch(
+            &state,
+            "super_persona_begin_provider_job_submission",
+            &json!({
+                "path": path,
+                "expected_revision": 2,
+                "ledger": unapproved_ledger,
+                "job_id": "job-1",
+                "exact_request": exact_request_json
+            }),
+        )
+        .expect_err("draft provider job must be rejected");
+        assert!(
+            not_approved.to_lowercase().contains("not approved"),
+            "{not_approved}"
+        );
+
+        let review_digest = ledger.get("job-1").expect("draft job").review_digest();
+        ledger
+            .approve("job-1", &review_digest)
+            .expect("approve provider job");
+        let approved_ledger = serde_json::to_value(&ledger).expect("serialize ledger");
+        let wrong_exact_request =
+            serde_json::to_value(b"wrong exact request".to_vec()).expect("serialize request");
+        let mismatch = dispatch(
+            &state,
+            "super_persona_begin_provider_job_submission",
+            &json!({
+                "path": path,
+                "expected_revision": 2,
+                "ledger": approved_ledger,
+                "job_id": "job-1",
+                "exact_request": wrong_exact_request
+            }),
+        )
+        .expect_err("wrong exact request bytes must be rejected");
+        assert!(mismatch.to_lowercase().contains("approval"), "{mismatch}");
+
+        let mut unknown_ledger_field = serde_json::to_value(&ledger).expect("serialize ledger");
+        unknown_ledger_field["extra"] = json!(true);
+        let unknown_ledger = dispatch(
+            &state,
+            "super_persona_begin_provider_job_submission",
+            &json!({
+                "path": path,
+                "expected_revision": 2,
+                "ledger": unknown_ledger_field,
+                "job_id": "job-1",
+                "exact_request": exact_request_json
+            }),
+        )
+        .expect_err("unknown provider ledger field must be rejected");
+        assert!(
+            unknown_ledger.contains("unknown provider job ledger field 'extra'"),
+            "{unknown_ledger}"
+        );
+
+        let submitted = dispatch(
+            &state,
+            "super_persona_begin_provider_job_submission",
+            &json!({
+                "path": path,
+                "expected_revision": 2,
+                "ledger": serde_json::to_value(&ledger).expect("serialize ledger"),
+                "job_id": "job-1",
+                "exact_request": serde_json::to_value(&exact_request).expect("serialize request"),
+                "actor": "job-test",
+                "request_id": "job-submit-1"
+            }),
+        )
+        .expect("begin provider job submission");
+        assert_eq!(submitted["receipt"]["new_revision"], 3);
+        assert_eq!(
+            submitted["receipt"]["changed_components"],
+            json!(["provider_job_ledger"])
+        );
+        let reloaded = SuperPersonaProgram::open(&project_dir).expect("reload provider job");
+        let stored_ledger = reloaded
+            .snapshot()
+            .provider_job_ledger
+            .as_ref()
+            .expect("reloaded provider job ledger");
+        assert!(matches!(
+            stored_ledger.get("job-1").expect("stored job").state(),
+            ProviderJobState::Submitting
+        ));
+
+        let job_replay = dispatch(
+            &state,
+            "super_persona_begin_provider_job_submission",
+            &json!({
+                "path": path,
+                "expected_revision": 2,
+                "ledger": serde_json::to_value(&ledger).expect("serialize ledger"),
+                "job_id": "job-1",
+                "exact_request": serde_json::to_value(&exact_request).expect("serialize request"),
+                "actor": "job-test",
+                "request_id": "job-submit-1"
+            }),
+        )
+        .expect("replay provider job submission");
+        assert_eq!(job_replay["receipt"], submitted["receipt"]);
+        assert_eq!(job_replay["program"]["revision"], 3);
+
+        let sculpt_again = dispatch(
+            &state,
+            "super_persona_set_identity_sculpt",
+            &json!({
+                "path": path,
+                "expected_revision": 3,
+                "sculpt": serde_json::to_value(&sculpt).expect("serialize sculpt")
+            }),
+        )
+        .expect("set identity sculpt after provider job");
+        assert_eq!(sculpt_again["receipt"]["new_revision"], 4);
+
+        let undo_sculpt_again = dispatch(
+            &state,
+            "super_persona_undo",
+            &json!({"path": path, "expected_revision": 4}),
+        )
+        .expect("undo identity sculpt again");
+        assert_eq!(undo_sculpt_again["receipt"]["new_revision"], 5);
+        let reloaded = SuperPersonaProgram::open(&project_dir).expect("final reload");
+        assert_eq!(reloaded.revision(), 5);
+        assert!(reloaded.snapshot().identity_sculpt.is_none());
+        let stored_ledger = reloaded
+            .snapshot()
+            .provider_job_ledger
+            .as_ref()
+            .expect("provider ledger survives sculpt undo");
+        assert!(matches!(
+            stored_ledger.get("job-1").expect("stored job").state(),
+            ProviderJobState::Submitting
+        ));
     }
 
     #[test]

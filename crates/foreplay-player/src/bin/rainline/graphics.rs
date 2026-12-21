@@ -2704,12 +2704,22 @@ pub(super) fn capture_precipitation(
     let time = 5.25_f32;
     let vista = view(1);
     let creek = view(5);
+    // Aim the existing creek camera into the dark waterfall rock.  The
+    // narrower lens makes the same millimetre-scale flakes read as 3–10 px
+    // silhouettes; the near-shell bias below is presentation-only density.
+    let flake_detail = View {
+        eye: Vec3::new(2.8, 2.84, -7.9),
+        target: Vec3::new(-4.3, 4.4, -14.8),
+        fov: 34.0,
+    };
     let shots = [
         (
             Season::Winter,
             vista,
             "winter-snow-control.png",
             PrecipitationWeather::default(),
+            "vista",
+            None,
         ),
         (
             Season::Winter,
@@ -2720,6 +2730,16 @@ pub(super) fn capture_precipitation(
                 wind_mps: [4.2, 0.0, 2.05],
                 ..PrecipitationWeather::default()
             },
+            "vista",
+            Some("winter-snow-control.png"),
+        ),
+        (
+            Season::Winter,
+            creek,
+            "winter-snow-close-control.png",
+            PrecipitationWeather::default(),
+            "creek",
+            None,
         ),
         (
             Season::Winter,
@@ -2730,6 +2750,33 @@ pub(super) fn capture_precipitation(
                 wind_mps: [4.2, 0.0, 2.05],
                 ..PrecipitationWeather::default()
             },
+            "creek",
+            Some("winter-snow-close-control.png"),
+        ),
+        (
+            Season::Winter,
+            flake_detail,
+            "winter-snow-flakes-control.png",
+            PrecipitationWeather::default(),
+            "flake-detail",
+            None,
+        ),
+        (
+            Season::Winter,
+            flake_detail,
+            "winter-snow-flakes.png",
+            PrecipitationWeather {
+                snow_intensity: 0.95,
+                wind_mps: [4.2, 0.0, 2.05],
+                // This is a deterministic presentation-only near-shell
+                // partition of the same 68,400 ids. Every flake keeps its
+                // physical 0.6–12 mm diameter and terminal-speed sample.
+                snow_near_fraction: 0.16,
+                snow_near_extent_m: 3.2,
+                ..PrecipitationWeather::default()
+            },
+            "flake-detail",
+            Some("winter-snow-flakes-control.png"),
         ),
         (
             Season::Winter,
@@ -2741,12 +2788,16 @@ pub(super) fn capture_precipitation(
                 wind_mps: [4.2, 0.0, 2.05],
                 ..PrecipitationWeather::default()
             },
+            "creek",
+            Some("winter-snow-close-control.png"),
         ),
         (
             Season::Summer,
             vista,
             "summer-rain-control.png",
             PrecipitationWeather::default(),
+            "vista",
+            None,
         ),
         (
             Season::Summer,
@@ -2757,10 +2808,12 @@ pub(super) fn capture_precipitation(
                 wind_mps: [3.8, 0.0, 1.75],
                 ..PrecipitationWeather::default()
             },
+            "vista",
+            Some("summer-rain-control.png"),
         ),
     ];
     let mut receipts = Vec::new();
-    for (season, camera, filename, weather) in shots {
+    for (season, camera, filename, weather, view_name, control) in shots {
         play.session.select_season(season);
         play.project_season(&mut graphics, camera.eye.xz(), 0.0);
         play.project(&mut graphics, 0.0, true)?;
@@ -2773,6 +2826,9 @@ pub(super) fn capture_precipitation(
         let frame = precipitation_probe_frame(camera, resolution, time);
         let [splat, star, branch, hero] = snow_lod_counts(&frame, &weather, counts);
         receipts.push(serde_json::json!({
+            "role": if control.is_some() { "live" } else { "control" },
+            "control": control,
+            "view": view_name,
             "season": season.name().to_lowercase(),
             "frame": filename,
             "camera": {
@@ -2809,6 +2865,9 @@ pub(super) fn capture_precipitation(
         "fixed_time_s": time,
         "pass": "foreplay_render::precipitation::PrecipitationPass",
         "render_order": "after opaque composite, before transparent water; depth-tested against main_depth with no depth write",
+        "capture_wall_ms_scope": "complete offscreen frame including CPU readback; not a GPU pass timing",
+        "control_method": "every live shot names a same-camera, same-time zero-intensity control in 'control'",
+        "near_shell_note": "snow_near_fraction/extent bias the near presentation of the same deterministic snow ids; physical diameter and speed samples are unchanged",
         "shutter_s": PrecipitationWeather::default().shutter_s,
         "shots": receipts,
     });

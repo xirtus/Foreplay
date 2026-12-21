@@ -10,7 +10,7 @@
       ],
       "threshold_rgb_sum_abs": 20,
       "connected_neighbourhood_px": 2,
-      "changed_pixels": 2951,
+      "changed_pixels": 2952,
       "components": 892,
       "largest_component_px": 50,
       "largest_components": [
@@ -64,6 +64,192 @@
       "mean_channel_sum_delta": 0.367
     },
     {
+      "live": "winter-snow-close.png",
+      "control": "winter-snow-close-control.png",
+      "resolution_px": [
+        1440,
+        900
+      ],
+      "threshold_rgb_sum_abs": 20,
+      "connected_neighbourhood_px": 2,
+      "changed_pixels": 3154,
+      "components": 919,
+      "largest_component_px": 104,
+      "largest_components": [
+        {
+          "pixels": 104,
+          "bbox_px": [
+            11,
+            47,
+            24,
+            58
+          ]
+        },
+        {
+          "pixels": 75,
+          "bbox_px": [
+            286,
+            349,
+            297,
+            358
+          ]
+        },
+        {
+          "pixels": 69,
+          "bbox_px": [
+            1215,
+            475,
+            1224,
+            484
+          ]
+        },
+        {
+          "pixels": 42,
+          "bbox_px": [
+            1116,
+            189,
+            1123,
+            196
+          ]
+        },
+        {
+          "pixels": 40,
+          "bbox_px": [
+            246,
+            150,
+            252,
+            156
+          ]
+        }
+      ],
+      "max_channel_sum_delta": 606,
+      "mean_channel_sum_delta": 0.511
+    },
+    {
+      "live": "winter-snow-flakes.png",
+      "control": "winter-snow-flakes-control.png",
+      "resolution_px": [
+        1440,
+        900
+      ],
+      "threshold_rgb_sum_abs": 20,
+      "connected_neighbourhood_px": 2,
+      "changed_pixels": 11937,
+      "components": 1084,
+      "largest_component_px": 1204,
+      "largest_components": [
+        {
+          "pixels": 1204,
+          "bbox_px": [
+            529,
+            679,
+            585,
+            727
+          ]
+        },
+        {
+          "pixels": 247,
+          "bbox_px": [
+            976,
+            639,
+            1002,
+            656
+          ]
+        },
+        {
+          "pixels": 246,
+          "bbox_px": [
+            52,
+            49,
+            70,
+            73
+          ]
+        },
+        {
+          "pixels": 210,
+          "bbox_px": [
+            77,
+            318,
+            94,
+            338
+          ]
+        },
+        {
+          "pixels": 206,
+          "bbox_px": [
+            1295,
+            537,
+            1312,
+            556
+          ]
+        }
+      ],
+      "max_channel_sum_delta": 616,
+      "mean_channel_sum_delta": 2.035
+    },
+    {
+      "live": "winter-sleet.png",
+      "control": "winter-snow-close-control.png",
+      "resolution_px": [
+        1440,
+        900
+      ],
+      "threshold_rgb_sum_abs": 20,
+      "connected_neighbourhood_px": 2,
+      "changed_pixels": 2711,
+      "components": 765,
+      "largest_component_px": 75,
+      "largest_components": [
+        {
+          "pixels": 75,
+          "bbox_px": [
+            286,
+            349,
+            297,
+            358
+          ]
+        },
+        {
+          "pixels": 69,
+          "bbox_px": [
+            1215,
+            475,
+            1224,
+            484
+          ]
+        },
+        {
+          "pixels": 40,
+          "bbox_px": [
+            246,
+            150,
+            252,
+            156
+          ]
+        },
+        {
+          "pixels": 39,
+          "bbox_px": [
+            1116,
+            189,
+            1122,
+            196
+          ]
+        },
+        {
+          "pixels": 37,
+          "bbox_px": [
+            595,
+            116,
+            601,
+            122
+          ]
+        }
+      ],
+      "max_channel_sum_delta": 548,
+      "mean_channel_sum_delta": 0.443
+    },
+    {
       "live": "summer-rain.png",
       "control": "summer-rain-control.png",
       "resolution_px": [
@@ -72,8 +258,8 @@
       ],
       "threshold_rgb_sum_abs": 20,
       "connected_neighbourhood_px": 2,
-      "changed_pixels": 7243,
-      "components": 1341,
+      "changed_pixels": 7244,
+      "components": 1342,
       "largest_component_px": 81,
       "largest_components": [
         {
@@ -123,7 +309,7 @@
         }
       ],
       "max_channel_sum_delta": 377,
-      "mean_channel_sum_delta": 0.43
+      "mean_channel_sum_delta": 0.428
     }
   ]
 }
