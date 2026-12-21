@@ -1,0 +1,122 @@
+{
+  "contract": {
+    "artifact_count": 336,
+    "atlas_gutter_required_px": 0,
+    "cross_region_gutter_proof_required": false,
+    "level_count": 84,
+    "max_mip_level": 6,
+    "region_count": 12,
+    "regions": [
+      {
+        "base_height": 384,
+        "base_width": 1536,
+        "final_height": 6,
+        "final_width": 24,
+        "level_count": 7,
+        "region_id": "trim_top_red_plaster_weathered"
+      },
+      {
+        "base_height": 384,
+        "base_width": 1536,
+        "final_height": 6,
+        "final_width": 24,
+        "level_count": 7,
+        "region_id": "trim_top_white_stucco"
+      },
+      {
+        "base_height": 384,
+        "base_width": 768,
+        "final_height": 6,
+        "final_width": 12,
+        "level_count": 7,
+        "region_id": "trim_mid_medieval_blocks_05"
+      },
+      {
+        "base_height": 384,
+        "base_width": 768,
+        "final_height": 6,
+        "final_width": 12,
+        "level_count": 7,
+        "region_id": "trim_mid_large_sandstone_blocks"
+      },
+      {
+        "base_height": 384,
+        "base_width": 768,
+        "final_height": 6,
+        "final_width": 12,
+        "level_count": 7,
+        "region_id": "trim_mid_old_stone_wall"
+      },
+      {
+        "base_height": 384,
+        "base_width": 768,
+        "final_height": 6,
+        "final_width": 12,
+        "level_count": 7,
+        "region_id": "trim_mid_sandstone_blocks_04"
+      },
+      {
+        "base_height": 768,
+        "base_width": 512,
+        "final_height": 12,
+        "final_width": 8,
+        "level_count": 7,
+        "region_id": "trim_bottom_gravel_ground_01"
+      },
+      {
+        "base_height": 768,
+        "base_width": 512,
+        "final_height": 12,
+        "final_width": 8,
+        "level_count": 7,
+        "region_id": "trim_bottom_cobblestone_01"
+      },
+      {
+        "base_height": 768,
+        "base_width": 512,
+        "final_height": 12,
+        "final_width": 8,
+        "level_count": 7,
+        "region_id": "trim_bottom_rock_face"
+      },
+      {
+        "base_height": 768,
+        "base_width": 512,
+        "final_height": 12,
+        "final_width": 8,
+        "level_count": 7,
+        "region_id": "trim_bottom_cliff_side"
+      },
+      {
+        "base_height": 768,
+        "base_width": 512,
+        "final_height": 12,
+        "final_width": 8,
+        "level_count": 7,
+        "region_id": "trim_bottom_worn_cracked_plaster"
+      },
+      {
+        "base_height": 768,
+        "base_width": 512,
+        "final_height": 12,
+        "final_width": 8,
+        "level_count": 7,
+        "region_id": "trim_bottom_quarry_wall"
+      }
+    ],
+    "sampling_scope": "region_isolated",
+    "source_asset_id": "trim.baseline.matsynth_12region",
+    "total_artifact_bytes": 32290254
+  },
+  "file_verification": {
+    "byte_length_mismatches": 0,
+    "dimension_checks": 336,
+    "dimension_mismatches": 0,
+    "files_checked": 336,
+    "sha256_mismatches": 0,
+    "total_bytes": 32290254
+  },
+  "format_version": 1,
+  "manifest": "docs/design/matsynth-trim-mip-tail-contract-v1/mip_tail_manifest.json",
+  "schema": "foreplay.matsynth_trim_mip_tail_validation"
+}

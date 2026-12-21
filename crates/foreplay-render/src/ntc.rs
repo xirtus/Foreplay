@@ -906,14 +906,22 @@ mod tests {
 /// Binary magic bytes for `.fntc-v2` hybrid Chebyshev-KAN + 2-bit Lloyd-Max containers.
 pub const FNTC_V2_MAGIC: [u8; 4] = *b"FNV2";
 
-/// `.fntc-v2` binary format version.
-pub const FNTC_V2_VERSION: u16 = 2;
+/// `.fntc-v2` binary format version (`3`: adds the 1-bit residual mode and its
+/// `residual_bits` header field).
+pub const FNTC_V2_VERSION: u16 = 3;
 
 /// Maximum byte budget for the smooth Chebyshev-KAN base (`2.4 KiB`).
 pub const FNTC_V2_KAN_BUDGET_BYTES: usize = 2458;
 
 /// Exact byte size of [`ChebyshevKanMaterial`] (`1,520` bytes <= `2.4 KiB`).
 pub const FNTC_V2_KAN_BASE_BYTES: usize = std::mem::size_of::<ChebyshevKanMaterial>();
+
+/// Exact byte size of the `FntcV2Uniforms` uniform block (`6 x vec4` = `96` B).
+///
+/// This covers the dimensions/slot word, both codebook rows, the OLS chroma
+/// weights, the tile ranges and the decode parameters. [`FntcV2Material::total_vram_bytes`]
+/// counts this block in full (instead of only its `32` B of codebooks).
+pub const FNTC_V2_UNIFORM_BYTES: usize = 6 * 16;
 
 const _: () = assert!(FNTC_V2_KAN_BASE_BYTES == 1520);
 const _: () = assert!(FNTC_V2_KAN_BASE_BYTES <= FNTC_V2_KAN_BUDGET_BYTES);
@@ -1036,6 +1044,10 @@ pub struct FntcV2Material {
     pub width: u32,
     pub height: u32,
     pub height_scale: f32,
+    /// Residual stream precision per texel: `2` = 4-level dual-codebook stream
+    /// (`16` texels per `u32`), `1` = 2-level dual-codebook stream (`32` texels
+    /// per `u32`). Both use the same `16x8` 10-bit tile descriptor.
+    pub residual_bits: u8,
     /// `1,520 B` Chebyshev-KAN base (`<= 2.4 KiB`), preserving exact analytical normals.
     pub kan_base: ChebyshevKanMaterial,
     /// Two optimal 4-centroid (2-bit) Lloyd-Max codebooks (`[0]` smooth grain, `[1]` bimodal edge/mortar).
@@ -1361,6 +1373,7 @@ impl FntcV2Material {
             width: w,
             height: h,
             height_scale,
+            residual_bits: 2,
             kan_base,
             codebooks,
             residual_rgb_weights,
@@ -1374,11 +1387,289 @@ impl FntcV2Material {
         }
     }
 
-    /// Total GPU/VRAM footprint in bytes (`1,520 B` KAN + `32 B` dual codebooks + `16×8` 10-bit tiles + packed 2-bit residual).
+    /// Construct the same KAN + OLS chroma residual model as
+    /// [`Self::from_kan_and_targets`] but with a `1 bit/texel` residual stream:
+    /// per-`16x8` tile affine (`u5` bias, `u4` span, `1` dual-codebook selector)
+    /// driving two 2-level codebooks, `32` texels per `u32` word.
+    ///
+    /// The halved residual payload is only used by the offline baker when the
+    /// decoded output still clears the SSIM gate (it is a rate/quality choice,
+    /// never a quality waiver).
+    #[must_use]
+    pub fn from_kan_and_targets_1bit(
+        width: u32,
+        height: u32,
+        height_scale: f32,
+        kan_base: ChebyshevKanMaterial,
+        rgba8_targets: &[u8],
+    ) -> Self {
+        let w = width.max(1);
+        let h = height.max(1);
+        let texel_count = (w as usize) * (h as usize);
+        let mut residuals = Vec::with_capacity(texel_count);
+        let mut sum_l2 = 0.0_f64;
+        let mut sum_ldr = [0.0_f64; 3];
+
+        for y in 0..h {
+            let v = (y as f32 + 0.5) / (h as f32);
+            for x in 0..w {
+                let u = (x as f32 + 0.5) / (w as f32);
+                let base_sample = kan_base.sample(u, v, 0.0, 0.0);
+                let br = base_sample.0[CH_DIFFUSE_R].x;
+                let bg = base_sample.0[CH_DIFFUSE_G].x;
+                let bb = base_sample.0[CH_DIFFUSE_B].x;
+
+                let idx = ((y as usize) * (w as usize) + (x as usize)) * 4;
+                let (tr, tg, tb) = if idx + 2 < rgba8_targets.len() {
+                    (
+                        f32::from(rgba8_targets[idx]) / 255.0,
+                        f32::from(rgba8_targets[idx + 1]) / 255.0,
+                        f32::from(rgba8_targets[idx + 2]) / 255.0,
+                    )
+                } else {
+                    (br, bg, bb)
+                };
+                let dr = tr - br;
+                let dg = tg - bg;
+                let db = tb - bb;
+                let luma_res = 0.2126 * dr + 0.7152 * dg + 0.0722 * db;
+                residuals.push(luma_res);
+
+                let lf = f64::from(luma_res);
+                sum_l2 += lf * lf;
+                sum_ldr[0] += lf * f64::from(dr);
+                sum_ldr[1] += lf * f64::from(dg);
+                sum_ldr[2] += lf * f64::from(db);
+            }
+        }
+
+        let residual_rgb_weights = if sum_l2 > 1e-9 {
+            [
+                (sum_ldr[0] / sum_l2).clamp(-4.0, 4.0) as f32,
+                (sum_ldr[1] / sum_l2).clamp(-4.0, 4.0) as f32,
+                (sum_ldr[2] / sum_l2).clamp(-4.0, 4.0) as f32,
+            ]
+        } else {
+            [1.0, 1.0, 1.0]
+        };
+
+        // Two normalized 2-level codebooks (`centroids[0]` / `centroids[1]` are the
+        // two reconstruction levels; the upper two slots are unused in 1-bit mode
+        // but kept so `LloydMax2BitCodebook::decode` stays valid).
+        let mut codebooks = [
+            LloydMax2BitCodebook {
+                centroids: [-0.75, 0.25, 0.25, 0.25],
+            },
+            LloydMax2BitCodebook {
+                centroids: [-0.25, 0.75, 0.75, 0.75],
+            },
+        ];
+
+        let tiles_x = (w as usize).div_ceil(16);
+        let tiles_y = (h as usize).div_ceil(8);
+        let num_tiles = tiles_x * tiles_y;
+        let mut tile_state: Vec<(f32, f32, u8)> = vec![(0.0, 1e-4, 0); num_tiles];
+
+        for _iter in 0..5 {
+            let mut cb_num = [[0.0_f64; 2]; 2];
+            let mut cb_den = [[0.0_f64; 2]; 2];
+
+            for ty in 0..tiles_y {
+                let y0 = ty * 8;
+                let y1 = (y0 + 8).min(h as usize);
+                for tx in 0..tiles_x {
+                    let x0 = tx * 16;
+                    let x1 = (x0 + 16).min(w as usize);
+                    let tid = ty * tiles_x + tx;
+
+                    let mut r_min = f32::INFINITY;
+                    let mut r_max = f32::NEG_INFINITY;
+                    for y in y0..y1 {
+                        for x in x0..x1 {
+                            let r = residuals[y * (w as usize) + x];
+                            r_min = r_min.min(r);
+                            r_max = r_max.max(r);
+                        }
+                    }
+
+                    let mut best_err = f64::INFINITY;
+                    let mut best_params = tile_state[tid];
+                    let mut best_qs = Vec::with_capacity((y1 - y0) * (x1 - x0));
+
+                    for cb_idx in 0..2u8 {
+                        let cb = &codebooks[cb_idx as usize];
+                        let c_lo = cb.centroids[0];
+                        let c_hi = cb.centroids[1];
+                        let c_mid = 0.5 * (c_lo + c_hi);
+                        let c_span = (c_hi - c_lo).max(1e-4);
+                        let mut span = ((r_max - r_min) / c_span).max(1e-4);
+                        let mut bias = r_min - span * c_lo;
+
+                        let mut local_qs = vec![0u8; (y1 - y0) * (x1 - x0)];
+                        for _inner in 0..3 {
+                            let mut n = 0.0_f64;
+                            let mut sc = 0.0_f64;
+                            let mut sc2 = 0.0_f64;
+                            let mut sr = 0.0_f64;
+                            let mut scr = 0.0_f64;
+                            let mut k = 0;
+                            for y in y0..y1 {
+                                for x in x0..x1 {
+                                    let r = residuals[y * (w as usize) + x];
+                                    let q = u8::from((r - bias) / span >= c_mid);
+                                    local_qs[k] = q;
+                                    k += 1;
+                                    let c = f64::from(cb.centroids[q as usize]);
+                                    let rf = f64::from(r);
+                                    n += 1.0;
+                                    sc += c;
+                                    sc2 += c * c;
+                                    sr += rf;
+                                    scr += c * rf;
+                                }
+                            }
+                            let det = n * sc2 - sc * sc;
+                            if det > 1e-9 {
+                                bias = ((sr * sc2 - sc * scr) / det) as f32;
+                                span = (((n * scr - sc * sr) / det) as f32).max(1e-4);
+                            }
+                        }
+
+                        let mut err = 0.0_f64;
+                        let mut k = 0;
+                        for y in y0..y1 {
+                            for x in x0..x1 {
+                                let r = residuals[y * (w as usize) + x];
+                                let q = u8::from((r - bias) / span >= c_mid);
+                                local_qs[k] = q;
+                                k += 1;
+                                let recon = f64::from(bias + span * cb.centroids[q as usize]);
+                                let d = f64::from(r) - recon;
+                                err += d * d;
+                            }
+                        }
+
+                        if err < best_err {
+                            best_err = err;
+                            best_params = (bias, span, cb_idx);
+                            best_qs = local_qs;
+                        }
+                    }
+
+                    tile_state[tid] = best_params;
+                    let (bias, span, cb_idx) = best_params;
+                    let mut k = 0;
+                    for y in y0..y1 {
+                        for x in x0..x1 {
+                            let idx = y * (w as usize) + x;
+                            let q = best_qs[k];
+                            k += 1;
+                            let s = f64::from(span);
+                            let diff = f64::from(residuals[idx] - bias);
+                            cb_num[cb_idx as usize][q as usize] += s * diff;
+                            cb_den[cb_idx as usize][q as usize] += s * s;
+                        }
+                    }
+                }
+            }
+
+            for cb_idx in 0..2 {
+                let mut c = [
+                    codebooks[cb_idx].centroids[0],
+                    codebooks[cb_idx].centroids[1],
+                ];
+                for q in 0..2 {
+                    if cb_den[cb_idx][q] > 1e-9 {
+                        c[q] = (cb_num[cb_idx][q] / cb_den[cb_idx][q]) as f32;
+                    }
+                }
+                c.sort_by(|a, b| a.total_cmp(b));
+                let max_abs = c.iter().fold(1e-4_f32, |m, &v| m.max(v.abs()));
+                if max_abs > 1.0 {
+                    for v in &mut c {
+                        *v /= max_abs;
+                    }
+                }
+                codebooks[cb_idx].centroids = [c[0], c[1], c[1], c[1]];
+            }
+        }
+
+        // Same 10-bit 16x8 tile descriptor layout as the 2-bit stream
+        // (bits 0..5 bias, 5..9 span, 9 codebook selector), 3 tiles per word.
+        let mut min_bias = f32::INFINITY;
+        let mut max_bias = f32::NEG_INFINITY;
+        let mut min_span = f32::INFINITY;
+        let mut max_span = f32::NEG_INFINITY;
+        for &(bias, span, _) in &tile_state {
+            min_bias = min_bias.min(bias);
+            max_bias = max_bias.max(bias);
+            min_span = min_span.min(span);
+            max_span = max_span.max(span);
+        }
+        let bias_range = (max_bias - min_bias).max(1e-4);
+        let span_range = (max_span - min_span).max(1e-4);
+
+        let mut tile_params_packed = vec![0u32; num_tiles.div_ceil(3).max(1)];
+        for (tid, &(bias, span, cb_idx)) in tile_state.iter().enumerate() {
+            let bias_u5 = (((bias - min_bias) / bias_range).clamp(0.0, 1.0) * 31.0).round() as u32;
+            let span_u4 = (((span - min_span) / span_range).clamp(0.0, 1.0) * 15.0).round() as u32;
+            let desc10 = (bias_u5 & 0x1F) | ((span_u4 & 0xF) << 5) | (u32::from(cb_idx & 1) << 9);
+            tile_params_packed[tid / 3] |= desc10 << ((tid % 3) * 10);
+        }
+
+        // One bit per texel, 32 texels per u32 word, re-quantized against the
+        // quantized tile descriptors so CPU and WGSL decode agree exactly.
+        let word_count = texel_count.div_ceil(32).max(1);
+        let mut packed_residual_words = vec![0u32; word_count];
+        for ty in 0..tiles_y {
+            let y0 = ty * 8;
+            let y1 = (y0 + 8).min(h as usize);
+            for tx in 0..tiles_x {
+                let x0 = tx * 16;
+                let x1 = (x0 + 16).min(w as usize);
+                let tid = ty * tiles_x + tx;
+                let desc10 = (tile_params_packed[tid / 3] >> ((tid % 3) * 10)) & 0x3FF;
+                let bias = min_bias + (f32::from((desc10 & 0x1F) as u16) / 31.0) * bias_range;
+                let span =
+                    min_span + (f32::from(((desc10 >> 5) & 0xF) as u16) / 15.0) * span_range;
+                let cb = &codebooks[((desc10 >> 9) & 1) as usize];
+                let c_mid = 0.5 * (cb.centroids[0] + cb.centroids[1]);
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        let idx = y * (w as usize) + x;
+                        let q = u32::from((residuals[idx] - bias) / span.max(1e-4) >= c_mid);
+                        packed_residual_words[idx >> 5] |= q << (idx & 31);
+                    }
+                }
+            }
+        }
+
+        Self {
+            width: w,
+            height: h,
+            height_scale,
+            residual_bits: 1,
+            kan_base,
+            codebooks,
+            residual_rgb_weights,
+            min_bias,
+            bias_range,
+            min_span,
+            span_range,
+            tile_params_packed,
+            tile_count: num_tiles,
+            packed_residual_words,
+        }
+    }
+
+    /// Total GPU/VRAM footprint in bytes: `1,520 B` KAN + the full `96 B`
+    /// `FntcV2Uniforms` block (dims, codebooks, weights, ranges, params) +
+    /// packed `16x8` 10-bit tile descriptors + packed residual words.
+    /// The residual payload is the honest per-mode size (`2` or `1` bits per texel).
     #[must_use]
     pub fn total_vram_bytes(&self) -> usize {
         FNTC_V2_KAN_BASE_BYTES
-            + 32
+            + FNTC_V2_UNIFORM_BYTES
             + self.tile_params_packed.len() * std::mem::size_of::<u32>()
             + self.packed_residual_words.len() * std::mem::size_of::<u32>()
     }
@@ -1415,8 +1706,13 @@ impl FntcV2Material {
         let normal = base.surface_normal(self.height_scale).to_array();
 
         let idx = (cy as usize) * (self.width as usize) + (cx as usize);
-        let word = self.packed_residual_words[idx >> 4];
-        let q = ((word >> ((idx & 15) * 2)) & 0x3) as u8;
+        let q = if self.residual_bits <= 1 {
+            let word = self.packed_residual_words[idx >> 5];
+            ((word >> (idx & 31)) & 0x1) as u8
+        } else {
+            let word = self.packed_residual_words[idx >> 4];
+            ((word >> ((idx & 15) * 2)) & 0x3) as u8
+        };
 
         let tiles_x = (self.width as usize).div_ceil(16);
         let tid = (cy as usize / 8) * tiles_x + (cx as usize / 16);
@@ -1466,7 +1762,7 @@ struct FntcV2Uniforms {
     codebook_bimodal: vec4<f32>,
     residual_rgb_weights: vec4<f32>, // xyz: OLS chroma weights, w: min_bias
     tile_ranges: vec4<f32>,          // x: bias_range, y: min_span, z: span_range, w: unused
-    params: vec4<f32>,               // x: height_scale, y: lod, z: wear, w: unused
+    params: vec4<f32>,               // x: height_scale, y: lod, z: wear, w: residual bits (1 or 2)
 };
 
 @group(0) @binding(0) var<storage, read> networks: array<u32>;
@@ -1501,8 +1797,14 @@ fn cs_fntc_v2_hybrid_decode(
     let span = u_v2.tile_ranges.y + (f32((desc10 >> 5u) & 0xFu) / 15.0) * u_v2.tile_ranges.z;
     let cb_sel = (desc10 >> 9u) & 1u;
 
-    let word = residual_2bit[px_idx >> 4u];
-    let q = (word >> ((px_idx & 15u) * 2u)) & 3u;
+    var q = 0u;
+    if (u_v2.params.w > 1.5) {
+        let word = residual_2bit[px_idx >> 4u];
+        q = (word >> ((px_idx & 15u) * 2u)) & 3u;
+    } else {
+        let word = residual_2bit[px_idx >> 5u];
+        q = (word >> (px_idx & 31u)) & 1u;
+    }
     let centroid = select(u_v2.codebook_uniform[q], u_v2.codebook_bimodal[q], cb_sel != 0u);
     let res = bias + span * centroid;
 

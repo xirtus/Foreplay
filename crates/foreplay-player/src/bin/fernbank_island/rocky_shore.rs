@@ -8,6 +8,7 @@ use bevy_math::{Quat, Vec2, Vec3};
 use foreplay_core::rock_forge::cook_rock_recipe;
 use foreplay_ir::rock_recipe::{RockRecipe, RockSilhouette};
 use foreplay_render::water::OceanWaveField;
+use foreplay_terrain::shore_contact::ShoreMemorySnapshot;
 use winit::{
     application::ApplicationHandler,
     event::{ElementState, WindowEvent},
@@ -383,6 +384,7 @@ impl Study {
             end % 2 == 0,
             site.anchor.id,
             &self.fuel_changes[..end],
+            &self.sim.memory_snapshot(),
         )?;
         Ok(format!(
             "{} · checkpoint saved · rest comfort {:.0}%",
@@ -560,6 +562,35 @@ impl Study {
         renderer.update_dynamic_barrel(&self.water, &self.water_indices);
     }
 
+    fn contact_receipt(&self) -> serde_json::Value {
+        let contact = self.sim.contact_field();
+        let max_film = contact.film().iter().copied().fold(0.0_f32, f32::max);
+        let max_pore = contact.pore().iter().copied().fold(0.0_f32, f32::max);
+        let mean_pore = contact.pore().iter().map(|&value| f64::from(value)).sum::<f64>()
+            / contact.cell_count().max(1) as f64;
+        let head = contact.head_m();
+        let head_min = head.iter().copied().fold(f32::INFINITY, f32::min);
+        let head_max = head.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        serde_json::json!({
+            "tick": contact.tick(),
+            "revision": contact.revision(),
+            "state_hash": contact.state_hash_hex(),
+            "film_max": max_film,
+            "pore_max": max_pore,
+            "pore_mean": mean_pore,
+            "film_cells_above_0_10": contact.film_cells_above(0.10),
+            "pore_cells_above_0_15": contact.pore_cells_above(0.15),
+            "head_min_m": head_min,
+            "head_max_m": head_max,
+            "head_is_bounded_derived_table": true,
+            "foam_residue_revision": self.sim.foam_residue().revision(),
+            "foam_residue_state_hash": format!("{:016x}", self.sim.foam_residue().state_hash()),
+            "stranded_foam_cells": self.sim.stranded_foam_cells,
+            "peak_stranded_foam": self.sim.peak_stranded_foam,
+            "stranded_foam_total": self.sim.stranded_foam_total(),
+        })
+    }
+
     fn receipt(&self) -> serde_json::Value {
         serde_json::json!({
             "ticks": self.sim.tick,
@@ -574,6 +605,7 @@ impl Study {
             "volume_residual_m3": self.sim.volume_error_m3(),
             "rendered_crest_z_m": self.visible_crest,
             "dragon_state": self.dragon.phase().label(),
+            "shore_contact": self.contact_receipt(),
         })
     }
 }
@@ -929,6 +961,59 @@ pub(super) fn verify() -> Result<(), String> {
             "obstacle control did not isolate interactions ({deflection:.3} m³)"
         ));
     }
+    // S0 wetness field gates: finite/bounded two-layer state, the deterministic
+    // persistence fixture and a feedback-off control that leaves water alone.
+    let contact = study.sim.contact_field();
+    let layers_finite = contact
+        .film()
+        .iter()
+        .chain(contact.pore())
+        .chain(contact.head_m())
+        .all(|value| value.is_finite());
+    let layers_bounded = contact
+        .film()
+        .iter()
+        .chain(contact.pore())
+        .all(|value| (0.0..=1.0).contains(value))
+        && study
+            .sim
+            .foam_residue()
+            .density()
+            .iter()
+            .all(|value| value.is_finite() && (0.0..=1.0).contains(value));
+    if !layers_finite || !layers_bounded {
+        return Err("shore contact state is not finite and bounded".into());
+    }
+    if contact.revision() != study.sim.tick {
+        return Err(format!(
+            "shore contact revision {} disagrees with tick {}",
+            contact.revision(),
+            study.sim.tick
+        ));
+    }
+    let s0 = foreplay_terrain::shore_contact::s0_fixture().map_err(|err| err.to_string())?;
+    if !s0.seed_gate_passed {
+        return Err(format!("S0 wetness seed gate failed: {s0:?}"));
+    }
+    let mut feedback = Study::new(true)?;
+    let mut frozen = Study::new(true)?;
+    frozen.sim.contact_feedback = false;
+    for _ in 0..240 {
+        feedback.step();
+        frozen.step();
+    }
+    let water_identical = feedback.sim.grid.water_depth == frozen.sim.grid.water_depth
+        && feedback.sim.grid.flux_x == frozen.sim.grid.flux_x
+        && feedback.sim.grid.flux_z == frozen.sim.grid.flux_z
+        && feedback.sim.grid.foam == frozen.sim.grid.foam
+        && feedback.sim.volume_error_m3() == frozen.sim.volume_error_m3();
+    if !water_identical
+        || feedback.sim.contact_field().state_hash() == frozen.sim.contact_field().state_hash()
+    {
+        return Err(
+            "shore contact feedback-off control did not isolate field state from water/volume".into(),
+        );
+    }
     let mut live = Study::new(true)?;
     for tick in 0..144 {
         if matches!(tick, 49 | 88) {
@@ -941,18 +1026,51 @@ pub(super) fn verify() -> Result<(), String> {
     while restored.sim.tick < live.sim.tick {
         restored.replay_step(&live.fuel_changes, &mut progress);
     }
+    let saved_memory = live.sim.memory_snapshot();
+    let saved_memory_json = serde_json::to_vec(&saved_memory).map_err(|err| err.to_string())?;
+    let saved_memory_bytes = saved_memory_json.len();
+    let decoded_memory: ShoreMemorySnapshot =
+        serde_json::from_slice(&saved_memory_json).map_err(|err| err.to_string())?;
+    if decoded_memory != saved_memory {
+        return Err("shore contact memory snapshot did not survive a serde round-trip".into());
+    }
     if restored.fuel != live.fuel
         || restored.hearths[0].light(restored.sim.tick as f32 * DT)
             != live.hearths[0].light(live.sim.tick as f32 * DT)
         || restored.sim.grid.foam != live.sim.grid.foam
         || restored.sim.grid.water_depth != live.sim.grid.water_depth
+        || restored.sim.memory_snapshot() != saved_memory
     {
-        return Err("checkpoint replay diverged from continuous fuel, foam or water state".into());
+        return Err("checkpoint replay diverged from continuous fuel, foam, water or contact state".into());
+    }
+    // Restore the saved contact/foam memory exactly as the checkpoint path does,
+    // then prove 10 s of continued simulation stays bit-identical.
+    restored
+        .sim
+        .restore_memory(decoded_memory)
+        .map_err(|err| format!("shore memory restore failed: {err}"))?;
+    if restored.sim.memory_snapshot() != saved_memory {
+        return Err("shore contact snapshot restore changed the replayed state".into());
+    }
+    for _ in 0..600 {
+        live.step();
+        restored.step();
+    }
+    if live.sim.grid.foam != restored.sim.grid.foam
+        || live.sim.grid.water_depth != restored.sim.grid.water_depth
+        || live.sim.contact_field().state_hash() != restored.sim.contact_field().state_hash()
+        || live.sim.memory_snapshot() != restored.sim.memory_snapshot()
+    {
+        return Err("shore contact state diverged in the 10 s after checkpoint reload".into());
     }
     let mut receipt = study.receipt();
+    receipt["s0_wetness_fixture"] =
+        serde_json::to_value(&s0).map_err(|err| err.to_string())?;
+    receipt["shore_memory_snapshot_bytes"] = saved_memory_bytes.into();
     while study.sim.tick < 1200 {
         study.step();
     }
+    receipt["shore_contact_at_tick_1200"] = study.contact_receipt();
     let windbreak = CAMP_ANCHORS[1];
     let tidewatch = CAMP_ANCHORS[2];
     if study.weather.rain < 0.7
@@ -1269,6 +1387,7 @@ struct Restore {
     changes: Vec<u32>,
     cursor: usize,
     camp: CampId,
+    memory: Option<ShoreMemorySnapshot>,
 }
 
 impl ShoreApp {
@@ -1306,19 +1425,21 @@ impl ShoreApp {
     }
 
     fn restore_checkpoint(&mut self) -> Result<bool, String> {
-        let Some((target, fuel, camp, changes)) = shore_checkpoint::load()? else {
+        let Some(checkpoint) = shore_checkpoint::load()? else {
             return Ok(false);
         };
+        let target = checkpoint.tick;
         let mut study = Study::new(true)?;
         if target == 0 {
-            study.fuel = fuel;
+            study.fuel = checkpoint.fuel;
         }
         self.restore = Some(Restore {
             study,
             target,
-            changes,
+            changes: checkpoint.changes,
             cursor: 0,
-            camp,
+            camp: checkpoint.camp,
+            memory: checkpoint.memory,
         });
         Ok(true)
     }
@@ -1331,6 +1452,16 @@ impl ShoreApp {
             }
             if load.study.sim.tick == load.target {
                 let mut load = self.restore.take().expect("finished restore");
+                // The deterministic replay rebuilds water and foam; the saved
+                // contact/stranded snapshot replaces the rebuilt memory exactly.
+                if let Some(memory) = load.memory.take() {
+                    if let Err(reason) = load.study.sim.restore_memory(memory) {
+                        self.result = Err(format!(
+                            "checkpoint contact snapshot restore failed: {reason}"
+                        ));
+                        return;
+                    }
+                }
                 load.study.fuel_changes = load.changes;
                 self.study = load.study;
                 let wanted = CAMP_ANCHORS

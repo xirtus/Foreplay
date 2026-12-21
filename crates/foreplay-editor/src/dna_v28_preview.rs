@@ -499,3 +499,133 @@ pub fn render_official_mc_tina_face_acceptance(
     let rgba = render_dna_v28_preview_rgba(&frame, width, height)?;
     Ok((frame, rgba))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture_or_skip() -> Option<McTinaDnaFixture> {
+        match locate_mc_tina_dna_fixture() {
+            Some(fixture) => Some(fixture),
+            None => {
+                eprintln!(
+                    "skipping official MC Tina DnaV28 preview test: set {MC_TINA_FACE_DNA_ENV} to \
+                     SKM_Face_DNA.dna and {MC_TINA_BODY_DNA_ENV} to the body DNA (or restore \
+                     port_mounts/persona-mc-tina-dna/)"
+                );
+                None
+            }
+        }
+    }
+
+    fn jaw_open_raw(character: &DnaV28Character) -> Vec<f32> {
+        let mut raw = vec![0.0; character.document.definition.raw_control_names.len()];
+        let index = character
+            .document
+            .definition
+            .raw_control_names
+            .iter()
+            .position(|name| name == "CTRL_expressions.jawOpen")
+            .expect("jawOpen raw control");
+        raw[index] = 1.0;
+        raw
+    }
+
+    #[test]
+    fn official_mc_tina_face_dna_v28_character_evaluate_skin_preview_metrics() {
+        let Some(fixture) = fixture_or_skip() else {
+            return;
+        };
+        let face = load_dna_v28_character(&fixture.face).unwrap();
+        assert_eq!(face.document.version, [2, 8]);
+        assert_eq!(face.document.definition.raw_control_names.len(), 263);
+        let raw = vec![0.0_f32; 263];
+        let neutral = evaluate_dna_v28_preview(&face, &raw, 0).unwrap();
+        assert_eq!(neutral.lod, 0);
+        assert_eq!(neutral.mesh_count, MC_TINA_FACE_LOD0_MESHES);
+        assert_eq!(neutral.position_count, MC_TINA_FACE_LOD0_POSITIONS);
+        assert_eq!(neutral.layout_vertex_count, neutral.positions.len());
+        assert_eq!(neutral.layout_vertex_count, neutral.uvs.len());
+        assert!(neutral.triangle_count > 0);
+        assert_eq!(neutral.joint_output_count, 870 * 9);
+        assert_eq!(neutral.moved_vertices, 0);
+        assert_eq!(neutral.max_displacement_m, 0.0);
+        assert!(neutral.bounds_min_m[1] < neutral.bounds_max_m[1]);
+
+        let raw = jaw_open_raw(&face);
+        let jaw = evaluate_dna_v28_preview(&face, &raw, 0).unwrap();
+        assert_eq!(jaw.mesh_count, 9);
+        assert_eq!(jaw.position_count, 33_845);
+        assert!(jaw.moved_vertices > 0, "jawOpen must move the face skin");
+        assert!(jaw.max_displacement_m > 0.0);
+        assert!(jaw.moved_vertices < jaw.layout_vertex_count);
+        assert!(jaw.nonzero_joint_outputs > 0);
+    }
+
+    #[test]
+    fn dna_v28_character_preview_matches_direct_evaluator_and_legacy_output_shape() {
+        let Some(fixture) = fixture_or_skip() else {
+            return;
+        };
+        let face = load_dna_v28_character(&fixture.face).unwrap();
+        let raw = jaw_open_raw(&face);
+        let parity = compare_dna_v28_character_to_direct(&face, &raw, 0).unwrap();
+        assert_eq!(parity.joint_output_values, 870 * 9);
+        assert_eq!(parity.max_joint_output_delta, 0.0);
+        assert_eq!(parity.vertex_count, 33_845);
+        assert_eq!(parity.max_position_delta_m, 0.0);
+        assert_eq!(parity.mean_position_delta_m, 0.0);
+        assert_eq!(parity.differing_positions, 0);
+
+        let legacy = legacy_output_metrics(&face, &raw, 0).unwrap();
+        assert_eq!(legacy.psd_values, 808);
+        assert_eq!(legacy.joint_deltas, 870);
+        assert_eq!(legacy.blendshape_weights, 0);
+        assert!(legacy.nonzero_joint_deltas > 0);
+
+        // The authoring-DNA 2.5 / runtime 2.8 streams are not legacy DnaReader
+        // streams: the old 263->808 rig solver cannot be built from either.
+        for path in [&fixture.face, &fixture.body] {
+            let bytes = fs::read(path).unwrap();
+            let mut reader = foreplay_persona::dna_codec::DnaReader::new(&bytes);
+            assert!(
+                reader.parse_full_layers().is_err(),
+                "legacy DnaReader unexpectedly decoded {}",
+                path.display()
+            );
+        }
+    }
+
+    #[test]
+    fn dna_v28_character_preview_renders_clay_rgba_from_the_owned_character() {
+        let Some(fixture) = fixture_or_skip() else {
+            return;
+        };
+        let face = load_dna_v28_character(&fixture.face).unwrap();
+        let raw = jaw_open_raw(&face);
+        let frame = evaluate_dna_v28_preview(&face, &raw, 0).unwrap();
+        match render_dna_v28_preview_rgba(&frame, 384, 384) {
+            Ok(rgba) => {
+                assert_eq!(rgba.len(), 384 * 384 * 4);
+                assert!(rgba.iter().any(|&byte| byte != 0));
+            }
+            Err(error) => eprintln!("skipping DnaV28 wgpu render assertion: {error}"),
+        }
+        let _ = fixture;
+    }
+
+    #[test]
+    fn official_mc_tina_body_dna_v28_character_preview_metrics() {
+        let Some(fixture) = fixture_or_skip() else {
+            return;
+        };
+        let body = load_dna_v28_character(&fixture.body).unwrap();
+        assert_eq!(body.document.definition.raw_control_names.len(), 176);
+        let raw = vec![0.0_f32; 176];
+        let frame = evaluate_dna_v28_preview(&body, &raw, 0).unwrap();
+        assert_eq!(frame.position_count, MC_TINA_BODY_LOD0_POSITIONS);
+        assert_eq!(frame.joint_output_count, 342 * 9);
+        assert_eq!(frame.moved_vertices, 0);
+        assert!(frame.triangle_count > 0);
+    }
+}

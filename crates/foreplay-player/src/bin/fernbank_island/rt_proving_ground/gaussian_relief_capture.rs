@@ -314,8 +314,13 @@ struct FitDiagnostics {
     dense_fit_vs_remapped_holoprism_height_rms_m: f64,
     dense_holoprism_vs_texel_bilinear_height_rms_m: f64,
     dense_remapped_holoprism_vs_texel_bilinear_height_rms_m: f64,
+    gaussian_height_bounds_m: [f64; 2],
+    gaussian_eval_env_amp_m: f32,
+    holoprism_amplitude_m: f32,
     gaussian_slope_bound_uv: f32,
     holoprism_lipschitz_slope_bound_uv: f32,
+    gaussian_eval_ao_slope_term: f32,
+    holoprism_eval_ao_slope_term: f32,
 }
 
 fn measure_fit_diagnostics(
@@ -374,7 +379,7 @@ fn measure_fit_diagnostics(
             );
             let slope_sq_elem = f64::from(slope_delta.x).powi(2) + f64::from(slope_delta.y).powi(2);
             slope_sq += slope_sq_elem;
-            slope_max = slope_max.max(slope_sq_elem.sqrt());
+            slope_max = slope_max.max(slope_sq_elem.sqrt() as f32);
             let remap_delta = sample.height_m - remapped_jet.height_m;
             fit_vs_remap_sq += f64::from(remap_delta).powi(2);
             holo_vs_bilinear_sq += f64::from(jet.height_m - bilinear).powi(2);
@@ -382,6 +387,15 @@ fn measure_fit_diagnostics(
         }
     }
     let dense_samples = f64::from(dense_grid * dense_grid);
+    let gaussian_height_bounds_m = fit.height_bounds_m();
+    let gaussian_eval_env_amp_m =
+        tile.height_bounds_f0[0].abs().max(tile.height_bounds_f0[1].abs());
+    let holoprism_amplitude_m = tile.holoprism.amplitude_m;
+    let gaussian_slope_bound_uv = (fit.maximum_slope() * f64::from(size_m)) as f32;
+    let holoprism_lipschitz_slope_bound_uv = tile.holoprism.lipschitz_max_slope;
+    // The eval shader's AO formula is `clamp(1 - 0.55 * depth_def * slope_term)`, with
+    // `slope_term = clamp(lip_s / (lip_s + 2), 0, 1)` and the Lipschitz value above as `lip_s`.
+    let ao_slope_term = |lip: f32| (lip / (lip + 2.0)).clamp(0.0, 1.0);
     Ok(FitDiagnostics {
         fitted_lobe_count: fit.lobe_count(),
         dense_grid,
@@ -397,8 +411,13 @@ fn measure_fit_diagnostics(
         dense_remapped_holoprism_vs_texel_bilinear_height_rms_m: (remap_vs_bilinear_sq
             / dense_samples)
             .sqrt(),
-        gaussian_slope_bound_uv: (fit.maximum_slope() * f64::from(size_m)) as f32,
-        holoprism_lipschitz_slope_bound_uv: tile.holoprism.lipschitz_max_slope,
+        gaussian_height_bounds_m,
+        gaussian_eval_env_amp_m,
+        holoprism_amplitude_m,
+        gaussian_slope_bound_uv,
+        holoprism_lipschitz_slope_bound_uv,
+        gaussian_eval_ao_slope_term: ao_slope_term(gaussian_slope_bound_uv),
+        holoprism_eval_ao_slope_term: ao_slope_term(holoprism_lipschitz_slope_bound_uv),
     })
 }
 

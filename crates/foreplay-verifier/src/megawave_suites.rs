@@ -2019,24 +2019,53 @@ pub fn verify_megawave_causal_audio_sim_net_splats_suite() -> VerificationReceip
     }
 
     // 4. foreplay-sim CausalEcsWorld determinism + >= 10,000 ticks/sec throughput gate.
+    //
+    // A single 1,000-tick sample is only ~13-45 ms here, so one scheduling hiccup on a
+    // shared build host can move it 5-10x (identical scenario observed at 4,376 tps with
+    // load avg ~21, and 111,570 tps when warmed). Gate on the median of 7 independent
+    // fresh-world samples against the unchanged 10,000 ticks/sec threshold; report all
+    // samples. Determinism is checked per sample (both worlds) and across samples.
     cases_executed.set(cases_executed.get() + 1);
-    let mut ecs_a = CausalEcsWorld::new(120);
-    let mut ecs_b = CausalEcsWorld::new(120);
-    let c0 = WorldFieldCell32::with_card(ResponseCardId::DryTimber, 25.0);
-    ecs_a
-        .world_field_mut()
-        .set_cell(FieldCellCoord { x: 0, y: 0, z: 0 }, c0);
-    ecs_b
-        .world_field_mut()
-        .set_cell(FieldCellCoord { x: 0, y: 0, z: 0 }, c0);
-    let t0 = Instant::now();
-    ecs_a.step_ticks(1_000);
-    let secs = t0.elapsed().as_secs_f64().max(1e-9);
-    ecs_b.step_ticks(1_000);
-    let tps = 1_000.0 / secs;
-    if ecs_a.digest() != ecs_b.digest() || tps < 10_000.0 {
-        eprintln!("foreplay-sim CausalEcsWorld determinism/tps failed: tps={tps:.1}");
+    const TPS_SAMPLES: usize = 7;
+    const TPS_THRESHOLD: f64 = 10_000.0;
+    let mut tps_samples = [0.0_f64; TPS_SAMPLES];
+    let mut tps_deterministic = true;
+    let mut tps_reference_digest: Option<u64> = None;
+    for tps_sample in &mut tps_samples {
+        let mut ecs_a = CausalEcsWorld::new(120);
+        let mut ecs_b = CausalEcsWorld::new(120);
+        let c0 = WorldFieldCell32::with_card(ResponseCardId::DryTimber, 25.0);
+        ecs_a
+            .world_field_mut()
+            .set_cell(FieldCellCoord { x: 0, y: 0, z: 0 }, c0);
+        ecs_b
+            .world_field_mut()
+            .set_cell(FieldCellCoord { x: 0, y: 0, z: 0 }, c0);
+        let t0 = Instant::now();
+        ecs_a.step_ticks(1_000);
+        let secs = t0.elapsed().as_secs_f64().max(1e-9);
+        ecs_b.step_ticks(1_000);
+        let digest_a = ecs_a.digest();
+        let digest_b = ecs_b.digest();
+        if digest_a != digest_b || tps_reference_digest.is_some_and(|d| d != digest_a) {
+            tps_deterministic = false;
+        }
+        tps_reference_digest.get_or_insert(digest_a);
+        *tps_sample = 1_000.0 / secs;
+    }
+    let mut tps_sorted = tps_samples;
+    tps_sorted.sort_by(f64::total_cmp);
+    let tps_median = tps_sorted[TPS_SAMPLES / 2];
+    let tps_min = tps_sorted[0];
+    if !tps_deterministic || tps_median < TPS_THRESHOLD {
+        eprintln!(
+            "foreplay-sim CausalEcsWorld determinism/tps failed: median_tps={tps_median:.1} min_tps={tps_min:.1} threshold={TPS_THRESHOLD:.0} deterministic={tps_deterministic} samples={tps_samples:?}"
+        );
         invariants_held = false;
+    } else {
+        eprintln!(
+            "foreplay-sim CausalEcsWorld determinism/tps passed: median_tps={tps_median:.1} min_tps={tps_min:.1} threshold={TPS_THRESHOLD:.0} samples={tps_samples:?}"
+        );
     }
 
     // 5. RelightableCausalSplat48 KHR_spz 10-10-10-2 quat round-trip + WGSL Naga + GPU LSD radix sort parity.

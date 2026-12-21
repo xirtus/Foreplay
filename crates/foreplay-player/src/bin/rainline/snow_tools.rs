@@ -612,4 +612,74 @@ mod tests {
                 < 0.01
         );
     }
+
+    #[test]
+    fn pack_action_compacts_the_aimed_field_and_refuses_an_invalid_aim() {
+        let lane = Lane::new().unwrap();
+        let mut field = Field::new(lane);
+        let mut tools = SnowTools::default();
+        let point = lane.point(5.0, 0.55);
+        for _ in 0..2 {
+            assert!(tools.dig(point, &mut field));
+        }
+        let before = field.material_sample(point);
+        let penetration = field.boot_contact(point).unwrap().penetration_m;
+        // Aim straight down onto the dug patch with the same target() ray Dig
+        // and Wall use.
+        let eye = Vec3::new(point.x, field.surface_at(point) + 1.0, point.y);
+        let aim = Vec3::NEG_Y;
+        assert!(tools.apply(SnowAction::Pack, eye, aim, &mut field));
+        let receipt = tools.receipt();
+        assert_eq!(receipt.field_pack_count, 1);
+        assert!(receipt.field_pack_kg > 0.0);
+        assert!(receipt.field_compacted_m3 > 0.0);
+        assert!(receipt.field_pack_work_j > 0.0);
+        assert!(receipt.packed_process_kg > 0.0);
+        assert_eq!(receipt.loose_kg, 0.0);
+        let after = field.material_sample(point);
+        assert!(
+            after.packing > before.packing && after.bond > before.bond,
+            "Pack changed the receipt but not the field material"
+        );
+        assert!(
+            field.boot_contact(point).unwrap().penetration_m < penetration,
+            "Pack did not reduce later boot penetration"
+        );
+
+        // Invalid aim outside the playable field: no partial write anywhere.
+        let saved_field = serde_json::to_value(&field).unwrap();
+        let saved_tools = tools.checkpoint();
+        let outside = lane.point(30.0, 0.0);
+        let eye = Vec3::new(outside.x, 5.0, outside.y);
+        let look = Vec3::new(lane.forward.x, 0.0, lane.forward.y);
+        assert!(!tools.apply(SnowAction::Pack, eye, look, &mut field));
+        assert_eq!(serde_json::to_value(&field).unwrap(), saved_field);
+        assert_eq!(tools.checkpoint(), saved_tools);
+    }
+
+    #[test]
+    fn wall_courses_deposit_packing_and_bond_state() {
+        let lane = Lane::new().unwrap();
+        let mut field = Field::new(lane);
+        let mut tools = SnowTools::default();
+        tools.packed_kg = 12.0;
+        let wall = lane.point(4.2, -0.95);
+        let before = field.surface_at(wall);
+        assert!(tools.wall(wall, lane.forward, &mut field));
+        let receipt = tools.receipt();
+        assert!(receipt.wall_packing > 0.5);
+        assert!(receipt.wall_bond > 0.4);
+        assert_eq!(receipt.wall_wetness, 0.0);
+        let sample = field.material_sample(wall);
+        assert!(
+            sample.packing > 0.5 && sample.bond > 0.4,
+            "wall deposited depth without material state"
+        );
+        let first_height = field.surface_at(wall);
+        assert!(first_height > before);
+        assert!(tools.wall(wall, lane.forward, &mut field));
+        assert!(field.surface_at(wall) > first_height);
+        assert_eq!(tools.receipt().wall_placements, 2);
+        assert!((tools.receipt().wall_packing - receipt.wall_packing).abs() < 1.0e-6);
+    }
 }

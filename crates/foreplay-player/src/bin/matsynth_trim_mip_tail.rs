@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 use foreplay_ir::trim_mip_tail::{
     TRIM_MIP_TAIL_FORMAT_VERSION, TRIM_MIP_TAIL_MAX_MIP_LEVEL, TRIM_MIP_TAIL_SCHEMA,
     TrimMipTailArtifact, TrimMipTailLevel, TrimMipTailManifest, TrimMipTailRegion,
-    TrimMipTailSampling, TrimMipTailSamplingScope, trim_mip_tail_dimension,
+    TrimMipTailSampling, TrimMipTailSamplingScope,
 };
 use foreplay_ir::trim_sheet::{TrimSheetRegion, TrimSheetSpec};
 use image::{Rgb, RgbImage};

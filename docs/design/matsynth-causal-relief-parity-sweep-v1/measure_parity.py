@@ -62,6 +62,28 @@ def run_ffmpeg(a: Path, b: Path, filter_name: str, crop: bool) -> tuple[float, s
     return (float(value) if value != "inf" else float("inf")), " ".join(command)
 
 
+def central_crop_mean_luma(path: Path) -> tuple[float, list[int]]:
+    """Mean sRGB-encoded RGB and BT.709 luma over the central tile crop (0-255 scale)."""
+    command = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-i",
+        str(path),
+        "-vf",
+        f"crop={CROP},scale=1:1:flags=area",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgb24",
+        "-",
+    ]
+    result = subprocess.run(command, capture_output=True, check=True)
+    rgb = list(result.stdout[:3])
+    luma = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+    return round(luma, 3), rgb
+
+
 def measure_dir(directory: Path) -> dict:
     holoprism = directory / "fernbank_holoprism.png"
     gaussian = directory / "fernbank_gaussian.png"
@@ -71,6 +93,8 @@ def measure_dir(directory: Path) -> dict:
     full_psnr, full_psnr_command = run_ffmpeg(holoprism, gaussian, "psnr", crop=False)
     crop_ssim, crop_ssim_command = run_ffmpeg(holoprism, gaussian, "ssim", crop=True)
     crop_psnr, crop_psnr_command = run_ffmpeg(holoprism, gaussian, "psnr", crop=True)
+    holo_luma, holo_rgb = central_crop_mean_luma(holoprism)
+    gauss_luma, gauss_rgb = central_crop_mean_luma(gaussian)
     entry = {
         "label": directory.name,
         "directory": directory.name,
@@ -78,6 +102,8 @@ def measure_dir(directory: Path) -> dict:
         "full_frame_psnr_db": full_psnr if full_psnr != float("inf") else "inf",
         "central_200x140_at_60_50_ssim": crop_ssim,
         "central_200x140_at_60_50_psnr_db": crop_psnr if crop_psnr != float("inf") else "inf",
+        "central_crop_mean_luma_8bit": {"holoprism": holo_luma, "gaussian": gauss_luma},
+        "central_crop_mean_rgb_8bit": {"holoprism": holo_rgb, "gaussian": gauss_rgb},
         "artifacts": {
             name: sha256(directory / name)
             for name in (

@@ -43,8 +43,9 @@ use foreplay_polyamour::sop_dag::{
 use foreplay_polyamour::wrangle_vm::{CompiledWrangle, WrangleError};
 use foreplay_render::ntc::{
     CH_AO, CH_DIFFUSE_B, CH_DIFFUSE_G, CH_DIFFUSE_R, CH_DISPLACEMENT, CH_ROUGHNESS,
-    FNTC_V2_KAN_BASE_BYTES, FNTC_V2_KAN_BUDGET_BYTES, FNTC_V2_MAGIC, FNTC_V2_VERSION,
-    FntcV2Material, LloydMax2BitCodebook, TT_BTF_MAX_BYTES, TT_BTF_MAX_RANK, TensorTrainBtf6D,
+    FNTC_V2_KAN_BASE_BYTES, FNTC_V2_KAN_BUDGET_BYTES, FNTC_V2_MAGIC, FNTC_V2_UNIFORM_BYTES,
+    FNTC_V2_VERSION, FntcV2Material, LloydMax2BitCodebook, TT_BTF_MAX_BYTES, TT_BTF_MAX_RANK,
+    TensorTrainBtf6D, f16_bits_to_f32, f32_to_f16_bits,
 };
 use foreplay_render::perceptual::{compute_psnr_rgba8, compute_ssim_rgba8};
 use foreplay_terrain::poly_cop::{
@@ -59,6 +60,12 @@ pub const MAX_FHDA_RECIPE_BYTES: usize = 4096;
 
 /// Minimum perceptual SSIM required by the `.fntc-v2` offline baker gate.
 pub const FNTC_V2_SSIM_GATE: f64 = 0.985;
+
+/// Compression ratio (vs BC7 PBR13) the `.fntc-v2` offline baker treats as its
+/// rate target. When the cheap closed-form bake misses it, the baker first tries
+/// the 1-bit residual stream and then spends time on the nonlinear KAN hidden
+/// layer refinement. It is an effort heuristic, never a quality waiver.
+pub const FNTC_V2_TARGET_COMPRESSION_RATIO_VS_BC7: f64 = 15.0;
 
 /// Errors emitted by the MandalaEffect offline causal compiler.
 #[derive(Clone, Debug, PartialEq, Error)]
@@ -1832,31 +1839,138 @@ impl FntcV2Baker {
             assert!(FNTC_V2_KAN_BASE_BYTES <= FNTC_V2_KAN_BUDGET_BYTES);
         }
 
-        // Fit spatial Chebyshev harmonics for RGB (T0, T1, T2 over periodic sin/cos(2pi u/v))
-        // plus fallback to FntcV2Material::fit_from_rgba8, choosing whichever yields higher SSIM.
-        let kan_spatial = fit_spatial_chebyshev_kan(w, h, target_rgba8);
-        let mat_spatial =
-            FntcV2Material::from_kan_and_targets(w, h, self.height_scale, kan_spatial, target_rgba8);
-        let ssim_spatial = compute_ssim_rgba8(target_rgba8, &mat_spatial.decode_rgba8(), w, h);
-
-        let mat_mean = FntcV2Material::fit_from_rgba8(w, h, target_rgba8, self.height_scale);
-        let ssim_mean = compute_ssim_rgba8(target_rgba8, &mat_mean.decode_rgba8(), w, h);
-
-        let (material, decoded, ssim) = if ssim_spatial >= ssim_mean {
-            let dec = mat_spatial.decode_rgba8();
-            (mat_spatial, dec, ssim_spatial)
-        } else {
-            let dec = mat_mean.decode_rgba8();
-            (mat_mean, dec, ssim_mean)
+        // Candidate list: (material, decoded-SSIM). Selection below prefers the
+        // smallest material (honest `total_vram_bytes`) that clears the SSIM gate,
+        // tie-broken by higher SSIM.
+        let mut candidates: Vec<(FntcV2Material, f64)> = Vec::new();
+        let add_candidate = |candidates: &mut Vec<(FntcV2Material, f64)>,
+                             material: FntcV2Material| {
+            let decoded = material.decode_rgba8();
+            let ssim = compute_ssim_rgba8(target_rgba8, &decoded, w, h);
+            candidates.push((material, ssim));
         };
 
-        if ssim < self.min_ssim_gate {
-            return Err(CausalCompilerError::SsimGateFailed {
-                ssim,
-                required: self.min_ssim_gate,
+        // Fit spatial Chebyshev harmonics for RGB (T0, T1, T2 over periodic sin/cos(2pi u/v))
+        // plus fallback to FntcV2Material::fit_from_rgba8 (mean KAN).
+        let kan_spatial = fit_spatial_chebyshev_kan(w, h, target_rgba8);
+        let mat_spatial = FntcV2Material::from_kan_and_targets(
+            w,
+            h,
+            self.height_scale,
+            kan_spatial.clone(),
+            target_rgba8,
+        );
+        add_candidate(&mut candidates, mat_spatial);
+        let mat_mean = FntcV2Material::fit_from_rgba8(w, h, target_rgba8, self.height_scale);
+        let mean_kan = mat_mean.kan_base.clone();
+        add_candidate(&mut candidates, mat_mean);
+
+        // Only spend bake time chasing the rate target when the fixed KAN+uniform
+        // overhead already leaves enough room for it to be reachable at all.
+        let fixed_bytes = FNTC_V2_KAN_BASE_BYTES + FNTC_V2_UNIFORM_BYTES;
+        let rate_target_reachable = candidates
+            .first()
+            .is_some_and(|(m, _)| {
+                (m.equivalent_bc7_pbr13_bytes() as f64)
+                    / FNTC_V2_TARGET_COMPRESSION_RATIO_VS_BC7
+                    >= fixed_bytes as f64
             });
+
+        let pick_best = |candidates: &[(FntcV2Material, f64)]| -> Option<usize> {
+            let mut best: Option<(usize, usize, f64)> = None;
+            for (i, (material, ssim)) in candidates.iter().enumerate() {
+                if *ssim < self.min_ssim_gate {
+                    continue;
+                }
+                let bytes = material.total_vram_bytes();
+                match best {
+                    None => best = Some((i, bytes, *ssim)),
+                    Some((_, best_bytes, best_ssim)) => {
+                        if bytes < best_bytes || (bytes == best_bytes && *ssim > best_ssim) {
+                            best = Some((i, bytes, *ssim));
+                        }
+                    }
+                }
+            }
+            best.map(|(i, _, _)| i)
+        };
+
+        let mut tried_cheap_1bit = false;
+        let mut tried_refined: Option<bool> = None;
+        loop {
+            let best = pick_best(&candidates);
+            let need_more = if rate_target_reachable {
+                match best {
+                    Some(i) => {
+                        candidates[i].0.compression_ratio_vs_bc7_pbr13()
+                            < FNTC_V2_TARGET_COMPRESSION_RATIO_VS_BC7
+                    }
+                    None => true,
+                }
+            } else {
+                false
+            };
+            if !need_more {
+                break;
+            }
+            if !tried_cheap_1bit {
+                tried_cheap_1bit = true;
+                let mat_spatial_1bit = FntcV2Material::from_kan_and_targets_1bit(
+                    w,
+                    h,
+                    self.height_scale,
+                    kan_spatial.clone(),
+                    target_rgba8,
+                );
+                add_candidate(&mut candidates, mat_spatial_1bit);
+                let mat_mean_1bit = FntcV2Material::from_kan_and_targets_1bit(
+                    w,
+                    h,
+                    self.height_scale,
+                    mean_kan.clone(),
+                    target_rgba8,
+                );
+                add_candidate(&mut candidates, mat_mean_1bit);
+                continue;
+            }
+            if tried_refined.is_none() {
+                tried_refined = Some(false);
+                if let Some(kan_refined) = refine_spatial_chebyshev_kan(w, h, target_rgba8) {
+                    tried_refined = Some(true);
+                    let mat_refined_1bit = FntcV2Material::from_kan_and_targets_1bit(
+                        w,
+                        h,
+                        self.height_scale,
+                        kan_refined.clone(),
+                        target_rgba8,
+                    );
+                    add_candidate(&mut candidates, mat_refined_1bit);
+                    let mat_refined = FntcV2Material::from_kan_and_targets(
+                        w,
+                        h,
+                        self.height_scale,
+                        kan_refined,
+                        target_rgba8,
+                    );
+                    add_candidate(&mut candidates, mat_refined);
+                }
+                continue;
+            }
+            break;
         }
 
+        let Some(best_index) = pick_best(&candidates) else {
+            let best_ssim = candidates
+                .iter()
+                .map(|(_, ssim)| *ssim)
+                .fold(f64::NEG_INFINITY, f64::max);
+            return Err(CausalCompilerError::SsimGateFailed {
+                ssim: best_ssim,
+                required: self.min_ssim_gate,
+            });
+        };
+        let (material, ssim) = candidates.swap_remove(best_index);
+        let decoded = material.decode_rgba8();
         let psnr_db = compute_psnr_rgba8(target_rgba8, &decoded, w, h);
         let encoded_blob = encode_fntc_v2_blob(&material);
         let compression_ratio_vs_bc7 = material.compression_ratio_vs_bc7_pbr13();
@@ -1890,9 +2004,13 @@ impl FntcV2Baker {
     }
 }
 
-/// Fit 2-layer spatial Chebyshev harmonics (`T_0..T_4` + composed `T_8/T_12/T_16`) into
-/// `ChebyshevKanMaterial` (`6 -> 8 -> 13`).
-fn fit_spatial_chebyshev_kan(width: u32, height: u32, rgba8: &[u8]) -> ChebyshevKanMaterial {
+/// Fit 2-layer spatial Chebyshev harmonics (`T_0..T_4` + composed `T_8/T_12/T_16`)
+/// and return the raw `6 -> 8 -> 13` layer coefficients.
+fn fit_spatial_chebyshev_layers(
+    width: u32,
+    height: u32,
+    rgba8: &[u8],
+) -> ([[[f32; 5]; 6]; 8], [[[f32; 5]; 8]; 13]) {
     let w = width.max(1) as usize;
     let h = height.max(1) as usize;
     let step_x = (w / 64).max(1);
@@ -2004,10 +2122,228 @@ fn fit_spatial_chebyshev_kan(width: u32, height: u32, rgba8: &[u8]) -> Chebyshev
         output[ch][6][3] = coeffs[20][c];
     }
 
+    (hidden, output)
+}
+
+/// Fit 2-layer spatial Chebyshev harmonics (`T_0..T_4` + composed `T_8/T_12/T_16`) into
+/// `ChebyshevKanMaterial` (`6 -> 8 -> 13`).
+fn fit_spatial_chebyshev_kan(width: u32, height: u32, rgba8: &[u8]) -> ChebyshevKanMaterial {
+    let (hidden, output) = fit_spatial_chebyshev_layers(width, height, rgba8);
     ChebyshevKanMaterial::from_layers(&hidden, &output).unwrap_or_else(|| {
         ChebyshevKanMaterial::from_layers(&[[[0.0; 5]; 6]; 8], &[[[0.0; 5]; 8]; 13])
             .expect("zero KAN valid")
     })
+}
+
+/// Sample budget and optimizer settings for the nonlinear Chebyshev-KAN refinement.
+const FNTC_REFINE_SAMPLE_BUDGET: usize = 8192;
+const FNTC_REFINE_STEPS: usize = 2000;
+const FNTC_REFINE_LEARNING_RATE: f32 = 0.02;
+
+/// `T_0..T_4(x)` values used by the Chebyshev-KAN value path.
+fn cheb_basis5(x: f32) -> [f32; 5] {
+    let x2 = x * x;
+    [
+        1.0,
+        x,
+        2.0 * x2 - 1.0,
+        4.0 * x * x2 - 3.0 * x,
+        8.0 * x2 * x2 - 8.0 * x2 + 1.0,
+    ]
+}
+
+/// `T_0..T_4'(x)` derivatives of the Chebyshev basis.
+fn cheb_basis5_deriv(x: f32) -> [f32; 5] {
+    let x2 = x * x;
+    [0.0, 1.0, 4.0 * x, 12.0 * x2 - 3.0, 32.0 * x2 * x - 16.0 * x]
+}
+
+/// Deterministic nonlinear refinement of the two-layer Chebyshev-KAN hidden layer.
+///
+/// The closed-form spatial fit (`fit_spatial_chebyshev_layers`) caps every hidden
+/// unit at a single univariate harmonic chain: the output layer can only re-combine
+/// them additively, so cross-frequency terms (e.g. `sin(2u)·cos(2v)`) can never be
+/// represented. Here the 240 hidden + 120 RGB output coefficients are refined with
+/// Adam on the luma MSE over a strided sample covering the texture. Composing the
+/// degree-4 output polynomials over hidden units that mix several inputs creates
+/// the missing cross terms, which shrinks the residual enough for the 1-bit stream.
+/// The fitted coefficients are quantized back through binary16 via
+/// [`ChebyshevKanMaterial::from_layers`], exactly like the closed-form fit.
+fn refine_spatial_chebyshev_kan(
+    width: u32,
+    height: u32,
+    rgba8: &[u8],
+) -> Option<ChebyshevKanMaterial> {
+    let w = width.max(1) as usize;
+    let h = height.max(1) as usize;
+    let total = w.checked_mul(h)?;
+    if total == 0 || rgba8.len() < total * 4 {
+        return None;
+    }
+
+    let (mut hidden, mut output) = fit_spatial_chebyshev_layers(width, height, rgba8);
+    // Start from the same binary16-rounded coefficients the decoder will see.
+    for row in hidden.iter_mut() {
+        for edge in row.iter_mut() {
+            for c in edge.iter_mut() {
+                *c = f16_bits_to_f32(f32_to_f16_bits(*c));
+            }
+        }
+    }
+    for row in output.iter_mut() {
+        for edge in row.iter_mut() {
+            for c in edge.iter_mut() {
+                *c = f16_bits_to_f32(f32_to_f16_bits(*c));
+            }
+        }
+    }
+
+    let stride = (total / FNTC_REFINE_SAMPLE_BUDGET.max(1)).max(1);
+    let mut sample_inp: Vec<[[f32; 5]; 6]> = Vec::new();
+    let mut sample_target: Vec<[f32; 3]> = Vec::new();
+    let mut idx = 0usize;
+    while idx < total {
+        let x = idx % w;
+        let y = idx / w;
+        let u = (x as f32 + 0.5) / w as f32;
+        let v = (y as f32 + 0.5) / h as f32;
+        let (su, cu) = (TAU * u).sin_cos();
+        let (sv, cv) = (TAU * v).sin_cos();
+        let xs = [su, cu, sv, cv, 0.0_f32, 0.0_f32];
+        let mut inp = [[0.0_f32; 5]; 6];
+        for (i, &xv) in xs.iter().enumerate() {
+            inp[i] = cheb_basis5(xv);
+        }
+        let off = idx * 4;
+        sample_inp.push(inp);
+        sample_target.push([
+            f32::from(rgba8[off]) / 255.0,
+            f32::from(rgba8[off + 1]) / 255.0,
+            f32::from(rgba8[off + 2]) / 255.0,
+        ]);
+        idx += stride;
+    }
+    let n = sample_inp.len();
+    if n == 0 {
+        return None;
+    }
+
+    // Parameter layout: hidden `[j][i][d]` (8*6*5 = 240) then output RGB channels
+    // 1..=3 `[c][j][d]` (3*8*5 = 120). Other channels keep their defaults.
+    const HP: usize = 8 * 6 * 5;
+    const OP: usize = 3 * 8 * 5;
+    let mut params = vec![0.0_f32; HP + OP];
+    for j in 0..8 {
+        for i in 0..6 {
+            for d in 0..5 {
+                params[j * 30 + i * 5 + d] = hidden[j][i][d];
+            }
+        }
+    }
+    for c in 0..3 {
+        for j in 0..8 {
+            for d in 0..5 {
+                params[HP + c * 40 + j * 5 + d] = output[1 + c][j][d];
+            }
+        }
+    }
+
+    let mut m = vec![0.0_f32; params.len()];
+    let mut v = vec![0.0_f32; params.len()];
+    let mut g = vec![0.0_f32; params.len()];
+    let luma = [0.2126_f32, 0.7152, 0.0722];
+    let b1 = 0.9_f32;
+    let b2 = 0.999_f32;
+    let eps = 1e-8_f32;
+
+    for step in 0..FNTC_REFINE_STEPS {
+        g.iter_mut().for_each(|x| *x = 0.0);
+        for s in 0..n {
+            let inp = &sample_inp[s];
+            let target = &sample_target[s];
+            let mut hs = [0.0_f32; 8];
+            for j in 0..8 {
+                let mut sum = 0.0_f32;
+                for i in 0..6 {
+                    for d in 0..5 {
+                        sum += params[j * 30 + i * 5 + d] * inp[i][d];
+                    }
+                }
+                hs[j] = sum;
+            }
+            let mut hc = [[0.0_f32; 5]; 8];
+            let mut hcd = [[0.0_f32; 5]; 8];
+            for j in 0..8 {
+                hc[j] = cheb_basis5(hs[j]);
+                hcd[j] = cheb_basis5_deriv(hs[j]);
+            }
+            let mut out = [0.0_f32; 3];
+            for c in 0..3 {
+                let mut sum = 0.0_f32;
+                for j in 0..8 {
+                    for d in 0..5 {
+                        sum += params[HP + c * 40 + j * 5 + d] * hc[j][d];
+                    }
+                }
+                out[c] = sum;
+            }
+            let e = luma[0] * (out[0] - target[0])
+                + luma[1] * (out[1] - target[1])
+                + luma[2] * (out[2] - target[2]);
+            let de = 2.0 * e / n as f32;
+            let dout = [de * luma[0], de * luma[1], de * luma[2]];
+            let mut dh = [0.0_f32; 8];
+            for c in 0..3 {
+                for j in 0..8 {
+                    for d in 0..5 {
+                        let oidx = HP + c * 40 + j * 5 + d;
+                        g[oidx] += dout[c] * hc[j][d];
+                        dh[j] += dout[c] * params[oidx] * hcd[j][d];
+                    }
+                }
+            }
+            for j in 0..8 {
+                for i in 0..6 {
+                    for d in 0..5 {
+                        g[j * 30 + i * 5 + d] += dh[j] * inp[i][d];
+                    }
+                }
+            }
+        }
+
+        let lr = FNTC_REFINE_LEARNING_RATE
+            * (1.0 - step as f32 / FNTC_REFINE_STEPS as f32).max(0.05);
+        let bc1 = 1.0 - b1.powi((step + 1) as i32);
+        let bc2 = 1.0 - b2.powi((step + 1) as i32);
+        for p in 0..params.len() {
+            let wd = if p < HP { 1e-6_f32 } else { 1e-7_f32 };
+            let grad = g[p] + wd * params[p];
+            m[p] = b1 * m[p] + (1.0 - b1) * grad;
+            v[p] = b2 * v[p] + (1.0 - b2) * grad * grad;
+            let mh = m[p] / bc1;
+            let vh = v[p] / bc2;
+            params[p] -= lr * mh / (vh.sqrt() + eps);
+        }
+    }
+
+    if params.iter().any(|x| !x.is_finite()) {
+        return None;
+    }
+    for j in 0..8 {
+        for i in 0..6 {
+            for d in 0..5 {
+                hidden[j][i][d] = params[j * 30 + i * 5 + d];
+            }
+        }
+    }
+    for c in 0..3 {
+        for j in 0..8 {
+            for d in 0..5 {
+                output[1 + c][j][d] = params[HP + c * 40 + j * 5 + d];
+            }
+        }
+    }
+    ChebyshevKanMaterial::from_layers(&hidden, &output)
 }
 
 fn solve_linear_system_n<const N: usize>(a: &[[f64; N]; N], b: &mut [f64; N]) -> Option<[f64; N]> {
@@ -2057,7 +2393,7 @@ pub fn encode_fntc_v2_blob(mat: &FntcV2Material) -> Vec<u8> {
     let mut out = Vec::with_capacity(cap);
     out.extend_from_slice(&FNTC_V2_MAGIC);
     out.extend_from_slice(&FNTC_V2_VERSION.to_le_bytes());
-    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&u16::from(mat.residual_bits).to_le_bytes());
     out.extend_from_slice(&mat.width.to_le_bytes());
     out.extend_from_slice(&mat.height.to_le_bytes());
     out.extend_from_slice(&mat.height_scale.to_le_bytes());
@@ -2106,6 +2442,13 @@ pub fn decode_fntc_v2_blob(bytes: &[u8]) -> Result<FntcV2Material, CausalCompile
             "unsupported version {version}"
         )));
     }
+    let residual_bits = u16::from_le_bytes([bytes[6], bytes[7]]);
+    if residual_bits != 1 && residual_bits != 2 {
+        return Err(CausalCompilerError::InvalidFntcV2Blob(format!(
+            "unsupported residual precision {residual_bits}"
+        )));
+    }
+    let residual_bits = residual_bits as u8;
     let mut cur = 8usize;
     let read_u32 = |c: &mut usize| -> u32 {
         let v = u32::from_le_bytes(bytes[*c..*c + 4].try_into().expect("4 bytes"));
@@ -2161,6 +2504,7 @@ pub fn decode_fntc_v2_blob(bytes: &[u8]) -> Result<FntcV2Material, CausalCompile
         width,
         height,
         height_scale,
+        residual_bits,
         kan_base,
         codebooks,
         residual_rgb_weights,
@@ -2865,6 +3209,64 @@ mod tests {
 
         let decoded_mat = decode_fntc_v2_blob(&bake.encoded_blob).expect("decode .fntc-v2 blob");
         assert_eq!(decoded_mat.decode_rgba8(), bake.material.decode_rgba8());
+    }
+
+    /// Regression for the R1 review finding: the unresolved 128x128 wave case
+    /// must meet BOTH the SSIM gate and the 15x vs-BC7 ratio on its own, measured
+    /// from the decoded output, without relying on a larger resolution.
+    #[test]
+    fn fntc_v2_128_wave_fixture_meets_ssim_and_15x_ratio() {
+        let w = 128_u32;
+        let h = 128_u32;
+        let mut rgba8 = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let u = x as f32 / w as f32;
+                let v = y as f32 / h as f32;
+                let wave = (u * std::f32::consts::TAU * 2.0).sin()
+                    * (v * std::f32::consts::TAU * 2.0).cos();
+                let r = ((0.55 + 0.25 * wave) * 255.0).clamp(0.0, 255.0) as u8;
+                let g = ((0.45 + 0.20 * (u - 0.5)) * 255.0).clamp(0.0, 255.0) as u8;
+                let b = ((0.35 + 0.20 * (v - 0.5)) * 255.0).clamp(0.0, 255.0) as u8;
+                rgba8.extend_from_slice(&[r, g, b, 255]);
+            }
+        }
+
+        let baked = FntcV2Baker::default()
+            .bake_rgba8(w, h, &rgba8)
+            .expect("128x128 wave bake must satisfy the SSIM gate");
+        println!(
+            "FntcV2 128x128 wave: ssim={:.5}, ratio={:.4}x, vram={} B, bc7={} B, residual_bits={}",
+            baked.ssim,
+            baked.compression_ratio_vs_bc7,
+            baked.vram_bytes,
+            baked.material.equivalent_bc7_pbr13_bytes(),
+            baked.material.residual_bits
+        );
+        assert!(
+            baked.ssim >= FNTC_V2_SSIM_GATE,
+            "128x128 SSIM {} < {}",
+            baked.ssim,
+            FNTC_V2_SSIM_GATE
+        );
+        assert!(
+            baked.compression_ratio_vs_bc7 >= 15.0,
+            "128x128 ratio {:.3}x < 15x (vram {} B)",
+            baked.compression_ratio_vs_bc7,
+            baked.vram_bytes
+        );
+        assert!(
+            baked.vram_bytes <= 4369,
+            "128x128 vram {} B exceeds the 4369 B (15x) budget",
+            baked.vram_bytes
+        );
+        // SSIM is recomputed here from the decoded RGBA8 of the selected material,
+        // and the blob must round-trip byte-identically through decode.
+        let recomputed = compute_ssim_rgba8(&rgba8, &baked.material.decode_rgba8(), w, h);
+        assert!((recomputed - baked.ssim).abs() < 1e-12);
+        let decoded_mat = decode_fntc_v2_blob(&baked.encoded_blob).expect("decode .fntc-v2 blob");
+        assert_eq!(decoded_mat.residual_bits, baked.material.residual_bits);
+        assert_eq!(decoded_mat.decode_rgba8(), baked.material.decode_rgba8());
     }
 
     #[test]

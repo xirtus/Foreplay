@@ -791,14 +791,6 @@ impl PrecipitationUniforms {
         frame: &PrecipitationFrame,
         weather: &PrecipitationWeather,
         counts: PrecipitationCounts,
-    ) -> Self {
-        Self::new_with_lens(frame, weather, counts, None)
-    }
-
-    fn new_with_lens(
-        frame: &PrecipitationFrame,
-        weather: &PrecipitationWeather,
-        counts: PrecipitationCounts,
         lens: Option<&PrecipitationLensSettings>,
     ) -> Self {
         let width = frame.viewport[0].max(1) as f32;
@@ -1501,7 +1493,6 @@ fn fs_lens(in: LensVertexOut) -> @location(0) vec4<f32> {
     let gate = in.shape.z;
     let center_depth = in.shape.w;
     let seed = in.optical.x;
-    let soft = smoothstep(LENS_MIN_PX, LENS_FULL_PX, diameter_px);
     let hero = smoothstep(LENS_FULL_PX, LENS_HERO_FULL_PX, diameter_px);
     // A small drop is nearly round; a resolved hero drop is oblate (about
     // 0.77–0.80 vertical/horizontal for the 4 mm case in the raindrop study).
@@ -1527,7 +1518,7 @@ fn fs_lens(in: LensVertexOut) -> @location(0) vec4<f32> {
     // refracted direction bends to the opposite side (fit to the Snell map in
     // the study: 0.6 R ~ 20 deg, 0.95 R ~ 53 deg). This is a screen-space
     // approximation, not a ray-traced sphere.
-    let bend_gain = 0.47 * min(inversesqrt(max(1.0 - r2, 0.015)), 2.5);
+    let bend_gain = 0.47 * min(inverseSqrt(max(1.0 - r2, 0.015)), 2.5);
     let bend_uv = -q_lens * (bend_gain * radius_px) * precip.viewport.zw;
     let source_uv = center_uv - bend_uv;
     // Four-tap prefilter plus two small chromatic-offset taps: six scene
@@ -1691,7 +1682,7 @@ impl PrecipitationPass {
         if counts.total() == 0 || !frame.is_finite() || frame.viewport[0] == 0 || frame.viewport[1] == 0 {
             return counts;
         }
-        let uniforms = PrecipitationUniforms::new_with_lens(frame, &weather, counts, lens);
+        let uniforms = PrecipitationUniforms::new(frame, &weather, counts, lens);
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniforms));
         pass.set_bind_group(0, &self.bind_group, &[]);
         if counts.snow > 0 {
@@ -1884,7 +1875,7 @@ impl PrecipitationLensPass {
         {
             return 0;
         }
-        let uniforms = PrecipitationUniforms::new_with_lens(
+        let uniforms = PrecipitationUniforms::new(
             frame,
             &weather,
             counts,
@@ -2341,8 +2332,6 @@ mod tests {
             rain_lens_candidates(&frame, &slow, &settings).is_empty(),
             "the default 1/48 s shutter must close the lens gate"
         );
-        let mut short_frame = frame;
-        short_frame.viewport = [1440, 900];
         let default = PrecipitationLensSettings::default();
         assert!(default.partition_count(weather.active_counts()) == 0);
         assert!(rain_lens_candidates(&frame, &weather, &default).is_empty());

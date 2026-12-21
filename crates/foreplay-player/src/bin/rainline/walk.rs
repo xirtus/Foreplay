@@ -11,7 +11,7 @@ use foreplay_terrain::contact_trail::{
 
 use super::{
     contact_trail::drive::{DriveSession, SUPPORT_ID, base_height},
-    deep_snow::Field,
+    deep_snow::{BodySweepReceipt, Field, SnowWalkResistance},
     foot_surface::{self, BOOT_HALF_LENGTH_M, BOOT_HALF_WIDTH_M, FootZone},
     live_reach::walking_support,
     mud_trail, seasonal_play,
@@ -45,6 +45,10 @@ pub(crate) struct WalkEvents {
     pub slide_at: Option<Vec2>,
     pub speed_mps: f32,
     pub sliding: bool,
+    /// Present when this step moved enough snow to cut/move a body trough.
+    pub body_sweep: Option<BodySweepReceipt>,
+    /// Shared-field PowderSnow response used for the current speed limiter.
+    pub snow_resistance: Option<SnowWalkResistance>,
 }
 
 /// A step that changed the seasonal contact field, with its pre-compaction depth.
@@ -161,8 +165,14 @@ impl Walking {
             .or_else(|| {
                 session.seasonal_contact(from, SeasonalContactKind::Boot, self.velocity.length())
             });
-        let speed_scale =
-            (1.0 - pack.map_or(0.0, |response| response.penetration_m * 2.6)).max(0.4);
+        let load_n = PLAYER_WEIGHT_N * if input.sprint { 1.13 } else { 1.0 };
+        let snow_resistance = shared
+            .as_deref()
+            .and_then(|field| field.walk_resistance(from, load_n));
+        let speed_scale = snow_resistance.map_or_else(
+            || (1.0 - pack.map_or(0.0, |response| response.penetration_m * 2.6)).max(0.4),
+            |resistance| resistance.speed_scale,
+        );
         let sliding_pressed = input.slide && !self.slide_held;
         self.slide_held = input.slide;
         if sliding_pressed
@@ -245,7 +255,10 @@ impl Walking {
             self.velocity = Vec2::ZERO;
         }
 
-        let mut events = WalkEvents::default();
+        let mut events = WalkEvents {
+            snow_resistance,
+            ..WalkEvents::default()
+        };
         if let Some(mut slide) = self.slide.take() {
             slide.age_s += SIM_DT;
             slide.work_j += slide_force_n * travel;
@@ -272,6 +285,17 @@ impl Walking {
                 self.slide = Some(slide);
             }
         } else if deformable_support(session, shared.as_deref(), position).is_some() {
+            if let Some(field) = shared.as_deref_mut() {
+                let receipt = field.body_sweep(
+                    from,
+                    position,
+                    self.velocity.normalize_or(Vec2::Y),
+                    self.velocity.length(),
+                );
+                if receipt.removed_kg > 0.0 {
+                    events.body_sweep = Some(receipt);
+                }
+            }
             self.tick_boots(
                 session,
                 shared.as_deref_mut(),

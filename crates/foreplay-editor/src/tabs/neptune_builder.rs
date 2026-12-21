@@ -326,17 +326,23 @@ fn show_with_state(app: &mut ForeplayEditorApp, ui: &mut Ui, state: &mut Neptune
                     node.name, node.class_name, node.id
                 ));
             });
-            match ShoreRecipe::from_node(node).ok().flatten() {
-                Some(recipe) => {
+            match ShoreRecipe::from_node(node) {
+                Ok(Some(recipe)) => {
                     ui.label(format!(
                         "Durable recipe revision: {} · an accepted commit writes revision {}.",
                         recipe.revision,
                         recipe.revision.saturating_add(1)
                     ));
                 }
-                None => {
+                Ok(None) => {
                     ui.label(
                         "Durable recipe: none on this node yet · the first commit writes revision 1.",
+                    );
+                }
+                Err(error) => {
+                    ui.colored_label(
+                        COLOR_ERROR_RED,
+                        format!("Durable shore recipe is unreadable: {error}"),
                     );
                 }
             }
@@ -677,8 +683,11 @@ fn authoring_controls(ui: &mut Ui, draft: &mut ShoreRecipe) {
 /// so the same recipe object, not a second state, drives preview and commit.
 pub fn preview_lines(recipe: &ShoreRecipe) -> Vec<String> {
     let cell = recipe.cell_size_xz_m();
+    let footprint = recipe.footprint_m();
     let mut lines = vec![format!(
-        "Footprint X {:.2}…{:.2} m × Z {:.2}…{:.2} m at {} × {} cells ({:.3} × {:.3} m/cell).",
+        "Footprint {:.2} × {:.2} m: X {:.2}…{:.2} m, Z {:.2}…{:.2} m at {} × {} cells ({:.3} × {:.3} m/cell).",
+        footprint[0],
+        footprint[1],
         recipe.bounds_min_xz_m[0],
         recipe.bounds_max_xz_m[0],
         recipe.bounds_min_xz_m[1],
@@ -847,6 +856,7 @@ mod tests {
         state.draft.as_mut().unwrap().foam.seed = 91;
         state.draft.as_mut().unwrap().budget_notes = "T3/S0 48 × 32 m at 0.40 m".into();
 
+        let history_before_commit = app.command_history_count;
         let plan = commit_to_app(&mut app, &mut state).unwrap();
         assert_eq!(plan.recipe.revision, 1);
         let committed = app.session.tree.active_scene.nodes[&id].clone();
@@ -859,7 +869,7 @@ mod tests {
             state.loaded_value.as_ref(),
             committed.properties.get(SHORE_RECIPE_PROPERTY)
         );
-        assert_eq!(app.command_history_count, 1);
+        assert_eq!(app.command_history_count, history_before_commit + 1);
 
         // The exact inverse of the emitted command restores the old scene.
         let mut inverse_scene = app.session.tree.active_scene.clone();

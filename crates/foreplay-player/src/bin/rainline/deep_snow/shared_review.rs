@@ -2,10 +2,10 @@
 //! One Rainline replay through the live K10, walking and tool paths.
 
 use super::{
-    DeepPlay, DriveSession, EXIT_M, Field, Graphics, Lane, ParkedTruck, STEP_S, VehicleInput, View,
-    WalkInput, Walking, World,
+    CELL, COLS, DeepPlay, DriveSession, EXIT_M, Field, Graphics, Lane, OFFSET, ParkedTruck, ROWS,
+    STEP_S, SnowWalkResistance, VehicleInput, View, WalkInput, Walking, World,
 };
-use crate::{mud_k10, road, snow_tools::SnowAction};
+use crate::{mud_k10, road, snow_tools::SnowAction, walk::WalkEvents};
 use bevy_math::{Vec2, Vec3, Vec3Swizzles};
 use serde_json::{Value, json};
 use std::{error::Error, fs, path::Path};
@@ -41,6 +41,114 @@ fn wall_probe(
     Ok((eye.xz() - wall).dot(heading))
 }
 
+/// Numeric body-plow summary accumulated from the live walker's events.
+#[derive(Clone, Default)]
+struct WalkPlowProof {
+    body_sweep_calls: u32,
+    body_sweep_cell_touches: u64,
+    body_swept_distance_m: f32,
+    body_removed_kg: f64,
+    body_powder_kg: f64,
+    body_berm_kg: f64,
+    body_packed_kg: f64,
+    body_rim_kg: f64,
+    body_packed_deposit_kg: f64,
+    body_max_cut_depth_m: f32,
+    body_max_pile_rise_m: f32,
+    resistance_samples: u32,
+    resistance_min_speed_scale: f32,
+    resistance_max_drag_force_n: f32,
+    resistance_max_penetration_m: f32,
+    resistance_max_compaction: f32,
+    resistance_max_depth_m: f32,
+    deepest_resistance: Option<SnowWalkResistance>,
+    speed_at_deepest_mps: f32,
+    walked_distance_m: f32,
+    last_position: Option<Vec2>,
+}
+
+impl WalkPlowProof {
+    fn record(&mut self, events: WalkEvents) {
+        if let Some(sweep) = events.body_sweep {
+            self.body_sweep_calls += 1;
+            self.body_sweep_cell_touches += u64::from(sweep.touched_cells);
+            self.body_swept_distance_m += sweep.swept_length_m;
+            self.body_removed_kg += sweep.removed_kg;
+            self.body_powder_kg += sweep.powder_kg;
+            self.body_berm_kg += sweep.berm_kg;
+            self.body_packed_kg += sweep.packed_kg;
+            self.body_rim_kg += sweep.rim_kg;
+            self.body_packed_deposit_kg += sweep.packed_deposit_kg;
+            self.body_max_cut_depth_m = self.body_max_cut_depth_m.max(sweep.max_cut_depth_m);
+            self.body_max_pile_rise_m = self.body_max_pile_rise_m.max(sweep.max_pile_rise_m);
+        }
+        if let Some(resistance) = events.snow_resistance {
+            if self.resistance_samples == 0 {
+                self.resistance_min_speed_scale = resistance.speed_scale;
+            } else {
+                self.resistance_min_speed_scale =
+                    self.resistance_min_speed_scale.min(resistance.speed_scale);
+            }
+            self.resistance_samples += 1;
+            self.resistance_max_drag_force_n =
+                self.resistance_max_drag_force_n.max(resistance.drag_force_n);
+            self.resistance_max_penetration_m = self
+                .resistance_max_penetration_m
+                .max(resistance.penetration_m);
+            self.resistance_max_compaction =
+                self.resistance_max_compaction.max(resistance.compaction);
+            if resistance.snow_depth_m > self.resistance_max_depth_m {
+                self.resistance_max_depth_m = resistance.snow_depth_m;
+                self.deepest_resistance = Some(resistance);
+                self.speed_at_deepest_mps = events.speed_mps;
+            }
+        }
+    }
+
+    fn summary(&self, before: &Field, after: &Field, lane: Lane) -> Value {
+        let mut max_drop = 0.0f32;
+        let mut max_at = Vec2::ZERO;
+        for x in 0..ROWS {
+            for z in 0..COLS {
+                let q = OFFSET + Vec2::new(x as f32, z as f32) * CELL;
+                let point = lane.point(q.x, q.y);
+                let drop = before.surface_at(point) - after.surface_at(point);
+                if drop > max_drop {
+                    max_drop = drop;
+                    max_at = point;
+                }
+            }
+        }
+        json!({
+            "method": "swept 0.42 x 0.64 m elliptical body volume; wide normalized Gaussian to rim_m, tight normalized Gaussian to packed_m",
+            "body_sweep_calls": self.body_sweep_calls,
+            "body_sweep_cell_touches": self.body_sweep_cell_touches,
+            "body_swept_distance_m": self.body_swept_distance_m,
+            "body_pile_mass_kg": self.body_rim_kg + self.body_packed_deposit_kg,
+            "body_removed_kg": self.body_removed_kg,
+            "body_powder_kg": self.body_powder_kg,
+            "body_berm_kg": self.body_berm_kg,
+            "body_packed_kg": self.body_packed_kg,
+            "body_rim_kg": self.body_rim_kg,
+            "body_packed_deposit_kg": self.body_packed_deposit_kg,
+            "body_max_cut_depth_m": self.body_max_cut_depth_m,
+            "body_max_pile_rise_m": self.body_max_pile_rise_m,
+            "max_surface_drop_m": max_drop,
+            "max_surface_drop_at_m": max_at.to_array(),
+            "field_mass_delta_kg": after.mass_kg() - before.mass_kg(),
+            "walked_distance_m": self.walked_distance_m,
+            "resistance_samples": self.resistance_samples,
+            "resistance_min_speed_scale": self.resistance_min_speed_scale,
+            "resistance_max_drag_force_n": self.resistance_max_drag_force_n,
+            "resistance_max_penetration_m": self.resistance_max_penetration_m,
+            "resistance_max_compaction": self.resistance_max_compaction,
+            "resistance_max_depth_m": self.resistance_max_depth_m,
+            "speed_at_deepest_mps": self.speed_at_deepest_mps,
+            "deepest_resistance": self.deepest_resistance,
+        })
+    }
+}
+
 struct Take<'a> {
     scene: DeepPlay,
     renderer: Option<Graphics>,
@@ -50,6 +158,7 @@ struct Take<'a> {
     tick: usize,
     plants: u32,
     frames: Vec<Value>,
+    walk_plow: WalkPlowProof,
 }
 
 impl Take<'_> {
@@ -83,6 +192,12 @@ impl Take<'_> {
 
     fn step(&mut self, input: WalkInput, drive: VehicleInput) -> Proof<()> {
         let plant = self.scene.tick(&mut self.eye, input, drive)?;
+        let at = self.eye.xz();
+        if let Some(previous) = self.walk_plow.last_position {
+            self.walk_plow.walked_distance_m += at.distance(previous);
+        }
+        self.walk_plow.last_position = Some(at);
+        self.walk_plow.record(self.scene.last_walk_events());
         self.plants += u32::from(plant.is_some());
         self.tick += 1;
         Ok(())
@@ -214,6 +329,7 @@ pub(crate) fn capture_shared(out: &Path, motion: bool) -> Proof<()> {
         tick: 0,
         plants: 0,
         frames: Vec::new(),
+        walk_plow: WalkPlowProof::default(),
     };
     take.scene.toggle_truck();
     for _ in 0..1040 {
@@ -240,6 +356,7 @@ pub(crate) fn capture_shared(out: &Path, motion: bool) -> Proof<()> {
         "Shared snow drive {exit_station:.3} m, rut {rut_depth:.3} m, berms {berm_after_truck:.3} kg"
     );
     take.eye = take.scene.toggle_truck().eye;
+    let field_before_walk = take.scene.truck.field.clone();
     let parked = ParkedTruck::new(&take.scene.truck);
     let rear = parked.point(-3.40, 1.58);
     take.walk_to(rear, "Andreas steps down and walks around the K10")?;
@@ -257,6 +374,20 @@ pub(crate) fn capture_shared(out: &Path, motion: bool) -> Proof<()> {
         take.scene.character_view(take.eye, take.heading),
         "shared-rut.png",
     )?;
+    let walk_plow_initial = take.walk_plow.summary(
+        &field_before_walk,
+        &take.scene.truck.field,
+        lane,
+    );
+    if walk_plow_initial["body_sweep_calls"].as_u64().unwrap_or(0) == 0
+        || walk_plow_initial["body_removed_kg"].as_f64().unwrap_or(0.0) <= 0.0
+        || walk_plow_initial["max_surface_drop_m"].as_f64().unwrap_or(0.0) < 0.05
+    {
+        return Err(format!(
+            "the walk-through-snow plow gate failed: {walk_plow_initial}"
+        )
+        .into());
+    }
     let before_dig = take.scene.truck.field.berm_kg();
     for _ in 0..4 {
         take.scoop(true)?;
@@ -408,7 +539,12 @@ pub(crate) fn capture_shared(out: &Path, motion: bool) -> Proof<()> {
         "initial_field_kg": initial_mass_kg, "truck_field": field_after_truck,
         "final_field": field.mass_breakdown(), "left_in_inventory_kg": take.scene.tools.mass_kg(),
         "residual_kg": residual_kg, "road_stations": road_stations.len(), "road_support_exact": roads_exact,
+        "walk_plow": walk_plow_initial,
     });
+    fs::write(
+        out.join("walk-plow.json"),
+        serde_json::to_vec_pretty(&walk_plow_initial)?,
+    )?;
     fs::write(
         out.join("receipt.json"),
         serde_json::to_vec_pretty(&receipt)?,

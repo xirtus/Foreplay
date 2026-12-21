@@ -145,23 +145,39 @@ fn shade_shore_water(in: TransVertOut) -> vec4f {
     // fine detail with continuous world-space phase. Multiplying each
     // triangle's velocity by elapsed time tears apart the pattern.
     let foam_at = wp.xz + vec2f(-0.059, -0.076) * t;
-    let warp = vec2f(fbm2(foam_at * 0.73), fbm2(foam_at.yx * 0.94 + 9.7)) - 0.5;
-    let film_coord = foam_at * vec2f(1.78, 1.44) + warp * 1.76;
-    let cells = swash_lace(film_coord);
-    let width = clamp(fwidth(cells), 0.012, 0.15);
-    let fibrils = noise2(film_coord * 3.36 + warp * 6.8);
-    let bubble_tone = smoothstep(0.26, 0.74, fibrils);
-    let patches = fbm2(foam_at * vec2f(1.39, 1.11) + warp * 2.07);
-    let voids = smoothstep(0.28, 0.66, fbm2(foam_at * vec2f(0.52, 0.61) + 7.8));
-    let lace = 1.0 - smoothstep(0.050, 0.15 + width * 0.58 + 0.062 * patches, cells);
-    let froth = smoothstep(0.42, 0.69, patches + 0.10 * bubble_tone);
-    let broken_film = max(lace * (0.24 + 0.67 * voids), froth * (0.46 + 0.54 * voids));
     let density = clamp(in.foam, 0.0, 1.0);
+    // Irregular, domain-warped break-up instead of one evenly-gridded
+    // swash_lace web. Two rotated, stretched cell lattices and a fbm drift
+    // warp break the square repeat; foam density gates how much lace/froth
+    // can appear, so the pattern never invents foam where the field is zero.
+    let broad = vec2f(fbm2(foam_at * 0.32 + vec2f(4.1, 1.7)),
+        fbm2(foam_at.yx * 0.39 + 19.3)) - 0.5;
+    let curl = vec2f(fbm2(foam_at * 1.13 + broad * 2.6) - 0.5,
+        fbm2(foam_at.yx * 1.31 + 7.4) - 0.5);
+    let drift = foam_at + broad * 2.9 + curl * (0.55 + 0.55 * density);
+    let cell_a = drift * vec2f(1.57, 1.12) + curl * 1.9;
+    let cell_b = mat2x2<f32>(0.82, -0.57, 0.57, 0.82) * drift * vec2f(2.23, 1.61)
+        + vec2f(curl.y, curl.x) * 1.4 + vec2f(13.7, 5.1);
+    let thread = min(swash_lace(cell_a) * (0.65 + 0.55 * broad.x + 0.35 * broad.y),
+        swash_lace(cell_b) * (0.74 + 0.34 * curl.x - 0.30 * curl.y));
+    let patches = fbm2(drift * 0.71 + vec2f(2.3, 11.0)) * 0.76
+        + noise2(drift * 3.7 + curl * 5.1) * 0.24;
+    let fibrils = noise2(drift * 3.36 + curl * 6.8);
+    let bubble_tone = smoothstep(0.26, 0.74, fibrils);
+    let width = clamp(fwidth(thread), 0.008, 0.14);
+    let voids = smoothstep(0.24, 0.64, fbm2(foam_at * vec2f(0.43, 0.57) + 7.8));
+    let density_gate = smoothstep(0.02, 0.26, density);
+    let lace = (1.0 - smoothstep(0.035, 0.105 + width * 0.60 + 0.07 * patches, thread))
+        * density_gate;
+    // Froth is a high-density response only: sparse film stays as thin lace.
+    let froth = smoothstep(0.50, 0.76, patches + 0.06 * bubble_tone)
+        * smoothstep(0.34, 0.82, density);
+    let broken_film = max(lace * (0.18 + 0.66 * voids), froth * (0.46 + 0.54 * voids));
     let depth_edge = 1.0 - smoothstep(0.022, 0.17, depth);
-    let lip_cover = depth_edge * smoothstep(0.08, 0.38, density) * (0.27 + 0.54 * froth);
-    let whitewater = smoothstep(0.42, 0.89, density) * (0.46 + 0.40 * froth);
-    let film = mix(broken_film, 0.48, 1.0 - ripple_fade);
-    let body_cover = density * (0.19 + film * 0.92) + whitewater * 0.48;
+    let lip_cover = depth_edge * smoothstep(0.10, 0.42, density) * (0.22 + 0.46 * froth);
+    let whitewater = smoothstep(0.50, 0.90, density) * (0.40 + 0.44 * froth);
+    let film = mix(broken_film, 0.44, 1.0 - ripple_fade);
+    let body_cover = density * (0.14 + film * 0.90) + whitewater * 0.44;
     let cover = clamp(max(body_cover, lip_cover), 0.0, 0.98);
     let white = agx_tonemap(vec3f(1.58, 1.64, 1.58)
         * (0.56 + 0.30 * ndotl + 0.38 * forward) * (0.72 + 0.28 * fibrils));

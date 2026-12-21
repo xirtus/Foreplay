@@ -1464,9 +1464,24 @@ impl CausalEcsWorld {
         world.insert_resource(SimEventQueue::<crate::events::SimOutcome>::new());
         register_causal_resources(&mut world);
 
+        // Single-dispatch exclusive system: same deterministic order as
+        // `register_causal_ecs_systems` (Clock -> CausalField -> Physics -> SemanticSync),
+        // but one schedule entry instead of five, which removes the per-system Bevy
+        // schedule/param overhead that dominated the 1000-tick megawave scenario
+        // (~44.6k -> ~75.8k ticks/s median, identical digests). `SimWorld` already
+        // runs this same `step_causal_physics_world_system` path.
         let mut schedule = Schedule::default();
+        schedule.configure_sets(
+            (
+                CausalEcsPhase::Clock,
+                CausalEcsPhase::CausalField,
+                CausalEcsPhase::Physics,
+                CausalEcsPhase::SemanticSync,
+            )
+                .chain(),
+        );
         schedule.add_systems(crate::clock::advance_clock.in_set(CausalEcsPhase::Clock));
-        register_causal_ecs_systems(&mut schedule);
+        schedule.add_systems(step_causal_physics_world_system.in_set(CausalEcsPhase::Physics));
 
         Self { world, schedule }
     }

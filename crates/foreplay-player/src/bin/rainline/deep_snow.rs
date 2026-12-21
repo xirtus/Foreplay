@@ -10,7 +10,7 @@ use super::{
     mud_trail, road,
     season_visual::SeasonAtlas,
     seasonal_play::{self, RainlineSeason, Season},
-    walk::{WalkInput, Walking},
+    walk::{WalkEvents, WalkInput, Walking},
 };
 use bevy_math::{Vec2, Vec3, Vec3Swizzles};
 
@@ -24,10 +24,7 @@ pub(super) use shared_review::capture_shared;
 pub(super) use shared_save::{SharedSnowJournal, snapshot_fingerprint};
 mod shared_field;
 
-pub(super) use shared_field::{
-    SnowEnvironment, SnowMaterialAdvance, SnowMaterialSample, SnowPackReceipt, SnowPlaceReceipt,
-    SnowPlacement,
-};
+pub(super) use shared_field::{BodySweepReceipt, SnowPlacement, SnowWalkResistance};
 
 use bow_wave::{BERM_DENSITY, BowReceipt, BowWave, PACKED_DENSITY, POWDER_DENSITY};
 use foreplay_physics::vehicle::VehicleInput;
@@ -677,6 +674,9 @@ pub(super) struct DeepPlay {
     /// switch to `SnowEnvironment::warm_wet()` or a loaded profile.
     material_environment: shared_field::SnowEnvironment,
     last_material_advance: shared_field::SnowMaterialAdvance,
+    /// Last fixed-step walker events, exposed to the native review take.
+    /// This is transient telemetry, not part of the saved field.
+    last_walk_events: WalkEvents,
 }
 
 #[derive(Clone, Copy)]
@@ -790,6 +790,7 @@ impl DeepPlay {
             tool_effort: 0.0,
             material_environment: shared_field::SnowEnvironment::cold_dry(),
             last_material_advance: shared_field::SnowMaterialAdvance::default(),
+            last_walk_events: WalkEvents::default(),
         })
     }
 
@@ -804,6 +805,10 @@ impl DeepPlay {
 
     pub(crate) fn last_material_advance(&self) -> shared_field::SnowMaterialAdvance {
         self.last_material_advance
+    }
+
+    pub(super) fn last_walk_events(&self) -> WalkEvents {
+        self.last_walk_events
     }
 
     pub fn entry_view(&self) -> View {
@@ -944,6 +949,7 @@ impl DeepPlay {
         drive: VehicleInput,
     ) -> Result<Option<super::walk::SnowPlant>, String> {
         let revision = self.truck.field.geometry_revision();
+        let mut walk_events = WalkEvents::default();
         let plant = if self.in_truck {
             let had_powder = !self.truck.powder.is_empty();
             self.truck.step(drive);
@@ -961,6 +967,7 @@ impl DeepPlay {
                 &mut self.session,
                 &mut self.truck.field,
             )?;
+            walk_events = events;
             if let Some(locomotion) = &mut self.locomotion {
                 locomotion.advance(events.speed_mps, STEP_S);
             }
@@ -988,6 +995,7 @@ impl DeepPlay {
             .advance_material(STEP_S, &self.material_environment);
         self.mesh_dirty |= self.tools.step(&mut self.truck.field, STEP_S)
             || revision != self.truck.field.geometry_revision();
+        self.last_walk_events = walk_events;
         Ok(plant)
     }
 

@@ -29,8 +29,8 @@ use foreplay_flora::hornbeam::{HornbeamWindPose, HornbeamWindRig, HornbeamWindSw
 use foreplay_gameplay::{SIM_DT, VehicleInput};
 use foreplay_render::precipitation::{
     PrecipitationFrame, PrecipitationLensPass, PrecipitationLensSettings, PrecipitationPass,
-    PrecipitationWeather, rain_lens_candidate, rain_lens_candidates, rain_lens_motion_gate,
-    rain_lens_size_gate_px, snow_lod_counts,
+    PrecipitationWeather, RAIN_LENS_FULL_DIAMETER_PX, RAIN_LENS_MAX_SMEAR_DIAMETERS,
+    RAIN_LENS_MIN_DIAMETER_PX, rain_lens_candidates, snow_lod_counts,
 };
 use foreplay_render::{PerspectiveCamera3D, SurfaceSwapchainPresenter};
 use foreplay_terrain::contact_trail::ContactTrail;
@@ -258,6 +258,8 @@ pub struct Graphics {
     mud_film: [f32; 4],
     precipitation: PrecipitationPass,
     precipitation_weather: PrecipitationWeather,
+    precipitation_lens_pass: PrecipitationLensPass,
+    precipitation_lens: PrecipitationLensSettings,
     sky: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
     snow_shadow: wgpu::RenderPipeline,
@@ -1185,6 +1187,7 @@ impl Graphics {
             },
         );
         let precipitation = PrecipitationPass::new(&device, format, DEPTH_FORMAT);
+        let precipitation_lens_pass = PrecipitationLensPass::new(&device, format, DEPTH_FORMAT);
         let mut falls = FluidWaterfallStreaksGpu::new(
             &device,
             FluidWaterfallStreaksConfig {
@@ -1296,6 +1299,8 @@ impl Graphics {
             mud_film: [0.0; 4],
             precipitation,
             precipitation_weather: PrecipitationWeather::default(),
+            precipitation_lens_pass,
+            precipitation_lens: PrecipitationLensSettings::default(),
             sky,
             shadow,
             snow_shadow,
@@ -1427,6 +1432,10 @@ impl Graphics {
 
     pub(super) fn set_precipitation_weather(&mut self, weather: PrecipitationWeather) {
         self.precipitation_weather = weather.sanitized();
+    }
+
+    pub(super) fn set_precipitation_lens(&mut self, lens: PrecipitationLensSettings) {
+        self.precipitation_lens = lens.sanitized();
     }
 
     pub(super) fn set_season_detail(&mut self, detail: Option<([f32; 4], &[[f32; 4]])>) {
@@ -1929,11 +1938,12 @@ impl Graphics {
             [0.30, 0.34, 0.40],
             sun,
         );
-        self.precipitation.draw(
+        self.precipitation.draw_with_lens(
             &self.queue,
             &mut pass,
             &precipitation_frame,
             &self.precipitation_weather,
+            Some(&self.precipitation_lens),
         );
         pass.set_pipeline(&self.transparent);
         pass.set_bind_group(0, &self.frame_group, &[]);
@@ -2021,6 +2031,38 @@ impl Graphics {
             },
             target,
         );
+        if self.precipitation_lens.enabled && self.precipitation_lens.strength > 0.0 {
+            // First lens slice: sample the already-resolved opaque scene and
+            // its depth, then overlay the near-drop lens after water/falls.
+            // No copy is needed because `targets.opaque` is a separate
+            // texture from the final target we are writing.
+            let mut lens_depth = attachment(&self.targets.main_depth);
+            lens_depth.depth_ops.as_mut().expect("depth ops").load = wgpu::LoadOp::Load;
+            let mut lens_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Rainline near-drop liquid lens"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(lens_depth),
+                ..Default::default()
+            });
+            self.precipitation_lens_pass.draw(
+                &self.device,
+                &self.queue,
+                &mut lens_pass,
+                &precipitation_frame,
+                &self.precipitation_weather,
+                &self.precipitation_lens,
+                &self.targets.opaque,
+                &self.targets.sampled_depth,
+            );
+        }
     }
 
     pub fn capture(&mut self, view: View, time: f32) -> Result<RgbaImage, String> {
@@ -2871,6 +2913,207 @@ pub(super) fn capture_precipitation(
         "control_method": "every live shot names a same-camera, same-time zero-intensity control in 'control'",
         "near_shell_note": "snow_near_fraction/extent bias the near presentation of the same deterministic snow ids; physical diameter and speed samples are unchanged",
         "shutter_s": PrecipitationWeather::default().shutter_s,
+        "shots": receipts,
+    });
+    std::fs::write(out.join("receipt.json"), serde_json::to_vec_pretty(&receipt)?)?;
+    println!("{receipt:#}");
+    Ok(())
+}
+
+fn rgba_diff_stats(live: &RgbaImage, control: &RgbaImage) -> (usize, Option<[u32; 4]>, u32) {
+    if live.dimensions() != control.dimensions() {
+        return (usize::MAX, None, u32::MAX);
+    }
+    let (width, height) = live.dimensions();
+    let mut changed = 0_usize;
+    let mut max_delta = 0_u32;
+    let mut bounds = [width, height, 0, 0];
+    let mut any = false;
+    for y in 0..height {
+        for x in 0..width {
+            let index = ((y * width + x) * 4) as usize;
+            let a = &live.as_raw()[index..index + 4];
+            let b = &control.as_raw()[index..index + 4];
+            let delta = (0..3)
+                .map(|channel| u32::from(a[channel].abs_diff(b[channel])))
+                .sum::<u32>();
+            max_delta = max_delta.max(delta);
+            if delta > 20 {
+                changed += 1;
+                any = true;
+                bounds[0] = bounds[0].min(x);
+                bounds[1] = bounds[1].min(y);
+                bounds[2] = bounds[2].max(x);
+                bounds[3] = bounds[3].max(y);
+            }
+        }
+    }
+    (changed, any.then_some(bounds), max_delta)
+}
+
+/// Preview-only first proof of the near-drop liquid-lens tier. It uses the
+/// same deterministic rain ids/size/speed samples as the live rain field in a
+/// screen-space near-lens partition, a high-shutter weather snapshot, and a
+/// matched no-lens control. It does not modify weather/wetness/collision state.
+pub(super) fn capture_rain_lens(
+    mut world: World,
+    out: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    std::fs::create_dir_all(out)?;
+    let journal = out.join("player-journal");
+    if journal.exists() {
+        return Err("--capture-rain-lens needs a fresh output directory".into());
+    }
+    let (mut play, _) = ContactPlay::prepare(&mut world, Some(&journal), None, false)?;
+    let resolution = [1440_u32, 900_u32];
+    let mut graphics = Graphics::offscreen(&world, resolution[0], resolution[1])?;
+    let time = 5.25_f32;
+    // The narrow creek-eye view frames the dark waterfall rock in summer.
+    // Candidate positions are generated in camera space, so the same view
+    // is used for every control/live pair below.
+    let lens_view = View {
+        eye: Vec3::new(2.8, 2.84, -7.9),
+        target: Vec3::new(-4.3, 4.4, -14.8),
+        fov: 34.0,
+    };
+    play.session.select_season(Season::Summer);
+    play.project_season(&mut graphics, lens_view.eye.xz(), 0.0);
+    play.project(&mut graphics, 0.0, true)?;
+    graphics.set_precipitation_lens(PrecipitationLensSettings::default());
+    let base_weather = PrecipitationWeather {
+        rain_intensity: 0.95,
+        ..Default::default()
+    };
+    let shutter_control = base_weather;
+    let shutter_gate_closed = base_weather;
+    let hero_weather = PrecipitationWeather {
+        shutter_s: 1.0 / 2000.0,
+        ..base_weather
+    };
+    let field_weather = PrecipitationWeather {
+        shutter_s: 1.0 / 4000.0,
+        ..base_weather
+    };
+    let lens_off = PrecipitationLensSettings::default();
+    let lens_hero = PrecipitationLensSettings {
+        enabled: true,
+        candidate_count: 1024,
+        strength: 1.0,
+        near_min_m: 0.3,
+        near_max_m: 2.0,
+    };
+    let lens_field = lens_hero;
+    let shots = [
+        ("shutter-control.png", shutter_control, lens_off, "control"),
+        ("shutter-gate-closed.png", shutter_gate_closed, lens_hero, "gate-closed-control"),
+        ("hero-control.png", hero_weather, lens_off, "control"),
+        ("hero.png", hero_weather, lens_hero, "lens"),
+        ("field-control.png", field_weather, lens_off, "control"),
+        ("field.png", field_weather, lens_field, "lens-field"),
+    ];
+    let mut receipts = Vec::new();
+    for (filename, weather, lens, role) in shots {
+        graphics.set_precipitation_weather(weather);
+        graphics.set_precipitation_lens(lens);
+        let started = Instant::now();
+        let image = graphics.capture(lens_view, time)?;
+        let capture_wall_ms = started.elapsed().as_secs_f64() * 1000.0;
+        image.save(out.join(filename))?;
+        let counts = weather.active_counts();
+        let frame = precipitation_probe_frame(lens_view, resolution, time);
+        let submitted = lens.partition_count(counts);
+        let candidates = if submitted == 0 {
+            Vec::new()
+        } else {
+            rain_lens_candidates(&frame, &weather, &lens)
+        };
+        let mut top = candidates.clone();
+        top.sort_by(|a, b| b.diameter_px.total_cmp(&a.diameter_px));
+        top.truncate(12);
+        let top_candidates = top
+            .iter()
+            .map(|candidate| {
+                serde_json::json!({
+                    "id": candidate.id,
+                    "screen_uv": candidate.screen_uv,
+                    "distance_m": candidate.distance_m,
+                    "diameter_mm": candidate.diameter_mm,
+                    "diameter_px": candidate.diameter_px,
+                    "smear_px": candidate.smear_px,
+                    "smear_diameters": candidate.smear_diameters,
+                    "size_gate": candidate.size_gate,
+                    "motion_gate": candidate.motion_gate,
+                    "gate": candidate.gate,
+                })
+            })
+            .collect::<Vec<_>>();
+        receipts.push(serde_json::json!({
+            "frame": filename,
+            "role": role,
+            "season": "summer",
+            "camera": {
+                "eye_m": lens_view.eye.to_array(),
+                "target_m": lens_view.target.to_array(),
+                "vertical_fov_deg": lens_view.fov,
+                "near_m": 0.12,
+                "far_m": 280.0,
+            },
+            "time_s": time,
+            "weather": weather,
+            "shutter_s": weather.sanitized().shutter_s,
+            "active_counts": {
+                "snow": counts.snow,
+                "rain": counts.rain,
+            },
+            "lens": lens,
+            "lens_instances_submitted": submitted,
+            "lens_candidates_before_scene_depth": candidates.len(),
+            "lens_candidate_max_diameter_px": candidates.iter().map(|c| c.diameter_px).fold(0.0_f32, f32::max),
+            "lens_candidate_max_smear_diameters": candidates.iter().map(|c| c.smear_diameters).fold(0.0_f32, f32::max),
+            "lens_candidates_top_by_diameter": top_candidates,
+            "capture_wall_ms": capture_wall_ms,
+            "capture_wall_ms_scope": "complete offscreen frame including CPU readback; not a GPU pass timing",
+            "pixel_fingerprint_fnv1a64": image_fingerprint(&image),
+        }));
+    }
+    let control_pairs = [
+        ("shutter-gate-closed-control", "shutter-control.png", "shutter-gate-closed.png"),
+        ("hero-lens", "hero-control.png", "hero.png"),
+        ("field-lens", "field-control.png", "field.png"),
+    ];
+    let mut comparisons = Vec::new();
+    for (name, control, live) in control_pairs {
+        let control_image = image::open(out.join(control))?.to_rgba8();
+        let live_image = image::open(out.join(live))?.to_rgba8();
+        let (changed, bounds, max_delta) = rgba_diff_stats(&live_image, &control_image);
+        comparisons.push(serde_json::json!({
+            "pair": name,
+            "control": control,
+            "live": live,
+            "changed_pixels_rgb_sum_gt_20": changed,
+            "changed_bbox_px": bounds,
+            "max_rgb_sum_delta": max_delta,
+        }));
+    }
+    let receipt = serde_json::json!({
+        "adapter": graphics.adapter().name,
+        "backend": format!("{:?}", graphics.adapter().backend),
+        "device_type": format!("{:?}", graphics.adapter().device_type),
+        "driver": graphics.adapter().driver_info,
+        "command": "target/debug/rainline --capture-rain-lens OUTPUT_DIR",
+        "resolution_px": resolution,
+        "fixed_time_s": time,
+        "pass": "foreplay_render::precipitation::PrecipitationLensPass",
+        "seam": "after water/falls/spray; colour target Load + main_depth Load; depth-tested LessEqual, no depth write; samples resolved FrameTargets.opaque + sampled_depth (opaque only, no transparent water/falls, no TAA)",
+        "gate": {
+            "diameter_min_px": RAIN_LENS_MIN_DIAMETER_PX,
+            "diameter_full_px": RAIN_LENS_FULL_DIAMETER_PX,
+            "max_smear_diameters": RAIN_LENS_MAX_SMEAR_DIAMETERS,
+            "default_shutter_s": PrecipitationWeather::default().shutter_s,
+        },
+        "near_lens_partition": "presentation-only screen-space near part of the same deterministic 0.5–5 mm rain ids; the normal streak draw skips only ids that pass the lens gate; no weather/wetness/collision change",
+        "control_diff_method": "same-camera, same-time, same-intensity pairs; RGB-sum absolute threshold 20/765",
+        "comparisons": comparisons,
         "shots": receipts,
     });
     std::fs::write(out.join("receipt.json"), serde_json::to_vec_pretty(&receipt)?)?;

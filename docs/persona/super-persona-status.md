@@ -92,6 +92,18 @@ retains sentinel output and `expression_dirty=true`. In the 36-passed
 
 ### G3-3 — FAIL: main renderer/scene does not consume v2.8
 
+**Round 34 (post-audit, NOT re-audited):** a bounded production preview
+consumer now exists — `crates/foreplay-editor/src/dna_v28_preview.rs` (editor
+library module, not an example) loads the official MC Tina DNA 2.8 fixture
+into `DnaV28Character`, calls `evaluate`/`skin`, assembles the LOD0 layout
+mesh and renders it via the Persona offscreen wgpu path. Fixture-backed tests:
+4 passed (`cargo test -p foreplay-editor --lib dna_v28_preview`); direct
+`DnaV28Evaluator` parity max delta 0; legacy `DnaReader` cannot decode the MC
+Tina streams (LayerOutOfBounds), so no same-fixture legacy 263→808 run is
+possible. Interactive Studio UI and Player main-runtime adoption are **not**
+done; G3-3 stays FAIL until re-audited. See
+[research/g3-3-dna-v28-preview-consumer.md](research/g3-3-dna-v28-preview-consumer.md).
+
 - **FAIL — main renderer/scene:** no `DnaV28`/`dna_v28` reference in
   `crates/foreplay-render/src`, `crates/foreplay-player/src`,
   `crates/foreplay-editor/src` or `crates/foreplay-core/src`; only
