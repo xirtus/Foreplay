@@ -1097,6 +1097,11 @@ struct GrassVertOut {
     @location(4) blade_id: f32,
 };
 
+// Look-dev: eelgrass ribbons use 0.68 of the shared tuft mesh width. The
+// vertex stage pulls each ribbon's two edge vertices toward its centreline;
+// the land meadow keeps the mesh untouched.
+const EELGRASS_RIBBON_WIDTH: f32 = 0.68;
+
 @vertex
 fn vs_grass(v: GrassVertIn, inst: GrassInstIn) -> GrassVertOut {
     let root = inst.root_scale.xyz;
@@ -1132,8 +1137,17 @@ fn vs_grass(v: GrassVertIn, inst: GrassInstIn) -> GrassVertOut {
         vec3<f32>(s, 0.0, c),
     );
 
+    // Y x normal is the ribbon width axis; only the non-tip vertices carry an
+    // across component, so narrowing affects the blade edges, not its tip.
+    var blade_pos = v.pos;
+    if (eelgrass) {
+        let blade_right = safe_normalize(cross(vec3<f32>(0.0, 1.0, 0.0), v.normal));
+        let across = dot(v.pos, blade_right);
+        blade_pos = v.pos - blade_right * (across * (1.0 - EELGRASS_RIBBON_WIDTH));
+    }
+
     let height = v.pos.y * scale;
-    var p = root + (rotor * v.pos) * (scale * fade);
+    var p = root + (rotor * blade_pos) * (scale * fade);
 
     // Terrain slope alignment from hyper_flora.wgsl
     p.y = p.y + dot(slope, p.xz - root.xz) * (1.0 - smoothstep(0.02, 0.39, height));
@@ -1222,20 +1236,22 @@ fn fs_grass(in: GrassVertOut, @builtin(front_facing) front_facing: bool) -> @loc
     var ao = mix(0.42, 1.15, h);
 
     if (eelgrass) {
-        // Submerged eelgrass: deep teal/olive body, lighter young tips,
-        // per-blade age, pale epiphyte stipple and settled silt at the root.
+        // Look-dev: submerged eelgrass is a deep, muted teal/olive body with
+        // only a modest lighter tip, per-blade age, subtle epiphyte stipple
+        // and settled silt at the root. Kept dim on purpose so the meadow
+        // reads through the water instead of as bright grass laid over it.
         let eel_patch = fbm2(wp.xz * 0.31 + vec2<f32>(4.7, 9.3));
-        let eel_teal = vec3<f32>(0.026, 0.098, 0.082);
-        let eel_olive = vec3<f32>(0.098, 0.172, 0.058);
-        let eel_tip = vec3<f32>(0.295, 0.40, 0.135);
-        var eel_albedo = mix(eel_teal, eel_olive, clamp(tint_seed * 0.72 + eel_patch * 0.40, 0.0, 1.0));
+        let eel_teal = vec3<f32>(0.013, 0.043, 0.036);
+        let eel_olive = vec3<f32>(0.042, 0.060, 0.026);
+        let eel_tip = vec3<f32>(0.105, 0.135, 0.050);
+        var eel_albedo = mix(eel_teal, eel_olive, clamp(tint_seed * 0.66 + eel_patch * 0.44, 0.0, 1.0));
 
         // Age varies per blade so neighbouring ribbons in one tuft do not all
         // turn over together; only the upper blade carries the aged tip.
         let blade_age = fract(tint_seed * 5.37 + in.blade_id * 0.618 + 0.17);
-        eel_albedo = mix(eel_albedo, eel_tip, pow(h, 1.65) * (0.34 + 0.34 * blade_age));
+        eel_albedo = mix(eel_albedo, eel_tip, pow(h, 1.65) * (0.18 + 0.22 * blade_age));
         let old_tip = smoothstep(0.55, 0.98, h) * smoothstep(0.60, 0.94, blade_age);
-        eel_albedo = mix(eel_albedo, vec3<f32>(0.25, 0.235, 0.105), old_tip * 0.55);
+        eel_albedo = mix(eel_albedo, vec3<f32>(0.105, 0.095, 0.047), old_tip * 0.45);
 
         // Epiphyte flecks: fine world-space stipple, concentrated on older
         // upper-mid blade surface and not on the fresh tip.
@@ -1244,21 +1260,21 @@ fn fs_grass(in: GrassVertOut, @builtin(front_facing) front_facing: bool) -> @loc
         let epiphyte = smoothstep(0.55, 0.79, epi_field)
             * smoothstep(0.28, 0.70, h) * (1.0 - smoothstep(0.82, 1.0, h))
             * (0.35 + 0.65 * blade_age);
-        eel_albedo = mix(eel_albedo, vec3<f32>(0.30, 0.305, 0.17), epiphyte * 0.46);
+        eel_albedo = mix(eel_albedo, vec3<f32>(0.115, 0.113, 0.065), epiphyte * 0.36);
 
         // Silt settles toward the bed; a world-space patch keeps it uneven.
         let silt_noise = noise2(wp.xz * 6.0 + vec2<f32>(tint_seed * 3.0, 1.7));
         let silt = (1.0 - smoothstep(0.0, 0.34, h)) * (0.32 + 0.36 * silt_noise);
-        eel_albedo = mix(eel_albedo, vec3<f32>(0.135, 0.13, 0.085), clamp(silt, 0.0, 0.55));
+        eel_albedo = mix(eel_albedo, vec3<f32>(0.050, 0.048, 0.032), clamp(silt, 0.0, 0.50));
 
         // Canopy depth: denser patches are darker/more saturated; clearings
         // catch more light. Derived only from the static world patch field.
         let canopy = smoothstep(0.26, 0.74, fbm2(wp.xz * 0.52 + vec2<f32>(7.1, 2.3)));
-        eel_albedo = eel_albedo * mix(0.70, 1.10, canopy);
-        eel_albedo = eel_albedo * mix(0.74, 1.0, 0.28 + 0.72 * pow(h, 0.7));
+        eel_albedo = eel_albedo * mix(0.66, 1.04, canopy);
+        eel_albedo = eel_albedo * mix(0.72, 1.0, 0.28 + 0.72 * pow(h, 0.7));
 
         albedo = eel_albedo;
-        ao = mix(0.20, 1.10, smoothstep(0.0, 0.92, h));
+        ao = mix(0.24, 1.05, smoothstep(0.0, 0.92, h));
     }
     albedo = mix(albedo, albedo * 0.72, storm * 0.35);
 
@@ -1288,13 +1304,14 @@ fn fs_grass(in: GrassVertOut, @builtin(front_facing) front_facing: bool) -> @loc
     if (eelgrass) {
         // Underwater blades pass a cooler, slightly stronger green light and
         // carry more of it toward the thin tip.
-        trans_tint = vec3<f32>(0.30, 0.66, 0.37) * (1.0 + 0.42 * h);
+        trans_tint = vec3<f32>(0.14, 0.29, 0.19) * (1.0 + 0.22 * h);
     }
     let trans_col = trans_tint * albedo * sun_rad * back_sss;
 
     // Dewy specular blade glint
     let half_vec = normalize(v + l);
-    let spec = pow(max(dot(n, half_vec), 0.0), 28.0) * (0.045 + storm * 0.08) * sun_rad * in.height_t;
+    let spec = pow(max(dot(n, half_vec), 0.0), 28.0) * (0.045 + storm * 0.08) * sun_rad * in.height_t
+        * select(1.0, 0.40, eelgrass);
 
     // Sky-blue hemisphere ambient fill
     let hemi = n.y * 0.5 + 0.5;
@@ -1306,12 +1323,12 @@ fn fs_grass(in: GrassVertOut, @builtin(front_facing) front_facing: bool) -> @loc
     if (eelgrass) {
         // Cool downwelling light in the shallows, plus a soft canopy-top wrap
         // so blades stay readable where the direct beam is in shadow.
-        sky_fill = sky_fill * vec3<f32>(0.46, 0.86, 0.95) * 0.90
-            + vec3<f32>(0.004, 0.028, 0.033);
+        sky_fill = sky_fill * vec3<f32>(0.46, 0.82, 0.92) * 0.76
+            + vec3<f32>(0.002, 0.016, 0.021);
     }
     var color = (albedo * (sun_rad * ndotl * 0.42 + sky_fill * 0.52) + trans_col + spec) * ao;
     if (eelgrass) {
-        let canopy_light = frame.sky_zenith.rgb * vec3<f32>(0.16, 0.34, 0.36) * (0.35 + 0.65 * h);
+        let canopy_light = frame.sky_zenith.rgb * vec3<f32>(0.09, 0.20, 0.22) * (0.35 + 0.65 * h);
         color = color + albedo * canopy_light * ao;
     }
 

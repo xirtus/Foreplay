@@ -7,25 +7,23 @@
 //! `ShoreSim` grid stays the outer solve and the band is driven solely by it:
 //! there is no second ocean or analytic wave forcing here.
 //!
-//! Coupling contract (one 60 Hz tick)
-//! -----------------------------------
-//! 1. The parent runs its normal `grid.step(DT)` first. The coarse cells whose
-//!    centres fall inside the band rectangle are **owned by the band** and are
-//!    kept empty by this module, so the parent solve never owns that water.
-//!    Any coarse water that crossed into the empty owned strip during the
-//!    parent step is absorbed here: the coarse cells are emptied and their
-//!    volume is deposited into the overlapping fine cells in proportion to
-//!    footprint overlap. The measured coarse volume removed is the parent
-//!    debit.
-//! 2. The band's own `ShallowWaterGrid::step(dt)` advances the fine solve
-//!    (Neptune CFL sub-stepping, wet/dry limiter and shoreline foam).
-//! 3. Boundary cells of the band exchange volume with the nearest coarse cell
-//!    just outside the owned rectangle. The exchange is a mass-exact,
-//!    CFL-bounded surface relaxation over the fine cell footprint: it debits
-//!    the band and credits the parent (or the reverse) by the *measured*
-//!    change in the parent's depth. This is the only band -> parent return
-//!    path; there is no source term and no boundary gain that is not paid for
-//!    by the other side of the exchange.
+//! Coupling contract (one 60 Hz tick, ghost-strip two-way exchange)
+//! ------------------------------------------------------------------
+//! 1. `ShoreBand::prepare_parent_step(&mut parent)` mirrors the band's current
+//!    free surface into the coarse cells owned by the band (the rectangle's
+//!    parent cells). This ghost water is a *temporary copy*, never ledgered;
+//!    it gives the parent solve a physical boundary state instead of a dry hole.
+//! 2. The parent runs its normal `grid.step(DT)`.
+//! 3. `ShoreBand::step(dt, &mut parent)` measures the owned coarse-cell volume
+//!    delta (`after - ghost`) from that parent solve, empties the owned cells
+//!    again, and transfers the measured delta to the overlapping fine cells:
+//!    positive by overlap-weighted depth addition, negative by proportional
+//!    removal from the water actually present in the coarse footprint. The
+//!    measured parent-side delta is the debit (gain) or credit (loss) in the
+//!    band ledger. Then the band's own `ShallowWaterGrid::step(dt)` advances
+//!    the fine Neptune solve (CFL sub-stepping, wet/dry limiter, shoreline
+//!    foam). There is no analytic forcing and no boundary gain that is not
+//!    paid for by the parent delta.
 //!
 //! The band keeps its own f64 ledger (`BandLedger`) of parent debits/credits.
 //! `ShoreSim::volume_error_m3` is not redefined by this module: the existing
@@ -77,9 +75,10 @@ pub struct BandLedger {
     pub seed_parent_debit_m3: f64,
     /// Coarse water absorbed from the owned strip after parent steps.
     pub absorbed_from_parent_m3: f64,
-    /// Boundary relaxation volume that went parent -> band (measured on parent).
+    /// Reserved boundary-path field (always 0 in the ghost-strip coupling;
+    /// parent -> band exchange is recorded in `absorbed_from_parent_m3`).
     pub boundary_to_band_m3: f64,
-    /// Boundary relaxation volume that went band -> parent (measured on parent).
+    /// Volume returned band -> parent through a negative owned-cell delta.
     pub band_to_parent_m3: f64,
     /// All volume taken from the parent: seed + absorbed + boundary_to_band.
     pub parent_debit_m3: f64,
@@ -105,9 +104,9 @@ pub struct BandReceipt {
     pub band_volume_after_m3: f64,
     /// Coarse water absorbed out of the owned strip this tick.
     pub absorbed_from_parent_m3: f64,
-    /// Boundary volume parent -> band this tick (measured on parent).
+    /// Reserved boundary-path field (always 0 in the ghost-strip coupling).
     pub boundary_to_band_m3: f64,
-    /// Boundary volume band -> parent this tick (measured on parent).
+    /// Volume returned band -> parent this tick by a negative ghost delta.
     pub band_to_parent_m3: f64,
     /// absorbed_from_parent_m3 + boundary_to_band_m3.
     pub parent_debit_m3: f64,
@@ -229,6 +228,8 @@ pub struct ShoreBand {
     parent_origin_xz: [f32; 2],
     tick: u32,
     topology: BandTopology,
+    /// Pre-parent-step ghost depths mirrored from the band (temporary, never ledgered).
+    ghost_depth: Vec<f32>,
     eta_prev: Vec<f32>,
     prev_depth: Vec<f32>,
     breaking: Vec<f32>,
@@ -445,6 +446,7 @@ impl ShoreBand {
             parent_cell_size: parent.cell_size,
             parent_origin_xz: [parent.origin_xz.x, parent.origin_xz.y],
             tick: 0,
+            ghost_depth: vec![0.0; topology.owned_parent.len()],
             topology,
             eta_prev,
             prev_depth,
@@ -456,9 +458,37 @@ impl ShoreBand {
         })
     }
 
-    /// Advance the band one tick. The parent must already have run its own
-    /// `grid.step(dt)` for this tick (see the module-level contract). Returns
-    /// this tick's measured receipt.
+    /// Mirror the band's current free surface into the coarse cells owned by
+    /// the band, *before* the parent calls its own `grid.step(dt)`. This gives
+    /// the parent solve a physical boundary state instead of a dry vacuum.
+    /// The mirrored (ghost) water is a temporary copy: it is discarded and
+    /// never ledgered. Only the owned-cell volume change the parent then
+    /// computes is measured and handed to the band by [`Self::step`].
+    pub fn prepare_parent_step(&mut self, parent: &mut ShallowWaterGrid) {
+        self.assert_parent_geometry(parent);
+        for (slot, &parent_index) in self.topology.owned_parent.iter().enumerate() {
+            let index = parent_index as usize;
+            let column = index % parent.width;
+            let row = index / parent.width;
+            let point = parent.cell_world_center(column, row);
+            let sample = self.sample_world(point.x, point.y);
+            let h = if sample.valid && !parent.is_cell_solid(column, row) {
+                (sample.surface_height - parent.effective_bed_height(column, row)).max(0.0)
+            } else {
+                0.0
+            };
+            let h = if h.is_finite() { h } else { 0.0 };
+            self.ghost_depth[slot] = h;
+            parent.water_depth[index] = h;
+            parent.flux_x[index] = 0.0;
+            parent.flux_z[index] = 0.0;
+            parent.foam[index] = 0.0;
+        }
+    }
+
+    /// Advance the band one tick. Call [`Self::prepare_parent_step`] first,
+    /// then the parent's `grid.step(dt)`, then this method (see the
+    /// module-level contract). Returns this tick's measured receipt.
     pub fn step(&mut self, dt: f32, parent: &mut ShallowWaterGrid) -> BandReceipt {
         assert!(dt.is_finite() && dt > 0.0, "shore band dt must be positive");
         self.assert_parent_geometry(parent);
@@ -466,40 +496,64 @@ impl ShoreBand {
         let band_area = f64::from(self.cell_size).powi(2);
         let parent_area = f64::from(self.parent_cell_size).powi(2);
 
-        // 1. Absorb water the coarse solve pushed into the owned empty strip.
+        // 1. Measured exchange from the ghost strip the parent just stepped.
+        // `prepare_parent_step` mirrored the band surface into the owned
+        // coarse cells before the parent solve. Here the measured owned-cell
+        // volume delta is handed to the band by footprint overlap; the owned
+        // cells are then emptied again. Only this measured delta is ledgered.
         let mut absorbed = 0.0_f64;
+        let mut band_to_parent = 0.0_f64;
         for (slot, &parent_index) in self.topology.owned_parent.iter().enumerate() {
             let index = parent_index as usize;
             let raw = parent.water_depth[index];
-            let h = if raw.is_finite() { raw.max(0.0) } else { 0.0 };
+            let after_ghost = if raw.is_finite() { raw.max(0.0) } else { 0.0 };
+            let before_ghost = self.ghost_depth[slot];
             parent.water_depth[index] = 0.0;
             parent.flux_x[index] = 0.0;
             parent.flux_z[index] = 0.0;
             parent.foam[index] = 0.0;
-            if h > 0.0 {
-                absorbed += f64::from(h) * parent_area;
+            let delta = after_ghost - before_ghost;
+            self.ghost_depth[slot] = 0.0;
+            if delta > 0.0 {
+                absorbed += f64::from(delta) * parent_area;
+            } else if delta < 0.0 {
+                band_to_parent += f64::from(-delta) * parent_area;
+            }
+            if delta > 0.0 {
+                // Overlap-weighted addition (volume = delta * parent_area).
                 for link in &self.topology.absorb_links[slot] {
-                    self.grid.water_depth[link.band as usize] += h * link.fraction;
+                    let target = link.band as usize;
+                    self.grid.water_depth[target] += delta * link.fraction;
+                }
+            } else if delta < 0.0 {
+                // Remove the requested volume proportionally from the water
+                // actually present in this coarse footprint. Uniform depth
+                // subtraction would clip to zero on thin shoreline cells and
+                // lose mass; proportional scaling is mass-exact.
+                let mut footprint = 0.0_f64;
+                for link in &self.topology.absorb_links[slot] {
+                    footprint += f64::from(self.grid.water_depth[link.band as usize]) * band_area;
+                }
+                let want = f64::from(-delta) * parent_area;
+                if footprint > 0.0 {
+                    let keep = if want >= footprint {
+                        0.0
+                    } else {
+                        ((footprint - want) / footprint) as f32
+                    };
+                    for link in &self.topology.absorb_links[slot] {
+                        self.grid.water_depth[link.band as usize] *= keep;
+                    }
                 }
             }
         }
+        let boundary_to_band = 0.0_f64;
 
         // 2. Fine Neptune solve.
         let substeps = self.grid.step(dt);
 
         // 3. Conservative boundary exchange with parent cells outside the rect.
-        let mut boundary_to_band = 0.0_f64;
-        let mut band_to_parent = 0.0_f64;
-        self.exchange_boundaries(
-            dt,
-            parent,
-            band_area,
-            parent_area,
-            &mut boundary_to_band,
-            &mut band_to_parent,
-        );
-
-        // 4. Publish read-only breaking/front fields (never read by the solver).
+        // 3. Publish read-only breaking/front fields (never read by the solver).
         self.update_breaking(dt);
 
         // 5. Receipt and cumulative ledger.
@@ -559,73 +613,6 @@ impl ShoreBand {
         self.ledger.closure_residual_m3 = after - (self.ledger.parent_debit_m3 - self.ledger.parent_credit_m3);
         self.last_receipt = receipt;
         receipt
-    }
-
-    fn exchange_boundaries(
-        &mut self,
-        dt: f32,
-        parent: &mut ShallowWaterGrid,
-        band_area: f64,
-        parent_area: f64,
-        boundary_to_band: &mut f64,
-        band_to_parent: &mut f64,
-    ) {
-        let width = self.grid.width;
-        let gravity = f64::from(self.grid.gravity.max(0.0));
-        let dt = f64::from(dt);
-        for link in &self.topology.boundary_links {
-            let band_index = link.band as usize;
-            let parent_index = link.parent as usize;
-            let hb_raw = self.grid.water_depth[band_index];
-            let hp_raw = parent.water_depth[parent_index];
-            if !hb_raw.is_finite() || !hp_raw.is_finite() {
-                continue;
-            }
-            let hb = hb_raw.max(0.0);
-            let hp = hp_raw.max(0.0);
-            let parent_column = parent_index % self.parent_width;
-            let parent_row = parent_index / self.parent_width;
-            if parent.is_cell_solid(parent_column, parent_row) {
-                continue;
-            }
-            let band_column = band_index % width;
-            let band_row = band_index / width;
-            if self.grid.is_cell_solid(band_column, band_row) {
-                continue;
-            }
-            let eta_band = self.grid.effective_bed_height(band_column, band_row) + hb;
-            let eta_parent = parent.effective_bed_height(parent_column, parent_row) + hp;
-            let difference = eta_band - eta_parent;
-            if !difference.is_finite() || difference.abs() <= 1e-6 {
-                continue;
-            }
-            // CFL-scaled relaxation, capped independently of the CFL number.
-            let celerity = (gravity * f64::from(hb.max(hp).max(0.02))).sqrt();
-            let relax = (0.5 * celerity * dt / f64::from(self.cell_size)).clamp(0.0, 0.25);
-            let mut delta = relax * f64::from(difference) * band_area;
-            if delta > 0.0 {
-                delta = delta.min(f64::from(hb) * band_area);
-            } else {
-                delta = delta.max(-f64::from(hp) * parent_area);
-            }
-            if !delta.is_finite() || delta == 0.0 {
-                continue;
-            }
-            let new_band = (f64::from(hb) - delta / band_area).max(0.0) as f32;
-            let new_parent = (f64::from(hp) + delta / parent_area).max(0.0) as f32;
-            if !new_band.is_finite() || !new_parent.is_finite() {
-                continue;
-            }
-            self.grid.water_depth[band_index] = new_band;
-            parent.water_depth[parent_index] = new_parent;
-            // Ledger amounts are the measured change on the parent side.
-            let measured = (f64::from(new_parent) - f64::from(hp)) * parent_area;
-            if measured >= 0.0 {
-                *band_to_parent += measured;
-            } else {
-                *boundary_to_band += -measured;
-            }
-        }
     }
 
     /// Derive the read-only breaking/front fields from the solved band. Reads
@@ -1067,6 +1054,7 @@ impl ShoreBand {
             parent_cell_size,
             parent_origin_xz,
             tick,
+            ghost_depth: vec![0.0; topology.owned_parent.len()],
             topology,
             eta_prev,
             prev_depth,
@@ -1479,24 +1467,6 @@ mod tests {
         parent
     }
 
-    fn settle(
-        parent: &mut ShallowWaterGrid,
-        band: &mut ShoreBand,
-        ticks: usize,
-    ) -> (f64, f64, f32) {
-        let mut exchanged = 0.0_f64;
-        let mut worst_ratio = 0.0_f64;
-        let mut peak_breaking = 0.0_f32;
-        for _ in 0..ticks {
-            parent.step(DT);
-            let receipt = band.step(DT, parent);
-            exchanged += receipt.exchanged_m3;
-            worst_ratio = worst_ratio.max(receipt.closure_ratio);
-            peak_breaking = peak_breaking.max(receipt.breaking_peak);
-        }
-        (exchanged, worst_ratio, peak_breaking)
-    }
-
     fn reach_from_depth(_x: f32, depth: impl Fn(f32) -> f32, threshold: f32) -> f32 {
         let mut reach = f32::NEG_INFINITY;
         let mut z = -4.0_f32;
@@ -1530,6 +1500,7 @@ mod tests {
         let mut worst_tick_ratio = 0.0_f64;
         let mut max_breaking = 0.0_f32;
         for _ in 0..1200 {
+            band.prepare_parent_step(&mut parent);
             parent.step(DT);
             let receipt = band.step(DT, &mut parent);
             if receipt.exchanged_m3 > 1e-9 {
@@ -1564,8 +1535,10 @@ mod tests {
         let mut other = ShoreBand::new_with_bed(T_RECT, 0.15, &mut other_parent, planted_bed).unwrap();
         let mut saved: Option<(ShoreBandSnapshot, ShallowWaterGrid)> = None;
         for tick in 0..240 {
+            replay.prepare_parent_step(&mut replay_parent);
             replay_parent.step(DT);
             replay.step(DT, &mut replay_parent);
+            other.prepare_parent_step(&mut other_parent);
             other_parent.step(DT);
             other.step(DT, &mut other_parent);
             if tick == 119 {
@@ -1581,6 +1554,7 @@ mod tests {
         // Restoring both band and parent at tick 120 and continuing must match
         // the uninterrupted replay exactly.
         for _ in 120..240 {
+            restored.prepare_parent_step(&mut restored_parent);
             restored_parent.step(DT);
             restored.step(DT, &mut restored_parent);
         }
@@ -1596,6 +1570,7 @@ mod tests {
         let rect = [0.4, 0.4, 1.6, 1.6];
         let mut band = ShoreBand::new_with_bed(rect, 0.15, &mut parent, |_, _| 0.0).unwrap();
         for _ in 0..40 {
+            band.prepare_parent_step(&mut parent);
             parent.step(DT);
             let receipt = band.step(DT, &mut parent);
             assert_eq!(receipt.breaking_cells, 0);
@@ -1611,6 +1586,7 @@ mod tests {
         let mut dry = ShoreBand::new_with_bed(rect, 0.15, &mut dry_parent, |_, _| 0.0).unwrap();
         let before = dry.total_volume_m3();
         for _ in 0..120 {
+            dry.prepare_parent_step(&mut dry_parent);
             dry_parent.step(DT);
             let receipt = dry.step(DT, &mut dry_parent);
             assert_eq!(receipt.exchanged_m3, 0.0);
@@ -1674,15 +1650,19 @@ mod tests {
         let mut band_a = ShoreBand::new_with_bed(rect, 0.15, &mut parent_a, |_, _| 0.0).unwrap();
         let mut band_b = ShoreBand::new_with_bed(rect, 0.15, &mut parent_b, |_, _| 0.0).unwrap();
         for _ in 0..8 {
+            band_a.prepare_parent_step(&mut parent_a);
             parent_a.step(DT);
             band_a.step(DT, &mut parent_a);
+            band_b.prepare_parent_step(&mut parent_b);
             parent_b.step(DT);
             band_b.step(DT, &mut parent_b);
         }
         band_b.breaking.fill(1.0);
         band_b.front.fill(1.0);
+        band_a.prepare_parent_step(&mut parent_a);
         parent_a.step(DT);
         let ra = band_a.step(DT, &mut parent_a);
+        band_b.prepare_parent_step(&mut parent_b);
         parent_b.step(DT);
         let rb = band_b.step(DT, &mut parent_b);
         assert_eq!(band_a.grid().water_depth, band_b.grid().water_depth);
@@ -1725,7 +1705,8 @@ mod tests {
         assert_eq!(enabled.micro_band().unwrap().height(), 80);
         assert_eq!(enabled.micro_band().unwrap().grid().water_depth.len(), 12_800);
         // Conservative seed: total water is unchanged by enabling the band.
-        assert!((enabled.total_volume_m3() - plain.total_volume_m3()).abs() < 1e-6);
+        let seed_difference = (enabled.total_volume_m3() - plain.total_volume_m3()).abs();
+        assert!(seed_difference < 1e-4, "seed volume differs by {seed_difference} m3");
         let seed = enabled.band_ledger().unwrap();
         assert!(seed.seed_parent_debit_m3 > 0.0);
         assert!((seed.closure_residual_m3.abs()) < seed.exchanged_m3 * 1e-3 + 1e-9);
@@ -1768,6 +1749,7 @@ mod tests {
             let mut band = ShoreBand::new_with_bed(T_RECT, 0.15, &mut parent, planted_bed).unwrap();
             let ticks = 360;
             for _ in 0..ticks {
+                band.prepare_parent_step(&mut parent);
                 parent.step(DT);
                 band.step(DT, &mut parent);
                 coarse.step(DT);

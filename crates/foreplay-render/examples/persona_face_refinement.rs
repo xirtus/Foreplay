@@ -131,6 +131,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let body_srmf_path = workspace
         .join("port_mounts/persona-mc-tina-texture-pixels/persona-mc-tina-source-T_Body_SRMF.png");
+    let teeth_albedo_path = workspace.join(
+        "port_mounts/persona-mc-tina-texture-pixels/persona-mc-tina-source-T_Gray_Teeth_D.png",
+    );
     let look_path = workspace.join("port_mounts/persona-mc-tina-look.json");
     let ue_path =
         workspace.join("port_mounts/persona-mc-tina-visual-board/mc-tina-ue-reference-matched.png");
@@ -326,6 +329,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         spec_mean, rough_mean, skin_srmf
     );
 
+    // Round 37 G4-4: the supplied T_Gray_Teeth_D atlas is a real authored
+    // 1024² RGBA albedo for the teeth/gum surface (mean ~0.51/0.47/0.49).
+    // Bind it only on the v37-authored tile; all earlier tiles keep clay.
+    let authored_teeth_img = image::open(&teeth_albedo_path)?.to_rgba8();
+    let (authored_teeth_w, authored_teeth_h) = authored_teeth_img.dimensions();
+    let authored_teeth = authored_teeth_img.into_raw();
+    println!(
+        "authored teeth atlas T_Gray_Teeth_D: {authored_teeth_w}x{authored_teeth_h}, {} bytes, bound only to eye-refined-v37-authored",
+        authored_teeth.len()
+    );
+
     // ---------- micro normal detail (authored T_SkinMicro3_N, tiling 44, 0.7) ----------
     let micro_normal_img = image::open(&micro_normal_path)?.to_rgba8();
     let (micro_w, micro_h) = micro_normal_img.dimensions();
@@ -483,6 +497,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         freckle_density: 0.0,
         ..Default::default()
     };
+    // Round 37 G4-4: the only authored SkinComplexionParams counterpart is
+    // freckles.density (0.12000015 in MC Tina's look JSON via the typed
+    // MhpkgLookSpec conversion). Keep the calibrated complexion but consume
+    // that authored value instead of hardcoding 0.
+    let mut authored_skin_complexion = skin_complexion;
+    authored_skin_complexion.freckle_density = look.to_skin_complexion_params().freckle_density;
+    let authored_teeth_tint = {
+        let tint = &look.head_model_settings.teeth.teeth_color;
+        [tint.r, tint.g, tint.b, tint.a]
+    };
 
     struct TileRequest<'a> {
         label: &'a str,
@@ -575,6 +599,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         iris_detail: 1.0,
         ..eye_look_v14
     };
+    // Round 37 G4-4: transport the authored eye values directly (pupil
+    // dilation 0.955, sclera tint 0.878/0.837/0.817, limbal ring 0.775,
+    // iris shadow detail 0.99977), with the same measured aperture and the
+    // round-14/18 geometry/detail settings. Previous tiles keep their
+    // calibrated (non-authored) values and hashes.
+    let eye_look_v37_authored = authored_eye_look(&look, measured_aperture);
+    for warning in authored_channel_warnings(&look, spec_mean, rough_mean) {
+        println!("authored-optics WARN: {warning}");
+    }
+    println!(
+        "authored v37 channels: eye pupil_dilation {:.4}, limbus_darkening {:.4}, sclera_tint {:?}, iris_fiber_contrast {:.5}; skin freckle_density {:.5}; teeth_color {:?}",
+        eye_look_v37_authored.pupil_dilation,
+        eye_look_v37_authored.limbus_darkening,
+        eye_look_v37_authored.sclera_tint_rgb,
+        eye_look_v37_authored.iris_fiber_contrast,
+        authored_skin_complexion.freckle_density,
+        authored_teeth_tint
+    );
     let eye_look_limbus = PersonaEyeLookOverride {
         // Keep the legacy pupil diameter and sclera response; take only the
         // authored limbal ring size and iris shadow detail, which the legacy
@@ -993,6 +1035,41 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             brows: false,
             brow_v16: true,
         },
+        // Round 37 G4-4: authored eye values, same v18 geometry/light setup.
+        TileRequest {
+            label: "eye-refined-v37-authored-eye",
+            srmf: skin_srmf,
+            complexion: &skin_complexion,
+            iris_rgb: iris_rgb_refined,
+            normal: &refined_normal_v16,
+            eye_look: Some(eye_look_v37_authored),
+            extra_eye_edge: false,
+            lashes: false,
+            strands: false,
+            soft_strands: false,
+            dense_strands: true,
+            variance: true,
+            brows: false,
+            brow_v16: true,
+        },
+        // Round 37 G4-4 full authored optics: + freckle density 0.12,
+        // authored teeth tint and T_Gray_Teeth_D 1024² albedo atlas.
+        TileRequest {
+            label: "eye-refined-v37-authored",
+            srmf: skin_srmf,
+            complexion: &authored_skin_complexion,
+            iris_rgb: iris_rgb_refined,
+            normal: &refined_normal_v16,
+            eye_look: Some(eye_look_v37_authored),
+            extra_eye_edge: false,
+            lashes: false,
+            strands: false,
+            soft_strands: false,
+            dense_strands: true,
+            variance: true,
+            brows: false,
+            brow_v16: true,
+        },
     ];
 
     let mut tiles: Vec<(String, Vec<u8>)> = Vec::new();
@@ -1024,6 +1101,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             request.iris_rgb,
             request.eye_look,
             &lighting,
+            (request.label == "eye-refined-v37-authored").then_some((
+                authored_teeth.as_slice(),
+                authored_teeth_w,
+                authored_teeth_h,
+            )),
+            authored_teeth_tint,
         )
         .map_err(io::Error::other)?;
         let image = image::RgbaImage::from_raw(RENDER_SIZE, RENDER_SIZE, rgba.clone())
@@ -1338,6 +1421,48 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         eye_v18_board.save(output.join("face-refinement-eye-v18-board.png"))?;
 
+        // Round 37 G4-4 authored eye/teeth/skin optics: UE | before | v18 | v37-authored.
+        let mut eye_v37_board = image::RgbaImage::new(TILE * 4, TILE);
+        image::imageops::replace(&mut eye_v37_board, &ue_small, 0, 0);
+        image::imageops::replace(
+            &mut eye_v37_board,
+            &small(find("before")),
+            i64::from(TILE),
+            0,
+        );
+        image::imageops::replace(
+            &mut eye_v37_board,
+            &small(find("eye-refined-v18")),
+            i64::from(TILE * 2),
+            0,
+        );
+        image::imageops::replace(
+            &mut eye_v37_board,
+            &small(find("eye-refined-v37-authored")),
+            i64::from(TILE * 3),
+            0,
+        );
+        eye_v37_board.save(output.join("face-refinement-eye-v37-authored-board.png"))?;
+        // Round 37 ablation: v18 | authored-eye only | authored-eye+skin+teeth.
+        let mut eye_v37_ablation = image::RgbaImage::new(TILE * 3, TILE);
+        for (i, label) in [
+            "eye-refined-v18",
+            "eye-refined-v37-authored-eye",
+            "eye-refined-v37-authored",
+        ]
+        .iter()
+        .enumerate()
+        {
+            image::imageops::replace(
+                &mut eye_v37_ablation,
+                &small(find(label)),
+                i64::from(TILE) * i as i64,
+                0,
+            );
+        }
+        eye_v37_ablation
+            .save(output.join("face-refinement-eye-v37-authored-ablation-board.png"))?;
+
         // Round 16 ablation strip: v15 | v16-brow | v16-hf | v16.
         let mut eye_v16_ablation = image::RgbaImage::new(TILE * 4, TILE);
         for (i, label) in [
@@ -1584,6 +1709,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             image::imageops::replace(&mut iris_detail_zoom, &iris_zoom(&v18_image), 696, 0);
             iris_detail_zoom.save(output.join("face-refinement-eye-v18-iris-zoom.png"))?;
 
+            // Round 37: UE | before | v18 | authored v37.
+            let v37_image = to_image(find("eye-refined-v37-authored"));
+            let v37_sources: [&image::RgbaImage; 4] =
+                [&ue_1280, &before_image, &v18_image, &v37_image];
+            let mut v37_zoom = image::RgbaImage::new(720 * 4, 520);
+            for (i, src) in v37_sources.iter().enumerate() {
+                image::imageops::replace(&mut v37_zoom, &zoom(src), 720 * i as i64, 0);
+            }
+            v37_zoom.save(output.join("face-refinement-eye-v37-authored-zoom.png"))?;
             // Eye-band measurements: same boxes as the diagnosis in
             // docs/persona/face-refinement.md.
             print_eye_stats("UE", &ue_1280);
@@ -1606,6 +1740,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "eye-refined-v16-hf",
                 "eye-refined-v16",
                 "eye-refined-v18",
+                "eye-refined-v37-authored-eye",
+                "eye-refined-v37-authored",
             ] {
                 print_eye_stats(label, &to_image(find(label)));
             }
@@ -1627,6 +1763,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "eye-refined-v16-hf",
                 "eye-refined-v16",
                 "eye-refined-v18",
+                "eye-refined-v37-authored-eye",
+                "eye-refined-v37-authored",
             ] {
                 print_eye_band_v2(label, &to_image(find(label)));
             }
@@ -3330,6 +3468,47 @@ fn look_iris_rgb(look: &MhpkgLookSpec) -> [f32; 3] {
     ]
 }
 
+/// Round 37 G4-4: transport the *authored* eye values (pupil dilation,
+/// limbal ring size/darkening, sclera tint, iris shadow-detail contrast) with
+/// the measured circular aperture and the round-14/18 geometry settings.
+/// This is deliberately separate from the calibrated/clamped candidate look:
+/// it shows what the authored look actually produces.
+fn authored_eye_look(look: &MhpkgLookSpec, measured_aperture: [f32; 4]) -> PersonaEyeLookOverride {
+    PersonaEyeLookOverride {
+        eyelid_aperture: measured_aperture,
+        iris_rim_darkening: 0.5,
+        iris_collarette: 0.15,
+        cornea_specular_gain: 0.45,
+        socket_ao: 0.90,
+        shadow_occlusion: 1.0,
+        iris_detail: 1.0,
+        ..eye_look_from(look)
+    }
+}
+
+/// Round 37 G4-4: explicit missing-channel fallback warnings for MC Tina's
+/// authored look. The values stay carried by the typed spec; the shader uses
+/// the named fallback instead of inventing an authored map.
+fn authored_channel_warnings(look: &MhpkgLookSpec, spec_mean: f32, rough_mean: f32) -> Vec<String> {
+    let l = &look.eyes_settings.eye_left;
+    vec![
+        format!(
+            "missing authored iris pattern map (pattern={:?}; primary UV {:?}/{:?} is a UE Iris006 picker, not an RGB/mask texture) -> procedural iris fallback with diagnostic iris_rgb from global tint + primary_color_v",
+            l.iris.pattern, l.iris.primary_color_u, l.iris.primary_color_v
+        ),
+        "missing authored iris/cornea channel maps: color_blend, global_saturation, limbal_ring_color, limbus_color/softness, cornea.size, pupil.feather and sclera vascularity/transmission remain typed but are not consumed by the procedural eye shader".to_string(),
+        "missing authored sclera/eye albedo: T_Gray_Eyes_D (1024x1024, mean gray ~155) is a generic gray default, not the Iris006 pattern; it is not bound and the procedural sclera/iris colors are used".to_string(),
+        "missing authored eye normal/SRMF: no supplied eye normal or SRMF map -> no authored eye-channel texture is bound".to_string(),
+        format!(
+            "missing authored face SRMF map: runtime-synthesised head SRMF is not in the package; the authored T_Body_SRMF mean is used as a scalar prior (spec {:.3}/rough {:.3}); skin.roughness {:.3} applied as the roughness multiplier (no-op at 1.0)",
+            spec_mean, rough_mean, look.skin_settings.skin.roughness
+        ),
+        "authored freckles.strength/saturation/tone_shift/mask and the eight accent regions have no per-region SkinComplexionParams counterpart; only freckles.density is carried into SkinComplexionParams (warnings retained)".to_string(),
+        "missing authored teeth normal/SRMF/roughness maps -> supplied T_Gray_Teeth_D albedo is bound, with the existing neutral dielectric SRMF fallback; teeth_color and gum_color are white authored tints".to_string(),
+        "T_Body_Scatter MFP map is compiled by mhpkg_material (mean ~0.511 RGB in source bytes) but the preview SSS still uses the scalar scatter_radius_mm; no per-texel MFP is shaded".to_string(),
+    ]
+}
+
 fn eye_look_from(look: &MhpkgLookSpec) -> PersonaEyeLookOverride {
     let left = &look.eyes_settings.eye_left;
     let right = &look.eyes_settings.eye_right;
@@ -3382,6 +3561,8 @@ fn render_tile(
     iris_rgb: [f32; 3],
     eye_look: Option<PersonaEyeLookOverride>,
     lighting: &PersonaStudioLightingOverride,
+    authored_teeth_albedo: Option<(&[u8], u32, u32)>,
+    teeth_tint: [f32; 4],
 ) -> Result<Vec<u8>, String> {
     let head_submesh = PersonaCharacterSubmesh {
         mesh: PersonaMeshInput {
@@ -3404,11 +3585,11 @@ fn render_tile(
             normals: &teeth.normals,
             uvs: &teeth.uvs,
             indices: &teeth.indices,
-            albedo_rgba: Some((&CLAY_ALBEDO, 1, 1)),
+            albedo_rgba: authored_teeth_albedo.or(Some((&CLAY_ALBEDO, 1, 1))),
             normal_rgba: None,
             srmf_rgba: Some((&CLAY_SRMF, 1, 1)),
         },
-        base_color_tint: [1.0; 4],
+        base_color_tint: teeth_tint,
         alpha_cutoff: 0.0,
         is_hair_or_eyelash: false,
         is_eye: false,
@@ -4006,5 +4187,37 @@ mod tests {
             assert_eq!(x, lash_rand(&mut b));
             assert!((0.0..1.0).contains(&x));
         }
+    }
+    #[test]
+    fn round37_authored_eye_transport_and_missing_channel_warnings() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../port_mounts/persona-mc-tina-look.json");
+        let Ok(text) = fs::read_to_string(&path) else {
+            eprintln!("skipping round37 authored look test: local MC Tina look JSON is absent");
+            return;
+        };
+        let look = MhpkgLookSpec::from_json_str(&text).expect("MC Tina look JSON parses");
+        let aperture = [0.302_f32, -0.470, 0.387, 0.42];
+        let eye = authored_eye_look(&look, aperture);
+        assert!((eye.pupil_dilation - 0.955_000_05).abs() < 1e-5);
+        assert!((eye.limbus_darkening - 0.775_000_04).abs() < 1e-5);
+        assert!((eye.sclera_tint_rgb[0] - 0.878_124_9).abs() < 1e-4);
+        assert!((eye.sclera_tint_rgb[1] - 0.837_268_05).abs() < 1e-4);
+        assert!((eye.iris_fiber_contrast - 0.999_774_6).abs() < 1e-5);
+        assert_eq!(eye.eyelid_aperture, aperture);
+        assert_eq!(eye.iris_detail, 1.0);
+        assert_eq!(
+            look.to_skin_complexion_params().freckle_density,
+            0.120_000_146_3
+        );
+        let teeth = &look.head_model_settings.teeth.teeth_color;
+        assert_eq!([teeth.r, teeth.g, teeth.b, teeth.a], [1.0; 4]);
+
+        let warnings = authored_channel_warnings(&look, 0.602, 0.718);
+        assert!(warnings.len() >= 6);
+        assert!(warnings[0].contains("Iris006"));
+        assert!(warnings.iter().any(|w| w.contains("T_Gray_Eyes_D")));
+        assert!(warnings.iter().any(|w| w.contains("T_Gray_Teeth_D")));
+        assert!(warnings.iter().any(|w| w.contains("T_Body_Scatter")));
     }
 }

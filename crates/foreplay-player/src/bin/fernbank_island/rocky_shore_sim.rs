@@ -356,11 +356,15 @@ impl ShoreSim {
         self.impacts.clear();
         self.drive_boundary();
         self.foam_before.copy_from_slice(&self.grid.foam);
+        if let Some(band) = self.micro_band.as_mut() {
+            // Mirror the fine free surface into the owned coarse cells so the
+            // parent solve sees a physical boundary state instead of a dry hole.
+            band.prepare_parent_step(&mut self.grid);
+        }
         self.grid.step(DT);
         if let Some(band) = self.micro_band.as_mut() {
-            // The parent has just solved with an empty owned strip; the band
-            // absorbs what entered, solves its own fine grid and exchanges
-            // boundary volume back. Order matters for determinism.
+            // Transfer the measured owned-cell volume delta into the fine
+            // solve, advance the band, then publish read-only breaking state.
             self.micro_receipt = Some(band.step(DT, &mut self.grid));
         }
         if self.contact_feedback {

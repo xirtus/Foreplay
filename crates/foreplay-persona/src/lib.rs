@@ -38,6 +38,7 @@ pub mod identity_morph;
 pub mod metahuman_dcc;
 pub mod mhpkg;
 pub mod mhpkg_look;
+pub mod runtime_look;
 pub mod mhpkg_material;
 pub mod mhpkg_plan;
 pub mod mhr_skeleton_limits;

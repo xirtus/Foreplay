@@ -891,6 +891,11 @@ impl MhpkgLookSpec {
     /// Converts the authored values that have a meaningful Persona counterpart
     /// into [`SkinComplexionParams`].
     ///
+    /// **Compatibility-only shortcut (not the G4-1 production path).** Use
+    /// [`Self::to_runtime_look`] →
+    /// [`crate::runtime_look::RuntimeLookDocument`] for the typed
+    /// layer/value/mask/texture-role document.
+    ///
     /// Only `skin_settings.freckles.density` maps exactly: it becomes
     /// `freckle_density`, clamped to the documented `[0, 1]` range. All other
     /// fields keep [`SkinComplexionParams::default`] values. See the module

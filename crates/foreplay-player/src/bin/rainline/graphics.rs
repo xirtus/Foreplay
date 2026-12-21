@@ -30,7 +30,7 @@ use foreplay_gameplay::{SIM_DT, VehicleInput};
 use foreplay_render::precipitation::{
     PrecipitationFrame, PrecipitationLensPass, PrecipitationLensSettings, PrecipitationPass,
     PrecipitationWeather, RAIN_LENS_FULL_DIAMETER_PX, RAIN_LENS_MAX_SMEAR_DIAMETERS,
-    RAIN_LENS_MIN_DIAMETER_PX, rain_lens_candidates, snow_lod_counts,
+    RAIN_LENS_MIN_DIAMETER_PX, rain_lens_candidate, rain_lens_candidates, snow_lod_counts,
 };
 use foreplay_render::{PerspectiveCamera3D, SurfaceSwapchainPresenter};
 use foreplay_terrain::contact_trail::ContactTrail;
@@ -3012,24 +3012,63 @@ pub(super) fn capture_rain_lens(
         near_max_m: 2.0,
     };
     let lens_field = lens_hero;
+    // Preview framing only: narrow the same creek camera from 50° to 18°.
+    // The same candidate id 563 (same 4.03 mm sample, distance and time) then
+    // projects to about 31 px. Re-aim so the leaf/sky edge that sat at the
+    // candidate's fixed UV in the wide shot remains behind it after zoom.
+    let zoom_fov = 18.0_f32;
+    let hero_probe = precipitation_probe_frame(lens_view, resolution, time);
+    let hero_sample = rain_lens_candidate(563, &hero_probe, &hero_weather, &lens_hero)
+        .ok_or("rain-lens hero candidate 563 is not in the active partition")?;
+    let nx = hero_sample.screen_uv[0] * 2.0 - 1.0;
+    let ny = 1.0 - hero_sample.screen_uv[1] * 2.0;
+    let aspect = resolution[0] as f32 / resolution[1] as f32;
+    let tan_y_old = (lens_view.fov.to_radians() * 0.5).tan();
+    let tan_x_old = tan_y_old * aspect;
+    let old_forward = (lens_view.target - lens_view.eye).normalize();
+    let old_right = old_forward.cross(Vec3::Y).normalize();
+    let old_up = old_right.cross(old_forward).normalize();
+    let look_dir = (old_forward
+        + old_right * (nx * tan_x_old)
+        + old_up * (ny * tan_y_old))
+        .normalize();
+    let tan_y_new = (zoom_fov.to_radians() * 0.5).tan();
+    let tan_x_new = tan_y_new * aspect;
+    let mut zoom_forward = look_dir;
+    for _ in 0..4 {
+        let right = zoom_forward.cross(Vec3::Y).normalize();
+        let up = right.cross(zoom_forward).normalize();
+        zoom_forward = (look_dir
+            - right * (nx * tan_x_new)
+            - up * (ny * tan_y_new))
+            .normalize();
+    }
+    let zoom_view = View {
+        eye: lens_view.eye,
+        target: lens_view.eye
+            + zoom_forward * (lens_view.target - lens_view.eye).length(),
+        fov: zoom_fov,
+    };
     let shots = [
-        ("shutter-control.png", shutter_control, lens_off, "control"),
-        ("shutter-gate-closed.png", shutter_gate_closed, lens_hero, "gate-closed-control"),
-        ("hero-control.png", hero_weather, lens_off, "control"),
-        ("hero.png", hero_weather, lens_hero, "lens"),
-        ("field-control.png", field_weather, lens_off, "control"),
-        ("field.png", field_weather, lens_field, "lens-field"),
+        ("shutter-control.png", lens_view, shutter_control, lens_off, "control"),
+        ("shutter-gate-closed.png", lens_view, shutter_gate_closed, lens_hero, "gate-closed-control"),
+        ("hero-control.png", lens_view, hero_weather, lens_off, "control"),
+        ("hero.png", lens_view, hero_weather, lens_hero, "lens"),
+        ("field-control.png", lens_view, field_weather, lens_off, "control"),
+        ("field.png", lens_view, field_weather, lens_field, "lens-field"),
+        ("zoom-control.png", zoom_view, field_weather, lens_off, "control"),
+        ("zoom.png", zoom_view, field_weather, lens_hero, "lens-zoom"),
     ];
     let mut receipts = Vec::new();
-    for (filename, weather, lens, role) in shots {
+    for (filename, camera, weather, lens, role) in shots {
         graphics.set_precipitation_weather(weather);
         graphics.set_precipitation_lens(lens);
         let started = Instant::now();
-        let image = graphics.capture(lens_view, time)?;
+        let image = graphics.capture(camera, time)?;
         let capture_wall_ms = started.elapsed().as_secs_f64() * 1000.0;
         image.save(out.join(filename))?;
         let counts = weather.active_counts();
-        let frame = precipitation_probe_frame(lens_view, resolution, time);
+        let frame = precipitation_probe_frame(camera, resolution, time);
         let submitted = lens.partition_count(counts);
         let candidates = if submitted == 0 {
             Vec::new()
@@ -3059,11 +3098,12 @@ pub(super) fn capture_rain_lens(
         receipts.push(serde_json::json!({
             "frame": filename,
             "role": role,
+            "view": if (camera.fov - zoom_fov).abs() < 0.01 { "zoom-preview" } else { "creek-wide" },
             "season": "summer",
             "camera": {
-                "eye_m": lens_view.eye.to_array(),
-                "target_m": lens_view.target.to_array(),
-                "vertical_fov_deg": lens_view.fov,
+                "eye_m": camera.eye.to_array(),
+                "target_m": camera.target.to_array(),
+                "vertical_fov_deg": camera.fov,
                 "near_m": 0.12,
                 "far_m": 280.0,
             },
@@ -3089,6 +3129,7 @@ pub(super) fn capture_rain_lens(
         ("shutter-gate-closed-control", "shutter-control.png", "shutter-gate-closed.png"),
         ("hero-lens", "hero-control.png", "hero.png"),
         ("field-lens", "field-control.png", "field.png"),
+        ("zoom-lens", "zoom-control.png", "zoom.png"),
     ];
     let mut comparisons = Vec::new();
     for (name, control, live) in control_pairs {
@@ -3121,6 +3162,7 @@ pub(super) fn capture_rain_lens(
             "default_shutter_s": PrecipitationWeather::default().shutter_s,
         },
         "near_lens_partition": "presentation-only screen-space near part of the same deterministic 0.5–5 mm rain ids; the normal streak draw skips only ids that pass the lens gate; no weather/wetness/collision change",
+        "zoom_preview_note": "zoom.png and zoom-control.png use a preview-only 18° FOV on the same creek camera and the same candidate 563; the drop diameter/speed sample, weather intensity and time are unchanged. It is not a new physical drop or density.",
         "control_diff_method": "same-camera, same-time, same-intensity pairs; RGB-sum absolute threshold 20/765",
         "comparisons": comparisons,
         "shots": receipts,

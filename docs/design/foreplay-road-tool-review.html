@@ -60,7 +60,9 @@
       <a href="https://github.com/xirtus/causeway/blob/main/docs/paved-road-plan.md">Paved road plan</a>
       <a href="#rainline-seasons">Rainline seasons and winter water</a>
       <a href="#snow-realism">Snow realism and clump breakup</a>
+      <a href="#rainline-snow-walk-plow">Walker body-volume snow plow</a>
       <a href="#rain-snow-precipitation">Live rain and snow precipitation</a>
+      <a href="#raindrop-lens">Shutter-gated raindrop liquid lens</a>
       <a href="raindrop-houdini-perfection.html">Raindrop research and image proofs</a>
       <a href="#rainline-snow-play">Plowing, boots, and playable snowman</a>
       <a href="#rainline-shared-snow">Drive, dig, throw, and build in one drift</a>
@@ -210,6 +212,27 @@
     <p>The follow-on design study is <a href="raindrop-houdini-perfection.md">Raindrops: liquid-lens light and Houdini-grade splash truth</a>. Its <a href="raindrop-houdini-perfection.html">image-proof companion</a> shows the 5000 fps crown/jet/pinch-off sequence and the numbers that gate the lens tier: a 4 mm drop at 0.5 m smears 328 px at the default 1/48 s shutter, so a resolved liquid lens is a frozen-time/high-shutter preview, not the normal streak state.</p>
   </section>
 
+  <section aria-labelledby="raindrop-lens">
+    <h2 id="raindrop-lens">Raindrop liquid lens: first shutter-gated proof</h2>
+    <p>The first slice of the <a href="raindrop-houdini-perfection.html">raindrop water plan</a> is now a live <code>PrecipitationLensPass</code>: a separate wgpu 30 preview pass after water/falls that samples the resolved opaque scene and depth and overlays near ids from the same deterministic 0.5–5 mm rain field. It is default-off. The lens only opens when projected diameter is at least 3 px and shutter smear is at most 1.25 diameters, so ordinary 1/48 s gameplay keeps the streak path.</p>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/raindrop-lens/hero-context-control.png"><img loading="lazy" src="foreplay-road-tool-evidence/raindrop-lens/hero-context-control.png" alt="Context crop of the creek-eye control at 1/2000 s with the lens disabled"></a><figcaption>Hero control at 1/2000 s, lens off: leaf and sky are unmodified.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/raindrop-lens/hero-context-lens.png"><img loading="lazy" src="foreplay-road-tool-evidence/raindrop-lens/hero-context-lens.png" alt="Context crop of the same leaf and sky with a small refracted rain lens"></a><figcaption>Same frame, lens on: candidate id 563 (4.03 mm, 10.63 px, 1.084-diameter smear, gate 0.74) bends the leaf/sky edge.</figcaption></figure>
+    </div>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/raindrop-lens/hero-detail-control.png"><img loading="lazy" src="foreplay-road-tool-evidence/raindrop-lens/hero-detail-control.png" alt="Enlarged control crop where the raindrop will be drawn"></a><figcaption>Control detail (80 × 80 source enlarged 6×).</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/raindrop-lens/hero-detail-lens.png"><img loading="lazy" src="foreplay-road-tool-evidence/raindrop-lens/hero-detail-lens.png" alt="Enlarged crop showing the refracted leaf segment and magenta-cyan fringe inside the raindrop"></a><figcaption>The lens shows a refracted leaf segment and a small magenta/cyan fringe. Hero pair: 106 changed pixels, max RGB-sum delta 316.</figcaption></figure>
+    </div>
+    <p>At 1/4000 s the field shot gates 68 candidates and changes 672 pixels (max delta 379); at 1/48 s the gate closes to 0 candidates and 0 changed pixels above 20/765. The pass uses a spherical/oblate-cap silhouette, a Gaussian height/normal proxy, four blur taps plus two chromatic-offset taps and a Fresnel rim. It samples <code>opaque</code> + <code>sampled_depth</code> and does not yet refract transparent water or falls; there is no TAA/motion-vector integration, DOF gate, mip pyramid or GPU-pass timing yet. Thirteen precipitation tests pass, including a live wgpu lens render; the old snow validation still reports 415 lit pixels. Reproduce with <code>target/debug/rainline --capture-rain-lens OUTPUT_DIR</code>.</p>
+    <p class="files">
+      <a href="raindrop-lens-implementation.md">Lens implementation report</a>
+      <a href="foreplay-road-tool-evidence/raindrop-lens/README.md">Capture notes and evidence</a>
+      <a href="foreplay-road-tool-evidence/raindrop-lens/receipt.json">Native lens receipt</a>
+      <a href="foreplay-road-tool-evidence/raindrop-lens/test-receipt.txt">Thirteen-test receipt</a>
+      <a href="raindrop-houdini-perfection.md">Full raindrop study</a>
+    </p>
+  </section>
+
   <section aria-labelledby="rainline-snow-play">
     <h2 id="rainline-snow-play">Plowing, boot extraction, and snowman play</h2>
     <p><a href="#rainline-shared-snow">See all four actions working on the shared field.</a></p>
@@ -258,6 +281,25 @@
       <figure><a href="foreplay-road-tool-evidence/rainline-shared-snow/snowman.jpg"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-shared-snow/snowman.jpg" alt="Finished voxel snowman built from dug snow beside the Rainline drift"></a><figcaption>The player’s packed snow becomes three welded volumes.</figcaption></figure>
     </div>
     <p>The K10 cut a rut averaging 0.67 m through the measured section. The first four scoops took 12.00 kg directly from its berm. The thrown ball returned 0.45 kg, the 30 kg wall rose 0.55 m, and the snowman took 111.29 kg. The wall stopped the walker on the tested approach. All 144 protected road samples retained their support. The total mass residual was 0.022 g.</p>
+    <h3 id="rainline-snow-walk-plow">Walking now cuts a body-volume trough and piles the snow aside</h3>
+    <p>The earlier boot prints compacted the surface but left Andreas intersecting the deep drift. The shared field now also sweeps the actual body volume: a 0.42 × 0.64 m ellipse removes loose/packed snow down to a 14 cm mattress, then a normalized three-centre Gaussian redistributes the mass to side and forward rim (wide) or packed (tight) piles. The path is the saved field mesh, not a decal. <code>walk_resistance</code> uses a transient <code>PowderSnow</code> response card plus penetration to slow the walker without creating a second snow authority.</p>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/rainline-snow-walk-plow/before-frame-0055-prechange.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-snow-walk-plow/before-frame-0055-prechange.png" alt="Prior capture of Andreas in deep snow with only head and shoulders above the bank"></a><figcaption>Before this slice (prior capture, tick 840): only the head/shoulders clear the bank. The follow camera phase differs because the new speed limiter changes timing.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-snow-walk-plow/after-frame-0055.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-snow-walk-plow/after-frame-0055.png" alt="After the body sweep, Andreas stands in a cut body-width trough with raised snow at the side"></a><figcaption>After: a body-width trough with its snow wall/rim. This is a state comparison, not a pixel-matched follow camera.</figcaption></figure>
+    </div>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/rainline-snow-walk-plow/after-frame-0056.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-snow-walk-plow/after-frame-0056.png" alt="Next sampled frame showing the cut continuing along Andreas"></a><figcaption>Next sampled frame: the trough continues around the walker.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-snow-walk-plow/after-frame-0058.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-snow-walk-plow/after-frame-0058.png" alt="Later frame showing the path left in the snow behind Andreas"></a><figcaption>Later frame: the path left through the drift. These are native 960 × 600 Metal captures.</figcaption></figure>
+    </div>
+    <p>The final native replay measured <strong>43.8207 kg</strong> moved through 353 effective sweeps (3.819 m), <strong>0.8026 m</strong> cumulative surface lowering, 0.1286 m rim / 0.2353 m packed pile rise, and a field residual of <strong>−1.64 × 10⁻⁵ kg</strong>; the protected road support stayed exact. The deepest sample (1.032 m snow) limited speed to <strong>0.28×</strong> (0.770 m/s, 245.9 N equivalent drag at 755 N). Tests measured 1.753 m/s shallow, 0.810 m/s deep loose and 2.288 m/s packed snow. Thirty-five snow tests pass, one ignored. Still open: angle-of-repose/creep relaxation and the regular seasonal-walk path.</p>
+    <p class="files">
+      <a href="rainline-snow-walk-plow.md">Walker plow report</a>
+      <a href="foreplay-road-tool-evidence/rainline-snow-walk-plow/README.md">Evidence notes</a>
+      <a href="foreplay-road-tool-evidence/rainline-snow-walk-plow/receipt.json">Native capture receipt</a>
+      <a href="foreplay-road-tool-evidence/rainline-snow-walk-plow/walk-plow.json">Walker plow metrics</a>
+      <a href="foreplay-road-tool-evidence/rainline-snow-walk-plow/tests.log">Snow test log</a>
+      <a href="neptune-swash-shoreline-review.html#t5">Swash shoreline review T5</a>
+    </p>
     <p>Launch <code>cargo run -p foreplay-player --bin rainline -- --play-deep-snow</code>. Use WASD to walk or drive, <kbd>V</kbd> to switch between walking and the truck, and <kbd>C</kbd> to switch between first-person and the mounted Oxide player view. Aim at the snow with the mouse or arrow keys.</p>
     <table>
       <thead><tr><th scope="col">Key</th><th scope="col">Action</th></tr></thead>

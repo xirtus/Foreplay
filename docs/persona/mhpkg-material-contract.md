@@ -733,3 +733,84 @@ UE 5.9):
 | Final compiled shader values / real GPU sampling of the disabled N3C branch | **Not available from this read-only reflection capture**; needs compiled shader inspect or live render when enabled. |
 | A particular build output turns on the N3C branch | **Not observed**; pipeline source has the optional branch, saved asset has false. |
 | Exact engine built-in math `BlendAngleCorrectedNormals` etc. | **Available in engine source but not expanded here**; named and referenced by path. |
+
+## 10. Runtime consumption in code (Round 37, G4-2)
+
+`crates/foreplay-persona/src/mhpkg_material.rs` now carries the exact channel
+contract it previously only documented. Numeric tests: `cargo test --offline
+--locked -p foreplay-persona --lib mhpkg_material` (**10 passed**).
+
+- **SRMF.** `compile_baked_skin_srmf_preview` returns the Persona-layout
+  `rgba` (R specular, G roughness, B neutral 255 cavity, A zero flush) **and**
+  the authored per-texel planes `metallic: Vec<u8>` (source B) and
+  `fuzz: Vec<u8>` (source A), plus `source_stats[4]` (min/max/mean/nonzero per
+  source channel) and derived `has_metallic`/`has_fuzz`. Values are no longer
+  collapsed to booleans. For `T_Body_SRMF` (R 61..255, G 78..255,
+  **B 0..0**, A 0..255) `metallic` is a full all-zero plane and
+  `metallic_is_zero()` is true; the zero is applied authoured data, not an
+  absent channel. The preview SRMF B/A are left neutral/zero because the
+  authored B/A are metallic/fuzz — they are not re-labelled as cavity/flush
+  (test: `srmf_b_zero_yields_zero_metallic_channel_not_a_flag`).
+- **Scatter.** `compile_baked_skin_scatter_preview` copies source RGB unchanged
+  into `mfp_rgb` per texel (the graph's `Scatter RGB -> Opacity -> Mean Free
+  Path`), with per-component stats and `anisotropy: 0.0`;
+  `T_Body_Scatter` 512² RGB 0..169, alpha constant 255 (dropped).
+  No sRGB decode is applied (sampler is data/`MASKS`); test
+  `scatter_rgb_becomes_mean_free_path_without_srgb_decode`.
+- **Micro masks.** `MH_SKIN_MICRO_MASK_ORDER = [MaskA, MaskB, MaskC, MaskD]`
+  for `T_Skin_Microtiling_M` R,G,B,A. `compile_skin_micro_mask_preview`
+  applies the effective instance strengths: body `[1,1,0,0]` (only R/G
+  survive), head `[0,0,0,1]` (texture is `T_Flat_Black_M`). Disabled channels
+  become zero; test `micro_mask_channels_and_effective_body_head_strengths`.
+- **Head-mask array.** `MH_SKIN_HEAD_MASK_SLICES` is the exact 10-entry
+  `T_head_wm_msk_Array.source_textures` order 0..9 (slice 9 is
+  `T_head_wm13_msk_01`, read by both 01A and 03A);
+  `head_mask_slice_index` maps a source texture stem to its slice, and
+  `head_mask_weighted_contribution` implements
+  `sum = dot(weights,1); sum > 0 ? dot(weights, sample) : 0`. All 41 saved
+  `head_wm*` scalar weights are 0.0, so the saved look contributes zero; the
+  slices are represented but no animated sampling is wired (matching the
+  saved state; a nonzero animation weight needs a runtime trace).
+- **Micro-skin detail scalars.** `MH_BODY_MICRO_SKIN_TILING` = 70,
+  `MH_HEAD_MICRO_SKIN_TILING` = 44, `MH_MICRO_SKIN_NORMAL_STRENGTH` = 0.7 and
+  `MH_MICRO_SKIN_CAVITY_SPECULAR_MULTIPLY` = 0.6 record the active
+  `MF_skin_microSkinDetails` instance state (`T_SkinMicro3_N` RGB tiled detail
+  normal, `T_skinMicro3_CAV` R cavity). The preview shader does not have a
+  separate micro-detail texture stage, so these are recorded scalars, not
+  shaded terms.
+- **Names.** `MH_SKIN_UI_SETTER_TEXTURE_NAMES` (UI runtime MID names,
+  including `Cavity_Chest VT`), `MH_SKIN_BAKED_MATERIAL_FAMILY`
+  (`M_skin_unified_baked`, `MI_Head_Baked_LOD0`, `MI_Body_Baked`) and
+  `MH_SKIN_UI_MATERIAL_FAMILY` (`M_skin_unified_UI`, `MI_skin_unified`,
+  `MI_Skin_Head_UI_LOD0`, `MI_Skin_Body_MHC`) and
+  `MH_SKIN_BAKED_PARAMETER_NAMES` (e.g. `SRMF Baked`, `Scatter Baked`,
+  `Micro Skin Details Mask`, `Normal LOD Baked`) are represented separately;
+  tests `runtime_ui_setter_names_and_baked_families_are_distinct` and
+  `baked_parameter_names_are_the_baked_family_not_ui_setters` assert the
+  baked names are not UI setter names.
+
+### Exact coverage (what is shaded vs merely carried)
+
+`MH_SKIN_SRMF_PREVIEW_COVERAGE` is the machine-readable table.
+
+| authored channel | preview output | Persona preview consumption |
+| --- | --- | --- |
+| SRMF.R specular | `rgba.r` | shaded (existing specular term) |
+| SRMF.G roughness | `rgba.g` | shaded (existing roughness term) |
+| SRMF.B metallic | `metallic[]`, `source_stats[2]` | **carried per texel, not shaded** — Persona's preview shader has no metallic input; no fake factor is applied |
+| SRMF.A fuzz | `fuzz[]`, `source_stats[3]` | **carried per texel, not shaded** — no fuzz lobe in the preview shader |
+| Persona SRMF.B cavity | constant 255 | neutral; no authored cavity exists in `SRMF Baked` |
+| Persona SRMF.A flush | constant 0 | zero; no authored flush exists in `SRMF Baked` |
+| Scatter RGB | `mfp_rgb[]`, `stats[3]` | compiled to MFP data; the preview renderer's SSS still uses the scalar `scatter_radius_mm` (0.06), not this texture |
+| Scatter Anisotropy (PT) | `anisotropy` 0.0 | constant on MC Tina |
+| Microtiling R,G (MaskA/B) | `masked_rgba` via strengths | compiled only; no Persona preview shader microdetail consumer of these masks yet |
+| Microtiling B,A (MaskC/D), head | strengths C=D=0 body / A only head | zeroed accordingly; head texture flat black |
+| T_SkinMicro3_N RGB, T_skinMicro3_CAV R | scalar tiling/strength constants (70/44, 0.7, 0.6) | scalars recorded; no Persona preview micro-detail texture stage |
+| head_wm array 0..9 | `MH_SKIN_HEAD_MASK_SLICES` | order represented; weights all 0 -> zero; no animated-map shader path |
+| runtime UI setter / baked family names | name tables | name lookup only (no runtime MID setter in this engine yet) |
+
+Not faked / not claimed: metallic shading, fuzz lobe shading, MFP-texture SSS,
+authored microdetail blending, animated head-mask blending, runtime UI MID
+mutation. Those remain G4-4/G4-1 work; this round consumed the channel
+*contract* (decode + per-texel values + numeric stats + roles + order + names)
+without re-labelling unsupported channels as cavity/flush or inventing values.

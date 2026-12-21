@@ -966,3 +966,22 @@ cargo test --locked -p foreplay-render --lib eye_shape_uniform_defaults
 # passes: iris_detail defaults 0 + WGSL iris detail strings
 cargo test --locked -p foreplay-render --example persona_face_refinement   # 9 passed
 ```
+
+
+## Round 37 — authored eye/teeth/skin optics transport (G4-4, partial)
+
+The v18 calibration is not the authored look. Round 37 wires the actual
+`MhpkgLookSpec` eye values (pupil 0.9550, limbal ring 0.7750, sclera tint
+0.878/0.837/0.817, iris shadow detail 0.99977) into a new
+`eye-refined-v37-authored-eye` tile, consumes `freckles.density 0.1200` and
+binds the supplied `T_Gray_Teeth_D` 1024² atlas on
+`eye-refined-v37-authored`, with 8 explicit missing-channel warnings. Numeric
+receipt: **lit 188→372 (fails ≤300), shadow 36→166 (fails ≤40), lid 19.5/1.00,
+catchlight 606, HF 4.50/8.26, band 39.1→39.5**; v18→v37-authored-eye 3,117 px
+>6 (bbox both eyes), v37-authored adds only 2 px in this closed-mouth tile
+(teeth atlas not verifiable; need jaw-open). No authored iris/eye/teeth SRMF
+or face SRMF map exists; scatter MFP still scalar. **G4-4 not passed; do not
+promote raw authored eye tile.** Full evidence:
+[round-37 authored optics](research/face-skin-round37-authored-optics.md) and
+`face-refinement-round37-run.log`. Example
+tests 10 passed; 2 existing eye override tests passed. Prior hashes preserved.

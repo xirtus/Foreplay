@@ -146,3 +146,22 @@ rights18.
   snapshot notes.
 
 See [super-persona-gap-audit.md](super-persona-gap-audit.md) for the evidence register.
+
+## Round 37 — G4-1 typed runtime look document (uncommitted, not audited)
+
+`crates/foreplay-persona/src/runtime_look.rs` (new module) adds
+`MhpkgLookSpec::to_runtime_look() -> RuntimeLookDocument`: typed layers
+(`RuntimeLookLayer` with `RuntimeLookValue` scalars/ints/bools/text/colors,
+plus masks), 13 texture roles (8 requested-resolution + 5 MC Tina explicit
+overrides), and a lossless active report. MC Tina fixture: **359 authored leaf
+fields → 158 active / 201 inactive-context**, **26 layers**, **11 families**
+(skin 9, nails 8, freckles 5, accents 24, makeup 21, eye iris 30, pupil 4,
+cornea 6, sclera 14, eyelashes 8, teeth 16 = 145 layer fields + 13 texture-role
+fields), `tears` and `wetness` reported unavailable (no authored field; no
+default invented). The old `to_skin_complexion_params` freckle-only shortcut
+remains compatibility-only and is not called. Tests:
+`cargo test -p foreplay-persona --lib runtime_look` → **2 passed, 0 failed**
+(270 filtered). Data/document layer only — no shader/render consumer is wired
+by this change; no G4/G4-1 claim; [G4-look-receipt.md](gates/G4-look-receipt.md)
+still says FAIL. See [research/g4-1-runtime-look.md](research/g4-1-runtime-look.md).
+

@@ -32,11 +32,11 @@ const Z_MAX: f32 = 1.0;
 const DRY_DEPTH: f32 = 0.12;
 const DEEP_DEPTH: f32 = 1.5;
 
-/// Shoot height above the root after scaling (0.50–1.05 m), the tallest blade
+/// Shoot height above the root after scaling (0.42–0.95 m), the tallest blade
 /// in the shared 6-blade `grass_tuft` mesh (0.72 mesh units), and the headroom
 /// kept between that blade tip and the mean sea surface.
-const HEIGHT_MIN: f32 = 0.50;
-const HEIGHT_MAX: f32 = 1.05;
+const HEIGHT_MIN: f32 = 0.42;
+const HEIGHT_MAX: f32 = 0.95;
 const TALLEST_BLADE_UNITS: f32 = 0.72;
 const SURFACE_MARGIN: f32 = 0.05;
 /// Root seating in the sand, 1–2 cm (0.02 m), matching the land meadow.
@@ -47,10 +47,17 @@ const TINT_FLOOR: f32 = 0.25;
 const TINT_SPAN: f32 = 0.75;
 
 /// Jittered candidate lattice (metres). 0.24 m with the two-scale cluster
-/// field and a near-camera density boost yields roughly 750 instances, about
-/// three quarters of them inside the camera-4 clear-shallows band.
+/// field, a near-camera density boost and the look-dev density scale yields
+/// roughly 340 instances, about three quarters inside the camera-4 band.
 const SPAWN_CELL: f32 = 0.24;
 const SPAWN_SALT: u32 = 0xe3e1_6a5c;
+
+/// Look-dev pass: fewer shoots overall (~45% fewer than the first pass) so the
+/// shallow bed and water read through the meadow instead of being covered.
+const DENSITY_SCALE: f32 = 0.55;
+/// Foreground shoots are shorter (×0.72 at the camera-4 focus, fading to ×1.0
+/// further out) so ribbons do not fill the foreground frame like lawn grass.
+const FOREGROUND_HEIGHT_SCALE: f32 = 0.72;
 
 /// Lush patches vs. sparse further beds. The density never goes to zero in
 /// the band so the meadow thins out instead of ending at a hard boundary.
@@ -186,7 +193,7 @@ pub(super) fn eelgrass_instances() -> Vec<GrassInstance> {
             // sea surface with SURFACE_MARGIN to spare. Shallower beds simply
             // carry no eelgrass rather than poking through the drawn water.
             let max_height = depth - ROOT_SINK - SURFACE_MARGIN;
-            if max_height < HEIGHT_MIN {
+            if max_height < HEIGHT_MIN * FOREGROUND_HEIGHT_SCALE {
                 continue;
             }
 
@@ -202,15 +209,18 @@ pub(super) fn eelgrass_instances() -> Vec<GrassInstance> {
             let depth_gate = smoothstep(0.58, 0.90, depth);
             let density = smoothstep(CLUSTER_LOW, CLUSTER_HIGH, cluster)
                 * (FAR_DENSITY_FLOOR + (1.0 - FAR_DENSITY_FLOOR) * near)
-                * depth_gate;
+                * depth_gate
+                * DENSITY_SCALE;
             if uniform(seed.rotate_left(19)) > density {
                 continue;
             }
 
-            let target_height =
+            let base_height =
                 HEIGHT_MIN + (HEIGHT_MAX - HEIGHT_MIN) * uniform(seed.rotate_left(23));
+            let target_height =
+                base_height * (1.0 - (1.0 - FOREGROUND_HEIGHT_SCALE) * near);
             let height = target_height.min(max_height);
-            if height < HEIGHT_MIN {
+            if height < HEIGHT_MIN * FOREGROUND_HEIGHT_SCALE {
                 continue;
             }
             let scale = height / TALLEST_BLADE_UNITS;
@@ -251,7 +261,7 @@ mod tests {
     fn eelgrass_roots_stay_on_the_submerged_bed_with_tips_under_the_surface() {
         let meadow = eelgrass_instances();
         assert!(
-            (400..=1000).contains(&meadow.len()),
+            (200..=800).contains(&meadow.len()),
             "eelgrass instance count {}",
             meadow.len()
         );
@@ -273,9 +283,10 @@ mod tests {
             assert!(local.y < -0.10, "root y {} is not safely submerged", local.y);
 
             let height = TALLEST_BLADE_UNITS * tuft.scale;
+            let height_floor = HEIGHT_MIN * FOREGROUND_HEIGHT_SCALE;
             assert!(
-                (HEIGHT_MIN..=HEIGHT_MAX + 1e-4).contains(&height),
-                "shoot height {height} outside 0.5–1.05 m"
+                (height_floor..=HEIGHT_MAX + 1e-4).contains(&height),
+                "shoot height {height} outside {height_floor}–{HEIGHT_MAX} m"
             );
             // With the distance fade at 1 (all of this meadow is near-field)
             // the tallest blade must stay under mean sea level with headroom.
@@ -299,7 +310,7 @@ mod tests {
                 near += 1;
             }
         }
-        assert!(near >= 250, "only {near} eelgrass tufts in the camera-4 band");
+        assert!(near >= 100, "only {near} eelgrass tufts in the camera-4 band");
         assert!(near < meadow.len(), "outer bed should keep sparse coverage");
     }
 

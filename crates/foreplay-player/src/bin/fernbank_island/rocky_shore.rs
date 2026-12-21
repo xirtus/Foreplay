@@ -714,6 +714,7 @@ impl Study {
             "max_shear_pa": bed.max_shear_pa(),
             "max_shear_excess": bed.max_shear_excess(),
             "rock_moat_cells": bed.rock_moat_cells(),
+            "background_erosion_scale": shore_bed::BACKGROUND_EROSION_SCALE,
             "water_volume_residual_m3": self.sim.volume_error_m3(),
         })
     }
@@ -1007,10 +1008,34 @@ fn camera(view: usize) -> CameraFrame {
     }
 }
 
-/// Fixed close, grazing camera for the T5 granular bed evidence. Eye is 3.1 m
-/// up-sun of the footprint line at roughly 1.3 m above the wet foreshore.
-fn footprint_camera() -> CameraFrame {
-    let site = Vec2::new(-4.9, 3.3);
+/// Deterministically choose the wettest 4.9 m foreshore line at the fixed
+/// capture tick. Candidates sweep the exposed foreshore; the line with the
+/// largest mean contact wetness wins. The chosen line and its measured wetness
+/// are recorded in the receipt.
+fn choose_footprint_line(study: &Study) -> (Vec2, Vec2) {
+    let mut best = (Vec2::new(-7.3, 2.9), Vec2::new(-2.4, 3.15));
+    let mut best_score = f32::NEG_INFINITY;
+    for i in 0..=10 {
+        let z = 1.4 + i as f32 * 0.28;
+        let from = Vec2::new(-7.3, z);
+        let to = Vec2::new(-2.4, z + 0.25);
+        let mut sum = 0.0_f32;
+        for k in 0..=24 {
+            let p = from.lerp(to, k as f32 / 24.0);
+            sum += study.sim.wetness_at(p.x, p.y);
+        }
+        let score = sum / 25.0;
+        if score > best_score {
+            best_score = score;
+            best = (from, to);
+        }
+    }
+    best
+}
+
+/// Close, grazing camera aimed at the midpoint of the staged footprint line.
+fn footprint_camera(from: Vec2, to: Vec2) -> CameraFrame {
+    let site = from.lerp(to, 0.5);
     let target =
         SURF_COVE_POS + Vec3::new(site.x, terrain_height(site.x, site.y) + 0.02, site.y);
     let eye = target + Vec3::new(-0.62, 0.86, 3.05);
@@ -1029,10 +1054,15 @@ fn footprint_camera() -> CameraFrame {
 
 /// Deterministically walk one line across the wet foreshore at `tick`. Uses
 /// the same `TrackTrail` stride/gait cadence and `ShoreBed::stamp_foot` as the
-/// live walker, with the live contact wetness at each foot.
-fn stage_footprint_trail(study: &mut Study, tick: u32) -> serde_json::Value {
-    let from = Vec2::new(-7.3, 3.05);
-    let to = Vec2::new(-2.4, 3.45);
+/// live walker, with the live contact wetness at each foot. `TrackTrail`
+/// requires strictly increasing ticks, so the staged walk advances one tick
+/// per sample (the bed tick is restored to the simulation tick afterwards).
+fn stage_footprint_trail(
+    study: &mut Study,
+    tick: u32,
+    from: Vec2,
+    to: Vec2,
+) -> serde_json::Value {
     let mut trail = TrackTrail::default();
     let mut applied = 0_u32;
     let mut wet_sum = 0.0_f32;
@@ -1049,7 +1079,7 @@ fn stage_footprint_trail(study: &mut Study, tick: u32) -> serde_json::Value {
             let t = step as f32 / samples as f32;
             let p = from.lerp(to, t);
             let wetness = sim.wetness_at(p.x, p.y);
-            trail.step(p, tick, wetness, |foot| {
+            trail.step(p, tick + step as u32, wetness, |foot| {
                 let stats = bed.stamp_foot(&foot);
                 if stats.applied {
                     applied += 1;
@@ -1063,9 +1093,12 @@ fn stage_footprint_trail(study: &mut Study, tick: u32) -> serde_json::Value {
                 }
             });
         }
+        bed.set_tick(tick);
     }
     serde_json::json!({
         "tick": tick,
+        "trail_tick_start": tick,
+        "trail_tick_end": tick + 128,
         "from": [from.x, from.y],
         "to": [to.x, to.y],
         "footprints": applied,
@@ -1144,6 +1177,16 @@ fn bed_gate(study: &Study, label: &str) -> Result<(), String> {
         return Err(format!(
             "{label}: water volume residual {} left the accounting envelope",
             study.sim.volume_error_m3()
+        ));
+    }
+    // Calibrated after the root review found 22 m³ of gross erosion left
+    // visible sand terraces in the 01/07 ocean views. Background transport is
+    // now 5% of the reference budget (anomaly wash and rock moat unchanged),
+    // so the 1200-tick live sweep must stay near ~1.5 m³ total.
+    if ledger.flow_eroded_m3 > 4.0 {
+        return Err(format!(
+            "{label}: gross flow erosion {} exceeds the calibrated background budget",
+            ledger.flow_eroded_m3
         ));
     }
     Ok(())
@@ -1413,6 +1456,26 @@ fn capture_frame(
     )
 }
 
+/// Same fixed study camera without dynamic actors. The dragon's live flight
+/// instances otherwise fill the close footprint evidence shot.
+fn capture_bed_frame(
+    out: &Path,
+    name: &str,
+    study: &mut Study,
+    renderer: &mut IslandRenderer,
+    camera: CameraFrame,
+    weather: WeatherPreset,
+) -> Result<(), String> {
+    study.sync(renderer, &camera);
+    renderer.render_to_png(
+        &out.join(name),
+        &camera,
+        weather,
+        study.sim.tick as f32 * DT,
+        &[],
+    )
+}
+
 pub(super) fn capture(out: &Path, movie: bool) -> Result<(), String> {
     fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let (width, height) = if movie { (960, 540) } else { (1600, 900) };
@@ -1561,8 +1624,9 @@ pub(super) fn capture(out: &Path, movie: bool) -> Result<(), String> {
     )?;
 
     // ---- T5 granular bed evidence: fixed camera, fixed tick (840) ----------
-    let footprint_view = footprint_camera();
-    capture_frame(
+    let (line_from, line_to) = choose_footprint_line(&study);
+    let footprint_view = footprint_camera(line_from, line_to);
+    capture_bed_frame(
         out,
         "10a-shore-bed-before.png",
         &mut study,
@@ -1571,8 +1635,9 @@ pub(super) fn capture(out: &Path, movie: bool) -> Result<(), String> {
         weather,
     )?;
     let footprint_tick = study.sim.tick;
-    let footprint_staging = stage_footprint_trail(&mut study, footprint_tick);
-    capture_frame(
+    let footprint_staging =
+        stage_footprint_trail(&mut study, footprint_tick, line_from, line_to);
+    capture_bed_frame(
         out,
         "10-footprint-bed.png",
         &mut study,
@@ -1648,7 +1713,7 @@ pub(super) fn capture(out: &Path, movie: bool) -> Result<(), String> {
     }
     // Same camera after 380 more ticks (one-plus wave period, into the squall):
     // the footprints have been subject to run-up/backwash and shear bedload.
-    capture_frame(
+    capture_bed_frame(
         out,
         "11-shore-bed-erosion.png",
         &mut study,

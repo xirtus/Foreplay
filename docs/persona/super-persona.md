@@ -248,6 +248,21 @@ documents remain the authority for their measurements.
   **25/25** cover all25 commands (round30 was24/26/21 for audited21). Newly
   exposed animation set/clear, identity sculpt, provider-job submission.
   export_character_document remains method-only (no transport reference).
+- **G4-3 look texture-key resolver (round37; no G4 re-audit):**
+  [super-persona-g4-3-round37.md](super-persona-g4-3-round37.md). New
+  `super_persona::look_import::resolve_look_texture_keys(look, plan)` emits
+  the exact `FACE_LOGICAL_TEXTURE_KEYS` (9) / `BODY_LOGICAL_TEXTURE_KEYS`
+  (11) final logical key lists with documented runtime MID parameter names;
+  enabled explicit texture overrides are final (`ExplicitOverride`), otherwise
+  stored high-res info is `HighResolution`, otherwise an explicit
+  `UnresolvedHighResolution` warning (never a grey placeholder). `Cavity_Chest VT`
+  is reported once as `LookVtParameter::Unsupported` /
+  `unsupported_parameters` while the supported runtime `Cavity_Chest` remains.
+  Real MC Tina look+inspection fixture tests assert exact lists, 2 face + 3
+  body overrides final, 7+8 high-res, the Black override plan warning, disabled
+  overrides, missing high-res slots (15 unresolved with flag off) and missing
+  plan paths; 3 tests pass. Limits: resolver only (no texture bytes/material
+  compile/board); G4-1/G4-2/G4-4 and a fresh G4 audit remain.
 - **Garment family (round28/29; in G2-2 PASS):** CharacterDocument.garments
   map of CharacterGarmentAttachment (id,portable relative .glb,sha256,bytes);
   validated_garment_attachment≤64MiB,GLB2.0 single embedded buffer/BIN,no

@@ -24,6 +24,19 @@ at defaults. There is no production mapping to explicit layers, values, masks
 and texture roles. **Smallest gap:** add that typed mapping and retire the
 single-value complexion shortcut as the only path.
 
+**Round 37 post-audit note (uncommitted, not re-audited):**
+[crates/foreplay-persona/src/runtime_look.rs](../../../crates/foreplay-persona/src/runtime_look.rs)
+adds the typed runtime look document requested by the smallest gap:
+`MhpkgLookSpec::to_runtime_look() -> RuntimeLookDocument` (26 layers / 158
+active fields / 13 texture roles on the MC Tina fixture; 359 authored leaves
+partitioned into active+inactive; masks for freckles, 8 accents, eyes, makeup
+types, eyelashes; explicit unavailable `tears`/`wetness`). The legacy
+`to_skin_complexion_params` stays compatibility-only and is not called by the
+document. Tests: `cargo test -p foreplay-persona --lib runtime_look` → 2
+passed, 0 failed. This is a data/document layer only (no shader/render
+consumer, no G4-2/G4-4 claim) and G4-1 is not re-audited; G4 remains FAIL.
+See [research/g4-1-runtime-look.md](../research/g4-1-runtime-look.md).
+
 ## G4-2 — FAIL: exact MC Tina channel contract not consumed
 
 The UE-reflection study correctly documents `SRMF.R→Specular, G→Roughness,

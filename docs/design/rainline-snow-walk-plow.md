@@ -167,11 +167,12 @@ is clipped to 90% of the walker's own weight. A sprint uses 113% of the
 still use their own branch and thresholds.
 
 The direct field test measured speed scale **0.64 in 0.405 m shallow snow**,
-**0.28 in 0.992 m loose deep snow** and **0.82 in compacted (packing 1.0)
-deep snow**. An actual 24-tick shared-walker test measured peak **1.753 m/s**
-in shallow snow, **0.810 m/s** in deep loose snow and **2.288 m/s** in packed
-snow; the deep-loose walker also removed 2.89 kg through the body sweep in that
-short test. The full route reports a minimum scale of 0.28 at 1.032 m depth,
+**0.28 in 0.992 m loose deep snow** and **0.82 in the same patch after 32
+boot-compaction passes (packing 1.0, 0.305 m remaining depth)**. An actual
+24-tick shared-walker test measured peak **1.753 m/s** in shallow snow,
+**0.810 m/s** in deep loose snow and **2.288 m/s** in packed snow; the
+deep-loose walker also removed 2.89 kg through the body sweep in that short
+test. The full route reports a minimum scale of 0.28 at 1.032 m depth,
 755 N load, 0.808 m penetration and 245.9 N equivalent drag (0.770 m/s
 measured there). These are bounded game-response values, not a measured
 hemisphere of physical force.

@@ -48,7 +48,7 @@ use foreplay_persona::{
     dna_v28_eval::DnaV28Evaluator,
     dna_v28_skin::{DnaV28SkinnedGeometry, skin_dna_v28},
     face_library::{PersonaFaceId, PersonaFaceMesh, PersonaFacePose, mesh_normals},
-    mhpkg_material::compile_baked_skin_srmf_preview,
+    mhpkg_material::{compile_baked_skin_scatter_preview, compile_baked_skin_srmf_preview},
 };
 use foreplay_render::{
     PersonaCharacterSubmesh, PersonaGpuFrameDispatch, PersonaLineupEntry, PersonaMeshInput,
@@ -1166,7 +1166,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     println!(
-        "T_Body_SRMF at {body_srmf_w}x{body_srmf_h}: preview uses authored specular and roughness; neutral cavity and zero flush; source metallic is zero and fuzz is present. Fuzz and T_Body_Scatter await renderer inputs."
+        "T_Body_SRMF at {body_srmf_w}x{body_srmf_h}: preview uses authored specular and roughness; neutral cavity and zero flush; authored per-texel metallic (B) min/max {}..{} nonzero {} and fuzz (A) min/max {}..{} nonzero {} are carried in the preview struct (Persona preview shader shades R/G only; metallic/fuzz are carried not fabricated)",
+        body_srmf.source_stats[2].min,
+        body_srmf.source_stats[2].max,
+        body_srmf.source_stats[2].nonzero,
+        body_srmf.source_stats[3].min,
+        body_srmf.source_stats[3].max,
+        body_srmf.source_stats[3].nonzero,
+    );
+    let (body_scatter_source, body_scatter_w, body_scatter_h) =
+        load_png_rgba(&texture_dir.join("persona-mc-tina-source-T_Body_Scatter.png"))?;
+    let body_scatter = compile_baked_skin_scatter_preview(&body_scatter_source)
+        .ok_or_else(|| io::Error::other("invalid MC Tina Body Scatter texel payload"))?;
+    println!(
+        "T_Body_Scatter at {body_scatter_w}x{body_scatter_h}: RGB -> MaterialAttributes Opacity -> Mean Free Path carried per texel as linear data (no sRGB decode); R min/max {}..{} mean {:.2}; anisotropy {:.1}; opaque scatter alpha ignored",
+        body_scatter.stats[0].min,
+        body_scatter.stats[0].max,
+        body_scatter.stats[0].mean,
+        body_scatter.anisotropy,
     );
     println!(
         "body-map choice: chosen assembly uses character override Tex/Body/Body (plain skin albedo without baked underwear) + flat Tex/Body/2 override normal; T_Body_N is kept as a green-flipped diagnostic because its baked underwear seam detail is visible when paired with the underwear-free override albedo"

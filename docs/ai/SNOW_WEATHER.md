@@ -44,10 +44,32 @@ The [rain/snow research report](../design/rain-snow-powder-realism.md) records
 the audit, measured sizing probe, 21 gated experiments, and the delivered
 first slice. The [native evidence](../design/foreplay-road-tool-evidence/rain-snow-precipitation/receipt.json)
 has 1440×900 winter snow, sleet, rain, zero-intensity controls and close
-flakes. Still open: near-drop liquid-lens refraction ([the raindrop study](../design/raindrop-houdini-perfection.md)),
-mass-bearing
-near-ground spindrift, compute/indirect clump LOD, body-volume snow immersion
-and a GPU timestamp measurement.
+flakes.
+
+The first **shutter-gated near-drop liquid lens** is now implemented as
+`foreplay_render::precipitation::PrecipitationLensPass` (preview-only,
+`--capture-rain-lens`, default off). It samples `FrameTargets.opaque` and
+`sampled_depth`, uses a Gaussian height/normal cap with six taps and a Fresnel
+rim, and only opens when projected diameter ≥3 px and shutter smear ≤1.25
+diameters. At 1/2000 s the hero 4.03 mm/10.63 px drop bends a leaf/sky edge with
+a magenta/cyan fringe (106 changed pixels vs control); at 1/4000 s 68 gated
+drops change 672 pixels; at 1/48 s the gate is closed (0 changed pixels). See
+[the implementation report](../design/raindrop-lens-implementation.md) and
+[native evidence](../design/foreplay-road-tool-evidence/raindrop-lens/README.md).
+It is not yet post-water refraction and has no TAA, DOF or GPU-timing proof.
+
+The shared deep-snow walker now calls `Field::body_sweep` over the actual
+swept travel: a 0.42 × 0.64 m ellipse removes loose/packed snow down to a
+14 cm mattress and redistributes it with normalized side/forward Gaussians
+(wide into `rim_m`, tight into `packed_m`). `Field::walk_resistance` builds a
+transient `PowderSnow` response card from packing/depth/penetration to slow the
+walker; the Field stays the only persistent snow authority. A native capture
+moved **43.8207 kg** with **0.8026 m** of cumulative surface lowering,
+0.1286 m rim / 0.2353 m packed rise, field residual **−1.64e-5 kg**, and a
+0.28 minimum speed scale in 1.032 m loose snow. See
+[the walk-plow report](../design/rainline-snow-walk-plow.md). Still open:
+angular repose/creep, the regular seasonal-walk path (still boot-stamp only),
+mass-bearing near-ground spindrift, compute/indirect clump LOD and GPU timing.
 
 Keep the current scene's seasonal/shared snow field as depth and compaction
 owner; rendering a snowflake must never create or remove gameplay snow mass.

@@ -26,6 +26,7 @@ mod control_take;
 mod controls;
 pub mod humanoit_handoff;
 mod landmark_fit;
+pub mod look_import;
 pub mod mhr_static_report;
 mod program;
 pub mod program_cli;
@@ -44,6 +45,11 @@ pub use character::{
 pub use control_take::ControlTake;
 pub use controls::{CharacterControl, authored_morph_control};
 pub use landmark_fit::fit_landmarks_to_proposal;
+pub use look_import::{
+    BODY_LOGICAL_TEXTURE_KEYS, FACE_LOGICAL_TEXTURE_KEYS, LookFinalTextureKey,
+    LookFinalTextureSource, LookTextureKeyResolution, LookTextureSide,
+    LookUnsupportedTextureParameter, LookVtParameter, resolve_look_texture_keys,
+};
 
 pub use program::{
     CommitReceipt, SuperPersonaChange, SuperPersonaCommand, SuperPersonaEditLog,

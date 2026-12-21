@@ -315,11 +315,18 @@ The generated MC Tina JSON records the following live observations.
 ```rust
 use foreplay_persona::mhpkg_look::{MhpkgLookSpec, MhpkgLookError};
 
-fn load(json: &str) -> Result<foreplay_persona::skin_optics::SkinComplexionParams, MhpkgLookError> {
+fn load(json: &str) -> Result<foreplay_persona::runtime_look::RuntimeLookDocument, MhpkgLookError> {
     let spec: MhpkgLookSpec = MhpkgLookSpec::from_json_str(json)?;
-    Ok(spec.to_skin_complexion_params())
+    Ok(spec.to_runtime_look())
 }
 ```
+
+The typed runtime look document (`runtime_look::RuntimeLookDocument`, round
+37) is the G4-1 production path: layers/value types/masks/texture roles plus
+a lossless active-field report. The older
+`to_skin_complexion_params() -> SkinComplexionParams` helper is kept for
+compatibility only and is not called by `to_runtime_look()`. See
+[research/g4-1-runtime-look.md](research/g4-1-runtime-look.md).
 
 `MhpkgLookSpec::from_json_str(&str) -> Result<MhpkgLookSpec, MhpkgLookError>`:
 
@@ -351,7 +358,9 @@ fn load(json: &str) -> Result<foreplay_persona::skin_optics::SkinComplexionParam
 
 The module is `#![forbid(unsafe_code)]` and needs no new dependency.
 
-## Conversion to `SkinComplexionParams`
+## Legacy compatibility shortcut: conversion to `SkinComplexionParams`
+
+**This shortcut is compatibility-only; the G4-1 production path is `to_runtime_look()` / `RuntimeLookDocument` above.**
 
 `SkinComplexionParams` (in `skin_optics.rs`) actually contains these fields:
 `melanin`, `hemoglobin_flush`, `scatter_radius_mm`, `pore_scale`,

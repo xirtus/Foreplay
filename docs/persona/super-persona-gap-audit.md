@@ -121,3 +121,17 @@ licence-boundary1,Python rights18. No full all-targets run.
 - [ANSUR refit](research/ansur-ii-learned-prior-refit.md) · [Face](face-refinement.md)
 
 [Back to the Super Persona spec](super-persona.md)
+
+## Round 37 — G4-1 runtime look document (uncommitted, not re-audited)
+
+[research/g4-1-runtime-look.md](research/g4-1-runtime-look.md):
+`foreplay-persona/src/runtime_look.rs` adds typed
+`RuntimeLookDocument` from `MhpkgLookSpec::to_runtime_look()`: 26 layers /
+158 active fields / 13 texture roles on the MC Tina look fixture; layer values
+are typed (`Scalar/Integer/Bool/Text/Color`), masks (freckles · 8 accents ·
+eyes/makeup types/eyelashes), requested-resolution + explicit-override texture
+roles, lossless partition of all 359 authored leaves (158 active + 201
+inactive context), explicit unavailable `tears`/`wetness`. `to_skin_complexion_params`
+remains compatibility-only, not called by the document. Tests
+`cargo test -p foreplay-persona --lib runtime_look` → 2 passed, 0 failed.
+**Still G4 FAIL pending re-audit; no shader/render consumer claimed.**

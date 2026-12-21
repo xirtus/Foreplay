@@ -1,9 +1,11 @@
 # Raindrops: liquid-lens light and Houdini-grade splash truth
 
 **Research report · 2026-12-21 · follow-on to [rain and snow powder realism](rain-snow-powder-realism.md).**
-The live rain field is now the shared [precipitation pass](../../crates/foreplay-render/src/precipitation.rs#L1057): physically sized
-0.5–5 mm drops, terminal-speed sampling and shutter-driven streaks. That pass is deliberately *not* a
-liquid-lens renderer and has no splash system. This report defines the next two visual problems and a
+**Implementation follow-up:** the first shutter-gated near-drop lens slice is now implemented and captured in [the lens implementation report](raindrop-lens-implementation.md); the rest of this document remains the governing design for the full lens/splash target.
+
+The live rain field was the shared [precipitation pass](../../crates/foreplay-render/src/precipitation.rs#L1057): physically sized
+0.5–5 mm drops, terminal-speed sampling and shutter-driven streaks. At the time of this study that pass was deliberately *not* a
+liquid-lens renderer and had no splash system. This report defines the next two visual problems and a
 cheap seam for solving them without adopting another fluid solver.
 
 The target is **a transparent water drop whose silhouette and interior are driven by its surface**, not a
